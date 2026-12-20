@@ -22,6 +22,8 @@ import configparser
 import hashlib
 import json
 import os
+import queue
+import re
 import secrets
 import shutil
 import signal
@@ -31,6 +33,8 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
 from pathlib import Path
 
@@ -1088,6 +1092,202 @@ def close_frontend(  # noqa: C901
         )
 
 
+
+# The built-in MCP server (#7189): the fresh profile turns on loopback HTTP,
+# and the packaged attach bridge next to the frontend talks to the running app
+# the way an MCP client's config runs it.
+MCP_BRIDGES = {"windows": "obs-studio-rust.exe", "macos": "obs-studio-rust-cli"}
+MCP_INIT = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "packaged-startup", "version": "1"},
+    },
+}
+# What strict clients (OpenCode's Ajv) reject as unknown formats (#7108).
+NON_STANDARD_FORMAT = re.compile(r'"format":\s*"(u?int[0-9]*|double|float)"')
+
+
+def mcp_cli(app: Path, platform: str) -> Path:
+    return app.parent / MCP_BRIDGES[platform]
+
+
+def seed_mcp_settings(config: Path, port: int, token: str) -> None:
+    path = config / "plugin_config/obs-mcp/settings.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "ipc_enabled": True,
+                "http_enabled": True,
+                "http_port": port,
+                "http_token": token,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+class McpBridge:
+    """The packaged `--mcp-attach` bridge, driven one JSON-RPC line at a time."""
+
+    def __init__(self, command: list, timeout: float):
+        self.timeout = timeout
+        self.proc = subprocess.Popen(
+            [str(part) for part in command],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        self.replies: queue.Queue = queue.Queue()
+        self.stderr: list[str] = []
+        self.stdout_reader = threading.Thread(target=self._read_replies, daemon=True)
+        self.stdout_reader.start()
+        self.stderr_reader = threading.Thread(
+            target=lambda: self.stderr.append(self.proc.stderr.read()), daemon=True
+        )
+        self.stderr_reader.start()
+
+    def _read_replies(self) -> None:
+        for line in self.proc.stdout:
+            self.replies.put(line)
+        self.replies.put(None)  # the bridge closed its stdout (exited)
+
+    def failure(self, method: str, why: str) -> RuntimeError:
+        self.kill()
+        self.stderr_reader.join(timeout=5)
+        return RuntimeError(
+            f"MCP {method}: {why} over --mcp-attach (exit {self.proc.returncode}):"
+            f" {''.join(self.stderr).strip()}"
+        )
+
+    def call(self, method: str, params=None, request_id=None) -> dict:
+        message = {"jsonrpc": "2.0", "method": method}
+        if request_id is not None:
+            message["id"] = request_id
+        if params is not None:
+            message["params"] = params
+        try:
+            self.proc.stdin.write(json.dumps(message) + "\n")
+            self.proc.stdin.flush()
+        except OSError:
+            raise self.failure(method, "the bridge stopped reading") from None
+        if request_id is None:
+            return {}
+        try:
+            line = self.replies.get(timeout=self.timeout)
+        except queue.Empty:
+            raise self.failure(method, f"no reply within {self.timeout} s") from None
+        if line is None:
+            raise self.failure(method, "the bridge exited without a reply")
+        reply = json.loads(line)
+        if reply.get("id") != request_id or "result" not in reply:
+            raise RuntimeError(f"MCP {method} failed over --mcp-attach: {line.strip()}")
+        return reply["result"]
+
+    def close(self) -> int:
+        self.proc.stdin.close()
+        return self.proc.wait(timeout=self.timeout)
+
+    def kill(self) -> None:
+        if self.proc.poll() is None:
+            self.proc.kill()
+        self.proc.wait(timeout=10)
+        self.stdout_reader.join(timeout=5)
+        self.stderr_reader.join(timeout=5)
+        for stream in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+
+def require_mcp_tools(tools: list) -> None:
+    if "scenes_list" not in {tool.get("name") for tool in tools}:
+        raise RuntimeError("MCP tools/list has no scenes_list")
+    if match := NON_STANDARD_FORMAT.search(json.dumps(tools)):
+        raise RuntimeError(
+            f"MCP tools/list advertises a non-standard format: {match.group(0)}"
+        )
+
+
+def require_scene_listed(listed: dict, scene: str) -> None:
+    scenes = (listed.get("structuredContent") or {}).get("scenes", [])
+    if listed.get("isError") or scene not in scenes:
+        raise RuntimeError(
+            f"MCP scenes_list did not list the saved scene {scene!r}: {listed}"
+        )
+
+
+def mcp_attach_session(command: list, scene: str, timeout: float = 30) -> int:
+    """initialize, tools/list and scenes_list through the attach bridge.
+
+    Returns the number of tools; the bridge must exit 0 when stdin closes."""
+    bridge = McpBridge(command, timeout)
+    try:
+        if "serverInfo" not in bridge.call("initialize", MCP_INIT["params"], 1):
+            raise RuntimeError("MCP initialize answered without serverInfo")
+        bridge.call("notifications/initialized")
+        tools = bridge.call("tools/list", None, 2).get("tools", [])
+        require_mcp_tools(tools)
+        require_scene_listed(
+            bridge.call("tools/call", {"name": "scenes_list", "arguments": {}}, 3), scene
+        )
+        returncode = bridge.close()
+        if returncode != 0:
+            raise RuntimeError(
+                f"--mcp-attach exited {returncode} after its client closed stdin"
+            )
+        return len(tools)
+    finally:
+        bridge.kill()
+
+
+def mcp_http_status(port: int, token: str | None) -> int:
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/mcp",
+        data=json.dumps(MCP_INIT).encode(),
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        },
+    )
+    if token is not None:
+        request.add_header("Authorization", f"Bearer {token}")
+    # Never through a runner's proxy: this is the loopback listener.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=10) as response:
+            return response.status
+    except urllib.error.HTTPError as error:
+        with error:
+            return error.code
+
+
+def check_running_mcp(app: Path, platform: str, port: int, token: str) -> None:
+    bridge = mcp_cli(app, platform)
+    if not bridge.is_file():
+        raise RuntimeError(f"packaged MCP attach bridge is missing: {bridge}")
+    tools = mcp_attach_session([bridge, "--mcp-attach"], SCENE)
+    statuses = (
+        mcp_http_status(port, None),
+        mcp_http_status(port, "wrong-" + token),
+        mcp_http_status(port, token),
+    )
+    if statuses != (401, 401, 200):
+        raise RuntimeError(
+            "MCP loopback HTTP must answer 401 without or with a wrong token and 200"
+            f" with the configured one; got {statuses}"
+        )
+    print(f"MCP: --mcp-attach listed {tools} tools and {SCENE!r}; HTTP {statuses}")
+
+
 def main() -> None:  # noqa: C901
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, required=True)
@@ -1119,6 +1319,13 @@ def main() -> None:  # noqa: C901
     require_config_directory(config, args.platform)
     # Ownership is established before launching: never delete an existing config.
     fixture = ConfigFixture(config, args.platform, args.config_mode, port, password)
+    check_mcp = args.config_mode == "fresh"
+    if check_mcp:
+        with socket.socket() as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            mcp_port = reservation.getsockname()[1]
+        mcp_token = secrets.token_hex(32)
+        seed_mcp_settings(config, mcp_port, mcp_token)
     diagnostics = None
     if args.platform == "macos":
         diagnostics = _load(
@@ -1158,6 +1365,8 @@ def main() -> None:  # noqa: C901
             raise startup_failure(
                 error, args.platform, launched, args.config_mode
             ) from error
+        if check_mcp:
+            check_running_mcp(app, args.platform, mcp_port, mcp_token)
         try:
             close_frontend(proc, args.platform, launched)
         except subprocess.TimeoutExpired as error:

@@ -7,7 +7,7 @@ use std::ffi::{CString, OsString, c_char, c_void};
 
 use obs_nvenc::ffi::{
     OBS_NVENC_CUDA_FUNCS_FAILED, OBS_NVENC_CUDA_LIB_FAILED, OBS_NVENC_CUDA_OK, ObsNvencCudaEntry,
-    fill_table,
+    fill_optional_table, fill_table,
 };
 use obs_nvenc::{
     Candidate, CandidateSource, CudaDriver, DynLib, DynLoader, Host, LoadError,
@@ -187,7 +187,7 @@ fn plugin_cmake_defaults_to_rust_and_keeps_an_explicit_c_reference() {
 
 /// The `cuda_functions[]` rows between the braces, without the `#ifndef`
 /// lines' surroundings, from one plugin source.
-fn function_table(file: &str) -> String {
+fn named_table(file: &str, decl: &str) -> String {
     let src = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../plugins/obs-nvenc")
@@ -195,10 +195,14 @@ fn function_table(file: &str) -> String {
     )
     .unwrap();
     let start = src
-        .find("static const cuda_function cuda_functions[] = {")
-        .unwrap_or_else(|| panic!("{file}: no cuda_functions[]"));
+        .find(decl)
+        .unwrap_or_else(|| panic!("{file}: missing {decl}"));
     let end = start + src[start..].find("};").unwrap();
     src[start..end].to_owned()
+}
+
+fn function_table(file: &str) -> String {
+    named_table(file, "static const cuda_function cuda_functions[] = {")
 }
 
 #[test]
@@ -207,4 +211,39 @@ fn rust_build_uses_the_same_function_table_as_the_c_build() {
         function_table("cuda-load.c.h"),
         function_table("cuda-load-rust.c.h")
     );
+    assert_eq!(
+        named_table(
+            "cuda-load.c.h",
+            "static const cuda_function cuda_optional_functions[] = {"
+        ),
+        named_table(
+            "cuda-load-rust.c.h",
+            "static const cuda_function cuda_optional_functions[] = {"
+        )
+    );
+}
+
+#[test]
+fn optional_table_fills_present_symbols_and_leaves_missing_null() {
+    let mut syms = full_symbols();
+    syms.remove("cuMemHostAlloc");
+    let driver = load(Some(syms)).unwrap();
+    let list = names(&[
+        "cuStreamCreate",
+        "cuStreamDestroy_v2",
+        "cuStreamSynchronize",
+        "cuMemcpy2DAsync_v2",
+        "cuMemHostAlloc",
+        "cuMemFreeHost",
+    ]);
+    let rows = entries(&list);
+    let mut table = vec![0usize; rows.len()];
+    unsafe { fill_optional_table(&driver, table.as_mut_ptr().cast(), &rows) };
+    let want = std::ptr::dangling_mut::<c_void>() as usize;
+    assert_eq!(table[0], want);
+    assert_eq!(table[1], want);
+    assert_eq!(table[2], want);
+    assert_eq!(table[3], want);
+    assert_eq!(table[4], 0, "missing optional symbol must stay NULL");
+    assert_eq!(table[5], want);
 }

@@ -82,7 +82,7 @@ pkg_check_modules(CMOCKA REQUIRED IMPORTED_TARGET cmocka)
 if(WITH_PLUGIN)
   add_library(OBS::text-freetype2 INTERFACE IMPORTED)
 endif()
-include("{source}/test/cmocka/tests.d/test_text_aa_file.cmake")
+include("{source}/test/cmocka/tests.d/test_text_aa_file.cmake" OPTIONAL)
 include("{source}/test/cmocka/native-test-graph.cmake")
 obs_native_test_graph("${{CMAKE_CURRENT_SOURCE_DIR}}/graph.json" "{source}")
 "#

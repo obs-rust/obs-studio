@@ -1,0 +1,8 @@
+# obs_scene_move_active_child_run() and obs_sceneitem_move_hotkeys_run():
+# move_active_child() and obs_sceneitem_move_hotkeys() of
+# obs-scenes-move-item-state.c.h, the item state that obs_scene_reorder_items2(),
+# obs_sceneitem_group_add_item(), obs_sceneitem_group_remove_item() and
+# obs_scene_insert_group() move with an item inside libobs (#7287). Not in any
+# public header, so the shims stay hidden.
+obs_scene_move_active_child_run
+obs_sceneitem_move_hotkeys_run

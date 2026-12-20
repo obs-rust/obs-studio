@@ -127,11 +127,6 @@ mod libobs_stand_ins {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_encoder_interleave_info() -> ! {
-        called("obs_encoder_interleave_info")
-    }
-
-    #[unsafe(no_mangle)]
     pub extern "C" fn obs_hotkeys_mutex_lock() -> ! {
         called("obs_hotkeys_mutex_lock")
     }
@@ -197,8 +192,8 @@ mod libobs_stand_ins {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_hotkey_pair_call_func() -> ! {
-        called("obs_hotkey_pair_call_func")
+    pub extern "C" fn obs_hotkey_pair_call_fields() -> ! {
+        called("obs_hotkey_pair_call_fields")
     }
 
     #[unsafe(no_mangle)]
@@ -374,6 +369,14 @@ mod libobs_stand_ins {
     #[unsafe(no_mangle)]
     pub extern "C" fn obs_host_add_module_extension(_path: *mut c_void) {
         called("obs_host_add_module_extension")
+    }
+
+    /// The clock `oracle/output_delay.c` reads in place of `os_gettime_ns`.
+    /// The obs-output test defines it; the oracle object comes into the
+    /// bench with `oracle_output_delay_mutex_held` (#7369).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn oracle_output_delay_clock_ns() -> u64 {
+        called("oracle_output_delay_clock_ns")
     }
 }
 

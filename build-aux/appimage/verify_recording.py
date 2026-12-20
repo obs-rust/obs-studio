@@ -6,10 +6,11 @@
 
 Runs outside the test container (it needs ffmpeg, which the container must not
 have). The scene is a PipeWire screen capture filling the 320x240 canvas with a
-camera in the bottom-right 80x60 corner, both fed moving test patterns, plus a
+camera in the bottom-right 80x60 corner, both fed moving test patterns, a
+browser source with a green page in the 32x32 square at 272,32, plus a
 microphone fed a 440 Hz tone. So: the file decodes cleanly at 320x240 with
-enough frames, both picture regions keep changing, and the audio is the tone
-throughout. Every check fails closed: a tool error is a failure, never a pass.
+enough frames, both picture regions keep changing, the page is green, and the
+audio is the tone throughout. Every check fails closed: a tool error is a failure, never a pass.
 
 Ported off the 116-line shell script in #962; the AppImage workflow and
 ci/flatpak_runtime.py call this file.
@@ -36,6 +37,11 @@ TONE_MATCH_DB = 3.0
 TONE_HZ = 440
 # The moving-picture regions the shell's `for region` loop checked: crop=WxH+X+Y.
 REGIONS = (("screen", "240:180:0:0"), ("camera", "80:60:240:180"))
+# The browser source's square, away from the two regions above. The page turns
+# green from JavaScript; the first seconds may pass before CEF has painted it.
+BROWSER_REGION = "32:32:272:32"
+BROWSER_START_S = 4
+MIN_BROWSER_FRAMES = 60
 # The band the tone measurement isolates around 440 Hz.
 TONE_FILTER = f"bandpass=f={TONE_HZ}:width_type=h:w=100,"
 
@@ -108,6 +114,26 @@ def _check_motion(rec: str, tool: Tool) -> bool:
     return failed
 
 
+def _check_browser(rec: str, tool: Tool) -> bool:
+    """The browser source shows its green page in every frame after the start."""
+    # signalstats prints the square's averages per frame. Pure green in limited
+    # BT.601 and BT.709 YUV has both chroma averages far below the neutral 128;
+    # the red the page starts with, and the test pattern below it, do not.
+    code, out = tool(["ffmpeg", "-nostdin", "-hide_banner", "-ss", str(BROWSER_START_S), "-i", rec, "-an",
+                      "-vf", f"crop={BROWSER_REGION},signalstats,metadata=print:file=-", "-f", "null", "-"])
+    if code != 0:
+        return _fail("ffmpeg failed on the browser region")
+    u = [float(value) for value in re.findall(r"signalstats\.UAVG=([0-9.]+)", out)]
+    v = [float(value) for value in re.findall(r"signalstats\.VAVG=([0-9.]+)", out)]
+    green = sum(1 for cb, cr in zip(u, v) if cb < 70 and cr < 50)
+    print(f"browser region: {green} of {len(u)} frames green")
+    if len(u) < MIN_BROWSER_FRAMES or len(u) != len(v):
+        return _fail(f"the browser region has {len(u)} frames, fewer than {MIN_BROWSER_FRAMES}")
+    if green != len(u):
+        return _fail(f"the browser source did not render its green page ({green} of {len(u)} frames)")
+    return False
+
+
 def _measure_rms(prefix: str, rec: str, tool: Tool) -> str | None:
     """The last `RMS level dB` astats measured, or None when ffmpeg failed."""
     code, out = tool(["ffmpeg", "-nostdin", "-hide_banner", "-ss", "1", "-i", rec, "-vn",
@@ -161,38 +187,43 @@ def verify(rec: str, tool: Tool = run_tool) -> bool:
     if _check_container(rec, tool):
         return False
     failed = _check_motion(rec, tool)
+    failed = _check_browser(rec, tool) or failed
     failed = _check_audio(rec, tool) or failed
     return not failed
 
 
-def _make(path: Path, video: str, audio: str, tool: Tool = run_tool) -> None:
+def _make(path: Path, video: str, audio: str, tool: Tool = run_tool, page: str = "lime") -> None:
     """Encode a synthetic recording, the shell self-test's `make`."""
     code, out = tool(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", video,
                       "-f", "lavfi", "-i", "testsrc2=s=80x60:r=30", "-f", "lavfi", "-i", audio,
-                      "-filter_complex", "[0][1]overlay=240:180[v]", "-map", "[v]", "-map", "2",
+                      "-f", "lavfi", "-i", f"color={page}:s=32x32:r=30",
+                      "-filter_complex", "[0][1]overlay=240:180[c];[c][3]overlay=272:32[v]",
+                      "-map", "[v]", "-map", "2",
                       "-t", "8", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(path)])
     if code != 0:
         raise RuntimeError(f"ffmpeg could not build {path.name}: {out.strip()}")
 
 
 def self_test(tool: Tool = run_tool) -> int:
-    """A good recording passes; a frozen, silent or garbage file fails."""
+    """A good recording passes; a frozen, silent, red-page or garbage file fails."""
     tone = f"sine=f={TONE_HZ}:r=48000"
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         _make(directory / "good.mkv", "testsrc2=s=320x240:r=30", tone, tool)
         _make(directory / "frozen.mkv", "testsrc2=s=320x240:r=30,trim=end_frame=1,tpad=stop=-1:stop_mode=clone", tone, tool)
         _make(directory / "silent.mkv", "testsrc2=s=320x240:r=30", "anullsrc=r=48000:cl=stereo", tool)
+        _make(directory / "red-page.mkv", "testsrc2=s=320x240:r=30", tone, tool, page="red")
         (directory / "garbage.mkv").write_bytes(os.urandom(100000))
         ok = True
-        for name, expect_pass in (("good", True), ("frozen", False), ("silent", False), ("garbage", False)):
+        for name, expect_pass in (("good", True), ("frozen", False), ("silent", False),
+                                  ("red-page", False), ("garbage", False)):
             print(f"== self-test: {name} (expect {'pass' if expect_pass else 'fail'})")
             if verify(str(directory / f"{name}.mkv"), tool) != expect_pass:
                 _fail(f"verify_recording.py self-test: the {name} case came out wrong")
                 ok = False
     if not ok:
         return 1
-    print("verify-recording: self-test passed (good passes; frozen, silent and garbage fail)")
+    print("verify-recording: self-test passed (good passes; frozen, silent, red-page and garbage fail)")
     return 0
 
 
@@ -208,7 +239,7 @@ def main(argv: list[str]) -> int:
     if not verify(argv[0]):
         print("verify-recording: FAILED")
         return 1
-    print("verify-recording: screen and camera move, the microphone carries the 440 Hz tone throughout")
+    print("verify-recording: screen and camera move, the browser page is green, the microphone carries the 440 Hz tone throughout")
     return 0
 
 

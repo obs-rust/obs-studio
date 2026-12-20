@@ -25,8 +25,10 @@ find_one() {
   [ -n "$found" ] || { echo "FAIL: $1 was not built under $build" >&2; exit 1; }
   realpath "$found"
 }
-archive=$(find "$build" -type f -name liblibobs_rust.a -path '*/release/*' | head -1)
-[ -n "$archive" ] || { echo "FAIL: no release liblibobs_rust.a under $build" >&2; exit 1; }
+# Cargo's own staticlib (its .d depfile beside it), never Corrosion's copy in
+# $build/libobs: CI's build directory is itself named tier2 (/__w/_temp/tier2).
+archive=$(find "$build" -type f -name liblibobs_rust.a \( -path '*/cargo/build/*/tier2/liblibobs_rust.a' -o -path '*/cargo/build/*/release/liblibobs_rust.a' \) | head -1)
+[ -n "$archive" ] || { echo "FAIL: no tier2 or release liblibobs_rust.a under $build" >&2; exit 1; }
 archive=$(realpath "$archive")
 opengl=$(find_one libobs-opengl.so)
 
@@ -38,8 +40,12 @@ for plugin in image-source obs-ffmpeg obs-x264; do
   ln -s "$(find_one "$plugin.so")" "$modules/$plugin.so"
 done
 echo "== MCP: build obs-tests-app test binary"
+# validate.sh exports ZCCACHE_DISABLE=1 when its standalone C/C++ zccache
+# daemon could not be recovered; the plugin builds above keep that bypass.
+# soldr's rustc wrapper runs its own daemon and store, and Forge requires it,
+# so the cargo commands drop the bypass (#7241, forge-ci/setup-soldr#795).
 OBS_BUILD_RUST_ARCHIVE="$archive" \
-  soldr cargo test --no-run -p obs-studio-rust --features bundled-native \
+  env -u ZCCACHE_DISABLE soldr cargo test --no-run -p obs-studio-rust --features bundled-native \
     --target-dir "$build.mcp-tests" --test obs-tests-app
 
 # ffmpeg_muxer starts the obs-ffmpeg-mux helper from the executable's own
@@ -66,5 +72,5 @@ OBS_BUILD_RUST_ARCHIVE="$archive" \
   LD_LIBRARY_PATH="$build/libobs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
   LP_NUM_THREADS=1 \
   xvfb-run -a '--server-args=-screen 0 1280x1024x24 -noreset' \
-  soldr cargo test -p obs-studio-rust --features bundled-native \
+  env -u ZCCACHE_DISABLE soldr cargo test -p obs-studio-rust --features bundled-native \
     --target-dir "$build.mcp-tests" --test obs-tests-app -- mcp

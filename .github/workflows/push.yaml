@@ -15,13 +15,14 @@ on:
 # recorded in ci.toml's [allow].permissions (SEC-002, #962).
 permissions:
   contents: read
-# A newer run of the same ref waits for the one already running, so a burst of
-# master pushes does not stack whole push workflows on the runner pool
-# (WF-002, #962). cancel-in-progress stays false: this is the entry that warms
-# master's caches, and #1286 preserves the one active warm build, dropping only
-# older pending snapshots. The literal prefix keeps the group distinct per ref.
+# One group per commit (WF-002, #962): a newer push never cancels a pending
+# run before its jobs start. A per-ref group did exactly that to 18 of 30
+# master runs, so those commits published no cache at all (#7242). The heavy
+# work stays bounded where docs/ci-tooling.md puts it: build-project's own
+# group keeps one active warm build and only the newest pending snapshot
+# (#1286), and the janitor keeps its repository-wide group.
 concurrency:
-  group: push-${{ github.event_name }}-${{ github.ref }}
+  group: push-${{ github.event_name }}-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 jobs:
   ci-pre:
@@ -59,9 +60,44 @@ jobs:
       - name: Verify the Tier 2 Image Is Public
         run: uv run --no-project ci/tier2_image.py verify
 
+  # Ungated read-only scope job for master push validation (#6579): avoids
+  # WF-004 cascades while letting Format/Compatibility/Services skip runners
+  # when the catch-up diff since the last green master push did not touch them.
+  push-scope:
+    name: Master Push Scope 🧭
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      format: ${{ steps.scope.outputs.format }}
+      compatibility: ${{ steps.scope.outputs.compatibility }}
+      services: ${{ steps.scope.outputs.services }}
+      base: ${{ steps.scope.outputs.base }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        if: github.ref == 'refs/heads/master'
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: ci
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        if: github.ref == 'refs/heads/master'
+        with:
+          save-cache: ${{ github.ref == 'refs/heads/master' }}
+      - name: Compute Master Push Scope 🧭
+        id: scope
+        if: github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-project ci/push_scope.py
+
   check-format:
     name: Format 🔍
-    if: github.ref_name == 'master'
+    needs: push-scope
+    if: github.ref_name == 'master' && needs.push-scope.outputs.format == 'true'
     uses: ./.github/workflows/check-format.yaml
     permissions:
       contents: read
@@ -84,6 +120,106 @@ jobs:
           labels: ${{ vars.FORGE_POOL_LABELS }}
           fallback: ubuntu-26.04
           min-idle: ${{ vars.FORGE_POOL_MIN_IDLE || '1' }}
+
+  # Publish the Tier 2 caches the merge queue built for this exact commit
+  # (#7242). A merge_group run cannot save them where anyone reads them (its
+  # ref is a sibling of master), so its Tier 2 build hands them over as
+  # one-day artifacts and these two small jobs save them under master's keys.
+  # They sit outside build-project's single-pending group, so a newer push
+  # never supersedes them, and every landed commit publishes. No queue run,
+  # or a failed queue build: nothing is published, and the master build stays
+  # the writer. The artifacts come from the same commit this push runs, so
+  # the content is what master would have built itself.
+  queue-cache-source:
+    name: Find Queue Caches 🔎
+    if: github.ref == 'refs/heads/master' && github.repository == 'obs-rust/obs-studio'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run-id: ${{ steps.find.outputs.run-id }}
+      tier2-queue-modcache: ${{ steps.find.outputs.tier2-queue-modcache }}
+      tier2-queue-zccache: ${{ steps.find.outputs.tier2-queue-zccache }}
+      image: ${{ steps.image.outputs.image }}
+      prebaked: ${{ steps.image.outputs.prebaked }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          # tier2_image.py select hashes the image inputs under linux-validate.
+          sparse-checkout: |
+            ci
+            rust/tools/linux-validate
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          save-cache: ${{ github.ref == 'refs/heads/master' }}
+          enable-cache: false
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-project ci/queue_cache_publish.py
+      # The Tier 2 build's own container image, the same selection.
+      - id: image
+        run: uv run --no-project ci/tier2_image.py select
+
+  queue-cache-publish:
+    name: Publish Queue Caches 💾
+    needs: queue-cache-source
+    # The prebaked image carries git and zstd; stock Ubuntu has neither, and
+    # without zstd the entry would be versioned gzip, which nobody restores.
+    if: needs.queue-cache-source.outputs.run-id != '' && needs.queue-cache-source.outputs.prebaked == 'true'
+    runs-on: ubuntu-latest
+    # actions/cache versions an entry by its path string and compression. The
+    # Tier 2 build runs in its container (/__w/..., zstd), so the publisher
+    # runs in the same image: the same path expression and compression then
+    # yield the same version, and PRs and the queue hit it.
+    container:
+      image: ${{ needs.queue-cache-source.outputs.image }}
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          sparse-checkout: .github/actions/cache
+          persist-credentials: false
+      - name: Fetch Tier 2 Module Cache 📥
+        if: needs.queue-cache-source.outputs.tier2-queue-modcache == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: tier2-queue-modcache
+          path: ${{ github.workspace }}/.tier2-modcache
+          run-id: ${{ needs.queue-cache-source.outputs.run-id }}
+          github-token: ${{ github.token }}
+      - name: Save Tier 2 Module Cache 💾
+        if: github.ref == 'refs/heads/master' && needs.queue-cache-source.outputs.tier2-queue-modcache == 'true'
+        uses: ./.github/actions/cache
+        with:
+          mode: save
+          path: ${{ github.workspace }}/.tier2-modcache
+          key: libobs-modules-tier2-linux-${{ github.sha }}
+      - name: Fetch Tier 2 zccache 📥
+        if: needs.queue-cache-source.outputs.tier2-queue-zccache == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: tier2-queue-zccache
+          path: ${{ runner.temp }}/tier2-queue-zccache
+          run-id: ${{ needs.queue-cache-source.outputs.run-id }}
+          github-token: ${{ github.token }}
+      # A tarball, so the store keeps its modes (the crash directory's 0700).
+      - name: Unpack Tier 2 zccache 📦
+        if: needs.queue-cache-source.outputs.tier2-queue-zccache == 'true'
+        run: tar -C "$GITHUB_WORKSPACE" -xpf "$RUNNER_TEMP/tier2-queue-zccache/zccache.tar"
+      - name: Save Tier 2 zccache 💾
+        if: github.ref == 'refs/heads/master' && needs.queue-cache-source.outputs.tier2-queue-zccache == 'true'
+        uses: ./.github/actions/cache
+        with:
+          mode: save
+          path: ${{ github.workspace }}/.tier2-zccache
+          key: zccache-tier2-linux-both-${{ github.sha }}-
 
   build-project:
     name: Build 🧱
@@ -135,6 +271,10 @@ jobs:
     name: asan cache refresh ♻️
     needs: asan-cache-state
     if: needs.asan-cache-state.outputs.refresh == 'true'
+    # One refresh at a time: the push workflow's own group is per commit (#7242).
+    concurrency:
+      group: asan-cache-refresh
+      cancel-in-progress: false
     uses: ./.github/workflows/sanitizers.yaml
     with:
       tools: asan
@@ -145,7 +285,8 @@ jobs:
   compatibility-validation:
     timeout-minutes: 15
     name: Validate Compatibility 🕵️
-    if: github.ref_name == 'master'
+    needs: push-scope
+    if: github.ref_name == 'master' && needs.push-scope.outputs.compatibility == 'true'
     runs-on: ubuntu-latest
     permissions:
       checks: write
@@ -158,7 +299,7 @@ jobs:
         uses: ./.github/actions/check-changes
         id: checks
         with:
-          baseRef: ${{ github.event.before }}
+          baseRef: ${{ needs.push-scope.outputs.base || github.event.before }}
           checkGlob: plugins/win-capture/data/*.json
 
       - name: Check for Invalid Compatibility Data 📉
@@ -170,7 +311,8 @@ jobs:
   services-validation:
     timeout-minutes: 30
     name: Validate Services 🕵️
-    if: github.ref_name == 'master'
+    needs: push-scope
+    if: github.ref_name == 'master' && needs.push-scope.outputs.services == 'true'
     runs-on: ubuntu-latest
     permissions:
       checks: write
@@ -183,7 +325,7 @@ jobs:
         uses: ./.github/actions/check-changes
         id: checks
         with:
-          baseRef: ${{ github.event.before }}
+          baseRef: ${{ needs.push-scope.outputs.base || github.event.before }}
           checkGlob: plugins/rtmp-services/data/*.json
 
       - name: Check Services JSON Schema 📉

@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_vst2_hotpath": {
+      "cpp_standard": "17",
+      "includes": [
+        "plugins/obs-vst/headers"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka",
+        {
+          "name": "Threads::Threads",
+          "requires": {
+            "not": "MSVC"
+          }
+        }
+      ],
+      "sources": [
+        "test/cmocka/test_vst2_hotpath.cpp"
+      ],
+      "watch_inputs": [
+        "plugins/obs-vst/headers/VstHotPath.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_vst2_hotpath": {
+      "command": [
+        "${target}"
+      ],
+      "target": "test_vst2_hotpath"
+    }
+  }
+}

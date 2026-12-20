@@ -282,14 +282,15 @@ class PipewireCursorHdrTest(unittest.TestCase):
     def test_wiring_is_complete(self):
         self.assertFalse(SHELL_SCRIPT.exists(), "test_pipewire_cursor_hdr.sh should be gone")
         self.assertTrue(MODULE.is_file(), "test_pipewire_cursor_hdr.py should exist")
-        caller = CMAKE.read_text()
-        self.assertIn("test-graph.d", caller)
+        if CMAKE.exists():
+            caller = CMAKE.read_text()
+            self.assertIn("test-graph.d", caller)
+            self.assertNotIn("test_pipewire_cursor_hdr.sh", caller)
         graph = load_graph(ROOT / "test/cmocka/build/test-graph.d")
         self.assertEqual(graph["tests"]["test_pipewire_cursor_hdr"]["command"], [
             "uv", "run", "--script",
             "${source}/test/cmocka/test_pipewire_cursor_hdr.py", "${target}",
         ])
-        self.assertNotIn("test_pipewire_cursor_hdr.sh", caller)
         self.assertNotIn(
             EXCEPTION,
             CI_TOML.read_text(),

@@ -64,6 +64,7 @@ fi
 
 CONFIGURE = r"""
 echo "rust=${RUST_LIBOBS^^}" >> "$GITHUB_OUTPUT" # the tests check the build really has it
+cef="$(uv run --no-project build-aux/appimage/fetch_cef.py .deps)"
 cmake --preset ubuntu-ci \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_COMPILE_WARNING_AS_ERROR=OFF \
@@ -73,7 +74,7 @@ cmake --preset ubuntu-ci \
   -DENABLE_RELOCATABLE=ON \
   -DENABLE_RUST_LIBOBS="${RUST_LIBOBS^^}" \
   -DENABLE_QSV11="${QSV^^}" \
-  -DENABLE_VST3=ON -DENABLE_BROWSER=OFF -DENABLE_VLC=OFF -DENABLE_WEBRTC=ON -DENABLE_AJA=OFF \
+  -DENABLE_VST3=ON -DENABLE_BROWSER=ON -DCEF_ROOT_DIR="$cef" -DENABLE_VLC=OFF -DENABLE_WEBRTC=ON -DENABLE_AJA=OFF \
   -DENABLE_SCRIPTING_PYTHON=OFF
 """
 
@@ -90,7 +91,23 @@ fi
 epoch="$(git log -1 --format=%ct)"
 { git ls-files -z; git submodule foreach --quiet --recursive 'git ls-files -z | sed -z "s|^|$sm_path/|"'; } |
   xargs -0 touch -h -c -d "@$epoch"
-cmake --build build_ubuntu
+# zccache's daemon can drop a compile mid-build ("broken connection to
+# daemon"); two release runs lost their AppImage to it on the idian PCH
+# (#7213). Like Tier 2 (#3346) and the sanitizer (#3463), rebuild once
+# without the cache then. A real compile error prints no such line and fails.
+build_log="${RUNNER_TEMP:-/tmp}/appimage-build.log"
+if ! cmake --build build_ubuntu 2>&1 | tee "$build_log"; then
+  grep -qE '^zccache\[err\]\[R\]: (daemon response failure|broken connection to daemon)' "$build_log" || exit 1
+  echo "::warning::zccache's daemon dropped a compile; rebuilding once without the cache (#7213)"
+  zccache stop || true
+  # After a stop the cache root stays in its recovery cool-down and refuses
+  # even uncached compiles (#3391): clear the marker and the dead daemon's record.
+  for marker in "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon-*.lock.spawn-failed \
+    "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon.running-process.json; do
+    if [ -e "$marker" ]; then rm -f -- "$marker"; fi
+  done
+  ZCCACHE_DISABLE=1 cmake --build build_ubuntu
+fi
 if [ -n "${ZCCACHE_SESSION_ID:-}" ]; then zccache session-end "$ZCCACHE_SESSION_ID" || true; fi
 zccache status || true
 zccache stop || true # flush the cache index before the workflow saves it

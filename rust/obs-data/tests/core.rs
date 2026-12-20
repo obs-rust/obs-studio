@@ -12,6 +12,8 @@ mod callback;
 mod data;
 #[path = "../../obs-encoder/tests/encoder/main.rs"]
 mod encoder;
+#[path = "../../obs-filters/tests/filters/main.rs"]
+mod filters;
 #[path = "../../obs-happy-eyeballs/tests/happy_eyeballs/main.rs"]
 mod happy_eyeballs;
 #[path = "../../obs-hotkey/tests/hotkey/main.rs"]

@@ -255,7 +255,8 @@ static bool profile_vaapi_driver_installed(const struct profile_vaapi_host *host
 	return false;
 }
 
-void profile_vaapi_diagnose(const struct profile_vaapi_host *host, struct profile_vaapi_diagnosis *out)
+void profile_vaapi_diagnose(const struct profile_vaapi_host *host, struct profile_vaapi_diagnosis *out,
+			    bool (*init_failed)(const char *device))
 {
 	static char install_command[96];
 	bool found_nvidia = false;
@@ -294,6 +295,11 @@ void profile_vaapi_diagnose(const struct profile_vaapi_host *host, struct profil
 	}
 	if (!host->can_open_rw(host->param, out->device)) {
 		out->cause = PROFILE_VAAPI_NO_ACCESS;
+		return;
+	}
+
+	if (init_failed && init_failed(out->device)) {
+		out->cause = PROFILE_VAAPI_INIT_FAILED;
 		return;
 	}
 

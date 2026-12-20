@@ -33,14 +33,16 @@ def _compilers() -> list[str]:
 
 def _build_source() -> str:
     video = (LIB / "obs-video.c.h").read_text()
+    moved = (LIB / "obs-video-mix-reuse.c.h").read_text()
     plan = (LIB / "obs-video-copy-plan.c.h").read_text()
-    start = video.index("static inline struct obs_video_mix_reuse_key mix_reuse_key")
-    main = video.index("render_main_texture(")
+    start = moved.index("static inline struct obs_video_mix_reuse_key mix_reuse_key")
+    main = video.index("static const char *render_main_texture_name")
     return "\n".join(
         (
             BACKEND,
             function(plan, "bool obs_video_mix_reuse_match("),
-            video[start : video.index("\n}", main) + 2],
+            moved[start:],
+            video[main : video.index("\n}", main) + 2],
             function(video, "static const char *render_output_texture_name"),
             CASES,
         )
@@ -98,13 +100,17 @@ struct obs_core_video_mix {
 struct draw_callback { void (*draw)(void *, uint32_t, uint32_t); void *param; };
 struct rendered_callback { void (*rendered)(void *); void *param; };
 static struct core {
-    struct { struct { size_t num; struct obs_core_video_mix *array[3]; } mixes; } video;
+    struct {
+        struct { size_t num; struct obs_core_video_mix *array[3]; } mixes;
+        void *lanczos_effect;
+    } video;
     struct {
         struct { size_t num; struct draw_callback array[1]; } draw_callbacks;
         struct { size_t num; struct rendered_callback array[1]; } rendered_callbacks;
     } data;
 } storage, *obs = &storage;
 typedef int gs_effect_t, gs_eparam_t, gs_technique_t;
+#define render_output_texture_lanczos(...) false
 struct vec2 { float x; };
 static uint32_t target_width = 1920;
 static gs_texture_t *image_input;

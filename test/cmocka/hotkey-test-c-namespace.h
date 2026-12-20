@@ -75,6 +75,9 @@
 #ifndef obs_hotkey_name_map_free
 #define obs_hotkey_name_map_free obs_test_c_obs_hotkey_name_map_free
 #endif
+#ifndef obs_hotkey_pair_call_func
+#define obs_hotkey_pair_call_func obs_test_c_obs_hotkey_pair_call_func
+#endif
 #ifndef obs_hotkey_pair_first_func
 #define obs_hotkey_pair_first_func obs_test_c_obs_hotkey_pair_first_func
 #endif

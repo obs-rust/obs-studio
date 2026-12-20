@@ -117,7 +117,7 @@ class ClientDylintTest(unittest.TestCase):
     def setUp(self):
         self.enterContext(mock.patch.dict(os.environ, {}, clear=True))
         self.enterContext(mock.patch.object(local_gate, "host_target", return_value=self.HOST))
-        for name in ("tracked_files", "changed_since_master"):
+        for name in ("tracked_files", "untracked_files", "changed_since_master"):
             self.enterContext(mock.patch.object(local_gate, name, return_value=[]))
         for name in ("clang_format", "gersemi", "ruff_ratchet", "self_test",
                      "check_test_binary_inventory", "check_feature_sets", "platform_ifdef_ratchet",

@@ -433,6 +433,7 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	HookWidget(ui->simpleOutStrAEncoder, COMBO_CHANGED,  OUTPUTS_CHANGED);
 	HookWidget(ui->simpleOutputABitrate, COMBO_CHANGED,  OUTPUTS_CHANGED);
 	HookWidget(ui->simpleOutAdvanced,    CHECK_CHANGED,  OUTPUTS_CHANGED);
+	HookWidget(ui->simpleStreamLowLatency, CHECK_CHANGED, OUTPUTS_CHANGED);
 	HookWidget(ui->simpleOutPreset,      COMBO_CHANGED,  OUTPUTS_CHANGED);
 	HookWidget(ui->simpleOutCustom,      EDIT_CHANGED,   OUTPUTS_CHANGED);
 	HookWidget(ui->simpleOutRecQuality,  COMBO_CHANGED,  OUTPUTS_CHANGED);
@@ -1838,6 +1839,7 @@ void OBSBasicSettings::LoadSimpleOutputSettings()
 	SetComboByName(ui->simpleOutputABitrate, QString::number(audioBitrate));
 
 	ui->simpleOutAdvanced->setChecked(advanced);
+	ui->simpleStreamLowLatency->setChecked(config_get_bool(main->Config(), "SimpleOutput", "StreamLowLatency"));
 	ui->simpleOutCustom->setText(custom);
 
 	idx = ui->simpleOutRecQuality->findData(QString(recQual));
@@ -3981,6 +3983,7 @@ void OBSBasicSettings::SaveOutputSettings()
 	SaveCheckBox(ui->simpleNoSpace, "SimpleOutput", "FileNameWithoutSpace");
 	SaveComboData(ui->simpleOutRecFormat, "SimpleOutput", "RecFormat2");
 	SaveCheckBox(ui->simpleOutAdvanced, "SimpleOutput", "UseAdvanced");
+	SaveCheckBox(ui->simpleStreamLowLatency, "SimpleOutput", "StreamLowLatency");
 	SaveComboData(ui->simpleOutPreset, "SimpleOutput", presetType);
 	SaveEdit(ui->simpleOutCustom, "SimpleOutput", "x264Settings");
 	SaveComboData(ui->simpleOutRecQuality, "SimpleOutput", "RecQuality");
@@ -5445,6 +5448,13 @@ bool EncoderAvailable(const char *encoder)
 	return false;
 }
 
+static void addSimpleRecordingEncoder(QComboBox *choices, const char *id, const QString &label, const char *value)
+{
+	if (EncoderAvailable(id)) {
+		choices->addItem(label, QString(value));
+	}
+}
+
 void OBSBasicSettings::FillSimpleRecordingValues()
 {
 #define ADD_QUALITY(str) \
@@ -5464,9 +5474,8 @@ void OBSBasicSettings::FillSimpleRecordingValues()
 	if (EncoderAvailable("obs_qsv11_av1")) {
 		ui->simpleOutRecEncoder->addItem(ENCODER_STR("Hardware.QSV.AV1"), QString(SIMPLE_ENCODER_QSV_AV1));
 	}
-	if (EncoderAvailable("ffmpeg_nvenc")) {
-		ui->simpleOutRecEncoder->addItem(ENCODER_STR("Hardware.NVENC.H264"), QString(SIMPLE_ENCODER_NVENC));
-	}
+	addSimpleRecordingEncoder(ui->simpleOutRecEncoder, "ffmpeg_nvenc", ENCODER_STR("Hardware.NVENC.H264"),
+				  SIMPLE_ENCODER_NVENC);
 	if (EncoderAvailable("obs_nvenc_av1_tex")) {
 		ui->simpleOutRecEncoder->addItem(ENCODER_STR("Hardware.NVENC.AV1"), QString(SIMPLE_ENCODER_NVENC_AV1));
 	}
@@ -5485,6 +5494,8 @@ void OBSBasicSettings::FillSimpleRecordingValues()
 	if (EncoderAvailable("av1_texture_amf")) {
 		ui->simpleOutRecEncoder->addItem(ENCODER_STR("Hardware.AMD.AV1"), QString(SIMPLE_ENCODER_AMD_AV1));
 	}
+	addSimpleRecordingEncoder(ui->simpleOutRecEncoder, "ffmpeg_vaapi_tex", ENCODER_STR("Hardware.VAAPI.H264"),
+				  "vaapi");
 	if (EncoderAvailable("com.apple.videotoolbox.videoencoder.ave.avc")
 #ifndef __aarch64__
 	    && os_get_emulation_status() == true

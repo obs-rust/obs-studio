@@ -23,6 +23,8 @@
 #include <QtCore/Qt>
 #include <QMessageBox>
 #include <QPalette>
+#include "frontend/utility/window-activation.hpp"
+#include "frontend/utility/DisplayIdentity.hpp"
 
 #include <ctime>
 #include <string>
@@ -150,6 +152,8 @@ QString GetPlatformScreenName(QScreen *screen);
 bool PlatformUsesDesktopAudioDevice();
 
 /* System tray (#873). */
+/* Foreign/headless display name for tray annotations, empty on a session display. */
+QString GetPlatformForeignDisplay();
 class QIcon;
 enum class TrayIconState { Idle, Active, Paused };
 /* The tray image when the icon theme has none. */
@@ -157,6 +161,14 @@ QIcon GetPlatformTrayIcon(TrayIconState state);
 /* False where a tray click only opens the menu. */
 bool PlatformTrayActivationTogglesWindow();
 void SetPlatformDockIconVisible(bool visible);
+/* Prepare a hidden window to map on the current virtual desktop. */
+void MoveWindowToCurrentDesktop(QWidget *window);
+/* GUI thread only. Reserve the latest SNI/launch token before showing child
+ * dialogs; an explicit token comes from a single-instance hand-off. */
+void StorePlatformActivationToken(const QString &token = {});
+/* Show and activate with a reserved or explicit token. Returns false when the
+ * platform needs the caller's ordinary show/raise/activate sequence. */
+bool ActivatePlatformWindow(QWidget *window, const QString &token = {});
 
 /* The NVENC capability test program's file name, or nullptr where the host
  * has no NVENC (#873). */

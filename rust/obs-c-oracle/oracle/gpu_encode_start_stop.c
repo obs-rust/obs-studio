@@ -18,7 +18,15 @@
  * Excluded: a stop whose mix is not found (the original dereferences NULL)
  * and an uninitialized core or dead encoder (outside the original's
  * contract; the real lookup stays covered by get_mix_for_video's own Tier 3
- * and the unchanged Tier 2 tests). No intentional differences. */
+ * and the unchanged Tier 2 tests).
+ *
+ * #7093: a stop that is not the last counts itself as a waiter on the pool
+ * and unpins after its inactive wait, and the last stop waits on the
+ * teardown condition until no stop waits before it frees the pool. The C
+ * stop has the same steps since #7191 (the C reference that Tier 2 mode OFF
+ * loads hung without them), so the Rust stop matches it on every fixture.
+ * The teardown wait stand-in also lets one waiting stop finish on each wait
+ * (the fixture presets how many wait). */
 /* The MSVC UCRT headers define snprintf and friends inline in every object
  * that includes them, which lets a COFF link pull this member into an
  * unrelated test; keep them declarations only. */
@@ -79,9 +87,9 @@ static void gess_record(uintptr_t kind, uintptr_t a, uintptr_t b)
  * 0 for none; the wait on which the teardown flag clears (at the latest
  * the eighth); what the pool creation answers; what the broadcast returns. */
 void oracle_gess_reset(bool found, unsigned preload, bool tearing_down, long active, unsigned wait_fail_at,
-		       unsigned clear_at, bool init_answer, int broadcast_answer);
+		       unsigned clear_at, bool init_answer, int broadcast_answer, long waiters);
 void oracle_gess_reset(bool found, unsigned preload, bool tearing_down, long active, unsigned wait_fail_at,
-		       unsigned clear_at, bool init_answer, int broadcast_answer)
+		       unsigned clear_at, bool init_answer, int broadcast_answer, long waiters)
 {
 	gess_count = 0;
 	memset(gess_log, 0, sizeof(gess_log));
@@ -100,6 +108,7 @@ void oracle_gess_reset(bool found, unsigned preload, bool tearing_down, long act
 	}
 	gess_mix.gpu_encoder_tearing_down = tearing_down;
 	gess_mix.gpu_encoder_active = active;
+	gess_mix.gpu_encoder_stop_waiters = waiters;
 	gess_found = found;
 	gess_waits = 0;
 	gess_wait_fail_at = wait_fail_at;
@@ -133,6 +142,12 @@ long oracle_gess_active(void);
 long oracle_gess_active(void)
 {
 	return gess_mix.gpu_encoder_active;
+}
+
+long oracle_gess_waiters(void);
+long oracle_gess_waiters(void)
+{
+	return gess_mix.gpu_encoder_stop_waiters;
 }
 
 bool oracle_gess_tearing_down(void);
@@ -192,6 +207,8 @@ static int gess_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex)
 		return 22;
 	if (gess_waits >= gess_clear_at || gess_waits >= GESS_WAIT_LIMIT)
 		gess_mix.gpu_encoder_tearing_down = false;
+	if (gess_mix.gpu_encoder_stop_waiters > 0)
+		gess_mix.gpu_encoder_stop_waiters--;
 	return 0;
 }
 
@@ -287,6 +304,7 @@ void oracle_stop_gpu_encode(obs_encoder_t *encoder);
 #define blog gess_blog
 #include "libobs/obs-gpu-encode-start-stop.c.h"
 #include "gpu_encode_start_stop_fields.inc"
+
 #undef blog
 #undef os_event_wait
 #define os_event_wait oracle_os_event_wait

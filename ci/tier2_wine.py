@@ -38,7 +38,9 @@ QUARANTINE: dict[str, str] = {
     "test_disk_space_monitor": (
         "All four cases time out waiting on the monitor's worker thread (70 s) on the CI runner under "
         "Wine, three runs in a row; the same executable passes under Wine 11 on an idle workstation. "
-        "A thread-scheduling gap under Wine on the runner; root cause not yet isolated."
+        "Root cause (docs/knowledge/wine-timed-wait.md): the test and the monitor use "
+        "std::condition_variable::wait_for, whose statically linked MSVC STL code assumes an "
+        "msvcp140 mutex layout that Wine's builtin only matches from 10.1; the runner has Wine 10.0."
     ),
     "test_platform": (
         "test_mbs_unconvertible_is_empty: Wine's ucrtbase wcstombs converts U+4E2D in the C locale "

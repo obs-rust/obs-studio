@@ -164,6 +164,114 @@ class InstallShBehaviorTest(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_linux_appimage_without_the_browser_source_says_so(self) -> None:
+        """The AppImage can lack the browser source; the installer asks the file itself (#1865)."""
+        module = "usr/lib/obs-studio-rust/obs-modules/core/obs-browser.so"
+        extract = f'[ "$1 $2" = "--appimage-extract {module}" ] || exit 0\n'
+        # What the AppImage runtime does: exit 0 either way, and write the file only when it has it.
+        cases = {
+            "without": ("#!/bin/sh\n" + extract + "exit 0\n", True),
+            "with": ("#!/bin/sh\n" + extract + f"mkdir -p squashfs-root/{module.rsplit('/', 1)[0]}\n"
+                     f": >squashfs-root/{module}\n", False),
+            # An AppImage that cannot be read says nothing about its contents.
+            "unreadable": ("#!/bin/sh\nexit 1\n", False),
+        }
+        for name, (script, expect_note) in cases.items():
+            for extra in ([], ["--no-desktop"]):
+                with self.subTest(name=name, extra=extra), tempfile.TemporaryDirectory() as td:
+                    root = Path(td)
+                    serve = root / "serve" / "obs-studio-rust-v1.0.0"
+                    serve.mkdir(parents=True)
+                    asset_name = "OBS-Studio-Rust-1.0.0-linux-x86_64.AppImage"
+                    (serve / asset_name).write_text(script, encoding="utf-8")
+                    digest = hashlib.sha256(script.encode()).hexdigest()
+                    (serve / "SHA256SUMS").write_text(f"{digest}  {asset_name}\n", encoding="utf-8")
+                    srv, base_url = _start_fixture_server(root / "serve")
+                    try:
+                        res = self._run_sh(["--version", "1.0.0", *extra], env={
+                            "HOME": str(root / "home"),
+                            "XDG_DATA_HOME": str(root / "home" / ".local" / "share"),
+                            "OBS_RUST_TEST_UNAME_S": "Linux",
+                            "OBS_RUST_TEST_UNAME_M": "x86_64",
+                            "OBS_RUST_TEST_BASE_URL": base_url,
+                        })
+                    finally:
+                        srv.shutdown()
+                        srv.server_close()
+                    self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                    if expect_note:
+                        self.assertIn("no browser source", res.stdout)
+                        self.assertIn("sh -s -- --format flatpak", res.stdout)
+                    else:
+                        self.assertNotIn("browser source", res.stdout)
+
+    def test_linux_rpm_dry_run_detects_fedora_version(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            os_rel = Path(td) / "os-release"
+            os_rel.write_text('ID=fedora\nVERSION_ID=43\n', encoding="utf-8")
+            dry = self._run_sh(
+                ["--dry-run", "--format", "rpm", "--version", "1.1.0"],
+                env={
+                    "OBS_RUST_TEST_UNAME_S": "Linux",
+                    "OBS_RUST_TEST_UNAME_M": "x86_64",
+                    "OBS_RUST_TEST_OS_RELEASE": str(os_rel),
+                },
+            )
+            self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+            self.assertIn("OBS-Studio-Rust-1.1.0-fedora-43-x86_64.rpm", dry.stdout)
+            self.assertIn("system dnf/rpm package", dry.stdout)
+
+    def test_linux_rpm_valid_install_and_fail_closed(self) -> None:
+        asset_name = "OBS-Studio-Rust-1.1.0-fedora-43-x86_64.rpm"
+        payload = b"fake-rpm-payload"
+        good_sha = hashlib.sha256(payload).hexdigest()
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            serve = root / "serve" / "obs-studio-rust-v1.1.0"
+            serve.mkdir(parents=True)
+            (serve / asset_name).write_bytes(payload)
+            (serve / "SHA256SUMS").write_text(f"{good_sha}  {asset_name}\n", encoding="utf-8")
+
+            os_rel = root / "os-release"
+            os_rel.write_text('ID=fedora\nVERSION_ID=43\n', encoding="utf-8")
+
+            # Fake dnf and sudo in a dedicated bin dir so no root or system changes happen.
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            log_file = root / "dnf.log"
+            dnf_shim = fake_bin / "dnf"
+            dnf_shim.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{log_file}"\n', encoding="utf-8")
+            dnf_shim.chmod(0o755)
+            sudo_shim = fake_bin / "sudo"
+            sudo_shim.write_text('#!/bin/sh\nexec "$@"\n', encoding="utf-8")
+            sudo_shim.chmod(0o755)
+
+            srv, base_url = _start_fixture_server(root / "serve")
+            try:
+                env = {
+                    "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
+                    "OBS_RUST_TEST_UNAME_S": "Linux",
+                    "OBS_RUST_TEST_UNAME_M": "x86_64",
+                    "OBS_RUST_TEST_OS_RELEASE": str(os_rel),
+                    "OBS_RUST_TEST_BASE_URL": base_url,
+                }
+                ok = self._run_sh(["--format", "rpm", "--version", "1.1.0"], env=env)
+                self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+                self.assertIn("install -y", log_file.read_text(encoding="utf-8"))
+                self.assertIn(asset_name, log_file.read_text(encoding="utf-8"))
+
+                # Missing RPM entry fails closed and points to local Fedora builder.
+                log_file.unlink()
+                (serve / "SHA256SUMS").write_text(f"{good_sha}  other-file.AppImage\n", encoding="utf-8")
+                miss = self._run_sh(["--format", "rpm", "--version", "1.1.0"], env=env)
+                self.assertNotEqual(miss.returncode, 0)
+                self.assertIn("build-aux/fedora/install-fedora.sh", miss.stderr)
+                self.assertFalse(log_file.exists())
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

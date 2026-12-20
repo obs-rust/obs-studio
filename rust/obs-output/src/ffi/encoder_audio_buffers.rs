@@ -73,6 +73,7 @@ impl Host for Borrowed<'_> {
 /// `view` and its fields must exclusively borrow a live encoder with eight slots.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_encoder_audio_buffers_free(view: *mut View) {
+    crate::ffi::audio_encoder_worker::reap_pending_joins();
     // SAFETY: caller guarantees a valid exclusive view.
     core::free(&mut Borrowed(unsafe { &mut *view }));
 }

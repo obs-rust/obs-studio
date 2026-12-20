@@ -14,6 +14,7 @@ pub mod pulse_context;
 pub mod pulse_enum_devices;
 pub mod pulse_format;
 pub mod pulse_monitor;
+pub mod pulse_output;
 pub mod pulse_stream_flags;
 pub mod speaker_layout;
 // The CoreAudio output shims call the macOS adapter (`coreaudio_out_*`) the

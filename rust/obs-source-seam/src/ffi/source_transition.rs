@@ -420,10 +420,49 @@ impl<L: Calls> Transition for Seam<L> {
     }
     fn copy_audio(&self, audio: MixPtr, from: Samples) {
         // SAFETY: see the impl; the C's memcpy() of TOTAL_AUDIO_SIZE bytes
-        // from the child's one block into the caller's.
+        // from the child's one block into the caller's. Use copy_nonoverlapping
+        // when the source and destination blocks are disjoint.
         unsafe {
             let to = (*audio.0).output[0].data[0];
-            ptr::copy(from.0.cast_const(), to, TOTAL_AUDIO_FLOATS);
+            let src = from.0.cast_const();
+            let bytes = TOTAL_AUDIO_FLOATS.wrapping_mul(size_of::<f32>());
+            let src_addr = src.addr();
+            let dst_addr = to.addr();
+            let disjoint = src_addr.checked_add(bytes).is_some_and(|e| e <= dst_addr)
+                || dst_addr.checked_add(bytes).is_some_and(|e| e <= src_addr);
+            if disjoint {
+                ptr::copy_nonoverlapping(src, to, TOTAL_AUDIO_FLOATS);
+            } else {
+                ptr::copy(src, to, TOTAL_AUDIO_FLOATS);
+            }
+        }
+    }
+    fn mix_add_samples(&self, output: Samples, pos: usize, input: Samples, gains: &[f32]) {
+        let count = gains.len();
+        if count == 0 {
+            return;
+        }
+        // SAFETY: `output` and `input` point to AUDIO_OUTPUT_FRAMES floats
+        // each and `pos + count <= AUDIO_OUTPUT_FRAMES`. Guard slice creation
+        // with a disjointness check so overlapping caller buffers remain sound.
+        unsafe {
+            let out_ptr = output.0.add(pos);
+            let in_ptr = input.0.cast_const();
+            let bytes = count.wrapping_mul(size_of::<f32>());
+            let out_addr = out_ptr.addr();
+            let in_addr = in_ptr.addr();
+            let disjoint = out_addr.checked_add(bytes).is_some_and(|e| e <= in_addr)
+                || in_addr.checked_add(bytes).is_some_and(|e| e <= out_addr);
+            if disjoint {
+                let out_slice = std::slice::from_raw_parts_mut(out_ptr, count);
+                let in_slice = std::slice::from_raw_parts(in_ptr, count);
+                core::mix_add_slice(out_slice, in_slice, gains);
+            } else {
+                for (i, &value) in gains.iter().enumerate() {
+                    let dst = out_ptr.add(i);
+                    dst.write(dst.read() + in_ptr.add(i).read() * value);
+                }
+            }
         }
     }
 }

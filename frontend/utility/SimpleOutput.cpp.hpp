@@ -100,6 +100,8 @@ const char *get_simple_output_encoder(const char *encoder)
 #endif
 	} else if (strcmp(encoder, SIMPLE_ENCODER_AMD_AV1) == 0) {
 		return "av1_texture_amf";
+	} else if (strcmp(encoder, "vaapi") == 0) {
+		return EncoderAvailable("ffmpeg_vaapi_tex") ? "ffmpeg_vaapi_tex" : "obs_x264";
 	} else if (strcmp(encoder, SIMPLE_ENCODER_NVENC) == 0) {
 		return EncoderAvailable("obs_nvenc_h264_tex") ? "obs_nvenc_h264_tex" : "ffmpeg_nvenc";
 #ifdef ENABLE_HEVC
@@ -266,6 +268,36 @@ int SimpleOutput::GetAudioBitrate() const
 	return FindClosestAvailableSimpleAACBitrate(bitrate);
 }
 
+static void simple_output_update_nvenc_latency(obs_data_t *settings, const char *encoderId, bool lowLatency)
+{
+	if (lowLatency) {
+		obs_data_set_int(settings, "bf", 0);
+		obs_data_set_bool(settings, "lookahead", false);
+		return;
+	}
+
+	OBSDataAutoRelease defaults = obs_encoder_defaults(encoderId);
+	if (!obs_data_has_user_value(settings, "bf")) {
+		obs_data_set_int(settings, "bf", obs_data_get_int(defaults, "bf"));
+	}
+	obs_data_set_bool(settings, "lookahead", obs_data_get_bool(defaults, "lookahead"));
+}
+
+void SimpleOutput::UpdateStreamingLatency(obs_data_t *settings, const char *encoderId)
+{
+	const bool lowLatency = config_get_bool(main->Config(), "SimpleOutput", "StreamLowLatency");
+	if (!lowLatency && !streamLatencyWasEnabled) {
+		return;
+	}
+	streamLatencyWasEnabled = lowLatency;
+
+	if (strcmp(encoderId, "obs_x264") == 0) {
+		obs_data_set_string(settings, "tune", lowLatency ? "zerolatency" : "");
+	} else if (strcmp(encoderId, "obs_nvenc_h264_tex") == 0) {
+		simple_output_update_nvenc_latency(settings, encoderId, lowLatency);
+	}
+}
+
 void SimpleOutput::Update()
 {
 	OBSDataAutoRelease videoSettings = obs_data_create();
@@ -381,6 +413,7 @@ void SimpleOutput::Update()
 		}
 	}
 
+	UpdateStreamingLatency(videoSettings, encoder_id);
 	GpuStatus::ApplyOffloadEncoderSettings(videoSettings);
 	obs_encoder_update(videoStreaming, videoSettings);
 	obs_encoder_update(audioStreaming, audioSettings);
@@ -544,6 +577,19 @@ void SimpleOutput::UpdateRecordingSettings_amd_cqp(int cqp)
 	obs_encoder_update(videoRecording, settings);
 }
 
+void SimpleOutput::UpdateRecordingSettings_vaapi(int qp)
+{
+	if (strcmp(obs_encoder_get_id(videoRecording), "obs_x264") == 0) {
+		UpdateRecordingSettings_x264_crf(qp);
+		return;
+	}
+
+	OBSDataAutoRelease settings = obs_data_create();
+	obs_data_set_string(settings, "rate_control", "CQP");
+	obs_data_set_int(settings, "qp", qp);
+	obs_encoder_update(videoRecording, settings);
+}
+
 void SimpleOutput::UpdateRecordingSettings()
 {
 	bool ultra_hq = (videoQuality == "HQ");
@@ -568,6 +614,9 @@ void SimpleOutput::UpdateRecordingSettings()
 
 	} else if (videoEncoder == SIMPLE_ENCODER_AMD_AV1) {
 		UpdateRecordingSettings_amd_cqp(crf);
+
+	} else if (videoEncoder == "vaapi") {
+		UpdateRecordingSettings_vaapi(crf);
 
 	} else if (videoEncoder == SIMPLE_ENCODER_NVENC) {
 		UpdateRecordingSettings_nvenc(crf);

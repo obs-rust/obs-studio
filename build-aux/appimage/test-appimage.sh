@@ -18,7 +18,11 @@
 #      libraries host GPU drivers link (librt, libpthread, libdl, ...) must
 #      come from the bundle too.
 #   2. first-start: a new user's OBS opens a window that renders, with one
-#      libsrt mapped, the AppImage's.
+#      libsrt mapped, the AppImage's. OBS-Studio-Rust's built-in MCP server
+#      (obs-rust/obs-studio#7189) binds its owner-only control socket, the
+#      packaged `--mcp-attach` bridge completes initialize, tools/list and a
+#      scenes_list call against it, and loopback HTTP (turned on in the saved
+#      obs-mcp settings) refuses requests without the Bearer token.
 #   2b. first-start-no-libva: the same first start on a host without libva
 #      (libva.so.2, libva-drm.so.2, libva-x11.so.2 deleted). libva is optional:
 #      OBS must start, render and map no libva; the hostlib/ shim reports it
@@ -36,7 +40,8 @@
 #   4. saved-profile: OBS starts with a returning user's scene that holds a
 #      PipeWire screen capture (through a fake ScreenCast portal), a PipeWire
 #      camera (through a fake Camera portal) and a PulseAudio microphone, all
-#      fed by test producers, and records them. It must stay up, map PipeWire,
+#      fed by test producers, plus a browser source on a local page, and records
+#      them. It must stay up, map PipeWire,
 #      PulseAudio, GLib and one libsrt from the AppImage, load every module it
 #      ships, and start every source. It must load no plugin from the host's
 #      system plugin directories, where a distribution's OBS keeps its own, and
@@ -203,7 +208,80 @@ obs_pid_of() {
     return 0
 }
 
-echo "::group::Container: $(. /etc/os-release && echo "$PRETTY_NAME"), $(ldd --version 2>&1 | head -1)"
+# The built-in MCP server (obs-rust/obs-studio#7189), used the way an MCP client
+# uses it. The caller seeds the module's settings.json with loopback HTTP on
+# 127.0.0.1:$MCP_HTTP_PORT and the token $MCP_TOKEN, then starts OBS with a
+# private XDG_RUNTIME_DIR. Pure bash (coproc, /dev/tcp): the stock containers
+# have no MCP client, curl or interpreter.
+MCP_HTTP_PORT=4456
+MCP_TOKEN=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+MCP_INIT='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test-appimage","version":"1"}}}'
+seed_mcp_settings() {
+    mkdir -p "$1/plugin_config/obs-mcp"
+    printf '{"ipc_enabled":true,"http_enabled":true,"http_port":%s,"http_token":"%s"}\n' \
+        "$MCP_HTTP_PORT" "$MCP_TOKEN" >"$1/plugin_config/obs-mcp/settings.json"
+}
+# The status code of one POST /mcp (initialize). $1: an extra header line or "".
+mcp_http_status() {
+    local fd status
+    exec {fd}<>"/dev/tcp/127.0.0.1/$MCP_HTTP_PORT" || { echo none; return 0; }
+    printf 'POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:%s\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n%bContent-Length: %s\r\nConnection: close\r\n\r\n%s' \
+        "$MCP_HTTP_PORT" "$1" "${#MCP_INIT}" "$MCP_INIT" >&"$fd"
+    status=""
+    read -r -t 10 -u "$fd" status || true
+    exec {fd}>&-
+    awk '{print $2}' <<<"${status:-none}"
+}
+check_mcp() {
+    local sock="$XDG_RUNTIME_DIR/obs-studio-rust/control.sock" reply in out
+    for _ in $(seq 1 20); do
+        [ -S "$sock" ] && break
+        sleep 0.5
+    done
+    if [ ! -S "$sock" ]; then
+        fail "obs-mcp did not bind its control socket $sock"
+        return 0
+    fi
+    [ "$(stat -c %a "$sock")" = 600 ] || fail "the MCP control socket is mode $(stat -c %a "$sock"), not 0600"
+    [ "$(stat -c %a "${sock%/*}")" = 700 ] || fail "the MCP socket directory is mode $(stat -c %a "${sock%/*}"), not 0700"
+
+    # Local IPC through the packaged attach bridge, as the dialog's opencode.json runs it.
+    coproc MCP_ATTACH { exec timeout 60 "$APPDIR/AppRun" --mcp-attach 2>"$OUT/mcp-attach.err"; }
+    OWN_PIDS+=("$MCP_ATTACH_PID")
+    in="${MCP_ATTACH[1]}"
+    out="${MCP_ATTACH[0]}"
+    mcp_call() { # $1: request, $2: expected substring, $3: what it is
+        echo "$1" >&"$in"
+        reply=""
+        read -r -t 15 -u "$out" reply || true
+        echo "MCP $3: ${reply:0:200}"
+        [[ "$reply" == *"$2"* ]] || fail "MCP $3 over --mcp-attach did not answer with $2 (got: ${reply:-nothing}; $(cat "$OUT/mcp-attach.err"))"
+    }
+    mcp_call "$MCP_INIT" '"serverInfo"' initialize
+    echo '{"jsonrpc":"2.0","method":"notifications/initialized"}' >&"$in"
+    mcp_call '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' '"scenes_list"' tools/list
+    # Strict clients (OpenCode's Ajv) warn on every non-standard "format" (#7108).
+    ! grep -Eq '"format":"(u?int[0-9]*|double|float)"' <<<"$reply" ||
+        fail "MCP tools/list still advertises non-standard JSON Schema formats"
+    mcp_call '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"scenes_list","arguments":{}}}' '"id":3' scenes_list
+    [[ "$reply" != *'"isError":true'* && "$reply" != *'"error":'* ]] || fail "MCP scenes_list failed: $reply"
+    exec {in}>&-
+    local rc=0
+    wait "$MCP_ATTACH_PID" || rc=$?
+    [ "$rc" -eq 0 ] || fail "obs-studio-rust --mcp-attach exited with status $rc when its client closed stdin"
+
+    # Loopback Streamable HTTP: the Bearer token is required.
+    local none bad good
+    none="$(mcp_http_status '')"
+    bad="$(mcp_http_status 'Authorization: Bearer wrong-token\r\n')"
+    good="$(mcp_http_status "Authorization: Bearer $MCP_TOKEN\r\n")"
+    echo "MCP HTTP 127.0.0.1:$MCP_HTTP_PORT/mcp: no token $none, wrong token $bad, token $good"
+    [ "$none" = 401 ] || fail "MCP HTTP without a token answered $none, not 401"
+    [ "$bad" = 401 ] || fail "MCP HTTP with a wrong token answered $bad, not 401"
+    [ "$good" = 200 ] || fail "MCP HTTP with the configured token answered $good, not 200"
+}
+
+echo "::group::Container:$(. /etc/os-release && echo "$PRETTY_NAME"), $(ldd --version 2>&1 | head -1)"
 echo "::endgroup::"
 
 echo "::group::Install test infrastructure"
@@ -392,7 +470,8 @@ fi
 #   obs-webrtc.so: the WHIP service and output (obs-rust/obs-studio#1744)
 #   obs-vst3.so: the VST3 audio filter (obs-rust/obs-studio#5532)
 #   obs-mcp.so: the built-in MCP control server (obs-rust/obs-studio#7036)
-for m in obs-webrtc.so obs-vst3.so; do
+#   obs-browser.so: the browser source (obs-rust/obs-studio#1865)
+for m in obs-webrtc.so obs-vst3.so obs-browser.so; do
     grep -qx "$m" "$INVENTORY" || fail "the AppImage does not ship $m"
 done
 VST3_SCANNER=obs-vst3-scanner
@@ -425,7 +504,10 @@ if [ "$SCENARIO" = bundle ]; then
     # host's Mesa, NVIDIA and VA-API drivers are built against the host's copies and
     # look for their backends in the host's directories, and a bundled copy wins
     # over them through the relative RPATH (obs-rust/obs-studio#625).
-    stack="$(find "$APPDIR" -path '*/qt6/plugins' -prune -o \( -type f -o -type l \) \
+    # (CEF's own Vulkan loader sits in the module directory, which only CEF's files
+    # search: it runs CEF's software renderer, obs-rust/obs-studio#1865.)
+    stack="$(find "$APPDIR" \( -path '*/qt6/plugins' -o -path '*/obs-modules/core/libvulkan.so.1' \) -prune -o \
+        \( -type f -o -type l \) \
         \( -name 'libGL.so*' -o -name 'libGLX*' -o -name 'libEGL*' -o -name 'libOpenGL*' -o -name 'libGLdispatch*' \
         -o -name 'libGLESv*' -o -name 'libglapi*' -o -name 'libgbm*' -o -name 'libdrm*' \
         -o -name 'libva.so*' -o -name 'libva-*.so*' -o -name 'libvulkan*' -o -name 'libwayland-client*' -o -name 'libwayland-egl*' -o -name 'libwayland-server*' \
@@ -585,6 +667,23 @@ require_one_libsrt_mapped() {
     fi
 }
 
+# OBS ($1) must map one libcef, next to its resources in the AppImage's module
+# directory (a copy elsewhere finds no icudtl.dat and renders nothing), and run
+# its renderer from the AppImage (obs-rust/obs-studio#1865).
+require_browser_running() {
+    local maps p helpers=0
+    maps="$(grep -o '/[^ ]*/libcef\.so' "/proc/$1/maps" | sort -u || true)"
+    echo "libcef mapped into OBS: $(tr '\n' ' ' <<<"${maps:-none}")"
+    [ "$maps" = "$PACKAGE_MODULES/core/libcef.so" ] ||
+        fail "OBS does not map exactly the AppImage's libcef.so from its module directory (${maps:-none})"
+    for p in $(descendants "$1"); do
+        [[ "$(readlink "/proc/$p/exe" 2>/dev/null)" == "$APPDIR"/*/obs-browser-page ]] || continue
+        tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null | grep -q -- '--type=renderer' && helpers=$((helpers + 1))
+    done
+    echo "browser renderer processes: $helpers"
+    [ "$helpers" -ge 1 ] || fail "the browser source started no renderer process from the AppImage"
+}
+
 # ============================================================================
 if [ "$SCENARIO" = first-start-no-libva ]; then
     echo "::group::2b. Remove libva from this host"
@@ -668,6 +767,15 @@ if [ "$SCENARIO" = first-start ] || [ "$SCENARIO" = first-start-no-libva ]; then
     echo "::group::2. First start with a new profile"
     export HOME="$PWD/home-new"
     mkdir -p "$HOME/.config/$CONFIG_NAME" # OBS only creates one directory level at a time
+    MCP_CHECK=""
+    if [ "$SCENARIO" = first-start ] && [ "$CONFIG_NAME" = obs-studio-rust ]; then
+        # A session runtime directory for the MCP control socket, and loopback
+        # HTTP turned on in the obs-mcp settings, as its settings dialog saves it.
+        MCP_CHECK=1
+        export XDG_RUNTIME_DIR="$PWD/run-first"
+        mkdir -m 700 "$XDG_RUNTIME_DIR"
+        seed_mcp_settings "$HOME/.config/$CONFIG_NAME"
+    fi
     # This host also looks like NixOS: its driver closure under /run/opengl-driver,
     # with the NVIDIA EGL Wayland platform that went missing before
     # obs-rust/obs-studio#722 (OBS then rendered on llvmpipe). Its directories
@@ -809,6 +917,10 @@ if [ "$SCENARIO" = first-start ] || [ "$SCENARIO" = first-start-no-libva ]; then
         # The GPU driver stack comes from the host, never from the AppImage.
         if grep -o '/[^ ]*' "/proc/$OBS_PID/maps" | grep -E "/($DRIVER_STACK_RE)" | grep "$APPDIR" | grep .; then
             fail "GPU driver stack libraries above were loaded from inside the AppImage"
+        fi
+        if [ -n "$MCP_CHECK" ]; then
+            echo "-- The built-in MCP server: control socket, --mcp-attach, loopback HTTP"
+            check_mcp
         fi
     else
         fail "OBS exited during its first start"
@@ -1099,7 +1211,7 @@ cat >"$XDG_CONFIG_HOME/obs-studio/basic/scenes/Test.json" <<'EOF'
     "sources": [
         {
             "id": "scene", "versioned_id": "scene", "name": "Scene",
-            "settings": {"id_counter": 3, "items": [
+            "settings": {"id_counter": 4, "items": [
                 {"name": "Screen", "id": 1, "visible": true, "pos": {"x": 0, "y": 0},
                  "scale": {"x": 1, "y": 1}, "bounds_type": 2, "bounds": {"x": 320, "y": 240},
                  "bounds_align": 0, "align": 5},
@@ -1107,7 +1219,10 @@ cat >"$XDG_CONFIG_HOME/obs-studio/basic/scenes/Test.json" <<'EOF'
                  "scale": {"x": 1, "y": 1}, "bounds_type": 2, "bounds": {"x": 80, "y": 60},
                  "bounds_align": 0, "align": 5},
                 {"name": "Mic", "id": 3, "visible": true, "pos": {"x": 0, "y": 0},
-                 "scale": {"x": 1, "y": 1}, "align": 5}
+                 "scale": {"x": 1, "y": 1}, "align": 5},
+                {"name": "Browser", "id": 4, "visible": true, "pos": {"x": 272, "y": 32},
+                 "scale": {"x": 1, "y": 1}, "bounds_type": 2, "bounds": {"x": 32, "y": 32},
+                 "bounds_align": 0, "align": 5}
             ]}
         },
         {
@@ -1128,10 +1243,24 @@ cat >"$XDG_CONFIG_HOME/obs-studio/basic/scenes/Test.json" <<'EOF'
                 "name": "VST3 passthrough", "enabled": true,
                 "settings": {"vst3_plugin": "0123456789ABCDEF0123456789ABCDEF"}
             }]
+        },
+        {
+            "id": "browser_source", "versioned_id": "browser_source",
+            "name": "Browser", "settings": {"is_local_file": true, "local_file": "@BROWSER_PAGE@",
+                "width": 32, "height": 32, "shutdown": false}
         }
     ]
 }
 EOF
+# The page turns green only from JavaScript, so a page that loads but does not
+# run stays red; verify_recording.py looks for the green (obs-rust/obs-studio#1865).
+BROWSER_PAGE="$PWD/browser.html"
+cat >"$BROWSER_PAGE" <<'EOF'
+<!doctype html><html style="background:#ff0000;width:100%;height:100%"><script>
+document.documentElement.style.background = "#00ff00";
+</script></html>
+EOF
+sed -i "s|@BROWSER_PAGE@|$BROWSER_PAGE|" "$XDG_CONFIG_HOME/obs-studio/basic/scenes/Test.json"
 
 # Optional, local only (no CI runner has v4l2loopback): with VCAM_DEVICE set
 # to a v4l2loopback node passed into the container, OBS also starts the
@@ -1153,6 +1282,9 @@ if [ -n "$VCAM_DEVICE" ]; then
     fi
 fi
 
+# Browser hardware acceleration keeps its default, on: there is no GPU here, and
+# the page must render anyway (obs-rust/obs-studio#7268).
+#
 # Rust starts from an owned upstream fixture, exercising migration before
 # recording. The other two saved-profile scenarios cover independently selected
 # Locations roots and an existing Rust config that must win over upstream.
@@ -1240,6 +1372,7 @@ for i in $(seq 1 $((RECORD_SECONDS + 5))); do
         require_mapped_from_appimage "$OBS_PID" libobs.so libpipewire-0.3.so libpulse.so libglib-2.0.so libgio-2.0.so
         cat "/proc/$OBS_PID/maps" >"$OUT/obs-maps.txt"
         require_one_libsrt_mapped "$OBS_PID"
+        require_browser_running "$OBS_PID"
         MAPS_CHECKED=1
         # The main window with live sources and no first-run wizard: the
         # picture the AppStream metadata points at (#2132).

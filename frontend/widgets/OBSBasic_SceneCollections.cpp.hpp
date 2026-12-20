@@ -434,18 +434,7 @@ void OBSBasic::RefreshSceneCollectionCache()
 			continue;
 		}
 
-		OBSDataAutoRelease collectionData =
-			obs_data_create_from_json_file_safe(entry.path().u8string().c_str(), "bak");
-
-		std::string candidateName;
-		std::string collectionName = obs_data_get_string(collectionData, "name");
-
-		if (collectionName.empty()) {
-			candidateName = entry.path().stem().u8string();
-		} else {
-			candidateName = std::move(collectionName);
-		}
-
+		const auto candidateName = scene_collection::displayName(entry.path());
 		foundCollections.try_emplace(candidateName, candidateName, entry.path());
 	}
 

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rising Stars · OBS Rust</title>
+<link rel="icon" href="logo.png">
+<style>
+* { box-sizing:border-box; margin:0 }
+body { background:#141719; color:#fff9ed; font:17px/1.4 system-ui,sans-serif }
+main { max-width:820px; margin:auto; background:#202427; border-top:6px solid #ff803d }
+header, section, footer { padding:18px 28px }
+header { display:flex; gap:16px; align-items:center; background:linear-gradient(110deg,#182025,#283137) }
+header img { width:64px }
+h1 { font-size:clamp(26px,5vw,38px); line-height:1.1; letter-spacing:-.035em }
+small, footer { color:#c3cdd0; font: bold 14px/1.5 monospace; letter-spacing:.06em }
+small { color:#ffac71 }
+section { border-top:1px solid #444c50 }
+h2 { font-size:23px; color:#ffd170 }
+p { color:#c3cdd0; margin:3px 0 10px }
+a { color:inherit; text-underline-offset:4px }
+ul, ol { list-style:none; padding:0 }
+li { display:flex; align-items:center; gap:14px; padding:9px 0; font-weight:700 }
+li + li { border-top:1px solid #384146 }
+li a { min-width:0; overflow-wrap:anywhere }
+li strong { flex:none; margin-left:auto; color:#ffd170 }
+.avatar { flex:none; width:40px; height:40px; border-radius:50%; overflow:hidden; background:#465058;
+          display:grid; place-items:center }
+.avatar img { width:100%; height:100%; object-fit:cover }
+#welcome { background:#183433 }
+#welcome h2, #welcome strong { color:#83ead0 }
+.rank { min-width:2em; text-align:center; color:#ffd170; font:bold 20px monospace }
+footer { background:#171b1e; display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap }
+@media(max-width:540px) {
+  header, section, footer { padding:14px }
+  li { gap:7px; font-size:15px }
+  .avatar { width:30px; height:30px }
+  .rank { font-size:16px }
+  header img { width:48px }
+}
+</style>
+</head>
+<body>
+<main>
+  <header><img src="logo.png" alt=""><div><small>OBS RUST / CONTRIBUTORS</small><h1>Rising Stars</h1></div></header>
+  <section id="welcome" hidden>
+    <h2>Welcome aboard!</h2>
+    <p>First PRs merged in the last 7 days. Thanks for joining us!</p>
+    <ul></ul>
+  </section>
+  <section>
+    <h2>Last 48 hours</h2>
+    <p>Ranked by merged PRs during each contributor’s first 30 days.</p>
+    <ol></ol>
+    <a id="join" href="https://github.com/obs-rust/obs-studio/blob/master/CONTRIBUTING.md" hidden>Make your first contribution →</a>
+  </section>
+  <footer><span id="snapshot">Loading contributions…</span><a href="./#all">All contributors →</a></footer>
+</main>
+<script>
+function element(tag, text, className = "") {
+  const node = document.createElement(tag);
+  node.className = className;
+  node.textContent = text;
+  return node;
+}
+
+function row(person) {
+  const item = document.createElement("li");
+  const avatar = element("span", person.login.slice(0, 1).toUpperCase(), "avatar");
+  avatar.setAttribute("aria-hidden", "true");
+  if (person.avatar_url) {
+    const image = new Image();
+    image.alt = "";
+    image.onload = () => avatar.replaceChildren(image);
+    image.src = person.avatar_url;
+  }
+  const name = element("a", "@" + person.login);
+  name.href = "https://github.com/" + encodeURIComponent(person.login);
+  item.append(avatar, name);
+  return item;
+}
+
+async function render() {
+  const response = await fetch("leaderboard.json");
+  if (!response.ok) throw new Error(response.status);
+  const data = await response.json();
+  const welcome = document.querySelector("#welcome");
+  welcome.hidden = !data.welcome_aboard.length;
+  for (const person of data.welcome_aboard) {
+    const item = row(person);
+    const link = element("a", "PR #" + person.first_pr);
+    link.href = "https://github.com/" + data.repo + "/pull/" + person.first_pr;
+    const credit = document.createElement("strong");
+    credit.append(link);
+    item.append(credit);
+    welcome.querySelector("ul").append(item);
+  }
+  for (const person of data.rising_stars) {
+    const item = row(person);
+    item.prepend(element("span", "#" + person.rank, "rank"));
+    item.append(element("strong", person.recent_prs + (person.recent_prs === 1 ? " PR" : " PRs")));
+    document.querySelector("ol").append(item);
+  }
+  document.querySelector("#join").hidden = data.rising_stars.length > 0;
+  document.querySelector("#snapshot").textContent = "As of " + data.generated_at.slice(0,16).replace("T"," ") + " UTC";
+  document.body.dataset.ready = "true";
+}
+
+render().catch(error => {
+  document.querySelector("#snapshot").textContent = "Could not load contributions. Please try again.";
+  console.error(error);
+});
+</script>
+</body>
+</html>

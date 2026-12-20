@@ -129,9 +129,18 @@ pub trait Host {
     fn mixes_unlock(&self);
     fn mix_count(&self) -> usize;
     fn mix_view(&self, index: usize) -> Handle;
+    /// The mix's `video_t`, or 0 for a mix without a video.
+    fn mix_video(&self, index: usize) -> Handle;
     fn mix_clear_view(&self, index: usize);
-    /// Detaches every output holding one of the view's `video_t`s (#7015).
-    fn detach_outputs(&self, view: Handle);
+    fn outputs_lock(&self);
+    fn outputs_unlock(&self);
+    /// The first output in the core's list, or 0 for an empty list.
+    fn output_first(&self) -> Handle;
+    /// The output after `output` in the core's list, or 0 at the end.
+    fn output_next(&self, output: Handle) -> Handle;
+    /// `output->video`, or 0 for an output without a video.
+    fn output_video(&self, output: Handle) -> Handle;
+    fn output_set_video(&self, output: Handle, video: Handle);
     fn mix_info(&self, index: usize) -> Handle;
 }
 
@@ -273,6 +282,37 @@ pub fn add2<H: Host>(host: &H, view: Handle, ovi: Handle) -> Handle {
     host.mix_add(view, ovi)
 }
 
+/// `obs_view_detach_outputs`: detach every output that holds one of the
+/// view's `video_t`s, on the caller's thread (#6487, #7015). The mixes are
+/// collected under the mixes lock, and the matching outputs cleared under
+/// the outputs lock, one lock after the other, never nested.
+pub fn detach_outputs<H: Host>(host: &H, view: Handle) {
+    let mut videos = Vec::new();
+    host.mixes_lock();
+    for i in 0..host.mix_count() {
+        if host.mix_view(i) == view {
+            let video = host.mix_video(i);
+            if video != 0 {
+                videos.push(video);
+            }
+        }
+    }
+    host.mixes_unlock();
+
+    if videos.is_empty() {
+        return;
+    }
+    host.outputs_lock();
+    let mut output = host.output_first();
+    while output != 0 {
+        if videos.contains(&host.output_video(output)) {
+            host.output_set_video(output, 0);
+        }
+        output = host.output_next(output);
+    }
+    host.outputs_unlock();
+}
+
 /// `obs_view_remove`: detaches the outputs on the view's `video_t`s, then
 /// the view from every mix that renders it. The outputs are detached here,
 /// on the caller's thread, not when the graphics thread frees the mix
@@ -281,7 +321,7 @@ pub fn remove<H: Host>(host: &H, view: Handle) {
     if view == 0 {
         return;
     }
-    host.detach_outputs(view);
+    detach_outputs(host, view);
     host.mixes_lock();
     for i in 0..host.mix_count() {
         if host.mix_view(i) == view {

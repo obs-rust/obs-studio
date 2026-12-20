@@ -5,7 +5,10 @@ inputs:
     description: Lane name for the rollup in ci/cache_baseline.py
     required: true
   cache-dir:
-    description: zccache directory holding this job's journals, when the job's environment does not name it
+    description: >-
+      A standalone zccache directory the job used as its C/C++ compiler launcher.
+      Recorded apart from soldr's own store ($SOLDR_CACHE_DIR/cache/zccache), which
+      the headline counters always come from (#7243).
     required: false
     default: ''
   since:
@@ -14,6 +17,19 @@ inputs:
     default: ''
   setup-phase-summary:
     description: setup-soldr's setup-phase-summary output
+    required: false
+    default: ''
+  warm:
+    description: >-
+      Comma-separated counters (rust, native) a warm cache was restored for. An
+      error-mode floor in ci/cache-floors.toml only fails a job whose cache was warm (#7247).
+    required: false
+    default: ''
+  no-compile-reason:
+    description: >-
+      Why this run may legitimately compile nothing (a queue change with no Rust in
+      scope, a kept tree). Exempts a counter from its floor only when it recorded 0
+      compilations; soldr verdict replays are read from soldr itself (#7335).
     required: false
     default: ''
 runs:
@@ -31,10 +47,26 @@ runs:
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         args=(--output "$RUNNER_TEMP/cache-ledger/ledger.json" --summary "$GITHUB_STEP_SUMMARY" --lane "$CACHE_LEDGER_LANE")
-        [ -z "$CACHE_LEDGER_CACHE_DIR" ] || args+=(--cache-dir "$CACHE_LEDGER_CACHE_DIR")
+        [ -z "$CACHE_LEDGER_CACHE_DIR" ] || args+=(--native-cache-dir "$CACHE_LEDGER_CACHE_DIR")
         [ -z "$CACHE_LEDGER_SINCE" ] || args+=(--since "$CACHE_LEDGER_SINCE")
         [ -z "$CACHE_LEDGER_BASE" ] || args+=(--base-sha "$CACHE_LEDGER_BASE")
-        uv run --no-project ci/cache_ledger.py "${args[@]}" || echo "- cache ledger unavailable" >> "$GITHUB_STEP_SUMMARY"
+        uv run --no-project ci/cache_ledger.py "${args[@]}" || {
+          echo "::warning::cache ledger unavailable for lane $CACHE_LEDGER_LANE: ci/cache_ledger.py failed, so this job's cache hit rate is unrecorded"
+          echo "- cache ledger \`$CACHE_LEDGER_LANE\`: **unavailable** (see the job's warning)" >> "$GITHUB_STEP_SUMMARY"
+        }
+    # Not fail-open (#7247): an error-mode floor breach fails the job. Every
+    # floor is warn today; a lane flips after 10 green merge-group runs.
+    - name: Check cache floor 📉
+      shell: bash
+      env:
+        CACHE_LEDGER_LANE: ${{ inputs.lane }}
+        CACHE_LEDGER_WARM: ${{ inputs.warm }}
+        CACHE_LEDGER_NO_COMPILE_REASON: ${{ inputs.no-compile-reason }}
+      run: >-
+        uv run --no-project ci/cache_ledger.py --check-floor ci/cache-floors.toml
+        --record "$RUNNER_TEMP/cache-ledger/ledger.json" --lane "$CACHE_LEDGER_LANE"
+        --event "$GITHUB_EVENT_NAME" --warm "$CACHE_LEDGER_WARM"
+        --no-compile-reason "$CACHE_LEDGER_NO_COMPILE_REASON"
     - name: Upload cache ledger 📒
       continue-on-error: true
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

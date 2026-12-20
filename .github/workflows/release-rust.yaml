@@ -276,17 +276,26 @@ jobs:
 
       # Corrosion runs cargo inside the CMake build; same soldr as build-project.yaml.
       - name: Set up soldr 🦀
-        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
-          version: 0.9.68+patch.afb40697c387
+          version: 0.9.69
           build-cache: false
+          verify-compile-cache: warn
           prebuild-deps-flags: --release
           cache-key-suffix: ${{ matrix.os == 'linux' && 'linux-host-v3' || '' }}
-          save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
+          # PRs restore the remote tiers and never write them; master writes
+          # everything; a merge-queue run (its gh-readonly-queue ref) writes the
+          # fleet and S3 tiers, and auto keeps its Actions saves off (#7241).
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' && 'true' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && 'auto' || 'false' }}
           shims: true
           # Cross matrix legs add target std libraries after setup (#507/#969).
           solo-toolchain-cache: false
+          # Fleet cache (forge-ci/cache): the tier a merge_group run may publish
+          # to. Its service answers 503 until forge-ci/signal.forge-ci.com#301
+          # lands; every restore is then a logged miss and S3 serves the store.
+          fleet-cache: auto
+          fleet-cache-publish: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')) && 'auto' || 'off' }}
           # S3 remote cache: bucket forge-ci on DO Spaces nyc3; the 50G watermark is
           # enforced only on the merge_group singleton. No bucket/creds = feature off.
           s3-bucket: forge-ci
@@ -296,6 +305,8 @@ jobs:
         env:
           SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
           SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
+          FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
+          FLEET_CACHE_TOKEN: ${{ secrets.FLEET_CACHE_TOKEN }}
 
       # The x86_64 leg is cross-built on an arm64 runner: Corrosion builds
       # libobs-rust for x86_64-apple-darwin (libobs/cmake/rust-target.cmake),

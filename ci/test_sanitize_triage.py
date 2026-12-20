@@ -210,6 +210,20 @@ def triage_with(known, *leaks, tool="asan", test="test_x", summary=None):
         return code, stdout.getvalue()
 
 
+class IncompleteRunTest(unittest.TestCase):
+    """A pass that the job's time limit stopped reports what it ran (#7001)."""
+
+    def test_an_incomplete_run_says_so(self):
+        summary = "# incomplete: 5 tests to run\ntest_x exit=0\ntest_y exit=1\n"
+        _, text = triage(summary=summary)
+        self.assertIn("**Unit tests:** 1/2 clean", text)
+        self.assertIn("The run stopped early: 2 of 5 tests have a result.", text)
+
+    def test_a_complete_run_does_not(self):
+        _, text = triage()
+        self.assertNotIn("stopped early", text)
+
+
 class AnnotationTest(unittest.TestCase):
     """A failing triage names the report it acted on (#6128)."""
 

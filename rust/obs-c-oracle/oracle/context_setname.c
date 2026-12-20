@@ -275,7 +275,16 @@ void oracle_obs_context_data_setname_ht(struct obs_context_data *context, const 
 #include "libobs/obs-context-setname.c.h"
 #undef obs_context_data_setname_ht
 #undef obs_context_data_setname
+/* The setname adapter calls the runtime adapter's dup_name() and
+ * obs_context_deduplicate_name(); route them to this fixture's recorders, as
+ * the original did before they moved to obs-context-runtime-fields.c.h. */
+#define obs_context_runtime_dup_name cs_dup_name
+#define obs_context_runtime_deduplicate_name cs_deduplicate
+
 #include "context-setname-fields.inc"
+#undef obs_context_runtime_deduplicate_name
+#undef obs_context_runtime_dup_name
+
 #undef obs_context_deduplicate_name
 #undef dup_name
 #undef blog

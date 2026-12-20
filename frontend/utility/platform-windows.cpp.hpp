@@ -196,6 +196,13 @@ bool IsAlwaysOnTop(QWidget *window)
 	return (exStyle & WS_EX_TOPMOST) != 0;
 }
 
+void MoveWindowToCurrentDesktop(QWidget *) {}
+void StorePlatformActivationToken(const QString &) {}
+bool ActivatePlatformWindow(QWidget *, const QString &)
+{
+	return false;
+}
+
 void SetAlwaysOnTop(QWidget *window, bool enable)
 {
 	HWND hwnd = (HWND)window->winId();
@@ -520,6 +527,11 @@ void SetApplicationIcon()
 }
 
 void InitPlatformDisplay() {}
+
+QString GetPlatformForeignDisplay()
+{
+	return {};
+}
 
 bool GetPlatformHotkeyOverride(int, obs_key_t &, bool &)
 {

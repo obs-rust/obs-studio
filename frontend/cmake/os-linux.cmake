@@ -45,6 +45,8 @@ macro(obs_frontend_platform_sources)
       $<$<BOOL:${OBS_NVENC_TEST_NAME}>:OBS_NVENC_TEST_NAME="${OBS_NVENC_TEST_NAME}">
   )
   target_link_libraries(obs-studio PRIVATE Qt::DBus)
+  find_package(XCB REQUIRED XCB)
+  target_link_libraries(obs-studio PRIVATE XCB::XCB)
 
   find_package(Libpci REQUIRED)
   target_link_libraries(obs-studio PRIVATE Libpci::pci)

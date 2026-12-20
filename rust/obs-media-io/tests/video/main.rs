@@ -1,5 +1,6 @@
 //! obs-media-io integration tests: video (one module per former tests/*.rs file, #968).
 
+pub(crate) mod alloc_count;
 mod format_conversion;
 mod format_conversion_blocks;
 mod format_conversion_decompress_rows;

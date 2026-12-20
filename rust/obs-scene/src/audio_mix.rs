@@ -114,3 +114,34 @@ pub fn mix_add_zipped(out: &mut [f32], input: &[f32]) {
         *sample += value;
     }
 }
+
+/// Batched [`mix_add`] over multiple `(out, input)` plane pairs with a single
+/// CPU feature dispatch.
+pub fn mix_add_planes(planes: &mut [(&mut [f32], &[f32])]) {
+    crate::platform::mix_add_planes(planes.iter_mut().map(|(out, input)| (&mut **out, *input)));
+}
+
+/// Batched [`mix_with_buf`] over multiple `(out, input)` plane pairs sharing
+/// `gain`, with a single CPU feature dispatch.
+pub fn mix_with_buf_planes(planes: &mut [(&mut [f32], &[f32])], gain: &[f32]) {
+    crate::platform::mix_with_buf_planes(
+        planes.iter_mut().map(|(out, input)| (&mut **out, *input)),
+        gain,
+    );
+}
+
+/// Zero-copy iterator variant of [`mix_add_planes`] for FFI callers.
+pub(crate) fn mix_add_planes_iter<'a, I>(planes: I)
+where
+    I: IntoIterator<Item = (&'a mut [f32], &'a [f32])>,
+{
+    crate::platform::mix_add_planes(planes);
+}
+
+/// Zero-copy iterator variant of [`mix_with_buf_planes`] for FFI callers.
+pub(crate) fn mix_with_buf_planes_iter<'a, I>(planes: I, gain: &[f32])
+where
+    I: IntoIterator<Item = (&'a mut [f32], &'a [f32])>,
+{
+    crate::platform::mix_with_buf_planes(planes, gain);
+}

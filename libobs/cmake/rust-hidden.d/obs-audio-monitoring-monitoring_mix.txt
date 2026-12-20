@@ -1,6 +1,7 @@
-# monitoring-mix.c.h and monitoring-mix-period.c.h: the low-latency
-# monitoring mix calls these Rust shims inside libobs
-# (audio-monitoring/monitoring-mix.h and monitoring-mix-period.h, no EXPORT).
+# monitoring-mix.c.h, monitoring-mix-period.c.h and
+# monitoring-mix-outputs.c.h: the low-latency monitoring mix calls these Rust
+# shims inside libobs (audio-monitoring/monitoring-mix.h,
+# monitoring-mix-period.h and monitoring-mix-outputs.h, no EXPORT).
 obs_monitoring_mix_source_create
 obs_monitoring_mix_source_destroy
 obs_monitoring_mix_source_push
@@ -23,3 +24,9 @@ obs_monitoring_mix_period_get
 obs_monitoring_mix_period_acquire
 obs_monitoring_mix_period_release
 obs_monitoring_mix_period_hw_clocks
+# monitoring-mix-outputs.c.h (#7364).
+obs_monitoring_mix_outputs_create
+obs_monitoring_mix_outputs_destroy
+obs_monitoring_mix_outputs_connect
+obs_monitoring_mix_outputs_disconnect
+obs_monitoring_mix_outputs_dispatch

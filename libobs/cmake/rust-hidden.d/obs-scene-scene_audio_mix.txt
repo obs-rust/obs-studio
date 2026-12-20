@@ -3,3 +3,4 @@
 # hidden the same way.
 obs_scene_audio_mix_with_buf
 obs_scene_audio_mix_add
+obs_scene_audio_mix_planes

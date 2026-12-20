@@ -11,3 +11,6 @@ obs_view_set_channel
 obs_view_clear_channels
 # obs.c's obs_main_view_free() frees the Rust state a main view would leak.
 obs_view_state_free
+# obs-view-detach-outputs.c.h (#7366): obs_view_remove()'s first step; the
+# C reference defines the same name, the hybrid calls the Rust export.
+obs_view_detach_outputs

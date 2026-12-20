@@ -11,7 +11,7 @@
 
 static inline bool async_tick_deinterlacing_enabled(const struct obs_source *source)
 {
-	return source->deinterlace_mode != OBS_DEINTERLACE_MODE_DISABLE;
+	return os_atomic_load_long(&source->deinterlace_mode) != OBS_DEINTERLACE_MODE_DISABLE;
 }
 #define deinterlacing_enabled async_tick_deinterlacing_enabled
 #define MAX_ASYNC_FRAMES OBS_SOURCE_FRAME_COPY_MAX_ASYNC_FRAMES
@@ -86,8 +86,13 @@ void async_tick(obs_source_t *source)
 
 	pthread_mutex_lock(&source->async_mutex);
 
-	if (obs_source_video_tick_async_route(deinterlacing_enabled(source)) ==
-	    OBS_SOURCE_VIDEO_TICK_ASYNC_DEINTERLACE) {
+	/* Read once: async_mutex does not guard the mode, and a switch on
+	 * another thread during the tick must not give the two steps below
+	 * different modes (obs-rust/obs-studio#7385). */
+	const bool deinterlace = obs_source_video_tick_async_route(deinterlacing_enabled(source)) ==
+				 OBS_SOURCE_VIDEO_TICK_ASYNC_DEINTERLACE;
+
+	if (deinterlace) {
 		deinterlace_process_last_frame(source, sys_time);
 	} else {
 		if (source->cur_async_frame) {
@@ -100,7 +105,7 @@ void async_tick(obs_source_t *source)
 
 	source->last_sys_timestamp = sys_time;
 
-	if (obs_source_video_tick_async_route(deinterlacing_enabled(source)) == OBS_SOURCE_VIDEO_TICK_ASYNC_DEINTERLACE)
+	if (deinterlace)
 		filter_frame(source, &source->prev_async_frame);
 	filter_frame(source, &source->cur_async_frame);
 

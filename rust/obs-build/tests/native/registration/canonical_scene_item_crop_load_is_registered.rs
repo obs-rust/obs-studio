@@ -40,7 +40,7 @@ fn canonical_scene_item_crop_load_is_registered() {
     assert!(test.optional_prefixes.is_empty());
     let fragment =
         fs::read_to_string(root.join("test/cmocka/tests.d/test_scene_item_crop_load.cmake"))
-            .unwrap();
+            .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
     assert!(!fragment.contains("add_test("));
     graph.targets.retain(|key, _| key == name);

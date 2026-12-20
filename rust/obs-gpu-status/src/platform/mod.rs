@@ -215,7 +215,7 @@ cfg_select! {
         /// GPUs on this machine: the sysfs/`/dev/dri` tree, then `nvidia-smi`.
         pub fn system_devices() -> Vec<GpuDevice> {
             let mut devices = crate::detect_devices(std::path::Path::new("/"));
-            crate::merge_devices(&mut devices, crate::query_nvidia_smi());
+            crate::merge_devices(&mut devices, crate::nvidia_smi_devices());
             devices
         }
 
@@ -270,7 +270,7 @@ cfg_select! {
         /// (obs-rust/obs-studio#942).
         pub fn system_devices() -> Vec<GpuDevice> {
             let mut devices = crate::dxgi::devices_from_dxgi(&windows::dxgi_adapters());
-            crate::merge_devices(&mut devices, crate::query_nvidia_smi());
+            crate::merge_devices(&mut devices, crate::nvidia_smi_devices());
             devices
         }
 
@@ -358,7 +358,7 @@ cfg_select! {
         }
         /// GPUs on this machine: only `nvidia-smi` is consulted.
         pub fn system_devices() -> Vec<GpuDevice> {
-            crate::query_nvidia_smi()
+            crate::nvidia_smi_devices()
         }
 
         /// The render adapter is not known on this platform.

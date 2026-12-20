@@ -14,10 +14,13 @@
       "cpp_standard": "17",
       "qt": {
         "uic": [
-          "frontend/forms/AutoConfigStartPage.ui"
+          "frontend/forms/AutoConfigStartPage.ui",
+          "frontend/forms/AutoConfigTestPage.ui",
+          "frontend/forms/AutoConfigVideoPage.ui"
         ]
       },
       "definitions": [
+        "LATENCY_HELP_FILE=\"${source}/docs/latency-and-buffering.md\"",
         "FRONTEND_LOCALE=\"${source}/frontend/data/locale/en-US.ini\""
       ],
       "libraries": [

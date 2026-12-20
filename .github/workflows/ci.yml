@@ -94,12 +94,17 @@ jobs:
   # 120 s, 256 MiB, 0.5 CPU, no Docker or LAN) so the decision never waits in
   # the hosted queue (#5376). Kill switches: unset FORGE_POOL_LABELS (heavy
   # jobs hosted), unset FORGE_QUICK_LABELS (this job on ubuntu-latest).
+  # With FORGE_POOL_LABELS unset the job skips outright and takes no runner:
+  # its only step would skip anyway, and the empty runner hop sat in series
+  # in front of every queue run (#7257). A skipped job's heavy-labels is
+  # empty, the hosted fallback; every dependent overrides the implicit
+  # success() (!cancelled()/always()) or needs pool labels itself.
   select-mq-runner:
     name: Select Merge Queue Runner
     permissions: {}
     # Same-repo PRs use the pool too (operator, 2026-11-28); fork PRs never
-    # reach self-hosted runners.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # reach self-hosted runners. Push, schedule and manual runs stay hosted.
+    if: vars.FORGE_POOL_LABELS != '' && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 2
     outputs:
@@ -337,7 +342,10 @@ jobs:
           if-no-files-found: error
 
   tier2-setup-consumer:
-    if: ${{ !inputs.native-cache-measurement-only }}
+    # Skips with the producer (below), but never with the producer's own
+    # gated ancestors (reserve-event-data, select-mq-runner): a bare
+    # condition's implicit success() covers those too (#7260).
+    if: ${{ always() && !cancelled() && needs.tier2-setup-producer.result == 'success' && !inputs.native-cache-measurement-only }}
     name: Tier 2 Setup (${{ matrix.variant }}, trial ${{ matrix.trial }})
     # Reads the producer's tier2-setup-metadata/-image artifacts, so the
     # cascade from a skipped producer is required, not accidental (WF-004,
@@ -651,4 +659,4 @@ jobs:
       - name: Sweep Caches 🧹
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: uvx --from git+https://github.com/zackees/ci.yml@24362f3e60248ebe72ffd261e5585640228cbc5d ci-lint cache janitor --repo . --default-branch master
+        run: uvx --from git+https://github.com/forge-ci/ci.yml@24362f3e60248ebe72ffd261e5585640228cbc5d ci-lint cache janitor --repo . --default-branch master

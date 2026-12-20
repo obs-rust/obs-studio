@@ -51,9 +51,9 @@ class HostedRunnerRoutingTest(unittest.TestCase):
         job = self.job('ci.yml', 'select-mq-runner')
         step = job.split('      - name: Select Pool or Hosted\n', 1)[1]
         # merge_group and same-repo PRs with FORGE_POOL_LABELS set ask the pool;
-        # fork PRs never run the job.
-        self.assertIn("    if: github.event_name != 'pull_request' || "
-                      "github.event.pull_request.head.repo.full_name == github.repository\n", job)
+        # fork PRs never run the job, nor does anything while the pool is unset.
+        self.assertIn("    if: vars.FORGE_POOL_LABELS != '' && ", job)
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository))\n", job)
         self.assertIn("        if: (github.event_name == 'merge_group' || github.event_name == 'pull_request') "
                       "&& vars.FORGE_POOL_LABELS != ''\n", step)
         self.assertIn('        continue-on-error: true\n', step)
@@ -63,6 +63,38 @@ class HostedRunnerRoutingTest(unittest.TestCase):
         self.assertIn('    permissions: {}\n', job)
         self.assertNotIn('secrets.', job)
         self.assertNotIn('token:', job)
+
+    def test_selector_takes_no_runner_while_the_pool_is_unset(self):
+        # #7257: with FORGE_POOL_LABELS unset the selector's only step skips,
+        # yet the job still waited for a hosted runner in front of every queue
+        # run (median 22 s, p90 230 s, max 942 s). Gate the job itself on the
+        # pool: a skipped job takes no runner and leaves heavy-labels empty,
+        # the hosted fallback every consumer already handles.
+        job = self.job('ci.yml', 'select-mq-runner')
+        self.assertIn(
+            "    if: vars.FORGE_POOL_LABELS != '' && (github.event_name == 'merge_group' || "
+            "(github.event_name == 'pull_request' && "
+            "github.event.pull_request.head.repo.full_name == github.repository))\n", job)
+
+    def test_selector_dependents_survive_a_skipped_selector(self):
+        # A bare `if:` carries an implicit success(), which a skipped need
+        # fails. Every direct dependent either overrides it (!cancelled() or
+        # always()) or only runs when the selector chose the pool.
+        path = Path(__file__).resolve().parent.parent / '.github/workflows/ci.yml'
+        blocks = re.findall(r'^  ([a-z0-9-]+):\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)', path.read_text(), re.S | re.M)
+        dependents = 0
+        for name, body in blocks:
+            needs = re.search(r'^    needs: (.+)$', body, re.M)
+            if not needs or 'select-mq-runner' not in needs.group(1):
+                continue
+            dependents += 1
+            with self.subTest(job=name):
+                cond = re.search(r'^    if: (.*?)(?=^    [a-z-]+:)', body, re.S | re.M).group(1)
+                if name == 'reserve-event-data':
+                    self.assertIn("needs.select-mq-runner.outputs.heavy-labels != ''", cond)
+                else:
+                    self.assertTrue('!cancelled()' in cond or 'always()' in cond, cond)
+        self.assertGreaterEqual(dependents, 8)
 
     def test_queue_selector_uses_forge_quick_with_kill_switch(self):
         # merge_group and PR selection leave the hosted queue (#5376); an empty
@@ -166,7 +198,7 @@ class HostedRunnerRoutingTest(unittest.TestCase):
                      'rust-tests-macos-build', 'rust-linux-tier2-build', 'rust-tier2-macos-build'):
             with self.subTest(job=name):
                 job = self.job(workflow, name)
-                self.assertIn('uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7', job)
+                self.assertIn('uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d', job)
                 self.assertIn(
                     "SETUP_SOLDR_PERSISTENT_CHECKPOINT: ${{ runner.environment == 'self-hosted' && 'boot' || '' }}",
                     job,

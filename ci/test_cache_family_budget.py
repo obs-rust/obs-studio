@@ -106,8 +106,10 @@ class CacheFamilyBudgetTest(unittest.TestCase):
     def test_cook_shapes_hold_the_measured_layers(self):
         # A footprint below the live layers makes the janitor evict one layer on
         # each queue run, and the next master push saves it again (#2661).
-        # Largest layers measured on 2026-11-03, with 10% growth room.
-        measured = {"linux": 1_198_393_428, "macos": 774_110_518, "windows": 948_412_075}
+        # Largest layers measured with 10% growth room. The v3 layers of
+        # 2026-11-03 were 1.20 GB / 0.77 GB / 0.95 GB; the v4 layers
+        # (setup-soldr#513 capture boundary) measured on 2026-12-19 (#7241):
+        measured = {"linux": 44_714_074, "macos": 24_136_298, "windows": 62_456_670}
         shapes = tomllib.loads(CI_TOML.read_text())["cache"]["family"]["deps"]["shapes"]
         for shape, size in measured.items():
             with self.subTest(shape=shape):
@@ -120,6 +122,54 @@ class CacheFamilyBudgetTest(unittest.TestCase):
         for key in ("soldr-verdict-v1-clippy-ws-abc", "soldr-verdict-manifest-v1-abc-1-1"):
             with self.subTest(key=key):
                 self.assertTrue(any(f.get("prefix") and key.startswith(f["prefix"]) for f in families.values()))
+
+    def test_setup_soldr_layers_have_a_family(self):
+        # setup-soldr saves these; without a family the janitor deletes
+        # them as undeclared (CACHE-001) on every sweep, so the catalogue layer
+        # never serves a restore and the toolchain identity check finds no
+        # record (#7241, janitor job 155834670634). setup-soldr 954269f
+        # (forge-ci/setup-soldr#821) replaced the v1 catalogue key with a
+        # digest-set bundle and a per-job plan, both naming host or container.
+        families = tomllib.loads(CI_TOML.read_text())["cache"]["family"]
+        for key in (
+            "setup-soldr-catalogue-v2-linux-x64-glibc-host-s0123456789abcdef",
+            "setup-soldr-catalogue-v2-linux-x64-glibc-container-s0123456789abcdef",
+            "setup-soldr-catalogue-plan-v1-linux-x64-glibc-host-j0123456789abcdef-soldr0.9.69-gsource-882da61a2f59-s0123456789abcdef",
+            "solo-identity-v1-solo-toolchain-v4-linux-x64-glibc-rustcnightly-2026-11-13-cb6b9e404-tnone",
+        ):
+            with self.subTest(key=key):
+                self.assertTrue(any(f.get("prefix") and key.startswith(f["prefix"]) for f in families.values()))
+
+    def test_tiny_by_design_families_declare_a_floor(self):
+        # The pinned ci-lint deletes any entry of 1024 B or less as poisoned
+        # (CACHE-005) unless its family declares `min`. Verdicts (about 600-1400 B)
+        # and solo-identity records (about 270 B) are that small by design:
+        # janitor job 155857411922 deleted 36 verdicts and the only identity
+        # record that way.
+        families = tomllib.loads(CI_TOML.read_text())["cache"]["family"]
+        # A setup-soldr catalogue plan (forge-ci/setup-soldr#821) is a short
+        # JSON list of digests, a few hundred bytes compressed.
+        for name in ("soldr-verdict", "solo-identity", "setup-soldr-catalogue-plan"):
+            with self.subTest(family=name):
+                self.assertEqual(families[name].get("min"), "0B")
+
+    def test_families_hold_their_live_entries_with_growth_room(self):
+        # A ceiling under the live entry undercounts the budget; one far above
+        # it reserves space no restore reads (deps declared 3.4 GiB against
+        # 131 MB of live layers). Entries that share a shape add up.
+        families = tomllib.loads(CI_TOML.read_text())["cache"]["family"]
+        snapshot = json.loads((FIXTURES / "cache-family-live-entries.json").read_text())
+        groups: dict[tuple[str, str], int] = {}
+        for entry in snapshot["entries"]:
+            group = (entry["family"], entry.get("shape") or entry["key"])
+            groups[group] = groups.get(group, 0) + entry["size_in_bytes"]
+        for (name, shape), live in groups.items():
+            with self.subTest(family=name, shape=shape):
+                self.assertIn(name, families)
+                family = families[name]
+                ceiling = parse_size(family["shapes"][shape]["max"] if shape in family.get("shapes", {}) else family["max"])
+                self.assertGreaterEqual(ceiling, 1.25 * live)
+                self.assertLessEqual(ceiling, 4 * live)
 
     def test_budget_is_the_repository_cap(self):
         config = tomllib.loads(CI_TOML.read_text())

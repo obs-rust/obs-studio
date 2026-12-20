@@ -450,6 +450,10 @@ pub fn build_c_tests(
         ),
         ("OBS::native-test-cmocka".into(), cmocka_interface.into()),
         (
+            "jansson::jansson".into(),
+            graph::Dependency::package(&build.target, "jansson")?,
+        ),
+        (
             "m".into(),
             graph::Dependency {
                 link_options: crate::platform::native_test_math_options(&build.target),
@@ -496,6 +500,25 @@ pub fn build_c_tests(
     // header search (including CFLAGS/CPATH). Uthash is header-only and already
     // required by the built core; it contributes no artifact or link flags.
     interfaces.insert("Uthash::Uthash".into(), graph::Dependency::default());
+    if options.filters {
+        // This builder has no obs-filters-plugin archive, so the DSP the
+        // hybrid takes from Rust comes from its C reference here, as
+        // OBS::happy-eyeballs does. CMake's Tier 2 links the Rust staticlib.
+        let dsp = SharedLibrary {
+            name: "obs-filters-dsp-c-reference".into(),
+            sources: vec![root.join("plugins/obs-filters/build/obs-filters.dsp-c-reference+.h.c")],
+            include_dirs: vec![root.clone()],
+            ..SharedLibrary::default()
+        };
+        interfaces.insert(
+            "OBS::filters-dsp".into(),
+            graph::Dependency {
+                artifacts: vec![build.static_library(&dsp)?],
+                include_dirs: vec![root.clone()],
+                ..Default::default()
+            },
+        );
+    }
     if options.pipewire {
         let mut dependency = SharedLibrary::default();
         add_package(&mut dependency, &build.target, "libpipewire-0.3")?;
@@ -578,9 +601,6 @@ pub fn build_c_tests(
                 },
             );
         }
-        let mut jansson = SharedLibrary::default();
-        add_package(&mut jansson, &build.target, "jansson")?;
-        interfaces.insert("jansson::jansson".into(), jansson.into());
         for name in ["crypt32", "iphlpapi", "winmm", "ws2_32"] {
             interfaces.insert(
                 name.into(),

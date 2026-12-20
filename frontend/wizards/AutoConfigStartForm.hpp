@@ -3,26 +3,43 @@
 #include "../utility/AutoConfigPolicy.hpp"
 #include "ui_AutoConfigStartPage.h"
 
+#include <QSignalBlocker>
+
 namespace AutoConfigPolicy {
 
+inline Usage startUsage(const Ui_AutoConfigStartPage &ui)
+{
+	return {ui.streaming->isChecked(), ui.recording->isChecked(), ui.virtualCam->isChecked()};
+}
+
 // Share the form bindings with the offscreen test without starting OBSBasic.
-template<typename Select>
-void setupStartForm(Ui_AutoConfigStartPage &ui, QWizardPage *page, bool virtualCamera, Select select)
+inline void setupStartForm(Ui_AutoConfigStartPage &ui, QWizardPage *page, bool virtualCamera)
 {
 	ui.setupUi(page);
-	auto bind = [page, select](QRadioButton *button, QLabel *description, Type type) {
-		description->setText(QCoreApplication::translate("AutoConfigStartPage", route(type).description));
+	const auto bind = [](QCheckBox *button, QLabel *description, const char *key) {
+		description->setText(QCoreApplication::translate("AutoConfigStartPage", key));
 		button->setAccessibleDescription(description->text());
-		QObject::connect(button, &QRadioButton::clicked, page, [select, type] { select(type); });
 	};
-
-	bind(ui.streaming, ui.streamingDescription, Type::Streaming);
-	bind(ui.recording, ui.recordingDescription, Type::Recording);
+	bind(ui.streaming, ui.streamingDescription, "Basic.AutoConfig.StartPage.WillStream.Description");
+	bind(ui.recording, ui.recordingDescription, "Basic.AutoConfig.StartPage.WillRecord.Description");
+	bind(ui.virtualCam, ui.virtualCamDescription, "Basic.AutoConfig.StartPage.VirtualCam.Description");
 	ui.virtualCam->setVisible(virtualCamera);
 	ui.virtualCamDescription->setVisible(virtualCamera);
-	if (virtualCamera) {
-		bind(ui.virtualCam, ui.virtualCamDescription, Type::VirtualCam);
-	}
+
+	QObject::connect(ui.streaming, &QCheckBox::toggled, page, &QWizardPage::completeChanged);
+	QObject::connect(ui.recording, &QCheckBox::toggled, page, &QWizardPage::completeChanged);
+	QObject::connect(ui.virtualCam, &QCheckBox::toggled, page, [&ui, page, prior = Usage{}](bool checked) mutable {
+		const QSignalBlocker blockStream(ui.streaming);
+		const QSignalBlocker blockRecord(ui.recording);
+		if (checked) {
+			prior = startUsage(ui);
+		}
+		ui.streaming->setChecked(!checked && prior.stream);
+		ui.recording->setChecked(!checked && prior.record);
+		ui.streaming->setEnabled(!checked);
+		ui.recording->setEnabled(!checked);
+		emit page->completeChanged();
+	});
 }
 
 } // namespace AutoConfigPolicy

@@ -33,219 +33,6 @@ bool obs_init_gpu_conversion(struct obs_core_video_mix *video);
 bool obs_init_gpu_copy_surfaces(struct obs_core_video_mix *video, size_t i);
 bool obs_init_textures(struct obs_core_video_mix *video);
 
-static const char *shader_comp_name = "shader compilation";
-static const char *obs_init_graphics_name = "obs_init_graphics";
-static int obs_init_graphics(struct obs_video_info *ovi)
-{
-	struct obs_core_video *video = &obs->video;
-	uint8_t transparent_tex_data[2 * 2 * 4] = {0};
-	const uint8_t *transparent_tex = transparent_tex_data;
-	struct gs_sampler_info point_sampler = {0};
-	bool success = true;
-	int errorcode;
-
-	profile_start(obs_init_graphics_name);
-
-	errorcode = gs_create(&video->graphics, ovi->graphics_module, ovi->adapter);
-	if (errorcode != GS_SUCCESS) {
-		profile_end(obs_init_graphics_name);
-
-		switch (errorcode) {
-		case GS_ERROR_MODULE_NOT_FOUND:
-			return OBS_VIDEO_MODULE_NOT_FOUND;
-		case GS_ERROR_NOT_SUPPORTED:
-			return OBS_VIDEO_NOT_SUPPORTED;
-		default:
-			return OBS_VIDEO_FAIL;
-		}
-	}
-
-	/* From here on libobs reports its GPU resources (#6087); the ones
-	 * gs_create() made are never counted. */
-	video->graphics->memory_hook = &gpu_memory_hook;
-
-	/* The levels obs_get_video_sdr_white_level() and
-	 * obs_get_video_hdr_nominal_peak_level() report until
-	 * obs_set_video_levels() is called (#2209). */
-	video->sdr_white_level = 300.f;
-	video->hdr_nominal_peak_level = 1000.f;
-
-	profile_start(shader_comp_name);
-	gs_enter_context(video->graphics);
-
-	char *filename = obs_find_data_file("default.effect");
-	video->default_effect = gs_effect_create_from_file(filename, NULL);
-	bfree(filename);
-
-	if (gs_get_device_type() == GS_DEVICE_OPENGL) {
-		filename = obs_find_data_file("default_rect.effect");
-		video->default_rect_effect = gs_effect_create_from_file(filename, NULL);
-		bfree(filename);
-	}
-
-	filename = obs_find_data_file("opaque.effect");
-	video->opaque_effect = gs_effect_create_from_file(filename, NULL);
-	bfree(filename);
-
-	filename = obs_find_data_file("solid.effect");
-	video->solid_effect = gs_effect_create_from_file(filename, NULL);
-	bfree(filename);
-
-	filename = obs_find_data_file("repeat.effect");
-	video->repeat_effect = gs_effect_create_from_file(filename, NULL);
-	bfree(filename);
-
-	filename = obs_find_data_file("format_conversion.effect");
-	video->conversion_effect = gs_effect_create_from_file(filename, NULL);
-	bfree(filename);
-
-	filename = obs_find_data_file("bicubic_scale.effect");
-	video->bicubic_effect = gs_effect_create_from_file(filename, NULL);
-	bfree(filename);
-
-	filename = obs_find_data_file("lanczos_scale.effect");
-	video->lanczos_effect = gs_effect_create_from_file(filename, NULL);
-	bfree(filename);
-
-	filename = obs_find_data_file("area.effect");
-	video->area_effect = gs_effect_create_from_file(filename, NULL);
-	bfree(filename);
-
-	filename = obs_find_data_file("bilinear_lowres_scale.effect");
-	video->bilinear_lowres_effect = gs_effect_create_from_file(filename, NULL);
-	bfree(filename);
-
-	filename = obs_find_data_file("premultiplied_alpha.effect");
-	video->premultiplied_alpha_effect = gs_effect_create_from_file(filename, NULL);
-	bfree(filename);
-
-	point_sampler.max_anisotropy = 1;
-	video->point_sampler = gs_samplerstate_create(&point_sampler);
-
-	obs->video.transparent_texture = gs_texture_create(2, 2, GS_RGBA, 1, &transparent_tex, 0);
-
-	if (!video->default_effect)
-		success = false;
-	if (gs_get_device_type() == GS_DEVICE_OPENGL) {
-		if (!video->default_rect_effect)
-			success = false;
-	}
-	if (!video->opaque_effect)
-		success = false;
-	if (!video->solid_effect)
-		success = false;
-	if (!video->conversion_effect)
-		success = false;
-	if (!video->premultiplied_alpha_effect)
-		success = false;
-	if (!video->transparent_texture)
-		success = false;
-	if (!video->point_sampler)
-		success = false;
-
-	gs_leave_context();
-	profile_end(shader_comp_name);
-	profile_end(obs_init_graphics_name);
-
-	return success ? OBS_VIDEO_SUCCESS : OBS_VIDEO_FAIL;
-}
-
-static int obs_init_video_mix(struct obs_video_info *ovi, struct obs_core_video_mix *video)
-{
-	struct video_output_info vi;
-
-	pthread_mutex_init_value(&video->gpu_encoder_mutex);
-	pthread_mutex_init_value(&video->gpu_encoder_lifecycle_mutex);
-
-	make_video_info(&vi, ovi);
-	video->ovi = *ovi;
-
-	/* main view graphics thread drives all frame output,
-	 * so share FPS settings for aux views */
-	pthread_mutex_lock(&obs->video.mixes_mutex);
-	size_t num = obs->video.mixes.num;
-	if (num && obs->data.main_canvas->mix) {
-		struct obs_video_info main_ovi = obs->data.main_canvas->mix->ovi;
-		video->ovi.fps_num = main_ovi.fps_num;
-		video->ovi.fps_den = main_ovi.fps_den;
-	}
-	pthread_mutex_unlock(&obs->video.mixes_mutex);
-
-	video->gpu_conversion = ovi->gpu_conversion;
-	video->gpu_was_active = false;
-	video->raw_was_active = false;
-	video->was_active = false;
-
-	set_video_matrix(video, &vi);
-
-	int errorcode = video_output_open(&video->video, &vi);
-	if (errorcode != VIDEO_OUTPUT_SUCCESS) {
-		if (errorcode == VIDEO_OUTPUT_INVALIDPARAM) {
-			blog(LOG_ERROR, "Invalid video parameters specified");
-			return OBS_VIDEO_INVALID_PARAM;
-		} else {
-			blog(LOG_ERROR, "Could not open video output");
-		}
-		return OBS_VIDEO_FAIL;
-	}
-
-	if (pthread_mutex_init(&video->gpu_encoder_mutex, NULL) != 0) {
-		blog(LOG_ERROR, "Could not initialize GPU encoder mutex");
-		goto fail_video_output;
-	}
-	if (pthread_mutex_init(&video->gpu_encoder_lifecycle_mutex, NULL) != 0) {
-		blog(LOG_ERROR, "Could not initialize GPU encoder lifecycle mutex");
-		goto fail_gpu_encoder_mutex;
-	}
-	if (pthread_cond_init(&video->gpu_encoder_teardown_cond, NULL) != 0) {
-		blog(LOG_ERROR, "Could not initialize GPU encoder teardown condition variable");
-		goto fail_gpu_encoder_lifecycle_mutex;
-	}
-	video->gpu_encoder_tearing_down = false;
-
-	gs_enter_context(obs->video.graphics);
-
-	if (video->gpu_conversion && !obs_init_gpu_conversion(video)) {
-		gs_leave_context();
-		obs_free_render_textures(video);
-		blog(LOG_ERROR, "Could not initialize GPU video conversion textures");
-		goto fail_gpu_encoder_teardown_cond;
-	}
-	if (!obs_init_textures(video)) {
-		gs_leave_context();
-		obs_free_render_textures(video);
-		blog(LOG_ERROR, "Could not initialize video mix textures");
-		goto fail_gpu_encoder_teardown_cond;
-	}
-
-	gs_leave_context();
-
-	return OBS_VIDEO_SUCCESS;
-
-fail_gpu_encoder_teardown_cond:
-	pthread_cond_destroy(&video->gpu_encoder_teardown_cond);
-fail_gpu_encoder_lifecycle_mutex:
-	pthread_mutex_destroy(&video->gpu_encoder_lifecycle_mutex);
-	pthread_mutex_init_value(&video->gpu_encoder_lifecycle_mutex);
-fail_gpu_encoder_mutex:
-	pthread_mutex_destroy(&video->gpu_encoder_mutex);
-	pthread_mutex_init_value(&video->gpu_encoder_mutex);
-fail_video_output:
-	video_output_close(video->video);
-	video->video = NULL;
-	return OBS_VIDEO_FAIL;
-}
-
-struct obs_core_video_mix *obs_create_video_mix(struct obs_video_info *ovi)
-{
-	struct obs_core_video_mix *video = bzalloc(sizeof(struct obs_core_video_mix));
-	if (obs_init_video_mix(ovi, video) != OBS_VIDEO_SUCCESS) {
-		bfree(video);
-		video = NULL;
-	}
-	return video;
-}
-
 bool restore_canvases(void)
 {
 	bool success = true;
@@ -298,6 +85,8 @@ static void obs_free_render_textures(struct obs_core_video_mix *video)
 		}
 	}
 
+	gs_texrender_destroy(video->backdrop_texture);
+	video->backdrop_texture = NULL;
 	gs_texture_destroy(video->render_texture);
 
 	for (size_t c = 0; c < NUM_CHANNELS; c++) {
@@ -312,8 +101,10 @@ static void obs_free_render_textures(struct obs_core_video_mix *video)
 	}
 
 	gs_texture_destroy(video->output_texture);
+	gs_texture_destroy(video->lanczos_temp_texture);
 	video->render_texture = NULL;
 	video->output_texture = NULL;
+	video->lanczos_temp_texture = NULL;
 
 	gs_leave_context();
 }
@@ -361,16 +152,6 @@ void obs_main_view_free(struct obs_view *view)
 		if (unfreed)                                                         \
 			blog(LOG_INFO, "\t%d " #type "(s) were remaining", unfreed); \
 	} while (false)
-
-void obs_wait_for_queued_destroys(void)
-{
-	os_task_queue_t *queue = obs->destruction_task_thread;
-	if (os_task_queue_inside(queue))
-		return;
-	/* A destroy can queue more (a scene releasing its items' sources). */
-	while (os_task_queue_wait(queue))
-		;
-}
 
 static void obs_free_data(void)
 {
@@ -528,6 +309,14 @@ static void proc_sources_loading(void *data, calldata_t *cd)
 	calldata_set_bool(cd, "loading", sources_loading > 0);
 }
 
+static void proc_enable_backdrop(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(data);
+	obs_source_t *source = calldata_ptr(cd, "source");
+	if (source && source->info.type == OBS_SOURCE_TYPE_INPUT)
+		os_atomic_store_bool(&source->backdrop_enabled, calldata_bool(cd, "enabled"));
+}
+
 static inline bool obs_init_handlers(void)
 {
 	obs->signals = signal_handler_create();
@@ -538,6 +327,8 @@ static inline bool obs_init_handlers(void)
 	if (!obs->procs)
 		return false;
 	add_source_profiler_procs(obs->procs);
+	proc_handler_add(obs->procs, "void obs_rust_enable_backdrop_v1(ptr source, bool enabled)", proc_enable_backdrop,
+			 NULL);
 	proc_handler_add(obs->procs, "void sources_loading(out bool loading)", proc_sources_loading, NULL);
 
 	return signal_handler_add_array(obs->signals, obs_signals);

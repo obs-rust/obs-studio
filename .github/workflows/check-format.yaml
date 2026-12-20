@@ -97,11 +97,11 @@ jobs:
       # swift-format ships in soldr's Darwin closure beside swiftc and runs on
       # Linux; a formatter compiles nothing and needs no Apple SDK (#7129).
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           verdict-scope: check-format
-          version: 0.9.68+patch.afb40697c387
+          version: 0.9.69
           build-cache: false
           save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
       # The resolve step runs before the action brings uv, so the job sets it

@@ -314,14 +314,10 @@ VolumeMeter::VolumeMeter(QWidget *parent, obs_source_t *source)
 	meterThickness = 3;                      // Bar thickness in pixels
 	channels = (int)audio_output_get_channels(obs_get_audio());
 
-	obs_volmeter_add_callback(obsVolumeMeter, obsVolMeterChanged, this);
-	obs_volmeter_attach_source(obsVolumeMeter, source);
-
-	destroyedSignal =
-		OBSSignal(obs_source_get_signal_handler(source), "destroy", &VolumeMeter::obsSourceDestroyed, this);
-
 	// One timer for all meters; it runs only while a visible meter still
 	// has something new to draw (#1281). The ticker lives as long as the app.
+	// Create it before the callback below: audio can arrive as soon as the
+	// meter is attached, and setLevels() wakes the ticker (#7392).
 	if (!ticker) {
 		ticker = new VolumeMeterTicker(qApp);
 	}
@@ -334,6 +330,12 @@ VolumeMeter::VolumeMeter(QWidget *parent, obs_source_t *source)
 						update(getBarRect());
 					}
 				}});
+
+	obs_volmeter_add_callback(obsVolumeMeter, obsVolMeterChanged, this);
+	obs_volmeter_attach_source(obsVolumeMeter, source);
+
+	destroyedSignal =
+		OBSSignal(obs_source_get_signal_handler(source), "destroy", &VolumeMeter::obsSourceDestroyed, this);
 
 	connect(App(), &OBSApp::StyleChanged, this, [this]() {
 		updateTickLabelTokenSize();
@@ -458,6 +460,7 @@ void VolumeMeter::setMuted(bool mute)
 	}
 
 	muted = mute;
+	updateBackgroundCache();
 }
 
 void VolumeMeter::refreshColors()
@@ -653,29 +656,77 @@ void VolumeMeter::paintVTicks(QPainter &painter, int x, int y, int height)
 
 void VolumeMeter::updateTickLabelTokenSize()
 {
-	QFontMetrics metrics(font());
+	const QFont currentFont = font();
+	QFontMetrics metrics(currentFont);
 	// This is a quick and naive assumption for widest potential tick label.
 	tickTextTokenRect = metrics.size(Qt::TextSingleLine, TICK_LABEL_TOKEN);
+
+	const QByteArray fontKey = currentFont.key().toUtf8();
+	cachedFontHash = VolumeMeterCache::HashFontKey(fontKey.constData(), static_cast<std::size_t>(fontKey.size()));
+}
+
+VolumeMeterBackgroundKey VolumeMeter::buildBackgroundKey() const
+{
+	const QSize logicalSize = size();
+	const qreal dpr = devicePixelRatioF();
+	const QSize physicalSize = logicalSize * dpr;
+
+	const bool disabledColors = muted || useDisabledColors;
+	const QColor nominal = disabledColors ? backgroundNominalColorDisabled : backgroundNominalColor;
+	const QColor warning = disabledColors ? backgroundWarningColorDisabled : backgroundWarningColor;
+	const QColor error = disabledColors ? backgroundErrorColorDisabled : backgroundErrorColor;
+
+	VolumeMeterBackgroundKey key;
+	key.width = logicalSize.width();
+	key.height = logicalSize.height();
+	key.physicalWidth = physicalSize.width();
+	key.physicalHeight = physicalSize.height();
+	key.dprBits = VolumeMeterCache::NormalizeDoubleBits(static_cast<double>(dpr));
+	key.vertical = vertical;
+	key.channels = displayNrAudioChannels;
+	key.meterThickness = meterThickness;
+	key.disabledColors = disabledColors;
+	key.backgroundColor = palette().color(QPalette::Window).rgba();
+	key.nominalColor = nominal.rgba();
+	key.warningColor = warning.rgba();
+	key.errorColor = error.rgba();
+	key.majorTickColor = majorTickColor.rgba();
+	key.minimumLevelBits = VolumeMeterCache::NormalizeDoubleBits(static_cast<double>(minimumLevel));
+	key.warningLevelBits = VolumeMeterCache::NormalizeDoubleBits(static_cast<double>(warningLevel));
+	key.errorLevelBits = VolumeMeterCache::NormalizeDoubleBits(static_cast<double>(errorLevel));
+	key.fontHash = cachedFontHash;
+	key.tickTokenWidth = tickTextTokenRect.width();
+	key.tickTokenHeight = tickTextTokenRect.height();
+	return key;
 }
 
 void VolumeMeter::updateBackgroundCache(bool force)
 {
-	if (!force && size().isEmpty()) {
-		return;
-	}
+	const VolumeMeterBackgroundKey key = buildBackgroundKey();
+	const auto action = backgroundCacheState.Evaluate(key, !backgroundCache.isNull(), backgroundCache.width(),
+							  backgroundCache.height(),
+							  static_cast<double>(backgroundCache.devicePixelRatio()),
+							  isVisible(), force);
 
-	if (!force && backgroundCache.size() == size() && !backgroundCache.isNull()) {
+	switch (action) {
+	case VolumeMeterCache::VolumeMeterCacheAction::SkipHidden:
+		backgroundCacheDirty = true;
 		return;
-	}
-
-	if (!force && displayNrAudioChannels <= 0) {
+	case VolumeMeterCache::VolumeMeterCacheAction::SkipEmpty:
+	case VolumeMeterCache::VolumeMeterCacheAction::SkipNoChannels:
 		return;
+	case VolumeMeterCache::VolumeMeterCacheAction::Hit:
+		backgroundCacheDirty = false;
+		return;
+	case VolumeMeterCache::VolumeMeterCacheAction::RepaintReusePixmap:
+		break;
+	case VolumeMeterCache::VolumeMeterCacheAction::ReallocateAndRepaint:
+		backgroundCache = QPixmap(key.physicalWidth, key.physicalHeight);
+		backgroundCache.setDevicePixelRatio(devicePixelRatioF());
+		break;
 	}
 
 	QColor backgroundColor = palette().color(QPalette::Window);
-
-	backgroundCache = QPixmap(size() * devicePixelRatioF());
-	backgroundCache.setDevicePixelRatio(devicePixelRatioF());
 	backgroundCache.fill(backgroundColor);
 
 	QPainter bg{&backgroundCache};
@@ -721,6 +772,9 @@ void VolumeMeter::updateBackgroundCache(bool force)
 			bg.fillRect(meterStart, channelOffset, nominalLength, meterThickness, nominal);
 		}
 	}
+
+	backgroundCacheState.Commit(key);
+	backgroundCacheDirty = false;
 }
 
 inline int VolumeMeter::convertToInt(qreal number)
@@ -753,11 +807,40 @@ bool VolumeMeter::wantsRepaint()
 void VolumeMeter::showEvent(QShowEvent *event)
 {
 	QWidget::showEvent(event);
+	if (backgroundCacheDirty || backgroundCache.isNull()) {
+		updateBackgroundCache();
+	}
 	ticker->wake();
+}
+
+void VolumeMeter::changeEvent(QEvent *event)
+{
+	QWidget::changeEvent(event);
+
+	switch (event->type()) {
+	case QEvent::FontChange:
+		updateTickLabelTokenSize();
+		backgroundCacheDirty = true;
+		updateBackgroundCache();
+		break;
+	case QEvent::PaletteChange:
+	case QEvent::ApplicationPaletteChange:
+	case QEvent::StyleChange:
+		backgroundCacheDirty = true;
+		updateBackgroundCache();
+		break;
+	default:
+		break;
+	}
 }
 
 void VolumeMeter::paintEvent(QPaintEvent *)
 {
+	if (backgroundCacheDirty || backgroundCache.isNull() ||
+	    backgroundCache.devicePixelRatio() != devicePixelRatioF()) {
+		updateBackgroundCache();
+	}
+
 	uint64_t ts = os_gettime_ns();
 	qreal timeSinceLastRedraw = static_cast<double>(ts - lastRedrawTime) * 0.000000001;
 	calculateBallistics(ts, timeSinceLastRedraw);

@@ -29,10 +29,11 @@
 #include <pulse/stream.h>
 #include <pulse/subscribe.h>
 #include <pulse/thread-mainloop.h>
+#include <pulse/timeval.h>
 
 #include "pulse_wrapper_shim.h"
 
-#define SHIM_TRACE_SIZE 16384
+#define SHIM_TRACE_SIZE 65536
 #define SHIM_MAX_STATES 32
 #define SHIM_MAX_SINKS 8
 #define SHIM_SINK_TEXT_MAX 64
@@ -40,6 +41,12 @@
 static char shim_trace[SHIM_TRACE_SIZE];
 static size_t shim_trace_len;
 static int shim_knobs[ORACLE_PULSE_KNOB_COUNT];
+static pa_context *shim_context;
+static pa_context_subscribe_cb_t shim_subscribe_cb;
+static void *shim_subscribe_userdata;
+static pa_buffer_attr shim_buffer_attr;
+static pa_timing_info shim_timing_info;
+static unsigned char shim_write_buffer[1 << 20];
 
 static int shim_context_states[SHIM_MAX_STATES];
 static size_t shim_context_state_count;
@@ -122,6 +129,11 @@ void oracle_pulse_shim_reset(void)
 	shim_operation_index = 0;
 	shim_sink_scripted = 0;
 	shim_sink_count = 0;
+	shim_context = NULL;
+	shim_subscribe_cb = NULL;
+	shim_subscribe_userdata = NULL;
+	memset(&shim_buffer_attr, 0, sizeof(shim_buffer_attr));
+	memset(&shim_timing_info, 0, sizeof(shim_timing_info));
 }
 
 void oracle_pulse_shim_set(int knob, int value)
@@ -274,6 +286,7 @@ int pa_proplist_sets(pa_proplist *p, const char *key, const char *value)
 pa_context *pa_context_new_with_proplist(pa_mainloop_api *mainloop, const char *name, const pa_proplist *proplist)
 {
 	pa_context *c = shim_knobs[ORACLE_PULSE_CONTEXT_OK] ? (pa_context *)&shim_handles.bytes[3] : NULL;
+	shim_context = c;
 	shim_append("context.new:%d:%s:%d\n", mainloop != NULL, name ? name : "(null)", c != NULL);
 	(void)proplist;
 	return c;
@@ -313,7 +326,15 @@ void pa_context_set_state_callback(pa_context *c, pa_context_notify_cb_t cb, voi
 void pa_context_set_subscribe_callback(pa_context *c, pa_context_subscribe_cb_t cb, void *userdata)
 {
 	shim_append("context.subscribe_callback:%d:%d\n", c != NULL, cb != NULL);
-	(void)userdata;
+	shim_subscribe_cb = cb;
+	shim_subscribe_userdata = userdata;
+}
+
+void oracle_pulse_shim_fire_sink_event(int event, uint32_t index)
+{
+	shim_append("shim.fire_sink_event:%d:%" PRIu32 "\n", event, index);
+	if (shim_subscribe_cb)
+		shim_subscribe_cb(shim_context, (pa_subscription_event_type_t)event, index, shim_subscribe_userdata);
 }
 
 pa_operation *pa_context_subscribe(pa_context *c, pa_subscription_mask_t m, pa_context_success_cb_t cb, void *userdata)
@@ -373,7 +394,16 @@ pa_operation *pa_context_get_sink_info_list(pa_context *c, pa_sink_info_cb_t cb,
 pa_operation *pa_context_get_sink_info_by_name(pa_context *c, const char *name, pa_sink_info_cb_t cb, void *userdata)
 {
 	shim_append("context.sink_info:%d:%s:%d\n", c != NULL, name ? name : "(null)", cb != NULL);
-	(void)userdata;
+	if (cb) {
+		pa_sink_info info;
+		memset(&info, 0, sizeof(info));
+		info.name = name;
+		info.index = 7;
+		info.sample_spec.format = PA_SAMPLE_S16LE;
+		info.sample_spec.rate = 48000;
+		info.sample_spec.channels = 2;
+		cb(c, &info, 0, userdata);
+	}
 	return shim_operation();
 }
 
@@ -439,4 +469,183 @@ void pa_stream_set_underflow_callback(pa_stream *p, pa_stream_notify_cb_t cb, vo
 {
 	shim_append("stream.underflow_callback:%d:%d\n", p != NULL, cb != NULL);
 	(void)userdata;
+}
+
+int pa_stream_disconnect(pa_stream *s)
+{
+	shim_append("stream.disconnect:%d\n", s != NULL);
+	return 0;
+}
+
+void pa_stream_unref(pa_stream *p)
+{
+	shim_append("stream.unref:%d\n", p != NULL);
+}
+
+pa_context *pa_stream_get_context(const pa_stream *p)
+{
+	shim_append("stream.get_context:%d\n", p != NULL);
+	return p ? shim_context : NULL;
+}
+
+const pa_buffer_attr *pa_stream_get_buffer_attr(pa_stream *s)
+{
+	shim_append("stream.get_buffer_attr:%d\n", s != NULL);
+	return s ? &shim_buffer_attr : NULL;
+}
+
+pa_operation *pa_stream_set_buffer_attr(pa_stream *s, const pa_buffer_attr *attr, pa_stream_success_cb_t cb,
+					void *userdata)
+{
+	pa_buffer_attr zero;
+	memset(&zero, 0, sizeof(zero));
+	const pa_buffer_attr *a = attr ? attr : &zero;
+	shim_append("stream.set_buffer_attr:%d:%" PRIu32 ":%" PRIu32 ":%" PRIu32 ":%" PRIu32 ":%" PRIu32 "\n",
+		    s != NULL, a->maxlength, a->tlength, a->prebuf, a->minreq, a->fragsize);
+	if (s && attr)
+		shim_buffer_attr = *attr;
+	(void)cb;
+	(void)userdata;
+	return shim_operation();
+}
+
+const pa_timing_info *pa_stream_get_timing_info(pa_stream *s)
+{
+	shim_append("stream.get_timing_info:%d\n", s != NULL);
+	return s ? &shim_timing_info : NULL;
+}
+
+int pa_stream_is_corked(const pa_stream *s)
+{
+	shim_append("stream.is_corked:%d\n", s != NULL);
+	return 0;
+}
+
+pa_operation *pa_stream_cork(pa_stream *s, int b, pa_stream_success_cb_t cb, void *userdata)
+{
+	shim_append("stream.cork:%d:%d\n", s != NULL, b);
+	(void)cb;
+	(void)userdata;
+	return shim_operation();
+}
+
+int pa_stream_begin_write(pa_stream *p, void **data, size_t *nbytes)
+{
+	size_t requested = nbytes ? *nbytes : 0;
+	int ok = p && data && nbytes;
+	size_t granted = requested > sizeof(shim_write_buffer) ? sizeof(shim_write_buffer) : requested;
+	if (ok) {
+		*data = shim_write_buffer;
+		*nbytes = granted;
+	}
+	shim_append("stream.begin_write:%d:%zu:%zu\n", p != NULL, requested, ok ? granted : 0);
+	return ok ? 0 : -1;
+}
+
+int pa_stream_cancel_write(pa_stream *p)
+{
+	shim_append("stream.cancel_write:%d\n", p != NULL);
+	return 0;
+}
+
+int pa_stream_write(pa_stream *p, const void *data, size_t nbytes, pa_free_cb_t free_cb, int64_t offset,
+		    pa_seek_mode_t seek)
+{
+	shim_append("stream.write:%d:%d:%zu:%" PRId64 ":%d\n", p != NULL, data != NULL, nbytes, offset, (int)seek);
+	(void)free_cb;
+	return 0;
+}
+
+/* <pulse/sample.h> */
+
+static size_t shim_sample_size(pa_sample_format_t format)
+{
+	switch (format) {
+	case PA_SAMPLE_U8:
+	case PA_SAMPLE_ALAW:
+	case PA_SAMPLE_ULAW:
+		return 1;
+	case PA_SAMPLE_S16LE:
+	case PA_SAMPLE_S16BE:
+		return 2;
+	case PA_SAMPLE_S24LE:
+	case PA_SAMPLE_S24BE:
+		return 3;
+	case PA_SAMPLE_S32LE:
+	case PA_SAMPLE_S32BE:
+	case PA_SAMPLE_FLOAT32LE:
+	case PA_SAMPLE_FLOAT32BE:
+	case PA_SAMPLE_S24_32LE:
+	case PA_SAMPLE_S24_32BE:
+		return 4;
+	default:
+		return 0;
+	}
+}
+
+int pa_sample_spec_valid(const pa_sample_spec *spec)
+{
+	if (!spec)
+		return 0;
+	return shim_sample_size(spec->format) != 0 && spec->rate != 0 && spec->channels > 0 &&
+	       spec->channels <= PA_CHANNELS_MAX;
+}
+
+size_t pa_frame_size(const pa_sample_spec *spec)
+{
+	if (!spec)
+		return 0;
+	return (size_t)spec->channels * shim_sample_size(spec->format);
+}
+
+size_t pa_usec_to_bytes(pa_usec_t t, const pa_sample_spec *spec)
+{
+	if (!spec)
+		return 0;
+	pa_usec_t frames = t * (pa_usec_t)spec->rate / 1000000ULL;
+	return (size_t)(frames * (pa_usec_t)pa_frame_size(spec));
+}
+
+const char *pa_sample_format_to_string(pa_sample_format_t f)
+{
+	switch (f) {
+	case PA_SAMPLE_U8:
+		return "u8";
+	case PA_SAMPLE_ALAW:
+		return "alaw";
+	case PA_SAMPLE_ULAW:
+		return "ulaw";
+	case PA_SAMPLE_S16LE:
+		return "s16le";
+	case PA_SAMPLE_S16BE:
+		return "s16be";
+	case PA_SAMPLE_FLOAT32LE:
+		return "float32le";
+	case PA_SAMPLE_FLOAT32BE:
+		return "float32be";
+	case PA_SAMPLE_S32LE:
+		return "s32le";
+	case PA_SAMPLE_S32BE:
+		return "s32be";
+	case PA_SAMPLE_S24LE:
+		return "s24le";
+	case PA_SAMPLE_S24BE:
+		return "s24be";
+	case PA_SAMPLE_S24_32LE:
+		return "s24-32le";
+	case PA_SAMPLE_S24_32BE:
+		return "s24-32be";
+	case PA_SAMPLE_INVALID:
+		return "(invalid)";
+	default:
+		return "(unknown)";
+	}
+}
+
+/* <pulse/timeval.h> */
+
+pa_usec_t pa_timeval_age(const struct timeval *tv)
+{
+	(void)tv;
+	return 0;
 }

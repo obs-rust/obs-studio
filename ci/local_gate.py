@@ -43,6 +43,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tomllib
@@ -50,7 +51,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import host_platform
-from nextest_tool import ensure_nextest
+from nextest_tool import managed_nextest_env
 
 ROOT = Path(__file__).resolve().parent.parent
 MEMINFO = Path("/proc/meminfo")
@@ -262,7 +263,7 @@ def linux_thp_env(base_env: dict[str, str]) -> dict[str, str]:
 def native_linker_env() -> dict[str, str]:
     """Link the Linux host's Rust test binaries with reld (forge-ci/reld, #5843).
 
-    soldr 0.9.68+patch.afb40697c387 (and 0.9.65+) fetches reld on first use. Its native ELF engine links
+    soldr 0.9.69 (and 0.9.65+) fetches reld on first use. Its native ELF engine links
     the 189 MB obs-tests-core binary in 0.9 s (0.1 s CPU) against rust-lld's
     2.6 s (2.3 s CPU). This covers the native Linux build only. Since 0.9.58
     soldr also honours `SOLDR_LINKER=reld` for Windows MSVC and, on glibc
@@ -358,6 +359,30 @@ SELF_TEST_TIMEOUT = 600
 # hosts can take >600 s even though an isolated run took 160 s (Refs #4896).
 # Leave the pool and ordinary self-test deadlines unchanged.
 SELF_TEST_TIMEOUTS = {"test_pr_attestation.py": 1800}
+# Longest-running self-test modules start first (LPT scheduling) so they overlap
+# the ~430 sub-second modules instead of forming a straggler tail in alphabetical
+# order (Refs #6580).
+SELF_TEST_SLOW_FIRST = (
+    "test_tier2_configure.py",
+    "test_pulse_monitor_device.py",
+    "test_rust_static_link_support.py",
+    "test_client_checks.py",
+    "test_scope_completeness.py",
+    "test_windows_package_arguments.py",
+    "test_sanitize_harness.py",
+    "test_browser_submodule.py",
+    "test_tier2_run.py",
+    "test_app_config_identity.py",
+    "test_platform_missing_prototypes.py",
+    "test_tier2_proof_inputs.py",
+    "test_pr_attestation.py",
+)
+
+
+def ordered_self_test_files(paths: list[Path]) -> list[Path]:
+    """Schedule known slow self-test modules first (LPT), then the rest alphabetically."""
+    rank = {name: index for index, name in enumerate(SELF_TEST_SLOW_FIRST)}
+    return sorted(paths, key=lambda path: (rank.get(path.name, len(rank)), path.name))
 
 
 def self_test_workers() -> int:
@@ -371,12 +396,49 @@ def subprocess_output(stdout: str | bytes | None, stderr: str | bytes | None) ->
     return "".join(part.decode(errors="replace") if isinstance(part, bytes) else part or "" for part in (stdout, stderr))
 
 
-def self_test() -> None:  # noqa: C901
+# These modules run the Linux jobs' own scripts: they need bash 4.2+, GNU sed,
+# touch, du or ld, /proc or sched_getaffinity, which macOS does not have. The
+# lint lane skips them there, else ./lint stops before rustfmt and clippy (#7289).
+LINUX_ONLY_SELF_TESTS = frozenset({
+    "test_appimage_build_script.py",
+    "test_appimage_stable_mtimes.py",
+    "test_coreaudio_platform.py",
+    "test_cross_conversion_ratchet.py",
+    "test_dialog_platform_facade.py",
+    "test_flatpak_measurement_scope.py",
+    "test_host_apt_mirrors.py",
+    "test_hybrid_packaging.py",
+    "test_native_cache_freshness.py",
+    "test_pulse_monitor_device.py",
+    "test_run_obs_headless.py",
+    "test_shared_link_support.py",
+    "test_tier2_apt_cache.py",
+    "test_tier2_build_setup.py",
+    "test_tier2_ci_runtime.py",
+    "test_tier2_configure.py",
+    "test_tier2_fanout.py",
+    "test_tier2_front_cache.py",
+    "test_tier2_link_flags.py",
+    "test_tier2_link_pool.py",
+    "test_tier2_macos_tail.py",
+    "test_tier2_run.py",
+    "test_tier2_runtime_delta.py",
+    "test_tier2_serial_cpus.py",
+    "test_tier2_xvfb_lifetime.py",
+    "test_vst_platform_facade.py",
+})
+
+
+def self_test(*, evidence: bool = True) -> None:  # noqa: C901
     """The gate's and the repo layout's unit tests: every ci/test_*.py.
 
     CI runs them in the Checks job (check-format.yaml) and sets
     OBS_GATE_SKIP_SELF_TEST=1 for the lint step on the scarce ubuntu-26.04
     runner (#427); locally they always run.
+
+    `--only self-test` is admission evidence (ci/client_checks.py), so it runs
+    every file on every POSIX host. The lint lane passes evidence=False and
+    skips LINUX_ONLY_SELF_TESTS on macOS (#7289).
 
     One process per file, run in parallel: run serially they took about
     164 s of ./lint (#949). Each file's result prints as it finishes;
@@ -393,7 +455,15 @@ def self_test() -> None:  # noqa: C901
         print("+ ci/ self-tests: soldr-dependent only (OBS_GATE_SKIP_SELF_TEST=1; the Checks job runs the rest)", flush=True)
         run([sys.executable, "-m", "unittest", "discover", "-s", "ci", "-p", SOLDR_SELF_TESTS])
         return
-    files = sorted((ROOT / "ci").glob("test_*.py"))
+    files = ordered_self_test_files(list((ROOT / "ci").glob("test_*.py")))
+    env = None
+    if host_platform.is_macos():
+        # /var is a link to /private/var; tests compare resolved paths.
+        env = {**os.environ, "TMPDIR": os.path.realpath(tempfile.gettempdir())}
+        if not evidence:
+            skipped = [path for path in files if path.name in LINUX_ONLY_SELF_TESTS]
+            files = [path for path in files if path.name not in LINUX_ONLY_SELF_TESTS]
+            print(f"+ ci/ self-tests: skipped {len(skipped)} Linux-only files on macOS (#7289; CI runs them)", flush=True)
 
     def one(path: Path) -> tuple[str, int, str, float]:
         start = time.monotonic()
@@ -402,6 +472,7 @@ def self_test() -> None:  # noqa: C901
             result = subprocess.run(
                 [sys.executable, "-W", "default::ResourceWarning", "-m", "unittest", "discover", "-s", "ci", "-p", path.name],
                 cwd=ROOT,
+                env=env,
                 capture_output=True,
                 text=True,
                 errors="replace",
@@ -473,6 +544,14 @@ def cpp_lint() -> None:
 def tracked_files() -> list[str]:
     out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True).stdout
     return [p for p in out.decode().split("\0") if p and (ROOT / p).is_file()]
+
+
+def untracked_files() -> list[str]:
+    """New files not added yet (ignored ones left out): a local ./lint formats
+    them too, because CI checks them once they are committed (#7174)."""
+    out = subprocess.run(["git", "ls-files", "--others", "--exclude-standard"],
+                         cwd=ROOT, check=True, capture_output=True, text=True).stdout or ""
+    return [p for p in out.splitlines() if p and (ROOT / p).is_file()]
 
 
 def top_dir_matches(path: str, dirs: tuple[str, ...]) -> bool:
@@ -609,17 +688,26 @@ def changed_since_master() -> list[str] | None:
     return sorted(names)
 
 
-def check_test_binary_inventory() -> None:
-    """Enforce Cargo's inventory and cross-check the toolchain-free linter."""
+def cargo_metadata() -> dict:
+    """The workspace's `cargo metadata --no-deps` JSON, through soldr.
+
+    Porcelain is off for the child: with SOLDR_PORCELAIN set (agent shells
+    set it), soldr prints its one-line status instead of Cargo's JSON (#7171).
+    """
     import json
-    from test_binary_cap import cargo_test_targets, category_violations, workspace_test_targets
 
     result = subprocess.run(
         ["soldr", "cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"],
-        cwd=ROOT, capture_output=True, text=True, check=True,
+        cwd=ROOT, capture_output=True, text=True, check=True, env=soldr_env({"SOLDR_PORCELAIN": "0"}),
     )
-    payload = "\n".join(line for line in result.stdout.splitlines() if not line.startswith("#"))
-    targets = cargo_test_targets(json.loads(payload))
+    return json.loads("\n".join(line for line in result.stdout.splitlines() if not line.startswith("#")))
+
+
+def check_test_binary_inventory() -> None:
+    """Enforce Cargo's inventory and cross-check the toolchain-free linter."""
+    from test_binary_cap import cargo_test_targets, category_violations, workspace_test_targets
+
+    targets = cargo_test_targets(cargo_metadata())
     errors = category_violations(targets)
     if targets != workspace_test_targets():
         errors.append("manifest test discovery differs from Cargo metadata")
@@ -851,14 +939,15 @@ def native_registration_fmt(fix: bool) -> None:
 def lane_lint(fix: bool, *, self_tests: bool = True, clippy: bool = True) -> None:
     files = tracked_files()
     in_ci = bool(os.environ.get("GITHUB_ACTIONS"))
-    fmt_files = format_scope(files, None if in_ci else changed_since_master(), in_ci)
+    fmt_files = format_scope(files if in_ci else files + untracked_files(),
+                             None if in_ci else changed_since_master(), in_ci)
     if len(fmt_files) != len(files):
         print(f"+ formatting {len(fmt_files)} files changed since origin/master (CI checks all)", flush=True)
     clang_format(fmt_files, fix)
     gersemi(fmt_files, fix)
     ruff_ratchet(files)
     if self_tests:
-        self_test()
+        self_test(evidence=False)
     check_test_binary_inventory()
     check_feature_sets()
     platform_ifdef_ratchet()
@@ -1030,11 +1119,12 @@ def nextest_profile() -> str:
 
 def rust_tests(packages: list[str]) -> None:
     """Schedule unchanged category binaries globally; retain Cargo doctests."""
-    executable = ensure_nextest()
-    if executable is None:
+    nextest_env = managed_nextest_env()
+    if nextest_env is None:
         soldr_cargo(["test", *packages, "--locked"], native_linker_env())
         return
-    env = {"PATH": str(executable.parent) + os.pathsep + os.environ.get("PATH", ""), **native_linker_env()}
+    # soldr fetches its pinned cargo-nextest from the soldr-toolchain catalogue (#7251).
+    env = {**nextest_env, **native_linker_env()}
     failure = None
     try:
         soldr_cargo(["nextest", "run", *packages, "--locked", "--no-fail-fast",
@@ -1083,14 +1173,10 @@ def windows_gnu_no_run(packages: list[str]) -> None:
 def test_diff(base: str) -> None:
     """Unit tests for the crates a PR touches (ci/rust_scope.py), the fast
     gate's PR-path test step (#992). The full lane runs on master."""
-    import json
-
     from rust_scope import affected, touches_gnu_oracle
 
     files = subprocess.run(["git", "diff", "--name-only", base, "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.split()
-    meta = json.loads(
-        subprocess.run(["soldr", "cargo", "metadata", "--format-version", "1", "--no-deps", "--locked"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
-    )
+    meta = cargo_metadata()
     crates = {
         p["name"]: (str(Path(p["manifest_path"]).parent.relative_to(ROOT)), {d["name"] for d in p["dependencies"]})
         for p in meta["packages"]

@@ -177,12 +177,20 @@ protected:
 		const double w = static_cast<double>(width());
 		const double rowStep = metrics.rowHeight + metrics.rowGap;
 
+		if (layout->waiting) {
+			p.setPen(palette().color(QPalette::PlaceholderText));
+			p.drawText(rect(), Qt::AlignCenter,
+				   FlameTr("Basic.StatusBar.GpuInspector.FlameGraph.Waiting",
+					   "Waiting for the first GPU frame…"));
+			return;
+		}
+
 		// Time axis header
 		p.setPen(palette().color(QPalette::PlaceholderText));
 		const double scaleMs = layout->timeScaleNs / 1000000.0;
 		p.drawText(QRectF(4.0, 2.0, 120.0, 18.0), Qt::AlignLeft | Qt::AlignVCenter, "0.0 ms");
 		p.drawText(QRectF(w - 124.0, 2.0, 120.0, 18.0), Qt::AlignRight | Qt::AlignVCenter,
-			   QString::number(scaleMs, 'f', 1) + " ms");
+			   QString::number(scaleMs, 'f', scaleMs < 10.0 ? 2 : 1) + " ms");
 
 		// Draw stacked graphics icicle bars
 		for (const auto &bar : layout->graphicsBars) {
@@ -355,6 +363,12 @@ GpuFlameGraphWidget::GpuFlameGraphWidget(QWidget *parent, Backend backendIn)
 	connect(emaCheckbox, &QCheckBox::toggled, this, &GpuFlameGraphWidget::OnEmaToggled);
 	toolbar->addWidget(emaCheckbox);
 
+	budgetCheckbox =
+		new QCheckBox(FlameTr("Basic.StatusBar.GpuInspector.FlameGraph.ShowBudget", "Show frame budget"), this);
+	budgetCheckbox->setChecked(false);
+	connect(budgetCheckbox, &QCheckBox::toggled, this, &GpuFlameGraphWidget::OnBudgetToggled);
+	toolbar->addWidget(budgetCheckbox);
+
 	resetZoomButton =
 		new QPushButton(FlameTr("Basic.StatusBar.GpuInspector.FlameGraph.ResetZoom", "Reset Zoom"), this);
 	resetZoomButton->setEnabled(false);
@@ -367,6 +381,14 @@ GpuFlameGraphWidget::GpuFlameGraphWidget(QWidget *parent, Backend backendIn)
 	noticeLabel = new QLabel(this);
 	noticeLabel->setWordWrap(true);
 	root->addWidget(noticeLabel);
+
+	headlineLabel = new QLabel(this);
+	headlineLabel->setObjectName("gpuFlameGraphHeadline");
+	QFont headlineFont = headlineLabel->font();
+	headlineFont.setBold(true);
+	headlineLabel->setFont(headlineFont);
+	headlineLabel->setWordWrap(true);
+	root->addWidget(headlineLabel);
 
 	canvas = new FlameCanvas(this);
 	canvas->onHover = [this](const GpuFlameGraphLayout::LayoutBar *bar) {
@@ -397,6 +419,12 @@ GpuFlameGraphWidget::GpuFlameGraphWidget(QWidget *parent, Backend backendIn)
 				       this);
 	hoverReadoutLabel->setWordWrap(true);
 	root->addWidget(hoverReadoutLabel);
+
+	topPassesLabel = new QLabel(this);
+	topPassesLabel->setObjectName("gpuFlameGraphTopPasses");
+	topPassesLabel->setTextFormat(Qt::RichText);
+	topPassesLabel->setWordWrap(true);
+	root->addWidget(topPassesLabel);
 
 	pollTimer = new QTimer(this);
 	connect(pollTimer, &QTimer::timeout, this, &GpuFlameGraphWidget::OnPollTick);
@@ -550,6 +578,49 @@ void GpuFlameGraphWidget::OnEmaToggled(bool checked)
 	RebuildLayout();
 }
 
+void GpuFlameGraphWidget::OnBudgetToggled(bool checked)
+{
+	scaleMode = checked ? GpuFlameGraphLayout::ScaleMode::FrameBudget : GpuFlameGraphLayout::ScaleMode::FitWork;
+	RebuildLayout();
+}
+
+QString GpuFlameGraphWidget::HeadlineText() const
+{
+	if (snapshot.passes.empty()) {
+		return {}; // the canvas says it is waiting
+	}
+	const uint64_t budgetNs = snapshot.frameBudgetNs > 0 ? snapshot.frameBudgetNs : 16666667ULL;
+	const uint64_t obsNs = GpuFlameGraphLayout::ComputeRootTotalNs(snapshot, nullptr, useEma);
+	const double share = static_cast<double>(obsNs) * 100.0 / static_cast<double>(budgetNs);
+	return FlameTr("Basic.StatusBar.GpuInspector.FlameGraph.Headline",
+		       "OBS GPU %1 ms per frame · %2% of the %3 ms frame budget")
+		.arg(QString::number(static_cast<double>(obsNs) / 1000000.0, 'f', 2), QString::number(share, 'f', 1),
+		     QString::number(static_cast<double>(budgetNs) / 1000000.0, 'f', 1));
+}
+
+QString GpuFlameGraphWidget::TopPassesHtml() const
+{
+	const auto rows = GpuFlameGraphLayout::TopPasses(snapshot, useEma, kTopPassRows);
+	if (rows.empty()) {
+		return {};
+	}
+	QString html =
+		"<b>" +
+		FlameTr("Basic.StatusBar.GpuInspector.FlameGraph.TopPasses", "Top passes by self time").toHtmlEscaped() +
+		"</b><table cellspacing='0' cellpadding='2'>";
+	for (const auto &row : rows) {
+		QString name = QString::fromStdString(row.name).toHtmlEscaped();
+		if (!row.parent.empty()) {
+			name += " <span style='color:gray'>(" + QString::fromStdString(row.parent).toHtmlEscaped() +
+				")</span>";
+		}
+		html += "<tr><td>" + name + "</td><td align='right'>&nbsp;" +
+			QString::number(static_cast<double>(row.selfNs) / 1000000.0, 'f', 3) +
+			" ms</td><td align='right'>&nbsp;" + QString::number(row.sharePercent, 'f', 1) + "%</td></tr>";
+	}
+	return html + "</table>";
+}
+
 void GpuFlameGraphWidget::OnResetZoom()
 {
 	zoomPath.clear();
@@ -571,7 +642,17 @@ void GpuFlameGraphWidget::UpdateSnapshot(GpuFlameGraphLayout::FlameSnapshot snap
 void GpuFlameGraphWidget::RebuildLayout()
 {
 	const double canvasW = canvas ? static_cast<double>(std::max(100, canvas->width())) : 500.0;
-	layout = GpuFlameGraphLayout::ComputeLayout(snapshot, canvasW, useEma, zoomPath, externalGpuPercent);
+	layout = GpuFlameGraphLayout::ComputeLayout(snapshot, canvasW, useEma, zoomPath, externalGpuPercent, scaleMode);
+	if (headlineLabel) {
+		const QString headline = HeadlineText();
+		headlineLabel->setText(headline);
+		headlineLabel->setVisible(!headline.isEmpty());
+	}
+	if (topPassesLabel) {
+		const QString html = TopPassesHtml();
+		topPassesLabel->setText(html);
+		topPassesLabel->setVisible(!html.isEmpty());
+	}
 	if (canvas) {
 		canvas->SetData(&layout, snapshot.frameBudgetNs, !zoomPath.empty());
 		updateGeometry();

@@ -6,7 +6,7 @@
 //! field offset is checked against the values the oracle measures from the
 //! real C headers (`oracle_deint_*`).
 
-use std::ffi::c_int;
+use std::ffi::c_long;
 use std::mem::{align_of, offset_of, size_of};
 
 use obs_c_oracle::source_deinterlace as c;
@@ -43,8 +43,8 @@ fn deinterlace_fields_match_c() {
             offset_of!(DeinterlaceFields, top_first),
             c::oracle_deint_fields_offset_top_first()
         );
-        // what each pointer reads: the mode as an int, the flag as a bool
-        assert_eq!(size_of::<c_int>(), c::oracle_deint_mode_size());
+        // what each pointer reads: the mode as a long, the flag as a bool
+        assert_eq!(size_of::<c_long>(), c::oracle_deint_mode_size());
         assert_eq!(size_of::<bool>(), c::oracle_deint_top_first_size());
     }
 }

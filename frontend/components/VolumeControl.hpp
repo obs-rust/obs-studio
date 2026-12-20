@@ -2,6 +2,7 @@
 
 #include <obs.hpp>
 
+#include <components/VolumeControlStatePolicy.hpp>
 #include <components/VolumeName.hpp>
 #include <components/VolumeSlider.hpp>
 
@@ -62,6 +63,8 @@ public:
 
 		MixerStatus operator~() const { return MixerStatus(~bits); }
 
+		uint32_t raw() const { return bits; }
+
 	private:
 		uint32_t bits = None;
 		explicit MixerStatus(uint32_t v) : bits(v) {}
@@ -91,6 +94,8 @@ private:
 	bool vertical;
 
 	MixerStatus mixerStatus_;
+	VolumeControlPolicy::CategoryState categoryState;
+	VolumeControlPolicy::ButtonsState buttonsState;
 
 	QMenu *contextMenu;
 
@@ -115,6 +120,7 @@ private:
 
 	void setMuted(bool mute);
 	void setMonitoring(bool enabled);
+	void updateMixerButtons(bool showAsMuted, bool showAsMonitored, bool showWarningIcon);
 
 public slots:
 	void setUseDisabledColors(bool greyscale);
@@ -138,6 +144,9 @@ private slots:
 
 signals:
 	void unhideAll();
+
+protected:
+	void showEvent(QShowEvent *event) override;
 
 public:
 	explicit VolumeControl(obs_source_t *source, QWidget *parent, bool vertical);

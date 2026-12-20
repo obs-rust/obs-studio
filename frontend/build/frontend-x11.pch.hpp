@@ -20,7 +20,9 @@
 #include <QDBusReply>
 #include <QIcon>
 #include <QScreen>
+#include <xcb/xcb.h>
 
+#include <cstring>
 #include <dlfcn.h>
 
 #if defined(__FreeBSD__) || defined(__DragonFly__)
@@ -80,3 +82,5 @@ extern "C" {
 #endif
 
 #include <QWindow>
+
+#include <xcb/xcb.h>

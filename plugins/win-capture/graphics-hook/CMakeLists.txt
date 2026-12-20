@@ -38,6 +38,7 @@ target_sources(
     build/graphics-hook.d3d10-capture-windows+.hpp.cpp
     build/graphics-hook.d3d11-capture-windows+.hpp.cpp
     build/graphics-hook.d3d12-capture-windows+.hpp.cpp
+    d3d12-wrapped-cache.hpp
     build/graphics-hook.d3d8-capture-windows+.hpp.cpp
     build/graphics-hook.d3d9-capture-windows+.hpp.cpp
     d3d9-patches.hpp

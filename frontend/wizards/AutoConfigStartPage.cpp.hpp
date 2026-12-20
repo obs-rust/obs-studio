@@ -1,19 +1,28 @@
 #include "frontend/build/frontend-wizards.pch.hpp"
 
-#define wiz reinterpret_cast<AutoConfig *>(wizard())
-
 AutoConfigStartPage::AutoConfigStartPage(QWidget *parent) : QWizardPage(parent), ui(new Ui_AutoConfigStartPage)
 {
-	AutoConfigPolicy::setupStartForm(*ui, this, OBSBasic::Get()->VCamEnabled(),
-					 [this](AutoConfig::Type type) { wiz->type = type; });
+	AutoConfigPolicy::setupStartForm(*ui, this, OBSBasic::Get()->VCamEnabled());
 }
 
 AutoConfigStartPage::~AutoConfigStartPage() {}
 
-int AutoConfigStartPage::nextId() const
+bool AutoConfigStartPage::isComplete() const
 {
-	return AutoConfigPolicy::route(wiz->type).afterStart;
+	return AutoConfigPolicy::startUsage(*ui).complete();
 }
 
-/* File-local macros (BUILD.md): out of the next file in the unity group. */
-#undef wiz
+int AutoConfigStartPage::nextId() const
+{
+	return AutoConfigPolicy::route(AutoConfigPolicy::startUsage(*ui)).afterStart;
+}
+
+bool AutoConfigStartPage::validatePage()
+{
+	auto *config = qobject_cast<AutoConfig *>(wizard());
+	if (!config || !isComplete()) {
+		return false;
+	}
+	config->usage = AutoConfigPolicy::startUsage(*ui);
+	return true;
+}

@@ -1,0 +1,4 @@
+# obs-video-init-graphics.c.h: the video reset's adapter and obs.c.h's callers
+# reach it inside libobs. It had no EXPORT in obs.c.h, so the shim stays hidden
+# the same way (#7183).
+obs_init_graphics

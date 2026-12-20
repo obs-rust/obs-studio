@@ -42,6 +42,7 @@
 #include "obs-canvas-flags-fields.h"
 #include "obs-encoder-init-fields.h"
 #include "obs-hotkey-background-app-id-fields.h"
+#include "obs-video-idle-skip.h"
 #include "obs-video-stats.h"
 #include "obs-source-own-clock-drift.h"
 
@@ -295,16 +296,27 @@ struct obs_hotkey_pair_fields {
 	bool *pressed1;
 };
 
-/* The hotkey pair press latch (obs-hotkey-pair.c): the callbacks
- * register_hotkey_pair_internal() in obs-hotkey.c registers for the first and
- * second half of a pair, with the pair as data. They run with the hotkey mutex
- * held. They reach the pair through obs_hotkey_pair_fields(), and call a
- * half's func (half 0 or 1) through obs_hotkey_pair_call_func(), in
- * obs-hotkey.c, which returns false when the func unregistered the pair
- * (it is freed then, and its latch must not be written). Not exported. */
+/* The hotkey pair call wrapper's snapshot of a pair: its id, funcs and data,
+ * copied out before a func runs because the func may unregister the pair and
+ * free it (#6517). */
+struct obs_hotkey_pair_call_fields {
+	obs_hotkey_pair_id pair_id;
+	obs_hotkey_active_func func[2];
+	void *data[2];
+};
+
+/* The hotkey pair press latch (obs-hotkey-pair.c) and call wrapper
+ * (obs-hotkey-pair-call.c.h): the callbacks register_hotkey_pair_internal() in
+ * obs-hotkey.c registers for the first and second half of a pair, with the
+ * pair as data. They run with the hotkey mutex held. They reach the pair
+ * through obs_hotkey_pair_fields() and obs_hotkey_pair_call_fields(), and call
+ * a half's func (half 0 or 1) through obs_hotkey_pair_call_func(), which
+ * returns false when the func unregistered the pair (it is freed then, and its
+ * latch must not be written). Not exported. */
 void obs_hotkey_pair_first_func(void *data, obs_hotkey_id id, obs_hotkey_t *hotkey, bool pressed);
 void obs_hotkey_pair_second_func(void *data, obs_hotkey_id id, obs_hotkey_t *hotkey, bool pressed);
 struct obs_hotkey_pair_fields obs_hotkey_pair_fields(obs_hotkey_pair_t *pair);
+struct obs_hotkey_pair_call_fields obs_hotkey_pair_call_fields(obs_hotkey_pair_t *pair);
 bool obs_hotkey_pair_call_func(obs_hotkey_pair_t *pair, size_t half, obs_hotkey_t *hotkey, bool pressed);
 
 typedef struct obs_hotkeys_platform obs_hotkeys_platform_t;
@@ -406,15 +418,29 @@ struct obs_hotkey_binding_fields {
 	bool *modifiers_match;
 };
 
+/* Stride and field byte offsets of struct obs_hotkey_binding for the batched
+ * 40 Hz poll (obs_hotkeys_query_bindings), so the Rust shim walks the
+ * contiguous bindings array in one C->Rust call without mirroring the C
+ * struct layout or calling obs_hotkey_binding_fields() per binding. */
+struct obs_hotkey_binding_layout {
+	size_t stride;
+	size_t key_offset;
+	size_t pressed_offset;
+	size_t modifiers_match_offset;
+};
+
 /* The hotkey press state machine (obs-hotkey-press.c): whether one binding is
- * pressed or released. The hotkey thread calls obs_hotkey_binding_query() for
- * every binding on each poll, and obs_hotkey_inject_event() calls
- * obs_hotkey_binding_inject(), with the hotkey mutex held. It reaches the
- * binding through obs_hotkey_binding_fields(), reads the key state through
- * obs_hotkey_key_is_pressed(), and presses or releases a binding (its
- * hotkey's pressed count and callback) through obs_hotkey_binding_press() and
- * obs_hotkey_binding_release(), in obs-hotkey.c. Not exported. */
+ * pressed or released. The hotkey thread calls obs_hotkeys_query_bindings()
+ * once per 25 ms poll, and obs_hotkey_inject_event() calls
+ * obs_hotkey_binding_inject(), with the hotkey mutex held. The per-binding
+ * entry points reach the binding through obs_hotkey_binding_fields(), read
+ * the key state through obs_hotkey_key_is_pressed(), and press or release a
+ * binding (its hotkey's pressed count and callback) through
+ * obs_hotkey_binding_press() and obs_hotkey_binding_release(), in
+ * obs-hotkey.c. Not exported. */
 uint32_t obs_hotkeys_query_modifiers(void);
+void obs_hotkeys_query_bindings(obs_hotkey_binding_t *bindings, size_t count,
+				const struct obs_hotkey_binding_layout *layout, bool no_press, bool strict_modifiers);
 void obs_hotkey_binding_query(obs_hotkey_binding_t *binding, uint32_t modifiers, bool no_press, bool strict_modifiers);
 void obs_hotkey_binding_inject(obs_hotkey_binding_t *binding, obs_key_combination_t hotkey, bool pressed,
 			       bool strict_modifiers);
@@ -568,7 +594,9 @@ struct obs_core_video_mix {
 	/* Staging for GPU-encode frames; only Windows creates them (obs-host.h). */
 	gs_stagesurf_t *copy_surfaces_encode[NUM_TEXTURES];
 	gs_texture_t *render_texture;
+	gs_texrender_t *backdrop_texture;
 	gs_texture_t *output_texture;
+	gs_texture_t *lanczos_temp_texture;
 	enum gs_color_space render_space;
 	bool texture_rendered;
 	bool textures_copied[NUM_TEXTURES];
@@ -590,6 +618,10 @@ struct obs_core_video_mix {
 	pthread_mutex_t gpu_encoder_lifecycle_mutex;
 	pthread_cond_t gpu_encoder_teardown_cond;
 	bool gpu_encoder_tearing_down;
+	/* Stops that are not the last and still wait for the pool to go
+	 * inactive; the last stop frees the pool only once none is left
+	 * (#7093). Under gpu_encoder_lifecycle_mutex. */
+	long gpu_encoder_stop_waiters;
 	struct deque gpu_encoder_queue;
 	struct deque gpu_encoder_avail_queue;
 	DARRAY(obs_encoder_t *) gpu_encoders;
@@ -656,7 +688,14 @@ struct obs_video_output_plan obs_video_output_plan(enum video_format format, enu
 						   uint32_t width, uint32_t height);
 extern void obs_free_video_mix(struct obs_core_video_mix *video);
 
+/* Only installed while drawing a canvas view, on the graphics thread. */
+struct obs_backdrop_pass {
+	struct obs_core_video_mix *mix;
+	void (*draw)(struct obs_core_video_mix *, obs_sceneitem_t *, float, float);
+};
+
 struct obs_core_video {
+	const struct obs_backdrop_pass *backdrop_pass;
 	graphics_t *graphics;
 	gs_effect_t *default_effect;
 	gs_effect_t *default_rect_effect;
@@ -898,6 +937,13 @@ extern struct darray *obs_core_tick_callbacks_array(struct obs_core *core);
 extern void obs_core_tick_callbacks_lock(struct obs_core *core);
 extern void obs_core_tick_callbacks_unlock(struct obs_core *core);
 
+/* Core data required; storage is borrowed only under draw_callbacks_mutex. */
+extern struct darray *obs_video_tick_callbacks_array(struct obs_core_data *data);
+
+/* Core data required; C owns sources_to_tick, clears it each frame and
+ * da_free()s it only at shutdown. Borrow it only for the frame pass. */
+extern struct darray *obs_video_tick_sources_array(struct obs_core_data *data);
+
 /* Live core required; storage is borrowed only under draw_callbacks_mutex. */
 extern struct darray *obs_core_main_rendered_callbacks_array(struct obs_core *core);
 extern void obs_core_main_rendered_callbacks_lock(struct obs_core *core);
@@ -955,6 +1001,7 @@ struct obs_graphics_context {
 	uint64_t fps_total_ns;
 	uint32_t fps_total_frames;
 	const char *video_thread_name;
+	bool saw_display;
 };
 
 extern void *obs_graphics_thread(void *param);
@@ -1555,7 +1602,10 @@ struct obs_source {
 	gs_texture_t *async_prev_textures[MAX_AV_PLANES];
 	gs_texrender_t *async_prev_texrender;
 	uint32_t deinterlace_half_duration;
-	enum obs_deinterlace_mode deinterlace_mode;
+	/* enum obs_deinterlace_mode. Written under graphics, read with no common
+	 * lock by async_tick() and the getter: os_atomic_*_long() only
+	 * (obs-rust/obs-studio#7385). */
+	volatile long deinterlace_mode;
 	bool deinterlace_top_first;
 	bool deinterlace_rendered;
 
@@ -1568,6 +1618,7 @@ struct obs_source {
 	enum obs_allow_direct_render allow_direct;
 	bool rendering_filter;
 	bool filter_bypass_active;
+	volatile bool backdrop_enabled;
 
 	/* sources specific hotkeys */
 	obs_hotkey_pair_id mute_unmute_key;
@@ -1650,7 +1701,8 @@ struct obs_source_filter_relationship_fields obs_source_filter_relationship_fiel
 #include "libobs/obs-source-deinterlace-texture-fields.h"
 
 struct obs_source_deinterlace_fields {
-	const enum obs_deinterlace_mode *mode;
+	/* Atomic storage: os_atomic_load_long(). */
+	const volatile long *mode;
 	const bool *top_first;
 };
 

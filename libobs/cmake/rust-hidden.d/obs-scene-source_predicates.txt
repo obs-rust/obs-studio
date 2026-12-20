@@ -1,0 +1,8 @@
+# obs_scene_transition_active_run() and obs_scene_source_has_audio_run():
+# scene_transition_active() and source_has_audio() of
+# obs-scenes-source-predicates.c.h, whether a scene item's show or hide
+# transition is running and whether a source's flags say it has audio, which
+# obs-scene.c.h and the scene adapters read inside libobs (#7326). Not in any
+# public header, so the shims stay hidden.
+obs_scene_transition_active_run
+obs_scene_source_has_audio_run

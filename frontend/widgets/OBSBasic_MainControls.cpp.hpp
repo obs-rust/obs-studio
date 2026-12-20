@@ -102,6 +102,10 @@ void OBSBasic::ResetUI()
 		ui->previewLayout->setDirection(QBoxLayout::LeftToRight);
 	}
 
+	if (programOptions) {
+		programOptions->SetPortrait(studioPortraitLayout);
+	}
+
 	UpdatePreviewProgramIndicators();
 }
 
@@ -552,10 +556,23 @@ void OBSBasic::SetShowing(bool showing)
 		SetPlatformDockIconVisible(false);
 
 	} else if (showing && !isVisible()) {
+		StorePlatformActivationToken();
 		if (showHide) {
 			showHide->setText(QTStr("Basic.SystemTray.Hide"));
 		}
-		QTimer::singleShot(0, this, &OBSBasic::show);
+		FitWindowToCurrentScreens(this);
+		MoveWindowToCurrentDesktop(this);
+		QTimer::singleShot(0, this, [this]() {
+			const bool handledActivation = ActivatePlatformWindow(this);
+			if (!handledActivation) {
+				show();
+			}
+			FitWindowToCurrentScreens(this);
+			if (!handledActivation) {
+				raise();
+				activateWindow();
+			}
+		});
 
 		if (previewEnabled) {
 			EnablePreviewDisplay(true);
@@ -563,16 +580,17 @@ void OBSBasic::SetShowing(bool showing)
 
 		SetPlatformDockIconVisible(true);
 
-		/* raise and activate window to ensure it is on top */
-		raise();
-		activateWindow();
-
 		/* show all child dialogs that was visible earlier */
 		if (!visDialogs.isEmpty()) {
 			for (int i = 0; i < visDialogs.size(); ++i) {
 				QDialog *dlg = visDialogs[i];
-				dlg->move(visDlgPositions[i]);
+				if (i < visDlgPositions.size()) {
+					dlg->move(visDlgPositions[i]);
+				}
+				FitWindowToCurrentScreens(dlg);
+				MoveWindowToCurrentDesktop(dlg);
 				dlg->show();
+				FitWindowToCurrentScreens(dlg);
 			}
 		}
 

@@ -188,9 +188,95 @@ float4 DrawLanczos(FragData f_in, bool undistort)
 	return total;
 }
 
+float4 DrawLanczosHorizontal(FragData f_in)
+{
+	float2 pos = f_in.uv;
+	float pos2_x = floor(pos.x - 0.5) + 0.5;
+	float f_neg_x = pos2_x - pos.x;
+
+	float3 rowtap012, rowtap345;
+	weight6(f_neg_x, rowtap012, rowtap345);
+
+	float uv2_x = pos2_x * base_dimension_i.x;
+	float uv1_x = uv2_x - base_dimension_i.x;
+	float uv0_x = uv1_x - base_dimension_i.x;
+	float uv3_x = uv2_x + base_dimension_i.x;
+	float uv4_x = uv3_x + base_dimension_i.x;
+	float uv5_x = uv4_x + base_dimension_i.x;
+
+	float u_weight_sum = rowtap012.z + rowtap345.x;
+	float u_middle_offset = rowtap345.x * base_dimension_i.x / u_weight_sum;
+	float u_middle = uv2_x + u_middle_offset;
+
+	float coord_limit_x = base_dimension.x - 0.5;
+	int coord0_x = int(min(max(uv0_x * base_dimension.x, 0.5), coord_limit_x));
+	int coord1_x = int(min(max(uv1_x * base_dimension.x, 0.5), coord_limit_x));
+	int coord4_x = int(min(max(uv4_x * base_dimension.x, 0.5), coord_limit_x));
+	int coord5_x = int(min(max(uv5_x * base_dimension.x, 0.5), coord_limit_x));
+
+	float coord_y_f = min(max(pos.y, 0.5), base_dimension.y - 0.5);
+	int coord_y = int(coord_y_f);
+	float uv_y = (floor(coord_y_f) + 0.5) * base_dimension_i.y;
+
+	float4 total = image.Load(int3(coord0_x, coord_y, 0)) * rowtap012.x;
+	total += image.Load(int3(coord1_x, coord_y, 0)) * rowtap012.y;
+	total += image.Sample(textureSampler, float2(u_middle, uv_y)) * u_weight_sum;
+	total += image.Load(int3(coord4_x, coord_y, 0)) * rowtap345.y;
+	total += image.Load(int3(coord5_x, coord_y, 0)) * rowtap345.z;
+	return total;
+}
+
+float4 DrawLanczosVertical(FragData f_in)
+{
+	float2 pos = f_in.uv;
+	float pos2_y = floor(pos.y - 0.5) + 0.5;
+	float f_neg_y = pos2_y - pos.y;
+
+	float3 coltap012, coltap345;
+	weight6(f_neg_y, coltap012, coltap345);
+
+	float uv2_y = pos2_y * base_dimension_i.y;
+	float uv1_y = uv2_y - base_dimension_i.y;
+	float uv0_y = uv1_y - base_dimension_i.y;
+	float uv3_y = uv2_y + base_dimension_i.y;
+	float uv4_y = uv3_y + base_dimension_i.y;
+	float uv5_y = uv4_y + base_dimension_i.y;
+
+	float v_weight_sum = coltap012.z + coltap345.x;
+	float v_middle_offset = coltap345.x * base_dimension_i.y / v_weight_sum;
+	float v_middle = uv2_y + v_middle_offset;
+
+	float coord_limit_y = base_dimension.y - 0.5;
+	int coord0_y = int(min(max(uv0_y * base_dimension.y, 0.5), coord_limit_y));
+	int coord1_y = int(min(max(uv1_y * base_dimension.y, 0.5), coord_limit_y));
+	int coord4_y = int(min(max(uv4_y * base_dimension.y, 0.5), coord_limit_y));
+	int coord5_y = int(min(max(uv5_y * base_dimension.y, 0.5), coord_limit_y));
+
+	float coord_x_f = min(max(pos.x, 0.5), base_dimension.x - 0.5);
+	int coord_x = int(coord_x_f);
+	float uv_x = (floor(coord_x_f) + 0.5) * base_dimension_i.x;
+
+	float4 total = image.Load(int3(coord_x, coord0_y, 0)) * coltap012.x;
+	total += image.Load(int3(coord_x, coord1_y, 0)) * coltap012.y;
+	total += image.Sample(textureSampler, float2(uv_x, v_middle)) * v_weight_sum;
+	total += image.Load(int3(coord_x, coord4_y, 0)) * coltap345.y;
+	total += image.Load(int3(coord_x, coord5_y, 0)) * coltap345.z;
+	return total;
+}
+
 float4 PSDrawLanczosRGBA(FragData f_in, bool undistort) : TARGET
 {
 	return DrawLanczos(f_in, undistort);
+}
+
+float4 PSDrawLanczosHorizontalRGBA(FragData f_in) : TARGET
+{
+	return DrawLanczosHorizontal(f_in);
+}
+
+float4 PSDrawLanczosVerticalRGBA(FragData f_in) : TARGET
+{
+	return DrawLanczosVertical(f_in);
 }
 
 float4 PSDrawLanczosRGBAMultiply(FragData f_in, bool undistort) : TARGET
@@ -288,5 +374,23 @@ technique DrawUndistortMultiplyTonemap
 	{
 		vertex_shader = VSDefault(v_in);
 		pixel_shader  = PSDrawLanczosRGBAMultiplyTonemap(f_in, true);
+	}
+}
+
+technique DrawHorizontal
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSDrawLanczosHorizontalRGBA(f_in);
+	}
+}
+
+technique DrawVertical
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSDrawLanczosVerticalRGBA(f_in);
 	}
 }

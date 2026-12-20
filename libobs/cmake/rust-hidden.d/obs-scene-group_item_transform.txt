@@ -1,0 +1,9 @@
+# obs_scene_group_item_ungrouped_run(), obs_scene_group_item_remove_run()
+# and obs_scene_group_item_apply_run(): get_ungrouped_transform(),
+# remove_group_transform() and apply_group_transform() of
+# obs-scenes-group-item-transform.c.h, which the scene save and the group
+# add, remove, ungroup, insert and reorder paths run inside libobs (#7234).
+# Not in any public header, so the shims stay hidden.
+obs_scene_group_item_apply_run
+obs_scene_group_item_remove_run
+obs_scene_group_item_ungrouped_run

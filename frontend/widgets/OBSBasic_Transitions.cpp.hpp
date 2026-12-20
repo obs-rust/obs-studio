@@ -1268,22 +1268,7 @@ void OBSBasic::AddQuickTransitionId(int id)
 	button->setMenu(buttonMenu);
 	connect(button, &QAbstractButton::clicked, this, &OBSBasic::QuickTransitionClicked);
 
-	QVBoxLayout *optionsLayout = reinterpret_cast<QVBoxLayout *>(programOptions->layout());
-
-	int idx = 3;
-	for (;; idx++) {
-		QLayoutItem *item = optionsLayout->itemAt(idx);
-		if (!item) {
-			break;
-		}
-
-		QWidget *widget = item->widget();
-		if (!widget || !widget->property("id").isValid()) {
-			break;
-		}
-	}
-
-	optionsLayout->insertWidget(idx, button);
+	programOptions->AddQuickTransition(button);
 }
 
 void OBSBasic::AddQuickTransition()
@@ -1324,25 +1309,7 @@ void OBSBasic::ClearQuickTransitions()
 		return;
 	}
 
-	QVBoxLayout *optionsLayout = reinterpret_cast<QVBoxLayout *>(programOptions->layout());
-
-	for (int idx = 0;; idx++) {
-		QLayoutItem *item = optionsLayout->itemAt(idx);
-		if (!item) {
-			break;
-		}
-
-		QWidget *widget = item->widget();
-		if (!widget) {
-			continue;
-		}
-
-		int id = widget->property("id").toInt();
-		if (id != 0) {
-			delete widget;
-			idx--;
-		}
-	}
+	programOptions->ClearQuickTransitions();
 }
 
 void OBSBasic::QuickTransitionClicked()
@@ -1411,25 +1378,7 @@ void OBSBasic::ClearQuickTransitionWidgets()
 		return;
 	}
 
-	QVBoxLayout *optionsLayout = reinterpret_cast<QVBoxLayout *>(programOptions->layout());
-
-	for (int idx = 0;; idx++) {
-		QLayoutItem *item = optionsLayout->itemAt(idx);
-		if (!item) {
-			break;
-		}
-
-		QWidget *widget = item->widget();
-		if (!widget) {
-			continue;
-		}
-
-		int id = widget->property("id").toInt();
-		if (id != 0) {
-			delete widget;
-			idx--;
-		}
-	}
+	programOptions->ClearQuickTransitions();
 }
 
 void OBSBasic::RefreshQuickTransitions()
@@ -1458,21 +1407,7 @@ void OBSBasic::EnableTransitionWidgets(bool enable)
 		return;
 	}
 
-	QVBoxLayout *optionsLayout = reinterpret_cast<QVBoxLayout *>(programOptions->layout());
-
-	for (int idx = 0;; idx++) {
-		QLayoutItem *item = optionsLayout->itemAt(idx);
-		if (!item) {
-			break;
-		}
-
-		QPushButton *button = qobject_cast<QPushButton *>(item->widget());
-		if (!button) {
-			continue;
-		}
-
-		button->setEnabled(enable);
-	}
+	programOptions->SetQuickTransitionsEnabled(enable);
 
 	if (transitionButton) {
 		transitionButton->setEnabled(enable);

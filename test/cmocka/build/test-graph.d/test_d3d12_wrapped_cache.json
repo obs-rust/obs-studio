@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_d3d12_wrapped_cache": {
+      "sources": [
+        "test/cmocka/test_d3d12_wrapped_cache.cpp"
+      ],
+      "cpp_standard": "17",
+      "includes": [
+        "plugins/win-capture/graphics-hook"
+      ],
+      "watch_inputs": [
+        "plugins/win-capture/graphics-hook/d3d12-wrapped-cache.hpp"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_d3d12_wrapped_cache": {
+      "target": "test_d3d12_wrapped_cache",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

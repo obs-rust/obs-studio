@@ -1,6 +1,11 @@
 //! Tier 1 for `obs_output::output_end_data_capture` (#6248): the cases of
 //! `test/cmocka/test_output_end_data_capture.c` on a model output, plus the
 //! order of every read and write and the route over every state.
+//!
+//! Intentional difference from the C (#7086): the stop code is reset right
+//! after the stop parameters copy it, before any thread starts or "stop" is
+//! sent. The C resets it last, after the end thread can already have woken a
+//! new start, which then has its code overwritten.
 use core::ffi::CStr;
 use obs_output::output_end_data_capture::{END_DATA_CAPTURE, Output, end_data_capture};
 use obs_output::output_reconnect::{OBS_OUTPUT_DISCONNECTED, OBS_OUTPUT_SUCCESS};
@@ -55,6 +60,12 @@ struct Model {
     create_ret: i32,
     stop_code: i32,
     stopping_set: bool,
+    /// A thread that starts finishes at once and a new start runs, which
+    /// fails with this code (`actual_start()` clears the code, then the
+    /// failure sets it).
+    restart_on_thread: Option<i32>,
+    /// A "stop" handler starts the output again, which fails with this code.
+    restart_on_stop: Option<i32>,
     calls: Vec<Call>,
 }
 
@@ -76,6 +87,8 @@ impl Model {
             create_ret: 0,
             stop_code: OBS_OUTPUT_SUCCESS,
             stopping_set: false,
+            restart_on_thread: None,
+            restart_on_stop: None,
             calls: Vec::new(),
         }
     }
@@ -86,6 +99,15 @@ impl Model {
         m.active = true;
         m.data_active = true;
         m
+    }
+
+    /// A thread start that works, with a restart waiting on it.
+    fn thread_started(&mut self) {
+        if self.create_ret == 0
+            && let Some(code) = self.restart_on_thread
+        {
+            self.stop_code = code;
+        }
     }
 
     fn take(&mut self) -> Vec<Call> {
@@ -144,6 +166,7 @@ impl Output for Model {
     }
     fn create_shutdown_thread(&mut self) -> i32 {
         self.calls.push(Call::CreateShutdownThread);
+        self.thread_started();
         self.create_ret
     }
     fn set_end_thread_joinable(&mut self) {
@@ -152,6 +175,9 @@ impl Output for Model {
     }
     fn signal_stop(&mut self, params: i32) {
         self.calls.push(Call::SignalStop(params));
+        if let Some(code) = self.restart_on_stop {
+            self.stop_code = code;
+        }
     }
     fn reset_stop_code(&mut self) {
         self.calls.push(Call::ResetStopCode);
@@ -186,6 +212,7 @@ impl Output for Model {
     }
     fn create_end_thread(&mut self) -> i32 {
         self.calls.push(Call::CreateEndThread);
+        self.thread_started();
         self.create_ret
     }
     fn warn_end_thread_failed(&mut self) {
@@ -242,6 +269,7 @@ fn inactive_output_signals_stop() {
             &[
                 Call::Active,
                 Call::StopParams(CONNECT_FAILED),
+                Call::ResetStopCode,
                 Call::Active,
                 Call::Flags,
                 Call::DataCaptureEnding,
@@ -250,7 +278,6 @@ fn inactive_output_signals_stop() {
                 Call::CreateShutdownThread,
                 Call::SetEndThreadJoinable,
                 Call::SignalStop(CONNECT_FAILED),
-                Call::ResetStopCode,
                 Call::SignalStopping,
             ]
         )
@@ -299,11 +326,11 @@ fn inactive_output_with_thread_running() {
             &[
                 Call::Active,
                 Call::StopParams(ERROR),
+                Call::ResetStopCode,
                 Call::Active,
                 Call::Flags,
                 Call::DataCaptureEnding,
                 Call::SignalStop(ERROR),
-                Call::ResetStopCode,
                 Call::SignalStopping,
             ]
         )
@@ -325,10 +352,10 @@ fn inactive_raw_output_starts_no_thread() {
             &[
                 Call::Active,
                 Call::StopParams(OBS_OUTPUT_SUCCESS),
+                Call::ResetStopCode,
                 Call::Active,
                 Call::Flags,
                 Call::SignalStop(OBS_OUTPUT_SUCCESS),
-                Call::ResetStopCode,
                 Call::SignalStopping,
             ]
         )
@@ -352,7 +379,6 @@ fn failed_shutdown_thread_is_dropped() {
         [
             Call::SetEndThreadActive(false),
             Call::SignalStop(OBS_OUTPUT_SUCCESS),
-            Call::ResetStopCode,
             Call::SignalStopping,
         ]
     );
@@ -376,9 +402,9 @@ fn data_inactive_output_signals_stop() {
                 Call::Active,
                 Call::DataActive,
                 Call::StopParams(OBS_OUTPUT_DISCONNECTED),
+                Call::ResetStopCode,
                 Call::Active,
                 Call::SignalStop(OBS_OUTPUT_DISCONNECTED),
-                Call::ResetStopCode,
                 Call::SignalStopping,
             ]
         )
@@ -462,7 +488,7 @@ fn active_route(signal: bool, code: i32, video: bool) -> Vec<Call> {
     }
     v.push(Call::JoinEndThread);
     if signal {
-        v.push(Call::StopParams(code));
+        v.extend([Call::StopParams(code), Call::ResetStopCode]);
     }
     v.extend([
         Call::SetEndThreadActive(true),
@@ -470,7 +496,7 @@ fn active_route(signal: bool, code: i32, video: bool) -> Vec<Call> {
         Call::SetEndThreadJoinable,
     ]);
     if signal {
-        v.extend([Call::SignalStop(code), Call::ResetStopCode]);
+        v.push(Call::SignalStop(code));
     }
     v
 }
@@ -555,7 +581,6 @@ fn failed_end_thread_runs_inline() {
             Call::WarnEndThreadFailed,
             Call::RunEndThread,
             Call::SignalStop(ERROR),
-            Call::ResetStopCode,
         ]
     );
     assert!(!m.end_thread_joinable);
@@ -599,6 +624,80 @@ fn route_over_every_state() {
                 let logs = m.calls.contains(&Call::LogFrameInfo);
                 assert_eq!(logs, capturing && !held && flags & OBS_OUTPUT_VIDEO != 0);
             }
+        }
+    }
+}
+
+/// #7086: the end thread wakes a new start as soon as it is done, and that
+/// start can fail before this call returns. Its code is kept: the reset comes
+/// before the thread starts. "stop" still reports the code it copied.
+#[test]
+fn restart_after_end_thread_keeps_its_code() {
+    let mut m = Model::capturing();
+    m.stop_code = OBS_OUTPUT_DISCONNECTED;
+    m.restart_on_thread = Some(CONNECT_FAILED);
+    end_data_capture(&mut m, true);
+    assert_eq!(m.signals(), vec![OBS_OUTPUT_DISCONNECTED]);
+    assert_eq!(m.stop_code, CONNECT_FAILED);
+}
+
+/// #7086: the same on the inactive path, where the thread that starts is the
+/// one that shuts the unstarted encoders down.
+#[test]
+fn restart_after_shutdown_thread_keeps_its_code() {
+    let mut m = Model::new();
+    m.stop_code = ERROR;
+    m.restart_on_thread = Some(CONNECT_FAILED);
+    end_data_capture(&mut m, true);
+    assert!(m.calls.contains(&Call::CreateShutdownThread));
+    assert_eq!(m.signals(), vec![ERROR]);
+    assert_eq!(m.stop_code, CONNECT_FAILED);
+}
+
+/// #7086: a "stop" handler that starts the output again, and fails, keeps
+/// its code on both paths.
+#[test]
+fn restart_from_stop_handler_keeps_its_code() {
+    for mut m in [Model::new(), Model::capturing()] {
+        m.stop_code = OBS_OUTPUT_DISCONNECTED;
+        m.restart_on_stop = Some(ERROR);
+        end_data_capture(&mut m, true);
+        assert_eq!(m.signals(), vec![OBS_OUTPUT_DISCONNECTED]);
+        assert_eq!(m.stop_code, ERROR);
+    }
+}
+
+/// #7086, over every state: when "stop" is sent, the reset is the call right
+/// after the copy of the stop parameters, and nothing starts a thread or
+/// signals in between.
+#[test]
+fn reset_follows_the_copy_over_every_state() {
+    for bits in 0u32..64 {
+        for flags in [0, OBS_OUTPUT_ENCODED, OBS_OUTPUT_VIDEO, u32::MAX] {
+            let mut m = Model::new();
+            m.flags = flags;
+            m.active = bits & 1 != 0;
+            m.data_active = bits & 2 != 0;
+            m.delay_active = bits & 4 != 0;
+            m.restart_refs = i64::from(bits & 8 != 0);
+            m.end_thread_active = bits & 16 != 0;
+            m.create_ret = i32::from(bits & 32 != 0);
+            m.stop_code = ERROR;
+            end_data_capture(&mut m, true);
+            let calls = m.take();
+            if let Some(at) = calls.iter().position(|c| matches!(c, Call::StopParams(_))) {
+                assert_eq!(
+                    calls.get(at + 1),
+                    Some(&Call::ResetStopCode),
+                    "bits {bits} flags {flags:#x}"
+                );
+            }
+            let resets = calls.iter().filter(|c| **c == Call::ResetStopCode).count();
+            let signals = calls
+                .iter()
+                .filter(|c| matches!(c, Call::SignalStop(_)))
+                .count();
+            assert_eq!(resets, signals, "bits {bits} flags {flags:#x}");
         }
     }
 }

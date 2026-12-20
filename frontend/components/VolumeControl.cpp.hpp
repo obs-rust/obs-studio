@@ -601,8 +601,19 @@ void VolumeControl::onMonitoringChanged(bool enabled)
 	processMixerState();
 }
 
+void VolumeControl::showEvent(QShowEvent *event)
+{
+	QFrame::showEvent(event);
+	updateCategoryLabel();
+}
+
 void VolumeControl::updateCategoryLabel()
 {
+	if (categoryState.Evaluate(mixerStatus().raw(), isVisible()) !=
+	    VolumeControlPolicy::CategoryUpdateAction::Apply) {
+		return;
+	}
+
 	QString labelText = QTStr("Basic.AudioMixer.Category.Active");
 
 	if (mixerStatus().has(VolumeControl::MixerStatus::Unassigned)) {
@@ -761,9 +772,6 @@ void VolumeControl::processMixerState()
 	mixerStatus().set(VolumeControl::MixerStatus::Active, isActive);
 	mixerStatus().set(VolumeControl::MixerStatus::Unassigned, unassigned);
 
-	QSignalBlocker blockMute(muteButton);
-	QSignalBlocker blockMonitor(monitorButton);
-
 	bool showAsMuted = obsMuted;
 	bool showAsMonitored = obsMonitoring;
 	bool showAsUnassigned = !obsMuted && unassigned;
@@ -771,6 +779,19 @@ void VolumeControl::processMixerState()
 
 	volumeMeter->setMuted((showAsMuted || showAsUnassigned) && !showAsMonitored);
 	setUseDisabledColors(showAsMuted || !isActive);
+
+	if (buttonsState.NeedsUpdate(showAsMuted, showAsMonitored, showWarningIcon)) {
+		buttonsState.Commit(showAsMuted, showAsMonitored, showWarningIcon);
+		updateMixerButtons(showAsMuted, showAsMonitored, showWarningIcon);
+	}
+
+	updateCategoryLabel();
+}
+
+void VolumeControl::updateMixerButtons(bool showAsMuted, bool showAsMonitored, bool showWarningIcon)
+{
+	QSignalBlocker blockMute(muteButton);
+	QSignalBlocker blockMonitor(monitorButton);
 
 	muteButton->setChecked(showAsMuted);
 	monitorButton->setChecked(showAsMonitored);
@@ -805,8 +826,6 @@ void VolumeControl::processMixerState()
 
 	style()->polish(muteButton);
 	style()->polish(monitorButton);
-
-	updateCategoryLabel();
 }
 
 void VolumeControl::handleMuteButton(bool mute)

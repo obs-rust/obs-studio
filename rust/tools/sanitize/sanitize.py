@@ -48,6 +48,17 @@ _graph_spec.loader.exec_module(_graph_reader)
 load_graph = _graph_reader.load_graph
 # One test binary gets 10 minutes, the same bound the shell's `timeout 600` set.
 TEST_TIMEOUT = 600
+# These two never finish under valgrind: simulated hours of audio, and twelve
+# 4096x4096 PNGs to write and decode. Each used the full 10 minutes on every
+# night, 10 minutes of the job for both (#7001). valgrind writes a memory error
+# to the log when it finds it, so the first two minutes still count. The asan
+# and tsan passes run both to the end.
+VALGRIND_ENDLESS_TESTS = frozenset({"test_audio_clock_drift", "test_slideshow_mem_cap"})
+VALGRIND_ENDLESS_TIMEOUT = 120
+# gdb reads the symbols of valgrind and of OBS before it prints a thread; on
+# 2026-12-18 it ran until the job was cancelled (#7001).
+BACKTRACE_TIMEOUT = 120
+BACKTRACE_KILL_AFTER = 10
 # tool -> (compile flags, CMAKE_BUILD_TYPE). -ffp-contract=off: the runner's gcc
 # fuses a multiply and an add into one FMA when nothing forbids it, the Tier 2
 # image's gcc does not, and Rust never does, so float results would depend on
@@ -423,6 +434,13 @@ def test_command(test: Test) -> list[str]:
     return command
 
 
+def test_timeout(tool: str, name: str) -> int:
+    """Seconds one test may run under the tool."""
+    if tool == "valgrind" and name in VALGRIND_ENDLESS_TESTS:
+        return VALGRIND_ENDLESS_TIMEOUT
+    return TEST_TIMEOUT
+
+
 def is_skipped(tool: str, name: str) -> bool:
     """Only the asan pass builds the two hardcoded-ASan tests (#159)."""
     return tool != "asan" and bool(SKIPPED_TESTS.match(name))
@@ -616,8 +634,7 @@ def run_unit_tests(tool: str, layout: Layout) -> None:
     (tests_dir / "ctest.tsv").write_text(
         "".join(f"{t.name}\t{t.workdir}\t{chr(31).join(t.command)}\n" for t in tests), encoding="utf-8"
     )
-    summary = run_tests(tool, tests, layout, jobs=unit_test_jobs(tool), private_displays=private_displays(tool))
-    (tests_dir / "summary.txt").write_text("\n".join(summary) + "\n", encoding="utf-8")
+    run_tests(tool, tests, layout, jobs=unit_test_jobs(tool), private_displays=private_displays(tool))
 
 
 def run_tests(
@@ -630,6 +647,9 @@ def run_tests(
     Each test writes its own `<name>.log` and sanitizer log prefix, so
     concurrent tests do not collide. Each line prints as its test finishes,
     and `durations.tsv` records every test's wall time, slowest visible first.
+    `summary.txt` gets each line at the same time, below a line that marks it
+    incomplete: the job's time limit stops the run between two tests, and the
+    triage reports what is there (#7001). The complete summary replaces it.
     """
     runner = runner or run_one_test
     tests_dir = layout.out / "tests"
@@ -647,6 +667,12 @@ def run_tests(
         runnable.append((test, command))
 
     numbers = DisplayNumbers() if private_displays else None
+    summary = tests_dir / "summary.txt"
+    summary.write_text(
+        "".join(f"{line}\n" for line in [f"# incomplete: {len(lines) + len(runnable)} tests to run", *lines.values()]),
+        encoding="utf-8",
+    )
+    summary_lock = threading.Lock()
 
     def one(item: tuple[Test, list[str]]) -> None:
         test, command = item
@@ -657,6 +683,8 @@ def run_tests(
             code = runner(tool, test, command, layout)
         durations[test.name] = time.monotonic() - start
         lines[test.name] = f"{test.name} exit={code}"
+        with summary_lock, summary.open("a", encoding="utf-8") as handle:
+            handle.write(lines[test.name] + "\n")
         print(f"{lines[test.name]} ({durations[test.name]:.1f}s)", flush=True)
 
     with ThreadPoolExecutor(max_workers=jobs or os.cpu_count() or 1) as pool:
@@ -672,7 +700,9 @@ def run_tests(
         "".join(f"{t.name}\t{FAST_UNWIND if policy.fast_unwind(tool, t.name) else SLOW_UNWIND}\n" for t, _ in runnable),
         encoding="utf-8",
     )
-    return [lines[t.name] for t in tests if t.name in lines]
+    result = [lines[t.name] for t in tests if t.name in lines]
+    summary.write_text("\n".join(result) + "\n", encoding="utf-8")
+    return result
 
 
 def run_one_test(tool: str, test: Test, command: list[str], layout: Layout, display: int | None = None) -> int:
@@ -700,19 +730,27 @@ def run_one_test(tool: str, test: Test, command: list[str], layout: Layout, disp
         command = ["xvfb-run", "-n", str(display), "-f", str(auth), "-s", PRIVATE_SCREEN, *command]
         env = {key: value for key, value in (env or os.environ).items() if key != "DISPLAY"}
     with (tests_dir / f"{test.name}.log").open("wb") as handle:
+        # Its own session, so the limit can stop every process of the test:
+        # SIGKILL to xvfb-run alone left the valgrind below it running beside
+        # the later tests and the app launch (#7001).
+        process = subprocess.Popen(
+            command,
+            cwd=workdir,
+            stdin=subprocess.DEVNULL,
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+            env=env,
+            start_new_session=True,
+        )
         try:
-            done = subprocess.run(
-                command,
-                cwd=workdir,
-                stdin=subprocess.DEVNULL,
-                stdout=handle,
-                stderr=subprocess.STDOUT,
-                env=env,
-                timeout=TEST_TIMEOUT,
-            )
+            return process.wait(timeout=test_timeout(tool, test.name))
         except subprocess.TimeoutExpired:
             return 124
-    return done.returncode
+        finally:
+            if process.returncode is None:
+                # Also on Ctrl-C, which the new session does not receive.
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
 
 
 def run_app_launch(tool: str, secs: int, layout: Layout, libdir: Path) -> int:
@@ -789,15 +827,18 @@ def wait_for_exit(session: subprocess.Popen[bytes], seconds: int) -> bool:
 def capture_hang(layout: Layout, app: int, session: int) -> None:
     """Still running after SIGINT + grace: record where it hangs (#462).
 
-    gdb needs sudo to attach to a non-child under ptrace_scope=1.
+    gdb needs sudo to attach to a non-child under ptrace_scope=1. `timeout`
+    runs below sudo: a limit on sudo would leave the root gdb alive.
     """
+    limit = ["timeout", "-k", str(BACKTRACE_KILL_AFTER), str(BACKTRACE_TIMEOUT)]
     gdb = ["gdb", "-batch", "-ex", "set pagination off", "-ex", "info threads", "-ex", "thread apply all bt", "-p", str(app)]
     backtrace = layout.out / "hang-backtrace.txt"
     with backtrace.open("wb") as handle:
-        attached = subprocess.run(["sudo", "-n", *gdb], stdout=handle, stderr=subprocess.STDOUT)
-    if attached.returncode != 0:
+        attached = subprocess.run(["sudo", "-n", *limit, *gdb], stdout=handle, stderr=subprocess.STDOUT)
+    # 124 and 137 are the limit: keep what gdb wrote, a second one is as slow.
+    if attached.returncode not in (0, 124, 137):
         with backtrace.open("wb") as handle:
-            subprocess.run(gdb, stdout=handle, stderr=subprocess.STDOUT)
+            subprocess.run([*limit, *gdb], stdout=handle, stderr=subprocess.STDOUT)
     signal_pid(app, signal.SIGKILL)
     signal_pid(session, signal.SIGKILL)
 

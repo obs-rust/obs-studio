@@ -238,6 +238,12 @@ when needed.
 
 ## 4. Open the PR early
 
+Before marking a visual feature PR ready, link the evidence required by
+[AGENTS.md](../../../AGENTS.md#evidence-for-new-visual-features).
+On the Linux build, use the OBS MCP's `record_start` and `record_stop` when
+the behavior needs video. For a static result, use a screenshot or focused
+automated check that demonstrates the feature.
+
 Immediately before `gh pr create`, re-read each linked issue and its latest
 comments. Confirm it is open, `ready` (or P0), and that your claim was accepted
 (🚀 / assignment), with no later release, reassignment or conflicting claim.

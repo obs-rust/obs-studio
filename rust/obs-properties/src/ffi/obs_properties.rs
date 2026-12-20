@@ -102,12 +102,6 @@ fn run_destroy((param, f): PendingDestroy) {
     unsafe { f(param as *mut c_void) };
 }
 
-fn run_destroys(list: Vec<PendingDestroy>) {
-    for d in list {
-        run_destroy(d);
-    }
-}
-
 /// The type data of `p` when it is a property of type `kind`.
 fn with_data<R>(p: *mut c_void, kind: i32, f: impl FnOnce(&mut Data) -> R) -> Option<R> {
     // SAFETY: `p` is null or a live property handle.
@@ -155,11 +149,9 @@ pub unsafe extern "C" fn obs_properties_create_param(
     destroy: Option<DestroyFn>,
 ) -> *mut c_void {
     let s = props::create();
-    run_destroys(
-        props::set_param(&s, param as usize, destroy)
-            .into_iter()
-            .collect(),
-    );
+    if let Some(d) = props::set_param(&s, param as usize, destroy) {
+        run_destroy(d);
+    }
     Rc::into_raw(s) as *mut c_void
 }
 

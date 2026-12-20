@@ -133,6 +133,7 @@ fn modules(
         &obs_build::plugins::FiltersOptions {
             speexdsp: false,
             rnnoise: false,
+            rust_archive: None,
         },
     )
     .unwrap();

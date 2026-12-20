@@ -12,6 +12,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 
 enum oracle_pulse_knob {
 	/* 1: pa_threaded_mainloop_new() returns a mainloop, else NULL. */
@@ -61,3 +62,7 @@ void oracle_pulse_shim_sinks(const struct oracle_pulse_sink *sinks, size_t count
 /* The trace so far, as one NUL-terminated line per libpulse call; resets
  * it and returns the byte count stored (not counting the NUL). */
 size_t oracle_pulse_shim_take_trace(char *out, size_t capacity);
+
+/* Invokes the callback pa_context_set_subscribe_callback() stored, as the
+ * server reporting a sink subscription event. */
+void oracle_pulse_shim_fire_sink_event(int event, uint32_t index);

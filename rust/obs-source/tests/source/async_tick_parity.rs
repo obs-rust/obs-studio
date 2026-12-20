@@ -129,8 +129,9 @@ enum Mutant {
     NoNullStore,
     /// The walk's reference is dropped from the frame passed in.
     DropRefOnInput,
-    /// The deinterlace mode is read once and reused for the second route.
-    ModeReadOnce,
+    /// The deinterlace mode is read again for the previous frame's filter
+    /// (#7385).
+    ModeReadAgain,
     /// A dropped frame is released before it is erased.
     RemoveBeforeErase,
     /// The filters run without `async_mutex`.
@@ -146,7 +147,7 @@ enum Mutant {
 const MUTANTS: [Mutant; 8] = [
     Mutant::NoNullStore,
     Mutant::DropRefOnInput,
-    Mutant::ModeReadOnce,
+    Mutant::ModeReadAgain,
     Mutant::RemoveBeforeErase,
     Mutant::FilterUnlocked,
     Mutant::UpdateAlwaysTrue,
@@ -218,11 +219,6 @@ impl Host for MutantHost {
         unsafe { obs_source_async_tick_unlock(s.0) }
     }
     fn deinterlacing_enabled(&self, s: Src) -> bool {
-        if self.is(Mutant::ModeReadOnce)
-            && let Some(mode) = self.mode.get()
-        {
-            return mode;
-        }
         let mode = unsafe { obs_source_async_tick_deinterlacing(s.0) };
         self.mode.set(Some(mode));
         mode
@@ -251,6 +247,12 @@ impl Host for MutantHost {
     fn set_last_sys_timestamp(&self, s: Src, ts: u64) {
         if !self.is(Mutant::NoSysTimestamp) {
             unsafe { obs_source_async_tick_set_last_sys_timestamp(s.0, ts) }
+        }
+        if self.is(Mutant::ModeReadAgain)
+            && self.mode.get() == Some(false)
+            && unsafe { obs_source_async_tick_deinterlacing(s.0) }
+        {
+            async_tick::filter_frame(self, s, Slot::Prev);
         }
     }
     fn last_frame_ts(&self, s: Src) -> u64 {

@@ -51,8 +51,9 @@ HOSTS = ported_sources.HOSTS
 # GlobalShortcuts portal: all on, as ported_sources.py assumes by default).
 # build/libobs.null-audio+.h.c is the pulse-off alternative, so it is left out.
 REFERENCE_SETS = {
-    "linux": ["LIBOBS_SOURCES", "LIBOBS_LINUX_SOURCES", "build/libobs.pulse+.h.c",
+    "linux": ["LIBOBS_SOURCES", "LIBOBS_LINUX_SOURCES",
               "build/libobs.pulse-wrapper+.h.c", "build/libobs.rust-pulse-enum-devices+.h.c",
+              "build/libobs.rust-pulse-output+.h.c",
               "build/libobs.nix-wayland+.h.c", "build/libobs.nix-portal-shortcuts+.h.c"],
     "windows": ["LIBOBS_SOURCES", "LIBOBS_WINDOWS_SOURCES", "LIBOBS_WINDOWS_OBFUSCATE_SOURCES"],
     "macos": ["LIBOBS_SOURCES", "LIBOBS_MACOS_SOURCES"],

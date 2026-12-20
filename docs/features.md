@@ -42,6 +42,17 @@ not get a line.
 
 ## Features
 
+- **[Backdrop sampling](backdrop-sampling.md).** Plugin authors can draw an effect over earlier scene layers while keeping the foreground sharp. *All*, 2026-12-20. Issue [#7398](https://github.com/obs-rust/obs-studio/issues/7398), PR [#7401](https://github.com/obs-rust/obs-studio/pull/7401).
+
+- **Activate the running instance.** Starting OBS again shows the existing window; if it cannot respond, the fallback dialog includes its PID and display when available. `--multi` still launches another instance. *All*. Issue [#7135](https://github.com/obs-rust/obs-studio/issues/7135), PR [#7153](https://github.com/obs-rust/obs-studio/pull/7153).
+- **Connect Account.** Builds with browser panels and a configured Twitch or
+  Restream app use the OBS Studio Rust sign-in service. Manual stream keys
+  remain available. *All*. Issue [#6776](https://github.com/obs-rust/obs-studio/issues/6776).
+
+- **Foreign display warning.** On Linux, startup logs identify the display server,
+  and a headless or foreign display is named in the tray tooltip and menu so an
+  invisible instance can be found and quit. Issue [#7136](https://github.com/obs-rust/obs-studio/issues/7136).
+
 - **Hybrid Rust/C application build.** Completed Rust ports replace their C
   equivalents in the normal application; unported components remain available.
   Property parameter destructors observe the original parameter during replacement
@@ -92,6 +103,12 @@ not get a line.
   the documented server name, so `mcp__obs__*` permission rules apply to them.
   *All*, 2026-12-17. Issue [#7115](https://github.com/obs-rust/obs-studio/issues/7115).
 
+- **The MCP server works in the Flatpak.** It used to refuse the shared
+  socket directory that Flatpak creates world-readable, so it never started;
+  it now makes that directory private. The configs it generates there start the
+  bridge with `flatpak run --command=obs-studio-rust`, which a host MCP client
+  can run. *Linux (Flatpak)*, 2026-12-18. Issue [#7189](https://github.com/obs-rust/obs-studio/issues/7189).
+
 - **Virtual device and media control.** MCP can start/stop Virtual Camera, inspect
   its paired mic, restart media, inspect pipeline graphs and read/reset measured
   stage counters. Unmeasured device/sync values stay null. *All* (device support
@@ -115,6 +132,20 @@ not get a line.
   line 1. *All*, 2026-10-15. Issue
   [#809](https://github.com/obs-rust/obs-studio/issues/809), PR
   [#810](https://github.com/obs-rust/obs-studio/pull/810).
+- **Choose lower latency for interactive streams in the Auto-Configuration Wizard.**
+  See the proposed changes before saving, or open the results page’s
+  [latency guide](latency-and-buffering.md). *All*, 2026-12-18. Issue
+  [#7112](https://github.com/obs-rust/obs-studio/issues/7112), PR [#7177](https://github.com/obs-rust/obs-studio/pull/7177).
+- **Choose streaming, recording, or both in the Auto-Configuration Wizard.**
+  When you choose both, the wizard tries a separate hardware encoder for a
+  high-quality recording and explains if it has to share the stream encoder.
+  *All*, 2026-12-17. Issue [#7111](https://github.com/obs-rust/obs-studio/issues/7111),
+  PR [#7167](https://github.com/obs-rust/obs-studio/pull/7167).
+- **Auto-Configuration Wizard output settings.** The results show current and
+  proposed settings, and Advanced Output Mode stays selected unless you opt in
+  to Simple. *All*, 2026-12-17. Issue
+  [#7110](https://github.com/obs-rust/obs-studio/issues/7110), PR
+  [#7152](https://github.com/obs-rust/obs-studio/pull/7152).
 - **Auto-Configuration Wizard setup choices.** The first page explains when
   you need a stream key, which tests run and that your choice leaves buffering
   and latency unchanged. *All*, 2026-12-17. Issue
@@ -210,6 +241,16 @@ not get a line.
   [#1238](https://github.com/obs-rust/obs-studio/pull/1238),
   [#1262](https://github.com/obs-rust/obs-studio/pull/1262),
   [#1264](https://github.com/obs-rust/obs-studio/pull/1264).
+- **Readable Live GPU Flame Graph.** The flame graph scales to OBS's own GPU
+  time by default, so a frame that uses 1% of the budget fills the graph with
+  labeled passes instead of slivers. A headline states OBS GPU time and its
+  share of the frame budget. A "Top passes by self time" table ranks the
+  costliest stages, scenes, sources and filters. "Waiting for the first GPU
+  frame…" replaces the old fake all-idle bar, and encoders that encoded nothing
+  no longer draw a Hardware Encode lane. "Show frame budget" brings back the
+  budget-scaled view, with the headroom named "Unused frame budget".
+  *All*, 2026-12-19. Issue
+  [#7272](https://github.com/obs-rust/obs-studio/issues/7272).
 - **Multi-GPU Inspector & Live GPU Flame Graph.** Clicking the GPU status light
   opens a single-instance, non-modal Multi-GPU Inspector dialog with 1 Hz live
   per-adapter utilization, VRAM usage/budget, engine breakdown, top GPU
@@ -305,11 +346,14 @@ not get a line.
   [#3725](https://github.com/obs-rust/obs-studio/pull/3725).
 - **Camera-busy warning names a holder found on a retry, and Quit asks
   first.** When the first look misses the program holding a busy camera,
-  the next retry that finds it replaces the "another program" warning with
+  the next retry that finds it replaces the generic busy warning with
   one that names it (app and PID). The Close it button is now "Quit <app>"
   ("Quit zoom") and asks for confirmation before it ends the program; it is
   offered only for programs of the same user. *Linux*, 2026-11-06. Issue
   [#3726](https://github.com/obs-rust/obs-studio/issues/3726).
+- **Busy V4L2 cameras no longer blame another program when the holder is
+  unknown.** The warning and logs only name a holder when one is identified.
+  *Linux*. Issue [#3724](https://github.com/obs-rust/obs-studio/issues/3724).
 - **Option to not restore V4L2 camera controls.** A V4L2 camera source has
   the option "Restore camera controls when the camera connects", so an
   external PTZ controller can keep control of the camera. *Linux*,
@@ -395,6 +439,14 @@ not get a line.
 
 ### Encoding, streaming and recording
 
+- **No "Connect Account" in Settings > Stream (yet).** OBS Studio Rust
+  builds don't offer the **Connect Account (recommended)** button for
+  Twitch, YouTube or Restream, because upstream's account-linking apps
+  belong to the OBS Project. Use the service's stream key instead; streaming
+  works the same. Account linking returns per service as obs-rust registers
+  its own apps (Twitch and Restream first). *All*, pending merge. Issues
+  [#6279](https://github.com/obs-rust/obs-studio/issues/6279),
+  [#6741](https://github.com/obs-rust/obs-studio/issues/6741).
 - **Missing encoder reasons.** When a profile names a VA-API or Intel QSV
   encoder this OBS does not have, the Missing Encoders dialog says why
   instead of "Unknown", and how to fix it. For VA-API it names the cause:
@@ -413,6 +465,10 @@ not get a line.
   [#1862](https://github.com/obs-rust/obs-studio/issues/1862), PRs
   [#1841](https://github.com/obs-rust/obs-studio/pull/1841),
   [#1872](https://github.com/obs-rust/obs-studio/pull/1872).
+- **VA-API initialization diagnosis.** The Missing Encoders dialog distinguishes
+  a driver that failed to initialize from an unsupported encode format when
+  the startup probe recorded an initialization failure. *Linux*. Issue
+  [#7237](https://github.com/obs-rust/obs-studio/issues/7237).
 - **QSV probe log.** On Linux, the OBS log has one `QSV probe:` line per GPU
   render device, with whether VA-API opened it, its driver and whether it
   encodes HEVC and AV1. That is what decides which Quick Sync encoders
@@ -616,6 +672,15 @@ not get a line.
 
 ### Scenes and UI
 
+- **Compact transition controls in the portrait Studio Mode.** With the
+  portrait/vertical Studio Mode layout, the Transition button, the quick
+  transitions and the T-bar are one row between the two previews, so both
+  previews get more height. The row wraps when the window is too narrow.
+  The landscape layout is as before. *All*, pending merge. Issue
+  [#4842](https://github.com/obs-rust/obs-studio/issues/4842).
+
+- **Wayland tray activation diagnostics.** Tray Show reserves the desktop's activation token for the main window while restoring child dialogs, and logs whether a token was supplied without revealing it. *Linux*, pending merge. Issue [#7134](https://github.com/obs-rust/obs-studio/issues/7134).
+
 - **Native Portrait (9:16 mobile) + Landscape (16:9 desktop) companion canvas and simultaneous recording.** View → Docks → Portrait / Landscape Canvas provides a built-in companion `obs_canvas_t` that automatically pairs a vertical 9:16 mobile canvas with a horizontal 16:9 desktop canvas (or vice versa), mirrors the active Program scene with Fill (center-crop) or Fit (letterbox) scaling without double-mixing audio, exposes the companion canvas to Enhanced Broadcasting / Multitrack Video, and can simultaneously record `<name>_portrait.<ext>` (or `<name>_landscape.<ext>`) in lockstep with main recording (including pause/unpause and auto-remux). *All*, pending merge. Issue [#6368](https://github.com/obs-rust/obs-studio/issues/6368).
 
 - **accept C hexadecimal prefixes in config integers.** Configuration integer values accept the optional hexadecimal prefix after the sign, matching C. *All*, 2026-10-20. Issue [#1531](https://github.com/obs-rust/obs-studio/issues/1531), PR [#1532](https://github.com/obs-rust/obs-studio/pull/1532).
@@ -709,6 +774,10 @@ not get a line.
   last sound, when its peak hold falls back. *All*, 2026-10-17. Issue
   [#1281](https://github.com/obs-rust/obs-studio/issues/1281), PR
   [#1307](https://github.com/obs-rust/obs-studio/pull/1307).
+- **No crash when audio arrives early.** OBS could crash at the start when a
+  source already sent audio while the first volume meter was still being
+  built. *All*, pending merge. Issue
+  [#7392](https://github.com/obs-rust/obs-studio/issues/7392).
 - **Faster launch on NVIDIA machines.** 4.3 times faster to the main window
   and 19 % less memory on an NVIDIA streaming machine (see the README): the
   VAAPI probe skips decode-only drivers, the NVENC test result is reused
@@ -722,6 +791,10 @@ not get a line.
   [#1176](https://github.com/obs-rust/obs-studio/pull/1176),
   [#1177](https://github.com/obs-rust/obs-studio/pull/1177),
   [#1178](https://github.com/obs-rust/obs-studio/pull/1178).
+- **Faster scene collection discovery.** OBS spends less time listing large
+  scene collections at startup. *All*, 2026-12-14. Issue
+  [#6577](https://github.com/obs-rust/obs-studio/issues/6577), PR
+  [#6748](https://github.com/obs-rust/obs-studio/pull/6748).
 - **Settings load and save faster.** Storing and reloading scene collections,
   profiles and source settings no longer takes about a third longer than the
   original C code: the JSON round trip is 28-32 % faster than before. *All*,
@@ -972,6 +1045,12 @@ not get a line.
 
 ### Platforms and packages
 
+- **Fedora RPM installer and packaging.** Fedora users can build, package, and
+  install a native `.rpm` (`obs-studio-rust`) beside upstream `obs-studio` via
+  `./build-aux/fedora/install-fedora.sh` or the `fedora` CMake preset
+  (`cpack -G RPM`), with isolated private libraries under
+  `/usr/lib64/obs-studio-rust/`, runtime portal/xdg-utils `Recommends`, and
+  `--format rpm` support in `installer/install.sh`. *Linux*, pending merge.
 - **Configure checks a system CEF.** A package built against the
   distribution's own CEF instead of the bundled one now fails configure
   below CEF 154.0.34 (older ones compile but browser sources stay blank and
@@ -982,6 +1061,11 @@ not get a line.
   Windows release ZIP, and the MSI installer once it ships, is signed with the
   project's Azure Artifact Signing certificate; stable releases fail rather
   than publish an unsigned binary. *Windows*, pending merge.
+- **The Linux installer names the missing browser source.** Older
+  AppImages have no browser source. `install.sh` says so when the AppImage it
+  installed lacks it, with the command for the Flatpak, which has it. *Linux*,
+  pending merge. Issue
+  [#1865](https://github.com/obs-rust/obs-studio/issues/1865).
 - **Windows BETA MSI installer.** Each Windows release also ships an
   `OBS-Studio-Rust BETA` MSI for x64 and arm64 with an install folder choice, a
   Start menu entry and a clean uninstall; the zip stays the portable option.
@@ -1035,8 +1119,8 @@ not get a line.
   [#642](https://github.com/obs-rust/obs-studio/pull/642),
   [#664](https://github.com/obs-rust/obs-studio/pull/664),
   [#679](https://github.com/obs-rust/obs-studio/pull/679).
-- **OBS-Studio-Rust 1.0 stable release.** The certified 1.0.0 release is available; the crate version is now
-  1.0.1 so daily `1.0.1-beta.<date>` builds sort after it. A
+- **OBS-Studio-Rust 1.0 stable release.** The 1.0.1 stable release is available; the crate version is now
+  1.0.2 so daily `1.0.2-beta.<date>` builds sort after it. A
   maintainer dispatch of `release-rust.yaml` with `stable=true` publishes
   the next stable tag (`obs-studio-rust-v<crate>`) from master through every gate of the daily beta
   (builds, Tier 2, packaged-app smoke tests, AppImage), ready to certify. Its
@@ -1222,6 +1306,14 @@ not get a line.
   *Linux*, 2026-10-24. Issue [#2296](https://github.com/obs-rust/obs-studio/issues/2296).
 
 ## Fixed upstream bugs
+
+- **Windows stay on connected screens.** Restored main and statistics windows
+  fit the available screen, including small fractional-scale desktops. Tray
+  Show refits the main window and its dialogs, and on X11 brings them to the
+  current virtual desktop. Visible main windows refit when screens are removed
+  or their available space changes. *All*, 2026-12-17.
+  Issues [#7132](https://github.com/obs-rust/obs-studio/issues/7132) and
+  [#7133](https://github.com/obs-rust/obs-studio/issues/7133).
 
 Bugs inherited from OBS Studio (and obs-websocket) that are fixed here, by
 area.
@@ -2337,6 +2429,17 @@ area.
   on the output, and removing the output then could crash OBS. *All*,
   pending merge. Issue
   [#6503](https://github.com/obs-rust/obs-studio/issues/6503).
+- An output started again just as it stops (a script, a plugin or a
+  "stop" handler that restarts it), whose new start fails, now reports
+  that failure. Before, the stop that was ending could reset the error code
+  after the new start set it, so the failed start could look like a normal
+  stop with no error shown. *All*, pending merge. Issue
+  [#7086](https://github.com/obs-rust/obs-studio/issues/7086).
+- Stopping two outputs that share GPU encoding at the same moment (a
+  stream and a recording with hardware encoders, stopped together) no
+  longer can crash OBS: the last one to stop freed the GPU encoding pool
+  while the other one could still be about to wait on it. *All*, pending
+  merge. Issue [#7093](https://github.com/obs-rust/obs-studio/issues/7093).
 - An encoder error while an output is being stopped (a hardware encoder
   that fails just as you stop recording or streaming) no longer runs the
   output's stop twice at the same time. Before, both stops freed the same
@@ -2374,6 +2477,13 @@ area.
   before its start returned, the attempt before it could report the next,
   longer delay instead. *All*, pending merge. Issue
   [#7014](https://github.com/obs-rust/obs-studio/issues/7014).
+- NVENC HEVC and AV1 HDR (Rec. 2100 PQ or HLG) recordings and streams
+  carry the right P3-D65 mastering display primaries. Before, the red,
+  green and blue coordinates were each written into the next primary's
+  slot, so a player reading the bitstream disagreed with the container.
+  *Windows, Linux*, pending merge. Issue
+  [#7393](https://github.com/obs-rust/obs-studio/issues/7393), upstream
+  [obsproject/obs-studio#14354](https://github.com/obsproject/obs-studio/issues/14354).
 
 ### Sources and filters
 
@@ -2750,6 +2860,12 @@ area.
   streams as it goes: the answer now comes from what the file reported when
   it opened. *All*, pending merge. Issue
   [#6702](https://github.com/obs-rust/obs-studio/issues/6702).
+- Browser sources are no longer black on a Linux system without a GPU, for
+  example a virtual machine. With a software renderer (llvmpipe), browser
+  hardware acceleration is now off, and the log says so. *Linux*, pending
+  merge. Issue
+  [#7268](https://github.com/obs-rust/obs-studio/issues/7268), PR
+  [obs-rust/obs-browser#23](https://github.com/obs-rust/obs-browser/pull/23).
 
 ### Scenes and UI
 
@@ -4074,3 +4190,5 @@ area.
 - **High-refresh Wayland screen capture shows the newest frame.** On a 120-240 Hz display captured into a 60 fps canvas, PipeWire screen capture drew a frame one or two compositor frames old on every tick (+8 to +33 ms); once the source is sustained faster than the output, each tick now draws the newest frame. *Linux*. Issue [#6567](https://github.com/obs-rust/obs-studio/issues/6567).
 
 - **Lower NVENC latency without lookahead.** NVENC now waits for one mini-GOP (B-frames + 3 frames) before reading output instead of the whole surface ring, cutting 50-100 ms of encoder delay at the default 2 B-frames and more on UHQ; lookahead keeps the full ring. Issue [#6572](https://github.com/obs-rust/obs-studio/issues/6572).
+
+- **Browser source in the AppImage.** The Linux x86_64 AppImage ships the browser source (Chromium 156, like the .deb and the Flatpak), so overlays and alert boxes work without another package. The download grows from about 113 MB to 270 MB. *Linux (AppImage)*, pending merge. Issue [#1865](https://github.com/obs-rust/obs-studio/issues/1865).

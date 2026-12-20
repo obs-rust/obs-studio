@@ -925,3 +925,183 @@ fn groups_and_callbacks_match() {
         Op::Bool(TOP, 4),
     ]);
 }
+
+macro_rules! large_tree_side {
+    ($mod_name:ident, $api:ident) => {
+        mod $mod_name {
+            use super::$api;
+            use std::ffi::{CStr, CString, c_void};
+
+            fn named_list(prefix: &str, count: usize) -> Vec<CString> {
+                (0..count)
+                    .map(|i| CString::new(format!("{prefix}_{i:02}")).unwrap())
+                    .collect()
+            }
+
+            unsafe fn populate_tree(
+                top: *mut c_void,
+                top_names: &[CString],
+                g1_names: &[CString],
+                g2_names: &[CString],
+                sub_names: &[CString],
+                trace: &mut Vec<String>,
+            ) {
+                unsafe {
+                    let g1 = $api::obs_properties_create();
+                    let g2 = $api::obs_properties_create();
+                    let sub = $api::obs_properties_create();
+
+                    for (i, n) in top_names.iter().enumerate() {
+                        let p = $api::obs_properties_add_int(
+                            top,
+                            n.as_ptr(),
+                            n.as_ptr(),
+                            0,
+                            100,
+                            i as i32 + 1,
+                        );
+                        trace.push(format!("add_top_{i}:{}", !p.is_null()));
+                    }
+                    for n in g1_names {
+                        let p = $api::obs_properties_add_bool(g1, n.as_ptr(), n.as_ptr());
+                        trace.push(format!("add_g1:{}", !p.is_null()));
+                    }
+                    for n in sub_names {
+                        let p = $api::obs_properties_add_bool(sub, n.as_ptr(), n.as_ptr());
+                        trace.push(format!("add_sub:{}", !p.is_null()));
+                    }
+                    let psub = $api::obs_properties_add_group(
+                        g1,
+                        c"sub_grp".as_ptr(),
+                        c"S".as_ptr(),
+                        1,
+                        sub,
+                    );
+                    trace.push(format!("add_sub_grp:{}", !psub.is_null()));
+
+                    let bad = $api::obs_properties_create();
+                    $api::obs_properties_add_bool(bad, top_names[15].as_ptr(), c"dup".as_ptr());
+                    let pbad = $api::obs_properties_add_group(
+                        top,
+                        c"bad_grp".as_ptr(),
+                        c"B".as_ptr(),
+                        1,
+                        bad,
+                    );
+                    trace.push(format!("add_bad_grp:{}", !pbad.is_null()));
+                    $api::obs_properties_destroy(bad);
+
+                    let pg1 = $api::obs_properties_add_group(
+                        top,
+                        c"grp_1".as_ptr(),
+                        c"G1".as_ptr(),
+                        1,
+                        g1,
+                    );
+                    trace.push(format!("add_grp_1:{}", !pg1.is_null()));
+
+                    for n in g2_names {
+                        let p = $api::obs_properties_add_bool(g2, n.as_ptr(), n.as_ptr());
+                        trace.push(format!("add_g2:{}", !p.is_null()));
+                    }
+                    let pg2 = $api::obs_properties_add_group(
+                        top,
+                        c"grp_2".as_ptr(),
+                        c"G2".as_ptr(),
+                        2,
+                        g2,
+                    );
+                    trace.push(format!("add_grp_2:{}", !pg2.is_null()));
+                }
+            }
+
+            pub fn run() -> Vec<String> {
+                let mut trace = Vec::new();
+                let top_names = named_list("top", 32);
+                let g1_names = named_list("g1", 18);
+                let g2_names = named_list("g2", 14);
+                let sub_names = named_list("sub", 12);
+
+                // SAFETY: all handles and strings stay live within this scope.
+                unsafe {
+                    let top = $api::obs_properties_create();
+                    populate_tree(
+                        top, &top_names, &g1_names, &g2_names, &sub_names, &mut trace,
+                    );
+
+                    for dup in [
+                        &top_names[0],
+                        &top_names[31],
+                        &g1_names[9],
+                        &g2_names[13],
+                        &sub_names[11],
+                    ] {
+                        let p = $api::obs_properties_add_bool(top, dup.as_ptr(), c"dup".as_ptr());
+                        trace.push(format!("dup:{}:{}", dup.to_str().unwrap(), !p.is_null()));
+                    }
+                    for key in [
+                        top_names[0].as_c_str(),
+                        top_names[17].as_c_str(),
+                        top_names[31].as_c_str(),
+                        g1_names[0].as_c_str(),
+                        g1_names[17].as_c_str(),
+                        g2_names[7].as_c_str(),
+                        sub_names[11].as_c_str(),
+                        c"missing_key",
+                    ] {
+                        let found = $api::obs_properties_get(top, key.as_ptr());
+                        let found_name = if found.is_null() {
+                            String::new()
+                        } else {
+                            CStr::from_ptr($api::obs_property_name(found))
+                                .to_str()
+                                .unwrap()
+                                .to_owned()
+                        };
+                        trace.push(format!("get:{}:{found_name}", key.to_str().unwrap()));
+                    }
+
+                    $api::obs_properties_remove_by_name(top, top_names[0].as_ptr());
+                    $api::obs_properties_remove_by_name(top, top_names[16].as_ptr());
+                    $api::obs_properties_remove_by_name(top, top_names[31].as_ptr());
+                    $api::obs_properties_remove_by_name(top, sub_names[5].as_ptr());
+                    $api::obs_properties_remove_by_name(top, c"grp_2".as_ptr());
+                    $api::obs_properties_remove_by_name(top, c"nonexistent".as_ptr());
+
+                    for freed in [&top_names[0], &top_names[16], &sub_names[5], &g2_names[0]] {
+                        let p =
+                            $api::obs_properties_add_bool(top, freed.as_ptr(), c"readded".as_ptr());
+                        trace.push(format!(
+                            "readd:{}:{}",
+                            freed.to_str().unwrap(),
+                            !p.is_null()
+                        ));
+                    }
+
+                    let mut cur = $api::obs_properties_first(top);
+                    while !cur.is_null() {
+                        let nm = CStr::from_ptr($api::obs_property_name(cur))
+                            .to_str()
+                            .unwrap()
+                            .to_owned();
+                        trace.push(format!("walk:{nm}"));
+                        $api::obs_property_next(&mut cur);
+                    }
+                    $api::obs_properties_destroy(top);
+                }
+                trace
+            }
+        }
+    };
+}
+
+large_tree_side!(large_c_side, c);
+large_tree_side!(large_rs_side, rs);
+
+/// Tier 3 parity on sets large enough to exercise the O(1) name index,
+/// group side-list, `pos` hint self-healing, and grouped `destroy` against the
+/// C oracle (`#6576`).
+#[test]
+fn indexed_large_tree_matches_c_oracle() {
+    assert_eq!(large_rs_side::run(), large_c_side::run());
+}

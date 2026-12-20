@@ -167,14 +167,55 @@ struct amf_base {
 using d3dtex_t = ComPtr<ID3D11Texture2D>;
 using buf_t = std::vector<uint8_t>;
 
-struct amf_texencode : amf_base, public AMFSurfaceObserver {
-	volatile bool destroying = false;
+struct amf_dx11_surface_traits {
+	using TextureHandle = d3dtex_t;
+	using SurfaceHandle = AMFSurfacePtr;
 
+	static bool is_sole_owner(const SurfaceHandle &surface) noexcept
+	{
+		AMFSurface *raw = const_cast<AMFSurface *>(surface.GetPtr());
+		if (!raw) {
+			return false;
+		}
+		/* The pool holds 1 strong ref; Acquire()+Release() atomically
+		 * reports the exact refcount without ever dropping to 0. */
+		raw->Acquire();
+		return raw->Release() == 1;
+	}
+
+	static void reset_surface(SurfaceHandle &surface) noexcept
+	{
+		if (AMFSurface *raw = surface.GetPtr()) {
+			raw->Clear();
+			raw->SetPts(0);
+			raw->SetDuration(0);
+		}
+	}
+
+	static TextureHandle clone_texture(const TextureHandle &tex) noexcept { return tex; }
+	static SurfaceHandle clone_surface(const SurfaceHandle &surf) noexcept { return surf; }
+
+	static void move_texture(TextureHandle &dst, TextureHandle &src) noexcept
+	{
+		if (&dst != &src) {
+			dst = std::move(src);
+		}
+	}
+
+	static void move_surface(SurfaceHandle &dst, SurfaceHandle &src) noexcept
+	{
+		if (&dst != &src) {
+			dst.Attach(src.Detach());
+		}
+	}
+
+	static void release_texture(TextureHandle &tex) noexcept { tex.Clear(); }
+	static void release_surface(SurfaceHandle &surf) noexcept { surf.Release(); }
+};
+
+struct amf_texencode : amf_base {
 	std::vector<handle_tex> input_textures;
-
-	std::mutex textures_mutex;
-	std::vector<d3dtex_t> available_textures;
-	std::unordered_map<AMFSurface *, d3dtex_t> active_textures;
+	obs_amf::SurfacePool<amf_dx11_surface_traits> surface_pool;
 
 	ComPtr<ID3D11Device> device;
 	ComPtr<ID3D11DeviceContext> context;
@@ -186,22 +227,19 @@ struct amf_texencode : amf_base, public AMFSurfaceObserver {
 	~amf_texencode()
 	{
 		obs_gpu_offload_encoder_stop(&offload, "texture-amf");
-		os_atomic_set_bool(&destroying, true);
-	}
 
-	void AMF_STD_CALL OnSurfaceDataRelease(amf::AMFSurface *surf) override
-	{
-		if (os_atomic_load_bool(&destroying)) {
-			return;
-		}
-
-		std::scoped_lock lock(textures_mutex);
-
-		auto it = active_textures.find(surf);
-		if (it != active_textures.end()) {
-			available_textures.push_back(it->second);
-			active_textures.erase(it);
-		}
+		/* Release the encoder first so it drops any references to in-flight
+		 * pooled AMFSurfaces, then clear the pool (releasing every
+		 * AMFSurface before its backing ID3D11Texture2D), then release
+		 * AMF context resources before the D3D11 device/context. */
+		amf_encoder.Release();
+		queued_packets.clear();
+		packet_data.Release();
+		header.Release();
+		roi_map.Release();
+		surface_pool.clear();
+		input_textures.clear();
+		amf_context.Release();
 	}
 
 	void init() override
@@ -461,38 +499,17 @@ static void amf_maybe_start_offload(amf_texencode *enc, obs_data_t *settings)
 				      hdr, policy, OBS_GPU_OFFLOAD_DEFAULT_RING_CAPACITY);
 }
 
-static void add_output_tex(amf_texencode *enc, ComPtr<ID3D11Texture2D> &output_tex, ID3D11Texture2D *from)
+static void add_output_tex(amf_texencode *enc, ComPtr<ID3D11Texture2D> &output_tex, D3D11_TEXTURE2D_DESC desc)
 {
 	ID3D11Device *device = enc->device;
 	HRESULT hr;
 
-	D3D11_TEXTURE2D_DESC desc;
-	from->GetDesc(&desc);
 	desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
 	desc.MiscFlags = 0;
 
 	hr = device->CreateTexture2D(&desc, nullptr, &output_tex);
 	if (FAILED(hr)) {
 		throw HRError("Failed to create texture", hr);
-	}
-}
-
-static inline bool get_available_tex(amf_texencode *enc, ComPtr<ID3D11Texture2D> &output_tex)
-{
-	std::scoped_lock lock(enc->textures_mutex);
-	if (enc->available_textures.size()) {
-		output_tex = enc->available_textures.back();
-		enc->available_textures.pop_back();
-		return true;
-	}
-
-	return false;
-}
-
-static inline void get_output_tex(amf_texencode *enc, ComPtr<ID3D11Texture2D> &output_tex, ID3D11Texture2D *from)
-{
-	if (!get_available_tex(enc, output_tex)) {
-		add_output_tex(enc, output_tex, from);
 	}
 }
 
@@ -911,11 +928,8 @@ static bool amf_encode_tex(void *data, uint32_t handle, int64_t pts, uint64_t lo
 try {
 	amf_texencode *enc = (amf_texencode *)data;
 	ID3D11DeviceContext *context = enc->context;
-	ComPtr<ID3D11Texture2D> output_tex;
 	ComPtr<ID3D11Texture2D> input_tex;
 	ComPtr<IDXGIKeyedMutex> km;
-	AMFSurfacePtr amf_surf;
-	AMF_RESULT res;
 
 	if (handle == GS_INVALID_HANDLE) {
 		*next_key = lock_key;
@@ -928,9 +942,31 @@ try {
 	get_tex_from_handle(enc, handle, &km, &input_tex);
 
 	/* ------------------------------------ */
-	/* get an output tex                    */
+	/* acquire pooled (tex, surface) pair   */
 
-	get_output_tex(enc, output_tex, input_tex);
+	D3D11_TEXTURE2D_DESC input_desc;
+	input_tex->GetDesc(&input_desc);
+	const obs_amf::SurfaceDesc surf_desc{input_desc.Width, input_desc.Height,
+					     static_cast<uint32_t>(input_desc.Format)};
+
+	auto lease = enc->surface_pool.acquire(
+		surf_desc,
+		[&]() {
+			ComPtr<ID3D11Texture2D> tex;
+			add_output_tex(enc, tex, input_desc);
+			return tex;
+		},
+		[&](const ComPtr<ID3D11Texture2D> &tex) {
+			AMFSurfacePtr surf;
+			AMF_RESULT res = enc->amf_context->CreateSurfaceFromDX11Native(tex, &surf, nullptr);
+			if (res != AMF_OK) {
+				throw amf_error("CreateSurfaceFromDX11Native failed", res);
+			}
+			return surf;
+		});
+
+	ID3D11Texture2D *output_tex = lease.texture().Get();
+	AMFSurface *amf_surf = lease.surface().GetPtr();
 
 	/* ------------------------------------ */
 	/* copy to output tex                   */
@@ -947,7 +983,7 @@ try {
 		uint64_t fence = 0ULL;
 		const bool ring_ok =
 			obs_gpu_offload_encoder_begin_transfer(&enc->offload, pts, handle, t_start, nullptr, &fence);
-		context->CopyResource((ID3D11Resource *)output_tex.Get(), (ID3D11Resource *)input_tex.Get());
+		context->CopyResource((ID3D11Resource *)output_tex, (ID3D11Resource *)input_tex.Get());
 		/* IDXGIKeyedMutex::ReleaseSync flushes the D3D11 queue implicitly (#6572). */
 		km->ReleaseSync(*next_key);
 		if (ring_ok) {
@@ -955,28 +991,15 @@ try {
 		}
 	} else {
 		km->AcquireSync(lock_key, INFINITE);
-		context->CopyResource((ID3D11Resource *)output_tex.Get(), (ID3D11Resource *)input_tex.Get());
+		context->CopyResource((ID3D11Resource *)output_tex, (ID3D11Resource *)input_tex.Get());
 		/* IDXGIKeyedMutex::ReleaseSync flushes the D3D11 queue implicitly (#6572). */
 		km->ReleaseSync(*next_key);
-	}
-
-	/* ------------------------------------ */
-	/* map output tex to amf surface        */
-
-	res = enc->amf_context->CreateSurfaceFromDX11Native(output_tex, &amf_surf, enc);
-	if (res != AMF_OK) {
-		throw amf_error("CreateSurfaceFromDX11Native failed", res);
 	}
 
 	int64_t cur_ts = convert_to_amf_ts(enc, pts);
 
 	amf_surf->SetPts(cur_ts);
 	amf_surf->SetProperty(L"PTS", pts);
-
-	{
-		std::scoped_lock lock(enc->textures_mutex);
-		enc->active_textures[amf_surf.GetPtr()] = output_tex;
-	}
 
 	/* ------------------------------------ */
 	/* do actual encode                     */

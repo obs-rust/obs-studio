@@ -279,4 +279,6 @@ endif()
 # Last, once every source list and host file has filled libobs-objects: split
 # its groups into the lib-modules of build/modules.d (#3259).
 include(cmake/modules.cmake)
+# The ported groups the explicit C targets compile are the `ported` module (#7261).
+libobs_split_c_modules(${OBS_LIBOBS_C_TARGETS})
 libobs_split_modules(${LIBOBS_SHARED_TARGETS})

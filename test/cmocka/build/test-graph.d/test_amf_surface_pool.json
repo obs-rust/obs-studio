@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_amf_surface_pool": {
+      "sources": [
+        "test/cmocka/test_amf_surface_pool.cpp"
+      ],
+      "cpp_standard": "17",
+      "includes": [
+        "plugins/obs-ffmpeg"
+      ],
+      "watch_inputs": [
+        "plugins/obs-ffmpeg/amf-surface-pool.hpp"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_amf_surface_pool": {
+      "target": "test_amf_surface_pool",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

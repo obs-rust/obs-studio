@@ -7,7 +7,8 @@ When a CI runner dies, the job stays `in_progress` until its
 `timeout-minutes` (or the merge queue's response timeout) ends it. A
 60/90-minute timeout on an 8-14-minute job turned one lost runner into a
 44-60-minute stall on #2514. The maintainer's `Decided:` on #2593 sets the
-bounds at about 2x the measured duration: Fast Gate (`rust-tests-linux`) 20;
+bounds at about 2x the measured duration: Fast Gate (`rust-tests-linux`) 20
+(35 on master pushes, which run the whole lane, #7192);
 `rust-tests-windows` 30 / `rust-tests-macos` 25; `rust-tier2-windows` 25 /
 `rust-tier2-macos` 25. The macOS Tier 2 lane grew to 17-24 min and timed out
 on master at 25, so the same 2x rule set it at 45 (#5415); since #5848 `rust-tier2-macos`
@@ -50,12 +51,14 @@ class JobTimeoutTest(unittest.TestCase):
         self.text = WORKFLOW.read_text(encoding="utf-8")
 
     def test_fast_gate_has_hosted_20m_bound_dell_headroom_and_soft_budget(self):
-        """Fast Gate keeps 20m on hosted runners (#2593 A) and gives Dell/self-hosted
-        runs 35m headroom with a 20m (1200s) soft-budget ::warning::."""
+        """Fast Gate keeps 20m on hosted PR runs (#2593 A) and gives Dell/self-hosted
+        runs and master pushes 35m headroom with a 20m (1200s) soft-budget
+        ::warning::. A master push runs the whole Fast Gate, not a PR's touched
+        crates, and the 20m bound cut off healthy master runs (#7192)."""
         block = job_block(self.text, "rust-tests-linux")
         self.assertEqual(
             timeout_line(block),
-            "${{ inputs.mq-heavy-labels != '' && 35 || 20 }}",
+            "${{ (inputs.mq-heavy-labels != '' || github.event_name == 'push') && 35 || 20 }}",
         )
         self.assertIn("FAST_GATE_START_EPOCH=$(date +%s)", block)
         self.assertLess(

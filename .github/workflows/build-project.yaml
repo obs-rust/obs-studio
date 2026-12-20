@@ -220,6 +220,8 @@ jobs:
 
       # Read names as data, never execute PR code for an allocation decision.
       # Unknown diffs conservatively request Swift; the gate rejects bad scope.
+      # Diff from the merge base (three dots), like admission and the gate:
+      # a base tip that moved past a .swift change must not select Swift (#7170).
       - name: Select Swift from Immutable Event Diff
         id: swift
         env:
@@ -228,12 +230,12 @@ jobs:
         run: |
           swift=true data=true
           if [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]]; then
-            if git diff --no-ext-diff --name-only "$BASE" "$HEAD" -- '*.swift' > "$RUNNER_TEMP/swift-paths"; then
+            if git diff --no-ext-diff --name-only "$BASE...$HEAD" -- '*.swift' > "$RUNNER_TEMP/swift-paths"; then
               [[ -s "$RUNNER_TEMP/swift-paths" ]] || swift=false
             fi
           fi
           if [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]]; then
-            if git diff --no-ext-diff --name-only "$BASE" "$HEAD" -- 'plugins/win-capture/data/*.json' 'plugins/rtmp-services/data/*.json' > "$RUNNER_TEMP/data-paths"; then
+            if git diff --no-ext-diff --name-only "$BASE...$HEAD" -- 'plugins/win-capture/data/*.json' 'plugins/rtmp-services/data/*.json' > "$RUNNER_TEMP/data-paths"; then
               [[ -s "$RUNNER_TEMP/data-paths" ]] || data=false
             fi
           fi
@@ -526,23 +528,28 @@ jobs:
       # step below to `soldr rustup` without adding this, and both app builds
       # then died with `command not found: soldr` (#2699).
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
-          version: 0.9.68+patch.afb40697c387
+          version: 0.9.69
           build-cache: false
+          verify-compile-cache: warn
           # Fleet cache (forge-ci/cache): the tier that a merge_group run may
           # publish to, which actions/cache structurally cannot. Inert unless
           # vars.FLEET_CACHE_URL is set, so this is a no-op until the store is
           # reachable; the identity is derived by the action, not passed here.
           fleet-cache: auto
+          fleet-cache-publish: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')) && 'auto' || 'off' }}
           fleet-cache-family: app
           # Cook the workspace dependencies the app build compiles anyway.
           prebuild-deps-flags: --release
-          save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
+          # PRs restore the remote tiers and never write them; master writes
+          # everything; a merge-queue run (its gh-readonly-queue ref) writes the
+          # fleet and S3 tiers, and auto keeps its Actions saves off (#7241).
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' && 'true' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && 'auto' || 'false' }}
           shims: true
           # The x86_64 leg adds a target std library after setup (#507/#969).
           solo-toolchain-cache: false
@@ -1513,17 +1520,21 @@ jobs:
       # step below to `soldr rustup` without adding this, and both app builds
       # then died with `The term 'soldr' is not recognized` (#2699).
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
-          version: 0.9.68+patch.afb40697c387
+          version: 0.9.69
           build-cache: false
+          verify-compile-cache: warn
           # Cook the workspace dependencies the app build compiles anyway.
           prebuild-deps-flags: --release
-          save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
+          # PRs restore the remote tiers and never write them; master writes
+          # everything; a merge-queue run (its gh-readonly-queue ref) writes the
+          # fleet and S3 tiers, and auto keeps its Actions saves off (#7241).
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' && 'true' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && 'auto' || 'false' }}
           shims: true
           # The arm64 leg adds a target std library after setup (#507/#969).
           solo-toolchain-cache: false
@@ -1531,6 +1542,7 @@ jobs:
           # vars.FLEET_CACHE_URL is set. S3 stays configured; the fleet tier runs
           # first and a hit skips the S3 restore, so the two cannot fight.
           fleet-cache: auto
+          fleet-cache-publish: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')) && 'auto' || 'off' }}
           fleet-cache-family: app
           # S3 remote cache: bucket forge-ci on DO Spaces nyc3; the 50G watermark is
           # enforced only on the merge_group singleton. No bucket/creds = feature off.
@@ -1773,11 +1785,12 @@ jobs:
           fi
 
   rust-tests-linux:
-    # Fast Gate runs 7.7-11.3 min; hosted runners keep a 20m hard bound (#2593 A).
+    # Fast Gate runs 7.7-11.3 min; hosted PR runs keep a 20m hard bound (#2593 A).
+    # Master pushes run the whole lane, not a PR's touched crates, and get 35m (#7192).
     # Dell/self-hosted pool runs get 35m headroom so transient network/cold-slot
     # slowdowns don't fail a healthy job, while the soft-budget check below still
     # emits a ::warning:: whenever elapsed time exceeds 20m.
-    timeout-minutes: ${{ inputs.mq-heavy-labels != '' && 35 || 20 }}
+    timeout-minutes: ${{ (inputs.mq-heavy-labels != '' || github.event_name == 'push') && 35 || 20 }}
     name: Fast Gate ⚡
     runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}
     needs: [check-event, ci-mode]
@@ -1851,6 +1864,20 @@ jobs:
             sudo apt-get install "${apt_options[@]}" -y uuid-dev libglib2.0-dev libxkbcommon-dev
           fi
 
+      # A merge-queue run lints without clippy and compiles Rust only in
+      # --test-diff. A diff with no Rust input (`test scope: skip []`)
+      # compiles nothing by design, so setup-soldr must not judge that 0/0
+      # session a cache bypass (#7330). Other paths always compile: clippy
+      # on a PR, the whole rust-test lane on master and full runs.
+      - name: Rust Test Scope 🔎
+        id: rust-scope
+        if: github.event_name == 'merge_group' && needs.check-event.outputs.deferred == 'true'
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          git fetch -q --depth=1 origin "${BASE}"
+          uv run --no-project ci/rust_scope.py "${BASE}"
+
       # Same soldr-wrapped commands as docs/rust-port/testing-policy.md.
       # setup-soldr provisions the toolchain (with the clippy/rustfmt
       # components) from rust-toolchain.toml and restores its dependency cook
@@ -1858,15 +1885,16 @@ jobs:
       # merge-group runs restore. Local act/act2 saves stay enabled.
       - name: Set Up soldr 🦀
         id: setup-soldr
-        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
           # soldr 0.9.54 embeds zccache 1.15.14+ (has zackees/zccache#1937).
-          version: 0.9.68+patch.afb40697c387
+          version: 0.9.69
           build-cache: false
+          verify-compile-cache: ${{ steps.rust-scope.outputs.compiles == 'false' && 'off' || 'warn' }}
           # Fast Gate's consumer is `cargo test`, so cook the `test` profile
           # it compiles in: a `--release` cook on core runs left that build
           # rebuilding from scratch (1m09s-1m37s, #2661).
@@ -1874,10 +1902,18 @@ jobs:
           # Host/container archive paths have different Actions-cache versions.
           # Explicit identities stop the janitor treating them as duplicates.
           cache-key-suffix: linux-host-v3
-          save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
+          # PRs restore the remote tiers and never write them; master writes
+          # everything; a merge-queue run (its gh-readonly-queue ref) writes the
+          # fleet and S3 tiers, and auto keeps its Actions saves off (#7241).
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' && 'true' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && 'auto' || 'false' }}
           # The lanes add x86_64-pc-windows-gnu mid-job; the toolchain cache
           # would save it without its std (zackees/setup-soldr#507, #969).
           solo-toolchain-cache: false
+          # Fleet cache (forge-ci/cache): the tier a merge_group run may publish
+          # to. Its service answers 503 until forge-ci/signal.forge-ci.com#301
+          # lands; every restore is then a logged miss and S3 serves the store.
+          fleet-cache: auto
+          fleet-cache-publish: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')) && 'auto' || 'off' }}
           # S3 remote cache: bucket forge-ci on DO Spaces nyc3; the 50G watermark is
           # enforced only on the merge_group singleton. No bucket/creds = feature off.
           s3-bucket: forge-ci
@@ -1888,6 +1924,8 @@ jobs:
           SETUP_SOLDR_PERSISTENT_CHECKPOINT: ${{ runner.environment == 'self-hosted' && 'boot' || '' }}
           SOLDR_S3_CACHE_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_ACCESS_KEY || '' }}
           SOLDR_S3_CACHE_SECRET_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_SECRET_KEY || '' }}
+          FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
+          FLEET_CACHE_TOKEN: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.FLEET_CACHE_TOKEN || '' }}
 
       # GATE-001 mirror (local-gate.toml): exactly the local gate's lint and
       # rust-test lanes (./lint, ./unittest), i.e. rustfmt, clippy -D warnings,
@@ -2134,6 +2172,10 @@ jobs:
         with:
           lane: fast-gate
           setup-phase-summary: ${{ steps.setup-soldr.outputs.setup-phase-summary }}
+          # A fleet or S3 restore makes the Rust counter warm for its floor (#7241).
+          warm: ${{ steps.setup-soldr.outputs.build-cache-matched-key != '' && 'rust' || '' }}
+          # A deferred queue run whose change compiles no Rust (#7330, #7335).
+          no-compile-reason: ${{ steps.rust-scope.outputs.compiles == 'false' && 'ci/rust_scope.py found no Rust in the queue change' || '' }}
 
       # Soft-budget diagnostic: Dell runs have a 35m hard timeout so transient
       # apt/setup-soldr/cold-slot slowdowns do not fail healthy jobs, while
@@ -2197,19 +2239,28 @@ jobs:
         run: git submodule update --init --depth 1 deps/libdshowcapture/src
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           verdict-scope: build-project
-          version: 0.9.68+patch.afb40697c387
+          version: 0.9.69
           build-cache: false
+          verify-compile-cache: warn
           # Compile-only C/C++ lane; opt-in Rust linking uses a cross-target
           # release tree, not this host dev cook (#3767).
           prebuild-deps: none
           cargo-registry-cache: true
-          save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
+          # PRs restore the remote tiers and never write them; master writes
+          # everything; a merge-queue run (its gh-readonly-queue ref) writes the
+          # fleet and S3 tiers, and auto keeps its Actions saves off (#7241).
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' && 'true' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && 'auto' || 'false' }}
           # The cross toolchain adds targets mid-job (cmake/common/soldr.cmake).
           solo-toolchain-cache: false
+          # Fleet cache (forge-ci/cache): the tier a merge_group run may publish
+          # to. Its service answers 503 until forge-ci/signal.forge-ci.com#301
+          # lands; every restore is then a logged miss and S3 serves the store.
+          fleet-cache: auto
+          fleet-cache-publish: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')) && 'auto' || 'off' }}
           # S3 remote cache: bucket forge-ci on DO Spaces nyc3; the 50G watermark is
           # enforced only on the merge_group singleton. No bucket/creds = feature off.
           s3-bucket: forge-ci
@@ -2220,6 +2271,8 @@ jobs:
           SETUP_SOLDR_PERSISTENT_CHECKPOINT: ${{ runner.environment == 'self-hosted' && 'boot' || '' }}
           SOLDR_S3_CACHE_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_ACCESS_KEY || '' }}
           SOLDR_S3_CACHE_SECRET_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_SECRET_KEY || '' }}
+          FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
+          FLEET_CACHE_TOKEN: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.FLEET_CACHE_TOKEN || '' }}
 
       # The mirror step runs before every package install, and it is Python
       # now: soldr does not install uv, so without this the step fails with
@@ -2306,14 +2359,15 @@ jobs:
           clean: ${{ steps.compiled-seed.outputs.clean != 'false' }}
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
-          version: 0.9.68+patch.afb40697c387
+          version: 0.9.69
           build-cache: false
+          verify-compile-cache: warn
           # One Linux layer with Fast Gate: a second profile is a second 1.2 GB
           # entry of the `deps` family (#2661).
           prebuild-deps-flags: --profile dev -- --tests
@@ -2324,9 +2378,17 @@ jobs:
             ${{ inputs.mq-heavy-labels != '' && github.event_name != 'merge_group' && format('--profile dev --target {0} -- --tests --check', matrix.target) || '' }}
             ${{ inputs.mq-heavy-labels != '' && format('--profile dev --target {0} -- --tests', matrix.target) || '' }}
           cache-key-suffix: linux-host-v3
-          save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
+          # PRs restore the remote tiers and never write them; master writes
+          # everything; a merge-queue run (its gh-readonly-queue ref) writes the
+          # fleet and S3 tiers, and auto keeps its Actions saves off (#7241).
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' && 'true' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && 'auto' || 'false' }}
           # The cross lane adds targets mid-job (see the Rust Tests job, #969).
           solo-toolchain-cache: false
+          # Fleet cache (forge-ci/cache): the tier a merge_group run may publish
+          # to. Its service answers 503 until forge-ci/signal.forge-ci.com#301
+          # lands; every restore is then a logged miss and S3 serves the store.
+          fleet-cache: auto
+          fleet-cache-publish: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')) && 'auto' || 'off' }}
           # S3 remote cache: bucket forge-ci on DO Spaces nyc3; the 50G watermark is
           # enforced only on the merge_group singleton. No bucket/creds = feature off.
           s3-bucket: forge-ci
@@ -2337,6 +2399,8 @@ jobs:
           SETUP_SOLDR_PERSISTENT_CHECKPOINT: ${{ runner.environment == 'self-hosted' && 'boot' || '' }}
           SOLDR_S3_CACHE_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_ACCESS_KEY || '' }}
           SOLDR_S3_CACHE_SECRET_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_SECRET_KEY || '' }}
+          FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
+          FLEET_CACHE_TOKEN: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.FLEET_CACHE_TOKEN || '' }}
 
       - name: Set Up uv 🐍
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
@@ -2418,18 +2482,27 @@ jobs:
           persist-credentials: false
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # Same scope and layer as rust-cross-lint, so it replays master's cache.
           verdict-scope: build-project
-          version: 0.9.68+patch.afb40697c387
+          version: 0.9.69
           build-cache: false
+          verify-compile-cache: warn
           prebuild-deps-flags: --profile dev -- --tests
           cache-key-suffix: linux-host-v3
-          save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
+          # PRs restore the remote tiers and never write them; master writes
+          # everything; a merge-queue run (its gh-readonly-queue ref) writes the
+          # fleet and S3 tiers, and auto keeps its Actions saves off (#7241).
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' && 'true' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && 'auto' || 'false' }}
           # The Windows target is added mid-job (see rust-cross-lint, #969).
           solo-toolchain-cache: false
+          # Fleet cache (forge-ci/cache): the tier a merge_group run may publish
+          # to. Its service answers 503 until forge-ci/signal.forge-ci.com#301
+          # lands; every restore is then a logged miss and S3 serves the store.
+          fleet-cache: auto
+          fleet-cache-publish: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')) && 'auto' || 'off' }}
           # S3 remote cache: bucket forge-ci on DO Spaces nyc3; the 50G watermark is
           # enforced only on the merge_group singleton. No bucket/creds = feature off.
           s3-bucket: forge-ci
@@ -2440,6 +2513,8 @@ jobs:
           SETUP_SOLDR_PERSISTENT_CHECKPOINT: ${{ runner.environment == 'self-hosted' && 'boot' || '' }}
           SOLDR_S3_CACHE_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_ACCESS_KEY || '' }}
           SOLDR_S3_CACHE_SECRET_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_SECRET_KEY || '' }}
+          FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
+          FLEET_CACHE_TOKEN: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.FLEET_CACHE_TOKEN || '' }}
 
       - name: Set Up uv 🐍
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
@@ -2473,17 +2548,26 @@ jobs:
           persist-credentials: false
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # Same scope and layer as rust-windows-link, so it replays its cache.
           verdict-scope: build-project
-          version: 0.9.68+patch.afb40697c387
+          version: 0.9.69
           build-cache: false
+          verify-compile-cache: warn
           prebuild-deps-flags: --profile dev -- --tests
           cache-key-suffix: linux-host-v3
-          save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
+          # PRs restore the remote tiers and never write them; master writes
+          # everything; a merge-queue run (its gh-readonly-queue ref) writes the
+          # fleet and S3 tiers, and auto keeps its Actions saves off (#7241).
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' && 'true' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && 'auto' || 'false' }}
           solo-toolchain-cache: false
+          # Fleet cache (forge-ci/cache): the tier a merge_group run may publish
+          # to. Its service answers 503 until forge-ci/signal.forge-ci.com#301
+          # lands; every restore is then a logged miss and S3 serves the store.
+          fleet-cache: auto
+          fleet-cache-publish: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')) && 'auto' || 'off' }}
           s3-bucket: forge-ci
           s3-endpoint: nyc3.digitaloceanspaces.com
           s3-region: nyc3
@@ -2492,6 +2576,8 @@ jobs:
           SETUP_SOLDR_PERSISTENT_CHECKPOINT: ${{ runner.environment == 'self-hosted' && 'boot' || '' }}
           SOLDR_S3_CACHE_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_ACCESS_KEY || '' }}
           SOLDR_S3_CACHE_SECRET_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_SECRET_KEY || '' }}
+          FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
+          FLEET_CACHE_TOKEN: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.FLEET_CACHE_TOKEN || '' }}
 
       - name: Set Up uv 🐍
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
@@ -2500,9 +2586,26 @@ jobs:
           cache-suffix: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
 
       # The script refreshes the apt lists, then resumes a slow download (#6002).
+      # Wine's .debs come from apt-seed.yaml's seed-wine archive (#7253); apt
+      # downloads only what it lacks. Only the seed saves it, on master.
+      - name: Prepare Wine Archive 📦
+        run: |
+          dir="$GITHUB_WORKSPACE/.wine-apt-archives"
+          mkdir -p "$dir"
+          chmod a+rwx "$dir"
+      - name: Restore Wine Archive 📦
+        uses: ./.github/actions/cache
+        with:
+          mode: restore
+          path: .wine-apt-archives/*.deb
+          key: wine-apt-ubuntu2604-${{ hashFiles('ci/wine-packages.txt') }}-complete
+          restore-keys: |
+            wine-apt-ubuntu2604-${{ hashFiles('ci/wine-packages.txt') }}-
+
       - name: Install Wine 🍷
         timeout-minutes: 18
-        run: sudo -E "$(command -v uv)" run --no-project ci/install_wine.py
+        # An argument: ubuntu-26.04's sudo-rs ignores -E, so env never arrives.
+        run: sudo -E "$(command -v uv)" run --no-project ci/install_wine.py --archives "$GITHUB_WORKSPACE/.wine-apt-archives"
 
       - name: Run Windows Rust Tests Under Wine 🍷
         run: uv run --no-project ci/windows_wine_tests.py
@@ -2555,20 +2658,29 @@ jobs:
         run: git submodule update --init --depth 1 plugins/obs-websocket
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # Same scope and layer as rust-cross-lint, so it replays master's cache.
           verdict-scope: build-project
-          version: 0.9.68+patch.afb40697c387
+          version: 0.9.69
           build-cache: false
+          verify-compile-cache: warn
           # Cross-release archives and Corrosion use separate target trees (#5224).
           prebuild-deps: none
           cargo-registry-cache: true
           cache-key-suffix: linux-host-v3
-          save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
+          # PRs restore the remote tiers and never write them; master writes
+          # everything; a merge-queue run (its gh-readonly-queue ref) writes the
+          # fleet and S3 tiers, and auto keeps its Actions saves off (#7241).
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' && 'true' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && 'auto' || 'false' }}
           # The Windows target is added mid-job (see rust-cross-lint, #969).
           solo-toolchain-cache: false
+          # Fleet cache (forge-ci/cache): the tier a merge_group run may publish
+          # to. Its service answers 503 until forge-ci/signal.forge-ci.com#301
+          # lands; every restore is then a logged miss and S3 serves the store.
+          fleet-cache: auto
+          fleet-cache-publish: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')) && 'auto' || 'off' }}
           # S3 remote cache: bucket forge-ci on DO Spaces nyc3; the 50G watermark is
           # enforced only on the merge_group singleton. No bucket/creds = feature off.
           s3-bucket: forge-ci
@@ -2579,6 +2691,8 @@ jobs:
           SETUP_SOLDR_PERSISTENT_CHECKPOINT: ${{ runner.environment == 'self-hosted' && 'boot' || '' }}
           SOLDR_S3_CACHE_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_ACCESS_KEY || '' }}
           SOLDR_S3_CACHE_SECRET_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_SECRET_KEY || '' }}
+          FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
+          FLEET_CACHE_TOKEN: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.FLEET_CACHE_TOKEN || '' }}
 
       - name: Set Up uv 🐍
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
@@ -2613,18 +2727,27 @@ jobs:
           persist-credentials: false
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           verdict-scope: build-project
-          version: 0.9.68+patch.afb40697c387
+          version: 0.9.69
           build-cache: false
+          verify-compile-cache: warn
           # Cross target tree; no host Rust consumer reuses a cook (#5844).
           prebuild-deps: none
           cargo-registry-cache: true
           cache-key-suffix: linux-host-v3
-          save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
+          # PRs restore the remote tiers and never write them; master writes
+          # everything; a merge-queue run (its gh-readonly-queue ref) writes the
+          # fleet and S3 tiers, and auto keeps its Actions saves off (#7241).
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' && 'true' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && 'auto' || 'false' }}
           solo-toolchain-cache: false
+          # Fleet cache (forge-ci/cache): the tier a merge_group run may publish
+          # to. Its service answers 503 until forge-ci/signal.forge-ci.com#301
+          # lands; every restore is then a logged miss and S3 serves the store.
+          fleet-cache: auto
+          fleet-cache-publish: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')) && 'auto' || 'off' }}
           s3-bucket: forge-ci
           s3-endpoint: nyc3.digitaloceanspaces.com
           s3-region: nyc3
@@ -2633,6 +2756,8 @@ jobs:
           SETUP_SOLDR_PERSISTENT_CHECKPOINT: ${{ runner.environment == 'self-hosted' && 'boot' || '' }}
           SOLDR_S3_CACHE_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_ACCESS_KEY || '' }}
           SOLDR_S3_CACHE_SECRET_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_SECRET_KEY || '' }}
+          FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
+          FLEET_CACHE_TOKEN: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.FLEET_CACHE_TOKEN || '' }}
 
       - name: Set Up uv 🐍
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
@@ -2642,9 +2767,26 @@ jobs:
       # Wine runs headless: ci/tier2_wine.py unsets DISPLAY/WAYLAND_DISPLAY and
       # creates its prefix itself, with the crash debugger disabled.
       # The script refreshes the apt lists, then resumes a slow download (#6002).
+      # Wine's .debs come from apt-seed.yaml's seed-wine archive (#7253); apt
+      # downloads only what it lacks. Only the seed saves it, on master.
+      - name: Prepare Wine Archive 📦
+        run: |
+          dir="$GITHUB_WORKSPACE/.wine-apt-archives"
+          mkdir -p "$dir"
+          chmod a+rwx "$dir"
+      - name: Restore Wine Archive 📦
+        uses: ./.github/actions/cache
+        with:
+          mode: restore
+          path: .wine-apt-archives/*.deb
+          key: wine-apt-ubuntu2604-${{ hashFiles('ci/wine-packages.txt') }}-complete
+          restore-keys: |
+            wine-apt-ubuntu2604-${{ hashFiles('ci/wine-packages.txt') }}-
+
       - name: Install Wine 🍷
         timeout-minutes: 18
-        run: sudo -E "$(command -v uv)" run --no-project ci/install_wine.py
+        # An argument: ubuntu-26.04's sudo-rs ignores -E, so env never arrives.
+        run: sudo -E "$(command -v uv)" run --no-project ci/install_wine.py --archives "$GITHUB_WORKSPACE/.wine-apt-archives"
 
       - name: Cross-Build Windows Tier 2 🔗
         run: uv run --no-project --with cmake==3.31.10 --with ninja==1.13.0 ci/cmocka_link_check.py --alias win-x64 --all-tests ${{ github.event_name == 'merge_group' && needs.check-event.outputs.cmocka_link == 'true' && '--include-link-checks' || '' }}
@@ -2689,14 +2831,15 @@ jobs:
           clean: ${{ steps.compiled-seed.outputs.clean != 'false' }}
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
-          version: 0.9.68+patch.afb40697c387
+          version: 0.9.69
           build-cache: false
+          verify-compile-cache: warn
           # One Linux layer with Fast Gate: a second profile is a second 1.2 GB
           # entry of the `deps` family (#2661).
           prebuild-deps-flags: --profile dev -- --tests
@@ -2708,9 +2851,17 @@ jobs:
             ${{ inputs.mq-heavy-labels != '' && '--profile dev --target x86_64-apple-darwin -- --tests --check' || '' }}
             ${{ inputs.mq-heavy-labels != '' && '--profile dev --target aarch64-unknown-linux-gnu -- --tests --check' || '' }}
           cache-key-suffix: linux-host-v3
-          save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
+          # PRs restore the remote tiers and never write them; master writes
+          # everything; a merge-queue run (its gh-readonly-queue ref) writes the
+          # fleet and S3 tiers, and auto keeps its Actions saves off (#7241).
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' && 'true' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && 'auto' || 'false' }}
           # cross-release installs target std libraries after setup (#507/#969).
           solo-toolchain-cache: false
+          # Fleet cache (forge-ci/cache): the tier a merge_group run may publish
+          # to. Its service answers 503 until forge-ci/signal.forge-ci.com#301
+          # lands; every restore is then a logged miss and S3 serves the store.
+          fleet-cache: auto
+          fleet-cache-publish: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')) && 'auto' || 'off' }}
           # S3 remote cache: bucket forge-ci on DO Spaces nyc3; the 50G watermark is
           # enforced only on the merge_group singleton. No bucket/creds = feature off.
           s3-bucket: forge-ci
@@ -2721,6 +2872,8 @@ jobs:
           SETUP_SOLDR_PERSISTENT_CHECKPOINT: ${{ runner.environment == 'self-hosted' && 'boot' || '' }}
           SOLDR_S3_CACHE_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_ACCESS_KEY || '' }}
           SOLDR_S3_CACHE_SECRET_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_SECRET_KEY || '' }}
+          FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
+          FLEET_CACHE_TOKEN: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.FLEET_CACHE_TOKEN || '' }}
 
       - name: Set Up uv 🐍
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
@@ -2775,16 +2928,26 @@ jobs:
           fi
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        id: setup-soldr
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           verdict-scope: build-project
-          version: 0.9.68+patch.afb40697c387
+          version: 0.9.69
           build-cache: false
+          verify-compile-cache: warn
           prebuild-deps-flags: --profile dev -- --tests
           cache-key-suffix: linux-host-v3
           solo-toolchain-cache: false
-          save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
+          # PRs restore the remote tiers and never write them; master writes
+          # everything; a merge-queue run (its gh-readonly-queue ref) writes the
+          # fleet and S3 tiers, and auto keeps its Actions saves off (#7241).
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' && 'true' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && 'auto' || 'false' }}
+          # Fleet cache (forge-ci/cache): the tier a merge_group run may publish
+          # to. Its service answers 503 until forge-ci/signal.forge-ci.com#301
+          # lands; every restore is then a logged miss and S3 serves the store.
+          fleet-cache: auto
+          fleet-cache-publish: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')) && 'auto' || 'off' }}
           s3-bucket: forge-ci
           s3-endpoint: nyc3.digitaloceanspaces.com
           s3-region: nyc3
@@ -2793,6 +2956,8 @@ jobs:
           SETUP_SOLDR_PERSISTENT_CHECKPOINT: ${{ runner.environment == 'self-hosted' && 'boot' || '' }}
           SOLDR_S3_CACHE_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_ACCESS_KEY || '' }}
           SOLDR_S3_CACHE_SECRET_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_SECRET_KEY || '' }}
+          FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
+          FLEET_CACHE_TOKEN: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.FLEET_CACHE_TOKEN || '' }}
 
       - name: Prepare Darwin standard library
         run: uv run --no-project ci/macos_test_artifact.py prepare-target
@@ -2850,6 +3015,8 @@ jobs:
         uses: ./.github/actions/job-cache-ledger
         with:
           lane: rust-tests-macos-build
+          # A fleet or S3 restore makes the Rust counter warm for its floor (#7241).
+          warm: ${{ steps.setup-soldr.outputs.build-cache-matched-key != '' && 'rust' || '' }}
 
       # Restore before Actions' checkout/cache post steps and leave no large
       # relocated checkout behind on a persistent Dell runner.
@@ -2984,17 +3151,26 @@ jobs:
       # merge-group runs restore. Local act/act2 saves stay enabled.
       - name: Set Up soldr 🦀
         id: setup-soldr
-        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
           # soldr 0.9.54 embeds zccache 1.15.14+ (has zackees/zccache#1937).
-          version: 0.9.68+patch.afb40697c387
+          version: 0.9.69
           build-cache: false
+          verify-compile-cache: warn
           prebuild-deps-flags: --profile dev -- --tests
-          save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
+          # PRs restore the remote tiers and never write them; master writes
+          # everything; a merge-queue run (its gh-readonly-queue ref) writes the
+          # fleet and S3 tiers, and auto keeps its Actions saves off (#7241).
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' && 'true' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && 'auto' || 'false' }}
+          # Fleet cache (forge-ci/cache): the tier a merge_group run may publish
+          # to. Its service answers 503 until forge-ci/signal.forge-ci.com#301
+          # lands; every restore is then a logged miss and S3 serves the store.
+          fleet-cache: auto
+          fleet-cache-publish: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')) && 'auto' || 'off' }}
           # S3 remote cache: bucket forge-ci on DO Spaces nyc3; the 50G watermark is
           # enforced only on the merge_group singleton. No bucket/creds = feature off.
           s3-bucket: forge-ci
@@ -3004,6 +3180,8 @@ jobs:
         env:
           SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
           SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
+          FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
+          FLEET_CACHE_TOKEN: ${{ secrets.FLEET_CACHE_TOKEN }}
 
       - name: Set Up uv 🐍
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
@@ -3122,6 +3300,8 @@ jobs:
         with:
           lane: rust-tests-windows
           setup-phase-summary: ${{ steps.setup-soldr.outputs.setup-phase-summary }}
+          # A fleet or S3 restore makes the Rust counter warm for its floor (#7241).
+          warm: ${{ steps.setup-soldr.outputs.build-cache-matched-key != '' && 'rust' || '' }}
 
   # Tier 2 Linux builds once and fans the tests out (#937, #1065): the build
   # job explicitly builds hybrid libobs and the C reference in one tree, runs the checks
@@ -3389,9 +3569,11 @@ jobs:
           path: .tier2-apt-archives/*.deb
           key: tier2-apt-ubuntu2604-f144425f-${{ hashFiles('rust/tools/linux-validate/apt-packages.txt') }}-${{ steps.apt-count.outputs.count }}
 
-      # PRs restore the compiler cache; only master pushes save it (a cache
-      # saved from a PR ref is unreachable by other PRs).
+      # PRs restore the compiler cache; only master saves it (a cache saved
+      # from a PR or queue ref is unreachable by other runs). The queue hands
+      # its copy to the master push of the same commit (#7242, below).
       - uses: ./.github/actions/cache
+        id: zccache-restore
         if: steps.pcache.outputs.zccache == ''
         with:
           mode: restore
@@ -3400,46 +3582,68 @@ jobs:
           restore-keys: |
             zccache-tier2-linux-both-
             zccache-tier2-linux-
-      # zccache has no age-based eviction (ccache --evict-older-than), so a
-      # master push drops a restored cache over 2 GiB and rebuilds it cold:
-      # the saved cache stays about the size of one build. In this container
-      # ${{ github.workspace }} in a script is the unmounted host path, so the
-      # bound never ran and the archive grew to 2.1 GB (#3026): use the
-      # container's $GITHUB_WORKSPACE, and print the size on every run.
+      # GATE-001 mirror (local-gate.toml): the same validate.sh the local
+      # gate's tier2-linux lane runs in Docker (build and test in one go).
+      # The compiler launcher validate.sh configures (BUILD.md, #957): the
+      # pinned, checksummed zccache release.
+      - name: Install zccache 📦
+        run: |
+          : Install zccache 📦
+          uv run --no-project rust/tools/linux-validate/install_zccache.py "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # The master save would grow without bound, so before the build that
+      # saves it, zccache's own disk maintenance evicts least recently used
+      # entries down to the 2 GiB cap (#7243; it used to rm -rf the whole cache
+      # and save a cold one). PRs only report the size. In this container
+      # ${{ github.workspace }} in a script is the unmounted host path (#3026):
+      # use the container's $GITHUB_WORKSPACE.
       - name: Bound zccache 🧹
+        env:
+          TIER2_ZCCACHE_MATCHED_KEY: ${{ steps.zccache-restore.outputs.cache-matched-key }}
         run: |
           : Bound zccache 🧹
           dir="${{ steps.pcache.outputs.zccache }}"
           [ -n "$dir" ] && { echo "persistent zccache is $(du -sm "$dir" | cut -f1) MiB; the runner hooks cap it"; exit 0; }
-          dir="$GITHUB_WORKSPACE/.tier2-zccache"
-          [ -d "$dir" ] || { echo "no zccache dir restored"; exit 0; }
-          mb=$(du -sm "$dir" | cut -f1)
-          echo "zccache dir is ${mb} MiB"
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF" = refs/heads/master ] && [ "$mb" -gt 2048 ]; then
-            echo "over 2048 MiB on master; starting cold"
-            rm -rf "$dir"
-          fi
+          args=(--dir "$GITHUB_WORKSPACE/.tier2-zccache" --cap-mib 2048 --zccache "$HOME/.local/bin/zccache"
+            --matched-key "$TIER2_ZCCACHE_MATCHED_KEY")
+          [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF" = refs/heads/master ] && args+=(--prune)
+          uv run --no-project ci/tier2_zccache_bound.py "${args[@]}"
 
       # Production hybrid libobs builds the Rust ports through Corrosion;
       # the shims put soldr's cargo/rustc (rust-toolchain.toml) on PATH.
       - name: Set Up soldr 🦀
         id: setup-soldr
-        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
-          version: 0.9.68+patch.afb40697c387
+          version: 0.9.69
           build-cache: false
+          verify-compile-cache: warn
           # Corrosion builds Rust in its own target dir under the CMake tree,
           # so a cooked workspace target/ is loaded (12 s) and never used
           # (#3027). Keep the crate sources for Corrosion's cargo.
           prebuild-deps: none
           cargo-registry-cache: true
           cache-key-suffix: linux-container-v1
-          save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
+          # A master run saved the toolchain entry without rustfmt, clippy
+          # and rustup; every restore then failed validation, and the repair
+          # stopped on an existing rustup-init, so it was never replaced
+          # (#7396). Install fresh, as every other setup-soldr step here does.
+          solo-toolchain-cache: false
+          # PRs restore the remote tiers and never write them; master writes
+          # everything; a merge-queue run (its gh-readonly-queue ref) writes the
+          # fleet and S3 tiers, and auto keeps its Actions saves off (#7241).
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' && 'true' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && 'auto' || 'false' }}
           shims: true
+          # Fleet cache (forge-ci/cache): the tier a merge_group run may publish
+          # to. Its service answers 503 until forge-ci/signal.forge-ci.com#301
+          # lands; every restore is then a logged miss and S3 serves the store.
+          fleet-cache: auto
+          fleet-cache-publish: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')) && 'auto' || 'off' }}
           # S3 remote cache: bucket forge-ci on DO Spaces nyc3; the 50G watermark is
           # enforced only on the merge_group singleton. No bucket/creds = feature off.
           s3-bucket: forge-ci
@@ -3450,6 +3654,8 @@ jobs:
           SETUP_SOLDR_PERSISTENT_CHECKPOINT: ${{ runner.environment == 'self-hosted' && 'boot' || '' }}
           SOLDR_S3_CACHE_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_ACCESS_KEY || '' }}
           SOLDR_S3_CACHE_SECRET_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_SECRET_KEY || '' }}
+          FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
+          FLEET_CACHE_TOKEN: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.FLEET_CACHE_TOKEN || '' }}
 
       # The libobs lib-module cache (#3264): hosted PRs restore master's modules,
       # only master pushes save. Kept trees never use this second cache.
@@ -3477,16 +3683,6 @@ jobs:
             [ -s "$f" ] && [ ! -s ".tier2-cost/${f##*/}" ] && cp "$f" .tier2-cost/
           done
           ls -l .tier2-cost
-
-      # GATE-001 mirror (local-gate.toml): the same validate.sh the local
-      # gate's tier2-linux lane runs in Docker (build and test in one go).
-      # The compiler launcher validate.sh configures (BUILD.md, #957): the
-      # pinned, checksummed zccache release.
-      - name: Install zccache 📦
-        run: |
-          : Install zccache 📦
-          uv run --no-project rust/tools/linux-validate/install_zccache.py "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       # The restored .tier2-zccache carries earlier runs' journals.
       - name: Mark Cache Ledger Start 📒
@@ -3520,7 +3716,33 @@ jobs:
           OBS_TIER2_MODES: "OFF ON"
           OBS_TIER2_STAGE: build
           OBS_TIER2_MCP: "1"
+          # The backing zccache session's counters and misses per target (#7261);
+          # its raw journal stays out of the uploaded diagnostics.
+          OBS_TIER2_DIAG_DIR: ${{ runner.temp }}/tier2-diag
+          OBS_TIER2_ZCCACHE_JOURNAL_DIR: ${{ runner.temp }}/tier2-zccache-journal
         run: uv run --no-project ci/tier2_front_cache.py -- bash rust/tools/linux-validate/validate.sh
+
+      # Per-edge build timings (#7261): the ninja log and the configure log
+      # otherwise live only inside the 1-day tree tarball, or nowhere when the
+      # build fails. Small, kept 7 days, so a lane regression can be attributed.
+      - name: Collect Tier 2 Build Diagnostics 🔎
+        if: always()
+        run: |
+          diag="$RUNNER_TEMP/tier2-diag"
+          mkdir -p "$diag"
+          tree="$RUNNER_TEMP/tier2"
+          if [ -f "$tree/tree/.ninja_log" ]; then cp "$tree/tree/.ninja_log" "$diag/ninja_log"; fi
+          if [ -f "$tree/tree.configure.log" ]; then cp "$tree/tree.configure.log" "$diag/configure.log"; fi
+          ls -l "$diag"
+      - name: Upload Tier 2 Build Diagnostics 🔎
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          overwrite: true
+          name: tier2-build-diag
+          path: ${{ runner.temp }}/tier2-diag/
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Record Tier 2 Runtime Packages 📦
         run: >-
@@ -3553,9 +3775,22 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+      # A prefix restore takes the newest-created entry, so a late save of
+      # this commit would shadow a newer commit's entry the queue already
+      # published (#7294). Skip a family that holds an entry for a descendant
+      # of this commit; an ancestor's late publish never blocks this save.
+      - name: Check for Newer Tier 2 Caches 🔎
+        id: tier2-supersede
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && steps.tier2-build.outcome == 'success' && (steps.pcache.outputs.tree == '' || steps.pcache.outputs.zccache == '')
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          uv run --no-project ci/tier2_cache_supersede.py
+          --family modcache=libobs-modules-tier2-linux- --family zccache=zccache-tier2-linux-both-
+
       - name: Save Tier 2 Module Cache 💾
         uses: ./.github/actions/cache
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && steps.tier2-build.outcome == 'success' && steps.pcache.outputs.tree == ''
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && steps.tier2-build.outcome == 'success' && steps.pcache.outputs.tree == '' && steps.tier2-supersede.outputs.modcache != 'false'
         with:
           mode: save
           path: ${{ github.workspace }}/.tier2-modcache
@@ -3564,11 +3799,68 @@ jobs:
       # validate.sh stops the zccache daemon on exit, flushing its index.
       - name: Save Tier 2 zccache 💾
         uses: ./.github/actions/cache
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && steps.tier2-build.outputs.cache-healthy != 'false' && steps.pcache.outputs.zccache == ''
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && steps.tier2-build.outputs.cache-healthy != 'false' && steps.pcache.outputs.zccache == '' && steps.tier2-supersede.outputs.zccache != 'false'
         with:
           mode: save
           path: ${{ github.workspace }}/.tier2-zccache
           key: zccache-tier2-linux-both-${{ github.sha }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
+
+      # The merge queue builds the exact commit that lands, but a cache saved
+      # on its gh-readonly-queue/... ref is readable only by that ref (GitHub
+      # restores from the current and the default branch, never a sibling).
+      # Hand both caches to the master push of the same commit instead:
+      # push.yaml's Publish Queue Caches saves them under the keys above, so
+      # every landed commit publishes, superseded master builds or not (#7242).
+      - name: Hand Over Tier 2 Module Cache 🤝
+        if: github.event_name == 'merge_group' && steps.tier2-build.outcome == 'success' && steps.pcache.outputs.tree == ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          overwrite: true
+          name: tier2-queue-modcache
+          path: ${{ github.workspace }}/.tier2-modcache
+          include-hidden-files: true
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: ignore
+      # The queue is the run that saves this cache now (#7242), so it bounds
+      # what it hands over the way master bounds its restore: one LRU pass of
+      # the pinned zccache down to the cap, after the build, so entries this
+      # build used survive. Never fails the job (#7250).
+      - name: Bound Tier 2 zccache for Hand-Over 🧹
+        if: github.event_name == 'merge_group' && steps.tier2-build.outcome == 'success' && steps.tier2-build.outputs.cache-healthy != 'false' && steps.pcache.outputs.zccache == ''
+        run: >-
+          uv run --no-project ci/tier2_zccache_bound.py
+          --dir "$GITHUB_WORKSPACE/.tier2-zccache" --cap-mib 2048 --zccache "$HOME/.local/bin/zccache" --prune
+      # Never publish more than the 2048 MiB cap (a prune that could not get
+      # under it); the master build then stays the writer.
+      - name: Measure Tier 2 zccache 📏
+        id: zccache-size
+        if: github.event_name == 'merge_group' && steps.tier2-build.outcome == 'success' && steps.tier2-build.outputs.cache-healthy != 'false' && steps.pcache.outputs.zccache == ''
+        run: |
+          : Measure Tier 2 zccache 📏
+          mib=$(du -sm "$GITHUB_WORKSPACE/.tier2-zccache" 2>/dev/null | cut -f1)
+          echo "zccache to hand over: ${mib:-0} MiB"
+          echo "mib=${mib:-0}" >> "$GITHUB_OUTPUT"
+      # upload-artifact keeps no file modes, and zccache refuses a crash
+      # directory that is not 0700: a zccache handed over as plain files
+      # failed to spawn its daemon on every restore (job 155777152959).
+      # A tarball keeps modes and owners, as actions/cache's own tar does.
+      - name: Pack Tier 2 zccache for Hand-Over 📦
+        if: github.event_name == 'merge_group' && steps.tier2-build.outcome == 'success' && steps.tier2-build.outputs.cache-healthy != 'false' && steps.pcache.outputs.zccache == '' && steps.zccache-size.outputs.mib != '' && fromJSON(steps.zccache-size.outputs.mib) <= 2048
+        run: |
+          : Pack Tier 2 zccache for Hand-Over 📦
+          mkdir -p "$RUNNER_TEMP/tier2-queue-zccache"
+          tar -C "$GITHUB_WORKSPACE" -cf "$RUNNER_TEMP/tier2-queue-zccache/zccache.tar" .tier2-zccache
+      - name: Hand Over Tier 2 zccache 🤝
+        if: github.event_name == 'merge_group' && steps.tier2-build.outcome == 'success' && steps.tier2-build.outputs.cache-healthy != 'false' && steps.pcache.outputs.zccache == '' && steps.zccache-size.outputs.mib != '' && fromJSON(steps.zccache-size.outputs.mib) <= 2048
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          overwrite: true
+          name: tier2-queue-zccache
+          path: ${{ runner.temp }}/tier2-queue-zccache/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: ignore
 
       # Last: snapshot the sources (zccache snapshot), move the tree into the
       # kept slot, sync, then write .clean (#4954 P5). Only after a build that
@@ -3588,8 +3880,13 @@ jobs:
         with:
           lane: tier2-linux-build
           setup-phase-summary: ${{ steps.setup-soldr.outputs.setup-phase-summary }}
-          cache-dir: ${{ steps.pcache.outputs.zccache || format('{0}/.tier2-zccache', github.workspace) }}
+          # Hosted: the backing zccache session's journal (tier2_front_cache.py, #7261).
+          cache-dir: ${{ steps.pcache.outputs.zccache || format('{0}/tier2-zccache-journal', runner.temp) }}
           since: ${{ env.CACHE_LEDGER_SINCE }}
+          # A fleet or S3 restore makes the Rust counter warm for its floor (#7241).
+          warm: ${{ format('{0},{1}', steps.setup-soldr.outputs.build-cache-matched-key != '' && 'rust' || '', (steps.zccache-restore.outputs.cache-matched-key != '' || steps.pcache.outputs.zccache != '') && 'native' || '') }}
+          # A kept tree the change did not touch rebuilds nothing (#7335).
+          no-compile-reason: ${{ steps.pcache.outputs.tree != '' && 'the kept Tier 2 tree was already up to date' || '' }}
 
   rust-linux-tier2:
     name: Rust Tier 2 Linux 🐧 (tests ${{ matrix.mode }}${{ matrix.part != 'suite' && format(', {0}', matrix.part) || '' }})
@@ -3772,7 +4069,12 @@ jobs:
     # published after CI Gate by ci.yml's tier2-lane-proof job (#3018), so PR
     # and queue runs no longer wait 8-54 s for this runner before the gate.
     # Matrix failures still fail the reusable workflow and required CI Gate.
-    if: ${{ needs.rust-linux-tier2.result == 'success' && (github.event_name == 'push' && github.ref == 'refs/heads/master') }}
+    # The status guard is required: reserve-tier2-linux-build is an ancestor
+    # and is skipped without pool variables, and the implicit success() of a
+    # bare condition covers every ancestor, so this job was skipped on every
+    # master push and the timing cache froze (#7260,
+    # ci/test_workflow_skip_cascade.py).
+    if: ${{ always() && !cancelled() && needs.rust-linux-tier2.result == 'success' && (github.event_name == 'push' && github.ref == 'refs/heads/master') }}
     timeout-minutes: 5
     steps:
       # Cache the test run's timings per mode for the next run's ctest
@@ -4037,18 +4339,27 @@ jobs:
           uv run --no-project ci/macos_test_workspace.py place --source "${GITHUB_WORKSPACE}" --destination "${COMMON_PARENT}/src"
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # Cross-release archives and Corrosion use separate target trees (#5224).
           verdict-scope: build-project
-          version: 0.9.68+patch.afb40697c387
+          version: 0.9.69
           build-cache: false
+          verify-compile-cache: warn
           prebuild-deps: none
           cargo-registry-cache: true
           cache-key-suffix: linux-host-v3
-          save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
+          # PRs restore the remote tiers and never write them; master writes
+          # everything; a merge-queue run (its gh-readonly-queue ref) writes the
+          # fleet and S3 tiers, and auto keeps its Actions saves off (#7241).
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' && 'true' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && 'auto' || 'false' }}
           solo-toolchain-cache: false
+          # Fleet cache (forge-ci/cache): the tier a merge_group run may publish
+          # to. Its service answers 503 until forge-ci/signal.forge-ci.com#301
+          # lands; every restore is then a logged miss and S3 serves the store.
+          fleet-cache: auto
+          fleet-cache-publish: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')) && 'auto' || 'off' }}
           s3-bucket: forge-ci
           s3-endpoint: nyc3.digitaloceanspaces.com
           s3-region: nyc3
@@ -4057,6 +4368,8 @@ jobs:
           SETUP_SOLDR_PERSISTENT_CHECKPOINT: ${{ runner.environment == 'self-hosted' && 'boot' || '' }}
           SOLDR_S3_CACHE_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_ACCESS_KEY || '' }}
           SOLDR_S3_CACHE_SECRET_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_SECRET_KEY || '' }}
+          FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
+          FLEET_CACHE_TOKEN: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.FLEET_CACHE_TOKEN || '' }}
 
       - name: Cross-build and sign the Tier 2 closure 🔗
         run: uv run --no-project --with cmake==3.31.10 --with ninja==1.13.0 ci/cmocka_link_check.py --alias mac-arm64 --build "${GITHUB_WORKSPACE}/build_cmocka_link_mac-arm64"
@@ -4212,7 +4525,7 @@ jobs:
       # Production hybrid libobs builds Rust ports through Corrosion; shims select
       # pinned soldr. Native C/C++ caches remain separate from the Rust bypass.
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -4220,16 +4533,25 @@ jobs:
           verdict-scope: build-project
           # soldr 0.9.59 embeds zccache 1.15.18, which names MSVC staticlib
           # outputs <crate>-<hash>.lib (zackees/zccache#1937).
-          version: 0.9.68+patch.afb40697c387
+          version: 0.9.69
           build-cache: false
+          verify-compile-cache: warn
           # validate.sh/.ps1 build Rust with --target <triple> into
           # build/cargo-native-* and through Corrosion, so a cooked workspace
           # target/release (20-22 s) is never read (#3034). Keep the crate
           # sources for those builds.
           prebuild-deps: none
           cargo-registry-cache: true
-          save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
+          # PRs restore the remote tiers and never write them; master writes
+          # everything; a merge-queue run (its gh-readonly-queue ref) writes the
+          # fleet and S3 tiers, and auto keeps its Actions saves off (#7241).
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' && 'true' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && 'auto' || 'false' }}
           shims: true
+          # Fleet cache (forge-ci/cache): the tier a merge_group run may publish
+          # to. Its service answers 503 until forge-ci/signal.forge-ci.com#301
+          # lands; every restore is then a logged miss and S3 serves the store.
+          fleet-cache: auto
+          fleet-cache-publish: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')) && 'auto' || 'off' }}
           # S3 remote cache: bucket forge-ci on DO Spaces nyc3; the 50G watermark is
           # enforced only on the merge_group singleton. No bucket/creds = feature off.
           s3-bucket: forge-ci
@@ -4239,6 +4561,8 @@ jobs:
         env:
           SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
           SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
+          FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
+          FLEET_CACHE_TOKEN: ${{ secrets.FLEET_CACHE_TOKEN }}
 
       # validate.sh builds through the macos-ci preset's Xcode compilation
       # cache; it started empty every run, so every build compiled cold
@@ -4387,7 +4711,7 @@ jobs:
       # Production hybrid libobs builds Rust ports through Corrosion; shims select
       # pinned soldr. Native C/C++ caches remain separate from the Rust bypass.
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -4395,16 +4719,25 @@ jobs:
           verdict-scope: build-project
           # soldr 0.9.59 embeds zccache 1.15.18, which names MSVC staticlib
           # outputs <crate>-<hash>.lib (zackees/zccache#1937).
-          version: 0.9.68+patch.afb40697c387
+          version: 0.9.69
           build-cache: false
+          verify-compile-cache: warn
           # validate.sh/.ps1 build Rust with --target <triple> into
           # build/cargo-native-* and through Corrosion, so a cooked workspace
           # target/release (20-22 s) is never read (#3034). Keep the crate
           # sources for those builds.
           prebuild-deps: none
           cargo-registry-cache: true
-          save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
+          # PRs restore the remote tiers and never write them; master writes
+          # everything; a merge-queue run (its gh-readonly-queue ref) writes the
+          # fleet and S3 tiers, and auto keeps its Actions saves off (#7241).
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' && 'true' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && 'auto' || 'false' }}
           shims: true
+          # Fleet cache (forge-ci/cache): the tier a merge_group run may publish
+          # to. Its service answers 503 until forge-ci/signal.forge-ci.com#301
+          # lands; every restore is then a logged miss and S3 serves the store.
+          fleet-cache: auto
+          fleet-cache-publish: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')) && 'auto' || 'off' }}
           # S3 remote cache: bucket forge-ci on DO Spaces nyc3; the 50G watermark is
           # enforced only on the merge_group singleton. No bucket/creds = feature off.
           s3-bucket: forge-ci
@@ -4414,6 +4747,8 @@ jobs:
         env:
           SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
           SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
+          FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
+          FLEET_CACHE_TOKEN: ${{ secrets.FLEET_CACHE_TOKEN }}
 
       # validate.sh builds through the macos-ci preset's Xcode compilation
       # cache; it started empty every run, so every build compiled cold
@@ -4470,6 +4805,7 @@ jobs:
           restore-keys: windows-tier2-ccache-
 
       - name: Set Up ccache 🗄️
+        id: tier2-ccache
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -4493,6 +4829,7 @@ jobs:
             'CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime'
           ) >> $env:GITHUB_ENV
           & (Join-Path $CcacheHome 'ccache.exe') --zero-stats
+          "epoch=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" >> $env:GITHUB_OUTPUT
 
       # cmocka took 37 s to build from source through vcpkg every run. vcpkg
       # reuses a package only for the same compiler, so the key names the runner
@@ -4524,6 +4861,20 @@ jobs:
           vcpkg install cmocka:x64-windows
           if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed ($LASTEXITCODE)" }
           ./rust/tools/tier2-validate/validate.ps1 -CMockaPrefix "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows"
+          ccache --show-stats
+
+      # Drop entries this run did not use so the saved archive stays the size
+      # of one build, as windows-build does. Unpruned, the restored archive
+      # grew to CCACHE_MAXSIZE: 1.9 GB per master entry against ci.toml's
+      # 400MB family, and three between janitor sweeps pushed the repository
+      # past its 10GB, so GitHub evicted tier2-apt and others (#7300).
+      - name: Prune Tier 2 ccache 🧹
+        if: runner.os == 'Windows' && github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        shell: pwsh
+        run: |
+          # Prune Tier 2 ccache 🧹
+          $Age = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - ${{ steps.tier2-ccache.outputs.epoch }} + 60
+          ccache --evict-older-than "${Age}s"
           ccache --show-stats
 
       - name: Save Tier 2 ccache 💾

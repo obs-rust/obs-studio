@@ -21,6 +21,7 @@ struct SimpleOutput : BasicOutputHandler {
 	bool recordingConfigured = false;
 	bool ffmpegOutput = false;
 	bool lowCPUx264 = false;
+	bool streamLatencyWasEnabled = false;
 
 	SimpleOutput(OBSBasic *main_);
 
@@ -31,6 +32,7 @@ struct SimpleOutput : BasicOutputHandler {
 	void UpdateRecordingSettings_nvenc(int cqp);
 	void UpdateRecordingSettings_nvenc_hevc_av1(int cqp);
 	void UpdateRecordingSettings_amd_cqp(int cqp);
+	void UpdateRecordingSettings_vaapi(int qp);
 	void UpdateRecordingSettings_apple(int quality);
 #ifdef ENABLE_HEVC
 	void UpdateRecordingSettings_apple_hevc(int quality);
@@ -38,6 +40,7 @@ struct SimpleOutput : BasicOutputHandler {
 	void UpdateRecordingSettings();
 	void UpdateRecordingAudioSettings();
 	virtual void Update() override;
+	void UpdateStreamingLatency(obs_data_t *settings, const char *encoderId);
 
 	void SetupOutputs() override;
 	int GetAudioBitrate() const;

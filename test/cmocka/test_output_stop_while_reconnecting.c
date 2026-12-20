@@ -820,6 +820,10 @@ static int run_reconnect_signal_delay_case(void)
 	 * fails before the start returns and runs the second attempt */
 	obs_output_signal_stop(output, OBS_OUTPUT_DISCONNECTED);
 
+	/* the held line only orders the delays: the second attempt sends its
+	 * signal on the reconnect thread, before or after the first one */
+	for (int waited = 0; waited < 10000 && os_atomic_load_long(&reconnect_signals) < 2; waited += 10)
+		os_sleep_ms(10);
 	long signals = os_atomic_load_long(&reconnect_signals);
 	fprintf(stderr, "%ld packets, %ld starts, %ld reconnect signals:", packets, os_atomic_load_long(&start_calls),
 		signals);
@@ -833,8 +837,9 @@ static int run_reconnect_signal_delay_case(void)
 	obs_encoder_release(aenc);
 	obs_shutdown();
 
-	/* the second attempt signals while the first one is held */
-	if (signals != 2 || reconnect_timeouts[0] != 4 || reconnect_timeouts[1] != 3)
+	/* each attempt carries its own delay, 3 s and 4 s in either order */
+	if (signals != 2 || reconnect_timeouts[0] + reconnect_timeouts[1] != 7 ||
+	    (reconnect_timeouts[0] != 3 && reconnect_timeouts[1] != 3))
 		return RESULT_RECONNECT_DELAYS;
 	return RESULT_OK;
 }

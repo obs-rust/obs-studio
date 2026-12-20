@@ -51,6 +51,8 @@ pub mod coreaudio_pacing;
 pub mod linux_audio;
 pub mod monitor_delay;
 pub mod monitoring_mix;
+#[allow(unsafe_code)]
+pub mod monitoring_mix_outputs;
 pub mod null_monitoring;
 #[allow(unsafe_code)]
 pub mod platform;
@@ -58,6 +60,7 @@ pub mod pulse_context;
 pub mod pulse_enum_devices;
 pub mod pulse_format;
 pub mod pulse_monitor;
+pub mod pulse_output;
 pub mod pulse_stream_flags;
 pub mod speaker_layout;
 pub mod spsc_fifo;

@@ -15,7 +15,12 @@
       ],
       "watch_inputs": [
         "frontend/utility/close-top-level.hpp",
-        "frontend/utility/dock-window.hpp"
+        "frontend/utility/dock-window.hpp",
+        "frontend/utility/window-placement.hpp",
+        "frontend/tests/window-placement.hpp",
+        "frontend/utility/window-activation.hpp",
+        "frontend/tests/window-activation.hpp",
+        "frontend/tests/hosts/linux/window-activation.hpp"
       ],
       "cpp_standard": "17"
     }

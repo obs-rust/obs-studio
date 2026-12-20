@@ -1,6 +1,7 @@
 //! obs-output integration tests: a module of the core category binary
 //! (`obs-tests-core`, rust/obs-data/tests/core.rs), not a binary of its own.
 
+mod audio_encoder_worker;
 mod caption_text;
 mod caption_text_parity;
 mod delay;
@@ -53,6 +54,8 @@ mod encoder_group_reconfigure_request;
 mod encoder_group_reconfigure_request_parity;
 mod encoder_init;
 mod encoder_init_parity;
+mod encoder_interleave_info;
+mod encoder_interleave_info_parity;
 mod encoder_last_error;
 mod encoder_last_error_parity;
 mod encoder_lifecycle;
@@ -227,6 +230,7 @@ mod output_supported_codecs;
 mod output_supported_codecs_parity;
 mod output_type_info;
 mod output_type_info_parity;
+mod packet_fanout;
 mod packet_reset;
 mod packet_reset_parity;
 mod profiler_enum;

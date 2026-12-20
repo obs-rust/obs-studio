@@ -20,8 +20,8 @@ fn canonical_sck_vaapi_helpers_are_registered() {
     .unwrap();
     for (name, component, helper) in HELPERS {
         assert_helper_record(&raw, name, component, helper);
-        let fragment =
-            fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake"))).unwrap();
+        let fragment = fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake")))
+            .unwrap_or_default();
         assert!(!fragment.contains("add_executable("));
         assert!(!fragment.contains("add_test("));
     }

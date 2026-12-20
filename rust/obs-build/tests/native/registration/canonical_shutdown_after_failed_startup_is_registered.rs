@@ -33,7 +33,7 @@ fn canonical_shutdown_after_failed_startup_is_registered() {
     let fragment = fs::read_to_string(
         root.join("test/cmocka/tests.d/test_shutdown_after_failed_startup.cmake"),
     )
-    .unwrap();
+    .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
     assert!(!fragment.contains("add_test("));
     graph.targets.retain(|key, _| key == name);

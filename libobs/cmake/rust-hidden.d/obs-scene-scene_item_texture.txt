@@ -1,0 +1,4 @@
+# obs_scene_item_texture_run(): render_item_texture() of
+# obs-scenes-item-texture.c.h, the texture draw of render_item() inside
+# libobs (#7308). Not in any public header, so the shim stays hidden.
+obs_scene_item_texture_run

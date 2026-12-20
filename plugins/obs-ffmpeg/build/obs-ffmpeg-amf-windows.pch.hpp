@@ -39,3 +39,5 @@
 #include <util/util.hpp>
 #include <util/pipe.h>
 #include <util/dstr.h>
+
+#include "plugins/obs-ffmpeg/amf-surface-pool.hpp"

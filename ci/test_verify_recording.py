@@ -39,6 +39,7 @@ GOOD = {
     "rms": (0, "  RMS level dB: -11.738818\n"),
     "tone": (0, "  RMS level dB: -11.740692\n"),
     "silence": (0, ""),
+    "browser": (0, "lavfi.signalstats.UAVG=54\nlavfi.signalstats.VAVG=34\n" * 200),
 }
 
 _PROBE_KEY = {
@@ -74,6 +75,8 @@ def tool(**overrides):
         audio = argv[argv.index("-af") + 1] if "-af" in argv else ""
         if "freezedetect" in video:
             return outputs["freeze"]
+        if "signalstats" in video:
+            return outputs["browser"]
         if "silencedetect" in audio:
             return outputs["silence"]
         if "bandpass" in audio:
@@ -105,6 +108,18 @@ class VerdictTest(unittest.TestCase):
     def test_a_frozen_screen_fails(self):
         out = self.check(False, freeze=(0, "  freeze_start: 1.2\n"))
         self.assertIn("the screen picture froze (1 times)", out)
+
+    def test_a_page_that_stays_red_fails(self):
+        # The page is red until its JavaScript runs (obs-rust/obs-studio#1865).
+        red = "lavfi.signalstats.UAVG=90\nlavfi.signalstats.VAVG=240\n" * 200
+        self.assertIn("did not render its green page (0 of 200 frames)", self.check(False, browser=(0, red)))
+
+    def test_a_page_that_goes_away_fails(self):
+        frames = GOOD["browser"][1] + "lavfi.signalstats.UAVG=128\nlavfi.signalstats.VAVG=128\n"
+        self.assertIn("(200 of 201 frames)", self.check(False, browser=(0, frames)))
+
+    def test_too_few_browser_frames_fails(self):
+        self.assertIn("the browser region has 0 frames", self.check(False, browser=(0, "")))
 
     def test_a_silent_microphone_fails(self):
         out = self.check(False, rms=(0, "  RMS level dB: -60\n"))

@@ -1,0 +1,6 @@
+# obs_scene_load() and obs_scene_load_item(): scene_load() and
+# scene_load_item() of obs-scene-load.c.h, which the scene and group source
+# types' .load and obs_sceneitems_add() call inside libobs (#7148). Not in
+# any public header, so the shims stay hidden.
+obs_scene_load
+obs_scene_load_item

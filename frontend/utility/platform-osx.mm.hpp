@@ -19,6 +19,13 @@
 
 using namespace std;
 
+void MoveWindowToCurrentDesktop(QWidget *) {}
+void StorePlatformActivationToken(const QString &) {}
+bool ActivatePlatformWindow(QWidget *, const QString &)
+{
+	return false;
+}
+
 // Application icon policy (#725).
 static bool macApplicationIconReady = false;
 
@@ -472,6 +479,11 @@ bool InitializeAppIdentity()
 void SetApplicationIcon()
 {
 	InitializeMacApplicationIcon();
+}
+
+QString GetPlatformForeignDisplay()
+{
+	return {};
 }
 
 void InitPlatformDisplay()

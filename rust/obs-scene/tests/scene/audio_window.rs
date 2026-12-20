@@ -12,8 +12,9 @@
 //! their boolean rules.
 
 use obs_scene::audio_window::{
-    AUDIO_OUTPUT_FRAMES, Child, Frames, adds, counts, earliest, frames, min_timestamp, mixes,
-    ns_to_audio_frames, pick, silent,
+    AUDIO_OUTPUT_FRAMES, Child, CountInput, Frames, PickInput, adds, counts, counts_batch,
+    earliest, earliest_batch, frames, item_mix, min_timestamp, mixes, ns_to_audio_frames, pick,
+    pick_batch, silent,
 };
 use proptest::prelude::*;
 
@@ -691,4 +692,96 @@ proptest! {
         prop_assert_eq!(min_timestamp(turned), want);
         prop_assert_eq!(silent(want), ts.iter().all(|&t| t == 0));
     }
+}
+
+#[test]
+fn batch_audio_window_core_decisions() {
+    let pick_in = [
+        PickInput {
+            visible: true,
+            show_active: true,
+            hide_active: false,
+        },
+        PickInput {
+            visible: false,
+            show_active: false,
+            hide_active: true,
+        },
+        PickInput {
+            visible: true,
+            show_active: false,
+            hide_active: true,
+        },
+        PickInput {
+            visible: false,
+            show_active: true,
+            hide_active: false,
+        },
+    ];
+    let mut picked = [Child::Source; 4];
+    pick_batch(&pick_in, &mut picked);
+    assert_eq!(
+        picked,
+        [Child::Show, Child::Hide, Child::Source, Child::Source]
+    );
+
+    let count_in = [
+        CountInput {
+            pending: false,
+            visible: true,
+            hide_active: false,
+        },
+        CountInput {
+            pending: false,
+            visible: false,
+            hide_active: true,
+        },
+        CountInput {
+            pending: true,
+            visible: true,
+            hide_active: true,
+        },
+        CountInput {
+            pending: false,
+            visible: false,
+            hide_active: false,
+        },
+    ];
+    let mut counted = [false; 4];
+    counts_batch(&count_in, &mut counted);
+    assert_eq!(counted, [true, true, false, false]);
+
+    assert_eq!(earliest_batch(0, &[0, 0]), (0, true));
+    assert_eq!(
+        earliest_batch(0, &[0, TICK + 50, TICK + 10, 0]),
+        (TICK + 10, false)
+    );
+    assert_eq!(
+        earliest_batch(TICK, &[TICK + 20, TICK - 5]),
+        (TICK - 5, false)
+    );
+
+    // item_mix combines frames() + mixes()
+    assert_eq!(
+        item_mix(false, TICK, TICK, 48000, false, true, false),
+        Some(Frames {
+            pos: 0,
+            count: FRAMES
+        })
+    );
+    // hidden without apply_buf or hide_active is skipped
+    assert_eq!(
+        item_mix(false, TICK, TICK, 48000, false, false, false),
+        None
+    );
+    // apply_buf keeps a hidden item mixed
+    assert_eq!(
+        item_mix(false, TICK, TICK, 48000, true, false, false),
+        Some(Frames {
+            pos: 0,
+            count: FRAMES
+        })
+    );
+    // pending is skipped even with apply_buf
+    assert_eq!(item_mix(true, TICK, TICK, 48000, true, true, true), None);
 }

@@ -44,6 +44,12 @@ Got an idea? [Start a conversation](https://github.com/obs-rust/obs-studio/discu
 
 > *“OBS Studio Rust — 0.87 s launch, green GPU indicator, same plugins, and upstream bugs actually fixed.”* — **Tech Friend AJ** ([watch on obs-rust.com](https://obs-rust.com) · [PR #6156](https://github.com/obs-rust/obs-studio/pull/6156), [#6159](https://github.com/obs-rust/obs-studio/pull/6159), [#6160](https://github.com/obs-rust/obs-studio/pull/6160))
 
+## Rising Stars
+
+Welcome to everyone whose first PR merged in the past 7 days! During your first 30 days, one merged PR in the last 48 hours earns you a spot on the board. Rankings refresh every 4 hours.
+
+[![Rising Stars — newcomer rankings and first merged PRs](https://raw.githubusercontent.com/obs-rust/obs-studio/leaderboard/rising-stars.jpg)](https://obs-rust.github.io/obs-studio/rising-stars.html)
+
 ## Contributors leaderboard
 
 Top five contributors ranked by merged PRs (credited to the original author even when a maintainer re-landed the work), updated every 4 hours. Human and AI-assisted issues and pull requests are welcome — judged by the work under our [Constitution](CONSTITUTION.md).
@@ -123,7 +129,7 @@ It installs and runs **beside** upstream OBS Studio with its own app identity an
 |---|---|---|---|
 | **Windows** (`x64`, `arm64`) | `.msi` installer (Beta) / `.zip` portable | `irm https://obs-rust.com/install.ps1 \| iex` | `%APPDATA%\obs-studio-rust` |
 | **macOS** (`arm64`, `x86_64`) | `.dmg` (Apple Silicon / Intel) | `curl -fsSL https://obs-rust.com/install.sh \| sh` | `~/Library/Application Support/obs-studio-rust` |
-| **Linux** (`x86_64`) | `.AppImage` (any distro) | `.deb` (Ubuntu 26.04), `.flatpak` bundle | `~/.config/obs-studio-rust` |
+| **Linux** (`x86_64`) | `.AppImage` (any distro) | `.deb` (Ubuntu 26.04), `.rpm` (Fedora), `.flatpak` bundle | `~/.config/obs-studio-rust` |
 
 ## Windows (x64, arm64)
 
@@ -138,6 +144,7 @@ Open the `.dmg` for your CPU (`macos-arm64` on Apple Silicon, `macos-x86_64` on 
 
 - **AppImage (any distro):** `chmod +x OBS-Studio-Rust-*-linux-x86_64.AppImage && ./OBS-Studio-Rust-*-linux-x86_64.AppImage`. The AppImage is tested on AlmaLinux 8 (the glibc 2.28 floor), Ubuntu 22.04, Ubuntu 24.04, Arch Linux and NixOS. For NixOS (`appimage-run` / `nix-ld`) and AppImage plug-in folders, see [docs/install.md](docs/install.md).
 - **.deb (Ubuntu 26.04):** `sudo apt install ./OBS-Studio-Rust-*-ubuntu-26.04-x86_64.deb`. Installs the GUI as `obs-studio-rust-gui` (`obs-studio-rust` is the `obs-websocket` CLI).
+- **.rpm (Fedora):** build and install natively with `./build-aux/fedora/install-fedora.sh` (uses the `fedora` CMake preset and `cpack -G RPM`, or `install.sh --format rpm` for published `.rpm` releases). Installs `obs-studio-rust-gui` beside Fedora's upstream `obs-studio`; see [build-aux/fedora/README.md](build-aux/fedora/README.md) and [docs/install.md](docs/install.md).
 - **Flatpak bundle:** `flatpak install --user ./OBS-Studio-Rust-*-linux-x86_64.flatpak`, then `flatpak run io.github.obs_rust.OBSStudioRust`. It installs as `io.github.obs_rust.OBSStudioRust` beside upstream (`com.obsproject.Studio`), pulls the Freedesktop runtime from Flathub, and does not update itself yet: install the next release's bundle the same way. See [docs/install.md](docs/install.md) for Flatpak config paths and migration.
 
 # Conversion progress
@@ -157,12 +164,14 @@ We're unifying OBS into one hybrid Rust/C/C++ build, migrating **libobs** module
 What OBS-Studio-Rust improves over upstream OBS Studio — every user-visible change and fixed upstream bug is tracked with PR receipts in the **[features ledger](docs/features.md)** and on **[obs-rust.com/#changes](https://obs-rust.com/#changes)**:
 
 - **4.3× faster launch & 19% less memory:** Cold launch to main window drops from `4.09 s` to `0.95 s` (`307 MiB → 250 MiB`) on an NVIDIA streaming rig ([#1168](https://github.com/obs-rust/obs-studio/issues/1168), [#1170](https://github.com/obs-rust/obs-studio/issues/1170), [#1171](https://github.com/obs-rust/obs-studio/issues/1171), [#1172](https://github.com/obs-rust/obs-studio/issues/1172)).
+- **Interactive streaming:** See [what affects latency and buffering](docs/latency-and-buffering.md).
 - **Hardware GPU status indicator:** Instant green/red status-bar indicator showing whether OBS is rendering on your GPU or fell back to software CPU rendering ([docs/gpu-status.md](docs/gpu-status.md)).
 - **Drop-in safe compatibility:** Preserves the `libobs` C ABI, `obs-websocket` v5 protocol, and Lua/Python scripting APIs, migrating your existing scenes and profiles safely beside upstream OBS.
 - **Built for automation & AI agents:** Interactive **[WebSocket v5 reference & live console](https://obs-rust.com/websocket/)**, local **[MCP server](https://obs-rust.com/mcp/)** with typed tools, runnable **[examples](https://obs-rust.com/examples/)**, and a searchable **[LLM corpus](https://obs-rust.com/ai/)**.
 - **Streams to Rumble — built in:** Pick **Rumble** in *Settings → Stream*, paste your key, go live. Upstream OBS declined to ship it twice; obs-rust ships it ([#6556](https://github.com/obs-rust/obs-studio/issues/6556)).
 
-### Streaming services
+<details>
+<summary>Streaming services and encryption (RTMP vs. RTMPS)</summary>
 
 **OBS-Studio-Rust streams to Rumble out of the box**, and to every other service below. Each is a built-in entry in *Settings → Stream → Service* with its ingest servers and recommended encoder limits pre-filled; any other RTMP, RTMPS, SRT, RIST or WHIP endpoint works through **Custom…**. The list is generated from [`plugins/rtmp-services/data/services.json`](plugins/rtmp-services/data/services.json).
 
@@ -252,6 +261,8 @@ What OBS-Studio-Rust improves over upstream OBS Studio — every user-visible ch
 | YouTube - HLS | HLS | 🟢 **Encrypted** |
 | YouTube - RTMPS | RTMP, RTMPS | 🟢 **Encrypted** by default (some other listed servers are plain RTMP) |
 <!-- services-table:end -->
+
+</details>
 
 ### Launch speed breakdown
 

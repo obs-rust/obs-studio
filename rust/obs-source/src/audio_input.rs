@@ -170,44 +170,46 @@ pub fn sine_gains(balance: f32) -> (f32, f32) {
 
 /// `obs_source_audio_input_balance()`: applies `law` to every sample of
 /// `left` and `right`.
+///
+/// Uses an 8-wide AVX2 (x86/x86_64) or 4-wide NEON (AArch64) scaling kernel
+/// with feature detection hoisted once across both stereo planes; bit-exact
+/// with [`balance_scalar`].
 pub fn balance(left: &mut [f32], right: &mut [f32], balance: f32, law: Law) {
     let (left_gain, right_gain) = match law {
         Law::Sine => sine_gains(balance),
         Law::Square => ((1.0f32 - balance).sqrt(), balance.sqrt()),
         Law::Linear => (1.0f32 - balance, balance),
     };
-    for sample in left.iter_mut() {
-        *sample *= left_gain;
-    }
-    for sample in right.iter_mut() {
-        *sample *= right_gain;
-    }
+    crate::platform::scale_stereo(left, left_gain, right, right_gain);
 }
 
 /// The first loop of the downmix: adds `other` into `first`, sample by
 /// sample, over the shorter of the two.
+///
+/// Dispatches to an 8-wide AVX2 (x86/x86_64) or 4-wide NEON (AArch64) kernel;
+/// bit-exact with [`add_plane_scalar`].
 pub fn add_plane(first: &mut [f32], other: &[f32]) {
-    for (sum, sample) in first.iter_mut().zip(other) {
-        *sum += *sample;
-    }
+    crate::platform::add_plane(first, other);
 }
 
 /// The second loop of the downmix: multiplies `first` by the `f32`
 /// reciprocal of `channels`, `1.0f / (float)channels` (+inf for 0).
+///
+/// Dispatches to an 8-wide AVX2 (x86/x86_64) or 4-wide NEON (AArch64) kernel;
+/// bit-exact with [`scale_plane_scalar`].
 pub fn scale_plane(first: &mut [f32], channels: usize) {
     // `(float)channels` rounds to nearest, as `as f32` does.
     #[allow(clippy::as_conversions)]
     let channels_i = 1.0f32 / channels as f32;
-    for sample in first.iter_mut() {
-        *sample *= channels_i;
-    }
+    crate::platform::mul_block(first, channels_i);
 }
 
 /// The third loop of the downmix: copies `first` to `other`, over the
 /// shorter of the two.
 pub fn copy_plane(first: &[f32], other: &mut [f32]) {
-    for (copy, sample) in other.iter_mut().zip(first) {
-        *copy = *sample;
+    let n = first.len().min(other.len());
+    if let (Some(src), Some(dst)) = (first.get(..n), other.get_mut(..n)) {
+        dst.copy_from_slice(src);
     }
 }
 
@@ -221,11 +223,88 @@ pub fn downmix(planes: &mut [&mut [f32]], channels: usize) {
         return;
     };
     let others_count = channels.saturating_sub(1);
-    for other in others.iter().take(others_count) {
+    let active_len = others.len().min(others_count);
+    let (active_others, _) = others.split_at_mut(active_len);
+    #[allow(clippy::as_conversions)]
+    let channels_i = 1.0f32 / channels as f32;
+    if active_others.is_empty() {
+        crate::platform::mul_block(first, channels_i);
+        return;
+    }
+    if active_others.iter().all(|p| p.len() >= first.len()) {
+        crate::platform::downmix_equal_planes(first, active_others, channels_i);
+        return;
+    }
+    for other in active_others.iter() {
         add_plane(first, other);
     }
-    scale_plane(first, channels);
+    crate::platform::mul_block(first, channels_i);
+    for other in active_others.iter_mut() {
+        copy_plane(first, other);
+    }
+}
+
+/// Scalar reference for [`balance`]. Public only for tests verifying bit-exact
+/// SIMD parity.
+#[doc(hidden)]
+#[inline(always)]
+pub fn balance_scalar(left: &mut [f32], right: &mut [f32], balance: f32, law: Law) {
+    let (left_gain, right_gain) = match law {
+        Law::Sine => sine_gains(balance),
+        Law::Square => ((1.0f32 - balance).sqrt(), balance.sqrt()),
+        Law::Linear => (1.0f32 - balance, balance),
+    };
+    for sample in left.iter_mut() {
+        *sample *= left_gain;
+    }
+    for sample in right.iter_mut() {
+        *sample *= right_gain;
+    }
+}
+
+/// Scalar reference for [`add_plane`]. Public only for tests verifying
+/// bit-exact SIMD parity.
+#[doc(hidden)]
+#[inline(always)]
+pub fn add_plane_scalar(first: &mut [f32], other: &[f32]) {
+    for (sum, sample) in first.iter_mut().zip(other) {
+        *sum += *sample;
+    }
+}
+
+/// Scalar reference for [`scale_plane`]. Public only for tests verifying
+/// bit-exact SIMD parity.
+#[doc(hidden)]
+#[inline(always)]
+pub fn scale_plane_scalar(first: &mut [f32], channels: usize) {
+    // `(float)channels` rounds to nearest, as `as f32` does.
+    #[allow(clippy::as_conversions)]
+    let channels_i = 1.0f32 / channels as f32;
+    for sample in first.iter_mut() {
+        *sample *= channels_i;
+    }
+}
+
+/// Scalar reference for [`downmix`]. Public only for tests verifying bit-exact
+/// SIMD parity.
+#[doc(hidden)]
+pub fn downmix_scalar(planes: &mut [&mut [f32]], channels: usize) {
+    let Some((first, others)) = planes.split_first_mut() else {
+        return;
+    };
+    let others_count = channels.saturating_sub(1);
+    for other in others.iter().take(others_count) {
+        add_plane_scalar(first, other);
+    }
+    scale_plane_scalar(first, channels);
     for other in others.iter_mut().take(others_count) {
         copy_plane(first, other);
     }
+}
+
+/// Active SIMD lane width selected for the audio-input DSP kernels on this CPU.
+/// Public only for tests verifying runtime/architecture dispatch.
+#[doc(hidden)]
+pub fn simd_lanes() -> usize {
+    crate::platform::audio_simd_lanes()
 }

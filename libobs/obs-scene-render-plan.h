@@ -214,3 +214,57 @@ enum obs_scene_render_technique_id {
 /* upscale: from obs_scene_render_effect(). current_space and source_space as
  * for the multiplier. */
 enum obs_scene_render_technique_id obs_scene_render_technique(bool upscale, int current_space, int source_space);
+
+/* Batched per-item render inputs for obs_scene_render_item_plan(). */
+struct obs_scene_render_item_input {
+	struct obs_scene_render_triggers triggers;
+	float scale_x;
+	float scale_y;
+	float sdr_white_level;
+	int current_space;
+	int source_space;
+	bool has_texrender;
+	bool format_matches;
+	bool user_visible;
+	bool show_active;
+	bool hide_active;
+};
+
+/* Batched per-item render decisions computed by obs_scene_render_item_plan(). */
+struct obs_scene_render_item_plan {
+	/* an enum obs_scene_render_texrender */
+	int texrender_action;
+	/* an enum obs_scene_render_child_id */
+	int child;
+	/* row index of obs_blend_mode_params[] */
+	int blend_row;
+	/* an enum obs_scene_render_technique_id */
+	int technique;
+	struct obs_scene_render_effect_plan effect;
+	float multiplier;
+	float crop_offset_x;
+	float crop_offset_y;
+	bool use_texrender;
+	bool linear_srgb;
+	bool texcoords_centered;
+	bool clear_white;
+};
+
+/* Batched texrender source-size decisions computed by
+ * obs_scene_render_texrender_size(). */
+struct obs_scene_render_size_plan {
+	uint32_t cx;
+	uint32_t cy;
+	bool size_empty;
+};
+
+/* Computes all per-item render decisions of render_item() and
+ * render_item_texture() in one call. draw_transform may be NULL (in which case
+ * texcoords_centered is false). No-op if input or plan is NULL. */
+void obs_scene_render_item_plan(const struct obs_scene_render_item_input *input, const struct matrix4 *draw_transform,
+				struct obs_scene_render_item_plan *plan);
+
+/* Computes size_empty and cropped (cx, cy) dimensions for a texrendered item
+ * in one call. No-op if triggers or plan is NULL. */
+void obs_scene_render_texrender_size(const struct obs_scene_render_triggers *triggers, uint32_t width, uint32_t height,
+				     struct obs_scene_render_size_plan *plan);

@@ -192,6 +192,7 @@
 #include <utility/profile-import.hpp>
 #include <utility/profile-remove.h>
 
+#include <util/platform.h>
 #include <util/pipe.h>
 
 #include <QFile>
@@ -212,6 +213,7 @@
 #include <importer/OBSImporter.hpp>
 #include <utility/missing-files-list.h>
 #include <utility/missing-source-types.h>
+#include <utility/scene-collection-name.hpp>
 
 #include <filesystem>
 #include <vector>

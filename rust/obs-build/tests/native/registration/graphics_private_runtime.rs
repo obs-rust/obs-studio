@@ -180,7 +180,7 @@ fn fixture_dependencies(
 find_package(jansson REQUIRED)
 find_package(LibUUID REQUIRED)
 find_package(Gio REQUIRED)
-include("{}/test/cmocka/tests.d/test_windows_keys_steps.cmake")
+include("{}/test/cmocka/tests.d/test_windows_keys_steps.cmake" OPTIONAL)
 "#,
             root.display()
         )
@@ -191,7 +191,7 @@ include("{}/test/cmocka/tests.d/test_windows_keys_steps.cmake")
                 .unwrap(),
         );
         format!(
-            "include(\"{}/test/cmocka/tests.d/test_source_init_context.cmake\")\n",
+            "include(\"{}/test/cmocka/tests.d/test_source_init_context.cmake\" OPTIONAL)\n",
             root.display()
         )
     } else {

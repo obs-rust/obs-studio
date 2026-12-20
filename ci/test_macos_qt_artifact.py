@@ -14,6 +14,52 @@ import macos_qt_artifact as qt
 import test_macos_test_artifact as artifact_tests
 
 
+class CmockaSourceTest(unittest.TestCase):
+    """cmocka.org outages must not fail CI: a hash-pinned mirror is the fallback."""
+
+    def test_python_and_cmake_pin_the_same_ordered_cmocka_sources(self):
+        self.assertGreaterEqual(len(qt.CMOCKA_URLS), 2)
+        self.assertTrue(qt.CMOCKA_URLS[0].startswith("https://github.com/obs-rust/obs-studio-libs/"))
+        self.assertTrue(any(url.startswith("https://cmocka.org/") for url in qt.CMOCKA_URLS))
+        self.assertTrue(any("deb.debian.org" in url for url in qt.CMOCKA_URLS))
+        cmake = (qt.ROOT / "cmake/cross/tier2.cmake").read_text()
+        declaration = cmake[cmake.index("FetchContent_Declare(\n  cmocka"):]
+        declaration = declaration[:declaration.index(")")]
+        listed = [line.strip() for line in declaration.splitlines() if line.strip().startswith("https://")]
+        self.assertEqual(listed, list(qt.CMOCKA_URLS))
+        self.assertIn(qt.CMOCKA_SHA, declaration)
+
+    def test_download_falls_back_to_the_next_source_when_one_is_unreachable(self):
+        import urllib.error
+        payload = b"cmocka-archive-bytes"
+        calls = []
+
+        def retrieve(url, target):
+            calls.append(url)
+            if url == qt.CMOCKA_URLS[0]:
+                raise urllib.error.URLError("connection refused")
+            Path(target).write_bytes(payload)
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(qt, "CMOCKA_SHA", hashlib.sha256(payload).hexdigest()), \
+                mock.patch.object(qt.urllib.request, "urlretrieve", side_effect=retrieve):
+            archive = Path(tmp) / "cmocka-1.1.7.tar.xz"
+            qt.download_cmocka(archive)
+            self.assertEqual(archive.read_bytes(), payload)
+        self.assertEqual(calls, list(qt.CMOCKA_URLS[:2]))
+
+    def test_download_rejects_a_source_whose_bytes_do_not_match_the_pin(self):
+        def retrieve(url, target):
+            Path(target).write_bytes(b"tampered")
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(qt.urllib.request, "urlretrieve", side_effect=retrieve):
+            archive = Path(tmp) / "cmocka-1.1.7.tar.xz"
+            with self.assertRaises(ValueError):
+                qt.download_cmocka(archive)
+            self.assertFalse(archive.exists())
+
+
 class QtArtifactTest(unittest.TestCase):
     def test_producer_pins_ninja_for_colon_bearing_contract_paths(self):
         import local_gate

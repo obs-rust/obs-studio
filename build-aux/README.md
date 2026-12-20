@@ -4,6 +4,7 @@ This folder contains:
 - Various formatting scripts:
   - `format-manifest.py` which formats Flatpak manifest JSON files
 - The Flatpak manifest used to build OBS Studio
+- `fedora/` — Fedora `.rpm` build, packaging, and local installation helper (`install-fedora.sh`)
 - Files used for Steam packaging
 
 C/C++ and CMake formatting are not here: the local gate's lint lane runs

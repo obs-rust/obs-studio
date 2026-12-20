@@ -14,6 +14,9 @@ its budget runs out. The workflow then saves the result under the content key
 with the .deb count appended, which is the same key shape the build jobs
 restore by prefix, so the next build starts where this one finished.
 
+The seed-wine job runs the same loop for ci/wine-packages.txt (#7253):
+APT_SEED_LIST names that list and APT_SEED_ARCHIVES its archive directory.
+
 Exit status is 0 whenever at least one package arrived: a partial seed is
 still progress, and the save step runs either way.
 """
@@ -21,9 +24,9 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
+import tempfile
 import time
 
 try:
@@ -41,6 +44,9 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGES = ROOT / 'rust' / 'tools' / 'linux-validate' / 'apt-packages.txt'
+# The Wine lanes seed their own list the same way (#7253): APT_SEED_LIST
+# names it, relative to the repository root, and APT_SEED_ARCHIVES its archive.
+LIST_ENV = 'APT_SEED_LIST'
 
 # Four times the ~11 minutes a slow link needs, so a single run usually
 # finishes; a run that runs out still leaves a larger archive behind.
@@ -48,7 +54,6 @@ DEFAULT_BUDGET_SECONDS = 2700
 DEFAULT_ATTEMPTS = 12
 UPDATE_BOUND = 180
 INSTALL_BOUND = 600
-IDLE_SLEEP = 15
 
 
 def selected_packages(path: Path = PACKAGES) -> list[str]:
@@ -59,6 +64,15 @@ def selected_packages(path: Path = PACKAGES) -> list[str]:
         if name:
             names.append(name)
     return names
+
+
+def package_list() -> Path:
+    """The list to seed: $APT_SEED_LIST, or the Tier 2 list."""
+    raw = os.environ.get(LIST_ENV, '')
+    if not raw:
+        return PACKAGES
+    path = Path(raw)
+    return path if path.is_absolute() else ROOT / path
 
 
 def archive_count(directory: Path) -> int:
@@ -79,34 +93,87 @@ def bounded(command: list[str], limit: int) -> int:
         return 124
 
 
-def expected_count(packages: list[str]) -> int:
-    """How many .debs the archive needs: the resolved closure, not the list.
+def closure_command(packages: list[str], archives: Path) -> list[str]:
+    """The apt call that names every .deb the install needs.
+
+    No `-s`: a simulated install prints `Inst` lines and no URI at all, which
+    is why the closure was always empty (#7300). `--print-uris` on its own
+    downloads nothing. It does leave out each .deb already present in
+    Dir::Cache::archives, so the call resolves against an empty directory.
+    """
+    command = ['apt-get', 'install', '-y', '-qq', '--no-install-recommends', '--print-uris',
+               '-o', f'Dir::Cache::archives={archives}', *packages]
+    if os.geteuid() != 0:
+        command.insert(0, 'sudo')
+    return command
+
+
+def parse_closure(output: str) -> set[str]:
+    """The .deb file names in `apt-get --print-uris` output.
+
+    apt_fast's line parser, which reads every URI scheme: GitHub's runner image
+    points apt at a mirror list, so its URIs are mirror+file: (#7300). Sharing
+    it keeps the two from drifting apart again (#7329). Only the file name
+    matters here; it is the name the archive stores.
+    """
+    return {line.filename for line in apt_fast.parse_print_uri_lines(output)}
+
+
+def resolved_closure(packages: list[str]) -> set[str]:
+    """The .debs the archive needs: the resolved closure, not the list.
 
     `apt-packages.txt` names 85 packages, which pull 353 in. Using the list
     length as the completion test stopped the loop after the first attempt
     regardless of how much of the closure had actually arrived (#5556).
+    An empty set means apt would not tell us.
     """
-    command = ['apt-get', '-s', 'install', '-y', '--no-install-recommends', '--print-uris', *packages]
-    if os.geteuid() != 0:
-        command.insert(0, 'sudo')
-    try:
-        output = subprocess.run(command, capture_output=True, text=True, timeout=120).stdout
-    except subprocess.TimeoutExpired:
+    with tempfile.TemporaryDirectory(prefix='apt-closure-') as empty:
+        try:
+            completed = subprocess.run(closure_command(packages, Path(empty)),
+                                       capture_output=True, text=True, timeout=120, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return set()
+    if completed.returncode != 0:
+        print(f'apt-get --print-uris exited {completed.returncode}: {completed.stderr.strip()}', flush=True)
+        return set()
+    closure = parse_closure(completed.stdout)
+    if not closure:
+        # Say why, so a run that logs 0/0 carries its own evidence.
+        tail = (completed.stdout.strip().splitlines() or ['<no output>'])[-5:]
+        print('apt-get --print-uris named no .deb; its output ends:', *tail, sep='\n  ', flush=True)
+    return closure
+
+
+def held(directory: Path, closure: set[str]) -> int:
+    """How many closure .debs the archive holds; older versions do not count."""
+    if not directory.is_dir():
         return 0
-    return len(re.findall(r"'(?:[^']*?/)?([^/'\s]+\.deb)'", output))
+    return sum(1 for name in closure if (directory / name).is_file())
 
 
 def seed(directory: Path, packages: list[str], budget: int, attempts: int) -> int:
     started = time.monotonic()
-    expected = expected_count(packages)
+    closure: set[str] = set()
+    expected = 0
     best = archive_count(directory)
-    print(f'archive starts at {best}/{expected} packages', flush=True)
+    print(f'archive starts at {best} .debs', flush=True)
     for attempt in range(1, attempts + 1):
         remaining = budget - int(time.monotonic() - started)
         if remaining < UPDATE_BOUND:
             print(f'attempt {attempt}: {remaining}s left, stopping', flush=True)
             break
         bounded(['sudo', 'apt-get', 'update', '-qq'], min(UPDATE_BOUND, remaining))
+        if not closure:
+            # Only after an update: resolved first, against the image's own
+            # lists, apt named nothing (run 50500895355 logged 0/0, #7300).
+            closure = resolved_closure(packages)
+            expected = len(closure)
+            print(f'attempt {attempt}: archive holds {held(directory, closure)}/{expected} '
+                  f'of the resolved closure', flush=True)
+            # Only an exit we can justify: the closure is what apt would
+            # download, and an empty one means apt would not tell us (#5556).
+            if expected and held(directory, closure) >= expected:
+                return best
         remaining = budget - int(time.monotonic() - started)
         if remaining > 0:
             apt_fast.prefetch_apt_uris(
@@ -122,27 +189,29 @@ def seed(directory: Path, packages: list[str], budget: int, attempts: int) -> in
                  '-o', f'Dir::Cache::archives={directory}', *packages],
                 min(INSTALL_BOUND, remaining))
         count = archive_count(directory)
-        print(f'attempt {attempt}: {count}/{expected or "?"} packages (+{count - best})', flush=True)
-        # Only an exit we can justify: expected is the resolved closure, and 0
-        # means apt would not tell us. Without it, stop on no progress instead
-        # of assuming the first attempt finished (#5556).
-        if expected and count >= expected:
+        have = held(directory, closure)
+        print(f'attempt {attempt}: {have}/{expected or "?"} of the closure, '
+              f'{count} .debs (+{count - best})', flush=True)
+        if expected and have >= expected:
             return count
         if count == best:
-            time.sleep(IDLE_SLEEP)
+            # A round that added nothing: apt has nothing more to give this run,
+            # so stop rather than repeat it until the attempts run out.
+            print(f'attempt {attempt}: no progress, stopping', flush=True)
+            break
         best = count
     return archive_count(directory)
 
 
 def main() -> None:
-    raw = os.environ.get('TIER2_APT_ARCHIVES', '')
+    raw = os.environ.get('APT_SEED_ARCHIVES', '') or os.environ.get('TIER2_APT_ARCHIVES', '')
     if not raw:
-        raise SystemExit('TIER2_APT_ARCHIVES must point at the shared archive directory')
+        raise SystemExit('APT_SEED_ARCHIVES (or TIER2_APT_ARCHIVES) must point at the archive directory')
     directory = Path(raw)
     directory.mkdir(parents=True, exist_ok=True)
     budget = int(os.environ.get('SEED_BUDGET_SECONDS', DEFAULT_BUDGET_SECONDS))
     attempts = int(os.environ.get('SEED_ATTEMPTS', DEFAULT_ATTEMPTS))
-    count = seed(directory, selected_packages(), budget, attempts)
+    count = seed(directory, selected_packages(package_list()), budget, attempts)
     print(f'seeded {count} packages into {directory}', flush=True)
     sys.exit(0 if count else 1)
 

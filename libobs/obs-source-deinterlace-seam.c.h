@@ -213,7 +213,7 @@ void obs_source_deinterlace_seam_set_deinterlace_effect(obs_source_t *source, gs
 
 void obs_source_deinterlace_seam_set_deinterlace_mode(obs_source_t *source, enum obs_deinterlace_mode value)
 {
-	source->deinterlace_mode = value;
+	os_atomic_store_long(&source->deinterlace_mode, (long)value);
 }
 
 void obs_source_deinterlace_seam_set_deinterlace_top_first(obs_source_t *source, bool value)

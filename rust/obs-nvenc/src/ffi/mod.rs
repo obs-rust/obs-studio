@@ -84,6 +84,34 @@ pub unsafe fn fill_table(
     OBS_NVENC_CUDA_OK
 }
 
+/// Fills optional slots in `table` from `driver`. Missing optional symbols are
+/// left untouched (NULL in a zero-initialized `CudaFunctions`) so callers can
+/// fall back cleanly.
+///
+/// # Safety
+///
+/// Each `optional_entries[i].name` is a NUL-terminated string and
+/// `table + optional_entries[i].offset` is a writable pointer-sized slot.
+pub unsafe fn fill_optional_table(
+    driver: &CudaDriver,
+    table: *mut u8,
+    optional_entries: &[ObsNvencCudaEntry],
+) {
+    for entry in optional_entries {
+        // SAFETY: the caller guarantees a NUL-terminated name.
+        let name = unsafe { CStr::from_ptr(entry.name) }.to_string_lossy();
+        if let Some(sym) = driver.symbol(&name) {
+            // SAFETY: the caller guarantees `table + offset` is a writable slot.
+            unsafe {
+                table
+                    .offset(entry.offset)
+                    .cast::<*mut c_void>()
+                    .write_unaligned(sym.as_ptr());
+            }
+        }
+    }
+}
+
 /// Copies `msg` into `err`, truncated, always NUL-terminated.
 fn write_message(err: &mut [u8], msg: &str) {
     let Some(room) = err.len().checked_sub(1) else {
@@ -125,6 +153,56 @@ pub unsafe extern "C" fn obs_nvenc_cuda_fill(
     let loaded = CudaDriver::load();
     // SAFETY: forwarded contract.
     let rc = unsafe { fill_table(loaded.as_ref(), table.cast(), entries, err) };
+    // Never dlclose: the filled pointers must stay valid.
+    std::mem::forget(loaded);
+    rc
+}
+
+/// Loads the CUDA driver, fills required `entries` via [`fill_table`], and then
+/// populates any available `optional_entries` via [`fill_optional_table`].
+///
+/// # Safety
+///
+/// `entries` (`count` rows) and `optional_entries` (`optional_count` rows)
+/// follow the [`fill_table`] contract; `err` is writable for `err_len` bytes
+/// (or null with `err_len` 0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_nvenc_cuda_fill_with_optional(
+    table: *mut c_void,
+    entries: *const ObsNvencCudaEntry,
+    count: usize,
+    optional_entries: *const ObsNvencCudaEntry,
+    optional_count: usize,
+    err: *mut c_char,
+    err_len: usize,
+) -> c_int {
+    let err: &mut [u8] = if err.is_null() {
+        &mut []
+    } else {
+        // SAFETY: writable for `err_len` bytes per the contract.
+        unsafe { slice::from_raw_parts_mut(err.cast::<u8>(), err_len) }
+    };
+    let entries: &[ObsNvencCudaEntry] = if entries.is_null() {
+        &[]
+    } else {
+        // SAFETY: `count` rows per the contract.
+        unsafe { slice::from_raw_parts(entries, count) }
+    };
+    let optional_entries: &[ObsNvencCudaEntry] = if optional_entries.is_null() {
+        &[]
+    } else {
+        // SAFETY: `optional_count` rows per the contract.
+        unsafe { slice::from_raw_parts(optional_entries, optional_count) }
+    };
+    let loaded = CudaDriver::load();
+    // SAFETY: forwarded contract.
+    let rc = unsafe { fill_table(loaded.as_ref(), table.cast(), entries, err) };
+    if rc == OBS_NVENC_CUDA_OK
+        && let Ok(driver) = loaded.as_ref()
+    {
+        // SAFETY: forwarded contract.
+        unsafe { fill_optional_table(driver, table.cast(), optional_entries) };
+    }
     // Never dlclose: the filled pointers must stay valid.
     std::mem::forget(loaded);
     rc

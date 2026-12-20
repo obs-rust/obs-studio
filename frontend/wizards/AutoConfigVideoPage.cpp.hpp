@@ -77,9 +77,16 @@ AutoConfigVideoPage::AutoConfigVideoPage(QWidget *parent) : QWizardPage(parent),
 
 AutoConfigVideoPage::~AutoConfigVideoPage() {}
 
+void AutoConfigVideoPage::initializePage()
+{
+	auto *config = qobject_cast<AutoConfig *>(wizard());
+	ui->streamLatency->setVisible(config && AutoConfigPolicy::route(config->usage).afterVideo ==
+							AutoConfigPolicy::StreamPage);
+}
+
 int AutoConfigVideoPage::nextId() const
 {
-	return AutoConfigPolicy::route(wiz->type).afterVideo;
+	return AutoConfigPolicy::route(wiz->usage).afterVideo;
 }
 
 bool AutoConfigVideoPage::validatePage()
@@ -120,6 +127,7 @@ bool AutoConfigVideoPage::validatePage()
 		break;
 	}
 
+	qobject_cast<AutoConfig *>(wizard())->lowLatency = ui->lowLatency->isChecked();
 	return true;
 }
 

@@ -187,11 +187,7 @@ OBSBasicStats::OBSBasicStats(QWidget *parent, bool closable)
 		QByteArray byteArray = QByteArray::fromBase64(QByteArray(geometry));
 		restoreGeometry(byteArray);
 
-		QRect windowGeometry = normalGeometry();
-		if (!WindowPositionValid(windowGeometry)) {
-			QRect rect = QGuiApplication::primaryScreen()->geometry();
-			setGeometry(QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter, size(), rect));
-		}
+		FitWindowToCurrentScreens(this);
 	}
 
 	obs_frontend_add_event_callback(OBSFrontendEvent, this);

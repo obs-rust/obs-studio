@@ -104,7 +104,7 @@ runpath_flags=()
 
     def test_hosted_zccache_path_and_cache_gates_are_preserved(self):
         job = build_job()
-        restore = re.search(r"- uses: ./\.github/actions/cache\n        if: steps.pcache.outputs.zccache == ''.*?(?=\n      - |\Z)", job, re.S)
+        restore = re.search(r"- uses: ./\.github/actions/cache\n        id: zccache-restore\n        if: steps.pcache.outputs.zccache == ''.*?(?=\n      - |\Z)", job, re.S)
         self.assertIsNotNone(restore)
         self.assertIn("mode: restore", restore[0])
         self.assertIn("path: ${{ github.workspace }}/.tier2-zccache", restore[0])
@@ -114,10 +114,12 @@ runpath_flags=()
         self.assertIn("path: ${{ github.workspace }}/.tier2-zccache", save)
         selected = "${{ steps.pcache.outputs.zccache || format('{0}/.tier2-zccache', github.workspace) }}"
         self.assertIn(f"ZCCACHE_CACHE_DIR: {selected}", step(job, "Build Tier 2 (libobs and libobs-c-reference) 🧱"))
-        self.assertIn(f"cache-dir: {selected}", step(job, "Cache ledger 📒"))
+        # Hosted, the ledger reads the backing zccache session's journal (#7261).
+        journal = "${{ steps.pcache.outputs.zccache || format('{0}/tier2-zccache-journal', runner.temp) }}"
+        self.assertIn(f"cache-dir: {journal}", step(job, "Cache ledger 📒"))
         bound = step(job, "Bound zccache 🧹")
         self.assertIn('dir="${{ steps.pcache.outputs.zccache }}"', bound)
-        self.assertLess(bound.index('exit 0; }'), bound.index('dir="$GITHUB_WORKSPACE/.tier2-zccache"'))
+        self.assertLess(bound.index('exit 0; }'), bound.index('--dir "$GITHUB_WORKSPACE/.tier2-zccache"'))
 
     def test_module_cost_and_artifact_state_stays_in_workspace(self):
         job = build_job()

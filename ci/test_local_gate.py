@@ -12,6 +12,7 @@ import io
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -38,7 +39,7 @@ class SoldrCacheTest(unittest.TestCase):
             mock.patch.object(local_gate.subprocess, "run", side_effect=fake_run),
             mock.patch.object(local_gate, "run", side_effect=fake_run),
             mock.patch.object(local_gate, "tracked_files", return_value=[]),
-            mock.patch.object(local_gate, "ensure_nextest", return_value=None),
+            mock.patch.object(local_gate, "managed_nextest_env", return_value=None),
             mock.patch.object(local_gate, "clang_format"),
             mock.patch.object(local_gate, "gersemi"),
             mock.patch.object(local_gate, "ruff_ratchet"),
@@ -221,6 +222,74 @@ class SelfTestTest(unittest.TestCase):
         self.assertGreater(len(names), 1)
         self.assertTrue(all("discover" in cmd for cmd in calls))
 
+    def mac_self_test(self, **kwargs):
+        seen = {}
+
+        def fake(cmd, **kw):
+            seen[cmd[cmd.index("-p") + 1]] = kw.get("env") or {}
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        output = io.StringIO()
+        with (
+            mock.patch.object(local_gate.host_platform, "is_macos", return_value=True),
+            mock.patch.object(local_gate.subprocess, "run", side_effect=fake),
+            contextlib.redirect_stdout(output),
+        ):
+            local_gate.self_test(**kwargs)
+        return seen, output.getvalue()
+
+    def test_macos_lint_skips_the_linux_only_modules(self):
+        # They need bash 4, GNU tools or /proc, and stopped ./lint before
+        # rustfmt and clippy on every Mac (#7289).
+        seen, output = self.mac_self_test(evidence=False)
+        every = {p.name for p in (local_gate.ROOT / "ci").glob("test_*.py")}
+        self.assertLessEqual(local_gate.LINUX_ONLY_SELF_TESTS, every, "a listed file does not exist")
+        self.assertEqual(set(seen), every - local_gate.LINUX_ONLY_SELF_TESTS)
+        self.assertIn(f"{len(local_gate.LINUX_ONLY_SELF_TESTS)} Linux-only", output)
+
+    def test_macos_evidence_runs_every_module(self):
+        # ci/client_checks.py attests `--only self-test`: a Mac that skipped
+        # files must not report a full pass (#7289).
+        seen, output = self.mac_self_test()
+        self.assertEqual(set(seen), {p.name for p in (local_gate.ROOT / "ci").glob("test_*.py")})
+        self.assertNotIn("Linux-only", output)
+
+    def test_only_self_test_is_evidence_and_the_lint_lane_is_not(self):
+        with mock.patch.object(local_gate, "self_test") as self_test:
+            local_gate.CHECKS["self-test"]([], False)
+        self_test.assert_called_once_with()
+
+        steps = ("tracked_files", "untracked_files", "changed_since_master", "format_scope", "clang_format",
+                 "gersemi", "ruff_ratchet")
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            for step in steps:
+                stack.enter_context(mock.patch.object(local_gate, step, return_value=[]))
+            self_test = stack.enter_context(mock.patch.object(local_gate, "self_test", side_effect=KeyboardInterrupt))
+            with self.assertRaises(KeyboardInterrupt):
+                local_gate.lane_lint(False)
+        self_test.assert_called_once_with(evidence=False)
+
+    def test_linux_lint_runs_every_module(self):
+        calls, fake = self.fake_run()
+        with (
+            mock.patch.object(local_gate.host_platform, "is_macos", return_value=False),
+            mock.patch.object(local_gate.subprocess, "run", side_effect=fake),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            local_gate.self_test(evidence=False)
+        self.assertEqual(len(calls), len(list((local_gate.ROOT / "ci").glob("test_*.py"))))
+
+    def test_macos_modules_get_a_temporary_folder_without_a_symlink(self):
+        # /var is a link to /private/var there; tests compare resolved paths (#7289).
+        with tempfile.TemporaryDirectory() as folder:
+            real = Path(folder).resolve() / "real"
+            real.mkdir()
+            link = real.parent / "link"
+            link.symlink_to(real)
+            with mock.patch.object(tempfile, "gettempdir", return_value=str(link)):
+                seen, _ = self.mac_self_test()
+        self.assertEqual({env.get("TMPDIR") for env in seen.values()}, {str(real)})
+
     def test_a_failing_module_fails_the_step_and_prints_its_output(self):
         calls, fake = self.fake_run(failing={"test_local_gate.py"})
         printed = []
@@ -314,6 +383,32 @@ class SelfTestTest(unittest.TestCase):
         self.assertIn("timed out after 1800 s", output.getvalue())
         self.assertIn("timed out after 600 s", output.getvalue())
 
+    def test_slow_modules_are_scheduled_first(self):
+        submitted = []
+
+        def fake_run(cmd, **kw):
+            name = cmd[cmd.index("-p") + 1]
+            submitted.append(name)
+            return subprocess.CompletedProcess(cmd, 0, f"ok {name}\n", "")
+
+        files = [
+            Path("test_alpha.py"),
+            Path("test_beta.py"),
+            Path("test_pulse_monitor_device.py"),
+            Path("test_tier2_configure.py"),
+        ]
+        with (
+            mock.patch.object(Path, "glob", return_value=files),
+            mock.patch.object(local_gate, "self_test_workers", return_value=1),
+            mock.patch.object(local_gate.subprocess, "run", side_effect=fake_run),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            local_gate.self_test()
+        self.assertEqual(
+            submitted,
+            ["test_tier2_configure.py", "test_pulse_monitor_device.py", "test_alpha.py", "test_beta.py"],
+        )
+
 
 class EnvironmentHintTest(unittest.TestCase):
     """Environment failures get a one-line hint naming the documented fix
@@ -346,7 +441,7 @@ class EnvironmentHintTest(unittest.TestCase):
             raise FileNotFoundError(2, "No such file or directory", "soldr")
 
         out = []
-        with mock.patch.object(local_gate, "ensure_nextest", side_effect=AssertionError("tool acquisition must not run without soldr")) as acquire, \
+        with mock.patch.object(local_gate, "managed_nextest_env", side_effect=AssertionError("tool acquisition must not run without soldr")) as acquire, \
                 mock.patch.object(local_gate.subprocess, "Popen", side_effect=missing), \
                 mock.patch("builtins.print", side_effect=lambda *a, **k: out.append(" ".join(map(str, a)))), \
                 mock.patch("sys.argv", ["local_gate.py", "--lane", "rust-test"]):
@@ -639,6 +734,60 @@ class FormatScopeTest(unittest.TestCase):
                 self.assertEqual(local_gate.format_scope(self.FILES, [config], ci=False), self.FILES)
 
 
+class LintFormatsNewFilesTest(unittest.TestCase):
+    """./lint run before `git add` formats the new files too. They are not in
+    `git ls-files`, so they were never given to clang-format or gersemi, and CI
+    failed on them once committed (#7174, #7161 run 50232551601)."""
+
+    class Stop(Exception):
+        pass
+
+    def formatted(self, changed: list[str]) -> list[str]:
+        tracked = ["frontend/a.cpp", "frontend/b.cpp", "cmake/old.cmake"]
+        untracked = ["cmake/new.cmake"]
+        outputs = {
+            ("ls-files", "-z"): "\0".join(tracked) + "\0",
+            ("ls-files", "--others", "--exclude-standard"): "\n".join(untracked) + "\n",
+            ("merge-base", "HEAD", "origin/master"): "base\n",
+            ("diff", "--name-only", "base"): "\n".join(c for c in changed if c not in untracked) + "\n",
+        }
+
+        def fake(cmd, **kw):
+            out = outputs.get(tuple(cmd[1:]), "")
+            if kw.get("text"):
+                return subprocess.CompletedProcess(cmd, 0, out, "")
+            return subprocess.CompletedProcess(cmd, 0, out.encode(), b"")
+
+        seen = []
+
+        def stop(files, fix):
+            seen.append(list(files))
+            raise self.Stop
+
+        env = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"}
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in tracked + untracked:
+                (Path(tmp) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(tmp) / name).write_text("x\n")
+            with (
+                mock.patch.object(local_gate, "ROOT", Path(tmp)),
+                mock.patch.dict(os.environ, env, clear=True),
+                mock.patch.object(local_gate.subprocess, "run", side_effect=fake),
+                mock.patch.object(local_gate, "clang_format", side_effect=stop),
+                mock.patch.object(sys, "stdout", new=io.StringIO()),
+                self.assertRaises(self.Stop),
+            ):
+                local_gate.lane_lint(False)
+        return seen[0]
+
+    def test_a_new_file_is_formatted_with_the_changed_ones(self):
+        self.assertEqual(self.formatted(["frontend/a.cpp", "cmake/new.cmake"]), ["frontend/a.cpp", "cmake/new.cmake"])
+
+    def test_a_new_file_is_formatted_when_every_file_is(self):
+        # A formatter configuration change widens the check to every file.
+        self.assertIn("cmake/new.cmake", self.formatted([".gersemirc", "cmake/new.cmake"]))
+
+
 class FormatScopeUpstreamConfigTest(unittest.TestCase):
     """A formatter change that landed on master after the branch point must
     widen the local check too (#1050 review)."""
@@ -735,6 +884,42 @@ class TestDiffGnuOracleTest(unittest.TestCase):
         for platform in ("darwin", "win32"):
             with self.subTest(platform=platform):
                 self.assertEqual(self.run_test_diff(["rust/obs-c-oracle/build.rs"], platform), [])
+
+
+class CargoMetadataPorcelainTest(unittest.TestCase):
+    """Agent shells set SOLDR_PORCELAIN, which makes `soldr cargo metadata`
+    print soldr's one-line status instead of Cargo's JSON. Every caller that
+    parses that JSON runs soldr with porcelain off (#7171)."""
+
+    class Stop(Exception):
+        pass
+
+    def metadata_env(self, call):
+        seen = []
+
+        def fake_subprocess(cmd, **kw):
+            if cmd[:2] == ["git", "diff"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="rust/obs-util/src/lib.rs")
+            if cmd[:3] == ["soldr", "cargo", "metadata"]:
+                seen.append(kw.get("env"))
+                raise self.Stop
+            raise AssertionError(cmd)
+
+        with (
+            mock.patch.dict(os.environ, {"SOLDR_PORCELAIN": "1"}),
+            mock.patch.object(local_gate.subprocess, "run", side_effect=fake_subprocess),
+            self.assertRaises(self.Stop),
+        ):
+            call()
+        self.assertEqual(len(seen), 1)
+        self.assertIsNotNone(seen[0], "the metadata child inherits SOLDR_PORCELAIN=1")
+        return seen[0]
+
+    def test_the_test_binary_inventory_reads_cargo_json(self):
+        self.assertEqual(self.metadata_env(local_gate.check_test_binary_inventory)["SOLDR_PORCELAIN"], "0")
+
+    def test_the_pr_test_scope_reads_cargo_json(self):
+        self.assertEqual(self.metadata_env(lambda: local_gate.test_diff("base"))["SOLDR_PORCELAIN"], "0")
 
 
 class LaneGroupTest(unittest.TestCase):

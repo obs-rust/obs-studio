@@ -31,8 +31,7 @@ fn canonical_output_strong_ref_swap_is_registered() {
         fs::read_to_string(root.join("test/cmocka/output-strong-ref-link-support.c")).unwrap();
     assert!(support.contains(&format!("#include \"{FIELDS}\"")));
     let fragment =
-        fs::read_to_string(root.join("test/cmocka/tests.d/output_strong_ref_link_support.cmake"))
-            .unwrap();
+        fs::read_to_string(root.join("test/cmocka/consolidated-link-support.cmake")).unwrap();
     assert!(fragment.contains("libobs_rust-static"));
     assert!(fragment.contains("output-strong-ref-link-support.c"));
 }

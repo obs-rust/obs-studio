@@ -15,7 +15,8 @@
 #![allow(clippy::as_conversions, clippy::cast_possible_truncation)]
 
 use obs_scene::audio_mix::{
-    mix_add, mix_add_grouped, mix_add_scalar, mix_add_zipped, mix_with_buf, mix_with_buf_scalar,
+    mix_add, mix_add_grouped, mix_add_planes, mix_add_scalar, mix_add_zipped, mix_with_buf,
+    mix_with_buf_planes, mix_with_buf_scalar,
 };
 use proptest::prelude::*;
 
@@ -333,5 +334,50 @@ proptest! {
         for (i, v) in out.iter().enumerate() {
             prop_assert_eq!(*v, if i < n { 3.0 } else { 1.0 });
         }
+    }
+}
+
+#[test]
+fn batch_planes_match_per_plane_kernels() {
+    let count = 257usize;
+    let gain: Vec<f32> = (0..count)
+        .map(|i| if i < 120 { 1.0 } else { 0.25 })
+        .collect();
+    let mut outs_add: Vec<Vec<f32>> = (0..12)
+        .map(|p| (0..count).map(|i| base(i + p * 7)).collect())
+        .collect();
+    let mut outs_buf = outs_add.clone();
+    let ins: Vec<Vec<f32>> = (0..12)
+        .map(|p| (0..count).map(|i| in_value(i + p * 5)).collect())
+        .collect();
+
+    let mut want_add = outs_add.clone();
+    let mut want_buf = outs_buf.clone();
+    for p in 0..12 {
+        mix_add(&mut want_add[p], &ins[p]);
+        mix_with_buf(&mut want_buf[p], &ins[p], &gain);
+    }
+
+    let mut add_pairs: Vec<(&mut [f32], &[f32])> = outs_add
+        .iter_mut()
+        .zip(ins.iter())
+        .map(|(o, i)| (o.as_mut_slice(), i.as_slice()))
+        .collect();
+    mix_add_planes(&mut add_pairs);
+
+    let mut buf_pairs: Vec<(&mut [f32], &[f32])> = outs_buf
+        .iter_mut()
+        .zip(ins.iter())
+        .map(|(o, i)| (o.as_mut_slice(), i.as_slice()))
+        .collect();
+    mix_with_buf_planes(&mut buf_pairs, &gain);
+
+    for p in 0..12 {
+        check_floats(&format!("mix_add_planes[{p}]"), &outs_add[p], &want_add[p]);
+        check_floats(
+            &format!("mix_with_buf_planes[{p}]"),
+            &outs_buf[p],
+            &want_buf[p],
+        );
     }
 }

@@ -7,13 +7,25 @@ The backing zccache keys user depfiles on output/target argv. Hundreds of
 private fixtures therefore compile identical C support files again. ccache
 rewrites dependency targets on replay; a fresh front cache shares those
 compiles without changing the existing remote cache or its publication policy.
+
+The front layer's counters only show deduplication within the build. Its misses
+reach the backing zccache inside a zccache stats session with a journal, so the
+log reports the backing cache's hits, misses and miss reasons per CMake target
+(#7261). The session statistics and that summary go to OBS_TIER2_DIAG_DIR
+(`zccache-session.json`, `zccache-targets.txt`), which CI uploads. The journal
+holds raw compiler arguments, so it stays out of that artifact: it goes to
+OBS_TIER2_ZCCACHE_JOURNAL_DIR as `history/tier2/compile_journal.jsonl`, the
+layout ci/cache_ledger.py reads. Both default to the job's temporary directory.
 """
 from __future__ import annotations
 
+from collections import Counter, defaultdict
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import tarfile
@@ -31,6 +43,87 @@ BACKOFF_SECONDS = 0.5
 # Allow ccache to cache precompiled-header consumers instead of treating ~1,500
 # PCH compiles per Tier 2 build as uncacheable (#6579).
 CCACHE_CONF = "sloppiness = pch_defines,time_macros,include_file_mtime\npch_external_checksum = true\n"
+
+
+TARGET_DIR = re.compile(r'CMakeFiles/([^/]+)\.dir/')
+SESSION_KEYS = ('compilations', 'hits', 'misses', 'non_cacheable', 'errors')
+JOURNAL = Path('history') / 'tier2' / 'compile_journal.jsonl'
+
+
+def session_start(env: dict, journal: Path) -> str | None:
+    """Open a zccache stats session with a journal for the backing cache.
+
+    ccache runs `zccache <compiler>` for each front-layer miss with this
+    environment, so ZCCACHE_SESSION_ID attributes every backing compile to it.
+    Returns None (and the build runs without it) when zccache cannot start one.
+    """
+    try:
+        journal.parent.mkdir(parents=True, exist_ok=True)
+        started = subprocess.run(['zccache', 'session-start', '--cwd', os.getcwd(), '--stats', '--journal', str(journal)],
+                                 env=env, capture_output=True, text=True, timeout=60, check=False)
+        session = json.loads(started.stdout)['session_id'] if started.returncode == 0 else None
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        session = None
+    if not isinstance(session, str) or not session:
+        print('::warning::zccache session unavailable; the backing cache reports no statistics', flush=True)
+        return None
+    env['ZCCACHE_SESSION_ID'] = session
+    return session
+
+
+def journal_by_target(journal: Path) -> tuple[dict[str, Counter], Counter]:
+    """Outcomes per CMake target (from each compile's -o) and miss reasons."""
+    targets: dict[str, Counter] = defaultdict(Counter)
+    reasons: Counter = Counter()
+    try:
+        lines = journal.read_text(encoding='utf-8', errors='replace').splitlines()
+    except OSError:
+        return targets, reasons
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        args = row.get('args') if isinstance(row.get('args'), list) else []
+        output = next((str(args[i + 1]) for i, arg in enumerate(args[:-1]) if arg == '-o'), '')
+        match = TARGET_DIR.search(output)
+        outcome = str(row.get('outcome', 'unknown')).replace('-', '_')
+        targets[match.group(1) if match else '(other)'][outcome] += 1
+        if outcome == 'miss':
+            reasons[str(row.get('miss_reason', 'unknown'))] += 1
+    return targets, reasons
+
+
+def session_end(env: dict, session: str | None, journal: Path, diag: Path) -> None:
+    """Print the backing session's counters and its misses per target."""
+    if session is None:
+        return
+    try:
+        ended = subprocess.run(['zccache', 'session-end', '--json', session],
+                               env=env, capture_output=True, text=True, timeout=60, check=False)
+        stats = json.loads(ended.stdout) if ended.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        stats = None
+    if not isinstance(stats, dict):
+        print('::warning::zccache session statistics unavailable (the daemon may have restarted)', flush=True)
+        return
+    counts = ' '.join(f'{key}={stats.get(key, "?")}' for key in SESSION_KEYS)
+    lines = [f'== zccache backing session: {counts}']
+    targets, reasons = journal_by_target(journal)
+    if reasons:
+        lines.append('   miss reasons: ' + ' '.join(f'{reason}={count}' for reason, count in reasons.most_common()))
+    ranked = sorted(targets.items(), key=lambda item: (-item[1]['miss'], item[0]))
+    lines += [f'   {target}: {outcome["hit"]} hits, {outcome["miss"]} misses' for target, outcome in ranked]
+    # The log shows the 15 targets with the most misses; the artifact has all.
+    print('\n'.join(lines[:17] if reasons else lines[:16]), flush=True)
+    try:
+        diag.mkdir(parents=True, exist_ok=True)
+        (diag / 'zccache-session.json').write_text(json.dumps(stats, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+        (diag / 'zccache-targets.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    except OSError as error:
+        print(f'::warning::cannot write Tier 2 diagnostics: {error}', flush=True)
 
 
 def download_with_retry(url: str, destination: Path) -> None:
@@ -97,11 +190,16 @@ def main(command: list[str]) -> int:
         env['CCACHE_CONFIGPATH'] = str(config)
         env['PATH'] = str(work) + os.pathsep + env.get('PATH', '')
         print('== Tier 2: fresh ccache front layer, zccache backing cache (512M)', flush=True)
+        diag = Path(os.environ.get('OBS_TIER2_DIAG_DIR') or work / 'diag')
+        journal = Path(os.environ.get('OBS_TIER2_ZCCACHE_JOURNAL_DIR') or work / 'journal') / JOURNAL
+        session = session_start(env, journal)
         try:
             return subprocess.call(command, env=env)
         finally:
             # Diagnostics and shutdown cannot hide the validation exit status.
             subprocess.call([str(binary), '--show-stats'], env=env)
+            # Before the stop, which would drop the session.
+            session_end(env, session, journal, diag)
             subprocess.call(['zccache', 'stop'], env=env)
 
 

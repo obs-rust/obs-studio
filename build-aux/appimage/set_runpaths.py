@@ -27,6 +27,9 @@ from pathlib import Path
 ELF_MAGIC = b"\x7fELF"
 # `find -perm -u+x`: the owner's execute bit, which stat reports for the file.
 OWNER_EXECUTE = 0o100
+# CEF and what links it. libcef.so reads its resources from its own directory,
+# so it stays there, and these look in it before usr/lib (#1865).
+CEF_FILES = ("libcef.so", "obs-browser.so", "obs-browser-page")
 
 
 def candidate_files(root: Path) -> Iterator[Path]:
@@ -54,10 +57,14 @@ def is_elf(path: Path) -> bool:
 
 
 def rpath(path: Path, libdir: Path, extra: str) -> str:
-    """`$ORIGIN` plus the path back to usr/lib, and the extra directory if given."""
+    """`$ORIGIN` plus the path back to usr/lib, and the extra directory if given.
+
+    CEF's files search their own directory first.
+    """
     relative = os.path.relpath(libdir, path.parent)
     origin = "$ORIGIN" if relative == "." else f"$ORIGIN/{relative}"
-    return origin + extra
+    own = "$ORIGIN:" if path.name in CEF_FILES and relative != "." else ""
+    return own + origin + extra
 
 
 def set_runpaths(appdir: Path, extra: str) -> int:

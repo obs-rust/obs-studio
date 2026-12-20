@@ -28,38 +28,25 @@ struct monitoring_mix_source {
 	struct obs_monitoring_mix_source_handle *engine;
 };
 
-struct monitoring_mix_output {
-	monitoring_mix_output_callback_t callback;
-	void *param;
-};
-
 struct mmix_sources_snapshot {
 	struct monitoring_mix_source *entries[mmix_max_snapshot_entries];
 	size_t count;
 };
 
-struct mmix_outputs_snapshot {
-	struct monitoring_mix_output entries[mmix_max_snapshot_entries];
-	size_t count;
-};
-
 struct monitoring_mix_data {
 	DARRAY(struct monitoring_mix_source *) sources;
-	DARRAY(struct monitoring_mix_output) outputs;
 
 	/* Lock-free double-buffered snapshots for zero-mutex RT monitoring_mix_pull (#6434). */
 	struct mmix_sources_snapshot sources_snap[2];
-	struct mmix_outputs_snapshot outputs_snap[2];
 	volatile long active_sources_snap;
-	volatile long active_outputs_snap;
 	volatile long pull_in_flight;
 
 	uint32_t sample_rate;
 	uint32_t channels;
 	struct obs_monitoring_mix_period *period;
+	struct obs_monitoring_mix_outputs *outputs;
 
 	pthread_mutex_t sources_mutex;
-	pthread_mutex_t outputs_mutex;
 
 	pthread_t mix_thread;
 	volatile bool shutting_down;
@@ -87,22 +74,6 @@ static void mmix_publish_sources_snapshot(struct monitoring_mix_data *mix_data)
 	}
 	snap->count = n;
 	os_atomic_set_long(&mix_data->active_sources_snap, next);
-	mmix_wait_readers_quiescent(mix_data);
-}
-
-/* Must be called with outputs_mutex held. */
-static void mmix_publish_outputs_snapshot(struct monitoring_mix_data *mix_data)
-{
-	const long cur = os_atomic_load_long(&mix_data->active_outputs_snap);
-	const long next = cur ^ 1;
-	struct mmix_outputs_snapshot *snap = &mix_data->outputs_snap[next];
-	const size_t n = mix_data->outputs.num > mmix_max_snapshot_entries ? mmix_max_snapshot_entries
-									   : mix_data->outputs.num;
-	for (size_t i = 0; i < n; i++) {
-		snap->entries[i] = mix_data->outputs.array[i];
-	}
-	snap->count = n;
-	os_atomic_set_long(&mix_data->active_outputs_snap, next);
 	mmix_wait_readers_quiescent(mix_data);
 }
 
@@ -157,14 +128,7 @@ static void mmix_dispatch_outputs(struct monitoring_mix_data *mix_data, uint32_t
 		audio.data[channel] = (uint8_t *)mix_data->mix_buffer[channel];
 	}
 
-	os_atomic_inc_long(&mix_data->pull_in_flight);
-	const long idx = os_atomic_load_long(&mix_data->active_outputs_snap);
-	const struct mmix_outputs_snapshot *snap = &mix_data->outputs_snap[idx];
-	for (size_t i = 0; i < snap->count; i++) {
-		const struct monitoring_mix_output *output = &snap->entries[i];
-		output->callback(output->param, &audio);
-	}
-	os_atomic_dec_long(&mix_data->pull_in_flight);
+	obs_monitoring_mix_outputs_dispatch(mix_data->outputs, &audio);
 }
 
 static void *mmix_sources_thread(void *param)
@@ -306,21 +270,20 @@ struct monitoring_mix_data *monitoring_mix_create(uint32_t sample_rate, uint32_t
 		bfree(mix_data);
 		return NULL;
 	}
+	mix_data->outputs = obs_monitoring_mix_outputs_create();
+	if (!mix_data->outputs) {
+		obs_monitoring_mix_period_destroy(mix_data->period);
+		bfree(mix_data);
+		return NULL;
+	}
 	os_atomic_set_long(&mix_data->active_sources_snap, 0);
-	os_atomic_set_long(&mix_data->active_outputs_snap, 0);
 	os_atomic_set_long(&mix_data->pull_in_flight, 0);
 	da_init(mix_data->sources);
-	da_init(mix_data->outputs);
 
 	pthread_mutex_init_value(&mix_data->sources_mutex);
-	pthread_mutex_init_value(&mix_data->outputs_mutex);
 
 	if (pthread_mutex_init(&mix_data->sources_mutex, NULL) != 0) {
 		goto fail_sources_mutex;
-	}
-
-	if (pthread_mutex_init(&mix_data->outputs_mutex, NULL) != 0) {
-		goto fail_outputs_mutex;
 	}
 
 	if (pthread_create(&mix_data->mix_thread, NULL, mmix_sources_thread, mix_data) != 0) {
@@ -340,12 +303,10 @@ struct monitoring_mix_data *monitoring_mix_create(uint32_t sample_rate, uint32_t
 	return mix_data;
 
 fail:
-	pthread_mutex_destroy(&mix_data->outputs_mutex);
-fail_outputs_mutex:
 	pthread_mutex_destroy(&mix_data->sources_mutex);
 fail_sources_mutex:
-	da_free(mix_data->outputs);
 	da_free(mix_data->sources);
+	obs_monitoring_mix_outputs_destroy(mix_data->outputs);
 	obs_monitoring_mix_period_destroy(mix_data->period);
 	bfree(mix_data);
 	return NULL;
@@ -467,44 +428,15 @@ void monitoring_mix_remove_source(struct monitoring_mix_data *mix_data, struct m
 bool monitoring_mix_output_connect(struct monitoring_mix_data *mix_data, monitoring_mix_output_callback_t callback,
 				   void *param)
 {
-	if (!mix_data || !callback) {
-		return false;
-	}
-
-	pthread_mutex_lock(&mix_data->outputs_mutex);
-	for (size_t i = 0; i < mix_data->outputs.num; i++) {
-		if (mix_data->outputs.array[i].callback == callback && mix_data->outputs.array[i].param == param) {
-			pthread_mutex_unlock(&mix_data->outputs_mutex);
-			return true;
-		}
-	}
-
-	struct monitoring_mix_output out = {
-		.callback = callback,
-		.param = param,
-	};
-	da_push_back(mix_data->outputs, &out);
-	mmix_publish_outputs_snapshot(mix_data);
-	pthread_mutex_unlock(&mix_data->outputs_mutex);
-	return true;
+	return mix_data && obs_monitoring_mix_outputs_connect(mix_data->outputs, callback, param);
 }
 
 void monitoring_mix_output_disconnect(struct monitoring_mix_data *mix_data, monitoring_mix_output_callback_t callback,
 				      void *param)
 {
-	if (!mix_data || !callback) {
-		return;
+	if (mix_data) {
+		obs_monitoring_mix_outputs_disconnect(mix_data->outputs, callback, param);
 	}
-
-	pthread_mutex_lock(&mix_data->outputs_mutex);
-	for (size_t i = 0; i < mix_data->outputs.num; i++) {
-		if (mix_data->outputs.array[i].callback == callback && mix_data->outputs.array[i].param == param) {
-			da_erase(mix_data->outputs, i);
-			mmix_publish_outputs_snapshot(mix_data);
-			break;
-		}
-	}
-	pthread_mutex_unlock(&mix_data->outputs_mutex);
 }
 
 void monitoring_mix_destroy(struct monitoring_mix_data *mix_data)
@@ -521,10 +453,9 @@ void monitoring_mix_destroy(struct monitoring_mix_data *mix_data)
 		monitoring_mix_remove_source(mix_data, mix_data->sources.array[mix_data->sources.num - 1]);
 	}
 
-	pthread_mutex_destroy(&mix_data->outputs_mutex);
 	pthread_mutex_destroy(&mix_data->sources_mutex);
-	da_free(mix_data->outputs);
 	da_free(mix_data->sources);
+	obs_monitoring_mix_outputs_destroy(mix_data->outputs);
 	obs_monitoring_mix_period_destroy(mix_data->period);
 	bfree(mix_data);
 }

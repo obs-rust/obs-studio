@@ -245,7 +245,14 @@ void oracle_obs_context_data_remove_name(struct obs_context_data *context, pthre
 #undef obs_context_data_insert_name
 #undef assert
 #pragma pop_macro("assert")
+/* The table-names adapter calls the runtime adapter's
+ * obs_context_deduplicate_name(); route it to this fixture's recorder, as the
+ * original did before it moved to obs-context-runtime-fields.c.h. */
+#define obs_context_runtime_deduplicate_name cn_deduplicate
+
 #include "context-table-names-fields.inc"
+#undef obs_context_runtime_deduplicate_name
+
 #undef obs_context_deduplicate_name
 #undef blog
 #undef bfree

@@ -55,16 +55,20 @@ LINKED_REAL_EXPORTS = (
 # well: #5302 exports it from obs-output, and the interleaver names its
 # output through a private seam too. The encoder group started count is
 # absent: #5319 exports it from obs-output, and the oracle defines its
-# private adapters (oracle/encoder_group_num_started.c).
+# private adapters (oracle/encoder_group_num_started.c). The encoder
+# interleave info is absent: #7378 exports it from obs-output, and the
+# oracle defines its private adapters (oracle/encoder_interleave_info.c).
 # The binding removal seam is absent: #6991 exports it from obs-hotkey; the
 # bench stands in for the storage adapter it calls, which the cargo tests
 # define and the oracle compiles under its own names.
+# The pair call wrapper is absent: #7359 exports it from obs-hotkey; the
+# bench stands in for the call-snapshot accessor it calls, which stays C
+# (obs-hotkey.c.h) and the cargo tests define.
 SYMBOLS = (
-    "obs_encoder_interleave_info",
     "obs_hotkey_binding_fields",
     "obs_hotkey_identity_fields",
     "obs_hotkey_key_is_pressed",
-    "obs_hotkey_pair_call_func",
+    "obs_hotkey_pair_call_fields",
     "obs_hotkey_pair_fields",
     "obs_hotkey_seam_add_binding",
     "obs_hotkey_seam_context_count",
@@ -115,6 +119,13 @@ SYMBOLS = (
     "obs_source_set_volume",
     "obs_transition_enum_sources",
 )
+
+# Oracle hooks: names an oracle file (rust/obs-c-oracle/oracle/) redirects a
+# libobs call to and leaves for the cargo test to define. They are not libobs
+# names, so no shim declares them. lld-link reported the delay clock once
+# output_delay.c came into the bench with another of its symbols (#7369).
+ORACLE_HOOKS = ("oracle_output_delay_clock_ns",)
+ORACLE = ROOT / "rust/obs-c-oracle/oracle"
 
 
 def _workspace_packages() -> dict[Path, tuple[str, dict]]:
@@ -189,10 +200,15 @@ def _exports_by_crate() -> dict[str, set[str]]:
     return exports
 
 
+def _defines(text: str, symbol: str) -> bool:
+    """Whether C source `text` holds a function definition of `symbol`."""
+    return re.search(rf"^\w[\w \t*]*\b{symbol}\([^;]*\)\s*\{{", text, re.M) is not None
+
+
 class BenchStandInsTest(unittest.TestCase):
     def test_every_symbol_has_an_exported_definition(self):
         text = BENCH.read_text()
-        for symbol in SYMBOLS:
+        for symbol in SYMBOLS + ORACLE_HOOKS:
             with self.subTest(symbol=symbol):
                 pattern = rf"#\[unsafe\(no_mangle\)\]\s*(pub\s+)?(unsafe\s+)?extern \"C\" fn {symbol}\("
                 self.assertRegex(text, pattern)
@@ -205,6 +221,33 @@ class BenchStandInsTest(unittest.TestCase):
             with self.subTest(symbol=symbol):
                 self.assertRegex(shims, rf"\bfn {symbol}\(")
 
+    def test_every_oracle_hook_is_still_left_to_the_test(self):
+        # A hook no oracle file redirects to any more needs no stand-in, and
+        # one an oracle file now defines would be a duplicate definition.
+        sources = {path: path.read_text() for path in sorted(ORACLE.glob("*.c"))}
+        for symbol in ORACLE_HOOKS:
+            with self.subTest(symbol=symbol):
+                self.assertTrue(
+                    any(re.search(rf"^#define \w+ {symbol}$", text, re.M) for text in sources.values()),
+                    f"no oracle file redirects to {symbol}; drop its stand-in",
+                )
+                for path, text in sources.items():
+                    self.assertFalse(
+                        _defines(text, symbol),
+                        f"{path.name} defines {symbol}; drop its stand-in",
+                    )
+
+    def test_definition_check_sees_past_a_file_header(self):
+        # Oracle files open with a comment and includes, so the check must
+        # match a definition on any line, not only at byte zero (#7372).
+        symbol = ORACLE_HOOKS[0]
+        header = "/* oracle */\n#include <stdint.h>\n\n"
+        self.assertTrue(_defines(f"uint64_t {symbol}(void) {{ return 1; }}\n", symbol))
+        self.assertTrue(_defines(f"{header}uint64_t {symbol}(void) {{ return 1; }}\n", symbol))
+        self.assertTrue(_defines(f"{header}uint64_t {symbol}(void)\n{{\n\treturn 1;\n}}\n", symbol))
+        self.assertFalse(_defines(f"{header}uint64_t {symbol}(void);\n", symbol))
+        self.assertFalse(_defines(f"{header}#define os_gettime_ns {symbol}\n", symbol))
+
     def test_no_symbol_is_exported_by_a_linked_crate(self):
         # A stand-in is a definition of a name nothing else in the binary
         # defines. Once a port ships the real `#[no_mangle]` shim in a crate
@@ -216,7 +259,7 @@ class BenchStandInsTest(unittest.TestCase):
         # (obs-source-seam) are not duplicates and keep their stand-in.
         linked = _linked_workspace_crates()
         exports = _exports_by_crate()
-        for symbol in SYMBOLS:
+        for symbol in SYMBOLS + ORACLE_HOOKS:
             with self.subTest(symbol=symbol):
                 owners = sorted(
                     name for name in linked if symbol in exports.get(name, set())

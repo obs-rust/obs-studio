@@ -135,27 +135,21 @@ static obs_hotkey_pair_t *create_hotkey_pair(struct obs_context_data *context, o
 	return pair;
 }
 
-/* The pair press latch (obs-hotkey-pair.c.h) reaches the pair only through
- * these two. Declared in obs-internal.h; not exported. */
+/* The pair press latch (obs-hotkey-pair.c.h) and call wrapper
+ * (obs-hotkey-pair-call.c.h) reach the pair only through these two. Declared
+ * in obs-internal.h; not exported. */
 struct obs_hotkey_pair_fields obs_hotkey_pair_fields(obs_hotkey_pair_t *pair)
 {
 	return (struct obs_hotkey_pair_fields){&pair->pressed0, &pair->pressed1};
 }
 
-bool obs_hotkey_pair_call_func(obs_hotkey_pair_t *pair, size_t half, obs_hotkey_t *hotkey, bool pressed)
+struct obs_hotkey_pair_call_fields obs_hotkey_pair_call_fields(obs_hotkey_pair_t *pair)
 {
-	obs_hotkey_pair_id pair_id = pair->pair_id;
-	bool acted = pair->func[half](pair->data[half], pair_id, hotkey, pressed);
-	if (!acted)
-		return false;
-
-	/* The func may have unregistered this pair, directly or by releasing
-	 * its owner, which freed it. The latch callers write into the pair
-	 * only on true, so report false for a pair that is gone (#6517). Pair
-	 * ids are never reused. */
-	obs_hotkey_pair_t *live;
-	HASH_FIND_HKEY(obs->hotkeys.hotkey_pairs, pair_id, live);
-	return live != NULL;
+	return (struct obs_hotkey_pair_call_fields){
+		pair->pair_id,
+		{pair->func[0], pair->func[1]},
+		{pair->data[0], pair->data[1]},
+	};
 }
 
 obs_hotkey_pair_id register_hotkey_pair_internal(obs_hotkey_registerer_t type, void *registerer,
@@ -311,6 +305,7 @@ struct obs_hotkey_binding_count_fields obs_hotkey_binding_count_fields(obs_hotke
 	};
 }
 
+#ifdef obs_hotkey_binding_query
 struct obs_query_hotkeys_helper {
 	uint32_t modifiers;
 	bool no_press;
@@ -336,6 +331,19 @@ static inline void query_hotkeys(void)
 	};
 	enum_bindings(query_hotkey, &param);
 }
+#else
+static inline void query_hotkeys(void)
+{
+	static const struct obs_hotkey_binding_layout layout = {
+		.stride = sizeof(obs_hotkey_binding_t),
+		.key_offset = offsetof(obs_hotkey_binding_t, key),
+		.pressed_offset = offsetof(obs_hotkey_binding_t, pressed),
+		.modifiers_match_offset = offsetof(obs_hotkey_binding_t, modifiers_match),
+	};
+	obs_hotkeys_query_bindings(obs->hotkeys.bindings.array, obs->hotkeys.bindings.num, &layout,
+				   obs->hotkeys.thread_disable_press, obs->hotkeys.strict_modifiers);
+}
+#endif
 
 #define NBSP "\xC2\xA0"
 

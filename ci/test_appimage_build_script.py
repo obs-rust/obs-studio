@@ -55,12 +55,17 @@ STABLE_MTIMES = (
 )
 JOURNAL_END = 'if [ -n "${ZCCACHE_SESSION_ID:-}" ]; then zccache session-end "$ZCCACHE_SESSION_ID" || true; fi\n'
 
+DAEMON_RETRY = '# zccache\'s daemon can drop a compile mid-build ("broken connection to\n# daemon"); two release runs lost their AppImage to it on the idian PCH\n# (#7213). Like Tier 2 (#3346) and the sanitizer (#3463), rebuild once\n# without the cache then. A real compile error prints no such line and fails.\nbuild_log="${RUNNER_TEMP:-/tmp}/appimage-build.log"\nif ! cmake --build build_ubuntu 2>&1 | tee "$build_log"; then\n  grep -qE \'^zccache\\[err\\]\\[R\\]: (daemon response failure|broken connection to daemon)\' "$build_log" || exit 1\n  echo "::warning::zccache\'s daemon dropped a compile; rebuilding once without the cache (#7213)"\n  zccache stop || true\n  # After a stop the cache root stays in its recovery cool-down and refuses\n  # even uncached compiles (#3391): clear the marker and the dead daemon\'s record.\n  for marker in "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon-*.lock.spawn-failed \\\n    "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon.running-process.json; do\n    if [ -e "$marker" ]; then rm -f -- "$marker"; fi\n  done\n  ZCCACHE_DISABLE=1 cmake --build build_ubuntu\nfi\n'
+
 LATER = {
     # #1744: the AppImage ships obs-webrtc.
     "configure": [
         ("-DENABLE_WEBRTC=OFF", "-DENABLE_WEBRTC=ON"),
         # #5532: the x86-64 AppImage ships the VST3 host and scanner.
-        ("-DENABLE_BROWSER=OFF", "-DENABLE_VST3=ON -DENABLE_BROWSER=OFF"),
+        # #1865: it ships the browser source (CEF).
+        ("-DENABLE_BROWSER=OFF", "-DENABLE_VST3=ON -DENABLE_BROWSER=ON -DCEF_ROOT_DIR=\"$cef\""),
+        ("cmake --preset ubuntu-ci", 'cef="$(uv run --no-project build-aux/appimage/fetch_cef.py .deps)"\n'
+         "cmake --preset ubuntu-ci"),
     ],
     "build": [
         ("ccache -s\n", "zccache status || true\n"
@@ -69,6 +74,8 @@ LATER = {
         ("cmake --build build_ubuntu\n", JOURNAL_START + "cmake --build build_ubuntu\n" + JOURNAL_END),
         # #2182: tracked files get the commit time, so rcc's output is stable.
         ("cmake --build build_ubuntu\n", STABLE_MTIMES + "cmake --build build_ubuntu\n"),
+        # #7213: one uncached rebuild when zccache's daemon drops a compile.
+        ("cmake --build build_ubuntu\n", DAEMON_RETRY),
     ],
     # #962: the AppDir assembly is Python now.
     "appdir": [
@@ -265,6 +272,9 @@ class BuildScriptTest(unittest.TestCase):
             log = Path(scratch) / "cmake.log"
             stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{log}"\n')
             stub.chmod(0o755)
+            uv = Path(scratch) / "uv"  # fetch_cef.py downloads; the build only needs its answer
+            uv.write_text('#!/bin/sh\ncase "$*" in *fetch_cef.py*) echo /cef-root ;; esac\n')
+            uv.chmod(0o755)
             output = Path(scratch) / "output"
             env = {"PATH": f"{scratch}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(output)}
             # The build runs only on the glibc 2.28 image (#926); this host is not it.
@@ -278,6 +288,8 @@ class BuildScriptTest(unittest.TestCase):
             self.assertIn("-DENABLE_RUST_LIBOBS=FALSE", argv)
             self.assertIn("-DENABLE_QSV11=TRUE", argv)
             self.assertIn("-DENABLE_VST3=ON", argv)
+            self.assertIn("-DENABLE_BROWSER=ON", argv)
+            self.assertIn("-DCEF_ROOT_DIR=/cef-root", argv)
             version = next(a for a in argv if a.startswith("-DOBS_VERSION_OVERRIDE="))
             self.assertRegex(version, r"=\d+\.\d+\.\d+.*$")
             self.assertEqual(output.read_text(), "rust=FALSE\n")
@@ -302,3 +314,81 @@ class BuildScriptTest(unittest.TestCase):
 
 if __name__ == "__main__":
     sys.exit(unittest.main())
+
+
+# Stand-ins for the build step's tools (#7213): `cmake --build` fails as
+# FIRST_FAILURE says the first time, then succeeds; each call is logged with
+# its ZCCACHE_DISABLE value.
+FAKE_CMAKE = """#!/bin/bash
+echo "cmake $* ZCCACHE_DISABLE=${ZCCACHE_DISABLE:-}" >>"$CALLS"
+if [ ! -e "$CALLS.failed" ]; then
+  touch "$CALLS.failed"
+  case "$FIRST_FAILURE" in
+  daemon) echo 'FAILED: shared/qt/idian/CMakeFiles/idian.dir/cmake_pch.hxx.gch'
+          echo 'zccache[err][R]: broken connection to daemon: I/O error: Connection reset by peer (os error 104)'
+          exit 1 ;;
+  compile) echo 'FAILED: libobs/obs.c.o'; echo "error: expected ';' before '}' token"; exit 1 ;;
+  esac
+fi
+"""
+FAKE_ZCCACHE = """#!/bin/bash
+echo "zccache $*" >>"$CALLS"
+"""
+
+
+class BuildDaemonDropTest(unittest.TestCase):
+    """#7213: the build step rebuilds once, uncached, only after a daemon drop."""
+
+    def run_build(self, first_failure):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            tools = work / "bin"
+            tools.mkdir()
+            for name, body in (("cmake", FAKE_CMAKE), ("zccache", FAKE_ZCCACHE)):
+                (tools / name).write_text(body)
+                (tools / name).chmod(0o755)
+            checkout = work / "checkout"
+            checkout.mkdir()
+            git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+            subprocess.run([*git, "init", "-q"], cwd=checkout, check=True)
+            (checkout / "file").write_text("x")
+            subprocess.run([*git, "add", "file"], cwd=checkout, check=True)
+            subprocess.run([*git, "commit", "-q", "-m", "c"], cwd=checkout, check=True)
+            cache = work / "zccache" / "v1"
+            cache.mkdir(parents=True)
+            marker = cache / "daemon-x.lock.spawn-failed"
+            marker.write_text("")
+            calls = work / "calls"
+            step = next(s for s in build.plan(build.parse_args(["--sha", "0" * 40])) if s.name == "build")
+            env = {
+                **os.environ,
+                "PATH": f"{tools}:{os.environ['PATH']}",
+                "CALLS": str(calls),
+                "FIRST_FAILURE": first_failure,
+                "RUNNER_TEMP": str(work),
+                "ZCCACHE_CACHE_DIR": str(work / "zccache"),
+            }
+            env.pop("ZCCACHE_DISABLE", None)
+            result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step.script],
+                                    cwd=checkout, env=env, capture_output=True, text=True)
+            builds = [line for line in calls.read_text().splitlines() if line.startswith("cmake --build")]
+            return result, builds, marker.exists()
+
+    def test_a_daemon_drop_is_rebuilt_once_without_the_cache(self):
+        result, builds, marker_left = self.run_build("daemon")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(builds, ["cmake --build build_ubuntu ZCCACHE_DISABLE=",
+                                  "cmake --build build_ubuntu ZCCACHE_DISABLE=1"])
+        self.assertFalse(marker_left, "the recovery cool-down marker must be cleared (#3391)")
+        self.assertIn("rebuilding once without the cache", result.stdout)
+
+    def test_a_compile_error_is_not_retried(self):
+        result, builds, _ = self.run_build("compile")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(builds, ["cmake --build build_ubuntu ZCCACHE_DISABLE="])
+
+    def test_a_clean_build_runs_once(self):
+        result, builds, marker_left = self.run_build("none")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(builds, ["cmake --build build_ubuntu ZCCACHE_DISABLE="])
+        self.assertTrue(marker_left)

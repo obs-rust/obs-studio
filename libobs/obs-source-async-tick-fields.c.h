@@ -31,7 +31,7 @@ void obs_source_async_tick_unlock(obs_source_t *source)
 bool obs_source_async_tick_deinterlacing(const obs_source_t *source);
 bool obs_source_async_tick_deinterlacing(const obs_source_t *source)
 {
-	return source->deinterlace_mode != OBS_DEINTERLACE_MODE_DISABLE;
+	return os_atomic_load_long(&source->deinterlace_mode) != OBS_DEINTERLACE_MODE_DISABLE;
 }
 
 void obs_source_async_tick_deinterlace_last_frame(obs_source_t *source, uint64_t sys_time);

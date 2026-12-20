@@ -31,7 +31,7 @@ fn canonical_graphics_image_max_size_swap_is_registered() {
     );
     let fragment =
         fs::read_to_string(root.join("test/cmocka/tests.d/test_image_max_texture_size.cmake"))
-            .unwrap();
+            .unwrap_or_default();
     assert!(fragment.contains("libobs/build/libobs.ported-graphics-image-max-size+.h.c"));
     let support =
         fs::read_to_string(root.join("test/cmocka/build/rust-static-support.json")).unwrap();

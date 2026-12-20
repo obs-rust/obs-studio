@@ -12,8 +12,9 @@
 
 use obs_source::audio_input::{
     FORCE_MONO, Format, LINEAR, Law, SINE_LAW, SMOOTHING_THRESHOLD, SPEAKERS_STEREO, SQUARE_LAW,
-    add_plane, balance, balance_needed, copy_plane, discontinuous, downmix, mono_needed,
-    resampler_needed, reset_needed, scale_plane, sine_gains,
+    add_plane, add_plane_scalar, balance, balance_needed, balance_scalar, copy_plane,
+    discontinuous, downmix, downmix_scalar, mono_needed, resampler_needed, reset_needed,
+    scale_plane, scale_plane_scalar, simd_lanes, sine_gains,
 };
 use proptest::prelude::*;
 
@@ -931,4 +932,263 @@ fn edge_downmix_leaves_planes_past_channels() {
             check_bits(m[c][f], input[c][f], "plane", c * 100 + f);
         }
     }
+}
+
+// ---- SIMD kernel parity and dispatch ----
+
+const SIMD_EXTRA_LENS: [usize; 7] = [128, 256, 512, 1023, 1024, 1025, 4096];
+
+const SIMD_SPECIALS: [f32; 16] = [
+    0.0,
+    -0.0,
+    1.0,
+    -1.0,
+    0.5,
+    -0.25,
+    f32::from_bits(1),
+    f32::from_bits(0x8000_0001),
+    f32::from_bits(0x007f_ffff),
+    f32::MIN_POSITIVE,
+    f32::MAX,
+    f32::MIN,
+    f32::INFINITY,
+    f32::NEG_INFINITY,
+    f32::from_bits(0x7fc0_0123),
+    f32::from_bits(0x7f80_0001),
+];
+
+fn simd_pattern(len: usize, seed: usize) -> Vec<f32> {
+    (0..len)
+        .map(|i| {
+            let idx = i.wrapping_add(seed);
+            if idx % 19 < SIMD_SPECIALS.len() {
+                SIMD_SPECIALS[idx % 19]
+            } else {
+                #[allow(clippy::as_conversions, clippy::cast_precision_loss)]
+                let v = ((idx % 97) as f32 - 48.0) / 16.0;
+                v
+            }
+        })
+        .collect()
+}
+
+fn check_slice_parity(got: &[f32], want: &[f32], label: &str) {
+    assert_eq!(got.len(), want.len(), "{label}: len mismatch");
+    for (i, (&g, &w)) in got.iter().zip(want).enumerate() {
+        assert!(
+            g.to_bits() == w.to_bits() || (g.is_nan() && w.is_nan()),
+            "{label}[{i}]: got={g:e} ({:#010x}) want={w:e} ({:#010x})",
+            g.to_bits(),
+            w.to_bits()
+        );
+    }
+}
+
+#[test]
+fn simd_balance_matches_scalar_all_lengths_and_alignments() {
+    let lens: Vec<usize> = (0..=67).chain(SIMD_EXTRA_LENS).collect();
+    // Includes 0.0 and 1.0 where one channel gain is exactly 1.0, verifying
+    // -0.0 and signaling NaNs (0x7f80_0001 -> quieted) still match scalar.
+    let balances = [0.0f32, 1.0, 0.25, 0.75, -0.0, 2.0, f32::NAN];
+    for law in [Law::Sine, Law::Square, Law::Linear] {
+        for &bal in &balances {
+            for &len in &lens {
+                let offsets: &[usize] = if len <= 67 { &[0, 1, 3, 7] } else { &[0, 3] };
+                for &off in offsets {
+                    let mut gl = vec![GUARD_VALUE; off + len + 8];
+                    let mut gr = vec![GUARD_VALUE; off + len + 8];
+                    let pl = simd_pattern(len, off + 1);
+                    let pr = simd_pattern(len, off + 7);
+                    gl[off..off + len].copy_from_slice(&pl);
+                    gr[off..off + len].copy_from_slice(&pr);
+                    let mut wl = gl.clone();
+                    let mut wr = gr.clone();
+
+                    balance(&mut gl[off..off + len], &mut gr[off..off + len], bal, law);
+                    balance_scalar(&mut wl[off..off + len], &mut wr[off..off + len], bal, law);
+
+                    check_slice_parity(
+                        &gl,
+                        &wl,
+                        &format!("balance-L {law:?} bal={bal} len={len} off={off}"),
+                    );
+                    check_slice_parity(
+                        &gr,
+                        &wr,
+                        &format!("balance-R {law:?} bal={bal} len={len} off={off}"),
+                    );
+                }
+            }
+        }
+    }
+
+    // Verify signaling NaN is quieted identically when gain == 1.0 (balance == 0.0).
+    let mut gl = vec![f32::from_bits(0x7f80_0001); 37];
+    let mut gr = vec![-0.0f32; 37];
+    let mut wl = gl.clone();
+    let mut wr = gr.clone();
+    balance(&mut gl, &mut gr, 0.0, Law::Linear);
+    balance_scalar(&mut wl, &mut wr, 0.0, Law::Linear);
+    for (i, (&g, &w)) in gl.iter().zip(&wl).enumerate() {
+        assert_eq!(g.to_bits(), w.to_bits(), "sNaN gain=1.0 lane {i}");
+    }
+    for (i, (&g, &w)) in gr.iter().zip(&wr).enumerate() {
+        assert_eq!(g.to_bits(), w.to_bits(), "-0.0 gain=0.0 lane {i}");
+    }
+}
+
+#[test]
+fn simd_add_plane_matches_scalar_all_lengths_and_alignments() {
+    let lens: Vec<usize> = (0..=67).chain(SIMD_EXTRA_LENS).collect();
+    for &len in &lens {
+        let offsets: &[(usize, usize)] = if len <= 67 {
+            &[(0, 0), (1, 0), (0, 3), (3, 7)]
+        } else {
+            &[(0, 0), (1, 3)]
+        };
+        for &(f_off, o_off) in offsets {
+            let mut got = vec![GUARD_VALUE; f_off + len + 8];
+            let pf = simd_pattern(len, f_off + 2);
+            got[f_off..f_off + len].copy_from_slice(&pf);
+            let mut want = got.clone();
+
+            let mut other = vec![GUARD_VALUE; o_off + len + 8];
+            let po = simd_pattern(len, o_off + 9);
+            other[o_off..o_off + len].copy_from_slice(&po);
+
+            add_plane(&mut got[f_off..f_off + len], &other[o_off..o_off + len]);
+            add_plane_scalar(&mut want[f_off..f_off + len], &other[o_off..o_off + len]);
+
+            check_slice_parity(
+                &got,
+                &want,
+                &format!("add_plane len={len} offs=({f_off},{o_off})"),
+            );
+        }
+    }
+
+    // Mismatched lengths only touch the shorter prefix.
+    for (a_len, b_len) in [(0, 33), (33, 0), (35, 70), (70, 35), (1025, 513)] {
+        let mut got = simd_pattern(a_len, 4);
+        let mut want = got.clone();
+        let other = simd_pattern(b_len, 12);
+        add_plane(&mut got, &other);
+        add_plane_scalar(&mut want, &other);
+        check_slice_parity(
+            &got,
+            &want,
+            &format!("add_plane mismatch ({a_len},{b_len})"),
+        );
+    }
+}
+
+#[test]
+fn simd_scale_plane_matches_scalar_all_lengths_and_alignments() {
+    let lens: Vec<usize> = (0..=67).chain(SIMD_EXTRA_LENS).collect();
+    for channels in [0usize, 1, 2, 3, 6, 8] {
+        for &len in &lens {
+            let offsets: &[usize] = if len <= 67 { &[0, 1, 3, 7] } else { &[0, 3] };
+            for &off in offsets {
+                let mut got = vec![GUARD_VALUE; off + len + 8];
+                let pat = simd_pattern(len, off + channels);
+                got[off..off + len].copy_from_slice(&pat);
+                let mut want = got.clone();
+
+                scale_plane(&mut got[off..off + len], channels);
+                scale_plane_scalar(&mut want[off..off + len], channels);
+
+                check_slice_parity(
+                    &got,
+                    &want,
+                    &format!("scale_plane ch={channels} len={len} off={off}"),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn simd_downmix_matches_scalar_all_lengths_and_channels() {
+    let lens: Vec<usize> = (0..=67).chain(SIMD_EXTRA_LENS).collect();
+    for channels in [0usize, 1, 2, 4, 6, 8] {
+        let plane_count = channels.max(1);
+        for &len in &lens {
+            let offsets: &[usize] = if len <= 67 { &[0, 3] } else { &[0, 1] };
+            for &off in offsets {
+                let mut got_planes: Vec<Vec<f32>> = (0..plane_count)
+                    .map(|c| {
+                        let mut p = vec![GUARD_VALUE; off + len + 4];
+                        let pat = simd_pattern(len, off + c * 5);
+                        p[off..off + len].copy_from_slice(&pat);
+                        // Non-associative plane-order probe on first 3 planes when len >= 9.
+                        if len >= 9 {
+                            if c == 0 {
+                                p[off + 8] = 1.0;
+                            } else if c == 1 {
+                                p[off + 8] = 1e8;
+                            } else if c == 2 {
+                                p[off + 8] = -1e8;
+                            }
+                        }
+                        p
+                    })
+                    .collect();
+                let mut want_planes = got_planes.clone();
+
+                {
+                    let mut g_refs: Vec<&mut [f32]> = got_planes
+                        .iter_mut()
+                        .map(|p| &mut p[off..off + len])
+                        .collect();
+                    downmix(&mut g_refs, channels);
+                }
+                {
+                    let mut w_refs: Vec<&mut [f32]> = want_planes
+                        .iter_mut()
+                        .map(|p| &mut p[off..off + len])
+                        .collect();
+                    downmix_scalar(&mut w_refs, channels);
+                }
+
+                for c in 0..plane_count {
+                    check_slice_parity(
+                        &got_planes[c],
+                        &want_planes[c],
+                        &format!("downmix ch={channels} len={len} off={off} plane={c}"),
+                    );
+                }
+            }
+        }
+    }
+
+    // Unequal plane lengths still match scalar fallback.
+    let mut g0 = simd_pattern(73, 1);
+    let mut g1 = simd_pattern(35, 2);
+    let mut g2 = simd_pattern(64, 3);
+    let mut w0 = g0.clone();
+    let mut w1 = g1.clone();
+    let mut w2 = g2.clone();
+    downmix(&mut [&mut g0[..], &mut g1[..], &mut g2[..]], 3);
+    downmix_scalar(&mut [&mut w0[..], &mut w1[..], &mut w2[..]], 3);
+    check_slice_parity(&g0, &w0, "downmix unequal p0");
+    check_slice_parity(&g1, &w1, "downmix unequal p1");
+    check_slice_parity(&g2, &w2, "downmix unequal p2");
+}
+
+#[test]
+fn simd_dispatch_uses_full_vector_width() {
+    let lanes = simd_lanes();
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        assert_eq!(lanes, 8, "expected 8-wide AVX2 audio_input kernel dispatch");
+    } else {
+        assert!(lanes >= 1);
+    }
+    #[cfg(target_arch = "aarch64")]
+    assert_eq!(
+        lanes, 4,
+        "expected 4-wide AArch64 NEON audio_input kernel dispatch"
+    );
+    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64")))]
+    assert_eq!(lanes, 1);
 }

@@ -204,8 +204,10 @@ static int group_teardown(void **state)
 {
 	(void)state;
 	if (obs_up) {
-		obs_shutdown();
+		/* The video output's thread uses libobs's profiler name store:
+		 * stop it before obs_shutdown() frees that store. */
 		video_output_close(video);
+		obs_shutdown();
 	}
 	return 0;
 }

@@ -500,6 +500,7 @@ static int run_program(fstream &logFile, int argc, char *argv[])
 	qputenv("QT_NO_SUBTRACTOPAQUESIBLINGS", "1");
 
 	OBSApp program(argc, argv, profilerNameStore.get());
+	obs::activation::Server activationServer;
 	try {
 		QAccessible::installFactory(accessibleFactory);
 		QFontDatabase::addApplicationFont(":/fonts/OpenSans-Regular.ttf");
@@ -521,14 +522,29 @@ static int run_program(fstream &logFile, int argc, char *argv[])
 		bool already_running = false;
 
 		[[maybe_unused]] auto rom = obs_main_host_check_running(already_running);
+		BPtr<char> activationConfig(GetAppConfigPathPtr("obs-studio"));
+		const QString activationDirectory = QString::fromUtf8(activationConfig.Get());
+		const QString activationName = obs::activation::serverName(activationDirectory, QDir::homePath());
 
 		if (!already_running) {
 			goto run;
 		}
 
 		if (!multi) {
+			const auto request = obs::activation::request(qEnvironmentVariable("XDG_ACTIVATION_TOKEN"),
+								      qEnvironmentVariable("DESKTOP_STARTUP_ID"));
+			if (obs::activation::activate(activationName, request)) {
+				return 0;
+			}
+			const auto info = obs::activation::runningInfo(activationDirectory, activationName);
+			const auto pid = info["pid"].toInteger();
+			const auto display = info["display"].toString();
+			const auto details =
+				QTStr("AlreadyRunning.InstanceDetails")
+					.arg(pid > 0 ? QString::number(pid) : QTStr("AlreadyRunning.Unknown"),
+					     display.isEmpty() ? QTStr("AlreadyRunning.Unknown") : display);
 			QMessageBox mb(QMessageBox::Question, QTStr("AlreadyRunning.Title"),
-				       QTStr("AlreadyRunning.Text"));
+				       details + "\n\n" + QTStr("AlreadyRunning.Text"));
 			mb.addButton(QTStr("AlreadyRunning.LaunchAnyway"), QMessageBox::YesRole);
 			QPushButton *cancelButton = mb.addButton(QTStr("Cancel"), QMessageBox::NoRole);
 			mb.setDefaultButton(cancelButton);
@@ -612,6 +628,31 @@ static int run_program(fstream &logFile, int argc, char *argv[])
 
 		if (!program.OBSInit()) {
 			return 0;
+		}
+
+		if (!multi) {
+			QString display = qEnvironmentVariable("WAYLAND_DISPLAY");
+			if (display.isEmpty()) {
+				display = qEnvironmentVariable("DISPLAY");
+			}
+			if (!activationServer.listen(
+				    activationName, activationDirectory,
+				    [&program](const QJsonObject &) {
+					    // QLocalServer delivers on the GUI thread, after OBSInit has completed.
+					    // TODO(#7134): apply the forwarded activation token through Qt's Wayland API.
+					    auto window = program.GetMainWindow();
+					    if (!window ||
+						!QMetaObject::invokeMethod(window, "SetShowing", Qt::DirectConnection,
+									   Q_ARG(bool, true))) {
+						    return false;
+					    }
+					    window->raise();
+					    window->activateWindow();
+					    return true;
+				    },
+				    display)) {
+				blog(LOG_WARNING, "Could not listen for instance activation requests");
+			}
 		}
 
 		if (obs_module_t *browser_module = obs_get_module("obs-browser")) {

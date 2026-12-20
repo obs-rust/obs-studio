@@ -1,0 +1,5 @@
+# obs_scene_audio_render_run(): scene_audio_render() of
+# obs-scenes-audio-render.c.h, the scene and group source types'
+# .audio_render inside libobs (#7333). Not in any public header, so the
+# shim stays hidden.
+obs_scene_audio_render_run

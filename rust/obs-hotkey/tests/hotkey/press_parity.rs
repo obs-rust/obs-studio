@@ -55,7 +55,8 @@ use obs_hotkey::ffi::binding_press::{
 use obs_hotkey::ffi::nix_hotkey_state::obs_key_combination;
 use obs_hotkey::ffi::press::{
     obs_hotkey_binding, obs_hotkey_binding_fields as Fields, obs_hotkey_binding_inject,
-    obs_hotkey_binding_query, obs_hotkeys_query_modifiers,
+    obs_hotkey_binding_layout as BindingLayout, obs_hotkey_binding_query,
+    obs_hotkeys_query_bindings, obs_hotkeys_query_modifiers,
 };
 use obs_hotkey::name_map::{
     KEY_NONE, OBS_KEY_ALT, OBS_KEY_CONTROL, OBS_KEY_LAST_VALUE, OBS_KEY_META, OBS_KEY_MOUSE1,
@@ -828,4 +829,346 @@ proptest! {
     ) {
         check(&specs, 3, &ops)?;
     }
+
+    /// Batched `obs_hotkeys_query_bindings()` matches the C oracle's
+    /// `query_hotkeys()` loop on every poll, inject, and latch update while
+    /// making zero `obs_hotkey_binding_fields()` seam calls during polls.
+    #[test]
+    fn batched_poll_random_sequences_match_c(
+        specs in prop::collection::vec(any_spec(3), 0..8),
+        ops in prop::collection::vec(any_op(), 1..30),
+    ) {
+        check_batched(&specs, 3, &ops)?;
+    }
+}
+
+fn fake_binding_layout() -> BindingLayout {
+    BindingLayout {
+        stride: size_of::<FakeBinding>(),
+        key_offset: offset_of!(FakeBinding, key),
+        pressed_offset: offset_of!(FakeBinding, pressed),
+        modifiers_match_offset: offset_of!(FakeBinding, modifiers_match),
+    }
+}
+
+/// Runs `ops` on the Rust side using `obs_hotkeys_query_bindings()` for every
+/// `Op::Poll` and returns the outcome after each step.
+fn run_batched(specs: &[Spec], hotkeys: usize, ops: &[Op]) -> Vec<Outcome> {
+    let layout = fake_binding_layout();
+    let mut bindings: Vec<FakeBinding> = specs
+        .iter()
+        .enumerate()
+        .map(|(index, s)| FakeBinding {
+            key: obs_key_combination {
+                modifiers: s.modifiers,
+                key: s.key,
+            },
+            pressed: false,
+            modifiers_match: s.latch,
+            index,
+            hotkey: s.hotkey,
+        })
+        .collect();
+    with_seams(|s| {
+        *s = Seams {
+            hotkeys: vec![0; hotkeys],
+            ..Seams::default()
+        }
+    });
+
+    let mut rust_outcomes = Vec::with_capacity(ops.len());
+    for op in ops {
+        with_seams(|s| s.log.clear());
+        let modifiers = match op {
+            Op::Poll {
+                held,
+                script,
+                no_press,
+                strict,
+            } => {
+                set_keys(held, script);
+                let ptr = if bindings.is_empty() {
+                    std::ptr::null_mut()
+                } else {
+                    bindings.as_mut_ptr().cast::<obs_hotkey_binding>()
+                };
+                // SAFETY: `bindings` is a contiguous Vec of `FakeBinding` matching `layout`.
+                unsafe {
+                    obs_hotkeys_query_bindings(ptr, bindings.len(), &layout, *no_press, *strict);
+                }
+                None
+            }
+            Op::PollWith {
+                held,
+                script,
+                modifiers,
+                no_press,
+                strict,
+            } => {
+                set_keys(held, script);
+                for b in &mut bindings {
+                    query(Side::Rust, b, *modifiers, *no_press, *strict);
+                }
+                None
+            }
+            Op::Inject {
+                modifiers,
+                key,
+                pressed,
+                strict,
+            } => {
+                let combo = obs_key_combination {
+                    modifiers: *modifiers,
+                    key: *key,
+                };
+                for b in &mut bindings {
+                    inject(Side::Rust, b, combo, *pressed, *strict);
+                }
+                None
+            }
+            Op::QueryModifiers { held, script } => {
+                set_keys(held, script);
+                Some(query_modifiers(Side::Rust))
+            }
+            Op::SetLatch { index, value } => {
+                if let Some(b) = bindings.get_mut(*index) {
+                    b.modifiers_match = *value;
+                }
+                None
+            }
+        };
+        let (log, hotkeys_state, script_left) =
+            with_seams(|s| (s.log.clone(), s.hotkeys.clone(), s.script.len()));
+        rust_outcomes.push(Outcome {
+            log,
+            modifiers,
+            bindings: bindings.clone(),
+            hotkeys: hotkeys_state,
+            script_left,
+        });
+    }
+    rust_outcomes
+}
+
+/// Runs `ops` on the Rust side using `obs_hotkeys_query_bindings()` for every
+/// `Op::Poll`, and compares against the C oracle's per-binding `query_hotkeys()`
+/// loop. Every batched poll must make zero `obs_hotkey_binding_fields()` calls
+/// while matching every `IsPressed`, `Press`, `Release`, `Callback`, binding
+/// state, hotkey pressed count, and remaining script entry.
+fn check_batched(specs: &[Spec], hotkeys: usize, ops: &[Op]) -> Result<(), TestCaseError> {
+    install_hooks();
+    let c_outcomes = run(Side::C, specs, hotkeys, ops);
+    let rust_outcomes = run_batched(specs, hotkeys, ops);
+
+    prop_assert_eq!(c_outcomes.len(), rust_outcomes.len());
+    for (step, ((op, c), r)) in ops
+        .iter()
+        .zip(c_outcomes.iter())
+        .zip(rust_outcomes.iter())
+        .enumerate()
+    {
+        if matches!(op, Op::Poll { .. }) {
+            let rust_field_calls = r
+                .log
+                .iter()
+                .filter(|call| matches!(call, Call::Fields(_)))
+                .count();
+            prop_assert_eq!(
+                rust_field_calls,
+                0,
+                "step {} ({:?}): batched poll must not call obs_hotkey_binding_fields()",
+                step,
+                op
+            );
+            let c_without_fields: Vec<Call> = c
+                .log
+                .iter()
+                .copied()
+                .filter(|call| !matches!(call, Call::Fields(_)))
+                .collect();
+            prop_assert_eq!(
+                &c_without_fields,
+                &r.log,
+                "step {} ({:?}): observable seam calls differ",
+                step,
+                op
+            );
+            prop_assert_eq!(
+                &c.bindings,
+                &r.bindings,
+                "step {} ({:?}): bindings",
+                step,
+                op
+            );
+            prop_assert_eq!(&c.hotkeys, &r.hotkeys, "step {} ({:?}): hotkeys", step, op);
+            prop_assert_eq!(
+                c.script_left,
+                r.script_left,
+                "step {} ({:?}): script_left",
+                step,
+                op
+            );
+        } else {
+            prop_assert_eq!(c, r, "step {} ({:?})", step, op);
+        }
+    }
+    Ok(())
+}
+
+/// Batched 40 Hz poll eliminates all per-binding `obs_hotkey_binding_fields()`
+/// FFI round trips while matching the C oracle across bindings, modifiers,
+/// strict/non-strict modes, press/release/repeat, and `no_press`.
+#[test]
+fn batched_poll_eliminates_per_binding_field_seam_calls() {
+    let specs: Vec<Spec> = (0..16)
+        .map(|i| match i % 4 {
+            0 => Spec {
+                modifiers: CTRL,
+                key: a(),
+                hotkey: i % 4,
+                latch: false,
+            },
+            1 => Spec {
+                modifiers: 0,
+                key: b(),
+                hotkey: i % 4,
+                latch: false,
+            },
+            2 => Spec {
+                modifiers: SHIFT | ALT,
+                key: KEY_NONE,
+                hotkey: i % 4,
+                latch: false,
+            },
+            _ => Spec {
+                modifiers: 0,
+                key: KEY_NONE,
+                hotkey: i % 4,
+                latch: false,
+            },
+        })
+        .collect();
+    let ops = vec![
+        poll(&[], false, true),
+        poll(&[OBS_KEY_CONTROL, a()], false, true),
+        poll(&[OBS_KEY_CONTROL, a()], false, true),
+        poll(&[OBS_KEY_CONTROL, a()], false, true),
+        poll(&[OBS_KEY_CONTROL], false, true),
+        poll(&[b()], true, true),
+        poll(&[b()], false, true),
+        poll(&[OBS_KEY_SHIFT, OBS_KEY_ALT], false, true),
+        poll(&[OBS_KEY_SHIFT, OBS_KEY_ALT, b()], false, false),
+        poll(&[], false, false),
+    ];
+    check_batched(&specs, 4, &ops).unwrap();
+}
+
+/// Defensive boundary checks for `obs_hotkeys_query_bindings()`: empty slice,
+/// null pointers, and invalid layouts still query modifiers once without
+/// dereferencing bindings or invoking field accessors.
+#[test]
+fn batched_poll_null_and_invalid_layout_safe() {
+    let layout = fake_binding_layout();
+    let mut one = FakeBinding {
+        key: obs_key_combination {
+            modifiers: 0,
+            key: a(),
+        },
+        pressed: false,
+        modifiers_match: true,
+        index: 0,
+        hotkey: 0,
+    };
+    let expected_mod_queries = vec![
+        Call::IsPressed(OBS_KEY_SHIFT),
+        Call::IsPressed(OBS_KEY_CONTROL),
+        Call::IsPressed(OBS_KEY_ALT),
+        Call::IsPressed(OBS_KEY_META),
+    ];
+
+    // Empty bindings (NULL + 0): modifiers still queried, nothing else.
+    with_seams(|s| *s = Seams::default());
+    // SAFETY: empty slice with NULL pointer is explicitly supported.
+    unsafe {
+        obs_hotkeys_query_bindings(std::ptr::null_mut(), 0, &layout, false, true);
+    }
+    assert_eq!(with_seams(|s| s.log.clone()), expected_mod_queries);
+
+    // NULL bindings with count > 0: safe no-op after modifier query.
+    with_seams(|s| *s = Seams::default());
+    // SAFETY: testing defensive NULL check.
+    unsafe {
+        obs_hotkeys_query_bindings(std::ptr::null_mut(), 4, &layout, false, true);
+    }
+    assert_eq!(with_seams(|s| s.log.clone()), expected_mod_queries);
+
+    // NULL layout: safe no-op after modifier query.
+    with_seams(|s| *s = Seams::default());
+    // SAFETY: testing defensive NULL layout check.
+    unsafe {
+        obs_hotkeys_query_bindings(
+            (&raw mut one).cast::<obs_hotkey_binding>(),
+            1,
+            std::ptr::null(),
+            false,
+            true,
+        );
+    }
+    assert_eq!(with_seams(|s| s.log.clone()), expected_mod_queries);
+
+    // Invalid layouts: stride 0, out-of-bounds offset, and count * stride overflow.
+    let bad_layouts = [
+        BindingLayout {
+            stride: 0,
+            key_offset: 0,
+            pressed_offset: 0,
+            modifiers_match_offset: 0,
+        },
+        BindingLayout {
+            stride: layout.stride,
+            key_offset: layout.stride,
+            pressed_offset: layout.pressed_offset,
+            modifiers_match_offset: layout.modifiers_match_offset,
+        },
+        BindingLayout {
+            stride: layout.stride,
+            key_offset: layout.key_offset,
+            pressed_offset: layout.stride,
+            modifiers_match_offset: layout.modifiers_match_offset,
+        },
+        BindingLayout {
+            stride: layout.stride,
+            key_offset: layout.key_offset,
+            pressed_offset: layout.pressed_offset,
+            modifiers_match_offset: layout.stride,
+        },
+    ];
+    for bad in bad_layouts {
+        with_seams(|s| *s = Seams::default());
+        // SAFETY: testing defensive layout bounds check.
+        unsafe {
+            obs_hotkeys_query_bindings(
+                (&raw mut one).cast::<obs_hotkey_binding>(),
+                1,
+                &bad,
+                false,
+                true,
+            );
+        }
+        assert_eq!(with_seams(|s| s.log.clone()), expected_mod_queries);
+    }
+
+    // Overflowing count * stride: safe no-op after modifier query.
+    with_seams(|s| *s = Seams::default());
+    // SAFETY: testing defensive overflow check.
+    unsafe {
+        obs_hotkeys_query_bindings(
+            (&raw mut one).cast::<obs_hotkey_binding>(),
+            usize::MAX,
+            &layout,
+            false,
+            true,
+        );
+    }
+    assert_eq!(with_seams(|s| s.log.clone()), expected_mod_queries);
 }

@@ -443,7 +443,7 @@ dependencies = [
 
 [[package]]
 name = "libobs-rust"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "obs-audio-controls",
  "obs-audio-monitoring",
@@ -627,6 +627,7 @@ dependencies = [
  "obs-callback",
  "obs-core",
  "obs-encoder",
+ "obs-filters",
  "obs-gpu-offload",
  "obs-graphics",
  "obs-happy-eyeballs",
@@ -668,6 +669,17 @@ dependencies = [
 [[package]]
 name = "obs-fallback-warning"
 version = "0.1.0"
+
+[[package]]
+name = "obs-filters"
+version = "0.1.0"
+
+[[package]]
+name = "obs-filters-plugin"
+version = "0.1.0"
+dependencies = [
+ "obs-filters",
+]
 
 [[package]]
 name = "obs-frontend"

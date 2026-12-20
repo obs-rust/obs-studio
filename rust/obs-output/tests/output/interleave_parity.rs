@@ -5,19 +5,21 @@
 //! Rust swap; this file is what compares the two.
 //!
 //! Both sides run on a test output ([`Fixture`]) through the same stand-ins
-//! defined here: the accessors `obs_output_interleave_fields`,
-//! `obs_output_caption_track_fields` and `obs_encoder_interleave_info`, the
-//! `obs-output.c` wrappers (`active`, the two first-encoder-index helpers,
-//! `add_caption`), the output's `encoded_packet`, its packet callbacks and
-//! the two name getters. The packet copy and release are the real ones
-//! obs-encoder exports, counted as the delay parity counts them, and the
-//! group's started count is the real `obs_encoder_group_num_started` that
-//! obs-output exports: its adapters forward this fixture's groups to the
-//! group handlers here (installed per thread through
-//! `oracle_encoder_group_num_started_foreign`, which shares the one
-//! definition of each adapter with the count's own parity test). Each
-//! stand-in records its call,
-//! with whether `interleaved_mutex`, `pkt_callbacks_mutex` and the caption
+//! defined here: the accessors `obs_output_interleave_fields` and
+//! `obs_output_caption_track_fields`, the `obs-output.c` wrappers (`active`,
+//! the two first-encoder-index helpers, `add_caption`), the output's
+//! `encoded_packet`, its packet callbacks and the two name getters. The
+//! packet copy and release are the real ones obs-encoder exports, counted as
+//! the delay parity counts them, and the interleave info and the group's
+//! started count are the real `obs_encoder_interleave_info` and
+//! `obs_encoder_group_num_started` that obs-output exports: their adapters
+//! forward this fixture's encoders and groups to the handlers here
+//! (installed per thread through
+//! `oracle_encoder_interleave_info_foreign` and
+//! `oracle_encoder_group_num_started_foreign`, which share the one
+//! definition of each adapter with the info and count parity tests). Each
+//! stand-in records its call, with whether `interleaved_mutex`,
+//! `pkt_callbacks_mutex` and the caption
 //! mutex were held, into the output it was given. `add_caption` and the
 //! packet callbacks change the packet (and the callbacks the packet time),
 //! so a side that passed a copy instead of its packet would show. The C
@@ -52,6 +54,7 @@ use std::ffi::{CString, c_char, c_int, c_long, c_void};
 use std::mem::{align_of, offset_of, size_of};
 use std::ptr;
 
+use obs_c_oracle::encoder_interleave_info::oracle_encoder_interleave_info_foreign;
 use obs_c_oracle::output_delay::{
     oracle_output_delay_mutex_create, oracle_output_delay_mutex_destroy,
     oracle_output_delay_mutex_held,
@@ -66,12 +69,13 @@ use obs_c_oracle::output_interleave::{
     oracle_output_interleave_send, oracle_output_interleave_start_idx,
     oracle_output_interleave_value,
 };
+use obs_output::ffi::encoder_interleave_info::obs_encoder_interleave_info;
 use obs_output::ffi::output_interleave::{
     KEYFRAME_TRACK_STATUS_NOT_SEEN, KEYFRAME_TRACK_STATUS_SEEN, KEYFRAME_TRACK_STATUS_SKIPPED,
     LOG_DEBUG, LOG_WARNING, OBS_ENCODER_AUDIO, OBS_ENCODER_VIDEO, caption_text, encoded_packet_t,
     encoder_packet, encoder_packet_time, free_packets, get_encoder_index, interleave_packets,
-    interleave_packets_with_clock, keyframe_group_data, obs_encoder_interleave_info,
-    obs_output_caption_track_fields, obs_output_interleave_fields, packet_callback, statics,
+    interleave_packets_with_clock, keyframe_group_data, obs_output_caption_track_fields,
+    obs_output_interleave_fields, packet_callback, statics,
 };
 use obs_output::interleave::{MAX_OUTPUT_AUDIO_ENCODERS, MAX_OUTPUT_VIDEO_ENCODERS};
 use obs_util::ffi::darray::{darray, darray_free, darray_push_back};
@@ -289,17 +293,17 @@ struct Group {
 
 /// The encoders of a run.
 #[derive(Debug, Clone, Copy)]
-struct Setup {
-    videos: usize,
-    audios: usize,
-    video_timebase: (u32, u32),
-    audio_den: u32,
-    framesize: usize,
+pub(super) struct Setup {
+    pub(super) videos: usize,
+    pub(super) audios: usize,
+    pub(super) video_timebase: (u32, u32),
+    pub(super) audio_den: u32,
+    pub(super) framesize: usize,
 }
 
 impl Setup {
     /// The C test's: video 1/30, audio 1/48000 with 1024-sample frames.
-    fn c_test(videos: usize, audios: usize) -> Self {
+    pub(super) fn c_test(videos: usize, audios: usize) -> Self {
         Self {
             videos,
             audios,
@@ -312,7 +316,7 @@ impl Setup {
 
 /// The fields of `struct obs_output` the interleaver reads, its encoders,
 /// the stub results and the recorded calls.
-struct Fixture {
+pub(super) struct Fixture {
     mutex: *mut c_void,
     callbacks_mutex: *mut c_void,
     queue: darray,
@@ -322,8 +326,8 @@ struct Fixture {
     audio_offsets: [i64; A],
     highest_audio_ts: i64,
     highest_video_ts: [i64; V],
-    video_encoders: [*mut c_void; V],
-    audio_encoders: [*mut c_void; A],
+    pub(super) video_encoders: [*mut c_void; V],
+    pub(super) audio_encoders: [*mut c_void; A],
     times: [darray; V],
     groups: darray,
     callbacks: darray,
@@ -367,7 +371,7 @@ fn held(m: *mut c_void) -> bool {
 
 impl Fixture {
     /// The C test's `setup()`, with the run's encoders.
-    fn new(setup: Setup) -> Box<Self> {
+    pub(super) fn new(setup: Setup) -> Box<Self> {
         let mut encoders = Vec::new();
         for i in 0..setup.videos {
             encoders.push(Encoder {
@@ -442,6 +446,7 @@ impl Fixture {
         let me: *mut Fixture = &raw mut *f;
         f.data = me.cast();
         f.group.owner = me;
+        install_encoder_handlers();
         install_group_handlers();
         for i in 0..setup.videos {
             f.video_encoders[i] = (&raw mut f.encoders[i]).cast();
@@ -453,8 +458,16 @@ impl Fixture {
         f
     }
 
-    fn ptr(&mut self) -> *mut c_void {
+    pub(super) fn ptr(&mut self) -> *mut c_void {
         ptr::from_mut(self).cast()
+    }
+
+    pub(super) fn set_started_with_offsets(&mut self, video_track: usize, video_offset: i64) {
+        self.received_audio = true;
+        self.received_video[video_track] = true;
+        self.video_offsets[video_track] = video_offset;
+        self.highest_audio_ts = i64::MIN;
+        self.highest_video_ts[video_track] = i64::MIN;
     }
 
     fn set_callbacks(&mut self, n: usize) {
@@ -547,7 +560,7 @@ impl Fixture {
         unsafe { std::slice::from_raw_parts(d.array.cast::<X>(), d.num) }.to_vec()
     }
 
-    fn packets(&self) -> Vec<encoder_packet> {
+    pub(super) fn packets(&self) -> Vec<encoder_packet> {
         Self::items(&self.queue)
     }
 
@@ -665,6 +678,20 @@ unsafe extern "C" {
 fn install_group_handlers() {
     // SAFETY: plain function pointers, kept per thread by the oracle.
     unsafe { oracle_encoder_group_num_started_foreign(group_lock, group_read, group_unlock) };
+}
+
+/// Send this thread's fixture encoders, reached through the real
+/// `obs_encoder_interleave_info`, to the handlers below.
+fn install_encoder_handlers() {
+    // SAFETY: plain function pointers, kept per thread by the oracle.
+    unsafe {
+        oracle_encoder_interleave_info_foreign(
+            encoder_timebase_num,
+            encoder_timebase_den,
+            encoder_framesize,
+            encoder_group,
+        )
+    };
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -919,17 +946,48 @@ pub unsafe extern "C" fn obs_output_interleave_add_caption(
     }
 }
 
-/// `obs_encoder_interleave_info`, over a fixture's encoder.
+/// The adapter `obs_encoder_interleave_info_timebase_num`, over a fixture's
+/// encoder.
 ///
 /// # Safety
 ///
 /// `encoder` is one of a live fixture's encoders.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn obs_encoder_interleave_info(
-    encoder: *const c_void,
-) -> obs_encoder_interleave_info {
+unsafe extern "C" fn encoder_timebase_num(encoder: *const c_void) -> u32 {
     // SAFETY: caller contract.
-    unsafe { (*encoder.cast::<Encoder>()).info }
+    unsafe { (*encoder.cast::<Encoder>()).info.timebase_num }
+}
+
+/// The adapter `obs_encoder_interleave_info_timebase_den`, over a fixture's
+/// encoder.
+///
+/// # Safety
+///
+/// `encoder` is one of a live fixture's encoders.
+unsafe extern "C" fn encoder_timebase_den(encoder: *const c_void) -> u32 {
+    // SAFETY: caller contract.
+    unsafe { (*encoder.cast::<Encoder>()).info.timebase_den }
+}
+
+/// The adapter `obs_encoder_interleave_info_framesize`, over a fixture's
+/// encoder.
+///
+/// # Safety
+///
+/// `encoder` is one of a live fixture's encoders.
+unsafe extern "C" fn encoder_framesize(encoder: *const c_void) -> usize {
+    // SAFETY: caller contract.
+    unsafe { (*encoder.cast::<Encoder>()).info.framesize }
+}
+
+/// The adapter `obs_encoder_interleave_info_group`, over a fixture's
+/// encoder.
+///
+/// # Safety
+///
+/// `encoder` is one of a live fixture's encoders.
+unsafe extern "C" fn encoder_group(encoder: *const c_void) -> *mut c_void {
+    // SAFETY: caller contract.
+    unsafe { (*encoder.cast::<Encoder>()).info.group }
 }
 
 /// The group adapter `obs_encoder_group_num_started_lock`, over a fixture's

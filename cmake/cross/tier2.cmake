@@ -106,9 +106,15 @@ find_package(ZLIB REQUIRED)
 
 # Same pinned cmocka as the Darwin run-only producer. Build for the target;
 # a host cmocka or a placeholder library would conceal unresolved imports.
+# CMake tries each URL in order; the hash pins every source. Our obs-studio-libs
+# mirror holds the upstream bytes (#7254); cmocka.org and Debian's byte-identical
+# orig tarball are fallbacks only (keep in step with ci/macos_qt_artifact.py).
 FetchContent_Declare(
   cmocka
-  URL https://cmocka.org/files/1.1/cmocka-1.1.7.tar.xz
+  URL
+    https://github.com/obs-rust/obs-studio-libs/releases/download/cmocka-1.1.7/cmocka-1.1.7.tar.xz
+    https://cmocka.org/files/1.1/cmocka-1.1.7.tar.xz
+    https://deb.debian.org/debian/pool/main/c/cmocka/cmocka_1.1.7.orig.tar.xz
   URL_HASH SHA256=810570eb0b8d64804331f82b29ff47c790ce9cd6b163e98d47a4807047ecad82
 )
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "Cross-built cmocka is static" FORCE)

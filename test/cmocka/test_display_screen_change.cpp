@@ -114,6 +114,26 @@ static void screen_change_without_resize_reports_a_resize(void **)
 	assert_true(resized > 0);
 }
 
+/* Deleting a shown display: ~QWidget() destroys the display's QWindow after
+ * ~OBSQTDisplay() has run, and its destroyed() signal must no longer reach
+ * the display. Since #7230 it did, and the handler read a member of the
+ * half-destroyed display (UBSan "member access ... which does not point to
+ * an object of type 'OBSQTDisplay'" in the asan job, obs-rust/obs-studio#7376). */
+static void deleting_a_shown_display_does_not_call_back_into_it(void **)
+{
+	QWidget window;
+	window.resize(400, 300);
+	OBSQTDisplay *display = new OBSQTDisplay(&window);
+	display->setGeometry(0, 0, 400, 300);
+	window.show();
+	settle();
+	assert_non_null(display->windowHandle());
+
+	delete display;
+	settle();
+	assert_true(window.children().isEmpty());
+}
+
 int main(int argc, char **argv)
 {
 	QTemporaryDir dir;
@@ -137,6 +157,7 @@ int main(int argc, char **argv)
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(the_offscreen_platform_has_both_screens),
 		cmocka_unit_test(screen_change_without_resize_reports_a_resize),
+		cmocka_unit_test(deleting_a_shown_display_does_not_call_back_into_it),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }

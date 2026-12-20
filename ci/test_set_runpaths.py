@@ -130,6 +130,20 @@ class RunpathsTest(unittest.TestCase):
             ],
         )
 
+    def test_cef_is_found_next_to_its_resources(self):
+        # libcef.so loads icudtl.dat and its .pak files from its own directory,
+        # so its users must look there before usr/lib (obs-rust/obs-studio#1865).
+        core = self.appdir / "usr" / "lib" / "obs-modules" / "core"
+        for name in ("libcef.so", "obs-browser.so", "obs-other.so"):
+            self.elf(core / name)
+        self.elf(core / "obs-browser-page", executable=True)
+        code, out, err = self.run_main(str(self.appdir), "/opt/glibc/lib")
+        self.assertEqual(code, 0, err)
+        calls = {line.rsplit("/", 1)[1]: line for line in self.calls()}
+        for name in ("libcef.so", "obs-browser.so", "obs-browser-page"):
+            self.assertIn("--set-rpath $ORIGIN:$ORIGIN/../..:/opt/glibc/lib ", calls[name])
+        self.assertIn("--set-rpath $ORIGIN/../..:/opt/glibc/lib ", calls["obs-other.so"])
+
     def test_a_failing_patchelf_is_reported_and_not_counted(self):
         with patch.dict(os.environ, {"PATCHELF_EXIT": "1"}):
             code, out, err = self.run_main(str(self.appdir))

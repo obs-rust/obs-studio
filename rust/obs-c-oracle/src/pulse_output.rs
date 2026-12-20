@@ -1,0 +1,41 @@
+//! Test-only bindings for the PulseAudio output monitor oracle
+//! (`oracle/pulse_output_posix.c`) and its fake host
+//! (`oracle/pulse_output_adapter_posix.c`, `oracle/pulse_output_host.h`).
+//!
+//! The reference C and the Rust port's adapter share the adapter translation
+//! unit and the fake libpulse server of [`crate::pulse_wrapper`], so a Tier 3
+//! test runs one side, takes the fake server's trace, resets, and runs the
+//! other side from the same fixture.
+
+use core::ffi::{c_char, c_int, c_void};
+
+unsafe extern "C" {
+    /// `audio_monitor_create()`, renamed by `oracle/pulse_output_posix.c`.
+    pub fn oracle_audio_monitor_create(source: *mut c_void) -> *mut c_void;
+    /// `audio_monitor_reset()`, renamed by `oracle/pulse_output_posix.c`.
+    pub fn oracle_audio_monitor_reset(monitor: *mut c_void);
+    /// `audio_monitor_destroy()`, renamed by `oracle/pulse_output_posix.c`.
+    pub fn oracle_audio_monitor_destroy(monitor: *mut c_void);
+
+    /// The fake libobs core, its monitor list and the monitoring device.
+    pub fn oracle_pulse_output_host_reset();
+    /// A zeroed `obs_source_t` with `output_flags`, a name and a `device_id`
+    /// setting. Free it with [`oracle_pulse_output_source_free`].
+    pub fn oracle_pulse_output_source_new(
+        output_flags: u32,
+        name: *const c_char,
+        device_id: *const c_char,
+    ) -> *mut c_void;
+    pub fn oracle_pulse_output_source_free(source: *mut c_void);
+    /// Sets `obs->audio.monitoring_device_id`.
+    pub fn oracle_pulse_output_set_monitoring_device(id: *const c_char);
+
+    /// The adapter's queue and server-lost backoff, back to their initial
+    /// values.
+    pub fn oracle_pulse_output_adapter_reset();
+    /// Runs the fake task queue to empty, in order.
+    pub fn oracle_pulse_output_run_queue();
+
+    /// Invokes the sink subscription callback the fake libpulse stored.
+    pub fn oracle_pulse_shim_fire_sink_event(event: c_int, index: u32);
+}

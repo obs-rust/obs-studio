@@ -71,5 +71,6 @@ impl Encoder for Live {
 /// The encoder is live and non-NULL.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_encoder_shutdown_unstarted(encoder: *mut c_void) {
+    crate::ffi::audio_encoder_worker::reap_pending_joins();
     core::shutdown_unstarted(&mut Live(encoder));
 }

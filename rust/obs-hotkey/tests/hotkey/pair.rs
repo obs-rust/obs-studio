@@ -16,17 +16,21 @@
 //! the two funcs (each logs its call and returns its result) and the
 //! trigger, which runs a half's callback synchronously, so a func can
 //! trigger its partner from inside its own call. What stays C
-//! (`register_hotkey_pair_internal()`, the pair hash, the accessor and the
-//! call wrapper) is checked by the C tests and by the parity test.
+//! (`register_hotkey_pair_internal()`, the pair hash and the accessors) is
+//! checked by the C tests and by the parity tests; the call wrapper's safe
+//! decision is [`call_func`], and its FFI shim is tested by
+//! `pair_call_parity`.
 //!
 //! The cases after those pin the edges of the safe API: the half table,
 //! the order the latches are read and written in, a func that changes
-//! either latch while it runs, and a proptest of the invariants over random
-//! sequences.
+//! either latch while it runs, the call wrapper's decision, and a proptest
+//! of the invariants over random sequences.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
-use obs_hotkey::pair::{Half, Latches, Outcome, PairLatches, event};
+use obs_hotkey::pair::{
+    CallFields, Half, Latches, Liveness, Outcome, PairLatches, call_func, event,
+};
 use proptest::prelude::*;
 
 const FIRST: Half = Half::First;
@@ -204,9 +208,9 @@ fn steps_latch_written_after_func() {
 }
 
 /// `pair_fields`: a latch set from outside is the one the callbacks read,
-/// and a latch set by a callback shows through. The call wrapper itself
-/// stays C (`obs_hotkey_pair_call_func()`); here, the func is called with
-/// the same latches and its result is the one returned.
+/// and a latch set by a callback shows through. The call wrapper's safe
+/// decision is [`call_func`]; here, the func is called with the same
+/// latches and its result is the one returned.
 #[test]
 fn steps_pair_fields() {
     let mut l = PairLatches::default();
@@ -706,6 +710,121 @@ fn plain_latches_per_half() {
     l.set_latched(SECOND, true);
     l.set_latched(FIRST, false);
     assert_eq!(l, latches(false, true));
+}
+
+struct FakeCall {
+    pair_id: Cell<usize>,
+    result: bool,
+    calls: RefCell<Vec<(Half, usize, usize, bool)>>,
+    mutate_id_to: Option<usize>,
+}
+
+impl FakeCall {
+    fn new(pair_id: usize, result: bool) -> Self {
+        Self {
+            pair_id: Cell::new(pair_id),
+            result,
+            calls: RefCell::default(),
+            mutate_id_to: None,
+        }
+    }
+}
+
+impl CallFields<usize> for FakeCall {
+    fn pair_id(&self) -> usize {
+        self.pair_id.get()
+    }
+
+    fn call(&self, half: Half, pair_id: usize, hotkey: usize, pressed: bool) -> bool {
+        self.calls
+            .borrow_mut()
+            .push((half, pair_id, hotkey, pressed));
+        if let Some(id) = self.mutate_id_to {
+            self.pair_id.set(id);
+        }
+        self.result
+    }
+}
+
+#[derive(Default)]
+struct FakeLive {
+    live: bool,
+    asked: RefCell<Vec<usize>>,
+}
+
+impl Liveness for FakeLive {
+    fn is_live(&self, pair_id: usize) -> bool {
+        self.asked.borrow_mut().push(pair_id);
+        self.live
+    }
+}
+
+/// A false result skips the liveness lookup and returns false.
+#[test]
+fn call_false_skips_liveness() {
+    for half in Half::BOTH {
+        for pressed in [false, true] {
+            let fields = FakeCall::new(11, false);
+            let live = FakeLive {
+                live: true,
+                ..FakeLive::default()
+            };
+            assert!(!call_func(&fields, &live, half, 0x77, pressed));
+            assert_eq!(
+                fields.calls.borrow().as_slice(),
+                &[(half, 11, 0x77, pressed)]
+            );
+            assert!(live.asked.borrow().is_empty());
+        }
+    }
+}
+
+/// A true result asks whether the pair is live and returns that answer.
+#[test]
+fn call_true_reports_liveness() {
+    for half in Half::BOTH {
+        for pressed in [false, true] {
+            for answer in [false, true] {
+                let fields = FakeCall::new(22, true);
+                let live = FakeLive {
+                    live: answer,
+                    ..FakeLive::default()
+                };
+                assert_eq!(call_func(&fields, &live, half, 0x88, pressed), answer);
+                assert_eq!(
+                    fields.calls.borrow().as_slice(),
+                    &[(half, 22, 0x88, pressed)]
+                );
+                assert_eq!(live.asked.borrow().as_slice(), &[22]);
+            }
+        }
+    }
+}
+
+/// The pair id is captured before the func, so a func that changes the
+/// snapshot's id does not change which id is looked up. Only 0 and 1 map to
+/// a half.
+#[test]
+fn call_captures_id_before_func() {
+    let fields = FakeCall {
+        pair_id: Cell::new(33),
+        result: true,
+        calls: RefCell::default(),
+        mutate_id_to: Some(44),
+    };
+    let live = FakeLive {
+        live: true,
+        ..FakeLive::default()
+    };
+    assert!(call_func(&fields, &live, FIRST, 7, true));
+    assert_eq!(fields.pair_id.get(), 44);
+    assert_eq!(fields.calls.borrow().as_slice(), &[(FIRST, 33, 7, true)]);
+    assert_eq!(live.asked.borrow().as_slice(), &[33]);
+
+    assert_eq!(Half::from_index(0), Some(FIRST));
+    assert_eq!(Half::from_index(1), Some(SECOND));
+    assert_eq!(Half::from_index(2), None);
+    assert_eq!(Half::from_index(usize::MAX), None);
 }
 
 proptest! {

@@ -5,12 +5,13 @@
       "sources": [
         "test/cmocka/test_filters_dsp_parity.c"
       ],
-      "requires": true,
+      "requires": "HAVE_OBS_FILTERS",
       "watch_inputs": [
         "plugins/obs-filters"
       ],
       "libraries": [
         "OBS::libobs",
+        "OBS::filters-dsp",
         {
           "name": "m",
           "requires": {
@@ -45,7 +46,7 @@
   "tests": {
     "test_filters_dsp_parity": {
       "target": "test_filters_dsp_parity",
-      "requires": true
+      "requires": "HAVE_OBS_FILTERS"
     }
   }
 }

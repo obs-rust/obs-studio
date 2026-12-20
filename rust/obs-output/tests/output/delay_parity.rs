@@ -249,10 +249,10 @@ impl PacketView {
 /// The fields of `struct obs_output` the delay reads, the stub results,
 /// and the recorded calls.
 #[derive(Debug)]
-struct Fixture {
+pub(super) struct Fixture {
     mutex: *mut c_void,
     queue: deque,
-    active_delay_ns: u64,
+    pub(super) active_delay_ns: u64,
     delay_sec: u32,
     delay_flags: u32,
     delay_cur_flags: u32,
@@ -275,7 +275,7 @@ static NAME: &CStr = c"delayed output";
 
 impl Fixture {
     /// The C test's `setup()`.
-    fn new() -> Box<Self> {
+    pub(super) fn new() -> Box<Self> {
         // SAFETY: registers this file's fixture start; the same function
         // every time.
         unsafe { oracle_output_actual_start_set_foreign(actual_start) };
@@ -320,8 +320,29 @@ impl Fixture {
         f
     }
 
-    fn ptr(&mut self) -> *mut c_void {
+    pub(super) fn ptr(&mut self) -> *mut c_void {
         ptr::from_mut(self).cast()
+    }
+
+    /// Raw queued packets (`DELAY_MSG_PACKET`), preserving `data` pointers.
+    pub(super) fn raw_packets(&mut self) -> Vec<encoder_packet> {
+        let sz = size_of::<delay_data>();
+        assert_eq!(self.queue.size % sz, 0, "whole entries");
+        let mut out = Vec::new();
+        for i in 0..self.queue.size / sz {
+            let bytes: Vec<u8> = (0..sz)
+                .map(|k| {
+                    // SAFETY: `i * sz + k` is below the size.
+                    unsafe { *deque_data(&raw mut self.queue, i * sz + k).cast::<u8>() }
+                })
+                .collect();
+            // SAFETY: one `struct delay_data` entry.
+            let dd: delay_data = unsafe { ptr::read_unaligned(bytes.as_ptr().cast()) };
+            if dd.msg == DELAY_MSG_PACKET {
+                out.push(dd.packet);
+            }
+        }
+        out
     }
 
     fn locked(&self) -> bool {

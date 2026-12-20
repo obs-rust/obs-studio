@@ -90,27 +90,54 @@ What not to do:
   fails to load the workspace (`failed to load manifest for workspace member
   rust/target`).
 
-Known pitfall: zccache has replayed stale Rust compiler output. Both the build
-and release workflows set `SOLDR_RUSTC_WRAPPER=none` for setup/cook and native
-Rust consumers; the local gate sets it too (`OBS_GATE_ZCCACHE=1` opts back in
-locally). Pinned soldr 0.9.68+patch.afb40697c387 defaults to the managed wrapper without this
-override, and [zccache#1943](https://github.com/zackees/zccache/issues/1943)
-remains unresolved. This safeguard preserves standalone C/C++ compiler
-caching and soldr cook/target archives. All seven setup-soldr callsites also
-set `build-cache: false`: the full-run audit observed no embedded session
-across all eight expanded build lanes, despite transferring compiler-store
-archives (42.9 MB and 1.1–2.2 s in the inspected Linux host jobs). This input
-removes embedded compiler-store transport; it preserves cook, registry and
-toolchain layers (the Tier 2 builds set `prebuild-deps: none`: Linux compiles Rust only in
+Rust compiles go through soldr's managed zccache wrapper in every workflow:
+no workflow sets `SOLDR_RUSTC_WRAPPER=none` (#3437, #6876;
+`ci/test_rust_cache_policy.py` fails one that does). All seventeen
+setup-soldr call sites set `build-cache: false`, which keeps the compiler
+store out of the 10 GB Actions cache budget, and carry it on the two remote
+tiers instead (#7241): the fleet cache (`fleet-cache: auto`, forge-ci/cache)
+and S3 (`s3-bucket: forge-ci`, DO Spaces). Since forge-ci/setup-soldr#797,
+`build-cache: false` turns off only the Actions transport. Pull requests
+restore the remote tiers and never write them (`save-cache-remote: false`,
+`fleet-cache-publish: off`). Master writes everything. A merge-group run
+writes the remote tiers (`save-cache-remote: auto`), and its Actions saves
+stay off because its `gh-readonly-queue` ref is not the default branch. The
+fleet service answers 503 until forge-ci/signal.forge-ci.com#301 lands, so
+each fleet restore is a logged miss and S3 serves the store. A remote-tier
+restore sets the Rust counter warm for the cache floors below. Cook, registry
+and toolchain layers are kept (the
+Tier 2 builds set `prebuild-deps: none`: Linux compiles Rust only in
 Corrosion's own target dir, #3027, and macOS/Windows only there and in
-`--target <triple>` build trees, #3034). The unused `setup-soldr:build-cache` retention family is
-also retired, allowing the janitor to reclaim legacy archives rather than
-protecting them as a family's newest entry. The October 18 inventory held
-three such archives totaling 183,330,575 bytes. This is reclaimable storage,
-not proof of repository-wide headroom or a measured CI speedup. Reconsider
-the layer and declare its family again only when the compiler correctness probe
-passes and a consumer demonstrates useful reuse. The release callsite follows
-the same bypass policy; no release runtime comparison is claimed.
+`--target <triple>` build trees, #3034).
+
+Each Rust lane records a cache ledger (`.github/actions/job-cache-ledger`,
+`ci/cache_ledger.py`). Its counters come from soldr's own store,
+`$SOLDR_CACHE_DIR/cache/zccache` (soldr ignores `ZCCACHE_CACHE_DIR`), not from
+`soldr cache report`, which holds only the last cargo command. Tier 2 Linux
+also records its standalone C/C++ zccache apart, as `native` (#7243).
+After the ledger, `Check cache floor 📉` holds the record to its lane's
+eligible hit-rate floor in `ci/cache-floors.toml`, on merge-group runs only
+(#7247). Every floor is `warn` for now: a breach, or a lane that compiled with
+no compile data, is an annotation. A lane switches to `error` in its own PR
+after 10 consecutive merge-group runs above its floor; an error-mode floor
+fails only a job that restored a warm cache, and exempts a toolchain bump or
+fewer than 20 compilations. Every setup-soldr call site also sets
+`verify-compile-cache: warn`; the pinned setup-soldr still reports that check
+as skipped whenever the Actions transport is off, remote tiers or not, so the
+cache floor is the signal for now.
+
+The hosted Tier 2 Linux C cache (`.tier2-zccache`) is restored on every run
+and saved only by master. Before the master build, `ci/tier2_zccache_bound.py`
+runs one zccache disk-maintenance pass, which evicts the least recently used
+entries and keeps the rest; the merge queue runs the same pass after its build,
+before it hands the cache over. It used to delete the whole cache above the
+cap, so master rebuilt C cold and saved a cold cache for every PR (#7243).
+zccache's `ZCCACHE_CACHE_SIZE_BYTES` budgets only the allocated bytes of its
+artifacts, evicts only once they reach it (then to 80%), and a Pressure pass may
+skip below half of it without logging. So the bound measures the directory as
+`du` does, gives the artifacts the cap minus everything else in the directory,
+and removes the daily-Full marker so the pass always runs (#7293). A budget of
+the whole 2 GiB cap never got the directory under it.
 Soldr 0.9.38 fixes source mtime truncation during archive replay (#1359).
 Regenerated local `obs-util` full and base plus delta archives preserve the
 exact nanosecond timestamp and report Fresh with the wrapper disabled. The
@@ -221,7 +248,7 @@ input header's recorded mtime before clang loads it; real content changes
 remain subject to clang's validation. This fixes `#pragma once` redefinitions
 after touches or checkouts without relaxing PCH validation.
 
-The pinned soldr 0.9.68+patch.afb40697c387 embeds zccache 1.15.29, including the wrapper
+The pinned soldr 0.9.69 embeds zccache 1.15.29, including the wrapper
 selected by the optional `ENABLE_ZCCACHE` CMake module. Updating the standalone
 installer alone does not update that embedded wrapper. Matching the versions
 does not establish Rust compiler-cache correctness: the Rust wrapper bypass
@@ -985,6 +1012,12 @@ still come from the exact immutable BASE, and evidence still binds HEAD. The
 merge queue always builds and tests the actual combined result with its selected
 heavy lanes, so interactions with newer master changes remain covered there.
 
+On macOS, `./lint` skips the self-test files that need a Linux host
+(`LINUX_ONLY_SELF_TESTS` in `ci/local_gate.py`, #7289), so that it reaches
+rustfmt and clippy. `ci/local_gate.py --only self-test`, which gives the
+`python/all/self-test` evidence, runs every file. It fails on a Mac, and the
+PR then runs the real checks.
+
 The complete client contract includes full self-tests, Flatpak and Qt XML
 validators, general lint, Linux x64 host unit/differential tests, and clippy AND
 Dylint for exactly these targets (all through soldr):
@@ -1179,7 +1212,11 @@ compilation cache, the Windows ccache, the Ubuntu zccache and the Flatpak
 builder state held 5.71 GiB and served only nightly, dispatch and release
 runs, while `deps`, `zccache-tier2` and `tier2-apt` serve every PR and queue
 run. `ci/test_cache_family_budget.py` checks that the declared family maxima
-fit in `[cache].budget`. The release-asset transport (#782) can bring the
+fit in `[cache].budget`. It also checks that each family's ceiling holds its
+largest live entry with 25% growth room and is at most 4x that entry, using
+the measured entries in `ci/fixtures/cache-family-live-entries.json`. When a
+family's live size moves, measure it again from `gh cache list` and the
+janitor log, and update the fixture and `ci.toml` together (#7241). The release-asset transport (#782) can bring the
 app-build caches back outside the budget; its dispatch-only seed goes from
 the app build to the transport job as a one-day artifact.
 
@@ -1326,9 +1363,54 @@ contention. A plugin change in a superseded pending generation may wait
 for later work to warm that scoped plugin cache. Measure runner wait and
 queue wall time before claiming a throughput gain.
 
-Do not move this group to Push workflow scope. `ci-pre` remains an
+Do not move this group to Push workflow scope. The workflow-level group
+that WF-002 requires is per commit (`push-<event>-<ref>-<sha>`), so it never
+coalesces anything. A per-ref group did: it cancelled the pending run before
+any of its jobs started, for 18 of 30 master pushes on 2026-12-18 (#7242).
+`ci-pre` remains an
 independent general pre-work entry point, and its janitor keeps its own
-non-cancelling repository-wide concurrency policy. A completed run's
+non-cancelling repository-wide concurrency policy.
+
+### The merge queue publishes the Tier 2 caches (#7242)
+
+Superseding build calls means most landed commits never warm master's
+Actions caches through the build itself. The merge queue already builds every
+commit that lands, but it cannot save there: a cache saved on its
+`gh-readonly-queue/master/pr-<N>-<sha>` ref is readable only by that ref.
+GitHub restores from the current branch and the default branch, never from a
+sibling branch (the same reason `apt-seed.yaml` runs on master). So the
+queue's Tier 2 Linux build hands `.tier2-modcache` (every libobs lib-module,
+including the `ported` module) and `.tier2-zccache` over as one-day artifacts
+(`tier2-queue-modcache`, `tier2-queue-zccache`). Push's `Find Queue Caches` and
+`Publish Queue Caches` jobs save them for the same commit under the build job's
+master keys. They sit outside the build group, so no newer push supersedes them.
+
+- `ci/queue_cache_publish.py` accepts only a same-repository `merge_group` run
+  of `ci.yml` whose head is the pushed commit and whose Tier 2 build
+  succeeded. That is the commit master now holds, so the content is what a
+  master build of it would save. With no such run (an admin merge, or a change
+  that selects no Tier 2), it publishes nothing and the master build stays the
+  writer.
+- `actions/cache` versions an entry by its path string and compression. The
+  Tier 2 build runs in a container, so the publisher runs in one too, with
+  zstd installed. Otherwise the saved entry would not match the restore.
+- The zccache goes over as a tarball (`zccache.tar`), which the publisher
+  unpacks before saving. upload-artifact keeps no file modes, and zccache
+  refuses a crash directory that is not 0700: the first entries published as
+  plain files failed to spawn the daemon on every restore (job 155777152959).
+- The master build of a published commit later collides on the same key and
+  skips its save. That is expected.
+- The master build of an *older* commit can finish after a newer commit was
+  published, and a prefix restore takes the newest-created entry. So before a
+  master build saves either family, `ci/tier2_cache_supersede.py` skips the save
+  when the family holds an entry for a descendant of its commit (GitHub compare
+  `ahead`). The writer decides, by history rather than clock: the restore side
+  needs its prefix fallback, and "created after the run started" would let an
+  ancestor's late publish drop a newer commit's save (#7294).
+- The Actions layers that setup-soldr saves (toolchain, registry, cook) are
+  keyed by toolchain and lockfile, not by commit, so a superseded build only
+  delays them when those inputs change. Compile caches from the queue go to
+  the fleet/S3 tier (#7241, forge-ci/setup-soldr#797). A completed run's
 `cancelled` pending janitor job is not evidence that its deletion script
 failed: inspect whether it ever started before attributing the outcome.
 
@@ -1528,11 +1610,14 @@ in the hosted queue (#5376). forge-quick runs one job per ephemeral container
 with a 120-second wall clock, 256 MiB (its tmpfs workspace included), half a CPU,
 no Docker and no LAN; the job therefore checks out `ci/` blobless and pins
 `setup-uv` to the image's cached uv 0.13.7. Jobs on forge-quick, each with the
-hosted `ubuntu-latest` fallback:
+hosted `ubuntu-latest` fallback. While `FORGE_POOL_LABELS` is unset the
+selector job is skipped outright, so it takes no runner at all: its empty
+`heavy-labels` output is the hosted fallback, and every job that needs it
+overrides the implicit `success()` (#7257).
 
 | Job | Events on forge-quick | Fork PRs |
 | --- | --- | --- |
-| Select Merge Queue Runner (`ci.yml`) | `merge_group`, same-repo `pull_request` | job skipped |
+| Select Merge Queue Runner (`ci.yml`) | `merge_group`, same-repo `pull_request`, only while `FORGE_POOL_LABELS` is set | job skipped |
 | Cancel Superseded Queue Runs (`ci.yml`) | `merge_group` | not run |
 | CI Gate ✅ (`ci.yml`, required check) | `merge_group`, same-repo `pull_request` | `ubuntu-latest` |
 | CI Mode (`build-project.yaml`) | `merge_group` | `ubuntu-latest` |
@@ -2152,16 +2237,17 @@ serial retries; it must fail three times to fail the lane.
 
 ## Linux Rust execution
 
-The local gate's Linux Rust test commands use a checksum-pinned nextest
-0.9.143 binary to schedule the existing category tests globally, with at most
+The local gate's Linux Rust test commands use soldr's pinned cargo-nextest
+(`soldr cargo nextest`, sha256-verified from the soldr-toolchain catalogue; the
+GitHub API hop is off, #7251) to schedule the existing category tests globally, with at most
 six concurrent tests. A host with more cores can raise that bound with
 `OBS_GATE_TEST_THREADS` (a positive integer); CI sets nothing, so CI keeps
 six. Native-build and pipe-parity tests start ahead of the bulk queue so their
 slow tail overlaps ordinary tests (#4896). Native builds still run at most two
 at a time; priority changes neither test selection nor concurrency, retries or
-time budgets. The full profile inherits the same priority. The tool is installed
-in a local cache only when scope
-selects Rust tests; there is no new Actions-cache writer. Other hosts keep the
+time budgets. The full profile inherits the same priority. soldr fetches the tool
+into its own cache only when scope selects Rust tests; nothing downloads from
+nextest-rs, and `ci/test_upstream_tool_downloads.py` fails a workflow that would. Other hosts keep the
 existing Cargo runner. All commands still go through `soldr cargo`, with the
 existing Rust wrapper bypass.
 

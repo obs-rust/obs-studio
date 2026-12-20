@@ -97,7 +97,7 @@ class HotkeyRegistrationExtractionTest(unittest.TestCase):
                         '_obs_test_graph_groups(test_portal_shortcuts "${graph}" '
                         f'"${{PROJECT_SOURCE_DIR}}" "{";".join(graph_sources)}")\n'
                     )
-                cmake += f'include("{ROOT.as_posix()}/test/cmocka/tests.d/hotkey_background_error_link_support.cmake")\n'
+                cmake += f'include("{ROOT.as_posix()}/test/cmocka/consolidated-link-support.cmake")\n'
                 (fixture / "CMakeLists.txt").write_text(cmake)
                 for command in (
                     ["cmake", "-S", str(root), "-B", str(root / "build"), "-G", "Ninja"],

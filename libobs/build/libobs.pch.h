@@ -163,6 +163,12 @@
 /* obs-video-stop-requested.c */
 #include "obs-video-stop-requested.h"
 
+/* obs-video-tick-callbacks.c */
+#include "obs-video-tick-callbacks.h"
+
+/* obs-video-tick-sources.c */
+#include "obs-video-tick-sources.h"
+
 /* obs-video-unmap-last-surface.c */
 #include "obs-video-unmap-last-surface.h"
 
@@ -293,6 +299,7 @@
 #include "obs-source-volume.h"
 #include "obs-source-volume-mul.h"
 
+#include "audio-monitoring/monitoring-mix-outputs.h"
 #include "audio-monitoring/monitoring-mix-period.h"
 #include "audio-monitoring/monitoring-mix.h"
 #include "media-io/audio-io.h"
@@ -354,3 +361,13 @@
 
 /* obs-video-free.c */
 #include "obs-video-free.h"
+
+/* obs-video-init-graphics.c */
+#include "obs-video-init-graphics.h"
+/* obs-video-active-states.c */
+#include "obs-video-active-states.h"
+
+/* obs-video-mix-reuse.c */
+#include "obs-video-mix-reuse.h"
+/* obs-video-idle-skip.c */
+#include "obs-video-idle-skip.h"

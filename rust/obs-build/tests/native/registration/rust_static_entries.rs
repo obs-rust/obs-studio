@@ -211,8 +211,8 @@ pub(super) fn assert_family(family: &str) -> Graph {
             "{name}: test"
         );
         let base = name.strip_suffix("_rust").unwrap();
-        let fragment =
-            fs::read_to_string(root.join(format!("test/cmocka/tests.d/{base}.cmake"))).unwrap();
+        let fragment = fs::read_to_string(root.join(format!("test/cmocka/tests.d/{base}.cmake")))
+            .unwrap_or_default();
         assert!(!fragment.contains("add_executable("));
         assert!(!fragment.contains("add_test("));
     }

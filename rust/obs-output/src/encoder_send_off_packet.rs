@@ -91,6 +91,14 @@ pub trait SendOff {
     fn send(&mut self, index: usize, with_time: bool);
     /// Unlocks the encoder's `callbacks_mutex`.
     fn unlock_callbacks(&mut self);
+    /// Enters the shared refcounted packet fan-out scope under
+    /// `callbacks_mutex` for `callback_count` callbacks.
+    fn begin_fanout(&mut self, _callback_count: usize) {}
+    /// Leaves the fan-out scope before unlocking `callbacks_mutex`.
+    fn end_fanout(&mut self) {}
+    /// Releases any shared fan-out reference after unlocking
+    /// `callbacks_mutex`.
+    fn release_fanout(&mut self) {}
     /// `encoded_frames++`.
     fn count_encoded_frame(&mut self);
 }
@@ -137,12 +145,16 @@ pub fn send_off<S: SendOff>(send_off: &mut S, success: bool, received: bool) {
     }
 
     send_off.lock_callbacks();
-    let mut index = send_off.callback_count();
+    let count = send_off.callback_count();
+    send_off.begin_fanout(count);
+    let mut index = count;
     while let Some(previous) = index.checked_sub(1) {
         send_off.send(previous, found);
         index = previous;
     }
+    send_off.end_fanout();
     send_off.unlock_callbacks();
+    send_off.release_fanout();
 
     if send_off.packet_type() == VIDEO {
         send_off.count_encoded_frame();

@@ -1,4 +1,5 @@
-/* Original registration, real private layouts, and the production adapter. */
+/* Original registration, real private layouts, the production adapter, and the
+ * extracted dispatch body. */
 #define obs tick_callbacks_oracle_core
 #define obs_add_tick_callback oracle_obs_add_tick_callback
 #define obs_remove_tick_callback oracle_obs_remove_tick_callback
@@ -18,6 +19,7 @@ size_t oracle_tick_callbacks_layout(size_t index);
 size_t oracle_tick_callbacks_num(void *core);
 struct tick_callback oracle_tick_callbacks_get(void *core, size_t index);
 void oracle_tick_callbacks_dispatch(void *core, float seconds);
+void oracle_obs_video_tick_callbacks_call(struct obs_core_data *data, float seconds);
 
 void oracle_tick_callbacks_select(void *core)
 {
@@ -67,11 +69,9 @@ void oracle_tick_callbacks_dispatch(void *opaque, float seconds)
 {
 	struct obs_core *core = opaque;
 	struct obs_core_data *data = &core->data;
-	/* The unchanged tick_sources loop: reverse traversal under the draw lock. */
+
+	/* The extracted C body: snapshot semantics under the draw lock. */
 	pthread_mutex_lock(&data->draw_callbacks_mutex);
-	for (size_t i = data->tick_callbacks.num; i > 0; i--) {
-		struct tick_callback *callback = data->tick_callbacks.array + (i - 1);
-		callback->tick(callback->param, seconds);
-	}
+	oracle_obs_video_tick_callbacks_call(data, seconds);
 	pthread_mutex_unlock(&data->draw_callbacks_mutex);
 }

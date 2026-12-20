@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import shutil
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -44,6 +46,8 @@ VIA_PREFIXES = {
     # setup-soldr writes v3 (#3166), so no family declares the via any more.
     "setup-soldr:cook": "cook-base-v2-",
     "setup-soldr:build-cache": "setup-soldr-buildcache-v2-",
+    # Resolved to v3 by the pinned linter; setup-soldr 67ef725 writes v4
+    # (forge-ci/setup-soldr#794), so `toolchain` declares the prefix instead.
     "setup-soldr:solo-toolchain": "solo-toolchain-v3-",
     "setup-soldr:soldr-mini": "soldr-mini-v2-",
     "setup-uv": "setup-uv-2-",
@@ -55,7 +59,7 @@ VIA_PREFIXES = {
 # table (and ci.toml) moves the layers from "kept" to "deleted on the next
 # merge-queue run": #3061 pinned this commit on 2026-10-30 and v2 keys stopped
 # being written, while `deps` still resolved to cook-base-v2- (#3166).
-SETUP_SOLDR_PIN = "8b30a502e928b909ac9e6d0f0808687c5f3e40e7"  # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (#4986 reflink dir, #5107 broker skew fix); preserves cook-base-v4
+SETUP_SOLDR_PIN = "aa891823d4fea1bcf09d22c9713b447469588e7d"  # forge-ci/setup-soldr main: #823 verify-compile-cache reports verdict-hit for verdict-only jobs, #822 S3 build generations, #821 catalogue-v2 bundle + plan keys, #817 S3 save counts journal-only history, #818 verify-compile-cache judges remote tiers, #797 remote tiers, #794 solo-toolchain-v4, #793 soldr 0.9.69; preserves cook-base-v4
 SETUP_SOLDR_COOK_PREFIX = "cook-base-v4-"  # src/lib/cook-cache.ts: COOK_BASE_KEY_PREFIX = "cook-base-v4"
 
 
@@ -427,7 +431,7 @@ class CiTomlTest(unittest.TestCase):
                 self.assertFalse(any(key.startswith(prefix) for prefix in prefixes),
                                  "Disabled archives must be eligible for unmatched-family cleanup")
         for key in ("cook-base-v4-linux-x64-current", "setup-soldr-cargoregistry-v1-linux-current",
-                    "solo-toolchain-v3-linux-current", "zccache-tier2-linux-current",
+                    "solo-toolchain-v4-linux-current", "zccache-tier2-linux-current",
                     "targets-ccache-linux-current", "targets-apt-current"):
             with self.subTest(key=key):
                 self.assertTrue(any(key.startswith(prefix) for prefix in prefixes),
@@ -457,7 +461,8 @@ class CiTomlTest(unittest.TestCase):
         # build-cache is optional and disabled at every audited callsite;
         # test_rust_cache_policy checks both that input and its retirement.
         # cook is declared by prefix instead (#3166); the test below pins it.
-        required = set(VIA_PREFIXES) - {"setup-soldr:build-cache", "setup-soldr:cook"}
+        # cook and solo-toolchain are declared by prefix (#3166, #7241).
+        required = set(VIA_PREFIXES) - {"setup-soldr:build-cache", "setup-soldr:cook", "setup-soldr:solo-toolchain"}
         self.assertLessEqual(required, vias)
 
     def test_deps_family_matches_the_pinned_setup_soldr_cook_prefix(self):
@@ -474,8 +479,10 @@ class CiTomlTest(unittest.TestCase):
         pins = []
         for path in WORKFLOWS.glob("*.y*ml"):
             pins.extend(re.findall(r"zackees/setup-soldr@([0-9a-f]{40})", path.read_text()))
-        # Every job, including the forge-checkpoint and app fleet jobs, uses one pin.
-        self.assertEqual(pins.count(SETUP_SOLDR_PIN), 20)
+        # Every job, including the forge-checkpoint and app fleet jobs, uses one
+        # pin. How many jobs use it is not part of the contract: a count breaks
+        # every PR based before one that adds a job (#7173).
+        self.assertTrue(pins, "no zackees/setup-soldr pin found in the workflows")
         self.assertEqual(set(pins), {SETUP_SOLDR_PIN},
                          "update SETUP_SOLDR_PIN, SETUP_SOLDR_COOK_PREFIX and the deps family with the pin")
         deps = load()["cache"]["family"]["deps"]
@@ -542,6 +549,33 @@ def job_if(path: Path, job_id: str) -> str:
         if one_line:
             return one_line.group(1).strip()
     return ""
+
+
+class SetupSoldrPinCountTest(unittest.TestCase):
+    """The pin check guards the version, not how many jobs use setup-soldr:
+    two PRs that each add a job must both pass once the first merges (#7173)."""
+
+    CHECK = "test_deps_family_matches_the_pinned_setup_soldr_cook_prefix"
+
+    def run_check(self, extra_pin: str) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for path in WORKFLOWS.glob("*.y*ml"):
+                shutil.copy(path, tmp)
+            Path(tmp, "new-job.yaml").write_text(
+                f"jobs:\n  new:\n    steps:\n      - uses: zackees/setup-soldr@{extra_pin}\n")
+            original = globals()["WORKFLOWS"]
+            globals()["WORKFLOWS"] = Path(tmp)
+            try:
+                getattr(CiTomlTest(self.CHECK), self.CHECK)()
+            finally:
+                globals()["WORKFLOWS"] = original
+
+    def test_a_new_job_at_the_pinned_version_passes(self):
+        self.run_check(SETUP_SOLDR_PIN)
+
+    def test_a_job_at_another_pin_still_fails(self):
+        with self.assertRaises(AssertionError):
+            self.run_check("0" * 40)
 
 
 class RustComplexityRatchetTest(unittest.TestCase):

@@ -31,7 +31,7 @@ fn busy_log_lines() {
     );
     assert_eq!(
         log_line(Cause::Busy, "/dev/video0", &[], Show::Dialog),
-        "[camera-busy] /dev/video0 is busy, in use by another program: warning shown"
+        "[camera-busy] /dev/video0 is busy (holder unknown): warning shown"
     );
 }
 

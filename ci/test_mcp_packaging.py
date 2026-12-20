@@ -107,6 +107,16 @@ include("{plugins.as_posix()}")
         appimage = (ROOT / "build-aux/appimage/test-appimage.sh").read_text(encoding="utf-8")
         self.assertIn("obs-mcp.so", appimage)
         self.assertIn("obs-studio-rust", appimage)
+        # #7189: the packaged server is used live, not only shipped.
+        for live in (
+            "obs-studio-rust/control.sock",
+            '"$APPDIR/AppRun" --mcp-attach',
+            '"method":"tools/list"',
+            '"name":"scenes_list"',
+            "/dev/tcp/127.0.0.1/",
+            "Authorization: Bearer",
+        ):
+            self.assertIn(live, appimage, f"test-appimage.sh does not exercise MCP: {live}")
 
         win_check = (ROOT / "ci/windows_zip_check.py").read_text(encoding="utf-8")
         self.assertIn("obs-mcp", win_check)

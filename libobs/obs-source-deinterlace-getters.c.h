@@ -2,8 +2,10 @@
 
 enum obs_deinterlace_mode obs_source_get_deinterlace_mode(const obs_source_t *source)
 {
-	return obs_source_valid(source, "obs_source_set_deinterlace_mode") ? source->deinterlace_mode
-									   : OBS_DEINTERLACE_MODE_DISABLE;
+	if (!obs_source_valid(source, "obs_source_set_deinterlace_mode"))
+		return OBS_DEINTERLACE_MODE_DISABLE;
+
+	return (enum obs_deinterlace_mode)os_atomic_load_long(&source->deinterlace_mode);
 }
 
 enum obs_deinterlace_field_order obs_source_get_deinterlace_field_order(const obs_source_t *source)

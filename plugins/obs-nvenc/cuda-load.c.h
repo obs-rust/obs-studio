@@ -61,6 +61,17 @@ static const cuda_function cuda_functions[] = {
 
 static const size_t num_cuda_funcs = sizeof(cuda_functions) / sizeof(cuda_function);
 
+static const cuda_function cuda_optional_functions[] = {
+	{offsetof(CudaFunctions, cuStreamCreate), "cuStreamCreate"},
+	{offsetof(CudaFunctions, cuStreamDestroy), "cuStreamDestroy_v2"},
+	{offsetof(CudaFunctions, cuStreamSynchronize), "cuStreamSynchronize"},
+	{offsetof(CudaFunctions, cuMemcpy2DAsync), "cuMemcpy2DAsync_v2"},
+	{offsetof(CudaFunctions, cuMemHostAlloc), "cuMemHostAlloc"},
+	{offsetof(CudaFunctions, cuMemFreeHost), "cuMemFreeHost"},
+};
+
+static const size_t num_cuda_optional_funcs = sizeof(cuda_optional_functions) / sizeof(cuda_function);
+
 bool init_cuda_internal(obs_encoder_t *encoder)
 {
 	static bool initialized = false;
@@ -89,6 +100,13 @@ bool init_cuda_internal(obs_encoder_t *encoder)
 
 		/* Every offset is offsetof(CudaFunctions, member), hence nonnegative and in bounds. */
 		*(uintptr_t *)((uintptr_t)cu + (uintptr_t)func.offset) = (uintptr_t)fptr;
+	}
+
+	for (size_t idx = 0; idx < num_cuda_optional_funcs; idx++) {
+		const cuda_function func = cuda_optional_functions[idx];
+		void *fptr = os_dlsym(cuda_lib, func.name);
+		if (fptr)
+			*(uintptr_t *)((uintptr_t)cu + (uintptr_t)func.offset) = (uintptr_t)fptr;
 	}
 
 	success = true;

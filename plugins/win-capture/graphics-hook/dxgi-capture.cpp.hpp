@@ -1,10 +1,13 @@
 #include "plugins/win-capture/graphics-hook/build/graphics-hook-dxgi-capture.pch.hpp"
 
 typedef HRESULT(STDMETHODCALLTYPE *resize_buffers_t)(IDXGISwapChain *, UINT, UINT, UINT, DXGI_FORMAT, UINT);
+typedef HRESULT(STDMETHODCALLTYPE *resize_buffers1_t)(IDXGISwapChain3 *, UINT, UINT, UINT, DXGI_FORMAT, UINT,
+						      const UINT *, IUnknown *const *);
 typedef HRESULT(STDMETHODCALLTYPE *present_t)(IDXGISwapChain *, UINT, UINT);
 typedef HRESULT(STDMETHODCALLTYPE *present1_t)(IDXGISwapChain1 *, UINT, UINT, const DXGI_PRESENT_PARAMETERS *);
 
 resize_buffers_t RealResizeBuffers = nullptr;
+resize_buffers1_t RealResizeBuffers1 = nullptr;
 present_t RealPresent = nullptr;
 present1_t RealPresent1 = nullptr;
 
@@ -23,19 +26,76 @@ static struct dxgi_swap_data data = {};
 static int swap_chain_mismatch_count = 0;
 constexpr int swap_chain_mismtach_limit = 16;
 
+static bool resize_buffers_called = false;
+static bool resize_buffers1_attempted = false;
+
+static void reset_swap_data(void)
+{
+	data.swap = nullptr;
+	data.capture = nullptr;
+	memset(dxgi_possible_swap_queues, 0, sizeof(dxgi_possible_swap_queues));
+	dxgi_possible_swap_queue_count = 0;
+	dxgi_present_attempted = false;
+
+	if (data.free) {
+		data.free();
+	}
+	data.free = nullptr;
+}
+
+static HRESULT STDMETHODCALLTYPE hook_resize_buffers1(IDXGISwapChain3 *swap, UINT buffer_count, UINT width, UINT height,
+						      DXGI_FORMAT format, UINT flags, const UINT *creation_node_mask,
+						      IUnknown *const *present_queue)
+{
+	hlog_verbose("ResizeBuffers1 callback");
+
+	reset_swap_data();
+
+	const HRESULT hr =
+		RealResizeBuffers1(swap, buffer_count, width, height, format, flags, creation_node_mask, present_queue);
+
+	resize_buffers_called = true;
+
+	return hr;
+}
+
+static void setup_resize_buffers1_hook(IDXGISwapChain *swap)
+{
+	if (resize_buffers1_attempted) {
+		return;
+	}
+
+	IDXGISwapChain3 *swap3 = nullptr;
+	if (FAILED(swap->QueryInterface(IID_PPV_ARGS(&swap3)))) {
+		return;
+	}
+
+	resize_buffers1_attempted = true;
+
+	void **vtable = *(void ***)swap3;
+	void *resize1_addr = vtable ? vtable[39] : nullptr;
+	swap3->Release();
+
+	if (!resize1_addr) {
+		return;
+	}
+
+	DetourTransactionBegin();
+	RealResizeBuffers1 = (resize_buffers1_t)resize1_addr;
+	DetourAttach(&(PVOID &)RealResizeBuffers1, hook_resize_buffers1);
+	const LONG error = DetourTransactionCommit();
+	if (error == NO_ERROR) {
+		hlog("Hooked IDXGISwapChain3::ResizeBuffers1");
+	} else {
+		RealResizeBuffers1 = nullptr;
+		hlog("Failed to attach ResizeBuffers1 Detours hook: %ld", error);
+	}
+}
+
 static void STDMETHODCALLTYPE SwapChainDestructed(void *pData)
 {
 	if (pData == data.swap) {
-		data.swap = nullptr;
-		data.capture = nullptr;
-		memset(dxgi_possible_swap_queues, 0, sizeof(dxgi_possible_swap_queues));
-		dxgi_possible_swap_queue_count = 0;
-		dxgi_present_attempted = false;
-
-		if (data.free) {
-			data.free();
-		}
-		data.free = nullptr;
+		reset_swap_data();
 	}
 }
 
@@ -44,6 +104,8 @@ static void init_swap_data(IDXGISwapChain *swap, void (*capture)(void *, void *)
 	data.swap = swap;
 	data.capture = capture;
 	data.free = free;
+
+	setup_resize_buffers1_hook(swap);
 
 	ID3DDestructionNotifier *notifier;
 	if (SUCCEEDED(swap->QueryInterface<ID3DDestructionNotifier>(&notifier))) {
@@ -114,23 +176,12 @@ static bool setup_dxgi(IDXGISwapChain *swap)
 	return false;
 }
 
-static bool resize_buffers_called = false;
-
 static HRESULT STDMETHODCALLTYPE hook_resize_buffers(IDXGISwapChain *swap, UINT buffer_count, UINT width, UINT height,
 						     DXGI_FORMAT format, UINT flags)
 {
 	hlog_verbose("ResizeBuffers callback");
 
-	data.swap = nullptr;
-	data.capture = nullptr;
-	memset(dxgi_possible_swap_queues, 0, sizeof(dxgi_possible_swap_queues));
-	dxgi_possible_swap_queue_count = 0;
-	dxgi_present_attempted = false;
-
-	if (data.free) {
-		data.free();
-	}
-	data.free = nullptr;
+	reset_swap_data();
 
 	const HRESULT hr = RealResizeBuffers(swap, buffer_count, width, height, format, flags);
 
@@ -159,16 +210,7 @@ static void update_mismatch_count(bool match)
 		++swap_chain_mismatch_count;
 
 		if (swap_chain_mismatch_count == swap_chain_mismtach_limit) {
-			data.swap = nullptr;
-			data.capture = nullptr;
-			memset(dxgi_possible_swap_queues, 0, sizeof(dxgi_possible_swap_queues));
-			dxgi_possible_swap_queue_count = 0;
-			dxgi_present_attempted = false;
-
-			if (data.free) {
-				data.free();
-			}
-			data.free = nullptr;
+			reset_swap_data();
 
 			swap_chain_mismatch_count = 0;
 		}

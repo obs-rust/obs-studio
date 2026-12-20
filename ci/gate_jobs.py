@@ -353,6 +353,21 @@ def base_pr_scope(base: str, files: list[str]) -> Scope:
         return SimpleNamespace(**json.loads(result.stdout))
 
 
+def pr_changed_files(base: str, head: str) -> list[str]:
+    """The PR's own changes: diff from the merge base, as admission does (#7170).
+
+    A two-dot diff against the base tip also lists what the base gained since
+    the PR forked (a .swift change there selected swift-format here while the
+    Event Data step, and admission, skipped it).
+    """
+    files = subprocess.run(
+        ["git", "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z",
+         f"{base}...{head}", "--"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip("\0").split("\0")
+    return [path for path in files if path]
+
+
 def pr_coverage() -> set[str]:
     """Re-evaluate the immutable base verifier; API/errors grant no skip credit."""
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
@@ -363,11 +378,7 @@ def pr_coverage() -> set[str]:
             or not re.fullmatch(r"[0-9a-f]{40}", head)
             or type(number) is not int or number <= 0):
         raise ValueError("pull_request requires immutable base/head SHAs and number")
-    files = subprocess.run(
-        ["git", "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, head, "--"],
-        check=True, capture_output=True, text=True,
-    ).stdout.strip("\0").split("\0")
-    files = [path for path in files if path]
+    files = pr_changed_files(base, head)
     selected = base_pr_scope(base, files)
     plan = {}
     try:

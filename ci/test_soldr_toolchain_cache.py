@@ -46,7 +46,11 @@ class SoldrToolchainCacheTest(unittest.TestCase):
                 for step in setup_soldr_steps(job):
                     found += 1
                     with self.subTest(workflow=workflow.name, job=name):
-                        self.assertIn("save-cache-remote: ${{ github.ref == 'refs/heads/master' }}", step)
+                        # Rust steps also let the merge queue write the remote
+                        # tiers; its Actions saves stay off (#7241).
+                        self.assertRegex(step, r"save-cache-remote: \$\{\{ github\.ref == 'refs/heads/master'( \}\}|"
+                                         r" && 'true' \|\| startsWith\(github\.ref, 'refs/heads/gh-readonly-queue/'\)"
+                                         r" && 'auto' \|\| 'false' \}\})")
                         self.assertNotRegex(step, r"\n\s+save-cache: false\b")
         self.assertGreaterEqual(found, 7)
 
@@ -73,6 +77,15 @@ class SoldrToolchainCacheTest(unittest.TestCase):
                 with self.subTest(job=name):
                     self.assertRegex(step, r"\n\s+solo-toolchain-cache: false\b")
         self.assertGreaterEqual(found, 2, "expected the Rust Tests and cross jobs")
+
+    def test_tier2_linux_build_disables_the_toolchain_cache(self):
+        # The master Tier 2 Linux build saved its solo-toolchain entry
+        # without rustfmt, clippy or rustup; every later restore then failed
+        # validation, and setup-soldr's repair stopped on an existing
+        # rustup-init, so the entry was never replaced (#7396).
+        steps = setup_soldr_steps(jobs(WORKFLOW.read_text())["rust-linux-tier2-build"])
+        self.assertEqual(len(steps), 1)
+        self.assertRegex(steps[0], r"\n\s+solo-toolchain-cache: false\b")
 
 
 if __name__ == "__main__":
