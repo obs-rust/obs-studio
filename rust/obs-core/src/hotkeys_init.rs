@@ -114,6 +114,10 @@ pub trait Host {
 pub fn init_hotkeys<H: Host>(host: &mut H) -> bool {
     host.reset_fields();
     host.set_strings(&DEFAULT_STRINGS);
+    // Before any thread that reads it starts: the hotkey thread polls with
+    // it, and the portal thread of the Wayland platform layer injects with
+    // it (#7379).
+    host.set_strict_modifiers();
 
     // The mutex must exist before the platform layer initializes: on
     // Wayland it starts a portal thread and keyboard listeners that take it
@@ -133,7 +137,6 @@ pub fn init_hotkeys<H: Host>(host: &mut H) -> bool {
     // wait returns (#684); stop_hotkeys() destroys it after the join.
     host.wait_ready();
 
-    host.set_strict_modifiers();
     host.set_thread_initialized(true);
     true
 }
