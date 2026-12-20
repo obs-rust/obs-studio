@@ -4,7 +4,7 @@
 //! of the real `obs-core-hotkeys-init-fields.c.h` adapters. For each setup
 //! (each init step failing, the thread started or not before a stop) both
 //! must return the same result, make the same calls in the same order with
-//! the same arguments, and leave every byte of the core the same. Eight
+//! the same arguments, and leave every byte of the core the same. Nine
 //! mutants of the safe core's steps must fail.
 use core::cell::Cell;
 use core::ffi::c_char;
@@ -289,12 +289,16 @@ impl Host for Mutated {
         }
     }
     fn set_strict_modifiers(&mut self) {
-        // Mutant 5: modifiers left loose.
-        if mutant() != 5 {
+        // Mutant 5: modifiers left loose. Mutant 9: set after the start.
+        if !matches!(mutant(), 5 | 9) {
             unsafe { obs_core_hotkeys_init_set_strict_modifiers() }
         }
     }
     fn set_thread_initialized(&mut self, initialized: bool) {
+        // Mutant 9: strict modifiers only once the thread runs (#7379).
+        if mutant() == 9 && initialized {
+            unsafe { obs_core_hotkeys_init_set_strict_modifiers() }
+        }
         // Mutant 6: a stopped thread still marked started.
         if mutant() != 6 || initialized {
             unsafe { obs_core_hotkeys_init_set_thread_initialized(initialized) }
@@ -370,7 +374,7 @@ fn hotkeys_init_parity_unmutated_steps_match() {
 
 #[test]
 fn hotkeys_init_parity_catches_every_mutant() {
-    for id in 1..=8 {
+    for id in 1..=9 {
         assert!(caught(id), "mutant {id}");
     }
 }

@@ -154,6 +154,7 @@ fn started_until(last: &Step) -> Vec<Step> {
     let all = [
         ResetFields,
         defaults(),
+        SetStrictModifiers,
         InitMutex,
         InitPlatform,
         InitStopEvent,
@@ -191,7 +192,7 @@ fn hotkeys_init_starts_in_the_originals_order() {
     let mut r = Recorder::default();
     assert!(init_hotkeys(&mut r));
     let mut expected = started_until(&StartThread);
-    expected.extend([WaitReady, SetStrictModifiers, SetThreadInitialized(true)]);
+    expected.extend([WaitReady, SetThreadInitialized(true)]);
     assert_eq!(r.steps, expected);
 }
 
@@ -202,6 +203,18 @@ fn hotkeys_init_makes_the_mutex_before_the_platform_layer() {
     let mutex = r.steps.iter().position(|s| *s == InitMutex).unwrap();
     let platform = r.steps.iter().position(|s| *s == InitPlatform).unwrap();
     assert!(mutex < platform);
+}
+
+#[test]
+fn hotkeys_init_sets_strict_modifiers_before_any_thread_can_read_them() {
+    // #7379: the hotkey thread reads the field on its first poll, and the
+    // portal thread that the platform layer starts on Wayland reads it when
+    // it injects a shortcut. No lock orders a later write with those reads.
+    let mut r = Recorder::default();
+    assert!(init_hotkeys(&mut r));
+    let at = |step: &Step| r.steps.iter().position(|s| s == step).unwrap();
+    assert!(at(&SetStrictModifiers) < at(&InitPlatform));
+    assert!(at(&SetStrictModifiers) < at(&StartThread));
 }
 
 #[test]
