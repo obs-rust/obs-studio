@@ -163,6 +163,12 @@ pub extern "C" fn obs_hotkey_seam_find_pair(id: usize) -> *mut obs_hotkey_pair {
     if let Some(pair) = super::pair_meta_parity::find(id) {
         return pair;
     }
+    if let Some(pair) = super::pair_parity::find_pair(id) {
+        return pair;
+    }
+    if let Some(pair) = super::pair_call_parity::find_pair(id) {
+        return pair;
+    }
     log(format!("find_pair {id}"));
     REGISTRY.with_borrow_mut(|r| {
         r.pairs

@@ -56,12 +56,9 @@ struct obs_hotkey_pair_fields obs_hotkey_pair_fields(obs_hotkey_pair_t *pair)
 	abort();
 }
 
-bool obs_hotkey_pair_call_func(obs_hotkey_pair_t *pair, size_t half, obs_hotkey_t *hotkey, bool pressed)
+struct obs_hotkey_pair_call_fields obs_hotkey_pair_call_fields(obs_hotkey_pair_t *pair)
 {
 	(void)pair;
-	(void)half;
-	(void)hotkey;
-	(void)pressed;
 	abort();
 }
 

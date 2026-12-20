@@ -3,3 +3,6 @@
 # without EXPORT, so the shims stay hidden the same way.
 obs_hotkey_pair_first_func
 obs_hotkey_pair_second_func
+# obs-hotkey-pair-call.c.h: obs_hotkey_pair_call_func() is declared in
+# obs-internal.h without EXPORT, so the shim stays hidden the same way.
+obs_hotkey_pair_call_func

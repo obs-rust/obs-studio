@@ -9,26 +9,32 @@
 //! implementations directly, on every OS, over every state and far more
 //! sequences than the C tests script.
 //!
-//! Both sides run on the same fake pairs. This file defines the two hidden
-//! seams the C and the shims call (`obs_hotkey_pair_fields` and
-//! `obs_hotkey_pair_call_func`) and logs every call, per thread: which
-//! pair's fields were taken; each func call with its pair, half, hotkey,
-//! pressed value and both latches as the func sees them; and each return,
-//! with the result and both latches as the func leaves them. A func follows
-//! a script: it returns a set result, and before or after that it may set
-//! either latch of either pair and trigger either half of either pair
-//! through the same side's callbacks, as a C func that triggers its partner
-//! does. So a latch read made after the call instead of before, a write
-//! from a copy taken before the call, a write of the other half's latch, or
-//! a write made before the func returns changes the log or the latches.
+//! Both sides run on the same fake pairs. This file defines the hidden pair
+//! accessor `obs_hotkey_pair_fields()`, the snapshot accessor
+//! `obs_hotkey_pair_call_fields()` and the scripted half funcs it returns;
+//! `obs_hotkey_pair_call_func()` itself is the real Rust shim for both
+//! sides, and `obs_hotkey_seam_find_pair()` (in `save_load_parity.rs`)
+//! routes to [`find_pair`] while this world is active. Every call is
+//! logged, per thread: which pair's fields were taken; each func call with
+//! its pair, half, hotkey, pressed value and both latches as the func sees
+//! them; and each return, with the result and both latches as the func
+//! leaves them. A func follows a script: it returns a set result, and
+//! before or after that it may set either latch of either pair and trigger
+//! either half of either pair through the same side's callbacks, as a C
+//! func that triggers its partner does. It may also unregister its own pair
+//! while it runs, so the wrapper's liveness lookup reports it gone. So a
+//! latch read made after the call instead of before, a write from a copy
+//! taken before the call, a write of the other half's latch, or a write
+//! made before the func returns changes the log or the latches.
 //!
 //! A run feeds one sequence of events and of latch changes from outside to
 //! a C world and a Rust world, and compares after every step: the call log
 //! one to one (order and count) and the latches of every pair.
 //!
-//! Intentional differences, excluded here: a null `data`, or a null latch
-//! pointer from the accessor, does nothing in Rust; C dereferences it
-//! (`null_pair_does_nothing` checks the Rust side). Nothing else is
+//! Intentional differences, excluded here: a null `data`, a null latch
+//! pointer from the accessor, or a null pair does nothing in Rust; C
+//! dereferences it (`null_pair_does_nothing` checks the Rust side). A half
+//! past 1 or a null func returns false in Rust only. Nothing else is
 //! excluded.
 //!
 //! Reminder: the mutation check (break the core, see this file fail) is done
@@ -44,8 +50,8 @@ use obs_c_oracle::hotkey_pair::{
     oracle_obs_hotkey_pair_second_func,
 };
 use obs_hotkey::ffi::pair::{
-    obs_hotkey_pair, obs_hotkey_pair_fields as Fields, obs_hotkey_pair_first_func,
-    obs_hotkey_pair_second_func, obs_hotkey_t,
+    obs_hotkey_pair, obs_hotkey_pair_call_fields as CallFields, obs_hotkey_pair_fields as Fields,
+    obs_hotkey_pair_first_func, obs_hotkey_pair_second_func, obs_hotkey_t,
 };
 use proptest::prelude::*;
 
@@ -131,13 +137,15 @@ struct Event {
 }
 
 /// What one func call does, in this order: `before`, `trigger`, `after`,
-/// then return `result`.
+/// `unregister`, then return `result`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Script {
     result: bool,
     before: Option<Set>,
     trigger: Option<Event>,
     after: Option<Set>,
+    /// Marks this func's pair gone from the pair hash before returning.
+    unregister: bool,
 }
 
 #[derive(Default)]
@@ -150,6 +158,8 @@ struct Seams {
     scripts: VecDeque<Script>,
     /// The accessor returns this pointer as null (Rust side only).
     null_field: Option<usize>,
+    /// Pairs marked unregistered by a func, so liveness reports them gone.
+    dead: Vec<usize>,
 }
 
 thread_local! {
@@ -158,6 +168,10 @@ thread_local! {
 
 fn with_seams<R>(f: impl FnOnce(&mut Seams) -> R) -> R {
     SEAMS.with(|s| f(&mut s.borrow_mut()))
+}
+
+fn pair_id_of(index: usize) -> usize {
+    0x5000 + index
 }
 
 /// # Safety
@@ -209,22 +223,94 @@ pub unsafe extern "C" fn obs_hotkey_pair_fields(pair: *mut obs_hotkey_pair) -> F
     fields
 }
 
-/// The call wrapper (`obs-hotkey.c.h`): `func[half]` of the pair, which
-/// here runs the next script.
+/// The pair hash as the wrapper's liveness lookup sees it: a pair this
+/// world marked unregistered is gone. `Some(null)` when this world is
+/// active and the id is not live, `None` when no pair_parity world is
+/// active.
+pub(super) fn find_pair(id: usize) -> Option<*mut obs_hotkey_pair> {
+    with_seams(|s| {
+        s.side?;
+        let live: *mut obs_hotkey_pair = s
+            .pairs
+            .iter()
+            .enumerate()
+            .find_map(|(index, &pair)| {
+                (pair_id_of(index) == id && !s.dead.contains(&index)).then_some(pair.cast())
+            })
+            .unwrap_or(std::ptr::null_mut());
+        Some(live)
+    })
+}
+
+/// The snapshot accessor (`obs-hotkey-pair-call.c.h`): the pair's id and
+/// the real half funcs (which run the next script) with the pair as data.
 ///
 /// # Safety
 ///
-/// `pair` points at a live [`FakePair`].
+/// `pair` points at a live [`FakePair`] of this world, or is a real pair
+/// owned by `pair_call_parity`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn obs_hotkey_pair_call_func(
-    pair: *mut obs_hotkey_pair,
-    half: usize,
+pub unsafe extern "C" fn obs_hotkey_pair_call_fields(pair: *mut obs_hotkey_pair) -> CallFields {
+    if let Some(fields) = super::pair_call_parity::call_fields(pair) {
+        return fields;
+    }
+    assert!(
+        with_seams(|s| s.side.is_some()),
+        "obs_hotkey_pair_call_fields outside a pair_parity world"
+    );
+    let p = pair.cast::<FakePair>();
+    // SAFETY: a live FakePair, per the caller.
+    let index = unsafe { (*p).index };
+    let data = pair.cast::<c_void>();
+    CallFields {
+        pair_id: pair_id_of(index),
+        func: [Some(scripted_call_first), Some(scripted_call_second)],
+        data: [data, data],
+    }
+}
+
+/// # Safety
+///
+/// `data` is the live [`FakePair`] the accessor returned.
+unsafe extern "C" fn scripted_call_first(
+    data: *mut c_void,
+    pair_id: usize,
     hotkey: *mut obs_hotkey_t,
     pressed: bool,
 ) -> bool {
-    let p = pair.cast::<FakePair>();
+    // SAFETY: per the caller.
+    unsafe { scripted_call(data, 0, pair_id, hotkey, pressed) }
+}
+
+/// # Safety
+///
+/// As [`scripted_call_first`].
+unsafe extern "C" fn scripted_call_second(
+    data: *mut c_void,
+    pair_id: usize,
+    hotkey: *mut obs_hotkey_t,
+    pressed: bool,
+) -> bool {
+    // SAFETY: per the caller.
+    unsafe { scripted_call(data, 1, pair_id, hotkey, pressed) }
+}
+
+/// One half's func: runs and logs the next script.
+///
+/// # Safety
+///
+/// `data` is a live [`FakePair`].
+unsafe fn scripted_call(
+    data: *mut c_void,
+    half: usize,
+    pair_id: usize,
+    hotkey: *mut obs_hotkey_t,
+    pressed: bool,
+) -> bool {
+    let p = data.cast::<FakePair>();
     // SAFETY: a live FakePair, per the caller.
     let (index, latches) = unsafe { ((*p).index, latches_of(p)) };
+    assert_eq!(pair_id, pair_id_of(index));
     let script = with_seams(|s| {
         s.log.push(Call::Func {
             pair: index,
@@ -243,6 +329,13 @@ pub unsafe extern "C" fn obs_hotkey_pair_call_func(
     }
     if let Some(set) = script.after {
         set_latch(set);
+    }
+    if script.unregister {
+        with_seams(|s| {
+            if !s.dead.contains(&index) {
+                s.dead.push(index);
+            }
+        });
     }
     // SAFETY: as above.
     let latches = unsafe { latches_of(p) };
@@ -396,6 +489,7 @@ fn every_single_event_matches_c() {
                                     before,
                                     trigger: inner.map(|(e, _)| e),
                                     after,
+                                    unregister: false,
                                 }];
                                 if let Some((_, r)) = inner {
                                     scripts.push(Script {
@@ -503,6 +597,22 @@ fn characterized_sequences_match_c() {
         .unwrap();
     }
 
+    // A func that unregisters its own pair while it runs: a true result
+    // finds the pair gone and does not set the latch; a false result skips
+    // the lookup. Both sides behave the same.
+    for result in [false, true] {
+        let script = Script {
+            result,
+            unregister: true,
+            ..Script::default()
+        };
+        check(
+            &[(false, false)],
+            &[Step::Event(ev(0, 0, true), vec![script])],
+        )
+        .unwrap();
+    }
+
     // The latch per pair: a latched pair does not block another pair.
     let steps = [
         Step::Event(ev(0, 0, true), vec![t(true)]),
@@ -597,6 +707,7 @@ fn script_strategy(pairs: usize) -> impl Strategy<Value = Script> {
             before,
             trigger,
             after,
+            unregister: false,
         })
 }
 

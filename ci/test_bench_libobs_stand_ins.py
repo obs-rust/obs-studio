@@ -59,12 +59,15 @@ LINKED_REAL_EXPORTS = (
 # The binding removal seam is absent: #6991 exports it from obs-hotkey; the
 # bench stands in for the storage adapter it calls, which the cargo tests
 # define and the oracle compiles under its own names.
+# The pair call wrapper is absent: #7359 exports it from obs-hotkey; the
+# bench stands in for the call-snapshot accessor it calls, which stays C
+# (obs-hotkey.c.h) and the cargo tests define.
 SYMBOLS = (
     "obs_encoder_interleave_info",
     "obs_hotkey_binding_fields",
     "obs_hotkey_identity_fields",
     "obs_hotkey_key_is_pressed",
-    "obs_hotkey_pair_call_func",
+    "obs_hotkey_pair_call_fields",
     "obs_hotkey_pair_fields",
     "obs_hotkey_seam_add_binding",
     "obs_hotkey_seam_context_count",
