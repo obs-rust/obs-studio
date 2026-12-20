@@ -139,7 +139,7 @@ class EndOfQueueJanitorTest(unittest.TestCase):
         self.assertRegex(self.janitor, r"if: always\(\) && github\.event_name == 'merge_group'")
         self.assertRegex(self.janitor, r"concurrency:\n\s+group: cache-janitor\n\s+cancel-in-progress: false")
         self.assertRegex(self.janitor, r"permissions:\n(\s+\w+: \w+\n)*\s+actions: write")
-        self.assertIn(f"run: uvx --from git+https://github.com/zackees/ci.yml@{PIN} ci-lint cache janitor --repo . ",
+        self.assertIn(f"run: uvx --from git+https://github.com/forge-ci/ci.yml@{PIN} ci-lint cache janitor --repo . ",
                       self.janitor)
         self.assertNotIn("--no-enforce-budget", self.janitor)
 
