@@ -2,16 +2,16 @@
   "app": {
     "by_dir": {
       "frontend": 89220,
-      "libobs": 139161,
+      "libobs": 139773,
       "plugins": 162959,
       "shared": 16175
     },
-    "percent": 22.18,
-    "ported_lines": 90383,
-    "total_lines": 407515
+    "percent": 22.24,
+    "ported_lines": 90782,
+    "total_lines": 408127
   },
-  "commit": "3ca1069b",
-  "date": "2026-12-19",
+  "commit": "9789fe3b",
+  "date": "2026-12-20",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 57.11,
-          "ported_lines": 58779,
-          "total_lines": 102931
+          "percent": 57.15,
+          "ported_lines": 59178,
+          "total_lines": 103543
         },
         "graphics": {
           "percent": 77.65,
@@ -49,19 +49,19 @@
           "total_lines": 16198
         }
       },
-      "files": 1603,
-      "hybrid_lines": 48778,
+      "files": 1621,
+      "hybrid_lines": 48991,
       "percent": 64.95,
-      "ported_lines": 90383,
-      "total_lines": 139161
+      "ported_lines": 90782,
+      "total_lines": 139773
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 57.87,
-            "ported_lines": 55523,
-            "total_lines": 95941
+            "percent": 57.92,
+            "ported_lines": 55922,
+            "total_lines": 96553
           },
           "graphics": {
             "percent": 78.2,
@@ -79,8 +79,8 @@
             "total_lines": 12699
           }
         },
-        "files": 1554,
-        "hybrid_lines": 44733,
+        "files": 1572,
+        "hybrid_lines": 44946,
         "percent": 65.18,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
@@ -769,10 +769,18 @@
           "obs-scenes-add-internal.c.h",
           "obs-scenes-audio-render-entry.c.h",
           "obs-scenes-audio-render.c.h",
+          "obs-scenes-canvas-size-entry.c.h",
+          "obs-scenes-canvas-size.c.h",
+          "obs-scenes-destroy-entry.c.h",
+          "obs-scenes-destroy.c.h",
           "obs-scenes-duplicate-item-data-entry.c.h",
           "obs-scenes-duplicate-item-data.c.h",
           "obs-scenes-group-item-transform-entry.c.h",
           "obs-scenes-group-item-transform.c.h",
+          "obs-scenes-item-coords-entry.c.h",
+          "obs-scenes-item-coords.c.h",
+          "obs-scenes-item-link-entry.c.h",
+          "obs-scenes-item-link.c.h",
           "obs-scenes-item-render-entry.c.h",
           "obs-scenes-item-render.c.h",
           "obs-scenes-item-texture-entry.c.h",
@@ -787,6 +795,10 @@
           "obs-scenes-reorder-check.c.h",
           "obs-scenes-scene-dimensions-entry.c.h",
           "obs-scenes-scene-dimensions.c.h",
+          "obs-scenes-signals-entry.c.h",
+          "obs-scenes-signals.c.h",
+          "obs-scenes-source-predicates-entry.c.h",
+          "obs-scenes-source-predicates.c.h",
           "obs-scenes-update-transforms-entry.c.h",
           "obs-scenes-update-transforms.c.h",
           "obs-scenes-video-render-entry.c.h",
@@ -1067,15 +1079,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 83729,
-        "total_lines": 128462
+        "ported_lines": 84128,
+        "total_lines": 129074
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 57.54,
-            "ported_lines": 51578,
-            "total_lines": 89639
+            "percent": 57.59,
+            "ported_lines": 51977,
+            "total_lines": 90251
           },
           "graphics": {
             "percent": 78.2,
@@ -1093,8 +1105,8 @@
             "total_lines": 12642
           }
         },
-        "files": 1531,
-        "hybrid_lines": 42376,
+        "files": 1549,
+        "hybrid_lines": 42589,
         "percent": 65.29,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
@@ -1767,10 +1779,18 @@
           "obs-scenes-add-internal.c.h",
           "obs-scenes-audio-render-entry.c.h",
           "obs-scenes-audio-render.c.h",
+          "obs-scenes-canvas-size-entry.c.h",
+          "obs-scenes-canvas-size.c.h",
+          "obs-scenes-destroy-entry.c.h",
+          "obs-scenes-destroy.c.h",
           "obs-scenes-duplicate-item-data-entry.c.h",
           "obs-scenes-duplicate-item-data.c.h",
           "obs-scenes-group-item-transform-entry.c.h",
           "obs-scenes-group-item-transform.c.h",
+          "obs-scenes-item-coords-entry.c.h",
+          "obs-scenes-item-coords.c.h",
+          "obs-scenes-item-link-entry.c.h",
+          "obs-scenes-item-link.c.h",
           "obs-scenes-item-render-entry.c.h",
           "obs-scenes-item-render.c.h",
           "obs-scenes-item-texture-entry.c.h",
@@ -1785,6 +1805,10 @@
           "obs-scenes-reorder-check.c.h",
           "obs-scenes-scene-dimensions-entry.c.h",
           "obs-scenes-scene-dimensions.c.h",
+          "obs-scenes-signals-entry.c.h",
+          "obs-scenes-signals.c.h",
+          "obs-scenes-source-predicates-entry.c.h",
+          "obs-scenes-source-predicates.c.h",
           "obs-scenes-update-transforms-entry.c.h",
           "obs-scenes-update-transforms.c.h",
           "obs-scenes-video-render-entry.c.h",
@@ -2063,15 +2087,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 79727,
-        "total_lines": 122103
+        "ported_lines": 80126,
+        "total_lines": 122715
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 58.28,
-            "ported_lines": 53152,
-            "total_lines": 91207
+            "percent": 58.32,
+            "ported_lines": 53551,
+            "total_lines": 91819
           },
           "graphics": {
             "percent": 77.72,
@@ -2089,8 +2113,8 @@
             "total_lines": 13492
           }
         },
-        "files": 1552,
-        "hybrid_lines": 42666,
+        "files": 1570,
+        "hybrid_lines": 42879,
         "percent": 65.79,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
@@ -2767,10 +2791,18 @@
           "obs-scenes-add-internal.c.h",
           "obs-scenes-audio-render-entry.c.h",
           "obs-scenes-audio-render.c.h",
+          "obs-scenes-canvas-size-entry.c.h",
+          "obs-scenes-canvas-size.c.h",
+          "obs-scenes-destroy-entry.c.h",
+          "obs-scenes-destroy.c.h",
           "obs-scenes-duplicate-item-data-entry.c.h",
           "obs-scenes-duplicate-item-data.c.h",
           "obs-scenes-group-item-transform-entry.c.h",
           "obs-scenes-group-item-transform.c.h",
+          "obs-scenes-item-coords-entry.c.h",
+          "obs-scenes-item-coords.c.h",
+          "obs-scenes-item-link-entry.c.h",
+          "obs-scenes-item-link.c.h",
           "obs-scenes-item-render-entry.c.h",
           "obs-scenes-item-render.c.h",
           "obs-scenes-item-texture-entry.c.h",
@@ -2785,6 +2817,10 @@
           "obs-scenes-reorder-check.c.h",
           "obs-scenes-scene-dimensions-entry.c.h",
           "obs-scenes-scene-dimensions.c.h",
+          "obs-scenes-signals-entry.c.h",
+          "obs-scenes-signals.c.h",
+          "obs-scenes-source-predicates-entry.c.h",
+          "obs-scenes-source-predicates.c.h",
           "obs-scenes-update-transforms-entry.c.h",
           "obs-scenes-update-transforms.c.h",
           "obs-scenes-video-render-entry.c.h",
@@ -3075,12 +3111,12 @@
           "util/windows/window-helpers.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 82050,
-        "total_lines": 124716
+        "ported_lines": 82449,
+        "total_lines": 125328
       }
     }
   },
   "rust": {
-    "lines": 367546
+    "lines": 368484
   }
 }
