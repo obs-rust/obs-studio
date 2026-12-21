@@ -1,6 +1,6 @@
 ---
 name: obs-worker
-description: Worker-role playbook for obs-rust/obs-studio. Use whenever you act as a worker in this repo, meaning you pick up, claim, port, fix or test an issue, or build, lint, push or open a PR. It walks you through the repo's CI and contribution docs, from rebase to merge queue.
+description: Worker-role playbook for obs-rust/obs-studio. Use whenever you act as a worker in this repo, meaning you report and fix a user-described bug, pick up, claim, port, fix or test an issue, or build, lint, push or open a PR. It walks you through the repo's CI and contribution docs, from rebase to merge queue.
 ---
 
 # obs-worker: picking up and landing work
@@ -154,6 +154,37 @@ pile up on top of it:
   coordinator decides whether a slot retires. Do not purge to hide it.
 
 ## 2. Choose and claim work
+
+### Report and fix a specific bug
+
+When the user describes a bug to fix, stay on that bug. Skip backlog selection
+and batching, even if the user has no issue number.
+
+1. Apply [SECURITY.md](../../../SECURITY.md#two-tiers) before posting anything.
+   Follow the private disclosure process for vulnerabilities.
+2. For an ordinary bug, search open and closed issues and PRs by symptom and
+   component. Reuse a matching open issue. Check comments and assignments,
+   including claims under a shared account. If another worker has it, a PR
+   already covers it, or the fix is already on master, return the relevant
+   link and status. Avoid duplicate issues and PRs.
+3. Reproduce the problem or trace the failing path. Ask for missing details
+   only if they block progress. If no issue covers the bug, file one using
+   the [bug template](../../../.github/ISSUE_TEMPLATE/bug.yml) and
+   [filing rules](../../../docs/rust-port/coordination.md#5-filing-issues).
+   Include steps, expected and actual behavior, and a regression test plan.
+   Leave out secrets and personal data.
+4. Once Ready or P0, post `Claiming: #N` with a numbered plan and PR ETA.
+   If the issue needs investigation, use `Claiming: investigation` first,
+   then `/ready` when the evidence meets the Ready criteria.
+   Confirm the implementation claim
+   before coding. If blocked, report the issue link and what is missing.
+5. Continue with §3 through §7 on that issue. Report the issue and PR links
+   and how you verified the fix.
+
+### Choose work from the backlog
+
+For a recurring request such as `/loop 10m`, follow
+[obs-worker-loop](../obs-worker-loop/SKILL.md) each tick.
 
 Assemble and validate batches using the
 [shared November 2026 defaults](../../../docs/rust-port/coordination.md#4-pull-requests):

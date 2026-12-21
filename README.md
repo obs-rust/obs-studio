@@ -52,51 +52,37 @@ Welcome to everyone whose first PR merged in the past 7 days! During your first 
 
 ## Contributors leaderboard
 
-Top five contributors ranked by merged PRs (credited to the original author even when a maintainer re-landed the work), updated every 4 hours. Human and AI-assisted issues and pull requests are welcome — judged by the work under our [Constitution](CONSTITUTION.md).
+Top five contributors ranked by merged PRs (credited to the original author even when a maintainer re-landed the work), updated every 4 hours.
 
 [![obs-rust contributors leaderboard](https://raw.githubusercontent.com/obs-rust/obs-studio/leaderboard/leaderboard.jpg)](https://obs-rust.github.io/obs-studio/)
 
 [See all contributors →](https://obs-rust.github.io/obs-studio/#all)
 
-## How to fix bugs & port OBS to Rust (step-by-step with the worker skill)
+## Contribute with an AI agent
 
-**Want to help port OBS to Rust?** Everything follows our [`obs-worker` skill](.claude/skills/obs-worker/SKILL.md) (plus [AGENTS.md](AGENTS.md), [coordination.md](docs/rust-port/coordination.md), and [testing-policy.md](docs/rust-port/testing-policy.md)).
+We accept **agent-assisted pull requests only**. Clone the repository and enter its directory.
 
-### Step-by-step workflow
-1. **Pick a claimable issue:** Browse open issues labeled [`ready`](https://github.com/obs-rust/obs-studio/issues?q=is%3Aopen+label%3Aready+no%3Aassignee) (or [`needs-investigation`](https://github.com/obs-rust/obs-studio/issues?q=is%3Aopen+label%3Aneeds-investigation+no%3Aassignee) / performance meta [#6559](https://github.com/obs-rust/obs-studio/issues/6559)). Check open PRs first so you don't duplicate work.
-2. **Claim it before coding:** Comment `Claiming: #N` with a short numbered plan. The claim bot assigns you and reacts 🚀.
-3. **Sync and branch from `master`:** Run `git fetch origin && git rebase --autostash origin/master`, then `git switch -c fix/<issue>-<topic>` (or `port/<unit>`).
-4. **Go RED → GREEN:** Commit a failing test first (**RED**) that reproduces the bug or missing port, then commit the fix (**GREEN**) until all applicable test tiers pass (`./unittest` for Rust Tiers 1–3 and Docker Tier 2). Never edit preserved C tests or public C headers.
-5. **Lint, push, and open a PR:** Run `./lint --fix`, push through `./push` (never bare `git push`), and open a PR targeting `master` describing your RED failure and GREEN verification. Add a line to [docs/features.md](docs/features.md) for user-visible changes.
-
-### Run an autonomous AI worker (Claude Code)
-
-> [!CAUTION]
-> `--dangerously-skip-permissions` lets an agent run commands without asking. Use it only in a disposable VM or container with no credentials you would not hand to it.
-
-```bash
-PROMPT="/loop 10m https://raw.githubusercontent.com/obs-rust/obs-studio/refs/heads/master/.claude/skills/obs-worker/SKILL.md"
-claude --dangerously-skip-permissions "$PROMPT"
+```sh
+git clone https://github.com/obs-rust/obs-studio.git
+cd obs-studio
 ```
 
-### Using another AI agent? Paste this backend-neutral worker prompt
+Start your coding agent here and paste one of these prompts. The [worker skill](.claude/skills/obs-worker/SKILL.md) guides the agent through filing or claiming an issue, testing the change, and opening the PR.
+
+### Report and fix a bug
+
+Replace the placeholder with what happened and what you expected.
 
 ```text
-You are a worker in obs-rust/obs-studio, the Rust rewrite of OBS Studio.
-Take exactly one issue from claim to an open pull request, then stop.
-1. Clone https://github.com/obs-rust/obs-studio if you are not in it.
-   Read AGENTS.md, then .claude/skills/obs-worker/SKILL.md, and follow it.
-   It sends you to docs/rust-port/coordination.md and
-   docs/rust-port/testing-policy.md: read both before you code.
-2. Pick one open issue from label:ready (fall back to
-   label:needs-investigation). Skip any with a recent "Claiming:" comment
-   or an open PR that names it. Comment "Claiming: #N" with a short plan.
-3. Branch from master. Commit a failing test first (RED), then the fix
-   that makes it pass (GREEN). Run ./lint. One PR per issue.
-4. Open the PR against master, describing RED and GREEN.
-5. Do not merge, never push to master, and never commit secrets.
-   Report the PR URL and stop. Maintainers queue PRs; you don't.
-Stuck? Ask in the Discord linked in the README, or in Discussions.
+Read the worker skill and fix bug <INSERT BUG DESCRIPTION HERE>
+```
+
+### Contribute regularly
+
+Use an agent that supports `/loop`.
+
+```text
+/loop 10m Read the worker skill select the next thing to work on and do it
 ```
 
 # Install
