@@ -1,0 +1,4 @@
+# obs-add-ready-encoder-group.c.h (#7390): add_connection() calls it inside
+# libobs when an encoder group starts. Declared in obs-internal.h without
+# EXPORT, so the shim stays hidden the same way.
+add_ready_encoder_group

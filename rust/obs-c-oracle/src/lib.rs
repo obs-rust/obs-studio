@@ -27,6 +27,7 @@
 // a stale cached rlib whose bundled objects predate the change.
 const _: &str = env!("OBS_ORACLE_INPUT_HASH");
 
+pub mod add_ready_encoder_group;
 pub mod array_serializer;
 pub mod audio_callback;
 pub mod audio_controls;

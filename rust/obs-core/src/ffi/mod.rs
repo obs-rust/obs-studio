@@ -1,5 +1,6 @@
 //! C ABI shims, one module per C file.
 
+pub mod add_ready_encoder_group;
 pub mod audio_callback;
 pub mod audio_discard;
 pub mod audio_info_queries;

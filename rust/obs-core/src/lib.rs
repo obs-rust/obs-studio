@@ -114,6 +114,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod add_ready_encoder_group;
 pub mod audio_callback;
 pub mod audio_discard;
 pub mod audio_info_queries;
