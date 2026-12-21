@@ -38,4 +38,17 @@ pub mod d3d11;
 #[cfg(windows)]
 pub mod vertexbuffer;
 
+/// The Windows D3D11 swap chain, render-target and frame lifecycle behind
+/// the swapchain, zstencil, render-target, sRGB, present and monitor-HDR
+/// exports, the C backend's `gs_swap_chain` / `gs_zstencil_buffer` and
+/// `gs_device` subset (`libobs-d3d11/d3d11-subsystem.cpp.hpp:100-350,
+/// 1600-1780, 2220-2340`).
+#[cfg(windows)]
+pub mod swapchain;
+
+/// Device-free helpers of the swap chain and render-target paths, shared
+/// by `swapchain.rs` and the Tier 1 tests.
+#[cfg(windows)]
+pub mod swapchain_pure;
+
 pub mod exports;
