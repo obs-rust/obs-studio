@@ -17,6 +17,7 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
@@ -40,6 +41,8 @@ pub trait Host {
 
 /// Queue the encoder's group on the core's ready list.
 pub fn add_ready_encoder_group<H: Host>(host: &mut H) {
-    let _ = host;
-    todo!("add_ready_encoder_group (#7390)")
+    let weak = host.get_weak();
+    host.lock();
+    host.push(weak);
+    host.unlock();
 }
