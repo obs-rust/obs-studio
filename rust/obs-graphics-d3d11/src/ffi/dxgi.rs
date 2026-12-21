@@ -13,10 +13,10 @@ use std::sync::OnceLock;
 
 #[repr(C)]
 pub(crate) struct Guid {
-    data1: u32,
-    data2: u16,
-    data3: u16,
-    data4: [u8; 8],
+    pub(crate) data1: u32,
+    pub(crate) data2: u16,
+    pub(crate) data3: u16,
+    pub(crate) data4: [u8; 8],
 }
 
 /// `IID_IDXGIFactory1`: 770aae78-f26f-4dba-a829-253c83d1b387.
@@ -71,7 +71,7 @@ const NAME_BUF: usize = 512;
 const CP_UTF8: u32 = 65001;
 
 /// `LOG_WARNING` (`libobs/util/base.h:57`).
-const LOG_WARNING: c_int = 200;
+pub(crate) const LOG_WARNING: c_int = 200;
 
 #[link(name = "dxgi")]
 unsafe extern "system" {

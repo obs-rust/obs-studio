@@ -21,6 +21,10 @@ use std::ffi::{c_char, c_int, c_void};
 pub const GS_SUCCESS: c_int = 0;
 pub const GS_ERROR_NOT_SUPPORTED: c_int = -3;
 
+/// `GS_CS_SRGB` of `libobs/graphics/graphics.h`: the identity color space
+/// reported when no swap chain is active and by the non-Windows arms.
+pub const GS_CS_SRGB: gs_color_space = 0;
+
 /// Opaque libobs handle, `typedef struct gs_<x> gs_<x>_t` in `libobs/graphics/graphics.h`.
 macro_rules! opaque {
     ($($name:ident),* $(,)?) => {$(
@@ -48,13 +52,50 @@ opaque!(
 
 // Pointer-only structs of the required surface: the exports take them by
 // pointer and never touch them here, so the real layouts land with the
-// slices that implement the paths using them.
+// slices that implement the paths using them. `gs_init_data` and `vec4`
+// are read by the swap-chain slice.
+
+/// `struct gs_window` of `libobs/graphics/graphics.h`: the Windows handle
+/// layout (`HWND`) the D3D11 backend reads.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct gs_window {
+    pub hwnd: *mut c_void,
+}
 
 /// `struct gs_init_data` of `libobs/graphics/graphics.h`.
 #[repr(C)]
+#[derive(Clone, Copy, Debug)]
 pub struct gs_init_data {
-    _private: [u8; 0],
+    pub window: gs_window,
+    pub cx: u32,
+    pub cy: u32,
+    pub num_backbuffers: u32,
+    pub format: gs_color_format,
+    pub zsformat: gs_zstencil_format,
+    pub adapter: u32,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    assert!(std::mem::size_of::<gs_window>() == 8);
+    assert!(std::mem::size_of::<gs_init_data>() == 32);
+    assert!(std::mem::offset_of!(gs_init_data, window) == 0);
+    assert!(std::mem::offset_of!(gs_init_data, cx) == 8);
+    assert!(std::mem::offset_of!(gs_init_data, cy) == 12);
+    assert!(std::mem::offset_of!(gs_init_data, num_backbuffers) == 16);
+    assert!(std::mem::offset_of!(gs_init_data, format) == 20);
+    assert!(std::mem::offset_of!(gs_init_data, zsformat) == 24);
+    assert!(std::mem::offset_of!(gs_init_data, adapter) == 28);
+};
+
+#[cfg(target_pointer_width = "32")]
+const _: () = {
+    assert!(std::mem::size_of::<gs_window>() == 4);
+    assert!(std::mem::size_of::<gs_init_data>() == 28);
+    assert!(std::mem::offset_of!(gs_init_data, cx) == 4);
+    assert!(std::mem::offset_of!(gs_init_data, adapter) == 24);
+};
 
 /// `struct gs_sampler_info` of `libobs/graphics/graphics.h`.
 #[repr(C)]
@@ -88,9 +129,21 @@ pub struct vec3 {
 
 /// `struct vec4` of `libobs/graphics/vec4.h`.
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct vec4 {
-    _private: [u8; 0],
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub w: f32,
 }
+
+const _: () = {
+    assert!(std::mem::size_of::<vec4>() == 16);
+    assert!(std::mem::offset_of!(vec4, x) == 0);
+    assert!(std::mem::offset_of!(vec4, y) == 4);
+    assert!(std::mem::offset_of!(vec4, z) == 8);
+    assert!(std::mem::offset_of!(vec4, w) == 12);
+};
 
 /// `struct matrix3` of `libobs/graphics/matrix3.h`.
 #[repr(C)]
@@ -291,42 +344,156 @@ pub unsafe extern "C" fn device_get_device_obj(device: *mut gs_device_t) -> *mut
 
 // --- Device resources ------------------------------------------------------
 
+/// `device_swapchain_create` (`d3d11-subsystem.cpp.hpp:1610-1622`):
+/// creates and initializes a swap chain; NULL `device`/`data` or any
+/// failure returns NULL (failures log the catch string and details).
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle; `data` is NULL or
+/// points to a valid `gs_init_data`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_swapchain_create(
+pub unsafe extern "C" fn device_swapchain_create(
     _device: *mut gs_device_t,
     _data: *const gs_init_data,
 ) -> *mut gs_swapchain_t {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_swapchain_create(_device, _data) }
+    }
+    // The C backend builds on Windows only, so elsewhere this module is
+    // never the active renderer: report failure.
+    #[cfg(not(windows))]
+    {
+        let _ = (_device, _data);
+        std::ptr::null_mut()
+    }
 }
 
+/// `device_resize` (`d3d11-subsystem.cpp.hpp:1644-1655`): NULL device or
+/// no active swap chain logs the no-swap warning; otherwise resizes the
+/// active swap chain's buffers and targets (`0` dimensions query the
+/// window's client rect).
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_resize(_device: *mut gs_device_t, _x: u32, _y: u32) {
-    todo!()
+pub unsafe extern "C" fn device_resize(_device: *mut gs_device_t, _x: u32, _y: u32) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_resize(_device, _x, _y) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (_device, _x, _y);
+    }
 }
 
+/// `device_get_color_space` (`d3d11-subsystem.cpp.hpp:1657-1660`):
+/// returns the current render-target color space (`GS_CS_SRGB` for a
+/// NULL device).
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_get_color_space(_device: *mut gs_device_t) -> gs_color_space {
-    todo!()
+pub unsafe extern "C" fn device_get_color_space(_device: *mut gs_device_t) -> gs_color_space {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_get_color_space(_device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = _device;
+        GS_CS_SRGB
+    }
 }
 
+/// `device_update_color_space` (`d3d11-subsystem.cpp.hpp:1662-1673`):
+/// NULL device or no active swap chain logs the no-swap warning;
+/// otherwise resizes when the window's color space differs from the swap
+/// chain's.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_update_color_space(_device: *mut gs_device_t) {
-    todo!()
+pub unsafe extern "C" fn device_update_color_space(_device: *mut gs_device_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_update_color_space(_device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = _device;
+    }
 }
 
+/// `device_get_size` (`d3d11-subsystem.cpp.hpp:1675-1685`): writes the
+/// active swap chain's target size, or logs the no-active-swap error once
+/// and writes 0 to each non-NULL out pointer.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle; each non-NULL out
+/// pointer is valid for one `u32` write.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_get_size(_device: *const gs_device_t, _x: *mut u32, _y: *mut u32) {
-    todo!()
+pub unsafe extern "C" fn device_get_size(_device: *const gs_device_t, _x: *mut u32, _y: *mut u32) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_get_size(_device, _x, _y) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = _device;
+        if !_x.is_null() {
+            // SAFETY: the caller passed a valid out pointer.
+            unsafe { *_x = 0 };
+        }
+        if !_y.is_null() {
+            // SAFETY: the caller passed a valid out pointer.
+            unsafe { *_y = 0 };
+        }
+    }
 }
 
+/// `device_get_width` (`d3d11-subsystem.cpp.hpp:1687-1695`): the active
+/// swap chain's target width, or 0 with the `device_get_size` error.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_get_width(_device: *const gs_device_t) -> u32 {
-    todo!()
+pub unsafe extern "C" fn device_get_width(_device: *const gs_device_t) -> u32 {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_get_width(_device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = _device;
+        0
+    }
 }
 
+/// `device_get_height` (`d3d11-subsystem.cpp.hpp:1697-1705`): the active
+/// swap chain's target height, or 0 with the `device_get_size` error.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_get_height(_device: *const gs_device_t) -> u32 {
-    todo!()
+pub unsafe extern "C" fn device_get_height(_device: *const gs_device_t) -> u32 {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_get_height(_device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = _device;
+        0
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -368,14 +535,32 @@ pub extern "C" fn device_voltexture_create(
     todo!()
 }
 
+/// `device_zstencil_create` (`d3d11-subsystem.cpp.hpp:1762-1774`):
+/// creates and initializes a depth-stencil texture and its view; NULL
+/// device returns NULL silently, a creation failure logs the catch string
+/// and details and returns NULL.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_zstencil_create(
+pub unsafe extern "C" fn device_zstencil_create(
     _device: *mut gs_device_t,
     _width: u32,
     _height: u32,
     _format: gs_zstencil_format,
 ) -> *mut gs_zstencil_t {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_zstencil_create(_device, _width, _height, _format) }
+    }
+    // The C backend builds on Windows only, so elsewhere this module is
+    // never the active renderer: report failure.
+    #[cfg(not(windows))]
+    {
+        let _ = (_device, _width, _height, _format);
+        std::ptr::null_mut()
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -557,33 +742,103 @@ pub extern "C" fn device_get_pixel_shader(_device: *const gs_device_t) -> *mut g
     todo!()
 }
 
+/// `device_get_render_target` (`d3d11-subsystem.cpp.hpp:2151-2158`):
+/// returns the bound render target, hiding the active swap chain's
+/// embedded target; NULL device returns NULL.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_get_render_target(_device: *const gs_device_t) -> *mut gs_texture_t {
-    todo!()
+pub unsafe extern "C" fn device_get_render_target(
+    _device: *const gs_device_t,
+) -> *mut gs_texture_t {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_get_render_target(_device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = _device;
+        std::ptr::null_mut()
+    }
 }
 
+/// `device_get_zstencil_target` (`d3d11-subsystem.cpp.hpp:2160-2167`):
+/// returns the bound depth-stencil target, hiding the active swap chain's
+/// embedded one; NULL device returns NULL.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_get_zstencil_target(_device: *const gs_device_t) -> *mut gs_zstencil_t {
-    todo!()
+pub unsafe extern "C" fn device_get_zstencil_target(
+    _device: *const gs_device_t,
+) -> *mut gs_zstencil_t {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_get_zstencil_target(_device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = _device;
+        std::ptr::null_mut()
+    }
 }
 
+/// `device_set_render_target` (`d3d11-subsystem.cpp.hpp:2200-2203`):
+/// binds a render target and depth-stencil with `GS_CS_SRGB`; NULL
+/// `tex`/`zstencil` resolve to the active swap chain's embedded objects.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle; `tex` and
+/// `zstencil` are NULL, the active swap chain's embedded objects, or live
+/// handles from this backend.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_set_render_target(
+pub unsafe extern "C" fn device_set_render_target(
     _device: *mut gs_device_t,
     _tex: *mut gs_texture_t,
     _zstencil: *mut gs_zstencil_t,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_set_render_target(_device, _tex, _zstencil) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (_device, _tex, _zstencil);
+    }
 }
 
+/// `device_set_render_target_with_color_space`
+/// (`d3d11-subsystem.cpp.hpp:2205-2209`): binds a render target and
+/// depth-stencil with an explicit color space.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle; `tex` and
+/// `zstencil` are NULL, the active swap chain's embedded objects, or live
+/// handles from this backend.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_set_render_target_with_color_space(
+pub unsafe extern "C" fn device_set_render_target_with_color_space(
     _device: *mut gs_device_t,
     _tex: *mut gs_texture_t,
     _zstencil: *mut gs_zstencil_t,
     _space: gs_color_space,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe {
+            super::swapchain::device_set_render_target_with_color_space(
+                _device, _tex, _zstencil, _space,
+            )
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (_device, _tex, _zstencil, _space);
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -596,14 +851,43 @@ pub extern "C" fn device_set_cube_render_target(
     todo!()
 }
 
+/// `device_enable_framebuffer_srgb`
+/// (`d3d11-subsystem.cpp.hpp:2245-2251`): enables or disables sRGB
+/// render-target views, invalidating the framebuffer on a change.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_enable_framebuffer_srgb(_device: *mut gs_device_t, _enable: bool) {
-    todo!()
+pub unsafe extern "C" fn device_enable_framebuffer_srgb(_device: *mut gs_device_t, _enable: bool) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_enable_framebuffer_srgb(_device, _enable) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (_device, _enable);
+    }
 }
 
+/// `device_framebuffer_srgb_enabled`
+/// (`d3d11-subsystem.cpp.hpp:2253-2256`): whether sRGB render-target
+/// views are enabled; NULL device returns false.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_framebuffer_srgb_enabled(_device: *mut gs_device_t) -> bool {
-    todo!()
+pub unsafe extern "C" fn device_framebuffer_srgb_enabled(_device: *mut gs_device_t) -> bool {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_framebuffer_srgb_enabled(_device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = _device;
+        false
+    }
 }
 
 // --- Device draw and present ------------------------------------------------
@@ -641,14 +925,40 @@ pub extern "C" fn device_stage_texture(
     todo!()
 }
 
+/// `device_begin_frame` (`d3d11-subsystem.cpp.hpp:2390-2396`): no-op in
+/// D3D11 (C additionally resets deferred duplicators).
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_begin_frame(_device: *mut gs_device_t) {
-    todo!()
+pub unsafe extern "C" fn device_begin_frame(_device: *mut gs_device_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_begin_frame(_device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = _device;
+    }
 }
 
+/// `device_begin_scene` (`d3d11-subsystem.cpp.hpp:2398-2401`): clears
+/// every tracked pixel-shader resource slot (`clear_textures`).
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_begin_scene(_device: *mut gs_device_t) {
-    todo!()
+pub unsafe extern "C" fn device_begin_scene(_device: *mut gs_device_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_begin_scene(_device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = _device;
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -661,43 +971,128 @@ pub extern "C" fn device_draw(
     todo!()
 }
 
+/// `device_end_scene` (`d3d11-subsystem.cpp.hpp:2469-2473`): no-op.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_end_scene(_device: *mut gs_device_t) {
-    todo!()
+pub unsafe extern "C" fn device_end_scene(_device: *mut gs_device_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_end_scene(_device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = _device;
+    }
 }
 
+/// `device_load_swapchain` (`d3d11-subsystem.cpp.hpp:2475-2498`):
+/// activates `_swaphchain` (or deactivates for NULL) and rebinds the
+/// render target through `device_set_render_target_internal`.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle; `_swaphchain` is
+/// NULL or a live handle from `device_swapchain_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_load_swapchain(
+pub unsafe extern "C" fn device_load_swapchain(
     _device: *mut gs_device_t,
     _swaphchain: *mut gs_swapchain_t,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_load_swapchain(_device, _swaphchain) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (_device, _swaphchain);
+    }
 }
 
+/// `device_clear` (`d3d11-subsystem.cpp.hpp:2500-2525`): clears the
+/// bound target's render-target view (`GS_CLEAR_COLOR`, using `_color`)
+/// and/or depth-stencil view (`GS_CLEAR_DEPTH` / `GS_CLEAR_STENCIL`).
+/// NULL color or view skips that clear independently.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle; `_color` is NULL
+/// or points to a valid `vec4`; any bound target is from this backend.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_clear(
+pub unsafe extern "C" fn device_clear(
     _device: *mut gs_device_t,
     _clear_flags: u32,
     _color: *const vec4,
     _depth: f32,
     _stencil: u8,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_clear(_device, _clear_flags, _color, _depth, _stencil) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (_device, _clear_flags, _color, _depth, _stencil);
+    }
 }
 
+/// `device_is_present_ready` (`d3d11-subsystem.cpp.hpp:2527-2539`):
+/// whether the active swap chain can present (`false` with a logged
+/// warning when there is no active swap chain).
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_is_present_ready(_device: *mut gs_device_t) -> bool {
-    todo!()
+pub unsafe extern "C" fn device_is_present_ready(_device: *mut gs_device_t) -> bool {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_is_present_ready(_device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = _device;
+        false
+    }
 }
 
+/// `device_present` (`d3d11-subsystem.cpp.hpp:2541-2557`): unbinds OM
+/// render targets, invalidates the framebuffer and presents the active
+/// swap chain; no active swap chain logs the no-swap warning.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_present(_device: *mut gs_device_t) {
-    todo!()
+pub unsafe extern "C" fn device_present(_device: *mut gs_device_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_present(_device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = _device;
+    }
 }
 
+/// `device_flush` (`d3d11-subsystem.cpp.hpp:2559-2562`):
+/// `context->Flush()`.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_flush(_device: *mut gs_device_t) {
-    todo!()
+pub unsafe extern "C" fn device_flush(_device: *mut gs_device_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_flush(_device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = _device;
+    }
 }
 
 // --- Device raster and blend state ------------------------------------------
@@ -895,9 +1290,24 @@ pub extern "C" fn device_projection_pop(_device: *mut gs_device_t) {
 
 // --- Swapchain ---------------------------------------------------------------
 
+/// `gs_swapchain_destroy` (`d3d11-subsystem.cpp.hpp:2838-2852`): unbinds
+/// the embedded target, deactivates the swap chain if active, releases
+/// its references and frees it; NULL is a no-op.
+///
+/// # Safety
+/// `_swapchain` is NULL or a live handle from `device_swapchain_create`
+/// that has not been destroyed.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_swapchain_destroy(_swapchain: *mut gs_swapchain_t) {
-    todo!()
+pub unsafe extern "C" fn gs_swapchain_destroy(_swapchain: *mut gs_swapchain_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::gs_swapchain_destroy(_swapchain) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = _swapchain;
+    }
 }
 
 // --- Textures ------------------------------------------------------------------
@@ -1021,9 +1431,24 @@ pub extern "C" fn gs_stagesurface_unmap(_stagesurf: *mut gs_stagesurf_t) {
 
 // --- Zstencil and sampler states ------------------------------------------------
 
+/// `gs_zstencil_destroy` (`d3d11-subsystem.cpp.hpp:3068-3071`): unbinds
+/// the depth-stencil from its device if bound, releases its view and
+/// texture and frees it; NULL is a no-op.
+///
+/// # Safety
+/// `_zstencil` is NULL or a live handle from `device_zstencil_create`
+/// that has not been destroyed.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_zstencil_destroy(_zstencil: *mut gs_zstencil_t) {
-    todo!()
+pub unsafe extern "C" fn gs_zstencil_destroy(_zstencil: *mut gs_zstencil_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::gs_zstencil_destroy(_zstencil) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = _zstencil;
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -1309,9 +1734,28 @@ pub extern "C" fn gs_shader_set_next_sampler(
 
 // --- Monitor and debug ------------------------------------------------------------------
 
+/// `device_is_monitor_hdr` (`d3d11-subsystem.cpp.hpp:3284-3288`):
+/// whether `_monitor` is an HDR output per `GetMonitorColorInfo`; NULL
+/// device or monitor returns false.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle; `_monitor` is NULL
+/// or a live `HMONITOR`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_is_monitor_hdr(_device: *mut gs_device_t, _monitor: *mut c_void) -> bool {
-    todo!()
+pub unsafe extern "C" fn device_is_monitor_hdr(
+    _device: *mut gs_device_t,
+    _monitor: *mut c_void,
+) -> bool {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_is_monitor_hdr(_device, _monitor) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (_device, _monitor);
+        false
+    }
 }
 
 #[unsafe(no_mangle)]
