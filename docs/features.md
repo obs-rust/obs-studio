@@ -1042,6 +1042,12 @@ not get a line.
   loader, and on Linux a failed frame allocation no longer keeps its VA
   surfaces and textures. *All*, pending merge. Issue
   [#2396](https://github.com/obs-rust/obs-studio/issues/2396).
+- **Direct3D 11 starts on NVIDIA GPUs again.** The NV12 check at startup
+  no longer hangs the GPU, so OBS no longer fails with "Failed to
+  initialize video" on GPUs such as the GeForce RTX 3060, and no longer
+  turns NV12 texture output off on drivers that skipped the check's
+  drawing. *Windows*, pending merge. Issue
+  [#7424](https://github.com/obs-rust/obs-studio/issues/7424).
 
 ### Platforms and packages
 

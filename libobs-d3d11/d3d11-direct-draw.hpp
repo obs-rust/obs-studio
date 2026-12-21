@@ -20,10 +20,9 @@ namespace obs_d3d11 {
 template<typename FlushVSFn, typename FlushPSFn, typename FlushSamplersFn, typename DrawFn>
 inline void FlushThenDraw(FlushVSFn &&flush_vs, FlushPSFn &&flush_ps, FlushSamplersFn &&flush_samplers, DrawFn &&draw)
 {
-	/* RED stub: draws without flushing, like HasBadNV12Output on master. */
-	(void)flush_vs;
-	(void)flush_ps;
-	(void)flush_samplers;
+	flush_vs();
+	flush_ps();
+	flush_samplers();
 	draw();
 }
 
@@ -39,9 +38,11 @@ public:
 
 	void Run()
 	{
-		/* RED stub: never unbinds. */
-		(void)unbind_;
-		(void)done_;
+		if (done_) {
+			return;
+		}
+		done_ = true;
+		unbind_();
 	}
 
 private:

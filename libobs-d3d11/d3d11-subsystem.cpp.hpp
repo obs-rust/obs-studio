@@ -335,6 +335,24 @@ try {
 	gs_pixel_shader nv12_uv_ps(this, "", NV12_UV_PS);
 	gs_stage_surface nv12_stage(this, NV12_CX, NV12_CY, false);
 
+	/* The test shaders are freed when this function returns, without
+	 * gs_shader_destroy, so unbind them first (also when an error is
+	 * thrown) rather than leave the pipeline state pointing at freed
+	 * shaders. Declared after the shaders, so it runs before they die. */
+	obs_d3d11::UnbindOnce unbind_shaders([this] {
+		device_load_pixelshader(this, nullptr);
+		device_load_vertexshader(this, nullptr);
+		FlushVertexShader();
+		FlushPixelShader();
+	});
+
+	/* This test draws with context->Draw, not device_draw, so it must bind
+	 * the shaders device_load_*shader recorded itself (#7424). */
+	auto draw_plane = [this] {
+		obs_d3d11::FlushThenDraw([this] { FlushVertexShader(); }, [this] { FlushPixelShader(); },
+					 [this] { FlushSamplers(); }, [this] { context->Draw(4, 0); });
+	};
+
 	gs_vb_data *vbd = gs_vbdata_create();
 	vbd->num = 4;
 	vbd->points = (vec3 *)bmemdup(&points, sizeof(points));
@@ -358,7 +376,7 @@ try {
 	UpdateRasterState();
 	UpdateZStencilState();
 	FlushOutputViews();
-	context->Draw(4, 0);
+	draw_plane();
 
 	device_set_viewport(this, 0, 0, NV12_CX / 2, NV12_CY / 2);
 	device_set_render_target(this, &nv12_uv, nullptr);
@@ -367,11 +385,10 @@ try {
 	UpdateRasterState();
 	UpdateZStencilState();
 	FlushOutputViews();
-	context->Draw(4, 0);
+	draw_plane();
 
-	device_load_pixelshader(this, nullptr);
+	unbind_shaders.Run();
 	device_load_vertexbuffer(this, nullptr);
-	device_load_vertexshader(this, nullptr);
 	device_set_render_target(this, nullptr, nullptr);
 
 	device_stage_texture(this, &nv12_stage, &nv12_y);
