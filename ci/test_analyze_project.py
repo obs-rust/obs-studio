@@ -217,6 +217,66 @@ class AnalyzeArgv(unittest.TestCase):
         self.assertFalse(analyze_project.analyzable({'file': '/s/a.swift'}))
         self.assertFalse(analyze_project.analyzable({'file': '/s/a.rs'}))
 
+    def test_pch_entries_are_not_analyzed(self):
+        # BUILD.md groups always keep their PCH; its own compile is not a source (#7415).
+        for name in (
+            'cmake_pch.h.c', 'cmake_pch.hxx.cxx', 'cmake_pch.objc.h.m', 'cmake_pch.objcxx.hxx.mm',
+            'cmake_pch_arm64.h.c', 'cmake_pch_x86_64.objcxx.hxx.mm',
+        ):
+            self.assertFalse(analyze_project.analyzable({'file': f'/b/libobs/CMakeFiles/libobs.dir/{name}'}))
+
+    def test_pch_use_becomes_a_plain_include(self):
+        # Only generated targets are built, so the .pch never exists; the header the
+        # PCH was made from is already included right after it (#7415).
+        pch = '/b/libobs/CMakeFiles/libobs.dir/cmake_pch.h'
+        entry = {
+            'file': '/src/libobs/build/libobs.core+.h.c',
+            'directory': '/b',
+            'arguments': [
+                '/tc/clang', '-Winvalid-pch', '-Xclang', '-include-pch', '-Xclang', f'{pch}.pch',
+                '-Xclang', '-include', '-Xclang', pch, '-c', '/src/libobs/build/libobs.core+.h.c',
+            ],
+        }
+        argv = analyze_project.analyze_argv(entry, TOOLCHAIN, Path('o.sarif'))
+        self.assertNotIn('-include-pch', argv)
+        self.assertNotIn(f'{pch}.pch', argv)
+        self.assertNotIn('-Winvalid-pch', argv)
+        index = argv.index('-include')
+        self.assertEqual(argv[index - 1 : index + 3], ['-Xclang', '-include', '-Xclang', pch])
+
+    def test_universal_targets_analyze_one_arch(self):
+        # `--analyzer-output sarif` refuses several -arch values; CMake includes each
+        # architecture's PCH header behind -Xarch_<arch> (#7415).
+        entry = {
+            'file': '/src/dal.mm',
+            'directory': '/b',
+            'arguments': [
+                '/tc/clang++', '--target=arm64-apple-darwin', '-arch', 'x86_64', '-arch', 'arm64',
+                '-Xarch_x86_64', '-include/b/cmake_pch_x86_64.objcxx.hxx',
+                '-Xarch_arm64', '-include/b/cmake_pch_arm64.objcxx.hxx', '-c', '/src/dal.mm',
+            ],
+        }
+        argv = analyze_project.analyze_argv(entry, TOOLCHAIN, Path('o.sarif'))
+        self.assertEqual(argv.count('-arch'), 1)
+        self.assertEqual(argv[argv.index('-arch') + 1], 'arm64')
+        self.assertIn('-include/b/cmake_pch_arm64.objcxx.hxx', argv)
+        self.assertNotIn('-include/b/cmake_pch_x86_64.objcxx.hxx', argv)
+        self.assertFalse(any(token.startswith('-Xarch_') for token in argv))
+
+    def test_a_universal_target_without_the_default_arch_keeps_its_first(self):
+        entry = {
+            'file': '/src/a.c',
+            'directory': '/b',
+            'arguments': ['/tc/clang', '-arch', 'x86_64', '-arch', 'x86_64h', '-Xarch_x86_64h', '-DH', '-c', '/src/a.c'],
+        }
+        argv = analyze_project.analyze_argv(entry, TOOLCHAIN, Path('o.sarif'))
+        self.assertEqual(argv[argv.index('-arch') + 1 :][:1], ['x86_64'])
+        self.assertEqual(argv.count('-arch'), 1)
+        self.assertNotIn('-DH', argv)
+
+    def test_a_single_arch_entry_keeps_its_xarch_flags(self):
+        entry = {'file': '/src/a.c', 'directory': '/b', 'arguments': ['/tc/clang', '-arch', 'arm64', '-c', '/src/a.c']}
+        self.assertEqual(analyze_project.analyze_argv(entry, TOOLCHAIN, Path('o.sarif'))[1:3], ['-arch', 'arm64'])
 
 class GeneratedTargets(unittest.TestCase):
     def test_includes_ninja_source_generation_dependencies(self):

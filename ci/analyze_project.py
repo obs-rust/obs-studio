@@ -90,7 +90,9 @@ GENERATED_TARGET_MARKERS = (
 )
 # Compile-command options that belong to producing an object, not to analyzing.
 DROPPED_WITH_VALUE = {'-o', '-MF', '-MT', '-MQ'}
-DROPPED_FLAGS = {'-c', '-MD', '-MMD', '-MP'}
+DROPPED_FLAGS = {'-c', '-MD', '-MMD', '-MP', '-Winvalid-pch'}
+# CMake's own precompiled-header compiles (`cmake_pch.h.c`, `cmake_pch_arm64.hxx.cxx`, ...): not sources (#7415).
+PCH_SOURCE_PREFIX = 'cmake_pch'
 
 # Lines of the log's end that a failure without error lines prints.
 TAIL_LINES = 40
@@ -191,7 +193,58 @@ def configure_argv(toolchain: dict[str, Any]) -> list[str]:
 
 
 def analyzable(entry: dict[str, Any]) -> bool:
-    return Path(entry['file']).suffix in SOURCE_SUFFIXES
+    path = Path(entry['file'])
+    return path.suffix in SOURCE_SUFFIXES and not path.name.startswith(PCH_SOURCE_PREFIX)
+
+
+def without_pch_use(tokens: list[str]) -> list[str]:
+    """Drop `-Xclang -include-pch -Xclang <x>.pch` (#7415).
+
+    Only generated targets are built, so the `.pch` never exists. CMake follows it
+    with `-Xclang -include -Xclang <x>`, the header the PCH was made from, which
+    stays and gives the analyzer the same declarations.
+    """
+
+    kept: list[str] = []
+    index = 0
+    while index < len(tokens):
+        if tokens[index : index + 2] == ['-Xclang', '-include-pch'] and index + 3 < len(tokens):
+            index += 4
+            continue
+        kept.append(tokens[index])
+        index += 1
+    return kept
+
+
+def one_arch_only(tokens: list[str]) -> list[str]:
+    """Analyze a universal target for one architecture (#7415).
+
+    `--analyzer-output sarif` refuses several `-arch` values. Keep `ARCH` when the
+    entry names it, else its first `-arch`; a `-Xarch_<arch> <flag>` for the kept
+    architecture becomes a plain `<flag>` (CMake includes each architecture's PCH
+    header that way), and one for any other architecture is dropped.
+    """
+
+    archs = [tokens[i + 1] for i, token in enumerate(tokens[:-1]) if token == '-arch']
+    if len(archs) < 2:
+        return tokens
+    keep = ARCH if ARCH in archs else archs[0]
+    kept: list[str] = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token == '-arch' and index + 1 < len(tokens):
+            if tokens[index + 1] == keep and '-arch' not in kept:
+                kept += ['-arch', keep]
+            index += 2
+        elif token.startswith('-Xarch_') and index + 1 < len(tokens):
+            if token == f'-Xarch_{keep}':
+                kept.append(tokens[index + 1])
+            index += 2
+        else:
+            kept.append(token)
+            index += 1
+    return kept
 
 
 def analyze_argv(entry: dict[str, Any], toolchain: dict[str, Any], output: Path) -> list[str]:
@@ -200,7 +253,7 @@ def analyze_argv(entry: dict[str, Any], toolchain: dict[str, Any], output: Path)
     tokens = list(entry['arguments']) if 'arguments' in entry else shlex.split(entry['command'])
     # Drop a compiler launcher in front of the compiler.
     index = next((i for i, token in enumerate(tokens) if Path(token).name.startswith(('clang', 'cc', 'c++'))), 0)
-    tokens = tokens[index + 1 :]
+    tokens = one_arch_only(without_pch_use(tokens[index + 1 :]))
     kept: list[str] = []
     skip = False
     for token in tokens:
