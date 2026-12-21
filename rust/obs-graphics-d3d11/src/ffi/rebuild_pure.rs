@@ -23,9 +23,8 @@ pub const D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED: i32 = 0;
 /// `GS_CS_SRGB` (`libobs/graphics/graphics.h`).
 pub const GS_CS_SRGB: c_int = 0;
 
-/// C's `gs_type` (`d3d11-subsystem.hpp:350-364`) minus `gs_duplicator`,
-/// whose rebuild the port does not implement. Discriminants equal the
-/// oracle's enum values.
+/// C's `gs_type` (`d3d11-subsystem.hpp:350-364`). Discriminants equal the
+/// oracle's enum values; `gs_duplicator` is `Duplicator`.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ObjKind {
@@ -37,6 +36,7 @@ pub enum ObjKind {
     SamplerState = 5,
     VertexShader = 6,
     PixelShader = 7,
+    Duplicator = 8,
     SwapChain = 9,
     Timer = 10,
     TimerRange = 11,
