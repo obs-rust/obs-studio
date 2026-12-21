@@ -699,47 +699,7 @@ static inline void video_sleep(struct obs_core_video *video, uint64_t interval_n
 	vframe_info.timestamp = cur_time;
 	vframe_info.count = count;
 
-	pthread_mutex_lock(&video->encoder_group_mutex);
-	for (size_t i = 0; i < video->ready_encoder_groups.num; i++) {
-		obs_encoder_t *encoder = obs_weak_encoder_get_encoder(video->ready_encoder_groups.array[i]);
-		obs_weak_encoder_release(video->ready_encoder_groups.array[i]);
-		if (!encoder)
-			continue;
-
-		if (encoder->encoder_group) {
-			struct obs_encoder_group *group = encoder->encoder_group;
-			DARRAY(obs_encoder_t *) align = {0};
-			uint64_t start_timestamp = 0;
-
-			pthread_mutex_lock(&group->mutex);
-			if (obs_video_pacing_group_starts(group->num_encoders_started, group->encoders.num,
-							  group->start_timestamp)) {
-				group->start_timestamp = step.frame_time;
-				start_timestamp = group->start_timestamp;
-
-				/* The start frame is the next one video-io renders. Align
-				 * every member's divisor phase with it, but take the
-				 * references here and do the work below: aligning takes
-				 * video-io's input mutex, and the video thread holds that
-				 * mutex while receive_video() takes this group mutex. */
-				for (size_t j = 0; j < group->encoders.num; j++) {
-					obs_encoder_t *member = group->encoders.array[j];
-					obs_encoder_get_ref(member);
-					da_push_back(align, &member);
-				}
-			}
-			pthread_mutex_unlock(&group->mutex);
-
-			for (size_t j = 0; j < align.num; j++) {
-				obs_encoder_align_frame_rate_divisor(align.array[j], start_timestamp);
-				obs_encoder_release(align.array[j]);
-			}
-			da_free(align);
-		}
-		obs_encoder_release(encoder);
-	}
-	da_clear(video->ready_encoder_groups);
-	pthread_mutex_unlock(&video->encoder_group_mutex);
+	obs_video_start_ready_encoder_groups(video, step.frame_time);
 
 	pthread_mutex_lock(&obs->video.mixes_mutex);
 	for (size_t i = 0, num = obs->video.mixes.num; i < num; i++) {

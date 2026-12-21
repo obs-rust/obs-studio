@@ -129,6 +129,7 @@
 #include "libobs/obs-video-query-idle-frame-state-fields.c.h"
 #include "libobs/obs-video-reset-fields.c.h"
 #include "libobs/obs-video-reset-repoint-fields.c.h"
+#include "libobs/obs-video-start-ready-encoder-groups-fields.c.h"
 #include "libobs/obs-video-stats-queries-fields.c.h"
 #include "libobs/obs-view-detach-outputs-fields.c.h"
 #include "libobs/obs-wait-for-queued-destroys-fields.c.h"
