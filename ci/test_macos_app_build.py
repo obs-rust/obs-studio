@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -314,6 +315,11 @@ class DriverTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "swig").write_text("")
             self.assertEqual(self.driver.host_swig(Path(tmp) / "interpreter"), Path(tmp) / "swig")
+
+    def test_host_interpreter_matches_the_darwin_python_on_newer_runners(self):
+        with mock.patch.object(subprocess, "check_output", return_value="/uv/python3.11\n") as call:
+            self.assertEqual(self.driver.host_python(), Path("/uv/python3.11"))
+        self.assertEqual(call.call_args.args[0][:6], ["uv", "run", "--no-project", "--python", "3.11", "python"])
 
     def test_target_python_is_pinned_for_both_arches(self):
         # FindPython needs Darwin headers and libpython for _obspython.so (#7181)
