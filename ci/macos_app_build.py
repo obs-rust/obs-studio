@@ -215,6 +215,8 @@ def find_launcher() -> str | None:
 
 def prepare_tools(arch: str, toolchain: dict) -> dict[str, Path]:
     """Prepare the same target SDK and host tools for building and analysis."""
+    # The Darwin SDK provides C and Swift tools. Rust std is a separate target component.
+    run(["soldr", "rustup", "target", "add", TRIPLES[arch]])
     os.environ.update(cmake_env({**os.environ, "OBS_MACOS_ARCH": arch}, toolchain))
     directory = ROOT / "build_macos" / "cross-tools"
     prepare_lipo(directory, os.environ["PATH"])
