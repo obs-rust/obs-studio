@@ -600,6 +600,37 @@ impl SwapTarget {
         self.rtv_linear = core::ptr::null_mut();
         refs
     }
+
+    /// The embedded target as the scalar view [`TargetFields`] that both it
+    /// and a heap `Texture2d` project to for `device_clear` and
+    /// `FlushOutputViews` (#7423 section 7).
+    pub fn fields(&self) -> TargetFields {
+        TargetFields {
+            texture: self.texture,
+            render_target: self.rtv,
+            render_target_linear: self.rtv_linear,
+            width: self.width,
+            height: self.height,
+            format: self.format,
+            dxgi_format_view: self.dxgi_format_view,
+            dxgi_format_view_linear: self.dxgi_format_view_linear,
+        }
+    }
+}
+
+/// The render-target view shape shared by the swap chain's embedded
+/// `SwapTarget` and a heap `Texture2d` (`gs_texture_2d` in
+/// `d3d11-subsystem.hpp:465-511`).
+#[derive(Clone, Copy, Debug)]
+pub struct TargetFields {
+    pub texture: *mut c_void,
+    pub render_target: *mut c_void,
+    pub render_target_linear: *mut c_void,
+    pub width: u32,
+    pub height: u32,
+    pub format: gs_color_format,
+    pub dxgi_format_view: i32,
+    pub dxgi_format_view_linear: i32,
 }
 
 /// The embedded swap-chain depth-stencil (`gs_zstencil_buffer zs`,
@@ -773,8 +804,18 @@ pub fn depth_stencil_clear_flags(clear_flags: u32) -> u32 {
 
 /// `device_clear`'s RTV choice (`d3d11-subsystem.cpp.hpp:2506-2507`): the
 /// linear view when framebuffer sRGB is enabled, the regular view otherwise.
+pub fn select_target_view(fields: &TargetFields, srgb: bool) -> *mut c_void {
+    if srgb {
+        fields.render_target_linear
+    } else {
+        fields.render_target
+    }
+}
+
+/// `select_target_view` for the swap chain's embedded target (kept for the
+/// #7422 pure tests).
 pub fn select_render_target_view(target: &SwapTarget, srgb: bool) -> *mut c_void {
-    if srgb { target.rtv_linear } else { target.rtv }
+    select_target_view(&target.fields(), srgb)
 }
 
 /// `D3D11PipelineState::SlotRange` (`d3d11-pipeline-state.hpp:18-21`).
@@ -784,10 +825,14 @@ pub struct SlotRange {
     pub count: u32,
 }
 
-/// The render-target/SRV bookkeeping subset of `D3D11PipelineState`
-/// (`d3d11-pipeline-state.hpp:32-37`).
+/// The render-target/SRV/sampler bookkeeping subset of `D3D11PipelineState`
+/// (`d3d11-pipeline-state.hpp:28-37`). The shader members and the deferred
+/// flush/immediate-reset methods belong to the draw and shader slices.
 #[derive(Clone, Copy, Debug)]
 pub struct PipelineState {
+    pub desired_samplers: [*const c_void; GS_MAX_TEXTURES],
+    pub bound_samplers: [*const c_void; GS_MAX_TEXTURES],
+    pub sampler_dirty_mask: u32,
     pub bound_textures: [*const c_void; GS_MAX_TEXTURES],
     pub bound_texture_views: [*const c_void; GS_MAX_TEXTURES],
     pub bound_texture_resources: [*const c_void; GS_MAX_TEXTURES],
@@ -798,6 +843,9 @@ pub struct PipelineState {
 impl Default for PipelineState {
     fn default() -> Self {
         Self {
+            desired_samplers: [core::ptr::null(); GS_MAX_TEXTURES],
+            bound_samplers: [core::ptr::null(); GS_MAX_TEXTURES],
+            sampler_dirty_mask: 0,
             bound_textures: [core::ptr::null(); GS_MAX_TEXTURES],
             bound_texture_views: [core::ptr::null(); GS_MAX_TEXTURES],
             bound_texture_resources: [core::ptr::null(); GS_MAX_TEXTURES],
@@ -874,6 +922,109 @@ impl PipelineState {
     pub fn clear_bound_render_target(&mut self) {
         self.bound_render_target_resource = core::ptr::null();
     }
+
+    /// `SetBoundRenderTarget` (`d3d11-pipeline-state.hpp:265`): stores the
+    /// resource (NULL included) `OMSetRenderTargets` was last given.
+    pub fn set_bound_render_target(&mut self, resource: *const c_void) {
+        self.bound_render_target_resource = resource;
+    }
+
+    /// `BindTexture` (`d3d11-pipeline-state.hpp:214-232`): false for an
+    /// out-of-range unit or an identical triple (including a NULL `view` on
+    /// an already-NULL slot); otherwise stores the triple and tracks the
+    /// slot in `bound_texture_mask` only while `view` is non-NULL.
+    pub fn bind_texture(
+        &mut self,
+        unit: usize,
+        tex: *const c_void,
+        view: *const c_void,
+        resource: *const c_void,
+    ) -> bool {
+        if unit >= GS_MAX_TEXTURES {
+            return false;
+        }
+        if self.bound_textures[unit] == tex
+            && self.bound_texture_views[unit] == view
+            && self.bound_texture_resources[unit] == resource
+        {
+            return false;
+        }
+        self.bound_textures[unit] = tex;
+        self.bound_texture_views[unit] = view;
+        self.bound_texture_resources[unit] = resource;
+        if !view.is_null() {
+            self.bound_texture_mask |= 1u32 << unit;
+        } else {
+            self.bound_texture_mask &= !(1u32 << unit);
+        }
+        true
+    }
+
+    /// `UnbindHazardSRVsForRenderTarget`
+    /// (`d3d11-pipeline-state.hpp:243-263`): clears every bound SRV slot
+    /// whose resource is `rtv_resource` and returns the mask of cleared
+    /// slots.
+    pub fn unbind_hazard_srvs_for_render_target(&mut self, rtv_resource: *const c_void) -> u32 {
+        if rtv_resource.is_null() || self.bound_texture_mask == 0 {
+            return 0;
+        }
+        let mut cleared_mask = 0u32;
+        for i in 0..GS_MAX_TEXTURES {
+            let bit = 1u32 << i;
+            if self.bound_texture_mask & bit == 0 {
+                continue;
+            }
+            if self.bound_texture_resources[i] == rtv_resource {
+                self.bound_textures[i] = core::ptr::null();
+                self.bound_texture_views[i] = core::ptr::null();
+                self.bound_texture_resources[i] = core::ptr::null();
+                self.bound_texture_mask &= !bit;
+                cleared_mask |= bit;
+            }
+        }
+        cleared_mask
+    }
+
+    /// `SetDesiredSampler` (`d3d11-pipeline-state.hpp:131-142`): records the
+    /// desired state and marks the slot dirty only while it differs from
+    /// the hardware-bound state.
+    pub fn set_desired_sampler(&mut self, unit: usize, sampler_state: *const c_void) {
+        if unit >= GS_MAX_TEXTURES {
+            return;
+        }
+        self.desired_samplers[unit] = sampler_state;
+        if self.desired_samplers[unit] != self.bound_samplers[unit] {
+            self.sampler_dirty_mask |= 1u32 << unit;
+        } else {
+            self.sampler_dirty_mask &= !(1u32 << unit);
+        }
+    }
+
+    /// `InvalidateSampler` (`d3d11-pipeline-state.hpp:188-209`): NULL -> 0;
+    /// otherwise clears `sampler_state` from every desired and bound slot,
+    /// returning the mask of bound slots the caller must unbind.
+    pub fn invalidate_sampler(&mut self, sampler_state: *const c_void) -> u32 {
+        if sampler_state.is_null() {
+            return 0;
+        }
+        let mut unbound_mask = 0u32;
+        for i in 0..GS_MAX_TEXTURES {
+            let bit = 1u32 << i;
+            if self.desired_samplers[i] == sampler_state {
+                self.desired_samplers[i] = core::ptr::null();
+            }
+            if self.bound_samplers[i] == sampler_state {
+                self.bound_samplers[i] = core::ptr::null();
+                unbound_mask |= bit;
+            }
+            if self.desired_samplers[i] != self.bound_samplers[i] {
+                self.sampler_dirty_mask |= bit;
+            } else {
+                self.sampler_dirty_mask &= !bit;
+            }
+        }
+        unbound_mask
+    }
 }
 
 /// `clear_textures` (`d3d11-subsystem.cpp.hpp:2084-2096`): clears every
@@ -917,21 +1068,8 @@ pub struct DeviceCore {
     pub cur_render_side: c_int,
     pub cur_color_space: gs_color_space,
     pub cur_framebuffer_srgb: bool,
-    // C's `curFramebufferInvalidate`: written only in this slice; the
-    // deferred `FlushOutputViews` (`d3d11-subsystem.cpp.hpp:1002-1029`) is
-    // its only reader. `#[allow]` rather than `#[expect]`: Tier 1 tests read
-    // this field when the module is compiled into `pure.rs`.
-    #[allow(
-        dead_code,
-        reason = "written only; the deferred FlushOutputViews reads it"
-    )]
     pub cur_framebuffer_invalidate: bool,
-    // C's `curTextures`: written only in this slice; the deferred texture
-    // bind path reads it. `#[allow]` for the same reason as above.
-    #[allow(
-        dead_code,
-        reason = "written only; the deferred texture-bind path reads it"
-    )]
+    /// C's `curTextures`: the texture handles bound per SRV slot.
     pub cur_textures: [*mut c_void; GS_MAX_TEXTURES],
     /// The active swap chain's identity token (NULL when none is loaded).
     pub cur_swap_chain: *mut c_void,
@@ -979,9 +1117,31 @@ impl DeviceCore {
     /// all fields, resets `cur_render_side` and invalidates the framebuffer.
     pub fn set_render_target(
         &mut self,
+        tex: *mut c_void,
+        zstencil: *mut c_void,
+        space: gs_color_space,
+    ) -> bool {
+        // The identity-only caller cannot see a heap texture's type: the
+        // only 2D tokens it can pass are NULL and the swap chain's
+        // embedded target.
+        let tex_is_2d =
+            tex.is_null() || (!self.cur_swap_chain.is_null() && tex == self.swap_target);
+        self.set_render_target_with_type(tex, zstencil, space, tex_is_2d)
+    }
+
+    /// `device_set_render_target_internal` (`d3d11-subsystem.cpp.hpp:2169-2198`)
+    /// with the texture's type supplied by the caller, in C's order:
+    /// substitute the active swap chain's embedded objects for NULLs; an
+    /// equal pair updates only `cur_color_space`; a non-NULL texture that is
+    /// not 2D is rejected (returns false, no state change); a changed tuple
+    /// assigns all fields, resets `cur_render_side` and invalidates the
+    /// framebuffer.
+    pub fn set_render_target_with_type(
+        &mut self,
         mut tex: *mut c_void,
         mut zstencil: *mut c_void,
         space: gs_color_space,
+        tex_is_2d: bool,
     ) -> bool {
         if !self.cur_swap_chain.is_null() {
             if tex.is_null() {
@@ -996,10 +1156,9 @@ impl DeviceCore {
             self.cur_color_space = space;
         }
 
-        // C checks `tex->type != GS_TEXTURE_2D`; in this slice the only 2D
-        // texture that can exist is the active swap chain's embedded target.
-        let is_embedded_target = !self.cur_swap_chain.is_null() && tex == self.swap_target;
-        if !tex.is_null() && !is_embedded_target {
+        // C checks `tex->type != GS_TEXTURE_2D` after the color-space
+        // update; the caller resolves the type because these are tokens.
+        if !tex.is_null() && !tex_is_2d {
             return false;
         }
 
@@ -1034,18 +1193,20 @@ impl DeviceCore {
                 zs = core::ptr::null_mut();
             }
         }
+        // The carried-over target was accepted when it was bound, so it is
+        // a 2D texture (or NULL) by construction.
         match new {
             Some(token) => {
                 self.cur_swap_chain = token.handle;
                 self.swap_target = token.target;
                 self.swap_zs = token.zs;
-                self.set_render_target(target, zs, token.space)
+                self.set_render_target_with_type(target, zs, token.space, true)
             }
             None => {
                 self.cur_swap_chain = core::ptr::null_mut();
                 self.swap_target = core::ptr::null_mut();
                 self.swap_zs = core::ptr::null_mut();
-                self.set_render_target(target, zs, GS_CS_SRGB)
+                self.set_render_target_with_type(target, zs, GS_CS_SRGB, true)
             }
         }
     }

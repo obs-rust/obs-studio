@@ -347,7 +347,7 @@ unsafe extern "system" {
 /// # Safety
 /// `object` is a live COM interface pointer whose vtable has `slot`, and
 /// `F` is the exact signature of that entry.
-unsafe fn com_method<F: Copy>(object: *mut c_void, slot: usize) -> F {
+pub(crate) unsafe fn com_method<F: Copy>(object: *mut c_void, slot: usize) -> F {
     debug_assert_eq!(
         std::mem::size_of::<F>(),
         std::mem::size_of::<*const c_void>()
@@ -381,7 +381,7 @@ unsafe fn query_interface(object: *mut c_void, iid: &dxgi::Guid) -> Option<*mut 
 ///
 /// # Safety
 /// `object` is a live COM interface pointer.
-unsafe fn add_ref(object: *mut c_void) {
+pub(crate) unsafe fn add_ref(object: *mut c_void) {
     type AddRef = unsafe extern "system" fn(*mut c_void) -> u32;
     // SAFETY: slot 1 of every COM vtable is `AddRef`.
     let add_ref: AddRef = unsafe { com_method(object, SLOT_ADD_REF) };
@@ -637,7 +637,7 @@ unsafe fn get_device_removed_reason(device: *mut c_void) -> i32 {
 /// # Safety
 /// `context` is a live `ID3D11DeviceContext`; `views` is valid for
 /// `count` entries when `count` is non-zero.
-unsafe fn ps_set_shader_resources(
+pub(crate) unsafe fn ps_set_shader_resources(
     context: *mut c_void,
     start: u32,
     count: u32,
@@ -657,7 +657,7 @@ unsafe fn ps_set_shader_resources(
 /// `context` is a live `ID3D11DeviceContext`; `views` is valid for
 /// `count` entries when `count` is non-zero; `depth_stencil` is NULL or a
 /// live `ID3D11DepthStencilView`.
-unsafe fn om_set_render_targets(
+pub(crate) unsafe fn om_set_render_targets(
     context: *mut c_void,
     count: u32,
     views: *const *const c_void,
@@ -721,7 +721,7 @@ unsafe fn flush(context: *mut c_void) {
 
 /// `blog(level, message)` with a conversion-free static message; skipped
 /// standalone in the tests (`dxgi::blog`).
-fn log_plain(level: c_int, message: &'static CStr) {
+pub(crate) fn log_plain(level: c_int, message: &'static CStr) {
     if let Some(blog) = dxgi::blog() {
         // SAFETY: `message` is a NUL-terminated static format string with no
         // conversions.
@@ -759,7 +759,11 @@ unsafe fn log_error_details(error: &pure::HRError, device: *mut c_void) {
 ///
 /// # Safety
 /// `device` is a live `device_create` handle.
-unsafe fn log_catch_error(format: &'static CStr, error: &pure::HRError, device: *mut gs_device_t) {
+pub(crate) unsafe fn log_catch_error(
+    format: &'static CStr,
+    error: &pure::HRError,
+    device: *mut gs_device_t,
+) {
     if let Some(blog) = dxgi::blog() {
         // SAFETY: `format` is one of the static catch formats and expects a
         // `%s` message and a `%08lX` HRESULT.
@@ -1501,7 +1505,7 @@ unsafe fn next_space_for_window(
 /// # Safety
 /// `state` is live device state and `state.context` a live
 /// `ID3D11DeviceContext`.
-unsafe fn unbind_context_shader_resource_slots(state: &mut DeviceState, slot_mask: u32) {
+pub(crate) unsafe fn unbind_context_shader_resource_slots(state: &mut DeviceState, slot_mask: u32) {
     let context = state.context;
     if context.is_null() {
         return;
@@ -1531,7 +1535,7 @@ unsafe fn unbind_context_shader_resource_slots(state: &mut DeviceState, slot_mas
 /// # Safety
 /// `device` is a live `device_create` handle and `tex`/`resource` are the
 /// identity tokens stored in the pipeline tracker.
-unsafe fn unbind_texture_from_device(
+pub(crate) unsafe fn unbind_texture_from_device(
     device: *mut gs_device_t,
     tex: *mut c_void,
     resource: *mut c_void,
@@ -1557,6 +1561,56 @@ unsafe fn unbind_texture_from_device(
             unsafe { om_set_render_targets(context, 0, ptr::null(), ptr::null_mut()) };
         }
     }
+}
+
+/// The `TargetFields` of the active swap chain's embedded target
+/// (`gs_swapchain::target`), for the shared borrow-safe field builders.
+///
+/// # Safety
+/// `state` is live device state and `state.core.cur_swap_chain` is the
+/// live boxed `GsSwapChain`.
+pub(crate) unsafe fn cur_swap_chain_target_fields(state: &DeviceState) -> pure::TargetFields {
+    // SAFETY: the caller guarantees `cur_swap_chain` is a live boxed
+    // GsSwapChain.
+    unsafe {
+        (*state.core.cur_swap_chain.cast::<GsSwapChain>())
+            .state
+            .target
+            .fields()
+    }
+}
+
+/// The depth-stencil view behind `token`: NULL for NULL, the active swap
+/// chain's embedded view when `token` is the active `swap_zs`, a standalone
+/// `GsZStencil`'s view when `token` is a live handle from
+/// `device_zstencil_create`, and NULL for any other (foreign or stale)
+/// token without dereferencing it.
+///
+/// # Safety
+/// `state` is live device state.
+pub(crate) unsafe fn zstencil_view(state: &DeviceState, token: *mut c_void) -> *mut c_void {
+    if token.is_null() {
+        return ptr::null_mut();
+    }
+    if !state.core.cur_swap_chain.is_null() && token == state.core.swap_zs {
+        // SAFETY: `cur_swap_chain` is the live boxed GsSwapChain.
+        return unsafe {
+            (*state.core.cur_swap_chain.cast::<GsSwapChain>())
+                .state
+                .zs
+                .view
+        };
+    }
+    if !state
+        .live_zstencils
+        .iter()
+        .any(|&live| live.cast::<c_void>() == token)
+    {
+        return ptr::null_mut();
+    }
+    // SAFETY: `token` is registered in `live_zstencils`, so it is a live
+    // GsZStencil that `gs_zstencil_destroy` has not freed yet.
+    unsafe { (*token.cast::<GsZStencil>()).zs.view }
 }
 
 /// C's `device_resize_internal` (`d3d11-subsystem.cpp.hpp:1625-1642`):
@@ -1756,7 +1810,9 @@ pub(crate) unsafe fn device_update_color_space(device: *mut gs_device_t) {
 /// `LogD3D11ErrorDetails`, releases what was created and returns NULL.
 /// Like C, `InitBuffer` runs unconditionally, so `GS_ZS_NONE` or zero
 /// dimensions fail in `CreateTexture2D`. A NULL device returns NULL with
-/// no log.
+/// no log. On success the handle is registered in
+/// `DeviceState::live_zstencils` so `zstencil_view` and
+/// `set_render_target_internal` only accept live depth-stencils.
 ///
 /// # Safety
 /// `device` is NULL or a live `device_create` handle.
@@ -1803,7 +1859,7 @@ pub(crate) unsafe fn device_zstencil_create(
         unsafe { log_catch_error(pure::LOG_ZSTENCIL_CREATE_FAILED, &error, device) };
         return ptr::null_mut();
     }
-    Box::into_raw(Box::new(GsZStencil {
+    let token = Box::into_raw(Box::new(GsZStencil {
         device,
         zs: pure::SwapZStencil {
             device: device.cast(),
@@ -1815,14 +1871,18 @@ pub(crate) unsafe fn device_zstencil_create(
             view,
         },
     }))
-    .cast()
+    .cast::<gs_zstencil_t>();
+    // SAFETY: device is live; register the token so zstencil_view and
+    // set_render_target_internal accept it.
+    unsafe { d3d11::state(device).live_zstencils.push(token) };
+    token
 }
 
 /// C's `gs_zstencil_destroy` (`d3d11-subsystem.cpp.hpp:3068-3071`): NULL
-/// is a no-op; otherwise release the view then the texture and free the
-/// object. Safe deviation: when the object's device still has it bound as
-/// `cur_zstencil_buffer`, clear that token and invalidate the framebuffer
-/// (C leaves a dangling pointer).
+/// is a no-op; otherwise remove the live-token registration, release the
+/// view then the texture and free the object. Safe deviation: when the
+/// object's device still has it bound as `cur_zstencil_buffer`, clear that
+/// token and invalidate the framebuffer (C leaves a dangling pointer).
 ///
 /// # Safety
 /// `zstencil` is NULL or a live handle from `device_zstencil_create` that
@@ -1839,6 +1899,7 @@ pub(crate) unsafe fn gs_zstencil_destroy(zstencil: *mut gs_zstencil_t) {
         // SAFETY: device is live; scope the state borrow.
         unsafe {
             let state = d3d11::state(device);
+            state.live_zstencils.retain(|&live| live != zstencil);
             if state.core.cur_zstencil_buffer == zstencil.cast::<c_void>() {
                 state.core.cur_zstencil_buffer = ptr::null_mut();
                 state.core.cur_framebuffer_invalidate = true;
@@ -1860,11 +1921,16 @@ pub(crate) unsafe fn gs_zstencil_destroy(zstencil: *mut gs_zstencil_t) {
 /// (`d3d11-subsystem.cpp.hpp:2169-2198`): substitutes the active swap
 /// chain's embedded target/zs for NULLs (inside `DeviceCore`), applies the
 /// state transition and logs the not-2D-texture error when a non-NULL
-/// texture is not the active swap chain's embedded target.
+/// texture is neither the active swap chain's embedded target nor a live
+/// 2D texture created by `device_texture_create`. A non-NULL `zstencil`
+/// that is neither the active swap chain's embedded zs nor a live handle
+/// from `device_zstencil_create` is treated as NULL instead of being
+/// stored as a wild token.
 ///
 /// # Safety
-/// `device` is NULL or a live `device_create` handle; non-NULL `tex` and
-/// `zstencil` are identity tokens of this slice's objects.
+/// `device` is NULL or a live `device_create` handle; `tex` and `zstencil`
+/// are NULL or opaque tokens (foreign tokens are rejected without
+/// dereferencing them).
 unsafe fn set_render_target_internal(
     device: *mut gs_device_t,
     tex: *mut gs_texture_t,
@@ -1876,9 +1942,29 @@ unsafe fn set_render_target_internal(
     }
     // SAFETY: device is live; scope the mutable state borrow.
     let accepted = unsafe {
-        d3d11::state(device)
+        let state = d3d11::state(device);
+        let tex_token = tex.cast::<c_void>();
+        let tex_is_2d = tex.is_null()
+            || (!state.core.cur_swap_chain.is_null() && tex_token == state.core.swap_target)
+            || state
+                .live_textures
+                .iter()
+                .any(|&live| live.cast::<c_void>() == tex_token);
+        let zs_token = zstencil.cast::<c_void>();
+        let zs_is_live = zstencil.is_null()
+            || (!state.core.cur_swap_chain.is_null() && zs_token == state.core.swap_zs)
+            || state
+                .live_zstencils
+                .iter()
+                .any(|&live| live.cast::<c_void>() == zs_token);
+        let zs_token = if zs_is_live {
+            zs_token
+        } else {
+            ptr::null_mut()
+        };
+        state
             .core
-            .set_render_target(tex.cast(), zstencil.cast(), space)
+            .set_render_target_with_type(tex_token, zs_token, space, tex_is_2d)
     };
     if !accepted {
         log_plain(d3d11::LOG_ERROR, pure::LOG_RENDER_TARGET_NOT_2D);
@@ -2179,28 +2265,25 @@ pub(crate) unsafe fn device_clear(
         return;
     }
     // SAFETY: device is live; scope the reads.
-    let (context, cur_rt, cur_zs, srgb, cur_swap) = unsafe {
+    let (context, cur_rt, cur_zs, srgb) = unsafe {
         let state = d3d11::state(device);
         (
             state.context,
             state.core.cur_render_target,
             state.core.cur_zstencil_buffer,
             state.core.cur_framebuffer_srgb,
-            state.core.cur_swap_chain,
         )
     };
     if clear_flags & pure::GS_CLEAR_COLOR != 0
         && !color.is_null()
         && !cur_rt.is_null()
-        && !cur_swap.is_null()
         && !context.is_null()
     {
-        // SAFETY: `cur_swap` is the live boxed GsSwapChain and the target
-        // token is its embedded target's address.
-        let sc = unsafe { &*cur_swap.cast::<GsSwapChain>() };
-        let target_addr = ptr::addr_of!(sc.state.target).cast::<c_void>();
-        if cur_rt.cast_const() == target_addr {
-            let rtv = pure::select_render_target_view(&sc.state.target, srgb);
+        // SAFETY: device is live; a non-NULL `cur_rt` is either the active
+        // swap chain's embedded target or a live heap `Texture2d`.
+        let fields = unsafe { super::textures::target_fields(d3d11::state(device), cur_rt) };
+        if let Some(fields) = fields {
+            let rtv = pure::select_target_view(&fields, srgb);
             if !rtv.is_null() {
                 // SAFETY: context and rtv are live; vec4 is 4 f32s.
                 unsafe { clear_render_target_view(context, rtv, color.cast::<f32>()) };
@@ -2210,22 +2293,9 @@ pub(crate) unsafe fn device_clear(
     if !cur_zs.is_null() && !context.is_null() {
         let ds_flags = pure::depth_stencil_clear_flags(clear_flags);
         if ds_flags != 0 {
-            let view = if !cur_swap.is_null() {
-                // SAFETY: `cur_swap` is the live boxed GsSwapChain.
-                let sc = unsafe { &*cur_swap.cast::<GsSwapChain>() };
-                let embedded = ptr::addr_of!(sc.state.zs).cast::<c_void>();
-                if cur_zs.cast_const() == embedded {
-                    sc.state.zs.view
-                } else {
-                    // SAFETY: any other non-NULL token is a GsZStencil
-                    // allocated by device_zstencil_create.
-                    unsafe { (*cur_zs.cast::<GsZStencil>()).zs.view }
-                }
-            } else {
-                // SAFETY: with no active swap chain any non-NULL token is
-                // a standalone GsZStencil.
-                unsafe { (*cur_zs.cast::<GsZStencil>()).zs.view }
-            };
+            // SAFETY: device is live; a non-NULL `cur_zs` is either the
+            // active swap chain's embedded zs or a live `GsZStencil`.
+            let view = unsafe { zstencil_view(d3d11::state(device), cur_zs) };
             if !view.is_null() {
                 // SAFETY: context and view are live.
                 unsafe { clear_depth_stencil_view(context, view, ds_flags, depth, stencil) };
