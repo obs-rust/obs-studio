@@ -139,6 +139,7 @@ pub mod source_profiler;
 pub mod source_profiler_procs;
 pub mod source_save;
 pub mod source_type_enum;
+pub mod start_ready_encoder_groups;
 pub mod task_queue;
 pub mod tick_callbacks;
 pub mod tick_sources;

@@ -1,0 +1,4 @@
+# obs-video-start-ready-encoder-groups.c.h (#7407): video_sleep() calls it
+# once per frame inside libobs. Declared in obs-internal.h without EXPORT,
+# so the shim stays hidden the same way.
+obs_video_start_ready_encoder_groups
