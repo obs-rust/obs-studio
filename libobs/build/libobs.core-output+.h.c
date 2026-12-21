@@ -162,7 +162,6 @@
 #include "libobs/obs-video-render-passes-adapter.c.h"
 #include "libobs/obs-video-render-size.c.h"
 #include "libobs/obs-video-scale-effects-fields.c.h"
-#include "libobs/obs-video-start-ready-encoder-groups.c.h"
 #include "libobs/obs-video-stop-requested.c.h"
 #include "libobs/obs-video-tick-callbacks-fields.c.h"
 #include "libobs/obs-video-tick-sources-fields.c.h"
