@@ -10,9 +10,13 @@
 //!   without a lock); on [`crate::async_upload::reanchor`], under
 //!   `audio_buf_mutex`, the frame time, the frame's timestamp,
 //!   `timing_adjust` (their wrapping difference) and `timing_set`. When
-//!   `async_update_texture` is set, `update_async_textures()`, then
+//!   `async_update_texture` is set, `set_async_texture_size()` for the
+//!   frame and, when it returns true, `update_async_textures()`, then
 //!   `async_update_texture` cleared and `async_textures_stale` cleared
-//!   atomically. Then the frame's timestamp again into
+//!   atomically. `obs_source_show_preloaded_video()` can remake the
+//!   textures for another frame between `async_tick()` and the render, so
+//!   the textures are fitted to the frame before the upload reads it
+//!   (obs-rust/obs-studio#7435); the C original does the same. Then the frame's timestamp again into
 //!   `async_last_rendered_ts`, and `obs_source_release_frame()`.
 //! - [`check_to_swap_bgrx_bgra`]: the first texture's color format and the
 //!   frame's format into [`crate::async_upload::bgr_swap`]; on a swap,
@@ -90,6 +94,10 @@ pub trait Host {
     fn async_update_texture(&self, source: Self::Source) -> bool;
     /// `source->async_update_texture = update`.
     fn set_async_update_texture(&self, source: Self::Source, update: bool);
+    /// `set_async_texture_size(source, frame)`: the textures fitted to the
+    /// frame (nothing happens when they already fit); whether the first
+    /// texture exists.
+    fn fit_textures(&self, source: Self::Source, frame: Self::Frame) -> bool;
     /// `update_async_textures(source, frame, source->async_textures,
     /// source->async_texrender)` (the result is not looked at).
     fn update_async_textures(&self, source: Self::Source, frame: Self::Frame);
@@ -125,7 +133,9 @@ pub fn update_async_video<H: Host>(host: &H, source: H::Source) {
     }
 
     if host.async_update_texture(source) {
-        host.update_async_textures(source, frame);
+        if host.fit_textures(source, frame) {
+            host.update_async_textures(source, frame);
+        }
         host.set_async_update_texture(source, false);
         host.set_async_textures_stale(source, false);
     }

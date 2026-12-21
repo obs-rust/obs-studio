@@ -47,7 +47,13 @@ void obs_source_update_async_video(obs_source_t *source)
 			}
 
 			if (source->async_update_texture) {
-				update_async_textures(source, frame, source->async_textures, source->async_texrender);
+				/* obs_source_show_preloaded_video() can remake the
+				 * textures for another frame between async_tick() and
+				 * this render: fit them to this frame before the
+				 * upload reads it (obs-rust/obs-studio#7435). */
+				if (set_async_texture_size(source, frame))
+					update_async_textures(source, frame, source->async_textures,
+							      source->async_texrender);
 				source->async_update_texture = false;
 				os_atomic_set_bool(&source->async_textures_stale, false);
 			}

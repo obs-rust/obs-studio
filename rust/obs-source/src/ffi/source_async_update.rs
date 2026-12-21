@@ -8,7 +8,8 @@
 //! Runs the safe core ([`crate::async_update`]) over the C-owned source:
 //! the fields, `audio_buf_mutex`, the first texture, the frame's fields,
 //! the canvas frame time and the calls (`obs_source_get_frame()`,
-//! `obs_source_release_frame()`, `update_async_textures()`) are one access
+//! `obs_source_release_frame()`, `set_async_texture_size()`,
+//! `update_async_textures()`) are one access
 //! each through the adapters of `obs-source-async-update-fields.c.h`. Like
 //! the C, nothing checks the source: `source_render_video()` passes a live
 //! one, inside the graphics context. Frame pointers cross as they are.
@@ -41,6 +42,7 @@ unsafe extern "C" {
     fn obs_source_async_update_set_timing_set(source: *mut c_void, set: bool);
     fn obs_source_async_update_update_texture(source: *const c_void) -> bool;
     fn obs_source_async_update_set_update_texture(source: *mut c_void, update: bool);
+    fn obs_source_async_update_fit_textures(source: *mut c_void, frame: *const c_void) -> bool;
     fn obs_source_async_update_upload(source: *mut c_void, frame: *const c_void);
     fn obs_source_async_update_set_stale(source: *mut c_void, stale: bool);
     fn obs_source_async_update_set_last_rendered_ts(source: *mut c_void, ts: u64);
@@ -143,6 +145,10 @@ impl Host for Libobs {
     fn set_async_update_texture(&self, source: Source, update: bool) {
         // SAFETY: a live source.
         unsafe { obs_source_async_update_set_update_texture(source.0, update) }
+    }
+    fn fit_textures(&self, source: Source, frame: Frame) -> bool {
+        // SAFETY: a live source, in the graphics context, and its frame.
+        unsafe { obs_source_async_update_fit_textures(source.0, frame.0.as_ptr()) }
     }
     fn update_async_textures(&self, source: Source, frame: Frame) {
         // SAFETY: a live source, in the graphics context, and its frame.

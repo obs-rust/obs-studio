@@ -3367,6 +3367,14 @@ area.
 
 ### Stability
 
+- **Showing a Media Source right after switching it to a taller video.** A
+  Media Source with "Restart playback when source becomes active" whose
+  file changes to a taller video and that is shown at once (for example
+  from an obs-websocket batch) no longer crashes OBS: the frame on screen
+  is drawn into a texture of its own size instead of one made for the
+  new, taller first frame. Fixes upstream obsproject/obs-studio#14359.
+  *All*, pending merge. Issue
+  [#7435](https://github.com/obs-rust/obs-studio/issues/7435).
 - **Looking up a source, canvas, output, encoder or service while it is
   removed.** A plugin, script or obs-websocket request that looks one up by
   name or UUID while OBS is destroying it now gets nothing back, as if it
