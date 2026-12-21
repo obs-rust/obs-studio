@@ -105,6 +105,13 @@ def host_swig(interpreter: Path | None = None) -> Path:
     return Path(found)
 
 
+def host_python() -> Path:
+    """FindPython needs a Linux interpreter matching the target headers even on Python 3.14 runners."""
+    command = ["uv", "run", "--no-project", "--python", TARGET_PYTHON_VERSION, "python", "-c",
+               "import sys; print(sys.executable)"]
+    return Path(subprocess.check_output(command, text=True).strip())
+
+
 def target_python_vars(root: Path) -> dict[str, Path]:
     return {
         "Python_INCLUDE_DIR": root / "include" / f"python{TARGET_PYTHON_VERSION}",
@@ -214,6 +221,7 @@ def prepare_tools(arch: str, toolchain: dict) -> dict[str, Path]:
     return {
         **mach_o_tools(toolchain, directory),
         "SWIG_EXECUTABLE": host_swig(),
+        "Python_EXECUTABLE": host_python(),
         **target_python(arch, ROOT / ".deps"),
     }
 
