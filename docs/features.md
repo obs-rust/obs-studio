@@ -2854,6 +2854,12 @@ area.
   merge. Issue
   [#7268](https://github.com/obs-rust/obs-studio/issues/7268), PR
   [obs-rust/obs-browser#23](https://github.com/obs-rust/obs-browser/pull/23).
+- Plugins that upload DXT-compressed textures (for example HAP video) show
+  their image with the OpenGL renderer instead of black, including textures
+  whose width or height is not a multiple of 4. *Linux, macOS*, pending
+  merge. Issue
+  [#7427](https://github.com/obs-rust/obs-studio/issues/7427), upstream
+  [obsproject/obs-studio#14343](https://github.com/obsproject/obs-studio/issues/14343).
 
 ### Scenes and UI
 

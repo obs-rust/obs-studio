@@ -22,10 +22,14 @@ bool gl_init_face(GLenum target, GLenum type, uint32_t num_levels, GLenum format
 {
 	bool success = true;
 	const uint8_t **data = p_data ? *p_data : NULL;
+	/* size is the first level's; a compressed level's size counts its 4x4
+	 * blocks, partial ones included, so it is not a quarter of the last. */
+	const uint32_t block_bytes = compressed ? size / (((width + 3) / 4) * ((height + 3) / 4)) : 0;
 	uint32_t i;
 
 	for (i = 0; i < num_levels; i++) {
 		if (compressed) {
+			size = ((width + 3) / 4) * ((height + 3) / 4) * block_bytes;
 			gl_clear_errors();
 			glCompressedTexImage2D(target, (GLint)i, (GLenum)internal_format, (GLsizei)width,
 					       (GLsizei)height, 0, (GLsizei)size, data ? *data : NULL);
