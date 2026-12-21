@@ -730,7 +730,7 @@ jobs:
           uv sync --script test/packaged-startup.py --locked
           for mode in fresh migrate-default migrate-custom existing; do
             echo "::group::config mode $mode"
-            uv run --no-project --locked test/packaged-startup.py --app "$RUNNER_TEMP/macos-app/OBS-Studio-Rust.app" --config-dir "$RUNNER_TEMP/config-$mode" --platform macos --config-mode "$mode"
+            uv run --no-project --locked test/packaged-startup.py --app "$RUNNER_TEMP/macos-app/OBS-Studio-Rust.app" --config-dir "$HOME/Library/Application Support/obs-studio-rust" --platform macos --config-mode "$mode"
             echo "::endgroup::"
           done
 
