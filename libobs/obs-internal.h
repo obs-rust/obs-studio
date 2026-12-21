@@ -745,6 +745,7 @@ struct obs_core_video {
 };
 
 extern void add_ready_encoder_group(obs_encoder_t *encoder);
+extern void obs_video_start_ready_encoder_groups(struct obs_core_video *video, uint64_t frame_time);
 
 struct audio_monitor;
 
