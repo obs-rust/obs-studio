@@ -265,6 +265,19 @@ static inline bool gl_get_integer_v(GLenum pname, GLint *params)
 	return gl_success("glGetIntegerv");
 }
 
+/* A block-compressed image (GS_DXT1, GS_DXT3, GS_DXT5) is stored as rows of
+ * 4x4 blocks, a partial block at the right and bottom edges included. A
+ * block holds 16 pixels of bpp bits: 8 bytes for DXT1, 16 for DXT3/DXT5. */
+static inline uint32_t gl_compressed_pitch(enum gs_color_format format, uint32_t width)
+{
+	return (width + 3) / 4 * gs_get_format_bpp(format) * 2;
+}
+
+static inline uint32_t gl_compressed_size(enum gs_color_format format, uint32_t width, uint32_t height)
+{
+	return gl_compressed_pitch(format, width) * ((height + 3) / 4);
+}
+
 extern bool gl_init_face(GLenum target, GLenum type, uint32_t num_levels, GLenum format, GLint internal_format,
 			 bool compressed, uint32_t width, uint32_t height, uint32_t size, const uint8_t ***p_data);
 

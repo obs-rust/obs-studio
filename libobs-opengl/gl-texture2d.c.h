@@ -23,6 +23,8 @@ static bool upload_texture_2d(struct gs_texture_2d *tex, const uint8_t **data)
 	uint32_t tex_size = tex->height * row_size / 8;
 	uint32_t num_levels = tex->base.levels;
 	bool compressed = gs_is_compressed_format(tex->base.format);
+	if (compressed)
+		tex_size = gl_compressed_size(tex->base.format, tex->width, tex->height);
 	bool success;
 
 	if (!num_levels)
@@ -60,8 +62,7 @@ static bool create_pixel_unpack_buffer(struct gs_texture_2d *tex)
 		size = (size + 3) & 0xFFFFFFFC;
 		size *= tex->height;
 	} else {
-		size *= tex->height;
-		size /= 8;
+		size = gl_compressed_size(tex->base.format, tex->width, tex->height);
 	}
 
 	gl_clear_errors();
@@ -197,12 +198,17 @@ bool gs_texture_map(gs_texture_t *tex, uint8_t **ptr, uint32_t *linesize)
 	if (!gl_bind_buffer(GL_PIXEL_UNPACK_BUFFER, tex2d->unpack_buffer))
 		goto fail;
 
+	const bool compressed = gs_is_compressed_format(tex->format);
 	uint32_t stride = tex2d->width * gs_get_format_bpp(tex->format) / 8;
 	stride = (stride + 3) & 0xFFFFFFFC;
+	/* A compressed buffer is rows of 4x4 blocks: report a block row's
+	 * pitch, as D3D11 does. */
+	if (compressed)
+		stride = gl_compressed_pitch(tex->format, tex2d->width);
 
 	/* The dynamic upload replaces the entire image. Compressed storage
 	 * does not use the padded row stride, so keep its whole-buffer map. */
-	const bool discard = glMapBufferRange && !gs_is_compressed_format(tex->format);
+	const bool discard = glMapBufferRange && !compressed;
 	gl_clear_errors();
 	if (discard)
 		*ptr = glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, (GLsizeiptr)stride * tex2d->height,
@@ -240,10 +246,20 @@ void gs_texture_unmap(gs_texture_t *tex)
 
 	/* The storage was specified at creation; update it in place instead
 	 * of re-specifying it every frame (#3191). */
-	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)tex2d->width, (GLsizei)tex2d->height, tex->gl_format,
-			tex->gl_type, 0);
-	if (!gl_success_hot("glTexSubImage2D"))
-		goto failed;
+	if (gs_is_compressed_format(tex->format)) {
+		/* glTexSubImage2D can't fill compressed storage
+		 * (GL_INVALID_OPERATION): hand over the blocks as they are. */
+		glCompressedTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)tex2d->width, (GLsizei)tex2d->height,
+					  tex->gl_internal_format,
+					  (GLsizei)gl_compressed_size(tex->format, tex2d->width, tex2d->height), 0);
+		if (!gl_success_hot("glCompressedTexSubImage2D"))
+			goto failed;
+	} else {
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)tex2d->width, (GLsizei)tex2d->height, tex->gl_format,
+				tex->gl_type, 0);
+		if (!gl_success_hot("glTexSubImage2D"))
+			goto failed;
+	}
 
 	gl_bind_buffer(GL_PIXEL_UNPACK_BUFFER, 0);
 	gl_bind_texture(GL_TEXTURE_2D, 0);
