@@ -154,8 +154,10 @@ function(set_target_properties_obs target)
       add_custom_command(
         TARGET ${target}
         POST_BUILD
-        COMMAND /bin/ln -fs obs-frontend-api.dylib libobs-frontend-api.1.dylib
-        WORKING_DIRECTORY "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/Frameworks"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/Frameworks"
+        COMMAND
+          "${CMAKE_COMMAND}" -E create_symlink obs-frontend-api.dylib
+          "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/Frameworks/libobs-frontend-api.1.dylib"
         COMMENT "Create symlink for legacy obs-frontend-api"
       )
 
@@ -163,7 +165,13 @@ function(set_target_properties_obs target)
         target_add_resource(${target} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/qt.conf")
       endif()
 
-      target_add_resource(${target} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/Assets.xcassets")
+      if(XCODE)
+        target_add_resource(${target} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/Assets.xcassets")
+      else()
+        # No actool off a Mac: ship the icon directly (#7122).
+        target_add_resource(${target} "${CMAKE_SOURCE_DIR}/cmake/macos/resources/AppIcon.icns")
+        set_property(TARGET ${target} PROPERTY XCODE_ATTRIBUTE_INFOPLIST_KEY_CFBundleIconFile AppIcon)
+      endif()
       target_add_resource(${target} "${CMAKE_CURRENT_SOURCE_DIR}/../AUTHORS")
 
       if(TARGET obs-dal-plugin)
@@ -429,7 +437,12 @@ function(_bundle_dependencies target)
 
   set(library_paths)
   set(plugins_list)
-  file(GLOB sdk_library_paths /Applications/Xcode*.app)
+  if(CMAKE_HOST_SYSTEM_NAME STREQUAL Darwin)
+    file(GLOB sdk_library_paths /Applications/Xcode*.app)
+  else()
+    # Cross build (#7122): the SDK is not under /Applications.
+    set(sdk_library_paths "${CMAKE_OSX_SYSROOT}")
+  endif()
   set(system_library_path "/usr/lib/")
 
   foreach(library IN LISTS found_dependencies)
@@ -457,7 +470,11 @@ function(_bundle_dependencies target)
       if(is_system_framework OR is_xcode_framework)
         continue()
       elseif(is_framework)
-        file(REAL_PATH "../../.." library_location BASE_DIRECTORY "${imported_location}")
+        if(CMAKE_CROSSCOMPILING)
+          string(REGEX REPLACE "([.]framework)/.*$" "\\1" library_location "${imported_location}")
+        else()
+          file(REAL_PATH "../../.." library_location BASE_DIRECTORY "${imported_location}")
+        endif()
       elseif(NOT library_type STREQUAL "STATIC_LIBRARY")
         if(NOT imported_location MATCHES ".+\\.a")
           set(library_location "${imported_location}")
@@ -483,10 +500,12 @@ function(_bundle_dependencies target)
     set(plugin_base_dir "${plugin_path}/../")
     cmake_path(SET plugin_stem_dir NORMALIZE "${plugin_base_dir}")
     cmake_path(RELATIVE_PATH plugin_path BASE_DIRECTORY "${plugin_stem_dir}" OUTPUT_VARIABLE plugin_file_name)
+    cmake_path(GET plugin FILENAME plugin_name)
+    set_property(TARGET ${target} APPEND PROPERTY OBS_QT_PLUGINS "${plugin_file_name}/${plugin_name}")
     target_sources(${target} PRIVATE "${plugin}")
     set_source_files_properties(
       "${plugin}"
-      PROPERTIES MACOSX_PACKAGE_LOCATION "plugins/${plugin_file_name}" XCODE_FILE_ATTRIBUTES "CodeSignOnCopy"
+      PROPERTIES MACOSX_PACKAGE_LOCATION "PlugIns/${plugin_file_name}" XCODE_FILE_ATTRIBUTES "CodeSignOnCopy"
     )
     source_group("Qt plugins" FILES "${plugin}")
   endforeach()

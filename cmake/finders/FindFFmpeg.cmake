@@ -128,7 +128,7 @@ macro(FFmpeg_find_component component)
   list(GET component_${component} 1 component_name)
   list(GET component_${component} 2 component_header)
 
-  if(NOT CMAKE_HOST_SYSTEM_NAME MATCHES "Windows")
+  if(NOT CMAKE_SYSTEM_NAME MATCHES "Windows")
     find_package(PkgConfig QUIET)
     if(PKG_CONFIG_FOUND)
       pkg_search_module(PC_FFmpeg_${component} QUIET ${component_libname})
@@ -145,7 +145,7 @@ macro(FFmpeg_find_component component)
 
   ffmpeg_check_version()
 
-  if(CMAKE_HOST_SYSTEM_NAME MATCHES "Windows")
+  if(CMAKE_SYSTEM_NAME MATCHES "Windows")
     find_library(
       FFmpeg_${component}_IMPLIB
       NAMES ${component_libname} ${component_name}
@@ -240,9 +240,9 @@ endmacro()
 
 # FFmpeg_set_soname: Set SONAME property on imported library targets
 macro(FFmpeg_set_soname)
-  if(CMAKE_HOST_SYSTEM_NAME MATCHES "Darwin")
+  if(CMAKE_SYSTEM_NAME MATCHES "Darwin")
     execute_process(
-      COMMAND sh -c "otool -D '${FFmpeg_${component}_LIBRARY}' | grep -v '${FFmpeg_${component}_LIBRARY}'"
+      COMMAND sh -c "'${CMAKE_OTOOL}' -D '${FFmpeg_${component}_LIBRARY}' | grep -v '${FFmpeg_${component}_LIBRARY}'"
       OUTPUT_VARIABLE _output
       RESULT_VARIABLE _result
     )
@@ -250,7 +250,7 @@ macro(FFmpeg_set_soname)
     if(_result EQUAL 0 AND _output MATCHES "^@rpath/")
       set_property(TARGET FFmpeg::${component} PROPERTY IMPORTED_SONAME "${_output}")
     endif()
-  elseif(CMAKE_HOST_SYSTEM_NAME MATCHES "Linux|FreeBSD")
+  elseif(CMAKE_SYSTEM_NAME MATCHES "Linux|FreeBSD")
     execute_process(
       COMMAND sh -c "objdump -p '${FFmpeg_${component}_LIBRARY}' | grep SONAME"
       OUTPUT_VARIABLE _output
@@ -300,9 +300,9 @@ list(REMOVE_DUPLICATES FFmpeg_INCLUDE_DIRS)
 list(REMOVE_DUPLICATES FFmpeg_LIBRARIES)
 list(REMOVE_DUPLICATES FFmpeg_DEFINITIONS)
 
-if(CMAKE_HOST_SYSTEM_NAME MATCHES "Darwin|Windows")
+if(CMAKE_SYSTEM_NAME MATCHES "Darwin|Windows")
   set(FFmpeg_ERROR_REASON "Ensure that obs-deps is provided as part of CMAKE_PREFIX_PATH.")
-elseif(CMAKE_HOST_SYSTEM_NAME MATCHES "Linux|FreeBSD")
+elseif(CMAKE_SYSTEM_NAME MATCHES "Linux|FreeBSD")
   set(FFmpeg_ERROR_REASON "Ensure that required FFmpeg libraries are installed on the system.")
 endif()
 

@@ -16,16 +16,23 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CROSS = (ROOT / "cmake/cross/CMakeLists.txt").read_text(encoding="utf-8")
+HOST_QT = (ROOT / "cmake/cross/host-qt.cmake").read_text(encoding="utf-8")
 WORKFLOW = (ROOT / ".github/workflows/build-project.yaml").read_text(encoding="utf-8")
 
 
 def cross_pin(name: str) -> str:
-    m = re.search(rf"^set\(OBS_CROSS_HOST_QT_{name} (\S+)\)$", CROSS, re.M)
-    assert m, f"cmake/cross/CMakeLists.txt sets no OBS_CROSS_HOST_QT_{name}"
+    m = re.search(rf"^set\(OBS_CROSS_HOST_QT_{name} (\S+)\)$", HOST_QT, re.M)
+    assert m, f"cmake/cross/host-qt.cmake sets no OBS_CROSS_HOST_QT_{name}"
     return m[1]
 
 
 class CrossQtTest(unittest.TestCase):
+    def test_mac_app_provisions_the_same_host_tools_in_a_clean_checkout(self):
+        defaults = (ROOT / "cmake/macos/defaults.cmake").read_text()
+        for text in (CROSS, defaults):
+            self.assertIn("cross/host-qt.cmake", text)
+            self.assertIn("_obs_cross_uic(", text)
+
     def test_host_qt_matches_the_workflow_pin(self):
         for name in ("TAG", "ASSET", "SHA256"):
             with self.subTest(name=name):

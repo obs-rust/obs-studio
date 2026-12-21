@@ -15,16 +15,6 @@ SPEC.loader.exec_module(IDENTITY)
 
 
 class NativeCacheIdentityTest(unittest.TestCase):
-    def test_macos_identity_changes_with_selected_sdk_or_compiler(self):
-        versions = {'xcode': 'Xcode 26.5\nBuild version 17F10', 'compiler': 'Apple clang version 18.0.0',
-                    'sdk': '26.5', 'sdk_build': '26F10'}
-        with mock.patch.object(IDENTITY, 'tool_versions', return_value=versions):
-            first = IDENTITY.capture('macos', 'arm64', 'RelWithDebInfo')
-        for field in versions:
-            with self.subTest(field=field), mock.patch.object(IDENTITY, 'tool_versions', return_value=dict(versions, **{field: 'changed'})):
-                self.assertNotEqual(IDENTITY.capture('macos', 'arm64', 'RelWithDebInfo'), first)
-        self.assertEqual(set(first), {'platform', 'architecture', 'configuration', 'compiler', 'sdk', 'cache_format'})
-
     def test_windows_inventory_and_compiler_content_invalidate_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -79,11 +69,17 @@ class NativeCacheIdentityTest(unittest.TestCase):
             self.assertEqual(report['runner_image_os'], 'win25-vs2026')
 
     def test_configuration_and_architecture_are_explicit(self):
-        versions = {'xcode': '26.5', 'compiler': 'clang18', 'sdk': '26.5', 'sdk_build': '26F10'}
-        with mock.patch.object(IDENTITY, 'tool_versions', return_value=versions):
-            first = IDENTITY.capture('macos', 'arm64', 'Release')
-            self.assertNotEqual(first, IDENTITY.capture('macos', 'x86_64', 'Release'))
-            self.assertNotEqual(first, IDENTITY.capture('macos', 'arm64', 'RelWithDebInfo'))
+        with tempfile.TemporaryDirectory() as directory:
+            compiler = Path(directory) / 'cl.exe'
+            compiler.write_bytes(b'compiler')
+            versions = {'visual_studio': '18.1', 'default_tools': '14.50', 'available_tools': ['14.50'],
+                        'sdk_versions': ['10.0.26100.0'], 'compiler_path': str(compiler)}
+            with mock.patch.object(IDENTITY, 'tool_versions', return_value=versions):
+                first = IDENTITY.capture('windows', 'x64', 'Release')
+                self.assertNotEqual(first, IDENTITY.capture('windows', 'arm64', 'Release'))
+                self.assertNotEqual(first, IDENTITY.capture('windows', 'x64', 'RelWithDebInfo'))
+            with self.assertRaises(ValueError):
+                IDENTITY.capture('macos', 'arm64', 'Release')
         with self.assertRaises(ValueError):
             IDENTITY.capture('linux', 'x86_64', 'Release')
 

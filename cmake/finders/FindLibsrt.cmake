@@ -45,9 +45,9 @@ endif()
 
 # libsrt_set_soname: Set SONAME on imported library target
 macro(libsrt_set_soname)
-  if(CMAKE_HOST_SYSTEM_NAME MATCHES "Darwin")
+  if(CMAKE_SYSTEM_NAME MATCHES "Darwin")
     execute_process(
-      COMMAND sh -c "otool -D '${Libsrt_LIBRARY}' | grep -v '${Libsrt_LIBRARY}'"
+      COMMAND sh -c "'${CMAKE_OTOOL}' -D '${Libsrt_LIBRARY}' | grep -v '${Libsrt_LIBRARY}'"
       OUTPUT_VARIABLE _output
       RESULT_VARIABLE _result
     )
@@ -55,7 +55,7 @@ macro(libsrt_set_soname)
     if(_result EQUAL 0 AND _output MATCHES "^@rpath/")
       set_property(TARGET Libsrt::Libsrt PROPERTY IMPORTED_SONAME "${_output}")
     endif()
-  elseif(CMAKE_HOST_SYSTEM_NAME MATCHES "Linux|FreeBSD")
+  elseif(CMAKE_SYSTEM_NAME MATCHES "Linux|FreeBSD")
     execute_process(
       COMMAND sh -c "objdump -p '${Libsrt_LIBRARY}' | grep SONAME"
       OUTPUT_VARIABLE _output
@@ -110,9 +110,9 @@ find_library(
   DOC "Libsrt location"
 )
 
-if(CMAKE_HOST_SYSTEM_NAME MATCHES "Darwin|Windows")
+if(CMAKE_SYSTEM_NAME MATCHES "Darwin|Windows")
   set(Libsrt_ERROR_REASON "Ensure that obs-deps is provided as part of CMAKE_PREFIX_PATH.")
-elseif(CMAKE_HOST_SYSTEM_NAME MATCHES "Linux|FreeBSD")
+elseif(CMAKE_SYSTEM_NAME MATCHES "Linux|FreeBSD")
   set(Libsrt_ERROR_REASON "Ensure libsrt libraries are available in local library paths.")
 endif()
 

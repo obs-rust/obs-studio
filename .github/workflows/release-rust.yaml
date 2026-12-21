@@ -84,6 +84,7 @@ jobs:
       skip: ${{ steps.check.outputs.skip }}
       repair: ${{ steps.check.outputs.repair }}
       verify_only: ${{ steps.check.outputs.verify_only }}
+      macos_sign: ${{ steps.sign.outputs.macos_sign }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -126,6 +127,17 @@ jobs:
             echo "sha=$GITHUB_SHA"
             echo "$decision"
           } >>"$GITHUB_OUTPUT"
+
+      # The one macOS job that signs and notarizes runs only where the org secrets exist (#7124).
+      - id: sign
+        env:
+          SKIP: ${{ steps.check.outputs.skip }}
+        run: |
+          if [ "$SKIP" != true ] && [ "$GITHUB_REPOSITORY" = obs-rust/obs-studio ]; then
+            echo "macos_sign=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "macos_sign=false" >>"$GITHUB_OUTPUT"
+          fi
 
       - name: Refuse a version behind the newest stable 🧮
         # The nightly tag is <crate>-beta.<date> and the stable is <crate>, both
@@ -171,7 +183,7 @@ jobs:
             runner: ubuntu-26.04
             target: x86_64
           - os: macos
-            runner: macos-26
+            runner: ubuntu-26.04
             target: arm64
           # Intel Macs (#628): cross-built on the arm64 runner, as the gate does.
           - os: macos
@@ -205,7 +217,7 @@ jobs:
           persist-credentials: false
 
       - name: Select Xcode 🍏
-        if: matrix.os == 'macos'
+        if: matrix.os == 'macos' && matrix.target == 'x86_64'
         run: |
           sudo xcode-select --switch /Applications/Xcode_26.5.app/Contents/Developer
           # The macOS CI preset points Xcode's compilation cache at $XCODE_CAS_PATH.
@@ -246,7 +258,7 @@ jobs:
           & (Join-Path $CcacheHome 'ccache.exe') --zero-stats
 
       - name: Set Up Code Signing 🔑
-        if: matrix.os == 'macos'
+        if: matrix.os == 'macos' && matrix.target == 'x86_64'
         id: codesign
         uses: ./.github/actions/setup-macos-codesigning
         with:
@@ -309,7 +321,24 @@ jobs:
         if: matrix.os == 'windows' && matrix.target == 'arm64'
         run: soldr rustup target add aarch64-pc-windows-msvc
 
+      # The arm64 macOS app is cross-built on Linux (#7124): ld64.lld ad-hoc signs at link time and the
+      # macos_sign job below is the only job that signs it with the Developer ID.
+      - name: Install Linux build dependencies for the macOS app 🐧
+        if: matrix.os == 'macos' && matrix.target == 'arm64'
+        run: |
+          sudo -E "$(command -v uv)" run --no-project ci/host_apt_mirrors.py
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y --no-install-recommends cmake ninja-build pkg-config uuid-dev libglib2.0-dev libxkbcommon-dev libncurses6 libtinfo6 libsqlite3-0 llvm
+
+      - name: Cross-build OBS-Studio-Rust for macOS on Linux 🧱
+        if: matrix.os == 'macos' && matrix.target == 'arm64'
+        run: >-
+          uv run --no-project --with cmake==4.1.3 --with ninja==1.13.0
+          ci/macos_app_build.py --arch arm64 --config RelWithDebInfo --rust-libobs ON
+          --output "$RUNNER_TEMP/macos-app"
+
       - name: Build OBS-Studio-Rust 🧱
+        if: matrix.os != 'macos' || matrix.target == 'x86_64'
         uses: ./.github/actions/build-obs
         with:
           rustLibobs: 'ON'
@@ -343,6 +372,7 @@ jobs:
           if-no-files-found: error
 
       - name: Package OBS-Studio-Rust 📀
+        if: matrix.os != 'macos' || matrix.target == 'x86_64'
         uses: ./.github/actions/package-obs
         with:
           target: ${{ matrix.target }}
@@ -505,6 +535,7 @@ jobs:
           if ( $LASTEXITCODE -ne 0 ) { throw 'repacking the signed package failed' }
 
       - name: Collect and verify 🔎
+        if: matrix.os != 'macos' || matrix.target != 'arm64'
         shell: bash
         env:
           OS: ${{ matrix.os }}
@@ -594,8 +625,61 @@ jobs:
           ls -la pkg
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: matrix.os != 'macos' || matrix.target != 'arm64'
         with:
           name: obs-studio-rust-${{ matrix.os }}-${{ matrix.target }}
+          path: pkg/
+          retention-days: 14
+
+      # arm64 macOS: the Linux gate (ci/macos_app_bundle.py verify, run again here on the unpacked tarball)
+      # and the Rust-in-libobs check. The DMG does not exist yet: macos_sign builds, signs and notarizes it.
+      - name: Collect and verify the macOS app 🔎
+        if: matrix.os == 'macos' && matrix.target == 'arm64'
+        shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/macos-app"
+          (cd "$out" && sha256sum -c OBS-Studio-Rust-arm64.app.tar.gz.sha256)
+          unpacked="$RUNNER_TEMP/macos-unpacked"
+          mkdir -p "$unpacked"
+          tar -xzf "$out/OBS-Studio-Rust-arm64.app.tar.gz" -C "$unpacked"
+          uv run --no-project ci/macos_app_bundle.py verify "$unpacked/OBS-Studio-Rust.app" --arch arm64 \
+            --inventory ci/fixtures/macos-app-inventory-arm64.json --sign-manifest "$out/sign-manifest.json" \
+            --version "$VERSION"
+          lib="$unpacked/OBS-Studio-Rust.app/Contents/Frameworks/libobs.framework/Versions/A/libobs"
+          [ -f "$lib" ] || { echo "::error::libobs was not built"; exit 1; }
+          grep -a -q '/rustc/' "$lib" || { echo "::error::no Rust code in $lib"; exit 1; }
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: matrix.os == 'macos' && matrix.target == 'arm64'
+        with:
+          name: obs-studio-rust-macos-arm64-app
+          path: |
+            ${{ runner.temp }}/macos-app/OBS-Studio-Rust-arm64.app.tar.gz
+            ${{ runner.temp }}/macos-app/OBS-Studio-Rust-arm64.app.tar.gz.sha256
+            ${{ runner.temp }}/macos-app/sign-manifest.json
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+      # A fork has no signing secrets: it ships the ad-hoc app as a .tar.xz.
+      - name: Pack the ad-hoc macOS app for a fork 📦
+        if: matrix.os == 'macos' && matrix.target == 'arm64' && needs.check.outputs.macos_sign != 'true'
+        shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p pkg
+          tar -xzf "$RUNNER_TEMP/macos-app/OBS-Studio-Rust-arm64.app.tar.gz" -C "$RUNNER_TEMP"
+          XZ_OPT=-T0 tar -cJf "pkg/OBS-Studio-Rust-$VERSION-macos-arm64.tar.xz" -C "$RUNNER_TEMP" OBS-Studio-Rust.app
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: matrix.os == 'macos' && matrix.target == 'arm64' && needs.check.outputs.macos_sign != 'true'
+        with:
+          name: obs-studio-rust-macos-arm64
           path: pkg/
           retention-days: 14
 
@@ -769,10 +853,76 @@ jobs:
           path: msi-logs/
           retention-days: 7
 
+  # The only macOS job that modifies an artifact, and it compiles nothing (#7124): it signs the Linux-built app
+  # from sign-manifest.json, packages the DMG, notarizes and staples it, all with Apple's own tools
+  # (ci/macos_sign.py). Daily betas, stable releases, repair and verify_only all run it, as they were signed before.
+  macos_sign:
+    timeout-minutes: 45
+    name: Sign and notarize macOS 🔏
+    needs: [check, build]
+    if: needs.check.outputs.macos_sign == 'true'
+    # Same environment as `build`, where these secrets were read before the signing moved here.
+    environment: bouf
+    runs-on: macos-26
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          persist-credentials: false
+          # The helper entitlement plists live in the pinned obs-browser submodule.
+          submodules: true
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          save-cache: ${{ github.ref == 'refs/heads/master' }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: obs-studio-rust-macos-*-app
+          path: macos-app
+      - name: Set Up Code Signing 🔑
+        id: codesign
+        uses: ./.github/actions/setup-macos-codesigning
+        with:
+          codesignIdentity: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          codesignCertificate: ${{ secrets.MACOS_SIGNING_CERT }}
+          certificatePassword: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
+          keychainPassword: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+          notarizationUser: ${{ secrets.MACOS_NOTARIZATION_USERNAME }}
+          notarizationPassword: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}
+      - name: Unpack and verify the Linux-built app 📦
+        run: uv run --no-project ci/macos_sign.py unpack --artifacts macos-app --work "$RUNNER_TEMP/macos-sign"
+      - name: Sign every code item, inside-out ✍️
+        env:
+          CODESIGN_IDENT: ${{ steps.codesign.outputs.codesignIdent }}
+          # A Linux-built app embeds no provisioning profile; the step refuses one that is configured.
+          MACOS_SIGNING_PROVISIONING_PROFILE: ${{ secrets.MACOS_SIGNING_PROVISIONING_PROFILE }}
+        run: uv run --no-project ci/macos_sign.py sign --work "$RUNNER_TEMP/macos-sign"
+      - name: Build and sign the DMG 💿
+        env:
+          CODESIGN_IDENT: ${{ steps.codesign.outputs.codesignIdent }}
+        run: uv run --no-project ci/macos_sign.py dmg --work "$RUNNER_TEMP/macos-sign" --version "$VERSION"
+      - name: Notarize, staple and assess 🍎
+        env:
+          CODESIGN_IDENT: ${{ steps.codesign.outputs.codesignIdent }}
+          MACOS_NOTARIZATION_USERNAME: ${{ secrets.MACOS_NOTARIZATION_USERNAME }}
+          MACOS_NOTARIZATION_PASSWORD: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}
+        run: uv run --no-project ci/macos_sign.py notarize --work "$RUNNER_TEMP/macos-sign"
+      - name: Check the volume name and version 🔎
+        run: uv run --no-project ci/macos_sign.py check --work "$RUNNER_TEMP/macos-sign" --version "$VERSION" --output pkg
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: obs-studio-rust-macos-arm64
+          path: pkg/
+          retention-days: 14
+          if-no-files-found: error
+
   macos_smoke:
     timeout-minutes: 30
     name: Native macOS ${{ matrix.target }} DMG startup 🧪
-    needs: [check, build]
+    needs: [check, build, macos_sign]
     if: always() && needs.check.result == 'success' && needs.check.outputs.skip != 'true'
     strategy:
       fail-fast: false
@@ -849,7 +999,7 @@ jobs:
   release:
     timeout-minutes: 30
     name: Publish pre-release 🚀
-    needs: [check, gate, build, appimage, windows_arm64_smoke, windows_msi, macos_smoke]
+    needs: [check, gate, build, appimage, windows_arm64_smoke, windows_msi, macos_sign, macos_smoke]
     # Only a complete release: the full gate and every platform build (and the
     # AppImage with its tests) must have succeeded (#622). Nothing ships partially.
     if: >-
@@ -860,6 +1010,7 @@ jobs:
       && needs.windows_arm64_smoke.result == 'success'
       && needs.windows_msi.result == 'success'
       && needs.macos_smoke.result == 'success'
+      && (needs.check.outputs.macos_sign != 'true' || needs.macos_sign.result == 'success')
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -1006,7 +1157,7 @@ jobs:
   # never fails on it.
   nightly_feed:
     name: Nightly update feed 🌙
-    needs: [check, release]
+    needs: [check, release, macos_sign]
     if: >-
       always() && needs.release.result == 'success'
       && needs.check.outputs.verify_only != 'true'

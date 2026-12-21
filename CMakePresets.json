@@ -126,6 +126,40 @@
       }
     },
     {
+      "name": "macos-cross",
+      "displayName": "macOS (Linux cross build)",
+      "description": "Ninja cross build of the macOS app on Linux with soldr's Darwin toolchain (ci/macos_app_build.py); ad-hoc signed, no team, no provisioning profile",
+      "inherits": ["environmentVars"],
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build_macos",
+      "cacheVariables": {
+        "CMAKE_SYSTEM_NAME": {"type": "STRING", "value": "Darwin"},
+        "CMAKE_CXX_SCAN_FOR_MODULES": false,
+        "ENABLE_VST3": true,
+        "CMAKE_OSX_DEPLOYMENT_TARGET": {"type": "STRING", "value": "13.0"},
+        "OBS_CODESIGN_IDENTITY": {"type": "STRING", "value": "-"},
+        "OBS_CODESIGN_TEAM": {"type": "STRING", "value": ""},
+        "OBS_PROVISIONING_PROFILE": {"type": "STRING", "value": ""},
+        "VIRTUALCAM_DEVICE_UUID": {"type": "STRING", "value": "7626645E-4425-469E-9D8B-97E0FA59AC75"},
+        "VIRTUALCAM_SINK_UUID": {"type": "STRING", "value": "A3F16177-7044-4DD8-B900-72E2419F7A9A"},
+        "VIRTUALCAM_SOURCE_UUID": {"type": "STRING", "value": "A8D7B8AA-65AD-4D21-9C42-66480DBFA8E1"},
+        "SPARKLE_APPCAST_URL": {"type": "STRING", "value": "https://github.com/obs-rust/obs-studio/releases/latest/download/updates_$env{OBS_MACOS_ARCH}_v2.xml"},
+        "SPARKLE_PUBLIC_KEY": {"type": "STRING", "value": "x7PaevvHxyhTaZdEFDhjr6+SqKf631gWXuIHowm6D3I="},
+        "ENABLE_BROWSER": true
+      }
+    },
+    {
+      "name": "macos-cross-ci",
+      "displayName": "macOS (Linux cross build, CI)",
+      "description": "CI variant of macos-cross",
+      "inherits": ["macos-cross"],
+      "warnings": {"dev": true, "deprecated": true},
+      "cacheVariables": {
+        "CMAKE_COMPILE_WARNING_AS_ERROR": true,
+        "OBS_RELWITHDEBINFO_IPO": true
+      }
+    },
+    {
       "name": "ubuntu",
       "displayName": "Ubuntu",
       "description": "obs-studio for Ubuntu",

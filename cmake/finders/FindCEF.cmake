@@ -86,7 +86,7 @@ else()
   set(CEF_VERSION 0.0.0)
 endif()
 
-if(CMAKE_HOST_SYSTEM_NAME STREQUAL Windows)
+if(CMAKE_SYSTEM_NAME STREQUAL Windows)
   find_library(
     CEF_IMPLIB_RELEASE
     NAMES cef.lib libcef.lib
@@ -126,7 +126,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL Windows)
     PATHS "${CEF_ROOT_DIR}/build/libcef_dll/Debug" "${CEF_ROOT_DIR}/build/libcef_dll_wrapper/Debug"
     DOC "Chromium Embedded Framework static library wrapper (debug)."
   )
-elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL Darwin)
+elseif(CMAKE_SYSTEM_NAME STREQUAL Darwin)
   find_library(
     CEF_LIBRARY_RELEASE
     NAMES "Chromium Embedded Framework"
@@ -154,7 +154,7 @@ elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL Darwin)
     PATHS "${CEF_ROOT_DIR}/build/libcef_dll/Debug" "${CEF_ROOT_DIR}/build/libcef_dll_wrapper/Debug"
     DOC "Chromium Embedded Framework static library wrapper (debug)."
   )
-elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL Linux)
+elseif(CMAKE_SYSTEM_NAME STREQUAL Linux)
   find_library(
     CEF_LIBRARY_RELEASE
     NAMES libcef.so

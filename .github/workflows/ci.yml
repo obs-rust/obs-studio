@@ -503,8 +503,6 @@ jobs:
         include:
           - {platform: windows, architecture: x64}
           - {platform: windows, architecture: arm64}
-          - {platform: macos, architecture: arm64}
-          - {platform: macos, architecture: x86_64}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:

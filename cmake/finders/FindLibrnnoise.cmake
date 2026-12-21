@@ -45,9 +45,9 @@ endif()
 
 # librrnoise_set_soname: Set SONAME on imported library target
 macro(librnnoise_set_soname)
-  if(CMAKE_HOST_SYSTEM_NAME MATCHES "Darwin")
+  if(CMAKE_SYSTEM_NAME MATCHES "Darwin")
     execute_process(
-      COMMAND sh -c "otool -D '${Librnnoise_LIBRARY}' | grep -v '${Librnnoise_LIBRARY}'"
+      COMMAND sh -c "'${CMAKE_OTOOL}' -D '${Librnnoise_LIBRARY}' | grep -v '${Librnnoise_LIBRARY}'"
       OUTPUT_VARIABLE _output
       RESULT_VARIABLE _result
     )
@@ -55,7 +55,7 @@ macro(librnnoise_set_soname)
     if(_result EQUAL 0 AND _output MATCHES "^@rpath/")
       set_property(TARGET Librnnoise::Librnnoise PROPERTY IMPORTED_SONAME "${_output}")
     endif()
-  elseif(CMAKE_HOST_SYSTEM_NAME MATCHES "Linux|FreeBSD")
+  elseif(CMAKE_SYSTEM_NAME MATCHES "Linux|FreeBSD")
     execute_process(
       COMMAND sh -c "objdump -p '${Librnnoise_LIBRARY}' | grep SONAME"
       OUTPUT_VARIABLE _output
@@ -97,9 +97,9 @@ find_library(
   DOC "Librnnoise location"
 )
 
-if(CMAKE_HOST_SYSTEM_NAME MATCHES "Darwin|Windows")
+if(CMAKE_SYSTEM_NAME MATCHES "Darwin|Windows")
   set(Librnnoise_ERROR_REASON "Ensure that obs-deps is provided as part of CMAKE_PREFIX_PATH.")
-elseif(CMAKE_HOST_SYSTEM_NAME MATCHES "Linux|FreeBSD")
+elseif(CMAKE_SYSTEM_NAME MATCHES "Linux|FreeBSD")
   set(Librnnoise_ERROR_REASON "Ensure librnnoise libraries are available in local libary paths.")
 endif()
 

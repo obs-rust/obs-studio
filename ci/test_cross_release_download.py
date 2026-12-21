@@ -138,9 +138,9 @@ class CrossReleaseDownloadTest(unittest.TestCase):
         self.assertNotIn(TOKEN, result.stdout + result.stderr)
 
     def test_cross_lists_fetch_the_host_qt_through_the_helper(self):
-        lists = (ROOT / "cmake/cross/CMakeLists.txt").read_text(encoding="utf-8")
+        lists = (ROOT / "cmake/cross/host-qt.cmake").read_text(encoding="utf-8")
         self.assertTrue("include(${CMAKE_CURRENT_LIST_DIR}/release-download.cmake)" in lists,
-                        "cmake/cross/CMakeLists.txt does not include release-download.cmake")
+                        "cmake/cross/host-qt.cmake does not include release-download.cmake")
         self.assertTrue("obs_cross_release_download(" in lists,
                         "the host Qt is not fetched with obs_cross_release_download()")
         self.assertFalse("releases/download/${OBS_CROSS_HOST_QT_TAG}" in lists,

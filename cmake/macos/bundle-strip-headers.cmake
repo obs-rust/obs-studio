@@ -1,0 +1,10 @@
+# Strip development files from embedded frameworks, leaving the version tree intact.
+cmake_minimum_required(VERSION 3.28)
+file(GLOB versions LIST_DIRECTORIES TRUE "${ROOT}/Versions/*")
+foreach(directory IN ITEMS "${ROOT}" ${versions})
+  if(IS_DIRECTORY "${directory}" AND NOT IS_SYMLINK "${directory}")
+    foreach(name IN ITEMS Headers PrivateHeaders Modules)
+      file(REMOVE_RECURSE "${directory}/${name}")
+    endforeach()
+  endif()
+endforeach()

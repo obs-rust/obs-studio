@@ -38,11 +38,13 @@ function(_check_dependencies_macos)
 
   _check_dependencies(${dependencies_list})
 
-  execute_process(
-    COMMAND "xattr" -r -d com.apple.quarantine "${dependencies_dir}/${destination}"
-    RESULT_VARIABLE result
-    COMMAND_ERROR_IS_FATAL ANY
-  )
+  if(CMAKE_HOST_SYSTEM_NAME STREQUAL Darwin)
+    execute_process(
+      COMMAND "xattr" -r -d com.apple.quarantine "${dependencies_dir}/${destination}"
+      RESULT_VARIABLE result
+      COMMAND_ERROR_IS_FATAL ANY
+    )
+  endif()
 endfunction()
 
 _check_dependencies_macos()

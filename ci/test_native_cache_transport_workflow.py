@@ -13,7 +13,7 @@ class TransportWorkflowTest(unittest.TestCase):
         build = (ROOT / '.github/workflows/build-project.yaml').read_text()
         job = build.split('  native-cache-transport:\n', 1)[1]
         self.assertIn("github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.native-cache-transport-probe", job)
-        self.assertIn('needs: [macos-build, windows-build]', job)
+        self.assertIn('needs: [windows-build]', job)
         self.assertIn('contents: write', job)
         self.assertIn('cancel-in-progress: false', job)
         self.assertIn('fail-fast: false', job)
@@ -53,7 +53,7 @@ class TransportWorkflowTest(unittest.TestCase):
 
     def test_qualification_seed_is_profile_bound_and_uploaded_once(self):
         build = (ROOT / '.github/workflows/build-project.yaml').read_text()
-        for platform, boundary in (('macos', '\n  ubuntu-build:'), ('windows', '\n  # zackees/ci.yml GATE-008')):
+        for platform, boundary in (('windows', '\n  # zackees/ci.yml GATE-008'),):
             job = build.split('  ' + platform + '-build:\n', 1)[1].split(boundary, 1)[0]
             self.assertIn('id: native-seed', job)
             self.assertIn('ci/native_cache_seed.py', job)
@@ -77,7 +77,7 @@ class TransportWorkflowTest(unittest.TestCase):
             # Remaining fields are read from the complete input block below.
             self.assertTrue(setting)
             self.assertIn('default: false', text.split('      native-cache-transport-probe:\n', 1)[1].split('\n      native-cache-probe:', 1)[0])
-        for platform, boundary in (('macos', '\n  ubuntu-build:'), ('windows', '\n  # zackees/ci.yml GATE-008')):
+        for platform, boundary in (('windows', '\n  # zackees/ci.yml GATE-008'),):
             job = build.split('  ' + platform + '-build:\n', 1)[1].split(boundary, 1)[0]
             self.assertIn('inputs.native-cache-transport-probe', job)
             self.assertIn('ci/native_cache_identity.py', job)

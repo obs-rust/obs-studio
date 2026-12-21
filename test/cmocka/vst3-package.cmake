@@ -2,7 +2,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/vst3-test-targets.cmake)
 
 set(_vst3_probe "${CMAKE_BINARY_DIR}/vst3-probe")
 if(OS_MACOS)
-  # These two test binaries are signed ad hoc after staging.
+  # Xcode signs after staging. The Linux linker already applies ad hoc signatures.
   set_target_properties(test_vst3_host vst3-test-gain PROPERTIES XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED NO)
   set_target_properties(
     vst3-test-gain
@@ -21,21 +21,23 @@ if(OS_MACOS)
     "$<TARGET_BUNDLE_DIR:vst3-test-gain>"
     "${_vst3_fixture_contents}"
   )
-  set(
-    _vst3_sign_probe
-    COMMAND
-    /usr/bin/codesign
-    --force
-    --sign
-    -
-    "${_vst3_probe}/$<TARGET_FILE_NAME:test_vst3_host>"
-    COMMAND
-    /usr/bin/codesign
-    --force
-    --sign
-    -
-    "${_vst3_fixture_contents}"
-  )
+  if(XCODE)
+    set(
+      _vst3_sign_probe
+      COMMAND
+      /usr/bin/codesign
+      --force
+      --sign
+      -
+      "${_vst3_probe}/$<TARGET_FILE_NAME:test_vst3_host>"
+      COMMAND
+      /usr/bin/codesign
+      --force
+      --sign
+      -
+      "${_vst3_fixture_contents}"
+    )
+  endif()
 else()
   set(_vst3_fixture_contents "${_vst3_probe}/OBSFixture.vst3/Contents/x86_64-win")
   set(
