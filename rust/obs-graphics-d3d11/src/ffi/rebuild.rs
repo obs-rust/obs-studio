@@ -90,6 +90,8 @@ fn release_entry(entry: &rb::ObjEntry) {
             ObjKind::Timer => (*(entry.ptr.cast::<timers::Timer>())).release(),
             ObjKind::TimerRange => (*(entry.ptr.cast::<timers::TimerRange>())).release(),
             ObjKind::Texture3d => voltexture::release_token(entry.ptr.cast()),
+            // Placeholder: duplicator release lands with slice #7437.
+            ObjKind::Duplicator => {}
         }
     }
 }
@@ -122,6 +124,8 @@ unsafe fn rebuild_entry(entry: &rb::ObjEntry, d3d_device: *mut c_void) -> Result
             ObjKind::Timer => (*(entry.ptr.cast::<timers::Timer>())).rebuild(d3d_device),
             ObjKind::TimerRange => (*(entry.ptr.cast::<timers::TimerRange>())).rebuild(d3d_device),
             ObjKind::Texture3d => voltexture::rebuild_token(entry.ptr.cast(), d3d_device),
+            // Placeholder: duplicator rebuild lands with slice #7437.
+            ObjKind::Duplicator => Ok(()),
         }
     }
 }

@@ -14,6 +14,7 @@
 mod adapters;
 mod boot_path;
 mod device_lifecycle;
+mod extras;
 mod final_slice;
 mod identity;
 mod pure;

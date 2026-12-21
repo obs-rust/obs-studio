@@ -141,4 +141,10 @@ pub mod rebuild_pure;
 #[cfg(windows)]
 pub mod rebuild;
 
+/// Device-free helpers of the D3D11 optional extras (slice #7437): desktop
+/// duplication plans and monitor info, NV12/P010 gate and planar/GDI
+/// texture descriptors, keyed-mutex results, the loss-callback and
+/// duplicator registries and the verbatim log strings.
+pub mod extras_pure;
+
 pub mod exports;
