@@ -190,6 +190,10 @@ class ReleaseSignTest(unittest.TestCase):
         self.assertIn("ci/macos_sign.py dmg", sign)
         self.assertIn("ci/macos_sign.py notarize", sign)
 
+    def test_signing_checkout_includes_browser_helper_entitlements(self):
+        checkout = release_jobs()["macos_sign"].split("uses: actions/checkout@", 1)[1].split("\n      - ", 1)[0]
+        self.assertIn("submodules: true", checkout)
+
     def test_signing_job_compiles_nothing(self):
         sign = release_jobs()["macos_sign"]
         self.assertIn("name: Sign and notarize macOS 🔏", sign)
