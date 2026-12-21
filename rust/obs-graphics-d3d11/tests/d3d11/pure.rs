@@ -22,6 +22,15 @@ mod boot_path_pure;
               these tests exercise the subset they assert"
 )]
 mod swapchain_pure;
+#[path = "../../src/ffi/textures_pure.rs"]
+#[allow(
+    dead_code,
+    reason = "the production module defines the whole texture-pure surface; \
+              these tests exercise the subset they assert"
+)]
+mod textures_pure;
+
+use textures_pure as tp;
 
 use swapchain_pure as sc;
 
@@ -29,8 +38,8 @@ use std::ffi::c_void;
 
 use boot_path_pure::{
     BlendState, BufferDesc, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_OP_ADD, GS_BLEND_OP_MAX,
-    GS_BLEND_SRCALPHA, ValidationError, buffer_desc, free_vb_data_with, gs_tvertarray, gs_vb_data,
-    texture_vertex_stride, validate_header, validate_texture_vertex,
+    GS_BLEND_SRCALPHA, GS_BLEND_ZERO, ValidationError, buffer_desc, free_vb_data_with,
+    gs_tvertarray, gs_vb_data, texture_vertex_stride, validate_header, validate_texture_vertex,
 };
 
 /// A recognisable, never-dereferenced pointer for the recording callbacks.
@@ -1457,5 +1466,1379 @@ fn swapchain_resize_tail_and_commit_formats_match_c(state: &mut sc::SwapChainSta
             state.target.dxgi_format_view_linear
         ),
         (28, 28, 28)
+    );
+}
+
+#[test]
+fn textures_pure_abi_sizes() {
+    assert_eq!(core::mem::size_of::<tp::gs_sampler_info>(), 24);
+    assert_eq!(core::mem::size_of::<tp::gs_rect>(), 16);
+    assert_eq!(core::mem::size_of::<tp::D3d11Texture2DDesc>(), 44);
+    assert_eq!(core::mem::size_of::<tp::D3d11ShaderResourceViewDesc>(), 24);
+    assert_eq!(core::mem::size_of::<tp::D3d11RenderTargetViewDesc>(), 20);
+    assert_eq!(core::mem::size_of::<tp::D3d11SamplerDesc>(), 52);
+    assert_eq!(core::mem::size_of::<tp::D3d11DepthStencilOpDesc>(), 16);
+    assert_eq!(core::mem::size_of::<tp::D3d11DepthStencilDesc>(), 52);
+    assert_eq!(core::mem::size_of::<tp::D3d11RasterizerDesc>(), 40);
+    assert_eq!(core::mem::size_of::<tp::D3d11RenderTargetBlendDesc>(), 32);
+    assert_eq!(core::mem::size_of::<tp::D3d11BlendDesc>(), 264);
+    assert_eq!(core::mem::size_of::<tp::D3d11Viewport>(), 24);
+    assert_eq!(core::mem::size_of::<tp::D3d11Box>(), 24);
+    assert_eq!(core::mem::size_of::<tp::D3d11Rect>(), 16);
+    assert_eq!(core::mem::size_of::<tp::DxgiSampleDesc>(), 8);
+    #[cfg(target_pointer_width = "64")]
+    {
+        assert_eq!(core::mem::size_of::<tp::D3d11SubresourceData>(), 16);
+        assert_eq!(core::mem::size_of::<tp::D3d11MappedSubresource>(), 16);
+    }
+    assert_eq!(core::mem::offset_of!(tp::D3d11Texture2DDesc, format), 16);
+    assert_eq!(
+        core::mem::offset_of!(tp::D3d11Texture2DDesc, sample_desc),
+        20
+    );
+    assert_eq!(core::mem::offset_of!(tp::D3d11Texture2DDesc, usage), 28);
+    assert_eq!(
+        core::mem::offset_of!(tp::D3d11Texture2DDesc, bind_flags),
+        32
+    );
+    assert_eq!(
+        core::mem::offset_of!(tp::D3d11Texture2DDesc, cpu_access_flags),
+        36
+    );
+    assert_eq!(
+        core::mem::offset_of!(tp::D3d11Texture2DDesc, misc_flags),
+        40
+    );
+    assert_eq!(
+        core::mem::offset_of!(tp::D3d11SamplerDesc, border_color),
+        28
+    );
+    assert_eq!(core::mem::offset_of!(tp::D3d11SamplerDesc, max_lod), 48);
+    assert_eq!(
+        core::mem::offset_of!(tp::D3d11DepthStencilDesc, stencil_read_mask),
+        16
+    );
+    assert_eq!(
+        core::mem::offset_of!(tp::D3d11DepthStencilDesc, front_face),
+        20
+    );
+    assert_eq!(
+        core::mem::offset_of!(tp::D3d11DepthStencilDesc, back_face),
+        36
+    );
+    assert_eq!(
+        core::mem::offset_of!(tp::D3d11RenderTargetBlendDesc, render_target_write_mask),
+        28
+    );
+    assert_eq!(core::mem::offset_of!(tp::D3d11BlendDesc, render_target), 8);
+    assert_eq!(core::mem::offset_of!(tp::gs_sampler_info, border_color), 20);
+    assert_eq!(core::mem::offset_of!(tp::gs_rect, cy), 12);
+    assert_eq!(tp::GS_MAX_TEXTURES, 8);
+}
+
+#[test]
+fn texture_format_converters_match_oracle() {
+    use tp::*;
+    let triples: [(gs_color_format, i32, i32, i32); 23] = [
+        (GS_UNKNOWN, 0, 0, 0),
+        (GS_A8, 65, 65, 65),
+        (GS_R8, 61, 61, 61),
+        (GS_RGBA, 27, 28, 29),
+        (GS_BGRX, 92, 88, 93),
+        (GS_BGRA, 90, 87, 91),
+        (GS_R10G10B10A2, 24, 24, 24),
+        (GS_RGBA16, 11, 11, 11),
+        (GS_R16, 56, 56, 56),
+        (GS_RGBA16F, 10, 10, 10),
+        (GS_RGBA32F, 2, 2, 2),
+        (GS_RG16F, 34, 34, 34),
+        (GS_RG32F, 16, 16, 16),
+        (GS_R16F, 54, 54, 54),
+        (GS_R32F, 41, 41, 41),
+        (GS_DXT1, 71, 71, 71),
+        (GS_DXT3, 74, 74, 74),
+        (GS_DXT5, 77, 77, 77),
+        (GS_R8G8, 49, 49, 49),
+        (GS_RGBA_UNORM, 28, 28, 28),
+        (GS_BGRX_UNORM, 88, 88, 88),
+        (GS_BGRA_UNORM, 87, 87, 87),
+        (GS_RG16, 35, 35, 35),
+    ];
+    for (format, resource, view, linear) in triples {
+        assert_eq!(
+            convert_gs_texture_format_resource(format),
+            resource,
+            "resource {format}"
+        );
+        assert_eq!(
+            convert_gs_texture_format_view(format),
+            view,
+            "view {format}"
+        );
+        assert_eq!(
+            convert_gs_texture_format_view_linear(format),
+            linear,
+            "linear {format}"
+        );
+    }
+    assert_eq!(convert_gs_texture_format_resource(23), 0);
+    assert_eq!(convert_gs_texture_format_view(-1), 0);
+    assert_eq!(convert_gs_texture_format_view_linear(99), 0);
+}
+
+#[test]
+fn dxgi_and_copy_compare_formats_match_oracle() {
+    use tp::*;
+    let expected: &[(i32, gs_color_format)] = &[
+        (65, GS_A8),
+        (61, GS_R8),
+        (49, GS_R8G8),
+        (27, GS_RGBA),
+        (92, GS_BGRX),
+        (90, GS_BGRA),
+        (24, GS_R10G10B10A2),
+        (11, GS_RGBA16),
+        (56, GS_R16),
+        (10, GS_RGBA16F),
+        (2, GS_RGBA32F),
+        (34, GS_RG16F),
+        (16, GS_RG32F),
+        (54, GS_R16F),
+        (41, GS_R32F),
+        (71, GS_DXT1),
+        (74, GS_DXT3),
+        (77, GS_DXT5),
+        (28, GS_RGBA_UNORM),
+        (88, GS_BGRX_UNORM),
+        (87, GS_BGRA_UNORM),
+        (35, GS_RG16),
+        (29, GS_UNKNOWN),
+        (91, GS_UNKNOWN),
+        (93, GS_UNKNOWN),
+        (0, GS_UNKNOWN),
+        (999, GS_UNKNOWN),
+    ];
+    for &(dxgi, gs) in expected {
+        assert_eq!(convert_dxgi_texture_format(dxgi), gs, "DXGI {dxgi}");
+    }
+    assert_eq!(get_copy_compare_format(GS_RGBA), 27);
+    assert_eq!(get_copy_compare_format(GS_RGBA_UNORM), 27);
+    assert_eq!(get_copy_compare_format(GS_BGRX), 92);
+    assert_eq!(get_copy_compare_format(GS_BGRX_UNORM), 92);
+    assert_eq!(get_copy_compare_format(GS_BGRA), 90);
+    assert_eq!(get_copy_compare_format(GS_BGRA_UNORM), 90);
+    assert_eq!(get_copy_compare_format(GS_A8), 65);
+    assert_eq!(get_copy_compare_format(GS_UNKNOWN), 0);
+}
+
+#[test]
+fn format_bpp_levels_and_compression_match_graphics_h() {
+    use tp::*;
+    let expected: [u32; 23] = [
+        0, 8, 8, 32, 32, 32, 32, 64, 16, 64, 128, 32, 64, 16, 32, 4, 8, 8, 16, 32, 32, 32, 32,
+    ];
+    for (format, bpp) in expected.iter().enumerate() {
+        assert_eq!(
+            gs_get_format_bpp(format as gs_color_format),
+            *bpp,
+            "bpp {format}"
+        );
+    }
+    assert_eq!(gs_get_format_bpp(99), 0);
+    assert_eq!(gs_get_format_bpp(-1), 0);
+    assert!(gs_is_compressed_format(GS_DXT1));
+    assert!(gs_is_compressed_format(GS_DXT3));
+    assert!(gs_is_compressed_format(GS_DXT5));
+    assert!(!gs_is_compressed_format(GS_RGBA));
+    assert!(!gs_is_compressed_format(GS_UNKNOWN));
+    assert_eq!(gs_get_total_levels(8, 8, 1), 4);
+    assert_eq!(gs_get_total_levels(1, 1, 1), 1);
+    assert_eq!(gs_get_total_levels(7, 3, 1), 3);
+    assert_eq!(gs_get_total_levels(16, 4, 1), 5);
+    assert_eq!(gs_get_total_levels(0, 0, 0), 1);
+    assert_eq!(gs_get_total_levels(0, 8, 0), 4);
+    assert_eq!(gs_get_total_levels(4, 4, 8), 4);
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "one assertion table per gs_* state converter"
+)]
+#[test]
+fn state_converters_match_oracle() {
+    use tp::*;
+    let depth: &[(gs_depth_test, i32)] = &[
+        (GS_NEVER, 1),
+        (GS_LESS, 2),
+        (GS_LEQUAL, 4),
+        (GS_EQUAL, 3),
+        (GS_GEQUAL, 7),
+        (GS_GREATER, 5),
+        (GS_NOTEQUAL, 6),
+        (GS_ALWAYS, 8),
+    ];
+    for &(test, d3d) in depth {
+        assert_eq!(convert_gs_depth_test(test), d3d, "depth {test}");
+    }
+    assert_eq!(convert_gs_depth_test(99), 1);
+    let stencil_ops: &[(gs_stencil_op_type, i32)] = &[
+        (GS_KEEP, 1),
+        (GS_ZERO, 2),
+        (GS_REPLACE, 3),
+        (GS_INCR, 7),
+        (GS_DECR, 8),
+        (GS_INVERT, 6),
+    ];
+    for &(op, d3d) in stencil_ops {
+        assert_eq!(convert_gs_stencil_op(op), d3d, "stencil {op}");
+    }
+    assert_eq!(convert_gs_stencil_op(99), 1);
+    // Values from `ConvertGSBlendType` (`d3d11-subsystem.hpp:262-290`),
+    // which win over the issue's section 8 table where they differ.
+    let blend: &[(gs_blend_type, i32)] = &[
+        (GS_BLEND_ZERO, 1),
+        (GS_BLEND_ONE, 2),
+        (GS_BLEND_SRCCOLOR, 3),
+        (GS_BLEND_INVSRCCOLOR, 4),
+        (GS_BLEND_SRCALPHA, 5),
+        (GS_BLEND_INVSRCALPHA, 6),
+        (GS_BLEND_DSTALPHA, 7),
+        (GS_BLEND_INVDSTALPHA, 8),
+        (GS_BLEND_DSTCOLOR, 9),
+        (GS_BLEND_INVDSTCOLOR, 10),
+        (GS_BLEND_SRCALPHASAT, 11),
+    ];
+    for &(kind, d3d) in blend {
+        assert_eq!(convert_gs_blend_type(kind), d3d, "blend {kind}");
+    }
+    assert_eq!(convert_gs_blend_type(99), 2);
+    let blend_ops: &[(gs_blend_op_type, i32)] = &[
+        (GS_BLEND_OP_ADD, 1),
+        (GS_BLEND_OP_SUBTRACT, 2),
+        (GS_BLEND_OP_REVERSE_SUBTRACT, 3),
+        (GS_BLEND_OP_MIN, 4),
+        (GS_BLEND_OP_MAX, 5),
+    ];
+    for &(op, d3d) in blend_ops {
+        assert_eq!(convert_gs_blend_op_type(op), d3d, "blend op {op}");
+    }
+    assert_eq!(convert_gs_blend_op_type(99), 1);
+    assert_eq!(convert_gs_cull_mode(GS_BACK), 3);
+    assert_eq!(convert_gs_cull_mode(GS_FRONT), 2);
+    assert_eq!(convert_gs_cull_mode(GS_NEITHER), 1);
+    assert_eq!(convert_gs_cull_mode(99), 3);
+    let topo: &[(gs_draw_mode, i32)] = &[
+        (GS_POINTS, 1),
+        (GS_LINES, 2),
+        (GS_LINESTRIP, 3),
+        (GS_TRIS, 4),
+        (GS_TRISTRIP, 5),
+    ];
+    for &(mode, d3d) in topo {
+        assert_eq!(convert_gs_topology(mode), d3d, "topology {mode}");
+    }
+    assert_eq!(convert_gs_topology(99), 1);
+    let addresses: &[(gs_address_mode, i32)] = &[
+        (GS_ADDRESS_CLAMP, 3),
+        (GS_ADDRESS_WRAP, 1),
+        (GS_ADDRESS_MIRROR, 2),
+        (GS_ADDRESS_BORDER, 4),
+        (GS_ADDRESS_MIRRORONCE, 5),
+    ];
+    for &(mode, d3d) in addresses {
+        assert_eq!(convert_gs_address_mode(mode), d3d, "address {mode}");
+    }
+    assert_eq!(convert_gs_address_mode(99), 1);
+    let filters: &[(gs_sample_filter, i32)] = &[
+        (GS_FILTER_POINT, 0),
+        (GS_FILTER_LINEAR, 21),
+        (GS_FILTER_ANISOTROPIC, 85),
+        (GS_FILTER_MIN_MAG_POINT_MIP_LINEAR, 1),
+        (GS_FILTER_MIN_POINT_MAG_LINEAR_MIP_POINT, 4),
+        (GS_FILTER_MIN_POINT_MAG_MIP_LINEAR, 5),
+        (GS_FILTER_MIN_LINEAR_MAG_MIP_POINT, 16),
+        (GS_FILTER_MIN_LINEAR_MAG_POINT_MIP_LINEAR, 17),
+        (GS_FILTER_MIN_MAG_LINEAR_MIP_POINT, 20),
+    ];
+    for &(filter, d3d) in filters {
+        assert_eq!(convert_gs_filter(filter), d3d, "filter {filter}");
+    }
+    assert_eq!(convert_gs_filter(99), 0);
+    let side = StencilSide {
+        test: GS_LESS,
+        fail: GS_ZERO,
+        zfail: GS_REPLACE,
+        zpass: GS_INVERT,
+    };
+    assert_eq!(
+        convert_stencil_side(&side),
+        D3d11DepthStencilOpDesc {
+            stencil_fail_op: 2,
+            stencil_depth_fail_op: 3,
+            stencil_pass_op: 6,
+            stencil_func: 2,
+        }
+    );
+}
+
+#[test]
+fn state_bags_defaults_and_transitions_match_cpp() {
+    use tp::*;
+    assert_eq!(
+        RasterState::default(),
+        RasterState {
+            cull_mode: GS_BACK,
+            scissor_enabled: false,
+        }
+    );
+    assert_eq!(
+        StencilSide::default(),
+        StencilSide {
+            test: GS_ALWAYS,
+            fail: GS_KEEP,
+            zfail: GS_KEEP,
+            zpass: GS_KEEP,
+        }
+    );
+    assert_eq!(
+        ZStencilState::default(),
+        ZStencilState {
+            depth_enabled: true,
+            depth_write_enabled: true,
+            depth_func: GS_LESS,
+            stencil_enabled: false,
+            stencil_write_enabled: true,
+            stencil_front: StencilSide::default(),
+            stencil_back: StencilSide::default(),
+        }
+    );
+    let mut raster = RasterState::default();
+    assert!(!raster.set_cull_mode(GS_BACK));
+    assert!(raster.set_cull_mode(GS_FRONT));
+    assert_eq!(raster.cull_mode, GS_FRONT);
+    assert!(!raster.set_cull_mode(GS_FRONT));
+    assert!(raster.set_cull_mode(77));
+    assert_eq!(raster.cull_mode, 77);
+    assert!(raster.set_scissor(true));
+    assert!(raster.scissor_enabled);
+    assert!(raster.set_scissor(true));
+    assert!(raster.set_scissor(false));
+    assert!(!raster.scissor_enabled);
+    let mut zs = ZStencilState::default();
+    assert!(!zs.set_depth_test(true));
+    assert!(zs.set_depth_test(false));
+    assert!(!zs.depth_enabled);
+    assert!(!zs.set_depth_test(false));
+    assert!(!zs.set_stencil_test(false));
+    assert!(zs.set_stencil_test(true));
+    assert!(zs.stencil_enabled);
+    assert!(!zs.set_stencil_write(true));
+    assert!(zs.set_stencil_write(false));
+    assert!(!zs.stencil_write_enabled);
+    assert!(!zs.set_depth_function(GS_LESS));
+    assert!(zs.set_depth_function(GS_ALWAYS));
+    assert_eq!(zs.depth_func, GS_ALWAYS);
+    assert!(!zs.set_stencil_function(0, GS_LESS));
+    assert!(!zs.set_stencil_function(0xff, GS_ALWAYS));
+    assert!(zs.set_stencil_function(GS_STENCIL_FRONT, GS_LESS));
+    assert_eq!(zs.stencil_front.test, GS_LESS);
+    assert_eq!(zs.stencil_back.test, GS_ALWAYS);
+    assert!(zs.set_stencil_function(GS_STENCIL_BOTH, GS_NEVER));
+    assert_eq!(zs.stencil_front.test, GS_NEVER);
+    assert_eq!(zs.stencil_back.test, GS_NEVER);
+    assert!(!zs.set_stencil_op(GS_STENCIL_FRONT, GS_KEEP, GS_KEEP, GS_KEEP));
+    assert!(zs.set_stencil_op(GS_STENCIL_FRONT, GS_ZERO, GS_REPLACE, GS_INVERT));
+    assert_eq!(zs.stencil_front.fail, GS_ZERO);
+    assert_eq!(zs.stencil_back.fail, GS_KEEP);
+    assert!(zs.set_stencil_op(GS_STENCIL_BACK, GS_ZERO, GS_REPLACE, GS_INVERT));
+    assert_eq!(zs.stencil_back.fail, GS_ZERO);
+    assert!(!zs.set_stencil_op(GS_STENCIL_BOTH, GS_ZERO, GS_REPLACE, GS_INVERT));
+    let mut side = StencilSide::default();
+    assert!(!update_stencilside_test(&mut side, GS_ALWAYS));
+    assert!(update_stencilside_test(&mut side, GS_LESS));
+    assert!(!update_stencilside_op(&mut side, GS_KEEP, GS_KEEP, GS_KEEP));
+    assert!(update_stencilside_op(&mut side, GS_KEEP, GS_ZERO, GS_KEEP));
+    assert_eq!(side.zfail, GS_ZERO);
+}
+
+#[test]
+fn blend_state_enable_color_and_factor_transitions_match_cpp() {
+    let mut state = BlendState::default();
+    assert_eq!(
+        state,
+        BlendState {
+            blend_enabled: true,
+            src_factor_c: GS_BLEND_SRCALPHA,
+            dest_factor_c: GS_BLEND_INVSRCALPHA,
+            src_factor_a: GS_BLEND_ONE,
+            dest_factor_a: GS_BLEND_INVSRCALPHA,
+            op: GS_BLEND_OP_ADD,
+            red_enabled: true,
+            green_enabled: true,
+            blue_enabled: true,
+            alpha_enabled: true,
+        }
+    );
+    assert!(!state.set_enabled(true));
+    assert!(state.set_enabled(false));
+    assert!(!state.blend_enabled);
+    assert!(!state.set_color_enabled(true, true, true, true));
+    assert!(state.set_color_enabled(true, false, true, true));
+    assert!(!state.green_enabled);
+    assert!(!state.set_color_enabled(true, false, true, true));
+    // Default `src_factor_a` is ONE, so `set_function` still differs here.
+    assert!(state.set_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA));
+    assert!(!state.set_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA));
+    assert!(state.set_function(GS_BLEND_ONE, GS_BLEND_ZERO));
+    assert_eq!(state.src_factor_c, GS_BLEND_ONE);
+    assert_eq!(state.dest_factor_a, GS_BLEND_ZERO);
+    assert!(!state.set_function_separate(GS_BLEND_ONE, GS_BLEND_ZERO, GS_BLEND_ONE, GS_BLEND_ZERO));
+    assert!(state.set_function_separate(
+        GS_BLEND_SRCALPHA,
+        GS_BLEND_INVSRCALPHA,
+        GS_BLEND_ONE,
+        GS_BLEND_INVSRCALPHA
+    ));
+    assert!(!state.set_op(GS_BLEND_OP_ADD));
+    assert!(state.set_op(GS_BLEND_OP_MAX));
+    assert_eq!(state.op, GS_BLEND_OP_MAX);
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "one assertion table per descriptor builder"
+)]
+#[test]
+fn state_descriptor_builders_match_cpp() {
+    use tp::*;
+    let default_desc = depth_stencil_desc(&ZStencilState::default());
+    assert_eq!(default_desc.depth_enable, 1);
+    assert_eq!(default_desc.depth_write_mask, D3D11_DEPTH_WRITE_MASK_ALL);
+    assert_eq!(default_desc.depth_func, 2);
+    assert_eq!(default_desc.stencil_enable, 0);
+    assert_eq!(default_desc.stencil_read_mask, 0xff);
+    assert_eq!(default_desc.stencil_write_mask, 0xff);
+    let default_side = D3d11DepthStencilOpDesc {
+        stencil_fail_op: 1,
+        stencil_depth_fail_op: 1,
+        stencil_pass_op: 1,
+        stencil_func: 8,
+    };
+    assert_eq!(default_desc.front_face, default_side);
+    assert_eq!(default_desc.back_face, default_side);
+    let custom = ZStencilState {
+        depth_enabled: false,
+        depth_write_enabled: false,
+        depth_func: GS_ALWAYS,
+        stencil_enabled: true,
+        stencil_write_enabled: false,
+        stencil_front: StencilSide {
+            test: GS_NEVER,
+            fail: GS_ZERO,
+            zfail: GS_INCR,
+            zpass: GS_DECR,
+        },
+        stencil_back: StencilSide {
+            test: GS_EQUAL,
+            fail: GS_INVERT,
+            zfail: GS_REPLACE,
+            zpass: GS_KEEP,
+        },
+    };
+    let desc = depth_stencil_desc(&custom);
+    assert_eq!(desc.depth_enable, 0);
+    assert_eq!(desc.depth_write_mask, D3D11_DEPTH_WRITE_MASK_ZERO);
+    assert_eq!(desc.depth_func, 8);
+    assert_eq!(desc.stencil_enable, 1);
+    assert_eq!(desc.stencil_write_mask, 0);
+    assert_eq!(
+        desc.front_face,
+        D3d11DepthStencilOpDesc {
+            stencil_fail_op: 2,
+            stencil_depth_fail_op: 7,
+            stencil_pass_op: 8,
+            stencil_func: 1,
+        }
+    );
+    assert_eq!(
+        desc.back_face,
+        D3d11DepthStencilOpDesc {
+            stencil_fail_op: 6,
+            stencil_depth_fail_op: 3,
+            stencil_pass_op: 1,
+            stencil_func: 3,
+        }
+    );
+    let raster = RasterState {
+        cull_mode: GS_NEITHER,
+        scissor_enabled: true,
+    };
+    assert_eq!(
+        rasterizer_desc(&raster),
+        D3d11RasterizerDesc {
+            fill_mode: 3,
+            cull_mode: 1,
+            front_counter_clockwise: 1,
+            depth_bias: 0,
+            depth_bias_clamp: 0.0,
+            slope_scaled_depth_bias: 0.0,
+            depth_clip_enable: 1,
+            scissor_enable: 1,
+            multisample_enable: 0,
+            antialiased_line_enable: 0,
+        }
+    );
+    let blend = blend_desc(
+        true,
+        GS_BLEND_SRCALPHA,
+        GS_BLEND_INVSRCALPHA,
+        GS_BLEND_ONE,
+        GS_BLEND_INVSRCALPHA,
+        GS_BLEND_OP_ADD,
+        true,
+        false,
+        true,
+        false,
+    );
+    let target = D3d11RenderTargetBlendDesc {
+        blend_enable: 1,
+        src_blend: 5,
+        dest_blend: 6,
+        blend_op: 1,
+        src_blend_alpha: 2,
+        dest_blend_alpha: 6,
+        blend_op_alpha: 1,
+        render_target_write_mask: 1 | 4,
+        pad: [0; 3],
+    };
+    assert_eq!(blend.alpha_to_coverage_enable, 0);
+    assert_eq!(blend.independent_blend_enable, 0);
+    assert_eq!(blend.render_target, [target; 8]);
+    let off = blend_desc(
+        false,
+        GS_BLEND_ZERO,
+        GS_BLEND_SRCALPHASAT,
+        GS_BLEND_DSTCOLOR,
+        GS_BLEND_INVDSTALPHA,
+        GS_BLEND_OP_MIN,
+        false,
+        false,
+        false,
+        false,
+    );
+    let t0 = off.render_target[0];
+    assert_eq!(t0.blend_enable, 0);
+    assert_eq!(t0.src_blend, 1);
+    assert_eq!(t0.dest_blend, 11);
+    assert_eq!(t0.src_blend_alpha, 9);
+    assert_eq!(t0.dest_blend_alpha, 8);
+    assert_eq!(t0.blend_op, 4);
+    assert_eq!(t0.blend_op_alpha, 4);
+    assert_eq!(t0.render_target_write_mask, 0);
+    assert_eq!(off.render_target[1..], [t0; 7]);
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "one assertion table for the texture, SRV, RTV and sampler descriptors"
+)]
+#[test]
+fn texture_and_sampler_descriptors_match_cpp() {
+    use tp::*;
+    assert_eq!(
+        texture2d_desc(8, 4, 28, 3, 0),
+        D3d11Texture2DDesc {
+            width: 8,
+            height: 4,
+            mip_levels: 3,
+            array_size: 1,
+            format: 28,
+            sample_desc: DxgiSampleDesc {
+                count: 1,
+                quality: 0
+            },
+            usage: 0,
+            bind_flags: 0x8,
+            cpu_access_flags: 0,
+            misc_flags: 0,
+        }
+    );
+    assert_eq!(
+        texture2d_desc(8, 4, 28, 3, GS_RENDER_TARGET).bind_flags,
+        0x28
+    );
+    let dynamic = texture2d_desc(8, 4, 28, 3, GS_DYNAMIC | GS_RENDER_TARGET);
+    assert_eq!(dynamic.usage, 2);
+    assert_eq!(dynamic.cpu_access_flags, 0x1_0000);
+    assert_eq!(dynamic.bind_flags, 0x28);
+    assert_eq!(dynamic.mip_levels, 3);
+    assert_eq!(texture2d_desc(8, 4, 28, 3, GS_SHARED_TEX).misc_flags, 0x2);
+    assert_eq!(
+        texture2d_desc(8, 4, 28, 3, GS_SHARED_KM_TEX).misc_flags,
+        0x100
+    );
+    assert_eq!(
+        texture2d_desc(8, 4, 28, 3, GS_SHARED_TEX | GS_SHARED_KM_TEX).misc_flags,
+        0x100
+    );
+    assert_eq!(texture2d_desc(8, 4, 28, 3, GS_BUILD_MIPMAPS).mip_levels, 0);
+    assert_eq!(staging_texture2d_desc(8, 4, 28).usage, 3);
+    assert_eq!(staging_texture2d_desc(8, 4, 28).mip_levels, 1);
+    assert_eq!(staging_texture2d_desc(8, 4, 28).bind_flags, 0);
+    assert_eq!(staging_texture2d_desc(8, 4, 28).cpu_access_flags, 0x2_0000);
+    assert_eq!(staging_texture2d_desc(8, 4, 28).misc_flags, 0);
+    assert_eq!(srv_desc(28, 3, false).mip_levels, 3);
+    assert_eq!(srv_desc(28, 0, false).mip_levels, u32::MAX);
+    assert_eq!(srv_desc(28, 3, true).mip_levels, u32::MAX);
+    assert_eq!(srv_desc(28, 3, false).most_detailed_mip, 0);
+    assert_eq!(srv_desc(28, 3, false).view_dimension, 4);
+    assert_eq!(
+        rtv_desc(28),
+        D3d11RenderTargetViewDesc {
+            format: 28,
+            view_dimension: 4,
+            mip_slice: 0,
+            pad: [0; 2],
+        }
+    );
+    assert_eq!(border_color_rgba(0xff00_00ff), [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(border_color_rgba(0), [0.0; 4]);
+    assert_eq!(
+        border_color_rgba(0x8001_02ff),
+        [1.0, 2.0 / 255.0, 1.0 / 255.0, 128.0 / 255.0]
+    );
+    let info = gs_sampler_info {
+        filter: GS_FILTER_ANISOTROPIC,
+        address_u: GS_ADDRESS_WRAP,
+        address_v: GS_ADDRESS_CLAMP,
+        address_w: GS_ADDRESS_BORDER,
+        max_anisotropy: -2,
+        border_color: 0xff00_00ff,
+    };
+    let desc = sampler_desc(&info);
+    assert_eq!(desc.filter, 85);
+    assert_eq!(desc.address_u, 1);
+    assert_eq!(desc.address_v, 3);
+    assert_eq!(desc.address_w, 4);
+    assert_eq!(desc.mip_lod_bias, 0.0);
+    assert_eq!(desc.max_anisotropy, u32::MAX - 1);
+    assert_eq!(desc.comparison_func, 8);
+    assert_eq!(desc.border_color, [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(desc.min_lod, 0.0);
+    assert_eq!(desc.max_lod, f32::MAX);
+    let defaults = sampler_desc(&gs_sampler_info::default());
+    assert_eq!(defaults.filter, 0);
+    assert_eq!(defaults.address_u, 3);
+    assert_eq!(defaults.address_v, 3);
+    assert_eq!(defaults.address_w, 3);
+    assert_eq!(defaults.max_anisotropy, 0);
+    let unknown = gs_sampler_info {
+        filter: 99,
+        address_u: 99,
+        address_v: 99,
+        address_w: 99,
+        max_anisotropy: 8,
+        border_color: 0,
+    };
+    let desc = sampler_desc(&unknown);
+    assert_eq!(desc.filter, 0);
+    assert_eq!(desc.address_u, 1);
+    assert_eq!(desc.address_v, 1);
+    assert_eq!(desc.address_w, 1);
+    assert_eq!(desc.max_anisotropy, 8);
+}
+
+#[test]
+fn pitch_and_level_size_math_matches_cpp() {
+    use tp::*;
+    assert_eq!(
+        srd_pitches(8, 8, GS_RGBA, 4),
+        Some(vec![(32, 256), (16, 64), (8, 16), (4, 4)])
+    );
+    assert_eq!(
+        srd_pitches(8, 8, GS_RGBA, 0),
+        Some(vec![(32, 256), (16, 64), (8, 16), (4, 4)]),
+        "zero levels falls back to the total mip count"
+    );
+    // 1x1 has a single mip level; a larger non-zero level count is rejected.
+    assert_eq!(srd_pitches(1, 1, GS_RGBA, 3), None);
+    assert_eq!(
+        backup_level_sizes(8, 8, GS_RGBA, 4),
+        Some(vec![256, 64, 16, 4])
+    );
+    assert_eq!(
+        backup_level_sizes(8, 8, GS_RGBA, 0),
+        Some(vec![256, 64, 16, 4])
+    );
+    assert_eq!(backup_level_sizes(1, 1, GS_RGBA, 3), None);
+}
+
+#[test]
+fn pitch_math_matches_true_u64_values_without_wrapping() {
+    use tp::*;
+    // Auditor trigger 1: 8192x4096 GS_RGBA32F. The C `uint32_t` slice
+    // product (4096 * 8192 * 128 = 2^32) wraps to 0; the true values fit in
+    // u32.
+    let pitches = srd_pitches(8192, 4096, GS_RGBA32F, 1).unwrap_or_default();
+    assert_eq!(pitches, vec![(131_072, 536_870_912)]);
+    let sizes = backup_level_sizes(8192, 4096, GS_RGBA32F, 1).unwrap_or_default();
+    assert_eq!(sizes, vec![536_870_912]);
+    assert!(pitches_covered_by_backups(&pitches, &sizes, 4096));
+
+    // Auditor trigger 2: 16384x8193 GS_RGBA. The C product wraps to a small
+    // non-zero value (524288 / 8 = 65536); the true values fit in u32.
+    let pitches = srd_pitches(16384, 8193, GS_RGBA, 1).unwrap_or_default();
+    assert_eq!(pitches, vec![(65_536, 536_936_448)]);
+    let sizes = backup_level_sizes(16384, 8193, GS_RGBA, 1).unwrap_or_default();
+    assert_eq!(sizes, vec![536_936_448]);
+    assert!(pitches_covered_by_backups(&pitches, &sizes, 8193));
+
+    // Largest row that still fits with its height: 65536x8192 GS_RGBA has
+    // row 262144 and size 2^31.
+    assert_eq!(
+        srd_pitches(65536, 8192, GS_RGBA, 1),
+        Some(vec![(262_144, 2_147_483_648)])
+    );
+    assert_eq!(
+        backup_level_sizes(65536, 8192, GS_RGBA, 1),
+        Some(vec![2_147_483_648])
+    );
+}
+
+#[test]
+fn pitch_math_rejects_values_that_do_not_fit_u32() {
+    use tp::*;
+    // 65536x65536 GS_RGBA32F: slice size 2^36, row pitch 2^20.
+    assert_eq!(srd_pitches(65536, 65536, GS_RGBA32F, 1), None);
+    assert_eq!(backup_level_sizes(65536, 65536, GS_RGBA32F, 1), None);
+    // 65536x16384 GS_RGBA: row pitch 262144, slice size 2^32.
+    assert_eq!(srd_pitches(65536, 16384, GS_RGBA, 1), None);
+    assert_eq!(backup_level_sizes(65536, 16384, GS_RGBA, 1), None);
+    // Row pitch alone exceeds u32::MAX even though the u64 product fits.
+    assert_eq!(srd_pitches(u32::MAX, 1, GS_RGBA, 1), None);
+    assert_eq!(srd_pitches(u32::MAX, 1, GS_RGBA32F, 1), None);
+    // The u64 products themselves overflow checked_mul.
+    assert_eq!(srd_pitches(u32::MAX, u32::MAX, GS_RGBA32F, 1), None);
+    assert_eq!(backup_level_sizes(u32::MAX, u32::MAX, GS_RGBA32F, 1), None);
+    assert_eq!(srd_pitches(u32::MAX, u32::MAX, GS_RGBA, 1), None);
+    assert_eq!(backup_level_sizes(u32::MAX, u32::MAX, GS_RGBA, 1), None);
+}
+
+#[test]
+fn pitch_math_rejects_levels_above_total() {
+    use tp::*;
+    // 8x8 has 4 mip levels; 5 or u32::MAX must be rejected, not allocated.
+    assert_eq!(srd_pitches(8, 8, GS_RGBA, 5), None);
+    assert_eq!(srd_pitches(8, 8, GS_RGBA, u32::MAX), None);
+    assert_eq!(backup_level_sizes(8, 8, GS_RGBA, 5), None);
+    assert_eq!(backup_level_sizes(8, 8, GS_RGBA, u32::MAX), None);
+    // 4x1 has 3 levels; the total mip count is accepted, one more is not.
+    assert_eq!(
+        srd_pitches(4, 1, GS_RGBA, 3),
+        Some(vec![(16, 16), (8, 4), (4, 1)])
+    );
+    assert_eq!(backup_level_sizes(4, 1, GS_RGBA, 3), Some(vec![16, 8, 4]));
+    assert_eq!(srd_pitches(4, 1, GS_RGBA, 4), None);
+    assert_eq!(backup_level_sizes(4, 1, GS_RGBA, 4), None);
+    // 0x0 has a single level (`gs_get_total_levels(0, 0, 1) == 1`).
+    assert_eq!(srd_pitches(0, 0, GS_RGBA, 1), Some(vec![(0, 0)]));
+    assert_eq!(backup_level_sizes(0, 0, GS_RGBA, 1), Some(vec![0]));
+    assert_eq!(srd_pitches(0, 0, GS_RGBA, 2), None);
+    assert_eq!(srd_pitches(1, 1, GS_RGBA, 2), None);
+}
+
+#[test]
+fn backup_coverage_checks_each_level_row_span() {
+    use tp::*;
+    let pitches = srd_pitches(8, 8, GS_RGBA, 4).unwrap_or_default();
+    let sizes = backup_level_sizes(8, 8, GS_RGBA, 4).unwrap_or_default();
+    assert!(pitches_covered_by_backups(&pitches, &sizes, 8));
+
+    // 8x6 with all four mip levels: the oracle's slice pitch of level 2
+    // (12) exceeds that level's backup (8), but D3D11 ignores
+    // SysMemSlicePitch for 2D textures and `row_pitch * level_height` fits.
+    let pitches = srd_pitches(8, 6, GS_RGBA, 4).unwrap_or_default();
+    let sizes = backup_level_sizes(8, 6, GS_RGBA, 4).unwrap_or_default();
+    assert_eq!(pitches.get(2), Some(&(8, 12)));
+    assert_eq!(sizes.get(2), Some(&8));
+    assert!(pitches_covered_by_backups(&pitches, &sizes, 6));
+
+    // 6x6 level 2: row pitch 6 over a 1-row backup of 4 bytes is uncovered.
+    let pitches = srd_pitches(6, 6, GS_RGBA, 3).unwrap_or_default();
+    let sizes = backup_level_sizes(6, 6, GS_RGBA, 3).unwrap_or_default();
+    assert_eq!(pitches.last(), Some(&(6, 9)));
+    assert_eq!(sizes.last(), Some(&4));
+    assert!(!pitches_covered_by_backups(&pitches, &sizes, 6));
+    assert!(!pitches_covered_by_backups(&[(6, 9)], &[4], 1));
+
+    // Length mismatch is never covered; a zero-length backup only covers a
+    // zero row pitch.
+    assert!(!pitches_covered_by_backups(&[(4, 4), (2, 1)], &[4], 1));
+    assert!(pitches_covered_by_backups(&[(0, 0)], &[0], 1));
+    assert!(!pitches_covered_by_backups(&[(4, 4)], &[0], 1));
+}
+
+#[test]
+fn copy_validation_errors_in_oracle_order() {
+    use tp::*;
+    let src = TextureExtent {
+        texture_type: GS_TEXTURE_2D,
+        format: GS_RGBA,
+        width: 8,
+        height: 8,
+    };
+    let dst = TextureExtent {
+        texture_type: GS_TEXTURE_2D,
+        format: GS_RGBA_UNORM,
+        width: 8,
+        height: 8,
+    };
+    let bgra = TextureExtent {
+        format: GS_BGRA,
+        ..dst
+    };
+    let cube = TextureExtent {
+        texture_type: GS_TEXTURE_CUBE,
+        ..src
+    };
+    assert_eq!(
+        validate_copy_region(None, 0, 0, None, 0, 0, 0, 0).unwrap_err(),
+        ERR_COPY_SOURCE_NULL
+    );
+    // The oracle checks `src` before `dst`.
+    assert_eq!(
+        validate_copy_region(Some(dst), 0, 0, None, 0, 0, 0, 0).unwrap_err(),
+        ERR_COPY_SOURCE_NULL
+    );
+    assert_eq!(
+        validate_copy_region(None, 0, 0, Some(src), 0, 0, 0, 0).unwrap_err(),
+        ERR_COPY_DESTINATION_NULL
+    );
+    assert_eq!(
+        validate_copy_region(Some(dst), 0, 0, Some(cube), 0, 0, 0, 0).unwrap_err(),
+        ERR_COPY_NOT_2D
+    );
+    assert_eq!(
+        validate_copy_region(Some(cube), 0, 0, Some(src), 0, 0, 0, 0).unwrap_err(),
+        ERR_COPY_NOT_2D
+    );
+    assert_eq!(
+        validate_copy_region(Some(bgra), 0, 0, Some(src), 0, 0, 0, 0).unwrap_err(),
+        ERR_FORMATS_DO_NOT_MATCH
+    );
+    // RGBA and RGBA_UNORM share the compare format.
+    let whole = validate_copy_region(Some(dst), 0, 0, Some(src), 0, 0, 0, 0).unwrap();
+    assert_eq!(
+        whole,
+        CopyPlan {
+            dst_x: 0,
+            dst_y: 0,
+            src_x: 0,
+            src_y: 0,
+            copy_width: 0,
+            copy_height: 0,
+        }
+    );
+    assert!(whole.is_whole_resource_copy());
+    let sub = validate_copy_region(Some(dst), 2, 2, Some(src), 1, 1, 4, 4).unwrap();
+    assert_eq!(
+        sub,
+        CopyPlan {
+            dst_x: 2,
+            dst_y: 2,
+            src_x: 1,
+            src_y: 1,
+            copy_width: 4,
+            copy_height: 4,
+        }
+    );
+    assert!(!sub.is_whole_resource_copy());
+    let implicit = validate_copy_region(Some(dst), 0, 0, Some(src), 2, 4, 0, 0).unwrap();
+    assert_eq!((implicit.copy_width, implicit.copy_height), (6, 4));
+    assert!(!implicit.is_whole_resource_copy());
+    assert_eq!(
+        validate_copy_region(Some(dst), 0, 0, Some(src), 0, 0, 4, 9).unwrap_err(),
+        ERR_COPY_REGION_TOO_SMALL
+    );
+    assert!(validate_copy_region(Some(dst), 4, 4, Some(src), 4, 4, 4, 4).is_ok());
+    assert_eq!(
+        validate_copy_region(Some(dst), 4, 4, Some(src), 4, 4, 5, 4).unwrap_err(),
+        ERR_COPY_REGION_TOO_SMALL
+    );
+    let wrapped = TextureExtent {
+        width: 4,
+        height: 4,
+        ..src
+    };
+    assert_eq!(
+        validate_copy_region(Some(dst), 0, 0, Some(wrapped), 9, 0, 0, 0).unwrap_err(),
+        ERR_COPY_REGION_TOO_SMALL
+    );
+    assert!(
+        validate_copy_region(Some(dst), 0, 0, Some(wrapped), 0, 0, 0, 0)
+            .unwrap()
+            .is_whole_resource_copy()
+    );
+}
+
+#[test]
+fn copy_box_and_stage_validation_match_oracle() {
+    use tp::*;
+    let (whole, region) = copy_box(0, 0, 0, 0, 0, 0, 4, 5);
+    assert!(whole);
+    assert_eq!(
+        region,
+        D3d11Box {
+            left: 0,
+            top: 0,
+            front: 0,
+            right: 3,
+            bottom: 4,
+            back: 1,
+        }
+    );
+    let (whole, region) = copy_box(2, 2, 9, 8, 0, 0, 4, 5);
+    assert!(!whole);
+    assert_eq!(
+        region,
+        D3d11Box {
+            left: 9,
+            top: 8,
+            front: 0,
+            right: 3,
+            bottom: 4,
+            back: 1,
+        }
+    );
+    let (whole, region) = copy_box(1, 1, 1, 1, 3, 4, 10, 10);
+    assert!(!whole);
+    assert_eq!((region.left, region.right), (1, 4));
+    assert_eq!((region.top, region.bottom), (1, 5));
+    assert_eq!((region.front, region.back), (0, 1));
+    let (whole, region) = copy_box(1, 1, u32::MAX, 3, 2, 4, 4, 4);
+    assert!(!whole);
+    assert_eq!(region.right, 1);
+    assert_eq!(region.bottom, 7);
+    let src = TextureExtent {
+        texture_type: GS_TEXTURE_2D,
+        format: GS_RGBA,
+        width: 8,
+        height: 8,
+    };
+    let stage = StageExtent {
+        format: GS_RGBA,
+        width: 8,
+        height: 8,
+    };
+    assert_eq!(
+        stage_texture_validation(None, None).unwrap_err(),
+        ERR_COPY_SOURCE_NULL
+    );
+    assert_eq!(
+        stage_texture_validation(
+            Some(TextureExtent {
+                texture_type: GS_TEXTURE_3D,
+                ..src
+            }),
+            None,
+        )
+        .unwrap_err(),
+        ERR_SOURCE_NOT_2D
+    );
+    assert_eq!(
+        stage_texture_validation(Some(src), None).unwrap_err(),
+        ERR_STAGE_DESTINATION_NULL
+    );
+    assert_eq!(
+        stage_texture_validation(
+            Some(src),
+            Some(StageExtent {
+                format: GS_BGRA,
+                ..stage
+            }),
+        )
+        .unwrap_err(),
+        ERR_FORMATS_DO_NOT_MATCH
+    );
+    assert!(
+        stage_texture_validation(
+            Some(src),
+            Some(StageExtent {
+                format: GS_UNKNOWN,
+                ..stage
+            }),
+        )
+        .is_ok()
+    );
+    assert_eq!(
+        stage_texture_validation(Some(src), Some(StageExtent { width: 7, ..stage }),).unwrap_err(),
+        ERR_STAGE_DIMENSIONS_MISMATCH
+    );
+    assert!(stage_texture_validation(Some(src), Some(stage)).is_ok());
+}
+
+#[test]
+fn viewport_scissor_and_projection_match_cpp() {
+    use tp::*;
+    assert_eq!(
+        viewport_desc(1, 2, 64, 32),
+        D3d11Viewport {
+            top_left_x: 1.0,
+            top_left_y: 2.0,
+            width: 64.0,
+            height: 32.0,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        }
+    );
+    assert_eq!(
+        stored_viewport(-1, -2, 0, 64),
+        gs_rect {
+            x: -1,
+            y: -2,
+            cx: 0,
+            cy: 64,
+        }
+    );
+    assert_eq!(
+        scissor_rect(&gs_rect {
+            x: 1,
+            y: 2,
+            cx: 64,
+            cy: 32,
+        }),
+        D3d11Rect {
+            left: 1,
+            top: 2,
+            right: 65,
+            bottom: 34,
+        }
+    );
+    assert_eq!(
+        scissor_rect(&gs_rect {
+            x: i32::MAX,
+            y: -5,
+            cx: 10,
+            cy: 5,
+        }),
+        D3d11Rect {
+            left: i32::MAX,
+            top: -5,
+            right: i32::MIN + 9,
+            bottom: 0,
+        }
+    );
+    let matrix = ortho(-3.0, 5.0, -2.0, 4.0, 0.5, 100.0);
+    assert_eq!(matrix[0], 0.25);
+    assert_eq!(matrix[12], -0.25);
+    assert_eq!(matrix[5], 2.0 / -6.0);
+    assert_eq!(matrix[13], 2.0 / 6.0);
+    assert_eq!(matrix[10], 1.0 / 99.5);
+    assert_eq!(matrix[14], 0.5 / -99.5);
+    assert_eq!(matrix[15], 1.0);
+    for i in [1, 2, 3, 4, 6, 7, 8, 9, 11] {
+        assert_eq!(matrix[i], 0.0, "ortho zero entry {i}");
+    }
+    let degenerate = ortho(1.0, 1.0, 0.0, 0.0, 2.0, 2.0);
+    assert_eq!(degenerate[0], f32::INFINITY);
+    assert_eq!(degenerate[5], f32::NEG_INFINITY);
+    assert_eq!(degenerate[10], f32::INFINITY);
+    assert_eq!(degenerate[12], f32::NEG_INFINITY);
+    assert!(degenerate[13].is_nan());
+    assert_eq!(degenerate[14], f32::NEG_INFINITY);
+    let matrix = frustum(-3.0, 5.0, -2.0, 4.0, 0.5, 100.0);
+    assert_eq!(matrix[0], 0.125);
+    assert_eq!(matrix[8], -0.25);
+    assert_eq!(matrix[5], 1.0 / -6.0);
+    assert_eq!(matrix[9], 2.0 / 6.0);
+    assert_eq!(matrix[10], 100.0 / 99.5);
+    assert_eq!(matrix[14], 50.0 / -99.5);
+    assert_eq!(matrix[11], 1.0);
+    for i in [1, 2, 3, 4, 6, 7, 12, 13, 15] {
+        assert_eq!(matrix[i], 0.0, "frustum zero entry {i}");
+    }
+    assert_eq!(
+        identity_matrix(),
+        [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ]
+    );
+}
+
+#[test]
+fn texture_pipeline_tracker_and_sampler_rules_match_cpp() {
+    let mut tracker = sc::PipelineState::default();
+    let (tex, view, resource) = (ptr(0x1000), ptr(0x2000), ptr(0x3000));
+    let (tex2, view2, resource2) = (ptr(0x1100), ptr(0x2100), ptr(0x3100));
+    assert!(!tracker.bind_texture(8, tex, view, resource));
+    assert!(tracker.bind_texture(0, tex, view, resource));
+    assert_eq!(tracker.bound_texture_mask, 1);
+    assert!(!tracker.bind_texture(0, tex, view, resource));
+    assert!(tracker.bind_texture(0, tex2, view2, resource));
+    assert_eq!(tracker.bound_texture_mask, 1);
+    assert!(tracker.bind_texture(1, tex, view, resource2));
+    assert_eq!(tracker.bound_texture_mask, 0b11);
+    assert_eq!(
+        tracker.unbind_texture(std::ptr::null(), std::ptr::null()),
+        0
+    );
+    assert_eq!(tracker.unbind_texture(tex2, std::ptr::null()), 1);
+    assert_eq!(tracker.bound_texture_mask, 0b10);
+    assert_eq!(tracker.unbind_texture(std::ptr::null(), resource2), 0b10);
+    assert_eq!(tracker.bound_texture_mask, 0);
+    assert_eq!(tracker.unbind_texture(tex, std::ptr::null()), 0);
+    assert!(tracker.bind_texture(2, tex, view, resource));
+    assert!(tracker.bind_texture(2, tex, std::ptr::null_mut(), resource));
+    assert_eq!(tracker.bound_texture_mask, 0);
+    assert!(!tracker.bind_texture(2, tex, std::ptr::null_mut(), resource));
+    assert!(tracker.bind_texture(3, tex, view, resource));
+    assert_eq!(
+        tracker.unbind_hazard_srvs_for_render_target(std::ptr::null()),
+        0
+    );
+    assert_eq!(
+        tracker.unbind_hazard_srvs_for_render_target(resource),
+        1 << 3
+    );
+    assert_eq!(tracker.bound_textures[3], std::ptr::null());
+    assert!(!tracker.is_resource_bound_as_render_target(resource));
+    tracker.set_bound_render_target(resource);
+    assert!(tracker.is_resource_bound_as_render_target(resource));
+    assert!(!tracker.is_resource_bound_as_render_target(std::ptr::null()));
+    tracker.clear_bound_render_target();
+    assert!(!tracker.is_resource_bound_as_render_target(resource));
+    let (a, b) = (ptr(0x5000), ptr(0x6000));
+    tracker.set_desired_sampler(8, a);
+    assert_eq!(tracker.desired_samplers, [std::ptr::null::<c_void>(); 8]);
+    tracker.set_desired_sampler(2, a);
+    assert_eq!(tracker.desired_samplers[2], a as *const c_void);
+    assert_eq!(tracker.sampler_dirty_mask, 1 << 2);
+    tracker.set_desired_sampler(2, a);
+    assert_eq!(tracker.sampler_dirty_mask, 1 << 2);
+    tracker.set_desired_sampler(2, std::ptr::null_mut());
+    assert_eq!(tracker.sampler_dirty_mask, 0);
+    tracker.set_desired_sampler(2, a);
+    tracker.set_desired_sampler(5, b);
+    tracker.bound_samplers[2] = a as *const c_void;
+    tracker.bound_samplers[5] = b as *const c_void;
+    assert_eq!(tracker.invalidate_sampler(std::ptr::null()), 0);
+    assert_eq!(tracker.invalidate_sampler(a), 1 << 2);
+    assert_eq!(tracker.desired_samplers[2], std::ptr::null());
+    assert_eq!(tracker.bound_samplers[2], std::ptr::null());
+    assert_eq!(tracker.desired_samplers[5], b as *const c_void);
+    assert_eq!(tracker.sampler_dirty_mask, 0);
+    assert_eq!(tracker.invalidate_sampler(b), 1 << 5);
+    assert_eq!(tracker.bound_samplers[5], std::ptr::null());
+    assert_eq!(tracker.sampler_dirty_mask, 0);
+}
+
+#[test]
+fn clear_textures_and_sampler_slot_runs_match_cpp() {
+    use tp::*;
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    unbind_sampler_slots(0b0101_0011, |start, count| runs.push((start, count)));
+    assert_eq!(runs, vec![(0, 2), (4, 1), (6, 1)]);
+    runs.clear();
+    unbind_sampler_slots(0, |start, count| runs.push((start, count)));
+    assert!(runs.is_empty());
+    unbind_sampler_slots(0xff, |start, count| runs.push((start, count)));
+    assert_eq!(runs, vec![(0, 8)]);
+    let mut tracker = sc::PipelineState::default();
+    let (tex, view, resource) = (ptr(0x1200), ptr(0x2200), ptr(0x3200));
+    assert!(tracker.bind_texture(0, tex, view, resource));
+    assert!(tracker.bind_texture(1, tex, view, resource));
+    assert!(tracker.bind_texture(4, tex, view, resource));
+    assert!(tracker.bind_texture(6, tex, view, resource));
+    let mut range = sc::SlotRange::default();
+    assert!(sc::clear_textures(&mut tracker, &mut range));
+    assert_eq!((range.start, range.count), (0, 7));
+    assert_eq!(tracker.bound_texture_mask, 0);
+    assert_eq!(tracker.bound_textures, [std::ptr::null::<c_void>(); 8]);
+    assert_eq!(tracker.bound_texture_views, [std::ptr::null::<c_void>(); 8]);
+    assert_eq!(
+        tracker.bound_texture_resources,
+        [std::ptr::null::<c_void>(); 8]
+    );
+    assert!(!sc::clear_textures(&mut tracker, &mut range));
+}
+
+#[test]
+fn swap_target_fields_and_device_core_match_oracle() {
+    let target = sc::SwapTarget {
+        is_render_target: true,
+        format: tp::GS_RGBA,
+        width: 640,
+        height: 480,
+        dxgi_format_resource: 27,
+        dxgi_format_view: 28,
+        dxgi_format_view_linear: 29,
+        texture: ptr(0x7000),
+        rtv: ptr(0x7100),
+        rtv_linear: ptr(0x7200),
+    };
+    let fields = target.fields();
+    assert_eq!(fields.texture, ptr(0x7000));
+    assert_eq!(fields.render_target, ptr(0x7100));
+    assert_eq!(fields.render_target_linear, ptr(0x7200));
+    assert_eq!((fields.width, fields.height), (640, 480));
+    assert_eq!(fields.format, tp::GS_RGBA);
+    assert_eq!(
+        (fields.dxgi_format_view, fields.dxgi_format_view_linear),
+        (28, 29)
+    );
+    assert_eq!(sc::select_target_view(&fields, false), ptr(0x7100));
+    assert_eq!(sc::select_target_view(&fields, true), ptr(0x7200));
+    let mut null_fields = fields;
+    null_fields.render_target = std::ptr::null_mut();
+    assert!(sc::select_target_view(&null_fields, false).is_null());
+    assert_eq!(sc::select_target_view(&null_fields, true), ptr(0x7200));
+    let mut state = sc::DeviceCore::default();
+    let (heap, zs) = (ptr(0x7300), ptr(0x7400));
+    assert!(state.set_render_target_with_type(heap, zs, 2, true));
+    assert_eq!(state.cur_render_target, heap);
+    assert_eq!(state.cur_zstencil_buffer, zs);
+    assert_eq!(state.cur_color_space, 2);
+    assert!(state.cur_framebuffer_invalidate);
+    assert!(state.set_render_target_with_type(heap, zs, 1, true));
+    assert_eq!(state.cur_color_space, 1);
+    // Equal pair updates the color space before the 2D-type rejection.
+    assert!(!state.set_render_target_with_type(heap, zs, 0, false));
+    assert_eq!(state.cur_color_space, 0);
+    assert_eq!(state.cur_render_target, heap);
+    assert_eq!(state.visible_render_target(), heap);
+    assert!(state.set_render_target_with_type(std::ptr::null_mut(), std::ptr::null_mut(), 0, true));
+    assert!(state.cur_render_target.is_null());
+    let mut fresh = sc::DeviceCore::default();
+    let chain = sc::SwapChainToken {
+        handle: ptr(0x7500),
+        target: ptr(0x7600),
+        zs: ptr(0x7700),
+        space: 1,
+    };
+    assert!(fresh.load_swapchain(Some(chain)));
+    assert_eq!(fresh.cur_swap_chain, ptr(0x7500));
+    assert_eq!(fresh.cur_render_target, ptr(0x7600));
+    assert_eq!(fresh.cur_zstencil_buffer, ptr(0x7700));
+    assert_eq!(fresh.cur_color_space, 1);
+    assert!(fresh.visible_render_target().is_null());
+    assert!(fresh.visible_zstencil_target().is_null());
+    assert!(fresh.load_swapchain(None));
+    assert!(fresh.cur_swap_chain.is_null());
+    assert!(fresh.cur_render_target.is_null());
+    assert!(fresh.cur_zstencil_buffer.is_null());
+    assert_eq!(fresh.cur_color_space, 0);
+    let mut state = sc::DeviceCore::default();
+    assert!(state.set_render_target_with_type(heap, zs, 2, true));
+    assert!(
+        state
+            .pipeline_state
+            .bind_texture(0, heap, ptr(0x2100), heap)
+    );
+    state.pipeline_state.set_bound_render_target(heap);
+    assert_eq!(state.unbind_texture_from_device(heap, heap), (1, true));
+    assert!(state.cur_render_target.is_null());
+    assert!(state.pipeline_state.bound_render_target_resource.is_null());
+    assert_eq!(
+        state.unbind_texture_from_device(std::ptr::null_mut(), heap),
+        (0, false)
+    );
+}
+
+#[test]
+fn texture_error_and_log_strings_are_verbatim() {
+    use tp::*;
+    assert_eq!(
+        ERR_CREATE_2D_TEXTURE.to_str().unwrap(),
+        "Failed to create 2D texture"
+    );
+    assert_eq!(
+        ERR_CREATE_GDI_SURFACE.to_str().unwrap(),
+        "Failed to create GDI surface"
+    );
+    assert_eq!(
+        ERR_QUERY_KEYED_MUTEX.to_str().unwrap(),
+        "Failed to query IDXGIKeyedMutex"
+    );
+    assert_eq!(ERR_CREATE_SRV.to_str().unwrap(), "Failed to create SRV");
+    assert_eq!(
+        ERR_CREATE_LINEAR_SRV.to_str().unwrap(),
+        "Failed to create linear SRV"
+    );
+    assert_eq!(ERR_CREATE_RTV.to_str().unwrap(), "Failed to create RTV");
+    assert_eq!(
+        ERR_CREATE_LINEAR_RTV.to_str().unwrap(),
+        "Failed to create linear RTV"
+    );
+    assert_eq!(
+        ERR_CREATE_SAMPLER_STATE.to_str().unwrap(),
+        "Failed to create sampler state"
+    );
+    assert_eq!(
+        ERR_CREATE_STAGING_SURFACE.to_str().unwrap(),
+        "Failed to create staging surface"
+    );
+    assert_eq!(
+        ERR_COPY_SOURCE_NULL.to_str().unwrap(),
+        "Source texture is NULL"
+    );
+    assert_eq!(
+        ERR_COPY_DESTINATION_NULL.to_str().unwrap(),
+        "Destination texture is NULL"
+    );
+    assert_eq!(
+        ERR_COPY_NOT_2D.to_str().unwrap(),
+        "Source and destination textures must be a 2D textures"
+    );
+    assert_eq!(
+        ERR_FORMATS_DO_NOT_MATCH.to_str().unwrap(),
+        "Source and destination formats do not match"
+    );
+    assert_eq!(
+        ERR_COPY_REGION_TOO_SMALL.to_str().unwrap(),
+        "Destination texture region is not big enough to hold the source region"
+    );
+    assert_eq!(
+        ERR_SOURCE_NOT_2D.to_str().unwrap(),
+        "Source texture must be a 2D texture"
+    );
+    assert_eq!(
+        ERR_STAGE_DESTINATION_NULL.to_str().unwrap(),
+        "Destination surface is NULL"
+    );
+    assert_eq!(
+        ERR_STAGE_DIMENSIONS_MISMATCH.to_str().unwrap(),
+        "Source and destination must have the same dimensions"
+    );
+    assert_eq!(
+        LOG_TEXTURE_CREATE_FAILED.to_str().unwrap(),
+        "device_texture_create (D3D11): %s (%08lX)"
+    );
+    assert_eq!(
+        LOG_TEXTURE_CREATE_STRING_FAILED.to_str().unwrap(),
+        "device_texture_create (D3D11): %s"
+    );
+    assert_eq!(
+        LOG_STAGESURFACE_CREATE_FAILED.to_str().unwrap(),
+        "device_stagesurface_create (D3D11): %s (%08lX)"
+    );
+    assert_eq!(
+        LOG_SAMPLERSTATE_CREATE_FAILED.to_str().unwrap(),
+        "device_samplerstate_create (D3D11): %s (%08lX)"
+    );
+    assert_eq!(
+        LOG_COPY_TEXTURE_FAILED.to_str().unwrap(),
+        "device_copy_texture (D3D11): %s"
+    );
+    assert_eq!(
+        LOG_NOT_RENDER_TARGET.to_str().unwrap(),
+        "device_draw (D3D11): texture is not a render target"
+    );
+    assert_eq!(
+        LOG_QUERY_INTERFACE_FAILED.to_str().unwrap(),
+        "InitTexture: Failed to query interface: %08lX"
+    );
+    assert_eq!(
+        LOG_GET_SHARED_HANDLE_FAILED.to_str().unwrap(),
+        "GetSharedHandle: Failed to get shared handle: %08lX"
     );
 }
