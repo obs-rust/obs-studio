@@ -203,6 +203,13 @@ class CMakeTest(unittest.TestCase):
         for match in re.finditer(r'"ignored:([A-Z0-9_]+):?([^"]*)"', text):
             self.assertTrue(match.group(2).strip() or match.group(1).endswith("_"), match.group(1))
 
+    def test_vst3_probe_uses_native_codesign_only_under_xcode(self):
+        text = (ROOT / "test/cmocka/vst3-package.cmake").read_text()
+        native = text.split("if(XCODE)", 1)[-1].split("endif()", 1)[0]
+        self.assertIn("if(XCODE)", text)
+        self.assertEqual(native.count("/usr/bin/codesign"), 2)
+        self.assertNotIn("/usr/bin/codesign", text.replace(native, ""))
+
     def test_camera_extension_needs_a_provisioning_profile_off_xcode(self):
         text = (ROOT / "plugins" / "mac-virtualcam" / "CMakeLists.txt").read_text()
         self.assertRegex(text, r"if\(XCODE OR OBS_PROVISIONING_PROFILE\)\s+add_subdirectory\(src/camera-extension\)")
