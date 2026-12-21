@@ -11,7 +11,8 @@ it, in order, with the command lines they replaced:
 
 - `Generate` (`steps[3]`): overlay `tools/leaderboard/site/*` onto the `data`
   checkout, drop the `.nojekyll` marker GitHub Pages needs, then run
-  `tools/leaderboard/generate.py` into `data/leaderboard.json`.
+  `tools/leaderboard/generate.py` into `data/leaderboard.json`, reusing and
+  updating the merged PRs' commits it keeps in `data/pr-commits.json`.
 - `Render JPEG` (`steps[5]`): install headless Chromium for playwright, then
   render the dashboard, both conversion cards and the newcomer card.
 - `Commit to leaderboard branch` (`steps[6]`, which ran with
@@ -41,6 +42,8 @@ TOOLS = ROOT / "tools" / "leaderboard"
 SITE = TOOLS / "site"
 GENERATE = "tools/leaderboard/generate.py"
 RENDER = "tools/leaderboard/render.py"
+# The merged PRs' commit attribution generate.py keeps between runs (#7410).
+CACHE = "pr-commits.json"
 
 PYTHON = "3.12"
 PLAYWRIGHT = "playwright==1.49.1"
@@ -79,6 +82,11 @@ def generate(repo: str, data: Path, site: Path = SITE) -> int:
             repo,
             "--out",
             str(data / "leaderboard.json"),
+            # Each merged PR's commits are fetched once and kept on the
+            # leaderboard branch: refetching all of them every run hit the
+            # installation's API rate limit (#7410).
+            "--commit-cache",
+            str(data / CACHE),
         )
     )
 
