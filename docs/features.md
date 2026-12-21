@@ -1119,13 +1119,10 @@ not get a line.
   [#642](https://github.com/obs-rust/obs-studio/pull/642),
   [#664](https://github.com/obs-rust/obs-studio/pull/664),
   [#679](https://github.com/obs-rust/obs-studio/pull/679).
-- **OBS-Studio-Rust 1.0 stable release.** The 1.0.1 stable release is available; the crate version is now
-  1.0.2 so daily `1.0.2-beta.<date>` builds sort after it. A
-  maintainer dispatch of `release-rust.yaml` with `stable=true` publishes
-  the next stable tag (`obs-studio-rust-v<crate>`) from master through every gate of the daily beta
-  (builds, Tier 2, packaged-app smoke tests, AppImage), ready to certify. Its
-  macOS `CFBundleVersion` is the UTC build date, so Sparkle offers it over the
-  earlier certified beta. *All*, 2026-11-01.
+- **OBS-Studio-Rust 1.1.0 stable release.** Daily builds now use
+  `1.1.1-beta.<date>` so they sort after the stable version. The stable
+  macOS `CFBundleVersion` uses the UTC build date for Sparkle updates.
+  *All platforms*. [Release 1.1.0](https://github.com/obs-rust/obs-studio/releases/tag/obs-studio-rust-v1.1.0).
 - **Flatpak bundle with each release.** Every beta has an
   `OBS-Studio-Rust-<version>-linux-x86_64.flatpak` next to the .deb and the
   AppImage. It installs as `io.github.obs_rust.OBSStudioRust` beside
@@ -1216,11 +1213,10 @@ not get a line.
 
 - **In-app updates from certified OBS-Studio-Rust releases.** The Windows
   and macOS updaters are on and offer only certified releases from
-  obs-rust/obs-studio, never a daily beta or upstream OBS Studio. Daily betas
-  are GitHub pre-releases; a maintainer certifies one, which attaches an
-  RSA-signed update manifest and EdDSA-signed Sparkle appcasts and makes it
-  the Latest release. Only a daily whose release run passed every job and
-  that has been out at least two days can be certified (#1757). Windows downloads the release ZIP, checks its SHA-256
+  obs-rust/obs-studio, never a daily beta or upstream OBS Studio. Certification
+  publishes an RSA-signed Windows update manifest and EdDSA-signed Sparkle
+  appcasts before marking the release Latest. Windows downloads the release
+  ZIP, checks its SHA-256
   against the signed manifest, installs it and restarts. *Windows, macOS*,
   2026-10-22. PR [#1742](https://github.com/obs-rust/obs-studio/pull/1742).
 
@@ -1263,18 +1259,10 @@ not get a line.
   (`local` and `remote`), Claude Code, Cursor, and VS Code. *All platforms*,
   2026-12-16. Issue [#7036](https://github.com/obs-rust/obs-studio/issues/7036).
 
-- **Hybrid daily builds ship as nightlies before release approval.** The
-  daily OBS-Studio-Rust pre-release, the `continuous` AppImage and the
-  nightly update feed publish while the hybrid release approval is pending.
-  Certifying a release (Latest, the stable feed) still needs the maintainer's
-  approved `hybrid-release-evidence.json` and dispatch. *All platforms*,
-  2026-10-22. Issue [#1811](https://github.com/obs-rust/obs-studio/issues/1811).
-
-- **Releases ship on dispatch with automated gates only.** Nightlies always
-  publish the hybrid build; a public release is published when the maintainer
-  dispatches certify and the automated CI gates pass. The manual
-  `hybrid-release-evidence.json` approval is gone; regressions are fixed
-  forward and covered by new automated tests. *All platforms*, 2026-10-22.
+- **Stable releases ship on request.** A maintainer's release request
+  authorizes immediate certification after the automated gates pass.
+  Scheduled nightlies use the separate nightly feed. *All platforms*.
+  Issue [#1811](https://github.com/obs-rust/obs-studio/issues/1811).
   Issue [#1818](https://github.com/obs-rust/obs-studio/issues/1818).
 
 - **Main window title names OBS Studio Rust.** The title bar reads "OBS Studio

@@ -11,9 +11,9 @@ product identity (`OBS_BRAND_RUST`) does not select an implementation.
 
 ## Releasing the hybrid default
 
-There is no manual approval file and no manual evidence review (#1818). A
-release is published when the maintainer dispatches it and the automated CI
-gates pass:
+A maintainer request to make a release authorizes the agent to build and
+certify a stable release immediately unless the maintainer specifies another
+channel or timing. The automated gates still apply (#1818).
 
 - **Nightly:** the daily `release-rust.yaml` run publishes a GitHub
   **pre-release**, the rolling `continuous` AppImage and the nightly update
@@ -21,24 +21,23 @@ gates pass:
   default `HYBRID`); the packaging step fails if Rust is not linked into the
   production libobs. Pre-releases are never Latest, so `releases/latest` and
   the stable feed never offer them.
-- **Public (blessed) release:** happens only when the maintainer dispatches
-  `release-rust.yaml` with `certify=<tag>`. That dispatch is the decision to
-  release; the `certify` job then runs only its automated checks
-  (`check-certifiable`) before marking the release Latest and updating the
-  stable feed. Agents never dispatch certify.
-- **Stable release (1.0 and later):** the maintainer dispatches
-  `gh workflow run release-rust.yaml -f stable=true` on master. It tags
-  `obs-studio-rust-v<crate>` (the version in `rust/libobs-rust/Cargo.toml`,
-  no beta date) and runs the same gate, builds, smoke tests and AppImage as a
-  nightly, then publishes a pre-release. It refuses when the tag already
-  exists unless `repair=true`. Then certify it as above:
-  `gh workflow run release-rust.yaml -f certify=obs-studio-rust-v<crate>`
-  (the crate is 1.0.0 for the first stable release)
-  (`-f min_age_days=0` to skip the two-day wait). Nightlies keep
-  `<crate>-beta.<date>`, which sorts *before* `<crate>` in semver; that is
-  harmless because nightlies are never certified, so the updaters never
-  compare one with a stable release. Bump the crate (for example to 1.0.1)
-  in a follow-up PR so later nightlies sort after the stable release. The
+- **Stable release:** confirm the requested version in
+  `rust/libobs-rust/Cargo.toml` on master. Use the undated tag
+  `obs-studio-rust-v<version>`. If it already exists, verify its commit and
+  producing run and resume at the first unfinished step. If a run is in
+  progress, follow it. For a new build, run
+  `gh workflow run release-rust.yaml --ref master -f stable=true`.
+  It publishes a pre-release after all platform builds, tests and release
+  gates pass. Run the packaged app and verify the version.
+- **Certification:** once the producing run succeeds, run
+  `gh workflow run release-rust.yaml --ref master -f certify=obs-studio-rust-v<version> -f min_age_days=0`.
+  This removes the waiting period for the requested stable release. The
+  workflow verifies the producing run and checksums, publishes the signed
+  feeds, and promotes the release. Verify the tag is GitHub Latest and
+  both Windows and macOS feeds point to the requested version. Update any
+  pending-certification text in the release notes.
+- **Next nightly:** bump the crate in a follow-up PR so
+  `<crate>-beta.<date>` sorts after the stable release. The
   release `check` job enforces that ordering (`ci/check_release_version.py`):
   a run whose version does not sort strictly after the newest stable release
   fails before anything builds, with the crate bump that fixes it. macOS
@@ -260,12 +259,9 @@ Every daily beta from `release-rust.yaml` is published as a GitHub
 **pre-release**, after the release gate and every platform build pass. It is
 never marked Latest, and the in-app updaters never offer it.
 
-A **certified** release is a daily beta a maintainer promotes to a full
-release:
-
-```sh
-gh workflow run release-rust.yaml -f certify=obs-studio-rust-v<version>
-```
+A **certified** release is a published build promoted to GitHub Latest
+with signed update feeds. For a maintainer's release request, use the
+[stable release procedure](#releasing-the-hybrid-default) above.
 
 The `certify` job accepts only a published `obs-studio-rust-v*` release
 (published only after the gate). Its "Check the release" step runs
@@ -275,9 +271,9 @@ The `certify` job accepts only a published `obs-studio-rust-v*` release
   tag's commit whose "Publish pre-release" job succeeded) concluded success,
   with every job successful. Only the certify job and a reusable workflow's
   own jobs (`Release gate 🚦 / ...`, `AppImage 📦 / ...`) may be skipped;
-- the release has been out at least `min_age_days` days (default 2), so a
-  daily gets two days of use as a beta first. For an emergency,
-  `-f min_age_days=0` skips the age check and logs a warning.
+- the release meets the selected `min_age_days`. The workflow defaults to
+  two days for beta evaluation. Explicit stable release requests use
+  `-f min_age_days=0`, which logs a warning and checks the build immediately.
 
 It then checks its assets against `SHA256SUMS`, and
 runs `ci/update_feed.py`. That script writes the Sparkle appcasts
@@ -287,15 +283,14 @@ both with `.sig` files signed by `OBS_RUST_UPDATE_RSA_PRIVATE_KEY`. The job
 uploads them to the release, and only then clears the pre-release flag and
 marks it Latest. Both updaters read
 `https://github.com/obs-rust/obs-studio/releases/latest/download/`, which
-GitHub resolves to the newest full release. Certify a build only after a
-maintainer has run it. Certifying an older release makes it Latest again,
+GitHub resolves to the newest full release. Smoke-test the packaged build before certification. Certifying an older release makes it Latest again,
 but an app newer than that release won't downgrade.
 
 ### Stable, nightly and certify
 
 | Channel | Who gets it | Feed | Written by |
 |---|---|---|---|
-| `stable` (default) | everyone | `releases/latest/download/` (the Latest release) | the `certify` job, on a maintainer's dispatch |
+| `stable` (default) | everyone | `releases/latest/download/` (the Latest release) | the `certify` job, on a maintainer's release request |
 | `nightly` (opt-in) | users who pick **Nightly** under Settings > General > Updates > Update Channel | `releases/download/continuous/` (the rolling `continuous` pre-release) | the `nightly_feed` job, after every published daily |
 
 1. **Daily:** each day `release-rust.yaml` publishes `obs-studio-rust-v<version>`
@@ -306,10 +301,9 @@ but an app newer than that release won't downgrade.
    `.sig`) with `"channel": "nightly"`, all naming the daily's own assets. It
    is signed with the same two secrets. Without them the job skips with a
    warning and the daily still succeeds (#1759).
-2. **Certify:** at least two days later, a maintainer runs
-   `gh workflow run release-rust.yaml -f certify=<tag>` (add
-   `-f min_age_days=0` only in an emergency). The gate above checks the run
-   and the age, then the stable feed goes up and the release becomes Latest.
+2. **Certify:** a stable release request authorizes immediate certification
+   of the verified undated tag. The signed stable feed goes up before the
+   release becomes Latest.
 3. **In the app:** the update channel lives in the global config
    (`[General] UpdateBranch`, default `stable`). `nightly` is built into the
    app, next to `stable`. Any other value (an upstream `beta`) falls back to
