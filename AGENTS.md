@@ -64,6 +64,15 @@ Each tick starts from the computed work list of the org-wide
 `obs-org-worker` is its worker counterpart. Claims, Ready and the board:
 [WORKFLOW.md](https://github.com/obs-rust/.github/blob/master/WORKFLOW.md).
 
+## Release requests
+
+When the maintainer asks to make a release, ship a **stable release** unless
+they specify another channel. The request authorizes both the stable build
+and immediate certification. Follow the [release procedure](docs/rust-port/release-criteria.md#releasing-the-hybrid-default).
+After the stable build passes, certify the exact undated tag with
+`min_age_days=0` and verify GitHub Latest and the signed stable update feeds.
+A scheduled nightly or a request for a test build carries no such authorization.
+
 ## Mandatory reading
 
 Before porting any code, writing any test, or touching `rust/`, `Cargo.toml`,
