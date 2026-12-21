@@ -23,6 +23,7 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
@@ -76,6 +77,48 @@ pub trait Host {
 /// Start every queued group whose last member just started, on `frame_time`,
 /// then empty the ready list.
 pub fn start_ready_encoder_groups<H: Host>(host: &mut H, frame_time: u64) {
-    let _ = (host, frame_time);
-    todo!("start_ready_encoder_groups (#7407)")
+    host.lock();
+    let mut index = 0;
+    while index < host.count() {
+        let weak = host.at(index);
+        // `index < count()`, a `usize`, so this never wraps.
+        index = index.wrapping_add(1);
+        let encoder = host.upgrade(weak);
+        host.release_weak(weak);
+        let Some(encoder) = encoder else {
+            continue;
+        };
+        if let Some(group) = host.group(encoder) {
+            start_group(host, group, frame_time);
+        }
+        host.release(encoder);
+    }
+    host.clear();
+    host.unlock();
+}
+
+/// One grouped encoder's group: start it under its mutex if it is ready,
+/// then align and release the members only after that mutex is released.
+fn start_group<H: Host>(host: &mut H, group: H::Group, frame_time: u64) {
+    let mut align = Vec::new();
+    let mut start = 0;
+    host.lock_group(group);
+    let (started, members, current) = (host.started(group), host.members(group), host.start(group));
+    if crate::video_pacing::group_starts(started, members, current) {
+        host.set_start(group, frame_time);
+        start = host.start(group);
+        let mut member = 0;
+        while member < host.members(group) {
+            let encoder = host.member(group, member);
+            host.get_ref(encoder);
+            align.push(encoder);
+            // `member < members()`, a `usize`, so this never wraps.
+            member = member.wrapping_add(1);
+        }
+    }
+    host.unlock_group(group);
+    for encoder in align {
+        host.align(encoder, start);
+        host.release(encoder);
+    }
 }
