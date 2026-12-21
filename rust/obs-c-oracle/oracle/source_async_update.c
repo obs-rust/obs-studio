@@ -41,6 +41,7 @@ enum au_kind {
 	AU_TEX_DESTROY,
 	AU_TEX_CREATE,
 	AU_UPLOAD,
+	AU_FIT,
 };
 
 struct oracle_au_event {
@@ -87,6 +88,8 @@ struct oracle_au_spec {
 	bool stale;
 	bool timing_set;
 	bool upload_result;
+	/* what set_async_texture_size() returns */
+	bool fit_result;
 };
 
 struct au_texture {
@@ -284,6 +287,15 @@ static bool au_upload(struct obs_source *source, const struct obs_source_frame *
 	return au_spec.upload_result;
 }
 
+/* set_async_texture_size() before the upload (#7435): the frame it fits
+ * the textures to. */
+static bool au_fit(struct obs_source *source, const struct obs_source_frame *frame)
+{
+	UNUSED_PARAMETER(source);
+	au_record(AU_FIT, au_frame_token(frame), 0, 0);
+	return au_spec.fit_result;
+}
+
 #pragma push_macro("pthread_mutex_lock")
 #pragma push_macro("pthread_mutex_unlock")
 #undef pthread_mutex_lock
@@ -299,6 +311,7 @@ static bool au_upload(struct obs_source *source, const struct obs_source_frame *
 #define gs_texture_destroy au_tex_destroy
 #define gs_texture_create au_tex_create
 #define update_async_textures au_upload
+#define set_async_texture_size au_fit
 
 #define obs_source_update_async_video oracle_obs_source_update_async_video
 #define obs_source_async_upload_bgr_swap oracle_obs_source_async_upload_bgr_swap
@@ -318,6 +331,7 @@ bool oracle_obs_source_async_upload_reanchor(bool decoupled, bool unbuffered);
 
 #include "source-async-update-fields.inc"
 
+#undef set_async_texture_size
 #undef update_async_textures
 #undef gs_texture_create
 #undef gs_texture_destroy

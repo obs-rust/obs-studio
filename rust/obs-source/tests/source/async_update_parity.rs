@@ -5,7 +5,8 @@
 //! each side on its own real-layout source, frames and textures set up the
 //! same way. Both go through the oracle's stand-ins for `audio_buf_mutex`,
 //! the canvas frame time, `obs_source_get_frame()`,
-//! `obs_source_release_frame()`, `update_async_textures()` and the texture
+//! `obs_source_release_frame()`, `set_async_texture_size()`,
+//! `update_async_textures()` and the texture
 //! calls (the Rust side through the production adapters), so one log holds
 //! every lock, unlock and call in order with what it got and how deep the
 //! thread held `audio_buf_mutex`; with the clobber bits the stand-ins also
@@ -15,8 +16,8 @@
 //! log, the fields, the frames' timestamps and refs, the texture table and
 //! every other byte of the source and the frames must match over a grid of
 //! render states, frames, texture and frame format pairs, sizes, decoupled
-//! and unbuffered flags, upload results and clobbers, and a proptest. Ten
-//! mutants, built on the same adapters and the same safe core, must not
+//! and unbuffered flags, fit and upload results and clobbers, and a
+//! proptest. Eleven mutants, built on the same adapters and the same safe core, must not
 //! match. No intentional differences or exclusions.
 use core::ffi::c_void;
 use obs_source::async_update::{self, Host};
@@ -54,6 +55,7 @@ struct Spec {
     stale: bool,
     timing_set: bool,
     upload_result: bool,
+    fit_result: bool,
 }
 
 #[repr(C)]
@@ -124,6 +126,7 @@ unsafe extern "C" {
     fn obs_source_async_update_set_timing_set(source: *mut c_void, set: bool);
     fn obs_source_async_update_update_texture(source: *const c_void) -> bool;
     fn obs_source_async_update_set_update_texture(source: *mut c_void, update: bool);
+    fn obs_source_async_update_fit_textures(source: *mut c_void, frame: *const c_void) -> bool;
     fn obs_source_async_update_upload(source: *mut c_void, frame: *const c_void);
     fn obs_source_async_update_set_stale(source: *mut c_void, stale: bool);
     fn obs_source_async_update_set_last_rendered_ts(source: *mut c_void, ts: u64);
@@ -152,9 +155,11 @@ enum Mutant {
     NoRelease,
     /// The decoupled flag is read before the frame is taken.
     DecoupledFirst,
+    /// The textures are not fitted to the frame before the upload.
+    NoFit,
 }
 
-const MUTANTS: [Mutant; 10] = [
+const MUTANTS: [Mutant; 11] = [
     Mutant::NoRenderedSet,
     Mutant::ReanchorUnlocked,
     Mutant::AlwaysReanchor,
@@ -165,6 +170,7 @@ const MUTANTS: [Mutant; 10] = [
     Mutant::NoSwap,
     Mutant::NoRelease,
     Mutant::DecoupledFirst,
+    Mutant::NoFit,
 ];
 
 #[derive(Debug, Clone, Copy)]
@@ -291,6 +297,12 @@ impl Host for MutantHost {
         if !self.is(Mutant::UpdateKept) {
             unsafe { obs_source_async_update_set_update_texture(s.0, update) }
         }
+    }
+    fn fit_textures(&self, s: Src, frame: Frm) -> bool {
+        if self.is(Mutant::NoFit) {
+            return true;
+        }
+        unsafe { obs_source_async_update_fit_textures(s.0, frame.0) }
     }
     fn update_async_textures(&self, s: Src, frame: Frm) {
         unsafe { obs_source_async_update_upload(s.0, frame.0) }
@@ -426,6 +438,7 @@ fn spec() -> Spec {
         stale: true,
         timing_set: false,
         upload_result: true,
+        fit_result: true,
     }
 }
 
@@ -454,6 +467,7 @@ fn for_each_case(mut visit: impl FnMut(u64, &Spec) -> bool) {
                                 s.unbuffered = flags & 2 != 0;
                                 s.update_texture = flags & 4 != 0;
                                 s.upload_result = flags & 8 != 0;
+                                s.fit_result = flags & 6 != 6;
                                 s.stale = flags & 3 != 0;
                                 s.timing_set = flags & 5 == 5;
                                 s.clobber = clobber;
@@ -498,7 +512,7 @@ fn matches_c_over_the_grid() {
 }
 
 /// The logs see the frame taken, the swap, the re-anchor under the lock,
-/// the upload with the source's own textures and texrender, and the frame
+/// the textures fitted to the frame, the upload with the source's own textures and texrender, and the frame
 /// given back.
 #[test]
 fn the_logs_see_the_lock_and_the_calls() {
@@ -525,6 +539,7 @@ fn the_logs_see_the_lock_and_the_calls() {
             (1, 1, 0, 0, 0),
             (4, 1, 0, 0, 0),
             (2, 0, 0, 0, 0),
+            (13, 0, i64::from(FRAME), 0, 0),
             (12, 0, i64::from(FRAME), 7, 3),
             (6, 0, i64::from(FRAME), 1, 0),
         ]
@@ -561,7 +576,7 @@ fn any_spec() -> impl Strategy<Value = Spec> {
         (
             any::<[u64; 3]>(),
             any::<[u64; FRAMES]>(),
-            any::<[bool; 7]>(),
+            any::<[bool; 8]>(),
         ),
         (
             any_token(FRAMES),
@@ -597,6 +612,7 @@ fn any_spec() -> impl Strategy<Value = Spec> {
                 s.stale = flags[4];
                 s.timing_set = flags[5];
                 s.upload_result = flags[6];
+                s.fit_result = flags[7];
                 s.format.copy_from_slice(&formats);
                 s.tex_format.copy_from_slice(&tex_formats);
                 s.tex_cx.copy_from_slice(&sizes[..TEXTURES]);

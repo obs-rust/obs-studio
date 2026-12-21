@@ -3,11 +3,13 @@
 //! takes, the first texture (its format and size, destroyed and created),
 //! the frame's format and timestamp, `async_decoupled`, `async_unbuffered`,
 //! `audio_buf_mutex` with `timing_adjust` and `timing_set`, the canvas
-//! frame time, `async_update_texture`, `update_async_textures()`,
+//! frame time, `async_update_texture`, `set_async_texture_size()`,
+//! `update_async_textures()`,
 //! `async_textures_stale`, `async_last_rendered_ts` and
 //! `obs_source_release_frame()`, one access at a time, mirroring the
 //! `test_source_async_update_video` cases: the frame uploaded and given
 //! back, no upload, already rendered, no frame, the re-anchor routes, and
+//! the textures fitted to the frame before the upload (#7435), and
 //! the BGRX/BGRA swaps around every other format pair. The model fails a
 //! test on a field or call touched with `audio_buf_mutex` in the wrong
 //! state (only the frame time, the timestamp and the timing fields under
@@ -45,6 +47,7 @@ enum Event {
     SetTimingSet(bool),
     UpdateTexture,
     SetUpdateTexture(bool),
+    Fit(u32),
     Upload(u32),
     SetStale(bool),
     SetLastTs(u64),
@@ -61,6 +64,8 @@ struct State {
     decoupled: bool,
     unbuffered: bool,
     update_texture: bool,
+    /// what `set_async_texture_size()` returns
+    fit: bool,
     audio_locked: bool,
     events: Vec<Event>,
 }
@@ -85,6 +90,7 @@ impl Model {
                 decoupled: false,
                 unbuffered: false,
                 update_texture: true,
+                fit: true,
                 audio_locked: false,
                 events: Vec::new(),
             }),
@@ -222,6 +228,11 @@ impl Host for Model {
         self.push(Event::SetUpdateTexture(update));
         self.s.borrow_mut().update_texture = update;
     }
+    fn fit_textures(&self, (): (), frame: u32) -> bool {
+        self.unlocked("set_async_texture_size()");
+        self.push(Event::Fit(frame));
+        self.s.borrow().fit
+    }
     fn update_async_textures(&self, (): (), frame: u32) {
         self.unlocked("update_async_textures()");
         self.push(Event::Upload(frame));
@@ -248,9 +259,10 @@ const REANCHOR: [Event; 6] = [
     UnlockAudio,
 ];
 
-/// The upload and the flags it clears.
-const UPLOAD: [Event; 4] = [
+/// The textures fitted to the frame, the upload and the flags it clears.
+const UPLOAD: [Event; 5] = [
     UpdateTexture,
+    Fit(FRAME),
     Upload(FRAME),
     SetUpdateTexture(false),
     SetStale(false),
@@ -298,6 +310,32 @@ fn update_without_upload_still_reanchors_and_releases() {
             &DONE
         ])
     );
+}
+
+/// `obs_source_show_preloaded_video()` remade the textures for another
+/// frame and they could not be fitted back to this one (no texture): no
+/// upload, the flags cleared as after one (#7435).
+#[test]
+fn update_skips_the_upload_when_the_textures_do_not_fit() {
+    let m = Model::new().with(|s| s.fit = false);
+    update_async_video(&m, ());
+    assert_eq!(
+        m.events(),
+        seq(&[
+            &START,
+            &NO_SWAP,
+            &[Decoupled],
+            &REANCHOR,
+            &[
+                UpdateTexture,
+                Fit(FRAME),
+                SetUpdateTexture(false),
+                SetStale(false)
+            ],
+            &DONE
+        ])
+    );
+    assert!(!m.s.borrow().update_texture);
 }
 
 #[test]
