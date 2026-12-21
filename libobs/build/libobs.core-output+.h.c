@@ -2,6 +2,7 @@
 
 #include "libobs/build/libobs.pch.h"
 
+#include "libobs/obs-add-ready-encoder-group.c.h"
 #include "libobs/obs-audio-seam.c.h"
 #include "libobs/obs-encoder-add-connection-fields.c.h"
 #include "libobs/obs-encoder-align-frame-rate-divisor-callback.c.h"
