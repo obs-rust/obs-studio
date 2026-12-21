@@ -22,8 +22,11 @@ use super::{dll, dxgi_probe, isolated};
 const GS_SUCCESS: c_int = 0;
 const GS_ERROR_NOT_SUPPORTED: c_int = -3;
 
-/// `GS_DYNAMIC` / `GS_DUP_BUFFER` (`libobs/graphics/graphics.h:463-466`).
+/// `GS_DYNAMIC` (`libobs/graphics/graphics.h:464`), the one buffer flag the
+/// D3D11 backend reads.
 const GS_DYNAMIC: u32 = 1 << 1;
+/// `GS_DUP_BUFFER` (`libobs/graphics/graphics.h:466`), handled by
+/// `obs-graphics` before dispatch.
 const GS_DUP_BUFFER: u32 = 1 << 4;
 
 /// `IMMEDIATE_COUNT` (`libobs/graphics/graphics-context.c.h:31`).
@@ -62,7 +65,9 @@ struct VbData {
     tvarray: *mut TvertArray,
 }
 
-/// The twelve exports under test (`libobs/graphics/graphics-internal.h`).
+/// The 14 resolved exports (`libobs/graphics/graphics-internal.h`): the
+/// twelve #7412 boot-path exports plus `device_create` / `device_destroy`,
+/// which the device-gated boot-sequence tests need.
 struct Exports {
     create: unsafe extern "C" fn(*mut *mut c_void, u32) -> c_int,
     destroy: unsafe extern "C" fn(*mut c_void),
@@ -83,49 +88,37 @@ struct Exports {
 impl Exports {
     /// Resolves every export from the loaded backend module.
     fn load(module: *mut c_void) -> Self {
-        // SAFETY: each `require`d symbol has the signature its field's type
-        // pins (`libobs/graphics/graphics-internal.h`), and a function pointer
-        // and an object pointer have the same representation on this target.
-        unsafe {
-            Self {
-                create: std::mem::transmute(dll::require(module, "device_create")),
-                destroy: std::mem::transmute(dll::require(module, "device_destroy")),
-                enter_context: std::mem::transmute(dll::require(module, "device_enter_context")),
-                leave_context: std::mem::transmute(dll::require(module, "device_leave_context")),
-                get_device_obj: std::mem::transmute(dll::require(module, "device_get_device_obj")),
-                vertexbuffer_create: std::mem::transmute(dll::require(
-                    module,
-                    "device_vertexbuffer_create",
-                )),
-                load_vertexbuffer: std::mem::transmute(dll::require(
-                    module,
-                    "device_load_vertexbuffer",
-                )),
-                vertexbuffer_destroy: std::mem::transmute(dll::require(
-                    module,
-                    "gs_vertexbuffer_destroy",
-                )),
-                vertexbuffer_flush: std::mem::transmute(dll::require(
-                    module,
-                    "gs_vertexbuffer_flush",
-                )),
-                vertexbuffer_flush_direct: std::mem::transmute(dll::require(
-                    module,
-                    "gs_vertexbuffer_flush_direct",
-                )),
-                vertexbuffer_get_data: std::mem::transmute(dll::require(
-                    module,
-                    "gs_vertexbuffer_get_data",
-                )),
-                blend_function: std::mem::transmute(dll::require(module, "device_blend_function")),
-                blend_function_separate: std::mem::transmute(dll::require(
-                    module,
-                    "device_blend_function_separate",
-                )),
-                blend_op: std::mem::transmute(dll::require(module, "device_blend_op")),
-            }
+        Self {
+            create: resolve(module, "device_create"),
+            destroy: resolve(module, "device_destroy"),
+            enter_context: resolve(module, "device_enter_context"),
+            leave_context: resolve(module, "device_leave_context"),
+            get_device_obj: resolve(module, "device_get_device_obj"),
+            vertexbuffer_create: resolve(module, "device_vertexbuffer_create"),
+            load_vertexbuffer: resolve(module, "device_load_vertexbuffer"),
+            vertexbuffer_destroy: resolve(module, "gs_vertexbuffer_destroy"),
+            vertexbuffer_flush: resolve(module, "gs_vertexbuffer_flush"),
+            vertexbuffer_flush_direct: resolve(module, "gs_vertexbuffer_flush_direct"),
+            vertexbuffer_get_data: resolve(module, "gs_vertexbuffer_get_data"),
+            blend_function: resolve(module, "device_blend_function"),
+            blend_function_separate: resolve(module, "device_blend_function_separate"),
+            blend_op: resolve(module, "device_blend_op"),
         }
     }
+}
+
+/// Resolves the export `name` of `module` as the function type `F` its field
+/// pins (`libobs/graphics/graphics-internal.h`).
+fn resolve<F: Copy>(module: *mut c_void, name: &str) -> F {
+    let ptr = dll::require(module, name);
+    assert_eq!(
+        std::mem::size_of::<F>(),
+        std::mem::size_of_val(&ptr),
+        "{name}: a function pointer and an object pointer must have the same size"
+    );
+    // SAFETY: `ptr` is the loaded export, whose signature is `F` per the
+    // caller's field type, and the sizes match (asserted).
+    unsafe { std::mem::transmute_copy(&ptr) }
 }
 
 /// Allocates `bytes` through libobs's `bmalloc`, the allocator the backend
@@ -133,6 +126,14 @@ impl Exports {
 fn bmalloc_bytes(bytes: usize) -> *mut c_void {
     // SAFETY: a plain allocation; `bmalloc` aborts on failure.
     unsafe { bmalloc(bytes) }
+}
+
+/// libobs's live allocation count (`bnum_allocs`), for leak assertions.
+/// The shim is `unsafe` only to match the other `bmem` exports; it has no
+/// preconditions.
+fn live_allocs() -> std::ffi::c_long {
+    // SAFETY: always safe to call.
+    unsafe { obs_util::ffi::bmem::bnum_allocs() }
 }
 
 /// Allocates a `gs_vb_data` and every array its shape asks for with
@@ -293,6 +294,7 @@ fn context_exports_tolerate_null() {
 fn vertexbuffer_exports_tolerate_null() {
     isolated(module_path!(), "vertexbuffer_exports_tolerate_null", || {
         let exports = Exports::load(dll::load());
+        let allocs_before = live_allocs();
         let null = std::ptr::null_mut();
         // SAFETY: every argument is NULL, which the safe arms tolerate: C's
         // `delete nullptr` is a no-op, and NULL data/arrays are guarded
@@ -307,6 +309,11 @@ fn vertexbuffer_exports_tolerate_null() {
                 "gs_vertexbuffer_get_data(NULL) must be NULL"
             );
         }
+        assert_eq!(
+            live_allocs(),
+            allocs_before,
+            "NULL handles allocate and free nothing"
+        );
     });
 }
 
@@ -317,6 +324,7 @@ fn vertexbuffer_create_rejects_null_and_invalid_data() {
         "vertexbuffer_create_rejects_null_and_invalid_data",
         || {
             let exports = Exports::load(dll::load());
+            let allocs_before = live_allocs();
             let null: *mut c_void = std::ptr::null_mut();
             let null_data: *mut VbData = std::ptr::null_mut();
             // SAFETY: each `data` is a fresh `bmalloc` block owned by the call
@@ -340,13 +348,17 @@ fn vertexbuffer_create_rejects_null_and_invalid_data() {
                     (exports.vertexbuffer_create)(null, no_points, 0).is_null(),
                     "no points must return NULL"
                 );
-                // Invalid texture vertex width: "Invalid texture vertex size specified".
+                // Invalid texture vertex width (3): a NULL device stops the
+                // call before the UV validation, so this case pins ownership
+                // only - the data and its arrays are freed. The validation
+                // itself runs on a device below.
                 let bad_width = alloc_vb(4, true, false, false, false, &[3]);
                 assert!(
                     (exports.vertexbuffer_create)(null, bad_width, 0).is_null(),
                     "an invalid texture vertex width must return NULL"
                 );
-                // Missing texture vertex array: "No texture vertices specified".
+                // Missing texture vertex array: ownership only for the same
+                // reason; the UV validation runs on a device below.
                 let no_tex = alloc_vb(4, true, false, false, false, &[2]);
                 // Free the array the test allocated: the call owns the
                 // `tvarray` block and everything still reachable from it.
@@ -357,13 +369,17 @@ fn vertexbuffer_create_rejects_null_and_invalid_data() {
                     (exports.vertexbuffer_create)(null, no_tex, 0).is_null(),
                     "a NULL texture vertex array must return NULL"
                 );
-                // Valid data without a device: NULL, and the owned data is released.
                 let valid = alloc_vb(4, true, false, false, false, &[2]);
                 assert!(
                     (exports.vertexbuffer_create)(null, valid, 0).is_null(),
                     "a NULL device must return NULL"
                 );
             }
+            assert_eq!(
+                live_allocs(),
+                allocs_before,
+                "each failed create frees the gs_vb_data it was handed"
+            );
         },
     );
 }
@@ -375,6 +391,7 @@ fn vertexbuffer_create_destroy_and_flush_on_device() {
         "vertexbuffer_create_destroy_and_flush_on_device",
         || {
             let exports = Exports::load(dll::load());
+            let allocs_before = live_allocs();
             let Some(device) = create_device(&exports) else {
                 return;
             };
@@ -389,6 +406,8 @@ fn vertexbuffer_create_destroy_and_flush_on_device() {
                     "device_get_device_obj must return the ID3D11Device"
                 );
                 (exports.leave_context)(device);
+
+                failed_creates_release_buffers(&exports, device);
 
                 // Immediate-style dynamic VB: num = 5, normals, colors, one
                 // width-2 UV, GS_DYNAMIC.
@@ -440,19 +459,7 @@ fn vertexbuffer_create_destroy_and_flush_on_device() {
                 (exports.vertexbuffer_flush_direct)(sprite, sprite_data);
                 assert_eq!((exports.vertexbuffer_get_data)(sprite), sprite_data);
 
-                // Blend setters on a created device: the defaults are no-change
-                // calls, then a changed pair and op are stored.
-                (exports.blend_function)(device, GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
-                (exports.blend_function)(device, GS_BLEND_ONE, GS_BLEND_ONE);
-                (exports.blend_function_separate)(
-                    device,
-                    GS_BLEND_SRCALPHA,
-                    GS_BLEND_INVSRCALPHA,
-                    GS_BLEND_ONE,
-                    GS_BLEND_INVSRCALPHA,
-                );
-                (exports.blend_op)(device, GS_BLEND_OP_ADD);
-                (exports.blend_op)(device, GS_BLEND_OP_ADD + 1);
+                exercise_blend_setters(&exports, device);
 
                 // Destroy each buffer, then the device.
                 (exports.load_vertexbuffer)(device, std::ptr::null_mut());
@@ -460,9 +467,103 @@ fn vertexbuffer_create_destroy_and_flush_on_device() {
                 (exports.vertexbuffer_destroy)(sprite);
                 (exports.vertexbuffer_destroy)(immediate);
                 (exports.destroy)(device);
+                assert_eq!(
+                    live_allocs(),
+                    allocs_before,
+                    "destroying every buffer and the device frees all gs_vb_data"
+                );
             }
         },
     );
+}
+
+/// Failed creates on a real device must release every D3D buffer built
+/// before the failure and the owned `gs_vb_data`. Width 3 fails after the
+/// first (valid, width 2) UV buffer was created, so that buffer and the four
+/// vertex buffers must be released too.
+///
+/// # Safety
+/// `device` is a live handle from `device_create`.
+unsafe fn failed_creates_release_buffers(exports: &Exports, device: *mut c_void) {
+    // SAFETY: per the contract above; every `data` is a fresh `bmalloc` block
+    // whose ownership passes to `device_vertexbuffer_create`.
+    unsafe {
+        let baseline = live_allocs();
+        let bad_uv = alloc_vb(4, true, true, true, true, &[2, 3]);
+        assert!(
+            (exports.vertexbuffer_create)(device, bad_uv, 0).is_null(),
+            "an invalid texture vertex width must fail on a device"
+        );
+        assert_eq!(
+            live_allocs(),
+            baseline,
+            "a failed create releases its D3D buffers and gs_vb_data"
+        );
+
+        // A valid width whose array was already freed and nulled.
+        let baseline = live_allocs();
+        let null_uv = alloc_vb(4, true, false, false, false, &[2]);
+        let uv_array = (*(*null_uv).tvarray).array;
+        obs_util::ffi::bmem::bfree(uv_array);
+        (*(*null_uv).tvarray).array = std::ptr::null_mut();
+        assert!(
+            (exports.vertexbuffer_create)(device, null_uv, 0).is_null(),
+            "a NULL texture vertex array must fail on a device"
+        );
+        assert_eq!(
+            live_allocs(),
+            baseline,
+            "the failed create frees the gs_vb_data"
+        );
+
+        // `num_tex == 1` with a NULL `tvarray`. The entry's array is freed
+        // here because a NULL `tvarray` leaves it unreachable to the call.
+        let baseline = live_allocs();
+        let null_tvarray = alloc_vb(4, true, false, false, false, &[2]);
+        let tvarray = (*null_tvarray).tvarray;
+        obs_util::ffi::bmem::bfree((*tvarray).array);
+        obs_util::ffi::bmem::bfree(tvarray.cast());
+        (*null_tvarray).tvarray = std::ptr::null_mut();
+        assert!(
+            (exports.vertexbuffer_create)(device, null_tvarray, 0).is_null(),
+            "a NULL tvarray must fail on a device"
+        );
+        assert_eq!(
+            live_allocs(),
+            baseline,
+            "the failed create frees the gs_vb_data"
+        );
+    }
+}
+
+/// Calls the three blend setters on a created device. Against C++'s
+/// `BlendState` defaults (SRCALPHA, INVSRCALPHA, ONE, INVSRCALPHA; ADD) the
+/// calls transition as follows: `blend_function(SRCALPHA, INVSRCALPHA)`
+/// changes the alpha source factor from ONE to SRCALPHA, then
+/// `blend_function(ONE, ONE)` changes all four factors,
+/// `blend_function_separate(SRCALPHA, INVSRCALPHA, ONE, INVSRCALPHA)`
+/// changes the color and alpha factors back, only `blend_op(ADD)` is a
+/// no-change call, and `blend_op(ADD + 1)` changes. Defaults, early-return
+/// and change transitions are pinned device-free in
+/// `pure.rs::blend_state_defaults_and_transitions_match_c`.
+///
+/// # Safety
+/// `device` is a live handle from `device_create`.
+unsafe fn exercise_blend_setters(exports: &Exports, device: *mut c_void) {
+    // SAFETY: per the contract above.
+    unsafe {
+        (exports.blend_function)(device, GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
+        (exports.blend_function)(device, GS_BLEND_ONE, GS_BLEND_ONE);
+        (exports.blend_function_separate)(
+            device,
+            GS_BLEND_SRCALPHA,
+            GS_BLEND_INVSRCALPHA,
+            GS_BLEND_ONE,
+            GS_BLEND_INVSRCALPHA,
+        );
+        (exports.blend_op)(device, GS_BLEND_OP_ADD);
+        (exports.blend_op)(device, GS_BLEND_OP_ADD + 1);
+    }
 }
 
 #[test]
@@ -472,6 +573,7 @@ fn boot_sequence_matches_graphics_init_and_destroy() {
         "boot_sequence_matches_graphics_init_and_destroy",
         || {
             let exports = Exports::load(dll::load());
+            let allocs_before = live_allocs();
             let Some(device) = create_device(&exports) else {
                 return;
             };
@@ -511,14 +613,14 @@ fn boot_sequence_matches_graphics_init_and_destroy() {
                     GS_DUP_BUFFER | GS_DYNAMIC,
                 );
                 assert!(!subregion.is_null(), "subregion buffer");
-                for flip in 1..SPRITE_BUFFER_COUNT {
+                for (flip, sprite) in sprites.iter_mut().enumerate().skip(1) {
                     let last = flip == SPRITE_BUFFER_COUNT - 1;
-                    sprites[flip] = (exports.vertexbuffer_create)(
+                    *sprite = (exports.vertexbuffer_create)(
                         device,
                         alloc_vb(4, true, false, false, false, &[2]),
                         if last { 0 } else { GS_DUP_BUFFER },
                     );
-                    assert!(!sprites[flip].is_null(), "sprite buffer {flip}");
+                    assert!(!(*sprite).is_null(), "sprite buffer {flip}");
                 }
 
                 // Blend calls (lines 120-129): the C++ BlendState defaults, so
@@ -539,11 +641,16 @@ fn boot_sequence_matches_graphics_init_and_destroy() {
                 // immediate buffer, then the device.
                 (exports.enter_context)(device);
                 (exports.vertexbuffer_destroy)(subregion);
-                for flip in (0..SPRITE_BUFFER_COUNT).rev() {
-                    (exports.vertexbuffer_destroy)(sprites[flip]);
+                for sprite in sprites.iter().rev() {
+                    (exports.vertexbuffer_destroy)(*sprite);
                 }
                 (exports.vertexbuffer_destroy)(immediate);
                 (exports.destroy)(device);
+                assert_eq!(
+                    live_allocs(),
+                    allocs_before,
+                    "the graphics_init/gs_destroy sequence frees every gs_vb_data"
+                );
             }
         },
     );

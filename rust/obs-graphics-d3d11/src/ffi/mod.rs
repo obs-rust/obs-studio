@@ -16,10 +16,26 @@
 #[cfg(windows)]
 pub mod dxgi;
 
+/// The Windows D3D11 blend state behind `device_blend_function`,
+/// `device_blend_function_separate` and `device_blend_op`, the C backend's
+/// `BlendState` (`libobs-d3d11/d3d11-subsystem.hpp:848-876`) and setters
+/// (`libobs-d3d11/d3d11-subsystem.cpp.hpp:2633-2670`).
+#[cfg(windows)]
+pub mod blend;
+
 /// The Windows D3D11 device behind `device_create` / `device_destroy`, the
 /// C backend's `gs_device` constructor and destructor
-/// (`libobs-d3d11/d3d11-subsystem.cpp.hpp:900-922`).
+/// (`libobs-d3d11/d3d11-subsystem.cpp.hpp:900-922`), and the device state
+/// the boot-path exports keep.
 #[cfg(windows)]
 pub mod d3d11;
+
+/// The Windows D3D11 vertex buffers behind `device_vertexbuffer_create`,
+/// `device_load_vertexbuffer`, `gs_vertexbuffer_destroy`,
+/// `gs_vertexbuffer_flush`, `gs_vertexbuffer_flush_direct` and
+/// `gs_vertexbuffer_get_data`, the C backend's `gs_vertex_buffer`
+/// (`libobs-d3d11/d3d11-vertexbuffer.cpp.hpp:18-145`).
+#[cfg(windows)]
+pub mod vertexbuffer;
 
 pub mod exports;

@@ -9,10 +9,11 @@
 //! entries come from `libobs/graphics/graphics-imports-windows.h`;
 //! `device_enum_adapters` is optional in the loader but required by #6531.
 //!
-//! Slice 1: the device-identity exports are implemented; every other export
-//! is a `todo!()` stub pinning the name and ABI surface. Parameter names
-//! mirror the C originals (typos included) behind a leading underscore until
-//! each export is implemented.
+//! The device-identity exports, the device lifecycle, and the `gs_create`
+//! boot path (context entry, vertex buffers, blend state) are implemented;
+//! every other export is a `todo!()` stub pinning the name and ABI surface.
+//! Parameter names mirror the C originals (typos included) behind a leading
+//! underscore until each export is implemented.
 
 use std::ffi::{c_char, c_int, c_void};
 
@@ -58,12 +59,6 @@ pub struct gs_init_data {
 /// `struct gs_sampler_info` of `libobs/graphics/graphics.h`.
 #[repr(C)]
 pub struct gs_sampler_info {
-    _private: [u8; 0],
-}
-
-/// `struct gs_vb_data` of `libobs/graphics/graphics.h`.
-#[repr(C)]
-pub struct gs_vb_data {
     _private: [u8; 0],
 }
 
@@ -126,16 +121,29 @@ pub type gs_texture_type = c_int;
 pub type gs_draw_mode = c_int;
 /// `enum gs_cull_mode` of `libobs/graphics/graphics.h`.
 pub type gs_cull_mode = c_int;
-/// `enum gs_blend_type` of `libobs/graphics/graphics.h`.
-pub type gs_blend_type = c_int;
-/// `enum gs_blend_op_type` of `libobs/graphics/graphics.h`.
-pub type gs_blend_op_type = c_int;
+/// The `enum gs_blend_type` / `enum gs_blend_op_type` aliases and values,
+/// the C `gs_vb_data` / `gs_tvertarray` layouts and the blend state, all
+/// defined once in `boot_path_pure` so the Tier 1 tests exercise the same
+/// code.
+pub use crate::boot_path_pure::{
+    BlendState, GS_BLEND_DSTALPHA, GS_BLEND_DSTCOLOR, GS_BLEND_INVDSTALPHA, GS_BLEND_INVDSTCOLOR,
+    GS_BLEND_INVSRCALPHA, GS_BLEND_INVSRCCOLOR, GS_BLEND_ONE, GS_BLEND_OP_ADD, GS_BLEND_OP_MAX,
+    GS_BLEND_OP_MIN, GS_BLEND_OP_REVERSE_SUBTRACT, GS_BLEND_OP_SUBTRACT, GS_BLEND_SRCALPHA,
+    GS_BLEND_SRCALPHASAT, GS_BLEND_SRCCOLOR, GS_BLEND_ZERO, gs_blend_op_type, gs_blend_type,
+    gs_tvertarray, gs_vb_data,
+};
+
 /// `enum gs_depth_test` of `libobs/graphics/graphics.h`.
 pub type gs_depth_test = c_int;
 /// `enum gs_stencil_side` of `libobs/graphics/graphics.h`.
 pub type gs_stencil_side = c_int;
 /// `enum gs_stencil_op_type` of `libobs/graphics/graphics.h`.
 pub type gs_stencil_op_type = c_int;
+
+/// `GS_DYNAMIC` of `libobs/graphics/graphics.h`: the one buffer flag the
+/// D3D11 backend reads (`d3d11-vertexbuffer.cpp.hpp:133`); `GS_DUP_BUFFER`
+/// is handled in `obs-graphics` before dispatch.
+pub const GS_DYNAMIC: u32 = 1 << 1;
 
 /// `GS_DEVICE_DIRECT3D_11` of `libobs/graphics/graphics.h`, the value
 /// `device_get_type()` returns.
@@ -237,19 +245,48 @@ pub unsafe extern "C" fn device_destroy(device: *mut gs_device_t) {
     }
 }
 
+/// C's `device_enter_context` (`d3d11-subsystem.cpp.hpp:1593-1597`): does
+/// nothing; the D3D11 context is the immediate one.
+///
+/// # Safety
+/// `device` is unchecked; C does nothing with it either way.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_enter_context(_device: *mut gs_device_t) {
-    todo!()
+pub unsafe extern "C" fn device_enter_context(device: *mut gs_device_t) {
+    let _ = device;
 }
 
+/// C's `device_leave_context` (`d3d11-subsystem.cpp.hpp:1599-1603`): does
+/// nothing.
+///
+/// # Safety
+/// `device` is unchecked; C does nothing with it either way.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_leave_context(_device: *mut gs_device_t) {
-    todo!()
+pub unsafe extern "C" fn device_leave_context(device: *mut gs_device_t) {
+    let _ = device;
 }
 
+/// C's `device_get_device_obj` (`d3d11-subsystem.cpp.hpp:1605-1608`): the
+/// `ID3D11Device*` behind the device, or NULL for a NULL handle.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_get_device_obj(_device: *mut gs_device_t) -> *mut c_void {
-    todo!()
+pub unsafe extern "C" fn device_get_device_obj(device: *mut gs_device_t) -> *mut c_void {
+    // The C backend builds on Windows only, so elsewhere this module never
+    // holds a device: report NULL as for a NULL handle.
+    #[cfg(windows)]
+    {
+        if device.is_null() {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::d3d11::state(device).device }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = device;
+        std::ptr::null_mut()
+    }
 }
 
 // --- Device resources ------------------------------------------------------
@@ -379,13 +416,33 @@ pub extern "C" fn device_pixelshader_create(
     todo!()
 }
 
+/// C's `device_vertexbuffer_create` (`d3d11-subsystem.cpp.hpp:1871-1887`):
+/// takes ownership of `data` whether or not creation succeeds and returns
+/// the new buffer, or NULL after logging C's error.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `data` is NULL
+/// or a `gs_vb_data` allocated with libobs's `bmalloc` (with `bmalloc`-ed
+/// arrays) whose ownership this call takes whether or not it succeeds.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_vertexbuffer_create(
-    _device: *mut gs_device_t,
-    _data: *mut gs_vb_data,
-    _flags: u32,
+pub unsafe extern "C" fn device_vertexbuffer_create(
+    device: *mut gs_device_t,
+    data: *mut gs_vb_data,
+    flags: u32,
 ) -> *mut gs_vertbuffer_t {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::vertexbuffer::create(device, data, flags) }
+    }
+    // The C backend builds on Windows only, so elsewhere this module is
+    // never the active renderer: report failure. `data` is left untouched
+    // because libobs's `bfree` is only resolved on Windows.
+    #[cfg(not(windows))]
+    {
+        let _ = (device, data, flags);
+        std::ptr::null_mut()
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -416,12 +473,27 @@ pub extern "C" fn device_get_texture_type(_texture: *const gs_texture_t) -> gs_t
     todo!()
 }
 
+/// C's `device_load_vertexbuffer` (`d3d11-subsystem.cpp.hpp:1964-1971`):
+/// store the current vertex buffer, returning early when it already is the
+/// same pointer. No D3D call. NULL `device` is a no-op (C dereferences).
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `vertbuffer` is
+/// NULL or a live buffer handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_load_vertexbuffer(
-    _device: *mut gs_device_t,
-    _vertbuffer: *mut gs_vertbuffer_t,
+pub unsafe extern "C" fn device_load_vertexbuffer(
+    device: *mut gs_device_t,
+    vertbuffer: *mut gs_vertbuffer_t,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::vertexbuffer::load(device, vertbuffer) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, vertbuffer);
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -671,29 +743,70 @@ pub extern "C" fn device_enable_color(
     todo!()
 }
 
+/// C's `device_blend_function` (`d3d11-subsystem.cpp.hpp:2633-2645`):
+/// stores a combined color/alpha factor pair and flags the state changed
+/// unless all four factors already match.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_blend_function(
-    _device: *mut gs_device_t,
-    _src: gs_blend_type,
-    _dest: gs_blend_type,
+pub unsafe extern "C" fn device_blend_function(
+    device: *mut gs_device_t,
+    src: gs_blend_type,
+    dest: gs_blend_type,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::blend::set_function(device, src, dest) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, src, dest);
+    }
 }
 
+/// C's `device_blend_function_separate`
+/// (`d3d11-subsystem.cpp.hpp:2647-2660`): stores separate color and alpha
+/// factor pairs and flags the state changed unless all four already match.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_blend_function_separate(
-    _device: *mut gs_device_t,
-    _src_c: gs_blend_type,
-    _dest_c: gs_blend_type,
-    _src_a: gs_blend_type,
-    _dest_a: gs_blend_type,
+pub unsafe extern "C" fn device_blend_function_separate(
+    device: *mut gs_device_t,
+    src_c: gs_blend_type,
+    dest_c: gs_blend_type,
+    src_a: gs_blend_type,
+    dest_a: gs_blend_type,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::blend::set_function_separate(device, src_c, dest_c, src_a, dest_a) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, src_c, dest_c, src_a, dest_a);
+    }
 }
 
+/// C's `device_blend_op` (`d3d11-subsystem.cpp.hpp:2662-2670`): stores the
+/// blend operation and flags the state changed unless it already matches.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_blend_op(_device: *mut gs_device_t, _op: gs_blend_op_type) {
-    todo!()
+pub unsafe extern "C" fn device_blend_op(device: *mut gs_device_t, op: gs_blend_op_type) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::blend::set_op(device, op) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, op);
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -920,27 +1033,90 @@ pub extern "C" fn gs_samplerstate_destroy(_samplerstate: *mut gs_samplerstate_t)
 
 // --- Vertex and index buffers ----------------------------------------------------
 
+/// C's `gs_vertexbuffer_destroy` (`d3d11-subsystem.cpp.hpp:3095-3101`):
+/// clears `last_vertex_buffer` when it is this buffer, releases the D3D11
+/// buffers and frees the owned data. NULL is a no-op, as C's `delete
+/// nullptr`.
+///
+/// # Safety
+/// `vertbuffer` is NULL or a live handle from `device_vertexbuffer_create`
+/// not yet destroyed.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_vertexbuffer_destroy(_vertbuffer: *mut gs_vertbuffer_t) {
-    todo!()
+pub unsafe extern "C" fn gs_vertexbuffer_destroy(vertbuffer: *mut gs_vertbuffer_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::vertexbuffer::destroy(vertbuffer) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = vertbuffer;
+    }
 }
 
+/// C's `gs_vertexbuffer_flush` (`d3d11-subsystem.cpp.hpp:3135-3138`):
+/// re-upload the buffer's own vertex arrays. Non-dynamic buffers log and
+/// return unchanged; NULL is a no-op (C dereferences).
+///
+/// # Safety
+/// `vertbuffer` is NULL or a live handle from `device_vertexbuffer_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_vertexbuffer_flush(_vertbuffer: *mut gs_vertbuffer_t) {
-    todo!()
+pub unsafe extern "C" fn gs_vertexbuffer_flush(vertbuffer: *mut gs_vertbuffer_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::vertexbuffer::flush(vertbuffer) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = vertbuffer;
+    }
 }
 
+/// C's `gs_vertexbuffer_flush_direct`
+/// (`d3d11-subsystem.cpp.hpp:3140-3143`): re-upload the given vertex arrays.
+/// NULL `vertbuffer` or `data` is a no-op (C dereferences both).
+///
+/// # Safety
+/// `vertbuffer` is NULL or a live handle from `device_vertexbuffer_create`;
+/// `data` is NULL or a `gs_vb_data` whose arrays hold `num` vertices for
+/// this buffer.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_vertexbuffer_flush_direct(
-    _vertbuffer: *mut gs_vertbuffer_t,
-    _data: *const gs_vb_data,
+pub unsafe extern "C" fn gs_vertexbuffer_flush_direct(
+    vertbuffer: *mut gs_vertbuffer_t,
+    data: *const gs_vb_data,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::vertexbuffer::flush_direct(vertbuffer, data) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (vertbuffer, data);
+    }
 }
 
+/// C's `gs_vertexbuffer_get_data` (`d3d11-subsystem.cpp.hpp:3145-3148`):
+/// the buffer's owned `gs_vb_data`, or NULL for a NULL handle (C
+/// dereferences it).
+///
+/// # Safety
+/// `vertbuffer` is NULL or a live handle from `device_vertexbuffer_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_vertexbuffer_get_data(_vertbuffer: *const gs_vertbuffer_t) -> *mut gs_vb_data {
-    todo!()
+pub unsafe extern "C" fn gs_vertexbuffer_get_data(
+    vertbuffer: *const gs_vertbuffer_t,
+) -> *mut gs_vb_data {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::vertexbuffer::get_data(vertbuffer) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = vertbuffer;
+        std::ptr::null_mut()
+    }
 }
 
 #[unsafe(no_mangle)]

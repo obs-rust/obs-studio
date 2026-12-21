@@ -1,5 +1,6 @@
 [package]
 autotests = false
+build = "build.rs"
 name = "obs-graphics"
 version = "0.1.0"
 description = "Rust ports of libobs/graphics; the per-file list is in rust/README.md"
