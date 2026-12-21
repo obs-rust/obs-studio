@@ -18,6 +18,7 @@ import argparse
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -107,8 +108,8 @@ def host_swig(interpreter: Path | None = None) -> Path:
 
 def host_python() -> Path:
     """FindPython needs a Linux interpreter matching the target headers even on Python 3.14 runners."""
-    command = ["uv", "run", "--no-project", "--python", TARGET_PYTHON_VERSION, "python", "-c",
-               "import sys; print(sys.executable)"]
+    command = shlex.split(f"uv run --no-project --python {TARGET_PYTHON_VERSION} python -c")
+    command.append("import sys; print(sys.executable)")
     return Path(subprocess.check_output(command, text=True).strip())
 
 
