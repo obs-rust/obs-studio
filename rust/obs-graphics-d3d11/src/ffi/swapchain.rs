@@ -31,6 +31,7 @@ use super::exports::{
     gs_zstencil_t, vec4,
 };
 use super::swapchain_pure::{self as pure, DxgiSwapChainDesc, GS_MAX_TEXTURES, MonitorColorInfo};
+use super::textures;
 
 /// `IID_IDXGIFactory5`: 7632e1f5-ee65-4dca-87fd-84cd75f8838d. Only the
 /// `QueryInterface` probe is used: C reads `isCurrent` from the factory
@@ -67,7 +68,7 @@ const IID_IDXGI_OUTPUT6: dxgi::Guid = dxgi::Guid {
 };
 
 /// `IID_ID3D11Texture2D`: 6f15aaf2-d208-4e89-9ab4-489535d34f9c.
-const IID_ID3D11_TEXTURE2D: dxgi::Guid = dxgi::Guid {
+pub(crate) const IID_ID3D11_TEXTURE2D: dxgi::Guid = dxgi::Guid {
     data1: 0x6f15_aaf2,
     data2: 0xd208,
     data3: 0x4e89,
@@ -1094,6 +1095,12 @@ impl GsSwapChain {
     /// `self.device` is a live device, `self.swap` a live swap chain and
     /// `self.hwnd` a valid window handle.
     unsafe fn resize(&mut self, cx: u32, cy: u32, format: c_int) -> Result<(), pure::HRError> {
+        if self.swap.is_null() {
+            // A failed rebuild left the swap chain released; report the
+            // resize failure instead of calling `ResizeBuffers` on NULL
+            // (C's `bcrash` would have aborted the host).
+            return Err(pure::HRError::new(pure::ERR_RESIZE_SWAP_BUFFERS, 0));
+        }
         let client_rect = if cx == 0 || cy == 0 {
             let mut rect = Rect::default();
             // SAFETY: hwnd is a valid window handle and rect a valid out
@@ -1193,6 +1200,137 @@ impl GsSwapChain {
     }
 }
 
+impl GsSwapChain {
+    /// C's `gs_swap_chain::Release` (`d3d11-subsystem.hpp:830-834`): the
+    /// teardown of [`Self::release_resources`].
+    ///
+    /// # Safety
+    /// As [`Self::release_resources`].
+    pub(crate) unsafe fn release(&mut self) {
+        // SAFETY: per the contract above.
+        unsafe { self.release_resources() };
+    }
+
+    /// C's `gs_swap_chain::Rebuild` (`d3d11-rebuild.cpp.hpp:262-286`):
+    /// release the old objects, create a fresh swap chain from the retained
+    /// descriptor, re-fetch the frame-latency waitable the oracle's rebuild
+    /// drops and re-associate the window (contract fixes, issue section
+    /// 10.4), then run `Init`; a failed `Init` releases everything.
+    ///
+    /// # Safety
+    /// `self.device` is the live rebuilt device and its factory and D3D11
+    /// device are non-NULL.
+    pub(crate) unsafe fn rebuild(&mut self) -> Result<(), pure::HRError> {
+        // SAFETY: per the contract above.
+        unsafe { self.release_resources() };
+        let factory = unsafe { d3d11::state(self.device).factory };
+        let d3d_device = unsafe { d3d11::state(self.device).device };
+        if factory.is_null() || d3d_device.is_null() {
+            return Err(pure::HRError::new(pure::ERR_CREATE_SWAP_CHAIN, 0));
+        }
+        let mut swap: *mut c_void = ptr::null_mut();
+        // SAFETY: the factory, device and retained descriptor are live.
+        let hr =
+            unsafe { create_swap_chain(factory, d3d_device, &self.state.swap_desc, &mut swap) };
+        if hr < 0 || swap.is_null() {
+            if !swap.is_null() {
+                // SAFETY: release an out reference set on failure.
+                unsafe { dxgi::release(swap) };
+            }
+            return Err(pure::HRError::new(pure::ERR_CREATE_SWAP_CHAIN, hr));
+        }
+        // The oracle's `Rebuild` leaves the waitable closed (its `Release`
+        // closed it) and never re-associates the window; the contract fixes
+        // both: re-fetch the frame-latency waitable when the descriptor
+        // asked for one, then re-apply `MakeWindowAssociation`.
+        let mut waitable: *mut c_void = ptr::null_mut();
+        if self.state.swap_desc.flags & pure::DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
+            != 0
+        {
+            // SAFETY: swap is a live IDXGISwapChain; a failed QI yields None.
+            if let Some(swap2) = unsafe { query_interface(swap, &IID_IDXGI_SWAP_CHAIN2) } {
+                // SAFETY: swap2 is a live IDXGISwapChain2.
+                waitable = unsafe { get_frame_latency_waitable_object(swap2) };
+                // SAFETY: we own the QI reference.
+                unsafe { dxgi::release(swap2) };
+            }
+            if waitable.is_null() {
+                // SAFETY: we own the swap chain reference.
+                unsafe { dxgi::release(swap) };
+                // C's `hr` is the stale S_OK from CreateSwapChain here.
+                return Err(pure::HRError::new(
+                    pure::ERR_GET_FRAME_LATENCY_WAITABLE_OBJECT,
+                    hr,
+                ));
+            }
+        }
+        // SAFETY: factory is live and hwnd is a valid window handle.
+        let _ = unsafe { make_window_association(factory, self.hwnd, DXGI_MWA_NO_ALT_ENTER) };
+        self.swap = swap;
+        self.waitable = waitable;
+        // SAFETY: the swap chain, device and window are live.
+        if let Err(error) = unsafe { self.init() } {
+            // SAFETY: release everything created above.
+            unsafe { self.release_resources() };
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
+impl GsZStencil {
+    /// C's `gs_zstencil_buffer::Release` (`d3d11-subsystem.hpp:622-628`):
+    /// release the view then the texture.
+    pub(crate) fn release(&mut self) {
+        let refs = self.zs.release();
+        for reference in [refs[1], refs[0]] {
+            if !reference.is_null() {
+                // SAFETY: the object owns the reference.
+                unsafe { dxgi::release(reference) };
+            }
+        }
+    }
+
+    /// C's `gs_zstencil_buffer::Rebuild` (`d3d11-rebuild.cpp.hpp:187-193`):
+    /// recreate the texture and view from the retained dimensions/format.
+    ///
+    /// # Safety
+    /// `d3d_device` is the live `ID3D11Device` from the rebuilt device.
+    pub(crate) unsafe fn rebuild(&mut self, d3d_device: *mut c_void) -> Result<(), pure::HRError> {
+        self.release();
+        let desc = pure::zstencil_texture_desc(self.zs.width, self.zs.height, self.zs.format);
+        let mut texture: *mut c_void = ptr::null_mut();
+        // SAFETY: the device is live and the descriptor valid.
+        let hr = unsafe { create_texture2d(d3d_device, &desc, &mut texture) };
+        if hr < 0 || texture.is_null() {
+            if !texture.is_null() {
+                // SAFETY: release an out reference set on failure.
+                unsafe { dxgi::release(texture) };
+            }
+            return Err(pure::HRError::new(
+                pure::ERR_CREATE_DEPTH_STENCIL_TEXTURE,
+                hr,
+            ));
+        }
+        self.zs.texture = texture;
+        let view_desc = pure::zstencil_view_desc(self.zs.format);
+        let mut view: *mut c_void = ptr::null_mut();
+        // SAFETY: the texture and device are live and the view descriptor
+        // valid.
+        let hr = unsafe { create_depth_stencil_view(d3d_device, texture, &view_desc, &mut view) };
+        if hr < 0 || view.is_null() {
+            if !view.is_null() {
+                // SAFETY: release an out reference set on failure.
+                unsafe { dxgi::release(view) };
+            }
+            return Err(pure::HRError::new(pure::ERR_CREATE_DEPTH_STENCIL_VIEW, hr));
+        }
+        self.zs.view = view;
+        self.zs.device = d3d_device;
+        Ok(())
+    }
+}
+
 /// C's `gs_device::InitFactory` (`d3d11-subsystem.cpp.hpp:264-270`):
 /// releases the existing factory (if any), creates a fresh
 /// `IDXGIFactory1`, and stores it on success. On failure the stored factory
@@ -1200,7 +1338,7 @@ impl GsSwapChain {
 ///
 /// # Safety
 /// `state` is the live state behind a `device_create` handle.
-unsafe fn init_factory(state: &mut DeviceState) -> Result<*mut c_void, pure::HRError> {
+pub(crate) unsafe fn init_factory(state: &mut DeviceState) -> Result<*mut c_void, pure::HRError> {
     let old = std::mem::replace(&mut state.factory, ptr::null_mut());
     if !old.is_null() {
         // SAFETY: we own the stored factory reference.
@@ -1692,7 +1830,17 @@ pub(crate) unsafe fn device_swapchain_create(
     let init_data = unsafe { &*data };
     // SAFETY: device and init_data are live/valid.
     match unsafe { GsSwapChain::new(device, init_data) } {
-        Ok(sc) => Box::into_raw(sc).cast(),
+        Ok(sc) => {
+            let token = Box::into_raw(sc).cast::<gs_swapchain_t>();
+            // SAFETY: `device` is live and `token` is the new swap chain.
+            unsafe {
+                d3d11::state(device).objects.register(
+                    super::rebuild_pure::ObjKind::SwapChain,
+                    token.cast::<c_void>(),
+                );
+            }
+            token
+        }
         Err(error) => {
             // SAFETY: device is live.
             unsafe { log_catch_error(pure::LOG_SWAPCHAIN_CREATE_FAILED, &error, device) };
@@ -1827,6 +1975,15 @@ pub(crate) unsafe fn device_zstencil_create(
     }
     // SAFETY: device is live; scope the read.
     let d3d_device = unsafe { d3d11::state(device).device };
+    if d3d_device.is_null() {
+        // A failed rebuild leaves the device torn down; log the catch line
+        // and return NULL instead of calling CreateTexture2D on NULL.
+        let error = pure::HRError::new(pure::ERR_CREATE_DEPTH_STENCIL_TEXTURE, 0);
+        // SAFETY: device is live; a NULL ID3D11Device only skips the
+        // device-removed details.
+        unsafe { log_catch_error(pure::LOG_ZSTENCIL_CREATE_FAILED, &error, device) };
+        return ptr::null_mut();
+    }
     let desc = pure::zstencil_texture_desc(width, height, format);
     let mut texture: *mut c_void = ptr::null_mut();
     // SAFETY: d3d_device is live, desc is valid and texture a valid out
@@ -1875,6 +2032,13 @@ pub(crate) unsafe fn device_zstencil_create(
     // SAFETY: device is live; register the token so zstencil_view and
     // set_render_target_internal accept it.
     unsafe { d3d11::state(device).live_zstencils.push(token) };
+    // SAFETY: device is live; register the token for the rebuild pass.
+    unsafe {
+        d3d11::state(device).objects.register(
+            super::rebuild_pure::ObjKind::ZStencil,
+            token.cast::<c_void>(),
+        );
+    }
     token
 }
 
@@ -1900,6 +2064,7 @@ pub(crate) unsafe fn gs_zstencil_destroy(zstencil: *mut gs_zstencil_t) {
         unsafe {
             let state = d3d11::state(device);
             state.live_zstencils.retain(|&live| live != zstencil);
+            state.objects.unregister(zstencil.cast::<c_void>());
             if state.core.cur_zstencil_buffer == zstencil.cast::<c_void>() {
                 state.core.cur_zstencil_buffer = ptr::null_mut();
                 state.core.cur_framebuffer_invalidate = true;
@@ -1946,10 +2111,7 @@ unsafe fn set_render_target_internal(
         let tex_token = tex.cast::<c_void>();
         let tex_is_2d = tex.is_null()
             || (!state.core.cur_swap_chain.is_null() && tex_token == state.core.swap_target)
-            || state
-                .live_textures
-                .iter()
-                .any(|&live| live.cast::<c_void>() == tex_token);
+            || textures::live_texture_type(state, tex) == Some(super::textures_pure::GS_TEXTURE_2D);
         let zs_token = zstencil.cast::<c_void>();
         let zs_is_live = zstencil.is_null()
             || (!state.core.cur_swap_chain.is_null() && zs_token == state.core.swap_zs)
@@ -1999,6 +2161,81 @@ pub(crate) unsafe fn device_set_render_target_with_color_space(
 ) {
     // SAFETY: per the contract above.
     unsafe { set_render_target_internal(device, tex, zstencil, space) };
+}
+
+/// C's `device_set_cube_render_target` (`d3d11-subsystem.cpp.hpp:2213-2243`):
+/// validates the cube token and applies the cube target transition, logging
+/// the not-cube error when rejected.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle; `cubetex` and
+/// `zstencil` are NULL or opaque tokens (foreign tokens are rejected
+/// without dereferencing them).
+pub(crate) unsafe fn device_set_cube_render_target(
+    device: *mut gs_device_t,
+    cubetex: *mut gs_texture_t,
+    side: c_int,
+    zstencil: *mut gs_zstencil_t,
+) {
+    if device.is_null() {
+        return;
+    }
+    // SAFETY: device is live; scope the mutable state borrow.
+    let accepted = unsafe {
+        let state = d3d11::state(device);
+        let tex_token = cubetex.cast::<c_void>();
+        let tex_type = textures::live_texture_type(state, cubetex)
+            .unwrap_or(super::textures_pure::GS_TEXTURE_2D);
+        let zs_token = zstencil.cast::<c_void>();
+        let zs_is_live = zstencil.is_null()
+            || (!state.core.cur_swap_chain.is_null() && zs_token == state.core.swap_zs)
+            || state
+                .live_zstencils
+                .iter()
+                .any(|&live| live.cast::<c_void>() == zs_token);
+        let zs_token = if zs_is_live {
+            zs_token
+        } else {
+            ptr::null_mut()
+        };
+        match super::textures_pure::cube_target_update(
+            state.core.cur_render_target,
+            state.core.cur_render_side,
+            state.core.cur_zstencil_buffer,
+            tex_token,
+            tex_type,
+            side,
+            zs_token,
+            state.core.swap_target,
+            state.core.swap_zs,
+            !state.core.cur_swap_chain.is_null(),
+        ) {
+            super::textures_pure::CubeTargetUpdate::Unchanged => true,
+            super::textures_pure::CubeTargetUpdate::NotCube => false,
+            super::textures_pure::CubeTargetUpdate::Unbind { zs } => {
+                state.core.cur_render_target = ptr::null_mut();
+                state.core.cur_zstencil_buffer = zs;
+                state.core.cur_render_side = 0;
+                state.core.cur_color_space = pure::GS_CS_SRGB;
+                state.core.cur_framebuffer_invalidate = true;
+                true
+            }
+            super::textures_pure::CubeTargetUpdate::Applied { side, zs } => {
+                state.core.cur_render_target = tex_token;
+                state.core.cur_zstencil_buffer = zs;
+                state.core.cur_render_side = side;
+                state.core.cur_color_space = pure::GS_CS_SRGB;
+                state.core.cur_framebuffer_invalidate = true;
+                true
+            }
+        }
+    };
+    if !accepted {
+        log_plain(
+            d3d11::LOG_ERROR,
+            super::textures_pure::LOG_SET_CUBE_NOT_CUBE,
+        );
+    }
 }
 
 /// C's `device_get_render_target` (`d3d11-subsystem.cpp.hpp:2151-2158`):
@@ -2241,7 +2478,23 @@ pub(crate) unsafe fn device_load_swapchain(
         })
     };
     // SAFETY: device is live; scope the state borrow.
-    let _ = unsafe { d3d11::state(device).core.load_swapchain(token) };
+    let is_cube = unsafe {
+        let state = d3d11::state(device);
+        !state.core.cur_render_target.is_null()
+            && textures::live_texture_type(
+                state,
+                state.core.cur_render_target.cast::<gs_texture_t>(),
+            ) == Some(super::textures_pure::GS_TEXTURE_CUBE)
+    };
+    // SAFETY: device is live; scope the state borrow. The non-cube branch
+    // always passes `tex_is_2d = true`, so `load_swapchain_with_cube` cannot
+    // reject the update and the oracle's failure arm (`set_cube_render_target`
+    // not-cube error, `d3d11-subsystem.cpp.hpp:2480-2482`) is unreachable.
+    unsafe {
+        d3d11::state(device)
+            .core
+            .load_swapchain_with_cube(token, is_cube);
+    }
 }
 
 /// C's `device_clear` (`d3d11-subsystem.cpp.hpp:2500-2525`): clears the
@@ -2280,8 +2533,11 @@ pub(crate) unsafe fn device_clear(
         && !context.is_null()
     {
         // SAFETY: device is live; a non-NULL `cur_rt` is either the active
-        // swap chain's embedded target or a live heap `Texture2d`.
-        let fields = unsafe { super::textures::target_fields(d3d11::state(device), cur_rt) };
+        // swap chain's embedded target or a live heap `Texture2d`/cube.
+        let fields = unsafe {
+            let state = d3d11::state(device);
+            super::textures::target_fields(state, cur_rt, state.core.cur_render_side as usize)
+        };
         if let Some(fields) = fields {
             let rtv = pure::select_target_view(&fields, srgb);
             if !rtv.is_null() {
@@ -2335,9 +2591,7 @@ pub(crate) unsafe fn device_is_present_ready(device: *mut gs_device_t) -> bool {
 /// chain logs the warning and returns; otherwise unbinds all OM render
 /// targets, clears the tracker's bound render target, invalidates the
 /// framebuffer, and presents with interval 1 when a waitable exists, else
-/// 0. Known deviation: C calls `RebuildDevice` on `DEVICE_REMOVED` /
-/// `DEVICE_RESET`; that path is deferred to the device-loss slice, so the
-/// status is ignored here (with this comment naming the call).
+/// 0. A removed or reset device triggers `RebuildDevice`.
 ///
 /// # Safety
 /// `device` is NULL or a live `device_create` handle.
@@ -2369,10 +2623,17 @@ pub(crate) unsafe fn device_present(device: *mut gs_device_t) {
         state.core.cur_framebuffer_invalidate = true;
     }
     let interval = if waitable.is_null() { 0 } else { 1 };
+    if swap.is_null() {
+        // A failed rebuild released the swap chain's `IDXGISwapChain`; log
+        // the oracle's no-active-swap warning instead of presenting NULL.
+        log_plain(dxgi::LOG_WARNING, pure::LOG_PRESENT_NO_ACTIVE_SWAP);
+        return;
+    }
     // SAFETY: swap is the live IDXGISwapChain created with GsSwapChain.
     let hr = unsafe { present(swap, interval, 0) };
-    if hr == pure::DXGI_ERROR_DEVICE_REMOVED || hr == pure::DXGI_ERROR_DEVICE_RESET {
-        // Deferred to the device-loss slice: C's `device->RebuildDevice()`.
+    if super::rebuild_pure::is_device_lost(hr) {
+        // SAFETY: the device is live and present reported a lost device.
+        unsafe { super::rebuild::rebuild_device(device) };
     }
 }
 
@@ -2429,6 +2690,12 @@ pub(crate) unsafe fn gs_swapchain_destroy(swapchain: *mut gs_swapchain_t) {
             // chain.
             unsafe { device_load_swapchain(device, ptr::null_mut()) };
         }
+        // SAFETY: device is live; remove the token from the rebuild registry.
+        unsafe {
+            d3d11::state(device)
+                .objects
+                .unregister(swapchain.cast::<c_void>());
+        }
     }
     // SAFETY: reclaims the boxed object; releases every stored COM
     // reference and the waitable handle before dropping it.
@@ -2456,4 +2723,57 @@ pub(crate) unsafe fn device_is_monitor_hdr(device: *mut gs_device_t, monitor: *m
         Ok(info) => info.hdr,
         Err(_) => false,
     }
+}
+
+/// Releases the `GsSwapChain` behind a registered `ObjKind::SwapChain`
+/// token, leaving the heap object allocated for `rebuild_swapchain_token`.
+pub(crate) fn release_swapchain_token(swapchain: *mut gs_swapchain_t) {
+    if swapchain.is_null() {
+        return;
+    }
+    // SAFETY: registry entries are live `GsSwapChain` handles.
+    unsafe { (*swapchain.cast::<GsSwapChain>()).release() };
+}
+
+/// C's `gs_swap_chain::Rebuild` for a registered swap chain token.
+///
+/// # Safety
+/// `swapchain` is NULL or a live `GsSwapChain` handle whose device was
+/// rebuilt.
+pub(crate) unsafe fn rebuild_swapchain_token(
+    swapchain: *mut gs_swapchain_t,
+) -> Result<(), pure::HRError> {
+    if swapchain.is_null() {
+        return Ok(());
+    }
+    // SAFETY: per the contract above; the registry keeps the handle alive
+    // across the rebuild.
+    unsafe { (*swapchain.cast::<GsSwapChain>()).rebuild() }
+}
+
+/// Releases the `GsZStencil` behind a registered `ObjKind::ZStencil`
+/// token, leaving the heap object allocated for `rebuild_zstencil_token`.
+pub(crate) fn release_zstencil_token(zstencil: *mut gs_zstencil_t) {
+    if zstencil.is_null() {
+        return;
+    }
+    // SAFETY: registry entries are live `GsZStencil` handles.
+    unsafe { (*zstencil.cast::<GsZStencil>()).release() };
+}
+
+/// C's `gs_zstencil_buffer::Rebuild` for a registered depth-stencil token.
+///
+/// # Safety
+/// `zstencil` is NULL or a live `GsZStencil` handle; `d3d_device` is the
+/// live device from the rebuild.
+pub(crate) unsafe fn rebuild_zstencil_token(
+    zstencil: *mut gs_zstencil_t,
+    d3d_device: *mut c_void,
+) -> Result<(), pure::HRError> {
+    if zstencil.is_null() {
+        return Ok(());
+    }
+    // SAFETY: per the contract above; the registry keeps the handle alive
+    // across the rebuild.
+    unsafe { (*zstencil.cast::<GsZStencil>()).rebuild(d3d_device) }
 }

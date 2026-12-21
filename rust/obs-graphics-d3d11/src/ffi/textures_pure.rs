@@ -1627,10 +1627,11 @@ pub fn backup_level_sizes(
 /// Whether every level's pitch entry fits inside that level's backup
 /// length: the lengths must match and each `row_pitch * level_height` (the
 /// span D3D11 may read with that pitch) must not exceed the backup size.
-/// The oracle halves `SysMemPitch` while `BackupTexture` halves the mip
-/// extents, so an odd mip extent can leave a pitch larger than the level's
-/// true byte count; such a pitch is rejected instead of being handed to
-/// D3D11 over a shorter backup.
+/// The oracle would accept these inputs: it halves `SysMemPitch` while
+/// `BackupTexture` halves the mip extents, so an odd mip extent leaves a
+/// pitch larger than the level's true byte count, and hands that pitch to
+/// D3D11 over the shorter backup (an out-of-bounds read). The port rejects
+/// such a pitch instead (the caller fails with `E_INVALIDARG`).
 pub fn pitches_covered_by_backups(pitches: &[(u32, u32)], sizes: &[usize], height: u32) -> bool {
     if pitches.len() != sizes.len() {
         return false;

@@ -18,11 +18,13 @@ use super::dxgi;
 use super::exports::{GS_DYNAMIC, gs_device_t, gs_vb_data, gs_vertbuffer_t};
 use super::shaders_pure::{self, BufferListLog, BufferListSource};
 
+use super::swapchain_pure::HRError;
 pub use crate::boot_path_pure::{
     BufferDesc, ValidationError, buffer_desc, free_vb_data_with, texture_vertex_stride,
-    validate_header, validate_texture_vertex,
 };
-use crate::boot_path_pure::{COLOR_SIZE, FLOAT_SIZE, VEC3_SIZE};
+use crate::boot_path_pure::{
+    COLOR_SIZE, FLOAT_SIZE, VEC3_SIZE, validate_header, validate_texture_vertex,
+};
 
 // Vtable slots: IUnknown 0-2, then ID3D11Device::CreateBuffer is slot 3
 // (d3d11.h `ID3D11DeviceVtbl`); ID3D11DeviceContext::Map is slot 14 and
@@ -148,6 +150,9 @@ impl Failure {
     }
 }
 
+/// `E_INVALIDARG`, reported if the retained data fails validation again
+/// during `Rebuild` (it cannot change after creation).
+const E_INVALIDARG: i32 = 0x8007_0057u32 as i32;
 /// C's `HRError("Failed to create buffer", hr)`.
 const FAILED_CREATE_BUFFER: &std::ffi::CStr = c"Failed to create buffer";
 /// C's `HRError("Failed to map buffer", hr)`.
@@ -173,6 +178,42 @@ struct VertexBuffer {
 }
 
 impl VertexBuffer {
+    /// C's `gs_vertex_buffer::Release` (`d3d11-subsystem.hpp:398-405`):
+    /// release the vertex, normal, color and tangent buffers, then clear
+    /// the UV buffers. The slots are NULLed so `release` is idempotent.
+    fn release(&mut self) {
+        for slot in [
+            &mut self.vertex_buffer,
+            &mut self.normal_buffer,
+            &mut self.color_buffer,
+            &mut self.tangent_buffer,
+        ] {
+            if !(*slot).is_null() {
+                // SAFETY: the field owns one COM reference.
+                unsafe { dxgi::release(*slot) };
+                *slot = std::ptr::null_mut();
+            }
+        }
+        for buffer in self.uv_buffers.drain(..) {
+            if !buffer.is_null() {
+                // SAFETY: the UV vector owns one COM reference.
+                unsafe { dxgi::release(buffer) };
+            }
+        }
+    }
+
+    /// C's `gs_vertex_buffer::Rebuild` (`d3d11-rebuild.cpp.hpp:19-24`):
+    /// clear the UV buffers and sizes, then rebuild every buffer from the
+    /// retained data. `d3d_device` is the rebuilt device, which
+    /// `device_device` already reads after the device swap.
+    ///
+    /// # Safety
+    /// `d3d_device` is the live `ID3D11Device` from the rebuilt device.
+    pub(crate) unsafe fn rebuild(&mut self, _d3d_device: *mut c_void) -> Result<(), HRError> {
+        self.uv_buffers.clear();
+        self.uv_sizes.clear();
+        self.build_buffers().map_err(Failure::into_hr_error)
+    }
     /// `InitBuffer` (`d3d11-vertexbuffer.cpp.hpp:76-95`): creates one
     /// `ID3D11Buffer` with the dynamic/static description and the initial
     /// data array.
@@ -188,19 +229,24 @@ impl VertexBuffer {
             sys_mem_slice_pitch: 0,
         };
         let mut buffer: *mut c_void = std::ptr::null_mut();
-        // SAFETY: `self.device` is a live handle from `device_create` and
-        // its ID3D11Device has slot 3 (CreateBuffer).
+        let d3d_device = self.device_device();
+        if d3d_device.is_null() {
+            // A failed rebuild leaves the device torn down; report the
+            // creation failure instead of calling a COM method on NULL.
+            return Err(Failure::Hr(FAILED_CREATE_BUFFER, 0));
+        }
+        // SAFETY: `d3d_device` is a live ID3D11Device and has slot 3
+        // (CreateBuffer).
         let create_buffer: unsafe extern "system" fn(
             *mut c_void,
             *const BufferDesc,
             *const SubresourceData,
             *mut *mut c_void,
-        ) -> i32 = unsafe {
-            std::mem::transmute(dxgi::vtable_slot(self.device_device(), SLOT_CREATE_BUFFER))
-        };
+        ) -> i32 =
+            unsafe { std::mem::transmute(dxgi::vtable_slot(d3d_device, SLOT_CREATE_BUFFER)) };
         // SAFETY: as above; `desc`, `srd` and the out-param are valid for
         // the call.
-        let hr = unsafe { create_buffer(self.device_device(), &desc, &srd, &mut buffer) };
+        let hr = unsafe { create_buffer(d3d_device, &desc, &srd, &mut buffer) };
         if hr < 0 || buffer.is_null() {
             return Err(Failure::Hr(FAILED_CREATE_BUFFER, hr));
         }
@@ -262,8 +308,13 @@ impl VertexBuffer {
         array: *const c_void,
         element_size: usize,
     ) -> Result<(), Failure> {
-        // SAFETY: `self.device` is a live handle and its context is alive.
+        // SAFETY: `self.device` is a live handle; scope the context read.
         let context = unsafe { d3d11::state(self.device).context };
+        if context.is_null() {
+            // A failed rebuild leaves the device torn down; report the map
+            // failure instead of calling a COM method on NULL.
+            return Err(Failure::Hr(FAILED_MAP_BUFFER, 0));
+        }
         let mut mapped = MappedSubresource {
             data: std::ptr::null_mut(),
             row_pitch: 0,
@@ -362,6 +413,15 @@ impl VertexBuffer {
 }
 
 impl Failure {
+    /// Converts a create-path failure into the `HRError` a rebuild throws.
+    fn into_hr_error(self) -> HRError {
+        match self {
+            Self::Message(message) => HRError::new(message, E_INVALIDARG),
+            Self::Hr(message, hr) => HRError::new(message, hr),
+        }
+    }
+}
+impl Failure {
     /// Logs a `Map` failure as C's `HRError` would; the flush exports have
     /// no catch block in C (they throw out of `extern "C"`), so the safe arm
     /// logs and ends the flush instead.
@@ -385,28 +445,10 @@ impl Failure {
 
 impl Drop for VertexBuffer {
     /// C's `Release()` (`d3d11-subsystem.hpp:398-405`) then `VBDataPtr`'s
-    /// free of the `gs_vb_data`: release the D3D11 buffers in C's order
-    /// (vertex, normal, color, tangent, then the UV buffers), then free the
-    /// data. NULL buffer slots are skipped.
+    /// free of the `gs_vb_data`: release the D3D11 buffers in C's order,
+    /// then free the data exactly once.
     fn drop(&mut self) {
-        for buffer in [
-            self.vertex_buffer,
-            self.normal_buffer,
-            self.color_buffer,
-            self.tangent_buffer,
-        ] {
-            if !buffer.is_null() {
-                // SAFETY: a buffer this object created and owns one
-                // reference to.
-                unsafe { dxgi::release(buffer) };
-            }
-        }
-        for &buffer in &self.uv_buffers {
-            if !buffer.is_null() {
-                // SAFETY: as above.
-                unsafe { dxgi::release(buffer) };
-            }
-        }
+        self.release();
         // SAFETY: `self.data` is the owned `gs_vb_data`, freed exactly once
         // here.
         unsafe { free_vb_data(self.data) };
@@ -468,7 +510,14 @@ pub(crate) unsafe fn create(
         // frees `data` exactly once.
         return std::ptr::null_mut();
     }
-    Box::into_raw(buffer).cast()
+    let token: *mut gs_vertbuffer_t = Box::into_raw(buffer).cast();
+    // SAFETY: `device` is live and `token` is the newly created box.
+    unsafe {
+        d3d11::state(device)
+            .objects
+            .register(super::rebuild_pure::ObjKind::VertexBuffer, token.cast());
+    }
+    token
 }
 
 /// `device_load_vertexbuffer` (`d3d11-subsystem.cpp.hpp:1964-1971`): store
@@ -507,6 +556,7 @@ pub(crate) unsafe fn destroy(vertbuffer: *mut gs_vertbuffer_t) {
     let buffer: Box<VertexBuffer> = unsafe { Box::from_raw(vertbuffer.cast()) };
     // SAFETY: `buffer.device` is the live device the buffer was created on.
     let state = unsafe { d3d11::state(buffer.device) };
+    state.objects.unregister(vertbuffer.cast::<c_void>());
     if state.last_vertex_buffer == vertbuffer {
         state.last_vertex_buffer = std::ptr::null_mut();
     }
@@ -632,4 +682,31 @@ pub(crate) unsafe fn make_buffer_list(
         strides[slot] = entry.stride;
     }
     count
+}
+
+/// Releases the `VertexBuffer` behind a registered
+/// `ObjKind::VertexBuffer` token, leaving the heap object allocated.
+pub(crate) fn release_token(vertbuffer: *mut gs_vertbuffer_t) {
+    if vertbuffer.is_null() {
+        return;
+    }
+    // SAFETY: registry entries are live `VertexBuffer` handles.
+    unsafe { (*vertbuffer.cast::<VertexBuffer>()).release() };
+}
+
+/// C's `gs_vertex_buffer::Rebuild` for a registered token.
+///
+/// # Safety
+/// `vertbuffer` is NULL or a live `VertexBuffer` handle; `d3d_device` is
+/// the live device from the rebuild.
+pub(crate) unsafe fn rebuild_token(
+    vertbuffer: *mut gs_vertbuffer_t,
+    d3d_device: *mut c_void,
+) -> Result<(), HRError> {
+    if vertbuffer.is_null() {
+        return Ok(());
+    }
+    // SAFETY: per the contract above; the registry keeps the handle alive
+    // across the rebuild.
+    unsafe { (*vertbuffer.cast::<VertexBuffer>()).rebuild(d3d_device) }
 }
