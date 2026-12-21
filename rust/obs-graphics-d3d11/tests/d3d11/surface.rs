@@ -157,6 +157,60 @@ const REQUIRED: [&str; 143] = [
     "device_shared_texture_available",
 ];
 
+/// The 26 `GRAPHICS_IMPORT_OPTIONAL` exports of the C backend: 22 from
+/// `libobs/graphics/graphics-imports-windows.h:8-29` and the four NV12/P010
+/// entries declared in `libobs/graphics/graphics-internal.h:209-215`
+/// (obs-rust/obs-studio#7437). `libobs` tolerates their absence, but this
+/// slice exports every one of them.
+const OPTIONAL_EXPORTS: [&str; 26] = [
+    // desktop duplicator (8)
+    "device_get_duplicator_monitor_info",
+    "device_duplicator_get_monitor_index",
+    "device_duplicator_create",
+    "gs_duplicator_destroy",
+    "gs_duplicator_update_frame",
+    "gs_duplicator_get_texture",
+    "gs_duplicator_get_color_space",
+    "gs_duplicator_get_sdr_white_level",
+    // NV12 / P010 (6)
+    "device_nv12_available",
+    "device_p010_available",
+    "device_texture_create_nv12",
+    "device_texture_create_p010",
+    "device_stagesurface_create_nv12",
+    "device_stagesurface_create_p010",
+    // GDI (3)
+    "device_texture_create_gdi",
+    "gs_texture_get_dc",
+    "gs_texture_release_dc",
+    // shared / NT-shared / keyed-mutex (6)
+    "device_texture_open_shared",
+    "device_texture_open_nt_shared",
+    "device_texture_get_shared_handle",
+    "device_texture_wrap_obj",
+    "device_texture_acquire_sync",
+    "device_texture_release_sync",
+    // loss callbacks + fast clear (3)
+    "device_register_loss_callbacks",
+    "device_unregister_loss_callbacks",
+    "device_can_adapter_fast_clear",
+];
+
+#[test]
+fn every_optional_export_resolves() {
+    let module = dll::load();
+    let missing: Vec<&str> = OPTIONAL_EXPORTS
+        .iter()
+        .copied()
+        .filter(|name| dll::addr(module, name).is_null())
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "the backend module does not export {} optional symbol(s): {missing:?}",
+        missing.len()
+    );
+}
+
 #[test]
 fn every_hard_required_export_resolves() {
     let module = dll::load();
@@ -175,14 +229,16 @@ fn every_hard_required_export_resolves() {
 #[test]
 fn optional_gpu_queries_stay_absent() {
     // The C backend in `libobs-d3d11/` never exports these; `libobs` loads
-    // them with GRAPHICS_IMPORT_OPTIONAL and tolerates their absence. The
-    // Rust backend keeps that parity instead of stubbing them.
+    // them with GRAPHICS_IMPORT_OPTIONAL and tolerates their absence (the
+    // viewport falls back to its own maximum texture size). The Rust backend
+    // keeps that parity instead of stubbing them.
     let module = dll::load();
     for name in [
         "gpu_get_driver_version",
         "gpu_get_renderer",
         "gpu_get_dmem",
         "gpu_get_smem",
+        "device_get_max_texture_size",
     ] {
         assert!(
             dll::addr(module, name).is_null(),
