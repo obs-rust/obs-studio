@@ -91,4 +91,54 @@ pub mod shaders_pure;
 #[cfg(windows)]
 pub mod shaders;
 
+/// Device-free helpers of the D3D11 volume (3D) texture exports: the
+/// `D3D11_TEXTURE3D_DESC` builder, SRV description, SRD pitch columns, the
+/// rebuild fallback descriptors and the accessor gates, shared by
+/// `voltexture.rs` and the Tier 1 tests.
+pub mod voltexture_pure;
+
+/// The Windows D3D11 volume (3D) textures behind `device_voltexture_create`
+/// and its destroy/accessor exports, the C backend's `gs_texture_3d`
+/// (`libobs-d3d11/d3d11-texture3d.cpp.hpp:20-190`,
+/// `d3d11-subsystem.cpp.hpp:1725-1758, 2930-2997`).
+#[cfg(windows)]
+pub mod voltexture;
+
+/// Device-free helpers of the D3D11 GPU timer exports: query descriptors,
+/// the non-blocking `GetData` protocol and `TIMESTAMP_DISJOINT` decoding,
+/// shared by `timers.rs` and the Tier 1 tests.
+pub mod timers_pure;
+
+/// The Windows D3D11 GPU timers behind `device_timer_create`,
+/// `device_timer_range_create` and the timer exports, the C backend's
+/// `gs_timer` / `gs_timer_range`
+/// (`libobs-d3d11/d3d11-subsystem.hpp:440-463`,
+/// `d3d11-subsystem.cpp.hpp:1903-1927, 3198-3252`,
+/// `d3d11-timer-readback.hpp:17-50`).
+#[cfg(windows)]
+pub mod timers;
+
+/// Device-free helpers of the D3D11 debug-marker exports: the `D3DCOLOR`
+/// packing and the UTF-8 to UTF-16 conversion, shared by `debug.rs` and the
+/// Tier 1 tests.
+pub mod debug_pure;
+
+/// The Windows D3D11 debug markers behind `device_debug_marker_begin` /
+/// `device_debug_marker_end` (`libobs-d3d11/d3d11-subsystem.cpp.hpp:3290-3304`).
+#[cfg(windows)]
+pub mod debug;
+
+/// Device-free helpers of the D3D11 device-loss rebuild: the object
+/// registry, the device-lost test and the post-rebuild state reset list,
+/// shared by `rebuild.rs` and the Tier 1 tests.
+pub mod rebuild_pure;
+
+/// The Windows D3D11 device-loss rebuild behind `device_present`: releases
+/// every registered object, recreates the factory, adapter, device and
+/// context, rebuilds the objects and resets the pipeline state, the C
+/// backend's `gs_device::RebuildDevice`
+/// (`libobs-d3d11/d3d11-rebuild.cpp.hpp:420-613`).
+#[cfg(windows)]
+pub mod rebuild;
+
 pub mod exports;

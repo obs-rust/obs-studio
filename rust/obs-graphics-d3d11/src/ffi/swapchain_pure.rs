@@ -1054,6 +1054,12 @@ impl PipelineState {
         true
     }
 
+    /// `pipelineState.Reset()` (`d3d11-pipeline-state.hpp:26-32`): every
+    /// logical and bound slot returns to its default.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
     /// `IsResourceBoundAsRenderTarget` (`d3d11-pipeline-state.hpp:234-237`).
     pub fn is_resource_bound_as_render_target(&self, resource: *const c_void) -> bool {
         !resource.is_null() && self.bound_render_target_resource == resource
@@ -1320,12 +1326,22 @@ impl DeviceCore {
     /// (`d3d11-subsystem.cpp.hpp:2475-2498`): translates the old swap
     /// chain's embedded target/zs references to NULL, stores the new swap
     /// chain's identity, then binds `(target, zs, new.space)` (or
-    /// `GS_CS_SRGB` when unloading).
+    /// `GS_CS_SRGB` when unloading). A cube render target keeps its side
+    /// and is re-bound through the cube path.
     pub fn load_swapchain(&mut self, new: Option<SwapChainToken>) -> bool {
+        self.load_swapchain_with_cube(new, false)
+    }
+
+    /// [`Self::load_swapchain`] with the carried-over render target's type
+    /// supplied by the caller, because the identity-only core cannot see a
+    /// heap texture's type.
+    pub fn load_swapchain_with_cube(
+        &mut self,
+        new: Option<SwapChainToken>,
+        cur_is_cube: bool,
+    ) -> bool {
         let mut target = self.cur_render_target;
         let mut zs = self.cur_zstencil_buffer;
-        // The cube check (`curRenderTarget->type == GS_TEXTURE_CUBE`) is
-        // always false in this slice: no cube texture can exist.
         if !self.cur_swap_chain.is_null() {
             if target == self.swap_target {
                 target = core::ptr::null_mut();
@@ -1334,20 +1350,61 @@ impl DeviceCore {
                 zs = core::ptr::null_mut();
             }
         }
-        // The carried-over target was accepted when it was bound, so it is
-        // a 2D texture (or NULL) by construction.
-        match new {
-            Some(token) => {
-                self.cur_swap_chain = token.handle;
-                self.swap_target = token.target;
-                self.swap_zs = token.zs;
-                self.set_render_target_with_type(target, zs, token.space, true)
+        if cur_is_cube && !target.is_null() {
+            let side = self.cur_render_side;
+            match new {
+                Some(token) => {
+                    self.cur_swap_chain = token.handle;
+                    self.swap_target = token.target;
+                    self.swap_zs = token.zs;
+                    if zs.is_null() {
+                        zs = token.zs;
+                    }
+                    if self.cur_render_target != target
+                        || self.cur_zstencil_buffer != zs
+                        || self.cur_render_side != side
+                    {
+                        self.cur_render_target = target;
+                        self.cur_zstencil_buffer = zs;
+                        self.cur_render_side = side;
+                        self.cur_color_space = GS_CS_SRGB;
+                        self.cur_framebuffer_invalidate = true;
+                    }
+                    true
+                }
+                None => {
+                    self.cur_swap_chain = core::ptr::null_mut();
+                    self.swap_target = core::ptr::null_mut();
+                    self.swap_zs = core::ptr::null_mut();
+                    if self.cur_render_target != target
+                        || self.cur_zstencil_buffer != zs
+                        || self.cur_render_side != side
+                    {
+                        self.cur_render_target = target;
+                        self.cur_zstencil_buffer = zs;
+                        self.cur_render_side = side;
+                        self.cur_color_space = GS_CS_SRGB;
+                        self.cur_framebuffer_invalidate = true;
+                    }
+                    true
+                }
             }
-            None => {
-                self.cur_swap_chain = core::ptr::null_mut();
-                self.swap_target = core::ptr::null_mut();
-                self.swap_zs = core::ptr::null_mut();
-                self.set_render_target_with_type(target, zs, GS_CS_SRGB, true)
+        } else {
+            // The carried-over target was accepted when it was bound, so it
+            // is a 2D texture (or NULL) by construction.
+            match new {
+                Some(token) => {
+                    self.cur_swap_chain = token.handle;
+                    self.swap_target = token.target;
+                    self.swap_zs = token.zs;
+                    self.set_render_target_with_type(target, zs, token.space, true)
+                }
+                None => {
+                    self.cur_swap_chain = core::ptr::null_mut();
+                    self.swap_target = core::ptr::null_mut();
+                    self.swap_zs = core::ptr::null_mut();
+                    self.set_render_target_with_type(target, zs, GS_CS_SRGB, true)
+                }
             }
         }
     }

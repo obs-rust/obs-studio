@@ -9,11 +9,9 @@
 //! entries come from `libobs/graphics/graphics-imports-windows.h`;
 //! `device_enum_adapters` is optional in the loader but required by #6531.
 //!
-//! The device-identity exports, the device lifecycle, and the `gs_create`
-//! boot path (context entry, vertex buffers, blend state) are implemented;
-//! every other export is a `todo!()` stub pinning the name and ABI surface.
-//! Parameter names mirror the C originals (typos included) behind a leading
-//! underscore until each export is implemented.
+//! The exports delegate to the Windows modules; on non-Windows targets they
+//! keep documented defaults so the pure modules and this ABI surface stay
+//! checkable. Parameter names mirror the C originals (typos included).
 
 use std::ffi::{c_char, c_int, c_void};
 
@@ -512,30 +510,99 @@ pub unsafe extern "C" fn device_texture_create(
     }
 }
 
+/// C's `device_cubetexture_create` (`d3d11-subsystem.cpp.hpp:1725-1743`):
+/// creates a cube texture (`size` by `size`, six faces) with its views;
+/// NULL device returns NULL silently, a creation failure logs the catch
+/// string and details and returns NULL.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `data` is NULL
+/// or points to one readable level plane per face and level. When
+/// `levels == 0` and `data` is non-NULL the caller must supply
+/// `6 * gs_get_total_levels(size, size, 1)` readable level planes (C
+/// substitutes the total mip count); otherwise `6 * levels` planes.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_cubetexture_create(
-    _device: *mut gs_device_t,
-    _size: u32,
-    _color_format: gs_color_format,
-    _levels: u32,
-    _data: *const *const u8,
-    _flags: u32,
+pub unsafe extern "C" fn device_cubetexture_create(
+    device: *mut gs_device_t,
+    size: u32,
+    color_format: gs_color_format,
+    levels: u32,
+    data: *const *const u8,
+    flags: u32,
 ) -> *mut gs_texture_t {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe {
+            super::textures::device_cubetexture_create(
+                device,
+                size,
+                color_format,
+                levels,
+                data,
+                flags,
+            )
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, size, color_format, levels, data, flags);
+        std::ptr::null_mut()
+    }
 }
 
+/// C's `device_voltexture_create` (`d3d11-subsystem.cpp.hpp:1745-1760`):
+/// creates a volume (3D) texture with its shader resource views; NULL
+/// device returns NULL silently, a creation failure logs the catch string
+/// and details and returns NULL.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `data` is NULL
+/// or points to one readable level plane per level. When `levels == 0` and
+/// `data` is non-NULL the caller must supply
+/// `gs_get_total_levels(width, height, depth)` readable level planes (C
+/// substitutes the total mip count); otherwise `levels` planes.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_voltexture_create(
-    _device: *mut gs_device_t,
-    _width: u32,
-    _height: u32,
-    _depth: u32,
-    _color_format: gs_color_format,
-    _levels: u32,
-    _data: *const *const u8,
-    _flags: u32,
+pub unsafe extern "C" fn device_voltexture_create(
+    device: *mut gs_device_t,
+    width: u32,
+    height: u32,
+    depth: u32,
+    color_format: gs_color_format,
+    levels: u32,
+    data: *const *const u8,
+    flags: u32,
 ) -> *mut gs_texture_t {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe {
+            super::voltexture::device_voltexture_create(
+                device,
+                width,
+                height,
+                depth,
+                color_format,
+                levels,
+                data,
+                flags,
+            )
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            device,
+            width,
+            height,
+            depth,
+            color_format,
+            levels,
+            data,
+            flags,
+        );
+        std::ptr::null_mut()
+    }
 }
 
 /// `device_zstencil_create` (`d3d11-subsystem.cpp.hpp:1762-1774`):
@@ -744,14 +811,48 @@ pub unsafe extern "C" fn device_indexbuffer_create(
     }
 }
 
+/// C's `device_timer_create` (`d3d11-subsystem.cpp.hpp:1903-1914`):
+/// creates a GPU timer with its two timestamp queries; NULL device returns
+/// NULL silently, a creation failure logs the catch string and details and
+/// returns NULL.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_timer_create(_device: *mut gs_device_t) -> *mut gs_timer_t {
-    todo!()
+pub unsafe extern "C" fn device_timer_create(device: *mut gs_device_t) -> *mut gs_timer_t {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::timers::device_timer_create(device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = device;
+        std::ptr::null_mut()
+    }
 }
 
+/// C's `device_timer_range_create` (`d3d11-subsystem.cpp.hpp:1916-1927`):
+/// creates a GPU timer range with its disjointness query; NULL device
+/// returns NULL silently, a creation failure logs the catch string and
+/// details and returns NULL.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_timer_range_create(_device: *mut gs_device_t) -> *mut gs_timer_range_t {
-    todo!()
+pub unsafe extern "C" fn device_timer_range_create(
+    device: *mut gs_device_t,
+) -> *mut gs_timer_range_t {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::timers::device_timer_range_create(device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = device;
+        std::ptr::null_mut()
+    }
 }
 
 // --- Device state ----------------------------------------------------------
@@ -1081,14 +1182,32 @@ pub unsafe extern "C" fn device_set_render_target_with_color_space(
     }
 }
 
+/// C's `device_set_cube_render_target` (`d3d11-subsystem.cpp.hpp:2211-2243`):
+/// binds a cube face (`side` 0..6) as the render target; a NULL `device`
+/// is a no-op, a non-cube texture logs the not-a-cube error and leaves the
+/// target unchanged, and a NULL cube texture unbinds (or substitutes the
+/// active swap chain's target and depth-stencil).
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `cubetex` is
+/// NULL or a live texture handle; `zstencil` is NULL or a live handle from
+/// `device_zstencil_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_set_cube_render_target(
-    _device: *mut gs_device_t,
-    _cubetex: *mut gs_texture_t,
-    _side: c_int,
-    _zstencil: *mut gs_zstencil_t,
+pub unsafe extern "C" fn device_set_cube_render_target(
+    device: *mut gs_device_t,
+    cubetex: *mut gs_texture_t,
+    side: c_int,
+    zstencil: *mut gs_zstencil_t,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::swapchain::device_set_cube_render_target(device, cubetex, side, zstencil) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, cubetex, side, zstencil);
+    }
 }
 
 /// `device_enable_framebuffer_srgb`
@@ -1987,46 +2106,169 @@ pub unsafe extern "C" fn gs_texture_get_obj(tex: *const gs_texture_t) -> *mut c_
     }
 }
 
+/// C's `gs_cubetexture_destroy` (`d3d11-subsystem.cpp.hpp:2930-2936`):
+/// unbinds the cube texture if it is the current render target, releases
+/// its COM objects and frees the handle; NULL is a no-op.
+///
+/// # Safety
+/// `cubetex` is NULL or a live handle from `device_cubetexture_create` that
+/// has not been destroyed.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_cubetexture_destroy(_cubetex: *mut gs_texture_t) {
-    todo!()
+pub unsafe extern "C" fn gs_cubetexture_destroy(cubetex: *mut gs_texture_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::gs_cubetexture_destroy(cubetex) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cubetex;
+    }
 }
 
+/// C's `gs_cubetexture_get_size` (`d3d11-subsystem.cpp.hpp:2938-2946`): the
+/// face side length for a cube texture, or `0` for NULL and non-cube
+/// handles.
+///
+/// # Safety
+/// `cubetex` is NULL or a live texture handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_cubetexture_get_size(_cubetex: *const gs_texture_t) -> u32 {
-    todo!()
+pub unsafe extern "C" fn gs_cubetexture_get_size(cubetex: *const gs_texture_t) -> u32 {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::gs_cubetexture_get_size(cubetex) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cubetex;
+        0
+    }
 }
 
+/// C's `gs_cubetexture_get_color_format`
+/// (`d3d11-subsystem.cpp.hpp:2948-2956`): the color format for a cube
+/// texture, or `GS_UNKNOWN` for NULL and non-cube handles.
+///
+/// # Safety
+/// `cubetex` is NULL or a live texture handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_cubetexture_get_color_format(
-    _cubetex: *const gs_texture_t,
+pub unsafe extern "C" fn gs_cubetexture_get_color_format(
+    cubetex: *const gs_texture_t,
 ) -> gs_color_format {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::gs_cubetexture_get_color_format(cubetex) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cubetex;
+        super::textures_pure::GS_UNKNOWN
+    }
 }
 
+/// C's `gs_voltexture_destroy` (`d3d11-subsystem.cpp.hpp:2958-2964`):
+/// unbinds the volume texture if it is the current render target, releases
+/// its COM objects and frees the handle; NULL is a no-op.
+///
+/// # Safety
+/// `voltex` is NULL or a live handle from `device_voltexture_create` that
+/// has not been destroyed.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_voltexture_destroy(_voltex: *mut gs_texture_t) {
-    todo!()
+pub unsafe extern "C" fn gs_voltexture_destroy(voltex: *mut gs_texture_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::voltexture::destroy(voltex) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = voltex;
+    }
 }
 
+/// C's `gs_voltexture_get_width` (`d3d11-subsystem.cpp.hpp:2966-2972`):
+/// the stored width for a live 3D texture (deliberate divergence: the
+/// oracle stub returns `0`), or `0` for NULL and non-3D handles.
+///
+/// # Safety
+/// `voltex` is NULL or a live texture handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_voltexture_get_width(_voltex: *const gs_texture_t) -> u32 {
-    todo!()
+pub unsafe extern "C" fn gs_voltexture_get_width(voltex: *const gs_texture_t) -> u32 {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::voltexture::gs_voltexture_get_width(voltex) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = voltex;
+        0
+    }
 }
 
+/// C's `gs_voltexture_get_height` (`d3d11-subsystem.cpp.hpp:2973-2979`):
+/// the stored height for a live 3D texture (deliberate divergence: the
+/// oracle stub returns `0`), or `0` for NULL and non-3D handles.
+///
+/// # Safety
+/// `voltex` is NULL or a live texture handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_voltexture_get_height(_voltex: *const gs_texture_t) -> u32 {
-    todo!()
+pub unsafe extern "C" fn gs_voltexture_get_height(voltex: *const gs_texture_t) -> u32 {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::voltexture::gs_voltexture_get_height(voltex) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = voltex;
+        0
+    }
 }
 
+/// C's `gs_voltexture_get_depth` (`d3d11-subsystem.cpp.hpp:2980-2986`): the
+/// stored depth for a live 3D texture (deliberate divergence: the oracle
+/// stub returns `0`), or `0` for NULL and non-3D handles.
+///
+/// # Safety
+/// `voltex` is NULL or a live texture handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_voltexture_get_depth(_voltex: *const gs_texture_t) -> u32 {
-    todo!()
+pub unsafe extern "C" fn gs_voltexture_get_depth(voltex: *const gs_texture_t) -> u32 {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::voltexture::gs_voltexture_get_depth(voltex) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = voltex;
+        0
+    }
 }
 
+/// C's `gs_voltexture_get_color_format`
+/// (`d3d11-subsystem.cpp.hpp:2987-2993`): the stored color format for a
+/// live 3D texture (deliberate divergence: the oracle stub returns
+/// `GS_UNKNOWN`), or `GS_UNKNOWN` for NULL and non-3D handles.
+///
+/// # Safety
+/// `voltex` is NULL or a live texture handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_voltexture_get_color_format(_voltex: *const gs_texture_t) -> gs_color_format {
-    todo!()
+pub unsafe extern "C" fn gs_voltexture_get_color_format(
+    voltex: *const gs_texture_t,
+) -> gs_color_format {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::voltexture::gs_voltexture_get_color_format(voltex) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = voltex;
+        super::textures_pure::GS_UNKNOWN
+    }
 }
 
 /// C's `gs_stagesurface_destroy` (`d3d11-subsystem.cpp.hpp:2994-2997`):
@@ -2413,48 +2655,168 @@ pub unsafe extern "C" fn gs_indexbuffer_get_type(
 
 // --- Timers ------------------------------------------------------------------------
 
+/// C's `gs_timer_destroy` (`d3d11-subsystem.cpp.hpp:3199-3202`): unregisters
+/// the timer, releases its queries and frees the handle; NULL is a no-op.
+///
+/// # Safety
+/// `timer` is NULL or a live handle from `device_timer_create` that has not
+/// been destroyed.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_timer_destroy(_timer: *mut gs_timer_t) {
-    todo!()
+pub unsafe extern "C" fn gs_timer_destroy(timer: *mut gs_timer_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::timers::gs_timer_destroy(timer) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = timer;
+    }
 }
 
+/// C's `gs_timer_begin` (`d3d11-subsystem.cpp.hpp:3204-3207`): records the
+/// begin timestamp by ending `query_begin`; NULL is a no-op. The HRESULT is
+/// ignored.
+///
+/// # Safety
+/// `timer` is NULL or a live handle from `device_timer_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_timer_begin(_timer: *mut gs_timer_t) {
-    todo!()
+pub unsafe extern "C" fn gs_timer_begin(timer: *mut gs_timer_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::timers::gs_timer_begin(timer) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = timer;
+    }
 }
 
+/// C's `gs_timer_end` (`d3d11-subsystem.cpp.hpp:3209-3212`): records the
+/// end timestamp by ending `query_end`; NULL is a no-op. The HRESULT is
+/// ignored.
+///
+/// # Safety
+/// `timer` is NULL or a live handle from `device_timer_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_timer_end(_timer: *mut gs_timer_t) {
-    todo!()
+pub unsafe extern "C" fn gs_timer_end(timer: *mut gs_timer_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::timers::gs_timer_end(timer) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = timer;
+    }
 }
 
+/// C's `gs_timer_get_data` (`d3d11-subsystem.cpp.hpp:3214-3227`): reads the
+/// elapsed ticks with two non-blocking `GetData` calls; `false` (with
+/// `ticks` untouched) when the timer or `ticks` is NULL or either query is
+/// not ready.
+///
+/// # Safety
+/// `timer` is NULL or a live handle from `device_timer_create`; `ticks` is
+/// NULL or a valid out pointer for one `u64`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_timer_get_data(_timer: *mut gs_timer_t, _ticks: *mut u64) -> bool {
-    todo!()
+pub unsafe extern "C" fn gs_timer_get_data(timer: *mut gs_timer_t, ticks: *mut u64) -> bool {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::timers::gs_timer_get_data(timer, ticks) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (timer, ticks);
+        false
+    }
 }
 
+/// C's `gs_timer_range_destroy` (`d3d11-subsystem.cpp.hpp:3229-3232`):
+/// unregisters the timer range, releases its query and frees the handle;
+/// NULL is a no-op.
+///
+/// # Safety
+/// `range` is NULL or a live handle from `device_timer_range_create` that
+/// has not been destroyed.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_timer_range_destroy(_range: *mut gs_timer_range_t) {
-    todo!()
+pub unsafe extern "C" fn gs_timer_range_destroy(range: *mut gs_timer_range_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::timers::gs_timer_range_destroy(range) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = range;
+    }
 }
 
+/// C's `gs_timer_range_begin` (`d3d11-subsystem.cpp.hpp:3234-3237`): begins
+/// the disjointness query; returns `true` on success (the C++ method is
+/// `void`, the slot returns `bool`) and `false` for NULL.
+///
+/// # Safety
+/// `range` is NULL or a live handle from `device_timer_range_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_timer_range_begin(_range: *mut gs_timer_range_t) -> bool {
-    todo!()
+pub unsafe extern "C" fn gs_timer_range_begin(range: *mut gs_timer_range_t) -> bool {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::timers::gs_timer_range_begin(range) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = range;
+        false
+    }
 }
 
+/// C's `gs_timer_range_end` (`d3d11-subsystem.cpp.hpp:3239-3242`): ends the
+/// disjointness query; returns `true` on success and `false` for NULL.
+///
+/// # Safety
+/// `range` is NULL or a live handle from `device_timer_range_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_timer_range_end(_range: *mut gs_timer_range_t) -> bool {
-    todo!()
+pub unsafe extern "C" fn gs_timer_range_end(range: *mut gs_timer_range_t) -> bool {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::timers::gs_timer_range_end(range) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = range;
+        false
+    }
 }
 
+/// C's `gs_timer_range_get_data` (`d3d11-subsystem.cpp.hpp:3244-3252`):
+/// reads the disjointness flag and frequency with one non-blocking
+/// `GetData`; `false` (outputs untouched) when the range, `disjoint` or
+/// `frequency` is NULL or the query is not ready.
+///
+/// # Safety
+/// `range` is NULL or a live handle from `device_timer_range_create`;
+/// `disjoint` and `frequency` are NULL or valid out pointers.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_timer_range_get_data(
-    _range: *mut gs_timer_range_t,
-    _disjoint: *mut bool,
-    _frequency: *mut u64,
+pub unsafe extern "C" fn gs_timer_range_get_data(
+    range: *mut gs_timer_range_t,
+    disjoint: *mut bool,
+    frequency: *mut u64,
 ) -> bool {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::timers::gs_timer_range_get_data(range, disjoint, frequency) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (range, disjoint, frequency);
+        false
+    }
 }
 
 // --- Shaders -------------------------------------------------------------------------
@@ -2900,18 +3262,52 @@ pub unsafe extern "C" fn device_is_monitor_hdr(
     }
 }
 
+/// C's `device_debug_marker_begin` (`d3d11-subsystem.cpp.hpp:3290-3299`):
+/// emits a PIX/RenderDoc begin event through `d3d9.dll`'s
+/// `D3DPERF_BeginEvent` with the ARGB-packed color and the 64-unit UTF-16
+/// marker name. `device` is ignored, so any handle (including NULL) still
+/// emits; a missing `d3d9.dll` makes the call a no-op.
+///
+/// # Safety
+/// `device` is ignored; `markername` is NULL or a NUL-terminated UTF-8
+/// string; `color` is NULL or four readable `f32`s.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_debug_marker_begin(
-    _device: *mut gs_device_t,
-    _markername: *const c_char,
-    _color: *const f32,
+pub unsafe extern "C" fn device_debug_marker_begin(
+    device: *mut gs_device_t,
+    markername: *const c_char,
+    color: *const f32,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        let _ = device;
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::debug::device_debug_marker_begin(markername, color) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, markername, color);
+    }
 }
 
+/// C's `device_debug_marker_end` (`d3d11-subsystem.cpp.hpp:3301-3304`):
+/// emits a PIX/RenderDoc end event through `d3d9.dll`'s
+/// `D3DPERF_EndEvent`. `device` is ignored; a missing `d3d9.dll` makes the
+/// call a no-op.
+///
+/// # Safety
+/// `device` is ignored; no other pointer is dereferenced.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_debug_marker_end(_device: *mut gs_device_t) {
-    todo!()
+pub unsafe extern "C" fn device_debug_marker_end(device: *mut gs_device_t) {
+    #[cfg(windows)]
+    {
+        let _ = device;
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::debug::device_debug_marker_end() }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = device;
+    }
 }
 
 // --- Windows-only hard-required entries (graphics-imports-windows.h) ----------------------
