@@ -3923,6 +3923,10 @@ area.
   `obs_source_filter_set_index()` with an index past the last filter:
   such a move is ignored. *All*, pending merge. Issue
   [#6511](https://github.com/obs-rust/obs-studio/issues/6511).
+- A preview or projector window whose buffer swap blocks no longer holds back
+  program output, recording and streaming; that window skips frames instead.
+  *Linux* (X11 and XWayland), pending merge. Issue
+  [#7275](https://github.com/obs-rust/obs-studio/issues/7275).
 
 ### Security hardening
 

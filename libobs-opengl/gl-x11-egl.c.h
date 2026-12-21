@@ -67,6 +67,12 @@ struct gl_windowinfo {
 	EGLSurface surface;
 	uint32_t width, height;
 	unsigned geometry_generation;
+	/* The owner asks gs_is_present_ready() before it draws, so a present
+	 * may return before its swap has. */
+	bool asks_ready;
+	/* No present thread could be made: present on the graphics thread. */
+	bool presents_inline;
+	struct gl_presenter *presenter;
 };
 
 struct gl_platform {
@@ -76,6 +82,8 @@ struct gl_platform {
 	EGLConfig config;
 	EGLContext context;
 	EGLSurface pbuffer;
+	/* The surface the graphics context draws to. */
+	EGLSurface draw_surface;
 	bool close_xdisplay;
 	int drm_fd;
 };
@@ -131,6 +139,162 @@ static const char *get_egl_error_string2(const EGLint error)
 static const char *get_egl_error_string(void)
 {
 	return get_egl_error_string2(eglGetError());
+}
+
+/*
+ * One swap chain's eglSwapBuffers(), on a thread of its own, so that a window
+ * whose present blocks (a compositor throttling an occluded window can hold it
+ * for a second) holds back that window and not the graphics thread (#7275).
+ *
+ * A surface is current to one thread at a time: the graphics context lets it
+ * go before it hands it over, and takes it again once the swap has returned.
+ * Until then gs_is_present_ready() says no, and the display skips the frame.
+ */
+struct gl_presenter {
+	pthread_t thread;
+	pthread_mutex_t mutex;
+	pthread_cond_t cond;
+	EGLDisplay display;
+	EGLSurface surface;
+	/* Shares the graphics context's objects, for the fence. */
+	EGLContext context;
+	/* Passed once the graphics context's drawing of the frame is done. */
+	GLsync drawn;
+	/* A swap has been handed over and has not returned. */
+	bool busy;
+	bool stop;
+};
+
+static void gl_x11_egl_presenter_swap(struct gl_presenter *presenter)
+{
+	if (!eglMakeCurrent(presenter->display, presenter->surface, presenter->surface, presenter->context)) {
+		blog(LOG_ERROR, "Failed to make the present context current: %s", get_egl_error_string());
+		return;
+	}
+
+	if (eglSwapInterval(presenter->display, 0) == EGL_FALSE)
+		blog(LOG_ERROR, "eglSwapInterval failed");
+
+	if (presenter->drawn)
+		glWaitSync(presenter->drawn, 0, GL_TIMEOUT_IGNORED);
+
+	if (!eglSwapBuffers(presenter->display, presenter->surface))
+		blog(LOG_ERROR, "Cannot swap EGL buffers: %s", get_egl_error_string());
+
+	eglMakeCurrent(presenter->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+}
+
+static void *gl_x11_egl_presenter_thread(void *data)
+{
+	struct gl_presenter *presenter = data;
+
+	os_set_thread_name("libobs-opengl: present");
+	/* The bound API is per thread. */
+	eglBindAPI(EGL_OPENGL_API);
+
+	pthread_mutex_lock(&presenter->mutex);
+	while (!presenter->stop) {
+		if (!presenter->busy) {
+			pthread_cond_wait(&presenter->cond, &presenter->mutex);
+			continue;
+		}
+
+		pthread_mutex_unlock(&presenter->mutex);
+		gl_x11_egl_presenter_swap(presenter);
+		pthread_mutex_lock(&presenter->mutex);
+
+		presenter->busy = false;
+		pthread_cond_broadcast(&presenter->cond);
+	}
+	pthread_mutex_unlock(&presenter->mutex);
+
+	eglReleaseThread();
+	return NULL;
+}
+
+static struct gl_presenter *gl_x11_egl_presenter_create(const struct gl_platform *plat, EGLSurface surface)
+{
+	struct gl_presenter *presenter = bzalloc(sizeof(struct gl_presenter));
+	presenter->display = plat->edisplay;
+	presenter->surface = surface;
+
+	eglBindAPI(EGL_OPENGL_API);
+	presenter->context = eglCreateContext(plat->edisplay, plat->config, plat->context, ctx_attribs);
+	if (presenter->context == EGL_NO_CONTEXT) {
+		blog(LOG_WARNING, "Cannot create a present context: %s", get_egl_error_string());
+		goto fail_context;
+	}
+
+	if (pthread_mutex_init(&presenter->mutex, NULL) != 0)
+		goto fail_mutex;
+	if (pthread_cond_init(&presenter->cond, NULL) != 0)
+		goto fail_cond;
+	if (pthread_create(&presenter->thread, NULL, gl_x11_egl_presenter_thread, presenter) != 0)
+		goto fail_thread;
+
+	return presenter;
+
+fail_thread:
+	pthread_cond_destroy(&presenter->cond);
+fail_cond:
+	pthread_mutex_destroy(&presenter->mutex);
+fail_mutex:
+	eglDestroyContext(presenter->display, presenter->context);
+fail_context:
+	bfree(presenter);
+	return NULL;
+}
+
+static bool gl_x11_egl_presenter_busy(struct gl_presenter *presenter)
+{
+	if (!presenter)
+		return false;
+
+	pthread_mutex_lock(&presenter->mutex);
+	const bool busy = presenter->busy;
+	pthread_mutex_unlock(&presenter->mutex);
+	return busy;
+}
+
+static void gl_x11_egl_presenter_wait(struct gl_presenter *presenter)
+{
+	pthread_mutex_lock(&presenter->mutex);
+	while (presenter->busy)
+		pthread_cond_wait(&presenter->cond, &presenter->mutex);
+	pthread_mutex_unlock(&presenter->mutex);
+}
+
+/* Waits for a swap in progress. The graphics context is current. */
+static void gl_x11_egl_presenter_destroy(struct gl_presenter *presenter)
+{
+	if (!presenter)
+		return;
+
+	gl_x11_egl_presenter_wait(presenter);
+
+	pthread_mutex_lock(&presenter->mutex);
+	presenter->stop = true;
+	pthread_cond_broadcast(&presenter->cond);
+	pthread_mutex_unlock(&presenter->mutex);
+	pthread_join(presenter->thread, NULL);
+
+	if (presenter->drawn)
+		glDeleteSync(presenter->drawn);
+	eglDestroyContext(presenter->display, presenter->context);
+	pthread_cond_destroy(&presenter->cond);
+	pthread_mutex_destroy(&presenter->mutex);
+	bfree(presenter);
+}
+
+static bool gl_x11_egl_make_current(struct gl_platform *plat, EGLSurface surface)
+{
+	if (!eglMakeCurrent(plat->edisplay, surface, surface, plat->context)) {
+		blog(LOG_ERROR, "Failed to make context current: %s", get_egl_error_string());
+		return false;
+	}
+
+	plat->draw_surface = surface;
+	return true;
 }
 
 static EGLDisplay get_egl_display(struct gl_platform *plat)
@@ -240,7 +404,8 @@ static void gl_context_destroy(struct gl_platform *plat)
 static struct gl_windowinfo *gl_x11_egl_windowinfo_create(const struct gs_init_data *info)
 {
 	UNUSED_PARAMETER(info);
-	return bmalloc(sizeof(struct gl_windowinfo));
+	/* Zeroed: a swap chain that fails to init is still cleaned up. */
+	return bzalloc(sizeof(struct gl_windowinfo));
 }
 
 static void gl_x11_egl_windowinfo_destroy(struct gl_windowinfo *info)
@@ -442,27 +607,28 @@ success:
 
 static void gl_x11_egl_platform_cleanup_swapchain(struct gs_swap_chain *swap)
 {
-	UNUSED_PARAMETER(swap);
-	/* Really nothing to clean up? */
+	gl_x11_egl_presenter_destroy(swap->wi->presenter);
+	swap->wi->presenter = NULL;
 }
 
 static void gl_x11_egl_device_enter_context(gs_device_t *device)
 {
-	const EGLContext context = device->plat->context;
-	const EGLDisplay display = device->plat->edisplay;
-	const EGLSurface surface = (device->cur_swap) ? device->cur_swap->wi->surface : device->plat->pbuffer;
+	struct gl_platform *plat = device->plat;
+	struct gl_windowinfo *wi = device->cur_swap ? device->cur_swap->wi : NULL;
 
-	if (!eglMakeCurrent(display, surface, surface, context)) {
-		blog(LOG_ERROR, "Failed to make context current: %s", get_egl_error_string());
+	/* A surface being presented belongs to its present thread. */
+	if (wi && gl_x11_egl_presenter_busy(wi->presenter))
+		wi = NULL;
+
+	if (!gl_x11_egl_make_current(plat, wi ? wi->surface : plat->pbuffer))
 		return;
-	}
 
 	/* EGL sets the interval on the current draw surface. */
-	if (device->cur_swap && !device->cur_swap->wi->interval_set) {
-		if (eglSwapInterval(display, 0) == EGL_FALSE)
+	if (wi && !wi->interval_set) {
+		if (eglSwapInterval(plat->edisplay, 0) == EGL_FALSE)
 			blog(LOG_ERROR, "eglSwapInterval failed");
 		else
-			device->cur_swap->wi->interval_set = true;
+			wi->interval_set = true;
 	}
 }
 
@@ -473,6 +639,7 @@ static void gl_x11_egl_device_leave_context(gs_device_t *device)
 	if (!eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT)) {
 		blog(LOG_ERROR, "Failed to reset current context: %s", get_egl_error_string());
 	}
+	device->plat->draw_surface = EGL_NO_SURFACE;
 }
 
 static void *gl_x11_egl_device_get_device_obj(gs_device_t *device)
@@ -518,6 +685,7 @@ static void gl_x11_egl_clear_context(gs_device_t *device)
 	if (!eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT)) {
 		blog(LOG_ERROR, "Failed to reset current context.");
 	}
+	device->plat->draw_surface = EGL_NO_SURFACE;
 }
 
 static void gl_x11_egl_device_load_swapchain(gs_device_t *device, gs_swapchain_t *swap)
@@ -544,8 +712,53 @@ static void gl_x11_egl_device_present(gs_device_t *device)
 		free(xcb_event);
 	}
 
-	if (!eglSwapBuffers(device->plat->edisplay, device->cur_swap->wi->surface))
-		blog(LOG_ERROR, "Cannot swap EGL buffers: %s", get_egl_error_string());
+	struct gl_platform *plat = device->plat;
+	struct gl_windowinfo *wi = device->cur_swap->wi;
+
+	if (wi->asks_ready && !wi->presenter && !wi->presents_inline) {
+		wi->presenter = gl_x11_egl_presenter_create(plat, wi->surface);
+		wi->presents_inline = !wi->presenter;
+	}
+
+	struct gl_presenter *presenter = wi->presenter;
+	if (!presenter) {
+		if (!eglSwapBuffers(plat->edisplay, wi->surface))
+			blog(LOG_ERROR, "Cannot swap EGL buffers: %s", get_egl_error_string());
+		return;
+	}
+
+	/* Only a caller that drew without asking can find a swap in progress. */
+	gl_x11_egl_presenter_wait(presenter);
+
+	if (presenter->drawn)
+		glDeleteSync(presenter->drawn);
+	presenter->drawn = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+	glFlush();
+
+	/* Let the surface go, so that the present thread can take it. */
+	gl_x11_egl_make_current(plat, plat->pbuffer);
+
+	pthread_mutex_lock(&presenter->mutex);
+	presenter->busy = true;
+	pthread_cond_broadcast(&presenter->cond);
+	pthread_mutex_unlock(&presenter->mutex);
+}
+
+static bool gl_x11_egl_device_is_present_ready(gs_device_t *device)
+{
+	if (!device->cur_swap)
+		return true;
+
+	struct gl_windowinfo *wi = device->cur_swap->wi;
+	wi->asks_ready = true;
+
+	if (gl_x11_egl_presenter_busy(wi->presenter))
+		return false;
+
+	/* The swap chain was loaded before, or its present just returned. */
+	if (device->plat->draw_surface != wi->surface)
+		device_enter_context(device);
+	return true;
 }
 
 static struct gs_texture *gl_x11_egl_device_texture_create_from_dmabuf(gs_device_t *device, unsigned int width,
@@ -662,6 +875,7 @@ static const struct gl_winsys_vtable egl_x11_winsys_vtable = {
 	.update = gl_x11_egl_update,
 	.device_load_swapchain = gl_x11_egl_device_load_swapchain,
 	.device_present = gl_x11_egl_device_present,
+	.device_is_present_ready = gl_x11_egl_device_is_present_ready,
 	.device_texture_create_from_dmabuf = gl_x11_egl_device_texture_create_from_dmabuf,
 	.device_query_dmabuf_capabilities = gl_x11_egl_device_query_dmabuf_capabilities,
 	.device_query_dmabuf_modifiers_for_format = gl_x11_egl_device_query_dmabuf_modifiers_for_format,
