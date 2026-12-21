@@ -51,4 +51,24 @@ pub mod swapchain;
 #[cfg(windows)]
 pub mod swapchain_pure;
 
+/// Device-free helpers of the 2D-texture, sampler, stage-surface,
+/// copy/stage, render-state and projection exports: converters, state bags,
+/// descriptors, validation and projection math, shared by `textures.rs`
+/// and the Tier 1 tests. Unconditional because `exports.rs` re-exports the
+/// `gs_rect` / `gs_sampler_info` layouts in every target's signatures.
+pub mod textures_pure;
+
+/// The Windows D3D11 2D textures, sampler states, stage surfaces, copy/
+/// stage paths, render-state setters, viewport/scissor and projection
+/// behind the #7423 exports, the C backend's `gs_texture_2d`,
+/// `gs_stage_surface`, `gs_sampler_state` and `gs_device` subset
+/// (`libobs-d3d11/d3d11-texture2d.cpp.hpp:20-289`,
+/// `d3d11-stagesurf.cpp.hpp:20-43`,
+/// `d3d11-samplerstate.cpp.hpp:64-88`,
+/// `d3d11-subsystem.cpp.hpp:885-953, 1002-1029, 1707-1807, 1929-1932,
+/// 2003-2063, 2133-2139, 2151-2198, 2258-2386, 2500-2525, 2564-2836,
+/// 2854-2928, 2994-3024, 3063-3093`).
+#[cfg(windows)]
+pub mod textures;
+
 pub mod exports;
