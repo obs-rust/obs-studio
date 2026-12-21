@@ -155,6 +155,7 @@ class AppBuildTest(unittest.TestCase):
         for mode in ("fresh", "migrate-default", "migrate-custom", "existing"):
             self.assertIn(mode, startup)
         self.assertIn("test/packaged-startup.py", startup)
+        self.assertIn('--config-dir "$HOME/Library/Application Support/obs-studio-rust"', startup)
         for command in ("cmake", "soldr", "clang", "swiftc", "xcodebuild", "brew install"):
             with self.subTest(command=command):
                 self.assertNotIn(command, startup)
