@@ -134,6 +134,10 @@ class GenerateTest(StubCase):
                     "obs-rust/obs-studio",
                     "--out",
                     str(self.data / "leaderboard.json"),
+                    # Kept on the leaderboard branch so each merged PR's commits
+                    # are fetched once (#7410).
+                    "--commit-cache",
+                    str(self.data / "pr-commits.json"),
                 ]
             ],
         )

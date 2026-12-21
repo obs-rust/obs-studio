@@ -96,6 +96,33 @@ def pr_commits(repo, n):
             out.append({"messageHeadline": head, "messageBody": body, "authors": authors})
     return out
 
+def attribution(commits):
+    """What attribution reads from each commit: its distinct `Co-Authored-By`
+    trailers and its authors. The messages themselves are not kept."""
+    out = []
+    for c in commits:
+        msg = c.get("messageHeadline", "") + "\n" + (c.get("messageBody") or "")
+        trailers = sorted({(name, email) for name, email in TRAILER.findall(msg)})
+        out.append({"trailers": [list(t) for t in trailers], "authors": c.get("authors") or []})
+    return out
+
+def load_commit_cache(path):
+    """`{"<PR number>": attribution(...)}` from an earlier run; empty when missing or unreadable."""
+    if not path:
+        return {}
+    try:
+        with open(path) as f:
+            cache = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return cache if isinstance(cache, dict) else {}
+
+def save_commit_cache(path, cache, numbers):
+    if path:
+        with open(path, "w") as f:
+            json.dump({str(n): cache[str(n)] for n in numbers}, f, separators=(",", ":"))
+            f.write("\n")
+
 def fetch_commits(repo, numbers):
     """Overlap API latency without changing attribution order or pagination.
 
@@ -105,6 +132,18 @@ def fetch_commits(repo, numbers):
     """
     with ThreadPoolExecutor(max_workers=4) as pool:
         yield from pool.map(partial(pr_commits, repo), numbers)
+
+def cached_commits(repo, numbers, cache):
+    """`attribution()` of each PR's commits, in input order, fetching only the
+    PRs not in `cache` (and adding them to it).
+
+    A merged PR's commits never change. Refetching all of them on every run
+    (one REST call per merged PR) used up the installation's rate limit (#7410).
+    """
+    missing = [n for n in numbers if str(n) not in cache]
+    for n, commits in zip(missing, fetch_commits(repo, missing)):
+        cache[str(n)] = attribution(commits)
+    return [cache[str(n)] for n in numbers]
 
 def merged_list_complete(fetched, total):
     """True unless the fetched list is shorter than GitHub's merged-PR count.
@@ -167,6 +206,7 @@ def main():  # noqa: C901
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", default="obs-rust/obs-studio")
     ap.add_argument("--out", default="leaderboard.json")
+    ap.add_argument("--commit-cache", help="JSON of merged PRs' commits from earlier runs; updated in place")
     o = ap.parse_args()
     repo = o.repo
     # Read the merged count BEFORE listing: a PR merging mid-run then only makes
@@ -189,7 +229,9 @@ def main():  # noqa: C901
     notes, unattributed, seen_humans = [], [], set()
     assigned = {}
     ordered = sorted(merged, key=lambda p: p["number"])
-    for p, commits in zip(ordered, fetch_commits(repo, [p["number"] for p in ordered])):
+    numbers = [p["number"] for p in ordered]
+    cache = load_commit_cache(o.commit_cache)
+    for p, commits in zip(ordered, cached_commits(repo, numbers, cache)):
         a = p["author"] or {}
         login = a.get("login", "")
         for c in commits:
@@ -202,8 +244,7 @@ def main():  # noqa: C901
         if login in RELAYS or a.get("is_bot") or is_bot(login):
             seen = {}
             for c in commits:
-                msg = (c.get("messageHeadline", "") + "\n" + (c.get("messageBody") or ""))
-                for name, email in {(n_, e_) for n_, e_ in TRAILER.findall(msg)}:
+                for name, email in c["trailers"]:
                     if not is_bot(name, email):
                         seen[(name, email)] = seen.get((name, email), 0) + 1
             for name, email in TRAILER.findall(p["body"] or ""):
@@ -270,6 +311,7 @@ def main():  # noqa: C901
            "contributors": rows, "rising_stars": stars, "welcome_aboard": welcomes}
     with open(o.out, "w") as f:
         json.dump(out, f, indent=2); f.write("\n")
+    save_commit_cache(o.commit_cache, cache, numbers)
     print("\n".join(notes), file=sys.stderr)
     if unattributed:
         print(f"WARNING: {len(unattributed)} merged PRs unattributable to a human: {unattributed}", file=sys.stderr)
