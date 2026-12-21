@@ -4,9 +4,7 @@ OBS Studio Contribution Guidelines
 > [!IMPORTANT]
 > These guidelines are subordinate to the [Constitution of the obs-rust Project](https://github.com/obs-rust/constitution/blob/main/CONSTITUTION.md), which supersedes them and every other project document. They cover technical practice only. The Constitution replaces the former Code of Conduct.
 
-OBS Studio accepts contributions via public **pull requests**, which encompass changes made to the project as well as a written description of the changes made and the motivation behind them.
-
-Pull requests can be opened by any user with sufficient contribution permissions on the platform chosen by the project. Likewise, any user with sufficient access permissions is able to read, comment, and suggest changes to a pull request, but the ultimate decision for or against adopting the suggested changes lies with **project members**.
+OBS-Studio-Rust accepts **agent-assisted pull requests only**. Use the [README prompts](README.md#contribute-with-an-ai-agent) to have your coding agent prepare, test, and open the PR. Anyone can still report a bug or review a change. Project members decide which changes to accept.
 
 OBS Studio has shown steady growth of popularity, complexity, and scope throughout its existence. Contributions that demonstrate they have taken the aspects outlined in this document into account (including the impact to the maintainability of the project) will potentially, but not necessarily, have a higher chance of adoption.
 
@@ -128,4 +126,4 @@ Co-authored-by: Name <git@address.TLD>
 
 ## Tools and Authorship
 
-Contributions are judged on their merit alone, whatever tools were used to produce them, including AI assistants (Article III of the Constitution). The contributor is responsible for everything they submit: it must be correct, reviewed, tested to the standards in this document, and license-compatible. Submissions that fail those standards are rejected on those grounds.
+We judge contributions on their merit under Article III of the Constitution. You remain responsible for your agent’s work. Review the changes and verify that they are correct, tested to the standards in this document, and license-compatible.
