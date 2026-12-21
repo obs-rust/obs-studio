@@ -244,6 +244,19 @@ class DriverTest(unittest.TestCase):
         self.assertIn("Swift_MODULE_NAME", TABLE_FILE.read_text())
         self.assertIn("${CMAKE_OSX_SYSROOT}/usr/lib/libcurl.tbd", config)
 
+    def test_cross_setup_installs_the_target_standard_library(self):
+        with (
+            mock.patch.dict(self.driver.os.environ),
+            mock.patch.object(self.driver, "run") as run,
+            mock.patch.object(self.driver, "prepare_lipo"),
+            mock.patch.object(self.driver, "mach_o_tools", return_value={}),
+            mock.patch.object(self.driver, "target_python", return_value={}),
+            mock.patch.object(self.driver, "host_python"),
+            mock.patch.object(self.driver, "host_swig"),
+        ):
+            self.driver.prepare_tools("arm64", {"sdk": "/tc/sdk"})
+        run.assert_called_once_with(["soldr", "rustup", "target", "add", "aarch64-apple-darwin"])
+
     def test_toolchain_comes_from_soldr(self):
         argv = self.driver.toolchain_argv("arm64")
         self.assertEqual(argv[:3], ["soldr", "toolchain", "darwin"])
