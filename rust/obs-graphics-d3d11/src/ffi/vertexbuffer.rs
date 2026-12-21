@@ -16,6 +16,7 @@ use std::sync::LazyLock;
 use super::d3d11::{self, LOG_ERROR};
 use super::dxgi;
 use super::exports::{GS_DYNAMIC, gs_device_t, gs_vb_data, gs_vertbuffer_t};
+use super::shaders_pure::{self, BufferListLog, BufferListSource};
 
 pub use crate::boot_path_pure::{
     BufferDesc, ValidationError, buffer_desc, free_vb_data_with, texture_vertex_stride,
@@ -26,19 +27,19 @@ use crate::boot_path_pure::{COLOR_SIZE, FLOAT_SIZE, VEC3_SIZE};
 // Vtable slots: IUnknown 0-2, then ID3D11Device::CreateBuffer is slot 3
 // (d3d11.h `ID3D11DeviceVtbl`); ID3D11DeviceContext::Map is slot 14 and
 // `Unmap` slot 15.
-const SLOT_CREATE_BUFFER: usize = 3;
-const SLOT_MAP: usize = 14;
-const SLOT_UNMAP: usize = 15;
+pub(crate) const SLOT_CREATE_BUFFER: usize = 3;
+pub(crate) const SLOT_MAP: usize = 14;
+pub(crate) const SLOT_UNMAP: usize = 15;
 
 /// `D3D11_MAP_WRITE_DISCARD` (d3d11.h).
-const D3D11_MAP_WRITE_DISCARD: u32 = 4;
+pub(crate) const D3D11_MAP_WRITE_DISCARD: u32 = 4;
 
 /// `D3D11_SUBRESOURCE_DATA` (d3d11.h); C zeroes it and sets only `pSysMem`.
 #[repr(C)]
-struct SubresourceData {
-    sys_mem: *const c_void,
-    sys_mem_pitch: u32,
-    sys_mem_slice_pitch: u32,
+pub(crate) struct SubresourceData {
+    pub(crate) sys_mem: *const c_void,
+    pub(crate) sys_mem_pitch: u32,
+    pub(crate) sys_mem_slice_pitch: u32,
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -61,9 +62,16 @@ const _: () = assert!(size_of::<MappedSubresource>() == 16);
 const _: () = assert!(size_of::<MappedSubresource>() == 12);
 
 /// libobs's `bfree`, resolved from the loaded core.
-type Bfree = unsafe extern "C" fn(*mut c_void);
+pub(crate) type Bfree = unsafe extern "C" fn(*mut c_void);
 
 static BFREE: LazyLock<Option<Bfree>> = LazyLock::new(resolve_bfree);
+
+/// The resolved libobs `bfree`, or `None` when the host does not export it.
+/// Other modules free libobs-allocated memory through this so there is one
+/// resolver and one warning.
+pub(crate) fn bfree_fn() -> Option<Bfree> {
+    *BFREE
+}
 
 /// `bfree`: `obs.dll`'s export in production; in the standalone test process
 /// the test binary's own export (`/EXPORT:bfree` on `obs-tests-graphics`).
@@ -551,4 +559,77 @@ pub(crate) unsafe fn get_data(vertbuffer: *const gs_vertbuffer_t) -> *mut gs_vb_
         Some(buffer) => buffer.data,
         None => std::ptr::null_mut(),
     }
+}
+
+/// C's `gs_vertex_buffer::numVerts` (`d3d11-subsystem.hpp:389`): the vertex
+/// count `device_draw` uses when no index buffer is loaded. NULL is 0.
+///
+/// # Safety
+/// `vertbuffer` is NULL or a live handle from `create`.
+pub(crate) unsafe fn num_verts(vertbuffer: *const gs_vertbuffer_t) -> usize {
+    // SAFETY: per the contract above.
+    match unsafe { vertbuffer.cast::<VertexBuffer>().as_ref() } {
+        Some(buffer) => buffer.num_verts,
+        None => 0,
+    }
+}
+
+/// C's `gs_vertex_buffer::MakeBufferList` (`d3d11-vertexbuffer.cpp.hpp:46-74`):
+/// fills the per-slot buffers and strides in C's order and logs each missing
+/// required buffer at `LOG_ERROR`. The caller supplies the 32-slot arrays
+/// `IASetVertexBuffers` takes; a list longer than 32 entries is truncated
+/// (C's array is fixed at 32 as well).
+///
+/// # Safety
+/// `vertbuffer` is NULL or a live handle from `create`; `buffers` and
+/// `strides` each have 32 writable entries.
+pub(crate) unsafe fn make_buffer_list(
+    vertbuffer: *const gs_vertbuffer_t,
+    has_normals: bool,
+    has_colors: bool,
+    has_tangents: bool,
+    n_tex_units: u32,
+    buffers: &mut [*mut c_void; 32],
+    strides: &mut [u32; 32],
+) -> usize {
+    // SAFETY: per the contract above.
+    let Some(buffer) = (unsafe { vertbuffer.cast::<VertexBuffer>().as_ref() }) else {
+        return 0;
+    };
+    let source = BufferListSource {
+        vertex_buffer: buffer.vertex_buffer as usize,
+        normal_buffer: buffer.normal_buffer as usize,
+        color_buffer: buffer.color_buffer as usize,
+        tangent_buffer: buffer.tangent_buffer as usize,
+        uv_buffers: buffer.uv_buffers.iter().map(|&ptr| ptr as usize).collect(),
+        uv_sizes: buffer.uv_sizes.clone(),
+    };
+    let (entries, logs) =
+        shaders_pure::make_buffer_list(&source, has_normals, has_colors, has_tangents, n_tex_units);
+    if let Some(blog) = dxgi::blog() {
+        for log in logs {
+            // SAFETY: static format strings with one C string or one
+            // unsigned conversion, matching C's `blog` calls.
+            unsafe {
+                match log {
+                    BufferListLog::MissingBuffer(name) => blog(
+                        LOG_ERROR,
+                        shaders_pure::LOG_REQUIRES_BUFFER.as_ptr(),
+                        name.as_ptr(),
+                    ),
+                    BufferListLog::MissingTextureBuffers(count) => blog(
+                        LOG_ERROR,
+                        shaders_pure::LOG_REQUIRES_TEXTURE_BUFFERS.as_ptr(),
+                        count,
+                    ),
+                }
+            }
+        }
+    }
+    let count = entries.len().min(buffers.len());
+    for (slot, entry) in entries.iter().take(count).enumerate() {
+        buffers[slot] = entry.buffer as *mut c_void;
+        strides[slot] = entry.stride;
+    }
+    count
 }

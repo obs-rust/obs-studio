@@ -17,8 +17,8 @@ use super::swapchain_pure::{DeviceCore, MonitorColorInfo};
 use super::textures_pure::{self as tp, RasterState, ZStencilState};
 // SAFETY: Graphics lifecycle constants from exports.rs — fixed C codes for create/destroy results.
 use super::exports::{
-    GS_ERROR_NOT_SUPPORTED, GS_SUCCESS, gs_device_t, gs_rect, gs_samplerstate_t, gs_texture_t,
-    gs_vertbuffer_t, gs_zstencil_t,
+    GS_ERROR_NOT_SUPPORTED, GS_SUCCESS, gs_device_t, gs_indexbuffer_t, gs_rect, gs_samplerstate_t,
+    gs_shader_t, gs_texture_t, gs_vertbuffer_t, gs_zstencil_t,
 };
 
 /// C's `featureLevels` array (`d3d11-subsystem.cpp.hpp:280-284`), in the
@@ -86,6 +86,32 @@ pub(crate) struct DeviceState {
     /// C's `lastVertexBuffer`: the buffer the last draw bound; only
     /// `gs_vertexbuffer_destroy` clears it in this slice.
     pub(crate) last_vertex_buffer: *mut gs_vertbuffer_t,
+    /// C's `curVertexShader` / `lastVertexShader`
+    /// (`d3d11-subsystem.hpp:982-983`): the shader `device_load_vertexshader`
+    /// last stored and the one the last draw bound.
+    pub(crate) cur_vertex_shader: *mut gs_shader_t,
+    pub(crate) last_vertex_shader: *mut gs_shader_t,
+    /// C's `curPixelShader` (`d3d11-subsystem.hpp:987`).
+    pub(crate) cur_pixel_shader: *mut gs_shader_t,
+    /// C's `curIndexBuffer` (`d3d11-subsystem.hpp:1010`).
+    pub(crate) cur_index_buffer: *mut gs_indexbuffer_t,
+    /// C's `curTopology` (`d3d11-subsystem.hpp:1011`): the last topology
+    /// `IASetPrimitiveTopology` bound.
+    pub(crate) cur_topology: i32,
+    /// C's `curViewMatrix`, `curProjMatrix` and `curViewProjMatrix`
+    /// (`d3d11-subsystem.hpp:1015-1018`).
+    pub(crate) cur_view_matrix: [f32; 16],
+    pub(crate) cur_view_proj_matrix: [f32; 16],
+    /// C's cached `ID3D11DepthStencilState`, `ID3D11RasterizerState` and
+    /// `ID3D11BlendState` COM objects and their cache entries
+    /// (`d3d11-subsystem.hpp:1002-1009, 1020-1022`). These do not hold a
+    /// separate reference beyond the cache entry.
+    pub(crate) cur_depth_stencil_state: *mut c_void,
+    pub(crate) cur_raster_state: *mut c_void,
+    pub(crate) cur_blend_state: *mut c_void,
+    pub(crate) zstencil_states: Vec<(ZStencilState, *mut c_void)>,
+    pub(crate) raster_states: Vec<(RasterState, *mut c_void)>,
+    pub(crate) blend_states: Vec<(BlendState, *mut c_void)>,
     /// C's `blendState` (`d3d11-subsystem.hpp:848-876`).
     pub(crate) blend_state: BlendState,
     /// C's `blendStateChanged`, set by the blend setters (the writes count
@@ -155,6 +181,10 @@ pub(crate) unsafe fn state<'a>(device: *mut gs_device_t) -> &'a mut DeviceState 
 /// # Safety
 /// `p_device` is a valid out-param; C writes the handle there unchecked.
 pub(crate) unsafe fn create(p_device: *mut *mut gs_device_t, adapter: u32) -> c_int {
+    // C runs CreateShaderCacheDirectory() in `device_create` before
+    // constructing `gs_device` (`d3d11-subsystem.cpp.hpp:1566-1571`).
+    super::shaders::create_shader_cache_directory();
+
     // InitFactory (C lines 264-270): C's FAILED(hr) is hr < 0.
     let mut factory: *mut c_void = std::ptr::null_mut();
     // SAFETY: a valid IID and an out-pointer; on success we own `factory`.
@@ -229,6 +259,19 @@ pub(crate) unsafe fn create(p_device: *mut *mut gs_device_t, adapter: u32) -> c_
             adapter_idx: adapter,
             cur_vertex_buffer: std::ptr::null_mut(),
             last_vertex_buffer: std::ptr::null_mut(),
+            cur_vertex_shader: std::ptr::null_mut(),
+            last_vertex_shader: std::ptr::null_mut(),
+            cur_pixel_shader: std::ptr::null_mut(),
+            cur_index_buffer: std::ptr::null_mut(),
+            cur_topology: 0,
+            cur_view_matrix: tp::identity_matrix(),
+            cur_view_proj_matrix: tp::identity_matrix(),
+            cur_depth_stencil_state: std::ptr::null_mut(),
+            cur_raster_state: std::ptr::null_mut(),
+            cur_blend_state: std::ptr::null_mut(),
+            zstencil_states: Vec::new(),
+            raster_states: Vec::new(),
+            blend_states: Vec::new(),
             blend_state: BlendState::default(),
             blend_state_changed: true,
             core: DeviceCore::default(),
@@ -276,6 +319,20 @@ pub(crate) unsafe fn destroy(device: *mut gs_device_t) {
     unsafe { clear_state(state.context) };
     // SAFETY: we own one reference to each COM object.
     unsafe {
+        // C's ComPtr cache entries release their COM objects when the vectors
+        // are destroyed, after ClearState and before context/device/adapter.
+        let cached_states = state
+            .zstencil_states
+            .iter()
+            .map(|(_, ptr)| *ptr)
+            .chain(state.raster_states.iter().map(|(_, ptr)| *ptr))
+            .chain(state.blend_states.iter().map(|(_, ptr)| *ptr));
+        for ptr in cached_states {
+            if !ptr.is_null() {
+                // SAFETY: each cache entry owns one COM reference.
+                dxgi::release(ptr);
+            }
+        }
         dxgi::release(state.context);
         dxgi::release(state.device);
         dxgi::release(state.adapter);
