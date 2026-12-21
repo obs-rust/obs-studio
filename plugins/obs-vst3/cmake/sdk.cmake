@@ -54,9 +54,17 @@ target_link_libraries(
     "$<$<PLATFORM_ID:Darwin>:$<LINK_LIBRARY:FRAMEWORK,Cocoa.framework>>"
     "$<$<PLATFORM_ID:Darwin>:$<LINK_LIBRARY:FRAMEWORK,Foundation.framework>>"
 )
+# Third-party code builds one source per translation unit, as upstream ships
+# it (cmake/common/unity.cmake only exempts deps/). On macOS funknown.cpp
+# includes <stdatomic.h>, which a later source of the same batch cannot share
+# with <atomic> unless a precompiled header brought <atomic> in first (#7413).
 set_target_properties(
   obs-vst3-sdk
-  PROPERTIES FOLDER plugins/obs-vst3 POSITION_INDEPENDENT_CODE ON COMPILE_WARNING_AS_ERROR OFF
+  PROPERTIES
+    FOLDER plugins/obs-vst3
+    POSITION_INDEPENDENT_CODE ON
+    COMPILE_WARNING_AS_ERROR OFF
+    OBS_DISABLE_UNITY_BUILD ON
 )
 target_compile_options(obs-vst3-sdk PRIVATE "$<$<COMPILE_LANG_AND_ID:OBJCXX,AppleClang>:-fobjc-arc>")
 if(OS_MACOS)
