@@ -175,8 +175,8 @@ and batching, even if the user has no issue number.
    Leave out secrets and personal data.
 4. Once Ready or P0, post `Claiming: #N` with a numbered plan and PR ETA.
    If the issue needs investigation, use `Claiming: investigation` first,
-   then `/ready` when
-   the evidence meets the Ready criteria. Confirm the implementation claim
+   then `/ready` when the evidence meets the Ready criteria.
+   Confirm the implementation claim
    before coding. If blocked, report the issue link and what is missing.
 5. Continue with §3 through §7 on that issue. Report the issue and PR links
    and how you verified the fix.

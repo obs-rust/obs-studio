@@ -38,10 +38,10 @@ class ReadmeOverhaulTest(unittest.TestCase):
         install_pos = self.text.index("# Install")
         endorsement_pos = self.text.index("docs/images/techfren-endorsement-poster.jpg")
         leaderboard_pos = self.text.index("leaderboard/leaderboard.jpg")
-        worker_pos = self.text.index("Want to help port OBS to Rust?")
+        worker_pos = self.text.index("## Contribute with an AI agent")
         self.assertLess(endorsement_pos, install_pos, "Endorsement video should appear near the top before Install")
         self.assertLess(leaderboard_pos, install_pos, "Contributors leaderboard should appear near the top before Install")
-        self.assertLess(worker_pos, install_pos, "Worker skill step-by-step guide should appear near the top before Install")
+        self.assertLess(worker_pos, install_pos, "Worker prompts should appear near the top before Install")
         self.assertIn("OBS Project User Abuse Hall of Fame", self.text)
 
         win_pos = self.text.index("## Windows (x64, arm64)")
