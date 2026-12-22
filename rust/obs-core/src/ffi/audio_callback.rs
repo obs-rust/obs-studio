@@ -19,6 +19,7 @@
 //! [`Calls`], so the parity test hands both sides the same recording
 //! stand-ins. [`Libobs`] is libobs's own.
 
+use std::cell::Cell;
 use std::ffi::{c_char, c_int, c_void};
 use std::marker::PhantomData;
 use std::ptr;
@@ -791,15 +792,27 @@ pub unsafe fn audio_callback_with<L: Calls>(
     mixers: u32,
     mixes: *mut audio_output_data,
 ) -> bool {
+    // The thread's index from its last tick (#7447): taken, so a nested
+    // call starts from an empty one, and given back trimmed.
+    let order = ORDER.with(Cell::take);
     let mut seam = Seam::<L> {
         mixes,
         out_ts,
-        order: core::RenderOrderIndex::default(),
+        order,
         calls: PhantomData,
     };
     // The core writes `*out_ts` through the seam where the C does.
     let (result, _) = core::audio_callback(&mut seam, start_ts_in, end_ts_in, mixers);
+    let mut order = seam.order;
+    order.trim();
+    ORDER.with(|cell| cell.set(order));
     result
+}
+
+thread_local! {
+    /// The render order index the audio thread keeps between ticks, so a
+    /// warm tick allocates nothing for it (#7447).
+    static ORDER: Cell<core::RenderOrderIndex<Source>> = Cell::new(core::RenderOrderIndex::default());
 }
 
 /// `audio_callback()`: one audio tick, which the audio output's thread

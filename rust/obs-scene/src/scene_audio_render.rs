@@ -119,25 +119,28 @@ fn heard<T: AudioRender>(t: &mut T, item: T::Item) -> (bool, bool) {
 }
 
 /// One batch of up to [`BATCH`] items from `item` on, with each one's pick
-/// read: the items, their picked children, and the item after the batch.
+/// read: the items (the first `n` slots, `Some`), their picked children,
+/// and the item after the batch with `n`. The batch lives on the stack, so
+/// the render allocates nothing on the audio thread (#7447).
 fn collect_batch<T: AudioRender>(
     t: &mut T,
     mut item: Option<T::Item>,
-    items: &mut Vec<T::Item>,
+    items: &mut [Option<T::Item>; BATCH],
     children: &mut [Child; BATCH],
-) -> Option<T::Item> {
+) -> (Option<T::Item>, usize) {
     let mut picks = [PickInput::default(); BATCH];
-    items.clear();
+    let mut n = 0;
     while let Some(it) = item {
-        if items.len() == BATCH {
+        if n == BATCH {
             break;
         }
-        picks[items.len()] = pick_collect(t, it);
-        items.push(it);
+        picks[n] = pick_collect(t, it);
+        items[n] = Some(it);
+        n += 1;
         item = t.next(it);
     }
-    audio_window::pick_batch(&picks[..items.len()], &mut children[..items.len()]);
-    item
+    audio_window::pick_batch(&picks[..n], &mut children[..n]);
+    (item, n)
 }
 
 /// `scene_audio_render(scene, ts_out, audio_output, mixers, channels,
@@ -145,19 +148,19 @@ fn collect_batch<T: AudioRender>(
 pub fn audio_render<T: AudioRender>(t: &mut T, scene: T::Scene, sample_rate: usize) -> bool {
     let mut timestamp: u64 = 0;
     let mut silent = true;
-    let mut items: Vec<T::Item> = Vec::with_capacity(BATCH);
+    let mut items: [Option<T::Item>; BATCH] = [None; BATCH];
+    let mut sources: [Option<T::Source>; BATCH] = [None; BATCH];
     let mut children = [Child::Source; BATCH];
 
     t.audio_lock(scene);
 
     let mut item = t.first_item(scene);
     while item.is_some() {
-        item = collect_batch(t, item, &mut items, &mut children);
-        let n = items.len();
+        let n;
+        (item, n) = collect_batch(t, item, &mut items, &mut children);
 
-        let mut sources: Vec<T::Source> = Vec::with_capacity(n);
         let mut counts = [CountInput::default(); BATCH];
-        for (i, &it) in items.iter().enumerate() {
+        for (i, &it) in items[..n].iter().flatten().enumerate() {
             let source = t.child_source(it, children[i]);
             let pending = t.audio_pending(source);
             let (visible, hide_active) = if pending {
@@ -165,7 +168,7 @@ pub fn audio_render<T: AudioRender>(t: &mut T, scene: T::Scene, sample_rate: usi
             } else {
                 heard(t, it)
             };
-            sources.push(source);
+            sources[i] = Some(source);
             counts[i] = CountInput {
                 pending,
                 visible,
@@ -178,7 +181,7 @@ pub fn audio_render<T: AudioRender>(t: &mut T, scene: T::Scene, sample_rate: usi
 
         let mut ts_batch = [0u64; BATCH];
         let mut ts_count = 0;
-        for (i, &source) in sources.iter().enumerate() {
+        for (i, &source) in sources[..n].iter().flatten().enumerate() {
             if counted[i] {
                 ts_batch[ts_count] = t.audio_timestamp(source);
                 ts_count += 1;
@@ -204,9 +207,10 @@ pub fn audio_render<T: AudioRender>(t: &mut T, scene: T::Scene, sample_rate: usi
 
     let mut item = t.first_item(scene);
     while item.is_some() {
-        item = collect_batch(t, item, &mut items, &mut children);
+        let n;
+        (item, n) = collect_batch(t, item, &mut items, &mut children);
 
-        for (i, &it) in items.iter().enumerate() {
+        for (i, &it) in items[..n].iter().flatten().enumerate() {
             let source = t.child_source(it, children[i]);
 
             let apply_buf = t.apply_volume(it, timestamp, sample_rate);
