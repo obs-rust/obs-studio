@@ -1786,6 +1786,7 @@ void obs_python_unload(void)
 }
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
+#undef PY_SWIG_TYPE_CACHE_SIZE
 #undef libobs_to_py
 #undef py_to_libobs
 #undef lock_callback
