@@ -15,6 +15,10 @@
 //! skipped when the exact three-byte pattern is absent, and the other steps
 //! test that pattern too, so the result is that of a byte scan.
 
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)] // AVX2 is confined to the feature-checked scanner.
+mod x86_64;
+
 /// The positions [`block_has_zero_pair`] and [`block_has_startcode`] test in
 /// one step.
 const BLOCK: usize = 64;
@@ -83,6 +87,16 @@ fn find_startcode_internal(data: &[u8]) -> usize {
             return i + at;
         }
         i += WORD;
+    }
+    // Leave the short header walk unchanged (#1301). The bulk kernel
+    // uses one load per vector for the zero-pair prefilter and directly
+    // returns the first exact hit, rather than rescanning that block.
+    #[cfg(target_arch = "x86_64")]
+    if searchable - i >= 4 * BLOCK {
+        match x86_64::scan_blocks(data, i) {
+            Ok(at) => return at,
+            Err(next) => i = next,
+        }
     }
     // Skip whole blocks that hold no start code. Most have no zero pair
     // either, which takes two loads per vector to see where the full pattern
