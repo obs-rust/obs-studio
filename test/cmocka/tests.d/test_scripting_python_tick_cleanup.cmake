@@ -48,7 +48,7 @@ _pytick_extract("${_pytick_python_text}"
 	0
 )
 
-# timer_call whole: must not take the GIL itself (the caller holds it).
+# timer_call takes the GIL via lock_callback; its caller must not take it again.
 _pytick_extract("${_pytick_python_text}"
 	"${CMAKE_CURRENT_BINARY_DIR}/python-timer-call-under-test.h"
 	"static void timer_call(struct script_callback *p_cb)"
@@ -56,8 +56,7 @@ _pytick_extract("${_pytick_python_text}"
 	0
 )
 
-# obs_python_tick_callback whole: the script-level tick callback must reuse a
-# 1-tuple instead of building one per frame.
+# The directly linked Python 3.9+ callback passes a float without building a tuple.
 _pytick_extract("${_pytick_python_text}"
 	"${CMAKE_CURRENT_BINARY_DIR}/python-tick-callback-under-test.h"
 	"static void obs_python_tick_callback(void *priv, float seconds)"
