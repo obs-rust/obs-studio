@@ -1936,6 +1936,9 @@ jobs:
         if: github.event_name != 'merge_group'
         env:
           OBS_GATE_SKIP_SELF_TEST: "1"
+          # Keep uvx formatter executables out of the shared runner cache (#7515).
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-fast-gate
+          UV_LINK_MODE: copy
           BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.sha }}
         run: |
           uv run --no-project ci/local_gate.py --lane lint --lane dylint
@@ -1949,6 +1952,8 @@ jobs:
         if: github.event_name == 'merge_group'
         env:
           OBS_GATE_SKIP_SELF_TEST: "1"
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-fast-gate
+          UV_LINK_MODE: copy
         run: uv run --no-project ci/local_gate.py --lane lint --queue-checks
 
       - name: Upload Dylint Lane Proof 🧾

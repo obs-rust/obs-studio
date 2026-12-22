@@ -36,6 +36,15 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("runs-on: ubuntu-latest\n", j)
         self.assertIn("local_gate.py --only self-test", j)
 
+    def test_fast_gate_formatters_use_job_local_uv_cache(self):
+        steps = job("rust-tests-linux").split("\n      - name: ")
+        for name in ("Local Gate (lint)", "Local Gate (queue checks)"):
+            with self.subTest(step=name):
+                step, = (s for s in steps if s.startswith(name))
+                self.assertIn("ci/local_gate.py --lane lint", step)
+                self.assertIn("\n          UV_CACHE_DIR: ${{ runner.temp }}/uv-fast-gate\n", step)
+                self.assertIn("\n          UV_LINK_MODE: copy\n", step)
+
     def test_lint_step_skips_them_in_ci(self):
         j = job("rust-tests-linux")
         step = j[j.index("Local Gate (lint)"):]
