@@ -449,6 +449,27 @@ class MergeSarif(unittest.TestCase):
         self.assertEqual(merged['runs'][0]['tool']['driver']['rules'], [{'id': 'core.NullDereference'}])
         self.assertNotIn('endLine', merged['runs'][0]['results'][0]['codeFlows'][0]['threadFlows'][0]['locations'][0]['location']['physicalLocation']['region'])
 
+    def test_drops_zero_regions_in_result_locations_too(self):
+        # #7493: clang also writes `endLine: 0` in a result's own locations,
+        # and the uploader rejected results[17].locations[0] on that.
+        result = zero_region_result('libobs/obs.c')
+        zero = {'startLine': 3, 'endLine': 0, 'endColumn': 0}
+        result['locations'][0]['physicalLocation']['region'] = dict(zero)
+        result['relatedLocations'] = [{'physicalLocation': {'artifactLocation': {'uri': 'libobs/obs.c'}, 'region': dict(zero)}}]
+        (self.root / 'obs.c.sarif').write_text(json.dumps(sarif_document('obs', 'libobs/obs.c', result)), encoding='utf-8')
+        self.assertEqual(analyze_project.merge_sarif(self.root), 0)
+        merged = json.loads((self.root / 'merged.sarif').read_text(encoding='utf-8'))['runs'][0]['results'][0]
+        for location in (merged['locations'][0], merged['relatedLocations'][0]):
+            self.assertEqual(location['physicalLocation']['region'], {'startLine': 3})
+
+    def test_keeps_nonzero_region_ends(self):
+        result = zero_region_result('libobs/obs.c')
+        result['locations'][0]['physicalLocation']['region'] = {'startLine': 3, 'endLine': 4, 'endColumn': 7}
+        (self.root / 'obs.c.sarif').write_text(json.dumps(sarif_document('obs', 'libobs/obs.c', result)), encoding='utf-8')
+        self.assertEqual(analyze_project.merge_sarif(self.root), 0)
+        merged = json.loads((self.root / 'merged.sarif').read_text(encoding='utf-8'))['runs'][0]['results'][0]
+        self.assertEqual(merged['locations'][0]['physicalLocation']['region'], {'startLine': 3, 'endLine': 4, 'endColumn': 7})
+
     def test_without_reports_is_an_error(self):
         self.assertEqual(analyze_project.merge_sarif(self.root), 1)
         self.assertFalse((self.root / 'merged.sarif').exists())
