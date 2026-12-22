@@ -284,7 +284,9 @@ static void sr_finish(struct sr_result *out)
 	bool untouched = memcmp(&sr_video, &sr_video_before, sizeof(sr_video)) == 0 &&
 			 memcmp(sr_encoders, sr_encoders_before, sizeof(sr_encoders)) == 0;
 	for (size_t e = 0; e < SR_ENCODERS; e++) {
-		sr_weaks_before[e].ref = sr_weaks[e].ref;
+		/* This thread-local fixture is idle. Copy the bytes for memcmp without
+		 * requiring aggregate atomic load/store helpers on Windows. */
+		memcpy(&sr_weaks_before[e].ref, &sr_weaks[e].ref, sizeof(sr_weaks[e].ref));
 		untouched = untouched && memcmp(&sr_weaks[e], &sr_weaks_before[e], sizeof(sr_weaks[e])) == 0;
 	}
 	for (size_t g = 0; g < SR_GROUPS; g++) {
