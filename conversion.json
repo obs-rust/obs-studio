@@ -1,17 +1,17 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 89136,
-      "libobs": 140168,
-      "plugins": 162980,
+      "frontend": 92804,
+      "libobs": 140436,
+      "plugins": 163352,
       "shared": 16175
     },
-    "percent": 22.3,
-    "ported_lines": 91085,
-    "total_lines": 408459
+    "percent": 22.1,
+    "ported_lines": 91225,
+    "total_lines": 412767
   },
-  "commit": "6f1b8cbe",
-  "date": "2026-12-21",
+  "commit": "87fd41b3",
+  "date": "2026-12-22",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 57.23,
-          "ported_lines": 59481,
-          "total_lines": 103938
+          "percent": 57.21,
+          "ported_lines": 59621,
+          "total_lines": 104206
         },
         "graphics": {
           "percent": 77.65,
@@ -49,19 +49,19 @@
           "total_lines": 16198
         }
       },
-      "files": 1627,
-      "hybrid_lines": 49083,
-      "percent": 64.98,
-      "ported_lines": 91085,
-      "total_lines": 140168
+      "files": 1633,
+      "hybrid_lines": 49211,
+      "percent": 64.96,
+      "ported_lines": 91225,
+      "total_lines": 140436
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 58.0,
-            "ported_lines": 56225,
-            "total_lines": 96948
+            "percent": 57.98,
+            "ported_lines": 56365,
+            "total_lines": 97216
           },
           "graphics": {
             "percent": 78.2,
@@ -79,9 +79,9 @@
             "total_lines": 12699
           }
         },
-        "files": 1578,
-        "hybrid_lines": 45038,
-        "percent": 65.21,
+        "files": 1584,
+        "hybrid_lines": 45166,
+        "percent": 65.19,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-outputs.c.h",
@@ -205,6 +205,7 @@
           "media-io/video-io.c.h",
           "media-io/video-matrices.c.h",
           "media-io/video-scaler-plan.c.h",
+          "obs-add-ready-encoder-group.c.h",
           "obs-apply-private-data.c.h",
           "obs-audio-controls.c.h",
           "obs-audio-discard.c.h",
@@ -1026,12 +1027,14 @@
           "obs-video-output-step.c.h",
           "obs-video-pacing.c.h",
           "obs-video-plan.c.h",
+          "obs-video-query-idle-frame-state.c.h",
           "obs-video-render-passes.c.h",
           "obs-video-render-size-reference.c.h",
           "obs-video-reset-repoint.c.h",
           "obs-video-reset.c.h",
           "obs-video-scale-effects-dispatch.c.h",
           "obs-video-scale-effects.c.h",
+          "obs-video-start-ready-encoder-groups.c.h",
           "obs-video-stats-queries.c.h",
           "obs-video-stop-requested-reference.c.h",
           "obs-video-tick-callbacks.c.h",
@@ -1083,15 +1086,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 84431,
-        "total_lines": 129469
+        "ported_lines": 84571,
+        "total_lines": 129737
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 57.67,
-            "ported_lines": 52280,
-            "total_lines": 90646
+            "percent": 57.68,
+            "ported_lines": 52420,
+            "total_lines": 90879
           },
           "graphics": {
             "percent": 78.2,
@@ -1109,9 +1112,9 @@
             "total_lines": 12642
           }
         },
-        "files": 1555,
-        "hybrid_lines": 42681,
-        "percent": 65.33,
+        "files": 1561,
+        "hybrid_lines": 42774,
+        "percent": 65.32,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-outputs.c.h",
@@ -1232,6 +1235,7 @@
           "media-io/video-io.c.h",
           "media-io/video-matrices.c.h",
           "media-io/video-scaler-plan.c.h",
+          "obs-add-ready-encoder-group.c.h",
           "obs-apply-private-data.c.h",
           "obs-audio-controls.c.h",
           "obs-audio-discard.c.h",
@@ -2040,12 +2044,14 @@
           "obs-video-output-step.c.h",
           "obs-video-pacing.c.h",
           "obs-video-plan.c.h",
+          "obs-video-query-idle-frame-state.c.h",
           "obs-video-render-passes.c.h",
           "obs-video-render-size-reference.c.h",
           "obs-video-reset-repoint.c.h",
           "obs-video-reset.c.h",
           "obs-video-scale-effects-dispatch.c.h",
           "obs-video-scale-effects.c.h",
+          "obs-video-start-ready-encoder-groups.c.h",
           "obs-video-stats-queries.c.h",
           "obs-video-stop-requested-reference.c.h",
           "obs-video-tick-callbacks.c.h",
@@ -2095,15 +2101,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 80429,
-        "total_lines": 123110
+        "ported_lines": 80569,
+        "total_lines": 123343
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 58.4,
-            "ported_lines": 53854,
-            "total_lines": 92214
+            "percent": 58.41,
+            "ported_lines": 53994,
+            "total_lines": 92447
           },
           "graphics": {
             "percent": 77.72,
@@ -2121,9 +2127,9 @@
             "total_lines": 13492
           }
         },
-        "files": 1576,
-        "hybrid_lines": 42971,
-        "percent": 65.82,
+        "files": 1582,
+        "hybrid_lines": 43064,
+        "percent": 65.81,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -2248,6 +2254,7 @@
           "media-io/video-io.c.h",
           "media-io/video-matrices.c.h",
           "media-io/video-scaler-plan.c.h",
+          "obs-add-ready-encoder-group.c.h",
           "obs-apply-private-data.c.h",
           "obs-audio-controls.c.h",
           "obs-audio-discard.c.h",
@@ -3056,12 +3063,14 @@
           "obs-video-output-step.c.h",
           "obs-video-pacing.c.h",
           "obs-video-plan.c.h",
+          "obs-video-query-idle-frame-state.c.h",
           "obs-video-render-passes.c.h",
           "obs-video-render-size-reference.c.h",
           "obs-video-reset-repoint.c.h",
           "obs-video-reset.c.h",
           "obs-video-scale-effects-dispatch.c.h",
           "obs-video-scale-effects.c.h",
+          "obs-video-start-ready-encoder-groups.c.h",
           "obs-video-stats-queries.c.h",
           "obs-video-stop-requested-reference.c.h",
           "obs-video-tick-callbacks.c.h",
@@ -3123,12 +3132,12 @@
           "util/windows/window-helpers.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 82752,
-        "total_lines": 125723
+        "ported_lines": 82892,
+        "total_lines": 125956
       }
     }
   },
   "rust": {
-    "lines": 369675
+    "lines": 391007
   }
 }
