@@ -682,14 +682,6 @@ static inline void output_video_data(struct obs_core_video_mix *video, struct vi
 	}
 }
 
-void add_ready_encoder_group(obs_encoder_t *encoder)
-{
-	obs_weak_encoder_t *weak = obs_encoder_get_weak_encoder(encoder);
-	pthread_mutex_lock(&obs->video.encoder_group_mutex);
-	da_push_back(obs->video.ready_encoder_groups, &weak);
-	pthread_mutex_unlock(&obs->video.encoder_group_mutex);
-}
-
 static inline void video_sleep(struct obs_core_video *video, uint64_t interval_ns)
 {
 	struct obs_vframe_info vframe_info;

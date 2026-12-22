@@ -1,6 +1,8 @@
 //! obs-core integration tests, one module per extracted C file. A module of
 //! the core category binary (obs-tests-core), not a binary of its own.
 
+mod add_ready_encoder_group;
+mod add_ready_encoder_group_parity;
 mod alloc_count;
 mod apply_private_data;
 mod apply_private_data_parity;
