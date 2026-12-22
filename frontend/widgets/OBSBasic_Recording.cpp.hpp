@@ -82,14 +82,16 @@ void OBSBasic::AutoRemux(QString input, bool no_show)
 	QString output = input;
 	output.resize(output.size() - suffix.size());
 
-	const obs_encoder_t *videoEncoder = obs_output_get_video_encoder(outputHandler->fileOutput);
-	const char *vCodecName = obs_encoder_get_codec(videoEncoder);
+	const obs_encoder_t *videoEncoder = (outputHandler && outputHandler->fileOutput)
+						    ? obs_output_get_video_encoder(outputHandler->fileOutput)
+						    : nullptr;
+	const char *vCodecName = videoEncoder ? obs_encoder_get_codec(videoEncoder) : nullptr;
 	const char *format = config_get_string(config, isSimpleMode ? "SimpleOutput" : "AdvOut", "RecFormat2");
 
 	/* Retain original container for fMP4/fMOV */
-	if (strncmp(format, "fragmented", 10) == 0) {
+	if (format && strncmp(format, "fragmented", 10) == 0) {
 		output += "remuxed." + suffix;
-	} else if (strcmp(vCodecName, "prores") == 0) {
+	} else if (vCodecName && strcmp(vCodecName, "prores") == 0) {
 		output += "mov";
 	} else {
 		output += "mp4";
@@ -243,13 +245,10 @@ void OBSBasic::RecordingStop(int code, QString last_error)
 	}
 
 	if (outputHandler) {
-		outputHandler->StopCompanionRecording(false);
+		outputHandler->StopCompanionRecordingForTrigger(CompanionRecordTrigger::LinkedMainRecord, false);
 	}
 
 	AutoRemux(outputHandler->lastRecordingPath.c_str());
-	if (outputHandler && !outputHandler->companionRecordingPath.empty()) {
-		AutoRemux(outputHandler->companionRecordingPath.c_str());
-	}
 
 	OnDeactivate();
 }

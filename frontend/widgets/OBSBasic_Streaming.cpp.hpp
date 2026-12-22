@@ -278,6 +278,10 @@ void OBSBasic::StreamingStart()
 #endif
 
 	blog(LOG_INFO, STREAMING_START);
+
+	if (outputHandler) {
+		outputHandler->StartCompanionRecording({}, CompanionRecordTrigger::LinkedMainStream);
+	}
 }
 
 void OBSBasic::StreamStopping()
@@ -374,6 +378,10 @@ void OBSBasic::StreamingStop(int code, QString last_error)
 
 	streamingStopping = false;
 	OnEvent(OBS_FRONTEND_EVENT_STREAMING_STOPPED);
+
+	if (outputHandler) {
+		outputHandler->StopCompanionRecordingForTrigger(CompanionRecordTrigger::LinkedMainStream, false);
+	}
 
 	OnDeactivate();
 
