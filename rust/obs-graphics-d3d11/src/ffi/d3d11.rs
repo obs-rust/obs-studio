@@ -13,6 +13,7 @@ use std::ffi::{CStr, c_int, c_void};
 
 use super::blend::BlendState;
 use super::dxgi;
+use super::extras_pure as extras;
 use super::swapchain_pure::{DeviceCore, MonitorColorInfo};
 use super::textures_pure::{self as tp, RasterState, ZStencilState};
 // SAFETY: Graphics lifecycle constants from exports.rs — fixed C codes for create/destroy results.
@@ -20,6 +21,21 @@ use super::exports::{
     GS_ERROR_NOT_SUPPORTED, GS_SUCCESS, gs_device_t, gs_indexbuffer_t, gs_rect, gs_samplerstate_t,
     gs_shader_t, gs_texture_t, gs_vertbuffer_t, gs_zstencil_t,
 };
+
+/// `IID_ID3D11Device1`: a04bfb29-08ef-43d6-a49c-a9bdbdcbe686 (`d3d11_1.h`).
+pub(crate) const IID_ID3D11_DEVICE1: dxgi::Guid = dxgi::Guid {
+    data1: 0xa04b_fb29,
+    data2: 0x08ef,
+    data3: 0x43d6,
+    data4: [0xa4, 0x9c, 0xa9, 0xbd, 0xbd, 0xcb, 0xe6, 0x86],
+};
+
+/// `IDXGIAdapter::CheckInterfaceSupport` (slot 9).
+const SLOT_CHECK_INTERFACE_SUPPORT: usize = 9;
+/// `ID3D11Device::CheckFormatSupport` (slot 29).
+const SLOT_CHECK_FORMAT_SUPPORT: usize = 29;
+/// `ID3D11Device::CheckFeatureSupport` (slot 33).
+const SLOT_CHECK_FEATURE_SUPPORT: usize = 33;
 
 /// C's `featureLevels` array (`d3d11-subsystem.cpp.hpp:280-284`), in the
 /// order C lists them; `D3D11CreateDevice` picks the first one the adapter
@@ -39,6 +55,79 @@ pub(crate) const D3D11_CREATE_DEVICE_BGRA_SUPPORT: u32 = 0x20;
 
 /// `D3D11_SDK_VERSION` (d3d11.h): C passes it unchanged.
 pub(crate) const D3D11_SDK_VERSION: u32 = 7;
+
+/// `DXGI_ADAPTER_DESC` through `IDXGIAdapter::GetDesc`.
+///
+/// # Safety
+/// `adapter` is a live `IDXGIAdapter` and `desc` a writable out pointer.
+unsafe fn adapter_get_desc(adapter: *mut c_void, desc: &mut dxgi::AdapterDesc) -> i32 {
+    type GetDesc = unsafe extern "system" fn(*mut c_void, *mut dxgi::AdapterDesc) -> i32;
+    // SAFETY: `adapter` is a live COM object with slot 8.
+    let get_desc: GetDesc =
+        unsafe { std::mem::transmute(dxgi::vtable_slot(adapter, dxgi::SLOT_GET_DESC)) };
+    // SAFETY: the caller's guarantees.
+    unsafe { get_desc(adapter, desc) }
+}
+
+/// `IDXGIAdapter::CheckInterfaceSupport` (slot 9), returning the UMD
+/// version in `umd` on success.
+///
+/// # Safety
+/// `adapter` is a live `IDXGIAdapter`, `iid` a live GUID and `umd` a
+/// writable out pointer.
+unsafe fn check_interface_support(adapter: *mut c_void, iid: &dxgi::Guid, umd: &mut i64) -> i32 {
+    type CheckInterfaceSupport =
+        unsafe extern "system" fn(*mut c_void, *const dxgi::Guid, *mut i64) -> i32;
+    // SAFETY: `adapter` is a live IDXGIAdapter with slot 9.
+    let check: CheckInterfaceSupport =
+        unsafe { std::mem::transmute(dxgi::vtable_slot(adapter, SLOT_CHECK_INTERFACE_SUPPORT)) };
+    // SAFETY: the caller's guarantees.
+    unsafe { check(adapter, iid, umd) }
+}
+
+/// `ID3D11Device::CheckFeatureSupport` (slot 33).
+///
+/// # Safety
+/// `device` is a live `ID3D11Device`, `data` is writable for `size` bytes.
+unsafe fn check_feature_support(
+    device: *mut c_void,
+    feature: i32,
+    data: &mut extras::D3d11FeatureDataD3d11Options,
+) -> i32 {
+    type CheckFeatureSupport = unsafe extern "system" fn(*mut c_void, i32, *mut c_void, u32) -> i32;
+    // SAFETY: `device` is a live ID3D11Device with slot 33.
+    let check: CheckFeatureSupport =
+        unsafe { std::mem::transmute(dxgi::vtable_slot(device, SLOT_CHECK_FEATURE_SUPPORT)) };
+    // SAFETY: the caller's guarantees; the options layout is 56 bytes.
+    unsafe {
+        check(
+            device,
+            feature,
+            (data as *mut extras::D3d11FeatureDataD3d11Options).cast(),
+            std::mem::size_of::<extras::D3d11FeatureDataD3d11Options>() as u32,
+        )
+    }
+}
+
+/// C's `CheckFormat` (`d3d11-subsystem.cpp.hpp:571-577`): the device
+/// check must succeed and report both `TEXTURE2D` and `RENDER_TARGET`.
+///
+/// # Safety
+/// `device` is a live `ID3D11Device`.
+unsafe fn check_format(device: *mut c_void, format: i32) -> bool {
+    type CheckFormatSupport = unsafe extern "system" fn(*mut c_void, i32, *mut u32) -> i32;
+    // SAFETY: `device` is a live ID3D11Device with slot 29.
+    let check: CheckFormatSupport =
+        unsafe { std::mem::transmute(dxgi::vtable_slot(device, SLOT_CHECK_FORMAT_SUPPORT)) };
+    let mut support = 0u32;
+    // SAFETY: `device` is live and `support` is a valid out pointer.
+    let hr = unsafe { check(device, format, &mut support) };
+    extras::check_format_supported(
+        hr,
+        support,
+        extras::D3D11_FORMAT_SUPPORT_TEXTURE2D | extras::D3D11_FORMAT_SUPPORT_RENDER_TARGET,
+    )
+}
 
 // `ID3D11DeviceContext::ClearState` is vtable slot 110:
 // ID3D11DeviceContextVtbl in d3d11.h has 115 methods and ClearState is the
@@ -166,6 +255,18 @@ pub(crate) struct DeviceState {
     /// later rebuild attempts return immediately (the C backend would have
     /// aborted the host).
     pub(crate) rebuild_failed: bool,
+    /// C's `InitDevice` NV12/P010 feature gate
+    /// (`d3d11-subsystem.cpp.hpp:655-681`); `HasBadNV12Output` is not
+    /// ported (#7424), so the safe gate assumes no bad-output probe.
+    pub(crate) nv12_supported: bool,
+    pub(crate) p010_supported: bool,
+    /// C's `fastClearSupported`: set only after the WARP, `ID3D11Device1`
+    /// and extended-resource-sharing gates pass.
+    pub(crate) fast_clear_supported: bool,
+    /// C's `loss_callbacks` vector (`d3d11-subsystem.hpp:1022`).
+    pub(crate) loss_callbacks: extras::LossCallbackRegistry,
+    /// Per-device replacement for C's file-static duplicator map.
+    pub(crate) duplicators: extras::DuplicatorRegistry<*mut super::exports::gs_duplicator_t>,
 }
 
 /// The state behind a live `gs_device_t` handle.
@@ -257,6 +358,10 @@ pub(crate) unsafe fn create(p_device: *mut *mut gs_device_t, adapter: u32) -> c_
         return unsafe { unsupported(c"Failed to create device", hr, p_device) };
     }
 
+    // SAFETY: `device` and `adapter_ptr` are live.
+    let (nv12_supported, p010_supported, fast_clear_supported) =
+        unsafe { probe_optional_features(device, adapter_ptr) };
+
     // SAFETY: `p_device` is a valid out-param; the box owns the state and
     // `device_destroy` frees exactly what this allocates. `gs_device_t` is
     // C's opaque handle type, so the allocation crosses as a plain object
@@ -300,10 +405,79 @@ pub(crate) unsafe fn create(p_device: *mut *mut gs_device_t, adapter: u32) -> c_
             monitor_to_hdr: Vec::new(),
             objects: super::rebuild_pure::ObjRegistry::new(),
             rebuild_failed: false,
+            nv12_supported,
+            p010_supported,
+            fast_clear_supported,
+            loss_callbacks: extras::LossCallbackRegistry::new(),
+            duplicators: extras::DuplicatorRegistry::new(),
         }))
         .cast()
     };
     GS_SUCCESS
+}
+
+/// The optional-feature probe of `InitDevice`
+/// (`d3d11-subsystem.cpp.hpp:600-678`): the NV12/P010 format gates and the
+/// adapter fast-clear flag. WARP skips the probe, and a missing
+/// `ID3D11Device1` or `D3D11_FEATURE_D3D11_OPTIONS` result reports both
+/// planar formats as unsupported.
+///
+/// # Safety
+/// `device` is the live `ID3D11Device` just created and `adapter` the live
+/// `IDXGIAdapter` it was created on.
+unsafe fn probe_optional_features(device: *mut c_void, adapter: *mut c_void) -> (bool, bool, bool) {
+    let mut adapter_desc: dxgi::AdapterDesc = unsafe { std::mem::zeroed() };
+    // SAFETY: `adapter` is a live IDXGIAdapter and `adapter_desc` is a
+    // writable out pointer; a failed GetDesc leaves the zeroed desc.
+    let _ = unsafe { adapter_get_desc(adapter, &mut adapter_desc) };
+    let mut umd = 0i64;
+    // SAFETY: `adapter` is live, the IID is static and `umd` is a
+    // writable out pointer.
+    let interface_hr =
+        unsafe { check_interface_support(adapter, &dxgi::IID_IDXGI_DEVICE, &mut umd) };
+    let driver_version = if interface_hr >= 0 { umd as u64 } else { 0 };
+    let is_warp = adapter_desc.vendor_id == extras::WARP_VENDOR_ID
+        && adapter_desc.device_id == extras::WARP_DEVICE_ID;
+    if is_warp {
+        return (false, false, false);
+    }
+    let mut nv12_supported = false;
+    let mut p010_supported = false;
+    let mut fast_clear_supported = false;
+    // SAFETY: `device` is the live ID3D11Device just created.
+    if let Ok(device1) = unsafe { super::textures::query_interface_hr(device, &IID_ID3D11_DEVICE1) }
+    {
+        let mut options = extras::D3d11FeatureDataD3d11Options::default();
+        // SAFETY: `device1` is a live ID3D11Device1 and `options` is a
+        // writable 56-byte options struct.
+        let feature_hr = unsafe {
+            check_feature_support(device1, extras::D3D11_FEATURE_D3D11_OPTIONS, &mut options)
+        };
+        if feature_hr >= 0 && options.extended_resource_sharing != 0 {
+            // SAFETY: `device` is live and the format values are
+            // DXGI_FORMAT constants.
+            let nv12_format_ok = unsafe { check_format(device, extras::DXGI_FORMAT_NV12) };
+            let p010_format_ok =
+                nv12_format_ok && unsafe { check_format(device, extras::DXGI_FORMAT_P010) };
+            let (nv12, p010) = extras::nv12_feature_gate(
+                adapter_desc.vendor_id,
+                adapter_desc.device_id,
+                true,
+                feature_hr >= 0,
+                options.extended_resource_sharing != 0,
+                nv12_format_ok,
+                false,
+                p010_format_ok,
+            );
+            nv12_supported = nv12;
+            p010_supported = p010;
+            fast_clear_supported =
+                extras::fast_clear_supported(adapter_desc.vendor_id, driver_version);
+        }
+        // SAFETY: the QueryInterface reference is released.
+        unsafe { dxgi::release(device1) };
+    }
+    (nv12_supported, p010_supported, fast_clear_supported)
 }
 
 /// `device_destroy`'s body: C's `delete device`
@@ -319,6 +493,9 @@ pub(crate) unsafe fn destroy(device: *mut gs_device_t) {
     if device.is_null() {
         return;
     }
+    // SAFETY: `device` is live; duplicators own textures that must be
+    // unbound and destroyed before the context and device go away.
+    unsafe { super::duplicator::destroy_all(device) };
     // SAFETY: the caller guarantees `device` came from `create`'s
     // Box::into_raw and is not freed yet, so this Box takes ownership of
     // the allocation and its members.
@@ -389,4 +566,75 @@ unsafe fn unsupported(message: &'static CStr, hr: i32, p_device: *mut *mut gs_de
     // leaves *p_device NULL.
     unsafe { *p_device = std::ptr::null_mut() };
     GS_ERROR_NOT_SUPPORTED
+}
+
+/// C's `device_nv12_available` (`d3d11-subsystem.cpp.hpp:3274-3277`):
+/// NULL returns false instead of dereferencing.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
+pub(crate) unsafe fn device_nv12_available(device: *mut gs_device_t) -> bool {
+    if device.is_null() {
+        return false;
+    }
+    // SAFETY: device is live per the contract above.
+    unsafe { state(device) }.nv12_supported
+}
+
+/// C's `device_p010_available` (`d3d11-subsystem.cpp.hpp:3279-3282`).
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
+pub(crate) unsafe fn device_p010_available(device: *mut gs_device_t) -> bool {
+    if device.is_null() {
+        return false;
+    }
+    // SAFETY: device is live per the contract above.
+    unsafe { state(device) }.p010_supported
+}
+
+/// C's `device_can_adapter_fast_clear` (`d3d11-subsystem.cpp.hpp:3620-3623`).
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
+pub(crate) unsafe fn device_can_adapter_fast_clear(device: *mut gs_device_t) -> bool {
+    if device.is_null() {
+        return false;
+    }
+    // SAFETY: device is live per the contract above.
+    unsafe { state(device) }.fast_clear_supported
+}
+
+/// C's `device_register_loss_callbacks`
+/// (`d3d11-subsystem.cpp.hpp:3583-3586`): appends a copy of `*callbacks`.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle; `callbacks` is NULL
+/// or a readable `gs_device_loss`.
+pub(crate) unsafe fn device_register_loss_callbacks(
+    device: *mut gs_device_t,
+    callbacks: *const extras::gs_device_loss,
+) {
+    if device.is_null() || callbacks.is_null() {
+        return;
+    }
+    // SAFETY: callbacks is readable per the contract above.
+    let callback = unsafe { *callbacks };
+    // SAFETY: device is live per the contract above.
+    unsafe { state(device) }.loss_callbacks.register(callback);
+}
+
+/// C's `device_unregister_loss_callbacks`
+/// (`d3d11-subsystem.cpp.hpp:3588-3596`): erases the first callback whose
+/// `data` matches; a NULL `data` is a valid key and an unmatched key is a
+/// no-op.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle; `data` is opaque.
+pub(crate) unsafe fn device_unregister_loss_callbacks(device: *mut gs_device_t, data: *mut c_void) {
+    if device.is_null() {
+        return;
+    }
+    // SAFETY: device is live per the contract above.
+    unsafe { state(device) }.loss_callbacks.unregister(data);
 }
