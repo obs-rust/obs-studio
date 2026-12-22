@@ -384,17 +384,17 @@ static void defined_funcs_mask_reflects_defined_callbacks(void **state)
 	ls.func_load = LUA_REFNIL;
 
 	/* Nothing defined: empty mask. */
-	assert_long_equal(lua_source_defined_funcs_mask(&ls), 0);
+	assert_int_equal(lua_source_defined_funcs_mask(&ls), 0);
 
 	ls.func_video_tick = 5;
 	ls.func_video_render = 6;
-	assert_long_equal(lua_source_defined_funcs_mask(&ls),
-			  (1L << lua_func_bit_video_tick) | (1L << lua_func_bit_video_render));
+	assert_int_equal(lua_source_defined_funcs_mask(&ls),
+			 (1L << lua_func_bit_video_tick) | (1L << lua_func_bit_video_render));
 
 	ls.func_get_width = 7;
-	assert_long_equal(lua_source_defined_funcs_mask(&ls), (1L << lua_func_bit_video_tick) |
-								      (1L << lua_func_bit_video_render) |
-								      (1L << lua_func_bit_get_width));
+	assert_int_equal(lua_source_defined_funcs_mask(&ls), (1L << lua_func_bit_video_tick) |
+								     (1L << lua_func_bit_video_render) |
+								     (1L << lua_func_bit_get_width));
 }
 
 int main(void)
