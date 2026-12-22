@@ -244,7 +244,10 @@ class HostedRunnerRoutingTest(unittest.TestCase):
         # memory guard (85% pre-kill) kills fetch-depth: 0 + uv/gh with exit 143.
         self.assert_runner('ci.yml', 'ci-gate', 'ubuntu-latest')
         qt = self.job('build-project.yaml', 'linux-qt-frontend')
-        self.assertIn('TMPDIR: ${{ runner.temp }}\n', qt)
+        # runner.* context is only valid inside steps, never in job-level env:.
+        qt_header, qt_steps = qt.split('    steps:\n', 1)
+        self.assertNotIn('runner.temp', qt_header)
+        self.assertIn('          TMPDIR: ${{ runner.temp }}\n', qt_steps)
         for name, runner in (('cancel-superseded', expected_runner),):
             with self.subTest(job=name):
                 self.assert_runner('ci.yml', name, runner)

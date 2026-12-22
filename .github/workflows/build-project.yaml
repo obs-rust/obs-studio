@@ -4149,9 +4149,6 @@ jobs:
       # Post-pruning warm working set is ~508 MB (#1269/#1696). Keep >25%
       # growth room below ci.toml's 750 MB archive allowance.
       CCACHE_MAXSIZE: 650M
-      # Keep parallel C++ compiler temp files (.s) off the small container /tmp
-      # on Dell runners; runner.temp lives inside the 24 GiB job workspace.
-      TMPDIR: ${{ runner.temp }}
     defaults:
       run:
         shell: bash
@@ -4254,6 +4251,11 @@ jobs:
           du -sh "$CCACHE_DIR"
 
       - name: Build Frontend and Run Qt Tests 🏗️
+        env:
+          # Keep parallel C++ compiler temp files (.s) off the small container /tmp
+          # on Dell runners; runner.temp lives inside the 24 GiB job workspace
+          # (runner context is valid in step env, not job-level env).
+          TMPDIR: ${{ runner.temp }}
         run: uv run --no-project ci/linux_qt_frontend.py "${{ runner.temp }}/qt" "${{ runner.temp }}/ffmpeg" "${{ runner.temp }}/qt-build"
 
       - name: Report Qt Cache 🗄️
