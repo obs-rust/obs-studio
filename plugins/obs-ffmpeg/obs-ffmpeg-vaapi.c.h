@@ -71,6 +71,7 @@ struct vaapi_encoder {
 	struct vaapi_tex_cache tex_cache;
 
 	struct obs_gpu_offload_encoder_state offload;
+	uint32_t offload_last_skipped;
 	char offload_source_device[128];
 	char offload_dest_device[128];
 };
@@ -311,13 +312,6 @@ static bool vaapi_update(void *data, obs_data_t *settings)
 
 	if (offload_device && *offload_device) {
 		(void)snprintf(enc->offload_dest_device, sizeof(enc->offload_dest_device), "%s", offload_device);
-		if (configured && *configured && strcmp(configured, device) != 0) {
-			(void)snprintf(enc->offload_source_device, sizeof(enc->offload_source_device), "%s",
-				       configured);
-		} else {
-			(void)snprintf(enc->offload_source_device, sizeof(enc->offload_source_device), "%s",
-				       "/dev/dri/renderD128");
-		}
 	}
 
 	const char *rate_control = obs_data_get_string(settings, "rate_control");
@@ -622,6 +616,14 @@ static void vaapi_destroy(void *data)
 {
 	struct vaapi_encoder *enc = data;
 
+	if (enc->offload.active && enc->encoder) {
+		video_t *video = obs_encoder_video(enc->encoder);
+		if (video) {
+			obs_gpu_offload_encoder_sync_skipped_frames(&enc->offload,
+								    video_output_get_skipped_frames(video),
+								    &enc->offload_last_skipped, os_gettime_ns());
+		}
+	}
 	obs_gpu_offload_encoder_stop(&enc->offload, "obs-ffmpeg-vaapi");
 
 	if (enc->initialized)
@@ -694,6 +696,21 @@ fail:
 	return NULL;
 }
 
+struct vaapi_adapter_query {
+	char *buf;
+	size_t buf_len;
+};
+
+static bool vaapi_first_adapter_cb(void *param, const char *name, uint32_t id)
+{
+	struct vaapi_adapter_query *q = param;
+	if (id != 0 || !name || !*name) {
+		return true;
+	}
+	(void)snprintf(q->buf, q->buf_len, "%s", name);
+	return false;
+}
+
 static inline bool vaapi_test_texencode(struct vaapi_encoder *enc)
 {
 	struct vaapi_surface surface;
@@ -702,6 +719,10 @@ static inline bool vaapi_test_texencode(struct vaapi_encoder *enc)
 		return false;
 
 	obs_enter_graphics();
+	if (!enc->offload_source_device[0]) {
+		struct vaapi_adapter_query query = {enc->offload_source_device, sizeof(enc->offload_source_device)};
+		gs_enum_adapters(vaapi_first_adapter_cb, &query);
+	}
 	bool success = vaapi_create_surface(enc, &surface);
 	vaapi_destroy_surface(&surface);
 	obs_leave_graphics();
@@ -739,19 +760,29 @@ static void *vaapi_create_tex_internal(obs_data_t *settings, obs_encoder_t *enco
 			     "VAAPI: cross-GPU offload active on '%s' (linear DMA-BUF / async staging path); skipping silent CPU fallback",
 			     (offload_device && *offload_device) ? offload_device : "secondary");
 		}
+		if (!enc->offload_source_device[0]) {
+			obs_enter_graphics();
+			struct vaapi_adapter_query query = {enc->offload_source_device,
+							    sizeof(enc->offload_source_device)};
+			gs_enum_adapters(vaapi_first_adapter_cb, &query);
+			obs_leave_graphics();
+		}
 		video_t *video = obs_encoder_video(encoder);
 		const struct video_output_info *voi = video ? video_output_get_info(video) : NULL;
 		const double fps = (voi && voi->fps_den > 0) ? ((double)voi->fps_num / (double)voi->fps_den) : 60.0;
 		const bool hdr = obs_encoder_video_tex_active(encoder, VIDEO_FORMAT_P010);
+		const uint32_t transfer_fmt = hdr ? OBS_GPU_OFFLOAD_FORMAT_P010 : OBS_GPU_OFFLOAD_FORMAT_NV12;
 		const char *policy = obs_data_get_string(settings, "gpu_offload_policy");
 		const char *src_dev = enc->offload_source_device[0] ? enc->offload_source_device
 								    : "/dev/dri/renderD128";
 		const char *dst_dev = enc->offload_dest_device[0]
 					      ? enc->offload_dest_device
 					      : ((offload_device && *offload_device) ? offload_device : "secondary");
-		obs_gpu_offload_encoder_start(&enc->offload, "obs-ffmpeg-vaapi", src_dev, dst_dev, transport,
-					      obs_encoder_get_width(encoder), obs_encoder_get_height(encoder), fps, hdr,
-					      policy, OBS_GPU_OFFLOAD_DEFAULT_RING_CAPACITY);
+		enc->offload_last_skipped = video ? video_output_get_skipped_frames(video) : 0u;
+		obs_gpu_offload_encoder_start_with_format(&enc->offload, "obs-ffmpeg-vaapi", src_dev, dst_dev,
+							  transport, obs_encoder_get_width(encoder),
+							  obs_encoder_get_height(encoder), fps, transfer_fmt, policy,
+							  OBS_GPU_OFFLOAD_DEFAULT_RING_CAPACITY);
 	}
 	return enc;
 }
@@ -971,9 +1002,15 @@ static bool vaapi_encode_tex(void *data, struct encoder_texture *texture, int64_
 	uint64_t offload_fence = 0ULL;
 	bool offload_ring_ok = false;
 	if (enc->offload.active) {
-		offload_ring_ok = obs_gpu_offload_encoder_begin_transfer(&enc->offload, pts,
-									 (uint64_t)(uintptr_t)texture->tex[0],
-									 os_gettime_ns(), NULL, &offload_fence);
+		const uint64_t now_ns = os_gettime_ns();
+		video_t *video = obs_encoder_video(enc->encoder);
+		if (video) {
+			obs_gpu_offload_encoder_sync_skipped_frames(&enc->offload,
+								    video_output_get_skipped_frames(video),
+								    &enc->offload_last_skipped, now_ns);
+		}
+		offload_ring_ok = obs_gpu_offload_encoder_begin_transfer(
+			&enc->offload, pts, (uint64_t)(uintptr_t)texture->tex[0], now_ns, NULL, &offload_fence);
 	}
 
 	obs_enter_graphics();
@@ -992,9 +1029,6 @@ static bool vaapi_encode_tex(void *data, struct encoder_texture *texture, int64_
 		if (!texture->tex[i]) {
 			warn("vaapi_encode_tex: unexpected number of textures");
 			obs_leave_graphics();
-			if (enc->offload.active) {
-				obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
-			}
 			goto fail;
 		}
 		gs_copy_texture(surface.textures[i], texture->tex[i]);
@@ -1003,10 +1037,6 @@ static bool vaapi_encode_tex(void *data, struct encoder_texture *texture, int64_
 	gs_flush();
 
 	obs_leave_graphics();
-
-	if (offload_ring_ok) {
-		obs_gpu_offload_encoder_complete_transfer(&enc->offload, offload_fence, os_gettime_ns());
-	}
 
 	enc->vframe->pts = pts;
 
@@ -1019,10 +1049,17 @@ static bool vaapi_encode_tex(void *data, struct encoder_texture *texture, int64_
 	if (!vaapi_encode_internal(enc, surface.frame, packet, received_packet))
 		goto fail;
 
+	if (offload_ring_ok) {
+		obs_gpu_offload_encoder_complete_transfer(&enc->offload, offload_fence, os_gettime_ns());
+	}
+
 	av_frame_free(&surface.frame);
 	return true;
 
 fail:
+	if (enc->offload.active) {
+		obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
+	}
 	av_frame_free(&surface.frame);
 	return false;
 }

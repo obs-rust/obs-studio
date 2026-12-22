@@ -106,6 +106,40 @@ static inline uint32_t obs_gpu_offload_resolve_format(const struct obs_gpu_offlo
 	return fallback_format;
 }
 
+static inline bool obs_gpu_offload_encoder_start_with_format(struct obs_gpu_offload_encoder_state *st, const char *tag,
+							     const char *source_adapter_id, const char *dest_adapter_id,
+							     uint32_t transport, uint32_t width, uint32_t height,
+							     double fps, uint32_t pixel_format, const char *policy_str,
+							     uint32_t ring_capacity)
+{
+	if (!st) {
+		return false;
+	}
+	memset(st, 0, sizeof(*st));
+
+	struct obs_gpu_offload_session_config cfg;
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.source_adapter_id = source_adapter_id;
+	cfg.dest_adapter_id = dest_adapter_id;
+	cfg.transport = transport;
+	cfg.pixel_format = pixel_format;
+	cfg.ring_capacity = ring_capacity ? ring_capacity : OBS_GPU_OFFLOAD_DEFAULT_RING_CAPACITY;
+	cfg.publish_interval_ns = 0ULL; /* default 250 ms (4 Hz) */
+
+	if (!obs_gpu_offload_handle_start(&st->handle, tag, &cfg, policy_str)) {
+		return false;
+	}
+
+	st->pixel_format = pixel_format;
+	st->width = width;
+	st->height = height;
+	st->frame_bytes = obs_gpu_offload_frame_bytes(pixel_format, width, height);
+	st->next_fence = 1ULL;
+	st->frame_interval_ns = (fps > 0.0) ? (uint64_t)(1000000000.0 / fps) : 16666667ULL;
+	st->active = true;
+	return true;
+}
+
 static inline bool obs_gpu_offload_encoder_start(struct obs_gpu_offload_encoder_state *st, const char *tag,
 						 const char *source_adapter_id, const char *dest_adapter_id,
 						 uint32_t transport, uint32_t width, uint32_t height, double fps,
@@ -114,8 +148,6 @@ static inline bool obs_gpu_offload_encoder_start(struct obs_gpu_offload_encoder_
 	if (!st) {
 		return false;
 	}
-	memset(st, 0, sizeof(*st));
-
 	const struct obs_gpu_offload_api *api = obs_gpu_offload_get_api();
 	if (!api) {
 		return false;
@@ -125,51 +157,27 @@ static inline bool obs_gpu_offload_encoder_start(struct obs_gpu_offload_encoder_
 	const uint32_t chosen_fmt =
 		obs_gpu_offload_resolve_format(api, width, height, fps, hdr, policy_str, fallback_fmt);
 
-	struct obs_gpu_offload_session_config cfg;
-	memset(&cfg, 0, sizeof(cfg));
-	cfg.source_adapter_id = source_adapter_id;
-	cfg.dest_adapter_id = dest_adapter_id;
-	cfg.transport = transport;
-	cfg.pixel_format = chosen_fmt;
-	cfg.ring_capacity = ring_capacity ? ring_capacity : OBS_GPU_OFFLOAD_DEFAULT_RING_CAPACITY;
-	cfg.publish_interval_ns = 0ULL; /* default 250 ms (4 Hz) */
-
-	if (!obs_gpu_offload_handle_start(&st->handle, tag, &cfg, policy_str)) {
-		return false;
-	}
-
-	st->pixel_format = chosen_fmt;
-	st->width = width;
-	st->height = height;
-	st->frame_bytes = obs_gpu_offload_frame_bytes(chosen_fmt, width, height);
-	st->next_fence = 1ULL;
-	st->frame_interval_ns = (fps > 0.0) ? (uint64_t)(1000000000.0 / fps) : 16666667ULL;
-	st->active = true;
-	return true;
-}
-
-static inline bool obs_gpu_offload_encoder_start_with_format(struct obs_gpu_offload_encoder_state *st, const char *tag,
-							     const char *source_adapter_id, const char *dest_adapter_id,
-							     uint32_t transport, uint32_t width, uint32_t height,
-							     double fps, uint32_t pixel_format, const char *policy_str,
-							     uint32_t ring_capacity)
-{
-	const bool hdr = (pixel_format == OBS_GPU_OFFLOAD_FORMAT_P010 ||
-			  pixel_format == OBS_GPU_OFFLOAD_FORMAT_RGBA16F ||
-			  pixel_format == OBS_GPU_OFFLOAD_FORMAT_R10G10B10A2);
-	return obs_gpu_offload_encoder_start(st, tag, source_adapter_id, dest_adapter_id, transport, width, height, fps,
-					     hdr, policy_str, ring_capacity);
+	return obs_gpu_offload_encoder_start_with_format(st, tag, source_adapter_id, dest_adapter_id, transport, width,
+							 height, fps, chosen_fmt, policy_str, ring_capacity);
 }
 
 static inline uint32_t obs_gpu_offload_encoder_sync_skipped_frames(struct obs_gpu_offload_encoder_state *st,
 								   uint32_t total_skipped, uint32_t *last_skipped,
 								   uint64_t now_ns)
 {
-	(void)st;
-	(void)total_skipped;
-	(void)last_skipped;
-	(void)now_ns;
-	return 0u;
+	if (!st || !st->active || !last_skipped) {
+		return 0u;
+	}
+	if (total_skipped <= *last_skipped) {
+		*last_skipped = total_skipped;
+		return 0u;
+	}
+	const uint32_t delta = total_skipped - *last_skipped;
+	*last_skipped = total_skipped;
+	for (uint32_t i = 0; i < delta; i++) {
+		obs_gpu_offload_handle_record_drop(&st->handle, now_ns);
+	}
+	return delta;
 }
 
 static inline void obs_gpu_offload_encoder_stop(struct obs_gpu_offload_encoder_state *st, const char *tag)
