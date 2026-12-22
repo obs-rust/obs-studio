@@ -23,7 +23,7 @@ static bool nvenc_cuda_first_adapter_cb(void *param, const char *name, uint32_t 
 	return false;
 }
 
-static bool nvenc_cuda_get_by_ordinal_cb(int ordinal, int *out_device, void *param)
+static bool nvenc_cuda_lookup_by_ordinal(int ordinal, int *out_device, void *param)
 {
 	(void)param;
 	CUdevice dev = 0;
@@ -34,7 +34,7 @@ static bool nvenc_cuda_get_by_ordinal_cb(int ordinal, int *out_device, void *par
 	return true;
 }
 
-static bool nvenc_cuda_get_by_pci_cb(const char *pci_bus_id, int *out_device, void *param)
+static bool nvenc_cuda_lookup_by_pci(const char *pci_bus_id, int *out_device, void *param)
 {
 	(void)param;
 	if (!cu->cuDeviceGetByPCIBusId) {
@@ -106,8 +106,8 @@ bool cuda_ctx_init(struct nvenc_data *enc, obs_data_t *settings, const bool text
 	if (!texture || force_cuda_tex) {
 		if (offload_enabled && offload_target.kind != NVENC_CUDA_OFFLOAD_TARGET_NONE) {
 			int resolved_dev = 0;
-			if (!nvenc_cuda_select_offload_device(&offload_target, gpu, count, nvenc_cuda_get_by_ordinal_cb,
-							      nvenc_cuda_get_by_pci_cb, NULL, &resolved_dev)) {
+			if (!nvenc_cuda_select_offload_device(&offload_target, gpu, count, nvenc_cuda_lookup_by_ordinal,
+							      nvenc_cuda_lookup_by_pci, NULL, &resolved_dev)) {
 				error("Requested NVENC offload CUDA target '%s' is not usable",
 				      (offload_dev && *offload_dev) ? offload_dev : "cuda");
 				return false;
