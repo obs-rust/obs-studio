@@ -44,6 +44,15 @@ OBSBasicStatusBar::OBSBasicStatusBar(QWidget *parent)
 	companionStatusLabel->setObjectName(QStringLiteral("companionStatusLabel"));
 	companionLayout->addWidget(companionStatusLabel);
 
+	companionStreamIcon = new QLabel(companionStatusFrame);
+	companionStreamIcon->setPixmap(streamingInactivePixmap);
+	companionLayout->addWidget(companionStreamIcon);
+
+	companionStreamTime = new QLabel(QStringLiteral("00:00:00"), companionStatusFrame);
+	companionStreamTime->setObjectName(QStringLiteral("companionStreamTime"));
+	companionStreamTime->setDisabled(true);
+	companionLayout->addWidget(companionStreamTime);
+
 	companionRecordIcon = new QLabel(companionStatusFrame);
 	companionRecordIcon->setPixmap(recordingInactivePixmap);
 	companionLayout->addWidget(companionRecordIcon);
@@ -124,6 +133,7 @@ void OBSBasicStatusBar::Activate()
 		totalStreamSeconds = 0;
 		totalRecordSeconds = 0;
 		totalCompanionRecordSeconds = 0;
+		totalCompanionStreamSeconds = 0;
 		lastSkippedFrameCount = 0;
 		startSkippedFrameCount = skipped;
 		startTotalFrameCount = total;
@@ -153,6 +163,12 @@ void OBSBasicStatusBar::Activate()
 		companionRecordIcon->setPixmap(companionRecordPaused ? recordingPausePixmap : recordingActivePixmap);
 		companionRecordTime->setDisabled(false);
 		UpdateCompanionRecordTimeLabel();
+	}
+
+	if (companionStreamOutput && companionStreamIcon && companionStreamTime) {
+		companionStreamIcon->setPixmap(streamingActivePixmap);
+		companionStreamTime->setDisabled(false);
+		UpdateCompanionStreamTimeLabel();
 	}
 }
 
@@ -198,8 +214,20 @@ void OBSBasicStatusBar::Deactivate()
 		companionPauseIconToggle = false;
 	}
 
+	if (!companionStreamOutput) {
+		if (companionStreamTime) {
+			companionStreamTime->setText(QStringLiteral("00:00:00"));
+			companionStreamTime->setDisabled(true);
+		}
+		if (companionStreamIcon) {
+			companionStreamIcon->setPixmap(streamingInactivePixmap);
+		}
+		totalCompanionStreamSeconds = 0;
+		companionStreamLinked = false;
+	}
+
 	if (main->outputHandler && !main->outputHandler->Active() && !streamOutput && !recordOutput &&
-	    !companionRecordOutput) {
+	    !companionRecordOutput && !companionStreamOutput) {
 		delete refreshTimer;
 
 		statusWidget->ui->delayInfo->setText("");
@@ -423,6 +451,24 @@ void OBSBasicStatusBar::UpdateCompanionRecordTimeLabel()
 	companionRecordTime->setText(QT_UTF8(formatted.c_str()));
 }
 
+void OBSBasicStatusBar::UpdateCompanionStreamTime()
+{
+	totalCompanionStreamSeconds++;
+	if (companionStreamOutput && companionStreamTime && !companionStreamTime->isEnabled()) {
+		companionStreamTime->setDisabled(false);
+	}
+	UpdateCompanionStreamTimeLabel();
+}
+
+void OBSBasicStatusBar::UpdateCompanionStreamTimeLabel()
+{
+	if (!companionStreamTime) {
+		return;
+	}
+	const std::string formatted = FormatCompanionStreamTime(totalCompanionStreamSeconds, companionStreamLinked);
+	companionStreamTime->setText(QT_UTF8(formatted.c_str()));
+}
+
 void OBSBasicStatusBar::UpdateDroppedFrames()
 {
 	if (!streamOutput) {
@@ -584,6 +630,10 @@ void OBSBasicStatusBar::UpdateStatusBar()
 		UpdateCompanionRecordTime();
 	}
 
+	if (companionStreamOutput) {
+		UpdateCompanionStreamTime();
+	}
+
 	UpdateDroppedFrames();
 
 	/* Includes encoders that rescale the output on their own video mix.
@@ -699,7 +749,8 @@ void OBSBasicStatusBar::SetCompanionCanvasVisible(bool visible, const QString &l
 		companionStatusLabel->setText(label);
 	}
 	if (companionStatusFrame) {
-		companionStatusFrame->setVisible(visible || static_cast<bool>(companionRecordOutput));
+		companionStatusFrame->setVisible(visible || static_cast<bool>(companionRecordOutput) ||
+						 static_cast<bool>(companionStreamOutput));
 	}
 }
 
@@ -745,6 +796,24 @@ void OBSBasicStatusBar::CompanionRecordingUnpaused()
 	UpdateCompanionRecordTimeLabel();
 }
 
+void OBSBasicStatusBar::CompanionStreamingStarted(obs_output_t *output, bool linked)
+{
+	companionStreamOutput = OBSGetWeakRef(output);
+	companionStreamLinked = linked;
+	totalCompanionStreamSeconds = 0;
+	if (companionStatusFrame) {
+		companionStatusFrame->show();
+	}
+	Activate();
+}
+
+void OBSBasicStatusBar::CompanionStreamingStopped()
+{
+	companionStreamOutput = nullptr;
+	companionStreamLinked = false;
+	Deactivate();
+}
+
 static QPixmap GetPixmap(const QString &filename)
 {
 	QString path = obs_frontend_is_theme_dark() ? "theme:Dark/" : ":/res/images/";
@@ -785,6 +854,10 @@ void OBSBasicStatusBar::UpdateIcons()
 
 	if (!companionRecordOutput && companionRecordIcon) {
 		companionRecordIcon->setPixmap(recordingInactivePixmap);
+	}
+
+	if (!companionStreamOutput && companionStreamIcon) {
+		companionStreamIcon->setPixmap(streamingInactivePixmap);
 	}
 }
 
