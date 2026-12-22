@@ -1553,37 +1553,38 @@ static void python_tick(void *param, float seconds)
 	/* --------------------------------- */
 	/* process script_tick calls         */
 
+	/* #7458: acquire the GIL before tick_mutex to match the load path's
+	 * GIL → tick_mutex order (obs_python_script_load holds the GIL when it
+	 * takes tick_mutex to register script_tick). The atomic count above
+	 * guards the fast path so the GIL is only taken when work exists. */
+	lock_python();
 	pthread_mutex_lock(&tick_mutex);
 	data = first_tick_script;
 
 	if (data) {
-		lock_python();
-
 #if PY_VERSION_HEX >= 0x03090000
 		/* PyObject_CallOneArg (3.9+) takes the argument object directly and
 		 * skips the tuple entirely; only the float is allocated per frame. */
 		PyObject *arg = PyFloat_FromDouble((double)seconds);
 #else
-		/* 3.8 has no PyObject_CallOneArg: reuse a single 1-tuple across frames
-		 * instead of building one per tick. PyTuple_SET_ITEM steals the new
-		 * item's reference and does not release the old one, so release the
-		 * previous slot first to avoid a leak. */
-		static PyObject *args_tuple = NULL;
-		if (!args_tuple)
-			args_tuple = PyTuple_New(1);
-		if (args_tuple) {
-			PyObject *old = PyTuple_GET_ITEM(args_tuple, 0);
-			Py_XDECREF(old);
-			PyObject *value = PyFloat_FromDouble((double)seconds);
-			PyTuple_SET_ITEM(args_tuple, 0, value);
+		/* 3.8 has no PyObject_CallOneArg: build a fresh 1-tuple per tick so a
+		 * callback cannot retain an object that survives interpreter reload.
+		 * Check the float allocation before building the tuple. */
+		PyObject *value = PyFloat_FromDouble((double)seconds);
+		PyObject *arg = NULL;
+		if (value) {
+			arg = PyTuple_New(1);
+			if (arg)
+				PyTuple_SET_ITEM(arg, 0, value);
+			else
+				Py_DECREF(value);
 		}
-		PyObject *arg = args_tuple;
 #endif
 
 		if (cur_python_script)
 			busy_script = cur_python_script;
 
-		while (data) {
+		while (data && arg) {
 			cur_python_script = data;
 
 #if PY_VERSION_HEX >= 0x03090000
@@ -1603,13 +1604,11 @@ static void python_tick(void *param, float seconds)
 			busy_script = NULL;
 		}
 
-#if PY_VERSION_HEX >= 0x03090000
 		Py_XDECREF(arg);
-#endif
-
-		unlock_python();
 	}
+
 	pthread_mutex_unlock(&tick_mutex);
+	unlock_python();
 
 	/* --------------------------------- */
 	/* process timers                    */
