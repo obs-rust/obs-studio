@@ -66,6 +66,8 @@ struct State {
     scan_result: u32,
     /// gif_scan calls since setup.
     scans: u32,
+    /// gif_decode calls since setup.
+    decodes: u32,
 }
 
 /// `NSGIF_ERR_DATA` and `NSGIF_ERR_END_OF_DATA`.
@@ -243,6 +245,7 @@ impl Host for Fake {
     }
     fn gif_decode(gif: Option<u32>, frame: u32) -> (u32, Option<u32>) {
         with(|s| {
+            s.decodes += 1;
             let g = gif.unwrap() as usize;
             if frame >= s.gifs[g].info.frame_count {
                 return (3, None);
@@ -625,6 +628,51 @@ fn tick_test() {
 
     assert!(image.tick(50 * MS));
     assert_eq!(image.cur_frame, 0);
+    image.update_texture();
+    assert_eq!(call_log(), format!("set_image T1 {FRAME0}"));
+
+    image.free();
+}
+
+/// #7452: an animated GIF is decoded once, not twice. The C decodes every
+/// frame at init and discards the bitmap, then decodes every frame again on
+/// the first playback loop; this asserts the decode count stays at or below
+/// the frame count across ticks and the loop wrap, and that `gif` and
+/// `gif_data` are freed once every frame is cached.
+#[test]
+fn gif_decode_once_test() {
+    setup();
+    let mut image = image();
+    image.init(Some(&path("image-file-anim.gif")), ImageAlphaMode::STRAIGHT);
+    image.init_texture();
+    clear_log();
+
+    // The C decodes 7 times at init (frame 0, then the 0..frame_count loop
+    // where frame 0 hits libnsgif's internal cache, then frame 0 again).
+    // Decode-once must not exceed the frame count.
+    assert!(
+        with(|s| s.decodes) <= 3,
+        "init decoded {} times for a 3-frame GIF",
+        with(|s| s.decodes)
+    );
+
+    // Tick through all frames and wrap: no further decodes.
+    assert!(image.tick(100 * MS));
+    assert_eq!(image.cur_frame, 1);
+    assert!(image.tick(100 * MS));
+    assert_eq!(image.cur_frame, 2);
+    assert!(image.tick(50 * MS));
+    assert_eq!(image.cur_frame, 0);
+    assert!(
+        with(|s| s.decodes) <= 3,
+        "playback decoded {} times for a 3-frame GIF",
+        with(|s| s.decodes)
+    );
+
+    // Once every frame is cached, the decoder and the compressed file are
+    // freed: the C keeps them for the whole life of the image.
+    assert_eq!(with(|s| s.open_gifs), 0, "gif not destroyed after caching");
+
     image.update_texture();
     assert_eq!(call_log(), format!("set_image T1 {FRAME0}"));
 
