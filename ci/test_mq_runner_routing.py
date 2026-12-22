@@ -240,14 +240,12 @@ class HostedRunnerRoutingTest(unittest.TestCase):
             'actions/checkout': '3d3c42e5aac5ba805825da76410c181273ba90b1',
             'astral-sh/setup-uv': '1db35dd8eee11c5894872e0b383ae6c406cf738d',
         }
-        # CI Gate also leaves the hosted queue on same-repo PRs; a fork PR's
-        # gate (still required) routes to ubuntu-latest, never self-hosted.
-        pr_gate_runner = (
-            "${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && "
-            "github.event.pull_request.head.repo.full_name == github.repository)) && "
-            "vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}"
-        )
-        for name, runner in (('cancel-superseded', expected_runner), ('ci-gate', pr_gate_runner)):
+        # CI Gate stays on hosted ubuntu-latest (#7220): forge-quick's 256 MiB
+        # memory guard (85% pre-kill) kills fetch-depth: 0 + uv/gh with exit 143.
+        self.assert_runner('ci.yml', 'ci-gate', 'ubuntu-latest')
+        qt = self.job('build-project.yaml', 'linux-qt-frontend')
+        self.assertIn('TMPDIR: ${{ runner.temp }}\n', qt)
+        for name, runner in (('cancel-superseded', expected_runner),):
             with self.subTest(job=name):
                 self.assert_runner('ci.yml', name, runner)
                 job = self.job('ci.yml', name)

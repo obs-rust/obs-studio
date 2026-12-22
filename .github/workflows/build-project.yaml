@@ -4149,6 +4149,9 @@ jobs:
       # Post-pruning warm working set is ~508 MB (#1269/#1696). Keep >25%
       # growth room below ci.toml's 750 MB archive allowance.
       CCACHE_MAXSIZE: 650M
+      # Keep parallel C++ compiler temp files (.s) off the small container /tmp
+      # on Dell runners; runner.temp lives inside the 24 GiB job workspace.
+      TMPDIR: ${{ runner.temp }}
     defaults:
       run:
         shell: bash
