@@ -211,6 +211,7 @@ struct obs_output_interleave_fields obs_output_interleave_fields(const obs_outpu
 		/* Only while the source profiler times the data calls (#6057): the
 		 * interleaver then needs only the clock */
 		.profiler = source_profiler_measures_filters() ? &o->profiler : NULL,
+		.queue_order = &o->queue_order,
 	};
 
 	return f;

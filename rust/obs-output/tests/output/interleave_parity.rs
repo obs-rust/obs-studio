@@ -75,7 +75,7 @@ use obs_output::ffi::output_interleave::{
     LOG_DEBUG, LOG_WARNING, OBS_ENCODER_AUDIO, OBS_ENCODER_VIDEO, caption_text, encoded_packet_t,
     encoder_packet, encoder_packet_time, free_packets, get_encoder_index, interleave_packets,
     interleave_packets_with_clock, keyframe_group_data, obs_output_caption_track_fields,
-    obs_output_interleave_fields, packet_callback, statics,
+    obs_output_interleave_fields, obs_output_queue_order, packet_callback, statics,
 };
 use obs_output::interleave::{MAX_OUTPUT_AUDIO_ENCODERS, MAX_OUTPUT_VIDEO_ENCODERS};
 use obs_util::ffi::darray::{darray, darray_free, darray_push_back};
@@ -122,6 +122,7 @@ fn layout_matches_c() {
     type X = caption_text;
     type D = darray;
     type F = obs_output_interleave_fields;
+    type Q = obs_output_queue_order;
     type R = obs_output_caption_track_fields;
     type I = obs_encoder_interleave_info;
     let rust = [
@@ -174,6 +175,13 @@ fn layout_matches_c() {
         offset_of!(F, name),
         offset_of!(F, delivered_packet),
         offset_of!(F, profiler),
+        offset_of!(F, queue_order),
+        size_of::<Q>(),
+        align_of::<Q>(),
+        offset_of!(Q, array),
+        offset_of!(Q, num),
+        offset_of!(Q, known),
+        offset_of!(Q, sorted),
         size_of::<R>(),
         align_of::<R>(),
         offset_of!(R, caption_mutex),
@@ -338,6 +346,9 @@ pub(super) struct Fixture {
     data: *mut c_void,
     name: *mut c_char,
     delivered: bool,
+    queue_order: obs_output_queue_order,
+    /// Off: the accessor gives no order stamp, as the C tests' stub does.
+    tracks_order: bool,
     captions: Vec<CaptionTrack>,
     /// Video encoders, then audio encoders.
     /// Never grown after the fixture is made, so their addresses hold.
@@ -353,6 +364,14 @@ const ZEROED_DARRAY: darray = darray {
     array: ptr::null_mut(),
     num: 0,
     capacity: 0,
+};
+
+/// A new output's stamp: all zero.
+const UNKNOWN_ORDER: obs_output_queue_order = obs_output_queue_order {
+    array: ptr::null(),
+    num: 0,
+    known: false,
+    sorted: false,
 };
 
 static NAME: &std::ffi::CStr = c"interleaved output";
@@ -430,6 +449,8 @@ impl Fixture {
             encoded_packet: Some(encoded_packet),
             data: ptr::null_mut(),
             delivered: false,
+            queue_order: UNKNOWN_ORDER,
+            tracks_order: true,
             name: NAME.as_ptr().cast_mut(),
             captions,
             encoders,
@@ -795,6 +816,11 @@ pub unsafe extern "C" fn obs_output_interleave_fields(
             name: &raw const (*o).name,
             delivered_packet: &raw mut (*o).delivered,
             profiler: ptr::null_mut(),
+            queue_order: if (*o).tracks_order {
+                &raw mut (*o).queue_order
+            } else {
+                ptr::null_mut()
+            },
         }
     }
 }
@@ -2122,4 +2148,253 @@ fn exported_entry_point_reads_the_clock() {
         "{pir} in {before}..={after}"
     );
     assert!(matches!(events.last(), Some(Event::Encoded { packet, .. }) if packet.bytes == [2]));
+}
+
+/// `interleave_packets()` of one side, with one audio packet at `dts_usec`.
+fn feed_audio(f: &mut Fixture, c: bool, dts_usec: i64) {
+    let mut data = [1_u8];
+    let mut pkt = encoder_packet {
+        data: data.as_mut_ptr(),
+        size: 1,
+        dts: dts_usec,
+        pts: dts_usec,
+        timebase_num: 1,
+        timebase_den: 1_000_000,
+        r#type: OBS_ENCODER_AUDIO,
+        dts_usec,
+        encoder: f.audio_encoders[0],
+        ..encoder_packet::default()
+    };
+    let o = f.ptr();
+    // SAFETY: a live fixture and a valid packet of its encoder, which both
+    // sides copy.
+    unsafe {
+        if c {
+            oracle_interleave_packets(o, (&raw mut pkt).cast(), ptr::null_mut());
+        } else {
+            interleave_packets(o, &raw mut pkt, ptr::null_mut());
+        }
+    }
+}
+
+fn queued_dts(f: &Fixture) -> Vec<i64> {
+    f.packets().iter().map(|p| p.dts_usec).collect()
+}
+
+/// An output that never started (audio only), so its packets stay queued.
+fn queued(c: bool, tracks_order: bool, dts: &[i64]) -> Box<Fixture> {
+    let mut f = Fixture::new(Setup::c_test(1, 1));
+    f.tracks_order = tracks_order;
+    for &dts_usec in dts {
+        feed_audio(&mut f, c, dts_usec);
+    }
+    f
+}
+
+/// The order stamp is the output's own (#7449): it describes the queue after
+/// each packet.
+#[test]
+fn the_output_holds_its_queue_order() {
+    let mut f = queued(false, true, &[]);
+    for (i, dts_usec) in [10, 30, 20].into_iter().enumerate() {
+        feed_audio(&mut f, false, dts_usec);
+        let order = f.queue_order;
+        assert!(order.known && order.sorted, "packet {i}");
+        assert_eq!(order.array, f.queue.array.cast_const().cast(), "packet {i}");
+        assert_eq!(order.num, i + 1, "packet {i}");
+    }
+}
+
+/// What was known of a destroyed output does not reach a new one at the same
+/// address, even when its queue has the same buffer and length (#7449).
+#[test]
+fn a_reused_address_starts_with_an_unknown_order() {
+    let side = |c: bool| {
+        let mut f = queued(c, true, &[10, 20, 30, 40]);
+        // The new output: a zeroed stamp, and a queue that is not in order.
+        f.queue_order = UNKNOWN_ORDER;
+        // SAFETY: the fixture's queue of four packets; no slice of it lives.
+        unsafe { std::slice::from_raw_parts_mut(f.queue.array.cast::<encoder_packet>(), 4) }
+            .reverse();
+        feed_audio(&mut f, c, 25);
+        queued_dts(&f)
+    };
+    assert_eq!(side(false), side(true));
+}
+
+/// Without a stamp the order is unknown and every packet still goes where
+/// the C puts it (#7449).
+#[test]
+fn an_untracked_queue_matches_c() {
+    let dts = [30, 10, 20, 20, 50, 40, 0];
+    assert_eq!(
+        queued_dts(&queued(false, false, &dts)),
+        queued_dts(&queued(true, false, &dts))
+    );
+}
+
+/// How many packets each output of the four-output workload gets (#7449).
+const WORKLOAD_PACKETS: usize = 10_000;
+const WORKLOAD_OUTPUTS: i64 = 4;
+
+/// Records the packet's time in the `Vec<i64>` that is the output's `data`.
+unsafe extern "C" fn note_sent(data: *mut c_void, packet: *mut encoder_packet) {
+    // SAFETY: the vector `workload_output` set, used by this thread alone, and
+    // the packet the interleaver sends.
+    unsafe { (*data.cast::<Vec<i64>>()).push((*packet).dts_usec) };
+}
+
+/// A recording output with one video and one audio encoder. `sent` outlives it.
+fn workload_output(sent: &mut Vec<i64>) -> Box<Fixture> {
+    let mut f = Fixture::new(Setup::c_test(1, 1));
+    f.set_callbacks(0);
+    f.encoded_packet = Some(note_sent);
+    f.data = ptr::from_mut(sent).cast();
+    f
+}
+
+/// Feeds `packets` packets of a 30 fps video and an audio track that arrives
+/// `output` frames late, so its packets go before queued video.
+fn feed_workload(f: &mut Fixture, c: bool, output: i64, packets: usize) {
+    let (mut video_ts, mut audio_ts) = (0_i64, 0_i64);
+    let o = f.ptr();
+    let mut data = [1_u8];
+    for _ in 0..packets {
+        let video = video_ts <= audio_ts + output * 33_333;
+        let ts = if video { &mut video_ts } else { &mut audio_ts };
+        let dts_usec = *ts;
+        *ts += if video { 33_333 } else { 21_333 };
+        let mut pkt = encoder_packet {
+            data: data.as_mut_ptr(),
+            size: 1,
+            dts: dts_usec,
+            pts: dts_usec,
+            timebase_num: 1,
+            timebase_den: 1_000_000,
+            r#type: if video {
+                OBS_ENCODER_VIDEO
+            } else {
+                OBS_ENCODER_AUDIO
+            },
+            keyframe: video,
+            dts_usec,
+            encoder: if video {
+                f.video_encoders[0]
+            } else {
+                f.audio_encoders[0]
+            },
+            ..encoder_packet::default()
+        };
+        let mut time = encoder_packet_time {
+            pts: dts_usec,
+            ..encoder_packet_time::default()
+        };
+        let time = if video {
+            &raw mut time
+        } else {
+            ptr::null_mut()
+        };
+        // SAFETY: a live fixture, a valid packet of its encoder and its time.
+        unsafe {
+            if c {
+                oracle_interleave_packets(o, (&raw mut pkt).cast(), time.cast());
+            } else {
+                interleave_packets(o, &raw mut pkt, time);
+            }
+        }
+    }
+}
+
+/// One output's whole life: what it sent and what it still held at the end.
+/// Every other output goes away with its packets queued.
+fn workload_life(c: bool, output: i64, packets: usize) -> (Vec<i64>, Vec<i64>) {
+    let mut sent = Vec::new();
+    let mut f = workload_output(&mut sent);
+    feed_workload(&mut f, c, output, packets);
+    let held = queued_dts(&f);
+    if output % 2 == 0 {
+        let o = f.ptr();
+        // SAFETY: a live fixture that nothing else uses.
+        unsafe {
+            if c {
+                oracle_free_packets(o);
+            } else {
+                free_packets(o);
+            }
+        }
+        assert!(f.packets().is_empty());
+        assert!(!f.queue_order.known, "a freed queue has no order");
+    }
+    drop(f);
+    (sent, held)
+}
+
+/// Four outputs on four threads: each sends its packets as the C does while
+/// the others run, go away and are replaced by new ones (#7449).
+#[test]
+fn four_outputs_on_four_threads_match_c() {
+    let start = std::sync::Barrier::new(4);
+    std::thread::scope(|s| {
+        for output in 0..WORKLOAD_OUTPUTS {
+            let start = &start;
+            s.spawn(move || {
+                start.wait();
+                // The first output's memory is free for a later one, on this
+                // thread or another.
+                for packets in [WORKLOAD_PACKETS, 500, 500] {
+                    let (sent, held) = workload_life(false, output, packets);
+                    assert!(sent.is_sorted(), "output {output}");
+                    assert!(sent.len() > packets / 2, "output {output}: {}", sent.len());
+                    assert_eq!((sent, held), workload_life(true, output, packets));
+                }
+            });
+        }
+    });
+}
+
+/// Time per packet with one output and with four on four threads (#7449).
+/// Informational: it asserts nothing about time. Build it with
+/// `--config profile.dev.package.obs-output.opt-level=3` and the same for
+/// `obs-util`: only the interleaver needs optimizing.
+#[test]
+#[ignore = "manual benchmark; run with -- --ignored --nocapture"]
+fn four_outputs_benchmark() {
+    const ROUNDS: usize = 31;
+    for outputs in [1, WORKLOAD_OUTPUTS] {
+        let mut rounds: Vec<u128> = (0..ROUNDS)
+            .map(|_| {
+                let start = std::sync::Barrier::new(usize::try_from(outputs).unwrap());
+                std::thread::scope(|s| {
+                    let threads: Vec<_> = (0..outputs)
+                        .map(|output| {
+                            let start = &start;
+                            s.spawn(move || {
+                                let mut sent = Vec::with_capacity(WORKLOAD_PACKETS);
+                                let mut f = workload_output(&mut sent);
+                                start.wait();
+                                let begin = std::time::Instant::now();
+                                feed_workload(&mut f, false, output, WORKLOAD_PACKETS);
+                                begin.elapsed().as_nanos()
+                            })
+                        })
+                        .collect();
+                    // The slowest output's time per packet.
+                    threads
+                        .into_iter()
+                        .map(|t| t.join().expect("a workload thread"))
+                        .max()
+                        .expect("at least one output")
+                        / WORKLOAD_PACKETS as u128
+                })
+            })
+            .collect();
+        rounds.sort_unstable();
+        println!(
+            "{outputs} output(s), {WORKLOAD_PACKETS} packets each: median {} ns/packet, \
+             min {}, max {} ({ROUNDS} rounds)",
+            rounds[ROUNDS / 2],
+            rounds[0],
+            rounds[ROUNDS - 1]
+        );
+    }
 }

@@ -121,7 +121,7 @@ void oracle_output_interleave_apply_ept_offsets(struct obs_output *output)
  * rust/obs-c-oracle/src/output_interleave.rs. */
 enum {
 	ORACLE_OUTPUT_INTERLEAVE_VALUE_COUNT = 9,
-	ORACLE_OUTPUT_INTERLEAVE_LAYOUT_COUNT = 69,
+	ORACLE_OUTPUT_INTERLEAVE_LAYOUT_COUNT = 76,
 };
 
 int64_t oracle_output_interleave_value(size_t which);
@@ -195,6 +195,13 @@ size_t oracle_output_interleave_layout(size_t which)
 		offsetof(struct obs_output_interleave_fields, name),
 		offsetof(struct obs_output_interleave_fields, delivered_packet),
 		offsetof(struct obs_output_interleave_fields, profiler),
+		offsetof(struct obs_output_interleave_fields, queue_order),
+		sizeof(struct obs_output_queue_order),
+		_Alignof(struct obs_output_queue_order),
+		offsetof(struct obs_output_queue_order, array),
+		offsetof(struct obs_output_queue_order, num),
+		offsetof(struct obs_output_queue_order, known),
+		offsetof(struct obs_output_queue_order, sorted),
 		sizeof(struct obs_output_caption_track_fields),
 		_Alignof(struct obs_output_caption_track_fields),
 		offsetof(struct obs_output_caption_track_fields, caption_mutex),
