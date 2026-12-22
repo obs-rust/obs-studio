@@ -202,6 +202,9 @@ static bool load_lua_script(struct obs_lua_script *data)
 fail:
 	if (script) {
 		lua_settop(script, 0);
+		/* A failed load must not leave descriptors from a state that is
+		 * about to close reusable (#7458 review). */
+		data->swig_cache_num = 0;
 		pthread_mutex_unlock(&data->mutex);
 	}
 
@@ -1221,6 +1224,11 @@ void obs_lua_script_unload(obs_script_t *s)
 		remove_lua_obs_callback(cb);
 		cb = next;
 	}
+
+	/* The cached descriptors belong to the interpreter about to close: a
+	 * reload can hand this wrapper a new state at the same address, so the
+	 * cache must not survive the close (#7458 review). */
+	data->swig_cache_num = 0;
 
 	pthread_mutex_unlock(&data->mutex);
 
