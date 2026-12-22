@@ -1356,6 +1356,9 @@ void OBSBasic::applicationShutdown() noexcept
 	delete remux;
 
 	obs_display_remove_draw_callback(ui->preview->GetDisplay(), OBSBasic::RenderMain, this);
+	if (portraitPreview && portraitPreview->GetDisplay()) {
+		obs_display_remove_draw_callback(portraitPreview->GetDisplay(), OBSBasic::RenderPortraitPreview, this);
+	}
 
 	obs_enter_graphics();
 	gs_vertexbuffer_destroy(box);
@@ -1920,6 +1923,9 @@ void OBSBasic::closeWindow()
 	ui->preview->DestroyDisplay();
 	if (program) {
 		program->DestroyDisplay();
+	}
+	if (portraitPreview) {
+		portraitPreview->DestroyDisplay();
 	}
 
 	StopVirtualCamForShutdown(outputHandler.get());
