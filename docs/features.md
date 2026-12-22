@@ -1788,6 +1788,12 @@ area.
   *macOS*, pending merge. Issue
   [#6188](https://github.com/obs-rust/obs-studio/issues/6188), upstream
   [obsproject/obs-studio#14124](https://github.com/obsproject/obs-studio/issues/14124).
+- A Window Capture or Game Capture of a WPF app that matches by window class
+  finds its window again after the app restarts. WPF puts a new GUID in the
+  class name in every run, so the saved class never matched; it now falls
+  back to the title, as for Chrome and SDL windows. *Windows*, pending merge.
+  Upstream
+  [obsproject/obs-studio@2054086](https://github.com/obsproject/obs-studio/commit/2054086e1).
 
 ### Audio
 
