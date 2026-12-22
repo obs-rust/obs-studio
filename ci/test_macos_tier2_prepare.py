@@ -2,6 +2,8 @@
 """Linux preparation of the Cargo-native macOS contract (#5009, #5848)."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -58,6 +60,22 @@ class ExecutableTest(unittest.TestCase):
             self.run_with(f"{artifact}\n{artifact}\n")
         with self.assertRaisesRegex(RuntimeError, "boom"):
             self.run_with("", code=1)
+
+    def test_a_failed_build_shows_the_compiler_error(self):
+        """Cargo writes compiler errors to stdout with `json` and to stderr with `json-render-diagnostics`."""
+        error = "error[E0308]: mismatched types\n"
+        later = "Compiling another crate\n" * 400
+
+        def cargo(command, **_kwargs):
+            rendered = "--message-format=json-render-diagnostics" in command
+            return mock.Mock(stdout="" if rendered else json.dumps({"reason": "compiler-message", "message": {"rendered": error}}),
+                             stderr=(error if rendered else "") + later, returncode=101)
+
+        log = io.StringIO()
+        with mock.patch.object(prepare.subprocess, "run", side_effect=cargo), contextlib.redirect_stderr(log):
+            with self.assertRaises(RuntimeError):
+                prepare.test_executable(Path("/r"), {})
+        self.assertIn(error, log.getvalue())
 
 
 class AssertTest(unittest.TestCase):

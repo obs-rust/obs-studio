@@ -69,6 +69,22 @@ class ParallelFixtureTest(unittest.TestCase):
             self.assertEqual(index["signed"], signed)
             self.assertIs(index["complete"], True)
 
+    def test_a_failed_host_build_shows_the_compiler_error(self):
+        """The error is on stderr only with `json-render-diagnostics`, and in the log only when stderr is not captured."""
+        def run(command, **kwargs):
+            self.assertIn("--message-format=json-render-diagnostics", command)
+            self.assertFalse(kwargs.get("capture_output"))
+            self.assertIsNone(kwargs.get("stderr"))
+            raise subprocess.CalledProcessError(101, command)
+
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(fixtures.platform, "system", return_value="Linux"), \
+                patch.object(fixtures, "tool", return_value="tool"), \
+                patch.object(fixtures, "configure_swift"), \
+                patch.object(fixtures.subprocess, "run", side_effect=run):
+            with self.assertRaises(subprocess.CalledProcessError):
+                fixtures.prepare(Path(temporary), Path(temporary), {})
+
     def test_first_completed_failure_reports_its_output_and_cancels_pending_work(self):
         first, failed, pending = Future(), Future(), Future()
         failure = subprocess.CalledProcessError(7, ["app-tests", "--exact", "second"],
