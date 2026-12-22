@@ -322,6 +322,30 @@ void OBSBasic::CreateHotkeys()
 		MAKE_CALLBACK(basic.ui->contextContainer->isVisible(), basic.HideContextBar, "Hiding Context Bar"),
 		this, this);
 	LoadHotkeyPair(contextBarHotkeys, "OBSBasic.ShowContextBar", "OBSBasic.HideContextBar");
+
+	companionRecordingHotkeys = obs_hotkey_pair_register_frontend(
+		"OBSBasic.CompanionCanvas.StartRecording", Str("Basic.PortraitCanvas.Hotkeys.StartRecording"),
+		"OBSBasic.CompanionCanvas.StopRecording", Str("Basic.PortraitCanvas.Hotkeys.StopRecording"),
+		MAKE_CALLBACK(basic.outputHandler && !basic.outputHandler->CompanionRecordingActive() &&
+				      basic.GetEffectivePortraitCanvasConfig().enabled,
+			      basic.StartCompanionRecordingFromHotkey, "Starting companion recording"),
+		MAKE_CALLBACK(basic.outputHandler && basic.outputHandler->CompanionRecordingActive(),
+			      basic.StopCompanionRecordingFromHotkey, "Stopping companion recording"),
+		this, this);
+	LoadHotkeyPair(companionRecordingHotkeys, "OBSBasic.CompanionCanvas.StartRecording",
+		       "OBSBasic.CompanionCanvas.StopRecording");
+
+	companionStreamingHotkeys = obs_hotkey_pair_register_frontend(
+		"OBSBasic.CompanionCanvas.StartStreaming", Str("Basic.PortraitCanvas.Hotkeys.StartStreaming"),
+		"OBSBasic.CompanionCanvas.StopStreaming", Str("Basic.PortraitCanvas.Hotkeys.StopStreaming"),
+		MAKE_CALLBACK(basic.outputHandler && !basic.outputHandler->CompanionStreamingActive() &&
+				      basic.GetEffectivePortraitCanvasConfig().enabled,
+			      basic.StartCompanionStreamingFromHotkey, "Starting companion streaming"),
+		MAKE_CALLBACK(basic.outputHandler && basic.outputHandler->CompanionStreamingActive(),
+			      basic.StopCompanionStreamingFromHotkey, "Stopping companion streaming"),
+		this, this);
+	LoadHotkeyPair(companionStreamingHotkeys, "OBSBasic.CompanionCanvas.StartStreaming",
+		       "OBSBasic.CompanionCanvas.StopStreaming");
 #undef MAKE_CALLBACK
 
 	auto transition = [](void *handler_data, obs_hotkey_id, obs_hotkey_t *, bool pressed) {
@@ -379,6 +403,8 @@ void OBSBasic::ClearHotkeys()
 	obs_hotkey_pair_unregister(vcamHotkeys);
 	obs_hotkey_pair_unregister(togglePreviewHotkeys);
 	obs_hotkey_pair_unregister(contextBarHotkeys);
+	obs_hotkey_pair_unregister(companionRecordingHotkeys);
+	obs_hotkey_pair_unregister(companionStreamingHotkeys);
 	obs_hotkey_pair_unregister(togglePreviewProgramHotkeys);
 	obs_hotkey_unregister(forceStreamingStopHotkey);
 	obs_hotkey_unregister(transitionHotkey);

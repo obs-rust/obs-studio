@@ -47,24 +47,155 @@ OBSBasicPreview::~OBSBasicPreview()
 
 void OBSBasicPreview::Init()
 {
-	std::string effect_path;
-	GetDataFilePath("striped_line.effect", effect_path);
-
 	obs_enter_graphics();
-	stripedLineEffect = gs_effect_create_from_file(effect_path.c_str(), nullptr);
-	solidEffect = obs_get_base_effect(OBS_EFFECT_SOLID);
+	if (!stripedLineEffect) {
+		std::string effect_path;
+		GetDataFilePath("striped_line.effect", effect_path);
+		stripedLineEffect = gs_effect_create_from_file(effect_path.c_str(), nullptr);
+	}
+	if (!solidEffect) {
+		solidEffect = obs_get_base_effect(OBS_EFFECT_SOLID);
+	}
 	obs_leave_graphics();
 }
 
-vec2 OBSBasicPreview::GetMouseEventPos(QMouseEvent *event)
+void OBSBasicPreview::SetCanvasTarget(std::function<OBSCanvas()> canvasFn, std::function<OBSScene()> sceneFn,
+				      std::function<bool()> interactiveFn)
 {
+	isCompanionPreview = true;
+	canvasGetter = std::move(canvasFn);
+	sceneGetter = std::move(sceneFn);
+	interactivePredicate = std::move(interactiveFn);
+	SetCompanionDevicePixelRatio(static_cast<float>(devicePixelRatioF()));
+}
+
+float OBSBasicPreview::GetPreviewDevicePixelRatio() const
+{
+	if (isCompanionPreview) {
+		const float cached = companionDpr.load(std::memory_order_relaxed);
+		return cached > 0.0f ? cached : 1.0f;
+	}
+	return OBSBasic::Get()->GetDevicePixelRatio();
+}
+
+void OBSBasicPreview::ResetInteractionState()
+{
+	if (stretchGroup) {
+		obs_sceneitem_defer_group_resize_end(stretchGroup);
+	}
+	stretchItem = nullptr;
+	stretchGroup = nullptr;
+	stretchHandle = ItemHandle::None;
+	wrapper = nullptr;
+	mouseDown = false;
+	mouseMoved = false;
+	mouseOverItems = false;
+	cropping = false;
+	selectionBox = false;
+	changed = false;
+	{
+		std::lock_guard<std::mutex> lock(selectMutex);
+		hoveredPreviewItems.clear();
+		selectedItems.clear();
+		snapGuides.clear();
+	}
+	unsetCursor();
+}
+
+bool OBSBasicPreview::IsInteractiveEnabled() const
+{
+	if (locked) {
+		return false;
+	}
+	if (isCompanionPreview && interactivePredicate) {
+		return interactivePredicate();
+	}
+	return true;
+}
+
+OBSScene OBSBasicPreview::GetTargetScene() const
+{
+	if (isCompanionPreview) {
+		return sceneGetter ? sceneGetter() : nullptr;
+	}
 	OBSBasic *main = OBSBasic::Get();
-	float pixelRatio = main->GetDevicePixelRatio();
-	float scale = pixelRatio / main->previewScale;
+	return main ? main->GetCurrentScene() : nullptr;
+}
+
+bool OBSBasicPreview::GetTargetVideoInfo(obs_video_info &ovi) const
+{
+	if (isCompanionPreview) {
+		OBSCanvas canvas = canvasGetter ? canvasGetter() : nullptr;
+		return canvas && obs_canvas_get_video_info(canvas, &ovi);
+	}
+	return obs_get_video_info(&ovi);
+}
+
+int OBSBasicPreview::GetPreviewX() const
+{
+	if (isCompanionPreview) {
+		std::lock_guard<std::mutex> lock(viewportMutex);
+		return targetPreviewX;
+	}
+	return OBSBasic::Get()->previewX;
+}
+
+int OBSBasicPreview::GetPreviewY() const
+{
+	if (isCompanionPreview) {
+		std::lock_guard<std::mutex> lock(viewportMutex);
+		return targetPreviewY;
+	}
+	return OBSBasic::Get()->previewY;
+}
+
+int OBSBasicPreview::GetPreviewCX() const
+{
+	if (isCompanionPreview) {
+		std::lock_guard<std::mutex> lock(viewportMutex);
+		return targetPreviewCX;
+	}
+	return OBSBasic::Get()->previewCX;
+}
+
+int OBSBasicPreview::GetPreviewCY() const
+{
+	if (isCompanionPreview) {
+		std::lock_guard<std::mutex> lock(viewportMutex);
+		return targetPreviewCY;
+	}
+	return OBSBasic::Get()->previewCY;
+}
+
+float OBSBasicPreview::GetPreviewScale() const
+{
+	if (isCompanionPreview) {
+		std::lock_guard<std::mutex> lock(viewportMutex);
+		return targetPreviewScale;
+	}
+	return OBSBasic::Get()->previewScale;
+}
+
+vec2 OBSBasicPreview::GetMouseEventPos(QMouseEvent *event) const
+{
+	const float pixelRatio = GetPreviewDevicePixelRatio();
 	QPoint qtPos = event->pos();
 	vec2 pos;
-	vec2_set(&pos, (static_cast<float>(qtPos.x()) - static_cast<float>(main->previewX) / pixelRatio) * scale,
-		 (static_cast<float>(qtPos.y()) - static_cast<float>(main->previewY) / pixelRatio) * scale);
+	if (isCompanionPreview) {
+		CompanionPreviewViewport vp;
+		{
+			std::lock_guard<std::mutex> lock(viewportMutex);
+			vp.x = targetPreviewX;
+			vp.y = targetPreviewY;
+			vp.scale = targetPreviewScale;
+		}
+		CompanionScreenToCanvasPos(static_cast<float>(qtPos.x()), static_cast<float>(qtPos.y()), pixelRatio, vp,
+					   pos.x, pos.y);
+		return pos;
+	}
+	float scale = pixelRatio / GetPreviewScale();
+	vec2_set(&pos, (static_cast<float>(qtPos.x()) - static_cast<float>(GetPreviewX()) / pixelRatio) * scale,
+		 (static_cast<float>(qtPos.y()) - static_cast<float>(GetPreviewY()) / pixelRatio) * scale);
 
 	return pos;
 }
@@ -174,13 +305,13 @@ static vec3 GetTransformedPos(float x, float y, const matrix4 &mat)
 	return result;
 }
 
-static inline vec2 GetOBSScreenSize()
+vec2 OBSBasicPreview::GetCanvasScreenSize() const
 {
 	obs_video_info ovi;
 	vec2 size;
 	vec2_zero(&size);
 
-	if (obs_get_video_info(&ovi)) {
+	if (GetTargetVideoInfo(ovi)) {
 		size.x = float(ovi.base_width);
 		size.y = float(ovi.base_height);
 	}
@@ -190,13 +321,13 @@ static inline vec2 GetOBSScreenSize()
 
 void OBSBasicPreview::addSnapGuide(SnapGuide guide)
 {
+	std::lock_guard<std::mutex> lock(selectMutex);
 	snapGuides.push_back(guide);
 }
 
 vec3 OBSBasicPreview::GetSnapOffset(const vec3 &tl, const vec3 &br)
 {
-	OBSBasic *main = OBSBasic::Get();
-	vec2 screenSize = GetOBSScreenSize();
+	vec2 screenSize = GetCanvasScreenSize();
 	vec3 clampOffset;
 
 	vec3_zero(&clampOffset);
@@ -210,7 +341,7 @@ vec3 OBSBasicPreview::GetSnapOffset(const vec3 &tl, const vec3 &br)
 	const bool centerSnap = config_get_bool(App()->GetUserConfig(), "BasicWindow", "CenterSnapping");
 
 	const float clampDist = static_cast<float>(
-		config_get_double(App()->GetUserConfig(), "BasicWindow", "SnapDistance") / main->previewScale);
+		config_get_double(App()->GetUserConfig(), "BasicWindow", "SnapDistance") / GetPreviewScale());
 	const float centerX = br.x - (br.x - tl.x) / 2.0f;
 	const float centerY = br.y - (br.y - tl.y) / 2.0f;
 
@@ -220,7 +351,7 @@ vec3 OBSBasicPreview::GetSnapOffset(const vec3 &tl, const vec3 &br)
 			vec2 startPoint{0, 0};
 			vec2 endPoint{0, screenSize.y};
 			SnapGuide guide{startPoint, endPoint};
-			main->addSnapGuide(guide);
+			addSnapGuide(guide);
 		}
 
 		// Right screen edge.
@@ -228,7 +359,7 @@ vec3 OBSBasicPreview::GetSnapOffset(const vec3 &tl, const vec3 &br)
 			vec2 startPoint{screenSize.x, 0};
 			vec2 endPoint{screenSize.x, screenSize.y};
 			SnapGuide guide{startPoint, endPoint};
-			main->addSnapGuide(guide);
+			addSnapGuide(guide);
 		}
 
 		// Top screen edge.
@@ -236,7 +367,7 @@ vec3 OBSBasicPreview::GetSnapOffset(const vec3 &tl, const vec3 &br)
 			vec2 startPoint{0, 0};
 			vec2 endPoint{screenSize.x, 0};
 			SnapGuide guide{startPoint, endPoint};
-			main->addSnapGuide(guide);
+			addSnapGuide(guide);
 		}
 
 		// Bottom screen edge.
@@ -244,7 +375,7 @@ vec3 OBSBasicPreview::GetSnapOffset(const vec3 &tl, const vec3 &br)
 			vec2 startPoint{0, screenSize.y};
 			vec2 endPoint{screenSize.x, screenSize.y};
 			SnapGuide guide{startPoint, endPoint};
-			main->addSnapGuide(guide);
+			addSnapGuide(guide);
 		}
 	}
 
@@ -257,7 +388,7 @@ vec3 OBSBasicPreview::GetSnapOffset(const vec3 &tl, const vec3 &br)
 			vec2 startPoint{screenSize.x / 2.0f, 0};
 			vec2 endPoint{screenSize.x / 2.0f, screenSize.y};
 			SnapGuide guide{startPoint, endPoint};
-			main->addSnapGuide(guide);
+			addSnapGuide(guide);
 		}
 
 		// Vertical center.
@@ -268,18 +399,16 @@ vec3 OBSBasicPreview::GetSnapOffset(const vec3 &tl, const vec3 &br)
 			vec2 startPoint{0, screenSize.y / 2.0f};
 			vec2 endPoint{screenSize.x, screenSize.y / 2.0f};
 			SnapGuide guide{startPoint, endPoint};
-			main->addSnapGuide(guide);
+			addSnapGuide(guide);
 		}
 	}
 
 	return clampOffset;
 }
 
-OBSSceneItem OBSBasicPreview::GetItemAtPos(const vec2 &pos, bool selectBelow)
+OBSSceneItem OBSBasicPreview::GetItemAtPos(const vec2 &pos, bool selectBelow) const
 {
-	OBSBasic *main = OBSBasic::Get();
-
-	OBSScene scene = main->GetCurrentScene();
+	OBSScene scene = GetTargetScene();
 	if (!scene) {
 		return OBSSceneItem();
 	}
@@ -333,11 +462,9 @@ static bool CheckItemSelected(obs_scene_t * /* scene */, obs_sceneitem_t *item, 
 	return true;
 }
 
-bool OBSBasicPreview::SelectedAtPos(const vec2 &pos)
+bool OBSBasicPreview::SelectedAtPos(const vec2 &pos) const
 {
-	OBSBasic *main = OBSBasic::Get();
-
-	OBSScene scene = main->GetCurrentScene();
+	OBSScene scene = GetTargetScene();
 	if (!scene) {
 		return false;
 	}
@@ -502,14 +629,12 @@ static vec2 GetItemSize(obs_sceneitem_t *item)
 
 void OBSBasicPreview::GetStretchHandleData(const vec2 &pos, bool ignoreGroup)
 {
-	OBSBasic *main = OBSBasic::Get();
-
-	OBSScene scene = main->GetCurrentScene();
+	OBSScene scene = GetTargetScene();
 	if (!scene) {
 		return;
 	}
 
-	float scale = main->previewScale / main->GetDevicePixelRatio();
+	float scale = GetPreviewScale() / GetPreviewDevicePixelRatio();
 	vec2 scaled_pos = pos;
 	vec2_divf(&scaled_pos, &scaled_pos, scale);
 	HandleFindData findData(scaled_pos, scale);
@@ -562,7 +687,7 @@ void OBSBasicPreview::GetStretchHandleData(const vec2 &pos, bool ignoreGroup)
 
 void OBSBasicPreview::keyPressEvent(QKeyEvent *event)
 {
-	if (!IsFixedScaling() || event->isAutoRepeat()) {
+	if (isCompanionPreview || !IsFixedScaling() || event->isAutoRepeat()) {
 		OBSQTDisplay::keyPressEvent(event);
 		return;
 	}
@@ -596,7 +721,7 @@ void OBSBasicPreview::keyReleaseEvent(QKeyEvent *event)
 
 void OBSBasicPreview::wheelEvent(QWheelEvent *event)
 {
-	if (scrollMode && IsFixedScaling()) {
+	if (!isCompanionPreview && scrollMode && IsFixedScaling()) {
 		const int delta = event->angleDelta().y();
 		if (delta != 0) {
 			if (delta > 0) {
@@ -626,15 +751,22 @@ void OBSBasicPreview::mousePressEvent(QMouseEvent *event)
 		setCursor(Qt::ArrowCursor);
 	}
 
-	if (locked) {
+	if (!IsInteractiveEnabled()) {
 		OBSQTDisplay::mousePressEvent(event);
 		return;
 	}
 
-	OBSBasic *main = OBSBasic::Get();
-	float pixelRatio = main->GetDevicePixelRatio();
-	float x = static_cast<float>(pos.x()) - static_cast<float>(main->previewX) / pixelRatio;
-	float y = static_cast<float>(pos.y()) - static_cast<float>(main->previewY) / pixelRatio;
+	OBSScene scene = GetTargetScene();
+	if (!scene) {
+		OBSQTDisplay::mousePressEvent(event);
+		return;
+	}
+	if (isCompanionPreview) {
+		SetCompanionDevicePixelRatio(static_cast<float>(devicePixelRatioF()));
+	}
+	float pixelRatio = GetPreviewDevicePixelRatio();
+	float x = static_cast<float>(pos.x()) - static_cast<float>(GetPreviewX()) / pixelRatio;
+	float y = static_cast<float>(pos.y()) - static_cast<float>(GetPreviewY()) / pixelRatio;
 	Qt::KeyboardModifiers modifiers = QGuiApplication::keyboardModifiers();
 	bool altDown = (modifiers & Qt::AltModifier);
 	bool shiftDown = (modifiers & Qt::ShiftModifier);
@@ -663,7 +795,7 @@ void OBSBasicPreview::mousePressEvent(QMouseEvent *event)
 		vec2 s;
 		SceneFindBoxData findData(s, s);
 
-		obs_scene_enum_items(main->GetCurrentScene(), FindSelected, &findData);
+		obs_scene_enum_items(scene, FindSelected, &findData);
 
 		std::lock_guard<std::mutex> lock(selectMutex);
 		selectedItems = findData.sceneItems;
@@ -672,7 +804,7 @@ void OBSBasicPreview::mousePressEvent(QMouseEvent *event)
 	vec2_set(&startPos, x, y);
 	GetStretchHandleData(startPos, false);
 
-	vec2_divf(&startPos, &startPos, main->previewScale / pixelRatio);
+	vec2_divf(&startPos, &startPos, GetPreviewScale() / pixelRatio);
 	startPos.x = std::round(startPos.x);
 	startPos.y = std::round(startPos.y);
 
@@ -680,7 +812,7 @@ void OBSBasicPreview::mousePressEvent(QMouseEvent *event)
 	vec2_zero(&lastMoveOffset);
 
 	mousePos = startPos;
-	wrapper = obs_scene_save_transform_states(main->GetCurrentScene(), true);
+	wrapper = obs_scene_save_transform_states(scene, true);
 	changed = false;
 }
 
@@ -764,9 +896,10 @@ static bool preview_select_one(obs_scene_t * /* scene */, obs_sceneitem_t *item,
 
 void OBSBasicPreview::DoSelect(const vec2 &pos)
 {
-	OBSBasic *main = OBSBasic::Get();
-
-	OBSScene scene = main->GetCurrentScene();
+	OBSScene scene = GetTargetScene();
+	if (!scene) {
+		return;
+	}
 	OBSSceneItem item = GetItemAtPos(pos, true);
 
 	obs_scene_enum_items(scene, preview_select_one, (obs_sceneitem_t *)item);
@@ -800,7 +933,8 @@ void OBSBasicPreview::mouseReleaseEvent(QMouseEvent *event)
 		setCursor(Qt::OpenHandCursor);
 	}
 
-	if (locked) {
+	if (!IsInteractiveEnabled()) {
+		ResetInteractionState();
 		OBSQTDisplay::mouseReleaseEvent(event);
 		return;
 	}
@@ -862,9 +996,26 @@ void OBSBasicPreview::mouseReleaseEvent(QMouseEvent *event)
 		snapGuides.clear();
 	}
 
-	OBSDataAutoRelease rwrapper = obs_scene_save_transform_states(main->GetCurrentScene(), true);
+	OBSScene scene = GetTargetScene();
+	OBSDataAutoRelease rwrapper = scene ? obs_scene_save_transform_states(scene, true) : nullptr;
 
-	auto undo_redo = [](const std::string &jsonStr) {
+	const bool companion = isCompanionPreview;
+	obs_source_t *sceneSource = scene ? obs_scene_get_source(scene) : nullptr;
+	const std::string targetSceneUuid = (sceneSource && obs_source_get_uuid(sceneSource))
+						    ? std::string(obs_source_get_uuid(sceneSource))
+						    : std::string();
+	auto undo_redo = [companion, targetSceneUuid](const std::string &jsonStr) {
+		if (companion) {
+			if (!targetSceneUuid.empty()) {
+				OBSSourceAutoRelease source = obs_get_source_by_uuid(targetSceneUuid.c_str());
+				if (source) {
+					OBSBasic::Get()->SetCurrentPortraitScene(obs_scene_from_source(source.Get()));
+				}
+			}
+			obs_scene_load_transform_states(jsonStr.c_str());
+			OBSBasic::Get()->SaveProject();
+			return;
+		}
 		OBSDataAutoRelease dat = obs_data_create_from_json(jsonStr.c_str());
 		OBSSourceAutoRelease source = obs_get_source_by_uuid(obs_data_get_string(dat, "scene_uuid"));
 		OBSBasic::Get()->SetCurrentScene(source.Get(), true);
@@ -872,13 +1023,15 @@ void OBSBasicPreview::mouseReleaseEvent(QMouseEvent *event)
 		obs_scene_load_transform_states(jsonStr.c_str());
 	};
 
-	if (wrapper && rwrapper) {
+	if (wrapper && rwrapper && scene && sceneSource) {
 		std::string undo_data(obs_data_get_json(wrapper));
 		std::string redo_data(obs_data_get_json(rwrapper));
 		if (changed && undo_data.compare(redo_data) != 0) {
-			main->undo_s.add_action(
-				QTStr("Undo.Transform").arg(obs_source_get_name(main->GetCurrentSceneSource())),
-				undo_redo, undo_redo, undo_data, redo_data);
+			main->undo_s.add_action(QTStr("Undo.Transform").arg(obs_source_get_name(sceneSource)),
+						undo_redo, undo_redo, undo_data, redo_data);
+			if (isCompanionPreview) {
+				main->SaveProject();
+			}
 		}
 	}
 
@@ -944,6 +1097,8 @@ static bool AddItemBounds(obs_scene_t * /* scene */, obs_sceneitem_t *item, void
 }
 
 struct OffsetData {
+	OBSBasicPreview *preview = nullptr;
+	vec2 screenSize{};
 	float clampDist;
 	vec3 tl, br, offset;
 
@@ -963,7 +1118,6 @@ struct OffsetData {
 
 static bool GetSourceSnapOffset(obs_scene_t * /* scene */, obs_sceneitem_t *item, void *param)
 {
-	OBSBasic *main = OBSBasic::Get();
 	OffsetData *data = static_cast<OffsetData *>(param);
 
 	if (obs_sceneitem_selected(item)) {
@@ -994,7 +1148,7 @@ static bool GetSourceSnapOffset(obs_scene_t * /* scene */, obs_sceneitem_t *item
 		}
 	}
 
-	const auto screen = GetOBSScreenSize();
+	const auto screen = data->screenSize;
 
 	QRectF moveRect{data->left(), data->top(), data->right() - data->left(), data->bottom() - data->top()};
 	QRectF itemRect{tl.x, tl.y, br.x - tl.x, br.y - tl.y};
@@ -1037,22 +1191,22 @@ static bool GetSourceSnapOffset(obs_scene_t * /* scene */, obs_sceneitem_t *item
 
 	if (tryEdgeSnapForOffset(movingEdge.x, itemEdge.x, data->clampDist, data->offset.x)) {
 		SnapGuide guide{{itemEdge.x, 0.0f}, {itemEdge.x, screen.y}};
-		main->addSnapGuide(guide);
+		data->preview->addSnapGuide(guide);
 	} else if (tryEdgeSnapForOffset(static_cast<float>(moveRect.center().x()),
 					static_cast<float>(itemRect.center().x()), data->clampDist, data->offset.x)) {
 		float itemCenterX = static_cast<float>(itemRect.center().x());
 		SnapGuide guide{{itemCenterX, 0.0f}, {itemCenterX, screen.y}};
-		main->addSnapGuide(guide);
+		data->preview->addSnapGuide(guide);
 	}
 
 	if (tryEdgeSnapForOffset(movingEdge.y, itemEdge.y, data->clampDist, data->offset.y)) {
 		SnapGuide guide{{0.0f, itemEdge.y}, {screen.x, itemEdge.y}};
-		main->addSnapGuide(guide);
+		data->preview->addSnapGuide(guide);
 	} else if (tryEdgeSnapForOffset(static_cast<float>(moveRect.center().y()),
 					static_cast<float>(itemRect.center().y()), data->clampDist, data->offset.y)) {
 		float itemCenterY = static_cast<float>(itemRect.center().y());
 		SnapGuide guide{{0.0f, itemCenterY}, {screen.x, itemCenterY}};
-		main->addSnapGuide(guide);
+		data->preview->addSnapGuide(guide);
 	}
 
 	return true;
@@ -1060,8 +1214,10 @@ static bool GetSourceSnapOffset(obs_scene_t * /* scene */, obs_sceneitem_t *item
 
 void OBSBasicPreview::SnapItemMovement(vec2 &offset)
 {
-	OBSBasic *main = OBSBasic::Get();
-	OBSScene scene = main->GetCurrentScene();
+	OBSScene scene = GetTargetScene();
+	if (!scene) {
+		return;
+	}
 
 	SelectedItemBounds data;
 	obs_scene_enum_items(scene, AddItemBounds, &data);
@@ -1085,9 +1241,11 @@ void OBSBasicPreview::SnapItemMovement(vec2 &offset)
 	}
 
 	const float clampDist = static_cast<float>(
-		config_get_double(App()->GetUserConfig(), "BasicWindow", "SnapDistance") / main->previewScale);
+		config_get_double(App()->GetUserConfig(), "BasicWindow", "SnapDistance") / GetPreviewScale());
 
 	OffsetData offsetData;
+	offsetData.preview = this;
+	offsetData.screenSize = GetCanvasScreenSize();
 	offsetData.clampDist = clampDist;
 	offsetData.tl = data.tl;
 	offsetData.br = data.br;
@@ -1138,8 +1296,10 @@ static bool move_items(obs_scene_t * /* scene */, obs_sceneitem_t *item, void *p
 void OBSBasicPreview::MoveItems(const vec2 &pos)
 {
 	Qt::KeyboardModifiers modifiers = QGuiApplication::keyboardModifiers();
-	OBSBasic *main = OBSBasic::Get();
-	OBSScene scene = main->GetCurrentScene();
+	OBSScene scene = GetTargetScene();
+	if (!scene) {
+		return;
+	}
 
 	vec2 offset, moveOffset;
 	vec2_sub(&offset, &pos, &startPos);
@@ -1315,9 +1475,7 @@ static bool FindItemsInBox(obs_scene_t * /* scene */, obs_sceneitem_t *item, voi
 
 void OBSBasicPreview::BoxItems(const vec2 &boxStart, const vec2 &pos)
 {
-	OBSBasic *main = OBSBasic::Get();
-
-	OBSScene scene = main->GetCurrentScene();
+	OBSScene scene = GetTargetScene();
 	if (!scene) {
 		return;
 	}
@@ -1668,8 +1826,8 @@ void OBSBasicPreview::StretchItem(const vec2 &pos)
 
 void OBSBasicPreview::RotateItem(const vec2 &pos)
 {
-	OBSBasic *main = OBSBasic::Get();
-	OBSScene scene = main->GetCurrentScene();
+	OBSScene scene = GetTargetScene();
+	(void)scene;
 	Qt::KeyboardModifiers modifiers = QGuiApplication::keyboardModifiers();
 	bool shiftDown = (modifiers & Qt::ShiftModifier);
 	bool ctrlDown = (modifiers & Qt::ControlModifier);
@@ -1732,7 +1890,7 @@ void OBSBasicPreview::mouseMoveEvent(QMouseEvent *event)
 		return;
 	}
 
-	if (locked) {
+	if (!IsInteractiveEnabled()) {
 		return;
 	}
 
@@ -1749,7 +1907,10 @@ void OBSBasicPreview::mouseMoveEvent(QMouseEvent *event)
 		pos.x = std::round(pos.x);
 		pos.y = std::round(pos.y);
 
-		snapGuides.clear();
+		{
+			std::lock_guard<std::mutex> lock(selectMutex);
+			snapGuides.clear();
+		}
 
 		if (stretchHandle != ItemHandle::None) {
 			if (obs_sceneitem_locked(stretchItem)) {
@@ -1758,8 +1919,8 @@ void OBSBasicPreview::mouseMoveEvent(QMouseEvent *event)
 
 			selectionBox = false;
 
-			OBSScene scene = main->GetCurrentScene();
-			obs_sceneitem_t *group = obs_sceneitem_get_group(scene, stretchItem);
+			OBSScene scene = GetTargetScene();
+			obs_sceneitem_t *group = scene ? obs_sceneitem_get_group(scene, stretchItem) : nullptr;
 			if (group) {
 				vec3 group_pos;
 				vec3_set(&group_pos, pos.x, pos.y, 0.0f);
@@ -1803,10 +1964,12 @@ void OBSBasicPreview::mouseMoveEvent(QMouseEvent *event)
 
 		if (!mouseMoved && hoveredPreviewItems.size() > 0) {
 			mousePos = pos;
-			OBSBasic *obsBasic = OBSBasic::Get();
-			float scale = obsBasic->GetDevicePixelRatio();
-			float x = static_cast<float>(qtPos.x()) - static_cast<float>(obsBasic->previewX) / scale;
-			float y = static_cast<float>(qtPos.y()) - static_cast<float>(obsBasic->previewY) / scale;
+			if (isCompanionPreview) {
+				SetCompanionDevicePixelRatio(static_cast<float>(devicePixelRatioF()));
+			}
+			float scale = GetPreviewDevicePixelRatio();
+			float x = static_cast<float>(qtPos.x()) - static_cast<float>(GetPreviewX()) / scale;
+			float y = static_cast<float>(qtPos.y()) - static_cast<float>(GetPreviewY()) / scale;
 			vec2_set(&startPos, x, y);
 			updateCursor = true;
 		}
@@ -1821,6 +1984,12 @@ void OBSBasicPreview::mouseMoveEvent(QMouseEvent *event)
 
 void OBSBasicPreview::leaveEvent(QEvent *)
 {
+	if (!mouseDown) {
+		stretchItem = nullptr;
+		stretchGroup = nullptr;
+		stretchHandle = ItemHandle::None;
+		unsetCursor();
+	}
 	std::lock_guard<std::mutex> lock(selectMutex);
 	if (!selectionBox) {
 		hoveredPreviewItems.clear();
@@ -2301,16 +2470,25 @@ bool OBSBasicPreview::DrawSelectionBox(float x1, float y1, float x2, float y2, g
 
 void OBSBasicPreview::DrawSnapGuides()
 {
-	if (snapGuides.empty()) {
+	if (!IsInteractiveEnabled()) {
 		return;
 	}
 
-	OBSBasic *main = OBSBasic::Get();
+	std::vector<SnapGuide> guidesCopy;
+	{
+		std::lock_guard<std::mutex> lock(selectMutex);
+		if (snapGuides.empty()) {
+			return;
+		}
+		guidesCopy = snapGuides;
+	}
+
+	const float previewScale = GetPreviewScale();
 
 	vec2 viewport;
-	vec2_set(&viewport, static_cast<float>(main->previewCX), static_cast<float>(main->previewCY));
+	vec2_set(&viewport, static_cast<float>(GetPreviewCX()), static_cast<float>(GetPreviewCY()));
 
-	float pixelRatio = main->GetDevicePixelRatio();
+	float pixelRatio = GetPreviewDevicePixelRatio();
 
 	matrix4 transform;
 	matrix4_identity(&transform);
@@ -2331,14 +2509,14 @@ void OBSBasicPreview::DrawSnapGuides()
 	gs_matrix_push();
 	gs_matrix_mul(&transform);
 
-	for (const SnapGuide &guide : snapGuides) {
+	for (const SnapGuide &guide : guidesCopy) {
 		vec2 start, end;
 
 		vec2_div(&start, &guide.start, &viewport);
 		vec2_div(&end, &guide.end, &viewport);
 
-		vec2_mulf(&start, &start, main->previewScale);
-		vec2_mulf(&end, &end, main->previewScale);
+		vec2_mulf(&start, &start, previewScale);
+		vec2_mulf(&end, &end, previewScale);
 
 		DrawLine(start.x, start.y, end.x, end.y, HANDLE_RADIUS * pixelRatio / 2, viewport);
 	}
@@ -2353,7 +2531,7 @@ void OBSBasicPreview::DrawSnapGuides()
 
 void OBSBasicPreview::DrawOverflow()
 {
-	if (locked) {
+	if (!IsInteractiveEnabled()) {
 		return;
 	}
 
@@ -2369,13 +2547,12 @@ void OBSBasicPreview::DrawOverflow()
 		overflow = gs_texture_create_from_file(path.c_str());
 	}
 
-	OBSBasic *main = OBSBasic::Get();
-
-	OBSScene scene = main->GetCurrentScene();
+	OBSScene scene = GetTargetScene();
+	const float previewScale = GetPreviewScale();
 
 	if (scene) {
 		gs_matrix_push();
-		gs_matrix_scale3f(main->previewScale, main->previewScale, 1.0f);
+		gs_matrix_scale3f(previewScale, previewScale, 1.0f);
 		obs_scene_enum_items(scene, DrawSelectedOverflow, this);
 		gs_matrix_pop();
 	}
@@ -2387,19 +2564,18 @@ void OBSBasicPreview::DrawOverflow()
 
 void OBSBasicPreview::DrawSceneEditing()
 {
-	if (locked) {
+	if (!IsInteractiveEnabled()) {
 		return;
 	}
 
 	GS_DEBUG_MARKER_BEGIN(GS_DEBUG_COLOR_DEFAULT, "DrawSceneEditing");
 
-	OBSBasic *main = OBSBasic::Get();
-
-	OBSScene scene = main->GetCurrentScene();
+	OBSScene scene = GetTargetScene();
+	const float previewScale = GetPreviewScale();
 
 	if (scene) {
 		gs_matrix_push();
-		gs_matrix_scale3f(main->previewScale, main->previewScale, 1.0f);
+		gs_matrix_scale3f(previewScale, previewScale, 1.0f);
 		obs_scene_enum_items(scene, DrawSelectedItem, this);
 		gs_matrix_pop();
 	}
@@ -2417,8 +2593,8 @@ void OBSBasicPreview::DrawSceneEditing()
 		}
 
 		while (gs_effect_loop(solidEffect, "Solid")) {
-			DrawSelectionBox(startPos.x * main->previewScale, startPos.y * main->previewScale,
-					 mousePos.x * main->previewScale, mousePos.y * main->previewScale, rectFill);
+			DrawSelectionBox(startPos.x * previewScale, startPos.y * previewScale,
+					 mousePos.x * previewScale, mousePos.y * previewScale, rectFill);
 		}
 	}
 
@@ -2513,23 +2689,21 @@ static obs_source_t *CreateLabel(float pixelRatio, int i)
 	return obs_source_create_private(text_source_id, name, settings);
 }
 
-static void SetLabelText(int sourceIndex, int px)
+void OBSBasicPreview::SetLabelText(int sourceIndex, int px)
 {
-	OBSBasicPreview *prev = OBSBasicPreview::Get();
-
-	if (px == prev->spacerPx[sourceIndex]) {
+	if (px == spacerPx[sourceIndex]) {
 		return;
 	}
 
 	std::string text = std::to_string(px) + " px";
 
-	obs_source_t *source = prev->spacerLabel[sourceIndex];
+	obs_source_t *source = spacerLabel[sourceIndex];
 
 	OBSDataAutoRelease settings = obs_source_get_settings(source);
 	obs_data_set_string(settings, "text", text.c_str());
 	obs_source_update(source, settings);
 
-	prev->spacerPx[sourceIndex] = px;
+	spacerPx[sourceIndex] = px;
 }
 
 static void DrawLabel(OBSSource source, vec3 &pos, vec3 &viewport)
@@ -2584,7 +2758,7 @@ static void DrawSpacingLine(vec3 &start, vec3 &end, vec3 &viewport, float pixelR
 	gs_technique_end(tech);
 }
 
-static void RenderSpacingHelper(int sourceIndex, vec3 &start, vec3 &end, vec3 &viewport, float pixelRatio)
+void OBSBasicPreview::RenderSpacingHelper(int sourceIndex, vec3 &start, vec3 &end, vec3 &viewport, float pixelRatio)
 {
 	bool horizontal = (sourceIndex == 2 || sourceIndex == 3);
 
@@ -2596,7 +2770,9 @@ static void RenderSpacingHelper(int sourceIndex, vec3 &start, vec3 &end, vec3 &v
 	float length = vec3_dist(&start, &end);
 
 	obs_video_info ovi;
-	obs_get_video_info(&ovi);
+	if (!GetTargetVideoInfo(ovi)) {
+		return;
+	}
 
 	float px;
 
@@ -2610,8 +2786,7 @@ static void RenderSpacingHelper(int sourceIndex, vec3 &start, vec3 &end, vec3 &v
 		return;
 	}
 
-	OBSBasicPreview *prev = OBSBasicPreview::Get();
-	obs_source_t *source = prev->spacerLabel[sourceIndex];
+	obs_source_t *source = spacerLabel[sourceIndex];
 	vec3 labelSize, labelPos;
 	vec3_set(&labelSize, static_cast<float>(obs_source_get_width(source)),
 		 static_cast<float>(obs_source_get_height(source)), 1.0f);
@@ -2640,7 +2815,7 @@ static void RenderSpacingHelper(int sourceIndex, vec3 &start, vec3 &end, vec3 &v
 
 void OBSBasicPreview::DrawSpacingHelpers()
 {
-	if (locked) {
+	if (!IsInteractiveEnabled()) {
 		return;
 	}
 
@@ -2649,7 +2824,10 @@ void OBSBasicPreview::DrawSpacingHelpers()
 	vec2 s;
 	SceneFindBoxData findData(s, s);
 
-	OBSScene scene = main->GetCurrentScene();
+	OBSScene scene = GetTargetScene();
+	if (!scene) {
+		return;
+	}
 	obs_scene_enum_items(scene, FindSelected, &findData);
 
 	if (findData.sceneItems.size() != 1) {
@@ -2682,7 +2860,9 @@ void OBSBasicPreview::DrawSpacingHelpers()
 	obs_sceneitem_get_info2(item, &oti);
 
 	obs_video_info ovi;
-	obs_get_video_info(&ovi);
+	if (!GetTargetVideoInfo(ovi)) {
+		return;
+	}
 
 	vec3 size;
 	vec3_set(&size, static_cast<float>(ovi.base_width), static_cast<float>(ovi.base_height), 1.0f);
@@ -2775,17 +2955,18 @@ void OBSBasicPreview::DrawSpacingHelpers()
 
 	// Init viewport
 	vec3 viewport;
-	vec3_set(&viewport, static_cast<float>(main->previewCX), static_cast<float>(main->previewCY), 1.0f);
+	vec3_set(&viewport, static_cast<float>(GetPreviewCX()), static_cast<float>(GetPreviewCY()), 1.0f);
 
 	vec3_div(&left, &left, &viewport);
 	vec3_div(&right, &right, &viewport);
 	vec3_div(&top, &top, &viewport);
 	vec3_div(&bottom, &bottom, &viewport);
 
-	vec3_mulf(&left, &left, main->previewScale);
-	vec3_mulf(&right, &right, main->previewScale);
-	vec3_mulf(&top, &top, main->previewScale);
-	vec3_mulf(&bottom, &bottom, main->previewScale);
+	const float previewScale = GetPreviewScale();
+	vec3_mulf(&left, &left, previewScale);
+	vec3_mulf(&right, &right, previewScale);
+	vec3_mulf(&top, &top, previewScale);
+	vec3_mulf(&bottom, &bottom, previewScale);
 
 	// Draw spacer lines and labels
 	vec3 start, end;
@@ -2816,8 +2997,13 @@ void OBSBasicPreview::DrawSpacingHelpers()
 
 void OBSBasicPreview::ClampScrollingOffsets()
 {
+	if (isCompanionPreview) {
+		return;
+	}
 	obs_video_info ovi;
-	obs_get_video_info(&ovi);
+	if (!GetTargetVideoInfo(ovi)) {
+		return;
+	}
 
 	QSize targetSize = GetPixelSize(this);
 
@@ -2862,7 +3048,7 @@ void OBSBasicPreview::yScrollBarChanged(int value)
 
 void OBSBasicPreview::UpdateXScrollBar(float cx)
 {
-	if (updatingXScrollBar) {
+	if (isCompanionPreview || updatingXScrollBar) {
 		return;
 	}
 
@@ -2884,7 +3070,7 @@ void OBSBasicPreview::UpdateXScrollBar(float cx)
 
 void OBSBasicPreview::UpdateYScrollBar(float cy)
 {
-	if (updatingYScrollBar) {
+	if (isCompanionPreview || updatingYScrollBar) {
 		return;
 	}
 

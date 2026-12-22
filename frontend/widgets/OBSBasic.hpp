@@ -530,7 +530,9 @@ private:
 	obs_hotkey_pair_id streamingHotkeys = OBS_INVALID_HOTKEY_PAIR_ID, recordingHotkeys = OBS_INVALID_HOTKEY_PAIR_ID,
 			   pauseHotkeys = OBS_INVALID_HOTKEY_PAIR_ID, replayBufHotkeys = OBS_INVALID_HOTKEY_PAIR_ID,
 			   vcamHotkeys = OBS_INVALID_HOTKEY_PAIR_ID, togglePreviewHotkeys = OBS_INVALID_HOTKEY_PAIR_ID,
-			   contextBarHotkeys = OBS_INVALID_HOTKEY_PAIR_ID;
+			   contextBarHotkeys = OBS_INVALID_HOTKEY_PAIR_ID,
+			   companionRecordingHotkeys = OBS_INVALID_HOTKEY_PAIR_ID,
+			   companionStreamingHotkeys = OBS_INVALID_HOTKEY_PAIR_ID;
 	obs_hotkey_id forceStreamingStopHotkey = OBS_INVALID_HOTKEY_ID, splitFileHotkey = OBS_INVALID_HOTKEY_ID,
 		      addChapterHotkey = OBS_INVALID_HOTKEY_ID, saveReplayBufferHotkey = OBS_INVALID_HOTKEY_ID;
 
@@ -1206,6 +1208,9 @@ public:
 private:
 	std::vector<OBS::Canvas> canvases;
 	PortraitCanvasConfig portraitCanvasConfig;
+	mutable std::mutex portraitRenderMutex;
+	std::atomic<bool> portraitRenderEnabled{false};
+	std::atomic<bool> portraitPreviewInteractive{false};
 	OBSWeakCanvas portraitCanvas;
 	OBSSceneAutoRelease portraitMirrorScene;
 	obs_sceneitem_t *portraitMirrorItem = nullptr;
@@ -1215,13 +1220,15 @@ private:
 	std::string portraitActiveSceneUuid;
 	std::vector<std::string> portraitSceneOrder;
 	CompanionSceneLinkMap portraitSceneLinks;
+	std::unordered_set<std::string> portraitSceneHotkeyUuids;
 	std::vector<OBSSignal> portraitSceneSignals;
 	CanvasOrientation portraitCompanionOrientation = CanvasOrientation::Portrait;
 	ConflictingVerticalPlugin portraitDeferredPlugin = ConflictingVerticalPlugin::None;
 	bool portraitPluginDetectionDone = false;
 	bool portraitSettingsDialogOpen = false;
+	void UpdatePortraitRenderFlags() noexcept;
 	QPointer<QLabel> portraitDeferredBanner;
-	QPointer<OBSQTDisplay> portraitPreview;
+	QPointer<OBSBasicPreview> portraitPreview;
 	QPointer<QPushButton> portraitRecordButton;
 	QPointer<QPushButton> portraitStreamButton;
 	QPointer<QPushButton> portraitSettingsButton;
@@ -1234,7 +1241,7 @@ private:
 	QPointer<QWidget> portraitIndependentWorkspace;
 	QPointer<QCheckBox> portraitLinkScenesCheck;
 	QPointer<QListWidget> portraitScenesList;
-	QPointer<QListWidget> portraitSourcesList;
+	QPointer<SourceTree> portraitSourcesTree;
 	QPointer<QPushButton> portraitRemoveSceneBtn;
 	QPointer<QPushButton> portraitLinkSceneBtn;
 	QPointer<QPushButton> portraitRemoveSourceBtn;
@@ -1254,6 +1261,9 @@ private:
 	void SyncPortraitCanvasVideo();
 	void UpdatePortraitCanvasSource();
 	void EnsurePortraitIndependentScene();
+	void EnsurePortraitSceneHotkey(obs_source_t *sceneSource);
+	void UpdatePortraitSourceToolbarState();
+	void ShowPortraitSourceContextMenu(const QPoint &globalPos);
 	void OnMainSceneChangedForPortraitCanvas();
 	void OnMainSceneListChangedForPortraitCanvas();
 	void SavePortraitCanvasCollectionData(obs_data_t *saveData) const;
@@ -1304,7 +1314,11 @@ public:
 	void SetPortraitStreamWithMainStream(bool enabled);
 	void OpenPortraitCanvasSettingsDialog();
 	void ToggleCompanionRecording();
+	void StartCompanionRecordingFromHotkey();
+	void StopCompanionRecordingFromHotkey();
 	void ToggleCompanionStreaming();
+	void StartCompanionStreamingFromHotkey();
+	void StopCompanionStreamingFromHotkey();
 	void OnCompanionRecordingStarted(obs_output_t *output, bool linked);
 	void OnCompanionRecordingStopped(obs_output_t *stoppingOutput, int code, const QString &last_error);
 	void OnCompanionRecordingFailed(const QString &reason);

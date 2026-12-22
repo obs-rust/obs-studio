@@ -1,8 +1,10 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <string>
 #include <unordered_set>
@@ -708,3 +710,110 @@ inline std::vector<std::string> OrderCompanionSceneUuids(const std::vector<std::
 	}
 	return ordered;
 }
+
+struct CompanionPreviewViewport {
+	int x = 0;
+	int y = 0;
+	float scale = 1.0f;
+	uint32_t baseWidth = 0;
+	uint32_t baseHeight = 0;
+};
+
+inline CompanionPreviewViewport ComputeCompanionPreviewViewport(uint32_t canvasW, uint32_t canvasH, uint32_t displayW,
+								uint32_t displayH) noexcept
+{
+	CompanionPreviewViewport vp;
+	vp.baseWidth = canvasW;
+	vp.baseHeight = canvasH;
+	if (canvasW == 0 || canvasH == 0 || displayW == 0 || displayH == 0) {
+		vp.scale = 1.0f;
+		return vp;
+	}
+	const double srcAspect = static_cast<double>(canvasW) / static_cast<double>(canvasH);
+	const double dstAspect = static_cast<double>(displayW) / static_cast<double>(displayH);
+	int newW = 0;
+	int newH = 0;
+	if (dstAspect > srcAspect) {
+		const double exactScale = static_cast<double>(displayH) / static_cast<double>(canvasH);
+		vp.scale = static_cast<float>(exactScale);
+		newW = static_cast<int>(std::llround(static_cast<double>(canvasW) * exactScale));
+		newH = static_cast<int>(displayH);
+	} else {
+		const double exactScale = static_cast<double>(displayW) / static_cast<double>(canvasW);
+		vp.scale = static_cast<float>(exactScale);
+		newW = static_cast<int>(displayW);
+		newH = static_cast<int>(std::llround(static_cast<double>(canvasH) * exactScale));
+	}
+	vp.x = (static_cast<int>(displayW) - newW) / 2;
+	vp.y = (static_cast<int>(displayH) - newH) / 2;
+	return vp;
+}
+
+inline void CompanionScreenToCanvasPos(float qtX, float qtY, float pixelRatio, const CompanionPreviewViewport &vp,
+				       float &outCanvasX, float &outCanvasY) noexcept
+{
+	const float safeRatio = pixelRatio > 0.0f ? pixelRatio : 1.0f;
+	const float safeScale = vp.scale > 0.0f ? vp.scale : 1.0f;
+	const float factor = safeRatio / safeScale;
+	outCanvasX = (qtX - static_cast<float>(vp.x) / safeRatio) * factor;
+	outCanvasY = (qtY - static_cast<float>(vp.y) / safeRatio) * factor;
+}
+
+inline void CompanionCanvasEdgeSnapOffset(float tlX, float tlY, float brX, float brY, uint32_t canvasW,
+					  uint32_t canvasH, float snapDistCanvas, float &outDx, float &outDy) noexcept
+{
+	outDx = 0.0f;
+	outDy = 0.0f;
+	if (canvasW == 0 || canvasH == 0 || snapDistCanvas <= 0.0f) {
+		return;
+	}
+	const float w = static_cast<float>(canvasW);
+	const float h = static_cast<float>(canvasH);
+	const float centerX = (tlX + brX) * 0.5f;
+	const float centerY = (tlY + brY) * 0.5f;
+
+	if (std::fabs(tlX) <= snapDistCanvas) {
+		outDx = -tlX;
+	} else if (std::fabs(w - brX) <= snapDistCanvas) {
+		outDx = w - brX;
+	} else if (std::fabs(w - (brX - tlX)) > snapDistCanvas && std::fabs(w * 0.5f - centerX) <= snapDistCanvas) {
+		outDx = w * 0.5f - centerX;
+	}
+
+	if (std::fabs(tlY) <= snapDistCanvas) {
+		outDy = -tlY;
+	} else if (std::fabs(h - brY) <= snapDistCanvas) {
+		outDy = h - brY;
+	} else if (std::fabs(h - (brY - tlY)) > snapDistCanvas && std::fabs(h * 0.5f - centerY) <= snapDistCanvas) {
+		outDy = h * 0.5f - centerY;
+	}
+}
+
+inline bool ShouldEnableCompanionPreviewEditing(const PortraitCanvasConfig &cfg, bool deferredByPlugin) noexcept
+{
+	return IsCompanionCanvasEffectivelyEnabled(cfg, deferredByPlugin) &&
+	       cfg.compositionMode == CompanionCompositionMode::IndependentScenes;
+}
+
+template<typename SceneT> class CanvasSceneProvider {
+public:
+	using Getter = std::function<SceneT()>;
+
+	explicit CanvasSceneProvider(Getter defaultGetter) : defaultFn(std::move(defaultGetter)) {}
+
+	void SetOverride(Getter overrideGetter) { overrideFn = std::move(overrideGetter); }
+	void ClearOverride() { overrideFn = nullptr; }
+	bool HasOverride() const noexcept { return static_cast<bool>(overrideFn); }
+
+	SceneT Get() const
+	{
+		if (overrideFn) {
+			return overrideFn();
+		}
+		return defaultFn ? defaultFn() : SceneT{};
+	}
+
+private:
+	Getter defaultFn;
+	Getter overrideFn;
+};
