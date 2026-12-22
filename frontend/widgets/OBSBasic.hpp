@@ -1210,6 +1210,9 @@ private:
 	OBSSceneAutoRelease portraitMirrorScene;
 	obs_sceneitem_t *portraitMirrorItem = nullptr;
 	CanvasOrientation portraitCompanionOrientation = CanvasOrientation::Portrait;
+	ConflictingVerticalPlugin portraitDeferredPlugin = ConflictingVerticalPlugin::None;
+	bool portraitPluginDetectionDone = false;
+	QPointer<QLabel> portraitDeferredBanner;
 	QPointer<OBSQTDisplay> portraitPreview;
 	QPointer<QPushButton> portraitRecordButton;
 	QPointer<QCheckBox> portraitEnableCheck;
@@ -1221,6 +1224,7 @@ private:
 	static void CanvasRemoved(void *data, calldata_t *params);
 	static void RenderPortraitPreview(void *data, uint32_t cx, uint32_t cy);
 	void ClearCanvases();
+	void DetectPortraitConflictingPlugin();
 	void InitPortraitCanvasDock();
 	void ClearPortraitCanvasMirror();
 	void LoadPortraitCanvasConfig();
@@ -1236,6 +1240,14 @@ public:
 
 	OBSCanvas GetPortraitCanvas() const;
 	PortraitCanvasConfig GetPortraitCanvasConfig() const noexcept { return portraitCanvasConfig; }
+	bool IsPortraitCanvasDeferredByPlugin() const noexcept
+	{
+		return portraitDeferredPlugin != ConflictingVerticalPlugin::None;
+	}
+	PortraitCanvasConfig GetEffectivePortraitCanvasConfig() const noexcept
+	{
+		return EffectivePortraitCanvasConfig(portraitCanvasConfig, IsPortraitCanvasDeferredByPlugin());
+	}
 	CanvasOrientation GetPortraitCompanionOrientation() const noexcept { return portraitCompanionOrientation; }
 	void SetPortraitCanvasEnabled(bool enabled);
 	void SetPortraitFitMode(PortraitFitMode mode);

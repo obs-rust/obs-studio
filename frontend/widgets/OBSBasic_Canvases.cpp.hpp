@@ -134,16 +134,73 @@ void OBSBasic::SavePortraitCanvasConfig()
 	activeConfiguration.SaveSafe("tmp");
 }
 
+void OBSBasic::DetectPortraitConflictingPlugin()
+{
+	if (portraitPluginDetectionDone) {
+		return;
+	}
+	portraitPluginDetectionDone = true;
+
+	ConflictingVerticalPlugin detected = ConflictingVerticalPlugin::None;
+	if (obs_get_module("vertical-canvas") != nullptr) {
+		detected = ConflictingVerticalPlugin::AitumVertical;
+	} else if (obs_get_module("aitum-stream-suite") != nullptr) {
+		detected = ConflictingVerticalPlugin::AitumStreamSuite;
+	}
+
+	if (detected == ConflictingVerticalPlugin::None) {
+		obs_enum_modules(
+			[](void *param, obs_module_t *mod) {
+				auto *out = static_cast<ConflictingVerticalPlugin *>(param);
+				if (*out != ConflictingVerticalPlugin::None || !mod) {
+					return;
+				}
+				const char *moduleId = obs_get_module_id(mod);
+				ConflictingVerticalPlugin m = DetectConflictingVerticalPluginMatch(
+					nullptr, obs_get_module_file_name(mod), moduleId);
+				if (m == ConflictingVerticalPlugin::None) {
+					m = DetectConflictingVerticalPluginMatch(
+						nullptr, obs_get_module_binary_path(mod), moduleId);
+				}
+				if (m != ConflictingVerticalPlugin::None) {
+					*out = m;
+				}
+			},
+			&detected);
+	}
+
+	portraitDeferredPlugin = detected;
+	if (detected != ConflictingVerticalPlugin::None) {
+		blog(LOG_INFO,
+		     "[Companion Canvas] Detected loaded plugin '%s'; built-in Companion Vertical Canvas is "
+		     "automatically paused to avoid duplicate outputs and GPU/encoder contention. Disable or "
+		     "uninstall the plugin and restart OBS to re-enable.",
+		     ConflictingVerticalPluginDisplayName(detected));
+	}
+}
+
 void OBSBasic::InitPortraitCanvasDock()
 {
 	if (!portraitCanvasDock) {
 		return;
 	}
 
+	DetectPortraitConflictingPlugin();
+
 	QWidget *container = new QWidget(portraitCanvasDock);
 	QVBoxLayout *layout = new QVBoxLayout(container);
 	layout->setContentsMargins(6, 6, 6, 6);
 	layout->setSpacing(6);
+
+	portraitDeferredBanner = new QLabel(container);
+	portraitDeferredBanner->setObjectName(QStringLiteral("portraitDeferredBanner"));
+	portraitDeferredBanner->setWordWrap(true);
+	portraitDeferredBanner->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+	portraitDeferredBanner->setStyleSheet(
+		QStringLiteral("QLabel { padding: 8px; border-radius: 4px; background-color: rgba(240, 140, 46, 0.16); "
+			       "border: 1px solid rgba(240, 140, 46, 0.55); }"));
+	portraitDeferredBanner->hide();
+	layout->addWidget(portraitDeferredBanner);
 
 	portraitPreview = new OBSQTDisplay(container);
 	portraitPreview->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -267,6 +324,10 @@ static OBSCanvas FindExistingCompanionCanvas(const std::vector<OBS::Canvas> &can
 
 void OBSBasic::SetPortraitCanvasEnabled(bool enabled)
 {
+	if (!portraitPluginDetectionDone || IsPortraitCanvasDeferredByPlugin()) {
+		UpdatePortraitCanvasDockUI();
+		return;
+	}
 	if (outputHandler && outputHandler->CompanionRecordingActive()) {
 		UpdatePortraitCanvasDockUI();
 		return;
@@ -318,7 +379,7 @@ void OBSBasic::SetPortraitCanvasEnabled(bool enabled)
 
 void OBSBasic::SetPortraitFitMode(PortraitFitMode mode)
 {
-	if (portraitCanvasConfig.fitMode == mode) {
+	if (IsPortraitCanvasDeferredByPlugin() || portraitCanvasConfig.fitMode == mode) {
 		return;
 	}
 	portraitCanvasConfig.fitMode = mode;
@@ -329,7 +390,7 @@ void OBSBasic::SetPortraitFitMode(PortraitFitMode mode)
 
 void OBSBasic::SetPortraitRecordWithMainStream(bool enabled)
 {
-	if (portraitCanvasConfig.recordWithMainStream == enabled) {
+	if (IsPortraitCanvasDeferredByPlugin() || portraitCanvasConfig.recordWithMainStream == enabled) {
 		return;
 	}
 	portraitCanvasConfig.recordWithMainStream = enabled;
@@ -339,7 +400,7 @@ void OBSBasic::SetPortraitRecordWithMainStream(bool enabled)
 
 void OBSBasic::SetPortraitRecordWithMainRecord(bool enabled)
 {
-	if (portraitCanvasConfig.recordWithMainRecord == enabled) {
+	if (IsPortraitCanvasDeferredByPlugin() || portraitCanvasConfig.recordWithMainRecord == enabled) {
 		return;
 	}
 	portraitCanvasConfig.recordWithMainRecord = enabled;
@@ -349,7 +410,7 @@ void OBSBasic::SetPortraitRecordWithMainRecord(bool enabled)
 
 void OBSBasic::ToggleCompanionRecording()
 {
-	if (!outputHandler) {
+	if (!outputHandler || IsPortraitCanvasDeferredByPlugin()) {
 		UpdatePortraitCanvasDockUI();
 		return;
 	}
@@ -435,6 +496,16 @@ void OBSBasic::OnCompanionRecordingPaused(bool paused)
 void OBSBasic::SyncPortraitCanvasFromProfile()
 {
 	LoadPortraitCanvasConfig();
+	if (!portraitPluginDetectionDone || IsPortraitCanvasDeferredByPlugin()) {
+		/* Non-destructive deferral (#7475): before plugins finish loading or
+		 * when a conflicting vertical plugin is active, keep saved profile
+		 * config and any loaded companion canvas scenes intact without
+		 * allocating a video mix. */
+		ClearPortraitCanvasMirror();
+		portraitCanvas = nullptr;
+		UpdatePortraitCanvasDockUI();
+		return;
+	}
 	if (portraitCanvasConfig.enabled) {
 		SetPortraitCanvasEnabled(true);
 	} else {
@@ -450,7 +521,7 @@ void OBSBasic::SyncPortraitCanvasFromProfile()
 
 void OBSBasic::SyncPortraitCanvasVideo()
 {
-	if (!portraitCanvasConfig.enabled) {
+	if (!portraitPluginDetectionDone || IsPortraitCanvasDeferredByPlugin() || !portraitCanvasConfig.enabled) {
 		UpdatePortraitCanvasDockUI();
 		return;
 	}
@@ -474,6 +545,9 @@ void OBSBasic::SyncPortraitCanvasVideo()
 
 void OBSBasic::UpdatePortraitCanvasSource()
 {
+	if (!portraitPluginDetectionDone || IsPortraitCanvasDeferredByPlugin()) {
+		return;
+	}
 	OBSCanvas canvas = GetPortraitCanvas();
 	if (!canvas) {
 		return;
@@ -542,13 +616,26 @@ static QString FormatPortraitCanvasStatus(obs_canvas_t *canvas, CanvasOrientatio
 
 void OBSBasic::UpdatePortraitCanvasDockUI()
 {
-	const bool companionRecActive = outputHandler && outputHandler->CompanionRecordingActive();
-	const bool companionRecLinked = outputHandler && outputHandler->CompanionRecordingLinked();
+	const bool deferred = IsPortraitCanvasDeferredByPlugin();
+	const bool effectiveEnabled = IsCompanionCanvasEffectivelyEnabled(portraitCanvasConfig, deferred);
+	const bool companionRecActive = !deferred && outputHandler && outputHandler->CompanionRecordingActive();
+	const bool companionRecLinked = !deferred && outputHandler && outputHandler->CompanionRecordingLinked();
+
+	if (portraitDeferredBanner) {
+		if (deferred) {
+			const QString pluginName =
+				QT_UTF8(ConflictingVerticalPluginDisplayName(portraitDeferredPlugin));
+			portraitDeferredBanner->setText(QTStr("Basic.PortraitCanvas.DeferredByPlugin").arg(pluginName));
+			portraitDeferredBanner->show();
+		} else {
+			portraitDeferredBanner->hide();
+		}
+	}
 
 	if (portraitRecordButton) {
 		QSignalBlocker block(portraitRecordButton);
 		portraitRecordButton->setChecked(companionRecActive);
-		portraitRecordButton->setEnabled(portraitCanvasConfig.enabled);
+		portraitRecordButton->setEnabled(effectiveEnabled);
 		if (portraitCompanionOrientation == CanvasOrientation::Landscape) {
 			portraitRecordButton->setText(companionRecActive
 							      ? QTStr("Basic.PortraitCanvas.StopLandscapeRecording")
@@ -562,17 +649,17 @@ void OBSBasic::UpdatePortraitCanvasDockUI()
 	if (portraitEnableCheck) {
 		QSignalBlocker block(portraitEnableCheck);
 		portraitEnableCheck->setChecked(portraitCanvasConfig.enabled);
-		portraitEnableCheck->setEnabled(!companionRecActive);
+		portraitEnableCheck->setEnabled(!deferred && !companionRecActive);
 	}
 	if (portraitRecordWithStreamCheck) {
 		QSignalBlocker block(portraitRecordWithStreamCheck);
 		portraitRecordWithStreamCheck->setChecked(portraitCanvasConfig.recordWithMainStream);
-		portraitRecordWithStreamCheck->setEnabled(portraitCanvasConfig.enabled);
+		portraitRecordWithStreamCheck->setEnabled(effectiveEnabled);
 	}
 	if (portraitRecordWithRecordCheck) {
 		QSignalBlocker block(portraitRecordWithRecordCheck);
 		portraitRecordWithRecordCheck->setChecked(portraitCanvasConfig.recordWithMainRecord);
-		portraitRecordWithRecordCheck->setEnabled(portraitCanvasConfig.enabled);
+		portraitRecordWithRecordCheck->setEnabled(effectiveEnabled);
 	}
 	if (portraitFitCombo) {
 		QSignalBlocker block(portraitFitCombo);
@@ -580,17 +667,23 @@ void OBSBasic::UpdatePortraitCanvasDockUI()
 		if (idx >= 0) {
 			portraitFitCombo->setCurrentIndex(idx);
 		}
-		portraitFitCombo->setEnabled(portraitCanvasConfig.enabled);
+		portraitFitCombo->setEnabled(effectiveEnabled);
 	}
 	if (portraitInfoLabel) {
-		OBSCanvas canvas = GetPortraitCanvas();
-		portraitInfoLabel->setText(FormatPortraitCanvasStatus(canvas, portraitCompanionOrientation,
-								      companionRecActive, companionRecLinked));
+		if (deferred) {
+			const QString pluginName =
+				QT_UTF8(ConflictingVerticalPluginDisplayName(portraitDeferredPlugin));
+			portraitInfoLabel->setText(QTStr("Basic.PortraitCanvas.DeferredStatus").arg(pluginName));
+		} else {
+			OBSCanvas canvas = GetPortraitCanvas();
+			portraitInfoLabel->setText(FormatPortraitCanvasStatus(canvas, portraitCompanionOrientation,
+									      companionRecActive, companionRecLinked));
+		}
 	}
 	if (ui && ui->statusbar) {
 		const QString label = portraitCompanionOrientation == CanvasOrientation::Landscape
 					      ? QTStr("Basic.StatusBar.CompanionLandscape")
 					      : QTStr("Basic.StatusBar.CompanionVertical");
-		ui->statusbar->SetCompanionCanvasVisible(portraitCanvasConfig.enabled, label);
+		ui->statusbar->SetCompanionCanvasVisible(effectiveEnabled, label);
 	}
 }

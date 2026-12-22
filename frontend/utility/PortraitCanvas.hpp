@@ -23,6 +23,77 @@ enum class CompanionRecordTrigger : uint32_t {
 	LinkedMainRecord = 1u << 2,
 };
 
+enum class ConflictingVerticalPlugin : int {
+	None = 0,
+	AitumVertical = 1,
+	AitumStreamSuite = 2,
+};
+
+inline const char *ConflictingVerticalPluginDisplayName(ConflictingVerticalPlugin plugin) noexcept
+{
+	switch (plugin) {
+	case ConflictingVerticalPlugin::AitumVertical:
+		return "Aitum Vertical";
+	case ConflictingVerticalPlugin::AitumStreamSuite:
+		return "Aitum Stream Suite";
+	case ConflictingVerticalPlugin::None:
+	default:
+		return "";
+	}
+}
+
+inline std::string AsciiLowerCopy(const char *raw)
+{
+	if (!raw || !*raw) {
+		return {};
+	}
+	std::string out(raw);
+	for (char &ch : out) {
+		if (ch >= 'A' && ch <= 'Z') {
+			ch = static_cast<char>(ch - 'A' + 'a');
+		}
+	}
+	return out;
+}
+
+inline std::string ModuleFileStemLower(const char *pathOrFile)
+{
+	std::string s = AsciiLowerCopy(pathOrFile);
+	if (s.empty()) {
+		return {};
+	}
+	const std::size_t slash = s.find_last_of("/\\");
+	if (slash != std::string::npos) {
+		s.erase(0, slash + 1);
+	}
+	auto stripSuffix = [&s](const char *suffix, std::size_t len) {
+		if (s.size() > len && s.compare(s.size() - len, len, suffix) == 0) {
+			s.resize(s.size() - len);
+		}
+	};
+	stripSuffix(".plugin", 7);
+	stripSuffix(".dll", 4);
+	stripSuffix(".so", 3);
+	return s;
+}
+
+inline ConflictingVerticalPlugin DetectConflictingVerticalPluginMatch(const char *modName, const char *fileName,
+								      const char *moduleId)
+{
+	const std::string lowerMod = AsciiLowerCopy(modName);
+	const std::string stem = ModuleFileStemLower(fileName);
+	const std::string lowerId = AsciiLowerCopy(moduleId);
+
+	if (lowerMod == "vertical-canvas" || stem == "vertical-canvas" ||
+	    lowerId == "a532a044-39bd-438f-885a-960bfdfc5475") {
+		return ConflictingVerticalPlugin::AitumVertical;
+	}
+	if (lowerMod == "aitum-stream-suite" || stem == "aitum-stream-suite") {
+		return ConflictingVerticalPlugin::AitumStreamSuite;
+	}
+	return ConflictingVerticalPlugin::None;
+}
+
 struct PortraitCanvasConfig {
 	bool enabled = false;
 	bool recordWithMainRecord = true;
@@ -128,6 +199,21 @@ inline bool MigratePortraitRecordWithMainRecord(bool hasNewKey, bool newValue, b
 		return legacyValue;
 	}
 	return true;
+}
+
+inline bool IsCompanionCanvasEffectivelyEnabled(const PortraitCanvasConfig &cfg, bool deferredByPlugin) noexcept
+{
+	return cfg.enabled && !deferredByPlugin;
+}
+
+inline PortraitCanvasConfig EffectivePortraitCanvasConfig(const PortraitCanvasConfig &cfg,
+							  bool deferredByPlugin) noexcept
+{
+	PortraitCanvasConfig effective = cfg;
+	if (deferredByPlugin) {
+		effective.enabled = false;
+	}
+	return effective;
 }
 
 struct CompanionCanvasDimensions {
