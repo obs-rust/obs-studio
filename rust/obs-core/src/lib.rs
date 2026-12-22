@@ -278,6 +278,7 @@ pub mod video_mix_reuse;
 pub mod video_output_step;
 pub mod video_pacing;
 pub mod video_plan;
+pub mod video_query_idle_frame_state;
 pub mod video_render_passes;
 pub mod video_render_size;
 pub mod video_reset;
