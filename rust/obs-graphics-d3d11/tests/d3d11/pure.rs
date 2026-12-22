@@ -6499,6 +6499,44 @@ fn extras_planar_texture_descriptors_follow_the_oracle() {
 }
 
 #[test]
+fn extras_paired_rebuild_dispatch_follows_the_oracle() {
+    // C's object walk (`d3d11-rebuild.cpp.hpp:525-532`): no partner takes
+    // the plain `Rebuild`, a live chroma plane is skipped because
+    // `RebuildPaired_Y` rebuilds it, and a live luma plane runs
+    // `RebuildPaired_Y`.
+    assert_eq!(
+        tp::paired_rebuild_action(false, false, false),
+        tp::PairedRebuildAction::Plain,
+        "unpaired 2D texture"
+    );
+    assert_eq!(
+        tp::paired_rebuild_action(true, true, false),
+        tp::PairedRebuildAction::Plain,
+        "an orphan chroma plane falls back to the plain rebuild"
+    );
+    assert_eq!(
+        tp::paired_rebuild_action(false, true, false),
+        tp::PairedRebuildAction::Plain,
+        "an orphan luma plane falls back to the plain rebuild"
+    );
+    assert_eq!(
+        tp::paired_rebuild_action(true, true, true),
+        tp::PairedRebuildAction::Skip,
+        "a live pair's chroma plane is skipped"
+    );
+    assert_eq!(
+        tp::paired_rebuild_action(false, true, true),
+        tp::PairedRebuildAction::RebuildPairedY,
+        "a live pair's luma plane rebuilds both planes"
+    );
+    assert_eq!(
+        tp::paired_rebuild_action(false, false, true),
+        tp::PairedRebuildAction::Plain,
+        "a partner without `two_plane` keeps the plain path"
+    );
+}
+
+#[test]
 fn extras_gdi_texture_descriptor_and_uv_fields_follow_the_oracle() {
     assert_eq!(
         ep::gdi_texture2d_desc(4, 3),

@@ -27,19 +27,27 @@ pub(crate) const IID_IDXGI_FACTORY1: Guid = Guid {
     data4: [0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87],
 };
 
+/// `IID_IDXGIDevice`: 54ec77fa-1377-44e6-8c32-88fd5f44c84c (`dxgi.h`).
+pub(crate) const IID_IDXGI_DEVICE: Guid = Guid {
+    data1: 0x54ec_77fa,
+    data2: 0x1377,
+    data3: 0x44e6,
+    data4: [0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c],
+};
+
 /// `DXGI_ADAPTER_DESC` (dxgi.h): what `IDXGIAdapter::GetDesc` writes.
 #[repr(C)]
-struct AdapterDesc {
-    description: [u16; 128],
-    vendor_id: u32,
-    device_id: u32,
-    sub_sys_id: u32,
-    revision: u32,
-    dedicated_video_memory: usize,
-    dedicated_system_memory: usize,
-    shared_system_memory: usize,
-    adapter_luid_low: u32,
-    adapter_luid_high: i32,
+pub(crate) struct AdapterDesc {
+    pub(crate) description: [u16; 128],
+    pub(crate) vendor_id: u32,
+    pub(crate) device_id: u32,
+    pub(crate) sub_sys_id: u32,
+    pub(crate) revision: u32,
+    pub(crate) dedicated_video_memory: usize,
+    pub(crate) dedicated_system_memory: usize,
+    pub(crate) shared_system_memory: usize,
+    pub(crate) adapter_luid_low: u32,
+    pub(crate) adapter_luid_high: i32,
 }
 
 // `sizeof(DXGI_ADAPTER_DESC)` from dxgi.h: 256 + 4 * 4 + 3 * SIZE_T + 8.
@@ -52,7 +60,7 @@ const _: () = assert!(std::mem::size_of::<AdapterDesc>() == 292);
 // IDXGIFactory1 12-13; IDXGIAdapter 7-9 (`EnumOutputs` 7, `GetDesc` 8).
 const SLOT_RELEASE: usize = 2;
 pub(crate) const SLOT_ENUM_ADAPTERS1: usize = 12;
-const SLOT_GET_DESC: usize = 8;
+pub(crate) const SLOT_GET_DESC: usize = 8;
 
 /// `S_OK`: C's loop condition is strict equality, so anything else -
 /// `DXGI_ERROR_NOT_FOUND` past the last adapter included - ends the walk.

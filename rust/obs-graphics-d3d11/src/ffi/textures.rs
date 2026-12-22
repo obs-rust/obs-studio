@@ -24,6 +24,7 @@
 
 use std::ffi::{CStr, c_int, c_void};
 use std::ptr;
+use std::sync::{LazyLock, Mutex};
 
 use super::d3d11::{self, DeviceState};
 use super::dxgi;
@@ -32,6 +33,7 @@ use super::exports::{
     gs_samplerstate_t, gs_stagesurf_t, gs_stencil_op_type, gs_stencil_side, gs_texture_t,
     gs_texture_type,
 };
+use super::extras_pure as textures_extras;
 use super::swapchain::{
     IID_ID3D11_TEXTURE2D, add_ref, com_method, cur_swap_chain_target_fields, log_catch_error,
     log_plain, om_set_render_targets, ps_set_shader_resources,
@@ -55,6 +57,16 @@ const SLOT_CREATE_SAMPLER_STATE: usize = 23;
 pub(crate) const SLOT_OPEN_SHARED_RESOURCE: usize = 28;
 /// `ID3D11Resource::SetEvictionPriority` (`ID3D11DeviceChild` ends at slot 6).
 const SLOT_SET_EVICTION_PRIORITY: usize = 8;
+/// `ID3D11Device1::OpenSharedResource1` (`d3d11_1.h`).
+pub(crate) const SLOT_OPEN_SHARED_RESOURCE1: usize = 48;
+/// `ID3D11Texture2D::GetDesc` (`ID3D11Resource` ends at slot 9).
+const SLOT_GET_DESC: usize = 10;
+/// `IDXGISurface1::GetDC` (`IDXGISurface` ends at slot 10).
+const SLOT_GET_DC: usize = 11;
+/// `IDXGISurface1::ReleaseDC`.
+const SLOT_RELEASE_DC: usize = 12;
+/// `IDXGIKeyedMutex::ReleaseSync`.
+const SLOT_RELEASE_SYNC: usize = 9;
 /// `IDXGIResource::GetSharedHandle` (`IDXGIDeviceSubObject::GetDevice` is 7).
 const SLOT_GET_SHARED_HANDLE: usize = 8;
 /// `IDXGIKeyedMutex::AcquireSync` (`IDXGIDeviceSubObject::GetDevice` is 7).
@@ -93,6 +105,44 @@ pub(crate) const IID_IDXGI_KEYED_MUTEX: dxgi::Guid = dxgi::Guid {
     data3: 0x465f,
     data4: [0x81, 0x26, 0x25, 0x0e, 0x34, 0x9a, 0xf8, 0x5d],
 };
+
+/// `IID_IDXGISurface1`: 4ae63092-6327-4c1b-80ae-bfe12ea32b86 (`dxgi.h`).
+const IID_IDXGISURFACE1: dxgi::Guid = dxgi::Guid {
+    data1: 0x4ae6_3092,
+    data2: 0x6327,
+    data3: 0x4c1b,
+    data4: [0x80, 0xae, 0xbf, 0xe1, 0x2e, 0xa3, 0x2b, 0x86],
+};
+
+/// Live `gs_texture_t` tokens for the device-free exports: a foreign or
+/// already-destroyed token is rejected before dereferencing it.
+static LIVE_TEXTURE_TOKENS: LazyLock<Mutex<Vec<usize>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
+fn register_live_token(token: *const gs_texture_t) {
+    let mut live = LIVE_TEXTURE_TOKENS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    live.push(token as usize);
+}
+
+fn unregister_live_token(token: *const gs_texture_t) {
+    let mut live = LIVE_TEXTURE_TOKENS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(index) = live.iter().position(|&entry| entry == token as usize) {
+        live.swap_remove(index);
+    }
+}
+
+pub(crate) fn is_live_texture_token(token: *const gs_texture_t) -> bool {
+    if token.is_null() {
+        return false;
+    }
+    LIVE_TEXTURE_TOKENS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .contains(&(token as usize))
+}
 
 // --- COM wrappers -----------------------------------------------------------
 
@@ -521,6 +571,9 @@ struct Texture2d {
     dxgi_format_view: i32,
     dxgi_format_view_linear: i32,
     texture: *mut c_void,
+    /// C's `gdiSurface` (`d3d11-subsystem.hpp:502`): the `IDXGISurface1`
+    /// queried for a GDI-compatible texture, released with the rest.
+    gdi_surface: *mut c_void,
     shader_res: *mut c_void,
     shader_res_linear: *mut c_void,
     /// C's `renderTarget[6]` / `renderTargetLinear[6]`; a 2D texture uses
@@ -533,6 +586,17 @@ struct Texture2d {
     is_render_target: bool,
     is_dynamic: bool,
     is_shared: bool,
+    /// C's `isGDICompatible` (`d3d11-subsystem.hpp:485`).
+    is_gdi_compatible: bool,
+    /// C's `twoPlane` (`d3d11-subsystem.hpp:490`): the Y plane of a
+    /// NV12/P010 pair.
+    two_plane: bool,
+    /// C's `chroma` (`d3d11-subsystem.hpp:491`): the UV plane, whose
+    /// resource is the Y plane's.
+    chroma: bool,
+    /// C's `pairedTexture` (`d3d11-subsystem.hpp:492`): the other plane of
+    /// a NV12/P010 pair.
+    paired_texture: *mut Texture2d,
     gen_mipmaps: bool,
     shared_handle: u32,
     acquired: bool,
@@ -570,7 +634,12 @@ impl Texture2d {
     /// replace them. Aliased view pairs hold two COM references (one per
     /// field), so this balances exactly.
     pub(crate) fn release(&mut self) {
-        for reference in [self.shader_res_linear, self.shader_res, self.texture] {
+        for reference in [
+            self.gdi_surface,
+            self.shader_res_linear,
+            self.shader_res,
+            self.texture,
+        ] {
             if !reference.is_null() {
                 // SAFETY: the field owns one COM reference.
                 unsafe { dxgi::release(reference) };
@@ -587,6 +656,7 @@ impl Texture2d {
                 unsafe { dxgi::release(reference) };
             }
         }
+        self.gdi_surface = ptr::null_mut();
         self.shader_res_linear = ptr::null_mut();
         self.shader_res = ptr::null_mut();
         self.texture = ptr::null_mut();
@@ -937,6 +1007,8 @@ impl Texture2d {
         data: *const *const u8,
         flags: u32,
         texture_type: gs_texture_type,
+        gdi_compatible: bool,
+        two_plane: bool,
     ) -> Result<Box<Self>, HRError> {
         // Caller-controlled `levels` must not exceed the mip count C's
         // `gs_get_total_levels` derives; reject before the `Box` allocation
@@ -953,7 +1025,17 @@ impl Texture2d {
         let dxgi_format_resource = pure::convert_gs_texture_format_resource(color_format);
         let dxgi_format_view = pure::convert_gs_texture_format_view(color_format);
         let dxgi_format_view_linear = pure::convert_gs_texture_format_view_linear(color_format);
-        let td = if is_cube {
+        let td = if two_plane {
+            from_extras_desc(textures_extras::planar_texture2d_desc(
+                width,
+                height,
+                color_format,
+                levels,
+                flags,
+            ))
+        } else if gdi_compatible {
+            from_extras_desc(textures_extras::gdi_texture2d_desc(width, height))
+        } else if is_cube {
             pure::cube_texture2d_desc(width, dxgi_format_resource, levels, flags)
         } else {
             pure::texture2d_desc(width, height, dxgi_format_resource, levels, flags)
@@ -978,6 +1060,7 @@ impl Texture2d {
             dxgi_format_view,
             dxgi_format_view_linear,
             texture: ptr::null_mut(),
+            gdi_surface: ptr::null_mut(),
             shader_res: ptr::null_mut(),
             shader_res_linear: ptr::null_mut(),
             render_target: [ptr::null_mut(); pure::MAX_RENDER_TARGETS],
@@ -988,6 +1071,10 @@ impl Texture2d {
             is_render_target,
             is_dynamic,
             is_shared,
+            is_gdi_compatible: gdi_compatible,
+            two_plane,
+            chroma: false,
+            paired_texture: ptr::null_mut(),
             gen_mipmaps,
             shared_handle: pure::GS_INVALID_HANDLE,
             acquired: false,
@@ -1006,6 +1093,10 @@ impl Texture2d {
         if is_render_target {
             // SAFETY: as above.
             unsafe { (*texture).init_render_targets(d3d_device)? };
+        }
+        if gdi_compatible {
+            // SAFETY: the texture is live.
+            unsafe { (*texture).init_gdi_surface()? };
         }
         Ok(texture)
     }
@@ -1099,9 +1190,26 @@ impl Texture2d {
     /// the resource from the retained descriptor and backups, then rebuild
     /// the views, render targets and keyed-mutex state.
     ///
+    /// The paired-plane dispatch of C's object walk
+    /// (`d3d11-rebuild.cpp.hpp:525-532`) runs first: a live pair's chroma
+    /// plane is skipped and its luma plane rebuilds the shared allocation.
+    ///
     /// # Safety
     /// `d3d_device` is a live `ID3D11Device` from the rebuilt device.
     pub(crate) unsafe fn rebuild(&mut self, d3d_device: *mut c_void) -> Result<(), HRError> {
+        match pure::paired_rebuild_action(
+            self.chroma,
+            self.two_plane,
+            !self.paired_texture.is_null(),
+        ) {
+            // SAFETY: the dispatch proves the partner is the live Y plane.
+            pure::PairedRebuildAction::RebuildPairedY => {
+                return unsafe { self.rebuild_paired_y(d3d_device) };
+            }
+            // C's walk skips the chroma plane; `RebuildPaired_Y` rebuilt it.
+            pure::PairedRebuildAction::Skip => return Ok(()),
+            pure::PairedRebuildAction::Plain => {}
+        }
         if self.is_shared {
             let mut shared: *mut c_void = ptr::null_mut();
             // SAFETY: d3d_device is live and `shared` is a valid out
@@ -1136,46 +1244,180 @@ impl Texture2d {
             self.texture =
                 unsafe { check_create_hr(hr, com_texture, pure::ERR_CREATE_2D_TEXTURE)? };
         }
-        // SAFETY: the texture is live and d3d_device created it.
+        // SAFETY: the texture and the device are live.
         unsafe { self.init_resource_view(d3d_device)? };
         if self.is_render_target {
             // SAFETY: as above.
             unsafe { self.init_render_targets(d3d_device)? };
         }
+        if self.is_gdi_compatible {
+            // SAFETY: the texture is live.
+            unsafe { self.init_gdi_surface()? };
+        }
         self.acquired = false;
         if self.td.misc_flags & pure::D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX != 0 {
-            // SAFETY: the texture is live.
-            match unsafe { query_interface_hr(self.texture, &IID_IDXGI_RESOURCE) } {
-                Err(hr) => log_warning_hr(pure::LOG_QUERY_INTERFACE_FAILED, hr),
-                Ok(dxgi_resource) => {
-                    let mut handle: *mut c_void = ptr::null_mut();
-                    // SAFETY: dxgi_resource is a live IDXGIResource.
-                    let hr = unsafe { get_shared_handle(dxgi_resource, &mut handle) };
-                    if hr < 0 {
-                        log_warning_hr(pure::LOG_GET_SHARED_HANDLE_FAILED, hr);
-                    } else {
-                        self.shared_handle = handle as usize as u32;
-                    }
-                    // SAFETY: the QueryInterface reference is released.
-                    unsafe { dxgi::release(dxgi_resource) };
+            // SAFETY: the texture is a live COM object.
+            if let Ok(dxgi_res) = unsafe { query_interface_hr(self.texture, &IID_IDXGI_RESOURCE) } {
+                let mut handle: *mut c_void = ptr::null_mut();
+                // SAFETY: dxgi_res is a live IDXGIResource and `handle` is a
+                // valid out pointer.
+                let hr = unsafe { get_shared_handle(dxgi_res, &mut handle) };
+                // SAFETY: the temporary reference is released.
+                unsafe { dxgi::release(dxgi_res) };
+                if hr < 0 {
+                    log_warning_hr(pure::LOG_GET_SHARED_HANDLE_FAILED, hr);
+                } else {
+                    self.shared_handle = handle as usize as u32;
                 }
             }
-            // C's `device_texture_acquire_sync` returns -1 for any type but
-            // GS_TEXTURE_2D and does not throw, so a cube never re-acquires
-            // its keyed mutex during a rebuild.
-            if self.texture_type == pure::GS_TEXTURE_2D {
-                // SAFETY: the texture is live.
-                if let Ok(mutex) =
-                    unsafe { query_interface_hr(self.texture, &IID_IDXGI_KEYED_MUTEX) }
-                {
-                    // SAFETY: mutex is a live IDXGIKeyedMutex.
-                    if unsafe { acquire_sync(mutex, 0, pure::INFINITE) } == 0 {
-                        self.acquired = true;
-                    }
-                    // SAFETY: the temporary reference is released.
-                    unsafe { dxgi::release(mutex) };
+            // SAFETY: the texture is a live COM object.
+            if let Ok(mutex) = unsafe { query_interface_hr(self.texture, &IID_IDXGI_KEYED_MUTEX) } {
+                // SAFETY: mutex is a live IDXGIKeyedMutex.
+                let hr = unsafe { acquire_sync(mutex, 0, pure::INFINITE) };
+                // SAFETY: the temporary reference is released.
+                unsafe { dxgi::release(mutex) };
+                // C reaches this through `device_texture_acquire_sync`
+                // (`d3d11-subsystem.cpp.hpp:3427-3448`), which marks the
+                // texture acquired only on S_OK.
+                if textures_extras::sync_result(hr) == 0 {
+                    self.acquired = true;
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// C's `InitTexture` GDI tail (`d3d11-texture2d.cpp.hpp:176-178`):
+    /// queries the `IDXGISurface1` used by the DC exports.
+    ///
+    /// # Safety
+    /// `self.texture` is a live `ID3D11Texture2D`.
+    unsafe fn init_gdi_surface(&mut self) -> Result<(), HRError> {
+        // SAFETY: the texture is live.
+        match unsafe { query_interface_hr(self.texture, &IID_IDXGISURFACE1) } {
+            Ok(surface) => {
+                self.gdi_surface = surface;
+                Ok(())
+            }
+            Err(hr) => Err(HRError::new(pure::ERR_CREATE_GDI_SURFACE, hr)),
+        }
+    }
+
+    /// C's `RebuildPaired_Y` (`d3d11-rebuild.cpp.hpp:124-163`): recreate the
+    /// shared two-plane resource and the Y SRV/RTs, then rebuild the paired
+    /// UV plane against it.
+    ///
+    /// # Safety
+    /// `d3d_device` is a live `ID3D11Device` from the rebuilt device and
+    /// `self.paired_texture` is the live UV plane.
+    unsafe fn rebuild_paired_y(&mut self, d3d_device: *mut c_void) -> Result<(), HRError> {
+        if self.paired_texture.is_null() {
+            // The partner was destroyed after the dispatch read it; C
+            // would follow a dangling `pairedTexture` here.
+            return Err(HRError::new(pure::ERR_CREATE_2D_TEXTURE, 0));
+        }
+        let mut com_texture: *mut c_void = ptr::null_mut();
+        // SAFETY: the descriptor is live and `com_texture` is a valid out
+        // pointer; no initial data.
+        let hr = unsafe { create_texture_2d(d3d_device, &self.td, ptr::null(), &mut com_texture) };
+        self.texture = unsafe { check_create_hr(hr, com_texture, pure::ERR_CREATE_2D_TEXTURE)? };
+        let mut shader_res: *mut c_void = ptr::null_mut();
+        // SAFETY: the texture is live and `shader_res` is a valid out
+        // pointer.
+        let hr = unsafe {
+            create_shader_resource_view(d3d_device, self.texture, &self.view_desc, &mut shader_res)
+        };
+        self.shader_res = unsafe { check_create_hr(hr, shader_res, pure::ERR_CREATE_Y_SRV)? };
+        if self.view_desc.format == self.view_desc_linear.format {
+            // SAFETY: the alias keeps an extra COM reference per field.
+            unsafe { add_ref(self.shader_res) };
+            self.shader_res_linear = self.shader_res;
+        } else {
+            let mut shader_res_linear: *mut c_void = ptr::null_mut();
+            // SAFETY: the texture is live and `shader_res_linear` is a valid
+            // out pointer.
+            let hr = unsafe {
+                create_shader_resource_view(
+                    d3d_device,
+                    self.texture,
+                    &self.view_desc_linear,
+                    &mut shader_res_linear,
+                )
+            };
+            self.shader_res_linear =
+                unsafe { check_create_hr(hr, shader_res_linear, pure::ERR_CREATE_LINEAR_Y_SRV)? };
+        }
+        if self.is_render_target {
+            // SAFETY: as above.
+            unsafe { self.init_render_targets(d3d_device)? };
+        }
+        // SAFETY: the pair pointer is the live UV plane.
+        unsafe { (*self.paired_texture).rebuild_paired_uv(d3d_device)? };
+        // C additionally re-reads the shared handle and re-acquires key 0
+        // with INFINITE here; the rebuild runs on the render thread while
+        // the device is lost, and the port leaves the texture un-acquired
+        // (`acquired = false`) instead of blocking on a mutex whose other
+        // owner may never release it (brief section 7.5).
+        self.acquired = false;
+        Ok(())
+    }
+
+    /// C's `RebuildPaired_UV` (`d3d11-rebuild.cpp.hpp:165-189`): the UV
+    /// plane shares the Y resource and only rebuilds its own SRV/RTs.
+    ///
+    /// # Safety
+    /// `d3d_device` is a live `ID3D11Device` from the rebuilt device and
+    /// `self.paired_texture` is the live Y plane whose resource was just
+    /// rebuilt.
+    unsafe fn rebuild_paired_uv(&mut self, d3d_device: *mut c_void) -> Result<(), HRError> {
+        if self.paired_texture.is_null() {
+            // The partner was destroyed after the dispatch read it; C
+            // would follow a dangling `pairedTexture` here.
+            return Err(HRError::new(pure::ERR_CREATE_UV_SRV, 0));
+        }
+        // SAFETY: the partner is the live Y plane.
+        let y_texture = unsafe { (*self.paired_texture).texture };
+        if y_texture.is_null() {
+            return Err(HRError::new(pure::ERR_CREATE_UV_SRV, 0));
+        }
+        if !self.texture.is_null() {
+            // SAFETY: the field owns one COM reference.
+            unsafe { dxgi::release(self.texture) };
+        }
+        // C's `texture = tex_y->texture` is a `ComPtr` assignment, which
+        // AddRefs the shared Y resource (`d3d11-rebuild.cpp.hpp:170`).
+        // SAFETY: y_texture is a live ID3D11Texture2D.
+        unsafe { add_ref(y_texture) };
+        self.texture = y_texture;
+        let mut shader_res: *mut c_void = ptr::null_mut();
+        // SAFETY: the texture is live and `shader_res` is a valid out
+        // pointer.
+        let hr = unsafe {
+            create_shader_resource_view(d3d_device, self.texture, &self.view_desc, &mut shader_res)
+        };
+        self.shader_res = unsafe { check_create_hr(hr, shader_res, pure::ERR_CREATE_UV_SRV)? };
+        if self.view_desc.format == self.view_desc_linear.format {
+            // SAFETY: the alias keeps an extra COM reference per field.
+            unsafe { add_ref(self.shader_res) };
+            self.shader_res_linear = self.shader_res;
+        } else {
+            let mut shader_res_linear: *mut c_void = ptr::null_mut();
+            // SAFETY: the texture is live and `shader_res_linear` is a valid
+            // out pointer.
+            let hr = unsafe {
+                create_shader_resource_view(
+                    d3d_device,
+                    self.texture,
+                    &self.view_desc_linear,
+                    &mut shader_res_linear,
+                )
+            };
+            self.shader_res_linear =
+                unsafe { check_create_hr(hr, shader_res_linear, pure::ERR_CREATE_LINEAR_UV_SRV)? };
+        }
+        if self.is_render_target {
+            // SAFETY: as above.
+            unsafe { self.init_render_targets(d3d_device)? };
         }
         Ok(())
     }
@@ -1254,6 +1496,50 @@ impl StageSurface {
             width,
             height,
             format: color_format,
+            dxgi_format,
+            texture: ptr::null_mut(),
+            td,
+        });
+        // SAFETY: the descriptor is live and `texture` is a valid out
+        // pointer; no initial data.
+        let mut texture: *mut c_void = ptr::null_mut();
+        let hr = unsafe { create_texture_2d(d3d_device, &td, ptr::null(), &mut texture) };
+        surface.texture =
+            unsafe { check_create_hr(hr, texture, pure::ERR_CREATE_STAGING_SURFACE)? };
+        Ok(surface)
+    }
+
+    /// C's `gs_stage_surface` planar constructor
+    /// (`d3d11-stagesurf.cpp.hpp:20-68`): a staging texture of
+    /// `DXGI_FORMAT_NV12` / `DXGI_FORMAT_P010` with `format = GS_UNKNOWN`,
+    /// retained for `Rebuild`.
+    ///
+    /// # Safety
+    /// `device` is a live `device_create` handle.
+    pub(crate) unsafe fn create_planar(
+        device: *mut gs_device_t,
+        width: u32,
+        height: u32,
+        p010: bool,
+    ) -> Result<Box<Self>, HRError> {
+        let dxgi_format = if p010 {
+            textures_extras::DXGI_FORMAT_P010
+        } else {
+            textures_extras::DXGI_FORMAT_NV12
+        };
+        let td = pure::staging_texture2d_desc(width, height, dxgi_format);
+        // SAFETY: device is live per the contract above.
+        let d3d_device = unsafe { d3d_device(device) };
+        if d3d_device.is_null() {
+            // A failed rebuild leaves the device torn down; report the
+            // creation failure instead of calling CreateTexture2D on NULL.
+            return Err(HRError::new(pure::ERR_CREATE_STAGING_SURFACE, 0));
+        }
+        let mut surface = Box::new(Self {
+            device,
+            width,
+            height,
+            format: pure::GS_UNKNOWN,
             dxgi_format,
             texture: ptr::null_mut(),
             td,
@@ -1742,6 +2028,8 @@ pub(crate) unsafe fn device_texture_create(
             data,
             flags,
             pure::GS_TEXTURE_2D,
+            false,
+            false,
         )
     } {
         Ok(texture) => texture,
@@ -1756,6 +2044,7 @@ pub(crate) unsafe fn device_texture_create(
     unsafe {
         let state = d3d11::state(device);
         state.live_textures.push(token);
+        register_live_token(token);
         state
             .objects
             .register(super::rebuild_pure::ObjKind::Texture2d, token.cast());
@@ -1795,6 +2084,8 @@ pub(crate) unsafe fn device_cubetexture_create(
             data,
             flags,
             pure::GS_TEXTURE_CUBE,
+            false,
+            false,
         )
     } {
         Ok(texture) => texture,
@@ -1809,6 +2100,7 @@ pub(crate) unsafe fn device_cubetexture_create(
     unsafe {
         let state = d3d11::state(device);
         state.live_textures.push(token);
+        register_live_token(token);
         state
             .objects
             .register(super::rebuild_pure::ObjKind::Texture2d, token.cast());
@@ -2510,6 +2802,9 @@ pub(crate) unsafe fn gs_texture_destroy(tex: *mut gs_texture_t) {
     if tex.is_null() {
         return;
     }
+    // SAFETY: the device-free token gate may hold this token; the entry is
+    // removed before the box is freed.
+    unregister_live_token(tex);
     // SAFETY: a live token's header records its type.
     if unsafe { texture_type_of(tex) } == pure::GS_TEXTURE_3D {
         // SAFETY: a GS_TEXTURE_3D token is a live heap Texture3d.
@@ -2518,6 +2813,14 @@ pub(crate) unsafe fn gs_texture_destroy(tex: *mut gs_texture_t) {
     }
     // SAFETY: every other live handle is a heap `Texture2d`.
     let pointer = tex.cast::<Texture2d>();
+    // SAFETY: the handle is live; a paired NV12/P010 partner keeps a raw
+    // back pointer to this box.
+    unsafe {
+        let partner = (*pointer).paired_texture;
+        if !partner.is_null() {
+            (*partner).paired_texture = ptr::null_mut();
+        }
+    }
     // SAFETY: the handle is live.
     let (device, resource) = unsafe { ((*pointer).device, (*pointer).texture) };
     if !device.is_null() {
@@ -2932,4 +3235,833 @@ pub(crate) unsafe fn gs_samplerstate_destroy(samplerstate: *mut gs_samplerstate_
     // SAFETY: the boxed sampler state is no longer referenced by the
     // device; Drop releases its COM reference.
     drop(unsafe { Box::from_raw(pointer) });
+}
+
+// --- Optional extras: planar, GDI, shared and sync exports (#7437) -------
+
+/// Layout conversion from the standalone `extras_pure` descriptor mirror
+/// to the `textures_pure` one (both are layout-identical
+/// `D3D11_TEXTURE2D_DESC`s).
+fn from_extras_desc(td: textures_extras::D3d11Texture2DDesc) -> pure::D3d11Texture2DDesc {
+    pure::D3d11Texture2DDesc {
+        width: td.width,
+        height: td.height,
+        mip_levels: td.mip_levels,
+        array_size: td.array_size,
+        format: td.format,
+        sample_desc: pure::DxgiSampleDesc {
+            count: td.sample_desc.count,
+            quality: td.sample_desc.quality,
+        },
+        usage: td.usage,
+        bind_flags: td.bind_flags,
+        cpu_access_flags: td.cpu_access_flags,
+        misc_flags: td.misc_flags,
+    }
+}
+
+/// The inverse of [`from_extras_desc`], for the `extras_pure` UV-plane
+/// helper.
+fn to_extras_desc(td: &pure::D3d11Texture2DDesc) -> textures_extras::D3d11Texture2DDesc {
+    textures_extras::D3d11Texture2DDesc {
+        width: td.width,
+        height: td.height,
+        mip_levels: td.mip_levels,
+        array_size: td.array_size,
+        format: td.format,
+        sample_desc: textures_extras::DxgiSampleDesc {
+            count: td.sample_desc.count,
+            quality: td.sample_desc.quality,
+        },
+        usage: td.usage,
+        bind_flags: td.bind_flags,
+        cpu_access_flags: td.cpu_access_flags,
+        misc_flags: td.misc_flags,
+    }
+}
+
+/// `ID3D11Texture2D::GetDesc` (slot 10); the Win32 method returns void.
+///
+/// # Safety
+/// `texture` is a live `ID3D11Texture2D` and `desc` a writable out pointer.
+unsafe fn texture2d_desc(texture: *mut c_void, desc: &mut pure::D3d11Texture2DDesc) {
+    type GetDesc = unsafe extern "system" fn(*mut c_void, *mut pure::D3d11Texture2DDesc);
+    // SAFETY: `texture` is a live ID3D11Texture2D whose slot 10 is GetDesc.
+    let get_desc: GetDesc = unsafe { com_method(texture, SLOT_GET_DESC) };
+    // SAFETY: the caller's guarantees.
+    unsafe { get_desc(texture, desc) };
+}
+
+/// `ID3D11Device1::OpenSharedResource1` (slot 48).
+///
+/// # Safety
+/// `device1` is a live `ID3D11Device1`, `iid` a live GUID and `out` a live
+/// out pointer.
+unsafe fn open_shared_resource1(
+    device1: *mut c_void,
+    handle: u32,
+    iid: &dxgi::Guid,
+    out: *mut *mut c_void,
+) -> i32 {
+    type OpenSharedResource1 = unsafe extern "system" fn(
+        *mut c_void,
+        *mut c_void,
+        *const dxgi::Guid,
+        *mut *mut c_void,
+    ) -> i32;
+    // SAFETY: `device1` is a live ID3D11Device1.
+    let open: OpenSharedResource1 = unsafe { com_method(device1, SLOT_OPEN_SHARED_RESOURCE1) };
+    // SAFETY: the caller's guarantees.
+    unsafe { open(device1, handle as usize as *mut c_void, iid, out) }
+}
+
+/// `IDXGIKeyedMutex::ReleaseSync` (slot 9).
+///
+/// # Safety
+/// `mutex` is a live `IDXGIKeyedMutex`.
+unsafe fn release_sync(mutex: *mut c_void, key: u64) -> i32 {
+    type ReleaseSync = unsafe extern "system" fn(*mut c_void, u64) -> i32;
+    // SAFETY: `mutex` is a live IDXGIKeyedMutex whose slot 9 is ReleaseSync.
+    let release: ReleaseSync = unsafe { com_method(mutex, SLOT_RELEASE_SYNC) };
+    // SAFETY: the caller's guarantees.
+    unsafe { release(mutex, key) }
+}
+
+/// `blog(LOG_ERROR, "%s (D3D11): Texture is not GDI compatible", func)` for
+/// the GDI DC exports (`d3d11-subsystem.cpp.hpp:3327-3335`).
+fn log_not_gdi_compatible(func: &'static CStr) {
+    if let Some(blog) = dxgi::blog() {
+        // SAFETY: the static format expects one `%s`; `func` is
+        // NUL-terminated.
+        unsafe {
+            blog(
+                d3d11::LOG_ERROR,
+                textures_extras::LOG_TEXTURE_NOT_GDI_COMPATIBLE.as_ptr(),
+                func.as_ptr(),
+            );
+        }
+    }
+}
+
+/// Registers a freshly built `Texture2d` with the device's live list, the
+/// rebuild registry and the device-free token gate, returning its handle.
+///
+/// # Safety
+/// `device` is a live `device_create` handle.
+unsafe fn finish_texture(device: *mut gs_device_t, texture: Box<Texture2d>) -> *mut gs_texture_t {
+    let token = Box::into_raw(texture).cast::<gs_texture_t>();
+    // SAFETY: device is live; scope the state borrow.
+    unsafe {
+        let state = d3d11::state(device);
+        state.live_textures.push(token);
+        register_live_token(token);
+        state
+            .objects
+            .register(super::rebuild_pure::ObjKind::Texture2d, token.cast());
+    }
+    token
+}
+
+impl Texture2d {
+    /// C's opened-shared and wrapped `gs_texture_2d` constructors
+    /// (`d3d11-texture2d.cpp.hpp:323-387`): adopts the owned COM reference
+    /// `com_texture`, reads its descriptor and builds the shader-resource
+    /// views.
+    ///
+    /// # Safety
+    /// `device` is a live `device_create` handle and `com_texture` is a
+    /// live `ID3D11Texture2D` COM reference owned by the caller.
+    unsafe fn from_com(
+        device: *mut gs_device_t,
+        com_texture: *mut c_void,
+        shared_handle: u32,
+        is_shared: bool,
+    ) -> Result<Box<Self>, HRError> {
+        let mut td = pure::D3d11Texture2DDesc::default();
+        // SAFETY: com_texture is a live ID3D11Texture2D.
+        unsafe { texture2d_desc(com_texture, &mut td) };
+        let format = pure::convert_dxgi_texture_format(td.format);
+        let dxgi_format_resource = pure::convert_gs_texture_format_resource(format);
+        let dxgi_format_view = pure::convert_gs_texture_format_view(format);
+        let dxgi_format_view_linear = pure::convert_gs_texture_format_view_linear(format);
+        let mut texture = Box::new(Self {
+            device,
+            texture_type: pure::GS_TEXTURE_2D,
+            width: td.width,
+            height: td.height,
+            format,
+            dxgi_format_view,
+            dxgi_format_view_linear,
+            texture: com_texture,
+            gdi_surface: ptr::null_mut(),
+            shader_res: ptr::null_mut(),
+            shader_res_linear: ptr::null_mut(),
+            render_target: [ptr::null_mut(); pure::MAX_RENDER_TARGETS],
+            render_target_linear: [ptr::null_mut(); pure::MAX_RENDER_TARGETS],
+            levels: 1,
+            flags: 0,
+            dxgi_format_resource,
+            is_render_target: false,
+            is_dynamic: false,
+            is_shared,
+            is_gdi_compatible: false,
+            two_plane: false,
+            chroma: false,
+            paired_texture: ptr::null_mut(),
+            gen_mipmaps: false,
+            shared_handle,
+            acquired: false,
+            td,
+            view_desc: pure::srv_desc(dxgi_format_view, 1, false),
+            view_desc_linear: pure::srv_desc(dxgi_format_view_linear, 1, false),
+            data: Vec::new(),
+        });
+        // SAFETY: device is live per the contract above.
+        let d3d_device = unsafe { d3d_device(device) };
+        if d3d_device.is_null() {
+            // The adopted `com_texture` is released by the Box drop.
+            return Err(HRError::new(pure::ERR_CREATE_2D_TEXTURE, 0));
+        }
+        // SAFETY: the texture and the device are live.
+        unsafe { (*texture).init_resource_view(d3d_device)? };
+        Ok(texture)
+    }
+
+    /// C's UV-plane constructor (`d3d11-texture2d.cpp.hpp:291-321`):
+    /// AddRefs the Y plane's resource, reads its descriptor, and builds
+    /// the chroma SRVs and render targets over the shared allocation.
+    ///
+    /// # Safety
+    /// `device` is a live `device_create` handle and `com_texture` is the
+    /// live `ID3D11Texture2D` of a NV12/P010 Y plane.
+    unsafe fn from_chroma(
+        device: *mut gs_device_t,
+        com_texture: *mut c_void,
+        flags: u32,
+    ) -> Result<Box<Self>, HRError> {
+        // SAFETY: per the contract above; C's ComPtr assignment AddRefs.
+        unsafe { add_ref(com_texture) };
+        let mut td = pure::D3d11Texture2DDesc::default();
+        // SAFETY: com_texture is a live ID3D11Texture2D.
+        unsafe { texture2d_desc(com_texture, &mut td) };
+        let (format, dxgi_format, width, height, chroma) =
+            textures_extras::uv_texture_fields(&to_extras_desc(&td), flags);
+        let is_render_target = flags & pure::GS_RENDER_TARGET != 0;
+        let mut texture = Box::new(Self {
+            device,
+            texture_type: pure::GS_TEXTURE_2D,
+            width,
+            height,
+            format,
+            dxgi_format_view: dxgi_format,
+            dxgi_format_view_linear: dxgi_format,
+            texture: com_texture,
+            gdi_surface: ptr::null_mut(),
+            shader_res: ptr::null_mut(),
+            shader_res_linear: ptr::null_mut(),
+            render_target: [ptr::null_mut(); pure::MAX_RENDER_TARGETS],
+            render_target_linear: [ptr::null_mut(); pure::MAX_RENDER_TARGETS],
+            levels: 1,
+            flags,
+            dxgi_format_resource: dxgi_format,
+            is_render_target,
+            is_dynamic: flags & pure::GS_DYNAMIC != 0,
+            is_shared: flags & pure::GS_SHARED_FLAGS != 0,
+            is_gdi_compatible: false,
+            two_plane: true,
+            chroma,
+            paired_texture: ptr::null_mut(),
+            gen_mipmaps: flags & pure::GS_BUILD_MIPMAPS != 0,
+            shared_handle: pure::GS_INVALID_HANDLE,
+            acquired: false,
+            td,
+            view_desc: pure::srv_desc(dxgi_format, 1, flags & pure::GS_BUILD_MIPMAPS != 0),
+            view_desc_linear: pure::srv_desc(dxgi_format, 1, flags & pure::GS_BUILD_MIPMAPS != 0),
+            data: Vec::new(),
+        });
+        // SAFETY: device is live per the contract above.
+        let d3d_device = unsafe { d3d_device(device) };
+        if d3d_device.is_null() {
+            return Err(HRError::new(pure::ERR_CREATE_2D_TEXTURE, 0));
+        }
+        // SAFETY: the texture and the device are live.
+        unsafe { (*texture).init_resource_view(d3d_device)? };
+        if is_render_target {
+            // SAFETY: as above.
+            unsafe { (*texture).init_render_targets(d3d_device)? };
+        }
+        Ok(texture)
+    }
+}
+
+/// C's `device_texture_create_nv12` (`d3d11-subsystem.cpp.hpp:3481-3514`)
+/// and `device_texture_create_p010` (`3516-3549`): the support gate runs
+/// before the out-parameters are zeroed; the Y plane creates the single
+/// NV12/P010 allocation and the UV plane AddRefs it.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle; `tex_y` and `tex_uv`
+/// are NULL or valid out pointers.
+unsafe fn create_planar_textures(
+    device: *mut gs_device_t,
+    tex_y: *mut *mut gs_texture_t,
+    tex_uv: *mut *mut gs_texture_t,
+    width: u32,
+    height: u32,
+    flags: u32,
+    p010: bool,
+) -> bool {
+    if device.is_null() || tex_y.is_null() || tex_uv.is_null() {
+        return false;
+    }
+    // SAFETY: device is live; scope the state borrow to the flag read.
+    let supported = {
+        let state = unsafe { d3d11::state(device) };
+        if p010 {
+            state.p010_supported
+        } else {
+            state.nv12_supported
+        }
+    };
+    if !supported {
+        return false;
+    }
+    let log_format = if p010 {
+        textures_extras::LOG_P010_CREATE_HR
+    } else {
+        textures_extras::LOG_NV12_CREATE_HR
+    };
+    // SAFETY: the out pointers are non-NULL per the checks above.
+    unsafe {
+        *tex_y = ptr::null_mut();
+        *tex_uv = ptr::null_mut();
+    }
+    let color_format = if p010 { pure::GS_R16 } else { pure::GS_R8 };
+    let plane_y = match unsafe {
+        Texture2d::create(
+            device,
+            width,
+            height,
+            color_format,
+            1,
+            ptr::null(),
+            flags,
+            pure::GS_TEXTURE_2D,
+            false,
+            true,
+        )
+    } {
+        Ok(texture) => texture,
+        Err(error) => {
+            // SAFETY: device is live.
+            unsafe { log_catch_error(log_format, &error, device) };
+            return false;
+        }
+    };
+    // SAFETY: device is live and plane_y.texture is the live Y resource.
+    let uv = match unsafe { Texture2d::from_chroma(device, plane_y.texture, flags) } {
+        Ok(texture) => texture,
+        Err(error) => {
+            // `plane_y` drops here and releases the Y resource; the UV
+            // constructor's AddRef is released by its own unwind.
+            // SAFETY: device is live.
+            unsafe { log_catch_error(log_format, &error, device) };
+            return false;
+        }
+    };
+    let y_ptr = Box::into_raw(plane_y);
+    let uv_ptr = Box::into_raw(uv);
+    // SAFETY: both boxes are live and uniquely owned here.
+    unsafe {
+        (*y_ptr).paired_texture = uv_ptr;
+        (*uv_ptr).paired_texture = y_ptr;
+    }
+    let y_token = y_ptr.cast::<gs_texture_t>();
+    let uv_token = uv_ptr.cast::<gs_texture_t>();
+    // SAFETY: device is live; scope the state borrow.
+    unsafe {
+        let state = d3d11::state(device);
+        for token in [y_token, uv_token] {
+            state.live_textures.push(token);
+            register_live_token(token);
+            state
+                .objects
+                .register(super::rebuild_pure::ObjKind::Texture2d, token.cast());
+        }
+        *tex_y = y_token;
+        *tex_uv = uv_token;
+    }
+    true
+}
+
+/// C's `device_texture_create_nv12` (`d3d11-subsystem.cpp.hpp:3481-3514`):
+/// NULL device, NULL out-parameter or unsupported format returns `false`;
+/// an unsupported format leaves the out-parameters untouched.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle; `tex_y` and `tex_uv`
+/// are NULL or valid out pointers.
+pub(crate) unsafe fn device_texture_create_nv12(
+    device: *mut gs_device_t,
+    tex_y: *mut *mut gs_texture_t,
+    tex_uv: *mut *mut gs_texture_t,
+    width: u32,
+    height: u32,
+    flags: u32,
+) -> bool {
+    // SAFETY: per the contract above.
+    unsafe { create_planar_textures(device, tex_y, tex_uv, width, height, flags, false) }
+}
+
+/// C's `device_texture_create_p010` (`d3d11-subsystem.cpp.hpp:3516-3549`):
+/// the P010 twin of [`device_texture_create_nv12`].
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle; `tex_y` and `tex_uv`
+/// are NULL or valid out pointers.
+pub(crate) unsafe fn device_texture_create_p010(
+    device: *mut gs_device_t,
+    tex_y: *mut *mut gs_texture_t,
+    tex_uv: *mut *mut gs_texture_t,
+    width: u32,
+    height: u32,
+    flags: u32,
+) -> bool {
+    // SAFETY: per the contract above.
+    unsafe { create_planar_textures(device, tex_y, tex_uv, width, height, flags, true) }
+}
+
+/// C's `device_stagesurface_create_nv12` / `_p010`
+/// (`d3d11-subsystem.cpp.hpp:3551-3581`): no support gate; a NULL device
+/// returns NULL silently and a creation failure logs the catch string.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
+unsafe fn stagesurface_create_planar(
+    device: *mut gs_device_t,
+    width: u32,
+    height: u32,
+    p010: bool,
+) -> *mut gs_stagesurf_t {
+    if device.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: device is live per the contract above.
+    match unsafe { StageSurface::create_planar(device, width, height, p010) } {
+        Ok(surface) => {
+            let token = Box::into_raw(surface).cast::<gs_stagesurf_t>();
+            // SAFETY: device is live; scope the state borrow.
+            unsafe {
+                d3d11::state(device)
+                    .objects
+                    .register(super::rebuild_pure::ObjKind::StageSurface, token.cast());
+            }
+            token
+        }
+        Err(error) => {
+            // SAFETY: device is live.
+            unsafe { log_catch_error(pure::LOG_STAGESURFACE_CREATE_FAILED, &error, device) };
+            ptr::null_mut()
+        }
+    }
+}
+
+/// C's `device_stagesurface_create_nv12`
+/// (`d3d11-subsystem.cpp.hpp:3551-3565`).
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
+pub(crate) unsafe fn device_stagesurface_create_nv12(
+    device: *mut gs_device_t,
+    width: u32,
+    height: u32,
+) -> *mut gs_stagesurf_t {
+    // SAFETY: per the contract above.
+    unsafe { stagesurface_create_planar(device, width, height, false) }
+}
+
+/// C's `device_stagesurface_create_p010`
+/// (`d3d11-subsystem.cpp.hpp:3567-3581`).
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
+pub(crate) unsafe fn device_stagesurface_create_p010(
+    device: *mut gs_device_t,
+    width: u32,
+    height: u32,
+) -> *mut gs_stagesurf_t {
+    // SAFETY: per the contract above.
+    unsafe { stagesurface_create_planar(device, width, height, true) }
+}
+
+/// C's `device_texture_create_gdi` (`d3d11-subsystem.cpp.hpp:3306-3323`):
+/// NULL device returns NULL; a creation failure logs `LOG_GDI_CREATE_HR`.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
+pub(crate) unsafe fn device_texture_create_gdi(
+    device: *mut gs_device_t,
+    width: u32,
+    height: u32,
+) -> *mut gs_texture_t {
+    if device.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: device is live per the contract above.
+    match unsafe {
+        Texture2d::create(
+            device,
+            width,
+            height,
+            pure::GS_BGRA_UNORM,
+            1,
+            ptr::null(),
+            pure::GS_RENDER_TARGET,
+            pure::GS_TEXTURE_2D,
+            true,
+            false,
+        )
+    } {
+        Ok(texture) => {
+            // SAFETY: device is live.
+            unsafe { finish_texture(device, texture) }
+        }
+        Err(error) => {
+            // SAFETY: device is live.
+            unsafe { log_catch_error(textures_extras::LOG_GDI_CREATE_HR, &error, device) };
+            ptr::null_mut()
+        }
+    }
+}
+
+/// C's `gs_texture_get_dc` (`d3d11-subsystem.cpp.hpp:3337-3358`): NULL,
+/// non-2D and non-GDI-compatible textures return NULL; a failed `GetDC`
+/// also returns NULL instead of C's uninitialized handle.
+///
+/// # Safety
+/// `tex` is NULL or a live handle from `device_texture_create`.
+pub(crate) unsafe fn gs_texture_get_dc(tex: *mut gs_texture_t) -> *mut c_void {
+    if !is_live_texture_token(tex) {
+        return ptr::null_mut();
+    }
+    // SAFETY: the live-token gate above proves `tex` is a registered
+    // Texture2d.
+    if unsafe { texture_type_of(tex) } != pure::GS_TEXTURE_2D {
+        return ptr::null_mut();
+    }
+    // SAFETY: a registered 2D token is a live Texture2d.
+    let texture = unsafe { &*tex.cast::<Texture2d>() };
+    if !texture.is_gdi_compatible {
+        log_not_gdi_compatible(textures_extras::FUNC_GET_DC);
+        return ptr::null_mut();
+    }
+    if texture.gdi_surface.is_null() {
+        return ptr::null_mut();
+    }
+    type GetDc = unsafe extern "system" fn(*mut c_void, i32, *mut *mut c_void) -> i32;
+    // SAFETY: gdi_surface is a live IDXGISurface1 whose slot 11 is GetDC.
+    let get_dc: GetDc = unsafe { com_method(texture.gdi_surface, SLOT_GET_DC) };
+    let mut hdc: *mut c_void = ptr::null_mut();
+    // SAFETY: gdi_surface is live and `hdc` is a valid out pointer; `1`
+    // matches C's `GetDC(true, &hDC)`.
+    let hr = unsafe { get_dc(texture.gdi_surface, 1, &mut hdc) };
+    if hr < 0 {
+        return ptr::null_mut();
+    }
+    hdc
+}
+
+/// C's `gs_texture_release_dc` (`d3d11-subsystem.cpp.hpp:3360-3368`): NULL,
+/// non-2D and non-GDI-compatible textures are no-ops (the latter logs).
+///
+/// # Safety
+/// `tex` is NULL or a live handle from `device_texture_create`.
+pub(crate) unsafe fn gs_texture_release_dc(tex: *mut gs_texture_t) {
+    if !is_live_texture_token(tex) {
+        return;
+    }
+    // SAFETY: the live-token gate above proves `tex` is a registered
+    // Texture2d.
+    if unsafe { texture_type_of(tex) } != pure::GS_TEXTURE_2D {
+        return;
+    }
+    // SAFETY: a registered 2D token is a live Texture2d.
+    let texture = unsafe { &*tex.cast::<Texture2d>() };
+    if !texture.is_gdi_compatible {
+        log_not_gdi_compatible(textures_extras::FUNC_RELEASE_DC);
+        return;
+    }
+    if texture.gdi_surface.is_null() {
+        return;
+    }
+    type ReleaseDc = unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32;
+    // SAFETY: gdi_surface is a live IDXGISurface1 whose slot 12 is
+    // ReleaseDC; C passes a NULL HDC.
+    let release: ReleaseDc = unsafe { com_method(texture.gdi_surface, SLOT_RELEASE_DC) };
+    // SAFETY: gdi_surface is live and the HRESULT is ignored as in C.
+    let _ = unsafe { release(texture.gdi_surface, ptr::null_mut()) };
+}
+
+/// C's `device_texture_open_shared`
+/// (`d3d11-subsystem.cpp.hpp:3370-3383`): NULL device or `GS_INVALID_HANDLE`
+/// returns NULL; a failed open logs `LOG_OPEN_SHARED_HR`.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
+pub(crate) unsafe fn device_texture_open_shared(
+    device: *mut gs_device_t,
+    handle: u32,
+) -> *mut gs_texture_t {
+    if device.is_null() || handle == pure::GS_INVALID_HANDLE {
+        return ptr::null_mut();
+    }
+    // SAFETY: device is live.
+    let d3d_device = unsafe { d3d_device(device) };
+    if d3d_device.is_null() {
+        return ptr::null_mut();
+    }
+    let mut com_texture: *mut c_void = ptr::null_mut();
+    // SAFETY: d3d_device is live and com_texture is a valid out pointer.
+    let hr = unsafe {
+        open_shared_resource(d3d_device, handle, &IID_ID3D11_TEXTURE2D, &mut com_texture)
+    };
+    let com_texture =
+        match unsafe { check_create_hr(hr, com_texture, textures_extras::ERR_OPEN_SHARED_2D) } {
+            Ok(com_texture) => com_texture,
+            Err(error) => {
+                // SAFETY: device is live.
+                unsafe { log_catch_error(textures_extras::LOG_OPEN_SHARED_HR, &error, device) };
+                return ptr::null_mut();
+            }
+        };
+    // SAFETY: device is live and com_texture is the opened reference.
+    match unsafe { Texture2d::from_com(device, com_texture, handle, true) } {
+        Ok(texture) => {
+            // SAFETY: device is live.
+            unsafe { finish_texture(device, texture) }
+        }
+        Err(error) => {
+            // SAFETY: device is live.
+            unsafe { log_catch_error(textures_extras::LOG_OPEN_SHARED_HR, &error, device) };
+            ptr::null_mut()
+        }
+    }
+}
+
+/// C's `device_texture_open_nt_shared`
+/// (`d3d11-subsystem.cpp.hpp:3385-3398`): opens the NT handle through
+/// `ID3D11Device1::OpenSharedResource1`.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle.
+pub(crate) unsafe fn device_texture_open_nt_shared(
+    device: *mut gs_device_t,
+    handle: u32,
+) -> *mut gs_texture_t {
+    if device.is_null() || handle == pure::GS_INVALID_HANDLE {
+        return ptr::null_mut();
+    }
+    // SAFETY: device is live.
+    let d3d_device = unsafe { d3d_device(device) };
+    if d3d_device.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: d3d_device is a live ID3D11Device.
+    let device1 = match unsafe { query_interface_hr(d3d_device, &d3d11::IID_ID3D11_DEVICE1) } {
+        Ok(device1) => device1,
+        Err(hr) => {
+            let error = HRError::new(textures_extras::ERR_OPEN_SHARED_2D, hr);
+            // SAFETY: device is live.
+            unsafe { log_catch_error(textures_extras::LOG_OPEN_NT_SHARED_HR, &error, device) };
+            return ptr::null_mut();
+        }
+    };
+    let mut com_texture: *mut c_void = ptr::null_mut();
+    // SAFETY: device1 is a live ID3D11Device1 and com_texture is a valid
+    // out pointer.
+    let hr =
+        unsafe { open_shared_resource1(device1, handle, &IID_ID3D11_TEXTURE2D, &mut com_texture) };
+    // SAFETY: the QueryInterface reference is ours.
+    unsafe { dxgi::release(device1) };
+    let com_texture =
+        match unsafe { check_create_hr(hr, com_texture, textures_extras::ERR_OPEN_SHARED_2D) } {
+            Ok(com_texture) => com_texture,
+            Err(error) => {
+                // SAFETY: device is live.
+                unsafe { log_catch_error(textures_extras::LOG_OPEN_NT_SHARED_HR, &error, device) };
+                return ptr::null_mut();
+            }
+        };
+    // SAFETY: device is live and com_texture is the opened reference.
+    match unsafe { Texture2d::from_com(device, com_texture, handle, true) } {
+        Ok(texture) => {
+            // SAFETY: device is live.
+            unsafe { finish_texture(device, texture) }
+        }
+        Err(error) => {
+            // SAFETY: device is live.
+            unsafe { log_catch_error(textures_extras::LOG_OPEN_NT_SHARED_HR, &error, device) };
+            ptr::null_mut()
+        }
+    }
+}
+
+/// C's `device_texture_get_shared_handle`
+/// (`d3d11-subsystem.cpp.hpp:3400-3409`): NULL, foreign and non-2D handles
+/// return `GS_INVALID_HANDLE`; a non-shared texture does too.
+///
+/// # Safety
+/// `tex` is NULL or a live handle from `device_texture_create`.
+pub(crate) unsafe fn device_texture_get_shared_handle(tex: *mut gs_texture_t) -> u32 {
+    if !is_live_texture_token(tex) {
+        return pure::GS_INVALID_HANDLE;
+    }
+    // SAFETY: the live-token gate above proves `tex` is a registered
+    // Texture2d.
+    if unsafe { texture_type_of(tex) } != pure::GS_TEXTURE_2D {
+        return pure::GS_INVALID_HANDLE;
+    }
+    // SAFETY: a registered 2D token is a live Texture2d.
+    let texture = unsafe { &*tex.cast::<Texture2d>() };
+    if texture.is_shared {
+        texture.shared_handle
+    } else {
+        pure::GS_INVALID_HANDLE
+    }
+}
+
+/// C's `device_texture_wrap_obj` (`d3d11-subsystem.cpp.hpp:3411-3425`):
+/// NULL device or object returns NULL; the wrapper AddRefs `obj` and
+/// builds its shader-resource views.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle; `obj` is NULL or a
+/// live `ID3D11Texture2D` COM object.
+pub(crate) unsafe fn device_texture_wrap_obj(
+    device: *mut gs_device_t,
+    obj: *mut c_void,
+) -> *mut gs_texture_t {
+    if device.is_null() || obj.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: obj is a live COM object per the contract above; C's ComPtr
+    // assignment AddRefs it.
+    unsafe { add_ref(obj) };
+    // SAFETY: device is live and `obj` carries the reference added above.
+    match unsafe { Texture2d::from_com(device, obj, pure::GS_INVALID_HANDLE, false) } {
+        Ok(texture) => {
+            // SAFETY: device is live.
+            unsafe { finish_texture(device, texture) }
+        }
+        Err(error) => {
+            // SAFETY: device is live.
+            unsafe { log_catch_error(textures_extras::LOG_WRAP_OBJ_HR, &error, device) };
+            ptr::null_mut()
+        }
+    }
+}
+
+/// C's `device_texture_acquire_sync` (`d3d11-subsystem.cpp.hpp:3427-3448`):
+/// NULL, foreign and non-2D handles return -1; an already-acquired texture
+/// returns 0; a missing keyed-mutex interface returns -1; otherwise the
+/// `AcquireSync` HRESULT maps through `extras::sync_result`.
+///
+/// # Safety
+/// `tex` is NULL or a live handle from `device_texture_create`.
+pub(crate) unsafe fn device_texture_acquire_sync(
+    tex: *mut gs_texture_t,
+    key: u64,
+    milliseconds: u32,
+) -> c_int {
+    if !is_live_texture_token(tex) {
+        return -1;
+    }
+    // SAFETY: the live-token gate above proves `tex` is a registered
+    // Texture2d.
+    if unsafe { texture_type_of(tex) } != pure::GS_TEXTURE_2D {
+        return -1;
+    }
+    // SAFETY: a registered 2D token is a live Texture2d.
+    let texture = unsafe { &mut *tex.cast::<Texture2d>() };
+    if texture.acquired {
+        return 0;
+    }
+    if texture.texture.is_null() {
+        // A released resource (e.g. after a failed rebuild) has no keyed
+        // mutex to query.
+        return -1;
+    }
+    // SAFETY: the texture resource is live.
+    let mutex = match unsafe { query_interface_hr(texture.texture, &IID_IDXGI_KEYED_MUTEX) } {
+        Ok(mutex) => mutex,
+        Err(_) => return -1,
+    };
+    // SAFETY: mutex is a live IDXGIKeyedMutex.
+    let hr = unsafe { acquire_sync(mutex, key, milliseconds) };
+    // SAFETY: the QueryInterface reference is ours.
+    unsafe { dxgi::release(mutex) };
+    let result = textures_extras::sync_result(hr);
+    if result == 0 {
+        texture.acquired = true;
+    }
+    result
+}
+
+/// C's `device_texture_release_sync` (`d3d11-subsystem.cpp.hpp:3450-3475`):
+/// NULL, foreign and non-2D handles return -1; a not-acquired texture
+/// returns 0; a missing keyed-mutex interface returns -1; the texture is
+/// unbound from the pipeline and `ReleaseSync`'s S_OK clears `acquired`.
+///
+/// # Safety
+/// `tex` is NULL or a live handle from `device_texture_create`.
+pub(crate) unsafe fn device_texture_release_sync(tex: *mut gs_texture_t, key: u64) -> c_int {
+    if !is_live_texture_token(tex) {
+        return -1;
+    }
+    // SAFETY: the live-token gate above proves `tex` is a registered
+    // Texture2d.
+    if unsafe { texture_type_of(tex) } != pure::GS_TEXTURE_2D {
+        return -1;
+    }
+    // SAFETY: a registered 2D token is a live Texture2d.
+    let texture = unsafe { &mut *tex.cast::<Texture2d>() };
+    if !texture.acquired {
+        return 0;
+    }
+    if texture.texture.is_null() {
+        // A released resource (e.g. after a failed rebuild) has no keyed
+        // mutex to query.
+        return -1;
+    }
+    // SAFETY: the texture resource is live.
+    let mutex = match unsafe { query_interface_hr(texture.texture, &IID_IDXGI_KEYED_MUTEX) } {
+        Ok(mutex) => mutex,
+        Err(_) => return -1,
+    };
+    if !texture.device.is_null() {
+        // C's `device_texture_release_sync` unbinds the texture from the
+        // pipeline state and clears the SRV slots it occupied
+        // (`d3d11-subsystem.cpp.hpp:3465-3470`); unlike
+        // `unbind_texture_from_device` it leaves render targets alone.
+        // SAFETY: device is live and the texture resource is live.
+        let srv_mask = unsafe {
+            d3d11::state(texture.device)
+                .core
+                .pipeline_state
+                .unbind_texture(tex.cast::<c_void>(), texture.texture)
+        };
+        if srv_mask != 0 {
+            // SAFETY: device is live; scope the mutable borrow.
+            unsafe { unbind_context_shader_resource_slots(d3d11::state(texture.device), srv_mask) };
+        }
+    }
+    // SAFETY: mutex is a live IDXGIKeyedMutex.
+    let hr = unsafe { release_sync(mutex, key) };
+    // SAFETY: the QueryInterface reference is ours.
+    unsafe { dxgi::release(mutex) };
+    let result = textures_extras::release_result(hr);
+    if result == 0 {
+        texture.acquired = false;
+    }
+    result
 }

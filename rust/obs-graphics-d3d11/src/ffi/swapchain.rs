@@ -1422,7 +1422,7 @@ unsafe fn find_monitor_color_desc(
 /// # Safety
 /// `device` is a live `device_create` handle and `monitor` a live
 /// `HMONITOR`.
-unsafe fn monitor_color_info(
+pub(crate) unsafe fn monitor_color_info(
     device: *mut gs_device_t,
     monitor: *mut c_void,
 ) -> Result<MonitorColorInfo, pure::HRError> {
@@ -2402,13 +2402,19 @@ pub(crate) unsafe fn device_framebuffer_srgb_enabled(device: *const gs_device_t)
     unsafe { d3d11::state(device.cast_mut()).core.cur_framebuffer_srgb }
 }
 
-/// C's `device_begin_frame` (`d3d11-subsystem.cpp.hpp:2390-2396`): D3D11
-/// does nothing there; C additionally calls `reset_duplicators()`, which
-/// belongs to the deferred duplicator slice. Tolerates a NULL device.
+/// C's `device_begin_frame` (`d3d11-subsystem.cpp.hpp:2390-2396`): calls
+/// `reset_duplicators()` so the next frame is acquired anew. A NULL device
+/// is a no-op.
 ///
 /// # Safety
 /// `device` is NULL or a live `device_create` handle.
-pub(crate) unsafe fn device_begin_frame(_device: *mut gs_device_t) {}
+pub(crate) unsafe fn device_begin_frame(device: *mut gs_device_t) {
+    if device.is_null() {
+        return;
+    }
+    // SAFETY: device is live per the contract above.
+    super::duplicator::reset_duplicators(device);
+}
 
 /// C's `device_end_scene` (`d3d11-subsystem.cpp.hpp:2469-2473`): does
 /// nothing. Tolerates a NULL device.
