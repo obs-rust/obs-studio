@@ -4,6 +4,8 @@
 
 #include <graphics/matrix4.h>
 
+#include <atomic>
+#include <functional>
 #include <mutex>
 
 #define ITEM_LEFT (1 << 0)
@@ -91,24 +93,37 @@ private:
 	bool updatingXScrollBar = false;
 	bool updatingYScrollBar = false;
 
+	bool isCompanionPreview = false;
+	std::function<OBSCanvas()> canvasGetter;
+	std::function<OBSScene()> sceneGetter;
+	std::function<bool()> interactivePredicate;
+	mutable std::mutex viewportMutex;
+	int targetPreviewX = 0;
+	int targetPreviewY = 0;
+	int targetPreviewCX = 0;
+	int targetPreviewCY = 0;
+	float targetPreviewScale = 1.0f;
+	std::atomic<float> companionDpr{1.0f};
+
 	std::vector<SnapGuide> snapGuides;
 	std::vector<obs_sceneitem_t *> hoveredPreviewItems;
 	std::vector<obs_sceneitem_t *> selectedItems;
 	std::mutex selectMutex;
 
-	static vec2 GetMouseEventPos(QMouseEvent *event);
+	vec2 GetMouseEventPos(QMouseEvent *event) const;
+	vec2 GetCanvasScreenSize() const;
 	static bool FindSelected(obs_scene_t *scene, obs_sceneitem_t *item, void *param);
 	static bool DrawSelectedOverflow(obs_scene_t *scene, obs_sceneitem_t *item, void *param);
 	static bool DrawSelectedItem(obs_scene_t *scene, obs_sceneitem_t *item, void *param);
 	static bool DrawSelectionBox(float x1, float y1, float x2, float y2, gs_vertbuffer_t *box);
 
-	static OBSSceneItem GetItemAtPos(const vec2 &pos, bool selectBelow);
-	static bool SelectedAtPos(const vec2 &pos);
+	OBSSceneItem GetItemAtPos(const vec2 &pos, bool selectBelow) const;
+	bool SelectedAtPos(const vec2 &pos) const;
 
-	static void DoSelect(const vec2 &pos);
-	static void DoCtrlSelect(const vec2 &pos);
+	void DoSelect(const vec2 &pos);
+	void DoCtrlSelect(const vec2 &pos);
 
-	static vec3 GetSnapOffset(const vec3 &tl, const vec3 &br);
+	vec3 GetSnapOffset(const vec3 &tl, const vec3 &br);
 
 	void GetStretchHandleData(const vec2 &pos, bool ignoreGroup);
 
@@ -121,13 +136,15 @@ private:
 	void StretchItem(const vec2 &pos);
 	void RotateItem(const vec2 &pos);
 
-	static void SnapItemMovement(vec2 &offset);
+	void SnapItemMovement(vec2 &offset);
 	void MoveItems(const vec2 &pos);
 	void BoxItems(const vec2 &boxStart, const vec2 &pos);
 
 	void ProcessClick(const vec2 &pos);
 
 	void DrawStripedLine(float x1, float y1, float x2, float y2, float thickness, vec2 scale);
+	void RenderSpacingHelper(int sourceIndex, vec3 &start, vec3 &end, vec3 &viewport, float pixelRatio);
+	void SetLabelText(int sourceIndex, int px);
 
 	OBSDataAutoRelease wrapper = nullptr;
 	bool changed;
@@ -139,6 +156,35 @@ public:
 	void Init();
 
 	static OBSBasicPreview *Get();
+
+	void SetCanvasTarget(std::function<OBSCanvas()> canvasFn, std::function<OBSScene()> sceneFn,
+			     std::function<bool()> interactiveFn);
+	void SetViewportMetrics(int x, int y, int cx, int cy, float scale)
+	{
+		std::lock_guard<std::mutex> lock(viewportMutex);
+		targetPreviewX = x;
+		targetPreviewY = y;
+		targetPreviewCX = cx;
+		targetPreviewCY = cy;
+		targetPreviewScale = scale > 0.0f ? scale : 1.0f;
+	}
+	void SetCompanionDevicePixelRatio(float dpr) noexcept
+	{
+		if (dpr > 0.0f) {
+			companionDpr.store(dpr, std::memory_order_relaxed);
+		}
+	}
+	float GetPreviewDevicePixelRatio() const;
+	void ResetInteractionState();
+	bool IsCompanionPreview() const noexcept { return isCompanionPreview; }
+	bool IsInteractiveEnabled() const;
+	OBSScene GetTargetScene() const;
+	bool GetTargetVideoInfo(obs_video_info &ovi) const;
+	int GetPreviewX() const;
+	int GetPreviewY() const;
+	int GetPreviewCX() const;
+	int GetPreviewCY() const;
+	float GetPreviewScale() const;
 
 	virtual void keyPressEvent(QKeyEvent *event) override;
 	virtual void keyReleaseEvent(QKeyEvent *event) override;

@@ -905,6 +905,7 @@ void OBSBasic::OBSInit()
 	RefreshSceneCollections(true);
 
 	App()->loadAppModules();
+	DetectPortraitConflictingPlugin();
 	InitLowLatencyAudioOutputsMenu();
 
 #ifdef BROWSER_AVAILABLE
@@ -1104,6 +1105,19 @@ void OBSBasic::OBSInit()
 	 * not a layout the user chose, so it gets the default too (#5230). */
 	if (!dockLayout->Load(App()->GetUserConfig(), "BasicWindow") || dockLayout->NeedsDefaultLayout()) {
 		on_resetDocks_triggered(true);
+	}
+
+	/* Keep built-in companion dock hidden on startup when a third-party
+	 * vertical plugin (e.g. Aitum Vertical) is loaded (#7475). Also schedule
+	 * a zero-delay pass so any deferred DockLayout::Observe() restore cannot
+	 * re-show the dock. */
+	if (IsPortraitCanvasDeferredByPlugin() && portraitCanvasDock) {
+		portraitCanvasDock->setVisible(false);
+		QTimer::singleShot(0, this, [this]() {
+			if (IsPortraitCanvasDeferredByPlugin() && portraitCanvasDock) {
+				portraitCanvasDock->setVisible(false);
+			}
+		});
 	}
 
 	bool pre23Defaults = config_get_bool(App()->GetUserConfig(), "General", "Pre23Defaults");
@@ -1347,6 +1361,9 @@ void OBSBasic::applicationShutdown() noexcept
 	delete remux;
 
 	obs_display_remove_draw_callback(ui->preview->GetDisplay(), OBSBasic::RenderMain, this);
+	if (portraitPreview && portraitPreview->GetDisplay()) {
+		obs_display_remove_draw_callback(portraitPreview->GetDisplay(), OBSBasic::RenderPortraitPreview, this);
+	}
 
 	obs_enter_graphics();
 	gs_vertexbuffer_destroy(box);
@@ -1846,18 +1863,47 @@ bool OBSBasic::promptToClose()
 
 static void StopCompanionRecordingForShutdown(BasicOutputHandler *handler)
 {
-	if (!handler || !handler->CompanionRecordingActive()) {
+	if (!handler || !(handler->CompanionRecordingActive() ||
+			  (handler->companionFileOutput && obs_output_active(handler->companionFileOutput)))) {
 		return;
 	}
 	handler->stopCompanionRecording.Disconnect();
+	OBSOutputAutoRelease out{obs_output_get_ref(handler->companionFileOutput)};
 	handler->StopCompanionRecording(false);
-	const bool stopped = WaitForOutputToStop(obs_output_get_signal_handler(handler->companionFileOutput),
-						 RecordingShutdownTimeoutMs,
-						 [handler]() { return handler->CompanionRecordingActive(); });
+	const bool stopped = !out || WaitForOutputToStop(obs_output_get_signal_handler(out), RecordingShutdownTimeoutMs,
+							 [out = out.Get()]() { return obs_output_active(out); });
 	if (!stopped) {
 		blog(LOG_WARNING, "The companion recording did not stop within %llu ms, forced it to stop",
 		     (unsigned long long)RecordingShutdownTimeoutMs);
 		handler->StopCompanionRecording(true);
+	} else {
+		handler->ResetCompanionRecordObjects();
+		handler->companionRecordingActive = false;
+		handler->companionRecordingPaused = false;
+		handler->companionRecordState.Reset();
+	}
+}
+
+static void StopCompanionStreamingForShutdown(BasicOutputHandler *handler)
+{
+	if (!handler || !(handler->CompanionStreamingActive() ||
+			  (handler->companionStreamOutput && obs_output_active(handler->companionStreamOutput)))) {
+		return;
+	}
+	handler->startCompanionStreaming.Disconnect();
+	handler->stopCompanionStreaming.Disconnect();
+	OBSOutputAutoRelease out{obs_output_get_ref(handler->companionStreamOutput)};
+	handler->StopCompanionStreaming(false);
+	const bool stopped = !out || WaitForOutputToStop(obs_output_get_signal_handler(out), RecordingShutdownTimeoutMs,
+							 [out = out.Get()]() { return obs_output_active(out); });
+	if (!stopped) {
+		blog(LOG_WARNING, "The companion stream did not stop within %llu ms, forced it to stop",
+		     (unsigned long long)RecordingShutdownTimeoutMs);
+		handler->StopCompanionStreaming(true);
+	} else {
+		handler->ResetCompanionStreamObjects();
+		handler->companionStreamingActive = false;
+		handler->companionStreamState.Reset();
 	}
 }
 
@@ -1880,6 +1926,9 @@ void OBSBasic::closeWindow()
 	ui->preview->DestroyDisplay();
 	if (program) {
 		program->DestroyDisplay();
+	}
+	if (portraitPreview) {
+		portraitPreview->DestroyDisplay();
 	}
 
 	StopVirtualCamForShutdown(outputHandler.get());
@@ -1905,6 +1954,7 @@ void OBSBasic::closeWindow()
 	}
 
 	StopCompanionRecordingForShutdown(outputHandler.get());
+	StopCompanionStreamingForShutdown(outputHandler.get());
 
 	if (introCheckThread) {
 		introCheckThread->wait();
@@ -2139,7 +2189,10 @@ void OBSBasic::OnEvent(enum obs_frontend_event event)
 	case OBS_FRONTEND_EVENT_SCENE_CHANGED:
 	case OBS_FRONTEND_EVENT_STUDIO_MODE_ENABLED:
 	case OBS_FRONTEND_EVENT_STUDIO_MODE_DISABLED:
-		UpdatePortraitCanvasSource();
+		OnMainSceneChangedForPortraitCanvas();
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_LIST_CHANGED:
+		OnMainSceneListChangedForPortraitCanvas();
 		break;
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
 	case OBS_FRONTEND_EVENT_PROFILE_CHANGED:

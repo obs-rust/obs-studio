@@ -24,12 +24,14 @@ private:
 	std::vector<OBSSignal> streamSigs;
 	OBSWeakOutputAutoRelease recordOutput;
 	OBSWeakOutputAutoRelease companionRecordOutput;
+	OBSWeakOutputAutoRelease companionStreamOutput;
 	bool active = false;
 	bool overloadedNotify = true;
 	bool streamPauseIconToggle = false;
 	bool companionPauseIconToggle = false;
 	bool companionRecordPaused = false;
 	bool companionRecordLinked = false;
+	bool companionStreamLinked = false;
 	bool disconnected = false;
 	bool firstCongestionUpdate = false;
 
@@ -39,6 +41,7 @@ private:
 	int totalStreamSeconds = 0;
 	int totalRecordSeconds = 0;
 	int totalCompanionRecordSeconds = 0;
+	int totalCompanionStreamSeconds = 0;
 
 	int reconnectTimeout = 0;
 
@@ -76,6 +79,8 @@ private:
 	QPointer<UpdateBadgeButton> updateBadgeButton;
 	QPointer<QFrame> companionStatusFrame;
 	QPointer<QLabel> companionStatusLabel;
+	QPointer<QLabel> companionStreamIcon;
+	QPointer<QLabel> companionStreamTime;
 	QPointer<QLabel> companionRecordIcon;
 	QPointer<QLabel> companionRecordTime;
 
@@ -94,6 +99,8 @@ private:
 	void UpdateRecordTimeLabel();
 	void UpdateCompanionRecordTime();
 	void UpdateCompanionRecordTimeLabel();
+	void UpdateCompanionStreamTime();
+	void UpdateCompanionStreamTimeLabel();
 	void UpdateDroppedFrames();
 
 	static void OBSOutputReconnect(void *data, calldata_t *params);
@@ -141,6 +148,8 @@ public:
 	void CompanionRecordingStopped();
 	void CompanionRecordingPaused();
 	void CompanionRecordingUnpaused();
+	void CompanionStreamingStarted(obs_output_t *output, bool linked);
+	void CompanionStreamingStopped();
 
 	void ReconnectClear();
 };

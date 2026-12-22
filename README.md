@@ -149,6 +149,14 @@ We're unifying OBS into one hybrid Rust/C/C++ build, migrating **libobs** module
 
 What OBS-Studio-Rust improves over upstream OBS Studio — every user-visible change and fixed upstream bug is tracked with PR receipts in the **[features ledger](docs/features.md)** and on **[obs-rust.com/#changes](https://obs-rust.com/#changes)**:
 
+- **Built-in Customizable Vertical Canvas (9:16 + 16:9, no plug-in needed):** Compose independent vertical scenes and sources right beside your main 16:9 canvas with interactive drag/resize/Alt-crop preview handles, shared Facecam/Gameplay sources without duplicate capture handles, optional `🔗` Main ↔ Vertical scene-switch linking, independent vertical recording & RTMP/RTMPS streaming, linked *"Record vertical when streaming main"* triggers, per-canvas encoder/bitrate/path settings, and automatic non-destructive deferral if you already run Aitum Vertical ([docs/vertical-canvas.md](docs/vertical-canvas.md), [#7468](https://github.com/obs-rust/obs-studio/issues/7468)).
+
+<p align="center">
+  <a href="docs/vertical-canvas.md">
+    <img src="docs/images/vertical-canvas-workspace.png" alt="OBS-Studio-Rust built-in Customizable Vertical Canvas: 16:9 Main Gameplay beside interactive 9:16 Vertical Canvas with independent scenes, sources, transform handles, and dual status bar" width="820">
+  </a>
+</p>
+
 - **4.3× faster launch & 19% less memory:** Cold launch to main window drops from `4.09 s` to `0.95 s` (`307 MiB → 250 MiB`) on an NVIDIA streaming rig ([#1168](https://github.com/obs-rust/obs-studio/issues/1168), [#1170](https://github.com/obs-rust/obs-studio/issues/1170), [#1171](https://github.com/obs-rust/obs-studio/issues/1171), [#1172](https://github.com/obs-rust/obs-studio/issues/1172)).
 - **Interactive streaming:** See [what affects latency and buffering](docs/latency-and-buffering.md).
 - **Hardware GPU status indicator:** Instant green/red status-bar indicator showing whether OBS is rendering on your GPU or fell back to software CPU rendering ([docs/gpu-status.md](docs/gpu-status.md)).

@@ -819,6 +819,23 @@ static bool add_source_enum(obs_scene_t *, obs_sceneitem_t *item, void *p)
 	return true;
 }
 
+static OBSSourceAutoRelease ResolveOrLoadUndoSource(obs_data_t *data)
+{
+	const char *uuid = obs_data_get_string(data, "uuid");
+	if (uuid && *uuid) {
+		if (OBSSourceAutoRelease byUuid = obs_get_source_by_uuid(uuid)) {
+			return byUuid;
+		}
+	}
+	const char *name = obs_data_get_string(data, "name");
+	if (name && *name) {
+		if (OBSSourceAutoRelease byName = obs_get_source_by_name(name)) {
+			return byName;
+		}
+	}
+	return obs_load_source(data);
+}
+
 void OBSBasic::CreateSceneUndoRedoAction(const QString &action_name, OBSData undo_data, OBSData redo_data)
 {
 	auto undo_redo = [this](const std::string &json) {
@@ -833,12 +850,7 @@ void OBSBasic::CreateSceneUndoRedoAction(const QString &action_name, OBSData und
 
 		for (size_t i = 0; i < count; i++) {
 			OBSDataAutoRelease data = obs_data_array_item(array, i);
-			const char *name = obs_data_get_string(data, "name");
-
-			OBSSourceAutoRelease source = obs_get_source_by_name(name);
-			if (!source) {
-				source = obs_load_source(data);
-			}
+			OBSSourceAutoRelease source = ResolveOrLoadUndoSource(data);
 
 			sources.push_back(source.Get());
 
@@ -858,6 +870,7 @@ void OBSBasic::CreateSceneUndoRedoAction(const QString &action_name, OBSData und
 		}
 
 		ui->sources->RefreshItems();
+		RefreshPortraitSourcesList();
 	};
 
 	const char *undo_json = obs_data_get_last_json(undo_data);
