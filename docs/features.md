@@ -4203,3 +4203,5 @@ area.
 - **Lower NVENC latency without lookahead.** NVENC now waits for one mini-GOP (B-frames + 3 frames) before reading output instead of the whole surface ring, cutting 50-100 ms of encoder delay at the default 2 B-frames and more on UHQ; lookahead keeps the full ring. Issue [#6572](https://github.com/obs-rust/obs-studio/issues/6572).
 
 - **Browser source in the AppImage.** The Linux x86_64 AppImage ships the browser source (Chromium 156, like the .deb and the Flatpak), so overlays and alert boxes work without another package. The download grows from about 113 MB to 270 MB. *Linux (AppImage)*, pending merge. Issue [#1865](https://github.com/obs-rust/obs-studio/issues/1865).
+
+- **Hybrid MP4/MOV recordings finish with less work.** At stop and at a file split, the muxer reserves its final index once and writes it in blocks, and each fragment's header is built once in a buffer that is kept, instead of twice in a new one. The files are the same byte for byte. Issue [#7454](https://github.com/obs-rust/obs-studio/issues/7454).

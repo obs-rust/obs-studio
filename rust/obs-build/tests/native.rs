@@ -2048,6 +2048,7 @@ fn native_test_graph_replaces_legacy_utility_definitions() {
         "test_amf",
         "test_amf3_classname",
         "test_amf3_terminator",
+        "test_mp4_mux_buffers",
         "test_mp4_mux_multichannel",
         "test_mp4_split_time",
         "test_null_output_stop_thread",
@@ -2330,6 +2331,7 @@ fn native_test_graph_replaces_legacy_utility_definitions() {
         "test_amf",
         "test_amf3_classname",
         "test_amf3_terminator",
+        "test_mp4_mux_buffers",
         "test_mp4_mux_multichannel",
         "test_mp4_split_time",
     ] {
