@@ -22,7 +22,12 @@ typedef struct lua_state_stub {
 	int id;
 } lua_State;
 
-typedef struct _object PyObject;
+/* Complete stand-ins: the harness instantiates a few of these, so an opaque
+ * forward declaration is not enough. The extracted fragments only ever use
+ * pointers, so the contents do not matter. */
+typedef struct _object {
+	int opaque;
+} PyObject;
 
 #ifndef UNUSED_PARAMETER
 #define UNUSED_PARAMETER(x) ((void)(x))
@@ -30,7 +35,9 @@ typedef struct _object PyObject;
 
 #define warn(...) ((void)0)
 
-typedef struct swig_type_info swig_type_info;
+typedef struct swig_type_info {
+	int opaque;
+} swig_type_info;
 
 /* Mirror of the production cache shape (obs-scripting-lua.h). The extracted
  * query functions compile against these stand-ins; a production rename breaks
@@ -42,10 +49,23 @@ struct swig_type_cache_entry {
 	swig_type_info *info;
 };
 
+/* Mirrors of the production callback shapes (obs-scripting-callback.h,
+ * obs-scripting-lua.h) so the extracted unload section compiles. */
+struct script_callback {
+	struct script_callback *next;
+	volatile bool removed;
+};
+
+struct lua_obs_callback {
+	struct script_callback base;
+};
+
 struct obs_lua_script {
 	lua_State *script;
 	struct swig_type_cache_entry swig_cache[SWIG_TYPE_CACHE_SIZE];
 	size_t swig_cache_num;
+	pthread_mutex_t mutex;
+	struct script_callback *first_callback;
 };
 
 /* Mirror of the production enum parameter (obs-scripting-lua.c.h). Unused in
@@ -55,9 +75,15 @@ struct lua_enum_param {
 	int idx;
 };
 
-typedef struct obs_source obs_source_t;
-typedef struct obs_scene obs_scene_t;
-typedef struct obs_sceneitem obs_sceneitem_t;
+typedef struct obs_source {
+	int opaque;
+} obs_source_t;
+typedef struct obs_scene {
+	int opaque;
+} obs_scene_t;
+typedef struct obs_sceneitem {
+	int opaque;
+} obs_sceneitem_t;
 
 /* ---- shared SWIG stand-in ---- */
 
@@ -81,7 +107,8 @@ static int lua_swig_convert_ptr(lua_State *script, int lua_idx, void *libobs_out
 	(void)lua_idx;
 	(void)info;
 	(void)flags;
-	*libobs_out = &swig_fake_type;
+	/* The caller passes the address of its output pointer as void *. */
+	*(void **)libobs_out = &swig_fake_type;
 	return 0; /* SWIG_OK */
 }
 
@@ -121,6 +148,45 @@ static void lua_rawseti(lua_State *script, int idx, int value)
 	(void)idx;
 	lua_rawseti_count++;
 	lua_rawseti_last_index = value;
+}
+
+/* ---- Lua unload/load-fail doubles ---- */
+
+static unsigned int lua_close_count;
+
+static void lua_getglobal(lua_State *script, const char *name)
+{
+	(void)script;
+	(void)name;
+}
+
+static int lua_pcall(lua_State *script, int nargs, int nresults, int errfn)
+{
+	(void)script;
+	(void)nargs;
+	(void)nresults;
+	(void)errfn;
+	return 0;
+}
+
+static void lua_settop(lua_State *script, int idx)
+{
+	(void)script;
+	(void)idx;
+}
+
+static void lua_close(lua_State *script)
+{
+	(void)script;
+	lua_close_count++;
+}
+
+static unsigned int remove_callback_count;
+
+static void remove_lua_obs_callback(struct lua_obs_callback *cb)
+{
+	(void)cb;
+	remove_callback_count++;
 }
 
 static unsigned int source_ref_count;
@@ -203,6 +269,24 @@ static struct obs_lua_script *current_lua_script;
 #undef ls_get_libobs_obj
 #undef ls_push_libobs_obj
 
+/* The extracted production unload section (obs_lua_script_unload): the
+ * script_unload callback, callback removal, and the SWIG cache clear under
+ * the script mutex, up to the interpreter close. */
+static void lua_unload_section(struct obs_lua_script *data)
+{
+	lua_State *script = data->script;
+	struct lua_obs_callback *cb;
+
+#include "lua-unload-cache-under-test.h"
+}
+
+/* The extracted production load failure path (load_lua_script): closes the
+ * half-initialized state and must not leave cached descriptors reusable. */
+static void lua_load_fail_section(struct obs_lua_script *data, lua_State *script, bool success)
+{
+#include "lua-load-fail-under-test.h"
+}
+
 /* ================= Python phase doubles ================= */
 
 static PyObject py_none_obj;
@@ -213,7 +297,7 @@ static unsigned int py_query_count;
 #define Py_None ((PyObject *)&py_none_obj)
 #define Py_XDECREF(ptr) ((void)(ptr))
 
-static PyObject *py_swig_type_query(const char *type)
+static swig_type_info *py_swig_type_query(const char *type)
 {
 	(void)type;
 	py_query_count++;
@@ -225,7 +309,8 @@ static int py_swig_convert_ptr(PyObject *py_in, void *libobs_out, swig_type_info
 	(void)py_in;
 	(void)info;
 	(void)flags;
-	*libobs_out = &swig_fake_type;
+	/* The caller passes the address of its output pointer as void *. */
+	*(void **)libobs_out = &swig_fake_type;
 	return 0; /* SWIG_OK */
 }
 
@@ -414,6 +499,77 @@ static void test_lua_cache_is_per_interpreter(void **state)
 	assert_int_equal((int)lua_script_b.swig_cache_num, 1);
 }
 
+/* ================= Lua reload tests ================= */
+
+static void test_lua_reload_same_wrapper_queries_fresh(void **state)
+{
+	(void)state;
+
+	pthread_mutex_init(&lua_script_a.mutex, NULL);
+	lua_script_a.script = &lua_state_a;
+	lua_script_a.swig_cache_num = 0;
+	current_lua_script = &lua_script_a;
+	lua_query_count = 0;
+	remove_callback_count = 0;
+
+	/* A callback chain so the extracted section exercises removal too. */
+	static struct lua_obs_callback cb0;
+	static struct lua_obs_callback cb1;
+	cb0.base.next = &cb1.base;
+	cb1.base.next = NULL;
+	lua_script_a.first_callback = &cb0.base;
+
+	/* Warm interpreter A through the wrapper. */
+	assert_true(ls_push_libobs_obj_(&lua_state_a, "obs_source_t *", NULL, false, NULL, "test", 0));
+	assert_int_equal((int)lua_query_count, 1);
+	assert_int_equal((int)lua_script_a.swig_cache_num, 1);
+
+	/* Unload: the extracted production section removes the callbacks and
+	 * clears the cache under the script mutex before the close. */
+	lua_unload_section(&lua_script_a);
+	assert_int_equal((int)lua_script_a.swig_cache_num, 0);
+	assert_int_equal((int)remove_callback_count, 2);
+
+	/* Attach a fresh interpreter B to the same wrapper: load_lua_script
+	 * assigns data->script once the new state is running. */
+	lua_script_a.script = &lua_state_b;
+	current_lua_script = &lua_script_a;
+	lua_query_count = 0;
+
+	/* The first query against B must hit SWIG_TypeQuery, not A's cache. */
+	assert_true(ls_push_libobs_obj_(&lua_state_b, "obs_source_t *", NULL, false, NULL, "test", 0));
+	assert_int_equal((int)lua_query_count, 1);
+	assert_int_equal((int)lua_script_a.swig_cache_num, 1);
+	assert_str_equal(lua_script_a.swig_cache[0].type, "obs_source_t *");
+
+	lua_script_a.first_callback = NULL;
+	pthread_mutex_destroy(&lua_script_a.mutex);
+}
+
+static void test_lua_failed_load_clears_cache(void **state)
+{
+	(void)state;
+
+	pthread_mutex_init(&lua_script_a.mutex, NULL);
+	lua_script_a.script = &lua_state_a;
+	lua_script_a.swig_cache_num = 0;
+	current_lua_script = &lua_script_a;
+	lua_query_count = 0;
+	lua_close_count = 0;
+
+	assert_true(ls_push_libobs_obj_(&lua_state_a, "obs_source_t *", NULL, false, NULL, "test", 0));
+	assert_int_equal((int)lua_script_a.swig_cache_num, 1);
+
+	/* A failed load closes the half-initialized state; no descriptor from
+	 * it may remain reusable. The fail path runs holding the script mutex. */
+	pthread_mutex_lock(&lua_script_a.mutex);
+	lua_load_fail_section(&lua_script_a, &lua_state_a, false);
+	assert_int_equal((int)lua_script_a.swig_cache_num, 0);
+	assert_int_equal((int)lua_close_count, 1);
+
+	pthread_mutex_destroy(&lua_script_a.mutex);
+}
+
 /* ================= Lua enum tests ================= */
 
 static void test_lua_enum_uses_counter_not_rawlen(void **state)
@@ -513,6 +669,8 @@ int main(void)
 		cmocka_unit_test(test_lua_push_caches_type_query),
 		cmocka_unit_test(test_lua_get_caches_type_query),
 		cmocka_unit_test(test_lua_cache_is_per_interpreter),
+		cmocka_unit_test(test_lua_reload_same_wrapper_queries_fresh),
+		cmocka_unit_test(test_lua_failed_load_clears_cache),
 		cmocka_unit_test(test_lua_enum_uses_counter_not_rawlen),
 		cmocka_unit_test(test_python_helpers_cache_type_query),
 		cmocka_unit_test(test_python_unload_resets_cache),
