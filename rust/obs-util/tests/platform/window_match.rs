@@ -154,7 +154,7 @@ fn steps_untitled_explorer() {
 
 #[test]
 fn steps_generic_class() {
-    let generic: [&[u8]; 10] = [
+    let generic: [&[u8]; 13] = [
         b"Chrome_WidgetWin_1",
         b"Chrome_RenderWidgetHostHWND",
         b"chrome",
@@ -165,14 +165,20 @@ fn steps_generic_class() {
         b"sdl_APP",
         b"MySDL_appWindow",
         b"\xc3\xa9Chrome",
+        // WPF: the class ends in a GUID that is new in every run
+        b"HwndWrapper[App.exe;;3f2504e0-4f89-11d3-9a0c-0305e82c3301]",
+        b"HwndWrapper[DefaultDomain;;3f2504e0-4f89-11d3-9a0c-0305e82c3301]",
+        b"hwndwrapper[",
     ];
-    let specific: [&[u8]; 9] = [
+    let specific: [&[u8]; 11] = [
         b"",
         b"Chrom",
         b"hrome",
         b"SDL_ap",
         b"DL_app",
         b"SDL app",
+        b"HwndWrapper",
+        b"wndWrapper[",
         b"Notepad",
         b"Windows.UI.Core.CoreWindow",
         b"\xc3\xa9",
@@ -710,7 +716,13 @@ fn edge_untitled_explorer_against_model() {
 
 #[test]
 fn edge_classes_against_model() {
-    let names: [&[u8]; 4] = [b"Chrome", b"SDL_app", UWP_CLASSES[0], UWP_CLASSES[1]];
+    let names: [&[u8]; 5] = [
+        b"Chrome",
+        b"SDL_app",
+        b"HwndWrapper[",
+        UWP_CLASSES[0],
+        UWP_CLASSES[1],
+    ];
     for class in variants(&names, EXTRA) {
         for offset in 0..5 {
             let mut c = vec![b'q'; offset];
