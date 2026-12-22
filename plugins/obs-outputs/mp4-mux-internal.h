@@ -19,6 +19,7 @@
 
 #include "mp4-mux.h"
 
+#include <util/array-serializer.h>
 #include <util/darray.h>
 #include <util/deque.h>
 #include <util/serializer.h>
@@ -120,6 +121,11 @@ struct mp4_track {
 	/* Temporary array with information about the samples to be included
 	 * in the next fragment. */
 	DARRAY(struct fragment_sample) fragment_samples;
+
+	/* Where the current moof has this track's trun data_offset, and that
+	 * offset without the size of the moof, which is known last. */
+	int64_t data_offset_pos;
+	uint64_t mdat_offset;
 };
 
 struct mp4_mux {
@@ -147,6 +153,10 @@ struct mp4_mux {
 	DARRAY(struct mp4_track) tracks;
 	/* Special tracks */
 	struct mp4_track *chapter_track;
+
+	/* Buffer for the boxes of a fragment, kept for the next one */
+	struct serializer fragment_serializer;
+	struct array_output_data fragment_buffer;
 };
 
 /* clang-format off */
