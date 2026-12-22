@@ -36,6 +36,15 @@ void OBSBasic::on_actionShow_Recordings_triggered()
 
 extern volatile bool replaybuf_active;
 
+static const char *RecordingVideoCodec(const BasicOutputHandler *handler)
+{
+	if (!handler || !handler->fileOutput) {
+		return nullptr;
+	}
+	const obs_encoder_t *encoder = obs_output_get_video_encoder(handler->fileOutput);
+	return encoder ? obs_encoder_get_codec(encoder) : nullptr;
+}
+
 void OBSBasic::AutoRemux(QString input, bool no_show)
 {
 	auto config = Config();
@@ -46,23 +55,10 @@ void OBSBasic::AutoRemux(QString input, bool no_show)
 		return;
 	}
 
-	bool isSimpleMode = false;
-
 	const char *mode = config_get_string(config, "Output", "Mode");
-	if (!mode) {
-		isSimpleMode = true;
-	} else {
-		isSimpleMode = strcmp(mode, "Simple") == 0;
-	}
-
-	if (!isSimpleMode) {
-		const char *recType = config_get_string(config, "AdvOut", "RecType");
-
-		bool ffmpegOutput = astrcmpi(recType, "FFmpeg") == 0;
-
-		if (ffmpegOutput) {
-			return;
-		}
+	const bool isSimpleMode = !mode || strcmp(mode, "Simple") == 0;
+	if (!isSimpleMode && astrcmpi(config_get_string(config, "AdvOut", "RecType"), "FFmpeg") == 0) {
+		return;
 	}
 
 	if (input.isEmpty()) {
@@ -82,10 +78,7 @@ void OBSBasic::AutoRemux(QString input, bool no_show)
 	QString output = input;
 	output.resize(output.size() - suffix.size());
 
-	const obs_encoder_t *videoEncoder = (outputHandler && outputHandler->fileOutput)
-						    ? obs_output_get_video_encoder(outputHandler->fileOutput)
-						    : nullptr;
-	const char *vCodecName = videoEncoder ? obs_encoder_get_codec(videoEncoder) : nullptr;
+	const char *vCodecName = RecordingVideoCodec(outputHandler.get());
 	const char *format = config_get_string(config, isSimpleMode ? "SimpleOutput" : "AdvOut", "RecFormat2");
 
 	/* Retain original container for fMP4/fMOV */

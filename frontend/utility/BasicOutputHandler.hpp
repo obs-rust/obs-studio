@@ -124,6 +124,8 @@ struct BasicOutputHandler {
 
 	bool StartCompanionRecording(const std::string &mainPath = {},
 				     CompanionRecordTrigger trigger = CompanionRecordTrigger::Manual);
+	bool StartCompanionFileOutput(const std::string &targetPath, video_t *companionVideo, CanvasOrientation orient,
+				      CompanionRecordTrigger trigger);
 	void StopCompanionRecording(bool force = false);
 	void StopCompanionRecordingForTrigger(CompanionRecordTrigger trigger, bool force = false);
 	void PauseCompanionRecording(bool pause);

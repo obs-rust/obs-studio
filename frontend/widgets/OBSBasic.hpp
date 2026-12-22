@@ -1243,7 +1243,7 @@ public:
 	void SetPortraitRecordWithMainRecord(bool enabled);
 	void ToggleCompanionRecording();
 	void OnCompanionRecordingStarted(obs_output_t *output, bool linked);
-	void OnCompanionRecordingStopped(obs_output_t *stoppingOutput, int code, QString last_error);
+	void OnCompanionRecordingStopped(obs_output_t *stoppingOutput, int code, const QString &last_error);
 	void OnCompanionRecordingFailed(const QString &reason);
 	void OnCompanionRecordingPaused(bool paused);
 	void UpdatePortraitCanvasDockUI();

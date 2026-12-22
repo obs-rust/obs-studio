@@ -666,7 +666,7 @@ static void OBSStopCompanionRecording(void *data, calldata_t *params)
 		OBSWeakOutput weakStopping = stoppingOutput ? OBSGetWeakRef(stoppingOutput) : OBSWeakOutput{};
 		QMetaObject::invokeMethod(
 			output->main,
-			[m = output->main, weakStopping = std::move(weakStopping), code, errStr]() {
+			[m = output->main, weakStopping, code, errStr]() {
 				OBSOutput strongStopping = OBSGetStrongRef(weakStopping);
 				m->OnCompanionRecordingStopped(strongStopping, code, errStr);
 			},
@@ -738,6 +738,18 @@ static void AttachCompanionAudioEncoders(obs_output_t *fileOutput, obs_output_t 
 	}
 }
 
+static bool CompanionUsesAdvancedOutput(config_t *config)
+{
+	const char *mode = config_get_string(config, "Output", "Mode");
+	return mode && astrcmpi(mode, "Advanced") == 0;
+}
+
+static bool CompanionUsesFFmpegRecording(config_t *config)
+{
+	const char *type = config_get_string(config, "AdvOut", "RecType");
+	return type && astrcmpi(type, "FFmpeg") == 0;
+}
+
 static const char *ResolveCompanionOutputId(OBSBasic *main, obs_output_t *fileOutput)
 {
 	if (fileOutput && obs_output_active(fileOutput)) {
@@ -746,23 +758,20 @@ static const char *ResolveCompanionOutputId(OBSBasic *main, obs_output_t *fileOu
 			return mainOutId;
 		}
 	}
-	if (main && main->Config()) {
-		const char *mode = config_get_string(main->Config(), "Output", "Mode");
-		const bool adv = mode && astrcmpi(mode, "Advanced") == 0;
-		if (adv) {
-			const char *recType = config_get_string(main->Config(), "AdvOut", "RecType");
-			if (recType && astrcmpi(recType, "FFmpeg") == 0) {
-				return "ffmpeg_muxer";
-			}
-		}
-		const char *fmt = adv ? config_get_string(main->Config(), "AdvOut", "RecFormat2")
-				      : config_get_string(main->Config(), "SimpleOutput", "RecFormat2");
-		if (fmt && strcmp(fmt, "hybrid_mp4") == 0) {
-			return "mp4_output";
-		}
-		if (fmt && strcmp(fmt, "hybrid_mov") == 0) {
-			return "mov_output";
-		}
+	config_t *config = main ? main->Config() : nullptr;
+	if (!config) {
+		return "ffmpeg_muxer";
+	}
+	const bool adv = CompanionUsesAdvancedOutput(config);
+	if (adv && CompanionUsesFFmpegRecording(config)) {
+		return "ffmpeg_muxer";
+	}
+	const char *fmt = config_get_string(config, adv ? "AdvOut" : "SimpleOutput", "RecFormat2");
+	if (fmt && strcmp(fmt, "hybrid_mp4") == 0) {
+		return "mp4_output";
+	}
+	if (fmt && strcmp(fmt, "hybrid_mov") == 0) {
+		return "mov_output";
 	}
 	return "ffmpeg_muxer";
 }
@@ -780,6 +789,25 @@ static video_t *ResolveCompanionVideo(OBSBasic *main)
 	return canvas ? obs_canvas_get_video(canvas) : nullptr;
 }
 
+struct CompanionRecordingKeys {
+	const char *section;
+	const char *path;
+	const char *format;
+	const char *noSpace;
+	bool ffmpeg;
+};
+
+static CompanionRecordingKeys CompanionPathKeys(config_t *config)
+{
+	if (!CompanionUsesAdvancedOutput(config)) {
+		return {"SimpleOutput", "FilePath", "RecFormat2", "FileNameWithoutSpace", false};
+	}
+	if (CompanionUsesFFmpegRecording(config)) {
+		return {"AdvOut", "FFFilePath", "FFExtension", "FFFileNameWithoutSpace", true};
+	}
+	return {"AdvOut", "RecFilePath", "RecFormat2", "RecFileNameWithoutSpace", false};
+}
+
 static std::string ResolveStandaloneCompanionRecordingPath(OBSBasic *main, CanvasOrientation orient,
 							   std::string &reservedPath)
 {
@@ -787,26 +815,11 @@ static std::string ResolveStandaloneCompanionRecordingPath(OBSBasic *main, Canva
 		return {};
 	}
 
-	const char *mode = config_get_string(main->Config(), "Output", "Mode");
-	const bool adv = mode && astrcmpi(mode, "Advanced") == 0;
-
-	const char *dir = nullptr;
-	const char *container = nullptr;
-	bool noSpace = false;
-	bool ffmpegRec = false;
-
-	if (adv) {
-		const char *recType = config_get_string(main->Config(), "AdvOut", "RecType");
-		ffmpegRec = recType && astrcmpi(recType, "FFmpeg") == 0;
-		dir = config_get_string(main->Config(), "AdvOut", ffmpegRec ? "FFFilePath" : "RecFilePath");
-		container = config_get_string(main->Config(), "AdvOut", ffmpegRec ? "FFExtension" : "RecFormat2");
-		noSpace = config_get_bool(main->Config(), "AdvOut",
-					  ffmpegRec ? "FFFileNameWithoutSpace" : "RecFileNameWithoutSpace");
-	} else {
-		dir = config_get_string(main->Config(), "SimpleOutput", "FilePath");
-		container = config_get_string(main->Config(), "SimpleOutput", "RecFormat2");
-		noSpace = config_get_bool(main->Config(), "SimpleOutput", "FileNameWithoutSpace");
-	}
+	config_t *config = main->Config();
+	const auto keys = CompanionPathKeys(config);
+	const char *dir = config_get_string(config, keys.section, keys.path);
+	const char *container = config_get_string(config, keys.section, keys.format);
+	const bool noSpace = config_get_bool(config, keys.section, keys.noSpace);
 
 	if (!dir || !*dir) {
 		return {};
@@ -814,7 +827,7 @@ static std::string ResolveStandaloneCompanionRecordingPath(OBSBasic *main, Canva
 	if (!container || !*container) {
 		container = "mkv";
 	}
-	if (!ffmpegRec && config_get_bool(main->Config(), "Video", "AutoRemux") && strcmp(container, "mp4") == 0) {
+	if (!keys.ffmpeg && config_get_bool(config, "Video", "AutoRemux") && strcmp(container, "mp4") == 0) {
 		container = "mkv";
 	}
 
@@ -891,6 +904,12 @@ bool BasicOutputHandler::StartCompanionRecording(const std::string &mainPath, Co
 		return false;
 	}
 
+	return StartCompanionFileOutput(targetPath, companionVideo, orient, trigger);
+}
+
+bool BasicOutputHandler::StartCompanionFileOutput(const std::string &targetPath, video_t *companionVideo,
+						  CanvasOrientation orient, CompanionRecordTrigger trigger)
+{
 	OBSOutputAutoRelease activeStream = StreamingOutput();
 	companionVideoEncoder = CreateCompanionVideoEncoder(fileOutput, activeStream, companionVideo);
 	if (!companionVideoEncoder) {
@@ -927,6 +946,7 @@ bool BasicOutputHandler::StartCompanionRecording(const std::string &mainPath, Co
 	companionRecordingPath = targetPath;
 	if (!obs_output_start(companionFileOutput)) {
 		const char *err = obs_output_get_last_error(companionFileOutput);
+		const QString reason = err && *err ? QT_UTF8(err) : QTStr("Output.StartFailedGeneric");
 		blog(LOG_WARNING, "Companion recording failed to start (%s): %s", targetPath.c_str(),
 		     err ? err : "unknown error");
 		stopCompanionRecording.Disconnect();
@@ -939,7 +959,7 @@ bool BasicOutputHandler::StartCompanionRecording(const std::string &mainPath, Co
 			reservedCompanionRecordingPath.clear();
 		}
 		companionRecordState.MarkStartFailed(trigger);
-		main->OnCompanionRecordingFailed(err && *err ? QT_UTF8(err) : QTStr("Output.StartFailedGeneric"));
+		main->OnCompanionRecordingFailed(reason);
 		return false;
 	}
 

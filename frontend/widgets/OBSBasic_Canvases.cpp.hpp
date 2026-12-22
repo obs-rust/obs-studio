@@ -390,7 +390,7 @@ void OBSBasic::OnCompanionRecordingStarted(obs_output_t *output, bool linked)
 	UpdatePortraitCanvasDockUI();
 }
 
-void OBSBasic::OnCompanionRecordingStopped(obs_output_t *stoppingOutput, int code, QString last_error)
+void OBSBasic::OnCompanionRecordingStopped(obs_output_t *stoppingOutput, int code, const QString &last_error)
 {
 	std::string savedPath;
 	if (outputHandler && !outputHandler->FinalizeCompanionRecordingStop(stoppingOutput, code, savedPath)) {
@@ -540,25 +540,30 @@ static QString FormatPortraitCanvasStatus(obs_canvas_t *canvas, CanvasOrientatio
 	return text;
 }
 
+static void UpdateCompanionRecordButton(QPushButton *button, bool enabled, bool active, CanvasOrientation orientation)
+{
+	if (!button) {
+		return;
+	}
+	QSignalBlocker block(button);
+	button->setChecked(active);
+	button->setEnabled(enabled);
+	if (orientation == CanvasOrientation::Landscape) {
+		button->setText(active ? QTStr("Basic.PortraitCanvas.StopLandscapeRecording")
+				       : QTStr("Basic.PortraitCanvas.StartLandscapeRecording"));
+	} else {
+		button->setText(active ? QTStr("Basic.PortraitCanvas.StopRecording")
+				       : QTStr("Basic.PortraitCanvas.StartRecording"));
+	}
+}
+
 void OBSBasic::UpdatePortraitCanvasDockUI()
 {
 	const bool companionRecActive = outputHandler && outputHandler->CompanionRecordingActive();
 	const bool companionRecLinked = outputHandler && outputHandler->CompanionRecordingLinked();
 
-	if (portraitRecordButton) {
-		QSignalBlocker block(portraitRecordButton);
-		portraitRecordButton->setChecked(companionRecActive);
-		portraitRecordButton->setEnabled(portraitCanvasConfig.enabled);
-		if (portraitCompanionOrientation == CanvasOrientation::Landscape) {
-			portraitRecordButton->setText(companionRecActive
-							      ? QTStr("Basic.PortraitCanvas.StopLandscapeRecording")
-							      : QTStr("Basic.PortraitCanvas.StartLandscapeRecording"));
-		} else {
-			portraitRecordButton->setText(companionRecActive
-							      ? QTStr("Basic.PortraitCanvas.StopRecording")
-							      : QTStr("Basic.PortraitCanvas.StartRecording"));
-		}
-	}
+	UpdateCompanionRecordButton(portraitRecordButton, portraitCanvasConfig.enabled, companionRecActive,
+				    portraitCompanionOrientation);
 	if (portraitEnableCheck) {
 		QSignalBlocker block(portraitEnableCheck);
 		portraitEnableCheck->setChecked(portraitCanvasConfig.enabled);
