@@ -2066,6 +2066,11 @@ mod shared_conversion_tests {
         fail: AtomicBool,
         /// The input that disconnects itself in its callback. 0 is none.
         leaver: AtomicUsize,
+        /// Every input writes into its frame after reading it.
+        writes: AtomicBool,
+        /// The input that connects input 9 with the same conversion in its
+        /// callback. 0 is none.
+        inviter: AtomicUsize,
         /// `(param, first byte of the frame)` in delivery order.
         got: Mutex<Vec<(usize, u8)>>,
         frames: Mutex<usize>,
@@ -2115,6 +2120,20 @@ mod shared_conversion_tests {
             // SAFETY: a delivered frame has a readable first plane.
             let byte = unsafe { *frame.data[0] };
             self.0.got.lock().unwrap().push((param, byte));
+            if self.0.writes.load(Ordering::SeqCst) {
+                // SAFETY: the C callback gets a mutable frame.
+                unsafe { *frame.data[0] = 0xee };
+            }
+            if self
+                .0
+                .inviter
+                .compare_exchange(param, 0, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                let ptr = self.0.output.load(Ordering::Acquire);
+                // SAFETY: the output outlives its video thread, which runs this.
+                assert!(unsafe { &*ptr }.connect(size(4), 1, callback, 9));
+            }
         }
         fn warn_scale_failed(&self) {
             self.0.warnings.fetch_add(1, Ordering::SeqCst);
@@ -2237,6 +2256,27 @@ mod shared_conversion_tests {
         assert_eq!(frame(&state, &output, 3), [(1, 3), (2, 3)]);
         output.stop();
         assert_eq!(state.scales.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn a_callback_that_writes_does_not_change_the_other_frames() {
+        let (state, output) = open();
+        state.writes.store(true, Ordering::SeqCst);
+        assert!(output.connect(size(4), 1, 7, 1));
+        assert!(output.connect(size(4), 2, 7, 2));
+        assert!(output.connect(size(4), 1, 7, 3));
+        for t in 1..=8u8 {
+            let mut want = vec![(1, t), (2, t), (3, t)];
+            want.retain(|(param, _)| *param != 2 || t % 2 == 1);
+            assert_eq!(frame(&state, &output, u64::from(t)), want);
+        }
+        assert_eq!(state.scales.load(Ordering::SeqCst), 8);
+        // The last input to take a frame wrote into it. One that connects in
+        // that callback still gets this frame.
+        state.inviter.store(3, Ordering::SeqCst);
+        assert_eq!(frame(&state, &output, 9), [(1, 9), (2, 9), (3, 9), (9, 9)]);
+        assert_eq!(frame(&state, &output, 10), [(1, 10), (3, 10), (9, 10)]);
+        output.stop();
     }
 
     #[test]

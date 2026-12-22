@@ -1,7 +1,8 @@
 /* Inputs of one video output that ask for the same conversion, with the real
  * FFmpeg scaler (#6563). The Rust core converts each frame once for all of
  * them, and the C reference converts it for each. Every input must get the
- * bytes that a scaler of its own makes. */
+ * bytes that a scaler of its own makes, also when an earlier callback writes
+ * into its frame: the callback gets a mutable frame. */
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -66,6 +67,8 @@ static void on_frame(void *param, struct video_data *frame)
 			}
 		}
 	}
+	for (size_t p = 0; p < planes(info->format); p++)
+		memset(frame->data[p], 0xee, (size_t)plane_height(info->format, info->height, p) * frame->linesize[p]);
 	sink->hits++;
 	if (sink->done)
 		os_sem_post(sink->done);
