@@ -15,7 +15,8 @@
  * frame, read back through a raw video callback, shows the rotated picture
  * exactly in the item's box at the top left (every pixel of each quadrant in
  * its quadrant's colour, everything outside black), for at most
- * PUSH_LIMIT_NS. The source's frame is W x H with four colours, so a missing
+ * PUSH_LIMIT_NS. Only output frames rendered after the check switched
+ * channel 0 count (#7508). The source's frame is W x H with four colours, so a missing
  * swap, a mirror or a wrong turn shows. obs_source_get_width() and
  * obs_source_get_height() must give the box's size.
  *
@@ -76,6 +77,9 @@ static bool obs_up;
 struct watch {
 	pthread_mutex_t mutex;
 	bool recording;
+	/* only output frames rendered at or after this time count: frames of
+	 * the previous check are still on their way when a check starts */
+	uint64_t since;
 	/* the rotation the picture should show, in 0-359 (a multiple of 90) */
 	long want;
 	size_t ticks;
@@ -134,7 +138,7 @@ static void raw_video(void *param, struct video_data *frame)
 	struct watch *w = param;
 
 	pthread_mutex_lock(&w->mutex);
-	if (w->recording) {
+	if (w->recording && frame->timestamp >= w->since) {
 		bool good = true;
 		for (int y = 0; y < CANVAS && good; y++) {
 			const uint8_t *row = frame->data[0] + y * frame->linesize[0];
@@ -206,10 +210,12 @@ static const uint8_t *frame_pixels(void)
 	return pixels;
 }
 
-/* Starts counting output frames that show the picture turned by `want`. */
+/* Starts counting output frames, rendered from now on, that show the picture
+ * turned by `want`. Call it after the change the frames must show. */
 static void start_watch(long want)
 {
 	pthread_mutex_lock(&watch.mutex);
+	watch.since = os_gettime_ns();
 	watch.want = want;
 	watch.ticks = 0;
 	watch.good = 0;
@@ -249,13 +255,12 @@ static struct shown show(long rotation, long want)
 	obs_scene_add(scene, source);
 	obs_set_output_source(0, obs_scene_get_source(scene));
 
-	pthread_mutex_lock(&watch.mutex);
-	watch.want = want < 0 ? 0 : want;
-	watch.ticks = 0;
-	watch.good = 0;
-	watch.bad_x = watch.bad_y = -1;
-	watch.recording = want >= 0;
-	pthread_mutex_unlock(&watch.mutex);
+	start_watch(want < 0 ? 0 : want);
+	if (want < 0) {
+		pthread_mutex_lock(&watch.mutex);
+		watch.recording = false;
+		pthread_mutex_unlock(&watch.mutex);
+	}
 
 	const uint64_t period = 1000000000ULL / CANVAS_FPS;
 	const uint64_t start = os_gettime_ns();
@@ -440,12 +445,7 @@ static void rotation_can_be_changed(void **state)
 	for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
 		obs_source_set_async_rotation(source, steps[i][0]);
 
-		pthread_mutex_lock(&watch.mutex);
-		watch.want = steps[i][1];
-		watch.ticks = 0;
-		watch.good = 0;
-		watch.recording = true;
-		pthread_mutex_unlock(&watch.mutex);
+		start_watch(steps[i][1]);
 
 		const uint64_t period = 1000000000ULL / CANVAS_FPS;
 		const uint64_t start = os_gettime_ns();
