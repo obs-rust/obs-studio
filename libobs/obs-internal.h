@@ -861,6 +861,12 @@ struct obs_core_hotkeys {
 	 * and Volume Down OBS_KEY_VK_VOLUME_UP until #2635 (Linux), so the
 	 * bindings it saved then name the other key. */
 	bool saved_volume_keys_swapped;
+	/* Set by a host that answers a whole hotkey poll from one snapshot of
+	 * the key state (X11: one QueryKeymap reply, #7450): the hotkey thread
+	 * calls them around each poll of the bindings, with mutex held. NULL
+	 * when every key is asked on its own. */
+	void (*poll_begin)(obs_hotkeys_platform_t *context);
+	void (*poll_end)(obs_hotkeys_platform_t *context);
 	DARRAY(obs_hotkey_binding_t) bindings;
 
 	obs_hotkey_callback_router_func router_func;

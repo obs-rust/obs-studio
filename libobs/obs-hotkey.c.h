@@ -372,7 +372,11 @@ void *obs_hotkey_thread(void *arg)
 			continue;
 
 		profile_start(hotkey_thread_name);
+		if (obs->hotkeys.poll_begin)
+			obs->hotkeys.poll_begin(obs->hotkeys.platform_context);
 		query_hotkeys();
+		if (obs->hotkeys.poll_end)
+			obs->hotkeys.poll_end(obs->hotkeys.platform_context);
 		profile_end(hotkey_thread_name);
 
 		unlock();
