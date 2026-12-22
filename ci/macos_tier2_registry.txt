@@ -572,6 +572,7 @@ test_sck_stop_wait
 test_script_network_path
 test_scripting_idle_ticks
 test_scripting_lua_callback_mask
+test_scripting_swig_type_cache
 test_serializer
 test_service_encoder_settings
 test_service_find
