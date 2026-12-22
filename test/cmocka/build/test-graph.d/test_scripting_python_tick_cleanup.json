@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_scripting_python_tick_cleanup": {
+      "sources": [
+        "test/cmocka/test_scripting_python_tick_cleanup.c"
+      ],
+      "header_libraries": [
+        "OBS::headless-characterization-headers"
+      ],
+      "watch_inputs": [
+        "shared/obs-scripting/obs-scripting-python.c.h"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        },
+        {
+          "name": "Threads::Threads",
+          "requires": {
+            "not": "OS_WINDOWS"
+          }
+        }
+      ]
+    }
+  },
+  "tests": {
+    "test_scripting_python_tick_cleanup": {
+      "target": "test_scripting_python_tick_cleanup",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 30
+    }
+  }
+}
