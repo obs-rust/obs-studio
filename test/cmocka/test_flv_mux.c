@@ -1,6 +1,7 @@
 #include <stdarg.h>
 #include <stddef.h>
 #include <setjmp.h>
+#include <stdio.h>
 #include <string.h>
 #include <cmocka.h>
 
@@ -216,7 +217,8 @@ static double meta_number(const uint8_t *tag, size_t size, const char *name)
 		return value;
 	}
 
-	fail_msg("onMetaData has no '%s'", name);
+	fprintf(stderr, "onMetaData has no '%s'\n", name);
+	fail();
 	return 0.0;
 }
 
