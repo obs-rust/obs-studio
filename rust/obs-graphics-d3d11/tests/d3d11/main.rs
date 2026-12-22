@@ -16,6 +16,7 @@ mod boot_path;
 mod device_lifecycle;
 mod identity;
 mod pure;
+mod shaders;
 mod surface;
 mod swapchain;
 mod textures;

@@ -825,11 +825,16 @@ pub struct SlotRange {
     pub count: u32,
 }
 
-/// The render-target/SRV/sampler bookkeeping subset of `D3D11PipelineState`
-/// (`d3d11-pipeline-state.hpp:28-37`). The shader members and the deferred
-/// flush/immediate-reset methods belong to the draw and shader slices.
+/// The render-target/SRV/sampler/shader bookkeeping subset of
+/// `D3D11PipelineState` (`d3d11-pipeline-state.hpp:23-37`) with its
+/// deferred shader and sampler flush methods
+/// (`d3d11-pipeline-state.hpp:57-209`).
 #[derive(Clone, Copy, Debug)]
 pub struct PipelineState {
+    pub cur_vertex_shader: *const c_void,
+    pub bound_vertex_shader: *const c_void,
+    pub cur_pixel_shader: *const c_void,
+    pub bound_pixel_shader: *const c_void,
     pub desired_samplers: [*const c_void; GS_MAX_TEXTURES],
     pub bound_samplers: [*const c_void; GS_MAX_TEXTURES],
     pub sampler_dirty_mask: u32,
@@ -843,6 +848,10 @@ pub struct PipelineState {
 impl Default for PipelineState {
     fn default() -> Self {
         Self {
+            cur_vertex_shader: core::ptr::null(),
+            bound_vertex_shader: core::ptr::null(),
+            cur_pixel_shader: core::ptr::null(),
+            bound_pixel_shader: core::ptr::null(),
             desired_samplers: [core::ptr::null(); GS_MAX_TEXTURES],
             bound_samplers: [core::ptr::null(); GS_MAX_TEXTURES],
             sampler_dirty_mask: 0,
@@ -856,6 +865,138 @@ impl Default for PipelineState {
 }
 
 impl PipelineState {
+    /// `SetVertexShader` (`d3d11-pipeline-state.hpp:59`): updates the
+    /// logical VS; hardware binding is deferred to `flush_vertex_shader`.
+    pub fn set_vertex_shader(&mut self, vs: *const c_void) {
+        self.cur_vertex_shader = vs;
+    }
+
+    /// `FlushVertexShader` (`d3d11-pipeline-state.hpp:61-69`): false when
+    /// the hardware-bound VS already matches; otherwise records the new
+    /// bound shader and returns it in `out_vs`.
+    pub fn flush_vertex_shader(&mut self, out_vs: &mut *const c_void) -> bool {
+        if self.bound_vertex_shader == self.cur_vertex_shader {
+            return false;
+        }
+        self.bound_vertex_shader = self.cur_vertex_shader;
+        *out_vs = self.cur_vertex_shader;
+        true
+    }
+
+    /// `InvalidateVertexShader` (`d3d11-pipeline-state.hpp:72-85`): clears
+    /// a destroyed VS from the logical and bound slots; true when the
+    /// caller must unbind VS, input layout and constants on D3D11.
+    pub fn invalidate_vertex_shader(&mut self, vs: *const c_void) -> bool {
+        if vs.is_null() {
+            return false;
+        }
+        if self.cur_vertex_shader == vs {
+            self.cur_vertex_shader = core::ptr::null();
+        }
+        if self.bound_vertex_shader == vs {
+            self.bound_vertex_shader = core::ptr::null();
+            return true;
+        }
+        false
+    }
+
+    /// `SetPixelShader` (`d3d11-pipeline-state.hpp:89-103`): updates the
+    /// logical PS and, when both `ps` and `default_samplers` are present,
+    /// records the desired default samplers and the dirty mask.
+    pub fn set_pixel_shader(
+        &mut self,
+        ps: *const c_void,
+        default_samplers: Option<&[*const c_void; GS_MAX_TEXTURES]>,
+    ) {
+        self.cur_pixel_shader = ps;
+        let Some(default_samplers) = default_samplers else {
+            return;
+        };
+        if ps.is_null() {
+            return;
+        }
+        for i in 0..GS_MAX_TEXTURES {
+            self.desired_samplers[i] = default_samplers[i];
+            if self.desired_samplers[i] != self.bound_samplers[i] {
+                self.sampler_dirty_mask |= 1u32 << i;
+            } else {
+                self.sampler_dirty_mask &= !(1u32 << i);
+            }
+        }
+    }
+
+    /// `FlushPixelShader` (`d3d11-pipeline-state.hpp:105-113`): false when
+    /// the hardware-bound PS already matches; otherwise records the new
+    /// bound shader and returns it in `out_ps`.
+    pub fn flush_pixel_shader(&mut self, out_ps: &mut *const c_void) -> bool {
+        if self.bound_pixel_shader == self.cur_pixel_shader {
+            return false;
+        }
+        self.bound_pixel_shader = self.cur_pixel_shader;
+        *out_ps = self.cur_pixel_shader;
+        true
+    }
+
+    /// `InvalidatePixelShader` (`d3d11-pipeline-state.hpp:116-129`): clears
+    /// a destroyed PS from the logical and bound slots; true when the
+    /// caller must unbind PS and constants on D3D11.
+    pub fn invalidate_pixel_shader(&mut self, ps: *const c_void) -> bool {
+        if ps.is_null() {
+            return false;
+        }
+        if self.cur_pixel_shader == ps {
+            self.cur_pixel_shader = core::ptr::null();
+        }
+        if self.bound_pixel_shader == ps {
+            self.bound_pixel_shader = core::ptr::null();
+            return true;
+        }
+        false
+    }
+
+    /// `FlushSamplers` (`d3d11-pipeline-state.hpp:146-168`): when any slot
+    /// is dirty, copies the desired states into the bound ones over the
+    /// minimal contiguous span and returns that span as `Some(range)`.
+    pub fn flush_samplers(&mut self) -> Option<SlotRange> {
+        if self.sampler_dirty_mask == 0 {
+            return None;
+        }
+        let mut first = GS_MAX_TEXTURES;
+        let mut last = 0usize;
+        for i in 0..GS_MAX_TEXTURES {
+            if self.sampler_dirty_mask & (1u32 << i) != 0 {
+                if first == GS_MAX_TEXTURES {
+                    first = i;
+                }
+                last = i;
+            }
+        }
+        for i in first..=last {
+            self.bound_samplers[i] = self.desired_samplers[i];
+        }
+        self.sampler_dirty_mask = 0;
+        Some(SlotRange {
+            start: first as u32,
+            count: (last - first + 1) as u32,
+        })
+    }
+
+    /// `SetSamplerImmediate` (`d3d11-pipeline-state.hpp:172-184`): an
+    /// immediate override of `desired_samplers`/`bound_samplers` for
+    /// `unit`; true only when the hardware slot actually changes.
+    pub fn set_sampler_immediate(&mut self, unit: usize, sampler_state: *const c_void) -> bool {
+        if unit >= GS_MAX_TEXTURES {
+            return false;
+        }
+        self.desired_samplers[unit] = sampler_state;
+        self.sampler_dirty_mask &= !(1u32 << unit);
+        if self.bound_samplers[unit] == sampler_state {
+            return false;
+        }
+        self.bound_samplers[unit] = sampler_state;
+        true
+    }
+
     /// `UnbindTexture` (`d3d11-pipeline-state.hpp:269-291`): clears every
     /// bound SRV slot whose texture or resource matches and returns the mask
     /// of cleared slots. Zero when both arguments are NULL or nothing is

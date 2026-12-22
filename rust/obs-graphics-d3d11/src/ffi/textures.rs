@@ -214,7 +214,7 @@ unsafe fn check_create_hr(
 /// # Safety
 /// `context` is a live `ID3D11DeviceContext`; `samplers` is valid for
 /// `count` entries when `count` is non-zero.
-unsafe fn ps_set_samplers(
+pub(crate) unsafe fn ps_set_samplers(
     context: *mut c_void,
     start: u32,
     count: u32,
@@ -898,7 +898,7 @@ impl StageSurface {
 
 /// The heap object behind a `gs_samplerstate_t` handle: C's
 /// `gs_sampler_state` (`d3d11-subsystem.hpp:651-661`).
-struct SamplerState {
+pub(crate) struct SamplerState {
     device: *mut gs_device_t,
     #[allow(
         dead_code,
@@ -906,7 +906,7 @@ struct SamplerState {
                   draw slice (issue section 5)"
     )]
     info: gs_sampler_info,
-    state: *mut c_void,
+    pub(crate) state: *mut c_void,
 }
 
 impl Drop for SamplerState {
@@ -918,14 +918,33 @@ impl Drop for SamplerState {
     }
 }
 
+/// The `ID3D11SamplerState` behind a `gs_samplerstate_t` handle; NULL is
+/// NULL.
+///
+/// # Safety
+/// `sampler` is NULL or a live handle from `device_samplerstate_create`.
+pub(crate) unsafe fn sampler_state_ptr(sampler: *mut gs_samplerstate_t) -> *mut c_void {
+    if sampler.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: per the contract above, non-NULL handles are heap
+    // `SamplerState`s.
+    unsafe { (*sampler.cast::<SamplerState>()).state }
+}
+
 impl SamplerState {
+    /// The owned `ID3D11SamplerState`.
+    pub(crate) fn d3d_state(&self) -> *mut c_void {
+        self.state
+    }
+
     /// C's `gs_sampler_state` constructor
     /// (`d3d11-samplerstate.cpp.hpp:64-88`).
     ///
     /// # Safety
     /// `device` is a live `device_create` handle and `info` points to a
     /// readable `gs_sampler_info`.
-    unsafe fn create(
+    pub(crate) unsafe fn create(
         device: *mut gs_device_t,
         info: *const gs_sampler_info,
     ) -> Result<Box<Self>, HRError> {
@@ -1003,7 +1022,7 @@ unsafe fn get_texture_resource(tex: *mut gs_texture_t) -> *mut c_void {
 /// # Safety
 /// `state` is live device state and `state.context` a live
 /// `ID3D11DeviceContext`.
-unsafe fn unbind_sampler_slots(state: &DeviceState, slot_mask: u32) {
+pub(crate) unsafe fn unbind_sampler_slots(state: &DeviceState, slot_mask: u32) {
     let context = state.context;
     if context.is_null() {
         return;
@@ -1086,7 +1105,7 @@ pub(crate) unsafe fn flush_output_views(state: &mut DeviceState) {
 /// # Safety
 /// `device` is a live `device_create` handle; `tex` is NULL or a live
 /// handle; `view` is NULL or its live SRV.
-unsafe fn load_texture_internal(
+pub(crate) unsafe fn load_texture_internal(
     device: *mut gs_device_t,
     tex: *mut gs_texture_t,
     unit: c_int,
@@ -1328,6 +1347,45 @@ pub(crate) unsafe fn device_load_texture(
     } else {
         // SAFETY: non-NULL live handles are heap `Texture2d`s.
         unsafe { (*tex.cast::<Texture2d>()).shader_res.cast_const() }
+    };
+    // SAFETY: device is live; `tex` is NULL or live and `view` is NULL or
+    // its SRV.
+    unsafe { load_texture_internal(device, tex, unit, view) };
+}
+
+/// C's `device_load_texture_srgb` (`d3d11-subsystem.cpp.hpp:2034-2043`):
+/// the same binding as `device_load_texture` but with the texture's linear
+/// (sRGB) shader-resource view. A non-NULL token that is not a live texture
+/// registered on `device` is ignored rather than dereferenced (the same
+/// registry check the render-target token lookups use).
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle; `tex` is NULL or a
+/// live handle from `device_texture_create`.
+pub(crate) unsafe fn device_load_texture_srgb(
+    device: *mut gs_device_t,
+    tex: *mut gs_texture_t,
+    unit: c_int,
+) {
+    if device.is_null() {
+        return;
+    }
+    let view: *const c_void = if tex.is_null() {
+        ptr::null()
+    } else {
+        // SAFETY: device is live; scope the state borrow to the registry
+        // check.
+        let registered = unsafe { d3d11::state(device).live_textures.contains(&tex) };
+        if !registered {
+            return;
+        }
+        // The cast is 2D-only: C's `get_texture_resource` dispatches on
+        // `texture_type`, and the 3D/cube texture slice (#7430) must add
+        // that dispatch here (and in `device_load_texture`) before casting
+        // a handle to `Texture2d`.
+        // SAFETY: a registered token from `device_texture_create` is a
+        // live heap `Texture2d`.
+        unsafe { (*tex.cast::<Texture2d>()).shader_res_linear.cast_const() }
     };
     // SAFETY: device is live; `tex` is NULL or live and `view` is NULL or
     // its SRV.

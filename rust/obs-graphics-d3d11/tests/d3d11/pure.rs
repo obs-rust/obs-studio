@@ -15,6 +15,13 @@
 )]
 mod boot_path_pure;
 
+#[path = "../../src/ffi/shaders_pure.rs"]
+#[allow(
+    dead_code,
+    reason = "the production module defines the whole shader-pure surface; \
+              these tests exercise the subset they assert"
+)]
+mod shaders_pure;
 #[path = "../../src/ffi/swapchain_pure.rs"]
 #[allow(
     dead_code,
@@ -30,6 +37,7 @@ mod swapchain_pure;
 )]
 mod textures_pure;
 
+use shaders_pure as sp;
 use textures_pure as tp;
 
 use swapchain_pure as sc;
@@ -2840,5 +2848,2273 @@ fn texture_error_and_log_strings_are_verbatim() {
     assert_eq!(
         LOG_GET_SHARED_HANDLE_FAILED.to_str().unwrap(),
         "GetSharedHandle: Failed to get shared handle: %08lX"
+    );
+}
+
+// --- D3D11 shaders, shader parameters, index buffers and device_draw ------
+
+/// A parsed `shader_var` for the pure `ShaderProcessor` builder tests.
+fn sp_var(type_name: &[u8], name: &[u8], mapping: Option<&[u8]>, var_type: i32) -> sp::ParsedVar {
+    sp::ParsedVar {
+        type_name: type_name.to_vec(),
+        name: name.to_vec(),
+        mapping: mapping.map(|m| m.to_vec()),
+        var_type,
+        array_count: 0,
+        default_value: Vec::new(),
+    }
+}
+
+/// A `ParamInit` as `build_params` would produce it: no texture id, no
+/// array, position not yet assigned, no default.
+fn sp_uniform(name: &[u8], param_type: i32) -> sp::ParamInit {
+    sp::ParamInit {
+        name: name.to_vec(),
+        param_type,
+        texture_id: 0,
+        array_count: 0,
+        pos: 0,
+        default_value: Vec::new(),
+    }
+}
+
+/// A `ParamValue` bound to its shader (`has_shader = true`), as
+/// `BuildConstantBuffer` leaves every parameter before any setter runs.
+fn sp_bound_param(name: &[u8], param_type: i32, pos: usize) -> sp::ParamValue {
+    let mut init = sp_uniform(name, param_type);
+    init.pos = pos;
+    let mut param = sp::ParamValue::from_init(&init);
+    param.has_shader = true;
+    param
+}
+
+/// The in-memory bytes of a slice of `f32`s, as `shader_setval_inline` copies
+/// them.
+fn sp_f32_bytes(values: &[f32]) -> Vec<u8> {
+    values
+        .iter()
+        .flat_map(|value| value.to_ne_bytes())
+        .collect()
+}
+
+/// The comparable summary of an input layout element:
+/// `(semantic name, semantic index, DXGI format, input slot)`.
+fn sp_layout_summary(layout: &[sp::InputElement]) -> Vec<(&'static std::ffi::CStr, u32, i32, u32)> {
+    layout
+        .iter()
+        .map(|e| (e.semantic_name, e.semantic_index, e.format, e.input_slot))
+        .collect()
+}
+
+/// One simulated `UploadParams` pass over a constant pack, mirroring
+/// `test/cmocka/test_d3d11_upload_and_pipeline_state.cpp:31-54`: skip when
+/// `can_skip_pack`, else reset and put both blocks, then count the Map/Unmap
+/// whenever `needs_upload`, and mark uploaded when the map succeeds.
+#[derive(Default)]
+struct UploadProbe {
+    pack_calls: usize,
+    map_uploads: usize,
+}
+
+impl UploadProbe {
+    fn run(
+        &mut self,
+        pack: &mut sp::ShaderConstantPack,
+        constant_size: usize,
+        a: &[u8],
+        b: &[u8],
+        map_succeeds: bool,
+    ) {
+        if pack.can_skip_pack(constant_size) {
+            return;
+        }
+        self.pack_calls += 1;
+        pack.reset(constant_size);
+        if constant_size > 0 {
+            pack.put(0, a);
+            pack.put(16, b);
+        }
+        assert_eq!(pack.data.len(), constant_size);
+        if pack.needs_upload() {
+            self.map_uploads += 1;
+            if !map_succeeds {
+                return;
+            }
+        }
+        pack.mark_uploaded();
+    }
+}
+
+/// The ABI sizes and offsets of the `libobs/graphics` structs the shader
+/// exports read and write (`vec2.h`, `vec3.h`, `vec4.h`, `matrix3.h`,
+/// `matrix4.h`, `graphics.h:331-334`), asserted at run time.
+#[test]
+fn shaders_pure_abi_sizes_and_offsets() {
+    use sp::*;
+    use std::mem::{align_of, offset_of, size_of};
+    assert_eq!(size_of::<vec2>(), 8);
+    assert_eq!(align_of::<vec2>(), 4);
+    assert_eq!((offset_of!(vec2, x), offset_of!(vec2, y)), (0, 4));
+    // `struct vec3` carries the `__m128` union member, so its stride is 16.
+    assert_eq!(size_of::<vec3>(), 16);
+    assert_eq!(align_of::<vec3>(), 16);
+    assert_eq!(
+        (
+            offset_of!(vec3, x),
+            offset_of!(vec3, y),
+            offset_of!(vec3, z),
+            offset_of!(vec3, w),
+        ),
+        (0, 4, 8, 12)
+    );
+    assert_eq!(size_of::<vec4>(), 16);
+    assert_eq!(align_of::<vec4>(), 16);
+    assert_eq!(
+        (
+            offset_of!(vec4, x),
+            offset_of!(vec4, y),
+            offset_of!(vec4, z),
+            offset_of!(vec4, w),
+        ),
+        (0, 4, 8, 12)
+    );
+    assert_eq!(size_of::<matrix3>(), 64);
+    assert_eq!(align_of::<matrix3>(), 16);
+    assert_eq!(
+        (
+            offset_of!(matrix3, x),
+            offset_of!(matrix3, y),
+            offset_of!(matrix3, z),
+            offset_of!(matrix3, t),
+        ),
+        (0, 16, 32, 48)
+    );
+    assert_eq!(size_of::<matrix4>(), 64);
+    assert_eq!(align_of::<matrix4>(), 16);
+    assert_eq!(
+        (
+            offset_of!(matrix4, x),
+            offset_of!(matrix4, y),
+            offset_of!(matrix4, z),
+            offset_of!(matrix4, t),
+        ),
+        (0, 16, 32, 48)
+    );
+    assert_eq!(size_of::<gs_shader_param_info>(), 16);
+    assert_eq!(align_of::<gs_shader_param_info>(), 8);
+    assert_eq!(offset_of!(gs_shader_param_info, r#type), 0);
+    assert_eq!(offset_of!(gs_shader_param_info, name), 8);
+    // Pure mirror of `struct gs_sampler_info`: six 4-byte fields.
+    assert_eq!(size_of::<SamplerInfo>(), 24);
+}
+
+/// `enum gs_shader_param_type` (`graphics.h:309-323`) and the other C enum
+/// values the pure tables are indexed by.
+#[test]
+fn shader_param_type_tables_match_graphics_h() {
+    use sp::*;
+    let values = [
+        param::UNKNOWN,
+        param::BOOL,
+        param::FLOAT,
+        param::INT,
+        param::STRING,
+        param::VEC2,
+        param::VEC3,
+        param::VEC4,
+        param::INT2,
+        param::INT3,
+        param::INT4,
+        param::MATRIX4X4,
+        param::TEXTURE,
+    ];
+    for (index, value) in values.into_iter().enumerate() {
+        assert_eq!(
+            usize::try_from(value).unwrap(),
+            index,
+            "GS_SHADER_PARAM_* are numbered 0..=12 in graphics.h"
+        );
+    }
+    assert_eq!((GS_SHADER_VERTEX, GS_SHADER_PIXEL), (0, 1));
+    assert_eq!(GS_MAX_TEXTURES, 8);
+    assert_eq!(
+        (GS_POINTS, GS_LINES, GS_LINESTRIP, GS_TRIS, GS_TRISTRIP),
+        (0, 1, 2, 3, 4)
+    );
+    assert_eq!((GS_UNSIGNED_SHORT, GS_UNSIGNED_LONG), (0, 1));
+    assert_eq!(
+        (
+            SHADER_VAR_NONE,
+            SHADER_VAR_IN,
+            SHADER_VAR_INOUT,
+            SHADER_VAR_OUT,
+            SHADER_VAR_UNIFORM,
+            SHADER_VAR_CONST,
+        ),
+        (0, 0, 1, 2, 3, 4)
+    );
+}
+
+/// `get_shader_param_type` (`shader-param-names.c.h`): the exact `strcmp`
+/// table plus the case-sensitive `texture` prefix (`astrcmp_n`).
+#[test]
+fn shader_param_type_parses_hlsl_type_names() {
+    use sp::*;
+    let cases: &[(&[u8], i32)] = &[
+        (b"float", param::FLOAT),
+        (b"float2", param::VEC2),
+        (b"float3", param::VEC3),
+        (b"float4", param::VEC4),
+        (b"int2", param::INT2),
+        (b"int3", param::INT3),
+        (b"int4", param::INT4),
+        (b"texture", param::TEXTURE),
+        (b"texture2d", param::TEXTURE),
+        (b"texture3d", param::TEXTURE),
+        (b"texture_cube", param::TEXTURE),
+        (b"texture_rect", param::TEXTURE),
+        (b"float4x4", param::MATRIX4X4),
+        (b"bool", param::BOOL),
+        (b"int", param::INT),
+        (b"string", param::STRING),
+        (b"sampler", param::UNKNOWN),
+        (b"double", param::UNKNOWN),
+        (b"float4x3", param::UNKNOWN),
+        (b"float1", param::UNKNOWN),
+        // `astrcmp_n` is case-sensitive: `Texture2D` is not a texture type.
+        (b"Texture2D", param::UNKNOWN),
+        (b"tex", param::UNKNOWN),
+        (b"", param::UNKNOWN),
+    ];
+    for &(name, want) in cases {
+        assert_eq!(
+            shader_param_type(name),
+            want,
+            "{}",
+            String::from_utf8_lossy(name)
+        );
+    }
+}
+
+/// `get_sample_filter` (`shader-param-names.c.h`): `Anisotropy`/`Point`/
+/// `Linear` compare case-insensitively; the long `MIN_*` names compare with
+/// `strcmp`; the enum matches `enum gs_sample_filter`.
+#[test]
+fn sample_filter_tables_match_shader_param_names() {
+    use sp::*;
+    assert_eq!(
+        (
+            filter::POINT,
+            filter::LINEAR,
+            filter::ANISOTROPIC,
+            filter::MIN_MAG_POINT_MIP_LINEAR,
+            filter::MIN_POINT_MAG_LINEAR_MIP_POINT,
+            filter::MIN_POINT_MAG_MIP_LINEAR,
+            filter::MIN_LINEAR_MAG_MIP_POINT,
+            filter::MIN_LINEAR_MAG_POINT_MIP_LINEAR,
+            filter::MIN_MAG_LINEAR_MIP_POINT,
+        ),
+        (0, 1, 2, 3, 4, 5, 6, 7, 8)
+    );
+
+    let filters: &[(&[u8], i32)] = &[
+        (b"Anisotropy", filter::ANISOTROPIC),
+        (b"anisotropy", filter::ANISOTROPIC),
+        (b"ANISOTROPY", filter::ANISOTROPIC),
+        (b"Point", filter::POINT),
+        (b"POINT", filter::POINT),
+        (b"MIN_MAG_MIP_POINT", filter::POINT),
+        (b"Linear", filter::LINEAR),
+        (b"linear", filter::LINEAR),
+        (b"MIN_MAG_MIP_LINEAR", filter::LINEAR),
+        (
+            b"MIN_MAG_POINT_MIP_LINEAR",
+            filter::MIN_MAG_POINT_MIP_LINEAR,
+        ),
+        (
+            b"MIN_POINT_MAG_LINEAR_MIP_POINT",
+            filter::MIN_POINT_MAG_LINEAR_MIP_POINT,
+        ),
+        (
+            b"MIN_POINT_MAG_MIP_LINEAR",
+            filter::MIN_POINT_MAG_MIP_LINEAR,
+        ),
+        (
+            b"MIN_LINEAR_MAG_MIP_POINT",
+            filter::MIN_LINEAR_MAG_MIP_POINT,
+        ),
+        (
+            b"MIN_LINEAR_MAG_POINT_MIP_LINEAR",
+            filter::MIN_LINEAR_MAG_POINT_MIP_LINEAR,
+        ),
+        (
+            b"MIN_MAG_LINEAR_MIP_POINT",
+            filter::MIN_MAG_LINEAR_MIP_POINT,
+        ),
+        // `strcmp` only: lower-case long names are not recognised.
+        (b"min_mag_mip_point", filter::LINEAR),
+        (b"min_mag_linear_mip_point", filter::LINEAR),
+        (b"Point ", filter::LINEAR),
+        (b"", filter::LINEAR),
+        (b"Bogus", filter::LINEAR),
+    ];
+    for &(name, want) in filters {
+        assert_eq!(
+            sample_filter(name),
+            want,
+            "{}",
+            String::from_utf8_lossy(name)
+        );
+    }
+}
+
+/// `get_address_mode` (`shader-param-names.c.h`): address names compare
+/// case-insensitively (`Repeat`/`Wrap`, `None`/`Clamp`, ...) and the enum
+/// matches `enum gs_address_mode`.
+#[test]
+fn address_mode_tables_match_shader_param_names() {
+    use sp::*;
+    assert_eq!(
+        (
+            address::CLAMP,
+            address::WRAP,
+            address::MIRROR,
+            address::BORDER,
+            address::MIRRORONCE,
+        ),
+        (0, 1, 2, 3, 4)
+    );
+
+    let modes: &[(&[u8], i32)] = &[
+        (b"Wrap", address::WRAP),
+        (b"wrap", address::WRAP),
+        (b"Repeat", address::WRAP),
+        (b"REPEAT", address::WRAP),
+        (b"Clamp", address::CLAMP),
+        (b"clamp", address::CLAMP),
+        (b"None", address::CLAMP),
+        (b"NONE", address::CLAMP),
+        (b"Mirror", address::MIRROR),
+        (b"MIRROR", address::MIRROR),
+        (b"Border", address::BORDER),
+        (b"border", address::BORDER),
+        (b"MirrorOnce", address::MIRRORONCE),
+        (b"mirroronce", address::MIRRORONCE),
+        (b"Bogus", address::CLAMP),
+        (b"", address::CLAMP),
+    ];
+    for &(name, want) in modes {
+        assert_eq!(
+            address_mode(name),
+            want,
+            "{}",
+            String::from_utf8_lossy(name)
+        );
+    }
+}
+
+/// `shader_sampler_convert` (`shader-sampler-convert.c.h`): zeroes with
+/// `max_anisotropy = 1`, then the six state names matched case-insensitively,
+/// `MaxAnisotropy` in base 10 and `BorderColor` in base 16 after the
+/// unconditional one-byte skip that drops the leading `#`.
+#[test]
+fn shader_sampler_convert_parses_states_like_the_c_helper() {
+    use sp::*;
+    let mut info = SamplerInfo {
+        filter: 9,
+        address_u: 9,
+        address_v: 9,
+        address_w: 9,
+        max_anisotropy: 9,
+        border_color: 9,
+    };
+    shader_sampler_convert(&[], &[], &mut info);
+    assert_eq!(
+        info,
+        SamplerInfo {
+            filter: 0,
+            address_u: 0,
+            address_v: 0,
+            address_w: 0,
+            max_anisotropy: 1,
+            border_color: 0,
+        }
+    );
+
+    let states: &[&[u8]] = &[
+        b"filter",
+        b"AddressU",
+        b"ADDRESSV",
+        b"addressw",
+        b"maxanisotropy",
+        b"BORDERCOLOR",
+        b"UnknownState",
+    ];
+    let values: &[&[u8]] = &[
+        b"MIN_MAG_LINEAR_MIP_POINT",
+        b"Wrap",
+        b"mirror",
+        b"None",
+        b"16",
+        b"#ff0080ff",
+        b"ignored",
+    ];
+    shader_sampler_convert(states, values, &mut info);
+    assert_eq!(
+        info,
+        SamplerInfo {
+            filter: filter::MIN_MAG_LINEAR_MIP_POINT,
+            address_u: address::WRAP,
+            address_v: address::MIRROR,
+            address_w: address::CLAMP,
+            max_anisotropy: 16,
+            border_color: 0xff00_80ff,
+        }
+    );
+
+    // `strtol(value, NULL, 10)`: a `0x` prefix stops the decimal parse at 0.
+    shader_sampler_convert(&[b"MaxAnisotropy"], &[b"0x10"], &mut info);
+    assert_eq!(info.max_anisotropy, 0);
+    // `BorderColor` always drops the first byte, `#` or not.
+    shader_sampler_convert(&[b"BorderColor"], &[b"xff00ff00"], &mut info);
+    assert_eq!(info.border_color, 0xff00_ff00);
+    // A state with no paired value reads as an empty string (`filter` falls
+    // back to LINEAR, numbers to 0) rather than indexing out of bounds.
+    shader_sampler_convert(&[b"Filter", b"MaxAnisotropy"], &[b"Point"], &mut info);
+    assert_eq!((info.filter, info.max_anisotropy), (filter::POINT, 0));
+    shader_sampler_convert(&[b"Filter"], &[], &mut info);
+    assert_eq!((info.filter, info.max_anisotropy), (filter::LINEAR, 1));
+}
+
+/// `strtol` applies the sign once to the whole number, not per digit
+/// (`shader-sampler-convert.c.h`): a negative `MaxAnisotropy` parses as a
+/// negative `long`, and a negative `BorderColor` keeps its two's-complement
+/// bits.
+#[test]
+fn strtol_radix_applies_negative_sign_once() {
+    use sp::*;
+    let mut info = SamplerInfo {
+        filter: 0,
+        address_u: 0,
+        address_v: 0,
+        address_w: 0,
+        max_anisotropy: 0,
+        border_color: 0,
+    };
+    shader_sampler_convert(&[b"MaxAnisotropy"], &[b"-12"], &mut info);
+    assert_eq!(info.max_anisotropy, -12);
+    // Base 10 stops at `-0x`: `strtol("  -0x10", NULL, 10)` parses `-0`.
+    shader_sampler_convert(&[b"MaxAnisotropy"], &[b"  -0x10"], &mut info);
+    assert_eq!(info.max_anisotropy, 0);
+    // `BorderColor` drops the leading `#` then parses base 16: `-0x10` is -16.
+    shader_sampler_convert(&[b"BorderColor"], &[b"#-0x10"], &mut info);
+    assert_eq!(info.border_color, (-16i32) as u32);
+    // A sign with no digits after it is `strtol`'s no-conversion case: 0.
+    shader_sampler_convert(&[b"MaxAnisotropy"], &[b"-"], &mut info);
+    assert_eq!(info.max_anisotropy, 0);
+    shader_sampler_convert(&[b"MaxAnisotropy"], &[b"+16"], &mut info);
+    assert_eq!(info.max_anisotropy, 16);
+}
+
+/// `ShaderProcessor::BuildString` (`d3d11-shaderprocessor.cpp.hpp:207-241`):
+/// the GLSL-compile preamble, the eight token substitutions, verbatim copy
+/// of every other token, and `texture_rect`'s rejection. `strref_cmp` is a
+/// whole-token case-sensitive compare.
+#[test]
+fn build_string_rewrites_hlsl_tokens_like_shader_processor() {
+    use sp::*;
+    let preamble = b"static const bool obs_glsl_compile = false;\n\n";
+    assert_eq!(build_string(&[]).unwrap(), preamble);
+
+    let tokens: &[&[u8]] = &[
+        b"uniform",
+        b" ",
+        b"float4x4",
+        b" ",
+        b"m",
+        b";\n",
+        b"float4",
+        b" main",
+        b"(",
+        b"float4",
+        b" pos : ",
+        b"POSITION",
+        b") : ",
+        b"TARGET",
+        b" {}\n",
+    ];
+    assert_eq!(
+        build_string(tokens).unwrap(),
+        b"static const bool obs_glsl_compile = false;\n\n\
+          uniform float4x4 m;\n\
+          float4 main(float4 pos : SV_Position) : SV_Target {}\n"
+    );
+
+    let rewrites: &[(&[u8], &[u8])] = &[
+        (b"POSITION", b"SV_Position"),
+        (b"TARGET", b"SV_Target"),
+        (b"texture2d", b"Texture2D"),
+        (b"texture3d", b"Texture3D"),
+        (b"texture_cube", b"TextureCube"),
+        (b"sampler_state", b"SamplerState"),
+        (b"VERTEXID", b"SV_VertexID"),
+        // Whole-token and case-sensitive, like `strref_cmp`.
+        (b"POSITION0", b"POSITION0"),
+        (b"target", b"target"),
+        (b"Texture2D", b"Texture2D"),
+        (b"SV_Position", b"SV_Position"),
+        (b"", b""),
+    ];
+    for &(token, want) in rewrites {
+        let mut expected = preamble.to_vec();
+        expected.extend_from_slice(want);
+        assert_eq!(
+            build_string(&[token]).unwrap(),
+            expected,
+            "token {}",
+            String::from_utf8_lossy(token)
+        );
+    }
+
+    assert_eq!(
+        build_string(&[b"texture_rect"]).unwrap_err(),
+        c"texture_rect is not supported in D3D"
+    );
+    assert_eq!(
+        build_string(&[b"Texture2D", b" ", b"texture_rect"]).unwrap_err(),
+        c"texture_rect is not supported in D3D"
+    );
+}
+
+/// `ShaderProcessor::BuildParams` + `AddParam`
+/// (`d3d11-shaderprocessor.cpp.hpp:158-178`): only `uniform` variables other
+/// than `sampler` become parameters; texture types take sequential texture
+/// ids, everything else id 0.
+#[test]
+fn build_params_keeps_uniform_non_sampler_vars_and_numbers_textures() {
+    use sp::*;
+    let mut vars = vec![
+        sp_var(b"float4x4", b"Transform", None, SHADER_VAR_UNIFORM),
+        sp_var(b"texture2d", b"tex_a", None, SHADER_VAR_UNIFORM),
+        sp_var(b"sampler", b"tex_a_sampler", None, SHADER_VAR_UNIFORM),
+        sp_var(b"float4", b"in_pos", Some(b"POSITION"), SHADER_VAR_IN),
+        sp_var(b"texture_cube", b"tex_b", None, SHADER_VAR_UNIFORM),
+        sp_var(b"float4", b"Color", None, SHADER_VAR_UNIFORM),
+        sp_var(b"bool", b"Enabled", None, SHADER_VAR_UNIFORM),
+        sp_var(b"float4", b"corners", None, SHADER_VAR_UNIFORM),
+        sp_var(b"float2", b"uv1", Some(b"TEXCOORD1"), SHADER_VAR_IN),
+        sp_var(b"float", b"Scale", None, SHADER_VAR_CONST),
+        sp_var(b"Texture2D", b"tex_c", None, SHADER_VAR_UNIFORM),
+        sp_var(b"texture3d", b"tex_d", None, SHADER_VAR_UNIFORM),
+    ];
+    vars[0].default_value = vec![0x11, 0x22, 0x33];
+    vars[6].default_value = vec![1, 0, 0, 0];
+    vars[7].array_count = 4;
+
+    let params = build_params(&vars);
+    let summary: Vec<(&[u8], i32, u32, i32, usize)> = params
+        .iter()
+        .map(|p| {
+            (
+                p.name.as_slice(),
+                p.param_type,
+                p.texture_id,
+                p.array_count,
+                p.pos,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (&b"Transform"[..], param::MATRIX4X4, 0, 0, 0),
+            (&b"tex_a"[..], param::TEXTURE, 0, 0, 0),
+            (&b"tex_b"[..], param::TEXTURE, 1, 0, 0),
+            (&b"Color"[..], param::VEC4, 0, 0, 0),
+            (&b"Enabled"[..], param::BOOL, 0, 0, 0),
+            (&b"corners"[..], param::VEC4, 0, 4, 0),
+            (&b"tex_c"[..], param::UNKNOWN, 0, 0, 0),
+            (&b"tex_d"[..], param::TEXTURE, 2, 0, 0),
+        ]
+    );
+    assert_eq!(params[0].default_value, [0x11, 0x22, 0x33]);
+    assert_eq!(params[4].default_value, [1, 0, 0, 0]);
+    assert!(params[1].default_value.is_empty());
+    assert!(params.iter().all(|p| p.pos == 0));
+}
+
+/// `BuildInputLayout` / `AddInputLayoutVar` / `GetSemanticInfo` / `SetSlot`
+/// (`d3d11-shaderprocessor.cpp.hpp:30-148`): semantic splitting, the six
+/// semantic names, the per-mapping format table, and the slot order
+/// (`SV_Position`, `NORMAL`, `COLOR`, `TANGENT`, `TEXCOORD0..`).
+#[test]
+fn build_input_layout_maps_semantics_formats_and_slots() {
+    use sp::*;
+    let main_params = vec![
+        sp_var(b"float4", b"col", Some(b"COLOR"), SHADER_VAR_IN),
+        sp_var(b"float3", b"pos", Some(b"POSITION"), SHADER_VAR_IN),
+        sp_var(b"float3", b"norm", Some(b"NORMAL"), SHADER_VAR_IN),
+        sp_var(b"float3", b"tang", Some(b"TANGENT"), SHADER_VAR_IN),
+        sp_var(b"float2", b"uv0", Some(b"TEXCOORD0"), SHADER_VAR_IN),
+        sp_var(b"float4", b"uv1", Some(b"TEXCOORD1"), SHADER_VAR_IN),
+        sp_var(b"uint", b"vid", Some(b"VERTEXID"), SHADER_VAR_IN),
+        sp_var(b"float4", b"pos1", Some(b"POSITION1"), SHADER_VAR_IN),
+    ];
+    let layout = build_input_layout(Some(&main_params), &[]).unwrap();
+    assert_eq!(
+        sp_layout_summary(&layout),
+        vec![
+            // `COLOR` mapping: R8G8B8A8_UNORM; slot 2 (after position, normal).
+            (c"COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 2),
+            (c"SV_Position", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0),
+            (c"NORMAL", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1),
+            (c"TANGENT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 3),
+            // `type[5]`: `float2` -> `'2'` (R32G32_FLOAT), `float4` -> `'4'`
+            // (R32G32B32A32_FLOAT).
+            (c"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 4),
+            (c"TEXCOORD", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 5,),
+            // `VERTEXID` is skipped entirely.
+            // `POSITION1`: the format check is on the whole mapping, so a
+            // suffixed position keeps format 0; its slot is never assigned.
+            (c"SV_Position", 1, 0, 0),
+        ]
+    );
+}
+
+/// The `TEXCOORD` `type[5]` format switch and multi-digit semantic indices
+/// (`d3d11-shaderprocessor.cpp.hpp:36-89`).
+#[test]
+fn build_input_layout_texcoord_format_switch_matches_type_byte_five() {
+    use sp::*;
+    let texcoord = vec![
+        sp_var(b"float", b"a", Some(b"TEXCOORD0"), SHADER_VAR_IN),
+        sp_var(b"float2", b"b", Some(b"TEXCOORD1"), SHADER_VAR_IN),
+        sp_var(b"float3", b"c", Some(b"TEXCOORD2"), SHADER_VAR_IN),
+        sp_var(b"float4", b"d", Some(b"TEXCOORD3"), SHADER_VAR_IN),
+        sp_var(b"floatX", b"e", Some(b"TEXCOORD4"), SHADER_VAR_IN),
+        sp_var(b"float2", b"f", Some(b"TEXCOORD12"), SHADER_VAR_IN),
+    ];
+    let layout = build_input_layout(Some(&texcoord), &[]).unwrap();
+    assert_eq!(
+        sp_layout_summary(&layout),
+        vec![
+            (c"TEXCOORD", 0, DXGI_FORMAT_R32_FLOAT, 0),
+            (c"TEXCOORD", 1, DXGI_FORMAT_R32G32_FLOAT, 1),
+            (c"TEXCOORD", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 2),
+            (c"TEXCOORD", 3, DXGI_FORMAT_R32G32B32A32_FLOAT, 3),
+            // `type[5] == 'X'` matches no switch arm: format stays 0.
+            (c"TEXCOORD", 4, 0, 4),
+            // Only consecutive indices get a slot: 5..=11 are absent, so
+            // TEXCOORD12 is never reached by the slot loop.
+            (c"TEXCOORD", 12, DXGI_FORMAT_R32G32_FLOAT, 0),
+        ]
+    );
+}
+
+/// Struct recursion, structs that do not match, and the two error paths of
+/// `BuildInputLayout` (`d3d11-shaderprocessor.cpp.hpp:24-148`).
+#[test]
+fn build_input_layout_recurses_into_structs_and_reports_errors() {
+    use sp::*;
+    let structs = vec![ParsedStruct {
+        name: b"vtx_in".to_vec(),
+        vars: vec![
+            sp_var(b"float4", b"pos", Some(b"POSITION"), SHADER_VAR_IN),
+            sp_var(b"float4", b"col", Some(b"COLOR"), SHADER_VAR_IN),
+            sp_var(b"float2", b"tex", None, SHADER_VAR_IN),
+        ],
+    }];
+    let main_params = vec![
+        sp_var(b"vtx_in", b"v", None, SHADER_VAR_IN),
+        sp_var(b"float2", b"uv", Some(b"TEXCOORD0"), SHADER_VAR_IN),
+        // No mapping and no struct of this type name: skipped.
+        sp_var(b"float4", b"unused", None, SHADER_VAR_IN),
+    ];
+    let layout = build_input_layout(Some(&main_params), &structs).unwrap();
+    assert_eq!(
+        sp_layout_summary(&layout),
+        vec![
+            (c"SV_Position", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0),
+            (c"COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 1),
+            (c"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 2),
+        ]
+    );
+
+    // No `main` function.
+    assert_eq!(
+        build_input_layout(None, &structs).unwrap_err(),
+        ERR_FAILED_TO_FIND_MAIN
+    );
+    assert_eq!(
+        ERR_FAILED_TO_FIND_MAIN.to_str().unwrap(),
+        "Failed to find 'main' shader function"
+    );
+    // Unknown semantic name, and the case-sensitive name table.
+    let bad = [sp_var(b"float3", b"b", Some(b"BINORMAL"), SHADER_VAR_IN)];
+    assert_eq!(
+        build_input_layout(Some(&bad), &[]).unwrap_err(),
+        ERR_UNKNOWN_SEMANTIC_NAME
+    );
+    let lower = [sp_var(b"float3", b"p", Some(b"position"), SHADER_VAR_IN)];
+    assert_eq!(
+        build_input_layout(Some(&lower), &[]).unwrap_err(),
+        ERR_UNKNOWN_SEMANTIC_NAME
+    );
+}
+
+/// C's `BuildInputLayoutFromVars` recurses into struct members with no
+/// visited set or depth cap, so `struct S { S x; };` overflows the stack;
+/// the port rejects a cycle or an over-deep chain through the input-layout
+/// error path (`d3d11-shaderprocessor.cpp.hpp:56-148`).
+#[test]
+fn build_input_layout_rejects_recursive_structs() {
+    use sp::*;
+    // Direct self-reference: `struct S { S x; };`.
+    let direct = vec![ParsedStruct {
+        name: b"S".to_vec(),
+        vars: vec![sp_var(b"S", b"x", None, SHADER_VAR_IN)],
+    }];
+    let direct_params = [sp_var(b"S", b"s", None, SHADER_VAR_IN)];
+    assert_eq!(
+        build_input_layout(Some(&direct_params), &direct).unwrap_err(),
+        ERR_FAILED_CREATE_INPUT_LAYOUT
+    );
+    assert_eq!(
+        ERR_FAILED_CREATE_INPUT_LAYOUT.to_str().unwrap(),
+        "Failed to create input layout"
+    );
+
+    // Indirect cycle: A -> B -> A.
+    let indirect = vec![
+        ParsedStruct {
+            name: b"A".to_vec(),
+            vars: vec![sp_var(b"B", b"b", None, SHADER_VAR_IN)],
+        },
+        ParsedStruct {
+            name: b"B".to_vec(),
+            vars: vec![sp_var(b"A", b"a", None, SHADER_VAR_IN)],
+        },
+    ];
+    let cycle_params = [sp_var(b"A", b"a", None, SHADER_VAR_IN)];
+    assert_eq!(
+        build_input_layout(Some(&cycle_params), &indirect).unwrap_err(),
+        ERR_FAILED_CREATE_INPUT_LAYOUT
+    );
+
+    // An acyclic chain deeper than the nesting cap is rejected, not
+    // overflowed.
+    let deep: Vec<ParsedStruct> = (0..80)
+        .map(|i| ParsedStruct {
+            name: format!("S{i}").into_bytes(),
+            vars: vec![sp_var(
+                format!("S{}", i + 1).as_bytes(),
+                b"x",
+                None,
+                SHADER_VAR_IN,
+            )],
+        })
+        .collect();
+    let deep_params = [sp_var(b"S0", b"s", None, SHADER_VAR_IN)];
+    assert_eq!(
+        build_input_layout(Some(&deep_params), &deep).unwrap_err(),
+        ERR_FAILED_CREATE_INPUT_LAYOUT
+    );
+}
+
+/// Acyclic struct nesting and sibling reuse are not cycles and still build
+/// the same input elements the C recursion produces.
+#[test]
+fn build_input_layout_accepts_acyclic_nesting_and_reuse() {
+    use sp::*;
+
+    // Acyclic nesting (A inside B) is still accepted.
+    let nested = vec![
+        ParsedStruct {
+            name: b"A".to_vec(),
+            vars: vec![sp_var(b"float4", b"p", Some(b"POSITION"), SHADER_VAR_IN)],
+        },
+        ParsedStruct {
+            name: b"B".to_vec(),
+            vars: vec![
+                sp_var(b"A", b"a", None, SHADER_VAR_IN),
+                sp_var(b"float2", b"t", Some(b"TEXCOORD0"), SHADER_VAR_IN),
+            ],
+        },
+    ];
+    let nested_params = [sp_var(b"B", b"b", None, SHADER_VAR_IN)];
+    let layout = build_input_layout(Some(&nested_params), &nested).unwrap();
+    assert_eq!(
+        sp_layout_summary(&layout),
+        vec![
+            (c"SV_Position", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0),
+            (c"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 1),
+        ]
+    );
+
+    // Reusing the same struct at two sibling positions is not a cycle.
+    let reused = vec![ParsedStruct {
+        name: b"pair".to_vec(),
+        vars: vec![
+            sp_var(b"float4", b"p", Some(b"POSITION"), SHADER_VAR_IN),
+            sp_var(b"float2", b"t", Some(b"TEXCOORD0"), SHADER_VAR_IN),
+        ],
+    }];
+    let reuse_params = [
+        sp_var(b"pair", b"a", None, SHADER_VAR_IN),
+        sp_var(b"pair", b"b", None, SHADER_VAR_IN),
+    ];
+    let layout = build_input_layout(Some(&reuse_params), &reused).unwrap();
+    let names: Vec<(&str, u32)> = layout
+        .iter()
+        .map(|e| (e.semantic_name.to_str().unwrap(), e.semantic_index))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            ("SV_Position", 0),
+            ("TEXCOORD", 0),
+            ("SV_Position", 0),
+            ("TEXCOORD", 0),
+        ]
+    );
+}
+
+/// `gs_vertex_shader::GetBuffersExpected` and `NumBuffersExpected`
+/// (`d3d11-shader.cpp.hpp:37-54`, `d3d11-subsystem.hpp:767-777`).
+#[test]
+fn get_buffers_expected_counts_layout_semantics() {
+    use sp::*;
+    let element = |name: &'static std::ffi::CStr, index: u32| InputElement {
+        semantic_name: name,
+        semantic_index: index,
+        format: 0,
+        input_slot: 0,
+    };
+    let none = get_buffers_expected(&[]);
+    assert_eq!(
+        none,
+        BuffersExpected {
+            has_normals: false,
+            has_colors: false,
+            has_tangents: false,
+            n_tex_units: 0,
+        }
+    );
+    assert_eq!(num_buffers_expected(&none), 1);
+
+    let layout = [
+        element(c"SV_Position", 0),
+        element(c"TEXCOORD", 0),
+        element(c"NORMAL", 0),
+        element(c"COLOR", 0),
+        element(c"TANGENT", 0),
+        element(c"TEXCOORD", 1),
+        element(c"TEXCOORD", 2),
+        element(c"VERTEXID", 0),
+    ];
+    let expected = get_buffers_expected(&layout);
+    assert_eq!(
+        expected,
+        BuffersExpected {
+            has_normals: true,
+            has_colors: true,
+            has_tangents: true,
+            n_tex_units: 3,
+        }
+    );
+    assert_eq!(num_buffers_expected(&expected), 1 + 3 + 3);
+
+    // Each `TEXCOORD` element counts one unit, independent of its index.
+    let dup = [element(c"TEXCOORD", 5), element(c"TEXCOORD", 5)];
+    let expected = get_buffers_expected(&dup);
+    assert_eq!(
+        (expected.n_tex_units, num_buffers_expected(&expected)),
+        (2, 3)
+    );
+}
+
+/// `build_constant_buffer_layout` (`d3d11-shader.cpp.hpp:140-218`): the
+/// per-type register sizes, the "start a new register only when it does not
+/// fit" alignment rule, array scaling, and the skipped non-constant types.
+#[test]
+fn build_constant_buffer_layout_aligns_registers_like_cpp() {
+    use sp::*;
+    let sizes: &[(i32, usize)] = &[
+        (param::BOOL, 4),
+        (param::INT, 4),
+        (param::FLOAT, 4),
+        (param::INT2, 8),
+        (param::VEC2, 8),
+        (param::INT3, 12),
+        (param::VEC3, 12),
+        (param::INT4, 16),
+        (param::VEC4, 16),
+        (param::MATRIX4X4, 64),
+    ];
+    for &(param_type, want) in sizes {
+        let mut params = [sp_uniform(b"p", param_type)];
+        assert_eq!(build_constant_buffer_layout(&mut params), Ok(want));
+        assert_eq!(params[0].pos, 0);
+    }
+    for param_type in [param::TEXTURE, param::STRING, param::UNKNOWN] {
+        let mut params = [sp_uniform(b"skip", param_type)];
+        assert_eq!(build_constant_buffer_layout(&mut params), Ok(0));
+        assert_eq!(params[0].pos, 0);
+    }
+
+    let mut params = vec![
+        sp_uniform(b"a", param::VEC3),
+        sp_uniform(b"b", param::FLOAT),
+        sp_uniform(b"c", param::VEC2),
+        sp_uniform(b"d", param::VEC3),
+        sp_uniform(b"e", param::MATRIX4X4),
+        sp_uniform(b"t", param::TEXTURE),
+        sp_uniform(b"s", param::STRING),
+        sp_uniform(b"u", param::UNKNOWN),
+        sp_uniform(b"arr", param::INT),
+        sp_uniform(b"flag", param::BOOL),
+    ];
+    params[8].array_count = 3;
+    let constant_size = build_constant_buffer_layout(&mut params).unwrap();
+    let positions: Vec<usize> = params.iter().map(|p| p.pos).collect();
+    assert_eq!(
+        positions,
+        vec![0, 12, 16, 32, 48, 0, 0, 0, 112, 124],
+        "float3+float share a register; float2+float3 do not; skipped types keep pos 0"
+    );
+    assert_eq!(constant_size, 128);
+
+    // A negative `arrayCount` sign-extends to a huge `size_t` in C and wraps
+    // through the multiply; the checked multiply rejects it instead.
+    let mut negative = [sp_uniform(b"neg", param::FLOAT)];
+    negative[0].array_count = -2;
+    assert_eq!(
+        build_constant_buffer_layout(&mut negative).unwrap_err(),
+        ERR_FAILED_CREATE_CONSTANT_BUFFER
+    );
+    assert_eq!(negative[0].pos, 0);
+}
+
+/// The D3D11 constant-buffer limit (`D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT`
+/// times 16 = 65536 bytes) and the checked layout arithmetic: the oracle's
+/// wrapping `size_t` math lets `ByteWidth` truncate while the upload copies
+/// the untruncated length (`d3d11-shader.cpp.hpp:148-193`).
+#[test]
+fn build_constant_buffer_layout_enforces_d3d11_size_limit() {
+    use sp::*;
+    assert_eq!(MAX_CONSTANT_BUFFER_BYTE_WIDTH, 65536);
+
+    // Exactly 65536 bytes (4096 float4 registers) is accepted and fills the
+    // buffer.
+    let mut fits = [sp_uniform(b"a", param::VEC4)];
+    fits[0].array_count = 4096;
+    assert_eq!(build_constant_buffer_layout(&mut fits), Ok(65536));
+    assert_eq!(constant_buffer_byte_width(65536), Some(65536));
+
+    // One float4 register more is rejected: 65536 + 4 bytes, and 65537
+    // rounds up to 65552 > 65536.
+    let mut over = [
+        sp_uniform(b"a", param::VEC4),
+        sp_uniform(b"b", param::FLOAT),
+    ];
+    over[0].array_count = 4096;
+    assert_eq!(
+        build_constant_buffer_layout(&mut over).unwrap_err(),
+        ERR_FAILED_CREATE_CONSTANT_BUFFER
+    );
+    assert_eq!(constant_buffer_byte_width(65537), None);
+
+    // The audit trigger: `uniform float4 a[268435457]; uniform float b;`
+    // gives `constantSize = 0x1_0000_0014` in C, whose `ByteWidth` truncates
+    // to 0x20 while the upload copies 4 GiB into the 32-byte mapping.
+    let mut trigger = [
+        sp_uniform(b"a", param::VEC4),
+        sp_uniform(b"b", param::FLOAT),
+    ];
+    trigger[0].array_count = 268_435_457;
+    assert_eq!(
+        build_constant_buffer_layout(&mut trigger).unwrap_err(),
+        ERR_FAILED_CREATE_CONSTANT_BUFFER
+    );
+    assert_eq!(constant_buffer_byte_width(0x1_0000_0014), None);
+
+    // The largest possible `arrayCount` for a 64-byte matrix still exceeds
+    // the limit and is rejected rather than wrapping `ByteWidth`.
+    let mut huge = [sp_uniform(b"m", param::MATRIX4X4)];
+    huge[0].array_count = i32::MAX;
+    assert_eq!(
+        build_constant_buffer_layout(&mut huge).unwrap_err(),
+        ERR_FAILED_CREATE_CONSTANT_BUFFER
+    );
+    assert_eq!(huge[0].pos, 0);
+
+    // `constant_buffer_byte_width` rejects widths whose rounded size does
+    // not fit in a `UINT` or wraps the 32-bit mask, and rounds up to 16.
+    assert_eq!(constant_buffer_byte_width(65521), Some(65536));
+    assert_eq!(constant_buffer_byte_width(usize::MAX), None);
+    assert_eq!(constant_buffer_byte_width(0xFFFF_FFF1), None);
+    assert_eq!(constant_buffer_byte_width(0x1_0000_0000), None);
+}
+
+/// `bd.ByteWidth = (constantSize + 15) & 0xFFFFFFF0`
+/// (`d3d11-shader.cpp.hpp:172`).
+#[test]
+fn constant_buffer_byte_width_rounds_up_to_16_bytes() {
+    use sp::*;
+    assert_eq!(constant_buffer_byte_width(0), Some(0));
+    assert_eq!(constant_buffer_byte_width(1), Some(16));
+    assert_eq!(constant_buffer_byte_width(16), Some(16));
+    assert_eq!(constant_buffer_byte_width(17), Some(32));
+    assert_eq!(constant_buffer_byte_width(65), Some(80));
+    assert_eq!(constant_buffer_byte_width(128), Some(128));
+}
+
+/// `ShaderConstantPack`'s defaults and individual operations
+/// (`d3d11-constant-pack.hpp:13-97`): `dirty = true`, `uploaded = false`,
+/// zero-padded `put`, `reset` clearing while keeping capacity, and the
+/// `mark_uploaded` / `invalidate` state transitions.
+#[test]
+fn constant_pack_defaults_put_and_mark_uploaded_match_cpp() {
+    use sp::*;
+    let mut pack = ShaderConstantPack::default();
+    assert!(pack.dirty);
+    assert!(!pack.uploaded);
+    assert!(pack.data.is_empty());
+    assert!(pack.last_uploaded.is_empty());
+    assert!(!pack.can_skip_pack(0));
+    assert!(!pack.needs_upload());
+
+    pack.reserve(32);
+    assert!(pack.data.capacity() >= 32);
+    assert!(pack.last_uploaded.capacity() >= 32);
+    pack.reset(32);
+    assert!(pack.data.is_empty());
+    pack.put(0, &[1, 2, 3, 4]);
+    pack.put(16, &[7; 16]);
+    assert_eq!(pack.data.len(), 32);
+    assert_eq!(&pack.data[..4], &[1, 2, 3, 4]);
+    assert!(pack.data[4..16].iter().all(|&b| b == 0));
+    assert!(pack.data[16..].iter().all(|&b| b == 7));
+    // `put` appends at the current end when `pos` is not beyond it.
+    pack.put(0, &[9]);
+    assert_eq!(&pack.data[32..], &[9]);
+    assert_eq!(pack.data.len(), 33);
+
+    // First upload: the bytes differ from the empty last upload.
+    assert!(pack.needs_upload());
+    pack.mark_uploaded();
+    assert!(pack.uploaded);
+    assert!(!pack.dirty);
+    assert_eq!(pack.last_uploaded, pack.data);
+    assert!(!pack.needs_upload());
+    assert!(!pack.can_skip_pack(32));
+    assert!(pack.can_skip_pack(33));
+
+    // `can_skip_pack` trusts the flags alone: mutating `data` in place is
+    // invisible until the setter calls `mark_dirty`.
+    pack.data[0] = 5;
+    assert!(pack.can_skip_pack(33));
+    pack.mark_dirty();
+    assert!(!pack.can_skip_pack(33));
+    assert!(pack.needs_upload());
+    // `needs_upload` compares the bytes: reverting to the uploaded value
+    // clears it even while `dirty` stays set.
+    pack.data[0] = 1;
+    assert!(!pack.needs_upload());
+
+    // Invalidate drops the uploaded snapshot, forcing a re-upload.
+    pack.mark_uploaded();
+    pack.invalidate();
+    assert!(pack.dirty);
+    assert!(!pack.uploaded);
+    assert!(pack.last_uploaded.is_empty());
+    assert!(!pack.can_skip_pack(33));
+    assert!(pack.needs_upload());
+
+    // An empty pack never uploads; mark_uploaded clears the snapshot.
+    let mut empty = ShaderConstantPack::default();
+    empty.mark_uploaded();
+    assert!(!empty.needs_upload());
+    assert!(empty.can_skip_pack(0));
+    assert!(empty.last_uploaded.is_empty());
+}
+
+/// cmocka `test_packs_with_padding` and `test_repeat_draw_does_not_allocate`
+/// (`test/cmocka/test_d3d11_constant_pack.cpp:47-84`).
+#[test]
+fn constant_pack_packs_with_padding_and_reuses_capacity() {
+    use sp::*;
+    let mut pack = ShaderConstantPack::default();
+    let a = [1u8, 2, 3, 4];
+    let b = [7u8; 16];
+    let frame = |pack: &mut ShaderConstantPack| {
+        pack.reset(32);
+        pack.put(0, &a);
+        pack.put(16, &b);
+    };
+    frame(&mut pack);
+    assert_eq!(pack.data.len(), 32);
+    assert_eq!(&pack.data[..4], &a);
+    assert!(pack.data[4..16].iter().all(|&byte| byte == 0));
+    assert!(pack.data[16..].iter().all(|&byte| byte == 7));
+
+    let capacity = pack.data.capacity();
+    let pointer = pack.data.as_ptr();
+    for _ in 0..100 {
+        frame(&mut pack);
+    }
+    assert_eq!(pack.data.len(), 32);
+    assert_eq!(pack.data.capacity(), capacity);
+    assert_eq!(pack.data.as_ptr(), pointer);
+    assert_eq!(pack.data[16], 7);
+}
+
+/// cmocka `test_constant_pack_dirty_skip_on_unchanged_draws`
+/// (`test/cmocka/test_d3d11_upload_and_pipeline_state.cpp:56-83`).
+#[test]
+fn constant_pack_dirty_skip_on_unchanged_draws() {
+    use sp::*;
+    let mut pack = ShaderConstantPack::default();
+    pack.reserve(32);
+    let a = [1u8, 2, 3, 4];
+    let b = [7u8; 16];
+    let mut probe = UploadProbe::default();
+    let data_pointer = pack.data.as_ptr();
+    let data_capacity = pack.data.capacity();
+    let last_capacity = pack.last_uploaded.capacity();
+
+    probe.run(&mut pack, 32, &a, &b, true);
+    assert_eq!((probe.pack_calls, probe.map_uploads), (1, 1));
+
+    for _ in 0..100 {
+        probe.run(&mut pack, 32, &a, &b, true);
+    }
+    assert_eq!((probe.pack_calls, probe.map_uploads), (1, 1));
+    assert_eq!(pack.data.capacity(), data_capacity);
+    assert_eq!(pack.last_uploaded.capacity(), last_capacity);
+    assert_eq!(pack.data.as_ptr(), data_pointer);
+}
+
+/// cmocka `test_constant_pack_reuploads_on_change_and_skips_revert_to_uploaded`
+/// (`test/cmocka/test_d3d11_upload_and_pipeline_state.cpp:85-119`).
+#[test]
+fn constant_pack_reuploads_on_change_and_skips_revert_to_uploaded() {
+    let mut pack = sp::ShaderConstantPack::default();
+    pack.reserve(32);
+    let mut a = [1u8, 2, 3, 4];
+    let b = [7u8; 16];
+    let mut probe = UploadProbe::default();
+
+    probe.run(&mut pack, 32, &a, &b, true);
+    assert_eq!((probe.pack_calls, probe.map_uploads), (1, 1));
+
+    // A real value change costs one pack and one Map/Unmap.
+    a[0] = 9;
+    pack.mark_dirty();
+    probe.run(&mut pack, 32, &a, &b, true);
+    assert_eq!((probe.pack_calls, probe.map_uploads), (2, 2));
+    assert_eq!(pack.data[0], 9);
+
+    // A -> B -> A before the draw repacks once to verify, then skips the Map.
+    a[0] = 42;
+    pack.mark_dirty();
+    a[0] = 9;
+    pack.mark_dirty();
+    probe.run(&mut pack, 32, &a, &b, true);
+    assert_eq!((probe.pack_calls, probe.map_uploads), (3, 2));
+
+    // The next unchanged draw skips packing again.
+    probe.run(&mut pack, 32, &a, &b, true);
+    assert_eq!((probe.pack_calls, probe.map_uploads), (3, 2));
+}
+
+/// cmocka `test_constant_pack_rebuild_and_failed_map_invalidation`
+/// (`test/cmocka/test_d3d11_upload_and_pipeline_state.cpp:121-150`).
+#[test]
+fn constant_pack_rebuild_and_failed_map_invalidation() {
+    let mut pack = sp::ShaderConstantPack::default();
+    pack.reserve(32);
+    let mut a = [5u8, 6, 7, 8];
+    let b = [3u8; 16];
+    let mut probe = UploadProbe::default();
+
+    probe.run(&mut pack, 32, &a, &b, true);
+    assert_eq!(probe.map_uploads, 1);
+
+    // Device loss / Rebuild forces an upload of identical bytes.
+    pack.invalidate();
+    assert!(!pack.can_skip_pack(32));
+    probe.run(&mut pack, 32, &a, &b, true);
+    assert_eq!((probe.pack_calls, probe.map_uploads), (2, 2));
+
+    // A failed Map leaves dirty set so the next draw retries the upload.
+    a[1] = 99;
+    pack.mark_dirty();
+    probe.run(&mut pack, 32, &a, &b, false);
+    assert_eq!(probe.map_uploads, 3);
+    assert!(!pack.can_skip_pack(32));
+
+    probe.run(&mut pack, 32, &a, &b, true);
+    assert_eq!(probe.map_uploads, 4);
+    assert!(pack.can_skip_pack(32));
+}
+
+/// cmocka `test_constant_pack_zero_size_shader_never_maps`
+/// (`test/cmocka/test_d3d11_upload_and_pipeline_state.cpp:152-169`).
+#[test]
+fn constant_pack_zero_size_shader_never_maps() {
+    let mut pack = sp::ShaderConstantPack::default();
+    pack.reserve(0);
+    let mut probe = UploadProbe::default();
+    probe.run(&mut pack, 0, &[], &[], true);
+    assert_eq!((probe.pack_calls, probe.map_uploads), (1, 0));
+    for _ in 0..20 {
+        probe.run(&mut pack, 0, &[], &[], true);
+    }
+    assert_eq!((probe.pack_calls, probe.map_uploads), (1, 0));
+}
+
+/// `shader_setval_inline` and `gs_shader_set_default`
+/// (`d3d11-shader.cpp.hpp:513-532, 587-592`): resizing, byte comparison,
+/// `changed` and the constant pack's `dirty` flag.
+#[test]
+fn param_set_val_inline_tracks_changes_and_pack_dirty() {
+    use sp::*;
+    let mut pack = ShaderConstantPack::default();
+    let mut param = sp_bound_param(b"Color", param::VEC4, 0);
+    let red = sp_f32_bytes(&[1.0, 0.0, 0.0, 1.0]);
+    let blue = sp_f32_bytes(&[0.0, 0.0, 1.0, 1.0]);
+
+    // A first value of a new size marks changed and dirties the pack.
+    set_val_inline(&mut param, Some(&red), 16, &mut pack);
+    assert_eq!(param.cur_value, red);
+    assert!(param.changed);
+    assert!(pack.dirty);
+
+    // The same bytes at the same size are a no-op.
+    param.changed = false;
+    pack.dirty = false;
+    set_val_inline(&mut param, Some(&red), 16, &mut pack);
+    assert!(!param.changed);
+    assert!(!pack.dirty);
+
+    // Different bytes mark both again.
+    set_val_inline(&mut param, Some(&blue), 16, &mut pack);
+    assert_eq!(param.cur_value, blue);
+    assert!(param.changed);
+    assert!(pack.dirty);
+
+    // A size change resizes and counts as a change even when the retained
+    // bytes match the new value.
+    param.changed = false;
+    pack.dirty = false;
+    set_val_inline(&mut param, Some(&[1, 2, 3, 4, 5]), 5, &mut pack);
+    assert_eq!(param.cur_value, [1, 2, 3, 4, 5]);
+    assert!(param.changed);
+    assert!(pack.dirty);
+    param.changed = false;
+    pack.dirty = false;
+    set_val_inline(&mut param, Some(&[1, 2, 3]), 3, &mut pack);
+    assert_eq!(param.cur_value, [1, 2, 3]);
+    assert!(param.changed);
+    assert!(pack.dirty);
+
+    // NULL with size > 0 is a no-op (C would dereference NULL); NULL with
+    // size 0 clears the value and marks both.
+    param.changed = false;
+    pack.dirty = false;
+    set_val_inline(&mut param, None, 4, &mut pack);
+    assert_eq!(param.cur_value, [1, 2, 3]);
+    assert!(!param.changed);
+    assert!(!pack.dirty);
+    set_val_inline(&mut param, None, 0, &mut pack);
+    assert!(param.cur_value.is_empty());
+    assert!(param.changed);
+    assert!(pack.dirty);
+    // Clearing an already-empty value is a no-op.
+    param.changed = false;
+    pack.dirty = false;
+    set_val_inline(&mut param, None, 0, &mut pack);
+    assert!(!param.changed);
+    assert!(!pack.dirty);
+    // A slice shorter than `size` is a no-op (safe deviation; C reads past
+    // the caller's buffer).
+    set_val_inline(&mut param, Some(&[1, 2]), 4, &mut pack);
+    assert!(param.cur_value.is_empty());
+    assert!(!param.changed);
+    assert!(!pack.dirty);
+}
+
+/// `shader_setval_inline`'s dirty condition (`d3d11-shader.cpp.hpp:513-532`):
+/// only a non-texture parameter with a bound shader marks the constant pack
+/// dirty; a detached parameter still records `changed`.
+#[test]
+fn set_val_inline_only_dirties_non_texture_bound_params() {
+    use sp::*;
+    let mut pack = ShaderConstantPack::default();
+    pack.mark_uploaded();
+    let mut detached = sp_bound_param(b"Detached", param::FLOAT, 0);
+    detached.has_shader = false;
+    set_val_inline(&mut detached, Some(&1.0f32.to_ne_bytes()), 4, &mut pack);
+    assert!(detached.changed);
+    assert_eq!(detached.cur_value, 1.0f32.to_ne_bytes());
+    assert!(!pack.dirty);
+
+    let mut texture = sp_bound_param(b"tex", param::TEXTURE, 0);
+    set_val_inline(&mut texture, Some(&[0u8; 8]), 8, &mut pack);
+    assert!(texture.changed);
+    assert!(!pack.dirty);
+    // Clearing a texture value is also not a constant-buffer change.
+    set_val_inline(&mut texture, None, 0, &mut pack);
+    assert!(texture.cur_value.is_empty());
+    assert!(!pack.dirty);
+}
+
+/// `gs_shader_set_default` and the tail of `BuildConstantBuffer`
+/// (`d3d11-shader.cpp.hpp:184-192, 587-592`): defaults are applied through
+/// the inline setter, an empty default is ignored, and binding invalidates
+/// the pack and marks every parameter as owned by the shader.
+#[test]
+fn param_set_default_and_bind_params_to_shader_match_cpp() {
+    use sp::*;
+    let mut inits = [
+        sp_uniform(b"Enabled", param::BOOL),
+        sp_uniform(b"Fader", param::FLOAT),
+        sp_uniform(b"Texture", param::TEXTURE),
+    ];
+    inits[0].default_value = vec![1, 0, 0, 0];
+    inits[1].default_value = 1.0f32.to_ne_bytes().to_vec();
+    let mut params: Vec<ParamValue> = inits.iter().map(ParamValue::from_init).collect();
+    assert!(
+        params
+            .iter()
+            .all(|p| !p.has_shader && p.cur_value.is_empty())
+    );
+
+    // A pack that looks uploaded is invalidated by the bind, and both
+    // parsed defaults are stored through `set_val_inline`.
+    let mut pack = ShaderConstantPack::default();
+    pack.mark_uploaded();
+    bind_params_to_shader(&mut params, &mut pack);
+    assert!(params.iter().all(|p| p.has_shader));
+    assert_eq!(params[0].cur_value, [1, 0, 0, 0]);
+    assert_eq!(params[1].cur_value, 1.0f32.to_ne_bytes());
+    assert!(params[2].cur_value.is_empty());
+    assert!(pack.dirty);
+    assert!(!pack.uploaded);
+    assert!(pack.last_uploaded.is_empty());
+
+    // A texture default is stored but never dirties the pack.
+    let mut texture_init = sp_uniform(b"tex", param::TEXTURE);
+    texture_init.default_value = vec![0u8; 16];
+    let mut texture = ParamValue::from_init(&texture_init);
+    let mut clean = ShaderConstantPack::default();
+    clean.mark_uploaded();
+    set_default(&mut texture, &mut clean);
+    assert_eq!(texture.cur_value.len(), 16);
+    assert!(texture.changed);
+    assert!(!clean.dirty);
+
+    // An empty default (unset) leaves the parameter and the pack alone.
+    let mut bare = ParamValue::from_init(&sp_uniform(b"Bare", param::FLOAT));
+    bare.has_shader = true;
+    let mut fresh = ShaderConstantPack::default();
+    set_default(&mut bare, &mut fresh);
+    assert!(bare.cur_value.is_empty());
+    assert!(!bare.changed);
+    assert!(fresh.dirty);
+    assert!(!fresh.uploaded);
+}
+
+/// The typed setters' value layouts (`d3d11-shader.cpp.hpp:534-585`): bool
+/// as a 4-byte `int`, `vec3` as `sizeof(float) * 3` = 12 bytes, `matrix3`
+/// widened to a 64-byte `matrix4` with `t.w = 1.0`, a 64-byte `matrix4`, and
+/// the texture parameter's 8-byte pointer (`gs_shader_set_texture`) versus
+/// the 16-byte `gs_shader_texture` (`tex` + `srgb`) that
+/// `UpdateTextureParam` decodes.
+#[test]
+fn param_value_setter_sizes_match_the_oracle() {
+    use sp::*;
+    let mut pack = ShaderConstantPack::default();
+
+    // bool: 4-byte int-sized BOOL, like `gs_shader_set_bool`.
+    let mut bool_param = sp_bound_param(b"Enabled", param::BOOL, 0);
+    set_val_inline(&mut bool_param, Some(&1i32.to_ne_bytes()), 4, &mut pack);
+    assert_eq!(bool_param.cur_value, 1i32.to_ne_bytes());
+
+    // vec3: the setter writes 12 bytes (x, y, z).
+    let mut vec3_param = sp_bound_param(b"Normal", param::VEC3, 0);
+    let xyz = sp_f32_bytes(&[1.0, 2.0, 3.0]);
+    set_val_inline(&mut vec3_param, Some(&xyz), 12, &mut pack);
+    assert_eq!(vec3_param.cur_value.len(), 12);
+    assert_eq!(vec3_param.cur_value, xyz);
+
+    // matrix3: `gs_shader_set_matrix3` passes a 64-byte matrix4 built by
+    // `matrix4_from_matrix3`, so `t.w` reads 1.0.
+    let mut matrix3_param = sp_bound_param(b"Rotate", param::MATRIX4X4, 0);
+    let rows: [f32; 16] = std::array::from_fn(|i| i as f32);
+    let matrix4 = matrix4_from_matrix3(&rows);
+    assert_eq!(matrix4[15], 1.0);
+    assert_eq!(&matrix4[..15], &rows[..15]);
+    set_val_inline(
+        &mut matrix3_param,
+        Some(&sp_f32_bytes(&matrix4)),
+        64,
+        &mut pack,
+    );
+    assert_eq!(matrix3_param.cur_value.len(), 64);
+    assert_eq!(&matrix3_param.cur_value[60..64], &1.0f32.to_ne_bytes());
+
+    // matrix4: 64 bytes copied verbatim.
+    let mut matrix4_param = sp_bound_param(b"Transform", param::MATRIX4X4, 8);
+    let source: [f32; 16] = std::array::from_fn(|i| i as f32 * 0.5 - 3.0);
+    let source_bytes = sp_f32_bytes(&source);
+    set_val_inline(&mut matrix4_param, Some(&source_bytes), 64, &mut pack);
+    assert_eq!(matrix4_param.cur_value, source_bytes);
+
+    // Texture: the pointer setter stores `sizeof(ptr)` = 8 bytes, which
+    // `decode_texture_param` ignores; a 16-byte `gs_shader_texture` decodes.
+    let mut tpack = ShaderConstantPack::default();
+    tpack.mark_uploaded();
+    let mut texture = sp_bound_param(b"tex", param::TEXTURE, 0);
+    let pointer_bytes = 0x1234_5678usize.to_ne_bytes();
+    set_val_inline(
+        &mut texture,
+        Some(&pointer_bytes),
+        std::mem::size_of::<usize>(),
+        &mut tpack,
+    );
+    assert_eq!(texture.cur_value.len(), 8);
+    assert_eq!(decode_texture_param(&texture.cur_value), None);
+    let mut full = [0u8; 16];
+    full[..8].copy_from_slice(&0xdead_beef_cafe_1234usize.to_ne_bytes());
+    full[8] = 1;
+    full[9..].fill(0xAA);
+    set_val_inline(&mut texture, Some(&full), 16, &mut tpack);
+    assert_eq!(
+        decode_texture_param(&texture.cur_value),
+        Some(TextureParamValue {
+            tex: 0xdead_beef_cafe_1234,
+            srgb: true,
+        })
+    );
+    assert!(
+        !tpack.dirty,
+        "texture parameters never dirty the constant pack"
+    );
+}
+
+/// `matrix4_from_matrix3`, `matrix4_transpose`, `matrix4_mul` and
+/// `UpdateViewProjMatrix`'s Z negation (`matrix4.c.h:20-27, 57-82`,
+/// `d3d11-subsystem.cpp.hpp:864-881`).
+#[test]
+fn matrix4_helpers_match_matrix4_c_h() {
+    use sp::*;
+    let m3: [f32; 16] = std::array::from_fn(|i| (i + 1) as f32);
+    let widened = matrix4_from_matrix3(&m3);
+    assert_eq!(&widened[..15], &m3[..15]);
+    assert_eq!(widened[15], 1.0);
+
+    let identity: [f32; 16] = [
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ];
+    let m: [f32; 16] = std::array::from_fn(|i| (i * 3) as f32 - 7.0);
+    assert_eq!(matrix4_mul(&identity, &m), m);
+    assert_eq!(matrix4_mul(&m, &identity), m);
+    assert_eq!(matrix4_transpose(&matrix4_transpose(&m)), m);
+    let transposed = matrix4_transpose(&m);
+    assert_eq!(transposed[1], m[4]);
+    assert_eq!(transposed[4], m[1]);
+
+    // Row-vector convention: two translations compose by addition, and a
+    // general product matches the row-by-column dot product.
+    let mut translate_a = identity;
+    translate_a[12] = 1.0;
+    translate_a[13] = 2.0;
+    translate_a[14] = 3.0;
+    let mut translate_b = identity;
+    translate_b[12] = 10.0;
+    translate_b[13] = 20.0;
+    translate_b[14] = 30.0;
+    let product = matrix4_mul(&translate_a, &translate_b);
+    assert_eq!(&product[12..16], &[11.0, 22.0, 33.0, 1.0]);
+    assert_eq!(&product[..12], &identity[..12]);
+
+    let mut view: [f32; 16] = std::array::from_fn(|i| (i + 1) as f32);
+    negate_view_matrix_z(&mut view);
+    assert_eq!(view[2], -3.0);
+    assert_eq!(view[6], -7.0);
+    assert_eq!(view[10], -11.0);
+    assert_eq!(view[14], -15.0);
+    for index in [0, 1, 3, 4, 5, 7, 8, 9, 11, 12, 13, 15] {
+        assert_eq!(view[index], (index + 1) as f32);
+    }
+}
+
+/// The `[f32; 16]` <-> `matrix4` conversion around the host `gs_matrix_get`
+/// (`d3d11-subsystem.cpp.hpp:864-880`,
+/// `rust/obs-graphics/src/ffi/matrix_entrypoints.rs`): the host writes an
+/// aligned `matrix4` only when it has a current matrix and leaves the buffer
+/// untouched otherwise, so starting from the stored view matrix reproduces
+/// C's in-place re-negation.
+#[test]
+fn view_matrix_conversion_round_trips_through_aligned_matrix4() {
+    use sp::*;
+    let floats: [f32; 16] = std::array::from_fn(|i| (i as f32) * 1.5 - 7.25);
+    let mut aligned = matrix4_from_floats(&floats);
+    assert_eq!(std::mem::align_of_val(&aligned), 16);
+    assert_eq!(std::mem::size_of_val(&aligned), 64);
+    assert_eq!(matrix4_to_floats(&aligned), floats);
+    // The pointer handed to `gs_matrix_get` is aligned for `ptr::write`.
+    assert_eq!((&mut aligned as *mut matrix4).align_offset(16), 0);
+
+    // First draw: the host writes its matrix; the device stores the
+    // Z-negated view matrix.
+    let top: [f32; 16] = std::array::from_fn(|i| i as f32 + 0.5);
+    let mut view = matrix4_from_floats(&top);
+    let mut stored = matrix4_to_floats(&view);
+    negate_view_matrix_z(&mut stored);
+    assert_eq!(
+        [stored[2], stored[6], stored[10], stored[14]],
+        [-top[2], -top[6], -top[10], -top[14]]
+    );
+
+    // Second draw with no host matrix: `gs_matrix_get` leaves the buffer
+    // alone, so the value starts from `state.cur_view_matrix` and the Z
+    // column is negated a second time (C's in-place behavior) instead of
+    // starting from zeroes.
+    view = matrix4_from_floats(&stored);
+    let mut again = matrix4_to_floats(&view);
+    negate_view_matrix_z(&mut again);
+    assert_eq!(again, top);
+    assert_ne!(again, [0.0f32; 16]);
+}
+
+/// `gs_shader::UploadParams` through `upload_plan`: the full path requires
+/// every non-texture value, packs with zero padding, and reports whether the
+/// buffer changed since the last upload; the skip path only reports the
+/// texture indices.
+#[test]
+fn upload_plan_packs_and_skips_like_upload_params() {
+    use sp::*;
+    let mut inits = vec![
+        sp_uniform(b"Transform", param::MATRIX4X4),
+        sp_uniform(b"tex", param::TEXTURE),
+        sp_uniform(b"Dim", param::VEC2),
+        sp_uniform(b"Color", param::VEC4),
+    ];
+    let constant_size = build_constant_buffer_layout(&mut inits).unwrap();
+    assert_eq!(constant_size, 96);
+    let mut params: Vec<ParamValue> = inits.iter().map(ParamValue::from_init).collect();
+    let mut pack = ShaderConstantPack::default();
+    bind_params_to_shader(&mut params, &mut pack);
+    let texture_indices = texture_param_indices(&params);
+    assert_eq!(texture_indices, vec![1]);
+
+    // No value set yet: the full path fails with the oracle's message.
+    assert_eq!(
+        upload_plan(&params, &texture_indices, constant_size, &pack).unwrap_err(),
+        ERR_NOT_ALL_PARAMS_SET
+    );
+
+    let transform: [f32; 16] = std::array::from_fn(|i| i as f32 + 0.5);
+    let transform_bytes = sp_f32_bytes(&transform);
+    let dim = sp_f32_bytes(&[320.0, 240.0]);
+    let color = sp_f32_bytes(&[1.0, 0.0, 0.0, 1.0]);
+    set_val_inline(&mut params[0], Some(&transform_bytes), 64, &mut pack);
+    set_val_inline(&mut params[2], Some(&dim), 8, &mut pack);
+    set_val_inline(&mut params[3], Some(&color), 16, &mut pack);
+    let plan = upload_plan(&params, &texture_indices, constant_size, &pack).unwrap();
+    assert!(plan.full);
+    assert!(plan.needs_upload);
+    assert_eq!(plan.texture_indices, vec![1]);
+    assert_eq!(plan.data.len(), 96);
+    assert_eq!(&plan.data[..64], &transform_bytes[..]);
+    assert_eq!(&plan.data[64..72], &dim[..]);
+    assert!(
+        plan.data[72..80].iter().all(|&byte| byte == 0),
+        "register padding is zeroed"
+    );
+    assert_eq!(&plan.data[80..96], &color[..]);
+
+    // The caller copies `plan.data` then marks the pack uploaded; the next
+    // draw takes the skip path with only the texture indices.
+    pack.reset(constant_size);
+    pack.data.extend_from_slice(&plan.data);
+    pack.mark_uploaded();
+    let skipped = upload_plan(&params, &texture_indices, constant_size, &pack).unwrap();
+    assert_eq!(
+        skipped,
+        UploadPlan {
+            texture_indices: vec![1],
+            full: false,
+            data: Vec::new(),
+            needs_upload: false,
+        }
+    );
+
+    // The skip path returns before any value check: an empty non-texture
+    // value is not an error while the pack is up to date.
+    let mut cleared = params.clone();
+    cleared[0].cur_value.clear();
+    let skipped = upload_plan(&cleared, &texture_indices, constant_size, &pack).unwrap();
+    assert!(!skipped.full);
+    assert!(skipped.data.is_empty());
+
+    // A revert to the uploaded bytes still takes the full path (dirty stays
+    // set) but skips the Map/Unmap.
+    set_val_inline(
+        &mut params[3],
+        Some(&sp_f32_bytes(&[0.0, 1.0, 0.0, 1.0])),
+        16,
+        &mut pack,
+    );
+    set_val_inline(&mut params[3], Some(&color), 16, &mut pack);
+    assert!(pack.dirty, "reverting in place still leaves dirty set");
+    let reverted = upload_plan(&params, &texture_indices, constant_size, &pack).unwrap();
+    assert!(reverted.full);
+    assert!(!reverted.needs_upload);
+    assert_eq!(reverted.data, plan.data);
+}
+
+/// The two `UploadParams` failure paths (`d3d11-shader.cpp.hpp:359-397`):
+/// an unset non-texture parameter and a packed size that does not match the
+/// constant buffer.
+#[test]
+fn upload_plan_reports_oracle_error_strings() {
+    use sp::*;
+    let pack = ShaderConstantPack::default();
+    let params = [sp_bound_param(b"Color", param::VEC4, 0)];
+    // `curValue` empty: "Not all shader parameters were set".
+    let err = upload_plan(&params, &[], 16, &pack).unwrap_err();
+    assert_eq!(err, c"Not all shader parameters were set");
+    assert_eq!(err, ERR_NOT_ALL_PARAMS_SET);
+
+    // 16 bytes packed into a 32-byte buffer: "Invalid constant data size
+    // given to shader". A texture parameter's empty value is skipped.
+    let mut params = vec![
+        sp_bound_param(b"Color", param::VEC4, 0),
+        sp_bound_param(b"tex", param::TEXTURE, 0),
+    ];
+    let mut pack = ShaderConstantPack::default();
+    set_val_inline(&mut params[0], Some(&[0u8; 16]), 16, &mut pack);
+    let err = upload_plan(&params, &[1], 32, &pack).unwrap_err();
+    assert_eq!(err, c"Invalid constant data size given to shader");
+    assert_eq!(err, ERR_INVALID_CONSTANT_DATA_SIZE);
+
+    // The same values fit a 16-byte buffer; the texture parameter is still
+    // reported by index and never needs a value.
+    let plan = upload_plan(&params, &[1], 16, &pack).unwrap();
+    assert!(plan.full);
+    assert_eq!(plan.data, [0u8; 16]);
+    assert_eq!(plan.texture_indices, vec![1]);
+    assert!(plan.needs_upload);
+}
+
+/// `gs_shader::UpdateTextureParam`'s decode (`d3d11-shader.cpp.hpp:321-336`)
+/// and the `gs_shader_texture` layout (`graphics.h:325-328`): only a
+/// 16-byte value (`tex` pointer + `bool srgb` + padding) is read; the
+/// 8-byte pointer stored by `gs_shader_set_texture` is ignored.
+#[test]
+fn decode_texture_param_reads_only_16_byte_values() {
+    use sp::*;
+    assert_eq!(decode_texture_param(&[]), None);
+    assert_eq!(decode_texture_param(&[0u8; 8]), None);
+    assert_eq!(decode_texture_param(&[0u8; 15]), None);
+    assert_eq!(decode_texture_param(&[0u8; 17]), None);
+    // 8-byte pointer: the `gs_shader_set_texture` quirk, never decoded.
+    let pointer = 0x1234_5678usize.to_ne_bytes();
+    assert_eq!(decode_texture_param(&pointer), None);
+
+    let mut srgb = [0u8; 16];
+    srgb[..8].copy_from_slice(&0xdead_beef_cafe_1234usize.to_ne_bytes());
+    srgb[8] = 1;
+    srgb[9..].fill(0xAA);
+    assert_eq!(
+        decode_texture_param(&srgb),
+        Some(TextureParamValue {
+            tex: 0xdead_beef_cafe_1234,
+            srgb: true,
+        })
+    );
+
+    let mut linear = [0u8; 16];
+    linear[..8].copy_from_slice(&0x1234usize.to_ne_bytes());
+    assert_eq!(
+        decode_texture_param(&linear),
+        Some(TextureParamValue {
+            tex: 0x1234,
+            srgb: false,
+        })
+    );
+    // Any non-zero `srgb` byte counts as true.
+    linear[8] = 0xFF;
+    assert_eq!(
+        decode_texture_param(&linear),
+        Some(TextureParamValue {
+            tex: 0x1234,
+            srgb: true,
+        })
+    );
+}
+
+/// `fnv1a_hash` (`d3d11-shader.cpp.hpp:212-223`): 64-bit FNV-1a with the
+/// byte sign-extended through C's signed `char` before the XOR.
+#[test]
+fn fnv1a_hash_sign_extends_bytes_like_msvc_char() {
+    use sp::*;
+    assert_eq!(fnv1a_hash(b""), 0xcbf2_9ce4_8422_2325);
+    // Standard FNV-1a vectors (ASCII: sign extension is a no-op).
+    assert_eq!(fnv1a_hash(b"a"), 0xaf63_dc4c_8601_ec8c);
+    assert_eq!(fnv1a_hash(b"foobar"), 0x8594_4171_f739_67e8);
+    // 0x80 as a signed char is -128: `hash ^= (uint64_t)(int64_t)-128`.
+    assert_eq!(fnv1a_hash(&[0x80]), 0x509c_0cb3_79fd_ec5f);
+    assert_eq!(fnv1a_hash(&[0xFF]), 0x509c_41b3_79fe_466e);
+    assert_eq!(fnv1a_hash(b"\x80\xffabc"), 0xbb26_fac5_6bf5_ec40);
+    // The unsigned-char variant would give a different hash for 0x80.
+    assert_ne!(fnv1a_hash(&[0x80]), 0xaf64_3d4c_8602_915f);
+    assert_eq!(
+        fnv1a_hash(b"uniform float4x4 Transform;\n"),
+        0x91ea_2b6a_53e7_9b52
+    );
+}
+
+/// `Compile`'s cache file path (`d3d11-shader.cpp.hpp:232-265`):
+/// `snprintf(hashstr, sizeof(hashstr), "%02llx", hash)` plus `.v2`, joined
+/// onto the program-data directory.
+#[test]
+fn shader_cache_file_name_and_path_match_cpp() {
+    use sp::*;
+    // `%02llx` zero-pads to at least two hex digits and never truncates a
+    // 64-bit hash (`hashstr[20]` holds 16 digits plus NUL; ".v2" is appended
+    // to the path object, not the buffer).
+    assert_eq!(cache_file_name(0), "00.v2");
+    assert_eq!(cache_file_name(0xa), "0a.v2");
+    assert_eq!(cache_file_name(0x1f), "1f.v2");
+    assert_eq!(
+        cache_file_name(0xaf63_dc4c_8601_ec8c),
+        "af63dc4c8601ec8c.v2"
+    );
+    assert_eq!(cache_file_name(u64::MAX), "ffffffffffffffff.v2");
+    assert_eq!(cache_file_name(0x100), "100.v2");
+
+    assert_eq!(
+        cache_path(b"C:\\Users\\obs\\obs-studio\\shader-cache", 0xa),
+        b"C:\\Users\\obs\\obs-studio\\shader-cache\\0a.v2"
+    );
+    assert_eq!(
+        cache_path(b"C:/obs/shader-cache/", 0xa),
+        b"C:/obs/shader-cache/0a.v2"
+    );
+    assert_eq!(
+        cache_path(b"C:\\obs\\shader-cache\\", 0xa),
+        b"C:\\obs\\shader-cache\\0a.v2"
+    );
+    assert_eq!(cache_path(b"", 0xa), b"0a.v2");
+    assert_eq!(cache_path(b".", 0xa), b".\\0a.v2");
+}
+
+/// `Compile`'s on-disk cache format (`d3d11-shader.cpp.hpp:253-318`): the
+/// shader blob followed by its native-endian `u64` FNV-1a checksum, with the
+/// `removeCacheFile` reasons for a truncated file or a bad checksum.
+#[test]
+fn shader_cache_file_contents_and_check_match_cpp() {
+    use sp::*;
+    // Reason strings logged by `removeCacheFile`.
+    assert_eq!(CACHE_TRUNCATED.to_str().unwrap(), "truncated or unreadable");
+    assert_eq!(CACHE_READ_ERROR.to_str().unwrap(), "read error");
+    assert_eq!(
+        CACHE_CHECKSUM_MISMATCH.to_str().unwrap(),
+        "checksum mismatch"
+    );
+    assert_eq!(
+        CACHE_BLOB_ALLOC_FAILED.to_str().unwrap(),
+        "cache blob allocation failed"
+    );
+    assert_eq!(CACHE_WRITE_ERROR.to_str().unwrap(), "write error");
+
+    let blob = b"DXBC shader bytecode blob \x00\x01\x80\xff";
+    let contents = cache_file_contents(blob);
+    assert_eq!(contents.len(), blob.len() + 8);
+    assert_eq!(&contents[..blob.len()], blob);
+    assert_eq!(&contents[blob.len()..], &fnv1a_hash(blob).to_ne_bytes());
+    assert_eq!(check_cache_file(&contents), Ok(&blob[..]));
+
+    // The checksum uses the same sign-extending byte handling.
+    let mut bytes = [0u8; 12];
+    bytes[..4].copy_from_slice(&[0x80, 0xff, b'a', b'b']);
+    bytes[4..].copy_from_slice(&fnv1a_hash(&[0x80, 0xff, b'a', b'b']).to_ne_bytes());
+    assert_eq!(
+        check_cache_file(&bytes),
+        Ok(&[0x80u8, 0xff, b'a', b'b'][..])
+    );
+
+    // 8 bytes or fewer cannot hold a blob plus checksum.
+    assert_eq!(check_cache_file(&[]).unwrap_err(), CACHE_TRUNCATED);
+    assert_eq!(check_cache_file(&[0u8; 8]).unwrap_err(), CACHE_TRUNCATED);
+    assert_eq!(
+        check_cache_file(&contents[..7]).unwrap_err(),
+        CACHE_TRUNCATED
+    );
+    assert_eq!(
+        check_cache_file(&contents[..8]).unwrap_err(),
+        CACHE_TRUNCATED
+    );
+
+    // A one-byte blob is the smallest valid cache file.
+    let smallest = cache_file_contents(&[0x42]);
+    assert_eq!(smallest.len(), 9);
+    assert_eq!(check_cache_file(&smallest), Ok(&[0x42u8][..]));
+
+    // One flipped byte in the blob or the checksum fails the check.
+    let mut corrupt = contents.clone();
+    corrupt[0] ^= 0x01;
+    assert_eq!(
+        check_cache_file(&corrupt).unwrap_err(),
+        CACHE_CHECKSUM_MISMATCH
+    );
+    let mut corrupt = contents.clone();
+    let last = corrupt.len() - 1;
+    corrupt[last] ^= 0x80;
+    assert_eq!(
+        check_cache_file(&corrupt).unwrap_err(),
+        CACHE_CHECKSUM_MISMATCH
+    );
+
+    // Even a valid checksum of empty data (a file of exactly 8 bytes) is
+    // rejected as truncated, like `len <= sizeof(checksum)`.
+    assert_eq!(
+        check_cache_file(&fnv1a_hash(b"").to_ne_bytes()).unwrap_err(),
+        CACHE_TRUNCATED
+    );
+}
+
+/// `gs_vertex_buffer::MakeBufferList` (`d3d11-vertexbuffer.cpp.hpp:28-76`):
+/// the position buffer, then normals, color and tangents in that order
+/// (`sizeof(vec3)` = 16 for positions/normals/tangents, `sizeof(uint32_t)`
+/// = 4 for colors), then one UV buffer per texture unit with its element
+/// size as stride.
+#[test]
+fn make_buffer_list_pushes_buffers_in_oracle_order() {
+    use sp::*;
+    let src = BufferListSource {
+        vertex_buffer: 0x100,
+        normal_buffer: 0x200,
+        color_buffer: 0x300,
+        tangent_buffer: 0x400,
+        uv_buffers: vec![0x500, 0x600, 0x700],
+        uv_sizes: vec![8, 16, 4],
+    };
+    let (entries, logs) = make_buffer_list(&src, true, true, true, 2);
+    assert_eq!(logs, Vec::<BufferListLog>::new());
+    assert_eq!(
+        entries,
+        vec![
+            BufferListEntry {
+                buffer: 0x100,
+                stride: VEC3_STRIDE,
+            },
+            BufferListEntry {
+                buffer: 0x200,
+                stride: VEC3_STRIDE,
+            },
+            BufferListEntry {
+                buffer: 0x300,
+                stride: COLOR_STRIDE,
+            },
+            BufferListEntry {
+                buffer: 0x400,
+                stride: VEC3_STRIDE,
+            },
+            BufferListEntry {
+                buffer: 0x500,
+                stride: 8,
+            },
+            BufferListEntry {
+                buffer: 0x600,
+                stride: 16,
+            },
+        ]
+    );
+    assert_eq!((VEC3_STRIDE, COLOR_STRIDE), (16, 4));
+
+    // Attributes the vertex shader does not declare are left out, and with
+    // zero texture units no UV buffer is pushed.
+    let (entries, logs) = make_buffer_list(&src, false, false, false, 0);
+    assert!(logs.is_empty());
+    assert_eq!(
+        entries,
+        vec![BufferListEntry {
+            buffer: 0x100,
+            stride: VEC3_STRIDE,
+        }]
+    );
+    let (entries, logs) = make_buffer_list(&src, false, true, false, 1);
+    assert!(logs.is_empty());
+    assert_eq!(
+        entries,
+        vec![
+            BufferListEntry {
+                buffer: 0x100,
+                stride: VEC3_STRIDE,
+            },
+            BufferListEntry {
+                buffer: 0x300,
+                stride: COLOR_STRIDE,
+            },
+            BufferListEntry {
+                buffer: 0x500,
+                stride: 8,
+            },
+        ]
+    );
+}
+
+/// `MakeBufferList`'s logging (`d3d11-vertexbuffer.cpp.hpp:20-76`): each
+/// missing required buffer logs `"This vertex shader requires a %s buffer"`,
+/// and too few UV buffers logs
+/// `"This vertex shader requires at least %u texture buffers."` once and
+/// pushes no UV buffer.
+#[test]
+fn make_buffer_list_logs_missing_buffers_and_uv_shortfall() {
+    use sp::*;
+    let empty = BufferListSource::default();
+    let (entries, logs) = make_buffer_list(&empty, true, true, true, 2);
+    assert!(entries.is_empty());
+    assert_eq!(
+        logs,
+        vec![
+            BufferListLog::MissingBuffer(c"point"),
+            BufferListLog::MissingBuffer(c"normal"),
+            BufferListLog::MissingBuffer(c"color"),
+            BufferListLog::MissingBuffer(c"tangent"),
+            BufferListLog::MissingTextureBuffers(2),
+        ]
+    );
+    assert_eq!(
+        LOG_REQUIRES_BUFFER.to_str().unwrap(),
+        "This vertex shader requires a %s buffer"
+    );
+    assert_eq!(
+        LOG_REQUIRES_TEXTURE_BUFFERS.to_str().unwrap(),
+        "This vertex shader requires at least %u texture buffers."
+    );
+
+    // The position buffer is always required; the optional ones follow the
+    // flags, and zero UV units need no UV buffers.
+    let (entries, logs) = make_buffer_list(&empty, false, false, false, 0);
+    assert!(entries.is_empty());
+    assert_eq!(logs, vec![BufferListLog::MissingBuffer(c"point")]);
+
+    // Partial data: present buffers are pushed, absent ones logged.
+    let partial = BufferListSource {
+        color_buffer: 0x300,
+        uv_buffers: vec![0x500, 0x600],
+        uv_sizes: vec![8, 16],
+        ..BufferListSource::default()
+    };
+    let (entries, logs) = make_buffer_list(&partial, true, true, false, 3);
+    assert_eq!(
+        entries,
+        vec![BufferListEntry {
+            buffer: 0x300,
+            stride: COLOR_STRIDE,
+        }]
+    );
+    assert_eq!(
+        logs,
+        vec![
+            BufferListLog::MissingBuffer(c"point"),
+            BufferListLog::MissingBuffer(c"normal"),
+            BufferListLog::MissingTextureBuffers(3),
+        ]
+    );
+
+    // A UV buffer list at least as long as `n_tex_units` is pushed in full;
+    // a short `uv_sizes` list falls back to stride 0 (C reads out of bounds).
+    let short_sizes = BufferListSource {
+        vertex_buffer: 0x100,
+        uv_buffers: vec![0x500, 0x600],
+        uv_sizes: vec![8],
+        ..BufferListSource::default()
+    };
+    let (entries, logs) = make_buffer_list(&short_sizes, false, false, false, 2);
+    assert!(logs.is_empty());
+    assert_eq!(
+        entries,
+        vec![
+            BufferListEntry {
+                buffer: 0x100,
+                stride: VEC3_STRIDE,
+            },
+            BufferListEntry {
+                buffer: 0x500,
+                stride: 8,
+            },
+            BufferListEntry {
+                buffer: 0x600,
+                stride: 0,
+            },
+        ]
+    );
+}
+
+/// `gs_index_buffer`'s size and descriptor decisions
+/// (`d3d11-indexbuffer.cpp.hpp:29-64`, `d3d11-subsystem.cpp.hpp:1973-1998`).
+#[test]
+fn index_buffer_decisions_match_cpp() {
+    use sp::*;
+    assert_eq!(index_size(GS_UNSIGNED_SHORT), 2);
+    assert_eq!(index_size(GS_UNSIGNED_LONG), 4);
+    // Out-of-range types leave `indexSize` uninitialised in C; the port
+    // falls back to 4 bytes (R32_UINT), documented in `index_size`.
+    assert_eq!(index_size(-1), 4);
+    assert_eq!(index_size(2), 4);
+
+    // `ByteWidth = indexSize * num`, rejected instead of truncated to UINT.
+    assert_eq!(index_buffer_byte_width(2, 3), Some(6));
+    assert_eq!(index_buffer_byte_width(4, 3), Some(12));
+    assert_eq!(index_buffer_byte_width(2, 0x8000_0001), None);
+    assert_eq!(index_buffer_byte_width(4, 1usize << 30), None);
+    assert_eq!(index_buffer_byte_width(2, usize::MAX), None);
+
+    assert_eq!(
+        (
+            D3D11_USAGE_DEFAULT,
+            D3D11_USAGE_DYNAMIC,
+            D3D11_BIND_INDEX_BUFFER,
+            D3D11_CPU_ACCESS_WRITE,
+        ),
+        (0, 2, 2, 0x0001_0000)
+    );
+    assert_eq!(
+        index_buffer_desc(2, 3, true),
+        Some(IndexBufferDesc {
+            byte_width: 6,
+            usage: D3D11_USAGE_DYNAMIC,
+            bind_flags: D3D11_BIND_INDEX_BUFFER,
+            cpu_access_flags: D3D11_CPU_ACCESS_WRITE,
+        })
+    );
+    assert_eq!(
+        index_buffer_desc(4, 4, false),
+        Some(IndexBufferDesc {
+            byte_width: 16,
+            usage: D3D11_USAGE_DEFAULT,
+            bind_flags: D3D11_BIND_INDEX_BUFFER,
+            cpu_access_flags: 0,
+        })
+    );
+
+    // `device_load_indexbuffer`: 2-byte indices are R16_UINT, anything else
+    // (including a NULL buffer's recorded size 0) is R32_UINT.
+    assert_eq!((DXGI_FORMAT_R16_UINT, DXGI_FORMAT_R32_UINT), (57, 42));
+    assert_eq!(index_format(2), DXGI_FORMAT_R16_UINT);
+    assert_eq!(index_format(4), DXGI_FORMAT_R32_UINT);
+    assert_eq!(index_format(0), DXGI_FORMAT_R32_UINT);
+    assert_eq!(index_format(8), DXGI_FORMAT_R32_UINT);
+
+    // A NULL index array or zero count is rejected before building.
+    assert!(!index_buffer_has_data(std::ptr::null(), 3));
+    assert!(!index_buffer_has_data(ptr(0x1234), 0));
+    assert!(index_buffer_has_data(ptr(0x1234), 3));
+}
+
+/// `indexSize * num` that does not fit in `D3D11_BUFFER_DESC::ByteWidth`'s
+/// `UINT` is rejected before `CreateBuffer`; the oracle truncates it and
+/// then copies the full `size_t` product into the mapped buffer
+/// (`d3d11-indexbuffer.cpp.hpp:29-64`, `d3d11-subsystem.cpp.hpp:3160-3177`).
+#[test]
+fn index_buffer_byte_width_rejects_u32_overflow() {
+    use sp::*;
+    assert_eq!(index_buffer_byte_width(2, 0x7fff_ffff), Some(0xffff_fffe));
+    assert_eq!(index_buffer_byte_width(2, 0x8000_0000), None);
+    assert_eq!(index_buffer_byte_width(2, 0x8000_0001), None);
+    assert_eq!(index_buffer_byte_width(4, 0x3fff_ffff), Some(0xffff_fffc));
+    assert_eq!(index_buffer_byte_width(4, 0x4000_0000), None);
+    assert_eq!(index_buffer_byte_width(4, 1usize << 30), None);
+    assert_eq!(index_buffer_byte_width(2, usize::MAX), None);
+    assert_eq!(index_buffer_desc(2, 0x8000_0000, true), None);
+    assert_eq!(index_buffer_desc(4, 1usize << 30, false), None);
+}
+
+/// `device_draw`'s vertex-count selection (`d3d11-subsystem.cpp.hpp:2450-2466`)
+/// and `ConvertGSTopology` (`d3d11-subsystem.hpp:324-343`).
+#[test]
+fn draw_count_and_topology_match_cpp() {
+    use sp::*;
+    // An explicit `num_verts` always wins.
+    assert_eq!(draw_count(true, 7, 30, 99), 7);
+    assert_eq!(draw_count(false, 7, 30, 99), 7);
+    // Zero `num_verts` with an index buffer: its index count.
+    assert_eq!(draw_count(true, 0, 30, 99), 30);
+    // Zero `num_verts` without an index buffer: the vertex count.
+    assert_eq!(draw_count(false, 0, 30, 99), 99);
+    // `size_t` index/vertex counts truncate to the UINT vertex count.
+    assert_eq!(draw_count(true, 0, (u32::MAX as usize) + 2, 0), 1);
+    assert_eq!(draw_count(false, 0, 0, (u32::MAX as usize) + 3), 2);
+
+    assert_eq!(
+        (
+            D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED,
+            D3D11_PRIMITIVE_TOPOLOGY_POINTLIST,
+            D3D11_PRIMITIVE_TOPOLOGY_LINELIST,
+            D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP,
+            D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
+            D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP,
+        ),
+        (0, 1, 2, 3, 4, 5)
+    );
+    let modes: &[(i32, i32)] = &[
+        (GS_POINTS, D3D11_PRIMITIVE_TOPOLOGY_POINTLIST),
+        (GS_LINES, D3D11_PRIMITIVE_TOPOLOGY_LINELIST),
+        (GS_LINESTRIP, D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP),
+        (GS_TRIS, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST),
+        (GS_TRISTRIP, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP),
+        // Every other mode falls through to POINTLIST in the oracle.
+        (5, D3D11_PRIMITIVE_TOPOLOGY_POINTLIST),
+        (-1, D3D11_PRIMITIVE_TOPOLOGY_POINTLIST),
+        (i32::MAX, D3D11_PRIMITIVE_TOPOLOGY_POINTLIST),
+    ];
+    for &(mode, want) in modes {
+        assert_eq!(convert_gs_topology(mode), want, "draw mode {mode}");
+    }
+}
+
+/// The shader constructors' and export error strings, verbatim from
+/// `d3d11-subsystem.cpp.hpp:1809-1869`, `d3d11-shaderprocessor.cpp.hpp:234-245`
+/// and `d3d11-shader.cpp.hpp:140-218, 359-397`.
+#[test]
+fn shader_error_strings_are_verbatim() {
+    use sp::*;
+    assert_eq!(
+        ERR_FAILED_TO_PARSE_SHADER.to_str().unwrap(),
+        "Failed to parse shader"
+    );
+    assert_eq!(
+        ERR_NO_SHADER_STRING.to_str().unwrap(),
+        "No shader string specified"
+    );
+    assert_eq!(
+        ERR_FAILED_TO_COMPILE_SHADER.to_str().unwrap(),
+        "Failed to compile shader"
+    );
+    assert_eq!(
+        ERR_FAILED_TO_FIND_MAIN.to_str().unwrap(),
+        "Failed to find 'main' shader function"
+    );
+    assert_eq!(
+        ERR_UNKNOWN_SEMANTIC_NAME.to_str().unwrap(),
+        "Unknown Semantic Name"
+    );
+    assert_eq!(
+        ERR_FAILED_CREATE_CONSTANT_BUFFER.to_str().unwrap(),
+        "Failed to create constant buffer"
+    );
+    assert_eq!(
+        ERR_FAILED_CREATE_VERTEX_SHADER.to_str().unwrap(),
+        "Failed to create vertex shader"
+    );
+    assert_eq!(
+        ERR_FAILED_CREATE_PIXEL_SHADER.to_str().unwrap(),
+        "Failed to create pixel shader"
+    );
+    assert_eq!(
+        ERR_FAILED_CREATE_INPUT_LAYOUT.to_str().unwrap(),
+        "Failed to create input layout"
+    );
+    assert_eq!(
+        ERR_NOT_ALL_PARAMS_SET.to_str().unwrap(),
+        "Not all shader parameters were set"
+    );
+    assert_eq!(
+        ERR_INVALID_CONSTANT_DATA_SIZE.to_str().unwrap(),
+        "Invalid constant data size given to shader"
+    );
+    assert_eq!(
+        ERR_COULD_NOT_LOCK_CONSTANT_BUFFER.to_str().unwrap(),
+        "Could not lock constant buffer"
+    );
+    assert_eq!(
+        ERR_CREATE_DEPTH_STENCIL_STATE.to_str().unwrap(),
+        "Failed to create depth stencil state"
+    );
+    assert_eq!(
+        ERR_CREATE_RASTER_STATE.to_str().unwrap(),
+        "Failed to create rasterizer state"
+    );
+    assert_eq!(
+        ERR_CREATE_BLEND_STATE.to_str().unwrap(),
+        "Failed to create blend state"
+    );
+    assert_eq!(
+        ERR_CREATE_BUFFER.to_str().unwrap(),
+        "Failed to create buffer"
+    );
+}
+
+/// The shader slice's `blog` format strings, verbatim from
+/// `d3d11-subsystem.cpp.hpp:1809-1900, 2430-2466`,
+/// `d3d11-shaderprocessor.cpp.hpp:234-245`, `d3d11-shader.cpp.hpp:19-30` and
+/// `d3d11-vertexbuffer.cpp.hpp:20-76` (including the pixel shader's
+/// "Compiler warnings/errors" wording).
+#[test]
+fn shader_log_strings_are_verbatim() {
+    use sp::*;
+    assert_eq!(
+        LOG_SHADER_PARSER_WARNINGS.to_str().unwrap(),
+        "Shader parser errors/warnings:\n%s\n"
+    );
+    assert_eq!(
+        LOG_VERTEXSHADER_COMPILE_DETAILS.to_str().unwrap(),
+        "device_vertexshader_create (D3D11): Compile warnings/errors for %s:\n%s"
+    );
+    assert_eq!(
+        LOG_PIXELSHADER_COMPILE_DETAILS.to_str().unwrap(),
+        "device_pixelshader_create (D3D11): Compiler warnings/errors for %s:\n%s"
+    );
+    assert_eq!(
+        LOG_DEVICE_VERTEXSHADER_CREATE_CONST.to_str().unwrap(),
+        "device_vertexshader_create (D3D11): %s"
+    );
+    assert_eq!(
+        LOG_DEVICE_PIXELSHADER_CREATE_CONST.to_str().unwrap(),
+        "device_pixelshader_create (D3D11): %s"
+    );
+    assert_eq!(
+        LOG_DEVICE_VERTEXSHADER_CREATE_HR.to_str().unwrap(),
+        "device_vertexshader_create (D3D11): %s (%08lX)"
+    );
+    assert_eq!(
+        LOG_DEVICE_PIXELSHADER_CREATE_HR.to_str().unwrap(),
+        "device_pixelshader_create (D3D11): %s (%08lX)"
+    );
+    assert_eq!(
+        LOG_SPECIFIED_NOT_VERTEX_SHADER.to_str().unwrap(),
+        "device_load_vertexshader (D3D11): Specified shader is not a vertex shader"
+    );
+    assert_eq!(
+        LOG_SPECIFIED_NOT_PIXEL_SHADER.to_str().unwrap(),
+        "device_load_pixelshader (D3D11): Specified shader is not a pixel shader"
+    );
+    assert_eq!(
+        LOG_DEVICE_DRAW_CONST.to_str().unwrap(),
+        "device_draw (D3D11): %s"
+    );
+    assert_eq!(
+        LOG_DEVICE_DRAW_HR.to_str().unwrap(),
+        "device_draw (D3D11): %s (%08lX)"
+    );
+    assert_eq!(
+        LOG_DEVICE_INDEXBUFFER_CREATE_HR.to_str().unwrap(),
+        "device_indexbuffer_create (D3D11): %s (%08lX)"
+    );
+    assert_eq!(
+        LOG_CREATE_SHADER_CACHE_DIR_FAILED.to_str().unwrap(),
+        "Failed to create shader cache directory, cache may not be available."
+    );
+    assert_eq!(
+        LOG_DISCARD_CACHE_FILE.to_str().unwrap(),
+        "Discarding shader cache file %s: %s"
     );
 }

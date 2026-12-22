@@ -71,4 +71,24 @@ pub mod textures_pure;
 #[cfg(windows)]
 pub mod textures;
 
+/// Device-free helpers of the #7429 shader, shader-parameter, index-buffer
+/// and draw exports: HLSL parsing/rewriting records, input layouts, sampler
+/// conversion, constant-buffer packing, the compile cache and index-buffer
+/// decisions, shared by `shaders.rs` and the Tier 1 tests. Unconditional
+/// because `exports.rs` re-exports its `vec2`/`vec3`/`vec4`/`matrix3`/
+/// `matrix4`/`gs_shader_param_info` layouts in every target's signatures.
+pub mod shaders_pure;
+
+/// The Windows D3D11 shaders, shader parameters, index buffers, shader
+/// loaders and `device_draw` behind the #7429 exports, the C backend's
+/// `gs_shader` / `gs_vertex_shader` / `gs_pixel_shader` /
+/// `gs_index_buffer` and `gs_device` draw subset
+/// (`libobs-d3d11/d3d11-shader.cpp.hpp`,
+/// `libobs-d3d11/d3d11-shaderprocessor.cpp.hpp`,
+/// `libobs-d3d11/d3d11-indexbuffer.cpp.hpp`,
+/// `libobs-d3d11/d3d11-subsystem.cpp.hpp:620-1030, 1809-1870, 1889-2160,
+/// 2403-2467, 3150-3200`).
+#[cfg(windows)]
+pub mod shaders;
+
 pub mod exports;

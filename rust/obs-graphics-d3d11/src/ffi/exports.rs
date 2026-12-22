@@ -97,58 +97,13 @@ const _: () = {
     assert!(std::mem::offset_of!(gs_init_data, adapter) == 24);
 };
 
-// The `gs_sampler_info` / `gs_rect` layouts live in `textures_pure` so the
-// exports and the Tier 1 tests read the same definitions
-// (`libobs/graphics/graphics.h:242-263`).
+// The `gs_sampler_info` / `gs_rect` layouts live in `textures_pure` and the
+// shader ABI layouts in `shaders_pure` so the exports, the Windows shader
+// module and the Tier 1 tests read the same definitions
+// (`libobs/graphics/graphics.h:242-263, 309-339`,
+// `libobs/graphics/{vec2,vec3,vec4,matrix3,matrix4}.h`).
+pub use super::shaders_pure::{gs_shader_param_info, matrix3, matrix4, vec2, vec3, vec4};
 pub use super::textures_pure::{gs_rect, gs_sampler_info};
-
-/// `struct gs_shader_param_info` of `libobs/graphics/graphics.h`.
-#[repr(C)]
-pub struct gs_shader_param_info {
-    _private: [u8; 0],
-}
-
-/// `struct vec2` of `libobs/graphics/vec2.h`.
-#[repr(C)]
-pub struct vec2 {
-    _private: [u8; 0],
-}
-
-/// `struct vec3` of `libobs/graphics/vec3.h`.
-#[repr(C)]
-pub struct vec3 {
-    _private: [u8; 0],
-}
-
-/// `struct vec4` of `libobs/graphics/vec4.h`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct vec4 {
-    pub x: f32,
-    pub y: f32,
-    pub z: f32,
-    pub w: f32,
-}
-
-const _: () = {
-    assert!(std::mem::size_of::<vec4>() == 16);
-    assert!(std::mem::offset_of!(vec4, x) == 0);
-    assert!(std::mem::offset_of!(vec4, y) == 4);
-    assert!(std::mem::offset_of!(vec4, z) == 8);
-    assert!(std::mem::offset_of!(vec4, w) == 12);
-};
-
-/// `struct matrix3` of `libobs/graphics/matrix3.h`.
-#[repr(C)]
-pub struct matrix3 {
-    _private: [u8; 0],
-}
-
-/// `struct matrix4` of `libobs/graphics/matrix4.h`.
-#[repr(C)]
-pub struct matrix4 {
-    _private: [u8; 0],
-}
 
 // The `enum gs_*` parameters and results of the surface; C enums are `int`
 // on every supported platform.
@@ -189,6 +144,27 @@ pub type gs_stencil_op_type = c_int;
 pub type gs_sample_filter = c_int;
 /// `enum gs_address_mode` of `libobs/graphics/graphics.h`.
 pub type gs_address_mode = c_int;
+
+/// `enum gs_shader_param_type` of `libobs/graphics/graphics.h`.
+pub use super::shaders_pure::gs_shader_param_type;
+/// `enum gs_shader_type` of `libobs/graphics/graphics.h`.
+pub use super::shaders_pure::gs_shader_type;
+/// `GS_SHADER_PARAM_*` values of `libobs/graphics/graphics.h`.
+pub use super::shaders_pure::param::{
+    BOOL as GS_SHADER_PARAM_BOOL, FLOAT as GS_SHADER_PARAM_FLOAT, INT as GS_SHADER_PARAM_INT,
+    INT2 as GS_SHADER_PARAM_INT2, INT3 as GS_SHADER_PARAM_INT3, INT4 as GS_SHADER_PARAM_INT4,
+    MATRIX4X4 as GS_SHADER_PARAM_MATRIX4X4, STRING as GS_SHADER_PARAM_STRING,
+    TEXTURE as GS_SHADER_PARAM_TEXTURE, UNKNOWN as GS_SHADER_PARAM_UNKNOWN,
+    VEC2 as GS_SHADER_PARAM_VEC2, VEC3 as GS_SHADER_PARAM_VEC3, VEC4 as GS_SHADER_PARAM_VEC4,
+};
+/// `GS_MAX_TEXTURES`, `GS_POINTS`..`GS_TRISTRIP` and
+/// `GS_UNSIGNED_SHORT` / `GS_UNSIGNED_LONG` of `libobs/graphics/graphics.h`.
+pub use super::shaders_pure::{
+    GS_LINES, GS_LINESTRIP, GS_MAX_TEXTURES, GS_POINTS, GS_TRIS, GS_TRISTRIP, GS_UNSIGNED_LONG,
+    GS_UNSIGNED_SHORT,
+};
+/// `GS_SHADER_VERTEX` / `GS_SHADER_PIXEL` of `libobs/graphics/graphics.h`.
+pub use super::shaders_pure::{GS_SHADER_PIXEL, GS_SHADER_VERTEX};
 
 /// `GS_DYNAMIC` of `libobs/graphics/graphics.h`: the one buffer flag the
 /// D3D11 backend reads (`d3d11-vertexbuffer.cpp.hpp:133`); `GS_DUP_BUFFER`
@@ -639,24 +615,70 @@ pub unsafe extern "C" fn device_samplerstate_create(
     }
 }
 
+/// C's `device_vertexshader_create`
+/// (`d3d11-subsystem.cpp.hpp:1809-1838`): compiles a vertex shader from HLSL,
+/// or returns NULL after logging C's error. A compile error stores a
+/// `bmalloc`ed copy of the compiler diagnostics in `*error_string` when
+/// `error_string` is non-NULL.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `shader` is NULL
+/// or a NUL-terminated HLSL source string; `file` is NULL or a NUL-terminated
+/// file name used in the log/error text (NULL is logged as `(null)`).
+/// `error_string` is NULL or a valid out-param that receives an owned
+/// `bmalloc` string only on a compile error and is left untouched otherwise.
+/// The returned handle is owned by the caller and freed with
+/// `gs_shader_destroy`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_vertexshader_create(
-    _device: *mut gs_device_t,
-    _shader: *const c_char,
-    _file: *const c_char,
-    _error_string: *mut *mut c_char,
+pub unsafe extern "C" fn device_vertexshader_create(
+    device: *mut gs_device_t,
+    shader: *const c_char,
+    file: *const c_char,
+    error_string: *mut *mut c_char,
 ) -> *mut gs_shader_t {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::device_vertexshader_create(device, shader, file, error_string) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, shader, file, error_string);
+        std::ptr::null_mut()
+    }
 }
 
+/// C's `device_pixelshader_create`
+/// (`d3d11-subsystem.cpp.hpp:1840-1869`): compiles a pixel shader from HLSL,
+/// or returns NULL after logging C's error. A compile error stores a
+/// `bmalloc`ed copy of the compiler diagnostics in `*error_string` when
+/// `error_string` is non-NULL.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `shader` is NULL
+/// or a NUL-terminated HLSL source string; `file` is NULL or a NUL-terminated
+/// file name used in the log/error text (NULL is logged as `(null)`).
+/// `error_string` is NULL or a valid out-param that receives an owned
+/// `bmalloc` string only on a compile error and is left untouched otherwise.
+/// The returned handle is owned by the caller and freed with
+/// `gs_shader_destroy`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_pixelshader_create(
-    _device: *mut gs_device_t,
-    _shader: *const c_char,
-    _file: *const c_char,
-    _error_string: *mut *mut c_char,
+pub unsafe extern "C" fn device_pixelshader_create(
+    device: *mut gs_device_t,
+    shader: *const c_char,
+    file: *const c_char,
+    error_string: *mut *mut c_char,
 ) -> *mut gs_shader_t {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::device_pixelshader_create(device, shader, file, error_string) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, shader, file, error_string);
+        std::ptr::null_mut()
+    }
 }
 
 /// C's `device_vertexbuffer_create` (`d3d11-subsystem.cpp.hpp:1871-1887`):
@@ -688,15 +710,38 @@ pub unsafe extern "C" fn device_vertexbuffer_create(
     }
 }
 
+/// C's `device_indexbuffer_create` (`d3d11-subsystem.cpp.hpp:1889-1901`):
+/// creates the GPU index buffer from the CPU-side `indices`, which transfer
+/// to the new buffer; a failed create or a NULL `device` frees `indices`
+/// and returns NULL.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `indices` is NULL
+/// or a `bmalloc`-allocated array of `num` indices (`2` bytes per element for
+/// `GS_UNSIGNED_SHORT`, `4` otherwise) whose ownership transfers to this call
+/// whether or not creation succeeds (freed on failure, including a NULL
+/// `device`).
 #[unsafe(no_mangle)]
-pub extern "C" fn device_indexbuffer_create(
-    _device: *mut gs_device_t,
-    _type: gs_index_type,
-    _indices: *mut c_void,
-    _num: usize,
-    _flags: u32,
+pub unsafe extern "C" fn device_indexbuffer_create(
+    device: *mut gs_device_t,
+    ty: gs_index_type,
+    indices: *mut c_void,
+    num: usize,
+    flags: u32,
 ) -> *mut gs_indexbuffer_t {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::device_indexbuffer_create(device, ty, indices, num, flags) }
+    }
+    // The C backend builds on Windows only, so elsewhere this module is
+    // never the active renderer: report failure. `indices` is left untouched
+    // because libobs's `bfree` is only resolved on Windows.
+    #[cfg(not(windows))]
+    {
+        let _ = (device, ty, indices, num, flags);
+        std::ptr::null_mut()
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -753,12 +798,28 @@ pub unsafe extern "C" fn device_load_vertexbuffer(
     }
 }
 
+/// C's `device_load_indexbuffer` (`d3d11-subsystem.cpp.hpp:1973-2001`):
+/// binds `indexbuffer` with `R16_UINT` for 2-byte indices and `R32_UINT`
+/// otherwise; NULL unbinds.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `indexbuffer` is
+/// NULL or a live handle from `device_indexbuffer_create` that stays valid
+/// until unbound or destroyed.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_load_indexbuffer(
-    _device: *mut gs_device_t,
-    _indexbuffer: *mut gs_indexbuffer_t,
+pub unsafe extern "C" fn device_load_indexbuffer(
+    device: *mut gs_device_t,
+    indexbuffer: *mut gs_indexbuffer_t,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::device_load_indexbuffer(device, indexbuffer) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, indexbuffer);
+    }
 }
 
 /// C's `device_load_texture` (`d3d11-subsystem.cpp.hpp:2025-2036`):
@@ -809,20 +870,54 @@ pub unsafe extern "C" fn device_load_samplerstate(
     }
 }
 
+/// C's `device_load_vertexshader` (`d3d11-subsystem.cpp.hpp:2065-2082`):
+/// records the desired vertex shader for `device_draw`; a non-vertex shader
+/// is rejected with C's `"Specified shader is not a vertex shader"` log and
+/// NULL records "no vertex shader".
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `vertshader` is
+/// NULL or a live handle from `device_vertexshader_create` or
+/// `device_pixelshader_create` that stays valid until unloaded or destroyed.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_load_vertexshader(
-    _device: *mut gs_device_t,
-    _vertshader: *mut gs_shader_t,
+pub unsafe extern "C" fn device_load_vertexshader(
+    device: *mut gs_device_t,
+    vertshader: *mut gs_shader_t,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::device_load_vertexshader(device, vertshader) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, vertshader);
+    }
 }
 
+/// C's `device_load_pixelshader` (`d3d11-subsystem.cpp.hpp:2098-2131`):
+/// records the desired pixel shader and its default sampler states for
+/// `device_draw`; a non-pixel shader is rejected with C's `"Specified shader
+/// is not a pixel shader"` log and NULL records "no pixel shader".
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `pixelshader` is
+/// NULL or a live handle from `device_vertexshader_create` or
+/// `device_pixelshader_create` that stays valid until unloaded or destroyed.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_load_pixelshader(
-    _device: *mut gs_device_t,
-    _pixelshader: *mut gs_shader_t,
+pub unsafe extern "C" fn device_load_pixelshader(
+    device: *mut gs_device_t,
+    pixelshader: *mut gs_shader_t,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::device_load_pixelshader(device, pixelshader) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, pixelshader);
+    }
 }
 
 /// C's `device_load_default_samplerstate`
@@ -847,14 +942,44 @@ pub unsafe extern "C" fn device_load_default_samplerstate(
     }
 }
 
+/// C's `device_get_vertex_shader` (`d3d11-subsystem.cpp.hpp:2141-2144`):
+/// the handle last recorded by `device_load_vertexshader`, or NULL for a
+/// NULL `device` or none.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_get_vertex_shader(_device: *const gs_device_t) -> *mut gs_shader_t {
-    todo!()
+pub unsafe extern "C" fn device_get_vertex_shader(device: *const gs_device_t) -> *mut gs_shader_t {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::device_get_vertex_shader(device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = device;
+        std::ptr::null_mut()
+    }
 }
 
+/// C's `device_get_pixel_shader` (`d3d11-subsystem.cpp.hpp:2146-2149`): the
+/// handle last recorded by `device_load_pixelshader`, or NULL for a NULL
+/// `device` or none.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_get_pixel_shader(_device: *const gs_device_t) -> *mut gs_shader_t {
-    todo!()
+pub unsafe extern "C" fn device_get_pixel_shader(device: *const gs_device_t) -> *mut gs_shader_t {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::device_get_pixel_shader(device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = device;
+        std::ptr::null_mut()
+    }
 }
 
 /// `device_get_render_target` (`d3d11-subsystem.cpp.hpp:2151-2158`):
@@ -1124,14 +1249,34 @@ pub unsafe extern "C" fn device_begin_scene(_device: *mut gs_device_t) {
     }
 }
 
+/// C's `device_draw` (`d3d11-subsystem.cpp.hpp:2403-2467`): validates the
+/// required shader/buffer/target state (logging C's exact `"No ..."`
+/// messages), flushes and uploads shaders, vertex buffers, samplers and
+/// render state, updates the primitive topology and issues `DrawIndexed`
+/// (when an index buffer is bound) or `Draw`. `num_verts == 0` uses the
+/// bound index/vertex buffer's count.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; the currently
+/// loaded vertex/pixel shaders, vertex buffers, index buffer and render
+/// target or swap chain must be live handles bound through the matching
+/// `device_load_*` / setter exports.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_draw(
-    _device: *mut gs_device_t,
-    _draw_mode: gs_draw_mode,
-    _start_vert: u32,
-    _num_verts: u32,
+pub unsafe extern "C" fn device_draw(
+    device: *mut gs_device_t,
+    draw_mode: gs_draw_mode,
+    start_vert: u32,
+    num_verts: u32,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::device_draw(device, draw_mode, start_vert, num_verts) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, draw_mode, start_vert, num_verts);
+    }
 }
 
 /// `device_end_scene` (`d3d11-subsystem.cpp.hpp:2469-2473`): no-op.
@@ -2135,37 +2280,135 @@ pub unsafe extern "C" fn gs_vertexbuffer_get_data(
     }
 }
 
+/// `gs_indexbuffer_destroy` (`d3d11-subsystem.cpp.hpp:3150-3153`, which is
+/// only `delete indexbuffer`): releases the COM buffer and CPU-side
+/// `indices`; NULL is a no-op. Unlike the oracle, this port also clears the
+/// device's current index buffer when it is this one: a contract-mandated
+/// safe deviation (issue #7429) that avoids a dangling pointer in the next
+/// `device_draw`.
+///
+/// # Safety
+/// `indexbuffer` is NULL or a live handle from `device_indexbuffer_create`
+/// that has not been destroyed.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_indexbuffer_destroy(_indexbuffer: *mut gs_indexbuffer_t) {
-    todo!()
+pub unsafe extern "C" fn gs_indexbuffer_destroy(indexbuffer: *mut gs_indexbuffer_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_indexbuffer_destroy(indexbuffer) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = indexbuffer;
+    }
 }
 
+/// C's `gs_indexbuffer_flush` (`d3d11-subsystem.cpp.hpp:3174-3177`):
+/// uploads the CPU-side `indices` to a dynamic buffer through
+/// `gs_indexbuffer_flush_internal`; non-dynamic buffers are a no-op.
+///
+/// # Safety
+/// `indexbuffer` is NULL or a live handle from `device_indexbuffer_create`;
+/// its CPU-side `indices` array is readable for `num * index_size` bytes.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_indexbuffer_flush(_indexbuffer: *mut gs_indexbuffer_t) {
-    todo!()
+pub unsafe extern "C" fn gs_indexbuffer_flush(indexbuffer: *mut gs_indexbuffer_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_indexbuffer_flush(indexbuffer) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = indexbuffer;
+    }
 }
 
+/// C's `gs_indexbuffer_flush_direct` (`d3d11-subsystem.cpp.hpp:3179-3182`,
+/// via `gs_indexbuffer_flush_internal`): uploads `data` to a dynamic buffer;
+/// non-dynamic buffers, a NULL `data` on a non-empty buffer and map failures
+/// are no-ops.
+///
+/// # Safety
+/// `indexbuffer` is NULL or a live handle from `device_indexbuffer_create`;
+/// `data` is NULL or readable for `num * index_size` bytes (filtered by the
+/// index type and buffer kind).
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_indexbuffer_flush_direct(
-    _indexbuffer: *mut gs_indexbuffer_t,
-    _data: *const c_void,
+pub unsafe extern "C" fn gs_indexbuffer_flush_direct(
+    indexbuffer: *mut gs_indexbuffer_t,
+    data: *const c_void,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_indexbuffer_flush_direct(indexbuffer, data) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (indexbuffer, data);
+    }
 }
 
+/// C's `gs_indexbuffer_get_data` (`d3d11-subsystem.cpp.hpp:3184-3187`): the
+/// owned CPU-side index array, or NULL for a NULL `indexbuffer`.
+///
+/// # Safety
+/// `indexbuffer` is NULL or a live handle from `device_indexbuffer_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_indexbuffer_get_data(_indexbuffer: *const gs_indexbuffer_t) -> *mut c_void {
-    todo!()
+pub unsafe extern "C" fn gs_indexbuffer_get_data(
+    indexbuffer: *const gs_indexbuffer_t,
+) -> *mut c_void {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_indexbuffer_get_data(indexbuffer) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = indexbuffer;
+        std::ptr::null_mut()
+    }
 }
 
+/// C's `gs_indexbuffer_get_num_indices` (`d3d11-subsystem.cpp.hpp:3189-3192`):
+/// the number of indices, or 0 for a NULL `indexbuffer`.
+///
+/// # Safety
+/// `indexbuffer` is NULL or a live handle from `device_indexbuffer_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_indexbuffer_get_num_indices(_indexbuffer: *const gs_indexbuffer_t) -> usize {
-    todo!()
+pub unsafe extern "C" fn gs_indexbuffer_get_num_indices(
+    indexbuffer: *const gs_indexbuffer_t,
+) -> usize {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_indexbuffer_get_num_indices(indexbuffer) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = indexbuffer;
+        0
+    }
 }
 
+/// C's `gs_indexbuffer_get_type` (`d3d11-subsystem.cpp.hpp:3194-3197`): the
+/// element type, or `GS_UNSIGNED_SHORT` for a NULL `indexbuffer`.
+///
+/// # Safety
+/// `indexbuffer` is NULL or a live handle from `device_indexbuffer_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_indexbuffer_get_type(_indexbuffer: *const gs_indexbuffer_t) -> gs_index_type {
-    todo!()
+pub unsafe extern "C" fn gs_indexbuffer_get_type(
+    indexbuffer: *const gs_indexbuffer_t,
+) -> gs_index_type {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_indexbuffer_get_type(indexbuffer) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = indexbuffer;
+        GS_UNSIGNED_SHORT
+    }
 }
 
 // --- Timers ------------------------------------------------------------------------
@@ -2216,111 +2459,419 @@ pub extern "C" fn gs_timer_range_get_data(
 
 // --- Shaders -------------------------------------------------------------------------
 
+/// C's `gs_shader_destroy` (`d3d11-shader.cpp.hpp:415-461`): unbinds the
+/// shader from the device and pipeline state, clears matching cached sampler
+/// slots, releases its COM objects and frees the handle; NULL is a no-op.
+///
+/// # Safety
+/// `shader` is NULL or a live handle from `device_vertexshader_create` or
+/// `device_pixelshader_create` that has not been destroyed.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_destroy(_shader: *mut gs_shader_t) {
-    todo!()
+pub unsafe extern "C" fn gs_shader_destroy(shader: *mut gs_shader_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_shader_destroy(shader) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = shader;
+    }
 }
 
+/// C's `gs_shader_get_num_params` (`d3d11-shader.cpp.hpp:463-466`): the
+/// number of parameters, or 0 for a NULL `shader`.
+///
+/// # Safety
+/// `shader` is NULL or a live handle from `device_vertexshader_create` or
+/// `device_pixelshader_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_get_num_params(_shader: *const gs_shader_t) -> c_int {
-    todo!()
+pub unsafe extern "C" fn gs_shader_get_num_params(shader: *const gs_shader_t) -> c_int {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_shader_get_num_params(shader) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = shader;
+        0
+    }
 }
 
+/// C's `gs_shader_get_param_by_idx` (`d3d11-shader.cpp.hpp:468-471`): the
+/// parameter at `param`, or NULL when `shader` is NULL or `param` is out of
+/// range.
+///
+/// # Safety
+/// `shader` is NULL or a live shader handle; the returned parameter pointer
+/// borrows the shader's parameter storage and is valid only while `shader`
+/// stays alive.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_get_param_by_idx(
-    _shader: *mut gs_shader_t,
-    _param: u32,
+pub unsafe extern "C" fn gs_shader_get_param_by_idx(
+    shader: *mut gs_shader_t,
+    param: u32,
 ) -> *mut gs_sparam_t {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_shader_get_param_by_idx(shader, param) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (shader, param);
+        std::ptr::null_mut()
+    }
 }
 
+/// C's `gs_shader_get_param_by_name` (`d3d11-shader.cpp.hpp:473-483`): the
+/// first parameter whose name matches `name` byte for byte, or NULL when
+/// `shader` or `name` is NULL or no parameter matches.
+///
+/// # Safety
+/// `shader` is NULL or a live shader handle; `name` is NULL or a valid
+/// NUL-terminated C string. The returned pointer borrows the shader's
+/// parameter storage and is valid only while `shader` stays alive.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_get_param_by_name(
-    _shader: *mut gs_shader_t,
-    _name: *const c_char,
+pub unsafe extern "C" fn gs_shader_get_param_by_name(
+    shader: *mut gs_shader_t,
+    name: *const c_char,
 ) -> *mut gs_sparam_t {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_shader_get_param_by_name(shader, name) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (shader, name);
+        std::ptr::null_mut()
+    }
 }
 
+/// C's `gs_shader_get_viewproj_matrix` (`d3d11-shader.cpp.hpp:485-492`): a
+/// vertex shader's `"ViewProj"` parameter, or NULL for a NULL or pixel
+/// shader or when the shader has no such uniform.
+///
+/// # Safety
+/// `shader` is NULL or a live shader handle; the returned pointer borrows
+/// the shader's parameter storage and is valid only while `shader` stays
+/// alive.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_get_viewproj_matrix(_shader: *const gs_shader_t) -> *mut gs_sparam_t {
-    todo!()
+pub unsafe extern "C" fn gs_shader_get_viewproj_matrix(
+    shader: *const gs_shader_t,
+) -> *mut gs_sparam_t {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_shader_get_viewproj_matrix(shader) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = shader;
+        std::ptr::null_mut()
+    }
 }
 
+/// C's `gs_shader_get_world_matrix` (`d3d11-shader.cpp.hpp:494-501`): a
+/// vertex shader's `"World"` parameter, or NULL for a NULL or pixel shader
+/// or when the shader has no such uniform.
+///
+/// # Safety
+/// `shader` is NULL or a live shader handle; the returned pointer borrows
+/// the shader's parameter storage and is valid only while `shader` stays
+/// alive.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_get_world_matrix(_shader: *const gs_shader_t) -> *mut gs_sparam_t {
-    todo!()
+pub unsafe extern "C" fn gs_shader_get_world_matrix(
+    shader: *const gs_shader_t,
+) -> *mut gs_sparam_t {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_shader_get_world_matrix(shader) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = shader;
+        std::ptr::null_mut()
+    }
 }
 
+/// C's `gs_shader_get_param_info` (`d3d11-shader.cpp.hpp:503-514`): writes
+/// the parameter's NUL-terminated name pointer and type to `*info`; a NULL
+/// `param` or `info` performs no write.
+///
+/// # Safety
+/// `param` is NULL or a live parameter pointer from this module; `info` is
+/// NULL or a valid writable `gs_shader_param_info`. `info.name` borrows the
+/// shader's string and is valid only while the shader stays alive.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_get_param_info(
-    _param: *const gs_sparam_t,
-    _info: *mut gs_shader_param_info,
+pub unsafe extern "C" fn gs_shader_get_param_info(
+    param: *const gs_sparam_t,
+    info: *mut gs_shader_param_info,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_shader_get_param_info(param, info) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (param, info);
+    }
 }
 
+/// C's `gs_shader_set_bool` (`d3d11-shader.cpp.hpp:534-538`): stores `val`
+/// as a 4-byte `int` (C's `shader_setval_inline` size), not a 1-byte bool.
+///
+/// # Safety
+/// `param` is NULL or a live parameter pointer from this module; storing
+/// mutates the owning shader's constant pack.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_bool(_param: *mut gs_sparam_t, _val: bool) {
-    todo!()
+pub unsafe extern "C" fn gs_shader_set_bool(param: *mut gs_sparam_t, val: bool) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_shader_set_bool(param, val) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (param, val);
+    }
 }
 
+/// C's `gs_shader_set_float` (`d3d11-shader.cpp.hpp:540-543`): stores the
+/// 4-byte `val`.
+///
+/// # Safety
+/// `param` is NULL or a live parameter pointer from this module.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_float(_param: *mut gs_sparam_t, _val: f32) {
-    todo!()
+pub unsafe extern "C" fn gs_shader_set_float(param: *mut gs_sparam_t, val: f32) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_shader_set_float(param, val) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (param, val);
+    }
 }
 
+/// C's `gs_shader_set_int` (`d3d11-shader.cpp.hpp:545-548`): stores the
+/// 4-byte `c_int` `val`.
+///
+/// # Safety
+/// `param` is NULL or a live parameter pointer from this module.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_int(_param: *mut gs_sparam_t, _val: c_int) {
-    todo!()
+pub unsafe extern "C" fn gs_shader_set_int(param: *mut gs_sparam_t, val: c_int) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_shader_set_int(param, val) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (param, val);
+    }
 }
 
+/// C's `gs_shader_set_matrix3` (`d3d11-shader.cpp.hpp:550-555`): converts
+/// `val` to a `matrix4` (`matrix4_from_matrix3`) and stores all 64 bytes; a
+/// NULL `val` leaves the value unchanged.
+///
+/// # Safety
+/// `param` is NULL or a live parameter pointer from this module; `val` is
+/// NULL or a valid pointer to a `matrix3`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_matrix3(_param: *mut gs_sparam_t, _val: *const matrix3) {
-    todo!()
+pub unsafe extern "C" fn gs_shader_set_matrix3(param: *mut gs_sparam_t, val: *const matrix3) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_shader_set_matrix3(param, val) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (param, val);
+    }
 }
 
+/// C's `gs_shader_set_matrix4` (`d3d11-shader.cpp.hpp:557-560`): stores the
+/// 64-byte `val`; a NULL `val` leaves the value unchanged.
+///
+/// # Safety
+/// `param` is NULL or a live parameter pointer from this module; `val` is
+/// NULL or a valid pointer to a `matrix4`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_matrix4(_param: *mut gs_sparam_t, _val: *const matrix4) {
-    todo!()
+pub unsafe extern "C" fn gs_shader_set_matrix4(param: *mut gs_sparam_t, val: *const matrix4) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_shader_set_matrix4(param, val) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (param, val);
+    }
 }
 
+/// C's `gs_shader_set_vec2` (`d3d11-shader.cpp.hpp:562-565`): stores the
+/// 8-byte `val` (`sizeof(struct vec2)`); a NULL `val` leaves the value
+/// unchanged.
+///
+/// # Safety
+/// `param` is NULL or a live parameter pointer from this module; `val` is
+/// NULL or a valid pointer to a `vec2`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_vec2(_param: *mut gs_sparam_t, _val: *const vec2) {
-    todo!()
+pub unsafe extern "C" fn gs_shader_set_vec2(param: *mut gs_sparam_t, val: *const vec2) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_shader_set_vec2(param, val) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (param, val);
+    }
 }
 
+/// C's `gs_shader_set_vec3` (`d3d11-shader.cpp.hpp:567-570`): stores 12
+/// bytes (`3 * sizeof(float)`, the oracle's explicit size); a NULL `val`
+/// leaves the value unchanged.
+///
+/// # Safety
+/// `param` is NULL or a live parameter pointer from this module; `val` is
+/// NULL or a valid pointer to a `vec3`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_vec3(_param: *mut gs_sparam_t, _val: *const vec3) {
-    todo!()
+pub unsafe extern "C" fn gs_shader_set_vec3(param: *mut gs_sparam_t, val: *const vec3) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_shader_set_vec3(param, val) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (param, val);
+    }
 }
 
+/// C's `gs_shader_set_vec4` (`d3d11-shader.cpp.hpp:572-575`): stores the
+/// 16-byte `val`; a NULL `val` leaves the value unchanged.
+///
+/// # Safety
+/// `param` is NULL or a live parameter pointer from this module; `val` is
+/// NULL or a valid pointer to a `vec4`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_vec4(_param: *mut gs_sparam_t, _val: *const vec4) {
-    todo!()
+pub unsafe extern "C" fn gs_shader_set_vec4(param: *mut gs_sparam_t, val: *const vec4) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_shader_set_vec4(param, val) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (param, val);
+    }
 }
 
+/// C's `gs_shader_set_texture` (`d3d11-shader.cpp.hpp:577-580`): stores only
+/// the pointer value (`sizeof(gs_texture_t *)`, 8 bytes on 64-bit targets),
+/// not a 16-byte `gs_shader_texture`. Because upload decodes only 16-byte
+/// values, this setter alone binds nothing; a 16-byte `gs_shader_texture`
+/// passed to `gs_shader_set_val` carries the texture and the sRGB flag.
+///
+/// # Safety
+/// `param` is NULL or a live parameter pointer from this module; `val` is
+/// NULL or a live texture handle (only the pointer value is read and
+/// stored).
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_texture(_param: *mut gs_sparam_t, _val: *mut gs_texture_t) {
-    todo!()
+pub unsafe extern "C" fn gs_shader_set_texture(param: *mut gs_sparam_t, val: *mut gs_texture_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_shader_set_texture(param, val) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (param, val);
+    }
 }
 
+/// C's `gs_shader_set_val` (`d3d11-shader.cpp.hpp:582-585`): copies exactly
+/// `size` bytes from `val` into the parameter. Non-texture uniforms must use
+/// their constant-buffer size (`4`, `8`, `12`, `16` or `64`, matching the
+/// HLSL type) or the next `device_draw` rejects the pack with C's
+/// `"Invalid constant data size given to shader"`. For a texture uniform a
+/// 16-byte `gs_shader_texture { tex, srgb }` payload binds the texture and
+/// enables the sRGB view; `size == 0` leaves the value empty, which draw
+/// rejects for a non-texture uniform with `"Not all shader parameters were
+/// set"`.
+///
+/// # Safety
+/// `param` is NULL or a live parameter pointer from this module; `val` is
+/// NULL only when `size == 0` (a NULL `val` with nonzero `size` is ignored,
+/// not read). For `size > 0` and non-NULL `val`, `val` is readable for
+/// exactly `size` bytes; `size` should match the parameter's uniform layout
+/// because upload copies the stored bytes verbatim.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_val(_param: *mut gs_sparam_t, _val: *const c_void, _size: usize) {
-    todo!()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_default(_param: *mut gs_sparam_t) {
-    todo!()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_next_sampler(
-    _param: *mut gs_sparam_t,
-    _sampler: *mut gs_samplerstate_t,
+pub unsafe extern "C" fn gs_shader_set_val(
+    param: *mut gs_sparam_t,
+    val: *const c_void,
+    size: usize,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_shader_set_val(param, val, size) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (param, val, size);
+    }
+}
+
+/// C's `gs_shader_set_default` (`d3d11-shader.cpp.hpp:587-592`): stores the
+/// parameter's parsed default value when it has one; an empty default or
+/// NULL `param` is a no-op.
+///
+/// # Safety
+/// `param` is NULL or a live parameter pointer from this module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_shader_set_default(param: *mut gs_sparam_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_shader_set_default(param) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = param;
+    }
+}
+
+/// C's `gs_shader_set_next_sampler` (`d3d11-shader.cpp.hpp:594-597`): records
+/// `sampler` as the sampler to apply on the next texture upload of `param`
+/// (and clears it afterwards); NULL records no sampler.
+///
+/// # Safety
+/// `param` is NULL or a live parameter pointer from this module; `sampler` is
+/// NULL or a live sampler-state handle from `device_samplerstate_create`
+/// that stays valid until the next texture upload or until it is replaced or
+/// cleared.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_shader_set_next_sampler(
+    param: *mut gs_sparam_t,
+    sampler: *mut gs_samplerstate_t,
+) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::shaders::gs_shader_set_next_sampler(param, sampler) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (param, sampler);
+    }
 }
 
 // --- Monitor and debug ------------------------------------------------------------------
