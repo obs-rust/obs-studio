@@ -52,3 +52,22 @@ const char *vaapi_select_offload_device(const char *configured, const char *offl
 
 	return vaapi_select_device(configured, candidates, num_candidates, usable, param);
 }
+
+bool vaapi_parse_pci_address(const char *input, char *normalized, size_t normalized_len)
+{
+	(void)input;
+	(void)normalized;
+	(void)normalized_len;
+	return false;
+}
+
+const char *vaapi_resolve_offload_device(const char *configured, const char *offload_device,
+					 const char *const *candidates, size_t num_candidates,
+					 vaapi_device_usable_cb usable, vaapi_pci_to_render_node_cb pci_fallback,
+					 void *param, char *resolved_buf, size_t resolved_buf_len)
+{
+	(void)pci_fallback;
+	(void)resolved_buf;
+	(void)resolved_buf_len;
+	return vaapi_select_offload_device(configured, offload_device, candidates, num_candidates, usable, param);
+}

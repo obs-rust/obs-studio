@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_gpu_offload_settings": {
+      "sources": [
+        "frontend/tests/test_gpu_offload_settings.cpp"
+      ],
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "cpp_standard": "20",
+      "watch_inputs": [
+        "frontend/utility/GpuStatusViewModel.hpp",
+        "frontend/utility/GpuStatusTimerPolicy.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_gpu_offload_settings": {
+      "target": "test_gpu_offload_settings",
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}
