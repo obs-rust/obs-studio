@@ -259,6 +259,38 @@ fn interleave_u32_general(input: &[&[u8]], dst: &mut [u8], channels: usize, fram
     }
 }
 
+// Stereo is the common packed output layout. Convert and interleave both
+// channels together so each output frame is written once and the compiler
+// sees a fixed-stride pair of independent contiguous input streams.
+fn stereo_planar_to_f32<const N: usize>(
+    input: &[&[u8]],
+    dst: &mut [u8],
+    frames: usize,
+    convert: impl Fn([u8; N]) -> f32,
+) -> bool {
+    // Retain the general implementation's partial-plane behavior for
+    // any slices that are not large enough for all the requested frames.
+    let [left, right, ..] = input else {
+        return false;
+    };
+    if left.len() / N < frames || right.len() / N < frames || dst.len() / 8 < frames {
+        return false;
+    }
+    let (left, _) = left.as_chunks::<N>();
+    let (right, _) = right.as_chunks::<N>();
+    let (pairs, _) = dst.as_chunks_mut::<8>();
+    for ((&l, &r), pair) in left[..frames]
+        .iter()
+        .zip(&right[..frames])
+        .zip(&mut pairs[..frames])
+    {
+        let l = convert(l).to_ne_bytes();
+        let r = convert(r).to_ne_bytes();
+        *pair = [l[0], l[1], l[2], l[3], r[0], r[1], r[2], r[3]];
+    }
+    true
+}
+
 fn s16p_to_f32_general(input: &[&[u8]], dst: &mut [u8], channels: usize, frames: usize) {
     let (dst_words, _) = dst.as_chunks_mut::<4>();
     for (ch, plane) in input.iter().take(channels).enumerate() {
@@ -374,8 +406,14 @@ fn dispatch_interleave(
         (DirectOp::FloatPlanarToFloat | DirectOp::S32PlanarToS32, _) => {
             interleave_u32_general(input, dst, channels, frames);
         }
+        (DirectOp::S16PlanarToFloat, 2) if stereo_planar_to_f32(input, dst, frames, s16_to_f32) => {
+        }
         (DirectOp::S16PlanarToFloat, _) => s16p_to_f32_general(input, dst, channels, frames),
+        (DirectOp::S32PlanarToFloat, 2) if stereo_planar_to_f32(input, dst, frames, s32_to_f32) => {
+        }
         (DirectOp::S32PlanarToFloat, _) => s32p_to_f32_general(input, dst, channels, frames),
+        (DirectOp::U8PlanarToFloat, 2)
+            if stereo_planar_to_f32(input, dst, frames, |[b]| u8_to_f32(b)) => {}
         (DirectOp::U8PlanarToFloat, _) => u8p_to_f32_general(input, dst, channels, frames),
         (DirectOp::S16PlanarToS16, _) => interleave_u16_general(input, dst, channels, frames),
         (DirectOp::U8PlanarToU8, _) => interleave_u8_general(input, dst, channels, frames),
@@ -429,6 +467,50 @@ pub fn convert_direct(
         | DirectOp::S32PlanarToS32
         | DirectOp::U8PlanarToU8 => {
             dispatch_interleave(op, channels, frames, input, output[0]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stereo_planar_integer_to_float_matches_general_and_preserves_padding() {
+        for (op, width) in [
+            (DirectOp::U8PlanarToFloat, 1),
+            (DirectOp::S16PlanarToFloat, 2),
+            (DirectOp::S32PlanarToFloat, 4),
+        ] {
+            for frames in (0usize..=64).chain([127, 128, 511, 1024, 1027]) {
+                // Distinct byte patterns, with misaligned input and output.
+                let left: Vec<u8> = (0..(frames + 2) * width + 1)
+                    .map(|i| u8::try_from((i * 79 + i * i * 13) & 0xff).unwrap())
+                    .collect();
+                let right: Vec<u8> = (0..(frames + 2) * width + 2)
+                    .map(|i| u8::try_from((i * 17 + i * i * 59) & 0xff).unwrap())
+                    .collect();
+                for right_frames in [frames + 1, frames.saturating_sub(1)] {
+                    let input = [
+                        &left[1..1 + (frames + 1) * width],
+                        &right[2..2 + right_frames * width],
+                    ];
+                    let mut expected = vec![0xa5; 8 * frames + 19];
+                    let mut actual = expected.clone();
+                    let dst = &mut expected[3..];
+                    match op {
+                        DirectOp::U8PlanarToFloat => u8p_to_f32_general(&input, dst, 2, frames),
+                        DirectOp::S16PlanarToFloat => s16p_to_f32_general(&input, dst, 2, frames),
+                        DirectOp::S32PlanarToFloat => s32p_to_f32_general(&input, dst, 2, frames),
+                        _ => unreachable!(),
+                    }
+                    convert_direct(op, 2, frames, &input, &mut [&mut actual[3..]]);
+                    assert_eq!(
+                        actual, expected,
+                        "{op:?} frames={frames}, right={right_frames}"
+                    );
+                }
+            }
         }
     }
 }
