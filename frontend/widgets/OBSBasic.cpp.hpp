@@ -1896,17 +1896,47 @@ void OBSBasic::closeWindow()
 		}
 	}
 
-	if (outputHandler && outputHandler->CompanionRecordingActive()) {
+	if (outputHandler &&
+	    (outputHandler->CompanionRecordingActive() ||
+	     (outputHandler->companionFileOutput && obs_output_active(outputHandler->companionFileOutput)))) {
 		outputHandler->stopCompanionRecording.Disconnect();
 		BasicOutputHandler *handler = outputHandler.get();
+		OBSOutputAutoRelease out{obs_output_get_ref(handler->companionFileOutput)};
 		handler->StopCompanionRecording(false);
-		const bool stopped = WaitForOutputToStop(obs_output_get_signal_handler(handler->companionFileOutput),
-							 RecordingShutdownTimeoutMs,
-							 [handler]() { return handler->CompanionRecordingActive(); });
+		const bool stopped = !out ||
+				     WaitForOutputToStop(obs_output_get_signal_handler(out), RecordingShutdownTimeoutMs,
+							 [out = out.Get()]() { return obs_output_active(out); });
 		if (!stopped) {
 			blog(LOG_WARNING, "The companion recording did not stop within %llu ms, forced it to stop",
 			     (unsigned long long)RecordingShutdownTimeoutMs);
 			handler->StopCompanionRecording(true);
+		} else {
+			handler->ResetCompanionRecordObjects();
+			handler->companionRecordingActive = false;
+			handler->companionRecordingPaused = false;
+			handler->companionRecordState.Reset();
+		}
+	}
+
+	if (outputHandler &&
+	    (outputHandler->CompanionStreamingActive() ||
+	     (outputHandler->companionStreamOutput && obs_output_active(outputHandler->companionStreamOutput)))) {
+		outputHandler->startCompanionStreaming.Disconnect();
+		outputHandler->stopCompanionStreaming.Disconnect();
+		BasicOutputHandler *handler = outputHandler.get();
+		OBSOutputAutoRelease out{obs_output_get_ref(handler->companionStreamOutput)};
+		handler->StopCompanionStreaming(false);
+		const bool stopped = !out ||
+				     WaitForOutputToStop(obs_output_get_signal_handler(out), RecordingShutdownTimeoutMs,
+							 [out = out.Get()]() { return obs_output_active(out); });
+		if (!stopped) {
+			blog(LOG_WARNING, "The companion stream did not stop within %llu ms, forced it to stop",
+			     (unsigned long long)RecordingShutdownTimeoutMs);
+			handler->StopCompanionStreaming(true);
+		} else {
+			handler->ResetCompanionStreamObjects();
+			handler->companionStreamingActive = false;
+			handler->companionStreamState.Reset();
 		}
 	}
 

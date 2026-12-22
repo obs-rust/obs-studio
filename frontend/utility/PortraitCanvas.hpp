@@ -98,9 +98,80 @@ struct PortraitCanvasConfig {
 	bool enabled = false;
 	bool recordWithMainRecord = true;
 	bool recordWithMainStream = false;
+	bool streamWithMainStream = false;
 	PortraitFitMode fitMode = PortraitFitMode::Fill;
 	uint32_t baseWidth = 0;
 	uint32_t baseHeight = 0;
+
+	/* Vertical recording overrides (empty / 0 = inherit Main output). */
+	std::string recEncoderId;
+	uint32_t recBitrateKbps = 0;
+	std::string recFormat;
+	std::string recPath;
+
+	/* Independent vertical streaming settings. */
+	std::string streamServerUrl;
+	std::string streamKey;
+	std::string streamEncoderId;
+	uint32_t streamBitrateKbps = 6000;
+	uint32_t streamAudioTrack = 1;
+};
+
+struct CompanionStreamState {
+	bool active = false;
+	bool manual = false;
+	bool linkedByMainStream = false;
+
+	bool IsLinked() const noexcept { return active && !manual && linkedByMainStream; }
+
+	bool OnManualStart(const PortraitCanvasConfig &cfg) noexcept
+	{
+		if (!cfg.enabled || active) {
+			return false;
+		}
+		manual = true;
+		return true;
+	}
+
+	bool OnMainStreamStart(const PortraitCanvasConfig &cfg) noexcept
+	{
+		if (!cfg.enabled || !cfg.streamWithMainStream) {
+			return false;
+		}
+		linkedByMainStream = true;
+		return !active;
+	}
+
+	bool OnMainStreamStop() noexcept
+	{
+		if (!linkedByMainStream) {
+			return false;
+		}
+		linkedByMainStream = false;
+		return active && !manual;
+	}
+
+	void MarkStarted() noexcept { active = true; }
+
+	void MarkStartFailed(bool wasManual) noexcept
+	{
+		if (wasManual) {
+			manual = false;
+		} else {
+			linkedByMainStream = false;
+		}
+		if (!active) {
+			manual = false;
+			linkedByMainStream = false;
+		}
+	}
+
+	void Reset() noexcept
+	{
+		active = false;
+		manual = false;
+		linkedByMainStream = false;
+	}
 };
 
 struct CompanionRecordState {
@@ -361,6 +432,101 @@ inline std::string FormatCompanionRecordTime(int totalSeconds, bool paused, bool
 		out += " (Linked)";
 	}
 	return out;
+}
+
+inline std::string FormatCompanionStreamTime(int totalSeconds, bool linked)
+{
+	const int clamped = totalSeconds < 0 ? 0 : totalSeconds;
+	const int sec = clamped % 60;
+	const int totalMin = clamped / 60;
+	const int min = totalMin % 60;
+	const int hr = totalMin / 60;
+
+	char buf[32];
+	std::snprintf(buf, sizeof(buf), "%02d:%02d:%02d", hr, min, sec);
+	std::string out(buf);
+	if (linked) {
+		out += " (Linked)";
+	}
+	return out;
+}
+
+inline bool IsValidCompanionStreamUrl(const std::string &url)
+{
+	std::size_t start = 0;
+	while (start < url.size() &&
+	       (url[start] == ' ' || url[start] == '\t' || url[start] == '\r' || url[start] == '\n')) {
+		++start;
+	}
+	std::size_t end = url.size();
+	while (end > start &&
+	       (url[end - 1] == ' ' || url[end - 1] == '\t' || url[end - 1] == '\r' || url[end - 1] == '\n')) {
+		--end;
+	}
+	const std::string trimmed = url.substr(start, end - start);
+	if (trimmed.empty()) {
+		return false;
+	}
+	std::string lower = AsciiLowerCopy(trimmed.c_str());
+	std::size_t prefixLen = 0;
+	if (lower.compare(0, 7, "rtmp://") == 0) {
+		prefixLen = 7;
+	} else if (lower.compare(0, 8, "rtmps://") == 0) {
+		prefixLen = 8;
+	} else {
+		return false;
+	}
+	if (trimmed.size() <= prefixLen) {
+		return false;
+	}
+	return trimmed[prefixLen] != '/' && trimmed[prefixLen] != ' ';
+}
+
+inline std::string ResolveCompanionEncoderId(const std::string &overrideId, const char *inheritedMainId)
+{
+	if (!overrideId.empty()) {
+		return overrideId;
+	}
+	if (inheritedMainId && *inheritedMainId) {
+		return std::string(inheritedMainId);
+	}
+	return std::string("obs_x264");
+}
+
+inline uint32_t ClampCompanionBitrateKbps(uint32_t raw, uint32_t fallbackKbps) noexcept
+{
+	if (raw == 0) {
+		return fallbackKbps;
+	}
+	if (raw < 500u) {
+		return 500u;
+	}
+	if (raw > 50000u) {
+		return 50000u;
+	}
+	return raw;
+}
+
+inline uint32_t ClampCompanionAudioTrack(uint32_t raw) noexcept
+{
+	if (raw < 1u) {
+		return 1u;
+	}
+	if (raw > 6u) {
+		return 6u;
+	}
+	return raw;
+}
+
+inline std::string ResolveCompanionOutputIdForFormat(const std::string &format)
+{
+	if (format == "hybrid_mp4") {
+		return "mp4_output";
+	}
+	if (format == "hybrid_mov") {
+		return "mov_output";
+	}
+	return "ffmpeg_muxer";
 }
 
 inline CompanionBoundsLayout CompanionItemBounds(uint32_t companionW, uint32_t companionH, PortraitFitMode fitMode)

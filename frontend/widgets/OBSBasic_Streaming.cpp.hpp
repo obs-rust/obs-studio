@@ -281,6 +281,7 @@ void OBSBasic::StreamingStart()
 
 	if (outputHandler) {
 		outputHandler->StartCompanionRecording({}, CompanionRecordTrigger::LinkedMainStream);
+		outputHandler->StartCompanionStreaming(false);
 	}
 }
 
@@ -381,6 +382,7 @@ void OBSBasic::StreamingStop(int code, QString last_error)
 
 	if (outputHandler) {
 		outputHandler->StopCompanionRecordingForTrigger(CompanionRecordTrigger::LinkedMainStream, false);
+		outputHandler->StopCompanionStreamingForMainStop(false);
 	}
 
 	OnDeactivate();
