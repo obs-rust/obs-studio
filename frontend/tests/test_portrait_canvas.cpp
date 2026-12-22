@@ -342,5 +342,92 @@ int main()
 		assert(!s.OnManualStart(deferred));
 		assert(!s.OnMainStreamStart(deferred));
 	}
+
+	// Independent Vertical Canvas scenes, composition modes & Main <-> Vertical scene linking (#7471).
+	{
+		PortraitCanvasConfig cfg;
+		// Existing profiles default to Mirror mode with scene linking disabled.
+		assert(cfg.compositionMode == CompanionCompositionMode::Mirror);
+		assert(!cfg.linkScenesToMain);
+		assert(CompanionCompositionModeFromSaved(0) == CompanionCompositionMode::Mirror);
+		assert(CompanionCompositionModeFromSaved(1) == CompanionCompositionMode::IndependentScenes);
+		assert(CompanionCompositionModeFromSaved(-1) == CompanionCompositionMode::Mirror);
+		assert(CompanionCompositionModeFromSaved(99) == CompanionCompositionMode::Mirror);
+
+		// UUID-based Main -> Vertical scene link mapping.
+		CompanionSceneLinkMap links;
+		assert(links.Empty());
+		links.SetLink("main-gameplay", "vert-gameplay");
+		links.SetLink("main-chatting", "vert-facecam");
+		links.SetLink("main-brb", "vert-facecam");
+		assert(links.Size() == 3);
+		assert(links.ResolveVerticalForMain("main-gameplay") == "vert-gameplay");
+		assert(links.ResolveVerticalForMain("main-unmapped").empty());
+		assert(links.IsVerticalLinked("vert-gameplay"));
+		assert(links.IsVerticalLinked("vert-facecam"));
+		assert(!links.IsVerticalLinked("vert-unused"));
+		assert(links.MainScenesLinkedTo("vert-facecam").size() == 2);
+
+		// Clearing with empty vertical UUID removes the mapping.
+		links.SetLink("main-brb", "");
+		assert(links.Size() == 2);
+		assert(links.ResolveVerticalForMain("main-brb").empty());
+
+		// Resolution of linked vertical scene switch on Main scene change.
+		cfg.enabled = true;
+		cfg.compositionMode = CompanionCompositionMode::Mirror;
+		cfg.linkScenesToMain = true;
+		// Mirror mode ignores scene links.
+		assert(ResolveLinkedVerticalSceneOnMainSwitch(cfg, links, "main-gameplay", "vert-facecam").empty());
+
+		cfg.compositionMode = CompanionCompositionMode::IndependentScenes;
+		cfg.linkScenesToMain = false;
+		// Link toggle off ignores scene links.
+		assert(ResolveLinkedVerticalSceneOnMainSwitch(cfg, links, "main-gameplay", "vert-facecam").empty());
+
+		cfg.linkScenesToMain = true;
+		// Switching to a linked Main scene resolves to the mapped Vertical scene UUID.
+		assert(ResolveLinkedVerticalSceneOnMainSwitch(cfg, links, "main-gameplay", "vert-facecam") ==
+		       "vert-gameplay");
+		// Already on the target Vertical scene is a no-op.
+		assert(ResolveLinkedVerticalSceneOnMainSwitch(cfg, links, "main-gameplay", "vert-gameplay").empty());
+		// Unmapped Main scene stays on the current Vertical scene (returns empty).
+		assert(ResolveLinkedVerticalSceneOnMainSwitch(cfg, links, "main-unmapped", "vert-gameplay").empty());
+
+		// Deleting a Main scene cleans up its link entry.
+		assert(links.RemoveMainScene("main-gameplay") == 1);
+		assert(links.ResolveVerticalForMain("main-gameplay").empty());
+		assert(!links.IsVerticalLinked("vert-gameplay"));
+
+		// Deleting a Vertical scene cleans up all Main scenes pointing to it.
+		links.SetLink("main-a", "vert-facecam");
+		assert(links.RemoveVerticalScene("vert-facecam") == 2);
+		assert(links.Empty());
+
+		// PruneMissing drops stale UUIDs while retaining valid ones.
+		links.SetLink("main-1", "vert-1");
+		links.SetLink("main-2", "vert-stale");
+		links.SetLink("main-stale", "vert-1");
+		const std::unordered_set<std::string> validMain = {"main-1", "main-2"};
+		const std::unordered_set<std::string> validVert = {"vert-1"};
+		assert(links.PruneMissing(validMain, validVert) == 2);
+		assert(links.Size() == 1);
+		assert(links.ResolveVerticalForMain("main-1") == "vert-1");
+
+		// Unique vertical scene name generation avoids collisions.
+		const std::vector<std::string> existing = {"Vertical Scene", "Vertical Scene 2"};
+		assert(UniqueCompanionSceneName("Vertical Scene", {}) == "Vertical Scene");
+		assert(UniqueCompanionSceneName("Vertical Scene", existing) == "Vertical Scene 3");
+		assert(UniqueCompanionSceneName("V: Gameplay", existing) == "V: Gameplay");
+
+		// Saved vertical scene order preservation + appending newly discovered scenes.
+		const std::vector<std::string> savedOrder = {"v2", "v-gone", "v1"};
+		const std::vector<std::string> liveUuids = {"v1", "v2", "v3"};
+		const std::vector<std::string> ordered = OrderCompanionSceneUuids(savedOrder, liveUuids);
+		assert(ordered.size() == 3);
+		assert(ordered[0] == "v2");
+		assert(ordered[1] == "v1");
+		assert(ordered[2] == "v3");
+	}
 	return 0;
 }
