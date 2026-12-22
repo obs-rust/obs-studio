@@ -136,6 +136,15 @@ static inline double encoder_bitrate(obs_encoder_t *encoder)
 	return bitrate;
 }
 
+/* The rate the encoder gets. video_output_get_frame_rate() answers for the
+ * main video, so it ignores the encoder's frame rate divisor. */
+static inline double encoder_frame_rate(const obs_encoder_t *encoder)
+{
+	const struct video_output_info *voi = video_output_get_info(obs_encoder_video(encoder));
+
+	return voi ? (double)voi->fps_num / (double)voi->fps_den : 0.0;
+}
+
 static const double VIDEODATA_AVCVIDEOPACKET = 7.0;
 // Additional FLV onMetaData values for Enhanced RTMP/FLV
 static const double VIDEODATA_AV1VIDEOPACKET = 1635135537.0; // FourCC "av01"
@@ -185,7 +194,6 @@ static void build_flv_meta_data(obs_output_t *context, uint8_t **output, size_t 
 {
 	obs_encoder_t *vencoder = obs_output_get_video_encoder(context);
 	obs_encoder_t *aencoder = obs_output_get_audio_encoder(context, 0);
-	video_t *video = obs_encoder_video(vencoder);
 	audio_t *audio = obs_encoder_audio(aencoder);
 	char buf[4096];
 	char *enc = buf;
@@ -206,7 +214,7 @@ static void build_flv_meta_data(obs_output_t *context, uint8_t **output, size_t 
 
 	enc_num_val(&enc, end, "videocodecid", encoder_video_codec(vencoder));
 	enc_num_val(&enc, end, "videodatarate", encoder_bitrate(vencoder));
-	enc_num_val(&enc, end, "framerate", video_output_get_frame_rate(video));
+	enc_num_val(&enc, end, "framerate", encoder_frame_rate(vencoder));
 
 	enc_num_val(&enc, end, "audiocodecid", AUDIODATA_AAC);
 	enc_num_val(&enc, end, "audiodatarate", encoder_bitrate(aencoder));
