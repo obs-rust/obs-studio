@@ -389,6 +389,10 @@ int main()
 		// Switching to a linked Main scene resolves to the mapped Vertical scene UUID.
 		assert(ResolveLinkedVerticalSceneOnMainSwitch(cfg, links, "main-gameplay", "vert-facecam") ==
 		       "vert-gameplay");
+		// Disabled companion canvas ignores scene links.
+		cfg.enabled = false;
+		assert(ResolveLinkedVerticalSceneOnMainSwitch(cfg, links, "main-gameplay", "vert-facecam").empty());
+		cfg.enabled = true;
 		// Already on the target Vertical scene is a no-op.
 		assert(ResolveLinkedVerticalSceneOnMainSwitch(cfg, links, "main-gameplay", "vert-gameplay").empty());
 		// Unmapped Main scene stays on the current Vertical scene (returns empty).
@@ -414,14 +418,15 @@ int main()
 		assert(links.Size() == 1);
 		assert(links.ResolveVerticalForMain("main-1") == "vert-1");
 
-		// Unique vertical scene name generation avoids collisions.
+		// Unique vertical scene name generation avoids collisions and defaults empty base.
 		const std::vector<std::string> existing = {"Vertical Scene", "Vertical Scene 2"};
+		assert(UniqueCompanionSceneName("", existing) == "Vertical Scene 3");
 		assert(UniqueCompanionSceneName("Vertical Scene", {}) == "Vertical Scene");
 		assert(UniqueCompanionSceneName("Vertical Scene", existing) == "Vertical Scene 3");
 		assert(UniqueCompanionSceneName("V: Gameplay", existing) == "V: Gameplay");
 
-		// Saved vertical scene order preservation + appending newly discovered scenes.
-		const std::vector<std::string> savedOrder = {"v2", "v-gone", "v1"};
+		// Saved vertical scene order preservation + duplicate dedup + appending newly discovered scenes.
+		const std::vector<std::string> savedOrder = {"v2", "v-gone", "v2", "v1"};
 		const std::vector<std::string> liveUuids = {"v1", "v2", "v3"};
 		const std::vector<std::string> ordered = OrderCompanionSceneUuids(savedOrder, liveUuids);
 		assert(ordered.size() == 3);

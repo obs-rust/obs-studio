@@ -90,20 +90,52 @@ OBSBasicTransform::OBSBasicTransform(OBSSceneItem item, OBSBasic *parent)
 	hookWidget(ui->cropToBounds, &QCheckBox::checkStateChanged, &OBSBasicTransform::onControlChanged);
 	ui->buttonBox->button(QDialogButtonBox::Close)->setDefault(true);
 
-	connect(ui->buttonBox->button(QDialogButtonBox::Reset), &QPushButton::clicked, main,
-		&OBSBasic::on_actionResetTransform_triggered);
+	OBSScene scene = obs_sceneitem_get_scene(item);
+	obs_source_t *sceneSource = scene ? obs_scene_get_source(scene) : nullptr;
+	if (sceneSource) {
+		targetScene = OBSGetWeakRef(sceneSource);
+		OBSCanvasAutoRelease srcCanvas = obs_source_get_canvas(sceneSource);
+		OBSCanvasAutoRelease mainCanvas = obs_get_main_canvas();
+		isCompanionScene = (srcCanvas && mainCanvas && srcCanvas != mainCanvas);
+	}
+
+	if (isCompanionScene) {
+		connect(ui->buttonBox->button(QDialogButtonBox::Reset), &QPushButton::clicked, this, [this]() {
+			if (!this->item || obs_sceneitem_locked(this->item)) {
+				return;
+			}
+			obs_transform_info info = {};
+			info.scale.x = 1.0f;
+			info.scale.y = 1.0f;
+			info.alignment = OBS_ALIGN_TOP | OBS_ALIGN_LEFT;
+			info.bounds_type = OBS_BOUNDS_NONE;
+			info.bounds_alignment = OBS_ALIGN_CENTER;
+			obs_sceneitem_set_info2(this->item, &info);
+			obs_sceneitem_crop crop = {};
+			obs_sceneitem_set_crop(this->item, &crop);
+			refreshControls();
+			if (main) {
+				main->SaveProject();
+			}
+		});
+	} else {
+		connect(ui->buttonBox->button(QDialogButtonBox::Reset), &QPushButton::clicked, main,
+			&OBSBasic::on_actionResetTransform_triggered);
+	}
 
 	installEventFilter(CreateShortcutFilter(this));
 
-	OBSScene scene = obs_sceneitem_get_scene(item);
 	setScene(scene);
 	setItem(item);
 
 	std::string name = obs_source_get_name(obs_sceneitem_get_source(item));
 	setWindowTitle(QTStr("Basic.TransformWindow.Title").arg(name.c_str()));
 
-	OBSDataAutoRelease wrapper = obs_scene_save_transform_states(main->GetCurrentScene(), false);
-	undo_data = std::string(obs_data_get_json(wrapper));
+	OBSScene undoScene = isCompanionScene ? scene : main->GetCurrentScene();
+	if (undoScene) {
+		OBSDataAutoRelease wrapper = obs_scene_save_transform_states(undoScene, false);
+		undo_data = std::string(obs_data_get_json(wrapper));
+	}
 
 	adjustSize();
 	setMinimumSize(size());
@@ -112,11 +144,30 @@ OBSBasicTransform::OBSBasicTransform(OBSSceneItem item, OBSBasic *parent)
 
 OBSBasicTransform::~OBSBasicTransform()
 {
-	OBSDataAutoRelease wrapper = obs_scene_save_transform_states(main->GetCurrentScene(), false);
+	OBSSource strongTarget = OBSGetStrongRef(targetScene);
+	OBSScene undoScene = isCompanionScene ? (strongTarget ? OBSScene(obs_scene_from_source(strongTarget)) : nullptr)
+					      : main->GetCurrentScene();
+	if (!undoScene) {
+		return;
+	}
+	OBSDataAutoRelease wrapper = obs_scene_save_transform_states(undoScene, false);
 
-	auto undo_redo = [](const std::string &json) {
+	const bool companion = isCompanionScene;
+	auto undo_redo = [companion](const std::string &json) {
 		OBSDataAutoRelease dat = obs_data_create_from_json(json.c_str());
-		OBSSourceAutoRelease source = obs_get_source_by_uuid(obs_data_get_string(dat, "scene_uuid"));
+		const char *sceneUuid = obs_data_get_string(dat, "scene_uuid");
+		if (companion) {
+			if (sceneUuid && *sceneUuid) {
+				OBSSourceAutoRelease source = obs_get_source_by_uuid(sceneUuid);
+				if (source) {
+					OBSBasic::Get()->SetCurrentPortraitScene(obs_scene_from_source(source.Get()));
+				}
+			}
+			obs_scene_load_transform_states(json.c_str());
+			OBSBasic::Get()->SaveProject();
+			return;
+		}
+		OBSSourceAutoRelease source = obs_get_source_by_uuid(sceneUuid);
 		OBSBasic::Get()->SetCurrentScene(source.Get(), true);
 		obs_scene_load_transform_states(json.c_str());
 	};
@@ -124,8 +175,11 @@ OBSBasicTransform::~OBSBasicTransform()
 	std::string redo_data(obs_data_get_json(wrapper));
 	if (undo_data.compare(redo_data) != 0) {
 		main->undo_s.add_action(
-			QTStr("Undo.Transform").arg(obs_source_get_name(obs_scene_get_source(main->GetCurrentScene()))),
-			undo_redo, undo_redo, undo_data, redo_data);
+			QTStr("Undo.Transform").arg(obs_source_get_name(obs_scene_get_source(undoScene))), undo_redo,
+			undo_redo, undo_data, redo_data);
+		if (isCompanionScene) {
+			main->SaveProject();
+		}
 	}
 }
 
