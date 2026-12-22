@@ -550,22 +550,31 @@ static int obs_lua_signal_handler_connect_global(lua_State *script)
 
 /* -------------------------------------------- */
 
+/* Enumeration callbacks build a Lua table one item at a time. Track the next
+ * table index in a counter instead of calling lua_rawlen on every item (#7458). */
+struct lua_enum_param {
+	lua_State *script;
+	int idx;
+};
+
 static bool enum_sources_proc(void *param, obs_source_t *source)
 {
-	lua_State *script = param;
+	struct lua_enum_param *p = param;
+	lua_State *script = p->script;
 
 	obs_source_get_ref(source);
 	ls_push_libobs_obj(obs_source_t, source, false);
 
-	size_t idx = lua_rawlen(script, -2);
-	lua_rawseti(script, -2, (int)idx + 1);
+	lua_rawseti(script, -2, ++p->idx);
 	return true;
 }
 
 static int enum_sources(lua_State *script)
 {
+	struct lua_enum_param p = {script, 0};
+
 	lua_newtable(script);
-	obs_enum_sources(enum_sources_proc, script);
+	obs_enum_sources(enum_sources_proc, &p);
 	return 1;
 }
 
@@ -575,13 +584,13 @@ static void source_enum_filters_proc(obs_source_t *source, obs_source_t *filter,
 {
 	UNUSED_PARAMETER(source);
 
-	lua_State *script = param;
+	struct lua_enum_param *p = param;
+	lua_State *script = p->script;
 
 	obs_source_get_ref(filter);
 	ls_push_libobs_obj(obs_source_t, filter, false);
 
-	size_t idx = lua_rawlen(script, -2);
-	lua_rawseti(script, -2, (int)idx + 1);
+	lua_rawseti(script, -2, ++p->idx);
 }
 
 static int source_enum_filters(lua_State *script)
@@ -590,8 +599,10 @@ static int source_enum_filters(lua_State *script)
 	if (!ls_get_libobs_obj(obs_source_t, 1, &source))
 		return 0;
 
+	struct lua_enum_param p = {script, 0};
+
 	lua_newtable(script);
-	obs_source_enum_filters(source, source_enum_filters_proc, script);
+	obs_source_enum_filters(source, source_enum_filters_proc, &p);
 	return 1;
 }
 
@@ -599,13 +610,14 @@ static int source_enum_filters(lua_State *script)
 
 static bool enum_items_proc(obs_scene_t *scene, obs_sceneitem_t *item, void *param)
 {
-	lua_State *script = param;
+	struct lua_enum_param *p = param;
+	lua_State *script = p->script;
 
 	UNUSED_PARAMETER(scene);
 
 	obs_sceneitem_addref(item);
 	ls_push_libobs_obj(obs_sceneitem_t, item, false);
-	lua_rawseti(script, -2, (int)lua_rawlen(script, -2) + 1);
+	lua_rawseti(script, -2, ++p->idx);
 	return true;
 }
 
@@ -615,8 +627,10 @@ static int scene_enum_items(lua_State *script)
 	if (!ls_get_libobs_obj(obs_scene_t, 1, &scene))
 		return 0;
 
+	struct lua_enum_param p = {script, 0};
+
 	lua_newtable(script);
-	obs_scene_enum_items(scene, enum_items_proc, script);
+	obs_scene_enum_items(scene, enum_items_proc, &p);
 	return 1;
 }
 
@@ -626,8 +640,10 @@ static int sceneitem_group_enum_items(lua_State *script)
 	if (!ls_get_libobs_obj(obs_sceneitem_t, 1, &sceneitem))
 		return 0;
 
+	struct lua_enum_param p = {script, 0};
+
 	lua_newtable(script);
-	obs_sceneitem_group_enum_items(sceneitem, enum_items_proc, script);
+	obs_sceneitem_group_enum_items(sceneitem, enum_items_proc, &p);
 	return 1;
 }
 

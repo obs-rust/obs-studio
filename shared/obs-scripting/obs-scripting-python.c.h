@@ -44,9 +44,44 @@ struct python_obs_callback *cur_python_cb = NULL;
 
 /* -------------------------------------------- */
 
+/* SWIG_TypeQuery is an O(n) string scan over the generated type table, and the
+ * typed helpers run it on every object wrap/unwrap. Python runs on a single
+ * module-lifetime interpreter, so resolve each type once and reuse the
+ * swig_type_info pointer; obs_python_unload resets the cache when the
+ * interpreter finalizes. Callers hold the GIL, so no lock is needed, and the
+ * cached type names are string literals from the libobs_to_py/py_to_libobs
+ * macros, so they outlive the cache. */
+#define PY_SWIG_TYPE_CACHE_SIZE 64
+
+struct py_swig_type_cache_entry {
+	const char *type;
+	swig_type_info *info;
+};
+
+static struct py_swig_type_cache_entry python_swig_cache[PY_SWIG_TYPE_CACHE_SIZE];
+static size_t python_swig_cache_num = 0;
+
+static swig_type_info *py_query_type(const char *type)
+{
+	for (size_t i = 0; i < python_swig_cache_num; i++) {
+		if (strcmp(python_swig_cache[i].type, type) == 0)
+			return python_swig_cache[i].info;
+	}
+
+	swig_type_info *info = SWIG_TypeQuery(type);
+
+	if (info != NULL && python_swig_cache_num < PY_SWIG_TYPE_CACHE_SIZE) {
+		python_swig_cache[python_swig_cache_num].type = type;
+		python_swig_cache[python_swig_cache_num].info = info;
+		python_swig_cache_num++;
+	}
+
+	return info;
+}
+
 bool py_to_libobs_(const char *type, PyObject *py_in, void *libobs_out, const char *id, const char *func, int line)
 {
-	swig_type_info *info = SWIG_TypeQuery(type);
+	swig_type_info *info = py_query_type(type);
 	if (info == NULL) {
 		warn("%s:%d: SWIG could not find type: %s%s%s", func, line, id ? id : "", id ? "::" : "", type);
 		return false;
@@ -66,7 +101,7 @@ bool py_to_libobs_(const char *type, PyObject *py_in, void *libobs_out, const ch
 bool libobs_to_py_(const char *type, void *libobs_in, bool ownership, PyObject **py_out, const char *id,
 		   const char *func, int line)
 {
-	swig_type_info *info = SWIG_TypeQuery(type);
+	swig_type_info *info = py_query_type(type);
 	if (info == NULL) {
 		warn("%s:%d: SWIG could not find type: %s%s%s", func, line, id ? id : "", id ? "::" : "", type);
 		return false;
@@ -1732,6 +1767,10 @@ void obs_python_unload(void)
 		Py_XDECREF(py_obspython);
 		Py_Finalize();
 	}
+
+	/* The interpreter is finalized and its SWIG type table is gone: drop the
+	 * cached swig_type_info pointers so a reload re-queries (#7458). */
+	python_swig_cache_num = 0;
 
 	/* ---------------------- */
 

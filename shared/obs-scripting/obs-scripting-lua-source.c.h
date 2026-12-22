@@ -73,10 +73,38 @@ static inline void get_callback_from_table_(lua_State *script, int idx, const ch
 #define get_callback_from_table(script, idx, name, p_reg_idx) \
 	get_callback_from_table_(script, idx, name, p_reg_idx, __FUNCTION__)
 
+/* Resolve a SWIG type descriptor, caching the result per interpreter (#7458).
+ * The caller holds the interpreter mutex (lock_script/lock_callback) and
+ * current_lua_script is thread-local, so the cache needs no extra lock. When no
+ * script is current or it belongs to a different interpreter, fall back to an
+ * uncached query so correctness never depends on the cache. */
+static swig_type_info *ls_query_type(lua_State *script, const char *type)
+{
+	struct obs_lua_script *cache = current_lua_script;
+
+	if (cache != NULL && cache->script == script) {
+		for (size_t i = 0; i < cache->swig_cache_num; i++) {
+			if (strcmp(cache->swig_cache[i].type, type) == 0)
+				return cache->swig_cache[i].info;
+		}
+	}
+
+	swig_type_info *info = SWIG_TypeQuery(script, type);
+
+	if (info != NULL && cache != NULL && cache->script == script &&
+	    cache->swig_cache_num < SWIG_TYPE_CACHE_SIZE) {
+		cache->swig_cache[cache->swig_cache_num].type = type;
+		cache->swig_cache[cache->swig_cache_num].info = info;
+		cache->swig_cache_num++;
+	}
+
+	return info;
+}
+
 bool ls_get_libobs_obj_(lua_State *script, const char *type, int lua_idx, void *libobs_out, const char *id,
 			const char *func, int line)
 {
-	swig_type_info *info = SWIG_TypeQuery(script, type);
+	swig_type_info *info = ls_query_type(script, type);
 	if (info == NULL) {
 		warn("%s:%d: SWIG could not find type: %s%s%s", func, line, id ? id : "", id ? "::" : "", type);
 		return false;
@@ -99,7 +127,7 @@ bool ls_get_libobs_obj_(lua_State *script, const char *type, int lua_idx, void *
 bool ls_push_libobs_obj_(lua_State *script, const char *type, void *libobs_in, bool ownership, const char *id,
 			 const char *func, int line)
 {
-	swig_type_info *info = SWIG_TypeQuery(script, type);
+	swig_type_info *info = ls_query_type(script, type);
 	if (info == NULL) {
 		warn("%s:%d: SWIG could not find type: %s%s%s", func, line, id ? id : "", id ? "::" : "", type);
 		return false;
