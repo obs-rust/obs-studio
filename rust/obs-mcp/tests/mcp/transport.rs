@@ -391,14 +391,14 @@ fn thread_voluntary_ctxt_switches() -> u64 {
 #[cfg(target_os = "linux")]
 #[test]
 fn idle_socket_server_does_not_busy_poll() {
-    use obs_mcp::{platform::SocketServer, server::Server};
+    use obs_mcp::{
+        platform::{SocketServer, StopSignal, connect},
+        server::Server,
+    };
     use std::{
+        io::Write,
         os::unix::fs::PermissionsExt,
-        sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-        },
-        time::Duration,
+        time::{Duration, Instant},
     };
     let dir = tempfile::tempdir().unwrap();
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -406,19 +406,39 @@ fn idle_socket_server_does_not_busy_poll() {
         socket: Some(dir.path().join("idle.sock")),
     };
     let socket = SocketServer::bind(&options).unwrap();
-    let stop = Arc::new(AtomicBool::new(false));
-    let flag = Arc::clone(&stop);
+    let stop = StopSignal::new().unwrap();
+    let thread_stop = stop.clone();
     let handle = std::thread::spawn(move || {
         let before = thread_voluntary_ctxt_switches();
-        socket.run(&flag, Server::new).unwrap();
+        socket.run_until(&thread_stop, Server::new).unwrap();
         let after = thread_voluntary_ctxt_switches();
         after.saturating_sub(before)
     });
     std::thread::sleep(Duration::from_millis(250));
-    stop.store(true, Ordering::Release);
+    // Verify a live request wakes the blocked poll loop immediately.
+    let mut client = connect(&options).unwrap();
+    client
+        .writer
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n")
+        .unwrap();
+    let mut line = String::new();
+    client.reader.read_line(&mut line).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()["id"],
+        7
+    );
+    drop(client);
+    std::thread::sleep(Duration::from_millis(150));
+    let shutdown_start = Instant::now();
+    stop.stop();
     let wakeups = handle.join().unwrap();
+    let shutdown_ms = shutdown_start.elapsed().as_millis();
     assert!(
-        wakeups <= 5,
-        "idle SocketServer woke {wakeups} times in 250 ms (expected <= 5, 0 Hz steady state)"
+        wakeups <= 8,
+        "idle SocketServer woke {wakeups} times across 400 ms + 1 request (expected <= 8)"
+    );
+    assert!(
+        shutdown_ms < 50,
+        "SocketServer shutdown took {shutdown_ms} ms (expected < 50 ms)"
     );
 }

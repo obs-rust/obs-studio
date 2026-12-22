@@ -405,19 +405,27 @@ fn idle_http_server_does_not_busy_poll() {
         token,
     })
     .expect("bind loopback http server");
-    let stop = Arc::new(AtomicBool::new(false));
-    let flag = Arc::clone(&stop);
+    let stop = obs_mcp::platform::StopSignal::new().expect("stop signal");
+    let thread_stop = stop.clone();
     let handle = thread::spawn(move || {
         let before = thread_voluntary_ctxt_switches();
-        server.run(&flag, Server::new).expect("run http server");
+        server
+            .run_until(&thread_stop, Server::new)
+            .expect("run http server");
         let after = thread_voluntary_ctxt_switches();
         after.saturating_sub(before)
     });
     thread::sleep(Duration::from_millis(250));
-    stop.store(true, Ordering::Release);
+    let shutdown_start = std::time::Instant::now();
+    stop.stop();
     let wakeups = handle.join().expect("join http server");
+    let shutdown_ms = shutdown_start.elapsed().as_millis();
     assert!(
         wakeups <= 5,
         "idle HttpServer woke {wakeups} times in 250 ms (expected <= 5, 0 Hz steady state)"
+    );
+    assert!(
+        shutdown_ms < 50,
+        "HttpServer shutdown took {shutdown_ms} ms (expected < 50 ms)"
     );
 }
