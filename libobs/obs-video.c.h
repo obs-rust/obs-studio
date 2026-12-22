@@ -763,40 +763,6 @@ static inline void video_sleep(struct obs_core_video *video, uint64_t interval_n
 	pthread_mutex_unlock(&obs->video.mixes_mutex);
 }
 
-struct obs_video_idle_frame_state {
-	bool display_managed;
-	size_t enabled_displays;
-	size_t draw_callbacks;
-	size_t rendered_callbacks;
-};
-
-static inline struct obs_video_idle_frame_state query_idle_frame_state(bool *saw_display)
-{
-	struct obs_video_idle_frame_state state = {0};
-
-	if (obs->data.valid) {
-		pthread_mutex_lock(&obs->data.displays_mutex);
-		struct obs_display *display = obs->data.first_display;
-		if (display && saw_display)
-			*saw_display = true;
-		while (display) {
-			if (obs_display_enabled(display))
-				state.enabled_displays++;
-			display = display->next;
-		}
-		pthread_mutex_unlock(&obs->data.displays_mutex);
-
-		state.display_managed = saw_display ? *saw_display : false;
-	}
-
-	pthread_mutex_lock(&obs->data.draw_callbacks_mutex);
-	state.draw_callbacks = obs->data.draw_callbacks.num;
-	state.rendered_callbacks = obs->data.rendered_callbacks.num;
-	pthread_mutex_unlock(&obs->data.draw_callbacks_mutex);
-
-	return state;
-}
-
 static const char *output_frame_gs_context_name = "gs_context(video->graphics)";
 static const char *output_frame_render_video_name = "render_video";
 static const char *output_frame_download_frame_name = "download_frame";
@@ -876,7 +842,7 @@ static inline void output_frames(bool *saw_display)
 
 	/* Snapshot display and callback state before taking mixes_mutex so
 	 * displays_mutex is never nested inside mixes_mutex. */
-	const struct obs_video_idle_frame_state idle_state = query_idle_frame_state(saw_display);
+	const struct obs_video_idle_frame_state idle_state = obs_video_query_idle_frame_state(saw_display);
 
 	pthread_mutex_lock(&obs->video.mixes_mutex);
 	for (size_t i = 0, num = obs->video.mixes.num; i < num; i++) {

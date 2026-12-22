@@ -48,3 +48,17 @@ struct obs_video_idle_skip_input {
 
 /* Defined in obs-video-idle-skip.c.h (#7288). Hidden in libobs: not EXPORT. */
 bool obs_video_can_skip_idle_render(const struct obs_video_idle_skip_input *in);
+
+/* What query_idle_frame_state() saw this graphics tick, before
+ * output_frames() takes mixes_mutex: the display lifecycle, the enabled
+ * displays and the main draw and rendered callbacks (#7439). */
+struct obs_video_idle_frame_state {
+	bool display_managed;
+	size_t enabled_displays;
+	size_t draw_callbacks;
+	size_t rendered_callbacks;
+};
+
+/* Defined in obs-video-query-idle-frame-state.c.h (#7439). Hidden in libobs:
+ * not EXPORT. */
+struct obs_video_idle_frame_state obs_video_query_idle_frame_state(bool *saw_display);
