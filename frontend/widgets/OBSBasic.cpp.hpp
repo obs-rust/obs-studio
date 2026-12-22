@@ -900,6 +900,7 @@ void OBSBasic::OBSInit()
 	RefreshSceneCollections(true);
 
 	App()->loadAppModules();
+	DetectPortraitConflictingPlugin();
 	InitLowLatencyAudioOutputsMenu();
 
 #ifdef BROWSER_AVAILABLE
@@ -1099,6 +1100,19 @@ void OBSBasic::OBSInit()
 	 * not a layout the user chose, so it gets the default too (#5230). */
 	if (!dockLayout->Load(App()->GetUserConfig(), "BasicWindow") || dockLayout->NeedsDefaultLayout()) {
 		on_resetDocks_triggered(true);
+	}
+
+	/* Keep built-in companion dock hidden on startup when a third-party
+	 * vertical plugin (e.g. Aitum Vertical) is loaded (#7475). Also schedule
+	 * a zero-delay pass so any deferred DockLayout::Observe() restore cannot
+	 * re-show the dock. */
+	if (IsPortraitCanvasDeferredByPlugin() && portraitCanvasDock) {
+		portraitCanvasDock->setVisible(false);
+		QTimer::singleShot(0, this, [this]() {
+			if (IsPortraitCanvasDeferredByPlugin() && portraitCanvasDock) {
+				portraitCanvasDock->setVisible(false);
+			}
+		});
 	}
 
 	bool pre23Defaults = config_get_bool(App()->GetUserConfig(), "General", "Pre23Defaults");
