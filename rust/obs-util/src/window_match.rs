@@ -94,7 +94,7 @@ pub const INTERNAL_EXES_EXACT: [&[u8]; 15] = [
 pub const INTERNAL_EXES_PARTIAL: [&[u8]; 1] = [b"windowsinternal"];
 
 /// `generic_class_substrings`.
-pub const GENERIC_CLASS_SUBSTRINGS: [&[u8]; 2] = [b"Chrome", b"SDL_app"];
+pub const GENERIC_CLASS_SUBSTRINGS: [&[u8]; 3] = [b"Chrome", b"SDL_app", b"HwndWrapper["];
 
 /// The two classes `ms_window_match_is_uwp_class()` compares with.
 pub const UWP_CLASSES: [&[u8]; 2] = [

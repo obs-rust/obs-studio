@@ -76,6 +76,7 @@ bool ms_window_match_is_untitled_explorer(const char *exe, bool title_empty)
 static const char *generic_class_substrings[] = {
 	"Chrome",
 	"SDL_app",
+	"HwndWrapper[", // WPF, ends in a GUID that is new in every run
 	NULL,
 };
 

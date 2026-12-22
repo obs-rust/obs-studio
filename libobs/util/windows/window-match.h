@@ -28,9 +28,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
  *   regard to case). A NULL exe is not internal;
  * - ms_window_match_is_untitled_explorer(): explorer.exe (this exact case)
  *   with an empty title, which the list hides too;
- * - ms_window_match_is_generic_class(): a saved class containing "Chrome" or
- *   "SDL_app" (without regard to case) says little about the window, so the
- *   class priority falls back to the title;
+ * - ms_window_match_is_generic_class(): a saved class containing "Chrome",
+ *   "SDL_app" or "HwndWrapper[" (WPF; without regard to case) says little
+ *   about the window, so the class priority falls back to the title;
  * - ms_window_match_is_uwp_class(): the saved class of a UWP or WinUI 3
  *   window, which matches on its title alone;
  * - ms_window_match_rating(): how well a window matches the saved one, from
