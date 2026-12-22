@@ -1,6 +1,7 @@
 /* How the Hybrid MP4/MOV muxer builds its moof and moov boxes in memory
  * (#7454): one moof pass per fragment into a buffer it keeps, and one
  * reservation for the final moov, with the same bytes in the file as before.
+ * Also the frame times in the fragments (#7473).
  *
  * The muxer's source is built into this file with its encoder and output
  * queries sent to the stubs below, so the test needs no obs_startup() and no
@@ -246,6 +247,7 @@ struct workload {
 	int64_t frame;
 	int64_t audio;
 	int64_t gop;
+	int64_t skipped; /* a frame the encoder leaves out, or 0 */
 };
 
 static void submit(struct mp4_mux *mux, struct stub_encoder *enc, const uint8_t *data, size_t size, int64_t pts,
@@ -286,6 +288,8 @@ static void submit_frame(struct workload *w)
 	memset(data + 5, 0x33, sizeof(data) - 5);
 	submit(w->mux, &video_encoder, data, 16 + (size_t)(w->frame % 7), w->frame - 1 + offset, w->frame - 1, 60, key);
 	w->frame++;
+	if (w->skipped && w->frame == w->skipped)
+		w->frame++;
 
 	/* 1024-sample AAC frames and the PCM of the same time */
 	for (; w->audio * 1024 * 60 <= w->frame * 48000; w->audio++) {
@@ -425,6 +429,85 @@ static void data_offsets_reach_the_samples(void **state)
 	workload_end(&w);
 }
 
+/* The decode times of the video samples as a reader of the fragments gets them:
+ * each tfdt, then the durations in trun or else the default in tfhd (the trex
+ * default is 0). */
+static size_t read_video_times(const struct sink *f, int64_t *times, size_t max)
+{
+	const uint8_t *buf = f->buf;
+	size_t num = 0;
+
+	for (size_t box = 0; box + 8 <= f->num; box += rb32(buf + box)) {
+		assert_true(rb32(buf + box) >= 8);
+		if (memcmp(buf + box + 4, "moof", 4) != 0)
+			continue;
+
+		/* The video is track 1, the first traf after the mfhd. */
+		const uint8_t *tfhd = buf + box + 8 + 16 + 8;
+		assert_memory_equal(tfhd + 4, "tfhd", 4);
+		assert_int_equal(rb32(tfhd + 12), 1);
+		const uint8_t *tfdt = tfhd + rb32(tfhd);
+		assert_memory_equal(tfdt + 4, "tfdt", 4);
+		const uint8_t *trun = tfdt + rb32(tfdt);
+		assert_memory_equal(trun + 4, "trun", 4);
+
+		const uint32_t default_duration = rb32(tfhd + 8) & DEFAULT_SAMPLE_DURATION_PRESENT ? rb32(tfhd + 24)
+												   : 0;
+		const uint32_t flags = rb32(trun + 8) & 0xffffff;
+		const uint32_t count = rb32(trun + 12);
+		int64_t time = (int64_t)rb32(tfdt + 16);
+
+		/* after the data_offset and the first_sample_flags */
+		const uint8_t *sample = trun + 24;
+		for (uint32_t i = 0; i < count; i++) {
+			uint32_t duration = default_duration;
+			if (flags & SAMPLE_DURATION_PRESENT) {
+				duration = rb32(sample);
+				sample += 4;
+			}
+			sample += 8; /* size and composition offset */
+
+			assert_true(num < max);
+			times[num++] = time;
+			time += duration;
+		}
+		assert_ptr_equal(sample, trun + rb32(trun));
+	}
+	return num;
+}
+
+static void fragments_keep_the_time_of_every_frame(void **state)
+{
+	(void)state;
+	/* no frame left out, one within a fragment, and the last of a fragment */
+	const int64_t skipped[] = {0, 45, 89};
+	bool same = true;
+
+	for (size_t i = 0; i < sizeof(skipped) / sizeof(skipped[0]); i++) {
+		struct workload w;
+		int64_t submitted[150], read[150];
+		size_t wrong = 0;
+
+		workload_start(&w, MP4_SKIP_FINALISATION, FLAVOR_MP4, 30);
+		w.skipped = skipped[i];
+		for (size_t frame = 0; frame < 150; frame++) {
+			submitted[frame] = w.frame;
+			submit_frame(&w);
+		}
+		assert_true(mp4_mux_finalise(w.mux));
+
+		assert_int_equal(read_video_times(&w.file, read, 150), 150);
+		for (size_t frame = 0; frame < 150; frame++)
+			wrong += read[frame] != submitted[frame];
+		if (wrong) {
+			fprintf(stderr, "frame %d left out: %zu frames have a wrong time\n", (int)skipped[i], wrong);
+			same = false;
+		}
+		workload_end(&w);
+	}
+	assert_true(same);
+}
+
 /* ------------------------------------------------------------------------ */
 /* What building the boxes costs                                            */
 
@@ -507,6 +590,7 @@ int main(void)
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(the_file_is_unchanged),
 		cmocka_unit_test(data_offsets_reach_the_samples),
+		cmocka_unit_test(fragments_keep_the_time_of_every_frame),
 		cmocka_unit_test(a_fragment_writes_its_moof_once_without_allocating),
 		cmocka_unit_test(the_final_moov_is_reserved_once),
 	};
