@@ -124,3 +124,25 @@ fn wraps_like_c_past_byte_255() {
     let ops = vec![Op::R8; 600];
     check(data, 300, &ops).unwrap();
 }
+
+#[test]
+fn byte_reads_match_c_across_wrap_and_eof_for_every_mask() {
+    let data: Vec<u8> = (0..300u32).map(|i| (i * 7 + 3) as u8).collect();
+    let ops = [
+        Op::R8,
+        Op::ReadBits(24),
+        Op::R16,
+        Op::ReadBits(3),
+        Op::ReadBits(9),
+        Op::R8,
+    ];
+    // Includes the arbitrary (not one-hot) masks a C caller may set,
+    // and the normal mask crossing either EOF or the 255->0 wrap.
+    for len in [254, 255, 256, 300] {
+        for pos in [253, 254, 255] {
+            for mask in 0..=255 {
+                check_from(data.clone(), len, Some((pos, mask)), &ops).unwrap();
+            }
+        }
+    }
+}
