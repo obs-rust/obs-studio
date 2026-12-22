@@ -391,6 +391,7 @@ GpuFlameGraphWidget::GpuFlameGraphWidget(QWidget *parent, Backend backendIn)
 	root->addWidget(headlineLabel);
 
 	canvas = new FlameCanvas(this);
+	canvas->setObjectName("gpuFlameGraphCanvas");
 	canvas->onHover = [this](const GpuFlameGraphLayout::LayoutBar *bar) {
 		if (bar) {
 			hoverReadoutLabel->setText(
