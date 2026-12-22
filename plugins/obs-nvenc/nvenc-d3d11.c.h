@@ -309,8 +309,16 @@ bool d3d11_encode(void *data, struct encoder_texture *texture, int64_t pts, uint
 	/* ------------------------------------ */
 	/* copy to output tex                   */
 
+	uint64_t offload_fence = 0ULL;
+	bool offload_ring_ok = false;
 	if (enc->offload.active) {
 		const uint64_t t_start = os_gettime_ns();
+		video_t *video = obs_encoder_video(enc->encoder);
+		if (video) {
+			obs_gpu_offload_encoder_sync_skipped_frames(&enc->offload,
+								    video_output_get_skipped_frames(video),
+								    &enc->offload_last_skipped, t_start);
+		}
 		const HRESULT sync_hr = km->lpVtbl->AcquireSync(km, lock_key, 0);
 		if (sync_hr == (HRESULT)WAIT_TIMEOUT || sync_hr == (HRESULT)WAIT_ABANDONED) {
 			obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
@@ -318,14 +326,10 @@ bool d3d11_encode(void *data, struct encoder_texture *texture, int64_t pts, uint
 			*received_packet = false;
 			return true;
 		}
-		uint64_t fence = 0ULL;
-		const bool ring_ok = obs_gpu_offload_encoder_begin_transfer(
-			&enc->offload, pts, (uint64_t)texture->handle, t_start, NULL, &fence);
+		offload_ring_ok = obs_gpu_offload_encoder_begin_transfer(&enc->offload, pts, (uint64_t)texture->handle,
+									 t_start, NULL, &offload_fence);
 		context->lpVtbl->CopyResource(context, (ID3D11Resource *)output_tex, (ID3D11Resource *)input_tex);
 		km->lpVtbl->ReleaseSync(km, *next_key);
-		if (ring_ok) {
-			obs_gpu_offload_encoder_complete_transfer(&enc->offload, fence, os_gettime_ns());
-		}
 		deque_push_back(&enc->dts_list, &pts, sizeof(pts));
 	} else {
 		deque_push_back(&enc->dts_list, &pts, sizeof(pts));
@@ -342,6 +346,9 @@ bool d3d11_encode(void *data, struct encoder_texture *texture, int64_t pts, uint
 	NV_ENC_MAP_INPUT_RESOURCE map = {NV_ENC_MAP_INPUT_RESOURCE_VER};
 	map.registeredResource = nvtex->res;
 	if (NV_FAILED(nv.nvEncMapInputResource(enc->session, &map))) {
+		if (enc->offload.active) {
+			obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
+		}
 		return false;
 	}
 
@@ -350,5 +357,13 @@ bool d3d11_encode(void *data, struct encoder_texture *texture, int64_t pts, uint
 	/* ------------------------------------ */
 	/* do actual encode call                */
 
-	return nvenc_encode_base(enc, bs, nvtex->mapped_res, pts, packet, received_packet);
+	const bool ok = nvenc_encode_base(enc, bs, nvtex->mapped_res, pts, packet, received_packet);
+	if (ok) {
+		if (offload_ring_ok) {
+			obs_gpu_offload_encoder_complete_transfer(&enc->offload, offload_fence, os_gettime_ns());
+		}
+	} else if (enc->offload.active) {
+		obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
+	}
+	return ok;
 }

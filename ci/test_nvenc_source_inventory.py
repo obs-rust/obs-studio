@@ -27,6 +27,7 @@ class NvencSources(unittest.TestCase):
             "headers": [
                 "cuda-helpers.h",
                 "nvenc-caps-cache.h",
+                "nvenc-cuda-offload-select.h",
                 "nvenc-cuda-pool.h",
                 "nvenc-helpers.h",
                 "nvenc-internal.h",

@@ -926,9 +926,13 @@ static void *nvenc_create_internal(enum codec_type codec, obs_data_t *settings, 
 	enc->codec = codec;
 
 	if (enc->offload_cross_adapter) {
-		char src_id[32];
+		char src_id[128];
 		char dst_id[128];
-		obs_gpu_offload_format_luid_id(enc->offload_source_luid, src_id, sizeof(src_id), "primary");
+		if (enc->offload_source_id[0]) {
+			(void)snprintf(src_id, sizeof(src_id), "%s", enc->offload_source_id);
+		} else {
+			obs_gpu_offload_format_luid_id(enc->offload_source_luid, src_id, sizeof(src_id), "primary");
+		}
 		if (enc->offload_dest_id[0]) {
 			(void)snprintf(dst_id, sizeof(dst_id), "%s", enc->offload_dest_id);
 		} else {
@@ -939,10 +943,14 @@ static void *nvenc_create_internal(enum codec_type codec, obs_data_t *settings, 
 		const double fps = (voi && voi->fps_den > 0) ? ((double)voi->fps_num / (double)voi->fps_den) : 60.0;
 		const bool hdr = (enc->in_format == VIDEO_FORMAT_P010) ||
 				 obs_encoder_video_tex_active(encoder, VIDEO_FORMAT_P010);
+		const uint32_t transfer_fmt =
+			enc->non_texture ? obs_gpu_offload_pixel_format_from_video(enc->in_format)
+					 : (hdr ? OBS_GPU_OFFLOAD_FORMAT_P010 : OBS_GPU_OFFLOAD_FORMAT_NV12);
 		const char *policy = settings ? obs_data_get_string(settings, "gpu_offload_policy") : "auto";
-		obs_gpu_offload_encoder_start(&enc->offload, "obs-nvenc", src_id, dst_id, enc->offload_transport,
-					      enc->cx, enc->cy, fps, hdr, policy,
-					      OBS_GPU_OFFLOAD_DEFAULT_RING_CAPACITY);
+		enc->offload_last_skipped = video ? video_output_get_skipped_frames(video) : 0u;
+		obs_gpu_offload_encoder_start_with_format(&enc->offload, "obs-nvenc", src_id, dst_id,
+							  enc->offload_transport, enc->cx, enc->cy, fps, transfer_fmt,
+							  policy, OBS_GPU_OFFLOAD_DEFAULT_RING_CAPACITY);
 	}
 
 	return enc;
@@ -966,7 +974,10 @@ static void *nvenc_create_base(enum codec_type codec, obs_data_t *settings, obs_
 	const int gpu = (int)obs_data_get_int(settings, "device");
 	const bool gpu_set = obs_data_has_user_value(settings, "device");
 	const uint64_t offload_luid = (uint64_t)obs_data_get_int(settings, "gpu_offload_luid");
-	const bool offload_enabled = obs_data_get_bool(settings, "gpu_offload_enabled") || (offload_luid != 0ULL);
+	const char *offload_dev = obs_data_get_string(settings, "gpu_offload_device");
+	const bool offload_dev_set = offload_dev && *offload_dev;
+	const bool offload_enabled = obs_data_get_bool(settings, "gpu_offload_enabled") || (offload_luid != 0ULL) ||
+				     offload_dev_set;
 #ifndef _WIN32
 	const bool force_tex = obs_data_get_bool(settings, "force_cuda_tex");
 #else
@@ -976,7 +987,7 @@ static void *nvenc_create_base(enum codec_type codec, obs_data_t *settings, obs_
 	const bool cpu_scaling = obs_encoder_scaling_enabled(encoder) && !obs_encoder_gpu_scaling_enabled(encoder);
 	const bool gpu_tex_active = obs_encoder_video_tex_active(encoder, VIDEO_FORMAT_NV12) ||
 				    obs_encoder_video_tex_active(encoder, VIDEO_FORMAT_P010);
-	const bool cross_gpu_requested = (gpu_set && gpu != -1) || (offload_luid != 0ULL);
+	const bool cross_gpu_requested = (gpu_set && gpu != -1) || (offload_luid != 0ULL) || offload_dev_set;
 
 	if (texture && cross_gpu_requested && !force_tex) {
 		struct obs_gpu_offload_route_inputs route_in = {
@@ -988,10 +999,16 @@ static void *nvenc_create_base(enum codec_type codec, obs_data_t *settings, obs_
 			.target_adapter_valid = true,
 		};
 		if (obs_gpu_offload_decide_encoder_route(&route_in) == OBS_GPU_OFFLOAD_ROUTE_ASYNC_RING) {
-			blog(LOG_INFO,
-			     "[obs-nvenc] secondary GPU offload active (LUID 0x%" PRIx64
-			     "), keeping texture/offload path",
-			     offload_luid);
+			if (offload_dev_set) {
+				blog(LOG_INFO,
+				     "[obs-nvenc] secondary GPU offload active (device '%s'), keeping texture/offload path",
+				     offload_dev);
+			} else {
+				blog(LOG_INFO,
+				     "[obs-nvenc] secondary GPU offload active (LUID 0x%" PRIx64
+				     "), keeping texture/offload path",
+				     offload_luid);
+			}
 		} else {
 			blog(LOG_INFO, "[obs-nvenc] different GPU selected by user, falling back "
 				       "to non-texture encoder");
@@ -1080,6 +1097,14 @@ static void nvenc_destroy(void *data)
 {
 	struct nvenc_data *enc = data;
 
+	if (enc->offload.active && enc->encoder) {
+		video_t *video = obs_encoder_video(enc->encoder);
+		if (video) {
+			obs_gpu_offload_encoder_sync_skipped_frames(&enc->offload,
+								    video_output_get_skipped_frames(video),
+								    &enc->offload_last_skipped, os_gettime_ns());
+		}
+	}
 	obs_gpu_offload_encoder_stop(&enc->offload, "obs-nvenc");
 
 	if (enc->encode_started) {
