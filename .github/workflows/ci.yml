@@ -80,17 +80,16 @@ jobs:
       actions: write
       contents: read
 
-  # Forge pool routing (forge-ci/gh-runner docs/pool.md), the same selector as
-  # FastLED, soldr, clud, ghd and bosn. On merge_group, pool-select reads the
-  # tokenless pool status at signal.forge-ci.com/v1/pool and publishes
-  # vars.FORGE_POOL_LABELS (e.g. ["self-hosted","forge-pool","obs-ubuntu-2604"])
-  # only when the variable is set and at least FORGE_POOL_MIN_IDLE (default 1)
-  # matching runners are idle or a Dell dispatcher has room to start one (the
-  # obs-rust lane is at floor 0: the queued job makes the dispatcher start a
-  # runner, forge-ci/gh-runner#67). Every other case, and any selector error, leaves
-  # heavy-labels empty, which keeps every heavy job hosted. Same-repo PRs
-  # select the same way; fork PRs skip the job (hosted); push, schedule and
-  # manual runs stay hosted. The job runs on the org's forge-quick admin runners (ephemeral,
+  # Forge pool routing (forge-ci/gh-runner docs/pool.md). On merge_group and
+  # same-repo PRs, ci/select_forge_pool.py reads the tokenless pool status at
+  # signal.forge-ci.com/v1/pool and publishes vars.FORGE_POOL_LABELS (e.g.
+  # ["self-hosted","forge-pool","obs-ubuntu-2604"]) whenever the variable is
+  # set and at least one fresh, unheld Dell dispatcher host advertises those
+  # labels (the per-host governor only grants room/spare once demand queues, so
+  # checking spare >= 1 deadlocks idle floor-0 lanes). Every other case, and
+  # any probe error, leaves heavy-labels empty, which keeps every heavy job
+  # hosted. Fork PRs skip the job (hosted); push, schedule and manual runs stay
+  # hosted. The job runs on the org's forge-quick admin runners (ephemeral,
   # 120 s, 256 MiB, 0.5 CPU, no Docker or LAN) so the decision never waits in
   # the hosted queue (#5376). Kill switches: unset FORGE_POOL_LABELS (heavy
   # jobs hosted), unset FORGE_QUICK_LABELS (this job on ubuntu-latest).
@@ -101,26 +100,37 @@ jobs:
   # success() (!cancelled()/always()) or needs pool labels itself.
   select-mq-runner:
     name: Select Merge Queue Runner
-    permissions: {}
+    permissions:
+      contents: read
     # Same-repo PRs use the pool too (operator, 2026-11-28); fork PRs never
     # reach self-hosted runners. Push, schedule and manual runs stay hosted.
     if: vars.FORGE_POOL_LABELS != '' && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 2
     outputs:
-      # Labels only when pool-select chose the pool; empty (hosted) otherwise.
+      # Labels only when the selector chose the pool; empty (hosted) otherwise.
       heavy-labels: ${{ steps.select.outputs.pool == 'true' && steps.select.outputs.runs-on || '' }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: tree:0
+          sparse-checkout: ci
+          persist-credentials: false
+      - name: Set Up uv 🐍
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.7"
+          save-cache: ${{ github.ref == 'refs/heads/master' }}
+          enable-cache: false
       - name: Select Pool or Hosted
         id: select
         continue-on-error: true
         if: (github.event_name == 'merge_group' || github.event_name == 'pull_request') && vars.FORGE_POOL_LABELS != ''
-        uses: forge-ci/ci.yml/actions/pool-select@82945f807590d469a2833f2a421a0a7861bc37d1 # ci.yml#564: signal source, counts Dell dispatcher room (gh-runner#67)
-        with:
-          source: signal
-          labels: ${{ vars.FORGE_POOL_LABELS }}
-          fallback: ubuntu-26.04
-          min-idle: ${{ vars.FORGE_POOL_MIN_IDLE || '1' }}
+        env:
+          FORGE_POOL_LABELS: ${{ vars.FORGE_POOL_LABELS }}
+          FORGE_ORG: ${{ github.repository_owner }}
+          FORGE_FALLBACK: ubuntu-26.04
+        run: uv run --no-project ci/select_forge_pool.py
 
   # When master moves, GitHub starts a new queue run per queued PR, but a
   # queue ref carries the base commit, so the concurrency group above never

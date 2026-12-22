@@ -388,12 +388,12 @@ class CiScopeTest(unittest.TestCase):
         self.assertIn("runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}", probe)
         self.assertIn("if: vars.FORGE_POOL_LABELS != '' && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && ", probe)
         self.assertIn("!cancelled()", blocks["build-project"].split("    uses:", 1)[0])
-        # pool-select (tokenless signal source) asks only on merge_group with
-        # FORGE_POOL_LABELS set; anything else publishes empty heavy-labels.
-        self.assertIn("permissions: {}", probe)
+        # select_forge_pool.py (tokenless Signal health check) asks only on
+        # merge_group and same-repo PRs with FORGE_POOL_LABELS set; anything
+        # else publishes empty heavy-labels.
+        self.assertIn("permissions:\n      contents: read", probe)
         self.assertIn("if: (github.event_name == 'merge_group' || github.event_name == 'pull_request') && vars.FORGE_POOL_LABELS != ''", probe)
-        self.assertRegex(probe, r"uses: forge-ci/ci\.yml/actions/pool-select@[0-9a-f]{40} ")
-        self.assertIn("source: signal", probe)
+        self.assertIn("run: uv run --no-project ci/select_forge_pool.py", probe)
         self.assertIn(
             "heavy-labels: ${{ steps.select.outputs.pool == 'true' && steps.select.outputs.runs-on || '' }}", probe)
         for legacy in ("MQ_RUNNER_LABELS", "MQ_PROBE_APP_ID", "DELL_PR_ROUTING", "run_base_runner_selector"):
