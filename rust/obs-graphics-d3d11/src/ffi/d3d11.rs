@@ -11,9 +11,10 @@
 
 use std::ffi::{CStr, c_int, c_void};
 
+use super::blend::BlendState;
 use super::dxgi;
 // SAFETY: Graphics lifecycle constants from exports.rs — fixed C codes for create/destroy results.
-use super::exports::{GS_ERROR_NOT_SUPPORTED, GS_SUCCESS, gs_device_t};
+use super::exports::{GS_ERROR_NOT_SUPPORTED, GS_SUCCESS, gs_device_t, gs_vertbuffer_t};
 
 /// C's `featureLevels` array (`d3d11-subsystem.cpp.hpp:280-284`), in the
 /// order C lists them; `D3D11CreateDevice` picks the first one the adapter
@@ -40,7 +41,7 @@ const D3D11_SDK_VERSION: u32 = 7;
 const SLOT_CLEAR_STATE: usize = 110;
 
 /// `LOG_ERROR` (`libobs/util/base.h:48`).
-const LOG_ERROR: c_int = 100;
+pub(crate) const LOG_ERROR: c_int = 100;
 
 #[link(name = "d3d11")]
 unsafe extern "system" {
@@ -60,9 +61,10 @@ unsafe extern "system" {
 
 /// The state behind a `gs_device_t` handle: the COM references the C
 /// `gs_device` holds (its destructor releases them in reverse declaration
-/// order) plus the adapter index C stores as `adpIdx`
+/// order), the adapter index C stores as `adpIdx`
 /// (`d3d11-subsystem.hpp:963-968`), which the device-loss rebuild path
-/// reads (`d3d11-rebuild.cpp.hpp:500`).
+/// reads (`d3d11-rebuild.cpp.hpp:500`), and the vertex-buffer and blend
+/// state the boot-path exports keep (`d3d11-subsystem.hpp:972-1010`).
 pub(crate) struct DeviceState {
     pub(crate) factory: *mut c_void,
     pub(crate) adapter: *mut c_void,
@@ -72,6 +74,27 @@ pub(crate) struct DeviceState {
     // the device-loss rebuild slice will read this later. Using #[expect] ensures stale-expectation warnings appear if left unread too long.
     #[expect(dead_code, reason = "the device-loss rebuild slice reads it")]
     pub(crate) adapter_idx: u32,
+    /// C's `curVertexBuffer`: the buffer `device_load_vertexbuffer` last
+    /// stored.
+    pub(crate) cur_vertex_buffer: *mut gs_vertbuffer_t,
+    /// C's `lastVertexBuffer`: the buffer the last draw bound; only
+    /// `gs_vertexbuffer_destroy` clears it in this slice.
+    pub(crate) last_vertex_buffer: *mut gs_vertbuffer_t,
+    /// C's `blendState` (`d3d11-subsystem.hpp:848-876`).
+    pub(crate) blend_state: BlendState,
+    /// C's `blendStateChanged`, set by the blend setters (the writes count
+    /// as uses); the draw slice consumes it to rebuild the blend state.
+    pub(crate) blend_state_changed: bool,
+}
+
+/// The state behind a live `gs_device_t` handle.
+///
+/// # Safety
+/// `device` is a live handle from `create` that `destroy` has not freed.
+pub(crate) unsafe fn state<'a>(device: *mut gs_device_t) -> &'a mut DeviceState {
+    // SAFETY: per the caller's contract the handle came from `create`'s
+    // `Box::into_raw` and is not freed yet.
+    unsafe { &mut *device.cast::<DeviceState>() }
 }
 
 /// `device_create`'s body: C's `gs_device` constructor
@@ -160,6 +183,10 @@ pub(crate) unsafe fn create(p_device: *mut *mut gs_device_t, adapter: u32) -> c_
             device,
             context,
             adapter_idx: adapter,
+            cur_vertex_buffer: std::ptr::null_mut(),
+            last_vertex_buffer: std::ptr::null_mut(),
+            blend_state: BlendState::default(),
+            blend_state_changed: true,
         }))
         .cast()
     };

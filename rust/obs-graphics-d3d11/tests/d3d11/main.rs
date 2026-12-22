@@ -12,8 +12,10 @@
 //! The DLL is the shipped artifact anyway.
 
 mod adapters;
+mod boot_path;
 mod device_lifecycle;
 mod identity;
+mod pure;
 mod surface;
 
 /// Runs `body` in a child test process: a `todo!()` or panic inside an

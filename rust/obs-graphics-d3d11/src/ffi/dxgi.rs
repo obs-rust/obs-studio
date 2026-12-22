@@ -8,7 +8,7 @@
 //! `DXGI_ADAPTER_DESC` - the description C reads here - not `GetDesc1` /
 //! `DXGI_ADAPTER_DESC1`.
 
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{CStr, c_char, c_int, c_void};
 use std::sync::OnceLock;
 
 #[repr(C)]
@@ -94,6 +94,19 @@ unsafe extern "system" {
     ) -> i32;
 }
 
+/// "obs.dll\0" in UTF-16: the production core's name
+/// (`cmake/cross/CMakeLists.txt:279`, `OUTPUT_NAME obs`).
+const OBS_DLL: [u16; 8] = [
+    b'o' as u16,
+    b'b' as u16,
+    b's' as u16,
+    b'.' as u16,
+    b'd' as u16,
+    b'l' as u16,
+    b'l' as u16,
+    0,
+];
+
 /// `blog`'s type, as obs-core declares it (`rust/obs-core/src/ffi/
 /// module_load_core.rs:79`). cdecl: `EXPORT` is `__declspec(dllexport)` with
 /// no calling convention (`libobs/util/c99defs.h:49`).
@@ -109,33 +122,33 @@ pub(crate) fn blog() -> Option<Blog> {
 }
 
 fn resolve_blog() -> Option<Blog> {
-    // "obs.dll\0" in UTF-16: the production core's name
-    // (`cmake/cross/CMakeLists.txt:279`, `OUTPUT_NAME obs`).
-    const OBS_DLL: [u16; 8] = [
-        b'o' as u16,
-        b'b' as u16,
-        b's' as u16,
-        b'.' as u16,
-        b'd' as u16,
-        b'l' as u16,
-        b'l' as u16,
-        0,
-    ];
-    // SAFETY: NUL-terminated UTF-16 module name; null when the core is not
-    // loaded, the standalone-test case.
-    let module = unsafe { GetModuleHandleW(OBS_DLL.as_ptr()) };
-    if module.is_null() {
-        return None;
-    }
-    // SAFETY: `module` is a live module handle; "blog" is NUL-terminated ASCII.
-    let proc = unsafe { GetProcAddress(module, c"blog".as_ptr().cast()) };
-    if proc.is_null() {
-        return None;
-    }
+    let proc = core_symbol(c"blog")?;
     // SAFETY: `blog` is `void blog(int, const char *, ...)` as exported
     // (libobs/util/base.h:91), and a function pointer and this raw pointer
     // have the same representation.
     Some(unsafe { std::mem::transmute::<*const c_void, Blog>(proc) })
+}
+
+/// Resolves an export of the core: `obs.dll` when it is loaded (production),
+/// otherwise the main executable (`GetModuleHandleW(NULL)`), which is where
+/// the test binary exports `bfree` (`/EXPORT:bfree` on `obs-tests-graphics`).
+/// `None` when neither module exports `name`.
+pub(crate) fn core_symbol(name: &CStr) -> Option<*const c_void> {
+    // SAFETY: NUL-terminated UTF-16 module name; NULL when the core is not
+    // loaded, the standalone-test case.
+    let core = unsafe { GetModuleHandleW(OBS_DLL.as_ptr()) };
+    let module = if core.is_null() {
+        // SAFETY: NULL asks for the main executable's module handle.
+        unsafe { GetModuleHandleW(std::ptr::null()) }
+    } else {
+        core
+    };
+    if module.is_null() {
+        return None;
+    }
+    // SAFETY: `module` is a live module handle; `name` is NUL-terminated.
+    let proc = unsafe { GetProcAddress(module, name.as_ptr().cast()) };
+    if proc.is_null() { None } else { Some(proc) }
 }
 
 /// The vtable entry at `slot` of COM object `object`.
