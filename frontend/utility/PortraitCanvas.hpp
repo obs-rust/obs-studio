@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 
 enum class CanvasOrientation : int {
@@ -15,13 +16,119 @@ enum class PortraitFitMode : int {
 	Fit = 1,
 };
 
+enum class CompanionRecordTrigger : uint32_t {
+	None = 0,
+	Manual = 1u << 0,
+	LinkedMainStream = 1u << 1,
+	LinkedMainRecord = 1u << 2,
+};
+
 struct PortraitCanvasConfig {
 	bool enabled = false;
-	bool simultaneousRecording = true;
+	bool recordWithMainRecord = true;
+	bool recordWithMainStream = false;
 	PortraitFitMode fitMode = PortraitFitMode::Fill;
 	uint32_t baseWidth = 0;
 	uint32_t baseHeight = 0;
 };
+
+struct CompanionRecordState {
+	bool active = false;
+	bool manual = false;
+	bool linkedByMainStream = false;
+	bool linkedByMainRecord = false;
+
+	bool IsLinked() const noexcept { return active && !manual && (linkedByMainStream || linkedByMainRecord); }
+
+	bool OnManualStart(const PortraitCanvasConfig &cfg) noexcept
+	{
+		if (!cfg.enabled || active) {
+			return false;
+		}
+		manual = true;
+		return true;
+	}
+
+	bool OnMainStreamStart(const PortraitCanvasConfig &cfg) noexcept
+	{
+		if (!cfg.enabled || !cfg.recordWithMainStream) {
+			return false;
+		}
+		linkedByMainStream = true;
+		return !active;
+	}
+
+	bool OnMainStreamStop() noexcept
+	{
+		if (!linkedByMainStream) {
+			return false;
+		}
+		linkedByMainStream = false;
+		return active && !manual && !linkedByMainRecord;
+	}
+
+	bool OnMainRecordStart(const PortraitCanvasConfig &cfg) noexcept
+	{
+		if (!cfg.enabled || !cfg.recordWithMainRecord) {
+			return false;
+		}
+		linkedByMainRecord = true;
+		return !active;
+	}
+
+	bool OnMainRecordStop() noexcept
+	{
+		if (!linkedByMainRecord) {
+			return false;
+		}
+		linkedByMainRecord = false;
+		return active && !manual && !linkedByMainStream;
+	}
+
+	void MarkStarted() noexcept { active = true; }
+
+	void MarkStartFailed(CompanionRecordTrigger failedTrigger) noexcept
+	{
+		switch (failedTrigger) {
+		case CompanionRecordTrigger::Manual:
+			manual = false;
+			break;
+		case CompanionRecordTrigger::LinkedMainStream:
+			linkedByMainStream = false;
+			break;
+		case CompanionRecordTrigger::LinkedMainRecord:
+			linkedByMainRecord = false;
+			break;
+		case CompanionRecordTrigger::None:
+			break;
+		}
+		if (!active) {
+			manual = false;
+			linkedByMainStream = false;
+			linkedByMainRecord = false;
+		}
+	}
+
+	void Reset() noexcept
+	{
+		active = false;
+		manual = false;
+		linkedByMainStream = false;
+		linkedByMainRecord = false;
+	}
+};
+
+inline bool MigratePortraitRecordWithMainRecord(bool hasNewKey, bool newValue, bool hasLegacyKey,
+						bool legacyValue) noexcept
+{
+	if (hasNewKey) {
+		return newValue;
+	}
+	if (hasLegacyKey) {
+		return legacyValue;
+	}
+	return true;
+}
 
 struct CompanionCanvasDimensions {
 	uint32_t baseWidth = 1080;
@@ -124,6 +231,50 @@ inline std::string CompanionRecordingPath(const std::string &mainPath, CanvasOri
 		return mainPath.substr(0, dot) + suffix + mainPath.substr(dot);
 	}
 	return mainPath + suffix;
+}
+
+inline std::string CompanionStandaloneRecordingPath(const std::string &directory, const std::string &baseFilename,
+						    const std::string &extension,
+						    CanvasOrientation companionOrientation)
+{
+	if (directory.empty() || baseFilename.empty()) {
+		return {};
+	}
+	const char sep = (directory.find('\\') != std::string::npos && directory.find('/') == std::string::npos) ? '\\'
+														 : '/';
+	std::string joined = directory;
+	if (joined.back() != '/' && joined.back() != '\\') {
+		joined.push_back(sep);
+	}
+	joined += baseFilename;
+	if (!extension.empty()) {
+		if (extension.front() != '.') {
+			joined.push_back('.');
+		}
+		joined += extension;
+	}
+	return CompanionRecordingPath(joined, companionOrientation);
+}
+
+inline std::string FormatCompanionRecordTime(int totalSeconds, bool paused, bool linked)
+{
+	const int clamped = totalSeconds < 0 ? 0 : totalSeconds;
+	const int sec = clamped % 60;
+	const int totalMin = clamped / 60;
+	const int min = totalMin % 60;
+	const int hr = totalMin / 60;
+
+	char buf[32];
+	std::snprintf(buf, sizeof(buf), "%02d:%02d:%02d", hr, min, sec);
+	std::string out(buf);
+	if (paused && linked) {
+		out += " (PAUSED, Linked)";
+	} else if (paused) {
+		out += " (PAUSED)";
+	} else if (linked) {
+		out += " (Linked)";
+	}
+	return out;
 }
 
 inline CompanionBoundsLayout CompanionItemBounds(uint32_t companionW, uint32_t companionH, PortraitFitMode fitMode)

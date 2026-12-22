@@ -94,10 +94,18 @@ void OBSBasic::LoadPortraitCanvasConfig()
 	PortraitCanvasConfig cfg;
 	if (activeConfiguration) {
 		cfg.enabled = config_get_bool(activeConfiguration, "PortraitCanvas", "Enabled");
-		if (config_has_user_value(activeConfiguration, "PortraitCanvas", "SimultaneousRecording")) {
-			cfg.simultaneousRecording =
-				config_get_bool(activeConfiguration, "PortraitCanvas", "SimultaneousRecording");
-		}
+		const bool hasNewRec =
+			config_has_user_value(activeConfiguration, "PortraitCanvas", "RecordWithMainRecord");
+		const bool newRecVal = hasNewRec &&
+				       config_get_bool(activeConfiguration, "PortraitCanvas", "RecordWithMainRecord");
+		const bool hasLegacyRec =
+			config_has_user_value(activeConfiguration, "PortraitCanvas", "SimultaneousRecording");
+		const bool legacyRecVal =
+			hasLegacyRec && config_get_bool(activeConfiguration, "PortraitCanvas", "SimultaneousRecording");
+		cfg.recordWithMainRecord =
+			MigratePortraitRecordWithMainRecord(hasNewRec, newRecVal, hasLegacyRec, legacyRecVal);
+		cfg.recordWithMainStream =
+			config_get_bool(activeConfiguration, "PortraitCanvas", "RecordWithMainStream");
 		cfg.fitMode = PortraitFitModeFromSaved(
 			static_cast<int>(config_get_int(activeConfiguration, "PortraitCanvas", "FitMode")));
 		cfg.baseWidth = static_cast<uint32_t>(config_get_uint(activeConfiguration, "PortraitCanvas", "BaseCX"));
@@ -113,8 +121,12 @@ void OBSBasic::SavePortraitCanvasConfig()
 		return;
 	}
 	config_set_bool(activeConfiguration, "PortraitCanvas", "Enabled", portraitCanvasConfig.enabled);
+	config_set_bool(activeConfiguration, "PortraitCanvas", "RecordWithMainRecord",
+			portraitCanvasConfig.recordWithMainRecord);
 	config_set_bool(activeConfiguration, "PortraitCanvas", "SimultaneousRecording",
-			portraitCanvasConfig.simultaneousRecording);
+			portraitCanvasConfig.recordWithMainRecord);
+	config_set_bool(activeConfiguration, "PortraitCanvas", "RecordWithMainStream",
+			portraitCanvasConfig.recordWithMainStream);
 	config_set_int(activeConfiguration, "PortraitCanvas", "FitMode",
 		       static_cast<int64_t>(portraitCanvasConfig.fitMode));
 	config_set_uint(activeConfiguration, "PortraitCanvas", "BaseCX", portraitCanvasConfig.baseWidth);
@@ -147,15 +159,26 @@ void OBSBasic::InitPortraitCanvasDock()
 	portraitInfoLabel->setAlignment(Qt::AlignCenter);
 	layout->addWidget(portraitInfoLabel);
 
+	portraitRecordButton = new QPushButton(QTStr("Basic.PortraitCanvas.StartRecording"), container);
+	portraitRecordButton->setObjectName(QStringLiteral("portraitRecordButton"));
+	portraitRecordButton->setCheckable(true);
+	connect(portraitRecordButton.data(), &QPushButton::clicked, this, [this]() { ToggleCompanionRecording(); });
+	layout->addWidget(portraitRecordButton);
+
 	portraitEnableCheck = new QCheckBox(QTStr("Basic.PortraitCanvas.Enable"), container);
 	connect(portraitEnableCheck.data(), &QCheckBox::toggled, this,
 		[this](bool checked) { SetPortraitCanvasEnabled(checked); });
 	layout->addWidget(portraitEnableCheck);
 
-	portraitRecordCheck = new QCheckBox(QTStr("Basic.PortraitCanvas.SimultaneousRecording"), container);
-	connect(portraitRecordCheck.data(), &QCheckBox::toggled, this,
-		[this](bool checked) { SetPortraitSimultaneousRecording(checked); });
-	layout->addWidget(portraitRecordCheck);
+	portraitRecordWithStreamCheck = new QCheckBox(QTStr("Basic.PortraitCanvas.RecordWithMainStream"), container);
+	connect(portraitRecordWithStreamCheck.data(), &QCheckBox::toggled, this,
+		[this](bool checked) { SetPortraitRecordWithMainStream(checked); });
+	layout->addWidget(portraitRecordWithStreamCheck);
+
+	portraitRecordWithRecordCheck = new QCheckBox(QTStr("Basic.PortraitCanvas.RecordWithMainRecord"), container);
+	connect(portraitRecordWithRecordCheck.data(), &QCheckBox::toggled, this,
+		[this](bool checked) { SetPortraitRecordWithMainRecord(checked); });
+	layout->addWidget(portraitRecordWithRecordCheck);
 
 	QHBoxLayout *fitRow = new QHBoxLayout();
 	fitRow->setContentsMargins(0, 0, 0, 0);
@@ -244,7 +267,7 @@ static OBSCanvas FindExistingCompanionCanvas(const std::vector<OBS::Canvas> &can
 
 void OBSBasic::SetPortraitCanvasEnabled(bool enabled)
 {
-	if (outputHandler && outputHandler->RecordingActive()) {
+	if (outputHandler && outputHandler->CompanionRecordingActive()) {
 		UpdatePortraitCanvasDockUI();
 		return;
 	}
@@ -304,13 +327,108 @@ void OBSBasic::SetPortraitFitMode(PortraitFitMode mode)
 	UpdatePortraitCanvasDockUI();
 }
 
-void OBSBasic::SetPortraitSimultaneousRecording(bool enabled)
+void OBSBasic::SetPortraitRecordWithMainStream(bool enabled)
 {
-	if (portraitCanvasConfig.simultaneousRecording == enabled) {
+	if (portraitCanvasConfig.recordWithMainStream == enabled) {
 		return;
 	}
-	portraitCanvasConfig.simultaneousRecording = enabled;
+	portraitCanvasConfig.recordWithMainStream = enabled;
 	SavePortraitCanvasConfig();
+	UpdatePortraitCanvasDockUI();
+}
+
+void OBSBasic::SetPortraitRecordWithMainRecord(bool enabled)
+{
+	if (portraitCanvasConfig.recordWithMainRecord == enabled) {
+		return;
+	}
+	portraitCanvasConfig.recordWithMainRecord = enabled;
+	SavePortraitCanvasConfig();
+	UpdatePortraitCanvasDockUI();
+}
+
+void OBSBasic::ToggleCompanionRecording()
+{
+	if (!outputHandler) {
+		UpdatePortraitCanvasDockUI();
+		return;
+	}
+	if (outputHandler->CompanionRecordingActive()) {
+		outputHandler->StopCompanionRecording(false);
+		UpdatePortraitCanvasDockUI();
+		return;
+	}
+	if (!portraitCanvasConfig.enabled) {
+		UpdatePortraitCanvasDockUI();
+		return;
+	}
+	if (disableOutputsRef) {
+		LogOutputStartRefused("Companion Recording");
+		UpdatePortraitCanvasDockUI();
+		return;
+	}
+	if (!OutputPathValid()) {
+		OutputPathInvalidMessage();
+		UpdatePortraitCanvasDockUI();
+		return;
+	}
+	if (LowDiskSpace(RECORD_DISK_CHECK_START)) {
+		DiskSpaceMessage();
+		UpdatePortraitCanvasDockUI();
+		return;
+	}
+	outputHandler->StartCompanionRecording({}, CompanionRecordTrigger::Manual);
+	UpdatePortraitCanvasDockUI();
+}
+
+void OBSBasic::OnCompanionRecordingStarted(obs_output_t *output, bool linked)
+{
+	if (ui && ui->statusbar) {
+		ui->statusbar->CompanionRecordingStarted(output, linked);
+	}
+	OnActivate();
+	UpdatePortraitCanvasDockUI();
+}
+
+void OBSBasic::OnCompanionRecordingStopped(obs_output_t *stoppingOutput, int code, QString last_error)
+{
+	std::string savedPath;
+	if (outputHandler && !outputHandler->FinalizeCompanionRecordingStop(stoppingOutput, code, savedPath)) {
+		return;
+	}
+
+	if (ui && ui->statusbar) {
+		ui->statusbar->CompanionRecordingStopped();
+	}
+
+	if (code != OBS_OUTPUT_SUCCESS) {
+		QString reason = last_error.isEmpty() ? QTStr("Output.StartFailedGeneric") : last_error;
+		ShowStatusBarMessage(QTStr("Basic.PortraitCanvas.RecordFailed").arg(reason));
+	} else if (!savedPath.empty()) {
+		const QString pathStr = QT_UTF8(savedPath.c_str());
+		ShowStatusBarMessage(QTStr("Basic.PortraitCanvas.RecordSavedTo").arg(pathStr));
+		AutoRemux(pathStr, true);
+	}
+
+	OnDeactivate();
+	UpdatePortraitCanvasDockUI();
+}
+
+void OBSBasic::OnCompanionRecordingFailed(const QString &reason)
+{
+	ShowStatusBarMessage(QTStr("Basic.PortraitCanvas.RecordFailed").arg(reason));
+	UpdatePortraitCanvasDockUI();
+}
+
+void OBSBasic::OnCompanionRecordingPaused(bool paused)
+{
+	if (ui && ui->statusbar) {
+		if (paused) {
+			ui->statusbar->CompanionRecordingPaused();
+		} else {
+			ui->statusbar->CompanionRecordingUnpaused();
+		}
+	}
 	UpdatePortraitCanvasDockUI();
 }
 
@@ -407,7 +525,8 @@ void OBSBasic::UpdatePortraitCanvasSource()
 	obs_canvas_set_channel(canvas, 0, obs_scene_get_source(portraitMirrorScene));
 }
 
-static QString FormatPortraitCanvasStatus(obs_canvas_t *canvas, CanvasOrientation orient, bool companionRecActive)
+static QString FormatPortraitCanvasStatus(obs_canvas_t *canvas, CanvasOrientation orient, bool companionRecActive,
+					  bool companionRecLinked)
 {
 	obs_video_info ovi = {};
 	if (!canvas || !obs_canvas_get_video_info(canvas, &ovi) || ovi.base_width == 0 || ovi.base_height == 0) {
@@ -416,25 +535,44 @@ static QString FormatPortraitCanvasStatus(obs_canvas_t *canvas, CanvasOrientatio
 	QString text =
 		QString("%1: %2x%3").arg(QT_UTF8(CompanionCanvasName(orient))).arg(ovi.base_width).arg(ovi.base_height);
 	if (companionRecActive) {
-		text += QStringLiteral("  [REC]");
+		text += companionRecLinked ? QStringLiteral("  [REC · Linked]") : QStringLiteral("  [REC]");
 	}
 	return text;
 }
 
 void OBSBasic::UpdatePortraitCanvasDockUI()
 {
-	const bool recActive = outputHandler && outputHandler->RecordingActive();
 	const bool companionRecActive = outputHandler && outputHandler->CompanionRecordingActive();
+	const bool companionRecLinked = outputHandler && outputHandler->CompanionRecordingLinked();
 
+	if (portraitRecordButton) {
+		QSignalBlocker block(portraitRecordButton);
+		portraitRecordButton->setChecked(companionRecActive);
+		portraitRecordButton->setEnabled(portraitCanvasConfig.enabled);
+		if (portraitCompanionOrientation == CanvasOrientation::Landscape) {
+			portraitRecordButton->setText(companionRecActive
+							      ? QTStr("Basic.PortraitCanvas.StopLandscapeRecording")
+							      : QTStr("Basic.PortraitCanvas.StartLandscapeRecording"));
+		} else {
+			portraitRecordButton->setText(companionRecActive
+							      ? QTStr("Basic.PortraitCanvas.StopRecording")
+							      : QTStr("Basic.PortraitCanvas.StartRecording"));
+		}
+	}
 	if (portraitEnableCheck) {
 		QSignalBlocker block(portraitEnableCheck);
 		portraitEnableCheck->setChecked(portraitCanvasConfig.enabled);
-		portraitEnableCheck->setEnabled(!recActive);
+		portraitEnableCheck->setEnabled(!companionRecActive);
 	}
-	if (portraitRecordCheck) {
-		QSignalBlocker block(portraitRecordCheck);
-		portraitRecordCheck->setChecked(portraitCanvasConfig.simultaneousRecording);
-		portraitRecordCheck->setEnabled(portraitCanvasConfig.enabled && !recActive);
+	if (portraitRecordWithStreamCheck) {
+		QSignalBlocker block(portraitRecordWithStreamCheck);
+		portraitRecordWithStreamCheck->setChecked(portraitCanvasConfig.recordWithMainStream);
+		portraitRecordWithStreamCheck->setEnabled(portraitCanvasConfig.enabled);
+	}
+	if (portraitRecordWithRecordCheck) {
+		QSignalBlocker block(portraitRecordWithRecordCheck);
+		portraitRecordWithRecordCheck->setChecked(portraitCanvasConfig.recordWithMainRecord);
+		portraitRecordWithRecordCheck->setEnabled(portraitCanvasConfig.enabled);
 	}
 	if (portraitFitCombo) {
 		QSignalBlocker block(portraitFitCombo);
@@ -446,7 +584,13 @@ void OBSBasic::UpdatePortraitCanvasDockUI()
 	}
 	if (portraitInfoLabel) {
 		OBSCanvas canvas = GetPortraitCanvas();
-		portraitInfoLabel->setText(
-			FormatPortraitCanvasStatus(canvas, portraitCompanionOrientation, companionRecActive));
+		portraitInfoLabel->setText(FormatPortraitCanvasStatus(canvas, portraitCompanionOrientation,
+								      companionRecActive, companionRecLinked));
+	}
+	if (ui && ui->statusbar) {
+		const QString label = portraitCompanionOrientation == CanvasOrientation::Landscape
+					      ? QTStr("Basic.StatusBar.CompanionLandscape")
+					      : QTStr("Basic.StatusBar.CompanionVertical");
+		ui->statusbar->SetCompanionCanvasVisible(portraitCanvasConfig.enabled, label);
 	}
 }

@@ -1010,7 +1010,7 @@ bool SimpleOutput::StartRecording()
 		return false;
 	}
 
-	StartCompanionRecording(lastRecordingPath);
+	StartCompanionRecording(lastRecordingPath, CompanionRecordTrigger::LinkedMainRecord);
 	return true;
 }
 
@@ -1042,7 +1042,7 @@ void SimpleOutput::StopStreaming(bool force)
 
 void SimpleOutput::StopRecording(bool force)
 {
-	StopCompanionRecording(force);
+	StopCompanionRecordingForTrigger(CompanionRecordTrigger::LinkedMainRecord, force);
 	if (force) {
 		obs_output_force_stop(fileOutput);
 	} else {
@@ -1066,7 +1066,7 @@ bool SimpleOutput::StreamingActive() const
 
 bool SimpleOutput::RecordingActive() const
 {
-	return obs_output_active(fileOutput) || CompanionRecordingActive();
+	return obs_output_active(fileOutput);
 }
 
 bool SimpleOutput::ReplayBufferActive() const

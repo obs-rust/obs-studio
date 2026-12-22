@@ -8,6 +8,8 @@
 #include <QStatusBar>
 
 class OBSGpuStatusDialog;
+class QFrame;
+class QLabel;
 class QPushButton;
 class QTimer;
 class UpdateBadgeButton;
@@ -21,9 +23,13 @@ private:
 	OBSWeakOutputAutoRelease streamOutput;
 	std::vector<OBSSignal> streamSigs;
 	OBSWeakOutputAutoRelease recordOutput;
+	OBSWeakOutputAutoRelease companionRecordOutput;
 	bool active = false;
 	bool overloadedNotify = true;
 	bool streamPauseIconToggle = false;
+	bool companionPauseIconToggle = false;
+	bool companionRecordPaused = false;
+	bool companionRecordLinked = false;
 	bool disconnected = false;
 	bool firstCongestionUpdate = false;
 
@@ -32,6 +38,7 @@ private:
 	int retries = 0;
 	int totalStreamSeconds = 0;
 	int totalRecordSeconds = 0;
+	int totalCompanionRecordSeconds = 0;
 
 	int reconnectTimeout = 0;
 
@@ -67,6 +74,10 @@ private:
 	QPointer<QTimer> gpuStatusTimer;
 	QPointer<OBSGpuStatusDialog> gpuStatusDialog;
 	QPointer<UpdateBadgeButton> updateBadgeButton;
+	QPointer<QFrame> companionStatusFrame;
+	QPointer<QLabel> companionStatusLabel;
+	QPointer<QLabel> companionRecordIcon;
+	QPointer<QLabel> companionRecordTime;
 
 	QPointer<QTimer> refreshTimer;
 	QPointer<QTimer> messageTimer;
@@ -81,6 +92,8 @@ private:
 	void UpdateStreamTime();
 	void UpdateRecordTime();
 	void UpdateRecordTimeLabel();
+	void UpdateCompanionRecordTime();
+	void UpdateCompanionRecordTimeLabel();
 	void UpdateDroppedFrames();
 
 	static void OBSOutputReconnect(void *data, calldata_t *params);
@@ -123,6 +136,11 @@ public:
 	void RecordingStopped();
 	void RecordingPaused();
 	void RecordingUnpaused();
+	void SetCompanionCanvasVisible(bool visible, const QString &label);
+	void CompanionRecordingStarted(obs_output_t *output, bool linked);
+	void CompanionRecordingStopped();
+	void CompanionRecordingPaused();
+	void CompanionRecordingUnpaused();
 
 	void ReconnectClear();
 };

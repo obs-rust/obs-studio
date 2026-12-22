@@ -1,6 +1,7 @@
 #pragma once
 
 #include <utility/MultitrackVideoOutput.hpp>
+#include <utility/PortraitCanvas.hpp>
 #include <utility/WHIPSimulcastEncoders.hpp>
 #include <utility/output-filename-reserve.h>
 
@@ -29,6 +30,8 @@ struct BasicOutputHandler {
 	bool streamingActive = false;
 	bool recordingActive = false;
 	bool companionRecordingActive = false;
+	bool companionRecordingPaused = false;
+	CompanionRecordState companionRecordState;
 	bool delayActive = false;
 	bool replayBufferActive = false;
 	bool virtualCamActive = false;
@@ -56,6 +59,7 @@ struct BasicOutputHandler {
 
 	std::string lastRecordingPath;
 	std::string companionRecordingPath;
+	std::string reservedCompanionRecordingPath;
 	/* The empty file GetOutputFilename() created for the recording, until
 	 * the recording stops; see ReleaseRecordingReservation(). */
 	std::string reservedRecordingPath;
@@ -85,7 +89,12 @@ struct BasicOutputHandler {
 
 	virtual ~BasicOutputHandler()
 	{
+		stopCompanionRecording.Disconnect();
 		StopCompanionRecording(true);
+		if (!reservedCompanionRecordingPath.empty()) {
+			output_filename_release(reservedCompanionRecordingPath.c_str());
+			reservedCompanionRecordingPath.clear();
+		}
 		output_filename_reservation_cancel(&streamDumpReservation);
 	};
 
@@ -113,10 +122,15 @@ struct BasicOutputHandler {
 	virtual void DestroyVirtualCamView();
 	virtual void DestroyVirtualCameraScene();
 
-	bool StartCompanionRecording(const std::string &mainPath);
+	bool StartCompanionRecording(const std::string &mainPath = {},
+				     CompanionRecordTrigger trigger = CompanionRecordTrigger::Manual);
 	void StopCompanionRecording(bool force = false);
+	void StopCompanionRecordingForTrigger(CompanionRecordTrigger trigger, bool force = false);
 	void PauseCompanionRecording(bool pause);
+	bool FinalizeCompanionRecordingStop(obs_output_t *stoppingOutput, int code, std::string &savedPath);
 	bool CompanionRecordingActive() const;
+	bool CompanionRecordingLinked() const noexcept { return companionRecordState.IsLinked(); }
+	bool CompanionRecordingPaused() const noexcept { return companionRecordingPaused; }
 
 	inline bool Active() const
 	{
