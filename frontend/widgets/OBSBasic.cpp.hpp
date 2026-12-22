@@ -2180,7 +2180,10 @@ void OBSBasic::OnEvent(enum obs_frontend_event event)
 	case OBS_FRONTEND_EVENT_SCENE_CHANGED:
 	case OBS_FRONTEND_EVENT_STUDIO_MODE_ENABLED:
 	case OBS_FRONTEND_EVENT_STUDIO_MODE_DISABLED:
-		UpdatePortraitCanvasSource();
+		OnMainSceneChangedForPortraitCanvas();
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_LIST_CHANGED:
+		OnMainSceneListChangedForPortraitCanvas();
 		break;
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
 	case OBS_FRONTEND_EVENT_PROFILE_CHANGED:

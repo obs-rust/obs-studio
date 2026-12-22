@@ -22,6 +22,8 @@ private:
 
 	OBSBasic *main;
 	OBSSceneItem item;
+	OBSWeakSource targetScene;
+	bool isCompanionScene = false;
 	std::vector<OBSSignal> sigs;
 
 	std::string undo_data;

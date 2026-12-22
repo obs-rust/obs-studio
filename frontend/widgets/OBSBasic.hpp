@@ -1209,6 +1209,13 @@ private:
 	OBSWeakCanvas portraitCanvas;
 	OBSSceneAutoRelease portraitMirrorScene;
 	obs_sceneitem_t *portraitMirrorItem = nullptr;
+	OBSWeakSource portraitActiveScene;
+	OBSSource portraitActiveSceneOwner;
+	std::string portraitSavedCanvasUuid;
+	std::string portraitActiveSceneUuid;
+	std::vector<std::string> portraitSceneOrder;
+	CompanionSceneLinkMap portraitSceneLinks;
+	std::vector<OBSSignal> portraitSceneSignals;
 	CanvasOrientation portraitCompanionOrientation = CanvasOrientation::Portrait;
 	ConflictingVerticalPlugin portraitDeferredPlugin = ConflictingVerticalPlugin::None;
 	bool portraitPluginDetectionDone = false;
@@ -1221,11 +1228,22 @@ private:
 	QPointer<QCheckBox> portraitEnableCheck;
 	QPointer<QCheckBox> portraitRecordWithStreamCheck;
 	QPointer<QCheckBox> portraitRecordWithRecordCheck;
+	QPointer<QComboBox> portraitModeCombo;
+	QPointer<QWidget> portraitMirrorControls;
 	QPointer<QComboBox> portraitFitCombo;
+	QPointer<QWidget> portraitIndependentWorkspace;
+	QPointer<QCheckBox> portraitLinkScenesCheck;
+	QPointer<QListWidget> portraitScenesList;
+	QPointer<QListWidget> portraitSourcesList;
+	QPointer<QPushButton> portraitRemoveSceneBtn;
+	QPointer<QPushButton> portraitLinkSceneBtn;
+	QPointer<QPushButton> portraitRemoveSourceBtn;
+	QPointer<QPushButton> portraitPropsSourceBtn;
 	QPointer<QLabel> portraitInfoLabel;
 
 	static void CanvasRemoved(void *data, calldata_t *params);
 	static void RenderPortraitPreview(void *data, uint32_t cx, uint32_t cy);
+	static void PortraitSceneItemsChanged(void *data, calldata_t *params);
 	void ClearCanvases();
 	void DetectPortraitConflictingPlugin();
 	void InitPortraitCanvasDock();
@@ -1235,13 +1253,37 @@ private:
 	void SyncPortraitCanvasFromProfile();
 	void SyncPortraitCanvasVideo();
 	void UpdatePortraitCanvasSource();
+	void EnsurePortraitIndependentScene();
+	void OnMainSceneChangedForPortraitCanvas();
+	void OnMainSceneListChangedForPortraitCanvas();
+	void SavePortraitCanvasCollectionData(obs_data_t *saveData) const;
+	void LoadPortraitCanvasCollectionData(obs_data_t *collectionData);
+	void ClearPortraitCanvasCollectionData();
 
 public:
+	void RefreshPortraitScenesList();
+	void RefreshPortraitSourcesList();
+	void AddPortraitScene();
+	void RemoveSelectedPortraitScene();
+	void RenameSelectedPortraitScene();
+	void MoveSelectedPortraitScene(int delta);
+	void ShowPortraitSceneLinkMenu(const QPoint &globalPos);
+	void ShowAddPortraitSourceMenu(const QPoint &globalPos);
+	void RemoveSelectedPortraitSource();
+	void MoveSelectedPortraitSource(obs_order_movement movement);
+	void ToggleSelectedPortraitSourceVisible();
+	void ToggleSelectedPortraitSourceLocked();
+	void OpenSelectedPortraitSourceProperties();
+	void OpenSelectedPortraitSourceFilters();
+	void OpenSelectedPortraitSourceTransform();
+	void FitSelectedPortraitSourceToCanvas(bool centerOnly);
+	void ResetSelectedPortraitSourceTransform();
 	const std::vector<OBS::Canvas> &GetCanvases() const noexcept { return canvases; }
 
 	const OBS::Canvas &AddCanvas(const std::string &name, obs_video_info *ovi = nullptr, int flags = 0);
 
 	OBSCanvas GetPortraitCanvas() const;
+	OBSScene GetCurrentPortraitScene() const;
 	PortraitCanvasConfig GetPortraitCanvasConfig() const noexcept { return portraitCanvasConfig; }
 	bool IsPortraitCanvasDeferredByPlugin() const noexcept
 	{
@@ -1254,6 +1296,9 @@ public:
 	CanvasOrientation GetPortraitCompanionOrientation() const noexcept { return portraitCompanionOrientation; }
 	void SetPortraitCanvasEnabled(bool enabled);
 	void SetPortraitFitMode(PortraitFitMode mode);
+	void SetPortraitCompositionMode(CompanionCompositionMode mode);
+	void SetPortraitLinkScenesToMain(bool enabled);
+	void SetCurrentPortraitScene(obs_scene_t *scene);
 	void SetPortraitRecordWithMainStream(bool enabled);
 	void SetPortraitRecordWithMainRecord(bool enabled);
 	void SetPortraitStreamWithMainStream(bool enabled);
