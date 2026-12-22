@@ -5,6 +5,10 @@
       "sources": [
         "test/cmocka/test_scripting_idle_ticks.c"
       ],
+      "definitions": [
+        "PY_VERSION_HEX=0x03080000",
+        "RUNTIME_LINK=1"
+      ],
       "header_libraries": [
         "OBS::headless-characterization-headers"
       ],

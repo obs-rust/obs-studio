@@ -5,6 +5,9 @@
       "sources": [
         "test/cmocka/test_scripting_python_tick_cleanup.c"
       ],
+      "definitions": [
+        "RUNTIME_LINK=0"
+      ],
       "header_libraries": [
         "OBS::headless-characterization-headers"
       ],
