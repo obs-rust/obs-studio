@@ -30,11 +30,11 @@ code, and no signing secret is involved.
 `analytics/<name>.sarif` and merges them into `analytics/merged.sarif`: the
 first document's `$schema`/`version`, the first `tool.driver` without its
 `rules`, the concatenated de-duplicated `rules` and `artifacts`, every
-`results` entry, and `codeFlows[].threadFlows[].locations[].location
-.physicalLocation.region.endLine`/`endColumn` dropped where it is `0` (LLVM
-writes zero-sized regions there and the codeql uploader rejects them). This is
-the previous `jq -s` program, kept equivalent by
-`ci/test_analyze_project.py`.
+`results` entry, and every `region.endLine`/`endColumn` in a result dropped
+where it is `0` (LLVM writes zero-sized regions in code flows and in a result's
+own `locations`, and the codeql uploader rejects them, #7493). On reports whose
+only zero regions are in code flows this is the previous `jq -s` program, kept
+equivalent by `ci/test_analyze_project.py`.
 """
 
 from __future__ import annotations
@@ -421,22 +421,32 @@ def collect(documents: list[dict[str, Any]], path: tuple[str, ...]) -> list[Any]
     return values
 
 
-def strip_zero_regions(results: list[Any]) -> list[Any]:
-    """Drop zero `endLine`/`endColumn`, which LLVM writes for code-flow regions."""
+def drop_zero_ends(node: Any) -> None:
+    """Delete zero `endLine`/`endColumn` from every `region` under `node`."""
 
-    for result in results:
-        if not isinstance(result, dict):
-            continue
-        for code_flow in result.get('codeFlows') or []:
-            for thread_flow in code_flow.get('threadFlows') or []:
-                for entry in thread_flow.get('locations') or []:
-                    location = (entry.get('location') or {}).get('physicalLocation') or {}
-                    region = location.get('region')
-                    if not isinstance(region, dict):
-                        continue
-                    for key in ('endLine', 'endColumn'):
-                        if region.get(key) == 0:
-                            del region[key]
+    if isinstance(node, list):
+        for value in node:
+            drop_zero_ends(value)
+        return
+    if not isinstance(node, dict):
+        return
+    region = node.get('region')
+    if isinstance(region, dict):
+        for key in ('endLine', 'endColumn'):
+            if region.get(key) == 0:
+                del region[key]
+    for value in node.values():
+        drop_zero_ends(value)
+
+
+def strip_zero_regions(results: list[Any]) -> list[Any]:
+    """Drop zero `endLine`/`endColumn` from every region of every result.
+
+    LLVM writes these zero-sized regions in code flows and in a result's own
+    `locations` (#7493); the codeql uploader rejects any of them.
+    """
+
+    drop_zero_ends(results)
     return results
 
 
