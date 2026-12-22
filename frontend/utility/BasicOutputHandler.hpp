@@ -21,9 +21,13 @@ using SetupStreamingContinuation_t = std::function<void(bool)>;
 
 struct BasicOutputHandler {
 	OBSOutputAutoRelease fileOutput;
-	OBSOutputAutoRelease companionFileOutput;
 	OBSEncoderAutoRelease companionVideoEncoder;
 	OBSEncoderAutoRelease companionAudioEncoder;
+	OBSOutputAutoRelease companionFileOutput;
+	OBSServiceAutoRelease companionStreamService;
+	OBSEncoderAutoRelease companionStreamVideoEncoder;
+	OBSEncoderAutoRelease companionStreamAudioEncoder;
+	OBSOutputAutoRelease companionStreamOutput;
 	OBSOutputAutoRelease streamOutput;
 	OBSOutputAutoRelease replayBuffer;
 	OBSOutputAutoRelease virtualCam;
@@ -32,6 +36,8 @@ struct BasicOutputHandler {
 	bool companionRecordingActive = false;
 	bool companionRecordingPaused = false;
 	CompanionRecordState companionRecordState;
+	bool companionStreamingActive = false;
+	CompanionStreamState companionStreamState;
 	bool delayActive = false;
 	bool replayBufferActive = false;
 	bool virtualCamActive = false;
@@ -71,6 +77,8 @@ struct BasicOutputHandler {
 	OBSSignal startRecording;
 	OBSSignal stopRecording;
 	OBSSignal stopCompanionRecording;
+	OBSSignal startCompanionStreaming;
+	OBSSignal stopCompanionStreaming;
 	OBSSignal startReplayBuffer;
 	OBSSignal stopReplayBuffer;
 	OBSSignal startStreaming;
@@ -91,6 +99,11 @@ struct BasicOutputHandler {
 	{
 		stopCompanionRecording.Disconnect();
 		StopCompanionRecording(true);
+		ResetCompanionRecordObjects();
+		startCompanionStreaming.Disconnect();
+		stopCompanionStreaming.Disconnect();
+		StopCompanionStreaming(true);
+		ResetCompanionStreamObjects();
 		if (!reservedCompanionRecordingPath.empty()) {
 			output_filename_release(reservedCompanionRecordingPath.c_str());
 			reservedCompanionRecordingPath.clear();
@@ -134,9 +147,18 @@ struct BasicOutputHandler {
 	bool CompanionRecordingLinked() const noexcept { return companionRecordState.IsLinked(); }
 	bool CompanionRecordingPaused() const noexcept { return companionRecordingPaused; }
 
+	void ResetCompanionRecordObjects();
+	void ResetCompanionStreamObjects();
+	bool StartCompanionStreaming(bool manual = true);
+	void StopCompanionStreaming(bool force = false);
+	void StopCompanionStreamingForMainStop(bool force = false);
+	bool FinalizeCompanionStreamingStop(obs_output_t *stoppingOutput, int code);
+	bool CompanionStreamingActive() const;
+	bool CompanionStreamingLinked() const noexcept { return companionStreamState.IsLinked(); }
+
 	inline bool Active() const
 	{
-		return streamingActive || recordingActive || companionRecordingActive || CompanionRecordingActive() ||
+		return streamingActive || recordingActive || companionRecordingActive || companionStreamingActive ||
 		       delayActive || replayBufferActive || virtualCamActive || multitrackVideoActive;
 	}
 

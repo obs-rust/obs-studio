@@ -1212,9 +1212,12 @@ private:
 	CanvasOrientation portraitCompanionOrientation = CanvasOrientation::Portrait;
 	ConflictingVerticalPlugin portraitDeferredPlugin = ConflictingVerticalPlugin::None;
 	bool portraitPluginDetectionDone = false;
+	bool portraitSettingsDialogOpen = false;
 	QPointer<QLabel> portraitDeferredBanner;
 	QPointer<OBSQTDisplay> portraitPreview;
 	QPointer<QPushButton> portraitRecordButton;
+	QPointer<QPushButton> portraitStreamButton;
+	QPointer<QPushButton> portraitSettingsButton;
 	QPointer<QCheckBox> portraitEnableCheck;
 	QPointer<QCheckBox> portraitRecordWithStreamCheck;
 	QPointer<QCheckBox> portraitRecordWithRecordCheck;
@@ -1253,11 +1256,18 @@ public:
 	void SetPortraitFitMode(PortraitFitMode mode);
 	void SetPortraitRecordWithMainStream(bool enabled);
 	void SetPortraitRecordWithMainRecord(bool enabled);
+	void SetPortraitStreamWithMainStream(bool enabled);
+	void OpenPortraitCanvasSettingsDialog();
 	void ToggleCompanionRecording();
+	void ToggleCompanionStreaming();
 	void OnCompanionRecordingStarted(obs_output_t *output, bool linked);
 	void OnCompanionRecordingStopped(obs_output_t *stoppingOutput, int code, const QString &last_error);
 	void OnCompanionRecordingFailed(const QString &reason);
 	void OnCompanionRecordingPaused(bool paused);
+	void OnCompanionStreamingStarted(obs_output_t *output, bool linked);
+	void OnCompanionStreamingConnected(obs_output_t *output);
+	void OnCompanionStreamingStopped(obs_output_t *stoppingOutput, int code, const QString &last_error);
+	void OnCompanionStreamingFailed(const QString &reason);
 	void UpdatePortraitCanvasDockUI();
 
 public slots:
