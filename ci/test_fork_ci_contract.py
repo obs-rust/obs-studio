@@ -32,11 +32,7 @@ class ForkCiContractTest(unittest.TestCase):
 
         gate = ci["ci-gate"]
         self.assertIn("    name: CI Gate ✅\n    if: always()\n", gate)
-        self.assertEqual(
-            runner(gate),
-            f"${{{{ ({QUEUE} || ({PR} && {SAME_REPO})) && vars.FORGE_QUICK_LABELS != '' "
-            "&& fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}",
-        )
+        self.assertEqual(runner(gate), "ubuntu-latest")
         self.assertIn("contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')", gate)
         self.assertNotIn("vars.FORGE_", gate.split("    steps:", 1)[1])
 
