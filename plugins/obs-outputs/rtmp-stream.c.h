@@ -168,8 +168,8 @@ static void rtmp_stream_destroy(void *data)
 	os_event_destroy(stream->send_thread_signaled_exit);
 	pthread_mutex_destroy(&stream->write_buf_mutex);
 
-	if (stream->write_buf)
-		bfree(stream->write_buf);
+	if (stream->write_ring.buf)
+		bfree(stream->write_ring.buf);
 	bfree(stream);
 }
 
@@ -980,8 +980,8 @@ static int init_send(struct rtmp_stream *stream)
 		if (stream->low_latency_mode)
 			info("Low latency mode enabled by user");
 
-		if (stream->write_buf)
-			bfree(stream->write_buf);
+		if (stream->write_ring.buf)
+			bfree(stream->write_ring.buf);
 
 		int total_bitrate = 0;
 
@@ -1027,8 +1027,9 @@ static int init_send(struct rtmp_stream *stream)
 		if (ideal_buffer_size < 131072)
 			ideal_buffer_size = 131072;
 
-		stream->write_buf_size = (size_t)ideal_buffer_size;
-		stream->write_buf = bmalloc((size_t)ideal_buffer_size);
+		stream->write_ring.capacity = (size_t)ideal_buffer_size;
+		stream->write_ring.buf = bmalloc((size_t)ideal_buffer_size);
+		rtmp_write_ring_reset(&stream->write_ring);
 
 		if (!rtmp_host_start_socket_loop(stream))
 			return OBS_OUTPUT_ERROR;
@@ -1903,9 +1904,14 @@ static float rtmp_stream_congestion(void *data)
 {
 	struct rtmp_stream *stream = data;
 
-	if (stream->new_socket_loop)
-		return (float)stream->write_buf_len / (float)stream->write_buf_size;
-	else
+	if (stream->new_socket_loop) {
+		/* The socket thread mutates the ring under write_buf_mutex (#7453);
+		 * read the backlog under the same mutex. */
+		pthread_mutex_lock(&stream->write_buf_mutex);
+		float congestion = (float)stream->write_ring.len / (float)stream->write_ring.capacity;
+		pthread_mutex_unlock(&stream->write_buf_mutex);
+		return congestion;
+	} else
 		return stream->min_priority > 0 ? 1.0f : stream->congestion;
 }
 

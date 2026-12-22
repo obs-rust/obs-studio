@@ -15,9 +15,6 @@
  * pair; the send itself runs unlocked between them. read_pos does not advance
  * until the send reports RTMP_SEND_WROTE, and the slice is clamped to the ring
  * end, so a WANT_WRITE retry (#2220) repeats the same pointer and length.
- *
- * RED: the helpers below are stubs; the GREEN commit implements them and wires
- * them into struct rtmp_stream.
  */
 
 #pragma once
@@ -37,14 +34,15 @@ struct rtmp_write_ring {
 /* Empty the ring: read_pos and write_pos return to 0 and len to 0. */
 static inline void rtmp_write_ring_reset(struct rtmp_write_ring *ring)
 {
-	(void)ring;
+	ring->read_pos = 0;
+	ring->write_pos = 0;
+	ring->len = 0;
 }
 
 /* Free bytes in the ring: capacity minus len. */
 static inline size_t rtmp_write_ring_free(const struct rtmp_write_ring *ring)
 {
-	(void)ring;
-	return 0;
+	return ring->capacity - ring->len;
 }
 
 /* Append `size` bytes from `data`, splitting a wrap-around into at most two
@@ -52,26 +50,35 @@ static inline size_t rtmp_write_ring_free(const struct rtmp_write_ring *ring)
  * mutex. Returns the number of bytes copied. */
 static inline size_t rtmp_write_ring_enqueue(struct rtmp_write_ring *ring, const uint8_t *data, size_t size)
 {
-	(void)ring;
-	(void)data;
-	(void)size;
-	return 0;
+	const size_t head = ring->capacity - ring->write_pos;
+	const size_t first = size < head ? size : head;
+	memcpy(ring->buf + ring->write_pos, data, first);
+	if (first != size) {
+		memcpy(ring->buf, data + first, size - first);
+	}
+	ring->write_pos = ring->write_pos + size >= ring->capacity ? ring->write_pos + size - ring->capacity
+								 : ring->write_pos + size;
+	ring->len += size;
+	return size;
 }
 
 /* Contiguous readable slice of up to `size` bytes at read_pos, clamped to the
  * ring end so the slice never wraps. *len receives the slice length. */
 static inline const uint8_t *rtmp_write_ring_slice(const struct rtmp_write_ring *ring, size_t size, size_t *len)
 {
-	(void)ring;
-	(void)size;
-	*len = 0;
-	return NULL;
+	const size_t to_end = ring->capacity - ring->read_pos;
+	const size_t readable = ring->len < size ? ring->len : size;
+	*len = readable < to_end ? readable : to_end;
+	return *len ? ring->buf + ring->read_pos : NULL;
 }
 
 /* Dequeue the `written` bytes the consumer sent: advance read_pos and shrink
  * len. Called only after the send reported RTMP_SEND_WROTE. */
 static inline void rtmp_write_ring_advance(struct rtmp_write_ring *ring, size_t written)
 {
-	(void)ring;
-	(void)written;
+	ring->read_pos += written;
+	if (ring->read_pos >= ring->capacity) {
+		ring->read_pos -= ring->capacity;
+	}
+	ring->len -= written;
 }
