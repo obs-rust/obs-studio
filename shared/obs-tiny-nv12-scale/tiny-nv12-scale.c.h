@@ -124,7 +124,7 @@ static inline void nv12_chroma(uint8_t *dst, uint8_t *v, const uint8_t *uv, int 
 	}
 }
 
-void nv12_do_scale(nv12_scale_t *s, uint8_t *dst, const uint8_t *src)
+static void nv12_do_scale_general(nv12_scale_t *s, uint8_t *dst, const uint8_t *src)
 {
 	const int sw = s->src_cx, sh = s->src_cy;
 	const int dw = s->dst_cx, dh = s->dst_cy;
@@ -211,6 +211,106 @@ void nv12_do_scale(nv12_scale_t *s, uint8_t *dst, const uint8_t *src)
 					memcpy(out + 2 * x, row + chroma[x], 2);
 			}
 		}
+		start += width;
+	}
+}
+
+/* With horizontal remapping, repeated input rows in a vertical upscale
+ * otherwise repeat every pixel gather. Reuse the finished destination row
+ * instead. Packed rows must also have the same chroma source; even width
+ * makes their U/V ordering identical. Only called on disjoint, even-sized
+ * frames, with the same horizontal maps throughout this block. */
+static void nv12_upscale_block(uint8_t *dst, const uint8_t *src, const uint8_t *uv, int sw, int dw, int dh,
+			       size_t size, bool packed, bool planar, int start, int width, const unsigned *luma,
+			       const unsigned *chroma, struct nv12_axis rows, struct nv12_axis uv_rows)
+{
+	const size_t row_stride = (size_t)dw * (packed ? 2 : 1);
+	const size_t block_bytes = (size_t)width * (packed ? 2 : 1);
+	unsigned previous = UINT32_MAX;
+	const uint8_t *uv_row = uv, *previous_uv = NULL;
+	for (int y = 0; y < dh; y++) {
+		unsigned sy = nv12_next(&rows);
+		const uint8_t *row = src + (size_t)sy * sw;
+		uint8_t *out = dst + (size_t)y * row_stride + (size_t)start * (packed ? 2 : 1);
+		if (packed && !(y & 1))
+			uv_row = uv + (size_t)nv12_next(&uv_rows) * sw;
+		if (sy == previous && (!packed || uv_row == previous_uv)) {
+			memcpy(out, out - row_stride, block_bytes);
+		} else if (packed) {
+			for (int x = 0; x < width; x++) {
+				out[2 * x] = row[luma[x]];
+				out[2 * x + 1] = uv_row[chroma[x / 2] + (x & 1)];
+			}
+		} else {
+			for (int x = 0; x < width; x++)
+				out[x] = row[luma[x]];
+		}
+		previous = sy;
+		previous_uv = uv_row;
+	}
+
+	const size_t uv_stride = (size_t)dw / (planar ? 2 : 1);
+	const size_t uv_bytes = (size_t)width / (planar ? 2 : 1);
+	previous = UINT32_MAX;
+	for (int y = 0; !packed && y < dh / 2; y++) {
+		unsigned sy = nv12_next(&uv_rows);
+		const uint8_t *row = uv + (size_t)sy * sw;
+		uint8_t *out = dst + size + (size_t)y * uv_stride + (size_t)start / (planar ? 2 : 1);
+		uint8_t *v = planar ? out + size / 4 : NULL;
+		if (sy == previous) {
+			memcpy(out, out - uv_stride, uv_bytes);
+			if (v)
+				memcpy(v, v - uv_stride, uv_bytes);
+		} else if (planar) {
+			for (int x = 0; x < width / 2; x++) {
+				out[x] = row[chroma[x]];
+				v[x] = row[chroma[x] + 1];
+			}
+		} else {
+			for (int x = 0; x < width / 2; x++)
+				memcpy(out + 2 * x, row + chroma[x], 2);
+		}
+		previous = sy;
+	}
+}
+
+
+void nv12_do_scale(nv12_scale_t *s, uint8_t *dst, const uint8_t *src)
+{
+	const int sw = s->src_cx, sh = s->src_cy;
+	const int dw = s->dst_cx, dh = s->dst_cy;
+	/* Only arbitrary horizontal remapping plus vertical enlargement needs
+	 * row reuse. Keep the existing scaler separate for every other case. */
+	if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= sh || sw == dw || sw / 2 == dw ||
+	    ((sw | sh | dw | dh) & 1) || (uint64_t)dw * dh > SIZE_MAX / 2 || (uint64_t)sw * sh > SIZE_MAX / 2) {
+		nv12_do_scale_general(s, dst, src);
+		return;
+	}
+	const bool packed = s->format == TARGET_FORMAT_YUY2;
+	const bool planar = s->format == TARGET_FORMAT_I420;
+	const size_t size = (size_t)dw * dh;
+	const size_t src_size = (size_t)sw * sh;
+	const size_t dst_bytes = packed ? size * 2 : size + size / 2;
+	const uintptr_t sa = (uintptr_t)src, da = (uintptr_t)dst;
+	if (sa < da ? da - sa < src_size + src_size / 2 : sa - da < dst_bytes) {
+		nv12_do_scale_general(s, dst, src);
+		return;
+	}
+	const uint8_t *uv = src + src_size;
+	enum { block = 2048 };
+	unsigned luma[block], chroma[block / 2];
+	struct nv12_axis horizontal = nv12_axis_init(sw, dw);
+	struct nv12_axis pairs = packed ? nv12_axis_init(sw / 2, dw / 2) : horizontal;
+	struct nv12_axis vertical = nv12_axis_init(sh, dh);
+	struct nv12_axis lines = packed ? nv12_axis_init(sh / 2, dh / 2) : vertical;
+	for (int start = 0; start < dw;) {
+		int width = dw - start < block ? dw - start : block;
+		for (int x = 0; x < width; x++)
+			luma[x] = nv12_next(&horizontal);
+		for (int x = 0; x < width; x += 2)
+			chroma[x / 2] = 2 * nv12_next(&pairs);
+		nv12_upscale_block(dst, src, uv, sw, dw, dh, size, packed, planar, start, width, luma, chroma,
+				   vertical, lines);
 		start += width;
 	}
 }
