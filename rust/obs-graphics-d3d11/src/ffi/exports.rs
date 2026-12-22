@@ -97,17 +97,10 @@ const _: () = {
     assert!(std::mem::offset_of!(gs_init_data, adapter) == 24);
 };
 
-/// `struct gs_sampler_info` of `libobs/graphics/graphics.h`.
-#[repr(C)]
-pub struct gs_sampler_info {
-    _private: [u8; 0],
-}
-
-/// `struct gs_rect` of `libobs/graphics/graphics.h`.
-#[repr(C)]
-pub struct gs_rect {
-    _private: [u8; 0],
-}
+// The `gs_sampler_info` / `gs_rect` layouts live in `textures_pure` so the
+// exports and the Tier 1 tests read the same definitions
+// (`libobs/graphics/graphics.h:242-263`).
+pub use super::textures_pure::{gs_rect, gs_sampler_info};
 
 /// `struct gs_shader_param_info` of `libobs/graphics/graphics.h`.
 #[repr(C)]
@@ -192,6 +185,10 @@ pub type gs_depth_test = c_int;
 pub type gs_stencil_side = c_int;
 /// `enum gs_stencil_op_type` of `libobs/graphics/graphics.h`.
 pub type gs_stencil_op_type = c_int;
+/// `enum gs_sample_filter` of `libobs/graphics/graphics.h`.
+pub type gs_sample_filter = c_int;
+/// `enum gs_address_mode` of `libobs/graphics/graphics.h`.
+pub type gs_address_mode = c_int;
 
 /// `GS_DYNAMIC` of `libobs/graphics/graphics.h`: the one buffer flag the
 /// D3D11 backend reads (`d3d11-vertexbuffer.cpp.hpp:133`); `GS_DUP_BUFFER`
@@ -496,17 +493,47 @@ pub unsafe extern "C" fn device_get_height(_device: *const gs_device_t) -> u32 {
     }
 }
 
+/// C's `device_texture_create` (`d3d11-subsystem.cpp.hpp:1707-1723`):
+/// creates a 2D texture with its views; NULL device returns NULL silently
+/// and a creation failure logs the catch string and returns NULL.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `data` is NULL
+/// or points to one readable level plane per level. When `levels == 0` and
+/// `data` is non-NULL the caller must supply
+/// `gs_get_total_levels(width, height, 1)` readable level planes (C
+/// substitutes the total mip count); otherwise `levels` planes, which must
+/// not exceed that total.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_texture_create(
-    _device: *mut gs_device_t,
-    _width: u32,
-    _height: u32,
-    _color_format: gs_color_format,
-    _levels: u32,
-    _data: *const *const u8,
-    _flags: u32,
+pub unsafe extern "C" fn device_texture_create(
+    device: *mut gs_device_t,
+    width: u32,
+    height: u32,
+    color_format: gs_color_format,
+    levels: u32,
+    data: *const *const u8,
+    flags: u32,
 ) -> *mut gs_texture_t {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe {
+            super::textures::device_texture_create(
+                device,
+                width,
+                height,
+                color_format,
+                levels,
+                data,
+                flags,
+            )
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, width, height, color_format, levels, data, flags);
+        std::ptr::null_mut()
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -563,22 +590,53 @@ pub unsafe extern "C" fn device_zstencil_create(
     }
 }
 
+/// C's `device_stagesurface_create`
+/// (`d3d11-subsystem.cpp.hpp:1776-1791`): NULL device returns NULL
+/// silently; a creation failure logs the catch string and returns NULL.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_stagesurface_create(
-    _device: *mut gs_device_t,
-    _width: u32,
-    _height: u32,
-    _color_format: gs_color_format,
+pub unsafe extern "C" fn device_stagesurface_create(
+    device: *mut gs_device_t,
+    width: u32,
+    height: u32,
+    color_format: gs_color_format,
 ) -> *mut gs_stagesurf_t {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_stagesurface_create(device, width, height, color_format) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, width, height, color_format);
+        std::ptr::null_mut()
+    }
 }
 
+/// C's `device_samplerstate_create`
+/// (`d3d11-subsystem.cpp.hpp:1793-1807`): NULL device/info return NULL
+/// silently; a creation failure logs the catch string and returns NULL.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `info` is NULL
+/// or points to a readable `gs_sampler_info`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_samplerstate_create(
-    _device: *mut gs_device_t,
-    _info: *const gs_sampler_info,
+pub unsafe extern "C" fn device_samplerstate_create(
+    device: *mut gs_device_t,
+    info: *const gs_sampler_info,
 ) -> *mut gs_samplerstate_t {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_samplerstate_create(device, info) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, info);
+        std::ptr::null_mut()
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -653,9 +711,23 @@ pub extern "C" fn device_timer_range_create(_device: *mut gs_device_t) -> *mut g
 
 // --- Device state ----------------------------------------------------------
 
+/// C's `device_get_texture_type` (`d3d11-subsystem.cpp.hpp:1929-1932`):
+/// NULL returns `GS_TEXTURE_2D` (the safe default; C dereferences).
+///
+/// # Safety
+/// `texture` is NULL or a live handle from `device_texture_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_get_texture_type(_texture: *const gs_texture_t) -> gs_texture_type {
-    todo!()
+pub unsafe extern "C" fn device_get_texture_type(texture: *const gs_texture_t) -> gs_texture_type {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_get_texture_type(texture) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = texture;
+        super::textures_pure::GS_TEXTURE_2D
+    }
 }
 
 /// C's `device_load_vertexbuffer` (`d3d11-subsystem.cpp.hpp:1964-1971`):
@@ -689,22 +761,52 @@ pub extern "C" fn device_load_indexbuffer(
     todo!()
 }
 
+/// C's `device_load_texture` (`d3d11-subsystem.cpp.hpp:2025-2036`):
+/// binds the texture's shader view to a pixel-shader unit; NULL texture
+/// unbinds it.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `tex` is NULL
+/// or a live texture handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_load_texture(
-    _device: *mut gs_device_t,
-    _tex: *mut gs_texture_t,
-    _unit: c_int,
+pub unsafe extern "C" fn device_load_texture(
+    device: *mut gs_device_t,
+    tex: *mut gs_texture_t,
+    unit: c_int,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_load_texture(device, tex, unit) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, tex, unit);
+    }
 }
 
+/// C's `device_load_samplerstate`
+/// (`d3d11-subsystem.cpp.hpp:2040-2059`): stores the handle and desired
+/// sampler for one unit; an unchanged slot returns early.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `samplerstate`
+/// is NULL or a live sampler-state handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_load_samplerstate(
-    _device: *mut gs_device_t,
-    _samplerstate: *mut gs_samplerstate_t,
-    _unit: c_int,
+pub unsafe extern "C" fn device_load_samplerstate(
+    device: *mut gs_device_t,
+    samplerstate: *mut gs_samplerstate_t,
+    unit: c_int,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_load_samplerstate(device, samplerstate, unit) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, samplerstate, unit);
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -723,13 +825,26 @@ pub extern "C" fn device_load_pixelshader(
     todo!()
 }
 
+/// C's `device_load_default_samplerstate`
+/// (`d3d11-subsystem.cpp.hpp:2133-2139`): an oracle TODO no-op.
+///
+/// # Safety
+/// All arguments are unused; no dereference occurs.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_load_default_samplerstate(
-    _device: *mut gs_device_t,
-    _b_3d: bool,
-    _unit: c_int,
+pub unsafe extern "C" fn device_load_default_samplerstate(
+    device: *mut gs_device_t,
+    b_3d: bool,
+    unit: c_int,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_load_default_samplerstate(device, b_3d, unit) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, b_3d, unit);
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -892,37 +1007,85 @@ pub unsafe extern "C" fn device_framebuffer_srgb_enabled(_device: *mut gs_device
 
 // --- Device draw and present ------------------------------------------------
 
+/// C's `device_copy_texture` (`d3d11-subsystem.cpp.hpp:2354-2357`):
+/// forwards as a whole-resource copy.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `dst` and
+/// `src` are NULL or live texture handles.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_copy_texture(
-    _device: *mut gs_device_t,
-    _dst: *mut gs_texture_t,
-    _src: *mut gs_texture_t,
+pub unsafe extern "C" fn device_copy_texture(
+    device: *mut gs_device_t,
+    dst: *mut gs_texture_t,
+    src: *mut gs_texture_t,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_copy_texture(device, dst, src) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, dst, src);
+    }
 }
 
+/// C's `device_copy_texture_region`
+/// (`d3d11-subsystem.cpp.hpp:2307-2352`): validates the region and copies
+/// it, logging validation failures; NULL device is a no-op.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `dst` and
+/// `src` are NULL or live texture handles.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_copy_texture_region(
-    _device: *mut gs_device_t,
-    _dst: *mut gs_texture_t,
-    _dst_x: u32,
-    _dst_y: u32,
-    _src: *mut gs_texture_t,
-    _src_x: u32,
-    _src_y: u32,
-    _src_w: u32,
-    _src_h: u32,
+pub unsafe extern "C" fn device_copy_texture_region(
+    device: *mut gs_device_t,
+    dst: *mut gs_texture_t,
+    dst_x: u32,
+    dst_y: u32,
+    src: *mut gs_texture_t,
+    src_x: u32,
+    src_y: u32,
+    src_w: u32,
+    src_h: u32,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe {
+            super::textures::device_copy_texture_region(
+                device, dst, dst_x, dst_y, src, src_x, src_y, src_w, src_h,
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, dst, dst_x, dst_y, src, src_x, src_y, src_w, src_h);
+    }
 }
 
+/// C's `device_stage_texture` (`d3d11-subsystem.cpp.hpp:2359-2386`):
+/// copies a whole texture into a staging surface, logging validation
+/// failures; NULL device is a no-op.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `dst` is NULL
+/// or a live stage-surface handle; `src` is NULL or a live texture handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_stage_texture(
-    _device: *mut gs_device_t,
-    _dst: *mut gs_stagesurf_t,
-    _src: *mut gs_texture_t,
+pub unsafe extern "C" fn device_stage_texture(
+    device: *mut gs_device_t,
+    dst: *mut gs_stagesurf_t,
+    src: *mut gs_texture_t,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_stage_texture(device, dst, src) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, dst, src);
+    }
 }
 
 /// `device_begin_frame` (`d3d11-subsystem.cpp.hpp:2390-2396`): no-op in
@@ -1097,45 +1260,135 @@ pub unsafe extern "C" fn device_flush(_device: *mut gs_device_t) {
 
 // --- Device raster and blend state ------------------------------------------
 
+/// C's `device_set_cull_mode` (`d3d11-subsystem.cpp.hpp:2564-2572`):
+/// stores the cull mode and flags the raster state changed.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_set_cull_mode(_device: *mut gs_device_t, _mode: gs_cull_mode) {
-    todo!()
+pub unsafe extern "C" fn device_set_cull_mode(device: *mut gs_device_t, mode: gs_cull_mode) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_set_cull_mode(device, mode) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, mode);
+    }
 }
 
+/// C's `device_get_cull_mode` (`d3d11-subsystem.cpp.hpp:2574-2577`):
+/// NULL device returns `GS_BACK`.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_get_cull_mode(_device: *const gs_device_t) -> gs_cull_mode {
-    todo!()
+pub unsafe extern "C" fn device_get_cull_mode(device: *const gs_device_t) -> gs_cull_mode {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_get_cull_mode(device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = device;
+        super::textures_pure::GS_BACK
+    }
 }
 
+/// C's `device_enable_blending` (`d3d11-subsystem.cpp.hpp:2579-2587`).
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_enable_blending(_device: *mut gs_device_t, _enable: bool) {
-    todo!()
+pub unsafe extern "C" fn device_enable_blending(device: *mut gs_device_t, enable: bool) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_enable_blending(device, enable) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, enable);
+    }
 }
 
+/// C's `device_enable_depth_test` (`d3d11-subsystem.cpp.hpp:2589-2597`).
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_enable_depth_test(_device: *mut gs_device_t, _enable: bool) {
-    todo!()
+pub unsafe extern "C" fn device_enable_depth_test(device: *mut gs_device_t, enable: bool) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_enable_depth_test(device, enable) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, enable);
+    }
 }
 
+/// C's `device_enable_stencil_test`
+/// (`d3d11-subsystem.cpp.hpp:2599-2607`).
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_enable_stencil_test(_device: *mut gs_device_t, _enable: bool) {
-    todo!()
+pub unsafe extern "C" fn device_enable_stencil_test(device: *mut gs_device_t, enable: bool) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_enable_stencil_test(device, enable) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, enable);
+    }
 }
 
+/// C's `device_enable_stencil_write`
+/// (`d3d11-subsystem.cpp.hpp:2609-2617`).
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_enable_stencil_write(_device: *mut gs_device_t, _enable: bool) {
-    todo!()
+pub unsafe extern "C" fn device_enable_stencil_write(device: *mut gs_device_t, enable: bool) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_enable_stencil_write(device, enable) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, enable);
+    }
 }
 
+/// C's `device_enable_color` (`d3d11-subsystem.cpp.hpp:2619-2631`):
+/// stores the four color-mask enables and flags the blend state changed.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_enable_color(
-    _device: *mut gs_device_t,
-    _red: bool,
-    _green: bool,
-    _blue: bool,
-    _alpha: bool,
+pub unsafe extern "C" fn device_enable_color(
+    device: *mut gs_device_t,
+    red: bool,
+    green: bool,
+    blue: bool,
+    alpha: bool,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_enable_color(device, red, green, blue, alpha) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, red, green, blue, alpha);
+    }
 }
 
 /// C's `device_blend_function` (`d3d11-subsystem.cpp.hpp:2633-2645`):
@@ -1204,88 +1457,227 @@ pub unsafe extern "C" fn device_blend_op(device: *mut gs_device_t, op: gs_blend_
     }
 }
 
+/// C's `device_depth_function` (`d3d11-subsystem.cpp.hpp:2672-2680`):
+/// updates the depth comparison and flags the state changed.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_depth_function(_device: *mut gs_device_t, _test: gs_depth_test) {
-    todo!()
+pub unsafe extern "C" fn device_depth_function(device: *mut gs_device_t, test: gs_depth_test) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_depth_function(device, test) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, test);
+    }
 }
 
+/// C's `device_stencil_function` (`d3d11-subsystem.cpp.hpp:2692-2702`):
+/// updates the selected front/back stencil test.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_stencil_function(
-    _device: *mut gs_device_t,
-    _side: gs_stencil_side,
-    _test: gs_depth_test,
+pub unsafe extern "C" fn device_stencil_function(
+    device: *mut gs_device_t,
+    side: gs_stencil_side,
+    test: gs_depth_test,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_stencil_function(device, side, test) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, side, test);
+    }
 }
 
+/// C's `device_stencil_op` (`d3d11-subsystem.cpp.hpp:2717-2728`): updates
+/// the front/back stencil operations and flags the state changed.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_stencil_op(
-    _device: *mut gs_device_t,
-    _side: gs_stencil_side,
-    _fail: gs_stencil_op_type,
-    _zfail: gs_stencil_op_type,
-    _zpass: gs_stencil_op_type,
+pub unsafe extern "C" fn device_stencil_op(
+    device: *mut gs_device_t,
+    side: gs_stencil_side,
+    fail: gs_stencil_op_type,
+    zfail: gs_stencil_op_type,
+    zpass: gs_stencil_op_type,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_stencil_op(device, side, fail, zfail, zpass) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, side, fail, zfail, zpass);
+    }
 }
 
 // --- Device view ------------------------------------------------------------
 
+/// C's `device_set_viewport` (`d3d11-subsystem.cpp.hpp:2730-2750`):
+/// issues `RSSetViewports` and stores the rectangle for the getter.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_set_viewport(
-    _device: *mut gs_device_t,
-    _x: c_int,
-    _y: c_int,
-    _width: c_int,
-    _height: c_int,
+pub unsafe extern "C" fn device_set_viewport(
+    device: *mut gs_device_t,
+    x: c_int,
+    y: c_int,
+    width: c_int,
+    height: c_int,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_set_viewport(device, x, y, width, height) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, x, y, width, height);
+    }
 }
 
+/// C's `device_get_viewport` (`d3d11-subsystem.cpp.hpp:2752-2755`):
+/// NULL device/output leaves the output untouched.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `rect` is NULL
+/// or a valid out pointer.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_get_viewport(_device: *const gs_device_t, _rect: *mut gs_rect) {
-    todo!()
+pub unsafe extern "C" fn device_get_viewport(device: *const gs_device_t, rect: *mut gs_rect) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_get_viewport(device, rect) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = device;
+        if !rect.is_null() {
+            // SAFETY: the caller guarantees `rect` is a valid out pointer.
+            unsafe { *rect = super::textures_pure::gs_rect::default() };
+        }
+    }
 }
 
+/// C's `device_set_scissor_rect` (`d3d11-subsystem.cpp.hpp:2757-2767`):
+/// stores scissor enablement, issues `RSSetScissorRects` for a non-NULL
+/// rectangle and flags the raster state changed unconditionally.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `rect` is NULL
+/// or points to a readable `gs_rect`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_set_scissor_rect(_device: *mut gs_device_t, _rect: *const gs_rect) {
-    todo!()
+pub unsafe extern "C" fn device_set_scissor_rect(device: *mut gs_device_t, rect: *const gs_rect) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_set_scissor_rect(device, rect) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, rect);
+    }
 }
 
+/// C's `device_ortho` (`d3d11-subsystem.cpp.hpp:2769-2792`): computes
+/// the orthographic projection matrix (parameters in the C order: top
+/// before bottom).
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_ortho(
-    _device: *mut gs_device_t,
-    _left: f32,
-    _right: f32,
-    _top: f32,
-    _bottom: f32,
-    _znear: f32,
-    _zfar: f32,
+pub unsafe extern "C" fn device_ortho(
+    device: *mut gs_device_t,
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+    znear: f32,
+    zfar: f32,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_ortho(device, left, right, top, bottom, znear, zfar) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, left, right, top, bottom, znear, zfar);
+    }
 }
 
+/// C's `device_frustum` (`d3d11-subsystem.cpp.hpp:2794-2818`): computes
+/// the perspective projection matrix (parameters in the C order: top
+/// before bottom).
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_frustum(
-    _device: *mut gs_device_t,
-    _left: f32,
-    _right: f32,
-    _top: f32,
-    _bottom: f32,
-    _znear: f32,
-    _zfar: f32,
+pub unsafe extern "C" fn device_frustum(
+    device: *mut gs_device_t,
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+    znear: f32,
+    zfar: f32,
 ) {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_frustum(device, left, right, top, bottom, znear, zfar) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, left, right, top, bottom, znear, zfar);
+    }
 }
 
+/// C's `device_projection_push` (`d3d11-subsystem.cpp.hpp:2820-2825`):
+/// pushes the current projection matrix.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_projection_push(_device: *mut gs_device_t) {
-    todo!()
+pub unsafe extern "C" fn device_projection_push(device: *mut gs_device_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_projection_push(device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = device;
+    }
 }
 
+/// C's `device_projection_pop` (`d3d11-subsystem.cpp.hpp:2827-2836`):
+/// restores the last pushed matrix; an empty stack is a no-op.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_projection_pop(_device: *mut gs_device_t) {
-    todo!()
+pub unsafe extern "C" fn device_projection_pop(device: *mut gs_device_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_projection_pop(device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = device;
+    }
 }
 
 // --- Swapchain ---------------------------------------------------------------
@@ -1312,43 +1704,142 @@ pub unsafe extern "C" fn gs_swapchain_destroy(_swapchain: *mut gs_swapchain_t) {
 
 // --- Textures ------------------------------------------------------------------
 
+/// C's `gs_texture_destroy` (`d3d11-subsystem.cpp.hpp:2854-2860`): unbinds
+/// the texture, unregisters it and frees it; NULL is a no-op.
+///
+/// # Safety
+/// `tex` is NULL or a live handle from `device_texture_create` that has
+/// not been destroyed.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_texture_destroy(_tex: *mut gs_texture_t) {
-    todo!()
+pub unsafe extern "C" fn gs_texture_destroy(tex: *mut gs_texture_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::gs_texture_destroy(tex) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = tex;
+    }
 }
 
+/// C's `gs_texture_get_width` (`d3d11-subsystem.cpp.hpp:2862-2869`): 0
+/// for NULL/non-2D handles.
+///
+/// # Safety
+/// `tex` is NULL or a live handle from `device_texture_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_texture_get_width(_tex: *const gs_texture_t) -> u32 {
-    todo!()
+pub unsafe extern "C" fn gs_texture_get_width(tex: *const gs_texture_t) -> u32 {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::gs_texture_get_width(tex) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = tex;
+        0
+    }
 }
 
+/// C's `gs_texture_get_height` (`d3d11-subsystem.cpp.hpp:2871-2878`): 0
+/// for NULL/non-2D handles.
+///
+/// # Safety
+/// `tex` is NULL or a live handle from `device_texture_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_texture_get_height(_tex: *const gs_texture_t) -> u32 {
-    todo!()
+pub unsafe extern "C" fn gs_texture_get_height(tex: *const gs_texture_t) -> u32 {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::gs_texture_get_height(tex) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = tex;
+        0
+    }
 }
 
+/// C's `gs_texture_get_color_format`
+/// (`d3d11-subsystem.cpp.hpp:2880-2887`): `GS_UNKNOWN` for NULL/non-2D.
+///
+/// # Safety
+/// `tex` is NULL or a live handle from `device_texture_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_texture_get_color_format(_tex: *const gs_texture_t) -> gs_color_format {
-    todo!()
+pub unsafe extern "C" fn gs_texture_get_color_format(tex: *const gs_texture_t) -> gs_color_format {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::gs_texture_get_color_format(tex) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = tex;
+        super::textures_pure::GS_UNKNOWN
+    }
 }
 
+/// C's `gs_texture_map` (`d3d11-subsystem.cpp.hpp:2889-2906`): maps
+/// subresource 0 for upload and writes the out-parameters only on
+/// success. NULL handles/out-pointers leave them untouched.
+///
+/// # Safety
+/// `tex` is NULL or a live handle from `device_texture_create`; `ptr` and
+/// `linesize` are NULL or valid out pointers.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_texture_map(
-    _tex: *mut gs_texture_t,
-    _ptr: *mut *mut u8,
-    _linesize: *mut u32,
+pub unsafe extern "C" fn gs_texture_map(
+    tex: *mut gs_texture_t,
+    ptr: *mut *mut u8,
+    linesize: *mut u32,
 ) -> bool {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::gs_texture_map(tex, ptr, linesize) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (tex, ptr, linesize);
+        false
+    }
 }
 
+/// C's `gs_texture_unmap` (`d3d11-subsystem.cpp.hpp:2908-2914`): NULL and
+/// non-2D handles are no-ops.
+///
+/// # Safety
+/// `tex` is NULL or a live handle from `device_texture_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_texture_unmap(_tex: *mut gs_texture_t) {
-    todo!()
+pub unsafe extern "C" fn gs_texture_unmap(tex: *mut gs_texture_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::gs_texture_unmap(tex) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = tex;
+    }
 }
 
+/// C's `gs_texture_get_obj` (`d3d11-subsystem.cpp.hpp:2916-2927`): the
+/// underlying resource, or NULL for NULL/non-2D handles.
+///
+/// # Safety
+/// `tex` is NULL or a live handle from `device_texture_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_texture_get_obj(_tex: *const gs_texture_t) -> *mut c_void {
-    todo!()
+pub unsafe extern "C" fn gs_texture_get_obj(tex: *const gs_texture_t) -> *mut c_void {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::gs_texture_get_obj(tex) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = tex;
+        std::ptr::null_mut()
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -1393,40 +1884,125 @@ pub extern "C" fn gs_voltexture_get_color_format(_voltex: *const gs_texture_t) -
     todo!()
 }
 
+/// C's `gs_stagesurface_destroy` (`d3d11-subsystem.cpp.hpp:2994-2997`):
+/// releases the staging texture and frees the object; NULL is a no-op.
+///
+/// # Safety
+/// `stagesurf` is NULL or a live handle from `device_stagesurface_create`
+/// that has not been destroyed.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_stagesurface_destroy(_stagesurf: *mut gs_stagesurf_t) {
-    todo!()
+pub unsafe extern "C" fn gs_stagesurface_destroy(stagesurf: *mut gs_stagesurf_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::gs_stagesurface_destroy(stagesurf) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = stagesurf;
+    }
 }
 
+/// C's `gs_stagesurface_get_width`
+/// (`d3d11-subsystem.cpp.hpp:2999-3002`): 0 for NULL.
+///
+/// # Safety
+/// `stagesurf` is NULL or a live handle from `device_stagesurface_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_stagesurface_get_width(_stagesurf: *const gs_stagesurf_t) -> u32 {
-    todo!()
+pub unsafe extern "C" fn gs_stagesurface_get_width(stagesurf: *const gs_stagesurf_t) -> u32 {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::gs_stagesurface_get_width(stagesurf) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = stagesurf;
+        0
+    }
 }
 
+/// C's `gs_stagesurface_get_height`
+/// (`d3d11-subsystem.cpp.hpp:3004-3007`): 0 for NULL.
+///
+/// # Safety
+/// `stagesurf` is NULL or a live handle from `device_stagesurface_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_stagesurface_get_height(_stagesurf: *const gs_stagesurf_t) -> u32 {
-    todo!()
+pub unsafe extern "C" fn gs_stagesurface_get_height(stagesurf: *const gs_stagesurf_t) -> u32 {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::gs_stagesurface_get_height(stagesurf) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = stagesurf;
+        0
+    }
 }
 
+/// C's `gs_stagesurface_get_color_format`
+/// (`d3d11-subsystem.cpp.hpp:3009-3012`): `GS_UNKNOWN` for NULL.
+///
+/// # Safety
+/// `stagesurf` is NULL or a live handle from `device_stagesurface_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_stagesurface_get_color_format(
-    _stagesurf: *const gs_stagesurf_t,
+pub unsafe extern "C" fn gs_stagesurface_get_color_format(
+    stagesurf: *const gs_stagesurf_t,
 ) -> gs_color_format {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::gs_stagesurface_get_color_format(stagesurf) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = stagesurf;
+        super::textures_pure::GS_UNKNOWN
+    }
 }
 
+/// C's `gs_stagesurface_map` (`d3d11-subsystem.cpp.hpp:3014-3025`): maps
+/// subresource 0 for reading and writes the out-parameters only on
+/// success. NULL handles/out-pointers leave them untouched.
+///
+/// # Safety
+/// `stagesurf` is NULL or a live handle from `device_stagesurface_create`;
+/// `data` and `linesize` are NULL or valid out pointers.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_stagesurface_map(
-    _stagesurf: *mut gs_stagesurf_t,
-    _data: *mut *mut u8,
-    _linesize: *mut u32,
+pub unsafe extern "C" fn gs_stagesurface_map(
+    stagesurf: *mut gs_stagesurf_t,
+    data: *mut *mut u8,
+    linesize: *mut u32,
 ) -> bool {
-    todo!()
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::gs_stagesurface_map(stagesurf, data, linesize) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (stagesurf, data, linesize);
+        false
+    }
 }
 
+/// C's `gs_stagesurface_unmap` (`d3d11-subsystem.cpp.hpp:3046-3049`):
+/// unmaps subresource 0; NULL is a no-op.
+///
+/// # Safety
+/// `stagesurf` is NULL or a live handle from `device_stagesurface_create`.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_stagesurface_unmap(_stagesurf: *mut gs_stagesurf_t) {
-    todo!()
+pub unsafe extern "C" fn gs_stagesurface_unmap(stagesurf: *mut gs_stagesurf_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::gs_stagesurface_unmap(stagesurf) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = stagesurf;
+    }
 }
 
 // --- Zstencil and sampler states ------------------------------------------------
@@ -1451,9 +2027,24 @@ pub unsafe extern "C" fn gs_zstencil_destroy(_zstencil: *mut gs_zstencil_t) {
     }
 }
 
+/// C's `gs_samplerstate_destroy` (`d3d11-subsystem.cpp.hpp:3073-3093`):
+/// clears sampler slots, invalidates the sampler in the pipeline tracker
+/// and frees the object; NULL is a no-op.
+///
+/// # Safety
+/// `samplerstate` is NULL or a live handle from
+/// `device_samplerstate_create` that has not been destroyed.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_samplerstate_destroy(_samplerstate: *mut gs_samplerstate_t) {
-    todo!()
+pub unsafe extern "C" fn gs_samplerstate_destroy(samplerstate: *mut gs_samplerstate_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::gs_samplerstate_destroy(samplerstate) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = samplerstate;
+    }
 }
 
 // --- Vertex and index buffers ----------------------------------------------------

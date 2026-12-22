@@ -18,6 +18,7 @@ mod identity;
 mod pure;
 mod surface;
 mod swapchain;
+mod textures;
 
 /// Runs `body` in a child test process: a `todo!()` or panic inside an
 /// `extern "C"` export aborts the process instead of failing one test, which

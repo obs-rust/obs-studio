@@ -291,4 +291,33 @@ impl BlendState {
         self.op = op;
         true
     }
+
+    /// `device_enable_blending`'s body (`d3d11-subsystem.cpp.hpp:2579-2587`):
+    /// returns `false` when blending is already in that state, otherwise
+    /// stores it and returns `true`.
+    pub fn set_enabled(&mut self, enable: bool) -> bool {
+        if self.blend_enabled == enable {
+            return false;
+        }
+        self.blend_enabled = enable;
+        true
+    }
+
+    /// `device_enable_color`'s body (`d3d11-subsystem.cpp.hpp:2619-2631`):
+    /// returns `false` only when all four channel enables already match,
+    /// otherwise stores all four and returns `true`.
+    pub fn set_color_enabled(&mut self, red: bool, green: bool, blue: bool, alpha: bool) -> bool {
+        if self.red_enabled == red
+            && self.green_enabled == green
+            && self.blue_enabled == blue
+            && self.alpha_enabled == alpha
+        {
+            return false;
+        }
+        self.red_enabled = red;
+        self.green_enabled = green;
+        self.blue_enabled = blue;
+        self.alpha_enabled = alpha;
+        true
+    }
 }

@@ -14,8 +14,12 @@ use std::ffi::{CStr, c_int, c_void};
 use super::blend::BlendState;
 use super::dxgi;
 use super::swapchain_pure::{DeviceCore, MonitorColorInfo};
+use super::textures_pure::{self as tp, RasterState, ZStencilState};
 // SAFETY: Graphics lifecycle constants from exports.rs — fixed C codes for create/destroy results.
-use super::exports::{GS_ERROR_NOT_SUPPORTED, GS_SUCCESS, gs_device_t, gs_vertbuffer_t};
+use super::exports::{
+    GS_ERROR_NOT_SUPPORTED, GS_SUCCESS, gs_device_t, gs_rect, gs_samplerstate_t, gs_texture_t,
+    gs_vertbuffer_t, gs_zstencil_t,
+};
 
 /// C's `featureLevels` array (`d3d11-subsystem.cpp.hpp:280-284`), in the
 /// order C lists them; `D3D11CreateDevice` picks the first one the adapter
@@ -64,8 +68,9 @@ unsafe extern "system" {
 /// `gs_device` holds (its destructor releases them in reverse declaration
 /// order), the adapter index C stores as `adpIdx`
 /// (`d3d11-subsystem.hpp:963-968`), which the device-loss rebuild path
-/// reads (`d3d11-rebuild.cpp.hpp:500`), and the vertex-buffer and blend
-/// state the boot-path exports keep (`d3d11-subsystem.hpp:972-1010`).
+/// reads (`d3d11-rebuild.cpp.hpp:500`), and the vertex-buffer, blend,
+/// sampler-slot, raster/z-stencil, viewport and projection state the
+/// boot-path and #7423 exports keep (`d3d11-subsystem.hpp:972-1020`).
 pub(crate) struct DeviceState {
     pub(crate) factory: *mut c_void,
     pub(crate) adapter: *mut c_void,
@@ -86,6 +91,38 @@ pub(crate) struct DeviceState {
     /// C's `blendStateChanged`, set by the blend setters (the writes count
     /// as uses); the draw slice consumes it to rebuild the blend state.
     pub(crate) blend_state_changed: bool,
+    /// C's `curSamplers[GS_MAX_TEXTURES]` (`d3d11-subsystem.hpp:989`):
+    /// the sampler state `device_load_samplerstate` last stored per unit.
+    pub(crate) cur_samplers: [*mut gs_samplerstate_t; tp::GS_MAX_TEXTURES],
+    /// C's `rasterState` / `rasterStateChanged`
+    /// (`d3d11-subsystem.hpp:935-942, 1001`): set by `device_set_cull_mode`
+    /// and `device_set_scissor_rect`; the draw slice consumes the flag.
+    pub(crate) raster_state: RasterState,
+    pub(crate) raster_state_changed: bool,
+    /// C's `zstencilState` / `zstencilStateChanged`
+    /// (`d3d11-subsystem.hpp:889-933, 1000`): set by the depth/stencil
+    /// setters; the draw slice consumes the flag.
+    pub(crate) zstencil_state: ZStencilState,
+    pub(crate) zstencil_state_changed: bool,
+    /// C's `viewport` (`d3d11-subsystem.hpp:1014`): `device_set_viewport`
+    /// stores it, `device_get_viewport` returns it.
+    pub(crate) viewport: gs_rect,
+    /// C's `projStack` and `curProjMatrix`
+    /// (`d3d11-subsystem.hpp:1016-1018`): `device_ortho`/`device_frustum`
+    /// write the matrix, `device_projection_push`/`pop` save and restore it.
+    pub(crate) proj_stack: Vec<[f32; 16]>,
+    pub(crate) cur_proj_matrix: [f32; 16],
+    /// The live heap `gs_texture_t` handles from `device_texture_create`.
+    /// Render-target, clear and SRV paths use it to recognise a real 2D
+    /// texture without dereferencing a foreign token (the C backend's
+    /// `gs_texture_2d *curRenderTarget` is only ever assigned validated
+    /// handles; issue section 2).
+    pub(crate) live_textures: Vec<*mut gs_texture_t>,
+    /// The live heap `gs_zstencil_t` handles from `device_zstencil_create`.
+    /// `zstencil_view` and `set_render_target_internal` use it to recognise
+    /// a standalone depth-stencil without dereferencing a foreign or stale
+    /// token (the swap chain's embedded `swap_zs` is validated separately).
+    pub(crate) live_zstencils: Vec<*mut gs_zstencil_t>,
     /// C's render-target, sRGB, swap-chain and SRV-slot subset of
     /// `gs_device` (`d3d11-subsystem.hpp:972-998`).
     pub(crate) core: DeviceCore,
@@ -195,6 +232,16 @@ pub(crate) unsafe fn create(p_device: *mut *mut gs_device_t, adapter: u32) -> c_
             blend_state: BlendState::default(),
             blend_state_changed: true,
             core: DeviceCore::default(),
+            cur_samplers: [std::ptr::null_mut(); tp::GS_MAX_TEXTURES],
+            raster_state: RasterState::default(),
+            raster_state_changed: true,
+            zstencil_state: ZStencilState::default(),
+            zstencil_state_changed: true,
+            viewport: gs_rect::default(),
+            proj_stack: Vec::new(),
+            cur_proj_matrix: tp::identity_matrix(),
+            live_textures: Vec::new(),
+            live_zstencils: Vec::new(),
             monitor_to_hdr: Vec::new(),
         }))
         .cast()
