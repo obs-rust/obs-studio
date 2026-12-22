@@ -53,6 +53,15 @@ static unsigned int timer_mutex_lock_count;
 static unsigned int tick_call_count;
 static unsigned int tuple_build_count;
 
+/* ---- registration counters mirroring the production atomics ----
+ * The extracted python_tick reads os_atomic_load_long(&tick_scripts) and
+ * (&timers) for its fast path and to guard the GIL acquisition. The harness
+ * defines the counters and a plain load (single-threaded test, no barriers). */
+static volatile long tick_scripts;
+static volatile long timers;
+
+#define os_atomic_load_long(ptr) (*(ptr))
+
 /* ---- shared stubs ---- */
 
 static struct python_obs_callback python_cb;
@@ -226,6 +235,8 @@ static int setup(void **state)
 	tick_mutex_lock_count = timer_mutex_lock_count = 0;
 	tick_call_count = 0;
 	tuple_build_count = 0;
+	tick_scripts = 0;
+	timers = 0;
 	python_first_tick_script = NULL;
 	python_first_timer = NULL;
 	cur_python_script = NULL;
@@ -259,6 +270,7 @@ static void timer_call_does_not_reacquire_gil(void **state)
 	python_timer_obj.last_ts = 0;
 	python_timer_obj.interval = 0;
 	python_first_timer = &python_timer_obj;
+	timers = 1; /* fast path passes; only timers registered */
 
 	python_tick(NULL, 1.0f);
 
@@ -274,6 +286,7 @@ static void tick_locks_tick_mutex_once_per_frame(void **state)
 	struct obs_python_script script = {0};
 	script.tick = (PyObject *)1;
 	python_first_tick_script = &script;
+	tick_scripts = 1; /* fast path passes; tick scripts registered */
 
 	python_tick(NULL, 1.0f);
 
@@ -288,6 +301,7 @@ static void tick_reuses_argument_tuple(void **state)
 	struct obs_python_script script = {0};
 	script.tick = (PyObject *)1;
 	python_first_tick_script = &script;
+	tick_scripts = 1; /* fast path passes; tick scripts registered */
 
 	for (int i = 0; i < 100; i++)
 		python_tick(NULL, 1.0f);
