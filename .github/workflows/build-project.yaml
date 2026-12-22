@@ -2704,6 +2704,10 @@ jobs:
       # CMake 3.31 retains clang-cl /showIncludes, understood by pinned ccache;
       # 4.3 forwards -clang:-M* dependency flags which ccache cannot cache.
       - name: Link Tier 2 Fixtures 🔗
+        env:
+          # Ninja embeds absolute tool paths. Keep them out of the shared uv cache (#7497).
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-cmocka-tools
+          UV_LINK_MODE: copy
         run: uv run --no-project --with cmake==3.31.10 --with ninja==1.13.0 ci/cmocka_link_check.py --alias ${{ matrix.alias }}
 
   # Windows Tier 2 on Linux (#5844, #5843): the queue cross-builds every cmocka
@@ -2789,6 +2793,10 @@ jobs:
         run: sudo -E "$(command -v uv)" run --no-project ci/install_wine.py --archives "$GITHUB_WORKSPACE/.wine-apt-archives"
 
       - name: Cross-Build Windows Tier 2 🔗
+        env:
+          # Ninja embeds absolute tool paths. Keep them out of the shared uv cache (#7497).
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-cmocka-tools
+          UV_LINK_MODE: copy
         run: uv run --no-project --with cmake==3.31.10 --with ninja==1.13.0 ci/cmocka_link_check.py --alias win-x64 --all-tests ${{ github.event_name == 'merge_group' && needs.check-event.outputs.cmocka_link == 'true' && '--include-link-checks' || '' }}
 
       - name: Run Windows Tier 2 Under Wine 🍷
@@ -4377,6 +4385,10 @@ jobs:
           FLEET_CACHE_TOKEN: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.FLEET_CACHE_TOKEN || '' }}
 
       - name: Cross-build and sign the Tier 2 closure 🔗
+        env:
+          # Ninja embeds absolute tool paths. Keep them out of the shared uv cache (#7497).
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-cmocka-tools
+          UV_LINK_MODE: copy
         run: uv run --no-project --with cmake==3.31.10 --with ninja==1.13.0 ci/cmocka_link_check.py --alias mac-arm64 --build "${GITHUB_WORKSPACE}/build_cmocka_link_mac-arm64"
 
       - name: Prepare the Cargo-native contract on Linux 🧱
