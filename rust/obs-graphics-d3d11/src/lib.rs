@@ -19,13 +19,6 @@
 /// Device-free helpers of the `gs_create` boot path, shared by the backend
 /// and its Tier 1 tests (`tests/d3d11/pure.rs` includes this file with
 /// `#[path]`, so it must stay free of crate imports).
-#[cfg_attr(
-    not(windows),
-    allow(
-        dead_code,
-        reason = "the Windows-only vertexbuffer and blend modules are its only users"
-    )
-)]
 #[path = "ffi/boot_path_pure.rs"]
 pub(crate) mod boot_path_pure;
 

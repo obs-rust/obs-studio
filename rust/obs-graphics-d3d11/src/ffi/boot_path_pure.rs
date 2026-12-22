@@ -8,6 +8,13 @@
 //! this exact file with `#[path]` so Tier 1 tests call the production code
 //! without linking the crate rlib, whose exports CGU would duplicate the
 //! `obs-graphics` and `obs-c-oracle` symbols in `obs-tests-graphics`.
+#![cfg_attr(
+    not(windows),
+    allow(
+        dead_code,
+        reason = "the Windows-only vertexbuffer and blend modules are its only users"
+    )
+)]
 #![allow(non_camel_case_types, reason = "names mirror the C headers verbatim")]
 #![allow(
     unsafe_code,
