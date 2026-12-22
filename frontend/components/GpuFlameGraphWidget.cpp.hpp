@@ -143,8 +143,10 @@ public:
 	QSize sizeHint() const override { return QSize(500, targetHeight); }
 	QSize minimumSizeHint() const override { return QSize(200, targetHeight); }
 
-	void SetData(const GpuFlameGraphLayout::LayoutResult *layoutPtr, uint64_t budgetNsIn, bool zoomedIn)
+	/* Returns whether the height changed. */
+	bool SetData(const GpuFlameGraphLayout::LayoutResult *layoutPtr, uint64_t budgetNsIn, bool zoomedIn)
 	{
+		const int oldHeight = targetHeight;
 		layout = layoutPtr;
 		budgetNs = budgetNsIn;
 		zoomed = zoomedIn;
@@ -157,6 +159,7 @@ public:
 			}
 		}
 		update();
+		return targetHeight != oldHeight;
 	}
 
 	std::function<void(const GpuFlameGraphLayout::LayoutBar *)> onHover;
@@ -339,6 +342,74 @@ private:
 	int hoveredBarId = -1;
 };
 
+/* A label for text that changes many times per second. A QLabel asks every
+ * parent for a new layout on each new text. This has no layout, so that request
+ * ends here, and it asks for one only when the text needs another height. */
+class GpuFlameGraphWidget::TextPanel : public QWidget {
+public:
+	TextPanel(const char *labelName, QWidget *parent) : QWidget(parent), label(new QLabel(this))
+	{
+		label->setObjectName(labelName);
+		label->setWordWrap(true);
+		QSizePolicy policy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+		policy.setHeightForWidth(true);
+		setSizePolicy(policy);
+		hide();
+	}
+
+	QLabel *Label() const { return label; }
+
+	/* An empty text hides the panel. Returns whether the parent has to lay
+	 * out again. */
+	bool SetText(const QString &text)
+	{
+		const bool wasHidden = isHidden();
+		label->setText(text);
+		setVisible(!text.isEmpty());
+		if (isHidden() || wasHidden) {
+			return isHidden() != wasHidden;
+		}
+		return RequestNewHeight();
+	}
+
+	QSize sizeHint() const override { return label->sizeHint(); }
+	QSize minimumSizeHint() const override { return label->minimumSizeHint(); }
+	bool hasHeightForWidth() const override { return true; }
+	int heightForWidth(int w) const override { return label->heightForWidth(w); }
+
+protected:
+	bool event(QEvent *event) override
+	{
+		/* From the label: a new text, or a theme with another font. */
+		if (event->type() == QEvent::LayoutRequest) {
+			RequestNewHeight();
+		}
+		return QWidget::event(event);
+	}
+
+	void resizeEvent(QResizeEvent *) override
+	{
+		label->setGeometry(rect());
+		textHeight = label->heightForWidth(width());
+	}
+
+private:
+	bool RequestNewHeight()
+	{
+		const int newHeight = label->heightForWidth(width());
+		if (newHeight == textHeight) {
+			return false;
+		}
+		textHeight = newHeight;
+		updateGeometry();
+		return true;
+	}
+
+	/* What the text needs. The panel can be taller. */
+	int textHeight = -1;
+	QLabel *label;
+};
+
 GpuFlameGraphWidget::GpuFlameGraphWidget(QWidget *parent, Backend backendIn)
 	: QWidget(parent),
 	  backend(backendIn.acquire ? std::move(backendIn) : DefaultLibobsBackend())
@@ -382,15 +453,14 @@ GpuFlameGraphWidget::GpuFlameGraphWidget(QWidget *parent, Backend backendIn)
 	noticeLabel->setWordWrap(true);
 	root->addWidget(noticeLabel);
 
-	headlineLabel = new QLabel(this);
-	headlineLabel->setObjectName("gpuFlameGraphHeadline");
-	QFont headlineFont = headlineLabel->font();
+	headline = new TextPanel("gpuFlameGraphHeadline", this);
+	QFont headlineFont = headline->Label()->font();
 	headlineFont.setBold(true);
-	headlineLabel->setFont(headlineFont);
-	headlineLabel->setWordWrap(true);
-	root->addWidget(headlineLabel);
+	headline->Label()->setFont(headlineFont);
+	root->addWidget(headline);
 
 	canvas = new FlameCanvas(this);
+	canvas->setObjectName("gpuFlameGraphCanvas");
 	canvas->onHover = [this](const GpuFlameGraphLayout::LayoutBar *bar) {
 		if (bar) {
 			hoverReadoutLabel->setText(
@@ -420,11 +490,9 @@ GpuFlameGraphWidget::GpuFlameGraphWidget(QWidget *parent, Backend backendIn)
 	hoverReadoutLabel->setWordWrap(true);
 	root->addWidget(hoverReadoutLabel);
 
-	topPassesLabel = new QLabel(this);
-	topPassesLabel->setObjectName("gpuFlameGraphTopPasses");
-	topPassesLabel->setTextFormat(Qt::RichText);
-	topPassesLabel->setWordWrap(true);
-	root->addWidget(topPassesLabel);
+	topPasses = new TextPanel("gpuFlameGraphTopPasses", this);
+	topPasses->Label()->setTextFormat(Qt::RichText);
+	root->addWidget(topPasses);
 
 	pollTimer = new QTimer(this);
 	connect(pollTimer, &QTimer::timeout, this, &GpuFlameGraphWidget::OnPollTick);
@@ -453,6 +521,9 @@ void GpuFlameGraphWidget::SetExpanded(bool expandedIn)
 	}
 	expanded = expandedIn;
 	ReconcileLiveState();
+	if (expanded && externalGpuPercentPending) {
+		RebuildLayout();
+	}
 }
 
 void GpuFlameGraphWidget::SetHostShown(bool shownIn)
@@ -475,8 +546,12 @@ void GpuFlameGraphWidget::SetGpuPassTimersSupported(bool supported)
 
 void GpuFlameGraphWidget::SetExternalGpuPercent(std::optional<double> externalPercent)
 {
+	if (externalGpuPercent == externalPercent) {
+		return;
+	}
 	externalGpuPercent = externalPercent;
-	if (!paused) {
+	externalGpuPercentPending = true;
+	if (expanded && !paused) {
 		RebuildLayout();
 	}
 }
@@ -630,11 +705,16 @@ void GpuFlameGraphWidget::OnResetZoom()
 
 void GpuFlameGraphWidget::UpdateSnapshotFromJson(const std::string &json)
 {
+	if (json == lastJson) {
+		return;
+	}
 	UpdateSnapshot(ParseSnapshotJson(json));
+	lastJson = json;
 }
 
 void GpuFlameGraphWidget::UpdateSnapshot(GpuFlameGraphLayout::FlameSnapshot snap)
 {
+	lastJson.clear();
 	snapshot = std::move(snap);
 	RebuildLayout();
 }
@@ -643,26 +723,21 @@ void GpuFlameGraphWidget::RebuildLayout()
 {
 	const double canvasW = canvas ? static_cast<double>(std::max(100, canvas->width())) : 500.0;
 	layout = GpuFlameGraphLayout::ComputeLayout(snapshot, canvasW, useEma, zoomPath, externalGpuPercent, scaleMode);
-	if (headlineLabel) {
-		const QString headline = HeadlineText();
-		headlineLabel->setText(headline);
-		headlineLabel->setVisible(!headline.isEmpty());
+	externalGpuPercentPending = false;
+
+	bool resized = headline->SetText(HeadlineText());
+	resized |= topPasses->SetText(TopPassesHtml());
+	resized |= canvas->SetData(&layout, snapshot.frameBudgetNs, !zoomPath.empty());
+	if (!resized) {
+		return;
 	}
-	if (topPassesLabel) {
-		const QString html = TopPassesHtml();
-		topPassesLabel->setText(html);
-		topPassesLabel->setVisible(!html.isEmpty());
+	updateGeometry();
+	if (QLayout *wl = QWidget::layout()) {
+		wl->invalidate();
+		wl->activate();
 	}
-	if (canvas) {
-		canvas->SetData(&layout, snapshot.frameBudgetNs, !zoomPath.empty());
-		updateGeometry();
-		if (QLayout *wl = QWidget::layout()) {
-			wl->invalidate();
-			wl->activate();
-		}
-		if (QWidget *p = parentWidget()) {
-			p->updateGeometry();
-		}
+	if (QWidget *p = parentWidget()) {
+		p->updateGeometry();
 	}
 }
 

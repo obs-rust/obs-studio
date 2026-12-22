@@ -4175,6 +4175,8 @@ area.
 - **Control socket** (#4456): private Unix MCP endpoint, `--mcp-attach` stdio proxy,
   and an in-app frontend module that controls the existing OBS instance.
 
+- **Lighter GPU flame graph.** The live GPU flame graph no longer makes the whole GPU window lay itself out again 10 times per second while its height stays the same, and it does no work while collapsed. Issue [#7456](https://github.com/obs-rust/obs-studio/issues/7456).
+
 - **Typed control client and probe** (#4457): fluent Rust socket client and
   `ci/vcam_av_sync.py --transport mcp` with automatic fallback when the websocket
   service is absent, bounded capture shutdown, typed waits and probe cleanup.

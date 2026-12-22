@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_gpu_flame_graph_rebuilds": {
+      "sources": [
+        "frontend/tests/test_gpu_flame_graph_rebuilds.cpp"
+      ],
+      "qt": {
+        "moc": [
+          "frontend/components/GpuFlameGraphWidget.hpp"
+        ]
+      },
+      "cpp_standard": "17",
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_QT_WIDGETS_TEST_OWNER"
+        ]
+      },
+      "includes": [
+        "frontend"
+      ],
+      "includes_before": [
+        "test/cmocka/gpu-flame-graph-stubs"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "Qt6::Widgets"
+      ],
+      "watch_inputs": [
+        "frontend/components/GpuFlameGraphWidget.cpp.hpp",
+        "frontend/utility/GpuFlameGraphLayout.hpp",
+        "test/cmocka/gpu-flame-graph-stubs/frontend/build/frontend-gpu-status.pch.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_gpu_flame_graph_rebuilds": {
+      "target": "test_gpu_flame_graph_rebuilds",
+      "suite": "qt",
+      "timeout_seconds": 120,
+      "qt_runtime": "Qt6::Widgets"
+    }
+  }
+}
