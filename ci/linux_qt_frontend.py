@@ -201,15 +201,11 @@ def run(qt: Path, ff: Path, build: Path) -> None:
     checked([*UNITTEST.split(), *REAL_QT_TESTS],
             env=dict(os.environ, OBS_QT_TEST_PREFIX=str(qt), PYTHONPATH="ci"))
 
-    # Strip runner-injected LD_PRELOAD (e.g. Dell build-I/O preload shims)
-    # before running ASan-linked CTest binaries, which abort at startup if any
-    # preloaded library precedes libasan in the initial library list.
-    test_env = {k: v for k, v in os.environ.items() if k != "LD_PRELOAD"}
     start = time.monotonic()
     checked([
         "xvfb-run", "-a", "ctest", "--test-dir", str(build), "--output-on-failure",
         "-j", os.environ.get("CTEST_JOBS") or "4", "-R", ctest_regex(built),
-    ], env=test_env)
+    ])
     phase("test", start)
 
     start = time.monotonic()
