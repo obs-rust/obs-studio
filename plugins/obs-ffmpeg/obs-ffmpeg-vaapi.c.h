@@ -224,16 +224,67 @@ static bool vaapi_device_usable(const char *path, void *param)
 	return vaapi_device_codec_supported(path, *codec);
 }
 
-static const char *vaapi_choose_device(struct vaapi_encoder *enc, const char *configured, const char *offload_device)
+static bool vaapi_sysfs_pci_to_render_node(const char *pci_bdf, char *buf, size_t buf_len, void *param)
+{
+	UNUSED_PARAMETER(param);
+	if (!pci_bdf || !*pci_bdf || !buf || buf_len == 0) {
+		return false;
+	}
+
+	char drm_dir[128];
+	int dir_written = snprintf(drm_dir, sizeof(drm_dir), "/sys/bus/pci/devices/%s/drm", pci_bdf);
+	if (dir_written <= 0 || (size_t)dir_written >= sizeof(drm_dir)) {
+		return false;
+	}
+
+	os_dir_t *dir = os_opendir(drm_dir);
+	if (!dir) {
+		return false;
+	}
+
+	bool found = false;
+	struct os_dirent *entry;
+	while ((entry = os_readdir(dir)) != NULL) {
+		const char *name = entry->d_name;
+		if (strncmp(name, "renderD", 7) != 0 || !name[7]) {
+			continue;
+		}
+		bool all_digits = true;
+		for (const char *p = name + 7; *p; p++) {
+			if (*p < '0' || *p > '9') {
+				all_digits = false;
+				break;
+			}
+		}
+		if (!all_digits) {
+			continue;
+		}
+		int written = snprintf(buf, buf_len, "/dev/dri/%s", name);
+		if (written > 0 && (size_t)written < buf_len) {
+			found = true;
+			break;
+		}
+	}
+
+	os_closedir(dir);
+	return found;
+}
+
+static const char *vaapi_choose_device(struct vaapi_encoder *enc, const char *configured, const char *offload_device,
+				       char *resolved_buf, size_t resolved_buf_len)
 {
 	const char *const candidates[] = {vaapi_default_device(enc->codec)};
-	const char *device = vaapi_select_offload_device(configured, offload_device, candidates,
-							 sizeof(candidates) / sizeof(candidates[0]),
-							 vaapi_device_usable, &enc->codec);
+	const char *device = vaapi_resolve_offload_device(configured, offload_device, candidates,
+							  sizeof(candidates) / sizeof(candidates[0]),
+							  vaapi_device_usable, vaapi_sysfs_pci_to_render_node,
+							  &enc->codec, resolved_buf, resolved_buf_len);
 
 	if (offload_device && *offload_device) {
 		if (!device) {
 			warn("Requested VAAPI offload render node '%s' is not usable", offload_device);
+		} else if (strcmp(device, offload_device) != 0) {
+			info("Bound VAAPI encoder to explicit secondary render node '%s' (resolved from '%s')", device,
+			     offload_device);
 		} else {
 			info("Bound VAAPI encoder to explicit secondary render node '%s'", device);
 		}
@@ -252,12 +303,14 @@ static bool vaapi_update(void *data, obs_data_t *settings)
 
 	const char *configured = obs_data_get_string(settings, "vaapi_device");
 	const char *offload_device = obs_data_get_string(settings, "gpu_offload_device");
-	const char *device = vaapi_choose_device(enc, configured, offload_device);
+	char resolved_device[128] = {0};
+	const char *device =
+		vaapi_choose_device(enc, configured, offload_device, resolved_device, sizeof(resolved_device));
 	if (!device || !*device)
 		return false;
 
 	if (offload_device && *offload_device) {
-		(void)snprintf(enc->offload_dest_device, sizeof(enc->offload_dest_device), "%s", device);
+		(void)snprintf(enc->offload_dest_device, sizeof(enc->offload_dest_device), "%s", offload_device);
 		if (configured && *configured && strcmp(configured, device) != 0) {
 			(void)snprintf(enc->offload_source_device, sizeof(enc->offload_source_device), "%s",
 				       configured);

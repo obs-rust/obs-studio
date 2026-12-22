@@ -284,7 +284,9 @@ not get a line.
   stall-free, drop-oldest Rust ring (`obs-gpu-offload`) with adaptive SM-vs-PCIe
   format selection, non-blocking D3D11/D3D12 copy-queue and Linux `dma-buf`
   PRIME linear transfers, explicit secondary-GPU LUID / `/dev/dri/renderD*`
-  binding across NVENC, QSV, AMF, and VAAPI (eliminating silent CPU fallback),
+  binding across NVENC, QSV, AMF, and VAAPI (resolving Linux PCI bus IDs from
+  the Multi-GPU Inspector to DRM render nodes and clearing stale offload keys
+  when toggled off or back to Auto; eliminating silent CPU fallback),
   co-located GPU A display/game/PipeWire capture helpers, and live split-role
   badges, saturation advisory, and `Cross-Adapter Transfer` flame-graph
   telemetry in the Multi-GPU Inspector (0% idle overhead in single-GPU mode;
@@ -295,7 +297,8 @@ not get a line.
   [#6979](https://github.com/obs-rust/obs-studio/issues/6979),
   [#6980](https://github.com/obs-rust/obs-studio/issues/6980),
   [#6981](https://github.com/obs-rust/obs-studio/issues/6981),
-  [#6982](https://github.com/obs-rust/obs-studio/issues/6982), PRs
+  [#6982](https://github.com/obs-rust/obs-studio/issues/6982),
+  [#7464](https://github.com/obs-rust/obs-studio/issues/7464), PRs
   [#6984](https://github.com/obs-rust/obs-studio/pull/6984),
   [#6985](https://github.com/obs-rust/obs-studio/pull/6985),
   [#6986](https://github.com/obs-rust/obs-studio/pull/6986),
