@@ -811,7 +811,7 @@ impl<H: Host> ImageFileEx<H> {
         let c_fresh = internal
             .c_cached
             .get(new_frame as usize)
-            .map_or(false, |&c| !c);
+            .is_some_and(|&c| !c);
         if !H::cache_has(internal.animation_frame_cache, new_frame) {
             // If looped, decode from frame 0.
             let last_frame = if new_frame < internal.last_decoded_frame {
