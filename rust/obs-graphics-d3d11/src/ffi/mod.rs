@@ -147,4 +147,9 @@ pub mod rebuild;
 /// duplicator registries and the verbatim log strings.
 pub mod extras_pure;
 
+/// The Windows D3D11 desktop-duplication exports of the #7437 slice, the
+/// C backend's `gs_duplicator` (`libobs-d3d11/d3d11-duplicator.cpp.hpp`).
+#[cfg(windows)]
+pub mod duplicator;
+
 pub mod exports;

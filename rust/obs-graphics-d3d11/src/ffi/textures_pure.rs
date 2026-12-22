@@ -1129,6 +1129,43 @@ pub fn staging_texture2d_desc(width: u32, height: u32, dxgi_format: i32) -> D3d1
     }
 }
 
+/// The rebuild dispatch of C's object walk
+/// (`d3d11-rebuild.cpp.hpp:525-532`): a texture with no paired partner
+/// takes the plain `Rebuild`, a paired Y plane rebuilds the shared
+/// allocation (which in turn rebuilds the UV plane), and the UV plane
+/// itself is skipped because `RebuildPaired_Y` already handled it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PairedRebuildAction {
+    /// `gs_texture_2d::Rebuild`: no partner, create this texture's own
+    /// resource.
+    Plain,
+    /// The chroma plane of a live pair: nothing to do.
+    Skip,
+    /// The luma plane of a live pair: `RebuildPaired_Y`.
+    RebuildPairedY,
+}
+
+/// C's `gs_texture_2d` arm of `gs_device::Rebuild`
+/// (`d3d11-rebuild.cpp.hpp:525-532`). An orphaned plane (its partner was
+/// destroyed, which clears the back pointer) falls back to the plain path
+/// instead of dereferencing a NULL partner.
+pub fn paired_rebuild_action(
+    chroma: bool,
+    two_plane: bool,
+    partner_alive: bool,
+) -> PairedRebuildAction {
+    if !partner_alive {
+        return PairedRebuildAction::Plain;
+    }
+    if chroma {
+        return PairedRebuildAction::Skip;
+    }
+    if two_plane {
+        return PairedRebuildAction::RebuildPairedY;
+    }
+    PairedRebuildAction::Plain
+}
+
 /// `gs_texture_2d::InitResourceView`'s `viewDesc`
 /// (`d3d11-texture2d.cpp.hpp:184-194`).
 pub fn srv_desc(format: i32, levels: u32, gen_mipmaps: bool) -> D3d11ShaderResourceViewDesc {
@@ -1832,14 +1869,14 @@ pub fn unbind_sampler_slots(slot_mask: u32, mut unbind: impl FnMut(u32, u32)) {
 // exports; the three create catches additionally log the HRESULT with
 // `%08lX` and call `LogD3D11ErrorDetails`.
 pub const ERR_CREATE_2D_TEXTURE: &CStr = c"Failed to create 2D texture";
-#[allow(
-    dead_code,
-    reason = "the GDI-compatible branch is unreachable from device_texture_create"
-)]
 pub const ERR_CREATE_GDI_SURFACE: &CStr = c"Failed to create GDI surface";
 pub const ERR_QUERY_KEYED_MUTEX: &CStr = c"Failed to query IDXGIKeyedMutex";
 pub const ERR_CREATE_SRV: &CStr = c"Failed to create SRV";
 pub const ERR_CREATE_LINEAR_SRV: &CStr = c"Failed to create linear SRV";
+pub const ERR_CREATE_Y_SRV: &CStr = c"Failed to create Y SRV";
+pub const ERR_CREATE_LINEAR_Y_SRV: &CStr = c"Failed to create linear Y SRV";
+pub const ERR_CREATE_UV_SRV: &CStr = c"Failed to create UV SRV";
+pub const ERR_CREATE_LINEAR_UV_SRV: &CStr = c"Failed to create linear UV SRV";
 pub const ERR_CREATE_RTV: &CStr = c"Failed to create RTV";
 pub const ERR_CREATE_LINEAR_RTV: &CStr = c"Failed to create linear RTV";
 pub const ERR_CREATE_SAMPLER_STATE: &CStr = c"Failed to create sampler state";
