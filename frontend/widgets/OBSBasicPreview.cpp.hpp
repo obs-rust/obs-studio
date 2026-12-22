@@ -413,9 +413,9 @@ OBSSceneItem OBSBasicPreview::GetItemAtPos(const vec2 &pos, bool selectBelow) co
 		return OBSSceneItem();
 	}
 
-	SceneFindData data(pos, selectBelow);
-	obs_scene_enum_items(scene, FindItemAtPos, &data);
-	return data.item;
+	SceneFindData findData(pos, selectBelow);
+	obs_scene_enum_items(scene, FindItemAtPos, &findData);
+	return findData.item;
 }
 
 static bool CheckItemSelected(obs_scene_t * /* scene */, obs_sceneitem_t *item, void *param)
@@ -469,9 +469,9 @@ bool OBSBasicPreview::SelectedAtPos(const vec2 &pos) const
 		return false;
 	}
 
-	SceneFindData data(pos, false);
-	obs_scene_enum_items(scene, CheckItemSelected, &data);
-	return !!data.item;
+	SceneFindData findData(pos, false);
+	obs_scene_enum_items(scene, CheckItemSelected, &findData);
+	return !!findData.item;
 }
 
 struct HandleFindData {
@@ -1219,15 +1219,15 @@ void OBSBasicPreview::SnapItemMovement(vec2 &offset)
 		return;
 	}
 
-	SelectedItemBounds data;
-	obs_scene_enum_items(scene, AddItemBounds, &data);
+	SelectedItemBounds bounds;
+	obs_scene_enum_items(scene, AddItemBounds, &bounds);
 
-	data.tl.x += offset.x;
-	data.tl.y += offset.y;
-	data.br.x += offset.x;
-	data.br.y += offset.y;
+	bounds.tl.x += offset.x;
+	bounds.tl.y += offset.y;
+	bounds.br.x += offset.x;
+	bounds.br.y += offset.y;
 
-	vec3 snapOffset = GetSnapOffset(data.tl, data.br);
+	vec3 snapOffset = GetSnapOffset(bounds.tl, bounds.br);
 
 	const bool snap = config_get_bool(App()->GetUserConfig(), "BasicWindow", "SnappingEnabled");
 	const bool sourcesSnap = config_get_bool(App()->GetUserConfig(), "BasicWindow", "SourceSnapping");
@@ -1247,8 +1247,8 @@ void OBSBasicPreview::SnapItemMovement(vec2 &offset)
 	offsetData.preview = this;
 	offsetData.screenSize = GetCanvasScreenSize();
 	offsetData.clampDist = clampDist;
-	offsetData.tl = data.tl;
-	offsetData.br = data.br;
+	offsetData.tl = bounds.tl;
+	offsetData.br = bounds.br;
 	vec3_copy(&offsetData.offset, &snapOffset);
 
 	obs_scene_enum_items(scene, GetSourceSnapOffset, &offsetData);
