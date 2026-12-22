@@ -148,6 +148,30 @@ static inline bool obs_gpu_offload_encoder_start(struct obs_gpu_offload_encoder_
 	return true;
 }
 
+static inline bool obs_gpu_offload_encoder_start_with_format(struct obs_gpu_offload_encoder_state *st, const char *tag,
+							     const char *source_adapter_id, const char *dest_adapter_id,
+							     uint32_t transport, uint32_t width, uint32_t height,
+							     double fps, uint32_t pixel_format, const char *policy_str,
+							     uint32_t ring_capacity)
+{
+	const bool hdr = (pixel_format == OBS_GPU_OFFLOAD_FORMAT_P010 ||
+			  pixel_format == OBS_GPU_OFFLOAD_FORMAT_RGBA16F ||
+			  pixel_format == OBS_GPU_OFFLOAD_FORMAT_R10G10B10A2);
+	return obs_gpu_offload_encoder_start(st, tag, source_adapter_id, dest_adapter_id, transport, width, height, fps,
+					     hdr, policy_str, ring_capacity);
+}
+
+static inline uint32_t obs_gpu_offload_encoder_sync_skipped_frames(struct obs_gpu_offload_encoder_state *st,
+								   uint32_t total_skipped, uint32_t *last_skipped,
+								   uint64_t now_ns)
+{
+	(void)st;
+	(void)total_skipped;
+	(void)last_skipped;
+	(void)now_ns;
+	return 0u;
+}
+
 static inline void obs_gpu_offload_encoder_stop(struct obs_gpu_offload_encoder_state *st, const char *tag)
 {
 	if (!st || !st->active) {
