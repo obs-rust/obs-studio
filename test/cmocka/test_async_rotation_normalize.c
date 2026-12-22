@@ -206,6 +206,18 @@ static const uint8_t *frame_pixels(void)
 	return pixels;
 }
 
+/* Starts counting output frames that show the picture turned by `want`. */
+static void start_watch(long want)
+{
+	pthread_mutex_lock(&watch.mutex);
+	watch.want = want;
+	watch.ticks = 0;
+	watch.good = 0;
+	watch.bad_x = watch.bad_y = -1;
+	watch.recording = true;
+	pthread_mutex_unlock(&watch.mutex);
+}
+
 /* The rotation in 0-359. */
 static long normalized(long rotation)
 {
@@ -477,6 +489,72 @@ static void rotation_can_be_changed(void **state)
 	assert_int_equal(wrong, 0);
 }
 
+/* A check counts only output frames rendered after it switched channel 0.
+ * Output frames reach the raw video callback a tick or two after they are
+ * rendered, so frames of the previous check's source are still on their way
+ * when the next check starts; one of them made a check pass before its own
+ * source had drawn anything (obs-rust/obs-studio#7508). Here a source is
+ * drawn turned by 0, channel 0 then switches to an empty scene and a watch
+ * for a picture turned by 0 starts at once: every frame rendered from then
+ * on is black, so none may count. */
+static void frames_drawn_before_a_switch_are_not_counted(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	const uint8_t *pixels = frame_pixels();
+	obs_source_t *source = obs_source_create(SOURCE_ID, "drawn before", NULL, NULL);
+	assert_non_null(source);
+	obs_scene_t *scene = obs_scene_create_private("async rotation scene 3");
+	obs_scene_add(scene, source);
+	obs_scene_t *empty = obs_scene_create_private("async rotation empty scene");
+	obs_set_output_source(0, obs_scene_get_source(scene));
+	start_watch(0);
+
+	/* push until a few output frames show it, so more are on their way */
+	const uint64_t period = 1000000000ULL / CANVAS_FPS;
+	const uint64_t start = os_gettime_ns();
+	size_t drawn = 0;
+	for (uint64_t n = 0; drawn < 3 && n * period <= PUSH_LIMIT_NS; n++) {
+		const uint64_t ts = start + n * period;
+		struct obs_source_frame frame = {
+			.data = {(uint8_t *)pixels},
+			.linesize = {W * 4},
+			.width = W,
+			.height = H,
+			.format = VIDEO_FORMAT_BGRA,
+			.full_range = true,
+			.timestamp = ts,
+		};
+		os_sleepto_ns(ts);
+		obs_source_output_video(source, &frame);
+		pthread_mutex_lock(&watch.mutex);
+		drawn = watch.good;
+		pthread_mutex_unlock(&watch.mutex);
+	}
+
+	obs_set_output_source(0, obs_scene_get_source(empty));
+	start_watch(0);
+	os_sleep_ms(500);
+
+	pthread_mutex_lock(&watch.mutex);
+	watch.recording = false;
+	const size_t good = watch.good, ticks = watch.ticks;
+	pthread_mutex_unlock(&watch.mutex);
+	fprintf(stderr, "drawn %zu times, then %zu of %zu output frames after the switch counted as drawn\n", drawn,
+		good, ticks);
+
+	obs_set_output_source(0, NULL);
+	obs_scene_release(empty);
+	obs_scene_release(scene);
+	obs_source_output_video(source, NULL);
+	obs_source_remove(source);
+	obs_source_release(source);
+	assert_int_equal(drawn, 3);
+	assert_int_equal(good, 0);
+}
+
 static int setup(void **state)
 {
 	(void)state;
@@ -535,6 +613,7 @@ int main(void)
 		cmocka_unit_test(multiples_of_90_near_the_ends_of_long),
 		cmocka_unit_test(other_rotations_keep_their_size),
 		cmocka_unit_test(rotation_can_be_changed),
+		cmocka_unit_test(frames_drawn_before_a_switch_are_not_counted),
 	};
 
 	return cmocka_run_group_tests(tests, setup, teardown);
