@@ -6,7 +6,8 @@
 //!
 //! The draw makes the C's calls in the C's order, each once, under the C's
 //! conditions, over [`Graphics`]: the canvas's mix, then (only with a mix)
-//! its `texture_rendered` flag; with no mix or an unrendered texture nothing
+//! the ask for its next frame (`texture_requested`, #7455, the one write)
+//! and its `texture_rendered` flag; with no mix or an unrendered texture nothing
 //! else. Otherwise the mix's `render_space`, `gs_get_color_space()`, the SDR
 //! white level only into scRGB, the framebuffer sRGB flag, sRGB on, the mix's
 //! `render_texture` (read once), the default base effect, its `"image"`
@@ -104,6 +105,9 @@ pub trait Graphics {
     fn main_canvas(&mut self) -> Option<Self::Canvas>;
     /// `canvas->mix`, `None` when NULL.
     fn mix(&mut self, canvas: Self::Canvas) -> Option<Self::Mix>;
+    /// `os_atomic_store_bool(&mix->texture_requested, true)`: the draw asks
+    /// for the mix's next frame (#7455).
+    fn request_texture(&mut self, mix: Self::Mix);
     /// `os_atomic_load_bool(&mix->texture_rendered)`.
     fn texture_rendered(&mut self, mix: Self::Mix) -> bool;
     /// `(int)mix->render_space`.

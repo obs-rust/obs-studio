@@ -5,9 +5,10 @@
 //!
 //! Each runs the safe core ([`crate::render_canvas_texture`]) on `Seam`,
 //! which reads the main canvas, a canvas's mix and the mix's
-//! `texture_rendered`, `render_space` and `render_texture` through the
-//! private adapters of `obs-render-canvas-texture-fields.c.h` (one borrowed
-//! read each, the flag as an atomic load), so `struct obs_core`,
+//! `texture_rendered`, `render_space` and `render_texture`, and sets the
+//! mix's `texture_requested` (#7455), through the private adapters of
+//! `obs-render-canvas-texture-fields.c.h` (one borrowed access each, the
+//! flags atomic), so `struct obs_core`,
 //! `struct obs_canvas` and `struct obs_core_video_mix` are never mirrored.
 //! The libobs and graphics calls go through [`Calls`], so the parity test
 //! hands both sides the same recording stand-ins; [`Libobs`] is libobs's
@@ -39,6 +40,12 @@ pub unsafe trait Calls {
     /// # Safety
     /// `canvas` is a live canvas.
     unsafe fn mix(canvas: *const c_void) -> *const c_void;
+    /// `obs_render_canvas_texture_request(mix)`: the atomic store of
+    /// `mix->texture_requested = true` (#7455).
+    ///
+    /// # Safety
+    /// `mix` is a live mix.
+    unsafe fn request(mix: *const c_void);
     /// `obs_render_canvas_texture_rendered(mix)`: the atomic load of
     /// `mix->texture_rendered`.
     ///
@@ -105,6 +112,7 @@ pub enum Libobs {}
 unsafe extern "C" {
     fn obs_render_canvas_texture_main_canvas() -> *const c_void;
     fn obs_render_canvas_texture_mix(canvas: *const c_void) -> *const c_void;
+    fn obs_render_canvas_texture_request(mix: *const c_void);
     fn obs_render_canvas_texture_rendered(mix: *const c_void) -> bool;
     fn obs_render_canvas_texture_space(mix: *const c_void) -> c_int;
     fn obs_render_canvas_texture_texture(mix: *const c_void) -> *mut c_void;
@@ -131,6 +139,10 @@ unsafe impl Calls for Libobs {
     unsafe fn mix(canvas: *const c_void) -> *const c_void {
         // SAFETY: see the trait.
         unsafe { obs_render_canvas_texture_mix(canvas) }
+    }
+    unsafe fn request(mix: *const c_void) {
+        // SAFETY: see the trait.
+        unsafe { obs_render_canvas_texture_request(mix) }
     }
     unsafe fn rendered(mix: *const c_void) -> bool {
         // SAFETY: see the trait.
@@ -240,6 +252,10 @@ impl<C: Calls> Graphics for Seam<C> {
     fn mix(&mut self, canvas: Object) -> Option<Object> {
         // SAFETY: a canvas the caller handed in, or the main canvas, live.
         NonNull::new(unsafe { C::mix(canvas.0.as_ptr()) }.cast_mut()).map(Object)
+    }
+    fn request_texture(&mut self, mix: Object) {
+        // SAFETY: the live canvas's mix.
+        unsafe { C::request(mix.0.as_ptr()) }
     }
     fn texture_rendered(&mut self, mix: Object) -> bool {
         // SAFETY: the live canvas's mix.

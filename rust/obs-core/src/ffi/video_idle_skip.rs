@@ -21,6 +21,8 @@ pub struct obs_video_idle_skip_input {
     pub rendered_callbacks: usize,
     pub pending_frames: usize,
     pub encoder_only_mix: bool,
+    pub canvas_mix: bool,
+    pub texture_requested: bool,
 }
 
 impl From<obs_video_idle_skip_input> for IdleSkipInput {
@@ -34,6 +36,8 @@ impl From<obs_video_idle_skip_input> for IdleSkipInput {
             rendered_callbacks: i.rendered_callbacks,
             pending_frames: i.pending_frames,
             encoder_only_mix: i.encoder_only_mix,
+            canvas_mix: i.canvas_mix,
+            texture_requested: i.texture_requested,
         }
     }
 }

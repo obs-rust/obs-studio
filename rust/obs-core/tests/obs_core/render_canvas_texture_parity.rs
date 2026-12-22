@@ -54,6 +54,7 @@ unsafe extern "C" {
 
     fn obs_render_canvas_texture_main_canvas() -> *const c_void;
     fn obs_render_canvas_texture_mix(canvas: *const c_void) -> *const c_void;
+    fn obs_render_canvas_texture_request(mix: *const c_void);
     fn obs_render_canvas_texture_rendered(mix: *const c_void) -> bool;
     fn obs_render_canvas_texture_space(mix: *const c_void) -> c_int;
     fn obs_render_canvas_texture_texture(mix: *const c_void) -> *mut c_void;
@@ -88,6 +89,10 @@ unsafe impl Calls for Rec {
     unsafe fn mix(canvas: *const c_void) -> *const c_void {
         // SAFETY: a fixture canvas.
         unsafe { obs_render_canvas_texture_mix(canvas) }
+    }
+    unsafe fn request(mix: *const c_void) {
+        // SAFETY: a fixture mix.
+        unsafe { obs_render_canvas_texture_request(mix) }
     }
     unsafe fn rendered(mix: *const c_void) -> bool {
         // SAFETY: a fixture mix.

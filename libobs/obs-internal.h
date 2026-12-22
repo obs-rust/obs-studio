@@ -599,6 +599,9 @@ struct obs_core_video_mix {
 	gs_texture_t *lanczos_temp_texture;
 	enum gs_color_space render_space;
 	bool texture_rendered;
+	/* Set by obs_render_canvas_texture*(), taken by output_frame(): a canvas
+	 * mix nobody draws renders only for its outputs (#7455). */
+	bool texture_requested;
 	bool textures_copied[NUM_TEXTURES];
 	bool texture_converted;
 	bool using_nv12_tex;

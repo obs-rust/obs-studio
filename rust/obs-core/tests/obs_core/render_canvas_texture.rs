@@ -27,6 +27,9 @@ const UNCHANGED: [u8; 4] = [0, 255, 0, 128];
 #[derive(Clone, Copy, Debug)]
 struct Mix {
     rendered: bool,
+    /// `texture_requested`, set by the draw's ask (#7455); not a call, so
+    /// the call sequences stay the C's reads.
+    requested: bool,
     space: i32,
     /// The texture id: the box colour index (0 red, 1 blue), or `None` for
     /// a NULL texture.
@@ -92,11 +95,13 @@ impl World {
             mixes: vec![
                 Mix {
                     rendered: true,
+                    requested: false,
                     space: GS_CS_SRGB,
                     texture: Some(0),
                 },
                 Mix {
                     rendered: true,
+                    requested: false,
                     space: GS_CS_SRGB,
                     texture: Some(1),
                 },
@@ -155,6 +160,9 @@ impl Graphics for World {
     fn mix(&mut self, canvas: usize) -> Option<usize> {
         self.calls.push(Call::Mix(canvas));
         self.canvases[canvas]
+    }
+    fn request_texture(&mut self, mix: usize) {
+        self.mixes[mix].requested = true;
     }
     fn texture_rendered(&mut self, mix: usize) -> bool {
         self.calls.push(Call::Rendered(mix));
@@ -416,6 +424,50 @@ fn unrendered_mix_draws_nothing() {
         UNCHANGED,
     );
     assert_eq!(world.calls, [Call::Mix(MAIN), Call::Rendered(0)]);
+}
+
+/// #7455: every draw of a canvas with a mix asks for that mix's next frame,
+/// rendered or not, so `output_frame()` keeps a drawn canvas mix rendering
+/// and lets an undrawn one skip. Only the drawn canvas's mix is asked for.
+#[test]
+fn every_draw_asks_for_its_mix() {
+    let mut world = World::new();
+    world.mixes[1].rendered = false;
+    check(
+        &mut world,
+        Entry::CanvasTexture,
+        Some(AUX),
+        UNCHANGED,
+        UNCHANGED,
+    );
+    assert!(world.mixes[1].requested, "unrendered aux mix asked for");
+    assert!(!world.mixes[0].requested, "main mix left alone");
+
+    let mut world = World::new();
+    check_box(
+        &mut world,
+        Entry::CanvasTextureSrcColorOnly,
+        Some(AUX),
+        BLUE,
+    );
+    assert!(world.mixes[1].requested, "drawn aux mix asked for");
+    assert!(!world.mixes[0].requested);
+
+    let mut world = World::new();
+    check(
+        &mut world,
+        Entry::CanvasTexture,
+        Some(BARE),
+        UNCHANGED,
+        UNCHANGED,
+    );
+    check(&mut world, Entry::CanvasTexture, None, UNCHANGED, UNCHANGED);
+    assert!(world.mixes.iter().all(|m| !m.requested), "no mix, no ask");
+
+    let mut world = World::new();
+    check_box(&mut world, Entry::MainTexture, None, RED);
+    assert!(world.mixes[0].requested, "main draw asks for the main mix");
+    assert!(!world.mixes[1].requested);
 }
 
 /// Not reachable from the C test, and the one intentional difference: a
