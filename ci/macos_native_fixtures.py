@@ -298,9 +298,10 @@ def prepare(root: Path, bundle: Path, env: dict) -> None:
     environment["CMAKE_TOOLCHAIN_FILE"] = str(toolchain)
     started = time.monotonic()
     print("Darwin fixtures: building host Application category", flush=True)
+    # stderr goes to the log, with the compiler errors that plain `json` puts on stdout.
     result = subprocess.run(["soldr", "cargo", "test", "-p", "obs-studio-rust", "--test", "obs-tests-app",
-                             "--no-run", "--locked", "--message-format=json"], cwd=root, env=env,
-                            capture_output=True, text=True, check=True)
+                             "--no-run", "--locked", "--message-format=json-render-diagnostics"], cwd=root, env=env,
+                            stdout=subprocess.PIPE, text=True, check=True)
     print(f"Darwin fixtures: host Application category built in {time.monotonic() - started:.2f}s", flush=True)
     events = [json.loads(line) for line in result.stdout.splitlines()]
     binaries = [e["executable"] for e in events if e.get("reason") == "compiler-artifact"
