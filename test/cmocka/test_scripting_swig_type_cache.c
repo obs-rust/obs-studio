@@ -435,7 +435,7 @@ static void test_lua_push_caches_type_query(void **state)
 
 	assert_int_equal((int)lua_query_count, 1);
 	assert_int_equal((int)lua_script_a.swig_cache_num, 1);
-	assert_str_equal(lua_script_a.swig_cache[0].type, "obs_source_t *");
+	assert_string_equal(lua_script_a.swig_cache[0].type, "obs_source_t *");
 	assert_ptr_equal(lua_script_a.swig_cache[0].info, &swig_fake_type);
 }
 
@@ -540,7 +540,7 @@ static void test_lua_reload_same_wrapper_queries_fresh(void **state)
 	assert_true(ls_push_libobs_obj_(&lua_state_b, "obs_source_t *", NULL, false, NULL, "test", 0));
 	assert_int_equal((int)lua_query_count, 1);
 	assert_int_equal((int)lua_script_a.swig_cache_num, 1);
-	assert_str_equal(lua_script_a.swig_cache[0].type, "obs_source_t *");
+	assert_string_equal(lua_script_a.swig_cache[0].type, "obs_source_t *");
 
 	lua_script_a.first_callback = NULL;
 	pthread_mutex_destroy(&lua_script_a.mutex);
@@ -655,7 +655,7 @@ static void test_python_unload_resets_cache(void **state)
 	PyObject *py_out = NULL;
 	assert_true(libobs_to_py_("obs_source_t *", NULL, false, &py_out, NULL, "test", 0));
 	assert_int_equal((int)python_swig_cache_num, 1);
-	assert_str_equal(python_swig_cache[0].type, "obs_source_t *");
+	assert_string_equal(python_swig_cache[0].type, "obs_source_t *");
 
 	obs_python_unload();
 

@@ -88,7 +88,7 @@ _swig_extract("${_swig_lua_text}"
 )
 _swig_extract("${_swig_lua_text}"
 	"${CMAKE_CURRENT_BINARY_DIR}/lua-load-fail-under-test.h"
-	"fail:"
+	"if (script) {\n\t\tlua_settop(script, 0);"
 	"current_lua_script = NULL;"
 	0
 )
