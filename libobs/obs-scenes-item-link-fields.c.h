@@ -66,7 +66,7 @@ void obs_scene_item_link_set_next(struct obs_scene_item *item, struct obs_scene_
 
 void obs_scene_item_link_set_parent(struct obs_scene_item *item, struct obs_scene *parent)
 {
-	item->parent = parent;
+	obs_scene_item_change_parent(item, parent);
 }
 
 void obs_scene_item_link_set_first_item(struct obs_scene *scene, struct obs_scene_item *item)
