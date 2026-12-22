@@ -124,6 +124,83 @@ static inline void nv12_chroma(uint8_t *dst, uint8_t *v, const uint8_t *uv, int 
 	}
 }
 
+/* Exact horizontal 2x enlargement: duplicate each luma byte and each
+ * whole UV pair, preserving their order. Eight source bytes become sixteen
+ * destination bytes without building or loading a coordinate map. */
+static inline void nv12_double_row(uint8_t *dst, const uint8_t *y, const uint8_t *uv, int width)
+{
+	int x = 0;
+#ifdef NV12_SSE2
+	for (; x <= width - 16; x += 16) {
+		__m128i a = _mm_loadl_epi64((const __m128i *)(y + x / 2));
+		a = _mm_unpacklo_epi8(a, a);
+		if (uv) {
+			__m128i b = _mm_loadl_epi64((const __m128i *)(uv + x / 2));
+			b = _mm_unpacklo_epi16(b, b);
+			_mm_storeu_si128((__m128i *)(dst + (size_t)2 * x), _mm_unpacklo_epi8(a, b));
+			_mm_storeu_si128((__m128i *)(dst + (size_t)2 * x + 16), _mm_unpackhi_epi8(a, b));
+		} else {
+			_mm_storeu_si128((__m128i *)(dst + x), a);
+		}
+	}
+#endif
+	for (; x < width; x++) {
+		dst[uv ? (size_t)2 * x : (size_t)x] = y[x / 2];
+		if (uv)
+			dst[(size_t)2 * x + 1] = uv[2 * (x / 4) + (x & 1)];
+	}
+}
+
+static inline void nv12_double_chroma(uint8_t *dst, uint8_t *v, const uint8_t *uv, int width)
+{
+	int x = 0;
+#ifdef NV12_SSE2
+	const __m128i mask = _mm_set1_epi16(255);
+	for (; x <= width - 16; x += 16) {
+		__m128i pairs = _mm_loadl_epi64((const __m128i *)(uv + x / 2));
+		pairs = _mm_unpacklo_epi16(pairs, pairs);
+		if (v) {
+			__m128i u8 = _mm_and_si128(pairs, mask);
+			__m128i v8 = _mm_srli_epi16(pairs, 8);
+			_mm_storel_epi64((__m128i *)(dst + x / 2), _mm_packus_epi16(u8, u8));
+			_mm_storel_epi64((__m128i *)(v + x / 2), _mm_packus_epi16(v8, v8));
+		} else {
+			_mm_storeu_si128((__m128i *)(dst + x), pairs);
+		}
+	}
+#endif
+	for (; x < width; x += 2) {
+		dst[v ? x / 2 : x] = uv[2 * (x / 4)];
+		if (v)
+			v[x / 2] = uv[2 * (x / 4) + 1];
+		else
+			dst[x + 1] = uv[2 * (x / 4) + 1];
+	}
+}
+
+static void nv12_double_width(uint8_t *dst, const uint8_t *src, const uint8_t *uv, int sw, int sh, int dw,
+			      int dh, size_t size, bool packed, bool planar)
+{
+	struct nv12_axis rows = nv12_axis_init(sh, dh);
+	struct nv12_axis uv_rows = rows;
+	if (packed)
+		uv_rows = nv12_axis_init(sh / 2, dh / 2);
+	const uint8_t *uv_row = uv;
+	for (int y = 0; y < dh; y++) {
+		const uint8_t *row = src + (size_t)nv12_next(&rows) * sw;
+		uint8_t *out = dst + (size_t)y * dw * (packed ? 2 : 1);
+		if (packed && !(y & 1))
+			uv_row = uv + (size_t)nv12_next(&uv_rows) * sw;
+		nv12_double_row(out, row, packed ? uv_row : NULL, dw);
+	}
+	for (int y = 0; !packed && y < dh / 2; y++) {
+		const uint8_t *row = uv + (size_t)nv12_next(&uv_rows) * sw;
+		uint8_t *out = dst + size + (size_t)y * dw / (planar ? 2 : 1);
+		uint8_t *v = planar ? out + size / 4 : NULL;
+		nv12_double_chroma(out, v, row, dw);
+	}
+}
+
 void nv12_do_scale(nv12_scale_t *s, uint8_t *dst, const uint8_t *src)
 {
 	const int sw = s->src_cx, sh = s->src_cy;
@@ -143,6 +220,19 @@ void nv12_do_scale(nv12_scale_t *s, uint8_t *dst, const uint8_t *src)
 			memcpy(dst, src, size * 3 / 2);
 		}
 		return;
+	}
+
+	/* Even-sized, disjoint frames with exact 2x width use byte/word
+	 * duplication instead of general horizontal coordinate lookup. */
+	if (!(dw & 1) && dw / 2 == sw && !((sw | sh | dh) & 1) &&
+	    (uint64_t)dw * dh <= SIZE_MAX / 2 && (uint64_t)sw * sh <= SIZE_MAX / 2) {
+		const size_t src_size = (size_t)sw * sh;
+		const size_t dst_bytes = packed ? size * 2 : size + size / 2;
+		const uintptr_t sa = (uintptr_t)src, da = (uintptr_t)dst;
+		if (sa < da ? da - sa >= src_size + src_size / 2 : sa - da >= dst_bytes) {
+			nv12_double_width(dst, src, uv, sw, sh, dw, dh, size, packed, planar);
+			return;
+		}
 	}
 
 	/* Bound scratch space independently of frame size. The chroma map is
