@@ -2502,7 +2502,8 @@ area.
 - An RTMP stream or FLV recording whose video encoder runs at a fraction of
   the OBS frame rate, as Enhanced Broadcasting can ask for, announces the
   encoder's frame rate in its metadata. Before, it announced the full OBS
-  frame rate (60 for a 30 fps track). *All*, pending merge. Upstream
+  frame rate (60 for a 30 fps track). *All*, pending merge. PR
+  [#7506](https://github.com/obs-rust/obs-studio/pull/7506), upstream
   [obsproject/obs-studio@2c85e92](https://github.com/obsproject/obs-studio/commit/2c85e9212).
 
 ### Sources and filters
