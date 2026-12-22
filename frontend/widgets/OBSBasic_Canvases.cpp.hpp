@@ -196,9 +196,9 @@ void OBSBasic::InitPortraitCanvasDock()
 	portraitDeferredBanner->setObjectName(QStringLiteral("portraitDeferredBanner"));
 	portraitDeferredBanner->setWordWrap(true);
 	portraitDeferredBanner->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-	portraitDeferredBanner->setStyleSheet(QStringLiteral(
-		"QLabel { padding: 8px; border-radius: 4px; background-color: rgba(240, 140, 46, 0.16); "
-		"border: 1px solid rgba(240, 140, 46, 0.55); }"));
+	portraitDeferredBanner->setStyleSheet(
+		QStringLiteral("QLabel { padding: 8px; border-radius: 4px; background-color: rgba(240, 140, 46, 0.16); "
+			       "border: 1px solid rgba(240, 140, 46, 0.55); }"));
 	portraitDeferredBanner->hide();
 	layout->addWidget(portraitDeferredBanner);
 
@@ -640,9 +640,9 @@ void OBSBasic::UpdatePortraitCanvasDockUI()
 
 	if (portraitDeferredBanner) {
 		if (deferred) {
-			const QString pluginName = QT_UTF8(ConflictingVerticalPluginDisplayName(portraitDeferredPlugin));
-			portraitDeferredBanner->setText(
-				QTStr("Basic.PortraitCanvas.DeferredByPlugin").arg(pluginName));
+			const QString pluginName =
+				QT_UTF8(ConflictingVerticalPluginDisplayName(portraitDeferredPlugin));
+			portraitDeferredBanner->setText(QTStr("Basic.PortraitCanvas.DeferredByPlugin").arg(pluginName));
 			portraitDeferredBanner->show();
 		} else {
 			portraitDeferredBanner->hide();
@@ -675,7 +675,8 @@ void OBSBasic::UpdatePortraitCanvasDockUI()
 	}
 	if (portraitInfoLabel) {
 		if (deferred) {
-			const QString pluginName = QT_UTF8(ConflictingVerticalPluginDisplayName(portraitDeferredPlugin));
+			const QString pluginName =
+				QT_UTF8(ConflictingVerticalPluginDisplayName(portraitDeferredPlugin));
 			portraitInfoLabel->setText(QTStr("Basic.PortraitCanvas.DeferredStatus").arg(pluginName));
 		} else {
 			OBSCanvas canvas = GetPortraitCanvas();

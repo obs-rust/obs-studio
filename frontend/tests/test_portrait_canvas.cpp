@@ -212,7 +212,8 @@ int main()
 	       ConflictingVerticalPlugin::AitumVertical);
 	assert(DetectConflictingVerticalPluginMatch(nullptr, "vertical-canvas.plugin", nullptr) ==
 	       ConflictingVerticalPlugin::AitumVertical);
-	assert(DetectConflictingVerticalPluginMatch(nullptr, "/opt/plugins/vertical-canvas/Contents/MacOS/vertical-canvas",
+	assert(DetectConflictingVerticalPluginMatch(nullptr,
+						    "/opt/plugins/vertical-canvas/Contents/MacOS/vertical-canvas",
 						    nullptr) == ConflictingVerticalPlugin::AitumVertical);
 	assert(DetectConflictingVerticalPluginMatch(nullptr, "renamed-plugin.so",
 						    "a532a044-39bd-438f-885a-960bfdfc5475") ==
@@ -224,7 +225,8 @@ int main()
 	       ConflictingVerticalPlugin::AitumStreamSuite);
 	assert(DetectConflictingVerticalPluginMatch(nullptr, "Aitum-Stream-Suite.dll", nullptr) ==
 	       ConflictingVerticalPlugin::AitumStreamSuite);
-	assert(DetectConflictingVerticalPluginMatch("obs-ffmpeg", "obs-ffmpeg.so", "00000000-0000-0000-0000-000000000000") ==
+	assert(DetectConflictingVerticalPluginMatch("obs-ffmpeg", "obs-ffmpeg.so",
+						    "00000000-0000-0000-0000-000000000000") ==
 	       ConflictingVerticalPlugin::None);
 	assert(DetectConflictingVerticalPluginMatch(nullptr, nullptr, nullptr) == ConflictingVerticalPlugin::None);
 	assert(DetectConflictingVerticalPluginMatch("", "", "") == ConflictingVerticalPlugin::None);
