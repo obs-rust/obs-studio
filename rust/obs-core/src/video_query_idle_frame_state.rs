@@ -20,6 +20,7 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
@@ -65,7 +66,32 @@ pub trait Host {
 
 /// `struct obs_video_idle_frame_state obs_video_query_idle_frame_state(bool *saw_display)`;
 /// `None` is a NULL `saw_display`.
-pub fn query<H: Host>(host: &mut H, saw_display: Option<&mut bool>) -> IdleFrameState {
-    let _ = (host, saw_display);
-    todo!("query_idle_frame_state (#7439)")
+pub fn query<H: Host>(host: &mut H, mut saw_display: Option<&mut bool>) -> IdleFrameState {
+    let mut state = IdleFrameState::default();
+
+    if host.valid() {
+        host.lock_displays();
+        let mut display = host.first_display();
+        if display.is_some()
+            && let Some(saw) = saw_display.as_deref_mut()
+        {
+            *saw = true;
+        }
+        while let Some(current) = display {
+            if host.display_enabled(current) {
+                state.enabled_displays = state.enabled_displays.wrapping_add(1);
+            }
+            display = host.next_display(current);
+        }
+        host.unlock_displays();
+
+        state.display_managed = saw_display.is_some_and(|saw| *saw);
+    }
+
+    host.lock_callbacks();
+    state.draw_callbacks = host.draw_callbacks();
+    state.rendered_callbacks = host.rendered_callbacks();
+    host.unlock_callbacks();
+
+    state
 }
