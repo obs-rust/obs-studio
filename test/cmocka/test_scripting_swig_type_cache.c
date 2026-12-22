@@ -33,7 +33,14 @@ typedef struct _object {
 #define UNUSED_PARAMETER(x) ((void)(x))
 #endif
 
-#define warn(...) ((void)0)
+/* A function, not ((void)0): the extracted helpers read id, func and line
+ * only in their warn() calls, so a stand-in that drops its arguments leaves
+ * those parameters unreferenced (MSVC C4100 under /WX, #7523). */
+static void swig_cache_warn(const char *format, ...)
+{
+	UNUSED_PARAMETER(format);
+}
+#define warn(...) swig_cache_warn(__VA_ARGS__)
 
 typedef struct swig_type_info {
 	int opaque;
