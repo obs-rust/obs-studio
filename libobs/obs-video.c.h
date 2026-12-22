@@ -50,32 +50,23 @@ static inline void render_displays(void)
 	gs_leave_context();
 }
 
-/* The parent must be unbound while sampled. A texrender saves the
- * target, projection, viewport and matrix, and restores them on end.
- * Keep one surface per mix, never a result per source or per frame. */
+/* A copy of the canvas, made while it stays the bound target: no shader
+ * pass and no render target switch (#7451). Keep one texture per mix,
+ * never a result per source or per frame, and make it again only when the
+ * canvas size changes. */
 static gs_texture_t *snapshot_backdrop(struct obs_core_video_mix *mix, uint32_t width, uint32_t height)
 {
-	if (!mix->backdrop_texture)
-		mix->backdrop_texture = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
-	gs_texrender_t *scratch = mix->backdrop_texture;
-	if (!scratch)
-		return NULL;
-	gs_texrender_reset(scratch);
-	if (!gs_texrender_begin(scratch, width, height))
-		return NULL;
-
-	gs_ortho(0, (float)width, 0, (float)height, -100, 100);
-	gs_enable_blending(false);
-	gs_enable_framebuffer_srgb(false);
-	gs_effect_t *effect = obs->video.default_effect;
-	gs_effect_set_texture(gs_effect_get_param_by_name(effect, "image"), mix->render_texture);
-	bool drawn = false;
-	while (gs_effect_loop(effect, "Draw")) {
-		gs_draw_sprite(mix->render_texture, 0, width, height);
-		drawn = true;
+	gs_texture_t *copy = mix->backdrop_texture;
+	if (copy && (gs_texture_get_width(copy) != width || gs_texture_get_height(copy) != height)) {
+		gs_texture_destroy(copy);
+		copy = NULL;
 	}
-	gs_texrender_end(scratch);
-	return drawn ? gs_texrender_get_texture(scratch) : NULL;
+	if (!copy)
+		copy = gs_texture_create(width, height, GS_BGRA, 1, NULL, 0);
+	mix->backdrop_texture = copy;
+	if (copy)
+		gs_copy_texture(copy, mix->render_texture);
+	return copy;
 }
 
 static void draw_backdrop(struct obs_core_video_mix *mix, obs_sceneitem_t *item, float crop_x, float crop_y)
@@ -99,10 +90,7 @@ static void draw_backdrop(struct obs_core_video_mix *mix, obs_sceneitem_t *item,
 		return;
 
 	const bool srgb = gs_framebuffer_srgb_enabled();
-	gs_blend_state_push();
 	gs_texture_t *texture = snapshot_backdrop(mix, width, height);
-	gs_blend_state_pop();
-	gs_enable_framebuffer_srgb(srgb);
 	if (!texture)
 		return;
 
