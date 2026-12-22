@@ -55,7 +55,8 @@ class HostedRunnerRoutingTest(unittest.TestCase):
         # merge_group and same-repo PRs with FORGE_POOL_LABELS set ask the pool;
         # fork PRs never run the job, nor does anything while the pool is unset.
         self.assertIn("    if: vars.FORGE_POOL_LABELS != '' && ", job)
-        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository))\n", job)
+        self.assertIn("vars.FORGE_POOL_ALLOW_PR == 'true' && github.event_name == 'pull_request' && "
+                      "github.event.pull_request.head.repo.full_name == github.repository))\n", job)
         self.assertIn("        if: (github.event_name == 'merge_group' || github.event_name == 'pull_request') "
                       "&& vars.FORGE_POOL_LABELS != ''\n", step)
         self.assertIn('        continue-on-error: true\n', step)
@@ -75,7 +76,7 @@ class HostedRunnerRoutingTest(unittest.TestCase):
         job = self.job('ci.yml', 'select-mq-runner')
         self.assertIn(
             "    if: vars.FORGE_POOL_LABELS != '' && (github.event_name == 'merge_group' || "
-            "(github.event_name == 'pull_request' && "
+            "(vars.FORGE_POOL_ALLOW_PR == 'true' && github.event_name == 'pull_request' && "
             "github.event.pull_request.head.repo.full_name == github.repository))\n", job)
 
     def test_selector_dependents_survive_a_skipped_selector(self):
