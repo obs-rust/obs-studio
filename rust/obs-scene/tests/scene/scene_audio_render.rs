@@ -505,3 +505,23 @@ fn more_than_one_batch() {
             == BATCH
     );
 }
+
+/// #7447: the render allocates nothing on the Rust heap, for an empty
+/// scene, one batch, and several batches (the last one short), heard or
+/// silent. The model's log has room reserved, so only the render counts.
+#[test]
+fn the_render_allocates_nothing() {
+    let cases = [(0, T0), (16, T0), (150, T0), (150, 0)];
+    let counted = cases.map(|(n, ts)| {
+        let mut m = Model::default();
+        for _ in 0..n {
+            m.item(ts);
+        }
+        m.log.reserve(64 * 1024);
+        let allocs = crate::obs_core::alloc_count::allocs_during(|| {
+            m.render();
+        });
+        (n, ts, allocs)
+    });
+    assert_eq!(counted, cases.map(|(n, ts)| (n, ts, 0)));
+}

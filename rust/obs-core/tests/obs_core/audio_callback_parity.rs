@@ -502,3 +502,46 @@ proptest! {
         check(&spec, &steps);
     }
 }
+
+/// The tick allocates nothing on the Rust heap once warm (#7447): the
+/// render order's index is kept for the thread between ticks, not built
+/// and dropped on each one. A scene of 11 inputs (the oracle world's
+/// most), one warm-up tick, then
+/// 100 ticks counted.
+#[test]
+fn a_warm_tick_allocates_nothing() {
+    const INPUTS: c_int = 11;
+    let _guard = LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let tree: Vec<c_int> = (1..=INPUTS).collect();
+    let mut sources = vec![src(scene(), &tree)];
+    sources.extend((0..INPUTS).map(|_| src(input(), &[])));
+    let mut s = spec(sources);
+    s.audio_list = tree.clone();
+    s.views = vec![vec![(0, 0)]];
+    s.mixes = vec![(0, true), (0, true), (-1, true)];
+    let feeds: Vec<(c_int, u32, u64)> = tree.iter().map(|&i| (i, 1024, START)).collect();
+
+    let world = World::new(&s);
+    let tick = |i: u64| {
+        let start = START + i * TICK;
+        // SAFETY: as in `check`: the world is the core the stand-ins see.
+        unsafe {
+            let mixes = c::oracle_tick_clear_mixes(world.0).cast::<audio_output_data>();
+            let out_ts = c::oracle_tick_out_ts(world.0);
+            c::oracle_tick_use(world.0);
+            assert!(rs::audio_callback_with::<Stand>(
+                start,
+                start + TICK,
+                out_ts,
+                0x3f,
+                mixes
+            ));
+        }
+        world.feed(&feeds);
+    };
+    tick(0);
+    let allocs = super::alloc_count::allocs_during(|| (1..=100).for_each(tick));
+    assert_eq!(allocs, 0, "Rust heap allocations over 100 warm ticks");
+}
