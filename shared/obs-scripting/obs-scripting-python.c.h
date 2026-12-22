@@ -491,26 +491,17 @@ static void obs_python_tick_callback(void *priv, float seconds)
 
 	lock_callback(cb);
 
-#if PY_VERSION_HEX >= 0x03090000
+#if PY_VERSION_HEX >= 0x03090000 && !RUNTIME_LINK
 	PyObject *arg = PyFloat_FromDouble((double)seconds);
-	PyObject *py_ret = PyObject_CallOneArg(cb->func, arg);
+	PyObject *py_ret = arg ? PyObject_CallOneArg(cb->func, arg) : NULL;
 #else
-	static PyObject *args_tuple = NULL;
-	if (!args_tuple)
-		args_tuple = PyTuple_New(1);
-	if (args_tuple) {
-		PyObject *old = PyTuple_GET_ITEM(args_tuple, 0);
-		Py_XDECREF(old);
-		PyObject *value = PyFloat_FromDouble((double)seconds);
-		PyTuple_SET_ITEM(args_tuple, 0, value);
-	}
-	PyObject *py_ret = PyObject_CallObject(cb->func, args_tuple);
+	/* Runtime-linked builds only import the tuple-based call API. */
+	PyObject *arg = Py_BuildValue("(f)", (double)seconds);
+	PyObject *py_ret = arg ? PyObject_CallObject(cb->func, arg) : NULL;
 #endif
 	py_error();
 	Py_XDECREF(py_ret);
-#if PY_VERSION_HEX >= 0x03090000
 	Py_XDECREF(arg);
-#endif
 
 	unlock_callback();
 }
@@ -1564,24 +1555,16 @@ static void python_tick(void *param, float seconds)
 		data = first_tick_script;
 
 		if (data) {
-#if PY_VERSION_HEX >= 0x03090000
+#if PY_VERSION_HEX >= 0x03090000 && !RUNTIME_LINK
 			/* PyObject_CallOneArg (3.9+) takes the argument object directly and
 			 * skips the tuple entirely; only the float is allocated per frame. */
 			PyObject *arg = PyFloat_FromDouble((double)seconds);
 #else
-			/* 3.8 has no PyObject_CallOneArg: build a fresh 1-tuple per tick so a
-			 * callback cannot retain an object that survives interpreter reload.
-			 * Check the float allocation before building the tuple. */
-			PyObject *value = PyFloat_FromDouble((double)seconds);
-			PyObject *arg = NULL;
-			if (value) {
-				arg = PyTuple_New(1);
-				if (arg)
-					PyTuple_SET_ITEM(arg, 0, value);
-				else
-					Py_DECREF(value);
-			}
+			/* Keep the original call ABI for Python 3.8 and runtime-linked builds. */
+			PyObject *arg = Py_BuildValue("(f)", (double)seconds);
 #endif
+			if (!arg)
+				py_error();
 
 			if (cur_python_script)
 				busy_script = cur_python_script;
@@ -1589,7 +1572,7 @@ static void python_tick(void *param, float seconds)
 			while (data && arg) {
 				cur_python_script = data;
 
-#if PY_VERSION_HEX >= 0x03090000
+#if PY_VERSION_HEX >= 0x03090000 && !RUNTIME_LINK
 				PyObject *py_ret = PyObject_CallOneArg(data->tick, arg);
 #else
 				PyObject *py_ret = PyObject_CallObject(data->tick, arg);
