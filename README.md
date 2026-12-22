@@ -153,7 +153,7 @@ What OBS-Studio-Rust improves over upstream OBS Studio — every user-visible ch
 
 <p align="center">
   <a href="docs/vertical-canvas.md">
-    <img src="docs/images/vertical-canvas-workspace.png" alt="OBS-Studio-Rust built-in Customizable Vertical Canvas: 16:9 Main Gameplay beside interactive 9:16 Vertical Canvas with independent scenes, sources, transform handles, and dual status bar" width="820">
+    <img src="docs/images/vertical-canvas-workspace.jpg" alt="OBS-Studio-Rust built-in Customizable Vertical Canvas: 16:9 Main Canvas beside interactive 9:16 Vertical Canvas with independent scenes, sources, transform handles, Vertical Canvas Settings dialog, and dual status bar" width="820">
   </a>
 </p>
 

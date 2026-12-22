@@ -29,7 +29,7 @@ saved vertical scenes:
   and bind `OBSBasic.CompanionCanvas.*` hotkeys for vertical scene switching, recording,
   and streaming.
 
-![OBS-Studio-Rust dual-canvas workspace showing 16:9 Main Gameplay beside the 9:16 Portrait Companion Canvas with independent vertical scenes, shared and vertical-only sources, link badges, interactive red transform handles, and dual Main and Vertical status bar indicators](images/vertical-canvas-workspace.png)
+![OBS-Studio-Rust dual-canvas workspace showing 16:9 Main Canvas beside the 9:16 Vertical Canvas with independent vertical scenes, shared and vertical-only sources, link badges, interactive red transform handles, Vertical Canvas Settings dialog, and dual Main and Vertical status bar indicators](images/vertical-canvas-workspace.jpg)
 
 ## Independent Vertical Recording, RTMP/RTMPS Streaming & Linked Triggers
 
