@@ -37,6 +37,7 @@ struct LiveTestHost {
     range_override: RefCell<Option<Option<RangeData>>>,
     labels: RefCell<BTreeMap<Handle, SourceLabel>>,
     kinds: RefCell<BTreeMap<Handle, LiveSourceKind>>,
+    label_lookups: Cell<usize>,
     adapter_id: RefCell<Option<String>>,
     encoders: RefCell<Vec<EncoderSample>>,
 }
@@ -59,6 +60,7 @@ impl LiveTestHost {
             range_override: RefCell::new(None),
             labels: RefCell::new(BTreeMap::new()),
             kinds: RefCell::new(BTreeMap::new()),
+            label_lookups: Cell::new(0),
             adapter_id: RefCell::new(Some("pci:0000:01:00.0".to_owned())),
             encoders: RefCell::new(Vec::new()),
         }
@@ -203,6 +205,7 @@ impl Host for LiveTestHost {
     fn collect_scope_end(&self) {}
 
     fn source_label(&self, source: Handle) -> SourceLabel {
+        self.label_lookups.set(self.label_lookups.get() + 1);
         self.labels
             .borrow()
             .get(&source)
@@ -782,4 +785,90 @@ fn live_gpu_profiler_automatically_wires_active_offload_and_encode_adapter_id() 
 
     clear_active_snapshot();
     p.live_gpu_release();
+}
+
+#[test]
+fn live_gpu_profiler_caches_labels_and_evicts_on_removal() {
+    let host = LiveTestHost::new();
+    let p = SourceProfiler::new();
+
+    // Register 10 sources each wrapped in 2 nested filters = 30 passes/frame.
+    let mut triplets = Vec::new();
+    for i in 0usize..10 {
+        let base = 0x5000 + i * 0x100;
+        let f_outer = base + 1;
+        let f_inner = base + 2;
+        let src = base + 3;
+        host.register_source(
+            f_outer,
+            &format!("OuterFilter{i}"),
+            Some("obs-filters"),
+            LiveSourceKind::Filter,
+        );
+        host.register_source(
+            f_inner,
+            &format!("InnerFilter{i}"),
+            Some("obs-filters"),
+            LiveSourceKind::Filter,
+        );
+        host.register_source(
+            src,
+            &format!("Source{i}"),
+            Some("obs-test"),
+            LiveSourceKind::Input,
+        );
+        triplets.push((f_outer, f_inner, src));
+    }
+
+    let run_frame = || {
+        p.frame_begin();
+        host.enter_graphics();
+        p.render_begin(&host);
+        for &(f_outer, f_inner, src) in &triplets {
+            let (s1, t1) = p.source_render_begin(&host).unwrap_or((0, 0));
+            let (s2, t2) = p.source_render_begin(&host).unwrap_or((0, 0));
+            let (s3, t3) = p.source_render_begin(&host).unwrap_or((0, 0));
+            p.source_render_end(src, s3, t3, &host);
+            p.source_render_end(f_inner, s2, t2, &host);
+            p.source_render_end(f_outer, s1, t1, &host);
+        }
+        p.render_end(&host);
+        host.leave_graphics();
+        p.frame_collect(&host);
+    };
+
+    p.live_gpu_acquire();
+    for _ in 0..=(LIVE_FRAME_BUFFER_SIZE + 1) {
+        run_frame();
+    }
+
+    // Steady state: 10 frames x 30 passes should perform 0 host.source_label()
+    // lookups because labels are cached on LiveGpuProfiler.
+    host.label_lookups.set(0);
+    for _ in 0..10 {
+        run_frame();
+    }
+    assert_eq!(
+        host.label_lookups.get(),
+        0,
+        "steady-state live GPU passes must reuse cached source labels without calling host.source_label()"
+    );
+
+    // Eviction on delete_source / gpu_owner_gone: reusing a Handle address must
+    // re-fetch the new label rather than showing stale names.
+    let reused = triplets[0].2;
+    p.gpu_owner_gone(reused);
+    host.register_source(reused, "RenamedSource0", Some("obs-new"), LiveSourceKind::Input);
+    for _ in 0..=(LIVE_FRAME_BUFFER_SIZE + 1) {
+        run_frame();
+    }
+    let snap = p.live_gpu_tree();
+    assert!(
+        snap.passes.iter().any(|n| n.name == "RenamedSource0"),
+        "evicted handle must pick up updated label: {:?}",
+        snap.passes.iter().map(|n| &n.name).collect::<Vec<_>>()
+    );
+
+    p.live_gpu_release();
+    p.free(&host);
 }

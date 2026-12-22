@@ -456,3 +456,64 @@ fn the_totals_block_names_the_peak_and_what_was_not_freed() {
         "core's resources are freed later in shutdown: {lines:?}"
     );
 }
+
+#[test]
+fn gpu_memory_steady_state_known_owner_zero_allocs() {
+    let host = Sim::new();
+    let p = SourceProfiler::new();
+    // Keep one resource live so the resources BTreeMap root stays allocated
+    // and `cam()` is already registered in `by_source` / plugin tables.
+    p.gpu_create(TEX_A, Some(cam()), MB);
+    p.gpu_create(TEX_B, Some(cam()), MB);
+    p.gpu_destroy(TEX_B);
+
+    let allocs = crate::obs_core::alloc_count::allocs_during(|| {
+        for _ in 0..1_000 {
+            p.gpu_create(TEX_B, Some(cam()), MB);
+            p.gpu_destroy(TEX_B);
+        }
+    });
+    assert_eq!(
+        allocs, 0,
+        "steady-state gpu_create/gpu_destroy for a known owner must perform 0 heap allocations, got {allocs}"
+    );
+    p.gpu_destroy(TEX_A);
+    p.free(&host);
+}
+
+#[test]
+fn ffi_gpu_create_known_owner_zero_allocs() {
+    use obs_core::ffi::source_profiler::{
+        source_profiler_gpu_create, source_profiler_gpu_destroy, source_profiler_gpu_owner_gone,
+    };
+
+    let owner_ptr = 0xDEAD_7446usize as *const std::ffi::c_void;
+    let keep_res = 0xBEEF_0001usize as *const std::ffi::c_void;
+    let temp_res = 0xBEEF_0002usize as *const std::ffi::c_void;
+    let name = c"Cam";
+    let plugin = c"obs-avip";
+
+    // SAFETY: valid static NUL-terminated strings; pointers are only opaque keys.
+    unsafe {
+        source_profiler_gpu_create(keep_res, owner_ptr, name.as_ptr(), plugin.as_ptr(), MB);
+        source_profiler_gpu_create(temp_res, owner_ptr, name.as_ptr(), plugin.as_ptr(), MB);
+        source_profiler_gpu_destroy(temp_res);
+    }
+
+    let allocs = crate::obs_core::alloc_count::allocs_during(|| {
+        for _ in 0..100 {
+            // SAFETY: valid static NUL-terminated strings; pointers are only opaque keys.
+            unsafe {
+                source_profiler_gpu_create(temp_res, owner_ptr, name.as_ptr(), plugin.as_ptr(), MB);
+            }
+            source_profiler_gpu_destroy(temp_res);
+        }
+    });
+    source_profiler_gpu_destroy(keep_res);
+    source_profiler_gpu_owner_gone(owner_ptr);
+
+    assert_eq!(
+        allocs, 0,
+        "FFI source_profiler_gpu_create/destroy for a known owner must perform 0 heap allocations, got {allocs}"
+    );
+}
