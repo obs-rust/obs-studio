@@ -125,6 +125,7 @@
 #include "libobs/obs-video-level-queries-fields.c.h"
 #include "libobs/obs-video-mix-info-fields.c.h"
 #include "libobs/obs-video-mix-init-fields.c.h"
+#include "libobs/obs-video-query-idle-frame-state-fields.c.h"
 #include "libobs/obs-video-reset-fields.c.h"
 #include "libobs/obs-video-reset-repoint-fields.c.h"
 #include "libobs/obs-video-stats-queries-fields.c.h"

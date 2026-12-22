@@ -346,6 +346,8 @@ mod video_pacing;
 mod video_pacing_parity;
 mod video_plan;
 mod video_plan_parity;
+mod video_query_idle_frame_state;
+mod video_query_idle_frame_state_parity;
 mod video_render_passes;
 mod video_render_passes_parity;
 mod video_render_size;
