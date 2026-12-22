@@ -15,21 +15,20 @@
  * is too old. */
 static inline uint32_t nvenc_negotiate_version(uint32_t compiled, uint32_t oldest, uint32_t driver)
 {
-	(void)oldest;
-	(void)driver;
-	return compiled;
+	if (driver >= compiled)
+		return compiled;
+	return driver >= oldest ? driver : 0;
 }
 
 /* The same version as NVENCAPI_VERSION encodes it. */
 static inline uint32_t nvenc_api_version(uint32_t version)
 {
-	return version;
+	return (version >> 4) | ((version & 0xFU) << 24);
 }
 
 /* Whether fields and values added in SDK 13.0 may be used. Older versions
  * require those fields to be zero. */
 static inline bool nvenc_version_has_13_0(uint32_t version)
 {
-	(void)version;
-	return true;
+	return version >= NVENC_VER(13, 0);
 }

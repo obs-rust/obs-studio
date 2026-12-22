@@ -26,11 +26,13 @@ class NvencSources(unittest.TestCase):
             "helper": ["obs-nvenc-test/build/obs-nvenc-test.core+.hpp.cpp"],
             "headers": [
                 "cuda-helpers.h",
+                "nvenc-api.h",
                 "nvenc-caps-cache.h",
                 "nvenc-cuda-pool.h",
                 "nvenc-helpers.h",
                 "nvenc-internal.h",
                 "nvenc-override.h",
+                "nvenc-version.h",
                 "obs-nvenc.h",
             ],
         }
