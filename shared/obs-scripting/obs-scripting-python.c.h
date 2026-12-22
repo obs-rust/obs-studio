@@ -33,6 +33,10 @@ static bool mutexes_loaded = false;
 
 static pthread_mutex_t tick_mutex;
 static struct obs_python_script *first_tick_script = NULL;
+/* #7458: live counts of tick scripts and timers, so an idle tick can return
+ * without taking tick_mutex/timer_mutex. Maintained under the same mutexes
+ * that guard the lists they count. */
+static volatile long tick_scripts = 0;
 
 static PyObject *py_obspython = NULL;
 struct obs_python_script *cur_python_script = NULL;
@@ -233,6 +237,7 @@ static bool load_python_script(struct obs_python_script *data)
 		if (next)
 			next->p_prev_next_tick = &data->next_tick;
 		first_tick_script = data;
+		os_atomic_inc_long(&tick_scripts);
 
 		data->tick = py_tick;
 		py_tick = NULL;
@@ -349,6 +354,7 @@ struct python_obs_timer {
 
 static pthread_mutex_t timer_mutex;
 static struct python_obs_timer *first_timer = NULL;
+static volatile long timers = 0;
 
 static inline void python_obs_timer_init(struct python_obs_timer *timer)
 {
@@ -360,6 +366,7 @@ static inline void python_obs_timer_init(struct python_obs_timer *timer)
 	if (next)
 		next->p_prev_next = &timer->next;
 	first_timer = timer;
+	os_atomic_inc_long(&timers);
 
 	pthread_mutex_unlock(&timer_mutex);
 }
@@ -370,6 +377,7 @@ static inline void python_obs_timer_remove(struct python_obs_timer *timer)
 	if (next)
 		next->p_prev_next = timer->p_prev_next;
 	*timer->p_prev_next = timer->next;
+	os_atomic_dec_long(&timers);
 }
 
 static inline struct python_obs_callback *python_obs_timer_cb(struct python_obs_timer *timer)
@@ -1333,6 +1341,7 @@ void obs_python_script_unload(obs_script_t *s)
 		if (next)
 			next->p_prev_next_tick = data->p_prev_next_tick;
 		*data->p_prev_next_tick = next;
+		os_atomic_dec_long(&tick_scripts);
 
 		pthread_mutex_unlock(&tick_mutex);
 
@@ -1477,6 +1486,11 @@ void obs_python_script_save(obs_script_t *s)
 
 static void python_tick(void *param, float seconds)
 {
+	/* #7458: nothing registered to tick, so skip the mutexes entirely. */
+	UNUSED_PARAMETER(param);
+	if (os_atomic_load_long(&tick_scripts) == 0 && os_atomic_load_long(&timers) == 0)
+		return;
+
 	struct obs_python_script *data;
 	/* When loading a new Python script, the GIL might be released while
 	 * importing the module, allowing the tick to run and change and reset
@@ -1554,8 +1568,6 @@ static void python_tick(void *param, float seconds)
 		timer = next;
 	}
 	pthread_mutex_unlock(&timer_mutex);
-
-	UNUSED_PARAMETER(param);
 }
 
 /* -------------------------------------------- */

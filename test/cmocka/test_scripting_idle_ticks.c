@@ -125,8 +125,7 @@ static long lua_test_atomic_load(const volatile long *value)
 	return *value;
 }
 
-static bool call_func_(lua_State *script, int reg_idx, int args, int rets, const char *func,
-		       const char *display_name)
+static bool call_func_(lua_State *script, int reg_idx, int args, int rets, const char *func, const char *display_name)
 {
 	(void)script;
 	(void)reg_idx;
@@ -199,17 +198,11 @@ static long python_test_atomic_load(const volatile long *value)
 	return *value;
 }
 
-static void lock_python(void)
-{
-}
+static void lock_python(void) {}
 
-static void unlock_python(void)
-{
-}
+static void unlock_python(void) {}
 
-static void py_error(void)
-{
-}
+static void py_error(void) {}
 
 static PyObject *Py_BuildValue(const char *format, ...)
 {

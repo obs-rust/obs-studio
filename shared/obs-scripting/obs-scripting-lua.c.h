@@ -35,6 +35,10 @@ static char *startup_script = NULL;
 
 static pthread_mutex_t tick_mutex;
 static struct obs_lua_script *first_tick_script = NULL;
+/* #7458: live counts of tick scripts and timers, so an idle tick can return
+ * without taking tick_mutex/timer_mutex. Maintained under the same mutexes
+ * that guard the lists they count. */
+static volatile long tick_scripts = 0;
 
 pthread_mutex_t lua_source_def_mutex;
 
@@ -186,6 +190,7 @@ static bool load_lua_script(struct obs_lua_script *data)
 		if (next)
 			next->p_prev_next_tick = &data->next_tick;
 		first_tick_script = data;
+		os_atomic_inc_long(&tick_scripts);
 
 		data->tick = luaL_ref(script, LUA_REGISTRYINDEX);
 
@@ -225,6 +230,7 @@ struct lua_obs_timer {
 
 static pthread_mutex_t timer_mutex;
 static struct lua_obs_timer *first_timer = NULL;
+static volatile long timers = 0;
 
 static inline void lua_obs_timer_init(struct lua_obs_timer *timer)
 {
@@ -236,6 +242,7 @@ static inline void lua_obs_timer_init(struct lua_obs_timer *timer)
 	if (next)
 		next->p_prev_next = &timer->next;
 	first_timer = timer;
+	os_atomic_inc_long(&timers);
 
 	pthread_mutex_unlock(&timer_mutex);
 }
@@ -246,6 +253,7 @@ static inline void lua_obs_timer_remove(struct lua_obs_timer *timer)
 	if (next)
 		next->p_prev_next = timer->p_prev_next;
 	*timer->p_prev_next = timer->next;
+	os_atomic_dec_long(&timers);
 }
 
 static inline struct lua_obs_callback *lua_obs_timer_cb(struct lua_obs_timer *timer)
@@ -1019,6 +1027,11 @@ static void add_hook_functions(lua_State *script)
 
 static void lua_tick(void *param, float seconds)
 {
+	/* #7458: nothing registered to tick, so skip the mutexes entirely. */
+	UNUSED_PARAMETER(param);
+	if (os_atomic_load_long(&tick_scripts) == 0 && os_atomic_load_long(&timers) == 0)
+		return;
+
 	struct obs_lua_script *data;
 	struct lua_obs_timer *timer;
 	uint64_t ts = obs_get_video_frame_time();
@@ -1067,8 +1080,6 @@ static void lua_tick(void *param, float seconds)
 		timer = next;
 	}
 	pthread_mutex_unlock(&timer_mutex);
-
-	UNUSED_PARAMETER(param);
 }
 
 /* -------------------------------------------- */
@@ -1166,6 +1177,7 @@ void obs_lua_script_unload(obs_script_t *s)
 		if (next)
 			next->p_prev_next_tick = data->p_prev_next_tick;
 		*data->p_prev_next_tick = next;
+		os_atomic_dec_long(&tick_scripts);
 
 		pthread_mutex_unlock(&tick_mutex);
 
