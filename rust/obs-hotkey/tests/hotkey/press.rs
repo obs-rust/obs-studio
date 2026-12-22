@@ -1670,3 +1670,195 @@ fn query_batch_indexed_matches_per_binding_poll_and_writes_latch_first() {
         assert_eq!(batched, single);
     }
 }
+
+// ---------------------------------------------------------------------------
+// #7450: one platform query per key per poll tick.
+
+/// One batched poll over `bindings` with `held` down: the keys it queried,
+/// in order, and the actions it took.
+fn batched_poll(
+    bindings: &mut Vec<Binding>,
+    held: &BTreeSet<i32>,
+    no_press: bool,
+    strict: bool,
+) -> (Vec<i32>, Vec<(usize, Action, bool)>) {
+    let mut queries = Vec::new();
+    let mut actions = Vec::new();
+    let count = bindings.len();
+    let slots = std::cell::RefCell::new(std::mem::take(bindings));
+    query_batch_indexed(
+        count,
+        no_press,
+        strict,
+        |k| {
+            queries.push(k);
+            held.contains(&k)
+        },
+        |i| slots.borrow()[i],
+        |i, latch| slots.borrow_mut()[i].modifiers_match = latch,
+        |i, action| {
+            let latch = slots.borrow()[i].modifiers_match;
+            actions.push((i, action, latch));
+            match action {
+                Action::Press => slots.borrow_mut()[i].pressed = true,
+                Action::Release => slots.borrow_mut()[i].pressed = false,
+                Action::None => {}
+            }
+        },
+    );
+    *bindings = slots.into_inner();
+    (queries, actions)
+}
+
+/// The same poll stepped one binding at a time, as the C's
+/// `query_hotkeys()` loop does.
+fn single_poll(
+    bindings: &mut [Binding],
+    held: &BTreeSet<i32>,
+    no_press: bool,
+    strict: bool,
+) -> (Vec<i32>, Vec<(usize, Action, bool)>) {
+    let mut queries = Vec::new();
+    let mut actions = Vec::new();
+    let mods = query_modifiers(|k| {
+        queries.push(k);
+        held.contains(&k)
+    });
+    for (i, slot) in bindings.iter_mut().enumerate() {
+        let action = query(slot, mods, no_press, strict, |k| {
+            queries.push(k);
+            held.contains(&k)
+        });
+        match action {
+            Action::None => {}
+            Action::Press => {
+                actions.push((i, action, slot.modifiers_match));
+                slot.pressed = true;
+            }
+            Action::Release => {
+                actions.push((i, action, slot.modifiers_match));
+                slot.pressed = false;
+            }
+        }
+    }
+    (queries, actions)
+}
+
+/// Each key once, in first-query order.
+fn first_queries(queries: &[i32]) -> Vec<i32> {
+    let mut seen = BTreeSet::new();
+    queries
+        .iter()
+        .copied()
+        .filter(|k| seen.insert(*k))
+        .collect()
+}
+
+/// 50 unmodified bindings over 10 distinct keys ask the platform for each
+/// key once per poll: 4 modifiers + 10 keys, not 4 + 50 (#7450).
+#[test]
+fn batched_poll_queries_each_key_once_per_tick() {
+    let keys: Vec<i32> = (0..10).map(|i| f12() - i).collect();
+    let mut bindings: Vec<Binding> = (0..50)
+        .map(|i| binding(0, keys[i % 10], false, false))
+        .collect();
+    let held: BTreeSet<i32> = [keys[0], keys[3]].into_iter().collect();
+
+    for poll in 0..3 {
+        let (queries, _) = batched_poll(&mut bindings, &held, false, false);
+        assert_eq!(queries.len(), 14, "poll {poll}: {queries:?}");
+        let mut expected = MODIFIER_QUERIES.to_vec();
+        expected.extend(&keys);
+        assert_eq!(queries, expected, "poll {poll}");
+    }
+    for (i, b) in bindings.iter().enumerate() {
+        assert_eq!(b.pressed, held.contains(&b.key.key), "binding {i}");
+    }
+}
+
+/// A binding on a modifier key reuses the modifier query of the same tick.
+#[test]
+fn batched_poll_reuses_the_modifier_queries() {
+    let mut bindings = vec![
+        binding(0, OBS_KEY_SHIFT, false, false),
+        binding(CTRL, OBS_KEY_ALT, false, true),
+        binding(0, a(), false, false),
+        binding(0, a(), false, false),
+    ];
+    let held: BTreeSet<i32> = [OBS_KEY_CONTROL, OBS_KEY_ALT, a()].into_iter().collect();
+    let (queries, actions) = batched_poll(&mut bindings, &held, false, false);
+    let mut expected = MODIFIER_QUERIES.to_vec();
+    expected.push(a());
+    assert_eq!(queries, expected);
+    assert_eq!(
+        actions,
+        vec![
+            (1, Action::Press, true),
+            (2, Action::Press, true),
+            (3, Action::Press, true)
+        ]
+    );
+}
+
+/// Keys outside the key table are not cached: each such query goes to the
+/// platform, as before.
+#[test]
+fn batched_poll_queries_out_of_table_keys_every_time() {
+    let mut bindings = vec![
+        binding(0, -7, false, false),
+        binding(0, -7, false, false),
+        binding(0, i32::MAX, false, false),
+        binding(0, i32::MAX, false, false),
+        binding(0, OBS_KEY_LAST_VALUE as i32, false, false),
+        binding(0, OBS_KEY_LAST_VALUE as i32, false, false),
+    ];
+    let held: BTreeSet<i32> = [i32::MAX].into_iter().collect();
+    let (queries, actions) = batched_poll(&mut bindings, &held, false, false);
+    assert_eq!(queries.len(), 4 + 6, "{queries:?}");
+    assert_eq!(
+        actions,
+        vec![(2, Action::Press, true), (3, Action::Press, true)]
+    );
+}
+
+proptest! {
+    /// With duplicate keys, the batched poll takes exactly the per-binding
+    /// poll's actions and leaves the same bindings, asking each key once.
+    #[test]
+    fn batched_poll_with_shared_keys_matches_per_binding_poll(
+        specs in prop::collection::vec(
+            (0u32..16, prop::sample::select(vec![
+                KEY_NONE, a(), b(), c(), OBS_KEY_SHIFT, OBS_KEY_CONTROL, OBS_KEY_MOUSE1, -3,
+            ]), any::<bool>()),
+            0..24,
+        ),
+        polls in prop::collection::vec(
+            (prop::collection::btree_set(prop::sample::select(vec![
+                a(), b(), c(), OBS_KEY_SHIFT, OBS_KEY_CONTROL, OBS_KEY_ALT, OBS_KEY_META,
+                OBS_KEY_MOUSE1, -3,
+            ]), 0..5), any::<bool>(), any::<bool>()),
+            1..12,
+        ),
+    ) {
+        let initial: Vec<Binding> = specs
+            .iter()
+            .map(|&(mods, key, latch)| binding(mods, key, false, latch))
+            .collect();
+        let mut batched = initial.clone();
+        let mut single = initial;
+        for (held, no_press, strict) in &polls {
+            let (bq, ba) = batched_poll(&mut batched, held, *no_press, *strict);
+            let (sq, sa) = single_poll(&mut single, held, *no_press, *strict);
+            prop_assert_eq!(&ba, &sa);
+            prop_assert_eq!(&batched, &single);
+            // -3 is outside the key table: still asked every time.
+            let cached: Vec<i32> = first_queries(&sq.iter().copied().filter(|&k| k != -3).collect::<Vec<_>>());
+            let got: Vec<i32> = bq.iter().copied().filter(|&k| k != -3).collect();
+            prop_assert_eq!(got, cached);
+            prop_assert_eq!(
+                bq.iter().filter(|&&k| k == -3).count(),
+                sq.iter().filter(|&&k| k == -3).count()
+            );
+        }
+    }
+}
