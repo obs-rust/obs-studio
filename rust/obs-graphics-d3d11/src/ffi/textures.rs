@@ -33,9 +33,9 @@ use super::exports::{
     gs_texture_type,
 };
 use super::swapchain::{
-    add_ref, com_method, cur_swap_chain_target_fields, log_catch_error, log_plain,
-    om_set_render_targets, ps_set_shader_resources, unbind_context_shader_resource_slots,
-    unbind_texture_from_device, zstencil_view,
+    IID_ID3D11_TEXTURE2D, add_ref, com_method, cur_swap_chain_target_fields, log_catch_error,
+    log_plain, om_set_render_targets, ps_set_shader_resources,
+    unbind_context_shader_resource_slots, unbind_texture_from_device, zstencil_view,
 };
 use super::swapchain_pure::{GS_MAX_TEXTURES, HRError, TargetFields};
 use super::textures_pure::{self as pure, StageExtent, TextureExtent};
@@ -50,6 +50,9 @@ const SLOT_CREATE_SHADER_RESOURCE_VIEW: usize = 7;
 const SLOT_CREATE_RENDER_TARGET_VIEW: usize = 9;
 /// `ID3D11Device::CreateSamplerState`.
 const SLOT_CREATE_SAMPLER_STATE: usize = 23;
+/// `ID3D11Device::OpenSharedResource` (after slot 23's sampler state and
+/// the four surrounding context/state creation entries).
+pub(crate) const SLOT_OPEN_SHARED_RESOURCE: usize = 28;
 /// `ID3D11Resource::SetEvictionPriority` (`ID3D11DeviceChild` ends at slot 6).
 const SLOT_SET_EVICTION_PRIORITY: usize = 8;
 /// `IDXGIResource::GetSharedHandle` (`IDXGIDeviceSubObject::GetDevice` is 7).
@@ -76,7 +79,7 @@ const SLOT_COPY_RESOURCE: usize = 47;
 const E_INVALIDARG: i32 = 0x8007_0057u32 as i32;
 
 /// `IID_IDXGIResource`: 035f3ab4-482e-4e50-b41f-8a7f8bd8960b (`dxgi.h`).
-const IID_IDXGI_RESOURCE: dxgi::Guid = dxgi::Guid {
+pub(crate) const IID_IDXGI_RESOURCE: dxgi::Guid = dxgi::Guid {
     data1: 0x035f_3ab4,
     data2: 0x482e,
     data3: 0x4e50,
@@ -84,7 +87,7 @@ const IID_IDXGI_RESOURCE: dxgi::Guid = dxgi::Guid {
 };
 
 /// `IID_IDXGIKeyedMutex`: 9d8e1289-d7b3-465f-8126-250e349af85d (`dxgi.h`).
-const IID_IDXGI_KEYED_MUTEX: dxgi::Guid = dxgi::Guid {
+pub(crate) const IID_IDXGI_KEYED_MUTEX: dxgi::Guid = dxgi::Guid {
     data1: 0x9d8e_1289,
     data2: 0xd7b3,
     data3: 0x465f,
@@ -122,7 +125,7 @@ unsafe fn create_texture_2d(
 /// # Safety
 /// `device` is a live `ID3D11Device`, `resource` a live
 /// `ID3D11Resource`, `desc` a live descriptor and `out` a live out pointer.
-unsafe fn create_shader_resource_view(
+pub(crate) unsafe fn create_shader_resource_view(
     device: *mut c_void,
     resource: *mut c_void,
     desc: &pure::D3d11ShaderResourceViewDesc,
@@ -186,6 +189,30 @@ unsafe fn create_sampler_state(
     unsafe { create(device, desc, out) }
 }
 
+/// `ID3D11Device::OpenSharedResource` (slot 28): opens a shared handle as
+/// the interface named by `iid` (`ID3D11Texture2D` / `ID3D11Texture3D`).
+///
+/// # Safety
+/// `device` is a live `ID3D11Device`, `iid` a live GUID and `out` a live
+/// out pointer.
+pub(crate) unsafe fn open_shared_resource(
+    device: *mut c_void,
+    handle: u32,
+    iid: &dxgi::Guid,
+    out: *mut *mut c_void,
+) -> i32 {
+    type OpenSharedResource = unsafe extern "system" fn(
+        *mut c_void,
+        *mut c_void,
+        *const dxgi::Guid,
+        *mut *mut c_void,
+    ) -> i32;
+    // SAFETY: `device` is a live ID3D11Device.
+    let open: OpenSharedResource = unsafe { com_method(device, SLOT_OPEN_SHARED_RESOURCE) };
+    // SAFETY: the caller's guarantees.
+    unsafe { open(device, handle as usize as *mut c_void, iid, out) }
+}
+
 /// Validates a `Create*` result: a failing HRESULT or a success HRESULT
 /// with a NULL out-pointer is an error (the latter would otherwise leak a
 /// NULL view into the object or reach `add_ref(NULL)`). Any stray out
@@ -194,7 +221,7 @@ unsafe fn create_sampler_state(
 /// # Safety
 /// `object` is NULL or a live COM reference handed out by the same
 /// `Create*` call that returned `hr`.
-unsafe fn check_create_hr(
+pub(crate) unsafe fn check_create_hr(
     hr: i32,
     object: *mut c_void,
     message: &'static CStr,
@@ -341,7 +368,7 @@ unsafe fn copy_resource(context: *mut c_void, dst: *mut c_void, src: *mut c_void
 ///
 /// # Safety
 /// `resource` is a live `ID3D11Resource`.
-unsafe fn set_eviction_priority(resource: *mut c_void, priority: u32) {
+pub(crate) unsafe fn set_eviction_priority(resource: *mut c_void, priority: u32) {
     type SetEvictionPriority = unsafe extern "system" fn(*mut c_void, u32);
     // SAFETY: `resource` is a live ID3D11Resource.
     let set: SetEvictionPriority = unsafe { com_method(resource, SLOT_SET_EVICTION_PRIORITY) };
@@ -353,7 +380,7 @@ unsafe fn set_eviction_priority(resource: *mut c_void, priority: u32) {
 ///
 /// # Safety
 /// `resource` is a live `IDXGIResource` and `handle` a live out pointer.
-unsafe fn get_shared_handle(resource: *mut c_void, handle: *mut *mut c_void) -> i32 {
+pub(crate) unsafe fn get_shared_handle(resource: *mut c_void, handle: *mut *mut c_void) -> i32 {
     type GetSharedHandle = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32;
     // SAFETY: `resource` is a live IDXGIResource.
     let get: GetSharedHandle = unsafe { com_method(resource, SLOT_GET_SHARED_HANDLE) };
@@ -365,7 +392,7 @@ unsafe fn get_shared_handle(resource: *mut c_void, handle: *mut *mut c_void) -> 
 ///
 /// # Safety
 /// `mutex` is a live `IDXGIKeyedMutex`.
-unsafe fn acquire_sync(mutex: *mut c_void, key: u64, milliseconds: u32) -> i32 {
+pub(crate) unsafe fn acquire_sync(mutex: *mut c_void, key: u64, milliseconds: u32) -> i32 {
     type AcquireSync = unsafe extern "system" fn(*mut c_void, u64, u32) -> i32;
     // SAFETY: `mutex` is a live IDXGIKeyedMutex.
     let acquire: AcquireSync = unsafe { com_method(mutex, SLOT_ACQUIRE_SYNC) };
@@ -379,7 +406,10 @@ unsafe fn acquire_sync(mutex: *mut c_void, key: u64, milliseconds: u32) -> i32 {
 ///
 /// # Safety
 /// `object` is a live COM interface pointer and `iid` a live GUID.
-unsafe fn query_interface_hr(object: *mut c_void, iid: &dxgi::Guid) -> Result<*mut c_void, i32> {
+pub(crate) unsafe fn query_interface_hr(
+    object: *mut c_void,
+    iid: &dxgi::Guid,
+) -> Result<*mut c_void, i32> {
     type QueryInterface =
         unsafe extern "system" fn(*mut c_void, *const dxgi::Guid, *mut *mut c_void) -> i32;
     // SAFETY: slot 0 of every COM vtable is `QueryInterface`.
@@ -399,7 +429,7 @@ unsafe fn query_interface_hr(object: *mut c_void, iid: &dxgi::Guid) -> Result<*m
 
 /// `blog(LOG_WARNING, "<prefix>: %08lX", hr)` for the shared-texture warning
 /// paths; skipped standalone in the tests (`dxgi::blog`).
-fn log_warning_hr(format: &'static CStr, hr: i32) {
+pub(crate) fn log_warning_hr(format: &'static CStr, hr: i32) {
     if let Some(blog) = dxgi::blog() {
         // SAFETY: the static format expects one `%08lX`; `hr as u32`
         // matches C's `HRESULT` passed as `%08lX`.
@@ -430,17 +460,60 @@ fn log_copy_error(message: &'static CStr) {
 ///
 /// # Safety
 /// `device` is a live `device_create` handle.
-unsafe fn d3d_device(device: *mut gs_device_t) -> *mut c_void {
+pub(crate) unsafe fn d3d_device(device: *mut gs_device_t) -> *mut c_void {
     // SAFETY: per the contract above.
     unsafe { d3d11::state(device).device }
 }
 
+/// C's `gs_texture` base (`d3d11-subsystem.hpp:366-368, 465-468`): the
+/// device back-pointer and the texture type. Every heap texture starts with
+/// this layout, so a `gs_texture_t` token's type is readable without
+/// knowing whether it names a [`Texture2d`] or a `Texture3d`.
+#[repr(C)]
+struct TextureHeader {
+    device: *mut gs_device_t,
+    texture_type: gs_texture_type,
+}
+
+/// The `gs_texture` type behind a live `gs_texture_t` token.
+///
+/// # Safety
+/// `tex` is a live handle from `device_texture_create`,
+/// `device_cubetexture_create` or `device_voltexture_create`.
+pub(crate) unsafe fn texture_type_of(tex: *const gs_texture_t) -> gs_texture_type {
+    // SAFETY: per the contract above.
+    unsafe { (*tex.cast::<TextureHeader>()).texture_type }
+}
+
+/// The type of `tex` when it is registered in `state.live_textures`, else
+/// `None`. Callers use this to reject foreign tokens before dereferencing
+/// them (C dereferences every handle).
+pub(crate) fn live_texture_type(
+    state: &DeviceState,
+    tex: *const gs_texture_t,
+) -> Option<gs_texture_type> {
+    if tex.is_null()
+        || !state
+            .live_textures
+            .iter()
+            .any(|&live| live.cast::<c_void>() == tex.cast_mut().cast::<c_void>())
+    {
+        return None;
+    }
+    // SAFETY: `tex` is registered in `live_textures`, so it is a live
+    // `Texture2d`/`Texture3d` whose header `texture_type_of` reads.
+    Some(unsafe { texture_type_of(tex) })
+}
+
 /// The heap object behind a `gs_texture_t` handle from
-/// `device_texture_create`: C's `gs_texture_2d`
-/// (`d3d11-subsystem.hpp:465-562`) for the plain 2D path.
+/// `device_texture_create` or `device_cubetexture_create`: C's
+/// `gs_texture_2d` (`d3d11-subsystem.hpp:465-562`). A cube is the same
+/// object with `texture_type == GS_TEXTURE_CUBE`, six faces and
+/// `render_target[0..6]`.
+#[repr(C)]
 struct Texture2d {
     device: *mut gs_device_t,
-    /// C's `gs_texture::type`; always `GS_TEXTURE_2D` here.
+    /// C's `gs_texture::type`: `GS_TEXTURE_2D` or `GS_TEXTURE_CUBE`.
     texture_type: gs_texture_type,
     width: u32,
     height: u32,
@@ -450,283 +523,270 @@ struct Texture2d {
     texture: *mut c_void,
     shader_res: *mut c_void,
     shader_res_linear: *mut c_void,
-    render_target: *mut c_void,
-    render_target_linear: *mut c_void,
-    #[allow(
-        dead_code,
-        reason = "C's gs_texture_2d creation state kept for the deferred \
-                  shared-texture release and draw slices (issue section 3)"
-    )]
+    /// C's `renderTarget[6]` / `renderTargetLinear[6]`; a 2D texture uses
+    /// index 0 only.
+    render_target: [*mut c_void; pure::MAX_RENDER_TARGETS],
+    render_target_linear: [*mut c_void; pure::MAX_RENDER_TARGETS],
     levels: u32,
-    #[allow(
-        dead_code,
-        reason = "C's gs_texture_2d creation state kept for the deferred \
-                  shared-texture release and draw slices (issue section 3)"
-    )]
     flags: u32,
-    #[allow(
-        dead_code,
-        reason = "C's gs_texture_2d creation state kept for the deferred \
-                  draw slice (issue section 3)"
-    )]
     dxgi_format_resource: i32,
-    #[allow(
-        dead_code,
-        reason = "C's gs_texture_2d creation state kept for the deferred \
-                  draw slice (issue section 3)"
-    )]
     is_render_target: bool,
-    #[allow(
-        dead_code,
-        reason = "C's gs_texture_2d creation state kept for the deferred \
-                  draw slice (issue section 3)"
-    )]
     is_dynamic: bool,
-    #[allow(
-        dead_code,
-        reason = "C's gs_texture_2d creation state kept for the deferred \
-                  shared-texture release slice (issue section 3)"
-    )]
     is_shared: bool,
-    #[allow(
-        dead_code,
-        reason = "C's gs_texture_2d creation state kept for the deferred \
-                  draw slice (issue section 3)"
-    )]
     gen_mipmaps: bool,
-    #[allow(
-        dead_code,
-        reason = "written by InitTexture for the deferred \
-                  device_shared_texture_release slice (issue section 3)"
-    )]
     shared_handle: u32,
-    #[allow(
-        dead_code,
-        reason = "written by InitTexture for the deferred \
-                  device_shared_texture_release slice (issue section 3)"
-    )]
     acquired: bool,
+    /// C's `td` (`d3d11-subsystem.hpp:493-494`): retained so `Rebuild` can
+    /// recreate the resource without the caller.
+    td: pure::D3d11Texture2DDesc,
+    /// C's `viewDesc` / `viewDescLinear`, retained for `Rebuild`.
+    view_desc: pure::D3d11ShaderResourceViewDesc,
+    view_desc_linear: pure::D3d11ShaderResourceViewDesc,
+    /// C's `data` (`d3d11-subsystem.hpp:521`): one backup plane per level,
+    /// face-major for a cube (`face * actual_levels + level`); an empty
+    /// plane means C's `BackupTexture` stopped at a NULL caller plane.
+    data: Vec<Vec<u8>>,
 }
 
 impl Drop for Texture2d {
     fn drop(&mut self) {
-        // C's implicit ComPtr teardown order (issue section 3): release
-        // each non-NULL field once. Aliased view pairs hold two COM
-        // references (one per field), so this balances exactly.
-        for reference in [
-            self.shader_res_linear,
-            self.shader_res,
-            self.render_target_linear,
-            self.render_target,
-            self.texture,
-        ] {
+        self.release();
+    }
+}
+
+impl Texture2d {
+    /// C's `type == GS_TEXTURE_CUBE` test.
+    fn is_cube(&self) -> bool {
+        self.texture_type == pure::GS_TEXTURE_CUBE
+    }
+
+    /// C's `renderTarget[6]` use: six faces for a cube, one slot otherwise.
+    fn render_target_slots(&self) -> usize {
+        if self.is_cube() { pure::CUBE_SIDES } else { 1 }
+    }
+
+    /// C's `gs_texture_2d` destructor (`d3d11-subsystem.hpp:539-551`):
+    /// release every COM child once and NULL the fields so a `Rebuild` can
+    /// replace them. Aliased view pairs hold two COM references (one per
+    /// field), so this balances exactly.
+    pub(crate) fn release(&mut self) {
+        for reference in [self.shader_res_linear, self.shader_res, self.texture] {
             if !reference.is_null() {
                 // SAFETY: the field owns one COM reference.
                 unsafe { dxgi::release(reference) };
             }
         }
+        for reference in self
+            .render_target_linear
+            .iter()
+            .chain(self.render_target.iter())
+            .copied()
+        {
+            if !reference.is_null() {
+                // SAFETY: the field owns one COM reference.
+                unsafe { dxgi::release(reference) };
+            }
+        }
+        self.shader_res_linear = ptr::null_mut();
+        self.shader_res = ptr::null_mut();
+        self.texture = ptr::null_mut();
+        self.render_target = [ptr::null_mut(); pure::MAX_RENDER_TARGETS];
+        self.render_target_linear = [ptr::null_mut(); pure::MAX_RENDER_TARGETS];
     }
-}
 
-impl Texture2d {
     /// The scalar view shape shared with the swap chain's embedded target
-    /// (`swapchain_pure::TargetFields`).
-    fn target_fields(&self) -> TargetFields {
-        TargetFields {
+    /// (`swapchain_pure::TargetFields`) for cube side / 2D slot `side`.
+    /// `None` for a 2D target on a non-zero side or a cube side past the
+    /// sixth, which the caller reports as the not-render-target error.
+    fn target_fields_at(&self, side: usize) -> Option<TargetFields> {
+        if self.is_cube() {
+            if side >= pure::CUBE_SIDES {
+                return None;
+            }
+        } else if side != 0 {
+            return None;
+        }
+        Some(TargetFields {
             texture: self.texture,
-            render_target: self.render_target,
-            render_target_linear: self.render_target_linear,
+            render_target: self.render_target[side],
+            render_target_linear: self.render_target_linear[side],
             width: self.width,
             height: self.height,
             format: self.format,
             dxgi_format_view: self.dxgi_format_view,
             dxgi_format_view_linear: self.dxgi_format_view_linear,
-        }
+        })
     }
 
-    /// C's `InitTexture` + `BackupTexture` (`d3d11-texture2d.cpp.hpp:20-82`):
+    /// C's `InitSRD` + `BackupTexture` (`d3d11-texture2d.cpp.hpp:20-82`):
     /// copies the caller's level planes into owned backup buffers and builds
     /// the `D3D11_SUBRESOURCE_DATA` array for the synchronous
     /// `CreateTexture2D` call. The pitch/size table is computed in `u64` with
     /// checked multiplication; a rejection, a level whose backup cannot cover
     /// `row_pitch * level_height`, or a zero-length level fails/zeroes safely
-    /// before any buffer is handed to D3D11.
+    /// before any buffer is handed to D3D11. C's `levels == 0` UB (it reads
+    /// `actual_levels * faces` planes out of a `levels * faces` vector) is
+    /// given the safe result the issue specifies: every face is backed up
+    /// with `actual_levels` planes, stopping at the first NULL per face, and
+    /// the missing entries pass a NULL `pSysMem`.
     ///
     /// # Safety
-    /// `data` points to one readable level plane per selected level: `levels`
-    /// planes, or `pure::gs_get_total_levels(width, height, 1)` when `levels`
-    /// is zero.
+    /// `data` points to one readable level plane per selected level and face
+    /// (six face-major runs for a cube): `levels` planes, or
+    /// `pure::gs_get_total_levels(width, height, 1)` when `levels` is zero.
     unsafe fn build_initial_data(
+        texture_type: gs_texture_type,
         width: u32,
         height: u32,
         color_format: gs_color_format,
         levels: u32,
         data: *const *const u8,
     ) -> Result<(Vec<Vec<u8>>, Vec<pure::D3d11SubresourceData>), HRError> {
-        let Some(sizes) = pure::backup_level_sizes(width, height, color_format, levels) else {
+        let is_cube = texture_type == pure::GS_TEXTURE_CUBE;
+        let faces = if is_cube { pure::CUBE_SIDES } else { 1 };
+        let actual_levels = if levels == 0 {
+            pure::gs_get_total_levels(width, height, 1)
+        } else {
+            levels
+        };
+        let Some(sizes) = pure::backup_level_sizes(width, height, color_format, actual_levels)
+        else {
             return Err(HRError::new(pure::ERR_CREATE_2D_TEXTURE, E_INVALIDARG));
         };
-        let Some(pitches) = pure::srd_pitches(width, height, color_format, levels) else {
-            return Err(HRError::new(pure::ERR_CREATE_2D_TEXTURE, E_INVALIDARG));
+        let pitches: Vec<(u32, u32)> = if is_cube {
+            pure::cube_srd_pitches(
+                width,
+                height,
+                pure::gs_get_format_bpp(color_format),
+                actual_levels,
+            )
+            .into_iter()
+            .map(|pitch| (pitch.row, pitch.slice))
+            .collect()
+        } else {
+            let Some(pitches) = pure::srd_pitches(width, height, color_format, actual_levels)
+            else {
+                return Err(HRError::new(pure::ERR_CREATE_2D_TEXTURE, E_INVALIDARG));
+            };
+            pitches
         };
-        if !pure::pitches_covered_by_backups(&pitches, &sizes, height) {
-            return Err(HRError::new(pure::ERR_CREATE_2D_TEXTURE, E_INVALIDARG));
+        for face in 0..faces {
+            let face_pitches = &pitches[face * sizes.len()..(face + 1) * sizes.len()];
+            if !pure::pitches_covered_by_backups(face_pitches, &sizes, height) {
+                return Err(HRError::new(pure::ERR_CREATE_2D_TEXTURE, E_INVALIDARG));
+            }
         }
-        let mut backups: Vec<Vec<u8>> = Vec::new();
-        let mut srds: Vec<pure::D3d11SubresourceData> = Vec::new();
-        let mut stopped = false;
-        for (index, (&size, &(row_pitch, slice_pitch))) in
-            sizes.iter().zip(pitches.iter()).enumerate()
-        {
-            if stopped {
-                // C's BackupTexture breaks on a NULL plane; InitSRD still
-                // emits the remaining levels with a NULL pSysMem (an empty
-                // vector's data()) and halved pitches.
+        let mut backups: Vec<Vec<u8>> = Vec::with_capacity(faces * sizes.len());
+        let mut srds: Vec<pure::D3d11SubresourceData> = Vec::with_capacity(faces * sizes.len());
+        for face in 0..faces {
+            // C's BackupTexture breaks out of the levels loop at the first
+            // NULL plane of a face; the next face starts reading again.
+            let mut stopped = false;
+            for (level, (&size, &(row_pitch, slice_pitch))) in sizes
+                .iter()
+                .zip(pitches[face * sizes.len()..(face + 1) * sizes.len()].iter())
+                .enumerate()
+            {
+                let plane = if stopped {
+                    ptr::null()
+                } else {
+                    // SAFETY: the caller guarantees one entry per level and
+                    // face.
+                    unsafe { *data.add(face * sizes.len() + level) }
+                };
+                if plane.is_null() {
+                    stopped = true;
+                    backups.push(Vec::new());
+                    srds.push(pure::D3d11SubresourceData {
+                        sys_mem: ptr::null(),
+                        sys_mem_pitch: row_pitch,
+                        sys_mem_slice_pitch: slice_pitch,
+                    });
+                    continue;
+                }
+                // The backup length was checked above to cover
+                // `row_pitch * level_height`; a zero-length level keeps a
+                // NULL `pSysMem` instead of a dangling empty-Vec pointer.
+                let backup = if size == 0 {
+                    Vec::new()
+                } else {
+                    // SAFETY: a non-NULL plane holds `size` readable bytes
+                    // (`BackupTexture`).
+                    unsafe { std::slice::from_raw_parts(plane, size) }.to_vec()
+                };
+                let sys_mem = if backup.is_empty() {
+                    ptr::null()
+                } else {
+                    backup.as_ptr().cast::<c_void>()
+                };
+                backups.push(backup);
                 srds.push(pure::D3d11SubresourceData {
-                    sys_mem: ptr::null(),
+                    sys_mem,
                     sys_mem_pitch: row_pitch,
                     sys_mem_slice_pitch: slice_pitch,
                 });
-                continue;
             }
-            // SAFETY: the caller guarantees `data` has one entry per
-            // selected level.
-            let plane = unsafe { *data.add(index) };
-            if plane.is_null() {
-                stopped = true;
-                srds.push(pure::D3d11SubresourceData {
-                    sys_mem: ptr::null(),
-                    sys_mem_pitch: row_pitch,
-                    sys_mem_slice_pitch: slice_pitch,
-                });
-                continue;
-            }
-            // The backup length was checked above to cover
-            // `row_pitch * level_height`; a zero-length level keeps a NULL
-            // `pSysMem` instead of a dangling empty-Vec pointer.
-            let backup = if size == 0 {
-                Vec::new()
-            } else {
-                // SAFETY: a non-NULL plane holds `size` readable bytes
-                // (`BackupTexture`).
-                unsafe { std::slice::from_raw_parts(plane, size) }.to_vec()
-            };
-            let sys_mem = if backup.is_empty() {
-                ptr::null()
-            } else {
-                backup.as_ptr().cast::<c_void>()
-            };
-            backups.push(backup);
-            srds.push(pure::D3d11SubresourceData {
-                sys_mem,
-                sys_mem_pitch: row_pitch,
-                sys_mem_slice_pitch: slice_pitch,
-            });
         }
         Ok((backups, srds))
     }
 
-    /// C's `gs_texture_2d` constructor for `device_texture_create`
-    /// (`d3d11-texture2d.cpp.hpp:100-235`): `InitTexture`,
-    /// `InitResourceView`, `InitRenderTargets`. A `Box<Self>` is built
-    /// before any COM call so an early error drops it and [`Drop`]
-    /// releases everything already created.
+    /// C's `InitTexture` (`d3d11-texture2d.cpp.hpp:100-178`): builds the
+    /// retained backups and `td`, creates the COM texture and runs the
+    /// shared-texture path.
     ///
     /// # Safety
-    /// `device` is a live `device_create` handle; `data` is NULL or points
-    /// to one readable level plane per level. When `levels == 0` and `data`
-    /// is non-NULL the caller must supply
-    /// `pure::gs_get_total_levels(width, height, 1)` readable level planes;
-    /// otherwise `levels` planes, which must not exceed that total.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "mirrors C's single gs_texture_2d constructor sequence"
-    )]
-    unsafe fn create(
-        device: *mut gs_device_t,
-        width: u32,
-        height: u32,
-        color_format: gs_color_format,
-        levels: u32,
-        data: *const *const u8,
-        flags: u32,
-    ) -> Result<Box<Self>, HRError> {
-        // Caller-controlled `levels` must not exceed the mip count C's
-        // `gs_get_total_levels` derives; reject before the `Box` allocation
-        // or any `data` dereference (the pure helpers enforce the same
-        // bound).
-        if levels != 0 && levels > pure::gs_get_total_levels(width, height, 1) {
-            return Err(HRError::new(pure::ERR_CREATE_2D_TEXTURE, E_INVALIDARG));
-        }
-        let is_render_target = flags & pure::GS_RENDER_TARGET != 0;
-        let is_dynamic = flags & pure::GS_DYNAMIC != 0;
-        let is_shared = flags & pure::GS_SHARED_FLAGS != 0;
-        let gen_mipmaps = flags & pure::GS_BUILD_MIPMAPS != 0;
-        let dxgi_format_resource = pure::convert_gs_texture_format_resource(color_format);
-        let dxgi_format_view = pure::convert_gs_texture_format_view(color_format);
-        let dxgi_format_view_linear = pure::convert_gs_texture_format_view_linear(color_format);
-
-        let mut texture = Box::new(Self {
-            device,
-            texture_type: pure::GS_TEXTURE_2D,
-            width,
-            height,
-            format: color_format,
-            dxgi_format_view,
-            dxgi_format_view_linear,
-            texture: ptr::null_mut(),
-            shader_res: ptr::null_mut(),
-            shader_res_linear: ptr::null_mut(),
-            render_target: ptr::null_mut(),
-            render_target_linear: ptr::null_mut(),
-            levels,
-            flags,
-            dxgi_format_resource,
-            is_render_target,
-            is_dynamic,
-            is_shared,
-            gen_mipmaps,
-            shared_handle: pure::GS_INVALID_HANDLE,
-            acquired: false,
-        });
-
-        // InitTexture (`t2d:20-178`): copy the caller's level planes into
-        // owned backup buffers for the synchronous CreateTexture2D call and
-        // build the subresource array from them. The checked pure helpers
-        // reject wrapped or uncovered sizes before any buffer is handed to
-        // D3D11.
+    /// `self.device` is a live `device_create` handle; `data` is NULL or
+    /// points to one readable level plane per selected level and face.
+    unsafe fn init_texture(&mut self, data: *const *const u8) -> Result<(), HRError> {
         let (backups, srds) = if data.is_null() {
             (Vec::new(), Vec::new())
         } else {
-            // SAFETY: per the contract above, `data` is non-NULL and points
-            // to one readable level plane per selected level.
-            unsafe { Self::build_initial_data(width, height, color_format, levels, data)? }
+            // SAFETY: per the contract above.
+            unsafe {
+                Self::build_initial_data(
+                    self.texture_type,
+                    self.width,
+                    self.height,
+                    self.format,
+                    self.levels,
+                    data,
+                )?
+            }
         };
-        let initial_data: *const pure::D3d11SubresourceData = if data.is_null() {
-            ptr::null()
-        } else {
-            srds.as_ptr()
-        };
-
-        let desc = pure::texture2d_desc(width, height, dxgi_format_resource, levels, flags);
+        // D3D11 rejects a non-NULL `pInitialData` carrying a NULL
+        // `pSysMem` entry (E_INVALIDARG), so an all-NULL plane array has
+        // nothing to upload: pass NULL initial data and leave the texture
+        // uninitialized (C's `levels == 0` + data walk is UB here).
+        let initial_data: *const pure::D3d11SubresourceData =
+            if srds.is_empty() || srds.iter().all(|srd| srd.sys_mem.is_null()) {
+                ptr::null()
+            } else {
+                srds.as_ptr()
+            };
         // SAFETY: device is live per the contract above.
-        let d3d_device = unsafe { d3d_device(device) };
+        let d3d_device = unsafe { d3d_device(self.device) };
+        if d3d_device.is_null() {
+            // A failed rebuild leaves the device torn down; report the
+            // creation failure instead of calling CreateTexture2D on NULL
+            // (C's bcrash would have aborted the host).
+            return Err(HRError::new(pure::ERR_CREATE_2D_TEXTURE, 0));
+        }
         let mut com_texture: *mut c_void = ptr::null_mut();
         // SAFETY: the descriptor and subresource array are live for the
         // call and `com_texture` is a valid out pointer.
-        let hr = unsafe { create_texture_2d(d3d_device, &desc, initial_data, &mut com_texture) };
-        drop(backups);
-        drop(srds);
-        texture.texture = unsafe { check_create_hr(hr, com_texture, pure::ERR_CREATE_2D_TEXTURE)? };
+        let hr = unsafe { create_texture_2d(d3d_device, &self.td, initial_data, &mut com_texture) };
+        self.texture = unsafe { check_create_hr(hr, com_texture, pure::ERR_CREATE_2D_TEXTURE)? };
+        // The backups outlive the COM call (their buffers are the SRD
+        // planes) and are retained for Rebuild; moving the outer Vec does
+        // not move the inner buffers.
+        self.data = backups;
 
         // Shared path (`t2d:150-177`).
-        if is_shared {
+        if self.is_shared {
             // SAFETY: the texture was just created live.
-            unsafe {
-                set_eviction_priority(texture.texture, pure::D3D11_RESOURCE_PRIORITY_MAXIMUM)
-            };
+            unsafe { set_eviction_priority(self.texture, pure::D3D11_RESOURCE_PRIORITY_MAXIMUM) };
             // SAFETY: the texture is a live COM object.
-            match unsafe { query_interface_hr(texture.texture, &IID_IDXGI_RESOURCE) } {
+            match unsafe { query_interface_hr(self.texture, &IID_IDXGI_RESOURCE) } {
                 Err(hr) => log_warning_hr(pure::LOG_QUERY_INTERFACE_FAILED, hr),
                 Ok(dxgi_resource) => {
                     let mut handle: *mut c_void = ptr::null_mut();
@@ -735,18 +795,17 @@ impl Texture2d {
                     if hr < 0 {
                         log_warning_hr(pure::LOG_GET_SHARED_HANDLE_FAILED, hr);
                     } else {
-                        texture.shared_handle = handle as usize as u32;
+                        self.shared_handle = handle as usize as u32;
                     }
-                    let result = if flags & pure::GS_SHARED_KM_TEX != 0 {
+                    let result = if self.flags & pure::GS_SHARED_KM_TEX != 0 {
                         // SAFETY: the texture is a live COM object.
-                        match unsafe { query_interface_hr(texture.texture, &IID_IDXGI_KEYED_MUTEX) }
-                        {
+                        match unsafe { query_interface_hr(self.texture, &IID_IDXGI_KEYED_MUTEX) } {
                             Err(hr) => Err(HRError::new(pure::ERR_QUERY_KEYED_MUTEX, hr)),
                             Ok(mutex) => {
                                 // SAFETY: mutex is a live IDXGIKeyedMutex; the
                                 // oracle ignores AcquireSync's result.
                                 let _ = unsafe { acquire_sync(mutex, 0, pure::INFINITE) };
-                                texture.acquired = true;
+                                self.acquired = true;
                                 // SAFETY: the temporary reference is released.
                                 unsafe { dxgi::release(mutex) };
                                 Ok(())
@@ -761,79 +820,364 @@ impl Texture2d {
                 }
             }
         }
+        Ok(())
+    }
 
-        // InitResourceView (`t2d:180-212`).
-        let view_desc = pure::srv_desc(dxgi_format_view, levels, gen_mipmaps);
+    /// C's `InitResourceView` (`d3d11-texture2d.cpp.hpp:180-212`).
+    ///
+    /// # Safety
+    /// `d3d_device` is the live `ID3D11Device` that created `self.texture`.
+    unsafe fn init_resource_view(&mut self, d3d_device: *mut c_void) -> Result<(), HRError> {
         let mut shader_res: *mut c_void = ptr::null_mut();
         // SAFETY: the texture is live and `shader_res` is a valid out
         // pointer.
         let hr = unsafe {
-            create_shader_resource_view(d3d_device, texture.texture, &view_desc, &mut shader_res)
+            create_shader_resource_view(d3d_device, self.texture, &self.view_desc, &mut shader_res)
         };
         let shader_res = unsafe { check_create_hr(hr, shader_res, pure::ERR_CREATE_SRV)? };
-        texture.shader_res = shader_res;
-        if dxgi_format_view == dxgi_format_view_linear {
+        self.shader_res = shader_res;
+        if self.view_desc.format == self.view_desc_linear.format {
             // SAFETY: the alias keeps an extra COM reference per field.
             unsafe { add_ref(shader_res) };
-            texture.shader_res_linear = shader_res;
+            self.shader_res_linear = shader_res;
         } else {
-            let view_desc_linear = pure::srv_desc(dxgi_format_view_linear, levels, gen_mipmaps);
             let mut shader_res_linear: *mut c_void = ptr::null_mut();
             // SAFETY: the texture is live and `shader_res_linear` is a
             // valid out pointer.
             let hr = unsafe {
                 create_shader_resource_view(
                     d3d_device,
-                    texture.texture,
-                    &view_desc_linear,
+                    self.texture,
+                    &self.view_desc_linear,
                     &mut shader_res_linear,
                 )
             };
-            texture.shader_res_linear =
+            self.shader_res_linear =
                 unsafe { check_create_hr(hr, shader_res_linear, pure::ERR_CREATE_LINEAR_SRV)? };
         }
+        Ok(())
+    }
 
-        // InitRenderTargets (`t2d:214-235`, 2D branch).
-        if is_render_target {
-            let rtv_desc = pure::rtv_desc(dxgi_format_view);
+    /// C's `InitRenderTargets` (`d3d11-texture2d.cpp.hpp:214-261`): one RTV
+    /// pair per 2D slot or cube face. The cube loop builds a fresh
+    /// description per face and format, so the oracle's mutated-`rtv.Format`
+    /// bug (faces 1-5 get the linear format) is not reproduced.
+    ///
+    /// # Safety
+    /// `d3d_device` is the live `ID3D11Device` that created `self.texture`.
+    unsafe fn init_render_targets(&mut self, d3d_device: *mut c_void) -> Result<(), HRError> {
+        let is_cube = self.is_cube();
+        for face in 0..self.render_target_slots() {
+            let (desc, linear_desc, error, linear_error) = if is_cube {
+                (
+                    pure::cube_rtv_desc(self.dxgi_format_view, face),
+                    pure::cube_rtv_desc(self.dxgi_format_view_linear, face),
+                    pure::ERR_CREATE_CUBE_RTV,
+                    pure::ERR_CREATE_LINEAR_CUBE_RTV,
+                )
+            } else {
+                (
+                    pure::rtv_desc(self.dxgi_format_view),
+                    pure::rtv_desc(self.dxgi_format_view_linear),
+                    pure::ERR_CREATE_RTV,
+                    pure::ERR_CREATE_LINEAR_RTV,
+                )
+            };
             let mut render_target: *mut c_void = ptr::null_mut();
             // SAFETY: the texture is live and `render_target` is a valid
             // out pointer.
             let hr = unsafe {
-                create_render_target_view(
-                    d3d_device,
-                    texture.texture,
-                    &rtv_desc,
-                    &mut render_target,
-                )
+                create_render_target_view(d3d_device, self.texture, &desc, &mut render_target)
             };
-            let render_target =
-                unsafe { check_create_hr(hr, render_target, pure::ERR_CREATE_RTV)? };
-            texture.render_target = render_target;
-            if dxgi_format_view == dxgi_format_view_linear {
+            let render_target = unsafe { check_create_hr(hr, render_target, error)? };
+            self.render_target[face] = render_target;
+            if self.dxgi_format_view == self.dxgi_format_view_linear {
                 // SAFETY: the alias keeps an extra COM reference per field.
                 unsafe { add_ref(render_target) };
-                texture.render_target_linear = render_target;
+                self.render_target_linear[face] = render_target;
             } else {
-                let rtv_desc_linear = pure::rtv_desc(dxgi_format_view_linear);
                 let mut render_target_linear: *mut c_void = ptr::null_mut();
                 // SAFETY: the texture is live and `render_target_linear`
                 // is a valid out pointer.
                 let hr = unsafe {
                     create_render_target_view(
                         d3d_device,
-                        texture.texture,
-                        &rtv_desc_linear,
+                        self.texture,
+                        &linear_desc,
                         &mut render_target_linear,
                     )
                 };
-                texture.render_target_linear = unsafe {
-                    check_create_hr(hr, render_target_linear, pure::ERR_CREATE_LINEAR_RTV)?
-                };
+                self.render_target_linear[face] =
+                    unsafe { check_create_hr(hr, render_target_linear, linear_error)? };
             }
         }
+        Ok(())
+    }
 
+    /// C's `gs_texture_2d` constructor
+    /// (`d3d11-texture2d.cpp.hpp:263-289`): fields and flags, `InitTexture`,
+    /// `InitResourceView`, `InitRenderTargets`. A `Box<Self>` is built before
+    /// any COM call so an early error drops it and [`Drop`] releases
+    /// everything already created.
+    ///
+    /// # Safety
+    /// `device` is a live `device_create` handle; `data` is NULL or points
+    /// to one readable level plane per level and face. When `levels == 0`
+    /// and `data` is non-NULL the caller must supply
+    /// `pure::gs_get_total_levels(width, height, 1)` readable level planes
+    /// per face; otherwise `levels` planes, which must not exceed that
+    /// total.
+    #[allow(clippy::too_many_arguments, reason = "mirrors the C constructor")]
+    unsafe fn create(
+        device: *mut gs_device_t,
+        width: u32,
+        height: u32,
+        color_format: gs_color_format,
+        levels: u32,
+        data: *const *const u8,
+        flags: u32,
+        texture_type: gs_texture_type,
+    ) -> Result<Box<Self>, HRError> {
+        // Caller-controlled `levels` must not exceed the mip count C's
+        // `gs_get_total_levels` derives; reject before the `Box` allocation
+        // or any `data` dereference (the pure helpers enforce the same
+        // bound).
+        if levels != 0 && levels > pure::gs_get_total_levels(width, height, 1) {
+            return Err(HRError::new(pure::ERR_CREATE_2D_TEXTURE, E_INVALIDARG));
+        }
+        let is_cube = texture_type == pure::GS_TEXTURE_CUBE;
+        let is_render_target = flags & pure::GS_RENDER_TARGET != 0;
+        let is_dynamic = flags & pure::GS_DYNAMIC != 0;
+        let is_shared = flags & pure::GS_SHARED_FLAGS != 0;
+        let gen_mipmaps = flags & pure::GS_BUILD_MIPMAPS != 0;
+        let dxgi_format_resource = pure::convert_gs_texture_format_resource(color_format);
+        let dxgi_format_view = pure::convert_gs_texture_format_view(color_format);
+        let dxgi_format_view_linear = pure::convert_gs_texture_format_view_linear(color_format);
+        let td = if is_cube {
+            pure::cube_texture2d_desc(width, dxgi_format_resource, levels, flags)
+        } else {
+            pure::texture2d_desc(width, height, dxgi_format_resource, levels, flags)
+        };
+        let view_desc = if is_cube {
+            pure::cube_srv_desc(dxgi_format_view, levels, gen_mipmaps)
+        } else {
+            pure::srv_desc(dxgi_format_view, levels, gen_mipmaps)
+        };
+        let view_desc_linear = if is_cube {
+            pure::cube_srv_desc(dxgi_format_view_linear, levels, gen_mipmaps)
+        } else {
+            pure::srv_desc(dxgi_format_view_linear, levels, gen_mipmaps)
+        };
+
+        let mut texture = Box::new(Self {
+            device,
+            texture_type,
+            width,
+            height,
+            format: color_format,
+            dxgi_format_view,
+            dxgi_format_view_linear,
+            texture: ptr::null_mut(),
+            shader_res: ptr::null_mut(),
+            shader_res_linear: ptr::null_mut(),
+            render_target: [ptr::null_mut(); pure::MAX_RENDER_TARGETS],
+            render_target_linear: [ptr::null_mut(); pure::MAX_RENDER_TARGETS],
+            levels,
+            flags,
+            dxgi_format_resource,
+            is_render_target,
+            is_dynamic,
+            is_shared,
+            gen_mipmaps,
+            shared_handle: pure::GS_INVALID_HANDLE,
+            acquired: false,
+            td,
+            view_desc,
+            view_desc_linear,
+            data: Vec::new(),
+        });
+
+        // SAFETY: device is live and `data` matches the contract above.
+        unsafe { (*texture).init_texture(data)? };
+        // SAFETY: the texture is live.
+        let d3d_device = unsafe { d3d_device(device) };
+        // SAFETY: the texture and device are live.
+        unsafe { (*texture).init_resource_view(d3d_device)? };
+        if is_render_target {
+            // SAFETY: as above.
+            unsafe { (*texture).init_render_targets(d3d_device)? };
+        }
         Ok(texture)
+    }
+
+    /// The `D3D11_SUBRESOURCE_DATA` array for [`Self::rebuild`], regenerated
+    /// from the retained backups and the current descriptor. The oracle
+    /// reuses its creation-time `srd` vector, whose pointers are stale after
+    /// a fallback; regenerating from `data` is the safe equivalent. Empty
+    /// (NULL initial data) when nothing was retained or the layout does not
+    /// match the current descriptor.
+    fn rebuild_srd(&self) -> Vec<pure::D3d11SubresourceData> {
+        if self.data.is_empty() {
+            return Vec::new();
+        }
+        let actual_levels = if self.levels == 0 {
+            pure::gs_get_total_levels(self.td.width, self.td.height, 1)
+        } else {
+            self.levels
+        };
+        let faces = if self.is_cube() { pure::CUBE_SIDES } else { 1 };
+        if self.data.len() != faces * actual_levels as usize {
+            return Vec::new();
+        }
+        let pitches: Vec<(u32, u32)> = if self.is_cube() {
+            pure::cube_srd_pitches(
+                self.td.width,
+                self.td.height,
+                pure::gs_get_format_bpp(self.format),
+                actual_levels,
+            )
+            .into_iter()
+            .map(|pitch| (pitch.row, pitch.slice))
+            .collect()
+        } else {
+            match pure::srd_pitches(self.td.width, self.td.height, self.format, self.levels) {
+                Some(pitches) => pitches,
+                None => return Vec::new(),
+            }
+        };
+        self.data
+            .iter()
+            .zip(pitches.iter())
+            .map(|(plane, &(row, slice))| pure::D3d11SubresourceData {
+                sys_mem: if plane.is_empty() {
+                    ptr::null()
+                } else {
+                    plane.as_ptr().cast::<c_void>()
+                },
+                sys_mem_pitch: row,
+                sys_mem_slice_pitch: slice,
+            })
+            .collect()
+    }
+
+    /// C's `RebuildSharedTextureFallback` (`d3d11-rebuild.cpp.hpp:35-67`)
+    /// with the issue's cube fix: `ArraySize = 6`, `MiscFlags = 0x4` and a
+    /// `TEXTURECUBE` view, so faces 2-6 keep working render targets (the
+    /// oracle leaves a 1-face `TEXTURE2D` resource behind a
+    /// `GS_TEXTURE_CUBE` type). The retained planes are sized for the old
+    /// descriptor, so the fallback starts blank instead of re-pitching them
+    /// (which could read past a small backup).
+    fn rebuild_shared_texture_fallback(&mut self) {
+        let (td, view_desc, view_desc_linear) = if self.is_cube() {
+            (
+                pure::cube_fallback_desc(),
+                pure::cube_fallback_srv_desc(false),
+                pure::cube_fallback_srv_desc(true),
+            )
+        } else {
+            (
+                pure::texture2d_fallback_desc(),
+                pure::texture2d_fallback_srv_desc(false),
+                pure::texture2d_fallback_srv_desc(true),
+            )
+        };
+        self.width = td.width;
+        self.height = td.height;
+        self.dxgi_format_resource = pure::convert_gs_texture_format_resource(pure::GS_BGRA);
+        self.dxgi_format_view = pure::convert_gs_texture_format_view(pure::GS_BGRA);
+        self.dxgi_format_view_linear = pure::convert_gs_texture_format_view_linear(pure::GS_BGRA);
+        self.levels = 1;
+        self.td = td;
+        self.view_desc = view_desc;
+        self.view_desc_linear = view_desc_linear;
+        self.is_shared = false;
+        self.data.clear();
+    }
+
+    /// C's `gs_texture_2d::Rebuild` (`d3d11-rebuild.cpp.hpp:69-122`): reopen
+    /// a shared texture (falling back to a blank one on failure) or recreate
+    /// the resource from the retained descriptor and backups, then rebuild
+    /// the views, render targets and keyed-mutex state.
+    ///
+    /// # Safety
+    /// `d3d_device` is a live `ID3D11Device` from the rebuilt device.
+    pub(crate) unsafe fn rebuild(&mut self, d3d_device: *mut c_void) -> Result<(), HRError> {
+        if self.is_shared {
+            let mut shared: *mut c_void = ptr::null_mut();
+            // SAFETY: d3d_device is live and `shared` is a valid out
+            // pointer.
+            let hr = unsafe {
+                open_shared_resource(
+                    d3d_device,
+                    self.shared_handle,
+                    &IID_ID3D11_TEXTURE2D,
+                    &mut shared,
+                )
+            };
+            if hr < 0 {
+                log_warning_hr(pure::LOG_REBUILD_SHARED_TEXTURE_FAILED, hr);
+                self.rebuild_shared_texture_fallback();
+            } else {
+                self.texture = shared;
+            }
+        }
+        if !self.is_shared {
+            let srds = self.rebuild_srd();
+            let initial_data: *const pure::D3d11SubresourceData = if srds.is_empty() {
+                ptr::null()
+            } else {
+                srds.as_ptr()
+            };
+            let mut com_texture: *mut c_void = ptr::null_mut();
+            // SAFETY: the descriptor and subresource array are live for the
+            // call and `com_texture` is a valid out pointer.
+            let hr =
+                unsafe { create_texture_2d(d3d_device, &self.td, initial_data, &mut com_texture) };
+            self.texture =
+                unsafe { check_create_hr(hr, com_texture, pure::ERR_CREATE_2D_TEXTURE)? };
+        }
+        // SAFETY: the texture is live and d3d_device created it.
+        unsafe { self.init_resource_view(d3d_device)? };
+        if self.is_render_target {
+            // SAFETY: as above.
+            unsafe { self.init_render_targets(d3d_device)? };
+        }
+        self.acquired = false;
+        if self.td.misc_flags & pure::D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX != 0 {
+            // SAFETY: the texture is live.
+            match unsafe { query_interface_hr(self.texture, &IID_IDXGI_RESOURCE) } {
+                Err(hr) => log_warning_hr(pure::LOG_QUERY_INTERFACE_FAILED, hr),
+                Ok(dxgi_resource) => {
+                    let mut handle: *mut c_void = ptr::null_mut();
+                    // SAFETY: dxgi_resource is a live IDXGIResource.
+                    let hr = unsafe { get_shared_handle(dxgi_resource, &mut handle) };
+                    if hr < 0 {
+                        log_warning_hr(pure::LOG_GET_SHARED_HANDLE_FAILED, hr);
+                    } else {
+                        self.shared_handle = handle as usize as u32;
+                    }
+                    // SAFETY: the QueryInterface reference is released.
+                    unsafe { dxgi::release(dxgi_resource) };
+                }
+            }
+            // C's `device_texture_acquire_sync` returns -1 for any type but
+            // GS_TEXTURE_2D and does not throw, so a cube never re-acquires
+            // its keyed mutex during a rebuild.
+            if self.texture_type == pure::GS_TEXTURE_2D {
+                // SAFETY: the texture is live.
+                if let Ok(mutex) =
+                    unsafe { query_interface_hr(self.texture, &IID_IDXGI_KEYED_MUTEX) }
+                {
+                    // SAFETY: mutex is a live IDXGIKeyedMutex.
+                    if unsafe { acquire_sync(mutex, 0, pure::INFINITE) } == 0 {
+                        self.acquired = true;
+                    }
+                    // SAFETY: the temporary reference is released.
+                    unsafe { dxgi::release(mutex) };
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -851,18 +1195,40 @@ struct StageSurface {
     )]
     dxgi_format: i32,
     texture: *mut c_void,
+    /// C's `td` (`d3d11-subsystem.hpp:647`): retained for `Rebuild`.
+    td: pure::D3d11Texture2DDesc,
 }
 
 impl Drop for StageSurface {
     fn drop(&mut self) {
-        if !self.texture.is_null() {
-            // SAFETY: the field owns one COM reference.
-            unsafe { dxgi::release(self.texture) };
-        }
+        self.release();
     }
 }
 
 impl StageSurface {
+    /// C's `gs_stage_surface` destructor: release the staging texture and
+    /// NULL it.
+    pub(crate) fn release(&mut self) {
+        if !self.texture.is_null() {
+            // SAFETY: the field owns one COM reference.
+            unsafe { dxgi::release(self.texture) };
+            self.texture = ptr::null_mut();
+        }
+    }
+
+    /// C's `gs_stage_surface::Rebuild` (`d3d11-rebuild.cpp.hpp:205-211`).
+    ///
+    /// # Safety
+    /// `d3d_device` is a live `ID3D11Device` from the rebuilt device.
+    pub(crate) unsafe fn rebuild(&mut self, d3d_device: *mut c_void) -> Result<(), HRError> {
+        let mut texture: *mut c_void = ptr::null_mut();
+        // SAFETY: the descriptor is live and `texture` is a valid out
+        // pointer; no initial data.
+        let hr = unsafe { create_texture_2d(d3d_device, &self.td, ptr::null(), &mut texture) };
+        self.texture = unsafe { check_create_hr(hr, texture, pure::ERR_CREATE_STAGING_SURFACE)? };
+        Ok(())
+    }
+
     /// C's `gs_stage_surface` constructor
     /// (`d3d11-stagesurf.cpp.hpp:20-43`).
     ///
@@ -875,9 +1241,14 @@ impl StageSurface {
         color_format: gs_color_format,
     ) -> Result<Box<Self>, HRError> {
         let dxgi_format = pure::convert_gs_texture_format_view(color_format);
-        let desc = pure::staging_texture2d_desc(width, height, dxgi_format);
+        let td = pure::staging_texture2d_desc(width, height, dxgi_format);
         // SAFETY: device is live per the contract above.
         let d3d_device = unsafe { d3d_device(device) };
+        if d3d_device.is_null() {
+            // A failed rebuild leaves the device torn down; report the
+            // creation failure instead of calling CreateTexture2D on NULL.
+            return Err(HRError::new(pure::ERR_CREATE_STAGING_SURFACE, 0));
+        }
         let mut surface = Box::new(Self {
             device,
             width,
@@ -885,15 +1256,70 @@ impl StageSurface {
             format: color_format,
             dxgi_format,
             texture: ptr::null_mut(),
+            td,
         });
         // SAFETY: the descriptor is live and `texture` is a valid out
         // pointer; no initial data.
         let mut texture: *mut c_void = ptr::null_mut();
-        let hr = unsafe { create_texture_2d(d3d_device, &desc, ptr::null(), &mut texture) };
+        let hr = unsafe { create_texture_2d(d3d_device, &td, ptr::null(), &mut texture) };
         surface.texture =
             unsafe { check_create_hr(hr, texture, pure::ERR_CREATE_STAGING_SURFACE)? };
         Ok(surface)
     }
+}
+
+/// Releases the `Texture2d` behind a registered `ObjKind::Texture2d`
+/// token, leaving the heap object allocated for `rebuild_texture_token`.
+pub(crate) fn release_texture_token(tex: *mut gs_texture_t) {
+    if tex.is_null() {
+        return;
+    }
+    // SAFETY: registry entries are live `Texture2d` handles.
+    unsafe { (*tex.cast::<Texture2d>()).release() };
+}
+
+/// C's `gs_texture_2d::Rebuild` for a registered `Texture2d` token.
+///
+/// # Safety
+/// `tex` is NULL or a live `Texture2d` handle; `d3d_device` is the live
+/// device from the rebuild.
+pub(crate) unsafe fn rebuild_texture_token(
+    tex: *mut gs_texture_t,
+    d3d_device: *mut c_void,
+) -> Result<(), HRError> {
+    if tex.is_null() {
+        return Ok(());
+    }
+    // SAFETY: per the contract above; the registry keeps the handle alive
+    // across the rebuild.
+    unsafe { (*tex.cast::<Texture2d>()).rebuild(d3d_device) }
+}
+
+/// Releases the `StageSurface` behind a registered
+/// `ObjKind::StageSurface` token.
+pub(crate) fn release_stage_surface_token(stagesurf: *mut gs_stagesurf_t) {
+    if stagesurf.is_null() {
+        return;
+    }
+    // SAFETY: registry entries are live `StageSurface` handles.
+    unsafe { (*stagesurf.cast::<StageSurface>()).release() };
+}
+
+/// C's `gs_stage_surface::Rebuild` for a registered `StageSurface` token.
+///
+/// # Safety
+/// `stagesurf` is NULL or a live `StageSurface` handle; `d3d_device` is
+/// the live device from the rebuild.
+pub(crate) unsafe fn rebuild_stage_surface_token(
+    stagesurf: *mut gs_stagesurf_t,
+    d3d_device: *mut c_void,
+) -> Result<(), HRError> {
+    if stagesurf.is_null() {
+        return Ok(());
+    }
+    // SAFETY: per the contract above; the registry keeps the handle alive
+    // across the rebuild.
+    unsafe { (*stagesurf.cast::<StageSurface>()).rebuild(d3d_device) }
 }
 
 /// The heap object behind a `gs_samplerstate_t` handle: C's
@@ -907,14 +1333,13 @@ pub(crate) struct SamplerState {
     )]
     info: gs_sampler_info,
     pub(crate) state: *mut c_void,
+    /// C's `sd` (`d3d11-subsystem.hpp:654`): retained for `Rebuild`.
+    sd: pure::D3d11SamplerDesc,
 }
 
 impl Drop for SamplerState {
     fn drop(&mut self) {
-        if !self.state.is_null() {
-            // SAFETY: the field owns one COM reference.
-            unsafe { dxgi::release(self.state) };
-        }
+        self.release();
     }
 }
 
@@ -938,6 +1363,35 @@ impl SamplerState {
         self.state
     }
 
+    /// C's `gs_sampler_state` destructor: release the sampler state and
+    /// NULL it.
+    pub(crate) fn release(&mut self) {
+        if !self.state.is_null() {
+            // SAFETY: the field owns one COM reference.
+            unsafe { dxgi::release(self.state) };
+            self.state = ptr::null_mut();
+        }
+    }
+
+    /// C's `gs_sampler_state::Rebuild` (`d3d11-rebuild.cpp.hpp:213-219`):
+    /// create the new state, then release the old one. C assigns through
+    /// its `ComPtr`, which releases the previous interface; these states are
+    /// not registry entries, so the release pass never touches them and
+    /// releasing after a successful creation is the only teardown the old
+    /// sampler gets (and keeps the old handle valid when creation fails).
+    ///
+    /// # Safety
+    /// `d3d_device` is a live `ID3D11Device` from the rebuilt device.
+    pub(crate) unsafe fn rebuild(&mut self, d3d_device: *mut c_void) -> Result<(), HRError> {
+        let mut state: *mut c_void = ptr::null_mut();
+        // SAFETY: the descriptor is live and `state` is a valid out pointer.
+        let hr = unsafe { create_sampler_state(d3d_device, &self.sd, &mut state) };
+        let created = unsafe { check_create_hr(hr, state, pure::ERR_CREATE_SAMPLER_STATE)? };
+        self.release();
+        self.state = created;
+        Ok(())
+    }
+
     /// C's `gs_sampler_state` constructor
     /// (`d3d11-samplerstate.cpp.hpp:64-88`).
     ///
@@ -950,17 +1404,24 @@ impl SamplerState {
     ) -> Result<Box<Self>, HRError> {
         // SAFETY: the caller guarantees `info` points to a readable struct.
         let info = unsafe { *info };
-        let desc = pure::sampler_desc(&info);
+        let sd = pure::sampler_desc(&info);
         // SAFETY: device is live per the contract above.
         let d3d_device = unsafe { d3d_device(device) };
+        if d3d_device.is_null() {
+            // A failed rebuild leaves the device torn down; report the
+            // creation failure instead of calling CreateSamplerState on
+            // NULL.
+            return Err(HRError::new(pure::ERR_CREATE_SAMPLER_STATE, 0));
+        }
         let mut sampler = Box::new(Self {
             device,
             info,
             state: ptr::null_mut(),
+            sd,
         });
         // SAFETY: the descriptor is live and `state` is a valid out pointer.
         let mut state: *mut c_void = ptr::null_mut();
-        let hr = unsafe { create_sampler_state(d3d_device, &desc, &mut state) };
+        let hr = unsafe { create_sampler_state(d3d_device, &sd, &mut state) };
         sampler.state = unsafe { check_create_hr(hr, state, pure::ERR_CREATE_SAMPLER_STATE)? };
         Ok(sampler)
     }
@@ -969,9 +1430,10 @@ impl SamplerState {
 // --- Shared device helpers --------------------------------------------------
 
 /// The render-target/SRV fields behind a bound target token: NULL -> None;
-/// the active swap chain's embedded target when `token` is `swap_target`;
-/// otherwise a live heap `Texture2d` from `device_texture_create`; any
-/// other token -> None.
+/// the active swap chain's embedded target when `token` is `swap_target`
+/// (side 0 only); otherwise a live heap `Texture2d` from
+/// `device_texture_create` / `device_cubetexture_create` at cube side or
+/// 2D slot `side`; any other token or out-of-range side -> None.
 ///
 /// # Safety
 /// `state` is live device state; `token` is NULL or a token installed by
@@ -979,11 +1441,15 @@ impl SamplerState {
 pub(crate) unsafe fn target_fields(
     state: &DeviceState,
     token: *mut c_void,
+    side: usize,
 ) -> Option<TargetFields> {
     if token.is_null() {
         return None;
     }
     if !state.core.cur_swap_chain.is_null() && token == state.core.swap_target {
+        if side != 0 {
+            return None;
+        }
         // SAFETY: `cur_swap_chain` is the live boxed GsSwapChain.
         return Some(unsafe { cur_swap_chain_target_fields(state) });
     }
@@ -993,24 +1459,28 @@ pub(crate) unsafe fn target_fields(
         .any(|&live| live.cast::<c_void>() == token)
     {
         // SAFETY: tokens in `live_textures` are live heap `Texture2d`s.
-        return Some(unsafe { (*token.cast::<Texture2d>()).target_fields() });
+        return unsafe { (*token.cast::<Texture2d>()).target_fields_at(side) };
     }
     None
 }
 
-/// C's `get_texture_resource` (`d3d11-subsystem.cpp.hpp:885-894`) for the
-/// 2D-only slice: NULL -> NULL, otherwise the texture's COM resource. (The
-/// oracle's 3D branch is unreachable until the 3D-texture slice lands.)
+/// C's `get_texture_resource` (`d3d11-subsystem.cpp.hpp:885-894`): NULL ->
+/// NULL, otherwise the texture's COM resource, dispatching on the header's
+/// type (`GS_TEXTURE_3D` -> the heap `Texture3d`, any other -> `Texture2d`).
 ///
 /// # Safety
-/// `tex` is NULL or a live `gs_texture_t` handle from
-/// `device_texture_create`.
-unsafe fn get_texture_resource(tex: *mut gs_texture_t) -> *mut c_void {
+/// `tex` is NULL or a live `gs_texture_t` handle from one of the texture
+/// creates.
+pub(crate) unsafe fn get_texture_resource(tex: *mut gs_texture_t) -> *mut c_void {
     if tex.is_null() {
         return ptr::null_mut();
     }
-    // SAFETY: every non-NULL live handle in this slice is a heap
-    // `Texture2d`.
+    // SAFETY: a live token's header records its type.
+    if unsafe { texture_type_of(tex) } == pure::GS_TEXTURE_3D {
+        // SAFETY: a GS_TEXTURE_3D token is a live heap Texture3d.
+        return unsafe { super::voltexture::texture_resource(tex) };
+    }
+    // SAFETY: every other live handle is a heap `Texture2d`.
     unsafe { (*tex.cast::<Texture2d>()).texture }
 }
 
@@ -1054,12 +1524,16 @@ pub(crate) unsafe fn flush_output_views(state: &mut DeviceState) {
     let cur_render_target = state.core.cur_render_target;
     if !cur_render_target.is_null() {
         // SAFETY: state is live and the bound token is registered.
-        let Some(fields) = (unsafe { target_fields(state, cur_render_target) }) else {
+        let Some(fields) = (unsafe {
+            target_fields(
+                state,
+                cur_render_target,
+                state.core.cur_render_side as usize,
+            )
+        }) else {
             log_plain(d3d11::LOG_ERROR, pure::LOG_NOT_RENDER_TARGET);
             return;
         };
-        // cur_render_side is 0 in this slice: the 2D targets expose one
-        // RTV pair.
         rtv = if state.core.cur_framebuffer_srgb {
             fields.render_target_linear
         } else {
@@ -1159,12 +1633,17 @@ pub(crate) unsafe fn load_texture_internal(
 /// oracle's NULL error before anything is dereferenced.
 ///
 /// # Safety
-/// `tex` is NULL or a live `Texture2d` handle.
+/// `tex` is NULL or a live texture handle from one of the texture creates.
 unsafe fn texture_extent(tex: *mut gs_texture_t) -> Option<TextureExtent> {
     if tex.is_null() {
         return None;
     }
-    // SAFETY: non-NULL live handles are heap `Texture2d`s.
+    // SAFETY: a live token's header records its type.
+    if unsafe { texture_type_of(tex) } == pure::GS_TEXTURE_3D {
+        // SAFETY: a GS_TEXTURE_3D token is a live heap Texture3d.
+        return Some(unsafe { super::voltexture::extent(tex) });
+    }
+    // SAFETY: every other live handle is a heap `Texture2d`.
     let texture = unsafe { &*tex.cast::<Texture2d>() };
     Some(TextureExtent {
         texture_type: texture.texture_type,
@@ -1196,28 +1675,33 @@ unsafe fn copy_tex(
     src_h: u32,
 ) {
     // SAFETY: src is a live handle per the contract above.
-    let src_texture = unsafe { &*src.cast::<Texture2d>() };
+    let (src_resource, src_width, src_height) =
+        if unsafe { texture_type_of(src) } == pure::GS_TEXTURE_3D {
+            // SAFETY: a GS_TEXTURE_3D token is a live heap Texture3d.
+            unsafe {
+                (
+                    super::voltexture::texture_resource(src),
+                    super::voltexture::extent(src).width,
+                    super::voltexture::extent(src).height,
+                )
+            }
+        } else {
+            // SAFETY: every other live handle is a heap Texture2d.
+            let texture = unsafe { &*src.cast::<Texture2d>() };
+            (texture.texture, texture.width, texture.height)
+        };
     let (whole, region) = pure::copy_box(
-        dst_x,
-        dst_y,
-        src_x,
-        src_y,
-        src_w,
-        src_h,
-        src_texture.width,
-        src_texture.height,
+        dst_x, dst_y, src_x, src_y, src_w, src_h, src_width, src_height,
     );
     if whole {
-        if !context.is_null() && !dst.is_null() && !src_texture.texture.is_null() {
-            // SAFETY: context, dst and src_texture.texture are live.
-            unsafe { copy_resource(context, dst, src_texture.texture) };
+        if !context.is_null() && !dst.is_null() && !src_resource.is_null() {
+            // SAFETY: context, dst and src_resource are live.
+            unsafe { copy_resource(context, dst, src_resource) };
         }
-    } else if !context.is_null() && !dst.is_null() && !src_texture.texture.is_null() {
-        // SAFETY: context, dst and src_texture.texture are live; `region`
-        // is a live box.
-        unsafe {
-            copy_subresource_region(context, dst, dst_x, dst_y, src_texture.texture, &region)
-        };
+    } else if !context.is_null() && !dst.is_null() && !src_resource.is_null() {
+        // SAFETY: context, dst and src_resource are live; `region` is a
+        // live box.
+        unsafe { copy_subresource_region(context, dst, dst_x, dst_y, src_resource, &region) };
     }
 }
 
@@ -1249,7 +1733,16 @@ pub(crate) unsafe fn device_texture_create(
     }
     // SAFETY: per the contract above.
     let texture = match unsafe {
-        Texture2d::create(device, width, height, color_format, levels, data, flags)
+        Texture2d::create(
+            device,
+            width,
+            height,
+            color_format,
+            levels,
+            data,
+            flags,
+            pure::GS_TEXTURE_2D,
+        )
     } {
         Ok(texture) => texture,
         Err(error) => {
@@ -1260,7 +1753,66 @@ pub(crate) unsafe fn device_texture_create(
     };
     let token = Box::into_raw(texture).cast::<gs_texture_t>();
     // SAFETY: device is live; scope the state borrow.
-    unsafe { d3d11::state(device).live_textures.push(token) };
+    unsafe {
+        let state = d3d11::state(device);
+        state.live_textures.push(token);
+        state
+            .objects
+            .register(super::rebuild_pure::ObjKind::Texture2d, token.cast());
+    }
+    token
+}
+
+/// C's `device_cubetexture_create` (`d3d11-subsystem.cpp.hpp:1725-1743`):
+/// NULL device returns NULL silently; a creation failure logs the `HRError`
+/// catch string (plus `LogD3D11ErrorDetails`) and returns NULL. A cube is
+/// the `Texture2d` object with `type == GS_TEXTURE_CUBE`, six faces and
+/// `size x size` extents.
+///
+/// # Safety
+/// `device` is NULL or a live `device_create` handle; `data` is NULL or
+/// points to one readable level plane per level and face.
+#[allow(clippy::too_many_arguments, reason = "mirrors the C export signature")]
+pub(crate) unsafe fn device_cubetexture_create(
+    device: *mut gs_device_t,
+    size: u32,
+    color_format: gs_color_format,
+    levels: u32,
+    data: *const *const u8,
+    flags: u32,
+) -> *mut gs_texture_t {
+    if device.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: per the contract above.
+    let texture = match unsafe {
+        Texture2d::create(
+            device,
+            size,
+            size,
+            color_format,
+            levels,
+            data,
+            flags,
+            pure::GS_TEXTURE_CUBE,
+        )
+    } {
+        Ok(texture) => texture,
+        Err(error) => {
+            // SAFETY: device is live.
+            unsafe { log_catch_error(pure::LOG_CUBETEXTURE_CREATE_FAILED, &error, device) };
+            return ptr::null_mut();
+        }
+    };
+    let token = Box::into_raw(texture).cast::<gs_texture_t>();
+    // SAFETY: device is live; scope the state borrow.
+    unsafe {
+        let state = d3d11::state(device);
+        state.live_textures.push(token);
+        state
+            .objects
+            .register(super::rebuild_pure::ObjKind::Texture2d, token.cast());
+    }
     token
 }
 
@@ -1281,7 +1833,16 @@ pub(crate) unsafe fn device_stagesurface_create(
     }
     // SAFETY: device is live per the contract above.
     match unsafe { StageSurface::create(device, width, height, color_format) } {
-        Ok(surface) => Box::into_raw(surface).cast::<gs_stagesurf_t>(),
+        Ok(surface) => {
+            let token = Box::into_raw(surface).cast::<gs_stagesurf_t>();
+            // SAFETY: device is live; scope the state borrow.
+            unsafe {
+                d3d11::state(device)
+                    .objects
+                    .register(super::rebuild_pure::ObjKind::StageSurface, token.cast())
+            };
+            token
+        }
         Err(error) => {
             // SAFETY: device is live.
             unsafe { log_catch_error(pure::LOG_STAGESURFACE_CREATE_FAILED, &error, device) };
@@ -1306,7 +1867,16 @@ pub(crate) unsafe fn device_samplerstate_create(
     }
     // SAFETY: device and info are non-NULL per the checks above.
     match unsafe { SamplerState::create(device, info) } {
-        Ok(sampler) => Box::into_raw(sampler).cast::<gs_samplerstate_t>(),
+        Ok(sampler) => {
+            let token = Box::into_raw(sampler).cast::<gs_samplerstate_t>();
+            // SAFETY: device is live; scope the state borrow.
+            unsafe {
+                d3d11::state(device)
+                    .objects
+                    .register(super::rebuild_pure::ObjKind::SamplerState, token.cast())
+            };
+            token
+        }
         Err(error) => {
             // SAFETY: device is live.
             unsafe { log_catch_error(pure::LOG_SAMPLERSTATE_CREATE_FAILED, &error, device) };
@@ -1316,16 +1886,39 @@ pub(crate) unsafe fn device_samplerstate_create(
 }
 
 /// C's `device_get_texture_type` (`d3d11-subsystem.cpp.hpp:1929-1932`):
-/// NULL returns `GS_TEXTURE_2D` (the safe default; C dereferences).
+/// NULL returns `GS_TEXTURE_2D` (the safe default; C dereferences), else
+/// the header's type (`0`/`2` for the `Texture2d` object, `1` for
+/// `Texture3d`).
 ///
 /// # Safety
-/// `texture` is NULL or a live handle from `device_texture_create`.
+/// `texture` is NULL or a live handle from one of the texture creates.
 pub(crate) unsafe fn device_get_texture_type(texture: *const gs_texture_t) -> gs_texture_type {
     if texture.is_null() {
         return pure::GS_TEXTURE_2D;
     }
-    // SAFETY: non-NULL live handles are heap `Texture2d`s.
-    unsafe { (*texture.cast::<Texture2d>()).texture_type }
+    // SAFETY: a live token's header records its type.
+    unsafe { texture_type_of(texture) }
+}
+
+/// The shader-resource view behind a live texture token (C's
+/// `gs_texture_2d::shaderRes`/`shaderResLinear` and the `gs_texture_3d`
+/// equivalents).
+///
+/// # Safety
+/// `tex` is a live handle from one of the texture creates.
+pub(crate) unsafe fn shader_resource_view(tex: *const gs_texture_t, srgb: bool) -> *const c_void {
+    // SAFETY: a live token's header records its type.
+    if unsafe { texture_type_of(tex) } == pure::GS_TEXTURE_3D {
+        // SAFETY: a GS_TEXTURE_3D token is a live heap Texture3d.
+        return unsafe { super::voltexture::srv_view(tex, srgb) };
+    }
+    // SAFETY: every other live handle is a heap Texture2d.
+    let texture = unsafe { &*tex.cast::<Texture2d>() };
+    if srgb {
+        texture.shader_res_linear.cast_const()
+    } else {
+        texture.shader_res.cast_const()
+    }
 }
 
 /// C's `device_load_texture` (`d3d11-subsystem.cpp.hpp:2025-2036`): NULL
@@ -1345,8 +1938,17 @@ pub(crate) unsafe fn device_load_texture(
     let view: *const c_void = if tex.is_null() {
         ptr::null()
     } else {
-        // SAFETY: non-NULL live handles are heap `Texture2d`s.
-        unsafe { (*tex.cast::<Texture2d>()).shader_res.cast_const() }
+        // SAFETY: device is live; scope the state borrow to the registry
+        // check. A foreign token is ignored rather than dereferenced.
+        let registered = unsafe {
+            let state = d3d11::state(device);
+            state.live_textures.contains(&tex) || state.live_textures3d.contains(&tex)
+        };
+        if !registered {
+            return;
+        }
+        // SAFETY: a registered token is a live heap texture of either kind.
+        unsafe { shader_resource_view(tex, false) }
     };
     // SAFETY: device is live; `tex` is NULL or live and `view` is NULL or
     // its SRV.
@@ -1375,20 +1977,18 @@ pub(crate) unsafe fn device_load_texture_srgb(
     } else {
         // SAFETY: device is live; scope the state borrow to the registry
         // check.
-        let registered = unsafe { d3d11::state(device).live_textures.contains(&tex) };
+        let registered = unsafe {
+            let state = d3d11::state(device);
+            state.live_textures.contains(&tex) || state.live_textures3d.contains(&tex)
+        };
         if !registered {
             return;
         }
-        // The cast is 2D-only: C's `get_texture_resource` dispatches on
-        // `texture_type`, and the 3D/cube texture slice (#7430) must add
-        // that dispatch here (and in `device_load_texture`) before casting
-        // a handle to `Texture2d`.
-        // SAFETY: a registered token from `device_texture_create` is a
-        // live heap `Texture2d`.
-        unsafe { (*tex.cast::<Texture2d>()).shader_res_linear.cast_const() }
+        // SAFETY: a registered token is a live heap texture of either kind.
+        unsafe { shader_resource_view(tex, true) }
     };
     // SAFETY: device is live; `tex` is NULL or live and `view` is NULL or
-    // its SRV.
+    // its linear SRV.
     unsafe { load_texture_internal(device, tex, unit, view) };
 }
 
@@ -1897,18 +2497,26 @@ pub(crate) unsafe fn device_projection_pop(device: *mut gs_device_t) {
 // --- Texture, stage-surface and sampler exports -----------------------------
 
 /// C's `gs_texture_destroy` (`d3d11-subsystem.cpp.hpp:2854-2860`): NULL is
-/// a no-op; otherwise unbind from the device, remove the live-token
-/// registration and free the object (its COM references are released by
-/// the heap object's destructor).
+/// a no-op; otherwise unbind from the device, remove the live-token and
+/// registry registrations and free the object (its COM references are
+/// released by the heap object's destructor). C casts the token to
+/// `gs_texture_2d` unconditionally, which is UB for a volume texture; the
+/// header's type dispatches to the `Texture3d` destructor instead.
 ///
 /// # Safety
-/// `tex` is NULL or a live handle from `device_texture_create` that has
+/// `tex` is NULL or a live handle from one of the texture creates that has
 /// not been destroyed.
 pub(crate) unsafe fn gs_texture_destroy(tex: *mut gs_texture_t) {
     if tex.is_null() {
         return;
     }
-    // SAFETY: non-NULL live handles are heap `Texture2d`s.
+    // SAFETY: a live token's header records its type.
+    if unsafe { texture_type_of(tex) } == pure::GS_TEXTURE_3D {
+        // SAFETY: a GS_TEXTURE_3D token is a live heap Texture3d.
+        unsafe { super::voltexture::destroy(tex) };
+        return;
+    }
+    // SAFETY: every other live handle is a heap `Texture2d`.
     let pointer = tex.cast::<Texture2d>();
     // SAFETY: the handle is live.
     let (device, resource) = unsafe { ((*pointer).device, (*pointer).texture) };
@@ -1918,10 +2526,12 @@ pub(crate) unsafe fn gs_texture_destroy(tex: *mut gs_texture_t) {
         unsafe { unbind_texture_from_device(device, tex.cast::<c_void>(), resource) };
         // SAFETY: device is live; scope the state borrow.
         unsafe {
-            let live = &mut d3d11::state(device).live_textures;
+            let state = d3d11::state(device);
+            let live = &mut state.live_textures;
             if let Some(index) = live.iter().position(|&token| token == tex) {
                 live.swap_remove(index);
             }
+            state.objects.unregister(tex.cast::<c_void>());
         }
     }
     // SAFETY: the boxed Texture2d is unbound and no longer referenced by
@@ -1933,34 +2543,34 @@ pub(crate) unsafe fn gs_texture_destroy(tex: *mut gs_texture_t) {
 /// NULL or a non-2D texture.
 ///
 /// # Safety
-/// `tex` is NULL or a live handle from `device_texture_create`.
+/// `tex` is NULL or a live handle from one of the texture creates.
 pub(crate) unsafe fn gs_texture_get_width(tex: *const gs_texture_t) -> u32 {
     if tex.is_null() {
         return 0;
     }
-    // SAFETY: non-NULL live handles are heap `Texture2d`s.
-    let texture = unsafe { &*tex.cast::<Texture2d>() };
-    if texture.texture_type != pure::GS_TEXTURE_2D {
+    // SAFETY: a live token's header records its type.
+    if unsafe { texture_type_of(tex) } != pure::GS_TEXTURE_2D {
         return 0;
     }
-    texture.width
+    // SAFETY: a GS_TEXTURE_2D token is a live heap Texture2d.
+    unsafe { (*tex.cast::<Texture2d>()).width }
 }
 
 /// C's `gs_texture_get_height` (`d3d11-subsystem.cpp.hpp:2871-2878`): 0
 /// for NULL or a non-2D texture.
 ///
 /// # Safety
-/// `tex` is NULL or a live handle from `device_texture_create`.
+/// `tex` is NULL or a live handle from one of the texture creates.
 pub(crate) unsafe fn gs_texture_get_height(tex: *const gs_texture_t) -> u32 {
     if tex.is_null() {
         return 0;
     }
-    // SAFETY: non-NULL live handles are heap `Texture2d`s.
-    let texture = unsafe { &*tex.cast::<Texture2d>() };
-    if texture.texture_type != pure::GS_TEXTURE_2D {
+    // SAFETY: a live token's header records its type.
+    if unsafe { texture_type_of(tex) } != pure::GS_TEXTURE_2D {
         return 0;
     }
-    texture.height
+    // SAFETY: a GS_TEXTURE_2D token is a live heap Texture2d.
+    unsafe { (*tex.cast::<Texture2d>()).height }
 }
 
 /// C's `gs_texture_get_color_format`
@@ -1968,17 +2578,17 @@ pub(crate) unsafe fn gs_texture_get_height(tex: *const gs_texture_t) -> u32 {
 /// non-2D texture.
 ///
 /// # Safety
-/// `tex` is NULL or a live handle from `device_texture_create`.
+/// `tex` is NULL or a live handle from one of the texture creates.
 pub(crate) unsafe fn gs_texture_get_color_format(tex: *const gs_texture_t) -> gs_color_format {
     if tex.is_null() {
         return pure::GS_UNKNOWN;
     }
-    // SAFETY: non-NULL live handles are heap `Texture2d`s.
-    let texture = unsafe { &*tex.cast::<Texture2d>() };
-    if texture.texture_type != pure::GS_TEXTURE_2D {
+    // SAFETY: a live token's header records its type.
+    if unsafe { texture_type_of(tex) } != pure::GS_TEXTURE_2D {
         return pure::GS_UNKNOWN;
     }
-    texture.format
+    // SAFETY: a GS_TEXTURE_2D token is a live heap Texture2d.
+    unsafe { (*tex.cast::<Texture2d>()).format }
 }
 
 /// C's `gs_texture_map` (`d3d11-subsystem.cpp.hpp:2889-2906`): maps
@@ -1987,8 +2597,8 @@ pub(crate) unsafe fn gs_texture_get_color_format(tex: *const gs_texture_t) -> gs
 /// return false and leave the out-parameters untouched.
 ///
 /// # Safety
-/// `tex` is NULL or a live handle from `device_texture_create`; `ptr` and
-/// `linesize` are NULL or valid out pointers.
+/// `tex` is NULL or a live handle from one of the texture creates; `ptr`
+/// and `linesize` are NULL or valid out pointers.
 pub(crate) unsafe fn gs_texture_map(
     tex: *mut gs_texture_t,
     ptr_out: *mut *mut u8,
@@ -1997,12 +2607,13 @@ pub(crate) unsafe fn gs_texture_map(
     if tex.is_null() || ptr_out.is_null() || linesize.is_null() {
         return false;
     }
-    // SAFETY: non-NULL live handles are heap `Texture2d`s.
+    // SAFETY: a live token's header records its type.
+    if unsafe { texture_type_of(tex) } != pure::GS_TEXTURE_2D {
+        return false;
+    }
+    // SAFETY: a GS_TEXTURE_2D token is a live heap Texture2d.
     let texture = unsafe { &*tex.cast::<Texture2d>() };
-    if texture.texture_type != pure::GS_TEXTURE_2D
-        || texture.device.is_null()
-        || texture.texture.is_null()
-    {
+    if texture.device.is_null() || texture.texture.is_null() {
         return false;
     }
     // SAFETY: texture.device is the live device that created this texture.
@@ -2042,17 +2653,18 @@ pub(crate) unsafe fn gs_texture_map(
 /// non-2D handles are no-ops.
 ///
 /// # Safety
-/// `tex` is NULL or a live handle from `device_texture_create`.
+/// `tex` is NULL or a live handle from one of the texture creates.
 pub(crate) unsafe fn gs_texture_unmap(tex: *mut gs_texture_t) {
     if tex.is_null() {
         return;
     }
-    // SAFETY: non-NULL live handles are heap `Texture2d`s.
+    // SAFETY: a live token's header records its type.
+    if unsafe { texture_type_of(tex) } != pure::GS_TEXTURE_2D {
+        return;
+    }
+    // SAFETY: a GS_TEXTURE_2D token is a live heap Texture2d.
     let texture = unsafe { &*tex.cast::<Texture2d>() };
-    if texture.texture_type != pure::GS_TEXTURE_2D
-        || texture.device.is_null()
-        || texture.texture.is_null()
-    {
+    if texture.device.is_null() || texture.texture.is_null() {
         return;
     }
     // SAFETY: texture.device is the live device that created this texture.
@@ -2068,17 +2680,72 @@ pub(crate) unsafe fn gs_texture_unmap(tex: *mut gs_texture_t) {
 /// underlying `ID3D11Texture2D*`, or NULL for NULL / non-2D handles.
 ///
 /// # Safety
-/// `tex` is NULL or a live handle from `device_texture_create`.
+/// `tex` is NULL or a live handle from one of the texture creates.
 pub(crate) unsafe fn gs_texture_get_obj(tex: *const gs_texture_t) -> *mut c_void {
     if tex.is_null() {
         return ptr::null_mut();
     }
-    // SAFETY: non-NULL live handles are heap `Texture2d`s.
-    let texture = unsafe { &*tex.cast::<Texture2d>() };
-    if texture.texture_type != pure::GS_TEXTURE_2D {
+    // SAFETY: a live token's header records its type.
+    if unsafe { texture_type_of(tex) } != pure::GS_TEXTURE_2D {
         return ptr::null_mut();
     }
-    texture.texture
+    // SAFETY: a GS_TEXTURE_2D token is a live heap Texture2d.
+    unsafe { (*tex.cast::<Texture2d>()).texture }
+}
+
+/// C's `gs_cubetexture_destroy` (`d3d11-subsystem.cpp.hpp:2930-2936`): NULL
+/// is a no-op; otherwise unbind from the device, remove the live-token and
+/// registry registrations and free the object.
+///
+/// # Safety
+/// `cubetex` is NULL or a live cube handle from `device_cubetexture_create`
+/// that has not been destroyed.
+pub(crate) unsafe fn gs_cubetexture_destroy(cubetex: *mut gs_texture_t) {
+    if cubetex.is_null() {
+        return;
+    }
+    // SAFETY: a cube token is a live heap Texture2d, so the same unbind,
+    // unregister and free path applies.
+    unsafe { gs_texture_destroy(cubetex) };
+}
+
+/// C's `gs_cubetexture_get_size` (`d3d11-subsystem.cpp.hpp:2938-2946`): the
+/// face width, or 0 for NULL / a non-cube handle (C dereferences NULL).
+///
+/// # Safety
+/// `cubetex` is NULL or a live handle from one of the texture creates.
+pub(crate) unsafe fn gs_cubetexture_get_size(cubetex: *const gs_texture_t) -> u32 {
+    if cubetex.is_null() {
+        return 0;
+    }
+    // SAFETY: a live token's header records its type.
+    let texture_type = unsafe { texture_type_of(cubetex) };
+    if texture_type != pure::GS_TEXTURE_CUBE {
+        return pure::cube_size(texture_type, 0);
+    }
+    // SAFETY: a GS_TEXTURE_CUBE token is a live heap Texture2d.
+    unsafe { (*cubetex.cast::<Texture2d>()).width }
+}
+
+/// C's `gs_cubetexture_get_color_format`
+/// (`d3d11-subsystem.cpp.hpp:2948-2956`): the face format, or `GS_UNKNOWN`
+/// for NULL / a non-cube handle (C dereferences NULL).
+///
+/// # Safety
+/// `cubetex` is NULL or a live handle from one of the texture creates.
+pub(crate) unsafe fn gs_cubetexture_get_color_format(
+    cubetex: *const gs_texture_t,
+) -> gs_color_format {
+    if cubetex.is_null() {
+        return pure::GS_UNKNOWN;
+    }
+    // SAFETY: a live token's header records its type.
+    let texture_type = unsafe { texture_type_of(cubetex) };
+    if texture_type != pure::GS_TEXTURE_CUBE {
+        return pure::cube_format(texture_type, pure::GS_UNKNOWN);
+    }
+    // SAFETY: a GS_TEXTURE_CUBE token is a live heap Texture2d.
+    unsafe { (*cubetex.cast::<Texture2d>()).format }
 }
 
 /// C's `gs_stagesurface_destroy` (`d3d11-subsystem.cpp.hpp:2994-2997`):
@@ -2092,9 +2759,21 @@ pub(crate) unsafe fn gs_stagesurface_destroy(stagesurf: *mut gs_stagesurf_t) {
     if stagesurf.is_null() {
         return;
     }
-    // SAFETY: non-NULL live handles are heap `StageSurface`s; Drop
-    // releases the staging texture.
-    drop(unsafe { Box::from_raw(stagesurf.cast::<StageSurface>()) });
+    // SAFETY: non-NULL live handles are heap `StageSurface`s.
+    let pointer = stagesurf.cast::<StageSurface>();
+    // SAFETY: the handle is live.
+    let device = unsafe { (*pointer).device };
+    if !device.is_null() {
+        // SAFETY: device is live; scope the state borrow.
+        unsafe {
+            d3d11::state(device)
+                .objects
+                .unregister(stagesurf.cast::<c_void>());
+        }
+    }
+    // SAFETY: the boxed StageSurface is no longer registered; Drop releases
+    // the staging texture.
+    drop(unsafe { Box::from_raw(pointer) });
 }
 
 /// C's `gs_stagesurface_get_width`
@@ -2244,6 +2923,7 @@ pub(crate) unsafe fn gs_samplerstate_destroy(samplerstate: *mut gs_samplerstate_
                 .core
                 .pipeline_state
                 .invalidate_sampler(sampler_state.cast_const());
+            state.objects.unregister(samplerstate.cast::<c_void>());
             if unbound_mask != 0 {
                 unbind_sampler_slots(state, unbound_mask);
             }

@@ -642,23 +642,88 @@ struct Shader {
     has_tangents: bool,
     n_tex_units: u32,
     num_buffers_expected: u32,
+    /// Compiled bytecode retained for `Rebuild` (`d3d11-rebuild.cpp.hpp:230-260`).
+    shader_bytes: Vec<u8>,
+    /// Parsed input layout retained for `Rebuild`.
+    layout: Vec<pure::InputElement>,
+}
+
+impl Shader {
+    /// C's shader destructor: release the shader, layout and constant
+    /// buffer and NULL the slots so `release` is idempotent.
+    pub(crate) fn release(&mut self) {
+        for slot in [
+            &mut self.com_shader,
+            &mut self.input_layout,
+            &mut self.constants,
+        ] {
+            if !(*slot).is_null() {
+                // SAFETY: the field owns one COM reference.
+                unsafe { dxgi::release(*slot) };
+                *slot = ptr::null_mut();
+            }
+        }
+    }
+
+    /// C's `gs_shader::Rebuild` (`d3d11-rebuild.cpp.hpp:229-260`):
+    /// release the old COM objects, recreate the shader, layout, constant
+    /// buffer and samplers on the rebuilt device, then invalidate and
+    /// re-upload the default constants.
+    ///
+    /// # Safety
+    /// `d3d_device` is the live `ID3D11Device` from the rebuilt device.
+    pub(crate) unsafe fn rebuild(&mut self, d3d_device: *mut c_void) -> Result<(), HRError> {
+        self.release();
+        let is_vertex = self.shader_type == pure::GS_SHADER_VERTEX;
+        // SAFETY: `d3d_device` is the live device from the rebuild and the
+        // retained bytecode and layout are unchanged since creation.
+        unsafe {
+            self.com_shader = create_com_shader(d3d_device, is_vertex, &self.shader_bytes)?;
+            if is_vertex && !self.layout.is_empty() {
+                self.input_layout = create_layout(d3d_device, &self.layout, &self.shader_bytes)?;
+            }
+            if self.constant_size != 0 {
+                let Some(byte_width) = pure::constant_buffer_byte_width(self.constant_size) else {
+                    return Err(HRError::new(
+                        pure::ERR_FAILED_CREATE_CONSTANT_BUFFER,
+                        E_INVALIDARG,
+                    ));
+                };
+                let desc = vertexbuffer::BufferDesc {
+                    byte_width,
+                    usage: 2,
+                    bind_flags: 0x4,
+                    cpu_access_flags: 0x0001_0000,
+                    misc_flags: 0,
+                    structure_byte_stride: 0,
+                };
+                let mut constants = ptr::null_mut();
+                let hr = create_buffer(d3d_device, &desc, ptr::null(), &mut constants);
+                if hr < 0 || constants.is_null() {
+                    if !constants.is_null() {
+                        dxgi::release(constants);
+                    }
+                    return Err(HRError::new(pure::ERR_FAILED_CREATE_CONSTANT_BUFFER, hr));
+                }
+                self.constants = constants;
+            }
+            for sampler in &mut self.samplers {
+                sampler.state.rebuild(d3d_device)?;
+            }
+        }
+        self.const_pack.invalidate();
+        for param in self.params.iter_mut() {
+            param.next_sampler = 0;
+            param.cur_value.clear();
+            pure::set_default(param, &mut self.const_pack);
+        }
+        Ok(())
+    }
 }
 
 impl Drop for Shader {
     fn drop(&mut self) {
-        // SAFETY: each non-NULL COM field owns one reference created by this
-        // shader; `samplers` drops its own states afterwards.
-        unsafe {
-            if !self.com_shader.is_null() {
-                dxgi::release(self.com_shader);
-            }
-            if !self.input_layout.is_null() {
-                dxgi::release(self.input_layout);
-            }
-            if !self.constants.is_null() {
-                dxgi::release(self.constants);
-            }
-        }
+        self.release();
     }
 }
 
@@ -673,6 +738,49 @@ struct IndexBuffer {
     num: usize,
     byte_width: u32,
     indices: *mut c_void,
+    /// Retained `D3D11_BUFFER_DESC` for `Rebuild`.
+    buffer_desc: vertexbuffer::BufferDesc,
+    /// Retained `D3D11_SUBRESOURCE_DATA` pointing at `indices`.
+    initial: vertexbuffer::SubresourceData,
+}
+
+impl IndexBuffer {
+    /// C's `gs_index_buffer::Release`: release the COM buffer and NULL it.
+    fn release(&mut self) {
+        if !self.index_buffer.is_null() {
+            // SAFETY: the field owns one COM reference.
+            unsafe { dxgi::release(self.index_buffer) };
+            self.index_buffer = ptr::null_mut();
+        }
+    }
+
+    /// C's `gs_index_buffer::Rebuild` (`d3d11-rebuild.cpp.hpp:195-204`):
+    /// recreate the index buffer from the retained descriptor and data.
+    ///
+    /// # Safety
+    /// `d3d_device` is the live `ID3D11Device` from the rebuilt device.
+    pub(crate) unsafe fn rebuild(&mut self, d3d_device: *mut c_void) -> Result<(), HRError> {
+        let mut index_buffer = ptr::null_mut();
+        // SAFETY: the retained descriptor and initial data are live and
+        // `index_buffer` is a valid out pointer.
+        let hr = unsafe {
+            create_buffer(
+                d3d_device,
+                &self.buffer_desc,
+                &self.initial,
+                &mut index_buffer,
+            )
+        };
+        if hr < 0 || index_buffer.is_null() {
+            if !index_buffer.is_null() {
+                // SAFETY: the call created the reference it returned.
+                unsafe { dxgi::release(index_buffer) };
+            }
+            return Err(HRError::new(pure::ERR_CREATE_BUFFER, hr));
+        }
+        self.index_buffer = index_buffer;
+        Ok(())
+    }
 }
 
 impl Drop for IndexBuffer {
@@ -681,9 +789,7 @@ impl Drop for IndexBuffer {
         // bmalloc'd array transferred from the caller of
         // `device_indexbuffer_create`.
         unsafe {
-            if !self.index_buffer.is_null() {
-                dxgi::release(self.index_buffer);
-            }
+            self.release();
             if !self.indices.is_null()
                 && let Some(bfree) = vertexbuffer::bfree_fn()
             {
@@ -1583,6 +1689,8 @@ unsafe fn create_shader(
             has_tangents: processed.buffers.has_tangents,
             n_tex_units: processed.buffers.n_tex_units,
             num_buffers_expected,
+            shader_bytes: bytes,
+            layout: processed.layout,
         });
         let shader_ptr: *mut Shader = &mut *shader;
         for param in shader.params.iter_mut() {
@@ -1753,7 +1861,16 @@ pub(crate) unsafe fn device_vertexshader_create(
     // SAFETY: per the export's contract.
     unsafe {
         match create_shader(device, pure::GS_SHADER_VERTEX, shader_string, file) {
-            Ok(shader) => Box::into_raw(shader).cast::<gs_shader_t>(),
+            Ok(shader) => {
+                let token = Box::into_raw(shader).cast::<gs_shader_t>();
+                // SAFETY: `device` is non-NULL (create_shader rejected NULL)
+                // and `token` is the newly created shader.
+                d3d11::state(device).objects.register(
+                    super::rebuild_pure::ObjKind::VertexShader,
+                    token.cast::<c_void>(),
+                );
+                token
+            }
             Err(CreateError::Hr(error)) => {
                 swapchain::log_catch_error(pure::LOG_DEVICE_VERTEXSHADER_CREATE_HR, &error, device);
                 ptr::null_mut()
@@ -1785,7 +1902,16 @@ pub(crate) unsafe fn device_pixelshader_create(
     // SAFETY: per the export's contract.
     unsafe {
         match create_shader(device, pure::GS_SHADER_PIXEL, shader_string, file) {
-            Ok(shader) => Box::into_raw(shader).cast::<gs_shader_t>(),
+            Ok(shader) => {
+                let token = Box::into_raw(shader).cast::<gs_shader_t>();
+                // SAFETY: `device` is non-NULL (create_shader rejected NULL)
+                // and `token` is the newly created shader.
+                d3d11::state(device).objects.register(
+                    super::rebuild_pure::ObjKind::PixelShader,
+                    token.cast::<c_void>(),
+                );
+                token
+            }
             Err(CreateError::Hr(error)) => {
                 swapchain::log_catch_error(pure::LOG_DEVICE_PIXELSHADER_CREATE_HR, &error, device);
                 ptr::null_mut()
@@ -1973,6 +2099,7 @@ pub(crate) unsafe fn gs_shader_destroy(shader: *mut gs_shader_t) {
                     }
                 }
             }
+            state.objects.unregister(shader.cast::<c_void>());
         }
         drop(Box::from_raw(shader.cast::<Shader>()));
     }
@@ -2126,6 +2253,86 @@ unsafe fn update_blend_state(state: &mut DeviceState) -> Result<(), HRError> {
         state.blend_state_changed = false;
         Ok(())
     }
+}
+
+/// C's `RebuildDevice` cached-state release (`d3d11-rebuild.cpp.hpp:483-491`):
+/// release the three cached state lists' COM pointers and NULL them while
+/// keeping their keys.
+pub(crate) fn release_cached_states(state: &mut DeviceState) {
+    for ptr in state
+        .zstencil_states
+        .iter_mut()
+        .map(|(_, ptr)| ptr)
+        .chain(state.raster_states.iter_mut().map(|(_, ptr)| ptr))
+        .chain(state.blend_states.iter_mut().map(|(_, ptr)| ptr))
+    {
+        if !ptr.is_null() {
+            // SAFETY: each cache entry owns one COM reference.
+            unsafe { dxgi::release(*ptr) };
+            *ptr = ptr::null_mut();
+        }
+    }
+}
+
+/// C's `RebuildDevice` cached-state recreation (`d3d11-rebuild.cpp.hpp:593-601`):
+/// depth-stencil states (slot 21), rasterizer states (slot 22), blend
+/// states (slot 20), each from its retained key.
+///
+/// # Safety
+/// `state.device` is the live `ID3D11Device` from the rebuilt device.
+pub(crate) unsafe fn rebuild_cached_states(state: &mut DeviceState) -> Result<(), HRError> {
+    // SAFETY: per the contract above; the device is live and each retained
+    // key is unchanged.
+    unsafe {
+        for (key, ptr) in state.zstencil_states.iter_mut() {
+            let desc = tp::depth_stencil_desc(key);
+            let mut created = ptr::null_mut();
+            let hr = create_depth_stencil_state_object(state.device, &desc, &mut created);
+            if hr < 0 || created.is_null() {
+                if !created.is_null() {
+                    dxgi::release(created);
+                }
+                return Err(HRError::new(pure::ERR_CREATE_DEPTH_STENCIL_STATE, hr));
+            }
+            *ptr = created;
+        }
+        for (key, ptr) in state.raster_states.iter_mut() {
+            let desc = tp::rasterizer_desc(key);
+            let mut created = ptr::null_mut();
+            let hr = create_rasterizer_state_object(state.device, &desc, &mut created);
+            if hr < 0 || created.is_null() {
+                if !created.is_null() {
+                    dxgi::release(created);
+                }
+                return Err(HRError::new(pure::ERR_CREATE_RASTER_STATE, hr));
+            }
+            *ptr = created;
+        }
+        for (key, ptr) in state.blend_states.iter_mut() {
+            let desc = tp::blend_desc(
+                key.blend_enabled,
+                key.src_factor_c,
+                key.dest_factor_c,
+                key.src_factor_a,
+                key.dest_factor_a,
+                key.op,
+                key.red_enabled,
+                key.green_enabled,
+                key.blue_enabled,
+                key.alpha_enabled,
+            );
+            let mut created = ptr::null_mut();
+            let hr = create_blend_state_object(state.device, &desc, &mut created);
+            if hr < 0 || created.is_null() {
+                if !created.is_null() {
+                    dxgi::release(created);
+                }
+                return Err(HRError::new(pure::ERR_CREATE_BLEND_STATE, hr));
+            }
+            *ptr = created;
+        }
+    }
+    Ok(())
 }
 
 // --- device_draw setup (`d3d11-subsystem.cpp.hpp:955-1000, 1934-1962`) ----
@@ -2363,8 +2570,15 @@ pub(crate) unsafe fn device_indexbuffer_create(
             num,
             byte_width,
             indices,
+            buffer_desc,
+            initial,
         });
-        Box::into_raw(buffer).cast::<gs_indexbuffer_t>()
+        let token = Box::into_raw(buffer).cast::<gs_indexbuffer_t>();
+        d3d11::state(device).objects.register(
+            super::rebuild_pure::ObjKind::IndexBuffer,
+            token.cast::<c_void>(),
+        );
+        token
     }
 }
 
@@ -2385,6 +2599,7 @@ pub(crate) unsafe fn gs_indexbuffer_destroy(indexbuffer: *mut gs_indexbuffer_t) 
             if state.cur_index_buffer == indexbuffer {
                 state.cur_index_buffer = ptr::null_mut();
             }
+            state.objects.unregister(indexbuffer.cast::<c_void>());
         }
         drop(Box::from_raw(indexbuffer.cast::<IndexBuffer>()));
     }
@@ -2952,4 +3167,58 @@ pub(crate) unsafe fn device_draw(
             draw(context, count, start_vert);
         }
     }
+}
+
+/// Releases the `Shader` behind a registered vertex or pixel shader token,
+/// leaving the heap object allocated for `rebuild_shader_token`.
+pub(crate) fn release_shader_token(shader: *mut gs_shader_t) {
+    if shader.is_null() {
+        return;
+    }
+    // SAFETY: registry entries are live `Shader` handles.
+    unsafe { (*shader.cast::<Shader>()).release() };
+}
+
+/// C's `gs_shader::Rebuild` for a registered shader token.
+///
+/// # Safety
+/// `shader` is NULL or a live `Shader` handle; `d3d_device` is the live
+/// device from the rebuild.
+pub(crate) unsafe fn rebuild_shader_token(
+    shader: *mut gs_shader_t,
+    d3d_device: *mut c_void,
+) -> Result<(), HRError> {
+    if shader.is_null() {
+        return Ok(());
+    }
+    // SAFETY: per the contract above; the registry keeps the handle alive
+    // across the rebuild.
+    unsafe { (*shader.cast::<Shader>()).rebuild(d3d_device) }
+}
+
+/// Releases the `IndexBuffer` behind a registered `ObjKind::IndexBuffer`
+/// token, leaving the heap object allocated for `rebuild_indexbuffer_token`.
+pub(crate) fn release_indexbuffer_token(indexbuffer: *mut gs_indexbuffer_t) {
+    if indexbuffer.is_null() {
+        return;
+    }
+    // SAFETY: registry entries are live `IndexBuffer` handles.
+    unsafe { (*indexbuffer.cast::<IndexBuffer>()).release() };
+}
+
+/// C's `gs_index_buffer::Rebuild` for a registered index buffer token.
+///
+/// # Safety
+/// `indexbuffer` is NULL or a live `IndexBuffer` handle; `d3d_device` is
+/// the live device from the rebuild.
+pub(crate) unsafe fn rebuild_indexbuffer_token(
+    indexbuffer: *mut gs_indexbuffer_t,
+    d3d_device: *mut c_void,
+) -> Result<(), HRError> {
+    if indexbuffer.is_null() {
+        return Ok(());
+    }
+    // SAFETY: per the contract above; the registry keeps the handle alive
+    // across the rebuild.
+    unsafe { (*indexbuffer.cast::<IndexBuffer>()).rebuild(d3d_device) }
 }

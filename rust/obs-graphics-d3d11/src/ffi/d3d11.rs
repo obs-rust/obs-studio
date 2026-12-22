@@ -25,25 +25,25 @@ use super::exports::{
 /// order C lists them; `D3D11CreateDevice` picks the first one the adapter
 /// supports. `D3D_FEATURE_LEVEL` is a plain enum with MSVC's default
 /// `int` underlying type (d3dcommon.h).
-const FEATURE_LEVEL_11_0: c_int = 0xb000;
-const FEATURE_LEVEL_10_1: c_int = 0xa100;
-const FEATURE_LEVEL_10_0: c_int = 0xa000;
+pub(crate) const FEATURE_LEVEL_11_0: c_int = 0xb000;
+pub(crate) const FEATURE_LEVEL_10_1: c_int = 0xa100;
+pub(crate) const FEATURE_LEVEL_10_0: c_int = 0xa000;
 
 /// `D3D_DRIVER_TYPE_UNKNOWN` (d3dcommon.h): C passes it and lets DXGI pick
 /// the adapter's own driver (`d3d11-subsystem.cpp.hpp:619`).
-const D3D_DRIVER_TYPE_UNKNOWN: c_int = 0;
+pub(crate) const D3D_DRIVER_TYPE_UNKNOWN: c_int = 0;
 
 /// `D3D11_CREATE_DEVICE_BGRA_SUPPORT` (d3d11.h): C's only create flag
 /// (`d3d11-subsystem.cpp.hpp:602`).
-const D3D11_CREATE_DEVICE_BGRA_SUPPORT: u32 = 0x20;
+pub(crate) const D3D11_CREATE_DEVICE_BGRA_SUPPORT: u32 = 0x20;
 
 /// `D3D11_SDK_VERSION` (d3d11.h): C passes it unchanged.
-const D3D11_SDK_VERSION: u32 = 7;
+pub(crate) const D3D11_SDK_VERSION: u32 = 7;
 
 // `ID3D11DeviceContext::ClearState` is vtable slot 110:
 // ID3D11DeviceContextVtbl in d3d11.h has 115 methods and ClearState is the
 // 111th (zero-based 110).
-const SLOT_CLEAR_STATE: usize = 110;
+pub(crate) const SLOT_CLEAR_STATE: usize = 110;
 
 /// `LOG_ERROR` (`libobs/util/base.h:48`).
 pub(crate) const LOG_ERROR: c_int = 100;
@@ -76,9 +76,8 @@ pub(crate) struct DeviceState {
     pub(crate) adapter: *mut c_void,
     pub(crate) device: *mut c_void,
     pub(crate) context: *mut c_void,
-    // C stores the adapter index as `adpIdx` (`d3d11-subsystem.hpp:963-968`);
-    // the device-loss rebuild slice will read this later. Using #[expect] ensures stale-expectation warnings appear if left unread too long.
-    #[expect(dead_code, reason = "the device-loss rebuild slice reads it")]
+    // C stores the adapter index as `adpIdx` (`d3d11-subsystem.hpp:963-968`),
+    // which `RebuildDevice` reads to re-enumerate the same adapter.
     pub(crate) adapter_idx: u32,
     /// C's `curVertexBuffer`: the buffer `device_load_vertexbuffer` last
     /// stored.
@@ -144,6 +143,11 @@ pub(crate) struct DeviceState {
     /// `gs_texture_2d *curRenderTarget` is only ever assigned validated
     /// handles; issue section 2).
     pub(crate) live_textures: Vec<*mut gs_texture_t>,
+    /// The live heap `gs_texture_t` handles from `device_voltexture_create`
+    /// (C's `GS_TEXTURE_3D`). `device_load_texture`, `get_texture_resource`
+    /// and the SRV unbind path use it to recognise a volume texture without
+    /// dereferencing a foreign token.
+    pub(crate) live_textures3d: Vec<*mut gs_texture_t>,
     /// The live heap `gs_zstencil_t` handles from `device_zstencil_create`.
     /// `zstencil_view` and `set_render_target_internal` use it to recognise
     /// a standalone depth-stencil without dereferencing a foreign or stale
@@ -155,6 +159,13 @@ pub(crate) struct DeviceState {
     /// C's `monitor_to_hdr` cache (`d3d11-subsystem.cpp.hpp:1025`): keyed
     /// by `HMONITOR` address.
     pub(crate) monitor_to_hdr: Vec<(usize, MonitorColorInfo)>,
+    /// C's `gs_obj` list (`d3d11-subsystem.hpp:350-376`): every live object
+    /// registered in creation order, walked newest-first by `RebuildDevice`.
+    pub(crate) objects: super::rebuild_pure::ObjRegistry,
+    /// Set when a `RebuildDevice` pass failed and logged its `bcrash` line:
+    /// later rebuild attempts return immediately (the C backend would have
+    /// aborted the host).
+    pub(crate) rebuild_failed: bool,
 }
 
 /// The state behind a live `gs_device_t` handle.
@@ -284,8 +295,11 @@ pub(crate) unsafe fn create(p_device: *mut *mut gs_device_t, adapter: u32) -> c_
             proj_stack: Vec::new(),
             cur_proj_matrix: tp::identity_matrix(),
             live_textures: Vec::new(),
+            live_textures3d: Vec::new(),
             live_zstencils: Vec::new(),
             monitor_to_hdr: Vec::new(),
+            objects: super::rebuild_pure::ObjRegistry::new(),
+            rebuild_failed: false,
         }))
         .cast()
     };
@@ -311,12 +325,14 @@ pub(crate) unsafe fn destroy(device: *mut gs_device_t) {
     let state: Box<DeviceState> = unsafe { Box::from_raw(device.cast()) };
     // C's destructor: context->ClearState() first, then the ComPtrs
     // release.
-    // SAFETY: `state.context` is a live ID3D11DeviceContext; its vtable
-    // has slot 110.
-    let clear_state: unsafe extern "system" fn(*mut c_void) =
-        unsafe { std::mem::transmute(dxgi::vtable_slot(state.context, SLOT_CLEAR_STATE)) };
-    // SAFETY: as above; ClearState takes only `this`.
-    unsafe { clear_state(state.context) };
+    // SAFETY: `state.context` is NULL or a live ID3D11DeviceContext; its
+    // vtable has slot 110.
+    if !state.context.is_null() {
+        let clear_state: unsafe extern "system" fn(*mut c_void) =
+            unsafe { std::mem::transmute(dxgi::vtable_slot(state.context, SLOT_CLEAR_STATE)) };
+        // SAFETY: as above; ClearState takes only `this`.
+        unsafe { clear_state(state.context) };
+    }
     // SAFETY: we own one reference to each COM object.
     unsafe {
         // C's ComPtr cache entries release their COM objects when the vectors
@@ -333,9 +349,12 @@ pub(crate) unsafe fn destroy(device: *mut gs_device_t) {
                 dxgi::release(ptr);
             }
         }
-        dxgi::release(state.context);
-        dxgi::release(state.device);
-        dxgi::release(state.adapter);
+        for object in [state.context, state.device, state.adapter] {
+            if !object.is_null() {
+                // SAFETY: each non-NULL field owns one COM reference.
+                dxgi::release(object);
+            }
+        }
         if !state.factory.is_null() {
             dxgi::release(state.factory);
         }

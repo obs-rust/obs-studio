@@ -5118,3 +5118,699 @@ fn shader_log_strings_are_verbatim() {
         "Discarding shader cache file %s: %s"
     );
 }
+
+#[path = "../../src/ffi/debug_pure.rs"]
+#[allow(
+    dead_code,
+    reason = "the production module defines the whole debug-marker-pure \
+              surface; these tests exercise the subset they assert"
+)]
+mod debug_pure;
+#[path = "../../src/ffi/rebuild_pure.rs"]
+#[allow(
+    dead_code,
+    reason = "the production module defines the whole rebuild-pure surface; \
+              these tests exercise the subset they assert"
+)]
+mod rebuild_pure;
+#[path = "../../src/ffi/timers_pure.rs"]
+#[allow(
+    dead_code,
+    reason = "the production module defines the whole timer-pure surface; \
+              these tests exercise the subset they assert"
+)]
+mod timers_pure;
+#[path = "../../src/ffi/voltexture_pure.rs"]
+#[allow(
+    dead_code,
+    reason = "the production module defines the whole volume-texture-pure \
+              surface; these tests exercise the subset they assert"
+)]
+mod voltexture_pure;
+
+use debug_pure as dbg;
+use rebuild_pure as rb;
+use timers_pure as tm;
+use voltexture_pure as vp;
+
+#[test]
+fn cube_texture_descriptors_follow_the_oracle() {
+    let desc = tp::cube_texture2d_desc(8, tp::DXGI_FORMAT_B8G8R8A8_UNORM, 1, 0);
+    assert_eq!((desc.width, desc.height), (8, 8), "a cube face is square");
+    assert_eq!(desc.array_size, tp::CUBE_SIDES as u32);
+    assert_eq!(desc.mip_levels, 1);
+    assert_eq!(desc.format, tp::DXGI_FORMAT_B8G8R8A8_UNORM);
+    assert_eq!(desc.usage, tp::D3D11_USAGE_DEFAULT);
+    assert_eq!(desc.bind_flags, tp::D3D11_BIND_SHADER_RESOURCE);
+    assert_eq!(desc.cpu_access_flags, 0);
+    assert_eq!(desc.misc_flags, tp::D3D11_RESOURCE_MISC_TEXTURECUBE);
+    assert_eq!((desc.sample_desc.count, desc.sample_desc.quality), (1, 0));
+
+    let flags = tp::GS_DYNAMIC | tp::GS_RENDER_TARGET | tp::GS_BUILD_MIPMAPS;
+    let desc = tp::cube_texture2d_desc(4, tp::DXGI_FORMAT_B8G8R8A8_UNORM, 3, flags);
+    assert_eq!(
+        desc.mip_levels, 0,
+        "GS_BUILD_MIPMAPS asks D3D for the chain"
+    );
+    assert_eq!(desc.usage, tp::D3D11_USAGE_DYNAMIC);
+    assert_eq!(desc.cpu_access_flags, tp::D3D11_CPU_ACCESS_WRITE);
+    assert_eq!(
+        desc.bind_flags,
+        tp::D3D11_BIND_SHADER_RESOURCE | tp::D3D11_BIND_RENDER_TARGET
+    );
+    assert_eq!(desc.misc_flags, tp::D3D11_RESOURCE_MISC_TEXTURECUBE);
+
+    let shared = tp::cube_texture2d_desc(4, tp::DXGI_FORMAT_B8G8R8A8_UNORM, 1, tp::GS_SHARED_TEX);
+    assert_eq!(
+        shared.misc_flags,
+        tp::D3D11_RESOURCE_MISC_TEXTURECUBE | tp::D3D11_RESOURCE_MISC_SHARED
+    );
+    let keyed = tp::cube_texture2d_desc(4, tp::DXGI_FORMAT_B8G8R8A8_UNORM, 1, tp::GS_SHARED_KM_TEX);
+    assert_eq!(
+        keyed.misc_flags,
+        tp::D3D11_RESOURCE_MISC_TEXTURECUBE | tp::D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX,
+        "the keyed mutex wins over the plain shared bit, as in the 2D path"
+    );
+}
+
+#[test]
+fn volume_texture_descriptors_follow_the_oracle() {
+    let desc = vp::texture3d_desc(4, 5, 6, vp::DXGI_FORMAT_B8G8R8A8_UNORM, 2, 0);
+    assert_eq!((desc.width, desc.height, desc.depth), (4, 5, 6));
+    assert_eq!(desc.mip_levels, 2);
+    assert_eq!(desc.format, vp::DXGI_FORMAT_B8G8R8A8_UNORM);
+    assert_eq!(desc.usage, vp::D3D11_USAGE_DEFAULT);
+    assert_eq!(desc.bind_flags, vp::D3D11_BIND_SHADER_RESOURCE);
+    assert_eq!(desc.cpu_access_flags, 0);
+    assert_eq!(desc.misc_flags, 0);
+
+    let flags = vp::GS_DYNAMIC | vp::GS_RENDER_TARGET | vp::GS_BUILD_MIPMAPS;
+    let desc = vp::texture3d_desc(4, 4, 2, vp::DXGI_FORMAT_B8G8R8A8_UNORM, 1, flags);
+    assert_eq!(desc.mip_levels, 0);
+    assert_eq!(desc.usage, vp::D3D11_USAGE_DYNAMIC);
+    assert_eq!(desc.cpu_access_flags, vp::D3D11_CPU_ACCESS_WRITE);
+    assert_eq!(
+        desc.bind_flags,
+        vp::D3D11_BIND_SHADER_RESOURCE,
+        "the oracle never adds a render-target bind to a volume texture"
+    );
+
+    let shared = vp::texture3d_desc(
+        4,
+        4,
+        2,
+        vp::DXGI_FORMAT_B8G8R8A8_UNORM,
+        1,
+        vp::GS_SHARED_TEX,
+    );
+    assert_eq!(shared.misc_flags, vp::D3D11_RESOURCE_MISC_SHARED);
+    let keyed = vp::texture3d_desc(
+        4,
+        4,
+        2,
+        vp::DXGI_FORMAT_B8G8R8A8_UNORM,
+        1,
+        vp::GS_SHARED_KM_TEX,
+    );
+    assert_eq!(keyed.misc_flags, vp::D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX);
+}
+
+#[test]
+fn cube_and_volume_views_follow_the_oracle() {
+    let srv = tp::cube_srv_desc(tp::DXGI_FORMAT_B8G8R8A8_UNORM, 1, false);
+    assert_eq!(srv.view_dimension, tp::D3D11_SRV_DIMENSION_TEXTURECUBE);
+    assert_eq!((srv.most_detailed_mip, srv.mip_levels), (0, 1));
+    assert_eq!(tp::cube_srv_desc(87, 3, true).mip_levels, u32::MAX);
+    assert_eq!(
+        tp::cube_srv_desc(87, 0, false).mip_levels,
+        u32::MAX,
+        "levels 0 means the whole chain"
+    );
+
+    let rtv = tp::cube_rtv_desc(87, 3);
+    assert_eq!(rtv.view_dimension, tp::D3D11_RTV_DIMENSION_TEXTURE2DARRAY);
+    assert_eq!(rtv.mip_slice, 0);
+    assert_eq!(rtv.format, 87);
+    assert_eq!(tp::rtv_first_array_slice(&rtv), 3);
+    assert_eq!(tp::rtv_array_size(&rtv), 1);
+    for face in 0..tp::CUBE_SIDES {
+        let rtv = tp::cube_rtv_desc(91, face);
+        assert_eq!(rtv.format, 91, "the view format is stable per face");
+        assert_eq!(tp::rtv_first_array_slice(&rtv), face as u32);
+        assert_eq!(tp::rtv_array_size(&rtv), 1);
+    }
+
+    let srv = vp::volume_srv_desc(87, 2, false);
+    assert_eq!(srv.view_dimension, vp::D3D11_SRV_DIMENSION_TEXTURE3D);
+    assert_eq!((srv.most_detailed_mip, srv.mip_levels), (0, 2));
+    assert_eq!(vp::volume_srv_desc(87, 1, true).mip_levels, u32::MAX);
+    assert_eq!(vp::volume_srv_desc(87, 0, false).mip_levels, u32::MAX);
+}
+
+#[test]
+fn rebuild_fallbacks_follow_the_port() {
+    let desc = tp::texture2d_fallback_desc();
+    assert_eq!(
+        (desc.width, desc.height, desc.mip_levels, desc.array_size),
+        (2, 2, 1, 1)
+    );
+    assert_eq!(desc.format, tp::DXGI_FORMAT_B8G8R8A8_UNORM);
+    assert_eq!(desc.bind_flags, tp::D3D11_BIND_SHADER_RESOURCE);
+    assert_eq!(desc.misc_flags, 0);
+
+    let cube = tp::cube_fallback_desc();
+    assert_eq!(
+        cube.array_size,
+        tp::CUBE_SIDES as u32,
+        "the port keeps all six faces, unlike the oracle's ArraySize 1"
+    );
+    assert_eq!(cube.misc_flags, tp::D3D11_RESOURCE_MISC_TEXTURECUBE);
+    assert_eq!(
+        tp::texture2d_fallback_srv_desc(false).view_dimension,
+        tp::D3D11_SRV_DIMENSION_TEXTURE2D
+    );
+    assert_eq!(
+        tp::cube_fallback_srv_desc(false).view_dimension,
+        tp::D3D11_SRV_DIMENSION_TEXTURECUBE
+    );
+    assert_eq!(
+        tp::cube_fallback_srv_desc(true).format,
+        tp::DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
+    );
+    assert_eq!(tp::cube_fallback_srv_desc(false).mip_levels, 1);
+
+    let vol = vp::fallback_desc();
+    assert_eq!(
+        (vol.width, vol.height, vol.depth, vol.mip_levels),
+        (2, 2, 2, 1)
+    );
+    assert_eq!(vol.format, vp::DXGI_FORMAT_B8G8R8A8_UNORM);
+    assert_eq!(vp::fallback_srv_desc(false).mip_levels, 1);
+    assert_eq!(
+        vp::fallback_srv_desc(true).format,
+        vp::DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
+    );
+}
+
+#[test]
+fn cube_and_volume_srd_pitches_follow_the_oracle() {
+    let pitches = tp::cube_srd_pitches(4, 4, 32, 3);
+    assert_eq!(pitches.len(), tp::CUBE_SIDES * 3, "six faces, three levels");
+    assert_eq!(pitches[0], tp::CubeSrvPitch { row: 16, slice: 64 });
+    assert_eq!(pitches[1], tp::CubeSrvPitch { row: 8, slice: 16 });
+    assert_eq!(pitches[2], tp::CubeSrvPitch { row: 4, slice: 4 });
+    assert_eq!(pitches[3], pitches[0], "each face restarts the mip chain");
+    assert_eq!(pitches[15], pitches[0], "the last face starts over too");
+    assert_eq!(pitches[17], tp::CubeSrvPitch { row: 4, slice: 4 });
+
+    assert_eq!(
+        vp::volume_srd_pitches(4, 4, 32, 2),
+        vec![
+            vp::SrvPitch { row: 16, slice: 64 },
+            vp::SrvPitch { row: 8, slice: 16 },
+        ]
+    );
+    assert_eq!(
+        vp::volume_srd_pitches(4, 5, 32, 1),
+        vec![vp::SrvPitch { row: 16, slice: 80 }]
+    );
+
+    // A pitch that does not fit in 32 bits becomes 0 so D3D rejects the
+    // descriptor instead of the port wrapping around.
+    assert_eq!(
+        tp::cube_srd_pitches(u32::MAX, 4, 32, 1)[0],
+        tp::CubeSrvPitch { row: 0, slice: 0 }
+    );
+    assert_eq!(
+        vp::volume_srd_pitches(u32::MAX, 4, 32, 1)[0],
+        vp::SrvPitch { row: 0, slice: 0 }
+    );
+    assert!(tp::cube_srd_pitches(4, 4, 32, 0).is_empty());
+    assert!(vp::volume_srd_pitches(4, 4, 32, 0).is_empty());
+}
+
+#[test]
+fn cube_target_update_rules_follow_the_oracle() {
+    let (cube, tex, zs) = (ptr(0x10), ptr(0x20), ptr(0x30));
+    let (swap_target, swap_zs) = (ptr(0x40), ptr(0x50));
+    let null = std::ptr::null_mut();
+
+    cube_target_update_no_swap_cases(cube, tex, zs, null, swap_target, swap_zs);
+    cube_target_update_swap_cases(cube, zs, null, swap_target, swap_zs);
+}
+
+fn cube_target_update_no_swap_cases(
+    cube: *mut c_void,
+    tex: *mut c_void,
+    zs: *mut c_void,
+    null: *mut c_void,
+    swap_target: *mut c_void,
+    swap_zs: *mut c_void,
+) {
+    // The equal-triple short circuit comes before the type check.
+    assert_eq!(
+        tp::cube_target_update(
+            cube,
+            2,
+            zs,
+            cube,
+            tp::GS_TEXTURE_CUBE,
+            2,
+            zs,
+            swap_target,
+            swap_zs,
+            false
+        ),
+        tp::CubeTargetUpdate::Unchanged
+    );
+    assert_eq!(
+        tp::cube_target_update(
+            tex,
+            0,
+            zs,
+            tex,
+            tp::GS_TEXTURE_2D,
+            0,
+            zs,
+            swap_target,
+            swap_zs,
+            false
+        ),
+        tp::CubeTargetUpdate::Unchanged
+    );
+    assert_eq!(
+        tp::cube_target_update(
+            cube,
+            0,
+            zs,
+            tex,
+            tp::GS_TEXTURE_2D,
+            0,
+            zs,
+            swap_target,
+            swap_zs,
+            false
+        ),
+        tp::CubeTargetUpdate::NotCube
+    );
+    assert_eq!(
+        tp::cube_target_update(
+            cube,
+            0,
+            zs,
+            null,
+            tp::GS_TEXTURE_2D,
+            0,
+            zs,
+            swap_target,
+            swap_zs,
+            false
+        ),
+        tp::CubeTargetUpdate::Unbind { zs }
+    );
+    assert_eq!(
+        tp::cube_target_update(
+            cube,
+            0,
+            zs,
+            cube,
+            tp::GS_TEXTURE_CUBE,
+            4,
+            null,
+            swap_target,
+            swap_zs,
+            false
+        ),
+        tp::CubeTargetUpdate::Applied { side: 4, zs: null }
+    );
+}
+
+fn cube_target_update_swap_cases(
+    cube: *mut c_void,
+    zs: *mut c_void,
+    null: *mut c_void,
+    swap_target: *mut c_void,
+    swap_zs: *mut c_void,
+) {
+    // With a swap chain a NULL texture and zstencil are replaced first.
+    assert_eq!(
+        tp::cube_target_update(
+            cube,
+            0,
+            zs,
+            null,
+            tp::GS_TEXTURE_CUBE,
+            3,
+            null,
+            swap_target,
+            swap_zs,
+            true
+        ),
+        tp::CubeTargetUpdate::Applied {
+            side: 0,
+            zs: swap_zs
+        }
+    );
+    assert_eq!(
+        tp::cube_target_update(
+            cube,
+            0,
+            zs,
+            cube,
+            tp::GS_TEXTURE_CUBE,
+            0,
+            zs,
+            swap_target,
+            swap_zs,
+            true
+        ),
+        tp::CubeTargetUpdate::Unchanged,
+        "a fully specified cube target is not replaced by the swap chain's"
+    );
+}
+
+#[test]
+fn timer_readback_follows_the_oracle() {
+    assert_eq!(
+        tm::query_desc(tm::D3D11_QUERY_TIMESTAMP),
+        tm::D3d11QueryDesc {
+            query: 2,
+            misc_flags: 0
+        }
+    );
+    assert_eq!(tm::query_desc(tm::D3D11_QUERY_TIMESTAMP_DISJOINT).query, 3);
+    assert_eq!(tm::D3D11_ASYNC_GETDATA_DONOTFLUSH, 1);
+
+    let mut end_called = false;
+    assert_eq!(
+        tm::read_timer_nonblocking(
+            |begin| {
+                *begin = 10;
+                tm::S_FALSE
+            },
+            |_| {
+                end_called = true;
+                tm::S_OK
+            }
+        ),
+        None,
+        "a begin query that is not ready reports nothing"
+    );
+    assert!(!end_called, "the end query is not read after a failure");
+
+    assert_eq!(
+        tm::read_timer_nonblocking(
+            |begin| {
+                *begin = 10;
+                tm::S_OK
+            },
+            |end| {
+                *end = 25;
+                tm::S_OK
+            }
+        ),
+        Some(15)
+    );
+    assert_eq!(
+        tm::read_timer_nonblocking(
+            |begin| {
+                *begin = 30;
+                tm::S_OK
+            },
+            |end| {
+                *end = 5;
+                tm::S_OK
+            }
+        ),
+        Some(u64::MAX - 24),
+        "end - begin is unsigned, like the oracle's subtraction"
+    );
+    assert_eq!(
+        tm::read_timer_nonblocking(
+            |begin| {
+                *begin = 1;
+                tm::S_OK
+            },
+            |_| -0x7ff8_0000
+        ),
+        None,
+        "an end query that fails reports nothing"
+    );
+
+    let mut bytes = [0u8; 16];
+    bytes[0..8].copy_from_slice(&60_000_000u64.to_le_bytes());
+    let decoded = tm::read_timer_range_nonblocking(|out| {
+        *out = bytes;
+        tm::S_OK
+    });
+    let decoded = decoded.unwrap();
+    assert_eq!(decoded.frequency, 60_000_000);
+    assert!(!decoded.is_disjoint(), "a zero disjoint flag is comparable");
+
+    bytes[8..12].copy_from_slice(&1u32.to_le_bytes());
+    let decoded = tm::read_timer_range_nonblocking(|out| {
+        *out = bytes;
+        tm::S_OK
+    })
+    .unwrap();
+    assert!(decoded.is_disjoint(), "any non-zero flag is disjoint");
+    bytes[8..12].copy_from_slice(&2u32.to_le_bytes());
+    let decoded = tm::read_timer_range_nonblocking(|out| {
+        *out = bytes;
+        tm::S_OK
+    })
+    .unwrap();
+    assert!(decoded.is_disjoint(), "the flag is a BOOL, not an enum");
+    assert_eq!(
+        tm::read_timer_range_nonblocking(|_| tm::S_FALSE),
+        None,
+        "an unready range reports nothing"
+    );
+}
+
+#[test]
+fn debug_marker_conversions_follow_the_oracle() {
+    assert_eq!(dbg::bgra_from_color([0.0, 0.0, 0.0, 0.0]), 0);
+    assert_eq!(
+        dbg::bgra_from_color([1.0, 0.0, 0.0, 1.0]),
+        0xffff_0000,
+        "alpha from color[3], red from color[0], packed 0xAARRGGBB"
+    );
+    assert_eq!(dbg::bgra_from_color([0.0, 1.0, 0.0, 1.0]), 0xff00_ff00);
+    assert_eq!(dbg::bgra_from_color([0.0, 0.0, 1.0, 1.0]), 0xff00_00ff);
+    assert_eq!(
+        dbg::bgra_from_color([0.5, 0.5, 0.5, 0.5]),
+        0x7f7f_7f7f,
+        "0.5 * 255 truncates to 127"
+    );
+    assert_eq!(
+        dbg::bgra_from_color([f32::NAN, 0.0, 0.0, 0.0]),
+        0,
+        "the float-to-int cast of NaN saturates to zero"
+    );
+
+    assert_eq!(dbg::utf8_to_wide_64(b""), [0u16; dbg::WIDE_LEN]);
+    let wide = dbg::utf8_to_wide_64(b"abc");
+    assert_eq!(&wide[..4], &[0x61, 0x62, 0x63, 0]);
+    assert_eq!(
+        &dbg::utf8_to_wide_64(b"\xef\xbb\xbfa")[..2],
+        &[0x61, 0],
+        "a UTF-8 BOM is stripped"
+    );
+    assert_eq!(
+        &dbg::utf8_to_wide_64("é".as_bytes())[..2],
+        &[0xe9, 0],
+        "a two-byte sequence becomes one UTF-16 unit"
+    );
+    assert_eq!(
+        &dbg::utf8_to_wide_64("😀".as_bytes())[..3],
+        &[0xd83d, 0xde00, 0],
+        "an astral character becomes a surrogate pair"
+    );
+    assert_eq!(
+        &dbg::utf8_to_wide_64(b"\xffa")[..3],
+        &[0xfffd, 0x61, 0],
+        "an invalid byte becomes U+FFFD and decoding continues"
+    );
+    let wide = dbg::utf8_to_wide_64(&[b'a'; 70]);
+    assert_eq!(wide[62], 0x61);
+    assert_eq!(wide[63], 0, "the result is truncated to 63 units plus NUL");
+}
+
+#[test]
+fn object_registry_and_reset_plan_follow_the_oracle() {
+    let (a, b, c) = (ptr(0x10), ptr(0x20), ptr(0x30));
+    let mut registry = rb::ObjRegistry::new();
+    assert!(registry.is_empty());
+    assert_eq!(registry.len(), 0);
+    registry.register(rb::ObjKind::VertexBuffer, a);
+    registry.register(rb::ObjKind::Texture2d, b);
+    registry.register(rb::ObjKind::Texture3d, c);
+    assert_eq!(registry.len(), 3);
+    let order: Vec<_> = registry
+        .iter_rev()
+        .map(|entry| (entry.kind, entry.ptr))
+        .collect();
+    assert_eq!(
+        order,
+        vec![
+            (rb::ObjKind::Texture3d, c),
+            (rb::ObjKind::Texture2d, b),
+            (rb::ObjKind::VertexBuffer, a),
+        ],
+        "the release and rebuild passes see the newest object first"
+    );
+    assert!(registry.unregister(b));
+    assert!(
+        !registry.unregister(b),
+        "a second unregister reports the entry was gone"
+    );
+    assert_eq!(registry.len(), 2);
+    assert_eq!(registry.iter_rev().next().map(|entry| entry.ptr), Some(c));
+    assert_eq!(
+        rb::reverse_creation_order(&[
+            rb::ObjEntry {
+                kind: rb::ObjKind::Timer,
+                ptr: a
+            },
+            rb::ObjEntry {
+                kind: rb::ObjKind::SwapChain,
+                ptr: b
+            },
+        ])
+        .iter()
+        .map(|entry| entry.kind)
+        .collect::<Vec<_>>(),
+        vec![rb::ObjKind::SwapChain, rb::ObjKind::Timer]
+    );
+
+    // The discriminants are C's enum values, so a registry dump matches.
+    assert_eq!(rb::ObjKind::VertexBuffer as u8, 0);
+    assert_eq!(rb::ObjKind::Texture2d as u8, 2);
+    assert_eq!(rb::ObjKind::SwapChain as u8, 9);
+    assert_eq!(rb::ObjKind::Timer as u8, 10);
+    assert_eq!(rb::ObjKind::Texture3d as u8, 12);
+
+    assert!(rb::is_device_lost(rb::DXGI_ERROR_DEVICE_REMOVED));
+    assert!(rb::is_device_lost(rb::DXGI_ERROR_DEVICE_RESET));
+    assert!(!rb::is_device_lost(0));
+    assert!(!rb::is_device_lost(1));
+    assert!(
+        !rb::is_device_lost(0x887a_0006u32 as i32),
+        "DXGI_ERROR_DEVICE_HUNG is not rebuilt"
+    );
+
+    let plan = rb::reset_plan();
+    assert!(plan.clear_render_target && plan.clear_zstencil);
+    assert_eq!(plan.render_side, 0);
+    assert!(plan.clear_textures && plan.clear_samplers);
+    assert!(plan.clear_bindings && plan.clear_last_bindings);
+    assert!(plan.reset_pipeline_state && plan.clear_swap_chain);
+    assert_eq!(plan.topology, rb::D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED);
+    assert!(plan.mark_states_changed && plan.clear_state_objects);
+
+    assert_eq!(
+        rb::LOG_REBUILDING.to_str().unwrap(),
+        "Device Remove/Reset!  Rebuilding all assets..."
+    );
+    assert_eq!(
+        rb::LOG_REBUILD_FAILED.to_str().unwrap(),
+        "Failed to recreate D3D11: %s"
+    );
+    assert_eq!(
+        rb::LOG_REBUILD_FAILED_HR.to_str().unwrap(),
+        "Failed to recreate D3D11: %s (%08lX)"
+    );
+    assert_eq!(
+        rb::ERR_CREATE_DEVICE.to_str().unwrap(),
+        "Failed to create device"
+    );
+}
+
+#[test]
+fn texture_type_gates_follow_the_oracle() {
+    assert_eq!(tp::texture_kind(tp::GS_TEXTURE_3D), tp::TextureKind::ThreeD);
+    assert_eq!(tp::texture_kind(tp::GS_TEXTURE_2D), tp::TextureKind::TwoD);
+    assert_eq!(
+        tp::texture_kind(tp::GS_TEXTURE_CUBE),
+        tp::TextureKind::TwoD,
+        "a cube is the 2D object"
+    );
+    assert_eq!(tp::cube_size(tp::GS_TEXTURE_CUBE, 16), 16);
+    assert_eq!(tp::cube_size(tp::GS_TEXTURE_2D, 16), 0);
+    assert_eq!(
+        tp::cube_format(tp::GS_TEXTURE_CUBE, tp::GS_BGRA),
+        tp::GS_BGRA
+    );
+    assert_eq!(
+        tp::cube_format(tp::GS_TEXTURE_3D, tp::GS_BGRA),
+        tp::GS_UNKNOWN
+    );
+    assert_eq!(vp::volume_extent(vp::GS_TEXTURE_3D, 7), 7);
+    assert_eq!(vp::volume_extent(vp::GS_TEXTURE_2D, 7), 0);
+    assert_eq!(
+        vp::volume_format(vp::GS_TEXTURE_3D, vp::GS_BGRA),
+        vp::GS_BGRA
+    );
+    assert_eq!(
+        vp::volume_format(vp::GS_TEXTURE_2D, vp::GS_BGRA),
+        vp::GS_UNKNOWN
+    );
+
+    assert_eq!(
+        tp::LOG_SET_CUBE_NOT_CUBE.to_str().unwrap(),
+        "device_set_cube_render_target (D3D11): texture is not a cube texture"
+    );
+    assert_eq!(
+        tp::LOG_CUBETEXTURE_CREATE_FAILED.to_str().unwrap(),
+        "device_cubetexture_create (D3D11): %s (%08lX)"
+    );
+    assert_eq!(
+        tp::LOG_CUBETEXTURE_CREATE_FAILED_MESSAGE.to_str().unwrap(),
+        "device_cubetexture_create (D3D11): %s"
+    );
+    assert_eq!(
+        tp::LOG_VOLTEXTURE_CREATE_FAILED.to_str().unwrap(),
+        "device_voltexture_create (D3D11): %s (%08lX)"
+    );
+    assert_eq!(
+        tp::LOG_VOLTEXTURE_CREATE_FAILED_MESSAGE.to_str().unwrap(),
+        "device_voltexture_create (D3D11): %s"
+    );
+    assert_eq!(
+        tp::LOG_TIMER_CREATE_FAILED.to_str().unwrap(),
+        "device_timer_create (D3D11): %s (%08lX)"
+    );
+    assert_eq!(
+        tp::LOG_TIMER_RANGE_CREATE_FAILED.to_str().unwrap(),
+        "device_timer_range_create (D3D11): %s (%08lX)"
+    );
+    assert_eq!(
+        tp::ERR_CREATE_CUBE_RTV.to_str().unwrap(),
+        "Failed to create cube RTV"
+    );
+    assert_eq!(
+        tp::ERR_CREATE_LINEAR_CUBE_RTV.to_str().unwrap(),
+        "Failed to create linear cube RTV"
+    );
+    assert_eq!(
+        tp::ERR_CREATE_3D_TEXTURE.to_str().unwrap(),
+        "Failed to create 3D texture"
+    );
+    assert_eq!(
+        tp::ERR_CREATE_3D_SRV.to_str().unwrap(),
+        "Failed to create 3D SRV"
+    );
+    assert_eq!(
+        tp::ERR_CREATE_LINEAR_3D_SRV.to_str().unwrap(),
+        "Failed to create linear 3D SRV"
+    );
+    assert_eq!(
+        tp::ERR_CREATE_TIMER.to_str().unwrap(),
+        "Failed to create timer"
+    );
+    assert_eq!(
+        tp::LOG_REBUILD_SHARED_TEXTURE_FAILED.to_str().unwrap(),
+        "Failed to rebuild shared texture: 0x%08lX"
+    );
+}

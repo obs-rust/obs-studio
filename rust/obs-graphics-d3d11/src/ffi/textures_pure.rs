@@ -1156,6 +1156,302 @@ pub fn rtv_desc(format: i32) -> D3d11RenderTargetViewDesc {
     }
 }
 
+/// The cube arm of `gs_texture_2d` (`d3d11-subsystem.hpp:465-562`): the
+/// oracle hard-codes six faces (`hpp:503-504`, `t2d:243`).
+pub const CUBE_SIDES: usize = 6;
+/// C's `renderTarget[6]` / `renderTargetLinear[6]` arrays
+/// (`d3d11-subsystem.hpp:530-531`).
+pub const MAX_RENDER_TARGETS: usize = 6;
+/// `D3D11_SRV_DIMENSION_TEXTURECUBE` (`um/d3dcommon.h:326`).
+pub const D3D11_SRV_DIMENSION_TEXTURECUBE: i32 = 9;
+/// `D3D11_RTV_DIMENSION_TEXTURE2DARRAY` (`d3d11.h:1198`).
+pub const D3D11_RTV_DIMENSION_TEXTURE2DARRAY: i32 = 5;
+/// `D3D11_RESOURCE_MISC_TEXTURECUBE` (`d3d11.h:1253`).
+pub const D3D11_RESOURCE_MISC_TEXTURECUBE: u32 = 0x4;
+
+/// Which heap texture kind a `gs_texture_t` token names
+/// (`d3d11-subsystem.hpp:350-364`): `GS_TEXTURE_3D` is the volume object,
+/// everything else the `gs_texture_2d` object (plain 2D or cube).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextureKind {
+    TwoD,
+    ThreeD,
+}
+
+/// `device_get_texture_type`'s dispatch (`cpp:1929-1932`): the stored type
+/// selects the heap object behind the handle.
+pub fn texture_kind(texture_type: gs_texture_type) -> TextureKind {
+    if texture_type == GS_TEXTURE_3D {
+        TextureKind::ThreeD
+    } else {
+        TextureKind::TwoD
+    }
+}
+
+/// `gs_cubetexture_get_size` (`cpp:2938-2946`): the stored width for a
+/// `GS_TEXTURE_CUBE`, `0` for anything else.
+pub fn cube_size(texture_type: gs_texture_type, width: u32) -> u32 {
+    if texture_type == GS_TEXTURE_CUBE {
+        width
+    } else {
+        0
+    }
+}
+
+/// `gs_cubetexture_get_color_format` (`cpp:2948-2956`): the stored format
+/// for a `GS_TEXTURE_CUBE`, `GS_UNKNOWN` for anything else.
+pub fn cube_format(texture_type: gs_texture_type, format: gs_color_format) -> gs_color_format {
+    if texture_type == GS_TEXTURE_CUBE {
+        format
+    } else {
+        GS_UNKNOWN
+    }
+}
+
+/// `gs_texture_2d::InitTexture`'s `td` for a cube
+/// (`d3d11-texture2d.cpp.hpp:100-131`): `ArraySize = 6` and
+/// `D3D11_RESOURCE_MISC_TEXTURECUBE` on top of the plain 2D flags.
+pub fn cube_texture2d_desc(
+    size: u32,
+    dxgi_format_resource: i32,
+    levels: u32,
+    flags: u32,
+) -> D3d11Texture2DDesc {
+    let mut desc = texture2d_desc(size, size, dxgi_format_resource, levels, flags);
+    desc.array_size = CUBE_SIDES as u32;
+    desc.misc_flags |= D3D11_RESOURCE_MISC_TEXTURECUBE;
+    desc
+}
+
+/// `gs_texture_2d::InitResourceView`'s cube `viewDesc`
+/// (`d3d11-texture2d.cpp.hpp:184-205`): `TEXTURECUBE` with the same
+/// mip-count rule as the 2D SRV.
+pub fn cube_srv_desc(format: i32, levels: u32, gen_mipmaps: bool) -> D3d11ShaderResourceViewDesc {
+    D3d11ShaderResourceViewDesc {
+        format,
+        view_dimension: D3D11_SRV_DIMENSION_TEXTURECUBE,
+        most_detailed_mip: 0,
+        mip_levels: if gen_mipmaps || levels == 0 {
+            u32::MAX
+        } else {
+            levels
+        },
+        pad: [0; 2],
+    }
+}
+
+/// `gs_texture_2d::InitRenderTargets`'s cube `rtv` for face `face`
+/// (`d3d11-texture2d.cpp.hpp:236-260`): `TEXTURE2DARRAY`, `MipSlice 0`,
+/// `FirstArraySlice = face`, `ArraySize 1`. The format is the caller's and
+/// does not change per face - the oracle loop mutates it and never resets
+/// it, which is a bug the port does not reproduce.
+pub fn cube_rtv_desc(format: i32, face: usize) -> D3d11RenderTargetViewDesc {
+    D3d11RenderTargetViewDesc {
+        format,
+        view_dimension: D3D11_RTV_DIMENSION_TEXTURE2DARRAY,
+        mip_slice: 0,
+        pad: [face as u32, 1],
+    }
+}
+
+/// The `Texture2DArray.FirstArraySlice` of a cube RTV description: the
+/// union arm reuses the struct's trailing words.
+pub fn rtv_first_array_slice(desc: &D3d11RenderTargetViewDesc) -> u32 {
+    desc.pad[0]
+}
+
+/// The `Texture2DArray.ArraySize` of a cube RTV description.
+pub fn rtv_array_size(desc: &D3d11RenderTargetViewDesc) -> u32 {
+    desc.pad[1]
+}
+
+/// One level's `(SysMemPitch, SysMemSlicePitch)` pair of
+/// `D3D11_SUBRESOURCE_DATA` for a cube face.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CubeSrvPitch {
+    pub row: u32,
+    pub slice: u32,
+}
+
+/// `gs_texture_2d::InitSRD`'s pitch columns for a cube
+/// (`d3d11-texture2d.cpp.hpp:20-49`): six faces, face-major
+/// (`face * actual_levels + level`), `row /= 2` and `slice /= 4` per level.
+/// Products are computed in `u64`; an overflow yields `0`.
+pub fn cube_srd_pitches(
+    width: u32,
+    height: u32,
+    bpp: u32,
+    actual_levels: u32,
+) -> Vec<CubeSrvPitch> {
+    let row_bits = u64::from(width)
+        .checked_mul(u64::from(bpp))
+        .filter(|bits| *bits <= u64::from(u32::MAX))
+        .map(|bits| bits as u32)
+        .unwrap_or(0);
+    let base_row = row_bits / 8;
+    let base_slice = u64::from(height)
+        .checked_mul(u64::from(base_row))
+        .filter(|bytes| *bytes <= u64::from(u32::MAX))
+        .map(|bytes| bytes as u32)
+        .unwrap_or(0);
+    let mut pitches = Vec::with_capacity(CUBE_SIDES * actual_levels as usize);
+    for _ in 0..CUBE_SIDES {
+        let mut row = base_row;
+        let mut slice = base_slice;
+        for _ in 0..actual_levels {
+            pitches.push(CubeSrvPitch { row, slice });
+            row /= 2;
+            slice /= 4;
+        }
+    }
+    pitches
+}
+
+/// `gs_texture_2d::RebuildSharedTextureFallback`'s `td`
+/// (`d3d11-rebuild.cpp.hpp:35-67`) for a plain 2D texture: 2x2 `GS_BGRA`,
+/// one mip, shader-resource bind only.
+pub fn texture2d_fallback_desc() -> D3d11Texture2DDesc {
+    D3d11Texture2DDesc {
+        width: 2,
+        height: 2,
+        mip_levels: 1,
+        array_size: 1,
+        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        sample_desc: DxgiSampleDesc {
+            count: 1,
+            quality: 0,
+        },
+        usage: D3D11_USAGE_DEFAULT,
+        bind_flags: D3D11_BIND_SHADER_RESOURCE,
+        cpu_access_flags: 0,
+        misc_flags: 0,
+    }
+}
+
+/// The same fallback for a cube: the oracle leaves `ArraySize: 1` and a
+/// `TEXTURE2D` SRV behind a `GS_TEXTURE_CUBE` type, so faces 2-6 cannot get
+/// render targets. The port uses `ArraySize = 6` and a `TEXTURECUBE` view.
+pub fn cube_fallback_desc() -> D3d11Texture2DDesc {
+    let mut desc = texture2d_fallback_desc();
+    desc.array_size = CUBE_SIDES as u32;
+    desc.misc_flags = D3D11_RESOURCE_MISC_TEXTURECUBE;
+    desc
+}
+
+/// The cube fallback's SRV description (`TEXTURECUBE`, one mip).
+pub fn cube_fallback_srv_desc(linear: bool) -> D3d11ShaderResourceViewDesc {
+    D3d11ShaderResourceViewDesc {
+        format: if linear {
+            DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
+        } else {
+            DXGI_FORMAT_B8G8R8A8_UNORM
+        },
+        view_dimension: D3D11_SRV_DIMENSION_TEXTURECUBE,
+        most_detailed_mip: 0,
+        mip_levels: 1,
+        pad: [0; 2],
+    }
+}
+
+/// The plain 2D fallback's SRV description (`TEXTURE2D`, one mip).
+pub fn texture2d_fallback_srv_desc(linear: bool) -> D3d11ShaderResourceViewDesc {
+    D3d11ShaderResourceViewDesc {
+        format: if linear {
+            DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
+        } else {
+            DXGI_FORMAT_B8G8R8A8_UNORM
+        },
+        view_dimension: D3D11_SRV_DIMENSION_TEXTURE2D,
+        most_detailed_mip: 0,
+        mip_levels: 1,
+        pad: [0; 2],
+    }
+}
+
+/// `device_set_cube_render_target`'s decision (`cpp:2211-2243`): what the
+/// `DeviceCore` transition must do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CubeTargetUpdate {
+    /// The requested triple is already bound.
+    Unchanged,
+    /// A non-NULL texture that is not a cube: log and change nothing.
+    NotCube,
+    /// NULL texture without a swap chain: unbind, keeping `zs`.
+    Unbind { zs: *mut c_void },
+    /// Bind the cube at `side` with `zs`.
+    Applied { side: c_int, zs: *mut c_void },
+}
+
+/// `device_set_cube_render_target`'s rules 1-5 (`cpp:2213-2243`):
+/// swap-chain substitution first, then the equal-triple short circuit
+/// (before the type check, so a non-cube target short-circuits too), then
+/// the not-cube error, then unbind, then the bind.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the oracle's five inputs plus the substituted swap tokens"
+)]
+pub fn cube_target_update(
+    cur_target: *mut c_void,
+    cur_side: c_int,
+    cur_zs: *mut c_void,
+    mut tex: *mut c_void,
+    tex_type: gs_texture_type,
+    mut side: c_int,
+    mut zs: *mut c_void,
+    swap_target: *mut c_void,
+    swap_zs: *mut c_void,
+    has_swap: bool,
+) -> CubeTargetUpdate {
+    if has_swap {
+        if tex.is_null() {
+            tex = swap_target;
+            side = 0;
+        }
+        if zs.is_null() {
+            zs = swap_zs;
+        }
+    }
+    if cur_target == tex && cur_side == side && cur_zs == zs {
+        return CubeTargetUpdate::Unchanged;
+    }
+    if !tex.is_null() && tex_type != GS_TEXTURE_CUBE {
+        return CubeTargetUpdate::NotCube;
+    }
+    if tex.is_null() {
+        return CubeTargetUpdate::Unbind { zs };
+    }
+    CubeTargetUpdate::Applied { side, zs }
+}
+
+/// `device_set_cube_render_target`'s not-cube error (`cpp:2229-2231`).
+pub const LOG_SET_CUBE_NOT_CUBE: &CStr =
+    c"device_set_cube_render_target (D3D11): texture is not a cube texture";
+
+/// `device_cubetexture_create`'s catch strings (`cpp:1734,1739`).
+pub const LOG_CUBETEXTURE_CREATE_FAILED: &CStr = c"device_cubetexture_create (D3D11): %s (%08lX)";
+pub const LOG_CUBETEXTURE_CREATE_FAILED_MESSAGE: &CStr = c"device_cubetexture_create (D3D11): %s";
+
+/// `device_voltexture_create`'s catch strings (`cpp:1753,1756`).
+pub const LOG_VOLTEXTURE_CREATE_FAILED: &CStr = c"device_voltexture_create (D3D11): %s (%08lX)";
+pub const LOG_VOLTEXTURE_CREATE_FAILED_MESSAGE: &CStr = c"device_voltexture_create (D3D11): %s";
+
+/// `device_timer_create` / `device_timer_range_create` catch strings
+/// (`cpp:1909,1922`).
+pub const LOG_TIMER_CREATE_FAILED: &CStr = c"device_timer_create (D3D11): %s (%08lX)";
+pub const LOG_TIMER_RANGE_CREATE_FAILED: &CStr = c"device_timer_range_create (D3D11): %s (%08lX)";
+
+/// The `HRError` messages of the cube/volume create and rebuild paths
+/// (`d3d11-texture2d.cpp.hpp:150`, `d3d11-texture3d.cpp.hpp:93-155`,
+/// `d3d11-rebuild.cpp.hpp:76-84,355-377`).
+pub const ERR_CREATE_CUBE_RTV: &CStr = c"Failed to create cube RTV";
+pub const ERR_CREATE_LINEAR_CUBE_RTV: &CStr = c"Failed to create linear cube RTV";
+pub const ERR_CREATE_3D_TEXTURE: &CStr = c"Failed to create 3D texture";
+pub const ERR_CREATE_3D_SRV: &CStr = c"Failed to create 3D SRV";
+pub const ERR_CREATE_LINEAR_3D_SRV: &CStr = c"Failed to create linear 3D SRV";
+pub const ERR_CREATE_TIMER: &CStr = c"Failed to create timer";
+pub const LOG_REBUILD_SHARED_TEXTURE_FAILED: &CStr = c"Failed to rebuild shared texture: 0x%08lX";
+
 /// The `gs_sampler_state` constructor's `sd`
 /// (`d3d11-samplerstate.cpp.hpp:71-84`).
 pub fn sampler_desc(info: &gs_sampler_info) -> D3d11SamplerDesc {
@@ -1331,10 +1627,11 @@ pub fn backup_level_sizes(
 /// Whether every level's pitch entry fits inside that level's backup
 /// length: the lengths must match and each `row_pitch * level_height` (the
 /// span D3D11 may read with that pitch) must not exceed the backup size.
-/// The oracle halves `SysMemPitch` while `BackupTexture` halves the mip
-/// extents, so an odd mip extent can leave a pitch larger than the level's
-/// true byte count; such a pitch is rejected instead of being handed to
-/// D3D11 over a shorter backup.
+/// The oracle would accept these inputs: it halves `SysMemPitch` while
+/// `BackupTexture` halves the mip extents, so an odd mip extent leaves a
+/// pitch larger than the level's true byte count, and hands that pitch to
+/// D3D11 over the shorter backup (an out-of-bounds read). The port rejects
+/// such a pitch instead (the caller fails with `E_INVALIDARG`).
 pub fn pitches_covered_by_backups(pitches: &[(u32, u32)], sizes: &[usize], height: u32) -> bool {
     if pitches.len() != sizes.len() {
         return false;
