@@ -160,7 +160,10 @@ pub fn render_canvas<G: Graphics>(graphics: &mut G, canvas: Option<G::Canvas>, b
     };
     let mix = graphics.mix(canvas);
     let rendered = match mix {
-        Some(mix) => graphics.texture_rendered(mix),
+        Some(mix) => {
+            graphics.request_texture(mix);
+            graphics.texture_rendered(mix)
+        }
         None => false,
     };
     if canvas_draw::skip(mix.is_some(), rendered) {

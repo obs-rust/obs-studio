@@ -758,6 +758,13 @@ not get a line.
 
 ### Performance
 
+- **A hidden companion canvas stops compositing.** With the Portrait /
+  Landscape canvas enabled and its dock closed or tabbed away, OBS no
+  longer composites that canvas every frame. A canvas renders while
+  something shows it or records or streams it, and starts again as soon
+  as its dock is shown. *All*, pending merge.
+  Issue [#7455](https://github.com/obs-rust/obs-studio/issues/7455).
+
 - **Image sources load in the background.** A scene collection with
   Image sources opens without waiting for each picture to decode: the
   pictures decode side by side and appear a moment after the window. On an

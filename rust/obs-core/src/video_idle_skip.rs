@@ -72,5 +72,8 @@ pub fn can_skip_idle_render(input: &IdleSkipInput) -> bool {
     if !input.display_managed {
         return false;
     }
-    input.enabled_displays == 0
+    if input.enabled_displays == 0 {
+        return true;
+    }
+    input.canvas_mix && !input.texture_requested
 }

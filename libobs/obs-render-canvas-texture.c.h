@@ -10,6 +10,10 @@ static void obs_render_canvas_texture_internal(obs_canvas_t *canvas, enum gs_ble
 	gs_eparam_t *param;
 
 	video = canvas->mix;
+	/* Ask for the next frame too, drawn or not: output_frame() renders a
+	 * canvas mix only while something draws it (#7455). */
+	if (video)
+		os_atomic_store_bool(&video->texture_requested, true);
 	if (obs_canvas_draw_skip(video != NULL, video && os_atomic_load_bool(&video->texture_rendered)))
 		return;
 
