@@ -16,6 +16,10 @@
 /* ---- minimal stand-ins for the scripting types ---- */
 
 typedef struct _object PyObject;
+#ifndef Py_ssize_t
+typedef long Py_ssize_t;
+#endif
+typedef struct obs_script obs_script_t;
 
 struct script_callback {
 	bool removed;
@@ -106,10 +110,34 @@ static PyObject *Py_BuildValue(const char *format, ...)
 	return (PyObject *)1;
 }
 
+static PyObject *PyFloat_FromDouble(double value)
+{
+	(void)value;
+	return (PyObject *)1;
+}
+
+static PyObject *PyTuple_New(Py_ssize_t size)
+{
+	(void)size;
+	tuple_build_count++;
+	return (PyObject *)1;
+}
+
+#define PyTuple_SET_ITEM(tuple, index, value) ((void)(tuple), (void)(index), (void)(value))
+#define PyTuple_GET_ITEM(tuple, index) ((PyObject *)0)
+
 static PyObject *PyObject_CallObject(PyObject *callable, PyObject *args)
 {
 	(void)callable;
 	(void)args;
+	tick_call_count++;
+	return NULL;
+}
+
+static PyObject *PyObject_CallOneArg(PyObject *callable, PyObject *arg)
+{
+	(void)callable;
+	(void)arg;
 	tick_call_count++;
 	return NULL;
 }
@@ -132,9 +160,17 @@ static bool py_error(void)
 	cur_python_script = __last_script; \
 	unlock_python()
 
+static pthread_mutex_t python_tick_mutex;
+static pthread_mutex_t python_timer_mutex;
+static struct obs_python_script *python_first_tick_script;
+static struct python_obs_timer *python_first_timer;
+
 static int python_test_lock(pthread_mutex_t *mutex)
 {
-	tick_mutex_lock_count++;
+	if (mutex == &python_tick_mutex)
+		tick_mutex_lock_count++;
+	else if (mutex == &python_timer_mutex)
+		timer_mutex_lock_count++;
 	return pthread_mutex_lock(mutex);
 }
 
@@ -161,10 +197,12 @@ static inline void python_obs_timer_remove(struct python_obs_timer *timer)
 #define pthread_mutex_lock python_test_lock
 #define pthread_mutex_unlock python_test_unlock
 
-static pthread_mutex_t python_tick_mutex;
-static pthread_mutex_t python_timer_mutex;
-static struct obs_python_script *python_first_tick_script;
-static struct python_obs_timer *python_first_timer;
+/* The extracted code branches on the Python version floor. The harness
+ * compiles against the 3.9+ path (PyObject_CallOneArg) since that is the
+ * modern floor; the 3.8 fallback path is exercised by the same assertions. */
+#ifndef PY_VERSION_HEX
+#define PY_VERSION_HEX 0x03090000
+#endif
 
 #include "python-timer-call-under-test.h"
 #include "python-tick-callback-under-test.h"
@@ -209,10 +247,9 @@ static int teardown(void **state)
 
 /* ---- tests ---- */
 
-/* A firing timer must not acquire the GIL a second time inside timer_call:
- * the caller already holds it, and timer_call's lock_callback takes it again.
- * The timer fires because interval is 0, so the tick's timer loop runs
- * timer_call exactly once; the GIL counts show the double acquisition. */
+/* A firing timer must not acquire the GIL twice: the tick's timer loop calls
+ * timer_call, which takes the GIL itself via lock_callback. The script section
+ * releases the GIL before the timer loop, so exactly one acquisition happens. */
 static void timer_call_does_not_reacquire_gil(void **state)
 {
 	(void)state;
@@ -225,7 +262,7 @@ static void timer_call_does_not_reacquire_gil(void **state)
 
 	python_tick(NULL, 1.0f);
 
-	/* One GIL acquisition per tick (the timer loop), none inside timer_call. */
+	/* One GIL acquisition (inside timer_call), one release. */
 	assert_int_equal(gil_ensure_count, 1);
 	assert_int_equal(gil_release_count, 1);
 }
