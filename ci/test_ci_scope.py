@@ -416,6 +416,16 @@ class CiScopeTest(unittest.TestCase):
         self.assertIn('echo "windows_link=${windows_link:-true}"', text)
         self.assertIn("(github.event_name == 'merge_group' || needs.ci-mode.outputs.rust-test_hit != 'true')", text)
 
+    def test_cmocka_link_tools_live_in_job_storage(self):
+        from test_windows_link_check import job_block
+
+        for job in ("cmocka-link", "rust-tier2-windows-wine", "rust-tier2-macos-build"):
+            with self.subTest(job=job):
+                steps = job_block(job).split("\n      - ")
+                link, = (step for step in steps if "ci/cmocka_link_check.py --alias" in step)
+                self.assertIn("\n          UV_CACHE_DIR: ${{ runner.temp }}/uv-cmocka-tools\n", link)
+                self.assertIn("\n          UV_LINK_MODE: copy\n", link)
+
     def test_both_cmocka_aliases_are_independent_selected_jobs(self):
         from test_windows_link_check import job_block
 
