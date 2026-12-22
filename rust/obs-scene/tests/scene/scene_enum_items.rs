@@ -17,6 +17,7 @@ enum Call {
     Addref(u32),
     Release(u32),
     Removed(u32),
+    Generation,
     Visit(u32),
 }
 
@@ -37,6 +38,7 @@ struct State {
     other: Vec<u32>,
     refs: BTreeMap<u32, i32>,
     removed: Vec<u32>,
+    generation: i64,
     depth: i32,
     calls: Vec<Call>,
     seen: Vec<Seen>,
@@ -56,12 +58,14 @@ impl State {
     fn remove(&mut self, item: u32) {
         self.removed.push(item);
         self.list.retain(|&i| i != item);
+        self.generation += 1;
         *self.refs.entry(item).or_default() -= 1;
     }
 
     /// Into another scene (a group), keeping its reference.
     fn reparent(&mut self, item: u32) {
         self.list.retain(|&i| i != item);
+        self.generation += 1;
         self.other.push(item);
     }
 
@@ -138,6 +142,11 @@ impl Walk for Model {
         self.state.removed.contains(&item)
     }
 
+    fn generation(&mut self) -> i64 {
+        self.state.calls.push(Call::Generation);
+        self.state.generation
+    }
+
     fn visit(&mut self, item: u32) -> bool {
         self.state.calls.push(Call::Visit(item));
         let index = self.state.seen.len();
@@ -163,7 +172,10 @@ fn null_scene_or_callback_calls_nothing() {
 fn empty_scene_calls_nothing() {
     let state = walk(&[]);
     assert!(state.seen.is_empty());
-    assert_eq!(state.calls, [Call::Lock, Call::First, Call::Unlock]);
+    assert_eq!(
+        state.calls,
+        [Call::Lock, Call::First, Call::Generation, Call::Unlock]
+    );
     assert_eq!(state.depth, 0);
 }
 
@@ -279,8 +291,8 @@ fn has_item_walks_the_list() {
 }
 
 /// The original's steps in order: lock; the snapshot (first item, then each
-/// item's reference before its link is read); per item the membership walk,
-/// the removed flag and the visit; every release in snapshot order; unlock.
+/// item's reference before its link is read); per item the removed flag, the
+/// visit and the generation after it; every release in snapshot order; unlock.
 #[test]
 fn call_order() {
     let state = Model::new(&[1, 2], |state, index, _| {
@@ -299,17 +311,36 @@ fn call_order() {
             Call::Next(1),
             Call::Addref(2),
             Call::Next(2),
-            Call::First,
+            Call::Generation,
             Call::Removed(1),
             Call::Visit(1),
-            Call::First,
-            Call::Next(1),
+            Call::Generation,
             Call::Removed(2),
             Call::Release(1),
             Call::Release(2),
             Call::Unlock,
         ]
     );
+}
+
+/// Once an item left the scene, the list decides again for every later item,
+/// also after a callback that changes nothing, and an item that left and came
+/// back is visited.
+#[test]
+fn a_changed_scene_is_walked_again() {
+    let state = Model::new(&[1, 2, 3, 4], |state, index, _| {
+        if index == 0 {
+            state.reparent(2);
+            state.reparent(4);
+            state.other.retain(|&i| i != 4);
+            state.list.push(4);
+        }
+        true
+    })
+    .run();
+    assert_eq!(state.visits(), [1, 3, 4]);
+    let firsts = state.calls.iter().filter(|&&c| c == Call::First).count();
+    assert_eq!(firsts, 4, "the snapshot, then items 2, 3 and 4");
 }
 
 /// A scene of `len` items that only counts link reads, so that neither the
@@ -341,6 +372,10 @@ impl Walk for Counting {
 
     fn removed(&mut self, _: usize) -> bool {
         false
+    }
+
+    fn generation(&mut self) -> i64 {
+        0
     }
 
     fn visit(&mut self, item: usize) -> bool {

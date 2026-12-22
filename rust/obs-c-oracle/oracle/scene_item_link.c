@@ -202,8 +202,11 @@ static bool states_equal(const struct sil_state *x, const struct sil_state *y)
 	return true;
 }
 
-/* Runs the script, a snapshot after each step; returns the steps run. */
-static unsigned run(struct sil_state *states, detach_fn detach, attach_fn attach, const struct sil_script *script)
+/* Runs the script, a snapshot after each step; returns the steps run.
+ * `untracked` is set when an item left a scene whose list generation stayed
+ * the same (#7448). */
+static unsigned run(struct sil_state *states, detach_fn detach, attach_fn attach, const struct sil_script *script,
+		    bool *untracked)
 {
 	struct sil_world *w = calloc(1, sizeof(*w));
 	if (!w)
@@ -220,6 +223,8 @@ static unsigned run(struct sil_state *states, detach_fn detach, attach_fn attach
 	unsigned done = 0;
 	for (; done < steps; done++) {
 		struct obs_scene_item *item = pick_item(w, script->item[done] % SIL_ITEMS);
+		struct obs_scene *left = item->parent;
+		long generation = left ? left->list_generation : 0;
 		if (script->op[done] == 0) {
 			if (!item->prev && !item->parent)
 				break;
@@ -228,6 +233,8 @@ static unsigned run(struct sil_state *states, detach_fn detach, attach_fn attach
 			struct obs_scene *scene = pick_scene(w, script->scene[done] % SIL_SCENES);
 			attach(scene, item, pick_item(w, script->after[done]));
 		}
+		if (left && left != item->parent && left->list_generation == generation)
+			*untracked = true;
 		snapshot(w, &states[done]);
 	}
 	free(w);
@@ -235,15 +242,16 @@ static unsigned run(struct sil_state *states, detach_fn detach, attach_fn attach
 }
 
 /* 1 when the runs differ. */
-static unsigned compare(detach_fn detach, attach_fn attach, const struct sil_script *script)
+static unsigned compare(detach_fn detach, attach_fn attach, const struct sil_script *script, bool *untracked)
 {
 	struct sil_state expected[SIL_STEPS];
 	struct sil_state actual[SIL_STEPS];
 	memset(expected, 0, sizeof(expected));
 	memset(actual, 0, sizeof(actual));
 
-	unsigned a = run(expected, oracle_scene_item_detach, oracle_scene_item_attach, script);
-	unsigned b = run(actual, detach, attach, script);
+	bool ignored = false;
+	unsigned a = run(expected, oracle_scene_item_detach, oracle_scene_item_attach, script, &ignored);
+	unsigned b = run(actual, detach, attach, script, untracked);
 	if (a != b)
 		return 1;
 	for (unsigned k = 0; k < a; k++)
@@ -252,10 +260,13 @@ static unsigned compare(detach_fn detach, attach_fn attach, const struct sil_scr
 	return 0;
 }
 
-/* The originals against the Rust exports. */
+/* The originals against the Rust exports; bit 1 when the exports took an item
+ * out of a scene without a new list generation. */
 unsigned oracle_scene_item_link_probe(detach_fn detach, attach_fn attach, const struct sil_script *script)
 {
-	return compare(detach, attach, script);
+	bool untracked = false;
+	unsigned result = compare(detach, attach, script, &untracked);
+	return result | (untracked ? 2 : 0);
 }
 
 unsigned oracle_scene_item_link_mutants(void)
@@ -269,7 +280,8 @@ unsigned oracle_scene_item_link_mutant_probe(unsigned index, const struct sil_sc
 	if (index >= M_COUNT)
 		return 0;
 	current_mutant = (int)index;
-	unsigned result = compare(mutant_detach, mutant_attach, script);
+	bool ignored = false;
+	unsigned result = compare(mutant_detach, mutant_attach, script, &ignored);
 	current_mutant = -1;
 	return result;
 }

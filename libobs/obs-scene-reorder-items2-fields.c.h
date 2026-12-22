@@ -148,7 +148,7 @@ void obs_scene_reorder_items2_set_next(obs_sceneitem_t *item, obs_sceneitem_t *n
 
 void obs_scene_reorder_items2_set_parent(obs_sceneitem_t *item, obs_scene_t *scene)
 {
-	item->parent = scene;
+	obs_scene_item_change_parent(item, scene);
 }
 
 void obs_scene_reorder_items2_move_active_child(obs_scene_t *from, obs_scene_t *to, obs_sceneitem_t *item)

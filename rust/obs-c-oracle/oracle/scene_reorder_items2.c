@@ -569,7 +569,9 @@ static void link_last(struct obs_scene *scene, struct obs_scene_item *item)
 		scene->first_item = item;
 }
 
-static void run(struct ri_log *log, reorder_fn fn, const struct ri_script *s)
+/* `untracked` is set when an item left a scene whose list generation stayed the
+ * same (#7448). */
+static void run(struct ri_log *log, reorder_fn fn, const struct ri_script *s, bool *untracked)
 {
 	/* Large, so on the heap; each run has its own (tests run in parallel). */
 	struct obs_scene *scenes = calloc(RI_SCENES, sizeof(*scenes));
@@ -596,6 +598,9 @@ static void run(struct ri_log *log, reorder_fn fn, const struct ri_script *s)
 	link_last(&scenes[0], &items[ITEM_GROUP1]);
 	link_last(&scenes[1], &items[4]);
 	link_last(&scenes[2], &items[5]);
+	struct obs_scene *parents[RI_ITEMS];
+	for (unsigned i = 0; i < RI_ITEMS; i++)
+		parents[i] = items[i].parent;
 
 	uint32_t length = s->length < RI_ORDER_MAX ? s->length : RI_ORDER_MAX;
 	for (uint32_t i = 0; i < length; i++) {
@@ -614,6 +619,11 @@ static void run(struct ri_log *log, reorder_fn fn, const struct ri_script *s)
 	for (unsigned i = 0; i < RI_SCENES; i++)
 		record(OP_FIRST, &scenes[i], scenes[i].first_item, NULL, state.depth[i]);
 	record(OP_RESULT, NULL, NULL, NULL, result);
+
+	for (unsigned i = 0; i < RI_ITEMS; i++) {
+		if (items[i].parent != parents[i] && parents[i]->list_generation == 0)
+			*untracked = true;
+	}
 
 	current_run = NULL;
 	free(order);
@@ -639,13 +649,14 @@ static bool logs_equal(const struct ri_log *x, const struct ri_log *y)
 }
 
 /* Bit 0: the logs differ; bit 1: a log overflowed. */
-static unsigned compare(reorder_fn expected, reorder_fn actual, const struct ri_script *s)
+static unsigned compare(reorder_fn expected, reorder_fn actual, const struct ri_script *s, bool *untracked)
 {
 	struct ri_log *logs = calloc(2, sizeof(*logs));
 	if (!logs)
 		abort();
-	run(&logs[0], expected, s);
-	run(&logs[1], actual, s);
+	bool ignored = false;
+	run(&logs[0], expected, s, &ignored);
+	run(&logs[1], actual, s, untracked);
 	unsigned result = 0;
 	if (logs[0].count > RI_LOG_MAX || logs[1].count > RI_LOG_MAX)
 		result |= 2;
@@ -655,10 +666,13 @@ static unsigned compare(reorder_fn expected, reorder_fn actual, const struct ri_
 	return result;
 }
 
-/* The original against `actual`, the Rust export. */
+/* The original against `actual`, the Rust export; bit 2 when the export took an
+ * item out of a scene without a new list generation. */
 unsigned oracle_scene_reorder_items2_probe(reorder_fn actual, const struct ri_script *script)
 {
-	return compare(oracle_obs_scene_reorder_items2, actual, script);
+	bool untracked = false;
+	unsigned result = compare(oracle_obs_scene_reorder_items2, actual, script, &untracked);
+	return result | (untracked ? 4 : 0);
 }
 
 unsigned oracle_scene_reorder_items2_mutants(void)
@@ -672,7 +686,8 @@ unsigned oracle_scene_reorder_items2_mutant_probe(unsigned index, const struct r
 	if (index >= RI_MUTANTS)
 		return 0;
 	current_shape = &shapes[index];
-	unsigned result = compare(oracle_obs_scene_reorder_items2, mutant, script);
+	bool ignored = false;
+	unsigned result = compare(oracle_obs_scene_reorder_items2, mutant, script, &ignored);
 	current_shape = NULL;
 	return result;
 }

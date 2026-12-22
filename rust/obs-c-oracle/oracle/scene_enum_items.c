@@ -224,7 +224,9 @@ static void sei_rec_release(obs_sceneitem_t *item)
 #define obs_scene_enum_items_addref sei_adapter_addref
 #define obs_scene_enum_items_release sei_adapter_release
 #define obs_scene_enum_items_removed sei_adapter_removed
+#define obs_scene_enum_items_generation sei_adapter_generation
 #include "libobs/obs-scene-enum-items-fields.c.h"
+#undef obs_scene_enum_items_generation
 #undef obs_scene_enum_items_removed
 #undef obs_scene_enum_items_release
 #undef obs_scene_enum_items_addref
@@ -369,6 +371,7 @@ static const struct oracle_scene_enum_ops sei_ops = {
 	.addref = sei_adapter_addref,
 	.release = sei_adapter_release,
 	.removed = sei_adapter_removed,
+	.generation = sei_adapter_generation,
 };
 
 static const struct oracle_scene_enum_ops *current_ops(void)
@@ -389,6 +392,7 @@ obs_sceneitem_t *obs_scene_enum_items_next(obs_sceneitem_t *item);
 void obs_scene_enum_items_addref(obs_sceneitem_t *item);
 void obs_scene_enum_items_release(obs_sceneitem_t *item);
 bool obs_scene_enum_items_removed(obs_sceneitem_t *item);
+int64_t obs_scene_enum_items_generation(obs_scene_t *scene);
 
 void obs_scene_enum_items_lock(obs_scene_t *scene)
 {
@@ -436,6 +440,13 @@ bool obs_scene_enum_items_removed(obs_sceneitem_t *item)
 	return ops ? ops->removed(item) : false;
 }
 
+int64_t obs_scene_enum_items_generation(obs_scene_t *scene)
+{
+	static SEI_TLS int64_t changing;
+	const struct oracle_scene_enum_ops *ops = current_ops();
+	return ops && ops->generation ? ops->generation(scene) : ++changing;
+}
+
 /* The probe's scenes. */
 static bool listed_in(struct obs_scene *scene, struct obs_scene_item *item)
 {
@@ -452,7 +463,8 @@ static void unlink_item(struct obs_scene *scene, struct obs_scene_item *item)
 		item->next->prev = item->prev;
 	item->prev = NULL;
 	item->next = NULL;
-	item->parent = NULL;
+	/* As the production detach does (obs-scenes-item-link-fields.c.h). */
+	obs_scene_item_change_parent(item, NULL);
 }
 
 static void link_last(struct obs_scene *scene, struct obs_scene_item *item)

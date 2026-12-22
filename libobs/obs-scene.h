@@ -18,6 +18,7 @@
 #pragma once
 
 #include "obs.h"
+#include "util/threading.h"
 #include "graphics/matrix4.h"
 #include "obs-scene-audio-actions.h"
 #include "obs-scene-crop.h"
@@ -119,7 +120,23 @@ struct obs_scene {
 	pthread_mutex_t video_mutex;
 	pthread_mutex_t audio_mutex;
 	struct obs_scene_item *first_item;
+
+	/* Changes whenever an item leaves the list of first_item, so that
+	 * obs_scene_enum_items() knows its snapshot still holds only items of
+	 * this scene (#7448). Written and compared under the scene's lock.
+	 * Atomic: obs_scene_reorder_items2() takes items out of a group's scene
+	 * under the lock of the scene that shows the group. */
+	volatile long list_generation;
 };
+
+/* item->parent = parent, for the adapters of the paths that move items. The
+ * scene the item leaves, if any, gets a new list generation. */
+static inline void obs_scene_item_change_parent(struct obs_scene_item *item, struct obs_scene *parent)
+{
+	if (item->parent && item->parent != parent)
+		os_atomic_inc_long(&item->parent->list_generation);
+	item->parent = parent;
+}
 
 /* Scene item crop arithmetic for obs-scene.c, here so that
  * test_scene_crop_steps can build it on its own with UBSan. The size, the

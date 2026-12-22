@@ -17,6 +17,7 @@ obs_sceneitem_t *obs_scene_enum_items_next(obs_sceneitem_t *item);
 void obs_scene_enum_items_addref(obs_sceneitem_t *item);
 void obs_scene_enum_items_release(obs_sceneitem_t *item);
 bool obs_scene_enum_items_removed(obs_sceneitem_t *item);
+int64_t obs_scene_enum_items_generation(obs_scene_t *scene);
 
 void obs_scene_enum_items_lock(obs_scene_t *scene)
 {
@@ -51,4 +52,9 @@ void obs_scene_enum_items_release(obs_sceneitem_t *item)
 bool obs_scene_enum_items_removed(obs_sceneitem_t *item)
 {
 	return item->removed;
+}
+
+int64_t obs_scene_enum_items_generation(obs_scene_t *scene)
+{
+	return os_atomic_load_long(&scene->list_generation);
 }
