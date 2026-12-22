@@ -4047,6 +4047,8 @@ area.
   eligibility or capacity stays hosted. Default off. *Linux CI*, 2026-11-19.
   Issue [#4896](https://github.com/obs-rust/obs-studio/issues/4896).
 
+- **Fewer scene collection saves while editing.** Changes to scenes, sources and filters within half a second are written to disk once instead of once each, so quick edits no longer stop the window for a save every time. Closing OBS and switching, copying or exporting a scene collection still save at once. Issue [#7457](https://github.com/obs-rust/obs-studio/issues/7457).
+
 - **Dated conversion tracker.** The README shows the libobs Rust percentage,
   source date and refresh workflow status beside the conversion graph, making
   a stalled tracker visible. *All*, 2026-11-08.

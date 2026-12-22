@@ -1493,36 +1493,41 @@ retryScene:
 
 void OBSBasic::SaveProjectNow()
 {
-	if (disableSaving) {
+	if (!projectSaveSchedule.SaveNow(disableSaving)) {
 		return;
 	}
 
-	projectChanged = true;
-	SaveProjectDeferred();
+	projectSaveTimer->stop();
+	SaveCurrentProject();
 }
 
 void OBSBasic::SaveProject()
 {
-	if (disableSaving) {
-		return;
-	}
-
-	projectChanged = true;
-	QMetaObject::invokeMethod(this, &OBSBasic::SaveProjectDeferred, Qt::QueuedConnection);
+	/* Plugins and scripts call this from other threads (obs_frontend_save()),
+	 * where the timer cannot be started. */
+	QMetaObject::invokeMethod(this, [this]() {
+		if (projectSaveSchedule.Request(disableSaving)) {
+			projectSaveTimer->start();
+		}
+	});
 }
 
 void OBSBasic::SaveProjectDeferred()
 {
-	if (disableSaving) {
-		return;
+	switch (projectSaveSchedule.Expired(disableSaving)) {
+	case ProjectSaveSchedule::Action::Save:
+		SaveCurrentProject();
+		break;
+	case ProjectSaveSchedule::Action::Wait:
+		projectSaveTimer->start();
+		break;
+	case ProjectSaveSchedule::Action::None:
+		break;
 	}
+}
 
-	if (!projectChanged) {
-		return;
-	}
-
-	projectChanged = false;
-
+void OBSBasic::SaveCurrentProject()
+{
 	try {
 		OBS::SceneCollection &currentCollection = GetCurrentSceneCollection();
 
