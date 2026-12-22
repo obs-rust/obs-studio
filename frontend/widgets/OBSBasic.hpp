@@ -1211,8 +1211,10 @@ private:
 	obs_sceneitem_t *portraitMirrorItem = nullptr;
 	CanvasOrientation portraitCompanionOrientation = CanvasOrientation::Portrait;
 	QPointer<OBSQTDisplay> portraitPreview;
+	QPointer<QPushButton> portraitRecordButton;
 	QPointer<QCheckBox> portraitEnableCheck;
-	QPointer<QCheckBox> portraitRecordCheck;
+	QPointer<QCheckBox> portraitRecordWithStreamCheck;
+	QPointer<QCheckBox> portraitRecordWithRecordCheck;
 	QPointer<QComboBox> portraitFitCombo;
 	QPointer<QLabel> portraitInfoLabel;
 
@@ -1237,7 +1239,13 @@ public:
 	CanvasOrientation GetPortraitCompanionOrientation() const noexcept { return portraitCompanionOrientation; }
 	void SetPortraitCanvasEnabled(bool enabled);
 	void SetPortraitFitMode(PortraitFitMode mode);
-	void SetPortraitSimultaneousRecording(bool enabled);
+	void SetPortraitRecordWithMainStream(bool enabled);
+	void SetPortraitRecordWithMainRecord(bool enabled);
+	void ToggleCompanionRecording();
+	void OnCompanionRecordingStarted(obs_output_t *output, bool linked);
+	void OnCompanionRecordingStopped(obs_output_t *stoppingOutput, int code, const QString &last_error);
+	void OnCompanionRecordingFailed(const QString &reason);
+	void OnCompanionRecordingPaused(bool paused);
 	void UpdatePortraitCanvasDockUI();
 
 public slots:

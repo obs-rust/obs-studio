@@ -13,7 +13,8 @@ int main()
 	// Landscape desktop main (1920x1080) -> Portrait mobile companion (1080x1920).
 	PortraitCanvasConfig defaults;
 	assert(!defaults.enabled);
-	assert(defaults.simultaneousRecording);
+	assert(defaults.recordWithMainRecord);
+	assert(!defaults.recordWithMainStream);
 	assert(defaults.fitMode == PortraitFitMode::Fill);
 
 	CompanionCanvasDimensions portrait = CompanionDimensionsFromMain(1920, 1080, 1920, 1080, defaults);
@@ -84,5 +85,122 @@ int main()
 	assert(PortraitFitModeFromSaved(1) == PortraitFitMode::Fit);
 	assert(PortraitFitModeFromSaved(-1) == PortraitFitMode::Fill);
 	assert(PortraitFitModeFromSaved(99) == PortraitFitMode::Fill);
+
+	// Legacy SimultaneousRecording -> recordWithMainRecord migration (#7469).
+	assert(MigratePortraitRecordWithMainRecord(false, false, false, false) == true);
+	assert(MigratePortraitRecordWithMainRecord(false, true, true, false) == false);
+	assert(MigratePortraitRecordWithMainRecord(false, false, true, true) == true);
+	assert(MigratePortraitRecordWithMainRecord(true, false, true, true) == false);
+	assert(MigratePortraitRecordWithMainRecord(true, true, true, false) == true);
+
+	// Standalone vertical recording path builder when Main is not recording (#7469).
+	assert(CompanionStandaloneRecordingPath("/home/user/Videos", "2026-12-21_21-00-00", "mkv",
+						CanvasOrientation::Portrait) ==
+	       "/home/user/Videos/2026-12-21_21-00-00_portrait.mkv");
+	assert(CompanionStandaloneRecordingPath("/home/user/Videos/", "clip", ".mp4", CanvasOrientation::Portrait) ==
+	       "/home/user/Videos/clip_portrait.mp4");
+	assert(CompanionStandaloneRecordingPath("C:\\Users\\a\\Videos\\", "clip", "mov",
+						CanvasOrientation::Landscape) ==
+	       "C:\\Users\\a\\Videos\\clip_landscape.mov");
+	assert(CompanionStandaloneRecordingPath("C:\\Users\\a\\Videos", "clip", "", CanvasOrientation::Portrait) ==
+	       "C:\\Users\\a\\Videos\\clip_portrait");
+	assert(CompanionStandaloneRecordingPath("", "clip", "mkv", CanvasOrientation::Portrait).empty());
+	assert(CompanionStandaloneRecordingPath("/home/user/Videos", "", "mkv", CanvasOrientation::Portrait).empty());
+
+	// Linked recording ownership state machine (#7469).
+	{
+		// Case 1: Record vertical when streaming main.
+		PortraitCanvasConfig cfg;
+		cfg.enabled = true;
+		cfg.recordWithMainStream = true;
+		cfg.recordWithMainRecord = false;
+		CompanionRecordState state;
+
+		assert(!state.IsLinked());
+		assert(state.OnMainStreamStart(cfg));
+		state.MarkStarted();
+		assert(state.active);
+		assert(state.IsLinked());
+		// Main record disabled -> no-op.
+		assert(!state.OnMainRecordStart(cfg));
+		assert(!state.OnMainRecordStop());
+		// Main stream stop stops linked vertical recording.
+		assert(state.OnMainStreamStop());
+		state.Reset();
+		assert(!state.active);
+		assert(!state.IsLinked());
+	}
+	{
+		// Case 2: Overlapping stream + record links keep vertical alive until last link stops.
+		PortraitCanvasConfig cfg;
+		cfg.enabled = true;
+		cfg.recordWithMainStream = true;
+		cfg.recordWithMainRecord = true;
+		CompanionRecordState state;
+
+		assert(state.OnMainStreamStart(cfg));
+		state.MarkStarted();
+		// Main recording starts mid-stream -> already active, do not restart.
+		assert(!state.OnMainRecordStart(cfg));
+		assert(state.IsLinked());
+		// Main recording stops while stream is still live -> keep vertical recording alive.
+		assert(!state.OnMainRecordStop());
+		assert(state.active);
+		assert(state.IsLinked());
+		// Main stream stops -> now stop vertical recording.
+		assert(state.OnMainStreamStop());
+		state.Reset();
+		assert(!state.active);
+	}
+	{
+		// Case 3: Manual vertical recording survives linked main stream & record stops.
+		PortraitCanvasConfig cfg;
+		cfg.enabled = true;
+		cfg.recordWithMainStream = true;
+		cfg.recordWithMainRecord = true;
+		CompanionRecordState state;
+
+		assert(state.OnManualStart(cfg));
+		state.MarkStarted();
+		assert(!state.IsLinked());
+		assert(!state.OnMainStreamStart(cfg));
+		assert(!state.OnMainRecordStart(cfg));
+		assert(!state.OnMainRecordStop());
+		assert(!state.OnMainStreamStop());
+		assert(state.active);
+		state.Reset();
+		assert(!state.active);
+	}
+	{
+		// Case 4: Failed start rolls back trigger ownership cleanly.
+		PortraitCanvasConfig cfg;
+		cfg.enabled = true;
+		cfg.recordWithMainStream = true;
+		CompanionRecordState state;
+
+		assert(state.OnMainStreamStart(cfg));
+		state.MarkStartFailed(CompanionRecordTrigger::LinkedMainStream);
+		assert(!state.active);
+		assert(!state.linkedByMainStream);
+		assert(!state.OnMainStreamStop());
+	}
+	{
+		// Case 5: Disabled companion canvas never triggers recording.
+		PortraitCanvasConfig cfg;
+		cfg.enabled = false;
+		cfg.recordWithMainStream = true;
+		cfg.recordWithMainRecord = true;
+		CompanionRecordState state;
+
+		assert(!state.OnManualStart(cfg));
+		assert(!state.OnMainStreamStart(cfg));
+		assert(!state.OnMainRecordStart(cfg));
+	}
+
+	// Dual status bar companion record timer formatting (#7469).
+	assert(FormatCompanionRecordTime(0, false, false) == "00:00:00");
+	assert(FormatCompanionRecordTime(2538, false, true) == "00:42:18 (Linked)");
+	assert(FormatCompanionRecordTime(65, true, false) == "00:01:05 (PAUSED)");
+	assert(FormatCompanionRecordTime(65, true, true) == "00:01:05 (PAUSED, Linked)");
 	return 0;
 }

@@ -659,25 +659,33 @@ static void OBSStopCompanionRecording(void *data, calldata_t *params)
 	BasicOutputHandler *output = static_cast<BasicOutputHandler *>(data);
 	int code = static_cast<int>(calldata_int(params, "code"));
 	const char *last_error = calldata_string(params, "last_error");
+	obs_output_t *stoppingOutput = static_cast<obs_output_t *>(calldata_ptr(params, "output"));
 
-	output->companionRecordingActive = false;
-	if (code != OBS_OUTPUT_SUCCESS) {
-		blog(LOG_WARNING, "Companion portrait/landscape recording stopped with code %d: %s", code,
-		     last_error ? last_error : "unknown error");
-	} else if (!output->companionRecordingPath.empty()) {
-		blog(LOG_INFO, "Companion portrait/landscape recording saved to '%s'",
-		     output->companionRecordingPath.c_str());
-	}
 	if (output->main) {
-		QMetaObject::invokeMethod(output->main, [m = output->main]() { m->UpdatePortraitCanvasDockUI(); });
+		const QString errStr = QString::fromUtf8(last_error ? last_error : "");
+		OBSWeakOutput weakStopping = stoppingOutput ? OBSGetWeakRef(stoppingOutput) : OBSWeakOutput{};
+		QMetaObject::invokeMethod(
+			output->main,
+			[m = output->main, weakStopping, code, errStr]() {
+				OBSOutput strongStopping = OBSGetStrongRef(weakStopping);
+				m->OnCompanionRecordingStopped(strongStopping, code, errStr);
+			},
+			Qt::QueuedConnection);
 	}
 }
 
-static obs_encoder_t *CreateCompanionVideoEncoder(obs_output_t *fileOutput, video_t *companionVideo)
+static obs_encoder_t *CreateCompanionVideoEncoder(obs_output_t *fileOutput, obs_output_t *streamOutput,
+						  video_t *companionVideo)
 {
-	obs_encoder_t *mainVideoEnc = fileOutput ? obs_output_get_video_encoder(fileOutput) : nullptr;
-	const char *videoEncId = mainVideoEnc ? obs_encoder_get_id(mainVideoEnc) : "obs_x264";
-	OBSDataAutoRelease videoSettings = mainVideoEnc ? obs_encoder_get_settings(mainVideoEnc) : obs_data_create();
+	obs_encoder_t *refEnc = nullptr;
+	if (fileOutput && obs_output_active(fileOutput)) {
+		refEnc = obs_output_get_video_encoder(fileOutput);
+	}
+	if (!refEnc && streamOutput && obs_output_active(streamOutput)) {
+		refEnc = obs_output_get_video_encoder(streamOutput);
+	}
+	const char *videoEncId = refEnc ? obs_encoder_get_id(refEnc) : "obs_x264";
+	OBSDataAutoRelease videoSettings = refEnc ? obs_encoder_get_settings(refEnc) : obs_data_create();
 
 	obs_encoder_t *enc = obs_video_encoder_create(videoEncId, "companion_canvas_video_rec", videoSettings, nullptr);
 	if (!enc && strcmp(videoEncId, "obs_x264") != 0) {
@@ -697,7 +705,7 @@ static obs_data_t *BuildCompanionOutputSettings(obs_output_t *fileOutput, const 
 {
 	obs_data_t *outSettings = obs_data_create();
 	obs_data_set_string(outSettings, "path", targetPath.c_str());
-	if (!fileOutput) {
+	if (!fileOutput || !obs_output_active(fileOutput)) {
 		return outSettings;
 	}
 	OBSDataAutoRelease mainSettings = obs_output_get_settings(fileOutput);
@@ -712,7 +720,7 @@ static void AttachCompanionAudioEncoders(obs_output_t *fileOutput, obs_output_t 
 					 OBSEncoderAutoRelease &fallbackAudio)
 {
 	size_t attachedAudio = 0;
-	if (fileOutput) {
+	if (fileOutput && obs_output_active(fileOutput)) {
 		for (size_t i = 0; i < MAX_AUDIO_MIXES; i++) {
 			obs_encoder_t *aenc = obs_output_get_audio_encoder(fileOutput, i);
 			if (aenc) {
@@ -730,11 +738,40 @@ static void AttachCompanionAudioEncoders(obs_output_t *fileOutput, obs_output_t 
 	}
 }
 
-static const char *ResolveCompanionOutputId(obs_output_t *fileOutput)
+static bool CompanionUsesAdvancedOutput(config_t *config)
 {
-	const char *mainOutId = fileOutput ? obs_output_get_id(fileOutput) : nullptr;
-	if (mainOutId && strcmp(mainOutId, "ffmpeg_output") != 0) {
-		return mainOutId;
+	const char *mode = config_get_string(config, "Output", "Mode");
+	return mode && astrcmpi(mode, "Advanced") == 0;
+}
+
+static bool CompanionUsesFFmpegRecording(config_t *config)
+{
+	const char *type = config_get_string(config, "AdvOut", "RecType");
+	return type && astrcmpi(type, "FFmpeg") == 0;
+}
+
+static const char *ResolveCompanionOutputId(OBSBasic *main, obs_output_t *fileOutput)
+{
+	if (fileOutput && obs_output_active(fileOutput)) {
+		const char *mainOutId = obs_output_get_id(fileOutput);
+		if (mainOutId && strcmp(mainOutId, "ffmpeg_output") != 0) {
+			return mainOutId;
+		}
+	}
+	config_t *config = main ? main->Config() : nullptr;
+	if (!config) {
+		return "ffmpeg_muxer";
+	}
+	const bool adv = CompanionUsesAdvancedOutput(config);
+	if (adv && CompanionUsesFFmpegRecording(config)) {
+		return "ffmpeg_muxer";
+	}
+	const char *fmt = config_get_string(config, adv ? "AdvOut" : "SimpleOutput", "RecFormat2");
+	if (fmt && strcmp(fmt, "hybrid_mp4") == 0) {
+		return "mp4_output";
+	}
+	if (fmt && strcmp(fmt, "hybrid_mov") == 0) {
+		return "mov_output";
 	}
 	return "ffmpeg_muxer";
 }
@@ -745,40 +782,158 @@ static video_t *ResolveCompanionVideo(OBSBasic *main)
 		return nullptr;
 	}
 	PortraitCanvasConfig cfg = main->GetPortraitCanvasConfig();
-	if (!cfg.enabled || !cfg.simultaneousRecording) {
+	if (!cfg.enabled) {
 		return nullptr;
 	}
 	OBSCanvas canvas = main->GetPortraitCanvas();
 	return canvas ? obs_canvas_get_video(canvas) : nullptr;
 }
 
-bool BasicOutputHandler::StartCompanionRecording(const std::string &mainPath)
+struct CompanionRecordingKeys {
+	const char *section;
+	const char *path;
+	const char *format;
+	const char *noSpace;
+	bool ffmpeg;
+};
+
+static CompanionRecordingKeys CompanionPathKeys(config_t *config)
 {
-	companionRecordingPath.clear();
-	video_t *companionVideo = mainPath.empty() ? nullptr : ResolveCompanionVideo(main);
-	if (!companionVideo) {
+	if (!CompanionUsesAdvancedOutput(config)) {
+		return {"SimpleOutput", "FilePath", "RecFormat2", "FileNameWithoutSpace", false};
+	}
+	if (CompanionUsesFFmpegRecording(config)) {
+		return {"AdvOut", "FFFilePath", "FFExtension", "FFFileNameWithoutSpace", true};
+	}
+	return {"AdvOut", "RecFilePath", "RecFormat2", "RecFileNameWithoutSpace", false};
+}
+
+static std::string ResolveStandaloneCompanionRecordingPath(OBSBasic *main, CanvasOrientation orient,
+							   std::string &reservedPath)
+{
+	if (!main || !main->Config()) {
+		return {};
+	}
+
+	config_t *config = main->Config();
+	const auto keys = CompanionPathKeys(config);
+	const char *dir = config_get_string(config, keys.section, keys.path);
+	const char *container = config_get_string(config, keys.section, keys.format);
+	const bool noSpace = config_get_bool(config, keys.section, keys.noSpace);
+
+	if (!dir || !*dir) {
+		return {};
+	}
+	if (!container || !*container) {
+		container = "mkv";
+	}
+	if (!keys.ffmpeg && config_get_bool(config, "Video", "AutoRemux") && strcmp(container, "mp4") == 0) {
+		container = "mkv";
+	}
+
+	const char *filenameFormat = config_get_string(main->Config(), "Output", "FilenameFormatting");
+	const bool overwrite = config_get_bool(main->Config(), "Output", "OverwriteIfExists");
+	std::string fmt = GetFormatString(filenameFormat, nullptr, nullptr);
+	fmt += (orient == CanvasOrientation::Landscape) ? "_landscape" : "_portrait";
+
+	bool reserved = false;
+	std::string dst = GetOutputFilename(dir, container, noSpace, overwrite, fmt.c_str(), &reserved);
+	reservedPath = reserved ? dst : std::string();
+	return dst;
+}
+
+bool BasicOutputHandler::StartCompanionRecording(const std::string &mainPath, CompanionRecordTrigger trigger)
+{
+	if (!main) {
 		return false;
 	}
 
-	StopCompanionRecording(true);
+	const PortraitCanvasConfig cfg = main->GetPortraitCanvasConfig();
+	bool shouldStart = false;
+	switch (trigger) {
+	case CompanionRecordTrigger::Manual:
+		shouldStart = companionRecordState.OnManualStart(cfg);
+		break;
+	case CompanionRecordTrigger::LinkedMainStream:
+		shouldStart = companionRecordState.OnMainStreamStart(cfg);
+		break;
+	case CompanionRecordTrigger::LinkedMainRecord:
+		shouldStart = companionRecordState.OnMainRecordStart(cfg);
+		break;
+	case CompanionRecordTrigger::None:
+		return false;
+	}
+
+	if (!shouldStart) {
+		main->UpdatePortraitCanvasDockUI();
+		return false;
+	}
+
+	/* Reject overlapping starts while a prior companion recording is still
+	 * asynchronously flushing to disk (#7469). */
+	if (CompanionRecordingActive()) {
+		companionRecordState.MarkStartFailed(trigger);
+		main->UpdatePortraitCanvasDockUI();
+		return false;
+	}
+
+	video_t *companionVideo = ResolveCompanionVideo(main);
+	if (!companionVideo) {
+		companionRecordState.MarkStartFailed(trigger);
+		return false;
+	}
+
+	/* Ensure main outputs/encoders are initialized before Active() becomes
+	 * true, matching StartVirtualCam() (#7469). */
+	if (!Active()) {
+		SetupOutputs();
+	}
 
 	const CanvasOrientation orient = main->GetPortraitCompanionOrientation();
-	const std::string targetPath = CompanionRecordingPath(mainPath, orient);
+	reservedCompanionRecordingPath.clear();
+	std::string targetPath;
+	if (!mainPath.empty()) {
+		targetPath = CompanionRecordingPath(mainPath, orient);
+	} else {
+		targetPath = ResolveStandaloneCompanionRecordingPath(main, orient, reservedCompanionRecordingPath);
+	}
 	if (targetPath.empty()) {
+		companionRecordState.MarkStartFailed(trigger);
+		blog(LOG_WARNING, "Companion recording failed: output path is not configured");
+		main->OnCompanionRecordingFailed(QTStr("Basic.PortraitCanvas.RecordPathInvalid"));
 		return false;
 	}
 
-	companionVideoEncoder = CreateCompanionVideoEncoder(fileOutput, companionVideo);
+	return StartCompanionFileOutput(targetPath, companionVideo, orient, trigger);
+}
+
+bool BasicOutputHandler::StartCompanionFileOutput(const std::string &targetPath, video_t *companionVideo,
+						  CanvasOrientation orient, CompanionRecordTrigger trigger)
+{
+	OBSOutputAutoRelease activeStream = StreamingOutput();
+	companionVideoEncoder = CreateCompanionVideoEncoder(fileOutput, activeStream, companionVideo);
 	if (!companionVideoEncoder) {
+		if (!reservedCompanionRecordingPath.empty()) {
+			output_filename_release(reservedCompanionRecordingPath.c_str());
+			reservedCompanionRecordingPath.clear();
+		}
+		companionRecordState.MarkStartFailed(trigger);
+		main->OnCompanionRecordingFailed(QTStr("Output.StartFailedGeneric"));
 		return false;
 	}
 
-	const char *companionOutId = ResolveCompanionOutputId(fileOutput);
+	const char *companionOutId = ResolveCompanionOutputId(main, fileOutput);
 	OBSDataAutoRelease outSettings = BuildCompanionOutputSettings(fileOutput, targetPath);
 	companionFileOutput = obs_output_create(companionOutId, "companion_canvas_file_output", outSettings, nullptr);
 	if (!companionFileOutput) {
 		blog(LOG_WARNING, "Companion recording failed: could not create output '%s'", companionOutId);
+		if (!reservedCompanionRecordingPath.empty()) {
+			output_filename_release(reservedCompanionRecordingPath.c_str());
+			reservedCompanionRecordingPath.clear();
+		}
 		companionVideoEncoder = nullptr;
+		companionRecordState.MarkStartFailed(trigger);
+		main->OnCompanionRecordingFailed(QTStr("Output.StartFailedGeneric"));
 		return false;
 	}
 
@@ -791,6 +946,7 @@ bool BasicOutputHandler::StartCompanionRecording(const std::string &mainPath)
 	companionRecordingPath = targetPath;
 	if (!obs_output_start(companionFileOutput)) {
 		const char *err = obs_output_get_last_error(companionFileOutput);
+		const QString reason = err && *err ? QT_UTF8(err) : QTStr("Output.StartFailedGeneric");
 		blog(LOG_WARNING, "Companion recording failed to start (%s): %s", targetPath.c_str(),
 		     err ? err : "unknown error");
 		stopCompanionRecording.Disconnect();
@@ -798,34 +954,115 @@ bool BasicOutputHandler::StartCompanionRecording(const std::string &mainPath)
 		companionVideoEncoder = nullptr;
 		companionAudioEncoder = nullptr;
 		companionRecordingPath.clear();
+		if (!reservedCompanionRecordingPath.empty()) {
+			output_filename_release(reservedCompanionRecordingPath.c_str());
+			reservedCompanionRecordingPath.clear();
+		}
+		companionRecordState.MarkStartFailed(trigger);
+		main->OnCompanionRecordingFailed(reason);
 		return false;
 	}
 
 	companionRecordingActive = true;
+	companionRecordingPaused = false;
+	companionRecordState.MarkStarted();
 	blog(LOG_INFO, "Companion %s recording started -> '%s'", CompanionCanvasName(orient), targetPath.c_str());
-	main->UpdatePortraitCanvasDockUI();
+	main->OnCompanionRecordingStarted(companionFileOutput, companionRecordState.IsLinked());
 	return true;
 }
 
 void BasicOutputHandler::StopCompanionRecording(bool force)
 {
-	if (!companionFileOutput) {
+	if (!companionFileOutput || !obs_output_active(companionFileOutput)) {
 		companionRecordingActive = false;
+		companionRecordingPaused = false;
+		companionRecordState.Reset();
 		return;
 	}
-	if (obs_output_active(companionFileOutput)) {
-		if (force) {
-			obs_output_force_stop(companionFileOutput);
-		} else {
-			obs_output_stop(companionFileOutput);
+	if (force) {
+		obs_output_force_stop(companionFileOutput);
+		companionRecordingActive = false;
+		companionRecordingPaused = false;
+		companionRecordState.Reset();
+	} else {
+		obs_output_stop(companionFileOutput);
+	}
+}
+
+bool BasicOutputHandler::FinalizeCompanionRecordingStop(obs_output_t *stoppingOutput, int code, std::string &savedPath)
+{
+	if (stoppingOutput && companionFileOutput && stoppingOutput != companionFileOutput) {
+		return false;
+	}
+
+	companionRecordingActive = false;
+	companionRecordingPaused = false;
+	companionRecordState.Reset();
+
+	if (code != OBS_OUTPUT_SUCCESS && !reservedCompanionRecordingPath.empty()) {
+		output_filename_release(reservedCompanionRecordingPath.c_str());
+	}
+	reservedCompanionRecordingPath.clear();
+
+	savedPath = companionRecordingPath;
+	companionRecordingPath.clear();
+
+	if (code != OBS_OUTPUT_SUCCESS) {
+		blog(LOG_WARNING, "Companion portrait/landscape recording stopped with code %d", code);
+	} else if (!savedPath.empty()) {
+		blog(LOG_INFO, "Companion portrait/landscape recording saved to '%s'", savedPath.c_str());
+	}
+	return true;
+}
+
+void BasicOutputHandler::StopCompanionRecordingForTrigger(CompanionRecordTrigger trigger, bool force)
+{
+	bool shouldStop = false;
+	switch (trigger) {
+	case CompanionRecordTrigger::LinkedMainStream:
+		shouldStop = companionRecordState.OnMainStreamStop();
+		break;
+	case CompanionRecordTrigger::LinkedMainRecord:
+		shouldStop = companionRecordState.OnMainRecordStop();
+		break;
+	case CompanionRecordTrigger::Manual:
+		shouldStop = companionRecordState.active;
+		break;
+	case CompanionRecordTrigger::None:
+		return;
+	}
+
+	if (shouldStop) {
+		StopCompanionRecording(force);
+	} else {
+		if (trigger == CompanionRecordTrigger::LinkedMainRecord && companionFileOutput &&
+		    obs_output_active(companionFileOutput) &&
+		    (companionRecordingPaused || obs_output_paused(companionFileOutput))) {
+			if (obs_output_pause(companionFileOutput, false)) {
+				companionRecordingPaused = false;
+				if (main) {
+					main->OnCompanionRecordingPaused(false);
+				}
+			}
+		} else if (main) {
+			main->UpdatePortraitCanvasDockUI();
 		}
 	}
 }
 
 void BasicOutputHandler::PauseCompanionRecording(bool pause)
 {
-	if (companionFileOutput && obs_output_active(companionFileOutput)) {
-		obs_output_pause(companionFileOutput, pause);
+	if (!companionFileOutput || !obs_output_active(companionFileOutput)) {
+		return;
+	}
+	if (companionRecordState.manual || !companionRecordState.linkedByMainRecord) {
+		return;
+	}
+	if (obs_output_pause(companionFileOutput, pause)) {
+		companionRecordingPaused = pause;
+		if (main) {
+			main->OnCompanionRecordingPaused(pause);
+		}
 	}
 }
 

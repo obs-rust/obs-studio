@@ -1839,6 +1839,23 @@ bool OBSBasic::promptToClose()
 	return true;
 }
 
+static void StopCompanionRecordingForShutdown(BasicOutputHandler *handler)
+{
+	if (!handler || !handler->CompanionRecordingActive()) {
+		return;
+	}
+	handler->stopCompanionRecording.Disconnect();
+	handler->StopCompanionRecording(false);
+	const bool stopped = WaitForOutputToStop(obs_output_get_signal_handler(handler->companionFileOutput),
+						 RecordingShutdownTimeoutMs,
+						 [handler]() { return handler->CompanionRecordingActive(); });
+	if (!stopped) {
+		blog(LOG_WARNING, "The companion recording did not stop within %llu ms, forced it to stop",
+		     (unsigned long long)RecordingShutdownTimeoutMs);
+		handler->StopCompanionRecording(true);
+	}
+}
+
 void OBSBasic::closeWindow()
 {
 	if (isClosing()) {
@@ -1881,6 +1898,8 @@ void OBSBasic::closeWindow()
 			     (unsigned long long)RecordingShutdownTimeoutMs);
 		}
 	}
+
+	StopCompanionRecordingForShutdown(outputHandler.get());
 
 	if (introCheckThread) {
 		introCheckThread->wait();
