@@ -1232,6 +1232,8 @@ private:
 	void SyncPortraitCanvasFromProfile();
 	void SyncPortraitCanvasVideo();
 	void UpdatePortraitCanvasSource();
+	OBSSource PortraitMirrorSource();
+	void UpdatePortraitCanvasControls(bool deferred, bool effectiveEnabled, bool companionRecActive);
 
 public:
 	const std::vector<OBS::Canvas> &GetCanvases() const noexcept { return canvases; }

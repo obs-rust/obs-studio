@@ -543,6 +543,15 @@ void OBSBasic::SyncPortraitCanvasVideo()
 	UpdatePortraitCanvasDockUI();
 }
 
+OBSSource OBSBasic::PortraitMirrorSource()
+{
+	OBSSource source = IsPreviewProgramMode() ? GetProgramSource() : GetCurrentSceneSource();
+	if (!source) {
+		source = GetCurrentSceneSource();
+	}
+	return source;
+}
+
 void OBSBasic::UpdatePortraitCanvasSource()
 {
 	if (!portraitPluginDetectionDone || IsPortraitCanvasDeferredByPlugin()) {
@@ -553,10 +562,7 @@ void OBSBasic::UpdatePortraitCanvasSource()
 		return;
 	}
 
-	OBSSource liveScene = IsPreviewProgramMode() ? GetProgramSource() : GetCurrentSceneSource();
-	if (!liveScene) {
-		liveScene = GetCurrentSceneSource();
-	}
+	OBSSource liveScene = PortraitMirrorSource();
 	if (!liveScene) {
 		ClearPortraitCanvasMirror();
 		return;
@@ -631,13 +637,8 @@ static void UpdateCompanionRecordButton(QPushButton *button, bool enabled, bool 
 	}
 }
 
-void OBSBasic::UpdatePortraitCanvasDockUI()
+void OBSBasic::UpdatePortraitCanvasControls(bool deferred, bool effectiveEnabled, bool companionRecActive)
 {
-	const bool deferred = IsPortraitCanvasDeferredByPlugin();
-	const bool effectiveEnabled = IsCompanionCanvasEffectivelyEnabled(portraitCanvasConfig, deferred);
-	const bool companionRecActive = !deferred && outputHandler && outputHandler->CompanionRecordingActive();
-	const bool companionRecLinked = !deferred && outputHandler && outputHandler->CompanionRecordingLinked();
-
 	if (portraitDeferredBanner) {
 		if (deferred) {
 			const QString pluginName =
@@ -649,7 +650,8 @@ void OBSBasic::UpdatePortraitCanvasDockUI()
 		}
 	}
 
-	UpdateCompanionRecordButton(portraitRecordButton, effectiveEnabled, companionRecActive, portraitCompanionOrientation);
+	UpdateCompanionRecordButton(portraitRecordButton, effectiveEnabled, companionRecActive,
+				    portraitCompanionOrientation);
 	if (portraitEnableCheck) {
 		QSignalBlocker block(portraitEnableCheck);
 		portraitEnableCheck->setChecked(portraitCanvasConfig.enabled);
@@ -673,6 +675,16 @@ void OBSBasic::UpdatePortraitCanvasDockUI()
 		}
 		portraitFitCombo->setEnabled(effectiveEnabled);
 	}
+}
+
+void OBSBasic::UpdatePortraitCanvasDockUI()
+{
+	const bool deferred = IsPortraitCanvasDeferredByPlugin();
+	const bool effectiveEnabled = IsCompanionCanvasEffectivelyEnabled(portraitCanvasConfig, deferred);
+	const bool companionRecActive = !deferred && outputHandler && outputHandler->CompanionRecordingActive();
+	const bool companionRecLinked = !deferred && outputHandler && outputHandler->CompanionRecordingLinked();
+
+	UpdatePortraitCanvasControls(deferred, effectiveEnabled, companionRecActive);
 	if (portraitInfoLabel) {
 		if (deferred) {
 			const QString pluginName =
