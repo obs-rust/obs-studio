@@ -1,0 +1,5 @@
+{
+  "LIBOBS_PORTED_SOURCES": [
+    "build/libobs.ported-video-start-ready-encoder-groups+.h.c"
+  ]
+}

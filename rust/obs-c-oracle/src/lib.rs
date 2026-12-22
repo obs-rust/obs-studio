@@ -301,6 +301,7 @@ pub mod video_query_idle_frame_state;
 pub mod video_render_passes;
 pub mod video_render_size;
 pub mod video_scaler_plan;
+pub mod video_start_ready_encoder_groups;
 pub mod video_stop_requested;
 pub mod video_unmap_last_surface;
 pub mod view;
