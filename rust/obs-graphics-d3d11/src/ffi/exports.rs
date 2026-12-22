@@ -46,6 +46,7 @@ opaque!(
     gs_timer_t,
     gs_timer_range_t,
     gs_sparam_t,
+    gs_duplicator_t,
 );
 
 // Pointer-only structs of the required surface: the exports take them by
@@ -100,6 +101,7 @@ const _: () = {
 // module and the Tier 1 tests read the same definitions
 // (`libobs/graphics/graphics.h:242-263, 309-339`,
 // `libobs/graphics/{vec2,vec3,vec4,matrix3,matrix4}.h`).
+pub use super::extras_pure::{GS_INVALID_HANDLE, gs_device_loss, gs_monitor_info};
 pub use super::shaders_pure::{gs_shader_param_info, matrix3, matrix4, vec2, vec3, vec4};
 pub use super::textures_pure::{gs_rect, gs_sampler_info};
 
@@ -3323,4 +3325,598 @@ pub extern "C" fn device_gdi_texture_available() -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn device_shared_texture_available() -> bool {
     true
+}
+
+// --- Optional D3D11 extras (#7437, GRAPHICS_IMPORT_OPTIONAL) --------------
+
+// Every export below is optional in libobs
+// (`libobs/graphics/graphics-exports-windows.h:8-36`,
+// `graphics-internal.h:209-215`): the loader NULL-checks it and degrades to
+// a no-op, `false` or `NULL` when the backend does not export it. The
+// non-Windows arms keep the documented defaults of brief section 7.6.
+
+/// C's `device_get_duplicator_monitor_info`
+/// (`d3d11-duplicator.cpp.hpp:175-225`): NULL device or out pointer is a
+/// no-op returning `false`; a failed monitor lookup leaves `info` untouched.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `info` is NULL
+/// or a writable `gs_monitor_info`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn device_get_duplicator_monitor_info(
+    device: *mut gs_device_t,
+    monitor_idx: c_int,
+    info: *mut gs_monitor_info,
+) -> bool {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::duplicator::device_get_duplicator_monitor_info(device, monitor_idx, info) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, monitor_idx, info);
+        false
+    }
+}
+
+/// C's `device_duplicator_get_monitor_index`
+/// (`d3d11-duplicator.cpp.hpp:227-267`): the output index whose `HMONITOR`
+/// matches, or -1 for NULL or an unknown monitor.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `monitor` is
+/// NULL or an opaque `HMONITOR` never dereferenced.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn device_duplicator_get_monitor_index(
+    device: *mut gs_device_t,
+    monitor: *mut c_void,
+) -> c_int {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::duplicator::device_duplicator_get_monitor_index(device, monitor) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, monitor);
+        0
+    }
+}
+
+/// C's `device_duplicator_create` (`d3d11-duplicator.cpp.hpp:278-303`):
+/// NULL device returns NULL; a monitor without a desktop output or a
+/// duplication failure also returns NULL.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn device_duplicator_create(
+    device: *mut gs_device_t,
+    monitor_idx: c_int,
+) -> *mut gs_duplicator_t {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::duplicator::device_duplicator_create(device, monitor_idx) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, monitor_idx);
+        std::ptr::null_mut()
+    }
+}
+
+/// C's `gs_duplicator_destroy` (`d3d11-duplicator.cpp.hpp:305-311`): NULL
+/// and unknown handles are no-ops; the last reference frees the duplicator.
+///
+/// # Safety
+/// `duplicator` is NULL or a handle from `device_duplicator_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_duplicator_destroy(duplicator: *mut gs_duplicator_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::duplicator::gs_duplicator_destroy(duplicator) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = duplicator;
+    }
+}
+
+/// C's `gs_duplicator_update_frame`
+/// (`d3d11-duplicator.cpp.hpp:335-386`): NULL returns `false`; a successful
+/// `AcquireNextFrame` copies the desktop texture.
+///
+/// # Safety
+/// `duplicator` is NULL or a handle from `device_duplicator_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_duplicator_update_frame(duplicator: *mut gs_duplicator_t) -> bool {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::duplicator::gs_duplicator_update_frame(duplicator) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = duplicator;
+        false
+    }
+}
+
+/// C's `gs_duplicator_get_texture` (`d3d11-duplicator.cpp.hpp:388-391`):
+/// NULL until the first copied frame (and for a NULL duplicator).
+///
+/// # Safety
+/// `duplicator` is NULL or a handle from `device_duplicator_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_duplicator_get_texture(
+    duplicator: *mut gs_duplicator_t,
+) -> *mut gs_texture_t {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::duplicator::gs_duplicator_get_texture(duplicator) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = duplicator;
+        std::ptr::null_mut()
+    }
+}
+
+/// C's `gs_duplicator_get_color_space` (`d3d11-duplicator.cpp.hpp:393-396`):
+/// `GS_CS_SRGB` until the first copied frame (and for NULL).
+///
+/// # Safety
+/// `duplicator` is NULL or a handle from `device_duplicator_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_duplicator_get_color_space(
+    duplicator: *mut gs_duplicator_t,
+) -> gs_color_space {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::duplicator::gs_duplicator_get_color_space(duplicator) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = duplicator;
+        GS_CS_SRGB
+    }
+}
+
+/// C's `gs_duplicator_get_sdr_white_level`
+/// (`d3d11-duplicator.cpp.hpp:398-401`): 80 nits until the first copied
+/// frame (and for NULL).
+///
+/// # Safety
+/// `duplicator` is NULL or a handle from `device_duplicator_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_duplicator_get_sdr_white_level(
+    duplicator: *mut gs_duplicator_t,
+) -> f32 {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::duplicator::gs_duplicator_get_sdr_white_level(duplicator) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = duplicator;
+        80.0
+    }
+}
+
+/// C's `device_nv12_available` (`d3d11-subsystem.cpp.hpp:3274-3277`): NULL
+/// device returns `false`.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn device_nv12_available(device: *mut gs_device_t) -> bool {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::d3d11::device_nv12_available(device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = device;
+        false
+    }
+}
+
+/// C's `device_p010_available` (`d3d11-subsystem.cpp.hpp:3279-3282`): NULL
+/// device returns `false`.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn device_p010_available(device: *mut gs_device_t) -> bool {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::d3d11::device_p010_available(device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = device;
+        false
+    }
+}
+
+/// C's `device_texture_create_nv12`
+/// (`d3d11-subsystem.cpp.hpp:3481-3514`): NULL device or unsupported NV12
+/// returns `false`; an unsupported device leaves the out-parameters
+/// untouched.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `p_tex_y` and
+/// `p_tex_uv` are NULL or valid out pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn device_texture_create_nv12(
+    device: *mut gs_device_t,
+    p_tex_y: *mut *mut gs_texture_t,
+    p_tex_uv: *mut *mut gs_texture_t,
+    width: u32,
+    height: u32,
+    flags: u32,
+) -> bool {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe {
+            super::textures::device_texture_create_nv12(
+                device, p_tex_y, p_tex_uv, width, height, flags,
+            )
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, p_tex_y, p_tex_uv, width, height, flags);
+        false
+    }
+}
+
+/// C's `device_texture_create_p010`
+/// (`d3d11-subsystem.cpp.hpp:3516-3549`): the P010 twin of
+/// [`device_texture_create_nv12`].
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `p_tex_y` and
+/// `p_tex_uv` are NULL or valid out pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn device_texture_create_p010(
+    device: *mut gs_device_t,
+    p_tex_y: *mut *mut gs_texture_t,
+    p_tex_uv: *mut *mut gs_texture_t,
+    width: u32,
+    height: u32,
+    flags: u32,
+) -> bool {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe {
+            super::textures::device_texture_create_p010(
+                device, p_tex_y, p_tex_uv, width, height, flags,
+            )
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, p_tex_y, p_tex_uv, width, height, flags);
+        false
+    }
+}
+
+/// C's `device_stagesurface_create_nv12`
+/// (`d3d11-subsystem.cpp.hpp:3549-3565`): NULL device returns NULL.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn device_stagesurface_create_nv12(
+    device: *mut gs_device_t,
+    width: u32,
+    height: u32,
+) -> *mut gs_stagesurf_t {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_stagesurface_create_nv12(device, width, height) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, width, height);
+        std::ptr::null_mut()
+    }
+}
+
+/// C's `device_stagesurface_create_p010`
+/// (`d3d11-subsystem.cpp.hpp:3567-3581`): NULL device returns NULL.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn device_stagesurface_create_p010(
+    device: *mut gs_device_t,
+    width: u32,
+    height: u32,
+) -> *mut gs_stagesurf_t {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_stagesurface_create_p010(device, width, height) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, width, height);
+        std::ptr::null_mut()
+    }
+}
+
+/// C's `device_texture_create_gdi`
+/// (`d3d11-subsystem.cpp.hpp:3306-3323`): a `GS_BGRA_UNORM` render-target
+/// texture with the GDI-compatible misc bit; NULL device returns NULL.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn device_texture_create_gdi(
+    device: *mut gs_device_t,
+    width: u32,
+    height: u32,
+) -> *mut gs_texture_t {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_texture_create_gdi(device, width, height) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, width, height);
+        std::ptr::null_mut()
+    }
+}
+
+/// C's `gs_texture_get_dc` (`d3d11-subsystem.cpp.hpp:3337-3358`): a DC for
+/// a GDI-compatible 2D texture, else NULL; the non-GDI case logs
+/// `LOG_TEXTURE_NOT_GDI_COMPATIBLE`.
+///
+/// # Safety
+/// `tex` is NULL or a live handle from `device_texture_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_texture_get_dc(tex: *mut gs_texture_t) -> *mut c_void {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::gs_texture_get_dc(tex) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = tex;
+        std::ptr::null_mut()
+    }
+}
+
+/// C's `gs_texture_release_dc` (`d3d11-subsystem.cpp.hpp:3360-3368`):
+/// releases the DC handed out by [`gs_texture_get_dc`]; NULL and non-GDI
+/// textures are no-ops.
+///
+/// # Safety
+/// `tex` is NULL or a live handle from `device_texture_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_texture_release_dc(tex: *mut gs_texture_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::gs_texture_release_dc(tex) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = tex;
+    }
+}
+
+/// C's `device_texture_open_shared`
+/// (`d3d11-subsystem.cpp.hpp:3370-3383`): reopens a legacy shared handle
+/// as a 2D texture; NULL device or `GS_INVALID_HANDLE` returns NULL.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn device_texture_open_shared(
+    device: *mut gs_device_t,
+    handle: u32,
+) -> *mut gs_texture_t {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_texture_open_shared(device, handle) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, handle);
+        std::ptr::null_mut()
+    }
+}
+
+/// C's `device_texture_open_nt_shared`
+/// (`d3d11-subsystem.cpp.hpp:3385-3398`): opens an NT shared handle
+/// through `ID3D11Device1::OpenSharedResource1`.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn device_texture_open_nt_shared(
+    device: *mut gs_device_t,
+    handle: u32,
+) -> *mut gs_texture_t {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_texture_open_nt_shared(device, handle) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, handle);
+        std::ptr::null_mut()
+    }
+}
+
+/// C's `device_texture_get_shared_handle`
+/// (`d3d11-subsystem.cpp.hpp:3400-3409`): the legacy shared handle of a
+/// shared 2D texture, else `GS_INVALID_HANDLE`.
+///
+/// # Safety
+/// `tex` is NULL or a live handle from `device_texture_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn device_texture_get_shared_handle(tex: *mut gs_texture_t) -> u32 {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_texture_get_shared_handle(tex) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = tex;
+        GS_INVALID_HANDLE
+    }
+}
+
+/// C's `device_texture_wrap_obj` (`d3d11-subsystem.cpp.hpp:3411-3425`):
+/// wraps an existing `ID3D11Texture2D` COM object; NULL device or object
+/// returns NULL.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `obj` is NULL
+/// or a live `ID3D11Texture2D` COM object.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn device_texture_wrap_obj(
+    device: *mut gs_device_t,
+    obj: *mut c_void,
+) -> *mut gs_texture_t {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_texture_wrap_obj(device, obj) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, obj);
+        std::ptr::null_mut()
+    }
+}
+
+/// C's `device_texture_acquire_sync`
+/// (`d3d11-subsystem.cpp.hpp:3427-3448`): 0 when the key is held, -1 for
+/// NULL, foreign or non-2D textures, `ETIMEDOUT` on timeout.
+///
+/// # Safety
+/// `tex` is NULL or a live handle from `device_texture_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn device_texture_acquire_sync(
+    tex: *mut gs_texture_t,
+    key: u64,
+    milliseconds: u32,
+) -> c_int {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_texture_acquire_sync(tex, key, milliseconds) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (tex, key, milliseconds);
+        -1
+    }
+}
+
+/// C's `device_texture_release_sync`
+/// (`d3d11-subsystem.cpp.hpp:3450-3475`): releases the keyed mutex; -1 for
+/// NULL, foreign or non-2D textures, 0 when not acquired.
+///
+/// # Safety
+/// `tex` is NULL or a live handle from `device_texture_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn device_texture_release_sync(tex: *mut gs_texture_t, key: u64) -> c_int {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::textures::device_texture_release_sync(tex, key) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (tex, key);
+        -1
+    }
+}
+
+/// C's `device_register_loss_callbacks`
+/// (`d3d11-subsystem.cpp.hpp:3583-3586`): appends a copy of `*callbacks`;
+/// NULL device or callbacks is a no-op.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `callbacks` is
+/// NULL or a readable `gs_device_loss`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn device_register_loss_callbacks(
+    device: *mut gs_device_t,
+    callbacks: *const gs_device_loss,
+) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::d3d11::device_register_loss_callbacks(device, callbacks) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, callbacks);
+    }
+}
+
+/// C's `device_unregister_loss_callbacks`
+/// (`d3d11-subsystem.cpp.hpp:3588-3596`): erases the first callback whose
+/// `data` matches; an unmatched key or NULL device is a no-op.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `data` is
+/// opaque and never dereferenced.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn device_unregister_loss_callbacks(
+    device: *mut gs_device_t,
+    data: *mut c_void,
+) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::d3d11::device_unregister_loss_callbacks(device, data) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, data);
+    }
+}
+
+/// C's `device_can_adapter_fast_clear`
+/// (`d3d11-subsystem.cpp.hpp:3618-3623`): NULL device returns `false`;
+/// non-NVIDIA adapters always qualify.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn device_can_adapter_fast_clear(device: *mut gs_device_t) -> bool {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::d3d11::device_can_adapter_fast_clear(device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = device;
+        false
+    }
 }

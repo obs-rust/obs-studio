@@ -5148,7 +5148,16 @@ mod timers_pure;
 )]
 mod voltexture_pure;
 
+#[path = "../../src/ffi/extras_pure.rs"]
+#[allow(
+    dead_code,
+    reason = "the production module defines the whole extras-pure surface; \
+              these tests exercise the subset they assert"
+)]
+mod extras_pure;
+
 use debug_pure as dbg;
+use extras_pure as ep;
 use rebuild_pure as rb;
 use timers_pure as tm;
 use voltexture_pure as vp;
@@ -5688,6 +5697,7 @@ fn object_registry_and_reset_plan_follow_the_oracle() {
     assert_eq!(rb::ObjKind::VertexBuffer as u8, 0);
     assert_eq!(rb::ObjKind::Texture2d as u8, 2);
     assert_eq!(rb::ObjKind::SwapChain as u8, 9);
+    assert_eq!(rb::ObjKind::Duplicator as u8, 8);
     assert_eq!(rb::ObjKind::Timer as u8, 10);
     assert_eq!(rb::ObjKind::Texture3d as u8, 12);
 
@@ -5812,5 +5822,1082 @@ fn texture_type_gates_follow_the_oracle() {
     assert_eq!(
         tp::LOG_REBUILD_SHARED_TEXTURE_FAILED.to_str().unwrap(),
         "Failed to rebuild shared texture: 0x%08lX"
+    );
+}
+
+#[test]
+fn extras_luid_and_capture_plan_follow_the_oracle() {
+    assert_eq!(ep::pack_dxgi_luid(0, 0), 0);
+    assert_eq!(
+        ep::pack_dxgi_luid(0x89ab_cdef, 0x0123_4567),
+        0x0123_4567_89ab_cdef
+    );
+    assert_eq!(ep::pack_dxgi_luid(1, 0), 1);
+    assert_eq!(ep::pack_dxgi_luid(0, -1), 0xffff_ffff_0000_0000);
+    assert_eq!(ep::pack_dxgi_luid(0xffff_ffff, -2), 0xffff_fffe_ffff_ffff);
+
+    assert_eq!(ep::DuplicatorCaptureMode::Unavailable as i32, 0);
+    assert_eq!(ep::DuplicatorCaptureMode::DirectSameAdapter as i32, 1);
+    assert_eq!(
+        ep::DuplicatorCaptureMode::CoLocatedCrossAdapterRing as i32,
+        2
+    );
+    assert_eq!(ep::K_DUPLICATOR_OFFLOAD_RING_CAPACITY, 3);
+
+    #[cfg(target_pointer_width = "64")]
+    {
+        assert_eq!(std::mem::size_of::<ep::DuplicatorCaptureMode>(), 4);
+        assert_eq!(std::mem::size_of::<ep::DuplicatorCapturePlan>(), 24);
+        assert_eq!(std::mem::offset_of!(ep::DuplicatorCapturePlan, mode), 0);
+        assert_eq!(
+            std::mem::offset_of!(ep::DuplicatorCapturePlan, owner_adapter_index),
+            4
+        );
+        assert_eq!(
+            std::mem::offset_of!(ep::DuplicatorCapturePlan, owner_adapter_luid),
+            8
+        );
+        assert_eq!(
+            std::mem::offset_of!(ep::DuplicatorCapturePlan, ring_capacity),
+            16
+        );
+        assert_eq!(
+            std::mem::offset_of!(ep::DuplicatorCapturePlan, requires_cross_adapter_ring),
+            20
+        );
+        assert_eq!(std::mem::size_of::<ep::Luid>(), 8);
+        assert_eq!(std::mem::size_of::<ep::DxgiAdapterDesc1>(), 312);
+        assert_eq!(std::mem::offset_of!(ep::DxgiAdapterDesc1, vendor_id), 256);
+        assert_eq!(
+            std::mem::offset_of!(ep::DxgiAdapterDesc1, adapter_luid),
+            296
+        );
+        assert_eq!(std::mem::offset_of!(ep::DxgiAdapterDesc1, flags), 304);
+    }
+
+    let owner_luid = 0x1111_2222_3333_4444u64;
+    let obs_luid = 0xaaaa_bbbb_cccc_ddddu64;
+
+    // A zero owner LUID is unavailable and zeroes every field, even for a
+    // valid index and cross-adapter support.
+    let unavailable = ep::DuplicatorCapturePlan {
+        mode: ep::DuplicatorCaptureMode::Unavailable,
+        owner_adapter_index: 0,
+        owner_adapter_luid: 0,
+        ring_capacity: 0,
+        requires_cross_adapter_ring: false,
+    };
+    assert_eq!(
+        ep::select_duplicator_capture_plan(obs_luid, 5, 0, true),
+        unavailable
+    );
+
+    // An unknown OBS LUID captures directly on the owner adapter.
+    let direct = ep::DuplicatorCapturePlan {
+        mode: ep::DuplicatorCaptureMode::DirectSameAdapter,
+        owner_adapter_index: 2,
+        owner_adapter_luid: owner_luid,
+        ring_capacity: 0,
+        requires_cross_adapter_ring: false,
+    };
+    assert_eq!(
+        ep::select_duplicator_capture_plan(0, 2, owner_luid, true),
+        direct
+    );
+
+    // Matching LUIDs use the direct path regardless of cross-adapter support.
+    assert_eq!(
+        ep::select_duplicator_capture_plan(owner_luid, 2, owner_luid, false),
+        direct
+    );
+    assert_eq!(
+        ep::select_duplicator_capture_plan(owner_luid, 2, owner_luid, true),
+        direct
+    );
+
+    // A different owner needs the co-located ring when supported...
+    assert_eq!(
+        ep::select_duplicator_capture_plan(obs_luid, 3, owner_luid, true),
+        ep::DuplicatorCapturePlan {
+            mode: ep::DuplicatorCaptureMode::CoLocatedCrossAdapterRing,
+            owner_adapter_index: 3,
+            owner_adapter_luid: owner_luid,
+            ring_capacity: ep::K_DUPLICATOR_OFFLOAD_RING_CAPACITY,
+            requires_cross_adapter_ring: true,
+        }
+    );
+
+    // ...and is unavailable, keeping index and LUID, when it is not.
+    assert_eq!(
+        ep::select_duplicator_capture_plan(obs_luid, 3, owner_luid, false),
+        ep::DuplicatorCapturePlan {
+            mode: ep::DuplicatorCaptureMode::Unavailable,
+            owner_adapter_index: 3,
+            owner_adapter_luid: owner_luid,
+            ring_capacity: 0,
+            requires_cross_adapter_ring: false,
+        }
+    );
+}
+
+#[test]
+fn extras_rotation_and_monitor_info_follow_the_oracle() {
+    assert_eq!(
+        (
+            ep::DXGI_MODE_ROTATION_UNSPECIFIED,
+            ep::DXGI_MODE_ROTATION_IDENTITY,
+        ),
+        (0, 1)
+    );
+    assert_eq!(ep::DXGI_MODE_ROTATION_ROTATE90, 2);
+    assert_eq!(ep::DXGI_MODE_ROTATION_ROTATE180, 3);
+    assert_eq!(ep::DXGI_MODE_ROTATION_ROTATE270, 4);
+    assert_eq!(ep::rotation_degrees(ep::DXGI_MODE_ROTATION_UNSPECIFIED), 0);
+    assert_eq!(ep::rotation_degrees(ep::DXGI_MODE_ROTATION_IDENTITY), 0);
+    assert_eq!(ep::rotation_degrees(ep::DXGI_MODE_ROTATION_ROTATE90), 90);
+    assert_eq!(ep::rotation_degrees(ep::DXGI_MODE_ROTATION_ROTATE180), 180);
+    assert_eq!(ep::rotation_degrees(ep::DXGI_MODE_ROTATION_ROTATE270), 270);
+    assert_eq!(ep::rotation_degrees(99), 0);
+    assert_eq!(ep::rotation_degrees(-1), 0);
+
+    assert_eq!(std::mem::size_of::<ep::gs_monitor_info>(), 20);
+    assert_eq!(
+        std::mem::offset_of!(ep::gs_monitor_info, rotation_degrees),
+        0
+    );
+    assert_eq!(std::mem::offset_of!(ep::gs_monitor_info, x), 4);
+    assert_eq!(std::mem::offset_of!(ep::gs_monitor_info, y), 8);
+    assert_eq!(std::mem::offset_of!(ep::gs_monitor_info, cx), 12);
+    assert_eq!(std::mem::offset_of!(ep::gs_monitor_info, cy), 16);
+    assert_eq!(std::mem::size_of::<ep::Rect>(), 16);
+    #[cfg(target_pointer_width = "64")]
+    {
+        assert_eq!(std::mem::size_of::<ep::DxgiOutputDesc>(), 96);
+        assert_eq!(
+            std::mem::offset_of!(ep::DxgiOutputDesc, desktop_coordinates),
+            64
+        );
+        assert_eq!(
+            std::mem::offset_of!(ep::DxgiOutputDesc, attached_to_desktop),
+            80
+        );
+        assert_eq!(std::mem::offset_of!(ep::DxgiOutputDesc, rotation), 84);
+        assert_eq!(std::mem::offset_of!(ep::DxgiOutputDesc, monitor), 88);
+    }
+    #[cfg(target_pointer_width = "32")]
+    {
+        assert_eq!(std::mem::size_of::<ep::DxgiOutputDesc>(), 92);
+        assert_eq!(
+            std::mem::offset_of!(ep::DxgiOutputDesc, desktop_coordinates),
+            64
+        );
+        assert_eq!(
+            std::mem::offset_of!(ep::DxgiOutputDesc, attached_to_desktop),
+            80
+        );
+        assert_eq!(std::mem::offset_of!(ep::DxgiOutputDesc, rotation), 84);
+        assert_eq!(std::mem::offset_of!(ep::DxgiOutputDesc, monitor), 88);
+    }
+
+    let rotated = ep::DxgiOutputDesc {
+        device_name: [0; 32],
+        desktop_coordinates: ep::Rect {
+            left: -1920,
+            top: 100,
+            right: 0,
+            bottom: 1180,
+        },
+        attached_to_desktop: 1,
+        rotation: ep::DXGI_MODE_ROTATION_ROTATE90,
+        monitor: ptr(0x1000),
+    };
+    assert_eq!(
+        ep::monitor_info_from_output_desc(&rotated),
+        ep::gs_monitor_info {
+            rotation_degrees: 90,
+            x: -1920,
+            y: 100,
+            cx: 1920,
+            cy: 1080,
+        }
+    );
+
+    let unscaled = ep::DxgiOutputDesc {
+        device_name: [0; 32],
+        desktop_coordinates: ep::Rect {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1440,
+        },
+        attached_to_desktop: 1,
+        rotation: ep::DXGI_MODE_ROTATION_IDENTITY,
+        monitor: ptr(0x2000),
+    };
+    assert_eq!(
+        ep::monitor_info_from_output_desc(&unscaled),
+        ep::gs_monitor_info {
+            rotation_degrees: 0,
+            x: 0,
+            y: 0,
+            cx: 2560,
+            cy: 1440,
+        }
+    );
+}
+
+#[test]
+fn extras_acquire_classification_and_cursor_only_frame_follow_the_oracle() {
+    assert_eq!(ep::S_OK, 0);
+    assert_eq!(ep::DXGI_ERROR_NOT_FOUND, 0x887a_0002u32 as i32);
+    assert_eq!(ep::DXGI_ERROR_ACCESS_LOST, 0x887a_0026u32 as i32);
+    assert_eq!(ep::DXGI_ERROR_WAIT_TIMEOUT, 0x887a_0027u32 as i32);
+
+    assert_eq!(
+        ep::classify_acquire_result(ep::S_OK),
+        ep::AcquireOutcome::Frame
+    );
+    assert_eq!(ep::classify_acquire_result(1), ep::AcquireOutcome::Frame);
+    assert_eq!(
+        ep::classify_acquire_result(ep::DXGI_ERROR_ACCESS_LOST),
+        ep::AcquireOutcome::AccessLost
+    );
+    assert_eq!(
+        ep::classify_acquire_result(ep::DXGI_ERROR_WAIT_TIMEOUT),
+        ep::AcquireOutcome::WaitTimeout
+    );
+    assert_eq!(
+        ep::classify_acquire_result(ep::DXGI_ERROR_NOT_FOUND),
+        ep::AcquireOutcome::Failed
+    );
+    assert_eq!(
+        ep::classify_acquire_result(0x8007_0005u32 as i32),
+        ep::AcquireOutcome::Failed
+    );
+
+    assert_eq!(std::mem::size_of::<ep::DxgiOutduplPointerPosition>(), 12);
+    assert_eq!(std::mem::offset_of!(ep::DxgiOutduplPointerPosition, x), 0);
+    assert_eq!(std::mem::offset_of!(ep::DxgiOutduplPointerPosition, y), 4);
+    assert_eq!(
+        std::mem::offset_of!(ep::DxgiOutduplPointerPosition, visible),
+        8
+    );
+    assert_eq!(std::mem::size_of::<ep::DxgiOutduplFrameInfo>(), 48);
+    assert_eq!(
+        std::mem::offset_of!(ep::DxgiOutduplFrameInfo, last_present_time),
+        0
+    );
+    assert_eq!(
+        std::mem::offset_of!(ep::DxgiOutduplFrameInfo, last_mouse_update_time),
+        8
+    );
+    assert_eq!(
+        std::mem::offset_of!(ep::DxgiOutduplFrameInfo, accumulated_frames),
+        16
+    );
+    assert_eq!(
+        std::mem::offset_of!(ep::DxgiOutduplFrameInfo, rects_coalesced),
+        20
+    );
+    assert_eq!(
+        std::mem::offset_of!(ep::DxgiOutduplFrameInfo, protected_content_masked_out),
+        24
+    );
+    assert_eq!(
+        std::mem::offset_of!(ep::DxgiOutduplFrameInfo, pointer_position),
+        28
+    );
+    assert_eq!(
+        std::mem::offset_of!(ep::DxgiOutduplFrameInfo, total_metadata_buffer_size),
+        40
+    );
+    assert_eq!(
+        std::mem::offset_of!(ep::DxgiOutduplFrameInfo, pointer_shape_buffer_size),
+        44
+    );
+
+    let mut info = ep::DxgiOutduplFrameInfo {
+        last_present_time: 0,
+        last_mouse_update_time: 0,
+        accumulated_frames: 0,
+        rects_coalesced: 0,
+        protected_content_masked_out: 0,
+        pointer_position: ep::DxgiOutduplPointerPosition::default(),
+        total_metadata_buffer_size: 0,
+        pointer_shape_buffer_size: 0,
+    };
+    assert!(!ep::is_cursor_only_frame(&info, false));
+    assert!(ep::is_cursor_only_frame(&info, true));
+    info.last_present_time = 1;
+    assert!(!ep::is_cursor_only_frame(&info, true));
+    info.last_present_time = 0;
+    info.accumulated_frames = 1;
+    assert!(!ep::is_cursor_only_frame(&info, true));
+    info.last_present_time = 1234;
+    info.accumulated_frames = 2;
+    assert!(!ep::is_cursor_only_frame(&info, true));
+    assert!(!ep::is_cursor_only_frame(&info, false));
+}
+
+#[test]
+fn extras_color_space_and_generalize_format_follow_the_oracle() {
+    assert_eq!(ep::GS_CS_SRGB, 0);
+    assert_eq!(ep::GS_CS_SRGB_16F, 1);
+    assert_eq!(ep::GS_CS_709_EXTENDED, 2);
+    assert_eq!(ep::GS_CS_709_SCRGB, 3);
+
+    assert_eq!(
+        ep::duplicator_color_space(true, ep::DXGI_FORMAT_B8G8R8A8_UNORM),
+        ep::GS_CS_709_SCRGB
+    );
+    assert_eq!(
+        ep::duplicator_color_space(true, ep::DXGI_FORMAT_R16G16B16A16_FLOAT),
+        ep::GS_CS_709_SCRGB,
+        "HDR wins over the source format"
+    );
+    assert_eq!(
+        ep::duplicator_color_space(false, ep::DXGI_FORMAT_R16G16B16A16_FLOAT),
+        ep::GS_CS_SRGB_16F
+    );
+    assert_eq!(
+        ep::duplicator_color_space(false, ep::DXGI_FORMAT_B8G8R8A8_UNORM),
+        ep::GS_CS_SRGB
+    );
+    assert_eq!(
+        ep::duplicator_color_space(false, ep::DXGI_FORMAT_NV12),
+        ep::GS_CS_SRGB
+    );
+
+    assert_eq!(ep::generalize_format(ep::GS_RGBA_UNORM), ep::GS_RGBA);
+    assert_eq!(ep::generalize_format(ep::GS_BGRX_UNORM), ep::GS_BGRX);
+    assert_eq!(ep::generalize_format(ep::GS_BGRA_UNORM), ep::GS_BGRA);
+    for format in [
+        ep::GS_UNKNOWN,
+        ep::GS_R8,
+        ep::GS_BGRA,
+        ep::GS_R8G8,
+        ep::GS_RG16,
+        ep::GS_R16,
+    ] {
+        assert_eq!(ep::generalize_format(format), format);
+    }
+}
+
+#[test]
+fn extras_fast_clear_follows_the_oracle() {
+    assert_eq!(ep::NVIDIA_VENDOR_ID, 0x10de);
+    assert_eq!((ep::WARP_VENDOR_ID, ep::WARP_DEVICE_ID), (0x1414, 0x8c));
+    assert_eq!(ep::D3D11_FEATURE_D3D11_OPTIONS, 5);
+    assert_eq!(std::mem::size_of::<ep::D3d11FeatureDataD3d11Options>(), 56);
+    assert_eq!(
+        std::mem::offset_of!(ep::D3d11FeatureDataD3d11Options, output_merger_logic_op),
+        0
+    );
+    assert_eq!(
+        std::mem::offset_of!(ep::D3d11FeatureDataD3d11Options, extended_resource_sharing),
+        52
+    );
+    let options = ep::D3d11FeatureDataD3d11Options {
+        extended_resource_sharing: 1,
+        ..Default::default()
+    };
+    assert_eq!(options.extended_resource_sharing, 1);
+    assert_eq!(options.output_merger_logic_op, 0);
+
+    let version = |aa: u64, bb: u64, cc: u64, dd: u64| (aa << 48) | (bb << 32) | (cc << 16) | dd;
+    assert!(ep::fast_clear_supported(0x1002, 0), "AMD always qualifies");
+    assert!(
+        ep::fast_clear_supported(0x8086, 0),
+        "Intel always qualifies"
+    );
+    assert!(!ep::fast_clear_supported(ep::NVIDIA_VENDOR_ID, 0));
+    assert!(ep::fast_clear_supported(
+        ep::NVIDIA_VENDOR_ID,
+        version(31, 0, 15, 2737)
+    ));
+    assert!(ep::fast_clear_supported(
+        ep::NVIDIA_VENDOR_ID,
+        version(32, 0, 15, 2737)
+    ));
+    assert!(ep::fast_clear_supported(
+        ep::NVIDIA_VENDOR_ID,
+        version(31, 0xffff, 15, 2737)
+    ));
+    assert!(ep::fast_clear_supported(
+        ep::NVIDIA_VENDOR_ID,
+        version(31, 0, 16, 2737)
+    ));
+    assert!(ep::fast_clear_supported(
+        ep::NVIDIA_VENDOR_ID,
+        version(31, 0, 15, 2738)
+    ));
+    assert!(!ep::fast_clear_supported(
+        ep::NVIDIA_VENDOR_ID,
+        version(30, 0xffff, 0xffff, 0xffff)
+    ));
+    assert!(!ep::fast_clear_supported(
+        ep::NVIDIA_VENDOR_ID,
+        version(31, 0, 14, 0xffff)
+    ));
+    assert!(!ep::fast_clear_supported(
+        ep::NVIDIA_VENDOR_ID,
+        version(31, 0, 15, 2736)
+    ));
+    assert!(!ep::fast_clear_supported(
+        ep::NVIDIA_VENDOR_ID,
+        version(31, 0, 15, 0)
+    ));
+    assert!(!ep::fast_clear_supported(
+        ep::NVIDIA_VENDOR_ID,
+        version(0, 0xffff, 0xffff, 0xffff)
+    ));
+}
+
+#[test]
+fn extras_check_format_supported_follows_the_oracle() {
+    assert_eq!(ep::D3D11_FORMAT_SUPPORT_TEXTURE2D, 0x20);
+    assert_eq!(ep::D3D11_FORMAT_SUPPORT_RENDER_TARGET, 0x4000);
+    let both = ep::D3D11_FORMAT_SUPPORT_TEXTURE2D | ep::D3D11_FORMAT_SUPPORT_RENDER_TARGET;
+    assert!(ep::check_format_supported(ep::S_OK, both, both));
+    assert!(ep::check_format_supported(1, both | 0x1, both));
+    assert!(!ep::check_format_supported(
+        0x8007_0057u32 as i32,
+        both,
+        both
+    ));
+    assert!(!ep::check_format_supported(
+        ep::S_OK,
+        ep::D3D11_FORMAT_SUPPORT_TEXTURE2D,
+        both
+    ));
+    assert!(!ep::check_format_supported(
+        ep::S_OK,
+        ep::D3D11_FORMAT_SUPPORT_RENDER_TARGET,
+        both
+    ));
+    assert!(!ep::check_format_supported(ep::S_OK, 0, both));
+}
+
+#[test]
+fn extras_nv12_feature_gate_follows_the_oracle() {
+    // WARP is rejected before the device1/sharing checks.
+    assert_eq!(
+        ep::nv12_feature_gate(
+            ep::WARP_VENDOR_ID,
+            ep::WARP_DEVICE_ID,
+            true,
+            true,
+            true,
+            true,
+            false,
+            true
+        ),
+        (false, false)
+    );
+    // Only the exact WARP vendor/device pair is excluded.
+    assert_eq!(
+        ep::nv12_feature_gate(
+            ep::WARP_VENDOR_ID,
+            ep::WARP_DEVICE_ID + 1,
+            true,
+            true,
+            true,
+            true,
+            false,
+            true
+        ),
+        (true, true)
+    );
+    // Each device capability gate disables both formats.
+    assert_eq!(
+        ep::nv12_feature_gate(0x1002, 1, false, true, true, true, false, true),
+        (false, false)
+    );
+    assert_eq!(
+        ep::nv12_feature_gate(0x1002, 1, true, false, true, true, false, true),
+        (false, false)
+    );
+    assert_eq!(
+        ep::nv12_feature_gate(0x1002, 1, true, true, false, true, false, true),
+        (false, false)
+    );
+    // NV12 needs format support and no bad-output probe; P010 additionally
+    // needs its own format support and never outlives NV12.
+    assert_eq!(
+        ep::nv12_feature_gate(0x1002, 1, true, true, true, true, false, true),
+        (true, true)
+    );
+    assert_eq!(
+        ep::nv12_feature_gate(0x1002, 1, true, true, true, true, true, true),
+        (false, false)
+    );
+    assert_eq!(
+        ep::nv12_feature_gate(0x1002, 1, true, true, true, false, false, true),
+        (false, false)
+    );
+    assert_eq!(
+        ep::nv12_feature_gate(0x1002, 1, true, true, true, true, false, false),
+        (true, false)
+    );
+    assert_eq!(
+        ep::nv12_feature_gate(
+            ep::NVIDIA_VENDOR_ID,
+            0x2684,
+            true,
+            true,
+            true,
+            true,
+            false,
+            true
+        ),
+        (true, true)
+    );
+}
+
+#[test]
+fn extras_texture_constants_and_descriptor_layout_match_the_c_headers() {
+    assert_eq!(
+        (
+            ep::GS_UNKNOWN,
+            ep::GS_R8,
+            ep::GS_RGBA,
+            ep::GS_BGRX,
+            ep::GS_BGRA,
+        ),
+        (0, 2, 3, 4, 5)
+    );
+    assert_eq!((ep::GS_R16, ep::GS_R8G8, ep::GS_RG16), (8, 18, 22));
+    assert_eq!(
+        (ep::GS_RGBA_UNORM, ep::GS_BGRX_UNORM, ep::GS_BGRA_UNORM),
+        (19, 20, 21)
+    );
+    assert_eq!(
+        (ep::GS_BUILD_MIPMAPS, ep::GS_DYNAMIC, ep::GS_RENDER_TARGET),
+        (1, 2, 4)
+    );
+    assert_eq!((ep::GS_SHARED_TEX, ep::GS_SHARED_KM_TEX), (32, 64));
+    assert_eq!(
+        (
+            ep::DXGI_FORMAT_R16G16B16A16_FLOAT,
+            ep::DXGI_FORMAT_R16G16_UNORM,
+            ep::DXGI_FORMAT_R8G8_UNORM,
+            ep::DXGI_FORMAT_R8_UNORM,
+        ),
+        (10, 35, 49, 61)
+    );
+    assert_eq!(
+        (
+            ep::DXGI_FORMAT_B8G8R8A8_UNORM,
+            ep::DXGI_FORMAT_NV12,
+            ep::DXGI_FORMAT_P010,
+        ),
+        (87, 103, 104)
+    );
+    assert_eq!(
+        (ep::D3D11_BIND_SHADER_RESOURCE, ep::D3D11_BIND_RENDER_TARGET),
+        (0x8, 0x20)
+    );
+    assert_eq!(
+        (
+            ep::D3D11_USAGE_DEFAULT,
+            ep::D3D11_USAGE_DYNAMIC,
+            ep::D3D11_CPU_ACCESS_WRITE,
+        ),
+        (0, 2, 0x1_0000)
+    );
+    assert_eq!(
+        (
+            ep::D3D11_RESOURCE_MISC_SHARED,
+            ep::D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX,
+            ep::D3D11_RESOURCE_MISC_GDI_COMPATIBLE,
+            ep::D3D11_RESOURCE_MISC_SHARED_NTHANDLE,
+        ),
+        (0x2, 0x100, 0x200, 0x800)
+    );
+    assert_eq!(ep::GS_INVALID_HANDLE, u32::MAX);
+
+    assert_eq!(std::mem::size_of::<ep::DxgiSampleDesc>(), 8);
+    assert_eq!(std::mem::size_of::<ep::D3d11Texture2DDesc>(), 44);
+    assert_eq!(std::mem::offset_of!(ep::D3d11Texture2DDesc, format), 16);
+    assert_eq!(
+        std::mem::offset_of!(ep::D3d11Texture2DDesc, sample_desc),
+        20
+    );
+    assert_eq!(std::mem::offset_of!(ep::D3d11Texture2DDesc, usage), 28);
+    assert_eq!(std::mem::offset_of!(ep::D3d11Texture2DDesc, bind_flags), 32);
+    assert_eq!(
+        std::mem::offset_of!(ep::D3d11Texture2DDesc, cpu_access_flags),
+        36
+    );
+    assert_eq!(std::mem::offset_of!(ep::D3d11Texture2DDesc, misc_flags), 40);
+}
+
+#[test]
+fn extras_planar_texture_descriptors_follow_the_oracle() {
+    let nv12 = ep::planar_texture2d_desc(1920, 1080, ep::GS_R8, 1, 0);
+    assert_eq!(
+        nv12,
+        ep::D3d11Texture2DDesc {
+            width: 1920,
+            height: 1080,
+            mip_levels: 1,
+            array_size: 1,
+            format: ep::DXGI_FORMAT_NV12,
+            sample_desc: ep::DxgiSampleDesc {
+                count: 1,
+                quality: 0,
+            },
+            usage: ep::D3D11_USAGE_DEFAULT,
+            bind_flags: ep::D3D11_BIND_SHADER_RESOURCE,
+            cpu_access_flags: 0,
+            misc_flags: 0,
+        }
+    );
+
+    let p010 = ep::planar_texture2d_desc(640, 480, ep::GS_R16, 1, 0);
+    assert_eq!(
+        (p010.width, p010.height, p010.format),
+        (640, 480, ep::DXGI_FORMAT_P010)
+    );
+    assert_eq!(p010.mip_levels, 1);
+    assert_eq!(p010.array_size, 1);
+    assert_eq!(p010.bind_flags, ep::D3D11_BIND_SHADER_RESOURCE);
+
+    // GS_RENDER_TARGET adds the render-target bind; the shared flags keep
+    // C's keyed-mutex-over-shared precedence; GS_DYNAMIC switches the usage
+    // and adds CPU write access.
+    let shared = ep::planar_texture2d_desc(
+        64,
+        64,
+        ep::GS_R8,
+        3,
+        ep::GS_RENDER_TARGET | ep::GS_DYNAMIC | ep::GS_SHARED_TEX,
+    );
+    assert_eq!(shared.mip_levels, 3);
+    assert_eq!(
+        shared.bind_flags,
+        ep::D3D11_BIND_SHADER_RESOURCE | ep::D3D11_BIND_RENDER_TARGET
+    );
+    assert_eq!(shared.usage, ep::D3D11_USAGE_DYNAMIC);
+    assert_eq!(shared.cpu_access_flags, ep::D3D11_CPU_ACCESS_WRITE);
+    assert_eq!(shared.misc_flags, ep::D3D11_RESOURCE_MISC_SHARED);
+
+    let km = ep::planar_texture2d_desc(
+        64,
+        64,
+        ep::GS_R8,
+        1,
+        ep::GS_SHARED_TEX | ep::GS_SHARED_KM_TEX,
+    );
+    assert_eq!(km.misc_flags, ep::D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX);
+    assert_eq!(km.usage, ep::D3D11_USAGE_DEFAULT);
+    assert_eq!(km.cpu_access_flags, 0);
+
+    let mipmapped = ep::planar_texture2d_desc(64, 64, ep::GS_R8, 4, ep::GS_BUILD_MIPMAPS);
+    assert_eq!(mipmapped.mip_levels, 0, "GS_BUILD_MIPMAPS lets D3D pick");
+    assert_eq!(mipmapped.misc_flags, 0);
+}
+
+#[test]
+fn extras_paired_rebuild_dispatch_follows_the_oracle() {
+    // C's object walk (`d3d11-rebuild.cpp.hpp:525-532`): no partner takes
+    // the plain `Rebuild`, a live chroma plane is skipped because
+    // `RebuildPaired_Y` rebuilds it, and a live luma plane runs
+    // `RebuildPaired_Y`.
+    assert_eq!(
+        tp::paired_rebuild_action(false, false, false),
+        tp::PairedRebuildAction::Plain,
+        "unpaired 2D texture"
+    );
+    assert_eq!(
+        tp::paired_rebuild_action(true, true, false),
+        tp::PairedRebuildAction::Plain,
+        "an orphan chroma plane falls back to the plain rebuild"
+    );
+    assert_eq!(
+        tp::paired_rebuild_action(false, true, false),
+        tp::PairedRebuildAction::Plain,
+        "an orphan luma plane falls back to the plain rebuild"
+    );
+    assert_eq!(
+        tp::paired_rebuild_action(true, true, true),
+        tp::PairedRebuildAction::Skip,
+        "a live pair's chroma plane is skipped"
+    );
+    assert_eq!(
+        tp::paired_rebuild_action(false, true, true),
+        tp::PairedRebuildAction::RebuildPairedY,
+        "a live pair's luma plane rebuilds both planes"
+    );
+    assert_eq!(
+        tp::paired_rebuild_action(false, false, true),
+        tp::PairedRebuildAction::Plain,
+        "a partner without `two_plane` keeps the plain path"
+    );
+}
+
+#[test]
+fn extras_gdi_texture_descriptor_and_uv_fields_follow_the_oracle() {
+    assert_eq!(
+        ep::gdi_texture2d_desc(4, 3),
+        ep::D3d11Texture2DDesc {
+            width: 4,
+            height: 3,
+            mip_levels: 1,
+            array_size: 1,
+            format: ep::DXGI_FORMAT_B8G8R8A8_UNORM,
+            sample_desc: ep::DxgiSampleDesc {
+                count: 1,
+                quality: 0,
+            },
+            usage: ep::D3D11_USAGE_DEFAULT,
+            bind_flags: ep::D3D11_BIND_SHADER_RESOURCE | ep::D3D11_BIND_RENDER_TARGET,
+            cpu_access_flags: 0,
+            misc_flags: ep::D3D11_RESOURCE_MISC_GDI_COMPATIBLE,
+        }
+    );
+
+    let nv12_y = ep::planar_texture2d_desc(1920, 1080, ep::GS_R8, 1, 0);
+    assert_eq!(
+        ep::uv_texture_fields(&nv12_y, 0),
+        (ep::GS_R8G8, ep::DXGI_FORMAT_R8G8_UNORM, 960, 540, true)
+    );
+    let p010_y = ep::planar_texture2d_desc(640, 480, ep::GS_R16, 1, 0);
+    assert_eq!(
+        ep::uv_texture_fields(&p010_y, ep::GS_RENDER_TARGET),
+        (ep::GS_RG16, ep::DXGI_FORMAT_R16G16_UNORM, 320, 240, true),
+        "flags do not change the UV format or size"
+    );
+    let odd_y = ep::planar_texture2d_desc(5, 3, ep::GS_R8, 1, 0);
+    assert_eq!(
+        ep::uv_texture_fields(&odd_y, 0),
+        (ep::GS_R8G8, ep::DXGI_FORMAT_R8G8_UNORM, 2, 1, true),
+        "UV dimensions truncate like C integer division"
+    );
+}
+
+#[test]
+fn extras_sync_result_mapping_follows_the_oracle() {
+    assert_eq!((ep::S_OK, ep::WAIT_TIMEOUT, ep::ETIMEDOUT), (0, 258, 138));
+    assert_eq!(ep::sync_result(ep::S_OK), 0);
+    assert_eq!(ep::sync_result(ep::WAIT_TIMEOUT), ep::ETIMEDOUT);
+    assert_eq!(ep::sync_result(1), -1, "S_FALSE is not an acquired texture");
+    assert_eq!(
+        ep::sync_result(ep::DXGI_ERROR_WAIT_TIMEOUT),
+        -1,
+        "the keyed mutex compares Win32 WAIT_TIMEOUT (258), not DXGI's"
+    );
+    assert_eq!(ep::sync_result(0x8007_0005u32 as i32), -1);
+
+    assert_eq!(ep::release_result(ep::S_OK), 0);
+    assert_eq!(ep::release_result(1), -1);
+    assert_eq!(ep::release_result(ep::WAIT_TIMEOUT), -1);
+    assert_eq!(ep::release_result(0x8007_0005u32 as i32), -1);
+}
+
+unsafe extern "C" fn extras_loss_release(_: *mut c_void) {}
+unsafe extern "C" fn extras_loss_rebuild(_: *mut c_void, _: *mut c_void) {}
+
+#[test]
+fn extras_loss_callback_registry_follows_the_oracle() {
+    #[cfg(target_pointer_width = "64")]
+    {
+        assert_eq!(std::mem::size_of::<ep::gs_device_loss>(), 24);
+        assert_eq!(
+            std::mem::offset_of!(ep::gs_device_loss, device_loss_release),
+            0
+        );
+        assert_eq!(
+            std::mem::offset_of!(ep::gs_device_loss, device_loss_rebuild),
+            8
+        );
+        assert_eq!(std::mem::offset_of!(ep::gs_device_loss, data), 16);
+    }
+    #[cfg(target_pointer_width = "32")]
+    {
+        assert_eq!(std::mem::size_of::<ep::gs_device_loss>(), 12);
+        assert_eq!(
+            std::mem::offset_of!(ep::gs_device_loss, device_loss_release),
+            0
+        );
+        assert_eq!(
+            std::mem::offset_of!(ep::gs_device_loss, device_loss_rebuild),
+            4
+        );
+        assert_eq!(std::mem::offset_of!(ep::gs_device_loss, data), 8);
+    }
+
+    let mut registry = ep::LossCallbackRegistry::new();
+    assert!(registry.is_empty());
+    assert_eq!(registry.len(), 0);
+    assert!(registry.entries().is_empty());
+    assert!(!registry.unregister(ptr(0x100)));
+
+    let first = ep::gs_device_loss {
+        device_loss_release: Some(extras_loss_release),
+        device_loss_rebuild: None,
+        data: ptr(0x100),
+    };
+    let middle = ep::gs_device_loss {
+        device_loss_release: None,
+        device_loss_rebuild: Some(extras_loss_rebuild),
+        data: ptr(0x200),
+    };
+    // Same `data` as `first`, but NULL callbacks: C keeps it as its own
+    // entry and unregisters only the first match.
+    let duplicate = ep::gs_device_loss {
+        device_loss_release: None,
+        device_loss_rebuild: None,
+        data: ptr(0x100),
+    };
+    let null_data = ep::gs_device_loss {
+        device_loss_release: None,
+        device_loss_rebuild: None,
+        data: std::ptr::null_mut(),
+    };
+
+    registry.register(first);
+    registry.register(middle);
+    registry.register(duplicate);
+    registry.register(null_data);
+    assert_eq!(registry.len(), 4);
+    assert_eq!(registry.entries()[0].data, ptr(0x100));
+    assert!(registry.entries()[0].device_loss_release.is_some());
+    assert!(registry.entries()[0].device_loss_rebuild.is_none());
+    assert_eq!(registry.entries()[1].data, ptr(0x200));
+    assert!(registry.entries()[1].device_loss_rebuild.is_some());
+    assert_eq!(registry.entries()[2].data, ptr(0x100));
+    assert!(registry.entries()[2].device_loss_release.is_none());
+    assert!(registry.entries()[2].device_loss_rebuild.is_none());
+    assert!(registry.entries()[3].data.is_null());
+
+    let snapshot = registry.snapshot();
+    assert_eq!(snapshot.len(), 4);
+
+    assert!(!registry.unregister(ptr(0x300)), "no match is a no-op");
+    assert_eq!(registry.len(), 4);
+    assert!(
+        registry.unregister(ptr(0x100)),
+        "removes only the first match"
+    );
+    assert_eq!(registry.len(), 3);
+    assert_eq!(registry.entries()[0].data, ptr(0x200));
+    assert_eq!(registry.entries()[1].data, ptr(0x100));
+    assert!(registry.entries()[1].device_loss_release.is_none());
+    assert!(registry.entries()[2].data.is_null());
+    assert_eq!(snapshot.len(), 4, "the snapshot is a copy");
+
+    assert!(registry.unregister(ptr(0x100)));
+    assert_eq!(registry.len(), 2);
+    assert!(!registry.unregister(ptr(0x100)));
+    assert!(
+        registry.unregister(std::ptr::null_mut()),
+        "NULL is a valid key"
+    );
+    assert_eq!(registry.len(), 1);
+    assert!(registry.unregister(ptr(0x200)));
+    assert!(registry.is_empty());
+    assert_eq!(registry.snapshot().len(), 0);
+}
+
+#[test]
+fn extras_duplicator_registry_follows_the_oracle() {
+    let mut registry: ep::DuplicatorRegistry<u32> = ep::DuplicatorRegistry::new();
+    assert!(registry.is_empty());
+    assert_eq!(registry.len(), 0);
+    assert!(registry.entries().is_empty());
+    assert_eq!(registry.acquire(0), None);
+    assert_eq!(registry.release(0), None);
+    assert!(registry.entry_mut(0).is_none());
+    let default_registry: ep::DuplicatorRegistry<u32> = ep::DuplicatorRegistry::default();
+    assert!(default_registry.is_empty());
+
+    registry.insert(0, 0xa0);
+    assert_eq!(registry.len(), 1);
+    assert_eq!(
+        registry.entries()[0],
+        ep::DuplicatorEntry {
+            monitor_idx: 0,
+            duplicator: 0xa0,
+            refs: 1,
+            updated: false,
+        }
+    );
+
+    // A second create for the same monitor returns the cached handle and
+    // bumps refs; a different monitor gets its own entry.
+    assert_eq!(registry.acquire(0), Some(0xa0));
+    assert_eq!(registry.entry_mut(0).unwrap().refs, 2);
+    registry.insert(1, 0xb0);
+    assert_eq!(registry.len(), 2);
+    assert_eq!(registry.acquire(1), Some(0xb0));
+    assert_eq!(registry.entry_mut(1).unwrap().refs, 2);
+    assert_eq!(registry.acquire(7), None, "unknown monitor does not insert");
+
+    // reset_duplicators clears `updated` on every entry.
+    registry.entry_mut(0).unwrap().updated = true;
+    registry.entry_mut(1).unwrap().updated = true;
+    registry.reset_updated();
+    assert!(
+        registry.entries().iter().all(|entry| !entry.updated),
+        "reset clears every entry"
+    );
+    registry.entry_mut(1).unwrap().updated = true;
+    registry.reset_updated();
+    assert!(!registry.entry_mut(1).unwrap().updated);
+
+    // First destroy only drops refs; the second erases the entry.
+    assert_eq!(registry.release(0), None);
+    assert_eq!(registry.len(), 2);
+    assert_eq!(registry.entries()[0].refs, 1);
+    assert_eq!(registry.entries()[0].duplicator, 0xa0);
+    assert_eq!(registry.release(0), Some(0xa0));
+    assert_eq!(registry.len(), 1);
+    assert_eq!(registry.acquire(0), None);
+    assert_eq!(registry.entries()[0].monitor_idx, 1);
+
+    // Entries stay in creation order and a released index can be inserted
+    // again with refs reset to 1.
+    registry.insert(0, 0xc0);
+    assert_eq!(
+        registry
+            .entries()
+            .iter()
+            .map(|entry| (entry.monitor_idx, entry.duplicator))
+            .collect::<Vec<_>>(),
+        vec![(1, 0xb0), (0, 0xc0)]
+    );
+    assert_eq!(registry.entry_mut(0).unwrap().refs, 1);
+    assert_eq!(registry.release(0), Some(0xc0));
+    assert_eq!(
+        registry.release(1),
+        None,
+        "the second create still holds one reference"
+    );
+    assert_eq!(registry.entries()[0].refs, 1);
+    assert_eq!(registry.release(1), Some(0xb0));
+    assert!(registry.is_empty());
+    assert_eq!(registry.release(1), None, "already erased");
+}
+
+#[test]
+fn extras_duplicator_log_strings_are_verbatim() {
+    assert_eq!(
+        ep::LOG_GET_DUPLICATOR_MONITOR_INFO.to_str().unwrap(),
+        "device_get_duplicator_monitor_info: %s (%08lX)"
+    );
+    assert_eq!(ep::ERR_GET_DESC.to_str().unwrap(), "GetDesc failed");
+    assert_eq!(
+        ep::ERR_FAILED_GET_OUTPUT.to_str().unwrap(),
+        "Failed to get output"
+    );
+    assert_eq!(
+        ep::LOG_DUPLICATOR_GET_MONITOR_INDEX_DESC.to_str().unwrap(),
+        "device_duplicator_get_monitor_index: Failed to get desc (%08lX)"
+    );
+    assert_eq!(
+        ep::LOG_DUPLICATOR_CREATE.to_str().unwrap(),
+        "device_duplicator_create: %s"
+    );
+    assert_eq!(
+        ep::LOG_DUPLICATOR_CREATE_HR.to_str().unwrap(),
+        "device_duplicator_create: %s (%08lX)"
+    );
+    assert_eq!(
+        ep::LOG_DUPLICATOR_UPDATE_FRAME.to_str().unwrap(),
+        "gs_duplicator_update_frame: Failed to update frame (%08lX)"
+    );
+    assert_eq!(
+        ep::LOG_DUPLICATOR_UPDATE_FRAME_QI.to_str().unwrap(),
+        "gs_duplicator_update_frame: Failed to query ID3D11Texture2D (%08lX)"
+    );
+    assert_eq!(
+        ep::ERR_INVALID_MONITOR_INDEX.to_str().unwrap(),
+        "Invalid monitor index"
+    );
+    assert_eq!(
+        ep::ERR_FAILED_DUPLICATE_OUTPUT1.to_str().unwrap(),
+        "Failed to DuplicateOutput1"
+    );
+    assert_eq!(
+        ep::ERR_FAILED_DUPLICATE_OUTPUT.to_str().unwrap(),
+        "Failed to DuplicateOutput"
+    );
+    assert_eq!(
+        ep::ERR_QUERY_OUTPUT1.to_str().unwrap(),
+        "Failed to query IDXGIOutput1"
+    );
+    assert_eq!(
+        ep::LOG_DUPLICATOR_INFO.to_str().unwrap(),
+        "d3d11-duplicator: monitor %d owned by adapter %u (LUID 0x%llx != OBS LUID 0x%llx); starting co-located cross-adapter capture helper (ring=%u)"
+    );
+}
+
+#[test]
+fn extras_texture_log_strings_are_verbatim() {
+    assert_eq!(
+        ep::LOG_NV12_CREATE_HR.to_str().unwrap(),
+        "gs_texture_create_nv12 (D3D11): %s (%08lX)"
+    );
+    assert_eq!(
+        ep::LOG_NV12_CREATE_STR.to_str().unwrap(),
+        "gs_texture_create_nv12 (D3D11): %s"
+    );
+    assert_eq!(
+        ep::LOG_P010_CREATE_HR.to_str().unwrap(),
+        "gs_texture_create_p010 (D3D11): %s (%08lX)"
+    );
+    assert_eq!(
+        ep::LOG_P010_CREATE_STR.to_str().unwrap(),
+        "gs_texture_create_p010 (D3D11): %s"
+    );
+    assert_eq!(
+        ep::LOG_GDI_CREATE_HR.to_str().unwrap(),
+        "device_texture_create_gdi (D3D11): %s (%08lX)"
+    );
+    assert_eq!(
+        ep::LOG_GDI_CREATE_STR.to_str().unwrap(),
+        "device_texture_create_gdi (D3D11): %s"
+    );
+    assert_eq!(
+        ep::LOG_TEXTURE_NOT_GDI_COMPATIBLE.to_str().unwrap(),
+        "%s (D3D11): Texture is not GDI compatible"
+    );
+    assert_eq!(ep::FUNC_GET_DC.to_str().unwrap(), "gs_texture_get_dc");
+    assert_eq!(
+        ep::FUNC_RELEASE_DC.to_str().unwrap(),
+        "gs_texture_release_dc"
+    );
+    assert_eq!(
+        ep::LOG_OPEN_SHARED_HR.to_str().unwrap(),
+        "gs_texture_open_shared (D3D11): %s (%08lX)"
+    );
+    assert_eq!(
+        ep::LOG_OPEN_SHARED_STR.to_str().unwrap(),
+        "gs_texture_open_shared (D3D11): %s"
+    );
+    assert_eq!(
+        ep::LOG_OPEN_NT_SHARED_HR.to_str().unwrap(),
+        "gs_texture_open_nt_shared (D3D11): %s (%08lX)"
+    );
+    assert_eq!(
+        ep::LOG_OPEN_NT_SHARED_STR.to_str().unwrap(),
+        "gs_texture_open_nt_shared (D3D11): %s"
+    );
+    assert_eq!(
+        ep::LOG_WRAP_OBJ_HR.to_str().unwrap(),
+        "gs_texture_wrap_obj (D3D11): %s (%08lX)"
+    );
+    assert_eq!(
+        ep::LOG_WRAP_OBJ_STR.to_str().unwrap(),
+        "gs_texture_wrap_obj (D3D11): %s"
+    );
+    assert_eq!(
+        ep::ERR_OPEN_SHARED_2D.to_str().unwrap(),
+        "Failed to open shared 2D texture"
+    );
+    assert_eq!(
+        ep::LOG_BAD_NV12.to_str().unwrap(),
+        "Bad NV12 texture handling detected!  Disabling NV12 texture support."
     );
 }

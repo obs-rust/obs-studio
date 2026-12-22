@@ -90,6 +90,7 @@ fn release_entry(entry: &rb::ObjEntry) {
             ObjKind::Timer => (*(entry.ptr.cast::<timers::Timer>())).release(),
             ObjKind::TimerRange => (*(entry.ptr.cast::<timers::TimerRange>())).release(),
             ObjKind::Texture3d => voltexture::release_token(entry.ptr.cast()),
+            ObjKind::Duplicator => super::duplicator::release_token(entry.ptr.cast()),
         }
     }
 }
@@ -122,6 +123,7 @@ unsafe fn rebuild_entry(entry: &rb::ObjEntry, d3d_device: *mut c_void) -> Result
             ObjKind::Timer => (*(entry.ptr.cast::<timers::Timer>())).rebuild(d3d_device),
             ObjKind::TimerRange => (*(entry.ptr.cast::<timers::TimerRange>())).rebuild(d3d_device),
             ObjKind::Texture3d => voltexture::rebuild_token(entry.ptr.cast(), d3d_device),
+            ObjKind::Duplicator => super::duplicator::rebuild_token(entry.ptr.cast(), d3d_device),
         }
     }
 }
@@ -267,6 +269,16 @@ pub(crate) unsafe fn rebuild_device(device: *mut gs_device_t) {
 
     // C walks the intrusive list newest-first for both passes; the registry
     // is unchanged by the passes, so one snapshot serves both.
+    // SAFETY: device is live; snapshot the callbacks because a release
+    // callback may unregister itself.
+    let loss_callbacks = unsafe { d3d11::state(device) }.loss_callbacks.snapshot();
+    for callback in loss_callbacks {
+        if let Some(release) = callback.device_loss_release {
+            // SAFETY: the callback and data are the ones registered on this
+            // device.
+            unsafe { release(callback.data) };
+        }
+    }
     // SAFETY: device is live; scope the snapshot read.
     let snapshot: Vec<rb::ObjEntry> = unsafe { d3d11::state(device) }
         .objects
@@ -323,6 +335,18 @@ pub(crate) unsafe fn rebuild_device(device: *mut gs_device_t) {
     };
 
     for entry in &snapshot {
+        if entry.kind == ObjKind::Texture2d {
+            // SAFETY: device is live; the registry check does not dereference
+            // the token, whose entry may outlive a texture destroyed after
+            // the snapshot was taken (e.g. by a release callback).
+            let still_live = unsafe { d3d11::state(device) }
+                .live_textures
+                .iter()
+                .any(|token| token.cast::<c_void>() == entry.ptr);
+            if !still_live {
+                continue;
+            }
+        }
         // SAFETY: the rebuilt device is live and every entry is still a live
         // object of its recorded kind.
         if let Err(error) = unsafe { rebuild_entry(entry, d3d_device) } {
@@ -340,5 +364,16 @@ pub(crate) unsafe fn rebuild_device(device: *mut gs_device_t) {
     if let Err(error) = unsafe { shaders::rebuild_cached_states(d3d11::state(device)) } {
         // SAFETY: device is live.
         unsafe { fail(device, &error) };
+        return;
+    }
+    // SAFETY: device is live; snapshot the callbacks because a rebuild
+    // callback may unregister itself.
+    let loss_callbacks = unsafe { d3d11::state(device) }.loss_callbacks.snapshot();
+    for callback in loss_callbacks {
+        if let Some(rebuild) = callback.device_loss_rebuild {
+            // SAFETY: the callback and data are the ones registered on this
+            // device; the first argument is the new ID3D11Device as in C.
+            unsafe { rebuild(d3d_device, callback.data) };
+        }
     }
 }
