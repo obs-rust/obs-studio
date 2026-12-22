@@ -102,9 +102,11 @@ jobs:
     name: Select Merge Queue Runner
     permissions:
       contents: read
-    # Same-repo PRs use the pool too (operator, 2026-11-28); fork PRs never
-    # reach self-hosted runners. Push, schedule and manual runs stay hosted.
-    if: vars.FORGE_POOL_LABELS != '' && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    # Dedicate the Dell pool to merge_group by default so PR bursts stay on
+    # hosted runners instead of oversubscribing the Dells; set repo variable
+    # FORGE_POOL_ALLOW_PR=true to include same-repo PRs. Fork PRs never reach
+    # self-hosted runners. Push, schedule and manual runs stay hosted here.
+    if: vars.FORGE_POOL_LABELS != '' && (github.event_name == 'merge_group' || (vars.FORGE_POOL_ALLOW_PR == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 2
     outputs:
