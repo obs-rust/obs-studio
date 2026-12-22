@@ -91,6 +91,7 @@ struct obs_qsv {
 	uint32_t roi_increment;
 
 	struct obs_gpu_offload_encoder_state offload;
+	uint32_t offload_last_skipped;
 };
 
 /* ------------------------------------------------------------------------- */
@@ -152,6 +153,15 @@ static void obs_qsv_destroy(void *data)
 	struct obs_qsv *obsqsv = (struct obs_qsv *)data;
 
 	if (obsqsv) {
+		if (obsqsv->offload.active && obsqsv->encoder) {
+			video_t *video = obs_encoder_video(obsqsv->encoder);
+			if (video) {
+				obs_gpu_offload_encoder_sync_skipped_frames(&obsqsv->offload,
+									    video_output_get_skipped_frames(video),
+									    &obsqsv->offload_last_skipped,
+									    os_gettime_ns());
+			}
+		}
 		obs_gpu_offload_encoder_stop(&obsqsv->offload, "obs-qsv11");
 		os_end_high_performance(obsqsv->performance_token);
 		clear_data(obsqsv);
@@ -964,11 +974,14 @@ static void *obs_qsv_create_tex(enum qsv_codec codec, obs_data_t *settings, obs_
 		const struct video_output_info *voi = video ? video_output_get_info(video) : NULL;
 		const double fps = (voi && voi->fps_den > 0) ? ((double)voi->fps_num / (double)voi->fps_den) : 60.0;
 		const bool hdr = obs_encoder_video_tex_active(encoder, VIDEO_FORMAT_P010);
+		const uint32_t transfer_fmt = hdr ? OBS_GPU_OFFLOAD_FORMAT_P010 : OBS_GPU_OFFLOAD_FORMAT_NV12;
 		const char *policy = settings ? obs_data_get_string(settings, "gpu_offload_policy") : "auto";
-		obs_gpu_offload_encoder_start(&obsqsv->offload, "obs-qsv11", src_id, dst_id,
-					      OBS_GPU_OFFLOAD_TRANSPORT_D3D12_CROSS_ADAPTER,
-					      obs_encoder_get_width(encoder), obs_encoder_get_height(encoder), fps, hdr,
-					      policy, OBS_GPU_OFFLOAD_DEFAULT_RING_CAPACITY);
+		obsqsv->offload_last_skipped = video ? video_output_get_skipped_frames(video) : 0u;
+		obs_gpu_offload_encoder_start_with_format(&obsqsv->offload, "obs-qsv11", src_id, dst_id,
+							  OBS_GPU_OFFLOAD_TRANSPORT_D3D12_CROSS_ADAPTER,
+							  obs_encoder_get_width(encoder),
+							  obs_encoder_get_height(encoder), fps, transfer_fmt, policy,
+							  OBS_GPU_OFFLOAD_DEFAULT_RING_CAPACITY);
 	}
 	return obsqsv;
 }
@@ -1387,8 +1400,14 @@ static bool obs_qsv_encode_tex(void *data, struct encoder_texture *tex, int64_t 
 	uint64_t offload_fence = 0ULL;
 	bool offload_ring_ok = false;
 	if (obsqsv->offload.active) {
+		const uint64_t now_ns = os_gettime_ns();
+		if (video) {
+			obs_gpu_offload_encoder_sync_skipped_frames(&obsqsv->offload,
+								    video_output_get_skipped_frames(video),
+								    &obsqsv->offload_last_skipped, now_ns);
+		}
 		offload_ring_ok = obs_gpu_offload_encoder_begin_transfer(&obsqsv->offload, pts, (uint64_t)tex->handle,
-									 os_gettime_ns(), NULL, &offload_fence);
+									 now_ns, NULL, &offload_fence);
 	}
 
 	pthread_rwlock_rdlock(&g_QsvDeviceLock);

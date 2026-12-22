@@ -52,6 +52,7 @@ static const cuda_function cuda_optional_functions[] = {
 	{offsetof(CudaFunctions, cuMemcpy2DAsync), "cuMemcpy2DAsync_v2"},
 	{offsetof(CudaFunctions, cuMemHostAlloc), "cuMemHostAlloc"},
 	{offsetof(CudaFunctions, cuMemFreeHost), "cuMemFreeHost"},
+	{offsetof(CudaFunctions, cuDeviceGetByPCIBusId), "cuDeviceGetByPCIBusId"},
 };
 
 static const size_t num_cuda_optional_funcs = sizeof(cuda_optional_functions) / sizeof(cuda_function);

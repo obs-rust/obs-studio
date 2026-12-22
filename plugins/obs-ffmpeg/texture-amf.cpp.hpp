@@ -220,12 +220,21 @@ struct amf_texencode : amf_base {
 	ComPtr<ID3D11Device> device;
 	ComPtr<ID3D11DeviceContext> context;
 	obs_gpu_offload_encoder_state offload{};
+	uint32_t offload_last_skipped = 0;
 	uint64_t offload_source_luid = 0;
 	uint64_t offload_target_luid = 0;
 
 	inline amf_texencode() : amf_base(false) {}
 	~amf_texencode()
 	{
+		if (offload.active && encoder) {
+			video_t *video = obs_encoder_video(encoder);
+			if (video) {
+				obs_gpu_offload_encoder_sync_skipped_frames(&offload,
+									    video_output_get_skipped_frames(video),
+									    &offload_last_skipped, os_gettime_ns());
+			}
+		}
 		obs_gpu_offload_encoder_stop(&offload, "texture-amf");
 
 		/* Release the encoder first so it drops any references to in-flight
@@ -493,10 +502,33 @@ static void amf_maybe_start_offload(amf_texencode *enc, obs_data_t *settings)
 	video_t *video = obs_encoder_video(enc->encoder);
 	const struct video_output_info *voi = video ? video_output_get_info(video) : nullptr;
 	const double fps = (voi && voi->fps_den > 0) ? (static_cast<double>(voi->fps_num) / voi->fps_den) : 60.0;
-	const bool hdr = (enc->amf_format == AMF_SURFACE_P010);
+	uint32_t transfer_fmt = OBS_GPU_OFFLOAD_FORMAT_NV12;
+	switch (enc->amf_format) {
+	case AMF_SURFACE_P010:
+		transfer_fmt = OBS_GPU_OFFLOAD_FORMAT_P010;
+		break;
+	case AMF_SURFACE_RGBA:
+		transfer_fmt = OBS_GPU_OFFLOAD_FORMAT_RGBA8;
+		break;
+	case AMF_SURFACE_BGRA:
+		transfer_fmt = OBS_GPU_OFFLOAD_FORMAT_BGRA8;
+		break;
+	case AMF_SURFACE_RGBA_F16:
+		transfer_fmt = OBS_GPU_OFFLOAD_FORMAT_RGBA16F;
+		break;
+	case AMF_SURFACE_R10G10B10A2:
+		transfer_fmt = OBS_GPU_OFFLOAD_FORMAT_R10G10B10A2;
+		break;
+	case AMF_SURFACE_NV12:
+	default:
+		transfer_fmt = OBS_GPU_OFFLOAD_FORMAT_NV12;
+		break;
+	}
 	const char *policy = obs_data_get_string(settings, "gpu_offload_policy");
-	obs_gpu_offload_encoder_start(&enc->offload, enc->encoder_str, src_id, dst_id, transport, enc->cx, enc->cy, fps,
-				      hdr, policy, OBS_GPU_OFFLOAD_DEFAULT_RING_CAPACITY);
+	enc->offload_last_skipped = video ? video_output_get_skipped_frames(video) : 0u;
+	obs_gpu_offload_encoder_start_with_format(&enc->offload, enc->encoder_str, src_id, dst_id, transport, enc->cx,
+						  enc->cy, fps, transfer_fmt, policy,
+						  OBS_GPU_OFFLOAD_DEFAULT_RING_CAPACITY);
 }
 
 static void add_output_tex(amf_texencode *enc, ComPtr<ID3D11Texture2D> &output_tex, D3D11_TEXTURE2D_DESC desc)
@@ -971,8 +1003,16 @@ try {
 	/* ------------------------------------ */
 	/* copy to output tex                   */
 
+	uint64_t offload_fence = 0ULL;
+	bool offload_ring_ok = false;
 	if (enc->offload.active) {
 		const uint64_t t_start = os_gettime_ns();
+		video_t *video = obs_encoder_video(enc->encoder);
+		if (video) {
+			obs_gpu_offload_encoder_sync_skipped_frames(&enc->offload,
+								    video_output_get_skipped_frames(video),
+								    &enc->offload_last_skipped, t_start);
+		}
 		const HRESULT sync_hr = km->AcquireSync(lock_key, 0);
 		if (sync_hr == static_cast<HRESULT>(WAIT_TIMEOUT) || sync_hr == static_cast<HRESULT>(WAIT_ABANDONED)) {
 			obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
@@ -980,15 +1020,11 @@ try {
 			*received_packet = false;
 			return true;
 		}
-		uint64_t fence = 0ULL;
-		const bool ring_ok =
-			obs_gpu_offload_encoder_begin_transfer(&enc->offload, pts, handle, t_start, nullptr, &fence);
+		offload_ring_ok = obs_gpu_offload_encoder_begin_transfer(&enc->offload, pts, handle, t_start, nullptr,
+									 &offload_fence);
 		context->CopyResource((ID3D11Resource *)output_tex, (ID3D11Resource *)input_tex.Get());
 		/* IDXGIKeyedMutex::ReleaseSync flushes the D3D11 queue implicitly (#6572). */
 		km->ReleaseSync(*next_key);
-		if (ring_ok) {
-			obs_gpu_offload_encoder_complete_transfer(&enc->offload, fence, os_gettime_ns());
-		}
 	} else {
 		km->AcquireSync(lock_key, INFINITE);
 		context->CopyResource((ID3D11Resource *)output_tex, (ID3D11Resource *)input_tex.Get());
@@ -1005,21 +1041,33 @@ try {
 	/* do actual encode                     */
 
 	amf_encode_base(enc, amf_surf, packet, received_packet);
+	if (offload_ring_ok) {
+		obs_gpu_offload_encoder_complete_transfer(&enc->offload, offload_fence, os_gettime_ns());
+	}
 	return true;
 
 } catch (const char *err) {
 	amf_texencode *enc = (amf_texencode *)data;
+	if (enc->offload.active) {
+		obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
+	}
 	error("%s: %s", __FUNCTION__, err);
 	return false;
 
 } catch (const amf_error &err) {
 	amf_texencode *enc = (amf_texencode *)data;
+	if (enc->offload.active) {
+		obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
+	}
 	error("%s: %s: %ls", __FUNCTION__, err.str, amf_trace->GetResultText(err.res));
 	*received_packet = false;
 	return false;
 
 } catch (const HRError &err) {
 	amf_texencode *enc = (amf_texencode *)data;
+	if (enc->offload.active) {
+		obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
+	}
 	error("%s: %s: 0x%lX", __FUNCTION__, err.str, err.hr);
 	*received_packet = false;
 	return false;

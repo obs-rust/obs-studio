@@ -120,10 +120,12 @@ struct nvenc_data {
 	CUcontext cu_ctx;
 
 	struct obs_gpu_offload_encoder_state offload;
+	uint32_t offload_last_skipped;
 	uint64_t offload_source_luid;
 	uint64_t offload_target_luid;
 	uint32_t offload_transport;
 	bool offload_cross_adapter;
+	char offload_source_id[128];
 	char offload_dest_id[128];
 	CUstream cu_stream;
 	struct nvenc_cuda_staging_pool cu_staging;

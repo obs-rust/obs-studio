@@ -9,6 +9,7 @@ typedef CUresult CUDAAPI tcuMemHostRegister(void *p, size_t bytesize, unsigned i
 typedef CUresult CUDAAPI tcuMemHostUnregister(void *p);
 typedef CUresult CUDAAPI tcuMemHostAlloc(void **pp, size_t bytesize, unsigned int Flags);
 typedef CUresult CUDAAPI tcuMemFreeHost(void *p);
+typedef CUresult CUDAAPI obs_tcuDeviceGetByPCIBusId(CUdevice *dev, const char *pciBusId);
 
 #define CUDA_ERROR_INVALID_GRAPHICS_CONTEXT 219
 #define CUDA_ARRAY3D_SURFACE_LDST 0x02
@@ -43,6 +44,7 @@ typedef struct CudaFunctions {
 	tcuMemcpy2DAsync_v2 *cuMemcpy2DAsync;
 	tcuMemHostAlloc *cuMemHostAlloc;
 	tcuMemFreeHost *cuMemFreeHost;
+	obs_tcuDeviceGetByPCIBusId *cuDeviceGetByPCIBusId;
 
 #ifndef _WIN32
 	tcuGLGetDevices_v2 *cuGLGetDevices;

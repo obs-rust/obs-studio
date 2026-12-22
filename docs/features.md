@@ -299,7 +299,8 @@ not get a line.
   [#6981](https://github.com/obs-rust/obs-studio/issues/6981),
   [#6982](https://github.com/obs-rust/obs-studio/issues/6982),
   [#7464](https://github.com/obs-rust/obs-studio/issues/7464),
-  [#7484](https://github.com/obs-rust/obs-studio/issues/7484), PRs
+  [#7484](https://github.com/obs-rust/obs-studio/issues/7484),
+  [#7517](https://github.com/obs-rust/obs-studio/issues/7517), PRs
   [#6984](https://github.com/obs-rust/obs-studio/pull/6984),
   [#6985](https://github.com/obs-rust/obs-studio/pull/6985),
   [#6986](https://github.com/obs-rust/obs-studio/pull/6986),
