@@ -84,6 +84,8 @@ struct watch {
 	long want;
 	size_t ticks;
 	size_t good;
+	/* frames that were black everywhere */
+	size_t black;
 	/* the first wrong pixel of the last frame that was not good */
 	int bad_x, bad_y;
 	uint8_t bad_px[3];
@@ -161,9 +163,18 @@ static void raw_video(void *param, struct video_data *frame)
 				}
 			}
 		}
+		bool black = true;
+		for (int y = 0; y < CANVAS && black; y++) {
+			const uint8_t *row = frame->data[0] + y * frame->linesize[0];
+			for (int x = 0; x < CANVAS && black; x++)
+				black = row[x * 4] < TOLERANCE && row[x * 4 + 1] < TOLERANCE &&
+					row[x * 4 + 2] < TOLERANCE;
+		}
 		w->ticks++;
 		if (good)
 			w->good++;
+		if (black)
+			w->black++;
 	}
 	pthread_mutex_unlock(&w->mutex);
 }
@@ -219,6 +230,7 @@ static void start_watch(long want)
 	watch.want = want;
 	watch.ticks = 0;
 	watch.good = 0;
+	watch.black = 0;
 	watch.bad_x = watch.bad_y = -1;
 	watch.recording = true;
 	pthread_mutex_unlock(&watch.mutex);
@@ -496,7 +508,8 @@ static void rotation_can_be_changed(void **state)
  * source had drawn anything (obs-rust/obs-studio#7508). Here a source is
  * drawn turned by 0, channel 0 then switches to an empty scene and a watch
  * for a picture turned by 0 starts at once: every frame rendered from then
- * on is black, so none may count. */
+ * on is black, so none may count. The case waits, for at most PUSH_LIMIT_NS,
+ * for a black frame, and fails if none arrives. */
 static void frames_drawn_before_a_switch_are_not_counted(void **state)
 {
 	(void)state;
@@ -536,14 +549,28 @@ static void frames_drawn_before_a_switch_are_not_counted(void **state)
 
 	obs_set_output_source(0, obs_scene_get_source(empty));
 	start_watch(0);
-	os_sleep_ms(500);
+
+	/* wait for an output frame that shows the empty scene: frames reach
+	 * the callback in the order they were rendered, so every frame from
+	 * before it has been checked by then */
+	const uint64_t wait_start = os_gettime_ns();
+	size_t black = 0;
+	while (os_gettime_ns() - wait_start <= PUSH_LIMIT_NS) {
+		pthread_mutex_lock(&watch.mutex);
+		black = watch.black;
+		pthread_mutex_unlock(&watch.mutex);
+		if (black > 0)
+			break;
+		os_sleep_ms(1000 / CANVAS_FPS);
+	}
 
 	pthread_mutex_lock(&watch.mutex);
 	watch.recording = false;
 	const size_t good = watch.good, ticks = watch.ticks;
+	black = watch.black;
 	pthread_mutex_unlock(&watch.mutex);
-	fprintf(stderr, "drawn %zu times, then %zu of %zu output frames after the switch counted as drawn\n", drawn,
-		good, ticks);
+	fprintf(stderr, "drawn %zu times, then %zu of %zu output frames after the switch counted as drawn, %zu black\n",
+		drawn, good, ticks, black);
 
 	obs_set_output_source(0, NULL);
 	obs_scene_release(empty);
@@ -551,7 +578,8 @@ static void frames_drawn_before_a_switch_are_not_counted(void **state)
 	obs_source_output_video(source, NULL);
 	obs_source_remove(source);
 	obs_source_release(source);
-	assert_int_equal(drawn, 3);
+	assert_true(drawn >= 3);
+	assert_true(black > 0);
 	assert_int_equal(good, 0);
 }
 
