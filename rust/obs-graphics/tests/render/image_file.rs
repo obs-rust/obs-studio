@@ -908,3 +908,28 @@ fn premultiply_texels() {
     premultiply(&mut data, true);
     assert_eq!(hex(&data), "ff8040ff.00000000");
 }
+
+/// #7452: the mask-filter regression. Counts uploads across 60 ticks with
+/// only one frame change. The mask-filter gates `obs_enter_graphics`/
+/// `gs_image_file_ex_update_texture` on `gs_image_file_ex_tick`'s bool
+/// return, so the upload count should be 1, not 60.
+#[test]
+fn mask_filter_upload_count() {
+    setup();
+    let mut image = image();
+    image.init(Some(&path("image-file-anim.gif")), ImageAlphaMode::STRAIGHT);
+    image.init_texture();
+
+    // Tick 60 times with a 100 ms frame delay. Only the first tick should
+    // return true (frame 0 -> frame 1), the rest should return false.
+    let mut upload_count = 0;
+    for i in 0..60 {
+        let elapsed = if i == 0 { 100 * MS + 1 } else { 0 };
+        if image.tick(elapsed) {
+            upload_count += 1;
+        }
+    }
+
+    assert_eq!(upload_count, 1, "expected 1 upload, got {upload_count}");
+    image.free();
+}

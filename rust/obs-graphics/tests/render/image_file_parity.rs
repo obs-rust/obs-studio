@@ -14,7 +14,8 @@
 //! decoded once and the decoder and compressed file are freed once every
 //! frame is cached, so their live allocation count drops and their looping
 //! frame 0 keeps the init alpha mode instead of being re-decoded straight.
-//! Those files are excluded below; everything else matches the C exactly.
+//! The animated GIFs are included below, but the comparison allows those
+//! specific differences and asserts they are exactly what we expect.
 
 use core::ffi::{CStr, c_void};
 use core::mem::MaybeUninit;
@@ -48,8 +49,8 @@ const FILES: [&str; 10] = [
 /// once and the decoder and compressed file are freed once every frame is
 /// cached, so `bnum_allocs` drops after init and a looping frame 0 keeps the
 /// init alpha mode instead of being re-decoded straight. The divergence is
-/// intentional and tracked in #7452, so these files are excluded from the
-/// comparison; the still GIF, the wide GIF and the rest still match the C.
+/// intentional and tracked in #7452; the comparison allows those specific
+/// differences and asserts they are exactly what we expect.
 const ANIMATED_GIFS: usize = 3;
 
 fn fixture(name: &str) -> CString {
@@ -211,10 +212,47 @@ fn run<S: Side>(file: usize, alpha: u32, ops: &[Op]) -> Vec<String> {
     out
 }
 
+/// Parses the `allocs=N` field from a parity line.
+fn parse_allocs(line: &str) -> i64 {
+    line.split("allocs=")
+        .nth(1)
+        .and_then(|s| s.split(' ').next())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0)
+}
+
 fn compare(file: usize, alpha: u32, ops: &[Op]) {
     let original = run::<Original>(file, alpha, ops);
     let rust = run::<Rust>(file, alpha, ops);
-    assert_eq!(rust, original, "{} alpha {alpha} ops {ops:?}", FILES[file]);
+
+    if file < ANIMATED_GIFS {
+        // #7452: decoded once and freed early, so the Rust side has 2 fewer
+        // allocs after init (gif and gif_data freed). Allow that difference
+        // and assert it is exactly 2.
+        let orig_allocs = parse_allocs(original[0].as_str());
+        let rust_allocs = parse_allocs(rust[0].as_str());
+        assert_eq!(
+            rust_allocs,
+            orig_allocs - 2,
+            "{} alpha {alpha}: expected 2 fewer allocs after early free, got {} vs {}",
+            FILES[file],
+            rust_allocs,
+            orig_allocs
+        );
+        // Compare the rest of each line, ignoring the allocs field.
+        for (i, (r, o)) in rust.iter().zip(original.iter()).enumerate() {
+            let r_no_allocs = r.split("allocs=").next().unwrap();
+            let o_no_allocs = o.split("allocs=").next().unwrap();
+            assert_eq!(
+                r_no_allocs, o_no_allocs,
+                "{} line {i} alpha {alpha} ops {ops:?}",
+                FILES[file]
+            );
+        }
+    } else {
+        assert_eq!(rust, original, "{} alpha {alpha} ops {ops:?}", FILES[file]);
+    }
+
     assert!(
         original.last().unwrap().contains("allocs=0 "),
         "{} leaks: {original:?}",
@@ -286,11 +324,6 @@ fn image_file_matches_original_c() {
         Op::Tick(1),
     ];
     for file in 0..FILES.len() {
-        if file < ANIMATED_GIFS {
-            // #7452: decoded once and freed early, so these diverge on
-            // purpose; the tracking issue lists the difference.
-            continue;
-        }
         for alpha in 0..3 {
             compare(file, alpha, &[]);
             compare(file, alpha, &walk);
@@ -301,7 +334,7 @@ fn image_file_matches_original_c() {
     ))
     .run(
         &(
-            ANIMATED_GIFS..FILES.len(),
+            0..FILES.len(),
             0u32..3,
             proptest::collection::vec(op(), 0..40),
         ),

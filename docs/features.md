@@ -4231,3 +4231,5 @@ area.
 - **Browser source in the AppImage.** The Linux x86_64 AppImage ships the browser source (Chromium 156, like the .deb and the Flatpak), so overlays and alert boxes work without another package. The download grows from about 113 MB to 270 MB. *Linux (AppImage)*, pending merge. Issue [#1865](https://github.com/obs-rust/obs-studio/issues/1865).
 
 - **Hybrid MP4/MOV recordings finish with less work.** At stop and at a file split, the muxer reserves its final index once and writes it in blocks, and each fragment's header is built once in a buffer that is kept, instead of twice in a new one. The files are the same byte for byte. Issue [#7454](https://github.com/obs-rust/obs-studio/issues/7454).
+- **Animated GIFs decode once and mask-filter uploads only on frame change.** Animated GIFs are decoded once into cache instead of twice, freeing the decoder and compressed file early. The mask filter uploads the texture only when a new frame is ready, not 60 times a second. Issue [#7452](https://github.com/obs-rust/obs-studio/issues/7452).
+
