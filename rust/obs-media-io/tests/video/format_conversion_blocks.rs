@@ -367,3 +367,112 @@ fn aarch64_neon_format_kernels_wired() {
         "platform/mod.rs should wire AArch64 NEON format conversion kernels (#6576)"
     );
 }
+
+/// Exercise odd vector prefixes and tails on both aligned and deliberately
+/// misaligned slices. Short strides can overlap across chunks; canaries
+/// outside every borrowed row must be unchanged.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn avx2_odd_compress_tail_matches_scalar() {
+    if !std::arch::is_x86_feature_detected!("avx2") {
+        return;
+    }
+    use crate::platform::format_conversion_avx2 as avx2;
+    let mut state = 0x7f4a7c15_u32;
+    let mut random = |len| {
+        (0..len)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state as u8
+            })
+            .collect::<Vec<_>>()
+    };
+    for blocks in [3, 5, 7, 17, 63, 481] {
+        let bytes = blocks * 4;
+        for stride in [8, 9, bytes - 3, bytes - 1, bytes, bytes + 13] {
+            for offset in [0, 1, 7, 15, 31] {
+                let line1 = random(offset + bytes * 4);
+                let line2 = random(offset + bytes * 4);
+                let a = &line1[offset..];
+                let b = &line2[offset..];
+                let end = offset + stride + bytes;
+                type OddRows =
+                    unsafe fn(&[u8], &[u8], &mut [u8], &mut [u8], &mut [u8], usize, usize);
+                let compare = |kernel: OddRows, scalar: Rows420, chroma_end: usize| {
+                    let mut y = vec![CANARY; end + 11];
+                    let mut u = vec![CANARY; chroma_end + 11];
+                    let mut v = u.clone();
+                    let (mut ry, mut ru, mut rv) = (y.clone(), u.clone(), v.clone());
+                    // SAFETY: AVX2 was detected above; each slice covers the
+                    // exact input/output bytes and the block count/stride
+                    // satisfy the odd kernel's requirements.
+                    unsafe {
+                        kernel(
+                            a,
+                            b,
+                            &mut y[offset..end],
+                            &mut u[offset..chroma_end],
+                            &mut v[offset..chroma_end],
+                            blocks,
+                            stride,
+                        );
+                    }
+                    scalar(
+                        a,
+                        b,
+                        &mut ry[offset..end],
+                        &mut ru[offset..chroma_end],
+                        &mut rv[offset..chroma_end],
+                        blocks,
+                        stride,
+                    );
+                    assert_eq!(
+                        (y, u, v),
+                        (ry, ru, rv),
+                        "blocks={blocks}, stride={stride}, offset={offset}, chroma_end={chroma_end}"
+                    );
+                };
+                compare(
+                    avx2::compress_uyvx_to_i420_odd,
+                    compress_uyvx_to_i420_scalar,
+                    offset + bytes / 2,
+                );
+                compare(
+                    avx2::convert_uyvx_to_i444_odd,
+                    convert_uyvx_to_i444_scalar,
+                    end,
+                );
+
+                let mut y = vec![CANARY; end + 11];
+                let mut uv = vec![CANARY; offset + bytes + 11];
+                let (mut ry, mut ruv) = (y.clone(), uv.clone());
+                // SAFETY: the same eligibility and bounds hold for NV12.
+                unsafe {
+                    avx2::compress_uyvx_to_nv12_odd(
+                        a,
+                        b,
+                        &mut y[offset..end],
+                        &mut uv[offset..offset + bytes],
+                        blocks,
+                        stride,
+                    );
+                }
+                compress_uyvx_to_nv12_scalar(
+                    a,
+                    b,
+                    &mut ry[offset..end],
+                    &mut ruv[offset..offset + bytes],
+                    blocks,
+                    stride,
+                );
+                assert_eq!(
+                    (y, uv),
+                    (ry, ruv),
+                    "NV12, blocks={blocks}, stride={stride}, offset={offset}"
+                );
+            }
+        }
+    }
+}
