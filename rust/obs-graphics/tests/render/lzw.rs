@@ -383,6 +383,65 @@ fn lzw_decode_map_colours_and_transparency() {
     );
 }
 
+/// Literal colours and longer dictionary records alternate across both
+/// compressed sub-block boundaries and short output calls. A clear resets
+/// the dictionary before decoding more literals and a new pair.
+#[test]
+fn edge_literals_interleave_with_partial_records() {
+    let mut st = Stream::new(2);
+    st.clear();
+    for code in [0, 1, 6, 2, 8, 3] {
+        st.code(code);
+    }
+    st.clear();
+    for code in [3, 2, 6] {
+        st.code(code);
+    }
+    st.eoi();
+    let expected = [0_u8, 1, 0, 1, 2, 0, 1, 2, 3, 3, 2, 3, 2];
+    let c = colours();
+    let mut d = decoder();
+    for block_size in [1, 2, 3, 255] {
+        let data = st.pack(block_size);
+        assert_eq!(d.init(&data, 2, 0), LzwResult::Ok);
+        assert_eq!(
+            decode_all(&mut d, &data),
+            (LzwResult::EoiCode, expected.to_vec())
+        );
+
+        for transparency in [1_u32, 2, 256] {
+            for chunk in [1, 2, 3, 4, 7, 13, 16] {
+                assert_eq!(d.init_map(&data, 2, transparency, 0), LzwResult::Ok);
+                let mut got = Vec::new();
+                loop {
+                    let mut out = [0xdead_beef_u32; 16];
+                    let (res, written) = d.decode_map(&data, Some(&c), &mut out[..chunk]);
+                    got.extend_from_slice(&out[..written as usize]);
+                    assert!(out[written as usize..].iter().all(|&v| v == 0xdead_beef));
+                    if res != LzwResult::Ok {
+                        assert_eq!(res, LzwResult::EoiCode);
+                        break;
+                    }
+                }
+                let want: Vec<_> = expected
+                    .iter()
+                    .map(|&v| {
+                        if u32::from(v) == transparency {
+                            0xdead_beef
+                        } else {
+                            c[usize::from(v)]
+                        }
+                    })
+                    .collect();
+                assert_eq!(
+                    got, want,
+                    "block {block_size}, chunk {chunk}, transparency {transparency}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn lzw_decode_map_needs_a_colour_table() {
     let mut d = decoder();
