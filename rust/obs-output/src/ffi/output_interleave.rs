@@ -123,6 +123,18 @@ pub struct caption_text {
 #[allow(non_camel_case_types)]
 pub type encoded_packet_t = Option<unsafe extern "C" fn(*mut c_void, *mut encoder_packet)>;
 
+/// `struct obs_output_queue_order` (`obs-internal.h`): whether the queue is in
+/// order (#3209). It holds only while the queue has this buffer and length.
+#[repr(C)]
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy)]
+pub struct obs_output_queue_order {
+    pub array: *const c_void,
+    pub num: usize,
+    pub known: bool,
+    pub sorted: bool,
+}
+
 /// `struct obs_output_interleave_fields` (`obs-internal.h`): pointers into
 /// one `struct obs_output`. The arrays point at their first element:
 /// `received_video`, `video_offsets`, `highest_video_ts`, `video_encoders`
@@ -163,6 +175,8 @@ pub struct obs_output_interleave_fields {
     /// The output's data call counters (#6057), read only by the C
     /// interleaver; NULL: not timed.
     pub profiler: *mut c_void,
+    /// NULL: not tracked, so the order is always unknown.
+    pub queue_order: *mut obs_output_queue_order,
 }
 
 /// `struct obs_output_caption_track_fields` (`obs-internal.h`).

@@ -2363,6 +2363,16 @@ struct obs_output_profiler_counters {
 #define OBS_OUTPUT_STOP_RUNNING 1L
 #define OBS_OUTPUT_STOP_FORCED_PENDING 2L
 
+/* What the Rust interleaver knows about the order of an output's
+ * interleaved_packets (#3209). It holds only while the queue has this buffer and
+ * length: after any other change the order is unknown again. All zero: unknown. */
+struct obs_output_queue_order {
+	const void *array;
+	size_t num;
+	bool known;
+	bool sorted;
+};
+
 struct obs_output {
 	struct obs_context_data context;
 	struct obs_output_info info;
@@ -2385,6 +2395,8 @@ struct obs_output {
 	os_event_t *stopping_event;
 	pthread_mutex_t interleaved_mutex;
 	obs_encoder_packet_array_t interleaved_packets;
+	/* Under interleaved_mutex, as the queue it describes */
+	struct obs_output_queue_order queue_order;
 	size_t interleaver_max_batch_size;
 	int stop_code;
 
@@ -2725,6 +2737,8 @@ struct obs_output_interleave_fields {
 	/* The output's data call counters while the source profiler times the
 	 * data calls (#6057); NULL: not timed */
 	struct obs_output_profiler_counters *profiler;
+	/* NULL: not tracked, so the order is always unknown */
+	struct obs_output_queue_order *queue_order;
 };
 
 /* The caption state of one video track of an output, as pointers into its

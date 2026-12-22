@@ -25,7 +25,7 @@ pub const VALUE_NAMES: [&str; 9] = [
 
 /// Index of each entry in `oracle_output_interleave_layout`, in the C's
 /// order.
-pub const LAYOUT_NAMES: [&str; 69] = [
+pub const LAYOUT_NAMES: [&str; 76] = [
     "sizeof(struct keyframe_group_data)",
     "alignof(struct keyframe_group_data)",
     "offsetof(struct keyframe_group_data, group_id)",
@@ -75,6 +75,13 @@ pub const LAYOUT_NAMES: [&str; 69] = [
     "offsetof(struct obs_output_interleave_fields, name)",
     "offsetof(struct obs_output_interleave_fields, delivered_packet)",
     "offsetof(struct obs_output_interleave_fields, profiler)",
+    "offsetof(struct obs_output_interleave_fields, queue_order)",
+    "sizeof(struct obs_output_queue_order)",
+    "alignof(struct obs_output_queue_order)",
+    "offsetof(struct obs_output_queue_order, array)",
+    "offsetof(struct obs_output_queue_order, num)",
+    "offsetof(struct obs_output_queue_order, known)",
+    "offsetof(struct obs_output_queue_order, sorted)",
     "sizeof(struct obs_output_caption_track_fields)",
     "alignof(struct obs_output_caption_track_fields)",
     "offsetof(struct obs_output_caption_track_fields, caption_mutex)",
