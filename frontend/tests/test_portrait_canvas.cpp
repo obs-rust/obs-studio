@@ -434,5 +434,78 @@ int main()
 		assert(ordered[1] == "v1");
 		assert(ordered[2] == "v3");
 	}
+
+	// Interactive Vertical Canvas preview coordinate/snap math & scene-provider indirection (#7472).
+	{
+		// 1080x1920 companion canvas inside a 300x400 dock display (alongside a 1920x1080 main canvas).
+		const CompanionPreviewViewport vp = ComputeCompanionPreviewViewport(1080, 1920, 300, 400);
+		assert(vp.baseWidth == 1080);
+		assert(vp.baseHeight == 1920);
+		// Scale constrained by height: 400 / 1920 = 0.208333..., width = 225, x = (300 - 225) / 2 = 37
+		assert(vp.scale > 0.20f && vp.scale < 0.21f);
+		assert(vp.x == 37);
+		assert(vp.y == 0);
+
+		// Screen-to-canvas coordinate conversion (pixelRatio = 1.0 and HiDPI 2.0).
+		float cx = 0.0f;
+		float cy = 0.0f;
+		CompanionScreenToCanvasPos(37.0f, 0.0f, 1.0f, vp, cx, cy);
+		assert(cx > -1.0f && cx < 1.0f);
+		assert(cy > -1.0f && cy < 1.0f);
+
+		// Center of display (150, 200) maps near center of 1080x1920 (540, 960).
+		CompanionScreenToCanvasPos(150.0f, 200.0f, 1.0f, vp, cx, cy);
+		assert(cx > 530.0f && cx < 550.0f);
+		assert(cy > 950.0f && cy < 970.0f);
+
+		// HiDPI pixelRatio = 2.0: physical viewport x=74, scale=0.416667 -> logical (150, 200) still maps to ~(540, 960).
+		const CompanionPreviewViewport hiVp = ComputeCompanionPreviewViewport(1080, 1920, 600, 800);
+		CompanionScreenToCanvasPos(150.0f, 200.0f, 2.0f, hiVp, cx, cy);
+		assert(cx > 530.0f && cx < 550.0f);
+		assert(cy > 950.0f && cy < 970.0f);
+
+		// Edge & center snapping uses 1080x1920 companion canvas dimensions, NOT 1920x1080 main canvas.
+		float dx = 0.0f;
+		float dy = 0.0f;
+		// Right edge near 1080 (at 1074) snaps +6px to 1080; bottom edge near 1920 (at 1915) snaps +5px to 1920.
+		CompanionCanvasEdgeSnapOffset(500.0f, 1200.0f, 1074.0f, 1915.0f, 1080, 1920, 10.0f, dx, dy);
+		assert(dx > 5.5f && dx < 6.5f);
+		assert(dy > 4.5f && dy < 5.5f);
+
+		// Center snap: box centered at (544, 955) snaps (-4, +5) to (540, 960).
+		CompanionCanvasEdgeSnapOffset(444.0f, 855.0f, 644.0f, 1055.0f, 1080, 1920, 10.0f, dx, dy);
+		assert(dx > -4.5f && dx < -3.5f);
+		assert(dy > 4.5f && dy < 5.5f);
+
+		// Far from edges/center: no snap.
+		CompanionCanvasEdgeSnapOffset(200.0f, 200.0f, 400.0f, 400.0f, 1080, 1920, 10.0f, dx, dy);
+		assert(dx == 0.0f && dy == 0.0f);
+
+		// Interactive editing enabled ONLY in IndependentScenes mode when enabled & not deferred.
+		PortraitCanvasConfig cfg;
+		cfg.enabled = true;
+		cfg.compositionMode = CompanionCompositionMode::Mirror;
+		assert(!ShouldEnableCompanionPreviewEditing(cfg, false));
+		cfg.compositionMode = CompanionCompositionMode::IndependentScenes;
+		assert(ShouldEnableCompanionPreviewEditing(cfg, false));
+		assert(!ShouldEnableCompanionPreviewEditing(cfg, true));
+		cfg.enabled = false;
+		assert(!ShouldEnableCompanionPreviewEditing(cfg, false));
+
+		// CanvasSceneProvider indirection: custom provider targets vertical scene without mutating Main.
+		std::string mainScene = "Main Gameplay";
+		std::string vertScene = "V: Gameplay + Cam";
+		CanvasSceneProvider<std::string> defaultProvider([&]() { return mainScene; });
+		assert(defaultProvider.Get() == "Main Gameplay");
+
+		CanvasSceneProvider<std::string> companionProvider([&]() { return mainScene; });
+		companionProvider.SetOverride([&]() { return vertScene; });
+		assert(companionProvider.HasOverride());
+		assert(companionProvider.Get() == "V: Gameplay + Cam");
+		assert(defaultProvider.Get() == "Main Gameplay");
+		vertScene = "V: Full Facecam";
+		assert(companionProvider.Get() == "V: Full Facecam");
+		assert(mainScene == "Main Gameplay");
+	}
 	return 0;
 }
