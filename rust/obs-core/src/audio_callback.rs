@@ -762,16 +762,51 @@ pub fn audio_callback<T: Tick>(t: &mut T, start_ts: u64, end_ts: u64, mixers: u3
 /// through it; [`RenderOrderIndex::find`] returns `None` for "unknown" when
 /// `len` (the render order's length) shows it fell out of step, and the
 /// caller falls back to the linear `da_find()`.
+///
+/// The audio thread keeps one between ticks (#7447), so a warm tick only
+/// clears it: [`clear`](Self::clear) keeps the table's capacity, and
+/// [`trim`](Self::trim) drops a table grown past [`RETAINED`] entries.
+/// The keys are libobs's own source pointers, so the table hashes them
+/// with [`PointerHasher`], not SipHash.
 #[derive(Debug)]
 pub struct RenderOrderIndex<S> {
-    first: std::collections::HashMap<S, usize>,
+    first: std::collections::HashMap<S, usize, BuildPointerHasher>,
     len: usize,
 }
+
+/// The most entries a kept [`RenderOrderIndex`] holds capacity for
+/// between ticks.
+pub const RETAINED: usize = 4096;
+
+/// A multiply-shift hash for the trusted pointer keys of
+/// [`RenderOrderIndex`]: no per-table keys to seed, one multiply per key.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PointerHasher(u64);
+
+impl core::hash::Hasher for PointerHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.write_u64(n as u64);
+    }
+}
+
+/// The [`PointerHasher`] builder of [`RenderOrderIndex`]'s table.
+pub type BuildPointerHasher = core::hash::BuildHasherDefault<PointerHasher>;
 
 impl<S: Copy + Eq + core::hash::Hash> Default for RenderOrderIndex<S> {
     fn default() -> Self {
         Self {
-            first: std::collections::HashMap::new(),
+            first: std::collections::HashMap::default(),
             len: 0,
         }
     }
@@ -782,6 +817,20 @@ impl<S: Copy + Eq + core::hash::Hash> RenderOrderIndex<S> {
     pub fn clear(&mut self) {
         self.first.clear();
         self.len = 0;
+    }
+
+    /// Empties the index and gives back a table grown past [`RETAINED`]
+    /// entries, before the thread keeps it for its next tick.
+    pub fn trim(&mut self) {
+        self.clear();
+        if self.first.capacity() > RETAINED {
+            self.first = std::collections::HashMap::default();
+        }
+    }
+
+    /// The entries the table holds room for.
+    pub fn capacity(&self) -> usize {
+        self.first.capacity()
     }
 
     /// `da_push_back(render_order, &source)`.

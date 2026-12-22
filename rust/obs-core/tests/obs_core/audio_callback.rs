@@ -1358,3 +1358,23 @@ fn render_order_index_matches_linear_find() {
     idx.push(5);
     assert_eq!(idx.find(5, 1), Some(Some(0)));
 }
+
+/// #7447: the index the audio thread keeps between ticks keeps its table
+/// through `trim` while small, empties it, and gives back a table grown
+/// past `RETAINED` entries.
+#[test]
+fn render_order_index_trim_keeps_a_small_table_only() {
+    use obs_core::audio_callback::{RETAINED, RenderOrderIndex};
+    let mut idx = RenderOrderIndex::<usize>::default();
+    (0..64).for_each(|s| idx.push(s));
+    let kept = idx.capacity();
+    idx.trim();
+    assert_eq!(idx.capacity(), kept);
+    assert_eq!(idx.find(3, 0), Some(None));
+
+    (0..=RETAINED).for_each(|s| idx.push(s));
+    assert!(idx.capacity() > RETAINED);
+    idx.trim();
+    assert_eq!(idx.capacity(), 0);
+    assert_eq!(idx.find(3, 0), Some(None));
+}
