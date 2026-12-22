@@ -50,6 +50,12 @@ static void test_mask_leave_graphics(void)
 	leave_count++;
 }
 
+/* The included filter also references obs_module_file outside its tick path. */
+obs_module_t *obs_current_module(void)
+{
+	return NULL;
+}
+
 const char *obs_module_text(const char *text)
 {
 	return text;

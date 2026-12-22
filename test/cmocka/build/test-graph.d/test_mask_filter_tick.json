@@ -12,6 +12,12 @@
         "OBS::libobs",
         "OBS::native-test-cmocka",
         {
+          "name": "m",
+          "requires": {
+            "not": "MSVC"
+          }
+        },
+        {
           "name": "OBS::w32-pthreads",
           "requires": "OS_WINDOWS"
         }
