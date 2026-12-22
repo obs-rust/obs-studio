@@ -19,6 +19,26 @@ typedef struct lua_State lua_State;
 #define LUA_REFNIL (-1)
 #define LUA_REGISTRYINDEX 0
 
+/* Mirrors the production enum in obs-scripting-lua-source.c.h so the extracted
+ * callbacks compile against the same bit positions. */
+enum lua_source_func_bit {
+	lua_func_bit_create = 0,
+	lua_func_bit_destroy = 1,
+	lua_func_bit_get_width = 2,
+	lua_func_bit_get_height = 3,
+	lua_func_bit_get_defaults = 4,
+	lua_func_bit_get_properties = 5,
+	lua_func_bit_update = 6,
+	lua_func_bit_activate = 7,
+	lua_func_bit_deactivate = 8,
+	lua_func_bit_show = 9,
+	lua_func_bit_hide = 10,
+	lua_func_bit_video_tick = 11,
+	lua_func_bit_video_render = 12,
+	lua_func_bit_save = 13,
+	lua_func_bit_load = 14,
+};
+
 struct obs_lua_script {
 	pthread_mutex_t mutex;
 	lua_State *script;
@@ -29,10 +49,21 @@ struct obs_lua_source {
 	lua_State *script;
 	const char *id;
 	const char *display_name;
+	int func_create;
+	int func_destroy;
 	int func_get_width;
 	int func_get_height;
+	int func_get_defaults;
+	int func_get_properties;
+	int func_update;
+	int func_activate;
+	int func_deactivate;
+	int func_show;
+	int func_hide;
 	int func_video_tick;
 	int func_video_render;
+	int func_save;
+	int func_load;
 	pthread_mutex_t definition_mutex;
 	/* #7458: lock-free presence mask. Inert before the fix; the harness owns
 	 * and sets it in both states so the extracted code compiles either way. */
@@ -91,8 +122,7 @@ static void lua_pop(lua_State *script, int count)
 	(void)count;
 }
 
-static bool call_func_(lua_State *script, int reg_idx, int args, int rets, const char *func,
-		       const char *display_name)
+static bool call_func_(lua_State *script, int reg_idx, int args, int rets, const char *func, const char *display_name)
 {
 	(void)script;
 	(void)reg_idx;
@@ -104,8 +134,8 @@ static bool call_func_(lua_State *script, int reg_idx, int args, int rets, const
 	return true;
 }
 
-static bool ls_push_libobs_obj_(lua_State *script, const char *type, void *libobs_in, bool ownership,
-				const char *id, const char *func, int line)
+static bool ls_push_libobs_obj_(lua_State *script, const char *type, void *libobs_in, bool ownership, const char *id,
+				const char *func, int line)
 {
 	(void)script;
 	(void)type;
@@ -188,6 +218,7 @@ static bool lock_in_graphics(pthread_mutex_t *mutex)
 #include "lua-source-get_height-under-test.h"
 #include "lua-source-video_tick-under-test.h"
 #include "lua-source-video_render-under-test.h"
+#include "lua-source-defined_funcs_mask-under-test.h"
 
 #undef pthread_mutex_lock
 #undef pthread_mutex_unlock
@@ -266,10 +297,16 @@ static void get_width_without_callback_takes_no_locks(void **state)
 
 	struct obs_lua_data ld = {0};
 	ld.ls = &ls;
+	/* Seed a nonzero cached dimension: after a reload the instance keeps the
+	 * width an earlier definition computed, so the absent-callback fast path
+	 * must return the local zero (the old uncontended result), not the cache. */
+	ld.width = 1920;
 
+	uint32_t result = 0;
 	for (int i = 0; i < CALLBACK_TICKS; i++)
-		obs_lua_source_get_width(&ld);
+		result = obs_lua_source_get_width(&ld);
 
+	assert_int_equal(result, 0);
 	assert_int_equal(lock_count, 0);
 	assert_int_equal(call_func_count, 0);
 	pthread_mutex_destroy(&ls.definition_mutex);
@@ -285,10 +322,16 @@ static void get_height_without_callback_takes_no_locks(void **state)
 
 	struct obs_lua_data ld = {0};
 	ld.ls = &ls;
+	/* Seed a nonzero cached dimension: after a reload the instance keeps the
+	 * height an earlier definition computed, so the absent-callback fast path
+	 * must return the local zero (the old uncontended result), not the cache. */
+	ld.height = 1080;
 
+	uint32_t result = 0;
 	for (int i = 0; i < CALLBACK_TICKS; i++)
-		obs_lua_source_get_height(&ld);
+		result = obs_lua_source_get_height(&ld);
 
+	assert_int_equal(result, 0);
 	assert_int_equal(lock_count, 0);
 	assert_int_equal(call_func_count, 0);
 	pthread_mutex_destroy(&ls.definition_mutex);
@@ -304,6 +347,9 @@ static void video_tick_with_callback_still_fires(void **state)
 	ls.script = (lua_State *)1;
 	ls.data = &script;
 	ls.func_video_tick = 5; /* defined */
+	/* The register path publishes the mask under definition_mutex; mirror that
+	 * here with the production helper so the hot entry point sees the bit. */
+	ls.defined_funcs_mask = lua_source_defined_funcs_mask(&ls);
 	assert_int_equal(pthread_mutex_init(&ls.definition_mutex, NULL), 0);
 
 	struct obs_lua_data ld = {0};
@@ -313,6 +359,42 @@ static void video_tick_with_callback_still_fires(void **state)
 	assert_int_equal(call_func_count, 1);
 	pthread_mutex_destroy(&ls.definition_mutex);
 	pthread_mutex_destroy(&script.mutex);
+}
+
+static void defined_funcs_mask_reflects_defined_callbacks(void **state)
+{
+	(void)state;
+	struct obs_lua_source ls = {0};
+
+	/* Undefined means LUA_REFNIL, not 0: start from a fully-undefined source. */
+	ls.func_create = LUA_REFNIL;
+	ls.func_destroy = LUA_REFNIL;
+	ls.func_get_width = LUA_REFNIL;
+	ls.func_get_height = LUA_REFNIL;
+	ls.func_get_defaults = LUA_REFNIL;
+	ls.func_get_properties = LUA_REFNIL;
+	ls.func_update = LUA_REFNIL;
+	ls.func_activate = LUA_REFNIL;
+	ls.func_deactivate = LUA_REFNIL;
+	ls.func_show = LUA_REFNIL;
+	ls.func_hide = LUA_REFNIL;
+	ls.func_video_tick = LUA_REFNIL;
+	ls.func_video_render = LUA_REFNIL;
+	ls.func_save = LUA_REFNIL;
+	ls.func_load = LUA_REFNIL;
+
+	/* Nothing defined: empty mask. */
+	assert_long_equal(lua_source_defined_funcs_mask(&ls), 0);
+
+	ls.func_video_tick = 5;
+	ls.func_video_render = 6;
+	assert_long_equal(lua_source_defined_funcs_mask(&ls),
+			  (1L << lua_func_bit_video_tick) | (1L << lua_func_bit_video_render));
+
+	ls.func_get_width = 7;
+	assert_long_equal(lua_source_defined_funcs_mask(&ls), (1L << lua_func_bit_video_tick) |
+								      (1L << lua_func_bit_video_render) |
+								      (1L << lua_func_bit_get_width));
 }
 
 int main(void)
@@ -326,6 +408,7 @@ int main(void)
 		cmocka_unit_test_setup(get_width_without_callback_takes_no_locks, setup),
 		cmocka_unit_test_setup(get_height_without_callback_takes_no_locks, setup),
 		cmocka_unit_test_setup(video_tick_with_callback_still_fires, setup),
+		cmocka_unit_test_setup(defined_funcs_mask_reflects_defined_callbacks, setup),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }
