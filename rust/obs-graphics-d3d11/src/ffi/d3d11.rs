@@ -13,6 +13,7 @@ use std::ffi::{CStr, c_int, c_void};
 
 use super::blend::BlendState;
 use super::dxgi;
+use super::swapchain_pure::{DeviceCore, MonitorColorInfo};
 // SAFETY: Graphics lifecycle constants from exports.rs — fixed C codes for create/destroy results.
 use super::exports::{GS_ERROR_NOT_SUPPORTED, GS_SUCCESS, gs_device_t, gs_vertbuffer_t};
 
@@ -85,6 +86,12 @@ pub(crate) struct DeviceState {
     /// C's `blendStateChanged`, set by the blend setters (the writes count
     /// as uses); the draw slice consumes it to rebuild the blend state.
     pub(crate) blend_state_changed: bool,
+    /// C's render-target, sRGB, swap-chain and SRV-slot subset of
+    /// `gs_device` (`d3d11-subsystem.hpp:972-998`).
+    pub(crate) core: DeviceCore,
+    /// C's `monitor_to_hdr` cache (`d3d11-subsystem.cpp.hpp:1025`): keyed
+    /// by `HMONITOR` address.
+    pub(crate) monitor_to_hdr: Vec<(usize, MonitorColorInfo)>,
 }
 
 /// The state behind a live `gs_device_t` handle.
@@ -187,6 +194,8 @@ pub(crate) unsafe fn create(p_device: *mut *mut gs_device_t, adapter: u32) -> c_
             last_vertex_buffer: std::ptr::null_mut(),
             blend_state: BlendState::default(),
             blend_state_changed: true,
+            core: DeviceCore::default(),
+            monitor_to_hdr: Vec::new(),
         }))
         .cast()
     };
@@ -223,7 +232,9 @@ pub(crate) unsafe fn destroy(device: *mut gs_device_t) {
         dxgi::release(state.context);
         dxgi::release(state.device);
         dxgi::release(state.adapter);
-        dxgi::release(state.factory);
+        if !state.factory.is_null() {
+            dxgi::release(state.factory);
+        }
     }
     // `state` drops here, freeing the allocation the Box took ownership
     // of.
