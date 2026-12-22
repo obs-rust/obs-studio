@@ -2,6 +2,8 @@
 //!
 //! Intentional C differences: scaler creation rechecks duplicate inputs,
 //! and self-disconnection does not skip the following video subscriber.
+//! Inputs with an equal conversion share one scaler and its buffers, so a
+//! frame is converted once for all of them. C converts it for each input.
 //!
 //! Safe core of `libobs/media-io/video-io.c`.
 //!
@@ -51,7 +53,7 @@ pub(crate) struct FrameView {
 }
 
 /// `struct video_scale_info` as plain integers. The shim copies the C struct.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RawScale {
     pub format: i32,
     pub width: u32,
@@ -157,6 +159,20 @@ struct Input {
     /// rendered before this timestamp are not delivered and do not move
     /// `counter`. 0 when the input has no pending phase.
     start_timestamp: u64,
+    /// ID of the [`Converter`] this input takes its frames from. `None` gets
+    /// the output's own frame.
+    converter: Option<u64>,
+    /// `frame_gen` of the last `cur_frame()` pass that visited this
+    /// registration. 0 means never visited (or cleared on generation wrap).
+    last_visited_gen: u64,
+}
+
+/// A scaler and its buffers, shared by every input with this conversion.
+/// `disconnect()` drops it with its last input.
+struct Converter {
+    id: u64,
+    conversion: RawScale,
+    /// Out of the list only while `scale` runs, as is the current buffer.
     scaler: Option<Box<dyn Scaler>>,
     /// Pre-boxed convert frames allocated once in `connect()` so `prepare_input`
     /// moves a pointer out and back in O(1) with zero per-frame allocation.
@@ -164,13 +180,15 @@ struct Input {
     /// C's `cur_frame`, which starts at 0 and is incremented before use, so
     /// the first scaled frame is buffer 1.
     cur: usize,
-    /// `frame_gen` of the last `cur_frame()` pass that visited this
-    /// registration. 0 means never visited (or cleared on generation wrap).
-    last_visited_gen: u64,
+    /// `frame_gen` of the last frame it converted (0: none), and whether that
+    /// worked.
+    converted_gen: u64,
+    converted_ok: bool,
 }
 
 struct InputsState {
     inputs: Vec<Input>,
+    converters: Vec<Converter>,
     /// Monotonic registration ID; starts at 1 (0 is never assigned).
     next_id: u64,
     /// Bumped whenever `connect()` or `disconnect()` mutates `inputs`.
@@ -189,6 +207,7 @@ impl InputsState {
     fn new() -> Self {
         Self {
             inputs: Vec::new(),
+            converters: Vec::new(),
             next_id: 1,
             topology_version: 0,
             frame_gen: 0,
@@ -212,9 +231,25 @@ impl InputsState {
             for input in &mut self.inputs {
                 input.last_visited_gen = 0;
             }
+            for converter in &mut self.converters {
+                converter.converted_gen = 0;
+            }
             self.frame_gen = 1;
         }
         self.frame_gen
+    }
+
+    fn has_input(&self, callback: usize, param: usize) -> bool {
+        self.inputs
+            .iter()
+            .any(|input| input.callback == callback && input.param == param)
+    }
+
+    fn converter_for(&self, conversion: &RawScale) -> Option<u64> {
+        self.converters
+            .iter()
+            .find(|converter| converter.conversion == *conversion)
+            .map(|converter| converter.id)
     }
 }
 
@@ -245,9 +280,16 @@ enum Prep {
         callback: usize,
         param: usize,
     },
+    /// Another input's turn already converted this frame. `None`: it failed.
+    Converted {
+        callback: usize,
+        param: usize,
+        view: Option<FrameView>,
+    },
     Scale {
         id: u64,
         hint_idx: usize,
+        converter: u64,
         callback: usize,
         param: usize,
         cur: usize,
@@ -418,11 +460,7 @@ impl VideoOutput {
         // connect again. The guard stays held so other threads still wait,
         // matching the C input mutex around `video_input_init`.
         let prepared = guard.with_mut(|state| {
-            if state
-                .inputs
-                .iter()
-                .any(|input| input.callback == callback && input.param == param)
-            {
+            if state.has_input(callback, param) {
                 return None;
             }
             let mut conversion = conversion.unwrap_or(from);
@@ -432,12 +470,14 @@ impl VideoOutput {
             if conversion.height == 0 {
                 conversion.height = from.height;
             }
-            Some((conversion, needs_scaler(&conversion, &from)))
+            let scale = needs_scaler(&conversion, &from);
+            let create = scale && state.converter_for(&conversion).is_none();
+            Some((conversion, scale, create))
         });
-        let Some((conversion, scale)) = prepared else {
+        let Some((conversion, scale, create)) = prepared else {
             return false;
         };
-        let (scaler, buffers) = if scale {
+        let mut created = if create {
             let scaler = match self.shared.host.create_scaler(&conversion, &from) {
                 Ok(scaler) => scaler,
                 Err(ScalerFail::BadConversion) => {
@@ -457,20 +497,37 @@ impl VideoOutput {
                     conversion.height,
                 )))
             });
-            (Some(scaler), buffers)
+            Some((scaler, buffers))
         } else {
-            (None, [None, None, None])
+            None
         };
+        // Declared after `guard`, so a scaler this call does not need is
+        // dropped before the lock is released, but outside `with_mut`.
         guard.with_mut(|state| {
             // Scaler creation may reenter connect through a log callback.
             // Recheck after it returns so the same input is stored only once.
-            if state
-                .inputs
-                .iter()
-                .any(|input| input.callback == callback && input.param == param)
-            {
+            if state.has_input(callback, param) {
                 return false;
             }
+            let converter = if scale {
+                // The reentry may also have added this conversion.
+                Some(state.converter_for(&conversion).unwrap_or_else(|| {
+                    let (scaler, buffers) = created.take().expect("a new conversion has a scaler");
+                    let id = state.alloc_id();
+                    state.converters.push(Converter {
+                        id,
+                        conversion,
+                        scaler: Some(scaler),
+                        buffers,
+                        cur: 0,
+                        converted_gen: 0,
+                        converted_ok: false,
+                    });
+                    id
+                }))
+            } else {
+                None
+            };
             let first = state.inputs.is_empty();
             let id = state.alloc_id();
             let last_visited_gen =
@@ -486,9 +543,7 @@ impl VideoOutput {
                 divisor,
                 counter: 0,
                 start_timestamp: 0,
-                scaler,
-                buffers,
-                cur: 0,
+                converter,
                 last_visited_gen,
             });
             state.topology_version = state.topology_version.wrapping_add(1);
@@ -513,6 +568,11 @@ impl VideoOutput {
                 .iter()
                 .position(|input| input.callback == callback && input.param == param)?;
             let input = state.inputs.remove(idx);
+            if let Some(id) = input.converter {
+                if !state.inputs.iter().any(|other| other.converter == Some(id)) {
+                    state.converters.retain(|converter| converter.id != id);
+                }
+            }
             state.topology_version = state.topology_version.wrapping_add(1);
             if state.in_frame && input.last_visited_gen == state.frame_gen {
                 let key = (input.callback, input.param);
@@ -676,7 +736,13 @@ fn deliver_to_inputs(shared: &Shared, source: &FrameView) {
                 let input = &mut state.inputs[idx];
                 if input.last_visited_gen != frame_gen {
                     input.last_visited_gen = frame_gen;
-                    return Some(prepare_input(input, idx, source.timestamp));
+                    return Some(prepare_input(
+                        input,
+                        idx,
+                        &mut state.converters,
+                        source.timestamp,
+                        frame_gen,
+                    ));
                 }
             }
             state.in_frame = false;
@@ -696,9 +762,18 @@ fn deliver_to_inputs(shared: &Shared, source: &FrameView) {
                 // threads still wait. This thread's callback may connect.
                 shared.host.deliver(callback, param, source);
             }
+            Prep::Converted {
+                callback,
+                param,
+                view,
+            } => match view {
+                Some(view) => shared.host.deliver(callback, param, &view),
+                None => shared.host.warn_scale_failed(),
+            },
             Prep::Scale {
                 id,
                 hint_idx,
+                converter,
                 callback,
                 param,
                 cur,
@@ -709,16 +784,19 @@ fn deliver_to_inputs(shared: &Shared, source: &FrameView) {
                 // scaler and the buffer are not in the list for that call.
                 let ok = scaler.scale(source, &mut buffer);
                 let scaled = guard.with_mut(|state| {
-                    let input = match state.inputs.get_mut(hint_idx) {
-                        Some(input) if input.id == id => input,
-                        _ => match state.inputs.iter_mut().find(|input| input.id == id) {
-                            Some(input) => input,
-                            None => return Scaled::Gone,
-                        },
+                    let Some(converter) = state.converters.iter_mut().find(|c| c.id == converter)
+                    else {
+                        return Scaled::Gone;
                     };
-                    input.scaler = Some(scaler);
-                    let slot = input.buffers[cur].insert(buffer);
-                    if ok {
+                    converter.scaler = Some(scaler);
+                    converter.converted_gen = frame_gen;
+                    converter.converted_ok = ok;
+                    let slot = converter.buffers[cur].insert(buffer);
+                    let connected = state.inputs.get(hint_idx).is_some_and(|i| i.id == id)
+                        || state.inputs.iter().any(|input| input.id == id);
+                    if !connected {
+                        Scaled::Gone
+                    } else if ok {
                         Scaled::Ready(frame_view(slot, source.timestamp))
                     } else {
                         Scaled::Failed
@@ -758,7 +836,13 @@ fn advance_frame_slot(shared: &Shared, frame_time: u64) -> bool {
     complete
 }
 
-fn prepare_input(input: &mut Input, hint_idx: usize, timestamp: u64) -> Prep {
+fn prepare_input(
+    input: &mut Input,
+    hint_idx: usize,
+    converters: &mut [Converter],
+    timestamp: u64,
+    frame_gen: u64,
+) -> Prep {
     // A grouped encoder's phase starts at the group's start frame: the frames
     // rendered before it are dropped and leave the counter alone.
     if input.start_timestamp != 0 {
@@ -777,23 +861,40 @@ fn prepare_input(input: &mut Input, hint_idx: usize, timestamp: u64) -> Prep {
     }
     let callback = input.callback;
     let param = input.param;
-    let Some(scaler) = input.scaler.take() else {
+    let Some(id) = input.converter else {
         return Prep::Direct { callback, param };
     };
-    input.cur += 1;
-    if input.cur == MAX_CONVERT_BUFFERS {
-        input.cur = 0;
+    let converter = converters
+        .iter_mut()
+        .find(|converter| converter.id == id)
+        .expect("a scaled input has its converter");
+    if converter.converted_gen == frame_gen {
+        let view = converter.converted_ok.then(|| {
+            let buffer = converter.buffers[converter.cur].as_mut();
+            frame_view(buffer.expect("convert buffer present"), timestamp)
+        });
+        return Prep::Converted {
+            callback,
+            param,
+            view,
+        };
     }
-    let cur = input.cur;
-    let buffer = input.buffers[cur].take().expect("convert buffer present");
+    converter.cur += 1;
+    if converter.cur == MAX_CONVERT_BUFFERS {
+        converter.cur = 0;
+    }
+    let cur = converter.cur;
     Prep::Scale {
         id: input.id,
         hint_idx,
+        converter: id,
         callback,
         param,
         cur,
-        scaler,
-        buffer,
+        scaler: converter.scaler.take().expect("scaler present"),
+        buffer: converter.buffers[cur]
+            .take()
+            .expect("convert buffer present"),
     }
 }
 
@@ -1185,8 +1286,8 @@ mod tests {
                 .iter()
                 .find(|input| input.callback == 1)
                 .unwrap();
-            assert!(replacement.scaler.is_none());
-            assert!(replacement.buffers.iter().all(Option::is_none));
+            assert!(replacement.converter.is_none());
+            assert!(state.converters.is_empty());
         });
     }
 

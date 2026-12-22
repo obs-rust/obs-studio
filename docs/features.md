@@ -4191,6 +4191,8 @@ area.
 
 - **A reconnect waits for the last stream to finish stopping.** With Automatically Reconnect on, an SRT or RIST stream whose encoders took longer to stop than the Retry Delay (for example while encoding lags) never reconnected and stayed "Reconnecting" until stopped by hand; the reconnect now waits for the stop to finish and then starts the stream again (upstream obsproject/obs-studio#14326). *All*, pending merge. Issue [#6685](https://github.com/obs-rust/obs-studio/issues/6685).
 
+- **Less CPU for outputs of the same size.** When several software encoders or raw video outputs ask for the same size and pixel format, OBS scales each frame once for all of them instead of once each. Issue [#6563](https://github.com/obs-rust/obs-studio/issues/6563).
+
 - **Delay preserve keeps every packet through a reconnect.** With "Preserve cutoff point when reconnecting", a delayed packet that came due just as a reconnect began was dropped; the output is now marked reconnecting before its capture ends (an intentional difference from upstream OBS). Issue [#5722](https://github.com/obs-rust/obs-studio/issues/5722).
 
 - **Lower camera and live-stream decode latency.** Windows video capture, Linux V4L2 cameras and unbuffered network Media Sources decode with slice threads and low delay instead of frame threads, which held back one frame per thread (66-266 ms at 60 fps). With buffering off, Linux V4L2 cameras skip queued raw and MJPEG frames to show the newest picture. H.264 keeps its decode order. Issue [#6564](https://github.com/obs-rust/obs-studio/issues/6564), PR [#6753](https://github.com/obs-rust/obs-studio/pull/6753).
