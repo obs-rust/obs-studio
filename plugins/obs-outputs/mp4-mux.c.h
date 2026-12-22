@@ -45,6 +45,37 @@ static inline size_t write_box_size(struct serializer *s, int64_t start)
 	return size;
 }
 
+/* Collects the entries of a table, so that the serializer gets blocks and not
+ * single bytes. */
+struct table_writer {
+	struct serializer *s;
+	size_t size;
+	uint8_t data[4096];
+};
+
+static inline void table_init(struct table_writer *w, struct serializer *s)
+{
+	w->s = s;
+	w->size = 0;
+}
+
+static inline void table_flush(struct table_writer *w)
+{
+	s_write(w->s, w->data, w->size);
+	w->size = 0;
+}
+
+static inline void table_wb32(struct table_writer *w, uint32_t val)
+{
+	if (w->size + 4 > sizeof(w->data))
+		table_flush(w);
+
+	w->data[w->size++] = (uint8_t)(val >> 24);
+	w->data[w->size++] = (uint8_t)(val >> 16);
+	w->data[w->size++] = (uint8_t)(val >> 8);
+	w->data[w->size++] = (uint8_t)val;
+}
+
 /// 4.2 Box header with size and char[4] name
 static inline void write_box(struct serializer *s, const size_t size, const char name[4])
 {
@@ -1352,14 +1383,19 @@ static size_t mp4_write_stts(struct mp4_mux *mux, struct mp4_track *track, bool 
 
 	s_wb32(s, (uint32_t)num); // entry_count
 
+	struct table_writer w;
+	table_init(&w, s);
+
 	for (size_t idx = 0; idx < num; idx++) {
 		struct sample_delta *smp = &arr[idx];
 
 		uint64_t delta = util_mul_div64(smp->delta, track->timescale, track->timebase_den);
 
-		s_wb32(s, smp->count);      // sample_count
-		s_wb32(s, (uint32_t)delta); // sample_delta
+		table_wb32(&w, smp->count);      // sample_count
+		table_wb32(&w, (uint32_t)delta); // sample_delta
 	}
+
+	table_flush(&w);
 
 	return write_box_size(s, start);
 }
@@ -1379,8 +1415,13 @@ static size_t mp4_write_stss(struct mp4_mux *mux, struct mp4_track *track)
 	write_fullbox(s, size, "stss", 0, 0);
 	s_wb32(s, num); // entry_count
 
+	struct table_writer w;
+	table_init(&w, s);
+
 	for (size_t idx = 0; idx < num; idx++)
-		s_wb32(s, track->sync_samples.array[idx]); // sample_number
+		table_wb32(&w, track->sync_samples.array[idx]); // sample_number
+
+	table_flush(&w);
 
 	return size;
 }
@@ -1399,13 +1440,18 @@ static size_t mp4_write_ctts(struct mp4_mux *mux, struct mp4_track *track)
 
 	s_wb32(s, num); // entry_count
 
+	struct table_writer w;
+	table_init(&w, s);
+
 	for (size_t idx = 0; idx < num; idx++) {
 		int64_t offset = (int64_t)track->offsets.array[idx].offset * (int64_t)track->timescale /
 				 (int64_t)track->timebase_den;
 
-		s_wb32(s, track->offsets.array[idx].count); // sample_count
-		s_wb32(s, (uint32_t)offset);                // sample_offset
+		table_wb32(&w, track->offsets.array[idx].count); // sample_count
+		table_wb32(&w, (uint32_t)offset);                // sample_offset
 	}
+
+	table_flush(&w);
 
 	return size;
 }
@@ -1424,25 +1470,13 @@ static size_t mp4_write_stsc(struct mp4_mux *mux, struct mp4_track *track, bool 
 	struct chunk *arr = track->chunks.array;
 	size_t arr_num = track->chunks.num;
 
-	/* Compress into array with counter for repeating chunk sizes */
-	DARRAY(struct chunk_run {
-		uint32_t first;
-		uint32_t samples;
-	}) chunk_runs;
-
-	da_init(chunk_runs);
+	/* Chunks with the same number of samples as the one before share its entry */
+	uint32_t num = 0;
 
 	for (size_t idx = 0; idx < arr_num; idx++) {
-		struct chunk *chk = &arr[idx];
-
-		if (!chunk_runs.num || chunk_runs.array[chunk_runs.num - 1].samples != chk->samples) {
-			struct chunk_run *cr = da_push_back_new(chunk_runs);
-			cr->samples = chk->samples;
-			cr->first = (uint32_t)idx + 1; // ISO-BMFF is 1-indexed
-		}
+		if (!idx || arr[idx].samples != arr[idx - 1].samples)
+			num++;
 	}
-
-	uint32_t num = (uint32_t)chunk_runs.num;
 
 	/* 16 byte FullBox header + 12-bytes (u32+u32+u32) per chunk run */
 	uint32_t size = 16 + 12 * num;
@@ -1450,14 +1484,19 @@ static size_t mp4_write_stsc(struct mp4_mux *mux, struct mp4_track *track, bool 
 
 	s_wb32(s, num); // entry_count
 
-	for (size_t idx = 0; idx < num; idx++) {
-		struct chunk_run *cr = &chunk_runs.array[idx];
-		s_wb32(s, cr->first);   // first_chunk
-		s_wb32(s, cr->samples); // samples_per_chunk
-		s_wb32(s, 1);           // sample_description_index
+	struct table_writer w;
+	table_init(&w, s);
+
+	for (size_t idx = 0; idx < arr_num; idx++) {
+		if (idx && arr[idx].samples == arr[idx - 1].samples)
+			continue;
+
+		table_wb32(&w, (uint32_t)idx + 1); // first_chunk (ISO-BMFF is 1-indexed)
+		table_wb32(&w, arr[idx].samples);  // samples_per_chunk
+		table_wb32(&w, 1);                 // sample_description_index
 	}
 
-	da_free(chunk_runs);
+	table_flush(&w);
 
 	return size;
 }
@@ -1496,9 +1535,13 @@ static size_t mp4_write_stsz(struct mp4_mux *mux, struct mp4_track *track, bool 
 		s_wb32(s, 0);                                 // sample_size
 		s_wb32(s, (uint32_t)track->sample_sizes.num); // sample_count
 
-		for (size_t idx = 0; idx < track->sample_sizes.num; idx++) {
-			s_wb32(s, track->sample_sizes.array[idx]); // entry_size
-		}
+		struct table_writer w;
+		table_init(&w, s);
+
+		for (size_t idx = 0; idx < track->sample_sizes.num; idx++)
+			table_wb32(&w, track->sample_sizes.array[idx]); // entry_size
+
+		table_flush(&w);
 	}
 
 	return write_box_size(s, start);
@@ -1534,12 +1577,17 @@ static size_t mp4_write_stco(struct mp4_mux *mux, struct mp4_track *track, bool 
 
 	s_wb32(s, num); // entry_count
 
+	struct table_writer w;
+	table_init(&w, s);
+
 	for (size_t idx = 0; idx < num; idx++) {
+		// chunk_offset
 		if (co64)
-			s_wb64(s, arr[idx].offset); // chunk_offset
-		else
-			s_wb32(s, (uint32_t)arr[idx].offset); // chunk_offset
+			table_wb32(&w, (uint32_t)(arr[idx].offset >> 32));
+		table_wb32(&w, (uint32_t)arr[idx].offset);
 	}
+
+	table_flush(&w);
 
 	return size;
 }
@@ -2208,6 +2256,34 @@ static size_t mp4_write_udta(struct mp4_mux *mux)
 	return write_box_size(s, start);
 }
 
+/* Size of the full moov box, rounded up: the tables that grow with the
+ * recording, and room for the boxes that do not. The buffer still grows if
+ * those are larger, for example because of long encoder settings. */
+static size_t mp4_estimate_track_size(const struct mp4_track *track)
+{
+	size_t size = 8192;
+
+	size += track->sample_sizes.num * 4;  // stsz
+	size += track->chunks.num * (8 + 12); // co64, stsc
+	size += track->deltas.num * 8;        // stts
+	size += track->offsets.num * 8;       // ctts
+	size += track->sync_samples.num * 4;  // stss
+
+	return size;
+}
+
+static size_t mp4_estimate_moov_size(const struct mp4_mux *mux)
+{
+	size_t size = 8192;
+
+	for (size_t i = 0; i < mux->tracks.num; i++)
+		size += mp4_estimate_track_size(&mux->tracks.array[i]);
+	if (mux->chapter_track)
+		size += mp4_estimate_track_size(mux->chapter_track);
+
+	return size;
+}
+
 /// Movie Box (8.2.1)
 static size_t mp4_write_moov(struct mp4_mux *mux, bool fragmented)
 {
@@ -2337,8 +2413,7 @@ static size_t mp4_write_tfdt(struct mp4_mux *mux, struct mp4_track *track)
 }
 
 /// 8.8.8 Track Fragment Run Box
-static size_t mp4_write_trun(struct mp4_mux *mux, struct mp4_track *track, uint32_t moof_size,
-			     uint64_t *samples_mdat_offset)
+static size_t mp4_write_trun(struct mp4_mux *mux, struct mp4_track *track, uint64_t *samples_mdat_offset)
 {
 	struct serializer *s = mux->serializer;
 	int64_t start = serializer_get_pos(s);
@@ -2357,8 +2432,8 @@ static size_t mp4_write_trun(struct mp4_mux *mux, struct mp4_track *track, uint3
 
 	write_fullbox(s, 0, "trun", version, flags);
 
-	/* moof_size + 8 bytes for mdat header + offset into mdat box data */
-	size_t data_offset = moof_size + 8 + *samples_mdat_offset;
+	/* 8 bytes for mdat header + offset into mdat box data */
+	track->mdat_offset = 8 + *samples_mdat_offset;
 	size_t sample_count = track->fragment_samples.num;
 
 	if (track->sample_size) {
@@ -2372,7 +2447,8 @@ static size_t mp4_write_trun(struct mp4_mux *mux, struct mp4_track *track, uint3
 	}
 
 	s_wb32(s, (uint32_t)sample_count); // sample_count
-	s_wb32(s, (uint32_t)data_offset);  // data_offset
+	track->data_offset_pos = serializer_get_pos(s);
+	s_wb32(s, 0); // data_offset, set by mp4_write_moof()
 
 	/* If we have a fixed sample size (PCM audio) we only need to write
 	 * the sample count and offset. */
@@ -2401,7 +2477,7 @@ static size_t mp4_write_trun(struct mp4_mux *mux, struct mp4_track *track, uint3
 }
 
 /// 8.8.6 Track Fragment Box
-static size_t mp4_write_traf(struct mp4_mux *mux, struct mp4_track *track, int64_t moof_start, uint32_t moof_size,
+static size_t mp4_write_traf(struct mp4_mux *mux, struct mp4_track *track, int64_t moof_start,
 			     uint64_t *samples_mdat_offset)
 {
 	struct serializer *s = mux->serializer;
@@ -2416,13 +2492,13 @@ static size_t mp4_write_traf(struct mp4_mux *mux, struct mp4_track *track, int64
 	mp4_write_tfdt(mux, track);
 
 	// trun
-	mp4_write_trun(mux, track, moof_size, samples_mdat_offset);
+	mp4_write_trun(mux, track, samples_mdat_offset);
 
 	return write_box_size(s, start);
 }
 
 /// 8.8.4 Movie Fragment Box
-static size_t mp4_write_moof(struct mp4_mux *mux, uint32_t moof_size, int64_t moof_start)
+static size_t mp4_write_moof(struct mp4_mux *mux, int64_t moof_start)
 {
 	struct serializer *s = mux->serializer;
 	int64_t start = serializer_get_pos(s);
@@ -2441,10 +2517,26 @@ static size_t mp4_write_moof(struct mp4_mux *mux, uint32_t moof_size, int64_t mo
 		if (!track->fragment_samples.num)
 			continue;
 
-		mp4_write_traf(mux, track, moof_start, moof_size, &samples_mdat_offset);
+		mp4_write_traf(mux, track, moof_start, &samples_mdat_offset);
 	}
 
-	return write_box_size(s, start);
+	size_t moof_size = write_box_size(s, start);
+
+	/* The samples follow the moof, so their offsets need its size. */
+	int64_t end = serializer_get_pos(s);
+
+	for (size_t i = 0; i < mux->tracks.num; i++) {
+		struct mp4_track *track = &mux->tracks.array[i];
+		if (!track->fragment_samples.num)
+			continue;
+
+		serializer_seek(s, track->data_offset_pos, SERIALIZE_SEEK_START);
+		s_wb32(s, (uint32_t)(moof_size + track->mdat_offset)); // data_offset
+	}
+
+	serializer_seek(s, end, SERIALIZE_SEEK_START);
+
+	return moof_size;
 }
 
 /* ========================================================================== */
@@ -2649,16 +2741,15 @@ static void mp4_flush_fragment(struct mp4_mux *mux)
 	}
 
 	// Array output as temporary buffer to avoid sending seeks to disk
-	struct serializer as;
-	struct array_output_data aod;
-	array_output_serializer_init(&as, &aod);
-	mux->serializer = &as;
+	struct array_output_data *aod = &mux->fragment_buffer;
+	array_output_serializer_reset(aod);
+	mux->serializer = &mux->fragment_serializer;
 
 	// Write initial incomplete moov (because fragmentation)
 	if (!mux->fragments_written) {
 		mp4_write_moov(mux, true);
-		s_write(s, aod.bytes.array, aod.bytes.num);
-		array_output_serializer_reset(&aod);
+		s_write(s, aod->bytes.array, aod->bytes.num);
+		array_output_serializer_reset(aod);
 	}
 
 	mux->fragments_written++;
@@ -2683,18 +2774,11 @@ static void mp4_flush_fragment(struct mp4_mux *mux)
 		process_packets(mux, mux->chapter_track, &mdat_size);
 	}
 
-	// write moof once to get size
-	int64_t moof_start = serializer_get_pos(s);
-	size_t moof_size = mp4_write_moof(mux, 0, moof_start);
-	array_output_serializer_reset(&aod);
-
-	// write moof again with known size
-	mp4_write_moof(mux, (uint32_t)moof_size, moof_start);
+	mp4_write_moof(mux, serializer_get_pos(s));
 
 	// Write to output and restore real serializer
-	s_write(s, aod.bytes.array, aod.bytes.num);
+	s_write(s, aod->bytes.array, aod->bytes.num);
 	mux->serializer = s;
-	array_output_serializer_free(&aod);
 
 	/* --------------------------------------------------------- */
 	/* Write audio and video samples (in chunks). Also update    */
@@ -2870,6 +2954,7 @@ struct mp4_mux *mp4_mux_create(obs_output_t *output, struct serializer *serializ
 	mux->serializer = serializer;
 	mux->flags = flags;
 	mux->flavor = flavor;
+	array_output_serializer_init(&mux->fragment_serializer, &mux->fragment_buffer);
 	/* Timestamp is based on 1904 rather than 1970. */
 	mux->creation_time = (uint64_t)time(NULL) + 0x7C25B080;
 
@@ -2904,6 +2989,7 @@ void mp4_mux_destroy(struct mp4_mux *mux)
 	free_track(mux->chapter_track);
 	bfree(mux->chapter_track);
 	da_free(mux->tracks);
+	array_output_serializer_free(&mux->fragment_buffer);
 	bfree(mux);
 }
 
@@ -3013,6 +3099,7 @@ bool mp4_mux_finalise(struct mp4_mux *mux)
 	struct serializer fs;
 	struct array_output_data ao;
 	array_output_serializer_init(&fs, &ao);
+	da_reserve(ao.bytes, mp4_estimate_moov_size(mux));
 
 	mux->serializer = &fs;
 
