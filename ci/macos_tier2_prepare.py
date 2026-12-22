@@ -18,6 +18,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -75,11 +76,13 @@ def contract_environment(root: Path, work: Path, dependencies: Path, *, assert_o
 
 def test_executable(root: Path, env: dict[str, str], *extra: str) -> Path:
     """Build the Application-category contract binary and return its path."""
+    # Plain `json` puts the compiler errors on stdout, where nobody reads them.
     result = subprocess.run(
         ["soldr", "cargo", "test", "--no-run", "--locked", "-p", "obs-studio-rust", "--features",
-         "libobs-integration", "--test", "obs-tests-app", "--message-format=json", *extra],
+         "libobs-integration", "--test", "obs-tests-app", "--message-format=json-render-diagnostics", *extra],
         cwd=root, env=env, capture_output=True, text=True, check=False)
     if result.returncode:
+        print(result.stderr, end="", file=sys.stderr, flush=True)
         raise RuntimeError(f"contract compilation failed: {result.stderr[-4000:]}")
     paths = []
     for line in result.stdout.splitlines():
