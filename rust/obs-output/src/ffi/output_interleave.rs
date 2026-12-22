@@ -381,26 +381,6 @@ fn libobs_clock() -> u64 {
     unsafe { os_gettime_ns() }
 }
 
-/// Whether each output's queue is in order (#3209), beside the queue, so
-/// `struct obs_output` keeps its layout. An entry holds for the queue it
-/// was recorded on: the queue's address, and its buffer and length after
-/// the interleaver last changed it. Any other queue state reads as unknown,
-/// and the C's front scan runs, so a stale entry never picks the scan.
-struct SortedEntry {
-    queue: usize,
-    array: usize,
-    num: usize,
-    sorted: bool,
-}
-
-static SORTED: std::sync::Mutex<Vec<SortedEntry>> = std::sync::Mutex::new(Vec::new());
-
-fn sorted_table() -> std::sync::MutexGuard<'static, Vec<SortedEntry>> {
-    SORTED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 /// One output, seen through its interleaver fields.
 struct COutput {
     output: *mut c_void,
@@ -411,29 +391,20 @@ struct COutput {
 }
 
 impl COutput {
-    /// The queue's address and its current buffer and length.
-    fn queue_state(&self) -> (usize, usize, usize) {
-        // SAFETY: the queue header, under `interleaved_mutex`.
-        let da = unsafe { &*self.f.interleaved_packets };
-        (
-            self.f.interleaved_packets as usize,
-            da.array as usize,
-            da.num,
-        )
-    }
-
     /// Records `sorted` for the queue as it is now; `None` forgets it.
-    fn record_sorted(&self, sorted: Option<bool>) {
-        let (queue, array, num) = self.queue_state();
-        let mut table = sorted_table();
-        table.retain(|e| e.queue != queue);
-        if let Some(sorted) = sorted {
-            table.push(SortedEntry {
-                queue,
-                array,
-                num,
-                sorted,
-            });
+    fn record_sorted(&mut self, sorted: Option<bool>) {
+        // SAFETY: the queue header and, unless NULL, the output's stamp, both
+        // under `interleaved_mutex`.
+        unsafe {
+            let queue = &*self.f.interleaved_packets;
+            if let Some(order) = self.f.queue_order.as_mut() {
+                *order = obs_output_queue_order {
+                    array: queue.array.cast_const().cast(),
+                    num: queue.num,
+                    known: sorted.is_some(),
+                    sorted: sorted == Some(true),
+                };
+            }
         }
     }
 
@@ -682,12 +653,13 @@ impl InterleaveOutput for COutput {
     }
 
     fn queue_sorted(&self) -> Option<bool> {
-        let (queue, array, num) = self.queue_state();
-        sorted_table()
-            .iter()
-            .find(|e| e.queue == queue)
-            .filter(|e| e.array == array && e.num == num)
-            .map(|e| e.sorted)
+        // SAFETY: as in `record_sorted`.
+        let (queue, order) =
+            unsafe { (&*self.f.interleaved_packets, self.f.queue_order.as_ref()?) };
+        // Any change but the interleaver's own makes the order unknown, and
+        // the C's front scan runs, so a stale stamp never picks the scan.
+        let current = order.array == queue.array.cast_const().cast() && order.num == queue.num;
+        (order.known && current).then_some(order.sorted)
     }
 
     fn set_queue_sorted(&mut self, sorted: bool) {
