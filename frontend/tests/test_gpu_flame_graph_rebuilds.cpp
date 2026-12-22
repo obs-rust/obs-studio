@@ -71,7 +71,8 @@ struct Host {
 	EventCounter *layouts;
 	EventCounter *paints;
 
-	Host()
+	/* Without `spare` the graph gets all of the height, more than it needs. */
+	explicit Host(bool spare = true)
 	{
 		GpuFlameGraphWidget::Backend backend;
 		backend.acquire = [] {
@@ -86,7 +87,9 @@ struct Host {
 		graph = new GpuFlameGraphWidget(&window, backend);
 		auto *box = new QVBoxLayout(&window);
 		box->addWidget(graph);
-		box->addStretch(1);
+		if (spare) {
+			box->addStretch(1);
+		}
 		canvas = graph->findChild<QWidget *>("gpuFlameGraphCanvas");
 		layouts = new EventCounter(&window, QEvent::LayoutRequest);
 		paints = new EventCounter(canvas, QEvent::Paint);
@@ -128,9 +131,22 @@ static bool showsAllText(const Host &host, const char *name)
 	return label && label->isVisible() && label->height() >= label->heightForWidth(label->width());
 }
 
+/* Only this scale draws the GPU use of other programs. */
+static void showFrameBudget(const Host &host)
+{
+	for (QCheckBox *box : host.graph->findChildren<QCheckBox *>()) {
+		if (box->text() == "Show frame budget") {
+			box->setChecked(true);
+			return;
+		}
+	}
+	check(false, "the graph has a frame budget option");
+}
+
 static void collapsedPercentIsKeptForLater()
 {
 	Host host;
+	showFrameBudget(host);
 	host.graph->UpdateSnapshot(Snapshot(3, 500000));
 	settle();
 	host.paints->Take();
@@ -147,6 +163,7 @@ static void collapsedPercentIsKeptForLater()
 	host.graph->SetExpanded(true);
 	settle();
 	Host open;
+	showFrameBudget(open);
 	open.graph->SetHostShown(true);
 	open.graph->SetExpanded(true);
 	open.graph->UpdateSnapshot(Snapshot(3, 500000));
@@ -155,6 +172,7 @@ static void collapsedPercentIsKeptForLater()
 	check(host.canvas->grab().toImage() == open.canvas->grab().toImage(),
 	      "expanding shows the percentage that came while collapsed");
 
+	const QImage at20 = open.canvas->grab().toImage();
 	open.paints->Take();
 	open.graph->SetExternalGpuPercent(20);
 	settle();
@@ -162,11 +180,12 @@ static void collapsedPercentIsKeptForLater()
 	open.graph->SetExternalGpuPercent(40);
 	settle();
 	check(open.paints->Take() > 0, "a new percentage repaints an open graph");
+	check(open.canvas->grab().toImage() != at20, "a new percentage changes the picture");
 }
 
-static void steadyHeightKeepsTheLayout()
+static void steadyHeightKeepsTheLayout(bool spare)
 {
-	Host host;
+	Host host(spare);
 	host.graph->SetHostShown(true);
 	host.graph->SetExpanded(true);
 	host.graph->UpdateSnapshot(Snapshot(4, 500000));
@@ -207,7 +226,12 @@ static void changedHeightLaysOutAgain()
 	check(showsAllText(host, "gpuFlameGraphTopPasses"), "top passes wrap in a narrow window");
 	check(showsAllText(host, "gpuFlameGraphHeadline"), "the headline wraps in a narrow window");
 
-	host.window.resize(700, 1200);
+	host.window.resize(700, 1600);
+	host.window.setStyleSheet("QLabel { font-size: 24px; }");
+	settle();
+	check(showsAllText(host, "gpuFlameGraphTopPasses"), "top passes fit after a theme change");
+	check(showsAllText(host, "gpuFlameGraphHeadline"), "the headline fits after a theme change");
+
 	host.graph->UpdateSnapshot({});
 	settle();
 	check(!host.graph->findChild<QLabel *>("gpuFlameGraphTopPasses")->isVisible(), "no passes, no list");
@@ -238,7 +262,8 @@ int main(int argc, char **argv)
 	QApplication app(argc, argv);
 
 	collapsedPercentIsKeptForLater();
-	steadyHeightKeepsTheLayout();
+	steadyHeightKeepsTheLayout(true);
+	steadyHeightKeepsTheLayout(false);
 	changedHeightLaysOutAgain();
 	equalPollIsSkipped();
 
