@@ -9,6 +9,9 @@
  * bytes shifted, and a WANT_WRITE retry (#2220) repeats the same pointer and
  * length. */
 
+#include <stdarg.h>
+#include <stddef.h>
+#include <setjmp.h>
 #include <cmocka.h>
 #include <rtmp-write-ring.h>
 
@@ -226,7 +229,7 @@ static void test_ring_1mib_enqueue_16kib_drain_fidelity(void **state)
 
 int main(void)
 {
-	const CMUnitTest tests[] = {
+	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_ring_enqueue_slice_advance_basic),
 		cmocka_unit_test(test_ring_wraparound_slice_never_wraps),
 		cmocka_unit_test(test_ring_retry_repeats_same_pointer_and_length),

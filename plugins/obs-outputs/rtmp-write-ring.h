@@ -57,7 +57,7 @@ static inline size_t rtmp_write_ring_enqueue(struct rtmp_write_ring *ring, const
 		memcpy(ring->buf, data + first, size - first);
 	}
 	ring->write_pos = ring->write_pos + size >= ring->capacity ? ring->write_pos + size - ring->capacity
-								 : ring->write_pos + size;
+								   : ring->write_pos + size;
 	ring->len += size;
 	return size;
 }
