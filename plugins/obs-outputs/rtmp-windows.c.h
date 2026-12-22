@@ -12,6 +12,17 @@ static void fatal_sock_shutdown(struct rtmp_stream *stream)
 	os_event_signal(stream->buffer_space_available_event);
 }
 
+/* Snapshot the ring backlog under the producer mutex: the enqueue path
+ * mutates len and capacity concurrently, and both are size_t, so the
+ * diagnostics read them locked and print %zu (#7514 review). */
+static void write_ring_backlog_snapshot(struct rtmp_stream *stream, size_t *len, size_t *capacity)
+{
+	pthread_mutex_lock(&stream->write_buf_mutex);
+	*len = stream->write_ring.len;
+	*capacity = stream->write_ring.capacity;
+	pthread_mutex_unlock(&stream->write_buf_mutex);
+}
+
 static bool socket_event(struct rtmp_stream *stream, bool *can_write, uint64_t last_send_time)
 {
 	WSANETWORKEVENTS net_events;
@@ -31,6 +42,11 @@ static bool socket_event(struct rtmp_stream *stream, bool *can_write, uint64_t l
 		*can_write = true;
 
 	if (net_events.lNetworkEvents & FD_CLOSE) {
+		size_t ring_len;
+		size_t ring_capacity;
+
+		write_ring_backlog_snapshot(stream, &ring_len, &ring_capacity);
+
 		if (last_send_time) {
 			/* Keep the existing modulo-2^32 diagnostic interval. */
 			uint32_t diff = (uint32_t)(((os_gettime_ns() / 1000000) - last_send_time) & UINT32_MAX);
@@ -38,16 +54,16 @@ static bool socket_event(struct rtmp_stream *stream, bool *can_write, uint64_t l
 			blog(LOG_ERROR,
 			     "socket_thread_windows: Received "
 			     "FD_CLOSE, %u ms since last send "
-			     "(buffer: %d / %d)",
-			     diff, stream->write_ring.len, stream->write_ring.capacity);
+			     "(buffer: %zu / %zu)",
+			     diff, ring_len, ring_capacity);
 		}
 
 		if (os_event_try(stream->stop_event) != EAGAIN)
 			blog(LOG_ERROR,
 			     "socket_thread_windows: Aborting due "
 			     "to FD_CLOSE during shutdown, "
-			     "%d bytes lost, error %d",
-			     stream->write_ring.len, net_events.iErrorCode[FD_CLOSE_BIT]);
+			     "%zu bytes lost, error %d",
+			     ring_len, net_events.iErrorCode[FD_CLOSE_BIT]);
 		else
 			blog(LOG_ERROR,
 			     "socket_thread_windows: Aborting due "
@@ -127,11 +143,16 @@ static void ideal_send_backlog_event(struct rtmp_stream *stream)
 				setsockopt(stream->rtmp.m_sb.sb_socket, SOL_SOCKET, SO_SNDBUF, (const char *)&bufsize,
 					   sizeof(bufsize));
 
+				size_t ring_len;
+				size_t ring_capacity;
+
+				write_ring_backlog_snapshot(stream, &ring_len, &ring_capacity);
+
 				blog(LOG_INFO,
 				     "socket_thread_windows: "
 				     "Increasing send buffer to "
-				     "ISB %d (buffer: %d / %d)",
-				     ideal_send_backlog, stream->write_ring.len, stream->write_ring.capacity);
+				     "ISB %lu (buffer: %zu / %zu)",
+				     ideal_send_backlog, ring_len, ring_capacity);
 			}
 		} else {
 			blog(LOG_ERROR,
