@@ -202,5 +202,58 @@ int main()
 	assert(FormatCompanionRecordTime(2538, false, true) == "00:42:18 (Linked)");
 	assert(FormatCompanionRecordTime(65, true, false) == "00:01:05 (PAUSED)");
 	assert(FormatCompanionRecordTime(65, true, true) == "00:01:05 (PAUSED, Linked)");
+
+	// Conflicting third-party vertical plugin detection & non-destructive deferral (#7475).
+	assert(DetectConflictingVerticalPluginMatch("vertical-canvas", nullptr, nullptr) ==
+	       ConflictingVerticalPlugin::AitumVertical);
+	assert(DetectConflictingVerticalPluginMatch(nullptr, "vertical-canvas.so", nullptr) ==
+	       ConflictingVerticalPlugin::AitumVertical);
+	assert(DetectConflictingVerticalPluginMatch(nullptr, "Vertical-Canvas.DLL", nullptr) ==
+	       ConflictingVerticalPlugin::AitumVertical);
+	assert(DetectConflictingVerticalPluginMatch(nullptr, "vertical-canvas.plugin", nullptr) ==
+	       ConflictingVerticalPlugin::AitumVertical);
+	assert(DetectConflictingVerticalPluginMatch(nullptr, "/opt/plugins/vertical-canvas/Contents/MacOS/vertical-canvas",
+						    nullptr) == ConflictingVerticalPlugin::AitumVertical);
+	assert(DetectConflictingVerticalPluginMatch(nullptr, "renamed-plugin.so",
+						    "a532a044-39bd-438f-885a-960bfdfc5475") ==
+	       ConflictingVerticalPlugin::AitumVertical);
+	assert(DetectConflictingVerticalPluginMatch(nullptr, "renamed-plugin.dll",
+						    "A532A044-39BD-438F-885A-960BFDFC5475") ==
+	       ConflictingVerticalPlugin::AitumVertical);
+	assert(DetectConflictingVerticalPluginMatch("aitum-stream-suite", nullptr, nullptr) ==
+	       ConflictingVerticalPlugin::AitumStreamSuite);
+	assert(DetectConflictingVerticalPluginMatch(nullptr, "Aitum-Stream-Suite.dll", nullptr) ==
+	       ConflictingVerticalPlugin::AitumStreamSuite);
+	assert(DetectConflictingVerticalPluginMatch("obs-ffmpeg", "obs-ffmpeg.so", "00000000-0000-0000-0000-000000000000") ==
+	       ConflictingVerticalPlugin::None);
+	assert(DetectConflictingVerticalPluginMatch(nullptr, nullptr, nullptr) == ConflictingVerticalPlugin::None);
+	assert(DetectConflictingVerticalPluginMatch("", "", "") == ConflictingVerticalPlugin::None);
+	assert(std::string(ConflictingVerticalPluginDisplayName(ConflictingVerticalPlugin::AitumVertical)) ==
+	       "Aitum Vertical");
+	assert(std::string(ConflictingVerticalPluginDisplayName(ConflictingVerticalPlugin::AitumStreamSuite)) ==
+	       "Aitum Stream Suite");
+	assert(std::string(ConflictingVerticalPluginDisplayName(ConflictingVerticalPlugin::None)).empty());
+
+	// Non-destructive effective-enabled gating preserves saved PortraitCanvasConfig (#7475).
+	{
+		PortraitCanvasConfig saved;
+		saved.enabled = true;
+		saved.recordWithMainStream = true;
+		saved.recordWithMainRecord = true;
+
+		assert(IsCompanionCanvasEffectivelyEnabled(saved, false));
+		assert(!IsCompanionCanvasEffectivelyEnabled(saved, true));
+
+		PortraitCanvasConfig deferred = EffectivePortraitCanvasConfig(saved, true);
+		assert(!deferred.enabled);
+		assert(deferred.recordWithMainStream);
+		assert(deferred.recordWithMainRecord);
+		assert(saved.enabled);
+
+		CompanionRecordState state;
+		assert(!state.OnManualStart(deferred));
+		assert(!state.OnMainStreamStart(deferred));
+		assert(!state.OnMainRecordStart(deferred));
+	}
 	return 0;
 }
