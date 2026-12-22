@@ -85,7 +85,7 @@ static void obs_free_render_textures(struct obs_core_video_mix *video)
 		}
 	}
 
-	gs_texrender_destroy(video->backdrop_texture);
+	gs_texture_destroy(video->backdrop_texture);
 	video->backdrop_texture = NULL;
 	gs_texture_destroy(video->render_texture);
 
