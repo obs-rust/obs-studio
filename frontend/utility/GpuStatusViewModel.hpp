@@ -540,7 +540,7 @@ inline OffloadEncoderSettingsPatch BuildOffloadEncoderSettingsPatch(const Offloa
 		return patch;
 	}
 	if (const auto luid = ParseHexLuid(cfg.targetAdapterId); luid.has_value()) {
-		patch.luid = *luid;
+		patch.luid = luid;
 	} else {
 		patch.device = cfg.targetAdapterId;
 	}
