@@ -155,7 +155,8 @@ static void untitled_explorer(void **state)
 	assert_false(ms_window_match_is_untitled_explorer(NULL, false));
 }
 
-/* "Chrome" or "SDL_app" anywhere in the class, in any case */
+/* "Chrome", "SDL_app" or "HwndWrapper[" anywhere in the class, in any case.
+ * The last is WPF, whose class ends in a GUID that is new in every run. */
 static void generic_class(void **state)
 {
 	(void)state;
@@ -171,9 +172,13 @@ static void generic_class(void **state)
 		"MySDL_appWindow",
 		"\xc3\xa9"
 		"Chrome",
+		"HwndWrapper[App.exe;;3f2504e0-4f89-11d3-9a0c-0305e82c3301]",
+		"HwndWrapper[DefaultDomain;;3f2504e0-4f89-11d3-9a0c-0305e82c3301]",
+		"hwndwrapper[",
 	};
 	static const char *specific[] = {
-		"",         "Chrom", "hrome", "SDL_ap", "DL_app", "SDL app", "Notepad", "Windows.UI.Core.CoreWindow",
+		"",         "Chrom",       "hrome",       "SDL_ap",  "DL_app",
+		"SDL app",  "HwndWrapper", "wndWrapper[", "Notepad", "Windows.UI.Core.CoreWindow",
 		"\xc3\xa9",
 	};
 
