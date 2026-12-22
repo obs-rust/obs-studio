@@ -1941,3 +1941,235 @@ mod tests {
         }
     }
 }
+
+/// Inputs that ask for the same conversion share its result (#6563).
+#[cfg(test)]
+#[allow(unsafe_code)] // reads the delivered frame, and reenters through the output pointer
+mod shared_conversion_tests {
+    use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::Duration;
+
+    use super::{FrameView, OpenInfo, RawScale, Scaler, ScalerFail, VideoHost, VideoOutput};
+    use crate::video_frame::VideoFrame;
+    use crate::video_io::VideoFormat;
+
+    #[derive(Default)]
+    struct State {
+        output: AtomicPtr<VideoOutput>,
+        /// Live scalers, all scalers ever created, and `scale` calls.
+        live: AtomicUsize,
+        created: AtomicUsize,
+        scales: AtomicUsize,
+        warnings: AtomicUsize,
+        fail: AtomicBool,
+        /// The input that disconnects itself in its callback. 0 is none.
+        leaver: AtomicUsize,
+        /// `(param, first byte of the frame)` in delivery order.
+        got: Mutex<Vec<(usize, u8)>>,
+        frames: Mutex<usize>,
+        cv: Condvar,
+    }
+
+    struct Host(Arc<State>);
+
+    struct Stamp(Arc<State>);
+
+    impl Scaler for Stamp {
+        /// Writes the source timestamp, so a delivery shows its frame.
+        fn scale(&mut self, src: &FrameView, dst: &mut VideoFrame) -> bool {
+            self.0.scales.fetch_add(1, Ordering::SeqCst);
+            dst.plane_mut(0).expect("plane")[0] = src.timestamp as u8;
+            !self.0.fail.load(Ordering::SeqCst)
+        }
+    }
+
+    impl Drop for Stamp {
+        fn drop(&mut self) {
+            self.0.live.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    impl VideoHost for Host {
+        fn thread_start(&self) {}
+        fn profile_begin(&self) {}
+        fn profile_end(&self) {
+            *self.0.frames.lock().unwrap() += 1;
+            self.0.cv.notify_all();
+        }
+        fn reenable(&self) {}
+        fn deliver(&self, callback: usize, param: usize, frame: &FrameView) {
+            if self
+                .0
+                .leaver
+                .compare_exchange(param, 0, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                let ptr = self.0.output.load(Ordering::Acquire);
+                // SAFETY: the output outlives its video thread, which runs this.
+                assert!(unsafe { &*ptr }.disconnect(callback, param));
+                self.0.got.lock().unwrap().push((param, 0));
+                return;
+            }
+            // SAFETY: a delivered frame has a readable first plane.
+            let byte = unsafe { *frame.data[0] };
+            self.0.got.lock().unwrap().push((param, byte));
+        }
+        fn warn_scale_failed(&self) {
+            self.0.warnings.fetch_add(1, Ordering::SeqCst);
+        }
+        fn scaler_error(&self, _bad_conversion: bool) {}
+        fn log_skipped(&self, _skipped: i64, _total: i64) {}
+        fn create_scaler(
+            &self,
+            _dst: &RawScale,
+            _src: &RawScale,
+        ) -> Result<Box<dyn Scaler>, ScalerFail> {
+            self.0.live.fetch_add(1, Ordering::SeqCst);
+            self.0.created.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(Stamp(Arc::clone(&self.0))))
+        }
+    }
+
+    fn open() -> (Arc<State>, Box<VideoOutput>) {
+        let state = Arc::new(State::default());
+        let output = VideoOutput::open(
+            OpenInfo {
+                format: VideoFormat::Rgba as i32,
+                width: 8,
+                height: 8,
+                cache_size: 2,
+                range: 0,
+                colorspace: 0,
+            },
+            33_333_333,
+            Box::new(Host(Arc::clone(&state))),
+        )
+        .expect("open");
+        let output = Box::new(output);
+        state
+            .output
+            .store(std::ptr::from_ref(&*output).cast_mut(), Ordering::Release);
+        (state, output)
+    }
+
+    fn size(width: u32) -> Option<RawScale> {
+        Some(RawScale {
+            format: VideoFormat::Rgba as i32,
+            width,
+            height: 4,
+            range: 0,
+            colorspace: 0,
+        })
+    }
+
+    /// Sends one frame and returns who got it.
+    fn frame(state: &State, output: &VideoOutput, timestamp: u64) -> Vec<(usize, u8)> {
+        let before = *state.frames.lock().unwrap();
+        assert!(output.lock_frame(1, timestamp).is_some());
+        output.unlock_frame();
+        let frames = state.frames.lock().unwrap();
+        let (frames, wait) = state
+            .cv
+            .wait_timeout_while(frames, Duration::from_secs(5), |n| *n == before)
+            .unwrap();
+        drop(frames);
+        assert!(!wait.timed_out(), "the video thread did not run the frame");
+        std::mem::take(&mut *state.got.lock().unwrap())
+    }
+
+    #[test]
+    fn equal_conversions_run_once_per_frame() {
+        let (state, output) = open();
+        for param in 1..=4 {
+            assert!(output.connect(size(4), 1, 7, param));
+        }
+        for t in 1..=5u8 {
+            let want: Vec<_> = (1..=4).map(|param| (param, t)).collect();
+            assert_eq!(frame(&state, &output, u64::from(t)), want);
+        }
+        output.stop();
+        assert_eq!(
+            (
+                state.created.load(Ordering::SeqCst),
+                state.scales.load(Ordering::SeqCst)
+            ),
+            (1, 5),
+            "(scalers, conversions) for 4 equal inputs and 5 frames"
+        );
+    }
+
+    #[test]
+    fn different_conversions_stay_separate() {
+        let (state, output) = open();
+        let base = size(4).unwrap();
+        let others = [
+            RawScale { width: 6, ..base },
+            RawScale { height: 6, ..base },
+            RawScale {
+                format: VideoFormat::Bgra as i32,
+                ..base
+            },
+            RawScale { range: 2, ..base },
+            RawScale {
+                colorspace: 1,
+                ..base
+            },
+        ];
+        assert!(output.connect(Some(base), 1, 7, 1));
+        for (i, other) in others.into_iter().enumerate() {
+            assert!(output.connect(Some(other), 1, 7, i + 2));
+        }
+        assert_eq!(frame(&state, &output, 9).len(), 6);
+        output.stop();
+        assert_eq!(state.created.load(Ordering::SeqCst), 6);
+        assert_eq!(state.scales.load(Ordering::SeqCst), 6);
+    }
+
+    #[test]
+    fn a_divided_input_shares_the_frames_it_takes() {
+        let (state, output) = open();
+        assert!(output.connect(size(4), 2, 7, 1));
+        assert!(output.connect(size(4), 1, 7, 2));
+        assert_eq!(frame(&state, &output, 1), [(1, 1), (2, 1)]);
+        assert_eq!(frame(&state, &output, 2), [(2, 2)]);
+        assert_eq!(frame(&state, &output, 3), [(1, 3), (2, 3)]);
+        output.stop();
+        assert_eq!(state.scales.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn the_last_input_frees_the_scaler() {
+        let (state, output) = open();
+        assert!(output.connect(size(4), 1, 7, 1));
+        assert!(output.connect(size(4), 1, 7, 2));
+        // Input 1 converts the frame and leaves in its callback. Input 2
+        // still gets that frame and the next one.
+        state.leaver.store(1, Ordering::SeqCst);
+        assert_eq!(frame(&state, &output, 1), [(1, 0), (2, 1)]);
+        assert_eq!(frame(&state, &output, 2), [(2, 2)]);
+        assert_eq!(state.live.load(Ordering::SeqCst), 1);
+        assert_eq!(state.scales.load(Ordering::SeqCst), 2);
+        assert!(output.disconnect(7, 2));
+        assert_eq!(state.live.load(Ordering::SeqCst), 0);
+        // A later input starts with a scaler of its own.
+        assert!(output.connect(size(4), 1, 7, 3));
+        assert_eq!(frame(&state, &output, 3), [(3, 3)]);
+        output.stop();
+        assert_eq!(state.created.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_failed_conversion_warns_for_each_input() {
+        let (state, output) = open();
+        assert!(output.connect(size(4), 1, 7, 1));
+        assert!(output.connect(size(4), 1, 7, 2));
+        state.fail.store(true, Ordering::SeqCst);
+        assert_eq!(frame(&state, &output, 1), []);
+        assert_eq!(state.warnings.load(Ordering::SeqCst), 2);
+        assert_eq!(state.scales.load(Ordering::SeqCst), 1);
+        state.fail.store(false, Ordering::SeqCst);
+        assert_eq!(frame(&state, &output, 2), [(1, 2), (2, 2)]);
+        output.stop();
+    }
+}
