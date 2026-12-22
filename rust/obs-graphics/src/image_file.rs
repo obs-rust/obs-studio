@@ -135,6 +135,12 @@ pub trait Host: Sized {
         bitmap: Option<Self::Bitmap>,
         len: usize,
     );
+    /// Premultiply the `texels` RGBA texels of cached frame `frame` in place,
+    /// matching `gs_premultiply_xyza_loop`/`_srgb_loop` over a cache slot. The
+    /// decode-once path prepares the initial alpha-adjusted image from the
+    /// cache copy rather than the decoder's working bitmap, so later frames
+    /// composite onto unmodified pixels (#7452).
+    fn cache_premultiply(cache: Option<Self::Cache>, frame: i32, texels: usize, srgb: bool);
 
     /// `gs_create_texture_file_data3`, which writes the outputs only on
     /// success.
@@ -155,8 +161,8 @@ pub trait Host: Sized {
     ) -> Option<Self::Texture>;
     /// `gs_texture_create(cx, cy, format, 1, &cache[frame], GS_DYNAMIC)`:
     /// the animated-GIF texture, created from a cached frame. The C creates
-    /// it from `gif_frame_image`, but #7452 frees the decoder once every
-    /// frame is cached, so frame 0 is read from the cache instead.
+    /// it from `gif_frame_image`; #7452 decodes every frame into the cache
+    /// at init, so frame 0 is read from the cache instead.
     fn texture_create_frame(
         cx: u32,
         cy: u32,
@@ -186,10 +192,18 @@ pub struct Internal<H: Host> {
     pub animation_frame_cache: Option<H::Cache>,
     pub animation_frame_data: Option<H::Data>,
     pub last_decoded_frame: i32,
-    /// Each frame's delay in centiseconds, captured at init so the decoder
-    /// and the compressed file can be freed once every frame is cached
-    /// (#7452). The C reads them from the live decoder instead.
-    pub frame_delays: Vec<u32>,
+    /// The frame `init_texture` uploads, matching the C's `gif_frame_image`:
+    /// frame 0 at init, then the frame a tick decoded (#7452). The C keeps a
+    /// pointer to the decoder's current bitmap; the decode-once path keeps the
+    /// frame index instead and reads the cached frame.
+    pub current_frame: i32,
+    /// Mirrors the C's lazy `animation_frame_cache`: entry `i` is set when the
+    /// C would first decode frame `i` in `decode_new_frame`. The decode-once
+    /// path pre-fills the whole cache at init, so `cache_has` is always true;
+    /// this records which frames the C has *freshly* decoded, so `current_frame`
+    /// tracks the C's `gif_frame_image` exactly (#7452). Freed with the block
+    /// in `internal_free`, which drops it before `bfree` (#7452).
+    pub c_cached: Vec<bool>,
 }
 
 impl<H: Host> Default for Internal<H> {
@@ -201,7 +215,8 @@ impl<H: Host> Default for Internal<H> {
             animation_frame_cache: None,
             animation_frame_data: None,
             last_decoded_frame: 0,
-            frame_delays: Vec::new(),
+            current_frame: 0,
+            c_cached: Vec::new(),
         }
     }
 }
@@ -643,13 +658,20 @@ impl<H: Host> ImageFileEx<H> {
         // frame here and discards the bitmap, then decodes every frame again
         // on the first playback loop; the cache is only filled in
         // decode_new_frame. Storing each frame as it is decoded keeps the
-        // decode count at the frame count and lets the decoder and the
-        // compressed file be freed once every frame is cached.
+        // decode count at the frame count. The decoder and the compressed
+        // file stay alive until free(), as the C keeps them (#2032), so the
+        // allocation count matches the C's.
+        //
+        // The C's `gif_frame_image` at init is the decoder's frame 0 bitmap,
+        // not a cache entry, so `current_frame` starts at 0 and `c_cached`
+        // records that the C has freshly decoded nothing yet: a later tick
+        // that lands on a frame must update `current_frame` exactly when the
+        // C would freshly decode it, not when the pre-filled cache is hit.
+        internal.c_cached = vec![false; info.frame_count as usize];
+        internal.current_frame = 0;
         let area = info.width as usize * info.height as usize;
-        let mut all_decoded = true;
         for i in 0..info.frame_count {
             if decode(i, &mut bitmap) != NSGIF_OK {
-                all_decoded = false;
                 Line::new()
                     .push(FUNCTION.as_bytes())
                     .push(b": Couldn't decode frame ")
@@ -660,14 +682,12 @@ impl<H: Host> ImageFileEx<H> {
                     .send::<H>();
                 continue;
             }
-            // Frame 0 carries the alpha mode given to init; the later frames
-            // are straight, as the C's decode_new_frame does.
-            let mode = if i == 0 {
-                alpha_mode
-            } else {
-                ImageAlphaMode::STRAIGHT
-            };
-            premultiply_for::<H>(bitmap, area, mode);
+            // Store each frame straight into the cache. The decoder's working
+            // bitmap is reused for the next frame's composite, so it must not
+            // be premultiplied here (#7452): premultiplying frame 0 in place
+            // would scale its colour by alpha before frame 1 composites onto
+            // it. The initial alpha-adjusted image is prepared from the cache
+            // copy after the loop instead.
             H::cache_store(
                 internal.animation_frame_cache,
                 i as i32,
@@ -676,6 +696,22 @@ impl<H: Host> ImageFileEx<H> {
                 bitmap,
                 area * 4,
             );
+        }
+
+        // Prepare the initial alpha-adjusted image: the C premultiplies its
+        // frame-0 `gif_frame_image` (the decoder bitmap) per the init alpha
+        // mode, and `init_texture` uploads it. Do the same to the cached
+        // frame 0, which `current_frame` points at, so the first upload matches
+        // the C. Playback frames stay straight, as the C's decode_new_frame
+        // decodes them (#7452).
+        match alpha_mode {
+            ImageAlphaMode::PREMULTIPLY_SRGB => {
+                H::cache_premultiply(internal.animation_frame_cache, 0, area, true);
+            }
+            ImageAlphaMode::PREMULTIPLY => {
+                H::cache_premultiply(internal.animation_frame_cache, 0, area, false);
+            }
+            _ => {}
         }
 
         self.cx = info.width;
@@ -687,18 +723,6 @@ impl<H: Host> ImageFileEx<H> {
             *mem_usage = mem_usage
                 .wrapping_add(texels as u64)
                 .wrapping_add(size as u64);
-        }
-
-        // Capture the frame delays, then free the decoder and the compressed
-        // file once every frame is cached (#7452). A frame that failed to
-        // decode keeps them, so decode_new_frame can still reach the decoder.
-        if all_decoded {
-            internal.frame_delays = (0..info.frame_count)
-                .map(|i| H::gif_frame_delay(gif, i as i32))
-                .collect();
-            H::gif_destroy(gif);
-            internal.gif = None;
-            H::free_data(internal.gif_data.take());
         }
 
         self.loaded = true;
@@ -757,14 +781,15 @@ impl<H: Host> ImageFileEx<H> {
                 return;
             };
             let internal = H::internal(handle);
-            // Frame 0 comes from the cache: the decoder is freed once every
-            // frame is cached (#7452), so gif_frame_image is gone.
+            // The C uploads `gif_frame_image`, the decoder's current frame:
+            // frame 0 at init, then the frame a tick decoded. Track the same
+            // frame index and read the cached frame (#7452).
             self.texture = H::texture_create_frame(
                 self.cx,
                 self.cy,
                 self.format,
                 internal.animation_frame_cache,
-                0,
+                internal.current_frame,
             );
         } else {
             self.texture = H::texture_create_data(self.cx, self.cy, self.format, self.texture_data);
@@ -778,6 +803,15 @@ impl<H: Host> ImageFileEx<H> {
             return;
         };
         let internal = H::internal(handle);
+        // The C freshly decodes `new_frame` here only the first time it is
+        // reached (its lazy cache slot is null). The decode-once path pre-filled
+        // the cache, so `cache_has` is always true and no decode runs; mirror the
+        // C's bookkeeping instead so `current_frame` (= `gif_frame_image`) tracks
+        // the last frame the C would have freshly decoded (#7452).
+        let c_fresh = internal
+            .c_cached
+            .get(new_frame as usize)
+            .map_or(false, |&c| !c);
         if !H::cache_has(internal.animation_frame_cache, new_frame) {
             // If looped, decode from frame 0.
             let last_frame = if new_frame < internal.last_decoded_frame {
@@ -811,6 +845,19 @@ impl<H: Host> ImageFileEx<H> {
                 );
 
                 internal.last_decoded_frame = new_frame;
+                // The C sets `gif_frame_image` to the newly decoded frame here.
+                internal.current_frame = new_frame;
+                if let Some(slot) = internal.c_cached.get_mut(new_frame as usize) {
+                    *slot = true;
+                }
+            }
+        } else if c_fresh {
+            // The C would freshly decode this frame now; record it as the
+            // current `gif_frame_image` without decoding again.
+            internal.current_frame = new_frame;
+            internal.last_decoded_frame = new_frame;
+            if let Some(slot) = internal.c_cached.get_mut(new_frame as usize) {
+                *slot = true;
             }
         }
 
@@ -843,14 +890,11 @@ impl<H: Host> ImageFileEx<H> {
                 loops,
                 info.frame_count,
                 |frame| {
-                    // The delays were captured at init so the decoder and the
-                    // compressed file can be freed once every frame is cached
-                    // (#7452); fall back to the live decoder when a frame
-                    // failed to decode and the decoder was kept.
-                    internal.frame_delays.get(frame as usize).map_or_else(
-                        || frame_time_ns(H::gif_frame_delay(internal.gif, frame)),
-                        |delay| frame_time_ns(*delay),
-                    )
+                    // The C's get_time reads each frame's delay straight from
+                    // the live decoder (nsgif_get_frame_info); the decoder and
+                    // the compressed file stay alive until free() (#2032), so
+                    // read it here too rather than caching a Vec (#7452).
+                    frame_time_ns(H::gif_frame_delay(internal.gif, frame))
                 },
             );
 
@@ -876,7 +920,17 @@ impl<H: Host> ImageFileEx<H> {
             return;
         };
 
-        if !H::cache_has(H::internal(handle).animation_frame_cache, self.cur_frame) {
+        // The C decodes `cur_frame` here only when its lazy cache lacks it,
+        // which is the first time the frame is reached. The decode-once path
+        // pre-filled the cache, so `cache_has` is always true; `c_cached`
+        // records the C's fresh decodes so this mirrors the C exactly and
+        // keeps `current_frame` (= `gif_frame_image`) in step (#7452).
+        let c_has = H::internal(handle)
+            .c_cached
+            .get(self.cur_frame as usize)
+            .copied()
+            .unwrap_or(false);
+        if !c_has {
             self.decode_new_frame(self.cur_frame, alpha_mode);
         }
 

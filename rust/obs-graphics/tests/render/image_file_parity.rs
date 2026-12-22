@@ -10,12 +10,11 @@
 //! device state and compares that log, every return value, every public
 //! field of `struct gs_image_file_ex` and `bnum_allocs` after each step.
 //!
-//! One intentional difference, tracked in #7452: the animated GIFs are
-//! decoded once and the decoder and compressed file are freed once every
-//! frame is cached, so their live allocation count drops and their looping
-//! frame 0 keeps the init alpha mode instead of being re-decoded straight.
-//! The animated GIFs are included below, but the comparison allows those
-//! specific differences and asserts they are exactly what we expect.
+//! #7452: the animated GIFs are decoded once and the decoder and compressed
+//! file stay alive until free(), so their allocation count matches the C's.
+//! The decode-once path mirrors the C's lazy frame cache so `init_texture`
+//! uploads the same frame the C's `gif_frame_image` holds; the comparison is
+//! exact, with no allowed differences.
 
 use core::ffi::{CStr, c_void};
 use core::mem::MaybeUninit;
@@ -44,14 +43,6 @@ const FILES: [&str; 10] = [
     "image-file-corrupt.gif",
     "image-file-truncated.gif",
 ];
-
-/// #7452: the leading animated GIFs (anim, loop2, noloop). They are decoded
-/// once and the decoder and compressed file are freed once every frame is
-/// cached, so `bnum_allocs` drops after init and a looping frame 0 keeps the
-/// init alpha mode instead of being re-decoded straight. The divergence is
-/// intentional and tracked in #7452; the comparison allows those specific
-/// differences and asserts they are exactly what we expect.
-const ANIMATED_GIFS: usize = 3;
 
 fn fixture(name: &str) -> CString {
     CString::new(format!(
@@ -212,47 +203,22 @@ fn run<S: Side>(file: usize, alpha: u32, ops: &[Op]) -> Vec<String> {
     out
 }
 
-/// Parses the `allocs=N` field from a parity line.
-fn parse_allocs(line: &str) -> i64 {
-    line.split("allocs=")
-        .nth(1)
-        .and_then(|s| s.split(' ').next())
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0)
-}
-
 fn compare(file: usize, alpha: u32, ops: &[Op]) {
     let original = run::<Original>(file, alpha, ops);
     let rust = run::<Rust>(file, alpha, ops);
 
-    if file < ANIMATED_GIFS {
-        // #7452: decoded once and freed early, so the Rust side has 2 fewer
-        // allocs after init (gif and gif_data freed). Allow that difference
-        // and assert it is exactly 2.
-        let orig_allocs = parse_allocs(original[0].as_str());
-        let rust_allocs = parse_allocs(rust[0].as_str());
-        assert_eq!(
-            rust_allocs,
-            orig_allocs - 2,
-            "{} alpha {alpha}: expected 2 fewer allocs after early free, got {} vs {}",
-            FILES[file],
-            rust_allocs,
-            orig_allocs
-        );
-        // Compare the rest of each line, ignoring the allocs field.
-        for (i, (r, o)) in rust.iter().zip(original.iter()).enumerate() {
-            let r_no_allocs = r.split("allocs=").next().unwrap();
-            let o_no_allocs = o.split("allocs=").next().unwrap();
-            assert_eq!(
-                r_no_allocs, o_no_allocs,
-                "{} line {i} alpha {alpha} ops {ops:?}",
-                FILES[file]
-            );
-        }
-    } else {
-        assert_eq!(rust, original, "{} alpha {alpha} ops {ops:?}", FILES[file]);
-    }
+    // #7452: the animated GIFs are decoded once, but the decoder and the
+    // compressed file stay alive until free(), so every line — including the
+    // allocs field on both sides — compares equal to the C's. A wrong texture
+    // upload or a divergent frame selection fails here.
+    assert_eq!(rust, original, "{} alpha {alpha} ops {ops:?}", FILES[file]);
 
+    // Neither side leaks: the final line's allocs field is zero on both.
+    assert!(
+        rust.last().unwrap().contains("allocs=0 "),
+        "{} leaks on the Rust side: {rust:?}",
+        FILES[file]
+    );
     assert!(
         original.last().unwrap().contains("allocs=0 "),
         "{} leaks: {original:?}",

@@ -107,6 +107,12 @@ fn call_log() -> String {
     with(|s| s.log.join(";"))
 }
 
+/// Number of `gs_image_file_ex_update_texture` uploads recorded so far: one
+/// `set_image` device call per upload (#7452).
+fn upload_count() -> usize {
+    with(|s| s.log.iter().filter(|l| l.starts_with("set_image")).count())
+}
+
 fn clear_log() {
     with(|s| s.log.clear());
 }
@@ -269,8 +275,7 @@ impl Host for Fake {
         with(|s| s.gifs[gif.unwrap() as usize].delays[frame as usize])
     }
     fn gif_destroy(gif: Option<u32>) {
-        // nsgif_destroy(NULL) is a no-op, as in the C: #7452 frees the
-        // decoder once every frame is cached, so free() passes null here.
+        // nsgif_destroy(NULL) is a no-op, as in the C.
         let Some(gif) = gif else { return };
         with(|s| {
             s.open_gifs -= 1;
@@ -329,6 +334,16 @@ impl Host for Fake {
             s.blocks[dst as usize].as_mut().unwrap()[offset..offset + len].copy_from_slice(&src);
             s.caches[cache.unwrap() as usize].as_mut().unwrap()[frame as usize] =
                 Some((dst, offset));
+        })
+    }
+
+    fn cache_premultiply(cache: Option<u32>, frame: i32, texels: usize, srgb: bool) {
+        with(|s| {
+            let (block, offset) =
+                s.caches[cache.unwrap() as usize].as_ref().unwrap()[frame as usize].unwrap();
+            let len = texels * 4;
+            let region = &mut s.blocks[block as usize].as_mut().unwrap()[offset..offset + len];
+            premultiply(region, srgb);
         })
     }
 
@@ -580,15 +595,15 @@ fn animated_gif_load_test() {
     );
     assert_eq!(image.alpha_mode, ImageAlphaMode::STRAIGHT);
     assert_eq!(image.space, ColorSpace(0));
-    // internal, frame cache, frame data: the decoder's bitmap and the
-    // compressed file are freed once every frame is cached (#7452)
-    assert_eq!(allocs(), 3);
+    // internal, file data, nsgif's bitmap, frame cache, frame data — as the
+    // C keeps them until free() (#2032).
+    assert_eq!(allocs(), 5);
     assert_eq!(call_log(), "");
 
     image.init_texture();
     assert_eq!(image.texture, Some(1));
     assert_eq!(call_log(), format!("tex_create T1 4 2 f3 l1 0x2 {FRAME0}"));
-    assert_eq!(allocs(), 3);
+    assert_eq!(allocs(), 5);
 
     clear_log();
     image.free();
@@ -657,7 +672,7 @@ fn tick_test() {
 /// frame at init and discards the bitmap, then decodes every frame again on
 /// the first playback loop; this asserts the decode count stays at or below
 /// the frame count across ticks and the loop wrap, and that `gif` and
-/// `gif_data` are freed once every frame is cached.
+/// `gif_data` stay alive until free(), as the C keeps them (#2032).
 #[test]
 fn gif_decode_once_test() {
     setup();
@@ -689,9 +704,9 @@ fn gif_decode_once_test() {
         with(|s| s.decodes)
     );
 
-    // Once every frame is cached, the decoder and the compressed file are
-    // freed: the C keeps them for the whole life of the image.
-    assert_eq!(with(|s| s.open_gifs), 0, "gif not destroyed after caching");
+    // The decoder and the compressed file stay alive until free(), as the
+    // C keeps them (#2032), so the allocation count matches the C's.
+    assert_eq!(with(|s| s.open_gifs), 1, "gif destroyed before free()");
 
     image.update_texture();
     assert_eq!(call_log(), format!("set_image T1 {FRAME0}"));
@@ -909,27 +924,35 @@ fn premultiply_texels() {
     assert_eq!(hex(&data), "ff8040ff.00000000");
 }
 
-/// #7452: the mask-filter regression. Counts uploads across 60 ticks with
-/// only one frame change. The mask-filter gates `obs_enter_graphics`/
-/// `gs_image_file_ex_update_texture` on `gs_image_file_ex_tick`'s bool
-/// return, so the upload count should be 1, not 60.
+/// #7452: the mask-filter regression at the C call site. Mirrors
+/// `mask_filter_tick` (plugins/obs-filters/mask-filter.c.h:229-242), which
+/// runs on every video frame and gates `obs_enter_graphics` /
+/// `gs_image_file_ex_update_texture` on `gs_image_file_ex_tick`'s bool. Across
+/// 60 ticks with only one frame change there must be ONE texture upload, not
+/// 60. Counts the real `texture_set_image` uploads, not the tick's return
+/// values, so a decoder-reuse-only regression cannot pass it.
 #[test]
 fn mask_filter_upload_count() {
     setup();
     let mut image = image();
     image.init(Some(&path("image-file-anim.gif")), ImageAlphaMode::STRAIGHT);
     image.init_texture();
+    clear_log();
 
-    // Tick 60 times with a 100 ms frame delay. Only the first tick should
-    // return true (frame 0 -> frame 1), the rest should return false.
-    let mut upload_count = 0;
+    // One frame change across 60 ticks: the first tick passes the 100 ms
+    // frame-0 delay (frame 0 -> frame 1), the rest pass 0 and hold. The C
+    // uploads only inside the `if (gs_image_file_ex_tick(...))` gate.
     for i in 0..60 {
         let elapsed = if i == 0 { 100 * MS + 1 } else { 0 };
         if image.tick(elapsed) {
-            upload_count += 1;
+            image.update_texture();
         }
     }
 
-    assert_eq!(upload_count, 1, "expected 1 upload, got {upload_count}");
+    let uploads = upload_count();
+    assert_eq!(
+        uploads, 1,
+        "expected 1 upload across 60 ticks, got {uploads}"
+    );
     image.free();
 }

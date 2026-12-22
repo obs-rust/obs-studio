@@ -180,9 +180,15 @@ impl Host for GsHost {
         unsafe { handle.as_mut() }
     }
     fn internal_free(handle: Self::Internal) {
-        // SAFETY: a live block from internal_new; its fields are plain
-        // handles with nothing to drop.
-        unsafe { bfree(handle.as_ptr().cast()) }
+        // SAFETY: a live block from internal_new, freed exactly once. The
+        // block holds a Rust-managed `Vec<bool>` (c_cached) whose heap buffer
+        // bfree does not release, so drop it in place first (#7452). The other
+        // fields are plain Copy handles with nothing to drop.
+        unsafe {
+            let p = handle.as_ptr();
+            ptr::drop_in_place(&mut (*p).c_cached);
+            bfree(p.cast());
+        }
     }
 
     fn gif_create() -> Option<Self::Gif> {
@@ -290,6 +296,21 @@ impl Host for GsHost {
             let slot = raw(frame_data).add(offset);
             *raw(cache).offset(frame as isize) = slot;
             ptr::copy_nonoverlapping(raw(bitmap), slot, len);
+        }
+    }
+
+    fn cache_premultiply(cache: Option<Self::Cache>, frame: i32, texels: usize, srgb: bool) {
+        // SAFETY: the frame cache of a loaded GIF and a frame it cached;
+        // cache[frame] points at texels * 4 bytes of the frame data, which
+        // outlives this call.
+        unsafe {
+            let slot = *raw(cache).offset(frame as isize);
+            if !slot.is_null() {
+                crate::image_file::premultiply(
+                    std::slice::from_raw_parts_mut(slot, texels * 4),
+                    srgb,
+                );
+            }
         }
     }
 
