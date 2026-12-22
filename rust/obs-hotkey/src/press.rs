@@ -26,6 +26,16 @@
 //! for a modifier-only or an empty binding. On X11 each call is a round trip
 //! to the X server, so it is never precomputed.
 //!
+//! One intentional difference from the C (#7450): a whole poll tick
+//! ([`query_batch_indexed`]) asks the platform for each key in the key table
+//! at most once, the four modifiers included, and reuses that answer for
+//! every other binding on the same key in the same tick. The C asked again
+//! for every binding, so twenty bindings on one key were twenty X11 round
+//! trips (or `GetAsyncKeyState` calls) under the hotkey mutex, 40 times a
+//! second. The keys are still asked lazily and in the same first-asked
+//! order; only repeats within one tick are gone. A key outside the table is
+//! asked every time, as before.
+//!
 //! Characterized, not endorsed (`test_hotkey_press_state`,
 //! `test_hotkey_press_steps`), and kept as the C has them:
 //! - a key pressed before its modifiers still fires: the latch delays the
@@ -52,7 +62,9 @@
     clippy::unreachable
 )]
 
-use crate::name_map::{KEY_NONE, OBS_KEY_ALT, OBS_KEY_CONTROL, OBS_KEY_META, OBS_KEY_SHIFT};
+use crate::name_map::{
+    KEY_NONE, OBS_KEY_ALT, OBS_KEY_CONTROL, OBS_KEY_LAST_VALUE, OBS_KEY_META, OBS_KEY_SHIFT,
+};
 pub use crate::nix_hotkey_state::KeyCombination;
 use crate::nix_hotkey_state::{
     INTERACT_ALT_KEY, INTERACT_COMMAND_KEY, INTERACT_CONTROL_KEY, INTERACT_SHIFT_KEY,
@@ -174,6 +186,49 @@ pub fn inject(binding: &mut Binding, event: KeyCombination, pressed: bool, stric
     }
 }
 
+/// One poll tick's key states: which keys of the key table were asked, and
+/// the answer for each, as two bitsets on the stack (no heap allocation).
+struct TickKeys<F> {
+    is_pressed: F,
+    asked: [u64; KEY_WORDS],
+    down: [u64; KEY_WORDS],
+}
+
+/// `u64` words covering `0..OBS_KEY_LAST_VALUE`.
+const KEY_WORDS: usize = OBS_KEY_LAST_VALUE.div_ceil(64);
+
+impl<F: FnMut(i32) -> bool> TickKeys<F> {
+    fn new(is_pressed: F) -> Self {
+        Self {
+            is_pressed,
+            asked: [0; KEY_WORDS],
+            down: [0; KEY_WORDS],
+        }
+    }
+
+    /// The key's state this tick: the platform's answer the first time a
+    /// table key is asked, the remembered one after that.
+    fn is_pressed(&mut self, key: i32) -> bool {
+        let slot = usize::try_from(key)
+            .ok()
+            .filter(|&k| k < OBS_KEY_LAST_VALUE)
+            .map(|k| (k / 64, 1u64 << (k % 64)));
+        let Some((word, bit)) = slot else {
+            return (self.is_pressed)(key);
+        };
+        let (Some(asked), Some(down)) = (self.asked.get_mut(word), self.down.get_mut(word)) else {
+            return (self.is_pressed)(key);
+        };
+        if *asked & bit == 0 {
+            *asked |= bit;
+            if (self.is_pressed)(key) {
+                *down |= bit;
+            }
+        }
+        *down & bit != 0
+    }
+}
+
 /// `obs_hotkeys_query_modifiers()`: the held modifiers, querying Shift,
 /// Control, Alt and Meta once each, in that order ([`MODIFIER_KEYS`]).
 pub fn query_modifiers(mut is_pressed: impl FnMut(i32) -> bool) -> u32 {
@@ -194,20 +249,26 @@ pub fn query_modifiers(mut is_pressed: impl FnMut(i32) -> bool) -> u32 {
 /// steps each binding `0..count` via [`query`], writes any changed
 /// `modifiers_match` latch before taking the action, and dispatches non-empty
 /// actions in order without holding a borrow across `on_action`.
+///
+/// `is_pressed` is called at most once per key of the key table in the
+/// tick (see the module docs, #7450).
 pub fn query_batch_indexed(
     count: usize,
     no_press: bool,
     strict: bool,
-    mut is_pressed: impl FnMut(i32) -> bool,
+    is_pressed: impl FnMut(i32) -> bool,
     mut read: impl FnMut(usize) -> Binding,
     mut write_latch: impl FnMut(usize, bool),
     mut on_action: impl FnMut(usize, Action),
 ) -> u32 {
-    let modifiers = query_modifiers(&mut is_pressed);
+    let mut keys = TickKeys::new(is_pressed);
+    let modifiers = query_modifiers(|key| keys.is_pressed(key));
     for index in 0..count {
         let before = read(index);
         let mut after = before;
-        let action = query(&mut after, modifiers, no_press, strict, &mut is_pressed);
+        let action = query(&mut after, modifiers, no_press, strict, |key| {
+            keys.is_pressed(key)
+        });
         if after.modifiers_match != before.modifiers_match {
             write_latch(index, after.modifiers_match);
         }

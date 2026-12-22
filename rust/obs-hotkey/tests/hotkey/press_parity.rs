@@ -953,10 +953,36 @@ fn run_batched(specs: &[Spec], hotkeys: usize, ops: &[Op]) -> Vec<Outcome> {
 /// Runs `ops` on the Rust side using `obs_hotkeys_query_bindings()` for every
 /// `Op::Poll`, and compares against the C oracle's per-binding `query_hotkeys()`
 /// loop. Every batched poll must make zero `obs_hotkey_binding_fields()` calls
-/// while matching every `IsPressed`, `Press`, `Release`, `Callback`, binding
-/// state, hotkey pressed count, and remaining script entry.
+/// while matching every `Press`, `Release`, `Callback`, binding state, hotkey
+/// pressed count, and remaining script entry.
+///
+/// Intentional difference (#7450): the batched poll asks each table key once
+/// per tick, so its `IsPressed` calls are the C's with every repeat of a key
+/// within the same poll dropped. A key state that changes between two asks
+/// in one tick is what that difference removes, so batched polls hold their
+/// keys for the whole tick (no script); `PollWith` and every other op keep
+/// their scripts and the C's exact trace.
 fn check_batched(specs: &[Spec], hotkeys: usize, ops: &[Op]) -> Result<(), TestCaseError> {
     install_hooks();
+    let ops: Vec<Op> = ops
+        .iter()
+        .cloned()
+        .map(|op| match op {
+            Op::Poll {
+                held,
+                no_press,
+                strict,
+                ..
+            } => Op::Poll {
+                held,
+                script: Vec::new(),
+                no_press,
+                strict,
+            },
+            other => other,
+        })
+        .collect();
+    let ops = ops.as_slice();
     let c_outcomes = run(Side::C, specs, hotkeys, ops);
     let rust_outcomes = run_batched(specs, hotkeys, ops);
 
@@ -980,11 +1006,19 @@ fn check_batched(specs: &[Spec], hotkeys: usize, ops: &[Op]) -> Result<(), TestC
                 step,
                 op
             );
+            let mut asked = BTreeSet::new();
             let c_without_fields: Vec<Call> = c
                 .log
                 .iter()
                 .copied()
                 .filter(|call| !matches!(call, Call::Fields(_)))
+                .filter(|call| match call {
+                    Call::IsPressed(key) => {
+                        !usize::try_from(*key).is_ok_and(|k| k < OBS_KEY_LAST_VALUE)
+                            || asked.insert(*key)
+                    }
+                    _ => true,
+                })
                 .collect();
             prop_assert_eq!(
                 &c_without_fields,
