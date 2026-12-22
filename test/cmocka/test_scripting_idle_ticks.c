@@ -132,7 +132,7 @@ static bool call_func_(lua_State *script, int reg_idx, int args, int rets, const
 	(void)args;
 	(void)rets;
 	(void)func;
-	(void;display_name;
+	(void)display_name;
 	lua_tick_calls++;
 	return true;
 }
@@ -260,9 +260,12 @@ static int setup(void **state)
 	lua_tick_calls = python_tick_calls = timer_call_count = 0;
 	lua_tick_scripts = lua_timers = 0;
 	python_tick_scripts = python_timers = 0;
-	lua_first_tick_script = lua_first_timer = NULL;
-	python_first_tick_script = python_first_timer = NULL;
-	current_lua_script = cur_python_script = NULL;
+	lua_first_tick_script = NULL;
+	lua_first_timer = NULL;
+	python_first_tick_script = NULL;
+	python_first_timer = NULL;
+	current_lua_script = NULL;
+	cur_python_script = NULL;
 	if (pthread_mutex_init(&lua_tick_mutex, NULL) != 0)
 		return 1;
 	if (pthread_mutex_init(&lua_timer_mutex, NULL) != 0)
