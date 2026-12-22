@@ -112,28 +112,27 @@ static void PyGILState_Release(PyGILState_STATE state)
 #define lock_python() PyGILState_STATE gstate = PyGILState_Ensure()
 #define unlock_python() PyGILState_Release(gstate)
 
+#ifndef PY_VERSION_HEX
+#define PY_VERSION_HEX 0x03090000
+#endif
+
+static bool fail_argument;
+#if PY_VERSION_HEX >= 0x03090000 && !RUNTIME_LINK
+#define EXPECTED_TUPLES 0
+static PyObject *PyFloat_FromDouble(double value)
+{
+	(void)value;
+	return fail_argument ? NULL : (PyObject *)1;
+}
+#else
+#define EXPECTED_TUPLES 100
 static PyObject *Py_BuildValue(const char *format, ...)
 {
 	(void)format;
 	tuple_build_count++;
-	return (PyObject *)1;
+	return fail_argument ? NULL : (PyObject *)1;
 }
-
-static PyObject *PyFloat_FromDouble(double value)
-{
-	(void)value;
-	return (PyObject *)1;
-}
-
-static PyObject *PyTuple_New(Py_ssize_t size)
-{
-	(void)size;
-	tuple_build_count++;
-	return (PyObject *)1;
-}
-
-#define PyTuple_SET_ITEM(tuple, index, value) ((void)(tuple), (void)(index), (void)(value))
-#define PyTuple_GET_ITEM(tuple, index) ((PyObject *)0)
+#endif
 
 static PyObject *PyObject_CallObject(PyObject *callable, PyObject *args)
 {
@@ -143,13 +142,15 @@ static PyObject *PyObject_CallObject(PyObject *callable, PyObject *args)
 	return NULL;
 }
 
+#if PY_VERSION_HEX >= 0x03090000 && !RUNTIME_LINK
 static PyObject *PyObject_CallOneArg(PyObject *callable, PyObject *arg)
 {
 	(void)callable;
-	(void)arg;
+	assert_non_null(arg);
 	tick_call_count++;
 	return NULL;
 }
+#endif
 
 static bool py_error(void)
 {
@@ -206,13 +207,6 @@ static inline void python_obs_timer_remove(struct python_obs_timer *timer)
 #define pthread_mutex_lock python_test_lock
 #define pthread_mutex_unlock python_test_unlock
 
-/* The extracted code branches on the Python version floor. The harness
- * compiles against the 3.9+ path (PyObject_CallOneArg) since that is the
- * modern floor; the 3.8 fallback path is exercised by the same assertions. */
-#ifndef PY_VERSION_HEX
-#define PY_VERSION_HEX 0x03090000
-#endif
-
 #include "python-timer-call-under-test.h"
 #include "python-tick-callback-under-test.h"
 #include "python-tick-cleanup-under-test.h"
@@ -235,6 +229,7 @@ static int setup(void **state)
 	tick_mutex_lock_count = timer_mutex_lock_count = 0;
 	tick_call_count = 0;
 	tuple_build_count = 0;
+	fail_argument = false;
 	tick_scripts = 0;
 	timers = 0;
 	python_first_tick_script = NULL;
@@ -306,8 +301,9 @@ static void tick_reuses_argument_tuple(void **state)
 	for (int i = 0; i < 100; i++)
 		python_tick(NULL, 1.0f);
 
-	/* 100 frames must not allocate 100 tuples. */
-	assert_int_equal(tuple_build_count, 0);
+	/* Only the compatibility path builds a fresh tuple for each tick. */
+	assert_int_equal(tick_call_count, 100);
+	assert_int_equal(tuple_build_count, EXPECTED_TUPLES);
 }
 
 /* The script-level tick callback must not build a tuple per frame either. */
@@ -321,12 +317,28 @@ static void tick_callback_reuses_argument_tuple(void **state)
 		obs_python_tick_callback(&python_cb, 1.0f);
 
 	assert_int_equal(tick_call_count, 100);
-	assert_int_equal(tuple_build_count, 0);
+	assert_int_equal(tuple_build_count, EXPECTED_TUPLES);
+}
+
+static void failed_argument_skips_both_callbacks(void **state)
+{
+	(void)state;
+	struct obs_python_script script = {.tick = (PyObject *)1};
+	python_first_tick_script = &script;
+	tick_scripts = 1;
+	python_cb.base.removed = false;
+	python_cb.func = (PyObject *)1;
+	fail_argument = true;
+	python_tick(NULL, 1.0f);
+	obs_python_tick_callback(&python_cb, 1.0f);
+	assert_int_equal(tick_call_count, 0);
+	assert_int_equal(gil_ensure_count, gil_release_count);
 }
 
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
+		cmocka_unit_test_setup_teardown(failed_argument_skips_both_callbacks, setup, teardown),
 		cmocka_unit_test_setup_teardown(timer_call_does_not_reacquire_gil, setup, teardown),
 		cmocka_unit_test_setup_teardown(tick_locks_tick_mutex_once_per_frame, setup, teardown),
 		cmocka_unit_test_setup_teardown(tick_reuses_argument_tuple, setup, teardown),
