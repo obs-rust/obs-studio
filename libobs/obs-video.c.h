@@ -712,6 +712,11 @@ static inline void output_frame(struct obs_core_video_mix *video, const struct o
 {
 	const bool raw_active = video->raw_was_active;
 	const bool gpu_active = video->gpu_was_active;
+	/* Any mix but the main canvas's is read only through
+	 * obs_render_canvas_texture*() and its outputs; take the ask the draws
+	 * left since the last frame (#7455). */
+	const bool canvas_mix = !obs->data.main_canvas || obs->data.main_canvas->mix != video;
+	const bool texture_requested = os_atomic_exchange_bool(&video->texture_requested, false);
 
 	const struct obs_video_idle_skip_input idle_input = {
 		.raw_active = raw_active,
@@ -722,6 +727,8 @@ static inline void output_frame(struct obs_core_video_mix *video, const struct o
 		.rendered_callbacks = idle_state ? idle_state->rendered_callbacks : 0,
 		.pending_frames = video->gpu_encode_pending_posts > 0 ? (size_t)video->gpu_encode_pending_posts : 0,
 		.encoder_only_mix = video->encoder_only_mix,
+		.canvas_mix = canvas_mix,
+		.texture_requested = texture_requested,
 	};
 	if (obs_video_can_skip_idle_render(&idle_input)) {
 		os_atomic_store_bool(&video->texture_rendered, false);

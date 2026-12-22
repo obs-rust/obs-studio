@@ -343,6 +343,15 @@ void oracle_render_canvas_texture_run(rct_main_fn main_over, rct_main_fn main_sr
 		break;
 	}
 
+	/* The draw's one write (#7455): each mix's texture_requested, logged as
+	 * its byte (the fixture starts it at 0x5a) and then left out of the
+	 * unchanged-mixes check. */
+	for (int i = 0; i < 2; ++i) {
+		unsigned char asked;
+		memcpy(&asked, &rct_mixes[i].texture_requested, 1);
+		rct_record("requested %d %u;", i, (unsigned)asked);
+		memcpy(&mixes[i].texture_requested, &rct_mixes[i].texture_requested, 1);
+	}
 	memcpy(log, rct_log, rct_len + 1);
 	report[0] = memcmp(&core, &rct_core, sizeof(core)) == 0 &&
 		    memcmp(canvases, rct_canvases, sizeof(canvases)) == 0;

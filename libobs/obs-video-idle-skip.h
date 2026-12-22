@@ -30,7 +30,11 @@
  *  - zero pending GPU-encode frame posts wait to be flushed/signaled;
  *  - and either the mix is an encoder-only mix (no canvas/display readers)
  *    or a display lifecycle is active (at least one obs_display has been
- *    observed) with zero displays currently enabled.
+ *    observed) with zero displays currently enabled;
+ *  - or, for a canvas mix (any mix but the main canvas's, #7455), a display
+ *    lifecycle is active and nothing asked for its texture through
+ *    obs_render_canvas_texture*() since its last frame, which is what a
+ *    hidden companion-canvas dock leaves behind.
  *
  * Headless callers that never create an obs_display (including libobs unit
  * tests polling obs_get_main_texture() / obs_render_main_texture() directly)
@@ -44,6 +48,12 @@ struct obs_video_idle_skip_input {
 	size_t rendered_callbacks;
 	size_t pending_frames;
 	bool encoder_only_mix;
+	/* The mix is not the main canvas's: its texture is read only by
+	 * obs_render_canvas_texture*() and its own outputs (#7455). */
+	bool canvas_mix;
+	/* obs_render_canvas_texture*() asked for this mix's texture since its
+	 * last frame. Read only for a canvas mix. */
+	bool texture_requested;
 };
 
 /* Defined in obs-video-idle-skip.c.h (#7288). Hidden in libobs: not EXPORT. */
