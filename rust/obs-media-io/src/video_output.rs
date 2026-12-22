@@ -568,10 +568,10 @@ impl VideoOutput {
                 .iter()
                 .position(|input| input.callback == callback && input.param == param)?;
             let input = state.inputs.remove(idx);
-            if let Some(id) = input.converter {
-                if !state.inputs.iter().any(|other| other.converter == Some(id)) {
-                    state.converters.retain(|converter| converter.id != id);
-                }
+            if let Some(id) = input.converter
+                && !state.inputs.iter().any(|other| other.converter == Some(id))
+            {
+                state.converters.retain(|converter| converter.id != id);
             }
             state.topology_version = state.topology_version.wrapping_add(1);
             if state.in_frame && input.last_visited_gen == state.frame_gen {
