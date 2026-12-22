@@ -491,11 +491,26 @@ static void obs_python_tick_callback(void *priv, float seconds)
 
 	lock_callback(cb);
 
-	PyObject *args = Py_BuildValue("(f)", (double)seconds);
-	PyObject *py_ret = PyObject_CallObject(cb->func, args);
+#if PY_VERSION_HEX >= 0x03090000
+	PyObject *arg = PyFloat_FromDouble((double)seconds);
+	PyObject *py_ret = PyObject_CallOneArg(cb->func, arg);
+#else
+	static PyObject *args_tuple = NULL;
+	if (!args_tuple)
+		args_tuple = PyTuple_New(1);
+	if (args_tuple) {
+		PyObject *old = PyTuple_GET_ITEM(args_tuple, 0);
+		Py_XDECREF(old);
+		PyObject *value = PyFloat_FromDouble((double)seconds);
+		PyTuple_SET_ITEM(args_tuple, 0, value);
+	}
+	PyObject *py_ret = PyObject_CallObject(cb->func, args_tuple);
+#endif
 	py_error();
 	Py_XDECREF(py_ret);
-	Py_XDECREF(args);
+#if PY_VERSION_HEX >= 0x03090000
+	Py_XDECREF(arg);
+#endif
 
 	unlock_callback();
 }
@@ -1533,23 +1548,37 @@ static void python_tick(void *param, float seconds)
 	 * to save and restore the value if not null.
 	 */
 	struct obs_python_script *busy_script = NULL;
-	bool valid;
 	uint64_t ts = obs_get_video_frame_time();
-
-	pthread_mutex_lock(&tick_mutex);
-	valid = !!first_tick_script;
-	pthread_mutex_unlock(&tick_mutex);
 
 	/* --------------------------------- */
 	/* process script_tick calls         */
 
-	if (valid) {
+	pthread_mutex_lock(&tick_mutex);
+	data = first_tick_script;
+
+	if (data) {
 		lock_python();
 
-		PyObject *args = Py_BuildValue("(f)", (double)seconds);
-
-		pthread_mutex_lock(&tick_mutex);
-		data = first_tick_script;
+#if PY_VERSION_HEX >= 0x03090000
+		/* PyObject_CallOneArg (3.9+) takes the argument object directly and
+		 * skips the tuple entirely; only the float is allocated per frame. */
+		PyObject *arg = PyFloat_FromDouble((double)seconds);
+#else
+		/* 3.8 has no PyObject_CallOneArg: reuse a single 1-tuple across frames
+		 * instead of building one per tick. PyTuple_SET_ITEM steals the new
+		 * item's reference and does not release the old one, so release the
+		 * previous slot first to avoid a leak. */
+		static PyObject *args_tuple = NULL;
+		if (!args_tuple)
+			args_tuple = PyTuple_New(1);
+		if (args_tuple) {
+			PyObject *old = PyTuple_GET_ITEM(args_tuple, 0);
+			Py_XDECREF(old);
+			PyObject *value = PyFloat_FromDouble((double)seconds);
+			PyTuple_SET_ITEM(args_tuple, 0, value);
+		}
+		PyObject *arg = args_tuple;
+#endif
 
 		if (cur_python_script)
 			busy_script = cur_python_script;
@@ -1557,7 +1586,11 @@ static void python_tick(void *param, float seconds)
 		while (data) {
 			cur_python_script = data;
 
-			PyObject *py_ret = PyObject_CallObject(data->tick, args);
+#if PY_VERSION_HEX >= 0x03090000
+			PyObject *py_ret = PyObject_CallOneArg(data->tick, arg);
+#else
+			PyObject *py_ret = PyObject_CallObject(data->tick, arg);
+#endif
 			Py_XDECREF(py_ret);
 			py_error();
 
@@ -1570,12 +1603,13 @@ static void python_tick(void *param, float seconds)
 			busy_script = NULL;
 		}
 
-		pthread_mutex_unlock(&tick_mutex);
-
-		Py_XDECREF(args);
+#if PY_VERSION_HEX >= 0x03090000
+		Py_XDECREF(arg);
+#endif
 
 		unlock_python();
 	}
+	pthread_mutex_unlock(&tick_mutex);
 
 	/* --------------------------------- */
 	/* process timers                    */
@@ -1592,9 +1626,8 @@ static void python_tick(void *param, float seconds)
 			uint64_t elapsed = ts - timer->last_ts;
 
 			if (elapsed >= timer->interval) {
-				lock_python();
+				/* timer_call takes the GIL itself via lock_callback. */
 				timer_call(&cb->base);
-				unlock_python();
 
 				timer->last_ts += timer->interval;
 			}
