@@ -161,7 +161,7 @@ retry_send:
 
 	pthread_mutex_lock(&stream->write_buf_mutex);
 
-	if (stream->write_buf_len + size > stream->write_buf_size) {
+	if (stream->write_ring.len + size > stream->write_ring.capacity) {
 
 		pthread_mutex_unlock(&stream->write_buf_mutex);
 
@@ -172,8 +172,9 @@ retry_send:
 		goto retry_send;
 	}
 
-	memcpy(stream->write_buf + stream->write_buf_len, data, size);
-	stream->write_buf_len += size;
+	/* Ring append (#7453): a wrap-around splits into at most two memcpy,
+	 * so the producer never shifts or copies the backlog. */
+	rtmp_write_ring_enqueue(&stream->write_ring, (const uint8_t *)data, size);
 
 	pthread_mutex_unlock(&stream->write_buf_mutex);
 

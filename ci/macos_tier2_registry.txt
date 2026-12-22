@@ -383,6 +383,7 @@ test_obs_ffmpeg_net_host
 test_obs_outputs_host
 test_obs_outputs_net_if_host
 test_obs_outputs_rtmp_host
+test_obs_outputs_rtmp_write_ring
 test_obs_properties
 test_obs_properties_leaks
 test_obs_scripting_lua_host_macos

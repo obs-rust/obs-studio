@@ -11,6 +11,7 @@
 #include "flv-mux.h"
 #include "net-if.h"
 #include "rtmp-send-result.h"
+#include "rtmp-write-ring.h"
 #include "shared/output-stop/output-stop.h"
 
 #define do_log(level, format, ...) \
@@ -146,9 +147,10 @@ struct rtmp_stream {
 	bool disable_send_window_optimization;
 	bool socket_thread_active;
 	pthread_t socket_thread;
-	uint8_t *write_buf;
-	size_t write_buf_len;
-	size_t write_buf_size;
+	/* Fixed-capacity ring of bytes waiting on the socket (#7453): dequeue
+	 * advances read_pos in O(1) instead of shifting the whole backlog, and
+	 * the send runs outside write_buf_mutex. */
+	struct rtmp_write_ring write_ring;
 	/* The length of the TLS record in flight, repeated on a WANT_WRITE retry
 	 * (#2220). Zero between records. */
 	struct rtmp_send_retry send_retry;
