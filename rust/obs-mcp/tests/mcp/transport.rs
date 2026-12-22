@@ -377,3 +377,48 @@ fn own_shared_socket_directory_is_made_private() {
     assert_eq!(mode(socket.path()), 0o600);
     assert!(connect(&options).is_ok());
 }
+#[cfg(target_os = "linux")]
+fn thread_voluntary_ctxt_switches() -> u64 {
+    let status = std::fs::read_to_string("/proc/thread-self/status").unwrap();
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("voluntary_ctxt_switches:"))
+        .and_then(|v| v.trim().parse().ok())
+        .expect("voluntary_ctxt_switches in /proc/thread-self/status")
+}
+/// Regression test for #7444: an idle control socket must block on readiness
+/// instead of waking up at 500 Hz in `park_timeout(2ms)`.
+#[cfg(target_os = "linux")]
+#[test]
+fn idle_socket_server_does_not_busy_poll() {
+    use obs_mcp::{platform::SocketServer, server::Server};
+    use std::{
+        os::unix::fs::PermissionsExt,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::Duration,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let options = EndpointOptions {
+        socket: Some(dir.path().join("idle.sock")),
+    };
+    let socket = SocketServer::bind(&options).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&stop);
+    let handle = std::thread::spawn(move || {
+        let before = thread_voluntary_ctxt_switches();
+        socket.run(&flag, Server::new).unwrap();
+        let after = thread_voluntary_ctxt_switches();
+        after.saturating_sub(before)
+    });
+    std::thread::sleep(Duration::from_millis(250));
+    stop.store(true, Ordering::Release);
+    let wakeups = handle.join().unwrap();
+    assert!(
+        wakeups <= 5,
+        "idle SocketServer woke {wakeups} times in 250 ms (expected <= 5, 0 Hz steady state)"
+    );
+}

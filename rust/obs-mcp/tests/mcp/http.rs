@@ -382,3 +382,42 @@ fn flatpak_snippets_start_the_bridge_through_flatpak_run() {
         assert_eq!(claude["mcpServers"]["obs"]["args"], json!(["--mcp-attach"]));
     }
 }
+
+#[cfg(target_os = "linux")]
+fn thread_voluntary_ctxt_switches() -> u64 {
+    let status = std::fs::read_to_string("/proc/thread-self/status").expect("proc status");
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("voluntary_ctxt_switches:"))
+        .and_then(|v| v.trim().parse().ok())
+        .expect("voluntary_ctxt_switches in /proc/thread-self/status")
+}
+
+/// Regression test for #7444: an idle loopback HTTP MCP server must block on
+/// readiness instead of waking up at 200 Hz in `park_timeout(5ms)`.
+#[cfg(target_os = "linux")]
+#[test]
+fn idle_http_server_does_not_busy_poll() {
+    let token = generate_token().expect("generate token");
+    let server = HttpServer::bind(&HttpConfig {
+        enabled: true,
+        port: 0,
+        token,
+    })
+    .expect("bind loopback http server");
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&stop);
+    let handle = thread::spawn(move || {
+        let before = thread_voluntary_ctxt_switches();
+        server.run(&flag, Server::new).expect("run http server");
+        let after = thread_voluntary_ctxt_switches();
+        after.saturating_sub(before)
+    });
+    thread::sleep(Duration::from_millis(250));
+    stop.store(true, Ordering::Release);
+    let wakeups = handle.join().expect("join http server");
+    assert!(
+        wakeups <= 5,
+        "idle HttpServer woke {wakeups} times in 250 ms (expected <= 5, 0 Hz steady state)"
+    );
+}
