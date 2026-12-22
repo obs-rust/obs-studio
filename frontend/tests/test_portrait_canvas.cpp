@@ -257,5 +257,90 @@ int main()
 		assert(!state.OnMainStreamStart(deferred));
 		assert(!state.OnMainRecordStart(deferred));
 	}
+
+	// Vertical streaming & per-canvas output settings helpers (#7470).
+	{
+		PortraitCanvasConfig cfg;
+		assert(!cfg.streamWithMainStream);
+		assert(cfg.recEncoderId.empty());
+		assert(cfg.recBitrateKbps == 0);
+		assert(cfg.recFormat.empty());
+		assert(cfg.recPath.empty());
+		assert(cfg.streamServerUrl.empty());
+		assert(cfg.streamKey.empty());
+		assert(cfg.streamEncoderId.empty());
+		assert(cfg.streamBitrateKbps == 6000);
+		assert(cfg.streamAudioTrack == 1);
+
+		// URL validation for independent vertical RTMP/RTMPS destinations.
+		assert(IsValidCompanionStreamUrl("rtmp://a.rtmp.youtube.com/live2"));
+		assert(IsValidCompanionStreamUrl("rtmps://live-api-s.facebook.com:443/rtmp/"));
+		assert(IsValidCompanionStreamUrl("RTMP://push.tiktok.example/live"));
+		assert(!IsValidCompanionStreamUrl(""));
+		assert(!IsValidCompanionStreamUrl("   "));
+		assert(!IsValidCompanionStreamUrl("rtmp://"));
+		assert(!IsValidCompanionStreamUrl("https://example.com/live"));
+		assert(!IsValidCompanionStreamUrl("not-a-url"));
+
+		// Encoder inheritance vs explicit override.
+		assert(ResolveCompanionEncoderId("", "ffmpeg_nvenc") == "ffmpeg_nvenc");
+		assert(ResolveCompanionEncoderId("obs_x264", "ffmpeg_nvenc") == "obs_x264");
+		assert(ResolveCompanionEncoderId("", nullptr) == "obs_x264");
+		assert(ResolveCompanionEncoderId("", "") == "obs_x264");
+
+		// Bitrate & audio track clamping.
+		assert(ClampCompanionBitrateKbps(0, 6000) == 6000);
+		assert(ClampCompanionBitrateKbps(100, 6000) == 500);
+		assert(ClampCompanionBitrateKbps(8000, 6000) == 8000);
+		assert(ClampCompanionBitrateKbps(999999, 6000) == 50000);
+		assert(ClampCompanionAudioTrack(0) == 1);
+		assert(ClampCompanionAudioTrack(1) == 1);
+		assert(ClampCompanionAudioTrack(6) == 6);
+		assert(ClampCompanionAudioTrack(9) == 6);
+
+		// Format -> muxer output ID mapping.
+		assert(ResolveCompanionOutputIdForFormat("hybrid_mp4") == "mp4_output");
+		assert(ResolveCompanionOutputIdForFormat("hybrid_mov") == "mov_output");
+		assert(ResolveCompanionOutputIdForFormat("mkv") == "ffmpeg_muxer");
+		assert(ResolveCompanionOutputIdForFormat("") == "ffmpeg_muxer");
+
+		// Dual status bar stream timer formatting.
+		assert(FormatCompanionStreamTime(0, false) == "00:00:00");
+		assert(FormatCompanionStreamTime(2538, false) == "00:42:18");
+		assert(FormatCompanionStreamTime(2538, true) == "00:42:18 (Linked)");
+
+		// CompanionStreamState linked vs manual ownership.
+		cfg.enabled = true;
+		cfg.streamWithMainStream = true;
+		CompanionStreamState s;
+		assert(s.OnMainStreamStart(cfg));
+		s.MarkStarted();
+		assert(s.active);
+		assert(s.IsLinked());
+		assert(s.OnMainStreamStop());
+		s.Reset();
+		assert(!s.active);
+
+		// Manual vertical stream survives Main stream stop.
+		assert(s.OnManualStart(cfg));
+		s.MarkStarted();
+		assert(!s.IsLinked());
+		assert(!s.OnMainStreamStart(cfg));
+		assert(!s.OnMainStreamStop());
+		assert(s.active);
+		s.Reset();
+
+		// Failed linked start rolls back cleanly.
+		assert(s.OnMainStreamStart(cfg));
+		s.MarkStartFailed(false);
+		assert(!s.active);
+		assert(!s.linkedByMainStream);
+		assert(!s.OnMainStreamStop());
+
+		// Deferred config suppresses both manual and linked vertical streams.
+		PortraitCanvasConfig deferred = EffectivePortraitCanvasConfig(cfg, true);
+		assert(!s.OnManualStart(deferred));
+		assert(!s.OnMainStreamStart(deferred));
+	}
 	return 0;
 }
