@@ -1,12 +1,12 @@
 {
   "repo": "obs-rust/obs-studio",
-  "generated_at": "2026-12-21T17:58:00Z",
-  "generated_pacific": "Dec 21, 2026 09:58 AM PST",
+  "generated_at": "2026-12-22T02:12:59Z",
+  "generated_pacific": "Dec 21, 2026 06:12 PM PST",
   "since": "2026-12-21T08:00:00Z",
   "since_caption": "new since 12:00 AM Pacific (America/Los_Angeles)",
-  "today_total": 3,
+  "today_total": 4,
   "ranked_by": "merged_prs",
-  "merged_pr_total": 4021,
+  "merged_pr_total": 4022,
   "unattributed_prs": [],
   "contributors": [
     {
@@ -4087,13 +4087,13 @@
     {
       "login": "rdoupe",
       "avatar_url": "https://github.com/rdoupe.png?size=200",
-      "merged_prs": 1105,
-      "issues_filed": 898,
-      "today_prs": 2,
-      "today_badge": "<span class=\"delta delta-up\" title=\"+2 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+2</span>",
-      "score": 1105,
+      "merged_prs": 1106,
+      "issues_filed": 899,
+      "today_prs": 3,
+      "today_badge": "<span class=\"delta delta-up\" title=\"+3 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+3</span>",
+      "score": 1106,
       "first_contribution": "2026-10-10T22:17:15Z",
-      "last_contribution": "2026-12-21T14:48:45Z",
+      "last_contribution": "2026-12-21T23:12:48Z",
       "pr_numbers": [
         109,
         193,
@@ -5199,9 +5199,11 @@
         7411,
         7414,
         7419,
-        7428
+        7428,
+        7436
       ],
       "issue_numbers": [
+        7435,
         7427,
         7415,
         7413,
@@ -6824,7 +6826,7 @@
       "login": "Garuda2703",
       "avatar_url": "https://github.com/Garuda2703.png?size=200",
       "merged_prs": 47,
-      "issues_filed": 50,
+      "issues_filed": 51,
       "today_prs": 0,
       "today_badge": "<span class=\"delta delta-none\" title=\"none since midnight Pacific\">&ndash;</span>",
       "score": 47,
@@ -6880,6 +6882,7 @@
         7388
       ],
       "issue_numbers": [
+        7437,
         7430,
         7429,
         7423,
@@ -7036,7 +7039,7 @@
       "login": "diamondjirapat",
       "avatar_url": "https://github.com/diamondjirapat.png?size=200",
       "merged_prs": 41,
-      "issues_filed": 20,
+      "issues_filed": 21,
       "today_prs": 0,
       "today_badge": "<span class=\"delta delta-none\" title=\"none since midnight Pacific\">&ndash;</span>",
       "score": 41,
@@ -7086,6 +7089,7 @@
         7190
       ],
       "issue_numbers": [
+        7439,
         7407,
         7066,
         7063,
@@ -7548,7 +7552,7 @@
     {
       "login": "Garuda2703",
       "avatar_url": "https://github.com/Garuda2703.png?size=200",
-      "recent_prs": 4,
+      "recent_prs": 3,
       "rank": 1
     },
     {
