@@ -4,6 +4,7 @@
 //! the walked scene's lock depth and a callback script that can stop the
 //! walk or change the scenes. The real scenes, mutexes and references stay
 //! Tier 2 and Tier 3.
+use crate::obs_core::alloc_count::allocs_during;
 use obs_scene::scene_enum_items::{Walk, enum_items, scene_has_item};
 use std::collections::BTreeMap;
 
@@ -309,4 +310,72 @@ fn call_order() {
             Call::Unlock,
         ]
     );
+}
+
+/// A scene of `len` items that only counts link reads, so that neither the
+/// model nor its script allocates while [`enum_items`] runs.
+struct Counting {
+    len: usize,
+    nexts: usize,
+    visits: usize,
+}
+
+impl Walk for Counting {
+    type Item = usize;
+
+    fn lock(&mut self) {}
+    fn unlock(&mut self) {}
+
+    fn first(&mut self) -> Option<usize> {
+        (self.len > 0).then_some(0)
+    }
+
+    fn next(&mut self, item: usize) -> Option<usize> {
+        self.nexts += 1;
+        let next = item + 1;
+        (next < self.len).then_some(next)
+    }
+
+    fn addref(&mut self, _: usize) {}
+    fn release(&mut self, _: usize) {}
+
+    fn removed(&mut self, _: usize) -> bool {
+        false
+    }
+
+    fn visit(&mut self, item: usize) -> bool {
+        assert_eq!(item, self.visits);
+        self.visits += 1;
+        true
+    }
+}
+
+fn count(len: usize) -> Counting {
+    let mut walk = Counting {
+        len,
+        nexts: 0,
+        visits: 0,
+    };
+    enum_items(Some(&mut walk));
+    walk
+}
+
+/// A walk whose callback leaves the scene alone reads each link once (#7448).
+#[test]
+fn an_unchanged_scene_is_walked_once() {
+    for len in [0, 1, 16, 64, 65, 200] {
+        let walk = count(len);
+        assert_eq!(walk.visits, len, "{len} items");
+        assert_eq!(walk.nexts, len, "{len} items");
+    }
+}
+
+/// Up to 64 items need no heap allocation (#7448).
+#[test]
+fn a_small_scene_allocates_nothing() {
+    for len in [0, 1, 16, 64] {
+        let allocs = allocs_during(|| assert_eq!(count(len).visits, len));
+        assert_eq!(allocs, 0, "{len} items");
+    }
+    assert!(allocs_during(|| assert_eq!(count(65).visits, 65)) > 0);
 }

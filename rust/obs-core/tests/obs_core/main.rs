@@ -3,7 +3,7 @@
 
 mod add_ready_encoder_group;
 mod add_ready_encoder_group_parity;
-mod alloc_count;
+pub(crate) mod alloc_count;
 mod apply_private_data;
 mod apply_private_data_parity;
 mod audio_callback;
