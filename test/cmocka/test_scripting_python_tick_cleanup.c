@@ -206,7 +206,7 @@ static inline void python_obs_timer_remove(struct python_obs_timer *timer)
 
 #include "python-timer-call-under-test.h"
 #include "python-tick-callback-under-test.h"
-#include "python-tick-under-test.h"
+#include "python-tick-cleanup-under-test.h"
 
 #undef tick_mutex
 #undef timer_mutex

@@ -42,7 +42,7 @@ endfunction()
 
 # python_tick whole: the fast path, coalesced tick_mutex and the timer loop.
 _pytick_extract("${_pytick_python_text}"
-	"${CMAKE_CURRENT_BINARY_DIR}/python-tick-under-test.h"
+	"${CMAKE_CURRENT_BINARY_DIR}/python-tick-cleanup-under-test.h"
 	"static void python_tick(void *param, float seconds)"
 	"void obs_python_unload(void);"
 	0
