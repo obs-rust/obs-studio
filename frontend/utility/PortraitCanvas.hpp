@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <map>
 #include <string>
+#include <unordered_set>
+#include <vector>
 
 enum class CanvasOrientation : int {
 	Landscape = 0,
@@ -15,6 +18,19 @@ enum class PortraitFitMode : int {
 	Fill = 0,
 	Fit = 1,
 };
+
+enum class CompanionCompositionMode : int {
+	Mirror = 0,
+	IndependentScenes = 1,
+};
+
+inline CompanionCompositionMode CompanionCompositionModeFromSaved(int raw) noexcept
+{
+	if (raw == static_cast<int>(CompanionCompositionMode::IndependentScenes)) {
+		return CompanionCompositionMode::IndependentScenes;
+	}
+	return CompanionCompositionMode::Mirror;
+}
 
 enum class CompanionRecordTrigger : uint32_t {
 	None = 0,
@@ -100,6 +116,8 @@ struct PortraitCanvasConfig {
 	bool recordWithMainStream = false;
 	bool streamWithMainStream = false;
 	PortraitFitMode fitMode = PortraitFitMode::Fill;
+	CompanionCompositionMode compositionMode = CompanionCompositionMode::Mirror;
+	bool linkScenesToMain = false;
 	uint32_t baseWidth = 0;
 	uint32_t baseHeight = 0;
 
@@ -544,4 +562,149 @@ inline PortraitFitMode PortraitFitModeFromSaved(int raw)
 		return PortraitFitMode::Fit;
 	}
 	return PortraitFitMode::Fill;
+}
+
+class CompanionSceneLinkMap {
+public:
+	void SetLink(const std::string &mainUuid, const std::string &verticalUuid)
+	{
+		if (mainUuid.empty()) {
+			return;
+		}
+		if (verticalUuid.empty()) {
+			mainToVertical.erase(mainUuid);
+		} else {
+			mainToVertical[mainUuid] = verticalUuid;
+		}
+	}
+
+	void ClearMainLink(const std::string &mainUuid) { mainToVertical.erase(mainUuid); }
+
+	std::string ResolveVerticalForMain(const std::string &mainUuid) const
+	{
+		const auto it = mainToVertical.find(mainUuid);
+		return it != mainToVertical.end() ? it->second : std::string();
+	}
+
+	bool IsVerticalLinked(const std::string &verticalUuid) const
+	{
+		if (verticalUuid.empty()) {
+			return false;
+		}
+		for (const auto &kv : mainToVertical) {
+			if (kv.second == verticalUuid) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	std::vector<std::string> MainScenesLinkedTo(const std::string &verticalUuid) const
+	{
+		std::vector<std::string> out;
+		if (verticalUuid.empty()) {
+			return out;
+		}
+		for (const auto &kv : mainToVertical) {
+			if (kv.second == verticalUuid) {
+				out.push_back(kv.first);
+			}
+		}
+		return out;
+	}
+
+	std::size_t RemoveMainScene(const std::string &mainUuid) { return mainToVertical.erase(mainUuid); }
+
+	std::size_t RemoveVerticalScene(const std::string &verticalUuid)
+	{
+		std::size_t removed = 0;
+		for (auto it = mainToVertical.begin(); it != mainToVertical.end();) {
+			if (it->second == verticalUuid) {
+				it = mainToVertical.erase(it);
+				++removed;
+			} else {
+				++it;
+			}
+		}
+		return removed;
+	}
+
+	std::size_t PruneMissing(const std::unordered_set<std::string> &validMainUuids,
+				 const std::unordered_set<std::string> &validVerticalUuids)
+	{
+		std::size_t removed = 0;
+		for (auto it = mainToVertical.begin(); it != mainToVertical.end();) {
+			if (validMainUuids.find(it->first) == validMainUuids.end() ||
+			    validVerticalUuids.find(it->second) == validVerticalUuids.end()) {
+				it = mainToVertical.erase(it);
+				++removed;
+			} else {
+				++it;
+			}
+		}
+		return removed;
+	}
+
+	void Clear() { mainToVertical.clear(); }
+	bool Empty() const noexcept { return mainToVertical.empty(); }
+	std::size_t Size() const noexcept { return mainToVertical.size(); }
+	const std::map<std::string, std::string> &Entries() const noexcept { return mainToVertical; }
+
+private:
+	std::map<std::string, std::string> mainToVertical;
+};
+
+inline std::string ResolveLinkedVerticalSceneOnMainSwitch(const PortraitCanvasConfig &cfg,
+							  const CompanionSceneLinkMap &links,
+							  const std::string &newMainSceneUuid,
+							  const std::string &currentVerticalSceneUuid)
+{
+	if (!cfg.enabled || cfg.compositionMode != CompanionCompositionMode::IndependentScenes ||
+	    !cfg.linkScenesToMain || newMainSceneUuid.empty()) {
+		return {};
+	}
+	std::string target = links.ResolveVerticalForMain(newMainSceneUuid);
+	if (target.empty() || target == currentVerticalSceneUuid) {
+		return {};
+	}
+	return target;
+}
+
+inline std::string UniqueCompanionSceneName(const std::string &baseName, const std::vector<std::string> &existingNames)
+{
+	std::string prefix = baseName.empty() ? std::string("Vertical Scene") : baseName;
+	auto exists = [&existingNames](const std::string &candidate) {
+		return std::find(existingNames.begin(), existingNames.end(), candidate) != existingNames.end();
+	};
+	if (!exists(prefix)) {
+		return prefix;
+	}
+	for (std::size_t idx = 2; idx < 10000; ++idx) {
+		std::string candidate = prefix + " " + std::to_string(idx);
+		if (!exists(candidate)) {
+			return candidate;
+		}
+	}
+	return prefix;
+}
+
+inline std::vector<std::string> OrderCompanionSceneUuids(const std::vector<std::string> &savedOrder,
+							 const std::vector<std::string> &liveUuids)
+{
+	std::unordered_set<std::string> liveSet(liveUuids.begin(), liveUuids.end());
+	std::unordered_set<std::string> emitted;
+	std::vector<std::string> ordered;
+	ordered.reserve(liveUuids.size());
+
+	for (const std::string &uuid : savedOrder) {
+		if (liveSet.find(uuid) != liveSet.end() && emitted.insert(uuid).second) {
+			ordered.push_back(uuid);
+		}
+	}
+	for (const std::string &uuid : liveUuids) {
+		if (emitted.insert(uuid).second) {
+			ordered.push_back(uuid);
+		}
+	}
+	return ordered;
 }

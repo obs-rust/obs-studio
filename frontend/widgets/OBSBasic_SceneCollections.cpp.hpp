@@ -926,6 +926,9 @@ void OBSBasic::Save(SceneCollection &collection)
 		obs_data_set_obj(saveData, "virtual-camera", obj);
 	}
 
+	// Companion Vertical Canvas metadata (UUID-keyed, independent of Aitum's scene "canvas" key; #7471)
+	SavePortraitCanvasCollectionData(saveData);
+
 	// Module-specific data
 	if (api) {
 		if (!collectionModuleData) {
@@ -1307,6 +1310,7 @@ void OBSBasic::LoadData(obs_data_t *collectionData, SceneCollection &collection)
 
 	obs_missing_files_t *files = missing_files_list_create(App()->IsMissingFilesCheckDisabled());
 	obs_load_sources(sources, missing_files_list_add_source, files);
+	LoadPortraitCanvasCollectionData(collectionData);
 
 	/* Sources whose type no loaded module provides (obs-rust/obs-studio#1865). */
 	struct missing_source_types missingTypes = {};
@@ -1573,6 +1577,9 @@ void OBSBasic::ClearSceneData()
 	clipboard.clear();
 	copyFiltersSource_ = nullptr;
 	copyFilter = nullptr;
+
+	ClearPortraitCanvasMirror();
+	ClearPortraitCanvasCollectionData();
 
 	auto cb = [](void *, obs_source_t *source) {
 		obs_source_remove(source);

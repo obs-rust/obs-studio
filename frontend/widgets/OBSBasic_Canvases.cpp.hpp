@@ -40,6 +40,9 @@ bool OBSBasic::RemoveCanvas(OBSCanvas canvas)
 
 	if (OBSCanvas current = GetPortraitCanvas(); current && current == canvas) {
 		ClearPortraitCanvasMirror();
+		portraitSceneSignals.clear();
+		portraitActiveSceneOwner = nullptr;
+		portraitActiveScene = nullptr;
 		portraitCanvas = nullptr;
 	}
 
@@ -64,6 +67,9 @@ bool OBSBasic::RemoveCanvas(OBSCanvas canvas)
 void OBSBasic::ClearCanvases()
 {
 	ClearPortraitCanvasMirror();
+	portraitSceneSignals.clear();
+	portraitActiveSceneOwner = nullptr;
+	portraitActiveScene = nullptr;
 	portraitCanvas = nullptr;
 
 	// Delete canvases one-by-one to ensure OBS_FRONTEND_EVENT_CANVAS_REMOVED is sent for each
@@ -75,6 +81,12 @@ void OBSBasic::ClearCanvases()
 OBSCanvas OBSBasic::GetPortraitCanvas() const
 {
 	return OBSGetStrongRef(portraitCanvas);
+}
+
+OBSScene OBSBasic::GetCurrentPortraitScene() const
+{
+	OBSSource src = OBSGetStrongRef(portraitActiveScene);
+	return src ? OBSScene(obs_scene_from_source(src)) : nullptr;
 }
 
 void OBSBasic::ClearPortraitCanvasMirror()
@@ -110,6 +122,9 @@ void OBSBasic::LoadPortraitCanvasConfig()
 			config_get_bool(activeConfiguration, "PortraitCanvas", "StreamWithMainStream");
 		cfg.fitMode = PortraitFitModeFromSaved(
 			static_cast<int>(config_get_int(activeConfiguration, "PortraitCanvas", "FitMode")));
+		cfg.compositionMode = CompanionCompositionModeFromSaved(
+			static_cast<int>(config_get_int(activeConfiguration, "PortraitCanvas", "CompositionMode")));
+		cfg.linkScenesToMain = config_get_bool(activeConfiguration, "PortraitCanvas", "LinkScenesToMain");
 		cfg.baseWidth = static_cast<uint32_t>(config_get_uint(activeConfiguration, "PortraitCanvas", "BaseCX"));
 		cfg.baseHeight =
 			static_cast<uint32_t>(config_get_uint(activeConfiguration, "PortraitCanvas", "BaseCY"));
@@ -156,6 +171,10 @@ void OBSBasic::SavePortraitCanvasConfig()
 			portraitCanvasConfig.streamWithMainStream);
 	config_set_int(activeConfiguration, "PortraitCanvas", "FitMode",
 		       static_cast<int64_t>(portraitCanvasConfig.fitMode));
+	config_set_int(activeConfiguration, "PortraitCanvas", "CompositionMode",
+		       static_cast<int64_t>(portraitCanvasConfig.compositionMode));
+	config_set_bool(activeConfiguration, "PortraitCanvas", "LinkScenesToMain",
+			portraitCanvasConfig.linkScenesToMain);
 	config_set_uint(activeConfiguration, "PortraitCanvas", "BaseCX", portraitCanvasConfig.baseWidth);
 	config_set_uint(activeConfiguration, "PortraitCanvas", "BaseCY", portraitCanvasConfig.baseHeight);
 	config_set_string(activeConfiguration, "PortraitCanvas", "RecEncoder",
@@ -220,6 +239,282 @@ void OBSBasic::DetectPortraitConflictingPlugin()
 	}
 }
 
+static QPushButton *MakePortraitIconToolButton(QWidget *parent, const char *iconClass, const QString &fallbackText,
+					       const QString &tip, const QString &objName)
+{
+	QPushButton *btn = new QPushButton(parent);
+	btn->setObjectName(objName);
+	btn->setToolTip(tip);
+	btn->setAccessibleName(tip);
+	btn->setFixedSize(26, 24);
+	if (iconClass && *iconClass) {
+		btn->setProperty("class", QStringLiteral("btn-tool ") + QString::fromLatin1(iconClass));
+		return btn;
+	}
+	btn->setProperty("class", QStringLiteral("btn-tool"));
+	btn->setText(fallbackText);
+	btn->setStyleSheet(QStringLiteral("QPushButton { padding: 0px; min-width: 24px; }"));
+	return btn;
+}
+
+static void SelectPortraitSceneByUuid(OBSBasic *main, const std::string &targetUuid)
+{
+	OBSCanvas canvas = main->GetPortraitCanvas();
+	if (!canvas || targetUuid.empty()) {
+		return;
+	}
+	if (OBSScene cur = main->GetCurrentPortraitScene()) {
+		const char *curUuid = obs_source_get_uuid(obs_scene_get_source(cur));
+		if (curUuid && targetUuid == curUuid) {
+			return;
+		}
+	}
+	struct LookupCtx {
+		std::string uuid;
+		OBSScene found;
+	} ctx{targetUuid, nullptr};
+	obs_canvas_enum_scenes(
+		canvas,
+		[](void *param, obs_source_t *src) {
+			auto *c = static_cast<LookupCtx *>(param);
+			const char *u = obs_source_get_uuid(src);
+			if (u && c->uuid == u) {
+				c->found = obs_scene_from_source(src);
+				return false;
+			}
+			return true;
+		},
+		&ctx);
+	if (ctx.found) {
+		main->SetCurrentPortraitScene(ctx.found);
+		main->SaveProject();
+	}
+}
+
+static void ShowPortraitScenesContextMenu(OBSBasic *main, QListWidget *scenesList, const QPoint &pos)
+{
+	if (!scenesList) {
+		return;
+	}
+	QMenu menu(main);
+	menu.addAction(QTStr("Basic.PortraitCanvas.AddSceneTitle"), main, [main]() { main->AddPortraitScene(); });
+	if (scenesList->currentItem()) {
+		menu.addAction(QTStr("Rename"), main, [main]() { main->RenameSelectedPortraitScene(); });
+		menu.addAction(QTStr("Basic.PortraitCanvas.LinkToMain") + QStringLiteral("..."), main,
+			       [main, scenesList, pos]() {
+				       main->ShowPortraitSceneLinkMenu(scenesList->mapToGlobal(pos));
+			       });
+		if (scenesList->count() > 1) {
+			menu.addSeparator();
+			menu.addAction(QTStr("Remove"), main, [main]() { main->RemoveSelectedPortraitScene(); });
+		}
+	}
+	menu.exec(scenesList->mapToGlobal(pos));
+}
+
+static void TogglePortraitSourceItemChecked(OBSBasic *main, QListWidgetItem *item)
+{
+	if (!item) {
+		return;
+	}
+	OBSScene scene = main->GetCurrentPortraitScene();
+	if (!scene) {
+		return;
+	}
+	obs_sceneitem_t *sceneItem = obs_scene_find_sceneitem_by_id(scene, item->data(Qt::UserRole).toLongLong());
+	const bool wantVisible = (item->checkState() == Qt::Checked);
+	if (sceneItem && obs_sceneitem_visible(sceneItem) != wantVisible) {
+		obs_sceneitem_set_visible(sceneItem, wantVisible);
+		main->SaveProject();
+	}
+}
+
+static void ShowPortraitSourcesContextMenu(OBSBasic *main, QListWidget *sourcesList, const QPoint &pos)
+{
+	if (!sourcesList) {
+		return;
+	}
+	QMenu menu(main);
+	menu.addAction(QTStr("Add") + QStringLiteral("..."), main,
+		       [main, sourcesList, pos]() { main->ShowAddPortraitSourceMenu(sourcesList->mapToGlobal(pos)); });
+	if (QListWidgetItem *curItem = sourcesList->currentItem()) {
+		OBSScene scene = main->GetCurrentPortraitScene();
+		const int64_t itemId = curItem->data(Qt::UserRole).toLongLong();
+		obs_sceneitem_t *selItem = scene ? obs_scene_find_sceneitem_by_id(scene, itemId) : nullptr;
+		const bool isLocked = selItem && obs_sceneitem_locked(selItem);
+		const bool isVisible = selItem && obs_sceneitem_visible(selItem);
+
+		menu.addSeparator();
+		menu.addAction(QTStr("Properties"), main, [main]() { main->OpenSelectedPortraitSourceProperties(); });
+		menu.addAction(QTStr("Filters"), main, [main]() { main->OpenSelectedPortraitSourceFilters(); });
+		QMenu *txMenu = menu.addMenu(QTStr("Basic.PortraitCanvas.Transform"));
+		txMenu->addAction(QTStr("Basic.MainMenu.Edit.Transform.EditTransform") + QStringLiteral("..."), main,
+				  [main]() { main->OpenSelectedPortraitSourceTransform(); });
+		txMenu->addSeparator();
+		QAction *fitAct = txMenu->addAction(QTStr("Basic.PortraitCanvas.TransformFit"), main,
+						    [main]() { main->FitSelectedPortraitSourceToCanvas(false); });
+		QAction *centerAct = txMenu->addAction(QTStr("Basic.PortraitCanvas.TransformCenter"), main,
+						       [main]() { main->FitSelectedPortraitSourceToCanvas(true); });
+		QAction *resetAct = txMenu->addAction(QTStr("Basic.PortraitCanvas.TransformReset"), main,
+						      [main]() { main->ResetSelectedPortraitSourceTransform(); });
+		fitAct->setEnabled(!isLocked);
+		centerAct->setEnabled(!isLocked);
+		resetAct->setEnabled(!isLocked);
+		menu.addSeparator();
+		QAction *visAct = menu.addAction(QTStr("Basic.Main.Sources.Visibility"), main,
+						 [main]() { main->ToggleSelectedPortraitSourceVisible(); });
+		visAct->setCheckable(true);
+		visAct->setChecked(isVisible);
+		QAction *lockAct = menu.addAction(QTStr("Basic.PortraitCanvas.SourceLocked"), main,
+						  [main]() { main->ToggleSelectedPortraitSourceLocked(); });
+		lockAct->setCheckable(true);
+		lockAct->setChecked(isLocked);
+		menu.addAction(QTStr("MoveUp"), main,
+			       [main]() { main->MoveSelectedPortraitSource(OBS_ORDER_MOVE_UP); });
+		menu.addAction(QTStr("MoveDown"), main,
+			       [main]() { main->MoveSelectedPortraitSource(OBS_ORDER_MOVE_DOWN); });
+		menu.addSeparator();
+		menu.addAction(QTStr("Remove"), main, [main]() { main->RemoveSelectedPortraitSource(); });
+	}
+	menu.exec(sourcesList->mapToGlobal(pos));
+}
+
+static QHBoxLayout *BuildPortraitScenesHeader(OBSBasic *main, QWidget *parent, QPointer<QPushButton> &removeBtn,
+					      QPointer<QPushButton> &linkBtn)
+{
+	QHBoxLayout *header = new QHBoxLayout();
+	header->setContentsMargins(0, 0, 0, 0);
+	header->setSpacing(4);
+	header->addWidget(new QLabel(QTStr("Basic.PortraitCanvas.VerticalScenes"), parent), 1);
+
+	QPushButton *addBtn = MakePortraitIconToolButton(parent, "icon-plus", QStringLiteral("+"),
+							 QTStr("Basic.PortraitCanvas.AddSceneTitle"),
+							 QStringLiteral("portraitAddSceneBtn"));
+	QObject::connect(addBtn, &QPushButton::clicked, main, [main]() { main->AddPortraitScene(); });
+	header->addWidget(addBtn);
+
+	removeBtn = MakePortraitIconToolButton(parent, "icon-trash", QStringLiteral("−"), QTStr("Remove"),
+					       QStringLiteral("portraitRemoveSceneBtn"));
+	QObject::connect(removeBtn.data(), &QPushButton::clicked, main,
+			 [main]() { main->RemoveSelectedPortraitScene(); });
+	header->addWidget(removeBtn);
+
+	linkBtn = MakePortraitIconToolButton(parent, nullptr, QStringLiteral("🔗"),
+					     QTStr("Basic.PortraitCanvas.LinkTooltip"),
+					     QStringLiteral("portraitLinkSceneBtn"));
+	QObject::connect(linkBtn.data(), &QPushButton::clicked, main, [main, linkBtn]() {
+		if (linkBtn) {
+			main->ShowPortraitSceneLinkMenu(linkBtn->mapToGlobal(QPoint(0, linkBtn->height())));
+		}
+	});
+	header->addWidget(linkBtn);
+
+	QPushButton *upBtn = MakePortraitIconToolButton(parent, "icon-up", QStringLiteral("▲"), QTStr("MoveUp"),
+							QStringLiteral("portraitSceneUpBtn"));
+	QObject::connect(upBtn, &QPushButton::clicked, main, [main]() { main->MoveSelectedPortraitScene(-1); });
+	header->addWidget(upBtn);
+
+	QPushButton *downBtn = MakePortraitIconToolButton(parent, "icon-down", QStringLiteral("▼"), QTStr("MoveDown"),
+							  QStringLiteral("portraitSceneDownBtn"));
+	QObject::connect(downBtn, &QPushButton::clicked, main, [main]() { main->MoveSelectedPortraitScene(1); });
+	header->addWidget(downBtn);
+	return header;
+}
+
+static QHBoxLayout *BuildPortraitSourcesHeader(OBSBasic *main, QWidget *parent, QPointer<QPushButton> &removeBtn,
+					       QPointer<QPushButton> &propsBtn)
+{
+	QHBoxLayout *header = new QHBoxLayout();
+	header->setContentsMargins(0, 0, 0, 0);
+	header->setSpacing(4);
+	header->addWidget(new QLabel(QTStr("Basic.PortraitCanvas.VerticalSources"), parent), 1);
+
+	QPushButton *addBtn = MakePortraitIconToolButton(parent, "icon-plus", QStringLiteral("+"), QTStr("Add"),
+							 QStringLiteral("portraitAddSourceBtn"));
+	QObject::connect(addBtn, &QPushButton::clicked, main, [main, addBtn]() {
+		main->ShowAddPortraitSourceMenu(addBtn->mapToGlobal(QPoint(0, addBtn->height())));
+	});
+	header->addWidget(addBtn);
+
+	removeBtn = MakePortraitIconToolButton(parent, "icon-trash", QStringLiteral("−"), QTStr("Remove"),
+					       QStringLiteral("portraitRemoveSourceBtn"));
+	QObject::connect(removeBtn.data(), &QPushButton::clicked, main,
+			 [main]() { main->RemoveSelectedPortraitSource(); });
+	header->addWidget(removeBtn);
+
+	propsBtn = MakePortraitIconToolButton(parent, "icon-gear", QStringLiteral("⚙"), QTStr("Properties"),
+					      QStringLiteral("portraitPropsSourceBtn"));
+	QObject::connect(propsBtn.data(), &QPushButton::clicked, main,
+			 [main]() { main->OpenSelectedPortraitSourceProperties(); });
+	header->addWidget(propsBtn);
+
+	QPushButton *upBtn = MakePortraitIconToolButton(parent, "icon-up", QStringLiteral("▲"), QTStr("MoveUp"),
+							QStringLiteral("portraitSourceUpBtn"));
+	QObject::connect(upBtn, &QPushButton::clicked, main,
+			 [main]() { main->MoveSelectedPortraitSource(OBS_ORDER_MOVE_UP); });
+	header->addWidget(upBtn);
+
+	QPushButton *downBtn = MakePortraitIconToolButton(parent, "icon-down", QStringLiteral("▼"), QTStr("MoveDown"),
+							  QStringLiteral("portraitSourceDownBtn"));
+	QObject::connect(downBtn, &QPushButton::clicked, main,
+			 [main]() { main->MoveSelectedPortraitSource(OBS_ORDER_MOVE_DOWN); });
+	header->addWidget(downBtn);
+	return header;
+}
+
+static void SetOptionalButtonEnabled(QPushButton *btn, bool enabled)
+{
+	if (btn) {
+		btn->setEnabled(enabled);
+	}
+}
+
+static void ConnectPortraitComboSelection(QComboBox *combo, OBSBasic *main, bool isModeCombo)
+{
+	QObject::connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged), main,
+			 [main, combo, isModeCombo](int index) {
+				 if (!combo || index < 0) {
+					 return;
+				 }
+				 const int val = combo->itemData(index).toInt();
+				 if (isModeCombo) {
+					 main->SetPortraitCompositionMode(CompanionCompositionModeFromSaved(val));
+				 } else {
+					 main->SetPortraitFitMode(PortraitFitModeFromSaved(val));
+				 }
+			 });
+}
+
+static void ConnectPortraitScenesAndSourcesSignals(OBSBasic *main, QListWidget *scenesList, QListWidget *sourcesList,
+						   QPointer<QPushButton> &removeSourceBtn,
+						   QPointer<QPushButton> &propsSourceBtn)
+{
+	QObject::connect(scenesList, &QListWidget::currentItemChanged, main,
+			 [main](QListWidgetItem *current, QListWidgetItem *) {
+				 if (current) {
+					 SelectPortraitSceneByUuid(main,
+								   QT_TO_UTF8(current->data(Qt::UserRole).toString()));
+				 }
+			 });
+	QObject::connect(scenesList, &QListWidget::customContextMenuRequested, main,
+			 [main, scenesList](const QPoint &pos) {
+				 ShowPortraitScenesContextMenu(main, scenesList, pos);
+			 });
+	QObject::connect(sourcesList, &QListWidget::itemChanged, main,
+			 [main](QListWidgetItem *item) { TogglePortraitSourceItemChecked(main, item); });
+	QObject::connect(sourcesList, &QListWidget::itemDoubleClicked, main,
+			 [main](QListWidgetItem *) { main->OpenSelectedPortraitSourceProperties(); });
+	QObject::connect(sourcesList, &QListWidget::currentRowChanged, main,
+			 [sourcesList, &removeSourceBtn, &propsSourceBtn](int) {
+				 const bool hasSel = sourcesList && sourcesList->currentItem() != nullptr;
+				 SetOptionalButtonEnabled(removeSourceBtn, hasSel);
+				 SetOptionalButtonEnabled(propsSourceBtn, hasSel);
+			 });
+	QObject::connect(sourcesList, &QListWidget::customContextMenuRequested, main,
+			 [main, sourcesList](const QPoint &pos) {
+				 ShowPortraitSourcesContextMenu(main, sourcesList, pos);
+			 });
+}
 void OBSBasic::InitPortraitCanvasDock()
 {
 	if (!portraitCanvasDock) {
@@ -246,11 +541,10 @@ void OBSBasic::InitPortraitCanvasDock()
 	portraitPreview = new OBSQTDisplay(container);
 	portraitPreview->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 	portraitPreview->setMinimumSize(180, 240);
-	auto addDisplay = [this](OBSQTDisplay *window) {
+	connect(portraitPreview.data(), &OBSQTDisplay::DisplayCreated, this, [this](OBSQTDisplay *window) {
 		obs_display_add_draw_callback(window->GetDisplay(), OBSBasic::RenderPortraitPreview, this);
 		obs_display_set_background_color(window->GetDisplay(), 0x181818);
-	};
-	connect(portraitPreview.data(), &OBSQTDisplay::DisplayCreated, this, addDisplay);
+	});
 	layout->addWidget(portraitPreview, 1);
 
 	portraitInfoLabel = new QLabel(container);
@@ -283,7 +577,6 @@ void OBSBasic::InitPortraitCanvasDock()
 	connect(portraitSettingsButton.data(), &QPushButton::clicked, this,
 		[this]() { OpenPortraitCanvasSettingsDialog(); });
 	outputRow->addWidget(portraitSettingsButton);
-
 	layout->addLayout(outputRow);
 
 	portraitEnableCheck = new QCheckBox(QTStr("Basic.PortraitCanvas.Enable"), container);
@@ -301,20 +594,68 @@ void OBSBasic::InitPortraitCanvasDock()
 		[this](bool checked) { SetPortraitRecordWithMainRecord(checked); });
 	layout->addWidget(portraitRecordWithRecordCheck);
 
-	QHBoxLayout *fitRow = new QHBoxLayout();
+	QHBoxLayout *modeRow = new QHBoxLayout();
+	modeRow->setContentsMargins(0, 0, 0, 0);
+	modeRow->addWidget(new QLabel(QTStr("Basic.PortraitCanvas.Mode"), container));
+	portraitModeCombo = new QComboBox(container);
+	portraitModeCombo->setObjectName(QStringLiteral("portraitModeCombo"));
+	portraitModeCombo->addItem(QTStr("Basic.PortraitCanvas.ModeMirror"),
+				   static_cast<int>(CompanionCompositionMode::Mirror));
+	portraitModeCombo->addItem(QTStr("Basic.PortraitCanvas.ModeIndependent"),
+				   static_cast<int>(CompanionCompositionMode::IndependentScenes));
+	ConnectPortraitComboSelection(portraitModeCombo, this, true);
+	modeRow->addWidget(portraitModeCombo, 1);
+	layout->addLayout(modeRow);
+
+	portraitMirrorControls = new QWidget(container);
+	QHBoxLayout *fitRow = new QHBoxLayout(portraitMirrorControls);
 	fitRow->setContentsMargins(0, 0, 0, 0);
-	fitRow->addWidget(new QLabel(QTStr("Basic.PortraitCanvas.Scaling"), container));
-	portraitFitCombo = new QComboBox(container);
+	fitRow->addWidget(new QLabel(QTStr("Basic.PortraitCanvas.Scaling"), portraitMirrorControls));
+	portraitFitCombo = new QComboBox(portraitMirrorControls);
 	portraitFitCombo->addItem(QTStr("Basic.PortraitCanvas.ScaleFill"), static_cast<int>(PortraitFitMode::Fill));
 	portraitFitCombo->addItem(QTStr("Basic.PortraitCanvas.ScaleFit"), static_cast<int>(PortraitFitMode::Fit));
-	connect(portraitFitCombo.data(), QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
-		if (!portraitFitCombo || index < 0) {
-			return;
-		}
-		SetPortraitFitMode(PortraitFitModeFromSaved(portraitFitCombo->itemData(index).toInt()));
-	});
+	ConnectPortraitComboSelection(portraitFitCombo, this, false);
 	fitRow->addWidget(portraitFitCombo, 1);
-	layout->addLayout(fitRow);
+	layout->addWidget(portraitMirrorControls);
+
+	portraitIndependentWorkspace = new QWidget(container);
+	portraitIndependentWorkspace->setObjectName(QStringLiteral("portraitIndependentWorkspace"));
+	QVBoxLayout *wsLayout = new QVBoxLayout(portraitIndependentWorkspace);
+	wsLayout->setContentsMargins(0, 2, 0, 0);
+	wsLayout->setSpacing(6);
+
+	portraitLinkScenesCheck =
+		new QCheckBox(QTStr("Basic.PortraitCanvas.LinkScenesToMain"), portraitIndependentWorkspace);
+	portraitLinkScenesCheck->setObjectName(QStringLiteral("portraitLinkScenesCheck"));
+	connect(portraitLinkScenesCheck.data(), &QCheckBox::toggled, this,
+		[this](bool checked) { SetPortraitLinkScenesToMain(checked); });
+	wsLayout->addWidget(portraitLinkScenesCheck);
+
+	wsLayout->addLayout(BuildPortraitScenesHeader(this, portraitIndependentWorkspace, portraitRemoveSceneBtn,
+						      portraitLinkSceneBtn));
+
+	portraitScenesList = new QListWidget(portraitIndependentWorkspace);
+	portraitScenesList->setObjectName(QStringLiteral("portraitScenesList"));
+	portraitScenesList->setMinimumHeight(88);
+	portraitScenesList->setMaximumHeight(130);
+	portraitScenesList->setContextMenuPolicy(Qt::CustomContextMenu);
+	wsLayout->addWidget(portraitScenesList);
+
+	wsLayout->addLayout(BuildPortraitSourcesHeader(this, portraitIndependentWorkspace, portraitRemoveSourceBtn,
+						       portraitPropsSourceBtn));
+
+	portraitSourcesList = new QListWidget(portraitIndependentWorkspace);
+	portraitSourcesList->setObjectName(QStringLiteral("portraitSourcesList"));
+	portraitSourcesList->setMinimumHeight(96);
+	portraitSourcesList->setMaximumHeight(150);
+	portraitSourcesList->setContextMenuPolicy(Qt::CustomContextMenu);
+	wsLayout->addWidget(portraitSourcesList);
+
+	ConnectPortraitScenesAndSourcesSignals(this, portraitScenesList, portraitSourcesList, portraitRemoveSourceBtn,
+					       portraitPropsSourceBtn);
+
+	portraitIndependentWorkspace->hide();
+	layout->addWidget(portraitIndependentWorkspace);
 
 	portraitCanvasDock->setWidget(container);
 	SyncPortraitCanvasFromProfile();
@@ -323,6 +664,9 @@ void OBSBasic::InitPortraitCanvasDock()
 void OBSBasic::RenderPortraitPreview(void *data, uint32_t cx, uint32_t cy)
 {
 	OBSBasic *window = static_cast<OBSBasic *>(data);
+	if (!window->portraitCanvasConfig.enabled || window->IsPortraitCanvasDeferredByPlugin()) {
+		return;
+	}
 	OBSCanvas canvas = window->GetPortraitCanvas();
 	if (!canvas || cx == 0 || cy == 0) {
 		return;
@@ -375,8 +719,16 @@ static bool BuildCompanionVideoInfo(const PortraitCanvasConfig &cfg, obs_video_i
 	return true;
 }
 
-static OBSCanvas FindExistingCompanionCanvas(const std::vector<OBS::Canvas> &canvases)
+static OBSCanvas FindExistingCompanionCanvas(const std::vector<OBS::Canvas> &canvases, const std::string &preferredUuid)
 {
+	if (!preferredUuid.empty()) {
+		for (const auto &existing : canvases) {
+			const char *u = obs_canvas_get_uuid(existing);
+			if (u && preferredUuid == u) {
+				return OBSCanvas(existing);
+			}
+		}
+	}
 	for (const auto &existing : canvases) {
 		const char *name = obs_canvas_get_name(existing);
 		if (name && (strcmp(name, "Portrait") == 0 || strcmp(name, "Landscape") == 0)) {
@@ -386,27 +738,76 @@ static OBSCanvas FindExistingCompanionCanvas(const std::vector<OBS::Canvas> &can
 	return nullptr;
 }
 
+static std::size_t CountCanvasScenes(obs_canvas_t *canvas)
+{
+	if (!canvas) {
+		return 0;
+	}
+	std::size_t count = 0;
+	obs_canvas_enum_scenes(
+		canvas,
+		[](void *param, obs_source_t *) {
+			++(*static_cast<std::size_t *>(param));
+			return true;
+		},
+		&count);
+	return count;
+}
+
+static bool IsCompanionOutputActive(BasicOutputHandler *outputHandler)
+{
+	return outputHandler &&
+	       (outputHandler->CompanionRecordingActive() || outputHandler->CompanionStreamingActive());
+}
+
+static bool EnsurePortraitCanvasVideoReady(OBSBasic *main, OBSCanvas &canvas, const char *targetName,
+					   obs_video_info &companionOvi)
+{
+	if (!canvas) {
+		const OBS::Canvas &added = main->AddCanvas(targetName, &companionOvi, ACTIVATE | SCENE_REF);
+		canvas = OBSCanvas(added);
+		return canvas != nullptr;
+	}
+	obs_canvas_set_name(canvas, targetName);
+	return obs_canvas_reset_video(canvas, &companionOvi) || obs_canvas_has_video(canvas);
+}
+
+static bool ResetPortraitCanvasOnDisable(OBSBasic *main, OBSCanvas &existing, OBSWeakSource &activeScene,
+					 OBSWeakCanvas &portraitCanvas)
+{
+	if (existing && CountCanvasScenes(existing) > 0) {
+		/* Preserve saved vertical scenes when disabling (#7471). */
+		obs_canvas_set_channel(existing, 0, nullptr);
+		return true;
+	}
+	activeScene = nullptr;
+	portraitCanvas = nullptr;
+	if (existing) {
+		main->RemoveCanvas(existing);
+	}
+	return false;
+}
+
 void OBSBasic::SetPortraitCanvasEnabled(bool enabled)
 {
-	if (!portraitPluginDetectionDone || IsPortraitCanvasDeferredByPlugin()) {
-		UpdatePortraitCanvasDockUI();
-		return;
-	}
-	if (outputHandler && (outputHandler->CompanionRecordingActive() || outputHandler->CompanionStreamingActive())) {
+	if (!portraitPluginDetectionDone || IsPortraitCanvasDeferredByPlugin() ||
+	    IsCompanionOutputActive(outputHandler.get())) {
 		UpdatePortraitCanvasDockUI();
 		return;
 	}
 
+	const bool enabledChanged = (portraitCanvasConfig.enabled != enabled);
 	portraitCanvasConfig.enabled = enabled;
-	SavePortraitCanvasConfig();
+	if (enabledChanged) {
+		SavePortraitCanvasConfig();
+	}
 
 	if (!enabled) {
 		OBSCanvas existing = GetPortraitCanvas();
 		ClearPortraitCanvasMirror();
-		portraitCanvas = nullptr;
-		if (existing) {
-			RemoveCanvas(existing);
-		}
+		portraitSceneSignals.clear();
+		portraitActiveSceneOwner = nullptr;
+		ResetPortraitCanvasOnDisable(this, existing, portraitActiveScene, portraitCanvas);
 		UpdatePortraitCanvasDockUI();
 		return;
 	}
@@ -417,26 +818,74 @@ void OBSBasic::SetPortraitCanvasEnabled(bool enabled)
 		return;
 	}
 
-	const char *targetName = CompanionCanvasName(portraitCompanionOrientation);
 	OBSCanvas canvas = GetPortraitCanvas();
 	if (!canvas) {
-		canvas = FindExistingCompanionCanvas(canvases);
+		canvas = FindExistingCompanionCanvas(canvases, portraitSavedCanvasUuid);
+	}
+	const char *targetName = CompanionCanvasName(portraitCompanionOrientation);
+	if (!EnsurePortraitCanvasVideoReady(this, canvas, targetName, companionOvi)) {
+		blog(LOG_WARNING, "Companion canvas video reset failed while video is active; leaving disabled");
+		portraitCanvasConfig.enabled = false;
+		if (enabledChanged) {
+			SavePortraitCanvasConfig();
+		}
+		ShowStatusBarMessage(QTStr("Basic.PortraitCanvas.VideoResetBusy"));
+		UpdatePortraitCanvasDockUI();
+		return;
 	}
 
-	if (!canvas) {
-		/* ACTIVATE | SCENE_REF without MIX_AUDIO: sources render and activate
-		 * on the companion canvas, Enhanced Broadcasting sees it as a
-		 * non-ephemeral canvas, and audio is never double-mixed with main. */
-		const OBS::Canvas &added = AddCanvas(targetName, &companionOvi, ACTIVATE | SCENE_REF);
-		canvas = OBSCanvas(added);
+	portraitCanvas = OBSGetWeakRef(canvas);
+	if (const char *u = obs_canvas_get_uuid(canvas); u && *u) {
+		portraitSavedCanvasUuid = u;
+	}
+	if (portraitCanvasConfig.compositionMode == CompanionCompositionMode::IndependentScenes) {
+		ClearPortraitCanvasMirror();
+		EnsurePortraitIndependentScene();
+		if (portraitCanvasConfig.linkScenesToMain) {
+			OnMainSceneChangedForPortraitCanvas();
+		}
 	} else {
-		obs_canvas_set_name(canvas, targetName);
-		obs_canvas_reset_video(canvas, &companionOvi);
-	}
-
-	if (canvas) {
-		portraitCanvas = OBSGetWeakRef(canvas);
 		UpdatePortraitCanvasSource();
+	}
+	RefreshPortraitScenesList();
+	RefreshPortraitSourcesList();
+	UpdatePortraitCanvasDockUI();
+}
+
+void OBSBasic::SetPortraitCompositionMode(CompanionCompositionMode mode)
+{
+	if (IsPortraitCanvasDeferredByPlugin() || portraitCanvasConfig.compositionMode == mode) {
+		UpdatePortraitCanvasDockUI();
+		return;
+	}
+	portraitCanvasConfig.compositionMode = mode;
+	SavePortraitCanvasConfig();
+
+	if (portraitCanvasConfig.enabled) {
+		if (mode == CompanionCompositionMode::IndependentScenes) {
+			ClearPortraitCanvasMirror();
+			EnsurePortraitIndependentScene();
+		} else {
+			portraitSceneSignals.clear();
+			UpdatePortraitCanvasSource();
+		}
+	}
+	RefreshPortraitScenesList();
+	RefreshPortraitSourcesList();
+	UpdatePortraitCanvasDockUI();
+	SaveProject();
+}
+
+void OBSBasic::SetPortraitLinkScenesToMain(bool enabled)
+{
+	if (IsPortraitCanvasDeferredByPlugin() || portraitCanvasConfig.linkScenesToMain == enabled) {
+		UpdatePortraitCanvasDockUI();
+		return;
+	}
+	portraitCanvasConfig.linkScenesToMain = enabled;
+	SavePortraitCanvasConfig();
+	if (enabled) {
+		OnMainSceneChangedForPortraitCanvas();
 	}
 	UpdatePortraitCanvasDockUI();
 }
@@ -512,9 +961,11 @@ static void PopulateCompanionEncoderCombo(QComboBox *combo, const std::string &c
 struct PortraitSettingsWidgets {
 	QComboBox *resCombo = nullptr;
 	QComboBox *fitCombo = nullptr;
+	QComboBox *modeCombo = nullptr;
 	QCheckBox *recWithStreamCheck = nullptr;
 	QCheckBox *recWithRecCheck = nullptr;
 	QCheckBox *streamWithStreamCheck = nullptr;
+	QCheckBox *linkScenesCheck = nullptr;
 	QComboBox *recEncCombo = nullptr;
 	QSpinBox *recBitrateSpin = nullptr;
 	QComboBox *recFormatCombo = nullptr;
@@ -553,6 +1004,14 @@ static QGroupBox *BuildPortraitVideoSettingsGroup(QDialog *dlg, const PortraitCa
 	w.fitCombo->addItem(QTStr("Basic.PortraitCanvas.ScaleFit"), static_cast<int>(PortraitFitMode::Fit));
 	w.fitCombo->setCurrentIndex(w.fitCombo->findData(static_cast<int>(cfg.fitMode)));
 	form->addRow(QTStr("Basic.PortraitCanvas.Scaling"), w.fitCombo);
+
+	w.modeCombo = new QComboBox(group);
+	w.modeCombo->addItem(QTStr("Basic.PortraitCanvas.ModeMirror"),
+			     static_cast<int>(CompanionCompositionMode::Mirror));
+	w.modeCombo->addItem(QTStr("Basic.PortraitCanvas.ModeIndependent"),
+			     static_cast<int>(CompanionCompositionMode::IndependentScenes));
+	w.modeCombo->setCurrentIndex(w.modeCombo->findData(static_cast<int>(cfg.compositionMode)));
+	form->addRow(QTStr("Basic.PortraitCanvas.Mode"), w.modeCombo);
 	return group;
 }
 
@@ -572,6 +1031,10 @@ static QGroupBox *BuildPortraitLinkedTriggersGroup(QDialog *dlg, const PortraitC
 	w.streamWithStreamCheck = new QCheckBox(QTStr("Basic.PortraitCanvas.StreamWithMainStream"), group);
 	w.streamWithStreamCheck->setChecked(cfg.streamWithMainStream);
 	layout->addWidget(w.streamWithStreamCheck);
+
+	w.linkScenesCheck = new QCheckBox(QTStr("Basic.PortraitCanvas.LinkScenesToMain"), group);
+	w.linkScenesCheck->setChecked(cfg.linkScenesToMain);
+	layout->addWidget(w.linkScenesCheck);
 	return group;
 }
 
@@ -674,6 +1137,8 @@ static bool ApplyPortraitSettingsFromWidgets(const PortraitSettingsWidgets &w, b
 		cfg.baseHeight = newH;
 	}
 	cfg.fitMode = PortraitFitModeFromSaved(w.fitCombo->currentData().toInt());
+	cfg.compositionMode = CompanionCompositionModeFromSaved(w.modeCombo->currentData().toInt());
+	cfg.linkScenesToMain = w.linkScenesCheck->isChecked();
 	cfg.recordWithMainStream = w.recWithStreamCheck->isChecked();
 	cfg.recordWithMainRecord = w.recWithRecCheck->isChecked();
 	cfg.streamWithMainStream = w.streamWithStreamCheck->isChecked();
@@ -694,6 +1159,29 @@ static bool IsCompanionVideoBusy(BasicOutputHandler *outputHandler)
 	return obs_video_active() ||
 	       (outputHandler && (outputHandler->Active() || outputHandler->CompanionRecordingActive() ||
 				  outputHandler->CompanionStreamingActive()));
+}
+
+static bool ValidatePortraitSettingsRecPath(QDialog *dlg, QLineEdit *recPathEdit)
+{
+	const QString customPath = recPathEdit->text().trimmed();
+	if (!customPath.isEmpty() && !QDir(customPath).exists()) {
+		OBSMessageBox::warning(dlg, QTStr("Basic.PortraitCanvas.SettingsTitle"),
+				       QTStr("Basic.PortraitCanvas.RecordPathInvalid"));
+		return false;
+	}
+	return true;
+}
+
+static QDialogButtonBox *BuildPortraitSettingsButtonBox(QDialog *dlg, QLineEdit *recPathEdit)
+{
+	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+	QObject::connect(buttons, &QDialogButtonBox::accepted, dlg, [dlg, recPathEdit]() {
+		if (ValidatePortraitSettingsRecPath(dlg, recPathEdit)) {
+			dlg->accept();
+		}
+	});
+	QObject::connect(buttons, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
+	return buttons;
 }
 
 void OBSBasic::OpenPortraitCanvasSettingsDialog()
@@ -721,19 +1209,7 @@ void OBSBasic::OpenPortraitCanvasSettingsDialog()
 	root->addWidget(BuildPortraitLinkedTriggersGroup(&dlg, portraitCanvasConfig, w));
 	root->addWidget(BuildPortraitRecordingSettingsGroup(&dlg, portraitCanvasConfig, w));
 	root->addWidget(BuildPortraitStreamingSettingsGroup(&dlg, portraitCanvasConfig, w));
-
-	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-	connect(buttons, &QDialogButtonBox::accepted, &dlg, [&dlg, edit = w.recPathEdit]() {
-		const QString customPath = edit->text().trimmed();
-		if (!customPath.isEmpty() && !QDir(customPath).exists()) {
-			OBSMessageBox::warning(&dlg, QTStr("Basic.PortraitCanvas.SettingsTitle"),
-					       QTStr("Basic.PortraitCanvas.RecordPathInvalid"));
-			return;
-		}
-		dlg.accept();
-	});
-	connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-	root->addWidget(buttons);
+	root->addWidget(BuildPortraitSettingsButtonBox(&dlg, w.recPathEdit));
 
 	if (dlg.exec() != QDialog::Accepted) {
 		return;
@@ -744,14 +1220,33 @@ void OBSBasic::OpenPortraitCanvasSettingsDialog()
 		return;
 	}
 
+	const CompanionCompositionMode prevMode = portraitCanvasConfig.compositionMode;
 	const bool canApplyResolution = !videoBusyAtOpen && !IsCompanionVideoBusy(outputHandler.get());
 	const bool syncVideo = ApplyPortraitSettingsFromWidgets(w, canApplyResolution, portraitCanvasConfig);
+	const CompanionCompositionMode newMode = portraitCanvasConfig.compositionMode;
 	SavePortraitCanvasConfig();
 	if (syncVideo) {
 		SyncPortraitCanvasVideo();
-	} else {
+	}
+	const bool modeChanged = (prevMode != newMode);
+	if (portraitCanvasConfig.enabled && newMode == CompanionCompositionMode::IndependentScenes) {
+		if (modeChanged) {
+			ClearPortraitCanvasMirror();
+		}
+		EnsurePortraitIndependentScene();
+		if (portraitCanvasConfig.linkScenesToMain) {
+			OnMainSceneChangedForPortraitCanvas();
+		}
+	} else if (portraitCanvasConfig.enabled) {
+		portraitSceneSignals.clear();
+		portraitActiveSceneOwner = nullptr;
 		UpdatePortraitCanvasSource();
-		UpdatePortraitCanvasDockUI();
+	}
+	RefreshPortraitScenesList();
+	RefreshPortraitSourcesList();
+	UpdatePortraitCanvasDockUI();
+	if (modeChanged) {
+		SaveProject();
 	}
 }
 
@@ -939,6 +1434,7 @@ void OBSBasic::SyncPortraitCanvasFromProfile()
 		 * config and any loaded companion canvas scenes intact without
 		 * allocating a video mix. */
 		ClearPortraitCanvasMirror();
+		portraitSceneSignals.clear();
 		portraitCanvas = nullptr;
 		UpdatePortraitCanvasDockUI();
 		return;
@@ -947,11 +1443,23 @@ void OBSBasic::SyncPortraitCanvasFromProfile()
 		SetPortraitCanvasEnabled(true);
 	} else {
 		OBSCanvas existing = GetPortraitCanvas();
-		ClearPortraitCanvasMirror();
-		portraitCanvas = nullptr;
-		if (existing) {
-			RemoveCanvas(existing);
+		if (!existing) {
+			existing = FindExistingCompanionCanvas(canvases, portraitSavedCanvasUuid);
 		}
+		ClearPortraitCanvasMirror();
+		portraitSceneSignals.clear();
+		if (existing && CountCanvasScenes(existing) > 0) {
+			portraitCanvas = OBSGetWeakRef(existing);
+			obs_canvas_set_channel(existing, 0, nullptr);
+		} else {
+			portraitActiveScene = nullptr;
+			portraitCanvas = nullptr;
+			if (existing) {
+				RemoveCanvas(existing);
+			}
+		}
+		RefreshPortraitScenesList();
+		RefreshPortraitSourcesList();
 		UpdatePortraitCanvasDockUI();
 	}
 }
@@ -976,7 +1484,11 @@ void OBSBasic::SyncPortraitCanvasVideo()
 
 	obs_canvas_set_name(canvas, CompanionCanvasName(portraitCompanionOrientation));
 	obs_canvas_reset_video(canvas, &companionOvi);
-	UpdatePortraitCanvasSource();
+	if (portraitCanvasConfig.compositionMode == CompanionCompositionMode::IndependentScenes) {
+		EnsurePortraitIndependentScene();
+	} else {
+		UpdatePortraitCanvasSource();
+	}
 	UpdatePortraitCanvasDockUI();
 }
 
@@ -998,7 +1510,11 @@ static void ApplyPortraitMirrorBounds(obs_sceneitem_t *item, uint32_t baseWidth,
 
 void OBSBasic::UpdatePortraitCanvasSource()
 {
-	if (!portraitPluginDetectionDone || IsPortraitCanvasDeferredByPlugin()) {
+	if (!portraitPluginDetectionDone || IsPortraitCanvasDeferredByPlugin() || !portraitCanvasConfig.enabled) {
+		return;
+	}
+	if (portraitCanvasConfig.compositionMode == CompanionCompositionMode::IndependentScenes) {
+		EnsurePortraitIndependentScene();
 		return;
 	}
 	OBSCanvas canvas = GetPortraitCanvas();
@@ -1132,6 +1648,19 @@ static void UpdatePortraitInfoLabelUI(QLabel *label, bool deferred, ConflictingV
 		FormatPortraitCanvasStatus(canvas, orientation, recActive, recLinked, streamActive, streamLinked));
 }
 
+static void SetPortraitComboData(QComboBox *combo, int value, bool enabled)
+{
+	if (!combo) {
+		return;
+	}
+	QSignalBlocker block(combo);
+	const int idx = combo->findData(value);
+	if (idx >= 0) {
+		combo->setCurrentIndex(idx);
+	}
+	combo->setEnabled(enabled);
+}
+
 void OBSBasic::UpdatePortraitCanvasDockUI()
 {
 	const bool deferred = IsPortraitCanvasDeferredByPlugin();
@@ -1155,15 +1684,20 @@ void OBSBasic::UpdatePortraitCanvasDockUI()
 				 effectiveEnabled);
 	SetPortraitCheckBoxState(portraitRecordWithRecordCheck, portraitCanvasConfig.recordWithMainRecord,
 				 effectiveEnabled);
-	if (portraitFitCombo) {
-		QSignalBlocker block(portraitFitCombo);
-		const int idx = portraitFitCombo->findData(static_cast<int>(portraitCanvasConfig.fitMode));
-		if (idx >= 0) {
-			portraitFitCombo->setCurrentIndex(idx);
-		}
-		portraitFitCombo->setEnabled(effectiveEnabled);
+	SetPortraitComboData(portraitFitCombo, static_cast<int>(portraitCanvasConfig.fitMode), effectiveEnabled);
+	SetPortraitComboData(portraitModeCombo, static_cast<int>(portraitCanvasConfig.compositionMode),
+			     effectiveEnabled);
+
+	const bool showIndependent = effectiveEnabled && portraitCanvasConfig.compositionMode ==
+								 CompanionCompositionMode::IndependentScenes;
+	if (portraitMirrorControls) {
+		portraitMirrorControls->setVisible(!showIndependent);
 	}
-	OBSCanvas canvas = GetPortraitCanvas();
+	if (portraitIndependentWorkspace) {
+		portraitIndependentWorkspace->setVisible(showIndependent);
+	}
+	SetPortraitCheckBoxState(portraitLinkScenesCheck, portraitCanvasConfig.linkScenesToMain, showIndependent);
+	OBSCanvas canvas = portraitCanvasConfig.enabled ? GetPortraitCanvas() : OBSCanvas{};
 	UpdatePortraitInfoLabelUI(portraitInfoLabel, deferred, portraitDeferredPlugin, canvas,
 				  portraitCompanionOrientation, companionRecActive, companionRecLinked,
 				  companionStreamActive, companionStreamLinked);
@@ -1173,4 +1707,1018 @@ void OBSBasic::UpdatePortraitCanvasDockUI()
 					      : QTStr("Basic.StatusBar.CompanionVertical");
 		ui->statusbar->SetCompanionCanvasVisible(effectiveEnabled, label);
 	}
+}
+
+/* ------------------------------------------------------------------------- */
+/* Independent Vertical Canvas Scenes, Sources & Main Scene Linking (#7471)  */
+
+static std::vector<OBSScene> CollectCanvasScenes(obs_canvas_t *canvas)
+{
+	std::vector<OBSScene> scenes;
+	if (!canvas) {
+		return scenes;
+	}
+	obs_canvas_enum_scenes(
+		canvas,
+		[](void *param, obs_source_t *src) {
+			auto *out = static_cast<std::vector<OBSScene> *>(param);
+			if (obs_scene_t *s = obs_scene_from_source(src)) {
+				out->emplace_back(s);
+			}
+			return true;
+		},
+		&scenes);
+	return scenes;
+}
+
+static OBSScene FindCanvasSceneByUuid(obs_canvas_t *canvas, const std::string &uuid)
+{
+	if (!canvas || uuid.empty()) {
+		return nullptr;
+	}
+	for (const OBSScene &s : CollectCanvasScenes(canvas)) {
+		const char *u = obs_source_get_uuid(obs_scene_get_source(s));
+		if (u && uuid == u) {
+			return s;
+		}
+	}
+	return nullptr;
+}
+
+void OBSBasic::PortraitSceneItemsChanged(void *data, calldata_t *)
+{
+	QMetaObject::invokeMethod(static_cast<OBSBasic *>(data), &OBSBasic::RefreshPortraitSourcesList,
+				  Qt::QueuedConnection);
+}
+
+static void PortraitActiveSceneRemoved(void *data, calldata_t *params)
+{
+	obs_source_t *removed = static_cast<obs_source_t *>(calldata_ptr(params, "source"));
+	OBSWeakSource weakRemoved = removed ? OBSGetWeakRef(removed) : OBSWeakSource{};
+	QMetaObject::invokeMethod(
+		static_cast<OBSBasic *>(data),
+		[self = static_cast<OBSBasic *>(data), weakRemoved]() {
+			OBSSource strongRemoved = OBSGetStrongRef(weakRemoved);
+			OBSScene cur = self->GetCurrentPortraitScene();
+			if (!cur || (strongRemoved && obs_scene_get_source(cur) == strongRemoved)) {
+				self->SetCurrentPortraitScene(nullptr);
+			}
+		},
+		Qt::QueuedConnection);
+}
+
+void OBSBasic::SetCurrentPortraitScene(obs_scene_t *scene)
+{
+	portraitSceneSignals.clear();
+	portraitActiveSceneOwner = nullptr;
+	if (!scene) {
+		portraitActiveScene = nullptr;
+		portraitActiveSceneUuid.clear();
+		RefreshPortraitScenesList();
+		RefreshPortraitSourcesList();
+		return;
+	}
+
+	obs_source_t *src = obs_scene_get_source(scene);
+	portraitActiveScene = src ? OBSGetWeakRef(src) : OBSWeakSource{};
+	portraitActiveSceneOwner = src ? OBSSource(src) : nullptr;
+	const char *uuid = src ? obs_source_get_uuid(src) : nullptr;
+	portraitActiveSceneUuid = (uuid && *uuid) ? std::string(uuid) : std::string();
+
+	if (signal_handler_t *sh = src ? obs_source_get_signal_handler(src) : nullptr) {
+		portraitSceneSignals.emplace_back(sh, "remove", PortraitActiveSceneRemoved, this);
+		portraitSceneSignals.emplace_back(sh, "item_add", OBSBasic::PortraitSceneItemsChanged, this);
+		portraitSceneSignals.emplace_back(sh, "item_remove", OBSBasic::PortraitSceneItemsChanged, this);
+		portraitSceneSignals.emplace_back(sh, "reorder", OBSBasic::PortraitSceneItemsChanged, this);
+		portraitSceneSignals.emplace_back(sh, "item_visible", OBSBasic::PortraitSceneItemsChanged, this);
+		portraitSceneSignals.emplace_back(sh, "item_locked", OBSBasic::PortraitSceneItemsChanged, this);
+	}
+
+	if (portraitCanvasConfig.enabled && !IsPortraitCanvasDeferredByPlugin() &&
+	    portraitCanvasConfig.compositionMode == CompanionCompositionMode::IndependentScenes) {
+		if (OBSCanvas canvas = GetPortraitCanvas()) {
+			obs_canvas_set_channel(canvas, 0, src);
+		}
+	}
+
+	RefreshPortraitScenesList();
+	RefreshPortraitSourcesList();
+}
+
+static OBSScene PickOrderedPortraitScene(obs_canvas_t *canvas, const std::vector<OBSScene> &scenes,
+					 const std::vector<std::string> &savedOrder)
+{
+	std::vector<std::string> liveUuids;
+	liveUuids.reserve(scenes.size());
+	for (const OBSScene &s : scenes) {
+		const char *u = obs_source_get_uuid(obs_scene_get_source(s));
+		if (u && *u) {
+			liveUuids.emplace_back(u);
+		}
+	}
+	const std::vector<std::string> ordered = OrderCompanionSceneUuids(savedOrder, liveUuids);
+	if (!ordered.empty()) {
+		if (OBSScene found = FindCanvasSceneByUuid(canvas, ordered.front())) {
+			return found;
+		}
+	}
+	return scenes.front();
+}
+
+void OBSBasic::EnsurePortraitIndependentScene()
+{
+	if (!portraitPluginDetectionDone || IsPortraitCanvasDeferredByPlugin() || !portraitCanvasConfig.enabled ||
+	    portraitCanvasConfig.compositionMode != CompanionCompositionMode::IndependentScenes) {
+		return;
+	}
+
+	OBSCanvas canvas = GetPortraitCanvas();
+	if (!canvas) {
+		return;
+	}
+
+	std::vector<OBSScene> scenes = CollectCanvasScenes(canvas);
+	if (scenes.empty()) {
+		if (OBSSceneAutoRelease created = obs_canvas_scene_create(canvas, "Vertical Scene")) {
+			scenes.emplace_back(created.Get());
+		}
+	}
+	if (scenes.empty()) {
+		return;
+	}
+
+	OBSScene active = GetCurrentPortraitScene();
+	if (!active && !portraitActiveSceneUuid.empty()) {
+		active = FindCanvasSceneByUuid(canvas, portraitActiveSceneUuid);
+	}
+	if (!active) {
+		active = PickOrderedPortraitScene(canvas, scenes, portraitSceneOrder);
+	}
+	SetCurrentPortraitScene(active);
+}
+
+void OBSBasic::OnMainSceneChangedForPortraitCanvas()
+{
+	if (!portraitPluginDetectionDone || IsPortraitCanvasDeferredByPlugin() || !portraitCanvasConfig.enabled) {
+		return;
+	}
+	if (portraitCanvasConfig.compositionMode == CompanionCompositionMode::Mirror) {
+		UpdatePortraitCanvasSource();
+		return;
+	}
+
+	OBSSource liveMain = IsPreviewProgramMode() ? GetProgramSource() : GetCurrentSceneSource();
+	if (!liveMain) {
+		liveMain = GetCurrentSceneSource();
+	}
+	if (!liveMain) {
+		return;
+	}
+	const char *mainUuid = obs_source_get_uuid(liveMain);
+	if (!mainUuid || !*mainUuid) {
+		return;
+	}
+
+	const std::string targetVertUuid = ResolveLinkedVerticalSceneOnMainSwitch(
+		portraitCanvasConfig, portraitSceneLinks, mainUuid, portraitActiveSceneUuid);
+	if (targetVertUuid.empty()) {
+		return;
+	}
+
+	OBSCanvas canvas = GetPortraitCanvas();
+	if (!canvas) {
+		return;
+	}
+	if (OBSScene targetScene = FindCanvasSceneByUuid(canvas, targetVertUuid)) {
+		SetCurrentPortraitScene(targetScene);
+		SaveProject();
+	}
+}
+
+void OBSBasic::OnMainSceneListChangedForPortraitCanvas()
+{
+	std::unordered_set<std::string> validMainUuids;
+	obs_enum_scenes(
+		[](void *param, obs_source_t *src) {
+			const char *u = obs_source_get_uuid(src);
+			if (u && *u) {
+				static_cast<std::unordered_set<std::string> *>(param)->insert(u);
+			}
+			return true;
+		},
+		&validMainUuids);
+
+	std::unordered_set<std::string> validVertUuids;
+	if (OBSCanvas canvas = GetPortraitCanvas()) {
+		for (const OBSScene &s : CollectCanvasScenes(canvas)) {
+			const char *u = obs_source_get_uuid(obs_scene_get_source(s));
+			if (u && *u) {
+				validVertUuids.insert(u);
+			}
+		}
+	}
+
+	if (!validVertUuids.empty() && portraitSceneLinks.PruneMissing(validMainUuids, validVertUuids) > 0) {
+		SaveProject();
+	}
+	RefreshPortraitScenesList();
+}
+
+void OBSBasic::SavePortraitCanvasCollectionData(obs_data_t *saveData) const
+{
+	if (!saveData) {
+		return;
+	}
+	OBSCanvas canvas = GetPortraitCanvas();
+	const std::string canvasUuid = (canvas && obs_canvas_get_uuid(canvas))
+					       ? std::string(obs_canvas_get_uuid(canvas))
+					       : portraitSavedCanvasUuid;
+
+	if (canvasUuid.empty() && portraitActiveSceneUuid.empty() && portraitSceneOrder.empty() &&
+	    portraitSceneLinks.Empty()) {
+		return;
+	}
+
+	OBSDataAutoRelease obj = obs_data_create();
+	if (!canvasUuid.empty()) {
+		obs_data_set_string(obj, "canvas_uuid", canvasUuid.c_str());
+	}
+	if (!portraitActiveSceneUuid.empty()) {
+		obs_data_set_string(obj, "active_scene_uuid", portraitActiveSceneUuid.c_str());
+	}
+
+	OBSDataArrayAutoRelease orderArr = obs_data_array_create();
+	for (const std::string &u : portraitSceneOrder) {
+		OBSDataAutoRelease item = obs_data_create();
+		obs_data_set_string(item, "uuid", u.c_str());
+		obs_data_array_push_back(orderArr, item);
+	}
+	obs_data_set_array(obj, "scene_order", orderArr);
+
+	OBSDataArrayAutoRelease linksArr = obs_data_array_create();
+	for (const auto &kv : portraitSceneLinks.Entries()) {
+		OBSDataAutoRelease item = obs_data_create();
+		obs_data_set_string(item, "main_uuid", kv.first.c_str());
+		obs_data_set_string(item, "vertical_uuid", kv.second.c_str());
+		obs_data_array_push_back(linksArr, item);
+	}
+	obs_data_set_array(obj, "scene_links", linksArr);
+
+	obs_data_set_obj(saveData, "companion_canvas", obj);
+}
+
+static void LoadPortraitSceneOrderArray(obs_data_t *obj, std::vector<std::string> &orderOut)
+{
+	OBSDataArrayAutoRelease orderArr = obs_data_get_array(obj, "scene_order");
+	if (!orderArr) {
+		return;
+	}
+	const size_t count = obs_data_array_count(orderArr);
+	for (size_t i = 0; i < count; ++i) {
+		OBSDataAutoRelease item = obs_data_array_item(orderArr, i);
+		const char *u = obs_data_get_string(item, "uuid");
+		if (u && *u) {
+			orderOut.emplace_back(u);
+		}
+	}
+}
+
+static void LoadPortraitSceneLinksArray(obs_data_t *obj, CompanionSceneLinkMap &linksOut)
+{
+	OBSDataArrayAutoRelease linksArr = obs_data_get_array(obj, "scene_links");
+	if (!linksArr) {
+		return;
+	}
+	const size_t count = obs_data_array_count(linksArr);
+	for (size_t i = 0; i < count; ++i) {
+		OBSDataAutoRelease item = obs_data_array_item(linksArr, i);
+		const char *mu = obs_data_get_string(item, "main_uuid");
+		const char *vu = obs_data_get_string(item, "vertical_uuid");
+		if (mu && *mu && vu && *vu) {
+			linksOut.SetLink(mu, vu);
+		}
+	}
+}
+
+void OBSBasic::LoadPortraitCanvasCollectionData(obs_data_t *collectionData)
+{
+	ClearPortraitCanvasCollectionData();
+	if (!collectionData) {
+		return;
+	}
+	OBSDataAutoRelease obj = obs_data_get_obj(collectionData, "companion_canvas");
+	if (!obj) {
+		return;
+	}
+
+	if (const char *cu = obs_data_get_string(obj, "canvas_uuid"); cu && *cu) {
+		portraitSavedCanvasUuid = cu;
+	}
+	if (const char *au = obs_data_get_string(obj, "active_scene_uuid"); au && *au) {
+		portraitActiveSceneUuid = au;
+	}
+
+	LoadPortraitSceneOrderArray(obj, portraitSceneOrder);
+	LoadPortraitSceneLinksArray(obj, portraitSceneLinks);
+}
+
+void OBSBasic::ClearPortraitCanvasCollectionData()
+{
+	portraitSceneSignals.clear();
+	portraitActiveSceneOwner = nullptr;
+	portraitActiveScene = nullptr;
+	portraitSavedCanvasUuid.clear();
+	portraitActiveSceneUuid.clear();
+	portraitSceneOrder.clear();
+	portraitSceneLinks.Clear();
+	if (portraitScenesList) {
+		QSignalBlocker block(portraitScenesList);
+		portraitScenesList->clear();
+	}
+	if (portraitSourcesList) {
+		QSignalBlocker block(portraitSourcesList);
+		portraitSourcesList->clear();
+	}
+}
+
+static std::map<std::string, std::string> CollectMainSceneNameMap()
+{
+	std::map<std::string, std::string> mainUuidToName;
+	obs_enum_scenes(
+		[](void *param, obs_source_t *src) {
+			const char *u = obs_source_get_uuid(src);
+			const char *n = obs_source_get_name(src);
+			if (u && *u && n) {
+				(*static_cast<std::map<std::string, std::string> *>(param))[u] = n;
+			}
+			return true;
+		},
+		&mainUuidToName);
+	return mainUuidToName;
+}
+
+static QListWidgetItem *MakePortraitSceneListItem(const std::string &uuid, obs_scene_t *scene,
+						  const CompanionSceneLinkMap &links,
+						  const std::map<std::string, std::string> &mainUuidToName)
+{
+	const char *name = obs_source_get_name(obs_scene_get_source(scene));
+	QString label = QT_UTF8(name ? name : "");
+	QString tooltip;
+
+	const std::vector<std::string> linkedMainUuids = links.MainScenesLinkedTo(uuid);
+	QStringList mainNames;
+	for (const std::string &mu : linkedMainUuids) {
+		const auto mn = mainUuidToName.find(mu);
+		if (mn != mainUuidToName.end()) {
+			mainNames.push_back(QT_UTF8(mn->second.c_str()));
+		}
+	}
+	if (!mainNames.isEmpty()) {
+		label = QStringLiteral("🔗 ") + label;
+		tooltip = QTStr("Basic.PortraitCanvas.LinkedToTooltip").arg(mainNames.join(QStringLiteral(", ")));
+	}
+
+	auto *item = new QListWidgetItem(label);
+	item->setData(Qt::UserRole, QT_UTF8(uuid.c_str()));
+	if (!tooltip.isEmpty()) {
+		item->setToolTip(tooltip);
+	}
+	return item;
+}
+
+void OBSBasic::RefreshPortraitScenesList()
+{
+	if (!portraitScenesList) {
+		return;
+	}
+	QSignalBlocker block(portraitScenesList);
+	portraitScenesList->clear();
+
+	OBSCanvas canvas = GetPortraitCanvas();
+	if (!canvas) {
+		SetOptionalButtonEnabled(portraitRemoveSceneBtn, false);
+		SetOptionalButtonEnabled(portraitLinkSceneBtn, false);
+		return;
+	}
+
+	const std::map<std::string, std::string> mainUuidToName = CollectMainSceneNameMap();
+	const std::vector<OBSScene> scenes = CollectCanvasScenes(canvas);
+	std::map<std::string, OBSScene> byUuid;
+	std::vector<std::string> liveUuids;
+	liveUuids.reserve(scenes.size());
+	for (const OBSScene &s : scenes) {
+		if (const char *u = obs_source_get_uuid(obs_scene_get_source(s)); u && *u) {
+			liveUuids.emplace_back(u);
+			byUuid[u] = s;
+		}
+	}
+
+	portraitSceneOrder = OrderCompanionSceneUuids(portraitSceneOrder, liveUuids);
+
+	int activeRow = -1;
+	for (const std::string &u : portraitSceneOrder) {
+		const auto it = byUuid.find(u);
+		if (it == byUuid.end()) {
+			continue;
+		}
+		portraitScenesList->addItem(
+			MakePortraitSceneListItem(u, it->second, portraitSceneLinks, mainUuidToName));
+		if (u == portraitActiveSceneUuid) {
+			activeRow = portraitScenesList->count() - 1;
+		}
+	}
+
+	if (activeRow >= 0) {
+		portraitScenesList->setCurrentRow(activeRow);
+	} else if (portraitScenesList->count() > 0) {
+		portraitScenesList->setCurrentRow(0);
+	}
+
+	SetOptionalButtonEnabled(portraitRemoveSceneBtn, portraitScenesList->count() > 1);
+	SetOptionalButtonEnabled(portraitLinkSceneBtn, portraitScenesList->currentItem() != nullptr);
+}
+
+struct PortraitSourceRowEntry {
+	int64_t id = 0;
+	QString name;
+	bool visible = true;
+	bool locked = false;
+};
+
+static std::vector<PortraitSourceRowEntry> CollectPortraitSourceEntries(obs_scene_t *scene)
+{
+	std::vector<PortraitSourceRowEntry> entries;
+	obs_scene_enum_items(
+		scene,
+		[](obs_scene_t *, obs_sceneitem_t *item, void *param) {
+			auto *out = static_cast<std::vector<PortraitSourceRowEntry> *>(param);
+			obs_source_t *src = obs_sceneitem_get_source(item);
+			const char *name = src ? obs_source_get_name(src) : nullptr;
+			PortraitSourceRowEntry e;
+			e.id = obs_sceneitem_get_id(item);
+			e.name = QT_UTF8(name ? name : "");
+			e.visible = obs_sceneitem_visible(item);
+			e.locked = obs_sceneitem_locked(item);
+			out->push_back(std::move(e));
+			return true;
+		},
+		&entries);
+	return entries;
+}
+
+void OBSBasic::RefreshPortraitSourcesList()
+{
+	if (!portraitSourcesList) {
+		return;
+	}
+	const int64_t prevSelectedId = portraitSourcesList->currentItem()
+					       ? portraitSourcesList->currentItem()->data(Qt::UserRole).toLongLong()
+					       : -1;
+
+	QSignalBlocker block(portraitSourcesList);
+	portraitSourcesList->clear();
+
+	OBSScene scene = GetCurrentPortraitScene();
+	if (!scene) {
+		SetOptionalButtonEnabled(portraitRemoveSourceBtn, false);
+		SetOptionalButtonEnabled(portraitPropsSourceBtn, false);
+		return;
+	}
+
+	const std::vector<PortraitSourceRowEntry> entries = CollectPortraitSourceEntries(scene);
+
+	/* OBS renders items bottom-to-top, so display top-most item first. */
+	int restoredRow = -1;
+	for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
+		QString label = it->locked ? (QStringLiteral("🔒 ") + it->name) : it->name;
+		auto *rowItem = new QListWidgetItem(label);
+		rowItem->setFlags(rowItem->flags() | Qt::ItemIsUserCheckable);
+		rowItem->setCheckState(it->visible ? Qt::Checked : Qt::Unchecked);
+		rowItem->setData(Qt::UserRole, static_cast<qlonglong>(it->id));
+		portraitSourcesList->addItem(rowItem);
+		if (it->id == prevSelectedId) {
+			restoredRow = portraitSourcesList->count() - 1;
+		}
+	}
+
+	if (restoredRow >= 0) {
+		portraitSourcesList->setCurrentRow(restoredRow);
+	} else if (portraitSourcesList->count() > 0) {
+		portraitSourcesList->setCurrentRow(0);
+	}
+
+	const bool hasSel = portraitSourcesList->currentItem() != nullptr;
+	SetOptionalButtonEnabled(portraitRemoveSourceBtn, hasSel);
+	SetOptionalButtonEnabled(portraitPropsSourceBtn, hasSel);
+}
+
+void OBSBasic::AddPortraitScene()
+{
+	OBSCanvas canvas = GetPortraitCanvas();
+	if (!canvas || IsPortraitCanvasDeferredByPlugin()) {
+		return;
+	}
+
+	std::vector<std::string> existingNames;
+	for (const OBSScene &s : CollectCanvasScenes(canvas)) {
+		if (const char *n = obs_source_get_name(obs_scene_get_source(s)); n && *n) {
+			existingNames.emplace_back(n);
+		}
+	}
+	const std::string suggested = UniqueCompanionSceneName("Vertical Scene", existingNames);
+
+	std::string chosenName;
+	if (!NameDialog::AskForName(this, QTStr("Basic.PortraitCanvas.AddSceneTitle"),
+				    QTStr("Basic.PortraitCanvas.AddScenePrompt"), chosenName,
+				    QT_UTF8(suggested.c_str()))) {
+		return;
+	}
+	if (chosenName.empty()) {
+		return;
+	}
+	if (std::find(existingNames.begin(), existingNames.end(), chosenName) != existingNames.end()) {
+		OBSMessageBox::warning(this, QTStr("Basic.PortraitCanvas.AddSceneTitle"),
+				       QTStr("Basic.PortraitCanvas.SceneNameExists"));
+		return;
+	}
+
+	OBSSceneAutoRelease created = obs_canvas_scene_create(canvas, chosenName.c_str());
+	if (!created) {
+		return;
+	}
+	if (const char *u = obs_source_get_uuid(obs_scene_get_source(created)); u && *u) {
+		portraitSceneOrder.emplace_back(u);
+	}
+	SetCurrentPortraitScene(created);
+	SaveProject();
+}
+
+void OBSBasic::RemoveSelectedPortraitScene()
+{
+	OBSCanvas canvas = GetPortraitCanvas();
+	if (!canvas || !portraitScenesList || !portraitScenesList->currentItem() || portraitScenesList->count() <= 1) {
+		return;
+	}
+	const std::string targetUuid = QT_TO_UTF8(portraitScenesList->currentItem()->data(Qt::UserRole).toString());
+	OBSScene scene = FindCanvasSceneByUuid(canvas, targetUuid);
+	if (!scene) {
+		return;
+	}
+
+	portraitSceneLinks.RemoveVerticalScene(targetUuid);
+	portraitSceneOrder.erase(std::remove(portraitSceneOrder.begin(), portraitSceneOrder.end(), targetUuid),
+				 portraitSceneOrder.end());
+
+	const bool wasActive = (targetUuid == portraitActiveSceneUuid);
+	if (wasActive) {
+		portraitSceneSignals.clear();
+		portraitActiveSceneOwner = nullptr;
+		portraitActiveScene = nullptr;
+		portraitActiveSceneUuid.clear();
+		obs_canvas_set_channel(canvas, 0, nullptr);
+	}
+
+	obs_source_remove(obs_scene_get_source(scene));
+
+	if (wasActive) {
+		EnsurePortraitIndependentScene();
+	} else {
+		RefreshPortraitScenesList();
+	}
+	SaveProject();
+}
+
+void OBSBasic::RenameSelectedPortraitScene()
+{
+	OBSCanvas canvas = GetPortraitCanvas();
+	if (!canvas || !portraitScenesList || !portraitScenesList->currentItem()) {
+		return;
+	}
+	const std::string targetUuid = QT_TO_UTF8(portraitScenesList->currentItem()->data(Qt::UserRole).toString());
+	OBSScene scene = FindCanvasSceneByUuid(canvas, targetUuid);
+	if (!scene) {
+		return;
+	}
+	obs_source_t *src = obs_scene_get_source(scene);
+	const char *curName = obs_source_get_name(src);
+
+	std::string newName;
+	if (!NameDialog::AskForName(this, QTStr("Basic.PortraitCanvas.RenameSceneTitle"),
+				    QTStr("Basic.PortraitCanvas.RenameScenePrompt"), newName,
+				    QT_UTF8(curName ? curName : ""))) {
+		return;
+	}
+	if (newName.empty() || (curName && newName == curName)) {
+		return;
+	}
+
+	for (const OBSScene &other : CollectCanvasScenes(canvas)) {
+		const char *n = obs_source_get_name(obs_scene_get_source(other));
+		if (n && newName == n) {
+			OBSMessageBox::warning(this, QTStr("Basic.PortraitCanvas.RenameSceneTitle"),
+					       QTStr("Basic.PortraitCanvas.SceneNameExists"));
+			return;
+		}
+	}
+
+	obs_source_set_name(src, newName.c_str());
+	RefreshPortraitScenesList();
+	SaveProject();
+}
+
+void OBSBasic::MoveSelectedPortraitScene(int delta)
+{
+	if (!portraitScenesList || !portraitScenesList->currentItem()) {
+		return;
+	}
+	const std::string targetUuid = QT_TO_UTF8(portraitScenesList->currentItem()->data(Qt::UserRole).toString());
+	auto it = std::find(portraitSceneOrder.begin(), portraitSceneOrder.end(), targetUuid);
+	if (it == portraitSceneOrder.end()) {
+		return;
+	}
+	const std::ptrdiff_t idx = std::distance(portraitSceneOrder.begin(), it);
+	const std::ptrdiff_t nextIdx = idx + delta;
+	if (nextIdx < 0 || static_cast<std::size_t>(nextIdx) >= portraitSceneOrder.size()) {
+		return;
+	}
+	std::swap(portraitSceneOrder[static_cast<std::size_t>(idx)],
+		  portraitSceneOrder[static_cast<std::size_t>(nextIdx)]);
+	RefreshPortraitScenesList();
+	SaveProject();
+}
+
+static QString EscapeMenuActionText(const std::string &raw)
+{
+	return QT_UTF8(raw.c_str()).replace(QStringLiteral("&"), QStringLiteral("&&"));
+}
+
+static std::string UniqueGlobalSourceName(const std::string &baseName)
+{
+	std::string prefix = baseName.empty() ? std::string("Source") : baseName;
+	{
+		OBSSourceAutoRelease existing = obs_get_source_by_name(prefix.c_str());
+		if (!existing) {
+			return prefix;
+		}
+	}
+	for (std::size_t idx = 2; idx < 10000; ++idx) {
+		std::string candidate = prefix + " " + std::to_string(idx);
+		OBSSourceAutoRelease existing = obs_get_source_by_name(candidate.c_str());
+		if (!existing) {
+			return candidate;
+		}
+	}
+	return prefix;
+}
+
+void OBSBasic::ShowPortraitSceneLinkMenu(const QPoint &globalPos)
+{
+	if (!portraitScenesList || !portraitScenesList->currentItem()) {
+		return;
+	}
+	const std::string vertUuid = QT_TO_UTF8(portraitScenesList->currentItem()->data(Qt::UserRole).toString());
+	if (vertUuid.empty()) {
+		return;
+	}
+
+	struct MainSceneInfo {
+		std::string uuid;
+		std::string name;
+	};
+	std::vector<MainSceneInfo> mainScenes;
+	obs_enum_scenes(
+		[](void *param, obs_source_t *src) {
+			const char *u = obs_source_get_uuid(src);
+			const char *n = obs_source_get_name(src);
+			if (u && *u && n) {
+				static_cast<std::vector<MainSceneInfo> *>(param)->push_back({u, n});
+			}
+			return true;
+		},
+		&mainScenes);
+
+	QMenu menu(this);
+	for (const MainSceneInfo &ms : mainScenes) {
+		const bool isLinkedHere = (portraitSceneLinks.ResolveVerticalForMain(ms.uuid) == vertUuid);
+		QAction *act = menu.addAction(EscapeMenuActionText(ms.name));
+		act->setCheckable(true);
+		act->setChecked(isLinkedHere);
+		connect(act, &QAction::triggered, this, [this, mainUuid = ms.uuid, vertUuid, isLinkedHere]() {
+			if (isLinkedHere) {
+				portraitSceneLinks.ClearMainLink(mainUuid);
+			} else {
+				portraitSceneLinks.SetLink(mainUuid, vertUuid);
+			}
+			RefreshPortraitScenesList();
+			SaveProject();
+			if (portraitCanvasConfig.linkScenesToMain) {
+				OnMainSceneChangedForPortraitCanvas();
+			}
+		});
+	}
+
+	if (portraitSceneLinks.IsVerticalLinked(vertUuid)) {
+		menu.addSeparator();
+		menu.addAction(QTStr("Basic.PortraitCanvas.UnlinkAll"), this, [this, vertUuid]() {
+			portraitSceneLinks.RemoveVerticalScene(vertUuid);
+			RefreshPortraitScenesList();
+			SaveProject();
+		});
+	}
+
+	menu.exec(globalPos);
+}
+
+static obs_sceneitem_t *SelectedPortraitSceneItem(obs_scene_t *scene, QListWidget *list)
+{
+	if (!scene || !list || !list->currentItem()) {
+		return nullptr;
+	}
+	return obs_scene_find_sceneitem_by_id(scene, list->currentItem()->data(Qt::UserRole).toLongLong());
+}
+
+struct PortraitExistingSourceInfo {
+	std::string name;
+	OBSSource source;
+};
+
+static std::vector<PortraitExistingSourceInfo> CollectExistingInputSources()
+{
+	std::vector<PortraitExistingSourceInfo> existingSources;
+	obs_enum_sources(
+		[](void *param, obs_source_t *src) {
+			const uint32_t caps = obs_source_get_output_flags(src);
+			if ((caps & OBS_SOURCE_CAP_DISABLED) != 0 ||
+			    obs_source_get_type(src) != OBS_SOURCE_TYPE_INPUT) {
+				return true;
+			}
+			if (const char *n = obs_source_get_name(src); n && *n) {
+				static_cast<std::vector<PortraitExistingSourceInfo> *>(param)->push_back(
+					{n, OBSSource(src)});
+			}
+			return true;
+		},
+		&existingSources);
+	std::sort(existingSources.begin(), existingSources.end(),
+		  [](const PortraitExistingSourceInfo &a, const PortraitExistingSourceInfo &b) {
+			  return a.name < b.name;
+		  });
+	return existingSources;
+}
+
+static bool PromptUniqueNewSourceName(QWidget *parent, const std::string &displayName, std::string &chosenName)
+{
+	std::string suggested = UniqueGlobalSourceName(displayName);
+	for (;;) {
+		if (!NameDialog::AskForName(parent, QTStr("Basic.PortraitCanvas.NewSourceTitle"),
+					    QTStr("Basic.PortraitCanvas.NewSourcePrompt"), chosenName,
+					    QT_UTF8(suggested.c_str()))) {
+			return false;
+		}
+		if (chosenName.empty()) {
+			OBSMessageBox::warning(parent, QTStr("Basic.PortraitCanvas.NewSourceTitle"),
+					       QTStr("NoNameEntered.Text"));
+			continue;
+		}
+		if (OBSSourceAutoRelease existing = obs_get_source_by_name(chosenName.c_str())) {
+			OBSMessageBox::warning(parent, QTStr("Basic.PortraitCanvas.NewSourceTitle"),
+					       QTStr("NameExists.Text"));
+			suggested = UniqueGlobalSourceName(chosenName);
+			continue;
+		}
+		return true;
+	}
+}
+
+static void CreateAndAddNewPortraitSource(OBSBasic *main, const std::string &typeId, const std::string &displayName)
+{
+	if (!main->GetCurrentPortraitScene()) {
+		return;
+	}
+	std::string chosenName;
+	if (!PromptUniqueNewSourceName(main, displayName, chosenName)) {
+		return;
+	}
+	OBSScene cur = main->GetCurrentPortraitScene();
+	if (!cur) {
+		return;
+	}
+	OBSSourceAutoRelease created = obs_source_create(typeId.c_str(), chosenName.c_str(), nullptr, nullptr);
+	if (!created) {
+		return;
+	}
+	obs_scene_add(cur, created);
+	main->RefreshPortraitSourcesList();
+	main->SaveProject();
+	main->CreatePropertiesWindow(created);
+}
+
+static void PopulateExistingPortraitSourcesSubmenu(OBSBasic *main, QMenu *existingMenu)
+{
+	const std::vector<PortraitExistingSourceInfo> existingSources = CollectExistingInputSources();
+	if (existingSources.empty()) {
+		QAction *emptyAct = existingMenu->addAction(QTStr("Basic.PortraitCanvas.NoExistingSources"));
+		emptyAct->setEnabled(false);
+		return;
+	}
+	for (const PortraitExistingSourceInfo &info : existingSources) {
+		existingMenu->addAction(EscapeMenuActionText(info.name), main, [main, src = info.source]() {
+			OBSScene cur = main->GetCurrentPortraitScene();
+			if (cur && src && !obs_source_removed(src)) {
+				obs_scene_add(cur, src);
+				main->RefreshPortraitSourcesList();
+				main->SaveProject();
+			}
+		});
+	}
+}
+
+static void PopulateNewPortraitSourcesSubmenu(OBSBasic *main, QMenu *newMenu)
+{
+	struct InputTypeInfo {
+		std::string id;
+		std::string displayName;
+	};
+	std::vector<InputTypeInfo> types;
+	size_t idx = 0;
+	const char *typeId = nullptr;
+	const char *unversioned = nullptr;
+	while (obs_enum_input_types2(idx++, &typeId, &unversioned)) {
+		if (!typeId || !*typeId) {
+			continue;
+		}
+		const uint32_t caps = obs_get_source_output_flags(typeId);
+		if ((caps & (OBS_SOURCE_CAP_DISABLED | OBS_SOURCE_DEPRECATED)) != 0) {
+			continue;
+		}
+		const char *disp = obs_source_get_display_name(typeId);
+		types.push_back({typeId, (disp && *disp) ? std::string(disp) : std::string(typeId)});
+	}
+	std::sort(types.begin(), types.end(),
+		  [](const InputTypeInfo &a, const InputTypeInfo &b) { return a.displayName < b.displayName; });
+
+	for (const InputTypeInfo &t : types) {
+		newMenu->addAction(EscapeMenuActionText(t.displayName), main,
+				   [main, id = t.id, disp = t.displayName]() {
+					   CreateAndAddNewPortraitSource(main, id, disp);
+				   });
+	}
+}
+
+void OBSBasic::ShowAddPortraitSourceMenu(const QPoint &globalPos)
+{
+	if (!GetCurrentPortraitScene()) {
+		return;
+	}
+	QMenu menu(this);
+	PopulateExistingPortraitSourcesSubmenu(this, menu.addMenu(QTStr("Basic.PortraitCanvas.AddExistingSource")));
+	PopulateNewPortraitSourcesSubmenu(this, menu.addMenu(QTStr("Basic.PortraitCanvas.CreateNewSource")));
+	menu.exec(globalPos);
+}
+
+void OBSBasic::RemoveSelectedPortraitSource()
+{
+	OBSScene scene = GetCurrentPortraitScene();
+	obs_sceneitem_t *item = SelectedPortraitSceneItem(scene, portraitSourcesList);
+	if (!item) {
+		return;
+	}
+	obs_sceneitem_remove(item);
+	RefreshPortraitSourcesList();
+	SaveProject();
+}
+
+void OBSBasic::MoveSelectedPortraitSource(obs_order_movement movement)
+{
+	OBSScene scene = GetCurrentPortraitScene();
+	obs_sceneitem_t *item = SelectedPortraitSceneItem(scene, portraitSourcesList);
+	if (!item) {
+		return;
+	}
+	obs_sceneitem_set_order(item, movement);
+	RefreshPortraitSourcesList();
+	SaveProject();
+}
+
+void OBSBasic::ToggleSelectedPortraitSourceVisible()
+{
+	OBSScene scene = GetCurrentPortraitScene();
+	obs_sceneitem_t *item = SelectedPortraitSceneItem(scene, portraitSourcesList);
+	if (!item) {
+		return;
+	}
+	obs_sceneitem_set_visible(item, !obs_sceneitem_visible(item));
+	RefreshPortraitSourcesList();
+	SaveProject();
+}
+
+void OBSBasic::ToggleSelectedPortraitSourceLocked()
+{
+	OBSScene scene = GetCurrentPortraitScene();
+	obs_sceneitem_t *item = SelectedPortraitSceneItem(scene, portraitSourcesList);
+	if (!item) {
+		return;
+	}
+	obs_sceneitem_set_locked(item, !obs_sceneitem_locked(item));
+	RefreshPortraitSourcesList();
+	SaveProject();
+}
+
+void OBSBasic::OpenSelectedPortraitSourceProperties()
+{
+	OBSScene scene = GetCurrentPortraitScene();
+	obs_sceneitem_t *item = SelectedPortraitSceneItem(scene, portraitSourcesList);
+	if (!item) {
+		return;
+	}
+	if (obs_source_t *src = obs_sceneitem_get_source(item)) {
+		CreatePropertiesWindow(src);
+	}
+}
+
+void OBSBasic::OpenSelectedPortraitSourceFilters()
+{
+	OBSScene scene = GetCurrentPortraitScene();
+	obs_sceneitem_t *item = SelectedPortraitSceneItem(scene, portraitSourcesList);
+	if (!item) {
+		return;
+	}
+	if (obs_source_t *src = obs_sceneitem_get_source(item)) {
+		CreateFiltersWindow(src);
+	}
+}
+
+void OBSBasic::OpenSelectedPortraitSourceTransform()
+{
+	OBSScene scene = GetCurrentPortraitScene();
+	obs_sceneitem_t *item = SelectedPortraitSceneItem(scene, portraitSourcesList);
+	if (!item) {
+		return;
+	}
+	if (transformWindow) {
+		transformWindow->close();
+	}
+	transformWindow = new OBSBasicTransform(item, this);
+	if (portraitScenesList) {
+		connect(portraitScenesList.data(), &QListWidget::currentItemChanged, transformWindow.data(),
+			&QDialog::close);
+	}
+	transformWindow->show();
+	transformWindow->setAttribute(Qt::WA_DeleteOnClose, true);
+}
+
+void OBSBasic::FitSelectedPortraitSourceToCanvas(bool centerOnly)
+{
+	OBSCanvas canvas = GetPortraitCanvas();
+	OBSScene scene = GetCurrentPortraitScene();
+	obs_sceneitem_t *item = SelectedPortraitSceneItem(scene, portraitSourcesList);
+	if (!canvas || !item || obs_sceneitem_locked(item)) {
+		return;
+	}
+	obs_video_info ovi = {};
+	if (!obs_canvas_get_video_info(canvas, &ovi) || ovi.base_width == 0 || ovi.base_height == 0) {
+		return;
+	}
+
+	if (centerOnly) {
+		obs_transform_info info = {};
+		obs_sceneitem_get_info2(item, &info);
+		info.pos.x = static_cast<float>(ovi.base_width) * 0.5f;
+		info.pos.y = static_cast<float>(ovi.base_height) * 0.5f;
+		info.alignment = OBS_ALIGN_CENTER;
+		obs_sceneitem_set_info2(item, &info);
+	} else {
+		obs_transform_info info = {};
+		info.pos.x = 0.0f;
+		info.pos.y = 0.0f;
+		info.rot = 0.0f;
+		info.scale.x = 1.0f;
+		info.scale.y = 1.0f;
+		info.alignment = OBS_ALIGN_TOP | OBS_ALIGN_LEFT;
+		info.bounds_type = OBS_BOUNDS_SCALE_INNER;
+		info.bounds_alignment = OBS_ALIGN_CENTER;
+		info.bounds.x = static_cast<float>(ovi.base_width);
+		info.bounds.y = static_cast<float>(ovi.base_height);
+		obs_sceneitem_set_info2(item, &info);
+	}
+	SaveProject();
+}
+
+void OBSBasic::ResetSelectedPortraitSourceTransform()
+{
+	OBSScene scene = GetCurrentPortraitScene();
+	obs_sceneitem_t *item = SelectedPortraitSceneItem(scene, portraitSourcesList);
+	if (!item || obs_sceneitem_locked(item)) {
+		return;
+	}
+	obs_transform_info info = {};
+	info.scale.x = 1.0f;
+	info.scale.y = 1.0f;
+	info.alignment = OBS_ALIGN_TOP | OBS_ALIGN_LEFT;
+	info.bounds_type = OBS_BOUNDS_NONE;
+	info.bounds_alignment = OBS_ALIGN_CENTER;
+	obs_sceneitem_set_info2(item, &info);
+	obs_sceneitem_crop crop = {};
+	obs_sceneitem_set_crop(item, &crop);
+	SaveProject();
 }
