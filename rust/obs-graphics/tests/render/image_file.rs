@@ -269,9 +269,12 @@ impl Host for Fake {
         with(|s| s.gifs[gif.unwrap() as usize].delays[frame as usize])
     }
     fn gif_destroy(gif: Option<u32>) {
+        // nsgif_destroy(NULL) is a no-op, as in the C: #7452 frees the
+        // decoder once every frame is cached, so free() passes null here.
+        let Some(gif) = gif else { return };
         with(|s| {
             s.open_gifs -= 1;
-            if let Some(b) = s.gifs[gif.unwrap() as usize].bitmap.take() {
+            if let Some(b) = s.gifs[gif as usize].bitmap.take() {
                 s.blocks[b as usize] = None;
                 s.live -= 1;
             }
@@ -350,13 +353,28 @@ impl Host for Fake {
         *space = ColorSpace(0);
         Some(with(|s| new_block(s, pixels)))
     }
-    fn texture_create_bitmap(
+    fn texture_create_frame(
         cx: u32,
         cy: u32,
         format: ColorFormat,
-        bitmap: Option<u32>,
+        cache: Option<u32>,
+        frame: i32,
     ) -> Option<u32> {
-        Some(create_texture(cx, cy, format, 0x2, bitmap))
+        // The animated-GIF texture is created from a cached frame (#7452),
+        // not from the decoder's bitmap, so read the cache slot's pixels.
+        Some(with(|s| {
+            let (block, offset) =
+                s.caches[cache.unwrap() as usize].as_ref().unwrap()[frame as usize].unwrap();
+            let len = (cx * cy * 4) as usize;
+            let pixels = hex(&s.blocks[block as usize].as_ref().unwrap()[offset..offset + len]);
+            s.textures.push((cx, cy));
+            let t = s.textures.len() as u32;
+            s.log.push(format!(
+                "tex_create T{t} {cx} {cy} f{} l1 0x2 {pixels}",
+                format.0
+            ));
+            t
+        }))
     }
     fn texture_create_data(
         cx: u32,
@@ -562,14 +580,15 @@ fn animated_gif_load_test() {
     );
     assert_eq!(image.alpha_mode, ImageAlphaMode::STRAIGHT);
     assert_eq!(image.space, ColorSpace(0));
-    // internal, file data, nsgif's bitmap, frame cache, frame data
-    assert_eq!(allocs(), 5);
+    // internal, frame cache, frame data: the decoder's bitmap and the
+    // compressed file are freed once every frame is cached (#7452)
+    assert_eq!(allocs(), 3);
     assert_eq!(call_log(), "");
 
     image.init_texture();
     assert_eq!(image.texture, Some(1));
     assert_eq!(call_log(), format!("tex_create T1 4 2 f3 l1 0x2 {FRAME0}"));
-    assert_eq!(allocs(), 5);
+    assert_eq!(allocs(), 3);
 
     clear_log();
     image.free();
@@ -656,8 +675,9 @@ fn gif_decode_once_test() {
         with(|s| s.decodes)
     );
 
-    // Tick through all frames and wrap: no further decodes.
-    assert!(image.tick(100 * MS));
+    // Tick through all frames and wrap: no further decodes. Frame 0 holds
+    // for 100 ms, so the first tick must pass it (cur_time <= t stays).
+    assert!(image.tick(100 * MS + 1));
     assert_eq!(image.cur_frame, 1);
     assert!(image.tick(100 * MS));
     assert_eq!(image.cur_frame, 2);

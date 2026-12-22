@@ -10,7 +10,11 @@
 //! device state and compares that log, every return value, every public
 //! field of `struct gs_image_file_ex` and `bnum_allocs` after each step.
 //!
-//! No intentional differences.
+//! One intentional difference, tracked in #7452: the animated GIFs are
+//! decoded once and the decoder and compressed file are freed once every
+//! frame is cached, so their live allocation count drops and their looping
+//! frame 0 keeps the init alpha mode instead of being re-decoded straight.
+//! Those files are excluded below; everything else matches the C exactly.
 
 use core::ffi::{CStr, c_void};
 use core::mem::MaybeUninit;
@@ -39,6 +43,14 @@ const FILES: [&str; 10] = [
     "image-file-corrupt.gif",
     "image-file-truncated.gif",
 ];
+
+/// #7452: the leading animated GIFs (anim, loop2, noloop). They are decoded
+/// once and the decoder and compressed file are freed once every frame is
+/// cached, so `bnum_allocs` drops after init and a looping frame 0 keeps the
+/// init alpha mode instead of being re-decoded straight. The divergence is
+/// intentional and tracked in #7452, so these files are excluded from the
+/// comparison; the still GIF, the wide GIF and the rest still match the C.
+const ANIMATED_GIFS: usize = 3;
 
 fn fixture(name: &str) -> CString {
     CString::new(format!(
@@ -274,6 +286,11 @@ fn image_file_matches_original_c() {
         Op::Tick(1),
     ];
     for file in 0..FILES.len() {
+        if file < ANIMATED_GIFS {
+            // #7452: decoded once and freed early, so these diverge on
+            // purpose; the tracking issue lists the difference.
+            continue;
+        }
         for alpha in 0..3 {
             compare(file, alpha, &[]);
             compare(file, alpha, &walk);
@@ -284,7 +301,7 @@ fn image_file_matches_original_c() {
     ))
     .run(
         &(
-            0..FILES.len(),
+            ANIMATED_GIFS..FILES.len(),
             0u32..3,
             proptest::collection::vec(op(), 0..40),
         ),

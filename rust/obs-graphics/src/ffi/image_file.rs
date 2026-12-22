@@ -306,18 +306,6 @@ impl Host for GsHost {
             gs_create_texture_file_data3(path.as_ptr(), alpha_mode, format, cx, cy, space)
         })
     }
-    fn texture_create_bitmap(
-        cx: u32,
-        cy: u32,
-        format: ColorFormat,
-        bitmap: Option<Self::Bitmap>,
-    ) -> Option<Self::Texture> {
-        let data: *const u8 = raw(bitmap);
-        // SAFETY: one level, its data the current frame of cx * cy texels.
-        NonNull::new(unsafe {
-            gs_texture_create(cx, cy, format, 1, &data, crate::image_file::GS_DYNAMIC)
-        })
-    }
     fn texture_create_data(
         cx: u32,
         cy: u32,
@@ -327,6 +315,21 @@ impl Host for GsHost {
         let data: *const u8 = raw(data);
         // SAFETY: one level, its data the decoded file.
         NonNull::new(unsafe { gs_texture_create(cx, cy, format, 1, &data, 0) })
+    }
+    fn texture_create_frame(
+        cx: u32,
+        cy: u32,
+        format: ColorFormat,
+        cache: Option<Self::Cache>,
+        frame: i32,
+    ) -> Option<Self::Texture> {
+        // SAFETY: the frame cache of a loaded animated GIF and a frame it
+        // cached; cache[frame] points at cx * cy texels of the frame data,
+        // which outlives the texture creation.
+        let data: *const u8 = unsafe { *raw(cache).offset(frame as isize) };
+        NonNull::new(unsafe {
+            gs_texture_create(cx, cy, format, 1, &data, crate::image_file::GS_DYNAMIC)
+        })
     }
     fn texture_destroy(texture: Option<Self::Texture>) {
         // SAFETY: null or the image's texture.

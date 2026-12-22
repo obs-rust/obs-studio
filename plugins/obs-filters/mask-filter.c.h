@@ -232,10 +232,11 @@ static void mask_filter_tick(void *data, float seconds)
 		if (!filter->last_time)
 			filter->last_time = cur_time;
 
-		gs_image_file_ex_tick(&filter->image, cur_time - filter->last_time);
-		obs_enter_graphics();
-		gs_image_file_ex_update_texture(&filter->image);
-		obs_leave_graphics();
+		if (gs_image_file_ex_tick(&filter->image, cur_time - filter->last_time)) {
+			obs_enter_graphics();
+			gs_image_file_ex_update_texture(&filter->image);
+			obs_leave_graphics();
+		}
 
 		filter->last_time = cur_time;
 	}
