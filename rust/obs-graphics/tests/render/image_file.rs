@@ -66,6 +66,8 @@ struct State {
     scan_result: u32,
     /// gif_scan calls since setup.
     scans: u32,
+    /// gif_decode calls since setup.
+    decodes: u32,
 }
 
 /// `NSGIF_ERR_DATA` and `NSGIF_ERR_END_OF_DATA`.
@@ -103,6 +105,12 @@ fn allocs() -> i64 {
 
 fn call_log() -> String {
     with(|s| s.log.join(";"))
+}
+
+/// Number of `gs_image_file_ex_update_texture` uploads recorded so far: one
+/// `set_image` device call per upload (#7452).
+fn upload_count() -> usize {
+    with(|s| s.log.iter().filter(|l| l.starts_with("set_image")).count())
 }
 
 fn clear_log() {
@@ -243,6 +251,7 @@ impl Host for Fake {
     }
     fn gif_decode(gif: Option<u32>, frame: u32) -> (u32, Option<u32>) {
         with(|s| {
+            s.decodes += 1;
             let g = gif.unwrap() as usize;
             if frame >= s.gifs[g].info.frame_count {
                 return (3, None);
@@ -266,9 +275,11 @@ impl Host for Fake {
         with(|s| s.gifs[gif.unwrap() as usize].delays[frame as usize])
     }
     fn gif_destroy(gif: Option<u32>) {
+        // nsgif_destroy(NULL) is a no-op, as in the C.
+        let Some(gif) = gif else { return };
         with(|s| {
             s.open_gifs -= 1;
-            if let Some(b) = s.gifs[gif.unwrap() as usize].bitmap.take() {
+            if let Some(b) = s.gifs[gif as usize].bitmap.take() {
                 s.blocks[b as usize] = None;
                 s.live -= 1;
             }
@@ -326,6 +337,16 @@ impl Host for Fake {
         })
     }
 
+    fn cache_premultiply(cache: Option<u32>, frame: i32, texels: usize, srgb: bool) {
+        with(|s| {
+            let (block, offset) =
+                s.caches[cache.unwrap() as usize].as_ref().unwrap()[frame as usize].unwrap();
+            let len = texels * 4;
+            let region = &mut s.blocks[block as usize].as_mut().unwrap()[offset..offset + len];
+            premultiply(region, srgb);
+        })
+    }
+
     fn decode_file(
         path: &CStr,
         alpha_mode: ImageAlphaMode,
@@ -347,13 +368,28 @@ impl Host for Fake {
         *space = ColorSpace(0);
         Some(with(|s| new_block(s, pixels)))
     }
-    fn texture_create_bitmap(
+    fn texture_create_frame(
         cx: u32,
         cy: u32,
         format: ColorFormat,
-        bitmap: Option<u32>,
+        cache: Option<u32>,
+        frame: i32,
     ) -> Option<u32> {
-        Some(create_texture(cx, cy, format, 0x2, bitmap))
+        // The animated-GIF texture is created from a cached frame (#7452),
+        // not from the decoder's bitmap, so read the cache slot's pixels.
+        Some(with(|s| {
+            let (block, offset) =
+                s.caches[cache.unwrap() as usize].as_ref().unwrap()[frame as usize].unwrap();
+            let len = (cx * cy * 4) as usize;
+            let pixels = hex(&s.blocks[block as usize].as_ref().unwrap()[offset..offset + len]);
+            s.textures.push((cx, cy));
+            let t = s.textures.len() as u32;
+            s.log.push(format!(
+                "tex_create T{t} {cx} {cy} f{} l1 0x2 {pixels}",
+                format.0
+            ));
+            t
+        }))
     }
     fn texture_create_data(
         cx: u32,
@@ -559,7 +595,8 @@ fn animated_gif_load_test() {
     );
     assert_eq!(image.alpha_mode, ImageAlphaMode::STRAIGHT);
     assert_eq!(image.space, ColorSpace(0));
-    // internal, file data, nsgif's bitmap, frame cache, frame data
+    // internal, file data, nsgif's bitmap, frame cache, frame data — as the
+    // C keeps them until free() (#2032).
     assert_eq!(allocs(), 5);
     assert_eq!(call_log(), "");
 
@@ -625,6 +662,52 @@ fn tick_test() {
 
     assert!(image.tick(50 * MS));
     assert_eq!(image.cur_frame, 0);
+    image.update_texture();
+    assert_eq!(call_log(), format!("set_image T1 {FRAME0}"));
+
+    image.free();
+}
+
+/// #7452: an animated GIF is decoded once, not twice. The C decodes every
+/// frame at init and discards the bitmap, then decodes every frame again on
+/// the first playback loop; this asserts the decode count stays at or below
+/// the frame count across ticks and the loop wrap, and that `gif` and
+/// `gif_data` stay alive until free(), as the C keeps them (#2032).
+#[test]
+fn gif_decode_once_test() {
+    setup();
+    let mut image = image();
+    image.init(Some(&path("image-file-anim.gif")), ImageAlphaMode::STRAIGHT);
+    image.init_texture();
+    clear_log();
+
+    // The C decodes 7 times at init (frame 0, then the 0..frame_count loop
+    // where frame 0 hits libnsgif's internal cache, then frame 0 again).
+    // Decode-once must not exceed the frame count.
+    assert!(
+        with(|s| s.decodes) <= 3,
+        "init decoded {} times for a 3-frame GIF",
+        with(|s| s.decodes)
+    );
+
+    // Tick through all frames and wrap: no further decodes. Frame 0 holds
+    // for 100 ms, so the first tick must pass it (cur_time <= t stays).
+    assert!(image.tick(100 * MS + 1));
+    assert_eq!(image.cur_frame, 1);
+    assert!(image.tick(100 * MS));
+    assert_eq!(image.cur_frame, 2);
+    assert!(image.tick(50 * MS));
+    assert_eq!(image.cur_frame, 0);
+    assert!(
+        with(|s| s.decodes) <= 3,
+        "playback decoded {} times for a 3-frame GIF",
+        with(|s| s.decodes)
+    );
+
+    // The decoder and the compressed file stay alive until free(), as the
+    // C keeps them (#2032), so the allocation count matches the C's.
+    assert_eq!(with(|s| s.open_gifs), 1, "gif destroyed before free()");
+
     image.update_texture();
     assert_eq!(call_log(), format!("set_image T1 {FRAME0}"));
 
@@ -839,4 +922,37 @@ fn premultiply_texels() {
     let mut data = bytes("ff8040ff.ff804000");
     premultiply(&mut data, true);
     assert_eq!(hex(&data), "ff8040ff.00000000");
+}
+
+/// #7452: the mask-filter regression at the C call site. Mirrors
+/// `mask_filter_tick` (plugins/obs-filters/mask-filter.c.h:229-242), which
+/// runs on every video frame and gates `obs_enter_graphics` /
+/// `gs_image_file_ex_update_texture` on `gs_image_file_ex_tick`'s bool. Across
+/// 60 ticks with only one frame change there must be ONE texture upload, not
+/// 60. Counts the real `texture_set_image` uploads, not the tick's return
+/// values, so a decoder-reuse-only regression cannot pass it.
+#[test]
+fn mask_filter_upload_count() {
+    setup();
+    let mut image = image();
+    image.init(Some(&path("image-file-anim.gif")), ImageAlphaMode::STRAIGHT);
+    image.init_texture();
+    clear_log();
+
+    // One frame change across 60 ticks: the first tick passes the 100 ms
+    // frame-0 delay (frame 0 -> frame 1), the rest pass 0 and hold. The C
+    // uploads only inside the `if (gs_image_file_ex_tick(...))` gate.
+    for i in 0..60 {
+        let elapsed = if i == 0 { 100 * MS + 1 } else { 0 };
+        if image.tick(elapsed) {
+            image.update_texture();
+        }
+    }
+
+    let uploads = upload_count();
+    assert_eq!(
+        uploads, 1,
+        "expected 1 upload across 60 ticks, got {uploads}"
+    );
+    image.free();
 }

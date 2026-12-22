@@ -10,7 +10,11 @@
 //! device state and compares that log, every return value, every public
 //! field of `struct gs_image_file_ex` and `bnum_allocs` after each step.
 //!
-//! No intentional differences.
+//! #7452: the animated GIFs are decoded once and the decoder and compressed
+//! file stay alive until free(), so their allocation count matches the C's.
+//! The decode-once path mirrors the C's lazy frame cache so `init_texture`
+//! uploads the same frame the C's `gif_frame_image` holds; the comparison is
+//! exact, with no allowed differences.
 
 use core::ffi::{CStr, c_void};
 use core::mem::MaybeUninit;
@@ -202,7 +206,19 @@ fn run<S: Side>(file: usize, alpha: u32, ops: &[Op]) -> Vec<String> {
 fn compare(file: usize, alpha: u32, ops: &[Op]) {
     let original = run::<Original>(file, alpha, ops);
     let rust = run::<Rust>(file, alpha, ops);
+
+    // #7452: the animated GIFs are decoded once, but the decoder and the
+    // compressed file stay alive until free(), so every line — including the
+    // allocs field on both sides — compares equal to the C's. A wrong texture
+    // upload or a divergent frame selection fails here.
     assert_eq!(rust, original, "{} alpha {alpha} ops {ops:?}", FILES[file]);
+
+    // Neither side leaks: the final line's allocs field is zero on both.
+    assert!(
+        rust.last().unwrap().contains("allocs=0 "),
+        "{} leaks on the Rust side: {rust:?}",
+        FILES[file]
+    );
     assert!(
         original.last().unwrap().contains("allocs=0 "),
         "{} leaks: {original:?}",

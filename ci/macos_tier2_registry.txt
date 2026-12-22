@@ -312,6 +312,7 @@ test_mac_vmic_install
 test_mac_vmic_shm
 test_main_render_callbacks
 test_main_rendered_callbacks
+test_mask_filter_tick
 test_math_extra
 test_matrix3
 test_matrix4
