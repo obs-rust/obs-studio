@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_obs_outputs_rtmp_write_ring": {
+      "sources": [
+        "test/cmocka/test_obs_outputs_rtmp_write_ring.c"
+      ],
+      "includes": [
+        "plugins/obs-outputs"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ],
+      "watch_inputs": [
+        "plugins/obs-outputs/rtmp-write-ring.h"
+      ]
+    }
+  },
+  "tests": {
+    "test_obs_outputs_rtmp_write_ring": {
+      "target": "test_obs_outputs_rtmp_write_ring",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}
