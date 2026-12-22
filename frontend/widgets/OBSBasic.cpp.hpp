@@ -1858,9 +1858,8 @@ bool OBSBasic::promptToClose()
 
 static void StopCompanionRecordingForShutdown(BasicOutputHandler *handler)
 {
-	if (!handler ||
-	    !(handler->CompanionRecordingActive() ||
-	      (handler->companionFileOutput && obs_output_active(handler->companionFileOutput)))) {
+	if (!handler || !(handler->CompanionRecordingActive() ||
+			  (handler->companionFileOutput && obs_output_active(handler->companionFileOutput)))) {
 		return;
 	}
 	handler->stopCompanionRecording.Disconnect();
@@ -1882,9 +1881,8 @@ static void StopCompanionRecordingForShutdown(BasicOutputHandler *handler)
 
 static void StopCompanionStreamingForShutdown(BasicOutputHandler *handler)
 {
-	if (!handler ||
-	    !(handler->CompanionStreamingActive() ||
-	      (handler->companionStreamOutput && obs_output_active(handler->companionStreamOutput)))) {
+	if (!handler || !(handler->CompanionStreamingActive() ||
+			  (handler->companionStreamOutput && obs_output_active(handler->companionStreamOutput)))) {
 		return;
 	}
 	handler->startCompanionStreaming.Disconnect();
