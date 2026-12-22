@@ -91,8 +91,7 @@ static swig_type_info *ls_query_type(lua_State *script, const char *type)
 
 	swig_type_info *info = SWIG_TypeQuery(script, type);
 
-	if (info != NULL && cache != NULL && cache->script == script &&
-	    cache->swig_cache_num < SWIG_TYPE_CACHE_SIZE) {
+	if (info != NULL && cache != NULL && cache->script == script && cache->swig_cache_num < SWIG_TYPE_CACHE_SIZE) {
 		cache->swig_cache[cache->swig_cache_num].type = type;
 		cache->swig_cache[cache->swig_cache_num].info = info;
 		cache->swig_cache_num++;
