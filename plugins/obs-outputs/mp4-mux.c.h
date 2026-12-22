@@ -2328,6 +2328,22 @@ static size_t mp4_write_mfhd(struct mp4_mux *mux)
 	return 16;
 }
 
+/* Whether tfhd can give the duration of every sample in the fragment. If not,
+ * trun has them. */
+static bool fragment_durations_match(const struct mp4_track *track)
+{
+	/* Fixed size samples (PCM) all have a duration of 1. */
+	if (track->sample_size)
+		return true;
+
+	for (size_t idx = 1; idx < track->fragment_samples.num; idx++) {
+		if (track->fragment_samples.array[idx].duration != track->fragment_samples.array[0].duration)
+			return false;
+	}
+
+	return true;
+}
+
 /// 8.8.7 Track Fragment Header Box
 static size_t mp4_write_tfhd(struct mp4_mux *mux, struct mp4_track *track, size_t moof_start)
 {
@@ -2337,7 +2353,7 @@ static size_t mp4_write_tfhd(struct mp4_mux *mux, struct mp4_track *track, size_
 	uint32_t flags = BASE_DATA_OFFSET_PRESENT | DEFAULT_SAMPLE_FLAGS_PRESENT;
 
 	/* Add default size/duration if all samples match. */
-	bool durations_match = true;
+	bool durations_match = fragment_durations_match(track);
 	bool sizes_match = true;
 	uint32_t duration;
 	uint32_t sample_size;
@@ -2350,10 +2366,8 @@ static size_t mp4_write_tfhd(struct mp4_mux *mux, struct mp4_track *track, size_
 		sample_size = track->fragment_samples.array[0].size;
 
 		for (size_t idx = 1; idx < track->fragment_samples.num; idx++) {
-			uint32_t frag_duration = track->fragment_samples.array[idx].duration;
 			uint32_t frag_size = track->fragment_samples.array[idx].size;
 
-			durations_match = frag_duration == duration;
 			sizes_match = frag_size == sample_size;
 		}
 	}
@@ -2423,6 +2437,10 @@ static size_t mp4_write_trun(struct mp4_mux *mux, struct mp4_track *track, uint6
 	if (!track->sample_size)
 		flags |= SAMPLE_SIZE_PRESENT;
 
+	bool write_durations = !fragment_durations_match(track);
+	if (write_durations)
+		flags |= SAMPLE_DURATION_PRESENT;
+
 	if (track->type == TRACK_VIDEO) {
 		flags |= FIRST_SAMPLE_FLAGS_PRESENT;
 		flags |= SAMPLE_COMPOSITION_TIME_OFFSETS_PRESENT;
@@ -2460,6 +2478,17 @@ static size_t mp4_write_trun(struct mp4_mux *mux, struct mp4_track *track, uint6
 
 	for (size_t idx = 0; idx < sample_count; idx++) {
 		struct fragment_sample *smp = &track->fragment_samples.array[idx];
+
+		// sample_duration
+		if (write_durations) {
+			uint32_t duration = smp->duration;
+			if (track->type == TRACK_VIDEO) {
+				/* Convert duration to track timescale */
+				duration = (uint32_t)util_mul_div64(duration, track->timescale, track->timebase_den);
+			}
+
+			s_wb32(s, duration);
+		}
 
 		s_wb32(s, smp->size); // sample_size
 
