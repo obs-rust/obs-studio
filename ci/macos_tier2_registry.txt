@@ -787,6 +787,7 @@ test_video_render_size
 test_video_render_size_rust
 test_video_scale_effect_pointers
 test_video_scaler_plan_steps
+test_video_shared_conversion
 test_video_stats_queries
 test_video_stats_race
 test_video_stop_requested

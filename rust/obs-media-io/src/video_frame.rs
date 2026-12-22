@@ -240,6 +240,11 @@ impl VideoFrame {
         Some(&mut self.data[self.layout.offset[plane]?..])
     }
 
+    /// Copies all of `src`, a frame of the same format and size.
+    pub(crate) fn copy_same(&mut self, src: &VideoFrame) {
+        self.data.copy_from_slice(&src.data);
+    }
+
     /// `video_frame_copy`: copies the first `cy` rows of every plane of
     /// `format` from `src`, row by row where the linesizes differ.
     ///
