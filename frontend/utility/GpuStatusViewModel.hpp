@@ -532,12 +532,11 @@ inline std::optional<uint64_t> ParseHexLuid(const std::string &adapterId)
 inline OffloadEncoderSettingsPatch BuildOffloadEncoderSettingsPatch(const OffloadConfig &cfg)
 {
 	OffloadEncoderSettingsPatch patch;
-	if (!cfg.enabled) {
-		return patch;
-	}
-	patch.enabled = true;
-	patch.policy = cfg.policy;
-	if (cfg.targetAdapterId.empty()) {
+	patch.enabled = cfg.enabled;
+	patch.policy = cfg.enabled ? cfg.policy : std::string();
+	patch.luid = 0ULL;
+	patch.device = std::string();
+	if (!cfg.enabled || cfg.targetAdapterId.empty()) {
 		return patch;
 	}
 	if (const auto luid = ParseHexLuid(cfg.targetAdapterId); luid.has_value()) {
