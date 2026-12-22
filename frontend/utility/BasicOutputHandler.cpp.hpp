@@ -781,7 +781,7 @@ static video_t *ResolveCompanionVideo(OBSBasic *main)
 	if (!main) {
 		return nullptr;
 	}
-	PortraitCanvasConfig cfg = main->GetPortraitCanvasConfig();
+	PortraitCanvasConfig cfg = main->GetEffectivePortraitCanvasConfig();
 	if (!cfg.enabled) {
 		return nullptr;
 	}
@@ -848,7 +848,7 @@ bool BasicOutputHandler::StartCompanionRecording(const std::string &mainPath, Co
 		return false;
 	}
 
-	const PortraitCanvasConfig cfg = main->GetPortraitCanvasConfig();
+	const PortraitCanvasConfig cfg = main->GetEffectivePortraitCanvasConfig();
 	bool shouldStart = false;
 	switch (trigger) {
 	case CompanionRecordTrigger::Manual:
