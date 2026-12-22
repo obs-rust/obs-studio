@@ -34,6 +34,7 @@
 #include <utility/PreviewProgramSizeObserver.hpp>
 #include <utility/PortraitCanvas.hpp>
 #include <utility/VCamConfig.hpp>
+#include <utility/ProjectSaveSchedule.hpp>
 #include <utility/platform.hpp>
 #include <utility/disk-space-monitor.hpp>
 #include <utility/record-disk-space.h>
@@ -1132,7 +1133,8 @@ signals:
 private:
 	OBSDataAutoRelease collectionModuleData;
 	long disableSaving = 1;
-	bool projectChanged = false;
+	ProjectSaveSchedule projectSaveSchedule;
+	QPointer<QTimer> projectSaveTimer;
 	bool clearingFailed = false;
 
 	QPointer<OBSMissingFiles> missDialog;
@@ -1150,6 +1152,7 @@ private:
 	void ShutdownLowLatencyAudioOutputs();
 	void LogScenes();
 	void SaveProjectNow();
+	void SaveCurrentProject();
 	void ShowMissingFilesDialog(obs_missing_files_t *files);
 	void ShowMissingSourceTypes(const missing_source_types &types);
 

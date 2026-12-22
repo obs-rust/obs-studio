@@ -312,6 +312,11 @@ OBSBasic::OBSBasic(QWidget *parent) : OBSMainWindow(parent), undo_s(ui), ui(new 
 	cpuUsageTimer->start(3000);
 	connect(ui->statusbar, &OBSBasicStatusBar::UpdateBadgeClicked, this, &OBSBasic::OnUpdateBadgeClicked);
 
+	projectSaveTimer = new QTimer(this);
+	projectSaveTimer->setSingleShot(true);
+	projectSaveTimer->setInterval(ProjectSaveSchedule::kDelayMs);
+	connect(projectSaveTimer, &QTimer::timeout, this, &OBSBasic::SaveProjectDeferred);
+
 	diskSpaceMonitor = std::make_unique<DiskSpaceMonitor>();
 	diskFullTimer = new QTimer(this);
 	connect(diskFullTimer, &QTimer::timeout, this, &OBSBasic::CheckDiskSpaceRemaining);

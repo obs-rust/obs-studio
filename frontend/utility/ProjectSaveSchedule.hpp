@@ -23,8 +23,9 @@
  * the UI thread only. */
 class ProjectSaveSchedule {
 public:
-	/* How long a save waits for more changes. */
-	static constexpr int kDelayMs = 0;
+	/* How long a save waits for more changes. Further changes do not make it
+	 * longer, so a save is never later than this. */
+	static constexpr int kDelayMs = 500;
 
 	enum class Action {
 		None,
@@ -40,14 +41,23 @@ public:
 			return false;
 		}
 		pending = true;
+		if (armed) {
+			return false;
+		}
+		armed = true;
 		return true;
 	}
 
 	/* The timer fired. */
 	Action Expired(bool savingDisabled)
 	{
-		if (savingDisabled || !pending) {
+		armed = false;
+		if (!pending) {
 			return Action::None;
+		}
+		if (savingDisabled) {
+			armed = true;
+			return Action::Wait;
 		}
 		pending = false;
 		return Action::Save;
@@ -61,9 +71,13 @@ public:
 			return false;
 		}
 		pending = false;
+		armed = false;
 		return true;
 	}
 
 private:
+	/* There is a change to save. */
 	bool pending = false;
+	/* The timer runs. */
+	bool armed = false;
 };
