@@ -25,6 +25,14 @@
             "not": "OS_WINDOWS"
           }
         }
+      ],
+      "compile_options": [
+        {
+          "name": "-Wno-unused-parameter",
+          "requires": {
+            "not": "MSVC"
+          }
+        }
       ]
     }
   },
