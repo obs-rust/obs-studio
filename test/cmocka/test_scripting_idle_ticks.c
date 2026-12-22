@@ -36,11 +36,13 @@ struct obs_lua_script {
 	pthread_mutex_t mutex;
 	int tick;
 	struct obs_lua_script *next_tick;
+	struct obs_lua_script **p_prev_next_tick;
 };
 
 struct obs_python_script {
 	PyObject *tick;
 	struct obs_python_script *next_tick;
+	struct obs_python_script **p_prev_next_tick;
 };
 
 struct lua_obs_timer {
@@ -125,6 +127,16 @@ static long lua_test_atomic_load(const volatile long *value)
 	return *value;
 }
 
+static long lua_test_atomic_inc(volatile long *value)
+{
+	return ++(*value);
+}
+
+static long lua_test_atomic_dec(volatile long *value)
+{
+	return --(*value);
+}
+
 static bool call_func_(lua_State *script, int reg_idx, int args, int rets, const char *func, const char *display_name)
 {
 	(void)script;
@@ -149,9 +161,15 @@ static struct lua_obs_callback *lua_obs_timer_cb(struct lua_obs_timer *timer)
 	return &lua_cb;
 }
 
-static void lua_obs_timer_remove(struct lua_obs_timer *timer)
+/* Stand-ins for the Lua C API used by the extracted registration block.
+ * lua_obs_timer_init/remove themselves come from the production source. */
+#define LUA_REGISTRYINDEX (-1000)
+
+static int luaL_ref(lua_State *script, int tref)
 {
-	(void)timer;
+	(void)script;
+	(void)tref;
+	return 1;
 }
 
 #define tick_mutex lua_tick_mutex
@@ -163,7 +181,29 @@ static void lua_obs_timer_remove(struct lua_obs_timer *timer)
 #define pthread_mutex_lock lua_test_lock
 #define pthread_mutex_unlock lua_test_unlock
 #define os_atomic_load_long lua_test_atomic_load
+#define os_atomic_inc_long lua_test_atomic_inc
+#define os_atomic_dec_long lua_test_atomic_dec
+#include "lua-timer-fns-under-test.h"
 #include "lua-tick-under-test.h"
+
+/* Registration/removal blocks extracted from load_lua_script and
+ * obs_lua_script_unload. The harness supplies the surrounding lock and,
+ * for removal, the p_prev_next_tick guard; the extracted text carries the
+ * counter maintenance and list surgery under test. */
+static void harness_lua_register_tick(struct obs_lua_script *data, lua_State *script)
+{
+	pthread_mutex_lock(&tick_mutex);
+#include "lua-tick-register-under-test.h"
+}
+
+static void harness_lua_unregister_tick(struct obs_lua_script *data)
+{
+	if (data->p_prev_next_tick) {
+		pthread_mutex_lock(&tick_mutex);
+#include "lua-tick-unregister-under-test.h"
+	}
+}
+
 #undef tick_mutex
 #undef timer_mutex
 #undef first_tick_script
@@ -173,6 +213,8 @@ static void lua_obs_timer_remove(struct lua_obs_timer *timer)
 #undef pthread_mutex_lock
 #undef pthread_mutex_unlock
 #undef os_atomic_load_long
+#undef os_atomic_inc_long
+#undef os_atomic_dec_long
 
 /* ================= Python phase ================= */
 
@@ -196,6 +238,16 @@ static int python_test_unlock(pthread_mutex_t *mutex)
 static long python_test_atomic_load(const volatile long *value)
 {
 	return *value;
+}
+
+static long python_test_atomic_inc(volatile long *value)
+{
+	return ++(*value);
+}
+
+static long python_test_atomic_dec(volatile long *value)
+{
+	return --(*value);
 }
 
 static void lock_python(void) {}
@@ -224,11 +276,6 @@ static struct python_obs_callback *python_obs_timer_cb(struct python_obs_timer *
 	return &python_cb;
 }
 
-static void python_obs_timer_remove(struct python_obs_timer *timer)
-{
-	(void)timer;
-}
-
 #define tick_mutex python_tick_mutex
 #define timer_mutex python_timer_mutex
 #define first_tick_script python_first_tick_script
@@ -238,7 +285,27 @@ static void python_obs_timer_remove(struct python_obs_timer *timer)
 #define pthread_mutex_lock python_test_lock
 #define pthread_mutex_unlock python_test_unlock
 #define os_atomic_load_long python_test_atomic_load
+#define os_atomic_inc_long python_test_atomic_inc
+#define os_atomic_dec_long python_test_atomic_dec
+#include "python-timer-fns-under-test.h"
 #include "python-tick-under-test.h"
+
+/* Registration/removal blocks extracted from load_python_script and
+ * obs_python_script_unload; see the Lua harness above for the contract. */
+static void harness_python_register_tick(struct obs_python_script *data, PyObject *py_tick)
+{
+	pthread_mutex_lock(&tick_mutex);
+#include "python-tick-register-under-test.h"
+}
+
+static void harness_python_unregister_tick(struct obs_python_script *data)
+{
+	if (data->p_prev_next_tick) {
+		pthread_mutex_lock(&tick_mutex);
+#include "python-tick-unregister-under-test.h"
+	}
+}
+
 #undef tick_mutex
 #undef timer_mutex
 #undef first_tick_script
@@ -248,6 +315,8 @@ static void python_obs_timer_remove(struct python_obs_timer *timer)
 #undef pthread_mutex_lock
 #undef pthread_mutex_unlock
 #undef os_atomic_load_long
+#undef os_atomic_inc_long
+#undef os_atomic_dec_long
 
 /* ---- fixtures ---- */
 
@@ -359,12 +428,190 @@ static void python_registered_timer_fires(void **state)
 	assert_int_equal(timer_call_count, 1);
 }
 
+/* ---- transition coverage ----
+ * Drive idle -> registration -> removal -> idle through the extracted
+ * production registration/removal blocks (not hand-set counters), including
+ * a second registration, so a missing increment or decrement cannot leave
+ * callbacks skipped or the fast path disabled. */
+
+static void lua_idle_to_registered_to_idle(void **state)
+{
+	(void)state;
+	struct obs_lua_script script = {0};
+	assert_int_equal(pthread_mutex_init(&script.mutex, NULL), 0);
+	script.tick = 1;
+
+	/* Idle: fast path, no locks, no calls. */
+	lua_tick(NULL, 1.0f);
+	assert_int_equal(lua_lock_count, 0);
+	assert_int_equal(lua_tick_calls, 0);
+
+	/* Registration through the extracted production block arms the counter. */
+	harness_lua_register_tick(&script, NULL);
+	assert_int_equal(lua_tick_scripts, 1);
+	assert_ptr_equal(lua_first_tick_script, &script);
+	assert_ptr_equal(script.p_prev_next_tick, &lua_first_tick_script);
+
+	/* The registered callback now fires through the real list walk. */
+	lua_tick(NULL, 1.0f);
+	assert_int_equal(lua_tick_calls, 1);
+
+	/* Removal through the extracted production block disarms it. */
+	harness_lua_unregister_tick(&script);
+	assert_int_equal(lua_tick_scripts, 0);
+	assert_ptr_equal(lua_first_tick_script, NULL);
+	assert_ptr_equal(script.p_prev_next_tick, NULL);
+	assert_ptr_equal(script.next_tick, NULL);
+
+	/* Idle again: the fast path skips the tick entirely. */
+	unsigned int locks_after_removal = lua_lock_count;
+	unsigned int calls_after_removal = lua_tick_calls;
+	lua_tick(NULL, 1.0f);
+	assert_int_equal(lua_lock_count, locks_after_removal);
+	assert_int_equal(lua_tick_calls, calls_after_removal);
+
+	/* Second registration re-arms counter and list. */
+	harness_lua_register_tick(&script, NULL);
+	assert_int_equal(lua_tick_scripts, 1);
+	assert_ptr_equal(lua_first_tick_script, &script);
+	lua_tick(NULL, 1.0f);
+	assert_int_equal(lua_tick_calls, calls_after_removal + 1);
+
+	pthread_mutex_destroy(&script.mutex);
+}
+
+static void python_idle_to_registered_to_idle(void **state)
+{
+	(void)state;
+	struct obs_python_script script = {0};
+	script.tick = (PyObject *)1;
+
+	/* Idle: fast path, no locks, no calls. */
+	python_tick(NULL, 1.0f);
+	assert_int_equal(python_lock_count, 0);
+	assert_int_equal(python_tick_calls, 0);
+
+	/* Registration through the extracted production block arms the counter. */
+	harness_python_register_tick(&script, (PyObject *)1);
+	assert_int_equal(python_tick_scripts, 1);
+	assert_ptr_equal(python_first_tick_script, &script);
+	assert_ptr_equal(script.p_prev_next_tick, &python_first_tick_script);
+
+	/* The registered callback now fires through the real list walk. */
+	python_tick(NULL, 1.0f);
+	assert_int_equal(python_tick_calls, 1);
+
+	/* Removal through the extracted production block disarms it. */
+	harness_python_unregister_tick(&script);
+	assert_int_equal(python_tick_scripts, 0);
+	assert_ptr_equal(python_first_tick_script, NULL);
+	assert_ptr_equal(script.p_prev_next_tick, NULL);
+	assert_ptr_equal(script.next_tick, NULL);
+
+	/* Idle again: the fast path skips the tick entirely. */
+	unsigned int locks_after_removal = python_lock_count;
+	unsigned int calls_after_removal = python_tick_calls;
+	python_tick(NULL, 1.0f);
+	assert_int_equal(python_lock_count, locks_after_removal);
+	assert_int_equal(python_tick_calls, calls_after_removal);
+
+	/* Second registration re-arms counter and list. */
+	harness_python_register_tick(&script, (PyObject *)1);
+	assert_int_equal(python_tick_scripts, 1);
+	assert_ptr_equal(python_first_tick_script, &script);
+	python_tick(NULL, 1.0f);
+	assert_int_equal(python_tick_calls, calls_after_removal + 1);
+}
+
+static void lua_timer_idle_to_registered_to_idle(void **state)
+{
+	(void)state;
+	lua_timer_obj.next = NULL;
+	lua_timer_obj.p_prev_next = NULL;
+	lua_timer_obj.last_ts = 0;
+	lua_timer_obj.interval = 0;
+
+	/* Idle: fast path, no locks. */
+	lua_tick(NULL, 1.0f);
+	assert_int_equal(lua_lock_count, 0);
+
+	/* Timer registration through the extracted production function. */
+	lua_obs_timer_init(&lua_timer_obj);
+	assert_int_equal(lua_timers, 1);
+	assert_ptr_equal(lua_first_timer, &lua_timer_obj);
+
+	/* The tick now processes the timer. */
+	lua_cb.base.removed = false;
+	timer_call_count = 0;
+	lua_tick(NULL, 1.0f);
+	assert_int_equal(timer_call_count, 1);
+
+	/* Timer removal through the extracted production function. */
+	lua_obs_timer_remove(&lua_timer_obj);
+	assert_int_equal(lua_timers, 0);
+	assert_ptr_equal(lua_first_timer, NULL);
+
+	/* Idle again: the fast path skips the tick entirely. */
+	unsigned int locks_after_removal = lua_lock_count;
+	lua_tick(NULL, 1.0f);
+	assert_int_equal(lua_lock_count, locks_after_removal);
+
+	/* Second timer registration re-arms the counter. */
+	lua_obs_timer_init(&lua_timer_obj);
+	assert_int_equal(lua_timers, 1);
+	assert_ptr_equal(lua_first_timer, &lua_timer_obj);
+}
+
+static void python_timer_idle_to_registered_to_idle(void **state)
+{
+	(void)state;
+	python_timer_obj.next = NULL;
+	python_timer_obj.p_prev_next = NULL;
+	python_timer_obj.last_ts = 0;
+	python_timer_obj.interval = 0;
+
+	/* Idle: fast path, no locks. */
+	python_tick(NULL, 1.0f);
+	assert_int_equal(python_lock_count, 0);
+
+	/* Timer registration through the extracted production function. */
+	python_obs_timer_init(&python_timer_obj);
+	assert_int_equal(python_timers, 1);
+	assert_ptr_equal(python_first_timer, &python_timer_obj);
+
+	/* The tick now processes the timer. */
+	python_cb.base.removed = false;
+	timer_call_count = 0;
+	python_tick(NULL, 1.0f);
+	assert_int_equal(timer_call_count, 1);
+
+	/* Timer removal through the extracted production function. */
+	python_obs_timer_remove(&python_timer_obj);
+	assert_int_equal(python_timers, 0);
+	assert_ptr_equal(python_first_timer, NULL);
+
+	/* Idle again: the fast path skips the tick entirely. */
+	unsigned int locks_after_removal = python_lock_count;
+	python_tick(NULL, 1.0f);
+	assert_int_equal(python_lock_count, locks_after_removal);
+
+	/* Second timer registration re-arms the counter. */
+	python_obs_timer_init(&python_timer_obj);
+	assert_int_equal(python_timers, 1);
+	assert_ptr_equal(python_first_timer, &python_timer_obj);
+}
+
 int main(void)
 {
-	/* Atomic-load doubles are only referenced by the fixed implementation;
-	 * keep them defined for a reproducible RED. */
+	/* Atomic doubles are only referenced by the fixed implementation and the
+	 * extracted registration/removal blocks; keep them defined for a
+	 * reproducible RED. */
 	(void)lua_test_atomic_load;
 	(void)python_test_atomic_load;
+	(void)lua_test_atomic_inc;
+	(void)lua_test_atomic_dec;
+	(void)python_test_atomic_inc;
+	(void)python_test_atomic_dec;
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test_setup_teardown(lua_idle_ticks_take_no_locks, setup, teardown),
 		cmocka_unit_test_setup_teardown(python_idle_ticks_take_no_locks, setup, teardown),
@@ -372,6 +619,10 @@ int main(void)
 		cmocka_unit_test_setup_teardown(python_registered_tick_script_fires, setup, teardown),
 		cmocka_unit_test_setup_teardown(lua_registered_timer_fires, setup, teardown),
 		cmocka_unit_test_setup_teardown(python_registered_timer_fires, setup, teardown),
+		cmocka_unit_test_setup_teardown(lua_idle_to_registered_to_idle, setup, teardown),
+		cmocka_unit_test_setup_teardown(python_idle_to_registered_to_idle, setup, teardown),
+		cmocka_unit_test_setup_teardown(lua_timer_idle_to_registered_to_idle, setup, teardown),
+		cmocka_unit_test_setup_teardown(python_timer_idle_to_registered_to_idle, setup, teardown),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }
