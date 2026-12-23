@@ -5,7 +5,7 @@ struct nimotv_mem_struct {
 	size_t size;
 };
 
-static pthread_mutex_t nimotv_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t nimotv_mutex;
 static char *current_ingest = NULL;
 static time_t last_time = -1;
 

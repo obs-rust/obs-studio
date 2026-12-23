@@ -6,7 +6,7 @@ struct showroom_ingest_info {
 	struct showroom_ingest ingest;
 };
 
-static pthread_mutex_t showroom_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t showroom_mutex;
 static DARRAY(struct showroom_ingest_info) cur_ingests = {0};
 
 void init_showroom_data(void)
