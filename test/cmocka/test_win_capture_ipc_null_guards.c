@@ -27,14 +27,14 @@
 static int g_realloc_calls = 0;
 static int g_alloc_calls = 0;
 static int g_free_calls = 0;
-static void *g_last_freed = NULL;
+static bool g_freed_non_null = false;
 
 static void reset_counters(void)
 {
 	g_realloc_calls = 0;
 	g_alloc_calls = 0;
 	g_free_calls = 0;
-	g_last_freed = NULL;
+	g_freed_non_null = false;
 }
 
 static void *counting_realloc(void *ptr, size_t size)
@@ -67,7 +67,7 @@ static void *failing_alloc(size_t size)
 static void counting_free(void *ptr)
 {
 	g_free_calls++;
-	g_last_freed = ptr;
+	g_freed_non_null = (ptr != NULL);
 	free(ptr);
 }
 
@@ -296,7 +296,7 @@ static void test_inject_cmdline_rejects_truncation_and_frees_buffer(void **state
 	assert_null(cmd);
 	assert_int_equal(g_alloc_calls, 1);
 	assert_int_equal(g_free_calls, 1);
-	assert_non_null(g_last_freed);
+	assert_true(g_freed_non_null);
 
 	/* Zero capacity or byte-size overflow must bail out before calling alloc_fn. */
 	reset_counters();
