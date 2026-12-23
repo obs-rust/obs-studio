@@ -202,6 +202,39 @@ static void test_choice_in_an_open_dropdown_is_saved()
 	checkCount(host.target->currentIndex(), 2, "selected GPU after the next refresh");
 }
 
+/* The highlighted GPU disappears while the list is open, and the user still
+ * chooses it. `saved` is the config's GPU before that, `want` after it. */
+static void choose_a_removed_gpu(const char *saved, const char *want, int wantIndex)
+{
+	savedConfig = {true, saved, "copy_engine_raw"};
+	Host host(info(2, 10));
+	host.target->showPopup();
+	settle();
+	host.target->view()->setCurrentIndex(host.target->model()->index(2, 0));
+	host.Refresh(info(1, 50));
+	QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+	QApplication::sendEvent(host.target->view(), &enter);
+	settle();
+	check(!host.target->view()->isVisible(), "Enter closes the dropdown");
+	if (savedConfig.targetAdapterId != want) {
+		std::fprintf(stderr, "FAIL: saved GPU after choosing a removed one: got '%s', want '%s'\n",
+			     savedConfig.targetAdapterId.c_str(), want);
+		failures++;
+	}
+	check(savedConfig.policy == "copy_engine_raw", "the policy stays");
+	host.Refresh(info(1, 50));
+	checkCount(host.target->count(), 2, "items after the GPU disappeared");
+	checkCount(host.target->currentIndex(), wantIndex, "the shown GPU is the saved one");
+	check(host.target->currentData().toString().toStdString() == savedConfig.targetAdapterId,
+	      "the shown and the saved GPU agree");
+}
+
+static void test_a_removed_gpu_is_not_saved()
+{
+	choose_a_removed_gpu("", "", 0);
+	choose_a_removed_gpu("gpu1", "gpu1", 1);
+}
+
 static void test_new_gpus_and_config_are_shown()
 {
 	savedConfig = {true, "", "auto"};
@@ -250,6 +283,7 @@ int main(int argc, char **argv)
 	test_steady_refresh_keeps_the_items();
 	test_open_dropdown_keeps_the_highlight();
 	test_choice_in_an_open_dropdown_is_saved();
+	test_a_removed_gpu_is_not_saved();
 	test_new_gpus_and_config_are_shown();
 	test_log_keeps_selection_and_scroll();
 	if (failures) {
