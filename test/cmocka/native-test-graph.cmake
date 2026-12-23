@@ -712,16 +712,8 @@ function(_obs_test_graph_define_test test_graph name root)
       string(JSON key MEMBER "${test_graph}" tests "${name}" environment ${environment_index})
       string(JSON value GET "${test_graph}" tests "${name}" environment "${key}")
       _obs_test_graph_expand(value "${value}" "${root}" "${target}")
-      if(UNIX AND key STREQUAL "ASAN_OPTIONS")
-        # Preserve runner-provided ASAN_OPTIONS (e.g. verify_asan_link_order=0
-        # on Forge Dell runners where /etc/ld.so.preload loads libeatmydata;
-        # forge-ci/gh-runner#1778) instead of clobbering it with ENVIRONMENT.
-        string(REPLACE ";" "\\;" modification "${key}=path_list_append:${value}")
-        set_property(TEST "${name}" APPEND PROPERTY ENVIRONMENT_MODIFICATION "${modification}")
-      else()
-        string(REPLACE ";" "\\;" assignment "${key}=${value}")
-        set_property(TEST "${name}" APPEND PROPERTY ENVIRONMENT "${assignment}")
-      endif()
+      string(REPLACE ";" "\\;" assignment "${key}=${value}")
+      set_property(TEST "${name}" APPEND PROPERTY ENVIRONMENT "${assignment}")
     endforeach()
   endif()
   string(JSON path_kind ERROR_VARIABLE path_error TYPE "${test_graph}" tests "${name}" environment_path_prepend)
