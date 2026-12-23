@@ -26,6 +26,9 @@
 #include <util/platform.h>
 #include <util/serializer.h>
 
+/* The stubs pass pointers through uintptr_t (#7565). */
+_Static_assert(sizeof(uintptr_t) == sizeof(void *), "uintptr_t holds a pointer");
+
 /* ------------------------------------------------------------------------ */
 /* Stub encoders                                                            */
 
