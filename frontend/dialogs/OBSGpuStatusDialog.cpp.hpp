@@ -60,6 +60,49 @@ QLabel *MakeBadgeLabel(const QString &text, bool accent, QWidget *parent)
 	return badge;
 }
 
+struct ComboItem {
+	QString label;
+	QString data;
+};
+
+/* Shows `items` with `index` selected. Items that are already there stay, and a
+ * list that the user has open is left alone until the next refresh. */
+void SyncCombo(QComboBox *combo, const std::vector<ComboItem> &items, int index)
+{
+	if (combo->view()->isVisible()) {
+		return;
+	}
+	bool same = combo->count() == static_cast<int>(items.size());
+	for (int i = 0; same && i < combo->count(); i++) {
+		const auto &item = items[static_cast<std::size_t>(i)];
+		same = combo->itemText(i) == item.label && combo->itemData(i).toString() == item.data;
+	}
+	if (!same) {
+		combo->clear();
+		for (const auto &item : items) {
+			combo->addItem(item.label, item.data);
+		}
+	}
+	combo->setCurrentIndex(index);
+}
+
+/* The GPU to save for `chosen`. An open list can still offer a GPU that has
+ * gone: then the saved one stays if it is there, else auto (empty). */
+std::string PresentTarget(const GpuStatusViewModel::ReportModel &model, const std::string &chosen)
+{
+	const auto candidates = GpuStatusViewModel::SecondaryGpuCandidates(model);
+	const auto present = [&candidates](const std::string &id) {
+		return std::any_of(candidates.begin(), candidates.end(), [&id](const auto *gpu) {
+			return GpuStatusViewModel::EqualsAsciiCaseInsensitive(gpu->id, id);
+		});
+	};
+	if (chosen.empty() || present(chosen)) {
+		return chosen;
+	}
+	const std::string saved = GpuStatus::LoadOffloadConfig().targetAdapterId;
+	return present(saved) ? saved : std::string();
+}
+
 } // namespace
 
 OBSGpuStatusDialog::OBSGpuStatusDialog(QWidget *parent, QueryFn queryFnIn)
@@ -494,10 +537,7 @@ void OBSGpuStatusDialog::Refresh(const GpuStatus::Info &info)
 		causesBodyLabel->setText(html);
 	}
 
-	logCard->setVisible(plan.showLogSection);
-	if (plan.showLogSection) {
-		logTextEdit->setPlainText(info.logLines.join("\n"));
-	}
+	SyncLog(info.logLines, plan.showLogSection);
 
 	if (flameGraph) {
 		flameGraph->SetGpuPassTimersSupported(info.model.capabilities.gpuPassTimers);
@@ -509,6 +549,20 @@ void OBSGpuStatusDialog::Refresh(const GpuStatus::Info &info)
 		} else {
 			flameGraph->SetExternalGpuPercent(std::nullopt);
 		}
+	}
+}
+
+void OBSGpuStatusDialog::SyncLog(const QStringList &lines, bool visible)
+{
+	logCard->setVisible(visible);
+	if (!visible) {
+		return;
+	}
+	/* Setting the text drops the user's selection and scroll position. */
+	const QString log = lines.join("\n");
+	if (log != shownLog) {
+		shownLog = log;
+		logTextEdit->setPlainText(log);
 	}
 }
 
@@ -688,28 +742,34 @@ void OBSGpuStatusDialog::SyncOffloadControls(const GpuStatusViewModel::ReportMod
 	const auto cfg = GpuStatus::LoadOffloadConfig();
 	offloadEnableCheck->setChecked(cfg.enabled || model.crossAdapterTransfer.has_value());
 
-	offloadTargetCombo->clear();
-	offloadTargetCombo->addItem(QString::fromStdString(strings.offloadAutoTarget), QString());
+	std::vector<ComboItem> targets{{QString::fromStdString(strings.offloadAutoTarget), QString()}};
 	int targetIdx = 0;
 	for (const auto *gpu : GpuStatusViewModel::SecondaryGpuCandidates(model)) {
 		QString label = QString::fromStdString(gpu->name);
 		if (const std::string pill = GpuStatusViewModel::RolePill(gpu->role, strings); !pill.empty()) {
 			label += " [" + QString::fromStdString(pill) + "]";
 		}
-		offloadTargetCombo->addItem(label, QString::fromStdString(gpu->id));
+		targets.push_back({label, QString::fromStdString(gpu->id)});
 		if (!cfg.targetAdapterId.empty() &&
 		    GpuStatusViewModel::EqualsAsciiCaseInsensitive(gpu->id, cfg.targetAdapterId)) {
-			targetIdx = offloadTargetCombo->count() - 1;
+			targetIdx = static_cast<int>(targets.size()) - 1;
 		}
 	}
-	offloadTargetCombo->setCurrentIndex(targetIdx);
+	SyncCombo(offloadTargetCombo, targets, targetIdx);
 
-	offloadPolicyCombo->clear();
-	offloadPolicyCombo->addItem(QString::fromStdString(strings.offloadPolicyAuto), QString("auto"));
-	offloadPolicyCombo->addItem(QString::fromStdString(strings.offloadPolicyRaw), QString("copy_engine_raw"));
-	offloadPolicyCombo->addItem(QString::fromStdString(strings.offloadPolicyYuv), QString("pre_convert_yuv"));
-	int policyIdx = offloadPolicyCombo->findData(QString::fromStdString(cfg.policy));
-	offloadPolicyCombo->setCurrentIndex(policyIdx >= 0 ? policyIdx : 0);
+	const std::vector<ComboItem> policies{
+		{QString::fromStdString(strings.offloadPolicyAuto), "auto"},
+		{QString::fromStdString(strings.offloadPolicyRaw), "copy_engine_raw"},
+		{QString::fromStdString(strings.offloadPolicyYuv), "pre_convert_yuv"},
+	};
+	const QString savedPolicy = QString::fromStdString(cfg.policy);
+	int policyIdx = 0;
+	for (size_t i = 0; i < policies.size(); i++) {
+		if (policies[i].data == savedPolicy) {
+			policyIdx = static_cast<int>(i);
+		}
+	}
+	SyncCombo(offloadPolicyCombo, policies, policyIdx);
 
 	const bool controlsEnabled = offloadEnableCheck->isChecked();
 	offloadTargetCombo->setEnabled(controlsEnabled);
@@ -724,7 +784,7 @@ void OBSGpuStatusDialog::OnOffloadConfigChanged()
 	}
 	GpuStatusViewModel::OffloadConfig cfg;
 	cfg.enabled = offloadEnableCheck->isChecked();
-	cfg.targetAdapterId = offloadTargetCombo->currentData().toString().toStdString();
+	cfg.targetAdapterId = PresentTarget(lastInfo.model, offloadTargetCombo->currentData().toString().toStdString());
 	cfg.policy = offloadPolicyCombo->currentData().toString().toStdString();
 	if (cfg.policy.empty()) {
 		cfg.policy = "auto";

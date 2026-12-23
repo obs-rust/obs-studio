@@ -4238,6 +4238,8 @@ area.
 
 - **Lighter GPU flame graph.** The live GPU flame graph no longer makes the whole GPU window lay itself out again 10 times per second while its height stays the same, and it does no work while collapsed. Issue [#7456](https://github.com/obs-rust/obs-studio/issues/7456).
 
+- **GPU window keeps your choice and selection.** The GPU status window refreshes once per second. A refresh no longer resets the split-GPU dropdowns while one is open, which could save a different GPU than the one you highlighted, and it no longer clears the text you selected in the log excerpt. *All platforms*, 2026-12-23. Issue [#7456](https://github.com/obs-rust/obs-studio/issues/7456).
+
 - **Typed control client and probe** (#4457): fluent Rust socket client and
   `ci/vcam_av_sync.py --transport mcp` with automatic fallback when the websocket
   service is absent, bounded capture shutdown, typed waits and probe cleanup.

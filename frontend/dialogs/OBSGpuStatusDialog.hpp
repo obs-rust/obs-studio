@@ -84,6 +84,7 @@ private:
 	void RebuildTopConsumers(const GpuStatusViewModel::ReportModel &model,
 				 const GpuStatusViewModel::Strings &strings,
 				 const GpuStatusViewModel::DialogVisibilityPlan &plan);
+	void SyncLog(const QStringList &lines, bool visible);
 	void ClearLayout(QVBoxLayout *layout);
 
 	QueryFn queryFn;
@@ -132,6 +133,7 @@ private:
 
 	QFrame *logCard = nullptr;
 	QPlainTextEdit *logTextEdit = nullptr;
+	QString shownLog;
 
 	QPushButton *copyDiagnosticsButton = nullptr;
 	QPushButton *closeButton = nullptr;
