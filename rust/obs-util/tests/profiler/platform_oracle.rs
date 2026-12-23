@@ -96,6 +96,11 @@ fn run_captured(op: &Op) -> (Outcome, String) {
             assert_eq!(libc::dup2(fd, 2), 2, "stderr redirect failed");
             libc::close(fd);
 
+            // An expected abort leaves no core. A limit of 0 is not enough:
+            // the kernel ignores it when `core_pattern` is a pipe.
+            #[cfg(target_os = "linux")]
+            libc::prctl(libc::PR_SET_DUMPABLE, 0);
+
             /* if this returns, the oracle did not stop the process */
             child_body(op);
             libc::_exit(0);
