@@ -3421,6 +3421,12 @@ area.
 
 ### Stability
 
+- **Signed downloads from servers with LF-only headers.** The update and
+  What's New checks no longer read past an empty header line, which aborted
+  OBS builds with standard-library assertions on (common in distribution
+  packages) when a server ended its headers with a bare line feed. Same
+  report upstream as obsproject/obs-studio PR 14366. *All*, pending merge.
+  Issue [#7569](https://github.com/obs-rust/obs-studio/issues/7569).
 - **Showing a Media Source right after switching it to a taller video.** A
   Media Source with "Restart playback when source becomes active" whose
   file changes to a taller video and that is shown at once (for example
