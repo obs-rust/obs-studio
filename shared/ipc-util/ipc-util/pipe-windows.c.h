@@ -88,20 +88,12 @@ static inline bool ipc_pipe_internal_create_pipe(ipc_pipe_server_t *pipe, const 
 
 static inline void ipc_pipe_internal_ensure_capacity(ipc_pipe_server_t *pipe, size_t new_size)
 {
-	if (pipe->capacity >= new_size) {
-		return;
-	}
-
-	pipe->read_data = realloc(pipe->read_data, new_size);
-	pipe->capacity = new_size;
+	(void)ipc_pipe_buffer_ensure_capacity(&pipe->read_data, &pipe->capacity, new_size);
 }
 
 static inline void ipc_pipe_internal_append_bytes(ipc_pipe_server_t *pipe, uint8_t *bytes, size_t size)
 {
-	size_t new_size = pipe->size + size;
-	ipc_pipe_internal_ensure_capacity(pipe, new_size);
-	memcpy(pipe->read_data + pipe->size, bytes, size);
-	pipe->size = new_size;
+	(void)ipc_pipe_buffer_append_bytes(&pipe->read_data, &pipe->size, &pipe->capacity, bytes, size);
 }
 
 static inline bool ipc_pipe_internal_io_pending(void)

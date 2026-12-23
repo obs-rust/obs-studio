@@ -869,7 +869,7 @@ static inline bool hook_direct(struct game_capture *gc, const char *hook_path_re
 
 static inline bool create_inject_process(struct game_capture *gc, const char *inject_path, const char *hook_dll)
 {
-	wchar_t *command_line_w = malloc(4096 * sizeof(wchar_t));
+	wchar_t *command_line_w;
 	wchar_t *inject_path_w;
 	wchar_t *hook_dll_w;
 	bool anti_cheat = use_anticheat(gc);
@@ -888,8 +888,8 @@ static inline bool create_inject_process(struct game_capture *gc, const char *in
 
 	si.cb = sizeof(si);
 
-	swprintf(command_line_w, 4096, L"\"%s\" \"%s\" %lu %lu", inject_path_w, hook_dll_w, (unsigned long)anti_cheat,
-		 anti_cheat ? gc->thread_id : gc->process_id);
+	command_line_w = obs_gc_build_inject_command_line(inject_path_w, hook_dll_w, anti_cheat,
+							  anti_cheat ? gc->thread_id : gc->process_id);
 
 	success = !!CreateProcessW(inject_path_w, command_line_w, NULL, NULL, false, CREATE_NO_WINDOW, NULL, NULL, &si,
 				   &pi);
