@@ -2539,7 +2539,10 @@ fn premature_prune_zero_timebase_den_uses_zero_duration() {
     v.den = 0;
 
     // No audio encoders: diff == 0, duration_usec == 0 -> Keep (c_value 0).
-    assert_eq!(premature_prune(&[v.clone()], 0, |_| None, |_| 0), Prune::Keep);
+    assert_eq!(
+        premature_prune(&[v.clone()], 0, |_| None, |_| 0),
+        Prune::Keep
+    );
 
     // Single audio track at the same dts_usec: diff == 0 <= 0 -> Keep.
     let mut a_same = audio_packet(0, 0, T, 2);
