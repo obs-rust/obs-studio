@@ -22,6 +22,28 @@
 
 #define assert_ok(expr) assert_true(SUCCEEDED(expr))
 
+/* NULL on hosts without DXGI, such as headless Wine; the tests then skip. */
+static IDXGIFactory1 *factory;
+
+static int open_dxgi(void **state)
+{
+	(void)state;
+	const HRESULT hr = CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory);
+	if (FAILED(hr)) {
+		factory = NULL;
+		print_message("no DXGI factory (0x%08lx), skipping the GPU tests\n", (unsigned long)hr);
+	}
+	return 0;
+}
+
+static int close_dxgi(void **state)
+{
+	(void)state;
+	if (factory)
+		IDXGIFactory1_Release(factory);
+	return 0;
+}
+
 static void make_device(IDXGIAdapter *adapter, ID3D11Device **device, ID3D11DeviceContext **context)
 {
 	assert_ok(D3D11CreateDevice(adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_WARP, NULL, 0, NULL, 0,
@@ -40,10 +62,11 @@ static void pop_wait(struct nvenc_d3d11_staging *st, ID3D11DeviceContext *ctx, I
 
 static void round_trip(DXGI_FORMAT format, size_t bytes_per_sample)
 {
-	IDXGIFactory1 *factory;
+	if (!factory)
+		skip();
+
 	IDXGIAdapter *adapters[2] = {NULL, NULL};
 	size_t found = 0;
-	assert_ok(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory));
 	IDXGIAdapter *cand;
 	for (UINT i = 0; found < 2 && IDXGIFactory1_EnumAdapters(factory, i, &cand) == S_OK; i++) {
 		DXGI_ADAPTER_DESC desc;
@@ -130,7 +153,6 @@ static void round_trip(DXGI_FORMAT format, size_t bytes_per_sample)
 	ID3D11Device_Release(render);
 	for (size_t i = 0; i < found; i++)
 		IDXGIAdapter_Release(adapters[i]);
-	IDXGIFactory1_Release(factory);
 }
 
 static void nv12_frame_survives(void **state)
@@ -150,10 +172,11 @@ static void p010_frame_survives(void **state)
 static void busy_gpu_never_blocks_or_reorders(void **state)
 {
 	(void)state;
+	if (!factory)
+		skip();
+
 	struct nvenc_d3d11_staging st = {0};
-	IDXGIFactory1 *factory;
 	IDXGIAdapter *adapter;
-	assert_ok(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory));
 	assert_ok(IDXGIFactory1_EnumAdapters(factory, 0, &adapter));
 	make_device(adapter, &st.device, &st.context);
 
@@ -223,7 +246,6 @@ static void busy_gpu_never_blocks_or_reorders(void **state)
 		ID3D11Texture2D_Release(inputs[i]);
 	nvenc_d3d11_staging_free(&st);
 	IDXGIAdapter_Release(adapter);
-	IDXGIFactory1_Release(factory);
 }
 
 int main(void)
@@ -233,5 +255,5 @@ int main(void)
 		cmocka_unit_test(p010_frame_survives),
 		cmocka_unit_test(busy_gpu_never_blocks_or_reorders),
 	};
-	return cmocka_run_group_tests(tests, NULL, NULL);
+	return cmocka_run_group_tests(tests, open_dxgi, close_dxgi);
 }

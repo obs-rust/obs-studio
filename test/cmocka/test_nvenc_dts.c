@@ -13,7 +13,7 @@
 #define MAX_FRAMES 64
 
 /* pts: accepted frames in display order. order: display index of each packet. */
-static void check(const int64_t *pts, const size_t *order, size_t count, int bframes, uint32_t timebase_num,
+static void check(const int64_t *pts, const size_t *order, size_t count, int bframes, int32_t timebase_num,
 		  int64_t *dts)
 {
 	struct deque list = {0};

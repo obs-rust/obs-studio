@@ -8,7 +8,7 @@
  * first pts; packet n then takes the pts of frame n - lead, which was submitted
  * no later than the packet's own frame. Subtracting a fixed delay instead would
  * pass the pts of B-frames that come before a gap left by dropped frames. */
-static inline int64_t nvenc_next_dts(struct deque *pts_list, int *lead, uint32_t timebase_num)
+static inline int64_t nvenc_next_dts(struct deque *pts_list, int *lead, int32_t timebase_num)
 {
 	int64_t dts;
 	if (*lead > 0) {
