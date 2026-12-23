@@ -301,6 +301,7 @@ pub(super) fn dump_data_with(
     let mut writer = Writer {
         out: Vec::with_capacity(len_hint),
         items: Vec::new(),
+        names: Vec::new(),
         elements: Vec::new(),
         real: Real(ptr::null_mut()),
         pretty,
@@ -315,6 +316,8 @@ struct Writer<F> {
     out: Vec<u8>,
     /// The members of the open objects, outermost first.
     items: Vec<DumpItem>,
+    /// The names of `items`, one after the other.
+    names: Vec<u8>,
     /// The elements of the open arrays, outermost first.
     elements: Vec<Data>,
     real: Real,
@@ -326,14 +329,15 @@ struct Writer<F> {
 impl<F: FnMut()> Writer<F> {
     fn object(&mut self, data: &Data, depth: usize) -> Option<()> {
         let start = self.items.len();
-        data.push_dump_items(self.with_defaults, &mut self.items);
+        let names_start = self.names.len();
+        data.push_dump_items(self.with_defaults, &mut self.items, &mut self.names);
         let end = self.items.len();
         (self.after_snapshot)();
         self.out.push(b'{');
         for i in start..end {
             self.before_child(i == start, depth);
             let item = self.items.get_mut(i)?;
-            write_string(&mut self.out, item.name())?;
+            write_string(&mut self.out, self.names.get(item.name.clone())?)?;
             // Taken, so the item list is free for the members of a child.
             let value = std::mem::replace(&mut item.value, DumpValue::Bool(false));
             self.out
@@ -341,6 +345,7 @@ impl<F: FnMut()> Writer<F> {
             self.value(&value, depth + 1)?;
         }
         self.items.truncate(start);
+        self.names.truncate(names_start);
         self.close(b'}', start == end, depth);
         Some(())
     }

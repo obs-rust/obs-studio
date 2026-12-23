@@ -1894,10 +1894,17 @@ impl Data {
         inner.json = text;
     }
 
-    /// Adds the members that a dump writes to `out`, as they are now. The
-    /// texts and children are shared, not copied, and no lock is held after
-    /// this: a child can be this object's parent in another thread's call.
-    pub(crate) fn push_dump_items(&self, with_defaults: bool, out: &mut Vec<DumpItem>) {
+    /// Adds the members that a dump writes to `out`, as they are now, and
+    /// their names to `names`. The texts and children are shared, not copied,
+    /// and no lock is held after this: a child can be this object's parent in
+    /// another thread's call. The items are not kept: `obs_data_item_release`
+    /// tells its caller whether that was the last reference.
+    pub(crate) fn push_dump_items(
+        &self,
+        with_defaults: bool,
+        out: &mut Vec<DumpItem>,
+        names: &mut Vec<u8>,
+    ) {
         for node in &self.inner.borrow().items {
             let item = node.borrow();
             if !with_defaults && item.user.is_none() {
@@ -1925,8 +1932,10 @@ impl Data {
                 Type::Object => DumpValue::Object(item.user_obj()),
                 Type::Array => DumpValue::Array(item.user_array()),
             };
+            let start = names.len();
+            names.extend_from_slice(node.name.bytes());
             out.push(DumpItem {
-                node: Arc::clone(node),
+                name: start..names.len(),
                 value,
             });
         }
@@ -1941,14 +1950,9 @@ impl Default for Data {
 
 /// A member of an object that is being dumped.
 pub(crate) struct DumpItem {
-    node: Arc<ItemNode>,
+    /// Where its name is in the dump's names.
+    pub(crate) name: std::ops::Range<usize>,
     pub(crate) value: DumpValue,
-}
-
-impl DumpItem {
-    pub(crate) fn name(&self) -> &[u8] {
-        self.node.name.bytes()
-    }
 }
 
 pub(crate) enum DumpValue {
