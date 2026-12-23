@@ -89,6 +89,7 @@ OBS_STUDIO = re.compile(r"(?:^|[\s/])frontend/CMakeFiles/obs-studio\.dir/")
 WARNING = re.compile(
     r"^(?P<path>[^\s:][^:]*):(?P<line>\d+):(?P<col>\d+): warning: (?P<message>.*) \[(?P<check>[\w.,-]+)\]$"
 )
+TIDY_VERSION = re.compile(r"\bLLVM version (\S+)")
 NULL_SHA = "0" * 40
 # Seconds for one group, and for all of clang-tidy: what is not started by
 # then is listed as not run.
@@ -474,13 +475,25 @@ def problems(outcomes: list[tuple[str, str]]) -> str:
     return "; ".join(f"{name}: {problem}" for name, problem in outcomes if problem)
 
 
+def tidy_version(runner: Runner, exe: str) -> str:
+    """The version the executable reports, not the pin: an older
+    clang-tidy words some checks differently, and its keys must not be
+    judged against the pinned baseline (#7572)."""
+    try:
+        out = runner([exe, "--version"], 30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return "version unknown"
+    match = TIDY_VERSION.search(out or "")
+    return match[1] if match else "version unknown"
+
+
 def tidy(report: Report, runner: Runner, entries: list[dict], src: Path, changed: set[str], jobs: int,
          deadline: float) -> ToolResult:
-    version = CLANG_TIDY.split("==")[1]
     exe = uvx_tool(runner, CLANG_TIDY, "clang-tidy")
     if exe is None:
         report(f"clang-tidy: {CLANG_TIDY} is not available through uvx; skipped")
-        return ToolResult("clang-tidy", version, [], False, "not available")
+        return ToolResult("clang-tidy", CLANG_TIDY.split("==")[1], [], False, "not available")
+    version = tidy_version(runner, exe)
     start = time.monotonic()
     outcomes, findings = run_groups(runner, tidy_command, parse_tidy, exe, src, entries, jobs, deadline)
     summarize(report, "clang-tidy", f"clang-tidy {version}", outcomes, findings, changed,
