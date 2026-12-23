@@ -869,9 +869,9 @@ static inline bool hook_direct(struct game_capture *gc, const char *hook_path_re
 
 static inline bool create_inject_process(struct game_capture *gc, const char *inject_path, const char *hook_dll)
 {
-	wchar_t *command_line_w = malloc(4096 * sizeof(wchar_t));
-	wchar_t *inject_path_w;
-	wchar_t *hook_dll_w;
+	wchar_t *command_line_w = NULL;
+	wchar_t *inject_path_w = NULL;
+	wchar_t *hook_dll_w = NULL;
 	bool anti_cheat = use_anticheat(gc);
 	PROCESS_INFORMATION pi = {0};
 	STARTUPINFO si = {0};
@@ -886,10 +886,19 @@ static inline bool create_inject_process(struct game_capture *gc, const char *in
 	bfree(abs_inject_path);
 	bfree(abs_hook_dll);
 
-	si.cb = sizeof(si);
+	if (!inject_path_w || !hook_dll_w) {
+		warn("Failed to convert inject helper paths");
+		goto cleanup;
+	}
 
-	swprintf(command_line_w, 4096, L"\"%s\" \"%s\" %lu %lu", inject_path_w, hook_dll_w, (unsigned long)anti_cheat,
-		 anti_cheat ? gc->thread_id : gc->process_id);
+	command_line_w = obs_gc_build_inject_command_line(inject_path_w, hook_dll_w, anti_cheat,
+							  anti_cheat ? gc->thread_id : gc->process_id);
+	if (!command_line_w) {
+		warn("Failed to build inject helper command line");
+		goto cleanup;
+	}
+
+	si.cb = sizeof(si);
 
 	success = !!CreateProcessW(inject_path_w, command_line_w, NULL, NULL, false, CREATE_NO_WINDOW, NULL, NULL, &si,
 				   &pi);
@@ -900,6 +909,7 @@ static inline bool create_inject_process(struct game_capture *gc, const char *in
 		warn("Failed to create inject helper process: %lu", GetLastError());
 	}
 
+cleanup:
 	free(command_line_w);
 	bfree(inject_path_w);
 	bfree(hook_dll_w);

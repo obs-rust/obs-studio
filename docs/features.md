@@ -3977,6 +3977,12 @@ area.
   `obs_source_filter_set_index()` with an index past the last filter:
   such a move is ignored. *All*, pending merge. Issue
   [#6511](https://github.com/obs-rust/obs-studio/issues/6511).
+- Windows Game Capture no longer crashes if converting or formatting the
+  inject-helper paths or allocating its command line fails, or if growing
+  the IPC log-pipe read buffer runs out of memory: both paths now bail out
+  cleanly without dereferencing NULL or leaking buffers. *Windows*, pending
+  merge. Issues [#7540](https://github.com/obs-rust/obs-studio/issues/7540),
+  [#7541](https://github.com/obs-rust/obs-studio/issues/7541).
 
 ### Security hardening
 

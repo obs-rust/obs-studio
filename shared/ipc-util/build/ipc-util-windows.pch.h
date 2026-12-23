@@ -7,3 +7,4 @@
 
 /* ipc-util/pipe-windows.c */
 #include "ipc-util/pipe.h"
+#include "ipc-util/pipe-buffer.h"
