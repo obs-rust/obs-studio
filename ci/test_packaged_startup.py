@@ -1004,3 +1004,31 @@ class PackagedMcpTest(unittest.TestCase):
         source = (ROOT / "test/packaged-startup.py").read_text(encoding="utf-8")
         self.assertIn("seed_mcp_settings(config", source)
         self.assertIn("check_running_mcp(", source)
+
+    def test_windows_launch_working_directory_is_outside_install_tree(self):
+        # Regression test for #7603: launching obs64.exe from outside bin/64bit
+        # (e.g. C:\Windows\System32 under UAC Run as administrator) must be
+        # exercised rather than masked with cwd=app.parent.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            install_root = root / "OBS-Studio-Rust"
+            app = install_root / "bin/64bit/obs64.exe"
+            app.parent.mkdir(parents=True)
+            app.write_text("exe", encoding="utf-8")
+            launch_cwd = root / "unrelated-cwd"
+            launch_cwd.mkdir()
+
+            resolved = smoke.launch_working_directory(app, "windows", launch_cwd)
+            self.assertEqual(resolved, launch_cwd)
+            self.assertNotEqual(resolved, app.parent)
+            self.assertFalse(resolved.is_relative_to(install_root))
+
+            macos_app = root / "OBS-Studio-Rust.app/Contents/MacOS/OBS-Studio-Rust"
+            self.assertEqual(
+                smoke.launch_working_directory(macos_app, "macos", launch_cwd),
+                macos_app.parent,
+            )
+
+        source = (ROOT / "test/packaged-startup.py").read_text(encoding="utf-8")
+        self.assertIn("launch_working_directory(", source)
+        self.assertNotIn("subprocess.Popen(command, cwd=app.parent)", source)
