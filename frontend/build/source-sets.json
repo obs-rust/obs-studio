@@ -7,7 +7,8 @@
     "OBSApp.hpp",
     "build/frontend.app+.hpp.cpp",
     "ui-config.h",
-    "utility/config-dir-private.h"
+    "utility/config-dir-private.h",
+    "utility/ModuleLoadLogCapture.hpp"
   ],
   "BROWSERPANELS": [
     "build/frontend.browserpanels+.hpp.cpp",

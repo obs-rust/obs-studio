@@ -51,7 +51,9 @@ extern "C" {
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 /* ---- frontend stand-ins ------------------------------------------------- */
@@ -119,6 +121,7 @@ static log_handler_t active_log_handler;
 static void *active_log_param;
 static std::vector<std::string> fake_loader_log_lines;
 static std::vector<std::string> fake_loader_failures;
+static std::function<void()> fake_loader_action;
 
 extern "C" {
 void base_get_log_handler(log_handler_t *handler, void **param)
@@ -152,8 +155,12 @@ void blog(int level, const char *format, ...)
 
 void obs_load_plugins(obs_runtime_module_info *, obs_module_failure_info *error)
 {
-	for (const std::string &line : fake_loader_log_lines) {
-		blog(LOG_WARNING, "%s", line.c_str());
+	if (fake_loader_action) {
+		fake_loader_action();
+	} else {
+		for (const std::string &line : fake_loader_log_lines) {
+			blog(LOG_WARNING, "%s", line.c_str());
+		}
 	}
 
 	error->count = fake_loader_failures.size();
@@ -480,7 +487,9 @@ static int setup(void **)
 	fake_modules.clear();
 	fake_loader_log_lines.clear();
 	fake_loader_failures.clear();
+	fake_loader_action = nullptr;
 	base_set_log_handler(nullptr, nullptr);
+	(void)moduleLoadLogCaptureFinish();
 	plugin_load_result = PluginManager::State::Success;
 	plugin_load_calls = 0;
 	return 0;
@@ -640,6 +649,7 @@ static void chained_log_handler(int, const char *format, va_list args, void *)
 {
 	char formatted[4096];
 	vsnprintf(formatted, sizeof(formatted), format, args);
+	moduleLoadLogCaptureObserve(formatted);
 	chained_log_lines.emplace_back(formatted);
 }
 
@@ -731,6 +741,97 @@ static void loader_errors_for_other_modules_are_not_attributed(void **)
 	assert_true(module_load_diagnostic("bad-plugin", lines).empty());
 }
 
+static void exact_binary_names_win_over_lib_aliases(void **)
+{
+	const std::vector<std::string> lines{
+		"os_dlopen(/plugins/libbad-plugin.so->/plugins/libbad-plugin.so): alias error\n",
+		"os_dlopen(/plugins/bad-plugin.so->/plugins/bad-plugin.so): exact error\n",
+	};
+
+	const std::string detail = module_load_diagnostic("bad-plugin", lines);
+	assert_string_equal(detail.c_str(), "exact error");
+}
+
+static void ancestor_directories_do_not_match_module_names(void **)
+{
+	const std::vector<std::string> lines{
+		"os_dlopen(/config/obs-studio/plugins/other/other.so->"
+		"/config/obs-studio/plugins/other/other.so): other error\n",
+	};
+
+	assert_true(module_load_diagnostic("plugins", lines).empty());
+}
+
+static void apostrophes_do_not_break_windows_paths(void **)
+{
+	const std::vector<std::string> lines{
+		"LoadLibrary failed for 'C:\\Users\\O'Brien\\obs-plugins\\win-plugin.dll': "
+		"The specified module could not be found. (126)",
+	};
+
+	const std::string detail = module_load_diagnostic("win-plugin", lines);
+	assert_string_equal(detail.c_str(), "The specified module could not be found. (126)");
+}
+
+static void apostrophes_do_not_break_module_open_paths(void **)
+{
+	const std::vector<std::string> lines{
+		"Failed to load module file '/home/o'brien/plugins/legacy-plugin.so', not an OBS plugin",
+	};
+
+	const std::string detail = module_load_diagnostic("legacy-plugin", lines);
+	assert_string_equal(detail.c_str(), "not an OBS plugin");
+}
+
+static void concurrent_logging_is_forwarded_once_without_cross_thread_capture(void **)
+{
+	chained_log_lines.clear();
+	base_set_log_handler(chained_log_handler, nullptr);
+	fake_loader_action = [] {
+		blog(LOG_WARNING, "%s", "os_dlopen(/plugins/bad-plugin.so->/plugins/bad-plugin.so): main error\n");
+		std::thread worker([] {
+			blog(LOG_WARNING, "%s",
+			     "os_dlopen(/plugins/other-plugin.so->/plugins/other-plugin.so): concurrent error\n");
+			blog(LOG_WARNING, "%s", "ordinary concurrent log");
+		});
+		worker.join();
+	};
+	fake_loader_failures = {"bad-plugin"};
+
+	obs_runtime_module_info info = {};
+	ModuleFailureList failures;
+	assert_int_equal(loadPluginsByInfo(info, failures), 1);
+	assert_int_equal(failures.size(), 1);
+	assert_string_equal(failures[0].error.c_str(), "main error");
+	assert_int_equal(chained_log_lines.size(), 3);
+	for (const std::string &line : chained_log_lines) {
+		assert_int_equal(std::count(chained_log_lines.begin(), chained_log_lines.end(), line), 1);
+	}
+}
+
+static void diagnostics_do_not_cross_load_batches(void **)
+{
+	chained_log_lines.clear();
+	base_set_log_handler(chained_log_handler, nullptr);
+	obs_runtime_module_info info = {};
+
+	fake_loader_log_lines = {
+		"os_dlopen(/plugins/bad-plugin.so->/plugins/bad-plugin.so): first error\n",
+	};
+	fake_loader_failures = {"bad-plugin"};
+	ModuleFailureList firstFailures;
+	assert_int_equal(loadPluginsByInfo(info, firstFailures), 1);
+	assert_string_equal(firstFailures[0].error.c_str(), "first error");
+
+	fake_loader_log_lines = {
+		"os_dlopen(/plugins/other-plugin.so->/plugins/other-plugin.so): second error\n",
+	};
+	fake_loader_failures = {"other-plugin"};
+	ModuleFailureList secondFailures;
+	assert_int_equal(loadPluginsByInfo(info, secondFailures), 1);
+	assert_string_equal(secondFailures[0].error.c_str(), "second error");
+}
+
 static void failed_module_row_shows_the_load_error(void **)
 {
 	const std::string error = "libQt6WebEngineWidgets.so.6: cannot open shared object file";
@@ -766,6 +867,13 @@ int main(int argc, char **argv)
 		cmocka_unit_test_setup_teardown(unknown_module_open_failure_is_attributed_to_the_failed_module, setup,
 						teardown),
 		cmocka_unit_test_setup_teardown(loader_errors_for_other_modules_are_not_attributed, setup, teardown),
+		cmocka_unit_test_setup_teardown(exact_binary_names_win_over_lib_aliases, setup, teardown),
+		cmocka_unit_test_setup_teardown(ancestor_directories_do_not_match_module_names, setup, teardown),
+		cmocka_unit_test_setup_teardown(apostrophes_do_not_break_windows_paths, setup, teardown),
+		cmocka_unit_test_setup_teardown(apostrophes_do_not_break_module_open_paths, setup, teardown),
+		cmocka_unit_test_setup_teardown(concurrent_logging_is_forwarded_once_without_cross_thread_capture,
+						setup, teardown),
+		cmocka_unit_test_setup_teardown(diagnostics_do_not_cross_load_batches, setup, teardown),
 		cmocka_unit_test_setup_teardown(failed_module_row_shows_the_load_error, setup, teardown),
 	};
 
