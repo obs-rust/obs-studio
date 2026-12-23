@@ -3,7 +3,7 @@
 //!
 //! An unforced stop that finds a stop already in progress returns before
 //! any side effect. Otherwise the output is unpaused and its stopping event
-//! reset; a reconnect wait is told to stop and its thread joined when it
+//! reset, unless the look found it already reset (#7577); a reconnect wait is told to stop and its thread joined when it
 //! runs. The route is the [`plan`](crate::output_stop::plan) on the flags
 //! read there: a forced stop of a delayed output ends the delay and its
 //! capture first, and the plugin's stop runs only with plugin data and
@@ -158,6 +158,7 @@ pub fn actual_stop<O: Output>(output: &mut O, force: bool, ts: u64) {
 /// not undone.
 pub fn shutdown_stop<O: Output>(output: &mut O) {
     if output.begin_stop() {
+        output.join_end_capture();
         let was_stopping = output.stopping();
         if was_stopping || output.active() || output.reconnecting() {
             stop_seen(output, true, 0, was_stopping);
@@ -199,7 +200,9 @@ fn stop_seen<O: Output>(output: &mut O, force: bool, ts: u64, was_stopping: bool
     }
 
     output.unpause();
-    output.reset_stopping();
+    if !was_stopping {
+        output.reset_stopping();
+    }
 
     let was_reconnecting = output.reconnecting() && !output.delay_active();
     if output.reconnecting() {
