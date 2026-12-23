@@ -499,6 +499,7 @@ test_rtmp_error
 test_rtmp_ring_audio_bitrate
 test_rtmps_cert_no_fallback
 test_rtmp_send_thread_leak
+test_rtmp_services_ingest_cache
 test_rtmps_fallback_warning
 test_rtmps_nanostream
 test_rtmps_restream
