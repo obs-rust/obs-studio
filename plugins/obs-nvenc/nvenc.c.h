@@ -300,7 +300,6 @@ static bool init_encoder_base(struct nvenc_data *enc, obs_data_t *settings)
 
 	config->gopLength = gop_size;
 	config->frameIntervalP = gop_size == 1 ? 0 : (int32_t)enc->props.bf + 1;
-	enc->dts_lead = enc->codec == CODEC_AV1 ? 0 : (int)enc->props.bf;
 
 	/* lookahead */
 
