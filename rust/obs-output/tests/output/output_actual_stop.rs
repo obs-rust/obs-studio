@@ -3,8 +3,9 @@
 //! order of every read and write and the routes after the plugin's stop
 //! (#3739, #3799), and the one-stop-at-a-time guard (#6491), whose pending
 //! forced stop is dropped once the stop before it finished (#6678), but not
-//! while the output is still active (#6682).
-use obs_output::output_actual_stop::{Output, actual_stop};
+//! while the output is still active (#6682), and the shutdown stop that
+//! asks under the guard whether anything is left to stop (#7577).
+use obs_output::output_actual_stop::{Output, actual_stop, shutdown_stop};
 use obs_output::output_slots::MAX_OUTPUT_VIDEO_ENCODERS;
 
 /// `OBS_OUTPUT_SUCCESS`, `OBS_OUTPUT_ERROR`, `OBS_OUTPUT_DISCONNECTED`.
@@ -844,4 +845,95 @@ fn forced_stop_after_a_stop_that_kept_the_delay_runs() {
     assert!(!o.stopping);
     assert!(!o.stop_running);
     assert!(!o.forced_pending);
+}
+
+/// #7577: the shutdown stop of an output with nothing left to end (a stop
+/// that finished between `obs_shutdown()`'s look and the take) asks under
+/// the guard and leaves the stopping event alone.
+#[test]
+fn shutdown_stop_of_a_stopped_output_does_nothing() {
+    let mut o = Model::new().with_keyframe_groups(2);
+    shutdown_stop(&mut o);
+    assert_eq!(o.guard, [Guard::Begin, Guard::End]);
+    assert_eq!(o.calls, [Call::Stopping, Call::Active, Call::Reconnecting]);
+    assert!(!o.stopping);
+    assert_eq!(o.keyframe_groups, 2);
+    assert!(!o.stop_running);
+}
+
+/// #7577: an active output gets the forced stop its destroy would give it.
+#[test]
+fn shutdown_stop_of_an_active_output_forces_its_stop() {
+    let mut o = Model::new();
+    o.active = true;
+    o.data_active = true;
+    o.delivered_packet = true;
+    shutdown_stop(&mut o);
+    assert_eq!(o.guard, [Guard::Begin, Guard::End]);
+    assert_eq!(o.calls[..3], [Call::Stopping, Call::Active, Call::Stopping]);
+    let stops = o.plugin_stops();
+    assert_eq!(stops.len(), 1);
+    assert!(matches!(stops[0], Call::PluginStop(0, ..)));
+    assert!(!o.stop_running);
+}
+
+/// #7577: an output that is already stopping (a replay buffer waiting for
+/// its next packet) is forced too, as its destroy would.
+#[test]
+fn shutdown_stop_of_a_stopping_output_forces_its_stop() {
+    let mut o = Model::new();
+    o.stopping = true;
+    shutdown_stop(&mut o);
+    assert_eq!(o.calls[..2], [Call::Stopping, Call::Stopping]);
+    assert!(o.calls.contains(&Call::ResetStopping));
+    assert_eq!(o.guard, [Guard::Begin, Guard::End]);
+}
+
+/// #7577: an output waiting to reconnect has its reconnect wait stopped and
+/// its thread joined.
+#[test]
+fn shutdown_stop_of_a_reconnecting_output_ends_the_wait() {
+    let mut o = Model::new();
+    o.reconnecting = true;
+    o.reconnect_thread = true;
+    shutdown_stop(&mut o);
+    assert_eq!(
+        o.calls[..3],
+        [Call::Stopping, Call::Active, Call::Reconnecting]
+    );
+    assert!(o.reconnect_stop_signalled);
+    assert!(o.joined);
+    assert_eq!(o.stop_signals, [SUCCESS]);
+    assert!(!o.stopping);
+}
+
+/// #7577: a shutdown stop while another stop runs marks itself pending for
+/// that stop, which asks again whether anything is left (#6678).
+#[test]
+fn shutdown_stop_while_one_runs_is_left_to_it() {
+    let mut o = Model::new();
+    o.active = true;
+    o.stop_running = true;
+    shutdown_stop(&mut o);
+    assert_eq!(o.guard, [Guard::Begin, Guard::Defer]);
+    assert!(o.calls.is_empty());
+    assert!(o.stop_running);
+    assert!(o.forced_pending);
+}
+
+/// #7577: when the running stop finished between the shutdown stop's failed
+/// take and its mark, the shutdown stop takes the guard and drops itself.
+#[test]
+fn shutdown_stop_drops_itself_when_the_other_finished_first() {
+    let mut o = Model::new();
+    o.stop_running = true;
+    o.running_ends_before_mark = true;
+    shutdown_stop(&mut o);
+    assert_eq!(
+        o.guard,
+        [Guard::Begin, Guard::Defer, Guard::End, Guard::End]
+    );
+    assert!(o.plugin_stops().is_empty());
+    assert_eq!(o.calls, [Call::Stopping, Call::Active]);
+    assert!(!o.stop_running);
 }

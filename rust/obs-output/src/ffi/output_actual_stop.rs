@@ -4,7 +4,7 @@
 //! every atomic and field, the plugin's stop, the capture end, the "stop"
 //! signal, each caption track's frees under its mutex and the keyframe
 //! tracking clear in C.
-use crate::output_actual_stop::{Output, actual_stop};
+use crate::output_actual_stop::{Output, actual_stop, shutdown_stop};
 use ::core::ffi::c_void;
 
 unsafe extern "C" {
@@ -171,4 +171,13 @@ impl Output for Live {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_output_actual_stop(output: *mut c_void, force: bool, ts: u64) {
     actual_stop(&mut Live(output), force, ts);
+}
+
+/// `void obs_output_shutdown_stop(obs_output_t *output)` (#7577).
+///
+/// # Safety
+/// The output is live and not NULL, as the C requires.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_output_shutdown_stop(output: *mut c_void) {
+    shutdown_stop(&mut Live(output));
 }

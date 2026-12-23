@@ -138,6 +138,31 @@ pub fn actual_stop<O: Output>(output: &mut O, force: bool, ts: u64) {
     } else if !force || !output.defer_forced_stop() {
         return;
     }
+    run_pending(output);
+}
+
+/// `obs_output_shutdown_stop(output)` (#7577): the forced stop
+/// `obs_shutdown()` gives an output still alive before it stops video and
+/// audio. Like [`actual_stop`] forced, except that a stop taken first runs
+/// only while the output still has something to end (stopping, active, or
+/// waiting to reconnect), asked once the stop is taken: a stop that ended
+/// between the caller's look and the take leaves nothing to signal the
+/// stopping event the forced stop would reset, as for a pending stop
+/// (#6678).
+pub fn shutdown_stop<O: Output>(output: &mut O) {
+    if output.begin_stop() {
+        if output.stopping() || output.active() || output.reconnecting() {
+            stop_once(output, true, 0);
+        }
+    } else if !output.defer_forced_stop() {
+        return;
+    }
+    run_pending(output);
+}
+
+/// Ends the stop this thread holds, running each forced stop that came in
+/// meanwhile while the output still has something to end.
+fn run_pending<O: Output>(output: &mut O) {
     while output.end_stop() {
         if output.stopping() || output.active() {
             stop_once(output, true, 0);

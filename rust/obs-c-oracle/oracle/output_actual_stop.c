@@ -554,12 +554,15 @@ struct obs_output_stop_plan oracle_obs_output_stop_plan(bool stopping, bool forc
 							bool was_reconnecting, bool stop_encoded,
 							bool has_context_data);
 void oracle_obs_output_actual_stop(obs_output_t *output, bool force, uint64_t ts);
+void oracle_obs_output_shutdown_stop(obs_output_t *output);
 #define obs_output_actual_stop oracle_obs_output_actual_stop
+#define obs_output_shutdown_stop oracle_obs_output_shutdown_stop
 #define obs_output_stop_encoded(flags) oracle_obs_output_stop_encoded(flags)
 #define obs_output_stop_plan(...) oracle_obs_output_stop_plan(__VA_ARGS__)
 #include "libobs/obs-output-actual-stop.c.h"
 #undef obs_output_stop_plan
 #undef obs_output_stop_encoded
+#undef obs_output_shutdown_stop
 #undef obs_output_actual_stop
 
 /* Planted mutants of the original, each one change. */
@@ -911,4 +914,38 @@ unsigned oracle_output_actual_stop_mutant_probe(unsigned index, const struct at_
 	unsigned result = compare(oracle_obs_output_actual_stop, mutant_actual_stop, script);
 	current_shape = NULL;
 	return result;
+}
+
+/* obs_output_shutdown_stop() (#7577) on the probe's call shape: the script's
+ * force and timestamp do not reach it. */
+static void oracle_shutdown_as_stop(obs_output_t *output, bool force, uint64_t ts)
+{
+	(void)force;
+	(void)ts;
+	oracle_obs_output_shutdown_stop(output);
+}
+
+/* The forced stop obs_shutdown() gave before #7577's review: no look under
+ * the guard. */
+static void unchecked_shutdown_as_stop(obs_output_t *output, bool force, uint64_t ts)
+{
+	(void)force;
+	(void)ts;
+	oracle_obs_output_actual_stop(output, true, 0);
+}
+
+unsigned oracle_output_shutdown_stop_probe(stop_fn actual, const struct at_script *script);
+unsigned oracle_output_shutdown_stop_unchecked_probe(const struct at_script *script);
+
+/* The original against the Rust shim, the actual side wrapped the same way. */
+unsigned oracle_output_shutdown_stop_probe(stop_fn actual, const struct at_script *script)
+{
+	return compare(oracle_shutdown_as_stop, actual, script);
+}
+
+/* The original against a forced stop that does not look; bit 0 when they
+ * differ. */
+unsigned oracle_output_shutdown_stop_unchecked_probe(const struct at_script *script)
+{
+	return compare(oracle_shutdown_as_stop, unchecked_shutdown_as_stop, script);
 }

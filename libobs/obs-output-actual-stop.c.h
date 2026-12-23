@@ -122,6 +122,16 @@ static bool stop_end(obs_output_t *output)
 	}
 }
 
+/* Ends the stop this thread holds, running each forced stop that came in
+ * meanwhile while the output still has something to end. */
+static void run_pending_stops(obs_output_t *output)
+{
+	while (stop_end(output)) {
+		if (stopping(output) || active(output))
+			actual_stop_once(output, true, 0);
+	}
+}
+
 /* One stop of an output at a time (#6491). An encoder error force-stops its
  * outputs from the encode thread (full_stop()) while a stop from the UI, a
  * script or obs-websocket may be running here, and two stops at once ran
@@ -152,8 +162,25 @@ void obs_output_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 			return;
 	}
 
-	while (stop_end(output)) {
-		if (stopping(output) || active(output))
+	run_pending_stops(output);
+}
+
+/* The forced stop obs_shutdown() gives an output still alive before it stops
+ * video and audio (#7577). As obs_output_actual_stop(output, true, 0), except
+ * that a stop taken here runs only while the output still has something to
+ * end (stopping, active, or waiting to reconnect), asked once the stop is
+ * taken: a stop that ended between the caller's look and the take leaves
+ * nothing to signal the stopping event the forced stop would reset, as for a
+ * pending stop (#6678). */
+void obs_output_shutdown_stop(obs_output_t *output)
+{
+	if (os_atomic_compare_swap_long(&output->stop_state, 0, OBS_OUTPUT_STOP_RUNNING)) {
+		if (stopping(output) || active(output) || reconnecting(output))
 			actual_stop_once(output, true, 0);
+	} else if (os_atomic_exchange_long(&output->stop_state,
+					   OBS_OUTPUT_STOP_RUNNING | OBS_OUTPUT_STOP_FORCED_PENDING) != 0) {
+		return;
 	}
+
+	run_pending_stops(output);
 }

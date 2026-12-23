@@ -462,18 +462,32 @@ bool obs_startup(const char *locale, const char *module_config_path, profiler_na
 	return success;
 }
 
-/* An output still active here was kept alive past its owner's release (a
- * script that never released obs_frontend_get_replay_buffer_output(),
- * #7577). obs_free_data() would force-stop it in its destroy, after
- * stop_video() and stop_audio(): a stop that ends on the next packet (the
- * replay buffer's) then waits forever, and a stop that ends disconnects its
- * encoders from the freed core audio. Stop it here instead, as its destroy
- * would, while the core still runs, and wait until the stop has ended (the
- * end of capture stops the encoders before it signals the stopping event). */
+/* Defined by obs-output-destroy-fields.c.h in core-output: the waits
+ * obs_output_destroy() runs after its stop. */
+void obs_output_destroy_entry_wait_stop_done(obs_output_t *output);
+void obs_output_destroy_entry_wait_stopping(obs_output_t *output);
+void obs_output_destroy_entry_join_end_data_capture(obs_output_t *output);
+
+/* An output still alive here was kept past its owner's release (a script
+ * that never released obs_frontend_get_replay_buffer_output(), #7577).
+ * obs_free_data() would force-stop it in its destroy, after stop_video() and
+ * stop_audio(): a stop that ends on the next packet (the replay buffer's)
+ * then waits forever, and a stop that ends disconnects its encoders from the
+ * freed core audio. Stop it here instead, while the core still runs, and wait
+ * as its destroy would: for every stop of it to end (an in-flight one
+ * included), for the stopping event, and for the end-capture thread, which a
+ * delayed output's stop signals the stopping event before it ends.
+ * obs_output_shutdown_stop() decides under the output's stop ownership
+ * whether anything is left to stop. A failed startup can shut down before
+ * obs_init_data() made the output list. */
 static void obs_shutdown_stop_outputs(void)
 {
 	struct obs_core_data *data = &obs->data;
 	DARRAY(obs_output_t *) outputs;
+
+	if (!data->valid)
+		return;
+
 	da_init(outputs);
 
 	pthread_mutex_lock(&data->outputs_mutex);
@@ -487,15 +501,15 @@ static void obs_shutdown_stop_outputs(void)
 
 	for (size_t i = 0; i < outputs.num; i++) {
 		obs_output_t *output = outputs.array[i];
-		if (output->valid && obs_output_active(output))
-			obs_output_actual_stop(output, true, 0);
+		if (output->valid)
+			obs_output_shutdown_stop(output);
 	}
 
 	for (size_t i = 0; i < outputs.num; i++) {
 		obs_output_t *output = outputs.array[i];
-		while (os_atomic_load_long(&output->stop_state))
-			os_sleep_ms(1);
-		os_event_wait(output->stopping_event);
+		obs_output_destroy_entry_wait_stop_done(output);
+		obs_output_destroy_entry_wait_stopping(output);
+		obs_output_destroy_entry_join_end_data_capture(output);
 		obs_output_release(output);
 	}
 
