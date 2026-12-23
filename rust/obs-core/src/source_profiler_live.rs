@@ -351,6 +351,7 @@ struct EmaEntry {
 struct LiveLabel {
     name: LiveText,
     plugin: LiveText,
+    /// In [`LiveGpuProfiler::begun_frames`], not in published frames.
     last_frame: u64,
 }
 
@@ -383,6 +384,9 @@ pub(crate) struct LiveGpuProfiler {
     /// The label of each source with a recent pass. Every pass compares it
     /// with the source's own, so a rename or a reused handle replaces it.
     labels: BTreeMap<Handle, LiveLabel>,
+    /// Every frame begun, also the skipped ones that `frame_index` leaves
+    /// out: the age of a label.
+    begun_frames: u64,
     /// Independent per-encoder deltas for the parallel `HardwareEncode` lane.
     encoders: BTreeMap<u64, LiveEncodeState>,
     /// Optional #6894 cross-adapter transfer stats fed by the pipeline.
@@ -408,6 +412,7 @@ impl LiveGpuProfiler {
             ema_path: String::new(),
             ema_frame_total: None,
             labels: BTreeMap::new(),
+            begun_frames: 0,
             encoders: BTreeMap::new(),
             cross_adapter_transfer: None,
             snapshot: LiveGpuTreeSnapshot {
@@ -432,6 +437,13 @@ impl LiveGpuProfiler {
         if let Some(slot) = self.slots.get_mut(self.write_idx) {
             slot.begin_frame();
         }
+        // Here and not after a readback: the GPU timers can have no values for
+        // long, while sources come and go.
+        self.begun_frames = self.begun_frames.saturating_add(1);
+        let cutoff = self
+            .begun_frames
+            .saturating_sub(LIVE_EMA_WINDOW.saturating_mul(2));
+        self.labels.retain(|_, label| label.last_frame >= cutoff);
     }
 
     pub(crate) fn render_begin<H: Host>(&mut self, host: &H) -> Handle {
@@ -534,7 +546,7 @@ impl LiveGpuProfiler {
     /// The label of `source`, which is alive: the last one while it is
     /// still right.
     fn label<H: Host>(&mut self, source: Handle, host: &H) -> (LiveText, LiveText) {
-        let frame = self.frame_index;
+        let frame = self.begun_frames;
         let label = self.labels.entry(source).or_insert(LiveLabel {
             name: LiveText::Static(""),
             plugin: CORE,
@@ -668,7 +680,6 @@ impl LiveGpuProfiler {
         // Prune stale EMA keys not seen recently so removed sources never leak.
         let cutoff = frame_index.saturating_sub(LIVE_EMA_WINDOW.saturating_mul(2));
         self.ema.retain(|_, entry| entry.last_frame >= cutoff);
-        self.labels.retain(|_, label| label.last_frame >= cutoff);
 
         let total_gpu_ns = normalized
             .iter()
