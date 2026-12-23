@@ -1135,8 +1135,6 @@ void OBSApp::AppInit()
 {
 	ProfileScope("OBSApp::AppInit");
 
-	GpuStatus::Prefetch();
-
 	QAccessible::installFactory(alignmentSelectorFactory);
 
 	if (!InitializeAppIdentity()) {
@@ -1281,6 +1279,10 @@ static void ui_task_handler(obs_task_t task, void *param, bool wait)
 bool OBSApp::OBSInit()
 {
 	ProfileScope("OBSApp::OBSInit");
+
+	/* Start background GPU probe after create_log_file() and launch checks
+	 * so no DXGI/GPU probe thread runs pre-log or on cancelled launches (#7545). */
+	GpuStatus::Prefetch();
 
 	qRegisterMetaType<VoidFunc>("VoidFunc");
 

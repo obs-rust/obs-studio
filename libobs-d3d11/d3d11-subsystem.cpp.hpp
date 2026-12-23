@@ -335,15 +335,39 @@ try {
 	gs_pixel_shader nv12_uv_ps(this, "", NV12_UV_PS);
 	gs_stage_surface nv12_stage(this, NV12_CX, NV12_CY, false);
 
-	/* The test shaders are freed when this function returns, without
-	 * gs_shader_destroy, so unbind them first (also when an error is
-	 * thrown) rather than leave the pipeline state pointing at freed
-	 * shaders. Declared after the shaders, so it runs before they die. */
-	obs_d3d11::UnbindOnce unbind_shaders([this] {
-		device_load_pixelshader(this, nullptr);
-		device_load_vertexshader(this, nullptr);
-		FlushVertexShader();
-		FlushPixelShader();
+	gs_vb_data *vbd = gs_vbdata_create();
+	vbd->num = 4;
+	vbd->points = (vec3 *)bmemdup(&points, sizeof(points));
+
+	gs_vertex_buffer buf(this, vbd, 0);
+
+	/* The probe's shaders, vertex buffer, and textures are stack objects
+	 * freed without gs_*_destroy(), so unbind every stage (VS/PS, IA VB +
+	 * cached lastVertexBuffer/lastVertexShader, and OM RTV + pipelineState
+	 * boundRenderTargetResource) before staging or stack unwind (#7424,
+	 * #7545). Declared after all stack GPU objects so unwinding runs it
+	 * before any of them die. */
+	obs_d3d11::UnbindOnce unbind_probe([this] {
+		obs_d3d11::CleanupDirectDrawProbe(
+			[this] {
+				device_load_pixelshader(this, nullptr);
+				device_load_vertexshader(this, nullptr);
+				FlushVertexShader();
+				FlushPixelShader();
+			},
+			[this] {
+				device_load_vertexbuffer(this, nullptr);
+				lastVertexBuffer = nullptr;
+				lastVertexShader = nullptr;
+				ID3D11Buffer *nullVB = nullptr;
+				UINT zero = 0;
+				context->IASetVertexBuffers(0, 1, &nullVB, &zero, &zero);
+				curToplogy = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+			},
+			[this] {
+				device_set_render_target(this, nullptr, nullptr);
+				FlushOutputViews();
+			});
 	});
 
 	/* This test draws with context->Draw, not device_draw, so it must bind
@@ -352,12 +376,6 @@ try {
 		obs_d3d11::FlushThenDraw([this] { FlushVertexShader(); }, [this] { FlushPixelShader(); },
 					 [this] { FlushSamplers(); }, [this] { context->Draw(4, 0); });
 	};
-
-	gs_vb_data *vbd = gs_vbdata_create();
-	vbd->num = 4;
-	vbd->points = (vec3 *)bmemdup(&points, sizeof(points));
-
-	gs_vertex_buffer buf(this, vbd, 0);
 
 	device_load_vertexbuffer(this, &buf);
 	device_load_vertexshader(this, &nv12_vs);
@@ -387,9 +405,7 @@ try {
 	FlushOutputViews();
 	draw_plane();
 
-	unbind_shaders.Run();
-	device_load_vertexbuffer(this, nullptr);
-	device_set_render_target(this, nullptr, nullptr);
+	unbind_probe.Run();
 
 	device_stage_texture(this, &nv12_stage, &nv12_y);
 
@@ -411,10 +427,21 @@ try {
 	return bad_driver;
 
 } catch (const HRError &error) {
-	blog(LOG_WARNING, "HasBadNV12Output failed: %s (%08lX)", error.str, error.hr);
+	const HRESULT removed = device ? device->GetDeviceRemovedReason() : S_OK;
+	if (obs_d3d11::IsDeviceRemovedReason(static_cast<long>(removed))) {
+		blog(LOG_WARNING, "HasBadNV12Output failed: %s (%08lX, Device Removed Reason: %08lX)", error.str,
+		     error.hr, removed);
+	} else {
+		blog(LOG_WARNING, "HasBadNV12Output failed: %s (%08lX)", error.str, error.hr);
+	}
 	return false;
 } catch (const char *error) {
-	blog(LOG_WARNING, "HasBadNV12Output failed: %s", error);
+	const HRESULT removed = device ? device->GetDeviceRemovedReason() : S_OK;
+	if (obs_d3d11::IsDeviceRemovedReason(static_cast<long>(removed))) {
+		blog(LOG_WARNING, "HasBadNV12Output failed: %s (Device Removed Reason: %08lX)", error, removed);
+	} else {
+		blog(LOG_WARNING, "HasBadNV12Output failed: %s", error);
+	}
 	return false;
 }
 
@@ -1959,9 +1986,9 @@ void gs_device::LoadVertexBufferData()
 	uint32_t offsets[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
 	UINT numBuffers{};
 
-	assert(curVertexShader->NumBuffersExpected() <= _countof(buffers));
-	assert(curVertexShader->NumBuffersExpected() <= _countof(strides));
-	assert(curVertexShader->NumBuffersExpected() <= _countof(offsets));
+	assert(!curVertexShader || curVertexShader->NumBuffersExpected() <= _countof(buffers));
+	assert(!curVertexShader || curVertexShader->NumBuffersExpected() <= _countof(strides));
+	assert(!curVertexShader || curVertexShader->NumBuffersExpected() <= _countof(offsets));
 
 	if (curVertexBuffer && curVertexShader) {
 		numBuffers = curVertexBuffer->MakeBufferList(curVertexShader, buffers, strides);

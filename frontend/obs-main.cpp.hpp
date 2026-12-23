@@ -676,6 +676,9 @@ static int run_program(fstream &logFile, int argc, char *argv[])
 
 	} catch (const char *error) {
 		blog(LOG_ERROR, "%s", error);
+		if (logFile.is_open()) {
+			logFile.flush();
+		}
 		OBSErrorBox(nullptr, "%s", error);
 	}
 

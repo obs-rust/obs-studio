@@ -161,10 +161,10 @@ static void test_probe_cleanup_runs_on_exception_unwind(void **state_)
 static void test_device_removed_reason_detection(void **state_)
 {
 	(void)state_;
-	assert_false(obs_d3d11::IsDeviceRemovedReason(0));                  /* S_OK */
-	assert_true(obs_d3d11::IsDeviceRemovedReason((long)0x887A0005UL));  /* DXGI_ERROR_DEVICE_REMOVED */
-	assert_true(obs_d3d11::IsDeviceRemovedReason((long)0x887A0006UL));  /* DXGI_ERROR_DEVICE_HUNG */
-	assert_true(obs_d3d11::IsDeviceRemovedReason((long)0x887A0007UL));  /* DXGI_ERROR_DEVICE_RESET */
+	assert_false(obs_d3d11::IsDeviceRemovedReason(0));                 /* S_OK */
+	assert_true(obs_d3d11::IsDeviceRemovedReason((long)0x887A0005UL)); /* DXGI_ERROR_DEVICE_REMOVED */
+	assert_true(obs_d3d11::IsDeviceRemovedReason((long)0x887A0006UL)); /* DXGI_ERROR_DEVICE_HUNG */
+	assert_true(obs_d3d11::IsDeviceRemovedReason((long)0x887A0007UL)); /* DXGI_ERROR_DEVICE_RESET */
 }
 
 int main(void)
