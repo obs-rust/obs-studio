@@ -414,15 +414,20 @@ class PushWorkflowWiringTest(unittest.TestCase):
         self.assertIn("run: uv run --no-project ci/push_scope.py", scope_job)
 
     def test_format_and_validators_gate_on_push_scope(self):
-        for job, output in (
-            ("check-format", "format"),
-            ("compatibility-validation", "compatibility"),
-            ("services-validation", "services"),
+        for job, output, expected_needs in (
+            ("check-format", "format", ["push-scope", "select-push-runner"]),
+            ("compatibility-validation", "compatibility", ["push-scope"]),
+            ("services-validation", "services", ["push-scope"]),
         ):
             with self.subTest(job=job):
                 block = self.jobs[job]
-                self.assertEqual(job_needs(block), ["push-scope"])
+                self.assertEqual(job_needs(block), expected_needs)
                 self.assertIn(f"needs.push-scope.outputs.{output} == 'true'", block)
+                if job == "check-format":
+                    self.assertIn(
+                        "mq-heavy-labels: ${{ needs.select-push-runner.outputs.heavy-labels }}",
+                        block,
+                    )
 
     def test_tier2_image_remains_independent(self):
         self.assertEqual(job_needs(self.jobs["tier2-image"]), [])

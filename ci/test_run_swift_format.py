@@ -288,10 +288,13 @@ class WorkflowTest(unittest.TestCase):
 
     def test_the_job_runs_on_linux(self) -> None:
         job = self.job()
-        runs_on = re.search(r'runs-on: (\S+)', job)
+        runs_on = re.search(r'runs-on: (.+)', job)
         self.assertIsNotNone(runs_on)
         self.assertFalse(runs_on.group(1).startswith('macos'), runs_on.group(1))
-        self.assertEqual(runs_on.group(1), 'ubuntu-26.04')
+        self.assertEqual(
+            runs_on.group(1),
+            "${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}",
+        )
 
     def test_the_job_gets_the_binary_from_soldr(self) -> None:
         job = self.job()

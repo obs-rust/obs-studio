@@ -35,7 +35,10 @@ class ForkCiContractTest(unittest.TestCase):
 
         gate = ci["ci-gate"]
         self.assertIn("    name: CI Gate ✅\n    if: always()\n", gate)
-        self.assertEqual(runner(gate), "ubuntu-latest")
+        self.assertEqual(
+            runner(gate),
+            "${{ needs.select-mq-runner.outputs.heavy-labels != '' && fromJSON(needs.select-mq-runner.outputs.heavy-labels) || 'ubuntu-latest' }}",
+        )
         self.assertIn("contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')", gate)
         self.assertNotIn("vars.FORGE_", gate.split("    steps:", 1)[1])
 
@@ -44,7 +47,8 @@ class ForkCiContractTest(unittest.TestCase):
         pool_fallbacks = {
             "${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}",
             "${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-latest' }}",
-            "${{ inputs.mq-event-labels != '' && fromJSON(inputs.mq-event-labels) || 'ubuntu-latest' }}",
+            "${{ inputs.mq-event-labels != '' && fromJSON(inputs.mq-event-labels) || "
+            "inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-latest' }}",
             # macos-build: the arm64 leg cross-builds on Linux, the x86_64 leg stays on macos-26 (#7123).
             "${{ matrix.target == 'arm64' && (inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) "
             "|| 'ubuntu-26.04') || 'macos-26' }}",

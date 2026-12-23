@@ -2,6 +2,10 @@ name: Check Code Formatting 🛠️
 on:
   workflow_call:
     inputs:
+      mq-heavy-labels:
+        description: Capacity-checked pool runner labels; empty uses hosted runners
+        type: string
+        default: ''
       skip-checks:
         description: Base-owned admission skip-checks
         type: boolean
@@ -37,7 +41,7 @@ jobs:
   checks:
     if: github.event_name != 'pull_request' || !inputs.skip-checks
     timeout-minutes: 20
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-latest' }}
     outputs:
       swift: ${{ steps.diff.outputs.swift }}
     steps:
@@ -87,7 +91,7 @@ jobs:
 
   swift-format:
     timeout-minutes: 20
-    runs-on: ubuntu-26.04
+    runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}
     needs: checks
     if: ${{ always() && !cancelled() && ((github.event_name == 'pull_request' && inputs.swift && !inputs.skip-swift) || (github.event_name == 'merge_group' && needs.checks.outputs.swift == 'true') || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.checks.outputs.swift == 'true')) }}
     steps:

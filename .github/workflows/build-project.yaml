@@ -176,9 +176,9 @@ jobs:
   check-event:
     timeout-minutes: 10
     name: Event Data 🔎
-    # Wait for a ready lease or run hosted so an unclaimed pool job cannot
-    # indefinitely block scheduling every lane.
-    runs-on: ${{ inputs.mq-event-labels != '' && fromJSON(inputs.mq-event-labels) || 'ubuntu-latest' }}
+    # Prefer a ready lease, otherwise use the selected Dell pool, falling back
+    # to hosted ubuntu-latest when the pool is not selected.
+    runs-on: ${{ inputs.mq-event-labels != '' && fromJSON(inputs.mq-event-labels) || inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-latest' }}
     defaults:
       run:
         shell: bash
@@ -2909,7 +2909,7 @@ jobs:
       artifact-id: ${{ steps.bundle.outputs.artifact-id }}
     if: ${{ always() && !cancelled() && (github.event_name == 'merge_group' || needs.ci-mode.outputs.skip_rust-tests-macos != 'true') && needs.check-event.outputs.macos == 'true' }}
     env:
-      COMMON_PARENT: /opt/obs-ci-${{ github.run_id }}-${{ github.run_attempt }}
+      COMMON_PARENT: ${{ inputs.mq-heavy-labels != '' && '/opt/soldrix/work' || '/opt' }}/obs-ci-${{ github.run_id }}-${{ github.run_attempt }}
       SOLDR_CACHE_LIFECYCLE: ${{ inputs.mq-heavy-labels != '' && 'job' || 'command' }}
       ZCCACHE_STAGED_REFLINK_DIR: ${{ inputs.mq-heavy-labels != '' && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
     steps:
@@ -3115,7 +3115,7 @@ jobs:
   reserve-tier2-linux-build:
     name: Reserve Tier 2 Linux Build Runner
     needs: [check-event, ci-mode]
-    if: ${{ github.event_name == 'merge_group' && needs.check-event.outputs.tier2 == 'true' && vars.FORGE_POOL_LEASE_CLASS != '' && vars.FORGE_POOL_LABELS != '' }}
+    if: ${{ github.event_name == 'merge_group' && needs.check-event.outputs.tier2 == 'true' && vars.FORGE_POOL_LEASE_CLASS != '' && inputs.mq-heavy-labels != '' }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 2
     permissions:
@@ -3127,8 +3127,8 @@ jobs:
         uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0 # ci.yml#569
         with:
           source: lease
-          labels: ${{ vars.FORGE_POOL_LABELS }}
-          fallback: ubuntu-latest
+          labels: ${{ inputs.mq-heavy-labels }}
+          fallback: ${{ inputs.mq-heavy-labels }}
           lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
           lease-job: rust-linux-tier2-build
 
@@ -4326,7 +4326,7 @@ jobs:
       artifact-id: ${{ steps.bundle.outputs.artifact-id }}
     if: ${{ always() && !cancelled() && github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' && needs.check-event.outputs.macos == 'true' }}
     env:
-      COMMON_PARENT: /opt/obs-ci-${{ github.run_id }}-${{ github.run_attempt }}
+      COMMON_PARENT: ${{ inputs.mq-heavy-labels != '' && '/opt/soldrix/work' || '/opt' }}/obs-ci-${{ github.run_id }}-${{ github.run_attempt }}
       SOLDR_CACHE_LIFECYCLE: ${{ inputs.mq-heavy-labels != '' && 'job' || 'command' }}
       ZCCACHE_STAGED_REFLINK_DIR: ${{ inputs.mq-heavy-labels != '' && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
     defaults:

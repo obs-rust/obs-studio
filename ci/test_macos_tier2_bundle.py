@@ -248,6 +248,10 @@ class WorkflowTest(unittest.TestCase):
     def test_producer_builds_on_linux_from_the_common_root_and_uploads_the_bundle(self):
         job = self.job("rust-tier2-macos-build")
         self.assertNotIn("macos-", job.split("runs-on:")[1].split("\n")[0])
+        self.assertIn(
+            "COMMON_PARENT: ${{ inputs.mq-heavy-labels != '' && '/opt/soldrix/work' || '/opt' }}/obs-ci-${{ github.run_id }}-${{ github.run_attempt }}",
+            job,
+        )
         for needle in ("macos_test_workspace.py place", "ci/cmocka_link_check.py --alias mac-arm64",
                        "ci/macos_tier2_bundle.py stage", "macos_test_workspace.py pack",
                        "actions/upload-artifact@", "macos_test_workspace.py restore"):

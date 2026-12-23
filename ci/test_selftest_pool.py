@@ -33,7 +33,10 @@ class WorkflowTest(unittest.TestCase):
     def test_self_tests_have_their_own_standard_pool_job(self):
         fmt = (ROOT / ".github" / "workflows" / "check-format.yaml").read_text(encoding="utf-8")
         j = fmt[fmt.index("  checks:"):fmt.index("  swift-format:")]
-        self.assertIn("runs-on: ubuntu-latest\n", j)
+        self.assertIn(
+            "runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-latest' }}\n",
+            j,
+        )
         self.assertIn("local_gate.py --only self-test", j)
 
     def test_fast_gate_formatters_use_job_local_uv_cache(self):
