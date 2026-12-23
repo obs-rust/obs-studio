@@ -100,6 +100,7 @@ fn decode_all(d: &mut Decoder, data: &[u8]) -> (LzwResult, Vec<u8>) {
         if res != LzwResult::Ok {
             return (res, out);
         }
+        assert!(n > 0, "stack decoder returned Ok without progress");
     }
 }
 
@@ -422,6 +423,10 @@ fn edge_literals_interleave_with_partial_records() {
                         assert_eq!(res, LzwResult::EoiCode);
                         break;
                     }
+                    assert!(
+                        written > 0,
+                        "map decoder returned Ok without progress: block {block_size}, chunk {chunk}, transparency {transparency}"
+                    );
                 }
                 let want: Vec<_> = expected
                     .iter()
