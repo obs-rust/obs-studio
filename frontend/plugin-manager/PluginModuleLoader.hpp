@@ -30,7 +30,7 @@ using FailureInfo = obs_module_failure_info;
 using ModuleLoadInfo = obs_runtime_module_info;
 using ModuleFailureList = OBS::ModuleFailureList;
 
-inline std::string trim_module_log_detail(std::string detail)
+inline std::string trim_module_log_detail(const std::string &detail)
 {
 	constexpr char whitespace[] = " \t\r\n";
 	const size_t first = detail.find_first_not_of(whitespace);
