@@ -243,15 +243,36 @@ class ProbeScopeTest(unittest.TestCase):
             self.assertTrue(is_feature_set_step(["soldr", "cargo", "test", *args, "--locked", "--doc"]))
         self.assertFalse(is_feature_set_step(["soldr", "cargo", "test", "--workspace", "--locked"]))
 
-    def test_has_working_soldr_rejects_broken_shim(self):
-        with mock.patch.object(shutil, "which", return_value="/usr/local/bin/soldr"), \
-                mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(["soldr", "--version"], 127)):
-            self.assertFalse(has_working_soldr())
-        with mock.patch.object(shutil, "which", return_value="/usr/local/bin/soldr"), \
-                mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(["soldr", "--version"], 0)):
-            self.assertTrue(has_working_soldr())
-        with mock.patch.object(shutil, "which", return_value=None):
-            self.assertFalse(has_working_soldr())
+    def test_soldr_version_policy(self):
+        cmd = ["soldr", "--version"]
+        for required in (False, True):
+            env = {"OBS_GATE_SKIP_SELF_TEST": "1"} if required else {}
+            with mock.patch.dict(os.environ, env, clear=True):
+                for outcome, error in (
+                    (FileNotFoundError(), FileNotFoundError if required else unittest.SkipTest),
+                    (127, subprocess.CalledProcessError if required else unittest.SkipTest),
+                    (1, subprocess.CalledProcessError),
+                    (-11, subprocess.CalledProcessError),
+                    (PermissionError(), PermissionError),
+                    (0, None),
+                ):
+                    with self.subTest(required=required, outcome=outcome), mock.patch.object(subprocess, "run") as run:
+                        if isinstance(outcome, int):
+                            run.return_value = subprocess.CompletedProcess(cmd, outcome, stdout="soldr 1.0\n")
+                        else:
+                            run.side_effect = outcome
+                        case = RustSourceProbeTest("test_changed_source_fails_the_rust_test_lane")
+                        with mock.patch.object(case, "run_probe") as probe:
+                            try:
+                                if error is None:
+                                    case.test_changed_source_fails_the_rust_test_lane()
+                                    probe.assert_called_once_with("soldr 1.0")
+                                else:
+                                    with self.assertRaises(error):
+                                        case.test_changed_source_fails_the_rust_test_lane()
+                                    probe.assert_not_called()
+                            finally:
+                                case.doCleanups()
 
 
 if __name__ == "__main__":
