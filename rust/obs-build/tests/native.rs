@@ -2134,6 +2134,7 @@ fn native_test_graph_replaces_legacy_utility_definitions() {
         ("HAVE_V4L2_UDEV_SDK".into(), false),
         ("HAVE_FREETYPE_PLATFORM_SDK".into(), false),
         ("HAVE_OBS_TEXT_FREETYPE2".into(), false),
+        ("HAVE_OBS_DECKLINK".into(), false),
         ("HAVE_FREETYPE_FILE_SDK".into(), false),
         ("HAVE_LINUX_CAPTURE".into(), false),
         ("HAVE_PLUGIN_GETTER_OWNERS".into(), false),
