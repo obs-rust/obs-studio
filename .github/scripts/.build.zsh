@@ -254,7 +254,27 @@ build() {
 
       log_group "Building ${product_name}..."
       if (( debug )) cmake_build_args+=(--verbose)
-      ${cmake_bin} ${cmake_build_args}
+      local build_log
+      build_log=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/obs-build-ubuntu.XXXXXX")
+      if ! ${cmake_bin} ${cmake_build_args} 2>&1 | tee "${build_log}"; then
+        if grep -qE 'zccache\[err\]\[R\]: (daemon response failure|broken connection to daemon)' "${build_log}"; then
+          print -u2 -PR "::warning::zccache daemon dropped a compile; retrying once without the cache (#7588)"
+          zccache stop || true
+          local marker
+          for marker in \
+            "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon-*.lock.spawn-failed(N) \
+            "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon.running-process.json(N); do
+            rm -f -- "${marker}"
+          done
+          rm -f -- "${build_log}"
+          ZCCACHE_DISABLE=1 ${cmake_bin} ${cmake_build_args}
+        else
+          rm -f -- "${build_log}"
+          return 1
+        fi
+      else
+        rm -f -- "${build_log}"
+      fi
 
       log_group "Installing ${product_name}..."
       if (( debug )) cmake_install_args+=(--verbose)

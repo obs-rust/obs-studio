@@ -923,7 +923,7 @@ jobs:
     timeout-minutes: 30
     name: Native macOS ${{ matrix.target }} DMG startup 🧪
     needs: [check, build, macos_sign]
-    if: always() && needs.check.result == 'success' && needs.check.outputs.skip != 'true'
+    if: needs.check.result == 'success' && needs.check.outputs.skip != 'true' && needs.build.result == 'success' && (needs.check.outputs.macos_sign != 'true' || needs.macos_sign.result == 'success')
     strategy:
       fail-fast: false
       matrix:
