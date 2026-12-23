@@ -21,6 +21,7 @@
 
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
+use std::borrow::Cow;
 
 use obs_util::ffi::bmem::{bfree, bmalloc};
 
@@ -272,11 +273,16 @@ fn pointer(h: Handle) -> *mut c_void {
 /// `s` is NULL or NUL-terminated and stays live for the call.
 unsafe fn owned(s: *const c_char) -> Option<String> {
     // SAFETY: the caller's contract.
-    (!s.is_null()).then(|| {
-        unsafe { core::ffi::CStr::from_ptr(s) }
-            .to_string_lossy()
-            .into_owned()
-    })
+    unsafe { borrowed(s) }.map(Cow::into_owned)
+}
+
+/// The string `s`, copied only when it is not UTF-8.
+///
+/// # Safety
+/// `s` is NULL or NUL-terminated and stays live for `'a`.
+unsafe fn borrowed<'a>(s: *const c_char) -> Option<Cow<'a, str>> {
+    // SAFETY: the caller's contract.
+    (!s.is_null()).then(|| unsafe { core::ffi::CStr::from_ptr(s) }.to_string_lossy())
 }
 
 /// libobs, for the safe core. Every handle it is given came from libobs
@@ -686,7 +692,7 @@ pub unsafe extern "C" fn source_profiler_gpu_create(
     bytes: u64,
 ) {
     // SAFETY: the caller's contract.
-    let (name, plugin) = unsafe { (owned(name), owned(plugin)) };
+    let (name, plugin) = unsafe { (borrowed(name), borrowed(plugin)) };
     let owner = (!owner.is_null()).then(|| GpuOwner {
         source: handle(owner),
         name: name.as_deref().unwrap_or(""),
