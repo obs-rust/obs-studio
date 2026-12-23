@@ -577,6 +577,11 @@ uses the `full` profile, which reports SLOW but times nothing out.
   (`ci/test_nextest_budget.py`). The native build test (real compiles) is one.
 - The budget covers nextest only. Tier 2 ctest and the `obs-c-oracle` benches
   are not under it.
+- Test threads get 8 MB of stack from `RUST_MIN_STACK` in `.cargo/config.toml`
+  (#7585, `ci/test_rust_test_stack.py`), through Cargo and nextest. glibc takes
+  thread-local storage from the stack, and the `_Thread_local` oracle fixtures
+  use more than 1 MB of it. A test executable that is started directly has
+  Rust's default of 2 MB.
 - Memory is reported, not capped: the PR's "Test cost" line (obs-worker §4)
   gives the longest run, the peak RSS over 20 to 50 runs and the test's own
   threads.

@@ -1,0 +1,6 @@
+# Test threads get 8 MB of stack, not Rust's 2 MB (#7585). glibc takes a
+# thread's thread-local storage from its stack, and the C oracle fixtures that
+# are linked into obs-tests-core hold more than 1 MB of it. A thread that sets
+# its own stack size keeps it. A value that the caller has set wins.
+[env]
+RUST_MIN_STACK = "8388608"
