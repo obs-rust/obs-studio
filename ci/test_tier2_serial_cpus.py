@@ -13,13 +13,17 @@ the suite part beside it. Unset, nothing changes.
 """
 
 import importlib.util
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import Mock, call, patch
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOLS = ROOT / "rust/tools/linux-validate"
@@ -205,22 +209,61 @@ class SerialRunTest(unittest.TestCase):
 
     def test_field_order_failure_prints_full_original_run(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        payload = "[ RUN ] yadif_2x_top_first\nsequence: 0 1 5 7\noutput=87 unrecognised=25 shown=48 skipped=20 hold=1 backwards=0 lag=2 drop=3\n[ FAILED ] yadif_2x_top_first\n" + "later passing case\n" * 80
-        for outcome in ("failure", "timeout", "pass"):
-            with self.subTest(outcome=outcome):
-                command = [sys.executable, "-c", "import sys, time; sys.stdout.write(" + repr(payload) + "); sys.stdout.flush(); " + ("time.sleep(30)" if outcome == "timeout" else "sys.exit(" + ("3" if outcome == "failure" else "0") + ")")]
-                data = registry([command])
-                data["tests"][0]["name"] = "test_deinterlace_2x_field_order_50i_into_50"
+        payload = (
+            "[ RUN ] yadif_2x_top_first\n"
+            "sequence: 0 1 5 7\n"
+            "output=87 unrecognised=25 shown=48 skipped=20 "
+            "hold=1 backwards=0 lag=2 drop=3\n"
+            "[ FAILED ] yadif_2x_top_first\n"
+            + "later passing case\n" * 80
+        )
+        name = "test_deinterlace_2x_field_order_50i_into_50"
+        for status in (3, 0):
+            with self.subTest(status=status):
+                script = (
+                    f"import sys; sys.stdout.write({payload!r}); "
+                    f"sys.exit({status})"
+                )
+                data = registry([[sys.executable, "-c", script]])
+                data["tests"][0]["name"] = name
                 reg = tmp / "registry.json"
                 reg.write_text(json.dumps(data), encoding="utf-8")
-                result = runner("run", str(reg), "--cpus", ",".join(map(str, self.pins(tmp, 1)[0])), "--log-dir", str(tmp / "logs"), "--timeout", "1")
-                self.assertEqual(result.returncode, 0 if outcome == "pass" else 1)
-                self.assertEqual((tmp / "logs" / (data["tests"][0]["name"] + ".log")).read_text(), payload)
-                if outcome == "pass":
+                result = runner(
+                    "run", str(reg),
+                    "--cpus", ",".join(map(str, self.pins(tmp, 1)[0])),
+                    "--log-dir", str(tmp / "logs"),
+                    "--timeout", "60",
+                )
+                self.assertEqual(result.returncode, 0 if status == 0 else 1)
+                log = tmp / "logs" / f"{name}.log"
+                self.assertEqual(log.read_text(), payload)
+                if status == 0:
                     self.assertNotIn("sequence:", result.stdout)
                 else:
                     self.assertIn(payload, result.stdout)
-                    self.assertIn("timeout" if outcome == "timeout" else "exit 3", result.stdout)
+                    self.assertIn("exit 3", result.stdout)
+
+        # Exercise timeout collection without interpreter startup deadlines or
+        # sending signals to a real process. The complete log already exists.
+        spec = importlib.util.spec_from_file_location("tier2_serial_runner", RUNNER)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        log = tmp / "timeout.log"
+        log.write_text(payload, encoding="utf-8")
+        process = Mock(pid=12345)
+        process.wait.side_effect = [subprocess.TimeoutExpired("probe", 60), -9]
+        output = io.StringIO()
+        started = [(name, process, log, time.monotonic(), None)]
+        with patch.object(module.os, "killpg") as killpg, redirect_stdout(output):
+            failures = module.collect(started, timeout=60)
+        self.assertEqual(failures, 1)
+        self.assertEqual(process.wait.call_args_list, [call(timeout=60), call()])
+        killpg.assert_called_once_with(process.pid, 9)
+        self.assertIn("FAIL (timeout,", output.getvalue())
+        self.assertIn("0/1 passed", output.getvalue())
+        self.assertIn(payload, output.getvalue())
+        self.assertEqual(log.read_text(), payload)
 
     def test_more_tests_than_cpu_pairs_is_refused(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
