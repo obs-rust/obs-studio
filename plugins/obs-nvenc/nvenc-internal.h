@@ -13,6 +13,7 @@
 #include <dxgi.h>
 #include <d3d11.h>
 #include <d3d11_1.h>
+#include "nvenc-d3d11-staging.h"
 #else
 #include <glad/glad.h>
 #endif
@@ -94,6 +95,7 @@ struct nvenc_data {
 	DARRAY(struct nv_texture) textures;
 	ID3D11Device *device;
 	ID3D11DeviceContext *context;
+	struct nvenc_d3d11_staging offload_staging;
 #endif
 
 	uint32_t cx;

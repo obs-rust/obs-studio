@@ -290,7 +290,9 @@ not get a line.
   co-located GPU A display/game/PipeWire capture helpers, and live split-role
   badges, saturation advisory, and `Cross-Adapter Transfer` flame-graph
   telemetry in the Multi-GPU Inspector (0% idle overhead in single-GPU mode;
-  [gpu-offload.md](gpu-offload.md)). *Windows, Linux*, 2026-12-16. Issues
+  [gpu-offload.md](gpu-offload.md)). Windows NVENC offload now encodes instead of
+  failing on the first frame (2026-12-22,
+  [#7559](https://github.com/obs-rust/obs-studio/issues/7559)). *Windows, Linux*, 2026-12-16. Issues
   [#6894](https://github.com/obs-rust/obs-studio/issues/6894),
   [#6977](https://github.com/obs-rust/obs-studio/issues/6977),
   [#6978](https://github.com/obs-rust/obs-studio/issues/6978),

@@ -29,6 +29,7 @@ class NvencSources(unittest.TestCase):
                 "nvenc-caps-cache.h",
                 "nvenc-cuda-offload-select.h",
                 "nvenc-cuda-pool.h",
+                "nvenc-d3d11-staging.h",
                 "nvenc-helpers.h",
                 "nvenc-internal.h",
                 "nvenc-override.h",
