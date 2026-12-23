@@ -377,3 +377,68 @@ fn own_shared_socket_directory_is_made_private() {
     assert_eq!(mode(socket.path()), 0o600);
     assert!(connect(&options).is_ok());
 }
+#[cfg(target_os = "linux")]
+fn thread_voluntary_ctxt_switches() -> u64 {
+    let status = std::fs::read_to_string("/proc/thread-self/status").unwrap();
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("voluntary_ctxt_switches:"))
+        .and_then(|v| v.trim().parse().ok())
+        .expect("voluntary_ctxt_switches in /proc/thread-self/status")
+}
+/// Regression test for #7444: an idle control socket must block on readiness
+/// instead of waking up at 500 Hz in `park_timeout(2ms)`.
+#[cfg(target_os = "linux")]
+#[test]
+fn idle_socket_server_does_not_busy_poll() {
+    use obs_mcp::{
+        platform::{SocketServer, StopSignal, connect},
+        server::Server,
+    };
+    use std::{
+        io::Write,
+        os::unix::fs::PermissionsExt,
+        time::{Duration, Instant},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let options = EndpointOptions {
+        socket: Some(dir.path().join("idle.sock")),
+    };
+    let socket = SocketServer::bind(&options).unwrap();
+    let stop = StopSignal::new().unwrap();
+    let thread_stop = stop.clone();
+    let handle = std::thread::spawn(move || {
+        let before = thread_voluntary_ctxt_switches();
+        socket.run_until(&thread_stop, Server::new).unwrap();
+        let after = thread_voluntary_ctxt_switches();
+        after.saturating_sub(before)
+    });
+    std::thread::sleep(Duration::from_millis(250));
+    // Verify a live request wakes the blocked poll loop immediately.
+    let mut client = connect(&options).unwrap();
+    client
+        .writer
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n")
+        .unwrap();
+    let mut line = String::new();
+    client.reader.read_line(&mut line).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()["id"],
+        7
+    );
+    drop(client);
+    std::thread::sleep(Duration::from_millis(150));
+    let shutdown_start = Instant::now();
+    stop.stop();
+    let wakeups = handle.join().unwrap();
+    let shutdown_ms = shutdown_start.elapsed().as_millis();
+    assert!(
+        wakeups <= 8,
+        "idle SocketServer woke {wakeups} times across 400 ms + 1 request (expected <= 8)"
+    );
+    assert!(
+        shutdown_ms < 50,
+        "SocketServer shutdown took {shutdown_ms} ms (expected < 50 ms)"
+    );
+}

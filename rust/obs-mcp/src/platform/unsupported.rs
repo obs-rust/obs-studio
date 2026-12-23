@@ -1,7 +1,41 @@
 //! Fallback for platforms with no local control transport (not Unix, not
 //! Windows). `stdio` stays supported everywhere.
 use super::EndpointOptions;
-use std::io;
+use std::{
+    io,
+    net::TcpListener,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+#[derive(Clone)]
+pub struct StopSignal(Arc<AtomicBool>);
+
+impl StopSignal {
+    pub fn new() -> io::Result<Self> {
+        Ok(Self(Arc::new(AtomicBool::new(false))))
+    }
+
+    pub fn stop(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    #[must_use]
+    pub fn is_stopped(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    #[must_use]
+    pub fn flag(&self) -> &Arc<AtomicBool> {
+        &self.0
+    }
+}
+
+pub fn wait_tcp_accept(_: &TcpListener, _: &StopSignal) -> io::Result<bool> {
+    Err(unavailable())
+}
 pub struct Connection {
     pub reader: Box<dyn io::BufRead + Send>,
     pub writer: Box<dyn io::Write + Send>,
@@ -40,6 +74,13 @@ pub fn write_private_file(_: &std::path::Path, _: &[u8]) -> io::Result<()> {
 pub struct SocketServer;
 impl SocketServer {
     pub fn bind(_: &EndpointOptions) -> io::Result<Self> {
+        Err(unavailable())
+    }
+    pub fn run_until(
+        self,
+        _: &StopSignal,
+        _: impl FnMut() -> crate::server::Server,
+    ) -> io::Result<()> {
         Err(unavailable())
     }
     pub fn run(

@@ -453,11 +453,26 @@ impl Decoder {
             }
         }
 
-        let count = self.entry(code).count;
-        let n = self.write(writer, *written, code, count);
-        *written = written.wrapping_add(n);
-
         let entry = self.entry(code);
+        if entry.count == 1 && *written < writer.length() {
+            // Most GIF codes (especially literal colours) expand to one
+            // pixel. There is no partial record to save and no prefix to
+            // walk; write it directly, keeping the same decoder state as
+            // the general writer.
+            self.output_code = code;
+            self.output_left = 0;
+            writer.put(
+                &mut self.stack,
+                self.has_transparency.then_some(self.transparency_idx),
+                *written as usize,
+                entry.value,
+            );
+            *written = written.wrapping_add(1);
+        } else {
+            let n = self.write(writer, *written, code, entry.count);
+            *written = written.wrapping_add(n);
+        }
+
         self.prev_code_first = u16::from(entry.first);
         self.prev_code_count = entry.count;
         self.prev_code = code;
