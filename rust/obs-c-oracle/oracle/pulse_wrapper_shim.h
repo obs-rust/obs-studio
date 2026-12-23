@@ -14,6 +14,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <pulse/introspect.h>
+
+/* The fake server and its callbacks are compiled separately. Check the same
+ * libpulse ABI in both header modes, even when all objects use the stand-in. */
+_Static_assert(offsetof(pa_server_info, server_version) == 2 * sizeof(const char *), "server version offset");
+_Static_assert(offsetof(pa_server_info, server_name) == 3 * sizeof(const char *), "server name offset");
+_Static_assert(offsetof(pa_server_info, default_sink_name) == (sizeof(void *) == 8 ? 48 : 28), "default sink offset");
+_Static_assert(offsetof(pa_server_info, channel_map) == (sizeof(void *) == 8 ? 68 : 40), "server channel map offset");
+
 enum oracle_pulse_knob {
 	/* 1: pa_threaded_mainloop_new() returns a mainloop, else NULL. */
 	ORACLE_PULSE_MAINLOOP_OK = 0,
