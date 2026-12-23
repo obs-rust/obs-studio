@@ -181,7 +181,7 @@ fn read_bool(value: &Value) -> bool {
 /// a value copied from another object (the defaults copy) refcounts instead
 /// of copying the bytes (#1453).
 #[derive(Clone)]
-struct Text {
+pub(crate) struct Text {
     nul_terminated: Arc<str>,
     /// False for an empty string or one with an interior NUL: C then reads
     /// "", as it did from the old `CString` copy.
@@ -199,7 +199,7 @@ impl Text {
         }
     }
 
-    fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         &self.nul_terminated[..self.nul_terminated.len() - 1]
     }
 
@@ -1882,35 +1882,63 @@ impl Data {
     /// The C ABI returns [`Self::json_ptr`] after this, so it must not build a
     /// `String` it would throw away (#1452).
     pub(crate) fn refresh_json(&self, pretty: bool, with_defaults: bool) {
-        let text = json::dump_data(self, pretty, with_defaults);
+        // Most often the text is about as long as the last one.
+        let len = self
+            .inner
+            .borrow()
+            .json
+            .as_ref()
+            .map_or(0, |text| text.as_bytes_with_nul().len());
+        let text = json::dump_data(self, pretty, with_defaults, len);
         let mut inner = self.inner.borrow_mut();
         inner.json = text;
     }
 
-    pub(crate) fn rendered_items(&self, with_defaults: bool) -> Vec<(String, Rendered)> {
-        self.inner
-            .borrow()
-            .items
-            .iter()
-            .filter_map(|node| {
-                let item = node.borrow();
-                if !with_defaults && item.user.is_none() {
-                    return None;
-                }
-                let rendered = match item.ty {
-                    Type::Null => return None,
-                    Type::String => Rendered::String(item.user_string()),
-                    Type::Number => match item.user_numtype() {
-                        NumType::Int => Rendered::Int(item.user_int()),
-                        _ => Rendered::Real(item.user_double()),
-                    },
-                    Type::Boolean => Rendered::Bool(item.user_bool()),
-                    Type::Object => Rendered::Object(item.user_obj()),
-                    Type::Array => Rendered::Array(item.user_array()),
-                };
-                Some((node.name.string(), rendered))
-            })
-            .collect()
+    /// Adds the members that a dump writes to `out`, as they are now, and
+    /// their names to `names`. The texts and children are shared, not copied,
+    /// and no lock is held after this: a child can be this object's parent in
+    /// another thread's call. The items are not kept: `obs_data_item_release`
+    /// tells its caller whether that was the last reference.
+    pub(crate) fn push_dump_items(
+        &self,
+        with_defaults: bool,
+        out: &mut Vec<DumpItem>,
+        names: &mut Vec<u8>,
+    ) {
+        for node in &self.inner.borrow().items {
+            let item = node.borrow();
+            if !with_defaults && item.user.is_none() {
+                continue;
+            }
+            let value = match item.ty {
+                Type::Null => continue,
+                Type::String => match item.front() {
+                    Some(Value::String(text)) => DumpValue::String(Some(text.clone())),
+                    _ => DumpValue::String(None),
+                },
+                Type::Number => match item.user_numtype() {
+                    NumType::Int => DumpValue::Int(item.user_int()),
+                    _ => {
+                        let value = item.user_double();
+                        // C omits a real that Jansson cannot represent,
+                        // keeping other settings.
+                        if !value.is_finite() {
+                            continue;
+                        }
+                        DumpValue::Real(value)
+                    }
+                },
+                Type::Boolean => DumpValue::Bool(item.user_bool()),
+                Type::Object => DumpValue::Object(item.user_obj()),
+                Type::Array => DumpValue::Array(item.user_array()),
+            };
+            let start = names.len();
+            names.extend_from_slice(node.name.bytes());
+            out.push(DumpItem {
+                name: start..names.len(),
+                value,
+            });
+        }
     }
 }
 
@@ -1920,9 +1948,18 @@ impl Default for Data {
     }
 }
 
-pub(crate) enum Rendered {
-    String(String),
+/// A member of an object that is being dumped.
+pub(crate) struct DumpItem {
+    /// Where its name is in the dump's names.
+    pub(crate) name: std::ops::Range<usize>,
+    pub(crate) value: DumpValue,
+}
+
+pub(crate) enum DumpValue {
+    /// `None` is the empty string.
+    String(Option<Text>),
     Int(i64),
+    /// Finite.
     Real(f64),
     Bool(bool),
     Object(Option<Data>),
@@ -2058,6 +2095,10 @@ impl Array {
         if idx < inner.items.len() {
             inner.items.remove(idx);
         }
+    }
+
+    pub(crate) fn push_elements(&self, out: &mut Vec<Data>) {
+        out.extend_from_slice(&self.inner.borrow().items);
     }
 
     pub fn elements(&self) -> Vec<Data> {

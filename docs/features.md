@@ -4246,6 +4246,8 @@ area.
 
 - **Lighter GPU window.** The GPU status window no longer builds the rows of its four cards again once per second. It keeps them and sets only the new values. *All platforms*, 2026-12-24. Issue [#7456](https://github.com/obs-rust/obs-studio/issues/7456).
 
+- **Faster project saves.** Saving a scene collection holds up the window for less time: the JSON text of 200 sources takes about a quarter of the time it took. The file is the same, byte for byte. *All platforms*, 2026-12-24. Issue [#7457](https://github.com/obs-rust/obs-studio/issues/7457).
+
 - **Typed control client and probe** (#4457): fluent Rust socket client and
   `ci/vcam_av_sync.py --transport mcp` with automatic fallback when the websocket
   service is absent, bounded capture shutdown, typed waits and probe cleanup.

@@ -606,6 +606,20 @@ pub unsafe extern "C" fn obs_data_create_from_json_file_safe(
     load_file(json_file)
 }
 
+/// The compact JSON of `data`. `after_snapshot` runs when the members of an
+/// object are read and not yet written, where another thread's call can come in.
+///
+/// # Safety
+///
+/// `data` is NULL or a live `obs_data_t`.
+#[doc(hidden)]
+pub unsafe fn json_with_snapshot_hook_for_tests(
+    data: *mut c_void,
+    after_snapshot: impl FnMut(),
+) -> Option<CString> {
+    super::json::dump_data_with(&borrow_data(data)?, false, false, 0, after_snapshot)
+}
+
 /// The reference count of a live `obs_data_t`, for tests (#1451). Not a C
 /// export.
 ///
