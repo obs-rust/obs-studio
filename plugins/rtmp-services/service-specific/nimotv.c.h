@@ -4,8 +4,25 @@ struct nimotv_mem_struct {
 	char *memory;
 	size_t size;
 };
+
+static pthread_mutex_t nimotv_mutex;
 static char *current_ingest = NULL;
 static time_t last_time = -1;
+
+void init_nimotv_data(void)
+{
+	pthread_mutex_init(&nimotv_mutex, NULL);
+}
+
+void unload_nimotv_data(void)
+{
+	pthread_mutex_lock(&nimotv_mutex);
+	bfree(current_ingest);
+	current_ingest = NULL;
+	last_time = -1;
+	pthread_mutex_unlock(&nimotv_mutex);
+	pthread_mutex_destroy(&nimotv_mutex);
+}
 
 static size_t nimotv_write_cb(void *contents, size_t size, size_t nmemb, void *userp)
 {
@@ -49,28 +66,55 @@ static char *load_ingest(const char *json)
 	return ingest;
 }
 
-const char *nimotv_get_ingest(const char *key)
+char *nimotv_get_ingest(const char *key)
 {
+	pthread_mutex_lock(&nimotv_mutex);
 	if (current_ingest != NULL) {
 		time_t now = time(NULL);
 		double diff = difftime(now, last_time);
-		if (diff < 2) {
-			blog(LOG_INFO, "nimotv_get_ingest: returning ingest from cache: %s", current_ingest);
-			return current_ingest;
+		if (diff >= 0.0 && diff < 2.0) {
+			char *cached = bstrdup(current_ingest);
+			pthread_mutex_unlock(&nimotv_mutex);
+			blog(LOG_INFO, "nimotv_get_ingest: returning ingest from cache: %s", cached);
+			return cached;
 		}
+	}
+	pthread_mutex_unlock(&nimotv_mutex);
+
+	if (!key) {
+		blog(LOG_WARNING, "nimotv_get_ingest: missing stream key");
+		return NULL;
 	}
 
 	CURL *curl_handle;
 	CURLcode res;
 	struct nimotv_mem_struct chunk;
 	struct dstr uri;
-	long response_code;
+	long response_code = 0;
 
 	curl_handle = curl_easy_init();
-	chunk.memory = malloc(1); /* will be grown as needed by realloc */
-	chunk.size = 0;           /* no data at this point */
+	if (!curl_handle) {
+		blog(LOG_WARNING, "nimotv_get_ingest: curl_easy_init() failed");
+		return NULL;
+	}
 
-	char *encoded_key = curl_easy_escape(NULL, key, 0);
+	char *encoded_key = curl_easy_escape(curl_handle, key, 0);
+	if (!encoded_key) {
+		blog(LOG_WARNING, "nimotv_get_ingest: curl_easy_escape() failed");
+		curl_easy_cleanup(curl_handle);
+		return NULL;
+	}
+
+	chunk.memory = malloc(1); /* will be grown as needed by realloc */
+	if (!chunk.memory) {
+		blog(LOG_WARNING, "nimotv_get_ingest: malloc() failed");
+		curl_free(encoded_key);
+		curl_easy_cleanup(curl_handle);
+		return NULL;
+	}
+	chunk.memory[0] = 0;
+	chunk.size = 0; /* no data at this point */
+
 	dstr_init(&uri);
 	dstr_copy(&uri, "https://globalcdnweb.nimo.tv/api/ingests/nimo?id=");
 	dstr_ncat(&uri, encoded_key, strlen(encoded_key));
@@ -110,15 +154,17 @@ const char *nimotv_get_ingest(const char *key)
 		return NULL;
 	}
 
-	if (current_ingest != NULL) {
-		bfree(current_ingest);
-	}
-
-	current_ingest = load_ingest(chunk.memory);
-	last_time = time(NULL);
-
+	char *loaded = load_ingest(chunk.memory);
 	free(chunk.memory);
-	blog(LOG_INFO, "nimotv_get_ingest: returning ingest: %s", current_ingest);
 
-	return current_ingest;
+	pthread_mutex_lock(&nimotv_mutex);
+	bfree(current_ingest);
+	current_ingest = loaded;
+	last_time = time(NULL);
+	char *result = bstrdup(current_ingest);
+	pthread_mutex_unlock(&nimotv_mutex);
+
+	blog(LOG_INFO, "nimotv_get_ingest: returning ingest: %s", result ? result : "(null)");
+
+	return result;
 }
