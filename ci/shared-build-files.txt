@@ -82,6 +82,7 @@ rust/obs-build/build.rs
 rust/obs-build/src/platform/mod.rs
 rust/obs-c-oracle/build.rs
 rust/obs-camera-busy/src/platform/mod.rs # new crate's platform boundary (#3724)
+rust/obs-codec/src/platform/mod.rs # Annex-B scanner dispatch needs coverage across AVX2 and portable targets
 rust/obs-core/src/platform/mod.rs
 rust/obs-data/build.rs
 rust/obs-exit-watchdog/src/platform/mod.rs # new crate's platform boundary (#4065)
