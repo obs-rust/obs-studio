@@ -444,6 +444,16 @@ static void timer_call(struct script_callback *p_cb)
 		return;
 
 	lock_callback(cb);
+
+	/* #7458: the python_tick timer loop no longer holds the outer GIL, so a
+	 * script unload can mark this callback removed while we wait to acquire
+	 * the GIL. Recheck under the GIL before dispatch and restore the
+	 * callback state if it was removed while we waited. */
+	if (script_callback_removed(p_cb)) {
+		unlock_callback();
+		return;
+	}
+
 	PyObject *py_ret = PyObject_CallObject(cb->func, NULL);
 	py_error();
 	Py_XDECREF(py_ret);
@@ -491,11 +501,17 @@ static void obs_python_tick_callback(void *priv, float seconds)
 
 	lock_callback(cb);
 
-	PyObject *args = Py_BuildValue("(f)", (double)seconds);
-	PyObject *py_ret = PyObject_CallObject(cb->func, args);
+#if PY_VERSION_HEX >= 0x03090000 && !RUNTIME_LINK
+	PyObject *arg = PyFloat_FromDouble((double)seconds);
+	PyObject *py_ret = arg ? PyObject_CallOneArg(cb->func, arg) : NULL;
+#else
+	/* Runtime-linked builds only import the tuple-based call API. */
+	PyObject *arg = Py_BuildValue("(f)", (double)seconds);
+	PyObject *py_ret = arg ? PyObject_CallObject(cb->func, arg) : NULL;
+#endif
 	py_error();
 	Py_XDECREF(py_ret);
-	Py_XDECREF(args);
+	Py_XDECREF(arg);
 
 	unlock_callback();
 }
@@ -1533,47 +1549,60 @@ static void python_tick(void *param, float seconds)
 	 * to save and restore the value if not null.
 	 */
 	struct obs_python_script *busy_script = NULL;
-	bool valid;
 	uint64_t ts = obs_get_video_frame_time();
-
-	pthread_mutex_lock(&tick_mutex);
-	valid = !!first_tick_script;
-	pthread_mutex_unlock(&tick_mutex);
 
 	/* --------------------------------- */
 	/* process script_tick calls         */
 
-	if (valid) {
+	/* #7458: acquire the GIL before tick_mutex to match the load path's
+	 * GIL → tick_mutex order (obs_python_script_load holds the GIL when it
+	 * takes tick_mutex to register script_tick). The atomic tick_scripts
+	 * count guards the acquisition so the GIL is only taken when tick
+	 * scripts exist, without holding the list lock. */
+	if (os_atomic_load_long(&tick_scripts) != 0) {
 		lock_python();
-
-		PyObject *args = Py_BuildValue("(f)", (double)seconds);
-
 		pthread_mutex_lock(&tick_mutex);
 		data = first_tick_script;
 
-		if (cur_python_script)
-			busy_script = cur_python_script;
+		if (data) {
+#if PY_VERSION_HEX >= 0x03090000 && !RUNTIME_LINK
+			/* PyObject_CallOneArg (3.9+) takes the argument object directly and
+			 * skips the tuple entirely; only the float is allocated per frame. */
+			PyObject *arg = PyFloat_FromDouble((double)seconds);
+#else
+			/* Keep the original call ABI for Python 3.8 and runtime-linked builds. */
+			PyObject *arg = Py_BuildValue("(f)", (double)seconds);
+#endif
+			if (!arg)
+				py_error();
 
-		while (data) {
-			cur_python_script = data;
+			if (cur_python_script)
+				busy_script = cur_python_script;
 
-			PyObject *py_ret = PyObject_CallObject(data->tick, args);
-			Py_XDECREF(py_ret);
-			py_error();
+			while (data && arg) {
+				cur_python_script = data;
 
-			data = data->next_tick;
-		}
+#if PY_VERSION_HEX >= 0x03090000 && !RUNTIME_LINK
+				PyObject *py_ret = PyObject_CallOneArg(data->tick, arg);
+#else
+				PyObject *py_ret = PyObject_CallObject(data->tick, arg);
+#endif
+				Py_XDECREF(py_ret);
+				py_error();
 
-		cur_python_script = NULL;
-		if (busy_script) {
-			cur_python_script = busy_script;
-			busy_script = NULL;
+				data = data->next_tick;
+			}
+
+			cur_python_script = NULL;
+			if (busy_script) {
+				cur_python_script = busy_script;
+				busy_script = NULL;
+			}
+
+			Py_XDECREF(arg);
 		}
 
 		pthread_mutex_unlock(&tick_mutex);
-
-		Py_XDECREF(args);
-
 		unlock_python();
 	}
 
@@ -1592,9 +1621,8 @@ static void python_tick(void *param, float seconds)
 			uint64_t elapsed = ts - timer->last_ts;
 
 			if (elapsed >= timer->interval) {
-				lock_python();
+				/* timer_call takes the GIL itself via lock_callback. */
 				timer_call(&cb->base);
-				unlock_python();
 
 				timer->last_ts += timer->interval;
 			}
