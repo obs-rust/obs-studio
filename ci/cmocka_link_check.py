@@ -24,7 +24,12 @@ import macos_test_artifact
 import tier2_front_cache
 
 ROOT = Path(__file__).resolve().parent.parent
-TRIPLES = {"win-x64": "x86_64-pc-windows-msvc", "mac-arm64": "aarch64-apple-darwin"}
+TRIPLES = {
+    "win-x64": "x86_64-pc-windows-msvc",
+    "mac-arm64": "aarch64-apple-darwin",
+    "mac-x64": "x86_64-apple-darwin",
+}
+MAC_ARCHES = {"mac-arm64": "arm64", "mac-x64": "x86_64"}
 
 
 def configured_targets(reply: Path) -> list[dict]:
@@ -77,10 +82,21 @@ LOADABLE_FILETYPES = (2, 6, 8)
 # Aggregate every test executable joins (test/cmocka/CMakeLists.txt).
 MAC_CLOSURE_TARGETS = ["cmocka-tests", "libobs-cross-reference", "libobs-opengl", "libobs-metal", "mac-capture-bundle",
                        "mac-avcapture-bundle", "mac-avcapture-legacy-bundle"]
+# mac-x64 runs on Darling/KVM without Swift/Metal (libobs-metal stays Tier 3 hosted macOS).
+MAC_X64_CLOSURE_TARGETS = ["cmocka-tests", "libobs-cross-reference", "libobs-opengl", "mac-capture-bundle",
+                           "mac-avcapture-bundle", "mac-avcapture-legacy-bundle"]
 
 
-def verify_signed_images(work: Path) -> int:
-    """Check the ad-hoc signature of every linked arm64 executable and dylib."""
+def mac_closure_targets(alias: str) -> list[str]:
+    if alias == "mac-arm64":
+        return list(MAC_CLOSURE_TARGETS)
+    if alias == "mac-x64":
+        return list(MAC_X64_CLOSURE_TARGETS)
+    return []
+
+
+def verify_signed_images(work: Path, arch: str = "arm64") -> int:
+    """Check the ad-hoc signature of every linked Mach-O executable and dylib for `arch`."""
     count = 0
     for path in sorted(work.rglob("*")):
         if not path.is_file() or path.is_symlink() or path.stat().st_size < 32:
@@ -89,11 +105,11 @@ def verify_signed_images(work: Path) -> int:
             header = handle.read(16)
         if header[:4] != b"\xcf\xfa\xed\xfe" or int.from_bytes(header[12:16], "little") not in LOADABLE_FILETYPES:
             continue
-        macos_test_artifact.verify_macho(path, LOADABLE_FILETYPES)
+        macos_test_artifact.verify_macho(path, LOADABLE_FILETYPES, arch=arch)
         count += 1
     if not count:
         raise ValueError(f"no linked Mach-O image under {work}")
-    print(f"Tier 2 mac-arm64: {count} signed arm64 images verified", flush=True)
+    print(f"Tier 2 mac-{arch}: {count} signed {arch} images verified", flush=True)
     return count
 
 
@@ -103,8 +119,8 @@ SANITIZER_RUNTIMES = ("libclang_rt.ubsan_osx_dynamic.dylib",)
 
 
 def sanitizer_option(alias: str) -> list[str]:
-    """Per-target sanitizers: off for Windows; UBSan only for macOS (no cross ASan)."""
-    if alias == "win-x64":
+    """Per-target sanitizers: off for Windows and mac-x64 (arm64 compiler-rt only); UBSan only for mac-arm64."""
+    if alias != "mac-arm64":
         return ["-DOBS_TEST_SANITIZE_PER_TARGET=OFF"]
     return ["-DOBS_TEST_SANITIZE_PER_TARGET=ON", "-DOBS_TEST_SANITIZE_ADDRESS=OFF"]
 
@@ -240,16 +256,16 @@ def build_targets(alias: str, work: Path, jobs: int, env: dict[str, str],
             if include_link_checks:
                 # Keep standalone fixtures even if cmocka-tests stops depending on them.
                 targets = list(dict.fromkeys([*targets, "cmocka-tests"]))
-    if alias == "mac-arm64":
-        targets = [*targets, *MAC_CLOSURE_TARGETS]
+    if alias in MAC_ARCHES:
+        targets = [*targets, *mac_closure_targets(alias)]
     (work / "link-targets.json").write_text(json.dumps(targets, indent=2) + "\n")
     print(f"Tier 2 {alias}: linking hybrid libobs and {len(targets) - 1} targets ({jobs} Ninja workers)", flush=True)
     # Only ordinary Wine can defer missing binaries to the runner. CTest
     # cannot detect a failed compile-only target in the combined build.
     subprocess.run(["cmake", "--build", str(work), "--parallel", str(jobs), "--target", *targets,
                     "--", "-k", "0"], cwd=ROOT, env=env, check=not wine_only)
-    if alias == "mac-arm64":
-        verify_signed_images(work)
+    if alias in MAC_ARCHES:
+        verify_signed_images(work, arch=MAC_ARCHES[alias])
         record_registry(work, env)
 
 
@@ -273,6 +289,28 @@ def link(alias: str, work: Path, jobs: int,
             subprocess.run([env["CMAKE_C_COMPILER_LAUNCHER"], "--show-stats"], env=env, check=False)
 
 
+def configure_toolchain_args(alias: str, work: Path, target: str) -> list[str]:
+    if alias == "win-x64":
+        return [f"-DCMAKE_TOOLCHAIN_FILE={windows_toolchain(work, target)}"]
+    if alias == "mac-arm64":
+        flags = darwin_runtime_flags()
+        runtimes = work / "sanitizer-runtimes"
+        runtimes.mkdir(exist_ok=True)
+        compiler_rt = Path(flags["CMAKE_EXE_LINKER_FLAGS"].split()[0]).parent
+        for runtime in sanitizer_runtimes(compiler_rt):
+            shutil.copy2(runtime, runtimes / runtime.name)
+        return [f"-D{key}={value}" for key, value in flags.items()]
+    if alias == "mac-x64":
+        # ld64.lld ad-hoc signs arm64 by default, but x86_64 needs -Wl,-adhoc_codesign.
+        (work / "sanitizer-runtimes").mkdir(exist_ok=True)
+        return [
+            "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-adhoc_codesign",
+            "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-adhoc_codesign",
+            "-DCMAKE_MODULE_LINKER_FLAGS=-Wl,-adhoc_codesign",
+        ]
+    return []
+
+
 def _link(alias: str, work: Path, jobs: int, env: dict[str, str],
           all_tests: bool = False, include_link_checks: bool = False) -> None:
     started = time.monotonic()
@@ -289,15 +327,7 @@ def _link(alias: str, work: Path, jobs: int, env: dict[str, str],
         wrapper = wrappers / name
         wrapper.write_text(f'#!/bin/sh\nexec soldr {name} "$@"\n')
         wrapper.chmod(0o755)
-    toolchain_args = [f"-DCMAKE_TOOLCHAIN_FILE={windows_toolchain(work, target)}"] if alias == "win-x64" else []
-    if alias == "mac-arm64":
-        flags = darwin_runtime_flags()
-        toolchain_args = [f"-D{key}={value}" for key, value in flags.items()]
-        runtimes = work / "sanitizer-runtimes"
-        runtimes.mkdir(exist_ok=True)
-        compiler_rt = Path(flags["CMAKE_EXE_LINKER_FLAGS"].split()[0]).parent
-        for runtime in sanitizer_runtimes(compiler_rt):
-            shutil.copy2(runtime, runtimes / runtime.name)
+    toolchain_args = configure_toolchain_args(alias, work, target)
     query = work / ".cmake/api/v1/query/codemodel-v2"
     query.parent.mkdir(parents=True, exist_ok=True)
     query.touch()

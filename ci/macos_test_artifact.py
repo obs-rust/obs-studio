@@ -20,13 +20,41 @@ import shutil
 import struct
 import subprocess
 import sys
+import tomllib
 import uuid
 from pathlib import Path
 
 from rust_scope import affected
 
 TARGET = "aarch64-apple-darwin"
+TARGET_ARCHES = {
+    "aarch64-apple-darwin": "arm64",
+    "x86_64-apple-darwin": "x86_64",
+}
+DEFAULT_DARLING_SHARD_SIZE = 500
 ROOT = Path(__file__).resolve().parents[1]
+TIERS_MANIFEST = ROOT / "ci" / "macos_execution_tiers.toml"
+
+
+def arch_for_target(target: str) -> str:
+    if target not in TARGET_ARCHES:
+        raise ValueError(f"unsupported macOS target: {target}")
+    return TARGET_ARCHES[target]
+
+
+def build_environment(env: dict[str, str], target: str) -> dict[str, str]:
+    """Export target-specific Darwin build/link flags without mutating caller env."""
+    arch_for_target(target)
+    updated = dict(env)
+    if target == "x86_64-apple-darwin":
+        # obs-c-oracle uses timespec_get, which requires macOS 10.15+; pin 13.0 to match CMake.
+        updated["MACOSX_DEPLOYMENT_TARGET"] = "13.0"
+        key = "CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS"
+        flag = "-C link-arg=-Wl,-adhoc_codesign"
+        existing = updated.get(key, "").strip()
+        if flag not in existing:
+            updated[key] = f"{existing} {flag}".strip()
+    return updated
 
 
 def within(root: Path, value: str) -> Path:
@@ -137,14 +165,14 @@ def package_environment(package: dict, target_name: str, cwd: str, manifest: str
 
 
 def capture_doctest(binary: Path, args: list[str], root: Path, bundle: Path,
-                    cwd: Path, env: dict[str, str]) -> dict:
+                    cwd: Path, env: dict[str, str], *, target: str = TARGET) -> dict:
     """Stable rustdoc runtool: retain the binary before rustdoc removes it.
 
     This acknowledges compilation only. The manifest runner must execute the
     retained harness, including its should_panic cases, on macOS. Compile-fail
     and no_run cases are checked by rustdoc on the producer as usual.
     """
-    verify_macho(binary)
+    verify_macho(binary, arch=arch_for_target(target))
     identity = uuid.uuid4().hex
     relative = f"target/macos-doctests/{identity}/rust_out"
     destination = within(bundle, relative)
@@ -162,19 +190,24 @@ def capture_doctest(binary: Path, args: list[str], root: Path, bundle: Path,
     return entry
 
 
-def doctest_environment(root: Path, bundle: Path, env: dict[str, str]) -> dict[str, str]:
+def doctest_environment(root: Path, bundle: Path, env: dict[str, str], *, target: str = TARGET) -> dict[str, str]:
     # soldr's Cargo target rustflags do not reach rustdoc's test linker. Ask
     # soldr for its SDK-aware driver rather than using a system clang.
-    linker = subprocess.run(["soldr", "cc", "--target", TARGET, "--print-linker"],
+    arch_for_target(target)
+    linker = subprocess.run(["soldr", "cc", "--target", target, "--print-linker"],
                             cwd=root, env=env, capture_output=True, text=True, check=True).stdout.strip()
     if not linker:
         raise ValueError("soldr did not provide the Darwin linker")
     runtool = ["uv", "run", "--no-project", "--script", str(root / "ci/macos_test_artifact.py"), "capture-doctest"]
-    flags = ["-C", f"linker={linker}", "--test-runtool", runtool[0]]
+    flags = ["-C", f"linker={linker}"]
+    if target == "x86_64-apple-darwin":
+        flags.extend(["-C", "link-arg=-Wl,-adhoc_codesign"])
+    flags.extend(["--test-runtool", runtool[0]])
     for argument in runtool[1:]:
         flags.extend(["--test-runtool-arg", argument])
-    return env | {"RUSTDOCFLAGS": shlex.join(flags), "OBS_MACOS_DOCTEST_ROOT": str(root),
-                  "OBS_MACOS_DOCTEST_BUNDLE": str(bundle)}
+    updated = build_environment(env, target)
+    return updated | {"RUSTDOCFLAGS": shlex.join(flags), "OBS_MACOS_DOCTEST_ROOT": str(root),
+                      "OBS_MACOS_DOCTEST_BUNDLE": str(bundle), "OBS_MACOS_DOCTEST_TARGET": target}
 
 
 def finalize(bundle: Path, manifest: dict) -> None:
@@ -199,7 +232,8 @@ def copy_artifact(root: Path, bundle: Path, path: str) -> str:
     return rel
 
 
-def collect_build_scripts(events: list[dict], root: Path, bundle: Path, target_directory: Path) -> dict:
+def collect_build_scripts(events: list[dict], root: Path, bundle: Path, target_directory: Path,
+                          *, target: str = TARGET) -> dict:
     scripts = {}
     for event in events:
         if event.get("reason") != "build-script-executed":
@@ -210,16 +244,19 @@ def collect_build_scripts(events: list[dict], root: Path, bundle: Path, target_d
         # A build dependency can execute the same package's build script for
         # both hosts. Retain both outputs, but use Darwin's env regardless of
         # Cargo event ordering. Pure host dependencies have no target event.
-        if event["package_id"] not in scripts or (output and Path(output).is_relative_to(target_directory / TARGET)):
+        if event["package_id"] not in scripts or (output and Path(output).is_relative_to(target_directory / target)):
             scripts[event["package_id"]] = event
     return scripts
 
 
-def collect(metadata: dict, events: list[dict], root: Path, bundle: Path, args: list[str]) -> dict:
+def collect(metadata: dict, events: list[dict], root: Path, bundle: Path, args: list[str],
+            *, target: str = TARGET) -> dict:
     if not events or events[-1] != {"reason": "build-finished", "success": True}:
         raise ValueError("Cargo did not report a complete successful build")
+    arch = arch_for_target(target)
     packages = {p["id"]: p for p in metadata["packages"]}
-    scripts = collect_build_scripts(events, root, bundle, Path(metadata.get("target_directory", root / "target")))
+    scripts = collect_build_scripts(
+        events, root, bundle, Path(metadata.get("target_directory", root / "target")), target=target)
     tests = []
 
     def relative(path: str) -> str:
@@ -232,7 +269,7 @@ def collect(metadata: dict, events: list[dict], root: Path, bundle: Path, args: 
         if event.get("reason") != "compiler-artifact" or not event.get("executable"):
             continue
         executable = event["executable"]
-        verify_macho(Path(executable))
+        verify_macho(Path(executable), arch=arch)
         binary = copy_artifact(root, bundle, executable)
         if not event["profile"]["test"]:
             continue  # helper executable used by CARGO_BIN_EXE, still transported
@@ -244,7 +281,7 @@ def collect(metadata: dict, events: list[dict], root: Path, bundle: Path, args: 
         if script.get("out_dir"):
             env["OUT_DIR"] = "{root}/" + relative(script["out_dir"])
         tests.append({"package": package["name"], "binary": binary, "cwd": cwd, "env": env, "args": args})
-    result = {"version": 1, "target": TARGET, "build_root": str(root), "tests": tests}
+    result = {"version": 1, "target": target, "build_root": str(root), "tests": tests}
     bundle.mkdir(parents=True, exist_ok=True)
     (bundle / "manifest.json").write_text(json.dumps(result, indent=2) + "\n")
     return result
@@ -263,24 +300,29 @@ def check_test_inventory(metadata: dict, events: list[dict], packages: list[str]
     return bool(expected)
 
 
-def validate_native_fixtures(root: Path) -> None:
+def validate_native_fixtures(root: Path, *, target: str = TARGET) -> None:
     from macos_native_fixtures import TESTS
 
+    arch = arch_for_target(target)
     index = json.loads((root / "native-fixtures/index.json").read_text())
     expected = ["native_build::" + name for name in TESTS]
-    if (index.get("version") != 1 or index.get("target") != TARGET
+    if (index.get("version") != 1 or index.get("target") != target
             or index.get("complete") is not True or index.get("tests") != expected or not index.get("signed")):
         raise ValueError("native fixture inventory is incomplete")
     for name in expected:
         manifest = json.loads((root / "native-fixtures" / name.replace("::", "--") / "manifest.json").read_text())
-        if (manifest.get("complete") is not True or manifest.get("target") != TARGET
+        if (manifest.get("complete") is not True or manifest.get("target") != target
                 or "linux" not in manifest.get("host", "") or not manifest.get("events")):
             raise ValueError(f"missing native fixture evidence: {name}")
     for name in index["signed"]:
-        verify_macho(within(root / "native-fixtures", name), allowed_filetypes=(2, 6, 8))
+        path = within(root / "native-fixtures", name)
+        if arch == "arm64":
+            verify_macho(path, allowed_filetypes=(2, 6, 8))
+        else:
+            verify_macho(path, allowed_filetypes=(2, 6, 8), arch=arch)
 
 
-def validate_inventory(data: dict, root: Path) -> None:
+def validate_inventory(data: dict, root: Path, *, target: str = TARGET) -> None:
     if not data.get("doctests_complete"):
         raise ValueError("doctest compilation was not completed")
     for name, digest in data["files"].items():
@@ -293,7 +335,7 @@ def validate_inventory(data: dict, root: Path) -> None:
             raise ValueError(f"executable missing from artifact inventory: {path}")
         path.chmod(path.stat().st_mode | 0o111)
     if data.get("native_fixtures"):
-        validate_native_fixtures(root)
+        validate_native_fixtures(root, target=target)
 
 
 def validate_qt_inventory(data: dict) -> None:
@@ -304,51 +346,226 @@ def validate_qt_inventory(data: dict) -> None:
         raise ValueError("required Qt contract payload is incomplete")
 
 
-def entry_environment(entry: dict, root: Path) -> dict[str, str]:
-    env = dict(os.environ)
-    env.update({key: value.replace("{root}", str(root)) for key, value in entry["env"].items()})
+def entry_env_overrides(entry: dict, root: Path, base: dict[str, str] | None = None) -> dict[str, str]:
+    overrides = {key: value.replace("{root}", str(root)) for key, value in entry["env"].items()}
     for key, values in entry.get("env_path_prepend", {}).items():
         paths = [value.replace("{root}", str(root)) for value in values]
-        if env.get(key):
-            paths.append(env[key])
-        env[key] = os.pathsep.join(paths)
+        existing = overrides.get(key) or (base.get(key) if base else None)
+        if existing:
+            paths.append(existing)
+        overrides[key] = os.pathsep.join(paths)
+    return overrides
+
+
+def entry_environment(entry: dict, root: Path) -> dict[str, str]:
+    env = dict(os.environ)
+    env.update(entry_env_overrides(entry, root, base=env))
     return env
 
 
-def execute(manifest: Path, root: Path, *, require_qt: bool = False) -> int:
+def darling_prefix_path(prefix: Path | None = None) -> Path:
+    if prefix is not None:
+        return prefix
+    if os.environ.get("DARLINGPREFIX"):
+        return Path(os.environ["DARLINGPREFIX"])
+    if os.environ.get("DARLING_HOME"):
+        return Path(os.environ["DARLING_HOME"]) / ".darling"
+    return Path.home() / ".darling"
+
+
+def ensure_darling_prefix(root: Path, prefix: Path | None = None) -> Path:
+    """Ensure Darling prefix maps `{root}` -> `/Volumes/SystemRoot{root}`."""
+    prefix_dir = darling_prefix_path(prefix)
+    prefix_dir.mkdir(parents=True, exist_ok=True)
+    resolved = root.resolve()
+    relative = resolved.relative_to("/")
+    link = prefix_dir / relative
+    target = Path("/Volumes/SystemRoot") / relative
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if link.is_symlink():
+        if Path(os.readlink(link)) == target:
+            return prefix_dir
+        link.unlink()
+    elif link.exists():
+        raise ValueError(f"Darling prefix root path already exists and is not a symlink: {link}")
+    link.symlink_to(target)
+    return prefix_dir
+
+
+def darling_host_env(prefix: Path) -> dict[str, str]:
+    env = dict(os.environ)
+    env["DARLINGPREFIX"] = str(prefix)
+    env["DPREFIX"] = str(prefix)
+    return env
+
+
+def darling_shell_command(command: list[str], cwd: Path, env_overrides: dict[str, str]) -> list[str]:
+    """Run a Darwin binary inside `darling shell sh -c` with explicit env propagation."""
+    parts = [f"cd {shlex.quote(str(cwd))}"]
+    if env_overrides:
+        assignments = " ".join(f"{key}={shlex.quote(value)}" for key, value in sorted(env_overrides.items()))
+        exec_part = f"env {assignments} {shlex.join(command)}"
+    else:
+        exec_part = shlex.join(command)
+    return ["darling", "shell", "sh", "-c", f"{parts[0]} && {exec_part}"]
+
+
+def parse_libtest_list(output: str) -> list[str]:
+    tests = []
+    for line in output.splitlines():
+        if line.endswith(": test"):
+            name = line[:-6].strip()
+            if name:
+                tests.append(name)
+    return tests
+
+
+def shard_test_names(names: list[str], shard_size: int) -> list[list[str]]:
+    """Group libtest names by top-level prefix and bound every shard to <= shard_size."""
+    if shard_size < 1:
+        raise ValueError("shard_size must be positive")
+    if not names:
+        return []
+    if len(names) <= shard_size:
+        return [list(names)]
+    groups: dict[str, list[str]] = {}
+    for name in names:
+        prefix = name.split("::", 1)[0]
+        groups.setdefault(prefix, []).append(name)
+    shards: list[list[str]] = []
+    current: list[str] = []
+    for prefix in sorted(groups):
+        items = groups[prefix]
+        for offset in range(0, len(items), shard_size):
+            chunk = items[offset:offset + shard_size]
+            if current and len(current) + len(chunk) > shard_size:
+                shards.append(current)
+                current = []
+            current.extend(chunk)
+    if current:
+        shards.append(current)
+    return shards
+
+
+def list_darling_tests(binary: Path, arguments: list[str], cwd: Path,
+                       env_overrides: dict[str, str], host_env: dict[str, str],
+                       timeout: float | None) -> list[str] | None:
+    cmd = darling_shell_command([str(binary), *arguments, "--list"], cwd, env_overrides)
+    result = subprocess.run(cmd, env=host_env, capture_output=True, text=True, timeout=timeout)
+    if result.returncode:
+        return None
+    names = parse_libtest_list(result.stdout)
+    return names or None
+
+
+def normalize_returncode(status: int) -> int:
+    return status if status >= 0 else 128 - status
+
+
+def load_darling_rust_exclusions(tiers_path: Path = TIERS_MANIFEST) -> dict[str, set[str]]:
+    """Return {package: {test_name, ...}} explicitly partitioned to Tier 2 KVM or Tier 3 hosted macOS."""
+    if not tiers_path.is_file():
+        return {}
+    data = tomllib.loads(tiers_path.read_text(encoding="utf-8"))
+    exclusions: dict[str, set[str]] = {}
+    for section in ("tier2_kvm", "tier3_hosted_macos"):
+        for item in data.get(section, {}).get("rust", []):
+            full = str(item.get("name", "")).strip()
+            if "::" not in full:
+                continue
+            package, test_name = full.split("::", 1)
+            exclusions.setdefault(package, set()).add(test_name)
+    return exclusions
+
+
+def run_darling_entry(entry: dict, binary: Path, arguments: list[str], cwd: Path, root: Path,
+                      host_env: dict[str, str], *, shard_size: int,
+                      excluded_tests: set[str] | None = None) -> int:
+    overrides = entry_env_overrides(entry, root)
+    timeout = entry.get("timeout")
+    excluded = excluded_tests or set()
+    should_probe = (shard_size > 0 or bool(excluded)) and entry.get("kind") not in ("doctest", "qt-contract")
+    names = list_darling_tests(binary, arguments, cwd, overrides, host_env, timeout) if should_probe else None
+    if names is not None and excluded:
+        before = len(names)
+        names = [name for name in names if name not in excluded]
+        skipped = before - len(names)
+        if skipped:
+            print(f"Partitioned {skipped} {entry['package']} test(s) to Tier 2/3 per ci/macos_execution_tiers.toml",
+                  flush=True)
+        if not names:
+            return 0
+    if names and (len(names) > shard_size > 0 or excluded):
+        effective_shard = shard_size if shard_size > 0 else len(names)
+        shards = shard_test_names(names, effective_shard)
+        exact = [] if "--exact" in arguments else ["--exact"]
+        for index, shard in enumerate(shards, 1):
+            print(f"Running {entry['package']} shard {index}/{len(shards)} ({len(shard)} tests): {binary}", flush=True)
+            cmd = darling_shell_command([str(binary), *arguments, *exact, *shard], cwd, overrides)
+            status = subprocess.run(cmd, env=host_env, timeout=timeout).returncode
+            if status:
+                return normalize_returncode(status)
+        return 0
+    print(f"Running {entry['package']} (darling): {binary}", flush=True)
+    cmd = darling_shell_command([str(binary), *arguments], cwd, overrides)
+    status = subprocess.run(cmd, env=host_env, timeout=timeout).returncode
+    return normalize_returncode(status)
+
+
+def resolve_entry(entry: dict, data: dict, root: Path) -> tuple[Path, Path, list[str]]:
+    binary = within(root, entry["binary"])
+    if entry["binary"] not in data["files"]:
+        raise ValueError(f"test missing from artifact inventory: {binary}")
+    if not binary.is_file():
+        raise FileNotFoundError(binary)
+    cwd = within(root, entry["cwd"])
+    if not cwd.is_dir():
+        raise FileNotFoundError(cwd)
+    binary.chmod(binary.stat().st_mode | 0o111)
+    arguments = [value.replace("{root}", str(root)) for value in entry["args"]]
+    return binary, cwd, arguments
+
+
+def execute(manifest: Path, root: Path, *, require_qt: bool = False, target: str | None = None,
+            darling: bool = False, shard_size: int = DEFAULT_DARLING_SHARD_SIZE,
+            darling_prefix: Path | None = None, tiers_path: Path = TIERS_MANIFEST) -> int:
+    expected_target = target or ("x86_64-apple-darwin" if darling else TARGET)
+    arch_for_target(expected_target)
     data = json.loads(manifest.read_text())
-    if data["version"] != 1 or data["target"] != TARGET or data["build_root"] != str(root):
+    if data["version"] != 1 or data["target"] != expected_target or data["build_root"] != str(root):
         raise ValueError("artifact target/version/source root mismatch (compiled paths cannot be relocated)")
     if not data["tests"] and not (data.get("scope_skipped", False) or data.get("scope_no_tests", False)):
         raise ValueError("empty test manifest without an explicit scope skip")
     if require_qt:
         validate_qt_inventory(data)
-    validate_inventory(data, root)
+    validate_inventory(data, root, target=expected_target)
+    host_env = darling_host_env(ensure_darling_prefix(root, darling_prefix)) if darling else None
+    exclusions = load_darling_rust_exclusions(tiers_path) if darling else {}
     for entry in data["tests"]:
-        binary = within(root, entry["binary"])
-        if entry["binary"] not in data["files"]:
-            raise ValueError(f"test missing from artifact inventory: {binary}")
-        if not binary.is_file():
-            raise FileNotFoundError(binary)
-        cwd = within(root, entry["cwd"])
-        if not cwd.is_dir():
-            raise FileNotFoundError(cwd)
-        binary.chmod(binary.stat().st_mode | 0o111)
-        env = entry_environment(entry, root)
-        print(f"Running {entry['package']}: {binary}", flush=True)
-        arguments = [value.replace("{root}", str(root)) for value in entry["args"]]
-        status = subprocess.run([str(binary), *arguments], cwd=cwd, env=env, timeout=entry.get("timeout")).returncode
+        binary, cwd, arguments = resolve_entry(entry, data, root)
+        if darling:
+            assert host_env is not None
+            status = run_darling_entry(
+                entry, binary, arguments, cwd, root, host_env,
+                shard_size=shard_size, excluded_tests=exclusions.get(entry["package"], set()),
+            )
+        else:
+            env = entry_environment(entry, root)
+            print(f"Running {entry['package']}: {binary}", flush=True)
+            raw = subprocess.run([str(binary), *arguments], cwd=cwd, env=env, timeout=entry.get("timeout")).returncode
+            status = normalize_returncode(raw)
         if status:
-            return status if status > 0 else 128 - status
+            return status
     return 0
 
 
-def build(output: Path, base: str | None) -> int:
+def build(output: Path, base: str | None, *, target: str = TARGET) -> int:
     import local_gate
 
+    arch_for_target(target)
     if output.exists() and any(output.iterdir()):
         raise ValueError("build output must be empty (stale artifacts cannot prove coverage)")
-    env = local_gate.soldr_env({"SOLDR_PORCELAIN": "0", "SOLDR_VERDICTS": "off"})
+    env = build_environment(local_gate.soldr_env({"SOLDR_PORCELAIN": "0", "SOLDR_VERDICTS": "off"}), target)
     meta = json.loads(subprocess.run(["soldr", "cargo", "metadata", "--format-version", "1", "--no-deps", "--locked"],
                                      cwd=ROOT, env=env, capture_output=True, text=True, check=True).stdout)
     files = None if base is None else subprocess.run(
@@ -356,28 +573,28 @@ def build(output: Path, base: str | None) -> int:
     packages = packages_for(files, meta)
     if not packages:
         output.mkdir(parents=True, exist_ok=True)
-        finalize(output, {"version": 1, "target": TARGET, "build_root": str(ROOT),
+        finalize(output, {"version": 1, "target": target, "build_root": str(ROOT),
                           "tests": [], "scope_skipped": True, "doctests_complete": True})
         return 0
-    local_gate.add_target(TARGET)
-    command = ["soldr", "cargo", "test", "--no-run", "--target", TARGET, *packages, "--locked", "--message-format=json"]
+    local_gate.add_target(target)
+    command = ["soldr", "cargo", "test", "--no-run", "--target", target, *packages, "--locked", "--message-format=json"]
     # Do not pipe Cargo through a parser: the producer exit code is authoritative.
     result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True)
     sys.stderr.write(result.stderr)
     result.check_returncode()
     events = [json.loads(line) for line in result.stdout.splitlines()]
     has_tests = check_test_inventory(meta, events, packages)
-    manifest = collect(meta, events, ROOT, output, [])
+    manifest = collect(meta, events, ROOT, output, [], target=target)
     manifest["scope_no_tests"] = not has_tests
     # Stable cross doctests use rustdoc's runtool to capture merged 2024
     # harnesses before temporary cleanup. A standalone should_panic case that
     # cannot be merged fails rustdoc rather than silently losing its assertion.
-    result = subprocess.run(["soldr", "cargo", "test", "--doc", "--target", TARGET, *packages, "--locked"],
-                            cwd=ROOT, env=doctest_environment(ROOT, output, env))
+    result = subprocess.run(["soldr", "cargo", "test", "--doc", "--target", target, *packages, "--locked"],
+                            cwd=ROOT, env=doctest_environment(ROOT, output, env, target=target))
     result.check_returncode()
     manifest["tests"].extend(json.loads(path.read_text()) for path in sorted((output / "doctest-records").glob("*.json")))
     manifest["doctests_complete"] = True
-    if any(entry["package"] == "obs-studio-rust" for entry in manifest["tests"]):
+    if target == TARGET and any(entry["package"] == "obs-studio-rust" for entry in manifest["tests"]):
         from macos_native_fixtures import prepare
 
         prepare(ROOT, output, env)
@@ -392,14 +609,20 @@ def build(output: Path, base: str | None) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("prepare-target")
+    prep = sub.add_parser("prepare-target")
+    prep.add_argument("--target", choices=tuple(TARGET_ARCHES), default=TARGET)
     producer = sub.add_parser("build")
     producer.add_argument("--output", type=Path, required=True)
     producer.add_argument("--base")
+    producer.add_argument("--target", choices=tuple(TARGET_ARCHES), default=TARGET)
     runner = sub.add_parser("run")
     runner.add_argument("--manifest", type=Path, required=True)
     runner.add_argument("--root", type=Path, default=ROOT)
     runner.add_argument("--require-qt", action="store_true")
+    runner.add_argument("--target", choices=tuple(TARGET_ARCHES), default=None)
+    runner.add_argument("--darling", action="store_true")
+    runner.add_argument("--darling-prefix", type=Path, default=None)
+    runner.add_argument("--shard-size", type=int, default=DEFAULT_DARLING_SHARD_SIZE)
     capture = sub.add_parser("capture-doctest")
     capture.add_argument("binary", type=Path)
     capture.add_argument("args", nargs=argparse.REMAINDER)
@@ -407,15 +630,17 @@ def main() -> int:
     if args.command == "prepare-target":
         import local_gate
 
-        local_gate.add_target(TARGET)
+        local_gate.add_target(args.target)
         return 0
     if args.command == "build":
-        return build(args.output.resolve(), args.base)
+        return build(args.output.resolve(), args.base, target=args.target)
     if args.command == "capture-doctest":
         capture_doctest(args.binary, args.args, Path(os.environ["OBS_MACOS_DOCTEST_ROOT"]),
-                        Path(os.environ["OBS_MACOS_DOCTEST_BUNDLE"]), Path.cwd(), dict(os.environ))
+                        Path(os.environ["OBS_MACOS_DOCTEST_BUNDLE"]), Path.cwd(), dict(os.environ),
+                        target=os.environ.get("OBS_MACOS_DOCTEST_TARGET", TARGET))
         return 0
-    return execute(args.manifest, args.root.resolve(), require_qt=args.require_qt)
+    return execute(args.manifest, args.root.resolve(), require_qt=args.require_qt, target=args.target,
+                   darling=args.darling, shard_size=args.shard_size, darling_prefix=args.darling_prefix)
 
 
 if __name__ == "__main__":

@@ -121,7 +121,7 @@ class BuildTest(unittest.TestCase):
                      mock.patch.object(cmocka_link_check, "record_registry"), \
                      mock.patch.object(cmocka_link_check.subprocess, "run") as run:
                     cmocka_link_check.build_targets(alias, work, 3, {})
-                expected = inventory + (cmocka_link_check.MAC_CLOSURE_TARGETS if alias == "mac-arm64" else [])
+                expected = inventory + cmocka_link_check.mac_closure_targets(alias)
                 args = run.call_args.args[0]
                 self.assertEqual(args[args.index("--parallel") + 1], "3")
                 self.assertEqual(args[args.index("--target") + 1:args.index("--")], expected)
@@ -190,7 +190,7 @@ class MacClosureTest(unittest.TestCase):
 
     def test_mac_builds_every_cmocka_test_but_windows_keeps_the_rust_inventory(self):
         inventory = ["libobs-cross-shared", "test_existing_rust"]
-        for alias, closure in (("mac-arm64", True), ("win-x64", False)):
+        for alias, closure, expected_arch in (("mac-arm64", True, "arm64"), ("mac-x64", True, "x86_64"), ("win-x64", False, None)):
             with self.subTest(alias=alias), tempfile.TemporaryDirectory() as temporary:
                 work = Path(temporary)
                 with mock.patch.object(cmocka_link_check, "discover_targets", return_value=inventory), \
@@ -202,7 +202,35 @@ class MacClosureTest(unittest.TestCase):
                 args = run.call_args_list[0].args[0]
                 targets = args[args.index("--target") + 1:args.index("--")]
                 self.assertEqual("cmocka-tests" in targets, closure)
+                self.assertEqual("libobs-metal" in targets, alias == "mac-arm64")
                 self.assertEqual(verify.called, closure)
+                if expected_arch is not None:
+                    verify.assert_called_once_with(work, arch=expected_arch)
+
+    def test_mac_x64_verify_signed_images_and_toolchain_args(self):
+        self.assertEqual(cmocka_link_check.TRIPLES["mac-x64"], "x86_64-apple-darwin")
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            (work / "test").mkdir()
+            image = test_macos_test_artifact.SignatureTest.signed_image("x86_64")
+            (work / "test/test_x64").write_bytes(image)
+            self.assertEqual(cmocka_link_check.verify_signed_images(work, arch="x86_64"), 1)
+            with self.assertRaisesRegex(ValueError, "not an arm64"):
+                cmocka_link_check.verify_signed_images(work, arch="arm64")
+            args = cmocka_link_check.configure_toolchain_args("mac-x64", work, "x86_64-apple-darwin")
+            self.assertIn("-DCMAKE_EXE_LINKER_FLAGS=-Wl,-adhoc_codesign", args)
+            self.assertIn("-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-adhoc_codesign", args)
+            self.assertIn("-DCMAKE_MODULE_LINKER_FLAGS=-Wl,-adhoc_codesign", args)
+            self.assertTrue((work / "sanitizer-runtimes").is_dir())
+
+    def test_cross_cmake_supports_all_mac_targets_and_x64_platform_version_shim(self):
+        root = Path(__file__).resolve().parent.parent
+        cmake = (root / "cmake/cross/CMakeLists.txt").read_text()
+        self.assertIn('NOT OBS_CROSS_TARGET MATCHES "^mac-"', cmake)
+        self.assertNotIn('NOT OBS_CROSS_TARGET STREQUAL "mac-arm64"', cmake)
+        self.assertIn("obs-cross-darwin-x64-compat", cmake)
+        shim = (root / "cmake/cross/darwin-x64-platform-version-shim.c").read_text()
+        self.assertIn("__isPlatformVersionAtLeast", shim)
 
     def test_every_linked_image_must_carry_a_valid_signature(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -256,8 +284,9 @@ class MacClosureTest(unittest.TestCase):
                         cmocka_link_check.darwin_runtime_flags()
                 (runtime / name).touch()
 
-    def test_sanitizers_stay_off_only_for_windows(self):
+    def test_sanitizers_stay_off_only_for_windows_and_mac_x64(self):
         self.assertEqual(cmocka_link_check.sanitizer_option("win-x64"), ["-DOBS_TEST_SANITIZE_PER_TARGET=OFF"])
+        self.assertEqual(cmocka_link_check.sanitizer_option("mac-x64"), ["-DOBS_TEST_SANITIZE_PER_TARGET=OFF"])
         # soldr's LLVM 21 ASan runtime deadlocks at init on macOS 26: UBSan only.
         self.assertEqual(cmocka_link_check.sanitizer_option("mac-arm64"),
                          ["-DOBS_TEST_SANITIZE_PER_TARGET=ON", "-DOBS_TEST_SANITIZE_ADDRESS=OFF"])

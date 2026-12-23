@@ -1,0 +1,274 @@
+# Machine-readable macOS test execution tier manifest (Phase 3 Darling + KVM).
+#
+# Partition contract (strictly verified by ci/test_macos_execution_tiers.py):
+#   - tier1_darling is the default tier for EVERY CTest in
+#     ci/macos_tier2_registry.txt and EVERY Rust workspace test not listed in
+#     tier2_kvm or tier3_hosted_macos.
+#   - tier2_kvm lists ONLY explicit Darling-fallout tests executed in an
+#     ephemeral x86_64 macOS KVM guest (zackees/docker-mac-x64).
+#   - tier3_hosted_macos lists ONLY Apple-hardware / Apple-tooling / nightly
+#     surfaces that must stay on hosted Apple Silicon macOS runners.
+#   - Zero overlap between tiers and 100% partition coverage (zero silent drops).
+
+schema = 1
+
+[tier1_darling]
+default = true
+runner = "forge-darling"
+target = "x86_64-apple-darwin"
+ctest_registry = "ci/macos_tier2_registry.txt"
+parallel_jobs = 8
+rust_shard_size = 500
+shim = "ci/darling_obs_shim.c"
+description = "Default tier: all ci/macos_tier2_registry.txt CTests and Rust workspace tests not listed in tier2_kvm or tier3_hosted_macos."
+
+[tier2_kvm]
+runner = "forge-kvm"
+target = "x86_64-apple-darwin"
+image = "etasdemir/osx-container:ventura"
+description = "Explicit Darling-fallout tests executed inside an ephemeral warm-snapshotted x86_64 macOS 13.0.1 Ventura Recovery KVM guest (zackees/docker-mac-x64)."
+
+[[tier2_kvm.ctest]]
+name = "test_source_audio_input_steps"
+reason = "Darling libm sin() 1-ULP difference (0x3f7fffe7 vs 0x3f7fffe6); verified 22/22 pass ON+OFF inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_source_audio_input_steps_rust"
+reason = "Darling libm sin() 1-ULP difference (Rust parity twin of test_source_audio_input_steps); verified 22/22 pass inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_rtmps_cert_no_fallback"
+reason = "Darling Security.framework SecTrustCopyAnchorCertificates returns empty anchors; verified 7/7 pass ON+OFF inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_remux_queue_model"
+reason = "QtGui.framework references _OBJC_CLASS_$_MTLStageInputOutputDescriptor missing from Darling Metal; verified 7/7 pass with QT_QPA_PLATFORM=offscreen inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_settings_track_rows"
+reason = "QtGui.framework references _OBJC_CLASS_$_MTLStageInputOutputDescriptor missing from Darling Metal; verified 3/3 pass with QT_QPA_PLATFORM=offscreen inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_top_level_windows"
+reason = "QtGui.framework references _OBJC_CLASS_$_MTLStageInputOutputDescriptor missing from Darling Metal; verified 29/29 pass with QT_QPA_PLATFORM=offscreen inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_vt_callback_ownership"
+reason = "VideoToolbox / AudioUnit.framework missing in Darling (RC=134); verified 12/12 pass ON+OFF inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_vt_colour_dictionary"
+reason = "VideoToolbox / AudioUnit.framework missing in Darling (RC=134); verified 136/136 pass ON+OFF inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_vt_encoder_list_once"
+reason = "VideoToolbox / AudioUnit.framework missing in Darling (RC=134); verified pass ON+OFF inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_vt_missing_pixel_pool"
+reason = "VideoToolbox / AudioUnit.framework missing in Darling (RC=134); verified pass ON+OFF inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_vt_rate_limit_numbers"
+reason = "VideoToolbox / AudioUnit.framework missing in Darling (RC=134); verified 81/81 pass ON+OFF inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_vt_session_failure"
+reason = "VideoToolbox / AudioUnit.framework missing in Darling (RC=134); verified 9/9 pass ON+OFF inside Ventura 13.0.1 KVM."
+
+[tier3_hosted_macos]
+runner = "macos-26"
+target = "aarch64-apple-darwin"
+description = "Apple-only hardware, Swift/Metal, signing/notarization, arm64 app startup, and nightly ASan surfaces."
+
+[[tier3_hosted_macos.ctest]]
+name = "test_core_module_manifest_source"
+reason = "Configures and compiles a CMake fixture at test runtime (check_core_module_manifest_source.cmake); native-only residue (#5848)."
+
+# obs-studio-rust (obs-tests-app) native_build::* toolchain-invocation tests:
+# 17 OBS_NATIVE_FIXTURES compiler/Swift/linker replay contracts (ci/macos_native_fixtures.py)
+# plus 23 host-cmake configure contracts. All 40 also run natively on Linux in Fast Gate
+# on every PR/MQ/push and on Apple Silicon macOS 26 in Tier 3 nightly.
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::arc_and_manual_groups_keep_source_flags_through_expansion_and_pch"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::canonical_freetype_file_sdk_is_registered::canonical_freetype_file_sdk_absent_configures"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::canonical_glyph_atlas_unavailable_hosts_configure_without_packages"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::canonical_pipewire_cameras_is_registered::canonical_pipewire_cameras_cmake_unavailable"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::canonical_plugin_sdk_headless_is_registered::canonical_plugin_sdk_unavailable_hosts_configure_without_packages"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::canonical_portal_output_is_registered::portal_output_other_hosts_configure_without_daemon_sdks"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::canonical_private_capture_is_registered::canonical_private_capture_cmake_unavailable"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::canonical_qt_core_filename_is_registered::qt_core_filename_other_hosts_configure_without_optional_sdks"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::canonical_qt_daemons_is_registered::canonical_qt_daemons_cmake_without_qt"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::canonical_qt_daemons_is_registered::canonical_qt_daemons_frontend_owner_is_optional"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::canonical_qt_widgets_is_registered::canonical_qt_widgets_cmake_without_qt"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::canonical_remux_audio_timestamps_is_registered::canonical_remux_audio_timestamps_cmake_runs_unchanged"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::canonical_texture_file_data_swap_is_registered::standalone_graphics_fixtures_bind_the_static_implementation"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::canonical_texture_file_data_swap_is_registered::standalone_image_adapter_supplies_windows_host_imports"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::canonical_v4l2_capture_sdk_is_registered::canonical_v4l2_capture_sdk_absent_configures"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::canonical_v4l2_freetype_sdk_is_registered::canonical_v4l2_freetype_sdk_absent_configures"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::canonical_video_info_query_is_registered::video_info_query_support_covers_all_rust_static_consumers"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::canonical_wayland_sdk_is_registered::canonical_wayland_sdk_absent_configures"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::canonical_websocket_helpers_is_registered::configured_headers::configured_headers_match_consumers_and_rebuild_after_template_or_value_changes"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::executable_runs_against_its_shared_core_dependency"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::explicit_groups_compile_as_individual_sources_and_observe_member_edits"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::graph_host_configurations::canonical_graph_fragments_match_documents_across_hosts"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::graph_host_configurations::native_test_graph_lua_watch_inputs_allow_ninja_frontend_configuration"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::graph_host_configurations::native_test_graph_portable_startup_without_output_directory"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::graph_host_configurations::native_test_graph_windows_slideshow_has_one_host_and_filetime_helper"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::mixed_c_and_cpp_use_independent_flags_and_the_cpp_linker"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::mixed_objective_languages_compile_load_and_rebuild_with_unity_and_pch"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::native_plugin_links_shared_core_and_observes_rebuilt_dependency"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::native_profile_switch_rebuilds_assertion_policy"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::native_source_options_reject_ambiguous_or_orphan_assignments"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::native_test_graph_cmake_builds_and_runs_selected_contract"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::native_test_graph_cmake_platform_requirements_allow_false_but_reject_unknown"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::native_test_graph_conditional_prefixes_match_consumers"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::native_test_graph_prepends_runtime_paths_in_order"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::native_test_graph_preserves_cpp_standard_without_changing_c_compilation"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::native_test_graph_preserves_include_precedence"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::native_test_graph_rejects_colliding_qt_ui_outputs"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::pch_preserves_mixed_languages_unity_and_header_flag_invalidation"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::prebuilt::logical_recipe_keeps_native_cmake_env_execution"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::swift_bridge_preserves_native_linkage_header_flags_and_source_rebuilds"
+reason = "OBS_NATIVE_FIXTURES Swift 6 compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::unity_toggle_preserves_exports_and_explicit_generated_source_wins"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.surfaces]]
+name = "libobs-metal"
+kind = "swift-metal"
+reason = "Swift 6 and Metal GPU rendering backend requires Apple Silicon Metal device and Swift Darwin runtime."
+
+[[tier3_hosted_macos.surfaces]]
+name = "macos-app-startup"
+kind = "arm64-app"
+reason = "End-to-end arm64 OBS.app bundle launch and GUI smoke requires native Apple Silicon macOS."
+
+[[tier3_hosted_macos.surfaces]]
+name = "macos-signing-notarization"
+kind = "release"
+reason = "Apple Developer ID codesigning and notarization require Apple toolchain and hosted macOS secrets."
+
+[[tier3_hosted_macos.surfaces]]
+name = "rust-tier2-macos-asan"
+kind = "nightly-asan"
+reason = "Nightly per-target ASan suite runs natively on macOS 26 (soldr LLVM 21 cross ASan deadlocks in AsanInitFromRtl; forge-ci/soldr#4291)."

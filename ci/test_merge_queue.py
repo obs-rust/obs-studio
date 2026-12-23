@@ -181,7 +181,7 @@ class MergeQueue(unittest.TestCase):
         condition = re.search(r"if: (.+)", step)[1]
         for deferred in ("true", "false", ""):
             self.assertTrue(evaluate(condition, {"deferred": deferred}))
-        self.assertIn("ci/macos_test_artifact.py build --output", step)
+        self.assertRegex(step, r'ci/macos_test_artifact\.py build\b.*--output')
         self.assertNotIn("--base", step)
         self.assertNotIn("continue-on-error", producer)
 
