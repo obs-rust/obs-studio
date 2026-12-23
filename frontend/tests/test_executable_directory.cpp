@@ -56,8 +56,16 @@ int main()
 	check_narrow("\\\\?\\C:\\Program Files\\OBS\\bin\\64bit\\obs64.exe",
 		     "\\\\?\\C:\\Program Files\\OBS\\bin\\64bit", "extended-length path");
 	check_narrow("\\\\?\\C:\\obs64.exe", "\\\\?\\C:\\", "extended-length drive root");
+	check_narrow("\\\\?\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\obs64.exe",
+		     "\\\\?\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\", "volume GUID root");
+	check_narrow("\\\\?\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\bin\\obs64.exe",
+		     "\\\\?\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\bin", "volume GUID nested path");
 	check_wide(L"\\\\?\\C:\\Program Files\\OBS\\bin\\64bit\\obs64.exe",
 		   L"\\\\?\\C:\\Program Files\\OBS\\bin\\64bit", "extended-length path");
+
+	// Single leading root separator.
+	check_narrow("\\obs64.exe", "\\", "leading backslash root");
+	check_narrow("/obs64.exe", "/", "leading forward slash root");
 
 	// UNC and extended-length UNC paths.
 	check_narrow("\\\\server\\share\\obs\\bin\\64bit\\obs64.exe", "\\\\server\\share\\obs\\bin\\64bit",

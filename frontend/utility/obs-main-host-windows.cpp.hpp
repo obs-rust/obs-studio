@@ -162,6 +162,38 @@ static void set_process_mitigation_policies()
 	SetProcessMitigationPolicy(ProcessStrictHandleCheckPolicy, &hcheck, sizeof(hcheck));
 #endif
 }
+static std::wstring get_executable_path()
+{
+	std::wstring buf(MAX_PATH, L'\0');
+	for (;;) {
+		const DWORD len = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+		if (len == 0) {
+			return {};
+		}
+		if (len < buf.size()) {
+			buf.resize(len);
+			return buf;
+		}
+		if (buf.size() >= 32768) {
+			return {};
+		}
+		buf.resize(buf.size() * 2);
+	}
+}
+
+/* Windows resolves data, core module, plugin and portable-mode paths relative
+ * to bin/64bit. UAC "Run as administrator" and external launchers often start
+ * obs64.exe from C:\Windows\System32 or another directory (#7603), so anchor
+ * CWD to the executable's directory before any relative lookup runs. */
+static void set_working_directory_to_executable_dir()
+{
+	const std::wstring exePath = get_executable_path();
+	const std::wstring exeDir = obs::startup::ExecutableDirectoryFromPath(std::wstring_view(exePath));
+	if (!exeDir.empty()) {
+		SetCurrentDirectoryW(exeDir.c_str());
+	}
+}
+
 static HMODULE hRtwq = nullptr;
 
 bool obs_main_host_early_init()
@@ -181,6 +213,7 @@ bool obs_main_host_early_init()
 	SetSearchPathMode(BASE_SEARCH_PATH_ENABLE_SAFE_SEARCHMODE | BASE_SEARCH_PATH_PERMANENT);
 	SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
 	SetDllDirectoryW(L"");
+	set_working_directory_to_executable_dir();
 	load_debug_privilege();
 	base_set_crash_handler(main_crash_handler, nullptr);
 

@@ -31,6 +31,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -45,6 +46,18 @@ KINDS = {
     "macos": ("screen_capture", "macos-avcapture", "coreaudio_input_capture"),
 }
 NAMES = ("Package screen", "Package camera", "Package microphone")
+
+
+def launch_working_directory(app: Path, platform: str, scratch_cwd: Path) -> Path:
+    """Working directory for the packaged frontend launch.
+
+    On Windows, launch outside the install tree (like UAC "Run as
+    administrator" starting in C:\\Windows\\System32) so startup cannot rely on
+    the caller setting cwd to bin/64bit (#7603).
+    """
+    if platform == "windows":
+        return scratch_cwd
+    return app.parent
 
 
 def require_config_directory(config: Path, platform: str) -> None:
@@ -1337,6 +1350,7 @@ def main() -> None:  # noqa: C901
     dismisser = None
     succeeded = False
     launched = time.time()
+    scratch_cwd = Path(tempfile.mkdtemp(prefix="obs-launch-cwd-"))
     try:
         command = [
             str(app),
@@ -1351,7 +1365,8 @@ def main() -> None:  # noqa: C901
         ]
         if diagnostics is not None:
             command = diagnostics.launch_command(command, args.config_mode)
-        proc = subprocess.Popen(command, cwd=app.parent)
+        launch_cwd = launch_working_directory(app, args.platform, scratch_cwd)
+        proc = subprocess.Popen(command, cwd=launch_cwd)
         if expects_permissions_dialog(args.platform, args.config_mode):
             dismisser = PermissionsDialogDismisser(proc.pid)
             dismisser.start()
@@ -1427,6 +1442,7 @@ def main() -> None:  # noqa: C901
             for index, root in enumerate(dict.fromkeys([config, *fixture.owned])):
                 diagnostics.collect(root, f"{args.config_mode}-{index}")
         fixture.cleanup()
+        shutil.rmtree(scratch_cwd, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@
 
 /* utility/obs-main-host-windows.cpp */
 #include <OBSApp.hpp>
+#include <utility/ExecutableDirectory.hpp>
 #include <utility/platform.hpp>
 
 #include <obs.h>

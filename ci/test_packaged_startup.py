@@ -1005,6 +1005,8 @@ class PackagedMcpTest(unittest.TestCase):
         self.assertIn("seed_mcp_settings(config", source)
         self.assertIn("check_running_mcp(", source)
 
+
+class WindowsLaunchWorkingDirectoryTest(unittest.TestCase):
     def test_windows_launch_working_directory_is_outside_install_tree(self):
         # Regression test for #7603: launching obs64.exe from outside bin/64bit
         # (e.g. C:\Windows\System32 under UAC Run as administrator) must be

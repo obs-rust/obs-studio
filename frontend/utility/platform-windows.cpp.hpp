@@ -70,7 +70,21 @@ bool GetDataFilePath(const char *data, string &output)
 		return true;
 	}
 
-	return check_path(data, OBS_DATA_PATH "/obs-studio/", output);
+	if (check_path(data, OBS_DATA_PATH "/obs-studio/", output)) {
+		return true;
+	}
+
+	BPtr<char> exe_data_path(os_get_executable_path_ptr("data/obs-studio/"));
+	if (exe_data_path && check_path(data, exe_data_path, output)) {
+		return true;
+	}
+
+	BPtr<char> relative_data_path(os_get_executable_path_ptr(OBS_DATA_PATH "/obs-studio/"));
+	if (relative_data_path && check_path(data, relative_data_path, output)) {
+		return true;
+	}
+
+	return false;
 }
 
 string GetDefaultVideoSavePath()
