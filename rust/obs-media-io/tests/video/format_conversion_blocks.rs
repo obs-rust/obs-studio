@@ -476,3 +476,51 @@ fn avx2_odd_compress_tail_matches_scalar() {
         }
     }
 }
+
+/// Observe the kernel actually called through the row dispatch, not just
+/// byte parity (the SSE2 fallback produces the same bytes).
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn avx2_odd_compress_dispatch_selects_bulk_prefix() {
+    use crate::platform::format_conversion_avx2::ODD_COMPRESS_CALLS;
+
+    let avx2 = std::arch::is_x86_feature_detected!("avx2");
+    for (blocks, stride, eligible) in [
+        (1, 16, false),
+        (2, 16, false),
+        (3, 7, false),
+        (3, 8, true),
+        (5, 20, true),
+        (481, 1924, true),
+    ] {
+        let bytes = blocks * 4;
+        let a = vec![31; blocks * 16];
+        let b = vec![97; blocks * 16];
+        let mut y = vec![CANARY; stride + bytes];
+        let mut u = vec![CANARY; stride + bytes];
+        let mut v = u.clone();
+        let expected = usize::from(avx2 && eligible);
+
+        ODD_COMPRESS_CALLS.set(0);
+        DISPATCH_I420(&a, &b, &mut y, &mut u, &mut v, blocks, stride);
+        assert_eq!(
+            ODD_COMPRESS_CALLS.get(),
+            expected,
+            "I420: {blocks}, {stride}"
+        );
+        ODD_COMPRESS_CALLS.set(0);
+        DISPATCH_NV12(&a, &b, &mut y, &mut u, blocks, stride);
+        assert_eq!(
+            ODD_COMPRESS_CALLS.get(),
+            expected,
+            "NV12: {blocks}, {stride}"
+        );
+        ODD_COMPRESS_CALLS.set(0);
+        DISPATCH_I444(&a, &b, &mut y, &mut u, &mut v, blocks, stride);
+        assert_eq!(
+            ODD_COMPRESS_CALLS.get(),
+            expected,
+            "I444: {blocks}, {stride}"
+        );
+    }
+}
