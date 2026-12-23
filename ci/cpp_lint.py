@@ -561,6 +561,30 @@ def tool_of(key: str) -> str:
     return "clazy" if check.startswith("clazy-") else "clang-tidy"
 
 
+# LLVM 21 omits the type printed by LLVM 22 for this check. The queue
+# reported the shorter wording even with the 22.1.8 package pin (#7546).
+VALUE_PARAM = re.compile(
+    r"^([^:]+: performance-unnecessary-value-param: (?:the )?parameter '[^']+')"
+    r" of type '[^']+'(?: \(aka '[^']+'\))?(?= is (?:copied for each invocation|passed by value))"
+)
+
+
+def match_value_params(mine: Counter[str], counts: dict[str, int]) -> Counter[str]:
+    """Spend only unused typed baseline occurrences on untyped diagnostics."""
+    matched = mine.copy()
+    for key, count in counts.items():
+        spare = count - mine[key]
+        if spare <= 0 or not VALUE_PARAM.match(key):
+            continue
+        short = VALUE_PARAM.sub(r"\1", key)
+        available = matched[short] - counts.get(short, 0)
+        if available > 0:
+            used = min(spare, available)
+            matched[short] -= used
+            matched[key] += used
+    return matched
+
+
 def judge(results: list[ToolResult], counts: dict[str, int], versions: dict[str, str],
           changed: set[str]) -> Verdict:
     """New: a key above its baseline count, from a tool that judged every
@@ -576,10 +600,11 @@ def judge(results: list[ToolResult], counts: dict[str, int], versions: dict[str,
                                  f"{versions.get(result.tool, 'no version')})")
             continue
         mine = Counter(finding.key() for finding in set(result.findings))
-        verdict.new += [f"{key}\t{count}" for key, count in mine.items() if count > counts.get(key, 0)]
+        matched = match_value_params(mine, counts) if result.tool == "clang-tidy" else mine
+        verdict.new += [f"{key}\t{mine[key]}" for key, count in matched.items() if count > counts.get(key, 0)]
         verdict.removed += [f"{key}\t{count}" for key, count in counts.items()
                             if tool_of(key) == result.tool and key.split(": ", 1)[0] in changed
-                            and mine.get(key, 0) < count]
+                            and matched[key] < count]
     verdict.new.sort()
     verdict.removed.sort()
     return verdict
