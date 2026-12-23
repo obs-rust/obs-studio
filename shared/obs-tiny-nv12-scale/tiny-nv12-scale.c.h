@@ -178,8 +178,8 @@ static inline void nv12_double_chroma(uint8_t *dst, uint8_t *v, const uint8_t *u
 	}
 }
 
-static void nv12_double_width(uint8_t *dst, const uint8_t *src, const uint8_t *uv, int sw, int sh, int dw,
-			      int dh, size_t size, bool packed, bool planar)
+static void nv12_double_width(uint8_t *dst, const uint8_t *src, const uint8_t *uv, int sw, int sh, int dw, int dh,
+			      size_t size, bool packed, bool planar)
 {
 	struct nv12_axis rows = nv12_axis_init(sh, dh);
 	struct nv12_axis uv_rows = rows;
@@ -224,8 +224,8 @@ void nv12_do_scale(nv12_scale_t *s, uint8_t *dst, const uint8_t *src)
 
 	/* Even-sized, disjoint frames with exact 2x width use byte/word
 	 * duplication instead of general horizontal coordinate lookup. */
-	if (!(dw & 1) && dw / 2 == sw && !((sw | sh | dh) & 1) &&
-	    (uint64_t)dw * dh <= SIZE_MAX / 2 && (uint64_t)sw * sh <= SIZE_MAX / 2) {
+	if (!(dw & 1) && dw / 2 == sw && !((sw | sh | dh) & 1) && (uint64_t)dw * dh <= SIZE_MAX / 2 &&
+	    (uint64_t)sw * sh <= SIZE_MAX / 2) {
 		const size_t src_size = (size_t)sw * sh;
 		const size_t dst_bytes = packed ? size * 2 : size + size / 2;
 		const uintptr_t sa = (uintptr_t)src, da = (uintptr_t)dst;
