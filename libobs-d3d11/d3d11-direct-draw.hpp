@@ -50,4 +50,23 @@ private:
 	bool done_ = false;
 };
 
+/* Unbinds every pipeline stage a direct draw (such as HasBadNV12Output)
+ * touches before stack-allocated shaders, vertex buffers, and render targets
+ * are staged or destroyed (obs-rust/obs-studio#7545). */
+template<typename UnbindShadersFn, typename UnbindVertexBufferFn, typename UnbindRenderTargetFn>
+inline void CleanupDirectDrawProbe(UnbindShadersFn &&unbind_shaders, UnbindVertexBufferFn &&unbind_vertex_buffer,
+				   UnbindRenderTargetFn &&unbind_render_target)
+{
+	unbind_shaders();
+	unbind_vertex_buffer();
+	unbind_render_target();
+}
+
+/* Returns true when an HRESULT from ID3D11Device::GetDeviceRemovedReason()
+ * indicates device removal/hang/reset (anything other than S_OK / 0). */
+inline bool IsDeviceRemovedReason(long hr)
+{
+	return hr != 0;
+}
+
 } // namespace obs_d3d11
