@@ -58,35 +58,19 @@ runs:
         git fetch origin --no-tags --no-recurse-submodules -q
         .github/scripts/build-macos ${build_args}
 
-    - name: Install Dependencies 🛍️
+    - name: Set Up uv 🐍
       if: runner.os == 'Linux'
-      shell: bash
-      run: |
-        : Install Dependencies 🛍️
-        echo ::group::Install Dependencies
-        eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
-        echo "/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin" >> $GITHUB_PATH
-        "${GITHUB_WORKSPACE}/.github/scripts/retry" brew update
-        "${GITHUB_WORKSPACE}/.github/scripts/retry" brew install --quiet zsh
-        echo ::endgroup::
+      uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+      with:
+        save-cache: ${{ github.ref == 'refs/heads/master' }}
 
     - name: Run Ubuntu Build
       if: runner.os == 'Linux'
-      shell: zsh --no-rcs --errexit --pipefail {0}
+      shell: bash
       working-directory: ${{ inputs.workingDirectory }}
       env:
         ENABLE_RUST_LIBOBS: ${{ inputs.rustLibobs || env.ENABLE_RUST_LIBOBS }}
-      run: |
-        : Run Ubuntu Build
-
-        local -a build_args=(
-          --config ${{ inputs.config }}
-          --target ubuntu-${{ inputs.target }}
-        )
-        if (( ${+RUNNER_DEBUG} )) build_args+=(--debug)
-
-        git fetch origin --no-tags --no-recurse-submodules -q
-        .github/scripts/build-ubuntu ${build_args}
+      run: uv run --no-project ci/build_ubuntu.py build --config "${{ inputs.config }}" --target "ubuntu-${{ inputs.target }}"
 
     - name: Run Windows Build
       if: runner.os == 'Windows'
@@ -110,24 +94,8 @@ runs:
 
     - name: Create Summary 📊
       if: runner.os == 'Linux'
-      shell: zsh --no-rcs --errexit --pipefail {0}
-      run: |
-        : Create Summary 📊
-
-        if (( ${+RUNNER_DEBUG} )) setopt XTRACE
-        if (( ! ${+commands[zccache]} )) return 0
-
-        local -a zccache_data=("${(fA)$(zccache status)}")
-        # Stop the daemon so its index is flushed before the job saves the cache.
-        zccache stop > /dev/null || true
-
-        print '### ${{ runner.os }} zccache Stats (${{ inputs.target }})' >> $GITHUB_STEP_SUMMARY
-        print '```' >> $GITHUB_STEP_SUMMARY
-        for line (${zccache_data}) {
-          print ${line} >> $GITHUB_STEP_SUMMARY
-          print ${line}
-        }
-        print '```' >> $GITHUB_STEP_SUMMARY
+      shell: bash
+      run: uv run --no-project ci/build_ubuntu.py summary --target "${{ inputs.target }}"
 
     - name: Create Summary 📊
       if: runner.os == 'Windows'

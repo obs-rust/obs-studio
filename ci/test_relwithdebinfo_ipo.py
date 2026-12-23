@@ -53,16 +53,16 @@ class RelWithDebInfoIpoTest(unittest.TestCase):
         self.assertRegex(build, r"(?m)^ +config: RelWithDebInfo$")
 
         action = (github / "actions/build-obs/action.yaml").read_text(encoding="utf-8")
-        for script, source, preset in (
-            ("build-macos", ".build.zsh", "--preset 'macos-ci'"),
-            ("build-ubuntu", ".build.zsh", "--preset ubuntu-ci"),
-            ("Build-Windows.ps1", "Build-Windows.ps1", "'--preset', \"windows-ci-${Target}\""),
+        for needle, source_path, preset in (
+            (".github/scripts/build-macos", github / "scripts/.build.zsh", "--preset 'macos-ci'"),
+            ("ci/build_ubuntu.py build", ROOT / "ci/build_ubuntu.py", '"ubuntu-ci"'),
+            (".github/scripts/Build-Windows.ps1", github / "scripts/Build-Windows.ps1", "'--preset', \"windows-ci-${Target}\""),
         ):
-            with self.subTest(script=script):
-                steps = [step for step in action.split("\n    - ") if f".github/scripts/{script}" in step]
+            with self.subTest(script=needle):
+                steps = [step for step in action.split("\n    - ") if needle in step]
                 self.assertEqual(len(steps), 1)
                 self.assertIn("${{ inputs.config }}", steps[0])
-                text = (github / "scripts" / source).read_text(encoding="utf-8")
+                text = source_path.read_text(encoding="utf-8")
                 self.assertIn(preset, text)
                 self.assertNotRegex(text, r"-DOBS_RELWITHDEBINFO_IPO(?::BOOL)?=(?:OFF|FALSE|0)\b")
 
