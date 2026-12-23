@@ -53,6 +53,8 @@ enum Call {
 /// the stop itself keep their exact call lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Guard {
+    /// `take_stop()`: waited for a running stop to end, then took the state.
+    Take,
     Begin,
     Defer,
     End,
@@ -214,6 +216,14 @@ impl Output for Model {
     fn begin_stop(&mut self) -> bool {
         self.guard.push(Guard::Begin);
         !core::mem::replace(&mut self.stop_running, true)
+    }
+    /// A running stop ends while this waits (when it ends with a forced
+    /// stop pending, that one runs on its own thread first, which the model
+    /// does not run).
+    fn take_stop(&mut self) {
+        self.guard.push(Guard::Take);
+        self.forced_pending = false;
+        self.stop_running = true;
     }
     fn defer_forced_stop(&mut self) -> bool {
         self.guard.push(Guard::Defer);
@@ -579,9 +589,9 @@ fn call_order_of_a_plain_stop() {
     let mut want = vec![
         Call::Stopping,
         Call::Unpause,
+        Call::Reconnecting,
+        Call::Reconnecting,
         Call::ResetStopping,
-        Call::Reconnecting,
-        Call::Reconnecting,
         Call::Active,
         Call::DataActive,
         Call::DelayActive,
@@ -621,7 +631,7 @@ fn reconnect_thread_is_joined_when_running() {
     assert!(o.reconnect_stop_signalled);
     assert!(o.joined);
     assert_eq!(
-        &o.calls[3..8],
+        &o.calls[2..7],
         [
             Call::Reconnecting,
             Call::DelayActive,
@@ -630,7 +640,8 @@ fn reconnect_thread_is_joined_when_running() {
             Call::ReconnectThreadActive,
         ]
     );
-    assert_eq!(o.calls[8], Call::JoinReconnectThread);
+    assert_eq!(o.calls[7], Call::JoinReconnectThread);
+    assert_eq!(o.calls[8], Call::ResetStopping);
 }
 
 /// A reconnect behind an active delay is not finished: `was_reconnecting`
@@ -909,7 +920,7 @@ fn forced_stop_after_a_stop_that_kept_the_delay_runs() {
 fn shutdown_stop_of_a_stopped_output_does_nothing() {
     let mut o = Model::new().with_keyframe_groups(2);
     shutdown_stop(&mut o);
-    assert_eq!(o.guard, [Guard::Begin, Guard::End]);
+    assert_eq!(o.guard, [Guard::Take, Guard::End]);
     assert_eq!(
         o.calls,
         [
@@ -932,7 +943,7 @@ fn shutdown_stop_of_an_active_output_forces_its_stop() {
     o.data_active = true;
     o.delivered_packet = true;
     shutdown_stop(&mut o);
-    assert_eq!(o.guard, [Guard::Begin, Guard::End]);
+    assert_eq!(o.guard, [Guard::Take, Guard::End]);
     assert_eq!(
         o.calls[..4],
         [
@@ -963,7 +974,7 @@ fn shutdown_stop_of_a_stopping_output_forces_its_stop() {
     );
     assert!(!o.calls.contains(&Call::ResetStopping));
     assert_eq!(o.plugin_stops().len(), 1);
-    assert_eq!(o.guard, [Guard::Begin, Guard::End]);
+    assert_eq!(o.guard, [Guard::Take, Guard::End]);
 }
 
 /// #7577 review: the end of a stop in progress (its end-capture thread,
@@ -1049,34 +1060,41 @@ fn shutdown_stop_of_a_reconnecting_output_ends_the_wait() {
     assert!(!o.stopping);
 }
 
-/// #7577: a shutdown stop while another stop runs marks itself pending for
-/// that stop, which asks again whether anything is left (#6678).
+/// #7577 review: a shutdown stop while another stop runs waits for it to
+/// end instead of leaving itself to it, then asks under the guard whether
+/// anything is left (#6678) and stops what is.
 #[test]
-fn shutdown_stop_while_one_runs_is_left_to_it() {
+fn shutdown_stop_while_one_runs_waits_for_it() {
     let mut o = Model::new();
     o.active = true;
+    o.data_active = true;
+    o.delivered_packet = true;
     o.stop_running = true;
     shutdown_stop(&mut o);
-    assert_eq!(o.guard, [Guard::Begin, Guard::Defer]);
-    assert!(o.calls.is_empty());
-    assert!(o.stop_running);
-    assert!(o.forced_pending);
+    assert_eq!(o.guard, [Guard::Take, Guard::End]);
+    assert_eq!(o.plugin_stops().len(), 1);
+    assert!(!o.stop_running);
+    assert!(!o.forced_pending);
 }
 
-/// #7577: when the running stop finished between the shutdown stop's failed
-/// take and its mark, the shutdown stop takes the guard and drops itself.
+/// #7577: when the stop it waited for left nothing to end, the shutdown
+/// stop drops itself.
 #[test]
-fn shutdown_stop_drops_itself_when_the_other_finished_first() {
+fn shutdown_stop_after_a_stop_that_finished_does_nothing() {
     let mut o = Model::new();
     o.stop_running = true;
-    o.running_ends_before_mark = true;
     shutdown_stop(&mut o);
-    assert_eq!(
-        o.guard,
-        [Guard::Begin, Guard::Defer, Guard::End, Guard::End]
-    );
+    assert_eq!(o.guard, [Guard::Take, Guard::End]);
     assert!(o.plugin_stops().is_empty());
-    assert_eq!(o.calls, [Call::Stopping, Call::Active]);
+    assert_eq!(
+        o.calls,
+        [
+            Call::JoinEndCapture,
+            Call::Stopping,
+            Call::Active,
+            Call::Reconnecting
+        ]
+    );
     assert!(!o.stop_running);
 }
 
@@ -1122,11 +1140,17 @@ fn shutdown_stop_joins_before_a_pending_stop_looks() {
     assert!(!o.stopping, "the pending stop undid the end's last signal");
     assert!(!o.forced_pending);
     assert_eq!(
-        o.calls.iter().filter(|c| **c == Call::JoinEndCapture).count(),
+        o.calls
+            .iter()
+            .filter(|c| **c == Call::JoinEndCapture)
+            .count(),
         2
     );
     assert_eq!(
-        o.calls.iter().filter(|c| **c == Call::ResetStopping).count(),
+        o.calls
+            .iter()
+            .filter(|c| **c == Call::ResetStopping)
+            .count(),
         1
     );
     assert!(!o.active);

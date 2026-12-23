@@ -2,9 +2,10 @@
 //! #6256).
 //!
 //! An unforced stop that finds a stop already in progress returns before
-//! any side effect. Otherwise the output is unpaused and its stopping event
-//! reset, unless the look found it already reset (#7577); a reconnect wait is told to stop and its thread joined when it
-//! runs. The route is the [`plan`](crate::output_stop::plan) on the flags
+//! any side effect. Otherwise the output is unpaused, a reconnect wait is
+//! told to stop and its thread joined when it runs, and then the stopping
+//! event is reset, unless the look found it already reset (#7577). The
+//! route is the [`plan`](crate::output_stop::plan) on the flags
 //! read there: a forced stop of a delayed output ends the delay and its
 //! capture first, and the plugin's stop runs only with plugin data and
 //! while the plan calls it. After the plugin's stop the plan is asked again
@@ -45,6 +46,9 @@ pub trait Output {
     /// Takes the output's `stop_state` (#6491): true when no stop was
     /// running, so this one runs.
     fn begin_stop(&mut self) -> bool;
+    /// Takes the output's `stop_state`, waiting for a running stop to end
+    /// first (`obs_output_shutdown_stop()`, #7577).
+    fn take_stop(&mut self);
     /// Marks a forced stop pending for the running stop, in one exchange
     /// that takes `stop_state` if that stop already ended: true when this
     /// caller runs it.
@@ -146,27 +150,29 @@ pub fn actual_stop<O: Output>(output: &mut O, force: bool, ts: u64) {
 
 /// `obs_output_shutdown_stop(output)` (#7577): the forced stop
 /// `obs_shutdown()` gives an output still alive before it stops video and
-/// audio. Like [`actual_stop`] forced, except that a stop taken first joins
-/// the end-capture thread of a stop before it, then runs only while the
-/// output still has something to end (stopping, active, or waiting to
-/// reconnect), asked once the stop is taken: a stop that ended between the
-/// caller's look and the take leaves nothing to signal the stopping event
-/// the forced stop would reset, as for a pending stop (#6678). The join
-/// settles a delayed output's end, which signals the stopping event before
-/// its thread clears `active` and signals it again. The stop runs on the
-/// stopping event the look read, so an end that lands after the look is
-/// not undone.
+/// audio. Like [`actual_stop`] forced, except that it waits for a stop
+/// already running to end instead of leaving itself to that stop, and that
+/// before each look (its own stop's, then each forced stop that came in
+/// while it ran) it joins the end-capture thread of the stop before it. A
+/// delayed output's end signals the stopping event before its thread clears
+/// `active` and signals it again: after the join the look reads where that
+/// end left the output, so a stop never resets the event after its last
+/// signal. A stop runs only while the output still has something to end
+/// (stopping, active, or waiting to reconnect), asked once the stop is
+/// taken (#6678), and runs on the stopping event the look read, so an end
+/// that lands after the look is not undone.
 pub fn shutdown_stop<O: Output>(output: &mut O) {
-    if output.begin_stop() {
+    output.take_stop();
+    loop {
         output.join_end_capture();
         let was_stopping = output.stopping();
         if was_stopping || output.active() || output.reconnecting() {
             stop_seen(output, true, 0, was_stopping);
         }
-    } else if !output.defer_forced_stop() {
-        return;
+        if !output.end_stop() {
+            break;
+        }
     }
-    run_pending(output);
 }
 
 /// Ends the stop this thread holds, running each forced stop that came in
@@ -200,16 +206,22 @@ fn stop_seen<O: Output>(output: &mut O, force: bool, ts: u64, was_stopping: bool
     }
 
     output.unpause();
-    if !was_stopping {
-        output.reset_stopping();
-    }
 
+    // The reconnect wait is stopped and its thread joined before the reset:
+    // a retry that already left its capture wait starts the output next,
+    // and that start first waits on the stopping event. Reset before the
+    // join, nothing would signal it, and the join would never return
+    // (#7577).
     let was_reconnecting = output.reconnecting() && !output.delay_active();
     if output.reconnecting() {
         output.signal_reconnect_stop();
         if output.reconnect_thread_active() {
             output.join_reconnect_thread();
         }
+    }
+
+    if !was_stopping {
+        output.reset_stopping();
     }
 
     let active = output.active();

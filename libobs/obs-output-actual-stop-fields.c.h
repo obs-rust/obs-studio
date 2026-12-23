@@ -21,6 +21,7 @@ static inline void signal_stop(struct obs_output *output);
 static inline void join_end_data_capture_thread(struct obs_output *output);
 
 bool obs_output_actual_stop_entry_begin_stop(obs_output_t *output);
+void obs_output_actual_stop_entry_take_stop(obs_output_t *output);
 bool obs_output_actual_stop_entry_defer_forced_stop(obs_output_t *output);
 bool obs_output_actual_stop_entry_end_stop(obs_output_t *output);
 bool obs_output_actual_stop_entry_stopping(const obs_output_t *output);
@@ -55,6 +56,14 @@ void obs_output_actual_stop_entry_join_end_data_capture(obs_output_t *output);
 bool obs_output_actual_stop_entry_begin_stop(obs_output_t *output)
 {
 	return os_atomic_compare_swap_long(&output->stop_state, 0, OBS_OUTPUT_STOP_RUNNING);
+}
+
+/* obs_output_shutdown_stop() (#7577): waits for a running stop to end, then
+ * takes the state. */
+void obs_output_actual_stop_entry_take_stop(obs_output_t *output)
+{
+	while (!os_atomic_compare_swap_long(&output->stop_state, 0, OBS_OUTPUT_STOP_RUNNING))
+		os_sleep_ms(1);
 }
 
 bool obs_output_actual_stop_entry_defer_forced_stop(obs_output_t *output)

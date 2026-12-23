@@ -52,6 +52,7 @@ enum at_op {
 	OP_UNLOCK,
 	OP_STATE,
 	OP_TRACK,
+	OP_WAIT,
 };
 
 /* The plugin's stop, as the script asks: bits of plugin_does. */
@@ -258,6 +259,15 @@ static int at_unlock(pthread_mutex_t *mutex)
 	return pthread_mutex_unlock(mutex);
 }
 
+/* os_sleep_ms() in obs_output_shutdown_stop()'s wait for a running stop
+ * (#7577), recorded for both sides. No other thread runs here: the running
+ * stop the script set up ends while it waits, leaving the state clear. */
+static void at_wait(uint32_t ms)
+{
+	record(OP_WAIT, ms, state_of(current_run->output));
+	os_atomic_set_long(&current_run->output->stop_state, 0);
+}
+
 /* The mingw build renames every pthread function on the command line
  * (w32-pthreads): keep that name outside the copies. */
 #pragma push_macro("pthread_join")
@@ -271,10 +281,12 @@ static int at_unlock(pthread_mutex_t *mutex)
 #define pthread_mutex_unlock(mutex) at_unlock(mutex)
 #define obs_output_pause(output, pause) at_pause(output, pause)
 #define obs_output_end_data_capture(output) at_end_data_capture(output)
+#define os_sleep_ms(ms) at_wait(ms)
 
 /* The production adapter, renamed at_real_*: the real names below run it
  * for this oracle's output. */
 #define obs_output_actual_stop_entry_begin_stop at_real_begin_stop
+#define obs_output_actual_stop_entry_take_stop at_real_take_stop
 #define obs_output_actual_stop_entry_defer_forced_stop at_real_defer_forced_stop
 #define obs_output_actual_stop_entry_end_stop at_real_end_stop
 #define obs_output_actual_stop_entry_stopping at_real_stopping
@@ -332,6 +344,7 @@ static int at_unlock(pthread_mutex_t *mutex)
 #undef obs_output_actual_stop_entry_stopping
 #undef obs_output_actual_stop_entry_end_stop
 #undef obs_output_actual_stop_entry_defer_forced_stop
+#undef obs_output_actual_stop_entry_take_stop
 #undef obs_output_actual_stop_entry_begin_stop
 
 /* The adapter under its real names, the one definition in the test binary.
@@ -356,6 +369,7 @@ void oracle_output_actual_stop_set_foreign(foreign_stop_fn stop)
 }
 
 bool obs_output_actual_stop_entry_begin_stop(obs_output_t *output);
+void obs_output_actual_stop_entry_take_stop(obs_output_t *output);
 bool obs_output_actual_stop_entry_defer_forced_stop(obs_output_t *output);
 bool obs_output_actual_stop_entry_end_stop(obs_output_t *output);
 bool obs_output_actual_stop_entry_stopping(const obs_output_t *output);
@@ -395,6 +409,12 @@ static bool own(const obs_output_t *output)
 bool obs_output_actual_stop_entry_begin_stop(obs_output_t *output)
 {
 	return !own(output) || at_real_begin_stop(output);
+}
+
+void obs_output_actual_stop_entry_take_stop(obs_output_t *output)
+{
+	if (own(output))
+		at_real_take_stop(output);
 }
 
 bool obs_output_actual_stop_entry_defer_forced_stop(obs_output_t *output)
@@ -604,6 +624,8 @@ struct mutant_shape {
 	bool deferred_keeps_ts;
 	bool deferred_ignores_stopping;
 	bool deferred_ignores_active;
+	/* #7577: the reset before the reconnect thread's join */
+	bool reset_before_reconnect;
 };
 
 static AT_TLS const struct mutant_shape *current_shape;
@@ -632,7 +654,7 @@ static void mutant_stop_once(obs_output_t *output, bool force, uint64_t ts)
 	if (!m->no_unpause)
 		obs_output_pause(output, false);
 
-	if (!m->no_reset_stopping)
+	if (m->reset_before_reconnect && !m->no_reset_stopping && !was_stopping)
 		os_event_reset(output->stopping_event);
 
 	was_reconnecting = reconnecting(output) && (m->reconnect_ignores_delay || !delay_active(output));
@@ -642,6 +664,9 @@ static void mutant_stop_once(obs_output_t *output, bool force, uint64_t ts)
 		if (output->reconnect_thread_active || m->join_always)
 			pthread_join(output->reconnect_thread, NULL);
 	}
+
+	if (!m->reset_before_reconnect && !m->no_reset_stopping && !was_stopping)
+		os_event_reset(output->stopping_event);
 
 	/* A mutant past the refusal asks without it. */
 	plan = oracle_obs_output_stop_plan(was_stopping && !m->no_refusal, force, active(output), data_active(output),
@@ -732,6 +757,7 @@ static void mutant_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 			mutant_stop_once(output, true, m->deferred_keeps_ts ? ts : 0);
 }
 
+#undef os_sleep_ms
 #undef obs_output_end_data_capture
 #undef obs_output_pause
 #undef pthread_mutex_unlock
@@ -741,7 +767,7 @@ static void mutant_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 #pragma pop_macro("pthread_mutex_lock")
 #pragma pop_macro("pthread_join")
 
-#define AT_MUTANTS 20
+#define AT_MUTANTS 21
 
 static const struct mutant_shape shapes[AT_MUTANTS] = {
 	{.no_refusal = true},
@@ -764,6 +790,7 @@ static const struct mutant_shape shapes[AT_MUTANTS] = {
 	{.deferred_keeps_ts = true},
 	{.deferred_ignores_stopping = true},
 	{.deferred_ignores_active = true},
+	{.reset_before_reconnect = true},
 };
 
 static struct caption_text *new_caption(double duration)

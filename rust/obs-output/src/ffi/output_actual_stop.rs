@@ -9,6 +9,7 @@ use ::core::ffi::c_void;
 
 unsafe extern "C" {
     fn obs_output_actual_stop_entry_begin_stop(output: *mut c_void) -> bool;
+    fn obs_output_actual_stop_entry_take_stop(output: *mut c_void);
     fn obs_output_actual_stop_entry_defer_forced_stop(output: *mut c_void) -> bool;
     fn obs_output_actual_stop_entry_end_stop(output: *mut c_void) -> bool;
     fn obs_output_actual_stop_entry_stopping(output: *const c_void) -> bool;
@@ -47,6 +48,11 @@ impl Output for Live {
         // SAFETY: the output is the caller's live one; the adapter exchanges
         // its stop_state atomic.
         unsafe { obs_output_actual_stop_entry_begin_stop(self.0) }
+    }
+    fn take_stop(&mut self) {
+        // SAFETY: as in begin_stop(); the adapter waits on and exchanges the
+        // same atomic.
+        unsafe { obs_output_actual_stop_entry_take_stop(self.0) }
     }
     fn defer_forced_stop(&mut self) -> bool {
         // SAFETY: as in begin_stop(); the adapter stores and exchanges the

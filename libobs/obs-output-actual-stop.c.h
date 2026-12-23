@@ -27,15 +27,20 @@ static void actual_stop_seen(obs_output_t *output, bool force, uint64_t ts, bool
 
 	obs_output_pause(output, false);
 
-	if (!was_stopping)
-		os_event_reset(output->stopping_event);
-
+	/* The reconnect wait is stopped and its thread joined before the
+	 * reset: a retry that already left its capture wait starts the output
+	 * next, and that start first waits on the stopping event. Reset before
+	 * the join, nothing would signal it, and the join would never return
+	 * (#7577). */
 	was_reconnecting = reconnecting(output) && !delay_active(output);
 	if (reconnecting(output)) {
 		os_event_signal(output->reconnect_stop_event);
 		if (os_atomic_load_bool(&output->reconnect_thread_active))
 			pthread_join(output->reconnect_thread, NULL);
 	}
+
+	if (!was_stopping)
+		os_event_reset(output->stopping_event);
 
 	/* The route and whether the plugin's stop runs. The stopping event is
 	 * the one read before its reset, so the refusal keeps its place; the
@@ -183,26 +188,26 @@ void obs_output_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 
 /* The forced stop obs_shutdown() gives an output still alive before it stops
  * video and audio (#7577). As obs_output_actual_stop(output, true, 0), except
- * that a stop taken here first joins the end-capture thread of a stop before
- * it, then runs only while the output still has something to end (stopping,
- * active, or waiting to reconnect), asked once the stop is taken: a stop that
- * ended between the caller's look and the take leaves nothing to signal the
- * stopping event the forced stop would reset, as for a pending stop (#6678).
- * The join settles a delayed output's end, which signals the stopping event
- * before its thread clears active and signals it again: after it the look
- * reads where that end left the output. The stop runs on the stopping event
- * the look read, so an end that lands after the look is not undone. */
+ * that it waits for a stop already running to end instead of leaving itself
+ * to that stop, and that before each look (its own stop's, then each forced
+ * stop that came in while it ran) it joins the end-capture thread of the stop
+ * before it. A delayed output's end signals the stopping event before its
+ * thread clears active and signals it again: after the join the look reads
+ * where that end left the output, so a stop never resets the event after its
+ * last signal. Joining is safe here: obs_shutdown() holds no lock. A stop runs
+ * only while the output still has something to end (stopping, active, or
+ * waiting to reconnect), asked once the stop is taken (#6678), and runs on the
+ * stopping event the look read, so an end that lands after the look is not
+ * undone. */
 void obs_output_shutdown_stop(obs_output_t *output)
 {
-	if (os_atomic_compare_swap_long(&output->stop_state, 0, OBS_OUTPUT_STOP_RUNNING)) {
+	while (!os_atomic_compare_swap_long(&output->stop_state, 0, OBS_OUTPUT_STOP_RUNNING))
+		os_sleep_ms(1);
+
+	do {
 		join_end_data_capture_thread(output);
 		const bool was_stopping = stopping(output);
 		if (was_stopping || active(output) || reconnecting(output))
 			actual_stop_seen(output, true, 0, was_stopping);
-	} else if (os_atomic_exchange_long(&output->stop_state,
-					   OBS_OUTPUT_STOP_RUNNING | OBS_OUTPUT_STOP_FORCED_PENDING) != 0) {
-		return;
-	}
-
-	run_pending_stops(output);
+	} while (stop_end(output));
 }
