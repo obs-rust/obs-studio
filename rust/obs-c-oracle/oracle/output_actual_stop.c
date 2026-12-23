@@ -180,6 +180,13 @@ static inline void signal_stop(struct obs_output *output)
 	record(OP_SIGNAL_STOP, output == current_run->output, state_of(output));
 }
 
+/* join_end_data_capture_thread() (#7577), recorded for both sides: no
+ * end-capture thread runs here, so it only marks where the join ran. */
+static inline void join_end_data_capture_thread(struct obs_output *output)
+{
+	record(OP_JOIN, 1, state_of(output));
+}
+
 /* obs_output_pause(), recorded for both sides. */
 static bool at_pause(obs_output_t *output, bool pause)
 {
@@ -295,7 +302,9 @@ static int at_unlock(pthread_mutex_t *mutex)
 #define obs_output_actual_stop_entry_has_caption_track at_real_has_caption_track
 #define obs_output_actual_stop_entry_free_captions at_real_free_captions
 #define obs_output_actual_stop_entry_clear_keyframe_tracking at_real_clear_keyframe_tracking
+#define obs_output_actual_stop_entry_join_end_data_capture at_real_join_end_data_capture
 #include "libobs/obs-output-actual-stop-fields.c.h"
+#undef obs_output_actual_stop_entry_join_end_data_capture
 #undef obs_output_actual_stop_entry_clear_keyframe_tracking
 #undef obs_output_actual_stop_entry_free_captions
 #undef obs_output_actual_stop_entry_has_caption_track
@@ -374,6 +383,7 @@ void obs_output_actual_stop_entry_clear_starting(obs_output_t *output);
 bool obs_output_actual_stop_entry_has_caption_track(const obs_output_t *output, size_t idx);
 void obs_output_actual_stop_entry_free_captions(obs_output_t *output, size_t idx);
 void obs_output_actual_stop_entry_clear_keyframe_tracking(obs_output_t *output);
+void obs_output_actual_stop_entry_join_end_data_capture(obs_output_t *output);
 
 static bool own(const obs_output_t *output)
 {
@@ -545,6 +555,12 @@ void obs_output_actual_stop_entry_clear_keyframe_tracking(obs_output_t *output)
 {
 	if (own(output))
 		at_real_clear_keyframe_tracking(output);
+}
+
+void obs_output_actual_stop_entry_join_end_data_capture(obs_output_t *output)
+{
+	if (own(output))
+		at_real_join_end_data_capture(output);
 }
 
 /* The original, with the C plan and encoded test of oracle/output_stop.c. */

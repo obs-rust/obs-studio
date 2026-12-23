@@ -106,6 +106,9 @@ pub trait Output {
     fn free_captions(&mut self, idx: usize);
     /// `da_clear(output->keyframe_group_tracking)`.
     fn clear_keyframe_tracking(&mut self);
+    /// `join_end_data_capture_thread(output)`: the end-capture thread of a
+    /// stop before this one, joined when it is still joinable (#7577).
+    fn join_end_capture(&mut self);
 }
 
 /// The plan's four steps; a refusal (which the caller rules out first, as
@@ -143,16 +146,21 @@ pub fn actual_stop<O: Output>(output: &mut O, force: bool, ts: u64) {
 
 /// `obs_output_shutdown_stop(output)` (#7577): the forced stop
 /// `obs_shutdown()` gives an output still alive before it stops video and
-/// audio. Like [`actual_stop`] forced, except that a stop taken first runs
-/// only while the output still has something to end (stopping, active, or
-/// waiting to reconnect), asked once the stop is taken: a stop that ended
-/// between the caller's look and the take leaves nothing to signal the
-/// stopping event the forced stop would reset, as for a pending stop
-/// (#6678).
+/// audio. Like [`actual_stop`] forced, except that a stop taken first joins
+/// the end-capture thread of a stop before it, then runs only while the
+/// output still has something to end (stopping, active, or waiting to
+/// reconnect), asked once the stop is taken: a stop that ended between the
+/// caller's look and the take leaves nothing to signal the stopping event
+/// the forced stop would reset, as for a pending stop (#6678). The join
+/// settles a delayed output's end, which signals the stopping event before
+/// its thread clears `active` and signals it again. The stop runs on the
+/// stopping event the look read, so an end that lands after the look is
+/// not undone.
 pub fn shutdown_stop<O: Output>(output: &mut O) {
     if output.begin_stop() {
-        if output.stopping() || output.active() || output.reconnecting() {
-            stop_once(output, true, 0);
+        let was_stopping = output.stopping();
+        if was_stopping || output.active() || output.reconnecting() {
+            stop_seen(output, true, 0, was_stopping);
         }
     } else if !output.defer_forced_stop() {
         return;
@@ -161,11 +169,14 @@ pub fn shutdown_stop<O: Output>(output: &mut O) {
 }
 
 /// Ends the stop this thread holds, running each forced stop that came in
-/// meanwhile while the output still has something to end.
+/// meanwhile while the output still has something to end. The stop runs on
+/// the stopping event this look read, so an end that lands after the look
+/// is not undone (#7577).
 fn run_pending<O: Output>(output: &mut O) {
     while output.end_stop() {
-        if output.stopping() || output.active() {
-            stop_once(output, true, 0);
+        let was_stopping = output.stopping();
+        if was_stopping || output.active() {
+            stop_seen(output, true, 0, was_stopping);
         }
     }
 }
@@ -173,6 +184,16 @@ fn run_pending<O: Output>(output: &mut O) {
 /// One stop, as the original ran it before #6491.
 fn stop_once<O: Output>(output: &mut O, force: bool, ts: u64) {
     let was_stopping = output.stopping();
+    stop_seen(output, force, ts, was_stopping);
+}
+
+/// One stop, on the stopping event as the caller read it. The event is
+/// reset only when that read found it signalled: a stop still in progress
+/// leaves it reset until its end signals it, so resetting it again does
+/// nothing, except when that end lands between the read and the reset (the
+/// end-capture thread does not take `stop_state`): the reset would undo the
+/// end's signal, and a wait on the event would block forever (#7577).
+fn stop_seen<O: Output>(output: &mut O, force: bool, ts: u64, was_stopping: bool) {
     if was_stopping && !force {
         return;
     }

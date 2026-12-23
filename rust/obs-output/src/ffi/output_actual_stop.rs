@@ -36,6 +36,7 @@ unsafe extern "C" {
     fn obs_output_actual_stop_entry_has_caption_track(output: *const c_void, idx: usize) -> bool;
     fn obs_output_actual_stop_entry_free_captions(output: *mut c_void, idx: usize);
     fn obs_output_actual_stop_entry_clear_keyframe_tracking(output: *mut c_void);
+    fn obs_output_actual_stop_entry_join_end_data_capture(output: *mut c_void);
 }
 
 /// The caller's live output.
@@ -161,6 +162,11 @@ impl Output for Live {
     fn clear_keyframe_tracking(&mut self) {
         // SAFETY: as in stopping().
         unsafe { obs_output_actual_stop_entry_clear_keyframe_tracking(self.0) }
+    }
+    fn join_end_capture(&mut self) {
+        // SAFETY: as in stopping(); the adapter joins the end-capture thread
+        // only when it is still joinable.
+        unsafe { obs_output_actual_stop_entry_join_end_data_capture(self.0) }
     }
 }
 

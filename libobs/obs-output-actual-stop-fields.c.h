@@ -18,6 +18,7 @@ static inline bool delay_active(const struct obs_output *output);
 static inline bool delay_capturing(const struct obs_output *output);
 static inline bool data_active(struct obs_output *output);
 static inline void signal_stop(struct obs_output *output);
+static inline void join_end_data_capture_thread(struct obs_output *output);
 
 bool obs_output_actual_stop_entry_begin_stop(obs_output_t *output);
 bool obs_output_actual_stop_entry_defer_forced_stop(obs_output_t *output);
@@ -47,6 +48,7 @@ void obs_output_actual_stop_entry_clear_starting(obs_output_t *output);
 bool obs_output_actual_stop_entry_has_caption_track(const obs_output_t *output, size_t idx);
 void obs_output_actual_stop_entry_free_captions(obs_output_t *output, size_t idx);
 void obs_output_actual_stop_entry_clear_keyframe_tracking(obs_output_t *output);
+void obs_output_actual_stop_entry_join_end_data_capture(obs_output_t *output);
 
 /* One stop at a time (#6491): the output's stop_state, the atomics of the
  * original's guard. */
@@ -205,4 +207,11 @@ void obs_output_actual_stop_entry_free_captions(obs_output_t *output, size_t idx
 void obs_output_actual_stop_entry_clear_keyframe_tracking(obs_output_t *output)
 {
 	da_clear(output->keyframe_group_tracking);
+}
+
+/* obs_output_shutdown_stop() (#7577): the end-capture thread of a stop
+ * before it, joined under its stop_state. */
+void obs_output_actual_stop_entry_join_end_data_capture(obs_output_t *output)
+{
+	join_end_data_capture_thread(output);
 }
