@@ -3,8 +3,9 @@
 //! order of every read and write and the routes after the plugin's stop
 //! (#3739, #3799), and the one-stop-at-a-time guard (#6491), whose pending
 //! forced stop is dropped once the stop before it finished (#6678), but not
-//! while the output is still active (#6682).
-use obs_output::output_actual_stop::{Output, actual_stop};
+//! while the output is still active (#6682), and the shutdown stop that
+//! asks under the guard whether anything is left to stop (#7577).
+use obs_output::output_actual_stop::{Output, actual_stop, shutdown_stop};
 use obs_output::output_slots::MAX_OUTPUT_VIDEO_ENCODERS;
 
 /// `OBS_OUTPUT_SUCCESS`, `OBS_OUTPUT_ERROR`, `OBS_OUTPUT_DISCONNECTED`.
@@ -45,12 +46,15 @@ enum Call {
     HasCaptionTrack(usize),
     FreeCaptions(usize),
     ClearKeyframeTracking,
+    JoinEndCapture,
 }
 
 /// The guard's steps (#6491), logged apart from `calls` so the cases of
 /// the stop itself keep their exact call lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Guard {
+    /// `take_stop()`: waited for a running stop to end, then took the state.
+    Take,
     Begin,
     Defer,
     End,
@@ -104,6 +108,24 @@ struct Model {
     /// The stop that held the output ends between a forced stop's failed
     /// take and its mark.
     running_ends_before_mark: bool,
+    /// A stop before this one left its end-capture thread running: it
+    /// clears `active` and signals the stopping event when joined.
+    end_capture_thread: bool,
+    /// The end of a stop in progress lands right after the next look at the
+    /// stopping event (#7577): it clears `active` and signals the event.
+    ends_after_look: bool,
+    /// The end-capture thread of a delayed stop finishes right after the
+    /// next read of `active` (#7577 review): it clears `active` and signals
+    /// the stopping event for the last time.
+    ends_after_active_read: bool,
+    /// The reconnect thread left its capture wait and is about to start the
+    /// output, which first waits on the stopping event (#7577 review): its
+    /// join only returns while that event is signalled.
+    retry_waits_on_stopping: bool,
+    /// The capture of an active output ends on its end-capture thread: the
+    /// end leaves it running, and an encoder error's forced stop asked for
+    /// by `forced_during_stop` comes in meanwhile.
+    async_end: bool,
     guard: Vec<Guard>,
 }
 
@@ -139,6 +161,11 @@ impl Model {
             forced_pending: false,
             forced_during_stop: false,
             running_ends_before_mark: false,
+            end_capture_thread: false,
+            ends_after_look: false,
+            ends_after_active_read: false,
+            retry_waits_on_stopping: false,
+            async_end: false,
             guard: Vec::new(),
         }
     }
@@ -190,6 +217,14 @@ impl Output for Model {
         self.guard.push(Guard::Begin);
         !core::mem::replace(&mut self.stop_running, true)
     }
+    /// A running stop ends while this waits (when it ends with a forced
+    /// stop pending, that one runs on its own thread first, which the model
+    /// does not run).
+    fn take_stop(&mut self) {
+        self.guard.push(Guard::Take);
+        self.forced_pending = false;
+        self.stop_running = true;
+    }
     fn defer_forced_stop(&mut self) -> bool {
         self.guard.push(Guard::Defer);
         if self.running_ends_before_mark {
@@ -209,7 +244,12 @@ impl Output for Model {
     }
     fn stopping(&mut self) -> bool {
         self.calls.push(Call::Stopping);
-        self.stopping
+        let seen = self.stopping;
+        if core::mem::take(&mut self.ends_after_look) {
+            self.active = false;
+            self.stopping = false;
+        }
+        seen
     }
     fn unpause(&mut self) {
         self.calls.push(Call::Unpause);
@@ -238,11 +278,21 @@ impl Output for Model {
     fn join_reconnect_thread(&mut self) {
         self.calls.push(Call::JoinReconnectThread);
         assert!(self.reconnect_thread, "joined no thread");
+        assert!(
+            !(self.retry_waits_on_stopping && self.stopping),
+            "the retry waits on the stopping event this stop reset: the join never returns"
+        );
         self.joined = true;
     }
     fn active(&mut self) -> bool {
         self.calls.push(Call::Active);
-        self.active
+        let seen = self.active;
+        if core::mem::take(&mut self.ends_after_active_read) {
+            self.end_capture_thread = false;
+            self.active = false;
+            self.stopping = false;
+        }
+        seen
     }
     fn data_active(&mut self) -> bool {
         self.calls.push(Call::DataActive);
@@ -288,6 +338,14 @@ impl Output for Model {
             self.stopping = false;
         } else {
             self.data_active = false;
+        }
+        if self.async_end && self.active {
+            self.end_capture_thread = true;
+            self.ends_after_active_read = true;
+            if core::mem::take(&mut self.forced_during_stop) {
+                assert!(self.stop_running, "capture end outside the guard");
+                self.forced_pending = true;
+            }
         }
     }
     fn signal_stopping(&mut self) {
@@ -345,6 +403,14 @@ impl Output for Model {
     fn clear_keyframe_tracking(&mut self) {
         self.calls.push(Call::ClearKeyframeTracking);
         self.keyframe_groups = 0;
+    }
+    fn join_end_capture(&mut self) {
+        self.calls.push(Call::JoinEndCapture);
+        if core::mem::take(&mut self.end_capture_thread) {
+            self.ends_after_active_read = false;
+            self.active = false;
+            self.stopping = false;
+        }
     }
 }
 
@@ -523,9 +589,9 @@ fn call_order_of_a_plain_stop() {
     let mut want = vec![
         Call::Stopping,
         Call::Unpause,
+        Call::Reconnecting,
+        Call::Reconnecting,
         Call::ResetStopping,
-        Call::Reconnecting,
-        Call::Reconnecting,
         Call::Active,
         Call::DataActive,
         Call::DelayActive,
@@ -565,7 +631,7 @@ fn reconnect_thread_is_joined_when_running() {
     assert!(o.reconnect_stop_signalled);
     assert!(o.joined);
     assert_eq!(
-        &o.calls[3..8],
+        &o.calls[2..7],
         [
             Call::Reconnecting,
             Call::DelayActive,
@@ -574,7 +640,8 @@ fn reconnect_thread_is_joined_when_running() {
             Call::ReconnectThreadActive,
         ]
     );
-    assert_eq!(o.calls[8], Call::JoinReconnectThread);
+    assert_eq!(o.calls[7], Call::JoinReconnectThread);
+    assert_eq!(o.calls[8], Call::ResetStopping);
 }
 
 /// A reconnect behind an active delay is not finished: `was_reconnecting`
@@ -844,4 +911,280 @@ fn forced_stop_after_a_stop_that_kept_the_delay_runs() {
     assert!(!o.stopping);
     assert!(!o.stop_running);
     assert!(!o.forced_pending);
+}
+
+/// #7577: the shutdown stop of an output with nothing left to end (a stop
+/// that finished between `obs_shutdown()`'s look and the take) asks under
+/// the guard and leaves the stopping event alone.
+#[test]
+fn shutdown_stop_of_a_stopped_output_does_nothing() {
+    let mut o = Model::new().with_keyframe_groups(2);
+    shutdown_stop(&mut o);
+    assert_eq!(o.guard, [Guard::Take, Guard::End]);
+    assert_eq!(
+        o.calls,
+        [
+            Call::JoinEndCapture,
+            Call::Stopping,
+            Call::Active,
+            Call::Reconnecting
+        ]
+    );
+    assert!(!o.stopping);
+    assert_eq!(o.keyframe_groups, 2);
+    assert!(!o.stop_running);
+}
+
+/// #7577: an active output gets the forced stop its destroy would give it.
+#[test]
+fn shutdown_stop_of_an_active_output_forces_its_stop() {
+    let mut o = Model::new();
+    o.active = true;
+    o.data_active = true;
+    o.delivered_packet = true;
+    shutdown_stop(&mut o);
+    assert_eq!(o.guard, [Guard::Take, Guard::End]);
+    assert_eq!(
+        o.calls[..4],
+        [
+            Call::JoinEndCapture,
+            Call::Stopping,
+            Call::Active,
+            Call::Unpause
+        ]
+    );
+    assert!(o.calls.contains(&Call::ResetStopping));
+    let stops = o.plugin_stops();
+    assert_eq!(stops.len(), 1);
+    assert!(matches!(stops[0], Call::PluginStop(0, ..)));
+    assert!(!o.stop_running);
+}
+
+/// #7577: an output that is already stopping (a replay buffer waiting for
+/// its next packet) is forced too, as its destroy would, on the one look:
+/// its stopping event is already reset, so it is not reset again.
+#[test]
+fn shutdown_stop_of_a_stopping_output_forces_its_stop() {
+    let mut o = Model::new();
+    o.stopping = true;
+    shutdown_stop(&mut o);
+    assert_eq!(
+        o.calls[..3],
+        [Call::JoinEndCapture, Call::Stopping, Call::Unpause]
+    );
+    assert!(!o.calls.contains(&Call::ResetStopping));
+    assert_eq!(o.plugin_stops().len(), 1);
+    assert_eq!(o.guard, [Guard::Take, Guard::End]);
+}
+
+/// #7577 review: the end of a stop in progress (its end-capture thread,
+/// which does not take `stop_state`) lands after the shutdown stop's look
+/// and before the forced stop. The forced stop must not reset the event that
+/// end signalled: nothing would signal it again, and the shutdown's wait on
+/// it would block forever.
+#[test]
+fn shutdown_stop_keeps_an_end_that_lands_after_the_look() {
+    let mut o = Model::new();
+    o.stopping = true;
+    o.active = true;
+    o.ends_after_look = true;
+    shutdown_stop(&mut o);
+    assert!(!o.calls.contains(&Call::ResetStopping));
+    assert!(!o.stopping, "the end's signal was undone");
+    assert!(!o.stop_running);
+}
+
+/// #7577 review: the same end landing after a pending forced stop's look
+/// (#6678) is kept too.
+#[test]
+fn pending_stop_keeps_an_end_that_lands_after_the_look() {
+    let mut o = Model::new();
+    o.stopping = true;
+    o.active = true;
+    o.stop_running = true;
+    o.running_ends_before_mark = true;
+    o.ends_after_look = true;
+    actual_stop(&mut o, true, 0);
+    assert_eq!(
+        o.guard,
+        [Guard::Begin, Guard::Defer, Guard::End, Guard::End]
+    );
+    assert!(!o.calls.contains(&Call::ResetStopping));
+    assert!(!o.stopping, "the end's signal was undone");
+    assert!(!o.stop_running);
+}
+
+/// #7577 review: a delayed output's end signals the stopping event before
+/// its end-capture thread clears `active` and signals it again. The
+/// shutdown stop joins that thread under the guard before it looks, so it
+/// sees the end finished and leaves the event alone.
+#[test]
+fn shutdown_stop_joins_an_end_capture_thread_before_it_looks() {
+    let mut o = Model::new();
+    o.active = true;
+    o.end_capture_thread = true;
+    shutdown_stop(&mut o);
+    assert_eq!(
+        o.calls,
+        [
+            Call::JoinEndCapture,
+            Call::Stopping,
+            Call::Active,
+            Call::Reconnecting
+        ]
+    );
+    assert!(!o.stopping);
+    assert!(o.plugin_stops().is_empty());
+}
+
+/// #7577: an output waiting to reconnect has its reconnect wait stopped and
+/// its thread joined.
+#[test]
+fn shutdown_stop_of_a_reconnecting_output_ends_the_wait() {
+    let mut o = Model::new();
+    o.reconnecting = true;
+    o.reconnect_thread = true;
+    shutdown_stop(&mut o);
+    assert_eq!(
+        o.calls[..4],
+        [
+            Call::JoinEndCapture,
+            Call::Stopping,
+            Call::Active,
+            Call::Reconnecting
+        ]
+    );
+    assert!(o.reconnect_stop_signalled);
+    assert!(o.joined);
+    assert_eq!(o.stop_signals, [SUCCESS]);
+    assert!(!o.stopping);
+}
+
+/// #7577 review: a shutdown stop while another stop runs waits for it to
+/// end instead of leaving itself to it, then asks under the guard whether
+/// anything is left (#6678) and stops what is.
+#[test]
+fn shutdown_stop_while_one_runs_waits_for_it() {
+    let mut o = Model::new();
+    o.active = true;
+    o.data_active = true;
+    o.delivered_packet = true;
+    o.stop_running = true;
+    shutdown_stop(&mut o);
+    assert_eq!(o.guard, [Guard::Take, Guard::End]);
+    assert_eq!(o.plugin_stops().len(), 1);
+    assert!(!o.stop_running);
+    assert!(!o.forced_pending);
+}
+
+/// #7577: when the stop it waited for left nothing to end, the shutdown
+/// stop drops itself.
+#[test]
+fn shutdown_stop_after_a_stop_that_finished_does_nothing() {
+    let mut o = Model::new();
+    o.stop_running = true;
+    shutdown_stop(&mut o);
+    assert_eq!(o.guard, [Guard::Take, Guard::End]);
+    assert!(o.plugin_stops().is_empty());
+    assert_eq!(
+        o.calls,
+        [
+            Call::JoinEndCapture,
+            Call::Stopping,
+            Call::Active,
+            Call::Reconnecting
+        ]
+    );
+    assert!(!o.stop_running);
+}
+
+/// #7577 review: a shutdown stop that comes in while another thread's
+/// forced stop of a delayed output runs. That stop starts the end-capture
+/// thread and signals the stopping event early, so the event reads
+/// signalled while `active` is still set, and the thread then clears
+/// `active` and signals for the last time right after the read of `active`.
+/// The shutdown stop must not reset the event after that last signal:
+/// nothing would signal it again, and shutdown's wait on it would block
+/// forever. It waits for the running stop to end instead of leaving itself
+/// to it, then joins the end-capture thread before it looks.
+#[test]
+fn shutdown_stop_during_a_delayed_forced_stop_keeps_its_end() {
+    let mut o = Model::new();
+    o.stop_running = true;
+    o.running_ends_before_mark = true;
+    o.active = true;
+    o.end_capture_thread = true;
+    o.ends_after_active_read = true;
+    shutdown_stop(&mut o);
+    assert!(!o.guard.contains(&Guard::Defer), "left to the running stop");
+    assert!(!o.calls.contains(&Call::ResetStopping));
+    assert!(!o.stopping, "the end's last signal was undone");
+    assert!(!o.stop_running);
+}
+
+/// #7577 review: the shutdown stop's own forced stop of a delayed output
+/// ends the delay: its capture ends on the end-capture thread and the
+/// stopping event is signalled early, while `active` is still set. An
+/// encoder error's forced stop comes in meanwhile and is pending. The
+/// shutdown stop runs it after joining that thread, so the thread's last
+/// signal, which lands right after a read of `active`, is not undone.
+#[test]
+fn shutdown_stop_joins_before_a_pending_stop_looks() {
+    let mut o = Model::new();
+    o.active = true;
+    o.data_active = true;
+    o.delay_active = true;
+    o.async_end = true;
+    o.forced_during_stop = true;
+    shutdown_stop(&mut o);
+    assert!(!o.stopping, "the pending stop undid the end's last signal");
+    assert!(!o.forced_pending);
+    assert_eq!(
+        o.calls
+            .iter()
+            .filter(|c| **c == Call::JoinEndCapture)
+            .count(),
+        2
+    );
+    assert_eq!(
+        o.calls
+            .iter()
+            .filter(|c| **c == Call::ResetStopping)
+            .count(),
+        1
+    );
+    assert!(!o.active);
+    assert!(!o.stop_running);
+}
+
+/// #7577 review: a stop of an output whose reconnect thread is about to
+/// start it again: that start waits on the stopping event first. The stop
+/// tells the reconnect wait to stop and joins its thread before it resets
+/// the event, so the join cannot wait on a signal the stop just cleared.
+#[test]
+fn forced_stop_joins_the_reconnect_thread_before_the_reset() {
+    let mut o = Model::new();
+    o.reconnecting = true;
+    o.reconnect_thread = true;
+    o.retry_waits_on_stopping = true;
+    actual_stop(&mut o, true, 0);
+    assert!(o.joined);
+    let at = |c: &Call| o.calls.iter().position(|x| x == c).unwrap();
+    assert!(at(&Call::JoinReconnectThread) < at(&Call::ResetStopping));
+}
+
+/// #7577 review: the same reconnect handoff under the shutdown stop, after
+/// its join of the end-capture thread let the retry leave its capture wait.
+#[test]
+fn shutdown_stop_joins_the_reconnect_thread_before_the_reset() {
+    let mut o = Model::new();
+    o.reconnecting = true;
+    o.reconnect_thread = true;
+    o.retry_waits_on_stopping = true;
+    o.end_capture_thread = true;
+    shutdown_stop(&mut o);
+    assert!(o.joined);
+    let at = |c: &Call| o.calls.iter().position(|x| x == c).unwrap();
+    assert!(at(&Call::JoinReconnectThread) < at(&Call::ResetStopping));
+    assert!(!o.stopping);
 }
