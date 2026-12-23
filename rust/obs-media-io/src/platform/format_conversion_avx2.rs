@@ -5,8 +5,8 @@
 //! kernels in `format_conversion_x86.rs`. The lane-local shuffles in
 //! `_mm256_*` keep the per-128-bit semantics of every step, so the output is
 //! byte-identical. The caller checks `avx2` and passes an even `blocks`
-//! (eight pixels); an odd four-pixel tail, and hosts without AVX2, stay on
-//! the SSE2 path.
+//! (eight pixels); the odd-row wrapper splits an even AVX2 prefix from the
+//! final SSE2 block. Hosts without AVX2 stay on the SSE2 path.
 //!
 //! The decompress kernels expand eight pixels per store for the three
 //! scalar-C `decompress_*` functions: four I420 chroma pairs, four NV12
@@ -227,6 +227,11 @@ pub(crate) unsafe fn convert_uyvx_to_i444_rows(
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static ODD_COMPRESS_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 // Keep the even-row kernel unchanged. On an odd row, process the even
 // prefix with AVX2 and finish the last four pixels in SSE2. The second
 // row's stride remains measured from the first row in the sliced output,
@@ -242,6 +247,8 @@ macro_rules! odd_compress {
             $($plane: &mut [u8],)+
             blocks: usize, stride: usize,
         ) {
+            #[cfg(test)]
+            ODD_COMPRESS_CALLS.set(ODD_COMPRESS_CALLS.get() + 1);
             debug_assert!(blocks >= 3 && !blocks.is_multiple_of(2));
             let prefix = blocks - 1;
             // SAFETY: the even prefix satisfies its kernel's preconditions.
