@@ -555,7 +555,8 @@ fn gpu_change(total: &mut GpuMemoryTotal, live: GpuLive, created: bool) {
 struct GpuOwnerState {
     source: Option<Handle>,
     name: String,
-    plugin: String,
+    /// Its index in [`GpuMemory::plugins`].
+    plugin: usize,
     live: GpuLive,
     gone: bool,
 }
@@ -567,12 +568,23 @@ struct GpuResource {
     bytes: u64,
 }
 
-/// A run's GPU memory (#6087): per owner (a source row) and per plugin.
+/// A plugin's GPU memory (#6087). It is found by index, so a create or a
+/// destroy neither clones nor compares its name (#7446).
+#[derive(Debug)]
+struct GpuPlugin {
+    name: String,
+    live: GpuLive,
+    session: GpuMemoryTotal,
+    /// The active or the last run's total; `None` without resources in it.
+    run: Option<GpuMemoryTotal>,
+}
+
+/// A run's GPU memory (#6087) per owner (a source row). Each plugin's is in
+/// its [`GpuPlugin`].
 #[derive(Debug, Default)]
 struct GpuRun {
     active: bool,
     sources: BTreeMap<u64, GpuMemorySource>,
-    plugins: BTreeMap<String, GpuMemoryTotal>,
 }
 
 /// The table of live GPU resources (#6087), from startup to
@@ -587,8 +599,8 @@ struct GpuMemory {
     next_owner: u64,
     /// The owner of each source that is alive.
     by_source: BTreeMap<Handle, u64>,
-    plugins: BTreeMap<String, GpuLive>,
-    session: BTreeMap<String, GpuMemoryTotal>,
+    /// Every plugin that made a resource, in order of its first one.
+    plugins: Vec<GpuPlugin>,
     run: GpuRun,
 }
 
@@ -601,28 +613,44 @@ impl GpuMemory {
             owners: BTreeMap::new(),
             next_owner: GPU_CORE_OWNER + 1,
             by_source: BTreeMap::new(),
-            plugins: BTreeMap::new(),
-            session: BTreeMap::new(),
+            plugins: Vec::new(),
             run: GpuRun {
                 active: false,
                 sources: BTreeMap::new(),
-                plugins: BTreeMap::new(),
             },
         }
+    }
+
+    /// The index of the plugin `name`, added at its first owner.
+    fn plugin(&mut self, name: &str) -> usize {
+        if let Some(idx) = self.plugins.iter().position(|p| p.name == name) {
+            return idx;
+        }
+        self.plugins.push(GpuPlugin {
+            name: name.to_owned(),
+            live: GpuLive::default(),
+            session: GpuMemoryTotal::default(),
+            run: None,
+        });
+        self.plugins.len() - 1
     }
 
     /// The owner of a create: the source's, made at its first resource.
     fn owner(&mut self, owner: Option<GpuOwner<'_>>) -> u64 {
         let Some(owner) = owner else {
-            self.owners
-                .entry(GPU_CORE_OWNER)
-                .or_insert_with(|| GpuOwnerState {
-                    source: None,
-                    name: String::new(),
-                    plugin: "core".to_owned(),
-                    live: GpuLive::default(),
-                    gone: false,
-                });
+            if !self.owners.contains_key(&GPU_CORE_OWNER) {
+                let plugin = self.plugin("core");
+                self.owners.insert(
+                    GPU_CORE_OWNER,
+                    GpuOwnerState {
+                        source: None,
+                        name: String::new(),
+                        plugin,
+                        live: GpuLive::default(),
+                        gone: false,
+                    },
+                );
+            }
             return GPU_CORE_OWNER;
         };
         if let Some(&id) = self.by_source.get(&owner.source) {
@@ -630,12 +658,13 @@ impl GpuMemory {
         }
         let id = self.next_owner;
         self.next_owner = self.next_owner.wrapping_add(1).max(GPU_CORE_OWNER + 1);
+        let plugin = self.plugin(owner.plugin.unwrap_or("core"));
         self.owners.insert(
             id,
             GpuOwnerState {
                 source: Some(owner.source),
                 name: owner.name.to_owned(),
-                plugin: owner.plugin.unwrap_or("core").to_owned(),
+                plugin,
                 live: GpuLive::default(),
                 gone: false,
             },
@@ -691,32 +720,21 @@ impl GpuMemory {
         let Some(owner) = self.owners.get_mut(&id) else {
             return;
         };
+        let Some(plugin) = self.plugins.get_mut(owner.plugin) else {
+            return;
+        };
         if created {
             owner.live.add(bytes);
+            plugin.live.add(bytes);
         } else {
             owner.live.sub(bytes);
+            plugin.live.sub(bytes);
         }
-        let live = owner.live;
-        let plugin_live = self.plugins.entry(owner.plugin.clone()).or_default();
-        if created {
-            plugin_live.add(bytes);
-        } else {
-            plugin_live.sub(bytes);
-        }
-        let plugin_live = *plugin_live;
-        gpu_change(
-            self.session.entry(owner.plugin.clone()).or_default(),
-            plugin_live,
-            created,
-        );
+        gpu_change(&mut plugin.session, plugin.live, created);
         if !self.run.active {
             return;
         }
-        gpu_change(
-            self.run.plugins.entry(owner.plugin.clone()).or_default(),
-            plugin_live,
-            created,
-        );
+        gpu_change(plugin.run.get_or_insert_default(), plugin.live, created);
         if owner.source.is_some() {
             let row = self
                 .run
@@ -724,16 +742,20 @@ impl GpuMemory {
                 .entry(id)
                 .or_insert_with(|| GpuMemorySource {
                     name: owner.name.clone(),
-                    plugin: owner.plugin.clone(),
+                    plugin: plugin.name.clone(),
                     memory: GpuMemoryTotal::default(),
                     removed: owner.gone,
                 });
-            gpu_change(&mut row.memory, live, created);
+            gpu_change(&mut row.memory, owner.live, created);
         }
     }
 
     /// A run starts from what is live now.
     fn run_start(&mut self) {
+        for plugin in &mut self.plugins {
+            plugin.run = (plugin.live.resources != 0).then(|| plugin.live.start());
+        }
+        let plugins = &self.plugins;
         self.run = GpuRun {
             active: true,
             sources: self
@@ -745,20 +767,28 @@ impl GpuMemory {
                         id,
                         GpuMemorySource {
                             name: o.name.clone(),
-                            plugin: o.plugin.clone(),
+                            plugin: plugins
+                                .get(o.plugin)
+                                .map_or_else(String::new, |p| p.name.clone()),
                             memory: o.live.start(),
                             removed: o.gone,
                         },
                     )
                 })
                 .collect(),
-            plugins: self
-                .plugins
-                .iter()
-                .filter(|(_, l)| l.resources != 0)
-                .map(|(p, l)| (p.clone(), l.start()))
-                .collect(),
         };
+    }
+
+    /// Each plugin's total in the active or the last run.
+    fn run_plugins(&self) -> impl Iterator<Item = (&str, GpuMemoryTotal)> {
+        self.plugins
+            .iter()
+            .filter_map(|p| Some((p.name.as_str(), p.run?)))
+    }
+
+    /// Each plugin's total since startup.
+    fn session(&self) -> impl Iterator<Item = (&str, GpuMemoryTotal)> {
+        self.plugins.iter().map(|p| (p.name.as_str(), p.session))
     }
 
     /// The run's source rows, highest peak first, then by name and plugin.
@@ -785,17 +815,17 @@ impl GpuMemory {
 
 /// Sets each plugin's GPU memory (#6087), adding the plugins that have
 /// only GPU memory, and sorts them again as [`Totals::sorted`] does.
-fn merge_gpu_plugins(plugins: &mut Vec<PluginTotal>, gpu: &BTreeMap<String, GpuMemoryTotal>) {
-    if gpu.is_empty() {
-        return;
-    }
+fn merge_gpu_plugins<'a>(
+    plugins: &mut Vec<PluginTotal>,
+    gpu: impl Iterator<Item = (&'a str, GpuMemoryTotal)>,
+) {
     for (name, total) in gpu {
-        if let Some(p) = plugins.iter_mut().find(|p| &p.plugin == name) {
-            p.gpu_memory = Some(*total);
+        if let Some(p) = plugins.iter_mut().find(|p| p.plugin == name) {
+            p.gpu_memory = Some(total);
         } else {
             plugins.push(PluginTotal {
-                plugin: name.clone(),
-                gpu_memory: Some(*total),
+                plugin: name.to_owned(),
+                gpu_memory: Some(total),
                 ..PluginTotal::default()
             });
         }
@@ -3592,7 +3622,7 @@ impl SourceProfiler {
     pub fn run_results(&self) -> RunResults {
         let mut results = self.graphics().run.results();
         let gpu = self.gpu_memory();
-        merge_gpu_plugins(&mut results.plugins, &gpu.run.plugins);
+        merge_gpu_plugins(&mut results.plugins, gpu.run_plugins());
         results.gpu_memory = gpu.run_sources();
         results
     }
@@ -3602,7 +3632,7 @@ impl SourceProfiler {
     /// name (#5936).
     pub fn plugin_totals(&self) -> (u64, Vec<PluginTotal>) {
         let (frames, mut totals) = self.graphics().totals.sorted();
-        merge_gpu_plugins(&mut totals, &self.gpu_memory().session);
+        merge_gpu_plugins(&mut totals, self.gpu_memory().session());
         (frames, totals)
     }
 
@@ -3622,7 +3652,7 @@ impl SourceProfiler {
         // The GPU memory (#6087) goes too: libobs frees its own resources
         // later in shutdown, and the next startup starts a new table.
         let gpu = std::mem::replace(&mut *self.gpu_memory(), GpuMemory::new());
-        merge_gpu_plugins(&mut totals, &gpu.session);
+        merge_gpu_plugins(&mut totals, gpu.session());
         for line in totals_lines(frames, &totals) {
             host.info(&line);
         }
