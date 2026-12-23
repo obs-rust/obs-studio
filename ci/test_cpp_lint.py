@@ -519,6 +519,43 @@ class GateTest(unittest.TestCase):
         self.assertEqual(verdict.new, [])
         self.assertEqual(verdict.removed, [])
 
+    def test_value_param_without_type_matches_the_queue_diagnostics(self):
+        check = "performance-unnecessary-value-param"
+        for path, prefix, clause, suffix, count in [
+            ("frontend/OBSApp.cpp.hpp", "the parameter 'func'", " of type 'VoidFunc' (aka 'std::function<void ()>')",
+             " is copied for each invocation but only used as a const reference; consider making it a const reference", 1),
+            ("frontend/utility/RemoteTextThread.hpp", "parameter 'url_'", " of type 'std::string' (aka 'basic_string<char>')",
+             " is passed by value and only copied once; consider moving it to avoid unnecessary copies", 2),
+        ]:
+            with self.subTest(path=path):
+                typed = finding(path, check, prefix + clause + suffix)
+                short = [finding(path, check, prefix + suffix, n + 1) for n in range(count + 1)]
+                counts = {typed.key(): count}
+                verdict = c.judge([result("clang-tidy", short[:count])], counts, VERSIONS, {path})
+                self.assertEqual((verdict.new, verdict.removed), ([], []))
+                for extra, total in [(short, count + 1), ([typed, *short[:count]], count)]:
+                    verdict = c.judge([result("clang-tidy", extra)], counts, VERSIONS, {path})
+                    self.assertEqual(verdict.new, [f"{short[0].key()}\t{total}"])
+                    self.assertEqual(verdict.removed, [])
+
+    def test_value_param_fallback_preserves_all_other_identity(self):
+        path = "frontend/oauth/Auth.hpp"
+        check = "performance-unnecessary-value-param"
+        suffix = " is passed by value and only copied once; consider moving it to avoid unnecessary copies"
+        prefix = "parameter 'error_'"
+        typed = prefix + " of type 'std::string' (aka 'basic_string<char>')" + suffix
+        for actual, rule in [
+            (finding(path, check, prefix + " of type 'Other'" + suffix), check),
+            (finding(path, check, "parameter 'message_'" + suffix), check),
+            (finding(path, check, prefix + suffix + "!"), check),
+            (finding("frontend/b.hpp", check, prefix + suffix), check),
+            (finding(path, "other-check", prefix + suffix), "other-check"),
+        ]:
+            baseline = finding(path, rule, typed)
+            verdict = c.judge([result("clang-tidy", [actual])], {baseline.key(): 1}, VERSIONS, {path})
+            self.assertEqual(verdict.new, [actual.key() + "\t1"])
+            self.assertEqual(verdict.removed, [baseline.key() + "\t1"])
+
     def test_a_removed_finding_in_a_changed_file_is_listed_not_failed(self):
         verdict = self.judge([result("clang-tidy", []), result("clazy", [])], changed=["frontend/a.hpp"])
         self.assertEqual(verdict.new, [])
