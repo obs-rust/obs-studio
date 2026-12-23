@@ -1,56 +1,86 @@
-"""Regression tests for .github/scripts/build-ubuntu zccache daemon-drop retry (#7588)."""
+"""Regression tests for ci/build_ubuntu.py (Linux build, CEF pin, zccache retry & summary; #7588, #7595)."""
 
 from pathlib import Path
+import json
 import os
-import shutil
-import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / ".github/scripts/build-ubuntu"
+ACTION = ROOT / ".github/actions/build-obs/action.yaml"
+BUILD_ZSH = ROOT / ".github/scripts/.build.zsh"
+BUILD_UBUNTU_SYMLINK = ROOT / ".github/scripts/build-ubuntu"
+CI_TOML = ROOT / "ci.toml"
+MODULE_PATH = ROOT / "ci/build_ubuntu.py"
 
 
-def write_executable(path: Path, content: str) -> None:
-    path.write_text(content, encoding="utf-8")
-    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+class BuildUbuntuPythonContractTest(unittest.TestCase):
+    def test_module_exists_and_linux_action_uses_python_without_zsh(self):
+        self.assertTrue(MODULE_PATH.is_file(), "ci/build_ubuntu.py must exist")
+        self.assertFalse(BUILD_UBUNTU_SYMLINK.exists(), ".github/scripts/build-ubuntu symlink should be removed")
+        self.assertNotIn("ubuntu-*)", BUILD_ZSH.read_text(encoding="utf-8"))
+        self.assertNotIn('path = ".github/scripts/build-ubuntu"', CI_TOML.read_text(encoding="utf-8"))
 
+        action = ACTION.read_text(encoding="utf-8")
+        self.assertNotIn("brew install --quiet zsh", action)
+        self.assertNotIn(".github/scripts/build-ubuntu", action)
+        self.assertIn("uv run --no-project ci/build_ubuntu.py build", action)
+        self.assertIn("uv run --no-project ci/build_ubuntu.py summary", action)
+        for step in action.split("\n    - "):
+            if "runner.os == 'Linux'" in step:
+                self.assertNotIn("shell: zsh", step, f"Linux step still uses zsh:\n{step}")
 
-class BuildUbuntuZccacheRetryTest(unittest.TestCase):
-    def test_script_has_single_uncached_retry_on_zccache_daemon_drop(self):
-        text = SCRIPT.read_text(encoding="utf-8")
-        self.assertIn("zccache\\[err\\]\\[R\\]: (daemon response failure|broken connection to daemon)", text)
-        self.assertIn("zccache stop", text)
-        self.assertIn("ZCCACHE_DISABLE=1", text)
-        self.assertIn("daemon-*.lock.spawn-failed", text)
-        self.assertIn("daemon.running-process.json", text)
+    def test_cef_spec_resolution_honors_version_and_release_overrides(self):
+        import build_ubuntu
 
-    def test_zsh_syntax_is_valid(self):
-        zsh = shutil.which("zsh")
-        if not zsh:
-            self.skipTest("zsh not installed on host")
-        result = subprocess.run([zsh, "-n", str(SCRIPT)], capture_output=True, text=True, check=False)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        presets = json.loads((ROOT / "CMakePresets.json").read_text(encoding="utf-8"))
+        spec = build_ubuntu.resolve_cef_spec(presets, "ubuntu-x86_64")
+        self.assertTrue(spec["version"])
+        self.assertTrue(spec["hash"])
+        self.assertIn(f"cef_binary_{spec['version']}_linux_x86_64", spec["filename"])
+        self.assertTrue(spec["url"].endswith("/" + spec["filename"]))
+
+        synthetic = {
+            "configurePresets": [
+                {
+                    "name": "dependencies",
+                    "vendor": {
+                        "obsproject.com/obs-studio": {
+                            "dependencies": {
+                                "cef": {
+                                    "version": "6533",
+                                    "versions": {"ubuntu-x86_64": "8078"},
+                                    "releases": {"ubuntu-x86_64": "8078-r2"},
+                                    "baseUrl": "https://example.invalid/releases/download/6533",
+                                    "label": "CEF",
+                                    "hashes": {"ubuntu-x86_64": "deadbeef"},
+                                    "revision": {"ubuntu-x86_64": "1"},
+                                }
+                            }
+                        }
+                    },
+                }
+            ]
+        }
+        overridden = build_ubuntu.resolve_cef_spec(synthetic, "ubuntu-x86_64")
+        self.assertEqual(overridden["version"], "8078")
+        self.assertEqual(overridden["base_url"], "https://example.invalid/releases/download/8078-r2")
+        self.assertEqual(overridden["filename"], "cef_binary_8078_linux_x86_64_v1.tar.xz")
+        self.assertEqual(overridden["target_dir"], "cef_binary_8078_linux_x86_64")
+        self.assertEqual(
+            overridden["url"],
+            "https://example.invalid/releases/download/8078-r2/cef_binary_8078_linux_x86_64_v1.tar.xz",
+        )
 
     def test_daemon_drop_retries_once_uncached_and_real_error_does_not(self):
-        zsh = shutil.which("zsh")
-        if not zsh:
-            self.skipTest("zsh not installed on host")
-
-        text = SCRIPT.read_text(encoding="utf-8")
-        marker_start = 'log_group "Building ${product_name}..."'
-        marker_end = 'log_group "Installing ${product_name}..."'
-        self.assertIn(marker_start, text)
-        self.assertIn(marker_end, text)
-        snippet = text.split(marker_start, 1)[1].split(marker_end, 1)[0]
+        import build_ubuntu
 
         def run_case(mode: str):
             with tempfile.TemporaryDirectory() as tmpdir:
                 tmp = Path(tmpdir)
-                bindir = tmp / "bin"
-                bindir.mkdir()
                 cache_dir = tmp / "zccache" / "v1.15.29"
                 cache_dir.mkdir(parents=True)
                 spawn_failed = cache_dir / "daemon-abc.lock.spawn-failed"
@@ -58,88 +88,132 @@ class BuildUbuntuZccacheRetryTest(unittest.TestCase):
                 spawn_failed.write_text("1", encoding="utf-8")
                 running_json.write_text("{}", encoding="utf-8")
                 calls = tmp / "calls.log"
-
-                fake_cmake = bindir / "cmake"
-                write_executable(
-                    fake_cmake,
-                    f"""#!/usr/bin/env bash
-echo "cmake:$*:ZCCACHE_DISABLE=${{ZCCACHE_DISABLE:-}}" >> "{calls}"
-if [ "{mode}" = "daemon_drop_then_ok" ]; then
-  if [ "${{ZCCACHE_DISABLE:-}}" = "1" ]; then
-    echo "built ok uncached"
-    exit 0
-  fi
-  echo "zccache[err][R]: daemon response failure (closed-connection): lost connection to daemon (no response)."
-  exit 1
-elif [ "{mode}" = "daemon_drop_then_fail" ]; then
-  if [ "${{ZCCACHE_DISABLE:-}}" = "1" ]; then
-    echo "still broken uncached"
-    exit 1
-  fi
-  echo "zccache[err][R]: broken connection to daemon: Connection reset by peer"
-  exit 1
-else
-  echo "error: expected ';' before '}}' token"
-  exit 1
-fi
-""",
-                )
-                fake_zccache = bindir / "zccache"
-                write_executable(
-                    fake_zccache,
-                    f"""#!/usr/bin/env bash
-echo "zccache:$*" >> "{calls}"
-exit 0
-""",
-                )
-
-                harness = tmp / "harness.zsh"
-                harness.write_text(
-                    f"""#!/usr/bin/env zsh
-setopt EXTENDED_GLOB ERR_EXIT ERR_RETURN NO_UNSET PIPE_FAIL
-run_build() {{
-  local debug=0
-  local cmake_bin="{fake_cmake}"
-  local -a cmake_build_args=(--build build_ubuntu --config RelWithDebInfo --parallel)
-{snippet}
-}}
-run_build
+                stub = tmp / "fake_cmake.py"
+                stub.write_text(
+                    f"""import os, pathlib, sys
+mode = sys.argv[1]
+with pathlib.Path({str(calls)!r}).open("a", encoding="utf-8") as fh:
+    fh.write(f"cmake:ZCCACHE_DISABLE={{os.environ.get('ZCCACHE_DISABLE', '')}}\\n")
+if mode == "daemon_drop_then_ok":
+    if os.environ.get("ZCCACHE_DISABLE") == "1":
+        print("built ok uncached")
+        sys.exit(0)
+    print("zccache[err][R]: daemon response failure (closed-connection): lost connection to daemon (no response).")
+    sys.exit(1)
+elif mode == "broken_conn_then_ok":
+    if os.environ.get("ZCCACHE_DISABLE") == "1":
+        sys.exit(0)
+    print("zccache[err][R]: broken connection to daemon: Connection reset by peer")
+    sys.exit(1)
+elif mode == "daemon_drop_then_fail":
+    print("zccache[err][R]: daemon response failure (closed-connection)")
+    sys.exit(2)
+else:
+    print("error: expected ';' before '}}' token")
+    sys.exit(1)
 """,
                     encoding="utf-8",
                 )
+                stop_stub = tmp / "fake_zccache.py"
+                stop_stub.write_text(
+                    f"""import pathlib, sys
+with pathlib.Path({str(calls)!r}).open("a", encoding="utf-8") as fh:
+    fh.write("zccache:" + " ".join(sys.argv[1:]) + "\\n")
+""",
+                    encoding="utf-8",
+                )
+
                 env = dict(os.environ)
-                env["PATH"] = f"{bindir}:{env.get('PATH', '')}"
                 env["ZCCACHE_CACHE_DIR"] = str(tmp / "zccache")
-                env["RUNNER_TEMP"] = str(tmp)
                 env.pop("ZCCACHE_DISABLE", None)
-                proc = subprocess.run([zsh, str(harness)], env=env, capture_output=True, text=True, check=False)
+                rc = build_ubuntu.run_cmake_build_with_zccache_retry(
+                    [sys.executable, str(stub), mode],
+                    env=env,
+                    stop_cmd=[sys.executable, str(stop_stub), "stop"],
+                )
                 recorded = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
-                return proc.returncode, recorded, spawn_failed.exists(), running_json.exists()
+                return rc, recorded, spawn_failed.exists(), running_json.exists()
 
         rc, recorded, has_spawn, has_running = run_case("daemon_drop_then_ok")
         self.assertEqual(rc, 0, f"expected recovery, calls={recorded}")
         self.assertEqual(
             recorded,
-            [
-                "cmake:--build build_ubuntu --config RelWithDebInfo --parallel:ZCCACHE_DISABLE=",
-                "zccache:stop",
-                "cmake:--build build_ubuntu --config RelWithDebInfo --parallel:ZCCACHE_DISABLE=1",
-            ],
+            ["cmake:ZCCACHE_DISABLE=", "zccache:stop", "cmake:ZCCACHE_DISABLE=1"],
         )
-        self.assertFalse(has_spawn, "spawn-failed cool-down marker should be cleared before retry")
-        self.assertFalse(has_running, "daemon.running-process.json should be cleared before retry")
+        self.assertFalse(has_spawn, "spawn-failed cool-down marker should be cleared")
+        self.assertFalse(has_running, "daemon.running-process.json should be cleared")
 
-        rc, recorded, _, _ = run_case("real_compile_error")
-        self.assertNotEqual(rc, 0)
+        rc, recorded, _, _ = run_case("broken_conn_then_ok")
+        self.assertEqual(rc, 0)
         self.assertEqual(
             recorded,
-            ["cmake:--build build_ubuntu --config RelWithDebInfo --parallel:ZCCACHE_DISABLE="],
-            "real compile errors must not retry",
+            ["cmake:ZCCACHE_DISABLE=", "zccache:stop", "cmake:ZCCACHE_DISABLE=1"],
         )
 
+        rc, recorded, _, _ = run_case("real_compile_error")
+        self.assertEqual(rc, 1)
+        self.assertEqual(recorded, ["cmake:ZCCACHE_DISABLE="], "real compile errors must not retry")
+
         rc, recorded, _, _ = run_case("daemon_drop_then_fail")
-        self.assertNotEqual(rc, 0)
-        self.assertEqual(len([c for c in recorded if c.startswith("cmake:")]), 2)
+        self.assertEqual(rc, 2)
+        self.assertEqual(
+            recorded,
+            ["cmake:ZCCACHE_DISABLE=", "zccache:stop", "cmake:ZCCACHE_DISABLE=1"],
+        )
+
+    def test_summary_writes_step_summary_and_tolerates_missing_zccache(self):
+        import build_ubuntu
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            summary_file = tmp / "summary.md"
+            stub = tmp / "fake_zccache.py"
+            calls = tmp / "calls.log"
+            stub.write_text(
+                f"""import pathlib, sys
+with pathlib.Path({str(calls)!r}).open("a", encoding="utf-8") as fh:
+    fh.write(" ".join(sys.argv[1:]) + "\\n")
+if sys.argv[1:] == ["status"]:
+    print("hits: 42\\nmisses: 3")
+""",
+                encoding="utf-8",
+            )
+            rc = build_ubuntu.write_zccache_summary(
+                target="x86_64",
+                runner_os="Linux",
+                summary_path=summary_file,
+                zccache_cmd=[sys.executable, str(stub)],
+            )
+            self.assertEqual(rc, 0)
+            body = summary_file.read_text(encoding="utf-8")
+            self.assertIn("### Linux zccache Stats (x86_64)", body)
+            self.assertIn("hits: 42", body)
+            self.assertEqual(calls.read_text(encoding="utf-8").splitlines(), ["status", "stop"])
+
+            # Missing zccache binary returns 0 cleanly without raising.
+            rc_missing = build_ubuntu.write_zccache_summary(
+                target="x86_64",
+                runner_os="Linux",
+                summary_path=summary_file,
+                zccache_cmd=None,
+            )
+            self.assertEqual(rc_missing, 0)
+
+    def test_cli_summary_subcommand_exits_zero_without_zccache(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            summary_file = Path(tmpdir) / "summary.md"
+            env = dict(os.environ)
+            env["PATH"] = str(tmpdir)
+            env["GITHUB_STEP_SUMMARY"] = str(summary_file)
+            env["RUNNER_OS"] = "Linux"
+            proc = subprocess.run(
+                [sys.executable, str(MODULE_PATH), "summary", "--target", "x86_64"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
 
 
 if __name__ == "__main__":
