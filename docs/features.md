@@ -4240,6 +4240,8 @@ area.
 
 - **GPU window keeps your choice and selection.** The GPU status window refreshes once per second. A refresh no longer resets the split-GPU dropdowns while one is open, which could save a different GPU than the one you highlighted, and it no longer clears the text you selected in the log excerpt. *All platforms*, 2026-12-23. Issue [#7456](https://github.com/obs-rust/obs-studio/issues/7456).
 
+- **Lighter GPU window.** The GPU status window no longer builds the rows of its four cards again once per second. It keeps them and sets only the new values. *All platforms*, 2026-12-24. Issue [#7456](https://github.com/obs-rust/obs-studio/issues/7456).
+
 - **Typed control client and probe** (#4457): fluent Rust socket client and
   `ci/vcam_av_sync.py --transport mcp` with automatic fallback when the websocket
   service is absent, bounded capture shutdown, typed waits and probe cleanup.
