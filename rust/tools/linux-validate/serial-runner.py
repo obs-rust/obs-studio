@@ -145,7 +145,15 @@ def collect(started: list[tuple[str, subprocess.Popen, Path | None, float, objec
         print(f"== [serial] {name}: FAIL ({reason}, {elapsed:.1f} s)", flush=True)
         if path:
             print(f"== [serial] {name}: log {path}", flush=True)
-            print("\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-40:]), flush=True)
+            if name.startswith("test_deinterlace_2x_field_order_"):
+                # The failing Yadif case can precede many passing cases (#456).
+                # Replay the original run, including counters, also on timeout.
+                with path.open(encoding="utf-8", errors="replace", newline="") as output:
+                    for line in output:
+                        sys.stdout.write(line)
+                sys.stdout.flush()
+            else:
+                print("\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-40:]), flush=True)
     print(f"== [serial] {len(started) - failures}/{len(started)} passed", flush=True)
     return failures
 
