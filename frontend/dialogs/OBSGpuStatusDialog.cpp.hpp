@@ -520,15 +520,7 @@ void OBSGpuStatusDialog::Refresh(const GpuStatus::Info &info)
 		causesBodyLabel->setText(html);
 	}
 
-	logCard->setVisible(plan.showLogSection);
-	if (plan.showLogSection) {
-		/* Setting the text drops the user's selection and scroll position. */
-		const QString log = info.logLines.join("\n");
-		if (log != shownLog) {
-			shownLog = log;
-			logTextEdit->setPlainText(log);
-		}
-	}
+	SyncLog(info.logLines, plan.showLogSection);
 
 	if (flameGraph) {
 		flameGraph->SetGpuPassTimersSupported(info.model.capabilities.gpuPassTimers);
@@ -540,6 +532,20 @@ void OBSGpuStatusDialog::Refresh(const GpuStatus::Info &info)
 		} else {
 			flameGraph->SetExternalGpuPercent(std::nullopt);
 		}
+	}
+}
+
+void OBSGpuStatusDialog::SyncLog(const QStringList &lines, bool visible)
+{
+	logCard->setVisible(visible);
+	if (!visible) {
+		return;
+	}
+	/* Setting the text drops the user's selection and scroll position. */
+	const QString log = lines.join("\n");
+	if (log != shownLog) {
+		shownLog = log;
+		logTextEdit->setPlainText(log);
 	}
 }
 
