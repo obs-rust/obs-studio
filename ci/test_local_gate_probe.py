@@ -7,7 +7,6 @@ import importlib.util
 import io
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -107,11 +106,26 @@ def probe_env(caller: dict[str, str], root: Path) -> dict[str, str]:
     return env
 
 
-# Needs soldr: CI runs it in the lint step on the soldr runner, not in the
-# ubuntu-latest ci-self-test job (#427).
-@unittest.skipUnless(shutil.which("soldr"), "soldr not on PATH")
+def probe_soldr_version() -> str:
+    # Format runs before setup-soldr and has seen exit 127 on Dell. The lint
+    # lane selects just this module after setup, so Soldr is mandatory there.
+    required = os.environ.get("OBS_GATE_SKIP_SELF_TEST") == "1"
+    try:
+        result = subprocess.run(["soldr", "--version"], stdout=subprocess.PIPE, text=True, check=False)
+    except FileNotFoundError as error:
+        if required:
+            raise
+        raise unittest.SkipTest("soldr not found") from error
+    if result.returncode == 127 and not required:
+        raise unittest.SkipTest("soldr --version exited 127")
+    result.check_returncode()
+    return result.stdout.strip()
+
+
+
 class RustSourceProbeTest(unittest.TestCase):
     def test_changed_source_fails_the_rust_test_lane(self):
+        version = probe_soldr_version()
         # #7309: the caller's soldr root can be owned by another soldr
         # generation (a different version on a shared host, or the route a
         # parent soldr exported), and its scratch build then failed with
@@ -122,15 +136,14 @@ class RustSourceProbeTest(unittest.TestCase):
         self.addCleanup(os.unlink, hostile.name)
         caller = {"SOLDR_CACHE_DIR": hostile.name, "SOLDR_BROKER_SERVICE": "soldr-daemon-" + "0" * 32}
         with mock.patch.dict(os.environ, caller):
-            self.run_probe()
+            self.run_probe(version)
 
-    def run_probe(self):
+    def run_probe(self, version: str):
         scratch_root = local_gate.ROOT / "target"
         scratch_root.mkdir(exist_ok=True)
         scratch_dir = tempfile.TemporaryDirectory(prefix="obs-gate-probe-", dir=scratch_root)
         self.addCleanup(scratch_dir.cleanup)
         scratch = Path(scratch_dir.name)
-        version = subprocess.run(["soldr", "--version"], capture_output=True, text=True, check=True).stdout.strip()
         root = probe_root(version)
         (scratch / "src").mkdir()
         (scratch / "Cargo.toml").write_text(
@@ -227,6 +240,35 @@ class ProbeScopeTest(unittest.TestCase):
         for args in local_gate.FEATURE_TEST_SETS:
             self.assertTrue(is_feature_set_step(["soldr", "cargo", "test", *args, "--locked", "--doc"]))
         self.assertFalse(is_feature_set_step(["soldr", "cargo", "test", "--workspace", "--locked"]))
+
+    def test_soldr_version_policy(self):
+        cmd = ["soldr", "--version"]
+        for required in (False, True):
+            env = {"OBS_GATE_SKIP_SELF_TEST": "1"} if required else {}
+            with mock.patch.dict(os.environ, env, clear=True):
+                for outcome, error in (
+                    (FileNotFoundError(), FileNotFoundError if required else unittest.SkipTest),
+                    (127, subprocess.CalledProcessError if required else unittest.SkipTest),
+                    (1, subprocess.CalledProcessError),
+                    (-11, subprocess.CalledProcessError),
+                    (PermissionError(), PermissionError),
+                    (0, None),
+                ):
+                    with self.subTest(required=required, outcome=outcome), mock.patch.object(subprocess, "run") as run:
+                        if isinstance(outcome, int):
+                            run.return_value = subprocess.CompletedProcess(cmd, outcome, stdout="soldr 1.0\n")
+                        else:
+                            run.side_effect = outcome
+                        case = RustSourceProbeTest("test_changed_source_fails_the_rust_test_lane")
+                        self.addCleanup(case.doCleanups)
+                        with mock.patch.object(case, "run_probe") as probe:
+                            if error is None:
+                                case.test_changed_source_fails_the_rust_test_lane()
+                                probe.assert_called_once_with("soldr 1.0")
+                            else:
+                                with self.assertRaises(error):
+                                    case.test_changed_source_fails_the_rust_test_lane()
+                                probe.assert_not_called()
 
 
 if __name__ == "__main__":

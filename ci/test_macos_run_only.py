@@ -81,7 +81,10 @@ class WorkflowTest(unittest.TestCase):
     def test_consumer_rerun_uses_original_producer_receipts(self):
         workflow = jobs()
         producer, consumer = (workflow[name] for name in ("rust-tests-macos-build", "rust-tests-macos"))
-        self.assertIn("/opt/obs-ci-${{ github.run_id }}-${{ github.run_attempt }}", producer)
+        self.assertIn(
+            "COMMON_PARENT: ${{ inputs.mq-heavy-labels != '' && '/opt/soldrix/work' || '/opt' }}/obs-ci-${{ github.run_id }}-${{ github.run_attempt }}",
+            producer,
+        )
         self.assertIn("common-parent: ${{ steps.workspace.outputs.common-parent }}", producer)
         self.assertIn("artifact-id: ${{ steps.bundle.outputs.artifact-id }}", producer)
         self.assertIn("COMMON_PARENT: ${{ needs.rust-tests-macos-build.outputs.common-parent }}", consumer)
