@@ -11,6 +11,9 @@
 #include <stdarg.h>
 #include <stddef.h>
 #include <setjmp.h>
+/* Before cmocka.h, which otherwise typedefs a 32-bit uintptr_t with the
+ * Apple SDK. */
+#include <stdint.h>
 #include <cmocka.h>
 
 #include <stdio.h>
