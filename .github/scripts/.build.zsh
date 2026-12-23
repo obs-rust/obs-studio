@@ -50,7 +50,6 @@ build() {
   local -r -a _valid_targets=(
     macos-x86_64
     macos-arm64
-    ubuntu-x86_64
   )
 
   local config='RelWithDebInfo'
@@ -98,12 +97,6 @@ build() {
   set -- ${(@)args}
 
   check_${host_os}
-
-  if [[ ${host_os} == ubuntu ]] {
-    autoload -Uz setup_ubuntu setup_zccache
-    setup_zccache
-    setup_ubuntu
-  }
 
   local product_name='obs-studio'
 
@@ -231,54 +224,6 @@ build() {
         }
       }
       popd
-      ;;
-    ubuntu-*)
-      local cmake_bin='/usr/bin/cmake'
-      cmake_args+=(
-        --preset ubuntu-ci
-        -DENABLE_BROWSER:BOOL=ON
-        -DENABLE_VST3:BOOL=ON
-        -DCEF_ROOT_DIR:PATH="${project_root}/.deps/cef_binary_${CEF_VERSION}_${target//ubuntu-/linux_}"
-      )
-      # The Rust build of libobs (obs-rust/obs-studio#140): CI sets
-      # ENABLE_RUST_LIBOBS=ON for the Rust variant of the Ubuntu job.
-      if [[ ${ENABLE_RUST_LIBOBS:-OFF} == ON ]] cmake_args+=(-DCMAKE_INSTALL_PREFIX:PATH=/usr)
-
-      cmake_build_args+=(build_${target%%-*} --config ${config} --parallel)
-      cmake_install_args+=(build_${target%%-*} --prefix ${project_root}/build_${target%%-*}/install/${config})
-
-      export CLICOLOR_FORCE=1
-
-      log_group "Configuring ${product_name}..."
-      ${cmake_bin} -S ${project_root} ${cmake_args}
-
-      log_group "Building ${product_name}..."
-      if (( debug )) cmake_build_args+=(--verbose)
-      local build_log
-      build_log=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/obs-build-ubuntu.XXXXXX")
-      if ! ${cmake_bin} ${cmake_build_args} 2>&1 | tee "${build_log}"; then
-        if grep -qE 'zccache\[err\]\[R\]: (daemon response failure|broken connection to daemon)' "${build_log}"; then
-          print -u2 -PR "::warning::zccache daemon dropped a compile; retrying once without the cache (#7588)"
-          zccache stop || true
-          local marker
-          for marker in \
-            "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon-*.lock.spawn-failed(N) \
-            "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon.running-process.json(N); do
-            rm -f -- "${marker}"
-          done
-          rm -f -- "${build_log}"
-          ZCCACHE_DISABLE=1 ${cmake_bin} ${cmake_build_args}
-        else
-          rm -f -- "${build_log}"
-          return 1
-        fi
-      else
-        rm -f -- "${build_log}"
-      fi
-
-      log_group "Installing ${product_name}..."
-      if (( debug )) cmake_install_args+=(--verbose)
-      ${cmake_bin} ${cmake_install_args}
       ;;
   }
   popd
