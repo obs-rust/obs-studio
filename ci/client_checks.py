@@ -20,6 +20,7 @@ import shlex
 import subprocess
 import sys
 
+import qt_xml_validate
 import run_swift_format
 import swift_changes
 
@@ -103,7 +104,8 @@ def tool_versions(swift: bool) -> dict[str, str]:
     if swift:
         probes["swift-format"] = [run_swift_format.formatter_binary(), "--version"]
     else:
-        probes["xmllint"] = ["xmllint", "--version"]
+        xmllint_bin = qt_xml_validate.ensure_xmllint() or "xmllint"
+        probes["xmllint"] = [xmllint_bin, "--version"]
         probes["schema-dependencies"] = shlex.split(
             "uv run --no-project --with jsonschema --with json_source_map python -c"
         ) + [
@@ -132,8 +134,13 @@ def full_checks(inputs: Inputs) -> None:
     command(["uv", "run", "--no-project", "ci/flatpak_manifest_validate.py", "validate", "--manifest",
              "build-aux/io.github.obs_rust.OBSStudioRust.json", "--fail-condition", "error"])
     forms = [name for name in inputs.tracked if name.startswith("frontend/forms/") and name.endswith(".ui")]
+    qt_env = dict(env)
+    xmllint_bin = qt_xml_validate.ensure_xmllint()
+    if xmllint_bin:
+        xmllint_dir = str(Path(xmllint_bin).parent)
+        qt_env["PATH"] = xmllint_dir + os.pathsep + qt_env.get("PATH", "")
     command(["uv", "run", "--no-project", "ci/qt_xml_validate.py", "validate", "--changed-files-json",
-             json.dumps(forms), "--schema", "frontend/forms/XML-Schema-Qt5.15.xsd", "--fail-condition", "error"])
+             json.dumps(forms), "--schema", "frontend/forms/XML-Schema-Qt5.15.xsd", "--fail-condition", "error"], env=qt_env)
     command(["uv", "run", "--no-project", "ci/compatibility_validate.py", "validate",
              "plugins/win-capture/data/compatibility.json", "plugins/win-capture/data/package.json"])
     command(["uv", "run", "--no-project", "ci/services_validate.py", "schema",

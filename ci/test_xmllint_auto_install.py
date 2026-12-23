@@ -25,6 +25,7 @@ def _load(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -39,26 +40,26 @@ class XmllintAutoInstallTest(unittest.TestCase):
         self.home.mkdir()
         self.calls = Path(self.tmp.name) / "calls.txt"
 
-    def _stub(self, name: str, body: str) -> Path:
+    def _stub_installer(self, name: str, target_xmllint: Path) -> Path:
         script = self.bin / name
-        script.write_text(f"#!/bin/sh\n{body}", encoding="utf-8")
+        script.write_text(
+            f"#!{sys.executable}\n"
+            "import pathlib, sys\n"
+            f"pathlib.Path({str(self.calls)!r}).write_text(' '.join(sys.argv[1:]) + '\\n', encoding='utf-8')\n"
+            f"out = pathlib.Path({str(target_xmllint)!r})\n"
+            "out.parent.mkdir(parents=True, exist_ok=True)\n"
+            "out.write_text('#!/bin/sh\\necho \"xmllint: using libxml version 21503\"\\n', encoding='utf-8')\n"
+            "out.chmod(0o755)\n",
+            encoding="utf-8",
+        )
         script.chmod(0o755)
         return script
 
     def test_ensure_xmllint_installs_via_nix_when_absent(self) -> None:
         qt_xml = _load("qt_xml_validate_nix_test", QT_XML_PATH)
         nix_profile_bin = self.home / ".nix-profile" / "bin"
-        nix_profile_bin.mkdir(parents=True)
-        # Stub `nix` creates an xmllint binary in ~/.nix-profile/bin when called
-        self._stub(
-            "nix",
-            f'printf "%s\\n" "$@" >> "{self.calls}"\n'
-            f'cat <<\'EOF\' > "{nix_profile_bin}/xmllint"\n'
-            "#!/bin/sh\necho 'xmllint: using libxml version 21503'\nEOF\n"
-            f'chmod +x "{nix_profile_bin}/xmllint"\n'
-            "exit 0\n",
-        )
-        env = {"PATH": f"{self.bin}{os.pathsep}{nix_profile_bin}", "HOME": str(self.home)}
+        self._stub_installer("nix", nix_profile_bin / "xmllint")
+        env = {"PATH": str(self.bin), "HOME": str(self.home)}
         with mock.patch.dict(os.environ, env, clear=True):
             found = qt_xml.ensure_xmllint()
 
@@ -70,14 +71,7 @@ class XmllintAutoInstallTest(unittest.TestCase):
 
     def test_ensure_xmllint_installs_via_brew_when_absent(self) -> None:
         qt_xml = _load("qt_xml_validate_brew_test", QT_XML_PATH)
-        self._stub(
-            "brew",
-            f'printf "%s\\n" "$@" >> "{self.calls}"\n'
-            f'cat <<\'EOF\' > "{self.bin}/xmllint"\n'
-            "#!/bin/sh\necho 'xmllint: using libxml version 21503'\nEOF\n"
-            f'chmod +x "{self.bin}/xmllint"\n'
-            "exit 0\n",
-        )
+        self._stub_installer("brew", self.bin / "xmllint")
         env = {"PATH": str(self.bin), "HOME": str(self.home)}
         with mock.patch.dict(os.environ, env, clear=True):
             found = qt_xml.ensure_xmllint()
