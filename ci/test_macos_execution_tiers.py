@@ -176,6 +176,24 @@ class MacosExecutionTiersTest(unittest.TestCase):
         valid_rust["tier2_kvm"]["rust"] = [{"name": "obs-studio-rust::sample_case", "reason": "Darwin kernel probe"}]
         validate_manifest(valid_rust, registry=registry, rust_targets=rust_targets, root=ROOT)
 
+    def test_workflow_routes_push_to_darling_and_kvm_and_keeps_macos_26_nightly(self):
+        import macos_test_artifact
+
+        exclusions = macos_test_artifact.load_darling_rust_exclusions(TIERS_PATH)
+        self.assertGreaterEqual(len(exclusions.get("obs-studio-rust", set())), 40)
+        workflow = (ROOT / ".github" / "workflows" / "build-project.yaml").read_text(encoding="utf-8")
+        for needle in (
+            "select-macos-darling:",
+            "select-macos-kvm:",
+            "rust-tests-macos-darling:",
+            "rust-tier2-macos-kvm:",
+            "FORGE_DARLING_LABELS",
+            "FORGE_KVM_LABELS",
+            "ci/macos_tier2_bundle.py run --arch x86_64 --source-sha \"${GITHUB_SHA}\" --jobs 8 --darling",
+            "ci/macos_tier2_bundle.py run --arch x86_64 --source-sha \"${GITHUB_SHA}\" --kvm",
+        ):
+            self.assertIn(needle, workflow)
+
 
 if __name__ == "__main__":
     unittest.main()

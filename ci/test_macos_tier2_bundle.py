@@ -252,7 +252,8 @@ class WorkflowTest(unittest.TestCase):
             "COMMON_PARENT: ${{ inputs.mq-heavy-labels != '' && '/opt/soldrix/work' || '/opt' }}/obs-ci-${{ github.run_id }}-${{ github.run_attempt }}",
             job,
         )
-        for needle in ("macos_test_workspace.py place", "ci/cmocka_link_check.py --alias mac-arm64",
+        for needle in ("macos_test_workspace.py place", 'ci/cmocka_link_check.py --alias "${MACOS_TIER2_ALIAS}"',
+                       "'mac-x64' || 'mac-arm64'",
                        "ci/macos_tier2_bundle.py stage", "macos_test_workspace.py pack",
                        "actions/upload-artifact@", "macos_test_workspace.py restore"):
             self.assertIn(needle, job)
@@ -377,10 +378,13 @@ class DarlingAndKvmTest(unittest.TestCase):
             self.assertEqual(overlay, scratch_dir / "overlay.qcow2")
             self.assertEqual(
                 run.call_args.args[0],
-                ["qemu-img", "create", "-f", "qcow2", "-b", str(backing), "-F", "qcow2", str(overlay)],
+                ["qemu-img", "create", "-f", "qcow2", "-u", "-b", "/opt/macos-recovery/mac_hdd_ng.qcow2",
+                 "-F", "qcow2", str(overlay)],
             )
             docker_cmd = bundle.kvm_docker_run_command("obs-macos-kvm-unit1", overlay, recovery, scratch_dir)
             self.assertIn("--device=/dev/kvm:/dev/kvm", docker_cmd)
+            self.assertIn("CORES=2", docker_cmd)
+            self.assertIn("THREADS=4", docker_cmd)
             self.assertIn(f"{recovery}:/opt/macos-recovery:ro", docker_cmd)
             self.assertIn(f"{recovery / 'Launch-penryn-avx2.sh'}:/home/user/OSX-KVM/Launch.sh:ro", docker_cmd)
             self.assertIn("INCOMING=exec:zstd -dc /opt/macos-recovery/vm.state.zst", docker_cmd)

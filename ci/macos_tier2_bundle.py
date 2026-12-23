@@ -93,6 +93,10 @@ def stage(root: Path, work: Path, output: Path, *, source_sha: str, arch: str = 
     total = re.search(r"Total Tests: (\d+)", registry)
     if not total or int(total.group(1)) == 0:
         raise ValueError("empty CTest registry")
+    if arch == "x86_64":
+        shim = work / "libdarling_obs_shim.dylib"
+        if not shim.is_file() and (root / "ci" / "darling_obs_shim.c").is_file() and shutil.which("soldr"):
+            build_darling_shim(root, shim)
     cmocka_link_check.verify_signed_images(work, arch=arch)
     if output.exists():
         raise ValueError(f"bundle output already exists: {output}")
@@ -206,12 +210,13 @@ def suite_environment(root: Path, work: Path, variant: str, *, core_directory: P
     return env
 
 
-def run_suites(root: Path, work_name: str, *, jobs: int) -> None:
+def run_suites(root: Path, work_name: str, *, jobs: int, include_regex: str | None = None) -> None:
     """Execute the existing CTest registry once per libobs variant."""
     work = root / work_name
     for variant in ("OFF", "ON"):
         print(f"== [{variant}] ctest", flush=True)
-        result = subprocess.run(ctest_command(work, jobs), env=suite_environment(root, work, variant))
+        result = subprocess.run(ctest_command(work, jobs, include_regex=include_regex),
+                                env=suite_environment(root, work, variant))
         if result.returncode:
             sys.exit(result.returncode)
 
@@ -299,11 +304,15 @@ def run_darling_suites(root: Path, work_name: str, *, jobs: int = DEFAULT_DARLIN
     tests = ctest_plan(work, exclude_regex=exclude_re)
     if not tests:
         raise ValueError("Darling Tier 1 CTest plan is empty")
+    bundled_shim = work / "libdarling_obs_shim.dylib"
     if shim_path is not None:
         macos_test_artifact.verify_macho(shim_path, allowed_filetypes=(6,), arch="x86_64")
         shim = shim_path
+    elif bundled_shim.is_file():
+        macos_test_artifact.verify_macho(bundled_shim, allowed_filetypes=(6,), arch="x86_64")
+        shim = bundled_shim
     else:
-        shim = build_darling_shim(root, work / "libdarling_obs_shim.dylib")
+        shim = build_darling_shim(root, bundled_shim)
     prefix = macos_test_artifact.ensure_darling_prefix(root, darling_prefix)
     host_env = macos_test_artifact.darling_host_env(prefix)
     for variant in ("OFF", "ON"):
@@ -388,36 +397,44 @@ def kvm_prepare_overlay(recovery_dir: Path, scratch_mount: Path, *,
         raise FileNotFoundError(f"FORGE_KVM_SCRATCH_MOUNT does not exist: {scratch_mount}")
     scratch_dir = scratch_mount / f"obs-kvm-{run_id or uuid.uuid4().hex[:12]}"
     scratch_dir.mkdir(parents=True, exist_ok=False)
+    scratch_dir.chmod(0o777)
     overlay = scratch_dir / "overlay.qcow2"
     backing = kvm_backing_image(recovery_dir)
+    container_backing = f"/opt/macos-recovery/{backing.name}" if backing else None
     if shutil.which("qemu-img"):
-        cmd = (["qemu-img", "create", "-f", "qcow2", "-b", str(backing), "-F", "qcow2", str(overlay)]
-               if backing else ["qemu-img", "create", "-f", "qcow2", str(overlay), "64G"])
+        cmd = (["qemu-img", "create", "-f", "qcow2", "-u", "-b", container_backing, "-F", "qcow2", str(overlay)]
+               if container_backing else ["qemu-img", "create", "-f", "qcow2", str(overlay), "64G"])
     else:
         mounts = ["-v", f"{scratch_dir}:/scratch"]
-        if backing:
-            mounts.extend(["-v", f"{recovery_dir}:/recovery:ro"])
-            tail = ["create", "-f", "qcow2", "-b", f"/recovery/{backing.name}", "-F", "qcow2", "/scratch/overlay.qcow2"]
+        if container_backing:
+            mounts.extend(["-v", f"{recovery_dir}:/opt/macos-recovery:ro"])
+            tail = ["create", "-f", "qcow2", "-u", "-b", container_backing, "-F", "qcow2", "/scratch/overlay.qcow2"]
         else:
             tail = ["create", "-f", "qcow2", "/scratch/overlay.qcow2", "64G"]
         cmd = ["docker", "run", "--rm", *mounts, "--entrypoint", "qemu-img", image, *tail]
     subprocess.run(cmd, check=True)
+    if overlay.is_file():
+        overlay.chmod(0o666)
     return scratch_dir, overlay
 
 
 def kvm_docker_run_command(name: str, overlay: Path, recovery_dir: Path, scratch_dir: Path, *,
                            image: str = DEFAULT_KVM_IMAGE, publish_host: str = "127.0.0.1",
-                           port: int = DEFAULT_KVM_HOST_PORT) -> list[str]:
+                           port: int = DEFAULT_KVM_HOST_PORT, kvm_gid: int | None = None) -> list[str]:
     """Build the ephemeral `docker run -d` command for warm-snapshotted `docker-mac-x64`."""
     cmd = [
         "docker", "run", "-d", "--name", name,
         "--device=/dev/kvm:/dev/kvm",
+    ]
+    if kvm_gid is not None:
+        cmd.extend(["--group-add", str(kvm_gid)])
+    cmd.extend([
         "-p", f"{publish_host}:{port}:{DEFAULT_KVM_EXECD_PORT}",
-        "-e", "RAM=8", "-e", "CORES=4", "-e", "THREADS=8", "-e", "DISPLAY_MODE=none",
+        "-e", "RAM=8", "-e", "CORES=2", "-e", "THREADS=4", "-e", "DISPLAY_MODE=none",
         "-v", f"{overlay}:/home/user/OSX-KVM/mac_hdd_ng.img",
         "-v", f"{recovery_dir}:/opt/macos-recovery:ro",
         "-v", f"{scratch_dir}:/work",
-    ]
+    ])
     launcher = recovery_dir / "Launch-penryn-avx2.sh"
     if launcher.is_file():
         cmd.extend(["-v", f"{launcher}:/home/user/OSX-KVM/Launch.sh:ro"])
@@ -509,19 +526,31 @@ def run_kvm_suites(root: Path, work_name: str, *, tiers_path: Path = TIERS_MANIF
     run_id = uuid.uuid4().hex[:12]
     container = f"obs-macos-kvm-{run_id}"
     scratch_dir, overlay = kvm_prepare_overlay(rec_dir, scr_dir, image=kvm_image, run_id=run_id)
-    host_port = int(os.environ.get("OBS_KVM_HOST_PORT", str(DEFAULT_KVM_HOST_PORT)))
+    explicit_port = os.environ.get("OBS_KVM_HOST_PORT")
+    requested_port = int(explicit_port) if explicit_port else 0
+    kvm_gid = Path("/dev/kvm").stat().st_gid if Path("/dev/kvm").exists() else None
     try:
         subprocess.run(
             kvm_docker_run_command(container, overlay, rec_dir, scratch_dir,
-                                   image=kvm_image, publish_host=publish_host, port=host_port),
+                                   image=kvm_image, publish_host=publish_host,
+                                   port=requested_port, kvm_gid=kvm_gid),
             check=True,
         )
+        if requested_port == 0:
+            port_out = subprocess.run(
+                ["docker", "port", container, f"{DEFAULT_KVM_EXECD_PORT}/tcp"],
+                capture_output=True, text=True, check=True,
+            ).stdout.strip().splitlines()[0]
+            host_port = int(port_out.rsplit(":", 1)[1])
+        else:
+            host_port = requested_port
         if (rec_dir / "vm.state.zst").is_file():
             # Resumes snapshots saved after QEMU HMP `stop` (no-op if already running).
             subprocess.run(
                 ["docker", "exec", container, "bash", "-c",
-                 "for _ in $(seq 1 60); do [ -S /home/user/OSX-KVM/monitor.sock ] && break; sleep 0.25; done; "
-                 "printf 'cont\\n' | socat - UNIX-CONNECT:/home/user/OSX-KVM/monitor.sock >/dev/null 2>&1 || true"],
+                 "for _ in $(seq 1 40); do [ -S /home/user/OSX-KVM/monitor.sock ] && break; sleep 0.25; done; "
+                 "if command -v socat >/dev/null 2>&1; then "
+                 "printf 'cont\\n' | socat - UNIX-CONNECT:/home/user/OSX-KVM/monitor.sock >/dev/null 2>&1 || true; fi"],
                 check=False,
             )
         client = MacExecdClient(f"http://{publish_host}:{host_port}")
@@ -615,6 +644,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode = command.add_mutually_exclusive_group()
     mode.add_argument("--darling", action="store_true")
     mode.add_argument("--kvm", action="store_true")
+    mode.add_argument("--tier2-kvm-only", action="store_true")
     command.add_argument("--tiers", type=Path, default=TIERS_MANIFEST)
     command.add_argument("--shim", type=Path, default=None)
     command.add_argument("--darling-prefix", type=Path, default=None)
@@ -646,6 +676,10 @@ def main() -> int:
     if args.kvm:
         run_kvm_suites(args.root, manifest["work"], tiers_path=args.tiers, execd_url=args.kvm_execd_url,
                        image=args.kvm_image, recovery_dir=args.kvm_recovery_dir, scratch_mount=args.kvm_scratch)
+        return 0
+    if args.tier2_kvm_only:
+        run_suites(args.root, manifest["work"], jobs=args.jobs or 3,
+                   include_regex=kvm_include_regex(tiers_path=args.tiers))
         return 0
     run_suites(args.root, manifest["work"], jobs=args.jobs or 3)
     return 0

@@ -39,6 +39,27 @@ class ForkCiContractTest(unittest.TestCase):
         self.assertIn("contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')", gate)
         self.assertNotIn("vars.FORGE_", gate.split("    steps:", 1)[1])
 
+    def _assert_special_runner(self, key: str, host: str, job: str) -> bool:
+        if key == "reserve-tier2-linux-build":
+            self.assertIn(f"    if: ${{{{ {QUEUE} &&", job)
+            return True
+        trusted_push = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
+        quick_any = "${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}"
+        if key in {"select-macos-darling", "select-macos-kvm"}:
+            self.assertIn(trusted_push, job)
+            self.assertEqual(host, quick_any)
+            self.assertIn("fallback: macos-26", job)
+            return True
+        expected = {
+            "rust-tests-macos-darling": "${{ fromJSON(needs.select-macos-darling.outputs.runs-on) }}",
+            "rust-tier2-macos-kvm": "${{ fromJSON(needs.select-macos-kvm.outputs.runs-on) }}",
+        }.get(key)
+        if expected is not None:
+            self.assertIn(trusted_push, job)
+            self.assertEqual(host, expected)
+            return True
+        return False
+
     def test_required_ci_graph_has_hosted_runner_paths(self):
         workflows = ("ci.yml", "build-project.yaml", "check-format.yaml", "ci-pre.yml")
         pool_fallbacks = {
@@ -69,9 +90,9 @@ class ForkCiContractTest(unittest.TestCase):
                         continue
                     if name == "ci.yml" and key in {"select-mq-runner", "reserve-event-data", "ci-gate"}:
                         continue  # Guards and outputs are checked above.
-                    if key == "reserve-tier2-linux-build":
-                        self.assertIn(f"    if: ${{{{ {QUEUE} &&", job)
-                    elif host == "${{ matrix.os }}":
+                    if self._assert_special_runner(key, host, job):
+                        continue
+                    if host == "${{ matrix.os }}":
                         self.assertEqual(re.findall(r"(?m)^\s+os: (.+)$", job), ["[ubuntu-26.04]"])
                     elif host == "${{ matrix.runner }}":
                         self.assertRegex(job, r"(?m)^    if: [^\n]*&& github.event_name == 'workflow_dispatch' &&")
