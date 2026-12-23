@@ -1068,8 +1068,7 @@ not get a line.
   binds its shaders before drawing, cleanly unbinds its temporary vertex
   buffer and render target before staging or unwind, logs any D3D11
   device-removed reason on failure, and defers background GPU prefetch until
-  after log initialization so startup errors flush cleanly to the log.
-  *Windows*, 2026-12-22. Issues
+  after log initialization. *Windows*, 2026-12-22. Issues
   [#7424](https://github.com/obs-rust/obs-studio/issues/7424),
   [#7545](https://github.com/obs-rust/obs-studio/issues/7545).
 
