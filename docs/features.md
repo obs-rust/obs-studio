@@ -2529,6 +2529,10 @@ area.
   freed memory, and Nimo TV no longer crashes if URL-escaping the stream
   key fails. *All*, pending merge. Issue
   [#7539](https://github.com/obs-rust/obs-studio/issues/7539).
+- OBS no longer hangs or crashes on exit when a script or plugin keeps a
+  reference to an active output, such as the replay buffer: outputs still
+  running at exit stop while video and audio still run. *All*, pending
+  merge. Issue [#7577](https://github.com/obs-rust/obs-studio/issues/7577).
 
 ### Sources and filters
 
