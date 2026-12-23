@@ -97,9 +97,15 @@ static bool script_callback_removed(struct script_callback *cb)
 
 typedef int PyGILState_STATE;
 
+/* When set, the GIL double marks the timer callback removed while it acquires
+ * the GIL, emulating a script unload racing the tick's wait for the GIL. */
+static bool remove_timer_on_gil_acquire;
+
 static PyGILState_STATE PyGILState_Ensure(void)
 {
 	gil_ensure_count++;
+	if (remove_timer_on_gil_acquire)
+		python_cb.base.removed = true;
 	return 0;
 }
 
@@ -230,6 +236,7 @@ static int setup(void **state)
 	tick_call_count = 0;
 	tuple_build_count = 0;
 	fail_argument = false;
+	remove_timer_on_gil_acquire = false;
 	tick_scripts = 0;
 	timers = 0;
 	python_first_tick_script = NULL;
@@ -270,6 +277,48 @@ static void timer_call_does_not_reacquire_gil(void **state)
 	python_tick(NULL, 1.0f);
 
 	/* One GIL acquisition (inside timer_call), one release. */
+	assert_int_equal(gil_ensure_count, 1);
+	assert_int_equal(gil_release_count, 1);
+}
+
+/* #7458: the outer GIL was removed from the timer loop, so a script unload can
+ * mark the timer removed while the tick waits to acquire the GIL. timer_call
+ * must recheck removal under the GIL and skip dispatch, balancing the release. */
+static void timer_removed_during_gil_acquisition_is_skipped(void **state)
+{
+	(void)state;
+	python_cb.base.removed = false;
+	python_cb.func = (PyObject *)1;
+	python_timer_obj.next = NULL;
+	python_timer_obj.last_ts = 0;
+	python_timer_obj.interval = 0;
+	python_first_timer = &python_timer_obj;
+	timers = 1; /* fast path passes; only timers registered */
+	remove_timer_on_gil_acquire = true;
+
+	python_tick(NULL, 1.0f);
+
+	assert_int_equal(tick_call_count, 0);
+	assert_int_equal(gil_ensure_count, 1);
+	assert_int_equal(gil_release_count, 1);
+}
+
+/* A live timer still dispatches exactly once after the single GIL acquisition,
+ * proving the recheck did not make the skip unconditional. */
+static void live_timer_dispatches_once(void **state)
+{
+	(void)state;
+	python_cb.base.removed = false;
+	python_cb.func = (PyObject *)1;
+	python_timer_obj.next = NULL;
+	python_timer_obj.last_ts = 0;
+	python_timer_obj.interval = 0;
+	python_first_timer = &python_timer_obj;
+	timers = 1; /* fast path passes; only timers registered */
+
+	python_tick(NULL, 1.0f);
+
+	assert_int_equal(tick_call_count, 1);
 	assert_int_equal(gil_ensure_count, 1);
 	assert_int_equal(gil_release_count, 1);
 }
@@ -339,7 +388,9 @@ int main(void)
 {
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test_setup_teardown(failed_argument_skips_both_callbacks, setup, teardown),
+		cmocka_unit_test_setup_teardown(live_timer_dispatches_once, setup, teardown),
 		cmocka_unit_test_setup_teardown(timer_call_does_not_reacquire_gil, setup, teardown),
+		cmocka_unit_test_setup_teardown(timer_removed_during_gil_acquisition_is_skipped, setup, teardown),
 		cmocka_unit_test_setup_teardown(tick_locks_tick_mutex_once_per_frame, setup, teardown),
 		cmocka_unit_test_setup_teardown(tick_reuses_argument_tuple, setup, teardown),
 		cmocka_unit_test_setup_teardown(tick_callback_reuses_argument_tuple, setup, teardown),
