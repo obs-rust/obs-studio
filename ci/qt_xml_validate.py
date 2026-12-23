@@ -105,7 +105,8 @@ def _install_with_dnf(dnf: str) -> bool:
 def _install_with_pacman(pacman: str) -> bool:
     print('::group::Installing libxml2 via pacman', flush=True)
     try:
-        res = subprocess.run(['sudo', '-n', pacman, '-Sy', '--noconfirm', 'libxml2'], check=False)
+        # Refreshing the sync database without a full upgrade is unsupported on Arch.
+        res = subprocess.run(['sudo', '-n', pacman, '-S', '--needed', '--noconfirm', 'libxml2'], check=False)
     finally:
         print('::endgroup::', flush=True)
     return res.returncode == 0
@@ -150,14 +151,18 @@ def ensure_xmllint() -> str | None:
         tool = shutil.which(binary)
         if tool is None:
             continue
-        if not install_fn(tool):
-            print(f'::error::could not install xmllint via {binary}', flush=True)
-            return None
-        return _find_xmllint()
-    print(
-        '::error::xmllint is not installed and no supported package manager (nix, apt-get, brew, dnf, pacman) was found',
-        flush=True,
-    )
+        try:
+            if install_fn(tool):
+                found = _find_xmllint()
+                if found:
+                    return found
+                reason = 'xmllint not found after installation'
+            else:
+                reason = 'installer failed'
+        except OSError as exc:
+            reason = str(exc)
+        print(f'::warning::could not install xmllint via {binary}: {reason}', flush=True)
+    print('::error::xmllint is required; install the libxml2 tools and put xmllint on PATH', flush=True)
     return None
 
 

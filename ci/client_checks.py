@@ -99,13 +99,19 @@ def command(args: list[str], *, env: dict[str, str] | None = None) -> None:
     subprocess.run(args, cwd=ROOT, env=env, check=True)
 
 
+def require_xmllint() -> str:
+    binary = qt_xml_validate.ensure_xmllint()
+    if binary is None:
+        raise FileNotFoundError("xmllint is unavailable; keep the remote fallback")
+    return binary
+
+
 def tool_versions(swift: bool) -> dict[str, str]:
     probes = {"uv": ["uv", "--version"]}
     if swift:
         probes["swift-format"] = [run_swift_format.formatter_binary(), "--version"]
     else:
-        xmllint_bin = qt_xml_validate.ensure_xmllint() or "xmllint"
-        probes["xmllint"] = [xmllint_bin, "--version"]
+        probes["xmllint"] = [require_xmllint(), "--version"]
         probes["schema-dependencies"] = shlex.split(
             "uv run --no-project --with jsonschema --with json_source_map python -c"
         ) + [
@@ -135,10 +141,8 @@ def full_checks(inputs: Inputs) -> None:
              "build-aux/io.github.obs_rust.OBSStudioRust.json", "--fail-condition", "error"])
     forms = [name for name in inputs.tracked if name.startswith("frontend/forms/") and name.endswith(".ui")]
     qt_env = dict(env)
-    xmllint_bin = qt_xml_validate.ensure_xmllint()
-    if xmllint_bin:
-        xmllint_dir = str(Path(xmllint_bin).parent)
-        qt_env["PATH"] = xmllint_dir + os.pathsep + qt_env.get("PATH", "")
+    xmllint_dir = str(Path(require_xmllint()).parent)
+    qt_env["PATH"] = xmllint_dir + os.pathsep + qt_env.get("PATH", "")
     command(["uv", "run", "--no-project", "ci/qt_xml_validate.py", "validate", "--changed-files-json",
              json.dumps(forms), "--schema", "frontend/forms/XML-Schema-Qt5.15.xsd", "--fail-condition", "error"], env=qt_env)
     command(["uv", "run", "--no-project", "ci/compatibility_validate.py", "validate",
