@@ -109,8 +109,7 @@ static CURLcode fake_curl_easy_perform(CURL *handle)
 	if (code == 200 && h->write_cb) {
 		char body[256];
 		if (strstr(h->url, "nimo.tv") != NULL) {
-			snprintf(body, sizeof(body),
-				 "{\"ingests\":[{\"url\":\"rtmp://nimo-%ld.example/live\"}]}", gen);
+			snprintf(body, sizeof(body), "{\"ingests\":[{\"url\":\"rtmp://nimo-%ld.example/live\"}]}", gen);
 		} else {
 			snprintf(body, sizeof(body),
 				 "{\"streaming_url_rtmp\":\"rtmp://showroom-%ld.example/live\","
@@ -193,100 +192,246 @@ static void reset_fakes(void)
 	os_atomic_set_long(&fake_http_code, 200);
 }
 
-static void nimotv_returned_url_survives_refresh(void **state)
+static void nimotv_returned_url_survives_refresh_and_unload(void **state)
 {
 	(void)state;
 	reset_fakes();
+	init_nimotv_data();
 
-	const char *first = nimotv_get_ingest("stream-key");
+	char *first = nimotv_get_ingest("stream-key");
 	assert_non_null(first);
 	assert_string_equal(first, "rtmp://nimo-1.example/live");
+	assert_int_equal(os_atomic_load_long(&fake_curl_performs), 1);
+
+	/* Within 2 seconds, cache hit avoids another curl request. */
+	char *cached = nimotv_get_ingest("stream-key");
+	assert_non_null(cached);
+	assert_string_equal(cached, "rtmp://nimo-1.example/live");
+	assert_int_equal(os_atomic_load_long(&fake_curl_performs), 1);
 
 	/* Expire the 2-second cache and refresh to generation 2. */
 	os_atomic_set_long(&fake_clock_sec, 1010);
 	os_atomic_set_long(&fake_generation, 2);
 
-	const char *second = nimotv_get_ingest("stream-key");
+	char *second = nimotv_get_ingest("stream-key");
 	assert_non_null(second);
 	assert_string_equal(second, "rtmp://nimo-2.example/live");
+	assert_int_equal(os_atomic_load_long(&fake_curl_performs), 2);
 
-	/* Previous caller's URL must remain readable without UAF. */
+	/* Previous caller copies remain readable after refresh and unload. */
 	assert_string_equal(first, "rtmp://nimo-1.example/live");
+	assert_string_equal(cached, "rtmp://nimo-1.example/live");
+
+	unload_nimotv_data();
+
+	assert_string_equal(first, "rtmp://nimo-1.example/live");
+	assert_string_equal(second, "rtmp://nimo-2.example/live");
+	bfree(first);
+	bfree(cached);
+	bfree(second);
 }
 
-static void nimotv_escape_oom_returns_null(void **state)
+static void nimotv_escape_oom_and_init_fail_return_null(void **state)
 {
 	(void)state;
 	reset_fakes();
-	os_atomic_set_long(&fake_clock_sec, 2000);
-	os_atomic_set_long(&fake_escape_fail, 1);
+	init_nimotv_data();
 
-	const char *url = nimotv_get_ingest("stream-key");
-	assert_null(url);
+	assert_null(nimotv_get_ingest(NULL));
+
+	os_atomic_set_long(&fake_escape_fail, 1);
+	assert_null(nimotv_get_ingest("stream-key"));
+	os_atomic_set_long(&fake_escape_fail, 0);
+
+	os_atomic_set_long(&fake_init_fail, 1);
+	assert_null(nimotv_get_ingest("stream-key"));
+	os_atomic_set_long(&fake_init_fail, 0);
+
+	unload_nimotv_data();
 }
 
 static void showroom_returned_ingest_survives_realloc(void **state)
 {
 	(void)state;
 	reset_fakes();
+	init_showroom_data();
 
-	struct showroom_ingest *first = showroom_get_ingest("https://showroom.example/api?k=", "key-0");
-	assert_non_null(first);
-	assert_string_equal(first->url, "rtmp://showroom-1.example/live");
-	assert_string_equal(first->key, "sk-1");
+	struct showroom_ingest first = {0};
+	assert_true(showroom_get_ingest("https://showroom.example/api?k=", "key-0", &first));
+	assert_non_null(first.url);
+	assert_non_null(first.key);
+	assert_string_equal(first.url, "rtmp://showroom-1.example/live");
+	assert_string_equal(first.key, "sk-1");
 
 	/* Insert enough distinct keys to force cur_ingests darray reallocation. */
 	for (int i = 1; i <= 16; i++) {
 		char key_buf[32];
 		snprintf(key_buf, sizeof(key_buf), "key-%d", i);
-		struct showroom_ingest *other = showroom_get_ingest("https://showroom.example/api?k=", key_buf);
-		assert_non_null(other);
-		assert_string_equal(other->url, "rtmp://showroom-1.example/live");
+		struct showroom_ingest other = {0};
+		assert_true(showroom_get_ingest("https://showroom.example/api?k=", key_buf, &other));
+		assert_string_equal(other.url, "rtmp://showroom-1.example/live");
+		assert_string_equal(other.key, "sk-1");
+		showroom_ingest_free(&other);
 	}
 
-	/* First caller's ingest pointer and strings must remain valid without UAF. */
-	assert_string_equal(first->url, "rtmp://showroom-1.example/live");
-	assert_string_equal(first->key, "sk-1");
+	/* First caller's owned copy remains valid after darray growth. */
+	assert_string_equal(first.url, "rtmp://showroom-1.example/live");
+	assert_string_equal(first.key, "sk-1");
 
 	free_showroom_data();
+
+	assert_string_equal(first.url, "rtmp://showroom-1.example/live");
+	assert_string_equal(first.key, "sk-1");
+	showroom_ingest_free(&first);
 }
 
 static void showroom_returned_ingest_survives_refresh_and_unload(void **state)
 {
 	(void)state;
 	reset_fakes();
+	init_showroom_data();
 
-	struct showroom_ingest *first = showroom_get_ingest("https://showroom.example/api?k=", "shared-key");
-	assert_non_null(first);
-	assert_string_equal(first->url, "rtmp://showroom-1.example/live");
-	assert_string_equal(first->key, "sk-1");
+	struct showroom_ingest first = {0};
+	assert_true(showroom_get_ingest("https://showroom.example/api?k=", "shared-key", &first));
+	assert_string_equal(first.url, "rtmp://showroom-1.example/live");
+	assert_string_equal(first.key, "sk-1");
+	assert_int_equal(os_atomic_load_long(&fake_curl_performs), 1);
+
+	/* Within 10 seconds, cache hit avoids another curl request. */
+	struct showroom_ingest cached = {0};
+	assert_true(showroom_get_ingest("https://showroom.example/api?k=", "shared-key", &cached));
+	assert_string_equal(cached.url, "rtmp://showroom-1.example/live");
+	assert_string_equal(cached.key, "sk-1");
+	assert_int_equal(os_atomic_load_long(&fake_curl_performs), 1);
 
 	/* Expire the 10-second cache and refresh. */
 	os_atomic_set_long(&fake_clock_sec, 1020);
 	os_atomic_set_long(&fake_generation, 2);
 
-	struct showroom_ingest *second = showroom_get_ingest("https://showroom.example/api?k=", "shared-key");
-	assert_non_null(second);
-	assert_string_equal(second->url, "rtmp://showroom-2.example/live");
-	assert_string_equal(second->key, "sk-2");
+	struct showroom_ingest second = {0};
+	assert_true(showroom_get_ingest("https://showroom.example/api?k=", "shared-key", &second));
+	assert_string_equal(second.url, "rtmp://showroom-2.example/live");
+	assert_string_equal(second.key, "sk-2");
+	assert_int_equal(os_atomic_load_long(&fake_curl_performs), 2);
 
-	/* Previous caller's data must remain readable even after refresh and unload. */
-	assert_string_equal(first->url, "rtmp://showroom-1.example/live");
-	assert_string_equal(first->key, "sk-1");
+	/* Previous caller's data remains readable after refresh and unload. */
+	assert_string_equal(first.url, "rtmp://showroom-1.example/live");
+	assert_string_equal(first.key, "sk-1");
 
 	free_showroom_data();
 
-	assert_string_equal(first->url, "rtmp://showroom-1.example/live");
-	assert_string_equal(second->url, "rtmp://showroom-2.example/live");
+	assert_string_equal(first.url, "rtmp://showroom-1.example/live");
+	assert_string_equal(cached.url, "rtmp://showroom-1.example/live");
+	assert_string_equal(second.url, "rtmp://showroom-2.example/live");
+
+	showroom_ingest_free(&first);
+	showroom_ingest_free(&cached);
+	showroom_ingest_free(&second);
+}
+
+static void *nimotv_stress_worker(void *arg)
+{
+	int id = *(int *)arg;
+	for (int i = 0; i < 150; i++) {
+		if ((i + id) % 7 == 0) {
+			os_atomic_inc_long(&fake_generation);
+			os_atomic_set_long(&fake_clock_sec, 2000 + (long)(i * 3 + id));
+		}
+		char *url = nimotv_get_ingest("concurrent-key");
+		if (!url || strncmp(url, "rtmp://nimo-", 12) != 0) {
+			bfree(url);
+			return (void *)1;
+		}
+		bfree(url);
+	}
+	return NULL;
+}
+
+static void quiet_log_handler(int log_level, const char *format, va_list args, void *param)
+{
+	(void)log_level;
+	(void)format;
+	(void)args;
+	(void)param;
+}
+
+static void nimotv_concurrent_read_and_refresh_is_thread_safe(void **state)
+{
+	(void)state;
+	reset_fakes();
+	init_nimotv_data();
+
+	log_handler_t prev_handler = NULL;
+	void *prev_param = NULL;
+	base_get_log_handler(&prev_handler, &prev_param);
+	base_set_log_handler(quiet_log_handler, NULL);
+
+	pthread_t threads[4];
+	int ids[4] = {0, 1, 2, 3};
+	for (size_t i = 0; i < 4; i++)
+		assert_int_equal(pthread_create(&threads[i], NULL, nimotv_stress_worker, &ids[i]), 0);
+
+	for (size_t i = 0; i < 4; i++) {
+		void *ret = NULL;
+		assert_int_equal(pthread_join(threads[i], &ret), 0);
+		assert_null(ret);
+	}
+
+	base_set_log_handler(prev_handler, prev_param);
+	unload_nimotv_data();
+}
+
+static void *showroom_stress_worker(void *arg)
+{
+	int id = *(int *)arg;
+	for (int i = 0; i < 150; i++) {
+		char key_buf[32];
+		snprintf(key_buf, sizeof(key_buf), "key-%d", (i + id) % 16);
+		if ((i + id) % 9 == 0) {
+			os_atomic_inc_long(&fake_generation);
+			os_atomic_set_long(&fake_clock_sec, 3000 + (long)(i * 15 + id));
+		}
+		struct showroom_ingest ingest = {0};
+		bool ok = showroom_get_ingest("https://showroom.example/api?k=", key_buf, &ingest);
+		if (!ok || !ingest.url || !ingest.key || strncmp(ingest.url, "rtmp://showroom-", 16) != 0 ||
+		    strncmp(ingest.key, "sk-", 3) != 0) {
+			showroom_ingest_free(&ingest);
+			return (void *)1;
+		}
+		showroom_ingest_free(&ingest);
+	}
+	return NULL;
+}
+
+static void showroom_concurrent_read_and_refresh_is_thread_safe(void **state)
+{
+	(void)state;
+	reset_fakes();
+	init_showroom_data();
+
+	pthread_t threads[4];
+	int ids[4] = {0, 1, 2, 3};
+	for (size_t i = 0; i < 4; i++)
+		assert_int_equal(pthread_create(&threads[i], NULL, showroom_stress_worker, &ids[i]), 0);
+
+	for (size_t i = 0; i < 4; i++) {
+		void *ret = NULL;
+		assert_int_equal(pthread_join(threads[i], &ret), 0);
+		assert_null(ret);
+	}
+
+	free_showroom_data();
 }
 
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
-		cmocka_unit_test(nimotv_returned_url_survives_refresh),
-		cmocka_unit_test(nimotv_escape_oom_returns_null),
+		cmocka_unit_test(nimotv_returned_url_survives_refresh_and_unload),
+		cmocka_unit_test(nimotv_escape_oom_and_init_fail_return_null),
 		cmocka_unit_test(showroom_returned_ingest_survives_realloc),
 		cmocka_unit_test(showroom_returned_ingest_survives_refresh_and_unload),
+		cmocka_unit_test(nimotv_concurrent_read_and_refresh_is_thread_safe),
+		cmocka_unit_test(showroom_concurrent_read_and_refresh_is_thread_safe),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }

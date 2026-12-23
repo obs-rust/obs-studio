@@ -2518,6 +2518,12 @@ area.
   buffer was too big for one track and could be too small for several
   tracks of different bitrates. *All*, pending merge. Issue
   [#7538](https://github.com/obs-rust/obs-studio/issues/7538).
+- Nimo TV and SHOWROOM streaming services synchronize their ingest cache
+  accesses with a mutex and return caller-owned copies so concurrent
+  refreshes, cache growth or plugin unload cannot leave callers reading
+  freed memory, and Nimo TV no longer crashes if URL-escaping the stream
+  key fails. *All*, pending merge. Issue
+  [#7539](https://github.com/obs-rust/obs-studio/issues/7539).
 
 ### Sources and filters
 

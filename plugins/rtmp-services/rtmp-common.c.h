@@ -22,6 +22,10 @@ struct rtmp_common {
 	struct dstr rtmps_url;
 	char *rtmps_fallback;
 	bool plain_rtmp;
+
+	struct dstr nimotv_url;
+	struct dstr showroom_url;
+	struct dstr showroom_key;
 };
 
 static const char *rtmp_common_getname(void *unused)
@@ -202,6 +206,9 @@ static void rtmp_common_destroy(void *data)
 	bfree(service->key);
 	dstr_free(&service->rtmps_url);
 	bfree(service->rtmps_fallback);
+	dstr_free(&service->nimotv_url);
+	dstr_free(&service->showroom_url);
+	dstr_free(&service->showroom_key);
 	bfree(service);
 }
 
@@ -856,15 +863,26 @@ static const char *rtmp_common_plain_url(void *data)
 
 	if (service->service && strcmp(service->service, "Nimo TV") == 0) {
 		if (service->server && strcmp(service->server, "auto") == 0) {
-			return nimotv_get_ingest(service->key);
+			char *url = nimotv_get_ingest(service->key);
+			if (!url)
+				return NULL;
+			if (!service->nimotv_url.array || dstr_cmp(&service->nimotv_url, url) != 0)
+				dstr_copy(&service->nimotv_url, url);
+			bfree(url);
+			return service->nimotv_url.array ? service->nimotv_url.array : "";
 		}
 	}
 
 	if (service->service && strcmp(service->service, "SHOWROOM") == 0) {
 		if (service->server && service->key) {
-			struct showroom_ingest *ingest;
-			ingest = showroom_get_ingest(service->server, service->key);
-			return ingest->url;
+			struct showroom_ingest ingest = {0};
+			if (!showroom_get_ingest(service->server, service->key, &ingest))
+				return "";
+			const char *url = ingest.url ? ingest.url : "";
+			if (!service->showroom_url.array || dstr_cmp(&service->showroom_url, url) != 0)
+				dstr_copy(&service->showroom_url, url);
+			showroom_ingest_free(&ingest);
+			return service->showroom_url.array ? service->showroom_url.array : "";
 		}
 	}
 
@@ -946,9 +964,14 @@ static const char *rtmp_common_key(void *data)
 	struct rtmp_common *service = data;
 	if (service->service && strcmp(service->service, "SHOWROOM") == 0) {
 		if (service->server && service->key) {
-			struct showroom_ingest *ingest;
-			ingest = showroom_get_ingest(service->server, service->key);
-			return ingest->key;
+			struct showroom_ingest ingest = {0};
+			if (!showroom_get_ingest(service->server, service->key, &ingest))
+				return "";
+			const char *key = ingest.key ? ingest.key : "";
+			if (!service->showroom_key.array || dstr_cmp(&service->showroom_key, key) != 0)
+				dstr_copy(&service->showroom_key, key);
+			showroom_ingest_free(&ingest);
+			return service->showroom_key.array ? service->showroom_key.array : "";
 		}
 	}
 
