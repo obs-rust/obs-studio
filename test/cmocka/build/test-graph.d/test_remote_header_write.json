@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_remote_header_write": {
+      "sources": [
+        "test/cmocka/test_remote_header_write.cpp"
+      ],
+      "cpp_standard": "17",
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_QT_CORE_TEST_OWNER",
+          "HAVE_CURL_TEST_SDK"
+        ]
+      },
+      "includes": [
+        "frontend/utility",
+        "frontend",
+        "."
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "Qt6::Core",
+        "CURL::libcurl",
+        "OBS::native-test-cmocka"
+      ],
+      "definitions": [
+        "_GLIBCXX_ASSERTIONS"
+      ],
+      "qt": {
+        "moc": [
+          "frontend/utility/RemoteTextThread.hpp"
+        ]
+      },
+      "includes_before": [
+        "test/cmocka/remote-text-stubs"
+      ],
+      "watch_inputs": [
+        "frontend/utility/RemoteTextThread.cpp.hpp",
+        "test/cmocka/remote-text-stubs"
+      ]
+    }
+  },
+  "tests": {
+    "test_remote_header_write": {
+      "target": "test_remote_header_write",
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_QT_CORE_TEST_OWNER",
+          "HAVE_CURL_TEST_SDK"
+        ]
+      },
+      "command": [
+        "${target}"
+      ],
+      "qt_runtime": "Qt6::Core",
+      "timeout_seconds": 60
+    }
+  }
+}
