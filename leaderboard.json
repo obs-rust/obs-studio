@@ -1,24 +1,24 @@
 {
   "repo": "obs-rust/obs-studio",
-  "generated_at": "2026-12-22T19:24:52Z",
-  "generated_pacific": "Dec 22, 2026 11:24 AM PST",
+  "generated_at": "2026-12-23T00:32:17Z",
+  "generated_pacific": "Dec 22, 2026 04:32 PM PST",
   "since": "2026-12-22T08:00:00Z",
   "since_caption": "new since 12:00 AM Pacific (America/Los_Angeles)",
-  "today_total": 28,
+  "today_total": 30,
   "ranked_by": "merged_prs",
-  "merged_pr_total": 4068,
+  "merged_pr_total": 4070,
   "unattributed_prs": [],
   "contributors": [
     {
       "login": "zackees",
       "avatar_url": "https://github.com/zackees.png?size=200",
-      "merged_prs": 2347,
-      "issues_filed": 1751,
-      "today_prs": 6,
-      "today_badge": "<span class=\"delta delta-up\" title=\"+6 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+6</span>",
-      "score": 2347,
+      "merged_prs": 2348,
+      "issues_filed": 1752,
+      "today_prs": 7,
+      "today_badge": "<span class=\"delta delta-up\" title=\"+7 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+7</span>",
+      "score": 2348,
       "first_contribution": "2026-10-08T20:57:49Z",
-      "last_contribution": "2026-12-22T19:07:30Z",
+      "last_contribution": "2026-12-22T19:26:41Z",
       "pr_numbers": [
         2,
         3,
@@ -2366,9 +2366,11 @@
         7500,
         7502,
         7516,
-        7519
+        7519,
+        7522
       ],
       "issue_numbers": [
+        7542,
         7521,
         7517,
         7484,
@@ -4126,13 +4128,13 @@
     {
       "login": "rdoupe",
       "avatar_url": "https://github.com/rdoupe.png?size=200",
-      "merged_prs": 1115,
-      "issues_filed": 905,
-      "today_prs": 7,
-      "today_badge": "<span class=\"delta delta-up\" title=\"+7 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+7</span>",
-      "score": 1115,
+      "merged_prs": 1116,
+      "issues_filed": 906,
+      "today_prs": 8,
+      "today_badge": "<span class=\"delta delta-up\" title=\"+8 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+8</span>",
+      "score": 1116,
       "first_contribution": "2026-10-10T22:17:15Z",
-      "last_contribution": "2026-12-22T19:07:29Z",
+      "last_contribution": "2026-12-22T19:44:45Z",
       "pr_numbers": [
         109,
         193,
@@ -5248,9 +5250,11 @@
         7501,
         7505,
         7509,
-        7520
+        7520,
+        7524
       ],
       "issue_numbers": [
+        7535,
         7523,
         7518,
         7515,
@@ -7091,7 +7095,7 @@
       "login": "KelboLive",
       "avatar_url": "https://github.com/KelboLive.png?size=200",
       "merged_prs": 47,
-      "issues_filed": 41,
+      "issues_filed": 46,
       "today_prs": 5,
       "today_badge": "<span class=\"delta delta-up\" title=\"+5 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+5</span>",
       "score": 47,
@@ -7147,6 +7151,11 @@
         7514
       ],
       "issue_numbers": [
+        7541,
+        7540,
+        7539,
+        7538,
+        7537,
         6531,
         6213,
         6205,

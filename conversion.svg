@@ -11,5 +11,5 @@ text{font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif}
 <text class="t" x="40" y="118" font-size="14">Whole app</text><text class="t" x="600" y="118" font-size="20" font-weight="700" text-anchor="end">22.08%</text>
 <rect class="track" x="40" y="126" width="560" height="10" rx="5"/><rect class="fill" x="40" y="126" width="123.6" height="10" rx="5"/>
 <text class="m" x="40" y="160" font-size="11">libobs per host: linux 65.2%  windows 65.8%  macos 65.3%</text>
-<text class="m" x="40" y="176" font-size="11">Rust: 395,313 lines · obs-websocket kept in C++ by design (14,104 lines) · 2026-12-22 · 5a2ba058</text>
+<text class="m" x="40" y="176" font-size="11">Rust: 395,313 lines · obs-websocket kept in C++ by design (14,104 lines) · 2026-12-22 · d8b90af4</text>
 </svg>

@@ -10,7 +10,7 @@
     "ported_lines": 91232,
     "total_lines": 413254
   },
-  "commit": "5a2ba058",
+  "commit": "d8b90af4",
   "date": "2026-12-22",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
