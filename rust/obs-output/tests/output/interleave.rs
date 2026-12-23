@@ -2492,3 +2492,89 @@ fn initialize_clears_the_sorted_flag() {
     assert_eq!(out.sorted, Some(true));
     out.teardown();
 }
+
+// ---------------------------------------------------------------------------
+// #7537: zero timebase_den matches encoder_packet_ts::dts_usec (returns 0)
+
+#[test]
+fn packet_dts_usec_zero_timebase_den_returns_zero() {
+    assert_eq!(packet_dts_usec(123, 0), 0);
+    assert_eq!(packet_dts_usec(0, 0), 0);
+    assert_eq!(packet_dts_usec(-1024, 0), 0);
+    assert_eq!(packet_dts_usec(i64::MIN, 0), 0);
+    assert_eq!(packet_dts_usec(i64::MAX, 0), 0);
+
+    // Matches encoder_packet_ts::dts_usec on i64::MIN / -1 as well.
+    let dts = 144_115_188_075_855_872_i64;
+    assert_eq!(dts.wrapping_mul(1_000_000), i64::MIN);
+    assert_eq!(packet_dts_usec(dts, -1), i64::MIN);
+
+    // apply_offset recomputes dts_usec via packet_dts_usec without trapping.
+    let mut v = video_packet(0, 5, 5, FRAME_US, true, 1);
+    v.den = 0;
+    interleave::apply_offset(&mut v, 2);
+    assert_eq!(v.dts, 3);
+    assert_eq!(v.pts, 3);
+    assert_eq!(v.dts_usec, 0);
+}
+
+#[test]
+fn get_encoder_duration_zero_timebase_den_returns_zero() {
+    let info = |num, den, framesize| EncoderInfo {
+        timebase_num: num,
+        timebase_den: den,
+        framesize,
+        group: None,
+    };
+    assert_eq!(get_encoder_duration(info(1, 0, 1024)), 0);
+    assert_eq!(get_encoder_duration(info(0, 0, 1024)), 0);
+    assert_eq!(get_encoder_duration(info(u32::MAX, 0, 1024)), 0);
+}
+
+#[test]
+fn premature_prune_zero_timebase_den_uses_zero_duration() {
+    let mut v = video_packet(0, 0, 0, T, true, 1);
+    v.track = 0;
+    v.num = 1;
+    v.den = 0;
+
+    // No audio encoders: diff == 0, duration_usec == 0 -> Keep (c_value 0).
+    assert_eq!(premature_prune(&[v.clone()], 0, |_| None, |_| 0), Prune::Keep);
+
+    // Single audio track at the same dts_usec: diff == 0 <= 0 -> Keep.
+    let mut a_same = audio_packet(0, 0, T, 2);
+    a_same.track = 0;
+    let slots = [Some(AENC[0]), None, None, None, None, None];
+    assert_eq!(
+        premature_prune(
+            &[v.clone(), a_same],
+            0,
+            |slot| slots[slot],
+            |_| get_encoder_duration(EncoderInfo {
+                timebase_num: 1,
+                timebase_den: 0,
+                framesize: 1024,
+                group: None,
+            }),
+        ),
+        Prune::Keep
+    );
+
+    // Single audio track 1 us after video: diff (1) > duration_usec (0) -> Through(2).
+    let mut a_late = audio_packet(0, 0, T + 1, 3);
+    a_late.track = 0;
+    assert_eq!(
+        premature_prune(
+            &[v, a_late],
+            0,
+            |slot| slots[slot],
+            |_| get_encoder_duration(EncoderInfo {
+                timebase_num: 1,
+                timebase_den: 0,
+                framesize: 1024,
+                group: None,
+            }),
+        ),
+        Prune::Through(2)
+    );
+}
