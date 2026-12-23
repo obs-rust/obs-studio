@@ -29,7 +29,6 @@ CALLER = ROOT / ".github/workflows/ci.yml"
 PLATFORM_LANES = (
     "rust-tests-macos",
     "rust-tests-windows",
-    "rust-tier2-macos",
     "rust-tier2-windows",
 )
 # Cross lint consumes no Fast Gate output. The November baseline shows that

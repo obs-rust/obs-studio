@@ -18,12 +18,20 @@ def job_block(path: Path, name: str) -> str:
 
 
 class MacosReleaseConcurrencyTest(unittest.TestCase):
-    def test_tier2_macos_runners_are_serialized(self):
-        """Serialize macos-26 Tier 2 jobs so a full nightly stays within the 5-runner hosted cap (#6073)."""
-        ctest = job_block(BUILD_PROJECT, "rust-tier2-macos-ctest")
+    def test_prebuilt_macos_consumers_share_one_runner_and_serialize_asan(self):
+        """Consolidate prebuilt macOS consumers into one macos-26 job and serialize ASan after it (#6073)."""
+        text = BUILD_PROJECT.read_text(encoding="utf-8")
+        for retired in ("rust-tier2-macos", "rust-tier2-macos-ctest"):
+            self.assertNotRegex(text, rf"^  {re.escape(retired)}:\s*$", f"{retired} must be consolidated into rust-tests-macos")
+        consumer = job_block(BUILD_PROJECT, "rust-tests-macos")
+        consumer_needs = re.search(r"^\s+needs:\s*\[([^\]]+)\]", consumer, re.M).group(1).split(", ")
+        self.assertIn("rust-tests-macos-build", consumer_needs)
+        self.assertIn("rust-tier2-macos-build", consumer_needs)
+        self.assertIn("ci/macos_test_artifact.py run", consumer)
+        self.assertIn("ci/macos_tier2_bundle.py run", consumer)
+        self.assertIn("OBS_TIER2_PREBUILT: 1", consumer)
         asan = job_block(BUILD_PROJECT, "rust-tier2-macos-asan")
-        self.assertIn("rust-tier2-macos", re.search(r"^\s+needs:\s*\[([^\]]+)\]", ctest, re.M).group(1).split(", "))
-        self.assertIn("rust-tier2-macos-ctest", re.search(r"^\s+needs:\s*\[([^\]]+)\]", asan, re.M).group(1).split(", "))
+        self.assertIn("rust-tests-macos", re.search(r"^\s+needs:\s*\[([^\]]+)\]", asan, re.M).group(1).split(", "))
 
     def test_macos_smoke_requires_build_and_sign_success(self):
         """Do not claim macos-26 runners or fail with Artifact not found when build/macos_sign failed (#7587)."""

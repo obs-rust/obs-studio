@@ -3038,16 +3038,20 @@ jobs:
         run: uv run --no-project ci/macos_test_workspace.py restore --source "${GITHUB_WORKSPACE}" --destination "${COMMON_PARENT}/src"
 
   rust-tests-macos:
-    timeout-minutes: 25
-    name: Rust Tests 🦀 (macos-26)
-    if: ${{ always() && !cancelled() && needs.rust-tests-macos-build.result == 'success' && github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.ci-mode.outputs.skip_rust-tests-macos != 'true' && needs.check-event.outputs.macos == 'true' }}
+    # Single run-only macos-26 consumer (#6073, #5008, #5009, #5848): runs the
+    # Linux-built Rust test bundle, Tier 2 CTest bundle, and Tier 2 Cargo-native
+    # contract in one macos-26 VM acquisition instead of three.
+    timeout-minutes: 30
+    name: Rust Tests & Tier 2 🦀 (macos-26)
+    if: ${{ always() && !cancelled() && (needs.rust-tests-macos-build.result == 'success' || needs.rust-tier2-macos-build.result == 'success') && github.event_name != 'merge_group' && github.event_name != 'pull_request' && (needs.ci-mode.outputs.skip_rust-tests-macos != 'true' || needs.ci-mode.outputs.skip_rust-tier2-macos != 'true') && needs.check-event.outputs.macos == 'true' }}
     runs-on: macos-26
-    needs: [check-event, ci-mode, rust-tests-macos-build]
-    env:
-      COMMON_PARENT: ${{ needs.rust-tests-macos-build.outputs.common-parent }}
+    needs: [check-event, ci-mode, rust-tests-macos-build, rust-tier2-macos-build]
     steps:
-      # Source is runtime test data, including source-inventory assertions.
+      # Source files (including submodules for Tier 2) are runtime test data,
+      # including source-inventory assertions.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: recursive
 
       # uv supplies a prebuilt Python for manifest checks and the test helpers.
       # CMake/CTest are already in the runner image; replay only configures
@@ -3058,14 +3062,18 @@ jobs:
           python-version: '3.14'
           save-cache: ${{ github.ref == 'refs/heads/master' }}
 
-      - name: Place common checkout
-        id: workspace
+      - name: Place common checkout (Rust tests)
+        id: workspace-tests
+        if: ${{ needs.rust-tests-macos-build.result == 'success' && needs.ci-mode.outputs.skip_rust-tests-macos != 'true' }}
+        env:
+          COMMON_PARENT: ${{ needs.rust-tests-macos-build.outputs.common-parent }}
         run: |
           sudo mkdir -p "${COMMON_PARENT}"
           sudo chown "$(id -u):$(id -g)" "${COMMON_PARENT}"
           uv run --no-project ci/macos_test_workspace.py place --source "${GITHUB_WORKSPACE}" --destination "${COMMON_PARENT}/src"
 
       - name: Download Darwin bundle
+        if: ${{ needs.rust-tests-macos-build.result == 'success' && needs.ci-mode.outputs.skip_rust-tests-macos != 'true' }}
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           artifact-ids: ${{ needs.rust-tests-macos-build.outputs.artifact-id }}
@@ -3073,9 +3081,11 @@ jobs:
           path: ${{ runner.temp }}/macos-download
 
       - name: Verify and unpack Darwin bundle
+        if: ${{ needs.rust-tests-macos-build.result == 'success' && needs.ci-mode.outputs.skip_rust-tests-macos != 'true' }}
         run: uv run --no-project ci/macos_test_workspace.py unpack --archive "${RUNNER_TEMP}/macos-download/macos-tests.tar.gz"
 
       - name: Run prebuilt Darwin tests
+        if: ${{ needs.rust-tests-macos-build.result == 'success' && needs.ci-mode.outputs.skip_rust-tests-macos != 'true' }}
         run: uv run --no-project ci/macos_test_artifact.py run --manifest manifest.json ${{ needs.check-event.outputs.qt_sdk == 'true' && '--require-qt' || '' }}
 
       # proptest writes a failing case to rust/<crate>/tests/proptest-regressions/<test>.txt
@@ -3108,8 +3118,62 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Restore checkout
-        if: always() && steps.workspace.outcome == 'success'
+      - name: Restore checkout (Rust tests)
+        if: always() && steps.workspace-tests.outcome == 'success'
+        env:
+          COMMON_PARENT: ${{ needs.rust-tests-macos-build.outputs.common-parent }}
+        run: |
+          rm -f "${GITHUB_WORKSPACE}/manifest.json"
+          uv run --no-project ci/macos_test_workspace.py restore --source "${GITHUB_WORKSPACE}" --destination "${COMMON_PARENT}/src"
+
+      # Tier 2 CTest and Cargo-native contract share the single Linux-built Tier 2
+      # bundle (downloaded and unpacked once on this same macos-26 runner).
+      - name: Place common checkout (Tier 2)
+        id: workspace-tier2
+        if: ${{ needs.rust-tier2-macos-build.result == 'success' && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' }}
+        env:
+          COMMON_PARENT: ${{ needs.rust-tier2-macos-build.outputs.common-parent }}
+        run: |
+          sudo mkdir -p "${COMMON_PARENT}"
+          sudo chown "$(id -u):$(id -g)" "${COMMON_PARENT}"
+          uv run --no-project ci/macos_test_workspace.py place --source "${GITHUB_WORKSPACE}" --destination "${COMMON_PARENT}/src"
+
+      - name: Download Tier 2 bundle
+        if: ${{ needs.rust-tier2-macos-build.result == 'success' && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.rust-tier2-macos-build.outputs.artifact-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/macos-tier2-download
+
+      - name: Verify and unpack Tier 2 bundle
+        if: ${{ needs.rust-tier2-macos-build.result == 'success' && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' }}
+        run: uv run --no-project ci/macos_test_workspace.py unpack --archive "${RUNNER_TEMP}/macos-tier2-download/macos-tier2.tar.gz"
+
+      # Diagnostic: an ASan-instrumented test that hangs on macOS prints its verbose
+      # runtime log and a process sample instead of waiting for the CTest timeout.
+      - name: Probe sanitizer startup 🔬
+        if: ${{ needs.rust-tier2-macos-build.result == 'success' && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' }}
+        continue-on-error: true
+        run: |
+          uv run --no-project ci/macos_tier2_bundle.py probe --test test_amf3_classname --seconds 45
+          uv run --no-project ci/macos_tier2_bundle.py probe --test test_video_render_passes --seconds 45
+
+      - name: Run prebuilt Tier 2 CTest
+        if: ${{ needs.rust-tier2-macos-build.result == 'success' && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' }}
+        run: uv run --no-project ci/macos_tier2_bundle.py run --source-sha "${GITHUB_SHA}" --jobs 3
+
+      - name: Execute the prebuilt Tier 2 contract (libobs C vs with Rust) 🍏
+        if: ${{ needs.rust-tier2-macos-build.result == 'success' && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' }}
+        env:
+          OBS_CTEST_JOBS: 3
+          OBS_TIER2_PREBUILT: 1
+        run: bash rust/tools/tier2-validate/validate.sh
+
+      - name: Restore checkout (Tier 2)
+        if: always() && steps.workspace-tier2.outcome == 'success'
+        env:
+          COMMON_PARENT: ${{ needs.rust-tier2-macos-build.outputs.common-parent }}
         run: uv run --no-project ci/macos_test_workspace.py restore --source "${GITHUB_WORKSPACE}" --destination "${COMMON_PARENT}/src"
 
   reserve-tier2-linux-build:
@@ -4425,123 +4489,18 @@ jobs:
         if: always() && steps.workspace.outcome == 'success'
         run: uv run --no-project ci/macos_test_workspace.py restore --source "${GITHUB_WORKSPACE}" --destination "${COMMON_PARENT}/src"
 
-  # Run-only: nothing compiles on macOS. The existing CTest registry runs against
-  # the C reference libobs, then the hybrid libobs, from the Linux bundle.
-  rust-tier2-macos-ctest:
-    timeout-minutes: 30
-    name: Rust Tier 2 CTest (macos-26)
-    runs-on: macos-26
-    # Serialize after rust-tier2-macos so Tier 2 macOS jobs share one macos-26
-    # slot instead of starving hosted macOS arm64 concurrency (#6073, #7587).
-    needs: [check-event, ci-mode, rust-tier2-macos-build, rust-tier2-macos]
-    if: ${{ always() && !cancelled() && needs.rust-tier2-macos-build.result == 'success' && github.event_name != 'merge_group' && github.event_name != 'pull_request' }}
-    env:
-      COMMON_PARENT: ${{ needs.rust-tier2-macos-build.outputs.common-parent }}
-    steps:
-      # Source files are runtime test data.
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          submodules: recursive
-
-      - name: Set Up uv 🐍
-        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
-        with:
-          python-version: '3.14'
-          save-cache: ${{ github.ref == 'refs/heads/master' }}
-
-      - name: Place common checkout
-        id: workspace
-        run: |
-          sudo mkdir -p "${COMMON_PARENT}"
-          sudo chown "$(id -u):$(id -g)" "${COMMON_PARENT}"
-          uv run --no-project ci/macos_test_workspace.py place --source "${GITHUB_WORKSPACE}" --destination "${COMMON_PARENT}/src"
-
-      - name: Download Tier 2 bundle
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          artifact-ids: ${{ needs.rust-tier2-macos-build.outputs.artifact-id }}
-          merge-multiple: true
-          path: ${{ runner.temp }}/macos-tier2-download
-
-      - name: Verify and unpack Tier 2 bundle
-        run: uv run --no-project ci/macos_test_workspace.py unpack --archive "${RUNNER_TEMP}/macos-tier2-download/macos-tier2.tar.gz"
-
-      # Diagnostic: an ASan-instrumented test that hangs on macOS prints its verbose
-      # runtime log and a process sample instead of waiting for the CTest timeout.
-      - name: Probe sanitizer startup 🔬
-        continue-on-error: true
-        run: |
-          uv run --no-project ci/macos_tier2_bundle.py probe --test test_amf3_classname --seconds 45
-          uv run --no-project ci/macos_tier2_bundle.py probe --test test_video_render_passes --seconds 45
-
-      - name: Run prebuilt Tier 2 CTest
-        run: uv run --no-project ci/macos_tier2_bundle.py run --source-sha "${GITHUB_SHA}" --jobs 3
-
-      - name: Restore checkout
-        if: always() && steps.workspace.outcome == 'success'
-        run: uv run --no-project ci/macos_test_workspace.py restore --source "${GITHUB_WORKSPACE}" --destination "${COMMON_PARENT}/src"
-
-  rust-tier2-macos:
-    # Run-only (#5009, #5848): the Linux producer cross-builds and signs both libobs cores, the
-    # reference modules (Swift Metal included), the Cargo-native contract and every CTest
-    # executable. macOS verifies the seal and executes; no compiler or package install runs here.
-    timeout-minutes: 30
-    name: Rust Tier 2 (macos-26)
-    runs-on: macos-26
-    needs: [check-event, ci-mode, rust-tier2-macos-build]
-    env:
-      COMMON_PARENT: ${{ needs.rust-tier2-macos-build.outputs.common-parent }}
-    # Only the platforms the change touches (#436); Linux Tier 2 always runs
-    # (rust-linux-tier2).
-    if: ${{ always() && !cancelled() && needs.rust-tier2-macos-build.result == 'success' && github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' && needs.check-event.outputs.macos == 'true' }}
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          submodules: recursive
-
-      - name: Set Up uv 🐍
-        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
-        with:
-          python-version: '3.14'
-          save-cache: ${{ github.ref == 'refs/heads/master' }}
-
-      # The bundle's absolute CTest and framework paths need the producer's checkout path.
-      - name: Place common checkout
-        id: workspace
-        run: |
-          sudo mkdir -p "${COMMON_PARENT}"
-          sudo chown "$(id -u):$(id -g)" "${COMMON_PARENT}"
-          uv run --no-project ci/macos_test_workspace.py place --source "${GITHUB_WORKSPACE}" --destination "${COMMON_PARENT}/src"
-
-      - name: Download Tier 2 bundle
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          artifact-ids: ${{ needs.rust-tier2-macos-build.outputs.artifact-id }}
-          merge-multiple: true
-          path: ${{ runner.temp }}/macos-tier2-download
-
-      - name: Verify and unpack Tier 2 bundle
-        run: uv run --no-project ci/macos_test_workspace.py unpack --archive "${RUNNER_TEMP}/macos-tier2-download/macos-tier2.tar.gz"
-
-      - name: Execute the prebuilt Tier 2 contract (libobs C vs with Rust) 🍏
-        env:
-          OBS_CTEST_JOBS: 3
-          OBS_TIER2_PREBUILT: 1
-        run: bash rust/tools/tier2-validate/validate.sh
-
-      - name: Restore checkout
-        if: always() && steps.workspace.outcome == 'success'
-        run: uv run --no-project ci/macos_test_workspace.py restore --source "${GITHUB_WORKSPACE}" --destination "${COMMON_PARENT}/src"
-
+  # Prebuilt Tier 2 CTest and Cargo-native execution are consolidated into
+  # `rust-tests-macos` above so all run-only macOS suites share a single
+  # macos-26 runner acquisition (#6073).
   rust-tier2-macos-asan:
     # Nightly only (#5848): the ASan variants of the cmocka tests cannot be cross-built, because
     # soldr's LLVM 21 ASan runtime deadlocks at init on macOS 26 (forge-ci/soldr#4291).
     timeout-minutes: 45
     name: Rust Tier 2 ASan (macos-26)
     runs-on: macos-26
-    # Serialize after rust-tier2-macos-ctest to stay under the 5-runner hosted
+    # Serialize after rust-tests-macos to stay under the 5-runner hosted
     # macos-26 concurrency cap during full nightly runs (#6073, #7587).
-    needs: [check-event, ci-mode, rust-tier2-macos-ctest]
+    needs: [check-event, ci-mode, rust-tests-macos]
     # Only the platforms the change touches (#436); Linux Tier 2 always runs
     # (rust-linux-tier2).
     if: ${{ always() && !cancelled() && github.event_name == 'schedule' && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' && needs.check-event.outputs.macos == 'true' }}

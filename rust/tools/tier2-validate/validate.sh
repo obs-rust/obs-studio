@@ -163,7 +163,7 @@ fi
 # configures and compiles while it runs.
 ctest_filter=()
 if [ "$prebuilt" = 1 ] && [ "$phase" = cmake-tests ]; then
-  echo "== cmake-tests: run from the prebuilt bundle by rust-tier2-macos-ctest"
+  echo "== cmake-tests: run from the prebuilt bundle by ci/macos_tier2_bundle.py run"
   exit 0
 fi
 if [ "$residue" = 1 ] && [ "$phase" = cmake-tests ]; then

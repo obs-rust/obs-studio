@@ -102,7 +102,7 @@ class MacosAnalysis(unittest.TestCase):
         self.assertIn("--cross-target ${{ matrix.target }}", cross)
         self.assertIn("needs.check-event.outputs.cross_lint == 'true'", cross)
         self.assertIn("runs-on: macos-26", job("rust-tests-macos"))
-        self.assertIn("runs-on: macos-26", job("rust-tier2-macos"))
+        self.assertIn("OBS_TIER2_PREBUILT: 1", job("rust-tests-macos"))
 
 
 if __name__ == "__main__":

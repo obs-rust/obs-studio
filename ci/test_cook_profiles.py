@@ -26,7 +26,7 @@ class CookProfilesTest(unittest.TestCase):
         self.assertEqual(len(host), 1, "Compatible host jobs must share the same namespace")
         self.assertNotIn(namespace("rust-linux-tier2-build"), host,
                          "Different archive-path versions must not share janitor identity")
-        for name in ("rust-tests-macos", "rust-tests-windows", "rust-tier2-macos", "rust-tier2-macos-asan", "rust-tier2-windows"):
+        for name in ("rust-tests-macos", "rust-tests-windows", "rust-tier2-macos-asan", "rust-tier2-windows"):
             self.assertNotIn("cache-key-suffix:", workflow[name],
                              "Do not invalidate unrelated Windows/macOS caches")
 
