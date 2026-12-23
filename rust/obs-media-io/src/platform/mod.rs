@@ -108,18 +108,15 @@ cfg_select! {
             pub(crate) static FORMAT_DISPATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         }
 
-        /// Eight pixels per AVX2 iteration, so only an even block count can
-        /// use it, and the rows must not overlap: the AVX2 store order differs
-        /// from the C's per-block order when a linesize is under eight bytes.
-        /// Everything else stays on the SSE2 path.
+        /// Eight pixels per AVX2 iteration. An odd block count uses the
+        /// same kernel for its even prefix and SSE2 for the final block.
+        /// The AVX2 store order differs from the C's per-block order when a
+        /// linesize is under eight bytes, so short strides stay on SSE2.
         #[inline]
         fn avx2_available(blocks: usize, stride: usize) -> bool {
             #[cfg(test)]
             FORMAT_DISPATCHES.set(FORMAT_DISPATCHES.get() + 1);
-            blocks >= 2
-                && blocks.is_multiple_of(2)
-                && stride >= 8
-                && std::arch::is_x86_feature_detected!("avx2")
+            blocks >= 2 && stride >= 8 && std::arch::is_x86_feature_detected!("avx2")
         }
 
         /// Four pairs (eight pixels) per AVX2 iteration; a shorter row, and
@@ -171,14 +168,16 @@ cfg_select! {
 // from row to row. Other hosts keep direct calls to the scalar code.
 macro_rules! row_kernel {
     ($name:ident, $scalar:ident, $fallback:path, ($($dim:ident: $dt:ty),+),
-     $x86_eligible:expr, $neon_eligible:expr, ($($row:ident: $ty:ty),+)) => {
+     $x86_eligible:expr, $neon_eligible:expr, ($($row:ident: $ty:ty),+) $(, $odd_eligible:expr, $odd:path)?) => {
         #[inline]
         #[allow(unsafe_code)] // AVX2/NEON kernels require the eligibility check below
         pub(crate) fn $name($($dim: $dt),+) -> impl Fn($($ty),+) {
             cfg_select! {
                 target_arch = "x86_64" => {{
                     let kernel: unsafe fn($($ty),+, $($dt),+) = if $x86_eligible {
-                        format_conversion_avx2::$name
+                        let kernel = format_conversion_avx2::$name as unsafe fn($($ty),+, $($dt),+);
+                        $(let kernel = if $odd_eligible { $odd } else { kernel };)?
+                        kernel
                     } else {
                         $fallback
                     };
@@ -211,21 +210,21 @@ row_kernel!(
     compress_uyvx_to_i420_rows, compress_uyvx_to_i420_scalar,
     format_conversion_x86::compress_uyvx_to_i420_rows,
     (blocks: usize, stride: usize), avx2_available(blocks, stride), neon_compress_available(blocks, stride),
-    (line1: &[u8], line2: &[u8], luma: &mut [u8], u: &mut [u8], v: &mut [u8])
+    (line1: &[u8], line2: &[u8], luma: &mut [u8], u: &mut [u8], v: &mut [u8]), !blocks.is_multiple_of(2), format_conversion_avx2::compress_uyvx_to_i420_odd
 );
 
 row_kernel!(
     compress_uyvx_to_nv12_rows, compress_uyvx_to_nv12_scalar,
     format_conversion_x86::compress_uyvx_to_nv12_rows,
     (blocks: usize, stride: usize), avx2_available(blocks, stride), neon_compress_available(blocks, stride),
-    (line1: &[u8], line2: &[u8], luma: &mut [u8], uv: &mut [u8])
+    (line1: &[u8], line2: &[u8], luma: &mut [u8], uv: &mut [u8]), !blocks.is_multiple_of(2), format_conversion_avx2::compress_uyvx_to_nv12_odd
 );
 
 row_kernel!(
     convert_uyvx_to_i444_rows, convert_uyvx_to_i444_scalar,
     format_conversion_x86::convert_uyvx_to_i444_rows,
     (blocks: usize, stride: usize), avx2_available(blocks, stride), neon_compress_available(blocks, stride),
-    (line1: &[u8], line2: &[u8], luma: &mut [u8], u: &mut [u8], v: &mut [u8])
+    (line1: &[u8], line2: &[u8], luma: &mut [u8], u: &mut [u8], v: &mut [u8]), !blocks.is_multiple_of(2), format_conversion_avx2::convert_uyvx_to_i444_odd
 );
 
 row_kernel!(

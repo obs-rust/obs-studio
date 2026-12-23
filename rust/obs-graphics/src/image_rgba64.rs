@@ -15,11 +15,13 @@
 //! and the format it stores afterwards. These keep no state and call
 //! nothing but `f32::powf` (the platform's `powf`, as the C calls it).
 //!
-//! The arithmetic is the C's, operation for operation, in `f32`: each
-//! channel divided by 65535 (not multiplied by a reciprocal), the sRGB
-//! curves of `srgb.h` on the colour channels only, the colour premultiplied
-//! by alpha, and `(uint8_t)(f * 255 + 0.5)`. Nothing is fused into a
-//! multiply-add; the C oracle is built with `-ffp-contract=off`.
+//! The premultiplied modes use the C's arithmetic, operation for operation,
+//! in `f32`: each channel divided by 65535 (not multiplied by a reciprocal),
+//! the sRGB curves of `srgb.h` on the colour channels only, the colour
+//! premultiplied by alpha, and `(uint8_t)(f * 255 + 0.5)`. Straight alpha
+//! uses the equivalent exact integer rounding for the 16-bit input domain.
+//! Nothing is fused into a multiply-add; the C oracle is built with
+//! `-ffp-contract=off`.
 //!
 //! The rows keep the C's layout too: a row converts the smaller of `cx` and
 //! `src_linesize / 8` texels; the destination advances 4 bytes per texel
@@ -176,6 +178,16 @@ fn to_float(be: [u8; SRC_TEXEL_BYTES]) -> [f32; 4] {
 /// One texel in the alpha mode `MODE`: the C's loop body. An unknown mode
 /// is never passed (the rows return before).
 fn convert<const MODE: i32>(be: [u8; SRC_TEXEL_BYTES]) -> [u8; DST_TEXEL_BYTES] {
+    if MODE == alpha_mode::STRAIGHT {
+        // 65535 = 255 * 257. For straight alpha, rounding to the nearest
+        // byte gives exactly (code + 128) / 257. The nearest half-step
+        // is 1 / 514 away, beyond the floating-point rounding error.
+        let [r0, r1, g0, g1, b0, b1, a0, a1] = be;
+        return [[r0, r1], [g0, g1], [b0, b1], [a0, a1]].map(|c| {
+            let code = u32::from(u16::from_be_bytes(c));
+            u8::try_from(code.wrapping_add(128) / 257).unwrap_or(u8::MAX)
+        });
+    }
     let [mut r, mut g, mut b, a] = to_float(be);
     if MODE == alpha_mode::PREMULTIPLY_SRGB {
         r = srgb_nonlinear_to_linear(r);

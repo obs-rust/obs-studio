@@ -82,3 +82,20 @@ fn reads_past_end_keep_returning_zero() {
         assert_eq!(reader.read_bit(), 0);
     }
 }
+
+#[test]
+fn byte_chunks_preserve_unaligned_and_partial_eof_reads() {
+    let data = [0xab, 0xcd, 0xef, 0x01];
+    let mut reader = BitstreamReader::new(&data);
+    assert_eq!(reader.read_bits(4), 0xa);
+    assert_eq!(reader.read_bits(20), 0xef);
+    assert_eq!(reader.r8(), 0x01);
+    assert_eq!(reader.r16(), 0);
+
+    let mut reader = BitstreamReader::new(&data[..2]);
+    assert_eq!(reader.read_bits(3), 5);
+    assert_eq!(reader.r8(), 0x5e);
+    // Only five bits remain in the final byte; EOF pads with zeroes.
+    assert_eq!(reader.r8(), 0x68);
+    assert_eq!(reader.r8(), 0);
+}

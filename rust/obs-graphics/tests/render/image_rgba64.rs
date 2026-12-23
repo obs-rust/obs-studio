@@ -23,6 +23,17 @@ use alpha_mode::{PREMULTIPLY, PREMULTIPLY_SRGB, STRAIGHT};
 
 const CANARY: u8 = 0xa5;
 
+/// Every possible channel code in straight-alpha mode must give the same
+/// byte as the original C floating-point conversion, including values
+/// immediately on either side of every rounding boundary.
+#[test]
+fn edge_straight_rounding_all_channel_codes() {
+    for code in 0..=u16::MAX {
+        let want = ((f32::from(code) / 65535.0) * 255.0 + 0.5) as u8;
+        assert_eq!(texel(be(code, code, code, code), STRAIGHT), Some([want; 4]));
+    }
+}
+
 // ---------------------------------------------------------------------------
 // helpers
 

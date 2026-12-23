@@ -58,15 +58,53 @@ impl<P: Position> Reader<'_, P> {
     }
 
     pub(crate) fn read_bits(&mut self, bits: u32) -> u8 {
-        let mut res: u8 = 0;
-        for _ in 0..bits {
+        let mut res = 0u8;
+        let mut left = bits;
+        while left >= 8 {
+            // Only the low byte is retained, so a complete byte replaces
+            // the previous result.
+            res = self.r8();
+            left -= 8;
+        }
+        for _ in 0..left {
             res = (res << 1) | self.read_bit();
         }
         res
     }
 
     pub(crate) fn r8(&mut self) -> u8 {
-        self.read_bits(8)
+        if self.sub_pos == 0x80 {
+            let Some(&byte) = self.buf.get(self.pos.index()) else {
+                return 0;
+            };
+            self.pos.advance();
+            return byte;
+        }
+        if self.sub_pos.is_power_of_two() {
+            let Some(&first) = self.buf.get(self.pos.index()) else {
+                return 0;
+            };
+            // With a valid mask below 0x80, the eight bits straddle two
+            // bytes. The second byte may be at wrapped position zero in C.
+            let remaining = self.sub_pos.trailing_zeros() + 1;
+            self.pos.advance();
+            let high = first << (8 - remaining);
+            if let Some(&second) = self.buf.get(self.pos.index()) {
+                return high | (second >> remaining);
+            }
+            // No second byte: read_bit at EOF returns zero and leaves
+            // the mask at the beginning of that byte.
+            self.sub_pos = 0x80;
+            return high;
+        }
+
+        // Caller-owned C state may have an arbitrary mask. Reproduce its
+        // bit-at-a-time behavior exactly.
+        let mut res = 0u8;
+        for _ in 0..8 {
+            res = (res << 1) | self.read_bit();
+        }
+        res
     }
 
     pub(crate) fn r16(&mut self) -> u16 {
