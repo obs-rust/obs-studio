@@ -25,11 +25,14 @@ def jobs():
 class WorkflowTest(unittest.TestCase):
     def test_consumer_has_no_compilation_or_toolchain_setup(self):
         consumer = jobs()["rust-tests-macos"]
-        self.assertIn("needs: [check-event, ci-mode, rust-tests-macos-build]", consumer)
+        self.assertIn("needs: [check-event, ci-mode, rust-tests-macos-build, rust-tier2-macos-build]", consumer)
         self.assertIn("needs.rust-tests-macos-build.result == 'success'", consumer)
-        self.assertIn("name: Rust Tests 🦀 (macos-26)", consumer)
+        self.assertIn("needs.rust-tier2-macos-build.result == 'success'", consumer)
+        self.assertIn("name: Rust Tests & Tier 2 🦀 (macos-26)", consumer)
         self.assertIn("actions/download-artifact@", consumer)
         self.assertIn("ci/macos_test_artifact.py run", consumer)
+        self.assertIn("ci/macos_tier2_bundle.py run", consumer)
+        self.assertIn("OBS_TIER2_PREBUILT: 1", consumer)
         for command in ("setup-soldr@", "soldr cargo", "local_gate.py", "brew install", "cmake --build",
                         "rustc", "rustfmt", "clippy", "clang", "swiftc", "moc", "uic", "rcc"):
             with self.subTest(command=command):
@@ -80,15 +83,20 @@ class WorkflowTest(unittest.TestCase):
 
     def test_consumer_rerun_uses_original_producer_receipts(self):
         workflow = jobs()
-        producer, consumer = (workflow[name] for name in ("rust-tests-macos-build", "rust-tests-macos"))
-        self.assertIn(
-            "COMMON_PARENT: ${{ inputs.mq-heavy-labels != '' && '/opt/soldrix/work' || '/opt' }}/obs-ci-${{ github.run_id }}-${{ github.run_attempt }}",
-            producer,
+        producer, tier2_producer, consumer = (
+            workflow[name] for name in ("rust-tests-macos-build", "rust-tier2-macos-build", "rust-tests-macos")
         )
-        self.assertIn("common-parent: ${{ steps.workspace.outputs.common-parent }}", producer)
-        self.assertIn("artifact-id: ${{ steps.bundle.outputs.artifact-id }}", producer)
+        for build in (producer, tier2_producer):
+            self.assertIn(
+                "COMMON_PARENT: ${{ inputs.mq-heavy-labels != '' && '/opt/soldrix/work' || '/opt' }}/obs-ci-${{ github.run_id }}-${{ github.run_attempt }}",
+                build,
+            )
+            self.assertIn("common-parent: ${{ steps.workspace.outputs.common-parent }}", build)
+            self.assertIn("artifact-id: ${{ steps.bundle.outputs.artifact-id }}", build)
         self.assertIn("COMMON_PARENT: ${{ needs.rust-tests-macos-build.outputs.common-parent }}", consumer)
         self.assertIn("artifact-ids: ${{ needs.rust-tests-macos-build.outputs.artifact-id }}", consumer)
+        self.assertIn("COMMON_PARENT: ${{ needs.rust-tier2-macos-build.outputs.common-parent }}", consumer)
+        self.assertIn("artifact-ids: ${{ needs.rust-tier2-macos-build.outputs.artifact-id }}", consumer)
         # A consumer attempt 2 still uses producer attempt 1's root and artifact.
         self.assertNotIn("github.run_attempt", consumer)
 

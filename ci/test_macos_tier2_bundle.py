@@ -236,7 +236,7 @@ class WorkflowTest(unittest.TestCase):
         return re.search(rf"^  {name}:\n(.*?)(?=^  [a-z0-9-]+:)", workflow, re.S | re.M).group(1)
 
     def test_consumer_only_downloads_verifies_and_runs(self):
-        job = self.job("rust-tier2-macos-ctest")
+        job = self.job("rust-tests-macos")
         self.assertIn("rust-tier2-macos-build", job)
         self.assertIn("runs-on: macos-26", job)
         self.assertIn("actions/download-artifact@", job)
@@ -282,7 +282,7 @@ class ResidueTest(unittest.TestCase):
         self.assertIn("asan-tests.txt", script)
 
     def test_native_job_executes_the_bundle_and_never_compiles(self):
-        job = WorkflowTest.job("rust-tier2-macos")
+        job = WorkflowTest.job("rust-tests-macos")
         self.assertIn("rust-tier2-macos-build", job)
         self.assertIn("OBS_TIER2_PREBUILT: 1", job)
         self.assertIn("actions/download-artifact@", job)

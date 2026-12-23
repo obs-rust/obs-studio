@@ -141,7 +141,7 @@ class FastGateWorkflowTest(unittest.TestCase):
             assert match is not None
             return [n.strip() for n in match[1].split(",")]
 
-        for name in ("rust-tests-macos", "rust-tests-windows", "rust-tier2-macos", "rust-tier2-windows",
+        for name in ("rust-tests-macos", "rust-tests-windows", "rust-tier2-windows",
                      "rust-cross-lint", "rust-cross-lint-release"):
             self.assertNotIn("rust-tests-linux", needs_of(name), name)
             self.assertNotIn("needs.rust-tests-linux", self.job(name))
