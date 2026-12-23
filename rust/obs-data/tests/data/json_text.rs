@@ -7,7 +7,7 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::fmt::Write as _;
 
 use obs_c_oracle as _;
-use obs_data::ffi::obs_data as ffi;
+use obs_data::{Data, ffi::obs_data as ffi};
 use proptest::prelude::*;
 
 use crate::obs_core::alloc_count::allocs_during;
@@ -272,4 +272,14 @@ fn the_items_cost_no_allocations() {
     }
     // SAFETY: the one reference.
     unsafe { ffi::obs_data_release(data) };
+}
+
+/// Only Rust callers can store one. Jansson could not take it either.
+#[test]
+fn a_text_with_a_nul_inside_gives_no_json() {
+    let data = Data::new();
+    data.set_string("name", Some("a\0b"));
+    assert_eq!(data.json(), "");
+    data.set_string("name", Some("ab"));
+    assert_eq!(data.json(), r#"{"name":"ab"}"#);
 }
