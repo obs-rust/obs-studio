@@ -35,8 +35,8 @@ fn c_format(format: &[u8], prefix: &[u8], suffix: &[u8]) -> Vec<u8> {
 
     // The prefix goes in front of the last path component.
     let mut insert_pos = 0usize;
-    for i in 0..format_len {
-        if format[i] == b'/' || format[i] == b'\\' {
+    for (i, &byte) in format.iter().enumerate().take(format_len) {
+        if byte == b'/' || byte == b'\\' {
             insert_pos = i + 1;
         }
     }
@@ -109,9 +109,12 @@ proptest! {
         );
     }
 
-    /// The output length never exceeds the C allocation bound
-    /// `format_len + prefix_len + suffix_len + 2` (two optional spaces), so a
-    /// future change cannot overflow the buffer the C would malloc.
+    /// The output length never exceeds `format_len + prefix_len + suffix_len
+    /// + 2`, the worst-case payload length with both optional spaces. The C
+    /// allocation is the actual payload plus one byte for the NUL terminator
+    /// (C adds only the optional spaces that apply, not always two), so this
+    /// worst-case payload bound plus the terminator is the largest buffer the
+    /// C would malloc and a future change must not exceed it.
     #[test]
     fn length_within_c_allocation_bound(
         format in adversarial_bytes(),
@@ -168,7 +171,7 @@ fn edge_cases_do_not_panic() {
     let got = format_filename(b"\\*?\"|:<>", b"", b"");
     assert_eq!(got, b"/_______");
 
-    // Non-UTF-8 bytes pass through unchanged (the core is byte-based).
-    let got = format_filename(&[0xC3, 0xA9], b"", b"");
-    assert_eq!(got, [0xC3, 0xA9]);
+    // Invalid UTF-8 bytes pass through unchanged (the core is byte-based).
+    let got = format_filename(&[0xFF], b"", b"");
+    assert_eq!(got, [0xFF]);
 }
