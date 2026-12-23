@@ -2,6 +2,7 @@
 
 #include "cuda-helpers.h"
 #include "nvenc-cuda-pool.h"
+#include "nvenc-dts.h"
 #include "nvenc-helpers.h"
 
 #include <util/deque.h>
@@ -85,6 +86,7 @@ struct nvenc_data {
 	DARRAY(struct nv_cuda_surface) surfaces;
 	NV_ENC_BUFFER_FORMAT surface_format;
 	struct deque dts_list;
+	int dts_lead;
 
 	DARRAY(uint8_t) packet_data;
 	int64_t packet_pts;
