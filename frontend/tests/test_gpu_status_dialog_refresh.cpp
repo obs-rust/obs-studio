@@ -1,12 +1,13 @@
 /* Qt offscreen test of the real OBSGpuStatusDialog (#7456): its refresh runs
  * once a second, so it must not reset what the user works with. The offload
  * dropdowns keep their items, also while one is open, and the log excerpt
- * keeps its selection. */
+ * keeps its selection. The cards keep their widgets and set only new values. */
 
 #include "frontend/dialogs/OBSGpuStatusDialog.cpp.hpp"
 
 #include <QAbstractItemView>
 #include <QKeyEvent>
+#include <QPointer>
 #include <QScrollBar>
 
 #include <cstdio>
@@ -276,6 +277,232 @@ static void test_log_keeps_selection_and_scroll()
 	check(host.log->toPlainText().endsWith("log line 60"), "a new log line is shown");
 }
 
+/* Every part of the four cards, with values that depend on `value`. */
+static GpuStatus::Info cards(int value)
+{
+	auto i = info(1, value);
+	const auto bytes = static_cast<uint64_t>(value + 1) << 30;
+	auto &caps = i.model.capabilities;
+	caps.topExternalProcesses = true;
+	caps.vramUsage = true;
+	caps.scope = "same_user";
+	caps.engines.render3d = true;
+	caps.engines.videoEncode = true;
+	auto &active = i.model.gpus[0];
+	active.engines.render3d = value;
+	active.engines.videoEncode = value / 2;
+	for (auto &g : i.model.gpus) {
+		g.vram = GpuStatusViewModel::VramMetrics{bytes, uint64_t{100} << 30, std::nullopt, std::nullopt};
+	}
+	active.topProcesses = {{1, "obs", value, bytes, true}, {2, "game", value / 2, bytes / 2, false}};
+	GpuStatusViewModel::CrossAdapterTransferSummary transfer;
+	transfer.sourceAdapter = "Render";
+	transfer.destAdapter = "Second";
+	transfer.copyLatencyNs = static_cast<uint64_t>(value) * 1000000;
+	transfer.throughputMbS = value * 10.0;
+	transfer.transport = "Shared";
+	i.model.crossAdapterTransfer = transfer;
+	return i;
+}
+
+/* What a layout shows, and how: one line per widget. */
+static void describe(const QLayout *layout, int depth, QStringList &out)
+{
+	const QMargins m = layout->contentsMargins();
+	out << QString("%1layout %2 %3,%4,%5,%6 items %7")
+			.arg(QString(depth, ' '))
+			.arg(layout->spacing())
+			.arg(m.left())
+			.arg(m.top())
+			.arg(m.right())
+			.arg(m.bottom())
+			.arg(layout->count());
+	for (int n = 0; n < layout->count(); n++) {
+		QLayoutItem *item = layout->itemAt(n);
+		if (item->layout()) {
+			describe(item->layout(), depth + 1, out);
+		}
+		QWidget *w = item->widget();
+		if (!w) {
+			continue;
+		}
+		QString line = QString("%1%2 hidden %3 bold %4 size %5 min %6 style %7")
+				       .arg(QString(depth + 1, ' '), w->metaObject()->className())
+				       .arg(w->isHidden())
+				       .arg(w->font().bold())
+				       .arg(w->font().pointSizeF())
+				       .arg(w->minimumWidth())
+				       .arg(w->styleSheet());
+		if (const auto *label = qobject_cast<QLabel *>(w)) {
+			line += QString(" text '%1' align %2 wrap %3")
+					.arg(label->text())
+					.arg(static_cast<int>(label->alignment()))
+					.arg(label->wordWrap());
+		} else if (const auto *bar = qobject_cast<QProgressBar *>(w)) {
+			line += QString(" value %1").arg(bar->value());
+		}
+		out << line;
+		/* A hidden card can keep old rows. */
+		if (w->layout() && !w->isHidden()) {
+			describe(w->layout(), depth + 1, out);
+		}
+	}
+}
+
+static QStringList describe(const OBSGpuStatusDialog &dialog)
+{
+	QStringList out;
+	const QWidget *content = dialog.findChild<QScrollArea *>()->widget();
+	describe(content->layout(), 0, out);
+	return out;
+}
+
+/* After a refresh the dialog must show what a new one shows. */
+static void checkLikeNew(const Host &host, const char *what)
+{
+	Host fresh(host.now);
+	if (host.dialog.IsCompactMode()) {
+		fresh.dialog.SetCompactMode(true);
+		settle();
+	}
+	const QStringList got = describe(host.dialog);
+	const QStringList want = describe(fresh.dialog);
+	for (int n = 0; n < std::max(got.size(), want.size()); n++) {
+		if (got.value(n) != want.value(n)) {
+			std::fprintf(stderr, "FAIL: %s: line %d\n  got  %s\n  want %s\n", what, n,
+				     qPrintable(got.value(n)), qPrintable(want.value(n)));
+			failures++;
+			return;
+		}
+	}
+}
+
+/* The widgets of the dialog now, to see later which are still in it. */
+struct WidgetSnapshot {
+	const QWidget *root;
+	QList<QPointer<QWidget>> widgets;
+	explicit WidgetSnapshot(const QWidget &dialog) : root(&dialog)
+	{
+		for (QWidget *w : dialog.findChildren<QWidget *>()) {
+			widgets << w;
+		}
+	}
+	/* Not isAncestorOf(): it leaves out the lists of the dropdowns, which are
+	 * windows. */
+	bool InDialog(const QWidget *w) const
+	{
+		while (w && w != root) {
+			w = w->parentWidget();
+		}
+		return w == root;
+	}
+	int Gone() const
+	{
+		int n = 0;
+		for (const auto &w : widgets) {
+			n += !w || !InDialog(w);
+		}
+		return n;
+	}
+};
+
+static bool shows(const Host &host, const QString &text)
+{
+	return describe(host.dialog).join('\n').contains("text '" + text + "'");
+}
+
+static void test_steady_refresh_keeps_the_card_widgets()
+{
+	savedConfig = {};
+	Host host(cards(10));
+	check(host.dialog.IsSystemGpusCardVisible() && host.dialog.IsSplitGpuCardVisible() &&
+		      host.dialog.IsEnginesCardVisible() && host.dialog.IsTopConsumersCardVisible(),
+	      "all four cards are shown");
+	const WidgetSnapshot before(host.dialog);
+	for (int value = 11; value <= 30; value++) {
+		host.Refresh(cards(value));
+	}
+	checkCount(before.Gone(), 0, "widgets replaced in 20 refreshes with new values");
+	checkCount(static_cast<int>(host.dialog.findChildren<QWidget *>().size()),
+		   static_cast<int>(before.widgets.size()), "widgets after 20 refreshes");
+	check(shows(host, "30%"), "the new utilization");
+	check(shows(host, "VRAM: 31.0 GB / 100.0 GB"), "the new VRAM use");
+	check(shows(host, "30.00 ms"), "the new copy latency");
+	checkLikeNew(host, "new values");
+}
+
+/* Each change of what a card has shows like in a new dialog, and so does
+ * the way back. */
+static void test_changed_cards_look_like_new()
+{
+	using Change = void (*)(GpuStatusViewModel::ReportModel &);
+	static const struct {
+		const char *what;
+		Change change;
+	} changes[] = {
+		{"a GPU appears", [](auto &m) { m.gpus.push_back(gpu(2, "Third", 5)); }},
+		{"a GPU disappears", [](auto &m) { m.gpus.pop_back(); }},
+		{"no GPUs", [](auto &m) { m.gpus.clear(); }},
+		{"the GPUs swap", [](auto &m) { std::swap(m.gpus[0], m.gpus[1]); }},
+		{"another role", [](auto &m) { m.gpus[1].role = "virtual"; }},
+		{"the encoder moves", [](auto &m) { m.gpus[1].roles.encode = true; }},
+		{"no utilization", [](auto &m) { m.gpus[0].utilization.reset(); }},
+		{"no VRAM values", [](auto &m) { m.gpus[0].vram.reset(); }},
+		{"no transfer", [](auto &m) { m.crossAdapterTransfer.reset(); }},
+		{"another transport", [](auto &m) { m.crossAdapterTransfer->transport.clear(); }},
+		{"dropped frames", [](auto &m) { m.crossAdapterTransfer->droppedFrames = 7; }},
+		{"an engine appears",
+		 [](auto &m) {
+			 m.capabilities.engines.compute = true;
+			 m.gpus[0].engines.compute = 3;
+		 }},
+		{"an engine disappears", [](auto &m) { m.gpus[0].engines.render3d.reset(); }},
+		{"a process appears",
+		 [](auto &m) {
+			 m.gpus[0].topProcesses.insert(m.gpus[0].topProcesses.begin(), {3, "new", 9, 5, false});
+		 }},
+		{"the processes swap",
+		 [](auto &m) { std::swap(m.gpus[0].topProcesses[0], m.gpus[0].topProcesses[1]); }},
+		{"a process without values",
+		 [](auto &m) {
+			 m.gpus[0].topProcesses[1].percent.reset();
+			 m.gpus[0].topProcesses[1].vramBytes.reset();
+		 }},
+		{"no processes", [](auto &m) { m.gpus[0].topProcesses.clear(); }},
+		{"another scope", [](auto &m) { m.capabilities.scope = "excludes_media_engine"; }},
+		{"no scope notice", [](auto &m) { m.capabilities.scope = "full_system"; }},
+	};
+	savedConfig = {};
+	Host host(cards(10));
+	for (const auto &c : changes) {
+		auto next = cards(20);
+		c.change(next.model);
+		host.Refresh(next);
+		checkLikeNew(host, c.what);
+		host.Refresh(cards(10));
+		checkLikeNew(host, c.what);
+	}
+	host.dialog.SetCompactMode(true);
+	settle();
+	checkLikeNew(host, "compact");
+	host.dialog.SetCompactMode(false);
+	settle();
+	checkLikeNew(host, "not compact");
+}
+
+/* A GPU that appears must not cost the rows that stay. */
+static void test_a_new_row_keeps_the_others()
+{
+	savedConfig = {};
+	Host host(cards(10));
+	const WidgetSnapshot before(host.dialog);
+	auto next = cards(10);
+	next.model.gpus.push_back(gpu(2, "Third", 5));
+	next.model.gpus[0].topProcesses.push_back({3, "new", 9, 5, false});
+	host.Refresh(next);
+	checkCount(before.Gone(), 0, "widgets replaced when a GPU and a process appear");
+}
+
 int main(int argc, char **argv)
 {
 	qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -286,6 +513,9 @@ int main(int argc, char **argv)
 	test_a_removed_gpu_is_not_saved();
 	test_new_gpus_and_config_are_shown();
 	test_log_keeps_selection_and_scroll();
+	test_steady_refresh_keeps_the_card_widgets();
+	test_changed_cards_look_like_new();
+	test_a_new_row_keeps_the_others();
 	if (failures) {
 		std::fprintf(stderr, "%d failure(s)\n", failures);
 		return 1;

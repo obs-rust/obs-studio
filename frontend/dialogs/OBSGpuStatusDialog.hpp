@@ -44,6 +44,7 @@ public:
 
 	/* Compacts the upper GPU list when the live flame graph expands (Step 7). */
 	void SetCompactMode(bool compact);
+	bool IsCompactMode() const { return compactMode; }
 
 	/* Mounts Step 7's standalone GpuFlameGraphWidget inside the default-collapsed
 	 * idian::CollapsibleGroup slot. */
