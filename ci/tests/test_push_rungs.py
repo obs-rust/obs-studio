@@ -243,7 +243,12 @@ class PullRequestTransport(unittest.TestCase):
             for signature, description in (("G", "locally verified signature"),
                                            ("N", "unsigned"),
                                            ("E", "signature verification unavailable"),
-                                           ("B", "bad signature")):
+                                           ("B", "bad signature"),
+                                           ("U", "good signature with unknown local trust"),
+                                           ("X", "expired signature"),
+                                           ("Y", "expired key"),
+                                           ("R", "revoked key"),
+                                           ("?", "signature status unknown")):
                 with self.subTest(attested=attested, signature=signature):
                     result, calls, output = self.transport(attested=attested, signature=signature)
                     self.assertEqual(result, 0)
@@ -253,6 +258,16 @@ class PullRequestTransport(unittest.TestCase):
                     publish = next(i for i, c in enumerate(calls) if c[:2] == ["git", "push"])
                     self.assertLess(report, publish)
                     self.assertIn("GitHub admission remains base-owned", output)
+
+    def test_signature_diagnostic_failure_does_not_change_policy(self):
+        for response in (subprocess.CompletedProcess([], 1, "", "private verifier error"),
+                         subprocess.CompletedProcess([], 0, "malformed", "")):
+            with self.subTest(response=response), mock.patch.object(push, "run", return_value=response):
+                output = io.StringIO()
+                with contextlib.redirect_stderr(output):
+                    push.report_final_head()
+                self.assertIn("signature status unavailable", output.getvalue())
+                self.assertNotIn("private verifier error", output.getvalue())
 
     def assert_target(self, calls, head):
         create = self.creation(calls)
