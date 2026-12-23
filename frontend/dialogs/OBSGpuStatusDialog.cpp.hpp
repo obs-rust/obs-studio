@@ -86,6 +86,23 @@ void SyncCombo(QComboBox *combo, const std::vector<ComboItem> &items, int index)
 	combo->setCurrentIndex(index);
 }
 
+/* The GPU to save for `chosen`. An open list can still offer a GPU that has
+ * gone: then the saved one stays if it is there, else auto (empty). */
+std::string PresentTarget(const GpuStatusViewModel::ReportModel &model, const std::string &chosen)
+{
+	const auto candidates = GpuStatusViewModel::SecondaryGpuCandidates(model);
+	const auto present = [&candidates](const std::string &id) {
+		return std::any_of(candidates.begin(), candidates.end(), [&id](const auto *gpu) {
+			return GpuStatusViewModel::EqualsAsciiCaseInsensitive(gpu->id, id);
+		});
+	};
+	if (chosen.empty() || present(chosen)) {
+		return chosen;
+	}
+	const std::string saved = GpuStatus::LoadOffloadConfig().targetAdapterId;
+	return present(saved) ? saved : std::string();
+}
+
 } // namespace
 
 OBSGpuStatusDialog::OBSGpuStatusDialog(QWidget *parent, QueryFn queryFnIn)
@@ -767,7 +784,7 @@ void OBSGpuStatusDialog::OnOffloadConfigChanged()
 	}
 	GpuStatusViewModel::OffloadConfig cfg;
 	cfg.enabled = offloadEnableCheck->isChecked();
-	cfg.targetAdapterId = offloadTargetCombo->currentData().toString().toStdString();
+	cfg.targetAdapterId = PresentTarget(lastInfo.model, offloadTargetCombo->currentData().toString().toStdString());
 	cfg.policy = offloadPolicyCombo->currentData().toString().toStdString();
 	if (cfg.policy.empty()) {
 		cfg.policy = "auto";
