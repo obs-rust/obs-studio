@@ -444,6 +444,16 @@ static void timer_call(struct script_callback *p_cb)
 		return;
 
 	lock_callback(cb);
+
+	/* #7458: the python_tick timer loop no longer holds the outer GIL, so a
+	 * script unload can mark this callback removed while we wait to acquire
+	 * the GIL. Recheck under the GIL before dispatch and restore the
+	 * callback state if it was removed while we waited. */
+	if (script_callback_removed(p_cb)) {
+		unlock_callback();
+		return;
+	}
+
 	PyObject *py_ret = PyObject_CallObject(cb->func, NULL);
 	py_error();
 	Py_XDECREF(py_ret);
