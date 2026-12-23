@@ -79,6 +79,14 @@ InstalledPluginRow::InstalledPluginRow(QWidget *parent, const PluginManagerWindo
 		statusChip = new InfoChip{QTStr("PluginManager.Status.Error"), moduleText};
 		idian::Utils::addClass(statusChip, "bg-warning");
 		idian::Utils::addClass(statusChip, "text-warning");
+
+		if (!entry.error.isEmpty()) {
+			auto errorLabel = new QLabel{entry.error, moduleText};
+			errorLabel->setWordWrap(true);
+			errorLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+			idian::Utils::addClass(errorLabel, "description");
+			detailsLayout->addWidget(errorLabel);
+		}
 	} else if (entry.category == PluginManagerWindow::Category::Missing) {
 		idian::Utils::addClass(nameLabel, "text-muted");
 

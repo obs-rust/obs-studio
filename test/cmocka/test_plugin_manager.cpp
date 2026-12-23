@@ -660,6 +660,11 @@ static void load_plugins_attaches_the_loader_error_to_the_failure(void **)
 	assert_string_equal(failures[0].error.c_str(), "missing dependency");
 	assert_int_equal(chained_log_lines.size(), 1);
 	assert_string_equal(chained_log_lines[0].c_str(), fake_loader_log_lines[0].c_str());
+	log_handler_t restoredHandler = nullptr;
+	void *restoredParam = nullptr;
+	base_get_log_handler(&restoredHandler, &restoredParam);
+	assert_ptr_equal(restoredHandler, chained_log_handler);
+	assert_null(restoredParam);
 }
 
 static void unix_loader_error_is_attributed_to_the_failed_module(void **)
@@ -673,6 +678,16 @@ static void unix_loader_error_is_attributed_to_the_failed_module(void **)
 	const std::string detail = module_load_diagnostic("obs-multi-rtmp", lines);
 	assert_string_equal(detail.c_str(),
 			    "libQt6WebEngineWidgets.so.6: cannot open shared object file: No such file or directory");
+}
+
+static void unix_loader_error_matches_a_lib_prefix(void **)
+{
+	const std::vector<std::string> lines{
+		"os_dlopen(/plugins/liblegacy-plugin.so->/plugins/liblegacy-plugin.so): missing dependency\n",
+	};
+
+	const std::string detail = module_load_diagnostic("legacy-plugin", lines);
+	assert_string_equal(detail.c_str(), "missing dependency");
 }
 
 static void windows_loader_error_is_attributed_to_the_failed_module(void **)
@@ -695,6 +710,16 @@ static void module_open_failure_falls_back_to_its_module_error(void **)
 
 	const std::string detail = module_load_diagnostic("legacy-plugin", lines);
 	assert_string_equal(detail.c_str(), "not an OBS plugin");
+}
+
+static void unknown_module_open_failure_is_attributed_to_the_failed_module(void **)
+{
+	const std::vector<std::string> lines{
+		"Failed to load module file '/plugins/legacy-plugin.so' (unknown error)",
+	};
+
+	const std::string detail = module_load_diagnostic("legacy-plugin", lines);
+	assert_string_equal(detail.c_str(), "unknown error");
 }
 
 static void loader_errors_for_other_modules_are_not_attributed(void **)
@@ -734,9 +759,12 @@ int main(int argc, char **argv)
 		cmocka_unit_test_setup_teardown(toggle_asks_for_a_restart, setup, teardown),
 		cmocka_unit_test_setup_teardown(load_plugins_attaches_the_loader_error_to_the_failure, setup, teardown),
 		cmocka_unit_test_setup_teardown(unix_loader_error_is_attributed_to_the_failed_module, setup, teardown),
+		cmocka_unit_test_setup_teardown(unix_loader_error_matches_a_lib_prefix, setup, teardown),
 		cmocka_unit_test_setup_teardown(windows_loader_error_is_attributed_to_the_failed_module, setup,
 						teardown),
 		cmocka_unit_test_setup_teardown(module_open_failure_falls_back_to_its_module_error, setup, teardown),
+		cmocka_unit_test_setup_teardown(unknown_module_open_failure_is_attributed_to_the_failed_module, setup,
+						teardown),
 		cmocka_unit_test_setup_teardown(loader_errors_for_other_modules_are_not_attributed, setup, teardown),
 		cmocka_unit_test_setup_teardown(failed_module_row_shows_the_load_error, setup, teardown),
 	};
