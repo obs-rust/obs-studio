@@ -2512,6 +2512,12 @@ area.
   frame rate (60 for a 30 fps track). *All*, pending merge. PR
   [#7506](https://github.com/obs-rust/obs-studio/pull/7506), upstream
   [obsproject/obs-studio@2c85e92](https://github.com/obsproject/obs-studio/commit/2c85e9212).
+- An RTMP stream with the new network code ("Enable new networking code")
+  sizes its send buffer from the bitrate of every audio track. Before, it
+  counted the first audio track six times and ignored the others, so the
+  buffer was too big for one track and could be too small for several
+  tracks of different bitrates. *All*, pending merge. Issue
+  [#7538](https://github.com/obs-rust/obs-studio/issues/7538).
 
 ### Sources and filters
 

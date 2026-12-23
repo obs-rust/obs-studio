@@ -496,6 +496,7 @@ test_rist_open_cleanup
 test_rtmp_chunk_size
 test_rtmp_dbr_user_bitrate
 test_rtmp_error
+test_rtmp_ring_audio_bitrate
 test_rtmps_cert_no_fallback
 test_rtmp_send_thread_leak
 test_rtmps_fallback_warning

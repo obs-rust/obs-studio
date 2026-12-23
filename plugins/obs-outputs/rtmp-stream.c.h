@@ -1007,7 +1007,7 @@ static int init_send(struct rtmp_stream *stream)
 		}
 
 		for (size_t i = 0; i < MAX_OUTPUT_AUDIO_ENCODERS; i++) {
-			obs_encoder_t *aencoder = obs_output_get_audio_encoder(context, 0);
+			obs_encoder_t *aencoder = obs_output_get_audio_encoder(context, i);
 			if (!aencoder)
 				continue;
 
