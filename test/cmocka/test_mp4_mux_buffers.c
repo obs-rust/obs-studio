@@ -11,6 +11,9 @@
 #include <stdarg.h>
 #include <stddef.h>
 #include <setjmp.h>
+/* Before cmocka.h, which otherwise typedefs a 32-bit uintptr_t with the
+ * Apple SDK. */
+#include <stdint.h>
 #include <cmocka.h>
 
 #include <stdio.h>
@@ -25,6 +28,9 @@
 #include <util/bmem.h>
 #include <util/platform.h>
 #include <util/serializer.h>
+
+/* The stubs pass pointers through uintptr_t (#7565). */
+_Static_assert(sizeof(uintptr_t) == sizeof(void *), "uintptr_t holds a pointer");
 
 /* ------------------------------------------------------------------------ */
 /* Stub encoders                                                            */
