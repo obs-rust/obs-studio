@@ -167,9 +167,9 @@ static void p010_frame_survives(void **state)
 	round_trip(DXGI_FORMAT_P010, 2);
 }
 
-/* A busy render GPU: pop must say "not ready" instead of waiting, the ring must
- * report full, and every frame must come out in order with its own pts. */
-static void busy_gpu_never_blocks_or_reorders(void **state)
+/* The ring on a real GPU, which may finish a copy at any time: every frame must
+ * come out in order with its own pixels, pts and fence. */
+static void ring_keeps_frames_in_order(void **state)
 {
 	(void)state;
 	if (!factory)
@@ -189,7 +189,7 @@ static void busy_gpu_never_blocks_or_reorders(void **state)
 		.SampleDesc.Count = 1,
 		.BindFlags = D3D11_BIND_RENDER_TARGET,
 	};
-	ID3D11Texture2D *dst, *check, *inputs[NVENC_D3D11_STAGING_SLOTS], *big[2];
+	ID3D11Texture2D *dst, *check, *inputs[NVENC_D3D11_STAGING_SLOTS];
 	assert_ok(ID3D11Device_CreateTexture2D(st.device, &desc, NULL, &dst));
 	assert_ok(nvenc_d3d11_staging_init(&st, &desc));
 	for (size_t i = 0; i < NVENC_D3D11_STAGING_SLOTS; i++) {
@@ -198,11 +198,6 @@ static void busy_gpu_never_blocks_or_reorders(void **state)
 		const D3D11_SUBRESOURCE_DATA init = {.pSysMem = pixels, .SysMemPitch = 64};
 		assert_ok(ID3D11Device_CreateTexture2D(st.device, &desc, &init, &inputs[i]));
 	}
-	D3D11_TEXTURE2D_DESC big_desc = desc;
-	big_desc.Width = big_desc.Height = 8192;
-	big_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-	for (size_t i = 0; i < 2; i++)
-		assert_ok(ID3D11Device_CreateTexture2D(st.device, &big_desc, NULL, &big[i]));
 	desc.Usage = D3D11_USAGE_STAGING;
 	desc.BindFlags = 0;
 	desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
@@ -213,16 +208,11 @@ static void busy_gpu_never_blocks_or_reorders(void **state)
 
 	/* Three rounds, so the ring wraps from different places */
 	for (int64_t round = 0; round < 3; round++) {
-		for (int i = 0; i < 200; i++)
-			ID3D11DeviceContext_CopyResource(st.context, (ID3D11Resource *)big[i % 2],
-							 (ID3D11Resource *)big[(i + 1) % 2]);
 		for (size_t i = 0; i < NVENC_D3D11_STAGING_SLOTS; i++) {
 			assert_false(nvenc_d3d11_staging_full(&st));
 			nvenc_d3d11_staging_push(&st, inputs[i], round * 10 + (int64_t)i, i + 1);
 		}
 		ID3D11DeviceContext_Flush(st.context);
-		assert_true(nvenc_d3d11_staging_full(&st));
-		assert_int_equal(nvenc_d3d11_staging_pop(&st, st.context, dst, &out), S_FALSE);
 		assert_true(nvenc_d3d11_staging_full(&st));
 
 		for (size_t i = 0; i < NVENC_D3D11_STAGING_SLOTS; i++) {
@@ -240,12 +230,104 @@ static void busy_gpu_never_blocks_or_reorders(void **state)
 
 	ID3D11Texture2D_Release(check);
 	ID3D11Texture2D_Release(dst);
-	for (size_t i = 0; i < 2; i++)
-		ID3D11Texture2D_Release(big[i]);
 	for (size_t i = 0; i < NVENC_D3D11_STAGING_SLOTS; i++)
 		ID3D11Texture2D_Release(inputs[i]);
 	nvenc_d3d11_staging_free(&st);
 	IDXGIAdapter_Release(adapter);
+}
+
+/* A device context whose copies finish when the test says so. A fake texture is
+ * one int, its pixels. */
+static bool fake_busy;
+static int fake_maps, fake_unmaps, fake_uploads;
+
+static void STDMETHODCALLTYPE fake_copy(ID3D11DeviceContext *ctx, ID3D11Resource *dst, ID3D11Resource *src)
+{
+	(void)ctx;
+	*(int *)dst = *(int *)src;
+}
+
+static HRESULT STDMETHODCALLTYPE fake_map(ID3D11DeviceContext *ctx, ID3D11Resource *res, UINT sub, D3D11_MAP type,
+					  UINT flags, D3D11_MAPPED_SUBRESOURCE *map)
+{
+	(void)ctx;
+	assert_int_equal(sub, 0);
+	assert_int_equal(type, D3D11_MAP_READ);
+	assert_int_equal(flags, D3D11_MAP_FLAG_DO_NOT_WAIT);
+	if (fake_busy)
+		return DXGI_ERROR_WAS_STILL_DRAWING;
+	fake_maps++;
+	map->pData = res;
+	map->RowPitch = sizeof(int);
+	return S_OK;
+}
+
+static void STDMETHODCALLTYPE fake_unmap(ID3D11DeviceContext *ctx, ID3D11Resource *res, UINT sub)
+{
+	(void)ctx;
+	(void)res;
+	(void)sub;
+	fake_unmaps++;
+}
+
+static void STDMETHODCALLTYPE fake_upload(ID3D11DeviceContext *ctx, ID3D11Resource *dst, UINT sub, const D3D11_BOX *box,
+					  const void *data, UINT row_pitch, UINT depth_pitch)
+{
+	(void)ctx;
+	(void)sub;
+	(void)box;
+	(void)row_pitch;
+	(void)depth_pitch;
+	*(int *)dst = *(const int *)data;
+	fake_uploads++;
+}
+
+/* A busy render GPU: pop must say "not ready" without waiting or touching the
+ * ring, which stays full until the copy is done. Needs no GPU. */
+static void busy_gpu_leaves_the_ring_alone(void **state)
+{
+	(void)state;
+	ID3D11DeviceContextVtbl vtbl = {
+		.CopyResource = fake_copy,
+		.Map = fake_map,
+		.Unmap = fake_unmap,
+		.UpdateSubresource = fake_upload,
+	};
+	ID3D11DeviceContext ctx = {.lpVtbl = &vtbl};
+	int slots[NVENC_D3D11_STAGING_SLOTS] = {0};
+	struct nvenc_d3d11_staging st = {.context = &ctx};
+	for (size_t i = 0; i < NVENC_D3D11_STAGING_SLOTS; i++)
+		st.slots[i].tex = (ID3D11Texture2D *)&slots[i];
+
+	int dst = -1;
+	int popped = 0;
+	fake_maps = fake_unmaps = fake_uploads = 0;
+	struct nvenc_d3d11_staging_slot out = {.pts = -1};
+	for (int frame = 0; frame < 10; frame++) {
+		while (!nvenc_d3d11_staging_full(&st)) {
+			int src = popped + (int)st.pending;
+			nvenc_d3d11_staging_push(&st, (ID3D11Texture2D *)&src, src * 2, (uint64_t)src + 1);
+		}
+
+		const struct nvenc_d3d11_staging before = st;
+		const int64_t last_pts = out.pts;
+		fake_busy = true;
+		for (int i = 0; i < 3; i++)
+			assert_int_equal(nvenc_d3d11_staging_pop(&st, &ctx, (ID3D11Texture2D *)&dst, &out), S_FALSE);
+		assert_memory_equal(&st, &before, sizeof(st));
+		assert_int_equal(out.pts, last_pts);
+		assert_int_equal(fake_maps, popped);
+		assert_int_equal(fake_uploads, popped);
+
+		fake_busy = false;
+		assert_int_equal(nvenc_d3d11_staging_pop(&st, &ctx, (ID3D11Texture2D *)&dst, &out), S_OK);
+		assert_int_equal(dst, popped);
+		assert_int_equal(out.pts, popped * 2);
+		assert_int_equal(out.fence, popped + 1);
+		popped++;
+		assert_int_equal(fake_unmaps, popped);
+		assert_false(nvenc_d3d11_staging_full(&st));
+	}
 }
 
 int main(void)
@@ -253,7 +335,8 @@ int main(void)
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(nv12_frame_survives),
 		cmocka_unit_test(p010_frame_survives),
-		cmocka_unit_test(busy_gpu_never_blocks_or_reorders),
+		cmocka_unit_test(ring_keeps_frames_in_order),
+		cmocka_unit_test(busy_gpu_leaves_the_ring_alone),
 	};
 	return cmocka_run_group_tests(tests, open_dxgi, close_dxgi);
 }
