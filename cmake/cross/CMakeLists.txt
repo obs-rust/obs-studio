@@ -94,7 +94,7 @@ function(_obs_cross_dependencies)
   set(prebuilt_destination "obs-deps-VERSION-ARCH")
   set(qt6_filename "${_qt_file}")
   set(qt6_destination "obs-deps-qt6-VERSION-ARCH")
-  if(OBS_CROSS_TIER2 AND NOT OBS_CROSS_TARGET STREQUAL "mac-arm64")
+  if(OBS_CROSS_TIER2 AND NOT OBS_CROSS_TARGET MATCHES "^mac-")
     _check_dependencies(prebuilt)
   else()
     _check_dependencies(prebuilt qt6)
@@ -403,6 +403,18 @@ if(OBS_CROSS_LINK)
   endif()
   _obs_cross_shared_libobs(libobs-cross-shared)
   target_link_libraries(libobs-cross-shared PRIVATE OBS::caption libobs-cross-generated)
+  if(OBS_CROSS_TARGET STREQUAL "mac-x64" AND NOT CMAKE_EXE_LINKER_FLAGS MATCHES "libclang_rt\\.osx\\.a")
+    # soldr ships compiler-rt (libclang_rt.osx.a) for darwin-arm64 only; provide
+    # __isPlatformVersionAtLeast in a tiny static archive so consumers such as
+    # the 6 VideoToolbox test_vt_* executables link cleanly without altering
+    # libobs.framework's own export surface.
+    add_library(obs-cross-darwin-x64-compat STATIC "${CMAKE_CURRENT_LIST_DIR}/darwin-x64-platform-version-shim.c")
+    set_target_properties(
+      obs-cross-darwin-x64-compat
+      PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED TRUE OBS_DISABLE_PCH TRUE OBS_DISABLE_UNITY_BUILD TRUE
+    )
+    target_link_libraries(libobs-cross-shared INTERFACE obs-cross-darwin-x64-compat)
+  endif()
   if(_host STREQUAL WINDOWS)
     target_link_libraries(libobs-cross-shared PRIVATE libobs-cross-obfuscate)
   endif()

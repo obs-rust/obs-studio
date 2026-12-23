@@ -1,0 +1,70 @@
+# Machine-readable macOS test execution tier manifest (Phase 3 Darling + KVM).
+#
+# Partition contract (strictly verified by ci/test_macos_execution_tiers.py):
+#   - tier1_darling is the default tier for EVERY CTest in
+#     ci/macos_tier2_registry.txt and EVERY Rust workspace test not listed in
+#     tier2_kvm or tier3_hosted_macos.
+#   - tier2_kvm lists ONLY explicit Darling-fallout tests executed in an
+#     ephemeral x86_64 macOS KVM guest (zackees/docker-mac-x64).
+#   - tier3_hosted_macos lists ONLY Apple-hardware / Apple-tooling / nightly
+#     surfaces that must stay on hosted Apple Silicon macOS runners.
+#   - Zero overlap between tiers and 100% partition coverage (zero silent drops).
+
+schema = 1
+
+[tier1_darling]
+default = true
+runner = "forge-darling"
+target = "x86_64-apple-darwin"
+ctest_registry = "ci/macos_tier2_registry.txt"
+parallel_jobs = 8
+rust_shard_size = 500
+shim = "ci/darling_obs_shim.c"
+description = "Default tier: all ci/macos_tier2_registry.txt CTests and Rust workspace tests not listed in tier2_kvm or tier3_hosted_macos."
+
+[tier2_kvm]
+runner = "forge-kvm"
+target = "x86_64-apple-darwin"
+image = "zackees/docker-mac-x64:latest"
+description = "Explicit Darling-fallout tests executed inside an ephemeral x86_64 macOS KVM guest."
+
+[[tier2_kvm.ctest]]
+name = "test_source_audio_input_steps"
+reason = "Darling audio/timing syscall fallout: requires real Darwin kernel scheduling and mach_timebase semantics under x86_64 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_source_audio_input_steps_rust"
+reason = "Darling audio/timing syscall fallout (Rust parity twin of test_source_audio_input_steps): requires real Darwin kernel semantics under x86_64 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_rtmps_cert_no_fallback"
+reason = "Darling Security/Keychain trust-store fallout: requires real Darwin TLS certificate verification behavior under x86_64 KVM."
+
+[tier3_hosted_macos]
+runner = "macos-26"
+target = "aarch64-apple-darwin"
+description = "Apple-only hardware, Swift/Metal, signing/notarization, arm64 app startup, and nightly ASan surfaces."
+
+[[tier3_hosted_macos.ctest]]
+name = "test_core_module_manifest_source"
+reason = "Configures and compiles a CMake fixture at test runtime (check_core_module_manifest_source.cmake); native-only residue (#5848)."
+
+[[tier3_hosted_macos.surfaces]]
+name = "libobs-metal"
+kind = "swift-metal"
+reason = "Swift 6 and Metal GPU rendering backend requires Apple Silicon Metal device and Swift Darwin runtime."
+
+[[tier3_hosted_macos.surfaces]]
+name = "macos-app-startup"
+kind = "arm64-app"
+reason = "End-to-end arm64 OBS.app bundle launch and GUI smoke requires native Apple Silicon macOS."
+
+[[tier3_hosted_macos.surfaces]]
+name = "macos-signing-notarization"
+kind = "release"
+reason = "Apple Developer ID codesigning and notarization require Apple toolchain and hosted macOS secrets."
+
+[[tier3_hosted_macos.surfaces]]
+name = "rust-tier2-macos-asan"
+kind = "nightly-asan"
+reason = "Nightly per-target ASan suite runs natively on macOS 26 (soldr LLVM 21 cross ASan deadlocks in AsanInitFromRtl; forge-ci/soldr#4291)."

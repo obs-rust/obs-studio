@@ -198,9 +198,10 @@ class ArtifactTest(unittest.TestCase):
 
 class SignatureTest(unittest.TestCase):
     @staticmethod
-    def signed_image():
+    def signed_image(arch: str = "arm64"):
+        cpu = artifact.CPU_TYPES[arch]
         image = bytearray(4096)
-        struct.pack_into("<8I", image, 0, 0xFEEDFACF, 0x100000C, 0, 2, 1, 16, 0, 0)
+        struct.pack_into("<8I", image, 0, 0xFEEDFACF, cpu, 0, 2, 1, 16, 0, 0)
         directory_length = 44 + 32
         signature_length = 20 + directory_length
         struct.pack_into("<4I", image, 32, 0x1D, 16, len(image), signature_length)
@@ -225,6 +226,17 @@ class SignatureTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "not an arm64"):
                 artifact.verify_macho(path)
 
+    def test_signature_verifies_x86_64_images_and_rejects_wrong_arch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "test-x64"
+            path.write_bytes(self.signed_image("x86_64"))
+            artifact.verify_macho(path, arch="x86_64")
+            with self.assertRaisesRegex(ValueError, "not an arm64"):
+                artifact.verify_macho(path, arch="arm64")
+            path.write_bytes(self.signed_image("arm64"))
+            with self.assertRaisesRegex(ValueError, "not an x86_64"):
+                artifact.verify_macho(path, arch="x86_64")
+
     def test_unsigned_image_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "test"
@@ -233,6 +245,121 @@ class SignatureTest(unittest.TestCase):
             path.write_bytes(data)
             with self.assertRaisesRegex(ValueError, "missing arm64 code signature"):
                 artifact.verify_macho(path)
+
+
+class X86DarlingTest(unittest.TestCase):
+    def test_x86_64_build_and_doctest_environment_sets_deployment_target_and_adhoc_codesign(self):
+        arm_env = artifact.build_environment({"EXISTING": "1"}, "aarch64-apple-darwin")
+        self.assertNotIn("MACOSX_DEPLOYMENT_TARGET", arm_env)
+        self.assertNotIn("CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS", arm_env)
+
+        x64_env = artifact.build_environment({"CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS": "-C opt-level=2"},
+                                             "x86_64-apple-darwin")
+        self.assertEqual(x64_env["MACOSX_DEPLOYMENT_TARGET"], "13.0")
+        self.assertIn("-C opt-level=2", x64_env["CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS"])
+        self.assertIn("-C link-arg=-Wl,-adhoc_codesign", x64_env["CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS"])
+
+        with mock.patch.object(artifact.subprocess, "run",
+                               return_value=subprocess.CompletedProcess([], 0, "/soldr/x64-clang\n")) as run:
+            doc_env = artifact.doctest_environment(Path("/src"), Path("/bundle"), {}, target="x86_64-apple-darwin")
+        self.assertEqual(run.call_args.args[0], ["soldr", "cc", "--target", "x86_64-apple-darwin", "--print-linker"])
+        self.assertEqual(doc_env["MACOSX_DEPLOYMENT_TARGET"], "13.0")
+        self.assertEqual(doc_env["OBS_MACOS_DOCTEST_TARGET"], "x86_64-apple-darwin")
+        self.assertIn("link-arg=-Wl,-adhoc_codesign", doc_env["RUSTDOCFLAGS"])
+
+    def test_x86_64_collect_and_capture_doctest_verify_x86_64_macho(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            package = root / "rust/example"
+            package.mkdir(parents=True)
+            binary = root / "target/x86_64-apple-darwin/debug/test-example"
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(SignatureTest.signed_image("x86_64"))
+            meta = {"packages": [{"id": "example-id", "name": "example", "version": "1.0.0",
+                    "manifest_path": str(package / "Cargo.toml"), "authors": []}]}
+            events = [
+                {"reason": "compiler-artifact", "package_id": "example-id", "executable": str(binary),
+                 "profile": {"test": True}, "target": {"name": "suite", "kind": ["test"], "crate_types": ["bin"]}},
+                {"reason": "build-finished", "success": True},
+            ]
+            bundle = root / "bundle"
+            manifest = artifact.collect(meta, events, root, bundle, [], target="x86_64-apple-darwin")
+            self.assertEqual(manifest["target"], "x86_64-apple-darwin")
+            entry = artifact.capture_doctest(binary, [], root, bundle, package,
+                                             {"CARGO_PKG_NAME": "example"}, target="x86_64-apple-darwin")
+            self.assertEqual(entry["package"], "example")
+
+    def test_ensure_darling_prefix_maps_root_to_volumes_systemroot(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            root = base / "workspace"
+            root.mkdir()
+            prefix = base / "darling-prefix"
+            returned = artifact.ensure_darling_prefix(root, prefix)
+            self.assertEqual(returned, prefix)
+            link = prefix / root.resolve().relative_to("/")
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(Path(os.readlink(link)), Path("/Volumes/SystemRoot") / root.resolve().relative_to("/"))
+            # Idempotent on repeated calls.
+            artifact.ensure_darling_prefix(root, prefix)
+
+    def test_shard_test_names_groups_by_prefix_and_bounds_shard_size(self):
+        names = [f"alpha::case_{i}" for i in range(7)] + [f"beta::case_{i}" for i in range(4)] + ["gamma::only"]
+        shards = artifact.shard_test_names(names, shard_size=4)
+        self.assertTrue(all(1 <= len(shard) <= 4 for shard in shards))
+        flattened = [item for shard in shards for item in shard]
+        self.assertEqual(sorted(flattened), sorted(names))
+        self.assertEqual(len(flattened), len(set(flattened)))
+        self.assertEqual(artifact.shard_test_names(["a", "b"], shard_size=5), [["a", "b"]])
+
+    def test_darling_execute_shards_large_binary_and_propagates_env(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            root = base / "src"
+            (root / "rust/obs-core").mkdir(parents=True)
+            binary = root / "target/x86_64-apple-darwin/debug/deps/obs_tests_core"
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(SignatureTest.signed_image("x86_64"))
+            manifest = root / "manifest.json"
+            manifest.write_text(json.dumps({
+                "version": 1,
+                "target": "x86_64-apple-darwin",
+                "build_root": str(root),
+                "doctests_complete": True,
+                "files": {"target/x86_64-apple-darwin/debug/deps/obs_tests_core":
+                          hashlib.sha256(binary.read_bytes()).hexdigest()},
+                "tests": [{
+                    "package": "obs-core",
+                    "binary": "target/x86_64-apple-darwin/debug/deps/obs_tests_core",
+                    "cwd": "rust/obs-core",
+                    "env": {"CARGO_MANIFEST_DIR": "{root}/rust/obs-core", "OBS_FLAG": "yes"},
+                    "args": [],
+                }],
+            }))
+            prefix = base / "prefix"
+            listed = "\n".join(f"mod_{i // 3}::test_{i}: test" for i in range(10)) + "\n10 tests, 0 benchmarks\n"
+            calls: list[tuple[list[str], dict]] = []
+
+            def fake_run(cmd, **kwargs):
+                calls.append((cmd, kwargs))
+                if "--list" in cmd[-1]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=listed, stderr="")
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with mock.patch.object(artifact.subprocess, "run", side_effect=fake_run):
+                rc = artifact.execute(manifest, root, target="x86_64-apple-darwin",
+                                      darling=True, shard_size=4, darling_prefix=prefix)
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(calls), 4)  # 1 --list + 3 shards (4 + 4 + 2)
+            for cmd, kwargs in calls:
+                self.assertEqual(cmd[:4], ["darling", "shell", "sh", "-c"])
+                self.assertEqual(kwargs["env"]["DARLINGPREFIX"], str(prefix))
+                self.assertIn(f"CARGO_MANIFEST_DIR={root / 'rust/obs-core'}", cmd[4])
+                self.assertIn("OBS_FLAG=yes", cmd[4])
+            shard_scripts = [cmd[4] for cmd, _ in calls[1:]]
+            self.assertTrue(all("--exact" in script for script in shard_scripts))
+            for i in range(10):
+                self.assertEqual(sum(f"mod_{i // 3}::test_{i}" in script for script in shard_scripts), 1)
 
 
 class WorkflowTest(unittest.TestCase):
