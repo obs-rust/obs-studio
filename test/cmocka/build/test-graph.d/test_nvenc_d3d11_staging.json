@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_nvenc_d3d11_staging": {
+      "sources": [
+        "test/cmocka/test_nvenc_d3d11_staging.c"
+      ],
+      "includes": [
+        "."
+      ],
+      "watch_inputs": [
+        "plugins/obs-nvenc/nvenc-d3d11-staging.h"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka",
+        "d3d11",
+        "dxgi"
+      ],
+      "requires": "OS_WINDOWS"
+    }
+  },
+  "tests": {
+    "test_nvenc_d3d11_staging": {
+      "target": "test_nvenc_d3d11_staging",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 60
+    }
+  }
+}
