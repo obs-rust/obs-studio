@@ -74,7 +74,8 @@ void SyncCombo(QComboBox *combo, const std::vector<ComboItem> &items, int index)
 	}
 	bool same = combo->count() == static_cast<int>(items.size());
 	for (int i = 0; same && i < combo->count(); i++) {
-		same = combo->itemText(i) == items[i].label && combo->itemData(i).toString() == items[i].data;
+		const auto &item = items[static_cast<std::size_t>(i)];
+		same = combo->itemText(i) == item.label && combo->itemData(i).toString() == item.data;
 	}
 	if (!same) {
 		combo->clear();
