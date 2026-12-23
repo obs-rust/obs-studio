@@ -3223,7 +3223,11 @@ jobs:
 
       - name: Run Clippy 📎
         if: github.event_name != 'merge_group'
-        run: soldr cargo clippy --locked --workspace --all-targets -- -D warnings
+        # Work around #7575 (#7589): soldr 0.9.69 writes unescaped Windows
+        # backslashes into `# env-dep:` lines on cache hits (obs_build /
+        # obs_gpu_status `.d` parse failure). Retry once uncached only on
+        # that exact error; remove once soldr >= 0.9.70 is pinned.
+        run: uv run --no-project ci/windows_clippy_retry.py -- soldr cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Check Formatting 🎨
         run: soldr cargo fmt --all --check
@@ -4427,7 +4431,9 @@ jobs:
     timeout-minutes: 30
     name: Rust Tier 2 CTest (macos-26)
     runs-on: macos-26
-    needs: [check-event, ci-mode, rust-tier2-macos-build]
+    # Serialize after rust-tier2-macos so Tier 2 macOS jobs share one macos-26
+    # slot instead of starving hosted macOS arm64 concurrency (#6073, #7587).
+    needs: [check-event, ci-mode, rust-tier2-macos-build, rust-tier2-macos]
     if: ${{ always() && !cancelled() && needs.rust-tier2-macos-build.result == 'success' && github.event_name != 'merge_group' && github.event_name != 'pull_request' }}
     env:
       COMMON_PARENT: ${{ needs.rust-tier2-macos-build.outputs.common-parent }}
@@ -4533,8 +4539,9 @@ jobs:
     timeout-minutes: 45
     name: Rust Tier 2 ASan (macos-26)
     runs-on: macos-26
-    # Starts with Fast Gate (#2985), like the other platform lanes.
-    needs: [check-event, ci-mode]
+    # Serialize after rust-tier2-macos-ctest to stay under the 5-runner hosted
+    # macos-26 concurrency cap during full nightly runs (#6073, #7587).
+    needs: [check-event, ci-mode, rust-tier2-macos-ctest]
     # Only the platforms the change touches (#436); Linux Tier 2 always runs
     # (rust-linux-tier2).
     if: ${{ always() && !cancelled() && github.event_name == 'schedule' && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' && needs.check-event.outputs.macos == 'true' }}
