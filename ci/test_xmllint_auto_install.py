@@ -8,7 +8,8 @@ fall back to unattested slow-path PR CI.
 
 from __future__ import annotations
 
-import importlib.util
+import contextlib
+import io
 import os
 import sys
 import tempfile
@@ -18,17 +19,7 @@ from unittest import mock
 
 import client_checks
 
-ROOT = Path(__file__).resolve().parent.parent
-QT_XML_PATH = ROOT / "ci" / "qt_xml_validate.py"
-
-
-def _load(name: str, path: Path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
+from client_checks import qt_xml_validate as qt_xml
 
 
 class XmllintAutoInstallTest(unittest.TestCase):
@@ -40,6 +31,9 @@ class XmllintAutoInstallTest(unittest.TestCase):
         self.home = Path(self.tmp.name) / "home"
         self.home.mkdir()
         self.calls = Path(self.tmp.name) / "calls.txt"
+        self.keg = Path(self.tmp.name) / "opt/libxml2/bin/xmllint"
+        self.enterContext(mock.patch.dict(os.environ, {"PATH": str(self.bin), "HOME": str(self.home)}, clear=True))
+        self.enterContext(mock.patch.object(qt_xml, "_EXTRA_XMLLINT_CANDIDATES", (str(self.keg),)))
 
     def _stub_installer(self, name: str, target_xmllint: Path) -> Path:
         script = self.bin / name
@@ -57,30 +51,49 @@ class XmllintAutoInstallTest(unittest.TestCase):
         return script
 
     def test_ensure_xmllint_installs_via_nix_when_absent(self) -> None:
-        qt_xml = _load("qt_xml_validate_nix_test", QT_XML_PATH)
-        nix_profile_bin = self.home / ".nix-profile" / "bin"
-        self._stub_installer("nix", nix_profile_bin / "xmllint")
-        env = {"PATH": str(self.bin), "HOME": str(self.home)}
-        with mock.patch.dict(os.environ, env, clear=True):
-            found = qt_xml.ensure_xmllint()
-
-        self.assertIsNotNone(found, "ensure_xmllint() failed to install xmllint via nix")
-        self.assertEqual(Path(found).name, "xmllint")
+        profile = self.home / ".nix-profile/bin/xmllint"
+        self._stub_installer("nix", profile)
+        self.assertEqual(qt_xml.ensure_xmllint(), str(profile))
         self.assertTrue(self.calls.is_file(), "nix was never invoked")
         logged = self.calls.read_text(encoding="utf-8")
         self.assertIn("libxml2", logged)
 
     def test_ensure_xmllint_installs_via_brew_when_absent(self) -> None:
-        qt_xml = _load("qt_xml_validate_brew_test", QT_XML_PATH)
-        self._stub_installer("brew", self.bin / "xmllint")
-        env = {"PATH": str(self.bin), "HOME": str(self.home)}
-        with mock.patch.dict(os.environ, env, clear=True):
-            found = qt_xml.ensure_xmllint()
+        self._stub_installer("brew", self.keg)
+        self.assertEqual(qt_xml.ensure_xmllint(), str(self.keg))
+        self.assertEqual(self.calls.read_text().strip(), "install libxml2")
+        self.calls.unlink()
+        self.assertEqual(qt_xml.ensure_xmllint(), str(self.keg))
+        self.assertFalse(self.calls.exists(), "existing keg should not be reinstalled")
 
-        self.assertIsNotNone(found, "ensure_xmllint() failed to install xmllint via brew")
-        self.assertEqual(Path(found).name, "xmllint")
-        self.assertTrue(self.calls.is_file(), "brew was never invoked")
-        self.assertIn("libxml2", self.calls.read_text(encoding="utf-8"))
+    def test_unusable_nix_does_not_mask_brew(self) -> None:
+        nix = self.bin / "nix"
+        nix.write_text("#!/bin/sh\nexit 1\n")
+        nix.chmod(0o755)
+        self._stub_installer("brew", self.keg)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(qt_xml.ensure_xmllint(), str(self.keg))
+        self.assertIn("via nix", output.getvalue())
+        self.assertNotIn("::error::", output.getvalue())
+
+    def test_pacman_never_refreshes_or_upgrades_on_failure(self) -> None:
+        pacman = self.bin / "pacman"
+        pacman.touch(mode=0o755)
+        with mock.patch.object(qt_xml.subprocess, "run", return_value=mock.Mock(returncode=1)) as run:
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertIsNone(qt_xml.ensure_xmllint())
+        run.assert_called_once_with(
+            ["sudo", "-n", str(pacman), "-S", "--needed", "--noconfirm", "libxml2"], check=False
+        )
+        self.assertIn("pacman", output.getvalue())
+
+    def test_failed_resolution_stops_before_version_probes(self) -> None:
+        with mock.patch.object(qt_xml, "ensure_xmllint", return_value=None), mock.patch.object(
+            client_checks.subprocess, "run"
+        ) as run:
+            with self.assertRaisesRegex(FileNotFoundError, "xmllint"):
+                client_checks.tool_versions(swift=False)
+        run.assert_not_called()
 
     def test_client_checks_tool_versions_resolves_xmllint_via_ensure_xmllint(self) -> None:
         alt_dir = Path(self.tmp.name) / "alt-bin"
