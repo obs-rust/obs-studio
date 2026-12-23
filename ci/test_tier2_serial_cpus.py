@@ -203,6 +203,25 @@ class SerialRunTest(unittest.TestCase):
         self.assertIn("boom-marker", logs)
         self.assertIn("FAIL", result.stdout)
 
+    def test_field_order_failure_prints_full_original_run(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        payload = "[ RUN ] yadif_2x_top_first\nsequence: 0 1 5 7\noutput=87 unrecognised=25 shown=48 skipped=20 hold=1 backwards=0 lag=2 drop=3\n[ FAILED ] yadif_2x_top_first\n" + "later passing case\n" * 80
+        for outcome in ("failure", "timeout", "pass"):
+            with self.subTest(outcome=outcome):
+                command = [sys.executable, "-c", "import sys, time; sys.stdout.write(" + repr(payload) + "); sys.stdout.flush(); " + ("time.sleep(30)" if outcome == "timeout" else "sys.exit(" + ("3" if outcome == "failure" else "0") + ")")]
+                data = registry([command])
+                data["tests"][0]["name"] = "test_deinterlace_2x_field_order_50i_into_50"
+                reg = tmp / "registry.json"
+                reg.write_text(json.dumps(data), encoding="utf-8")
+                result = runner("run", str(reg), "--cpus", ",".join(map(str, self.pins(tmp, 1)[0])), "--log-dir", str(tmp / "logs"), "--timeout", "1")
+                self.assertEqual(result.returncode, 0 if outcome == "pass" else 1)
+                self.assertEqual((tmp / "logs" / (data["tests"][0]["name"] + ".log")).read_text(), payload)
+                if outcome == "pass":
+                    self.assertNotIn("sequence:", result.stdout)
+                else:
+                    self.assertIn(payload, result.stdout)
+                    self.assertIn("timeout" if outcome == "timeout" else "exit 3", result.stdout)
+
     def test_more_tests_than_cpu_pairs_is_refused(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (tmp / "registry.json").write_text(
