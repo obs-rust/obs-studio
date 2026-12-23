@@ -44,12 +44,13 @@ typedef struct pa_source_info pa_source_info;
 typedef struct pa_server_info {
 	const char *user_name;
 	const char *host_name;
-	const char *server_name;
 	const char *server_version;
+	const char *server_name;
+	pa_sample_spec sample_spec;
 	const char *default_sink_name;
 	const char *default_source_name;
 	uint32_t cookie;
-	pa_sample_spec sample_spec;
+	pa_channel_map channel_map;
 } pa_server_info;
 
 typedef void (*pa_sink_info_cb_t)(pa_context *c, const pa_sink_info *i, int eol, void *userdata);

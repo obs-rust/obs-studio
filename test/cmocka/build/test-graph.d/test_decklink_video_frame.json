@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_decklink_video_frame": {
+      "sources": [
+        "test/cmocka/test_decklink_video_frame.cpp",
+        "plugins/decklink/OBSVideoFrame.cpp.hpp"
+      ],
+      "cpp_standard": "17",
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_DECKLINK"
+        ]
+      },
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Decklink::SDK",
+        "OBS::native-test-cmocka"
+      ],
+      "watch_inputs": [
+        "plugins/decklink"
+      ]
+    }
+  },
+  "tests": {
+    "test_decklink_video_frame": {
+      "target": "test_decklink_video_frame",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 60
+    }
+  }
+}

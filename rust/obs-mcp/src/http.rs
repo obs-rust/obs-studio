@@ -206,6 +206,33 @@ impl HttpServer {
         format!("http://127.0.0.1:{}/mcp", self.addr.port())
     }
 
+    /// Serves HTTP requests until `stop` is signaled, blocking on OS readiness
+    /// with zero idle timer wakeups (#7444).
+    ///
+    /// # Errors
+    /// Returns listener or OS wait errors.
+    pub fn run_until(
+        self,
+        stop: &platform::StopSignal,
+        mut factory: impl FnMut() -> Server,
+    ) -> io::Result<()> {
+        let mut server = factory();
+        while !stop.is_stopped() {
+            match self.listener.accept() {
+                Ok((stream, _)) => {
+                    let _ = self.handle_connection(stream, &mut server);
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    if !platform::wait_tcp_accept(&self.listener, stop)? {
+                        break;
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
     /// Serves HTTP requests until `stop` becomes true.
     ///
     /// # Errors

@@ -705,3 +705,175 @@ fn linux_backend_degrades_cleanly_in_flatpak_pid_namespace() {
     assert_eq!(frame.gpus[0].engines.video_decode, Some(17));
     assert!(frame.gpus[0].top_processes.is_empty());
 }
+
+#[test]
+fn linux_backend_nvidia_only_skips_fdinfo_scan() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use obs_gpu_status::backend::{GpuRole, GpuTelemetryBackend};
+    use obs_gpu_status::fdinfo::FdinfoProcessSnapshot;
+    use obs_gpu_status::linux_model::{LinuxNvmlSample, LinuxPlatformProbe, LinuxTelemetryBackend};
+    use obs_gpu_status::nvml::NvmlMemoryInfo;
+    use obs_gpu_status::{AmdGpuMetrics, DrmCardInfo, GpuDevice, RenderHint, Vendor};
+
+    struct NvidiaOnlyProbe {
+        fdinfo_calls: Arc<AtomicUsize>,
+    }
+    impl LinuxPlatformProbe for NvidiaOnlyProbe {
+        fn detect_drm_cards(&mut self) -> Vec<DrmCardInfo> {
+            vec![DrmCardInfo {
+                card_index: 0,
+                pci: Some(BUS_ID.into()),
+                vendor: Vendor::Nvidia,
+                device_id: Some("2504".into()),
+                render_node: true,
+                role: GpuRole::Discrete,
+                vram_total_bytes: None,
+                vram_used_bytes: None,
+                is_runtime_suspended: false,
+            }]
+        }
+        fn extra_nvidia_devices(&mut self) -> Vec<GpuDevice> {
+            Vec::new()
+        }
+        fn resolve_adapter(&self, _hint: RenderHint<'_>) -> RenderAdapter {
+            pci(BUS_ID)
+        }
+        fn amdgpu_metrics(&mut self, _pci: &str) -> Option<AmdGpuMetrics> {
+            None
+        }
+        fn amdgpu_busy(&mut self, _pci: &str) -> Utilization {
+            Utilization::Unavailable
+        }
+        fn nvml_sample(
+            &mut self,
+            _pci: &str,
+            _self_pid: u32,
+            _skip_host_pids: bool,
+        ) -> Option<LinuxNvmlSample> {
+            Some(LinuxNvmlSample {
+                whole: Some(25),
+                encoder: Some(10),
+                decoder: Some(5),
+                memory: Some(NvmlMemoryInfo {
+                    total_bytes: 8_000_000_000,
+                    used_bytes: 2_000_000_000,
+                    free_bytes: 6_000_000_000,
+                }),
+                obs_percent: Some(12),
+                running_processes: Vec::new(),
+            })
+        }
+        fn intel_pmu_utilization(&mut self, _pci: &str) -> Option<Utilization> {
+            None
+        }
+        fn read_fdinfo_processes(&mut self) -> (u64, Vec<FdinfoProcessSnapshot>, bool) {
+            self.fdinfo_calls.fetch_add(1, Ordering::Relaxed);
+            (1_000_000_000, Vec::new(), true)
+        }
+        fn is_pid_namespaced(&self) -> bool {
+            false
+        }
+        fn self_pid(&self) -> u32 {
+            42
+        }
+        fn process_name(&mut self, _pid: u32) -> Option<String> {
+            None
+        }
+    }
+
+    let fdinfo_calls = Arc::new(AtomicUsize::new(0));
+    let mut backend = LinuxTelemetryBackend::new(NvidiaOnlyProbe {
+        fdinfo_calls: Arc::clone(&fdinfo_calls),
+    });
+    for _ in 0..3 {
+        let frame = backend.sample(&pci(BUS_ID));
+        assert_eq!(frame.gpus.len(), 1);
+        assert_eq!(frame.gpus[0].utilization, Utilization::Percent(25));
+    }
+    assert_eq!(
+        fdinfo_calls.load(Ordering::Relaxed),
+        0,
+        "NVIDIA-only hosts must never invoke read_fdinfo_processes()"
+    );
+}
+
+#[test]
+fn linux_backend_suspended_amd_card_skips_fdinfo_scan() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use obs_gpu_status::backend::{GpuRole, GpuTelemetryBackend};
+    use obs_gpu_status::fdinfo::FdinfoProcessSnapshot;
+    use obs_gpu_status::linux_model::{LinuxNvmlSample, LinuxPlatformProbe, LinuxTelemetryBackend};
+    use obs_gpu_status::{AmdGpuMetrics, DrmCardInfo, GpuDevice, RenderHint, Vendor};
+
+    struct SuspendedAmdProbe {
+        fdinfo_calls: Arc<AtomicUsize>,
+    }
+    impl LinuxPlatformProbe for SuspendedAmdProbe {
+        fn detect_drm_cards(&mut self) -> Vec<DrmCardInfo> {
+            vec![DrmCardInfo {
+                card_index: 0,
+                pci: Some(BUS_ID.into()),
+                vendor: Vendor::Amd,
+                device_id: Some("73df".into()),
+                render_node: true,
+                role: GpuRole::Discrete,
+                vram_total_bytes: None,
+                vram_used_bytes: None,
+                is_runtime_suspended: true,
+            }]
+        }
+        fn extra_nvidia_devices(&mut self) -> Vec<GpuDevice> {
+            Vec::new()
+        }
+        fn resolve_adapter(&self, _hint: RenderHint<'_>) -> RenderAdapter {
+            pci(BUS_ID)
+        }
+        fn amdgpu_metrics(&mut self, _pci: &str) -> Option<AmdGpuMetrics> {
+            None
+        }
+        fn amdgpu_busy(&mut self, _pci: &str) -> Utilization {
+            Utilization::Unavailable
+        }
+        fn nvml_sample(
+            &mut self,
+            _pci: &str,
+            _self_pid: u32,
+            _skip_host_pids: bool,
+        ) -> Option<LinuxNvmlSample> {
+            None
+        }
+        fn intel_pmu_utilization(&mut self, _pci: &str) -> Option<Utilization> {
+            None
+        }
+        fn read_fdinfo_processes(&mut self) -> (u64, Vec<FdinfoProcessSnapshot>, bool) {
+            self.fdinfo_calls.fetch_add(1, Ordering::Relaxed);
+            (1_000_000_000, Vec::new(), true)
+        }
+        fn is_pid_namespaced(&self) -> bool {
+            false
+        }
+        fn self_pid(&self) -> u32 {
+            42
+        }
+        fn process_name(&mut self, _pid: u32) -> Option<String> {
+            None
+        }
+    }
+
+    let fdinfo_calls = Arc::new(AtomicUsize::new(0));
+    let mut backend = LinuxTelemetryBackend::new(SuspendedAmdProbe {
+        fdinfo_calls: Arc::clone(&fdinfo_calls),
+    });
+    let frame = backend.sample(&pci(BUS_ID));
+    assert_eq!(frame.gpus[0].utilization, Utilization::Percent(0));
+    assert_eq!(frame.gpus[0].backend_tag, "amdgpu-suspended");
+    assert_eq!(
+        fdinfo_calls.load(Ordering::Relaxed),
+        0,
+        "runtime-suspended AMD cards must not trigger read_fdinfo_processes()"
+    );
+}

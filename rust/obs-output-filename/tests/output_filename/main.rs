@@ -4,5 +4,6 @@
 //! `test/cmocka/test_output_filename_reserve.c` in the same order; the C
 //! tests stay unchanged and are the Tier 2 check.
 
+mod fault;
 mod format;
 mod reserve;

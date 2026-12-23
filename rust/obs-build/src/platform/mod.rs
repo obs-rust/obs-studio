@@ -961,6 +961,7 @@ pub fn native_test_facts(
         ("HAVE_V4L2_UDEV_SDK".into(), false),
         ("HAVE_FREETYPE_PLATFORM_SDK".into(), false),
         ("HAVE_OBS_TEXT_FREETYPE2".into(), false),
+        ("HAVE_OBS_DECKLINK".into(), false),
         ("HAVE_FREETYPE_FILE_SDK".into(), false),
         // The compatibility builder does not build the Linux capture plugin.
         ("HAVE_LINUX_CAPTURE".into(), false),

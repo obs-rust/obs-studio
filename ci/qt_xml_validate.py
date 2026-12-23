@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -35,6 +37,79 @@ ADVISORY = 'never'
 XMMLINT_PACKAGE = 'libxml2-utils'
 DEFAULT_SCHEMA = 'frontend/forms/XML-Schema-Qt5.15.xsd'
 _STRIPPED = str.maketrans('', '', "[]'\"")
+_EXTRA_XMLLINT_CANDIDATES = (
+    '/opt/homebrew/opt/libxml2/bin/xmllint',
+    '/usr/local/opt/libxml2/bin/xmllint',
+)
+
+
+def _find_xmllint() -> str | None:
+    """Locate `xmllint` on `PATH` or in standard Nix/Homebrew install directories."""
+
+    found = shutil.which('xmllint')
+    if found:
+        return found
+    home = os.environ.get('HOME')
+    candidates: list[Path] = []
+    if home:
+        candidates.append(Path(home) / '.nix-profile' / 'bin' / 'xmllint')
+    candidates.extend(Path(p) for p in _EXTRA_XMLLINT_CANDIDATES)
+    for candidate in candidates:
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def _install_with_nix(nix: str) -> bool:
+    print('::group::Installing libxml2.bin via nix', flush=True)
+    try:
+        res = subprocess.run([nix, 'profile', 'add', 'nixpkgs#libxml2.bin'], check=False)
+        if res.returncode != 0:
+            res = subprocess.run([nix, 'profile', 'install', 'nixpkgs#libxml2.bin'], check=False)
+    finally:
+        print('::endgroup::', flush=True)
+    return res.returncode == 0
+
+
+def _install_with_apt(apt_get: str) -> bool:
+    print(f'::group::Installing {XMMLINT_PACKAGE}', flush=True)
+    try:
+        subprocess.run(['sudo', apt_get, '-qq', 'update'], check=False)
+        res = subprocess.run(
+            ['sudo', apt_get, 'install', '--no-install-recommends', '-y', XMMLINT_PACKAGE],
+            check=False,
+        )
+    finally:
+        print('::endgroup::', flush=True)
+    return res.returncode == 0
+
+
+def _install_with_brew(brew: str) -> bool:
+    print('::group::Installing libxml2 via Homebrew', flush=True)
+    try:
+        res = subprocess.run([brew, 'install', 'libxml2'], check=False)
+    finally:
+        print('::endgroup::', flush=True)
+    return res.returncode == 0
+
+
+def _install_with_dnf(dnf: str) -> bool:
+    print('::group::Installing libxml2 via dnf', flush=True)
+    try:
+        res = subprocess.run(['sudo', '-n', dnf, 'install', '-y', 'libxml2'], check=False)
+    finally:
+        print('::endgroup::', flush=True)
+    return res.returncode == 0
+
+
+def _install_with_pacman(pacman: str) -> bool:
+    print('::group::Installing libxml2 via pacman', flush=True)
+    try:
+        # Refreshing the sync database without a full upgrade is unsupported on Arch.
+        res = subprocess.run(['sudo', '-n', pacman, '-S', '--needed', '--noconfirm', 'libxml2'], check=False)
+    finally:
+        print('::endgroup::', flush=True)
+    return res.returncode == 0
 
 
 def guard(notice: str) -> int:
@@ -60,38 +135,35 @@ def parse_changed_files(raw: str) -> list[str]:
 
 
 def ensure_xmllint() -> str | None:
-    """Return an `xmllint` path, installing the package on Linux when absent."""
+    """Return an `xmllint` path, installing the package automatically when absent."""
 
-    found = shutil.which('xmllint')
+    found = _find_xmllint()
     if found:
         return found
-    apt_get = shutil.which('apt-get')
-    if apt_get is None:
-        print(
-            '::error::xmllint is not installed and this runner has no apt-get',
-            flush=True,
-        )
-        return None
-    print(f'::group::Installing {XMMLINT_PACKAGE}', flush=True)
-    try:
-        subprocess.run(['sudo', apt_get, '-qq', 'update'], check=False)
-        installed = subprocess.run(
-            [
-                'sudo',
-                apt_get,
-                'install',
-                '--no-install-recommends',
-                '-y',
-                XMMLINT_PACKAGE,
-            ],
-            check=False,
-        )
-    finally:
-        print('::endgroup::', flush=True)
-    if installed.returncode != 0:
-        print(f'::error::could not install {XMMLINT_PACKAGE}', flush=True)
-        return None
-    return shutil.which('xmllint')
+    installers = (
+        ('nix', _install_with_nix),
+        ('apt-get', _install_with_apt),
+        ('brew', _install_with_brew),
+        ('dnf', _install_with_dnf),
+        ('pacman', _install_with_pacman),
+    )
+    for binary, install_fn in installers:
+        tool = shutil.which(binary)
+        if tool is None:
+            continue
+        try:
+            if install_fn(tool):
+                found = _find_xmllint()
+                if found:
+                    return found
+                reason = 'xmllint not found after installation'
+            else:
+                reason = 'installer failed'
+        except OSError as exc:
+            reason = str(exc)
+        print(f'::warning::could not install xmllint via {binary}: {reason}', flush=True)
+    print('::error::xmllint is required; install the libxml2 tools and put xmllint on PATH', flush=True)
+    return None
 
 
 def validate(changed_files: str, schema: str, fail_condition: str) -> int:
