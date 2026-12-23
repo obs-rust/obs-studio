@@ -368,6 +368,8 @@ class DarlingAndKvmTest(unittest.TestCase):
             scratch.mkdir()
             backing = recovery / "mac_hdd_ng.qcow2"
             backing.write_bytes(b"base")
+            (recovery / "Launch-penryn-avx2.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+            (recovery / "vm.state.zst").write_bytes(b"snap")
             with mock.patch.object(bundle.shutil, "which", return_value="/usr/bin/qemu-img"), \
                  mock.patch.object(bundle.subprocess, "run") as run:
                 scratch_dir, overlay = bundle.kvm_prepare_overlay(recovery, scratch, run_id="unit1")
@@ -380,6 +382,8 @@ class DarlingAndKvmTest(unittest.TestCase):
             docker_cmd = bundle.kvm_docker_run_command("obs-macos-kvm-unit1", overlay, recovery, scratch_dir)
             self.assertIn("--device=/dev/kvm:/dev/kvm", docker_cmd)
             self.assertIn(f"{recovery}:/opt/macos-recovery:ro", docker_cmd)
+            self.assertIn(f"{recovery / 'Launch-penryn-avx2.sh'}:/home/user/OSX-KVM/Launch.sh:ro", docker_cmd)
+            self.assertIn("INCOMING=exec:zstd -dc /opt/macos-recovery/vm.state.zst", docker_cmd)
             self.assertIn(f"{overlay}:/home/user/OSX-KVM/mac_hdd_ng.img", docker_cmd)
             self.assertEqual(docker_cmd[-1], bundle.DEFAULT_KVM_IMAGE)
 
@@ -411,12 +415,12 @@ class DarlingAndKvmTest(unittest.TestCase):
 
             def do_POST(self):
                 length = int(self.headers.get("Content-Length", "0"))
-                payload = json.loads(self.rfile.read(length).decode("utf-8"))
-                recorded["exec"].append(payload)
+                script = self.rfile.read(length).decode("utf-8")
+                recorded["exec"].append(script)
                 self.send_response(200)
-                self.send_header("Content-Type", "application/json")
+                self.send_header("X-Exit-Code", "0")
                 self.end_headers()
-                self.wfile.write(json.dumps({"exit_code": 0, "stdout": "PASS", "stderr": ""}).encode("utf-8"))
+                self.wfile.write(b"PASS\n")
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         port = server.server_address[1]
@@ -444,14 +448,15 @@ class DarlingAndKvmTest(unittest.TestCase):
                 for name in fallout:
                     self.assertIn(name, include_re)
                 self.assertEqual(len(recorded["put"]), 1)
-                self.assertEqual(recorded["put"][0][0], "/files/tmp/obs-kvm-payload.tar.gz")
+                self.assertEqual(recorded["put"][0][0], "/file/obs-kvm-payload.tar.gz")
                 self.assertGreater(recorded["put"][0][1], 0)
                 # 1 unpack + len(fallout) * 2 (OFF + ON)
                 self.assertEqual(len(recorded["exec"]), 1 + 2 * len(fallout))
-                self.assertIn("tar -xzf /tmp/obs-kvm-payload.tar.gz", recorded["exec"][0]["command"])
+                self.assertIn("tar -xzf /tmp/obs-kvm-payload.tar.gz", recorded["exec"][0])
                 test_execs = recorded["exec"][1:]
-                self.assertTrue(any("libobs-c-reference" in item["env"]["DYLD_FRAMEWORK_PATH"] for item in test_execs))
-                self.assertTrue(any("/libobs:" in item["env"]["DYLD_FRAMEWORK_PATH"] for item in test_execs))
+                self.assertTrue(any("libobs-c-reference" in script for script in test_execs))
+                self.assertTrue(any("/libobs:" in script for script in test_execs))
+                self.assertTrue(any("QT_PLUGIN_PATH=" in script for script in test_execs))
         finally:
             server.shutdown()
             server.server_close()

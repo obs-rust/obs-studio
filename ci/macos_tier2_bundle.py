@@ -42,8 +42,9 @@ ROOT = Path(__file__).resolve().parents[1]
 TIERS_MANIFEST = ROOT / "ci" / "macos_execution_tiers.toml"
 SUPPORTED_ARCHES = ("arm64", "x86_64")
 DEFAULT_DARLING_JOBS = 8
-DEFAULT_KVM_IMAGE = "zackees/docker-mac-x64:latest"
-DEFAULT_KVM_EXECD_PORT = 8080
+DEFAULT_KVM_IMAGE = "etasdemir/osx-container:ventura"
+DEFAULT_KVM_EXECD_PORT = 10022
+DEFAULT_KVM_HOST_PORT = 50922
 EXCLUDED_PARTS = {"CMakeFiles", "compiler-cache", "cargo", "corrosion", "_deps", "obs-preflight-cargo", "soldr-tools",
                   "modules-cache", "module-cache", "toolchain-wrappers"}
 EXCLUDED_SUFFIXES = (".o", ".a", ".obj", ".pcm", ".swiftmodule", ".pch", ".gch")
@@ -323,7 +324,7 @@ class MacExecdClient:
     def __init__(self, base_url: str) -> None:
         self.base_url = base_url.rstrip("/")
 
-    def wait_ready(self, *, timeout_s: float = 600.0, poll_s: float = 2.0) -> None:
+    def wait_ready(self, *, timeout_s: float = 180.0, poll_s: float = 0.5) -> None:
         deadline = time.monotonic() + timeout_s
         last_error = "no response"
         while time.monotonic() < deadline:
@@ -336,33 +337,38 @@ class MacExecdClient:
             time.sleep(poll_s)
         raise TimeoutError(f"mac-execd at {self.base_url} did not become ready within {timeout_s}s: {last_error}")
 
-    def upload(self, remote_path: str, payload: bytes, *, timeout_s: float = 120.0) -> None:
-        quoted = urllib.parse.quote(remote_path.lstrip("/"), safe="/")
+    def upload(self, name: str, payload: bytes, *, timeout_s: float = 120.0) -> None:
+        quoted = urllib.parse.quote(name.lstrip("/"), safe="")
         request = urllib.request.Request(
-            f"{self.base_url}/files/{quoted}",
+            f"{self.base_url}/file/{quoted}",
             data=payload,
             method="PUT",
             headers={"Content-Type": "application/octet-stream"},
         )
         with urllib.request.urlopen(request, timeout=timeout_s) as response:
             if response.status not in (200, 201, 204):
-                raise RuntimeError(f"mac-execd PUT {remote_path} failed with HTTP {response.status}")
+                raise RuntimeError(f"mac-execd PUT /file/{name} failed with HTTP {response.status}")
 
     def exec(self, command: str, *, env: dict[str, str] | None = None,
              cwd: str = "/tmp", timeout: int = int(TEST_TIMEOUT_SECONDS)) -> dict:
-        body = json.dumps({"command": command, "env": env or {}, "cwd": cwd, "timeout": timeout}).encode("utf-8")
+        prefix = f"cd {shlex.quote(cwd)} && "
+        if env:
+            exports = " ".join(f"{key}={shlex.quote(value)}" for key, value in sorted(env.items()))
+            script = f"{prefix}env {exports} /bin/sh -c {shlex.quote(command)}"
+        else:
+            script = f"{prefix}{command}"
         request = urllib.request.Request(
             f"{self.base_url}/exec",
-            data=body,
+            data=script.encode("utf-8"),
             method="POST",
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "text/plain; charset=utf-8"},
         )
         with urllib.request.urlopen(request, timeout=timeout + 30) as response:
-            result = json.loads(response.read().decode("utf-8"))
-        exit_code = result.get("exit_code", result.get("rc", result.get("returncode")))
-        if exit_code is None:
-            raise ValueError(f"mac-execd /exec response missing exit_code: {result}")
-        return {"exit_code": int(exit_code), "stdout": result.get("stdout", ""), "stderr": result.get("stderr", "")}
+            output = response.read().decode("utf-8", errors="replace")
+            header_code = response.headers.get("X-Exit-Code")
+        if header_code is None:
+            raise ValueError(f"mac-execd /exec response missing X-Exit-Code header: {output[:200]}")
+        return {"exit_code": int(header_code.strip()), "stdout": output, "stderr": ""}
 
 
 def kvm_backing_image(recovery_dir: Path) -> Path | None:
@@ -401,19 +407,24 @@ def kvm_prepare_overlay(recovery_dir: Path, scratch_mount: Path, *,
 
 def kvm_docker_run_command(name: str, overlay: Path, recovery_dir: Path, scratch_dir: Path, *,
                            image: str = DEFAULT_KVM_IMAGE, publish_host: str = "127.0.0.1",
-                           port: int = DEFAULT_KVM_EXECD_PORT) -> list[str]:
-    """Build the ephemeral `docker run -d` command for `zackees/docker-mac-x64`."""
-    return [
+                           port: int = DEFAULT_KVM_HOST_PORT) -> list[str]:
+    """Build the ephemeral `docker run -d` command for warm-snapshotted `docker-mac-x64`."""
+    cmd = [
         "docker", "run", "-d", "--name", name,
         "--device=/dev/kvm:/dev/kvm",
         "-p", f"{publish_host}:{port}:{DEFAULT_KVM_EXECD_PORT}",
-        "-e", "RAM=8", "-e", "CORES=2", "-e", "THREADS=4", "-e", "DISPLAY_MODE=none",
-        "-e", f"MAC_EXECD_PORT={DEFAULT_KVM_EXECD_PORT}",
+        "-e", "RAM=8", "-e", "CORES=4", "-e", "THREADS=8", "-e", "DISPLAY_MODE=none",
         "-v", f"{overlay}:/home/user/OSX-KVM/mac_hdd_ng.img",
         "-v", f"{recovery_dir}:/opt/macos-recovery:ro",
         "-v", f"{scratch_dir}:/work",
-        image,
     ]
+    launcher = recovery_dir / "Launch-penryn-avx2.sh"
+    if launcher.is_file():
+        cmd.extend(["-v", f"{launcher}:/home/user/OSX-KVM/Launch.sh:ro"])
+    if (recovery_dir / "vm.state.zst").is_file():
+        cmd.extend(["-e", "INCOMING=exec:zstd -dc /opt/macos-recovery/vm.state.zst"])
+    cmd.append(image)
+    return cmd
 
 
 def kvm_pack_fallout_payload(root: Path, work: Path, tests: list[dict]) -> bytes:
@@ -449,19 +460,21 @@ def _kvm_execute_fallout(client: MacExecdClient, root: Path, work: Path,
                          f"extra={sorted(planned_names - expected_names)}")
     guest_root = "/tmp/obs-kvm-bundle"
     payload = kvm_pack_fallout_payload(root, work, tests)
-    client.upload("/tmp/obs-kvm-payload.tar.gz", payload)
+    client.upload("obs-kvm-payload.tar.gz", payload)
     unpack = client.exec(f"rm -rf {guest_root} && mkdir -p {guest_root} && tar -xzf /tmp/obs-kvm-payload.tar.gz -C {guest_root}")
     if unpack["exit_code"] != 0:
         raise RuntimeError(f"failed to unpack KVM fallout payload: {unpack['stderr'] or unpack['stdout']}")
     libs, qt = dependency_roots(root)
     rel_libs = libs.relative_to(root).as_posix()
     rel_qt = qt.relative_to(root).as_posix()
+    rel_plugins = (qt.parent / "plugins").relative_to(root).as_posix()
     for variant in ("OFF", "ON"):
         rel_core = (work / ("libobs-c-reference" if variant == "OFF" else "libobs")).relative_to(root).as_posix()
         base_env = {
             "DYLD_LIBRARY_PATH": f"{guest_root}/{rel_libs}",
             "DYLD_FRAMEWORK_PATH": f"{guest_root}/{rel_core}:{guest_root}/{rel_qt}",
             "QT_QPA_PLATFORM": "offscreen",
+            "QT_PLUGIN_PATH": f"{guest_root}/{rel_plugins}",
         }
         print(f"== [{variant}] kvm fallout ({len(tests)} tests)", flush=True)
         for test in tests:
@@ -496,13 +509,22 @@ def run_kvm_suites(root: Path, work_name: str, *, tiers_path: Path = TIERS_MANIF
     run_id = uuid.uuid4().hex[:12]
     container = f"obs-macos-kvm-{run_id}"
     scratch_dir, overlay = kvm_prepare_overlay(rec_dir, scr_dir, image=kvm_image, run_id=run_id)
+    host_port = int(os.environ.get("OBS_KVM_HOST_PORT", str(DEFAULT_KVM_HOST_PORT)))
     try:
         subprocess.run(
             kvm_docker_run_command(container, overlay, rec_dir, scratch_dir,
-                                   image=kvm_image, publish_host=publish_host, port=DEFAULT_KVM_EXECD_PORT),
+                                   image=kvm_image, publish_host=publish_host, port=host_port),
             check=True,
         )
-        client = MacExecdClient(f"http://{publish_host}:{DEFAULT_KVM_EXECD_PORT}")
+        if (rec_dir / "vm.state.zst").is_file():
+            # Resumes snapshots saved after QEMU HMP `stop` (no-op if already running).
+            subprocess.run(
+                ["docker", "exec", container, "bash", "-c",
+                 "for _ in $(seq 1 60); do [ -S /home/user/OSX-KVM/monitor.sock ] && break; sleep 0.25; done; "
+                 "printf 'cont\\n' | socat - UNIX-CONNECT:/home/user/OSX-KVM/monitor.sock >/dev/null 2>&1 || true"],
+                check=False,
+            )
+        client = MacExecdClient(f"http://{publish_host}:{host_port}")
         client.wait_ready()
         _kvm_execute_fallout(client, root, work, tests, expected_names)
     finally:

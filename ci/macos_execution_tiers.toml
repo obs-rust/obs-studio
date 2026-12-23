@@ -25,20 +25,56 @@ description = "Default tier: all ci/macos_tier2_registry.txt CTests and Rust wor
 [tier2_kvm]
 runner = "forge-kvm"
 target = "x86_64-apple-darwin"
-image = "zackees/docker-mac-x64:latest"
-description = "Explicit Darling-fallout tests executed inside an ephemeral x86_64 macOS KVM guest."
+image = "etasdemir/osx-container:ventura"
+description = "Explicit Darling-fallout tests executed inside an ephemeral warm-snapshotted x86_64 macOS 13.0.1 Ventura Recovery KVM guest (zackees/docker-mac-x64)."
 
 [[tier2_kvm.ctest]]
 name = "test_source_audio_input_steps"
-reason = "Darling audio/timing syscall fallout: requires real Darwin kernel scheduling and mach_timebase semantics under x86_64 KVM."
+reason = "Darling libm sin() 1-ULP difference (0x3f7fffe7 vs 0x3f7fffe6); verified 22/22 pass ON+OFF inside Ventura 13.0.1 KVM."
 
 [[tier2_kvm.ctest]]
 name = "test_source_audio_input_steps_rust"
-reason = "Darling audio/timing syscall fallout (Rust parity twin of test_source_audio_input_steps): requires real Darwin kernel semantics under x86_64 KVM."
+reason = "Darling libm sin() 1-ULP difference (Rust parity twin of test_source_audio_input_steps); verified 22/22 pass inside Ventura 13.0.1 KVM."
 
 [[tier2_kvm.ctest]]
 name = "test_rtmps_cert_no_fallback"
-reason = "Darling Security/Keychain trust-store fallout: requires real Darwin TLS certificate verification behavior under x86_64 KVM."
+reason = "Darling Security.framework SecTrustCopyAnchorCertificates returns empty anchors; verified 7/7 pass ON+OFF inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_remux_queue_model"
+reason = "QtGui.framework references _OBJC_CLASS_$_MTLStageInputOutputDescriptor missing from Darling Metal; verified 7/7 pass with QT_QPA_PLATFORM=offscreen inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_settings_track_rows"
+reason = "QtGui.framework references _OBJC_CLASS_$_MTLStageInputOutputDescriptor missing from Darling Metal; verified 3/3 pass with QT_QPA_PLATFORM=offscreen inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_top_level_windows"
+reason = "QtGui.framework references _OBJC_CLASS_$_MTLStageInputOutputDescriptor missing from Darling Metal; verified 29/29 pass with QT_QPA_PLATFORM=offscreen inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_vt_callback_ownership"
+reason = "VideoToolbox / AudioUnit.framework missing in Darling (RC=134); verified 12/12 pass ON+OFF inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_vt_colour_dictionary"
+reason = "VideoToolbox / AudioUnit.framework missing in Darling (RC=134); verified 136/136 pass ON+OFF inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_vt_encoder_list_once"
+reason = "VideoToolbox / AudioUnit.framework missing in Darling (RC=134); verified pass ON+OFF inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_vt_missing_pixel_pool"
+reason = "VideoToolbox / AudioUnit.framework missing in Darling (RC=134); verified pass ON+OFF inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_vt_rate_limit_numbers"
+reason = "VideoToolbox / AudioUnit.framework missing in Darling (RC=134); verified 81/81 pass ON+OFF inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
+name = "test_vt_session_failure"
+reason = "VideoToolbox / AudioUnit.framework missing in Darling (RC=134); verified 9/9 pass ON+OFF inside Ventura 13.0.1 KVM."
 
 [tier3_hosted_macos]
 runner = "macos-26"
