@@ -20,6 +20,21 @@
 constexpr std::string_view kLegacyPluginInfoLink{"https://obsproject.com/go/legacy-plugin-locations"};
 
 namespace OBS {
+namespace {
+void addErrorDetails(QWidget *moduleText, QVBoxLayout *detailsLayout, const QString &error)
+{
+	if (error.isEmpty()) {
+		return;
+	}
+
+	auto errorLabel = new QLabel{error, moduleText};
+	errorLabel->setWordWrap(true);
+	errorLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	idian::Utils::addClass(errorLabel, "description");
+	detailsLayout->addWidget(errorLabel);
+}
+} // namespace
+
 InstalledPluginRow::InstalledPluginRow(QWidget *parent, const PluginManagerWindow::Entry &entry) : idian::Row(parent)
 {
 	const OBS::ModuleInfo &metadata = entry.module;
@@ -79,6 +94,8 @@ InstalledPluginRow::InstalledPluginRow(QWidget *parent, const PluginManagerWindo
 		statusChip = new InfoChip{QTStr("PluginManager.Status.Error"), moduleText};
 		idian::Utils::addClass(statusChip, "bg-warning");
 		idian::Utils::addClass(statusChip, "text-warning");
+
+		addErrorDetails(moduleText, detailsLayout, entry.error);
 	} else if (entry.category == PluginManagerWindow::Category::Missing) {
 		idian::Utils::addClass(nameLabel, "text-muted");
 

@@ -42,6 +42,8 @@ not get a line.
 
 ## Features
 
+- **Plugin load failure details.** Plugin Manager shows the operating-system loader's failure reason for a third-party plugin when one is available, instead of only a generic error status. *All*, 2026-12-23. Issue [#7270](https://github.com/obs-rust/obs-studio/issues/7270), PR [#7571](https://github.com/obs-rust/obs-studio/pull/7571).
+
 - **[Backdrop sampling](backdrop-sampling.md).** Plugin authors can add background blur or refraction behind an SDR overlay while keeping text and logos sharp. Each sampling overlay costs one copy of the canvas, not a full-canvas render pass. *All*, 2026-12-20. Issues [#7398](https://github.com/obs-rust/obs-studio/issues/7398), [#7451](https://github.com/obs-rust/obs-studio/issues/7451), PR [#7401](https://github.com/obs-rust/obs-studio/pull/7401).
 
 - **Activate the running instance.** Starting OBS again shows the existing window; if it cannot respond, the fallback dialog includes its PID and display when available. `--multi` still launches another instance. *All*. Issue [#7135](https://github.com/obs-rust/obs-studio/issues/7135), PR [#7153](https://github.com/obs-rust/obs-studio/pull/7153).

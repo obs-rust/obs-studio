@@ -25,6 +25,13 @@
 
 namespace OBS {
 
+struct ModuleFailure {
+	std::string name;
+	std::string error;
+};
+
+using ModuleFailureList = std::vector<ModuleFailure>;
+
 struct ModuleInfo {
 	std::string display_name;
 	std::string module_name;
@@ -55,7 +62,7 @@ private:
 	State loadState_{State::Failure};
 
 	std::vector<ModuleInfo> modules_ = {};
-	ModuleList failedModules_ = {};
+	ModuleFailureList failedModules_ = {};
 	ModuleList disabledSources_ = {};
 	ModuleList disabledOutputs_ = {};
 	ModuleList disabledServices_ = {};

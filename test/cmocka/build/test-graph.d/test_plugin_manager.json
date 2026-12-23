@@ -49,7 +49,9 @@
         "frontend/build/frontend-plugin-manager-installedpluginrow.pch.hpp",
         "frontend/build/frontend-plugin-manager-pluginmanager.pch.hpp",
         "frontend/build/frontend-plugin-manager-pluginmanagerwindow.pch.hpp",
-        "frontend/plugin-manager/PluginManager.hpp"
+        "frontend/plugin-manager/PluginManager.hpp",
+        "frontend/plugin-manager/PluginModuleLoader.hpp",
+        "frontend/utility/ModuleLoadLogCapture.hpp"
       ]
     }
   },

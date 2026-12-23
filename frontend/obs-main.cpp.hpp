@@ -209,6 +209,7 @@ static void do_log(int log_level, const char *msg, va_list args, void *param)
 	va_copy(args2, args);
 
 	vsnprintf(str, sizeof(str), msg, args);
+	moduleLoadLogCaptureObserve(str);
 
 	obs_main_host_log_debugger(str);
 
