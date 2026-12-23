@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_volume_meter_resize": {
+      "sources": [
+        "frontend/tests/test_volume_meter_resize.cpp"
+      ],
+      "qt": {
+        "moc": [
+          "frontend/components/VolumeMeter.hpp",
+          "test/cmocka/volume-meter-stubs/frontend/components/volume-meter-app.hpp"
+        ]
+      },
+      "cpp_standard": "17",
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_QT_WIDGETS_TEST_OWNER"
+        ]
+      },
+      "includes": [
+        "frontend"
+      ],
+      "includes_before": [
+        "test/cmocka/volume-meter-stubs"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "Qt6::Widgets"
+      ],
+      "watch_inputs": [
+        "frontend/components/VolumeMeter.cpp.hpp",
+        "frontend/components/VolumeMeterCacheKey.hpp",
+        "frontend/components/VolumeMeterSnapshot.hpp",
+        "frontend/components/VolumeMeterTicker.hpp",
+        "test/cmocka/volume-meter-stubs/frontend/build/frontend-components.pch.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_volume_meter_resize": {
+      "target": "test_volume_meter_resize",
+      "suite": "qt",
+      "timeout_seconds": 120,
+      "qt_runtime": "Qt6::Widgets"
+    }
+  }
+}

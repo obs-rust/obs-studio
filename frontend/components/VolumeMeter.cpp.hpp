@@ -431,6 +431,16 @@ bool VolumeMeter::needLayoutChange()
 	return false;
 }
 
+/* The timer asks for the channels only while the levels move. A meter that is
+ * silent from the start needs them too: without channels it has no bars and no
+ * scale, and old pixels stay in the window (#7593). */
+void VolumeMeter::updateChannelLayout()
+{
+	if (needLayoutChange()) {
+		doLayout();
+	}
+}
+
 void VolumeMeter::setVertical(bool vertical_)
 {
 	if (vertical == vertical_) {
@@ -775,6 +785,10 @@ void VolumeMeter::updateBackgroundCache(bool force)
 
 	backgroundCacheState.Commit(key);
 	backgroundCacheDirty = false;
+
+	// The timer repaints only the bars. The new scale is next to them, and a
+	// silent meter gets no repaint from the timer at all (#7593).
+	update();
 }
 
 inline int VolumeMeter::convertToInt(qreal number)
@@ -807,6 +821,7 @@ bool VolumeMeter::wantsRepaint()
 void VolumeMeter::showEvent(QShowEvent *event)
 {
 	QWidget::showEvent(event);
+	updateChannelLayout();
 	if (backgroundCacheDirty || backgroundCache.isNull()) {
 		updateBackgroundCache();
 	}
@@ -966,6 +981,7 @@ void VolumeMeter::paintEvent(QPaintEvent *)
 
 void VolumeMeter::resizeEvent(QResizeEvent *event)
 {
+	updateChannelLayout();
 	updateBackgroundCache();
 	return QWidget::resizeEvent(event);
 }

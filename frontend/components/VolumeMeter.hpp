@@ -97,6 +97,7 @@ private:
 	bool backgroundCacheDirty{true};
 	VolumeMeterBackgroundKey buildBackgroundKey() const;
 	void updateBackgroundCache(bool force = false);
+	void updateChannelLayout();
 
 	QSize tickTextTokenRect;
 

@@ -4237,6 +4237,8 @@ area.
   [#3491](https://github.com/obs-rust/obs-studio/pull/3491), epic
   [#3283](https://github.com/obs-rust/obs-studio/issues/3283).
 
+- **Silent volume meters look right.** A meter whose source has not made a sound shows its colored bars and one dB scale that follows the size of the mixer. It used to stay black, with old scales piled up after a resize. Tested on Linux; the report was from Windows and is not confirmed there yet. *All platforms*, 2026-12-24. Issue [#7593](https://github.com/obs-rust/obs-studio/issues/7593).
+
 - **Control socket** (#4456): private Unix MCP endpoint, `--mcp-attach` stdio proxy,
   and an in-app frontend module that controls the existing OBS instance.
 
