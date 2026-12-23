@@ -15,9 +15,13 @@
 
 #include "plugins/rtmp-services/build/rtmp-services.pch.h"
 
+/* MSVC spells va_arg(ap, t) as a textual (t *) cast, so the callback type
+ * needs a name (obs-rust/obs-studio#7567). */
+typedef size_t (*fake_write_cb)(void *, size_t, size_t, void *);
+
 struct fake_curl_handle {
 	char url[512];
-	size_t (*write_cb)(void *, size_t, size_t, void *);
+	fake_write_cb write_cb;
 	void *write_data;
 	long response_code;
 };
@@ -82,7 +86,7 @@ static CURLcode fake_curl_easy_setopt(CURL *handle, CURLoption option, ...)
 	}
 	case CURLOPT_WRITEFUNCTION:
 		if (h)
-			h->write_cb = va_arg(ap, size_t (*)(void *, size_t, size_t, void *));
+			h->write_cb = va_arg(ap, fake_write_cb);
 		break;
 	case CURLOPT_WRITEDATA:
 		if (h)
