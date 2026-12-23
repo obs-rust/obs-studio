@@ -33,21 +33,52 @@ typedef void *(*ipc_pipe_realloc_fn)(void *ptr, size_t size);
 static inline bool ipc_pipe_buffer_ensure_capacity_with(uint8_t **read_data, size_t *capacity, size_t new_size,
 							ipc_pipe_realloc_fn realloc_fn)
 {
-	if (*capacity >= new_size) {
+	if (!read_data || !capacity || !realloc_fn) {
+		return false;
+	}
+
+	if (*capacity >= new_size && (*read_data || new_size == 0)) {
 		return true;
 	}
 
-	*read_data = (uint8_t *)realloc_fn(*read_data, new_size);
+	uint8_t *grown = (uint8_t *)realloc_fn(*read_data, new_size);
+	if (!grown) {
+		return false;
+	}
+
+	*read_data = grown;
 	*capacity = new_size;
 	return true;
 }
 
 static inline bool ipc_pipe_buffer_append_bytes_with(uint8_t **read_data, size_t *size, size_t *capacity,
-						     const uint8_t *bytes, size_t count,
-						     ipc_pipe_realloc_fn realloc_fn)
+						     const uint8_t *bytes, size_t count, ipc_pipe_realloc_fn realloc_fn)
 {
-	size_t new_size = *size + count;
-	ipc_pipe_buffer_ensure_capacity_with(read_data, capacity, new_size, realloc_fn);
+	if (!read_data || !size || !capacity || !realloc_fn) {
+		return false;
+	}
+
+	if (count == 0) {
+		return true;
+	}
+
+	if (!bytes) {
+		return false;
+	}
+
+	if (count > SIZE_MAX - *size) {
+		return false;
+	}
+
+	const size_t new_size = *size + count;
+	if (!ipc_pipe_buffer_ensure_capacity_with(read_data, capacity, new_size, realloc_fn)) {
+		return false;
+	}
+
+	if (!*read_data) {
+		return false;
+	}
+
 	memcpy(*read_data + *size, bytes, count);
 	*size = new_size;
 	return true;

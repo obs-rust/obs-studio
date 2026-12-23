@@ -86,14 +86,14 @@ static inline bool ipc_pipe_internal_create_pipe(ipc_pipe_server_t *pipe, const 
 	return pipe->handle != INVALID_HANDLE_VALUE;
 }
 
-static inline void ipc_pipe_internal_ensure_capacity(ipc_pipe_server_t *pipe, size_t new_size)
+static inline bool ipc_pipe_internal_ensure_capacity(ipc_pipe_server_t *pipe, size_t new_size)
 {
-	(void)ipc_pipe_buffer_ensure_capacity(&pipe->read_data, &pipe->capacity, new_size);
+	return ipc_pipe_buffer_ensure_capacity(&pipe->read_data, &pipe->capacity, new_size);
 }
 
-static inline void ipc_pipe_internal_append_bytes(ipc_pipe_server_t *pipe, uint8_t *bytes, size_t size)
+static inline bool ipc_pipe_internal_append_bytes(ipc_pipe_server_t *pipe, const uint8_t *bytes, size_t size)
 {
-	(void)ipc_pipe_buffer_append_bytes(&pipe->read_data, &pipe->size, &pipe->capacity, bytes, size);
+	return ipc_pipe_buffer_append_bytes(&pipe->read_data, &pipe->size, &pipe->capacity, bytes, size);
 }
 
 static inline bool ipc_pipe_internal_io_pending(void)
@@ -133,7 +133,10 @@ static DWORD CALLBACK ipc_pipe_internal_server_thread(LPVOID param)
 			break;
 		}
 
-		ipc_pipe_internal_append_bytes(pipe, buf, (size_t)bytes);
+		if (!ipc_pipe_internal_append_bytes(pipe, buf, (size_t)bytes)) {
+			pipe->size = 0;
+			break;
+		}
 
 		if (success) {
 			pipe->read_callback(pipe->param, pipe->read_data, pipe->size);

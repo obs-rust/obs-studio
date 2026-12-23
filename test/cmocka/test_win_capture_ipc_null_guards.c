@@ -153,8 +153,8 @@ static void test_ipc_append_bytes_handles_realloc_failure_without_null_memcpy(vo
 	size_t capacity = 8;
 	const uint8_t extra[] = {'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
 
-	bool ok = ipc_pipe_buffer_append_bytes_with(&read_data, &size, &capacity, extra, sizeof(extra),
-						    failing_realloc);
+	bool ok =
+		ipc_pipe_buffer_append_bytes_with(&read_data, &size, &capacity, extra, sizeof(extra), failing_realloc);
 	assert_false(ok);
 	assert_ptr_equal(read_data, original);
 	assert_int_equal((int)size, 8);
@@ -291,8 +291,8 @@ static void test_inject_cmdline_rejects_truncation_and_frees_buffer(void **state
 	const wchar_t *hook = L"C:\\obs\\graphics-hook64.dll";
 
 	/* Buffer too small for formatted command line: must fail and free allocation. */
-	wchar_t *cmd = obs_gc_build_inject_command_line_with(inject, hook, false, 100UL, 16, counting_alloc,
-							     counting_free);
+	wchar_t *cmd =
+		obs_gc_build_inject_command_line_with(inject, hook, false, 100UL, 16, counting_alloc, counting_free);
 	assert_null(cmd);
 	assert_int_equal(g_alloc_calls, 1);
 	assert_int_equal(g_free_calls, 1);
@@ -300,8 +300,8 @@ static void test_inject_cmdline_rejects_truncation_and_frees_buffer(void **state
 
 	/* Zero capacity or byte-size overflow must bail out before calling alloc_fn. */
 	reset_counters();
-	assert_null(obs_gc_build_inject_command_line_with(inject, hook, false, 100UL, 0, counting_alloc,
-							  counting_free));
+	assert_null(
+		obs_gc_build_inject_command_line_with(inject, hook, false, 100UL, 0, counting_alloc, counting_free));
 	assert_null(obs_gc_build_inject_command_line_with(inject, hook, false, 100UL, SIZE_MAX, counting_alloc,
 							  counting_free));
 	assert_null(obs_gc_build_inject_command_line_with(inject, hook, false, 100UL, OBS_GC_INJECT_CMDLINE_MAX, NULL,
