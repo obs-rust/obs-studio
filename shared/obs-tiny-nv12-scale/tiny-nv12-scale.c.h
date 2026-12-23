@@ -220,8 +220,8 @@ static void nv12_do_scale_general(nv12_scale_t *s, uint8_t *dst, const uint8_t *
  * instead. Packed rows must also have the same chroma source; even width
  * makes their U/V ordering identical. Only called on disjoint, even-sized
  * frames, with the same horizontal maps throughout this block. */
-static void nv12_upscale_block(uint8_t *dst, const uint8_t *src, const uint8_t *uv, int sw, int dw, int dh,
-			       size_t size, bool packed, bool planar, int start, int width, const unsigned *luma,
+static void nv12_upscale_block(uint8_t *dst, const uint8_t *src, const uint8_t *uv, int sw, int dw, int dh, size_t size,
+			       bool packed, bool planar, int start, int width, const unsigned *luma,
 			       const unsigned *chroma, struct nv12_axis rows, struct nv12_axis uv_rows)
 {
 	const size_t row_stride = (size_t)dw * (packed ? 2 : 1);
@@ -274,14 +274,14 @@ static void nv12_upscale_block(uint8_t *dst, const uint8_t *src, const uint8_t *
 	}
 }
 
-
 void nv12_do_scale(nv12_scale_t *s, uint8_t *dst, const uint8_t *src)
 {
 	const int sw = s->src_cx, sh = s->src_cy;
 	const int dw = s->dst_cx, dh = s->dst_cy;
 	/* Only arbitrary horizontal remapping plus vertical enlargement needs
-	 * row reuse. Keep the existing scaler separate for every other case. */
-	if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= sh || sw == dw || sw / 2 == dw ||
+	 * row reuse. Keep exact horizontal doubling on the general dispatch
+	 * path so its dedicated kernel takes priority when present. */
+	if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= sh || sw == dw || sw / 2 == dw || dw / 2 == sw ||
 	    ((sw | sh | dw | dh) & 1) || (uint64_t)dw * dh > SIZE_MAX / 2 || (uint64_t)sw * sh > SIZE_MAX / 2) {
 		nv12_do_scale_general(s, dst, src);
 		return;
@@ -309,8 +309,8 @@ void nv12_do_scale(nv12_scale_t *s, uint8_t *dst, const uint8_t *src)
 			luma[x] = nv12_next(&horizontal);
 		for (int x = 0; x < width; x += 2)
 			chroma[x / 2] = 2 * nv12_next(&pairs);
-		nv12_upscale_block(dst, src, uv, sw, dw, dh, size, packed, planar, start, width, luma, chroma,
-				   vertical, lines);
+		nv12_upscale_block(dst, src, uv, sw, dw, dh, size, packed, planar, start, width, luma, chroma, vertical,
+				   lines);
 		start += width;
 	}
 }
