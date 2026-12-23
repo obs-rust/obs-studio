@@ -513,4 +513,23 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn stereo_planar_integer_to_float_rejects_short_destination_before_writing() {
+        let left = [0x18; 16];
+        let right = [0x74; 16];
+        let input: [&[u8]; 2] = [&left, &right];
+        let mut dst = [0xa5; 24];
+        // Four complete input samples fit even for S32, but only three
+        // destination frames fit. The specialized path must not write
+        // anything before returning control to the general implementation.
+        assert!(!stereo_planar_to_f32(&input, &mut dst, 4, |[b]| u8_to_f32(
+            b
+        )));
+        assert_eq!(dst, [0xa5; 24]);
+        assert!(!stereo_planar_to_f32(&input, &mut dst, 4, s16_to_f32));
+        assert_eq!(dst, [0xa5; 24]);
+        assert!(!stereo_planar_to_f32(&input, &mut dst, 4, s32_to_f32));
+        assert_eq!(dst, [0xa5; 24]);
+    }
 }
