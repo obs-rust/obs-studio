@@ -16,3 +16,4 @@ pub mod avc;
 pub mod ffi;
 pub mod hevc;
 pub mod nal;
+mod platform;
