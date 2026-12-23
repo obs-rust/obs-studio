@@ -863,7 +863,6 @@ static struct {
 	volatile long calls;
 	volatile long max_times;
 	volatile long same_key;
-	volatile long packets;
 	volatile long untimed;
 	int64_t queued_pts;
 	uint8_t payload[4];
@@ -887,13 +886,23 @@ static bool drop_enc_encode2(void *data, struct encoder_texture *texture, int64_
 	UNUSED_PARAMETER(data);
 	UNUSED_PARAMETER(texture);
 
-	/* This thread also appends to the array, so the read cannot race. */
-	update_atomic_max(&g_drop.max_times, (long)g_drop.encoder->encoder_packet_times.num);
+	const long step = (os_atomic_inc_long(&g_drop.calls) - 1) % DROP_PERIOD;
+
+	/* This thread also appends to the array and removes from it, so the
+	 * reads cannot race. */
+	const struct encoder_packet_time *times = g_drop.encoder->encoder_packet_times.array;
+	const size_t num_times = g_drop.encoder->encoder_packet_times.num;
+	update_atomic_max(&g_drop.max_times, (long)num_times);
+	/* The accepted input waits with its timing until its packet, sent
+	 * after step 2, takes the entry out by PTS. */
+	const bool waiting = step == 1 || step == 2;
+	if (waiting ? !num_times || times[0].pts != g_drop.queued_pts || !times[0].ferc : num_times != 0)
+		os_atomic_inc_long(&g_drop.untimed);
+
 	/* Equal keys would make an accepted input look discarded. */
 	if (*next_key == lock_key)
 		os_atomic_inc_long(&g_drop.same_key);
 
-	const long step = (os_atomic_inc_long(&g_drop.calls) - 1) % DROP_PERIOD;
 	if (step == 0)
 		g_drop.queued_pts = pts;
 	else
@@ -909,16 +918,6 @@ static bool drop_enc_encode2(void *data, struct encoder_texture *texture, int64_
 		packet->keyframe = true;
 	}
 	return true;
-}
-
-static void drop_packet(obs_output_t *output, struct encoder_packet *packet, struct encoder_packet_time *time,
-			void *param)
-{
-	UNUSED_PARAMETER(output);
-	UNUSED_PARAMETER(param);
-	os_atomic_inc_long(&g_drop.packets);
-	if (!time || time->pts != packet->pts || !time->ferc)
-		os_atomic_inc_long(&g_drop.untimed);
 }
 
 static void sustained_drops_keep_packet_times_bounded(void **state)
@@ -948,13 +947,11 @@ static void sustained_drops_keep_packet_times_bounded(void **state)
 	obs_encoder_set_video(venc, obs_get_video());
 	obs_output_t *out = create_slot_output(VIDEO_OUT_ID, 0, "drop_out");
 	obs_output_set_video_encoder(out, venc);
-	obs_output_add_packet_callback(out, drop_packet, NULL);
 
 	bool started = obs_output_start(out);
 	bool ran = started && wait_counter_at_least(&g_drop.calls, DROP_FRAMES);
 
 	stop_and_wait(out);
-	obs_output_remove_packet_callback(out, drop_packet, NULL);
 	obs_output_release(out);
 	obs_encoder_release(venc);
 	obs_shutdown();
@@ -965,7 +962,7 @@ static void sustained_drops_keep_packet_times_bounded(void **state)
 		skip();
 	}
 	assert_true(ran);
-	assert_true(os_atomic_load_long(&g_drop.packets) >= DROP_FRAMES / DROP_PERIOD - 1);
+	assert_true(os_atomic_load_long(&g_harness.out[0].packets) >= DROP_FRAMES / DROP_PERIOD - 1);
 	assert_int_equal(os_atomic_load_long(&g_drop.untimed), 0);
 	assert_int_equal(os_atomic_load_long(&g_drop.same_key), 0);
 	/* Only the queued frame waits for its packet. */
