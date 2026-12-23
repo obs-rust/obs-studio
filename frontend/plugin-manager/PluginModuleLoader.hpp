@@ -151,22 +151,12 @@ inline std::string module_load_diagnostic(const std::string &moduleName, const s
 			best = candidate;
 		}
 	}
-	if (!best.detail.empty()) {
-		return best.detail;
-	}
-
-	best = {};
 	for (const std::string &line : lines) {
 		const ModuleLoadDiagnostic candidate = windows_module_load_diagnostic(moduleName, line);
 		if (candidate.matchRank > best.matchRank) {
 			best = candidate;
 		}
 	}
-	if (!best.detail.empty()) {
-		return best.detail;
-	}
-
-	best = {};
 	for (const std::string &line : lines) {
 		const ModuleLoadDiagnostic candidate = module_open_diagnostic(moduleName, line);
 		if (candidate.matchRank > best.matchRank) {

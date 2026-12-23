@@ -752,6 +752,26 @@ static void exact_binary_names_win_over_lib_aliases(void **)
 	assert_string_equal(detail.c_str(), "exact error");
 }
 
+static void exact_names_win_across_diagnostic_formats(void **)
+{
+	chained_log_lines.clear();
+	base_set_log_handler(chained_log_handler, nullptr);
+	fake_loader_log_lines = {
+		"os_dlopen(/plugins/libfoo.so->/plugins/libfoo.so): loader alias error\n",
+		"Failed to load module file '/plugins/foo.so', incompatible version",
+	};
+	fake_loader_failures = {"foo", "libfoo"};
+
+	obs_runtime_module_info info = {};
+	ModuleFailureList failures;
+	assert_int_equal(loadPluginsByInfo(info, failures), 2);
+	assert_int_equal(failures.size(), 2);
+	assert_string_equal(failures[0].name.c_str(), "foo");
+	assert_string_equal(failures[0].error.c_str(), "incompatible version");
+	assert_string_equal(failures[1].name.c_str(), "libfoo");
+	assert_string_equal(failures[1].error.c_str(), "loader alias error");
+}
+
 static void ancestor_directories_do_not_match_module_names(void **)
 {
 	const std::vector<std::string> lines{
@@ -868,6 +888,7 @@ int main(int argc, char **argv)
 						teardown),
 		cmocka_unit_test_setup_teardown(loader_errors_for_other_modules_are_not_attributed, setup, teardown),
 		cmocka_unit_test_setup_teardown(exact_binary_names_win_over_lib_aliases, setup, teardown),
+		cmocka_unit_test_setup_teardown(exact_names_win_across_diagnostic_formats, setup, teardown),
 		cmocka_unit_test_setup_teardown(ancestor_directories_do_not_match_module_names, setup, teardown),
 		cmocka_unit_test_setup_teardown(apostrophes_do_not_break_windows_paths, setup, teardown),
 		cmocka_unit_test_setup_teardown(apostrophes_do_not_break_module_open_paths, setup, teardown),
