@@ -42,6 +42,11 @@
 //!
 //! Integer arithmetic wraps where the C's would overflow; libobs's
 //! timestamps never get near that.
+//!
+//! Intentional difference from C (unreachable in normal operation, SIGFPE in
+//! C): a `timebase_den` of `0` yields `0` in [`packet_dts_usec`],
+//! [`get_encoder_duration`] and [`premature_prune`], matching
+//! [`crate::encoder_packet_ts::dts_usec`].
 
 /// `MAX_OUTPUT_VIDEO_ENCODERS` (`obs-output.h`).
 pub const MAX_OUTPUT_VIDEO_ENCODERS: usize = 10;
@@ -268,11 +273,11 @@ pub trait InterleaveOutput {
 // pure parts, over a slice
 
 /// `packet_dts_usec()` (`obs-internal.h`): `dts` in microseconds, in units
-/// of `1 / den` (the numerator is not used).
+/// of `1 / den` (the numerator is not used). Returns `0` when
+/// `timebase_den == 0`, matching [`crate::encoder_packet_ts::dts_usec`].
 #[must_use]
 pub fn packet_dts_usec(dts: i64, timebase_den: i32) -> i64 {
-    dts.wrapping_mul(1_000_000)
-        .wrapping_div(i64::from(timebase_den))
+    crate::encoder_packet_ts::dts_usec(dts, timebase_den)
 }
 
 /// `find_first_packet_type_idx()`: the first packet of a track.
@@ -358,10 +363,13 @@ pub fn interleaved_start_idx<P: PacketView>(packets: &[P], video_track: usize) -
 /// Characterized, not endorsed: the time of one sample is truncated to
 /// whole microseconds before it is multiplied by the frame size (20480 us,
 /// not 21333 us, for 1024 samples at 48 kHz). The product is unsigned in C
-/// (`size_t`), then read back as signed.
+/// (`size_t`), then read back as signed. Returns `0` when
+/// `info.timebase_den == 0`.
 #[must_use]
 pub fn get_encoder_duration(info: EncoderInfo) -> i64 {
-    let per_sample = (i64::from(info.timebase_num) * 1_000_000) / i64::from(info.timebase_den);
+    let per_sample = (i64::from(info.timebase_num) * 1_000_000)
+        .checked_div(i64::from(info.timebase_den))
+        .unwrap_or(0);
     (per_sample as u64).wrapping_mul(info.framesize as u64) as i64
 }
 
@@ -412,8 +420,7 @@ pub fn premature_prune<P: PacketView>(
     };
     let video = &packets[video_idx];
     let mut max_idx = video_idx;
-    let mut duration_usec =
-        (i64::from(video.timebase_num()) * 1_000_000).wrapping_div(i64::from(video.timebase_den()));
+    let mut duration_usec = packet_dts_usec(i64::from(video.timebase_num()), video.timebase_den());
     let mut max_audio_duration_usec = 0;
     let mut diff = 0;
     let mut audio_encoders = 0;
