@@ -62,6 +62,10 @@ int main(void)
     compare(1920, 1080, 3840, 2160);
     compare(2050, 8, 4100, 6);
     compare(17, 8, 34, 6);
+    compare(1280, 720, 1920, 2160);
+    compare(1822, 6, 4126, 16);
+    compare(4102, 6, 4126, 16);
+    compare(14, 8, 9, 13);
     compare(8204, 12, 4102, 6);
     compare(3, 6, 3, 6);
     compare(35, 8, 35, 6);
