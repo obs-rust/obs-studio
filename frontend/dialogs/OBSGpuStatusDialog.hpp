@@ -4,14 +4,18 @@
 
 #include <QDialog>
 #include <QPointer>
+#include <QStringList>
 
 #include <functional>
+#include <optional>
+#include <vector>
 
 class QCheckBox;
 class QComboBox;
 class QFrame;
 class QLabel;
 class QPlainTextEdit;
+class QProgressBar;
 class QPushButton;
 class QScrollArea;
 class QTimer;
@@ -23,6 +27,24 @@ class CollapsibleGroup;
 }
 
 class GpuFlameGraphWidget;
+
+/* A row in a card of the dialog. A refresh sets the texts and the bar, and
+ * keeps the widgets while `key`, all else that the row shows, is the same. */
+struct GpuStatusCardRow {
+	QStringList key;
+	QWidget *widget = nullptr;
+	std::vector<QLabel *> labels;
+	QProgressBar *bar = nullptr;
+};
+
+/* What a refresh wants a row to show. `build` makes the widgets of the row,
+ * with a label for each of `texts`. */
+struct GpuStatusCardRowPlan {
+	QStringList key;
+	QStringList texts;
+	int barValue = 0;
+	std::function<GpuStatusCardRow(QWidget *parent)> build;
+};
 
 /* Single-instance, non-modal, resizable Multi-GPU Inspector dialog (#6901 / #6893).
  *
@@ -44,6 +66,7 @@ public:
 
 	/* Compacts the upper GPU list when the live flame graph expands (Step 7). */
 	void SetCompactMode(bool compact);
+	bool IsCompactMode() const { return compactMode; }
 
 	/* Mounts Step 7's standalone GpuFlameGraphWidget inside the default-collapsed
 	 * idian::CollapsibleGroup slot. */
@@ -74,18 +97,16 @@ private slots:
 
 private:
 	void ApplyRefreshTimer(bool shown);
-	void RebuildSystemGpus(const GpuStatusViewModel::ReportModel &model,
-			       const GpuStatusViewModel::Strings &strings);
-	void RebuildSplitGpu(const GpuStatusViewModel::ReportModel &model, const GpuStatusViewModel::Strings &strings,
-			     const GpuStatusViewModel::DialogVisibilityPlan &plan);
+	void SyncSystemGpus(const GpuStatusViewModel::ReportModel &model, const GpuStatusViewModel::Strings &strings);
+	void SyncSplitGpu(const GpuStatusViewModel::ReportModel &model, const GpuStatusViewModel::Strings &strings,
+			  const GpuStatusViewModel::DialogVisibilityPlan &plan);
 	void SyncOffloadControls(const GpuStatusViewModel::ReportModel &model,
 				 const GpuStatusViewModel::Strings &strings, bool showControls);
-	void RebuildEngines(const GpuStatusViewModel::ReportModel &model, const GpuStatusViewModel::Strings &strings);
-	void RebuildTopConsumers(const GpuStatusViewModel::ReportModel &model,
-				 const GpuStatusViewModel::Strings &strings,
-				 const GpuStatusViewModel::DialogVisibilityPlan &plan);
+	void SyncEngines(const GpuStatusViewModel::ReportModel &model, const GpuStatusViewModel::Strings &strings);
+	void SyncTopConsumers(const GpuStatusViewModel::ReportModel &model, const GpuStatusViewModel::Strings &strings,
+			      const GpuStatusViewModel::DialogVisibilityPlan &plan);
+	void SyncStatusDot(GpuStatus::State state);
 	void SyncLog(const QStringList &lines, bool visible);
-	void ClearLayout(QVBoxLayout *layout);
 
 	QueryFn queryFn;
 	GpuStatus::Info lastInfo;
@@ -96,6 +117,7 @@ private:
 	QPointer<QTimer> refreshTimer;
 
 	QLabel *statusDotLabel = nullptr;
+	std::optional<GpuStatus::State> shownState;
 	QLabel *summaryLabel = nullptr;
 	QLabel *adapterLabel = nullptr;
 
@@ -109,9 +131,11 @@ private:
 
 	QFrame *systemGpusCard = nullptr;
 	QVBoxLayout *systemGpusLayout = nullptr;
+	std::vector<GpuStatusCardRow> systemGpuRows;
 
 	QFrame *splitGpuCard = nullptr;
 	QVBoxLayout *splitGpuTelemetryLayout = nullptr;
+	std::vector<GpuStatusCardRow> splitGpuRows;
 	QWidget *splitGpuControlsWidget = nullptr;
 	QCheckBox *offloadEnableCheck = nullptr;
 	QComboBox *offloadTargetCombo = nullptr;
@@ -119,9 +143,11 @@ private:
 
 	QFrame *enginesCard = nullptr;
 	QVBoxLayout *enginesLayout = nullptr;
+	std::vector<GpuStatusCardRow> engineRows;
 
 	QFrame *consumersCard = nullptr;
 	QVBoxLayout *consumersLayout = nullptr;
+	std::vector<GpuStatusCardRow> consumerRows;
 
 	idian::CollapsibleGroup *flameGraphGroup = nullptr;
 	QWidget *flameGraphPlaceholder = nullptr;
