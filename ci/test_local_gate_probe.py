@@ -107,9 +107,24 @@ def probe_env(caller: dict[str, str], root: Path) -> dict[str, str]:
     return env
 
 
+def has_working_soldr() -> bool:
+    """Return True only when `soldr --version` executes cleanly.
+
+    Self-hosted Dell runners expose a PATH shim before setup-soldr runs that
+    makes `shutil.which("soldr")` truthy even though `soldr --version` exits
+    127, which breaks the `Format 🔍 / checks` self-test job.
+    """
+    if not shutil.which("soldr"):
+        return False
+    try:
+        return subprocess.run(["soldr", "--version"], capture_output=True).returncode == 0
+    except OSError:
+        return False
+
+
 # Needs soldr: CI runs it in the lint step on the soldr runner, not in the
-# ubuntu-latest ci-self-test job (#427).
-@unittest.skipUnless(shutil.which("soldr"), "soldr not on PATH")
+# ubuntu-latest / Dell ci-self-test job (#427).
+@unittest.skipUnless(has_working_soldr(), "working soldr not on PATH")
 class RustSourceProbeTest(unittest.TestCase):
     def test_changed_source_fails_the_rust_test_lane(self):
         # #7309: the caller's soldr root can be owned by another soldr
@@ -227,6 +242,16 @@ class ProbeScopeTest(unittest.TestCase):
         for args in local_gate.FEATURE_TEST_SETS:
             self.assertTrue(is_feature_set_step(["soldr", "cargo", "test", *args, "--locked", "--doc"]))
         self.assertFalse(is_feature_set_step(["soldr", "cargo", "test", "--workspace", "--locked"]))
+
+    def test_has_working_soldr_rejects_broken_shim(self):
+        with mock.patch.object(shutil, "which", return_value="/usr/local/bin/soldr"), \
+                mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(["soldr", "--version"], 127)):
+            self.assertFalse(has_working_soldr())
+        with mock.patch.object(shutil, "which", return_value="/usr/local/bin/soldr"), \
+                mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(["soldr", "--version"], 0)):
+            self.assertTrue(has_working_soldr())
+        with mock.patch.object(shutil, "which", return_value=None):
+            self.assertFalse(has_working_soldr())
 
 
 if __name__ == "__main__":
