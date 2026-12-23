@@ -306,6 +306,12 @@ pub trait Host {
     fn source_label(&self, _source: Handle) -> SourceLabel {
         SourceLabel::default()
     }
+    /// [`Host::source_label`] for a caller that only looks at it: `read` gets
+    /// the name and the plugin, borrowed where the host can (#7446).
+    fn with_source_label(&self, source: Handle, read: &mut dyn FnMut(&str, Option<&str>)) {
+        let label = self.source_label(source);
+        read(&label.name, label.plugin.as_deref());
+    }
     /// A source's OBS type (input, filter, transition, scene) for live GPU
     /// pass tree classification and filter-chain normalization (#6900).
     fn source_kind(&self, _source: Handle) -> LiveSourceKind {

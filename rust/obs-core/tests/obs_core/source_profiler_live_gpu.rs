@@ -13,10 +13,12 @@ use obs_core::source_profiler::{
     EncoderSample, GpuOwner, Handle, Host, RangeData, SourceLabel, SourceProfiler,
 };
 use obs_core::source_profiler_live::{
-    CrossAdapterTransferStats, LIVE_FRAME_BUFFER_SIZE, LaneKind, LiveSourceKind, PassKind,
-    live_gpu_tree_json,
+    CrossAdapterTransferStats, LIVE_FRAME_BUFFER_SIZE, LaneKind, LiveGpuPassNode, LiveSourceKind,
+    PassKind, live_gpu_tree_json, normalize_filter_chains,
 };
 use obs_core::source_profiler_procs::{self, CONSUMERS, JSON, LiveHost};
+
+use super::alloc_count::allocs_during;
 
 struct LiveTestHost {
     now: Cell<u64>,
@@ -782,4 +784,207 @@ fn live_gpu_profiler_automatically_wires_active_offload_and_encode_adapter_id() 
 
     clear_active_snapshot();
     p.live_gpu_release();
+}
+
+/// A host that allocates nothing itself, so a test counts only the profiler's
+/// allocations. The names are borrowed, as libobs's are.
+struct QuietHost {
+    timers: Cell<Handle>,
+    webcam: Cell<&'static str>,
+}
+
+impl QuietHost {
+    fn label(&self, source: Handle) -> (&'static str, Option<&'static str>) {
+        match source {
+            SCENE_H => ("Main Scene", None),
+            FILTER_OUTER_H => ("Blur", Some("obs-filters")),
+            FILTER_INNER_H => ("Color Correction", Some("obs-filters")),
+            WEBCAM_H => (self.webcam.get(), Some("v4l2")),
+            _ => ("Preview Quad", None),
+        }
+    }
+}
+
+impl Host for QuietHost {
+    fn now_ns(&self) -> u64 {
+        0
+    }
+    fn enter_graphics(&self) {}
+    fn leave_graphics(&self) {}
+    fn timer_create(&self) -> Handle {
+        self.timers.set(self.timers.get() + 1);
+        self.timers.get()
+    }
+    fn timer_begin(&self, _: Handle) {}
+    fn timer_end(&self, _: Handle) {}
+    fn timer_get_data(&self, _: Handle) -> Option<u64> {
+        Some(1_000)
+    }
+    fn timer_destroy(&self, _: Handle) {}
+    fn range_create(&self) -> Handle {
+        0
+    }
+    fn range_begin(&self, _: Handle) {}
+    fn range_end(&self, _: Handle) {}
+    fn range_get_data(&self, _: Handle) -> RangeData {
+        RangeData::default()
+    }
+    fn range_destroy(&self, _: Handle) {}
+    fn is_async_video(&self, _: Handle) -> bool {
+        false
+    }
+    fn last_async_ts(&self, _: Handle) -> u64 {
+        0
+    }
+    fn warn_disjoint(&self) {}
+    fn collect_scope_begin(&self) {}
+    fn collect_scope_end(&self) {}
+    fn source_label(&self, source: Handle) -> SourceLabel {
+        let (name, plugin) = self.label(source);
+        SourceLabel {
+            name: name.to_owned(),
+            plugin: plugin.map(str::to_owned),
+        }
+    }
+    fn with_source_label(&self, source: Handle, read: &mut dyn FnMut(&str, Option<&str>)) {
+        let (name, plugin) = self.label(source);
+        read(name, plugin);
+    }
+    fn source_kind(&self, source: Handle) -> LiveSourceKind {
+        match source {
+            SCENE_H => LiveSourceKind::Scene,
+            FILTER_OUTER_H | FILTER_INNER_H => LiveSourceKind::Filter,
+            _ => LiveSourceKind::Input,
+        }
+    }
+}
+
+/// Six scenes of a webcam behind two filters: 24 source passes and a stage.
+fn quiet_passes(p: &SourceProfiler, host: &QuietHost) {
+    p.frame_begin();
+    p.render_begin(host);
+    p.stage_begin(PassKind::CanvasComposite, host);
+    let chain = [WEBCAM_H, FILTER_INNER_H, FILTER_OUTER_H, SCENE_H];
+    for _ in 0..6 {
+        for _ in chain {
+            let _ = p.source_render_begin(host);
+        }
+        for source in chain {
+            p.source_render_end(source, 0, 0, host);
+        }
+    }
+    p.stage_end(host);
+    p.render_end(host);
+}
+
+/// A live view that has shown a few frames.
+fn quiet_live() -> (QuietHost, SourceProfiler) {
+    let host = QuietHost {
+        timers: Cell::new(0),
+        webcam: Cell::new("Webcam"),
+    };
+    let p = SourceProfiler::new();
+    p.reset_video(60, 1, &host);
+    p.live_gpu_acquire();
+    for _ in 0..3 * LIVE_FRAME_BUFFER_SIZE {
+        quiet_passes(&p, &host);
+        p.frame_collect(&host);
+    }
+    assert_eq!(p.live_gpu_tree().passes[0].children.len(), 6);
+    (host, p)
+}
+
+/// The passes run between the GPU timers that the live view shows (#7446).
+#[test]
+fn a_known_sources_passes_allocate_nothing() {
+    let (host, p) = quiet_live();
+    let mut allocs = 0;
+    for _ in 0..60 {
+        allocs += allocs_during(|| quiet_passes(&p, &host));
+        p.frame_collect(&host);
+    }
+    assert_eq!(allocs, 0, "in 60 frames of 24 source passes");
+}
+
+/// A frame's tree needs its nodes' lists, but no name or path of its own.
+#[test]
+fn collecting_a_frame_copies_no_names() {
+    let (host, p) = quiet_live();
+    quiet_passes(&p, &host);
+    let allocs = allocs_during(|| p.frame_collect(&host));
+    assert!(allocs <= 25 * 4, "{allocs} allocations for 25 passes");
+}
+
+#[test]
+fn a_renamed_source_shows_its_new_name() {
+    let (host, p) = quiet_live();
+    host.webcam.set("Desk Camera");
+    for _ in 0..LIVE_FRAME_BUFFER_SIZE {
+        quiet_passes(&p, &host);
+        p.frame_collect(&host);
+    }
+    let tree = p.live_gpu_tree();
+    let webcam = &tree.passes[0].children[0].children[0];
+    assert_eq!(webcam.name, "Desk Camera");
+    assert_eq!(webcam.plugin, "v4l2");
+    assert_eq!(webcam.children[0].name, "Color Correction");
+}
+
+fn node(
+    name: &str,
+    kind: PassKind,
+    self_ns: u64,
+    children: Vec<LiveGpuPassNode>,
+) -> LiveGpuPassNode {
+    let total_ns = self_ns + children.iter().map(|c| c.total_ns).sum::<u64>();
+    LiveGpuPassNode {
+        source: 0,
+        name: name.into(),
+        plugin: "core".into(),
+        kind,
+        lane: LaneKind::GraphicsRender,
+        adapter_id: None,
+        total_ns,
+        self_ns,
+        ema_total_ns: total_ns,
+        ema_self_ns: self_ns,
+        gpu_memory_bytes: 0,
+        gpu_resources: 0,
+        children,
+    }
+}
+
+#[test]
+fn a_filter_without_a_target_is_kept_without_a_copy() {
+    let mask = node("Mask", PassKind::CanvasComposite, 5, Vec::new());
+    let inner = node("Inner", PassKind::Filter, 10, vec![mask]);
+    let tree = vec![node("Outer", PassKind::Filter, 20, vec![inner])];
+    let expected = tree.clone();
+    let mut got = Vec::new();
+    // One list of the way down the chain.
+    let allocs = allocs_during(|| got = normalize_filter_chains(tree));
+    assert_eq!(got, expected);
+    assert!(allocs <= 1, "{allocs} allocations");
+}
+
+#[test]
+fn an_inverted_chain_keeps_the_side_passes_of_its_filters() {
+    let side = node("Side", PassKind::ColorConvert, 5, Vec::new());
+    let target = node("Cam", PassKind::Source, 100, Vec::new());
+    let inner = node("Inner", PassKind::Filter, 10, vec![side.clone(), target]);
+    let outer = node("Outer", PassKind::Filter, 20, vec![inner]);
+    let mut cam = node(
+        "Cam",
+        PassKind::Source,
+        100,
+        vec![
+            node("Inner", PassKind::Filter, 10, vec![side]),
+            node("Outer", PassKind::Filter, 20, Vec::new()),
+        ],
+    );
+    // Only the pass's own values are normalized; the averages come later.
+    cam.ema_total_ns = 100;
+    cam.children[0].ema_total_ns = 115;
+    cam.children[1].ema_total_ns = 135;
+    assert_eq!(normalize_filter_chains(vec![outer]), [cam]);
 }
