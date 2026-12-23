@@ -13,8 +13,8 @@ use obs_core::source_profiler::{
     EncoderSample, GpuOwner, Handle, Host, RangeData, SourceLabel, SourceProfiler,
 };
 use obs_core::source_profiler_live::{
-    CrossAdapterTransferStats, LIVE_FRAME_BUFFER_SIZE, LaneKind, LiveGpuPassNode, LiveSourceKind,
-    PassKind, live_gpu_tree_json, normalize_filter_chains,
+    CrossAdapterTransferStats, LIVE_EMA_WINDOW, LIVE_FRAME_BUFFER_SIZE, LaneKind, LiveGpuPassNode,
+    LiveSourceKind, PassKind, live_gpu_tree_json, normalize_filter_chains,
 };
 use obs_core::source_profiler_procs::{self, CONSUMERS, JSON, LiveHost};
 
@@ -791,6 +791,8 @@ fn live_gpu_profiler_automatically_wires_active_offload_and_encode_adapter_id() 
 struct QuietHost {
     timers: Cell<Handle>,
     webcam: Cell<&'static str>,
+    /// Whether the GPU timers have their values.
+    ready: Cell<bool>,
 }
 
 impl QuietHost {
@@ -818,7 +820,7 @@ impl Host for QuietHost {
     fn timer_begin(&self, _: Handle) {}
     fn timer_end(&self, _: Handle) {}
     fn timer_get_data(&self, _: Handle) -> Option<u64> {
-        Some(1_000)
+        self.ready.get().then_some(1_000)
     }
     fn timer_destroy(&self, _: Handle) {}
     fn range_create(&self) -> Handle {
@@ -882,6 +884,7 @@ fn quiet_live() -> (QuietHost, SourceProfiler) {
     let host = QuietHost {
         timers: Cell::new(0),
         webcam: Cell::new("Webcam"),
+        ready: Cell::new(true),
     };
     let p = SourceProfiler::new();
     p.reset_video(60, 1, &host);
@@ -928,6 +931,45 @@ fn a_renamed_source_shows_its_new_name() {
     assert_eq!(webcam.name, "Desk Camera");
     assert_eq!(webcam.plugin, "v4l2");
     assert_eq!(webcam.children[0].name, "Color Correction");
+}
+
+/// Sources come and go while no frame can be read back.
+#[test]
+fn skipped_frames_do_not_keep_the_labels_of_gone_sources() {
+    let (host, p) = quiet_live();
+    let known = p.live_gpu_labels();
+    let shown = p.live_gpu_tree();
+    host.ready.set(false);
+    let frames = 10 * LIVE_EMA_WINDOW;
+    let mut most = 0;
+    for frame in 0..frames {
+        p.frame_begin();
+        p.render_begin(&host);
+        for source in [WEBCAM_H, 0x1_0000 + usize::try_from(frame).unwrap()] {
+            let _ = p.source_render_begin(&host);
+            p.source_render_end(source, 0, 0, &host);
+        }
+        p.render_end(&host);
+        p.frame_collect(&host);
+        most = most.max(p.live_gpu_labels());
+    }
+    let skipped = p.live_gpu_tree();
+    assert_eq!(skipped.frame_index, shown.frame_index, "no frame was read");
+    assert!(skipped.skipped_frames > frames / 2);
+    let limit = known + 2 * usize::try_from(LIVE_EMA_WINDOW).unwrap() + 2;
+    assert!(most <= limit, "{most} labels, at most {limit} expected");
+
+    // A source that was there all along still shows its current name.
+    host.ready.set(true);
+    host.webcam.set("Desk Camera");
+    for _ in 0..2 * LIVE_FRAME_BUFFER_SIZE {
+        quiet_passes(&p, &host);
+        p.frame_collect(&host);
+    }
+    let tree = p.live_gpu_tree();
+    assert!(tree.frame_index > shown.frame_index);
+    let webcam = &tree.passes[0].children[0].children[0];
+    assert_eq!(webcam.name, "Desk Camera");
 }
 
 fn node(

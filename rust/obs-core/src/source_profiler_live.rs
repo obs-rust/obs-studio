@@ -527,6 +527,10 @@ impl LiveGpuProfiler {
         timer
     }
 
+    pub(crate) fn label_count(&self) -> usize {
+        self.labels.len()
+    }
+
     /// The label of `source`, which is alive: the last one while it is
     /// still right.
     fn label<H: Host>(&mut self, source: Handle, host: &H) -> (LiveText, LiveText) {

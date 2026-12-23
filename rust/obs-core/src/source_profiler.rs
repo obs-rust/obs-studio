@@ -3745,6 +3745,12 @@ impl SourceProfiler {
         self.entries_read().keys().copied().collect()
     }
 
+    /// How many sources the live GPU view keeps a label of, for tests
+    /// (#7446).
+    pub fn live_gpu_labels(&self) -> usize {
+        self.live().label_count()
+    }
+
     /// The current timer range slot and the ranges (`timer_idx`,
     /// `timer_ranges`).
     pub fn timer_ranges(&self) -> (usize, [Handle; FRAME_BUFFER_SIZE]) {
