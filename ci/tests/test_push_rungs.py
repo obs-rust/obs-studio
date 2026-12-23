@@ -179,7 +179,8 @@ class PullRequestTransport(unittest.TestCase):
 
     def transport(self, *, destination=BASE, push_urls=None, existing="", pressure=0,
                   lookup_error=False, resolve_error=False, attested=False, destination_host="github.com",
-                  base_fork=False, configured_base=True, repo_override="", default_base=BASE, argv=None):
+                  base_fork=False, configured_base=True, repo_override="", default_base=BASE, argv=None,
+                  signature="N"):
         calls = []
         push_urls = push_urls or [f"git@github.com:{destination}.git"]
         responses = {
@@ -198,7 +199,9 @@ class PullRequestTransport(unittest.TestCase):
 
         def command(args, **kwargs):
             calls.append(args)
-            if args[:3] == ["git", "remote", "get-url"]:
+            if args[:3] == ["git", "show", "--no-patch"]:
+                output, status = "b" * 40 + "\n" + signature, 0
+            elif args[:3] == ["git", "remote", "get-url"]:
                 self.assertIn("--push", args)
                 self.assertIn("--all", args)
                 output, status = "\n".join(push_urls), 0
@@ -234,6 +237,37 @@ class PullRequestTransport(unittest.TestCase):
         commands = [c for c in calls if c[:3] == ["gh", "pr", "create"]]
         self.assertEqual(len(commands), 1)
         return commands[0]
+
+    def test_final_head_report_on_complete_and_fallback_paths(self):
+        for attested in (True, False):
+            for signature, description in (("G", "locally verified signature"),
+                                           ("N", "unsigned"),
+                                           ("E", "signature verification unavailable"),
+                                           ("B", "bad signature"),
+                                           ("U", "good signature with unknown local trust"),
+                                           ("X", "expired signature"),
+                                           ("Y", "expired key"),
+                                           ("R", "revoked key"),
+                                           ("?", "signature status unknown")):
+                with self.subTest(attested=attested, signature=signature):
+                    result, calls, output = self.transport(attested=attested, signature=signature)
+                    self.assertEqual(result, 0)
+                    self.assertIn("final HEAD " + "b" * 40, output)
+                    self.assertIn(description, output)
+                    report = next(i for i, c in enumerate(calls) if c[:3] == ["git", "show", "--no-patch"])
+                    publish = next(i for i, c in enumerate(calls) if c[:2] == ["git", "push"])
+                    self.assertLess(report, publish)
+                    self.assertIn("GitHub admission remains base-owned", output)
+
+    def test_signature_diagnostic_failure_does_not_change_policy(self):
+        for response in (subprocess.CompletedProcess([], 1, "", "private verifier error"),
+                         subprocess.CompletedProcess([], 0, "malformed", "")):
+            with self.subTest(response=response), mock.patch.object(push, "run", return_value=response):
+                output = io.StringIO()
+                with contextlib.redirect_stderr(output):
+                    push.report_final_head()
+                self.assertIn("signature status unavailable", output.getvalue())
+                self.assertNotIn("private verifier error", output.getvalue())
 
     def assert_target(self, calls, head):
         create = self.creation(calls)
