@@ -49,6 +49,13 @@ GPU A (Primary Render / Capture)            GPU B (Secondary Encode / Composite)
 
 ## Platform Transports & Encoder Binding
 
+On Windows, `obs-nvenc` uses the D3D11 staging ring: three textures on the render
+GPU, each uploaded to the encoding GPU on a later frame, once its copy has finished.
+The encode thread never waits for the render GPU; if all three copies are still
+running, the new frame is dropped and counted. Video reaches the encoder one to three
+frames later, with its original timestamp, and the frames still in the ring when the
+encoder stops are not encoded. NVENC has no D3D12 copy path yet.
+
 | Platform | Transport hierarchy (automatic fallback) | Explicit secondary-GPU binding | Co-located GPU A capture (#6980) |
 |---|---|---|---|
 | **Windows (#6978)** | 1. D3D12 `COPY` queue shared cross-adapter row-major planar (`NV12`/`P010`)<br>2. D3D12 `COPY` queue R8/R16 byte-buffer planes<br>3. Triple-buffered non-blocking D3D11 staging ring (`D3D11_MAP_FLAG_DO_NOT_WAIT`) | Explicit `gpu_offload_luid` binding across `obs-nvenc` (fixing hardcoded `EnumAdapters(0)`), `obs-qsv11`, and `texture-amf` without silent `*_soft` / `*_fallback` rerouting | `d3d11-duplicator` spins up a co-located capture helper on the monitor's owning GPU A when monitor LUID != OBS LUID; `win-capture` routes cross-adapter game capture via D3D12 Copy-Queue ring instead of blocking `force_shmem` |

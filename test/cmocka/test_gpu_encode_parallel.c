@@ -13,6 +13,9 @@
  * 4. Dynamic start/stop churn of secondary texture encoders (including a
  *    frame-rate divisor encoder) while a primary texture encoder runs finishes
  *    cleanly without leaks or races.
+ * 5. An encoder that keeps discarding inputs (success with *next_key =
+ *    lock_key) while it emits older frames must not grow
+ *    encoder_packet_times, and every packet still has its timing.
  *
  * Needs core video with libobs-opengl (runs under xvfb-run on Linux and skips
  * without a display or texture encode path).
@@ -34,6 +37,7 @@
 #include <util/bmem.h>
 #include <util/platform.h>
 #include <util/threading.h>
+#include "obs-internal.h"
 
 #define TEX_VENC_ID "test_gpu_par_tex_venc"
 #define AENC_ID "test_gpu_par_aenc"
@@ -846,6 +850,125 @@ static void multi_encoder_dynamic_start_stop_churn(void **state)
 	assert_true(churn_ok);
 }
 
+/* ------------------------------------------------------------------------- */
+/* Test 5: sustained drops while older frames are emitted */
+
+/* Accepts one input in DROP_PERIOD, and emits it two calls later, on a call
+ * that discards its own input. */
+#define DROP_PERIOD 4
+#define DROP_FRAMES 120
+
+static struct {
+	obs_encoder_t *encoder;
+	volatile long calls;
+	volatile long max_times;
+	volatile long same_key;
+	volatile long untimed;
+	int64_t queued_pts;
+	uint8_t payload[4];
+} g_drop;
+
+static void *drop_enc_create(obs_data_t *settings, obs_encoder_t *encoder)
+{
+	UNUSED_PARAMETER(settings);
+	g_drop.encoder = encoder;
+	return &g_drop;
+}
+
+static void drop_enc_destroy(void *data)
+{
+	UNUSED_PARAMETER(data);
+}
+
+static bool drop_enc_encode2(void *data, struct encoder_texture *texture, int64_t pts, uint64_t lock_key,
+			     uint64_t *next_key, struct encoder_packet *packet, bool *received)
+{
+	UNUSED_PARAMETER(data);
+	UNUSED_PARAMETER(texture);
+
+	const long step = (os_atomic_inc_long(&g_drop.calls) - 1) % DROP_PERIOD;
+
+	/* This thread also appends to the array and removes from it, so the
+	 * reads cannot race. */
+	const struct encoder_packet_time *times = g_drop.encoder->encoder_packet_times.array;
+	const size_t num_times = g_drop.encoder->encoder_packet_times.num;
+	update_atomic_max(&g_drop.max_times, (long)num_times);
+	/* The accepted input waits with its timing until its packet, sent
+	 * after step 2, takes the entry out by PTS. */
+	const bool waiting = step == 1 || step == 2;
+	if (waiting ? !num_times || times[0].pts != g_drop.queued_pts || !times[0].ferc : num_times != 0)
+		os_atomic_inc_long(&g_drop.untimed);
+
+	/* Equal keys would make an accepted input look discarded. */
+	if (*next_key == lock_key)
+		os_atomic_inc_long(&g_drop.same_key);
+
+	if (step == 0)
+		g_drop.queued_pts = pts;
+	else
+		*next_key = lock_key;
+
+	*received = step == 2;
+	if (*received) {
+		packet->data = g_drop.payload;
+		packet->size = sizeof(g_drop.payload);
+		packet->pts = g_drop.queued_pts;
+		packet->dts = g_drop.queued_pts;
+		packet->type = OBS_ENCODER_VIDEO;
+		packet->keyframe = true;
+	}
+	return true;
+}
+
+static void sustained_drops_keep_packet_times_bounded(void **state)
+{
+	UNUSED_PARAMETER(state);
+	harness_init();
+	memset(&g_drop, 0, sizeof(g_drop));
+	if (!startup_obs_video()) {
+		harness_destroy();
+		skip();
+	}
+
+	struct obs_encoder_info info = {
+		.id = "test_gpu_par_drop_venc",
+		.type = OBS_ENCODER_VIDEO,
+		.codec = "h264",
+		.get_name = mock_name,
+		.create = drop_enc_create,
+		.destroy = drop_enc_destroy,
+		.encode_texture2 = drop_enc_encode2,
+		.caps = OBS_ENCODER_CAP_PASS_TEXTURE,
+	};
+	obs_register_encoder(&info);
+
+	obs_encoder_t *venc = obs_video_encoder_create(info.id, "drop_v", NULL, NULL);
+	assert_non_null(venc);
+	obs_encoder_set_video(venc, obs_get_video());
+	obs_output_t *out = create_slot_output(VIDEO_OUT_ID, 0, "drop_out");
+	obs_output_set_video_encoder(out, venc);
+
+	bool started = obs_output_start(out);
+	bool ran = started && wait_counter_at_least(&g_drop.calls, DROP_FRAMES);
+
+	stop_and_wait(out);
+	obs_output_release(out);
+	obs_encoder_release(venc);
+	obs_shutdown();
+	harness_destroy();
+
+	if (!started || !os_atomic_load_long(&g_drop.calls)) {
+		fprintf(stderr, "skipped: core video mix has no texture encode path\n");
+		skip();
+	}
+	assert_true(ran);
+	assert_true(os_atomic_load_long(&g_harness.out[0].packets) >= DROP_FRAMES / DROP_PERIOD - 1);
+	assert_int_equal(os_atomic_load_long(&g_drop.untimed), 0);
+	assert_int_equal(os_atomic_load_long(&g_drop.same_key), 0);
+	/* Only the queued frame waits for its packet. */
+	assert_int_equal(os_atomic_load_long(&g_drop.max_times), 1);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -853,6 +976,7 @@ int main(void)
 		cmocka_unit_test(multi_encoder_shared_non_interleaved_output_serializes_delivery),
 		cmocka_unit_test(multi_encoder_concurrent_error_stop_and_recovery),
 		cmocka_unit_test(multi_encoder_dynamic_start_stop_churn),
+		cmocka_unit_test(sustained_drops_keep_packet_times_bounded),
 	};
 
 	return cmocka_run_group_tests(tests, NULL, NULL);

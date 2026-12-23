@@ -86,7 +86,6 @@ bool d3d11_init(struct nvenc_data *enc, obs_data_t *settings)
 			enc->offload_source_luid = obs_gpu_offload_pack_luid(render_desc.AdapterLuid.LowPart,
 									     render_desc.AdapterLuid.HighPart);
 		}
-		render_adapter->lpVtbl->Release(render_adapter);
 	}
 
 	const uint64_t target_luid = settings ? (uint64_t)obs_data_get_int(settings, "gpu_offload_luid") : 0ULL;
@@ -95,6 +94,8 @@ bool d3d11_init(struct nvenc_data *enc, obs_data_t *settings)
 	if (target_luid != 0ULL) {
 		adapter = nvenc_find_adapter_by_luid(factory, target_luid);
 		if (!adapter) {
+			if (render_adapter)
+				render_adapter->lpVtbl->Release(render_adapter);
 			factory->lpVtbl->Release(factory);
 			error("Requested NVENC offload adapter LUID 0x%" PRIx64 " not found", target_luid);
 			return false;
@@ -106,6 +107,8 @@ bool d3d11_init(struct nvenc_data *enc, obs_data_t *settings)
 			hr = factory->lpVtbl->EnumAdapters(factory, 0, &adapter);
 		}
 		if (FAILED(hr)) {
+			if (render_adapter)
+				render_adapter->lpVtbl->Release(render_adapter);
 			factory->lpVtbl->Release(factory);
 			error_hr("EnumAdapters failed");
 			return false;
@@ -121,13 +124,16 @@ bool d3d11_init(struct nvenc_data *enc, obs_data_t *settings)
 	if (offload_enabled && enc->offload_target_luid != 0ULL &&
 	    enc->offload_source_luid != enc->offload_target_luid) {
 		enc->offload_cross_adapter = true;
-		HMODULE d3d12 = LoadLibraryA("D3D12.dll");
-		if (d3d12) {
-			enc->offload_transport = OBS_GPU_OFFLOAD_TRANSPORT_D3D12_CROSS_ADAPTER;
-			FreeLibrary(d3d12);
-		} else {
-			enc->offload_transport = OBS_GPU_OFFLOAD_TRANSPORT_D3D11_ASYNC_STAGING;
-		}
+		enc->offload_transport = OBS_GPU_OFFLOAD_TRANSPORT_D3D11_ASYNC_STAGING;
+		hr = create_device(render_adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, 0, NULL, 0, D3D11_SDK_VERSION,
+				   &enc->offload_staging.device, NULL, &enc->offload_staging.context);
+	}
+	if (render_adapter)
+		render_adapter->lpVtbl->Release(render_adapter);
+	if (FAILED(hr)) {
+		adapter->lpVtbl->Release(adapter);
+		error_hr("D3D11CreateDevice failed on the render adapter");
+		return false;
 	}
 
 	hr = create_device(adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &device, NULL,
@@ -151,6 +157,7 @@ void d3d11_free(struct nvenc_data *enc)
 		tex->lpVtbl->Release(tex);
 		km->lpVtbl->Release(km);
 	}
+	nvenc_d3d11_staging_free(&enc->offload_staging);
 	if (enc->context) {
 		enc->context->lpVtbl->Release(enc->context);
 	}
@@ -216,6 +223,17 @@ bool d3d11_init_textures(struct nvenc_data *enc)
 		da_push_back(enc->textures, &texture);
 	}
 
+	if (enc->offload_cross_adapter) {
+		D3D11_TEXTURE2D_DESC desc;
+		ID3D11Texture2D *const tex = enc->textures.array[0].tex;
+		tex->lpVtbl->GetDesc(tex, &desc);
+		const HRESULT hr = nvenc_d3d11_staging_init(&enc->offload_staging, &desc);
+		if (FAILED(hr)) {
+			error_hr("Failed to create staging textures");
+			return false;
+		}
+	}
+
 	return true;
 }
 
@@ -243,7 +261,8 @@ void d3d11_free_textures(struct nvenc_data *enc)
 
 static ID3D11Texture2D *get_tex_from_handle(struct nvenc_data *enc, uint32_t handle, IDXGIKeyedMutex **km_out)
 {
-	ID3D11Device *device = enc->device;
+	/* The shared texture only opens on the adapter that made it. */
+	ID3D11Device *device = enc->offload_cross_adapter ? enc->offload_staging.device : enc->device;
 	IDXGIKeyedMutex *km;
 	ID3D11Texture2D *input_tex;
 	HRESULT hr;
@@ -288,6 +307,7 @@ bool d3d11_encode(void *data, struct encoder_texture *texture, int64_t pts, uint
 	IDXGIKeyedMutex *km;
 	struct nv_texture *nvtex;
 	struct nv_bitstream *bs;
+	HRESULT hr;
 
 	if (texture->handle == GS_INVALID_HANDLE) {
 		error("Encode failed: bad texture handle");
@@ -309,9 +329,23 @@ bool d3d11_encode(void *data, struct encoder_texture *texture, int64_t pts, uint
 	/* ------------------------------------ */
 	/* copy to output tex                   */
 
-	uint64_t offload_fence = 0ULL;
-	bool offload_ring_ok = false;
-	if (enc->offload.active) {
+	if (enc->offload_cross_adapter) {
+		struct nvenc_d3d11_staging *const staging = &enc->offload_staging;
+		struct nvenc_d3d11_staging_slot ready;
+		const HRESULT pop_hr = nvenc_d3d11_staging_pop(staging, context, output_tex, &ready);
+		hr = pop_hr;
+		if (FAILED(hr)) {
+			error_hr("Failed to read back the frame from the render GPU");
+			*next_key = lock_key;
+			return false;
+		}
+		/* Not after the encode call: a full telemetry ring needs this slot
+		 * back before the new frame's transfer begins. */
+		if (pop_hr == S_OK && ready.fence)
+			obs_gpu_offload_encoder_complete_transfer(&enc->offload, ready.fence, os_gettime_ns());
+
+		/* The new frame is dropped if every slot is still being copied, or
+		 * its texture is busy: neither may stall the encode thread. */
 		const uint64_t t_start = os_gettime_ns();
 		video_t *video = obs_encoder_video(enc->encoder);
 		if (video) {
@@ -319,17 +353,29 @@ bool d3d11_encode(void *data, struct encoder_texture *texture, int64_t pts, uint
 								    video_output_get_skipped_frames(video),
 								    &enc->offload_last_skipped, t_start);
 		}
-		const HRESULT sync_hr = km->lpVtbl->AcquireSync(km, lock_key, 0);
-		if (sync_hr == (HRESULT)WAIT_TIMEOUT || sync_hr == (HRESULT)WAIT_ABANDONED) {
-			obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
+		hr = nvenc_d3d11_staging_full(staging) ? (HRESULT)WAIT_TIMEOUT
+						       : km->lpVtbl->AcquireSync(km, lock_key, 0);
+		if (FAILED(hr)) {
+			error_hr("AcquireSync failed");
 			*next_key = lock_key;
+			return false;
+		}
+		if (hr == S_OK) {
+			uint64_t fence = 0ULL;
+			obs_gpu_offload_encoder_begin_transfer(&enc->offload, pts, (uint64_t)texture->handle, t_start,
+							       NULL, &fence);
+			nvenc_d3d11_staging_push(staging, input_tex, pts, fence);
+			km->lpVtbl->ReleaseSync(km, *next_key);
+		} else {
+			obs_gpu_offload_encoder_drop_frame(&enc->offload, t_start);
+			*next_key = lock_key;
+		}
+
+		if (pop_hr != S_OK) {
 			*received_packet = false;
 			return true;
 		}
-		offload_ring_ok = obs_gpu_offload_encoder_begin_transfer(&enc->offload, pts, (uint64_t)texture->handle,
-									 t_start, NULL, &offload_fence);
-		context->lpVtbl->CopyResource(context, (ID3D11Resource *)output_tex, (ID3D11Resource *)input_tex);
-		km->lpVtbl->ReleaseSync(km, *next_key);
+		pts = ready.pts;
 		deque_push_back(&enc->dts_list, &pts, sizeof(pts));
 	} else {
 		deque_push_back(&enc->dts_list, &pts, sizeof(pts));
@@ -358,11 +404,7 @@ bool d3d11_encode(void *data, struct encoder_texture *texture, int64_t pts, uint
 	/* do actual encode call                */
 
 	const bool ok = nvenc_encode_base(enc, bs, nvtex->mapped_res, pts, packet, received_packet);
-	if (ok) {
-		if (offload_ring_ok) {
-			obs_gpu_offload_encoder_complete_transfer(&enc->offload, offload_fence, os_gettime_ns());
-		}
-	} else if (enc->offload.active) {
+	if (!ok && enc->offload.active) {
 		obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
 	}
 	return ok;

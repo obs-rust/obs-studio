@@ -1425,19 +1425,12 @@ bool nvenc_encode_base(struct nvenc_data *enc, struct nv_bitstream *bs, void *pi
 	/* output encoded packet                */
 
 	if (enc->packet_data.num) {
-		int64_t dts;
-		deque_pop_front(&enc->dts_list, &dts, sizeof(dts));
-
-		/* subtract bframe delay from dts for H.264/HEVC */
-		if (enc->codec != CODEC_AV1)
-			dts -= enc->props.bf * packet->timebase_num;
-
 		*received_packet = true;
 		packet->data = enc->packet_data.array;
 		packet->size = enc->packet_data.num;
 		packet->type = OBS_ENCODER_VIDEO;
 		packet->pts = enc->packet_pts;
-		packet->dts = dts;
+		packet->dts = nvenc_next_dts(&enc->dts_list, &enc->dts_lead, packet->timebase_num);
 		packet->keyframe = enc->packet_keyframe;
 		packet->priority = enc->packet_priority;
 	} else {
