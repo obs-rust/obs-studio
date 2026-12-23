@@ -18,6 +18,7 @@
 #pragma once
 
 #include <obs.h>
+#include <plugin-manager/PluginManager.hpp>
 
 #include <memory>
 #include <string>
@@ -26,7 +27,13 @@
 
 using FailureInfo = obs_module_failure_info;
 using ModuleLoadInfo = obs_runtime_module_info;
-using ModuleList = std::vector<std::string>;
+using ModuleFailureList = OBS::ModuleFailureList;
+
+/* RED: diagnostics are not extracted yet. */
+inline std::string module_load_diagnostic(const std::string &, const std::vector<std::string> &)
+{
+	return {};
+}
 
 inline constexpr std::string_view kPathVariable{"OBS_PLUGINS_PATH"};
 inline constexpr std::string_view kLegacyBinaryPathVariable{"OBS_LEGACY_PLUGINS_PATH"};
@@ -46,7 +53,7 @@ inline std::string getEnvironmentVariable(std::string_view variableName)
 	return result;
 }
 
-inline int loadPluginsByInfo(const ModuleLoadInfo &info, ModuleList &failedModules)
+inline int loadPluginsByInfo(const ModuleLoadInfo &info, ModuleFailureList &failedModules)
 {
 	FailureInfo result = {0};
 
@@ -56,7 +63,7 @@ inline int loadPluginsByInfo(const ModuleLoadInfo &info, ModuleList &failedModul
 		const char *failedPluginName = result.failed_modules[i];
 
 		if (failedPluginName && *failedPluginName) {
-			failedModules.emplace_back(failedPluginName);
+			failedModules.push_back({failedPluginName, {}});
 		}
 	}
 

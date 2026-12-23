@@ -24,6 +24,7 @@
 
 #include <plugin-manager/InstalledPluginRow.hpp>
 #include <plugin-manager/PluginManager.hpp>
+#include <plugin-manager/PluginModuleLoader.hpp>
 #include <plugin-manager/PluginManagerWindow.hpp>
 
 #include <components/InfoChip.hpp>
@@ -47,6 +48,8 @@ extern "C" {
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <string>
 #include <vector>
@@ -112,14 +115,68 @@ static FakeModule *as_fake(obs_module_t *m)
 	return reinterpret_cast<FakeModule *>(m);
 }
 
+static log_handler_t active_log_handler;
+static void *active_log_param;
+static std::vector<std::string> fake_loader_log_lines;
+static std::vector<std::string> fake_loader_failures;
+
 extern "C" {
-void blog(int, const char *format, ...)
+void base_get_log_handler(log_handler_t *handler, void **param)
+{
+	if (handler) {
+		*handler = active_log_handler;
+	}
+	if (param) {
+		*param = active_log_param;
+	}
+}
+
+void base_set_log_handler(log_handler_t handler, void *param)
+{
+	active_log_handler = handler;
+	active_log_param = param;
+}
+
+void blog(int level, const char *format, ...)
 {
 	va_list args;
 	va_start(args, format);
-	vfprintf(stderr, format, args);
-	fputc('\n', stderr);
+	if (active_log_handler) {
+		active_log_handler(level, format, args, active_log_param);
+	} else {
+		vfprintf(stderr, format, args);
+		fputc('\n', stderr);
+	}
 	va_end(args);
+}
+
+void obs_load_plugins(obs_runtime_module_info *, obs_module_failure_info *error)
+{
+	for (const std::string &line : fake_loader_log_lines) {
+		blog(LOG_WARNING, "%s", line.c_str());
+	}
+
+	error->count = fake_loader_failures.size();
+	size_t table_size = (error->count + 1) * sizeof(char *);
+	size_t total_size = table_size;
+	for (const std::string &name : fake_loader_failures) {
+		total_size += name.size() + 1;
+	}
+	char *allocation = static_cast<char *>(calloc(total_size, 1));
+	error->failed_modules = reinterpret_cast<char **>(allocation);
+	char *offset = allocation + table_size;
+	for (size_t i = 0; i < error->count; ++i) {
+		const std::string &name = fake_loader_failures[i];
+		error->failed_modules[i] = offset;
+		memcpy(offset, name.c_str(), name.size() + 1);
+		offset += name.size() + 1;
+	}
+}
+
+void obs_module_failure_info_free(obs_module_failure_info *info)
+{
+	free(info->failed_modules);
+	info->failed_modules = nullptr;
 }
 
 obs_module_t *obs_get_module(const char *name)
@@ -339,6 +396,16 @@ static bool has_label(QWidget &window, const char *text)
 	return false;
 }
 
+static bool has_label_containing(QWidget &window, const QString &text)
+{
+	for (QLabel *label : window.findChildren<QLabel *>()) {
+		if (label->text().contains(text)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static std::string names(const std::vector<ModuleInfo> &modules)
 {
 	std::string out;
@@ -391,6 +458,13 @@ static PluginManagerWindow &open_window(const std::vector<ModuleInfo> &modules)
 	return *window_under_test;
 }
 
+static PluginManagerWindow &open_window_with_failures(const std::vector<ModuleInfo> &modules,
+						      const OBS::ModuleFailureList &failures)
+{
+	window_under_test = new PluginManagerWindow(modules, failures);
+	return *window_under_test;
+}
+
 static int teardown(void **)
 {
 	delete window_under_test;
@@ -404,6 +478,9 @@ static int setup(void **)
 	disable_3p_plugins = false;
 	restart = false;
 	fake_modules.clear();
+	fake_loader_log_lines.clear();
+	fake_loader_failures.clear();
+	base_set_log_handler(nullptr, nullptr);
 	plugin_load_result = PluginManager::State::Success;
 	plugin_load_calls = 0;
 	return 0;
@@ -555,6 +632,91 @@ static void toggle_asks_for_a_restart(void **)
 	assert_false(window.isEnabledPluginsChanged());
 }
 
+/* ---- #7270: actionable failure diagnostics ------------------------------- */
+
+static std::vector<std::string> chained_log_lines;
+
+static void chained_log_handler(int, const char *format, va_list args, void *)
+{
+	char formatted[4096];
+	vsnprintf(formatted, sizeof(formatted), format, args);
+	chained_log_lines.emplace_back(formatted);
+}
+
+static void load_plugins_attaches_the_loader_error_to_the_failure(void **)
+{
+	chained_log_lines.clear();
+	base_set_log_handler(chained_log_handler, nullptr);
+	fake_loader_log_lines = {
+		"os_dlopen(/plugins/bad-plugin.so->/plugins/bad-plugin.so): missing dependency\n",
+	};
+	fake_loader_failures = {"bad-plugin"};
+
+	obs_runtime_module_info info = {};
+	ModuleFailureList failures;
+	assert_int_equal(loadPluginsByInfo(info, failures), 1);
+	assert_int_equal(failures.size(), 1);
+	assert_string_equal(failures[0].name.c_str(), "bad-plugin");
+	assert_string_equal(failures[0].error.c_str(), "missing dependency");
+	assert_int_equal(chained_log_lines.size(), 1);
+	assert_string_equal(chained_log_lines[0].c_str(), fake_loader_log_lines[0].c_str());
+}
+
+static void unix_loader_error_is_attributed_to_the_failed_module(void **)
+{
+	const std::vector<std::string> lines{
+		"os_dlopen(/home/user/.local/share/obs-studio/plugins/obs-multi-rtmp/obs-multi-rtmp.so->"
+		"/home/user/.local/share/obs-studio/plugins/obs-multi-rtmp/obs-multi-rtmp.so): "
+		"libQt6WebEngineWidgets.so.6: cannot open shared object file: No such file or directory\n",
+	};
+
+	const std::string detail = module_load_diagnostic("obs-multi-rtmp", lines);
+	assert_string_equal(detail.c_str(),
+			    "libQt6WebEngineWidgets.so.6: cannot open shared object file: No such file or directory");
+}
+
+static void windows_loader_error_is_attributed_to_the_failed_module(void **)
+{
+	const std::vector<std::string> lines{
+		"LoadLibrary failed for 'C:\\Users\\user\\obs-plugins\\win-plugin.dll': "
+		"The specified module could not be found. (126)",
+	};
+
+	const std::string detail = module_load_diagnostic("win-plugin", lines);
+	assert_string_equal(detail.c_str(), "The specified module could not be found. (126)");
+}
+
+static void module_open_failure_falls_back_to_its_module_error(void **)
+{
+	const std::vector<std::string> lines{
+		"Failed to load module file '/config/obs-studio/plugins/legacy-plugin/bin/64bit/legacy-plugin.so', "
+		"not an OBS plugin",
+	};
+
+	const std::string detail = module_load_diagnostic("legacy-plugin", lines);
+	assert_string_equal(detail.c_str(), "not an OBS plugin");
+}
+
+static void loader_errors_for_other_modules_are_not_attributed(void **)
+{
+	const std::vector<std::string> lines{
+		"os_dlopen(/plugins/other-plugin.so->/plugins/other-plugin.so): missing dependency\n",
+	};
+
+	assert_true(module_load_diagnostic("bad-plugin", lines).empty());
+}
+
+static void failed_module_row_shows_the_load_error(void **)
+{
+	const std::string error = "libQt6WebEngineWidgets.so.6: cannot open shared object file";
+	PluginManagerWindow &window = open_window_with_failures({}, {{"bad-plugin", error}});
+
+	Row row = row_named(window, "bad-plugin");
+	assert_true(row.chips.contains("PluginManager.Status.Error"));
+	assert_string_equal(row.section.toUtf8().constData(), "PluginManager.Section.Errors.Title");
+	assert_true(has_label_containing(window, QString::fromStdString(error)));
+}
+
 int main(int argc, char **argv)
 {
 	qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -570,6 +732,13 @@ int main(int argc, char **argv)
 		cmocka_unit_test_setup_teardown(removing_missing_entries_removes_the_clicked_ones, setup, teardown),
 		cmocka_unit_test_setup_teardown(toggle_after_a_removal_changes_its_own_plugin, setup, teardown),
 		cmocka_unit_test_setup_teardown(toggle_asks_for_a_restart, setup, teardown),
+		cmocka_unit_test_setup_teardown(load_plugins_attaches_the_loader_error_to_the_failure, setup, teardown),
+		cmocka_unit_test_setup_teardown(unix_loader_error_is_attributed_to_the_failed_module, setup, teardown),
+		cmocka_unit_test_setup_teardown(windows_loader_error_is_attributed_to_the_failed_module, setup,
+						teardown),
+		cmocka_unit_test_setup_teardown(module_open_failure_falls_back_to_its_module_error, setup, teardown),
+		cmocka_unit_test_setup_teardown(loader_errors_for_other_modules_are_not_attributed, setup, teardown),
+		cmocka_unit_test_setup_teardown(failed_module_row_shows_the_load_error, setup, teardown),
 	};
 
 	return cmocka_run_group_tests(tests, NULL, NULL);

@@ -39,7 +39,7 @@ constexpr int getCategorySortOrder(Category c)
 
 namespace OBS {
 PluginManagerWindow::PluginManagerWindow(std::vector<ModuleInfo> const &modules,
-					 std::vector<std::string> const &failedModules, QWidget *parent)
+					 OBS::ModuleFailureList const &failedModules, QWidget *parent)
 
 	: QDialog(parent),
 	  modules_(modules),
@@ -81,7 +81,7 @@ PluginManagerWindow::PluginManagerWindow(std::vector<ModuleInfo> const &modules,
 	connect(ui->buttonBox->button(QDialogButtonBox::Discard), &QPushButton::clicked, this, &QDialog::close);
 }
 
-void PluginManagerWindow::setupInstalledPage(std::vector<std::string> failedModules)
+void PluginManagerWindow::setupInstalledPage(OBS::ModuleFailureList failedModules)
 {
 	ui->modulesListContainer->viewport()->setAutoFillBackground(false);
 	ui->modulesListOuter->layout()->setAlignment(Qt::AlignTop | Qt::AlignHCenter);
@@ -140,13 +140,17 @@ void PluginManagerWindow::setupInstalledPage(std::vector<std::string> failedModu
 		}
 
 		bool isDisabled = moduleData != nullptr;
+		QString error;
 		if (isDisabled) {
 			// This module is disabled but check if it also failed to load.
-			auto failedModuleIterator = std::find(failedModules.begin(), failedModules.end(), module_name);
+			auto failedModuleIterator =
+				std::find_if(failedModules.begin(), failedModules.end(),
+					     [&](const ModuleFailure &failure) { return failure.name == module_name; });
 			if (failedModuleIterator != failedModules.end()) {
 				// This module is in the plugin manager cache so it has loaded properly before but now failed.
 				// Remove entry from the failedModules list so we don't create a dummy entry for it.
 				category = Category::Error;
+				error = QString::fromStdString(failedModuleIterator->error);
 				failedModules.erase(failedModuleIterator);
 			} else {
 				// Module is disabled but did not fail to load.
@@ -160,24 +164,25 @@ void PluginManagerWindow::setupInstalledPage(std::vector<std::string> failedModu
 							      : metadata.module_name.c_str();
 		QString version = !metadata.version.empty() ? metadata.version.c_str() : "";
 
-		Entry newEntry{metadata, name, category, isLegacyModule};
+		Entry newEntry{metadata, name, error, category, isLegacyModule};
 		installedPluginEntries.push_back(newEntry);
 	}
 
-	for (const std::string &moduleName : failedModules) {
+	for (const ModuleFailure &failure : failedModules) {
 		// This failed module is not in the plugin manager cache which means it has never been loaded successfully.
 		// Create a dummy visual entry for it.
 		OBS::ModuleInfo dummyModule;
-		QString name = QString::fromStdString(moduleName.data());
+		QString name = QString::fromStdString(failure.name);
+		QString error = QString::fromStdString(failure.error);
 		Category category{Category::Error};
 		bool isLegacy{false};
 		bool hasLoadedBefore{false};
 
-		dummyModule.module_name = moduleName;
+		dummyModule.module_name = failure.name;
 		dummyModule.enabled = false;
 		dummyModule.enabledAtLaunch = false;
 
-		Entry newEntry{dummyModule, name, category, isLegacy, hasLoadedBefore};
+		Entry newEntry{dummyModule, name, error, category, isLegacy, hasLoadedBefore};
 		installedPluginEntries.push_back(newEntry);
 	}
 
