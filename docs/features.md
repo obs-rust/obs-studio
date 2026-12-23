@@ -4242,6 +4242,8 @@ area.
 
 - **Lighter GPU window.** The GPU status window no longer builds the rows of its four cards again once per second. It keeps them and sets only the new values. *All platforms*, 2026-12-24. Issue [#7456](https://github.com/obs-rust/obs-studio/issues/7456).
 
+- **Silent volume meters look right.** A meter whose source has not made a sound shows its colored bars and one dB scale that follows the size of the mixer. It used to stay black, with old scales piled up after a resize. Tested on Linux; the report was from Windows and is not confirmed there yet. *All platforms*, 2026-12-24. Issue [#7593](https://github.com/obs-rust/obs-studio/issues/7593).
+
 - **Typed control client and probe** (#4457): fluent Rust socket client and
   `ci/vcam_av_sync.py --transport mcp` with automatic fallback when the websocket
   service is absent, bounded capture shutdown, typed waits and probe cleanup.
