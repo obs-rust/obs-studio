@@ -16,9 +16,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import client_checks
+
 ROOT = Path(__file__).resolve().parent.parent
 QT_XML_PATH = ROOT / "ci" / "qt_xml_validate.py"
-CLIENT_CHECKS_PATH = ROOT / "ci" / "client_checks.py"
 
 
 def _load(name: str, path: Path):
@@ -82,9 +83,6 @@ class XmllintAutoInstallTest(unittest.TestCase):
         self.assertIn("libxml2", self.calls.read_text(encoding="utf-8"))
 
     def test_client_checks_tool_versions_resolves_xmllint_via_ensure_xmllint(self) -> None:
-        if str(ROOT / "ci") not in sys.path:
-            sys.path.insert(0, str(ROOT / "ci"))
-        client_checks = _load("client_checks_xmllint_test", CLIENT_CHECKS_PATH)
         alt_dir = Path(self.tmp.name) / "alt-bin"
         alt_dir.mkdir()
         alt_xml = alt_dir / "xmllint"
