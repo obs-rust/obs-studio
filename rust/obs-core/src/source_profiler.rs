@@ -3398,9 +3398,7 @@ impl SourceProfiler {
     /// destroyed.
     pub fn source_render_end<H: Host>(&self, source: Handle, start: u64, timer: Handle, host: &H) {
         if self.is_live_gpu_active() {
-            let label = host.source_label(source);
-            let kind = host.source_kind(source);
-            let live_timer = self.live().end_source(source, label, kind);
+            let live_timer = self.live().end_source(source, host);
             if live_timer != 0 {
                 host.timer_end(live_timer);
             }
