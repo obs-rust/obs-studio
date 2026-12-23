@@ -419,8 +419,19 @@ static void fade_has_both_slides(void **state)
 	for (int i = 0; i < PICS - 1; i++) {
 		long long before = current_index(ss);
 		obs_source_media_next(ss);
-		for (int t = 0; t < 250 && current_index(ss) == before; t++)
+		/* The index moves once the fade to the next slide has started
+		 * (#3789). A slide past the cap may take seconds to decode on a
+		 * slow runner: sampling after a fixed wait read the previous,
+		 * finished fade instead (#7063). */
+		long long now = before;
+		uint64_t deadline = os_gettime_ns() + 60000000000ULL;
+		while ((now = current_index(ss)) == before && os_gettime_ns() < deadline)
 			os_sleep_ms(10);
+		if (now != i + 1) {
+			fprintf(stderr, "Next from index %lld did not start the fade to %d in 60 s (index now %lld)\n",
+				before, i + 1, now);
+			fail();
+		}
 		os_sleep_ms(100);
 
 		obs_source_t *tr = get_transition(ss);
