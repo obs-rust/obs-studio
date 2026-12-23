@@ -466,6 +466,17 @@ impl Host for LibobsHost {
             }
         }
     }
+    fn with_source_label(&self, source: Handle, read: &mut dyn FnMut(&str, Option<&str>)) {
+        // SAFETY: called during source_render_end while the source is live;
+        // both getters return NULL or a string the source or its module owns.
+        let (name, plugin) = unsafe {
+            (
+                borrowed(obs_source_get_name(pointer(source))),
+                borrowed(obs_source_get_owner_mod_name(pointer(source))),
+            )
+        };
+        read(name.as_deref().unwrap_or(""), plugin.as_deref());
+    }
     fn source_kind(&self, source: Handle) -> LiveSourceKind {
         // SAFETY: called during source_render_end while the source is live.
         let ty = unsafe { obs_source_get_type(pointer(source)) };

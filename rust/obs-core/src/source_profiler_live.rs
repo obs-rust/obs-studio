@@ -10,8 +10,11 @@
 //! identity flow strictly through [`crate::source_profiler::Host`].
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::ops::Deref;
+use std::sync::Arc;
 
-use crate::source_profiler::{EncoderSample, Handle, Host, SourceLabel, ticks_to_ns};
+use crate::source_profiler::{EncoderSample, Handle, Host, ticks_to_ns};
 
 /// Depth of the pooled live GPU timer ring: 4 frame slots give the GPU 3 full
 /// frames of pipelined latency before non-blocking readback.
@@ -163,14 +166,62 @@ pub struct CrossAdapterTransferStats {
     pub transport: String,
 }
 
+/// A pass's name or plugin. A clone copies no text: the same source is in
+/// every frame, and the passes run between the GPU timers (#7446).
+#[derive(Debug, Clone)]
+pub enum LiveText {
+    Static(&'static str),
+    Shared(Arc<str>),
+}
+
+impl LiveText {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Static(text) => text,
+            Self::Shared(text) => text,
+        }
+    }
+}
+
+impl Deref for LiveText {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl From<&str> for LiveText {
+    fn from(text: &str) -> Self {
+        Self::Shared(text.into())
+    }
+}
+
+impl PartialEq for LiveText {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for LiveText {}
+
+impl PartialEq<&str> for LiveText {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+/// The plugin of libobs's own passes, and of a source without a module.
+const CORE: LiveText = LiveText::Static("core");
+
 /// One node in the normalized hierarchical live GPU pass tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveGpuPassNode {
     /// Source handle (0 for synthetic pipeline stages); used internally to
     /// join live GPU memory counters (#6087) before publishing.
     pub source: Handle,
-    pub name: String,
-    pub plugin: String,
+    pub name: LiveText,
+    pub plugin: LiveText,
     pub kind: PassKind,
     pub lane: LaneKind,
     pub adapter_id: Option<String>,
@@ -219,8 +270,8 @@ struct RawLivePass {
     parent: Option<usize>,
     kind: PassKind,
     source: Handle,
-    name: String,
-    plugin: String,
+    name: LiveText,
+    plugin: LiveText,
     adapter_id: Option<String>,
     timer: Handle,
     ended: bool,
@@ -295,6 +346,15 @@ struct EmaEntry {
     last_frame: u64,
 }
 
+/// The label of a source, shared by its passes.
+#[derive(Debug)]
+struct LiveLabel {
+    name: LiveText,
+    plugin: LiveText,
+    /// In [`LiveGpuProfiler::begun_frames`], not in published frames.
+    last_frame: u64,
+}
+
 #[derive(Debug, Clone)]
 struct LiveEncodeState {
     name: String,
@@ -318,7 +378,15 @@ pub(crate) struct LiveGpuProfiler {
     skipped_frames: u64,
     /// 60-frame EMA per normalized pass path key.
     ema: BTreeMap<String, EmaEntry>,
+    /// The path key being built, kept for its memory.
+    ema_path: String,
     ema_frame_total: Option<u64>,
+    /// The label of each source with a recent pass. Every pass compares it
+    /// with the source's own, so a rename or a reused handle replaces it.
+    labels: BTreeMap<Handle, LiveLabel>,
+    /// Every frame begun, also the skipped ones that `frame_index` leaves
+    /// out: the age of a label.
+    begun_frames: u64,
     /// Independent per-encoder deltas for the parallel `HardwareEncode` lane.
     encoders: BTreeMap<u64, LiveEncodeState>,
     /// Optional #6894 cross-adapter transfer stats fed by the pipeline.
@@ -341,7 +409,10 @@ impl LiveGpuProfiler {
             frame_index: 0,
             skipped_frames: 0,
             ema: BTreeMap::new(),
+            ema_path: String::new(),
             ema_frame_total: None,
+            labels: BTreeMap::new(),
+            begun_frames: 0,
             encoders: BTreeMap::new(),
             cross_adapter_transfer: None,
             snapshot: LiveGpuTreeSnapshot {
@@ -366,6 +437,13 @@ impl LiveGpuProfiler {
         if let Some(slot) = self.slots.get_mut(self.write_idx) {
             slot.begin_frame();
         }
+        // Here and not after a readback: the GPU timers can have no values for
+        // long, while sources come and go.
+        self.begun_frames = self.begun_frames.saturating_add(1);
+        let cutoff = self
+            .begun_frames
+            .saturating_sub(LIVE_EMA_WINDOW.saturating_mul(2));
+        self.labels.retain(|_, label| label.last_frame >= cutoff);
     }
 
     pub(crate) fn render_begin<H: Host>(&mut self, host: &H) -> Handle {
@@ -407,8 +485,8 @@ impl LiveGpuProfiler {
             parent,
             kind,
             source: 0,
-            name: kind.display_name().to_owned(),
-            plugin: "core".to_owned(),
+            name: LiveText::Static(kind.display_name()),
+            plugin: CORE,
             adapter_id,
             timer,
             ended: false,
@@ -451,8 +529,8 @@ impl LiveGpuProfiler {
             parent,
             kind: PassKind::Source,
             source: 0,
-            name: String::new(),
-            plugin: "core".to_owned(),
+            name: LiveText::Static(""),
+            plugin: CORE,
             adapter_id,
             timer,
             ended: false,
@@ -461,15 +539,37 @@ impl LiveGpuProfiler {
         timer
     }
 
-    pub(crate) fn end_source(
-        &mut self,
-        source: Handle,
-        label: SourceLabel,
-        kind: LiveSourceKind,
-    ) -> Handle {
+    pub(crate) fn label_count(&self) -> usize {
+        self.labels.len()
+    }
+
+    /// The label of `source`, which is alive: the last one while it is
+    /// still right.
+    fn label<H: Host>(&mut self, source: Handle, host: &H) -> (LiveText, LiveText) {
+        let frame = self.begun_frames;
+        let label = self.labels.entry(source).or_insert(LiveLabel {
+            name: LiveText::Static(""),
+            plugin: CORE,
+            last_frame: frame,
+        });
+        label.last_frame = frame;
+        host.with_source_label(source, &mut |name, plugin| {
+            if label.name != name {
+                label.name = name.into();
+            }
+            let plugin = plugin.unwrap_or("core");
+            if label.plugin != plugin {
+                label.plugin = plugin.into();
+            }
+        });
+        (label.name.clone(), label.plugin.clone())
+    }
+
+    pub(crate) fn end_source<H: Host>(&mut self, source: Handle, host: &H) -> Handle {
         let Some(idx) = self.stack.pop() else {
             return 0;
         };
+        let (name, plugin) = self.label(source, host);
         let Some(pass) = self
             .slots
             .get_mut(self.write_idx)
@@ -478,9 +578,9 @@ impl LiveGpuProfiler {
             return 0;
         };
         pass.source = source;
-        pass.kind = PassKind::from_source_kind(kind);
-        pass.name = label.name;
-        pass.plugin = label.plugin.unwrap_or_else(|| "core".to_owned());
+        pass.kind = PassKind::from_source_kind(host.source_kind(source));
+        pass.name = name;
+        pass.plugin = plugin;
         pass.ended = true;
         pass.timer
     }
@@ -550,11 +650,11 @@ impl LiveGpuProfiler {
         }
 
         let slot_adapter = slot.adapter_id.clone();
-        let raw_passes = std::mem::take(&mut slot.passes);
         slot.recorded = false;
         slot.has_range_recording = false;
 
         if any_not_ready {
+            slot.passes.clear();
             self.skipped_frames = self.skipped_frames.saturating_add(1);
             self.snapshot.active = consumers > 0;
             self.snapshot.consumers = consumers;
@@ -563,12 +663,20 @@ impl LiveGpuProfiler {
             return None;
         }
 
-        let built = build_pass_tree(&raw_passes, &raw_ns);
+        let built = build_pass_tree(&slot.passes, &raw_ns);
+        // Cleared, not taken: the next frame in this slot reuses its memory.
+        slot.passes.clear();
         let mut normalized = normalize_filter_chains(built);
 
         self.frame_index = self.frame_index.saturating_add(1);
         let frame_index = self.frame_index;
-        apply_ema_tree(&mut normalized, &mut self.ema, frame_index, "");
+        self.ema_path.clear();
+        apply_ema_tree(
+            &mut normalized,
+            &mut self.ema,
+            frame_index,
+            &mut self.ema_path,
+        );
         // Prune stale EMA keys not seen recently so removed sources never leak.
         let cutoff = frame_index.saturating_sub(LIVE_EMA_WINDOW.saturating_mul(2));
         self.ema.retain(|_, entry| entry.last_frame >= cutoff);
@@ -713,6 +821,7 @@ impl LiveGpuProfiler {
         self.stack.clear();
         self.ema.clear();
         self.ema_frame_total = None;
+        self.labels.clear();
         self.encoders.clear();
         self.snapshot.active = false;
         self.snapshot.consumers = 0;
@@ -826,13 +935,12 @@ fn normalize_node(mut node: LiveGpuPassNode) -> LiveGpuPassNode {
         return node;
     }
 
-    // Attempt to peel a chain of filters wrapping a non-filter target source
-    // (Source, Scene, or Transition).
-    if let Some(inverted) = try_invert_filter_chain(node.clone()) {
-        return inverted;
+    // Peel a chain of filters wrapping a non-filter target source (Source,
+    // Scene, or Transition).
+    match filter_chain(&node) {
+        Some(chain) => invert_filter_chain(node, &chain),
+        None => node,
     }
-
-    node
 }
 
 fn is_filter_target(kind: PassKind) -> bool {
@@ -842,30 +950,35 @@ fn is_filter_target(kind: PassKind) -> bool {
     )
 }
 
+/// The way from a filter down to the target of its chain: the position of the
+/// next pass among the children, at each level. `None` without a target.
+fn filter_chain(outer: &LiveGpuPassNode) -> Option<Vec<usize>> {
+    let mut chain = Vec::new();
+    let mut current = outer;
+    loop {
+        // Prefer a direct non-filter target, or the next filter in the chain.
+        let children = &current.children;
+        if let Some(target) = children.iter().position(|c| is_filter_target(c.kind)) {
+            chain.push(target);
+            return Some(chain);
+        }
+        let next = children.iter().position(|c| c.kind == PassKind::Filter)?;
+        chain.push(next);
+        current = children.get(next)?;
+    }
+}
+
 /// Walks down a nested filter chain (`Filter_outer -> ... -> Filter_inner ->
 /// Target`) and inverts it so `Target` sits at the root with the chain's
 /// combined `total_ns`, and each filter sits beneath `Target` in execution
 /// order (`Filter_inner`, ..., `Filter_outer`) with its own self time (plus
 /// any non-chain side-children).
-fn try_invert_filter_chain(outer: LiveGpuPassNode) -> Option<LiveGpuPassNode> {
+fn invert_filter_chain(outer: LiveGpuPassNode, chain: &[usize]) -> LiveGpuPassNode {
     let outer_total_ns = outer.total_ns;
-    let mut filters_outer_to_inner: Vec<LiveGpuPassNode> = Vec::new();
+    let mut filters_outer_to_inner: Vec<LiveGpuPassNode> = Vec::with_capacity(chain.len());
     let mut current = outer;
 
-    loop {
-        // Find the single chain child: prefer a direct non-filter target, or
-        // the next filter in the chain.
-        let next_pos = current
-            .children
-            .iter()
-            .position(|c| is_filter_target(c.kind))
-            .or_else(|| {
-                current
-                    .children
-                    .iter()
-                    .position(|c| c.kind == PassKind::Filter)
-            })?;
-
+    for &next_pos in chain {
         let next = current.children.remove(next_pos);
         // Remaining children on this filter are side-children (if any).
         let side_sum = current
@@ -874,28 +987,28 @@ fn try_invert_filter_chain(outer: LiveGpuPassNode) -> Option<LiveGpuPassNode> {
             .fold(0u64, |acc, c| acc.saturating_add(c.total_ns));
         current.total_ns = current.self_ns.saturating_add(side_sum);
         filters_outer_to_inner.push(current);
-
-        if is_filter_target(next.kind) {
-            let mut target = next;
-            target.total_ns = outer_total_ns;
-            // Attach filters in execution order: innermost (runs first on
-            // target) to outermost (runs last).
-            for filter in filters_outer_to_inner.into_iter().rev() {
-                target.children.push(filter);
-            }
-            return Some(target);
-        }
-
         current = next;
     }
+
+    let mut target = current;
+    target.total_ns = outer_total_ns;
+    // Attach filters in execution order: innermost (runs first on target) to
+    // outermost (runs last).
+    target
+        .children
+        .extend(filters_outer_to_inner.into_iter().rev());
+    target
 }
 
+/// `path` is the key of the parent, empty at the root. It is the same again on
+/// return.
 fn apply_ema_tree(
     nodes: &mut [LiveGpuPassNode],
     ema: &mut BTreeMap<String, EmaEntry>,
     frame_index: u64,
-    prefix: &str,
+    path: &mut String,
 ) {
+    let parent_len = path.len();
     let mut seen_siblings: BTreeMap<(&str, &str), usize> = BTreeMap::new();
     for node in nodes.iter_mut() {
         let occ = {
@@ -905,26 +1018,26 @@ fn apply_ema_tree(
             *count = count.saturating_add(1);
             idx
         };
-        let path = if prefix.is_empty() {
-            format!("{}:{}#{occ}", node.kind.as_str(), node.name)
-        } else {
-            format!("{prefix}/{}:{}#{occ}", node.kind.as_str(), node.name)
+        if parent_len != 0 {
+            path.push('/');
+        }
+        let _ = write!(path, "{}:{}#{occ}", node.kind.as_str(), node.name.as_str());
+        let mut next = EmaEntry {
+            total_ns: node.total_ns,
+            self_ns: node.self_ns,
+            last_frame: frame_index,
         };
-        let entry = ema
-            .entry(path.clone())
-            .and_modify(|e| {
-                e.total_ns = ema_step(e.total_ns, node.total_ns);
-                e.self_ns = ema_step(e.self_ns, node.self_ns);
-                e.last_frame = frame_index;
-            })
-            .or_insert(EmaEntry {
-                total_ns: node.total_ns,
-                self_ns: node.self_ns,
-                last_frame: frame_index,
-            });
-        node.ema_total_ns = entry.total_ns;
-        node.ema_self_ns = entry.self_ns;
-        apply_ema_tree(&mut node.children, ema, frame_index, &path);
+        if let Some(entry) = ema.get_mut(path.as_str()) {
+            next.total_ns = ema_step(entry.total_ns, node.total_ns);
+            next.self_ns = ema_step(entry.self_ns, node.self_ns);
+            *entry = next;
+        } else {
+            ema.insert(path.clone(), next);
+        }
+        node.ema_total_ns = next.total_ns;
+        node.ema_self_ns = next.self_ns;
+        apply_ema_tree(&mut node.children, ema, frame_index, path);
+        path.truncate(parent_len);
     }
 }
 
@@ -961,7 +1074,6 @@ fn push_json_str(out: &mut String, text: &str) {
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
             c if (c as u32) < 0x20 => {
-                use std::fmt::Write as _;
                 let _ = write!(out, "\\u{:04x}", c as u32);
             }
             c => out.push(c),
@@ -978,7 +1090,6 @@ fn push_opt_str(out: &mut String, val: Option<&str>) {
 }
 
 fn push_pass_node_json(out: &mut String, node: &LiveGpuPassNode) {
-    use std::fmt::Write as _;
     out.push_str("{\"name\":");
     push_json_str(out, &node.name);
     out.push_str(",\"plugin\":");
@@ -1010,7 +1121,6 @@ fn push_pass_node_json(out: &mut String, node: &LiveGpuPassNode) {
 
 /// Serializes [`LiveGpuTreeSnapshot`] to JSON for `source_profiler_live_gpu_tree`.
 pub fn live_gpu_tree_json(snapshot: &LiveGpuTreeSnapshot) -> String {
-    use std::fmt::Write as _;
     let mut out = String::with_capacity(512);
     let _ = write!(
         out,

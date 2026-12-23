@@ -306,6 +306,12 @@ pub trait Host {
     fn source_label(&self, _source: Handle) -> SourceLabel {
         SourceLabel::default()
     }
+    /// [`Host::source_label`] for a caller that only looks at it: `read` gets
+    /// the name and the plugin, borrowed where the host can (#7446).
+    fn with_source_label(&self, source: Handle, read: &mut dyn FnMut(&str, Option<&str>)) {
+        let label = self.source_label(source);
+        read(&label.name, label.plugin.as_deref());
+    }
     /// A source's OBS type (input, filter, transition, scene) for live GPU
     /// pass tree classification and filter-chain normalization (#6900).
     fn source_kind(&self, _source: Handle) -> LiveSourceKind {
@@ -3422,9 +3428,7 @@ impl SourceProfiler {
     /// destroyed.
     pub fn source_render_end<H: Host>(&self, source: Handle, start: u64, timer: Handle, host: &H) {
         if self.is_live_gpu_active() {
-            let label = host.source_label(source);
-            let kind = host.source_kind(source);
-            let live_timer = self.live().end_source(source, label, kind);
+            let live_timer = self.live().end_source(source, host);
             if live_timer != 0 {
                 host.timer_end(live_timer);
             }
@@ -3769,6 +3773,12 @@ impl SourceProfiler {
     /// The sources with entries, in key order.
     pub fn entry_sources(&self) -> Vec<Handle> {
         self.entries_read().keys().copied().collect()
+    }
+
+    /// How many sources the live GPU view keeps a label of, for tests
+    /// (#7446).
+    pub fn live_gpu_labels(&self) -> usize {
+        self.live().label_count()
     }
 
     /// The current timer range slot and the ranges (`timer_idx`,
