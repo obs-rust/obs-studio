@@ -285,6 +285,19 @@ pub(crate) fn dump_data(
     with_defaults: bool,
     len_hint: usize,
 ) -> Option<CString> {
+    dump_data_with(data, pretty, with_defaults, len_hint, || {})
+}
+
+/// [`dump_data`], which calls `after_snapshot` each time it has read the
+/// members of an object and holds no lock: another thread can change the
+/// object from there on.
+pub(super) fn dump_data_with(
+    data: &Data,
+    pretty: bool,
+    with_defaults: bool,
+    len_hint: usize,
+    after_snapshot: impl FnMut(),
+) -> Option<CString> {
     let mut writer = Writer {
         out: Vec::with_capacity(len_hint),
         items: Vec::new(),
@@ -292,12 +305,13 @@ pub(crate) fn dump_data(
         real: Real(ptr::null_mut()),
         pretty,
         with_defaults,
+        after_snapshot,
     };
     writer.object(data, 0)?;
     CString::new(writer.out).ok()
 }
 
-struct Writer {
+struct Writer<F> {
     out: Vec<u8>,
     /// The members of the open objects, outermost first.
     items: Vec<DumpItem>,
@@ -306,13 +320,15 @@ struct Writer {
     real: Real,
     pretty: bool,
     with_defaults: bool,
+    after_snapshot: F,
 }
 
-impl Writer {
+impl<F: FnMut()> Writer<F> {
     fn object(&mut self, data: &Data, depth: usize) -> Option<()> {
         let start = self.items.len();
         data.push_dump_items(self.with_defaults, &mut self.items);
         let end = self.items.len();
+        (self.after_snapshot)();
         self.out.push(b'{');
         for i in start..end {
             self.before_child(i == start, depth);

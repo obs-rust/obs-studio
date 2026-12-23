@@ -283,3 +283,38 @@ fn a_text_with_a_nul_inside_gives_no_json() {
     data.set_string("name", Some("ab"));
     assert_eq!(data.json(), r#"{"name":"ab"}"#);
 }
+
+/// Another thread can remove an item and release its last handle while a dump
+/// writes the text: the pointer is cleared, as without a dump, and the text
+/// has the name.
+#[test]
+fn a_dump_does_not_keep_a_removed_item_alive() {
+    for name in [
+        c"short",
+        c"a name that is too long to be stored in the item",
+    ] {
+        // SAFETY: live objects and names; each reference is released once.
+        unsafe {
+            let data = ffi::obs_data_create();
+            ffi::obs_data_set_int(data, name.as_ptr(), 7);
+            let mut item = ffi::obs_data_item_byname(data, name.as_ptr());
+            assert!(!item.is_null());
+            let json = ffi::json_with_snapshot_hook_for_tests(data, || {
+                ffi::obs_data_item_remove(&mut item);
+                assert!(!item.is_null(), "the handle is still held");
+                ffi::obs_data_item_release(&mut item);
+            });
+            assert!(
+                item.is_null(),
+                "{name:?}: the last release left the pointer"
+            );
+            let name = name.to_str().unwrap();
+            assert_eq!(
+                json.unwrap().to_str().unwrap(),
+                format!(r#"{{"{name}":7}}"#)
+            );
+            assert_eq!(text(ffi::obs_data_get_json, data), "{}");
+            ffi::obs_data_release(data);
+        }
+    }
+}
