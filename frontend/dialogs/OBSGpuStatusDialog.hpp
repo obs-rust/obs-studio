@@ -132,6 +132,7 @@ private:
 
 	QFrame *logCard = nullptr;
 	QPlainTextEdit *logTextEdit = nullptr;
+	QString shownLog;
 
 	QPushButton *copyDiagnosticsButton = nullptr;
 	QPushButton *closeButton = nullptr;
