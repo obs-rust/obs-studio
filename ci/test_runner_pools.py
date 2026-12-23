@@ -31,10 +31,7 @@ def job(path: Path, name: str) -> str:
 
 class PoolTest(unittest.TestCase):
     def test_cheap_jobs_use_the_standard_pool(self):
-        self.assertIn(
-            "runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-latest' }}\n",
-            job(FORMAT, "checks"),
-        )
+        self.assertIn("runs-on: ubuntu-latest\n", job(FORMAT, "checks"))
         self.assertIn(
             "runs-on: ${{ github.event_name == 'merge_group' && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}\n",
             job(PULL, "cancel-superseded"),
@@ -44,10 +41,7 @@ class PoolTest(unittest.TestCase):
 class SwiftGateTest(unittest.TestCase):
     def test_swift_format_runs_only_for_swift_changes(self):
         j = job(FORMAT, "swift-format")
-        self.assertIn(
-            "runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}\n",
-            j,
-        )
+        self.assertIn("runs-on: ubuntu-26.04", j)
         self.assertIn("needs: checks", j)
         self.assertIn("inputs.swift", j)
         self.assertIn("inputs.skip-swift", j)

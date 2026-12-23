@@ -46,9 +46,6 @@ class HostedRunnerRoutingTest(unittest.TestCase):
         self.assertIn("|| 'ubuntu-latest'", build)
         reserve = self.job('build-project.yaml', 'reserve-tier2-linux-build')
         self.assertIn("github.event_name == 'merge_group' && needs.check-event.outputs.tier2 == 'true'", reserve)
-        self.assertIn("inputs.mq-heavy-labels != ''", reserve)
-        self.assertIn('          labels: ${{ inputs.mq-heavy-labels }}\n', reserve)
-        self.assertIn('          fallback: ${{ inputs.mq-heavy-labels }}\n', reserve)
         self.assertIn('lease-job: rust-linux-tier2-build', reserve)
         self.assertIn('id-token: write', reserve)
 
@@ -138,8 +135,8 @@ class HostedRunnerRoutingTest(unittest.TestCase):
             "${{ github.event_name == 'merge_group' && vars.FORGE_QUICK_LABELS != '' && "
             "fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}")
         self.assert_runner(workflow, 'check-event',
-            "${{ inputs.mq-event-labels != '' && fromJSON(inputs.mq-event-labels) || "
-            "inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-latest' }}")
+            "${{ inputs.mq-event-labels != '' && "
+            "fromJSON(inputs.mq-event-labels) || 'ubuntu-latest' }}")
         event = self.job(workflow, 'check-event')
         self.assertNotIn("    needs:", event)
         caller = self.job('ci.yml', 'build-project')
@@ -152,7 +149,7 @@ class HostedRunnerRoutingTest(unittest.TestCase):
         self.assertIn("    timeout-minutes: 2\n", reserve)
         self.assertIn("      id-token: write\n", reserve)
         self.assertIn("          source: lease\n", reserve)
-        self.assertIn("          fallback: ${{ needs.select-mq-runner.outputs.heavy-labels }}\n", reserve)
+        self.assertIn("          fallback: ubuntu-latest\n", reserve)
         self.assertIn("          lease-job: check-event\n", reserve)
         mode = self.job(workflow, 'ci-mode')
         steps = mode.split('    steps:\n', 1)[1].split('      - ')
@@ -234,9 +231,6 @@ class HostedRunnerRoutingTest(unittest.TestCase):
         self.assertIn('    needs: select-push-runner\n', caller)
         self.assertIn('    if: ${{ !cancelled() }}\n', caller)
         self.assertIn('      mq-heavy-labels: ${{ needs.select-push-runner.outputs.heavy-labels }}\n', caller)
-        fmt = self.job('push.yaml', 'check-format')
-        self.assertIn('    needs: [push-scope, select-push-runner]\n', fmt)
-        self.assertIn('      mq-heavy-labels: ${{ needs.select-push-runner.outputs.heavy-labels }}\n', fmt)
 
     def test_queue_decision_jobs_use_forge_quick_with_hosted_fallback(self):
         expected_runner = (
@@ -247,14 +241,9 @@ class HostedRunnerRoutingTest(unittest.TestCase):
             'actions/checkout': '3d3c42e5aac5ba805825da76410c181273ba90b1',
             'astral-sh/setup-uv': '1db35dd8eee11c5894872e0b383ae6c406cf738d',
         }
-        # CI Gate stays off forge-quick's 256 MiB memory guard (#7220) and uses
-        # the Dell pool when selected, falling back to hosted ubuntu-latest.
-        self.assert_runner(
-            'ci.yml',
-            'ci-gate',
-            "${{ needs.select-mq-runner.outputs.heavy-labels != '' && "
-            "fromJSON(needs.select-mq-runner.outputs.heavy-labels) || 'ubuntu-latest' }}",
-        )
+        # CI Gate stays on hosted ubuntu-latest (#7220): forge-quick's 256 MiB
+        # memory guard (85% pre-kill) kills fetch-depth: 0 + uv/gh with exit 143.
+        self.assert_runner('ci.yml', 'ci-gate', 'ubuntu-latest')
         qt = self.job('build-project.yaml', 'linux-qt-frontend')
         # runner.* context is only valid inside steps, never in job-level env:.
         qt_header, qt_steps = qt.split('    steps:\n', 1)

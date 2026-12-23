@@ -90,13 +90,11 @@ class MergeQueue(unittest.TestCase):
         self.assertIn("github.event_name == 'merge_group'", queue)
         self.assertIn("!cancelled()", queue)
         self.assertIn("uses: ./.github/workflows/check-format.yaml", queue)
-        self.assertIn("mq-heavy-labels: ${{ needs.select-mq-runner.outputs.heavy-labels }}", queue)
         self.assertNotIn("needs.build-project", queue)
         self.assertIn("check-format-queue", job_block(PULL, "ci-gate"))
         # Keep PR skips bound to the immutable-base admission decision.
         pr = job_block(PULL, "check-format")
         self.assertIn("github.event_name != 'merge_group'", pr)
-        self.assertIn("mq-heavy-labels: ${{ needs.select-mq-runner.outputs.heavy-labels }}", pr)
         self.assertIn("needs.build-project.outputs.skip_checks", pr)
         formatting = (ROOT / ".github/workflows/check-format.yaml").read_text()
         swift = job_block(formatting, "swift-format")

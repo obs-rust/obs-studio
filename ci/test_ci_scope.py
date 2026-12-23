@@ -320,29 +320,18 @@ class CiScopeTest(unittest.TestCase):
             "rust-tier2-macos-build",
         }
         # macos-build routes only its arm64 leg (#7123); the x86_64 leg stays on macos-26.
-        # check-event prefers a ready lease, then the selected pool, then ubuntu-latest.
-        mixed = {
-            "macos-build": "runs-on: ${{ matrix.target == 'arm64' && (inputs.mq-heavy-labels != '' && "
-                           "fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04') || 'macos-26' }}",
-            "check-event": "runs-on: ${{ inputs.mq-event-labels != '' && fromJSON(inputs.mq-event-labels) || "
-                           "inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-latest' }}",
-        }
-        routed = {
-            "build-project.yaml": heavy | set(mixed),  # the two Wine jobs are pinned hosted (#5867, test_mq_runner_routing.py)
-            "check-format.yaml": {"checks", "swift-format"},
-        }
+        mixed = {"macos-build": "runs-on: ${{ matrix.target == 'arm64' && (inputs.mq-heavy-labels != '' && "
+                                "fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04') || 'macos-26' }}"}
+        routed = heavy | set(mixed)  # the two Wine jobs are pinned hosted (#5867, test_mq_runner_routing.py)
         light = {
             "ci.yml": {
                 "cancel-superseded": "${{ github.event_name == 'merge_group' && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}",
-                "ci-gate": "${{ needs.select-mq-runner.outputs.heavy-labels != '' && fromJSON(needs.select-mq-runner.outputs.heavy-labels) || 'ubuntu-latest' }}",
+                "ci-gate": "ubuntu-latest",
                 "cache-janitor": "ubuntu-latest",
                 "tier2-lane-proof": "ubuntu-latest",
             },
             "build-project.yaml": {"rust-cross-proof": "ubuntu-latest"},
-            "check-format.yaml": {
-                "checks": "${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-latest' }}",
-                "swift-format": "${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}",
-            },
+            "check-format.yaml": {"checks": "ubuntu-latest"},
         }
         for name, jobs in light.items():
             text = (ROOT / ".github/workflows" / name).read_text()
@@ -353,16 +342,15 @@ class CiScopeTest(unittest.TestCase):
                 with self.subTest(workflow=name, job=job):
                     self.assertIn(f"runs-on: {fallback}\n", blocks[job])
             selected_jobs = set()
-            expected_routed = routed.get(name, set())
             for job, block in blocks.items():
                 runner = re.search(r"^    runs-on: (.+)$", block, re.MULTILINE)
                 if not runner:
                     continue
                 selected = "inputs.mq-heavy-labels" in runner[1]
-                self.assertEqual(selected, job in expected_routed, (name, job))
+                self.assertEqual(selected, name == "build-project.yaml" and job in routed, job)
                 if selected:
                     selected_jobs.add(job)
-                    fallback = ("ubuntu-latest" if job in {"rust-linux-tier2-build", "rust-linux-tier2", "checks"}
+                    fallback = ("ubuntu-latest" if job in {"rust-linux-tier2-build", "rust-linux-tier2"}
                                 else "ubuntu-26.04")
                     if job == "rust-linux-tier2-build":
                         self.assertTrue(runner[1].startswith(
@@ -372,18 +360,18 @@ class CiScopeTest(unittest.TestCase):
                         self.assertIn("vars.FORGE_POOL_LEASE_CLASS == ''", runner[1])
                         self.assertTrue(runner[1].endswith(" || 'ubuntu-latest' }}"))
                         continue
-                    if name == "build-project.yaml" and job in mixed:
+                    if job in mixed:
                         self.assertIn(mixed[job], block)
                         continue
                     self.assertIn(
                         "runs-on: ${{ inputs.mq-heavy-labels != '' && "
                         "fromJSON(inputs.mq-heavy-labels) || '" + fallback + "' }}", block,
                     )
-                elif name == "ci.yml" and job == "ci-gate":
-                    self.assertIn("needs.select-mq-runner.outputs.heavy-labels", runner[1])
+                elif name == "build-project.yaml" and job == "check-event":
+                    self.assertIn("fromJSON(inputs.mq-event-labels) || 'ubuntu-latest'", runner[1])
                 else:
                     self.assertNotIn("mq-", runner[1])
-            self.assertEqual(selected_jobs, expected_routed)
+            self.assertEqual(selected_jobs, routed if name == "build-project.yaml" else set())
             self.assertNotIn("mq-runner-labels", text)
             if name == "build-project.yaml":
                 self.assertIn("runs-on: ${{ matrix.os }}", blocks["ubuntu-build"])
@@ -412,11 +400,14 @@ class CiScopeTest(unittest.TestCase):
             self.assertNotIn(legacy, probe)
         self.assertNotRegex(probe, r"(?m)^    continue-on-error:")
         self.assertEqual(probe.count("continue-on-error: true"), 1)
-        for job in ("check-format", "check-format-queue", "build-project"):
+        for job in ("check-format", "build-project"):
             self.assertIn("select-mq-runner", blocks[job].split("    if:", 1)[0])
             if job == "check-format":
                 self.assertIn("build-project", blocks[job].split("    if:", 1)[0])
-            self.assertIn("mq-heavy-labels: ${{ needs.select-mq-runner.outputs.heavy-labels }}", blocks[job])
+            if job == "build-project":
+                self.assertIn("mq-heavy-labels: ${{ needs.select-mq-runner.outputs.heavy-labels }}", blocks[job])
+            else:
+                self.assertNotIn("mq-heavy-labels", blocks[job])
 
     def test_queue_runs_merge_result_tests_and_windows_link(self):
         text = (ROOT / ".github/workflows/build-project.yaml").read_text()

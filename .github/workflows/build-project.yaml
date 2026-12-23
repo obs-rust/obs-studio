@@ -176,9 +176,9 @@ jobs:
   check-event:
     timeout-minutes: 10
     name: Event Data 🔎
-    # Prefer a ready lease, otherwise use the selected Dell pool, falling back
-    # to hosted ubuntu-latest when the pool is not selected.
-    runs-on: ${{ inputs.mq-event-labels != '' && fromJSON(inputs.mq-event-labels) || inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-latest' }}
+    # Wait for a ready lease or run hosted so an unclaimed pool job cannot
+    # indefinitely block scheduling every lane.
+    runs-on: ${{ inputs.mq-event-labels != '' && fromJSON(inputs.mq-event-labels) || 'ubuntu-latest' }}
     defaults:
       run:
         shell: bash
@@ -3115,7 +3115,7 @@ jobs:
   reserve-tier2-linux-build:
     name: Reserve Tier 2 Linux Build Runner
     needs: [check-event, ci-mode]
-    if: ${{ github.event_name == 'merge_group' && needs.check-event.outputs.tier2 == 'true' && vars.FORGE_POOL_LEASE_CLASS != '' && inputs.mq-heavy-labels != '' }}
+    if: ${{ github.event_name == 'merge_group' && needs.check-event.outputs.tier2 == 'true' && vars.FORGE_POOL_LEASE_CLASS != '' && vars.FORGE_POOL_LABELS != '' }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 2
     permissions:
@@ -3127,8 +3127,8 @@ jobs:
         uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0 # ci.yml#569
         with:
           source: lease
-          labels: ${{ inputs.mq-heavy-labels }}
-          fallback: ${{ inputs.mq-heavy-labels }}
+          labels: ${{ vars.FORGE_POOL_LABELS }}
+          fallback: ubuntu-latest
           lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
           lease-job: rust-linux-tier2-build
 

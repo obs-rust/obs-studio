@@ -96,11 +96,9 @@ jobs:
 
   check-format:
     name: Format 🔍
-    needs: [push-scope, select-push-runner]
+    needs: push-scope
     if: github.ref_name == 'master' && needs.push-scope.outputs.format == 'true'
     uses: ./.github/workflows/check-format.yaml
-    with:
-      mq-heavy-labels: ${{ needs.select-push-runner.outputs.heavy-labels }}
     permissions:
       contents: read
 

@@ -168,7 +168,6 @@ jobs:
     if: ${{ always() && !cancelled() && github.event_name != 'merge_group' }}
     uses: ./.github/workflows/check-format.yaml
     with:
-      mq-heavy-labels: ${{ needs.select-mq-runner.outputs.heavy-labels }}
       skip-checks: ${{ needs.build-project.outputs.skip_checks == 'true' }}
       skip-swift: ${{ needs.build-project.outputs.skip_swift-format == 'true' }}
       swift: ${{ needs.build-project.outputs.swift != 'false' }}
@@ -183,8 +182,6 @@ jobs:
     needs: select-mq-runner
     if: ${{ !cancelled() && github.event_name == 'merge_group' }}
     uses: ./.github/workflows/check-format.yaml
-    with:
-      mq-heavy-labels: ${{ needs.select-mq-runner.outputs.heavy-labels }}
     permissions:
       contents: read
 
@@ -204,7 +201,7 @@ jobs:
         with:
           source: lease
           labels: ${{ needs.select-mq-runner.outputs.heavy-labels }}
-          fallback: ${{ needs.select-mq-runner.outputs.heavy-labels }}
+          fallback: ubuntu-latest
           lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
           lease-job: check-event
 
@@ -553,11 +550,10 @@ jobs:
     name: CI Gate ✅
     if: always()
     needs: [select-mq-runner, cancel-superseded, check-format, check-format-queue, build-project, validate-data, update-documentation, tier2-setup-producer, tier2-setup-consumer, native-cache-consumer, flatpak-runtime-reuse]
-    # Keep CI Gate off forge-quick's 256 MiB cap (#7220): forge-quick's
-    # 85% memory pre-kill (~218 MiB) leaves ~18 MiB above Runner.Worker +
-    # Runner.Listener (~200 MiB), killing fetch-depth: 0 + uv/gh with exit 143.
-    # Use the Dell pool when selected, falling back to hosted ubuntu-latest.
-    runs-on: ${{ needs.select-mq-runner.outputs.heavy-labels != '' && fromJSON(needs.select-mq-runner.outputs.heavy-labels) || 'ubuntu-latest' }}
+    # Keep CI Gate on hosted ubuntu-latest (#7220): forge-quick's 256 MiB
+    # memory guard (85% pre-kill at ~218 MiB) leaves ~18 MiB above Runner.Worker
+    # + Runner.Listener (~200 MiB), killing fetch-depth: 0 + uv/gh with exit 143.
+    runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: read
