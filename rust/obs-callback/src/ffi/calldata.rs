@@ -15,7 +15,8 @@
 use std::ffi::{CStr, c_char, c_int, c_void};
 
 use crate::calldata::{
-    Calldata, FIXED_OVERFLOW_MESSAGE, StringGet, first_param, get_in, string_in, write_first,
+    Calldata, FIXED_OVERFLOW_MESSAGE, StringGet, first_param, get_in, record_name_scan, string_in,
+    write_first,
 };
 
 const LOG_ERROR: c_int = 100;
@@ -223,6 +224,8 @@ unsafe fn name_bytes<'a>(name: *const c_char) -> Option<&'a [u8]> {
     if name.is_null() {
         return None;
     }
+    // The C string scan to its NUL: one name scan per FFI call (#6576).
+    record_name_scan();
     // SAFETY: the caller guarantees a NUL-terminated string.
     let bytes = unsafe { CStr::from_ptr(name) }.to_bytes();
     if bytes.is_empty() { None } else { Some(bytes) }

@@ -493,12 +493,35 @@ pub(crate) fn string_in<'b>(bytes: &'b [u8], size: usize, name: &[u8]) -> String
     }
 }
 
+#[cfg(debug_assertions)]
+thread_local! {
+    static NAME_SCANS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one NUL scan of a calldata name, for the `#6576` tests.
+#[inline]
+pub(crate) fn record_name_scan() {
+    #[cfg(debug_assertions)]
+    NAME_SCANS.with(|n| n.set(n.get() + 1));
+}
+
+/// How many calldata names this thread scanned for a NUL terminator in
+/// debug builds (`#6576` regression counter; 0 in release builds).
+#[doc(hidden)]
+pub fn name_scan_count() -> u64 {
+    #[cfg(debug_assertions)]
+    return NAME_SCANS.with(std::cell::Cell::get);
+    #[cfg(not(debug_assertions))]
+    0
+}
+
 /// Bytes of `name` up to the first NUL. C measures the name with `strlen`.
 fn c_name(name: &str) -> &[u8] {
     c_name_bytes(name.as_bytes())
 }
 
 fn c_name_bytes(name: &[u8]) -> &[u8] {
+    record_name_scan();
     match name.iter().position(|b| *b == 0) {
         Some(i) => &name[..i],
         None => name,

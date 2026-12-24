@@ -392,3 +392,256 @@ fn fixed_stack_test() {
     assert_eq!(cd_room.stack().unwrap().as_ptr(), room_ptr);
     assert_eq!(cd_room.int("b"), 2);
 }
+
+/// Runs `call` and reports how many calldata name NUL scans it took on this
+/// thread (`0` in release builds, where the counter is compiled out).
+fn name_scans(call: impl FnOnce()) -> u64 {
+    let before = obs_callback::calldata::name_scan_count();
+    call();
+    obs_callback::calldata::name_scan_count() - before
+}
+
+/// One call scans its name once (#6576).
+fn assert_one_scan(scans: u64, what: &str) {
+    if cfg!(debug_assertions) {
+        assert_eq!(scans, 1, "{what} scanned its name {scans} times");
+    }
+}
+
+#[test]
+fn name_is_scanned_once_per_safe_call() {
+    let mut cd = Calldata::new();
+    let value = 42i64;
+
+    let scans = name_scans(|| cd.set_data("a", &value.to_ne_bytes()));
+    assert_one_scan(scans, "set_data of a new first parameter");
+
+    let scans = name_scans(|| cd.set_data("b", &value.to_ne_bytes()));
+    assert_one_scan(scans, "set_data of an appended parameter");
+
+    let seven = 7i64;
+    let scans = name_scans(|| cd.set_data("a", &seven.to_ne_bytes()));
+    assert_one_scan(scans, "set_data replacing a parameter");
+
+    let seven_bytes = seven.to_ne_bytes();
+    let scans = name_scans(|| {
+        assert_eq!(cd.get_data("a", size_of::<i64>()), Some(&seven_bytes[..]));
+    });
+    assert_one_scan(scans, "get_data hit");
+
+    let scans = name_scans(|| {
+        assert!(cd.get_data("missing", size_of::<i64>()).is_none());
+    });
+    assert_one_scan(scans, "get_data miss");
+
+    let scans = name_scans(|| cd.set_int("n", 9));
+    assert_one_scan(scans, "set_int");
+
+    let scans = name_scans(|| {
+        assert_eq!(cd.get_int("n"), Some(9));
+    });
+    assert_one_scan(scans, "get_int");
+
+    let scans = name_scans(|| cd.set_string("s", Some("hello")));
+    assert_one_scan(scans, "set_string");
+
+    let scans = name_scans(|| {
+        assert_eq!(cd.get_string("s"), StringGet::Data(&b"hello\0"[..]));
+    });
+    assert_one_scan(scans, "get_string hit");
+
+    let scans = name_scans(|| {
+        assert_eq!(cd.get_string("missing"), StringGet::Missing);
+    });
+    assert_one_scan(scans, "get_string miss");
+
+    let scans = name_scans(|| {
+        assert_eq!(cd.string("s"), Some("hello"));
+    });
+    assert_one_scan(scans, "string");
+
+    let scans = name_scans(|| cd.set_data("", &value.to_ne_bytes()));
+    assert_one_scan(scans, "set_data of an empty name");
+
+    let scans = name_scans(|| {
+        assert!(cd.get_data("", size_of::<i64>()).is_none());
+    });
+    assert_one_scan(scans, "get_data of an empty name");
+}
+
+#[test]
+fn embedded_nul_name_is_cut_at_the_first_nul() {
+    let mut cd = Calldata::new();
+    let value = 0x1234_5678_9abc_def0u64;
+    let bytes = value.to_ne_bytes();
+
+    let scans = name_scans(|| cd.set_data("alpha\0omega", &bytes));
+    assert_one_scan(scans, "set_data with a name after NUL");
+
+    // C measures the name with strlen: only "alpha" is stored.
+    let mut offset = 0;
+    expect_param(cd.stack().unwrap(), &mut offset, "alpha", &bytes);
+    expect_end(&cd, offset);
+
+    let scans = name_scans(|| {
+        assert_eq!(cd.get_data("alpha\0ignored", bytes.len()), Some(&bytes[..]));
+    });
+    assert_one_scan(scans, "get_data with a name after NUL");
+
+    let scans = name_scans(|| {
+        assert_eq!(cd.get_string("alpha"), StringGet::Data(&bytes[..]));
+    });
+    assert_one_scan(scans, "get_string");
+
+    // Any suffix after the first NUL names the same parameter.
+    assert_eq!(cd.get_data("alpha", bytes.len()), Some(&bytes[..]));
+    assert_eq!(cd.get_data("alpha\0", bytes.len()), Some(&bytes[..]));
+    assert!(cd.get_data("alp", bytes.len()).is_none());
+    assert!(cd.get_data("alpha2", bytes.len()).is_none());
+
+    // Replacing through an embedded-NUL name updates the same parameter.
+    let updated = 7u64.to_ne_bytes();
+    let scans = name_scans(|| cd.set_data("alpha\0more", &updated));
+    assert_one_scan(scans, "set_data replacing with a name after NUL");
+    assert_eq!(cd.get_data("alpha", updated.len()), Some(&updated[..]));
+    assert_eq!(cd.get_string("alpha"), StringGet::Data(&updated[..]));
+
+    // A leading NUL is the empty name: strlen is 0, so nothing is stored.
+    let mut empty = Calldata::new();
+    let scans = name_scans(|| empty.set_data("\0alpha", &bytes));
+    assert_one_scan(scans, "set_data with a leading NUL");
+    assert!(empty.stack().is_none());
+}
+
+unsafe extern "C" {
+    fn bfree(ptr: *mut std::ffi::c_void);
+}
+
+struct HeapStack(obs_callback::ffi::calldata::calldata);
+
+impl Drop for HeapStack {
+    fn drop(&mut self) {
+        if !self.0.fixed && !self.0.stack.is_null() {
+            unsafe { bfree(self.0.stack.cast()) };
+        }
+    }
+}
+
+fn fresh_ffi() -> HeapStack {
+    HeapStack(obs_callback::ffi::calldata::calldata {
+        stack: std::ptr::null_mut(),
+        size: 0,
+        capacity: 0,
+        fixed: false,
+    })
+}
+
+#[test]
+fn ffi_data_scans_each_name_once() {
+    use obs_callback::ffi::calldata::{calldata_get_data, calldata_set_data};
+
+    let mut cd = fresh_ffi();
+    let value = 0x1122_3344_5566_7788i64;
+    let bytes = value.to_ne_bytes();
+
+    let scans = name_scans(|| unsafe {
+        calldata_set_data(
+            &mut cd.0,
+            c"first".as_ptr(),
+            bytes.as_ptr().cast(),
+            bytes.len(),
+        );
+    });
+    assert_one_scan(scans, "calldata_set_data of the first parameter");
+
+    let scans = name_scans(|| unsafe {
+        calldata_set_data(
+            &mut cd.0,
+            c"second".as_ptr(),
+            bytes.as_ptr().cast(),
+            bytes.len(),
+        );
+    });
+    assert_one_scan(scans, "calldata_set_data of an appended parameter");
+
+    let mut out = [0u8; 8];
+    let scans = name_scans(|| unsafe {
+        assert!(calldata_get_data(
+            &cd.0,
+            c"second".as_ptr(),
+            out.as_mut_ptr().cast(),
+            out.len(),
+        ));
+    });
+    assert_one_scan(scans, "calldata_get_data hit");
+    assert_eq!(out, bytes);
+
+    let scans = name_scans(|| unsafe {
+        assert!(!calldata_get_data(
+            &cd.0,
+            c"missing".as_ptr(),
+            out.as_mut_ptr().cast(),
+            out.len(),
+        ));
+    });
+    assert_one_scan(scans, "calldata_get_data miss");
+
+    // A write that outgrows the heap stack retries after `brealloc`; the
+    // name is still scanned once for the whole call.
+    let big = [0x5Au8; 160];
+    let scans = name_scans(|| unsafe {
+        calldata_set_data(
+            &mut cd.0,
+            c"second".as_ptr(),
+            big.as_ptr().cast(),
+            big.len(),
+        );
+    });
+    assert_one_scan(scans, "calldata_set_data that grows the stack");
+    let mut grown = [0u8; 160];
+    let scans = name_scans(|| unsafe {
+        assert!(calldata_get_data(
+            &cd.0,
+            c"second".as_ptr(),
+            grown.as_mut_ptr().cast(),
+            grown.len(),
+        ));
+    });
+    assert_one_scan(scans, "calldata_get_data after growth");
+    assert_eq!(grown, big);
+}
+
+#[test]
+fn ffi_string_scans_each_name_once() {
+    use std::ffi::{CStr, c_char};
+
+    use obs_callback::ffi::calldata::{calldata_get_string, calldata_set_data};
+
+    let mut cd = fresh_ffi();
+    let hello = b"hello\0";
+    let scans = name_scans(|| unsafe {
+        calldata_set_data(
+            &mut cd.0,
+            c"text".as_ptr(),
+            hello.as_ptr().cast(),
+            hello.len(),
+        );
+    });
+    assert_one_scan(scans, "calldata_set_data of a string");
+
+    let mut out_ptr: *const c_char = std::ptr::null();
+    let scans = name_scans(|| unsafe {
+        assert!(calldata_get_string(&cd.0, c"text".as_ptr(), &mut out_ptr));
+    });
+    assert_one_scan(scans, "calldata_get_string hit");
+    assert_eq!(unsafe { CStr::from_ptr(out_ptr) }.to_bytes(), b"hello");
+
+    let scans = name_scans(|| unsafe {
+        assert!(!calldata_get_string(
+            &cd.0,
+            c"missing".as_ptr(),
+            &mut out_ptr,
+        ));
+    });
+    assert_one_scan(scans, "calldata_get_string miss");
+}
