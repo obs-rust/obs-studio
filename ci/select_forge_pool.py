@@ -3,20 +3,25 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Select the Forge CI Dell pool when Signal reports a healthy, undrained host.
+"""Select the Forge CI Dell pool when Signal reports placeable host capacity.
 
-Unlike legacy ``pool-select`` ``source: signal`` (which requires ``idle + spare
->= 1``), the per-host Dell governor only allocates ``room``/``spare`` grants to
-floor-0 lanes once demand is queued (``forge-ci/gh-runner`` ``core/host_governor``
-``NO_DEMAND``). Requiring ``spare >= 1`` before routing therefore deadlocks any
-idle floor-0 lane on hosted runners forever.
+Signal's ``spawner/pool_demand.py:route()`` only places queued jobs onto a
+matching dispatcher host lane when that lane advertises placeable capacity
+(``room > 0``, ``idle > 0``, or ``starting > 0``). Routing jobs to an unheld
+host whose lane reports ``room == 0``, ``idle == 0``, and ``starting == 0``
+(for example, floor-0 lanes under ``NO_DEMAND`` prior to
+``forge-ci/gh-runner#1809``) leaves them stuck in Signal's ``unplaced`` queue.
 
 This selector reads the tokenless ``https://signal.forge-ci.com/v1/pool?org=<owner>``
 status document and selects ``FORGE_POOL_LABELS`` whenever at least one fresh,
 undrained, unheld Dell dispatcher host (with ``max > 0``) advertises every
-requested label — or a matching self-hosted runner is already online. Fork PRs,
-``pull_request_target``, unset/invalid ``FORGE_POOL_LABELS``, ``FORGE_POOL_MODE=hosted``,
-stale/unhealthy Signal responses, and all-held/drained fleets cleanly fall back
+requested label AND reports ``room > 0``, ``idle > 0``, or ``starting > 0`` —
+or a matching self-hosted runner is already online. Once the Dell governor
+publishes non-zero ``room`` for calm floor-0 lanes (``forge-ci/gh-runner#1809``),
+``room > 0`` becomes true and jobs automatically route to the Dell pool without
+workflow changes. Fork PRs, ``pull_request_target``, unset/invalid
+``FORGE_POOL_LABELS``, ``FORGE_POOL_MODE=hosted``, stale/unhealthy Signal
+responses, all-held/drained fleets, and zero-capacity lanes cleanly fall back
 to hosted runners without failing the workflow.
 """
 
@@ -57,6 +62,14 @@ class Decision:
     runs_on: str  # compact JSON string or array for fromJSON()
     pool: bool
     reason: str
+
+
+@dataclass(frozen=True)
+class DispatcherCapacity:
+    hosts: int = 0
+    room: int = 0
+    idle: int = 0
+    starting: int = 0
 
 
 def compact(value: JsonValue) -> str:
@@ -140,34 +153,50 @@ def org_entry(document: JsonValue, owner: str) -> dict[str, JsonValue]:
     return entry
 
 
-def healthy_dispatcher_hosts(entry: dict[str, JsonValue], wanted: set[str]) -> tuple[int, int]:
-    """Return (healthy_host_count, total_spare) for fresh, unheld matching dispatcher lanes."""
+def _positive_int(value: object) -> int:
+    return value if type(value) is int and value > 0 else 0
+
+
+def _host_matches_labels(host: Mapping[str, JsonValue], wanted: set[str]) -> bool:
+    labels = host.get("labels")
+    if not isinstance(labels, list) or not all(isinstance(label, str) for label in labels):
+        return False
+    return wanted.issubset({label.casefold() for label in labels})
+
+
+def _host_has_placeable_capacity(host: Mapping[str, JsonValue]) -> bool:
+    return any(_positive_int(host.get(field)) > 0 for field in ("room", "idle", "starting"))
+
+
+def _is_placeable_host(host: object, wanted: set[str]) -> bool:
+    if not isinstance(host, dict) or not _host_matches_labels(host, wanted):
+        return False
+    if not _valid_age(host.get("age_s"), DISPATCHER_MAX_AGE_S):
+        return False
+    lane_max = host.get("max")
+    if lane_max is not None and (type(lane_max) is not int or lane_max <= 0):
+        return False
+    return host.get("hold") is None and _host_has_placeable_capacity(host)
+
+
+def healthy_dispatcher_hosts(entry: dict[str, JsonValue], wanted: set[str]) -> DispatcherCapacity:
+    """Summarize fresh, unheld matching dispatcher lanes with placeable capacity."""
     disp = entry.get("dispatcher")
     hosts = disp.get("hosts") if isinstance(disp, dict) else None
     if not isinstance(hosts, list):
-        return 0, 0
-    healthy = 0
-    spare_total = 0
+        return DispatcherCapacity()
+    placeable = 0
+    room_total = 0
+    idle_total = 0
+    starting_total = 0
     for host in hosts:
-        if not isinstance(host, dict):
+        if not _is_placeable_host(host, wanted):
             continue
-        labels = host.get("labels")
-        if not isinstance(labels, list) or not all(isinstance(label, str) for label in labels):
-            continue
-        if not wanted.issubset({label.casefold() for label in labels}):
-            continue
-        if not _valid_age(host.get("age_s"), DISPATCHER_MAX_AGE_S):
-            continue
-        lane_max = host.get("max")
-        if lane_max is not None and (type(lane_max) is not int or lane_max <= 0):
-            continue
-        if host.get("hold") is not None:
-            continue
-        healthy += 1
-        spare = host.get("spare")
-        if type(spare) is int and spare > 0:
-            spare_total += spare
-    return healthy, spare_total
+        placeable += 1
+        room_total += _positive_int(host.get("room"))
+        idle_total += _positive_int(host.get("idle"))
+        starting_total += _positive_int(host.get("starting"))
+    return DispatcherCapacity(placeable, room_total, idle_total, starting_total)
 
 
 def online_matching_runners(entry: dict[str, JsonValue], wanted: set[str]) -> int:
@@ -231,15 +260,23 @@ def select(env: Mapping[str, str], *, fetch: Fetch = fetch_json) -> Decision:
     except Exception as error:
         return Decision(fallback, False, describe_error(error))
     wanted = {label.casefold() for label in labels}
-    healthy_hosts, spare = healthy_dispatcher_hosts(entry, wanted)
+    cap = healthy_dispatcher_hosts(entry, wanted)
     online = online_matching_runners(entry, wanted)
-    if healthy_hosts > 0 or online > 0:
+    if cap.hosts > 0 or online > 0:
         return Decision(
             compact(labels),
             True,
-            f"{healthy_hosts} healthy undrained dispatcher host(s), {online} online runner(s), {spare} spare",
+            (
+                f"{cap.hosts} placeable dispatcher host(s) "
+                f"(room={cap.room}, idle={cap.idle}, starting={cap.starting}), "
+                f"{online} online runner(s)"
+            ),
         )
-    return Decision(fallback, False, "no healthy undrained dispatcher host or online runner matches pool labels")
+    return Decision(
+        fallback,
+        False,
+        "no placeable dispatcher host (room/idle/starting > 0) or online runner matches pool labels",
+    )
 
 
 def write_outputs(decision: Decision, env: Mapping[str, str]) -> None:

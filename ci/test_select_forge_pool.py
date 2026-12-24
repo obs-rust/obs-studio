@@ -32,7 +32,7 @@ def payload(
                 "busy": 0,
                 "starting": 0,
                 "max": 54,
-                "room": 0,
+                "room": 1,
                 "queued": 0,
                 "spare": 0,
                 "hold": None,
@@ -66,12 +66,175 @@ def base_env(**overrides: str) -> dict[str, str]:
 
 
 class SelectForgePoolTest(unittest.TestCase):
-    def test_selects_pool_when_healthy_undrained_host_reports_zero_spare(self):
-        # Governor-era floor-0 lanes report room=0, spare=0 while NO_DEMAND.
-        decision = sfp.select(base_env(), fetch=lambda _url: payload())
-        self.assertTrue(decision.pool)
-        self.assertEqual(decision.runs_on, LABELS)
-        self.assertIn("1 healthy undrained dispatcher host(s)", decision.reason)
+    def test_falls_back_when_unheld_hosts_report_zero_room_idle_and_starting(self):
+        # Signal's pool_demand.py:route() leaves jobs unplaced when every matching host
+        # reports room=0, idle=0, starting=0 (and no online runner matches) (#7625).
+        darling_labels = '["self-hosted","forge-darling"]'
+        hosts = [
+            {
+                "host": "dell-fsx3mn2",
+                "age_s": 2.0,
+                "lane": "obs-rust-darling",
+                "labels": ["self-hosted", "forge-darling", "linux", "x64"],
+                "idle": 0,
+                "busy": 0,
+                "starting": 0,
+                "max": 4,
+                "room": 0,
+                "queued": 0,
+                "spare": 0,
+                "hold": None,
+            },
+            {
+                "host": "dell-jw09673",
+                "age_s": 2.0,
+                "lane": "obs-rust-darling",
+                "labels": ["self-hosted", "forge-darling", "linux", "x64"],
+                "idle": False,
+                "busy": 0,
+                "starting": -1,
+                "max": 4,
+                "room": True,
+                "queued": 0,
+                "spare": 0,
+                "hold": None,
+            },
+        ]
+        decision = sfp.select(
+            base_env(FORGE_POOL_LABELS=darling_labels, FORGE_FALLBACK="macos-26"),
+            fetch=lambda _url: payload(hosts=hosts),
+        )
+        self.assertFalse(decision.pool)
+        self.assertEqual(decision.runs_on, '"macos-26"')
+        self.assertIn("no placeable dispatcher host", decision.reason)
+
+    def test_selects_pool_when_unheld_host_has_room_idle_or_starting(self):
+        cases = [
+            ("room", {"room": 1, "idle": 0, "starting": 0, "spare": 0}),
+            ("idle", {"room": 0, "idle": 1, "starting": 0, "spare": 0}),
+            ("starting", {"room": 0, "idle": 0, "starting": 1, "spare": 0}),
+        ]
+        for label, fields in cases:
+            with self.subTest(capacity=label):
+                hosts = [
+                    {
+                        "host": "dell-fsx3mn2",
+                        "age_s": 4.0,
+                        "lane": "obs-rust",
+                        "labels": ["self-hosted", "forge-pool", "obs-ubuntu-2604", "linux", "x64"],
+                        "busy": 0,
+                        "max": 54,
+                        "queued": 0,
+                        "hold": None,
+                        **fields,
+                    }
+                ]
+                decision = sfp.select(base_env(), fetch=lambda _url: payload(hosts=hosts))
+                self.assertTrue(decision.pool)
+                self.assertEqual(decision.runs_on, LABELS)
+                self.assertIn("1 placeable dispatcher host(s)", decision.reason)
+
+    def test_selects_pool_when_online_runner_matches_despite_zero_dispatcher_capacity(self):
+        hosts = [
+            {
+                "host": "dell-fsx3mn2",
+                "age_s": 4.0,
+                "labels": ["self-hosted", "forge-pool", "obs-ubuntu-2604"],
+                "idle": 0,
+                "starting": 0,
+                "room": 0,
+                "max": 54,
+                "spare": 0,
+                "hold": None,
+            }
+        ]
+        # Exercise both idle-online and busy-only-online runner groups explicitly:
+        # online_matching_runners() keeps routing to the pool while matching runners are online.
+        for label, runners in [
+            ("idle-online", [{"labels": ["self-hosted", "forge-pool", "obs-ubuntu-2604"], "online": 1, "busy": 0}]),
+            ("busy-only-online", [{"labels": ["self-hosted", "forge-pool", "obs-ubuntu-2604"], "online": 4, "busy": 4}]),
+        ]:
+            with self.subTest(online_case=label):
+                decision = sfp.select(
+                    base_env(GITHUB_EVENT_NAME="push"),
+                    fetch=lambda _url, runners=runners: payload(hosts=hosts, runners=runners),
+                )
+                self.assertTrue(decision.pool)
+                self.assertEqual(decision.runs_on, LABELS)
+                self.assertIn("0 placeable dispatcher host(s)", decision.reason)
+                self.assertIn(f"{runners[0]['online']} online runner(s)", decision.reason)
+
+    def test_mixed_hosts_do_not_let_stale_held_or_wrong_label_capacity_qualify_zero_room_host(self):
+        kvm_labels = '["self-hosted","forge-kvm"]'
+        hosts = [
+            {
+                "host": "dell-stale",
+                "age_s": 240.0,
+                "lane": "obs-rust-kvm",
+                "labels": ["self-hosted", "forge-kvm", "linux", "x64"],
+                "room": 2,
+                "idle": 1,
+                "starting": 1,
+                "spare": 2,
+                "max": 2,
+                "hold": None,
+            },
+            {
+                "host": "dell-held",
+                "age_s": 2.0,
+                "lane": "obs-rust-kvm",
+                "labels": ["self-hosted", "forge-kvm", "linux", "x64"],
+                "room": 2,
+                "idle": 1,
+                "starting": 1,
+                "spare": 2,
+                "max": 2,
+                "hold": "drain",
+            },
+            {
+                "host": "dell-wrong-lane",
+                "age_s": 2.0,
+                "lane": "obs-rust",
+                "labels": ["self-hosted", "forge-pool", "obs-ubuntu-2604", "linux", "x64"],
+                "room": 4,
+                "idle": 2,
+                "starting": 1,
+                "spare": 4,
+                "max": 54,
+                "hold": None,
+            },
+            {
+                "host": "dell-matching-zero-room",
+                "age_s": 2.0,
+                "lane": "obs-rust-kvm",
+                "labels": ["self-hosted", "forge-kvm", "linux", "x64"],
+                "room": 0,
+                "idle": 0,
+                "starting": 0,
+                "spare": 0,
+                "max": 2,
+                "hold": None,
+            },
+        ]
+        for event in ("push", "merge_group"):
+            with self.subTest(event=event, target="forge-kvm"):
+                decision = sfp.select(
+                    base_env(
+                        GITHUB_EVENT_NAME=event,
+                        FORGE_POOL_LABELS=kvm_labels,
+                        FORGE_FALLBACK="macos-26",
+                    ),
+                    fetch=lambda _url: payload(hosts=hosts),
+                )
+                self.assertFalse(decision.pool)
+                self.assertEqual(decision.runs_on, '"macos-26"')
+            with self.subTest(event=event, target="obs-ubuntu-2604"):
+                decision = sfp.select(
+                    base_env(GITHUB_EVENT_NAME=event),
+                    fetch=lambda _url: payload(hosts=hosts),
+                )
+                self.assertTrue(decision.pool)
+                self.assertEqual(decision.runs_on, LABELS)
 
     def test_falls_back_when_all_hosts_held_or_drained(self):
         held = [
@@ -80,6 +243,8 @@ class SelectForgePoolTest(unittest.TestCase):
                 "age_s": 4.0,
                 "labels": ["self-hosted", "forge-pool", "obs-ubuntu-2604"],
                 "max": 54,
+                "room": 2,
+                "idle": 1,
                 "spare": 2,
                 "hold": "drain",
             },
@@ -88,6 +253,7 @@ class SelectForgePoolTest(unittest.TestCase):
                 "age_s": 4.0,
                 "labels": ["self-hosted", "forge-pool", "obs-ubuntu-2604"],
                 "max": 62,
+                "room": 2,
                 "spare": 0,
                 "hold": {"reason": "drained"},
             },
@@ -103,6 +269,7 @@ class SelectForgePoolTest(unittest.TestCase):
                 "age_s": 4.0,
                 "labels": ["self-hosted", "forge-pool", "obs-ubuntu-2604"],
                 "max": 0,
+                "room": 2,
                 "spare": 0,
                 "hold": None,
             },
@@ -111,6 +278,7 @@ class SelectForgePoolTest(unittest.TestCase):
                 "age_s": 240.0,
                 "labels": ["self-hosted", "forge-pool", "obs-ubuntu-2604"],
                 "max": 62,
+                "room": 2,
                 "spare": 2,
                 "hold": None,
             },
@@ -126,6 +294,7 @@ class SelectForgePoolTest(unittest.TestCase):
                 "age_s": 4.0,
                 "labels": ["self-hosted", "forge-pool", "obs-ubuntu-2604"],
                 "max": 54,
+                "room": 2,
                 "hold": "drain",
             },
             {
@@ -133,6 +302,9 @@ class SelectForgePoolTest(unittest.TestCase):
                 "age_s": 2.0,
                 "labels": ["self-hosted", "forge-pool", "obs-ubuntu-2604"],
                 "max": 62,
+                "room": 1,
+                "idle": 0,
+                "starting": 0,
                 "spare": 0,
                 "hold": None,
             },
