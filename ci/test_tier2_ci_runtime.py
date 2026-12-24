@@ -473,5 +473,57 @@ class PrebakedRuntimeTest(unittest.TestCase):
                     self.assertEqual(calls[-1], ('docker', 'stop', '--timeout', '1', 'd' * 64))
 
 
+class ImagePullTest(unittest.TestCase):
+    """One failed pull must not fail the job and eject its merge group (#7609)."""
+
+    def execute(self, prebaked, failures):
+        """Runs execute() with `failures` failing pulls; returns the pulls and the test runs."""
+        image = 'ghcr.io/obs-rust/tier2-linux@sha256:' + 'c' * 64 if prebaked else ''
+        pulls = []
+
+        def command(*argv, **_kwargs):
+            if argv[:2] == ('docker', 'pull'):
+                pulls.append(argv[2])
+                if len(pulls) <= failures:
+                    raise subprocess.CalledProcessError(1, argv)
+            if argv[:2] == ('docker', 'create'):
+                return 'd' * 64
+            return 'a\t1' if 'dpkg-query' in argv else ''
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'packages').write_text('a=1\n')
+            (root / 'descriptor').write_text(json.dumps({'inventory': 'a\t1'}))
+            args = argparse.Namespace(packages=root / 'packages', descriptor=root / 'descriptor',
+                state=root / 'state', cost=root / 'cost', source=root, build=root,
+                uv=root / 'uv', archives=root, mode='OFF', part='all', prebaked_image=image)
+            with patch.object(runtime, 'prepared_image', return_value=None), \
+                    patch.object(runtime, 'install_packages'), \
+                    patch.object(runtime, 'command', side_effect=command), \
+                    patch.object(runtime.time, 'sleep'), \
+                    patch.object(runtime.subprocess, 'run') as run:
+                try:
+                    runtime.execute(args)
+                except subprocess.CalledProcessError as error:
+                    self.assertEqual(error.cmd[:2], ('docker', 'pull'))
+        self.assertEqual(set(pulls), {image or runtime.BASE})
+        return len(pulls), run.call_count
+
+    def test_one_failed_pull_is_retried_and_the_suite_runs(self):
+        for prebaked in (True, False):
+            with self.subTest(prebaked=prebaked):
+                self.assertEqual(self.execute(prebaked, failures=1), (2, 1))
+
+    def test_a_second_failed_pull_fails_before_the_suite(self):
+        for prebaked in (True, False):
+            with self.subTest(prebaked=prebaked):
+                self.assertEqual(self.execute(prebaked, failures=2), (2, 0))
+
+    def test_a_working_pull_runs_once(self):
+        for prebaked in (True, False):
+            with self.subTest(prebaked=prebaked):
+                self.assertEqual(self.execute(prebaked, failures=0), (1, 1))
+
+
 if __name__ == '__main__':
     unittest.main()
