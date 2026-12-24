@@ -41,7 +41,7 @@ their existing defaults.
 
 - `OBS_TIER2_STAGE=build`, `OBS_TIER2_MODES="OFF ON"`: build both
   implementations, compare exports, and pack the relocatable test tree in
-  `OBS_TIER2_PACK`. Compiler objects are excluded from the artifact.
+  `OBS_TIER2_PACK`. Compiler objects and precompiled headers are excluded from the artifact.
 - `OBS_TIER2_STAGE=test`: unpack that tree at `OBS_TIER2_BUILD`, install
   the runtime packages, and run CTest. This stage needs no Rust toolchain.
 - CI runs two complete test jobs, one per mode, with

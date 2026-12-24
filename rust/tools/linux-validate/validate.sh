@@ -498,8 +498,8 @@ else
 
   if [ -n "${OBS_TIER2_PACK:-}" ]; then
     # What ctest needs at the same path on a test runner: binaries, libs,
-    # plugins, CTestTestfile.cmake. Objects, archives and cargo's target dir
-    # are build inputs only.
+    # plugins, CTestTestfile.cmake. Objects, archives, precompiled headers and
+    # cargo's target dir are build inputs only.
     uv run --no-project "$SRC/ci/tier2_pack.py" "$BUILD" "$OBS_TIER2_PACK"
   fi
 fi
