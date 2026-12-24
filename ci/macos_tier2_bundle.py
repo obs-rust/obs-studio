@@ -388,6 +388,19 @@ def kvm_backing_image(recovery_dir: Path) -> Path | None:
     return None
 
 
+def qcow2_virtual_size(image: Path) -> int:
+    """Read the virtual size from a qcow2 header (magic at 0, big-endian size at 24).
+
+    `qemu-img create -u` does not open the backing image, so the overlay needs
+    the size spelled out (#7675). The backing is always passed as `-F qcow2`.
+    """
+    with image.open("rb") as handle:
+        header = handle.read(32)
+    if len(header) < 32 or header[:4] != b"QFI\xfb":
+        raise ValueError(f"KVM backing image is not a qcow2 image: {image}")
+    return int.from_bytes(header[24:32], "big")
+
+
 def kvm_prepare_overlay(recovery_dir: Path, scratch_mount: Path, *,
                         image: str = DEFAULT_KVM_IMAGE, run_id: str | None = None) -> tuple[Path, Path]:
     """Create an ephemeral CoW qcow2 overlay under FORGE_KVM_SCRATCH_MOUNT."""
@@ -401,14 +414,17 @@ def kvm_prepare_overlay(recovery_dir: Path, scratch_mount: Path, *,
     overlay = scratch_dir / "overlay.qcow2"
     backing = kvm_backing_image(recovery_dir)
     container_backing = f"/opt/macos-recovery/{backing.name}" if backing else None
+    backing_size = str(qcow2_virtual_size(backing)) if backing else None
     if shutil.which("qemu-img"):
-        cmd = (["qemu-img", "create", "-f", "qcow2", "-u", "-b", container_backing, "-F", "qcow2", str(overlay)]
+        cmd = (["qemu-img", "create", "-f", "qcow2", "-u", "-b", container_backing, "-F", "qcow2", str(overlay),
+                backing_size]
                if container_backing else ["qemu-img", "create", "-f", "qcow2", str(overlay), "64G"])
     else:
         mounts = ["-v", f"{scratch_dir}:/scratch"]
         if container_backing:
             mounts.extend(["-v", f"{recovery_dir}:/opt/macos-recovery:ro"])
-            tail = ["create", "-f", "qcow2", "-u", "-b", container_backing, "-F", "qcow2", "/scratch/overlay.qcow2"]
+            tail = ["create", "-f", "qcow2", "-u", "-b", container_backing, "-F", "qcow2", "/scratch/overlay.qcow2",
+                    backing_size]
         else:
             tail = ["create", "-f", "qcow2", "/scratch/overlay.qcow2", "64G"]
         cmd = ["docker", "run", "--rm", *mounts, "--entrypoint", "qemu-img", image, *tail]

@@ -14,6 +14,11 @@ import macos_tier2_bundle as bundle
 import test_macos_test_artifact
 
 
+def qcow2_header(virtual_size: int) -> bytes:
+    """The first 32 bytes of a qcow2 v3 header: magic, version, no backing file, cluster bits, size."""
+    return b"QFI\xfb" + struct.pack(">IQIIQ", 3, 0, 0, 16, virtual_size)
+
+
 def build_tree(root: Path, *, arch: str = "arm64") -> Path:
     work = root / f"build_cmocka_link_mac-{arch if arch == 'arm64' else 'x64'}"
     (work / "test/cmocka").mkdir(parents=True)
@@ -368,7 +373,7 @@ class DarlingAndKvmTest(unittest.TestCase):
             recovery.mkdir()
             scratch.mkdir()
             backing = recovery / "mac_hdd_ng.qcow2"
-            backing.write_bytes(b"base")
+            backing.write_bytes(qcow2_header(256 << 30))
             (recovery / "Launch-penryn-avx2.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
             (recovery / "vm.state.zst").write_bytes(b"snap")
             with mock.patch.object(bundle.shutil, "which", return_value="/usr/bin/qemu-img"), \
@@ -379,7 +384,7 @@ class DarlingAndKvmTest(unittest.TestCase):
             self.assertEqual(
                 run.call_args.args[0],
                 ["qemu-img", "create", "-f", "qcow2", "-u", "-b", "/opt/macos-recovery/mac_hdd_ng.qcow2",
-                 "-F", "qcow2", str(overlay)],
+                 "-F", "qcow2", str(overlay), str(256 << 30)],
             )
             docker_cmd = bundle.kvm_docker_run_command("obs-macos-kvm-unit1", overlay, recovery, scratch_dir)
             self.assertIn("--device=/dev/kvm:/dev/kvm", docker_cmd)
@@ -390,6 +395,41 @@ class DarlingAndKvmTest(unittest.TestCase):
             self.assertIn("INCOMING=exec:zstd -dc /opt/macos-recovery/vm.state.zst", docker_cmd)
             self.assertIn(f"{overlay}:/home/user/OSX-KVM/mac_hdd_ng.img", docker_cmd)
             self.assertEqual(docker_cmd[-1], bundle.DEFAULT_KVM_IMAGE)
+
+    def test_kvm_overlay_in_docker_gives_the_backing_size(self):
+        # `qemu-img create -u` does not open the backing image, so without a
+        # size it fails: "Image creation needs a size parameter" (#7675).
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            recovery = base / "recovery"
+            scratch = base / "scratch"
+            recovery.mkdir()
+            scratch.mkdir()
+            (recovery / "mac_hdd_ng.img").write_bytes(qcow2_header(64 << 30))
+            with mock.patch.object(bundle.shutil, "which", return_value=None), \
+                 mock.patch.object(bundle.subprocess, "run") as run:
+                _, _ = bundle.kvm_prepare_overlay(recovery, scratch, image="img:1", run_id="unit2")
+            cmd = run.call_args.args[0]
+            self.assertEqual(cmd[:2], ["docker", "run"])
+            self.assertEqual(
+                cmd[-10:],
+                ["create", "-f", "qcow2", "-u", "-b", "/opt/macos-recovery/mac_hdd_ng.img", "-F", "qcow2",
+                 "/scratch/overlay.qcow2", str(64 << 30)],
+            )
+
+    def test_kvm_overlay_refuses_a_backing_image_that_is_not_qcow2(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            recovery = base / "recovery"
+            scratch = base / "scratch"
+            recovery.mkdir()
+            scratch.mkdir()
+            (recovery / "mac_hdd_ng.img").write_bytes(b"\0" * 64)
+            with mock.patch.object(bundle.shutil, "which", return_value="/usr/bin/qemu-img"), \
+                 mock.patch.object(bundle.subprocess, "run") as run, \
+                 self.assertRaisesRegex(ValueError, "not a qcow2 image"):
+                bundle.kvm_prepare_overlay(recovery, scratch, run_id="unit3")
+            run.assert_not_called()
 
     def test_kvm_execd_http_put_post_protocol_runs_only_tier2_fallout(self):
         import http.server
