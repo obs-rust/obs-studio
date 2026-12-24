@@ -71,6 +71,28 @@ class RuntimeTest(unittest.TestCase):
             self.assertEqual(runtime.execute_shared(argparse.Namespace()), 75)
             execute.assert_not_called()
 
+    def test_shared_artifact_fallback_logs_the_reason_and_the_wait(self):
+        """A job that gave up said only "unavailable" (#7717)."""
+        cases = (
+            (TimeoutError('timed out'), None, 'TimeoutError: timed out'),
+            (None, b'', 'JSONDecodeError'),
+            (None, b'{"path": null}\n', 'ValueError: shared Tier 2 lease was unavailable'),
+        )
+        for error, reply, reason in cases:
+            with self.subTest(reason=reason), patch.object(runtime.socket, 'socket') as connect, \
+                    patch.object(runtime, 'execute') as execute, \
+                    patch.object(runtime.time, 'monotonic', side_effect=[100.0, 880.4]), \
+                    patch.dict(os.environ, {'OBS_TIER2_ARTIFACT_TOKEN': 'secret-token'}), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                lease = connect.return_value.__enter__.return_value
+                lease.makefile.side_effect = error
+                lease.makefile.return_value = io.BytesIO(reply or b'')
+                self.assertEqual(runtime.execute_shared(argparse.Namespace()), 75)
+                execute.assert_not_called()
+            self.assertIn('Tier 2 shared artifact unavailable after 780 s', output.getvalue())
+            self.assertIn(reason, output.getvalue())
+            self.assertNotIn('secret-token', output.getvalue())
+
     def test_shared_mount_remains_leased_through_runtime(self):
         path = "/run/obs-tier2-artifacts/sessions/tier2-job-example/merged"
         response = json.dumps({"path": path, "packages": "libc6=1\n"}).encode() + b"\n"

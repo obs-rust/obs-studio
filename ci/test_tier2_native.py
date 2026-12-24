@@ -141,6 +141,18 @@ class TimeoutTest(unittest.TestCase):
         self.assertIsNotNone(m)
         self.assertLessEqual(int(m.group(1)), 45)
 
+    def test_the_job_limit_fits_a_slow_artifact(self):
+        """Two merge groups lost their tests to the 30 minute limit: the
+        job waits for the shared artifact, then downloads it itself (#7717)."""
+        runtime = (HERE / "ci-runtime.py").read_text(encoding="utf-8")
+        wait = int(re.search(r"(?:^SHARED_ARTIFACT_WAIT_SECONDS = |settimeout\()(\d{3,})", runtime, re.M).group(1))
+        # The slowest of each step in the merge groups of 2026-12-24.
+        download, unpack, tests = 799, 164, 391
+        # tier2_job() has the build job first, then this one.
+        limits = re.findall(r"^    timeout-minutes:\s*(\d+)$", tier2_job(), re.M)
+        self.assertEqual(len(limits), 2)
+        self.assertGreaterEqual(int(limits[1]) * 60, wait + download + unpack + tests)
+
 
 class DocsTest(unittest.TestCase):
     def test_ci_tooling_names_the_local_bosn_run(self):
