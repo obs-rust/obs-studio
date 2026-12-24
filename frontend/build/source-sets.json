@@ -429,6 +429,8 @@
     "utility/scene-list-remove.h",
     "build/frontend.utility-service-encoder-settings+.h.c",
     "utility/service-encoder-settings.h",
+    "build/frontend.utility-source-create-undo+.hpp.cpp",
+    "utility/source-create-undo.hpp",
     "build/frontend.utility-source-select-list+.hpp.cpp",
     "utility/source-select-list.hpp",
     "build/frontend.utility-stream-service-select+.h.c",

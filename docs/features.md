@@ -2934,6 +2934,12 @@ area.
   enabled again after loading a scene collection or closing the Filters
   dialog, even with an empty history. *All*, 2026-10-24. Issue
   [#2222](https://github.com/obs-rust/obs-studio/issues/2222).
+- Undo and Redo of a new source added from the Add Source dialog no longer
+  leave copies behind: Redo brings back the same source, so Undo, Redo,
+  Undo, Redo ends with one source instead of two. *All*, pending merge.
+  Issue [#7651](https://github.com/obs-rust/obs-studio/issues/7651),
+  upstream
+  [obsproject/obs-studio#14377](https://github.com/obsproject/obs-studio/pull/14377).
 - Theme metadata, theme string variables and effect annotation strings that
   contain escape characters no longer end with a stray closing quote. *All*,
   2026-10-09. Issue [#48](https://github.com/obs-rust/obs-studio/issues/48),

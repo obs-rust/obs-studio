@@ -56,6 +56,7 @@
 #include "frontend/dialogs/OBSBasicSourceSelect.hpp"
 
 #include <utility/ResizeSignaler.hpp>
+#include <utility/source-create-undo.hpp>
 #include <utility/source-select-list.hpp>
 #include <utility/ThumbnailManager.hpp>
 #include <utility/ThumbnailView.hpp>

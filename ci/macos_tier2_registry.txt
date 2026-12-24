@@ -639,6 +639,7 @@ test_source_color_space_steps_rust
 test_source_configurable
 test_source_copy_filters
 test_source_create_state
+test_source_create_undo
 test_source_default_flags
 test_source_defaults
 test_source_deinterlace_getters
