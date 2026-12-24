@@ -1,17 +1,17 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 93037,
-      "libobs": 140605,
-      "plugins": 163763,
-      "shared": 16599
+      "frontend": 93100,
+      "libobs": 140746,
+      "plugins": 163796,
+      "shared": 16622
     },
-    "percent": 22.05,
-    "ported_lines": 91292,
-    "total_lines": 414004
+    "percent": 22.06,
+    "ported_lines": 91373,
+    "total_lines": 414264
   },
-  "commit": "4deafabf",
-  "date": "2026-12-23",
+  "commit": "15594dfb",
+  "date": "2026-12-24",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -30,8 +30,8 @@
       "areas": {
         "core": {
           "percent": 57.19,
-          "ported_lines": 59687,
-          "total_lines": 104374
+          "ported_lines": 59768,
+          "total_lines": 104515
         },
         "graphics": {
           "percent": 77.65,
@@ -50,18 +50,18 @@
         }
       },
       "files": 1633,
-      "hybrid_lines": 49313,
-      "percent": 64.93,
-      "ported_lines": 91292,
-      "total_lines": 140605
+      "hybrid_lines": 49373,
+      "percent": 64.92,
+      "ported_lines": 91373,
+      "total_lines": 140746
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
             "percent": 57.95,
-            "ported_lines": 56431,
-            "total_lines": 97384
+            "ported_lines": 56512,
+            "total_lines": 97517
           },
           "graphics": {
             "percent": 78.2,
@@ -80,7 +80,7 @@
           }
         },
         "files": 1584,
-        "hybrid_lines": 45268,
+        "hybrid_lines": 45320,
         "percent": 65.15,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
@@ -1086,15 +1086,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 84637,
-        "total_lines": 129905
+        "ported_lines": 84718,
+        "total_lines": 130038
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 57.65,
-            "ported_lines": 52486,
-            "total_lines": 91047
+            "percent": 57.64,
+            "ported_lines": 52496,
+            "total_lines": 91074
           },
           "graphics": {
             "percent": 78.2,
@@ -1113,8 +1113,8 @@
           }
         },
         "files": 1561,
-        "hybrid_lines": 42876,
-        "percent": 65.29,
+        "hybrid_lines": 42893,
+        "percent": 65.28,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-outputs.c.h",
@@ -2101,15 +2101,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 80635,
-        "total_lines": 123511
+        "ported_lines": 80645,
+        "total_lines": 123538
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 58.37,
-            "ported_lines": 54060,
-            "total_lines": 92615
+            "percent": 58.36,
+            "ported_lines": 54070,
+            "total_lines": 92650
           },
           "graphics": {
             "percent": 77.72,
@@ -2128,8 +2128,8 @@
           }
         },
         "files": 1582,
-        "hybrid_lines": 43166,
-        "percent": 65.78,
+        "hybrid_lines": 43191,
+        "percent": 65.76,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -3132,12 +3132,12 @@
           "util/windows/window-helpers.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 82959,
-        "total_lines": 126125
+        "ported_lines": 82969,
+        "total_lines": 126160
       }
     }
   },
   "rust": {
-    "lines": 397210
+    "lines": 397406
   }
 }
