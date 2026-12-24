@@ -83,7 +83,7 @@ class ArtifactTest(unittest.TestCase):
             data = {"version": 1, "target": artifact.TARGET, "build_root": str(root),
                     "tests": [{"package": "example", "binary": "suite", "cwd": ".", "env": {}, "args": []}]}
             artifact.finalize(root, data)
-            with mock.patch.object(artifact.subprocess, "run") as run:
+            with mock.patch.object(artifact.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
                 with self.assertRaisesRegex(ValueError, "doctest compilation"):
                     artifact.execute(root / "manifest.json", root)
                 data["doctests_complete"] = True
@@ -248,6 +248,15 @@ class SignatureTest(unittest.TestCase):
 
 
 class X86DarlingTest(unittest.TestCase):
+    def test_partition_inventory_listing_failure_is_fatal(self):
+        with mock.patch.object(artifact, "list_darling_tests", return_value=None), \
+                mock.patch.object(artifact.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+            status = artifact.run_darling_entry(
+                {"package": "obs-core", "env": {}}, Path("test"), [], Path("."), Path("."), {},
+                shard_size=4, excluded_tests={"swift::rebuild"})
+        self.assertNotEqual(status, 0)
+        run.assert_not_called()
+
     def test_x86_64_build_and_doctest_environment_sets_deployment_target_and_adhoc_codesign(self):
         arm_env = artifact.build_environment({"EXISTING": "1"}, "aarch64-apple-darwin")
         self.assertNotIn("MACOSX_DEPLOYMENT_TARGET", arm_env)
