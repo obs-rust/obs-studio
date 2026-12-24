@@ -7,6 +7,8 @@ import importlib.util
 import io
 import os
 import re
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -211,6 +213,43 @@ class ProbeScopeTest(unittest.TestCase):
             run_scratch(child, cwd=CI, env=dict(os.environ), timeout=2)
         self.assertIn("timed out after 2 s", err.getvalue())
         self.assertIn("PROBE-PARTIAL", err.getvalue())
+
+    @unittest.skipUnless(shutil.which("ps"), "needs ps")
+    def test_a_timeout_reports_what_the_child_waited_for(self):
+        # #7749: the scratch `soldr cargo test` hung 300 s on Dell hosts with
+        # no output, and the log could not tell a daemon start, a lock or a
+        # child holding the pipe apart. Before the child is killed, the
+        # timeout records the child's process tree and soldr's own view of
+        # the probe's root.
+        tmp = Path(tempfile.mkdtemp(prefix="obs-gate-probe-diag-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        fake = tmp / "soldr"
+        fake.write_text('#!/bin/sh\necho "FAKE-SOLDR $* root=$SOLDR_CACHE_DIR"\n')
+        fake.chmod(0o755)
+        pid_file = tmp / "grandchild.pid"
+        child = [sys.executable, "-c", (
+            "import subprocess, sys, time\n"
+            "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)', 'PROBE-' + 'GRANDCHILD'])\n"
+            f"open({str(pid_file)!r}, 'w').write(str(g.pid))\n"
+            "time.sleep(60)\n"
+        )]
+
+        def kill_grandchild():
+            with contextlib.suppress(OSError, ValueError):
+                os.kill(int(pid_file.read_text()), signal.SIGKILL)
+        self.addCleanup(kill_grandchild)
+
+        env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ.get('PATH', '')}", "SOLDR_CACHE_DIR": "/probe-root"}
+        err = io.StringIO()
+        started = time.monotonic()
+        with contextlib.redirect_stderr(err), self.assertRaises(subprocess.TimeoutExpired):
+            run_scratch(child, cwd=CI, env=env, timeout=3)
+        self.assertLess(time.monotonic() - started, 40)
+        report = err.getvalue()
+        self.assertIn("PROBE-GRANDCHILD", report)
+        self.assertIn("FAKE-SOLDR status root=/probe-root", report)
+        self.assertIn("FAKE-SOLDR daemon status root=/probe-root", report)
+        self.assertIn("FAKE-SOLDR logs paths root=/probe-root", report)
 
     def test_empty_output_timeout_identifies_each_source_phase(self):
         cmd = ["soldr", "cargo", "test", "--workspace", "--locked"]
