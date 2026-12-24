@@ -220,6 +220,14 @@ fn write_field_adapter_extracts(libobs: &Path, extract_dir: &Path, oracle_dir: &
 /// level because its shipped profile is `release` (opt-level 3).
 const SHIPPED_C_OPT_LEVEL: u32 = 2;
 
+/// Oracle wrappers whose Rust counterparts (`obs-media-io`, via
+/// `[profile.dev.package.obs-media-io] opt-level = 3`) always compile
+/// optimized even in `cargo test`. Compiling these header-math wrappers at
+/// `-O0` leaves `powf(10.0f, x)` as `_powf` while optimized Rust and shipped
+/// `-O2` `libobs` both lower it to Apple libSystem's `___exp10f` on macOS,
+/// which differs from `_powf` by 1 ULP on `x86_64-apple-darwin` (#7630).
+const SHIPPED_OPT_ORACLE_FILES: &[&str] = &["audio_math.c", "audio_controls.c"];
+
 /// [`SHIPPED_C_OPT_LEVEL`] when the Cargo profile is optimized; a debug or
 /// test profile keeps cc's default `-O0`.
 fn shipped_c_opt_level() -> Option<u32> {
@@ -1008,6 +1016,45 @@ fn main() {
             println!("cargo:rustc-link-lib=sysinfo");
         }
         _ => {}
+    }
+    let mut shipped_opt_sources = Vec::new();
+    if c_opt_level.is_none() {
+        sources.retain(|src| {
+            let is_shipped_opt = src
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| SHIPPED_OPT_ORACLE_FILES.contains(&name));
+            if is_shipped_opt {
+                shipped_opt_sources.push(src.clone());
+                false
+            } else {
+                true
+            }
+        });
+    }
+    if !shipped_opt_sources.is_empty() {
+        let mut shipped_opt_oracle = oracle.clone();
+        shipped_opt_oracle
+            .opt_level(SHIPPED_C_OPT_LEVEL)
+            .files(&shipped_opt_sources);
+        let shipped_opt_key = format!(
+            "{}:inputs={oracle_hash:016x}:srcs={}",
+            build_config_fingerprint(
+                &shipped_opt_oracle,
+                "obs_c_oracle_shipped_opt",
+                &script_files
+            ),
+            oracle_incremental::hash_sources_list(&shipped_opt_sources)
+        );
+        compile_cached_archive(
+            &shipped_opt_oracle,
+            "obs_c_oracle_shipped_opt",
+            &out_dir,
+            &shipped_opt_key,
+            is_msvc_env,
+            incremental_enabled,
+            true,
+        );
     }
     let oracle_cfg = build_config_fingerprint(&oracle, "obs_c_oracle", &script_files);
     let include_layout_roots = [
