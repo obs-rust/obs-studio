@@ -465,13 +465,15 @@ def collect(args: argparse.Namespace) -> dict:
     if rows:
         counters, source = count_rows(rows, changed, root), "journal"
         notes.append(f"journal rows: {raw_rows} raw, {len(rows)} unique, {malformed} malformed")
-    elif report_counters is not None:
+    elif report_counters is not None and report_counters["compilations"]:
         counters, source = report_counters, "soldr-report"
     else:
         counters, source = None, "none"
+        notes.append("No usable journal rows for this window; an empty final session does not prove zero compilations.")
     layers, phase = layers_from_phase_summary(env.get("CACHE_LEDGER_SETUP_PHASE_SUMMARY"))
     record = build_record(meta=meta, wrapper=env.get("SOLDR_RUSTC_WRAPPER"), counters=counters, source=source,
                           versions=versions, layers=layers, changed_known=changed is not None, notes=notes)
+    record["last_session"] = report_counters
     if phase is not None:
         record["setup_phase_summary"] = phase
     record["toolchain_changed"] = toolchain_changed(changed)
