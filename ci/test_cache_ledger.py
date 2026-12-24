@@ -218,6 +218,20 @@ class FailOpenTest(unittest.TestCase):
             out = self.run_main(Path(tmp), {"SOLDR_RUSTC_WRAPPER": "none"})
         self.assertEqual((out["counter_source"], out["eligible_hit_rate_display"]), ("none", "n/a (bypassed)"))
 
+    def test_absent_journals_and_empty_final_session_do_not_prove_no_compilations(self):
+        report = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        report["last_session"] = {"compilations": 0, "hits": 0, "misses": 0,
+                                  "non_cacheable": 0, "errors": 0}
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            # run_main's read_report patch delegates to the real parser here.
+            parse_report = cache_ledger.counters_from_report
+            with mock.patch.object(cache_ledger, "counters_from_report",
+                                   side_effect=lambda _: parse_report(json.dumps(report))):
+                out = self.run_main(base, {}, "--cache-dir", str(base / "absent"))
+        self.assertIsNone(out["eligible_hit_rate"])
+        self.assertEqual(out["eligible_hit_rate_display"], "n/a (no data)")
+
     def test_main_uses_the_journal_and_changed_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()
