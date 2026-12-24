@@ -28,10 +28,12 @@
 #include "d3d11-direct-draw.hpp"
 #include "d3d11-timer-readback.hpp"
 #include "d3d11-pipeline-state.hpp"
+#include "d3d11-nv12-probe-evidence.hpp"
 
 #include <windows.h>
 #include <dxgi1_6.h>
 #include <d3d11_1.h>
+#include <d3d11sdklayers.h>
 #include <d3dcompiler.h>
 
 #include <util/base.h>
