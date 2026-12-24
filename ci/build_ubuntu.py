@@ -382,8 +382,11 @@ def write_zccache_summary(
 ) -> int:
     if not zccache_cmd:
         return 0
-    status = subprocess.run([*zccache_cmd, "status"], capture_output=True, text=True, check=True)
+    status = subprocess.run([*zccache_cmd, "status"], capture_output=True, text=True, check=False)
     subprocess.run([*zccache_cmd, "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    if status.returncode != 0:
+        print(f"::warning::zccache status exited {status.returncode}; skipping zccache summary", flush=True)
+        return 0
     lines = status.stdout.splitlines()
     for line in lines:
         print(line, flush=True)
