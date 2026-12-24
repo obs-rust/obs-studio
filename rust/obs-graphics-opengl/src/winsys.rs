@@ -26,5 +26,9 @@ pub enum WinSys {
 /// `None` means that the build has no layer for `platform`. The C then
 /// asserts, or calls through a null table when asserts are off.
 pub fn select(platform: i32, wayland: bool) -> Option<WinSys> {
-    todo!("{platform} {wayland}")
+    match platform {
+        OBS_NIX_PLATFORM_X11_EGL => Some(WinSys::X11Egl),
+        OBS_NIX_PLATFORM_WAYLAND if wayland => Some(WinSys::WaylandEgl),
+        _ => None,
+    }
 }
