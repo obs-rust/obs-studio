@@ -115,7 +115,8 @@ inline void testActivationSocketPlace()
 		qputenv("XDG_RUNTIME_DIR", runtimeBefore);
 		qputenv("TMPDIR", temporaryBefore);
 	});
-	QTemporaryDir dir;
+	/* Not in TMPDIR, which is long on some CI runners. */
+	QTemporaryDir dir("/tmp/obs-XXXXXX");
 	CHECK(dir.isValid());
 	const QDir root(dir.path());
 	const QString longName(60, 't');
