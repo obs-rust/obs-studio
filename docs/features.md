@@ -1152,6 +1152,10 @@ not get a line.
   [#642](https://github.com/obs-rust/obs-studio/pull/642),
   [#664](https://github.com/obs-rust/obs-studio/pull/664),
   [#679](https://github.com/obs-rust/obs-studio/pull/679).
+- **OBS-Studio-Rust 1.1.1 stable release.** Daily builds now use
+  `1.1.2-beta.<date>` so they sort after the stable version.
+  *All platforms*. [Release 1.1.1](https://github.com/obs-rust/obs-studio/releases/tag/obs-studio-rust-v1.1.1),
+  [#7655](https://github.com/obs-rust/obs-studio/issues/7655).
 - **OBS-Studio-Rust 1.1.0 stable release.** Daily builds now use
   `1.1.1-beta.<date>` so they sort after the stable version. The stable
   macOS `CFBundleVersion` uses the UTC build date for Sparkle updates.
