@@ -56,6 +56,7 @@ unsafe extern "C" {
     fn oracle_rs_out(source: *mut c_void) -> *mut f32;
     fn oracle_rs_set_volume(source: *mut c_void, audio_mixers: u32, volume: f32, muted: bool);
     fn oracle_rs_queue_volume(source: *mut c_void, volume: f32);
+    fn oracle_rs_shared(source: *const c_void) -> bool;
     fn oracle_rs_forget_zero(source: *mut c_void);
     fn oracle_obs_source_get_audio_mix(source: *const c_void, audio: *mut c_void);
     fn oracle_rs_watch(source: *mut c_void, script: *const Script);
@@ -200,26 +201,51 @@ fn is_silent(source: &mut Source) -> bool {
     source.samples().iter().all(|s| s.to_bits() == 0)
 }
 
+/// The clears of two stereo ticks, then on 3 mixes, in 5.1, and in stereo.
+fn clears(source: &mut Source) -> [usize; 5] {
+    let three = Tick {
+        audio_mixers: 0b10_0101,
+        mixers: 0b11_1111,
+        ..MUTED
+    };
+    let surround = Tick {
+        channels: 6,
+        ..MUTED
+    };
+    [MUTED, MUTED, three, surround, MUTED].map(|t| source.cleared_by(t))
+}
+
 #[test]
 fn a_repeated_muted_tick_clears_only_what_it_wrote() {
     for side in [Side::C, Side::Rust] {
-        let mut source = Source::new(side, false);
-        let every = MIXES * MAX_CHANNELS * FRAMES;
-        assert_eq!(source.cleared_by(MUTED), every, "{side:?}: nothing known");
-        assert_eq!(source.cleared_by(MUTED), 2 * FRAMES, "{side:?}: one mix");
+        // Another test can hand out a source with the same table entry: take
+        // the next source then. All stay alive, so each has its own address.
+        let mut sources = Vec::new();
+        let cleared = loop {
+            assert!(sources.len() < 100, "every source counts as shared");
+            let mut source = Source::new(side, false);
+            let cleared = clears(&mut source);
+            // SAFETY: a live source.
+            let shared = unsafe { oracle_rs_shared(source.raw) };
+            sources.push(source);
+            if !shared {
+                break cleared;
+            }
+        };
+        let every = MIXES * MAX_CHANNELS;
+        let expected = [every, 2, 6, 6, 2].map(|channels| channels * FRAMES);
+        assert_eq!(cleared, expected, "{side:?}");
+    }
+}
 
-        let three = Tick {
-            audio_mixers: 0b10_0101,
-            mixers: 0b11_1111,
-            ..MUTED
-        };
-        assert_eq!(source.cleared_by(three), 6 * FRAMES, "{side:?}: 3 mixes");
-        let surround = Tick {
-            channels: 6,
-            ..MUTED
-        };
-        assert_eq!(source.cleared_by(surround), 6 * FRAMES, "{side:?}: 5.1");
-        assert_eq!(source.cleared_by(MUTED), 2 * FRAMES, "{side:?}: stereo");
+/// A source whose buffers a plugin has keeps the full clear.
+#[test]
+fn a_shared_source_keeps_the_full_clear() {
+    // All alive at once: a freed address would keep its table entry.
+    for source in &mut [Side::C, Side::Rust].map(|side| Source::new(side, false)) {
+        source.tick(MUTED);
+        source.public_mix();
+        assert_eq!(clears(source), [MIXES * MAX_CHANNELS * FRAMES; 5]);
     }
 }
 
@@ -264,10 +290,11 @@ fn a_mix_multiplied_by_a_queued_volume_is_cleared_again() {
 /// valid as long as the source, so they are used again without a new call.
 #[test]
 fn a_write_through_the_public_mix_is_cleared() {
-    for side in [Side::Reference, Side::C, Side::Rust] {
-        let mut source = Source::new(side, false);
+    // All alive at once: a freed address would keep its table entry.
+    for source in &mut [Side::Reference, Side::C, Side::Rust].map(|side| Source::new(side, false)) {
+        let side = source.side;
         source.tick(MUTED);
-        assert!(is_silent(&mut source), "{side:?}");
+        assert!(is_silent(source), "{side:?}");
         let mix = source.public_mix();
         for tick in 0..4 {
             // SAFETY: mix 0, channel 7 and mix 5, channel 2 of the live source.
@@ -276,7 +303,7 @@ fn a_write_through_the_public_mix_is_cleared() {
                 mix[5][2].add(FRAMES - 1).write(-0.0);
             }
             source.tick(MUTED);
-            assert!(is_silent(&mut source), "{side:?}, tick {tick}");
+            assert!(is_silent(source), "{side:?}, tick {tick}");
         }
     }
 }

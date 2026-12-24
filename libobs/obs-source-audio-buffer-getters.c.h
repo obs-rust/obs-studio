@@ -19,6 +19,7 @@ void obs_source_get_audio_mix(const obs_source_t *source, struct obs_source_audi
 	if (!obs_ptr_valid(audio, "audio"))
 		return;
 
+	obs_source_audio_share(source);
 	for (size_t mix = 0; mix < MAX_AUDIO_MIXES; mix++) {
 		for (size_t ch = 0; ch < MAX_AUDIO_CHANNELS; ch++) {
 			audio->output[mix].data[ch] = source->audio_output_buf[mix][ch];

@@ -6,7 +6,7 @@
  * scenes', items' and sources' layout, the audio mutex, the volume buffer,
  * scene_transition_active(), apply_scene_item_volume(),
  * process_all_audio_actions(), obs_source_audio_pending(),
- * obs_source_get_audio_timestamp(), obs_source_get_audio_mix() and the mix
+ * obs_source_get_audio_timestamp(), obs_source_read_audio_mix() and the mix
  * and channel loops over obs_scene_audio_mix_planes(), so no layout is
  * mirrored. Hidden in libobs: not EXPORT.
  *
@@ -134,7 +134,7 @@ void obs_scene_audio_render_mix(struct obs_scene_audio_render_ctx *ctx, const ob
 	struct obs_source_audio_mix child_audio;
 	struct obs_source_audio_mix *audio_output = ctx->audio_output;
 
-	obs_source_get_audio_mix(source, &child_audio);
+	obs_source_read_audio_mix(source, &child_audio);
 
 	float *out_planes[MAX_AUDIO_MIXES * MAX_AUDIO_CHANNELS];
 	const float *in_planes[MAX_AUDIO_MIXES * MAX_AUDIO_CHANNELS];

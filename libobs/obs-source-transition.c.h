@@ -79,7 +79,7 @@ static void transition_process_audio(obs_source_t *transition, const struct tran
 	place = obs_source_transition_render_audio_place(ts, min_ts, sample_rate, &pos);
 	if (place == OBS_SOURCE_TRANSITION_RENDER_PLACE_NONE)
 		return;
-	obs_source_get_audio_mix(child, &child_audio);
+	obs_source_read_audio_mix(child, &child_audio);
 
 	if (place == OBS_SOURCE_TRANSITION_RENDER_PLACE_LATE)
 		return;

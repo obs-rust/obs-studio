@@ -496,6 +496,13 @@ void oracle_rs_forget_zero(struct obs_source *source)
 	obs_source_audio_zero_forget(source);
 }
 
+/* Whether the source's entry says that a plugin has its buffers. */
+bool oracle_rs_shared(const struct obs_source *source);
+bool oracle_rs_shared(const struct obs_source *source)
+{
+	return os_atomic_load_bool(obs_source_audio_shared_entry(source));
+}
+
 /* The output buffers' samples, to write to. */
 float *oracle_rs_out(struct obs_source *source);
 float *oracle_rs_out(struct obs_source *source)

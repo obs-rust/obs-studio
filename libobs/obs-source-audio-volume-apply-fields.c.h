@@ -8,6 +8,9 @@
  * pass a live source; the queue adapters run with audio_actions_mutex held,
  * and an action's index is below the queue's count. */
 
+/* See obs-source-audio-known-zero.h. */
+volatile bool obs_source_audio_shared[1 << OBS_SOURCE_AUDIO_SHARED_BITS];
+
 /* The action types cross as int. */
 _Static_assert(AUDIO_ACTION_VOL == 0, "AUDIO_ACTION_VOL");
 _Static_assert(AUDIO_ACTION_MUTE == 1, "AUDIO_ACTION_MUTE");

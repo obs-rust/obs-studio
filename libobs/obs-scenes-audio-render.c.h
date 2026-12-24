@@ -169,7 +169,7 @@ static bool scene_audio_render(void *data, uint64_t *ts_out, struct obs_source_a
 			if (!window.mix)
 				continue;
 
-			obs_source_get_audio_mix(source, &child_audio);
+			obs_source_read_audio_mix(source, &child_audio);
 
 			float *out_planes[MAX_AUDIO_MIXES * MAX_AUDIO_CHANNELS];
 			const float *in_planes[MAX_AUDIO_MIXES * MAX_AUDIO_CHANNELS];
