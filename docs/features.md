@@ -47,6 +47,7 @@ not get a line.
 - **[Backdrop sampling](backdrop-sampling.md).** Plugin authors can add background blur or refraction behind an SDR overlay while keeping text and logos sharp. Each sampling overlay costs one copy of the canvas, not a full-canvas render pass. *All*, 2026-12-20. Issues [#7398](https://github.com/obs-rust/obs-studio/issues/7398), [#7451](https://github.com/obs-rust/obs-studio/issues/7451), PR [#7401](https://github.com/obs-rust/obs-studio/pull/7401).
 
 - **Activate the running instance.** Starting OBS again shows the existing window; if it cannot respond, the fallback dialog includes its PID and display when available. `--multi` still launches another instance. *All*. Issue [#7135](https://github.com/obs-rust/obs-studio/issues/7135), PR [#7153](https://github.com/obs-rust/obs-studio/pull/7153).
+- **Starting OBS again finds the running OBS in more setups.** The second launch brings its window to the front also when the two were started with a different `TMPDIR`, or with one longer than 52 characters. Before, you got the "already running" dialog. If it still cannot work, the log says why. *Linux*. Issue [#7723](https://github.com/obs-rust/obs-studio/issues/7723).
 - **Connect Account.** Builds with browser panels and a configured Twitch or
   Restream app use the OBS Studio Rust sign-in service. Manual stream keys
   remain available. *All*. Issue [#6776](https://github.com/obs-rust/obs-studio/issues/6776).

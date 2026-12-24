@@ -19,7 +19,7 @@
 namespace obs::activation {
 inline constexpr qint64 maxMessage = 16384;
 // macOS allows 103 characters, Linux 107. Leave some room.
-[[maybe_unused]] inline constexpr qsizetype maxSocketPath = 96;
+inline constexpr qsizetype maxSocketPath = 96;
 
 inline QString serverName(const QString &configDir, const QString &user)
 {
@@ -38,7 +38,12 @@ inline QString serverName(const QString &configDir, const QString &user)
  * directory for sockets, when there is one that is not too long. */
 inline QString socketAddress(const QString &name)
 {
-	return name;
+	const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
+	if (!QDir::isAbsolutePath(runtime) || !QFileInfo(runtime).isDir()) {
+		return name;
+	}
+	const QString path = QDir(runtime).filePath(name);
+	return QFile::encodeName(path).size() <= maxSocketPath ? path : name;
 }
 
 inline QJsonObject request(const QString &token, const QString &startupId)
