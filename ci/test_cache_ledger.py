@@ -55,6 +55,38 @@ def record(**kwargs):
 
 
 class DedupeTest(unittest.TestCase):
+    def test_two_sessions_duplicate_copies_and_old_history(self):
+        sessions = [row("hit" if i < 139 else "miss", key=str(i), session="a") for i in range(143)]
+        sessions += [row("hit", key=str(i), session="b") for i in range(49)]
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            write_journal(cache, "a", sessions + [row(ts="2020-01-01T00:00:00Z")])
+            write_journal(cache, "copy", sessions)
+            diagnostics = {}
+            rows, raw, bad = cache_ledger.read_journals(
+                cache, cache_ledger.parse_ts("2026-11-01T00:00:00Z"), diagnostics=diagnostics)
+        counts = cache_ledger.count_rows(rows, None, Path("/w"))
+        self.assertEqual((counts["hits"], counts["misses"], raw, bad), (188, 4, 384, 0))
+        self.assertEqual(diagnostics["filtered_rows"], 1)
+        self.assertEqual(diagnostics["files_read"], 2)
+
+    def test_safe_discovery_diagnostics(self):
+        for kind in ("missing", "empty", "unreadable", "malformed", "pre-window"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                cache = Path(tmp)
+                if kind != "missing":
+                    lines = ["bad"] if kind == "malformed" else [row(ts="2020-01-01T00:00:00Z")] if kind == "pre-window" else []
+                    write_journal(cache, "private-workspace", lines)
+                diagnostics = {}
+                with mock.patch.object(Path, "read_text", side_effect=PermissionError) if kind == "unreadable" else contextlib.nullcontext():
+                    rows, _, bad = cache_ledger.read_journals(
+                        cache, cache_ledger.parse_ts("2026-11-01T00:00:00Z"), diagnostics=diagnostics)
+                self.assertEqual(rows, [])
+                self.assertEqual(diagnostics["files_discovered"], int(kind != "missing"))
+                self.assertEqual(diagnostics["files_unreadable"], int(kind == "unreadable"))
+                self.assertEqual(bad, int(kind == "malformed"))
+                self.assertNotIn("private-workspace", json.dumps(diagnostics))
+
     def test_same_compile_in_two_history_dirs_counts_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             cache = Path(tmp)
@@ -165,6 +197,19 @@ class BypassedTest(unittest.TestCase):
 
 
 class FailOpenTest(unittest.TestCase):
+    def test_nonzero_final_session_is_labeled_separately_from_window(self):
+        report = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        report["last_session"] = {"compilations": 104, "hits": 0, "misses": 104,
+                                  "non_cacheable": 0, "errors": 0}
+        parse_report = cache_ledger.counters_from_report
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(cache_ledger, "counters_from_report",
+                                   side_effect=lambda _: parse_report(json.dumps(report))):
+                out = self.run_main(Path(tmp), {}, "--cache-dir", str(Path(tmp) / "absent"))
+        self.assertEqual(out["counter_scope"], "last-session")
+        self.assertEqual(out["journal_diagnostics"]["unique_rows"], 0)
+        self.assertIn("last-session", cache_ledger.summary_line(out))
+
     def test_malformed_lines_are_counted_and_skipped(self):
         with tempfile.TemporaryDirectory() as tmp:
             write_journal(Path(tmp), "a", ["{not json", "[1]", row("hit")])
@@ -217,6 +262,20 @@ class FailOpenTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = self.run_main(Path(tmp), {"SOLDR_RUSTC_WRAPPER": "none"})
         self.assertEqual((out["counter_source"], out["eligible_hit_rate_display"]), ("none", "n/a (bypassed)"))
+
+    def test_absent_journals_and_empty_final_session_do_not_prove_no_compilations(self):
+        report = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        report["last_session"] = {"compilations": 0, "hits": 0, "misses": 0,
+                                  "non_cacheable": 0, "errors": 0}
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            # run_main's read_report patch delegates to the real parser here.
+            parse_report = cache_ledger.counters_from_report
+            with mock.patch.object(cache_ledger, "counters_from_report",
+                                   side_effect=lambda _: parse_report(json.dumps(report))):
+                out = self.run_main(base, {}, "--cache-dir", str(base / "absent"))
+        self.assertIsNone(out["eligible_hit_rate"])
+        self.assertEqual(out["eligible_hit_rate_display"], "n/a (no data)")
 
     def test_main_uses_the_journal_and_changed_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
