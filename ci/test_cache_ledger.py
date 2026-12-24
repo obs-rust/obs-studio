@@ -197,6 +197,19 @@ class BypassedTest(unittest.TestCase):
 
 
 class FailOpenTest(unittest.TestCase):
+    def test_nonzero_final_session_is_labeled_separately_from_window(self):
+        report = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        report["last_session"] = {"compilations": 104, "hits": 0, "misses": 104,
+                                  "non_cacheable": 0, "errors": 0}
+        parse_report = cache_ledger.counters_from_report
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(cache_ledger, "counters_from_report",
+                                   side_effect=lambda _: parse_report(json.dumps(report))):
+                out = self.run_main(Path(tmp), {}, "--cache-dir", str(Path(tmp) / "absent"))
+        self.assertEqual(out["counter_scope"], "last-session")
+        self.assertEqual(out["journal_diagnostics"]["unique_rows"], 0)
+        self.assertIn("last-session", cache_ledger.summary_line(out))
+
     def test_malformed_lines_are_counted_and_skipped(self):
         with tempfile.TemporaryDirectory() as tmp:
             write_journal(Path(tmp), "a", ["{not json", "[1]", row("hit")])
