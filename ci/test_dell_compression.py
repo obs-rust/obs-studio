@@ -19,7 +19,7 @@ class DellCompressionTest(unittest.TestCase):
     def test_dell_reachable_pack_has_no_explicit_zstd_level(self):
         text = (ROOT / 'ci/tier2_pack.py').read_text()
         self.assertNotRegex(text, r"zstd\s+-(?:\d|I)|['\"]-\d+['\"]|--zstd-level|--fast=")
-        self.assertIn("'--zstd'", text)
+        self.assertIn("'zstd --long=27'", text)
         self.assertNotIn('OBS_TIER2_PERSISTENT', text)
 
     def test_workflows_and_cache_wrapper_do_not_select_runner_levels(self):
@@ -135,7 +135,7 @@ class DellCompressionTest(unittest.TestCase):
                     with patch.object(pack.subprocess, 'run', wraps=subprocess.run) as run:
                         pack.pack(root, output)
                     argv = run.call_args.args[0]
-                    self.assertEqual(argv[:2], ['tar', '--zstd'])
+                    self.assertEqual(argv[:3], ['tar', '-I', 'zstd --long=27'])
                     self.assertFalse(any(re.fullmatch(r'-\d+|--zstd-level|--fast=.*', arg) for arg in argv))
                     actual = output / 'tier2-tree.tar.zst'
                     expected = output / 'expected.tar.zst'
@@ -144,7 +144,7 @@ class DellCompressionTest(unittest.TestCase):
                     # the caller's ZSTD_CLEVEL, even if roundtrip still succeeds.
                     reference_env = {k: v for k, v in env.items() if k != 'ZSTD_CLEVEL'}
                     reference = [arg if arg != str(actual) else str(expected) for arg in argv]
-                    reference[1:2] = ['-I', f'zstd -{level or "3"}']
+                    reference[2] = f'zstd --long=27 -{level or "3"}'
                     subprocess.run(reference, check=True, env=reference_env)
                     self.assertEqual(actual.read_bytes(), expected.read_bytes())
                     dest = output / 'extract'
