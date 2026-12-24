@@ -48,7 +48,7 @@ class ForkCiContractTest(unittest.TestCase):
         if key in {"select-macos-darling", "select-macos-kvm"}:
             self.assertIn(trusted_push, job)
             self.assertEqual(host, quick_any)
-            self.assertIn("fallback: macos-26", job)
+            self.assertIn("FORGE_FALLBACK: macos-26", job)
             return True
         expected = {
             "rust-tests-macos-darling": "${{ fromJSON(needs.select-macos-darling.outputs.runs-on) }}",

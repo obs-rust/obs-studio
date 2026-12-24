@@ -3061,18 +3061,28 @@ jobs:
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 2
     outputs:
-      runs-on: ${{ steps.select.outputs.runs-on }}
-      pool: ${{ steps.select.outputs.pool }}
+      runs-on: ${{ steps.select.outputs.runs-on || '"macos-26"' }}
+      pool: ${{ steps.select.outputs.pool || 'false' }}
     steps:
-      - id: select
-        uses: forge-ci/ci.yml/actions/pool-select@cae6f67e23729f03d56b5199558d807b27615612 # ci.yml#674
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          source: signal
-          labels: ${{ vars.FORGE_DARLING_LABELS }}
-          onboarded-labels: ${{ vars.FORGE_DARLING_LABELS }}
-          fallback: macos-26
-          mode: prefer
-          count-room: 'true'
+          filter: tree:0
+          sparse-checkout: ci
+          persist-credentials: false
+      - name: Set Up uv 🐍
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.7"
+          save-cache: ${{ github.ref == 'refs/heads/master' }}
+          enable-cache: false
+      - name: Select Darling Pool or Hosted macOS
+        id: select
+        continue-on-error: true
+        env:
+          FORGE_POOL_LABELS: ${{ vars.FORGE_DARLING_LABELS }}
+          FORGE_ORG: ${{ github.repository_owner }}
+          FORGE_FALLBACK: macos-26
+        run: uv run --no-project ci/select_forge_pool.py
 
   select-macos-kvm:
     name: Select macOS Tier 2 Runner (KVM)
@@ -3081,18 +3091,28 @@ jobs:
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 2
     outputs:
-      runs-on: ${{ steps.select.outputs.runs-on }}
-      pool: ${{ steps.select.outputs.pool }}
+      runs-on: ${{ steps.select.outputs.runs-on || '"macos-26"' }}
+      pool: ${{ steps.select.outputs.pool || 'false' }}
     steps:
-      - id: select
-        uses: forge-ci/ci.yml/actions/pool-select@cae6f67e23729f03d56b5199558d807b27615612 # ci.yml#674
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          source: signal
-          labels: ${{ vars.FORGE_KVM_LABELS }}
-          onboarded-labels: ${{ vars.FORGE_KVM_LABELS }}
-          fallback: macos-26
-          mode: prefer
-          count-room: 'true'
+          filter: tree:0
+          sparse-checkout: ci
+          persist-credentials: false
+      - name: Set Up uv 🐍
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.7"
+          save-cache: ${{ github.ref == 'refs/heads/master' }}
+          enable-cache: false
+      - name: Select KVM Pool or Hosted macOS
+        id: select
+        continue-on-error: true
+        env:
+          FORGE_POOL_LABELS: ${{ vars.FORGE_KVM_LABELS }}
+          FORGE_ORG: ${{ github.repository_owner }}
+          FORGE_FALLBACK: macos-26
+        run: uv run --no-project ci/select_forge_pool.py
 
   rust-tests-macos-darling:
     # Tier 1 Darling consumer (TEST-006): runs Linux-built x86_64-apple-darwin
