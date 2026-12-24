@@ -678,6 +678,27 @@ mod process {
         assert_eq!(write_to_dead_child(&fifo, hold, deadline), Ok(1 << 20));
     }
 
+    /// A child that never reports fails the wait at its deadline. The helper
+    /// must not wait for that child to end: nextest would kill the test, and
+    /// the message would be lost with it.
+    #[test]
+    fn a_child_that_does_not_report_is_not_waited_for() {
+        if !crate::common::isolated(concat!(
+            module_path!(),
+            "::a_child_that_does_not_report_is_not_waited_for"
+        )) {
+            return;
+        }
+        let start = std::time::Instant::now();
+        let fifo = Fifo::new("dead-pipe-stuck");
+        let _serial = serial();
+        let deadline = start + std::time::Duration::from_millis(200);
+        let wrote = write_to_dead_child(&fifo, "sleep 8;", deadline);
+        let took = start.elapsed();
+        assert!(wrote.is_err(), "{wrote:?}");
+        assert!(took.as_secs() < 4, "waited {took:?} for the child");
+    }
+
     /// A write to a dead pipe reports a short count on both sides (this
     /// binary ignores SIGPIPE, like any Rust-main process; in a C-main
     /// process both sides die on SIGPIPE identically). Sync is via `stderr`
