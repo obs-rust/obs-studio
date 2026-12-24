@@ -24,8 +24,8 @@ unsafe extern "C" {
 
 /// How the child ended.
 enum Outcome {
-    /// It was killed by a signal: `WIFSIGNALED`.
-    Killed,
+    /// It was killed by a signal: `WIFSIGNALED`. `core`: `WCOREDUMP`.
+    Killed { core: bool },
     /// It called `_exit` or `exit` with this status.
     Exited(i32),
 }
@@ -96,6 +96,11 @@ fn run_captured(op: &Op) -> (Outcome, String) {
             assert_eq!(libc::dup2(fd, 2), 2, "stderr redirect failed");
             libc::close(fd);
 
+            // An expected abort leaves no core. A limit of 0 is not enough:
+            // the kernel ignores it when `core_pattern` is a pipe.
+            #[cfg(target_os = "linux")]
+            libc::prctl(libc::PR_SET_DUMPABLE, 0);
+
             /* if this returns, the oracle did not stop the process */
             child_body(op);
             libc::_exit(0);
@@ -105,7 +110,9 @@ fn run_captured(op: &Op) -> (Outcome, String) {
         let rc = libc::waitpid(pid, &mut status, 0);
         assert_eq!(rc, pid, "waitpid returned {rc}");
         if libc::WIFSIGNALED(status) {
-            Outcome::Killed
+            Outcome::Killed {
+                core: libc::WCOREDUMP(status),
+            }
         } else {
             Outcome::Exited(libc::WEXITSTATUS(status))
         }
@@ -113,6 +120,13 @@ fn run_captured(op: &Op) -> (Outcome, String) {
 
     let stderr = std::fs::read_to_string(&path).unwrap_or_default();
     let _ = std::fs::remove_file(&path);
+    // `waitpid` returns only when the core is written or its handler has read
+    // it, so a slow handler on the host can use up the test's time (#7600).
+    // Only the Linux child turns its dump off; elsewhere the host decides.
+    assert!(
+        !cfg!(target_os = "linux") || !matches!(outcome, Outcome::Killed { core: true }),
+        "the child of {op:?} dumped core"
+    );
     (outcome, stderr)
 }
 
@@ -129,7 +143,7 @@ fn oracle_bmalloc_zero_dies_loudly() {
     let (outcome, stderr) = run_captured(&Op::BmallocZero);
 
     assert!(
-        matches!(outcome, Outcome::Killed),
+        matches!(outcome, Outcome::Killed { .. }),
         "oracle_bmalloc(0) returned instead of dying: the oracle's os_breakpoint \
          is a silent stub again, so a parity test reaching this path would pass \
          against an oracle libobs traps in"
@@ -153,7 +167,7 @@ fn oracle_brealloc_zero_dies_loudly() {
     let (outcome, stderr) = run_captured(&Op::BreallocZero);
 
     assert!(
-        matches!(outcome, Outcome::Killed),
+        matches!(outcome, Outcome::Killed { .. }),
         "oracle_brealloc(NULL, 0) returned instead of dying"
     );
     assert!(
@@ -171,7 +185,7 @@ fn oracle_bmalloc_oom_dies_loudly() {
     let (outcome, stderr) = run_captured(&Op::BmallocOom);
 
     assert!(
-        matches!(outcome, Outcome::Killed),
+        matches!(outcome, Outcome::Killed { .. }),
         "oversized oracle_bmalloc returned instead of dying"
     );
     assert!(
