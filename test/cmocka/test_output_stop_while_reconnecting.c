@@ -746,6 +746,8 @@ static int run_stop_during_reconnect_attempt_case(void)
 
 /* #7014: the "reconnect" signals and the "Reconnecting in" lines */
 #define MAX_RECONNECT_SIGNALS 4
+static volatile long reconnect_slots;
+/* Counted once the signal's delay is stored (#7654). */
 static volatile long reconnect_signals;
 static long long reconnect_timeouts[MAX_RECONNECT_SIGNALS];
 static volatile long reconnect_lines;
@@ -754,9 +756,10 @@ static os_event_t *second_reconnect_line;
 static void on_reconnect(void *param, calldata_t *data)
 {
 	UNUSED_PARAMETER(param);
-	long n = os_atomic_inc_long(&reconnect_signals) - 1;
+	long n = os_atomic_inc_long(&reconnect_slots) - 1;
 	if (n < MAX_RECONNECT_SIGNALS)
 		reconnect_timeouts[n] = calldata_int(data, "timeout_sec");
+	os_atomic_inc_long(&reconnect_signals);
 }
 
 /* Holds the first "Reconnecting in" line (the first attempt, on the thread
