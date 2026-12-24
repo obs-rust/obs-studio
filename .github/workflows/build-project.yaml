@@ -3056,63 +3056,45 @@ jobs:
   #     OBS_NATIVE_FIXTURES, libobs-metal Cargo-native, app startup, and ASan.
   select-macos-darling:
     name: Select macOS Tier 1 Runner (Darling)
-    needs: [check-event, ci-mode]
-    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.ci-mode.outputs.skip_rust-tests-macos != 'true' || needs.ci-mode.outputs.skip_rust-tier2-macos != 'true') && needs.check-event.outputs.macos == 'true' }}
+    needs: [check-event, ci-mode, rust-tests-macos-build, rust-tier2-macos-build]
+    if: ${{ always() && !cancelled() && (needs.rust-tests-macos-build.result == 'success' || needs.rust-tier2-macos-build.result == 'success') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.ci-mode.outputs.skip_rust-tests-macos != 'true' || needs.ci-mode.outputs.skip_rust-tier2-macos != 'true') && needs.check-event.outputs.macos == 'true' }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 2
+    timeout-minutes: 3
+    permissions:
+      id-token: write
     outputs:
       runs-on: ${{ steps.select.outputs.runs-on || '"macos-26"' }}
       pool: ${{ steps.select.outputs.pool || 'false' }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: select
+        uses: forge-ci/ci.yml/actions/pool-select@cae6f67e23729f03d56b5199558d807b27615612 # ci.yml#674
         with:
-          filter: tree:0
-          sparse-checkout: ci
-          persist-credentials: false
-      - name: Set Up uv 🐍
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: "0.13.7"
-          save-cache: ${{ github.ref == 'refs/heads/master' }}
-          enable-cache: false
-      - name: Select Darling Pool or Hosted macOS
-        id: select
-        continue-on-error: true
-        env:
-          FORGE_POOL_LABELS: ${{ vars.FORGE_DARLING_LABELS }}
-          FORGE_ORG: ${{ github.repository_owner }}
-          FORGE_FALLBACK: macos-26
-        run: uv run --no-project ci/select_forge_pool.py
+          source: route
+          labels: ${{ vars.FORGE_DARLING_LABELS }}
+          onboarded-labels: ${{ vars.FORGE_DARLING_LABELS }}
+          fallback: macos-26
+          lease-job: rust-tests-macos-darling
 
   select-macos-kvm:
     name: Select macOS Tier 2 Runner (KVM)
-    needs: [check-event, ci-mode]
-    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' && needs.check-event.outputs.macos == 'true' }}
+    needs: [check-event, ci-mode, rust-tier2-macos-build]
+    if: ${{ always() && !cancelled() && needs.rust-tier2-macos-build.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' && needs.check-event.outputs.macos == 'true' }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 2
+    timeout-minutes: 3
+    permissions:
+      id-token: write
     outputs:
       runs-on: ${{ steps.select.outputs.runs-on || '"macos-26"' }}
       pool: ${{ steps.select.outputs.pool || 'false' }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: select
+        uses: forge-ci/ci.yml/actions/pool-select@cae6f67e23729f03d56b5199558d807b27615612 # ci.yml#674
         with:
-          filter: tree:0
-          sparse-checkout: ci
-          persist-credentials: false
-      - name: Set Up uv 🐍
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: "0.13.7"
-          save-cache: ${{ github.ref == 'refs/heads/master' }}
-          enable-cache: false
-      - name: Select KVM Pool or Hosted macOS
-        id: select
-        continue-on-error: true
-        env:
-          FORGE_POOL_LABELS: ${{ vars.FORGE_KVM_LABELS }}
-          FORGE_ORG: ${{ github.repository_owner }}
-          FORGE_FALLBACK: macos-26
-        run: uv run --no-project ci/select_forge_pool.py
+          source: route
+          labels: ${{ vars.FORGE_KVM_LABELS }}
+          onboarded-labels: ${{ vars.FORGE_KVM_LABELS }}
+          fallback: macos-26
+          lease-job: rust-tier2-macos-kvm
 
   rust-tests-macos-darling:
     # Tier 1 Darling consumer (TEST-006): runs Linux-built x86_64-apple-darwin
@@ -3120,7 +3102,7 @@ jobs:
     # hosted macos-26 acquisition; fails open to macos-26 if Dell pool is down).
     timeout-minutes: 30
     name: macOS Tier 1 Tests 🐧 (Darling)
-    if: ${{ always() && !cancelled() && (needs.rust-tests-macos-build.result == 'success' || needs.rust-tier2-macos-build.result == 'success') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.ci-mode.outputs.skip_rust-tests-macos != 'true' || needs.ci-mode.outputs.skip_rust-tier2-macos != 'true') && needs.check-event.outputs.macos == 'true' }}
+    if: ${{ always() && !cancelled() && needs.select-macos-darling.result == 'success' && (needs.rust-tests-macos-build.result == 'success' || needs.rust-tier2-macos-build.result == 'success') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.ci-mode.outputs.skip_rust-tests-macos != 'true' || needs.ci-mode.outputs.skip_rust-tier2-macos != 'true') && needs.check-event.outputs.macos == 'true' }}
     runs-on: ${{ fromJSON(needs.select-macos-darling.outputs.runs-on) }}
     needs: [check-event, ci-mode, select-macos-darling, rust-tests-macos-build, rust-tier2-macos-build]
     steps:
@@ -3238,7 +3220,7 @@ jobs:
     # on macos-26 if Dell pool is down).
     timeout-minutes: 25
     name: macOS Tier 2 Fallout 🖥️ (KVM)
-    if: ${{ always() && !cancelled() && needs.rust-tier2-macos-build.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' && needs.check-event.outputs.macos == 'true' }}
+    if: ${{ always() && !cancelled() && needs.select-macos-kvm.result == 'success' && needs.rust-tier2-macos-build.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' && needs.check-event.outputs.macos == 'true' }}
     runs-on: ${{ fromJSON(needs.select-macos-kvm.outputs.runs-on) }}
     needs: [check-event, ci-mode, select-macos-kvm, rust-tier2-macos-build]
     steps:
