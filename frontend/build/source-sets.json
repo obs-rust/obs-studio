@@ -185,6 +185,7 @@
     "build/frontend.utility-config-dir-private-host-windows+.h.c",
     "build/frontend.windows+.hpp.cpp",
     "build/frontend.windows-obs-main+.hpp.cpp",
+    "utility/ExecutableDirectory.hpp",
     "obs.rc",
     "build/frontend.windows-autoupdatethread+.hpp.cpp",
     "utility/AutoUpdateThread.hpp",

@@ -4004,6 +4004,12 @@ area.
   cleanly without dereferencing NULL or leaking buffers. *Windows*, pending
   merge. Issues [#7540](https://github.com/obs-rust/obs-studio/issues/7540),
   [#7541](https://github.com/obs-rust/obs-studio/issues/7541).
+- Launching OBS as administrator on Windows (or from another working
+  directory outside `bin\64bit`) no longer fails on startup with
+  `Failed to find locale/en-US.ini`: Windows startup now sets the working
+  directory to the executable's folder and falls back to executable-relative
+  data lookups if the working directory changes later. *Windows*, pending
+  merge. Issue [#7603](https://github.com/obs-rust/obs-studio/issues/7603).
 
 ### Security hardening
 
