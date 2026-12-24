@@ -279,14 +279,14 @@ struct FakeTraits {
 
 	static void move_texture(TextureHandle &dst, TextureHandle &src) noexcept
 	{
-		if (&dst != &src) {
+		if (std::addressof(dst) != std::addressof(src)) {
 			dst = std::move(src);
 		}
 	}
 
 	static void move_surface(SurfaceHandle &dst, SurfaceHandle &src) noexcept
 	{
-		if (&dst != &src) {
+		if (std::addressof(dst) != std::addressof(src)) {
 			dst.attach(src.detach());
 		}
 	}

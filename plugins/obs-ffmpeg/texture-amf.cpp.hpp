@@ -195,16 +195,18 @@ struct amf_dx11_surface_traits {
 	static TextureHandle clone_texture(const TextureHandle &tex) noexcept { return tex; }
 	static SurfaceHandle clone_surface(const SurfaceHandle &surf) noexcept { return surf; }
 
+	/* ComPtr and AMFInterfacePtr_T overload unary operator& to release and
+	 * null the pointer, so compare the wrappers with std::addressof. */
 	static void move_texture(TextureHandle &dst, TextureHandle &src) noexcept
 	{
-		if (&dst != &src) {
+		if (std::addressof(dst) != std::addressof(src)) {
 			dst = std::move(src);
 		}
 	}
 
 	static void move_surface(SurfaceHandle &dst, SurfaceHandle &src) noexcept
 	{
-		if (&dst != &src) {
+		if (std::addressof(dst) != std::addressof(src)) {
 			dst.Attach(src.Detach());
 		}
 	}
