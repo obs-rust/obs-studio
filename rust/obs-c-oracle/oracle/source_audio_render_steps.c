@@ -488,6 +488,14 @@ void oracle_rs_queue_volume(struct obs_source *source, float volume)
 	da_push_back(source->audio_actions, &action);
 }
 
+/* Nothing is known to be zero: the next full clear covers everything, as the
+ * original's memset does. */
+void oracle_rs_forget_zero(struct obs_source *source);
+void oracle_rs_forget_zero(struct obs_source *source)
+{
+	obs_source_audio_zero_forget(source);
+}
+
 /* The output buffers' samples, to write to. */
 float *oracle_rs_out(struct obs_source *source);
 float *oracle_rs_out(struct obs_source *source)

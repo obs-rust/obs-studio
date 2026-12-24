@@ -7,10 +7,14 @@
 //!   covers only what the ticks wrote since.
 //! - The contract: every mix and channel reads zero after a muted tick,
 //!   whatever the ticks before wrote, with changing mixers and channel
-//!   counts, for sources with and without an `audio_render` callback.
+//!   counts, for sources with and without an `audio_render` callback, and
+//!   whatever a plugin writes through `obs_source_get_audio_mix()`.
+//! - The reference for every sample is a source that takes the full clear on
+//!   each muted tick, as the original does.
 
 use core::ffi::c_void;
 
+use obs_source::ffi::source_audio_buffer_getters::obs_source_get_audio_mix;
 use obs_source::ffi::source_audio_render_steps::obs_source_audio_render;
 use obs_source::ffi::source_audio_volume_apply::obs_source_apply_audio_volume;
 use proptest::prelude::*;
@@ -52,6 +56,8 @@ unsafe extern "C" {
     fn oracle_rs_out(source: *mut c_void) -> *mut f32;
     fn oracle_rs_set_volume(source: *mut c_void, audio_mixers: u32, volume: f32, muted: bool);
     fn oracle_rs_queue_volume(source: *mut c_void, volume: f32);
+    fn oracle_rs_forget_zero(source: *mut c_void);
+    fn oracle_obs_source_get_audio_mix(source: *const c_void, audio: *mut c_void);
     fn oracle_rs_watch(source: *mut c_void, script: *const Script);
     fn oracle_rs_render(s: *mut c_void, mixers: u32, channels: usize, rate: usize, size: usize);
     fn oracle_avap_apply(source: *mut c_void, mixers: u32, channels: usize, sample_rate: usize);
@@ -69,6 +75,8 @@ const MARK: f32 = -7.0;
 enum Side {
     C,
     Rust,
+    /// The C code with the full clear on every tick.
+    Reference,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -114,6 +122,21 @@ impl Source {
         unsafe { core::slice::from_raw_parts_mut(oracle_rs_out(self.raw), oracle_rs_out_samples()) }
     }
 
+    /// The buffers as a plugin gets them.
+    fn public_mix(&self) -> [[*mut f32; MAX_CHANNELS]; MIXES] {
+        let mut mix = [[core::ptr::null_mut(); MAX_CHANNELS]; MIXES];
+        let out = (&raw mut mix).cast();
+        // SAFETY: a live source; `mix` has struct obs_source_audio_mix's
+        // layout.
+        unsafe {
+            match self.side {
+                Side::C | Side::Reference => oracle_obs_source_get_audio_mix(self.raw, out),
+                Side::Rust => obs_source_get_audio_mix(self.raw, out),
+            }
+        }
+        mix
+    }
+
     fn render(&mut self, t: Tick) {
         let script = Script {
             render_ok: true,
@@ -127,7 +150,9 @@ impl Source {
             oracle_rs_set_volume(self.raw, t.audio_mixers, t.volume, t.muted);
             oracle_rs_watch(self.raw, &script);
             match self.side {
-                Side::C => oracle_rs_render(self.raw, t.mixers, t.channels, RATE, TICK),
+                Side::C | Side::Reference => {
+                    oracle_rs_render(self.raw, t.mixers, t.channels, RATE, TICK)
+                }
                 Side::Rust => obs_source_audio_render(self.raw, t.mixers, t.channels, RATE, TICK),
             }
         }
@@ -138,6 +163,10 @@ impl Source {
         unsafe {
             match self.side {
                 Side::C => oracle_avap_apply(self.raw, t.mixers, t.channels, RATE),
+                Side::Reference => {
+                    oracle_rs_forget_zero(self.raw);
+                    oracle_avap_apply(self.raw, t.mixers, t.channels, RATE);
+                }
                 Side::Rust => obs_source_apply_audio_volume(self.raw, t.mixers, t.channels, RATE),
             }
         }
@@ -230,6 +259,44 @@ fn a_mix_multiplied_by_a_queued_volume_is_cleared_again() {
     }
 }
 
+/// A plugin's writes through the public pointers, in a channel the stereo
+/// ticks do not touch, are cleared by the next muted tick. The pointers stay
+/// valid as long as the source, so they are used again without a new call.
+#[test]
+fn a_write_through_the_public_mix_is_cleared() {
+    for side in [Side::Reference, Side::C, Side::Rust] {
+        let mut source = Source::new(side, false);
+        source.tick(MUTED);
+        assert!(is_silent(&mut source), "{side:?}");
+        let mix = source.public_mix();
+        for tick in 0..4 {
+            // SAFETY: mix 0, channel 7 and mix 5, channel 2 of the live source.
+            unsafe {
+                mix[0][7].write(1.0);
+                mix[5][2].add(FRAMES - 1).write(-0.0);
+            }
+            source.tick(MUTED);
+            assert!(is_silent(&mut source), "{side:?}, tick {tick}");
+        }
+    }
+}
+
+fn same_bits(a: &mut Source, b: &mut Source) -> bool {
+    let b = b.samples();
+    a.samples()
+        .iter()
+        .zip(b.iter())
+        .all(|(a, b)| a.to_bits() == b.to_bits())
+}
+
+/// Before which tick a plugin asks for the buffers, and what it writes there
+/// before that tick and each one after it.
+type Plugin = Option<(usize, usize, usize, usize)>;
+
+fn plugin() -> impl Strategy<Value = Plugin> {
+    proptest::option::of((0usize..12, 0..MIXES, 0..MAX_CHANNELS, 0..FRAMES))
+}
+
 fn ticks() -> impl Strategy<Value = Vec<Tick>> {
     // An infinite volume makes NaN of a zero.
     let volume = prop_oneof![Just(0.0f32), Just(0.5), Just(1.0), Just(f32::INFINITY)];
@@ -248,25 +315,36 @@ fn ticks() -> impl Strategy<Value = Vec<Tick>> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
 
-    /// Silence after every clear, and the same bits on both sides after
-    /// every tick.
+    /// Silence after every clear, and the reference's bits after every tick.
     #[test]
-    fn a_muted_tick_leaves_every_mix_silent(ticks in ticks(), custom in any::<bool>()) {
-        let mut c = Source::new(Side::C, custom);
-        let mut rust = Source::new(Side::Rust, custom);
+    fn a_muted_tick_leaves_every_mix_silent(
+        ticks in ticks(),
+        custom in any::<bool>(),
+        plugin in plugin(),
+    ) {
+        let mut reference = Source::new(Side::Reference, custom);
+        let mut sides = [Source::new(Side::C, custom), Source::new(Side::Rust, custom)];
+        let mut kept = Vec::new();
         for (i, t) in ticks.iter().enumerate() {
-            c.tick(*t);
-            rust.tick(*t);
-            if t.muted || t.volume == 0.0 {
-                prop_assert!(is_silent(&mut c), "C, tick {} of {:?}", i, ticks);
-                prop_assert!(is_silent(&mut rust), "Rust, tick {} of {:?}", i, ticks);
+            if let Some((first, mix, channel, frame)) = plugin {
+                if i == first {
+                    kept.push(reference.public_mix()[mix][channel]);
+                    kept.extend(sides.iter().map(|s| s.public_mix()[mix][channel]));
+                }
+                for buffer in &kept {
+                    // SAFETY: a channel of a live source, `frame` below its
+                    // length.
+                    unsafe { buffer.add(frame).write(1.0) };
+                }
             }
-            let same = c
-                .samples()
-                .iter()
-                .zip(rust.samples().iter())
-                .all(|(a, b)| a.to_bits() == b.to_bits());
-            prop_assert!(same, "tick {} of {:?}", i, ticks);
+            reference.tick(*t);
+            if t.muted || t.volume == 0.0 {
+                prop_assert!(is_silent(&mut reference), "tick {}", i);
+            }
+            for side in &mut sides {
+                side.tick(*t);
+                prop_assert!(same_bits(side, &mut reference), "{:?}, tick {}", side.side, i);
+            }
         }
     }
 }
