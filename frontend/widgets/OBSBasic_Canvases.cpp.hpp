@@ -629,6 +629,7 @@ void OBSBasic::InitPortraitCanvasDock()
 	layout->addWidget(portraitIndependentWorkspace);
 
 	portraitCanvasDock->setWidget(container);
+	HideWithDock(portraitCanvasDock, portraitPreview);
 	SyncPortraitCanvasFromProfile();
 }
 

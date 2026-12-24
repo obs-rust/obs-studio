@@ -447,6 +447,7 @@
     "utility/transform-clipboard.h",
     "build/frontend.utility-visibility-transition+.h.c",
     "utility/visibility-transition.h",
+    "utility/HideWithDock.hpp",
     "utility/OBSCanvas.hpp",
     "utility/OBSEventFilter.hpp",
     "utility/OBSProxyStyle.hpp",
