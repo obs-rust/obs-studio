@@ -163,7 +163,11 @@ impl Packet<'_> {
     }
 
     fn frame_type(&self) -> u8 {
-        if self.keyframe { FRAME_KEY } else { FRAME_INTER }
+        if self.keyframe {
+            FRAME_KEY
+        } else {
+            FRAME_INTER
+        }
     }
 }
 
