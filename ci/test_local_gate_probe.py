@@ -207,6 +207,30 @@ class ProbeScopeTest(unittest.TestCase):
         self.assertIn("timed out after 2 s", err.getvalue())
         self.assertIn("PROBE-PARTIAL", err.getvalue())
 
+    def test_empty_output_timeout_identifies_each_source_phase(self):
+        cmd = ["soldr", "cargo", "test", "--workspace", "--locked"]
+        for phase, successful_steps in (("valid", 0), ("mutated", 1)):
+            for empty in (None, b"", ""):
+                with self.subTest(phase=phase, empty=empty):
+                    error = subprocess.TimeoutExpired(cmd, PROBE_TIMEOUT_S, output=empty, stderr=empty)
+                    outcomes = [subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")] * successful_steps
+                    case = RustSourceProbeTest("test_changed_source_fails_the_rust_test_lane")
+                    self.addCleanup(case.doCleanups)
+                    err = io.StringIO()
+                    def lane(_):
+                        local_gate.run(cmd)
+                    ticks = [10.0, 12.5] * (successful_steps + 1)
+                    with mock.patch.object(local_gate, "lane_rust_test", side_effect=lane), \
+                            mock.patch.object(subprocess, "run", side_effect=[*outcomes, error]), \
+                            mock.patch.object(time, "monotonic", side_effect=ticks), \
+                            contextlib.redirect_stderr(err), self.assertRaises(subprocess.TimeoutExpired) as raised:
+                        case.run_probe("fixture")
+                    self.assertIs(raised.exception, error)
+                    self.assertIn(f"phase={phase}", err.getvalue())
+                    self.assertIn("elapsed=2.500 s", err.getvalue())
+                    self.assertIn("subprocess.run entered; capture_output=True", err.getvalue())
+                    self.assertIn("<no captured output>", err.getvalue())
+
     def test_the_timeout_only_stops_a_hang(self):
         # A passing probe takes about 12 s; on a loaded runner the first
         # scratch build waited more than 90 s (#5932).
