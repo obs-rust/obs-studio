@@ -279,7 +279,16 @@ type Live = dict[str, SourceFile]
 
 def measure(root: Path) -> Live:
     """Repository path -> live C file. In several areas, the first one owns it."""
-    return {}  # RED stub (#7684)
+    root = root.resolve()
+    sources = Sources(root)
+    order = list(Area)
+    areas: dict[Path, Area] = {}
+    for group, area in split_groups(root)[0].items():
+        for path in sources.included(root / "libobs" / group):
+            areas[path] = min(area, areas.get(path, area), key=order.index)
+    return {
+        path.relative_to(root).as_posix(): SourceFile(area, sources.lines(path)) for path, area in sorted(areas.items())
+    }
 
 
 def measure_ported(root: Path, live: Live) -> Count:

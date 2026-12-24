@@ -120,7 +120,7 @@ class ClientDylintTest(unittest.TestCase):
         for name in ("tracked_files", "untracked_files", "changed_since_master"):
             self.enterContext(mock.patch.object(local_gate, name, return_value=[]))
         for name in ("clang_format", "gersemi", "ruff_ratchet", "self_test",
-                     "check_test_binary_inventory", "check_feature_sets", "platform_ifdef_ratchet",
+                     "check_test_binary_inventory", "check_feature_sets", "platform_ifdef_ratchet", "live_c_ratchet",
                      "perf_guard_lint", "knowledge_lint", "cpp_lint", "add_target"):
             self.enterContext(mock.patch.object(local_gate, name))
         self.commands = self.enterContext(mock.patch.object(local_gate, "run"))

@@ -16,8 +16,8 @@ Lanes:
   lint         clang-format 22.1.3 and gersemi 0.25.0 over the C/C++ and
                CMake trees, plus rustfmt,
                clippy -D warnings and the repo Dylints (dylints/*). Formatters are pinned through uvx, so no
-               brew/zsh install is needed. Also ci/platform_ifdef_ratchet.py (#847)
-               and ci/perf_guard_lint.py (#1303), and the C++ lint report
+               brew/zsh install is needed. Also ci/platform_ifdef_ratchet.py (#847),
+               ci/live_c_ratchet.py (#7684) and ci/perf_guard_lint.py (#1303), and the C++ lint report
                ci/cpp_lint.py with OBS_CPP_LINT_BUILD (#5453, report only). Plus one clippy per Cargo
                feature set in FEATURE_SETS (#2056), and a check that every
                workspace feature is built on and off by some clippy run.
@@ -519,6 +519,11 @@ def platform_ifdef_ratchet() -> None:
     run([sys.executable, "ci/platform_ifdef_ratchet.py"])
 
 
+def live_c_ratchet() -> None:
+    """The C hybrid libobs compiles only goes down (#7684); see ci/live_c_ratchet.py."""
+    run([sys.executable, "ci/live_c_ratchet.py"])
+
+
 def perf_guard_lint() -> None:
     """Measured perf fixes keep their code shapes (#1303); see ci/perf-guards.toml."""
     run([sys.executable, "ci/perf_guard_lint.py"])
@@ -951,6 +956,7 @@ def lane_lint(fix: bool, *, self_tests: bool = True, clippy: bool = True) -> Non
     check_test_binary_inventory()
     check_feature_sets()
     platform_ifdef_ratchet()
+    live_c_ratchet()
     perf_guard_lint()
     knowledge_lint(fix)
     cpp_lint()
