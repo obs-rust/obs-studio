@@ -558,9 +558,9 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	HookWidget(ui->disableOSXVSync,      CHECK_CHANGED,  ADV_CHANGED);
 	HookWidget(ui->resetOSXVSync,        CHECK_CHANGED,  ADV_CHANGED);
 	if (obs_audio_monitoring_available())
-		HookWidget(ui->monitoringDevice,     COMBO_CHANGED,  ADV_CHANGED);
+		HookWidget(ui->monitoringDevice,     COMBO_CHANGED,  AUDIO_CHANGED);
 #ifdef OBS_SETTINGS_WINDOWS
-	HookWidget(ui->disableAudioDucking,  CHECK_CHANGED,  ADV_CHANGED);
+	HookWidget(ui->disableAudioDucking,  CHECK_CHANGED,  AUDIO_CHANGED);
 #endif
 #ifdef OBS_SETTINGS_BROWSER_HWACCEL
 	HookWidget(ui->browserHWAccel,       CHECK_CHANGED,  ADV_RESTART);
@@ -2344,7 +2344,6 @@ void OBSBasicSettings::LoadOutputSettings()
 		ui->advOutRecTopContainer->setEnabled(false);
 		ui->advOutRecTypeContainer->setEnabled(false);
 		ui->advOutputAudioTracksTab->setEnabled(false);
-		ui->advNetworkGroupBox->setEnabled(false);
 	}
 
 	loading = false;
@@ -2677,6 +2676,18 @@ void OBSBasicSettings::LoadAudioSettings()
 	LoadAudioDevices();
 	LoadAudioSources();
 
+	if (obs_audio_monitoring_available()) {
+		QString monDevName = config_get_string(main->Config(), "Audio", "MonitoringDeviceName");
+		QString monDevId = config_get_string(main->Config(), "Audio", "MonitoringDeviceId");
+		if (!SetComboByValue(ui->monitoringDevice, monDevId)) {
+			SetInvalidValue(ui->monitoringDevice, monDevName, monDevId);
+		}
+	}
+#ifdef OBS_SETTINGS_WINDOWS
+	bool disableAudioDucking = config_get_bool(App()->GetAppConfig(), "Audio", "DisableAudioDucking");
+	ui->disableAudioDucking->setChecked(disableAudioDucking);
+#endif
+
 	loading = false;
 }
 
@@ -2719,12 +2730,6 @@ void OBSBasicSettings::LoadAdvancedSettings()
 	int sdrWhiteLevel = static_cast<int>(config_get_uint(main->Config(), "Video", "SdrWhiteLevel"));
 	int hdrNominalPeakLevel = static_cast<int>(config_get_uint(main->Config(), "Video", "HdrNominalPeakLevel"));
 
-	QString monDevName;
-	QString monDevId;
-	if (obs_audio_monitoring_available()) {
-		monDevName = config_get_string(main->Config(), "Audio", "MonitoringDeviceName");
-		monDevId = config_get_string(main->Config(), "Audio", "MonitoringDeviceId");
-	}
 	bool enableDelay = config_get_bool(main->Config(), "Output", "DelayEnable");
 	int delaySec = static_cast<int>(config_get_int(main->Config(), "Output", "DelaySec"));
 	bool preserveDelay = config_get_bool(main->Config(), "Output", "DelayPreserve");
@@ -2745,10 +2750,6 @@ void OBSBasicSettings::LoadAdvancedSettings()
 	loading = true;
 
 	LoadRendererList();
-
-	if (obs_audio_monitoring_available() && !SetComboByValue(ui->monitoringDevice, monDevId)) {
-		SetInvalidValue(ui->monitoringDevice, monDevName, monDevId);
-	}
 
 	ui->confirmOnExit->setChecked(confirmOnExit);
 
@@ -2780,6 +2781,7 @@ void OBSBasicSettings::LoadAdvancedSettings()
 
 	if (obs_video_active()) {
 		ui->advancedVideoContainer->setEnabled(false);
+		ui->advNetworkGroupBox->setEnabled(false);
 	}
 
 #ifdef OBS_SETTINGS_MACOS_VSYNC
@@ -2790,9 +2792,6 @@ void OBSBasicSettings::LoadAdvancedSettings()
 	ui->resetOSXVSync->setEnabled(disableOSXVSync);
 #endif
 #ifdef OBS_SETTINGS_WINDOWS
-	bool disableAudioDucking = config_get_bool(App()->GetAppConfig(), "Audio", "DisableAudioDucking");
-	ui->disableAudioDucking->setChecked(disableAudioDucking);
-
 	const char *processPriority = config_get_string(App()->GetAppConfig(), "General", "ProcessPriority");
 	bool enableNewSocketLoop = config_get_bool(main->Config(), "Output", "NewSocketLoopEnable");
 	bool enableLowLatencyMode = config_get_bool(main->Config(), "Output", "LowLatencyEnable");
@@ -3306,6 +3305,10 @@ void OBSBasicSettings::InitOutputPage()
 
 void OBSBasicSettings::InitAudioPage()
 {
+	if (obs_audio_monitoring_available()) {
+		FillAudioMonitoringDevices();
+	}
+
 	LoadAudioSettings();
 	loading = true;
 	channelIndex = ui->channelSetup->currentIndex();
@@ -3340,10 +3343,6 @@ void OBSBasicSettings::InitAdvancedPage()
 	LoadColorRanges();
 	LoadColorSpaces();
 	LoadColorFormats();
-
-	if (obs_audio_monitoring_available()) {
-		FillAudioMonitoringDevices();
-	}
 
 	// Get Bind to IP Addresses
 	OBSProperties ppts = obs_get_output_properties("rtmp_output");
@@ -3737,8 +3736,6 @@ void OBSBasicSettings::SaveVideoSettings()
 
 void OBSBasicSettings::SaveAdvancedSettings()
 {
-	QString lastMonitoringDevice = config_get_string(main->Config(), "Audio", "MonitoringDeviceId");
-
 #ifdef OBS_SETTINGS_RENDERER
 	if (WidgetChanged(ui->renderer)) {
 		config_set_string(App()->GetAppConfig(), "Video", "Renderer",
@@ -3782,18 +3779,6 @@ void OBSBasicSettings::SaveAdvancedSettings()
 	SaveComboData(ui->colorRange, "Video", "ColorRange");
 	SaveSpinBox(ui->sdrWhiteLevel, "Video", "SdrWhiteLevel");
 	SaveSpinBox(ui->hdrNominalPeakLevel, "Video", "HdrNominalPeakLevel");
-	if (obs_audio_monitoring_available()) {
-		SaveCombo(ui->monitoringDevice, "Audio", "MonitoringDeviceName");
-		SaveComboData(ui->monitoringDevice, "Audio", "MonitoringDeviceId");
-	}
-
-#ifdef OBS_SETTINGS_WINDOWS
-	if (WidgetChanged(ui->disableAudioDucking)) {
-		bool disable = ui->disableAudioDucking->isChecked();
-		config_set_bool(App()->GetAppConfig(), "Audio", "DisableAudioDucking", disable);
-		DisableAudioDucking(disable);
-	}
-#endif
 
 	if (WidgetChanged(ui->confirmOnExit)) {
 		config_set_bool(App()->GetUserConfig(), "General", "ConfirmOnExit", ui->confirmOnExit->isChecked());
@@ -3813,18 +3798,6 @@ void OBSBasicSettings::SaveAdvancedSettings()
 	SaveComboData(ui->ipFamily, "Output", "IPFamily");
 	SaveCheckBox(ui->autoRemux, "Video", "AutoRemux");
 	SaveCheckBox(ui->dynBitrate, "Output", "DynamicBitrate");
-
-	if (obs_audio_monitoring_available()) {
-		QString newDevice = ui->monitoringDevice->currentData().toString();
-
-		if (lastMonitoringDevice != newDevice) {
-			obs_set_audio_monitoring_device(QT_TO_UTF8(ui->monitoringDevice->currentText()),
-							QT_TO_UTF8(newDevice));
-
-			blog(LOG_INFO, "Audio monitoring device:\n\tname: %s\n\tid: %s",
-			     QT_TO_UTF8(ui->monitoringDevice->currentText()), QT_TO_UTF8(newDevice));
-		}
-	}
 }
 
 static inline const char *OutputModeFromIdx(int idx)
@@ -4171,6 +4144,31 @@ void OBSBasicSettings::SaveAudioSettings()
 	ResetGlobalAudioDevice(main, resolvedInput, true, ui->auxAudioDevice2, "Basic.AuxDevice2", 4);
 	ResetGlobalAudioDevice(main, resolvedInput, true, ui->auxAudioDevice3, "Basic.AuxDevice3", 5);
 	ResetGlobalAudioDevice(main, resolvedInput, true, ui->auxAudioDevice4, "Basic.AuxDevice4", 6);
+
+#ifdef OBS_SETTINGS_WINDOWS
+	if (WidgetChanged(ui->disableAudioDucking)) {
+		bool disable = ui->disableAudioDucking->isChecked();
+		config_set_bool(App()->GetAppConfig(), "Audio", "DisableAudioDucking", disable);
+		DisableAudioDucking(disable);
+	}
+#endif
+
+	if (obs_audio_monitoring_available()) {
+		QString lastMonitoringDevice = config_get_string(main->Config(), "Audio", "MonitoringDeviceId");
+		SaveCombo(ui->monitoringDevice, "Audio", "MonitoringDeviceName");
+		SaveComboData(ui->monitoringDevice, "Audio", "MonitoringDeviceId");
+
+		QString newDevice = ui->monitoringDevice->currentData().toString();
+
+		if (lastMonitoringDevice != newDevice) {
+			obs_set_audio_monitoring_device(QT_TO_UTF8(ui->monitoringDevice->currentText()),
+							QT_TO_UTF8(newDevice));
+
+			blog(LOG_INFO, "Audio monitoring device:\n\tname: %s\n\tid: %s",
+			     QT_TO_UTF8(ui->monitoringDevice->currentText()), QT_TO_UTF8(newDevice));
+		}
+	}
+
 	main->SaveProject();
 }
 
