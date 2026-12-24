@@ -224,6 +224,7 @@ pub mod module_type_queries;
 pub mod module_type_rules;
 pub mod monitoring_device_getter;
 pub mod nix_system_info;
+pub mod nix_system_log;
 pub mod object_data;
 pub mod object_id;
 pub mod object_queries;
