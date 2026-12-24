@@ -156,11 +156,12 @@ static void rs_peek(struct deque *dq, void *data, size_t size)
 	deque_peek_front(dq, data, size);
 }
 
-/* obs_source_apply_audio_volume(): the call, and a mark in mix 0. */
+/* obs_source_apply_audio_volume(): the call, and a mark in mix 0, unless
+ * clobber has 16: the caller runs the real step next. */
 static void rs_apply_volume(obs_source_t *source, uint32_t mixers, size_t channels, size_t sample_rate)
 {
 	rs_record(RS_VOLUME, mixers, channels, sample_rate, source->audio_ts);
-	if (source->audio_output_buf[0][0])
+	if (source->audio_output_buf[0][0] && !(rs_script.clobber & 16))
 		source->audio_output_buf[0][0][1] += 1000.0f;
 }
 
@@ -462,6 +463,24 @@ bool oracle_rs_same(const struct obs_source *a, const struct obs_source *b)
 	bfree(x);
 	bfree(y);
 	return same;
+}
+
+/* What a tick with the real volume step reads besides the fields (#3194):
+ * the mixers, the volume and the mute of an enabled source without actions. */
+void oracle_rs_set_volume(struct obs_source *source, uint32_t audio_mixers, float volume, bool muted);
+void oracle_rs_set_volume(struct obs_source *source, uint32_t audio_mixers, float volume, bool muted)
+{
+	source->enabled = true;
+	source->audio_mixers = audio_mixers;
+	source->volume = volume;
+	source->muted = muted;
+}
+
+/* The output buffers' samples, to write to. */
+float *oracle_rs_out(struct obs_source *source);
+float *oracle_rs_out(struct obs_source *source)
+{
+	return source->audio_output_buf[0][0];
 }
 
 /* Watch `source` on this thread with `script`, and clear the log. */

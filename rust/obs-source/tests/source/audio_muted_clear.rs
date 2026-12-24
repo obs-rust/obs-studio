@@ -1,0 +1,249 @@
+//! Tier 3, #3194: what a muted source's ticks clear, on the C code and on
+//! the Rust exports. Each tick is `obs_source_audio_render()` followed by
+//! `obs_source_apply_audio_volume()` (the first's oracle replaces the call
+//! with a recorder), on a source of the real layout.
+//!
+//! - The cost: once a clear has covered every mix and channel, the next one
+//!   covers only what the ticks wrote since.
+//! - The contract: every mix and channel reads zero after a muted tick,
+//!   whatever the ticks before wrote, with changing mixers and channel
+//!   counts, for sources with and without an `audio_render` callback.
+
+use core::ffi::c_void;
+
+use obs_source::ffi::source_audio_render_steps::obs_source_audio_render;
+use obs_source::ffi::source_audio_volume_apply::obs_source_apply_audio_volume;
+use proptest::prelude::*;
+
+/// `struct oracle_rs_fields`.
+#[repr(C)]
+#[derive(Default)]
+struct Fields {
+    audio_ts: u64,
+    audio_mixers: u32,
+    output_flags: u32,
+    input_bytes: usize,
+    input_skip: usize,
+    has_output: bool,
+    has_mix_buf: bool,
+    audio_render: bool,
+    audio_mix: bool,
+    has_data: bool,
+    audio_pending: bool,
+}
+
+/// `struct oracle_rs_script`.
+#[repr(C)]
+#[derive(Default)]
+struct Script {
+    render_ok: bool,
+    render_ts: u64,
+    mix_ok: bool,
+    mix_ts: u64,
+    clobber: u32,
+    clob_mixers: u32,
+    clob_ts: u64,
+}
+
+unsafe extern "C" {
+    fn oracle_rs_source_new(fields: *const Fields, seed: u32) -> *mut c_void;
+    fn oracle_rs_source_free(source: *mut c_void);
+    fn oracle_rs_out_samples() -> usize;
+    fn oracle_rs_out(source: *mut c_void) -> *mut f32;
+    fn oracle_rs_set_volume(source: *mut c_void, audio_mixers: u32, volume: f32, muted: bool);
+    fn oracle_rs_watch(source: *mut c_void, script: *const Script);
+    fn oracle_rs_render(s: *mut c_void, mixers: u32, channels: usize, rate: usize, size: usize);
+    fn oracle_avap_apply(source: *mut c_void, mixers: u32, channels: usize, sample_rate: usize);
+}
+
+const TS: u64 = 10_000_000_000_000;
+const RATE: usize = 48_000;
+const FRAMES: usize = 1024;
+const TICK: usize = FRAMES * 4;
+const MIXES: usize = 6;
+const MAX_CHANNELS: usize = 8;
+const MARK: f32 = -7.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    C,
+    Rust,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Tick {
+    audio_mixers: u32,
+    mixers: u32,
+    channels: usize,
+    volume: f32,
+    muted: bool,
+}
+
+const MUTED: Tick = Tick {
+    audio_mixers: 1,
+    mixers: 1,
+    channels: 2,
+    volume: 1.0,
+    muted: true,
+};
+
+/// A source whose buffers start with noise.
+struct Source {
+    side: Side,
+    raw: *mut c_void,
+}
+
+impl Source {
+    fn new(side: Side, custom: bool) -> Self {
+        let fields = Fields {
+            audio_ts: TS,
+            input_bytes: TICK,
+            has_output: true,
+            audio_render: custom,
+            has_data: custom,
+            ..Fields::default()
+        };
+        // SAFETY: live fields; the source is freed on drop.
+        let raw = unsafe { oracle_rs_source_new(&fields, 3194) };
+        Self { side, raw }
+    }
+
+    fn samples(&mut self) -> &mut [f32] {
+        // SAFETY: the live source's buffers, one allocation of that length.
+        unsafe { core::slice::from_raw_parts_mut(oracle_rs_out(self.raw), oracle_rs_out_samples()) }
+    }
+
+    fn render(&mut self, t: Tick) {
+        let script = Script {
+            render_ok: true,
+            render_ts: TS,
+            // No mark of the recorder in the buffers.
+            clobber: 16,
+            ..Script::default()
+        };
+        // SAFETY: a live source with output buffers and a tick of input.
+        unsafe {
+            oracle_rs_set_volume(self.raw, t.audio_mixers, t.volume, t.muted);
+            oracle_rs_watch(self.raw, &script);
+            match self.side {
+                Side::C => oracle_rs_render(self.raw, t.mixers, t.channels, RATE, TICK),
+                Side::Rust => obs_source_audio_render(self.raw, t.mixers, t.channels, RATE, TICK),
+            }
+        }
+    }
+
+    fn apply(&mut self, t: Tick) {
+        // SAFETY: as in `render`.
+        unsafe {
+            match self.side {
+                Side::C => oracle_avap_apply(self.raw, t.mixers, t.channels, RATE),
+                Side::Rust => obs_source_apply_audio_volume(self.raw, t.mixers, t.channels, RATE),
+            }
+        }
+    }
+
+    fn tick(&mut self, t: Tick) {
+        self.render(t);
+        self.apply(t);
+    }
+
+    /// A tick whose volume step finds a mark in every sample: how many it
+    /// clears. The marks it leaves are zeroed again.
+    fn cleared_by(&mut self, t: Tick) -> usize {
+        self.render(t);
+        self.samples().fill(MARK);
+        self.apply(t);
+        let cleared = self.samples().iter().filter(|s| **s == 0.0).count();
+        self.samples().fill(0.0);
+        cleared
+    }
+}
+
+impl Drop for Source {
+    fn drop(&mut self) {
+        // SAFETY: made by `oracle_rs_source_new`, freed once.
+        unsafe { oracle_rs_source_free(self.raw) };
+    }
+}
+
+fn is_silent(source: &mut Source) -> bool {
+    source.samples().iter().all(|s| s.to_bits() == 0)
+}
+
+#[test]
+fn a_repeated_muted_tick_clears_only_what_it_wrote() {
+    for side in [Side::C, Side::Rust] {
+        let mut source = Source::new(side, false);
+        let every = MIXES * MAX_CHANNELS * FRAMES;
+        assert_eq!(source.cleared_by(MUTED), every, "{side:?}: nothing known");
+        assert_eq!(source.cleared_by(MUTED), 2 * FRAMES, "{side:?}: one mix");
+
+        let three = Tick {
+            audio_mixers: 0b10_0101,
+            mixers: 0b11_1111,
+            ..MUTED
+        };
+        assert_eq!(source.cleared_by(three), 6 * FRAMES, "{side:?}: 3 mixes");
+        let surround = Tick {
+            channels: 6,
+            ..MUTED
+        };
+        assert_eq!(source.cleared_by(surround), 6 * FRAMES, "{side:?}: 5.1");
+        assert_eq!(source.cleared_by(MUTED), 2 * FRAMES, "{side:?}: stereo");
+    }
+}
+
+#[test]
+fn a_custom_render_keeps_the_full_clear() {
+    for side in [Side::C, Side::Rust] {
+        let mut source = Source::new(side, true);
+        for _ in 0..3 {
+            assert_eq!(
+                source.cleared_by(MUTED),
+                MIXES * MAX_CHANNELS * FRAMES,
+                "{side:?}: the callback can write every buffer"
+            );
+        }
+    }
+}
+
+fn ticks() -> impl Strategy<Value = Vec<Tick>> {
+    // An infinite volume makes NaN of a zero.
+    let volume = prop_oneof![Just(0.0f32), Just(0.5), Just(1.0), Just(f32::INFINITY)];
+    let tick = (0u32..64, 0u32..64, 1usize..=8, volume, any::<bool>()).prop_map(
+        |(audio_mixers, mixers, channels, volume, muted)| Tick {
+            audio_mixers,
+            mixers,
+            channels,
+            volume,
+            muted,
+        },
+    );
+    proptest::collection::vec(tick, 1..12)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
+
+    /// Silence after every clear, and the same bits on both sides after
+    /// every tick.
+    #[test]
+    fn a_muted_tick_leaves_every_mix_silent(ticks in ticks(), custom in any::<bool>()) {
+        let mut c = Source::new(Side::C, custom);
+        let mut rust = Source::new(Side::Rust, custom);
+        for (i, t) in ticks.iter().enumerate() {
+            c.tick(*t);
+            rust.tick(*t);
+            if t.muted || t.volume == 0.0 {
+                prop_assert!(is_silent(&mut c), "C, tick {} of {:?}", i, ticks);
+                prop_assert!(is_silent(&mut rust), "Rust, tick {} of {:?}", i, ticks);
+            }
+            let same = c
+                .samples()
+                .iter()
+                .zip(rust.samples().iter())
+                .all(|(a, b)| a.to_bits() == b.to_bits());
+            prop_assert!(same, "tick {} of {:?}", i, ticks);
+        }
+    }
+}
