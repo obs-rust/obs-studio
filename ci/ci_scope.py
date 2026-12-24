@@ -190,6 +190,11 @@ LANES: dict[str, tuple[str, ...]] = {
         "test/cmocka/**",
         "deps/**",
         "rust/tools/linux-validate/**",
+        # The lane's own scripts: only the lane itself proves an edit (#7733).
+        "ci/tier2_pack.py",
+        "ci/tier2_configure.py",
+        "ci/tier2_kept_tree.py",
+        "ci/tier2_matrix.py",
         "rust/obs-mcp/**",
         "rust/obs-studio-rust/**",
         "rust/obs-sys/**",
