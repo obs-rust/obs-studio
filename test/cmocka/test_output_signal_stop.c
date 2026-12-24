@@ -194,10 +194,13 @@ static int teardown(void **state)
 		return 0;
 	/* Stop a reconnect a case started (its thread waits out the retry
 	 * delay on this event, then sees it set and clears reconnecting), and
-	 * undo what a case set by hand. */
+	 * undo what a case set by hand. The thread detaches itself (#7653), so
+	 * it is waited for, as obs_output_destroy() does, not joined: joining a
+	 * detached thread crashed once it had already ended (#7671). */
 	if (reconnect_started()) {
 		os_event_signal(output->reconnect_stop_event);
-		pthread_join(output->reconnect_thread, NULL);
+		while (os_atomic_load_long(&output->reconnect_threads_running) > 0)
+			os_sleep_ms(1);
 	}
 	os_atomic_set_bool(&output->reconnecting, false);
 	os_atomic_set_bool(&output->delay_active, false);
