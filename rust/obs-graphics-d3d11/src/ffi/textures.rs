@@ -118,14 +118,14 @@ const IID_IDXGISURFACE1: dxgi::Guid = dxgi::Guid {
 /// already-destroyed token is rejected before dereferencing it.
 static LIVE_TEXTURE_TOKENS: LazyLock<Mutex<Vec<usize>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
-fn register_live_token(token: *const gs_texture_t) {
+pub(crate) fn register_live_token(token: *const gs_texture_t) {
     let mut live = LIVE_TEXTURE_TOKENS
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     live.push(token as usize);
 }
 
-fn unregister_live_token(token: *const gs_texture_t) {
+pub(crate) fn unregister_live_token(token: *const gs_texture_t) {
     let mut live = LIVE_TEXTURE_TOKENS
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -561,7 +561,7 @@ pub(crate) fn live_texture_type(
 /// object with `texture_type == GS_TEXTURE_CUBE`, six faces and
 /// `render_target[0..6]`.
 #[repr(C)]
-struct Texture2d {
+pub(crate) struct Texture2d {
     device: *mut gs_device_t,
     /// C's `gs_texture::type`: `GS_TEXTURE_2D` or `GS_TEXTURE_CUBE`.
     texture_type: gs_texture_type,
@@ -612,6 +612,11 @@ struct Texture2d {
     data: Vec<Vec<u8>>,
 }
 
+impl Texture2d {
+    pub(crate) fn resource(&self) -> *mut c_void {
+        self.texture
+    }
+}
 impl Drop for Texture2d {
     fn drop(&mut self) {
         self.release();
@@ -998,7 +1003,7 @@ impl Texture2d {
     /// per face; otherwise `levels` planes, which must not exceed that
     /// total.
     #[allow(clippy::too_many_arguments, reason = "mirrors the C constructor")]
-    unsafe fn create(
+    pub(crate) unsafe fn create(
         device: *mut gs_device_t,
         width: u32,
         height: u32,
@@ -1425,7 +1430,7 @@ impl Texture2d {
 
 /// The heap object behind a `gs_stagesurf_t` handle: C's
 /// `gs_stage_surface` (`d3d11-subsystem.hpp:635-649`).
-struct StageSurface {
+pub(crate) struct StageSurface {
     device: *mut gs_device_t,
     width: u32,
     height: u32,
@@ -3434,7 +3439,7 @@ impl Texture2d {
     /// # Safety
     /// `device` is a live `device_create` handle and `com_texture` is the
     /// live `ID3D11Texture2D` of a NV12/P010 Y plane.
-    unsafe fn from_chroma(
+    pub(crate) unsafe fn from_chroma(
         device: *mut gs_device_t,
         com_texture: *mut c_void,
         flags: u32,

@@ -256,8 +256,8 @@ pub(crate) struct DeviceState {
     /// aborted the host).
     pub(crate) rebuild_failed: bool,
     /// C's `InitDevice` NV12/P010 feature gate
-    /// (`d3d11-subsystem.cpp.hpp:655-681`); `HasBadNV12Output` is not
-    /// ported (#7424), so the safe gate assumes no bad-output probe.
+    /// (`d3d11-subsystem.cpp.hpp:655-681`); published after the
+    /// `HasBadNV12Output` draw/readback probe when the device qualifies.
     pub(crate) nv12_supported: bool,
     pub(crate) p010_supported: bool,
     /// C's `fastClearSupported`: set only after the WARP, `ID3D11Device1`
@@ -292,6 +292,7 @@ pub(crate) unsafe fn state<'a>(device: *mut gs_device_t) -> &'a mut DeviceState 
 ///
 /// # Safety
 /// `p_device` is a valid out-param; C writes the handle there unchecked.
+#[allow(clippy::too_many_lines, reason = "mirrors the long C InitDevice body")]
 pub(crate) unsafe fn create(p_device: *mut *mut gs_device_t, adapter: u32) -> c_int {
     // C runs CreateShaderCacheDirectory() in `device_create` before
     // constructing `gs_device` (`d3d11-subsystem.cpp.hpp:1566-1571`).
@@ -358,74 +359,110 @@ pub(crate) unsafe fn create(p_device: *mut *mut gs_device_t, adapter: u32) -> c_
         return unsafe { unsupported(c"Failed to create device", hr, p_device) };
     }
 
+    // Raw `InitDevice` capabilities first (WARP, ID3D11Device1 +
+    // ExtendedResourceSharing, CheckFormat, fast-clear). The bad-output
+    // probe needs a published `DeviceState` (live registries, pipeline
+    // state), so it runs after the box exists and before `*p_device`.
     // SAFETY: `device` and `adapter_ptr` are live.
-    let (nv12_supported, p010_supported, fast_clear_supported) =
-        unsafe { probe_optional_features(device, adapter_ptr) };
-
+    let (raw, fast_clear_supported) = unsafe { probe_optional_features_raw(device, adapter_ptr) };
     // SAFETY: `p_device` is a valid out-param; the box owns the state and
     // `device_destroy` frees exactly what this allocates. `gs_device_t` is
     // C's opaque handle type, so the allocation crosses as a plain object
     // pointer.
+    let device_handle: *mut gs_device_t = Box::into_raw(Box::new(DeviceState {
+        factory,
+        adapter: adapter_ptr,
+        device,
+        context,
+        adapter_idx: adapter,
+        cur_vertex_buffer: std::ptr::null_mut(),
+        last_vertex_buffer: std::ptr::null_mut(),
+        cur_vertex_shader: std::ptr::null_mut(),
+        last_vertex_shader: std::ptr::null_mut(),
+        cur_pixel_shader: std::ptr::null_mut(),
+        cur_index_buffer: std::ptr::null_mut(),
+        cur_topology: 0,
+        cur_view_matrix: tp::identity_matrix(),
+        cur_view_proj_matrix: tp::identity_matrix(),
+        cur_depth_stencil_state: std::ptr::null_mut(),
+        cur_raster_state: std::ptr::null_mut(),
+        cur_blend_state: std::ptr::null_mut(),
+        zstencil_states: Vec::new(),
+        raster_states: Vec::new(),
+        blend_states: Vec::new(),
+        blend_state: BlendState::default(),
+        blend_state_changed: true,
+        core: DeviceCore::default(),
+        cur_samplers: [std::ptr::null_mut(); tp::GS_MAX_TEXTURES],
+        raster_state: RasterState::default(),
+        raster_state_changed: true,
+        zstencil_state: ZStencilState::default(),
+        zstencil_state_changed: true,
+        viewport: gs_rect::default(),
+        proj_stack: Vec::new(),
+        cur_proj_matrix: tp::identity_matrix(),
+        live_textures: Vec::new(),
+        live_textures3d: Vec::new(),
+        live_zstencils: Vec::new(),
+        monitor_to_hdr: Vec::new(),
+        objects: super::rebuild_pure::ObjRegistry::new(),
+        rebuild_failed: false,
+        nv12_supported: false,
+        p010_supported: false,
+        fast_clear_supported,
+        loss_callbacks: extras::LossCallbackRegistry::new(),
+        duplicators: extras::DuplicatorRegistry::new(),
+    }))
+    .cast();
+    if raw.qualifies && raw.nv12_format_ok {
+        // SAFETY: `device_handle` is the freshly boxed live state.
+        let bad = unsafe { super::probe::has_bad_nv12_output(device_handle) };
+        let (nv12, p010) = extras::nv12_feature_gate(
+            raw.vendor_id,
+            raw.device_id,
+            raw.has_device1,
+            raw.check_feature_ok,
+            raw.extended_sharing,
+            raw.nv12_format_ok,
+            bad,
+            raw.p010_format_ok,
+        );
+        let state_ptr = unsafe { state(device_handle) };
+        state_ptr.nv12_supported = nv12;
+        state_ptr.p010_supported = p010;
+    }
+    // SAFETY: `p_device` is a valid out-param.
     unsafe {
-        *p_device = Box::into_raw(Box::new(DeviceState {
-            factory,
-            adapter: adapter_ptr,
-            device,
-            context,
-            adapter_idx: adapter,
-            cur_vertex_buffer: std::ptr::null_mut(),
-            last_vertex_buffer: std::ptr::null_mut(),
-            cur_vertex_shader: std::ptr::null_mut(),
-            last_vertex_shader: std::ptr::null_mut(),
-            cur_pixel_shader: std::ptr::null_mut(),
-            cur_index_buffer: std::ptr::null_mut(),
-            cur_topology: 0,
-            cur_view_matrix: tp::identity_matrix(),
-            cur_view_proj_matrix: tp::identity_matrix(),
-            cur_depth_stencil_state: std::ptr::null_mut(),
-            cur_raster_state: std::ptr::null_mut(),
-            cur_blend_state: std::ptr::null_mut(),
-            zstencil_states: Vec::new(),
-            raster_states: Vec::new(),
-            blend_states: Vec::new(),
-            blend_state: BlendState::default(),
-            blend_state_changed: true,
-            core: DeviceCore::default(),
-            cur_samplers: [std::ptr::null_mut(); tp::GS_MAX_TEXTURES],
-            raster_state: RasterState::default(),
-            raster_state_changed: true,
-            zstencil_state: ZStencilState::default(),
-            zstencil_state_changed: true,
-            viewport: gs_rect::default(),
-            proj_stack: Vec::new(),
-            cur_proj_matrix: tp::identity_matrix(),
-            live_textures: Vec::new(),
-            live_textures3d: Vec::new(),
-            live_zstencils: Vec::new(),
-            monitor_to_hdr: Vec::new(),
-            objects: super::rebuild_pure::ObjRegistry::new(),
-            rebuild_failed: false,
-            nv12_supported,
-            p010_supported,
-            fast_clear_supported,
-            loss_callbacks: extras::LossCallbackRegistry::new(),
-            duplicators: extras::DuplicatorRegistry::new(),
-        }))
-        .cast()
-    };
+        *p_device = device_handle;
+    }
     GS_SUCCESS
 }
 
-/// The optional-feature probe of `InitDevice`
-/// (`d3d11-subsystem.cpp.hpp:600-678`): the NV12/P010 format gates and the
-/// adapter fast-clear flag. WARP skips the probe, and a missing
-/// `ID3D11Device1` or `D3D11_FEATURE_D3D11_OPTIONS` result reports both
-/// planar formats as unsupported.
+struct RawCapabilities {
+    vendor_id: u32,
+    device_id: u32,
+    has_device1: bool,
+    check_feature_ok: bool,
+    extended_sharing: bool,
+    nv12_format_ok: bool,
+    p010_format_ok: bool,
+    qualifies: bool,
+}
+
+/// Raw `InitDevice` capabilities (`d3d11-subsystem.cpp.hpp:600-678`,
+/// `:702-725`): WARP short-circuit, `ID3D11Device1` + extended resource
+/// sharing, `CheckFormat(NV12)` / `CheckFormat(P010)`, fast-clear. C's
+/// early `return`s keep the device when `ID3D11Device1` is missing or
+/// extended sharing is unavailable, leaving the planar formats and
+/// fast-clear off; this mirrors that and never fails `create`.
 ///
 /// # Safety
 /// `device` is the live `ID3D11Device` just created and `adapter` the live
 /// `IDXGIAdapter` it was created on.
-unsafe fn probe_optional_features(device: *mut c_void, adapter: *mut c_void) -> (bool, bool, bool) {
+unsafe fn probe_optional_features_raw(
+    device: *mut c_void,
+    adapter: *mut c_void,
+) -> (RawCapabilities, bool) {
     let mut adapter_desc: dxgi::AdapterDesc = unsafe { std::mem::zeroed() };
     // SAFETY: `adapter` is a live IDXGIAdapter and `adapter_desc` is a
     // writable out pointer; a failed GetDesc leaves the zeroed desc.
@@ -436,48 +473,70 @@ unsafe fn probe_optional_features(device: *mut c_void, adapter: *mut c_void) -> 
     let interface_hr =
         unsafe { check_interface_support(adapter, &dxgi::IID_IDXGI_DEVICE, &mut umd) };
     let driver_version = if interface_hr >= 0 { umd as u64 } else { 0 };
+    let all_off = |vendor_id: u32, device_id: u32| RawCapabilities {
+        vendor_id,
+        device_id,
+        has_device1: false,
+        check_feature_ok: false,
+        extended_sharing: false,
+        nv12_format_ok: false,
+        p010_format_ok: false,
+        qualifies: false,
+    };
     let is_warp = adapter_desc.vendor_id == extras::WARP_VENDOR_ID
         && adapter_desc.device_id == extras::WARP_DEVICE_ID;
     if is_warp {
-        return (false, false, false);
+        return (
+            all_off(adapter_desc.vendor_id, adapter_desc.device_id),
+            false,
+        );
     }
-    let mut nv12_supported = false;
-    let mut p010_supported = false;
-    let mut fast_clear_supported = false;
+    // C's `ComQIPtr<ID3D11Device1>` failing returns from InitDevice without
+    // failing device creation (`d3d11-subsystem.cpp.hpp:710-713`).
     // SAFETY: `device` is the live ID3D11Device just created.
-    if let Ok(device1) = unsafe { super::textures::query_interface_hr(device, &IID_ID3D11_DEVICE1) }
-    {
-        let mut options = extras::D3d11FeatureDataD3d11Options::default();
-        // SAFETY: `device1` is a live ID3D11Device1 and `options` is a
-        // writable 56-byte options struct.
-        let feature_hr = unsafe {
-            check_feature_support(device1, extras::D3D11_FEATURE_D3D11_OPTIONS, &mut options)
-        };
-        if feature_hr >= 0 && options.extended_resource_sharing != 0 {
-            // SAFETY: `device` is live and the format values are
-            // DXGI_FORMAT constants.
-            let nv12_format_ok = unsafe { check_format(device, extras::DXGI_FORMAT_NV12) };
-            let p010_format_ok =
-                nv12_format_ok && unsafe { check_format(device, extras::DXGI_FORMAT_P010) };
-            let (nv12, p010) = extras::nv12_feature_gate(
-                adapter_desc.vendor_id,
-                adapter_desc.device_id,
-                true,
-                feature_hr >= 0,
-                options.extended_resource_sharing != 0,
-                nv12_format_ok,
-                false,
-                p010_format_ok,
-            );
-            nv12_supported = nv12;
-            p010_supported = p010;
-            fast_clear_supported =
-                extras::fast_clear_supported(adapter_desc.vendor_id, driver_version);
-        }
-        // SAFETY: the QueryInterface reference is released.
-        unsafe { dxgi::release(device1) };
+    let Ok(device1) = (unsafe { super::textures::query_interface_hr(device, &IID_ID3D11_DEVICE1) })
+    else {
+        return (
+            all_off(adapter_desc.vendor_id, adapter_desc.device_id),
+            false,
+        );
+    };
+    let mut options = extras::D3d11FeatureDataD3d11Options::default();
+    let feature_hr = unsafe {
+        check_feature_support(device1, extras::D3D11_FEATURE_D3D11_OPTIONS, &mut options)
+    };
+    let check_feature_ok = feature_hr >= 0;
+    let extended_sharing = check_feature_ok && options.extended_resource_sharing != 0;
+    let mut nv12_format_ok = false;
+    let mut p010_format_ok = false;
+    if extended_sharing {
+        // SAFETY: `device` is live and the format values are
+        // DXGI_FORMAT constants.
+        nv12_format_ok = unsafe { check_format(device, extras::DXGI_FORMAT_NV12) };
+        p010_format_ok =
+            nv12_format_ok && unsafe { check_format(device, extras::DXGI_FORMAT_P010) };
     }
-    (nv12_supported, p010_supported, fast_clear_supported)
+    let qualifies = extended_sharing;
+    let fast_clear_supported = if qualifies {
+        extras::fast_clear_supported(adapter_desc.vendor_id, driver_version)
+    } else {
+        false
+    };
+    // SAFETY: the QueryInterface reference is released.
+    unsafe { dxgi::release(device1) };
+    (
+        RawCapabilities {
+            vendor_id: adapter_desc.vendor_id,
+            device_id: adapter_desc.device_id,
+            has_device1: true,
+            check_feature_ok,
+            extended_sharing,
+            nv12_format_ok,
+            p010_format_ok,
+            qualifies,
+        },
+        fast_clear_supported,
+    )
 }
 
 /// `device_destroy`'s body: C's `delete device`

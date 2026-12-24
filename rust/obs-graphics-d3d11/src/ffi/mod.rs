@@ -151,7 +151,13 @@ pub mod extras_pure;
 /// shader sources and geometry, the direct-draw flush/unbind protocol, the
 /// device-removed reason test, bad-byte predicate and catch-log formats,
 /// shared by `probe.rs` and the Tier 1 tests.
+#[cfg(windows)]
 pub mod probe_pure;
+
+/// The Windows D3D11 NV12 bad-output probe (`HasBadNV12Output`): a real
+/// draw/readback that gates `device_nv12_available` / `device_p010_available`.
+#[cfg(windows)]
+pub mod probe;
 
 /// The Windows D3D11 desktop-duplication exports of the #7437 slice, the
 /// C backend's `gs_duplicator` (`libobs-d3d11/d3d11-duplicator.cpp.hpp`).

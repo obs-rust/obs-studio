@@ -118,7 +118,7 @@ unsafe fn free_vb_data(data: *mut gs_vb_data) {
 
 /// The `HRError` / `const char *` outcomes C's `device_vertexbuffer_create`
 /// catches (`d3d11-subsystem.cpp.hpp:1876-1884`).
-enum Failure {
+pub(crate) enum Failure {
     /// A C-string throw: `blog(LOG_ERROR, "device_vertexbuffer_create (D3D11): %s", msg)`.
     Message(&'static std::ffi::CStr),
     /// An `HRError`: `blog(LOG_ERROR, "device_vertexbuffer_create (D3D11): %s (%08lX)", msg, hr)`.
@@ -464,33 +464,24 @@ impl Drop for VertexBuffer {
 /// `device` is NULL or a live handle from `device_create`; `data` is NULL
 /// or a `gs_vb_data` allocated with libobs's `bmalloc` (with `bmalloc`-ed
 /// arrays) whose ownership this call takes whether or not it succeeds.
-pub(crate) unsafe fn create(
+pub(crate) unsafe fn create_checked(
     device: *mut gs_device_t,
     data: *mut gs_vb_data,
     flags: u32,
-) -> *mut gs_vertbuffer_t {
+) -> Result<*mut gs_vertbuffer_t, Failure> {
     // SAFETY: per the contract above.
     let Some(data_ref) = (unsafe { data.as_ref() }) else {
-        // C crashes on `data->num`; the safe arm logs an error and returns
-        // NULL (there is no owned data to free).
-        Failure::Message(c"No vertex buffer data specified").log();
-        return std::ptr::null_mut();
+        return Err(Failure::Message(c"No vertex buffer data specified"));
     };
-    // C's constructor validation, in C's order; a throw there frees `data`
-    // through the `VBDataPtr` member C already took.
     if let Err(error) = validate_header(data_ref) {
-        Failure::Message(error.message()).log();
         // SAFETY: `data` is non-NULL and ownership passed to this call.
         unsafe { free_vb_data(data) };
-        return std::ptr::null_mut();
+        return Err(Failure::Message(error.message()));
     }
     if device.is_null() {
-        // C would dereference the device in `InitBuffer`; the safe arm logs
-        // and returns NULL after freeing the data.
-        Failure::Message(c"No device specified").log();
         // SAFETY: `data` is non-NULL and ownership passed to this call.
         unsafe { free_vb_data(data) };
-        return std::ptr::null_mut();
+        return Err(Failure::Message(c"No device specified"));
     }
     let mut buffer = Box::new(VertexBuffer {
         device,
@@ -504,12 +495,9 @@ pub(crate) unsafe fn create(
         num_verts: data_ref.num,
         uv_sizes: Vec::new(),
     });
-    if let Err(failure) = buffer.build_buffers() {
-        failure.log();
-        // `buffer` drops here: releases the buffers created so far, then
-        // frees `data` exactly once.
-        return std::ptr::null_mut();
-    }
+    // On error `buffer` drops here: releases the buffers created so far, then
+    // frees `data` exactly once.
+    buffer.build_buffers()?;
     let token: *mut gs_vertbuffer_t = Box::into_raw(buffer).cast();
     // SAFETY: `device` is live and `token` is the newly created box.
     unsafe {
@@ -517,7 +505,31 @@ pub(crate) unsafe fn create(
             .objects
             .register(super::rebuild_pure::ObjKind::VertexBuffer, token.cast());
     }
-    token
+    Ok(token)
+}
+
+/// `device_vertexbuffer_create`'s body
+/// (`d3d11-subsystem.cpp.hpp:1871-1887`): takes ownership of `data` and
+/// returns the buffer handle, or NULL after logging C's message (and
+/// releasing everything created so far) on failure.
+///
+/// # Safety
+/// `device` is NULL or a live handle from `device_create`; `data` is NULL
+/// or a `gs_vb_data` allocated with libobs's `bmalloc` (with `bmalloc`-ed
+/// arrays) whose ownership this call takes whether or not it succeeds.
+pub(crate) unsafe fn create(
+    device: *mut gs_device_t,
+    data: *mut gs_vb_data,
+    flags: u32,
+) -> *mut gs_vertbuffer_t {
+    // SAFETY: per the contract above.
+    match unsafe { create_checked(device, data, flags) } {
+        Ok(token) => token,
+        Err(failure) => {
+            failure.log();
+            std::ptr::null_mut()
+        }
+    }
 }
 
 /// `device_load_vertexbuffer` (`d3d11-subsystem.cpp.hpp:1964-1971`): store

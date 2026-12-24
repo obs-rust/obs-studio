@@ -11,7 +11,7 @@ use std::ffi::CStr;
 
 use super::extras_pure;
 use super::swapchain_pure::HRError;
-use super::textures_pure::gs_cull_mode;
+use super::textures_pure::{GS_NEITHER, gs_cull_mode};
 
 /// The probe's planar staging surface and Y texture dimensions
 /// (`NV12_CX` / `NV12_CY`, `d3d11-subsystem.cpp.hpp:322-330`).
@@ -25,8 +25,7 @@ pub const NV12_VERTEX_COUNT: u32 = 4;
 
 /// The flags both probe textures pass (`GS_RENDER_TARGET | GS_SHARED_KM_TEX`,
 /// `d3d11-subsystem.cpp.hpp:326-327`).
-pub const NV12_TEXTURE_FLAGS: u32 =
-    extras_pure::GS_RENDER_TARGET | extras_pure::GS_SHARED_KM_TEX;
+pub const NV12_TEXTURE_FLAGS: u32 = extras_pure::GS_RENDER_TARGET | extras_pure::GS_SHARED_KM_TEX;
 
 /// The four clip-space points as `vec3`s in memory order (`vec3_set` stores
 /// `_mm_set_ps(0.0f, z, y, x)`, `libobs/graphics/vec3.h:49-52`):
@@ -40,8 +39,7 @@ pub const NV12_CLIP_POINTS: [[f32; 4]; 4] = [
 
 /// `#define VERT_IN_OUT` (`d3d11-subsystem.cpp.hpp:290-294`), after C line
 /// splicing (including the literal tab before `float4` and trailing space).
-pub const SHADER_VERT_IN_OUT: &CStr =
-    c"struct VertInOut { \tfloat4 pos : POSITION; }; ";
+pub const SHADER_VERT_IN_OUT: &CStr = c"struct VertInOut { \tfloat4 pos : POSITION; }; ";
 /// `#define NV12_Y_PS` (`d3d11-subsystem.cpp.hpp:296-302`):
 /// `VERT_IN_OUT` concatenated with its body.
 pub const SHADER_NV12_Y_PS: &CStr =
@@ -109,37 +107,62 @@ impl ErrorLogKind {
 
 /// `obs_d3d11::IsDeviceRemovedReason` (`d3d11-direct-draw.hpp:120`): true
 /// for any non-`S_OK` reason.
-pub fn is_device_removed_reason(_hr: i32) -> bool {
-    false
+pub fn is_device_removed_reason(hr: i32) -> bool {
+    hr != 0
 }
 
 /// Selects the catch-log arm for `error` and the device-removed reason
 /// `GetDeviceRemovedReason()` returned (`S_OK` or the failed HRESULT).
 pub fn error_log_kind(error: &ProbeError, removed_reason: i32) -> ErrorLogKind {
-    let _ = (error, removed_reason);
-    ErrorLogKind::Hr
+    match error {
+        ProbeError::Hr(_) if is_device_removed_reason(removed_reason) => {
+            ErrorLogKind::HrWithRemovedReason
+        }
+        ProbeError::Hr(_) => ErrorLogKind::Hr,
+        ProbeError::Str(_) if is_device_removed_reason(removed_reason) => {
+            ErrorLogKind::StrWithRemovedReason
+        }
+        ProbeError::Str(_) => ErrorLogKind::Str,
+    }
 }
 
 /// Renders the exact warning `blog` writes for `error` and `removed_reason`
 /// (`d3d11-subsystem.cpp.hpp:432-440`), with `%08lX` formatted as uppercase
 /// eight-digit hex of the 32-bit value.
 pub fn error_log_message(error: &ProbeError, removed_reason: i32) -> String {
-    let _ = (error, removed_reason);
-    String::new()
+    match error {
+        ProbeError::Hr(e) if is_device_removed_reason(removed_reason) => format!(
+            "HasBadNV12Output failed: {} ({:08X}, Device Removed Reason: {:08X})",
+            e.message.to_string_lossy(),
+            e.hr as u32,
+            removed_reason as u32
+        ),
+        ProbeError::Hr(e) => format!(
+            "HasBadNV12Output failed: {} ({:08X})",
+            e.message.to_string_lossy(),
+            e.hr as u32
+        ),
+        ProbeError::Str(s) if is_device_removed_reason(removed_reason) => format!(
+            "HasBadNV12Output failed: {} (Device Removed Reason: {:08X})",
+            s.to_string_lossy(),
+            removed_reason as u32
+        ),
+        ProbeError::Str(s) => {
+            format!("HasBadNV12Output failed: {}", s.to_string_lossy())
+        }
+    }
 }
 
 /// `data[linesize * NV12_CY]`'s index (`d3d11-subsystem.cpp.hpp:417`): the
 /// C `uint32_t` product widened for indexing.
 pub fn nv12_probe_offset(linesize: u32) -> usize {
-    let _ = linesize;
-    0
+    linesize.wrapping_mul(NV12_CY) as usize
 }
 
 /// The bad-driver predicate: the staged byte at the UV-plane start is zero
 /// (`data[linesize * NV12_CY] == 0`, `d3d11-subsystem.cpp.hpp:417`).
 pub fn is_bad_nv12_byte(byte: u8) -> bool {
-    let _ = byte;
-    false
+    byte == 0
 }
 
 /// `obs_d3d11::FlushThenDraw` (`d3d11-direct-draw.hpp:32-38`): flush the
@@ -156,13 +179,10 @@ pub fn flush_then_draw<T: ?Sized, Fv, Fp, Fs, D>(
     Fs: FnMut(&mut T),
     D: FnMut(&mut T),
 {
-    let _ = (
-        target,
-        &mut flush_vs,
-        &mut flush_ps,
-        &mut flush_samplers,
-        &mut draw,
-    );
+    flush_vs(target);
+    flush_ps(target);
+    flush_samplers(target);
+    draw(target);
 }
 
 /// `obs_d3d11::UnbindOnce` (`d3d11-direct-draw.hpp:40-67`): runs the unbind
@@ -190,7 +210,8 @@ impl<'a, T: ?Sized, F: FnMut(&mut T)> UnbindOnce<'a, T, F> {
             return;
         }
         self.done = true;
-        let _ = &self.unbind;
+        let Self { target, unbind, .. } = self;
+        unbind(target);
     }
 
     /// The wrapped target, for the caller's probe steps while the guard is
@@ -218,12 +239,9 @@ pub fn cleanup_direct_draw_probe<T: ?Sized, Fs, Fv, Fr>(
     Fv: FnMut(&mut T),
     Fr: FnMut(&mut T),
 {
-    let _ = (
-        target,
-        &mut unbind_shaders,
-        &mut unbind_vertex_buffer,
-        &mut unbind_render_target,
-    );
+    unbind_shaders(target);
+    unbind_vertex_buffer(target);
+    unbind_render_target(target);
 }
 
 /// The plane the probe binds as render target or pixel shader.
@@ -313,6 +331,40 @@ fn draw_plane<O: ProbeOps>(ops: &mut O) {
 /// cannot be mapped. The unbind guard is created before any draw and drops
 /// before the caller's GPU objects, running exactly once on every path.
 pub fn run_probe<O: ProbeOps>(ops: &mut O) -> Result<bool, ProbeError> {
-    let _ = ops;
-    Ok(false)
+    let mut guard = UnbindOnce::new(ops, |ops: &mut O| ops.cleanup_direct_draw());
+    {
+        let target = guard.target();
+        target.load_vertex_buffer();
+        target.load_vertex_shader();
+        target.set_trianglestrip_topology();
+        target.set_viewport(0, 0, NV12_CX as i32, NV12_CY as i32);
+        target.set_cull_mode(GS_NEITHER);
+        target.set_depth_test(false);
+        target.set_blending(false);
+        target.load_vertex_buffer_data();
+        target.bind_render_target(ProbePlane::Y);
+        target.load_pixel_shader(ProbePlane::Y);
+        target.update_blend_state()?;
+        target.update_raster_state()?;
+        target.update_zstencil_state()?;
+        target.flush_output_views();
+        draw_plane(target);
+        target.set_viewport(0, 0, NV12_UV_CX as i32, NV12_UV_CY as i32);
+        target.bind_render_target(ProbePlane::Uv);
+        target.load_pixel_shader(ProbePlane::Uv);
+        target.update_blend_state()?;
+        target.update_raster_state()?;
+        target.update_zstencil_state()?;
+        target.flush_output_views();
+        draw_plane(target);
+    }
+    guard.run();
+    let target = guard.target();
+    target.stage_y();
+    let Some(linesize) = target.map_stage() else {
+        return Err(ProbeError::Str(ERR_COULD_NOT_MAP_SURFACE));
+    };
+    let byte = target.read_stage_byte(nv12_probe_offset(linesize));
+    target.unmap_stage();
+    Ok(is_bad_nv12_byte(byte))
 }

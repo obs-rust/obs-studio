@@ -7465,10 +7465,10 @@ impl FakeProbeOps {
 
     fn fallible(&mut self, op: Op) -> Result<(), pp::ProbeError> {
         self.log.push(op.clone());
-        if let Some((failed, error)) = &self.fail_at {
-            if *failed == op {
-                return Err(*error);
-            }
+        if let Some((failed, error)) = &self.fail_at
+            && *failed == op
+        {
+            return Err(*error);
         }
         Ok(())
     }
