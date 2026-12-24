@@ -6,5 +6,9 @@
 /// Unlike the gain filter, the C stops at the first NULL plane: the planes
 /// after it keep their samples.
 pub fn invert(planes: &mut [Option<&mut [f32]>]) {
-    let _ = planes;
+    for plane in planes.iter_mut().map_while(Option::as_mut) {
+        for sample in plane.iter_mut() {
+            *sample *= -1.0;
+        }
+    }
 }
