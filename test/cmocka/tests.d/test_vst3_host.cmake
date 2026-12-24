@@ -49,6 +49,23 @@ if(OS_LINUX AND TARGET obs-vst3)
         "${CMAKE_CURRENT_LIST_DIR}/../vst3-test-variable.cmake"
     )
     set_tests_properties(test_vst3_host_variable PROPERTIES TIMEOUT 15)
+
+    # The Linux run loop, driven by a real Qt event loop (#5538).
+    foreach(variant IN ITEMS cpp rust)
+      set(probe "test-vst3-run-loop-${variant}")
+      add_executable("${probe}" EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/../vst3-test-run-loop.cpp")
+      target_link_libraries("${probe}" PRIVATE OBS::libobs OBS::vst3-sdk Qt::Core)
+      add_dependencies(test_vst3_host "${probe}")
+    endforeach()
+    target_compile_definitions(test-vst3-run-loop-rust PRIVATE OBS_VST3_RUST_HOST)
+    target_link_libraries(test-vst3-run-loop-rust PRIVATE obs_vst3-static)
+    add_test(
+      NAME test_vst3_run_loop
+      COMMAND
+        "${CMAKE_COMMAND}" "-DCPP_LOOP=$<TARGET_FILE:test-vst3-run-loop-cpp>"
+        "-DRUST_LOOP=$<TARGET_FILE:test-vst3-run-loop-rust>" -P "${CMAKE_CURRENT_LIST_DIR}/../vst3-test-run-loop.cmake"
+    )
+    set_tests_properties(test_vst3_run_loop PROPERTIES TIMEOUT 60)
   endif()
 
   if(TARGET obs-vst3-scanner-c-reference)
