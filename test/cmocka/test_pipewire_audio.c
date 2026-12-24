@@ -67,6 +67,49 @@ int __wrap_pw_stream_queue_buffer(struct pw_stream *stream, struct pw_buffer *bu
 	return 0;
 }
 
+static int32_t asked_buffer_size;
+
+int __wrap_pw_stream_update_params(struct pw_stream *stream, const struct spa_pod **params, uint32_t n_params)
+{
+	(void)stream;
+	for (uint32_t i = 0; i < n_params; i++) {
+		const struct spa_pod_prop *prop = spa_pod_find_prop(params[i], NULL, SPA_PARAM_BUFFERS_size);
+		if (!prop)
+			continue;
+		uint32_t n_values, choice;
+		const struct spa_pod *value = spa_pod_get_values(&prop->value, &n_values, &choice);
+		/* the first value of a range is the preferred one */
+		assert_int_equal(spa_pod_get_int(value, &asked_buffer_size), 0);
+	}
+	return 0;
+}
+
+/* The server decides how many frames it hands over at once, up to its quantum
+ * limit of 8192, whatever quantum OBS asks for. PipeWire 1.6 crashes when a
+ * capture's buffers are smaller than that (#7669). */
+static void test_pipewire_capture_buffers_hold_any_server_quantum(void **state)
+{
+	(void)state;
+	static const uint32_t quanta[] = {32, 128, 1024};
+	for (size_t i = 0; i < sizeof(quanta) / sizeof(quanta[0]); i++) {
+		struct pw_audio_capture cap = {
+			.stream = (struct pw_stream *)0x2,
+			.channels = 2,
+			.sample_rate = 48000,
+			.quantum = quanta[i],
+		};
+		uint8_t pod[512];
+		struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod, sizeof(pod));
+		struct spa_audio_info_raw info =
+			SPA_AUDIO_INFO_RAW_INIT(.format = SPA_AUDIO_FORMAT_F32P, .rate = 48000, .channels = 2);
+
+		asked_buffer_size = 0;
+		pw_capture_on_param_changed(&cap, SPA_PARAM_Format,
+					    spa_format_audio_raw_build(&b, SPA_PARAM_Format, &info));
+		assert_int_equal(asked_buffer_size, 8192 * sizeof(float));
+	}
+}
+
 static void test_pipewire_quantum_clamping(void **state)
 {
 	(void)state;
@@ -224,6 +267,7 @@ int main(void)
 {
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_pipewire_quantum_clamping),
+		cmocka_unit_test(test_pipewire_capture_buffers_hold_any_server_quantum),
 		cmocka_unit_test(test_pipewire_capture_planar_f32p_memfd_round_trip),
 		cmocka_unit_test(test_pipewire_output_monitoring_and_zerofill),
 	};

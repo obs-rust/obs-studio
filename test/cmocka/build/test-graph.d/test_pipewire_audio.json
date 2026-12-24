@@ -31,7 +31,7 @@
         "plugins/linux-pipewire/build/linux-pipewire-nix.pch.h"
       ],
       "link_options": [
-        "-Wl,--wrap=obs_source_set_async_compensation,--wrap=obs_source_output_audio,--wrap=pw_stream_dequeue_buffer,--wrap=pw_stream_queue_buffer"
+        "-Wl,--wrap=obs_source_set_async_compensation,--wrap=obs_source_output_audio,--wrap=pw_stream_dequeue_buffer,--wrap=pw_stream_queue_buffer,--wrap=pw_stream_update_params"
       ]
     }
   },
