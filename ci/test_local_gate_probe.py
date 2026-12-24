@@ -55,19 +55,86 @@ def _text(data) -> str:
     return data.decode(errors="replace") if isinstance(data, bytes) else data
 
 
-def run_scratch(cmd: list[str], *, cwd: Path, env: dict[str, str], timeout: int = PROBE_TIMEOUT_S, phase: str = "valid"):
-    """Run one probe step. On a timeout, print the command and the output
-    captured so far before the error, so the log shows what the step waited
-    for (#5932)."""
-    started = time.monotonic()
+# Each diagnostic command gets this long; a hung `soldr status` is itself
+# a finding, and the report says so.
+DIAGNOSTIC_TIMEOUT_S = 20
+
+
+def _diagnostic(cmd: list[str], *, cwd: Path, env: dict[str, str]) -> str:
     try:
-        return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout, check=False)
+        result = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True,
+                                timeout=DIAGNOSTIC_TIMEOUT_S, check=False)
     except subprocess.TimeoutExpired as error:
-        elapsed = time.monotonic() - started
-        print(f"phase={phase}; elapsed={elapsed:.3f} s; subprocess.run entered; capture_output=True", file=sys.stderr)
-        captured = _text(error.stdout) + _text(error.stderr)
-        print(f"$ {' '.join(cmd)}\ntimed out after {timeout} s; output so far:\n{captured[-8000:] or '<no captured output>'}", file=sys.stderr)
-        raise
+        partial = _text(error.stdout) + _text(error.stderr)
+        return f"<timed out after {DIAGNOSTIC_TIMEOUT_S} s>\n{partial[-4000:]}"
+    except OSError as error:
+        return f"<could not run: {error}>"
+    return f"<exit {result.returncode}>\n{(result.stdout + result.stderr)[-8000:]}"
+
+
+def process_tree(pid: int) -> str:
+    """The child, everything below it, and every soldr process on the host
+    (a daemon soldr spawns detaches from the child's tree)."""
+    try:
+        listing = subprocess.run(["ps", "-eo", "pid=,ppid=,etime=,stat=,wchan:24=,args="], capture_output=True,
+                                 text=True, timeout=DIAGNOSTIC_TIMEOUT_S, check=False).stdout
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"<ps failed: {error}>"
+    rows = {}
+    for line in listing.splitlines():
+        fields = line.split(None, 2)
+        if len(fields) == 3 and fields[0].isdigit() and fields[1].isdigit():
+            rows[int(fields[0])] = (int(fields[1]), line)
+    keep = {pid}
+    grew = True
+    while grew:
+        grew = False
+        for row_pid, (parent, _) in rows.items():
+            if parent in keep and row_pid not in keep:
+                keep.add(row_pid)
+                grew = True
+    lines = [line for row_pid, (_, line) in rows.items()
+             if row_pid in keep or ("soldr" in line and row_pid != os.getpid())]
+    return "\n".join(["  PID  PPID     ELAPSED STAT WCHAN ARGS", *lines]) if lines else f"<pid {pid} not listed>"
+
+
+def timeout_diagnostics(pid: int, *, cwd: Path, env: dict[str, str]) -> str:
+    """What a timed-out step was waiting for, taken while it still runs
+    (#7749): its process tree, and soldr's status, daemon health and log
+    directories for the probe's own root."""
+    return "\n".join([
+        f"--- process tree of pid {pid} and soldr processes",
+        process_tree(pid),
+        "--- soldr status",
+        _diagnostic(["soldr", "status"], cwd=cwd, env=env),
+        "--- soldr daemon status",
+        _diagnostic(["soldr", "daemon", "status"], cwd=cwd, env=env),
+        "--- soldr logs paths",
+        _diagnostic(["soldr", "logs", "paths"], cwd=cwd, env=env),
+    ])
+
+
+def run_scratch(cmd: list[str], *, cwd: Path, env: dict[str, str], timeout: int = PROBE_TIMEOUT_S, phase: str = "valid"):
+    """Run one probe step. On a timeout, print the command, the output
+    captured so far (#5932) and what the step was waiting for (#7749)
+    before the error, then kill the child."""
+    started = time.monotonic()
+    with subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+        try:
+            stdout, stderr = child.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            elapsed = time.monotonic() - started
+            report = timeout_diagnostics(child.pid, cwd=cwd, env=env)
+            child.kill()
+            # Not communicate(): a grandchild that keeps the pipe open would
+            # block it, which is the hang being diagnosed.
+            child.wait()
+            print(f"phase={phase}; elapsed={elapsed:.3f} s; child running; capture_output=True", file=sys.stderr)
+            captured = _text(error.stdout) + _text(error.stderr)
+            print(f"$ {' '.join(cmd)}\ntimed out after {timeout} s; output so far:\n{captured[-8000:] or '<no captured output>'}", file=sys.stderr)
+            print(report, file=sys.stderr)
+            raise
+    return subprocess.CompletedProcess(cmd, child.returncode, stdout, stderr)
 
 
 # Route identity a parent soldr exports to its children. The probe's
@@ -193,6 +260,39 @@ class RustSourceProbeTest(unittest.TestCase):
         self.assertIn("GATE-SOURCE-PROBE", output[-1])
 
 
+
+def fake_popen(results):
+    """A Popen stand-in: each child takes the next result, a
+    CompletedProcess or the exception its communicate() raises."""
+    queue = list(results)
+
+    class Child:
+        pid = 0
+
+        def __init__(self, *args, **kwargs):
+            self.result = queue.pop(0)
+            self.returncode = getattr(self.result, "returncode", None)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def communicate(self, timeout=None):
+            if isinstance(self.result, BaseException):
+                raise self.result
+            return self.result.stdout, self.result.stderr
+
+        def kill(self):
+            self.returncode = -9
+
+        def wait(self):
+            return self.returncode
+
+    return Child
+
+
 class ProbeScopeTest(unittest.TestCase):
     """The probe checks change detection on the host; it must not depend on
     the runner having the windows-gnu std, which the scratch crate lacked on
@@ -265,14 +365,16 @@ class ProbeScopeTest(unittest.TestCase):
                         local_gate.run(cmd)
                     ticks = [5.0] * successful_steps + [10.0, 12.5]
                     with mock.patch.object(local_gate, "lane_rust_test", side_effect=lane), \
-                            mock.patch.object(subprocess, "run", side_effect=[*outcomes, error]), \
+                            mock.patch.object(subprocess, "Popen", fake_popen([*outcomes, error])), \
+                            mock.patch.object(sys.modules[__name__], "timeout_diagnostics", return_value="DIAG"), \
                             mock.patch.object(time, "monotonic", side_effect=ticks), \
                             contextlib.redirect_stderr(err), self.assertRaises(subprocess.TimeoutExpired) as raised:
                         case.run_probe("fixture")
                     self.assertIs(raised.exception, error)
                     self.assertIn(f"phase={phase}", err.getvalue())
                     self.assertIn("elapsed=2.500 s", err.getvalue())
-                    self.assertIn("subprocess.run entered; capture_output=True", err.getvalue())
+                    self.assertIn("child running; capture_output=True", err.getvalue())
+                    self.assertIn("DIAG", err.getvalue())
                     self.assertIn("<no captured output>", err.getvalue())
 
     def test_the_timeout_only_stops_a_hang(self):
