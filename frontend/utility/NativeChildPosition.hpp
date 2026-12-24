@@ -50,6 +50,15 @@ class NativeChildPosition : public QObject {
 
 	void Sync()
 	{
+		QWidget *native = widget->isWindow() ? nullptr : widget->nativeParentWidget();
+		QWindow *window = widget->windowHandle();
+		if (!native || !window) {
+			return;
+		}
+		const QPoint position = widget->mapTo(native, QPoint(0, 0));
+		if (window->position() != position) {
+			window->setPosition(position);
+		}
 	}
 
 public:
