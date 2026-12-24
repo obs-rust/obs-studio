@@ -54,6 +54,9 @@ pub enum Knob {
     DefaultSink = 4,
     /// What `pa_stream_connect_playback()` returns.
     PlaybackRet = 5,
+    /// The `pa_stream_state_t` `pa_stream_get_state()` reports (default 2,
+    /// `PA_STREAM_READY`); `pa_stream_is_corked()` fails in every other state.
+    StreamState = 6,
 }
 
 impl Knob {

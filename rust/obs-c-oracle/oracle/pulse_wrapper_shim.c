@@ -37,6 +37,7 @@
 #define SHIM_MAX_STATES 32
 #define SHIM_MAX_SINKS 8
 #define SHIM_SINK_TEXT_MAX 64
+#define SHIM_ERR_BADSTATE 15 /* PA_ERR_BADSTATE */
 
 static char shim_trace[SHIM_TRACE_SIZE];
 static size_t shim_trace_len;
@@ -122,6 +123,7 @@ void oracle_pulse_shim_reset(void)
 	shim_knobs[ORACLE_PULSE_SUBSCRIBE_OK] = 1;
 	shim_knobs[ORACLE_PULSE_DEFAULT_SINK] = 1;
 	shim_knobs[ORACLE_PULSE_PLAYBACK_RET] = 0;
+	shim_knobs[ORACLE_PULSE_STREAM_STATE] = PA_STREAM_READY;
 	shim_context_state_count = 0;
 	shim_context_state_index = 0;
 	shim_operation_state_count = 0;
@@ -518,7 +520,13 @@ const pa_timing_info *pa_stream_get_timing_info(pa_stream *s)
 int pa_stream_is_corked(const pa_stream *s)
 {
 	shim_append("stream.is_corked:%d\n", s != NULL);
-	return 0;
+	return shim_knobs[ORACLE_PULSE_STREAM_STATE] == PA_STREAM_READY ? 0 : -SHIM_ERR_BADSTATE;
+}
+
+pa_stream_state_t pa_stream_get_state(const pa_stream *s)
+{
+	shim_append("stream.get_state:%d\n", s != NULL);
+	return (pa_stream_state_t)shim_knobs[ORACLE_PULSE_STREAM_STATE];
 }
 
 pa_operation *pa_stream_cork(pa_stream *s, int b, pa_stream_success_cb_t cb, void *userdata)

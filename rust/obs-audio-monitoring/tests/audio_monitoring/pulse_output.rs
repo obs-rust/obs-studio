@@ -4,7 +4,8 @@ use super::pulse_output_fake::*;
 use obs_audio_monitoring::pulse_format::{SAMPLE_FLOAT32LE, SAMPLE_INVALID, SAMPLE_S16LE};
 use obs_audio_monitoring::pulse_monitor::{CONTEXT_FAILED, DO_NOT_SELF_MONITOR};
 use obs_audio_monitoring::pulse_output::{
-    self, Audio, Host, SERVER_LOST_FIRST_DELAY_MS, SERVER_LOST_MAX_DELAY_MS, Timing,
+    self, Audio, Host, SERVER_LOST_FIRST_DELAY_MS, SERVER_LOST_MAX_DELAY_MS, STREAM_LOST_RETRY_NS,
+    Timing,
 };
 use obs_audio_monitoring::pulse_stream_flags::{
     SUBSCRIPTION_EVENT_CHANGE, SUBSCRIPTION_EVENT_NEW, SUBSCRIPTION_EVENT_REMOVE,
@@ -381,6 +382,142 @@ fn on_context_failed_queues_reconnect_once() {
     pulse_output::on_context_failed(&mut f);
     let after = f.trace.iter().filter(|t| *t == "queue_server_lost").count();
     assert_eq!(before, after);
+}
+
+/// A registered monitor that plays, over a fake with a sink event queue.
+fn playing_monitor(f: &mut Fake) -> M {
+    if f.queue.is_none() {
+        f.create_queue();
+    }
+    let source = f.add_source(SourceData::default());
+    let m = f.add_monitor(Monitor {
+        source: Some(source),
+        stream: true,
+        device: Some(b"dev".to_vec()),
+        bytes_per_frame: 4,
+        samples_per_sec: 48_000,
+        format: SAMPLE_S16LE,
+        queued_size: 1024,
+        ..Monitor::default()
+    });
+    f.register_monitor(m);
+    m
+}
+
+fn steps(f: &Fake, name: &str) -> usize {
+    f.trace.iter().filter(|step| *step == name).count()
+}
+
+#[test]
+fn a_failed_stream_drops_its_audio_and_queues_one_pass_per_interval() {
+    let mut f = Fake::new();
+    let m = playing_monitor(&mut f);
+    f.uncork = true;
+    f.write_more = true;
+    f.stream_failed.push(m);
+
+    pulse_output::do_stream_write(&mut f, m);
+    assert_eq!(steps(&f, "queue_stream_lost"), 1);
+    assert_eq!(f.m(m).queued_size, 0, "audio nothing will play");
+    assert_eq!(steps(&f, "stream_cork"), 0);
+    assert_eq!(steps(&f, "write_data"), 0);
+    assert!(!f.context_locked && !f.playback_locked && !f.sink_locked);
+
+    // Audio arrives every few milliseconds; the server is not asked as often.
+    f.now += STREAM_LOST_RETRY_NS - 1;
+    pulse_output::do_stream_write(&mut f, m);
+    assert_eq!(steps(&f, "queue_stream_lost"), 1);
+    f.now += 1;
+    pulse_output::do_stream_write(&mut f, m);
+    assert_eq!(steps(&f, "queue_stream_lost"), 2);
+}
+
+#[test]
+fn a_connecting_stream_keeps_its_audio_and_queues_nothing() {
+    let mut f = Fake::new();
+    let m = playing_monitor(&mut f);
+    f.stream_connecting.push(m);
+
+    pulse_output::do_stream_write(&mut f, m);
+
+    assert_eq!(steps(&f, "queue_stream_lost"), 0);
+    assert_eq!(f.m(m).queued_size, 1024);
+    assert!(!f.context_locked && !f.playback_locked);
+}
+
+#[test]
+fn a_failed_stream_after_the_queue_stopped_queues_nothing() {
+    let mut f = Fake::new();
+    let m = playing_monitor(&mut f);
+    f.stream_failed.push(m);
+    pulse_output::do_stream_write(&mut f, m);
+    assert_ne!(f.stream_lost_retry, 0);
+
+    pulse_output::sink_events_stop(&mut f);
+    assert_eq!(f.stream_lost_retry, 0, "the next queue starts afresh");
+    pulse_output::do_stream_write(&mut f, m);
+    assert_eq!(steps(&f, "queue_stream_lost"), 1);
+}
+
+#[test]
+fn the_pass_opens_only_failed_streams_again() {
+    let mut f = Fake::new();
+    let failed = playing_monitor(&mut f);
+    let playing = playing_monitor(&mut f);
+    let ignored = f.add_monitor(Monitor {
+        ignore: true,
+        ..Monitor::default()
+    });
+    f.register_monitor(ignored);
+    f.stream_failed.push(failed);
+    f.mm(playing).packets = 7;
+
+    pulse_output::handle_stream_lost(&mut f);
+
+    assert_eq!(steps(&f, "install_monitor"), 1);
+    assert_eq!(f.logs[0], format!("stream_lost:{:?}", Some(b"dev")));
+    assert!(f.stream_failed.is_empty());
+    assert_eq!(f.m(playing).packets, 7, "the other monitor is untouched");
+    assert!(f.m(ignored).ignore);
+    assert!(!f.context_locked && !f.monitors_locked);
+
+    // Another audio packet asked too: nothing is left to do.
+    pulse_output::handle_stream_lost(&mut f);
+    assert_eq!(steps(&f, "install_monitor"), 1);
+}
+
+#[test]
+fn a_failed_stream_without_a_replacement_is_tried_again() {
+    let mut f = Fake::new();
+    let m = playing_monitor(&mut f);
+    f.stream_failed.push(m);
+    // libpulse takes the context away from a failed stream.
+    f.stream_state = None;
+    f.sink_ok = false;
+
+    pulse_output::handle_stream_lost(&mut f);
+    assert_eq!(steps(&f, "install_monitor"), 0);
+    assert!(!f.m(m).ignore, "an ignored monitor would stay silent");
+    assert!(f.m(m).stream);
+
+    pulse_output::do_stream_write(&mut f, m);
+    assert_eq!(steps(&f, "queue_stream_lost"), 1);
+    f.sink_ok = true;
+    pulse_output::handle_stream_lost(&mut f);
+    assert_eq!(steps(&f, "install_monitor"), 1);
+}
+
+#[test]
+fn a_lost_server_is_left_to_the_reconnect_pass() {
+    let mut f = Fake::new();
+    let m = playing_monitor(&mut f);
+    f.stream_failed.push(m);
+    f.context_good = false;
+
+    pulse_output::handle_stream_lost(&mut f);
+
+    assert_eq!(steps(&f, "new_monitor"), 0);
+    assert!(f.logs.is_empty());
 }
 
 #[test]

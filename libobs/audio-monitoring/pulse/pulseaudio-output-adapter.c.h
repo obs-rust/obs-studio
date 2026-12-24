@@ -1,12 +1,14 @@
 #include "build/libobs-ported-pulse-output.pch.h"
 
-/* The four file-scope statics of pulseaudio-output.c.h, moved into the
- * adapter's own translation unit (#7072). The reference reaches them only
- * through the pulse_out_sink_* and pulse_out_server_lost_* steps. */
+/* The file-scope statics of pulseaudio-output.c.h, moved into the adapter's
+ * own translation unit (#7072). The reference reaches them only through the
+ * pulse_out_sink_*, pulse_out_server_lost_* and pulse_out_stream_lost_*
+ * steps. */
 static pthread_mutex_t sink_event_mutex = PTHREAD_MUTEX_INITIALIZER;
 static os_task_queue_t *sink_event_queue = NULL;
 static bool server_lost_queued = false;
 static uint32_t server_lost_delay_ms = 250;
+static uint64_t stream_lost_retry_ns = 0;
 
 /* ---- Monitor fields ---- */
 
@@ -410,9 +412,15 @@ void pulse_out_set_buffer_attr(struct audio_monitor *monitor)
 	pa_stream_set_buffer_attr(monitor->stream, &monitor->attr, NULL, NULL);
 }
 
-bool pulse_out_stream_is_corked(struct audio_monitor *monitor)
+int32_t pulse_out_stream_is_corked(struct audio_monitor *monitor)
 {
-	return pa_stream_is_corked(monitor->stream) != 0;
+	return (int32_t)pa_stream_is_corked(monitor->stream);
+}
+
+bool pulse_out_stream_failed(struct audio_monitor *monitor)
+{
+	pa_stream_state_t state = pa_stream_get_state(monitor->stream);
+	return state == PA_STREAM_FAILED || state == PA_STREAM_TERMINATED;
 }
 
 void pulse_out_stream_cork(struct audio_monitor *monitor, int cork)
@@ -780,6 +788,16 @@ void pulse_out_set_server_lost_delay(uint32_t delay_ms)
 	server_lost_delay_ms = delay_ms;
 }
 
+uint64_t pulse_out_stream_lost_retry(void)
+{
+	return stream_lost_retry_ns;
+}
+
+void pulse_out_set_stream_lost_retry(uint64_t retry_ns)
+{
+	stream_lost_retry_ns = retry_ns;
+}
+
 void pulse_out_sleep_ms(uint32_t ms)
 {
 	os_sleep_ms(ms);
@@ -927,4 +945,9 @@ void pulse_out_log_started(const char *device, bool fallback)
 void pulse_out_log_server_lost(void)
 {
 	blog(LOG_INFO, "pulse-am: Lost the connection to the sound server, reconnecting monitoring");
+}
+
+void pulse_out_log_stream_lost(const char *device)
+{
+	blog(LOG_INFO, "pulse-am: The monitoring stream on '%s' failed, opening it again", device);
 }

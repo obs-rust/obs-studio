@@ -59,6 +59,7 @@ pa_operation *pa_stream_set_buffer_attr(pa_stream *s, const pa_buffer_attr *attr
 					void *userdata);
 const pa_timing_info *pa_stream_get_timing_info(pa_stream *s);
 int pa_stream_is_corked(const pa_stream *s);
+pa_stream_state_t pa_stream_get_state(const pa_stream *p);
 pa_operation *pa_stream_cork(pa_stream *s, int b, pa_stream_success_cb_t cb, void *userdata);
 int pa_stream_begin_write(pa_stream *p, void **data, size_t *nbytes);
 int pa_stream_cancel_write(pa_stream *p);

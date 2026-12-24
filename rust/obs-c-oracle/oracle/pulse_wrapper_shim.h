@@ -37,6 +37,9 @@ enum oracle_pulse_knob {
 	ORACLE_PULSE_DEFAULT_SINK,
 	/* What pa_stream_connect_playback() returns. */
 	ORACLE_PULSE_PLAYBACK_RET,
+	/* The pa_stream_state_t pa_stream_get_state() reports; the default is
+	 * PA_STREAM_READY. pa_stream_is_corked() fails in every other state. */
+	ORACLE_PULSE_STREAM_STATE,
 	ORACLE_PULSE_KNOB_COUNT
 };
 

@@ -59,6 +59,14 @@ typedef enum pa_context_state {
 
 /* For the pulseaudio-wrapper oracle (oracle/pulse_wrapper.c) and its adapter
  * (oracle/pulse_wrapper_adapter.c). */
+typedef enum pa_stream_state {
+	PA_STREAM_UNCONNECTED,
+	PA_STREAM_CREATING,
+	PA_STREAM_READY,
+	PA_STREAM_FAILED,
+	PA_STREAM_TERMINATED
+} pa_stream_state_t;
+
 typedef enum pa_context_flags {
 	PA_CONTEXT_NOFLAGS = 0x0000U,
 	PA_CONTEXT_NOAUTOSPAWN = 0x0001U,

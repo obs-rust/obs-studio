@@ -25,11 +25,16 @@ pub const SERVER_LOST_FIRST_DELAY_MS: u32 = 250;
 pub const SERVER_LOST_MAX_DELAY_MS: u32 = 8000;
 /// `SERVER_LOST_SLEEP_MS`.
 pub const SERVER_LOST_SLEEP_MS: u32 = 50;
+/// `STREAM_LOST_RETRY_NS`: the shortest time between two passes that open
+/// failed streams again (#4753).
+pub const STREAM_LOST_RETRY_NS: u64 = 1_000_000_000;
 
 /// `PULSE_OUT_TASK_SINK_EVENT`: the sink-event task's kind.
 pub const TASK_SINK_EVENT: i32 = 0;
 /// `PULSE_OUT_TASK_SERVER_LOST`: the reconnect task's kind.
 pub const TASK_SERVER_LOST: i32 = 1;
+/// `PULSE_OUT_TASK_STREAM_LOST`: the failed-stream task's kind.
+pub const TASK_STREAM_LOST: i32 = 2;
 
 /// The timing and buffer attributes `drop_backlog()` reads.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -233,8 +238,11 @@ pub trait Host {
     /// `pulseaudio_monitor_sink_channels()`.
     fn sink_channels(&mut self, channels: u8) -> u8;
 
-    /// `pa_stream_is_corked()`.
-    fn stream_is_corked(&mut self, monitor: Self::Monitor) -> bool;
+    /// `pa_stream_is_corked()`: 1 corked, 0 not, negative while the stream is
+    /// not ready (still connecting, or failed).
+    fn stream_is_corked(&mut self, monitor: Self::Monitor) -> i32;
+    /// `pa_stream_get_state()` is `PA_STREAM_FAILED` or `PA_STREAM_TERMINATED`.
+    fn stream_failed(&mut self, monitor: Self::Monitor) -> bool;
     /// `pa_stream_cork()`.
     fn stream_cork(&mut self, monitor: Self::Monitor, cork: bool);
     /// `pa_stream_begin_write()`; `None` when it fails.
@@ -383,6 +391,12 @@ pub trait Host {
     fn server_lost_delay(&mut self) -> u32;
     /// Set `server_lost_delay_ms`.
     fn set_server_lost_delay(&mut self, delay_ms: u32);
+    /// `os_task_queue_queue_task(queue, handle_stream_lost, NULL)`.
+    fn queue_stream_lost(&mut self);
+    /// `stream_lost_retry_ns`.
+    fn stream_lost_retry(&mut self) -> u64;
+    /// Set `stream_lost_retry_ns`.
+    fn set_stream_lost_retry(&mut self, retry_ns: u64);
     /// `os_sleep_ms()`.
     fn sleep_ms(&mut self, ms: u32);
     /// `obs_reset_audio_monitoring()`.
@@ -440,6 +454,8 @@ pub trait Host {
     fn log_started(&mut self, device: Option<&[u8]>, fallback: bool);
     /// `blog(LOG_INFO, "pulse-am: Lost the connection ...")`.
     fn log_server_lost(&mut self);
+    /// `blog(LOG_INFO, "pulse-am: The monitoring stream ... failed ...")`.
+    fn log_stream_lost(&mut self, device: Option<&[u8]>);
 }
 
 /// `bytes_per_sec()`: the stream's byte rate.
@@ -508,7 +524,18 @@ pub fn do_stream_write<H: Host>(host: &mut H, monitor: H::Monitor) {
         host.set_buffer_attr(monitor);
     }
 
-    if host.stream_is_corked(monitor) {
+    let corked = host.stream_is_corked(monitor);
+    if corked < 0 && host.stream_failed(monitor) {
+        // Nothing plays this audio any more.
+        let queued_size = host.queued_size(monitor);
+        host.deque_pop(monitor, queued_size);
+        on_stream_lost(host);
+        host.playback_unlock(monitor);
+        host.context_unlock();
+        return;
+    }
+
+    if corked != 0 {
         let queued_size = host.queued_size(monitor);
         let attr_tlength = host.attr_tlength(monitor);
         if host.uncork(queued_size, attr_tlength) {
@@ -860,6 +887,49 @@ pub fn on_context_failed<H: Host>(host: &mut H) {
     host.sink_unlock();
 }
 
+/// `handle_stream_lost()`: opens every failed stream again. A monitor without a
+/// replacement stays as it is, and its next audio asks for another pass.
+pub fn handle_stream_lost<H: Host>(host: &mut H) {
+    // A lost server takes every stream with it: `handle_server_lost()`'s.
+    if !host.context_good() {
+        return;
+    }
+
+    host.monitors_lock();
+    let mut index = 0;
+    while index < host.monitor_count() {
+        let monitor = host.monitor_at(index);
+        index += 1;
+        if host.ignore(monitor) || !host.has_stream(monitor) {
+            continue;
+        }
+
+        host.context_lock();
+        let failed = host.stream_failed(monitor);
+        host.context_unlock();
+        if !failed {
+            continue;
+        }
+
+        let device = host.device(monitor);
+        host.log_stream_lost(device.as_deref());
+        replace(host, monitor);
+    }
+    host.monitors_unlock();
+}
+
+/// `on_stream_lost()`: queues one pass, at most one per
+/// [`STREAM_LOST_RETRY_NS`]. Called with the context locked.
+pub fn on_stream_lost<H: Host>(host: &mut H) {
+    host.sink_lock();
+    let now_ns = host.now_ns();
+    if host.has_queue() && now_ns >= host.stream_lost_retry() {
+        host.set_stream_lost_retry(now_ns.wrapping_add(STREAM_LOST_RETRY_NS));
+        host.queue_stream_lost();
+    }
+    host.sink_unlock();
+}
+
 /// `sink_events_start()`: creates the queue and subscribes to sink events.
 pub fn sink_events_start<H: Host>(host: &mut H) {
     host.sink_lock();
@@ -883,6 +953,7 @@ pub fn sink_events_stop<H: Host>(host: &mut H) {
     host.sink_lock();
     host.set_server_lost_queued(false);
     host.set_server_lost_delay(SERVER_LOST_FIRST_DELAY_MS);
+    host.set_stream_lost_retry(0);
     host.sink_unlock();
 }
 
@@ -935,14 +1006,15 @@ pub fn create<H: Host>(host: &mut H, source: H::Source) -> Option<H::Monitor> {
     Some(out)
 }
 
-/// `audio_monitor_reset()`: reopens a monitor in place.
-pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
+/// `audio_monitor_replace()`: opens a monitor again in place, and returns
+/// whether that worked. When it did not, the monitor stays as it was.
+fn replace<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
     let new_monitor = host.new_monitor();
 
     let Some(source) = host.source(monitor) else {
         free(host, new_monitor);
         host.release_monitor(new_monitor);
-        return;
+        return false;
     };
 
     if init(host, new_monitor, source) {
@@ -950,13 +1022,21 @@ pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
         host.install_monitor(monitor, new_monitor);
         host.release_monitor(new_monitor);
         init_final(host, monitor);
-        return;
+        return true;
     }
 
     free(host, new_monitor);
     host.release_monitor(new_monitor);
+    false
+}
 
-    if !host.has_stream(monitor) {
+/// `audio_monitor_reset()`: reopens a monitor in place.
+pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
+    if host.source(monitor).is_none() {
+        replace(host, monitor);
+        return;
+    }
+    if replace(host, monitor) || !host.has_stream(monitor) {
         return;
     }
 
