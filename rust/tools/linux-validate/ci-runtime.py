@@ -54,6 +54,16 @@ def command(*args: str, capture_stderr: bool = False) -> str:
                                    stderr=subprocess.STDOUT if capture_stderr else None).strip()
 
 
+def pull(image: str) -> None:
+    """Pull an image pinned by digest; retry once, as a runner host can lose a layer mid-extraction (#7609)."""
+    try:
+        command('docker', 'pull', image)
+    except subprocess.CalledProcessError as error:
+        print(f'docker pull failed (exit {error.returncode}); retrying once', flush=True)
+        time.sleep(5)
+        command('docker', 'pull', image)
+
+
 def verify_archive(path: Path, descriptor: dict) -> None:
     with path.open('rb') as stream:
         digest = hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -498,9 +508,9 @@ def execute(args: argparse.Namespace) -> None:
     variant = 'prebaked' if prebaked else ('prepared' if image else 'stock')
     changed = selection.delta(requirements, descriptor['inventory']) if variant == 'prepared' else []
     if prebaked:
-        command('docker', 'pull', prebaked)
+        pull(prebaked)
     if image is None:
-        command('docker', 'pull', BASE)
+        pull(BASE)
     summary_args = []
     if summary := os.environ.get('GITHUB_STEP_SUMMARY'):
         summary_path = Path(summary).resolve()
