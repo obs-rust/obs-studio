@@ -384,6 +384,7 @@ struct obs_source *oracle_rs_source_new(const struct oracle_rs_fields *f, uint32
 	source->info.audio_mix = f->audio_mix ? rs_mix : NULL;
 	source->context.data = f->has_data ? (void *)(uintptr_t)0x5a5a0 : NULL;
 	pthread_mutex_init(&source->audio_buf_mutex, NULL);
+	pthread_mutex_init(&source->audio_actions_mutex, NULL);
 	return source;
 }
 
@@ -395,6 +396,8 @@ void oracle_rs_source_free(struct obs_source *source)
 	for (size_t ch = 0; ch < MAX_AUDIO_CHANNELS; ch++)
 		deque_free(&source->audio_input_buf[ch]);
 	pthread_mutex_destroy(&source->audio_buf_mutex);
+	pthread_mutex_destroy(&source->audio_actions_mutex);
+	da_free(source->audio_actions);
 	bfree(source->audio_output_buf[0][0]);
 	bfree(source->audio_mix_buf[0]);
 	bfree(source);
@@ -427,7 +430,7 @@ void oracle_rs_get(const struct obs_source *source, struct oracle_rs_fields *f, 
 }
 
 /* Whether the two sources are byte for byte the same outside their own
- * allocations: the buffer pointers, the deques and the mutex are taken from
+ * allocations: the buffer pointers, the deques and the mutexes are taken from
  * `a`, and the deques' positions and queued bytes must match. */
 bool oracle_rs_same(const struct obs_source *a, const struct obs_source *b);
 bool oracle_rs_same(const struct obs_source *a, const struct obs_source *b)
@@ -459,6 +462,7 @@ bool oracle_rs_same(const struct obs_source *a, const struct obs_source *b)
 	memcpy(y->audio_mix_buf, x->audio_mix_buf, sizeof(x->audio_mix_buf));
 	memcpy(y->audio_input_buf, x->audio_input_buf, sizeof(x->audio_input_buf));
 	memcpy(&y->audio_buf_mutex, &x->audio_buf_mutex, sizeof(x->audio_buf_mutex));
+	memcpy(&y->audio_actions_mutex, &x->audio_actions_mutex, sizeof(x->audio_actions_mutex));
 	bool same = memcmp(x, y, sizeof(*x)) == 0;
 	bfree(x);
 	bfree(y);
@@ -466,7 +470,7 @@ bool oracle_rs_same(const struct obs_source *a, const struct obs_source *b)
 }
 
 /* What a tick with the real volume step reads besides the fields (#3194):
- * the mixers, the volume and the mute of an enabled source without actions. */
+ * the mixers, the volume and the mute of an enabled source. */
 void oracle_rs_set_volume(struct obs_source *source, uint32_t audio_mixers, float volume, bool muted);
 void oracle_rs_set_volume(struct obs_source *source, uint32_t audio_mixers, float volume, bool muted)
 {
@@ -474,6 +478,14 @@ void oracle_rs_set_volume(struct obs_source *source, uint32_t audio_mixers, floa
 	source->audio_mixers = audio_mixers;
 	source->volume = volume;
 	source->muted = muted;
+}
+
+/* Queues a volume change due at audio_ts. */
+void oracle_rs_queue_volume(struct obs_source *source, float volume);
+void oracle_rs_queue_volume(struct obs_source *source, float volume)
+{
+	struct audio_action action = {.timestamp = source->audio_ts, .type = AUDIO_ACTION_VOL, .vol = volume};
+	da_push_back(source->audio_actions, &action);
 }
 
 /* The output buffers' samples, to write to. */

@@ -51,6 +51,7 @@ unsafe extern "C" {
     fn oracle_rs_out_samples() -> usize;
     fn oracle_rs_out(source: *mut c_void) -> *mut f32;
     fn oracle_rs_set_volume(source: *mut c_void, audio_mixers: u32, volume: f32, muted: bool);
+    fn oracle_rs_queue_volume(source: *mut c_void, volume: f32);
     fn oracle_rs_watch(source: *mut c_void, script: *const Script);
     fn oracle_rs_render(s: *mut c_void, mixers: u32, channels: usize, rate: usize, size: usize);
     fn oracle_avap_apply(source: *mut c_void, mixers: u32, channels: usize, sample_rate: usize);
@@ -204,6 +205,28 @@ fn a_custom_render_keeps_the_full_clear() {
                 "{side:?}: the callback can write every buffer"
             );
         }
+    }
+}
+
+/// A queued volume multiplies all of the source's mixes, also those the tick
+/// left out and cleared, and an infinite one makes NaN of their zeros.
+#[test]
+fn a_mix_multiplied_by_a_queued_volume_is_cleared_again() {
+    for side in [Side::C, Side::Rust] {
+        let mut source = Source::new(side, false);
+        source.tick(MUTED);
+        let both = Tick {
+            audio_mixers: 0b11,
+            channels: 8,
+            muted: false,
+            ..MUTED
+        };
+        // SAFETY: a live source.
+        unsafe { oracle_rs_queue_volume(source.raw, f32::INFINITY) };
+        source.tick(both);
+        assert!(source.samples().iter().any(|s| s.is_nan()), "{side:?}");
+        source.tick(MUTED);
+        assert!(is_silent(&mut source), "{side:?}");
     }
 }
 

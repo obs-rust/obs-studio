@@ -110,6 +110,7 @@ void obs_source_audio_render_steps_clear_output(obs_source_t *source, size_t mix
 void obs_source_audio_render_steps_clear_output(obs_source_t *source, size_t mix, size_t bytes)
 {
 	memset(source->audio_output_buf[mix][0], 0, bytes);
+	obs_source_audio_zero_cleared(source, mix, bytes);
 }
 
 void obs_source_audio_render_steps_clear_mix_buf(obs_source_t *source, size_t bytes);
@@ -122,12 +123,14 @@ void obs_source_audio_render_steps_peek_input(obs_source_t *source, size_t chann
 void obs_source_audio_render_steps_peek_input(obs_source_t *source, size_t channel, size_t size)
 {
 	deque_peek_front(&source->audio_input_buf[channel], source->audio_output_buf[0][channel], size);
+	obs_source_audio_zero_written(source, 0, channel + 1);
 }
 
 void obs_source_audio_render_steps_copy_output(obs_source_t *source, size_t mix, size_t channel, size_t size);
 void obs_source_audio_render_steps_copy_output(obs_source_t *source, size_t mix, size_t channel, size_t size)
 {
 	memcpy(source->audio_output_buf[mix][channel], source->audio_output_buf[0][channel], size);
+	obs_source_audio_zero_written(source, mix, channel + 1);
 }
 
 bool obs_source_audio_render_steps_audio_render(obs_source_t *source, uint64_t *ts,
@@ -137,7 +140,10 @@ bool obs_source_audio_render_steps_audio_render(obs_source_t *source, uint64_t *
 						struct obs_source_audio_mix *audio_data, uint32_t mixers,
 						size_t channels, size_t sample_rate)
 {
-	return source->info.audio_render(source->context.data, ts, audio_data, mixers, channels, sample_rate);
+	const bool success =
+		source->info.audio_render(source->context.data, ts, audio_data, mixers, channels, sample_rate);
+	obs_source_audio_zero_forget(source);
+	return success;
 }
 
 bool obs_source_audio_render_steps_audio_mix(obs_source_t *source, uint64_t *ts, struct audio_output_data *audio_data,
