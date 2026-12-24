@@ -644,6 +644,18 @@ fn reconnect_thread_is_joined_when_running() {
     assert_eq!(o.calls[8], Call::ResetStopping);
 }
 
+/// #7653: a reconnect thread clears its flag before it is done. A stop that
+/// looks after that still waits for it.
+#[test]
+fn a_reconnect_thread_that_cleared_its_flag_is_still_waited_for() {
+    let mut o = Model::new();
+    o.reconnecting = true;
+    o.reconnect_thread = false;
+    actual_stop(&mut o, false, 1);
+    assert!(o.reconnect_stop_signalled);
+    assert!(o.joined);
+}
+
 /// A reconnect behind an active delay is not finished: `was_reconnecting`
 /// needs no delay.
 #[test]
