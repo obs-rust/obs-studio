@@ -478,14 +478,31 @@ def load_darling_rust_exclusions(tiers_path: Path = TIERS_MANIFEST) -> dict[str,
     return exclusions
 
 
+def probe_entry_tests(binary, arguments, cwd, overrides, host_env, timeout, darling, run):
+    if darling:
+        return list_darling_tests(binary, arguments, cwd, overrides, host_env, timeout)
+    result = run([str(binary), *arguments, "--list"], capture_output=True, text=True)
+    return parse_libtest_list(result.stdout) if result.returncode == 0 else None
+
+
 def run_darling_entry(entry: dict, binary: Path, arguments: list[str], cwd: Path, root: Path,
                       host_env: dict[str, str], *, shard_size: int,
-                      excluded_tests: set[str] | None = None) -> int:
+                      excluded_tests: set[str] | None = None, darling: bool = True) -> int:
     overrides = entry_env_overrides(entry, root)
     timeout = entry.get("timeout")
     excluded = excluded_tests or set()
     should_probe = (shard_size > 0 or bool(excluded)) and entry.get("kind") not in ("doctest", "qt-contract")
-    names = list_darling_tests(binary, arguments, cwd, overrides, host_env, timeout) if should_probe else None
+    def command(args: list[str]) -> list[str]:
+        return darling_shell_command(args, cwd, overrides) if darling else args
+
+    def run(args: list[str], **kwargs):
+        return subprocess.run(command(args), env=host_env, timeout=timeout,
+                              **({} if darling else {"cwd": cwd}), **kwargs)
+
+    names = probe_entry_tests(binary, arguments, cwd, overrides, host_env, timeout, darling, run) if should_probe else None
+    if should_probe and not names:
+        print(f"Failed to list test inventory: {binary}", flush=True)
+        return 1
     if names is not None and excluded:
         before = len(names)
         names = [name for name in names if name not in excluded]
@@ -501,14 +518,12 @@ def run_darling_entry(entry: dict, binary: Path, arguments: list[str], cwd: Path
         exact = [] if "--exact" in arguments else ["--exact"]
         for index, shard in enumerate(shards, 1):
             print(f"Running {entry['package']} shard {index}/{len(shards)} ({len(shard)} tests): {binary}", flush=True)
-            cmd = darling_shell_command([str(binary), *arguments, *exact, *shard], cwd, overrides)
-            status = subprocess.run(cmd, env=host_env, timeout=timeout).returncode
+            status = run([str(binary), *arguments, *exact, *shard]).returncode
             if status:
                 return normalize_returncode(status)
         return 0
-    print(f"Running {entry['package']} (darling): {binary}", flush=True)
-    cmd = darling_shell_command([str(binary), *arguments], cwd, overrides)
-    status = subprocess.run(cmd, env=host_env, timeout=timeout).returncode
+    print(f"Running {entry['package']}: {binary}", flush=True)
+    status = run([str(binary), *arguments]).returncode
     return normalize_returncode(status)
 
 
@@ -528,7 +543,8 @@ def resolve_entry(entry: dict, data: dict, root: Path) -> tuple[Path, Path, list
 
 def execute(manifest: Path, root: Path, *, require_qt: bool = False, target: str | None = None,
             darling: bool = False, shard_size: int = DEFAULT_DARLING_SHARD_SIZE,
-            darling_prefix: Path | None = None, tiers_path: Path = TIERS_MANIFEST) -> int:
+            darling_prefix: Path | None = None, tiers_path: Path = TIERS_MANIFEST,
+            partition: str | None = None) -> int:
     expected_target = target or ("x86_64-apple-darwin" if darling else TARGET)
     arch_for_target(expected_target)
     data = json.loads(manifest.read_text())
@@ -540,13 +556,17 @@ def execute(manifest: Path, root: Path, *, require_qt: bool = False, target: str
         validate_qt_inventory(data)
     validate_inventory(data, root, target=expected_target)
     host_env = darling_host_env(ensure_darling_prefix(root, darling_prefix)) if darling else None
-    exclusions = load_darling_rust_exclusions(tiers_path) if darling else {}
+    selected_partition = partition or ("tier1" if expected_target == "x86_64-apple-darwin" else "full")
+    if selected_partition not in ("tier1", "full"):
+        raise ValueError(f"unknown test partition: {selected_partition}")
+    exclusions = load_darling_rust_exclusions(tiers_path) if selected_partition == "tier1" else {}
     for entry in data["tests"]:
         binary, cwd, arguments = resolve_entry(entry, data, root)
-        if darling:
-            assert host_env is not None
+        if darling or exclusions.get(entry["package"]):
+            runtime_env = host_env if darling else entry_environment(entry, root)
+            assert runtime_env is not None
             status = run_darling_entry(
-                entry, binary, arguments, cwd, root, host_env,
+                entry, binary, arguments, cwd, root, runtime_env, darling=darling,
                 shard_size=shard_size, excluded_tests=exclusions.get(entry["package"], set()),
             )
         else:
@@ -620,6 +640,8 @@ def main() -> int:
     runner.add_argument("--root", type=Path, default=ROOT)
     runner.add_argument("--require-qt", action="store_true")
     runner.add_argument("--target", choices=tuple(TARGET_ARCHES), default=None)
+    runner.add_argument("--partition", choices=("tier1", "full"), default=None,
+                        help="Default: Tier 1 for x86_64, full replay for arm64 (nightly).")
     runner.add_argument("--darling", action="store_true")
     runner.add_argument("--darling-prefix", type=Path, default=None)
     runner.add_argument("--shard-size", type=int, default=DEFAULT_DARLING_SHARD_SIZE)
@@ -640,7 +662,8 @@ def main() -> int:
                         target=os.environ.get("OBS_MACOS_DOCTEST_TARGET", TARGET))
         return 0
     return execute(args.manifest, args.root.resolve(), require_qt=args.require_qt, target=args.target,
-                   darling=args.darling, shard_size=args.shard_size, darling_prefix=args.darling_prefix)
+                   darling=args.darling, shard_size=args.shard_size, darling_prefix=args.darling_prefix,
+                   partition=args.partition)
 
 
 if __name__ == "__main__":
