@@ -54,14 +54,42 @@ def command(*args: str, capture_stderr: bool = False) -> str:
                                    stderr=subprocess.STDOUT if capture_stderr else None).strip()
 
 
-def pull(image: str) -> None:
-    """Pull an image pinned by digest; retry once, as a runner host can lose a layer mid-extraction (#7609)."""
+DIGEST_IMAGE = re.compile(r'@sha256:[0-9a-f]{64}$')
+IMAGE_PULL_ATTEMPTS = 3
+IMAGE_PULL_BACKOFF_SECONDS = 5
+
+
+def image_present(image: str) -> bool:
+    """Return True if Docker already has the image locally."""
     try:
-        command('docker', 'pull', image)
-    except subprocess.CalledProcessError as error:
-        print(f'docker pull failed (exit {error.returncode}); retrying once', flush=True)
-        time.sleep(5)
-        command('docker', 'pull', image)
+        return bool(re.fullmatch(
+            r'sha256:[0-9a-f]{64}',
+            command('docker', 'image', 'inspect', '--format', '{{.Id}}', image, capture_stderr=True),
+        ))
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
+def ensure_image(image: str, attempts: int = IMAGE_PULL_ATTEMPTS,
+                 backoff_seconds: float = IMAGE_PULL_BACKOFF_SECONDS) -> None:
+    """Ensure `image` is present locally; skip pull on digest cache hit and retry transient pull failures (#7609, #7612)."""
+    if DIGEST_IMAGE.search(image) and image_present(image):
+        print(f'Runtime image cache: hit ({image})', flush=True)
+        return
+    for attempt in range(1, attempts + 1):
+        try:
+            command('docker', 'pull', image, capture_stderr=True)
+            return
+        except subprocess.CalledProcessError as error:
+            detail = (error.output or '').strip()
+            if attempt >= attempts:
+                print(f'docker pull {image} failed after {attempts} attempts (exit {error.returncode}): '
+                      f'{detail}', flush=True)
+                raise
+            delay = backoff_seconds * attempt
+            print(f'docker pull {image} failed (attempt {attempt}/{attempts}, exit {error.returncode}); '
+                  f'retrying in {delay:g}s: {detail}', flush=True)
+            time.sleep(delay)
 
 
 def verify_archive(path: Path, descriptor: dict) -> None:
@@ -508,9 +536,9 @@ def execute(args: argparse.Namespace) -> None:
     variant = 'prebaked' if prebaked else ('prepared' if image else 'stock')
     changed = selection.delta(requirements, descriptor['inventory']) if variant == 'prepared' else []
     if prebaked:
-        pull(prebaked)
+        ensure_image(prebaked)
     if image is None:
-        pull(BASE)
+        ensure_image(BASE)
     summary_args = []
     if summary := os.environ.get('GITHUB_STEP_SUMMARY'):
         summary_path = Path(summary).resolve()
