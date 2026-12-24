@@ -53,15 +53,18 @@ def _text(data) -> str:
     return data.decode(errors="replace") if isinstance(data, bytes) else data
 
 
-def run_scratch(cmd: list[str], *, cwd: Path, env: dict[str, str], timeout: int = PROBE_TIMEOUT_S):
+def run_scratch(cmd: list[str], *, cwd: Path, env: dict[str, str], timeout: int = PROBE_TIMEOUT_S, phase: str = "valid"):
     """Run one probe step. On a timeout, print the command and the output
     captured so far before the error, so the log shows what the step waited
     for (#5932)."""
+    started = time.monotonic()
     try:
         return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired as error:
+        elapsed = time.monotonic() - started
+        print(f"phase={phase}; elapsed={elapsed:.3f} s; subprocess.run entered; capture_output=True", file=sys.stderr)
         captured = _text(error.stdout) + _text(error.stderr)
-        print(f"$ {' '.join(cmd)}\ntimed out after {timeout} s; output so far:\n{captured[-8000:]}", file=sys.stderr)
+        print(f"$ {' '.join(cmd)}\ntimed out after {timeout} s; output so far:\n{captured[-8000:] or '<no captured output>'}", file=sys.stderr)
         raise
 
 
@@ -157,12 +160,13 @@ class RustSourceProbeTest(unittest.TestCase):
         nested.write_text('// compile_error!("GATE-SOURCE-PROBE");\npub fn ready() -> bool { true }\n')
 
         output = []
+        phase = "valid"
 
         def run_in_scratch(cmd, **kw):
             if is_cross_step(cmd) or is_feature_set_step(cmd):
                 return
             env = probe_env(dict(kw.get("env") or os.environ), root)
-            result = run_scratch(cmd, cwd=scratch, env=env)
+            result = run_scratch(cmd, cwd=scratch, env=env, phase=phase)
             output.append(result.stdout + result.stderr)
             if result.returncode != 0:
                 # Without this the lane's failure is just "exit status 101".
@@ -180,6 +184,7 @@ class RustSourceProbeTest(unittest.TestCase):
             # retains its size/mtime: upstream zccache#1943's stale-hit case.
             now = time.time_ns() + 2_000_000_000
             os.utime(source, ns=(now, now))
+            phase = "mutated"
             with self.assertRaises(subprocess.CalledProcessError):
                 local_gate.lane_rust_test(False)
 
@@ -206,6 +211,30 @@ class ProbeScopeTest(unittest.TestCase):
             run_scratch(child, cwd=CI, env=dict(os.environ), timeout=2)
         self.assertIn("timed out after 2 s", err.getvalue())
         self.assertIn("PROBE-PARTIAL", err.getvalue())
+
+    def test_empty_output_timeout_identifies_each_source_phase(self):
+        cmd = ["soldr", "cargo", "test", "--workspace", "--locked"]
+        for phase, successful_steps in (("valid", 0), ("mutated", 1)):
+            for empty in (None, b"", ""):
+                with self.subTest(phase=phase, empty=empty):
+                    error = subprocess.TimeoutExpired(cmd, PROBE_TIMEOUT_S, output=empty, stderr=empty)
+                    outcomes = [subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")] * successful_steps
+                    case = RustSourceProbeTest("test_changed_source_fails_the_rust_test_lane")
+                    self.addCleanup(case.doCleanups)
+                    err = io.StringIO()
+                    def lane(_):
+                        local_gate.run(cmd)
+                    ticks = [5.0] * successful_steps + [10.0, 12.5]
+                    with mock.patch.object(local_gate, "lane_rust_test", side_effect=lane), \
+                            mock.patch.object(subprocess, "run", side_effect=[*outcomes, error]), \
+                            mock.patch.object(time, "monotonic", side_effect=ticks), \
+                            contextlib.redirect_stderr(err), self.assertRaises(subprocess.TimeoutExpired) as raised:
+                        case.run_probe("fixture")
+                    self.assertIs(raised.exception, error)
+                    self.assertIn(f"phase={phase}", err.getvalue())
+                    self.assertIn("elapsed=2.500 s", err.getvalue())
+                    self.assertIn("subprocess.run entered; capture_output=True", err.getvalue())
+                    self.assertIn("<no captured output>", err.getvalue())
 
     def test_the_timeout_only_stops_a_hang(self):
         # A passing probe takes about 12 s; on a loaded runner the first
