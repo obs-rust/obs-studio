@@ -199,6 +199,23 @@ if sys.argv[1:] == ["status"]:
             )
             self.assertEqual(rc_missing, 0)
 
+    def test_summary_tolerates_nonzero_zccache_status(self):
+        import build_ubuntu
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            summary_file = tmp / "summary.md"
+            failing_stub = tmp / "failing_zccache.py"
+            failing_stub.write_text("import sys\nprint('daemon unavailable', file=sys.stderr)\nsys.exit(1)\n", encoding="utf-8")
+            rc = build_ubuntu.write_zccache_summary(
+                target="x86_64",
+                runner_os="Linux",
+                summary_path=summary_file,
+                zccache_cmd=[sys.executable, str(failing_stub)],
+            )
+            self.assertEqual(rc, 0)
+            self.assertFalse(summary_file.exists())
+
     def test_cli_summary_subcommand_exits_zero_without_zccache(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             summary_file = Path(tmpdir) / "summary.md"
