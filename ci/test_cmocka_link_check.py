@@ -214,6 +214,13 @@ class MacClosureTest(unittest.TestCase):
             (work / "test").mkdir()
             image = test_macos_test_artifact.SignatureTest.signed_image("x86_64")
             (work / "test/test_x64").write_bytes(image)
+            # CMake's internal CompilerId probe under CMakeFiles/ is excluded from the
+            # staged bundle and not linked with project CMAKE_EXE_LINKER_FLAGS.
+            probe = work / "CMakeFiles/3.31.10/CompilerIdC/a.out"
+            probe.parent.mkdir(parents=True)
+            unsigned_probe = bytearray(image)
+            struct.pack_into("<I", unsigned_probe, 16, 0)
+            probe.write_bytes(bytes(unsigned_probe))
             self.assertEqual(cmocka_link_check.verify_signed_images(work, arch="x86_64"), 1)
             with self.assertRaisesRegex(ValueError, "not an arm64"):
                 cmocka_link_check.verify_signed_images(work, arch="arm64")

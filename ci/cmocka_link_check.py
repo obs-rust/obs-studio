@@ -99,6 +99,8 @@ def verify_signed_images(work: Path, arch: str = "arm64") -> int:
     """Check the ad-hoc signature of every linked Mach-O executable and dylib for `arch`."""
     count = 0
     for path in sorted(work.rglob("*")):
+        if "CMakeFiles" in path.relative_to(work).parts:
+            continue
         if not path.is_file() or path.is_symlink() or path.stat().st_size < 32:
             continue
         with path.open("rb") as handle:
