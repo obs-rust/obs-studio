@@ -4301,3 +4301,5 @@ area.
 
 
 - **Audio monitoring recovers when the sound server ends its stream.** On Linux and FreeBSD, when PulseAudio or PipeWire ended only the monitoring stream (for example the fallback stream opened after the chosen device was unplugged), monitoring stayed silent until the device came back or was selected again. OBS now opens the stream again with the next audio, at most once per second. *Linux, FreeBSD*, pending merge. Issue [#4753](https://github.com/obs-rust/obs-studio/issues/4753).
+
+- **No leftover monitoring streams on the sound server.** On Linux and FreeBSD, when OBS replaced its audio monitoring stream before PulseAudio or PipeWire had finished creating it (for example when a dock added several outputs at once), the old stream stayed in the sound mixer, paused, until monitoring stopped. It now ends as soon as the server has created it. *Linux, FreeBSD*, pending merge. Issue [#7639](https://github.com/obs-rust/obs-studio/issues/7639).

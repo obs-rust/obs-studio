@@ -203,9 +203,11 @@ skip:
 static void pulseaudio_stop_playback(struct audio_monitor *monitor)
 {
 	if (pulse_out_stream(monitor)) {
-		/* Stop the stream */
+		/* Stop the stream. One the server is still creating cannot be
+		 * stopped yet: it would stay on the server with no owner. */
 		pulse_out_context_lock();
-		pulse_out_stream_disconnect(monitor);
+		if (!pulse_out_stream_disconnect(monitor))
+			pulse_out_stream_disconnect_when_ready(monitor);
 		pulse_out_context_unlock();
 
 		/* Remove the callbacks, to ensure we no longer try to do anything

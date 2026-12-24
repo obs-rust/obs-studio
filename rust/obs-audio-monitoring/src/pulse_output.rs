@@ -673,7 +673,11 @@ pub fn sink_info<H: Host>(host: &mut H, monitor: H::Monitor, info: Option<H::Inf
 pub fn stop_playback<H: Host>(host: &mut H, monitor: H::Monitor) {
     if host.has_stream(monitor) {
         host.context_lock();
-        host.stream_disconnect(monitor);
+        // The server is still creating the stream: it would stay there with
+        // no owner.
+        if !host.stream_disconnect(monitor) {
+            host.stream_disconnect_when_ready(monitor);
+        }
         host.context_unlock();
 
         host.stream_clear_write_callback(monitor);
