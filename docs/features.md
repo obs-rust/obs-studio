@@ -4304,6 +4304,8 @@ area.
 
 - **Lower NVENC latency without lookahead.** NVENC now waits for one mini-GOP (B-frames + 3 frames) before reading output instead of the whole surface ring, cutting 50-100 ms of encoder delay at the default 2 B-frames and more on UHQ; lookahead keeps the full ring. Issue [#6572](https://github.com/obs-rust/obs-studio/issues/6572).
 
+- **The Portrait / Landscape Canvas dock can be made low.** Its settings scroll, so the dock no longer squeezes the main preview, and choosing Independent Vertical Scenes no longer makes the window higher than the screen. On Wayland its preview also stays in the dock when you move the edge of the dock. *All platforms*. Issue [#7665](https://github.com/obs-rust/obs-studio/issues/7665).
+
 - **The portrait preview no longer covers other docks on Wayland.** With the Portrait / Landscape Canvas dock in a tab next to another dock, its preview stayed on top when you clicked the other tab and hid what was there, for example the Controls buttons. *Linux (Wayland)*. Issue [#7665](https://github.com/obs-rust/obs-studio/issues/7665).
 
 - **Browser source in the AppImage.** The Linux x86_64 AppImage ships the browser source (Chromium 156, like the .deb and the Flatpak), so overlays and alert boxes work without another package. The download grows from about 113 MB to 270 MB. *Linux (AppImage)*, pending merge. Issue [#1865](https://github.com/obs-rust/obs-studio/issues/1865).

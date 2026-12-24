@@ -46,7 +46,9 @@ public:
 
 	QSize minimumSizeHint() const override
 	{
-		return sizeHint();
+		const int controls = widget() ? widget()->minimumSizeHint().width() : 0;
+		return QSize(controls + verticalScrollBar()->sizeHint().width(),
+			     QScrollArea::minimumSizeHint().height());
 	}
 
 protected:
