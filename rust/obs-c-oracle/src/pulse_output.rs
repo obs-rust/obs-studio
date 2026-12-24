@@ -36,6 +36,12 @@ unsafe extern "C" {
     /// Runs the fake task queue to empty, in order.
     pub fn oracle_pulse_output_run_queue();
 
+    /// Sets the time `os_gettime_ns()` reports; the host reset puts it to 0.
+    pub fn oracle_pulse_output_set_time(now_ns: u64);
+    /// Hands `frames` frames of silence to the capture callback the monitor
+    /// added last, and returns whether there was one.
+    pub fn oracle_pulse_output_fire_audio(source: *mut c_void, frames: u32) -> bool;
+
     /// Invokes the sink subscription callback the fake libpulse stored.
     pub fn oracle_pulse_shim_fire_sink_event(event: c_int, index: u32);
 }

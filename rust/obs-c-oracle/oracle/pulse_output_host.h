@@ -38,6 +38,13 @@ void oracle_pulse_output_set_monitoring_device(const char *id);
 /* The adapter's file-scope queue and server-lost backoff, back to nothing. */
 void oracle_pulse_output_adapter_reset(void);
 
+/* The time os_gettime_ns() reports; the host reset puts it to 0. */
+void oracle_pulse_output_set_time(uint64_t now_ns);
+
+/* Hands frames of silence to the capture callback the monitor added last;
+ * false when there is none. */
+bool oracle_pulse_output_fire_audio(obs_source_t *source, uint32_t frames);
+
 /* Runs every task the fake os_task_queue has been given, in order. */
 void oracle_pulse_output_run_queue(void);
 

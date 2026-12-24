@@ -36,9 +36,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
  * audio_monitoring::ffi::pulse_output declares the same prototypes, and the
  * callbacks it passes are plain C function pointers, never exported symbols. */
 
-/* Task kinds for pulse_out_queue_task(): the sink-event queue's two tasks. */
+/* Task kinds for pulse_out_queue_task(): the sink-event queue's three tasks. */
 #define PULSE_OUT_TASK_SINK_EVENT 0
 #define PULSE_OUT_TASK_SERVER_LOST 1
+#define PULSE_OUT_TASK_STREAM_LOST 2
 
 /* Callbacks the C reference registers, in libpulse's and libobs' own types so
  * no cast is needed; the Rust shims use the ABI-identical pointer types. */
@@ -162,7 +163,11 @@ void pulse_out_playback_push(struct pulse_out_playback *playback, size_t bytes);
 void pulse_out_grow_buffer_attr(struct audio_monitor *monitor);
 bool pulse_out_get_timing(struct audio_monitor *monitor, struct pulse_out_timing *timing);
 void pulse_out_set_buffer_attr(struct audio_monitor *monitor);
-bool pulse_out_stream_is_corked(struct audio_monitor *monitor);
+/* pa_stream_is_corked(): 1 corked, 0 not, negative while the stream is not
+ * ready (still connecting, or failed). */
+int32_t pulse_out_stream_is_corked(struct audio_monitor *monitor);
+/* The stream failed or ended, so it never plays again. */
+bool pulse_out_stream_failed(struct audio_monitor *monitor);
 void pulse_out_stream_cork(struct audio_monitor *monitor, int cork);
 struct pulse_out_write *pulse_out_begin_write(struct audio_monitor *monitor, size_t queued);
 size_t pulse_out_write_bytes(const struct pulse_out_write *write);
@@ -234,6 +239,8 @@ bool pulse_out_server_lost_queued(void);
 void pulse_out_set_server_lost_queued(bool queued);
 uint32_t pulse_out_server_lost_delay(void);
 void pulse_out_set_server_lost_delay(uint32_t delay_ms);
+uint64_t pulse_out_stream_lost_retry(void);
+void pulse_out_set_stream_lost_retry(uint64_t retry_ns);
 void pulse_out_sleep_ms(uint32_t ms);
 void pulse_out_reset_audio_monitoring(void);
 void pulse_out_monitors_lock(void);
@@ -265,3 +272,4 @@ void pulse_out_log_no_stream(void);
 void pulse_out_log_no_connect(void);
 void pulse_out_log_started(const char *device, bool fallback);
 void pulse_out_log_server_lost(void);
+void pulse_out_log_stream_lost(const char *device);

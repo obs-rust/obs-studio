@@ -25,8 +25,9 @@ use obs_audio_monitoring::pulse_monitor::DO_NOT_SELF_MONITOR;
 use obs_audio_monitoring::pulse_stream_flags::SUBSCRIPTION_EVENT_REMOVE;
 use obs_c_oracle::pulse_output::{
     oracle_audio_monitor_create, oracle_audio_monitor_destroy, oracle_audio_monitor_reset,
-    oracle_pulse_output_adapter_reset, oracle_pulse_output_host_reset,
-    oracle_pulse_output_run_queue, oracle_pulse_output_set_monitoring_device,
+    oracle_pulse_output_adapter_reset, oracle_pulse_output_fire_audio,
+    oracle_pulse_output_host_reset, oracle_pulse_output_run_queue,
+    oracle_pulse_output_set_monitoring_device, oracle_pulse_output_set_time,
     oracle_pulse_output_source_free, oracle_pulse_output_source_new,
     oracle_pulse_shim_fire_sink_event,
 };
@@ -307,8 +308,118 @@ fn subscribe_failure_matches() {
     );
 }
 
+/// `PA_STREAM_CREATING`, `PA_STREAM_READY`, `PA_STREAM_FAILED` and
+/// `PA_STREAM_TERMINATED`.
+const STREAM_CREATING: c_int = 1;
+const STREAM_READY: c_int = 2;
+const STREAM_FAILED: c_int = 3;
+const STREAM_TERMINATED: c_int = 4;
+
+/// One audio packet: the state the server left the stream in, and the time.
+#[derive(Clone, Copy, Debug)]
+struct Packet {
+    state: c_int,
+    playback_ret: c_int,
+    now_ns: u64,
+}
+
+/// Creates a monitor, feeds it the packets, running the queue after each one,
+/// and destroys it. Returns how many streams the packets opened.
+fn feed(
+    source: *mut core::ffi::c_void,
+    packets: &[Packet],
+    create: unsafe extern "C" fn(*mut core::ffi::c_void) -> *mut core::ffi::c_void,
+    destroy: unsafe extern "C" fn(*mut core::ffi::c_void),
+) -> Vec<bool> {
+    // SAFETY: single-threaded test; the fixture lives for the call, and both
+    // sides take the source of the fixture and the monitor they returned.
+    unsafe {
+        let monitor = create(source);
+        assert!(!monitor.is_null(), "fixture monitor");
+        let mut fired = Vec::new();
+        for packet in packets {
+            for (knob, value) in [
+                (Knob::StreamState, packet.state),
+                (Knob::PlaybackRet, packet.playback_ret),
+            ] {
+                obs_c_oracle::pulse_wrapper::oracle_pulse_shim_set(knob.index(), value);
+            }
+            oracle_pulse_output_set_time(packet.now_ns);
+            fired.push(oracle_pulse_output_fire_audio(source, 480));
+            oracle_pulse_output_run_queue();
+        }
+        destroy(monitor);
+        fired
+    }
+}
+
+fn compare_packets(packets: &[Packet]) {
+    let fired = compare(
+        0,
+        &source_name(),
+        &default_device(),
+        &default_device(),
+        &[],
+        |source| {
+            feed(
+                source,
+                packets,
+                oracle_audio_monitor_create,
+                oracle_audio_monitor_destroy,
+            )
+        },
+        |source| {
+            feed(
+                source,
+                packets,
+                rust::audio_monitor_create,
+                rust::audio_monitor_destroy,
+            )
+        },
+    );
+    assert!(
+        fired.iter().all(|fired| *fired),
+        "the monitor lost its audio"
+    );
+}
+
+#[test]
+fn failed_stream_matches() {
+    let at = |state, playback_ret, now_ns| Packet {
+        state,
+        playback_ret,
+        now_ns,
+    };
+    compare_packets(&[
+        at(STREAM_CREATING, 0, 1),
+        at(STREAM_READY, 0, 2),
+        // Fails, is opened again, fails at once, and waits its turn.
+        at(STREAM_FAILED, 0, 3),
+        at(STREAM_FAILED, 0, 4),
+        // The replacement cannot be opened, then can.
+        at(STREAM_TERMINATED, -1, 1_000_000_003),
+        at(STREAM_FAILED, 0, 2_000_000_003),
+        at(STREAM_READY, 0, 2_000_000_004),
+    ]);
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(obs_c_oracle::parity::cases(64)))]
+
+    /// Random stream states and times over the write path and its queue.
+    #[test]
+    fn random_stream_states_match(
+        packets in proptest::collection::vec(
+            (1..=4i32, -1..=0i32, 0u64..=3_000_000_000),
+            1..8,
+        ),
+    ) {
+        let packets: Vec<Packet> = packets
+            .into_iter()
+            .map(|(state, playback_ret, now_ns)| Packet { state, playback_ret, now_ns })
+            .collect();
+        compare_packets(&packets);
+    }
 
     /// Random server knobs and sink-event values over the create, optional
     /// queue drain and destroy path.

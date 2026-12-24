@@ -108,6 +108,9 @@ struct fake_queue {
 };
 
 static struct fake_queue *active_queue;
+static uint64_t fake_now_ns;
+static obs_source_audio_capture_t capture_callback;
+static void *capture_param;
 
 struct obs_core oracle_pulse_output_core;
 struct obs_core *oracle_pulse_output_obs = &oracle_pulse_output_core;
@@ -134,6 +137,9 @@ void oracle_pulse_output_host_reset(void)
 	da_free(oracle_pulse_output_obs->audio.monitors);
 	oracle_pulse_output_obs->audio.monitoring_device_id = (char *)"default";
 	oracle_pulse_output_obs->audio.audio = NULL;
+	fake_now_ns = 0;
+	capture_callback = NULL;
+	capture_param = NULL;
 }
 
 void oracle_pulse_output_set_monitoring_device(const char *id)
@@ -179,6 +185,7 @@ void oracle_pulse_output_adapter_reset(void)
 	active_queue = NULL;
 	server_lost_queued = false;
 	server_lost_delay_ms = 250;
+	stream_lost_retry_ns = 0;
 }
 
 void oracle_pulse_output_run_queue(void)
@@ -278,16 +285,26 @@ void oracle_pulse_output_obs_source_add_audio_capture_callback(obs_source_t *sou
 							       obs_source_audio_capture_t callback, void *param)
 {
 	(void)source;
-	(void)callback;
-	(void)param;
+	capture_callback = callback;
+	capture_param = param;
 }
 
 void oracle_pulse_output_obs_source_remove_audio_capture_callback(obs_source_t *source,
 								  obs_source_audio_capture_t callback, void *param)
 {
 	(void)source;
-	(void)callback;
-	(void)param;
+	if (capture_callback == callback && capture_param == param)
+		capture_callback = NULL;
+}
+
+bool oracle_pulse_output_fire_audio(obs_source_t *source, uint32_t frames)
+{
+	static float silence[2][1024];
+	if (!capture_callback || frames > 1024)
+		return false;
+	struct audio_data audio = {.data = {(uint8_t *)silence[0], (uint8_t *)silence[1]}, .frames = frames};
+	capture_callback(capture_param, source, &audio, false);
+	return true;
 }
 
 void oracle_pulse_output_obs_reset_audio_monitoring(void) {}
@@ -335,7 +352,12 @@ bool oracle_pulse_output_audio_resampler_resample(audio_resampler_t *resampler, 
 
 uint64_t oracle_pulse_output_os_gettime_ns(void)
 {
-	return 0;
+	return fake_now_ns;
+}
+
+void oracle_pulse_output_set_time(uint64_t now_ns)
+{
+	fake_now_ns = now_ns;
 }
 
 void oracle_pulse_output_os_sleep_ms(uint32_t ms)

@@ -122,6 +122,10 @@ pub struct Fake {
     pub connect: i32,
     pub sample_spec_valid: bool,
     pub stream_corked: bool,
+    /// Monitors whose stream is not ready yet, and those whose stream failed.
+    pub stream_connecting: Vec<M>,
+    pub stream_failed: Vec<M>,
+    pub stream_lost_retry: u64,
     pub grow: bool,
     pub uncork: bool,
     pub write_more: bool,
@@ -179,6 +183,9 @@ impl Fake {
             connect: 0,
             sample_spec_valid: true,
             stream_corked: false,
+            stream_connecting: Vec::new(),
+            stream_failed: Vec::new(),
+            stream_lost_retry: 0,
             grow: false,
             uncork: false,
             write_more: false,
@@ -263,6 +270,7 @@ impl Host for Fake {
     fn install_monitor(&mut self, monitor: M, new_monitor: M) {
         self.step("install_monitor");
         self.monitors[monitor.0 as usize] = self.monitors[new_monitor.0 as usize].clone();
+        self.stream_failed.retain(|m| *m != monitor);
     }
 
     fn release_monitor(&mut self, _monitor: M) {
@@ -515,8 +523,15 @@ impl Host for Fake {
             .unwrap_or_else(|| pulse_format::sink_channels(channels))
     }
 
-    fn stream_is_corked(&mut self, _monitor: M) -> bool {
-        self.stream_corked
+    fn stream_is_corked(&mut self, monitor: M) -> i32 {
+        if self.stream_connecting.contains(&monitor) || self.stream_failed.contains(&monitor) {
+            return -15; // -PA_ERR_BADSTATE
+        }
+        i32::from(self.stream_corked)
+    }
+    fn stream_failed(&mut self, monitor: M) -> bool {
+        assert!(self.context_locked, "the stream state needs the lock");
+        self.stream_failed.contains(&monitor)
     }
     fn stream_cork(&mut self, _monitor: M, cork: bool) {
         self.stream_corked = cork;
@@ -784,6 +799,16 @@ impl Host for Fake {
     fn set_server_lost_delay(&mut self, delay: u32) {
         self.delay = delay;
     }
+    fn queue_stream_lost(&mut self) {
+        assert!(self.sink_locked, "the queue needs its lock");
+        self.step("queue_stream_lost");
+    }
+    fn stream_lost_retry(&mut self) -> u64 {
+        self.stream_lost_retry
+    }
+    fn set_stream_lost_retry(&mut self, retry_ns: u64) {
+        self.stream_lost_retry = retry_ns;
+    }
     fn sleep_ms(&mut self, _ms: u32) {
         self.step("sleep_ms");
     }
@@ -870,5 +895,8 @@ impl Host for Fake {
     }
     fn log_server_lost(&mut self) {
         self.logs.push("server_lost".to_string());
+    }
+    fn log_stream_lost(&mut self, device: Option<&[u8]>) {
+        self.logs.push(format!("stream_lost:{:?}", device));
     }
 }

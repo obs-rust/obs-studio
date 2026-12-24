@@ -13,6 +13,7 @@ if(OS_LINUX)
       test_pulse_default_follow_pipewire
       test_pulse_monitor_device
       test_pulse_monitor_samples
+      test_pulse_stream_lost
       test_pulse_stream_restart
       test_pulse_two_sources
       test_pipewire_camera_control_refresh

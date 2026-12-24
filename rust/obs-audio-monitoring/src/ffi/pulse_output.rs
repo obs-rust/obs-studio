@@ -178,7 +178,8 @@ unsafe extern "C" {
     fn pulse_out_grow_buffer_attr(monitor: *mut c_void);
     fn pulse_out_get_timing(monitor: *mut c_void, timing: *mut PulseOutTiming) -> bool;
     fn pulse_out_set_buffer_attr(monitor: *mut c_void);
-    fn pulse_out_stream_is_corked(monitor: *mut c_void) -> bool;
+    fn pulse_out_stream_is_corked(monitor: *mut c_void) -> i32;
+    fn pulse_out_stream_failed(monitor: *mut c_void) -> bool;
     fn pulse_out_stream_cork(monitor: *mut c_void, cork: c_int);
     fn pulse_out_begin_write(monitor: *mut c_void, queued: usize) -> *mut c_void;
     fn pulse_out_write_bytes(write: *const c_void) -> usize;
@@ -253,6 +254,8 @@ unsafe extern "C" {
     fn pulse_out_set_server_lost_queued(queued: bool);
     fn pulse_out_server_lost_delay() -> u32;
     fn pulse_out_set_server_lost_delay(delay_ms: u32);
+    fn pulse_out_stream_lost_retry() -> u64;
+    fn pulse_out_set_stream_lost_retry(retry_ns: u64);
     fn pulse_out_sleep_ms(ms: u32);
     fn pulse_out_reset_audio_monitoring();
     fn pulse_out_monitors_lock();
@@ -282,6 +285,7 @@ unsafe extern "C" {
     fn pulse_out_log_no_connect();
     fn pulse_out_log_started(device: *const c_char, fallback: bool);
     fn pulse_out_log_server_lost();
+    fn pulse_out_log_stream_lost(device: *const c_char);
 }
 
 fn owned(ptr: *const c_char) -> Option<Vec<u8>> {
@@ -696,9 +700,14 @@ impl Host for Adapter {
         unsafe { pulse_out_sink_channels(channels) }
     }
 
-    fn stream_is_corked(&mut self, monitor: Monitor) -> bool {
+    fn stream_is_corked(&mut self, monitor: Monitor) -> i32 {
         // SAFETY: live handle.
         unsafe { pulse_out_stream_is_corked(monitor.0) }
+    }
+
+    fn stream_failed(&mut self, monitor: Monitor) -> bool {
+        // SAFETY: live handle.
+        unsafe { pulse_out_stream_failed(monitor.0) }
     }
 
     fn stream_cork(&mut self, monitor: Monitor, cork: bool) {
@@ -1091,6 +1100,27 @@ impl Host for Adapter {
         unsafe { pulse_out_set_server_lost_delay(delay_ms) };
     }
 
+    fn queue_stream_lost(&mut self) {
+        // SAFETY: the task shim has the adapter's callback ABI.
+        unsafe {
+            pulse_out_queue_task(
+                core::TASK_STREAM_LOST,
+                ptr::null_mut(),
+                stream_lost_task_shim,
+            )
+        };
+    }
+
+    fn stream_lost_retry(&mut self) -> u64 {
+        // SAFETY: adapter call.
+        unsafe { pulse_out_stream_lost_retry() }
+    }
+
+    fn set_stream_lost_retry(&mut self, retry_ns: u64) {
+        // SAFETY: adapter call.
+        unsafe { pulse_out_set_stream_lost_retry(retry_ns) };
+    }
+
     fn sleep_ms(&mut self, ms: u32) {
         // SAFETY: adapter call.
         unsafe { pulse_out_sleep_ms(ms) };
@@ -1238,6 +1268,12 @@ impl Host for Adapter {
         // SAFETY: adapter call.
         unsafe { pulse_out_log_server_lost() };
     }
+
+    fn log_stream_lost(&mut self, device: Option<&[u8]>) {
+        let device = c_opt(device);
+        // SAFETY: pointer is live or null for this call.
+        unsafe { pulse_out_log_stream_lost(c_ptr(&device)) };
+    }
 }
 
 unsafe extern "C" fn context_failed_shim() {
@@ -1328,6 +1364,11 @@ unsafe extern "C" fn sink_event_task_shim(event: *mut c_void) {
 unsafe extern "C" fn server_lost_task_shim(_event: *mut c_void) {
     let mut host = Adapter;
     core::handle_server_lost(&mut host);
+}
+
+unsafe extern "C" fn stream_lost_task_shim(_event: *mut c_void) {
+    let mut host = Adapter;
+    core::handle_stream_lost(&mut host);
 }
 
 /// `audio_monitor_create()`.
