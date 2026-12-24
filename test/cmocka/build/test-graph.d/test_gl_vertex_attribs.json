@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_gl_vertex_attribs": {
+      "sources": [
+        "test/cmocka/test_gl_vertex_attribs.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::glad",
+        "OBS::native-test-cmocka"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_STARTUP_GLAD"
+        ]
+      },
+      "includes": [
+        ".",
+        "libobs-opengl"
+      ],
+      "watch_inputs": [
+        "libobs-opengl/build/opengl.pch.h",
+        "libobs-opengl/gl-helpers.c.h",
+        "libobs-opengl/gl-helpers.h",
+        "libobs-opengl/gl-subsystem.h",
+        "libobs-opengl/gl-vertexbuffer.c.h"
+      ]
+    }
+  },
+  "tests": {
+    "test_gl_vertex_attribs": {
+      "target": "test_gl_vertex_attribs",
+      "timeout_seconds": 30
+    }
+  }
+}
