@@ -68,8 +68,7 @@ fn may_be_emulated(os: &str, arch: &str) -> bool {
 /// error. The functions depend only on their input, so a wrong implementation
 /// gives the same mismatch each time.
 fn is_emulation_error(repeated: usize, emulated: bool) -> bool {
-    let _ = (repeated, emulated);
-    false
+    emulated && repeated == 0
 }
 
 #[test]
