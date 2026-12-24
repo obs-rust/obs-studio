@@ -1,7 +1,8 @@
 """Runtime delivery must preserve integrity and complete-suite execution paths."""
+import argparse
+import contextlib
 import hashlib
 import importlib.util
-import argparse
 import json
 import io
 import os
@@ -448,7 +449,7 @@ class PrebakedRuntimeTest(unittest.TestCase):
                     uv=root / 'uv', archives=root, mode='OFF', part='all',
                     prebaked_image='ghcr.io/obs-rust/tier2-linux@sha256:' + 'c' * 64)
 
-                def command(*argv):
+                def command(*argv, **_kwargs):
                     if argv[:2] == ('docker', 'create'):
                         return 'd' * 64
                     if 'dpkg-query' in argv:
@@ -474,18 +475,24 @@ class PrebakedRuntimeTest(unittest.TestCase):
 
 
 class ImagePullTest(unittest.TestCase):
-    """One failed pull must not fail the job and eject its merge group (#7609)."""
+    """Cached digests skip pulling; failed pulls retry with backoff before aborting (#7609, #7612)."""
 
-    def execute(self, prebaked, failures):
+    PREBAKED = 'ghcr.io/obs-rust/tier2-linux@sha256:' + 'c' * 64
+
+    def execute(self, prebaked, failures, *, local_image=False):
         """Runs execute() with `failures` failing pulls; returns the pulls and the test runs."""
-        image = 'ghcr.io/obs-rust/tier2-linux@sha256:' + 'c' * 64 if prebaked else ''
+        image = self.PREBAKED if prebaked else ''
         pulls = []
 
         def command(*argv, **_kwargs):
+            if argv[:3] == ('docker', 'image', 'inspect'):
+                if local_image:
+                    return 'sha256:' + 'e' * 64
+                raise subprocess.CalledProcessError(1, argv, output='Error: No such image\n')
             if argv[:2] == ('docker', 'pull'):
                 pulls.append(argv[2])
                 if len(pulls) <= failures:
-                    raise subprocess.CalledProcessError(1, argv)
+                    raise subprocess.CalledProcessError(1, argv, output='read: connection reset by peer\n')
             if argv[:2] == ('docker', 'create'):
                 return 'd' * 64
             return 'a\t1' if 'dpkg-query' in argv else ''
@@ -506,23 +513,88 @@ class ImagePullTest(unittest.TestCase):
                     runtime.execute(args)
                 except subprocess.CalledProcessError as error:
                     self.assertEqual(error.cmd[:2], ('docker', 'pull'))
-        self.assertEqual(set(pulls), {image or runtime.BASE})
+        self.assertEqual(set(pulls), set() if local_image else {image or runtime.BASE})
         return len(pulls), run.call_count
+
+    def test_local_digest_hit_skips_pull_and_runs_the_suite(self):
+        for prebaked in (True, False):
+            with self.subTest(prebaked=prebaked):
+                self.assertEqual(self.execute(prebaked, failures=0, local_image=True), (0, 1))
 
     def test_one_failed_pull_is_retried_and_the_suite_runs(self):
         for prebaked in (True, False):
             with self.subTest(prebaked=prebaked):
                 self.assertEqual(self.execute(prebaked, failures=1), (2, 1))
 
-    def test_a_second_failed_pull_fails_before_the_suite(self):
+    def test_persistent_pull_failure_fails_before_the_suite(self):
         for prebaked in (True, False):
             with self.subTest(prebaked=prebaked):
-                self.assertEqual(self.execute(prebaked, failures=2), (2, 0))
+                self.assertEqual(
+                    self.execute(prebaked, failures=runtime.IMAGE_PULL_ATTEMPTS),
+                    (runtime.IMAGE_PULL_ATTEMPTS, 0),
+                )
 
     def test_a_working_pull_runs_once(self):
         for prebaked in (True, False):
             with self.subTest(prebaked=prebaked):
                 self.assertEqual(self.execute(prebaked, failures=0), (1, 1))
+
+    def test_non_digest_image_pulls_without_local_inspect(self):
+        with patch.object(runtime, 'command', return_value='') as command, \
+                patch.object(runtime.time, 'sleep') as sleep:
+            runtime.ensure_image('ubuntu:26.04')
+            command.assert_called_once_with('docker', 'pull', 'ubuntu:26.04', capture_stderr=True)
+            sleep.assert_not_called()
+
+    def test_transient_pull_failure_logs_stderr_and_backs_off(self):
+        reset = subprocess.CalledProcessError(
+            1, ('docker', 'pull', self.PREBAKED),
+            output='failed to copy: read: connection reset by peer\n')
+        calls = []
+
+        def command(*argv, **_kwargs):
+            calls.append(argv)
+            if argv[:3] == ('docker', 'image', 'inspect'):
+                raise subprocess.CalledProcessError(1, argv, output='Error: No such image\n')
+            if len([c for c in calls if c[:2] == ('docker', 'pull')]) == 1:
+                raise reset
+            return ''
+
+        stdout = io.StringIO()
+        with patch.object(runtime, 'command', side_effect=command), \
+                patch.object(runtime.time, 'sleep') as sleep, \
+                contextlib.redirect_stdout(stdout):
+            runtime.ensure_image(self.PREBAKED)
+        pull_calls = [argv for argv in calls if argv[:2] == ('docker', 'pull')]
+        self.assertEqual(pull_calls, [('docker', 'pull', self.PREBAKED)] * 2)
+        sleep.assert_called_once_with(runtime.IMAGE_PULL_BACKOFF_SECONDS)
+        self.assertIn('connection reset by peer', stdout.getvalue())
+
+    def test_pull_exhaustion_logs_stderr_and_raises(self):
+        reset = subprocess.CalledProcessError(
+            1, ('docker', 'pull', self.PREBAKED),
+            output='failed to copy: read: connection reset by peer\n')
+        calls = []
+
+        def command(*argv, **_kwargs):
+            calls.append(argv)
+            if argv[:3] == ('docker', 'image', 'inspect'):
+                raise subprocess.CalledProcessError(1, argv, output='Error: No such image\n')
+            raise reset
+
+        stdout = io.StringIO()
+        with patch.object(runtime, 'command', side_effect=command), \
+                patch.object(runtime.time, 'sleep') as sleep, \
+                contextlib.redirect_stdout(stdout):
+            with self.assertRaises(subprocess.CalledProcessError):
+                runtime.ensure_image(self.PREBAKED)
+        pull_calls = [argv for argv in calls if argv[:2] == ('docker', 'pull')]
+        self.assertEqual(pull_calls, [('docker', 'pull', self.PREBAKED)] * runtime.IMAGE_PULL_ATTEMPTS)
+        self.assertEqual(
+            sleep.call_args_list,
+            [call(runtime.IMAGE_PULL_BACKOFF_SECONDS), call(runtime.IMAGE_PULL_BACKOFF_SECONDS * 2)],
+        )
+        self.assertIn('connection reset by peer', stdout.getvalue())
 
 
 if __name__ == '__main__':
