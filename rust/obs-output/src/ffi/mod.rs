@@ -128,8 +128,6 @@ pub mod service_context_getters;
 pub mod service_find;
 pub mod service_module_lookup;
 pub mod service_state;
-pub mod service_weak_acquire;
-pub mod service_weak_release;
 
 pub mod weak_encoder_identity;
 

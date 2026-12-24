@@ -15,6 +15,7 @@ struct group_observer {
 	size_t count, released, current, length;
 	uint32_t events[512];
 	bool valid;
+	bool weak_pending;
 };
 #ifdef _MSC_VER
 static __declspec(thread) struct group_observer group_observer;
@@ -24,6 +25,11 @@ static _Thread_local struct group_observer group_observer;
 
 static void group_event(uint32_t event)
 {
+	if (group_observer.weak_pending) {
+		group_observer.weak_pending = false;
+		if (group_observer.controls[group_observer.current].ref.weak_refs == 1)
+			group_event(200 + (uint32_t)group_observer.current);
+	}
 	if (group_observer.length < 512)
 		group_observer.events[group_observer.length++] = event;
 	else
@@ -87,30 +93,22 @@ static void group_free(void *ptr)
 	bfree(ptr);
 }
 
-/* Test dependency seams, never linked into libobs: the encoder refcounts
- * oracle owns the production names and forwards them here. Both the original
- * C group body and the Rust group shim reach them through the production
- * obs_encoder_release(). */
-void oracle_encoder_refcounts_install(void (*destroy)(obs_encoder_t *, void *),
-				      void (*weak_release)(obs_weak_encoder_t *, void *), void *param);
-void oracle_encoder_refcounts_clear(void);
-
-static void group_destroy_seam(obs_encoder_t *encoder, void *param)
+/* Test-only, never linked into libobs: the encoders' stored destroy. Both the
+ * original C group body and the Rust group shim reach it through the
+ * production obs_encoder_release(), which then drops the encoder's weak
+ * reference; group_event() records that step before the next one. */
+static void group_destroy_seam(void *encoder_)
 {
-	struct group_observer *observer = param;
+	obs_encoder_t *encoder = encoder_;
+	struct group_observer *observer = &group_observer;
 	size_t index = observer->released++;
-	observer->current = index;
 	observer->valid &= index < observer->count && observer->controls && encoder == &observer->encoders[index] &&
 			   !encoder->encoder_group && pthread_mutex_trylock(&observer->group->mutex) == EBUSY;
 	group_event(100 + (uint32_t)index);
-}
-
-static void group_weak_release_seam(obs_weak_encoder_t *weak, void *param)
-{
-	struct group_observer *observer = param;
-	size_t index = observer->current;
-	observer->valid &= observer->controls && index < observer->count && weak == &observer->controls[index];
-	group_event(200 + (uint32_t)index);
+	/* The encoder still holds its own weak reference here. */
+	observer->valid &= index < observer->count && observer->controls[index].ref.weak_refs == 2;
+	observer->current = index;
+	observer->weak_pending = true;
 }
 
 static void group_list_free(struct darray *list)
@@ -175,7 +173,6 @@ size_t oracle_encoder_group_lifecycle_run(group_create_fn create, group_destroy_
 	if (!group_observer.valid)
 		return SIZE_MAX;
 	group_observer.fail_init = fail_init;
-	oracle_encoder_refcounts_install(group_destroy_seam, group_weak_release_seam, &group_observer);
 	obs_encoder_group_t *group = create();
 	if (fail_init) {
 		group_observer.valid &= group == NULL && group_observer.group == NULL;
@@ -186,10 +183,12 @@ size_t oracle_encoder_group_lifecycle_run(group_create_fn create, group_destroy_
 		for (size_t i = 0; i < count; i++) {
 			obs_encoder_t *encoder = &group_observer.encoders[i];
 			/* One strong owner, released once: the production release shim
-			 * destroys and then drops the control's weak reference. */
+			 * destroys and then drops the encoder's weak reference. A second
+			 * one keeps this array element from being freed. */
 			group_observer.controls[i].ref.refs = 0;
-			group_observer.controls[i].ref.weak_refs = 1;
+			group_observer.controls[i].ref.weak_refs = 2;
 			encoder->context.control = (struct obs_weak_object *)&group_observer.controls[i];
+			encoder->context.destroy = group_destroy_seam;
 			encoder->encoder_group = group;
 			da_push_back(group->encoders, &encoder);
 		}
@@ -217,7 +216,6 @@ size_t oracle_encoder_group_lifecycle_run(group_create_fn create, group_destroy_
 		free(group_observer.encoders);
 	}
 	destroy(NULL);
-	oracle_encoder_refcounts_clear();
 	memcpy(events, group_observer.events, group_observer.length * sizeof(uint32_t));
 	return group_observer.valid ? group_observer.length : SIZE_MAX;
 }

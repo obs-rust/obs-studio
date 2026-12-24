@@ -2,11 +2,8 @@
  * of libobs/obs-output-strong-ref.c.h, renamed oracle_*, against the Rust
  * exports, over the real private layout.
  *
- * obs_output_destroy() and obs_weak_output_release() are external to this
- * unit: both the original body and the production adapter
- * (libobs/obs-output-strong-ref-fields.c.h, compiled here under its own
- * names) call them through traced seams, so C and Rust are compared on the
- * calls they make and their order. Promotion goes through the real
+ * The destroy is recorded with the counts it sees, which shows that it runs
+ * between the strong and the weak release on both sides. Promotion goes through the real
  * obs_weak_output_get_output() on both sides. Signed count overflow is C
  * undefined behaviour and excluded, as is a release without strong
  * ownership. */
@@ -28,52 +25,26 @@ static void output_strong_ref_destroy(obs_output_t *output);
 #undef obs_output_get_ref
 #undef obs_output_release
 
-#include "output-strong-ref-fields.inc"
 #undef obs_weak_output_release
 
 typedef void (*release_fn)(obs_output_t *);
 typedef obs_output_t *(*get_ref_fn)(obs_output_t *);
 
-struct output_strong_ref_seams {
-	void (*destroy)(obs_output_t *output, void *param);
-	void (*weak_release)(obs_weak_output_t *weak, void *param);
-	void *param;
-};
-
+struct output_strong_ref_fixture;
 #ifdef _MSC_VER
-static __declspec(thread) struct output_strong_ref_seams *output_strong_ref_current;
-static __declspec(thread) struct output_strong_ref_seams output_strong_ref_storage;
+static __declspec(thread) struct output_strong_ref_fixture *output_strong_ref_current;
 #else
-static _Thread_local struct output_strong_ref_seams *output_strong_ref_current;
-static _Thread_local struct output_strong_ref_seams output_strong_ref_storage;
+static _Thread_local struct output_strong_ref_fixture *output_strong_ref_current;
 #endif
-
-/* Test-only seams, never linked into libobs. */
-static void output_strong_ref_destroy(obs_output_t *output)
-{
-	struct output_strong_ref_seams *seams = output_strong_ref_current;
-	if (seams)
-		seams->destroy(output, seams->param);
-}
-
-static void output_strong_ref_weak_release(obs_weak_output_t *weak)
-{
-	struct output_strong_ref_seams *seams = output_strong_ref_current;
-	if (seams)
-		seams->weak_release(weak, seams->param);
-}
 
 struct output_strong_ref_observation {
 	long returned; /* 0 NULL, 1 this fixture's output, 2 something else */
 	long refs;
 	long weak_refs;
 	long destroys;
-	long weak_releases;
-	long order; /* base 3: 1 destroy, 2 weak release, in call order */
 	long refs_at_destroy;
 	long weak_refs_at_destroy;
 	bool destroy_identity;
-	bool weak_identity;
 	bool output_unchanged;
 };
 
@@ -84,33 +55,36 @@ struct output_strong_ref_fixture {
 	struct output_strong_ref_observation observation;
 };
 
-static void observation_destroy(obs_output_t *output, void *param)
+/* Test-only, never linked into libobs. The original reaches it as
+ * obs_output_destroy(), the Rust export as the context's stored destroy. */
+static void output_strong_ref_destroy(obs_output_t *output)
 {
-	struct output_strong_ref_fixture *fixture = param;
+	struct output_strong_ref_fixture *fixture = output_strong_ref_current;
 	struct output_strong_ref_observation *o = &fixture->observation;
 	o->destroys += 1;
-	o->order = o->order * 3 + 1;
 	o->destroy_identity = o->destroy_identity && output == &fixture->output;
 	o->refs_at_destroy = fixture->control.ref.refs;
 	o->weak_refs_at_destroy = fixture->control.ref.weak_refs;
 }
 
-static void observation_weak_release(obs_weak_output_t *weak, void *param)
+static void output_strong_ref_stored_destroy(void *output)
 {
-	struct output_strong_ref_fixture *fixture = param;
-	struct output_strong_ref_observation *o = &fixture->observation;
-	o->weak_releases += 1;
-	o->order = o->order * 3 + 2;
-	o->weak_identity = o->weak_identity && weak == &fixture->control;
+	output_strong_ref_destroy(output);
+}
+
+/* The original's weak release: the step on the count. The fixture's extra weak
+ * owner keeps it from being the last, so the stack control is never freed. */
+static void output_strong_ref_weak_release(obs_weak_output_t *weak)
+{
+	obs_weak_ref_release(&weak->ref);
 }
 
 static bool observation_equal(const struct output_strong_ref_observation *a,
 			      const struct output_strong_ref_observation *b)
 {
 	return a->returned == b->returned && a->refs == b->refs && a->weak_refs == b->weak_refs &&
-	       a->destroys == b->destroys && a->weak_releases == b->weak_releases && a->order == b->order &&
-	       a->refs_at_destroy == b->refs_at_destroy && a->weak_refs_at_destroy == b->weak_refs_at_destroy &&
-	       a->destroy_identity == b->destroy_identity && a->weak_identity == b->weak_identity &&
+	       a->destroys == b->destroys && a->refs_at_destroy == b->refs_at_destroy &&
+	       a->weak_refs_at_destroy == b->weak_refs_at_destroy && a->destroy_identity == b->destroy_identity &&
 	       a->output_unchanged == b->output_unchanged;
 }
 
@@ -145,8 +119,8 @@ static obs_output_t *mutant_get_ref(obs_output_t *output, unsigned mutant)
 }
 
 /* Run one operation on both sides over identical fixtures and compare the
- * returned pointer's identity, both counts, the destroy and weak-release
- * calls, their order and the counts destroy saw, and the untouched output.
+ * returned pointer's identity, both counts, the destroys and the counts they
+ * saw, and the untouched output.
  * Side 0 is the original (or a mutant of it), side 1 the Rust export. */
 bool oracle_output_strong_ref_probe(unsigned operation, unsigned mutant, long refs, long weak_refs, bool null_argument,
 				    release_fn release, get_ref_fn get_ref);
@@ -160,16 +134,14 @@ bool oracle_output_strong_ref_probe(unsigned operation, unsigned mutant, long re
 		struct output_strong_ref_fixture fixture;
 		memset(&fixture, 0, sizeof(fixture));
 		fixture.control.ref.refs = refs;
-		fixture.control.ref.weak_refs = weak_refs;
+		/* One more than the case's: an owner that outlives the release. */
+		fixture.control.ref.weak_refs = weak_refs + 1;
 		fixture.control.output = &fixture.output;
 		fixture.output.context.control = (struct obs_weak_object *)&fixture.control;
+		fixture.output.context.destroy = output_strong_ref_stored_destroy;
 		memcpy(&fixture.before, &fixture.output, sizeof(fixture.before));
 		fixture.observation.destroy_identity = true;
-		fixture.observation.weak_identity = true;
-		output_strong_ref_storage.destroy = observation_destroy;
-		output_strong_ref_storage.weak_release = observation_weak_release;
-		output_strong_ref_storage.param = &fixture;
-		output_strong_ref_current = &output_strong_ref_storage;
+		output_strong_ref_current = &fixture;
 		obs_output_t *argument = null_argument ? NULL : &fixture.output;
 		obs_output_t *result = NULL;
 		if (operation == 0) {

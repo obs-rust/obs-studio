@@ -656,6 +656,7 @@ version = "0.1.0"
 name = "obs-encoder"
 version = "0.1.0"
 dependencies = [
+ "obs-core",
  "obs-util",
 ]
 
@@ -814,6 +815,7 @@ dependencies = [
 name = "obs-output"
 version = "0.1.0"
 dependencies = [
+ "obs-core",
  "obs-media-io",
  "obs-util",
 ]

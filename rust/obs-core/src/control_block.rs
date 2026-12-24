@@ -9,7 +9,21 @@
 //!
 //! The counts stay in `struct obs_weak_ref`, as atomics in place: C tests
 //! write them on live objects, so a copy in Rust would go stale.
+use core::mem::{align_of, offset_of, size_of};
+use obs_util::ffi::tsan;
 use obs_util::platform::{CLong, CLongAtomic};
+use std::sync::atomic::Ordering::SeqCst;
+
+/// One `SeqCst` step on a count, told to ThreadSanitizer as the
+/// acquire-release that the C `os_atomic_*` on the same count gave it
+/// (#5874). The tsan pass does not instrument Rust (#3507): without this, the
+/// last release's destroy races every earlier owner's accesses.
+fn counted<R>(count: &CLongAtomic, op: impl FnOnce(&CLongAtomic) -> R) -> R {
+    tsan::release(count);
+    let result = op(count);
+    tsan::acquire(count);
+    result
+}
 
 /// `struct obs_weak_ref`.
 #[repr(C)]
@@ -19,6 +33,15 @@ pub struct Counts {
 }
 
 impl Counts {
+    /// Size and alignment, then the offsets of the strong and the weak count,
+    /// for the layout test.
+    pub const LAYOUT: [usize; 4] = [
+        size_of::<Self>(),
+        align_of::<Self>(),
+        offset_of!(Self, refs),
+        offset_of!(Self, weak_refs),
+    ];
+
     pub const fn new(refs: CLong, weak_refs: CLong) -> Self {
         Self {
             refs: CLongAtomic::new(refs),
@@ -28,46 +51,51 @@ impl Counts {
 
     /// Both counts as stored, strong first.
     pub fn load(&self) -> (CLong, CLong) {
-        todo!("#7689")
+        (self.refs.load(SeqCst), self.weak_refs.load(SeqCst))
     }
 
     /// One more strong reference for a caller that already holds one.
     pub fn addref(&self) {
-        todo!("#7689")
+        counted(&self.refs, |refs| refs.fetch_add(1, SeqCst));
     }
 
     /// A new strong reference, unless the last one is gone.
     pub fn try_upgrade(&self) -> bool {
-        todo!("#7689")
+        counted(&self.refs, |refs| {
+            refs.try_update(SeqCst, SeqCst, |owners| {
+                (owners >= 0).then(|| owners.wrapping_add(1))
+            })
+            .is_ok()
+        })
     }
 
     /// Give back a strong reference: true for the last one, whose caller must
     /// destroy the object.
     pub fn release(&self) -> bool {
-        todo!("#7689")
+        counted(&self.refs, |refs| refs.fetch_sub(1, SeqCst)) == 0
     }
 
     /// One more weak reference.
     pub fn weak_addref(&self) {
-        todo!("#7689")
+        counted(&self.weak_refs, |refs| refs.fetch_add(1, SeqCst));
     }
 
     /// Give back a weak reference: true for the last one, whose caller must
     /// free the block.
     pub fn weak_release(&self) -> bool {
-        todo!("#7689")
+        counted(&self.weak_refs, |refs| refs.fetch_sub(1, SeqCst)) == 0
     }
 
     /// Whether the last strong reference is gone.
     pub fn expired(&self) -> bool {
-        todo!("#7689")
+        self.refs.load(SeqCst) < 0
     }
 }
 
 /// Whether the object a block names is `object`. Neither is read, so both may
 /// be gone; NULL is no object.
-pub fn references(_named: Option<usize>, _object: usize) -> bool {
-    todo!("#7689")
+pub fn references(named: Option<usize>, object: usize) -> bool {
+    object != 0 && named == Some(object)
 }
 
 /// What a release does when the core is shut down.
@@ -99,6 +127,21 @@ pub trait Object {
 
 /// Give back one strong reference. The last one destroys the object and then
 /// gives back the object's own weak reference.
-pub fn release<O: Object>(_object: &mut O, _check: CoreCheck) {
-    todo!("#7689")
+pub fn release<O: Object>(object: &mut O, check: CoreCheck) {
+    match check {
+        CoreCheck::BeforeNull if !object.core_alive() => return object.warn_shutdown(),
+        _ if object.is_null() => return,
+        CoreCheck::AfterNull if !object.core_alive() => return object.warn_shutdown(),
+        _ => {}
+    }
+    // Read before the destroy, which may free the object.
+    let Some(control) = object.control() else {
+        return;
+    };
+    if object.counts(control).release() {
+        object.destroy();
+        if object.counts(control).weak_release() {
+            object.free(control);
+        }
+    }
 }

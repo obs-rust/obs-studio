@@ -274,6 +274,9 @@ impl Object for Handle<'_> {
 fn an_upgrade_never_wins_against_the_last_release() {
     const UPGRADERS: usize = 3;
     const ROUNDS: usize = 4000;
+    // A lost update leaves a count that never ends: without a bound the test
+    // would hang instead of failing.
+    const ATTEMPTS: usize = 10_000;
     // Each upgrader holds a weak reference, besides the object's own.
     let rounds: Vec<Shared> = (0..ROUNDS)
         .map(|_| Shared {
@@ -290,7 +293,10 @@ fn an_upgrade_never_wins_against_the_last_release() {
             scope.spawn(|| {
                 for shared in &rounds {
                     start.wait();
-                    while shared.counts.try_upgrade() {
+                    for _ in 0..ATTEMPTS {
+                        if !shared.counts.try_upgrade() {
+                            break;
+                        }
                         // Counted, not asserted: a panic here would leave the
                         // other threads waiting at the barrier.
                         if shared.destroyed.load(SeqCst) {

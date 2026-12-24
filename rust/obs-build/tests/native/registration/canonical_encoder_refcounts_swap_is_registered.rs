@@ -4,7 +4,7 @@ const ORIGINAL: &str = "libobs/obs-encoder-refcounts.c.h";
 const FIELDS: &str = "libobs/obs-encoder-refcounts-fields.c.h";
 
 /// The extracted group keeps the original for the C reference, the hybrid
-/// group compiles only the private adapter, and the three shims are exported.
+/// group compiles neither it nor its old adapter, and the three shims are exported.
 #[test]
 fn canonical_encoder_refcounts_swap_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -17,7 +17,9 @@ fn canonical_encoder_refcounts_swap_is_registered() {
     assert!(group.contains(&format!("#include \"{ORIGINAL}\"")));
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-output+.h.c")).unwrap();
     assert!(!hybrid.contains(&format!("#include \"{ORIGINAL}\"")));
-    assert!(hybrid.contains(&format!("#include \"{FIELDS}\"")));
+    // The shared control block (#7689) needs no adapter of this unit; only the
+    // standalone test support below still compiles it.
+    assert!(!hybrid.contains(&format!("#include \"{FIELDS}\"")));
     let live = fs::read_to_string(root.join("libobs/obs-encoder.c.h")).unwrap();
     assert!(!live.contains("void obs_encoder_release("));
     assert!(!live.contains("obs_encoder_t *obs_encoder_get_ref("));

@@ -17,12 +17,9 @@
 
 #include "libobs/build/libobs.pch.h"
 
-#define get_weak(service) ((obs_weak_service_t *)service->context.control)
-
 /* The service's lifecycle, references, module lookup and activation moved
  * to obs-service-getters.c (#1920). These are the steps they take on struct
- * obs_service, its context and its reference counts, which stay here with
- * the struct; the Rust port (obs-output's service module) calls the same
+ * obs_service and its context, which stay here with the struct; the Rust port (obs-output's service module) calls the same
  * ones. Hidden. */
 /* A zeroed service with its context set up, or NULL (freed) if that fails. */
 obs_service_t *obs_service_context_new(const char *name, obs_data_t *settings, obs_data_t *hotkey_data, bool private)
@@ -62,9 +59,6 @@ void obs_service_context_free(obs_service_t *service)
 		bfree((void *)(uintptr_t)service->info.id);
 	bfree(service);
 }
-
-/* File-local macros: keep them out of the next source of a unity build. */
-#undef get_weak
 
 /* Expose global roots together; Rust selects the enabled/disabled list.
  * Module storage remains owned and synchronized by libobs. Hidden. */

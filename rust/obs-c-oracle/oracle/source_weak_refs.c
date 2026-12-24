@@ -1,5 +1,5 @@
 /* Tier 3: the original source weak reference counting, renamed, over
- * real-header controls, beside the Rust exports and the real adapter. */
+ * real-header controls, beside the Rust exports. */
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,7 +10,6 @@
 #include "source-weak-refs.inc"
 #undef obs_weak_source_addref
 #undef obs_weak_source_release
-#include "source_weak_refs_fields.inc"
 
 /* A bzalloc'd control (what the final release bfrees) over a source; noise
  * fills the source bytes so a stray write shows. */
@@ -56,14 +55,12 @@ void oracle_source_weak_refs_counts(void *handle, long *counts)
 	counts[1] = f->weak->ref.weak_refs;
 }
 
-/* The source bytes and the control's source pointer are untouched, and the
- * adapter returns the control's own weak count. */
+/* The source bytes and the control's source pointer are untouched. */
 bool oracle_source_weak_refs_intact(void *handle);
 bool oracle_source_weak_refs_intact(void *handle)
 {
 	const struct source_weak_refs_fixture *f = handle;
-	return memcmp(f->source_before, f->source, sizeof(*f->source)) == 0 && f->weak->source == f->source &&
-	       obs_weak_source_weak_refs_field(f->weak) == &f->weak->ref.weak_refs;
+	return memcmp(f->source_before, f->source, sizeof(*f->source)) == 0 && f->weak->source == f->source;
 }
 
 void oracle_source_weak_refs_free(void *handle, bool released);
@@ -74,11 +71,4 @@ void oracle_source_weak_refs_free(void *handle, bool released)
 		bfree(f->weak);
 	free(f->source);
 	free(f);
-}
-
-void oracle_source_weak_refs_layout(size_t *layout);
-void oracle_source_weak_refs_layout(size_t *layout)
-{
-	layout[0] = sizeof(long);
-	layout[1] = _Alignof(long);
 }

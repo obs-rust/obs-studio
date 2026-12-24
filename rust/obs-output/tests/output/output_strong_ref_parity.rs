@@ -1,9 +1,8 @@
 //! Tier 3: the original C `obs_output_release()` and `obs_output_get_ref()`
 //! against the Rust exports over identical real-header fixtures. Both sides
-//! call the same traced `obs_output_destroy()` and `obs_weak_output_release()`
-//! seams and the real `obs_weak_output_get_output()`, so the returned output,
-//! the strong and weak counts, the destroy and weak-release calls, their order
-//! and the untouched output must match exactly. Signed count overflow is C
+//! run the same recorded destroy, so the returned output, the strong and weak
+//! counts, the counts the destroy saw and the untouched output must match
+//! exactly. Signed count overflow is C
 //! undefined behaviour and excluded. Three planted mutants of the original
 //! (reversed order, skipped weak release, skipped promotion) must differ.
 

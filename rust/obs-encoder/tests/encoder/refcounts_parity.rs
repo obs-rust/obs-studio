@@ -1,10 +1,10 @@
 //! Tier 3: the original C `obs_encoder_release()`, `obs_encoder_get_ref()` and
 //! `obs_weak_encoder_get_encoder()` against the Rust shims over identical
-//! real-header fixtures. Both sides call the same traced destroy and
-//! weak-release seams, so the returned encoder, the strong and weak counts,
-//! the call order and the untouched encoder must match exactly. Signed count
-//! overflow is C undefined behaviour and excluded. A reversed destroy/weak
-//! order or a skipped strong release fails this test.
+//! real-header fixtures. Both sides run the same recorded destroy, so the
+//! returned encoder, the strong and weak counts, the counts the destroy saw
+//! and the untouched encoder must match exactly. Signed count overflow is C
+//! undefined behaviour and excluded. A reversed destroy/weak order or a
+//! skipped strong release fails this test.
 
 use core::ffi::{c_long, c_void};
 use obs_encoder::ffi::refcounts::{

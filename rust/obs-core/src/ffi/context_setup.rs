@@ -5,8 +5,7 @@
 //! libobs, so the shims stay hidden (`libobs/cmake/rust-hidden.d`). The
 //! private `struct obs_context_data` fields, the zeroing, the mutex calls,
 //! the handlers, the UUID copy and generation, `dup_name()`, the `obs_data`
-//! references, the hotkey release, the list removal, the frees and the
-//! control block stay behind the thin C adapters in
+//! references, the hotkey release, the list removal and the frees stay behind the thin C adapters in
 //! `libobs/obs-context-setup-fields.c.h`; Rust mirrors no C struct layout
 //! and never reads a name, UUID or settings object.
 
@@ -14,6 +13,7 @@ use core::ffi::{c_char, c_void};
 use core::ptr::NonNull;
 
 use crate::context_setup::{self, ObjType, Setup, SetupHost};
+use crate::ffi::control_block::ControlBlock;
 
 /// Opaque `struct obs_context_data`.
 #[repr(C)]
@@ -58,7 +58,7 @@ unsafe extern "C" {
     fn obs_context_setup_free_cached_name(context: Context, index: usize);
     fn obs_context_setup_free_rename_cache(context: Context);
     fn obs_context_setup_clear(context: Context);
-    fn obs_context_setup_create_control(context: Context, object: *mut c_void);
+    fn obs_context_setup_set_control(context: Context, control: *mut ControlBlock);
     fn obs_context_setup_set_destroy(context: Context, destroy: obs_destroy_cb);
 }
 
@@ -151,7 +151,7 @@ impl SetupHost for Live {
         unsafe { obs_context_setup_clear(context.as_ptr()) }
     }
     fn create_control(&mut self, context: Self::Context, object: Self::Object) {
-        unsafe { obs_context_setup_create_control(context.as_ptr(), object) }
+        unsafe { obs_context_setup_set_control(context.as_ptr(), ControlBlock::allocate(object)) }
     }
     fn set_destroy(&mut self, context: Self::Context, destroy: Self::Destroy) {
         unsafe { obs_context_setup_set_destroy(context.as_ptr(), destroy) }

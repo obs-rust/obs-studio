@@ -2,25 +2,13 @@
 
 /* The source and its control stay C-owned. obs-source's Rust
  * obs_source_addref(), obs_source_release(), obs_source_get_ref() and
- * obs_weak_source_get_source() (#5818) borrow the control's strong count and
- * reach the rest through these hidden adapters (no EXPORT). */
+ * obs_weak_source_get_source() (#5818) count on the shared control block
+ * (#7689) and reach the source through these hidden adapters (no EXPORT). */
 
 obs_weak_source_t *obs_source_refs_control(obs_source_t *source);
 obs_weak_source_t *obs_source_refs_control(obs_source_t *source)
 {
 	return (obs_weak_source_t *)source->context.control;
-}
-
-volatile long *obs_weak_source_refs_field(obs_weak_source_t *weak);
-volatile long *obs_weak_source_refs_field(obs_weak_source_t *weak)
-{
-	return &weak->ref.refs;
-}
-
-obs_source_t *obs_weak_source_source_field(const obs_weak_source_t *weak);
-obs_source_t *obs_weak_source_source_field(const obs_weak_source_t *weak)
-{
-	return weak->source;
 }
 
 bool obs_source_refs_core_alive(void);

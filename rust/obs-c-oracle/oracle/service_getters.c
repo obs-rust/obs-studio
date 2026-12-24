@@ -49,8 +49,18 @@
 #define obs_weak_service_weak_addref oracle_traced_weak_service_weak_addref
 #define obs_weak_service_weak_release oracle_traced_weak_service_weak_release
 #define obs_weak_service_free oracle_traced_weak_service_free
+/* Untraced, as before: the originals of oracle/service_weak_acquire.c. */
+#define obs_weak_service_weak_get_ref oracle_obs_weak_service_weak_get_ref
+#define obs_weak_service_target oracle_obs_weak_service_target
 
 #include "obs-service-getters.c.h"
+#undef obs_service_destroy
+/* The Rust export: the destroy that libobs stores in the context. */
+void obs_service_destroy(obs_service_t *service);
+static void stored_service_destroy(void *service)
+{
+	obs_service_destroy(service);
+}
 
 #include <stddef.h>
 #include <stdint.h>
@@ -138,7 +148,8 @@ void obs_service_set_owner(obs_service_t *service, const char *id)
 	service->context.owner = obs_service_get_module(id);
 }
 
-/* obs_context_init_control()'s control object, then the insert. */
+/* obs_context_init_control()'s control object and stored destroy, which only
+ * the Rust release reads, then the insert. */
 void obs_service_context_insert(obs_service_t *service)
 {
 	trace_ev("insert", service);
@@ -147,6 +158,7 @@ void obs_service_context_insert(obs_service_t *service)
 	struct obs_weak_service *control = bzalloc(sizeof(*control));
 	control->service = service;
 	service->context.control = (obs_weak_object_t *)control;
+	service->context.destroy = stored_service_destroy;
 }
 
 void obs_service_context_remove(obs_service_t *service)

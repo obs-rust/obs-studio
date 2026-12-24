@@ -17,6 +17,9 @@
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr;
 
+use obs_core::control_block::CoreCheck;
+use obs_core::ffi::control_block;
+
 use crate::service::{self, Callbacks, Host, NullLog, Service, Type};
 
 /// `struct obs_service_resolution` (`obs-service.h`).
@@ -666,13 +669,6 @@ unsafe extern "C" {
     fn obs_service_has_output(service: *const c_void) -> bool;
     fn obs_service_clear_output(service: *mut c_void);
     fn obs_service_detach_from_output(service: *mut c_void);
-    fn obs_service_get_control(service: *const c_void) -> *mut c_void;
-    fn obs_weak_service_strong_release(weak: *mut c_void) -> bool;
-    fn obs_weak_service_weak_addref(weak: *mut c_void);
-    fn obs_weak_service_weak_release(weak: *mut c_void) -> bool;
-    fn obs_weak_service_weak_get_ref(weak: *mut c_void) -> bool;
-    fn obs_weak_service_target(weak: *const c_void) -> *mut c_void;
-    fn obs_weak_service_free(weak: *mut c_void);
 }
 
 /// libobs' services, contexts and weak refs.
@@ -697,7 +693,6 @@ unsafe fn table<'a>(service: *mut c_void) -> &'a ObsServiceInfo {
 // the C's order.
 impl service::Lifecycle for CLifecycle {
     type Svc = *mut c_void;
-    type Weak = *mut c_void;
     type Output = *mut c_void;
     type Info = *const ObsServiceInfo;
     type Str = *const c_char;
@@ -792,27 +787,6 @@ impl service::Lifecycle for CLifecycle {
         unsafe { table(service) }
             .initialize
             .map(|f| unsafe { f(obs_service_get_plugin_data(service), output) })
-    }
-    fn control(&self, service: *mut c_void) -> *mut c_void {
-        unsafe { obs_service_get_control(service) }
-    }
-    fn ref_release(&self, weak: *mut c_void) -> bool {
-        unsafe { obs_weak_service_strong_release(weak) }
-    }
-    fn weak_addref(&self, weak: *mut c_void) {
-        unsafe { obs_weak_service_weak_addref(weak) }
-    }
-    fn weak_release(&self, weak: *mut c_void) -> bool {
-        unsafe { obs_weak_service_weak_release(weak) }
-    }
-    fn weak_get_ref(&self, weak: *mut c_void) -> bool {
-        unsafe { obs_weak_service_weak_get_ref(weak) }
-    }
-    fn weak_target(&self, weak: *mut c_void) -> *mut c_void {
-        unsafe { obs_weak_service_target(weak) }
-    }
-    fn weak_free(&self, weak: *mut c_void) {
-        unsafe { obs_weak_service_free(weak) }
     }
     fn log_not_found(&self, id: *const c_char) {
         unsafe { blog(LOG_ERROR, c"Service '%s' not found".as_ptr(), id) }
@@ -968,7 +942,8 @@ pub unsafe extern "C" fn obs_service_initialize(service: *mut c_void, output: *m
 /// `service` is NULL or a live `obs_service_t` the caller holds a ref to.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_service_release(service: *mut c_void) {
-    service::release(&CLifecycle, non_null(service));
+    // SAFETY: inherited contract. Without a core check there is no warning.
+    unsafe { control_block::release(service, CoreCheck::None, c"") }
 }
 
 /// Same contract as C `obs_weak_service_addref`.
@@ -978,7 +953,8 @@ pub unsafe extern "C" fn obs_service_release(service: *mut c_void) {
 /// `weak` is NULL or a live `obs_weak_service_t`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_weak_service_addref(weak: *mut c_void) {
-    service::weak_addref(&CLifecycle, non_null(weak));
+    // SAFETY: inherited contract.
+    unsafe { control_block::weak_addref(weak.cast()) }
 }
 
 /// Same contract as C `obs_weak_service_release`.
@@ -988,7 +964,8 @@ pub unsafe extern "C" fn obs_weak_service_addref(weak: *mut c_void) {
 /// `weak` is NULL or a live `obs_weak_service_t` the caller holds.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_weak_service_release(weak: *mut c_void) {
-    service::weak_release(&CLifecycle, non_null(weak));
+    // SAFETY: inherited contract.
+    unsafe { control_block::weak_release(weak.cast()) }
 }
 
 /// Same contract as C `obs_service_get_ref`.
@@ -998,7 +975,8 @@ pub unsafe extern "C" fn obs_weak_service_release(weak: *mut c_void) {
 /// `service` is NULL or a live `obs_service_t`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_service_get_ref(service: *mut c_void) -> *mut c_void {
-    service::get_ref(&CLifecycle, non_null(service)).unwrap_or(ptr::null_mut())
+    // SAFETY: inherited contract.
+    unsafe { control_block::get_ref(service) }
 }
 
 /// Same contract as C `obs_service_get_weak_service`.
@@ -1008,7 +986,8 @@ pub unsafe extern "C" fn obs_service_get_ref(service: *mut c_void) -> *mut c_voi
 /// `service` is NULL or a live `obs_service_t`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_service_get_weak_service(service: *mut c_void) -> *mut c_void {
-    service::get_weak_service(&CLifecycle, non_null(service)).unwrap_or(ptr::null_mut())
+    // SAFETY: inherited contract.
+    unsafe { control_block::get_weak(service) }.cast()
 }
 
 /// Same contract as C `obs_weak_service_get_service`.
@@ -1018,7 +997,8 @@ pub unsafe extern "C" fn obs_service_get_weak_service(service: *mut c_void) -> *
 /// `weak` is NULL or a live `obs_weak_service_t`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_weak_service_get_service(weak: *mut c_void) -> *mut c_void {
-    service::weak_get_service(&CLifecycle, non_null(weak)).unwrap_or(ptr::null_mut())
+    // SAFETY: inherited contract.
+    unsafe { control_block::upgrade(weak.cast()) }
 }
 
 /// Same contract as C `obs_weak_service_references_service`.
@@ -1031,5 +1011,6 @@ pub unsafe extern "C" fn obs_weak_service_references_service(
     weak: *mut c_void,
     service: *mut c_void,
 ) -> bool {
-    service::weak_references(&CLifecycle, non_null(weak), non_null(service))
+    // SAFETY: inherited contract.
+    unsafe { control_block::names(weak.cast(), service) }
 }

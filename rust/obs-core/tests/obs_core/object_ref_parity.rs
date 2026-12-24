@@ -1,18 +1,11 @@
 //! Tier 3 over the original C, including the original generic weak helpers.
 //! No intentional differences. Excludes signed overflow and release without
 //! strong ownership/control. Globals/logging/allocation probes re-exec in isolation.
-use core::{
-    ffi::{c_long, c_void},
-    mem::{align_of, offset_of, size_of},
-};
-use obs_core::ffi::{
-    canvas_ref::WeakRef,
-    object_ref::{WeakObject, obs_object_get_ref, obs_object_release},
-};
+use core::ffi::{c_long, c_void};
+use obs_core::ffi::object_ref::{obs_object_get_ref, obs_object_release};
 use proptest::test_runner::{Config, TestRunner};
 
 unsafe extern "C" {
-    fn oracle_object_ref_layout(layout: *mut usize);
     fn oracle_object_ref_probe(
         operation: u32,
         flags: u32,
@@ -23,26 +16,6 @@ unsafe extern "C" {
         release: unsafe extern "C" fn(*mut c_void),
     ) -> bool;
     fn oracle_object_ref_final_free(kind: u32, release: unsafe extern "C" fn(*mut c_void)) -> bool;
-}
-
-#[test]
-fn real_header_layout() {
-    let mut layout = [0; 8];
-    // SAFETY: the oracle writes exactly eight native size/alignment/offset values.
-    unsafe { oracle_object_ref_layout(layout.as_mut_ptr()) };
-    assert_eq!(
-        layout,
-        [
-            size_of::<WeakRef>(),
-            align_of::<WeakRef>(),
-            offset_of!(WeakRef, refs),
-            offset_of!(WeakRef, weak_refs),
-            size_of::<WeakObject>(),
-            align_of::<WeakObject>(),
-            offset_of!(WeakObject, counts),
-            offset_of!(WeakObject, object),
-        ]
-    );
 }
 
 fn check(operation: u32, flags: u32, kind: u32, refs: c_long, weak: c_long) {

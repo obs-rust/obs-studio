@@ -1,9 +1,7 @@
 //! Original-C parity for bounded, defined reference-count operations.
 //! Signed overflow at LONG_MAX is outside the C-defined domain.
 use core::ffi::{c_long, c_void};
-use core::mem::{align_of, offset_of, size_of};
 use obs_core::ffi::weak_object_refs::*;
-use obs_util::platform::CLongAtomic;
 use proptest::prelude::*;
 
 unsafe extern "C" {
@@ -12,8 +10,6 @@ unsafe extern "C" {
     fn oracle_weak_object_refs_object(handle: *mut c_void) -> *mut c_void;
     fn oracle_weak_object_refs_counts(handle: *mut c_void, counts: *mut c_long);
     fn oracle_weak_object_refs_free(handle: *mut c_void, released: bool);
-    fn oracle_weak_object_refs_layout(layout: *mut usize);
-    fn oracle_weak_object_refs_addresses(handle: *mut c_void) -> bool;
     fn oracle_obs_weak_object_addref(weak: *mut c_void);
     fn oracle_obs_weak_object_release(weak: *mut c_void);
     fn oracle_obs_object_get_weak_object(object: *mut c_void) -> *mut c_void;
@@ -42,31 +38,11 @@ impl Drop for Fixture {
     }
 }
 
-#[test]
-fn real_header_layout() {
-    let mut layout = [0; 7];
-    // SAFETY: oracle writes exactly seven entries.
-    unsafe { oracle_weak_object_refs_layout(layout.as_mut_ptr()) };
-    assert_eq!(
-        layout,
-        [
-            size_of::<Fields>(),
-            align_of::<Fields>(),
-            offset_of!(Fields, refs),
-            offset_of!(Fields, weak_refs),
-            offset_of!(Fields, object),
-            size_of::<CLongAtomic>(),
-            align_of::<CLongAtomic>()
-        ]
-    );
-}
-
 fn check(refs: c_long, weak_count: c_long, ops: &[u8]) {
     let mut rust = Fixture::new(refs, weak_count);
     let mut c = Fixture::new(refs, weak_count);
     // SAFETY: both fixtures stay alive; operations stop before any freed handle is reused.
     unsafe {
-        assert!(oracle_weak_object_refs_addresses(rust.handle));
         let rw = oracle_weak_object_refs_weak(rust.handle);
         let cw = oracle_weak_object_refs_weak(c.handle);
         let ro = oracle_weak_object_refs_object(rust.handle);
@@ -119,7 +95,6 @@ fn check(refs: c_long, weak_count: c_long, ops: &[u8]) {
             oracle_weak_object_refs_counts(rust.handle, rc.as_mut_ptr());
             oracle_weak_object_refs_counts(c.handle, cc.as_mut_ptr());
             assert_eq!(rc, cc);
-            assert!(oracle_weak_object_refs_addresses(rust.handle));
         }
     }
 }

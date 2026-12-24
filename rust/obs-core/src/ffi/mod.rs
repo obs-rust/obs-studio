@@ -42,6 +42,7 @@ pub mod context_setname;
 pub mod context_setup;
 pub mod context_table_names;
 pub mod context_uuid;
+pub mod control_block;
 pub mod core_cmdline_getter;
 pub mod core_frame_interval;
 pub mod core_initialized;

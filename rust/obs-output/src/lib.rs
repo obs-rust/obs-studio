@@ -274,8 +274,6 @@ pub mod service_context_getters;
 pub mod service_find;
 pub mod service_module_lookup;
 pub mod service_state;
-pub mod service_weak_acquire;
-pub mod service_weak_release;
 pub mod stop_stats;
 pub mod video_checks;
 pub mod video_conversion;
@@ -287,8 +285,6 @@ pub use delay::{
     Decision, DelayOutput, Entry, NS_PER_SEC, NullLog, OBS_OUTPUT_DELAY_PRESERVE,
     OBS_OUTPUT_ENCODED, SET_DELAY, Signal, active_delay_secs, pop_decision,
 };
-
-pub mod weak_encoder_identity;
 
 pub mod output_total_bytes;
 pub mod output_total_frames;
@@ -318,8 +314,6 @@ pub mod output_stop_entry;
 pub mod output_pause_entry;
 pub mod output_start_entry;
 
-pub mod output_weak_lifetime;
-
 pub mod output_can_begin_data_capture;
 
 pub mod output_actual_stop;
@@ -340,7 +334,6 @@ pub mod output_encoder_setters;
 
 pub mod output_set_preferred_size2;
 pub mod output_set_service;
-pub mod output_strong_ref;
 pub mod output_update;
 
 pub mod service_handler_getters;
