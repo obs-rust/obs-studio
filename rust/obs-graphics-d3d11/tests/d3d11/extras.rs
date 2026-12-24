@@ -833,37 +833,41 @@ fn duplicator_live_device_basics() {
 /// The bad-driver `true` branch is covered by the Tier 1 state-machine tests.
 #[test]
 fn nv12_probe_keeps_formats_on_healthy_device() {
-    isolated(module_path!(), "nv12_probe_keeps_formats_on_healthy_device", || {
-        let exports = Exports::load(dll::load());
-        let allocs_before = live_allocs();
-        let Some(device) = create_device(&exports) else {
-            return;
-        };
-        // SAFETY: `device` is live until destroyed below; the accessors and
-        // destroy return plain scalars and tolerate the handle.
-        unsafe {
-            let nv12 = (exports.nv12_available)(device);
-            let p010 = (exports.p010_available)(device);
-            assert!(
-                !p010 || nv12,
-                "P010 availability requires NV12 availability"
-            );
+    isolated(
+        module_path!(),
+        "nv12_probe_keeps_formats_on_healthy_device",
+        || {
+            let exports = Exports::load(dll::load());
+            let allocs_before = live_allocs();
+            let Some(device) = create_device(&exports) else {
+                return;
+            };
+            // SAFETY: `device` is live until destroyed below; the accessors and
+            // destroy return plain scalars and tolerate the handle.
+            unsafe {
+                let nv12 = (exports.nv12_available)(device);
+                let p010 = (exports.p010_available)(device);
+                assert!(
+                    !p010 || nv12,
+                    "P010 availability requires NV12 availability"
+                );
+                assert_eq!(
+                    (exports.nv12_available)(device),
+                    nv12,
+                    "nv12 flag is stable"
+                );
+                assert_eq!(
+                    (exports.p010_available)(device),
+                    p010,
+                    "p010 flag is stable"
+                );
+                (exports.destroy)(device);
+            }
             assert_eq!(
-                (exports.nv12_available)(device),
-                nv12,
-                "nv12 flag is stable"
+                live_allocs(),
+                allocs_before,
+                "device create/destroy with the NV12 probe leaked libobs allocations"
             );
-            assert_eq!(
-                (exports.p010_available)(device),
-                p010,
-                "p010 flag is stable"
-            );
-            (exports.destroy)(device);
-        }
-        assert_eq!(
-            live_allocs(),
-            allocs_before,
-            "device create/destroy with the NV12 probe leaked libobs allocations"
-        );
-    });
+        },
+    );
 }

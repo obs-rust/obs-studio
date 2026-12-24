@@ -5165,8 +5165,8 @@ mod extras_pure;
 mod probe_pure;
 
 use debug_pure as dbg;
-use probe_pure as pp;
 use extras_pure as ep;
+use probe_pure as pp;
 use rebuild_pure as rb;
 use timers_pure as tm;
 use voltexture_pure as vp;
@@ -6977,7 +6977,9 @@ fn probe_draw_env(env: &mut DrawEnv<'_>) -> DrawSnapshot {
             });
         },
     );
-    env.seen.take().expect("the draw callback records a snapshot")
+    env.seen
+        .take()
+        .expect("the draw callback records a snapshot")
 }
 
 fn probe_draw(state: &mut sc::PipelineState, ctx: &mut FakeDrawContext) -> DrawSnapshot {
@@ -7167,7 +7169,8 @@ impl FakeProbeDevice {
             return;
         }
         self.ctx_om_render_target = self.cur_render_target;
-        self.pipeline.set_bound_render_target(self.cur_render_target);
+        self.pipeline
+            .set_bound_render_target(self.cur_render_target);
         self.cur_framebuffer_invalidate = false;
     }
 
@@ -7387,18 +7390,12 @@ fn nv12_probe_log_formats_are_verbatim() {
         "HasBadNV12Output failed: Could not map surface (Device Removed Reason: 887A0006)"
     );
 
-    assert_eq!(
-        pp::ErrorLogKind::Hr.format(),
-        pp::LOG_HAS_BAD_NV12_HR
-    );
+    assert_eq!(pp::ErrorLogKind::Hr.format(), pp::LOG_HAS_BAD_NV12_HR);
     assert_eq!(
         pp::ErrorLogKind::HrWithRemovedReason.format(),
         pp::LOG_HAS_BAD_NV12_HR_REMOVED
     );
-    assert_eq!(
-        pp::ErrorLogKind::Str.format(),
-        pp::LOG_HAS_BAD_NV12_STR
-    );
+    assert_eq!(pp::ErrorLogKind::Str.format(), pp::LOG_HAS_BAD_NV12_STR);
     assert_eq!(
         pp::ErrorLogKind::StrWithRemovedReason.format(),
         pp::LOG_HAS_BAD_NV12_STR_REMOVED
