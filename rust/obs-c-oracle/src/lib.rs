@@ -149,6 +149,8 @@ pub mod nix_hotkey_state;
 pub mod nix_inhibit;
 pub mod nix_log_rules;
 pub mod nix_system_info;
+#[cfg(target_os = "linux")]
+pub mod nix_system_log;
 pub mod nix_wayland_key_names;
 pub mod nix_wayland_keys;
 pub mod nix_wayland_seats;

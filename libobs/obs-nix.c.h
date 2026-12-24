@@ -60,6 +60,24 @@ char *find_libobs_data_file(const char *file)
 	return NULL;
 }
 
+#if defined(__FreeBSD__)
+/* The memory of the startup log, for its Rust port (rust/obs-core,
+ * nix_system_log): only libsysinfo's own header describes this struct. */
+bool obs_nix_memory_info(uint64_t *total, uint64_t *available, uint64_t *buffer, uint32_t *unit);
+bool obs_nix_memory_info(uint64_t *total, uint64_t *available, uint64_t *buffer, uint32_t *unit)
+{
+	struct sysinfo info;
+	if (sysinfo(&info) < 0)
+		return false;
+
+	*total = (uint64_t)info.totalram;
+	*available = (uint64_t)info.freeram;
+	*buffer = (uint64_t)info.bufferram;
+	*unit = info.mem_unit;
+	return true;
+}
+#endif
+
 /* A headless host has no compositor to supply keyboard events.  Keep the
  * hotkey API usable without opening X11 or dereferencing a null wl_display. */
 static bool headless_hotkeys_init(struct obs_core_hotkeys *hotkeys)

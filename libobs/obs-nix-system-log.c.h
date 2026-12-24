@@ -16,10 +16,12 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ******************************************************************************/
 
-#include "libobs/build/libobs-nix.pch.h"
+#include "libobs/build/libobs-ported-nix-system-log.pch.h"
 
 /* log_system_info(), the system information of obs_startup()'s log on Linux
- * and the BSDs, moved from obs-nix.c.h. obs.c.h declares it at its call. */
+ * and the BSDs, moved from obs-nix.c.h. obs.c.h declares it at its call.
+ * Ported to rust/obs-core (nix_system_log): the hybrid libobs drops this
+ * file. */
 
 static void log_processor_cores(void)
 {

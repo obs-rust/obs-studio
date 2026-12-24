@@ -231,6 +231,7 @@ mod nix_system_info;
 mod nix_system_info_parity;
 mod nix_system_log;
 mod nix_system_log_fake;
+mod nix_system_log_parity;
 mod object_data;
 mod object_data_parity;
 mod object_id;

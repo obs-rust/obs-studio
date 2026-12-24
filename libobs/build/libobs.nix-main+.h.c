@@ -2,5 +2,4 @@
 
 #include "libobs/build/libobs-nix.pch.h"
 
-#include "libobs/obs-nix-system-log.c.h"
 #include "libobs/obs-nix.c.h"
