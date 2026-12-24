@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_noise_suppress_backend": {
+      "sources": [
+        "test/cmocka/test_noise_suppress_backend.c"
+      ],
+      "requires": "OS_LINUX",
+      "includes": [
+        ".",
+        "plugins/obs-filters/rnnoise/include"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "m"
+      ],
+      "watch_inputs": [
+        "plugins/obs-filters/noise-suppress-filter.c.h",
+        "plugins/obs-filters/build/obs-filters-noise-suppress.pch.h"
+      ]
+    }
+  },
+  "tests": {
+    "test_noise_suppress_backend": {
+      "target": "test_noise_suppress_backend",
+      "requires": "OS_LINUX"
+    }
+  }
+}
