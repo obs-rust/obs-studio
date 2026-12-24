@@ -29,6 +29,8 @@ enum {
 	PW_AUDIO_CHUNK_FRAMES = 512,
 	PW_AUDIO_DEFAULT_QUANTUM = 128,
 	PW_AUDIO_DEFAULT_RATE = 48000,
+	/* PipeWire's default.clock.quantum-limit */
+	PW_AUDIO_MAX_SERVER_QUANTUM = 8192,
 };
 
 static enum speaker_layout pw_audio_channels_to_speakers(uint32_t channels)
@@ -118,16 +120,19 @@ static void pw_capture_on_param_changed(void *userdata, uint32_t id, const struc
 	const int32_t blocks = (info.format == SPA_AUDIO_FORMAT_F32P && ch > 0) ? (int32_t)ch : 1;
 	const int32_t stride = (info.format == SPA_AUDIO_FORMAT_F32P) ? (int32_t)sizeof(float)
 								      : (int32_t)(sizeof(float) * (ch > 0 ? ch : 1u));
-	const int32_t pref_size = (int32_t)cap->quantum * stride;
+	/* The server decides how many frames it hands over at once, not
+	 * cap->quantum. PipeWire 1.6 crashes in its data thread when a capture's
+	 * buffers are smaller than that (#7669). The latency depends on
+	 * PW_KEY_NODE_LATENCY, not on this size. */
 	const int32_t min_size = 32 * stride;
-	const int32_t max_size = 4096 * stride;
+	const int32_t max_size = PW_AUDIO_MAX_SERVER_QUANTUM * stride;
 	const int32_t data_types = (int32_t)((1u << SPA_DATA_MemFd) | (1u << SPA_DATA_MemPtr));
 
 	const struct spa_pod *params[1];
 	params[0] = spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
 					       SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(4, 2, 16),
 					       SPA_PARAM_BUFFERS_blocks, SPA_POD_Int(blocks), SPA_PARAM_BUFFERS_size,
-					       SPA_POD_CHOICE_RANGE_Int(pref_size, min_size, max_size),
+					       SPA_POD_CHOICE_RANGE_Int(max_size, min_size, max_size),
 					       SPA_PARAM_BUFFERS_stride, SPA_POD_Int(stride),
 					       SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(data_types));
 	pw_stream_update_params(cap->stream, params, 1);
