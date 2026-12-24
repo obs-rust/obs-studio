@@ -248,6 +248,81 @@ class SignatureTest(unittest.TestCase):
 
 
 class X86DarlingTest(unittest.TestCase):
+    def test_execute_default_partition_uses_real_tier_exclusions(self):
+        import shlex
+        import tomllib
+
+        tiers = tomllib.loads(artifact.TIERS_MANIFEST.read_text())
+        excluded = {}
+        for section in ("tier2_kvm", "tier3_hosted_macos"):
+            for item in tiers.get(section, {}).get("rust", []):
+                package, name = item["name"].split("::", 1)
+                excluded.setdefault(package, set()).add(name)
+        self.assertTrue(any("swift" in name.lower() for names in excluded.values() for name in names))
+        for target, darling, partition in (
+            ("x86_64-apple-darwin", False, None),
+            ("x86_64-apple-darwin", True, None),
+            ("aarch64-apple-darwin", False, None),
+            ("x86_64-apple-darwin", False, "full"),
+            ("x86_64-apple-darwin", True, "full"),
+        ):
+            with self.subTest(target=target, darling=darling, partition=partition), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                entries = [{"package": package, "env": {}, "args": []} for package in excluded]
+                entries += [{"package": next(iter(excluded)), "kind": kind, "env": {}, "args": ["--fixture"]}
+                            for kind in ("doctest", "qt-contract")]
+                manifest = root / "manifest.json"
+                manifest.write_text(json.dumps({"version": 1, "target": target, "build_root": str(root), "tests": entries}))
+                calls = []
+
+                def resolve(entry, data, source):
+                    return root / (entry.get("kind") or entry["package"]), root, entry["args"]
+
+                def run(cmd, **kwargs):
+                    args = shlex.split(cmd[-1]) if darling else cmd
+                    binary = next(value for value in args if value.startswith(str(root) + "/"))
+                    package = Path(binary).name
+                    calls.append((package, args))
+                    if "--list" in args:
+                        names = sorted(excluded[package] | {"portable::passes"})
+                        return subprocess.CompletedProcess(cmd, 0, stdout="".join(f"{name}: test\n" for name in names))
+                    return subprocess.CompletedProcess(cmd, 0)
+
+                with mock.patch.object(artifact, "validate_inventory"), \
+                        mock.patch.object(artifact, "resolve_entry", side_effect=resolve), \
+                        mock.patch.object(artifact, "ensure_darling_prefix", return_value=root), \
+                        mock.patch.object(artifact.subprocess, "run", side_effect=run):
+                    self.assertEqual(artifact.execute(manifest, root, target=target, darling=darling, partition=partition), 0)
+                tier1 = target == "x86_64-apple-darwin" and partition is None
+                for package in excluded:
+                    executions = [args for name, args in calls if name == package and "--list" not in args]
+                    self.assertEqual(len(executions), 1)
+                    args = executions[0]
+                    if tier1:
+                        self.assertEqual(args[args.index("--exact") + 1:], ["portable::passes"])
+                    else:
+                        self.assertNotIn("--exact", args)
+                for kind in ("doctest", "qt-contract"):
+                    special = [args for name, args in calls if name == kind]
+                    self.assertEqual(len(special), 1)
+                    self.assertNotIn("--list", special[0])
+                    self.assertIn("--fixture", special[0])
+
+    def test_execute_hosted_listing_failure_stops_execution(self):
+        package = next(iter(artifact.load_darling_rust_exclusions()))
+        for code, output in ((9, "portable::passes: test\n"), (0, "")):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                manifest = root / "manifest.json"
+                manifest.write_text(json.dumps({"version": 1, "target": "x86_64-apple-darwin",
+                                                "build_root": str(root), "tests": [{"package": package, "env": {}}]}))
+                with mock.patch.object(artifact, "validate_inventory"), \
+                        mock.patch.object(artifact, "resolve_entry", return_value=(root / "test", root, [])), \
+                        mock.patch.object(artifact.subprocess, "run", return_value=subprocess.CompletedProcess([], code, stdout=output)) as run:
+                    self.assertNotEqual(artifact.execute(manifest, root, target="x86_64-apple-darwin"), 0)
+                self.assertEqual(run.call_count, 1)
+                self.assertIn("--list", run.call_args.args[0])
+
     def test_execute_full_replay_keeps_unfiltered_binary(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
