@@ -40,6 +40,8 @@ FUNCTION_PAGES = {
     "InitAudioPage": "audioPage",
     "LoadAudioSettings": "audioPage",
     "SaveAudioSettings": "audioPage",
+    "LoadAudioAdvancedSettings": "audioPage",
+    "SaveAudioAdvancedSettings": "audioPage",
     "InitVideoPage": "videoPage",
     "LoadVideoSettings": "videoPage",
     "SaveVideoSettings": "videoPage",

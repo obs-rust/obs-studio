@@ -2622,6 +2622,22 @@ static AudioBackendInfo::ResolvedBackend PersistAndResolveAudioBackend(QComboBox
 	return AudioBackendInfo::ResolveBackend(normalized.c_str(), defaultInputSource);
 }
 
+/* The Advanced group of the Audio page. */
+void OBSBasicSettings::LoadAudioAdvancedSettings()
+{
+	if (obs_audio_monitoring_available()) {
+		QString monDevName = config_get_string(main->Config(), "Audio", "MonitoringDeviceName");
+		QString monDevId = config_get_string(main->Config(), "Audio", "MonitoringDeviceId");
+		if (!SetComboByValue(ui->monitoringDevice, monDevId)) {
+			SetInvalidValue(ui->monitoringDevice, monDevName, monDevId);
+		}
+	}
+#ifdef OBS_SETTINGS_WINDOWS
+	bool disableAudioDucking = config_get_bool(App()->GetAppConfig(), "Audio", "DisableAudioDucking");
+	ui->disableAudioDucking->setChecked(disableAudioDucking);
+#endif
+}
+
 void OBSBasicSettings::LoadAudioSettings()
 {
 	uint32_t sampleRate = static_cast<uint32_t>(config_get_uint(main->Config(), "Audio", "SampleRate"));
@@ -2676,17 +2692,7 @@ void OBSBasicSettings::LoadAudioSettings()
 	LoadAudioDevices();
 	LoadAudioSources();
 
-	if (obs_audio_monitoring_available()) {
-		QString monDevName = config_get_string(main->Config(), "Audio", "MonitoringDeviceName");
-		QString monDevId = config_get_string(main->Config(), "Audio", "MonitoringDeviceId");
-		if (!SetComboByValue(ui->monitoringDevice, monDevId)) {
-			SetInvalidValue(ui->monitoringDevice, monDevName, monDevId);
-		}
-	}
-#ifdef OBS_SETTINGS_WINDOWS
-	bool disableAudioDucking = config_get_bool(App()->GetAppConfig(), "Audio", "DisableAudioDucking");
-	ui->disableAudioDucking->setChecked(disableAudioDucking);
-#endif
+	LoadAudioAdvancedSettings();
 
 	loading = false;
 }
@@ -4084,6 +4090,33 @@ void ResetGlobalAudioDevice(OBSBasic *main, const AudioBackendInfo::ResolvedBack
 }
 } // namespace
 
+void OBSBasicSettings::SaveAudioAdvancedSettings()
+{
+#ifdef OBS_SETTINGS_WINDOWS
+	if (WidgetChanged(ui->disableAudioDucking)) {
+		bool disable = ui->disableAudioDucking->isChecked();
+		config_set_bool(App()->GetAppConfig(), "Audio", "DisableAudioDucking", disable);
+		DisableAudioDucking(disable);
+	}
+#endif
+
+	if (obs_audio_monitoring_available()) {
+		QString lastMonitoringDevice = config_get_string(main->Config(), "Audio", "MonitoringDeviceId");
+		SaveCombo(ui->monitoringDevice, "Audio", "MonitoringDeviceName");
+		SaveComboData(ui->monitoringDevice, "Audio", "MonitoringDeviceId");
+
+		QString newDevice = ui->monitoringDevice->currentData().toString();
+
+		if (lastMonitoringDevice != newDevice) {
+			obs_set_audio_monitoring_device(QT_TO_UTF8(ui->monitoringDevice->currentText()),
+							QT_TO_UTF8(newDevice));
+
+			blog(LOG_INFO, "Audio monitoring device:\n\tname: %s\n\tid: %s",
+			     QT_TO_UTF8(ui->monitoringDevice->currentText()), QT_TO_UTF8(newDevice));
+		}
+	}
+}
+
 void OBSBasicSettings::SaveAudioSettings()
 {
 	QString sampleRateStr = ui->sampleRate->currentText();
@@ -4145,29 +4178,7 @@ void OBSBasicSettings::SaveAudioSettings()
 	ResetGlobalAudioDevice(main, resolvedInput, true, ui->auxAudioDevice3, "Basic.AuxDevice3", 5);
 	ResetGlobalAudioDevice(main, resolvedInput, true, ui->auxAudioDevice4, "Basic.AuxDevice4", 6);
 
-#ifdef OBS_SETTINGS_WINDOWS
-	if (WidgetChanged(ui->disableAudioDucking)) {
-		bool disable = ui->disableAudioDucking->isChecked();
-		config_set_bool(App()->GetAppConfig(), "Audio", "DisableAudioDucking", disable);
-		DisableAudioDucking(disable);
-	}
-#endif
-
-	if (obs_audio_monitoring_available()) {
-		QString lastMonitoringDevice = config_get_string(main->Config(), "Audio", "MonitoringDeviceId");
-		SaveCombo(ui->monitoringDevice, "Audio", "MonitoringDeviceName");
-		SaveComboData(ui->monitoringDevice, "Audio", "MonitoringDeviceId");
-
-		QString newDevice = ui->monitoringDevice->currentData().toString();
-
-		if (lastMonitoringDevice != newDevice) {
-			obs_set_audio_monitoring_device(QT_TO_UTF8(ui->monitoringDevice->currentText()),
-							QT_TO_UTF8(newDevice));
-
-			blog(LOG_INFO, "Audio monitoring device:\n\tname: %s\n\tid: %s",
-			     QT_TO_UTF8(ui->monitoringDevice->currentText()), QT_TO_UTF8(newDevice));
-		}
-	}
+	SaveAudioAdvancedSettings();
 
 	main->SaveProject();
 }
