@@ -429,11 +429,111 @@ mod process {
         }
     }
 
+    /// What [`dead_pipe_writes`] did.
+    #[derive(Debug)]
+    struct DeadPipeRun {
+        rounds: usize,
+        /// Rounds whose write reached a dead child.
+        leaked: usize,
+        /// Children that the other threads forked meanwhile.
+        forks: usize,
+    }
+
+    /// Stops the forking threads when the rounds end, by a panic too: the
+    /// scope would wait for them for ever.
+    struct StopOnDrop<'a>(&'a std::sync::atomic::AtomicBool);
+    impl Drop for StopOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Writes to dead children while other threads fork.
+    ///
+    /// Until it execs, a forked child has a copy of every descriptor. One
+    /// forked while the C code creates its pipes keeps the dead child's stdin
+    /// open, and the write goes through. The children here stay in that state
+    /// for 5 ms, so that an overlap shows. The dead child reports through a
+    /// FIFO, not its stderr: a leaked stderr reaches EOF only when the leaked
+    /// stdin is gone too, which hid nearly every leak (#7608).
+    ///
+    /// `locked`: every fork holds [`serial`]. Stops at the first leak.
+    fn dead_pipe_writes(max_rounds: usize, locked: bool) -> DeadPipeRun {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        let fifo =
+            std::env::temp_dir().join(format!("obs-dead-pipe-{}-{locked}", std::process::id()));
+        let c_fifo = cstring(fifo.to_str().expect("UTF-8 path").as_bytes());
+        // SAFETY: a live C string.
+        assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+        let cmd = cstring(format!("exec 0<&-; echo closed >'{}'", fifo.display()).as_bytes());
+        let w = cstring(b"w");
+        let big = vec![0xABu8; 1 << 20];
+
+        let stop = AtomicBool::new(false);
+        let forks = AtomicUsize::new(0);
+        let mut run = DeadPipeRun {
+            rounds: 0,
+            leaked: 0,
+            forks: 0,
+        };
+        std::thread::scope(|scope| {
+            let _stop = StopOnDrop(&stop);
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    while !stop.load(Ordering::Relaxed) {
+                        {
+                            let _serial = locked.then(serial);
+                            // SAFETY: the child calls only async-signal-safe
+                            // functions; the parent waits for it.
+                            unsafe {
+                                let pid = libc::fork();
+                                if pid == 0 {
+                                    libc::poll(std::ptr::null_mut(), 0, 5);
+                                    libc::_exit(0);
+                                }
+                                if pid > 0 {
+                                    forks.fetch_add(1, Ordering::Relaxed);
+                                    libc::waitpid(pid, std::ptr::null_mut(), 0);
+                                }
+                            }
+                        }
+                        // Let another thread have the lock.
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                });
+            }
+            let mut seen = 0;
+            while run.rounds < max_rounds && run.leaked == 0 {
+                // The lock is not fair: without this wait the rounds keep it,
+                // and nothing competes.
+                while forks.load(Ordering::Relaxed) == seen {
+                    std::thread::sleep(Duration::from_micros(100));
+                }
+                seen = forks.load(Ordering::Relaxed);
+                let _serial = locked.then(serial);
+                let opp = spawn_oracle(&cmd, &w);
+                assert!(!opp.is_null());
+                assert_eq!(std::fs::read(&fifo).expect("read the FIFO"), b"closed\n");
+                // SAFETY: live pipe; `big` covers its length.
+                let wrote =
+                    unsafe { oracle::oracle_os_process_pipe_write(opp, big.as_ptr(), big.len()) };
+                run.leaked += usize::from(wrote != 0);
+                run.rounds += 1;
+                // SAFETY: live pipe.
+                unsafe { oracle::oracle_os_process_pipe_destroy(opp) };
+            }
+        });
+        let _ = std::fs::remove_file(&fifo);
+        run.forks = forks.into_inner();
+        run
+    }
+
     /// obs-rust/obs-studio#192: other threads keep spawning while the
     /// dead-pipe scenario runs, as the other tests in this binary do. Every
     /// spawn holds [`serial`], so none can land between creating the dead
-    /// child's pipe and writing to it. Without the lock, 2 to 6 of 3000
-    /// writes went through on Linux (see `serial` for why).
+    /// child's pipe and writing to it.
     #[test]
     fn dead_pipe_write_survives_concurrent_spawns() {
         if !crate::common::isolated(concat!(
@@ -442,55 +542,26 @@ mod process {
         )) {
             return;
         }
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicBool, Ordering};
-        let stop = Arc::new(AtomicBool::new(false));
-        let spawners: Vec<_> = (0..16)
-            .map(|_| {
-                let stop = Arc::clone(&stop);
-                std::thread::spawn(move || {
-                    let cmd = cstring(b"sleep 0.05");
-                    let r = cstring(b"r");
-                    while !stop.load(Ordering::Relaxed) {
-                        let p = {
-                            let _serial = serial();
-                            spawn_oracle(&cmd, &r)
-                        };
-                        if !p.is_null() {
-                            // SAFETY: live pipe from spawn_oracle.
-                            unsafe { oracle::oracle_os_process_pipe_destroy(p) };
-                        }
-                    }
-                })
-            })
-            .collect();
-        let cmd = cstring(b"echo closed 1>&2; exec 0<&-");
-        let w = cstring(b"w");
-        let big = vec![0xABu8; 1 << 20];
-        let mut leaked = 0;
-        for _ in 0..3000 {
-            let _serial = serial();
-            let opp = spawn_oracle(&cmd, &w);
-            assert!(!opp.is_null());
-            let err = drain_oracle(opp, oracle::oracle_os_process_pipe_read_err);
-            assert_eq!(err, b"closed\n");
-            // SAFETY: live pipe; `big` covers its length.
-            let wrote =
-                unsafe { oracle::oracle_os_process_pipe_write(opp, big.as_ptr(), big.len()) };
-            if wrote != 0 {
-                leaked += 1;
-            }
-            // SAFETY: live pipe.
-            unsafe { oracle::oracle_os_process_pipe_destroy(opp) };
+        let run = dead_pipe_writes(100, true);
+        eprintln!("{run:?}");
+        assert_eq!(run.leaked, 0, "a write reached a dead child: {run:?}");
+        assert_eq!(run.rounds, 100);
+        assert!(run.forks >= run.rounds, "too few competing forks: {run:?}");
+    }
+
+    /// The control for the test above: the same workload without the lock
+    /// must leak, or that test shows nothing.
+    #[test]
+    fn dead_pipe_write_leaks_without_the_lock() {
+        if !crate::common::isolated(concat!(
+            module_path!(),
+            "::dead_pipe_write_leaks_without_the_lock"
+        )) {
+            return;
         }
-        stop.store(true, Ordering::Relaxed);
-        for t in spawners {
-            t.join().unwrap();
-        }
-        assert_eq!(
-            leaked, 0,
-            "{leaked} of 3000 writes reached a dead child through a leaked fd"
-        );
+        let run = dead_pipe_writes(1000, false);
+        eprintln!("{run:?}");
+        assert_eq!(run.leaked, 1, "no write reached a dead child: {run:?}");
     }
 
     /// A write to a dead pipe reports a short count on both sides (this
