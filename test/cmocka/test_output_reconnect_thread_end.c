@@ -37,6 +37,7 @@
 #include <cmocka.h>
 
 #include <dlfcn.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -161,7 +162,10 @@ static bool output_start(void *data)
 	out->reconnect_retry_cur_msec = LONG_DELAY_MSEC;
 	obs_output_signal_stop(out, OBS_OUTPUT_DISCONNECTED);
 	os_event_signal(rec.in_start);
-	os_event_timedwait(out->reconnect_stop_event, WAIT_MS);
+	/* Polled, not waited on: the newer thread waits on this event, and a
+	 * signal wakes one thread only. */
+	for (int ms = 0; ms < WAIT_MS && os_event_try(out->reconnect_stop_event) == EAGAIN; ms++)
+		os_sleep_ms(1);
 	os_sleep_ms(200);
 	return false;
 }
