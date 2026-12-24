@@ -15,7 +15,16 @@ _Static_assert(PULSEAUDIO_MONITOR_DO_NOT_SELF_MONITOR == OBS_SOURCE_DO_NOT_SELF_
 #define SERVER_LOST_MAX_DELAY_MS 8000
 #define SERVER_LOST_SLEEP_MS 50
 
+/* The server ended one monitoring stream, or never let it start, while the
+ * connection stayed up (obs-rust/obs-studio#4753). Connecting a stream only
+ * sends the request, so this shows up later, when audio is written. The
+ * failure queues one pass, which opens the failed streams again; a server that
+ * refuses them is asked at most once per interval. */
+#define STREAM_LOST_RETRY_NS 1000000000ULL
+
 static void sink_events_start(void);
+static void on_stream_lost(void);
+static bool audio_monitor_replace(struct audio_monitor *monitor);
 
 static uint64_t bytes_per_sec(const struct audio_monitor *data)
 {
@@ -71,7 +80,15 @@ static void do_stream_write(void *param)
 		pulse_out_set_buffer_attr(data);
 	}
 
-	if (pulse_out_stream_is_corked(data)) {
+	int32_t corked = pulse_out_stream_is_corked(data);
+	if (corked < 0 && pulse_out_stream_failed(data)) {
+		/* Nothing plays this audio any more. */
+		pulse_out_deque_pop(data, NULL, pulse_out_queued_size(data));
+		on_stream_lost();
+		goto finish;
+	}
+
+	if (corked) {
 		if (pulse_out_uncork(pulse_out_queued_size(data), pulse_out_attr_tlength(data))) {
 			pulse_out_stream_cork(data, 0);
 		} else {
@@ -385,6 +402,47 @@ static void on_context_failed(void)
 	pulse_out_sink_unlock();
 }
 
+/* Runs on the sink event queue. */
+static void handle_stream_lost(void *param)
+{
+	UNUSED_PARAMETER(param);
+
+	/* A lost server takes every stream with it: handle_server_lost()'s. */
+	if (!pulse_out_context_good())
+		return;
+
+	pulse_out_monitors_lock();
+	for (size_t i = 0; i < pulse_out_monitor_count(); i++) {
+		struct audio_monitor *monitor = pulse_out_monitor_at(i);
+		if (pulse_out_ignore(monitor) || !pulse_out_stream(monitor))
+			continue;
+
+		pulse_out_context_lock();
+		bool failed = pulse_out_stream_failed(monitor);
+		pulse_out_context_unlock();
+		if (!failed)
+			continue;
+
+		/* Without a replacement the monitor stays as it is, and its
+		 * next audio asks for another pass. */
+		pulse_out_log_stream_lost(pulse_out_device(monitor));
+		audio_monitor_replace(monitor);
+	}
+	pulse_out_monitors_unlock();
+}
+
+/* Called with the context locked. */
+static void on_stream_lost(void)
+{
+	pulse_out_sink_lock();
+	uint64_t now = pulse_out_now_ns();
+	if (pulse_out_has_queue() && now >= pulse_out_stream_lost_retry()) {
+		pulse_out_set_stream_lost_retry(now + STREAM_LOST_RETRY_NS);
+		pulse_out_queue_task(PULSE_OUT_TASK_STREAM_LOST, NULL, handle_stream_lost);
+	}
+	pulse_out_sink_unlock();
+}
+
 static void sink_events_start(void)
 {
 	pulse_out_sink_lock();
@@ -408,6 +466,7 @@ static void sink_events_stop(void)
 	pulse_out_sink_lock();
 	pulse_out_set_server_lost_queued(false);
 	pulse_out_set_server_lost_delay(SERVER_LOST_FIRST_DELAY_MS);
+	pulse_out_set_stream_lost_retry(0);
 	pulse_out_sink_unlock();
 }
 
@@ -461,11 +520,13 @@ fail:
 	return NULL;
 }
 
-void audio_monitor_reset(struct audio_monitor *monitor)
+/* Opens the monitor again in place. When that fails, it stays as it was. */
+static bool audio_monitor_replace(struct audio_monitor *monitor)
 {
 	struct audio_monitor *new_monitor = pulse_out_zero_monitor();
+	bool opened = audio_monitor_init(new_monitor, pulse_out_source(monitor));
 
-	if (audio_monitor_init(new_monitor, pulse_out_source(monitor))) {
+	if (opened) {
 		audio_monitor_free(monitor);
 		pulse_out_install_monitor(monitor, new_monitor);
 		pulse_out_free_monitor(new_monitor);
@@ -473,6 +534,13 @@ void audio_monitor_reset(struct audio_monitor *monitor)
 	} else {
 		audio_monitor_free(new_monitor);
 		pulse_out_free_monitor(new_monitor);
+	}
+	return opened;
+}
+
+void audio_monitor_reset(struct audio_monitor *monitor)
+{
+	if (!audio_monitor_replace(monitor)) {
 		if (pulse_out_stream(monitor)) {
 			uint32_t state = 0;
 			pulse_out_context_lock();
@@ -513,6 +581,7 @@ void audio_monitor_destroy(struct audio_monitor *monitor)
 #undef SERVER_LOST_FIRST_DELAY_MS
 #undef SERVER_LOST_MAX_DELAY_MS
 #undef SERVER_LOST_SLEEP_MS
+#undef STREAM_LOST_RETRY_NS
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef PULSE_DATA

@@ -524,7 +524,18 @@ pub fn do_stream_write<H: Host>(host: &mut H, monitor: H::Monitor) {
         host.set_buffer_attr(monitor);
     }
 
-    if host.stream_is_corked(monitor) != 0 {
+    let corked = host.stream_is_corked(monitor);
+    if corked < 0 && host.stream_failed(monitor) {
+        // Nothing plays this audio any more.
+        let queued_size = host.queued_size(monitor);
+        host.deque_pop(monitor, queued_size);
+        on_stream_lost(host);
+        host.playback_unlock(monitor);
+        host.context_unlock();
+        return;
+    }
+
+    if corked != 0 {
         let queued_size = host.queued_size(monitor);
         let attr_tlength = host.attr_tlength(monitor);
         if host.uncork(queued_size, attr_tlength) {
@@ -876,15 +887,47 @@ pub fn on_context_failed<H: Host>(host: &mut H) {
     host.sink_unlock();
 }
 
-/// `handle_stream_lost()`: opens every failed stream again (#4753).
-pub fn handle_stream_lost<H: Host>(_host: &mut H) {
-    todo!("open the failed streams again")
+/// `handle_stream_lost()`: opens every failed stream again. A monitor without a
+/// replacement stays as it is, and its next audio asks for another pass.
+pub fn handle_stream_lost<H: Host>(host: &mut H) {
+    // A lost server takes every stream with it: `handle_server_lost()`'s.
+    if !host.context_good() {
+        return;
+    }
+
+    host.monitors_lock();
+    let mut index = 0;
+    while index < host.monitor_count() {
+        let monitor = host.monitor_at(index);
+        index += 1;
+        if host.ignore(monitor) || !host.has_stream(monitor) {
+            continue;
+        }
+
+        host.context_lock();
+        let failed = host.stream_failed(monitor);
+        host.context_unlock();
+        if !failed {
+            continue;
+        }
+
+        let device = host.device(monitor);
+        host.log_stream_lost(device.as_deref());
+        replace(host, monitor);
+    }
+    host.monitors_unlock();
 }
 
 /// `on_stream_lost()`: queues one pass, at most one per
 /// [`STREAM_LOST_RETRY_NS`]. Called with the context locked.
-pub fn on_stream_lost<H: Host>(_host: &mut H) {
-    todo!("queue the pass")
+pub fn on_stream_lost<H: Host>(host: &mut H) {
+    host.sink_lock();
+    let now_ns = host.now_ns();
+    if host.has_queue() && now_ns >= host.stream_lost_retry() {
+        host.set_stream_lost_retry(now_ns.wrapping_add(STREAM_LOST_RETRY_NS));
+        host.queue_stream_lost();
+    }
+    host.sink_unlock();
 }
 
 /// `sink_events_start()`: creates the queue and subscribes to sink events.
@@ -910,6 +953,7 @@ pub fn sink_events_stop<H: Host>(host: &mut H) {
     host.sink_lock();
     host.set_server_lost_queued(false);
     host.set_server_lost_delay(SERVER_LOST_FIRST_DELAY_MS);
+    host.set_stream_lost_retry(0);
     host.sink_unlock();
 }
 
@@ -962,14 +1006,15 @@ pub fn create<H: Host>(host: &mut H, source: H::Source) -> Option<H::Monitor> {
     Some(out)
 }
 
-/// `audio_monitor_reset()`: reopens a monitor in place.
-pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
+/// `audio_monitor_replace()`: opens a monitor again in place, and returns
+/// whether that worked. When it did not, the monitor stays as it was.
+fn replace<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
     let new_monitor = host.new_monitor();
 
     let Some(source) = host.source(monitor) else {
         free(host, new_monitor);
         host.release_monitor(new_monitor);
-        return;
+        return false;
     };
 
     if init(host, new_monitor, source) {
@@ -977,13 +1022,21 @@ pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
         host.install_monitor(monitor, new_monitor);
         host.release_monitor(new_monitor);
         init_final(host, monitor);
-        return;
+        return true;
     }
 
     free(host, new_monitor);
     host.release_monitor(new_monitor);
+    false
+}
 
-    if !host.has_stream(monitor) {
+/// `audio_monitor_reset()`: reopens a monitor in place.
+pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
+    if host.source(monitor).is_none() {
+        replace(host, monitor);
+        return;
+    }
+    if replace(host, monitor) || !host.has_stream(monitor) {
         return;
     }
 
