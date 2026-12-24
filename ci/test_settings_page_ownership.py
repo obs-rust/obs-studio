@@ -1,0 +1,107 @@
+#!/usr/bin/env -S uv run --script
+"""Each settings widget is hooked, loaded and saved by the page it is on (#7661).
+
+The Settings window initializes a page on its first visit and saves only the
+pages that were visited. A widget that another page's code fills stays empty,
+and its change is not saved, until that other page was opened too.
+"""
+
+from pathlib import Path
+import re
+import unittest
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parent.parent
+FORM = ROOT / "frontend/forms/OBSBasicSettings.ui"
+SETTINGS = ROOT / "frontend/settings"
+
+# The change slots a widget is hooked to (GENERAL_CHANGED, ADV_RESTART, ...).
+HOOK_PAGES = {
+    "GENERAL": "generalPage",
+    "APPEAR": "appearancePage",
+    "STREAM1": "streamPage",
+    "OUTPUTS": "outputPage",
+    "AUDIO": "audioPage",
+    "VIDEO": "videoPage",
+    "A11Y": "accessPage",
+    "ADV": "advancedPage",
+}
+# The functions that fill and save one page.
+FUNCTION_PAGES = {
+    "LoadGeneralSettings": "generalPage",
+    "SaveGeneralSettings": "generalPage",
+    "LoadAppearanceSettings": "appearancePage",
+    "SaveAppearanceSettings": "appearancePage",
+    "LoadStream1Settings": "streamPage",
+    "SaveStream1Settings": "streamPage",
+    "InitOutputPage": "outputPage",
+    "LoadOutputSettings": "outputPage",
+    "SaveOutputSettings": "outputPage",
+    "InitAudioPage": "audioPage",
+    "LoadAudioSettings": "audioPage",
+    "SaveAudioSettings": "audioPage",
+    "LoadAudioAdvancedSettings": "audioPage",
+    "SaveAudioAdvancedSettings": "audioPage",
+    "InitVideoPage": "videoPage",
+    "LoadVideoSettings": "videoPage",
+    "SaveVideoSettings": "videoPage",
+    "LoadA11ySettings": "accessPage",
+    "SaveA11ySettings": "accessPage",
+    "InitAdvancedPage": "advancedPage",
+    "LoadAdvancedSettings": "advancedPage",
+    "SaveAdvancedSettings": "advancedPage",
+}
+
+
+def widget_pages():
+    pages = {}
+    for page in ET.parse(FORM).getroot().find(".//widget[@name='settingsPages']").findall("widget"):
+        for widget in page.iter("widget"):
+            pages[widget.get("name")] = page.get("name")
+    return pages
+
+
+def source():
+    return "\n".join(path.read_text() for path in sorted(SETTINGS.glob("OBSBasicSettings*.cpp.hpp")))
+
+
+def body(text, name):
+    start = re.search(rf"^\S.*\bOBSBasicSettings::{name}\([^;{{]*\)\n\{{\n", text, re.MULTILINE)
+    return text[start.end():text.index("\n}\n", start.end())] if start else None
+
+
+class SettingsPageOwnershipTest(unittest.TestCase):
+    maxDiff = None
+
+    def setUp(self):
+        self.pages = widget_pages()
+        self.source = source()
+
+    def test_the_form_has_every_page(self):
+        self.assertEqual(set(self.pages.values()) - {"hotkeyPage"}, set(HOOK_PAGES.values()))
+
+    def test_change_hooks_belong_to_the_widgets_page(self):
+        hooks = re.findall(r"HookWidget\(ui->(\w+),\s*\w+,\s*([A-Z0-9]+)_\w+\)", self.source)
+        self.assertGreater(len(hooks), 100)
+        wrong = [f"{widget} is on {self.pages[widget]}, hooked as {group}"
+                 for widget, group in hooks
+                 if widget in self.pages and self.pages[widget] != HOOK_PAGES[group]]
+        self.assertEqual(wrong, [])
+
+    def test_a_page_is_filled_and_saved_by_its_own_functions(self):
+        wrong = []
+        for name, page in FUNCTION_PAGES.items():
+            text = body(self.source, name)
+            self.assertIsNotNone(text, f"{name} not found")
+            for widget in sorted(set(re.findall(r"\bui->(\w+)", text))):
+                if self.pages.get(widget, page) != page:
+                    wrong.append(f"{name} uses {widget}, which is on {self.pages[widget]}")
+        self.assertEqual(wrong, [])
+
+    def test_the_audio_page_fills_the_monitoring_devices(self):
+        self.assertIn("FillAudioMonitoringDevices();", body(self.source, "InitAudioPage"))
+        self.assertNotIn("FillAudioMonitoringDevices();", body(self.source, "InitAdvancedPage"))
+
+
+if __name__ == "__main__":
+    unittest.main()
