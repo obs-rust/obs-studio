@@ -205,7 +205,8 @@ fn the_original_steps_are_what_tier_1_expects() {
     assert_eq!(c.log[5].thread_active, 0);
     assert_eq!((c.reconnecting, c.thread_active), (1, 0));
 
-    // A stop during the delay: no start, reconnecting cleared, no detach.
+    // A stop during the delay: no start, reconnecting cleared, and the
+    // detach as ever (#7653).
     let c = original(&input(2_000, [SIGNALLED; WAITS], 0, true, true, true, true));
     assert_eq!(
         c.steps(),
@@ -213,7 +214,8 @@ fn the_original_steps_are_what_tier_1_expects() {
             (WAIT, 2_000),
             (EVENT_TRY, 0),
             (SET_RECONNECTING, 0),
-            (EQUAL, 0)
+            (EQUAL, 0),
+            (DETACH, 0),
         ]
     );
     assert_eq!((c.reconnecting, c.thread_active), (0, 0));
@@ -254,6 +256,7 @@ fn the_original_steps_are_what_tier_1_expects() {
             (EVENT_TRY, 0),
             (SET_RECONNECTING, 0),
             (EQUAL, 0),
+            (DETACH, 0),
         ]
     );
 }

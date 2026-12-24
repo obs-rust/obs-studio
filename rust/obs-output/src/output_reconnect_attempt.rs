@@ -125,7 +125,7 @@ pub fn output_reconnect<F: ReconnectAttemptFields + ?Sized>(
     // Read before the thread exists: its next attempt can grow the delay
     // before the line and the signal go out (#7014).
     let msec = output.retry_cur_msec();
-    // Before the thread exists, so a stop from now on joins it (#6503).
+    // Before the thread exists, so a stop from now on waits for it (#6503).
     output.set_thread_active(true);
     if output.create_thread() {
         output.log_reconnecting(msec);

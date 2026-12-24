@@ -3,8 +3,8 @@
 //! on, to wait 10 ms at a time for a capture still ending (#6685) and then
 //! start the output. A stop clears `reconnecting`; the thread flag is
 //! cleared only while this thread is the current one (#6503); the thread
-//! detaches itself only when no stop came, last. A proptest runs any script
-//! over a model of the C.
+//! detaches itself last, also after a stop: the stop waits for it and joins
+//! nothing (#7653). A proptest runs any script over a model of the C.
 use obs_output::output_reconnect_thread::{
     CAPTURE_END_STEP_MSEC, ReconnectThreadFields, reconnect_thread, wait_capture_end,
 };
@@ -125,7 +125,7 @@ fn the_wait_is_the_delay_the_output_holds() {
 }
 
 #[test]
-fn a_stop_during_the_delay_skips_the_start_and_the_detach() {
+fn a_stop_during_the_delay_skips_the_start_but_not_the_detach() {
     let mut m = Model::new(&[false], 0, true, true);
     assert_eq!(
         run(&mut m),
@@ -136,6 +136,7 @@ fn a_stop_during_the_delay_skips_the_start_and_the_detach() {
             ClearReconnecting,
             IsCurrent,
             ClearThreadActive,
+            Detach,
         ]
     );
 }
@@ -193,6 +194,7 @@ fn a_stop_while_the_capture_ends_skips_the_start() {
             ClearReconnecting,
             IsCurrent,
             ClearThreadActive,
+            Detach,
         ]
     );
 }
@@ -220,14 +222,14 @@ fn another_current_thread_keeps_its_flag() {
     let mut m = Model::new(&[false], 0, true, false);
     assert_eq!(
         run(&mut m)[2..],
-        [StopRequested, ClearReconnecting, IsCurrent]
+        [StopRequested, ClearReconnecting, IsCurrent, Detach]
     );
 }
 
 #[test]
 fn a_stop_that_comes_after_the_start_is_still_seen() {
     // The delay ran out and the output started, then a stop set the event:
-    // reconnecting cleared and a join, not a detach.
+    // reconnecting cleared.
     let mut m = Model::new(&[true], 0, true, true);
     assert_eq!(
         run(&mut m)[3..],
@@ -237,6 +239,7 @@ fn a_stop_that_comes_after_the_start_is_still_seen() {
             ClearReconnecting,
             IsCurrent,
             ClearThreadActive,
+            Detach,
         ]
     );
 }
@@ -273,9 +276,7 @@ fn model_of_c(waits: &[bool], ending: u32, stop: bool, current: bool) -> Vec<Op>
     if current {
         ops.push(ClearThreadActive);
     }
-    if !stop {
-        ops.push(Detach);
-    }
+    ops.push(Detach);
     ops
 }
 

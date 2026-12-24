@@ -28,8 +28,8 @@ unsafe extern "C" {
 struct Live(*mut Output);
 
 // SAFETY (every method): `output_reconnect()` creates the thread with a live
-// output, which a stop joins (through `reconnect_thread_active`) before it
-// goes; `obs_output_destroy()` stops the output first.
+// output; `obs_output_destroy()` waits for `reconnect_threads_running`, which
+// counts this thread, before it frees the output.
 impl ReconnectThreadFields for Live {
     fn retry_cur_msec(&mut self) -> u32 {
         // SAFETY: see the impl.

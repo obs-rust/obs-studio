@@ -1,7 +1,7 @@
 //! Tier 3 (#6256): the verbatim C `obs_output_actual_stop()` against the
 //! Rust shim, on the same real-layout output with real stopping and
 //! reconnect stop events and real caption tracks, through the production
-//! adapter. The unpause, the reconnect join, each capture end, the plugin's
+//! adapter. The unpause, the wait for the reconnect thread, each capture end, the plugin's
 //! stop with its timestamp, the "stop" signal, every caption mutex lock and
 //! unlock (each with the output's state as it sees it), and the output,
 //! tracks and keyframe tracking afterwards are compared. No intentional

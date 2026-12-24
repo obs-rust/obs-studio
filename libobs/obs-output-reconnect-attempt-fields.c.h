@@ -110,23 +110,26 @@ void obs_output_reconnect_attempt_reset_stop_event(obs_output_t *output)
 	os_event_reset(output->reconnect_stop_event);
 }
 
+/* Set before the thread exists, and cleared when it could not be created. The
+ * thread counts as running for as long as the flag is about it, so a destroy
+ * (#7015) and a stop from now on wait for it; a stop waits while the flag is
+ * set and the thread counts (#7653). */
 void obs_output_reconnect_attempt_set_thread_active(obs_output_t *output, bool value);
 void obs_output_reconnect_attempt_set_thread_active(obs_output_t *output, bool value)
 {
+	if (value)
+		os_atomic_inc_long(&output->reconnect_threads_running);
 	os_atomic_set_bool(&output->reconnect_thread_active, value);
+	if (!value)
+		os_atomic_dec_long(&output->reconnect_threads_running);
 }
 
 /* reconnect_thread() on a new thread, stored in output->reconnect_thread;
- * pthread_create()'s result. Counted running before it exists, so a
- * destroy from now on waits for it (#7015). */
+ * pthread_create()'s result. */
 int obs_output_reconnect_attempt_create_thread(obs_output_t *output);
 int obs_output_reconnect_attempt_create_thread(obs_output_t *output)
 {
-	os_atomic_inc_long(&output->reconnect_threads_running);
-	int ret = pthread_create(&output->reconnect_thread, NULL, &reconnect_thread, output);
-	if (ret != 0)
-		os_atomic_dec_long(&output->reconnect_threads_running);
-	return ret;
+	return pthread_create(&output->reconnect_thread, NULL, &reconnect_thread, output);
 }
 
 void obs_output_reconnect_attempt_log_create_failed(void);

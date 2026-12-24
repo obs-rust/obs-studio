@@ -8,8 +8,9 @@
 //! - A stop clears `reconnecting`.
 //! - `reconnect_thread_active` is cleared only while `reconnect_thread`
 //!   still names this thread: a failed attempt may already have started the
-//!   next one, whose flag a stop needs to join it (#6503).
-//! - With no stop the thread detaches itself, last; a stop joins it instead.
+//!   next one, whose flag it is then (#6503).
+//! - The thread detaches itself, last, with a stop or without one: a stop
+//!   waits for the flag and joins nothing (#7653).
 //!
 //! Each step goes through [`ReconnectThreadFields`] once, in the C's order.
 
@@ -69,20 +70,19 @@ pub fn reconnect_thread<F: ReconnectThreadFields + ?Sized>(output: &mut F) {
         output.actual_start();
     }
 
-    let stopped = output.stop_requested();
-    if stopped {
+    if output.stop_requested() {
         output.clear_reconnecting();
     }
 
     // A failed attempt may already have started the next thread, whose flag
-    // a stop needs to join it: clear it only for this one (#6503).
+    // this is then: clear it only for this one (#6503).
     if output.is_current_thread() {
         output.clear_thread_active();
     }
 
-    // This thread itself, never the next one; last, so a stop that comes
-    // after the flag is cleared finds nothing to join (#6503).
-    if !stopped {
-        output.detach_self();
-    }
+    // This thread itself, never the next one (#6503). Also after a stop,
+    // which waits for the flag and joins nothing: a thread that left itself
+    // to the stop's join was never released when the stop looked at the flag
+    // after it was cleared (#7653).
+    output.detach_self();
 }

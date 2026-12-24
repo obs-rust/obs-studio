@@ -2,8 +2,8 @@
 
 /* The output steps of obs_output_actual_stop() (#6256). The Rust core runs
  * them in the original's order and decides the route with the stop plan;
- * C keeps the stopping and reconnect events, the unpause, the reconnect
- * thread's join, every atomic and field read and write, the plugin's stop,
+ * C keeps the stopping and reconnect events, the unpause, the wait for the
+ * reconnect thread, every atomic and field read and write, the plugin's stop,
  * obs_output_end_data_capture(), the "stop" signal, each caption track's
  * frees under its mutex and the keyframe tracking clear, so no layout is
  * mirrored. The C reference's original (libobs.ported-output-actual-stop)
@@ -20,6 +20,9 @@ static inline bool data_active(struct obs_output *output);
 static inline void signal_stop(struct obs_output *output);
 static inline void join_end_data_capture_thread(struct obs_output *output);
 
+/* Defined by obs-output-reconnect-thread-fields.c.h in the same group. */
+void obs_output_reconnect_thread_wait_current(obs_output_t *output);
+
 bool obs_output_actual_stop_entry_begin_stop(obs_output_t *output);
 void obs_output_actual_stop_entry_take_stop(obs_output_t *output);
 bool obs_output_actual_stop_entry_defer_forced_stop(obs_output_t *output);
@@ -30,8 +33,7 @@ void obs_output_actual_stop_entry_reset_stopping(obs_output_t *output);
 bool obs_output_actual_stop_entry_reconnecting(const obs_output_t *output);
 bool obs_output_actual_stop_entry_delay_active(const obs_output_t *output);
 void obs_output_actual_stop_entry_signal_reconnect_stop(obs_output_t *output);
-bool obs_output_actual_stop_entry_reconnect_thread_active(const obs_output_t *output);
-void obs_output_actual_stop_entry_join_reconnect_thread(obs_output_t *output);
+void obs_output_actual_stop_entry_wait_reconnect_thread(obs_output_t *output);
 bool obs_output_actual_stop_entry_active(const obs_output_t *output);
 bool obs_output_actual_stop_entry_data_active(obs_output_t *output);
 bool obs_output_actual_stop_entry_delay_capturing(const obs_output_t *output);
@@ -116,14 +118,9 @@ void obs_output_actual_stop_entry_signal_reconnect_stop(obs_output_t *output)
 	os_event_signal(output->reconnect_stop_event);
 }
 
-bool obs_output_actual_stop_entry_reconnect_thread_active(const obs_output_t *output)
+void obs_output_actual_stop_entry_wait_reconnect_thread(obs_output_t *output)
 {
-	return os_atomic_load_bool(&output->reconnect_thread_active);
-}
-
-void obs_output_actual_stop_entry_join_reconnect_thread(obs_output_t *output)
-{
-	pthread_join(output->reconnect_thread, NULL);
+	obs_output_reconnect_thread_wait_current(output);
 }
 
 bool obs_output_actual_stop_entry_active(const obs_output_t *output)

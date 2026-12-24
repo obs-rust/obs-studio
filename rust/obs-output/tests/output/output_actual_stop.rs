@@ -25,8 +25,7 @@ enum Call {
     Reconnecting,
     DelayActive,
     SignalReconnectStop,
-    ReconnectThreadActive,
-    JoinReconnectThread,
+    WaitReconnectThread,
     Active,
     DataActive,
     DelayCapturing,
@@ -75,8 +74,8 @@ struct Model {
     paused: bool,
     reconnecting: bool,
     reconnect_stop_signalled: bool,
-    reconnect_thread: bool,
-    joined: bool,
+    /// The stop waited for the reconnect thread.
+    reconnect_waited: bool,
     active: bool,
     data_active: bool,
     delay_active: bool,
@@ -119,8 +118,8 @@ struct Model {
     /// the stopping event for the last time.
     ends_after_active_read: bool,
     /// The reconnect thread left its capture wait and is about to start the
-    /// output, which first waits on the stopping event (#7577 review): its
-    /// join only returns while that event is signalled.
+    /// output, which first waits on the stopping event (#7577 review): the
+    /// wait for it only returns while that event is signalled.
     retry_waits_on_stopping: bool,
     /// The capture of an active output ends on its end-capture thread: the
     /// end leaves it running, and an encoder error's forced stop asked for
@@ -138,8 +137,7 @@ impl Model {
             paused: false,
             reconnecting: false,
             reconnect_stop_signalled: false,
-            reconnect_thread: false,
-            joined: false,
+            reconnect_waited: false,
             active: false,
             data_active: false,
             delay_active: false,
@@ -271,18 +269,13 @@ impl Output for Model {
         self.calls.push(Call::SignalReconnectStop);
         self.reconnect_stop_signalled = true;
     }
-    fn reconnect_thread_active(&mut self) -> bool {
-        self.calls.push(Call::ReconnectThreadActive);
-        self.reconnect_thread
-    }
-    fn join_reconnect_thread(&mut self) {
-        self.calls.push(Call::JoinReconnectThread);
-        assert!(self.reconnect_thread, "joined no thread");
+    fn wait_reconnect_thread(&mut self) {
+        self.calls.push(Call::WaitReconnectThread);
         assert!(
             !(self.retry_waits_on_stopping && self.stopping),
-            "the retry waits on the stopping event this stop reset: the join never returns"
+            "the retry waits on the stopping event this stop reset: the wait never returns"
         );
-        self.joined = true;
+        self.reconnect_waited = true;
     }
     fn active(&mut self) -> bool {
         self.calls.push(Call::Active);
@@ -509,7 +502,7 @@ fn reconnecting_stop_is_finished() {
     assert_eq!(o.plugin_stops().len(), 1);
     assert!(matches!(o.plugin_stops()[0], Call::PluginStop(7, true, ..)));
     assert!(o.reconnect_stop_signalled);
-    assert!(!o.joined);
+    assert!(o.reconnect_waited);
     assert_eq!(o.stop_signals, [SUCCESS]);
     assert_eq!(o.stop_code, SUCCESS);
     assert!(!o.stopping);
@@ -619,17 +612,16 @@ fn call_order_of_a_plain_stop() {
     assert_eq!(o.calls, want);
 }
 
-/// A reconnect wait is told to stop and its running thread joined; the
-/// delay test of `was_reconnecting` reads `delay_active` only while
+/// A reconnect wait is told to stop and its thread waited for, whatever the
+/// thread's flag says: the wait looks at it (#7653). The delay test of `was_reconnecting` reads `delay_active` only while
 /// reconnecting.
 #[test]
-fn reconnect_thread_is_joined_when_running() {
+fn reconnect_thread_is_waited_for() {
     let mut o = Model::new();
     o.reconnecting = true;
-    o.reconnect_thread = true;
     actual_stop(&mut o, false, 1);
     assert!(o.reconnect_stop_signalled);
-    assert!(o.joined);
+    assert!(o.reconnect_waited);
     assert_eq!(
         &o.calls[2..7],
         [
@@ -637,11 +629,10 @@ fn reconnect_thread_is_joined_when_running() {
             Call::DelayActive,
             Call::Reconnecting,
             Call::SignalReconnectStop,
-            Call::ReconnectThreadActive,
+            Call::WaitReconnectThread,
         ]
     );
-    assert_eq!(o.calls[7], Call::JoinReconnectThread);
-    assert_eq!(o.calls[8], Call::ResetStopping);
+    assert_eq!(o.calls[7], Call::ResetStopping);
 }
 
 /// A reconnect behind an active delay is not finished: `was_reconnecting`
@@ -1038,12 +1029,11 @@ fn shutdown_stop_joins_an_end_capture_thread_before_it_looks() {
 }
 
 /// #7577: an output waiting to reconnect has its reconnect wait stopped and
-/// its thread joined.
+/// its thread waited for.
 #[test]
 fn shutdown_stop_of_a_reconnecting_output_ends_the_wait() {
     let mut o = Model::new();
     o.reconnecting = true;
-    o.reconnect_thread = true;
     shutdown_stop(&mut o);
     assert_eq!(
         o.calls[..4],
@@ -1055,7 +1045,7 @@ fn shutdown_stop_of_a_reconnecting_output_ends_the_wait() {
         ]
     );
     assert!(o.reconnect_stop_signalled);
-    assert!(o.joined);
+    assert!(o.reconnect_waited);
     assert_eq!(o.stop_signals, [SUCCESS]);
     assert!(!o.stopping);
 }
@@ -1159,32 +1149,30 @@ fn shutdown_stop_joins_before_a_pending_stop_looks() {
 
 /// #7577 review: a stop of an output whose reconnect thread is about to
 /// start it again: that start waits on the stopping event first. The stop
-/// tells the reconnect wait to stop and joins its thread before it resets
-/// the event, so the join cannot wait on a signal the stop just cleared.
+/// tells the reconnect wait to stop and waits for its thread before it resets
+/// the event, so the wait cannot hang on a signal the stop just cleared.
 #[test]
-fn forced_stop_joins_the_reconnect_thread_before_the_reset() {
+fn forced_stop_waits_for_the_reconnect_thread_before_the_reset() {
     let mut o = Model::new();
     o.reconnecting = true;
-    o.reconnect_thread = true;
     o.retry_waits_on_stopping = true;
     actual_stop(&mut o, true, 0);
-    assert!(o.joined);
+    assert!(o.reconnect_waited);
     let at = |c: &Call| o.calls.iter().position(|x| x == c).unwrap();
-    assert!(at(&Call::JoinReconnectThread) < at(&Call::ResetStopping));
+    assert!(at(&Call::WaitReconnectThread) < at(&Call::ResetStopping));
 }
 
 /// #7577 review: the same reconnect handoff under the shutdown stop, after
 /// its join of the end-capture thread let the retry leave its capture wait.
 #[test]
-fn shutdown_stop_joins_the_reconnect_thread_before_the_reset() {
+fn shutdown_stop_waits_for_the_reconnect_thread_before_the_reset() {
     let mut o = Model::new();
     o.reconnecting = true;
-    o.reconnect_thread = true;
     o.retry_waits_on_stopping = true;
     o.end_capture_thread = true;
     shutdown_stop(&mut o);
-    assert!(o.joined);
+    assert!(o.reconnect_waited);
     let at = |c: &Call| o.calls.iter().position(|x| x == c).unwrap();
-    assert!(at(&Call::JoinReconnectThread) < at(&Call::ResetStopping));
+    assert!(at(&Call::WaitReconnectThread) < at(&Call::ResetStopping));
     assert!(!o.stopping);
 }
