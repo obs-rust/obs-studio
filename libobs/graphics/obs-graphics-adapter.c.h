@@ -97,6 +97,14 @@ void obs_graphics_set_cur_effect(graphics_t *graphics, gs_effect_t *effect)
 	graphics->cur_effect = effect;
 }
 
+/* Out-of-line entry for the Rust effect-passes FFI, delegating to
+ * gs_effect_retains_shaders() (#6562). */
+bool obs_graphics_effect_retains_shaders(gs_effect_t *effect);
+bool obs_graphics_effect_retains_shaders(gs_effect_t *effect)
+{
+	return gs_effect_retains_shaders(effect);
+}
+
 FILE *obs_graphics_fopen_rb(const char *path)
 {
 	return os_fopen(path, "rb");

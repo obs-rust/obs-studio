@@ -158,6 +158,8 @@ int gs_create(graphics_t **pgraphics, const char *module, uint32_t adapter)
 	errcode = graphics->exports.device_create(&graphics->device, adapter);
 	if (errcode != GS_SUCCESS)
 		goto error;
+	/* Queried lazily by obs_graphics_effect_retains_shaders() on first use. */
+	graphics->retain_shaders_on_technique_end = -1;
 
 	if (!graphics_init(graphics)) {
 		errcode = GS_ERROR_FAIL;

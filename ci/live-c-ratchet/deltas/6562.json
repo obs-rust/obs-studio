@@ -1,0 +1,25 @@
+{
+  "reason": "Cache built-in effect handle and retain D3D11 technique shaders (#6562): private cache fields and lazy device-type gate; retention helper is a static inline in graphics-internal.h for the C and Rust paths.",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 1
+      },
+      "other": {
+        "files": 0,
+        "lines": 40
+      }
+    },
+    "graphics": {
+      "accessor": {
+        "files": 0,
+        "lines": 4
+      },
+      "other": {
+        "files": 0,
+        "lines": 5
+      }
+    }
+  }
+}

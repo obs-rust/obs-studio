@@ -1862,10 +1862,10 @@ pub(crate) unsafe fn flush_output_views(state: &mut DeviceState) {
     state.core.cur_framebuffer_invalidate = false;
 }
 
-/// C's `device_load_texture_internal`
-/// (`d3d11-subsystem.cpp.hpp:2003-2023`): validates the unit, flushes the
-/// output views when the texture is the pending render target, records
-/// the binding in the pipeline tracker and issues `PSSetShaderResources`.
+/// C's `device_load_texture_internal` (`d3d11-subsystem.cpp.hpp:2047-2065`):
+/// validates the unit, detaches a bound output render target whose resource
+/// is being sampled, records the binding in the pipeline tracker and issues
+/// `PSSetShaderResources`.
 ///
 /// # Safety
 /// `device` is a live `device_create` handle; `tex` is NULL or a live
@@ -1882,18 +1882,25 @@ pub(crate) unsafe fn load_texture_internal(
     // SAFETY: tex is NULL or a live handle.
     let srv_res = unsafe { get_texture_resource(tex) };
     // SAFETY: device is live; scope the state borrow to the reads.
-    let needs_flush = unsafe {
+    let bound_as_render_target = unsafe {
         let state = d3d11::state(device);
         !srv_res.is_null()
             && state
                 .core
                 .pipeline_state
                 .is_resource_bound_as_render_target(srv_res.cast_const())
-            && state.core.cur_framebuffer_invalidate
     };
-    if needs_flush {
-        // SAFETY: device is live; state borrow is scoped above.
-        unsafe { flush_output_views(d3d11::state(device)) };
+    if bound_as_render_target {
+        // SAFETY: device is live; detach the hazard RTV before binding its SRV.
+        unsafe {
+            let state = d3d11::state(device);
+            let context = state.context;
+            if !context.is_null() {
+                om_set_render_targets(context, 0, ptr::null(), ptr::null_mut());
+            }
+            state.core.pipeline_state.clear_bound_render_target();
+            state.core.cur_framebuffer_invalidate = true;
+        }
     }
     // SAFETY: device is live; scope the state borrow to the tracker call.
     let bound = unsafe {

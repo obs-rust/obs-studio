@@ -1099,6 +1099,9 @@ impl PipelineState {
         self.bound_textures[unit] = tex;
         self.bound_texture_views[unit] = view;
         self.bound_texture_resources[unit] = resource;
+        if !view.is_null() && !resource.is_null() && self.bound_render_target_resource == resource {
+            self.bound_render_target_resource = core::ptr::null();
+        }
         if !view.is_null() {
             self.bound_texture_mask |= 1u32 << unit;
         } else {

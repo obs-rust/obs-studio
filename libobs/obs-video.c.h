@@ -229,6 +229,52 @@ static inline gs_effect_t *get_scale_effect(struct obs_core_video_mix *mix, uint
 	return obs_video_scale_effect_pointer(video, obs_video_scale_effect_choice(&input));
 }
 
+static inline struct obs_video_scale_cache *obs_video_scale_effect_cache(struct obs_core_video_mix *mix,
+									 gs_effect_t *effect)
+{
+	struct obs_video_scale_cache *cache = &mix->scale_effect_cache;
+
+	if (cache->ready && cache->effect == effect)
+		return cache;
+
+	memset(cache, 0, sizeof(*cache));
+	cache->effect = effect;
+	cache->ready = true;
+	if (effect) {
+		cache->image = gs_effect_get_param_by_name(effect, "image");
+		cache->base_dimension = gs_effect_get_param_by_name(effect, "base_dimension");
+		cache->base_dimension_i = gs_effect_get_param_by_name(effect, "base_dimension_i");
+		cache->draw = gs_effect_get_technique(effect, "Draw");
+		cache->draw_horizontal = gs_effect_get_technique(effect, "DrawHorizontal");
+		cache->draw_vertical = gs_effect_get_technique(effect, "DrawVertical");
+	}
+	return cache;
+}
+
+static inline struct obs_video_conversion_cache *obs_video_conversion_effect_cache(struct obs_core_video *video,
+										   gs_effect_t *effect)
+{
+	struct obs_video_conversion_cache *cache = &video->conversion_effect_cache;
+
+	if (cache->ready && cache->effect == effect)
+		return cache;
+
+	memset(cache, 0, sizeof(*cache));
+	cache->effect = effect;
+	cache->ready = true;
+	if (effect) {
+		cache->color_vec0 = gs_effect_get_param_by_name(effect, "color_vec0");
+		cache->color_vec1 = gs_effect_get_param_by_name(effect, "color_vec1");
+		cache->color_vec2 = gs_effect_get_param_by_name(effect, "color_vec2");
+		cache->image = gs_effect_get_param_by_name(effect, "image");
+		cache->width_i = gs_effect_get_param_by_name(effect, "width_i");
+		cache->height_i = gs_effect_get_param_by_name(effect, "height_i");
+		cache->sdr_white_nits_over_maximum = gs_effect_get_param_by_name(effect, "sdr_white_nits_over_maximum");
+		cache->hdr_lw = gs_effect_get_param_by_name(effect, "hdr_lw");
+	}
+	return cache;
+}
+
 static inline void obs_video_draw_scale_pass(gs_technique_t *tech, gs_eparam_t *image, gs_eparam_t *bres,
 					     gs_eparam_t *bres_i, gs_texture_t *src, gs_texture_t *dst,
 					     uint32_t src_width, uint32_t src_height, uint32_t dst_width,
@@ -272,34 +318,32 @@ static inline bool render_output_texture_lanczos(struct obs_core_video_mix *mix,
 {
 	const uint32_t base_width = mix->ovi.base_width;
 	const uint32_t base_height = mix->ovi.base_height;
-	gs_eparam_t *image = gs_effect_get_param_by_name(effect, "image");
-	gs_eparam_t *bres = gs_effect_get_param_by_name(effect, "base_dimension");
-	gs_eparam_t *bres_i = gs_effect_get_param_by_name(effect, "base_dimension_i");
+	struct obs_video_scale_cache *cache = obs_video_scale_effect_cache(mix, effect);
 
 	if (height == base_height) {
-		gs_technique_t *tech_h = gs_effect_get_technique(effect, "DrawHorizontal");
+		gs_technique_t *tech_h = cache->draw_horizontal;
 		if (!tech_h)
 			return false;
-		obs_video_draw_scale_pass(tech_h, image, bres, bres_i, texture, target, base_width, base_height, width,
-					  height, true, true);
+		obs_video_draw_scale_pass(tech_h, cache->image, cache->base_dimension, cache->base_dimension_i, texture,
+					  target, base_width, base_height, width, height, true, true);
 		gs_enable_blending(true);
 		gs_enable_framebuffer_srgb(false);
 		return true;
 	}
 
 	if (width == base_width) {
-		gs_technique_t *tech_v = gs_effect_get_technique(effect, "DrawVertical");
+		gs_technique_t *tech_v = cache->draw_vertical;
 		if (!tech_v)
 			return false;
-		obs_video_draw_scale_pass(tech_v, image, bres, bres_i, texture, target, base_width, base_height, width,
-					  height, true, true);
+		obs_video_draw_scale_pass(tech_v, cache->image, cache->base_dimension, cache->base_dimension_i, texture,
+					  target, base_width, base_height, width, height, true, true);
 		gs_enable_blending(true);
 		gs_enable_framebuffer_srgb(false);
 		return true;
 	}
 
-	gs_technique_t *tech_h = gs_effect_get_technique(effect, "DrawHorizontal");
-	gs_technique_t *tech_v = gs_effect_get_technique(effect, "DrawVertical");
+	gs_technique_t *tech_h = cache->draw_horizontal;
+	gs_technique_t *tech_v = cache->draw_vertical;
 	if (!tech_h || !tech_v)
 		return false;
 
@@ -323,10 +367,10 @@ static inline bool render_output_texture_lanczos(struct obs_core_video_mix *mix,
 
 	/* Pass 1 outputs linear signed RGBA16F so negative Lanczos lobes and
 	 * overshoot are preserved without 8-bit UNORM clamping or quantization. */
-	obs_video_draw_scale_pass(pass1_tech, image, bres, bres_i, texture, temp, base_width, base_height, mid_width,
-				  mid_height, true, false);
-	obs_video_draw_scale_pass(pass2_tech, image, bres, bres_i, temp, target, mid_width, mid_height, width, height,
-				  false, true);
+	obs_video_draw_scale_pass(pass1_tech, cache->image, cache->base_dimension, cache->base_dimension_i, texture,
+				  temp, base_width, base_height, mid_width, mid_height, true, false);
+	obs_video_draw_scale_pass(pass2_tech, cache->image, cache->base_dimension, cache->base_dimension_i, temp,
+				  target, mid_width, mid_height, width, height, false, true);
 
 	gs_enable_blending(true);
 	gs_enable_framebuffer_srgb(false);
@@ -354,11 +398,11 @@ static inline gs_texture_t *render_output_texture(struct obs_core_video_mix *mix
 		return target;
 	}
 
-	gs_technique_t *tech = gs_effect_get_technique(effect, "Draw");
-
-	gs_eparam_t *image = gs_effect_get_param_by_name(effect, "image");
-	gs_eparam_t *bres = gs_effect_get_param_by_name(effect, "base_dimension");
-	gs_eparam_t *bres_i = gs_effect_get_param_by_name(effect, "base_dimension_i");
+	struct obs_video_scale_cache *cache = obs_video_scale_effect_cache(mix, effect);
+	gs_technique_t *tech = cache->draw;
+	gs_eparam_t *image = cache->image;
+	gs_eparam_t *bres = cache->base_dimension;
+	gs_eparam_t *bres_i = cache->base_dimension_i;
 	size_t passes, i;
 
 	gs_set_render_target(target, NULL);
@@ -404,14 +448,15 @@ static void render_convert_texture(struct obs_core_video_mix *video, gs_texture_
 	source_profiler_stage_begin(SOURCE_PROFILER_STAGE_COLOR_CONVERT);
 
 	gs_effect_t *effect = obs->video.conversion_effect;
-	gs_eparam_t *color_vec0 = gs_effect_get_param_by_name(effect, "color_vec0");
-	gs_eparam_t *color_vec1 = gs_effect_get_param_by_name(effect, "color_vec1");
-	gs_eparam_t *color_vec2 = gs_effect_get_param_by_name(effect, "color_vec2");
-	gs_eparam_t *image = gs_effect_get_param_by_name(effect, "image");
-	gs_eparam_t *width_i = gs_effect_get_param_by_name(effect, "width_i");
-	gs_eparam_t *height_i = gs_effect_get_param_by_name(effect, "height_i");
-	gs_eparam_t *sdr_white_nits_over_maximum = gs_effect_get_param_by_name(effect, "sdr_white_nits_over_maximum");
-	gs_eparam_t *hdr_lw = gs_effect_get_param_by_name(effect, "hdr_lw");
+	struct obs_video_conversion_cache *cache = obs_video_conversion_effect_cache(&obs->video, effect);
+	gs_eparam_t *color_vec0 = cache->color_vec0;
+	gs_eparam_t *color_vec1 = cache->color_vec1;
+	gs_eparam_t *color_vec2 = cache->color_vec2;
+	gs_eparam_t *image = cache->image;
+	gs_eparam_t *width_i = cache->width_i;
+	gs_eparam_t *height_i = cache->height_i;
+	gs_eparam_t *sdr_white_nits_over_maximum = cache->sdr_white_nits_over_maximum;
+	gs_eparam_t *hdr_lw = cache->hdr_lw;
 
 	struct vec4 vec0, vec1, vec2;
 	vec4_set(&vec0, video->color_matrix[4], video->color_matrix[5], video->color_matrix[6], video->color_matrix[7]);

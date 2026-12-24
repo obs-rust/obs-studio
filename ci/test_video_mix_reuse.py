@@ -110,6 +110,21 @@ static struct core {
     } data;
 } storage, *obs = &storage;
 typedef int gs_effect_t, gs_eparam_t, gs_technique_t;
+struct obs_video_scale_cache {
+    gs_effect_t *effect;
+    bool ready;
+    gs_eparam_t *image, *base_dimension, *base_dimension_i;
+    gs_technique_t *draw, *draw_horizontal, *draw_vertical;
+};
+static struct obs_video_scale_cache scale_cache;
+static struct obs_video_scale_cache *obs_video_scale_effect_cache(struct obs_core_video_mix *mix,
+                                                                  gs_effect_t *effect)
+{
+    (void)mix;
+    scale_cache.effect = effect;
+    scale_cache.ready = true;
+    return &scale_cache;
+}
 #define render_output_texture_lanczos(...) false
 struct vec2 { float x; };
 static uint32_t target_width = 1920;

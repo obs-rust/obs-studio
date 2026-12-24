@@ -857,9 +857,11 @@ int main(void)
 def _build_technique_end_source() -> str:
     passes = (LIB / "graphics" / "effect-passes.c.h").read_text(encoding="utf-8")
     adapter = (LIB / "graphics" / "obs-graphics-adapter.c.h").read_text(encoding="utf-8")
+    internal = (LIB / "graphics" / "graphics-internal.h").read_text(encoding="utf-8")
     return "\n".join(
         (
             TECHNIQUE_END_BACKEND,
+            function(internal, "static inline bool gs_effect_retains_shaders(gs_effect_t *effect)"),
             optional_function(adapter, "bool obs_graphics_effect_retains_shaders(gs_effect_t *effect)\n{"),
             function(passes, "void gs_technique_end("),
             TECHNIQUE_END_MAIN,

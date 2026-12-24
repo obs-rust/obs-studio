@@ -62,6 +62,8 @@ unsafe extern "C" {
     fn obs_graphics_set_cur_effect(graphics: *mut c_void, effect: *mut gs_effect);
     /// `blog(LOG_WARNING, ...)` with the C's literal formats.
     fn obs_graphics_effect_loop_warning(which: c_int, name: *const c_char);
+    /// `graphics->retain_shaders_on_technique_end` (`obs-graphics-adapter.c.h`).
+    fn obs_graphics_effect_retains_shaders(effect: *mut gs_effect) -> bool;
 }
 
 /// One effect, its technique name for the lookup, and the C device.
@@ -147,6 +149,10 @@ impl PassModel for CModel {
         };
         // SAFETY: the effect's graphics subsystem.
         unsafe { obs_graphics_set_cur_effect(self.e().graphics, effect) }
+    }
+    fn retains_shaders_on_technique_end(&self) -> bool {
+        // SAFETY: a valid effect during its technique lifecycle.
+        unsafe { obs_graphics_effect_retains_shaders(self.effect) }
     }
 
     fn find_technique(&self, _name: &[u8]) -> Option<Self::Technique> {
