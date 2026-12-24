@@ -40,10 +40,6 @@
 #include "obs-nix.h"
 #include "obs-host/monitoring-mix.h"
 
-#include "util/config-file.h"
-#include "obs-nix-os-release.h"
-#include "obs-nix-system-info.h"
-
 #ifdef ENABLE_WAYLAND
 #include "obs-nix-wayland.h"
 #endif
@@ -53,17 +49,9 @@
 #endif
 #include <stdlib.h>
 #include <stdio.h>
-#if defined(__FreeBSD__) || defined(__OpenBSD__)
-#include <sys/sysctl.h>
-#endif
-#if !defined(__OpenBSD__)
+#if defined(__FreeBSD__)
 #include <sys/sysinfo.h>
 #endif
-#include <sys/utsname.h>
-#include <inttypes.h>
-/* access() in log_system_info; came with util/platform-nix-inhibit.c,
- * which is in its own group now. */
-#include <unistd.h>
 
 /* audio-monitoring/null/null-audio-monitoring.c */
 #include "audio-monitoring/null/null-audio-monitoring.h"
