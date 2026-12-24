@@ -99,7 +99,9 @@ static void box_render(void *data, gs_effect_t *effect)
 
 /* ------------------------------------------------------------------------- */
 /* the capture: armed by a case, filled on the render thread within one
- * frame, from its first draw callback to its rendered callback */
+ * frame, from its first draw callback to its rendered callback. Everything
+ * but the two flags belongs to the render thread from armed until done, and
+ * to the case before and after (#7654). */
 
 struct capture {
 	volatile bool armed;
@@ -163,7 +165,17 @@ static void frame_begins(void *param, uint32_t cx, uint32_t cy)
 	(void)cx;
 	(void)cy;
 	cap.capturing = os_atomic_load_bool(&cap.armed) && !os_atomic_load_bool(&cap.done);
+	if (!cap.capturing)
+		return;
 	cap.placements = 0;
+	cap.width = 0;
+	cap.height = 0;
+	cap.sentinel = NULL;
+	cap.image_at_second = NULL;
+	memset(cap.snapshot, 0, sizeof(cap.snapshot));
+	memset(cap.canvas, 0, sizeof(cap.canvas));
+	cap.snapshot_read = false;
+	cap.canvas_read = false;
 }
 
 static void frame_rendered(void *param)
@@ -269,7 +281,9 @@ static obs_sceneitem_t *place(obs_scene_t *scene, obs_source_t *source, float x,
  * armed. */
 static void capture_frame(obs_scene_t *scene)
 {
-	memset(&cap, 0, sizeof(cap));
+	/* The frame that takes the capture clears the rest. */
+	os_atomic_set_bool(&cap.armed, false);
+	os_atomic_set_bool(&cap.done, false);
 	obs_set_output_source(0, obs_scene_get_source(scene));
 	/* Let a frame with the scene in place go by before arming. */
 	uint32_t start = obs_get_total_frames();
