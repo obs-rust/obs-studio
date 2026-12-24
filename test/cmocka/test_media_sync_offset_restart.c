@@ -23,8 +23,17 @@
  * back. The last cases drive the two buffer resets directly and check where
  * the buffer starts. All of them need core video, so they run under
  * xvfb-run and skip without a display.
+ *
+ * The stall cases (obs-rust/obs-studio#7602) repeat the looping round trip
+ * with the delayed source's media thread held, at an explicit point, right
+ * after it delivered the first video frame of the first show, as a slow
+ * frame callback or a busy machine would hold it. Each runs an unstalled
+ * control first. After the stall the thread was behind its clock and
+ * delivered the frames it had missed at once, with old timestamps, so the
+ * first flash and click reached the program out of step.
  */
 
+#include <dlfcn.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <setjmp.h>
@@ -79,6 +88,44 @@ extern struct obs_source_info ffmpeg_source;
 
 static bool obs_up;
 static char clip_path[512];
+
+/* The media thread of this source parks once, right after it delivered its
+ * first video frame since the stall was armed, until the test releases it.
+ * By pointer: a source released by the case before can still exist, and
+ * libobs then renames the new one. */
+static struct {
+	pthread_mutex_t mutex;
+	obs_source_t *source;
+	bool armed;
+	os_event_t *parked;
+	os_event_t *release;
+} stall = {.mutex = PTHREAD_MUTEX_INITIALIZER};
+
+/* obs-ffmpeg-source.c hands each decoded frame to libobs through this, on
+ * the media thread. */
+void obs_source_output_video(obs_source_t *source, const struct obs_source_frame *frame)
+{
+	union {
+		void *obj;
+		void (*fn)(obs_source_t *, const struct obs_source_frame *);
+	} next;
+	next.obj = dlsym(RTLD_NEXT, "obs_source_output_video");
+	assert_non_null(next.obj);
+	next.fn(source, frame);
+
+	if (!frame)
+		return;
+	pthread_mutex_lock(&stall.mutex);
+	bool park = stall.armed && source == stall.source;
+	if (park)
+		stall.armed = false;
+	pthread_mutex_unlock(&stall.mutex);
+
+	if (park) {
+		os_event_signal(stall.parked);
+		os_event_wait(stall.release);
+	}
+}
 
 static bool write_packet(AVFormatContext *oc, int stream, int64_t pts, int64_t duration, const uint8_t *data,
 			 size_t size)
@@ -283,8 +330,10 @@ static void raw_audio(void *param, size_t mix_idx, struct audio_data *data)
 }
 
 /* Shows the scene and returns how far the click lags the flash, or false if
- * either was missed. */
-static bool measure(struct events *e, obs_scene_t *scene, int64_t *delay_ms)
+ * either was missed. With stall_ms, the media thread of stall_source parks
+ * after its first frame and is held that long. */
+static bool measure(struct events *e, obs_scene_t *scene, int64_t *delay_ms, obs_source_t *stall_source,
+		    uint32_t stall_ms)
 {
 	pthread_mutex_lock(&e->mutex);
 	e->armed = true;
@@ -292,7 +341,31 @@ static bool measure(struct events *e, obs_scene_t *scene, int64_t *delay_ms)
 	e->flash = e->click = 0;
 	pthread_mutex_unlock(&e->mutex);
 
+	if (stall_ms) {
+		assert_int_equal(os_event_init(&stall.parked, OS_EVENT_TYPE_AUTO), 0);
+		assert_int_equal(os_event_init(&stall.release, OS_EVENT_TYPE_MANUAL), 0);
+		pthread_mutex_lock(&stall.mutex);
+		stall.source = stall_source;
+		stall.armed = true;
+		pthread_mutex_unlock(&stall.mutex);
+	}
+
 	obs_set_output_source(0, obs_scene_get_source(scene));
+
+	if (stall_ms) {
+		bool parked = os_event_timedwait(stall.parked, 4000) == 0;
+		pthread_mutex_lock(&stall.mutex);
+		stall.armed = false;
+		pthread_mutex_unlock(&stall.mutex);
+		if (parked)
+			os_sleep_ms(stall_ms);
+		os_event_signal(stall.release);
+		if (!parked) {
+			fprintf(stderr, "the media thread of %s never delivered a frame\n",
+				obs_source_get_name(stall_source));
+			fail();
+		}
+	}
 
 	bool seen = false;
 	uint64_t flash = 0, click = 0;
@@ -343,6 +416,9 @@ struct trip {
 	 * the program stays on the second scene */
 	uint32_t shown_ms;
 	uint32_t away_ms;
+	/* how long the delayed source's media thread is held after its first
+	 * frame of the first show */
+	uint32_t stall_ms;
 };
 
 static void round_trip(const struct trip *t)
@@ -369,7 +445,7 @@ static void round_trip(const struct trip *t)
 
 	int64_t before = 0, after = 0;
 	uint64_t shown_at = os_gettime_ns();
-	bool seen_before = measure(&e, first, &before);
+	bool seen_before = measure(&e, first, &before, media, t->stall_ms);
 	uint64_t shown_ms = (os_gettime_ns() - shown_at) / MSEC;
 	if (shown_ms < t->shown_ms)
 		os_sleep_ms((uint32_t)(t->shown_ms - shown_ms));
@@ -377,7 +453,7 @@ static void round_trip(const struct trip *t)
 	obs_set_output_source(0, obs_scene_get_source(second));
 	os_sleep_ms(t->away_ms);
 
-	bool seen_after = measure(&e, first, &after);
+	bool seen_after = measure(&e, first, &after, NULL, 0);
 
 	obs_remove_raw_audio_callback(0, raw_audio, &e);
 	obs_remove_raw_video_callback(raw_video, &e);
@@ -390,12 +466,17 @@ static void round_trip(const struct trip *t)
 	obs_source_release(media);
 	obs_source_release(other);
 	pthread_mutex_destroy(&e.mutex);
+	if (t->stall_ms) {
+		os_event_destroy(stall.parked);
+		os_event_destroy(stall.release);
+		stall.parked = stall.release = NULL;
+	}
 
 	fprintf(stderr,
-		"%s clip, sync offset %lld ms, shown %u ms, away %u ms: audio %lld ms behind video before the "
-		"round trip, %lld ms after\n",
-		t->looping ? "looping" : "ended", (long long)t->offset_ms, t->shown_ms, t->away_ms, (long long)before,
-		(long long)after);
+		"%s clip, sync offset %lld ms, shown %u ms, away %u ms, media thread stalled %u ms: audio %lld ms "
+		"behind video before the round trip, %lld ms after\n",
+		t->looping ? "looping" : "ended", (long long)t->offset_ms, t->shown_ms, t->away_ms, t->stall_ms,
+		(long long)before, (long long)after);
 
 	if (!seen_before || !seen_after) {
 		fprintf(stderr, "the flash or the click was missed %s the round trip\n",
@@ -447,6 +528,37 @@ static void no_offset_stays_in_sync(void **state)
 	if (!obs_up)
 		skip();
 	round_trip(&(struct trip){.offset_ms = 0, .looping = true, .shown_ms = 1500, .away_ms = 2500});
+}
+
+/* The media thread falls behind during the first show. The unstalled
+ * control first: the same trip without the stall. */
+static void stalled_trip(uint32_t stall_ms)
+{
+	round_trip(
+		&(struct trip){.offset_ms = OFFSET_MS, .looping = true, .shown_ms = 1500 + stall_ms, .away_ms = 500});
+	round_trip(&(struct trip){.offset_ms = OFFSET_MS,
+				  .looping = true,
+				  .shown_ms = 1500 + stall_ms,
+				  .away_ms = 500,
+				  .stall_ms = stall_ms});
+}
+
+/* Shorter than the clip: the first click came 1.3 s late. */
+static void media_thread_short_stall_keeps_sync(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up)
+		skip();
+	stalled_trip(800);
+}
+
+/* Longer than the clip: the first flash or click was missed. */
+static void media_thread_long_stall_keeps_sync(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up)
+		skip();
+	stalled_trip(1500);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -593,9 +705,14 @@ static void timestamp_jump_keeps_offset(void **state)
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
-		cmocka_unit_test(looping_clip_keeps_offset),    cmocka_unit_test(looping_clip_long_away_keeps_offset),
-		cmocka_unit_test(ended_clip_keeps_offset),      cmocka_unit_test(no_offset_stays_in_sync),
-		cmocka_unit_test(preloaded_frame_keeps_offset), cmocka_unit_test(timestamp_jump_keeps_offset),
+		cmocka_unit_test(looping_clip_keeps_offset),
+		cmocka_unit_test(looping_clip_long_away_keeps_offset),
+		cmocka_unit_test(ended_clip_keeps_offset),
+		cmocka_unit_test(no_offset_stays_in_sync),
+		cmocka_unit_test(preloaded_frame_keeps_offset),
+		cmocka_unit_test(timestamp_jump_keeps_offset),
+		cmocka_unit_test(media_thread_short_stall_keeps_sync),
+		cmocka_unit_test(media_thread_long_stall_keeps_sync),
 	};
 
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);

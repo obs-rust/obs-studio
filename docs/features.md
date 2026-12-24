@@ -2018,6 +2018,12 @@ area.
   of the mix for a tick it had audio for: the audio tick reads that state
   under the source's audio lock. *All*, 2026-11-08. Issue
   [#4068](https://github.com/obs-rust/obs-studio/issues/4068).
+- A Media Source playing a local file keeps picture and sound together
+  after its playback falls behind for a moment (a busy machine, a slow
+  decode): it goes on from where it is instead of sending the frames it
+  missed all at once, which put the sound up to the length of the stall
+  out of step with the picture. *All*, 2026-12-24. Issue
+  [#7602](https://github.com/obs-rust/obs-studio/issues/7602).
 
 ### Encoding, streaming and recording
 
