@@ -17,4 +17,5 @@ test = false
 doctest = false
 
 [dependencies]
+obs-happy-eyeballs = { path = "../obs-happy-eyeballs" }
 obs-outputs = { path = "../obs-outputs" }

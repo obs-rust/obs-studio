@@ -559,7 +559,7 @@ fn c_and_rust_twins_preserve_public_data_lifecycle_and_module_apis() {
     if enabled("OBS_BUILD_RECORD") {
         modules.push(plugins::build_x264(&build, &root, &libraries.with_rust).unwrap());
         modules
-            .push(plugins::build_outputs(&build, &root, &libraries.with_rust, &options).unwrap());
+            .push(plugins::build_outputs(&build, &root, &libraries.with_rust, &options, None).unwrap());
         let artifacts = plugins::build_ffmpeg(
             &build,
             &root,

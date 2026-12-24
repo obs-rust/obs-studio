@@ -1,0 +1,620 @@
+/******************************************************************************
+    Copyright (C) 2023 by Lain Bailey <lain@obsproject.com>
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 2 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <http://www.gnu.org/licenses/>.
+******************************************************************************/
+
+#include "plugins/obs-outputs/build/obs-outputs-mux-c-reference.pch.h"
+
+/* The C backend's outputs-mux.h: the FLV writer flv-mux.c.h had before the
+ * Rust port (#7692). Its functions are static and named mux_*, and onMetaData
+ * takes its values from the caller. */
+
+#define AUDIODATA_AAC 10.0
+
+#define AUDIO_FRAMETYPE_OFFSET 4
+#define VIDEO_FRAMETYPE_OFFSET 4
+
+enum video_frametype_t {
+	FT_KEY = 1 << VIDEO_FRAMETYPE_OFFSET,
+	FT_INTER = 2 << VIDEO_FRAMETYPE_OFFSET,
+};
+
+// Y2023 spec
+static const uint8_t AUDIO_HEADER_EX = 9 << AUDIO_FRAMETYPE_OFFSET;
+enum audio_packet_type_t {
+	AUDIO_PACKETTYPE_SEQ_START = 0,
+	AUDIO_PACKETTYPE_FRAMES = 1,
+	AUDIO_PACKETTYPE_MULTICHANNEL_CONFIG = 4,
+	AUDIO_PACKETTYPE_MULTITRACK = 5,
+};
+
+static const uint8_t FRAME_HEADER_EX = 8 << VIDEO_FRAMETYPE_OFFSET;
+enum packet_type_t {
+	PACKETTYPE_SEQ_START = 0,
+	PACKETTYPE_FRAMES = 1,
+	PACKETTYPE_SEQ_END = 2,
+	PACKETTYPE_FRAMESX = 3,
+	PACKETTYPE_METADATA = 4,
+	PACKETTYPE_MPEG2TS_SEQ_START = 5,
+	PACKETTYPE_MULTITRACK = 6
+};
+
+enum multitrack_type_t {
+	MULTITRACKTYPE_ONE_TRACK = 0x00,
+	MULTITRACKTYPE_MANY_TRACKS = 0x10,
+	MULTITRACKTYPE_MANY_TRACKS_MANY_CODECS = 0x20,
+};
+
+enum datatype_t {
+	DATA_TYPE_NUMBER = 0,
+	DATA_TYPE_STRING = 2,
+	DATA_TYPE_OBJECT = 3,
+	DATA_TYPE_OBJECT_END = 9,
+};
+
+static void s_wa4cc(struct serializer *s, enum audio_id_t id)
+{
+	switch (id) {
+	case AUDIO_CODEC_NONE:
+		assert(0 && "Tried to serialize AUDIO_CODEC_NONE");
+		break;
+
+	case AUDIO_CODEC_AAC:
+		s_w8(s, 'm');
+		s_w8(s, 'p');
+		s_w8(s, '4');
+		s_w8(s, 'a');
+		break;
+	}
+}
+
+static void s_w4cc(struct serializer *s, enum video_id_t id)
+{
+	switch (id) {
+	case CODEC_NONE:
+		assert(0 && "Tried to serialize CODEC_NONE");
+		break;
+
+	case CODEC_AV1:
+		s_w8(s, 'a');
+		s_w8(s, 'v');
+		s_w8(s, '0');
+		s_w8(s, '1');
+		break;
+	case CODEC_HEVC:
+#ifdef ENABLE_HEVC
+		s_w8(s, 'h');
+		s_w8(s, 'v');
+		s_w8(s, 'c');
+		s_w8(s, '1');
+		break;
+#else
+		assert(0);
+#endif
+	case CODEC_H264:
+		s_w8(s, 'a');
+		s_w8(s, 'v');
+		s_w8(s, 'c');
+		s_w8(s, '1');
+		break;
+	}
+}
+
+static void s_wstring(struct serializer *s, const char *str)
+{
+	size_t len = strlen(str);
+	s_wb16(s, (uint16_t)len);
+	s_write(s, str, len);
+}
+
+static inline void s_wtimestamp(struct serializer *s, int32_t i32)
+{
+	s_wb24(s, (uint32_t)(i32 & 0xFFFFFF));
+	s_w8(s, (uint32_t)(i32 >> 24) & 0x7F);
+}
+
+static void mux_build_flv_meta_data(const struct obs_outputs_flv_meta *meta, uint8_t **output, size_t *size)
+{
+	char buf[4096];
+	char *enc = buf;
+	char *end = enc + sizeof(buf);
+
+	enc_str(&enc, end, "@setDataFrame");
+	enc_str(&enc, end, "onMetaData");
+
+	*enc++ = AMF_ECMA_ARRAY;
+	enc = AMF_EncodeInt32(enc, end, 20);
+
+	enc_num_val(&enc, end, "duration", 0.0);
+	enc_num_val(&enc, end, "fileSize", 0.0);
+
+	enc_num_val(&enc, end, "width", meta->width);
+	enc_num_val(&enc, end, "height", meta->height);
+
+	enc_num_val(&enc, end, "videocodecid", meta->video_codec_id);
+	enc_num_val(&enc, end, "videodatarate", meta->video_bitrate);
+	enc_num_val(&enc, end, "framerate", meta->frame_rate);
+
+	enc_num_val(&enc, end, "audiocodecid", AUDIODATA_AAC);
+	enc_num_val(&enc, end, "audiodatarate", meta->audio_bitrate);
+	enc_num_val(&enc, end, "audiosamplerate", meta->audio_sample_rate);
+	enc_num_val(&enc, end, "audiosamplesize", 16.0);
+	enc_num_val(&enc, end, "audiochannels", (double)meta->audio_channels);
+
+	enc_bool_val(&enc, end, "stereo", meta->audio_channels == 2);
+	enc_bool_val(&enc, end, "2.1", meta->audio_channels == 3);
+	enc_bool_val(&enc, end, "3.1", meta->audio_channels == 4);
+	enc_bool_val(&enc, end, "4.0", meta->audio_channels == 4);
+	enc_bool_val(&enc, end, "4.1", meta->audio_channels == 5);
+	enc_bool_val(&enc, end, "5.1", meta->audio_channels == 6);
+	enc_bool_val(&enc, end, "7.1", meta->audio_channels == 8);
+
+	enc_str_val(&enc, end, "encoder", meta->encoder);
+
+	*enc++ = 0;
+	*enc++ = 0;
+	*enc++ = AMF_OBJECT_END;
+
+	*size = (size_t)(enc - buf);
+	*output = bmemdup(buf, *size);
+}
+
+static inline void write_previous_tag_size_without_header(struct serializer *s, uint32_t header_size)
+{
+	assert(serializer_get_pos(s) >= header_size);
+	assert(serializer_get_pos(s) >= 11);
+
+	/*
+	 * From FLV file format specification version 10:
+	 * Size of previous [current] tag, including its header.
+	 * For FLV version 1 this value is 11 plus the DataSize of
+	 * the previous [current] tag.
+	 */
+	s_wb32(s, (uint32_t)serializer_get_pos(s) - header_size);
+}
+
+static inline void write_previous_tag_size(struct serializer *s)
+{
+	write_previous_tag_size_without_header(s, 0);
+}
+
+static void mux_flv_meta_data(const struct obs_outputs_flv_meta *meta, uint8_t **output, size_t *size,
+			      bool write_header)
+{
+	struct array_output_data data;
+	struct serializer s;
+	uint8_t *meta_data = NULL;
+	size_t meta_data_size;
+	uint32_t start_pos;
+
+	array_output_serializer_init(&s, &data);
+	mux_build_flv_meta_data(meta, &meta_data, &meta_data_size);
+
+	if (write_header) {
+		s_write(&s, "FLV", 3);
+		s_w8(&s, 1);
+		s_w8(&s, 5);
+		s_wb32(&s, 9);
+		s_wb32(&s, 0);
+	}
+
+	/* the FLV header written above is 13 bytes at most */
+	start_pos = (uint32_t)serializer_get_pos(&s);
+
+	s_w8(&s, RTMP_PACKET_TYPE_INFO);
+
+	s_wb24(&s, (uint32_t)meta_data_size);
+	s_wb32(&s, 0);
+	s_wb24(&s, 0);
+
+	s_write(&s, meta_data, meta_data_size);
+
+	write_previous_tag_size_without_header(&s, start_pos);
+
+	*output = data.bytes.array;
+	*size = data.bytes.num;
+
+	bfree(meta_data);
+}
+
+static void mux_flv_video(struct serializer *s, int32_t dts_offset, struct encoder_packet *packet, bool is_header)
+{
+	int32_t ct_offset_ms = get_ms_time(packet, packet->pts) - get_ms_time(packet, packet->dts);
+	int32_t time_ms = get_ms_time(packet, packet->dts) - dts_offset;
+
+	if (!packet->data || !packet->size)
+		return;
+
+	s_w8(s, RTMP_PACKET_TYPE_VIDEO);
+
+	s_wb24(s, (uint32_t)packet->size + 5);
+	s_wb24(s, (uint32_t)time_ms);
+	s_w8(s, (time_ms >> 24) & 0x7F);
+	s_wb24(s, 0);
+
+	/* these are the 5 extra bytes mentioned above */
+	s_w8(s, packet->keyframe ? 0x17 : 0x27);
+	s_w8(s, is_header ? 0 : 1);
+	s_wb24(s, (uint32_t)ct_offset_ms);
+	s_write(s, packet->data, packet->size);
+
+	write_previous_tag_size(s);
+}
+
+static void mux_flv_audio(struct serializer *s, int32_t dts_offset, struct encoder_packet *packet, bool is_header)
+{
+	int32_t time_ms = get_ms_time(packet, packet->dts) - dts_offset;
+
+	if (!packet->data || !packet->size)
+		return;
+
+	s_w8(s, RTMP_PACKET_TYPE_AUDIO);
+
+	s_wb24(s, (uint32_t)packet->size + 2);
+	s_wb24(s, (uint32_t)time_ms);
+	s_w8(s, (time_ms >> 24) & 0x7F);
+	s_wb24(s, 0);
+
+	/* these are the two extra bytes mentioned above */
+	s_w8(s, 0xaf);
+	s_w8(s, is_header ? 0 : 1);
+	s_write(s, packet->data, packet->size);
+
+	write_previous_tag_size(s);
+}
+
+static void mux_flv_packet_mux(struct encoder_packet *packet, int32_t dts_offset, uint8_t **output, size_t *size,
+			       bool is_header)
+{
+	struct array_output_data data;
+	struct serializer s;
+
+	array_output_serializer_init(&s, &data);
+
+	if (packet->type == OBS_ENCODER_VIDEO)
+		mux_flv_video(&s, dts_offset, packet, is_header);
+	else
+		mux_flv_audio(&s, dts_offset, packet, is_header);
+
+	*output = data.bytes.array;
+	*size = data.bytes.num;
+}
+
+static void mux_flv_packet_audio_ex(struct encoder_packet *packet, enum audio_id_t codec_id, int32_t dts_offset,
+				    uint8_t **output, size_t *size, int type, size_t idx)
+{
+	struct array_output_data data;
+	struct serializer s;
+
+	array_output_serializer_init(&s, &data);
+
+	assert(packet->type == OBS_ENCODER_AUDIO);
+
+	int32_t time_ms = get_ms_time(packet, packet->dts) - dts_offset;
+
+	bool is_multitrack = idx > 0;
+
+	/* An empty packet has no tag; callers still bfree(*output). */
+	if (!packet->data || !packet->size) {
+		*output = NULL;
+		*size = 0;
+		return;
+	}
+
+	int header_metadata_size = 5; // w8+wa4cc
+	if (is_multitrack)
+		header_metadata_size += 2; // w8 + w8
+
+	s_w8(&s, RTMP_PACKET_TYPE_AUDIO);
+
+	s_wb24(&s, (uint32_t)packet->size + (uint32_t)header_metadata_size);
+	s_wb24(&s, (uint32_t)time_ms);
+	s_w8(&s, (time_ms >> 24) & 0x7F);
+	s_wb24(&s, 0);
+
+	s_w8(&s, (uint8_t)(AUDIO_HEADER_EX | (is_multitrack ? AUDIO_PACKETTYPE_MULTITRACK : type)));
+	if (is_multitrack) {
+		s_w8(&s, (uint8_t)(MULTITRACKTYPE_ONE_TRACK | type));
+		s_wa4cc(&s, codec_id);
+		s_w8(&s, (uint8_t)idx);
+	} else {
+		s_wa4cc(&s, codec_id);
+	}
+
+	s_write(&s, packet->data, packet->size);
+
+	write_previous_tag_size(&s);
+
+	*output = data.bytes.array;
+	*size = data.bytes.num;
+}
+
+// Y2023 spec
+
+static void mux_flv_packet_ex(struct encoder_packet *packet, enum video_id_t codec_id, int32_t dts_offset,
+			      uint8_t **output, size_t *size, int type, size_t idx)
+{
+	struct array_output_data data;
+	struct serializer s;
+	array_output_serializer_init(&s, &data);
+
+	assert(packet->type == OBS_ENCODER_VIDEO);
+
+	int32_t time_ms = get_ms_time(packet, packet->dts) - dts_offset;
+
+	bool is_multitrack = idx > 0;
+
+	// packet head
+	int header_metadata_size = 5; // w8+w4cc
+	// 3 extra bytes for composition time offset
+	if ((codec_id == CODEC_H264 || codec_id == CODEC_HEVC) && type == PACKETTYPE_FRAMES) {
+		header_metadata_size += 3; // w24
+	}
+	if (is_multitrack)
+		header_metadata_size += 2; // w8+w8
+
+	s_w8(&s, RTMP_PACKET_TYPE_VIDEO);
+	s_wb24(&s, (uint32_t)packet->size + (uint32_t)header_metadata_size);
+	s_wtimestamp(&s, time_ms);
+	s_wb24(&s, 0); // always 0
+
+	uint8_t frame_type = packet->keyframe ? FT_KEY : FT_INTER;
+
+	/*
+	 * We only explicitly emit trackIds iff idx > 0.
+	 * The default trackId is 0.
+	 */
+	if (is_multitrack) {
+		s_w8(&s, (uint8_t)(FRAME_HEADER_EX | PACKETTYPE_MULTITRACK | frame_type));
+		s_w8(&s, (uint8_t)(MULTITRACKTYPE_ONE_TRACK | type));
+		s_w4cc(&s, codec_id);
+		// trackId
+		s_w8(&s, (uint8_t)idx);
+	} else {
+		s_w8(&s, (uint8_t)(FRAME_HEADER_EX | type | frame_type));
+		s_w4cc(&s, codec_id);
+	}
+
+	// H.264/HEVC composition time offset
+	if ((codec_id == CODEC_H264 || codec_id == CODEC_HEVC) && type == PACKETTYPE_FRAMES) {
+		int32_t ct_offset_ms = get_ms_time(packet, packet->pts) - get_ms_time(packet, packet->dts);
+		s_wb24(&s, (uint32_t)ct_offset_ms);
+	}
+
+	// packet data
+	s_write(&s, packet->data, packet->size);
+
+	// packet tail
+	write_previous_tag_size(&s);
+
+	*output = data.bytes.array;
+	*size = data.bytes.num;
+}
+
+static void mux_flv_packet_frames(struct encoder_packet *packet, enum video_id_t codec, int32_t dts_offset,
+				  uint8_t **output, size_t *size, size_t idx)
+{
+	int packet_type = PACKETTYPE_FRAMES;
+	// PACKETTYPE_FRAMESX is an optimization to avoid sending composition
+	// time offsets of 0. See Enhanced RTMP spec.
+	if ((codec == CODEC_H264 || codec == CODEC_HEVC) && packet->dts == packet->pts)
+		packet_type = PACKETTYPE_FRAMESX;
+	mux_flv_packet_ex(packet, codec, dts_offset, output, size, packet_type, idx);
+}
+
+static void mux_flv_packet_metadata(enum video_id_t codec_id, uint8_t **output, size_t *size, int bits_per_raw_sample,
+				    uint8_t color_primaries, int color_trc, int color_space, int min_luminance,
+				    int max_luminance, size_t idx)
+{
+	// metadata array
+	struct array_output_data data;
+	struct array_output_data metadata;
+	struct serializer s;
+	array_output_serializer_init(&s, &data);
+
+	// metadata data array
+	{
+		struct serializer ms;
+		array_output_serializer_init(&ms, &metadata);
+
+		s_w8(&ms, DATA_TYPE_STRING);
+		s_wstring(&ms, "colorInfo");
+		s_w8(&ms, DATA_TYPE_OBJECT);
+		{
+			// colorConfig:
+			s_wstring(&ms, "colorConfig");
+			s_w8(&ms, DATA_TYPE_OBJECT);
+			{
+				s_wstring(&ms, "bitDepth");
+				s_w8(&ms, DATA_TYPE_NUMBER);
+				s_wbd(&ms, bits_per_raw_sample);
+
+				s_wstring(&ms, "colorPrimaries");
+				s_w8(&ms, DATA_TYPE_NUMBER);
+				s_wbd(&ms, color_primaries);
+
+				s_wstring(&ms, "transferCharacteristics");
+				s_w8(&ms, DATA_TYPE_NUMBER);
+				s_wbd(&ms, color_trc);
+
+				s_wstring(&ms, "matrixCoefficients");
+				s_w8(&ms, DATA_TYPE_NUMBER);
+				s_wbd(&ms, color_space);
+			}
+			s_w8(&ms, 0);
+			s_w8(&ms, 0);
+			s_w8(&ms, DATA_TYPE_OBJECT_END);
+
+			if (max_luminance != 0) {
+				// hdrMdcv
+				s_wstring(&ms, "hdrMdcv");
+				s_w8(&ms, DATA_TYPE_OBJECT);
+				{
+					s_wstring(&ms, "maxLuminance");
+					s_w8(&ms, DATA_TYPE_NUMBER);
+					s_wbd(&ms, max_luminance);
+
+					s_wstring(&ms, "minLuminance");
+					s_w8(&ms, DATA_TYPE_NUMBER);
+					s_wbd(&ms, min_luminance);
+				}
+				s_w8(&ms, 0);
+				s_w8(&ms, 0);
+				s_w8(&ms, DATA_TYPE_OBJECT_END);
+			}
+		}
+		s_w8(&ms, 0);
+		s_w8(&ms, 0);
+		s_w8(&ms, DATA_TYPE_OBJECT_END);
+	}
+
+	bool is_multitrack = idx > 0;
+
+	// packet head
+	// w8+w4cc
+	int header_metadata_size = 5;
+	if (is_multitrack) {
+		// w8+w8
+		header_metadata_size += 2;
+	}
+
+	s_w8(&s, RTMP_PACKET_TYPE_VIDEO);
+	s_wb24(&s, (uint32_t)metadata.bytes.num + (uint32_t)header_metadata_size);
+	s_wtimestamp(&s, 0);
+	s_wb24(&s, 0); // always 0
+
+	// packet ext header
+	// these are the 5 extra bytes mentioned above
+	s_w8(&s, FRAME_HEADER_EX | (is_multitrack ? PACKETTYPE_MULTITRACK : PACKETTYPE_METADATA));
+
+	/*
+	 * We only add explicitly emit trackIds iff idx > 0.
+	 * The default trackId is 0.
+	 */
+	if (is_multitrack) {
+		s_w8(&s, (uint8_t)MULTITRACKTYPE_ONE_TRACK | (uint8_t)PACKETTYPE_METADATA);
+		s_w4cc(&s, codec_id);
+		// trackId
+		s_w8(&s, (uint8_t)idx);
+	} else {
+		s_w4cc(&s, codec_id);
+	}
+
+	// packet data
+	s_write(&s, metadata.bytes.array, metadata.bytes.num);
+	array_output_serializer_free(&metadata); // must be freed
+
+	// packet tail
+	write_previous_tag_size(&s);
+
+	*output = data.bytes.array;
+	*size = data.bytes.num;
+}
+
+/* ------------------------------------------------------------------------- */
+/* outputs-mux.h */
+
+static size_t mux_give(uint8_t *data, size_t size, uint8_t *out, size_t capacity)
+{
+	if (size && size <= capacity)
+		memcpy(out, data, size);
+	bfree(data);
+	return size;
+}
+
+static struct encoder_packet mux_packet(const struct obs_outputs_flv_packet *fields)
+{
+	return (struct encoder_packet){
+		.data = (uint8_t *)(uintptr_t)fields->data,
+		.size = fields->size,
+		.pts = fields->pts,
+		.dts = fields->dts,
+		.timebase_num = 1,
+		.timebase_den = fields->timebase_den,
+		.type = fields->video ? OBS_ENCODER_VIDEO : OBS_ENCODER_AUDIO,
+		.keyframe = fields->keyframe,
+	};
+}
+
+size_t obs_outputs_flv_tag(const struct obs_outputs_flv_packet *fields, bool is_header, uint8_t *out, size_t capacity)
+{
+	struct encoder_packet packet = mux_packet(fields);
+	uint8_t *data;
+	size_t size;
+
+	mux_flv_packet_mux(&packet, fields->dts_offset, &data, &size, is_header);
+	return mux_give(data, size, out, capacity);
+}
+
+size_t obs_outputs_flv_tag_ex(const struct obs_outputs_flv_packet *fields, uint32_t codec, uint32_t kind, size_t track,
+			      uint8_t *out, size_t capacity)
+{
+	struct encoder_packet packet = mux_packet(fields);
+	uint8_t *data;
+	size_t size;
+
+	if (kind > OBS_OUTPUTS_FLV_SEQUENCE_END)
+		return 0;
+
+	if (!fields->video)
+		mux_flv_packet_audio_ex(&packet, (enum audio_id_t)codec, fields->dts_offset, &data, &size, (int)kind,
+					track);
+	else if (kind == OBS_OUTPUTS_FLV_FRAMES)
+		mux_flv_packet_frames(&packet, (enum video_id_t)codec, fields->dts_offset, &data, &size, track);
+	else
+		mux_flv_packet_ex(&packet, (enum video_id_t)codec, fields->dts_offset, &data, &size, (int)kind, track);
+	return mux_give(data, size, out, capacity);
+}
+
+size_t obs_outputs_flv_color_metadata(uint32_t codec, const struct obs_outputs_flv_color *color, size_t track,
+				      uint8_t *out, size_t capacity)
+{
+	uint8_t *data;
+	size_t size;
+
+	mux_flv_packet_metadata((enum video_id_t)codec, &data, &size, color->bits_per_raw_sample, color->primaries,
+				color->transfer, color->space, color->min_luminance, color->max_luminance, track);
+	return mux_give(data, size, out, capacity);
+}
+
+size_t obs_outputs_flv_meta_data(const struct obs_outputs_flv_meta *meta, bool write_header, uint8_t *out,
+				 size_t capacity)
+{
+	uint8_t *data;
+	size_t size;
+
+	mux_flv_meta_data(meta, &data, &size, write_header);
+	return mux_give(data, size, out, capacity);
+}
+
+size_t obs_outputs_flv_file_info(int64_t duration_ms, int64_t size, uint8_t *out, size_t capacity)
+{
+	char buf[64];
+	char *enc = buf;
+	char *end = enc + sizeof(buf);
+
+	enc_num_val(&enc, end, "duration", (double)duration_ms / 1000.0);
+	enc_num_val(&enc, end, "fileSize", (double)size);
+
+	size_t info_size = (size_t)(enc - buf);
+	if (info_size <= capacity)
+		memcpy(out, buf, info_size);
+	return info_size;
+}
+
+/* File-local macros (BUILD.md): out of the next file in the unity group. */
+#undef AUDIODATA_AAC
+#undef AUDIO_FRAMETYPE_OFFSET
+#undef VIDEO_FRAMETYPE_OFFSET

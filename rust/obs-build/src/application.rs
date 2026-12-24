@@ -84,6 +84,7 @@ pub struct RustArchives {
     pub gpu_status: PathBuf,
     pub filters: PathBuf,
     pub nvenc: PathBuf,
+    pub outputs: PathBuf,
     pub vst3_host: PathBuf,
     pub vst3_scanner: PathBuf,
 }
@@ -154,9 +155,14 @@ pub fn build(
     if options.vst3_sdk.is_some() {
         crate::platform::validate_vst3_target(&build.target)?;
     }
-    for archive in [&archives.core, &archives.gpu_status, &archives.filters]
-        .into_iter()
-        .chain(options.nvenc.as_ref().map(|_| &archives.nvenc))
+    for archive in [
+        &archives.core,
+        &archives.gpu_status,
+        &archives.filters,
+        &archives.outputs,
+    ]
+    .into_iter()
+    .chain(options.nvenc.as_ref().map(|_| &archives.nvenc))
     {
         if !archive.is_file() {
             return Err(format!(
@@ -211,7 +217,13 @@ pub fn build(
         })
         .transpose()?;
     modules.push(plugins::build_x264(build, root, &core)?);
-    modules.push(plugins::build_outputs(build, root, &core, &core_options)?);
+    modules.push(plugins::build_outputs(
+        build,
+        root,
+        &core,
+        &core_options,
+        Some(&archives.outputs),
+    )?);
     let ffmpeg = plugins::build_ffmpeg(
         build,
         root,

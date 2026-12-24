@@ -196,6 +196,7 @@ test_filter_size_no_target
 test_float_contraction
 test_flv_mux
 test_flv_mux_bytes
+test_flv_mux_bytes_c_reference
 test_format_conversion
 test_formatted_filename
 test_frontend_api_call

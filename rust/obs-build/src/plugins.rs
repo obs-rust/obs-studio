@@ -516,11 +516,34 @@ pub fn build_x264(build: &NativeBuild, root: &Path, core: &Path) -> Result<Modul
     finish(build, &root, library)
 }
 
+/// The C reference of the packet writers (`outputs-mux.h`, #7692), for a
+/// build without the Rust archive.
+pub fn outputs_mux_c_reference(
+    build: &NativeBuild,
+    root: &Path,
+    hevc: bool,
+) -> Result<PathBuf, String> {
+    let mut library = SharedLibrary {
+        name: "obs-outputs-mux-c-reference".into(),
+        sources: vec![root.join("plugins/obs-outputs/build/obs-outputs.mux-c-reference+.h.c")],
+        include_dirs: vec![root.to_path_buf(), root.join("libobs")],
+        definitions: vec![("NO_CRYPTO".into(), None)],
+        ..SharedLibrary::default()
+    };
+    if hevc {
+        library.definitions.push(("ENABLE_HEVC".into(), None));
+    }
+    build.static_library(&library)
+}
+
+/// `rust_archive` is `obs-outputs-plugin`'s staticlib, the hybrid packet
+/// writers and happy-eyeballs. `None` links their C references in its place.
 pub fn build_outputs(
     build: &NativeBuild,
     root: &Path,
     core: &Path,
     options: &crate::libobs::Options,
+    rust_archive: Option<&Path>,
 ) -> Result<Module, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let mut library = module(build, &root, core, "obs-outputs")?;
@@ -544,6 +567,9 @@ pub fn build_outputs(
     }
     for name in ["opts-parser", "happy-eyeballs", "bpm"] {
         library.include_dirs.push(root.join("shared").join(name));
+        if name == "happy-eyeballs" && rust_archive.is_some() {
+            continue; // obs-outputs-plugin has it
+        }
         library
             .dependencies
             .push(shared_archive(build, &root, name)?);
@@ -558,6 +584,17 @@ pub fn build_outputs(
         add_package(&mut library, &build.target, package)?;
     }
     crate::platform::configure_outputs(&build.target, &root, &mut library)?;
+    match rust_archive {
+        Some(archive) => {
+            library
+                .dependencies
+                .push(archive.canonicalize().map_err(|e| e.to_string())?);
+            crate::platform::configure_rust_module_archive(&build.target, &mut library)?;
+        }
+        None => library
+            .dependencies
+            .push(outputs_mux_c_reference(build, &root, options.hevc)?),
+    }
     finish(build, &root, library)
 }
 

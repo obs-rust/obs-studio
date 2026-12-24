@@ -838,6 +838,7 @@ version = "0.1.0"
 name = "obs-outputs-plugin"
 version = "0.1.0"
 dependencies = [
+ "obs-happy-eyeballs",
  "obs-outputs",
 ]
 
