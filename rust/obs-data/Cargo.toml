@@ -40,6 +40,7 @@ flate2 = { workspace = true, features = ["rust_backend"] }
 serde_json = { workspace = true, features = ["std"] }
 obs-missing-files = { path = "../obs-missing-files" }
 obs-output = { path = "../obs-output" }
+obs-outputs = { path = "../obs-outputs" }
 obs-scene = { path = "../obs-scene" }
 obs-source = { path = "../obs-source" }
 obs-source-seam = { path = "../obs-source-seam" }

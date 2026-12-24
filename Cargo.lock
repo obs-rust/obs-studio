@@ -636,6 +636,7 @@ dependencies = [
  "obs-media-io",
  "obs-missing-files",
  "obs-output",
+ "obs-outputs",
  "obs-properties",
  "obs-scene",
  "obs-source",
@@ -827,6 +828,17 @@ name = "obs-output-filename-ffi"
 version = "0.1.0"
 dependencies = [
  "obs-output-filename",
+]
+
+[[package]]
+name = "obs-outputs"
+version = "0.1.0"
+
+[[package]]
+name = "obs-outputs-plugin"
+version = "0.1.0"
+dependencies = [
+ "obs-outputs",
 ]
 
 [[package]]

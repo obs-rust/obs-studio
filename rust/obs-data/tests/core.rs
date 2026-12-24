@@ -26,6 +26,8 @@ mod missing_files;
 mod obs_core;
 #[path = "../../obs-output/tests/output/main.rs"]
 mod output;
+#[path = "../../obs-outputs/tests/outputs/main.rs"]
+mod outputs;
 #[path = "../../obs-properties/tests/properties/main.rs"]
 mod properties;
 #[path = "../../obs-scene/tests/scene/main.rs"]
