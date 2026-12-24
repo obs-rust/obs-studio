@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_source_create_undo": {
+      "sources": [
+        "test/cmocka/test_source_create_undo.cpp",
+        "frontend/utility/source-create-undo.cpp.hpp"
+      ],
+      "cpp_standard": "17",
+      "includes": [
+        "frontend/utility"
+      ],
+      "watch_inputs": [
+        "frontend/utility",
+        "frontend/build/frontend-utility-source-create-undo.pch.hpp"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_source_create_undo": {
+      "target": "test_source_create_undo",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}
