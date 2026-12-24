@@ -248,6 +248,43 @@ class SignatureTest(unittest.TestCase):
 
 
 class X86DarlingTest(unittest.TestCase):
+    def test_execute_full_replay_keeps_unfiltered_binary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = root / "manifest.json"
+            entry = {"package": "obs-core", "env": {}}
+            manifest.write_text(json.dumps({"version": 1, "target": "x86_64-apple-darwin",
+                                            "build_root": str(root), "tests": [entry]}))
+            with mock.patch.object(artifact, "validate_inventory"), \
+                    mock.patch.object(artifact, "resolve_entry", return_value=(root / "test", root, [])), \
+                    mock.patch.object(artifact, "load_darling_rust_exclusions") as exclusions, \
+                    mock.patch.object(artifact.subprocess, "run", return_value=subprocess.CompletedProcess([], 17)) as run:
+                self.assertEqual(artifact.execute(manifest, root, target="x86_64-apple-darwin", partition="full"), 17)
+            exclusions.assert_not_called()
+            self.assertEqual(run.call_args.args[0], [str(root / "test")])
+
+    def test_partition_names_match_both_launchers(self):
+        import shlex
+
+        inventories = []
+        for darling in (False, True):
+            selected = []
+
+            def fake_run(cmd, **kwargs):
+                args = shlex.split(cmd[-1]) if darling else cmd
+                if "--list" in args:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="core::one: test\nswift::rebuild: test\ncore::two: test\n")
+                selected.extend(args[args.index("--exact") + 1:])
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with mock.patch.object(artifact.subprocess, "run", side_effect=fake_run):
+                status = artifact.run_darling_entry(
+                    {"package": "obs-core", "env": {}}, Path("test"), [], Path("."), Path("."), {},
+                    shard_size=4, excluded_tests={"swift::rebuild"}, darling=darling)
+            self.assertEqual(status, 0)
+            inventories.append(selected)
+        self.assertEqual(inventories, [["core::one", "core::two"]] * 2)
+
     def test_partition_inventory_listing_failure_is_fatal(self):
         with mock.patch.object(artifact, "list_darling_tests", return_value=None), \
                 mock.patch.object(artifact.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
