@@ -1,4 +1,5 @@
-/* From plugins/obs-filters/limiter-filter.c.h before its port (#7696): the
+/* From plugins/obs-filters/limiter-filter.c.h before its port (#7696), braces
+ * added by this tree's clang-format: the
  * filter state, its envelope buffer, and the audio callback with the two steps
  * it runs. The wrapper supplies the libobs headers the build PCH would. */
 
@@ -51,8 +52,9 @@ static float limiter_analyze_envelope(struct limiter_data *cd, float **samples, 
 
 	for (size_t chan = 0; chan < cd->num_channels; ++chan) {
 		const float *ch = samples[chan];
-		if (!ch)
+		if (!ch) {
 			continue;
+		}
 
 		float env = initial_env;
 		bool chan_finite = params_finite;
@@ -60,15 +62,17 @@ static float limiter_analyze_envelope(struct limiter_data *cd, float **samples, 
 
 		for (uint32_t base = 0; base < num_samples; base += LIMITER_CHUNK_FRAMES) {
 			uint32_t chunk = num_samples - base;
-			if (chunk > LIMITER_CHUNK_FRAMES)
+			if (chunk > LIMITER_CHUNK_FRAMES) {
 				chunk = LIMITER_CHUNK_FRAMES;
+			}
 			const float *src = ch + base;
 			float *dst = envelope_buf + base;
 
 			if (chan_finite) {
 				const float env_before = env;
-				if (env < LIMITER_SUBNORMAL_FLOOR)
+				if (env < LIMITER_SUBNORMAL_FLOOR) {
 					env = 0.0f;
+				}
 
 				if (!initialized) {
 					for (uint32_t k = 0; k < chunk; ++k) {
@@ -79,8 +83,9 @@ static float limiter_analyze_envelope(struct limiter_data *cd, float **samples, 
 						chan_max = limiter_maxf(chan_max, env);
 					}
 					if (isfinite(env)) {
-						if (env < LIMITER_SUBNORMAL_FLOOR)
+						if (env < LIMITER_SUBNORMAL_FLOOR) {
 							env = 0.0f;
+						}
 						continue;
 					}
 				} else {
@@ -96,8 +101,9 @@ static float limiter_analyze_envelope(struct limiter_data *cd, float **samples, 
 							dst[k] = merged;
 							chan_max = limiter_maxf(chan_max, merged);
 						}
-						if (env < LIMITER_SUBNORMAL_FLOOR)
+						if (env < LIMITER_SUBNORMAL_FLOOR) {
 							env = 0.0f;
+						}
 						continue;
 					}
 				}
@@ -107,8 +113,9 @@ static float limiter_analyze_envelope(struct limiter_data *cd, float **samples, 
 				chan_finite = false;
 			}
 
-			if (!initialized)
+			if (!initialized) {
 				memset(dst, 0, chunk * sizeof(dst[0]));
+			}
 			for (uint32_t k = 0; k < chunk; ++k) {
 				const float env_in = fabsf(src[k]);
 				if (env < env_in) {
@@ -126,12 +133,14 @@ static float limiter_analyze_envelope(struct limiter_data *cd, float **samples, 
 		initialized = true;
 	}
 
-	if (!initialized)
+	if (!initialized) {
 		memset(envelope_buf, 0, num_samples * sizeof(envelope_buf[0]));
+	}
 
 	float last_env = envelope_buf[num_samples - 1];
-	if (isfinite(last_env) && last_env >= 0.0f && last_env < LIMITER_SUBNORMAL_FLOOR)
+	if (isfinite(last_env) && last_env >= 0.0f && last_env < LIMITER_SUBNORMAL_FLOOR) {
 		last_env = 0.0f;
+	}
 	cd->envelope = last_env;
 	return max_env;
 }
@@ -150,8 +159,9 @@ static inline void limiter_process_compression(const struct limiter_data *cd, fl
 
 	for (uint32_t base = 0; base < num_samples; base += LIMITER_CHUNK_FRAMES) {
 		uint32_t chunk = num_samples - base;
-		if (chunk > LIMITER_CHUNK_FRAMES)
+		if (chunk > LIMITER_CHUNK_FRAMES) {
 			chunk = LIMITER_CHUNK_FRAMES;
+		}
 
 		bool all_unity = (output_gain == 1.0f);
 		float cached_env = -1.0f;
@@ -178,16 +188,19 @@ static inline void limiter_process_compression(const struct limiter_data *cd, fl
 			gains[k] = total_gain;
 		}
 
-		if (all_unity)
+		if (all_unity) {
 			continue;
+		}
 
 		for (size_t c = 0; c < num_channels; ++c) {
 			float *dst = samples[c];
-			if (!dst)
+			if (!dst) {
 				continue;
+			}
 			dst += base;
-			for (uint32_t k = 0; k < chunk; ++k)
+			for (uint32_t k = 0; k < chunk; ++k) {
 				dst[k] *= gains[k];
+			}
 		}
 	}
 }
@@ -197,17 +210,20 @@ static struct obs_audio_data *limiter_filter_audio(void *data, struct obs_audio_
 	struct limiter_data *cd = data;
 
 	const uint32_t num_samples = audio->frames;
-	if (num_samples == 0)
+	if (num_samples == 0) {
 		return audio;
+	}
 
 	float *samples[MAX_AV_PLANES];
-	for (size_t c = 0; c < cd->num_channels; ++c)
+	for (size_t c = 0; c < cd->num_channels; ++c) {
 		samples[c] = (float *)audio->data[c];
+	}
 	const float max_env = limiter_analyze_envelope(cd, samples, num_samples);
 	/* Every sample stays strictly below threshold with unity output gain:
 	 * scaling by 1.0f is a bit-exact no-op (#6571). */
-	if (max_env < cd->below_threshold && cd->output_gain == 1.0f)
+	if (max_env < cd->below_threshold && cd->output_gain == 1.0f) {
 		return audio;
+	}
 	limiter_process_compression(cd, samples, num_samples);
 	return audio;
 }
