@@ -129,6 +129,9 @@ struct capture {
 	volatile bool stop;
 };
 
+/* how late the capture delivers each packet, in ms (a capture with latency) */
+static volatile long capture_lag_ms;
+
 static void *capture_thread(void *param)
 {
 	auto c = static_cast<capture *>(param);
@@ -142,7 +145,7 @@ static void *capture_thread(void *param)
 	uint64_t t0 = os_gettime_ns();
 	for (uint64_t n = 0; !os_atomic_load_bool(&c->stop); n++) {
 		uint64_t ts = t0 + n * PACKET_NS;
-		os_sleepto_ns(ts + PACKET_NS);
+		os_sleepto_ns(ts + PACKET_NS + (uint64_t)os_atomic_load_long(&capture_lag_ms) * MSEC);
 
 		struct obs_source_audio audio = {};
 		audio.data[0] = (const uint8_t *)left;
@@ -192,6 +195,11 @@ static struct obs_source_info capture_info = {};
 static std::mutex heard_mutex;
 static size_t program_frames; /* program frames carrying the tone */
 static size_t monitor_frames; /* monitor feed frames carrying the tone */
+/* program audio stamped before this is from the step before: libobs mixes
+ * audio by its timestamps, as late as it buffers, and applies a mute from
+ * the time it was set, so that audio rightly plays as the step before set
+ * it (#7021, #7659) */
+static uint64_t count_from;
 
 static size_t count_tone(const float *left, uint32_t frames)
 {
@@ -208,7 +216,9 @@ static void raw_audio(void *, size_t, struct audio_data *data)
 {
 	size_t n = count_tone((const float *)data->data[0], data->frames);
 	std::lock_guard<std::mutex> lock(heard_mutex);
-	program_frames += n;
+	if (data->timestamp >= count_from) {
+		program_frames += n;
+	}
 }
 
 static void monitor_feed(void *, obs_source_t *, const struct audio_data *data, bool)
@@ -225,9 +235,10 @@ static void read_heard(size_t *program, size_t *monitor)
 	*monitor = monitor_frames;
 }
 
-static void reset_heard(void)
+static void reset_heard(uint64_t from)
 {
 	std::lock_guard<std::mutex> lock(heard_mutex);
+	count_from = from;
 	program_frames = 0;
 	monitor_frames = 0;
 }
@@ -330,6 +341,7 @@ static int case_teardown(void **)
 	obs_source_remove(input);
 	obs_source_release(input);
 	input = nullptr;
+	os_atomic_set_long(&capture_lag_ms, 0);
 	return 0;
 }
 
@@ -384,6 +396,8 @@ struct expected {
 static bool expect(const char *what, const expected &e)
 {
 	bool ok = true;
+	/* every setter of this step ran before now */
+	uint64_t step_start = os_gettime_ns();
 
 	std::string type = get_type();
 	if (type != e.type) {
@@ -394,7 +408,7 @@ static bool expect(const char *what, const expected &e)
 	/* what is left of the previous step leaves the mix first */
 	obs_set_output_source(0, nullptr);
 	os_sleep_ms(100);
-	reset_heard();
+	reset_heard(step_start);
 	obs_set_output_source(0, input);
 
 	size_t program = 0, monitor = 0;
@@ -500,6 +514,28 @@ static void leaving_monitor_only_undoes_its_mute(void **)
 	}
 }
 
+/* #7659: the same with a capture whose packets arrive 300 ms late, so libobs
+ * buffers that much audio, as it did under TSan. Audio stamped before Monitor
+ * Only's mute is still waiting to be mixed when the input is back on the
+ * program, and it plays unmuted, as it should. Runs last, since audio
+ * buffering never shrinks. */
+static void leaving_monitor_only_with_a_late_capture(void **)
+{
+	if (!obs_up) {
+		skip();
+	}
+	os_atomic_set_long(&capture_lag_ms, 300);
+	bool ok = true;
+	ok &= set_type("OBS_MONITORING_TYPE_NONE") && expect("late capture, None", NONE_UNMUTED);
+	ok &= set_type("OBS_MONITORING_TYPE_MONITOR_ONLY") && expect("late capture, Monitor Only", MONITOR_ONLY);
+	ok &= set_type("OBS_MONITORING_TYPE_NONE") && expect("late capture, Monitor Only, then None", NONE_UNMUTED);
+	ok &= set_type("OBS_MONITORING_TYPE_MONITOR_ONLY") && set_type("OBS_MONITORING_TYPE_MONITOR_ONLY") &&
+	      expect("late capture, Monitor Only twice", MONITOR_ONLY);
+	if (!ok) {
+		fail();
+	}
+}
+
 /* None keeps a mute the user set, also one that was there before Monitor
  * Only; a source the user unmuted after Monitor Only stays unmuted. */
 static void none_keeps_the_users_mute(void **)
@@ -551,6 +587,7 @@ int main(void)
 		cmocka_unit_test_setup_teardown(leaving_monitor_only_undoes_its_mute, case_setup, case_teardown),
 		cmocka_unit_test_setup_teardown(none_keeps_the_users_mute, case_setup, case_teardown),
 		cmocka_unit_test_setup_teardown(get_reports_monitoring_and_mute, case_setup, case_teardown),
+		cmocka_unit_test_setup_teardown(leaving_monitor_only_with_a_late_capture, case_setup, case_teardown),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }

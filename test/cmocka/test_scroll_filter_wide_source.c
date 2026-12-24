@@ -26,6 +26,7 @@
 #include <obs.h>
 #include <graphics/vec4.h>
 #include <util/platform.h>
+#include <util/threading.h>
 
 #define BANDS_ID "scroll_wide_bands"
 #define WINDOW 64
@@ -111,6 +112,27 @@ static void bands_render(void *data, gs_effect_t *effect)
 	}
 }
 
+/* Runs at the start of each video tick, before the sources and filters. */
+static volatile long ticks;
+
+static void count_tick(void *param, float seconds)
+{
+	(void)param;
+	(void)seconds;
+	os_atomic_inc_long(&ticks);
+}
+
+/* Returns once every source and filter had a whole video tick since the call.
+ * The first frame can take long, under a sanitizer above all, so a fixed
+ * sleep does not do (#7659), and neither does obs_get_total_frames(), which
+ * adds every frame that a slow one made late. */
+static void wait_video_tick(void)
+{
+	long start = os_atomic_load_long(&ticks);
+	for (int i = 0; i < 10000 && os_atomic_load_long(&ticks) - start < 2; i++)
+		os_sleep_ms(1);
+}
+
 static int setup(void **state)
 {
 	(void)state;
@@ -153,6 +175,7 @@ static int setup(void **state)
 		.video_render = bands_render,
 	};
 	obs_register_source(&info);
+	obs_add_tick_callback(count_tick, NULL);
 	obs_up = true;
 	return 0;
 }
@@ -190,7 +213,7 @@ static void make_scroller(struct scroller *s, uint32_t length, bool vertical, do
 	assert_non_null(s->filter);
 	obs_source_filter_add(s->source, s->filter);
 	/* the filter's settings are applied on the next video tick */
-	os_sleep_ms(200);
+	wait_video_tick();
 
 	s->cx = obs_source_get_width(s->source);
 	s->cy = obs_source_get_height(s->source);
