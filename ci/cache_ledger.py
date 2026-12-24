@@ -428,7 +428,8 @@ def summary_line(record: dict) -> str:
                    f"({native.get('hits')} hits / {native.get('misses')} misses)") if isinstance(native, dict) else ""
     return (
         f"- cache ledger `{record.get('lane')}`: **{record.get('eligible_hit_rate_display')}** "
-        f"({record.get('hits')} hits / {record.get('misses')} misses, source {record.get('counter_source')})"
+        f"({record.get('hits')} hits / {record.get('misses')} misses, source {record.get('counter_source')}, "
+        f"scope {record.get('counter_scope', 'unknown')})"
         f"{native_text}{layer_text}"
     )
 
