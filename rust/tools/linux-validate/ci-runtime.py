@@ -587,8 +587,15 @@ def supports_cpu_plan(socket_path: Path) -> bool:
         return False
 
 
+# The broker answers only when the artifact is on the host and the CPUs are
+# free. The last 42 waits that worked (#7717) took 244 to 737 s, 16 of them more
+# than 500 s, so a shorter limit would give up on waits that work.
+SHARED_ARTIFACT_WAIT_SECONDS = 780
+
+
 def execute_shared(args: argparse.Namespace) -> int:
     """Run under a host lease, or return EX_TEMPFAIL before starting tests."""
+    started = time.monotonic()
     token = os.environ.pop('OBS_TIER2_ARTIFACT_TOKEN', '')
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as lease, tempfile.TemporaryDirectory() as temp:
         try:
@@ -599,7 +606,7 @@ def execute_shared(args: argparse.Namespace) -> int:
             lease.settimeout(5)
             lease.connect(address)
             # A cold fill can also be followed by a bounded same-run CPU wait.
-            lease.settimeout(780 if wants_cpu else 600)
+            lease.settimeout(SHARED_ARTIFACT_WAIT_SECONDS if wants_cpu else 600)
             request = dict(run=os.environ.get('GITHUB_RUN_ID', ''), head=os.environ.get('GITHUB_SHA', ''), token=token)
             if wants_cpu:
                 request['cpu'] = True
@@ -619,8 +626,9 @@ def execute_shared(args: argparse.Namespace) -> int:
             args.packages.write_text(packages)
             if reply.get('cpu_plan') is not None and hasattr(args, 'part'):
                 use_cpu_grant(args, reply['cpu_plan'])
-        except (OSError, ValueError):
-            print('Tier 2 shared artifact unavailable. Using normal artifact delivery.', flush=True)
+        except (OSError, ValueError) as error:
+            print(f'Tier 2 shared artifact unavailable after {time.monotonic() - started:.0f} s '
+                  f'({type(error).__name__}: {error}). Using normal artifact delivery.', flush=True)
             return 75
         execute(args)
     return 0

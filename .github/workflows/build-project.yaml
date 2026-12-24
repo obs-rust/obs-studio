@@ -4204,7 +4204,9 @@ jobs:
     runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-latest' }}
     # Load a verified prepared runtime, or install the exact closure in the
     # same pinned stock base. The helper retains original artifact paths.
-    timeout-minutes: 30
+    # A slow artifact costs up to 13 min of waiting for the host's shared copy
+    # and then 13 min for the job's own download (#7717).
+    timeout-minutes: 45
     needs: [check-event, ci-mode, rust-linux-tier2-build]
     # Tests consume the validated tree, not Fast Gate output. Overlap the
     # remaining lint/Rust work; the caller's required gate still needs both.
