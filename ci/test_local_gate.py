@@ -551,7 +551,7 @@ class ClientLanesTest(unittest.TestCase):
                 for name in ("tracked_files", "changed_since_master"):
                     stack.enter_context(mock.patch.object(local_gate, name, return_value=[]))
                 for name in ("clang_format", "gersemi", "ruff_ratchet", "self_test",
-                             "check_test_binary_inventory", "check_feature_sets", "platform_ifdef_ratchet",
+                             "check_test_binary_inventory", "check_feature_sets", "platform_ifdef_ratchet", "live_c_ratchet",
                              "perf_guard_lint", "knowledge_lint", "add_target"):
                     stack.enter_context(mock.patch.object(local_gate, name))
                 stack.enter_context(mock.patch.object(local_gate, "host_target", return_value=host, create=True))

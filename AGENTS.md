@@ -162,6 +162,10 @@ Environment failures: [troubleshooting](docs/rust-port/troubleshooting.md).
   the fix is always the same: bump the crate, e.g. to `1.0.1` after shipping `1.0.0`.
 - Pin `rust-toolchain.toml` (unified with `dylints/*/rust-toolchain.toml`) to the dated nightly supported by the CI soldr version's Forge + Dylint catalogue, and keep `[workspace.metadata.soldr] allow_features = []` in `Cargo.toml` so workspace crates stay stable-compatible; bump it only after a soldr bump (see the testing policy).
 - Never edit existing C tests or public C headers to make a port pass.
+- A PR that changes how much C hybrid libobs compiles books it with
+  `uv run ci/live_c_ratchet.py --update <issue>`; `./lint` fails when the count
+  goes up without a reason. See
+  [docs/rust-port/live-c-ratchet.md](docs/rust-port/live-c-ratchet.md) (#7684).
 - Name crates, binaries and tags per
   [docs/rust-port/naming.md](docs/rust-port/naming.md) (`ci/test_naming.py`
   checks crates): `obs-<area>` ports, product slug `obs-studio-rust`.
