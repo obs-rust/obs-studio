@@ -148,12 +148,93 @@ class SelectForgePoolTest(unittest.TestCase):
                 "hold": None,
             }
         ]
-        runners = [{"labels": ["self-hosted", "forge-pool", "obs-ubuntu-2604"], "online": 1, "busy": 0}]
-        decision = sfp.select(base_env(), fetch=lambda _url: payload(hosts=hosts, runners=runners))
-        self.assertTrue(decision.pool)
-        self.assertEqual(decision.runs_on, LABELS)
-        self.assertIn("0 placeable dispatcher host(s)", decision.reason)
-        self.assertIn("1 online runner(s)", decision.reason)
+        # Exercise both idle-online and busy-only-online runner groups explicitly:
+        # online_matching_runners() keeps routing to the pool while matching runners are online.
+        for label, runners in [
+            ("idle-online", [{"labels": ["self-hosted", "forge-pool", "obs-ubuntu-2604"], "online": 1, "busy": 0}]),
+            ("busy-only-online", [{"labels": ["self-hosted", "forge-pool", "obs-ubuntu-2604"], "online": 4, "busy": 4}]),
+        ]:
+            with self.subTest(online_case=label):
+                decision = sfp.select(
+                    base_env(GITHUB_EVENT_NAME="push"),
+                    fetch=lambda _url, runners=runners: payload(hosts=hosts, runners=runners),
+                )
+                self.assertTrue(decision.pool)
+                self.assertEqual(decision.runs_on, LABELS)
+                self.assertIn("0 placeable dispatcher host(s)", decision.reason)
+                self.assertIn(f"{runners[0]['online']} online runner(s)", decision.reason)
+
+    def test_mixed_hosts_do_not_let_stale_held_or_wrong_label_capacity_qualify_zero_room_host(self):
+        kvm_labels = '["self-hosted","forge-kvm"]'
+        hosts = [
+            {
+                "host": "dell-stale",
+                "age_s": 240.0,
+                "lane": "obs-rust-kvm",
+                "labels": ["self-hosted", "forge-kvm", "linux", "x64"],
+                "room": 2,
+                "idle": 1,
+                "starting": 1,
+                "spare": 2,
+                "max": 2,
+                "hold": None,
+            },
+            {
+                "host": "dell-held",
+                "age_s": 2.0,
+                "lane": "obs-rust-kvm",
+                "labels": ["self-hosted", "forge-kvm", "linux", "x64"],
+                "room": 2,
+                "idle": 1,
+                "starting": 1,
+                "spare": 2,
+                "max": 2,
+                "hold": "drain",
+            },
+            {
+                "host": "dell-wrong-lane",
+                "age_s": 2.0,
+                "lane": "obs-rust",
+                "labels": ["self-hosted", "forge-pool", "obs-ubuntu-2604", "linux", "x64"],
+                "room": 4,
+                "idle": 2,
+                "starting": 1,
+                "spare": 4,
+                "max": 54,
+                "hold": None,
+            },
+            {
+                "host": "dell-matching-zero-room",
+                "age_s": 2.0,
+                "lane": "obs-rust-kvm",
+                "labels": ["self-hosted", "forge-kvm", "linux", "x64"],
+                "room": 0,
+                "idle": 0,
+                "starting": 0,
+                "spare": 0,
+                "max": 2,
+                "hold": None,
+            },
+        ]
+        for event in ("push", "merge_group"):
+            with self.subTest(event=event, target="forge-kvm"):
+                decision = sfp.select(
+                    base_env(
+                        GITHUB_EVENT_NAME=event,
+                        FORGE_POOL_LABELS=kvm_labels,
+                        FORGE_FALLBACK="macos-26",
+                    ),
+                    fetch=lambda _url: payload(hosts=hosts),
+                )
+                self.assertFalse(decision.pool)
+                self.assertEqual(decision.runs_on, '"macos-26"')
+            with self.subTest(event=event, target="obs-ubuntu-2604"):
+                decision = sfp.select(
+                    base_env(GITHUB_EVENT_NAME=event),
+                    fetch=lambda _url: payload(hosts=hosts),
+                )
+                self.assertTrue(decision.pool)
+                self.assertEqual(decision.runs_on, LABELS)
 
     def test_falls_back_when_all_hosts_held_or_drained(self):
         held = [
