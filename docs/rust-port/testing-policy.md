@@ -406,6 +406,409 @@ macros is compiled into every caller, so no symbol swap is possible.
   (the `struct dstr` layout is the contract).
   `util/dstr.c` itself is ported with the normal workflow.
 
+## Ownership ports
+
+An ownership port moves the **state** of a libobs object to Rust, not only the
+logic that decides about it. #6149 did this first, for `obs_view`. Phases 9
+and 10 (#7678, #7679) repeat it for sources, scenes, canvases, outputs,
+encoders, video mixes and the core state. These rules are on top of the four
+tiers and the workflow above.
+
+The point is one owner and one copy of each fact. Most of the rules below
+exist because the unchanged C tests reach into the same structs.
+
+### Mechanism
+
+- Append `void *state` to the C struct, after its last field. Rust allocates
+  the state in the object's init function and frees it in the object's free
+  function. There is one free path. Do not copy the whole struct to a
+  `#[repr(C)]` Rust type.
+- Fields keep their order and their offsets inside their own struct. A struct
+  that embeds it does shift: `obs_view` is inside `obs_canvas`, so `mix` moved.
+  `obs_context_data` is the first member of every object, so a slot there
+  shifts all of them. Prefer a slot in the outer object. These headers are
+  private, so a shift is allowed, but update the layout tests.
+- **A NULL `state` is legal.** C tests build objects by hand (`struct obs_source
+  source = {0}`) and pass them to libobs, which never initialized them. The
+  owner's accessors then read and write the C field, and nothing else.
+- No Rust reference (`&` or `&mut`) covers the C struct. Reach a C field
+  through a raw pointer to that field, and a `volatile` field through an
+  atomic at its address.
+- `Box` aborts when memory runs out where `bzalloc` returned NULL. List this
+  as an intentional difference.
+
+### Field classes
+
+Choose the class of every field that the unit moves before the first commit,
+and write the classes in the claim comment. The
+[tables](#field-classes-per-struct) give the current answer.
+
+| Class | When | Where the value lives |
+|---|---|---|
+| **R**, Rust only | no C test and no live C outside the owner names the field | in the Rust state; the hybrid does not write the C field of an object that has a state |
+| **M**, mirrored | C tests read it, or write it only on an object they built by hand; or live C reads it | in the Rust state, plus a one-way copy in the C field |
+| **C**, C-stored | a C test writes it on an object that libobs created; or it is a list, a lock or a thread handle that a C test names | in the C field only |
+
+- **C-stored does not mean unowned.** The Rust module is the only production
+  code that reads or writes the field, through one accessor that returns its
+  address. A list there keeps its C layout (`DARRAY`, `struct deque`), and
+  Rust pushes to it, takes from it and releases what it holds. What is
+  forbidden is a second copy, because a test's write would not reach it. A
+  unit can fix its crash class this way without moving the bytes. This is the
+  common case, not the exception: C tests pin 74 of the 172 fields of
+  `obs_source`, 48 of 78 in `obs_output` and 27 of 58 in `obs_encoder`.
+- **Mirror in one direction.** The owner writes the state and the mirror in
+  the same critical section, or with the same atomic ordering if there is no
+  lock. While there is a state, the owner never reads the mirror. Only the
+  accessors touch it.
+- **Mirror only what fits in the object:** numbers, pointers, fixed arrays and
+  the links of an intrusive list. A `DARRAY`, `deque` or hash table is R or C,
+  never M, because its copy would need its own allocation.
+- **A derived snapshot is not a second copy** if only the owner builds it, in
+  the same critical section as the change, and no C test changes the list on a
+  live object. This is how readers of `filters` can avoid the live list (#7703).
+- **Fields that must agree share a class,** the strictest of the group: a list
+  and its order array, a value and its `_set` flag, both counts of a control
+  block.
+- **Live C that writes the field goes first.** Move those writes behind the
+  owner's accessors in a C-only, behavior-neutral commit, as #6149 did. The
+  field is C until then.
+- **Changing a class** in the tables is part of the port's PR. To move a field
+  from C to M, name each test write and show why no assertion depends on it. A
+  green run alone is not enough: the test may no longer test anything.
+
+### Locks
+
+- One lock guards a field: a Rust lock, or the existing C mutex. Never both.
+- Keep the C mutex if a C test names it or if live C still locks it. Tests
+  probe these mutexes with `pthread_mutex_trylock`. With a Rust lock in its
+  place, such a probe fails, or passes without testing anything. Today a test
+  names almost every mutex in these structs.
+- One guard type locks the C mutex and unlocks it on drop. The state that the
+  mutex guards is reachable only through that guard.
+- Lock order does not change in an ownership port.
+- Do not hold a guard while a plugin callback, signal or `obs_enum_*` callback
+  runs, unless the C did and a test pins it.
+
+### Threads
+
+- A thread's handle has one owner, and the owner joins it. No detach. Dropping
+  a `std::thread::JoinHandle` detaches the thread, so the owner's `Drop` must
+  join.
+- A thread never joins itself. If it ends its own object, it passes its handle
+  to the destruction queue.
+- The thread holds a counted reference to the state it uses, so that a destroy
+  cannot free it first.
+- A handle that a C test names stays a `pthread_t` in its C field. For example,
+  `test_output_can_begin_data_capture.c` starts its own thread in
+  `end_data_capture_thread` and expects libobs to join it.
+- One exception exists today: the reconnect thread detaches itself
+  (`obs-output-reconnect-thread-fields.c.h`). #7705 removes it.
+
+### Accessors
+
+- The PR that moves a field removes the accessors that the move makes
+  redundant from the hybrid build. An M or C field keeps one accessor per
+  group.
+- Removing a file from the hybrid build does not delete it. 99 test targets
+  compile 42 of the live accessor files themselves. Keep a file while the C
+  reference, an oracle wrapper or a test target compiles it.
+- Add a check like `ci/test_view_field_access.py`: it lists the only files that
+  may touch the moved fields, and the C tests that do.
+
+### Tests
+
+- **Tier 2** covers the object with a state and the object without one.
+  `rust/obs-core/tests/obs_core/view_layout.rs` shows how.
+- **Tier 3 exception for a race.** If the C has the race that the unit
+  removes, parity covers the sequential behavior only. The race gets its own
+  test, which fails on the original C. If it cannot fail reliably there, make
+  it deterministic with a hook or a barrier, or show the ThreadSanitizer
+  report. List the difference as for any intentional difference (Tier 3).
+- **Speed.** A field behind `state` costs one more pointer load. If the unit is
+  on a per-frame, per-packet or audio path, record the benchmark against C and
+  stay within the 10% hot-path bound of
+  [release-criteria.md](release-criteria.md). Load the state once per call,
+  not once per element (#6576). The first `obs_source` unit measures this.
+
+### After the C reference is gone
+
+The original libobs C is going away (#7700). `OBS_LIBOBS_BACKEND=C` is retired,
+and the original survives only as the test oracle in
+`rust/obs-c-oracle/legacy/`. White-box tests are the 439 cmocka targets that
+include a private libobs header or source. This is what they link with once a
+unit's original has moved there:
+
+1. **A target that links `OBS::libobs`** (399 of them) does not change. It
+   links hybrid `libobs`, which is the library it has to check. While the
+   `libobs-c-reference` target still exists, its unity group compiles the
+   original from `legacy/`, so mode `OFF` keeps working. Mode `OFF` ends when
+   that target is removed, and Tier 3 is then the only comparison with the
+   original.
+2. **A target that compiles the original itself** (81 of them; all but 3 also
+   link `OBS::libobs`) keeps compiling it, from `legacy/`. Its `sources` entry
+   in `test/cmocka/build/test-graph.d/` changes; the test does not. Such a test
+   checks the oracle.
+3. **A test that `#include`s the original by path** cannot be edited. Keep the
+   path below `legacy/`, for example `legacy/libobs/obs-audio.c.h`, and add
+   `rust/obs-c-oracle/legacy` to the include directories of its target. Two
+   tests use a `../../libobs/` path and need a one-line forwarding file at the
+   old place.
+
+The mirror does not end there. A field stays in the struct while a C test, live
+C, an oracle wrapper or a file in `legacy/` names it. Retiring a unit's C
+therefore frees only R fields, and only once the oracle does not use them.
+
+**Decision needed:** may a white-box C test that pins the private fields of a
+unit be retired together with the unit's C reference, once Tier 1 has its
+assertions? If not, M fields keep their mirror and C fields stay C-stored for
+good, because existing C tests may not be edited. No safe default removes them.
+Until a maintainer decides, no such test is edited or removed, and the classes
+below apply. No unit of #7678 or #7679 has to wait for the answer.
+
+### Worked example: `obs_view`
+
+`rust/obs-core/src/view.rs` has the state, `rust/obs-core/src/ffi/view.rs` the
+accessors, and `libobs/obs-view-mirror.c.h` the mirror. `channels` and `type`
+are M: `test_canvas_render.c` and `test_canvas_channel_getter.c` write
+`channels` on canvases they built by hand, and the live `obs-audio-seam.c.h`
+reads it. So the mirror cannot go away in #7713. `channels_mutex` is C.
+
+It differs from the rules above in these points. Do not copy them:
+
+- The plan in #6149 kept the C fields for the C reference only. The merged code
+  mirrors every write, because the tests need it.
+- There is no guard type. `Host::lock` and `Host::unlock` are separate calls,
+  and "the channel lock is the caller's" is only a comment.
+- The state holds sources as plain addresses. Their references are counted by
+  hand.
+- There are two free paths: `obs_view_free()`, and `obs_main_view_free()` in
+  `obs.c.h`, which calls `obs_view_state_free()`.
+
+### Field classes per struct
+
+Measured on master `f0b6fc55c` with a libclang pass over the live unity groups
+and the C tests. It counts a write through a pointer to an object that libobs
+may have created as a write on a live object. Before you port a group, search
+`test/cmocka` for its fields again, because tests are added every day. The tests
+named are examples, without their `test_` prefix; "by hand" means that the
+test writes the list only on an object it built. "Live C" lists files, apart
+from accessors, that use an R field and must be ported or changed first.
+
+#### `obs_context_data`, `obs_weak_ref` (#7689, #7702)
+
+| Group | Fields | Class | C tests that decide it |
+|---|---|---|---|
+| Reference counts | `refs`, `weak_refs` | C | `encoder_destroy`, `enum_sources`, `source_video_render` |
+| Control block pointer | `control` | M | `canvas_channel_getter`, `output_strong_ref` |
+| Name and plugin data | `name`, `data` | C | `output_get_name`, `output_start` |
+| Identity | `uuid`, `type`, `private`, `destroy`, `owner` | M | `object_ref`, `canvas_readonly_getters` |
+| Settings and handlers | `settings`, `signals`, `procs` | M | `encoder_defaults_dispatch`, `output_handler_getters` |
+| List links | `next`, `prev_next` | M | `encoder_destroy`, `output_destroy` |
+| Hash links | `hh`, `hh_uuid` | R | none. Live C: `obs.c.h`, `obs-canvas.c.h`, `obs-shutdown-detach.c.h` |
+| Hotkeys | `hotkeys`, `hotkey_pairs` | R | none. Live C: `obs-hotkey.c.h` |
+| Hotkey data | `hotkey_data` | M | `encoder_create` |
+| Rename cache | `rename_cache` | R | none |
+| Locks | `mutex`, `rename_cache_mutex` | C | `output_create`, `pthread_init_failures` |
+
+So #7689 can allocate and free the control block in Rust, but its counts stay at
+the offsets of `struct obs_weak_ref`, as atomics in place.
+
+#### `obs_source` (#7690, #7703, #7708)
+
+| Group | Fields | Class | C tests that decide it |
+|---|---|---|---|
+| Embedded structs | `context` (above), `info` | C, not moved | `canvas_render`, `audio_seam` |
+| Flags at creation | `default_flags`, `last_obs_ver`, `owns_info_id` | M | `source_default_flags` |
+| User flags | `flags` | C | `source_duplicate` |
+| Activation, destruction | `show_refs`, `activate_refs`, `destroying`, `defer_update_count` | C | `source_activate`, `source_audio_input` |
+| Visible state | `removed`, `temp_removed`, `active`, `showing`, `enabled`, `texcoords_centered` | M | `source_removed`, `source_video_tick_entry` |
+| Audio timing | `timing_set`, `timing_adjust`, `last_frame_ts`, `last_output_frame_ts`, `last_sys_timestamp`, `audio_ts` | C | `source_async_update_video`, `audio_clock_drift` |
+| Audio timing, next packet | `resample_offset`, `next_resample_in_ts`, `next_audio_ts_min`, `next_audio_sys_ts_min` | M | `source_audio_input`, `source_show_preloaded_video` |
+| Own audio clock | `own_clock_timing_adjust`, `own_clock_timing_set`, `own_clock_drift` | R | none |
+| Audio input buffers | `audio_input_buf`, `last_audio_input_buf_size` | C | `source_audio_output`, `audio_clock_drift` |
+| Audio output buffers | `audio_output_buf`, `audio_mix_buf`, `audio_pending`, `audio_is_duplicated` | C | `source_audio_render_entry`, `scene_audio_render` |
+| Known-zero output | `audio_output_zero_channels` | C, with `audio_output_buf` | none |
+| Audio state | `audio_failed`, `audio_active`, `pending_stop`, `sample_info`, `resampler`, `audio_data`, `audio_storage_size`, `last_sync_offset` | M | `source_audio_input`, `source_audio_active` |
+| Audio tick list | `next_audio_source`, `prev_next_audio_source` | M | `audio_seam`, `source_init_finalize_state` |
+| Volume and mixers | `volume`, `user_volume`, `muted`, `user_muted`, `sync_offset`, `audio_mixers` | C | `source_duplicate`, `source_audio_volume_apply` |
+| Balance | `balance` | R | none |
+| Audio actions | `audio_actions` | C | `source_audio_volume_apply` |
+| Callback lists | `audio_cb_list`, `caption_cb_list` | C | `source_audio_capture_callbacks`, `source_caption_callbacks` |
+| Audio profiler counters | `audio_queue_frames`, `audio_buffering_added_ms`, `audio_frames_dropped`, `audio_restarts`, `audio_filter_ns`, `audio_filter_calls`, `audio_filter_max_ns` | R | none |
+| Async frames | `async_frames`, `async_cache`, `cur_async_frame`, `prev_async_frame` | C | `source_async_cache`, `source_output_video_internal` |
+| Async preload frame | `async_preload_frame` | M | `source_preload_video_internal` |
+| Async playback | `async_active`, `async_rendered`, `async_textures_stale`, `async_update_texture`, `async_unbuffered`, `async_decoupled`, `async_last_rendered_ts` | C | `source_async_update_video`, `source_async_tick_entry` |
+| Async format and size | `async_format`, `async_width`, `async_height`, `async_full_range`, `async_trc`, `async_gpu_conversion`, `async_channel_count`, `async_texture_formats`, `async_convert_width`, `async_convert_height`, `async_rotation`, `async_flip`, `async_linear_alpha` | M | `source_async_texture_size`, `source_frame_wrappers` |
+| Async cache format | `async_cache_format`, `async_cache_width`, `async_cache_height`, `async_cache_full_range`, `async_cache_trc` | M | `source_async_cache` |
+| Clock compensation | `async_compensation`, `own_clock_compensation`, `last_async_compensation` | M | `source_async_flag_pair` |
+| Async textures | `async_textures`, `async_prev_textures` | C | `source_async_texture_size` |
+| Render targets | `async_texrender`, `async_prev_texrender`, `color_space_texrender` | M | `source_async_textures`, `source_convert_render` |
+| Async profiler counters | `async_queue_seen`, `async_frames_received`, `async_frames_dropped`, `async_frames_refused` | R | none |
+| Deinterlacing | `deinterlace_mode`, `deinterlace_top_first`, `deinterlace_offset`, `deinterlace_frame_ts`, `deinterlace_effect`, `deinterlace_half_duration` | M | `source_deinterlace_seam` |
+| Deinterlacing, per tick | `deinterlace_rendered` | C | `source_video_tick_entry` |
+| Filter list | `filters` | C | `source_enum_filters`, `source_filter_index` (both by hand) |
+| Filter links | `filter_parent`, `filter_target`, `rendering_filter` | M | `source_filter_relationship_getters` |
+| Filter rendering | `filter_texrender` | C | `source_video_tick_entry` |
+| Filter rendering, private | `allow_direct`, `filter_bypass_active` | R | none |
+| Backdrop | `backdrop_enabled` | R | none. Live C: `obs.c.h` |
+| Hotkey ids | `mute_unmute_key`, `push_to_mute_key`, `push_to_talk_key`, `monitor_on_off_key` | M | `source_audio_hotkeys` |
+| Push to mute or talk | `push_to_mute_enabled`, `push_to_mute_pressed`, `user_push_to_mute_pressed`, `push_to_mute_delay`, `push_to_mute_stop_time`, `push_to_talk_enabled`, `push_to_talk_pressed`, `user_push_to_talk_pressed`, `push_to_talk_delay`, `push_to_talk_stop_time` | C | `source_muted_volume` |
+| Transition progress | `transition_start_time`, `transition_duration`, `transition_mode`, `transition_manual_val`, `transition_manual_target`, `transition_manual_torque`, `transitioning_video`, `transitioning_audio` | C | `source_transition_audio` |
+| Transition state | `transition_source_active`, `transition_texrender`, `transition_actual_cx`, `transition_actual_cy` | M | `source_transition_audio`, `source_base_size` |
+| Transition setup | `transition_sources`, `transition_manual_clamp`, `transition_alignment`, `transition_cx`, `transition_cy`, `transition_fixed_duration`, `transition_use_fixed_duration`, `transition_scale_type`, `transition_matrices` | R | none |
+| Monitoring | `monitoring_type` | C | `source_audio_output` |
+| Monitoring switch | `monitoring_enabled` | M | `audio_seam` |
+| Monitor | `monitor`, `monitor_only_muted`, `monitoring_mix_source` | R | none. Live C: `monitoring-mix.c.h` |
+| Media actions | `media_actions` | C | `source_media_actions` |
+| Canvas | `canvas` | C | `scene_size`, `scene_dimensions` |
+| Other | `private_settings` | M | `source_private_settings` |
+| Locks | `filter_mutex`, `async_mutex`, `audio_buf_mutex`, `audio_actions_mutex`, `audio_mutex`, `audio_cb_mutex`, `caption_cb_mutex`, `media_actions_mutex`, `transition_mutex`, `transition_tex_mutex` | C | `source_init_state`, `source_filter_backup` |
+
+#### `obs_scene`, `obs_scene_item` (#7704)
+
+| Group | Fields | Class | C tests that decide it |
+|---|---|---|---|
+| Scene | `source`, `is_group` | M | `scene_group_queries`, `scene_source_getters` |
+| Scene size | `custom_size`, `cx`, `cy`, `absolute_coordinates`, `last_width`, `last_height` | C | `scene_duplicate` |
+| Scene, private | `id_counter`, `list_generation` | R | none |
+| Item list | `first_item`, `prev`, `next` | M | `scene_group_enum_items`, `sceneitem_order_position` |
+| Item count | `ref` | C | `sceneitem_release` |
+| Item state | `removed`, `active_refs`, `user_visible`, `selected`, `locked` | M | `sceneitem_addref`, `scene_item_state_getters` |
+| Item visibility | `visible` | C | `scene_audio_render` |
+| Item identity | `id`, `is_group`, `is_scene`, `source` | M | `scene_group_queries`, `scene_item_id` |
+| Item parent | `parent` | C | `sceneitem_force_update_transform` |
+| Item transform input | `pos`, `scale`, `rot`, `align`, `bounds_type`, `absolute_coordinates`, `last_width`, `last_height`, `scale_ref`, `bounds` | C | `sceneitem_force_update_transform`, `scene_item_coords` |
+| Item bounds and crop | `bounds_align`, `crop_to_bounds`, `bounds_crop`, `crop` | M | `scene_item_bounds_setters`, `scene_item_crop_setter` |
+| Item transform output | `output_scale`, `draw_transform`, `box_transform`, `box_scale` | M | `sceneitem_matrix_getters` |
+| Item deferral | `update_transform`, `defer_update` | C | `sceneitem_force_update_transform` |
+| Item group resize | `defer_group_resize` | M | `sceneitem_addref` |
+| Item group resize, private | `update_group_resize` | R | none |
+| Item hotkeys | `toggle_visibility` | M | `scene_add_internal` |
+| Item blending | `scale_filter`, `blend_method`, `blend_type` | M | `scene_item_blending_method` |
+| Item texture, audio actions | `item_render`, `audio_actions` | C | `scene_video_tick`, `scene_audio_render` |
+| Item transitions | `show_transition`, `hide_transition`, `show_transition_duration`, `hide_transition_duration`, `private_settings` | M | `scene_item_transition_getters` |
+| Locks | `video_mutex`, `audio_mutex`, `actions_mutex` | C | `scene_item_bounds_getters`, `scene_audio_actions` |
+
+#### `obs_canvas`, `obs_view` (#7713)
+
+| Group | Fields | Class | C tests that decide it |
+|---|---|---|---|
+| Canvas flags | `flags` | M | `canvas_flags_getter`, `canvas_render` |
+| Canvas video info | `ovi` | C | `scene_canvas_size`, `scene_dimensions` |
+| Canvas sources | `sources` | C | `canvas_clear_mix` (by hand) |
+| Canvas sources lock | `sources_mutex` | R | none |
+| Canvas mix | `mix` | C | `core_texture_activity`, `get_video` |
+| Embedded structs | `context`, `view` | C, not moved | `canvas_render` |
+| View | `channels`, `type` | M (done, #6149) | `canvas_render`, `canvas_channel_getter` |
+| View lock | `channels_mutex` | C | `canvas_channel_getter` |
+
+#### `obs_output` (#7705, #7714)
+
+`obs-output.c.h` is live C that still writes many of these fields.
+
+| Group | Fields | Class | C tests that decide it |
+|---|---|---|---|
+| Embedded structs | `context` (above), `info` | C, not moved | `output_can_begin_data_capture` |
+| Activity | `active`, `starting`, `data_active`, `valid`, `stop_code`, `paused`, `pause` | C | `output_actual_start`, `output_signal_stop` |
+| Stop flags | `stop_state` | R | none |
+| End-capture thread | `end_data_capture_thread`, `end_data_capture_thread_active`, `end_data_capture_thread_joinable` | C | `output_can_begin_data_capture`, `output_end_data_capture` |
+| Reconnect thread | `reconnect_thread`, `reconnect_thread_active`, `reconnecting` | C | `output_reconnect_thread_end` |
+| Reconnect thread count | `reconnect_threads_running` | M | `output_reconnect_thread_end`, `output_signal_stop` |
+| Events | `stopping_event`, `reconnect_stop_event` | C | `output_actual_stop` |
+| Reconnect timing | `reconnect_retries`, `reconnect_retry_cur_msec`, `reconnect_retry_exp` | C | `output_signal_stop` |
+| Reconnect settings | `reconnect_retry_sec`, `reconnect_retry_max`, `reconnect_callback` | M | `output_create`, `output_reconnect_callback` |
+| Packet queue | `interleaved_packets`, `queue_order` | C | `output_interleave` (by hand) |
+| Queue batch, keyframe groups | `interleaver_max_batch_size`, `keyframe_group_tracking` | C | `output_begin_data_capture`, `output_actual_stop` |
+| Interleave timing | `received_video`, `received_audio`, `video_offsets`, `audio_offsets`, `highest_video_ts`, `highest_audio_ts` | M | `output_interleave` |
+| Packet lists | `pkt_callbacks`, `encoder_packet_times` | C | `output_interleave` (by hand) |
+| Delay | `delay_data`, `delay_sec`, `active_delay_ns`, `delay_active`, `delay_capturing`, `delay_restart_refs` | C | `output_start`, `output_stop` |
+| Delay settings | `delay_flags`, `delay_cur_flags`, `delay_callback` | M | `output_delay` |
+| Captions | `caption_tracks` | C | `output_actual_start` |
+| Counters at start | `starting_drawn_count`, `starting_lagged_count`, `total_frames`, `delivered_packet` | C | `output_actual_start`, `output_begin_data_capture` |
+| Raw audio and video | `video`, `audio`, `audio_start_ts`, `video_start_ts`, `audio_size`, `planes`, `sample_rate` | C | `output_begin_data_capture` |
+| Raw audio buffers | `audio_buffer`, `total_audio_frames`, `audio_data` | R | none. Live C: `obs-output.c.h` |
+| Encoders and service | `video_encoders`, `audio_encoders`, `service` | C | `output_can_begin_data_capture` |
+| Size | `scaled_width`, `scaled_height` | C | `output_video_encoder_setters` |
+| Conversion, mixers | `video_conversion`, `video_conversion_set`, `audio_conversion`, `audio_conversion_set`, `mixer_mask` | M | `output_conversion_callbacks`, `output_mixer_setters` |
+| Other | `owns_info_id`, `last_error_message`, `profiler_serial` | M | `output_create`, `output_get_last_error` |
+| Profiler | `profiler` | R | none. Live C: `obs-output.c.h` |
+| Locks | `interleaved_mutex`, `delay_mutex`, `pkt_callbacks_mutex` | C | `output_delay`, `output_interleave` |
+
+#### `obs_encoder`, `obs_encoder_group` (#7706)
+
+`obs-video-gpu-encode.c.h` is live C that still writes some of these fields.
+
+| Group | Fields | Class | C tests that decide it |
+|---|---|---|---|
+| Embedded structs | `context` (above), `info`, `orig_info` | C, not moved | `encoder_create` |
+| Started state | `active`, `paused`, `pause`, `initialized`, `gpu_encode_failed` | C | `encoder_initialize`, `encoder_start` |
+| Connections | `callbacks`, `outputs` | C | `encoder_start`, `encoder_outputs` |
+| Pairing | `paired_encoders`, `first_received` | C | `encoder_shutdown` |
+| Group membership | `encoder_group` | M | `encoder_group_lifecycle` |
+| Timing | `start_ts`, `start_ts_set`, `offset_usec`, `cur_pts`, `timebase_num`, `timebase_den`, `frame_rate_divisor_counter`, `encoder_packet_times` | C | `encoder_shutdown`, `encoder_unbind_video` |
+| Timing, read only | `first_raw_ts`, `frame_rate_divisor`, `fps_override`, `encoded_frames` | M | `encoder_media_getters`, `encoder_counter_getters` |
+| Video size | `scaled_width`, `scaled_height`, `original_video` | C | `output_video_encoder_setters`, `encoder_unbind_video` |
+| Video settings | `gpu_scale_type`, `preferred_format`, `preferred_space`, `preferred_range`, `media` | M | `encoder_preferred_color_setters` |
+| Audio format | `samplerate`, `planes`, `blocksize`, `framesize`, `framesize_bytes`, `mixer_idx`, `audio_output_buffer` | M | `encoder_audio_buffers` |
+| Audio input | `audio_input_buffer` | C | `encoder_audio_buffers` (by hand) |
+| Regions of interest | `roi`, `roi_increment` | C | `encoder_roi_state_getters` (by hand) |
+| Reconfigure | `reconfigure_requested`, `last_handled_reconfigure_request` | M | `encoder_update` |
+| Reconfigure, private | `last_reconfigure_request` | R | none |
+| Other | `owns_info_id`, `last_error_message` | M | `encoder_error_ownership` |
+| Profiler | `profile_encoder_encode_name`, `profiler_serial`, `profiler_ns`, `profiler_calls`, `profiler_max_ns` | R | none |
+| Locks | `init_mutex`, `callbacks_mutex`, `outputs_mutex`, `roi_mutex`, `last_error_mutex` | C | `encoder_init` |
+| Group members | `encoders` | C | `encoder_group_lifecycle` |
+| Group state | `num_encoders_started`, `start_timestamp`, `reconfigure_request`, `next_pts`, `encoders_updated_next_pts`, `encoders_reconfigured`, `reconfigure_again` | C | `encoder_group_move`, `encoder_remove_connection` |
+| Group settings | `destroy_on_stop`, `frame_rate_divisors_lcm` | M | `encoder_group_lifecycle` |
+| Group lock | `mutex` of the group | C | `encoder_group_lifecycle` |
+
+#### `obs_core_video_mix` (#7707)
+
+Most of this struct is private already. Its live C users are `obs-video.c.h`,
+`obs-video-gpu-encode.c.h`, `obs.c.h` and `obs-windows.c.h`, which #7707 ports.
+
+| Group | Fields | Class | C tests that decide it |
+|---|---|---|---|
+| Identity | `view`, `video`, `ovi`, `mix_audio` | M | `audio_seam`, `canvas_video_getter` |
+| Raw activity | `raw_active` | C | `video_active` |
+| Activity | `gpu_encoder_active`, `using_nv12_tex`, `using_p010_tex` | M | `video_active`, `core_texture_activity` |
+| Main texture | `render_texture`, `texture_rendered` | M | `get_main_texture` |
+| Mapped surfaces | `mapped_surfaces` | M | `video_unmap_last_surface` |
+| GPU encoders | `gpu_encoders`, `gpu_encoder_mutex` | C | `encoder_error_stop` |
+| Textures and surfaces | `active_copy_surfaces`, `copy_surfaces`, `convert_textures`, `convert_textures_encode`, `copy_surfaces_encode`, `backdrop_texture`, `output_texture`, `lanczos_temp_texture`, `render_space`, `texture_requested`, `textures_copied`, `texture_converted`, `cur_texture` | R | none |
+| Frame info queues | `vframe_info_buffer`, `vframe_info_buffer_gpu` | R | none |
+| Previous activity | `gpu_was_active`, `raw_was_active`, `was_active` | R | none |
+| GPU encode thread | `gpu_encode_thread`, `gpu_encode_thread_initialized`, `gpu_encode_stop`, `gpu_encode_semaphore`, `gpu_encode_pending_posts`, `gpu_encode_inactive`, `gpu_encoder_queue`, `gpu_encoder_avail_queue` | R | none |
+| GPU encode teardown | `gpu_encoder_lifecycle_mutex`, `gpu_encoder_teardown_cond`, `gpu_encoder_tearing_down`, `gpu_encoder_stop_waiters` | R | none |
+| Conversion | `gpu_conversion`, `conversion_techs`, `conversion_needed`, `conversion_width_i`, `conversion_height_i`, `color_matrix` | R | none |
+| Encoder-only mix | `encoder_only_mix`, `encoder_refs` | R | none |
+
+#### Core state (#7702, #7707, #7708, #7715, #7716)
+
+Fields of `obs_core_video`, `obs_core_audio` and `obs_core_data`. `obs.c.h` is
+the main live C user.
+
+| Group | Fields | Class | C tests that decide it |
+|---|---|---|---|
+| Video thread | `video_thread`, `thread_initialized` | R | none |
+| Video reset lock | `reset_mutex` | C until `obs.c.h` is ported, then R | none |
+| Video timing | `video_frame_interval_ns`, `stats`, `sdr_white_level`, `hdr_nominal_peak_level`, `graphics` | M | `video_level_queries`, `video_info_query` |
+| Video timing, private | `video_half_frame_interval_ns` | R | none |
+| Mix and group lists | `mixes`, `ready_encoder_groups` | C | `canvas_clear_mix`, `video_start_ready_encoder_groups` |
+| Video tasks | `tasks` of `obs_core_video` | R | none |
+| Effects that tests set | `default_effect`, `solid_effect`, `bicubic_effect`, `lanczos_effect`, `area_effect`, `bilinear_lowres_effect`, `transparent_texture` and the eight `deinterlace_*_effect` fields | M | `video_scale_effect_pointers`, `source_deinterlace_seam` |
+| Other effects | `default_rect_effect`, `opaque_effect`, `repeat_effect`, `conversion_effect`, `premultiplied_alpha_effect`, `point_sampler`, `backdrop_pass` | R | none |
+| Audio tick lists | `render_order`, `root_nodes`, `buffered_timestamps`, `tasks` of `obs_core_audio` | C | `audio_seam` |
+| Audio buffering | `audio`, `buffered_ts`, `buffering_wait_ticks`, `total_buffering_ticks`, `max_buffering_ticks`, `fixed_buffer`, `monitoring_duplicating_source` | M | `audio_info_queries`, `audio_seam` |
+| Audio monitoring | `monitors`, `monitoring_device_name`, `monitoring_device_id`, `monitoring_mix`, `mutexes_initialised` | R | none. Live C: `audio-monitoring/` |
+| Registries | `sources`, `public_sources`, `canvases`, `named_canvases`, `first_output`, `first_encoder`, `first_service`, `unnamed_index` | R | none |
+| Audio source and display lists | `first_audio_source`, `first_display`, `main_canvas`, `valid` | M | `audio_seam`, `display_seam` |
+| Render callbacks | `draw_callbacks`, `rendered_callbacks` | C | `main_render_callbacks_api` |
+| Other lists | `tick_callbacks`, `sources_to_tick`, `protocols`, `private_data` | R | none |
+| Locks that tests name | `task_mutex` (video and audio), `encoder_group_mutex`, `mixes_mutex`, `audio_sources_mutex`, `displays_mutex`, `draw_callbacks_mutex`, `canvases_mutex` | C | `audio_seam`, `main_render_callbacks_api` |
+| Locks that only live C names | `sources_mutex`, `outputs_mutex`, `encoders_mutex`, `services_mutex`, `monitoring_mutex` | C until that C is ported, then R | none |
+
 ## Python runs through uv
 
 Every Python invocation in this repo goes through `uv run` (or `uvx` for a
