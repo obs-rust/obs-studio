@@ -709,6 +709,8 @@ class AllowPermissionsTest(unittest.TestCase):
         self.assertEqual(scopes, {
             ("native-cache-transport", "contents: write"),
             ("reserve-tier2-linux-build", "id-token: write"),
+            ("select-macos-darling", "id-token: write"),
+            ("select-macos-kvm", "id-token: write"),
         })
         for job, scope in sorted(scopes):
             with self.subTest(job=job, scope=scope):
