@@ -512,18 +512,29 @@ mod process {
     /// The child reports through a FIFO, not its stderr: a process that got a
     /// copy of its stdin has one of its stderr too, so waiting for EOF there
     /// waits until the leak is gone (#7608).
+    ///
+    /// If the report does not come, the child may be stuck, and destroying
+    /// the pipe would wait for it. The pipe is leaked then, for the caller to
+    /// fail with the message. The child gives up its copy of stdout first,
+    /// because [`crate::common::isolated`] reads that to its end.
     fn write_to_dead_child(
         fifo: &Fifo,
         before: &str,
         deadline: std::time::Instant,
     ) -> Result<usize, String> {
-        let cmd = format!("{before} exec 0<&-; echo closed >'{}'", fifo.path.display());
+        let cmd = format!(
+            "exec >/dev/null; {before} exec 0<&-; echo closed >'{}'",
+            fifo.path.display()
+        );
         let big = vec![0xABu8; 1 << 20];
         let pipe = OracleHandle(spawn_oracle(&cstring(cmd.as_bytes()), &cstring(b"w")));
         if pipe.0.is_null() {
             return Err("the child did not start".into());
         }
-        fifo.wait_closed(deadline)?;
+        if let Err(e) = fifo.wait_closed(deadline) {
+            std::mem::forget(pipe);
+            return Err(e);
+        }
         // SAFETY: live pipe; `big` covers its length.
         Ok(unsafe { oracle::oracle_os_process_pipe_write(pipe.0, big.as_ptr(), big.len()) })
     }
@@ -587,7 +598,9 @@ mod process {
     /// child's pipe and writing to it. A child forked in between would keep
     /// the dead child's stdin open, and the write would go through.
     ///
-    /// The time limit covers every wait, and is below nextest's own.
+    /// The time limit covers the waits for a competing fork and for the dead
+    /// child's report, and is below nextest's own. Each fork and the end of a
+    /// child that has reported have only nextest's.
     #[test]
     fn dead_pipe_write_survives_concurrent_spawns() {
         if !crate::common::isolated(concat!(
