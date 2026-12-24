@@ -2,6 +2,7 @@
 import importlib
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import subprocess
@@ -82,6 +83,38 @@ class DellCompressionTest(unittest.TestCase):
         self.assertIn('tar -xf', unpack)
         prepared = (ROOT / 'ci/ci_gate_steps.py').read_text().split('def validate_prepared_suites()', 1)[1]
         self.assertNotIn("'--zstd'", prepared)
+
+    @unittest.skipUnless(is_linux() and shutil.which('zstd'), 'Linux pack requires GNU tar and zstd')
+    def test_pack_is_small_and_a_plain_reader_unpacks_it(self):
+        """Each merge-queue test job downloads the pack at about 0.5 MB/s (#7733)."""
+        pack = importlib.import_module('tier2_pack')
+        # Two test programs that share their code, further apart than the
+        # 2 MB that zstd looks back by default.
+        shared, between = random.Random(1).randbytes(1 << 20), random.Random(2).randbytes(8 << 20)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / 'tree/libobs/CMakeFiles/libobs.dir'
+            target.mkdir(parents=True)
+            for name in ('cmake_pch.h.gch', 'cmake_pch.hxx.gch'):
+                (target / name).write_bytes(random.Random(name).randbytes(1 << 20))
+            (target / 'cmake_pch.h').write_text('#include <stdio.h>\n')
+            (root / 'tree/programs').write_bytes(shared + between + shared)
+            env = {k: v for k, v in os.environ.items() if k not in ('ZSTD_CLEVEL', 'ZSTD_NBTHREADS')}
+            with patch.dict(os.environ, env, clear=True):
+                pack.pack(root, root / 'out')
+            archive = root / 'out/tier2-tree.tar.zst'
+            (root / 'extract').mkdir()
+            subprocess.run(['tar', '-xf', str(archive), '-C', str(root / 'extract')], check=True)
+            unpacked = root / 'extract/tree'
+            self.assertEqual((unpacked / 'programs').read_bytes(), shared + between + shared)
+            self.assertTrue((unpacked / 'libobs/CMakeFiles/libobs.dir/cmake_pch.h').is_file())
+            with self.subTest('no precompiled headers'):
+                self.assertEqual([p.name for p in unpacked.rglob('*.gch')], [])
+            with self.subTest('shared code is stored once'):
+                (root / 'tree/libobs').rename(root / 'libobs')
+                with patch.dict(os.environ, env, clear=True):
+                    pack.pack(root, root / 'out')
+                self.assertLess(archive.stat().st_size, len(between) + len(shared) * 1.1)
 
     @unittest.skipUnless(is_linux() and shutil.which('zstd'), 'Linux pack requires GNU tar and zstd')
     def test_actual_pack_inherits_default_and_overridden_cli_levels(self):
