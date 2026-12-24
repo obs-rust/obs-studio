@@ -223,6 +223,41 @@ class MacClosureTest(unittest.TestCase):
             self.assertIn("-DCMAKE_MODULE_LINKER_FLAGS=-Wl,-adhoc_codesign", args)
             self.assertTrue((work / "sanitizer-runtimes").is_dir())
 
+    def test_cmake_compiler_id_probes_are_not_test_images(self):
+        # CMake links CompilerIdC/a.out without CMAKE_EXE_LINKER_FLAGS, so on x86_64 it has no
+        # ad-hoc signature (#7614). CTest never loads it; every real image is still checked.
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            image = test_macos_test_artifact.SignatureTest.signed_image("x86_64")
+            unsigned = bytearray(image)
+            struct.pack_into("<I", unsigned, 16, 0)
+            for probe in ("CompilerIdC", "CompilerIdCXX"):
+                (work / "CMakeFiles/3.31.10" / probe).mkdir(parents=True)
+                (work / "CMakeFiles/3.31.10" / probe / "a.out").write_bytes(bytes(unsigned))
+            (work / "test").mkdir()
+            (work / "test/test_x64").write_bytes(image)
+            self.assertEqual(cmocka_link_check.verify_signed_images(work, arch="x86_64"), 1)
+            (work / "test/test_unsigned").write_bytes(bytes(unsigned))
+            with self.assertRaisesRegex(ValueError, "missing x86_64 code signature: .*test_unsigned"):
+                cmocka_link_check.verify_signed_images(work, arch="x86_64")
+
+    def test_compiler_id_prefix_outside_cmakefiles_is_still_checked(self):
+        # Only CMakeFiles/<version>/CompilerId<LANG>/ is skipped; a staged directory with a
+        # similar name, or one directly under CMakeFiles, is still a test image (#7614 review).
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            image = test_macos_test_artifact.SignatureTest.signed_image("x86_64")
+            unsigned = bytearray(image)
+            struct.pack_into("<I", unsigned, 16, 0)
+            (work / "test").mkdir()
+            (work / "test/test_x64").write_bytes(image)
+            for staged in ("test/CompilerIdTools/test_probe", "CMakeFiles/CompilerIdC/a.out"):
+                (work / staged).parent.mkdir(parents=True, exist_ok=True)
+                (work / staged).write_bytes(bytes(unsigned))
+                with self.assertRaisesRegex(ValueError, "missing x86_64 code signature: .*" + Path(staged).name):
+                    cmocka_link_check.verify_signed_images(work, arch="x86_64")
+                (work / staged).unlink()
+
     def test_cross_cmake_supports_all_mac_targets_and_x64_platform_version_shim(self):
         root = Path(__file__).resolve().parent.parent
         cmake = (root / "cmake/cross/CMakeLists.txt").read_text()

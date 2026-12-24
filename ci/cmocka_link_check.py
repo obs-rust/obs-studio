@@ -95,11 +95,24 @@ def mac_closure_targets(alias: str) -> list[str]:
     return []
 
 
+def is_cmake_compiler_id_probe(relative: Path) -> bool:
+    """True for CMake's generated CMakeFiles/<version>/CompilerId<LANG>/ probe outputs only."""
+    parts = relative.parts[:-1]
+    return any(
+        parts[index] == "CMakeFiles" and parts[index + 2].startswith("CompilerId")
+        for index in range(len(parts) - 2)
+    )
+
+
 def verify_signed_images(work: Path, arch: str = "arm64") -> int:
     """Check the ad-hoc signature of every linked Mach-O executable and dylib for `arch`."""
     count = 0
     for path in sorted(work.rglob("*")):
         if not path.is_file() or path.is_symlink() or path.stat().st_size < 32:
+            continue
+        # CMake links its compiler-id probe without CMAKE_EXE_LINKER_FLAGS, so x86_64's
+        # -Wl,-adhoc_codesign never reaches it, and CTest never loads it (#7614).
+        if is_cmake_compiler_id_probe(path.relative_to(work)):
             continue
         with path.open("rb") as handle:
             header = handle.read(16)
