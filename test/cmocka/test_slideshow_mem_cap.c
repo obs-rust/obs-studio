@@ -45,6 +45,8 @@ static obs_module_t *image_module;
 static obs_module_t *transitions_module;
 static char dir[512];
 static char paths[PICS][600];
+/* when the test program started, for the times it prints */
+static uint64_t test_start;
 /* the slideshow under test, released by the teardown if a case fails */
 static obs_source_t *current_ss;
 
@@ -240,18 +242,34 @@ static obs_source_t *create_slideshow(obs_data_t *settings)
 	current_ss = ss;
 
 	/* The update that loads the files runs on the video thread; it ends
-	 * with a transition to the first slide. */
+	 * with a transition to the first slide. A wait that runs out fails here
+	 * and says what was missing: returning the slideshow anyway made the
+	 * case fail later, on a NULL transition (#7063). */
 	uint64_t start = os_gettime_ns();
-	for (int i = 0; i < 1500; i++) {
+	bool has_transition = false, has_slide = false, loaded = false;
+	float t = 0.0f;
+	int polls = 0;
+	while (!loaded && polls < 1500) {
 		obs_source_t *tr = get_transition(ss);
 		obs_source_t *active = tr ? obs_transition_get_active_source(tr) : NULL;
 		obs_source_release(active);
-		if (active && obs_transition_get_time(tr) >= 1.0f)
-			break;
-		os_sleep_ms(40);
+		has_transition = tr != NULL;
+		has_slide = active != NULL;
+		t = tr ? obs_transition_get_time(tr) : 0.0f;
+		loaded = has_slide && t >= 1.0f;
+		polls++;
+		if (!loaded)
+			os_sleep_ms(40);
+	}
+	uint64_t end = os_gettime_ns();
+	printf("%s %s %.1f s (%d polls), %.1f s after the test started\n", name, loaded ? "loaded in" : "not loaded in",
+	       (double)(end - start) / 1e9, polls, (double)(end - test_start) / 1e9);
+	if (!loaded) {
+		fprintf(stderr, "%s did not load: transition %s, slide %s, t %.2f, live pictures %d\n", name,
+			has_transition ? "yes" : "no", has_slide ? "yes" : "no", t, live_images().images);
+		fail();
 	}
 	os_sleep_ms(200);
-	printf("%s loaded in %.1f s\n", name, (double)(os_gettime_ns() - start) / 1e9);
 	return ss;
 }
 
@@ -633,6 +651,7 @@ static int group_teardown(void **state)
 
 int main(void)
 {
+	test_start = os_gettime_ns();
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test_teardown(steps_through_every_slide, case_teardown),
 		cmocka_unit_test_teardown(fade_has_both_slides, case_teardown),
