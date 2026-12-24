@@ -556,8 +556,8 @@ pub fn check_format_supported(hr: i32, support: u32, required: u32) -> bool {
 /// (`d3d11-subsystem.cpp.hpp:658-679`): WARP is disabled outright, an
 /// `ID3D11Device1` and extended resource sharing are required, NV12 then
 /// needs format support and a negative bad-output probe, and P010 needs
-/// NV12 plus its own format support. The probe itself is deliberately not
-/// ported (see #7424), so `bad_nv12_output` is an input here.
+/// NV12 plus its own format support. `bad_nv12_output` is an input here
+/// from `gs_device::HasBadNV12Output` (#7647).
 #[allow(
     clippy::too_many_arguments,
     reason = "mirrors the C InitDevice feature-gate inputs"

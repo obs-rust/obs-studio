@@ -624,7 +624,7 @@ struct ShaderSampler {
 /// The heap object behind a `gs_shader_t` handle: C's
 /// `gs_vertex_shader` / `gs_pixel_shader` (`d3d11-shader.cpp.hpp:56-109`,
 /// `d3d11-subsystem.hpp:750-800`).
-struct Shader {
+pub(crate) struct Shader {
     device: *mut gs_device_t,
     shader_type: pure::gs_shader_type,
     com_shader: *mut c_void,
@@ -802,7 +802,7 @@ impl Drop for IndexBuffer {
 /// What a shader constructor can fail with: `HRError`, `ShaderError`
 /// (the compiler's `ID3DBlob` of diagnostics, whose reference is handed to
 /// the caller) or a plain `const char *`.
-enum CreateError {
+pub(crate) enum CreateError {
     Hr(HRError),
     Shader { errors: *mut c_void },
     Const(&'static CStr),
@@ -1043,7 +1043,7 @@ unsafe fn ia_set_input_layout(context: *mut c_void, layout: *mut c_void) {
     }
 }
 
-unsafe fn ia_set_vertex_buffers(
+pub(crate) unsafe fn ia_set_vertex_buffers(
     context: *mut c_void,
     start_slot: u32,
     num_buffers: u32,
@@ -1074,7 +1074,7 @@ unsafe fn ia_set_index_buffer(context: *mut c_void, buffer: *mut c_void, format:
     }
 }
 
-unsafe fn ia_set_primitive_topology(context: *mut c_void, topology: i32) {
+pub(crate) unsafe fn ia_set_primitive_topology(context: *mut c_void, topology: i32) {
     // SAFETY: per the caller.
     unsafe {
         let f: unsafe extern "system" fn(*mut c_void, i32) = com_method(context, 24);
@@ -1150,7 +1150,7 @@ unsafe fn draw_indexed(context: *mut c_void, index_count: u32, start_index: u32,
     }
 }
 
-unsafe fn draw(context: *mut c_void, vertex_count: u32, start_vertex: u32) {
+pub(crate) unsafe fn draw(context: *mut c_void, vertex_count: u32, start_vertex: u32) {
     // SAFETY: per the caller.
     unsafe {
         let f: unsafe extern "system" fn(*mut c_void, u32, u32) = com_method(context, 13);
@@ -1593,7 +1593,7 @@ unsafe fn create_com_shader(
 /// The `gs_vertex_shader` / `gs_pixel_shader` constructors
 /// (`d3d11-shader.cpp.hpp:56-109`), bringing the parser copy and the D3D
 /// objects up in the oracle's order.
-unsafe fn create_shader(
+pub(crate) unsafe fn create_shader(
     device: *mut gs_device_t,
     shader_type: pure::gs_shader_type,
     shader_string: *const c_char,
@@ -2124,7 +2124,7 @@ unsafe fn add_zstencil_state(state: &mut DeviceState) -> Result<*mut c_void, HRE
     }
 }
 
-unsafe fn update_zstencil_state(state: &mut DeviceState) -> Result<(), HRError> {
+pub(crate) unsafe fn update_zstencil_state(state: &mut DeviceState) -> Result<(), HRError> {
     // SAFETY: `state.context` is a live ID3D11DeviceContext when non-NULL.
     unsafe {
         if !state.zstencil_state_changed {
@@ -2169,7 +2169,7 @@ unsafe fn add_raster_state(state: &mut DeviceState) -> Result<*mut c_void, HRErr
     }
 }
 
-unsafe fn update_raster_state(state: &mut DeviceState) -> Result<(), HRError> {
+pub(crate) unsafe fn update_raster_state(state: &mut DeviceState) -> Result<(), HRError> {
     // SAFETY: `state.context` is a live ID3D11DeviceContext when non-NULL.
     unsafe {
         if !state.raster_state_changed {
@@ -2226,7 +2226,7 @@ unsafe fn add_blend_state(state: &mut DeviceState) -> Result<*mut c_void, HRErro
     }
 }
 
-unsafe fn update_blend_state(state: &mut DeviceState) -> Result<(), HRError> {
+pub(crate) unsafe fn update_blend_state(state: &mut DeviceState) -> Result<(), HRError> {
     // SAFETY: `state.context` is a live ID3D11DeviceContext when non-NULL.
     unsafe {
         if !state.blend_state_changed {
@@ -2338,7 +2338,7 @@ pub(crate) unsafe fn rebuild_cached_states(state: &mut DeviceState) -> Result<()
 // --- device_draw setup (`d3d11-subsystem.cpp.hpp:955-1000, 1934-1962`) ----
 
 /// `FlushVertexShader` (`:955-970`).
-unsafe fn flush_vertex_shader(state: &mut DeviceState) {
+pub(crate) unsafe fn flush_vertex_shader(state: &mut DeviceState) {
     // SAFETY: `state.context` is a live ID3D11DeviceContext when non-NULL.
     unsafe {
         let mut out: *const c_void = ptr::null();
@@ -2364,7 +2364,7 @@ unsafe fn flush_vertex_shader(state: &mut DeviceState) {
 }
 
 /// `FlushPixelShader` (`:972-985`).
-unsafe fn flush_pixel_shader(state: &mut DeviceState) {
+pub(crate) unsafe fn flush_pixel_shader(state: &mut DeviceState) {
     // SAFETY: `state.context` is a live ID3D11DeviceContext when non-NULL.
     unsafe {
         let mut out: *const c_void = ptr::null();
@@ -2388,7 +2388,7 @@ unsafe fn flush_pixel_shader(state: &mut DeviceState) {
 }
 
 /// `FlushSamplers` (`:987-1000`).
-unsafe fn flush_samplers(state: &mut DeviceState) {
+pub(crate) unsafe fn flush_samplers(state: &mut DeviceState) {
     // SAFETY: `state.context` is a live ID3D11DeviceContext when non-NULL.
     unsafe {
         let Some(range) = state.core.pipeline_state.flush_samplers() else {
@@ -2411,7 +2411,7 @@ unsafe fn flush_samplers(state: &mut DeviceState) {
 
 /// `LoadVertexBufferData` (`:1934-1962`): rebuild the buffer list only when
 /// the current vertex buffer or vertex shader changed.
-unsafe fn load_vertex_buffer_data(state: &mut DeviceState) {
+pub(crate) unsafe fn load_vertex_buffer_data(state: &mut DeviceState) {
     // SAFETY: the current vertex buffer and shader are live handles from
     // this device.
     unsafe {

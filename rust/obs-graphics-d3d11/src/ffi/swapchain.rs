@@ -625,7 +625,7 @@ unsafe fn create_depth_stencil_view(
 ///
 /// # Safety
 /// `device` is a live `ID3D11Device`.
-unsafe fn get_device_removed_reason(device: *mut c_void) -> i32 {
+pub(crate) unsafe fn get_device_removed_reason(device: *mut c_void) -> i32 {
     type GetDeviceRemovedReason = unsafe extern "system" fn(*mut c_void) -> i32;
     // SAFETY: `device` is a live ID3D11Device.
     let get: GetDeviceRemovedReason = unsafe { com_method(device, SLOT_GET_DEVICE_REMOVED_REASON) };
