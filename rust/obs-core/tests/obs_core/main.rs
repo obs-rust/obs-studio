@@ -89,6 +89,7 @@ mod context_table_names;
 mod context_table_names_parity;
 mod context_uuid;
 mod context_uuid_parity;
+mod control_block;
 mod core_cmdline_getter;
 mod core_cmdline_getter_parity;
 mod core_frame_interval;
