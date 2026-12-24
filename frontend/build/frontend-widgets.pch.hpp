@@ -64,6 +64,7 @@
 #include <models/SceneCollection.hpp>
 #include <settings/OBSBasicSettings.hpp>
 #include <utility/FirstRunWizard.hpp>
+#include <utility/HideWithDock.hpp>
 #include <utility/QuickTransition.hpp>
 #include <utility/RtmpsFallback.hpp>
 #include <utility/SceneRenameDelegate.hpp>
