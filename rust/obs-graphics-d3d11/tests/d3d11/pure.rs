@@ -5156,7 +5156,16 @@ mod voltexture_pure;
 )]
 mod extras_pure;
 
+#[path = "../../src/ffi/probe_pure.rs"]
+#[allow(
+    dead_code,
+    reason = "the production module defines the whole NV12-probe surface; \
+              these tests exercise the subset they assert"
+)]
+mod probe_pure;
+
 use debug_pure as dbg;
+use probe_pure as pp;
 use extras_pure as ep;
 use rebuild_pure as rb;
 use timers_pure as tm;
@@ -6899,5 +6908,833 @@ fn extras_texture_log_strings_are_verbatim() {
     assert_eq!(
         ep::LOG_BAD_NV12.to_str().unwrap(),
         "Bad NV12 texture handling detected!  Disabling NV12 texture support."
+    );
+}
+
+// --- NV12 bad-output probe (`#7647`, oracle `HasBadNV12Output`) ----------
+
+#[derive(Clone, Copy)]
+struct DrawSnapshot {
+    vs: *const c_void,
+    ps: *const c_void,
+    sampler0: *const c_void,
+}
+
+/// The hardware-bound slots of C's `FakeContext` in
+/// `test/cmocka/test_d3d11_direct_draw.cpp`.
+struct FakeDrawContext {
+    vs: *const c_void,
+    ps: *const c_void,
+    samplers: [*const c_void; sc::GS_MAX_TEXTURES],
+}
+
+impl FakeDrawContext {
+    fn new() -> Self {
+        Self {
+            vs: std::ptr::null(),
+            ps: std::ptr::null(),
+            samplers: [std::ptr::null(); sc::GS_MAX_TEXTURES],
+        }
+    }
+}
+
+struct DrawEnv<'a> {
+    state: &'a mut sc::PipelineState,
+    ctx: &'a mut FakeDrawContext,
+    seen: Option<DrawSnapshot>,
+}
+
+/// Mirrors `gs_device::FlushVertexShader/FlushPixelShader/FlushSamplers`
+/// around the direct draw (`test/cmocka/test_d3d11_direct_draw.cpp:38-61`).
+fn probe_draw_env(env: &mut DrawEnv<'_>) -> DrawSnapshot {
+    pp::flush_then_draw(
+        env,
+        |env| {
+            let mut out: *const c_void = std::ptr::null();
+            if env.state.flush_vertex_shader(&mut out) {
+                env.ctx.vs = out;
+            }
+        },
+        |env| {
+            let mut out: *const c_void = std::ptr::null();
+            if env.state.flush_pixel_shader(&mut out) {
+                env.ctx.ps = out;
+            }
+        },
+        |env| {
+            if let Some(range) = env.state.flush_samplers() {
+                for slot in range.start..range.start + range.count {
+                    let slot = slot as usize;
+                    env.ctx.samplers[slot] = env.state.desired_samplers[slot];
+                }
+            }
+        },
+        |env| {
+            env.seen = Some(DrawSnapshot {
+                vs: env.ctx.vs,
+                ps: env.ctx.ps,
+                sampler0: env.ctx.samplers[0],
+            });
+        },
+    );
+    env.seen.take().expect("the draw callback records a snapshot")
+}
+
+fn probe_draw(state: &mut sc::PipelineState, ctx: &mut FakeDrawContext) -> DrawSnapshot {
+    let mut env = DrawEnv {
+        state,
+        ctx,
+        seen: None,
+    };
+    probe_draw_env(&mut env)
+}
+
+#[test]
+fn nv12_direct_draw_binds_its_shaders_and_samplers_before_draw() {
+    let vs = ptr(0x10).cast_const();
+    let y_ps = ptr(0x20).cast_const();
+    let uv_ps = ptr(0x30).cast_const();
+    let sampler = ptr(0x40).cast_const();
+    let mut samplers = [std::ptr::null::<c_void>(); sc::GS_MAX_TEXTURES];
+    samplers[0] = sampler;
+    let mut state = sc::PipelineState::default();
+    let mut ctx = FakeDrawContext::new();
+
+    // Y plane: device_load_vertexshader + device_load_pixelshader, then draw.
+    state.set_vertex_shader(vs);
+    state.set_pixel_shader(y_ps, Some(&samplers));
+    let y = probe_draw(&mut state, &mut ctx);
+    assert_eq!(y.vs, vs);
+    assert_eq!(y.ps, y_ps);
+    assert_eq!(y.sampler0, sampler);
+
+    // UV plane: only the pixel shader changes.
+    state.set_pixel_shader(uv_ps, Some(&samplers));
+    let uv = probe_draw(&mut state, &mut ctx);
+    assert_eq!(uv.vs, vs);
+    assert_eq!(uv.ps, uv_ps);
+    assert_eq!(uv.sampler0, sampler);
+}
+
+#[test]
+fn nv12_unbind_runs_when_scope_ends() {
+    let mut calls = 0u32;
+    {
+        let _unbind = pp::UnbindOnce::new(&mut calls, |calls| *calls += 1);
+    }
+    assert_eq!(calls, 1);
+}
+
+#[test]
+fn nv12_unbind_runs_once_after_explicit_run() {
+    let mut calls = 0u32;
+    {
+        let mut unbind = pp::UnbindOnce::new(&mut calls, |calls| *calls += 1);
+        unbind.run();
+        assert_eq!(*unbind.target(), 1);
+        unbind.run();
+        assert_eq!(*unbind.target(), 1);
+    }
+    assert_eq!(calls, 1);
+}
+
+#[test]
+fn nv12_unbind_runs_when_probe_throws() {
+    let mut calls = 0u32;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _unbind = pp::UnbindOnce::new(&mut calls, |calls| *calls += 1);
+        panic!("Could not map surface");
+    }));
+    assert!(result.is_err(), "the simulated probe panic must unwind");
+    assert_eq!(calls, 1);
+}
+
+#[test]
+fn nv12_unbind_leaves_no_freed_shader_bound() {
+    let mut state = sc::PipelineState::default();
+    let mut ctx = FakeDrawContext::new();
+    {
+        let vs = ptr(0x10).cast_const();
+        let ps = ptr(0x20).cast_const();
+        let mut env = DrawEnv {
+            state: &mut state,
+            ctx: &mut ctx,
+            seen: None,
+        };
+        let mut unbind = pp::UnbindOnce::new(&mut env, |env| {
+            env.state.set_pixel_shader(std::ptr::null(), None);
+            env.state.set_vertex_shader(std::ptr::null());
+            let mut out: *const c_void = std::ptr::null();
+            if env.state.flush_vertex_shader(&mut out) {
+                env.ctx.vs = out;
+            }
+            let mut out: *const c_void = std::ptr::null();
+            if env.state.flush_pixel_shader(&mut out) {
+                env.ctx.ps = out;
+            }
+        });
+        let target = unbind.target();
+        target.state.set_vertex_shader(vs);
+        target.state.set_pixel_shader(ps, None);
+        let seen = probe_draw_env(target);
+        assert_eq!(seen.vs, vs);
+    }
+    assert!(state.bound_vertex_shader.is_null());
+    assert!(state.bound_pixel_shader.is_null());
+    assert!(ctx.vs.is_null());
+    assert!(ctx.ps.is_null());
+}
+
+#[test]
+fn nv12_flush_then_draw_orders_vertex_pixel_samplers_draw() {
+    let mut log = Vec::new();
+    pp::flush_then_draw(
+        &mut log,
+        |log| log.push("vertex_shader"),
+        |log| log.push("pixel_shader"),
+        |log| log.push("samplers"),
+        |log| log.push("draw"),
+    );
+    assert_eq!(log, ["vertex_shader", "pixel_shader", "samplers", "draw"]);
+}
+
+#[test]
+fn nv12_cleanup_direct_draw_probe_orders_shaders_vertex_buffer_render_target() {
+    let mut log: Vec<&str> = Vec::new();
+    pp::cleanup_direct_draw_probe(
+        &mut log,
+        |log| log.push("shaders"),
+        |log| log.push("vertex_buffer"),
+        |log| log.push("render_target"),
+    );
+    assert_eq!(log, ["shaders", "vertex_buffer", "render_target"]);
+}
+
+fn probe_handles() -> (*const c_void, *const c_void, *const c_void, *const c_void) {
+    (
+        ptr(0x10).cast_const(),
+        ptr(0x20).cast_const(),
+        ptr(0x30).cast_const(),
+        ptr(0x40).cast_const(),
+    )
+}
+
+/// C's `FakeProbeDevice` in `test/cmocka/test_d3d11_nv12_probe_cleanup.cpp`.
+struct FakeProbeDevice {
+    pipeline: sc::PipelineState,
+    cur_vertex_buffer: *const c_void,
+    last_vertex_buffer: *const c_void,
+    last_vertex_shader: *const c_void,
+    cur_render_target: *const c_void,
+    cur_framebuffer_invalidate: bool,
+    cur_topology: i32,
+    ctx_vs: *const c_void,
+    ctx_ps: *const c_void,
+    ctx_ia_vertex_buffer0: *const c_void,
+    ctx_om_render_target: *const c_void,
+}
+
+impl FakeProbeDevice {
+    fn new() -> Self {
+        Self {
+            pipeline: sc::PipelineState::default(),
+            cur_vertex_buffer: std::ptr::null(),
+            last_vertex_buffer: std::ptr::null(),
+            last_vertex_shader: std::ptr::null(),
+            cur_render_target: std::ptr::null(),
+            cur_framebuffer_invalidate: false,
+            cur_topology: 0,
+            ctx_vs: std::ptr::null(),
+            ctx_ps: std::ptr::null(),
+            ctx_ia_vertex_buffer0: std::ptr::null(),
+            ctx_om_render_target: std::ptr::null(),
+        }
+    }
+
+    fn flush_probe_shaders(&mut self) {
+        let mut out: *const c_void = std::ptr::null();
+        if self.pipeline.flush_vertex_shader(&mut out) {
+            self.ctx_vs = out;
+        }
+        let mut out: *const c_void = std::ptr::null();
+        if self.pipeline.flush_pixel_shader(&mut out) {
+            self.ctx_ps = out;
+        }
+    }
+
+    fn flush_probe_output_views(&mut self) {
+        if !self.cur_framebuffer_invalidate {
+            return;
+        }
+        self.ctx_om_render_target = self.cur_render_target;
+        self.pipeline.set_bound_render_target(self.cur_render_target);
+        self.cur_framebuffer_invalidate = false;
+    }
+
+    fn bind_probe_resources(
+        &mut self,
+        vs: *const c_void,
+        ps: *const c_void,
+        vb: *const c_void,
+        rtv: *const c_void,
+    ) {
+        self.cur_vertex_buffer = vb;
+        self.last_vertex_buffer = vb;
+        self.last_vertex_shader = vs;
+        self.ctx_ia_vertex_buffer0 = vb;
+        self.cur_topology = tp::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
+        self.pipeline.set_vertex_shader(vs);
+        self.pipeline.set_pixel_shader(ps, None);
+        self.flush_probe_shaders();
+        self.cur_render_target = rtv;
+        self.cur_framebuffer_invalidate = true;
+        self.flush_probe_output_views();
+    }
+
+    fn cleanup_probe_device(&mut self) {
+        pp::cleanup_direct_draw_probe(
+            self,
+            |dev| {
+                dev.pipeline.set_pixel_shader(std::ptr::null(), None);
+                dev.pipeline.set_vertex_shader(std::ptr::null());
+                dev.flush_probe_shaders();
+            },
+            |dev| {
+                dev.cur_vertex_buffer = std::ptr::null();
+                dev.last_vertex_buffer = std::ptr::null();
+                dev.last_vertex_shader = std::ptr::null();
+                dev.ctx_ia_vertex_buffer0 = std::ptr::null();
+                dev.cur_topology = 0;
+            },
+            |dev| {
+                dev.cur_render_target = std::ptr::null();
+                dev.cur_framebuffer_invalidate = true;
+                dev.flush_probe_output_views();
+            },
+        );
+    }
+}
+
+#[test]
+fn nv12_probe_cleanup_clears_vertex_buffer_and_cached_pointers() {
+    let mut dev = FakeProbeDevice::new();
+    let (vs, ps, vb, rtv) = probe_handles();
+    dev.bind_probe_resources(vs, ps, vb, rtv);
+    dev.cleanup_probe_device();
+    assert!(dev.ctx_vs.is_null());
+    assert!(dev.ctx_ps.is_null());
+    assert!(dev.cur_vertex_buffer.is_null());
+    assert!(dev.last_vertex_buffer.is_null());
+    assert!(dev.last_vertex_shader.is_null());
+    assert!(dev.ctx_ia_vertex_buffer0.is_null());
+    assert_eq!(dev.cur_topology, 0);
+}
+
+#[test]
+fn nv12_probe_cleanup_flushes_render_target_before_stage_and_destroy() {
+    let mut dev = FakeProbeDevice::new();
+    let (vs, ps, vb, rtv) = probe_handles();
+    dev.bind_probe_resources(vs, ps, vb, rtv);
+    assert_eq!(dev.ctx_om_render_target, rtv);
+    assert!(dev.pipeline.is_resource_bound_as_render_target(rtv));
+
+    dev.cleanup_probe_device();
+
+    assert!(dev.cur_render_target.is_null());
+    assert!(!dev.cur_framebuffer_invalidate);
+    assert!(dev.ctx_om_render_target.is_null());
+    assert!(dev.pipeline.bound_render_target_resource.is_null());
+    assert!(!dev.pipeline.is_resource_bound_as_render_target(rtv));
+}
+
+#[test]
+fn nv12_probe_cleanup_runs_on_unwind() {
+    let mut dev = FakeProbeDevice::new();
+    let (vs, ps, vb, rtv) = probe_handles();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut unbind = pp::UnbindOnce::new(&mut dev, |dev| dev.cleanup_probe_device());
+        let target = unbind.target();
+        target.bind_probe_resources(vs, ps, vb, rtv);
+        panic!("Could not map surface");
+    }));
+    assert!(result.is_err(), "the simulated throw must unwind");
+    assert!(dev.cur_vertex_buffer.is_null());
+    assert!(dev.last_vertex_buffer.is_null());
+    assert!(dev.last_vertex_shader.is_null());
+    assert!(dev.ctx_ia_vertex_buffer0.is_null());
+    assert!(dev.cur_render_target.is_null());
+    assert!(dev.ctx_om_render_target.is_null());
+    assert!(dev.pipeline.bound_render_target_resource.is_null());
+}
+
+#[test]
+fn nv12_probe_device_removed_reason_detection() {
+    assert!(!pp::is_device_removed_reason(0));
+    assert!(pp::is_device_removed_reason(0x887A_0005u32 as i32));
+    assert!(pp::is_device_removed_reason(0x887A_0006u32 as i32));
+    assert!(pp::is_device_removed_reason(0x887A_0007u32 as i32));
+}
+
+#[test]
+fn nv12_probe_byte_predicate_and_offset_match_the_oracle() {
+    assert!(pp::is_bad_nv12_byte(0));
+    assert!(!pp::is_bad_nv12_byte(1));
+    assert!(!pp::is_bad_nv12_byte(0x80));
+    assert!(!pp::is_bad_nv12_byte(0xff));
+    assert_eq!(pp::nv12_probe_offset(128), 128 * 128);
+    assert_eq!(pp::nv12_probe_offset(256), 256 * 128);
+    assert_eq!(
+        pp::nv12_probe_offset(u32::MAX),
+        u32::MAX.wrapping_mul(128) as usize
+    );
+}
+
+#[test]
+fn nv12_probe_shader_sources_and_geometry_match_the_oracle() {
+    assert_eq!(pp::NV12_CX, 128);
+    assert_eq!(pp::NV12_CY, 128);
+    assert_eq!(pp::NV12_UV_CX, 64);
+    assert_eq!(pp::NV12_UV_CY, 64);
+    assert_eq!(pp::NV12_VERTEX_COUNT, 4);
+    assert_eq!(
+        pp::NV12_TEXTURE_FLAGS,
+        ep::GS_RENDER_TARGET | ep::GS_SHARED_KM_TEX
+    );
+    assert_eq!(
+        pp::NV12_CLIP_POINTS,
+        [
+            [-1.0, -1.0, 0.0, 0.0],
+            [-1.0, 1.0, 0.0, 0.0],
+            [1.0, -1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0, 0.0],
+        ]
+    );
+    assert_eq!(
+        pp::SHADER_VERT_IN_OUT.to_str().unwrap(),
+        "struct VertInOut { \tfloat4 pos : POSITION; }; "
+    );
+    assert_eq!(
+        pp::SHADER_NV12_Y_PS.to_str().unwrap(),
+        "struct VertInOut { \tfloat4 pos : POSITION; }; float main(VertInOut vert_in) : TARGET { \treturn 1.0; }"
+    );
+    assert_eq!(
+        pp::SHADER_NV12_UV_PS.to_str().unwrap(),
+        "struct VertInOut { \tfloat4 pos : POSITION; }; float2 main(VertInOut vert_in) : TARGET { \treturn float2(1.0, 1.0); }"
+    );
+    assert_eq!(
+        pp::SHADER_NV12_VS.to_str().unwrap(),
+        "struct VertInOut { \tfloat4 pos : POSITION; }; VertInOut main(VertInOut vert_in) { \tVertInOut vert_out; \tvert_out.pos = float4(vert_in.pos.xyz, 1.0); \treturn vert_out; } "
+    );
+}
+
+#[test]
+fn nv12_probe_log_formats_are_verbatim() {
+    assert_eq!(
+        pp::LOG_HAS_BAD_NV12_HR.to_str().unwrap(),
+        "HasBadNV12Output failed: %s (%08lX)"
+    );
+    assert_eq!(
+        pp::LOG_HAS_BAD_NV12_HR_REMOVED.to_str().unwrap(),
+        "HasBadNV12Output failed: %s (%08lX, Device Removed Reason: %08lX)"
+    );
+    assert_eq!(
+        pp::LOG_HAS_BAD_NV12_STR.to_str().unwrap(),
+        "HasBadNV12Output failed: %s"
+    );
+    assert_eq!(
+        pp::LOG_HAS_BAD_NV12_STR_REMOVED.to_str().unwrap(),
+        "HasBadNV12Output failed: %s (Device Removed Reason: %08lX)"
+    );
+    assert_eq!(
+        pp::LOG_BAD_NV12.to_str().unwrap(),
+        "Bad NV12 texture handling detected!  Disabling NV12 texture support."
+    );
+    assert_eq!(
+        pp::ERR_COULD_NOT_MAP_SURFACE.to_str().unwrap(),
+        "Could not map surface"
+    );
+
+    let hr = pp::ProbeError::Hr(sc::HRError::new(
+        c"Failed to create blend state",
+        0x8007_0057u32 as i32,
+    ));
+    assert_eq!(pp::error_log_kind(&hr, 0), pp::ErrorLogKind::Hr);
+    assert_eq!(
+        pp::error_log_message(&hr, 0),
+        "HasBadNV12Output failed: Failed to create blend state (80070057)"
+    );
+    assert_eq!(
+        pp::error_log_kind(&hr, 0x887A_0005u32 as i32),
+        pp::ErrorLogKind::HrWithRemovedReason
+    );
+    assert_eq!(
+        pp::error_log_message(&hr, 0x887A_0005u32 as i32),
+        "HasBadNV12Output failed: Failed to create blend state (80070057, Device Removed Reason: 887A0005)"
+    );
+
+    let msg = pp::ProbeError::Str(c"Could not map surface");
+    assert_eq!(pp::error_log_kind(&msg, 0), pp::ErrorLogKind::Str);
+    assert_eq!(
+        pp::error_log_message(&msg, 0),
+        "HasBadNV12Output failed: Could not map surface"
+    );
+    assert_eq!(
+        pp::error_log_kind(&msg, 0x887A_0006u32 as i32),
+        pp::ErrorLogKind::StrWithRemovedReason
+    );
+    assert_eq!(
+        pp::error_log_message(&msg, 0x887A_0006u32 as i32),
+        "HasBadNV12Output failed: Could not map surface (Device Removed Reason: 887A0006)"
+    );
+
+    assert_eq!(
+        pp::ErrorLogKind::Hr.format(),
+        pp::LOG_HAS_BAD_NV12_HR
+    );
+    assert_eq!(
+        pp::ErrorLogKind::HrWithRemovedReason.format(),
+        pp::LOG_HAS_BAD_NV12_HR_REMOVED
+    );
+    assert_eq!(
+        pp::ErrorLogKind::Str.format(),
+        pp::LOG_HAS_BAD_NV12_STR
+    );
+    assert_eq!(
+        pp::ErrorLogKind::StrWithRemovedReason.format(),
+        pp::LOG_HAS_BAD_NV12_STR_REMOVED
+    );
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Op {
+    LoadVertexBuffer,
+    LoadVertexShader,
+    SetTriangleStripTopology,
+    SetViewport(i32, i32, i32, i32),
+    SetCullMode(tp::gs_cull_mode),
+    SetDepthTest(bool),
+    SetBlending(bool),
+    LoadVertexBufferData,
+    BindRenderTarget(pp::ProbePlane),
+    LoadPixelShader(pp::ProbePlane),
+    UpdateBlendState,
+    UpdateRasterState,
+    UpdateZStencilState,
+    FlushOutputViews,
+    FlushVertexShader,
+    FlushPixelShader,
+    FlushSamplers,
+    Draw(u32, u32),
+    UnloadPixelShader,
+    UnloadVertexShader,
+    UnloadVertexBuffer,
+    ResetVertexBufferCache,
+    UnbindRenderTarget,
+    StageY,
+    MapStage,
+    ReadStageByte(usize),
+    UnmapStage,
+}
+
+/// A device-free recorder implementing the probe's operations so Tier 1
+/// tests can assert the complete `HasBadNV12Output` sequence, unbind order
+/// and cleanups on error paths.
+struct FakeProbeOps {
+    log: Vec<Op>,
+    linesize: Option<u32>,
+    mapped: bool,
+    bad_byte: u8,
+    fail_at: Option<(Op, pp::ProbeError)>,
+}
+
+impl FakeProbeOps {
+    fn new(linesize: Option<u32>, bad_byte: u8) -> Self {
+        Self {
+            log: Vec::new(),
+            linesize,
+            mapped: false,
+            bad_byte,
+            fail_at: None,
+        }
+    }
+
+    fn failing(mut self, op: Op, error: pp::ProbeError) -> Self {
+        self.fail_at = Some((op, error));
+        self
+    }
+
+    fn fallible(&mut self, op: Op) -> Result<(), pp::ProbeError> {
+        self.log.push(op.clone());
+        if let Some((failed, error)) = &self.fail_at {
+            if *failed == op {
+                return Err(*error);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl pp::ProbeOps for FakeProbeOps {
+    fn load_vertex_buffer(&mut self) {
+        self.log.push(Op::LoadVertexBuffer);
+    }
+    fn load_vertex_shader(&mut self) {
+        self.log.push(Op::LoadVertexShader);
+    }
+    fn set_trianglestrip_topology(&mut self) {
+        self.log.push(Op::SetTriangleStripTopology);
+    }
+    fn set_viewport(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        self.log.push(Op::SetViewport(x, y, width, height));
+    }
+    fn set_cull_mode(&mut self, mode: tp::gs_cull_mode) {
+        self.log.push(Op::SetCullMode(mode));
+    }
+    fn set_depth_test(&mut self, enable: bool) {
+        self.log.push(Op::SetDepthTest(enable));
+    }
+    fn set_blending(&mut self, enable: bool) {
+        self.log.push(Op::SetBlending(enable));
+    }
+    fn load_vertex_buffer_data(&mut self) {
+        self.log.push(Op::LoadVertexBufferData);
+    }
+    fn bind_render_target(&mut self, plane: pp::ProbePlane) {
+        self.log.push(Op::BindRenderTarget(plane));
+    }
+    fn load_pixel_shader(&mut self, plane: pp::ProbePlane) {
+        self.log.push(Op::LoadPixelShader(plane));
+    }
+    fn update_blend_state(&mut self) -> Result<(), pp::ProbeError> {
+        self.fallible(Op::UpdateBlendState)
+    }
+    fn update_raster_state(&mut self) -> Result<(), pp::ProbeError> {
+        self.fallible(Op::UpdateRasterState)
+    }
+    fn update_zstencil_state(&mut self) -> Result<(), pp::ProbeError> {
+        self.fallible(Op::UpdateZStencilState)
+    }
+    fn flush_output_views(&mut self) {
+        self.log.push(Op::FlushOutputViews);
+    }
+    fn flush_vertex_shader(&mut self) {
+        self.log.push(Op::FlushVertexShader);
+    }
+    fn flush_pixel_shader(&mut self) {
+        self.log.push(Op::FlushPixelShader);
+    }
+    fn flush_samplers(&mut self) {
+        self.log.push(Op::FlushSamplers);
+    }
+    fn draw(&mut self, vertex_count: u32, start_vertex: u32) {
+        self.log.push(Op::Draw(vertex_count, start_vertex));
+    }
+    fn unload_pixel_shader(&mut self) {
+        self.log.push(Op::UnloadPixelShader);
+    }
+    fn unload_vertex_shader(&mut self) {
+        self.log.push(Op::UnloadVertexShader);
+    }
+    fn unload_vertex_buffer(&mut self) {
+        self.log.push(Op::UnloadVertexBuffer);
+    }
+    fn reset_vertex_buffer_cache(&mut self) {
+        self.log.push(Op::ResetVertexBufferCache);
+    }
+    fn unbind_render_target(&mut self) {
+        self.log.push(Op::UnbindRenderTarget);
+    }
+    fn stage_y(&mut self) {
+        self.log.push(Op::StageY);
+    }
+    fn map_stage(&mut self) -> Option<u32> {
+        self.log.push(Op::MapStage);
+        if let Some(linesize) = self.linesize {
+            self.mapped = true;
+            Some(linesize)
+        } else {
+            None
+        }
+    }
+    fn read_stage_byte(&mut self, offset: usize) -> u8 {
+        assert!(self.mapped, "the stage must be mapped before reading");
+        self.log.push(Op::ReadStageByte(offset));
+        self.bad_byte
+    }
+    fn unmap_stage(&mut self) {
+        assert!(self.mapped, "unmap must balance a successful map");
+        self.mapped = false;
+        self.log.push(Op::UnmapStage);
+    }
+}
+
+/// The complete bind, draw, unbind sequence before staging.
+fn expected_probe_bind_draw_unbind_log() -> Vec<Op> {
+    vec![
+        Op::LoadVertexBuffer,
+        Op::LoadVertexShader,
+        Op::SetTriangleStripTopology,
+        Op::SetViewport(0, 0, 128, 128),
+        Op::SetCullMode(tp::GS_NEITHER),
+        Op::SetDepthTest(false),
+        Op::SetBlending(false),
+        Op::LoadVertexBufferData,
+        Op::BindRenderTarget(pp::ProbePlane::Y),
+        Op::LoadPixelShader(pp::ProbePlane::Y),
+        Op::UpdateBlendState,
+        Op::UpdateRasterState,
+        Op::UpdateZStencilState,
+        Op::FlushOutputViews,
+        Op::FlushVertexShader,
+        Op::FlushPixelShader,
+        Op::FlushSamplers,
+        Op::Draw(4, 0),
+        Op::SetViewport(0, 0, 64, 64),
+        Op::BindRenderTarget(pp::ProbePlane::Uv),
+        Op::LoadPixelShader(pp::ProbePlane::Uv),
+        Op::UpdateBlendState,
+        Op::UpdateRasterState,
+        Op::UpdateZStencilState,
+        Op::FlushOutputViews,
+        Op::FlushVertexShader,
+        Op::FlushPixelShader,
+        Op::FlushSamplers,
+        Op::Draw(4, 0),
+        Op::UnloadPixelShader,
+        Op::UnloadVertexShader,
+        Op::FlushVertexShader,
+        Op::FlushPixelShader,
+        Op::UnloadVertexBuffer,
+        Op::ResetVertexBufferCache,
+        Op::UnbindRenderTarget,
+        Op::FlushOutputViews,
+    ]
+}
+
+fn expected_probe_success_log(linesize: u32) -> Vec<Op> {
+    let mut log = expected_probe_bind_draw_unbind_log();
+    log.extend([
+        Op::StageY,
+        Op::MapStage,
+        Op::ReadStageByte(linesize as usize * 128),
+        Op::UnmapStage,
+    ]);
+    log
+}
+
+#[test]
+fn nv12_probe_sequence_healthy_output_stages_and_unbinds_once() {
+    let mut ops = FakeProbeOps::new(Some(128), 0x5a);
+    let result = pp::run_probe(&mut ops);
+    assert_eq!(result, Ok(false), "non-zero UV byte is a healthy driver");
+    assert_eq!(ops.log, expected_probe_success_log(128));
+    assert!(!ops.mapped, "the stage surface must be unmapped");
+    assert_eq!(
+        ops.log
+            .iter()
+            .filter(|op| **op == Op::UnloadPixelShader)
+            .count(),
+        1,
+        "the probe must unbind exactly once"
+    );
+}
+
+#[test]
+fn nv12_probe_sequence_bad_output_reports_bad_driver() {
+    let mut ops = FakeProbeOps::new(Some(128), 0);
+    let result = pp::run_probe(&mut ops);
+    assert_eq!(result, Ok(true), "zero UV byte marks bad NV12 output");
+    assert_eq!(ops.log, expected_probe_success_log(128));
+    assert!(!ops.mapped);
+}
+
+#[test]
+fn nv12_probe_sequence_update_hr_error_unbinds_once() {
+    let error = pp::ProbeError::Hr(sc::HRError::new(
+        c"Failed to create rasterizer state",
+        0x8007_0057u32 as i32,
+    ));
+    let mut ops = FakeProbeOps::new(Some(128), 0).failing(Op::UpdateRasterState, error);
+    let result = pp::run_probe(&mut ops);
+    assert_eq!(result, Err(error));
+
+    let expected = expected_probe_bind_draw_unbind_log();
+    assert_eq!(ops.log.len(), 12 + 8);
+    assert_eq!(&ops.log[..12], &expected[..12]);
+    assert_eq!(&ops.log[12..], &expected[29..]);
+    assert!(!ops.mapped);
+}
+
+#[test]
+fn nv12_probe_sequence_update_str_error_unbinds_once() {
+    let error = pp::ProbeError::Str(c"Failed to create blend state");
+    let mut ops = FakeProbeOps::new(Some(128), 0).failing(Op::UpdateBlendState, error);
+    let result = pp::run_probe(&mut ops);
+    assert_eq!(result, Err(error));
+
+    let expected = expected_probe_bind_draw_unbind_log();
+    assert_eq!(ops.log.len(), 11 + 8);
+    assert_eq!(&ops.log[..11], &expected[..11]);
+    assert_eq!(&ops.log[11..], &expected[29..]);
+    assert!(!ops.mapped);
+}
+
+#[test]
+fn nv12_probe_sequence_map_failure_unbinds_once_and_never_unmaps() {
+    let mut ops = FakeProbeOps::new(None, 0x5a);
+    let result = pp::run_probe(&mut ops);
+    assert_eq!(
+        result,
+        Err(pp::ProbeError::Str(pp::ERR_COULD_NOT_MAP_SURFACE))
+    );
+    let mut expected = expected_probe_bind_draw_unbind_log();
+    expected.extend([Op::StageY, Op::MapStage]);
+    assert_eq!(ops.log, expected);
+    assert!(!ops.mapped);
+    assert_eq!(
+        ops.log
+            .iter()
+            .filter(|op| **op == Op::UnloadPixelShader)
+            .count(),
+        1,
+        "explicit run before staging must not repeat on drop"
+    );
+    assert!(!ops.log.contains(&Op::UnmapStage));
+}
+
+#[test]
+fn nv12_probe_outcome_drives_the_feature_gate() {
+    let mut healthy = FakeProbeOps::new(Some(128), 0x5a);
+    let bad_from_healthy = pp::run_probe(&mut healthy).expect("healthy probe");
+    assert!(!bad_from_healthy);
+    assert_eq!(
+        ep::nv12_feature_gate(
+            0x1002,
+            0x73ff,
+            true,
+            true,
+            true,
+            true,
+            bad_from_healthy,
+            true
+        ),
+        (true, true)
+    );
+
+    let mut bad_driver = FakeProbeOps::new(Some(128), 0);
+    let bad_from_driver = pp::run_probe(&mut bad_driver).expect("bad-driver probe still succeeds");
+    assert!(bad_from_driver);
+    assert_eq!(
+        ep::nv12_feature_gate(
+            0x1002,
+            0x73ff,
+            true,
+            true,
+            true,
+            true,
+            bad_from_driver,
+            true
+        ),
+        (false, false)
     );
 }

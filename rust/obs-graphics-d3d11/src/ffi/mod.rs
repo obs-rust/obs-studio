@@ -147,6 +147,12 @@ pub mod rebuild;
 /// duplicator registries and the verbatim log strings.
 pub mod extras_pure;
 
+/// Device-free helpers of the D3D11 NV12 bad-output probe: the probe's
+/// shader sources and geometry, the direct-draw flush/unbind protocol, the
+/// device-removed reason test, bad-byte predicate and catch-log formats,
+/// shared by `probe.rs` and the Tier 1 tests.
+pub mod probe_pure;
+
 /// The Windows D3D11 desktop-duplication exports of the #7437 slice, the
 /// C backend's `gs_duplicator` (`libobs-d3d11/d3d11-duplicator.cpp.hpp`).
 #[cfg(windows)]
