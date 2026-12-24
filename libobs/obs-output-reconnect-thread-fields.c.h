@@ -16,23 +16,54 @@ void obs_output_reconnect_thread_run(struct obs_output *output);
 /* Defined in obs-output.c.h. */
 static inline bool data_capture_ending(const struct obs_output *output);
 
-/* The last access to the output on this thread: after a reconnect the thread
- * has detached itself and only this count keeps a destroy from freeing the
- * output under it (#7015). */
+/* The output whose reconnect thread the calling thread is, or NULL. */
+static THREAD_LOCAL const struct obs_output *reconnect_thread_output = NULL;
+
+/* The last access to the output on this thread: the thread has detached
+ * itself and only this count keeps a destroy from freeing the output under it
+ * (#7015). */
 static inline void *reconnect_thread(void *param)
 {
 	struct obs_output *output = param;
 
+	reconnect_thread_output = output;
 	obs_output_reconnect_thread_run(output);
 	os_atomic_dec_long(&output->reconnect_threads_running);
 	return NULL;
 }
 
+/* For a stop, once it signalled the stop event: waits until the current
+ * reconnect thread, the one that reconnect_thread_active is about, cleared
+ * that flag; after that it only detaches itself. Not a join: the thread can
+ * clear the flag before the stop looks at it, and a thread that left itself
+ * to that join was then never released (#7653). It does not wait for an older
+ * thread, whose failed attempt started the current one: that one may be about
+ * to send "reconnect", and a handler of that signal, which runs under the
+ * signal's lock, may be what stops the output here. obs_output_destroy()
+ * waits for the older ones. On the current thread itself there is nothing to
+ * wait for.
+ *
+ * The flag alone is not enough: w32-pthreads stores output->reconnect_thread
+ * only after the thread runs, so a thread that ends at once can take itself
+ * for an older one and leave the flag set. Without another thread that counts
+ * as running, nothing is left to wait for. */
+void obs_output_reconnect_thread_wait_current(obs_output_t *output);
+void obs_output_reconnect_thread_wait_current(obs_output_t *output)
+{
+	if (reconnect_thread_output == output && pthread_equal(output->reconnect_thread, pthread_self()))
+		return;
+
+	const long self = reconnect_thread_output == output ? 1 : 0;
+	while (os_atomic_load_bool(&output->reconnect_thread_active) &&
+	       os_atomic_load_long(&output->reconnect_threads_running) > self)
+		os_sleep_ms(1);
+}
+
 /* For obs_output_destroy(): waits until no reconnect thread runs against the
- * output. A stop joins a thread that waits to reconnect, but one that
- * reconnected is detached and still finishes its start and its tail. On a
- * reconnect thread itself (a plugin's start that releases the last
- * reference), that thread is the one not to wait for. */
+ * output. A stop waits for the current thread only, and one that reconnected
+ * still finishes its start and its tail. On a reconnect thread itself (a
+ * plugin's start that releases the last reference), that thread is the one
+ * not to wait for. */
 void obs_output_reconnect_thread_wait_running(obs_output_t *output);
 void obs_output_reconnect_thread_wait_running(obs_output_t *output)
 {

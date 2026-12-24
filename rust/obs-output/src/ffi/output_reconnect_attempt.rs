@@ -101,8 +101,8 @@ impl ReconnectAttemptFields for Live {
         unsafe { obs_output_reconnect_attempt_set_thread_active(self.0, value) }
     }
     fn create_thread(&mut self) -> bool {
-        // SAFETY: see the impl; the thread gets the live output, which a
-        // stop joins through `reconnect_thread_active` before it goes.
+        // SAFETY: see the impl; the thread gets the live output, and
+        // `obs_output_destroy()` waits for the thread before it frees it.
         unsafe { obs_output_reconnect_attempt_create_thread(self.0) == 0 }
     }
     fn log_create_failed(&mut self) {

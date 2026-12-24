@@ -18,8 +18,7 @@ unsafe extern "C" {
     fn obs_output_actual_stop_entry_reconnecting(output: *const c_void) -> bool;
     fn obs_output_actual_stop_entry_delay_active(output: *const c_void) -> bool;
     fn obs_output_actual_stop_entry_signal_reconnect_stop(output: *mut c_void);
-    fn obs_output_actual_stop_entry_reconnect_thread_active(output: *const c_void) -> bool;
-    fn obs_output_actual_stop_entry_join_reconnect_thread(output: *mut c_void);
+    fn obs_output_actual_stop_entry_wait_reconnect_thread(output: *mut c_void);
     fn obs_output_actual_stop_entry_active(output: *const c_void) -> bool;
     fn obs_output_actual_stop_entry_data_active(output: *mut c_void) -> bool;
     fn obs_output_actual_stop_entry_delay_capturing(output: *const c_void) -> bool;
@@ -88,14 +87,10 @@ impl Output for Live {
         // SAFETY: as in stopping(); the adapter signals the reconnect event.
         unsafe { obs_output_actual_stop_entry_signal_reconnect_stop(self.0) }
     }
-    fn reconnect_thread_active(&mut self) -> bool {
-        // SAFETY: as in stopping().
-        unsafe { obs_output_actual_stop_entry_reconnect_thread_active(self.0) }
-    }
-    fn join_reconnect_thread(&mut self) {
-        // SAFETY: as in stopping(); the reconnect thread runs, and the
-        // adapter joins it, as the C did.
-        unsafe { obs_output_actual_stop_entry_join_reconnect_thread(self.0) }
+    fn wait_reconnect_thread(&mut self) {
+        // SAFETY: as in stopping(); the adapter polls the flag of the
+        // output's current reconnect thread.
+        unsafe { obs_output_actual_stop_entry_wait_reconnect_thread(self.0) }
     }
     fn active(&mut self) -> bool {
         // SAFETY: as in reconnecting().

@@ -16,8 +16,8 @@ static inline bool data_capture_ending(const struct obs_output *output);
  * the output's start before then, and nothing would try again: the output
  * stayed reconnecting for good when its encoders took longer to stop than
  * the retry delay (upstream obs-studio#14326). Wait for it, a step at a time
- * so that a stop (which signals the event, then joins this thread) is not
- * held up. False when the output is stopped meanwhile. */
+ * so that a stop (which signals the event, then waits for this thread) is
+ * not held up. False when the output is stopped meanwhile. */
 static bool reconnect_wait_capture_end(struct obs_output *output)
 {
 	while (data_capture_ending(output)) {
@@ -29,34 +29,31 @@ static bool reconnect_wait_capture_end(struct obs_output *output)
 
 /* reconnect_thread_active is set by output_reconnect() before it creates the
  * thread, not by the thread: a stop that came in between found it clear and
- * skipped the join (#6503). */
+ * did not wait for the thread (#6503). */
 static void *reconnect_thread(void *param)
 {
 	struct obs_output *output = param;
-	bool stopped;
 
 	if (os_event_timedwait(output->reconnect_stop_event, output->reconnect_retry_cur_msec) == ETIMEDOUT &&
 	    reconnect_wait_capture_end(output))
 		obs_output_actual_start(output);
 
-	stopped = os_event_try(output->reconnect_stop_event) != EAGAIN;
-	if (stopped)
+	if (os_event_try(output->reconnect_stop_event) != EAGAIN)
 		os_atomic_set_bool(&output->reconnecting, false);
 
 	/* A failed attempt (an output whose connect thread signals the
 	 * disconnect before its start returns) may already have started the
 	 * next reconnect thread: output->reconnect_thread names that one now,
-	 * and reconnect_thread_active is its flag, which a stop needs to join
-	 * it. Clear the flag only while this is still the current thread
-	 * (#6503). */
+	 * and reconnect_thread_active is its flag. Clear the flag only while
+	 * this is still the current thread (#6503). */
 	if (pthread_equal(output->reconnect_thread, pthread_self()))
 		os_atomic_set_bool(&output->reconnect_thread_active, false);
 
 	/* Detach this thread itself, never output->reconnect_thread, which may
-	 * name the next one (#6503); a stop joins it instead. Last, so a stop
-	 * that comes after the flag is cleared finds nothing to join, and
-	 * nothing below touches the output. */
-	if (!stopped)
-		pthread_detach(pthread_self());
+	 * name the next one (#6503). Also after a stop: when the thread left
+	 * itself to the stop's join, a stop that looked after the flag was
+	 * cleared did not join it, and nothing released it (#7653). A stop
+	 * waits for the flag instead. */
+	pthread_detach(pthread_self());
 	return NULL;
 }

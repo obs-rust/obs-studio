@@ -19,7 +19,7 @@ void obs_output_destroy(obs_output_t *output)
 
 		/* An output waiting to reconnect is not active, but its reconnect
 		 * thread still waits on reconnect_stop_event: the stop ends the
-		 * wait and joins the thread before anything is freed (#6503). */
+		 * wait before anything is freed (#6503). */
 		if (output->valid && (active(output) || reconnecting(output)))
 			obs_output_actual_stop(output, true, 0);
 
@@ -31,9 +31,9 @@ void obs_output_destroy(obs_output_t *output)
 		while (os_atomic_load_long(&output->stop_state))
 			os_sleep_ms(1);
 
-		/* A reconnect thread that reconnected is not joined by the stop:
-		 * it detached itself and still finishes its start and its tail
-		 * against the output (#7015). */
+		/* A reconnect thread detaches itself, and one that reconnected
+		 * still finishes its start and its tail against the output
+		 * (#7015). */
 		obs_output_reconnect_thread_wait_running(output);
 
 		os_event_wait(output->stopping_event);

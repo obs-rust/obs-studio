@@ -3,8 +3,8 @@
 //!
 //! An unforced stop that finds a stop already in progress returns before
 //! any side effect. Otherwise the output is unpaused, a reconnect wait is
-//! told to stop and its thread joined when it runs, and then the stopping
-//! event is reset, unless the look found it already reset (#7577). The
+//! told to stop and its thread waited for (#7653), and then the
+//! stopping event is reset, unless the look found it already reset (#7577). The
 //! route is the [`plan`](crate::output_stop::plan) on the flags
 //! read there: a forced stop of a delayed output ends the delay and its
 //! capture first, and the plugin's stop runs only with plugin data and
@@ -71,10 +71,9 @@ pub trait Output {
     fn delay_active(&mut self) -> bool;
     /// `os_event_signal(output->reconnect_stop_event)`.
     fn signal_reconnect_stop(&mut self);
-    /// `output->reconnect_thread_active`.
-    fn reconnect_thread_active(&mut self) -> bool;
-    /// `pthread_join(output->reconnect_thread, NULL)`.
-    fn join_reconnect_thread(&mut self);
+    /// `obs_output_reconnect_thread_wait_current(output)`: until the current
+    /// reconnect thread, if there is one, cleared its flag (#7653).
+    fn wait_reconnect_thread(&mut self);
     /// `active(output)`.
     fn active(&mut self) -> bool;
     /// `data_active(output)`.
@@ -207,17 +206,15 @@ fn stop_seen<O: Output>(output: &mut O, force: bool, ts: u64, was_stopping: bool
 
     output.unpause();
 
-    // The reconnect wait is stopped and its thread joined before the reset:
-    // a retry that already left its capture wait starts the output next,
-    // and that start first waits on the stopping event. Reset before the
-    // join, nothing would signal it, and the join would never return
-    // (#7577).
+    // The reconnect wait is stopped and its thread waited for before the
+    // reset: a retry that already left its capture wait starts the output
+    // next, and that start first waits on the stopping event. Reset before
+    // the wait, nothing would signal it, and the wait would never return
+    // (#7577). A wait, not a join: the thread releases itself (#7653).
     let was_reconnecting = output.reconnecting() && !output.delay_active();
     if output.reconnecting() {
         output.signal_reconnect_stop();
-        if output.reconnect_thread_active() {
-            output.join_reconnect_thread();
-        }
+        output.wait_reconnect_thread();
     }
 
     if !was_stopping {

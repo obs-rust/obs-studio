@@ -17,7 +17,8 @@
  * encoded test are the C oracle_obs_output_stop_* of oracle/output_stop.c,
  * so the whole original is C.
  *
- * Recording stand-ins shared by both: obs_output_pause(), pthread_join(),
+ * Recording stand-ins shared by both: obs_output_pause(),
+ * obs_output_reconnect_thread_wait_current(),
  * obs_output_end_data_capture(), the plugin's stop (with its timestamp and
  * plugin data), signal_stop(), and each caption mutex lock and unlock (with
  * the slot): each records the output's state as it sees it. After the call
@@ -53,6 +54,7 @@ enum at_op {
 	OP_STATE,
 	OP_TRACK,
 	OP_WAIT,
+	OP_WAIT_RECONNECT,
 };
 
 /* The plugin's stop, as the script asks: bits of plugin_does. */
@@ -238,13 +240,11 @@ static int64_t track_slot(pthread_mutex_t *mutex)
 	return -1;
 }
 
-/* pthread_join() and the caption mutexes, recorded for both sides. */
-static int at_pthread_join(pthread_t thread, void **value)
+/* The wait for the reconnect thread and the caption mutexes, recorded for
+ * both sides. */
+static void at_wait_reconnect(obs_output_t *output)
 {
-	(void)thread;
-	(void)value;
-	record(OP_JOIN, 0, state_of(current_run->output));
-	return 0;
+	record(OP_WAIT_RECONNECT, output == current_run->output, state_of(current_run->output));
 }
 
 static int at_lock(pthread_mutex_t *mutex)
@@ -270,13 +270,11 @@ static void at_wait(uint32_t ms)
 
 /* The mingw build renames every pthread function on the command line
  * (w32-pthreads): keep that name outside the copies. */
-#pragma push_macro("pthread_join")
 #pragma push_macro("pthread_mutex_lock")
 #pragma push_macro("pthread_mutex_unlock")
-#undef pthread_join
 #undef pthread_mutex_lock
 #undef pthread_mutex_unlock
-#define pthread_join(thread, value) at_pthread_join(thread, value)
+#define obs_output_reconnect_thread_wait_current at_wait_reconnect
 #define pthread_mutex_lock(mutex) at_lock(mutex)
 #define pthread_mutex_unlock(mutex) at_unlock(mutex)
 #define obs_output_pause(output, pause) at_pause(output, pause)
@@ -295,8 +293,7 @@ static void at_wait(uint32_t ms)
 #define obs_output_actual_stop_entry_reconnecting at_real_reconnecting
 #define obs_output_actual_stop_entry_delay_active at_real_delay_active
 #define obs_output_actual_stop_entry_signal_reconnect_stop at_real_signal_reconnect_stop
-#define obs_output_actual_stop_entry_reconnect_thread_active at_real_reconnect_thread_active
-#define obs_output_actual_stop_entry_join_reconnect_thread at_real_join_reconnect_thread
+#define obs_output_actual_stop_entry_wait_reconnect_thread at_real_wait_reconnect_thread
 #define obs_output_actual_stop_entry_active at_real_active
 #define obs_output_actual_stop_entry_data_active at_real_data_active
 #define obs_output_actual_stop_entry_delay_capturing at_real_delay_capturing
@@ -334,8 +331,7 @@ static void at_wait(uint32_t ms)
 #undef obs_output_actual_stop_entry_delay_capturing
 #undef obs_output_actual_stop_entry_data_active
 #undef obs_output_actual_stop_entry_active
-#undef obs_output_actual_stop_entry_join_reconnect_thread
-#undef obs_output_actual_stop_entry_reconnect_thread_active
+#undef obs_output_actual_stop_entry_wait_reconnect_thread
 #undef obs_output_actual_stop_entry_signal_reconnect_stop
 #undef obs_output_actual_stop_entry_delay_active
 #undef obs_output_actual_stop_entry_reconnecting
@@ -378,8 +374,7 @@ void obs_output_actual_stop_entry_reset_stopping(obs_output_t *output);
 bool obs_output_actual_stop_entry_reconnecting(const obs_output_t *output);
 bool obs_output_actual_stop_entry_delay_active(const obs_output_t *output);
 void obs_output_actual_stop_entry_signal_reconnect_stop(obs_output_t *output);
-bool obs_output_actual_stop_entry_reconnect_thread_active(const obs_output_t *output);
-void obs_output_actual_stop_entry_join_reconnect_thread(obs_output_t *output);
+void obs_output_actual_stop_entry_wait_reconnect_thread(obs_output_t *output);
 bool obs_output_actual_stop_entry_active(const obs_output_t *output);
 bool obs_output_actual_stop_entry_data_active(obs_output_t *output);
 bool obs_output_actual_stop_entry_delay_capturing(const obs_output_t *output);
@@ -464,15 +459,10 @@ void obs_output_actual_stop_entry_signal_reconnect_stop(obs_output_t *output)
 		at_real_signal_reconnect_stop(output);
 }
 
-bool obs_output_actual_stop_entry_reconnect_thread_active(const obs_output_t *output)
-{
-	return own(output) && at_real_reconnect_thread_active(output);
-}
-
-void obs_output_actual_stop_entry_join_reconnect_thread(obs_output_t *output)
+void obs_output_actual_stop_entry_wait_reconnect_thread(obs_output_t *output)
 {
 	if (own(output))
-		at_real_join_reconnect_thread(output);
+		at_real_wait_reconnect_thread(output);
 }
 
 bool obs_output_actual_stop_entry_active(const obs_output_t *output)
@@ -608,7 +598,7 @@ struct mutant_shape {
 	bool no_reset_stopping;
 	bool reconnect_ignores_delay;
 	bool no_reconnect_signal;
-	bool join_always;
+	bool no_reconnect_wait;
 	bool no_delay_capture_end;
 	bool always_call_stop;
 	bool no_second_plan;
@@ -661,8 +651,8 @@ static void mutant_stop_once(obs_output_t *output, bool force, uint64_t ts)
 	if (reconnecting(output)) {
 		if (!m->no_reconnect_signal)
 			os_event_signal(output->reconnect_stop_event);
-		if (output->reconnect_thread_active || m->join_always)
-			pthread_join(output->reconnect_thread, NULL);
+		if (!m->no_reconnect_wait)
+			obs_output_reconnect_thread_wait_current(output);
 	}
 
 	if (!m->reset_before_reconnect && !m->no_reset_stopping && !was_stopping)
@@ -762,10 +752,9 @@ static void mutant_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 #undef obs_output_pause
 #undef pthread_mutex_unlock
 #undef pthread_mutex_lock
-#undef pthread_join
+#undef obs_output_reconnect_thread_wait_current
 #pragma pop_macro("pthread_mutex_unlock")
 #pragma pop_macro("pthread_mutex_lock")
-#pragma pop_macro("pthread_join")
 
 #define AT_MUTANTS 21
 
@@ -775,7 +764,7 @@ static const struct mutant_shape shapes[AT_MUTANTS] = {
 	{.no_reset_stopping = true},
 	{.reconnect_ignores_delay = true},
 	{.no_reconnect_signal = true},
-	{.join_always = true},
+	{.no_reconnect_wait = true},
 	{.no_delay_capture_end = true},
 	{.always_call_stop = true},
 	{.no_second_plan = true},

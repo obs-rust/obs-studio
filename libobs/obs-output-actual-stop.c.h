@@ -10,6 +10,9 @@ static inline bool data_active(struct obs_output *output);
 static inline void signal_stop(struct obs_output *output);
 static inline void join_end_data_capture_thread(struct obs_output *output);
 
+/* Defined by obs-output-reconnect-thread-fields.c.h in core-output. */
+void obs_output_reconnect_thread_wait_current(obs_output_t *output);
+
 /* One stop, on the stopping event as the caller read it (was_stopping). The
  * event is reset only when that read found it signalled: a stop still in
  * progress leaves it reset until its end signals it, so resetting it again
@@ -27,16 +30,15 @@ static void actual_stop_seen(obs_output_t *output, bool force, uint64_t ts, bool
 
 	obs_output_pause(output, false);
 
-	/* The reconnect wait is stopped and its thread joined before the
+	/* The reconnect wait is stopped and its thread waited for before the
 	 * reset: a retry that already left its capture wait starts the output
 	 * next, and that start first waits on the stopping event. Reset before
-	 * the join, nothing would signal it, and the join would never return
-	 * (#7577). */
+	 * the wait, nothing would signal it, and the wait would never return
+	 * (#7577). A wait, not a join: the thread releases itself (#7653). */
 	was_reconnecting = reconnecting(output) && !delay_active(output);
 	if (reconnecting(output)) {
 		os_event_signal(output->reconnect_stop_event);
-		if (os_atomic_load_bool(&output->reconnect_thread_active))
-			pthread_join(output->reconnect_thread, NULL);
+		obs_output_reconnect_thread_wait_current(output);
 	}
 
 	if (!was_stopping)
