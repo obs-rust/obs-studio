@@ -1,15 +1,40 @@
-//! Tier 3: the Rust gain loop against the original `gain_filter_audio`
-//! (`obs-c-oracle/legacy/obs-filters-gain-filter-audio.h`), through both C
-//! ABIs, over the same planes. Bit-exact (every NaN compared as one): both sides
-//! do one `f32` multiply per sample, and a unity gain touches nothing.
+//! Tier 3: the Rust loops against the original callbacks
+//! (`obs-c-oracle/legacy/obs-filters-*.h`), through both C ABIs, over the same
+//! planes. Bit-exact, with every NaN compared as one: both sides do the same
+//! `f32` operations in the same order.
 
 use obs_filters::MAX_AV_PLANES;
-use obs_filters::ffi::obs_filters_gain_apply;
+use obs_filters::ffi::{
+    obs_filters_gain_apply, obs_filters_invert_polarity, obs_filters_limiter_analyze,
+    obs_filters_limiter_compress,
+};
 use proptest::prelude::*;
 
 unsafe extern "C" {
     fn oracle_gain_filter_audio(data: *mut *mut u8, channels: usize, frames: u32, multiple: f32);
+    fn oracle_invert_polarity_filter_audio(data: *mut *mut u8, frames: u32);
+    fn oracle_limiter_analyze(
+        data: *mut *mut u8,
+        channels: usize,
+        frames: u32,
+        attack_gain: f32,
+        release_gain: f32,
+        envelope: *mut f32,
+        envelope_buf: *mut f32,
+    ) -> f32;
+    fn oracle_limiter_compress(
+        data: *mut *mut u8,
+        channels: usize,
+        frames: u32,
+        envelope_buf: *mut f32,
+        threshold: f32,
+        slope: f32,
+        output_gain: f32,
+    );
 }
+
+/// Longer than two of the limiter's chunks of 256 frames.
+const LIMITER_FRAMES: usize = 600;
 
 /// Run one side on its own copy of `planes` (`None` is a NULL plane).
 fn run(
@@ -88,5 +113,126 @@ fn canonical_bits(sample: f32) -> u32 {
         f32::NAN.to_bits()
     } else {
         sample.to_bits()
+    }
+}
+
+/// Plane pointers of owned buffers, NULL for `None`.
+fn pointers(planes: &mut [Option<Vec<f32>>]) -> [*mut u8; MAX_AV_PLANES] {
+    let mut data = [core::ptr::null_mut(); MAX_AV_PLANES];
+    for (slot, plane) in data.iter_mut().zip(planes) {
+        if let Some(plane) = plane {
+            *slot = plane.as_mut_ptr().cast();
+        }
+    }
+    data
+}
+
+fn bits(samples: &[f32]) -> Vec<u32> {
+    samples.iter().copied().map(canonical_bits).collect()
+}
+
+fn plane_bits(planes: &[Option<Vec<f32>>]) -> Vec<Option<Vec<u32>>> {
+    planes.iter().map(|p| p.as_deref().map(bits)).collect()
+}
+
+/// Up to `MAX_AV_PLANES` planes of a level that is quiet, loud or broken.
+fn planes(frames: usize) -> impl Strategy<Value = Vec<Option<Vec<f32>>>> {
+    let level = prop_oneof![
+        4 => (0.0f32..1.5).prop_flat_map(move |peak| {
+            prop::collection::vec(-1.0f32..1.0, frames)
+                .prop_map(move |v| v.into_iter().map(|s| s * peak).collect())
+        }),
+        1 => prop::collection::vec(sample(), frames),
+        1 => Just(vec![0.0f32; frames]),
+    ];
+    prop::collection::vec(prop::option::weighted(0.8, level), MAX_AV_PLANES)
+}
+
+/// A coefficient as `limiter_gain_coefficient()` gives it, or any bits.
+fn coefficient() -> impl Strategy<Value = f32> {
+    prop_oneof![
+        8 => 0.0f32..1.0,
+        1 => Just(0.0f32),
+        1 => any::<u32>().prop_map(f32::from_bits),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    #[test]
+    fn invert_polarity_matches_oracle(planes in planes(64), frames in 0u32..=64) {
+        let (mut rust, mut original) = (planes.clone(), planes);
+        // SAFETY: every non-NULL plane owns 64 floats.
+        unsafe {
+            obs_filters_invert_polarity(pointers(&mut rust).as_ptr(), frames);
+            oracle_invert_polarity_filter_audio(pointers(&mut original).as_mut_ptr(), frames);
+        }
+        prop_assert_eq!(plane_bits(&rust), plane_bits(&original));
+    }
+
+    /// The state goes from one buffer to the next, as in the filter. The C
+    /// reads before its buffer with no frames, and its callback returns
+    /// before that, so there is at least one.
+    #[test]
+    fn limiter_analyze_matches_oracle(
+        buffers in prop::collection::vec((planes(LIMITER_FRAMES), 1..=LIMITER_FRAMES), 1..4),
+        channels in 0usize..=MAX_AV_PLANES,
+        attack in coefficient(),
+        release in coefficient(),
+        initial in prop_oneof![4 => 0.0f32..1.5, 1 => sample()],
+    ) {
+        let (mut rust_env, mut original_env) = (initial, initial);
+        for (mut planes, frames) in buffers {
+            let mut data = pointers(&mut planes);
+            let count = u32::try_from(frames).expect("small frame count");
+            let mut rust_buf = vec![3.0f32; frames];
+            let mut original_buf = vec![3.0f32; frames];
+            // SAFETY: planes and envelope buffers own at least `frames` floats.
+            let (rust_max, original_max) = unsafe {
+                (
+                    obs_filters_limiter_analyze(
+                        data.as_ptr(), channels, count, attack, release,
+                        &raw mut rust_env, rust_buf.as_mut_ptr(),
+                    ),
+                    oracle_limiter_analyze(
+                        data.as_mut_ptr(), channels, count, attack, release,
+                        &raw mut original_env, original_buf.as_mut_ptr(),
+                    ),
+                )
+            };
+            prop_assert_eq!(canonical_bits(rust_max), canonical_bits(original_max));
+            prop_assert_eq!(canonical_bits(rust_env), canonical_bits(original_env));
+            prop_assert_eq!(bits(&rust_buf), bits(&original_buf));
+        }
+    }
+
+    #[test]
+    fn limiter_compress_matches_oracle(
+        planes in planes(LIMITER_FRAMES),
+        mut envelope in prop::collection::vec(
+            prop_oneof![8 => 0.0f32..2.0, 2 => Just(0.5f32), 1 => sample()],
+            LIMITER_FRAMES,
+        ),
+        frames in 0..=LIMITER_FRAMES,
+        channels in 0usize..=MAX_AV_PLANES,
+        threshold in prop_oneof![8 => -60.0f32..=0.0, 1 => sample()],
+        slope in prop_oneof![4 => Just(1.0f32), 1 => sample()],
+        output_gain in multiple(),
+    ) {
+        let (mut rust, mut original) = (planes.clone(), planes);
+        let count = u32::try_from(frames).expect("small frame count");
+        // SAFETY: planes and the envelope own at least `frames` floats.
+        unsafe {
+            obs_filters_limiter_compress(
+                pointers(&mut rust).as_ptr(), channels, count, envelope.as_ptr(),
+                threshold, slope, output_gain,
+            );
+            oracle_limiter_compress(
+                pointers(&mut original).as_mut_ptr(), channels, count, envelope.as_mut_ptr(),
+                threshold, slope, output_gain,
+            );
+        }
+        prop_assert_eq!(plane_bits(&rust), plane_bits(&original));
     }
 }

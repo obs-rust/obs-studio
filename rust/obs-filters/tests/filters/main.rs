@@ -4,7 +4,9 @@
 //! `test/cmocka/test_filters_dsp_parity.c` (unity, 0.25 and 2.5 over six
 //! planes with plane 3 missing), plus the edges that test leaves out.
 
+mod limiter;
 mod parity;
+mod polarity;
 
 use obs_filters::MAX_AV_PLANES;
 use obs_filters::ffi::obs_filters_gain_apply;
