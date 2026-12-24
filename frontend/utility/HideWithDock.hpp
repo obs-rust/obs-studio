@@ -29,6 +29,14 @@
  * the layout, so nothing moves when it comes back. */
 inline void HideWithDock(QDockWidget *dock, QWidget *widget)
 {
-	(void)dock;
-	(void)widget;
+	QSizePolicy policy = widget->sizePolicy();
+	policy.setRetainSizeWhenHidden(true);
+	widget->setSizePolicy(policy);
+	QObject::connect(dock, &QDockWidget::visibilityChanged, widget, &QWidget::setVisible);
+	/* Qt does not signal this for a dock that was behind a tab. */
+	QObject::connect(dock, &QDockWidget::topLevelChanged, widget, [widget](bool floating) {
+		if (floating) {
+			widget->show();
+		}
+	});
 }
