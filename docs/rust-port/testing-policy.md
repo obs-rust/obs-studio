@@ -334,23 +334,35 @@ Tier 2 checks.
   events, the auth handshake and error codes. It MUST pass against the
   unchanged C++ plugin on both libobs builds; the plugin is never ported.
 
-### Port order and rules for Phase 7 (plugins, pilot)
+### Port order and rules for plugins (Phase 7 pilot, Phase 11)
 
-Phase 7 is a limited pilot, decided on #444: one device-independent
-`plugins/obs-filters` DSP helper, reviewed before any second unit. The next
-units (more `obs-filters` DSP, then `obs-transitions`) wait for that review
-and are added here when it approves them.
+Phase 7 was a limited pilot, decided on #444: the gain filter's sample loop
+(`gain_filter_audio` in `gain-filter.c.h`) in crate `obs-filters`, linked
+through `obs-filters-plugin` (#7368). Its review found nothing blocking.
+Plugin ports continue in Phase 11 (#7680), decided on #7687, in this order:
 
-1. The gain filter's sample loop (`gain_filter_audio` in
-   `gain-filter.c.h`) in crate `obs-filters`, linked through
-   `obs-filters-plugin` (#7368).
+1. Media playback: decoder threads and frame cache (#7691).
+2. Recording and streaming: the `obs-outputs` writers (#7692), the RTMP
+   threads and socket loop (#7709), and the `ffmpeg-mux` helper (#7693).
+3. Capture: PipeWire (#7694), and the game-capture pipe and process helpers
+   (#7695).
+4. The remaining `obs-filters` audio DSP (#7696).
 
-- A unit is pure computation over buffers the C owns: no device, GPU,
-  thread or libobs call. The plugin's C entry points do not change: every
-  `obs_source_info` callback, `obs_module_load` and the module's exports
-  stay C, and a callback calls the port through one declared helper per unit
-  in the plugin's `filters-dsp.h`-style header. One FFI call per buffer, never
-  per sample.
+The Rust VST3 host (#5534) was planned separately and does not wait for these.
+`obs-transitions` comes later: it calls the graphics API more than it computes.
+
+- **One thread-owning unit first.** The first unit that owns a thread gets a
+  review like the pilot's before a second one starts. Units that own no thread
+  do not wait for it.
+- A unit may own threads and buffers. It may not load a vendor SDK, or need a
+  device to be tested.
+- Rust may call the public libobs C API, only through one binding crate that
+  all plugin units share.
+- The plugin's C entry points do not change: every `obs_source_info` callback,
+  `obs_module_load` and the module's exports stay C, and a callback calls the
+  port through helpers declared in one header per plugin, like
+  `filters-dsp.h`. A pure DSP unit has one helper, called once per buffer,
+  never per sample.
 - The build links the helper the way `shared/happy-eyeballs` does: the
   plugin's `OBS::<plugin>-dsp` interface takes the Rust staticlib in the
   HYBRID backend and the C reference (an explicit unity group of the
