@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -38,7 +39,8 @@ enum oracle_pulse_knob {
 	/* What pa_stream_connect_playback() returns. */
 	ORACLE_PULSE_PLAYBACK_RET,
 	/* The pa_stream_state_t pa_stream_get_state() reports; the default is
-	 * PA_STREAM_READY. pa_stream_is_corked() fails in every other state. */
+	 * PA_STREAM_READY. pa_stream_is_corked() and pa_stream_disconnect() fail
+	 * in every other state. */
 	ORACLE_PULSE_STREAM_STATE,
 	ORACLE_PULSE_KNOB_COUNT
 };
@@ -78,3 +80,8 @@ size_t oracle_pulse_shim_take_trace(char *out, size_t capacity);
 /* Invokes the callback pa_context_set_subscribe_callback() stored, as the
  * server reporting a sink subscription event. */
 void oracle_pulse_shim_fire_sink_event(int event, uint32_t index);
+
+/* Moves the stream to `state` and invokes the callback
+ * pa_stream_set_state_callback() stored for it, as the server answering.
+ * Returns whether there was one. */
+bool oracle_pulse_shim_fire_stream_state(int state);

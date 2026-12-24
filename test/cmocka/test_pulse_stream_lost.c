@@ -303,6 +303,22 @@ static void a_killed_fallback_stream_comes_back(void **state)
 	expect_stream(SINK_A, stream, "after the chosen sink came back");
 }
 
+/* obs-rust/obs-studio#7639: the second reset replaces a stream the server is
+ * still creating. That one must end too, instead of staying on the server. */
+static void a_stream_replaced_while_connecting_ends(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+	uint32_t stream = expect_stream(SINK_A, PA_INVALID_INDEX, "monitoring started");
+
+	for (int i = 0; i < 3; i++) {
+		obs_reset_audio_monitoring();
+		obs_reset_audio_monitoring();
+		stream = expect_stream(SINK_A, stream, "after two resets in a row");
+	}
+}
+
 static void quiet_log(int level, const char *format, va_list args, void *param)
 {
 	(void)param;
@@ -372,6 +388,8 @@ int main(void)
 		cmocka_unit_test_setup_teardown(a_server_that_ends_every_stream_is_not_flooded, start_monitoring,
 						stop_monitoring),
 		cmocka_unit_test_setup_teardown(a_killed_fallback_stream_comes_back, start_monitoring, stop_monitoring),
+		cmocka_unit_test_setup_teardown(a_stream_replaced_while_connecting_ends, start_monitoring,
+						stop_monitoring),
 	};
 
 	return cmocka_run_group_tests(tests, setup, teardown);

@@ -216,7 +216,12 @@ void pulse_out_context_signal(void);
 bool pulse_out_context_good(void);
 void pulse_out_set_failed_callback(pulse_out_failed_cb cb);
 void pulse_out_subscribe_sinks(pulse_out_sink_event_cb cb);
-void pulse_out_stream_disconnect(struct audio_monitor *monitor);
+/* Returns false when libpulse refuses, as it does while the server is still
+ * creating the stream. */
+bool pulse_out_stream_disconnect(struct audio_monitor *monitor);
+/* Disconnects the stream as soon as the server has created it, also when the
+ * monitor has dropped it by then. */
+void pulse_out_stream_disconnect_when_ready(struct audio_monitor *monitor);
 void pulse_out_stream_clear_write_callback(struct audio_monitor *monitor);
 void pulse_out_stream_unref(struct audio_monitor *monitor);
 bool pulse_out_stream_context_state(const struct audio_monitor *monitor, uint32_t *state);

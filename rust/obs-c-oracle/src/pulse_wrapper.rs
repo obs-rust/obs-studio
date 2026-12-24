@@ -55,7 +55,8 @@ pub enum Knob {
     /// What `pa_stream_connect_playback()` returns.
     PlaybackRet = 5,
     /// The `pa_stream_state_t` `pa_stream_get_state()` reports (default 2,
-    /// `PA_STREAM_READY`); `pa_stream_is_corked()` fails in every other state.
+    /// `PA_STREAM_READY`); `pa_stream_is_corked()` and
+    /// `pa_stream_disconnect()` fail in every other state.
     StreamState = 6,
 }
 

@@ -721,8 +721,12 @@ impl Host for Fake {
     fn subscribe_sinks(&mut self) {
         self.step("subscribe_sinks");
     }
-    fn stream_disconnect(&mut self, _monitor: M) {
+    fn stream_disconnect(&mut self, monitor: M) -> bool {
         self.step("stream_disconnect");
+        !self.stream_connecting.contains(&monitor) && !self.stream_failed.contains(&monitor)
+    }
+    fn stream_disconnect_when_ready(&mut self, _monitor: M) {
+        self.step("stream_disconnect_when_ready");
     }
     fn stream_clear_write_callback(&mut self, _monitor: M) {
         self.step("stream_clear_write_callback");

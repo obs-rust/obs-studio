@@ -228,7 +228,8 @@ unsafe extern "C" {
     fn pulse_out_context_good() -> bool;
     fn pulse_out_set_failed_callback(cb: FailedCb);
     fn pulse_out_subscribe_sinks(cb: SinkEventCb);
-    fn pulse_out_stream_disconnect(monitor: *mut c_void);
+    fn pulse_out_stream_disconnect(monitor: *mut c_void) -> bool;
+    fn pulse_out_stream_disconnect_when_ready(monitor: *mut c_void);
     fn pulse_out_stream_clear_write_callback(monitor: *mut c_void);
     fn pulse_out_stream_unref(monitor: *mut c_void);
     fn pulse_out_stream_context_state(monitor: *const c_void, state: *mut u32) -> bool;
@@ -971,9 +972,14 @@ impl Host for Adapter {
         unsafe { pulse_out_subscribe_sinks(sink_event_shim) };
     }
 
-    fn stream_disconnect(&mut self, monitor: Monitor) {
+    fn stream_disconnect(&mut self, monitor: Monitor) -> bool {
         // SAFETY: live handle.
-        unsafe { pulse_out_stream_disconnect(monitor.0) };
+        unsafe { pulse_out_stream_disconnect(monitor.0) }
+    }
+
+    fn stream_disconnect_when_ready(&mut self, monitor: Monitor) {
+        // SAFETY: live handle.
+        unsafe { pulse_out_stream_disconnect_when_ready(monitor.0) };
     }
 
     fn stream_clear_write_callback(&mut self, monitor: Monitor) {
