@@ -122,8 +122,9 @@ fn run_captured(op: &Op) -> (Outcome, String) {
     let _ = std::fs::remove_file(&path);
     // `waitpid` returns only when the core is written or its handler has read
     // it, so a slow handler on the host can use up the test's time (#7600).
+    // Only the Linux child turns its dump off; elsewhere the host decides.
     assert!(
-        !matches!(outcome, Outcome::Killed { core: true }),
+        !cfg!(target_os = "linux") || !matches!(outcome, Outcome::Killed { core: true }),
         "the child of {op:?} dumped core"
     );
     (outcome, stderr)
