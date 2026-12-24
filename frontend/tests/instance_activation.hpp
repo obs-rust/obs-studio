@@ -72,8 +72,14 @@ inline void testInstanceActivation()
 
 	// A bound but unresponsive endpoint must not look like successful activation.
 	QLocalServer silent;
-	const auto silentName = name + "-silent";
-	CHECK(silent.listen(silentName));
+	// Exactly as long as a real server name: a suffix here once exceeded the
+	// socket path limit under a long TMPDIR that the real name still fit.
+	const auto silentName = serverName(dir.path(), "silent");
+	CHECK(silentName != name && silentName.size() == name.size());
+	if (!silent.listen(silentName)) {
+		qFatal("Failed: silent.listen(%s) in %s: %s", qPrintable(silentName), qPrintable(QDir::tempPath()),
+		       qPrintable(silent.errorString()));
+	}
 	QElapsedTimer timer;
 	timer.start();
 	CHECK(!activate(silentName, message, 50));
