@@ -340,7 +340,10 @@ fn ticks() -> impl Strategy<Value = Vec<Tick>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig {
+        cases: obs_c_oracle::parity::cases(64),
+        ..ProptestConfig::default()
+    })]
 
     /// Silence after every clear, and the reference's bits after every tick.
     #[test]
