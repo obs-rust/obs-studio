@@ -101,6 +101,10 @@ def verify_signed_images(work: Path, arch: str = "arm64") -> int:
     for path in sorted(work.rglob("*")):
         if not path.is_file() or path.is_symlink() or path.stat().st_size < 32:
             continue
+        # CMake links its compiler-id probe without CMAKE_EXE_LINKER_FLAGS, so x86_64's
+        # -Wl,-adhoc_codesign never reaches it, and CTest never loads it (#7614).
+        if any(part.startswith("CompilerId") for part in path.relative_to(work).parts[:-1]):
+            continue
         with path.open("rb") as handle:
             header = handle.read(16)
         if header[:4] != b"\xcf\xfa\xed\xfe" or int.from_bytes(header[12:16], "little") not in LOADABLE_FILETYPES:
