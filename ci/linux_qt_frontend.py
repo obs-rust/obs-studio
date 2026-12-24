@@ -95,6 +95,21 @@ def qt_fragments() -> list[str]:
     )
 
 
+# A test a fragment names in add_test(). A fragment can register several, e.g.
+# test_vst3_host.cmake's C++/Rust comparisons (#5539).
+REGISTERED = re.compile(r"\bNAME\s+(test_\w+)")
+
+
+def registered_tests(built: list[str]) -> list[str]:
+    """The built fragments' own names, then the other tests they register."""
+    extra = {
+        name
+        for fragment in built
+        for name in REGISTERED.findall((FRAGMENTS / f"{fragment}.cmake").read_text(encoding="utf-8"))
+    }
+    return [*built, *sorted(extra - set(built))]
+
+
 # Qt fragments that may have no target, with the reason. Any other fragment
 # without a target fails the job: a missing Qt module (QtTest) hid 8 tests
 # while the job passed (#4837). A listed fragment that builds fails the job
@@ -204,7 +219,7 @@ def run(qt: Path, ff: Path, build: Path) -> None:
     start = time.monotonic()
     checked([
         "xvfb-run", "-a", "ctest", "--test-dir", str(build), "--output-on-failure",
-        "-j", os.environ.get("CTEST_JOBS") or "4", "-R", ctest_regex(built),
+        "-j", os.environ.get("CTEST_JOBS") or "4", "-R", ctest_regex(registered_tests(built)),
     ])
     phase("test", start)
 

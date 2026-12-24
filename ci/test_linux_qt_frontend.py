@@ -15,6 +15,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -213,12 +214,28 @@ class LinuxQtFrontendTest(unittest.TestCase):
         self.assertEqual(
             ctest["argv"],
             ["-a", "ctest", "--test-dir", str(self.build), "--output-on-failure", "-j", "4",
-             "-R", f"^({'|'.join(built)})$"],
+             "-R", f"^({'|'.join(driver().registered_tests(built))})$"],
         )
         self.assertEqual(ctest["env"]["LD_LIBRARY_PATH"], f"{self.qt}/lib:{self.ff}/lib")
         self.assertEqual(ctest["env"]["QT_PLUGIN_PATH"], f"{self.qt}/plugins")
         self.assertIn("qt-phase phase=build seconds=", result.stdout)
         self.assertIn("qt-phase phase=test seconds=", result.stdout)
+
+    def test_every_test_a_qt_fragment_registers_is_run(self) -> None:
+        """#5539: one fragment can register several tests. ctest got the
+        fragment names only, so the VST3 C++/Rust comparisons never ran."""
+        self.assertEqual(self.run_script(*self.prefixes()).returncode, 0)
+        ctest = self.calls("xvfb-run")[0]["argv"]
+        selected = re.compile(ctest[ctest.index("-R") + 1])
+        for name in ("test_vst3_host", "test_vst3_host_cpp_reference", "test_vst3_host_variable",
+                     "test_vst3_run_loop", "test_vst3_scanner_parity"):
+            self.assertRegex(name, selected)
+        for fragment in buildable():
+            text = (FRAGMENTS / f"{fragment}.cmake").read_text(encoding="utf-8")
+            for name in re.findall(r"\bNAME\s+(test_\w+)", text):
+                with self.subTest(fragment=fragment, test=name):
+                    self.assertRegex(name, selected)
+        self.assertNotRegex("test_darray", selected)
 
     def test_a_qt_fragment_without_a_target_fails_the_job(self) -> None:
         """#4837: a missing Qt module hid 8 Qt tests while the job passed."""
