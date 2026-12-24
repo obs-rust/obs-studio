@@ -675,9 +675,21 @@ void pulse_out_subscribe_sinks(pulse_out_sink_event_cb cb)
 	pulseaudio_subscribe_sinks(cb, NULL);
 }
 
-void pulse_out_stream_disconnect(struct audio_monitor *monitor)
+bool pulse_out_stream_disconnect(struct audio_monitor *monitor)
 {
-	pa_stream_disconnect(monitor->stream);
+	return pa_stream_disconnect(monitor->stream) == 0;
+}
+
+static void disconnect_ready_stream(pa_stream *stream, void *param)
+{
+	UNUSED_PARAMETER(param);
+	if (pa_stream_get_state(stream) == PA_STREAM_READY)
+		pa_stream_disconnect(stream);
+}
+
+void pulse_out_stream_disconnect_when_ready(struct audio_monitor *monitor)
+{
+	pa_stream_set_state_callback(monitor->stream, disconnect_ready_stream, NULL);
 }
 
 void pulse_out_stream_clear_write_callback(struct audio_monitor *monitor)

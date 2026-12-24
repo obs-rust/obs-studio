@@ -29,7 +29,7 @@ use obs_c_oracle::pulse_output::{
     oracle_pulse_output_host_reset, oracle_pulse_output_run_queue,
     oracle_pulse_output_set_monitoring_device, oracle_pulse_output_set_time,
     oracle_pulse_output_source_free, oracle_pulse_output_source_new,
-    oracle_pulse_shim_fire_sink_event,
+    oracle_pulse_shim_fire_sink_event, oracle_pulse_shim_fire_stream_state,
 };
 use obs_c_oracle::pulse_wrapper::{Knob, oracle_pulse_reset, oracle_pulse_shim_reset, take_trace};
 
@@ -401,6 +401,67 @@ fn failed_stream_matches() {
         at(STREAM_FAILED, 0, 2_000_000_003),
         at(STREAM_READY, 0, 2_000_000_004),
     ]);
+}
+
+/// Resets a monitor whose stream is in `state`, then reports the replaced
+/// stream as ready. Returns whether something still waited for that.
+fn reset_in_state(state: c_int) -> bool {
+    fn run(
+        state: c_int,
+        monitor: *mut core::ffi::c_void,
+        reset: unsafe extern "C" fn(*mut core::ffi::c_void),
+        destroy: unsafe extern "C" fn(*mut core::ffi::c_void),
+    ) -> bool {
+        assert!(!monitor.is_null(), "fixture monitor");
+        // SAFETY: single-threaded test; both sides take the monitor they made.
+        unsafe {
+            let knob = Knob::StreamState.index();
+            obs_c_oracle::pulse_wrapper::oracle_pulse_shim_set(knob, state);
+            reset(monitor);
+            let waited = oracle_pulse_shim_fire_stream_state(STREAM_READY);
+            destroy(monitor);
+            waited
+        }
+    }
+    compare(
+        0,
+        &source_name(),
+        &default_device(),
+        &default_device(),
+        &[],
+        |source| {
+            // SAFETY: single-threaded test; the fixture lives for the call.
+            let monitor = unsafe { oracle_audio_monitor_create(source) };
+            run(
+                state,
+                monitor,
+                oracle_audio_monitor_reset,
+                oracle_audio_monitor_destroy,
+            )
+        },
+        |source| {
+            // SAFETY: single-threaded test; the fixture lives for the call.
+            let monitor = unsafe { rust::audio_monitor_create(source) };
+            run(
+                state,
+                monitor,
+                rust::audio_monitor_reset,
+                rust::audio_monitor_destroy,
+            )
+        },
+    )
+}
+
+#[test]
+fn replaced_stream_ends_when_ready() {
+    assert!(
+        reset_in_state(STREAM_CREATING),
+        "nothing ends the stream the server was still creating"
+    );
+    assert!(
+        !reset_in_state(STREAM_READY),
+        "a disconnected stream needs no callback"
+    );
 }
 
 proptest! {

@@ -45,6 +45,9 @@ static int shim_knobs[ORACLE_PULSE_KNOB_COUNT];
 static pa_context *shim_context;
 static pa_context_subscribe_cb_t shim_subscribe_cb;
 static void *shim_subscribe_userdata;
+static pa_stream *shim_state_stream;
+static pa_stream_notify_cb_t shim_state_cb;
+static void *shim_state_userdata;
 static pa_buffer_attr shim_buffer_attr;
 static pa_timing_info shim_timing_info;
 static unsigned char shim_write_buffer[1 << 20];
@@ -134,6 +137,9 @@ void oracle_pulse_shim_reset(void)
 	shim_context = NULL;
 	shim_subscribe_cb = NULL;
 	shim_subscribe_userdata = NULL;
+	shim_state_stream = NULL;
+	shim_state_cb = NULL;
+	shim_state_userdata = NULL;
 	memset(&shim_buffer_attr, 0, sizeof(shim_buffer_attr));
 	memset(&shim_timing_info, 0, sizeof(shim_timing_info));
 }
@@ -476,7 +482,25 @@ void pa_stream_set_underflow_callback(pa_stream *p, pa_stream_notify_cb_t cb, vo
 int pa_stream_disconnect(pa_stream *s)
 {
 	shim_append("stream.disconnect:%d\n", s != NULL);
-	return 0;
+	return shim_knobs[ORACLE_PULSE_STREAM_STATE] == PA_STREAM_READY ? 0 : -SHIM_ERR_BADSTATE;
+}
+
+void pa_stream_set_state_callback(pa_stream *s, pa_stream_notify_cb_t cb, void *userdata)
+{
+	shim_append("stream.state_callback:%d:%d\n", s != NULL, cb != NULL);
+	shim_state_stream = s;
+	shim_state_cb = cb;
+	shim_state_userdata = userdata;
+}
+
+bool oracle_pulse_shim_fire_stream_state(int state)
+{
+	shim_append("shim.fire_stream_state:%d\n", state);
+	shim_knobs[ORACLE_PULSE_STREAM_STATE] = state;
+	if (!shim_state_cb)
+		return false;
+	shim_state_cb(shim_state_stream, shim_state_userdata);
+	return true;
 }
 
 void pa_stream_unref(pa_stream *p)

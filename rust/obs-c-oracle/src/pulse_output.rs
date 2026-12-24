@@ -44,4 +44,8 @@ unsafe extern "C" {
 
     /// Invokes the sink subscription callback the fake libpulse stored.
     pub fn oracle_pulse_shim_fire_sink_event(event: c_int, index: u32);
+
+    /// Moves the stream to `state` and invokes the state callback the fake
+    /// libpulse stored for it. Returns whether there was one.
+    pub fn oracle_pulse_shim_fire_stream_state(state: c_int) -> bool;
 }

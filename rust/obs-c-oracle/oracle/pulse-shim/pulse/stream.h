@@ -51,6 +51,7 @@ int pa_stream_connect_playback(pa_stream *s, const char *dev, const pa_buffer_at
 			       const pa_cvolume *volume, pa_stream *sync_stream);
 void pa_stream_set_write_callback(pa_stream *p, pa_stream_request_cb_t cb, void *userdata);
 void pa_stream_set_underflow_callback(pa_stream *p, pa_stream_notify_cb_t cb, void *userdata);
+void pa_stream_set_state_callback(pa_stream *s, pa_stream_notify_cb_t cb, void *userdata);
 int pa_stream_disconnect(pa_stream *s);
 void pa_stream_unref(pa_stream *p);
 pa_context *pa_stream_get_context(const pa_stream *p);

@@ -235,6 +235,41 @@ fn stop_playback_disconnects_and_clears_counts() {
     assert!(f.trace.contains(&"stream_disconnect".to_string()));
     assert!(f.logs.iter().any(|l| l.starts_with("stopped:")));
     assert!(f.logs.contains(&"counts:4:100".to_string()));
+    assert!(
+        !f.trace
+            .contains(&"stream_disconnect_when_ready".to_string())
+    );
+}
+
+/// libpulse refuses to disconnect a stream the server is still creating. It
+/// must end once it exists, or it stays on the server (#7639). The callback
+/// goes in under the same lock as the refused call, so the stream cannot
+/// become ready in between.
+#[test]
+fn stop_playback_ends_a_stream_that_is_still_connecting() {
+    let mut f = Fake::new();
+    let m = f.add_monitor(Monitor {
+        stream: true,
+        ..Monitor::default()
+    });
+    f.stream_connecting.push(m);
+
+    pulse_output::stop_playback(&mut f, m);
+
+    assert!(!f.m(m).stream);
+    assert_eq!(
+        f.trace,
+        [
+            "context_lock",
+            "stream_disconnect",
+            "stream_disconnect_when_ready",
+            "context_unlock",
+            "stream_clear_write_callback",
+            "context_lock",
+            "stream_unref",
+            "context_unlock",
+        ]
+    );
 }
 
 #[test]

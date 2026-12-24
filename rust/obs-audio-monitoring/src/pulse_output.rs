@@ -342,8 +342,12 @@ pub trait Host {
     fn set_failed_callback(&mut self);
     /// `pulseaudio_subscribe_sinks(on_sink_event, NULL)`.
     fn subscribe_sinks(&mut self);
-    /// `pa_stream_disconnect()`.
-    fn stream_disconnect(&mut self, monitor: Self::Monitor);
+    /// `pa_stream_disconnect()`: `false` when libpulse refuses, as it does
+    /// while the server is still creating the stream.
+    fn stream_disconnect(&mut self, monitor: Self::Monitor) -> bool;
+    /// `pa_stream_set_state_callback()` with a callback that disconnects the
+    /// stream as soon as the server has created it.
+    fn stream_disconnect_when_ready(&mut self, monitor: Self::Monitor);
     /// `pulseaudio_write_callback(stream, NULL, NULL)`.
     fn stream_clear_write_callback(&mut self, monitor: Self::Monitor);
     /// `pa_stream_unref()`.
