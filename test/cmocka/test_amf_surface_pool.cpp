@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <deque>
+#include <memory>
 #include <new>
 #include <vector>
 
@@ -168,7 +169,7 @@ struct FakeTexPtr {
 
 	FakeTexPtr &operator=(FakeTexPtr &&other) noexcept
 	{
-		if (this != &other) {
+		if (this != std::addressof(other)) {
 			reset();
 			ptr = other.ptr;
 			other.ptr = nullptr;
@@ -185,6 +186,13 @@ struct FakeTexPtr {
 	}
 
 	FakeTexture *get() const noexcept { return ptr; }
+
+	/* Like ComPtr: taking the address releases and nulls the pointer. */
+	FakeTexture **operator&() noexcept
+	{
+		reset();
+		return &ptr;
+	}
 };
 
 /* Mirrors AMFInterfacePtr_T<AMFSurface> (copy-only, no move constructor!) to
@@ -235,6 +243,13 @@ struct FakeSurfPtr {
 	}
 
 	FakeSurface *get() const noexcept { return ptr; }
+
+	/* Like AMFInterfacePtr_T: taking the address releases and nulls the pointer. */
+	FakeSurface **operator&() noexcept
+	{
+		release();
+		return &ptr;
+	}
 };
 
 struct FakeTraits {
@@ -264,14 +279,14 @@ struct FakeTraits {
 
 	static void move_texture(TextureHandle &dst, TextureHandle &src) noexcept
 	{
-		if (&dst != &src) {
+		if (std::addressof(dst) != std::addressof(src)) {
 			dst = std::move(src);
 		}
 	}
 
 	static void move_surface(SurfaceHandle &dst, SurfaceHandle &src) noexcept
 	{
-		if (&dst != &src) {
+		if (std::addressof(dst) != std::addressof(src)) {
 			dst.attach(src.detach());
 		}
 	}
