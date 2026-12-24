@@ -8,7 +8,8 @@
  * pass a live source; the queue adapters run with audio_actions_mutex held,
  * and an action's index is below the queue's count. */
 
-/* See obs-source-audio-known-zero.h. */
+/* The only definition: this file is in libobs.core-source, which the hybrid
+ * library and the C reference both link. See obs-source-audio-known-zero.h. */
 volatile bool obs_source_audio_shared[1 << OBS_SOURCE_AUDIO_SHARED_BITS];
 
 /* The action types cross as int. */

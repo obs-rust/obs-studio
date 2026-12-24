@@ -17,9 +17,9 @@
 /* The sources whose buffers a plugin has. The getter must not change the
  * source (test_source_audio_buffer_getters), so this is a table by the hash
  * of its address. Two sources with one entry, or a new source at an old
- * address, only cost the full clear; entries are never removed. Defined next
- * to the clear, in obs-source-audio-volume-apply.c.h and its -fields.c.h: a
- * build has one of them. */
+ * address, only cost the full clear; entries are never removed. Defined once,
+ * in obs-source-audio-volume-apply-fields.c.h: the getter and the clear must
+ * use the same table. */
 #define OBS_SOURCE_AUDIO_SHARED_BITS 10
 extern volatile bool obs_source_audio_shared[1 << OBS_SOURCE_AUDIO_SHARED_BITS];
 

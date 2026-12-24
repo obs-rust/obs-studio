@@ -9,9 +9,6 @@
  * process_audio_source_tick(), because this file comes before obs-source.c.h
  * in the unity group. */
 
-/* See obs-source-audio-known-zero.h. */
-volatile bool obs_source_audio_shared[1 << OBS_SOURCE_AUDIO_SHARED_BITS];
-
 /* The multiplies go through obs-source-volume-mul.c, on plain pointers and
  * counts. A mix's channel buffers are consecutive (allocate_audio_output_buffer()),
  * so multiply_output_audio() multiplies them as one block from channel 0. */
