@@ -29,7 +29,9 @@ fn canonical_source_async_cache_swap_is_registered() {
     assert!(group.contains("#include \"libobs/obs-source-async-cache.c.h\""));
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-source+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-source-async-cache.c.h\""));
-    assert!(hybrid.contains("#include \"libobs/obs-source-async-cache-fields.c.h\""));
+    // The owner of the async frames (#7690) has the one accessor file.
+    assert!(hybrid.contains("#include \"libobs/obs-source-async-frames-fields.c.h\""));
+    assert!(!root.join("libobs/obs-source-async-cache-fields.c.h").exists());
     // obs-source.c.h keeps no copy of the cache or its steps.
     let source = fs::read_to_string(root.join("libobs/obs-source.c.h")).unwrap();
     for step in [

@@ -31,14 +31,18 @@ pub trait Host {
     type Source: Copy;
     /// A live, non-null frame.
     type Frame: Copy;
+    /// `async_mutex`, held: the fields it guards are read and written
+    /// through it, and dropping it is
+    /// `pthread_mutex_unlock(&source->async_mutex)`.
+    type Guard<'a>
+    where
+        Self: 'a;
     /// `obs_source_valid(NULL, func)`: the `LOG_DEBUG` line.
     fn null_source(&self, func: &'static CStr);
     /// `pthread_mutex_lock(&source->async_mutex)`.
-    fn lock(&self, source: Self::Source);
-    /// `pthread_mutex_unlock(&source->async_mutex)`.
-    fn unlock(&self, source: Self::Source);
+    fn lock(&self, source: Self::Source) -> Self::Guard<'_>;
     /// Takes `cur_async_frame`, leaving NULL behind.
-    fn take_current(&self, source: Self::Source) -> Option<Self::Frame>;
+    fn take_current(&self, guard: &Self::Guard<'_>) -> Option<Self::Frame>;
     /// `os_atomic_inc_long(&frame->refs)`.
     fn addref(&self, frame: Self::Frame);
     /// `os_atomic_dec_long(&frame->refs) == 0`.
@@ -46,7 +50,7 @@ pub trait Host {
     /// `obs_source_frame_destroy(frame)`.
     fn destroy(&self, frame: Self::Frame);
     /// `remove_async_frame(source, frame)`.
-    fn return_to_cache(&self, source: Self::Source, frame: Self::Frame);
+    fn return_to_cache(&self, guard: &Self::Guard<'_>, frame: Self::Frame);
 }
 
 /// `obs_source_get_frame(source)`.
@@ -55,12 +59,12 @@ pub fn get_frame<H: Host>(host: &H, source: Option<H::Source>) -> Option<H::Fram
         host.null_source(c"obs_source_get_frame");
         return None;
     };
-    host.lock(source);
-    let frame = host.take_current(source);
+    let guard = host.lock(source);
+    let frame = host.take_current(&guard);
     if let Some(frame) = frame {
         host.addref(frame);
     }
-    host.unlock(source);
+    drop(guard);
     frame
 }
 
@@ -73,11 +77,11 @@ pub fn release_frame<H: Host>(host: &H, source: Option<H::Source>, frame: Option
         host.destroy(frame);
         return;
     };
-    host.lock(source);
+    let guard = host.lock(source);
     if host.release_ref(frame) {
         host.destroy(frame);
     } else {
-        host.return_to_cache(source, frame);
+        host.return_to_cache(&guard, frame);
     }
-    host.unlock(source);
+    drop(guard);
 }

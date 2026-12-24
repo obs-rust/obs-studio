@@ -2,11 +2,9 @@
  * obs_source_release_frame() (libobs/obs-source-get-release-frame.c.h)
  * against the Rust exports, over real private source and frame layouts.
  *
- * The production adapters the Rust exports call
- * (libobs/obs-source-get-release-frame-fields.c.h, remove_async_frame()
- * included) are compiled here, once for every test binary, and both sides
- * share them: the original calls remove_async_frame() directly. Both are
- * built with the async_mutex lock and unlock and obs_source_frame_destroy()
+ * The Rust exports reach the source through the owner of its async frames
+ * (#7690), whose production adapters are in source_async_frames.c. Both
+ * sides run with the async_mutex lock and unlock and obs_source_frame_destroy()
  * routed through recorders that do the real work and log each call, so the
  * parity test compares the call sequence as well as the state left. */
 #define _NO_CRT_STDIO_INLINE
@@ -14,6 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "libobs/build/libobs.pch.h"
+#include "source_async_frames.h"
 
 enum {
 	GRF_LOCK = 1,
@@ -62,19 +61,34 @@ static void grf_frame_destroy(struct obs_source_frame *frame)
 #define pthread_mutex_unlock grf_mutex_unlock
 #define obs_source_frame_destroy grf_frame_destroy
 
+#define remove_async_frame oracle_remove_async_frame
 #define obs_source_get_frame oracle_obs_source_get_frame
+void oracle_remove_async_frame(obs_source_t *source, struct obs_source_frame *frame);
 #define obs_source_release_frame oracle_obs_source_release_frame
 struct obs_source_frame *oracle_obs_source_get_frame(obs_source_t *source);
 void oracle_obs_source_release_frame(obs_source_t *source, struct obs_source_frame *frame);
 #include "source-get-release-frame.inc"
 #undef obs_source_get_frame
 #undef obs_source_release_frame
-
-#include "source-get-release-frame-fields.inc"
+#undef remove_async_frame
 
 #undef obs_source_frame_destroy
 #undef pthread_mutex_lock
 #undef pthread_mutex_unlock
+
+/* The same recorders behind the Rust exports. */
+static const struct oracle_async_frames_hooks grf_hooks = {
+	.lock = grf_mutex_lock,
+	.unlock = grf_mutex_unlock,
+	.destroy = grf_frame_destroy,
+};
+
+/* Record the Rust exports' calls on this thread, or stop. */
+void oracle_grf_record(bool on);
+void oracle_grf_record(bool on)
+{
+	oracle_async_frames_set_hooks(on ? &grf_hooks : NULL);
+}
 
 /* The calls recorded since the last read, oldest first; returns the count
  * (more than max when some were dropped) and clears the log. */

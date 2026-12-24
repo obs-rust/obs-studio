@@ -19,6 +19,7 @@
 use core::ffi::{CStr, c_char, c_int, c_long, c_void};
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use super::async_frames::{AsyncFrames, Frame, Source};
 use crate::output_video_internal::{self, Host};
 
 unsafe extern "C" {
@@ -26,20 +27,15 @@ unsafe extern "C" {
     fn obs_source_output_internal_frame_timestamp(frame: *const c_void) -> u64;
     fn obs_source_output_internal_set_last_output_frame_ts(source: *mut c_void, timestamp: u64);
     fn obs_source_output_internal_unlock_audio_buf(source: *mut c_void);
-    fn obs_source_output_internal_lock_async(source: *mut c_void);
     fn obs_source_output_internal_set_async_active(source: *mut c_void, active: bool);
     fn obs_source_output_internal_mark_stale(source: *mut c_void);
     fn obs_source_output_internal_last_frame_ts_ptr(source: *mut c_void) -> *mut u64;
     fn obs_source_output_internal_free_cache(source: *mut c_void);
-    fn obs_source_output_internal_unlock_async(source: *mut c_void);
     fn obs_source_output_internal_frame_received(source: *mut c_void);
     fn obs_source_output_internal_cache_video(
         source: *mut c_void,
         frame: *const c_void,
     ) -> *mut c_void;
-    fn obs_source_output_internal_release_ref(frame: *mut c_void) -> c_long;
-    fn obs_source_output_internal_destroy_frame(frame: *mut c_void);
-    fn obs_source_output_internal_push_frame(source: *mut c_void, frame: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
@@ -54,9 +50,10 @@ struct Libobs;
 // cache_video() returned for this call; the lock adapters pair as the core
 // calls them.
 impl Host for Libobs {
-    type Source = *mut c_void;
+    type Source = Source;
     type Frame = *const c_void;
-    type Cached = *mut c_void;
+    type Cached = Frame;
+    type Guard<'a> = AsyncFrames;
     fn null_source(&self, func: &'static CStr) {
         // SAFETY: static strings match the two %s arguments of the format.
         unsafe {
@@ -68,70 +65,60 @@ impl Host for Libobs {
             );
         }
     }
-    fn lock_audio_buf(&self, source: *mut c_void) {
+    fn lock_audio_buf(&self, source: Source) {
         // SAFETY: a live, non-null source.
-        unsafe { obs_source_output_internal_lock_audio_buf(source) }
+        unsafe { obs_source_output_internal_lock_audio_buf(source.as_ptr()) }
     }
     fn frame_timestamp(&self, frame: *const c_void) -> u64 {
         // SAFETY: a live, non-null frame.
         unsafe { obs_source_output_internal_frame_timestamp(frame) }
     }
-    fn set_last_output_frame_ts(&self, source: *mut c_void, timestamp: u64) {
+    fn set_last_output_frame_ts(&self, source: Source, timestamp: u64) {
         // SAFETY: a live source with its audio_buf_mutex held.
-        unsafe { obs_source_output_internal_set_last_output_frame_ts(source, timestamp) }
+        unsafe { obs_source_output_internal_set_last_output_frame_ts(source.as_ptr(), timestamp) }
     }
-    fn unlock_audio_buf(&self, source: *mut c_void) {
+    fn unlock_audio_buf(&self, source: Source) {
         // SAFETY: a live source whose audio_buf_mutex this call locked.
-        unsafe { obs_source_output_internal_unlock_audio_buf(source) }
+        unsafe { obs_source_output_internal_unlock_audio_buf(source.as_ptr()) }
     }
-    fn lock_async(&self, source: *mut c_void) {
-        // SAFETY: a live, non-null source.
-        unsafe { obs_source_output_internal_lock_async(source) }
+    fn lock_async(&self, source: Source) -> AsyncFrames {
+        AsyncFrames::lock(source)
     }
-    fn set_async_active(&self, source: *mut c_void, active: bool) {
+    fn set_async_active(&self, source: Source, active: bool) {
         // SAFETY: a live source with its async_mutex held.
-        unsafe { obs_source_output_internal_set_async_active(source, active) }
+        unsafe { obs_source_output_internal_set_async_active(source.as_ptr(), active) }
     }
-    fn mark_textures_stale(&self, source: *mut c_void) {
+    fn mark_textures_stale(&self, source: Source) {
         // SAFETY: a live source with its async_mutex held.
-        unsafe { obs_source_output_internal_mark_stale(source) }
+        unsafe { obs_source_output_internal_mark_stale(source.as_ptr()) }
     }
-    fn clear_last_frame_ts(&self, source: *mut c_void) {
+    fn clear_last_frame_ts(&self, source: Source) {
         // SAFETY: a live source with its async_mutex held; the adapter
         // returns the address of its aligned `uint64_t last_frame_ts`.
-        unsafe { AtomicU64::from_ptr(obs_source_output_internal_last_frame_ts_ptr(source)) }
+        unsafe { AtomicU64::from_ptr(obs_source_output_internal_last_frame_ts_ptr(source.as_ptr())) }
             .store(0, Ordering::Relaxed);
     }
-    fn free_async_cache(&self, source: *mut c_void) {
+    fn free_async_cache(&self, source: Source) {
         // SAFETY: a live source with its async_mutex held.
-        unsafe { obs_source_output_internal_free_cache(source) }
+        unsafe { obs_source_output_internal_free_cache(source.as_ptr()) }
     }
-    fn unlock_async(&self, source: *mut c_void) {
-        // SAFETY: a live source whose async_mutex this call locked.
-        unsafe { obs_source_output_internal_unlock_async(source) }
-    }
-    fn frame_received(&self, source: *mut c_void) {
+    fn frame_received(&self, source: Source) {
         // SAFETY: a live, non-null source.
-        unsafe { obs_source_output_internal_frame_received(source) }
+        unsafe { obs_source_output_internal_frame_received(source.as_ptr()) }
     }
-    fn cache_video(&self, source: *mut c_void, frame: *const c_void) -> Option<*mut c_void> {
+    fn cache_video(&self, source: Source, frame: *const c_void) -> Option<Frame> {
         // SAFETY: a live source, no lock held (cache_video() takes
         // async_mutex itself), and a live frame.
-        let cached = unsafe { obs_source_output_internal_cache_video(source, frame) };
-        (!cached.is_null()).then_some(cached)
+        unsafe { Frame::new(obs_source_output_internal_cache_video(source.as_ptr(), frame)) }
     }
-    fn release_ref(&self, cached: *mut c_void) -> c_long {
-        // SAFETY: a frame cache_video() returned, with the reference it added.
-        unsafe { obs_source_output_internal_release_ref(cached) }
+    fn release_ref(&self, cached: Frame) -> c_long {
+        cached.drop_ref()
     }
-    fn destroy_frame(&self, cached: *mut c_void) {
-        // SAFETY: a frame whose last reference the core just dropped.
-        unsafe { obs_source_output_internal_destroy_frame(cached) }
+    fn destroy_frame(&self, cached: Frame) {
+        cached.destroy();
     }
-    fn push_frame(&self, source: *mut c_void, cached: *mut c_void) {
-        // SAFETY: a live source with its async_mutex held, and a frame
-        // cache_video() returned.
-        unsafe { obs_source_output_internal_push_frame(source, cached) }
+    fn push_frame(&self, frames: &AsyncFrames, cached: Frame) {
+        frames.push(cached);
     }
 }
 
@@ -144,9 +131,11 @@ pub unsafe extern "C" fn obs_source_output_video_internal(
     source: *mut c_void,
     frame: *const c_void,
 ) {
+    // SAFETY: NULL or the caller's live source.
+    let source = unsafe { Source::new(source) };
     output_video_internal::output_video_internal(
         &Libobs,
-        (!source.is_null()).then_some(source),
+        source,
         (!frame.is_null()).then_some(frame),
     );
 }

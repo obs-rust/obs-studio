@@ -1,0 +1,3 @@
+# obs_source_release_frame()'s and the ticks' step that frees a frame's cache
+# entry (#7690). Declared in obs-internal.h without EXPORT.
+remove_async_frame

@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "libobs/build/libobs.pch.h"
+#include "source_async_frames.h"
 
 #define SDD_LOG 4096
 #define SDD_CACHE 6
@@ -413,6 +414,12 @@ void oracle_obs_source_destroy_defer(struct obs_source *source);
 #undef obs_context_data_free
 #pragma pop_macro("pthread_mutex_destroy")
 
+/* The same recorders behind the Rust export's owner of the async frames. */
+static const struct oracle_async_frames_hooks sdd_hooks = {
+	.destroy = sdd_frame_destroy,
+	.free_array = sdd_darray_free,
+};
+
 typedef void (*sdd_destroy_fn)(struct obs_source *source);
 
 size_t oracle_sdd_source_size(void);
@@ -499,11 +506,13 @@ bool oracle_sdd_run(sdd_destroy_fn fn, const struct sdd_case *c, void *fixture, 
 	f->overflow = false;
 	sdd_obs = core;
 
+	oracle_async_frames_set_hooks(&sdd_hooks);
 	if (fn)
 		fn(s);
 	else
 		oracle_obs_source_destroy_defer(s);
 
+	oracle_async_frames_set_hooks(NULL);
 	sdd_obs = NULL;
 	sdd_fx = NULL;
 	free(core);

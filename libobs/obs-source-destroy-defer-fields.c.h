@@ -76,21 +76,6 @@ void obs_source_destroy_defer_unregister_monitor_pair(obs_source_t *source)
 	obs_hotkey_pair_unregister(source->monitor_on_off_key);
 }
 
-size_t obs_source_destroy_defer_async_cache_num(const obs_source_t *source);
-size_t obs_source_destroy_defer_async_cache_num(const obs_source_t *source)
-{
-	return source->async_cache.num;
-}
-
-/* obs_source_frame_decref() of obs-source-destroy-defer.c.h, inline. */
-void obs_source_destroy_defer_decref_cached_frame(obs_source_t *source, size_t index);
-void obs_source_destroy_defer_decref_cached_frame(obs_source_t *source, size_t index)
-{
-	struct obs_source_frame *frame = source->async_cache.array[index].frame;
-	if (os_atomic_dec_long(&frame->refs) == 0)
-		obs_source_frame_destroy(frame);
-}
-
 void obs_source_destroy_defer_enter_graphics(void);
 void obs_source_destroy_defer_enter_graphics(void)
 {
@@ -227,18 +212,6 @@ void obs_source_destroy_defer_free_caption_cb_list(obs_source_t *source);
 void obs_source_destroy_defer_free_caption_cb_list(obs_source_t *source)
 {
 	da_free(source->caption_cb_list);
-}
-
-void obs_source_destroy_defer_free_async_cache(obs_source_t *source);
-void obs_source_destroy_defer_free_async_cache(obs_source_t *source)
-{
-	da_free(source->async_cache);
-}
-
-void obs_source_destroy_defer_free_async_frames(obs_source_t *source);
-void obs_source_destroy_defer_free_async_frames(obs_source_t *source)
-{
-	da_free(source->async_frames);
 }
 
 void obs_source_destroy_defer_free_filters(obs_source_t *source);

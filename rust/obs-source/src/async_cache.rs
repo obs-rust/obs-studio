@@ -31,8 +31,9 @@
 //! decision is [`crate::frame_copy`] and [`crate::conversion_plan`]. The
 //! fields, the mutex, the cache array, the queue, the refs and the frame
 //! calls (`obs_source_frame_create()`, `obs_source_frame_destroy()`,
-//! `obs_source_frame_copy()`) stay C, reached through the [`Host`] trait one
-//! access at a time.
+//! `obs_source_frame_copy()`) are reached through the [`Host`] trait one
+//! access at a time; in libobs that is [`crate::ffi::async_frames`], the
+//! owner of the fields (#7690).
 //!
 //! No intentional differences from C.
 
@@ -59,37 +60,41 @@ pub trait Host {
     type Source: Copy;
     /// A non-null `struct obs_source_frame *`.
     type Frame: Copy;
+    /// `async_mutex`, held: the fields it guards are read and written
+    /// through it, and dropping it is
+    /// `pthread_mutex_unlock(&source->async_mutex)`.
+    type Guard<'a>
+    where
+        Self: 'a;
 
     /// `pthread_mutex_lock(&source->async_mutex)`.
-    fn lock(&self, source: Self::Source);
-    /// `pthread_mutex_unlock(&source->async_mutex)`.
-    fn unlock(&self, source: Self::Source);
+    fn lock(&self, source: Self::Source) -> Self::Guard<'_>;
     /// `source->async_frames.num`.
-    fn queued(&self, source: Self::Source) -> usize;
+    fn queued(&self, guard: &Self::Guard<'_>) -> usize;
     /// `obs_source_async_count_received(source, refused)`: the source
     /// profiler's queue counters (#5992). Nothing by default.
     fn count_received(&self, _source: Self::Source, _refused: bool) {}
 
     /// `source->async_cache_width`.
-    fn cache_width(&self, source: Self::Source) -> u32;
+    fn cache_width(&self, guard: &Self::Guard<'_>) -> u32;
     /// `source->async_cache_height`.
-    fn cache_height(&self, source: Self::Source) -> u32;
+    fn cache_height(&self, guard: &Self::Guard<'_>) -> u32;
     /// `source->async_cache_format` (an `enum video_format` value).
-    fn cache_format(&self, source: Self::Source) -> i32;
+    fn cache_format(&self, guard: &Self::Guard<'_>) -> i32;
     /// `source->async_cache_full_range`.
-    fn cache_full_range(&self, source: Self::Source) -> bool;
+    fn cache_full_range(&self, guard: &Self::Guard<'_>) -> bool;
     /// `source->async_cache_trc`.
-    fn cache_trc(&self, source: Self::Source) -> u8;
+    fn cache_trc(&self, guard: &Self::Guard<'_>) -> u8;
     /// `source->async_cache_width = width`.
-    fn set_cache_width(&self, source: Self::Source, width: u32);
+    fn set_cache_width(&self, guard: &Self::Guard<'_>, width: u32);
     /// `source->async_cache_height = height`.
-    fn set_cache_height(&self, source: Self::Source, height: u32);
+    fn set_cache_height(&self, guard: &Self::Guard<'_>, height: u32);
     /// `source->async_cache_format = format`.
-    fn set_cache_format(&self, source: Self::Source, format: i32);
+    fn set_cache_format(&self, guard: &Self::Guard<'_>, format: i32);
     /// `source->async_cache_full_range = full_range`.
-    fn set_cache_full_range(&self, source: Self::Source, full_range: bool);
+    fn set_cache_full_range(&self, guard: &Self::Guard<'_>, full_range: bool);
     /// `source->async_cache_trc = trc`.
-    fn set_cache_trc(&self, source: Self::Source, trc: u8);
+    fn set_cache_trc(&self, guard: &Self::Guard<'_>, trc: u8);
 
     /// `frame->width`.
     fn width(&self, frame: Self::Frame) -> u32;
@@ -113,34 +118,33 @@ pub trait Host {
     fn drop_ref(&self, frame: Self::Frame) -> c_long;
 
     /// `source->async_cache.num`.
-    fn cache_len(&self, source: Self::Source) -> usize;
-    /// `source->async_cache.array[index].frame`, `index` below the count
-    /// read before.
-    fn entry_frame(&self, source: Self::Source, index: usize) -> Self::Frame;
+    fn cache_len(&self, guard: &Self::Guard<'_>) -> usize;
+    /// `source->async_cache.array[index].frame`; `None` past the end.
+    fn entry_frame(&self, guard: &Self::Guard<'_>, index: usize) -> Option<Self::Frame>;
     /// `source->async_cache.array[index].used`.
-    fn entry_used(&self, source: Self::Source, index: usize) -> bool;
+    fn entry_used(&self, guard: &Self::Guard<'_>, index: usize) -> bool;
     /// `source->async_cache.array[index].used = used`.
-    fn set_entry_used(&self, source: Self::Source, index: usize, used: bool);
+    fn set_entry_used(&self, guard: &Self::Guard<'_>, index: usize, used: bool);
     /// `source->async_cache.array[index].unused_count`.
-    fn entry_unused_count(&self, source: Self::Source, index: usize) -> c_long;
+    fn entry_unused_count(&self, guard: &Self::Guard<'_>, index: usize) -> c_long;
     /// `source->async_cache.array[index].unused_count = count`.
-    fn set_entry_unused_count(&self, source: Self::Source, index: usize, count: c_long);
+    fn set_entry_unused_count(&self, guard: &Self::Guard<'_>, index: usize, count: c_long);
     /// `da_erase(source->async_cache, index)`.
-    fn erase_entry(&self, source: Self::Source, index: usize);
+    fn erase_entry(&self, guard: &Self::Guard<'_>, index: usize);
     /// `da_push_back(source->async_cache, &new_af)` of an entry holding
     /// `frame`, used, with count 0.
-    fn push_entry(&self, source: Self::Source, frame: Self::Frame);
+    fn push_entry(&self, guard: &Self::Guard<'_>, frame: Self::Frame);
     /// `da_resize(source->async_cache, 0)`.
-    fn clear_cache(&self, source: Self::Source);
+    fn clear_cache(&self, guard: &Self::Guard<'_>);
     /// `da_resize(source->async_frames, 0)`.
-    fn clear_queue(&self, source: Self::Source);
+    fn clear_queue(&self, guard: &Self::Guard<'_>);
     /// `source->cur_async_frame = NULL`.
-    fn clear_cur_async_frame(&self, source: Self::Source);
+    fn clear_cur_async_frame(&self, guard: &Self::Guard<'_>);
     /// `source->prev_async_frame = NULL`.
-    fn clear_prev_async_frame(&self, source: Self::Source);
+    fn clear_prev_async_frame(&self, guard: &Self::Guard<'_>);
 
     /// `obs_source_frame_create(format, width, height)`.
-    fn create(&self, format: i32, width: u32, height: u32) -> Self::Frame;
+    fn create(&self, format: i32, width: u32, height: u32) -> Option<Self::Frame>;
     /// `obs_source_frame_destroy(frame)`.
     fn destroy(&self, frame: Self::Frame);
     /// `obs_source_frame_copy(dst, src)`.
@@ -153,12 +157,12 @@ fn convert_type(format: i32, full_range: bool, trc: u8) -> i32 {
 }
 
 /// `async_cache_key(source)`.
-fn cache_key<H: Host>(host: &H, source: H::Source) -> Key {
-    let width = host.cache_width(source);
-    let height = host.cache_height(source);
-    let format = host.cache_format(source);
-    let full_range = host.cache_full_range(source);
-    let trc = host.cache_trc(source);
+fn cache_key<H: Host>(host: &H, guard: &H::Guard<'_>) -> Key {
+    let width = host.cache_width(guard);
+    let height = host.cache_height(guard);
+    let format = host.cache_format(guard);
+    let full_range = host.cache_full_range(guard);
+    let trc = host.cache_trc(guard);
     Key {
         width,
         height,
@@ -180,37 +184,40 @@ fn frame_key<H: Host>(host: &H, frame: H::Frame) -> Key {
     }
 }
 
-/// `free_async_cache(source)`.
-pub fn free_async_cache<H: Host>(host: &H, source: H::Source) {
+/// `free_async_cache(source)`, with `async_mutex` held.
+pub fn free_async_cache<H: Host>(host: &H, guard: &H::Guard<'_>) {
     let mut index = 0_usize;
-    while index < host.cache_len(source) {
+    while index < host.cache_len(guard) {
         // obs_source_frame_decref()
-        let frame = host.entry_frame(source, index);
-        if host.drop_ref(frame) == 0 {
+        if let Some(frame) = host.entry_frame(guard, index)
+            && host.drop_ref(frame) == 0
+        {
             host.destroy(frame);
         }
         index = index.wrapping_add(1);
     }
 
-    host.clear_cache(source);
-    host.clear_queue(source);
-    host.clear_cur_async_frame(source);
-    host.clear_prev_async_frame(source);
+    host.clear_cache(guard);
+    host.clear_queue(guard);
+    host.clear_cur_async_frame(guard);
+    host.clear_prev_async_frame(guard);
 }
 
 /// `clean_cache(source)`, with `async_mutex` held.
-pub fn clean_cache<H: Host>(host: &H, source: H::Source) {
-    let mut index = host.cache_len(source);
+pub fn clean_cache<H: Host>(host: &H, guard: &H::Guard<'_>) {
+    let mut index = host.cache_len(guard);
     while let Some(entry) = index.checked_sub(1) {
-        let used = host.entry_used(source, entry);
-        let unused_count = host.entry_unused_count(source, entry);
+        let used = host.entry_used(guard, entry);
+        let unused_count = host.entry_unused_count(guard, entry);
         match frame_copy::clean(used, unused_count) {
             CacheAge::InUse => {}
-            CacheAge::Counted(count) => host.set_entry_unused_count(source, entry, count),
+            CacheAge::Counted(count) => host.set_entry_unused_count(guard, entry, count),
             CacheAge::Drop(count) => {
-                host.set_entry_unused_count(source, entry, count);
-                host.destroy(host.entry_frame(source, entry));
-                host.erase_entry(source, entry);
+                host.set_entry_unused_count(guard, entry, count);
+                if let Some(frame) = host.entry_frame(guard, entry) {
+                    host.destroy(frame);
+                }
+                host.erase_entry(guard, entry);
             }
         }
         index = entry;
@@ -220,63 +227,64 @@ pub fn clean_cache<H: Host>(host: &H, source: H::Source) {
 /// `cache_video(source, frame)`: the cached copy with one more reference,
 /// or `None` (NULL) when the queue is full.
 pub fn cache_video<H: Host>(host: &H, source: H::Source, frame: H::Frame) -> Option<H::Frame> {
-    host.lock(source);
+    let locked = host.lock(source);
+    let guard = &locked;
 
-    let queued = host.queued(source);
-    let cache = cache_key(host, source);
+    let queued = host.queued(guard);
+    let cache = cache_key(host, guard);
     let key = frame_key(host, frame);
     let step = frame_copy::cache_step(queued, cache, key);
     host.count_received(source, step == CacheStep::Overflow);
 
     if step == CacheStep::Overflow {
-        free_async_cache(host, source);
-        host.unlock(source);
+        free_async_cache(host, guard);
         return None;
     }
 
     if step == CacheStep::Reset {
-        free_async_cache(host, source);
-        host.set_cache_width(source, host.width(frame));
-        host.set_cache_height(source, host.height(frame));
+        free_async_cache(host, guard);
+        host.set_cache_width(guard, host.width(frame));
+        host.set_cache_height(guard, host.height(frame));
     }
 
     let format = host.format(frame);
-    host.set_cache_format(source, format);
-    host.set_cache_full_range(source, host.full_range(frame));
-    host.set_cache_trc(source, host.trc(frame));
+    host.set_cache_format(guard, format);
+    host.set_cache_full_range(guard, host.full_range(frame));
+    host.set_cache_trc(guard, host.trc(frame));
 
     let mut new_frame = None;
     let mut index = 0_usize;
-    while index < host.cache_len(source) {
-        if !host.entry_used(source, index) {
-            let reused = host.entry_frame(source, index);
+    while index < host.cache_len(guard) {
+        if !host.entry_used(guard, index)
+            && let Some(reused) = host.entry_frame(guard, index)
+        {
             host.set_format(reused, format);
             host.clear_prev_frame(reused);
-            host.set_entry_used(source, index, true);
-            host.set_entry_unused_count(source, index, 0);
+            host.set_entry_used(guard, index, true);
+            host.set_entry_unused_count(guard, index, 0);
             new_frame = Some(reused);
             break;
         }
         index = index.wrapping_add(1);
     }
 
-    clean_cache(host, source);
+    clean_cache(host, guard);
 
     let new_frame = match new_frame {
         Some(reused) => reused,
         None => {
             let width = host.width(frame);
             let height = host.height(frame);
-            let made = host.create(format, width, height);
+            let made = host.create(format, width, height)?;
             host.set_refs(made, 1);
-            host.push_entry(source, made);
+            host.push_entry(guard, made);
             made
         }
     };
 
     host.add_ref(new_frame);
 
-    host.unlock(source);
+    drop(locked);
 
     host.copy(new_frame, frame);
 
