@@ -181,7 +181,7 @@ pub const GS_ZS_NONE: i32 = 0;
 unsafe extern "C" {
     fn obs_source_removed(source: *mut c_void) -> bool;
     fn obs_source_get_audio_timestamp(source: *mut c_void) -> u64;
-    fn obs_source_get_audio_mix(source: *mut c_void, audio: *mut AudioMix);
+    fn obs_source_transition_seam_read_child_audio_mix(child: *const c_void, audio: *mut AudioMix);
     fn obs_source_get_ref(source: *mut c_void) -> *mut c_void;
     fn obs_source_transition_seam_get_graphics() -> *mut c_void;
     fn gs_texrender_create(format: i32, zsformat: i32) -> *mut c_void;
@@ -203,7 +203,7 @@ unsafe impl Calls for Libobs {
     }
     unsafe fn audio_mix(source: *mut c_void, audio: *mut AudioMix) {
         // SAFETY: see the trait.
-        unsafe { obs_source_get_audio_mix(source, audio) }
+        unsafe { obs_source_transition_seam_read_child_audio_mix(source, audio) }
     }
     unsafe fn get_ref(source: *mut c_void) -> *mut c_void {
         // SAFETY: see the trait.

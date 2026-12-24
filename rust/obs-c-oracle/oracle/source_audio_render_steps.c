@@ -156,11 +156,12 @@ static void rs_peek(struct deque *dq, void *data, size_t size)
 	deque_peek_front(dq, data, size);
 }
 
-/* obs_source_apply_audio_volume(): the call, and a mark in mix 0. */
+/* obs_source_apply_audio_volume(): the call, and a mark in mix 0, unless
+ * clobber has 16: the caller runs the real step next. */
 static void rs_apply_volume(obs_source_t *source, uint32_t mixers, size_t channels, size_t sample_rate)
 {
 	rs_record(RS_VOLUME, mixers, channels, sample_rate, source->audio_ts);
-	if (source->audio_output_buf[0][0])
+	if (source->audio_output_buf[0][0] && !(rs_script.clobber & 16))
 		source->audio_output_buf[0][0][1] += 1000.0f;
 }
 
@@ -383,6 +384,7 @@ struct obs_source *oracle_rs_source_new(const struct oracle_rs_fields *f, uint32
 	source->info.audio_mix = f->audio_mix ? rs_mix : NULL;
 	source->context.data = f->has_data ? (void *)(uintptr_t)0x5a5a0 : NULL;
 	pthread_mutex_init(&source->audio_buf_mutex, NULL);
+	pthread_mutex_init(&source->audio_actions_mutex, NULL);
 	return source;
 }
 
@@ -394,6 +396,8 @@ void oracle_rs_source_free(struct obs_source *source)
 	for (size_t ch = 0; ch < MAX_AUDIO_CHANNELS; ch++)
 		deque_free(&source->audio_input_buf[ch]);
 	pthread_mutex_destroy(&source->audio_buf_mutex);
+	pthread_mutex_destroy(&source->audio_actions_mutex);
+	da_free(source->audio_actions);
 	bfree(source->audio_output_buf[0][0]);
 	bfree(source->audio_mix_buf[0]);
 	bfree(source);
@@ -426,7 +430,7 @@ void oracle_rs_get(const struct obs_source *source, struct oracle_rs_fields *f, 
 }
 
 /* Whether the two sources are byte for byte the same outside their own
- * allocations: the buffer pointers, the deques and the mutex are taken from
+ * allocations: the buffer pointers, the deques and the mutexes are taken from
  * `a`, and the deques' positions and queued bytes must match. */
 bool oracle_rs_same(const struct obs_source *a, const struct obs_source *b);
 bool oracle_rs_same(const struct obs_source *a, const struct obs_source *b)
@@ -458,10 +462,52 @@ bool oracle_rs_same(const struct obs_source *a, const struct obs_source *b)
 	memcpy(y->audio_mix_buf, x->audio_mix_buf, sizeof(x->audio_mix_buf));
 	memcpy(y->audio_input_buf, x->audio_input_buf, sizeof(x->audio_input_buf));
 	memcpy(&y->audio_buf_mutex, &x->audio_buf_mutex, sizeof(x->audio_buf_mutex));
+	memcpy(&y->audio_actions_mutex, &x->audio_actions_mutex, sizeof(x->audio_actions_mutex));
 	bool same = memcmp(x, y, sizeof(*x)) == 0;
 	bfree(x);
 	bfree(y);
 	return same;
+}
+
+/* What a tick with the real volume step reads besides the fields (#3194):
+ * the mixers, the volume and the mute of an enabled source. */
+void oracle_rs_set_volume(struct obs_source *source, uint32_t audio_mixers, float volume, bool muted);
+void oracle_rs_set_volume(struct obs_source *source, uint32_t audio_mixers, float volume, bool muted)
+{
+	source->enabled = true;
+	source->audio_mixers = audio_mixers;
+	source->volume = volume;
+	source->muted = muted;
+}
+
+/* Queues a volume change due at audio_ts. */
+void oracle_rs_queue_volume(struct obs_source *source, float volume);
+void oracle_rs_queue_volume(struct obs_source *source, float volume)
+{
+	struct audio_action action = {.timestamp = source->audio_ts, .type = AUDIO_ACTION_VOL, .vol = volume};
+	da_push_back(source->audio_actions, &action);
+}
+
+/* Nothing is known to be zero: the next full clear covers everything, as the
+ * original's memset does. */
+void oracle_rs_forget_zero(struct obs_source *source);
+void oracle_rs_forget_zero(struct obs_source *source)
+{
+	obs_source_audio_zero_forget(source);
+}
+
+/* Whether the source's entry says that a plugin has its buffers. */
+bool oracle_rs_shared(const struct obs_source *source);
+bool oracle_rs_shared(const struct obs_source *source)
+{
+	return os_atomic_load_bool(obs_source_audio_shared_entry(source));
+}
+
+/* The output buffers' samples, to write to. */
+float *oracle_rs_out(struct obs_source *source);
+float *oracle_rs_out(struct obs_source *source)
+{
+	return source->audio_output_buf[0][0];
 }
 
 /* Watch `source` on this thread with `script`, and clear the log. */

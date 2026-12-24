@@ -45,6 +45,7 @@ mod audio_input_parity;
 mod audio_input_path;
 mod audio_mixers_getter;
 mod audio_mixers_getter_parity;
+mod audio_muted_clear;
 mod audio_output;
 mod audio_pause_callbacks;
 mod audio_pause_callbacks_parity;

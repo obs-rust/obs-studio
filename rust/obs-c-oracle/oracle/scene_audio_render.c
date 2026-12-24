@@ -298,7 +298,7 @@ static void rec_mix_planes(float *const *out_planes, const float *const *in_plan
 #define scene_transition_active rec_transition_active
 #define obs_source_audio_pending rec_pending
 #define obs_source_get_audio_timestamp rec_timestamp
-#define obs_source_get_audio_mix rec_get_mix
+#define obs_source_read_audio_mix rec_get_mix
 #define process_all_audio_actions rec_process_all
 #define apply_scene_item_volume rec_volume
 #define obs_scene_audio_mix_planes rec_mix_planes
@@ -486,7 +486,7 @@ static bool mutant_render(void *data, uint64_t *ts_out, struct obs_source_audio_
 			if (!window.mix)
 				continue;
 
-			obs_source_get_audio_mix(source, &child_audio);
+			obs_source_read_audio_mix(source, &child_audio);
 
 			const float *mix_buf = (apply_buf || MUT(M_BUF_ALWAYS)) ? buf : NULL;
 			const bool dup = MUT(M_DUPLICATED_DROPPED) ? false : source->audio_is_duplicated;
@@ -535,7 +535,7 @@ static bool mutant_entry(struct obs_scene_audio_render_ctx *ctx, void *data, uin
 #undef obs_scene_audio_mix_planes
 #undef apply_scene_item_volume
 #undef process_all_audio_actions
-#undef obs_source_get_audio_mix
+#undef obs_source_read_audio_mix
 #undef obs_source_get_audio_timestamp
 #undef obs_source_audio_pending
 #undef scene_transition_active
