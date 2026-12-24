@@ -201,6 +201,7 @@ static inline GLuint get_vb_buffer(struct gs_vertex_buffer *vb, enum attrib_type
 
 static bool load_vb_buffer(struct shader_attrib *attrib, struct gs_vertex_buffer *vb, GLint id)
 {
+	GLuint *tracked = id >= 0 && id < GL_TRACKED_ATTRIBS ? &vb->attrib_buffers[id] : NULL;
 	GLenum type;
 	GLint width;
 	GLuint buffer;
@@ -211,6 +212,13 @@ static bool load_vb_buffer(struct shader_attrib *attrib, struct gs_vertex_buffer
 		blog(LOG_ERROR, "Vertex buffer does not have the required "
 				"inputs for vertex shader");
 		return false;
+	}
+
+	/* The VAO keeps its attributes between draws. */
+	if (tracked) {
+		if (*tracked == buffer)
+			return true;
+		*tracked = 0;
 	}
 
 	if (!gl_bind_buffer(GL_ARRAY_BUFFER, buffer))
@@ -226,6 +234,9 @@ static bool load_vb_buffer(struct shader_attrib *attrib, struct gs_vertex_buffer
 
 	if (!gl_bind_buffer(GL_ARRAY_BUFFER, 0))
 		success = false;
+
+	if (tracked && success)
+		*tracked = buffer;
 
 	return success;
 }

@@ -545,8 +545,15 @@ extern struct gs_program *gs_program_create(struct gs_device *device);
 extern void gs_program_destroy(struct gs_program *program);
 extern void program_update_params(struct gs_program *shader);
 
+/* Every GL has at least this many vertex attribute locations. */
+#define GL_TRACKED_ATTRIBS 16
+
 struct gs_vertex_buffer {
 	GLuint vao;
+	/* The buffer that each attribute location of the VAO reads, or 0 if it
+	 * is not known. The width and type of a buffer never change, so the same
+	 * buffer means the same attribute. */
+	GLuint attrib_buffers[GL_TRACKED_ATTRIBS];
 	GLuint vertex_buffer;
 	GLuint normal_buffer;
 	GLuint tangent_buffer;
