@@ -9,6 +9,8 @@ mod d3d11;
 mod geometry;
 #[path = "linear/main.rs"]
 mod linear;
+#[path = "../../obs-graphics-opengl/tests/opengl/main.rs"]
+mod opengl;
 #[path = "render/main.rs"]
 mod render;
 #[path = "shader/main.rs"]

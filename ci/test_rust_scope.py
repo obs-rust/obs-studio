@@ -33,6 +33,7 @@ class GnuOracleTest(unittest.TestCase):
             "libobs/obs-output.c.h",
             "deps/w32-pthreads/pthread.c",
             "plugins/obs-nvenc/cuda-helpers.c",
+            "libobs-opengl/gl-nix.c.h",
             "rust/obs-hotkey/src/nix_wayland_keys/keysyms.rs",
         ):
             with self.subTest(path=path):
@@ -79,6 +80,11 @@ class AffectedTest(unittest.TestCase):
         }
         for f in ("test/cmocka/build/test-graph.d", "test/cmocka/test_qsv_probe.c"):
             self.assertEqual(affected([f], crates), ("packages", ["obs-build", "obs-studio-rust"]), f)
+
+    def test_c_opengl_backend_tests_obs_graphics(self):
+        # Its tests read the C module's sources and compare with them (#7697).
+        crates = CRATES | {"obs-graphics": ("rust/obs-graphics", {"obs-c-oracle"})}
+        self.assertEqual(affected(["libobs-opengl/gl-nix.c.h"], crates), ("packages", ["obs-graphics"]))
 
     def test_unrelated_files_skip(self):
         self.assertEqual(affected(["docs/a.md", "frontend/x.cpp", "ci/y.py"], CRATES), ("skip", []))

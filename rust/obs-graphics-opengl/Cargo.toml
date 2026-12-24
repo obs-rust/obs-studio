@@ -1,0 +1,22 @@
+[package]
+autotests = false
+name = "obs-graphics-opengl"
+version = "0.1.0"
+description = "Rust port of the libobs-opengl OpenGL graphics host backend; see rust/README.md"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+# The cdylib is the renderer module; nothing packages or loads it outside the
+# tests yet (#7697). The rlib is what Cargo links for a dependent, so the
+# dev-dependency in obs-graphics also builds the cdylib its tests load. `test`
+# and `doctest` keep the crate out of the test-binary budget
+# (ci/test_binary_cap.py): its tests are modules of obs-tests-graphics.
+crate-type = ["cdylib", "rlib"]
+test = false
+doctest = false

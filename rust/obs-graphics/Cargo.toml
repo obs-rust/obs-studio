@@ -21,6 +21,9 @@ libc = { workspace = true, default-features = true }
 tempfile.workspace = true
 obs-c-oracle = { path = "../obs-c-oracle" }
 obs-graphics-d3d11 = { path = "../obs-graphics-d3d11" }
+obs-graphics-opengl = { path = "../obs-graphics-opengl" }
+# Loads the OpenGL backend module in its tests.
+libloading = { workspace = true, default-features = true }
 proptest = { workspace = true, features = ["std", "fork", "timeout", "bit-set"] }
 
 [lib]

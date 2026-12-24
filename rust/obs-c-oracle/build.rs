@@ -692,6 +692,33 @@ fn main() {
         )
         .expect("write extract");
     }
+    // The parts of libobs-opengl that need no GL headers (#7697), for
+    // oracle/opengl_module.c.
+    let opengl_dir = libobs.with_file_name("libobs-opengl");
+    for (name, src, starts) in [
+        (
+            "opengl-identity.inc",
+            opengl_dir.join("gl-subsystem.c.h"),
+            &[
+                "const char *device_get_name(void)",
+                "int device_get_type(void)",
+                "const char *device_preprocessor_name(void)",
+            ][..],
+        ),
+        (
+            "opengl-init-winsys.inc",
+            opengl_dir.join("gl-nix.c.h"),
+            &["static void init_winsys(void)"][..],
+        ),
+    ] {
+        println!("cargo:rerun-if-changed={}", src.display());
+        let text: String = starts
+            .iter()
+            .map(|start| extract_c(&src, start, "}"))
+            .collect();
+        oracle_incremental::write_if_changed(&extract_dir.join(name), text.as_bytes())
+            .expect("write libobs-opengl extract");
+    }
     println!("cargo:rerun-if-changed=legacy/obs-video-render-size.inc");
     oracle_incremental::write_if_changed(
         &extract_dir.join("scene-ref-source.inc"),
@@ -956,6 +983,8 @@ fn main() {
         libobs.with_file_name("shared").join("happy-eyeballs"),
         libobs.with_file_name("deps").join("w32-pthreads"),
         nvenc_dir.clone(),
+        opengl_dir.join("gl-subsystem.c.h"),
+        opengl_dir.join("gl-nix.c.h"),
         scale_effect_caller.clone(),
         render_test,
         keysyms_source,
