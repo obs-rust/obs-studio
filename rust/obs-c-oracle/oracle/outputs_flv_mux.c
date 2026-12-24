@@ -24,7 +24,7 @@
 #include "plugins/obs-outputs/librtmp/bytes.h"
 
 /* Vendored K&R C, exempt from our warnings as in its own target. */
-#if defined(__GNUC__)
+#if defined(__GNUC__) || defined(__clang__) /* clang-cl has only the latter */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wcast-qual"
 #pragma GCC diagnostic ignored "-Wconversion"
@@ -42,7 +42,7 @@
 #include "obs-outputs-amf.inc"
 #undef RTMP_Log
 #undef RTMP_LogHexString
-#if defined(__GNUC__)
+#if defined(__GNUC__) || defined(__clang__) /* clang-cl has only the latter */
 #pragma GCC diagnostic pop
 #elif defined(_MSC_VER)
 #pragma warning(pop)
