@@ -23,6 +23,7 @@ import os
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
@@ -45,6 +46,7 @@ DEFAULT_DARLING_JOBS = 8
 DEFAULT_KVM_IMAGE = "etasdemir/osx-container:ventura"
 DEFAULT_KVM_EXECD_PORT = 10022
 DEFAULT_KVM_HOST_PORT = 50922
+DEFAULT_KVM_QMP_PORT = 4444
 EXCLUDED_PARTS = {"CMakeFiles", "compiler-cache", "cargo", "corrosion", "_deps", "obs-preflight-cargo", "soldr-tools",
                   "modules-cache", "module-cache", "toolchain-wrappers"}
 EXCLUDED_SUFFIXES = (".o", ".a", ".obj", ".pcm", ".swiftmodule", ".pch", ".gch")
@@ -455,9 +457,57 @@ def kvm_docker_run_command(name: str, overlay: Path, recovery_dir: Path, scratch
     if launcher.is_file():
         cmd.extend(["-v", f"{launcher}:/home/user/OSX-KVM/Launch.sh:ro"])
     if (recovery_dir / "vm.state.zst").is_file():
-        cmd.extend(["-e", "INCOMING=exec:zstd -dc /opt/macos-recovery/vm.state.zst"])
+        cmd.extend([
+            "-p", f"{publish_host}:0:{DEFAULT_KVM_QMP_PORT}",
+            "-e", "INCOMING=exec:zstd -dc /opt/macos-recovery/vm.state.zst",
+            "-e", f"EXTRA=-qmp tcp:0.0.0.0:{DEFAULT_KVM_QMP_PORT},server,nowait",
+        ])
     cmd.append(image)
     return cmd
+
+
+def _qmp_read_return(stream, deadline: float) -> dict:
+    while time.monotonic() < deadline:
+        raw = stream.readline()
+        if not raw:
+            raise EOFError("QMP closed while waiting for return")
+        msg = json.loads(raw.decode("utf-8"))
+        if "return" in msg:
+            return msg["return"]
+    raise TimeoutError("QMP timed out waiting for return")
+
+
+def _qmp_resume_session(host: str, port: int, deadline: float) -> bool:
+    with socket.create_connection((host, port), timeout=2.0) as sock:
+        sock.settimeout(2.0)
+        stream = sock.makefile("rwb", buffering=0)
+        if not stream.readline():
+            return False
+        stream.write(b'{"execute":"qmp_capabilities"}\n')
+        _qmp_read_return(stream, deadline)
+        while time.monotonic() < deadline:
+            stream.write(b'{"execute":"query-status"}\n')
+            status = _qmp_read_return(stream, deadline)
+            if status.get("running"):
+                return True
+            if status.get("status") != "inmigrate":
+                stream.write(b'{"execute":"cont"}\n')
+                _qmp_read_return(stream, deadline)
+            time.sleep(0.5)
+    return False
+
+
+def kvm_resume_snapshot_qmp(host: str, port: int, *, timeout_s: float = 90.0) -> None:
+    """Wait for QEMU incoming snapshot migration via QMP TCP and issue `cont` until running."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            if _qmp_resume_session(host, port, deadline):
+                return
+        except (OSError, EOFError, ValueError):
+            pass
+        time.sleep(0.25)
+    raise TimeoutError(f"QEMU QMP at {host}:{port} did not reach running state within {timeout_s}s")
 
 
 def kvm_pack_fallout_payload(root: Path, work: Path, tests: list[dict]) -> bytes:
@@ -561,14 +611,12 @@ def run_kvm_suites(root: Path, work_name: str, *, tiers_path: Path = TIERS_MANIF
         else:
             host_port = requested_port
         if (rec_dir / "vm.state.zst").is_file():
-            # Resumes snapshots saved after QEMU HMP `stop` (no-op if already running).
-            subprocess.run(
-                ["docker", "exec", container, "bash", "-c",
-                 "for _ in $(seq 1 40); do [ -S /home/user/OSX-KVM/monitor.sock ] && break; sleep 0.25; done; "
-                 "if command -v socat >/dev/null 2>&1; then "
-                 "printf 'cont\\n' | socat - UNIX-CONNECT:/home/user/OSX-KVM/monitor.sock >/dev/null 2>&1 || true; fi"],
-                check=False,
-            )
+            qmp_out = subprocess.run(
+                ["docker", "port", container, f"{DEFAULT_KVM_QMP_PORT}/tcp"],
+                capture_output=True, text=True, check=True,
+            ).stdout.strip().splitlines()[0]
+            qmp_port = int(qmp_out.rsplit(":", 1)[1])
+            kvm_resume_snapshot_qmp(publish_host, qmp_port)
         client = MacExecdClient(f"http://{publish_host}:{host_port}")
         client.wait_ready()
         _kvm_execute_fallout(client, root, work, tests, expected_names)
