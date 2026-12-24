@@ -228,10 +228,52 @@ static void method_changes(void)
 	destroy(ng);
 }
 
+/* A packet of any length comes out with every channel at a 16-byte boundary.
+ * The volume meter does not measure a channel at another address: it shows
+ * 0 dB (#7663). The two channels must not overlap either. */
+static void channels_stay_aligned(void)
+{
+	static const uint32_t lengths[] = {1, 2, 3, 4, 5, 441, 480, 1022, 1023, 1024, 1025};
+	static float left[1025], right[1025];
+	for (size_t i = 0; i < OBS_COUNTOF(left); i++) {
+		left[i] = 0.25f;
+		right[i] = -0.25f;
+	}
+
+	for (size_t n = 0; n < OBS_COUNTOF(lengths); n++) {
+		const uint32_t frames = lengths[n];
+		struct noise_suppress_data *ng = create("rnnoise");
+		struct obs_audio_data in = {.data = {(uint8_t *)left, (uint8_t *)right}, .frames = frames};
+		int packets = 0;
+
+		/* enough packets for 10 ms, and some more */
+		for (uint32_t fed = 0; fed < 4 * FRAMES || packets < 3; fed += frames) {
+			in.timestamp = 1000000000 + (uint64_t)fed * 1000000000 / 48000;
+			struct obs_audio_data *out = noise_suppress_filter_audio(ng, &in);
+			if (!out)
+				continue;
+			packets++;
+			bool aligned = true, separate = out->frames == frames;
+			for (size_t c = 0; c < CHANNELS; c++)
+				aligned = aligned && ((uintptr_t)out->data[c] & 0xf) == 0;
+			for (uint32_t i = 0; separate && i < frames; i++)
+				separate = ((float *)out->data[0])[i] - ((float *)out->data[1])[i] == 0.5f;
+			if (!aligned || !separate) {
+				fprintf(stderr, "packets of %u frames: ", frames);
+				check(aligned, "a channel is not at a 16-byte boundary");
+				check(separate, "the channels are mixed up");
+				break;
+			}
+		}
+		destroy(ng);
+	}
+}
+
 int main(void)
 {
 	only_the_selected_backend();
 	method_changes();
+	channels_stay_aligned();
 	check(bnum_allocs() == 0, "memory leak");
 	printf("noise suppression backend: %d failures\n", failures);
 	return failures ? 1 : 0;
