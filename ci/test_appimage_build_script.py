@@ -55,7 +55,7 @@ STABLE_MTIMES = (
 )
 JOURNAL_END = 'if [ -n "${ZCCACHE_SESSION_ID:-}" ]; then zccache session-end "$ZCCACHE_SESSION_ID" || true; fi\n'
 
-DAEMON_RETRY = '# zccache\'s daemon can drop a compile mid-build ("broken connection to\n# daemon"); two release runs lost their AppImage to it on the idian PCH\n# (#7213). Like Tier 2 (#3346) and the sanitizer (#3463), rebuild once\n# without the cache then. A real compile error prints no such line and fails.\nbuild_log="${RUNNER_TEMP:-/tmp}/appimage-build.log"\nif ! cmake --build build_ubuntu 2>&1 | tee "$build_log"; then\n  grep -qE \'^zccache\\[err\\]\\[R\\]: (daemon response failure|broken connection to daemon)\' "$build_log" || exit 1\n  echo "::warning::zccache\'s daemon dropped a compile; rebuilding once without the cache (#7213)"\n  zccache stop || true\n  # After a stop the cache root stays in its recovery cool-down and refuses\n  # even uncached compiles (#3391): clear the marker and the dead daemon\'s record.\n  for marker in "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon-*.lock.spawn-failed \\\n    "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon.running-process.json; do\n    if [ -e "$marker" ]; then rm -f -- "$marker"; fi\n  done\n  ZCCACHE_DISABLE=1 cmake --build build_ubuntu\nfi\n'
+DAEMON_RETRY = '# zccache\'s daemon can drop a compile mid-build ("broken connection to\n# daemon"); two release runs lost their AppImage to it on the idian PCH\n# (#7213). Like Tier 2 (#3346) and the sanitizer (#3463), rebuild once\n# without the cache then. A real compile error prints no such line and fails.\nbuild_log="${RUNNER_TEMP:-/tmp}/appimage-build.log"\nif ! cmake --build build_ubuntu 2>&1 | tee "$build_log"; then\n  grep -qE \'^zccache\\[err\\]\\[[RD]\\]: (daemon response failure|broken connection to daemon|daemon unavailable|cannot start daemon)\' "$build_log" || exit 1\n  echo "::warning::zccache\'s daemon dropped a compile; rebuilding once without the cache (#7213)"\n  zccache stop || true\n  # After a stop the cache root stays in its recovery cool-down and refuses\n  # even uncached compiles (#3391): clear the marker and the dead daemon\'s record.\n  for marker in "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon-*.lock.spawn-failed \\\n    "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon-*.sock \\\n    "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon-*.pid \\\n    "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon-*.lock \\\n    "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon.running-process.json; do\n    if [ -e "$marker" ] || [ -S "$marker" ]; then rm -f -- "$marker"; fi\n  done\n  ZCCACHE_DISABLE=1 cmake --build build_ubuntu\nfi\n'
 
 LATER = {
     # #1744: the AppImage ships obs-webrtc.
@@ -327,6 +327,9 @@ if [ ! -e "$CALLS.failed" ]; then
   daemon) echo 'FAILED: shared/qt/idian/CMakeFiles/idian.dir/cmake_pch.hxx.gch'
           echo 'zccache[err][R]: broken connection to daemon: I/O error: Connection reset by peer (os error 104)'
           exit 1 ;;
+  daemon_unavailable) echo 'FAILED: libobs/CMakeFiles/libobs-mod-graphics.dir/cmake_pch.h.gch'
+          echo 'zccache[err][D]: daemon unavailable at /tmp/.zccache/v1.15.5/daemon-v1.15.5.sock (daemon process 21 exists); refusing to run cc uncached.'
+          exit 1 ;;
   compile) echo 'FAILED: libobs/obs.c.o'; echo "error: expected ';' before '}' token"; exit 1 ;;
   esac
 fi
@@ -381,6 +384,35 @@ class BuildDaemonDropTest(unittest.TestCase):
                                   "cmake --build build_ubuntu ZCCACHE_DISABLE=1"])
         self.assertFalse(marker_left, "the recovery cool-down marker must be cleared (#3391)")
         self.assertIn("rebuilding once without the cache", result.stdout)
+
+    def test_a_daemon_unavailable_error_is_rebuilt_once_without_the_cache(self):
+        result, builds, marker_left = self.run_build("daemon_unavailable")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(builds, ["cmake --build build_ubuntu ZCCACHE_DISABLE=",
+                                  "cmake --build build_ubuntu ZCCACHE_DISABLE=1"])
+        self.assertFalse(marker_left, "the recovery cool-down marker must be cleared (#7635)")
+        self.assertIn("rebuilding once without the cache", result.stdout)
+
+    def test_clear_stale_zccache_daemon_state_removes_pid_and_socket_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / ".zccache"
+            store = cache / "v1.15.5"
+            (store / "artifacts").mkdir(parents=True)
+            artifact = store / "artifacts" / "obj.zst"
+            artifact.write_bytes(b"cached")
+            stale = [
+                store / "daemon.running-process.json",
+                store / "daemon-v1.15.5.sock",
+                store / "daemon-v1.15.5.pid",
+                store / "daemon-v1.15.5.lock",
+                store / "daemon-v1.15.5.lock.spawn-failed",
+            ]
+            for path in stale:
+                path.write_text("stale", encoding="utf-8")
+            build.clear_stale_zccache_daemon_state(cache)
+            for path in stale:
+                self.assertFalse(path.exists(), f"{path.name} must be removed before container build (#7635)")
+            self.assertTrue(artifact.exists(), "cached artifacts must remain intact")
 
     def test_a_compile_error_is_not_retried(self):
         result, builds, _ = self.run_build("compile")

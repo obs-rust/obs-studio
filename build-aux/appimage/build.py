@@ -97,14 +97,17 @@ epoch="$(git log -1 --format=%ct)"
 # without the cache then. A real compile error prints no such line and fails.
 build_log="${RUNNER_TEMP:-/tmp}/appimage-build.log"
 if ! cmake --build build_ubuntu 2>&1 | tee "$build_log"; then
-  grep -qE '^zccache\[err\]\[R\]: (daemon response failure|broken connection to daemon)' "$build_log" || exit 1
+  grep -qE '^zccache\[err\]\[[RD]\]: (daemon response failure|broken connection to daemon|daemon unavailable|cannot start daemon)' "$build_log" || exit 1
   echo "::warning::zccache's daemon dropped a compile; rebuilding once without the cache (#7213)"
   zccache stop || true
   # After a stop the cache root stays in its recovery cool-down and refuses
   # even uncached compiles (#3391): clear the marker and the dead daemon's record.
   for marker in "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon-*.lock.spawn-failed \
+    "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon-*.sock \
+    "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon-*.pid \
+    "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon-*.lock \
     "${ZCCACHE_CACHE_DIR:-/nonexistent}"/v*/daemon.running-process.json; do
-    if [ -e "$marker" ]; then rm -f -- "$marker"; fi
+    if [ -e "$marker" ] || [ -S "$marker" ]; then rm -f -- "$marker"; fi
   done
   ZCCACHE_DISABLE=1 cmake --build build_ubuntu
 fi
@@ -141,6 +144,27 @@ ls -lh OBS-Studio-*
 STEP_NAMES = ("version", "configure", "build", "appdir", "appimage")
 # Left behind by an earlier local run; a CI checkout never has them.
 STALE = {"appdir": ("AppDir",), "appimage": ("appimagetool", "squashfs-root")}
+# Container-local zccache daemon runtime files that must never carry across
+# fresh docker PID namespaces (#7635).
+ZCCACHE_DAEMON_PATTERNS = (
+    "v*/daemon.running-process.json",
+    "v*/daemon-*.sock",
+    "v*/daemon-*.pid",
+    "v*/daemon-*.lock",
+    "v*/daemon-*.lock.spawn-failed",
+)
+
+
+def clear_stale_zccache_daemon_state(cache_dir: Path) -> None:
+    """Remove ephemeral zccache daemon PID/socket/cooldown state before a container build."""
+    if not cache_dir.is_dir():
+        return
+    for pattern in ZCCACHE_DAEMON_PATTERNS:
+        for path in cache_dir.glob(pattern):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                continue
 
 
 def bool_flag(value: str) -> str:
@@ -258,6 +282,8 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901
                     shutil.rmtree(path)
                 elif path.exists() or path.is_symlink():
                     path.unlink()
+            if step.name == "build" and os.environ.get("ZCCACHE_CACHE_DIR"):
+                clear_stale_zccache_daemon_state(Path(os.environ["ZCCACHE_CACHE_DIR"]))
             env = {**os.environ, **read_env_file(github_env), **step.env,
                    "GITHUB_ENV": str(github_env), "GITHUB_OUTPUT": github_output}
             result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", shim + step.script],
