@@ -31,4 +31,14 @@ size_t oracle_outputs_mp4_moov(const struct obs_outputs_mp4_movie *movie, bool f
 size_t oracle_outputs_mp4_moof(const struct obs_outputs_mp4_movie *movie, uint64_t moof_start, uint8_t *out,
 			       size_t capacity);
 
+/* MSVC's -W4 can report 'extradata' in mp4_write_esds() as maybe uninitialized
+ * (C4701, C4703 for a pointer). The original reads it only when it has a size,
+ * and sets both together. */
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4701 4703)
+#endif
 #include "obs-outputs-mp4-c-reference.inc"
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif
