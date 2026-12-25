@@ -22,9 +22,9 @@ doctest = false
 # Cargo build matches a libobs built with GIO; libobs/cmake/os-linux.cmake
 # and os-freebsd.cmake drop the default and set it from find_package(Gio).
 #
-# ENABLE_PULSEAUDIO: the `pulse_context` shims call the C adapter of
-# audio-monitoring/pulse/pulseaudio-wrapper-fields.c.h, which only Linux and
-# FreeBSD with PulseAudio monitoring compile. On by default, so a plain Cargo
+# ENABLE_PULSEAUDIO: the `pulse_context` and `pulse_output` modules call
+# libpulse, which only Linux and FreeBSD with PulseAudio monitoring link. On
+# by default, so a plain Cargo
 # build matches the CMake default; os-linux.cmake and os-freebsd.cmake drop
 # the default and set it from ENABLE_PULSEAUDIO, and `ffi::pulse_context` is
 # empty on the other hosts either way.

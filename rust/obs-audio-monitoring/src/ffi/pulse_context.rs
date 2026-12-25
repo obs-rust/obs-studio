@@ -1,36 +1,55 @@
-//! C ABI for `libobs/audio-monitoring/pulse/pulseaudio-wrapper-fields.c.h`.
+//! C ABI for `libobs/audio-monitoring/pulse/pulseaudio-wrapper.c.h`, and the
+//! host its core runs on: the wrapper's five statics, its two mainloop
+//! callbacks and every `pa_*` call.
 //!
-//! `audio-monitoring/pulse/pulseaudio-wrapper.c` is internal to libobs (the
-//! header declares none of these with `EXPORT`; `get_default_id()` and
-//! `devices_match()` are not even in it for other units), so the symbols stay
-//! hidden (`libobs/cmake/rust-hidden.d`). The adapter that defines their
-//! `obs_pulse_*` names is compiled only on Linux and FreeBSD with
-//! `ENABLE_PULSEAUDIO`, so the shims are compiled exactly there: the `cfg`
-//! below follows the `pulseaudio` feature, which libobs-rust enables by
-//! default and `libobs/cmake/os-linux.cmake` and `os-freebsd.cmake` set from
-//! `ENABLE_PULSEAUDIO`, and the host. Everywhere else the module is empty and
-//! the Tier 3 oracle's fake libpulse is where the shims still run.
+//! The file is internal to libobs (the header declares none of its functions
+//! with `EXPORT`; `get_default_id()` and `devices_match()` are not even in it
+//! for other units), so the symbols stay hidden
+//! (`libobs/cmake/rust-hidden.d`). libpulse is linked only on Linux and
+//! FreeBSD with `ENABLE_PULSEAUDIO`, so the module is compiled exactly there:
+//! the `cfg` below follows the host and the `pulseaudio` feature, which
+//! libobs-rust enables by default and `libobs/cmake/os-linux.cmake` and
+//! `os-freebsd.cmake` set from `ENABLE_PULSEAUDIO`. The Tier 3 oracle's fake
+//! libpulse answers the calls under `cargo test`.
 //!
 //! The signatures are the header's. The `pa_*` types cross as `*mut c_void`
 //! (only lent, never inspected), `pa_context_state_t`, `pa_operation_state_t`,
 //! `pa_subscription_mask_t` and `pa_stream_flags_t` as `u32`/`c_uint` (all
 //! their values are non-negative and below 2^32), `int_fast32_t` as the host's
-//! (as wide as [`uint_fast32_t`]), and `int wait_for_accept` as `c_int`. Every
-//! `pa_*_cb_t` is [`Callback`]: the shim stores and forwards them, never calls
-//! one, and the adapter casts each back to its own type.
+//! (as wide as `ffi::pulse_format::uint_fast32_t`), and `int wait_for_accept`
+//! as `c_int`. Every `pa_*_cb_t` is [`Callback`]: the shim stores and forwards
+//! them, never calls one, and libpulse calls each back as its own type.
 
 #![cfg(all(
     feature = "pulseaudio",
     any(target_os = "linux", target_os = "freebsd")
 ))]
 
-use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
-use std::ptr;
+use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
+use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
+use std::{mem, ptr};
 
-use crate::ffi::pulse_format::uint_fast32_t;
+use obs_util::ffi::bmem::{bfree, bmalloc};
+
+use crate::ffi::libpulse::{
+    PA_CONTEXT_FAILED, PA_CONTEXT_NOAUTOSPAWN, pa_context, pa_context_connect,
+    pa_context_disconnect, pa_context_get_server_info, pa_context_get_sink_info_by_name,
+    pa_context_get_sink_info_list, pa_context_get_source_info_by_name,
+    pa_context_get_source_info_list, pa_context_get_state, pa_context_new_with_proplist,
+    pa_context_set_state_callback, pa_context_set_subscribe_callback, pa_context_subscribe,
+    pa_context_unref, pa_operation_get_state, pa_operation_unref, pa_proplist_free,
+    pa_proplist_new, pa_proplist_sets, pa_server_info, pa_stream_connect_playback,
+    pa_stream_new_with_proplist, pa_stream_set_underflow_callback, pa_stream_set_write_callback,
+    pa_threaded_mainloop_accept, pa_threaded_mainloop_free, pa_threaded_mainloop_get_api,
+    pa_threaded_mainloop_lock, pa_threaded_mainloop_new, pa_threaded_mainloop_signal,
+    pa_threaded_mainloop_start, pa_threaded_mainloop_stop, pa_threaded_mainloop_unlock,
+    pa_threaded_mainloop_wait,
+};
+use crate::ffi::pulse_monitor_state::RawLock;
 use crate::pulse_context::{self as core, Host, Request};
 
-/// `int_fast32_t`: as wide as [`uint_fast32_t`], signed, on the same hosts
+/// `int_fast32_t`: as wide as `ffi::pulse_format::uint_fast32_t`, signed, on
+/// the same hosts.
 // `int_fast32_t` is `long` where glibc widens `uint_fast32_t` to 64 bits and
 // `int` everywhere else, so it follows the same list.
 #[cfg(any(
@@ -49,94 +68,50 @@ pub type int_fast32_t = i32;
 /// A `pa_*_cb_t`, forwarded untouched.
 pub type Callback = Option<unsafe extern "C" fn()>;
 
-/// `struct pulseaudio_default_output`, opaque here.
-pub type DefaultOutput = c_void;
+/// `struct pulseaudio_default_output`.
+#[derive(Default)]
+pub struct DefaultOutput {
+    name: Option<CString>,
+}
 
-unsafe extern "C" {
-    fn obs_pulse_refs() -> uint_fast32_t;
-    fn obs_pulse_set_refs(refs: uint_fast32_t);
-    fn obs_pulse_mainloop() -> *mut c_void;
-    fn obs_pulse_set_mainloop(mainloop: *mut c_void);
-    fn obs_pulse_context() -> *mut c_void;
-    fn obs_pulse_set_context(context: *mut c_void);
-    fn obs_pulse_set_failed_callback(callback: Callback);
-    fn obs_pulse_mutex_lock();
-    fn obs_pulse_mutex_unlock();
+/// `pulseaudio-wrapper.c`'s file statics. `LOCK` is `pulseaudio_mutex`; it
+/// orders every write of the others but the callback, which the mainloop
+/// thread reads without it.
+static LOCK: RawLock = RawLock::new();
+static REFS: AtomicU64 = AtomicU64::new(0);
+static MAINLOOP: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+static CONTEXT: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+static FAILED_CALLBACK: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
-    fn obs_pulse_mainloop_new() -> *mut c_void;
-    fn obs_pulse_mainloop_start(mainloop: *mut c_void);
-    fn obs_pulse_mainloop_stop(mainloop: *mut c_void);
-    fn obs_pulse_mainloop_free(mainloop: *mut c_void);
-    fn obs_pulse_mainloop_lock(mainloop: *mut c_void);
-    fn obs_pulse_mainloop_unlock(mainloop: *mut c_void);
-    fn obs_pulse_mainloop_wait(mainloop: *mut c_void);
-    fn obs_pulse_mainloop_signal(mainloop: *mut c_void, wait_for_accept: bool);
-    fn obs_pulse_mainloop_accept(mainloop: *mut c_void);
-    fn obs_pulse_mainloop_api(mainloop: *mut c_void) -> *mut c_void;
+/// `pulseaudio_context_state_changed()`, on the mainloop thread.
+unsafe extern "C" fn context_state_changed(context: *mut pa_context, _userdata: *mut c_void) {
+    // SAFETY: the context libpulse calls back for.
+    if unsafe { pa_context_get_state(context) } == PA_CONTEXT_FAILED {
+        let callback = FAILED_CALLBACK.load(Ordering::Acquire);
+        if !callback.is_null() {
+            // SAFETY: only `set_failed_callback` stores here, and only a
+            // `pulseaudio_context_failed_cb`, which takes no arguments.
+            unsafe { mem::transmute::<*mut c_void, unsafe extern "C" fn()>(callback)() };
+        }
+    }
+    pulseaudio_signal(0);
+}
 
-    fn obs_pulse_proplist_new() -> *mut c_void;
-    fn obs_pulse_proplist_set(proplist: *mut c_void, key: *const c_char, value: *const c_char);
-    fn obs_pulse_proplist_free(proplist: *mut c_void);
-
-    fn obs_pulse_context_new(
-        api: *mut c_void,
-        name: *const c_char,
-        proplist: *mut c_void,
-    ) -> *mut c_void;
-    fn obs_pulse_context_set_state_callback(context: *mut c_void);
-    fn obs_pulse_context_connect(context: *mut c_void);
-    fn obs_pulse_context_state(context: *mut c_void) -> u32;
-    fn obs_pulse_context_disconnect(context: *mut c_void);
-    fn obs_pulse_context_unref(context: *mut c_void);
-    fn obs_pulse_context_set_subscribe_callback(
-        context: *mut c_void,
-        callback: Callback,
-        userdata: *mut c_void,
-    );
-    fn obs_pulse_context_subscribe_sinks(context: *mut c_void, mask: u32) -> *mut c_void;
-
-    fn obs_pulse_operation_start(
-        context: *mut c_void,
-        request: c_int,
-        name: *const c_char,
-        callback: Callback,
-        userdata: *mut c_void,
-    ) -> *mut c_void;
-    fn obs_pulse_operation_state(operation: *mut c_void) -> u32;
-    fn obs_pulse_operation_unref(operation: *mut c_void);
-
-    fn obs_pulse_stream_new(
-        context: *mut c_void,
-        name: *const c_char,
-        spec: *const c_void,
-        map: *const c_void,
-        proplist: *mut c_void,
-    ) -> *mut c_void;
-    fn obs_pulse_stream_connect_playback(
-        stream: *mut c_void,
-        device: *const c_char,
-        attr: *const c_void,
-        flags: c_uint,
-    ) -> int_fast32_t;
-    fn obs_pulse_stream_set_write_callback(
-        stream: *mut c_void,
-        callback: Callback,
-        userdata: *mut c_void,
-    );
-    fn obs_pulse_stream_set_underflow_callback(
-        stream: *mut c_void,
-        callback: Callback,
-        userdata: *mut c_void,
-    );
-
-    fn obs_pulse_default_output_new() -> *mut DefaultOutput;
-    fn obs_pulse_default_output_name(output: *mut DefaultOutput) -> *const c_char;
-    fn obs_pulse_default_output_free(output: *mut DefaultOutput);
-    fn obs_pulse_default_devices_callback() -> Callback;
-
-    fn obs_pulse_buffer_new(size: usize) -> *mut c_char;
-    fn obs_pulse_buffer_write(buffer: *mut c_char, bytes: *const c_void, size: usize);
-    fn obs_pulse_buffer_free(buffer: *mut c_char);
+/// `pulseaudio_default_devices()`, on the mainloop thread.
+unsafe extern "C" fn default_devices(
+    _context: *mut c_void,
+    info: *const pa_server_info,
+    userdata: *mut c_void,
+) {
+    // SAFETY: the info libpulse lends to this call, or NULL when the query
+    // failed, which the C dereferences.
+    let name = unsafe { info.as_ref() }.map_or(ptr::null(), |info| info.default_sink_name);
+    // SAFETY: the output `get_default_id()` waits with, which only this call
+    // touches until it signals.
+    let output = unsafe { &mut *userdata.cast::<DefaultOutput>() };
+    // SAFETY: a NUL-terminated string of the info, or NULL.
+    output.name = unsafe { cstr(name) }.map(CStr::to_owned);
+    pulseaudio_signal(0);
 }
 
 /// The bytes of a NUL-terminated string, or `None` for NULL.
@@ -161,8 +136,7 @@ fn fast32(ret: i64) -> int_fast32_t {
     ret
 }
 
-/// The C side of the wrapper: its five statics and every `pa_*` call, through
-/// the private adapters. Nothing here holds state; the adapter does.
+/// The wrapper on libpulse. It holds nothing: the statics do.
 struct Core;
 
 /// A NUL-terminated string as a `&CStr`, or `None` for NULL.
@@ -196,121 +170,108 @@ impl Host for Core {
     type Buffer = *mut c_char;
 
     fn refs(&mut self) -> u64 {
-        // A no-op where uint_fast32_t is already 64 bits.
-        #[allow(clippy::useless_conversion)]
-        let refs = u64::from(unsafe { obs_pulse_refs() });
-        refs
+        REFS.load(Ordering::Relaxed)
     }
 
     fn set_refs(&mut self, refs: u64) {
-        // The core wraps at zero itself; the adapter truncates like the C.
-        #[allow(clippy::unnecessary_cast)]
-        let refs = refs as uint_fast32_t;
-        // SAFETY: the static is this thread's, under pulseaudio_mutex.
-        unsafe { obs_pulse_set_refs(refs) };
+        REFS.store(refs, Ordering::Relaxed);
     }
 
     fn mainloop(&mut self) -> Option<*mut c_void> {
-        // SAFETY: read under pulseaudio_mutex.
-        let mainloop = unsafe { obs_pulse_mainloop() };
+        let mainloop = MAINLOOP.load(Ordering::Acquire);
         (!mainloop.is_null()).then_some(mainloop)
     }
 
     fn set_mainloop(&mut self, mainloop: Option<*mut c_void>) {
-        // SAFETY: written under pulseaudio_mutex.
-        unsafe { obs_pulse_set_mainloop(mainloop.unwrap_or(ptr::null_mut())) };
+        MAINLOOP.store(mainloop.unwrap_or(ptr::null_mut()), Ordering::Release);
     }
 
     fn context(&mut self) -> Option<*mut c_void> {
-        // SAFETY: read under pulseaudio_mutex.
-        let context = unsafe { obs_pulse_context() };
+        let context = CONTEXT.load(Ordering::Acquire);
         (!context.is_null()).then_some(context)
     }
 
     fn set_context(&mut self, context: Option<*mut c_void>) {
-        // SAFETY: written under pulseaudio_mutex.
-        unsafe { obs_pulse_set_context(context.unwrap_or(ptr::null_mut())) };
+        CONTEXT.store(context.unwrap_or(ptr::null_mut()), Ordering::Release);
     }
 
     fn set_failed_callback(&mut self, callback: Option<Self::FailedCallback>) {
-        // SAFETY: one atomic release store, as in C.
-        unsafe { obs_pulse_set_failed_callback(callback) };
+        let callback = callback.map_or(ptr::null_mut(), |callback| callback as *mut c_void);
+        FAILED_CALLBACK.store(callback, Ordering::Release);
     }
 
     fn mutex_lock(&mut self) {
-        // SAFETY: every caller pairs this with `mutex_unlock`.
-        unsafe { obs_pulse_mutex_lock() };
+        LOCK.lock();
     }
 
     fn mutex_unlock(&mut self) {
-        // SAFETY: held by `mutex_lock` on this thread.
-        unsafe { obs_pulse_mutex_unlock() };
+        LOCK.unlock();
     }
 
     fn mainloop_new(&mut self) -> Option<*mut c_void> {
         // SAFETY: a fresh mainloop, owned by the caller.
-        let mainloop = unsafe { obs_pulse_mainloop_new() };
+        let mainloop = unsafe { pa_threaded_mainloop_new() };
         (!mainloop.is_null()).then_some(mainloop)
     }
 
     fn mainloop_start(&mut self, mainloop: *mut c_void) {
         // SAFETY: a mainloop from `mainloop_new`, not started yet.
-        unsafe { obs_pulse_mainloop_start(mainloop) };
+        unsafe { pa_threaded_mainloop_start(mainloop) };
     }
 
     fn mainloop_stop(&mut self, mainloop: *mut c_void) {
         // SAFETY: a started mainloop.
-        unsafe { obs_pulse_mainloop_stop(mainloop) };
+        unsafe { pa_threaded_mainloop_stop(mainloop) };
     }
 
     fn mainloop_free(&mut self, mainloop: *mut c_void) {
         // SAFETY: a stopped mainloop, freed once.
-        unsafe { obs_pulse_mainloop_free(mainloop) };
+        unsafe { pa_threaded_mainloop_free(mainloop) };
     }
 
     fn mainloop_lock(&mut self, mainloop: *mut c_void) {
         // SAFETY: a live mainloop.
-        unsafe { obs_pulse_mainloop_lock(mainloop) };
+        unsafe { pa_threaded_mainloop_lock(mainloop) };
     }
 
     fn mainloop_unlock(&mut self, mainloop: *mut c_void) {
         // SAFETY: locked by this thread.
-        unsafe { obs_pulse_mainloop_unlock(mainloop) };
+        unsafe { pa_threaded_mainloop_unlock(mainloop) };
     }
 
     fn mainloop_wait(&mut self, mainloop: *mut c_void) {
         // SAFETY: called with the mainloop lock held, as in C.
-        unsafe { obs_pulse_mainloop_wait(mainloop) };
+        unsafe { pa_threaded_mainloop_wait(mainloop) };
     }
 
     fn mainloop_signal(&mut self, mainloop: *mut c_void, wait_for_accept: bool) {
         // SAFETY: from the mainloop thread or with the lock held.
-        unsafe { obs_pulse_mainloop_signal(mainloop, wait_for_accept) };
+        unsafe { pa_threaded_mainloop_signal(mainloop, c_int::from(wait_for_accept)) };
     }
 
     fn mainloop_accept(&mut self, mainloop: *mut c_void) {
         // SAFETY: after `mainloop_signal(true)`.
-        unsafe { obs_pulse_mainloop_accept(mainloop) };
+        unsafe { pa_threaded_mainloop_accept(mainloop) };
     }
 
     fn mainloop_api(&mut self, mainloop: *mut c_void) -> *mut c_void {
         // SAFETY: a live mainloop; the api lives as long as it does.
-        unsafe { obs_pulse_mainloop_api(mainloop) }
+        unsafe { pa_threaded_mainloop_get_api(mainloop) }
     }
 
     fn proplist_new(&mut self) -> *mut c_void {
         // SAFETY: a fresh proplist, freed by `proplist_free`.
-        unsafe { obs_pulse_proplist_new() }
+        unsafe { pa_proplist_new() }
     }
 
     fn proplist_set(&mut self, proplist: *mut c_void, key: &CStr, value: &CStr) {
         // SAFETY: both strings are NUL-terminated; libpulse copies them.
-        unsafe { obs_pulse_proplist_set(proplist, key.as_ptr(), value.as_ptr()) };
+        unsafe { pa_proplist_sets(proplist, key.as_ptr(), value.as_ptr()) };
     }
 
     fn proplist_free(&mut self, proplist: *mut c_void) {
         // SAFETY: freed once, after use.
-        unsafe { obs_pulse_proplist_free(proplist) };
+        unsafe { pa_proplist_free(proplist) };
     }
 
     fn context_new(
@@ -320,33 +281,48 @@ impl Host for Core {
         proplist: *mut c_void,
     ) -> Option<*mut c_void> {
         // SAFETY: a live api and proplist; the context is freed by `context_unref`.
-        let context = unsafe { obs_pulse_context_new(api, name.as_ptr(), proplist) };
-        (!context.is_null()).then_some(context)
+        let context = unsafe { pa_context_new_with_proplist(api, name.as_ptr(), proplist) };
+        (!context.is_null()).then_some(context.cast())
     }
 
     fn context_set_state_callback(&mut self, context: *mut c_void) {
         // SAFETY: an unreferenced context of ours.
-        unsafe { obs_pulse_context_set_state_callback(context) };
+        unsafe {
+            pa_context_set_state_callback(
+                context.cast(),
+                Some(context_state_changed),
+                ptr::null_mut(),
+            )
+        };
     }
 
     fn context_connect(&mut self, context: *mut c_void) {
         // SAFETY: an unreferenced context of ours.
-        unsafe { obs_pulse_context_connect(context) };
+        unsafe {
+            pa_context_connect(
+                context.cast(),
+                ptr::null(),
+                PA_CONTEXT_NOAUTOSPAWN,
+                ptr::null(),
+            )
+        };
     }
 
     fn context_state(&mut self, context: *mut c_void) -> u32 {
         // SAFETY: a live context; the state is a snapshot.
-        unsafe { obs_pulse_context_state(context) }
+        let state = unsafe { pa_context_get_state(context.cast()) };
+        // Every state is a small positive number.
+        u32::try_from(state).unwrap_or(crate::pulse_monitor::CONTEXT_FAILED)
     }
 
     fn context_disconnect(&mut self, context: *mut c_void) {
         // SAFETY: a connected context of ours.
-        unsafe { obs_pulse_context_disconnect(context) };
+        unsafe { pa_context_disconnect(context.cast()) };
     }
 
     fn context_unref(&mut self, context: *mut c_void) {
         // SAFETY: a context of ours, unreferenced once.
-        unsafe { obs_pulse_context_unref(context) };
+        unsafe { pa_context_unref(context.cast()) };
     }
 
     fn context_set_subscribe_callback(
@@ -356,13 +332,14 @@ impl Host for Core {
         userdata: *mut c_void,
     ) {
         // SAFETY: the context is live and holds no lock here but the mainloop's.
-        unsafe { obs_pulse_context_set_subscribe_callback(context, callback, userdata) };
+        unsafe { pa_context_set_subscribe_callback(context.cast(), callback, userdata) };
     }
 
     fn context_subscribe_sinks(&mut self, context: *mut c_void, mask: u32) -> Option<*mut c_void> {
         // SAFETY: a ready context; the operation is unreferenced by the core.
-        let operation = unsafe { obs_pulse_context_subscribe_sinks(context, mask) };
-        (!operation.is_null()).then_some(operation)
+        let operation =
+            unsafe { pa_context_subscribe(context.cast(), mask, None, ptr::null_mut()) };
+        (!operation.is_null()).then_some(operation.cast())
     }
 
     fn operation_start(
@@ -373,29 +350,38 @@ impl Host for Core {
         callback: Callback,
         userdata: *mut c_void,
     ) -> Option<*mut c_void> {
-        let request = match request {
-            Request::SourceInfoList => 0,
-            Request::SourceInfo => 1,
-            Request::SinkInfoList => 2,
-            Request::SinkInfo => 3,
-            Request::ServerInfo => 4,
-        };
+        let context = context.cast();
         let name = name.map_or(ptr::null(), CStr::as_ptr);
-        // SAFETY: a ready context, free of locks here, and the userdata the
-        // callback was registered with.
-        let operation =
-            unsafe { obs_pulse_operation_start(context, request, name, callback, userdata) };
-        (!operation.is_null()).then_some(operation)
+        // SAFETY: a ready context, and the userdata its caller gave with the
+        // callback of this very request.
+        let operation = unsafe {
+            match request {
+                Request::SourceInfoList => {
+                    pa_context_get_source_info_list(context, callback, userdata)
+                }
+                Request::SourceInfo => {
+                    pa_context_get_source_info_by_name(context, name, callback, userdata)
+                }
+                Request::SinkInfoList => pa_context_get_sink_info_list(context, callback, userdata),
+                Request::SinkInfo => {
+                    pa_context_get_sink_info_by_name(context, name, callback, userdata)
+                }
+                Request::ServerInfo => pa_context_get_server_info(context, callback, userdata),
+            }
+        };
+        (!operation.is_null()).then_some(operation.cast())
     }
 
     fn operation_state(&mut self, operation: *mut c_void) -> u32 {
         // SAFETY: a started operation, not unreferenced yet.
-        unsafe { obs_pulse_operation_state(operation) }
+        let state = unsafe { pa_operation_get_state(operation.cast()) };
+        // Never negative; anything else than running ends the wait.
+        u32::try_from(state).unwrap_or(u32::MAX)
     }
 
     fn operation_unref(&mut self, operation: *mut c_void) {
         // SAFETY: a started operation, unreferenced once.
-        unsafe { obs_pulse_operation_unref(operation) };
+        unsafe { pa_operation_unref(operation.cast()) };
     }
 
     fn stream_new(
@@ -408,8 +394,9 @@ impl Host for Core {
     ) -> Option<*mut c_void> {
         let name = name.map_or(ptr::null(), CStr::as_ptr);
         // SAFETY: a ready context and the caller's sample spec and channel map.
-        let stream = unsafe { obs_pulse_stream_new(context, name, spec, map, proplist) };
-        (!stream.is_null()).then_some(stream)
+        let stream =
+            unsafe { pa_stream_new_with_proplist(context.cast(), name, spec, map, proplist) };
+        (!stream.is_null()).then_some(stream.cast())
     }
 
     fn stream_connect_playback(
@@ -420,12 +407,18 @@ impl Host for Core {
         flags: u32,
     ) -> i64 {
         let device = device.map_or(ptr::null(), CStr::as_ptr);
-        // SAFETY: a stream from `stream_new`, connected once.
-        // A no-op where int_fast32_t is already 64 bits.
-        #[allow(clippy::useless_conversion)]
-        let ret =
-            i64::from(unsafe { obs_pulse_stream_connect_playback(stream, device, attr, flags) });
-        ret
+        // SAFETY: a stream from `stream_new`, connected once, with neither a
+        // volume nor a stream to follow.
+        i64::from(unsafe {
+            pa_stream_connect_playback(
+                stream.cast(),
+                device,
+                attr,
+                flags,
+                ptr::null(),
+                ptr::null_mut(),
+            )
+        })
     }
 
     fn stream_set_write_callback(
@@ -435,7 +428,7 @@ impl Host for Core {
         userdata: *mut c_void,
     ) {
         // SAFETY: a connected stream; the callback runs on the mainloop thread.
-        unsafe { obs_pulse_stream_set_write_callback(stream, callback, userdata) };
+        unsafe { pa_stream_set_write_callback(stream.cast(), callback, userdata) };
     }
 
     fn stream_set_underflow_callback(
@@ -445,25 +438,21 @@ impl Host for Core {
         userdata: *mut c_void,
     ) {
         // SAFETY: a connected stream; the callback runs on the mainloop thread.
-        unsafe { obs_pulse_stream_set_underflow_callback(stream, callback, userdata) };
+        unsafe { pa_stream_set_underflow_callback(stream.cast(), callback, userdata) };
     }
 
     fn default_output_new(&mut self) -> Option<*mut DefaultOutput> {
-        // SAFETY: a zeroed `struct pulseaudio_default_output`, freed by
-        // `default_output_free`.
-        let output = unsafe { obs_pulse_default_output_new() };
-        (!output.is_null()).then_some(output)
+        Some(Box::into_raw(Box::default()))
     }
 
     fn default_output_name(&mut self, output: *mut DefaultOutput) -> Option<&[u8]> {
-        // SAFETY: `output` is live and its name, when set, is a `bstrdup()` it
-        // keeps until it is freed.
-        unsafe { c_str(obs_pulse_default_output_name(output)) }
+        // SAFETY: `output` is live, and answered before the query returned.
+        unsafe { &*output }.name.as_deref().map(CStr::to_bytes)
     }
 
     fn default_output_free(&mut self, output: *mut DefaultOutput) {
         // SAFETY: an output of ours, freed once.
-        unsafe { obs_pulse_default_output_free(output) };
+        drop(unsafe { Box::from_raw(output) });
     }
 
     fn default_output_userdata(&mut self, output: *mut DefaultOutput) -> *mut c_void {
@@ -472,19 +461,26 @@ impl Host for Core {
     }
 
     fn default_devices_callback(&mut self) -> Callback {
-        // SAFETY: a static C thunk; its address outlives the operation.
-        unsafe { obs_pulse_default_devices_callback() }
+        type InfoCallback = unsafe extern "C" fn(*mut c_void, *const pa_server_info, *mut c_void);
+        // SAFETY: the server info query hands it to libpulse, which calls it
+        // as the `pa_server_info_cb_t` it is.
+        Some(unsafe { mem::transmute::<InfoCallback, unsafe extern "C" fn()>(default_devices) })
     }
 
     fn buffer_new(&mut self, size: usize) -> Option<*mut c_char> {
-        // SAFETY: a zeroed `bzalloc()` buffer, released by `buffer_free`.
-        let buffer = unsafe { obs_pulse_buffer_new(size) };
-        (!buffer.is_null()).then_some(buffer)
+        // SAFETY: a bmem allocation, which C callers release with `bfree()`.
+        let buffer = unsafe { bmalloc(size) }.cast::<c_char>();
+        if buffer.is_null() {
+            return None;
+        }
+        // SAFETY: `size` bytes of our own, as `bzalloc()` leaves them.
+        unsafe { ptr::write_bytes(buffer, 0, size) };
+        Some(buffer)
     }
 
     fn buffer_write(&mut self, buffer: *mut c_char, bytes: &[u8]) {
         // SAFETY: `buffer` was made with `size >= bytes.len()` by the core.
-        unsafe { obs_pulse_buffer_write(buffer, bytes.as_ptr().cast(), bytes.len()) };
+        unsafe { ptr::copy_nonoverlapping(bytes.as_ptr().cast(), buffer, bytes.len()) };
     }
 
     fn buffer_read(&mut self, buffer: *mut c_char) -> &[u8] {
@@ -494,7 +490,7 @@ impl Host for Core {
 
     fn buffer_free(&mut self, buffer: *mut c_char) {
         // SAFETY: a buffer of ours, freed once.
-        unsafe { obs_pulse_buffer_free(buffer) };
+        unsafe { bfree(buffer.cast()) };
     }
 }
 

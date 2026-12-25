@@ -1,9 +1,7 @@
 /* Test-only stand-in for libpulse, for the pulseaudio-wrapper oracle
  * (oracle/pulse_wrapper.c, the original C with its functions renamed to
- * oracle_*) and for the Rust port's adapter (oracle/pulse_wrapper_adapter.c,
- * the live pulseaudio-wrapper-fields.c.h over the same stand-in): the calls
- * of both go through this one fake server, so Tier 3 compares what they ask
- * it to do.
+ * oracle_*) and for the Rust port: the calls of both go through this one fake
+ * server, so Tier 3 compares what they ask it to do.
  *
  * Every call appends a line to the trace (oracle/pulse_wrapper_shim.h), the
  * knobs decide the failures, and a script decides the states

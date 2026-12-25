@@ -8,6 +8,10 @@
       }
     },
     "linux": {
+      "accessor": {
+        "files": -1,
+        "lines": -272
+      },
       "other": {
         "files": -1,
         "lines": -771
