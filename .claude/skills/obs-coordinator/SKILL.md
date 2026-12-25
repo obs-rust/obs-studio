@@ -36,10 +36,11 @@ and report each repo in §5.
 During triage, identify compatible work using the
 [shared November 2026 batching defaults](../../../docs/rust-port/coordination.md#4-pull-requests):
 five low-risk tasks, such as related classification changes, or three related
-feature changes. Keep separate features in separate PRs. Suggest batches of
+feature changes. Start separate features as separate PRs. Suggest batches of
 bug fixes for the same platform; use relationship, risk and reviewability
 for other bugs. Help workers coordinate around existing claims; workers
-claim, assemble and validate each batch. Preserve per-issue traceability,
+claim, assemble and validate a batch of new work. Finished PRs that wait for
+the queue are yours to combine (§1a). Preserve per-issue traceability,
 focused validation, review and revert boundaries, and split when needed.
 Review and queue the resulting PRs through the steps below.
 
@@ -65,6 +66,116 @@ the gate. Never merge around the queue, not even with `--admin`: the
 maintainer bypass in [coordination.md](../../../docs/rust-port/coordination.md)
 §8 belongs to the maintainer, or to a worker the maintainer explicitly
 authorizes.
+
+## 1a. Stack similar PRs when the queue falls behind
+
+The queue tests three PRs at the same time, and each one costs a full run. When
+**more than three PRs wait behind the ones being tested**, combine similar
+waiting PRs into one PR, a *stack* of **three to five**, and queue that. Do this
+every tick until the backlog is gone. Two are not enough: a waiting PR has
+passed its own CI and needs one more run, while a stack needs two, its own CI
+and the queue. Stack two only when they conflict with each other, because the
+second would be ejected and need both runs again. The mechanics come from the
+`clud-pr-stack` skill; the rules here win where they differ.
+
+**Which PRs.** Every one of them:
+
+- is ready for review, mergeable, and has a review with no open request for changes;
+- has passed its own PR CI at its current head;
+- is similar to the others: same crate, plugin, area or CI lane. PRs that
+  would eject each other over `docs/features.md`, `rust/README.md` or a
+  count are the best candidates (`git merge-tree --write-tree <A> <B>` shows
+  the conflicts). Never add unrelated work to reach five;
+- is not already being tested in the queue (`AWAITING_CHECKS`): taking it out
+  cancels the runs behind it. Take only `QUEUED` entries and PRs not queued yet;
+- carries no `claude-pr-steward-*` label, and is not the base of another PR.
+
+**These go alone:** `size:L` or larger, a fix for a broken master, release and
+version changes, security fixes, signing or CI trust changes, and a new
+contributor's first PR (GitHub then shows it as merged). A fork PR joins only
+after you have read its whole diff, because on our branch its code runs as ours.
+
+**Build it.**
+
+1. Take a lease on each PR (`take enqueue <repo> <N>`). Write down each number,
+   author and head SHA.
+2. Leave the PRs in the queue while you build. In a clean checkout, `git switch -c stack/<area>-<topic> origin/master`.
+   Apply the PRs in order, dependencies first, with
+   `git cherry-pick <merge base>..<head SHA>`. Keep the RED and GREEN commits
+   and their authors: never squash them or commit them as yourself.
+3. Resolve list conflicts by keeping both sides. If two PRs conflict in code,
+   leave the later one out; it goes in the next stack.
+4. Run the focused tests of every PR on the combined tree, then `./push`. The
+   evidence of the single PRs does not cover the combination.
+5. Open it as a draft. Title: `stack(<area>): <what they share> (#A, #B, ...)`. The body has a table
+   (order, PR, author, issue, head SHA) and, **each on its own line**,
+   `Closes #<PR>` for every PR and `Fixes #N` or `Refs #N` as that PR had it.
+6. When the stack's CI is green, keep the PRs from landing twice. One that
+   merged in the meantime drops out: rebase the stack. For the others, turn
+   auto-merge off (`gh pr merge <N> --disable-auto`), and take a queued one out
+   of the queue with its node ID (`gh pr view <N> --json id`), unless it is
+   being tested by then; in that case wait for it:
+
+   ```sh
+   uv run --no-project --script ci/gh_graphql.py -f query='mutation{dequeuePullRequest(input:{id:"<PR node id>"}){clientMutationId}}'
+   ```
+
+7. Comment on each PR: which stack it is in, that its author keeps the credit,
+   and that GitHub will show it as closed, not merged.
+8. Mark the stack ready and `gh pr merge <stack> --auto`. It takes its normal
+   place: no jump to the front (only §1b stacks do that), no `--admin`.
+
+**Credit is not optional.** The leaderboard reads the `Closes #<PR>` lines and
+counts each PR for its own author (`tools/leaderboard/generate.py`,
+`ci/test_leaderboard_stacks.py`). After the merge, check that the squash commit
+names every author; if one is missing, say so in the report and thank them by
+name on their PR.
+
+**Rebase only when needed:** the stack conflicts with master, or it failed on
+something a later merge fixed. Then `git rebase origin/master`, run the focused
+tests again and `./push`. If a PR in it got new commits, build the stack again
+from the new head. Compare the head SHAs once more right before you queue it.
+
+**When it fails,** find the PR that caused it. Take that one out, comment the
+log line for its author, build the stack again without it and remove its
+`Closes` and `Fixes` lines. After a second failure, dissolve the stack: queue
+the PRs one by one again, so that no good PR waits for a bad one.
+
+**After the merge,** check that every PR and every fixed issue is closed; close
+a leftover PR with `Landed in #<stack>.` and release the leases. Revert one
+change with a PR that reverts only that PR's part.
+
+## 1b. Low-risk bug fixes go first, together
+
+Maintainer policy (2026-12-24): low-risk bug fixes have priority. Deliver them
+together in one stack whenever possible, at the **front** of the merge queue.
+Fixes for flaky CI come before all others, because every later run gains from them.
+
+**Low risk** means a small bug fix with a test or other proof that it works,
+reviewed, and easy to revert alone. It does not change the public C API or ABI,
+a protocol, a saved file format, signing, releases or who CI trusts, and it is
+not a port or a refactor. When in doubt, it is not low risk.
+
+Build the stack as in §1a, with these differences:
+
+- The fixes need not be similar, there is no limit of five, and two are enough.
+  Do not wait for the queue to fall behind.
+- A fix may join before its own CI is green when machines are short: the
+  stack's CI then covers it. It still needs its review.
+- Order the commits with the flaky-CI fixes first.
+- When the stack's CI is green, put it at the front:
+
+  ```sh
+  uv run --no-project --script ci/gh_graphql.py -f query='mutation{enqueuePullRequest(input:{pullRequestId:"<node id>",jump:true}){mergeQueueEntry{position}}}'
+  ```
+
+- A jump restarts the runs behind it. If the front run has only its last jobs
+  left, let it land first. Say in the report which runs the jump restarted.
+- One fix that cannot join a stack, or a single flaky-CI fix, may go to the
+  front alone.
+
+A failing fix comes out as in §1a, and the rest go on without it. Never use
+`--admin`. Apart from these fixes, only a fix for a broken master goes to the front.
 
 ## 2. Unstick PRs
 
@@ -321,8 +432,8 @@ a rejected comment again, delete its line and run `collect --all`.
 
 ## 5. Report
 
-End each tick with a short list of what you did (queued, rebased, re-ran,
-answered, closed) and of what needs the maintainer, such as a code
+End each tick with a short list of what you did (queued, stacked, rebased,
+re-ran, answered, closed) and of what needs the maintainer, such as a code
 conflict, a policy question, or a real failure the author hasn't picked up. Say
 "quiet" only when §1 to §4 all came up empty.
 
@@ -444,6 +555,7 @@ the tier.
 - Claim, port or take over an issue or another person's fix.
 - Merge outside the merge queue, or with checks failing.
 - Push to someone else's branch for anything other than a rebase, a ledger
-  conflict, or a mechanical fixup (§2).
+  conflict, or a mechanical fixup (§2). A stack (§1a) is your own branch.
+- Land someone's work in a stack without its `Closes #<PR>` line and author.
 - Open new issues for problems you notice. Report them to the maintainer.
   Filing a follow-up that someone already agreed to (§4) is allowed.
