@@ -92,6 +92,8 @@ static DXGI_FORMAT d3d9_to_dxgi_format(D3DFORMAT format)
 		return DXGI_FORMAT_B8G8R8A8_UNORM;
 	case D3DFMT_X8R8G8B8:
 		return DXGI_FORMAT_B8G8R8X8_UNORM;
+	default:
+		break;
 	}
 
 	return DXGI_FORMAT_UNKNOWN;
