@@ -438,7 +438,7 @@ bool hook_d3d12(void)
 	DetourTransactionBegin();
 
 	RealExecuteCommandLists = execute_command_lists_addr;
-	DetourAttach(&(PVOID &)RealExecuteCommandLists, hook_execute_command_lists);
+	DetourAttach(&(PVOID &)RealExecuteCommandLists, (PVOID)hook_execute_command_lists);
 
 	const LONG error = DetourTransactionCommit();
 	const bool success = error == NO_ERROR;
