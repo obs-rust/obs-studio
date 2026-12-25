@@ -760,6 +760,26 @@ if(_host STREQUAL WINDOWS)
     DEFINES PSAPI_VERSION=2
   )
   _obs_cross_conversion_ratchet(frontend-windows-cross)
+  # The frontend's C group: the DLL blocklist, with Detours from the prebuilt.
+  _obs_cross_plugin(frontend-windows-c-cross DIR frontend SOURCES build/frontend.windows-c+.h.c INCLUDES .)
+  _obs_cross_conversion_ratchet(frontend-windows-c-cross)
+  # libobs-winrt's unity group (BUILD.md).
+  _obs_cross_plugin(
+    libobs-winrt-cross
+    DIR libobs-winrt
+    SOURCES build/winrt.core+.hpp.cpp
+    INCLUDES libobs/util/windows
+    DEFINES _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+  )
+  _obs_cross_conversion_ratchet(libobs-winrt-cross)
+  # obs-filters' noise suppression, with both prebuilt libraries' headers.
+  _obs_cross_plugin(
+    obs-filters-noise-suppress-cross
+    DIR plugins/obs-filters
+    SOURCES build/obs-filters.noise-suppress+.h.c
+    DEFINES LIBSPEEXDSP_ENABLED LIBRNNOISE_ENABLED HAS_NOISEREDUCTION
+  )
+  _obs_cross_conversion_ratchet(obs-filters-noise-suppress-cross)
   # obs-text's unity group (BUILD.md).
   _obs_cross_plugin(obs-text-cross DIR plugins/obs-text SOURCES build/obs-text.windows+.hpp.cpp)
   _obs_cross_conversion_ratchet(obs-text-cross)
