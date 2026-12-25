@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_native_child_position": {
+      "sources": [
+        "frontend/tests/test_native_child_position.cpp"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_QT6_WIDGETS"
+        ]
+      },
+      "cpp_standard": "17",
+      "libraries": [
+        "Qt6::Widgets"
+      ],
+      "watch_inputs": [
+        "frontend/utility/NativeChildPosition.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_native_child_position": {
+      "target": "test_native_child_position",
+      "suite": "qt",
+      "timeout_seconds": 120,
+      "qt_runtime": "Qt6::Core"
+    }
+  }
+}

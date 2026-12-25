@@ -482,7 +482,7 @@ void OBSBasic::InitPortraitCanvasDock()
 	portraitPreview = new OBSBasicPreview(container);
 	portraitPreview->setObjectName(QStringLiteral("portraitPreview"));
 	portraitPreview->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-	portraitPreview->setMinimumSize(180, 240);
+	portraitPreview->setMinimumSize(180, 120);
 	portraitPreview->setMouseTracking(true);
 	portraitPreview->setContextMenuPolicy(Qt::CustomContextMenu);
 	portraitPreview->SetCanvasTarget(
@@ -535,25 +535,31 @@ void OBSBasic::InitPortraitCanvasDock()
 	outputRow->addWidget(portraitSettingsButton);
 	layout->addLayout(outputRow);
 
-	portraitEnableCheck = new QCheckBox(QTStr("Basic.PortraitCanvas.Enable"), container);
+	/* The settings below the buttons scroll when the dock is low (#7665). */
+	QWidget *controls = new QWidget(container);
+	QVBoxLayout *controlsLayout = new QVBoxLayout(controls);
+	controlsLayout->setContentsMargins(0, 0, 0, 0);
+	controlsLayout->setSpacing(6);
+
+	portraitEnableCheck = new QCheckBox(QTStr("Basic.PortraitCanvas.Enable"), controls);
 	connect(portraitEnableCheck.data(), &QCheckBox::toggled, this,
 		[this](bool checked) { SetPortraitCanvasEnabled(checked); });
-	layout->addWidget(portraitEnableCheck);
+	controlsLayout->addWidget(portraitEnableCheck);
 
-	portraitRecordWithStreamCheck = new QCheckBox(QTStr("Basic.PortraitCanvas.RecordWithMainStream"), container);
+	portraitRecordWithStreamCheck = new QCheckBox(QTStr("Basic.PortraitCanvas.RecordWithMainStream"), controls);
 	connect(portraitRecordWithStreamCheck.data(), &QCheckBox::toggled, this,
 		[this](bool checked) { SetPortraitRecordWithMainStream(checked); });
-	layout->addWidget(portraitRecordWithStreamCheck);
+	controlsLayout->addWidget(portraitRecordWithStreamCheck);
 
-	portraitRecordWithRecordCheck = new QCheckBox(QTStr("Basic.PortraitCanvas.RecordWithMainRecord"), container);
+	portraitRecordWithRecordCheck = new QCheckBox(QTStr("Basic.PortraitCanvas.RecordWithMainRecord"), controls);
 	connect(portraitRecordWithRecordCheck.data(), &QCheckBox::toggled, this,
 		[this](bool checked) { SetPortraitRecordWithMainRecord(checked); });
-	layout->addWidget(portraitRecordWithRecordCheck);
+	controlsLayout->addWidget(portraitRecordWithRecordCheck);
 
 	QHBoxLayout *modeRow = new QHBoxLayout();
 	modeRow->setContentsMargins(0, 0, 0, 0);
-	modeRow->addWidget(new QLabel(QTStr("Basic.PortraitCanvas.Mode"), container));
-	portraitModeCombo = new QComboBox(container);
+	modeRow->addWidget(new QLabel(QTStr("Basic.PortraitCanvas.Mode"), controls));
+	portraitModeCombo = new QComboBox(controls);
 	portraitModeCombo->setObjectName(QStringLiteral("portraitModeCombo"));
 	portraitModeCombo->addItem(QTStr("Basic.PortraitCanvas.ModeMirror"),
 				   static_cast<int>(CompanionCompositionMode::Mirror));
@@ -561,9 +567,9 @@ void OBSBasic::InitPortraitCanvasDock()
 				   static_cast<int>(CompanionCompositionMode::IndependentScenes));
 	ConnectPortraitComboSelection(portraitModeCombo, this, true);
 	modeRow->addWidget(portraitModeCombo, 1);
-	layout->addLayout(modeRow);
+	controlsLayout->addLayout(modeRow);
 
-	portraitMirrorControls = new QWidget(container);
+	portraitMirrorControls = new QWidget(controls);
 	QHBoxLayout *fitRow = new QHBoxLayout(portraitMirrorControls);
 	fitRow->setContentsMargins(0, 0, 0, 0);
 	fitRow->addWidget(new QLabel(QTStr("Basic.PortraitCanvas.Scaling"), portraitMirrorControls));
@@ -572,9 +578,9 @@ void OBSBasic::InitPortraitCanvasDock()
 	portraitFitCombo->addItem(QTStr("Basic.PortraitCanvas.ScaleFit"), static_cast<int>(PortraitFitMode::Fit));
 	ConnectPortraitComboSelection(portraitFitCombo, this, false);
 	fitRow->addWidget(portraitFitCombo, 1);
-	layout->addWidget(portraitMirrorControls);
+	controlsLayout->addWidget(portraitMirrorControls);
 
-	portraitIndependentWorkspace = new QWidget(container);
+	portraitIndependentWorkspace = new QWidget(controls);
 	portraitIndependentWorkspace->setObjectName(QStringLiteral("portraitIndependentWorkspace"));
 	QVBoxLayout *wsLayout = new QVBoxLayout(portraitIndependentWorkspace);
 	wsLayout->setContentsMargins(0, 2, 0, 0);
@@ -626,7 +632,9 @@ void OBSBasic::InitPortraitCanvasDock()
 	ConnectPortraitScenesSignals(this, portraitScenesList);
 
 	portraitIndependentWorkspace->hide();
-	layout->addWidget(portraitIndependentWorkspace);
+	controlsLayout->addWidget(portraitIndependentWorkspace);
+
+	layout->addWidget(new ShrinkableControls(controls, container));
 
 	portraitCanvasDock->setWidget(container);
 	HideWithDock(portraitCanvasDock, portraitPreview);
