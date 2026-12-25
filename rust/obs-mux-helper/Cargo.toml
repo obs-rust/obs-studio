@@ -1,0 +1,25 @@
+[package]
+autotests = false
+name = "obs-mux-helper"
+version = "0.1.0"
+description = "Rust port of the obs-ffmpeg-mux helper process (plugins/obs-ffmpeg/ffmpeg-mux); see rust/README.md"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Tests live in tests/mux_helper and run in the shared `obs-tests-core` binary.
+# The cases that run the built helper are in obs-studio-rust/tests/cli.
+[lints]
+workspace = true
+
+[lib]
+test = false
+
+[features]
+# The tsan pass only (#3507): calls libtsan, so a build with it links only with
+# -fsanitize=thread.
+tsan = []
+
+[dependencies]
+obs-mux-protocol = { path = "../obs-mux-protocol" }

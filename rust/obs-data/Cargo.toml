@@ -40,6 +40,7 @@ flate2 = { workspace = true, features = ["rust_backend"] }
 serde_json = { workspace = true, features = ["std"] }
 obs-linux-pipewire = { path = "../obs-linux-pipewire" }
 obs-missing-files = { path = "../obs-missing-files" }
+obs-mux-helper = { path = "../obs-mux-helper" }
 obs-mux-protocol = { path = "../obs-mux-protocol" }
 obs-output = { path = "../obs-output" }
 obs-outputs = { path = "../obs-outputs" }

@@ -1,6 +1,8 @@
 //! obs-studio-rust integration tests: cli (one module per former tests/*.rs file, #968).
 
 mod cli_json;
+#[cfg(feature = "bundled-native")]
+mod ffmpeg_mux_helper;
 mod ipv6;
 #[cfg(target_os = "linux")]
 #[path = "../../../obs-build/tests/locale_manifest_contract.rs"]
