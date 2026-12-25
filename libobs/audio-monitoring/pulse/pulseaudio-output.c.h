@@ -570,8 +570,9 @@ void audio_monitor_reset(struct audio_monitor *monitor)
 void audio_monitor_destroy(struct audio_monitor *monitor)
 {
 	if (monitor) {
-		audio_monitor_free(monitor);
-
+		/* Off the list first: the sink event queue and
+		 * obs_reset_audio_monitoring() reset every monitor on it, and
+		 * would open this one again while it is being freed (#7711). */
 		pulse_out_monitors_lock();
 		pulse_out_unregister_monitor(monitor);
 		bool last = pulse_out_last_monitor(pulse_out_monitor_count());
@@ -579,6 +580,8 @@ void audio_monitor_destroy(struct audio_monitor *monitor)
 		 * this must not lose its queue. */
 		os_task_queue_t *queue = last ? sink_events_take_queue() : NULL;
 		pulse_out_monitors_unlock();
+
+		audio_monitor_free(monitor);
 
 		if (last)
 			pulse_out_destroy_queue(queue);

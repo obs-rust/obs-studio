@@ -1082,8 +1082,9 @@ pub fn destroy<H: Host>(host: &mut H, monitor: Option<H::Monitor>) {
         return;
     };
 
-    free(host, monitor);
-
+    // Off the list first: the sink event queue and
+    // `obs_reset_audio_monitoring()` reset every monitor on it, and would open
+    // this one again while it is being freed (#7711).
     host.monitors_lock();
     host.unregister_monitor(monitor);
     let count = host.monitor_count();
@@ -1093,6 +1094,8 @@ pub fn destroy<H: Host>(host: &mut H, monitor: Option<H::Monitor>) {
         .last_monitor(count)
         .then(|| sink_events_take_queue(host));
     host.monitors_unlock();
+
+    free(host, monitor);
 
     if let Some(queue) = queue {
         host.destroy_queue(queue);
