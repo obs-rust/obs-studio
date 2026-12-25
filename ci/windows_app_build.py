@@ -19,6 +19,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import host_platform
+from macos_app_build import find_launcher
 
 ROOT = Path(__file__).resolve().parent.parent
 PRESET = "windows-cross-ci-x64"
@@ -32,11 +33,13 @@ def parse(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def steps(args: argparse.Namespace) -> list[list[str]]:
+def steps(args: argparse.Namespace, launcher: str | None = None) -> list[list[str]]:
     install = BUILD / "install"
     verify = ["uv", "run", "--no-project", str(ROOT / "ci" / "windows_app_verify.py"), "check", str(install)]
+    # Both values are given: CMake would keep the launcher of an earlier configure.
+    cache = ["-DENABLE_ZCCACHE=ON", f"-DOBS_ZCCACHE_LAUNCHER={launcher}"] if launcher else ["-DENABLE_ZCCACHE=OFF"]
     return [
-        ["cmake", "--preset", PRESET],
+        ["cmake", "--preset", PRESET, *cache],
         ["cmake", "--build", str(BUILD), "--parallel", str(args.jobs)],
         ["cmake", "--install", str(BUILD), "--prefix", str(install)],
         [*verify, "--build", str(BUILD), *(["--release"] if args.release else [])],
@@ -54,7 +57,8 @@ def main(argv: list[str]) -> int:
     if not host_platform.is_linux():
         print("windows_app_build.py cross builds on Linux; use the windows-x64 preset on Windows", file=sys.stderr)
         return 2
-    for step in steps(args):
+    launcher = None if os.environ.get("ZCCACHE_DISABLE") == "1" else find_launcher()
+    for step in steps(args, launcher):
         print("+", " ".join(step), flush=True)
         start = time.monotonic()
         code = subprocess.run(step, cwd=ROOT, env=environment(os.environ)).returncode
