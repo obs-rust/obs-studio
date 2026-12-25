@@ -11,6 +11,7 @@ defines (ci/platform_ifdef_ratchet.py).
 
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
@@ -444,6 +445,16 @@ class CiScopeTest(unittest.TestCase):
             for path in ("libobs/obs.c.h", "ci/cmocka_link_check.py", "ci/tier2_front_cache.py"):
                 with self.subTest(event=event, path=path):
                     self.assertTrue(scope([path], event=event).cmocka_link)
+
+    def test_the_cmocka_link_limit_leaves_room_on_a_slow_host(self):
+        """Three merge groups lost the mac-arm64 link to a 30 minute limit,
+        with no link error (#7755)."""
+        from test_windows_link_check import job_block
+
+        slowest_pass = 27  # of the 18 passing mac-arm64 runs of 2026-12-24
+        limit = re.search(r"^    timeout-minutes: (\d+)$", job_block("cmocka-link"), re.M)
+        assert limit is not None
+        self.assertGreaterEqual(int(limit.group(1)), slowest_pass * 1.5)
 
     def test_core_file_content_is_not_read(self):
         # Core files carry no platform defines (the ratchet lint enforces
