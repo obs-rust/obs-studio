@@ -28,6 +28,9 @@ is under gs_create (#6025).
 
 A test that a sanitizer killed, or that ended before cmocka was done, is a
 finding although its exit code is 0 (#7904).
+
+A non-zero exit of the app launch is a finding, unless it only repeats a
+report of the sanitizer (#7910).
 """
 
 import contextlib
@@ -80,6 +83,13 @@ Direct leak of 32 byte(s) in 1 object(s) allocated from:
     #0 0x784546d29bdf in malloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:67
     #1 0x7845463df163 in _RNvNtCsl2CA9roJFVj_10obs_source5frame9new_frame (/build/.sanitize/build-asan/libobs/libobs.so.30+0x3df163)
     #2 0x57103e5e6e8b in ffmpeg_source_activate /build/plugins/obs-ffmpeg/obs-ffmpeg-source.c.h:674
+
+"""
+ASAN_ERROR = """\
+=================================================================
+==1==ERROR: AddressSanitizer: heap-use-after-free on address 0x7bf1a8de0011 at pc 0x55d1 bp 0x7ffd sp 0x7ffd
+READ of size 1 at 0x7bf1a8de0011 thread T0
+    #0 0x55d1c1b2a1f4 in obs_canvas_insert_source /home/runner/work/obs-studio/obs-studio/libobs/obs-canvas.c.h:330
 
 """
 HEADER = "=================================================================\n==1==ERROR: LeakSanitizer: detected memory leaks\n\n"
@@ -189,7 +199,7 @@ CMOCKA_DONE = """\
 """
 
 
-def triage_run(*leaks, tool="asan", text=None, test="test_x", summary=None, log=None, app=None):
+def triage_run(*leaks, tool="asan", text=None, test="test_x", summary=None, log=None, app=None, app_exit=None):
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / tool
         (out / "tests").mkdir(parents=True)
@@ -199,7 +209,11 @@ def triage_run(*leaks, tool="asan", text=None, test="test_x", summary=None, log=
         if log is not None:
             (out / "tests" / f"{test}.log").write_text(log)
         if app is not None:
-            (out / f"{tool}.1").write_text(app)
+            # triage.py does not read the launch's asan.<pid> yet (#7911).
+            name = {"valgrind": "app.vg.log", "asan": "app.log"}.get(tool, f"{tool}.1")
+            (out / name).write_text(app)
+        if app_exit is not None:
+            (out / "app-exit.txt").write_text(app_exit + "\n")
         return subprocess.run(
             ["uv", "run", "--no-project", str(TRIAGE), str(out), "--fail-on-findings"],
             capture_output=True, text=True,
@@ -380,6 +394,61 @@ class DiedTest(unittest.TestCase):
         for code in ("1", "124", "255"):
             with self.subTest(code=code):
                 self.assert_one_finding(triage_run(tool="tsan", summary=f"test_x exit={code}\n"), f"test_x exited {code}")
+
+
+class AppLaunchExitTest(unittest.TestCase):
+    """A launch that failed without a sanitizer report had no finding (#7910)."""
+
+    def assert_findings(self, run, count, *messages):
+        self.assertEqual(run.returncode, 1 if count else 0, run.stdout)
+        if count:
+            self.assertIn(f": {count} finding{'s' if count > 1 else ''}::", run.stderr)
+        for message in messages:
+            self.assertIn(message, run.stderr)
+
+    def test_a_failed_launch_counts(self):
+        for tool in ("asan", "tsan", "valgrind"):
+            for line, text in (
+                ("app exit=1 (exited)", "app launch exited 1"),
+                ("app exit=139 (exited)", "app launch killed by SIGSEGV (exit 139)"),
+                ("app exit=-6 (closed)", "app launch killed by SIGABRT (exit -6)"),
+            ):
+                with self.subTest(tool=tool, line=line):
+                    self.assert_findings(triage_run(tool=tool, app_exit=line), 1, text)
+
+    def test_a_clean_launch_or_none_is_clean(self):
+        for line in ("app exit=0 (exited)", None):
+            with self.subTest(line=line):
+                self.assert_findings(triage_run(app_exit=line), 0)
+
+    def test_a_hang_counts_once(self):
+        run = triage_run(app_exit="app exit=-9 (killed)")
+        self.assert_findings(run, 1, "app launch hung (killed)")
+
+    def test_an_exit_code_that_repeats_a_report_counts_once(self):
+        """ASan exits 1 after a memory error, valgrind has its own code."""
+        self.assert_findings(triage_run(app=ASAN_ERROR, app_exit="app exit=1 (exited)"), 1, "heap-use-after-free")
+        self.assert_findings(triage_run(tool="valgrind", app=VG_STRMEM_FROM_OBS, app_exit="app exit=99 (exited)"), 1)
+        self.assert_findings(triage_run(tool="tsan", app=TSAN_CRASH, app_exit="app exit=66 (exited)"), 1)
+
+    def test_a_leak_does_not_explain_an_exit_code(self):
+        """With halt_on_error=0 a leak report leaves the exit code at 0, so a
+        harmless one must not hide a failed launch."""
+        self.assert_findings(triage_run(app=HEADER + DRIVER_LEAK, app_exit="app exit=0 (exited)"), 0)
+        self.assert_findings(triage_run(app=HEADER + DRIVER_LEAK, app_exit="app exit=1 (exited)"), 1, "app launch exited 1")
+        self.assert_findings(triage_run(app=HEADER + OBS_LEAK, app_exit="app exit=1 (exited)"), 2, "app launch exited 1")
+
+    def test_an_external_valgrind_error_stays_uncounted(self):
+        run = triage_run(tool="valgrind", app=VG_STRMEM, app_exit="app exit=99 (exited)")
+        self.assert_findings(run, 0)
+
+    def test_a_signal_or_a_tsan_exit_is_not_a_report(self):
+        """TSan runs with exitcode=0, so its races do not set an exit code. The
+        race here has GLib on one side: not counted for the launch."""
+        self.assert_findings(
+            triage_run(app=HEADER + DRIVER_LEAK, app_exit="app exit=139 (exited)"), 1, "killed by SIGSEGV"
+        )
+        self.assert_findings(triage_run(tool="tsan", app=OBS_RACE, app_exit="app exit=1 (exited)"), 1, "app launch exited 1")
 
 
 class RaceTriageTest(unittest.TestCase):
