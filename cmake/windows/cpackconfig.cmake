@@ -37,6 +37,22 @@ endif()
 # obs64.exe so the zip starts on machines without the redistributable (#626).
 set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION "${OBS_EXECUTABLE_DESTINATION}")
 set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT Runtime)
-include(InstallRequiredSystemLibraries)
+if(CMAKE_CROSSCOMPILING)
+  # CMake's module looks for a Visual Studio installation. A Linux host has none, so the redistributable directory
+  # (Microsoft.VC145.CRT) is given to the build (#7840).
+  set(OBS_VC_REDIST_DIR "" CACHE PATH "Directory with the Visual C++ runtime DLLs to ship")
+  if(OBS_VC_REDIST_DIR)
+    file(GLOB _obs_vc_runtime "${OBS_VC_REDIST_DIR}/*.dll")
+    install(
+      PROGRAMS ${_obs_vc_runtime}
+      DESTINATION "${CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION}"
+      COMPONENT "${CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT}"
+    )
+  else()
+    message(WARNING "OBS_VC_REDIST_DIR is not set: the package will not contain the Visual C++ runtime")
+  endif()
+else()
+  include(InstallRequiredSystemLibraries)
+endif()
 
 include(CPack)
