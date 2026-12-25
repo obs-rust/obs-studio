@@ -67,9 +67,8 @@ impl Ungroup for Live {
         unsafe { obs_sceneitem_group_ungroup_is_group(item.0) }
     }
 
-    fn has_parent(&self, item: Item) -> bool {
-        // SAFETY: see the impl.
-        !unsafe { peek(item.0) }.is_null()
+    fn exists(&self, scene: Scene) -> bool {
+        !scene.0.is_null()
     }
 
     fn parent(&self, item: Item) -> Scene {

@@ -34,8 +34,10 @@ pub trait Ungroup {
 
     /// `item->is_group`.
     fn is_group(&self, item: Self::Item) -> bool;
-    /// `item->parent != NULL`.
-    fn has_parent(&self, item: Self::Item) -> bool;
+    /// `scene != NULL`, for a parent that [`parent`](Self::parent) returned.
+    /// Another thread can detach the item between two reads of its parent
+    /// (#7738), so the parent is read once and that value is checked.
+    fn exists(&self, scene: Self::Scene) -> bool;
     /// `item->parent`.
     fn parent(&self, item: Self::Item) -> Self::Scene;
     /// `item->source->context.data`: the group's own scene.
@@ -82,11 +84,14 @@ pub trait Ungroup {
 /// `obs_sceneitem_group_ungroup(item)` for a non-NULL item: an item that is
 /// not a group, or is in no scene, is left alone.
 pub fn ungroup<T: Ungroup>(t: &T, item: T::Item) {
-    if !t.is_group(item) || !t.has_parent(item) {
+    if !t.is_group(item) {
         return;
     }
 
     let scene = t.parent(item);
+    if !t.exists(scene) {
+        return;
+    }
     let subscene = t.group_scene(item);
     let mut insert_after = item;
 
@@ -127,12 +132,14 @@ pub fn ungroup<T: Ungroup>(t: &T, item: T::Item) {
 pub fn ungroup2<T: Ungroup>(t: &T, item: Option<T::Item>, signal: bool) {
     // The item check of obs-scene-item-order.c.h: a NULL or detached item
     // returns here (the C read through it, an intentional difference there).
-    let attached = item_attached(item.is_some(), item.is_some_and(|item| t.has_parent(item)));
-    let Some(item) = item.filter(|_| attached) else {
+    let Some(item) = item else {
         return;
     };
-
     let scene = t.parent(item);
+    if !item_attached(true, t.exists(scene)) {
+        return;
+    }
+
     ungroup(t, item);
     if signal {
         t.signal_refresh(scene);
