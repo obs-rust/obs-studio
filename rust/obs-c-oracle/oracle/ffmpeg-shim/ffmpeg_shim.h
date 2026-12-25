@@ -1,5 +1,6 @@
 /* Test-only stand-in for the parts of FFmpeg that libobs/media-io/media-remux.c.h
- * and its adapter use (oracle/ffmpeg-shim). The Rust test runners have no
+ * and its adapter use, and shared/media-playback's decoder and its adapter
+ * (oracle/media_decode_env.h). The Rust test runners have no
  * FFmpeg (Windows has not even zlib), so the original C and the Rust port's
  * adapter are both compiled against these declarations and call the same
  * scripted, recording implementation (oracle/media_remux_ffmpeg.c). Only
@@ -31,7 +32,14 @@ enum AVMediaType {
 
 enum AVCodecID {
 	AV_CODEC_ID_NONE = 0,
+	AV_CODEC_ID_MPEG4 = 12,
 	AV_CODEC_ID_H264 = 27,
+	AV_CODEC_ID_PNG = 61,
+	AV_CODEC_ID_JPEG2000 = 88,
+	AV_CODEC_ID_TIFF = 96,
+	AV_CODEC_ID_VP8 = 139,
+	AV_CODEC_ID_VP9 = 167,
+	AV_CODEC_ID_WEBP = 171,
 	AV_CODEC_ID_HEVC = 173,
 	AV_CODEC_ID_AAC = 86018,
 };
@@ -67,6 +75,14 @@ typedef struct AVChannelLayout {
 /* AV_CH_LAYOUT_4POINT1: front left, right, center, LFE, back center. */
 #define AV_CHANNEL_LAYOUT_4POINT1 {AV_CHANNEL_ORDER_NATIVE, 5, {0x10Full}, NULL}
 
+/* The pixel formats the decoder's stand-in gives: one in memory, and one per
+ * hardware device type (100 + the type). */
+enum AVPixelFormat {
+	AV_PIX_FMT_NONE = -1,
+	AV_PIX_FMT_YUV420P = 0,
+	AV_PIX_FMT_HW_LAST = 200,
+};
+
 typedef struct AVDictionary AVDictionary;
 typedef struct AVIOContext AVIOContext;
 struct AVCodecTag;
@@ -78,6 +94,8 @@ typedef struct AVCodecParameters {
 	int sample_rate;
 	int frame_size;
 	AVChannelLayout ch_layout;
+	struct AVPacketSideData *coded_side_data;
+	int nb_coded_side_data;
 } AVCodecParameters;
 
 typedef struct AVStream {
@@ -108,6 +126,10 @@ typedef struct AVPacket {
 	int stream_index;
 	int64_t duration;
 	int64_t pos;
+	struct AVBufferRef *buf;
+	uint8_t *data;
+	int flags;
+	void *opaque;
 } AVPacket;
 
 int avformat_open_input(AVFormatContext **ps, const char *url, const AVInputFormat *fmt, AVDictionary **options);

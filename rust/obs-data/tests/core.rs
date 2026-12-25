@@ -20,6 +20,8 @@ mod happy_eyeballs;
 mod hotkey;
 #[path = "../../obs-mcp/tests/mcp/main.rs"]
 mod mcp;
+#[path = "../../obs-media-playback/tests/media_playback/main.rs"]
+mod media_playback;
 #[path = "../../obs-missing-files/tests/missing_files/main.rs"]
 mod missing_files;
 #[path = "../../obs-core/tests/obs_core/main.rs"]

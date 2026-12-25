@@ -974,6 +974,8 @@ fn main() {
         .with_file_name("test")
         .join("cmocka/video-scale-effects-caller.c");
     let keysyms_source = manifest.join("../obs-hotkey/src/nix_wayland_keys/keysyms.rs");
+    // The decoder oracle includes its headers (oracle/media_decode_env.h).
+    let media_playback = libobs.with_file_name("shared").join("media-playback");
     let roots = [
         manifest.join("oracle"),
         manifest.join("link-support"),
@@ -981,6 +983,7 @@ fn main() {
         manifest.join("vendor"),
         libobs.clone(),
         libobs.with_file_name("shared").join("happy-eyeballs"),
+        media_playback.clone(),
         libobs.with_file_name("deps").join("w32-pthreads"),
         nvenc_dir.clone(),
         opengl_dir.join("gl-subsystem.c.h"),
@@ -1091,6 +1094,7 @@ fn main() {
         manifest.join("vendor"),
         libobs.clone(),
         libobs.with_file_name("shared").join("happy-eyeballs"),
+        media_playback.clone(),
         libobs.with_file_name("deps").join("libcaption"),
         libobs.with_file_name("deps").join("w32-pthreads"),
         extract_dir.clone(),
@@ -1222,6 +1226,7 @@ fn main() {
     // Cargo scans a watched directory recursively, so any libobs source or
     // header an oracle includes reruns this script.
     println!("cargo:rerun-if-changed={}", libobs.display());
+    println!("cargo:rerun-if-changed={}", media_playback.display());
     println!("cargo:rerun-if-changed={}", cuda_load.display());
     println!("cargo:rerun-if-changed={}", nvenc_load.display());
 }

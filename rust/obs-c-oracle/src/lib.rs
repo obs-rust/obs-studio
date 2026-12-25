@@ -129,6 +129,7 @@ pub mod image_wic_checks;
 pub mod key_combination_host_posix;
 pub mod lexer;
 pub mod lzw;
+pub mod media_decode;
 pub mod media_remux;
 pub mod missing_files;
 pub mod module_lists;
