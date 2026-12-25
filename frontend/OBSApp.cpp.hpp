@@ -1221,6 +1221,36 @@ const char *OBSApp::GetRenderModule() const
 	return GetPlatformRenderModule(renderer);
 }
 
+/* main()'s command line, kept until libobs starts. libobs frees its copy only
+ * in obs_shutdown(), so main() hands it over here, right before obs_startup():
+ * a launch that ends before libobs starts (a second instance that passes
+ * itself to the running one, Cancel in the "already running" dialog) leaves
+ * no allocation behind (#7803). The copy is taken before QApplication strips
+ * its own options from argv, so libobs still gets the whole command line. */
+static vector<string> &LaunchArguments()
+{
+	static vector<string> arguments;
+	return arguments;
+}
+
+void SaveLaunchArguments(int argc, const char *const *argv)
+{
+	LaunchArguments().assign(argv, argv + argc);
+}
+
+static void SetLaunchArguments()
+{
+	const vector<string> &launch_arguments = LaunchArguments();
+	vector<const char *> argv;
+	argv.reserve(launch_arguments.size() + 1);
+	for (const string &arg : launch_arguments) {
+		argv.push_back(arg.c_str());
+	}
+	argv.push_back(nullptr);
+
+	obs_set_cmdline_args(static_cast<int>(launch_arguments.size()), argv.data());
+}
+
 static bool StartupOBS(const char *locale, profiler_name_store_t *store)
 {
 	char path[512];
@@ -1229,6 +1259,7 @@ static bool StartupOBS(const char *locale, profiler_name_store_t *store)
 		return false;
 	}
 
+	SetLaunchArguments();
 	return obs_startup(locale, path, store);
 }
 

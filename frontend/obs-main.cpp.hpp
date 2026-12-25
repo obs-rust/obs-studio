@@ -722,7 +722,8 @@ int main(int argc, char *argv[])
 
 	base_get_log_handler(&def_log_handler, nullptr);
 
-	obs_set_cmdline_args(argc, argv);
+	/* libobs gets it right before obs_startup() (#7803). */
+	SaveLaunchArguments(argc, argv);
 
 	for (int i = 1; i < argc; i++) {
 		if (arg_is(argv[i], "--multi", "-m")) {
