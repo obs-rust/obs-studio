@@ -18,6 +18,11 @@ the stack:
   leaks through OBS code only when the process exited without crashing (after a
   crash, live allocations show up as "definitely lost").
 
+A sanitizer that fails one of its own checks ends the process; under TSan the
+exit code is then 0 (exitcode=0, #3701). That is a finding whatever its frames
+are, and so is a cmocka test that exits 0 before cmocka is done (#7904). KNOWN
+hides neither.
+
 Unit tests that exit 77 (ctest's skip code) are skipped, not failed. A test in
 KNOWN, a limitation of the tool or a failure an open issue tracks, is listed
 but not counted: its exit and its sanitizer reports. A KNOWN test that ran
@@ -30,6 +35,7 @@ stdout, because `sanitizers_step.py` copies stdout into the step summary.
 """
 
 import re
+import signal
 import sys
 from pathlib import Path
 
@@ -111,6 +117,48 @@ def sanitizer_reports(path):
         if "ERROR: AddressSanitizer" in chunk or "ERROR: LeakSanitizer" in chunk or "runtime error:" in chunk:
             reports += leaks(chunk.splitlines())
     return reports
+
+
+# `==1==AddressSanitizer: CHECK failed: ...` for ASan, no pid for TSan.
+TOOL_CRASH = re.compile(r"(\w+Sanitizer): (CHECK failed: [^\s:]+:\d+)")
+CMOCKA_START = re.compile(r"\[=+\] .*Running \d+ test\(s\)")
+CMOCKA_END = re.compile(r"\[=+\] .*\d+ test\(s\) run")
+CMOCKA_TEST = re.compile(r"\[ RUN +\] (\S+)")
+
+
+def tool_crashes(path):
+    """[(label, OBS location)] for each failed check of the sanitizer itself."""
+    lines = path.read_text(errors="replace").splitlines()
+    out = []
+    for i, line in enumerate(lines):
+        m = TOOL_CRASH.search(line)
+        if m:
+            stack = []
+            for frame in lines[i + 1:]:
+                if not frames([frame]):
+                    break
+                stack.append(frame)
+            out.append((f"killed by {m.group(1)} ({m.group(2)})", first_obs(stack, len(stack)) or ""))
+    return out
+
+
+def cut_off(path):
+    """Where a cmocka log stops short of cmocka's last line, or None. A test
+    that does not use cmocka has no first line either: nothing to tell."""
+    text = path.read_text(errors="replace") if path.exists() else ""
+    if len(CMOCKA_START.findall(text)) <= len(CMOCKA_END.findall(text)):
+        return None
+    ran = CMOCKA_TEST.findall(text)
+    return ran[-1] if ran else "its setup"
+
+
+def exit_text(code):
+    """`killed by SIGSEGV (exit 139)`, or `exited 1`. subprocess gives -N for
+    signal N, a wrapper such as xvfb-run gives 128 + N."""
+    number = -int(code) if int(code) < 0 else int(code) - 128
+    if number in {s.value for s in signal.Signals}:
+        return f"killed by {signal.Signals(number).name} (exit {code})"
+    return f"exited {code}"
 
 
 def leaks(lines):
@@ -276,9 +324,11 @@ def main():  # noqa: C901
         known = {n: code for n, code in exits.items() if code != SKIP_EXIT and (tool, n) in KNOWN}
         failed = [(n, code) for n, code in ran.items() if code != "0"]
         test_reports, test_ext, reported = [], [], set()
+        died = []
         test_logs = sorted((out / "tests").glob("*.*san.*"))
         test_logs += [f for f in sorted((out / "tests").glob("*.log")) if not f.name.endswith(".vg.log")]
         for f in test_logs:
+            died += [(f"{f.name.split('.')[0]}: {label}", loc) for label, loc in tool_crashes(f)]
             for rep in sanitizer_reports(f):
                 if tool == "asan":
                     kind, loc = asan_finding(rep)
@@ -299,12 +349,19 @@ def main():  # noqa: C901
                 reported.update([name] if errs else [])
                 continue
             test_reports += [(f"{name}: {k}", loc) for k, loc, _ in errs]
+        crashed = {label.split(":", 1)[0] for label, _ in died}
+        for name in (n for n, code in exits.items() if code == "0" and n not in crashed):
+            last = cut_off(out / "tests" / f"{name}.log")
+            if last:
+                died.append((f"{name} ended with exit code 0 before cmocka was done, in {last}", ""))
+                crashed.add(name)
+        reported.update(crashed & set(known))
         hit = sorted(n for n in known if known[n] != "0" or n in reported)
         clean = sorted(n for n in known if n not in hit)
         fixed = [n for n in clean if KNOWN[(tool, n)][0] in TRACKED_KINDS]
         # TSan runs with exitcode=0 (#3701): clean is exit 0 and no counted report.
         reported_tests = {label.split(":", 1)[0] for label, _ in test_reports}
-        unclean = reported_tests.union(n for n, _ in failed) & set(ran)
+        unclean = reported_tests.union(crashed, (n for n, _ in failed)) & set(ran)
         md.append(f"**Unit tests:** {len(ran) - len(unclean)}/{len(ran)} clean"
                   + (f", {len(known)} known (not counted)" if known else "")
                   + (f", skipped: {', '.join(skipped)}" if skipped else ""))
@@ -321,11 +378,14 @@ def main():  # noqa: C901
             md += ["#### Known bugs that ran clean: drop the entry (counted)", ""] + [f"- **{n}**: {KNOWN[(tool, n)][1]}" for n in fixed] + [""]
         if [n for n in clean if n not in fixed]:
             md += ["#### Known entries that ran clean", "", ", ".join(n for n in clean if n not in fixed), ""]
-        findings += len(failed) + len(test_reports) + len(fixed)
-        subjects += [f"{n} exited {code}" for n, code in failed]
+        findings += len(died) + len(failed) + len(test_reports) + len(fixed)
+        subjects += [f"{label} at {detail}" if detail else label for label, detail in died]
+        subjects += [f"{n} {exit_text(code)}" for n, code in failed]
         subjects += [f"{label} at {detail}" if detail else label for label, detail in test_reports]
         subjects += [f"known {n} ran clean; drop its entry" for n in fixed]
-        md += section("Unit tests with a non-zero exit", [(1, n, code) for n, code in failed])
+        if died:
+            md += section("Unit tests that did not finish", group(died))
+        md += section("Unit tests with a non-zero exit", [(1, f"{n}: {exit_text(code)}", "") for n, code in failed])
         md += section("Sanitizer reports in unit tests", group(test_reports))
         if test_ext:
             title = "leaks in unloaded library init" if tool == "asan" else "no OBS frame in the report"
@@ -369,6 +429,7 @@ def main():  # noqa: C901
         logs = sorted(out.glob(f"{'tsan' if tool == 'tsan' else '[au]bsan'}.*")) + [out / "app.log"]
         seen = set()
         for f in [f for f in logs if f.exists()]:
+            obs += [(f"app launch: {label}", loc) for label, loc in tool_crashes(f)]
             for rep in sanitizer_reports(f):
                 if tool == "tsan":
                     kind, sig, is_obs = tsan_finding(rep)
