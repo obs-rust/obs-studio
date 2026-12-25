@@ -1445,6 +1445,11 @@ area.
   profile through obs-websocket (`SetVideoSettings`). The profile was freed
   with the main window, before the plugins had stopped. *All*, pending merge.
   Issue [#7879](https://github.com/obs-rust/obs-studio/issues/7879).
+- OBS no longer hangs or crashes when the profile is switched while a client
+  is still changing the old one through obs-websocket (`SetVideoSettings`).
+  The old profile was freed at the switch; OBS now keeps the 64 profiles that
+  were replaced last. *All*, pending merge.
+  Issue [#7901](https://github.com/obs-rust/obs-studio/issues/7901).
 
 ### Video capture
 

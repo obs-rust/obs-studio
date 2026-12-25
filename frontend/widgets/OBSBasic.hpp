@@ -274,12 +274,7 @@ private:
 	 * thread of obs-websocket then locked a freed config, and OBS hung or
 	 * crashed on quit (#7879). The application frees it after them. */
 	struct ProfileConfig : ConfigFile {
-		~ProfileConfig()
-		{
-			if (*this) {
-				App()->KeepConfigForPlugins(std::move(*this));
-			}
-		}
+		~ProfileConfig() { App()->ReplacedProfileConfigs().Keep(std::move(*this)); }
 	};
 	ProfileConfig activeConfiguration;
 

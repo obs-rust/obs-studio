@@ -745,7 +745,8 @@ void OBSBasic::ActivateProfile(const OBSProfile &profile, bool reset)
 		activeConfiguration.SaveSafe("tmp");
 	}
 
-	activeConfiguration.Swap(config);
+	/* A plugin may still use the old config on another thread (#7901). */
+	App()->ReplacedProfileConfigs().Replace(activeConfiguration, std::move(config));
 
 	config_set_string(App()->GetUserConfig(), "Basic", "Profile", profile.name.c_str());
 	config_set_string(App()->GetUserConfig(), "Basic", "ProfileDir", profile.directoryName.c_str());
