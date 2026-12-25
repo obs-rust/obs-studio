@@ -12,7 +12,15 @@ struct obs_outputs_mp4_queues {
 	void *release_param;
 };
 
+/* All that the original asks an encoder for, so this number stands for it. */
+static uint32_t mp4_c_frame_size(const obs_encoder_t *enc)
+{
+	return (uint32_t)(uintptr_t)enc;
+}
+
+#define obs_encoder_get_frame_size mp4_c_frame_size
 #include "rust/obs-c-oracle/legacy/obs-outputs-mp4-queues.inc"
+#undef obs_encoder_get_frame_size
 
 static struct mp4_track *mp4_c_queue(const struct obs_outputs_mp4_queues *queues, size_t track)
 {
@@ -82,6 +90,7 @@ size_t obs_outputs_mp4_queues_add_track(struct obs_outputs_mp4_queues *queues,
 	track->timebase_den = info->timebase_den;
 	track->timescale = info->timescale;
 	track->sample_size = info->sample_size;
+	track->encoder = (obs_encoder_t *)(uintptr_t)info->frame_size;
 	return chapters ? OBS_OUTPUTS_MP4_CHAPTERS : queues->mux.tracks.num - 1;
 }
 
