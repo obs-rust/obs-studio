@@ -8,12 +8,11 @@
 //!   input, then (unless that call answered false) for a source whose id is
 //!   the group's; a false answer releases the reference and stops the walk.
 //!   Every reference taken is released before the next link is read.
-//! - [`enum_uuid`] (`obs_enum_all_sources()`): under the mutex, every entry
-//!   of the table, no reference taken; each entry's next link is read before
-//!   its callback (uthash's `HASH_ITER`), so the callback may unlink the
-//!   current entry. A false answer stops it.
-//! - [`enum_canvases`]: as [`enum_uuid`] over the named canvases, except the
-//!   head is read before the canvases' mutex is taken, as the original does.
+//! - `obs_enum_all_sources()` is [`crate::source_walk::each`].
+//! - [`enum_canvases`]: every named canvas, no reference taken; each entry's
+//!   next link is read before its callback (uthash's `HASH_ITER`), so the
+//!   callback may unlink the current entry. A false answer stops it. The head
+//!   is read before the canvases' mutex is taken, as the original does.
 //! - [`canvas_enum_scenes`]: under the canvas's own sources mutex, the
 //!   canvas's sources in name-table order, each referenced for the call and
 //!   released after; only a listed entry of scene type is called back; a
@@ -111,14 +110,6 @@ fn iterate<T: Table>(table: &mut T, head: Option<T::Entry>) {
             break;
         }
     }
-}
-
-/// `obs_enum_all_sources()`: the static `obs_enum_uuid()` over `table`.
-pub fn enum_uuid<T: Table>(table: &mut T) {
-    table.lock();
-    let head = table.first();
-    iterate(table, head);
-    table.unlock();
 }
 
 /// `obs_enum_canvases()` over the named canvases. The head is read before

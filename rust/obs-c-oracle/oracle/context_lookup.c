@@ -11,7 +11,8 @@
  * scene on the main canvas, an input, a private input, a dying transition and
  * a second input that shares the scene's name) and two canvases (main and
  * second), each in the uuid table and - where a real one would be - in a name
- * table.
+ * table. A candidate finds the sources in the registry (source_registry.h),
+ * which has a hash table's answers, so its cases by source name need one.
  *
  * Traced: every lock/unlock with its mutex, every obs_source_get_ref /
  * obs_canvas_get_ref with the pool entry and its answer ('+' live, '-' dying),
@@ -24,9 +25,11 @@
  * C takes the address of a NULL canvas's mutex, also UB), dead listed contexts
  * and concurrent mutations. No intentional differences. */
 #define _NO_CRT_STDIO_INLINE
-#include "obs-internal.h"
+#include "source_registry.h"
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define CL_SOURCES 6
@@ -131,9 +134,20 @@ static void cl_event(char value)
 	}
 }
 
+/* One real source, shared by threads (oracle_context_lookup_shared_*()). */
+struct cl_shared {
+	struct obs_core core;
+	/* The main canvas, where a lookup by name goes on. It has no source. */
+	struct obs_canvas canvas;
+	struct obs_source source;
+	struct obs_weak_object control;
+	bool registry;
+};
+static _Thread_local struct cl_shared *cl_shared;
+
 static struct obs_core *cl_read_core(void)
 {
-	return &cl_core;
+	return cl_shared ? &cl_shared->core : &cl_core;
 }
 
 /* The mutex a lock/unlock names, CL_MUTEXES for a mutex outside the fixture.
@@ -152,6 +166,8 @@ static size_t cl_mutex_id(const pthread_mutex_t *mutex)
 
 static int cl_lock(pthread_mutex_t *mutex)
 {
+	if (cl_shared)
+		return pthread_mutex_lock(mutex);
 	size_t id = cl_mutex_id(mutex);
 	if (id == CL_MUTEXES) {
 		cl_event('R');
@@ -165,6 +181,8 @@ static int cl_lock(pthread_mutex_t *mutex)
 
 static int cl_unlock(pthread_mutex_t *mutex)
 {
+	if (cl_shared)
+		return pthread_mutex_unlock(mutex);
 	size_t id = cl_mutex_id(mutex);
 	if (id == CL_MUTEXES || !cl_depth) {
 		cl_event('R');
@@ -179,7 +197,7 @@ static int cl_unlock(pthread_mutex_t *mutex)
 /* 'X' marks any read or addref outside every lock. */
 static void cl_check_locked(void)
 {
-	if (!cl_depth)
+	if (!cl_shared && !cl_depth)
 		cl_event('X');
 }
 
@@ -215,6 +233,8 @@ static uint32_t cl_tag(const void *ptr)
  * one; '?' marks a context from outside the pool. */
 static struct obs_source *cl_source_get_ref(struct obs_source *source)
 {
+	if (cl_shared)
+		return obs_weak_ref_get_ref(&source->context.control->ref) ? source : NULL;
 	size_t index = cl_source_index(source);
 	cl_check_locked();
 	if (index == CL_SOURCES) {
@@ -424,13 +444,11 @@ obs_source_t *oracle_obs_get_transition_by_name(const char *name);
 #define obs_context_lookup_name cl_inner_name
 #define obs_context_lookup_next cl_inner_next
 #define obs_context_lookup_is_transition cl_inner_is_transition
-#define obs_context_lookup_uuid_next cl_inner_uuid_next
 #define obs_context_lookup_addref_safe cl_inner_addref_safe
 #define obs_context_lookup_source_addref_safe cl_inner_source_addref_safe
 #include "context-lookup-fields.inc"
 #undef obs_context_lookup_source_addref_safe
 #undef obs_context_lookup_addref_safe
-#undef obs_context_lookup_uuid_next
 #undef obs_context_lookup_is_transition
 #undef obs_context_lookup_next
 #undef obs_context_lookup_name
@@ -518,13 +536,6 @@ bool obs_context_lookup_is_transition(const struct obs_source *source)
 	return cl_inner_is_transition(source);
 }
 
-struct obs_source *obs_context_lookup_uuid_next(const struct obs_source *source);
-struct obs_source *obs_context_lookup_uuid_next(const struct obs_source *source)
-{
-	cl_check_locked();
-	return cl_inner_uuid_next(source);
-}
-
 struct obs_context_data *obs_context_lookup_addref_safe(uint32_t kind, struct obs_context_data *context);
 struct obs_context_data *obs_context_lookup_addref_safe(uint32_t kind, struct obs_context_data *context)
 {
@@ -568,6 +579,10 @@ static void cl_run(cl_candidate candidate, const struct oracle_cl_case *c, struc
 	const void *named_canvases = cl_core.data.named_canvases;
 	const void *main_sources = cl_canvas_pool[0].sources;
 
+	if (candidate != cl_original_call) {
+		oracle_source_registry_use(&cl_core);
+		oracle_source_registry_sync();
+	}
 	void *res = candidate(c->kind % 6, cl_core.data.main_canvas, c->query);
 
 	out->tag = cl_tag(res);
@@ -579,6 +594,8 @@ static void cl_run(cl_candidate candidate, const struct oracle_cl_case *c, struc
 	out->refs = cl_refs;
 	memcpy(out->trace, cl_trace, sizeof(out->trace));
 
+	if (candidate != cl_original_call)
+		oracle_source_registry_end();
 	cl_disarm(c);
 }
 
@@ -656,25 +673,19 @@ unsigned oracle_context_lookup_adapters(void)
 	 * not an obs_context_data, so the pool is indexed as sources. */
 	obs_context_lookup_lock(0, NULL);
 	cl_expect(1, cl_depth == 1);
-	cl_expect(2, obs_context_lookup_first(0, NULL) == &pool[0].context);
 	cl_expect(3, !obs_context_lookup_has_hash_table(&pool[5].context));
 	const char *name = obs_context_lookup_name(&pool[1].context);
 	cl_expect(4, name != NULL && strcmp(name, "scene") == 0);
-	cl_expect(6, obs_context_lookup_uuid_next(&pool[0]) == &pool[1]);
-	cl_expect(7, obs_context_lookup_uuid_next(&pool[5]) == NULL);
 	cl_expect(8, obs_context_lookup_next(&pool[0].context) == NULL);
 	cl_expect(9, obs_context_lookup_is_transition(&pool[0]));
 	cl_expect(10, !obs_context_lookup_is_transition(&pool[1]));
 	cl_expect(11, obs_context_lookup_is_private(&pool[0].context));
 	cl_expect(12, !obs_context_lookup_is_private(&pool[1].context));
 
-	struct obs_context_data *found = obs_context_lookup_find_uuid(0, cl_source_seeds[4].uuid);
-	cl_expect(13, found == &pool[4].context);
-
 	cl_expect(26, obs_context_lookup_addref_safe(0, &pool[1].context) == &pool[1].context);
 	/* The dying transition refuses the reference, and the adapter returns that
 	 * NULL for the lookup to return (#6486). */
-	cl_expect(27, obs_context_lookup_addref_safe(0, found) == NULL);
+	cl_expect(27, obs_context_lookup_addref_safe(0, &pool[4].context) == NULL);
 	obs_context_lookup_source_addref_safe(&pool[3]);
 	cl_expect(14, cl_refs.sources[1] == 2);
 	cl_expect(15, cl_refs.sources[3] == 2);
@@ -682,16 +693,14 @@ unsigned oracle_context_lookup_adapters(void)
 	cl_expect(16, cl_depth == 0);
 
 	obs_context_lookup_lock(1, NULL);
-	found = obs_context_lookup_find_uuid(1, cl_canvas_seeds[1].uuid);
+	struct obs_context_data *found = obs_context_lookup_find_uuid(1, cl_canvas_seeds[1].uuid);
 	cl_expect(17, found == &cl_canvas_pool[1].context);
-	cl_expect(18, obs_context_lookup_first(1, NULL) == &cl_canvas_pool[0].context);
 	cl_expect(28, obs_context_lookup_addref_safe(1, found) == found);
 	cl_expect(19, cl_refs.canvases[1] == 2);
 	obs_context_lookup_unlock(1, NULL);
 
+	/* The list of the public sources is the linear one here. */
 	obs_context_lookup_lock(2, NULL);
-	cl_expect(20, obs_context_lookup_first(2, NULL) == &pool[2].context);
-	cl_expect(21, !obs_context_lookup_has_hash_table(&pool[2].context));
 	cl_expect(22, obs_context_lookup_next(&pool[2].context) == &pool[3].context);
 	obs_context_lookup_unlock(2, NULL);
 
@@ -709,4 +718,212 @@ unsigned oracle_context_lookup_adapters(void)
 
 	cl_disarm(&c);
 	return cl_adapter_fail;
+}
+
+/* A core with one public source, in both tables and (`registry`) in both
+ * registries, that has one owner. Each thread that uses it selects it. */
+#define CL_SHARED_UUID "00000000-0000-0000-0000-0000000000aa"
+
+struct cl_shared *oracle_context_lookup_shared_new(bool registry);
+struct cl_shared *oracle_context_lookup_shared_new(bool registry)
+{
+	struct cl_shared *s = calloc(1, sizeof(*s));
+	if (!s)
+		abort();
+	pthread_mutex_init_recursive(&s->core.data.sources_mutex);
+	pthread_mutex_init_recursive(&s->canvas.sources_mutex);
+	s->core.data.main_canvas = &s->canvas;
+	s->control.ref.weak_refs = 1;
+	s->control.object = (obs_object_t *)&s->source.context;
+	s->source.context.control = &s->control;
+	s->source.context.name = (char *)(uintptr_t)"shared";
+	s->source.context.uuid = CL_SHARED_UUID;
+	s->registry = registry;
+
+	struct obs_context_data *all = NULL, *public_sources = NULL;
+	HASH_ADD_UUID(all, uuid, &s->source.context);
+	HASH_ADD_STR(public_sources, name, &s->source.context);
+	s->core.data.sources = (struct obs_source *)all;
+	s->core.data.public_sources = (struct obs_source *)public_sources;
+	if (registry) {
+		oracle_source_registry_use(&s->core);
+		oracle_source_registry_sync();
+	}
+	cl_shared = s;
+	return s;
+}
+
+void oracle_context_lookup_shared_select(struct cl_shared *s);
+void oracle_context_lookup_shared_select(struct cl_shared *s)
+{
+	cl_shared = s;
+	oracle_source_registry_use(s && s->registry ? &s->core : NULL);
+}
+
+/* Give a strong reference back; true for the last one. The caller then does
+ * what obs_source_destroy() does: oracle_context_lookup_shared_remove(). */
+bool oracle_context_lookup_shared_release(struct cl_shared *s);
+bool oracle_context_lookup_shared_release(struct cl_shared *s)
+{
+	return obs_ref_release(&s->control.ref);
+}
+
+void oracle_context_lookup_shared_remove(struct cl_shared *s);
+void oracle_context_lookup_shared_remove(struct cl_shared *s)
+{
+	struct obs_context_data *all, *public_sources;
+
+	pthread_mutex_lock(&s->core.data.sources_mutex);
+	all = (struct obs_context_data *)s->core.data.sources;
+	public_sources = (struct obs_context_data *)s->core.data.public_sources;
+	HASH_DELETE(hh_uuid, all, &s->source.context);
+	HASH_DELETE(hh, public_sources, &s->source.context);
+	s->core.data.sources = (struct obs_source *)all;
+	s->core.data.public_sources = (struct obs_source *)public_sources;
+	if (s->registry)
+		oracle_source_registry_sync();
+	pthread_mutex_unlock(&s->core.data.sources_mutex);
+}
+
+/* The source must be gone from its tables. */
+void oracle_context_lookup_shared_free(struct cl_shared *s);
+void oracle_context_lookup_shared_free(struct cl_shared *s)
+{
+	if (s->registry)
+		oracle_source_registry_end();
+	pthread_mutex_destroy(&s->core.data.sources_mutex);
+	pthread_mutex_destroy(&s->canvas.sources_mutex);
+	free(s);
+	cl_shared = NULL;
+}
+
+/* The original lookups, or (`reverted`) the ones before #6486, which ignore
+ * that the source refused the reference. */
+bool oracle_context_lookup_shared_find(bool by_name, bool reverted);
+bool oracle_context_lookup_shared_find(bool by_name, bool reverted)
+{
+	struct obs_core_data *data = &cl_shared->core.data;
+	struct obs_context_data *found = NULL;
+
+	if (!reverted)
+		return by_name ? oracle_obs_get_source_by_name("shared") != NULL
+			       : oracle_obs_get_source_by_uuid(CL_SHARED_UUID) != NULL;
+
+	pthread_mutex_lock(&data->sources_mutex);
+	if (by_name)
+		HASH_FIND_STR((struct obs_context_data *)data->public_sources, "shared", found);
+	else
+		HASH_FIND_UUID((struct obs_context_data *)data->sources, CL_SHARED_UUID, found);
+	if (found)
+		cl_source_get_ref((struct obs_source *)found);
+	pthread_mutex_unlock(&data->sources_mutex);
+	return found != NULL;
+}
+
+/* For the benchmark: a core with `count` public sources, "source 0" the
+ * oldest, each with one owner. */
+struct cl_bench {
+	struct cl_shared shared;
+	size_t count;
+	struct cl_bench_source {
+		struct obs_source source;
+		struct obs_weak_object control;
+		char name[CL_NAME_BUF];
+		char uuid[UUID_STR_LENGTH + 1];
+	} *sources;
+};
+
+struct cl_bench *oracle_source_bench_new(size_t count, bool registry);
+struct cl_bench *oracle_source_bench_new(size_t count, bool registry)
+{
+	struct cl_bench *b = calloc(1, sizeof(*b));
+	struct obs_context_data *all = NULL, *public_sources = NULL;
+	if (!b || !(b->sources = calloc(count, sizeof(*b->sources))))
+		abort();
+	b->count = count;
+	b->shared.registry = registry;
+	b->shared.core.data.main_canvas = &b->shared.canvas;
+	pthread_mutex_init_recursive(&b->shared.core.data.sources_mutex);
+	pthread_mutex_init_recursive(&b->shared.canvas.sources_mutex);
+	for (size_t i = 0; i < count; i++) {
+		struct cl_bench_source *s = &b->sources[i];
+		struct obs_context_data *context = &s->source.context;
+		snprintf(s->name, sizeof(s->name), "source %u", (unsigned)i);
+		snprintf(s->uuid, sizeof(s->uuid), "00000000-0000-4000-8000-%012u", (unsigned)i);
+		s->control.ref.weak_refs = 1;
+		s->control.object = (obs_object_t *)context;
+		context->control = &s->control;
+		context->name = s->name;
+		context->uuid = s->uuid;
+		HASH_ADD_UUID(all, uuid, context);
+		HASH_ADD_STR(public_sources, name, context);
+	}
+	b->shared.core.data.sources = (struct obs_source *)all;
+	b->shared.core.data.public_sources = (struct obs_source *)public_sources;
+	oracle_context_lookup_shared_select(&b->shared);
+	if (registry)
+		oracle_source_registry_sync();
+	return b;
+}
+
+void oracle_source_bench_free(struct cl_bench *b);
+void oracle_source_bench_free(struct cl_bench *b)
+{
+	struct obs_context_data *all = (struct obs_context_data *)b->shared.core.data.sources;
+	struct obs_context_data *public_sources = (struct obs_context_data *)b->shared.core.data.public_sources;
+
+	if (b->shared.registry)
+		oracle_source_registry_end();
+	HASH_CLEAR(hh_uuid, all);
+	HASH_CLEAR(hh, public_sources);
+	pthread_mutex_destroy(&b->shared.core.data.sources_mutex);
+	pthread_mutex_destroy(&b->shared.canvas.sources_mutex);
+	free(b->sources);
+	free(b);
+	cl_shared = NULL;
+}
+
+obs_source_t *oracle_source_bench_original(bool by_name, const char *key);
+obs_source_t *oracle_source_bench_original(bool by_name, const char *key)
+{
+	return by_name ? oracle_obs_get_source_by_name(key) : oracle_obs_get_source_by_uuid(key);
+}
+
+void oracle_source_bench_release(struct obs_source *source);
+void oracle_source_bench_release(struct obs_source *source)
+{
+	obs_ref_release(&source->context.control->ref);
+}
+
+/* What the tick does for each source under the lock. */
+bool oracle_source_bench_visit(struct obs_source *source);
+bool oracle_source_bench_visit(struct obs_source *source)
+{
+	if (!obs_weak_ref_get_ref(&source->context.control->ref))
+		return false;
+	oracle_source_bench_release(source);
+	return true;
+}
+
+void oracle_source_bench_lock(bool lock);
+void oracle_source_bench_lock(bool lock)
+{
+	if (lock)
+		pthread_mutex_lock(&cl_shared->core.data.sources_mutex);
+	else
+		pthread_mutex_unlock(&cl_shared->core.data.sources_mutex);
+}
+
+/* The walk of the original obs_video_tick_sources(). */
+size_t oracle_source_bench_walk(void);
+size_t oracle_source_bench_walk(void)
+{
+	size_t visits = 0;
+
+	oracle_source_bench_lock(true);
+	for (struct obs_source *source = cl_shared->core.data.sources; source;
+	     source = (struct obs_source *)source->context.hh_uuid.next)
+		visits += oracle_source_bench_visit(source);
+	oracle_source_bench_lock(false);
+	return visits;
 }

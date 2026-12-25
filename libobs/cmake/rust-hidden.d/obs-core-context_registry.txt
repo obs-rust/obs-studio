@@ -7,3 +7,5 @@ obs_context_wait
 # The walks that live C still does over the registries (#7702).
 obs_context_registry_first
 obs_context_registry_next
+# The shutdown walks over the sources.
+obs_source_registry_walk

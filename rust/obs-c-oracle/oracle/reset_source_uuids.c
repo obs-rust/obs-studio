@@ -12,7 +12,10 @@
  * uuid generated, every other free (the tables' own, uthash_free), each with
  * a mark when the sources mutex is not held; then the final table: each
  * entry in next-link order with its uuid, the count, the tail and every
- * lookup by the new uuid (the same source) and by the old one (none). The
+ * lookup by the new uuid (the same source) and by the old one (none). A
+ * candidate finds the sources in the registry (source_registry.h), and its
+ * final table is the registry. The probe leaves the frees of the tables' own
+ * blocks out: the registry has no such block. The
  * probe runs the original and a candidate on the same case and reports,
  * instead of aborting, any difference in the traces or a mutex left held,
  * so mutants are observable.
@@ -29,6 +32,7 @@
  * unrelated test; keep them declarations only. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
+#include "source_registry.h"
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,8 +55,11 @@ struct ru_fixture {
 	struct obs_core core;
 	struct obs_source sources[RU_POOL];
 	bool listed[RU_POOL];
+	bool registry;
 	/* Each listed entry's uuid before the run. */
 	char before[RU_POOL][RU_UUID];
+	/* No 'T'. */
+	bool quiet;
 	unsigned depth;
 	unsigned generated;
 	char trace[RU_TRACE];
@@ -135,7 +142,7 @@ static void ru_bfree(void *ptr)
 	if (i < RU_POOL) {
 		ru_event('f');
 		ru_event(ru_name(i));
-	} else {
+	} else if (!f->quiet) {
 		ru_event('T');
 	}
 	bfree(ptr);
@@ -287,8 +294,10 @@ static void ru_disarm(struct ru_fixture *f)
 {
 	struct obs_context_data *core = *ru_table(f);
 	struct obs_context_data *rest = NULL;
+	if (f->registry)
+		oracle_source_registry_end();
 	for (size_t i = 0; i < RU_POOL; i++) {
-		if (!f->listed[i])
+		if (!f->listed[i] || f->registry)
 			continue;
 		struct obs_context_data *ctx = &f->sources[i].context;
 		struct obs_context_data *found = NULL;
@@ -307,15 +316,59 @@ static void ru_disarm(struct ru_fixture *f)
 	ru_current = NULL;
 }
 
-static void ru_run(ru_fn fn, const struct oracle_ru_case *c, struct ru_fixture *f)
+/* The same for the registry, whose last source is its tail. */
+static void ru_summary_registry(struct ru_fixture *f)
+{
+	const struct oracle_source_registry_ops *ops = oracle_source_registry_ops();
+	const struct obs_context_data *ctx;
+	uint64_t place = 0;
+	size_t count = oracle_source_registry_count(false);
+
+	ru_event('|');
+	while ((ctx = ops->walk(false, &place)) != NULL) {
+		size_t i = ru_index(f, ctx);
+		if (i == RU_POOL) {
+			ru_event('?');
+			break;
+		}
+		ru_event(ru_name(i));
+		if (ctx->uuid && ctx->uuid[0] == 'b')
+			ru_text(ctx->uuid + 30);
+		else
+			ru_event('?');
+	}
+	ru_event('#');
+	ru_event((char)('0' + (int)count));
+	if (count)
+		ru_event('=');
+	for (size_t i = 0; i < RU_POOL; i++) {
+		if (!f->listed[i])
+			continue;
+		const char *uuid = f->sources[i].context.uuid;
+		ru_event(uuid && ops->find(false, uuid) == &f->sources[i].context ? 'y' : 'n');
+		ru_event(ops->find(false, f->before[i]) ? 'n' : 'o');
+	}
+}
+
+static void ru_run(ru_fn fn, const struct oracle_ru_case *c, struct ru_fixture *f, bool quiet)
 {
 	ru_arm(f, c);
+	f->quiet = quiet;
+	f->registry = fn != oracle_obs_reset_source_uuids;
+	if (f->registry) {
+		oracle_source_registry_use(&f->core);
+		oracle_source_registry_sync();
+		HASH_CLEAR(hh_uuid, *ru_table(f));
+	}
 	for (uint8_t i = 0; i < c->resets; i++) {
 		if (i)
 			ru_event('/');
 		fn();
 	}
-	ru_summary(f);
+	if (f->registry)
+		ru_summary_registry(f);
+	else
+		ru_summary(f);
 }
 
 /* 0: match. 1: the traces differ, 4: the candidate (or the original) left
@@ -333,9 +386,9 @@ unsigned oracle_reset_source_uuids_probe(ru_fn candidate, const struct oracle_ru
 		free(f);
 		return 0x200;
 	}
-	ru_run(oracle_obs_reset_source_uuids, c, original);
+	ru_run(oracle_obs_reset_source_uuids, c, original, true);
 	ru_disarm(original);
-	ru_run(candidate, c, f);
+	ru_run(candidate, c, f, true);
 	ru_disarm(f);
 	unsigned diff = 0;
 	if (strcmp(original->trace, f->trace) != 0)
@@ -370,7 +423,7 @@ bool oracle_reset_source_uuids_original(const struct oracle_ru_case *c, char *tr
 	struct ru_fixture *f = malloc(sizeof(*f));
 	if (!f)
 		return false;
-	ru_run(oracle_obs_reset_source_uuids, c, f);
+	ru_run(oracle_obs_reset_source_uuids, c, f, false);
 	ru_disarm(f);
 	ru_copy(trace, trace_size, f->trace);
 	bool released = !f->depth;
@@ -388,56 +441,19 @@ bool oracle_reset_source_uuids_adapters(void)
 	if (!f)
 		return false;
 	ru_arm(f, &c);
-	struct obs_context_data *a = &f->sources[0].context, *b = &f->sources[1].context, *s = &f->sources[2].context;
+	struct obs_context_data *s = &f->sources[2].context;
 	bool ok = true;
 
 	obs_reset_source_uuids_lock();
 	ok = ok && f->depth == 1;
-	struct obs_context_data *ht = obs_reset_source_uuids_head();
-	ok = ok && ht == s && obs_reset_source_uuids_next(s) == a && obs_reset_source_uuids_next(a) == b &&
-	     obs_reset_source_uuids_next(b) == NULL;
-
-	/* Unlinking the head moves the working head on and leaves the core's
-	 * head and the entry's own next link as they were. */
-	obs_reset_source_uuids_delete(&ht, s);
-	ok = ok && ht == a && *ru_table(f) == s && obs_reset_source_uuids_next(s) == a && HASH_CNT(hh_uuid, ht) == 2;
-
+	HASH_DELETE(hh_uuid, *ru_table(f), s);
 	obs_reset_source_uuids_free_uuid(s);
-	obs_reset_source_uuids_new_uuid(s);
+	ok = ok && obs_reset_source_uuids_new_uuid(s) == s->uuid;
 	ok = ok && strcmp(s->uuid, "bbbbbbbb-0000-4000-8000-000000000001") == 0;
-
-	struct obs_context_data *new_ht = NULL;
-	obs_reset_source_uuids_add(&new_ht, s);
-	struct obs_context_data *found = NULL;
-	HASH_FIND_UUID(new_ht, s->uuid, found);
-	ok = ok && new_ht == s && found == s && obs_reset_source_uuids_next(s) == NULL &&
-	     HASH_CNT(hh_uuid, new_ht) == 1;
-
-	/* A second add appends at the tail. */
-	obs_reset_source_uuids_delete(&ht, a);
-	obs_reset_source_uuids_free_uuid(a);
-	obs_reset_source_uuids_new_uuid(a);
-	obs_reset_source_uuids_add(&new_ht, a);
-	ok = ok && new_ht == s && obs_reset_source_uuids_next(s) == a && ht == b;
-
-	obs_reset_source_uuids_store(NULL);
-	ok = ok && *ru_table(f) == NULL;
-	obs_reset_source_uuids_store(new_ht);
-	ok = ok && *ru_table(f) == s;
+	HASH_ADD_UUID(*ru_table(f), uuid, s);
 	obs_reset_source_uuids_unlock();
 	ok = ok && f->depth == 0;
-
-	ok = ok && strcmp(f->trace, "Lfcg1fag2U") == 0;
-
-	/* b is still alone in the working table. */
-	obs_reset_source_uuids_lock();
-	obs_reset_source_uuids_delete(&ht, b);
-	obs_reset_source_uuids_unlock();
-	ok = ok && ht == NULL;
-	ok = ok && strcmp(f->trace, "Lfcg1fag2ULTTU") == 0;
-	obs_reset_source_uuids_lock();
-	obs_reset_source_uuids_add(&new_ht, b);
-	obs_reset_source_uuids_unlock();
+	ok = ok && strcmp(f->trace, "Lfcg1U") == 0;
 
 	ru_disarm(f);
 	free(f);

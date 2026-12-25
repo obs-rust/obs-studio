@@ -1,0 +1,15 @@
+{
+  "reason": "the sources move into the registries of obs-core: the slots, the table address and the shutdown walks that live C still does; the accessors of the hash tables go",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": -49
+      },
+      "other": {
+        "files": 0,
+        "lines": 12
+      }
+    }
+  }
+}

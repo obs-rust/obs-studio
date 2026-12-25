@@ -2,13 +2,13 @@
 
 /* Private adapters for the Rust obs_enum_sources(), obs_enum_all_sources(),
  * obs_enum_canvases() and obs_canvas_enum_scenes() (#5495): the mutexes,
- * the table heads and links, the source reference calls and the source
- * fields they read. The tables, their layout and the reference counting stay
- * in C; Rust decides which reads and calls are made, and in which order. */
+ * the canvases' table heads and links, the source reference calls and the
+ * source fields they read. The core's sources are in a registry of obs-core
+ * (#7702). Rust decides which reads and calls are made, and in which order. */
 
 extern const struct obs_source_info group_info;
 
-/* The core's source table (uuid order). */
+/* The mutex of the core's sources. */
 void obs_enum_sources_lock(void);
 void obs_enum_sources_lock(void)
 {
@@ -19,18 +19,6 @@ void obs_enum_sources_unlock(void);
 void obs_enum_sources_unlock(void)
 {
 	pthread_mutex_unlock(&obs->data.sources_mutex);
-}
-
-obs_source_t *obs_enum_sources_first(void);
-obs_source_t *obs_enum_sources_first(void)
-{
-	return obs->data.sources;
-}
-
-obs_source_t *obs_enum_sources_next(const obs_source_t *source);
-obs_source_t *obs_enum_sources_next(const obs_source_t *source)
-{
-	return (obs_source_t *)source->context.hh_uuid.next;
 }
 
 obs_source_t *obs_enum_sources_get_ref(obs_source_t *source);

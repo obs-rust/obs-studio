@@ -22,6 +22,7 @@
  * for both runs. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
+#include "source_registry.h"
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -56,7 +57,14 @@ typedef void (*cu_remove_fn)(struct obs_context_data *, pthread_mutex_t *, void 
 
 struct cu_fixture {
 	pthread_mutex_t mutexes[CU_MUTEXES];
+	/* The original's table; the registry's name is the address of the core's
+	 * own table head (source_registry.h). */
 	struct obs_context_data *table;
+	struct obs_core core;
+	bool registry;
+	/* Leave out what only a hash table has: the frees of its own blocks and
+	 * the deduplication with its head. */
+	bool quiet;
 	struct obs_context_data contexts[CU_POOL];
 	bool listed[CU_POOL];
 	unsigned depth[CU_MUTEXES];
@@ -89,6 +97,26 @@ static void cu_text(const char *text)
 static char cu_name(size_t index)
 {
 	return (char)('A' + (int)index);
+}
+
+static size_t cu_count(const struct cu_fixture *f)
+{
+	return f->registry ? oracle_source_registry_count(false) : HASH_CNT(hh_uuid, f->table);
+}
+
+/* What the code under test gets as its table. */
+static void *cu_table(struct cu_fixture *f)
+{
+	return f->registry ? (void *)&f->core.data.sources : (void *)&f->table;
+}
+
+static struct obs_context_data *cu_find(const struct cu_fixture *f, const char *key)
+{
+	struct obs_context_data *found = NULL;
+	if (f->registry)
+		return oracle_source_registry_ops()->find(false, key);
+	HASH_FIND_UUID(f->table, key, found);
+	return found;
 }
 
 static char cu_mutex_name(const struct cu_fixture *f, const pthread_mutex_t *mutex)
@@ -124,7 +152,7 @@ static int cu_lock(pthread_mutex_t *mutex)
 	cu_event('L');
 	cu_event(name);
 	f->depth[name - '0']++;
-	cu_event((char)('0' + (int)HASH_CNT(hh_uuid, f->table)));
+	cu_event((char)('0' + (int)cu_count(f)));
 	return 0;
 }
 
@@ -141,7 +169,7 @@ static int cu_unlock(pthread_mutex_t *mutex)
 	cu_event('U');
 	cu_event(name);
 	f->depth[name - '0']--;
-	cu_event((char)('0' + (int)HASH_CNT(hh_uuid, f->table)));
+	cu_event((char)('0' + (int)cu_count(f)));
 	return 0;
 }
 
@@ -157,7 +185,7 @@ static void cu_bfree(void *ptr)
 		cu_check_locked();
 		cu_event('f');
 		cu_event(cu_name(i));
-	} else {
+	} else if (!f->quiet) {
 		cu_event('T');
 	}
 	bfree(ptr);
@@ -247,10 +275,14 @@ void oracle_obs_context_data_remove_uuid(struct obs_context_data *context, pthre
 #pragma pop_macro("pthread_mutex_unlock")
 #pragma pop_macro("pthread_mutex_lock")
 
-static void cu_arm(struct cu_fixture *f)
+static void cu_arm(struct cu_fixture *f, bool registry, bool quiet)
 {
 	memset(f, 0, sizeof(*f));
 	cu_current = f;
+	f->registry = registry;
+	f->quiet = quiet;
+	if (registry)
+		oracle_source_registry_use(&f->core);
 	for (size_t i = 0; i < CU_POOL; i++)
 		f->contexts[i].uuid = cu_format('a', (unsigned)(i % CU_UUIDS));
 }
@@ -279,9 +311,12 @@ static void cu_uuid_label(const char *uuid)
  * it; '.' ends the step. */
 static void cu_summary(struct cu_fixture *f)
 {
-	struct obs_context_data *head = f->table;
+	const struct obs_context_data *context;
+	const struct obs_context_data *next = f->table;
+	uint64_t place = 0;
 	cu_event('|');
-	for (struct obs_context_data *context = head; context; context = context->hh_uuid.next) {
+	while ((context = f->registry ? oracle_source_registry_ops()->walk(false, &place) : next) != NULL) {
+		next = context->hh_uuid.next;
 		size_t i = cu_index(f, context);
 		if (i == CU_POOL) {
 			cu_event('?');
@@ -291,14 +326,12 @@ static void cu_summary(struct cu_fixture *f)
 		cu_uuid_label(context->uuid);
 	}
 	cu_event('#');
-	cu_event((char)('0' + (int)HASH_CNT(hh_uuid, head)));
+	cu_event((char)('0' + (int)cu_count(f)));
 	for (size_t i = 0; i < CU_POOL; i++) {
-		struct obs_context_data *context = &f->contexts[i];
+		context = &f->contexts[i];
 		cu_event(cu_mutex_name(f, context->mutex));
 		if (f->listed[i]) {
-			struct obs_context_data *found = NULL;
-			HASH_FIND_UUID(head, context->uuid, found);
-			cu_event(found == context ? 'y' : 'n');
+			cu_event(cu_find(f, context->uuid) == context ? 'y' : 'n');
 		}
 	}
 	cu_event('.');
@@ -306,6 +339,8 @@ static void cu_summary(struct cu_fixture *f)
 
 static void cu_disarm(struct cu_fixture *f)
 {
+	if (f->registry)
+		oracle_source_registry_end();
 	HASH_CLEAR(hh_uuid, f->table);
 	for (size_t i = 0; i < CU_POOL; i++)
 		bfree((void *)(uintptr_t)f->contexts[i].uuid);
@@ -332,7 +367,7 @@ static void cu_step(struct cu_fixture *f, cu_insert_fn insert, cu_remove_fn remo
 			bfree((void *)(uintptr_t)context->uuid);
 			context->uuid = cu_format('a', uuid % CU_UUIDS);
 		}
-		insert(context, mutex, &f->table);
+		insert(context, mutex, cu_table(f));
 		f->listed[i] = true;
 		break;
 	}
@@ -341,11 +376,11 @@ static void cu_step(struct cu_fixture *f, cu_insert_fn insert, cu_remove_fn remo
 			cu_event('-');
 			return;
 		}
-		remove(context, mutex, &f->table);
+		remove(context, mutex, cu_table(f));
 		f->listed[i] = false;
 		break;
 	case CU_REMOVE_NULL_CONTEXT:
-		remove(NULL, mutex, &f->table);
+		remove(NULL, mutex, cu_table(f));
 		break;
 	case CU_REMOVE_NULL_TABLE:
 		remove(context, mutex, NULL);
@@ -357,7 +392,7 @@ static void cu_step(struct cu_fixture *f, cu_insert_fn insert, cu_remove_fn remo
 		}
 		bfree((void *)(uintptr_t)context->uuid);
 		context->uuid = NULL;
-		remove(context, mutex, &f->table);
+		remove(context, mutex, cu_table(f));
 		break;
 	default:
 		cu_event('-');
@@ -368,16 +403,18 @@ static void cu_step(struct cu_fixture *f, cu_insert_fn insert, cu_remove_fn remo
 
 /* Runs `count` steps with the original (NULL candidates) or the candidates
  * and copies the trace, NUL-terminated, into `out`; returns its length, or
- * SIZE_MAX when out of memory. A mutex left held ends the trace with '!'. */
+ * SIZE_MAX when out of memory. A mutex left held ends the trace with '!'.
+ * With `sources`, the candidates get the table of the core's sources, so they
+ * use the registry; both traces are then without what only a hash table has. */
 size_t oracle_context_uuid_run(cu_insert_fn insert, cu_remove_fn remove, const struct oracle_cu_op *ops, size_t count,
-			       char *out, size_t cap);
+			       bool sources, char *out, size_t cap);
 size_t oracle_context_uuid_run(cu_insert_fn insert, cu_remove_fn remove, const struct oracle_cu_op *ops, size_t count,
-			       char *out, size_t cap)
+			       bool sources, char *out, size_t cap)
 {
 	struct cu_fixture *f = malloc(sizeof(*f));
 	if (!f)
 		return SIZE_MAX;
-	cu_arm(f);
+	cu_arm(f, sources && insert, sources);
 	for (size_t i = 0; i < count; i++)
 		cu_step(f, insert ? insert : oracle_obs_context_data_insert_uuid,
 			remove ? remove : oracle_obs_context_data_remove_uuid, &ops[i]);

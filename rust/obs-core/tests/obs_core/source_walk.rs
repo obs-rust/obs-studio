@@ -1,7 +1,7 @@
 //! Tier 1: the walks over the core's sources (#7702) while their callback
 //! creates, removes, renames and releases sources.
 use obs_core::context_registry::{Place, Registry};
-use obs_core::source_walk::{Sources, each, each_alive};
+use obs_core::source_walk::{Listed, Sources, each, each_alive};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -71,11 +71,11 @@ impl World {
         };
         let mut sources = self.clone();
         if alive {
-            each_alive(&mut sources, |source| {
+            each_alive(&mut sources, |_, source| {
                 call(source);
             });
         } else {
-            each(&mut sources, call);
+            each(&mut sources, |_, source| call(source));
         }
         seen
     }
@@ -89,9 +89,8 @@ impl Drop for Strong {
     }
 }
 
-impl Sources for World {
+impl Listed for World {
     type Source = u32;
-    type Strong = Strong;
     fn lock(&mut self) {
         self.0.borrow_mut().depth += 1;
     }
@@ -102,6 +101,10 @@ impl Sources for World {
         assert!(self.0.borrow().depth > 0, "a read without the mutex");
         self.0.borrow().registry.at(place)
     }
+}
+
+impl Sources for World {
+    type Strong = Strong;
     fn strong(&mut self, source: u32) -> Option<Strong> {
         let mut state = self.0.borrow_mut();
         assert!(state.depth > 0, "a reference without the mutex");
@@ -264,4 +267,24 @@ fn the_callback_walks_again() {
         assert_eq!(seen, [0, 1]);
         assert_eq!(inner.last().unwrap(), &[0, 1]);
     }
+}
+
+/// Everything goes, and a new source comes: it is visited when a next place
+/// was chosen, wherever the registry starts again.
+#[test]
+fn the_callback_replaces_every_source() {
+    let world = World::with(3);
+    let seen = world.visit(false, |world, source| {
+        if source == 1 {
+            [0, 1, 2].iter().for_each(|&gone| world.release(gone));
+            let registry = &mut world.0.borrow_mut().registry;
+            *registry = Registry::starting_at(registry.end());
+        }
+        if source == 1 {
+            world.create(9);
+        }
+        true
+    });
+    assert_eq!(seen, [0, 1, 9]);
+    settled(&world);
 }

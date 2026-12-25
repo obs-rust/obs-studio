@@ -32,12 +32,14 @@ unsafe extern "C" {
     /// (each index once); NULL when out of memory.
     pub fn oracle_shutdown_detach_new(count: usize, order: *const usize) -> *mut c_void;
     pub fn oracle_shutdown_detach_free(fixture: *mut c_void);
-    /// The fixture core's `struct obs_core_data`.
-    pub fn oracle_shutdown_detach_data(fixture: *mut c_void) -> *mut c_void;
-    /// The production bridge's `struct obs_shutdown_detach_calls`.
-    pub fn oracle_shutdown_detach_calls() -> *const c_void;
     /// Route this thread's stand-ins to `hooks` over `fixture`; NULL clears.
     pub fn oracle_shutdown_detach_install(fixture: *mut c_void, hooks: *const Hooks);
+    /// `run`, the Rust detachment, over the fixture with its sources in the
+    /// registry: with the core's data and the production bridge's calls.
+    pub fn oracle_shutdown_detach_rust(
+        fixture: *mut c_void,
+        run: unsafe extern "C" fn(*mut c_void, *const c_void),
+    );
     /// The original detachment over the fixture.
     pub fn oracle_shutdown_detach_original(fixture: *mut c_void);
     /// `struct obs_shutdown_detach_calls` as the C compiler lays it out:

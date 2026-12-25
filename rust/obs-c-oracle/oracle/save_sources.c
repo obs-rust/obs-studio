@@ -5,7 +5,8 @@
  *
  * The fixture core holds a pool of real struct obs_source entries, linked
  * through their real hh_uuid next links from the core's real sources head in
- * the case's order, each with the case's filter type, removed, temp_removed
+ * the case's order (a candidate finds the same sources in the registry, see
+ * source_registry.h), each with a real control block and one owner, and with the case's filter type, removed, temp_removed
  * and private fields. The mutex calls only count holds. obs_data_array_create,
  * obs_save_source, obs_data_array_push_back and obs_data_release go to
  * recorders that hand out and check tagged pointers. The caller's callback is
@@ -31,6 +32,7 @@
  * unrelated test; keep them declarations only. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
+#include "source_registry.h"
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,6 +72,9 @@ typedef obs_data_array_t *(*ss_all_fn)(void);
 struct ss_fixture {
 	struct obs_core core;
 	struct obs_source sources[SS_POOL];
+	/* One strong reference each, and one weak one of the fixture's own. */
+	struct obs_weak_object controls[SS_POOL];
+	bool registry;
 	/* Tags the data and array recorders hand out. */
 	char datas[SS_POOL];
 	char arrays[4];
@@ -259,6 +264,8 @@ static bool ss_callback(void *param, obs_source_t *source)
 			if (i < SS_POOL && ss_later(c, i, c->edit_target))
 				f->sources[i].context.hh_uuid.next =
 					c->edit_target < SS_POOL ? &f->sources[c->edit_target].context : NULL;
+			if (f->registry)
+				oracle_source_registry_sync();
 		}
 	}
 	return call < 32 && (c->keep & (1u << call)) != 0;
@@ -315,8 +322,12 @@ static void ss_arm(struct ss_fixture *f, const struct oracle_ss_case *c)
 	memset(f, 0, sizeof(*f));
 	ss_current = f;
 	f->c = c;
-	for (size_t i = 0; i < SS_POOL; i++)
+	for (size_t i = 0; i < SS_POOL; i++) {
 		ss_apply_flags(&f->sources[i], c->flags[i]);
+		f->controls[i].ref.weak_refs = 1;
+		f->controls[i].object = (obs_object_t *)&f->sources[i].context;
+		f->sources[i].context.control = &f->controls[i];
+	}
 	struct obs_source *prev = NULL;
 	for (size_t i = 0; i < c->count; i++) {
 		struct obs_source *source = &f->sources[c->order[i]];
@@ -331,6 +342,11 @@ static void ss_arm(struct ss_fixture *f, const struct oracle_ss_case *c)
 static void ss_run(ss_filtered_fn filtered, ss_all_fn all, const struct oracle_ss_case *c, struct ss_fixture *f)
 {
 	ss_arm(f, c);
+	f->registry = filtered != oracle_obs_save_sources_filtered;
+	if (f->registry) {
+		oracle_source_registry_use(&f->core);
+		oracle_source_registry_sync();
+	}
 	for (uint8_t i = 0; i < c->runs; i++) {
 		if (i)
 			ss_event('/');
@@ -338,11 +354,22 @@ static void ss_run(ss_filtered_fn filtered, ss_all_fn all, const struct oracle_s
 		ss_event('=');
 		ss_event(array && array == f->current_array ? 'y' : 'n');
 	}
+	if (f->registry)
+		oracle_source_registry_end();
 	ss_current = NULL;
 }
 
-/* 0: match. 1: the traces differ, 4: the candidate (or the original) left
- * the mutex held. 0x100: the case does not fit the fixture, 0x200: out of
+static bool ss_references_back(const struct ss_fixture *f)
+{
+	for (size_t i = 0; i < SS_POOL; i++) {
+		if (f->controls[i].ref.refs != 0 || f->controls[i].ref.weak_refs != 1)
+			return false;
+	}
+	return true;
+}
+
+/* 0: match. 1: the traces differ, 2: a reference was not given back, 4: the
+ * candidate (or the original) left the mutex held. 0x100: the case does not fit the fixture, 0x200: out of
  * memory. */
 unsigned oracle_save_sources_probe(ss_filtered_fn filtered, ss_all_fn all, const struct oracle_ss_case *c);
 unsigned oracle_save_sources_probe(ss_filtered_fn filtered, ss_all_fn all, const struct oracle_ss_case *c)
@@ -361,6 +388,8 @@ unsigned oracle_save_sources_probe(ss_filtered_fn filtered, ss_all_fn all, const
 	unsigned diff = 0;
 	if (strcmp(original->trace, f->trace) != 0)
 		diff |= 1;
+	if (!ss_references_back(original) || !ss_references_back(f))
+		diff |= 2;
 	if (original->depth || f->depth)
 		diff |= 4;
 	free(original);
@@ -422,8 +451,6 @@ bool oracle_save_sources_adapters(void)
 	ok = ok && array == f->current_array;
 	obs_save_sources_lock();
 	ok = ok && f->depth == 1;
-	ok = ok && obs_save_sources_first() == s && obs_save_sources_next(s) == a && obs_save_sources_next(a) == b &&
-	     obs_save_sources_next(b) == NULL;
 	ok = ok && obs_save_sources_is_filter(s) && !obs_save_sources_is_filter(a) && !obs_save_sources_is_filter(b);
 	ok = ok && !obs_save_sources_removed(s) && !obs_save_sources_removed(a) && obs_save_sources_removed(b);
 	ok = ok && obs_save_sources_temp_removed(s) && !obs_save_sources_temp_removed(a) &&
