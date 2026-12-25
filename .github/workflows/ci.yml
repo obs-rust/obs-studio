@@ -549,7 +549,9 @@ jobs:
     timeout-minutes: 2
     name: CI Gate ✅
     if: always()
-    needs: [select-mq-runner, cancel-superseded, check-format, check-format-queue, build-project, validate-data, update-documentation, tier2-setup-producer, tier2-setup-consumer, native-cache-consumer, flatpak-runtime-reuse]
+    # Not select-mq-runner or cancel-superseded: they validate nothing, and
+    # needs.*.result below would fail a green run when one runs over (#7776).
+    needs: [check-format, check-format-queue, build-project, validate-data, update-documentation, tier2-setup-producer, tier2-setup-consumer, native-cache-consumer, flatpak-runtime-reuse]
     # Keep CI Gate on hosted ubuntu-latest (#7220): forge-quick's 256 MiB
     # memory guard (85% pre-kill at ~218 MiB) leaves ~18 MiB above Runner.Worker
     # + Runner.Listener (~200 MiB), killing fetch-depth: 0 + uv/gh with exit 143.
@@ -643,7 +645,7 @@ jobs:
   cache-janitor:
     name: Cache Janitor 🧹
     if: always() && github.event_name == 'merge_group'
-    needs: [select-mq-runner, ci-pre, ci-gate, tier2-lane-proof]
+    needs: [cancel-superseded, select-mq-runner, ci-pre, ci-gate, tier2-lane-proof]
     # Always hosted: a queued job already holds its concurrency group, so a
     # janitor waiting for a self-hosted runner blocked every later sweep and
     # turned master red (#4847). It only calls the cache API.

@@ -97,7 +97,7 @@ class HostedRunnerRoutingTest(unittest.TestCase):
                     self.assertIn("needs.select-mq-runner.outputs.heavy-labels != ''", cond)
                 else:
                     self.assertTrue('!cancelled()' in cond or 'always()' in cond, cond)
-        self.assertGreaterEqual(dependents, 8)
+        self.assertGreaterEqual(dependents, 7)
 
     def test_queue_selector_uses_forge_quick_with_kill_switch(self):
         # merge_group and PR selection leave the hosted queue (#5376); an empty

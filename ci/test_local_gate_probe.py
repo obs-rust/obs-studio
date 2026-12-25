@@ -175,6 +175,11 @@ def probe_env(caller: dict[str, str], root: Path) -> dict[str, str]:
     # verdict ledger (0.9.41+) keyed this ignored scratch crate on none of its
     # files (forge-ci/soldr#3913, #2293).
     env["SOLDR_VERDICTS"] = "off"
+    # On the forge pool the first soldr build of a job waits for another job to
+    # publish the commit's compiled layer, up to 900 s, which is longer than
+    # PROBE_TIMEOUT_S (#7749). The scratch crate has no use for that layer, and
+    # the first real build still asks for it.
+    env["FORGE_SKIP_COMPILE_SHIMS"] = "1"
     return env
 
 

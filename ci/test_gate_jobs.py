@@ -393,9 +393,9 @@ class GateJobs(unittest.TestCase):
         )
 
     def test_a_queue_helper_that_ran_over_does_not_fail_the_gate(self):
-        """Run 51709600745 (#7776): every validating job passed, but two
+        """Run 51709600745 (#7776): every validating job passed, but two of the
         forge-quick helpers hit their 2 minute limit after doing their work."""
-        helpers = ("Select Merge Queue Runner", "Cancel Superseded Queue Runs 🧹")
+        helpers = ("Select Merge Queue Runner", "Cancel Superseded Queue Runs 🧹", "Reserve Event Data Runner")
         scope = job(gate_jobs.SCOPE_JOB, "success")
         for conclusion in ("cancelled", "failure", "timed_out"):
             jobs = [scope, *(job(name, conclusion) for name in helpers)]
