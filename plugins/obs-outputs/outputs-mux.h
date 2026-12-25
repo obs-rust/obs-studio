@@ -79,6 +79,25 @@ size_t obs_outputs_flv_meta_data(const struct obs_outputs_flv_meta *meta, bool w
 #define OBS_OUTPUTS_FLV_FILE_INFO_OFFSET 58
 size_t obs_outputs_flv_file_info(int64_t duration_ms, int64_t size, uint8_t *out, size_t capacity);
 
+/* What an HEVC or AV1 header adds to its input at most. */
+#define OBS_OUTPUTS_CODEC_HEADER_OVERHEAD 40
+
+/* The HEVC decoder configuration record (hvcC) of the parameter sets and SEI
+ * in Annex B `data`. Data without a start code is copied. `*has_header` is
+ * false if there is no record: nothing is written then, and the result is not
+ * its size but what obs_parse_hevc_header() returns in that case. */
+size_t obs_outputs_hevc_header(const uint8_t *data, size_t size, uint8_t *out, size_t capacity, bool *has_header);
+
+/* The AV1 codec configuration record (av1C) of the OBUs in `data`. Data that
+ * is a record already is copied. 0 if there is no record. */
+size_t obs_outputs_av1_header(const uint8_t *data, size_t size, uint8_t *out, size_t capacity);
+
+/* The OBUs of an AV1 packet that an output keeps, at most `size` bytes. Raises
+ * `*keyframe` and `*priority` to what its frames say, also if `out` is too
+ * small. */
+size_t obs_outputs_av1_packet(const uint8_t *data, size_t size, bool *keyframe, int32_t *priority, uint8_t *out,
+			      size_t capacity);
+
 #ifdef __cplusplus
 }
 #endif
