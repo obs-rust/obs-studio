@@ -524,8 +524,9 @@ CROSS_SELF = ("cmake/cross/", "cmake/common/soldr.cmake", ".github/workflows/bui
 CROSS_ALIASES = {WINDOWS: "win-x64", MACOS: "mac-arm64"}
 # Windows-only prefixes whose path name does not say Windows; the cross project
 # compiles them through their own targets (obs-qsv11's Windows VPL group and
-# win-capture's libobs-winrt includes).
-CROSS_WINDOWS_DIRS = ("libobs-winrt/", "plugins/obs-qsv11/")
+# win-capture's libobs-winrt includes). media-playback is shared code, but no
+# other lane compiles it for Windows, and a change to it broke the app (#7923).
+CROSS_WINDOWS_DIRS = ("libobs-winrt/", "plugins/obs-qsv11/", "shared/media-playback/")
 
 
 def cross_dirs(read: Callable[[str], str]) -> frozenset[str]:
