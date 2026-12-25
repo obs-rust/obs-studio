@@ -323,6 +323,14 @@ const FIXED: &[(&str, &str, &str)] = &[
          struct V { float4 pos : POSITION; float2 uv : TEXCOORD0; };\n\
          float4 main(V v) : TARGET { return float4(v.uv, weights[1], weights[3]); }",
     ),
+    (
+        "plain parameters of main",
+        "struct V { float4 pos : POSITION; float2 uv : TEXCOORD0; };\n\
+         V main(float4 pos : POSITION, float2 uv : TEXCOORD0)\n\
+         { V v; v.pos = pos; v.uv = uv; return v; }",
+        "float4 main(float4 pos : POSITION, float2 uv : TEXCOORD0) : TARGET\n\
+         { return float4(uv, pos.xy); }",
+    ),
 ];
 
 #[test]

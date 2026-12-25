@@ -307,6 +307,9 @@ pub struct Fixes {
     pub names: bool,
     /// An array parameter, which the C declares without its count.
     pub arrays: bool,
+    /// A parameter of `main` that the C declares with its HLSL type, or does
+    /// not fill from the inputs because it is not the first one.
+    pub main_params: bool,
 }
 
 /// What [`check`] compared.
@@ -397,11 +400,69 @@ fn given_names(shader: &Shader<'_>, stage: Stage) -> Vec<String> {
     names
 }
 
+/// How many inputs a parameter of this type is: one, or those of its struct.
+fn leaves(shader: &Shader<'_>, type_name: &[u8]) -> usize {
+    shader
+        .structs
+        .iter()
+        .find(|st| st.name == type_name)
+        .map_or(1, |st| {
+            st.vars
+                .iter()
+                .map(|var| leaves(shader, var.type_name))
+                .sum()
+        })
+}
+
 /// The port's result with the C's faults put back in, and which ones that
 /// changed. Only for a shader the C does not crash on.
 fn as_c(rust: &Output, shader: &Shader<'_>, stage: Stage) -> (Output, Fixes) {
     let mut c = rust.clone();
     let mut fixes = Fixes::default();
+
+    // `main` is written last. The C declares its parameters with their HLSL
+    // types, then the output, then fills only the first parameter, one line
+    // for each input.
+    let main = shader
+        .funcs
+        .iter()
+        .find(|func| func.name == b"main")
+        .unwrap();
+    let at = c.glsl.rfind("void main(void)\n{\n").unwrap() + "void main(void)\n{\n".len();
+    let lines = c.glsl[at..].split_inclusive('\n').collect::<Vec<_>>();
+    let mut written = Vec::new();
+    for (param, line) in main.params.iter().zip(&lines) {
+        written.push(format!(
+            "\t{} {};\n",
+            string(param.type_name),
+            string(param.name)
+        ));
+        fixes.main_params |= *line != written.last().unwrap();
+    }
+    let mut next = main.params.len();
+    if main.mapping.is_none() {
+        written.extend(lines[next..next + 2].iter().map(|line| (*line).to_owned()));
+        next += 2;
+    }
+    let mut filled = main
+        .params
+        .iter()
+        .map(|param| leaves(shader, param.type_name));
+    let first = filled.next().unwrap_or(0);
+    written.extend(
+        lines[next..next + first]
+            .iter()
+            .map(|line| (*line).to_owned()),
+    );
+    let others = filled.sum::<usize>();
+    fixes.main_params |= others > 0;
+    written.extend(
+        lines[next + first + others..]
+            .iter()
+            .map(|line| (*line).to_owned()),
+    );
+    c.glsl.truncate(at);
+    c.glsl.extend(written);
 
     // The C renames by text, so an earlier attribute's rename also changes
     // a longer name that starts with it. Back to the given names, then the
@@ -409,13 +470,14 @@ fn as_c(rust: &Output, shader: &Shader<'_>, stage: Stage) -> (Output, Fixes) {
     // final names.
     let given = given_names(shader, stage);
     assert_eq!(given.len(), c.attributes.len(), "{given:?}");
+    let before = c.glsl.clone();
     for (name, (attribute, ..)) in given.iter().zip(&rust.attributes) {
         c.glsl = replace_name(&c.glsl, attribute, name);
     }
     for (name, (attribute, ..)) in given.iter().zip(&rust.attributes) {
         c.glsl = c.glsl.replace(name.as_str(), attribute);
     }
-    fixes.names = c.glsl != rust.glsl;
+    fixes.names = c.glsl != before;
 
     // The parameters come first, each on its own line.
     for param in shader.params.iter().filter(|param| param.array_count > 0) {

@@ -332,6 +332,51 @@ fn an_array_keeps_its_count() {
     }
 }
 
+/// Every parameter of `main` has its GLSL type and is filled from the inputs.
+/// The C fills only the first one, and keeps the HLSL types (#7835).
+#[test]
+fn main_fills_every_parameter() {
+    let text = "float4 main(float4 pos : POSITION, float2 uv : TEXCOORD0) : TARGET\n\
+                { return float4(uv, pos.xy); }";
+    let output = translate(text, Stage::Pixel).unwrap();
+    assert!(
+        output.glsl.ends_with(
+            "void main(void)
+{
+\tvec4 pos;
+\tvec2 uv;
+\tpos = gl_FragCoord;
+\tuv = _vertex_shader_attrib0;
+
+\t_pixel_shader_attrib0 = _main_wrap(pos, uv);
+}
+"
+        ),
+        "{}",
+        output.glsl
+    );
+    let main_params = Case::Fixed(Fixes {
+        main_params: true,
+        ..Fixes::default()
+    });
+    for stage in STAGES {
+        assert_eq!(check(&c_string(text), stage), Ok(main_params));
+    }
+    // A struct and then another parameter.
+    let text = "struct V { float4 pos : POSITION; float2 uv : TEXCOORD0; };\n\
+                float4 main(V v, float2 more : TEXCOORD1) : TARGET { return v.pos; }";
+    let output = translate(text, Stage::Pixel).unwrap();
+    assert!(
+        output.glsl.contains(
+            "\tv.pos = gl_FragCoord;\n\tv.uv = _vertex_shader_attrib0;\n\
+             \tmore = _vertex_shader_attrib1;\n"
+        ),
+        "{}",
+        output.glsl
+    );
+    assert_eq!(check(&c_string(text), Stage::Pixel), Ok(main_params));
+}
+
 #[test]
 fn a_shader_needs_a_main() {
     let translated = translate("float4 f(float2 uv : TEXCOORD0) : TARGET { }", Stage::Pixel);
