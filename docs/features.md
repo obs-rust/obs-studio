@@ -3325,6 +3325,10 @@ area.
   no longer frees the old transition while it is being drawn, which could
   crash OBS. *All*, pending merge. Issue
   [#6509](https://github.com/obs-rust/obs-studio/issues/6509).
+- Changing or clearing a source's Show or Hide transition while its scene is
+  playing audio no longer frees the old transition while the audio mix is
+  still using it, which could crash OBS. *All*, pending merge. Issue
+  [#7772](https://github.com/obs-rust/obs-studio/issues/7772).
 
 ### Scripting
 

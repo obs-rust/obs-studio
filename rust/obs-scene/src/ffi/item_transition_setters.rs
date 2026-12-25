@@ -12,6 +12,8 @@ unsafe extern "C" {
     fn obs_source_get_ref(source: *mut c_void) -> *mut c_void;
     fn obs_sceneitem_fields_lock(item: *const SceneItemPrefix) -> *mut c_void;
     fn obs_sceneitem_fields_unlock(scene: *mut c_void);
+    fn obs_scene_audio_render_lock(scene: *mut c_void);
+    fn obs_scene_audio_render_unlock(scene: *mut c_void);
 }
 
 /// Source lifetime and parent lock calls, injectable for differential tests.
@@ -28,6 +30,13 @@ pub trait Calls {
     /// # Safety
     /// `parent` is exactly what the matching `lock` returned (NULL included).
     unsafe fn unlock(parent: *mut c_void);
+    /// # Safety
+    /// `parent` is what `lock` returned (NULL included), and `unlock` has not
+    /// run yet.
+    unsafe fn audio_lock(parent: *mut c_void);
+    /// # Safety
+    /// As `audio_lock`, whose lock this drops.
+    unsafe fn audio_unlock(parent: *mut c_void);
 }
 
 /// Calls supplied by hybrid libobs.
@@ -48,6 +57,19 @@ impl Calls for Libobs {
     unsafe fn unlock(parent: *mut c_void) {
         // SAFETY: the exact parent captured by the matching lock.
         unsafe { obs_sceneitem_fields_unlock(parent) }
+    }
+    unsafe fn audio_lock(parent: *mut c_void) {
+        if !parent.is_null() {
+            // SAFETY: the live parent whose video mutex the caller holds; C
+            // locks its recursive audio mutex, the one of scene_audio_render().
+            unsafe { obs_scene_audio_render_lock(parent) }
+        }
+    }
+    unsafe fn audio_unlock(parent: *mut c_void) {
+        if !parent.is_null() {
+            // SAFETY: the parent whose audio mutex audio_lock locked.
+            unsafe { obs_scene_audio_render_unlock(parent) }
+        }
     }
 }
 
@@ -83,6 +105,14 @@ impl<C: Calls> Item for BorrowedItem<C> {
     fn unlock(&mut self, parent: Self::Parent) {
         // SAFETY: the parent captured by `lock` above.
         unsafe { C::unlock(parent) }
+    }
+    fn audio_lock(&mut self, parent: &Self::Parent) {
+        // SAFETY: the parent `lock` captured, still locked.
+        unsafe { C::audio_lock(*parent) }
+    }
+    fn audio_unlock(&mut self, parent: &Self::Parent) {
+        // SAFETY: the parent `audio_lock` locked.
+        unsafe { C::audio_unlock(*parent) }
     }
     fn store_transition(&mut self, show: bool, source: Option<Self::Source>) {
         let field = if show {
@@ -120,7 +150,7 @@ unsafe fn item<C>(item: *mut c_void) -> Option<BorrowedItem<C>> {
 
 /// # Safety
 /// Non-NULL item and source obey the original setter's lifetime contract; the
-/// transition pointer itself is swapped under the parent's video lock.
+/// transition pointer itself is swapped under the parent's video and audio locks.
 pub unsafe fn set_transition_with<C: Calls>(
     item_ptr: *mut c_void,
     show: bool,
