@@ -43,9 +43,6 @@ target_link_libraries(
 if(ENABLE_PULSEAUDIO)
   find_package(PulseAudio REQUIRED)
 
-  # audio-monitoring/pulse/pulseaudio-wrapper.c, on its own so it can move to
-  # the C reference alone.
-  target_sources(libobs-objects PRIVATE build/libobs.pulse-wrapper+.h.c)
   # audio-monitoring/pulse/pulseaudio-enum-devices.c: the adapter the hybrid
   # keeps, next to the Rust pulse_enum_devices shims (#7058).
   target_sources(libobs-objects PRIVATE build/libobs.rust-pulse-enum-devices+.h.c)
@@ -72,9 +69,8 @@ if(TARGET libobs_rust)
     corrosion_set_features(libobs_rust FEATURES gio)
   endif()
 
-  # ENABLE_PULSEAUDIO reaches the Rust pulse_context shims as the libobs-rust
-  # feature pulseaudio: they call the adapter build/libobs.pulse-wrapper+.h.c
-  # brings, which without PulseAudio monitoring is not compiled at all.
+  # ENABLE_PULSEAUDIO reaches Rust as the libobs-rust feature pulseaudio: the
+  # monitor and its context call libpulse, which is linked only here.
   if(ENABLE_PULSEAUDIO)
     corrosion_set_features(libobs_rust FEATURES pulseaudio)
   endif()

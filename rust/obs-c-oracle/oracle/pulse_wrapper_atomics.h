@@ -1,11 +1,9 @@
 /* MSVC has no GCC's __atomic builtins, and the PulseAudio wrapper is a GCC
- * translation unit forever: libobs builds it on Linux and FreeBSD only, from
- * libobs/build/libobs.pulse-wrapper+.h.c. The parity test runs one side at a
+ * translation unit forever: the C reference builds it on Linux and FreeBSD
+ * only, from libobs/build/libobs.ported-pulse-wrapper+.h.c. The parity test runs one side at a
  * time on one thread, so a plain load and store of the failed-context
  * callback is the same computation there; this header lets the original C
- * (oracle/pulse_wrapper.c) and the live adapter
- * (oracle/pulse_wrapper_adapter.c) compile under MSVC, so Tier 3 runs on that
- * host too. GCC and Clang keep their own builtins. */
+ * (oracle/pulse_wrapper.c) compile under MSVC. GCC and Clang keep their own builtins. */
 
 #pragma once
 

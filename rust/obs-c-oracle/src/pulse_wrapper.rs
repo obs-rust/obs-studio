@@ -1,9 +1,7 @@
 //! `oracle_*` build of
 //! `libobs/audio-monitoring/pulse/pulseaudio-wrapper.c.h`
 //! (oracle/pulse_wrapper.c), and the fake libpulse of
-//! oracle/pulse_wrapper_shim.c that both it and the Rust port's adapter
-//! (`audio-monitoring/pulse/pulseaudio-wrapper-fields.c.h`,
-//! oracle/pulse_wrapper_adapter.c) call. Tier 3 runs one side, reads its
+//! oracle/pulse_wrapper_shim.c that both it and the Rust port call. Tier 3 runs one side, reads its
 //! trace, resets the shim, runs the other side and compares the two.
 
 use core::ffi::{c_char, c_int, c_void};

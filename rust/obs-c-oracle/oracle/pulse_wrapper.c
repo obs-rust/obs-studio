@@ -8,9 +8,8 @@
  * (or libpulse's own header where installed, over that same stand-in
  * implementation), so the original C and the Rust port drive one fake
  * server and Tier 3 compares their traces. The statics are this
- * translation unit's own: the live adapter of
- * audio-monitoring/pulse/pulseaudio-wrapper-fields.c.h keeps its copy in its
- * own translation unit, so each side has its own mainloop and context.
+ * translation unit's own, as the port's are Rust's, so each side has its own
+ * mainloop and context.
  * Nothing in it divides. */
 #include <stddef.h>
 

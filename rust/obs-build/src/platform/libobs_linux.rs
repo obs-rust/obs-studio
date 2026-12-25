@@ -36,11 +36,6 @@ pub fn configure(
     }
     if options.pulseaudio {
         add_package(library, target, "libpulse")?;
-        // The Rust archive calls the wrapper's `obs_pulse_*` adapter, which
-        // lives in its own group since the port; CMake adds it too.
-        library
-            .sources
-            .push(root.join("libobs/build/libobs.pulse-wrapper+.h.c"));
         // The Rust pulse_enum_devices shims call this adapter's sink list
         // request and callback trampoline; CMake adds it to libobs-objects.
         library
