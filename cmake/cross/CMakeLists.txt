@@ -210,6 +210,11 @@ endfunction()
 set(HAS_INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
 set(CMAKE_COMPILE_WARNING_AS_ERROR ${OBS_CROSS_WERROR})
 include(compiler_common)
+if(_host STREQUAL WINDOWS)
+  # The two extensions cmake/windows/compilerconfig.cmake allows, and why.
+  list(APPEND _obs_clang_c_options -Wno-gnu-zero-variadic-macro-arguments -Wno-language-extension-token)
+  list(APPEND _obs_clang_cxx_options -Wno-gnu-zero-variadic-macro-arguments -Wno-language-extension-token)
+endif()
 if(_host STREQUAL MACOS)
   # cmake/macos/compilerconfig.cmake: arm64 clang fuses multiply-add by default.
   add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-ffp-contract=off>")
