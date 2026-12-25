@@ -104,6 +104,21 @@ class PackageTest(Tree):
         (self.root / "bin/64bit/obs.dll").write_bytes(b"")
         self.assertEqual(self.problems(), ["bin/64bit/obs.dll is not a PE file"])
 
+    def test_a_batch_file_without_crlf_fails(self) -> None:
+        # cmd.exe can miss a goto label in a file with LF line ends; a Linux checkout has those.
+        self.complete()
+        script = self.root / "core/win-dshow/data/virtualcam-install.bat"
+        script.parent.mkdir(parents=True)
+        script.write_bytes(b"goto end\r\n:end\n")
+        self.assertEqual(self.problems(), ["core/win-dshow/data/virtualcam-install.bat has LF line ends"])
+        script.write_bytes(b"goto end\r\n:end\r\n")
+        self.assertEqual(self.problems(), [])
+
+    def test_the_build_writes_batch_files_with_crlf(self) -> None:
+        text = (ROOT / "plugins/win-dshow/virtualcam-module/CMakeLists.txt").read_text(encoding="utf-8")
+        calls = re.findall(r"configure_file\(([^)]*\.bat)\s*([^)]*)\)", text)
+        self.assertEqual([style.strip() for _, style in calls], ["NEWLINE_STYLE CRLF"] * 2)
+
     def test_an_empty_package_fails(self) -> None:
         self.assertIn("bin/64bit/obs.dll is missing", self.problems())
 
