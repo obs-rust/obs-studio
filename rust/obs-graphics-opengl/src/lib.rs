@@ -10,6 +10,9 @@
 //! export is ever called with a device. The C module in `libobs-opengl/` is
 //! the one that ships.
 //!
+//! Second slice (#7710), so far the translation of shaders to GLSL
+//! ([`shader_parser`]). Nothing calls it yet.
+//!
 //! # GL function loader
 //!
 //! The port keeps the generated loader in `deps/glad` and calls it through
@@ -33,4 +36,5 @@
 #![deny(unsafe_code)]
 
 pub mod ffi;
+pub mod shader_parser;
 pub mod winsys;

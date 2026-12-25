@@ -86,6 +86,14 @@ class AffectedTest(unittest.TestCase):
         crates = CRATES | {"obs-graphics": ("rust/obs-graphics", {"obs-c-oracle"})}
         self.assertEqual(affected(["libobs-opengl/gl-nix.c.h"], crates), ("packages", ["obs-graphics"]))
 
+    def test_effect_files_test_obs_graphics(self):
+        # Its tests translate every effect file to GLSL (#7710).
+        crates = CRATES | {"obs-graphics": ("rust/obs-graphics", {"obs-c-oracle"})}
+        for path in ("plugins/obs-filters/data/crop_filter.effect", "frontend/data/striped_line.effect"):
+            with self.subTest(path=path):
+                self.assertEqual(affected([path], crates), ("packages", ["obs-graphics"]))
+                self.assertFalse(compiles_nothing([path]))
+
     def test_unrelated_files_skip(self):
         self.assertEqual(affected(["docs/a.md", "frontend/x.cpp", "ci/y.py"], CRATES), ("skip", []))
 

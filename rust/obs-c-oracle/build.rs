@@ -719,6 +719,22 @@ fn main() {
         oracle_incremental::write_if_changed(&extract_dir.join(name), text.as_bytes())
             .expect("write libobs-opengl extract");
     }
+    // The whole shader translator (#7710), for oracle/gl_shaderparser.c.
+    let gl_shaderparser = opengl_dir.join("gl-shaderparser.c.h");
+    println!("cargo:rerun-if-changed={}", gl_shaderparser.display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        opengl_dir.join("gl-shaderparser.h").display()
+    );
+    oracle_incremental::write_if_changed(
+        &extract_dir.join("gl-shaderparser.inc"),
+        extract_after_pch(
+            &gl_shaderparser,
+            "#include \"libobs-opengl/build/opengl.pch.h\"",
+        )
+        .as_bytes(),
+    )
+    .expect("write gl-shaderparser extract");
     println!("cargo:rerun-if-changed=legacy/obs-video-render-size.inc");
     oracle_incremental::write_if_changed(
         &extract_dir.join("scene-ref-source.inc"),
@@ -988,6 +1004,8 @@ fn main() {
         nvenc_dir.clone(),
         opengl_dir.join("gl-subsystem.c.h"),
         opengl_dir.join("gl-nix.c.h"),
+        opengl_dir.join("gl-shaderparser.h"),
+        gl_shaderparser,
         scale_effect_caller.clone(),
         render_test,
         keysyms_source,
