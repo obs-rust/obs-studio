@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_spin_box_text_width": {
+      "sources": [
+        "frontend/tests/test_spin_box_text_width.cpp"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_QT6_WIDGETS"
+        ]
+      },
+      "cpp_standard": "17",
+      "libraries": [
+        "Qt6::Widgets"
+      ],
+      "watch_inputs": [
+        "frontend/utility/SpinBoxTextWidth.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_spin_box_text_width": {
+      "target": "test_spin_box_text_width",
+      "suite": "qt",
+      "timeout_seconds": 120,
+      "qt_runtime": "Qt6::Core"
+    }
+  }
+}
