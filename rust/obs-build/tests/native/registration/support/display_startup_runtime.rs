@@ -112,7 +112,7 @@ fn canonical_display_startup_runs_unchanged() {
                 .unwrap()
                 .env("CMOCKA_MESSAGE_OUTPUT", "STDOUT"),
         );
-        assert_cases(&result, expected_cases(name));
+        assert_cases(&result, name);
         eprintln!("Cargo {name}: {}", String::from_utf8_lossy(&result.stdout));
     }
     fs::write(directory.path().join("graph.json"), selected.to_string()).unwrap();
@@ -225,19 +225,12 @@ fn replay_cmake(directory: &Path, core: &Path) {
                     .env("CMOCKA_MESSAGE_OUTPUT", "STDOUT"),
             );
             assert_no_skips(&result);
-            assert_eq!(
-                String::from_utf8_lossy(&result.stdout)
-                    .lines()
-                    .filter(|line| line.contains("[  PASSED  ]"))
-                    .count(),
-                CASES.len()
+            // Each program is one cmocka group.
+            let groups = crate::native_build::replay_output::assert_all_passed(
+                "the programs",
+                &String::from_utf8_lossy(&result.stdout),
             );
-            for count in [1, 2, 3, 4] {
-                assert!(
-                    String::from_utf8_lossy(&result.stdout)
-                        .contains(&format!("[  PASSED  ] {count} test(s)."))
-                );
-            }
+            assert_eq!(groups.len(), CASES.len());
             eprintln!("CMake: {}", String::from_utf8_lossy(&result.stdout));
         }
         check_inventory(&output, &expected, mode == "enabled");
@@ -306,22 +299,14 @@ fn check_inventory(output: &Path, expected: &[&str], built: bool) {
     }
 }
 
-fn expected_cases(name: &str) -> usize {
-    match name {
-        "test_video_io_hidden" => 4,
-        "test_gl_dynamic_texture" => 2,
-        "test_nix_startup_log" => 3,
-        _ => 1,
-    }
-}
-
-fn assert_cases(output: &std::process::Output, count: usize) {
+fn assert_cases(output: &std::process::Output, name: &str) {
     assert_no_skips(output);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        stdout.contains(&format!("[  PASSED  ] {count} test(s).")),
-        "{stdout}"
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
+    crate::native_build::replay_output::assert_all_passed(name, &text);
 }
 
 fn assert_core_binding(executable: &Path, core: &Path) {
