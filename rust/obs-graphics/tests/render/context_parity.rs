@@ -6,6 +6,9 @@
 //! fill the exports table from `load_graphics_imports()`, so the log of calls,
 //! the return codes and the reference count compare exactly.
 //!
+//! Intentional difference: the Rust `gs_enter_context` logs a thread that holds
+//! a source's `async_mutex` or `filter_mutex` (#7690). No thread here does.
+//!
 //! The fixture's failing-step flags are only armed where the original
 //! terminates: a failure inside `graphics_init` leaves the device entered with
 //! a zero reference count, so `gs_destroy`'s leave loop never finishes in
