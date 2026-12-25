@@ -149,9 +149,10 @@ def darwin_runtime_flags() -> dict[str, str]:
     tests use __isPlatformVersionAtLeast) and no sanitizer runtimes; the
     managed resource directory has libclang_rt.osx.a and the ASan/UBSan dylibs.
     """
+    # stderr goes to the job log: it says why soldr failed (#7812).
     receipt = json.loads(subprocess.run(
         ["soldr", "toolchain", "darwin", "--target", TRIPLES["mac-arm64"], "--sdk-version", "26.5", "--json"],
-        cwd=ROOT, capture_output=True, text=True, check=True).stdout)
+        cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True).stdout)
     directory = Path(receipt["compiler_rt"])
     for name in ("libclang_rt.osx.a", *SANITIZER_RUNTIMES):
         if not (directory / name).is_file():
@@ -198,7 +199,7 @@ def windows_toolchain(work: Path, target: str) -> Path:
     """
     def query(option: str, *extra: str) -> str:
         return subprocess.run(["soldr", "cc", "--target", target, *extra, option], cwd=ROOT,
-                              capture_output=True, text=True, check=True).stdout.strip()
+                              stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
 
     ar, rc, sdk = (query(flag) for flag in ("--print-ar", "--print-rc", "--print-sysroot"))
     compiler = Path(query("--print-cc", "--driver-mode", "cl"))
@@ -345,7 +346,7 @@ def _link(alias: str, work: Path, jobs: int, env: dict[str, str],
     query.parent.mkdir(parents=True, exist_ok=True)
     query.touch()
     archiver = subprocess.run(["soldr", "cc", "--target", target, "--print-ar"],
-                              cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+                              cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
     env = dict(env, OBS_CROSS_TARGET=alias, SOLDR_PORCELAIN="0")
     env[f"AR_{target.replace('-', '_')}"] = archiver
     configured = time.monotonic()
