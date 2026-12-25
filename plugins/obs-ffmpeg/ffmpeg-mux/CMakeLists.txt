@@ -38,47 +38,70 @@ else()
   target_link_libraries(obs-mux-protocol INTERFACE obs-mux-protocol-c-reference)
 endif()
 
-add_executable(obs-ffmpeg-mux)
-add_executable(OBS::ffmpeg-mux ALIAS obs-ffmpeg-mux)
+# What the helper is built from, apart from its core: the original C or Rust.
+function(_obs_ffmpeg_mux_executable target)
+  target_sources(
+    ${target}
+    PRIVATE
+      $<$<PLATFORM_ID:Windows>:build/ffmpeg-mux.windows+.h.c>
+      $<$<NOT:$<PLATFORM_ID:Windows>>:build/ffmpeg-mux.posix+.h.c>
+      ffmpeg-mux-host.h
+  )
+  target_link_libraries(${target} PRIVATE OBS::libobs FFmpeg::avcodec FFmpeg::avutil FFmpeg::avformat)
+  target_compile_definitions(${target} PRIVATE $<$<BOOL:${ENABLE_FFMPEG_MUX_DEBUG}>:ENABLE_FFMPEG_MUX_DEBUG>)
+  # #2625: this target's conversions are fixed at the call sites, so the pins that
+  # hide them are not needed here. The global -Wno-conversion / -Wno-sign-conversion /
+  # -Wno-float-conversion only leave the flag lists once every target is ratcheted.
+  target_compile_options(
+    ${target}
+    PRIVATE
+      "$<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang,GNU>:-Wconversion;-Wsign-conversion;-Wfloat-conversion>"
+      "$<$<COMPILE_LANG_AND_ID:CXX,AppleClang,Clang,GNU>:-Wconversion;-Wsign-conversion;-Wfloat-conversion>"
+  )
+endfunction()
 
-target_sources(
-  obs-ffmpeg-mux
-  PRIVATE
-    build/ffmpeg-mux.core+.h.c
-    $<$<PLATFORM_ID:Windows>:build/ffmpeg-mux.windows+.h.c>
-    $<$<NOT:$<PLATFORM_ID:Windows>>:build/ffmpeg-mux.posix+.h.c>
-    ffmpeg-mux-host.h
-    ffmpeg-mux.h
-    mux-protocol.h
-)
+function(_obs_ffmpeg_mux_c_core target)
+  target_sources(${target} PRIVATE build/ffmpeg-mux.core+.h.c ffmpeg-mux.h mux-protocol.h)
+  target_link_libraries(${target} PRIVATE OBS::mux-protocol-c-reference $<$<PLATFORM_ID:Windows>:OBS::w32-pthreads>)
+endfunction()
 
 set_property(SOURCE build/ffmpeg-mux.core+.h.c APPEND PROPERTY COMPILE_OPTIONS "$<$<C_COMPILER_ID:MSVC>:/wd4996>")
 
-target_link_libraries(
-  obs-ffmpeg-mux
-  PRIVATE
-    OBS::libobs
-    OBS::mux-protocol
-    FFmpeg::avcodec
-    FFmpeg::avutil
-    FFmpeg::avformat
-    $<$<PLATFORM_ID:Windows>:OBS::w32-pthreads>
-)
+add_executable(obs-ffmpeg-mux)
+add_executable(OBS::ffmpeg-mux ALIAS obs-ffmpeg-mux)
+_obs_ffmpeg_mux_executable(obs-ffmpeg-mux)
 
-target_compile_definitions(obs-ffmpeg-mux PRIVATE $<$<BOOL:${ENABLE_FFMPEG_MUX_DEBUG}>:ENABLE_FFMPEG_MUX_DEBUG>)
+if(OBS_LIBOBS_BACKEND STREQUAL HYBRID)
+  # The Rust core (rust/obs-mux-helper, #7693). release-unwind: it completes
+  # the recording after a panic.
+  corrosion_import_crate(
+    MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"
+    CRATES obs-mux-helper-plugin
+    CRATE_TYPES staticlib
+    PROFILE release-unwind
+  )
+  obs_serialize_cargo_build(obs-mux-helper-plugin)
+  if(OBS_RUST_TSAN)
+    corrosion_set_features(obs_mux_helper_plugin FEATURES tsan)
+  endif()
+  target_sources(obs-ffmpeg-mux PRIVATE build/ffmpeg-mux.adapter+.h.c mux-ffmpeg.h)
+  target_link_libraries(obs-ffmpeg-mux PRIVATE obs_mux_helper_plugin-static)
+  if(OS_LINUX)
+    target_link_options(obs-ffmpeg-mux PRIVATE "LINKER:--exclude-libs,ALL")
+  endif()
+
+  # The original helper, which obs-studio-rust/tests/cli/ffmpeg_mux_helper.rs
+  # compares with the Rust one. Nothing installs it.
+  add_executable(obs-ffmpeg-mux-c-reference EXCLUDE_FROM_ALL)
+  _obs_ffmpeg_mux_executable(obs-ffmpeg-mux-c-reference)
+  _obs_ffmpeg_mux_c_core(obs-ffmpeg-mux-c-reference)
+  set_target_properties(obs-ffmpeg-mux-c-reference PROPERTIES FOLDER plugins/obs-ffmpeg)
+else()
+  _obs_ffmpeg_mux_c_core(obs-ffmpeg-mux)
+endif()
 
 if(OBS_FFMPEG_MUX_NAME)
   set_target_properties(obs-ffmpeg-mux PROPERTIES OUTPUT_NAME "${OBS_FFMPEG_MUX_NAME}")
 endif()
 
 set_target_properties_obs(obs-ffmpeg-mux PROPERTIES FOLDER plugins/obs-ffmpeg)
-
-# #2625: this target's conversions are fixed at the call sites, so the pins that
-# hide them are not needed here. The global -Wno-conversion / -Wno-sign-conversion /
-# -Wno-float-conversion only leave the flag lists once every target is ratcheted.
-target_compile_options(
-  obs-ffmpeg-mux
-  PRIVATE
-    "$<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang,GNU>:-Wconversion;-Wsign-conversion;-Wfloat-conversion>"
-    "$<$<COMPILE_LANG_AND_ID:CXX,AppleClang,Clang,GNU>:-Wconversion;-Wsign-conversion;-Wfloat-conversion>"
-)

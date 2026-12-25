@@ -840,6 +840,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "obs-mux-helper-plugin"
+version = "0.1.0"
+dependencies = [
+ "obs-mux-helper",
+]
+
+[[package]]
 name = "obs-mux-protocol"
 version = "0.1.0"
 

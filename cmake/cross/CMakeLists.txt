@@ -711,6 +711,8 @@ if(_host STREQUAL WINDOWS)
   # Its header asserts the pipe protocol's struct layout (#7693).
   _obs_cross_plugin(obs-ffmpeg-mux-protocol-cross DIR plugins/obs-ffmpeg/ffmpeg-mux SOURCES build/ffmpeg-mux.protocol-c-reference+.h.c)
   _obs_cross_conversion_ratchet(obs-ffmpeg-mux-protocol-cross)
+  _obs_cross_plugin(obs-ffmpeg-mux-adapter-cross DIR plugins/obs-ffmpeg/ffmpeg-mux SOURCES build/ffmpeg-mux.adapter+.h.c)
+  _obs_cross_conversion_ratchet(obs-ffmpeg-mux-adapter-cross)
   _obs_cross_plugin(obs-ffmpeg-host-cross DIR plugins/obs-ffmpeg SOURCES build/obs-ffmpeg.host-windows+.h.c)
   _obs_cross_conversion_ratchet(obs-ffmpeg-host-cross)
   _obs_cross_plugin(
@@ -996,6 +998,8 @@ elseif(_host STREQUAL MACOS)
   # Its header asserts the pipe protocol's struct layout (#7693).
   _obs_cross_plugin(obs-ffmpeg-mux-protocol-cross DIR plugins/obs-ffmpeg/ffmpeg-mux SOURCES build/ffmpeg-mux.protocol-c-reference+.h.c)
   _obs_cross_conversion_ratchet(obs-ffmpeg-mux-protocol-cross)
+  _obs_cross_plugin(obs-ffmpeg-mux-adapter-cross DIR plugins/obs-ffmpeg/ffmpeg-mux SOURCES build/ffmpeg-mux.adapter+.h.c)
+  _obs_cross_conversion_ratchet(obs-ffmpeg-mux-adapter-cross)
   _obs_cross_plugin(obs-ffmpeg-host-cross DIR plugins/obs-ffmpeg SOURCES build/obs-ffmpeg.host-posix+.h.c)
   _obs_cross_conversion_ratchet(obs-ffmpeg-host-cross)
   _obs_cross_plugin(

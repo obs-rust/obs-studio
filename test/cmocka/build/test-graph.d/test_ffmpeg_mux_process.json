@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_ffmpeg_mux_process": {
+      "sources": [
+        "test/cmocka/test_ffmpeg_mux_process.c"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ],
+      "artifact_definitions": {
+        "FFMPEG_MUX_PATH": "OBS::ffmpeg-mux"
+      },
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_FFMPEG"
+        ]
+      },
+      "includes": [
+        "."
+      ]
+    }
+  },
+  "tests": {
+    "test_ffmpeg_mux_process": {
+      "target": "test_ffmpeg_mux_process",
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_FFMPEG"
+        ]
+      },
+      "timeout_seconds": 120
+    }
+  }
+}

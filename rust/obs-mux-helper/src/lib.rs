@@ -18,11 +18,14 @@
 //! therefore built with the `release-unwind` profile.
 
 #![deny(unsafe_code)]
-#![allow(dead_code, unused_imports, clippy::all)] // RED: stubs
 
 pub mod args;
+#[allow(unsafe_code)] // the C ABI shim
+pub mod ffi;
 pub mod host;
 pub mod queue;
 pub mod recording;
 pub mod run;
+#[allow(unsafe_code)] // libtsan
+mod tsan;
 pub mod writer;

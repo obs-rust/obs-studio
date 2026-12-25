@@ -330,8 +330,8 @@ pub struct FfmpegOptions {
     /// (`shared/media-playback/media-playback/decode.h`, #7691). `None`
     /// compiles the original C in its place.
     pub rust_archive: Option<PathBuf>,
-    /// `obs-mux-protocol-plugin`'s staticlib, the hybrid helper's pipe reads
-    /// (`mux-protocol.h`, #7693). `None` compiles the C reference group.
+    /// `obs-mux-helper-plugin`'s staticlib, the core of the helper process
+    /// (#7693). `None` compiles the original C in its place.
     pub mux_rust_archive: Option<PathBuf>,
 }
 
@@ -705,7 +705,6 @@ pub fn build_ffmpeg(
     let module = finish(build, &root, library)?;
     let mut mux = SharedLibrary {
         name: "obs-ffmpeg-mux".into(),
-        sources: vec![root.join("plugins/obs-ffmpeg/ffmpeg-mux/build/ffmpeg-mux.core+.h.c")],
         include_dirs: vec![
             root.clone(),
             root.join("libobs"),
@@ -718,11 +717,16 @@ pub fn build_ffmpeg(
     crate::platform::configure_ffmpeg_mux(&build.target, &root, &mut mux)?;
     match &features.mux_rust_archive {
         Some(archive) => {
+            mux.sources
+                .push(root.join("plugins/obs-ffmpeg/ffmpeg-mux/build/ffmpeg-mux.adapter+.h.c"));
             mux.dependencies
                 .push(archive.canonicalize().map_err(|e| e.to_string())?);
             crate::platform::configure_rust_module_archive(&build.target, &mut mux)?;
         }
-        None => mux.sources.push(root.join(MUX_PROTOCOL_C_REFERENCE)),
+        None => mux.sources.extend([
+            root.join("plugins/obs-ffmpeg/ffmpeg-mux/build/ffmpeg-mux.core+.h.c"),
+            root.join(MUX_PROTOCOL_C_REFERENCE),
+        ]),
     }
     // Executable naming, not the MODULE filename selected by configure_module.
     mux.file_name = None;

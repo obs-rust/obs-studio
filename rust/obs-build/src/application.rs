@@ -84,7 +84,7 @@ pub struct RustArchives {
     pub gpu_status: PathBuf,
     pub filters: PathBuf,
     pub media_playback: PathBuf,
-    pub mux_protocol: PathBuf,
+    pub mux_helper: PathBuf,
     pub nvenc: PathBuf,
     pub outputs: PathBuf,
     pub pipewire: PathBuf,
@@ -162,7 +162,7 @@ pub fn build(
         &archives.core,
         &archives.gpu_status,
         &archives.filters,
-        &archives.mux_protocol,
+        &archives.mux_helper,
         &archives.outputs,
     ]
     .into_iter()
@@ -243,7 +243,7 @@ pub fn build(
         &core_options,
         &plugins::FfmpegOptions {
             rust_archive: Some(archives.media_playback.clone()),
-            mux_rust_archive: Some(archives.mux_protocol.clone()),
+            mux_rust_archive: Some(archives.mux_helper.clone()),
             ..Default::default()
         },
     )?;

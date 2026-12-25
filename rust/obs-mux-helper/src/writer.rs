@@ -17,8 +17,25 @@ impl Writer {
     /// Start writing to `file`. `None` when the thread cannot start; the file
     /// is closed then.
     pub fn start<H: Host>(host: &H, file: H::File, name: Vec<u8>) -> Option<Self> {
-        let _ = (host, file, name);
-        None
+        let queue = Arc::new(Queue::new(LIMIT));
+        let log = host.log();
+        let shared = Arc::clone(&queue);
+        let body = move || {
+            // The file is closed in there, also by a panic.
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                write_file(&shared, file, &name, log.as_ref())
+            }));
+            match result {
+                Ok(true) => {}
+                Ok(false) => shared.fail(),
+                Err(_) => shared.fail_after_panic(),
+            }
+        };
+        let thread = host.spawn(Box::new(body)).ok()?;
+        Some(Self {
+            queue,
+            thread: Some(thread),
+        })
     }
 
     #[must_use]

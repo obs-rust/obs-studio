@@ -7,6 +7,8 @@
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
+use crate::tsan;
+
 /// The most data that waits for the disk. A write that does not fit blocks.
 pub const LIMIT: usize = 256 * 1024 * 1024;
 /// The most a [`Batch`] writes at once.
@@ -66,36 +68,94 @@ impl Queue {
     /// Queue `data` for the current position. False once the writer failed.
     /// Blocks while it does not fit.
     pub fn write(&self, data: &[u8]) -> bool {
-        let _ = data;
-        false
+        let mut state = self.state();
+        while !state.failed
+            && !state.bytes.is_empty()
+            && state.bytes.len() + data.len() > self.limit
+        {
+            state = self
+                .space
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        if state.failed {
+            return false;
+        }
+        if !data.is_empty() {
+            tsan::acquire(self);
+            let offset = state.position;
+            state.bytes.extend(data);
+            state.writes.push_back(Write {
+                offset,
+                len: data.len(),
+            });
+            state.position += data.len() as u64;
+            tsan::release(self);
+            self.data.notify_one();
+        }
+        true
     }
 
     /// FFmpeg's seek callback: the new position, or `None` for what a file
     /// that is still being written cannot answer.
     pub fn seek(&self, offset: i64, whence: i32) -> Option<i64> {
-        let _ = (offset, whence);
-        None
+        let mut state = self.state();
+        if state.failed {
+            return None;
+        }
+        let base = match whence & !SEEK_FORCE {
+            SEEK_SET => 0,
+            SEEK_CUR => i64::try_from(state.position).ok()?,
+            _ => return None,
+        };
+        let position = base.checked_add(offset)?;
+        state.position = u64::try_from(position).ok()?;
+        Some(position)
     }
 
     /// The writer takes what is left and ends.
-    pub fn shut_down(&self) {}
+    pub fn shut_down(&self) {
+        self.state().shutdown = true;
+        self.data.notify_one();
+    }
 
     /// The writer ended early: every later write and seek fails.
-    pub fn fail(&self) {}
+    pub fn fail(&self) {
+        self.state().failed = true;
+        self.space.notify_all();
+    }
 
     /// As [`Self::fail`], after a panic.
-    pub fn fail_after_panic(&self) {}
+    pub fn fail_after_panic(&self) {
+        self.state().panicked = true;
+        self.fail();
+    }
 
     #[must_use]
     pub fn panicked(&self) -> bool {
-        false
+        self.state().panicked
     }
 
     /// Wait for enough data to write, and move it to `batch`. False when the
     /// recording ended and nothing is left.
     pub fn next(&self, batch: &mut Batch) -> bool {
-        let _ = batch;
-        false
+        let mut state = self.state();
+        loop {
+            tsan::acquire(self);
+            let full = batch.fill(&mut state);
+            tsan::release(self);
+            self.space.notify_one();
+            if full || batch.data.len() >= MIN_WRITE {
+                return true;
+            }
+            if state.shutdown {
+                return !batch.data.is_empty();
+            }
+            state = self
+                .data
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
     }
 }
 

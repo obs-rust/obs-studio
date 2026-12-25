@@ -50,8 +50,50 @@ fn is_network(file: &CStr) -> bool {
 impl<H: Host> Recording<H> {
     /// Open the output and write its header. The error is the exit code.
     pub fn open(host: &H, params: &Params, headers: &Headers) -> Result<Self, i32> {
-        let _ = (host, params, headers);
-        Err(ERROR)
+        let log = host.log();
+        let file = params.printable_file();
+        let network = is_network(&params.file);
+        if network {
+            host.network_init();
+        }
+        let container = if network && !params.file.to_bytes().starts_with(b"http") {
+            Container::MpegTs
+        } else {
+            Container::FromName
+        };
+        let output = host.output(container, &params.file).map_err(|error| {
+            log.error(&match error {
+                OutputError::NoMuxer => [
+                    b"Couldn't find an appropriate muxer for '",
+                    &file[..],
+                    b"'\n",
+                ]
+                .concat(),
+                OutputError::Failed(error) => [
+                    b"Couldn't initialize output context: ",
+                    &host.error_text(error)[..],
+                    b"\n",
+                ]
+                .concat(),
+            });
+            ERROR
+        })?;
+        let mut recording = Self {
+            output,
+            writer: None,
+            video: None,
+            audio: Vec::new(),
+            log,
+        };
+        recording.add_streams(params, headers);
+        if recording.video.is_none() && recording.audio.is_empty() {
+            return Err(ERROR);
+        }
+        if recording.output.needs_file() {
+            recording.open_file(host, params, network, &file)?;
+        }
+        recording.write_header(host, params, &file)?;
+        Ok(recording)
     }
 
     /// A track the container or FFmpeg does not support is left out.
@@ -235,6 +277,21 @@ impl<H: Host> Recording<H> {
 /// FFmpeg may still hold the last packet, for example a large keyframe that
 /// waits for audio. That one must not set the size of every packet after it.
 pub fn prepare_buffer<H: Host>(host: &H, buffer: &mut Option<H::Buffer>, size: u32) -> bool {
-    let _ = (host, buffer, size);
-    false
+    // `AVPacket::size` is an `int`.
+    let Some(need) = usize::try_from(size)
+        .ok()
+        .and_then(|size| size.checked_add(PADDING))
+        .filter(|need| i32::try_from(*need).is_ok())
+    else {
+        return false;
+    };
+    if let Some(current) = buffer
+        && current.size() >= need
+        && current.bytes().is_some()
+    {
+        return true;
+    }
+    *buffer = None;
+    *buffer = host.buffer(need);
+    buffer.is_some()
 }
