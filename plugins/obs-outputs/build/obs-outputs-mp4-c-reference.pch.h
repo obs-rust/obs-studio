@@ -6,7 +6,7 @@
 #pragma once
 
 /* outputs-mp4-c-reference.c */
-#include "plugins/obs-outputs/mp4-mux-internal.h"
+#include "rust/obs-c-oracle/legacy/obs-outputs-mp4-mux-internal.h"
 #include "plugins/obs-outputs/outputs-mux.h"
 
 #include <obs.h>
