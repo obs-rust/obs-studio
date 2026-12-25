@@ -1,6 +1,8 @@
 //! The C ABI of `plugins/obs-outputs/outputs-mux.h`, which `flv-mux.c.h`,
 //! `rtmp-hevc.c.h` and `rtmp-av1.c.h` call in the hybrid build.
 
+pub mod mp4;
+
 use crate::av1::{self, Rating};
 use crate::flv::{self, Color, Kind, Meta, Packet, Tag, VideoCodec};
 use crate::hevc::{self, NoRecord};
