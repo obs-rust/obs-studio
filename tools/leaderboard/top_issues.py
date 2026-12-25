@@ -17,7 +17,8 @@ should be a small one), then the oldest.
 
 The card is plain SVG text: no fonts, images, links or scripts are loaded, so
 GitHub's image proxy serves it as is. A README image carries one link, so the
-whole card links to `FILTER_URL`, the live GitHub search for the same rule.
+whole card links to `FILTER_URL`, the live GitHub search for the same rule
+(a comma is OR in a label search, so it lists both priorities the card shows).
 """
 
 from __future__ import annotations
@@ -51,7 +52,7 @@ BLOCKING = frozenset(
 LIMIT = 5
 FILTER_URL = (
     "https://github.com/obs-rust/obs-studio/issues"
-    "?q=is%3Aissue+is%3Aopen+label%3Aready+label%3AP0+no%3Aassignee+sort%3Acreated-asc"
+    "?q=is%3Aissue+is%3Aopen+label%3Aready+label%3AP0%2CP1+no%3Aassignee+sort%3Acreated-asc"
 )
 
 WIDTH = 820

@@ -95,7 +95,9 @@ def generate(repo: str, data: Path, site: Path = SITE) -> int:
     if code:
         return code
     # The README's "pick one now" card: plain SVG, so it needs no render step.
-    return run(
+    # It matters less than the leaderboard, so its failure is a warning: the
+    # checkout still holds the previous card, and the rest is published.
+    card = run(
         uv(
             "run",
             "--no-project",
@@ -110,6 +112,9 @@ def generate(repo: str, data: Path, site: Path = SITE) -> int:
             str(data / "top-issues.json"),
         )
     )
+    if card:
+        print(f"::warning::top-issues card not refreshed ({TOP_ISSUES} exited {card}); keeping the previous one", flush=True)
+    return 0
 
 
 def render(data: Path) -> int:

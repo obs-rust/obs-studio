@@ -73,7 +73,7 @@ Start your coding agent here and paste one of these prompts. The [worker skill](
 
 These are ready to work on and nobody has claimed them, highest priority and smallest first. The list is regenerated every 4 hours; click it for the live list.
 
-[![Open issues that are ready and unclaimed, highest priority first](https://raw.githubusercontent.com/obs-rust/obs-studio/leaderboard/top-issues.svg)](https://github.com/obs-rust/obs-studio/issues?q=is%3Aissue+is%3Aopen+label%3Aready+label%3AP0+no%3Aassignee+sort%3Acreated-asc)
+[![Open issues that are ready and unclaimed, highest priority first](https://raw.githubusercontent.com/obs-rust/obs-studio/leaderboard/top-issues.svg)](https://github.com/obs-rust/obs-studio/issues?q=is%3Aissue+is%3Aopen+label%3Aready+label%3AP0%2CP1+no%3Aassignee+sort%3Acreated-asc)
 
 Replace the placeholder with a number from the card.
 
