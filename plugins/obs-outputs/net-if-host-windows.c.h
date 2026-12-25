@@ -22,9 +22,13 @@ bool netif_host_str_to_addr(struct sockaddr_storage *out, int *addr_len, const c
 {
 	UNUSED_PARAMETER(ipv6);
 
-	int ret = WSAStringToAddressA((LPSTR)addr, out->ss_family, NULL, (LPSOCKADDR)out, addr_len);
+	/* The Winsock parameter is not const, so pass a copy. */
+	char *text = bstrdup(addr);
+	int ret = WSAStringToAddressA(text, out->ss_family, NULL, (LPSOCKADDR)out, addr_len);
+	const int err = ret == SOCKET_ERROR ? WSAGetLastError() : 0;
+	bfree(text);
 	if (ret == SOCKET_ERROR)
-		warn("Could not parse address, error code: %d", GetLastError());
+		warn("Could not parse address, error code: %d", err);
 	return ret != SOCKET_ERROR;
 }
 

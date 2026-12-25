@@ -68,7 +68,7 @@ static bool attach_device(struct asio_data *data, const char *name)
 
 	/* We set the name even if the driver fails to load in order to be able to deal with disconnected devices. */
 	if (data->device_name) {
-		bfree((void *)data->device_name);
+		bfree(data->device_name);
 	}
 	data->device_name = bstrdup(name);
 
@@ -237,7 +237,7 @@ static void asio_update(void *vptr, obs_data_t *settings, bool is_output)
 		detach_device(data, settings);
 		/* we might actually be swapping from a 'device' to "" */
 		if (data->device_name && *data->device_name) {
-			bfree((void *)data->device_name);
+			bfree(data->device_name);
 			data->device_name = NULL;
 		}
 		data->driver_loaded = false;
@@ -410,7 +410,7 @@ static void asio_destroy(void *vptr)
 	}
 
 	if (data->device_name) {
-		bfree((void *)data->device_name);
+		bfree(data->device_name);
 	}
 
 	data->asio_device = NULL;
