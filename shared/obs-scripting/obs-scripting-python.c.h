@@ -501,6 +501,13 @@ static void obs_python_tick_callback(void *priv, float seconds)
 
 	lock_callback(cb);
 
+	/* #7943: the script can remove this callback, which drops its function,
+	 * while we wait for the GIL. The next tick takes it out of the list. */
+	if (script_callback_removed(&cb->base)) {
+		unlock_callback();
+		return;
+	}
+
 #if PY_VERSION_HEX >= 0x03090000 && !RUNTIME_LINK
 	PyObject *arg = PyFloat_FromDouble((double)seconds);
 	PyObject *py_ret = arg ? PyObject_CallOneArg(cb->func, arg) : NULL;
@@ -539,6 +546,22 @@ static PyObject *obs_python_remove_tick_callback(PyObject *self, PyObject *args)
 	return python_none();
 }
 
+/* #7943: libobs calls the tick callbacks with its callback list locked, and
+ * ours then wait for the GIL. So wait for that lock on the deferred-call
+ * thread, without the GIL. The script can remove the callback before this
+ * runs, or during the add. */
+static void defer_add_tick(void *p_cb)
+{
+	struct python_obs_callback *cb = p_cb;
+
+	if (script_callback_removed(&cb->base))
+		return;
+
+	obs_add_tick_callback(obs_python_tick_callback, cb);
+	if (script_callback_removed(&cb->base))
+		obs_remove_tick_callback(obs_python_tick_callback, cb);
+}
+
 static PyObject *obs_python_add_tick_callback(PyObject *self, PyObject *args)
 {
 	struct obs_python_script *script = cur_python_script;
@@ -557,7 +580,7 @@ static PyObject *obs_python_add_tick_callback(PyObject *self, PyObject *args)
 		return python_none();
 
 	struct python_obs_callback *cb = add_python_obs_callback(script, py_cb);
-	obs_add_tick_callback(obs_python_tick_callback, cb);
+	defer_call_post(defer_add_tick, cb);
 	return python_none();
 }
 

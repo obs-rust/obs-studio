@@ -179,6 +179,24 @@ void obs_scripting_unload(void)
 
 	/* ---------------------- */
 
+	pthread_mutex_lock(&defer_call_mutex);
+
+	/* TODO */
+
+	defer_call_exit = true;
+	deque_free(&defer_call_queue);
+
+	pthread_mutex_unlock(&defer_call_mutex);
+
+	/* a deferred call uses its callback, so stop them before freeing any */
+	os_sem_post(defer_call_semaphore);
+	pthread_join(defer_call_thread, NULL);
+
+	pthread_mutex_destroy(&defer_call_mutex);
+	os_sem_destroy(defer_call_semaphore);
+
+	/* ---------------------- */
+
 	int total_detached = 0;
 
 	pthread_mutex_lock(&detach_mutex);
@@ -196,23 +214,6 @@ void obs_scripting_unload(void)
 	pthread_mutex_destroy(&detach_mutex);
 
 	blog(LOG_INFO, "[Scripting] Total detached callbacks: %d", total_detached);
-
-	/* ---------------------- */
-
-	pthread_mutex_lock(&defer_call_mutex);
-
-	/* TODO */
-
-	defer_call_exit = true;
-	deque_free(&defer_call_queue);
-
-	pthread_mutex_unlock(&defer_call_mutex);
-
-	os_sem_post(defer_call_semaphore);
-	pthread_join(defer_call_thread, NULL);
-
-	pthread_mutex_destroy(&defer_call_mutex);
-	os_sem_destroy(defer_call_semaphore);
 
 	scripting_loaded = false;
 }
