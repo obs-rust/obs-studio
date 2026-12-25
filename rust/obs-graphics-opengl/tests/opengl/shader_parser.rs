@@ -479,17 +479,35 @@ fn the_glsl_has_a_limit() {
 
 // Tier 3.
 
+/// The shipped effects whose attribute names start with an earlier one's
+/// (`uv` and `uv2`), in both shaders of their pass. The C's rename changes
+/// both shaders the same way, so they still link; the port gives them the
+/// names of the attribute list (#7835).
+const RENAMED_BY_THE_C: &[&str] = &[
+    "plugins/obs-filters/data/blend_add_filter.effect",
+    "plugins/obs-filters/data/blend_mul_filter.effect",
+    "plugins/obs-filters/data/blend_sub_filter.effect",
+    "plugins/obs-filters/data/mask_alpha_filter.effect",
+    "plugins/obs-filters/data/mask_color_filter.effect",
+];
+
 #[test]
 fn every_effect_shader_matches_c() {
     let shaders = effects::shaders();
+    let mut renamed = Vec::new();
     for shader in shaders {
-        assert_eq!(
-            check(&shader.text, shader.stage),
-            Ok(Case::Translated),
-            "{}",
-            shader.name
-        );
+        let case = check(&shader.text, shader.stage);
+        if case == Ok(Case::Fixed(Fixes { names: true })) {
+            renamed.push(shader.name.as_str());
+            continue;
+        }
+        assert_eq!(case, Ok(Case::Translated), "{}", shader.name);
     }
+    let expected = RENAMED_BY_THE_C
+        .iter()
+        .flat_map(|file| [format!("{file}#0"), format!("{file}#1")])
+        .collect::<Vec<_>>();
+    assert_eq!(renamed, expected);
     let count = |stage| shaders.iter().filter(|s| s.stage == stage).count();
     // Each pass has both. Fewer than this means that files were not found.
     assert_eq!(count(Stage::Vertex), count(Stage::Pixel));
@@ -559,7 +577,7 @@ fn fixed_shaders_match_c() {
         for stage in STAGES {
             let case = check(&c_string(text), stage).unwrap_or_else(|error| panic!("{error}"));
             assert!(
-                matches!(case, Case::Translated | Case::Refused),
+                matches!(case, Case::Translated | Case::Refused | Case::Fixed(_)),
                 "{case:?}: {text}"
             );
         }
