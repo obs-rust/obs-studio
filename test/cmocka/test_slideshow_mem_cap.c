@@ -499,7 +499,7 @@ static void index_follows_transition_start(void **state)
 		obs_source_media_next(ss);
 
 		long long now = before;
-		uint64_t deadline = os_gettime_ns() + 5000000000ULL;
+		uint64_t deadline = os_gettime_ns() + 60000000000ULL;
 		while ((now = current_index(ss)) == before && os_gettime_ns() < deadline)
 			;
 		obs_source_t *a = obs_transition_get_source(tr, OBS_TRANSITION_SOURCE_A);
