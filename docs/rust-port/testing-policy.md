@@ -574,6 +574,12 @@ and write the classes in the claim comment. The
   test, which fails on the original C. If it cannot fail reliably there, make
   it deterministic with a hook or a barrier, or show the ThreadSanitizer
   report. List the difference as for any intentional difference (Tier 3).
+- **Run `tsan-rust` on the unit's tests** when a port moves field accesses to
+  Rust. The `tsan` pass does not see an access that Rust makes through a raw
+  pointer, so a race that it reported in C goes silent with the port. Put the
+  tests, the number of runs and each new report in the PR. How:
+  [local-sanitizers.md](../knowledge/local-sanitizers.md#races-in-rust-code-tsan-rust)
+  (#7940).
 - **Tier 3 needs hooks per unit.** One owner replaces accessors that several
   oracles used to record. Compile the owner's production adapters once in
   `obs-c-oracle`, with a table of hooks for the calling thread; a NULL hook makes

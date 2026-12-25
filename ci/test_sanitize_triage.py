@@ -224,17 +224,22 @@ CMOCKA_DONE = """\
 """
 
 
+def log_kind(tool):
+    """What sanitize.py names a log after: both TSan passes write `tsan`."""
+    return "tsan" if tool == "tsan-rust" else tool
+
+
 def triage_run(*leaks, tool="asan", text=None, test="test_x", summary=None, log=None, app=None, app_exit=None):
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / tool
         (out / "tests").mkdir(parents=True)
         (out / "tests" / "summary.txt").write_text(summary if summary is not None else f"{test} exit=0\n")
         if leaks or text is not None:
-            (out / "tests" / f"{test}.{tool}.1").write_text(text if text is not None else HEADER + "".join(leaks))
+            (out / "tests" / f"{test}.{log_kind(tool)}.1").write_text(text if text is not None else HEADER + "".join(leaks))
         if log is not None:
             (out / "tests" / f"{test}.log").write_text(log)
         if app is not None:
-            (out / ("app.vg.log" if tool == "valgrind" else f"{tool}.1")).write_text(app)
+            (out / ("app.vg.log" if tool == "valgrind" else f"{log_kind(tool)}.1")).write_text(app)
         if app_exit is not None:
             (out / "app-exit.txt").write_text(app_exit + "\n")
         return subprocess.run(
@@ -272,7 +277,7 @@ def triage_with(known, *leaks, tool="asan", test="test_x", summary=None, text=No
         (out / "tests").mkdir(parents=True)
         (out / "tests" / "summary.txt").write_text(summary if summary is not None else f"{test} exit=0\n")
         if leaks or text is not None:
-            (out / "tests" / f"{test}.{tool}.1").write_text(text if text is not None else HEADER + "".join(leaks))
+            (out / "tests" / f"{test}.{log_kind(tool)}.1").write_text(text if text is not None else HEADER + "".join(leaks))
         stdout = io.StringIO()
         code = 0
         with mock.patch.object(sys, "argv", ["triage.py", str(out), "--fail-on-findings"]), \
@@ -547,6 +552,152 @@ class RaceTriageTest(unittest.TestCase):
         code, md = triage(tool="tsan", text=TEST_RACE)
         self.assertEqual(code, 1, md)
         self.assertIn("test_source_muted_volume.c:182", md)
+
+
+# From the tsan-rust pass on Ubuntu 26.04 (#7940): rust_race_check, Rust on both
+# sides, then C against Rust.
+RUST_RACE = """\
+==================
+WARNING: ThreadSanitizer: data race (pid=43038)
+  Read of size 1 at 0x555555558090 by thread T2:
+    #0 with_reader<u8, obs_util::ffi::bitstream::bitstream_reader_read_bits::{closure_env#0}> rust/obs-util/src/ffi/bitstream.rs:42 (libobs.so.30+0x33b577) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+    #1 bitstream_reader_read_bits rust/obs-util/src/ffi/bitstream.rs:79 (libobs.so.30+0x33b577)
+    #2 run /out/src/rust/tools/sanitize/rust_race_check.c:25 (rust_race_check+0x1394) (BuildId: 705d3c66cc9fc91a51a7d4d8865725f200940634)
+
+  Previous write of size 1 at 0x555555558090 by thread T1:
+    #0 with_reader<u8, obs_util::ffi::bitstream::bitstream_reader_read_bits::{closure_env#0}> rust/obs-util/src/ffi/bitstream.rs:46 (libobs.so.30+0x33b5eb) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+    #1 bitstream_reader_read_bits rust/obs-util/src/ffi/bitstream.rs:79 (libobs.so.30+0x33b5eb)
+    #2 run /out/src/rust/tools/sanitize/rust_race_check.c:25 (rust_race_check+0x1394) (BuildId: 705d3c66cc9fc91a51a7d4d8865725f200940634)
+
+SUMMARY: ThreadSanitizer: data race rust/obs-util/src/ffi/bitstream.rs:42 in with_reader<u8, obs_util::ffi::bitstream::bitstream_reader_read_bits::{closure_env#0}>
+==================
+"""
+C_RUST_RACE = """\
+==================
+WARNING: ThreadSanitizer: data race (pid=43043)
+  Write of size 1 at 0x555555558090 by thread T2:
+    #0 run /out/src/rust/tools/sanitize/rust_race_check.c:23 (rust_race_check+0x13b9) (BuildId: 705d3c66cc9fc91a51a7d4d8865725f200940634)
+
+  Previous write of size 1 at 0x555555558090 by thread T1:
+    #0 with_reader<u8, obs_util::ffi::bitstream::bitstream_reader_read_bits::{closure_env#0}> rust/obs-util/src/ffi/bitstream.rs:46 (libobs.so.30+0x33b5eb) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+    #1 bitstream_reader_read_bits rust/obs-util/src/ffi/bitstream.rs:79 (libobs.so.30+0x33b5eb)
+    #2 run /out/src/rust/tools/sanitize/rust_race_check.c:25 (rust_race_check+0x1394) (BuildId: 705d3c66cc9fc91a51a7d4d8865725f200940634)
+
+==================
+"""
+# From test_lifecycle_stress in the same run: #7746 with the write first and
+# with the read first, and #7765.
+FILTER_TARGET_RACE = """\
+==================
+WARNING: ThreadSanitizer: data race (pid=60258)
+  Write of size 8 at 0x727c00137598 by thread T61 (mutexes: write M0):
+    #0 obs_source_filter_set_order_target <null> (libobs.so.30+0x449715) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+    #1 set_target rust/obs-source/src/ffi/source_filter_set_order.rs:47 (libobs.so.30+0x2e9fb8) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+    #2 set_target<obs_source::ffi::source_filter_set_order::Live> rust/obs-source/src/filter_set_order.rs:223 (libobs.so.30+0x2e9fb8)
+    #3 reorder_filter_targets<obs_source::filter_set_order::Targets<obs_source::ffi::source_filter_set_order::Live>> rust/obs-source/src/filter_targets.rs:51 (libobs.so.30+0x2e9fb8)
+
+  Previous read of size 8 at 0x727c00137598 by thread T17 (mutexes: write M1, write M2, write M3):
+    #0 copied<*mut core::ffi::c_void> /root/.rustup/toolchains/nightly-2026-11-13-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2142 (libobs.so.30+0x2dd2dc) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+    #1 obs_filter_get_target rust/obs-source/src/ffi/source_filter_relationship_getters.rs:47 (libobs.so.30+0x2dd2dc)
+    #2 obs_source_process_filter_end_get_target /out/src/libobs/obs-source-process-filter-end-fields.c.h:29 (libobs.so.30+0x44d500) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+    #3 target rust/obs-source/src/ffi/source_process_filter_end.rs:119 (libobs.so.30+0x2e0c16) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+
+==================
+"""
+FILTER_LIST_RACE = """\
+==================
+WARNING: ThreadSanitizer: data race (pid=60258)
+  Read of size 8 at 0x727c001471a8 by thread T17 (mutexes: write M0, write M1, write M2):
+    #0 obs_source_video_render_has_filters <null> (libobs.so.30+0x451474) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+    #1 has_filters rust/obs-source/src/ffi/source_video_render.rs:136 (libobs.so.30+0x2f2a37) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+    #2 draw_route<obs_source::ffi::source_video_render::Libobs> rust/obs-source/src/video_render.rs:214 (libobs.so.30+0x2f2a37)
+    #3 render_video<obs_source::ffi::source_video_render::Libobs> rust/obs-source/src/video_render.rs:190 (libobs.so.30+0x2f2a37)
+
+  Previous write of size 8 at 0x727c001471a8 by thread T77 (mutexes: write M3):
+    #0 darray_insert /out/src/libobs/util/darray.h:238 (libobs.so.30+0x448024) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+    #1 obs_source_filter_add_insert_front /out/src/libobs/obs-source-filter-add-fields.c.h:73 (libobs.so.30+0x448024)
+    #2 insert_front rust/obs-source/src/ffi/source_filter_add.rs:89 (libobs.so.30+0x2d3c05) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+    #3 add<obs_source::ffi::source_filter_add::Live, fn(&core::ffi::c_str::CStr, &core::ffi::c_str::CStr)> rust/obs-source/src/filter_add.rs:141 (libobs.so.30+0x2d3c05)
+
+==================
+"""
+SCENE_ID_RACE = """\
+==================
+WARNING: ThreadSanitizer: data race (pid=61063)
+  Read of size 8 at 0x7230000124d0 by thread T21:
+    #0 obs_scene_add_internal_next_id /out/src/libobs/obs-scenes-add-internal-fields.c.h:135 (libobs.so.30+0x435b76) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+    #1 _RNvXNtNtCsaaM5tabyZws_9obs_scene3ffi12add_internalNtB2_4LiveNtNtB6_12add_internal11AddInternal7next_id <null> (libobs.so.30+0x2a2966) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+    #2 add_internal<obs_scene::ffi::add_internal::Live> rust/obs-scene/src/add_internal.rs:171 (libobs.so.30+0x2b689c) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+    #3 obs_scene_add_internal_run rust/obs-scene/src/ffi/add_internal.rs:306 (libobs.so.30+0x2a3927) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+
+  Previous write of size 8 at 0x7230000124d0 by thread T24:
+    #0 obs_scene_add_internal_next_id /out/src/libobs/obs-scenes-add-internal-fields.c.h:135 (libobs.so.30+0x435b89) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+    #1 _RNvXNtNtCsaaM5tabyZws_9obs_scene3ffi12add_internalNtB2_4LiveNtNtB6_12add_internal11AddInternal7next_id <null> (libobs.so.30+0x2a2966) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+    #2 add_internal<obs_scene::ffi::add_internal::Live> rust/obs-scene/src/add_internal.rs:171 (libobs.so.30+0x2b689c) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+    #3 obs_scene_add_internal_run rust/obs-scene/src/ffi/add_internal.rs:306 (libobs.so.30+0x2a3927) (BuildId: 286c38d0d48e3fd3b23c8b56c7d469871ec7528d)
+
+==================
+"""
+
+
+class TrackedRaceTest(unittest.TestCase):
+    """A race that an open issue tracks goes under that issue, whatever line
+    each report names, so nobody files it again (#7940). It still counts."""
+
+    def test_reports_of_one_issue_are_one_line(self):
+        code, md = triage(tool="tsan-rust", text=FILTER_TARGET_RACE + FILTER_LIST_RACE + SCENE_ID_RACE)
+        self.assertEqual(code, 1, md)
+        self.assertIn("0/1 clean", md)
+        tracked = md.split("#### Races that an issue tracks (counted)")[1].split("####")[0]
+        self.assertIn("- 2× **#7746: ", tracked)
+        self.assertIn("- 1× **#7765: ", tracked)
+        self.assertIn("test_x", tracked)
+        self.assertNotIn("test_x: data race", md)
+
+    def test_another_race_is_not_put_under_an_issue(self):
+        """Also not when one side is the code of a tracked race."""
+        other = FILTER_TARGET_RACE.replace("obs_filter_get_target", "obs_filter_get_parent")
+        for text in (RUST_RACE, OBS_RACE, other):
+            code, md = triage(tool="tsan-rust", text=text)
+            self.assertEqual(code, 1, md)
+            self.assertNotIn("Races that an issue tracks", md)
+            self.assertIn("test_x: data race", md)
+
+    def test_the_app_launch_names_the_issue(self):
+        run = triage_run(tool="tsan-rust", app=FILTER_LIST_RACE)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("**data race (#7746)**", run.stdout)
+
+
+class RustRaceTriageTest(unittest.TestCase):
+    """The tsan-rust pass reports races in Rust code (#7940)."""
+
+    def test_a_race_between_two_rust_accesses_counts(self):
+        code, md = triage(tool="tsan-rust", text=RUST_RACE)
+        self.assertEqual(code, 1, md)
+        self.assertIn("('rust/obs-util/src/ffi/bitstream.rs:42', 'rust/obs-util/src/ffi/bitstream.rs:46')", md)
+        self.assertNotIn("External", md)
+
+    def test_a_race_between_c_and_rust_counts(self):
+        code, md = triage(tool="tsan-rust", text=C_RUST_RACE)
+        self.assertEqual(code, 1, md)
+        self.assertIn("('rust/tools/sanitize/rust_race_check.c:23', 'rust/obs-util/src/ffi/bitstream.rs:46')", md)
+
+    def test_the_app_launch_is_read_as_a_tsan_report(self):
+        run = triage_run(tool="tsan-rust", app=RUST_RACE)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("bitstream.rs:42 ↔ rust/obs-util/src/ffi/bitstream.rs:46", run.stdout)
+
+    def test_frames_of_the_standard_library_do_not_hide_the_caller(self):
+        """An inlined core::ptr or alloc function is not the code that races."""
+        module = load_triage()
+        for path in ("library/core/src/ptr/mod.rs:1912", "/root/.rustup/toolchains/x/lib/rustlib/src/rust/library/core/src/ptr/mod.rs:1912"):
+            with self.subTest(path=path):
+                inlined = "".join(f"    #{i} core::ptr::read {path} (libobs.so.30+0x1)\n" for i in range(3))
+                report = RUST_RACE.replace("    #0 with_reader", inlined + "    #3 with_reader")
+                _, sites, is_obs = module.tsan_finding(report.splitlines())
+                self.assertTrue(is_obs)
+                self.assertEqual(sites, ("rust/obs-util/src/ffi/bitstream.rs:42", "rust/obs-util/src/ffi/bitstream.rs:46"))
 
 
 VG_STRMEM = """\
