@@ -12,6 +12,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 obs-codec = { path = ".." }
 obs-c-oracle = { path = "../../obs-c-oracle" }
+obs-graphics = { path = "../../obs-graphics" }
 obs-util = { path = "../../obs-util" }
 
 # Not part of the main workspace: built only by `soldr cargo fuzz` (nightly).
@@ -49,6 +50,13 @@ bench = false
 [[bin]]
 name = "config_ini_diff"
 path = "fuzz_targets/config_ini_diff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gl_shader_diff"
+path = "fuzz_targets/gl_shader_diff.rs"
 test = false
 doc = false
 bench = false
