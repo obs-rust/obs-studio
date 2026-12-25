@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <setjmp.h>
+#include <inttypes.h>
 #include <pthread.h>
 #include <unistd.h>
 #include <cmocka.h>
@@ -36,6 +37,9 @@
  * first failure and about a second after repeated ones; the rest is for a
  * loaded runner. */
 #define REOPEN_TIMEOUT_NS 10000000000ULL
+
+/* Failed streams are opened again at most once per this time. */
+#define RETRY_NS 1000000000ULL
 
 static bool obs_up;
 
@@ -174,6 +178,22 @@ static uint32_t expect_stream(const char *sink, uint32_t lost, const char *when)
 	return PA_INVALID_INDEX;
 }
 
+/* Waits for a stream other than `lost`, however short it lives. */
+static uint32_t next_stream(uint32_t lost)
+{
+	uint64_t start = os_gettime_ns();
+	do {
+		struct stream_info stream = monitoring_stream();
+		if (stream.count && stream.index != lost)
+			return stream.index;
+		usleep(5000);
+	} while (os_gettime_ns() - start < REOPEN_TIMEOUT_NS);
+
+	fprintf(stderr, "no stream was opened again after the server ended one\n");
+	fail();
+	return PA_INVALID_INDEX;
+}
+
 static void kill_stream(uint32_t index)
 {
 	finish(pa_context_kill_sink_input(client, index, NULL, NULL));
@@ -270,19 +290,20 @@ static void a_server_that_ends_every_stream_is_not_flooded(void **state)
 		skip();
 	uint32_t stream = expect_stream(SINK_A, PA_INVALID_INDEX, "monitoring started");
 
-	unsigned ended = 0;
+	/* End each stream as soon as it is there. One is opened at once, and one
+	 * per second after it: a slow server or machine only adds to that. */
 	uint64_t start = os_gettime_ns();
-	while (os_gettime_ns() - start < 2500000000ULL) {
-		struct stream_info now = monitoring_stream();
-		if (now.count && (!ended || now.index != stream)) {
-			stream = now.index;
-			kill_stream(stream);
-			ended++;
+	kill_stream(stream);
+	for (unsigned reopened = 1; reopened <= 3; reopened++) {
+		stream = next_stream(stream);
+		uint64_t elapsed = os_gettime_ns() - start;
+		if (elapsed < (reopened - 1) * RETRY_NS) {
+			fprintf(stderr, "%u streams were opened again within %" PRIu64 " ms\n", reopened,
+				elapsed / 1000000);
+			fail();
 		}
-		usleep(5000);
+		kill_stream(stream);
 	}
-	/* The first stream, one opened at once and one per second after it. */
-	assert_int_in_range(ended, 2, 4);
 	expect_stream(SINK_A, stream, "after the server let a stream live");
 }
 
