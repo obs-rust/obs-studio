@@ -670,6 +670,30 @@ fn lookups_race_the_last_release() {
     f.finish();
 }
 
+/// The thread that destroys an object gives back the object's weak reference
+/// after it left the list. In the race above its place may be in use again by
+/// then, and the count must not reach the end of the fixture's own block.
+#[test]
+fn a_late_weak_release_does_not_free_the_next_object() {
+    use obs_core::control_block::CoreCheck;
+    use obs_core::ffi::control_block::{get_weak, release, weak_release};
+    let f = Fixture::new(&RUST, true);
+    // SAFETY: on one thread, and each reference is given back once.
+    unsafe {
+        let object: *mut c_void = oracle_context_registry_context(1, 0).cast();
+        oracle_context_registry_insert(1, 0, c"x".as_ptr(), false);
+        let block = get_weak(object);
+        weak_release(block);
+        // Destroys the object, but not yet with its weak reference.
+        oracle_context_registry_release(1, 0);
+        oracle_context_registry_insert(1, 0, c"x".as_ptr(), false);
+        weak_release(block);
+        release(object, CoreCheck::None, c"");
+        assert!(!oracle_context_registry_listed(1, 0));
+    }
+    f.finish();
+}
+
 /// `with` in place of the Rust function must be noticed.
 fn assert_caught(with: impl FnOnce(&mut Table), ops: &[Op]) {
     let mut table = RUST;
