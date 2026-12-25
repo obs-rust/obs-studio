@@ -18,7 +18,7 @@ fn the_file_is_complete_and_closed_after_finish() {
     writer.finish();
     writer.finish();
     assert_eq!(host.disk(0).text(), "size=0014 data");
-    assert!(!writer.queue().panicked());
+    assert!(!writer.queue().failed());
     drop(writer);
     host.assert_nothing_left();
 }
@@ -83,7 +83,7 @@ fn a_disk_error_is_reported_and_stops_the_muxer() {
         host.errors(),
         "Error writing to 'out.mkv', No space left on device\n"
     );
-    assert!(!writer.queue().panicked());
+    assert!(writer.queue().failed());
     host.assert_nothing_left();
 }
 
@@ -96,6 +96,6 @@ fn a_panic_in_the_writer_is_an_error_and_closes_the_file() {
         std::thread::yield_now();
     }
     writer.finish();
-    assert!(writer.queue().panicked());
+    assert!(writer.queue().failed());
     host.assert_nothing_left();
 }

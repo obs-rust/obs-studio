@@ -38,12 +38,11 @@ fn seek_rejects_size_end_and_negative_positions() {
 #[test]
 fn nothing_works_after_a_failure() {
     let queue = Queue::new(1024);
+    assert!(!queue.failed());
     queue.fail();
+    assert!(queue.failed());
     assert!(!queue.write(b"x"));
     assert_eq!(queue.seek(0, SET), None);
-    assert!(!queue.panicked());
-    queue.fail_after_panic();
-    assert!(queue.panicked());
 }
 
 /// A small write waits for more data until the end of the recording.

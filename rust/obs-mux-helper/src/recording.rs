@@ -37,6 +37,9 @@ pub struct Recording<H: Host> {
     writer: Option<Writer>,
     video: Option<Stream>,
     audio: Vec<Stream>,
+    /// For messages.
+    file: Vec<u8>,
+    network: bool,
     log: Arc<dyn Log>,
 }
 
@@ -83,6 +86,8 @@ impl<H: Host> Recording<H> {
             writer: None,
             video: None,
             audio: Vec::new(),
+            file: file.to_vec(),
+            network,
             log,
         };
         recording.add_streams(params, headers);
@@ -255,14 +260,35 @@ impl<H: Host> Recording<H> {
         }
     }
 
-    /// Write the trailer, everything queued, and close the file. False after a
-    /// panic in the writer.
-    pub fn finish(mut self) -> bool {
-        self.output.write_trailer();
-        self.writer.as_mut().is_none_or(|writer| {
+    /// Write the trailer, everything queued, and close the file. False when
+    /// the file is damaged (#7971).
+    pub fn finish(mut self, host: &H) -> bool {
+        let held = match self.output.write_held() {
+            // FFmpeg refused this packet only, as in `write_packet`.
+            INVALID_DATA | INVALID_ARGUMENT => 0,
+            result => result,
+        };
+        let trailer = self.output.write_trailer();
+        if let Some(writer) = &mut self.writer {
             writer.finish();
-            !writer.queue().panicked()
-        })
+            // It said why.
+            if writer.queue().failed() {
+                return false;
+            }
+        }
+        match if held < 0 { held } else { trailer } {
+            0.. => true,
+            // No file to lose. OBS would take the error for a lost connection
+            // and connect again, also after a stop.
+            _ if self.network => true,
+            error => {
+                let text = host.error_text(error);
+                self.log.error(
+                    &[b"Couldn't complete '", &self.file[..], b"', ", &text, b"\n"].concat(),
+                );
+                false
+            }
+        }
     }
 
     /// The writer's queue, when this output has one.

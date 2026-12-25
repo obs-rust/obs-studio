@@ -83,7 +83,7 @@ fn the_streams_get_their_options_and_extradata() {
         (codec.clone(), params.audio[0].clone(), b"A".to_vec())
     );
     assert_eq!(audios[1], (codec, params.audio[1].clone(), Vec::new()));
-    assert!(recording.finish());
+    assert!(recording.finish(&host));
     assert_eq!(host.disk(0).text(), "[head][tail]");
     host.assert_nothing_left();
 }
@@ -107,7 +107,7 @@ fn a_refused_track_is_left_out() {
         assert!(write(&host, &mut recording, PacketType::Video, 0, "video"));
         assert!(write(&host, &mut recording, PacketType::Audio, 1, "audio"));
         assert!(write(&host, &mut recording, PacketType::Audio, 2, "none"));
-        assert!(recording.finish());
+        assert!(recording.finish(&host));
         assert_eq!(host.disk(0).text(), "[head]audio[tail]");
     }
     for (error, message) in [
@@ -139,7 +139,7 @@ fn network_addresses_use_ffmpegs_own_connection() {
         let host = StandIn::default();
         let recording = open(&host, &AUDIO.replace("out.mkv", file)).unwrap();
         assert!(recording.queue().is_none());
-        assert!(recording.finish());
+        assert!(recording.finish(&host));
         assert_eq!(*host.seen.containers.borrow(), [container], "{file}");
         assert_eq!(host.seen.network_inits.get(), 1);
         assert!(host.seen.disks.borrow().is_empty());
@@ -163,7 +163,7 @@ fn a_container_without_a_file_gets_none() {
         no_file: true,
         ..StandIn::default()
     };
-    assert!(open(&host, AUDIO).unwrap().finish());
+    assert!(open(&host, AUDIO).unwrap().finish(&host));
     assert!(host.seen.disks.borrow().is_empty());
 }
 
