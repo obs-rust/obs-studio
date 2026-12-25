@@ -50,7 +50,7 @@ find_library(Detours_IMPLIB NAMES detours HINTS ${PC_Detours_LIBRARY_DIRS} DOC "
 cmake_path(GET Detours_IMPLIB PARENT_PATH _implib_path)
 cmake_path(SET _bin_path NORMALIZE "${_implib_path}/../bin")
 
-find_program(Detours_LIBRARY NAMES detours.dll HINTS ${_implib_path} ${_bin_path} DOC "Detours DLL location")
+find_file(Detours_LIBRARY NAMES detours.dll HINTS ${_implib_path} ${_bin_path} DOC "Detours DLL location")
 
 if(NOT Detours_LIBRARY)
   set(Detours_LIBRARY "${Detours_IMPLIB}")
