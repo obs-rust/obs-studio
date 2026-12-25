@@ -79,6 +79,8 @@ pub struct Fields {
     pub cache_height: *mut u32,
 }
 
+use obs_util::lock_order::{self, Lock};
+
 unsafe extern "C" {
     fn obs_source_async_frames_fields(source: *mut c_void, out: *mut Fields);
     fn obs_source_async_frames_lock(source: *mut c_void, out: *mut Fields);
@@ -248,7 +250,8 @@ impl Drop for AsyncFrames {
     fn drop(&mut self) {
         if self.unlock {
             // SAFETY: a live source whose mutex `lock` took on this thread.
-            unsafe { obs_source_async_frames_unlock(self.source.as_ptr()) }
+            unsafe { obs_source_async_frames_unlock(self.source.as_ptr()) };
+            lock_order::unlocked(Lock::Async);
         }
     }
 }
@@ -262,6 +265,7 @@ impl AsyncFrames {
             obs_source_async_frames_lock(source.as_ptr(), fields.as_mut_ptr());
             fields.assume_init()
         };
+        lock_order::locked(Lock::Async);
         Self {
             source,
             fields,

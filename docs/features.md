@@ -4357,3 +4357,5 @@ area.
 - **Showing, hiding or duplicating a scene item no longer races a transition change.** When a script, a hotkey or an obs-websocket client showed or hid a scene item, or duplicated its scene, while another thread replaced or removed that item's show or hide transition, OBS could free the transition while it was still starting or being copied, and crash. The transition is now held for as long as it is used. (#7783)
 
 - **Drawing a camera or media source from another thread no longer freezes OBS.** When a plugin drew an asynchronous source on its own thread, and the source changed its size or format at the same moment, both threads could wait for each other and OBS froze. A new picture that arrived during such a draw could also be skipped. *Pending merge*. Issue [#7690](https://github.com/obs-rust/obs-studio/issues/7690).
+
+- **OBS names a filter that can freeze it.** A filter plugin that uses the graphics card at the wrong moment can freeze OBS. The log now has a warning with the filter's id the first time that happens, and the plugin documentation says how to avoid it. *Pending merge*. Issue [#7690](https://github.com/obs-rust/obs-studio/issues/7690).

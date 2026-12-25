@@ -912,6 +912,7 @@ name = "obs-source-seam"
 version = "0.1.0"
 dependencies = [
  "obs-source",
+ "obs-util",
 ]
 
 [[package]]
