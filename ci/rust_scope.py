@@ -35,11 +35,19 @@ GNU_ORACLE_INPUTS = (
 # counts the test/cmocka targets (#1891), and obs-graphics compares the Rust
 # OpenGL backend with the C module's sources (#7697).
 CRATE_INPUTS = {"test/cmocka/": "obs-build", "libobs-opengl/": "obs-graphics"}
+# obs-graphics translates every effect file to GLSL, wherever it is (#7710).
+EFFECT_SUFFIX = ".effect"
 
 
 def touches_gnu_oracle(files: list[str]) -> bool:
     """Whether the diff changes an input of the C oracle's build."""
     return any(path.startswith(GNU_ORACLE_INPUTS) for path in files)
+
+
+def input_readers(path: str) -> list[str]:
+    """The crates that read `path`, a file outside `rust/`, in their build or tests."""
+    readers = [name for prefix, name in CRATE_INPUTS.items() if path.startswith(prefix)]
+    return readers + ["obs-graphics"] * path.endswith(EFFECT_SUFFIX)
 
 
 def affected(files: list[str], crates: dict[str, tuple[str, set[str]]]):
@@ -49,7 +57,7 @@ def affected(files: list[str], crates: dict[str, tuple[str, set[str]]]):
     for path in files:
         if path.startswith(WORKSPACE_PREFIXES) or path in WORKSPACE_FILES:
             return "workspace", []
-        owner = [name for prefix, name in CRATE_INPUTS.items() if path.startswith(prefix) and name in crates]
+        owner = [name for name in input_readers(path) if name in crates]
         if owner:
             hit.update(owner)
             continue
@@ -77,7 +85,9 @@ def compiles_nothing(files: list[str]) -> bool:
     decides it before setup-soldr and turns verify-compile-cache off for a
     0/0 session that is by design (#7330). Errs towards `False` (a warning)."""
     rust_inputs = WORKSPACE_PREFIXES + GNU_ORACLE_INPUTS + tuple(CRATE_INPUTS) + ("rust/",)
-    return not any(path.startswith(rust_inputs) or path in WORKSPACE_FILES for path in files)
+    return not any(
+        path.startswith(rust_inputs) or path.endswith(EFFECT_SUFFIX) or path in WORKSPACE_FILES for path in files
+    )
 
 
 def main(argv: list[str]) -> int:
