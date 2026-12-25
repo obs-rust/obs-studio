@@ -27,7 +27,9 @@ have been ported or moved behind an internal accessor. Inventory those users
 before changing a field. Adapt remaining C callers in a separate,
 behavior-neutral commit or PR, with the existing C tests still passing;
 then port the isolated unit. Do not edit a public header or an existing C test
-to accommodate the Rust implementation.
+to accommodate the Rust implementation. The one exception is a test of private
+code: see
+[Retiring C tests of private code](#retiring-c-tests-of-private-code).
 
 This distinction matters for Phase 6. Core files share `obs-internal.h` by
 direct field access, while `obs-data.h` exposes opaque handles whose layouts
@@ -56,7 +58,9 @@ cannot prove both, so every ported unit carries the four tiers below.
 
 - The existing C tests (`test/cmocka/*.c`, and any other C/C++ test for the
   unit) are **kept and never rewritten or edited** to accommodate the port.
-  They are the compatibility check.
+  They are the compatibility check. Cases that test private code can be
+  retired, never edited to pass: see
+  [Retiring C tests of private code](#retiring-c-tests-of-private-code).
 - The Rust crate exports the original C symbols through a thin
   `#[no_mangle] pub extern "C"` shim with `#[repr(C)]` structs. The shim only
   converts types and delegates to the safe core; it contains no logic.
@@ -415,7 +419,9 @@ encoders, video mixes and the core state. These rules are on top of the four
 tiers and the workflow above.
 
 The point is one owner and one copy of each fact. Most of the rules below
-exist because the unchanged C tests reach into the same structs.
+exist because the C tests reach into the same structs. When a unit is ready to
+let go of those fields, its tests can go too: see
+[Retiring C tests of private code](#retiring-c-tests-of-private-code).
 
 ### Mechanism
 
@@ -559,12 +565,60 @@ The mirror does not end there. A field stays in the struct while a C test, live
 C, an oracle wrapper or a file in `legacy/` names it. Retiring a unit's C
 therefore frees only R fields, and only once the oracle does not use them.
 
-**Decision needed:** may a white-box C test that pins the private fields of a
-unit be retired together with the unit's C reference, once Tier 1 has its
-assertions? If not, M fields keep their mirror and C fields stay C-stored for
-good, because existing C tests may not be edited. No safe default removes them.
-Until a maintainer decides, no such test is edited or removed, and the classes
-below apply. No unit of #7678 or #7679 has to wait for the answer.
+Such a test does not pin a field forever: see the next section.
+
+### Retiring C tests of private code
+
+Maintainer decision, 2026-12-24: C tests that pin private code may be retired
+once Rust tests cover the same checks, so that the legacy C behind them can go.
+This is standing permission. Do not ask for each unit. "Uses a private field"
+does not mean "tests only internals": in a sample of 12 such tests, 9 checked
+behavior that a user or plugin can see. That is why coverage comes first.
+
+1. **What may be retired,** once the hybrid build runs the Rust replacement:
+   - (a) a case that uses private struct fields, directly or through a helper
+     or setup function;
+   - (b) a case that calls a `static` or unexported C function, for example by
+     including a `.c.h` file.
+2. **Targets that compile replaced C:** first point the target at hybrid
+   `libobs` or the Rust library. Change only its entry in
+   `test/cmocka/build/test-graph.d/`. If a twin target already runs the same
+   source against Rust, remove only the C target. Otherwise rule 1 applies to
+   each case.
+3. **Never retire** a case that uses only public headers and exported
+   functions, a test of a public layout, a `plugins/obs-websocket` test, or a
+   Tier 3 test. If it compiles old C, point it at the Rust library.
+4. **Coverage first.** Every check of a retired case maps to a named Rust test
+   that passes before the C case goes. A check of a private layout alone may
+   map to `layout-only`, with a reason.
+5. **Same level.** Behavior visible through the C API, a process or a file is
+   tested there, not only on the Rust type. A test written for a bug names its
+   issue and fails without the fix.
+6. **One planted fault for each group of related checks.** Break the Rust code
+   on purpose: the Rust test must fail, and so must the C test if it runs that
+   code. If the C test runs only old C, plant the same fault in a scratch copy
+   of the C. Do this before the fields move.
+7. **Tests of threads, lifetime or memory** keep their repeat counts, failure
+   injection and sanitizer lanes. Other tests do not need them.
+8. **Ledger.** The PR adds `ci/retired-c-tests/<issue>.json` with one row for
+   each case: the case, its kind, its checks, the Rust tests and the bug it
+   guards. `./lint` fails if a case or target disappears without a row, or if a
+   named Rust test does not exist. **Retire nothing until that check is on
+   master.**
+9. **Mixed files:** remove only the retired cases and the helpers that nothing
+   uses any more. Do not touch the other cases. When no case is left, delete
+   the file, its graph entry and its registry entries.
+10. **One unit at a time,** as a separate commit in the port's PR. If that is
+    too large to review, land the Rust coverage first.
+11. **Finish the job.** Remove the freed fields, mirrors and accessors in that
+    PR or in a named follow-up, update the
+    [tables](#field-classes-per-struct) and book the live-C ratchet. The oracle
+    uses the private header too. Where it needs the old layout, give it a
+    frozen copy under `rust/obs-c-oracle/legacy/`, and never pass it an object
+    of hybrid `libobs`.
+12. **A failing C test is a bug in the port** until the PR shows that the check
+    was about the private layout only. Never change an assertion to match the
+    Rust result.
 
 ### Worked example: `obs_view`
 
@@ -1058,4 +1112,6 @@ uses the `full` profile, which reports SLOW but times nothing out.
   the maintainer. Hook tests into existing workflows instead.
 - Do not edit a public C header, an existing C test, or an exported function
   signature as part of a port. Changing the public API is a separate,
-  explicitly approved decision with its own issue.
+  explicitly approved decision with its own issue. The
+  [retirement of C tests of private code](#retiring-c-tests-of-private-code)
+  is already approved.
