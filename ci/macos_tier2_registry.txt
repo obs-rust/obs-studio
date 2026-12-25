@@ -499,6 +499,7 @@ test_reset_audio2
 test_reset_source_uuids
 test_rist_open_cleanup
 test_rtmp_chunk_size
+test_rtmp_codec_bytes
 test_rtmp_dbr_user_bitrate
 test_rtmp_error
 test_rtmp_ring_audio_bitrate
