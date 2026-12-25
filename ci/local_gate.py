@@ -17,7 +17,8 @@ Lanes:
                CMake trees, plus rustfmt,
                clippy -D warnings and the repo Dylints (dylints/*). Formatters are pinned through uvx, so no
                brew/zsh install is needed. Also ci/platform_ifdef_ratchet.py (#847),
-               ci/live_c_ratchet.py (#7684) and ci/perf_guard_lint.py (#1303), and the C++ lint report
+               ci/live_c_ratchet.py (#7684), ci/retired_c_tests.py (#7813) and
+               ci/perf_guard_lint.py (#1303), and the C++ lint report
                ci/cpp_lint.py with OBS_CPP_LINT_BUILD (#5453, report only). Plus one clippy per Cargo
                feature set in FEATURE_SETS (#2056), and a check that every
                workspace feature is built on and off by some clippy run.
@@ -524,6 +525,11 @@ def live_c_ratchet() -> None:
     run([sys.executable, "ci/live_c_ratchet.py"])
 
 
+def retired_c_tests() -> None:
+    """No cmocka case disappears without a ledger row (#7813); see ci/retired_c_tests.py."""
+    run([sys.executable, "ci/retired_c_tests.py"])
+
+
 def perf_guard_lint() -> None:
     """Measured perf fixes keep their code shapes (#1303); see ci/perf-guards.toml."""
     run([sys.executable, "ci/perf_guard_lint.py"])
@@ -957,6 +963,7 @@ def lane_lint(fix: bool, *, self_tests: bool = True, clippy: bool = True) -> Non
     check_feature_sets()
     platform_ifdef_ratchet()
     live_c_ratchet()
+    retired_c_tests()
     perf_guard_lint()
     knowledge_lint(fix)
     cpp_lint()

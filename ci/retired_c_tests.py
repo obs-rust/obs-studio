@@ -925,9 +925,63 @@ class Report:
     notes: list[str] = field(default_factory=list[str])
 
 
-def compare(root: Path, commit: str, before: Tree, now: Tree) -> Report:
-    """Not written yet: passes whatever disappears."""
-    return Report()
+def compare(root: Path, commit: str, before: Tree, now: Tree) -> Report:  # noqa: C901
+    report = Report()
+    rows = load_rows(root)
+    old_rows = base_rows(root, commit)
+    gone = sorted(set(before.runners) - set(now.runners))
+    moves = find_moves(before, now, [case for case in gone if case not in rows])
+    report.notes += [f"moved, not retired: {old} -> {new}" for old, new in moves.items()]
+    lost: set[Case | str] = {case for case in gone if case not in moves}
+    # A target with no case left to run is covered by the rows and moves of its cases.
+    for name, target in before.targets.items():
+        if name in now.targets:
+            continue
+        if new := renamed_target(before, now, target, moves):
+            report.notes.append(f"renamed, not retired: {name} -> {new}")
+            continue
+        cases = before.target_cases[name]
+        if not cases or any(case in now.runners for case in cases):
+            lost.add(name)
+
+    headers: Headers | None = None
+    for thing in sorted(lost, key=str):
+        row = rows.get(thing)
+        if row is None:
+            report.errors.append(f"{thing}: gone, and no row in {LEDGER}/ says why")
+        elif websocket(before, before.runners[thing] if isinstance(thing, Case) else [thing]):
+            report.errors.append(f"{row}: an obs-websocket test cannot be retired")
+        elif isinstance(thing, str):
+            if before.target_cases[thing] and row.kind is not Kind.C_ONLY_TWIN:
+                report.errors.append(f"{row}: another target still runs its cases, so its kind is {Kind.C_ONLY_TWIN}")
+            elif row.kind is Kind.C_ONLY_TWIN and (why := twin_error(before, now, before.targets[thing], row.twin)):
+                report.errors.append(f"{row}: {why}")
+        else:
+            headers = headers or read_headers(before, root, commit)
+            why = private_evidence(before, thing, headers)
+            if not why:
+                report.errors.append(
+                    f"{row}: a test of the public API cannot be retired: it includes only installed headers and "
+                    "links only libobs. If it compiles old C, point it at hybrid libobs."
+                )
+            else:
+                report.notes.append(f"{thing}: {why}. Reviewer: does this case itself need private code?")
+
+    for thing, row in rows.items():
+        if thing in now.runners or thing in now.targets:
+            report.errors.append(f"{row}: still there, so it is not retired")
+        elif thing not in lost and thing not in old_rows:
+            report.errors.append(f"{row}: this branch removes no such case or target")
+        for check in row.checks:
+            for name in check.rust_tests:
+                if why := rust_test_error(root, name):
+                    report.errors.append(f"{row}: {name}: {why}")
+    for case in now.not_run():
+        if case not in lost and case not in rows:
+            report.errors.append(f"{case}: no test that this script can find runs it (graph fragment or add_executable)")
+        elif case in rows:
+            report.errors.append(f"{case}: retired, but still in the file: remove it there too")
+    return report
 
 
 def show(tree: Tree, only: str | None) -> int:
