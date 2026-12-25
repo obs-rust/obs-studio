@@ -3340,6 +3340,10 @@ area.
   playing audio no longer frees the old transition while the audio mix is
   still using it, which could crash OBS. *All*, pending merge. Issue
   [#7772](https://github.com/obs-rust/obs-studio/issues/7772).
+- Removing a source while its scene is on screen and playing audio no longer
+  frees the scene item while the audio mix is still reading it, which could
+  crash OBS. *All*, pending merge. Issue
+  [#7764](https://github.com/obs-rust/obs-studio/issues/7764).
 
 ### Scripting
 
