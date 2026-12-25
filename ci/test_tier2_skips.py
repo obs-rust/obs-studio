@@ -179,7 +179,8 @@ class CReferenceSkipTest(unittest.TestCase):
             if names:
                 found += 1
                 with self.subTest(source.name):
-                    self.assertIn("obs-c-reference", names)
+                    for directory in ("libobs-c-reference", "obs-c-reference"):
+                        self.assertTrue(any(name in directory for name in names), f"{names} misses {directory}/")
         self.assertGreater(found, 0)
 
 
