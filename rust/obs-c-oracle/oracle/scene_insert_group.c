@@ -336,6 +336,7 @@ static void rec_signal(signal_handler_t *handler, const char *signal, calldata_t
 #define apply_group_transform rec_apply_transform
 #define resize_group rec_resize
 #define obs_weak_canvas_get_canvas rec_get_canvas
+#define obs_source_get_canvas(source) rec_get_canvas((source)->canvas)
 #define obs_canvas_release rec_canvas_release
 #define obs_scene_release rec_scene_release
 #define signal_handler_signal rec_signal
@@ -519,6 +520,7 @@ static obs_sceneitem_t *mutant(obs_scene_t *scene, const char *name, obs_sceneit
 #undef signal_handler_signal
 #undef obs_scene_release
 #undef obs_canvas_release
+#undef obs_source_get_canvas
 #undef obs_weak_canvas_get_canvas
 #undef group_info
 

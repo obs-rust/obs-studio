@@ -46,6 +46,9 @@ enum Event {
     Next(usize),
     WaitCanvas(usize),
     WaitGlobal(usize),
+    Unlisted(usize),
+    Lock,
+    Unlock,
     IsScene(usize),
     Release(usize),
     RemoveUuid,
@@ -99,6 +102,11 @@ struct Fixture {
     refs: Vec<i32>,
     /// A source freed by the release of the scene whose item owned it.
     freed: Vec<bool>,
+    /// The canvas whose list is locked.
+    locked: Option<usize>,
+    /// The last reference of this source goes in the "destroy" signal, on
+    /// another thread (#7744).
+    released_in_signal: Option<usize>,
     /// The source a scene's item keeps alive: the last scene release frees it.
     owns: Vec<Option<usize>>,
     events: Vec<Event>,
@@ -127,6 +135,8 @@ impl Fixture {
             scene: Vec::new(),
             refs: Vec::new(),
             freed: Vec::new(),
+            locked: None,
+            released_in_signal: None,
             owns: Vec::new(),
             events: Vec::new(),
             mix_works: true,
@@ -312,6 +322,23 @@ impl Host for Fixture {
     fn signal_destroy(&mut self, _canvas: usize) {
         self.events.push(Event::Destroy);
     }
+    fn lock_sources(&mut self, canvas: usize) {
+        self.events.push(Event::Lock);
+        assert_eq!(self.locked.replace(canvas), None);
+    }
+    fn unlock_sources(&mut self, canvas: usize) {
+        self.events.push(Event::Unlock);
+        assert_eq!(self.locked.take(), Some(canvas));
+    }
+    /// A source being destroyed on another thread is freed as soon as it sees
+    /// that it is out of the list.
+    fn source_unlisted(&mut self, source: usize) {
+        self.live(source);
+        self.events.push(Event::Unlisted(source));
+        if self.released_in_signal == Some(source) {
+            self.freed[source] = true;
+        }
+    }
     fn clear_mix(&mut self, canvas: usize) {
         self.events.push(Event::ClearMix);
         if let Some(mix) = self.canvases[canvas].mix.take() {
@@ -320,6 +347,7 @@ impl Host for Fixture {
     }
     fn source_head(&mut self, canvas: usize) -> Option<usize> {
         self.events.push(Event::Head);
+        assert_eq!(self.locked, Some(canvas), "the list is read unlocked");
         self.canvases[canvas].sources.first().copied()
     }
     fn hash_clear_sources(&mut self, canvas: usize) {
@@ -350,6 +378,7 @@ impl Host for Fixture {
     }
     fn release_source(&mut self, source: usize) {
         self.live(source);
+        assert_eq!(self.locked, None, "a release runs callbacks");
         self.events.push(Event::Release(source));
         self.refs[source] -= 1;
         if self.refs[source] == 0 {
@@ -836,6 +865,27 @@ fn destroy_never_reads_a_source_a_scene_release_freed() {
         "every listed source, the group included, was handed to the core mutex"
     );
     assert!(!f.canvas(canvas).alive);
+}
+
+/// #7744: a source whose last reference goes while the canvas is destroyed is
+/// freed as soon as the walk has marked it, so the walk must be done with it.
+#[test]
+fn destroy_reads_nothing_of_a_source_it_marked_unlisted() {
+    let mut f = Fixture::new();
+    let canvas = canvas_lifecycle::create(&mut f, Some("destroy race"), None, SCENE_REF).unwrap();
+    f.add_source(canvas, false);
+    f.add_source(canvas, false);
+    f.add_source(canvas, true);
+    f.released_in_signal = Some(0);
+    canvas_lifecycle::destroy(&mut f, canvas);
+    let events = f.take_events();
+    let at = |event: Event| events.iter().position(|e| *e == event).unwrap();
+    for source in 0..3 {
+        assert!(at(Event::Lock) < at(Event::Unlisted(source)));
+        assert!(at(Event::Unlisted(source)) < at(Event::Unlock));
+        assert!(at(Event::WaitGlobal(source)) < at(Event::Unlisted(source)));
+    }
+    assert!(at(Event::Unlock) < at(Event::Release(2)));
 }
 
 #[test]

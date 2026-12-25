@@ -19,6 +19,7 @@ bool obs_scene_size_custom(obs_scene_t *scene);
 uint32_t obs_scene_size_load_cx(const obs_scene_t *scene);
 uint32_t obs_scene_size_load_cy(const obs_scene_t *scene);
 obs_weak_canvas_t *obs_scene_size_canvas(obs_scene_t *scene);
+void obs_scene_size_canvas_release(obs_weak_canvas_t *weak);
 uint32_t obs_scene_size_canvas_width(obs_weak_canvas_t *weak);
 uint32_t obs_scene_size_canvas_height(obs_weak_canvas_t *weak);
 bool obs_scene_size_main_mix(void);
@@ -40,9 +41,16 @@ uint32_t obs_scene_size_load_cy(const obs_scene_t *scene)
 	return scene_load_cy(scene);
 }
 
+/* A weak reference of the caller's own, which obs_scene_size_canvas_release()
+ * drops: the source's can go at any time (#7743). */
 obs_weak_canvas_t *obs_scene_size_canvas(obs_scene_t *scene)
 {
-	return scene->source->canvas;
+	return obs_source_canvas_getter_weak(scene->source);
+}
+
+void obs_scene_size_canvas_release(obs_weak_canvas_t *weak)
+{
+	obs_weak_canvas_release(weak);
 }
 
 uint32_t obs_scene_size_canvas_width(obs_weak_canvas_t *weak)

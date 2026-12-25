@@ -139,6 +139,18 @@ void obs_canvas_lifecycle_clear_mix(obs_canvas_t *canvas)
 	obs_canvas_clear_mix(canvas);
 }
 
+void obs_canvas_lifecycle_lock_sources(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_lock_sources(obs_canvas_t *canvas)
+{
+	pthread_mutex_lock(&canvas->sources_mutex);
+}
+
+void obs_canvas_lifecycle_unlock_sources(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_unlock_sources(obs_canvas_t *canvas)
+{
+	pthread_mutex_unlock(&canvas->sources_mutex);
+}
+
 void *obs_canvas_lifecycle_source_head(obs_canvas_t *canvas);
 void *obs_canvas_lifecycle_source_head(obs_canvas_t *canvas)
 {
@@ -175,6 +187,19 @@ void obs_canvas_lifecycle_source_wait_on_global(void *source);
 void obs_canvas_lifecycle_source_wait_on_global(void *source)
 {
 	((obs_source_t *)source)->context.mutex = &obs->data.sources_mutex;
+}
+
+/* The source is out of the canvas's list. A source being destroyed on another
+ * thread stops looking for the canvas once it sees this
+ * (obs_canvas_source_list_leave_dying(), #7744), and can then be freed. */
+void obs_canvas_lifecycle_source_unlisted(void *source);
+void obs_canvas_lifecycle_source_unlisted(void *source)
+{
+	pthread_mutex_t *link = obs_source_canvas_link_mutex(source);
+
+	pthread_mutex_lock(link);
+	((obs_source_t *)source)->context.hh.tbl = NULL;
+	pthread_mutex_unlock(link);
 }
 
 bool obs_canvas_lifecycle_source_is_scene(void *source);

@@ -3,7 +3,12 @@
 //! `struct obs_source` / `struct obs_canvas` layouts. The weak-canvas lookup,
 //! the release, the name-table rename and signal delivery are recording
 //! stand-ins shared by both, so the traces hold every call, its arguments and
-//! each signal's payload in order. No exclusions or intentional differences.
+//! each signal's payload in order.
+//!
+//! One intentional difference (#7742), outside these runs: a source another
+//! thread took out of the canvas after the lookup is not renamed. Here the
+//! source is always listed; Tier 1 and `test/cmocka/test_canvas_lifetimes.c`
+//! cover the other case.
 use core::ffi::{c_char, c_void};
 use std::ffi::{CStr, CString};
 

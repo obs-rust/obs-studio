@@ -14,9 +14,12 @@
  * point the scene's source at another weak reference, so the reference read
  * again for the height is observed. Each stand-in call is logged with its
  * argument and answer, then both outputs as bit patterns. Planted mutants of
- * the original run through the same probe. No intentional differences. */
+ * the original run through the same probe. Intentional
+ * difference (#7743): the export holds a weak canvas reference of its own for
+ * each read. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -77,6 +80,9 @@ struct sdim_log {
 };
 
 struct sdim_run {
+	/* The weak references the Rust side holds (#7743); the C reads the
+	 * source's own. */
+	int own_weak;
 	struct sdim_log *log;
 	const struct sdim_script *script;
 	struct obs_scene *scene;
@@ -121,6 +127,19 @@ static void record(unsigned op, const void *a, int64_t d)
 }
 
 /* The stand-ins both sides read the canvas and scene sizes through. */
+static obs_weak_canvas_t *sdim_own_weak(const obs_source_t *source)
+{
+	if (source->canvas)
+		current_run->own_weak++;
+	return source->canvas;
+}
+
+static void sdim_release_weak(obs_weak_canvas_t *weak)
+{
+	if (weak)
+		current_run->own_weak--;
+}
+
 static uint32_t sdim_rec_canvas_width(obs_weak_canvas_t *weak)
 {
 	unsigned index = which(weak);
@@ -161,7 +180,11 @@ uint32_t sdim_rec_scene_height(void *data)
 #define scene_getheight sdim_rec_scene_height
 
 /* The production adapter the Rust export calls, under its real names. */
+#define obs_source_canvas_getter_weak sdim_own_weak
+#define obs_weak_canvas_release sdim_release_weak
 #include "libobs/obs-scenes-scene-dimensions-fields.c.h"
+#undef obs_weak_canvas_release
+#undef obs_source_canvas_getter_weak
 
 /* The original. */
 #define get_scene_dimensions oracle_get_scene_dimensions
@@ -314,6 +337,11 @@ static void run_one(dimensions_fn fn, const struct sdim_script *script, struct s
 	fn(item, &x, &y);
 	record(OP_X, NULL, float_bits(x));
 	record(OP_Y, NULL, float_bits(y));
+
+	if (run.own_weak != 0) {
+		fprintf(stderr, "%d weak canvas references left\n", run.own_weak);
+		abort();
+	}
 
 	sdim_obs = prev_obs;
 	current_run = prev_run;

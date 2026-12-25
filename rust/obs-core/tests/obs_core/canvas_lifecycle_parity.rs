@@ -25,6 +25,10 @@
 //! releases moved after the checks); the candidate's log is compared as
 //! recorded, so the probe excludes exactly that reordering and no more.
 //!
+//! A second one (#7744): the Rust walk holds the canvas's sources mutex and
+//! marks each source as unlisted when it is done with it. The C has neither
+//! step, so the fixture does not record them; Tier 1 checks their order.
+//!
 //! Six mutants over the same adapters show the probes catch a skipped
 //! signal, a skipped scene release, a destroy that releases inside the walk
 //! again (the C order), a reset that signals first, a save in the wrong key

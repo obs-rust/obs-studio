@@ -9,8 +9,8 @@ use std::ffi::CStr;
 use obs_callback::ffi::calldata::{calldata, calldata_set_data};
 use obs_util::ffi::bmem::bfree;
 
-use super::context_setname::obs_context_names;
 use crate::canvas_rename_source::{self, Host};
+use crate::ffi::context_setname::{obs_context_data, obs_context_names, setname_in_locked_table};
 
 unsafe extern "C" {
     fn obs_canvas_rename_source_canvas(source: *mut c_void) -> *mut c_void;
@@ -19,7 +19,13 @@ unsafe extern "C" {
         name: *const c_char,
         canvas: *mut c_void,
         names: *mut obs_context_names,
-    );
+        setname: unsafe extern "C" fn(
+            *mut obs_context_data,
+            *const c_char,
+            *mut c_void,
+            *mut obs_context_names,
+        ),
+    ) -> bool;
     fn obs_canvas_rename_source_local(source: *mut c_void, data: *mut calldata);
     fn obs_canvas_rename_source_on_canvas(canvas: *mut c_void, data: *mut calldata);
     fn obs_canvas_rename_source_global(data: *mut calldata);
@@ -66,11 +72,21 @@ impl Host for Source {
         let canvas = unsafe { obs_canvas_rename_source_canvas(self.source) };
         (!canvas.is_null()).then_some(Canvas(canvas))
     }
-    fn rename(&mut self, canvas: Canvas) -> obs_context_names {
+    fn rename(&mut self, canvas: Canvas) -> Option<obs_context_names> {
         let mut names = obs_context_names::EMPTY;
-        // SAFETY: the source, the requested name and the canvas reference are live.
-        unsafe { obs_canvas_rename_source_set(self.source, self.name, canvas.0, &mut names) }
-        names
+        // SAFETY: the source, the requested name and the canvas reference are
+        // live; the adapter calls `setname` with the canvas's table locked and
+        // the source in it.
+        let renamed = unsafe {
+            obs_canvas_rename_source_set(
+                self.source,
+                self.name,
+                canvas.0,
+                &mut names,
+                setname_in_locked_table,
+            )
+        };
+        renamed.then_some(names)
     }
     fn data(&mut self, names: obs_context_names) -> calldata {
         let mut data = calldata {

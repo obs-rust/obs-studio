@@ -13,6 +13,8 @@ struct Source {
     name: Option<Vec<u8>>,
     requested: Vec<u8>,
     canvas_alive: bool,
+    /// The source left the canvas's name table after `canvas()`.
+    left: bool,
     flags: u32,
     taken: Option<Vec<u8>>,
     flip_flags_on_canvas_signal: bool,
@@ -69,7 +71,11 @@ impl Host for Source {
             None
         }
     }
-    fn rename(&mut self, _canvas: CanvasRef) -> Payload {
+    fn rename(&mut self, _canvas: CanvasRef) -> Option<Payload> {
+        if self.left {
+            self.calls.push("not listed".into());
+            return None;
+        }
         self.calls
             .push(format!("rename {}", show(Some(&self.requested))));
         let mut name = self.requested.clone();
@@ -81,7 +87,7 @@ impl Host for Source {
         if let Some(raced) = self.raced_to.take() {
             self.name = Some(raced);
         }
-        (Some(name), previous)
+        Some((Some(name), previous))
     }
     fn data(&mut self, names: Payload) -> Payload {
         self.calls.push("data".into());
@@ -155,6 +161,15 @@ fn no_live_canvas_does_nothing() {
     let mut source = Source::new(b"scene", b"renamed", MAIN);
     source.canvas_alive = false;
     assert_eq!(run(&mut source), ["canvas"]);
+    assert_eq!(source.name.as_deref(), Some(&b"scene"[..]));
+}
+
+/// #7742: another thread removes the source between the two steps.
+#[test]
+fn a_source_that_left_its_canvas_keeps_its_name_and_nobody_is_told() {
+    let mut source = Source::new(b"scene", b"renamed", MAIN);
+    source.left = true;
+    assert_eq!(run(&mut source), ["canvas", "not listed", "release"]);
     assert_eq!(source.name.as_deref(), Some(&b"scene"[..]));
 }
 

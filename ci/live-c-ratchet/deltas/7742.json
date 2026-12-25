@@ -1,0 +1,11 @@
+{
+  "reason": "bug fix #7742, #7743 and #7744: the list check, the source's link lock and the caller-owned weak reference sit next to the C-stored fields they guard; they go when #7713 moves the canvas's memory to Rust",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 93
+      }
+    }
+  }
+}

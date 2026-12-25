@@ -2,7 +2,9 @@
 //! call and checks every table operation happens under the table's mutex and
 //! every name or cache change under the context's rename-cache mutex.
 
-use obs_core::context_setname::{Names, RenameHost, Renamed, setname, setname_ht};
+use obs_core::context_setname::{
+    Names, RenameHost, Renamed, setname, setname_ht, setname_in_locked_table,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mutex {
@@ -265,6 +267,23 @@ fn setname_ht_locks_the_table_then_the_rename_mutex() {
     assert_eq!(host.find(0, "b"), Some(0));
     assert_eq!(host.caches[0], ["a"]);
     assert!(host.held.is_empty());
+}
+
+/// #7742: a canvas's scene has another mutex stored than its table's, so the
+/// caller locks the table and the stored one is left alone.
+#[test]
+fn setname_in_a_locked_table_takes_only_the_rename_mutex() {
+    let mut host = Host::new(1, &[Some("a")]).listed(0, 0);
+    host.lock(T0);
+    host.calls.clear();
+    let names = setname_in_locked_table(&mut host, 0, Some("b"), 0);
+    assert_eq!(host.handed_out(names), (Some("a"), Some("b")));
+    assert!(!host.calls.contains(&Call::Lock(T0)));
+    assert_eq!(host.calls.first(), Some(&Call::Lock(R0)));
+    assert_eq!(host.calls.last(), Some(&Call::Unlock(R0)));
+    assert_eq!(host.find(0, "b"), Some(0));
+    assert_eq!(host.caches[0], ["a"]);
+    assert_eq!(host.held, [T0]);
 }
 
 #[test]

@@ -48,16 +48,35 @@ void oracle_obs_canvas_rename_source(obs_source_t *source, const char *name);
 #include "obs-canvas-rules.h"
 #define obs crs_obs
 #define obs_weak_canvas_get_canvas crs_get_canvas
+#define obs_source_get_canvas(source) crs_get_canvas((source)->canvas)
+/* The source is in the canvas's list; Tier 1 and test_canvas_lifetimes cover
+ * one that has left it (#7742). */
+#define obs_canvas_lists_source(canvas, source) ((void)(source), (canvas) != NULL)
 #define obs_canvas_release crs_release
 #define obs_context_data_setname_ht crs_setname_ht
 #define signal_handler_signal crs_signal
 #define obs_canvas_rename_source oracle_obs_canvas_rename_source
 #include "canvas-rename-source.inc"
 #undef obs_canvas_rename_source
+/* The adapter calls back into Rust for the table; the bridge gets the same
+ * recording stand-in there as the C (the real one is covered by the
+ * context_setname tests). */
+#define obs_canvas_rename_source_set crs_adapter_set
 #include "canvas_rename_source_fields.inc"
+#undef obs_canvas_rename_source_set
+bool obs_canvas_rename_source_set(obs_source_t *source, const char *name, obs_canvas_t *canvas,
+				  struct obs_context_names *names, obs_canvas_rename_source_setname_t setname);
+bool obs_canvas_rename_source_set(obs_source_t *source, const char *name, obs_canvas_t *canvas,
+				  struct obs_context_names *names, obs_canvas_rename_source_setname_t setname)
+{
+	(void)setname;
+	return crs_adapter_set(source, name, canvas, names, crs_setname_ht);
+}
 #undef signal_handler_signal
 #undef obs_context_data_setname_ht
 #undef obs_canvas_release
+#undef obs_canvas_lists_source
+#undef obs_source_get_canvas
 #undef obs_weak_canvas_get_canvas
 #undef obs
 #undef obs_canvas_rules_global_signals
@@ -148,6 +167,7 @@ void *oracle_crs_new(const char *old_name, const char *taken, uint32_t flags, bo
 	f->source.canvas = (void *)&f->canvas;
 	f->canvas.context.signals = (void *)&f->canvas_signals;
 	f->canvas.flags = flags;
+	pthread_mutex_init(&f->canvas.sources_mutex, NULL);
 	f->core.signals = (void *)&f->core_signals;
 	f->taken = bstrdup(taken);
 	f->has_canvas = has_canvas;
@@ -186,6 +206,7 @@ void oracle_crs_free(void *handle)
 	bfree(f->source.context.name);
 	bfree(f->replaced);
 	bfree(f->taken);
+	pthread_mutex_destroy(&f->canvas.sources_mutex);
 	bfree(f);
 	crs_current = NULL;
 	crs_obs = NULL;

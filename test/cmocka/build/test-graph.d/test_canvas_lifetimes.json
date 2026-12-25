@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_canvas_lifetimes": {
+      "sources": [
+        "test/cmocka/test_canvas_lifetimes.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ],
+      "requires": "OS_LINUX"
+    }
+  },
+  "tests": {
+    "test_canvas_lifetimes": {
+      "target": "test_canvas_lifetimes",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 60,
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a",
+          "-s",
+          "-screen 0 1280x1024x24 -noreset"
+        ]
+      ]
+    }
+  }
+}

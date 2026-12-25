@@ -46,6 +46,7 @@ static void csl_insert_name(struct obs_context_data *context, pthread_mutex_t *m
 static void csl_signal(const char *signal, obs_canvas_t *canvas, obs_source_t *source);
 static obs_canvas_t *csl_get_canvas(obs_weak_canvas_t *weak);
 static void csl_release_weak(obs_weak_canvas_t *weak);
+static obs_weak_canvas_t *csl_own_weak(const obs_source_t *source);
 static void csl_remove_name(struct obs_context_data *context, pthread_mutex_t *mutex, void *phead);
 static void csl_release_source(obs_source_t *source);
 static bool csl_is_group(const obs_source_t *source);
@@ -80,7 +81,13 @@ void oracle_obs_canvas_remove_source(obs_source_t *source);
 #include "canvas-source-list.inc"
 #undef obs_canvas_remove_source
 #undef obs_canvas_insert_source
+/* The Rust takes a weak reference of its own for the call (#7743). Every source with a live canvas is in its list; Tier 1 and
+ * test_canvas_lifetimes cover the others (#7742). */
+#define obs_source_canvas_getter_weak csl_own_weak
+#define obs_canvas_lists_source(canvas, source) ((void)(source), (canvas) != NULL)
 #include "canvas_source_list_fields.inc"
+#undef obs_canvas_lists_source
+#undef obs_source_canvas_getter_weak
 #undef obs_canvas_release
 #undef obs_sceneitem_remove
 #undef obs_scene_enum_items
@@ -203,6 +210,12 @@ static obs_canvas_t *csl_get_canvas(obs_weak_canvas_t *weak)
 	return alive ? &f->canvases[w] : NULL;
 }
 
+static obs_weak_canvas_t *csl_own_weak(const obs_source_t *source)
+{
+	csl_log("own_weak w%d\n", csl_weak_index(source->canvas));
+	return source->canvas;
+}
+
 static void csl_release_weak(obs_weak_canvas_t *weak)
 {
 	csl_log("release_weak w%d\n", csl_weak_index(weak));
@@ -295,9 +308,11 @@ void *oracle_csl_new(const uint8_t *canvas_of, unsigned canvas_mutex, unsigned s
 	for (int c = 0; c < 2; ++c) {
 		f->canvases[c].flags = flags[c];
 		f->alive[c] = alive[c];
+		pthread_mutex_init(&f->canvases[c].sources_mutex, NULL);
 	}
 	for (int i = 0; i < CSL_SOURCES; ++i) {
 		uint8_t c = canvas_of[i];
+		pthread_mutex_init(&f->sources[i].context.rename_cache_mutex, NULL);
 		f->sources[i].canvas = c < 2 ? &f->weak[c] : NULL;
 		f->sources[i].context.mutex = (canvas_mutex >> i & 1u) && c < 2 ? &f->canvases[c].sources_mutex
 										: &f->other_mutex;
@@ -355,7 +370,12 @@ const char *oracle_csl_trace(void *handle)
 void oracle_csl_free(void *handle);
 void oracle_csl_free(void *handle)
 {
-	bfree(handle);
+	struct csl_fixture *f = handle;
+	for (int c = 0; c < 2; ++c)
+		pthread_mutex_destroy(&f->canvases[c].sources_mutex);
+	for (int i = 0; i < CSL_SOURCES; ++i)
+		pthread_mutex_destroy(&f->sources[i].context.rename_cache_mutex);
+	bfree(f);
 	csl_current = NULL;
 	csl_obs = NULL;
 }
