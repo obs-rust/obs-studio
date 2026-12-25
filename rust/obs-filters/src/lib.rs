@@ -12,6 +12,7 @@
 pub mod ffi;
 pub mod gain;
 pub mod limiter;
+mod math;
 pub mod noise_gate;
 pub mod polarity;
 

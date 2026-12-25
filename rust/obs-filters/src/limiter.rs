@@ -8,34 +8,13 @@
 //! The envelope buffer belongs to the C, which grows it before the call. The
 //! arithmetic is the C's, operation for operation and in the same order.
 
+use crate::math::{db_to_mul, max_or_second, mul_to_db};
+
 /// `LIMITER_CHUNK_FRAMES`.
 const CHUNK_FRAMES: usize = 256;
 /// `LIMITER_SUBNORMAL_FLOOR`: an envelope below this is silence. It keeps
 /// the decay out of the slow subnormal range.
 const SUBNORMAL_FLOOR: f32 = 1e-20;
-
-/// `mul_to_db` in `libobs/media-io/audio-math.h`.
-fn mul_to_db(mul: f32) -> f32 {
-    if mul == 0.0 {
-        f32::NEG_INFINITY
-    } else {
-        20.0 * mul.log10()
-    }
-}
-
-/// `db_to_mul` in `libobs/media-io/audio-math.h`.
-fn db_to_mul(db: f32) -> f32 {
-    if db.is_finite() {
-        10.0f32.powf(db / 20.0)
-    } else {
-        0.0
-    }
-}
-
-/// `limiter_maxf`: `b` when either is NaN, unlike [`f32::max`].
-fn max_or_second(a: f32, b: f32) -> f32 {
-    if a > b { a } else { b }
-}
 
 /// One sample of the envelope: attack while the input is louder, release
 /// otherwise.

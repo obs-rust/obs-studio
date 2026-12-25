@@ -1,6 +1,8 @@
 //! The noise gate's sample loop (`noise_gate_filter_audio` in
 //! `plugins/obs-filters/noise-gate-filter.c.h`).
 
+use crate::math::{all_finite, max_or_second, min_or_second};
+
 /// The settings, as `noise_gate_update` derives them. Thresholds are linear,
 /// rates are per frame, times are in seconds.
 #[repr(C)]
@@ -27,17 +29,6 @@ pub struct State {
 
 /// `NOISE_GATE_CHUNK_FRAMES`.
 const CHUNK_FRAMES: usize = 256;
-
-/// `noise_gate_maxf`: `b` when either is NaN, unlike [`f32::max`]. On finite
-/// values it is the same, and it vectorizes.
-fn max_or_second(a: f32, b: f32) -> f32 {
-    if a > b { a } else { b }
-}
-
-/// `noise_gate_minf`.
-fn min_or_second(a: f32, b: f32) -> f32 {
-    if a < b { a } else { b }
-}
 
 impl Params {
     fn is_finite(&self) -> bool {
@@ -153,13 +144,4 @@ pub fn apply(planes: &mut [Option<&mut [f32]>], params: &Params, state: &mut Sta
             }
         }
     }
-}
-
-/// `noise_gate_chunk_all_finite`: without a branch per sample, so it
-/// vectorizes.
-fn all_finite(samples: &[f32]) -> bool {
-    let largest = samples.iter().fold(0, |largest: u32, sample| {
-        largest.max(sample.abs().to_bits())
-    });
-    largest < f32::INFINITY.to_bits()
 }
