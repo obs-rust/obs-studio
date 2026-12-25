@@ -39,7 +39,9 @@ impl ReconnectThreadFields for Live {
     }
     fn actual_start(&mut self) {
         // SAFETY: see the impl.
-        unsafe { obs_output_reconnect_thread_actual_start(self.0) }
+        let start = || unsafe { obs_output_reconnect_thread_actual_start(self.0) };
+        // SAFETY: see the impl.
+        unsafe { super::output_threads::attempt_start(self.0, start) }
     }
     fn stop_requested(&mut self) -> bool {
         // SAFETY: see the impl.

@@ -194,10 +194,11 @@ impl Output for Live {
 
 /// `void obs_output_destroy(obs_output_t *output)`.
 ///
-/// Intentional difference (#7705): on one of the output's own reconnect
-/// threads, or inside a running stop, the output only leaves the core list
-/// here, and the destruction queue destroys it. The C freed the output under
-/// that thread, or waited forever for that stop.
+/// Intentional difference (#7705, #7919): while a call that sends signals is
+/// inside the output, on any thread, or on one of the output's own threads,
+/// the output only leaves the core list here. Its last user hands it to the
+/// destruction queue. The C freed the output under that user, or waited
+/// forever for the stop it ran in.
 ///
 /// # Safety
 /// A non-NULL output is live, holds no strong reference any more, and is
@@ -205,10 +206,8 @@ impl Output for Live {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_output_destroy(output: *mut c_void) {
     let mut live = Live(output);
-    if output_threads::is_inside(output) {
-        live.remove_from_list();
-        // SAFETY: the output is live, off the list, and the caller's to give.
-        unsafe { output_threads::destroy_later(output) };
+    // SAFETY: the output is live or NULL, and the caller's to give.
+    if unsafe { output_threads::leave_to_last(output, || live.remove_from_list()) } {
         return;
     }
     destroy(&mut live);

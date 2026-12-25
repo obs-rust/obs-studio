@@ -10,10 +10,12 @@
 //! each encoder's output removal and release, each caption track's destroy
 //! and every free with its field; then where the service points.
 //!
-//! Intentional differences (#7705): the wait for a running stop is the Rust
-//! thread owner's, so the sleeps are left out of the original's log; and a
-//! destroy on the output's own reconnect thread or inside its running stop is
-//! left to the destruction queue (`test/cmocka/test_output_thread_owner.c`).
+//! Intentional differences: the wait for a running stop is the Rust thread
+//! owner's, so the sleeps are left out of the original's log (#7705); and a
+//! destroy while a call that sends signals is inside the output, or on its own
+//! reconnect or end thread, is left to the last of them, which puts it on the
+//! destruction queue (#7919, `test/cmocka/test_output_thread_owner.c`). An
+//! output without a state, as here, has no such users.
 use core::ffi::c_void;
 use obs_c_oracle::parity::cases;
 use obs_output::ffi::output_destroy::obs_output_destroy;

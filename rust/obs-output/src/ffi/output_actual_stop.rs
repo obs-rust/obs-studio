@@ -170,7 +170,8 @@ impl Output for Live {
 /// The output is live and not NULL, as the C requires.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_output_actual_stop(output: *mut c_void, force: bool, ts: u64) {
-    let _inside = output_threads::enter(output);
+    // SAFETY: the caller's.
+    let _using = unsafe { output_threads::call(output) };
     actual_stop(&mut Live(output), force, ts);
 }
 
@@ -180,6 +181,7 @@ pub unsafe extern "C" fn obs_output_actual_stop(output: *mut c_void, force: bool
 /// The output is live and not NULL, as the C requires.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_output_shutdown_stop(output: *mut c_void) {
-    let _inside = output_threads::enter(output);
+    // SAFETY: the caller's.
+    let _using = unsafe { output_threads::call(output) };
     shutdown_stop(&mut Live(output));
 }

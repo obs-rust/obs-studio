@@ -74,5 +74,7 @@ impl Output for Live {
 /// A non-NULL output is live, as the C requires.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_output_pause(output: *mut c_void, pause_: bool) -> bool {
+    // SAFETY: the caller's.
+    let _using = unsafe { super::output_threads::call(output) };
     pause(&mut Live(output), pause_)
 }

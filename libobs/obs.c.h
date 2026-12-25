@@ -466,6 +466,8 @@ bool obs_startup(const char *locale, const char *module_config_path, profiler_na
 void obs_output_destroy_entry_wait_stop_done(obs_output_t *output);
 void obs_output_destroy_entry_wait_stopping(obs_output_t *output);
 void obs_output_destroy_entry_join_end_data_capture(obs_output_t *output);
+/* Until no destroy waits for a caller to leave its output (#7919). */
+void obs_output_wait_left_to_users(void);
 
 /* An output still alive here was kept past its owner's release (a script
  * that never released obs_frontend_get_replay_buffer_output(), #7577).
@@ -512,10 +514,11 @@ static void obs_shutdown_stop_outputs(void)
 		obs_output_release(output);
 	}
 
-	/* An output whose last reference a handler released inside a stop is
-	 * destroyed on that queue (#7705), and needs video and audio too. */
-	while (os_task_queue_wait(obs->destruction_task_thread))
-		;
+	/* An output whose last reference a handler released is destroyed on
+	 * that queue (#7705, #7919), and needs video and audio too. */
+	do
+		obs_output_wait_left_to_users();
+	while (os_task_queue_wait(obs->destruction_task_thread));
 
 	da_free(outputs);
 }

@@ -120,6 +120,8 @@ impl<S: FnMut() -> bool> ReconnectAttemptFields for Live<S> {
 /// As for the C function: `output` is a live output.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_output_reconnect_attempt(output: *mut Output, was_reconnecting: bool) {
+    // SAFETY: the caller's.
+    let _using = unsafe { super::output_threads::call(output) };
     // SAFETY: the output is the caller's live one.
     let start_thread = || unsafe { start_attempt(output) };
     // SAFETY: as above.

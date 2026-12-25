@@ -6,7 +6,7 @@
 //! that thread itself and from an older one; a finished thread is joined by a
 //! stop, by the reaper or by the destroy, once; the destroy waits for all.
 //! The mirror records what the C fields would hold.
-use obs_output::output_threads::{Inside, Mirror, Reconnects, StopWord};
+use obs_output::output_threads::{HandOver, Mirror, Reconnects, StopWord, Users, inside_any};
 use obs_output::output_threads::{STOP_FORCED_PENDING, STOP_RUNNING};
 use obs_util::platform::CLongAtomic;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
@@ -394,18 +394,118 @@ fn no_forced_stop_is_lost_and_none_overlap() {
     assert!(StopWord::new(&word).idle());
 }
 
+/// Counts the hand-overs of an output, which a hand-over consumes.
+struct Output(Arc<AtomicUsize>);
+
+impl HandOver for Output {
+    fn hand_over(self) {
+        self.0.fetch_add(1, SeqCst);
+    }
+}
+
+fn users() -> (Arc<Users<Output>>, Arc<AtomicUsize>, impl Fn() -> Output) {
+    let handed = Arc::new(AtomicUsize::new(0));
+    let given = Arc::clone(&handed);
+    (Arc::default(), handed, move || Output(Arc::clone(&given)))
+}
+
 #[test]
-fn inside_is_about_one_output_on_one_thread() {
-    assert!(!Inside::is(1));
-    let outer = Inside::enter(1);
-    let other = Inside::enter(2);
-    let again = Inside::enter(1);
-    assert!(Inside::is(1) && Inside::is(2) && !Inside::is(3));
-    assert!(!thread::spawn(|| Inside::is(1)).join().unwrap());
-    drop(again);
-    assert!(Inside::is(1), "the outer call still runs");
-    drop(other);
-    assert!(!Inside::is(2));
+fn an_output_without_a_user_is_destroyed_at_once() {
+    let (users, handed, output) = users();
+    drop(users.call());
+    assert!(users.leave_to_last(output()).is_some());
+    assert_eq!(handed.load(SeqCst), 0);
+}
+
+#[test]
+fn the_last_call_to_leave_hands_the_output_over() {
+    let (users, handed, output) = users();
+    let outer = users.call();
+    let inner = users.call();
+    assert!(users.leave_to_last(output()).is_none());
+    drop(inner);
+    assert_eq!(handed.load(SeqCst), 0, "the outer call still runs");
     drop(outer);
-    assert!(!Inside::is(1));
+    assert_eq!(handed.load(SeqCst), 1);
+    drop(users.call());
+    assert_eq!(handed.load(SeqCst), 1, "only once");
+    assert!(users.leave_to_last(output()).is_some());
+}
+
+#[test]
+fn a_release_beside_a_call_on_another_thread_leaves_the_output_to_it() {
+    let (users, handed, output) = users();
+    let (inside, is_inside) = channel();
+    let (go, went) = channel::<()>();
+    let call = Arc::clone(&users);
+    let thread = thread::spawn(move || {
+        let _using = call.call();
+        inside.send(()).unwrap();
+        went.recv().unwrap();
+    });
+    is_inside.recv_timeout(LONG).unwrap();
+    assert!(users.leave_to_last(output()).is_none());
+    assert_eq!(handed.load(SeqCst), 0);
+    go.send(()).unwrap();
+    thread.join().unwrap();
+    assert_eq!(handed.load(SeqCst), 1);
+}
+
+#[test]
+fn an_end_thread_counts_from_before_it_runs() {
+    let (users, handed, output) = users();
+    let call = users.call();
+    users.announce_end_thread();
+    assert!(users.leave_to_last(output()).is_none());
+    drop(call);
+    assert_eq!(handed.load(SeqCst), 0, "the end thread did not run yet");
+    let threads = Arc::clone(&users);
+    thread::spawn(move || drop(threads.end_thread()))
+        .join()
+        .unwrap();
+    assert_eq!(handed.load(SeqCst), 1);
+}
+
+#[test]
+fn a_release_beside_an_end_thread_or_an_attempt_destroys_at_once() {
+    let (users, _, output) = users();
+    users.announce_end_thread();
+    assert!(users.leave_to_last(output()).is_some());
+}
+
+#[test]
+fn a_release_on_the_output_s_own_thread_leaves_it_to_that_thread() {
+    for end in [false, true] {
+        let (users, handed, output) = users();
+        let thread = if end {
+            users.end_thread()
+        } else {
+            users.attempt().unwrap()
+        };
+        assert!(users.leave_to_last(output()).is_none());
+        assert_eq!(handed.load(SeqCst), 0);
+        drop(thread);
+        assert_eq!(handed.load(SeqCst), 1);
+    }
+}
+
+#[test]
+fn no_attempt_starts_on_an_ending_output() {
+    let (users, _, output) = users();
+    drop(users.attempt().unwrap());
+    let call = users.call();
+    assert!(users.leave_to_last(output()).is_none());
+    assert!(users.attempt().is_none());
+    drop(call);
+}
+
+#[test]
+fn a_thread_knows_whether_it_is_inside_an_output() {
+    let (users, _, _) = users();
+    assert!(!inside_any());
+    let call = users.call();
+    assert!(inside_any());
+    assert!(!thread::spawn(inside_any).join().unwrap());
+    drop(call);
+    assert!(!inside_any());
 }

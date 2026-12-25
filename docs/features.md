@@ -4075,6 +4075,13 @@ area.
   and a lost connection, OBS no longer starts two shutdown threads and loses
   track of one. *All*, pending merge. Issue
   [#7903](https://github.com/obs-rust/obs-studio/issues/7903).
+- A plugin may release the last reference to an output from a handler of any
+  of its signals, and wait for the destroy queue there, without a crash or a
+  hang. For plugin authors: when the last reference goes while another thread
+  is still inside a call on the output, such as a stop, the release returns
+  first and the output is destroyed soon after, on the destroy queue. *All*,
+  pending merge. Issue
+  [#7919](https://github.com/obs-rust/obs-studio/issues/7919).
 
 ### Security hardening
 

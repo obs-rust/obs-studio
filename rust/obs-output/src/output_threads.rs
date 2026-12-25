@@ -24,8 +24,8 @@
 //! still a C field: one caller starts each (#7903), and none is lost.
 //!
 //! [`StopWord`] is the one-stop-at-a-time guard (#6491) on one word (#7032),
-//! and [`Inside`] tells a destroy that the calling thread is still inside the
-//! output, so that it must not free it there.
+//! and [`Users`] keeps a destroy away from an output that a call is still
+//! inside of (#7919).
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::Ordering::SeqCst;
@@ -285,7 +285,7 @@ pub struct Reconnects<M> {
 thread_local! {
     /// The attempt this thread is, with the address of its table.
     static ATTEMPT: Cell<Option<(usize, AttemptId)>> = const { Cell::new(None) };
-    /// The outputs this thread is inside of ([`Inside`]).
+    /// The [`Users`] of the outputs this thread is inside of.
     static INSIDE: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -413,7 +413,7 @@ impl<M: Mirror + 'static> Reconnects<M> {
     }
 
     /// For a destroy: waits until every thread finished and is joined. Not on
-    /// a thread of this output: see [`Inside`].
+    /// a thread of this output: see [`Users::leave_to_last`].
     pub fn wait_all(&self) {
         self.wait_until(|table| table.attempts.iter().all(|a| a.finished));
         self.reap();
@@ -422,28 +422,153 @@ impl<M: Mirror + 'static> Reconnects<M> {
     }
 }
 
-/// Marks the calling thread as inside an output: on its reconnect thread, or
-/// in a running stop. A handler or a plugin that releases the last reference
-/// there would destroy the output under its own caller; the destroy asks
-/// [`Inside::is`] and leaves itself to the destruction queue.
-pub struct Inside(());
+/// Who still uses an output (#7919). A signal handler may release the last
+/// reference while the code that sent the signal still uses the output, so a
+/// destroy asks [`Self::leave_to_last`] first. With a call inside, it only
+/// leaves the output to the last user, which hands it over
+/// ([`HandOver::hand_over`]). Nobody waits, so a handler may wait for the
+/// destroy queue.
+pub struct Users<T: HandOver> {
+    table: Mutex<UserTable<T>>,
+}
 
-impl Inside {
-    /// Until the value is dropped, on this thread.
-    pub fn enter(output: usize) -> Self {
-        INSIDE.with_borrow_mut(|outputs| outputs.push(output));
-        Self(())
-    }
+/// What the last user does with an output that was left to it.
+pub trait HandOver {
+    /// Has the output destroyed on another thread. Called without a lock.
+    fn hand_over(self);
+}
 
-    /// This thread is inside `output`.
-    pub fn is(output: usize) -> bool {
-        INSIDE.with_borrow(|outputs| outputs.contains(&output))
+struct UserTable<T> {
+    /// Calls that send a signal and use the output afterwards.
+    calls: usize,
+    /// End threads, from before they exist, and reconnect attempts in their
+    /// start. A destroy from outside waits for these itself, as the C does.
+    threads: usize,
+    /// End threads in `threads` that did not run yet.
+    announced: usize,
+    /// The destroy came: no reconnect attempt starts any more.
+    ending: bool,
+    left: Option<T>,
+}
+
+impl<T: HandOver> Default for Users<T> {
+    fn default() -> Self {
+        Self {
+            table: Mutex::new(UserTable {
+                calls: 0,
+                threads: 0,
+                announced: 0,
+                ending: false,
+                left: None,
+            }),
+        }
     }
 }
 
-impl Drop for Inside {
-    /// The values of one thread nest, so the last one entered ends first.
+impl<T: HandOver> Users<T> {
+    /// As [`Reconnects::with_table`].
+    fn with_table<R>(&self, f: impl FnOnce(&mut UserTable<T>) -> R) -> R {
+        let mut table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
+        tsan::acquire(&self.table);
+        let result = f(&mut table);
+        tsan::release(&self.table);
+        result
+    }
+
+    fn address(&self) -> usize {
+        core::ptr::from_ref(self).addr()
+    }
+
+    /// The calling thread uses the output until the result is dropped.
+    fn user(self: &Arc<Self>, thread: bool) -> User<T> {
+        INSIDE.with_borrow_mut(|outputs| outputs.push(self.address()));
+        User {
+            users: Arc::clone(self),
+            thread,
+        }
+    }
+
+    /// A call that sends signals begins.
+    pub fn call(self: &Arc<Self>) -> User<T> {
+        self.with_table(|table| table.calls += 1);
+        self.user(false)
+    }
+
+    /// A reconnect attempt starts the output. None when the output is ending.
+    pub fn attempt(self: &Arc<Self>) -> Option<User<T>> {
+        self.with_table(|table| {
+            if !table.ending {
+                table.threads += 1;
+            }
+            !table.ending
+        })
+        .then(|| self.user(true))
+    }
+
+    /// An end thread is about to be created: it uses the output from now on.
+    pub fn announce_end_thread(&self) {
+        self.with_table(|table| {
+            table.threads += 1;
+            table.announced += 1;
+        });
+    }
+
+    /// The end thread that [`Self::announce_end_thread`] was about runs, or
+    /// its caller does its work. One that nobody announced counts from here.
+    pub fn end_thread(self: &Arc<Self>) -> User<T> {
+        self.with_table(|table| match table.announced.checked_sub(1) {
+            Some(announced) => table.announced = announced,
+            None => table.threads += 1,
+        });
+        self.user(true)
+    }
+
+    /// For a destroy. The output goes to its last user when a call is inside
+    /// it, or when this thread is. Otherwise `output` comes back, and the
+    /// caller destroys it now.
+    pub fn leave_to_last(&self, output: T) -> Option<T> {
+        let inside = INSIDE.with_borrow(|outputs| outputs.contains(&self.address()));
+        self.with_table(|table| {
+            table.ending = true;
+            if table.calls == 0 && !inside {
+                return Some(output);
+            }
+            table.left = Some(output);
+            None
+        })
+    }
+}
+
+/// One use of an output, on the thread that made it.
+pub struct User<T: HandOver> {
+    users: Arc<Users<T>>,
+    thread: bool,
+}
+
+impl<T: HandOver> Drop for User<T> {
+    /// The uses of one thread nest, so the last one begun ends first.
     fn drop(&mut self) {
         INSIDE.with_borrow_mut(|outputs| outputs.pop());
+        let left = self.users.with_table(|table| {
+            let count = if self.thread {
+                &mut table.threads
+            } else {
+                &mut table.calls
+            };
+            *count = count.saturating_sub(1);
+            if table.calls == 0 && table.threads == 0 {
+                table.left.take()
+            } else {
+                None
+            }
+        });
+        if let Some(output) = left {
+            output.hand_over();
+        }
     }
+}
+
+/// The calling thread uses some output.
+pub fn inside_any() -> bool {
+    INSIDE.with_borrow(|outputs| !outputs.is_empty())
 }

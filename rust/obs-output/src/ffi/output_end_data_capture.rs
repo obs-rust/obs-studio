@@ -207,6 +207,9 @@ impl Output for Live {
         unsafe { obs_output_end_data_capture_entry_log_frame_info(self.output) }
     }
     fn create_end_thread(&mut self) -> i32 {
+        // The thread, or run_end_thread() without one, takes this over.
+        // SAFETY: as in clear_starting().
+        unsafe { output_threads::announce_end_thread(self.output) };
         // SAFETY: as in create_shutdown_thread().
         unsafe {
             obs_output_end_data_capture_entry_create_end_thread(self.output, &raw mut self.thread)
@@ -230,6 +233,8 @@ impl Output for Live {
 /// A non-NULL output is live, as the C requires.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_output_end_data_capture(output: *mut c_void) {
+    // SAFETY: the caller's.
+    let _using = unsafe { output_threads::call(output) };
     end_data_capture(&mut Live::new(output), true);
 }
 
@@ -243,5 +248,7 @@ pub unsafe extern "C" fn obs_output_end_data_capture_with_signal(
     output: *mut c_void,
     signal: bool,
 ) {
+    // SAFETY: the caller's.
+    let _using = unsafe { output_threads::call(output) };
     end_data_capture(&mut Live::new(output), signal);
 }

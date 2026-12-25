@@ -10,3 +10,7 @@ void obs_output_join_end_threads(struct obs_output *output)
 	if (os_atomic_exchange_bool(&output->end_data_capture_thread_joinable, false))
 		pthread_join(output->end_data_capture_thread, NULL);
 }
+
+/* The original destroys every output in its last release (#7919). */
+void obs_output_wait_left_to_users(void);
+void obs_output_wait_left_to_users(void) {}
