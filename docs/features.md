@@ -3327,6 +3327,10 @@ area.
   2026-12-03. Issue
   [#6115](https://github.com/obs-rust/obs-studio/issues/6115), upstream
   [obsproject/obs-studio#14149](https://github.com/obsproject/obs-studio/issues/14149).
+- Removing a source while its scene is on screen and playing audio no longer
+  frees the scene item while the audio mix is still reading it, which could
+  crash OBS. *All*, pending merge. Issue
+  [#7764](https://github.com/obs-rust/obs-studio/issues/7764).
 - A saved fullscreen projector draws after OBS restarts, including on a large
   monitor; before, the display was created before it was ready and could stay
   blank. *All*, 2026-12-05. Issue
