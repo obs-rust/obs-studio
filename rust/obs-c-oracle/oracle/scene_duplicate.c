@@ -116,6 +116,10 @@ struct sd_script {
 struct sd_log {
 	unsigned count;
 	struct sd_entry entries[SD_LOG_MAX];
+	/* References of new items that the export left, and its copies to an
+	 * item in no scene (#7853). */
+	long held;
+	unsigned lost_copies;
 };
 
 struct sd_run {
@@ -132,6 +136,8 @@ struct sd_run {
 	unsigned sources_used;
 	unsigned items_used;
 	unsigned adds;
+	/* References that came with new items, for the export only. */
+	long held[SD_ITEMS];
 };
 
 static SD_TLS struct sd_run *current_run;
@@ -276,6 +282,11 @@ static void rec_item_addref(obs_sceneitem_t *item)
 
 static void rec_item_release(obs_sceneitem_t *item)
 {
+	struct sd_run *run = current_run;
+	if (item && run->held[item - run->items] > 0) {
+		run->held[item - run->items]--;
+		return;
+	}
 	record(OP_ITEM_RELEASE, item, NULL, NULL, 0);
 	if (item)
 		item->ref--;
@@ -456,9 +467,35 @@ static obs_sceneitem_t *rec_add(obs_scene_t *scene, obs_source_t *source)
 	return item;
 }
 
+/* The adapter's add, for the export: the item has a reference for the caller,
+ * which is counted, not logged. The signal is part of the original's
+ * obs_scene_add(). */
+static obs_sceneitem_t *rec_add_attach(obs_scene_t *scene, obs_source_t *source, obs_sceneitem_t *insert_after,
+				       int64_t id)
+{
+	if (insert_after || id)
+		abort();
+	obs_sceneitem_t *item = rec_add(scene, source);
+	if (item)
+		current_run->held[item - current_run->items]++;
+	return item;
+}
+
+static void rec_add_signal(obs_scene_t *scene, obs_sceneitem_t *item)
+{
+	(void)scene;
+	(void)item;
+}
+
+/* A copy to an item that a handler took out of its scene is the intentional
+ * difference: counted, not logged. */
 static inline void rec_item_data(struct obs_scene_item *dst, struct obs_scene_item *src, bool defer_texture_update,
 				 bool duplicate_hotkeys)
 {
+	if (!dst->parent) {
+		current_run->log->lost_copies++;
+		return;
+	}
 	record(OP_ITEM_DATA, dst, src, NULL, (int64_t)defer_texture_update * 2 + (int64_t)duplicate_hotkeys);
 }
 
@@ -496,6 +533,8 @@ static void rec_resize(obs_scene_t *scene)
 #define obs_source_get_ref rec_get_ref
 #define obs_source_duplicate rec_duplicate
 #define obs_scene_add rec_add
+#define obs_scene_add_attach rec_add_attach
+#define obs_scene_add_signal rec_add_signal
 #define duplicate_item_data rec_item_data
 #define obs_source_release rec_release
 #define resize_scene rec_resize
@@ -725,6 +764,8 @@ static const struct mutant_shape shapes[SD_MUTANTS] = {
 #undef obs_source_get_ref
 #undef obs_source_duplicate
 #undef obs_scene_add
+#undef obs_scene_add_attach
+#undef obs_scene_add_signal
 #undef obs_source_release
 
 unsigned oracle_scene_duplicate_probe(duplicate_fn actual, const struct sd_script *script);
@@ -815,6 +856,8 @@ static void run(struct sd_log *log, duplicate_fn fn, const struct sd_script *s)
 		       (int64_t)state->refs[i] * 10 + (sources[i].context.private ? 1 : 0));
 	record(OP_RESULT, result, NULL, NULL, 0);
 
+	for (unsigned i = 0; i < SD_ITEMS; i++)
+		log->held += state->held[i];
 	current_run = NULL;
 	free(items);
 	free(sources);
@@ -838,8 +881,9 @@ static bool logs_equal(const struct sd_log *x, const struct sd_log *y)
 	return true;
 }
 
-/* Bit 0: the logs differ; bit 1: a log overflowed. */
-static unsigned compare(duplicate_fn expected, duplicate_fn actual, const struct sd_script *s)
+/* Bit 0: the logs differ; bit 1: a log overflowed; bit 2: the export kept a
+ * new item's reference or copied to an item in no scene. */
+static unsigned compare(duplicate_fn expected, duplicate_fn actual, const struct sd_script *s, bool exported)
 {
 	struct sd_log *logs = calloc(2, sizeof(*logs));
 	if (!logs)
@@ -851,6 +895,8 @@ static unsigned compare(duplicate_fn expected, duplicate_fn actual, const struct
 		result |= 2;
 	if (!logs_equal(&logs[0], &logs[1]))
 		result |= 1;
+	if (exported && (logs[1].held || logs[1].lost_copies))
+		result |= 4;
 	free(logs);
 	return result;
 }
@@ -858,7 +904,7 @@ static unsigned compare(duplicate_fn expected, duplicate_fn actual, const struct
 /* The original against `actual`, the Rust export. */
 unsigned oracle_scene_duplicate_probe(duplicate_fn actual, const struct sd_script *script)
 {
-	return compare(oracle_obs_scene_duplicate, actual, script);
+	return compare(oracle_obs_scene_duplicate, actual, script, true);
 }
 
 unsigned oracle_scene_duplicate_mutants(void)
@@ -872,7 +918,7 @@ unsigned oracle_scene_duplicate_mutant_probe(unsigned index, const struct sd_scr
 	if (index >= SD_MUTANTS)
 		return 0;
 	current_shape = &shapes[index];
-	unsigned result = compare(oracle_obs_scene_duplicate, mutant, script);
+	unsigned result = compare(oracle_obs_scene_duplicate, mutant, script, false);
 	current_shape = NULL;
 	return result;
 }

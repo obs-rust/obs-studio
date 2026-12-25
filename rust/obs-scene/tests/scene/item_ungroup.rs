@@ -28,6 +28,7 @@ enum Call {
     DuplicateItemData(u32, u32),
     ApplyGroupTransform(u32, u32),
     Detach(u32),
+    Addref(u32),
     Release(u32),
     SignalRefresh(u32),
 }
@@ -68,6 +69,12 @@ struct Model {
     signals: RefCell<Vec<Seen>>,
     /// The sources `add_internal()` refuses (returns NULL for).
     refused: Vec<u32>,
+    /// The sources whose new item is removed before its add returns.
+    removed_in_add: Vec<u32>,
+    /// The same, for the copies.
+    removed_in_copy: Vec<u32>,
+    /// Removed, once, in the first add.
+    lost_in_add: Cell<Option<u32>>,
     /// The group leaves its scene while the scene's lock is waited for.
     group_leaves: Cell<Option<u32>>,
     /// The item that another thread takes out of its scene right after its
@@ -162,6 +169,20 @@ impl Model {
         self.signals.borrow_mut().push(seen);
     }
 
+    /// What a handler's `obs_sceneitem_remove()` does.
+    fn remove(&self, item: u32) {
+        let scene = self.item(item).parent;
+        self.lists.borrow_mut()[scene as usize].retain(|&i| i != item);
+        let mut items = self.items.borrow_mut();
+        items[item as usize].parent = NULL;
+        items[item as usize].refs -= 1;
+    }
+
+    /// What a use after the last release would be.
+    fn assert_alive(&self, item: u32) {
+        assert!(self.item(item).refs > 0, "item {item} was freed");
+    }
+
     /// The offset of the group item `group` in its scene.
     fn offset(&self, group: u32) -> i32 {
         self.item(group).pos
@@ -221,6 +242,7 @@ impl Ungroup for Model {
 
     fn next(&self, item: u32) -> Option<u32> {
         self.log(Call::Next(item));
+        self.assert_alive(item);
         let list = self.list(self.item(item).parent);
         let index = list.iter().position(|&i| i == item).unwrap();
         list.get(index + 1).copied()
@@ -239,6 +261,7 @@ impl Ungroup for Model {
 
     fn add_internal(&self, scene: u32, source: u32, insert_after: u32) -> Option<u32> {
         self.log(Call::AddInternal(scene, source, insert_after));
+        self.assert_alive(insert_after);
         if self.refused.contains(&source) {
             return None;
         }
@@ -251,12 +274,28 @@ impl Ungroup for Model {
             Some(index) => list.insert(index + 1, item),
             None => list.push(item),
         }
+        drop(lists);
+        if self.removed_in_add.contains(&source) {
+            self.remove(item);
+        }
+        if let Some(lost) = self.lost_in_add.take() {
+            self.remove(lost);
+        }
         Some(item)
     }
 
     fn duplicate_item_data(&self, dst: u32, src: u32) {
         self.log(Call::DuplicateItemData(dst, src));
+        self.assert_alive(src);
+        assert_eq!(
+            self.item(dst).parent,
+            SCENE,
+            "a copy to an item in no scene"
+        );
         let src = self.item(src);
+        if self.removed_in_copy.contains(&src.source) {
+            self.remove(dst);
+        }
         let mut items = self.items.borrow_mut();
         let dst = &mut items[dst as usize];
         dst.pos = src.pos;
@@ -266,15 +305,24 @@ impl Ungroup for Model {
 
     fn apply_group_transform(&self, item: u32, group: u32) {
         self.log(Call::ApplyGroupTransform(item, group));
+        self.assert_alive(item);
+        self.assert_alive(group);
         let offset = self.offset(group);
         self.items.borrow_mut()[item as usize].pos -= offset;
     }
 
     fn detach(&self, item: u32) {
         self.log(Call::Detach(item));
+        self.assert_alive(item);
         let parent = self.item(item).parent;
         self.lists.borrow_mut()[parent as usize].retain(|&i| i != item);
         self.items.borrow_mut()[item as usize].parent = NULL;
+    }
+
+    fn addref(&self, item: u32) {
+        self.log(Call::Addref(item));
+        self.assert_alive(item);
+        self.items.borrow_mut()[item as usize].refs += 1;
     }
 
     fn release(&self, item: u32) {
@@ -382,14 +430,17 @@ fn empty_group() {
             Call::IsGroup(group),
             Call::Parent(group),
             Call::GroupScene(group),
+            Call::Addref(group),
             Call::SignalItemRemove(SCENE, group),
             Call::Lock(SCENE),
             Call::Parent(group),
             Call::Lock(GROUP_SCENE),
             Call::FirstItem(GROUP_SCENE),
             Call::Unlock(GROUP_SCENE),
+            Call::Parent(group),
             Call::Detach(group),
             Call::Unlock(SCENE),
+            Call::Release(group),
             Call::Release(group),
         ]
     );
@@ -417,28 +468,43 @@ fn call_order_and_locks() {
             (Call::IsGroup(group), [0, 0]),
             (Call::Parent(group), [0, 0]),
             (Call::GroupScene(group), [0, 0]),
+            (Call::Addref(group), [0, 0]),
             (Call::SignalItemRemove(SCENE, group), [0, 0]),
             (Call::Lock(SCENE), [0, 0]),
             (Call::Parent(group), [1, 0]),
             (Call::Lock(GROUP_SCENE), [1, 0]),
             (Call::FirstItem(GROUP_SCENE), [1, 1]),
+            (Call::Addref(g1), [1, 1]),
             (Call::RemoveGroupTransform(group, g1), [1, 1]),
             (Call::Source(g1), [1, 1]),
             (Call::AddInternal(SCENE, s1, group), [1, 1]),
+            (Call::Parent(n1), [1, 1]),
             (Call::DuplicateItemData(n1, g1), [1, 1]),
-            (Call::Release(n1), [1, 1]),
+            (Call::Parent(n1), [1, 1]),
             (Call::ApplyGroupTransform(g1, group), [1, 1]),
+            (Call::Parent(group), [1, 1]),
+            (Call::Parent(g1), [1, 1]),
             (Call::Next(g1), [1, 1]),
+            (Call::Addref(g2), [1, 1]),
             (Call::RemoveGroupTransform(group, g2), [1, 1]),
             (Call::Source(g2), [1, 1]),
             (Call::AddInternal(SCENE, s2, n1), [1, 1]),
+            (Call::Parent(n2), [1, 1]),
             (Call::DuplicateItemData(n2, g2), [1, 1]),
-            (Call::Release(n2), [1, 1]),
+            (Call::Parent(n2), [1, 1]),
+            (Call::Release(n1), [1, 1]),
             (Call::ApplyGroupTransform(g2, group), [1, 1]),
+            (Call::Parent(group), [1, 1]),
+            (Call::Parent(g2), [1, 1]),
             (Call::Next(g2), [1, 1]),
             (Call::Unlock(GROUP_SCENE), [1, 1]),
+            (Call::Parent(group), [1, 0]),
             (Call::Detach(group), [1, 0]),
             (Call::Unlock(SCENE), [1, 0]),
+            (Call::Release(n2), [0, 0]),
+            (Call::Release(g1), [0, 0]),
+            (Call::Release(g2), [0, 0]),
+            (Call::Release(group), [0, 0]),
             (Call::Release(group), [0, 0]),
         ]
     );
@@ -539,6 +605,97 @@ fn refused_items_are_left_out() {
     }
 }
 
+/// #7814: a handler removes new items while they are added or copied. Nothing
+/// is copied to an item in no scene, the next add never gets a freed item, and the items left keep their order between
+/// the others.
+#[test]
+fn new_items_can_be_removed_by_handlers() {
+    for (removed, in_copy) in (0u32..8).flat_map(|r| [(r, false), (r, true)]) {
+        let (mut model, a, group, b, inner) = Model::with_group(3);
+        let gone = |i: u32| removed & (1 << i) != 0;
+        let sources: Vec<u32> = inner.iter().map(|&i| model.item(i).source).collect();
+        let removed_sources = (0..3)
+            .filter(|&i| gone(i))
+            .map(|i| sources[i as usize])
+            .collect();
+        if in_copy {
+            model.removed_in_copy = removed_sources;
+        } else {
+            model.removed_in_add = removed_sources;
+        }
+
+        ungroup(&model, group);
+
+        let left: Vec<u32> = (0..3)
+            .filter(|&i| !gone(i))
+            .map(|i| sources[i as usize])
+            .collect();
+        let list = model.list(SCENE);
+        assert_eq!((list[0], list[list.len() - 1]), (a, b));
+        let middle = &list[1..list.len() - 1];
+        let got: Vec<u32> = middle.iter().map(|&i| model.item(i).source).collect();
+        assert_eq!(got, left, "removed {removed:b}");
+        // Only the scene's reference is left, or none.
+        for new in 7..model.items.borrow().len() {
+            let new = u32::try_from(new).unwrap();
+            assert_eq!(model.item(new).refs, u32::from(middle.contains(&new)));
+        }
+        assert_eq!(model.item(group).refs, 0);
+        assert_eq!(model.locks(), [0, 0]);
+    }
+}
+
+/// #7852: a handler removes the group in the first add. The item added stays,
+/// the others go with the group, and the group is not taken out again.
+#[test]
+fn a_group_removed_in_an_add_ends_the_walk() {
+    let (model, a, group, b, inner) = Model::with_group(3);
+    model.lost_in_add.set(Some(group));
+
+    ungroup(&model, group);
+
+    let list = model.list(SCENE);
+    assert_eq!(list.len(), 3);
+    assert_eq!((list[0], list[2]), (a, b));
+    assert_eq!(model.item(list[1]).source, model.item(inner[0]).source);
+    assert_eq!(model.item(list[1]).refs, 1);
+    assert_eq!(model.list(GROUP_SCENE), inner);
+    assert!(inner.iter().all(|&i| model.item(i).refs == 1));
+    assert_eq!(model.item(group).refs, 0);
+    assert!(!model.calls().contains(&Call::Detach(group)));
+    assert_eq!(model.locks(), [0, 0]);
+}
+
+/// #7852: a handler removes an item of the group in the first add. The one
+/// being put back still gets its copy; one after it is left out; the walk
+/// goes on.
+#[test]
+fn an_item_of_the_group_removed_in_an_add_does_not_stop_the_walk() {
+    for lost in 0..3 {
+        let (model, a, group, b, inner) = Model::with_group(3);
+        model.lost_in_add.set(Some(inner[lost]));
+
+        ungroup(&model, group);
+
+        let list = model.list(SCENE);
+        assert_eq!((list[0], list[list.len() - 1]), (a, b));
+        let got: Vec<u32> = list[1..list.len() - 1]
+            .iter()
+            .map(|&i| model.item(i).source)
+            .collect();
+        let expected: Vec<u32> = (0..3)
+            .filter(|&i| i == 0 || i != lost)
+            .map(|i| model.item(inner[i]).source)
+            .collect();
+        assert_eq!(got, expected, "lost {lost}");
+        for (i, &item) in inner.iter().enumerate() {
+            assert_eq!(model.item(item).refs, u32::from(i != lost));
+        }
+        assert_eq!(model.item(group).refs, 0);
+        assert_eq!(model.locks(), [0, 0]);
+    }
+}
+
 /// #7738: the group left the scene before the lock was free. Nothing is added,
 /// and it is not detached or released again.
 #[test]
@@ -557,10 +714,12 @@ fn a_group_that_left_while_waiting_is_left_alone() {
             Call::IsGroup(group),
             Call::Parent(group),
             Call::GroupScene(group),
+            Call::Addref(group),
             Call::SignalItemRemove(SCENE, group),
             Call::Lock(SCENE),
             Call::Parent(group),
             Call::Unlock(SCENE),
+            Call::Release(group),
         ]
     );
     assert_eq!(model.locks(), [0, 0]);

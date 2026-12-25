@@ -1,0 +1,11 @@
+{
+  "reason": "obs_scene_duplicate_add() keeps the reference of the item it adds, so it runs the attach and the signal itself",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 3
+      }
+    }
+  }
+}

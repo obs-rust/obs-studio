@@ -4,6 +4,7 @@
 //! creation, the filter and private-settings copies, the source lookups,
 //! copies, references and releases, `obs_scene_add()`,
 //! `duplicate_item_data()` and `resize_scene()` in C. No layout is mirrored.
+use super::item_parent_getter::peek;
 use crate::scene_duplicate::{self, Duplicate};
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr::{self, NonNull};
@@ -59,7 +60,7 @@ unsafe extern "C" {
 #[derive(Clone, Copy)]
 struct Scene(*mut c_void);
 
-/// A scene item of the old scene or one `obs_scene_add()` returned.
+/// A scene item of the old scene, or a new one that the adapter added.
 #[derive(Clone, Copy)]
 struct Item(*mut c_void);
 
@@ -121,7 +122,8 @@ impl Duplicate for Live {
     }
 
     fn item_release(&mut self, item: Item) {
-        // SAFETY: see the impl; the snapshot's reference.
+        // SAFETY: see the impl; the snapshot's reference, or the one that came
+        // with a new item.
         unsafe { obs_scene_duplicate_item_release(item.0) }
     }
 
@@ -207,6 +209,11 @@ impl Duplicate for Live {
     fn add(&mut self, scene: Scene, source: Source) -> Option<Item> {
         // SAFETY: see the impl; the call holds a reference to the source.
         non_null(unsafe { obs_scene_duplicate_add(scene.0, source.0) }).map(Item)
+    }
+
+    fn in_scene(&mut self, item: Item, scene: Scene) -> bool {
+        // SAFETY: see the impl; the call holds a reference to the item.
+        unsafe { peek(item.0) == scene.0 }
     }
 
     fn copy_item_data(&mut self, new_item: Item, item: Item) {

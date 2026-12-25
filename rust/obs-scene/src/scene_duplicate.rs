@@ -16,6 +16,11 @@
 //! filter and settings copies, the source lookups, copies, references and
 //! releases, `obs_scene_add()`, `duplicate_item_data()` (ungroup shares it)
 //! and `resize_scene()` behind [`Duplicate`], so no layout is mirrored.
+//!
+//! Intentional difference (#7853): a signal handler can remove a new item
+//! while it is added or while its data is copied. The C copied to the freed
+//! item. Here the item comes with a reference, released after the copy, and
+//! nothing is copied to an item that is in no scene.
 
 use obs_source::source_duplicate::{self as decide, ItemRoute, Reuse};
 
@@ -80,8 +85,11 @@ pub trait Duplicate {
         name: Option<Self::Name>,
         private: bool,
     ) -> Option<Self::Source>;
-    /// `obs_scene_add(scene, source)`; `None` for NULL.
+    /// `obs_scene_add(scene, source)`, with a reference for the caller; `None`
+    /// for NULL.
     fn add(&mut self, scene: Self::Scene, source: Self::Source) -> Option<Self::Item>;
+    /// `item->parent == scene`.
+    fn in_scene(&mut self, item: Self::Item, scene: Self::Scene) -> bool;
     /// `duplicate_item_data(new_item, item, false, false)`.
     fn copy_item_data(&mut self, new_item: Self::Item, item: Self::Item);
     /// `obs_source_release(source)`, NULL (`None`) included.
@@ -212,7 +220,10 @@ pub fn duplicate<T: Duplicate>(
                 copies.push(None);
                 continue;
             };
-            call.copy_item_data(new_item, item);
+            if call.in_scene(new_item, new_scene) {
+                call.copy_item_data(new_item, item);
+            }
+            call.item_release(new_item);
             copy = call.get_ref(source);
             call.release_source(Some(source));
         }

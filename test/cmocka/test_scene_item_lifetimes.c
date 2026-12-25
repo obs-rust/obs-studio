@@ -15,6 +15,11 @@
  *     no hotkey and no "rename" handler of that item stays behind, and
  *     "item_add" still gets an item that is alive;
  *   - ungrouping leaves out an item whose source was removed;
+ *   - ungrouping is safe when a new item is removed while it is added or while
+ *     its data is copied, and the items after it keep their place (#7814);
+ *     and when the group or one of its items is removed meanwhile (#7852);
+ *   - duplicating a scene is safe when a new item is removed while it is added
+ *     or while its data is copied (#7853);
  *   - obs_sceneitem_set_visible() is safe when the item is removed when its
  *     show transition starts: no "item_visible" for an item with no scene.
  *
@@ -490,6 +495,265 @@ static void ungroup_with_removed_sources(void **state)
 		ungroup_without_sources(3, gone);
 }
 
+/* Removes the item after the group, the one the ungroup is adding, when it
+ * registers its hotkeys. */
+struct ungroup_add_hook {
+	obs_scene_t *scene;
+	obs_sceneitem_t *after;
+	/* Which of the ungroup's adds loses its item. */
+	int remove_at;
+	int adds;
+	obs_sceneitem_t *seen;
+	int removed;
+};
+
+static void remove_ungrouped_in_hotkey_register(void *data, calldata_t *cd)
+{
+	(void)cd;
+	struct ungroup_add_hook *hook = data;
+	struct list l = list_of(hook->scene);
+	int at = 0;
+	while (at < l.count && l.items[at] != hook->after)
+		at++;
+	/* The item before the last one, which stays last. */
+	obs_sceneitem_t *added = l.count - 2 > at ? l.items[l.count - 2] : NULL;
+	/* Two hotkeys for each item. */
+	if (!added || added == hook->seen)
+		return;
+	hook->seen = added;
+	if (hook->adds++ == hook->remove_at) {
+		obs_sceneitem_remove(added);
+		hook->removed++;
+	}
+}
+
+/* Removes the new item when the copy locks it, after its hotkeys are set. */
+static void remove_in_item_locked(void *data, calldata_t *cd)
+{
+	struct ungroup_add_hook *hook = data;
+	obs_sceneitem_remove(calldata_ptr(cd, "item"));
+	hook->removed++;
+}
+
+/* The ungroup adds each item after the one before it. With `in_copy` the item
+ * is removed while its data is copied, otherwise while it is added. */
+static void ungroup_removing_a_new_item(bool in_copy)
+{
+	for (int gone = 0; gone < 2; gone++) {
+		obs_scene_t *scene = obs_scene_create("lifetimes chain");
+		obs_source_t *edge = new_input("lifetimes chain edge");
+		obs_source_t *inputs[2] = {new_input("lifetimes chain 0"), new_input("lifetimes chain 1")};
+		obs_sceneitem_t *items[2];
+		obs_sceneitem_t *first = obs_scene_add(scene, edge);
+		for (int i = 0; i < 2; i++)
+			items[i] = obs_scene_add(scene, inputs[i]);
+		obs_sceneitem_t *group = obs_scene_insert_group(scene, "lifetimes chain group", items, 2);
+		assert_non_null(group);
+		obs_sceneitem_t *last = obs_scene_add(scene, edge);
+		if (in_copy)
+			obs_sceneitem_set_locked(items[gone], true);
+		int before = hotkeys();
+
+		struct ungroup_add_hook hook = {.scene = scene, .after = group, .remove_at = gone};
+		signal_handler_t *handler = in_copy ? obs_source_get_signal_handler(obs_scene_get_source(scene))
+						    : obs_get_signal_handler();
+		const char *signal = in_copy ? "item_locked" : "hotkey_register";
+		signal_callback_t remove = in_copy ? remove_in_item_locked : remove_ungrouped_in_hotkey_register;
+		signal_handler_connect(handler, signal, remove, &hook);
+		obs_sceneitem_group_ungroup(group);
+		signal_handler_disconnect(handler, signal, remove, &hook);
+
+		assert_int_equal(hook.removed, 1);
+		struct list l = list_of(scene);
+		assert_int_equal(l.count, 3);
+		assert_ptr_equal(l.items[0], first);
+		assert_ptr_equal(obs_sceneitem_get_source(l.items[1]), inputs[!gone]);
+		assert_ptr_equal(l.items[2], last);
+
+		assert_last_source(inputs[gone]);
+		/* The group's own hotkeys and those of its two items are gone, and
+		 * one item has new ones. */
+		assert_int_equal(hotkeys(), before - 4);
+		assert_last_scene(scene);
+		assert_last_source(inputs[!gone]);
+		assert_last_source(edge);
+	}
+}
+
+static void ungroup_with_a_new_item_removed_in_its_add(void **state)
+{
+	(void)state;
+	end_on_crash();
+	ungroup_removing_a_new_item(false);
+}
+
+static void ungroup_with_a_new_item_removed_in_its_copy(void **state)
+{
+	(void)state;
+	end_on_crash();
+	ungroup_removing_a_new_item(true);
+}
+
+enum ungroup_loses {
+	LOSES_GROUP,
+	/* The item being put back, or the one after it. */
+	LOSES_THIS,
+	LOSES_NEXT,
+};
+
+struct ungroup_loss_hook {
+	obs_sceneitem_t *item;
+	int calls;
+};
+
+static void remove_once(void *data, calldata_t *cd)
+{
+	(void)cd;
+	struct ungroup_loss_hook *hook = data;
+	if (!hook->calls++)
+		obs_sceneitem_remove(hook->item);
+}
+
+/* The group, or one of its items, is removed while the ungroup adds the first
+ * new item. */
+static void ungroup_losing(enum ungroup_loses what)
+{
+	end_on_crash();
+	obs_scene_t *scene = obs_scene_create("lifetimes loss");
+	obs_source_t *edge = new_input("lifetimes loss edge");
+	obs_source_t *inputs[3] = {new_input("lifetimes loss 0"), new_input("lifetimes loss 1"),
+				   new_input("lifetimes loss 2")};
+	obs_sceneitem_t *items[3];
+	obs_sceneitem_t *first = obs_scene_add(scene, edge);
+	for (int i = 0; i < 3; i++)
+		items[i] = obs_scene_add(scene, inputs[i]);
+	obs_sceneitem_t *group = obs_scene_insert_group(scene, "lifetimes loss group", items, 3);
+	assert_non_null(group);
+	obs_sceneitem_t *last = obs_scene_add(scene, edge);
+	struct events e;
+	watch(scene, &e);
+
+	struct ungroup_loss_hook hook = {.item = what == LOSES_GROUP ? group : items[what == LOSES_NEXT]};
+	signal_handler_connect(obs_get_signal_handler(), "hotkey_register", remove_once, &hook);
+	obs_sceneitem_group_ungroup(group);
+	signal_handler_disconnect(obs_get_signal_handler(), "hotkey_register", remove_once, &hook);
+	assert_true(hook.calls > 0);
+
+	/* A removed group keeps the items that were not put back yet. */
+	bool back[3] = {true, what == LOSES_THIS, what != LOSES_GROUP};
+	struct list l = list_of(scene);
+	int at = 0;
+	assert_ptr_equal(l.items[at++], first);
+	for (int i = 0; i < 3; i++) {
+		if (back[i])
+			assert_ptr_equal(obs_sceneitem_get_source(l.items[at++]), inputs[i]);
+	}
+	assert_ptr_equal(l.items[at++], last);
+	assert_int_equal(l.count, at);
+
+	unwatch(scene, &e);
+	for (int i = 0; i < 3; i++) {
+		if (!back[i])
+			assert_last_source(inputs[i]);
+	}
+	assert_last_scene(scene);
+	for (int i = 0; i < 3; i++) {
+		if (back[i])
+			assert_last_source(inputs[i]);
+	}
+	assert_last_source(edge);
+}
+
+static void ungroup_with_the_group_removed_in_an_add(void **state)
+{
+	(void)state;
+	ungroup_losing(LOSES_GROUP);
+}
+
+static void ungroup_with_this_item_removed_in_an_add(void **state)
+{
+	(void)state;
+	ungroup_losing(LOSES_THIS);
+}
+
+static void ungroup_with_the_next_item_removed_in_an_add(void **state)
+{
+	(void)state;
+	ungroup_losing(LOSES_NEXT);
+}
+
+/* obs_scene_duplicate(): the new scene is announced before its items. */
+struct duplicate_hook {
+	const char *signal;
+	int remove_at;
+	int calls;
+	obs_source_t *seen;
+};
+
+#define COPY_NAME "lifetimes duplicate copy"
+
+static void remove_from_the_copy(void *data, calldata_t *cd)
+{
+	struct duplicate_hook *hook = data;
+	if (hook->calls++ == hook->remove_at)
+		obs_sceneitem_remove(calldata_ptr(cd, "item"));
+}
+
+static void watch_the_copy(void *data, calldata_t *cd)
+{
+	struct duplicate_hook *hook = data;
+	obs_source_t *source = calldata_ptr(cd, "source");
+	if (strcmp(obs_source_get_name(source), COPY_NAME) != 0)
+		return;
+	hook->seen = source;
+	signal_handler_connect(obs_source_get_signal_handler(source), hook->signal, remove_from_the_copy, hook);
+}
+
+/* A new item is removed as it is announced, or while its data is copied (it is
+ * locked then). */
+static void duplicate_losing_a_new_item(const char *signal)
+{
+	end_on_crash();
+	for (int gone = 0; gone < 2; gone++) {
+		obs_scene_t *scene = obs_scene_create("lifetimes duplicate");
+		obs_source_t *inputs[2] = {new_input("lifetimes duplicate 0"), new_input("lifetimes duplicate 1")};
+		for (int i = 0; i < 2; i++)
+			obs_sceneitem_set_locked(obs_scene_add(scene, inputs[i]), true);
+
+		struct duplicate_hook hook = {.signal = signal, .remove_at = gone};
+		signal_handler_connect(obs_get_signal_handler(), "source_create", watch_the_copy, &hook);
+		obs_scene_t *copy = obs_scene_duplicate(scene, COPY_NAME, OBS_SCENE_DUP_REFS);
+		signal_handler_disconnect(obs_get_signal_handler(), "source_create", watch_the_copy, &hook);
+
+		assert_non_null(copy);
+		assert_ptr_equal(hook.seen, obs_scene_get_source(copy));
+		assert_int_equal(hook.calls, 2);
+		signal_handler_disconnect(obs_source_get_signal_handler(hook.seen), signal, remove_from_the_copy,
+					  &hook);
+		struct list l = list_of(copy);
+		assert_int_equal(l.count, 1);
+		assert_ptr_equal(obs_sceneitem_get_source(l.items[0]), inputs[!gone]);
+		assert_true(obs_sceneitem_locked(l.items[0]));
+
+		assert_last_scene(copy);
+		assert_last_scene(scene);
+		for (int i = 0; i < 2; i++)
+			assert_last_source(inputs[i]);
+	}
+}
+
+static void duplicate_with_a_new_item_removed_in_its_add(void **state)
+{
+	(void)state;
+	duplicate_losing_a_new_item("item_add");
+}
+
+static void duplicate_with_a_new_item_removed_in_its_copy(void **state)
+{
+	(void)state;
+	duplicate_losing_a_new_item("item_locked");
+}
+
 /* Removes the group when its "item_remove" fires, before the ungroup has the
  * scene's locks. */
 struct ungroup_hook {
@@ -861,6 +1125,13 @@ int main(int argc, char **argv)
 		cmocka_unit_test(insert_group_with_an_item_moved),
 		cmocka_unit_test(insert_group_with_an_item_joining),
 		cmocka_unit_test(ungroup_with_removed_sources),
+		cmocka_unit_test(ungroup_with_a_new_item_removed_in_its_add),
+		cmocka_unit_test(ungroup_with_a_new_item_removed_in_its_copy),
+		cmocka_unit_test(ungroup_with_the_group_removed_in_an_add),
+		cmocka_unit_test(ungroup_with_this_item_removed_in_an_add),
+		cmocka_unit_test(ungroup_with_the_next_item_removed_in_an_add),
+		cmocka_unit_test(duplicate_with_a_new_item_removed_in_its_add),
+		cmocka_unit_test(duplicate_with_a_new_item_removed_in_its_copy),
 		cmocka_unit_test(ungroup_with_the_group_gone),
 		cmocka_unit_test(show_with_the_item_removed),
 		cmocka_unit_test(remove_against_remove),
