@@ -11,12 +11,13 @@ use std::ffi::CString;
 use std::sync::{Arc, Mutex};
 
 use crate::platform::unix::portal_inhibit::{
-    CALL_FLAGS_NONE, CALL_TIMEOUT_INFINITE, CallResult, Host, PORTAL_NAME, PORTAL_PATH,
-    PROPERTIES_IFACE, Portal,
+    CALL_FLAGS_NONE, CallResult, Host, PORTAL_NAME, PORTAL_PATH, PROPERTIES_IFACE, Portal, Property,
 };
 
 /// `G_IO_ERROR_CANCELLED` in `gio/gioenums.h`.
 const IO_ERROR_CANCELLED: c_int = 19;
+/// `G_IO_ERROR_TIMED_OUT`.
+const IO_ERROR_TIMED_OUT: c_int = 24;
 
 #[repr(C)]
 struct GError {
@@ -265,7 +266,13 @@ impl Host for GioHost {
             .into_owned()
     }
 
-    fn properties_get(&self, conn: &Connection, interface: &str, property: &str) -> bool {
+    fn properties_get(
+        &self,
+        conn: &Connection,
+        interface: &str,
+        property: &str,
+        timeout: i32,
+    ) -> Property {
         let interface = c_string(interface);
         let property = c_string(property);
         let destination = c_string(PORTAL_NAME);
@@ -275,8 +282,9 @@ impl Host for GioHost {
         let params =
             unsafe { g_variant_new(c"(ss)".as_ptr(), interface.as_ptr(), property.as_ptr()) };
         let reply_type = unsafe { g_variant_type_new(c"(v)".as_ptr()) };
-        // SAFETY: the connection and the static names are live. A NULL error
-        // pointer matches the C file: a missing portal is a NULL reply.
+        let mut error: *mut GError = ptr::null_mut();
+        // SAFETY: the connection and the static names are live; `error` is
+        // the one out-pointer.
         let reply = unsafe {
             g_dbus_connection_call_sync(
                 conn.0.as_ptr(),
@@ -287,19 +295,30 @@ impl Host for GioHost {
                 params,
                 reply_type,
                 CALL_FLAGS_NONE,
-                CALL_TIMEOUT_INFINITE,
+                timeout,
                 ptr::null_mut(),
-                ptr::null_mut(),
+                &raw mut error,
             )
         };
         // SAFETY: `reply_type` is the type allocated above.
         unsafe { g_variant_type_free(reply_type) };
-        if reply.is_null() {
-            false
-        } else {
+        if !reply.is_null() {
             // SAFETY: a non-NULL sync reply owns one reference.
             unsafe { g_variant_unref(reply) };
-            true
+            return Property::Found;
+        }
+        if error.is_null() {
+            return Property::Missing;
+        }
+        // SAFETY: GIO set `error` with the NULL reply; it is freed once here.
+        let timed_out =
+            unsafe { g_error_matches(error, g_io_error_quark(), IO_ERROR_TIMED_OUT) } != 0;
+        // SAFETY: the error from the call above, freed once.
+        unsafe { g_error_free(error) };
+        if timed_out {
+            Property::NoAnswer
+        } else {
+            Property::Missing
         }
     }
 
