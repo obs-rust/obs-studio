@@ -26,6 +26,8 @@
  * statement. The loop, its order, the break on a missing module and the
  * cleanup order stay here. */
 
+void load_core_modules(obs_find_module_callback2_t callback, void *data);
+
 void load_core_modules(obs_find_module_callback2_t callback, void *data)
 {
 	char *core_bin_path = core_module_loader_abs_path(core_module_loader_bin());

@@ -2293,7 +2293,8 @@ static obs_properties_t *game_capture_properties(void *data)
 	return ppts;
 }
 
-enum gs_color_space game_capture_get_color_space(void *data, size_t count, const enum gs_color_space *preferred_spaces)
+static enum gs_color_space game_capture_get_color_space(void *data, size_t count,
+							const enum gs_color_space *preferred_spaces)
 {
 	enum gs_color_space capture_space = GS_CS_SRGB;
 

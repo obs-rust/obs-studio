@@ -594,6 +594,8 @@ EXPORT bool device_is_monitor_hdr(gs_device_t *device, void *monitor)
 	return false;
 }
 
+EXPORT bool device_gdi_texture_available(void);
+
 EXPORT bool device_gdi_texture_available(void)
 {
 	return false;

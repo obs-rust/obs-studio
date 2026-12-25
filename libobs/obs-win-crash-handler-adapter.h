@@ -139,6 +139,74 @@ struct obs_win_crash_handler_visit {
 	void *ctx;
 };
 
+#ifdef OBS_WIN_CRASH_HANDLER_ADAPTER_EXTERNAL
+/* Called only from Rust, so no other header declares them. */
+struct obs_win_crash_handler_frame;
+struct obs_win_crash_handler_module_lookup;
+BOOL CALLBACK obs_win_crash_handler_host_visit_module(PCTSTR module_name, DWORD64 module_base, ULONG module_size,
+						      PVOID context);
+bool obs_win_crash_handler_host_load_dbghelp(struct exception_handler_data *data);
+bool obs_win_crash_handler_host_load_dbghelp_symbol(struct exception_handler_data *data, uint32_t symbol,
+						    const char *name);
+void obs_win_crash_handler_host_begin_exception(struct exception_handler_data *data, PEXCEPTION_POINTERS exception);
+void obs_win_crash_handler_host_get_system_time(struct exception_handler_data *data);
+uint32_t obs_win_crash_handler_host_exception_code(struct exception_handler_data *data);
+void obs_win_crash_handler_host_sym_set_options(struct exception_handler_data *data);
+bool obs_win_crash_handler_host_sym_initialize_called(void);
+void obs_win_crash_handler_host_sym_initialize(struct exception_handler_data *data, bool invade);
+void obs_win_crash_handler_host_sym_refresh_module_list(struct exception_handler_data *data);
+void obs_win_crash_handler_host_alloc_sym_info(struct exception_handler_data *data);
+bool obs_win_crash_handler_host_has_sym_info(struct exception_handler_data *data);
+void obs_win_crash_handler_host_win_version(struct exception_handler_data *data, int32_t *major, int32_t *minor,
+					    int32_t *build, int32_t *revis);
+bool obs_win_crash_handler_host_open_processor_key(struct exception_handler_data *data);
+bool obs_win_crash_handler_host_read_processor_name(struct exception_handler_data *data, const char **out, size_t *len);
+void obs_win_crash_handler_host_close_processor_key(struct exception_handler_data *data);
+void obs_win_crash_handler_host_init_instruction_data(struct stack_trace *trace);
+struct stack_trace *obs_win_crash_handler_host_main_trace(struct exception_handler_data *data);
+struct stack_trace *obs_win_crash_handler_host_local_trace(struct exception_handler_data *data);
+uint64_t obs_win_crash_handler_host_instruction_ptr(struct stack_trace *trace);
+void obs_win_crash_handler_host_read_thread_context(HANDLE thread, struct stack_trace *trace);
+bool obs_win_crash_handler_host_stack_walk(struct exception_handler_data *data, HANDLE thread,
+					   struct stack_trace *trace);
+struct obs_win_crash_handler_frame obs_win_crash_handler_host_frame_values(struct stack_trace *trace);
+void obs_win_crash_handler_host_set_frame_values(struct stack_trace *trace, struct obs_win_crash_handler_frame frame);
+uint64_t obs_win_crash_handler_host_frame_pc(struct stack_trace *trace);
+BOOL CALLBACK obs_win_crash_handler_host_enum_module(PCTSTR module_name, DWORD64 module_base, ULONG module_size,
+						     struct obs_win_crash_handler_module_lookup *info);
+size_t obs_win_crash_handler_host_module_name_for_address(struct exception_handler_data *data, uint64_t address,
+							  char *out, size_t cap);
+bool obs_win_crash_handler_host_symbol_name(struct exception_handler_data *data, uint64_t pc, char *out, size_t cap,
+					    uint64_t *offset, uint32_t *flags, size_t *name_len);
+void obs_win_crash_handler_host_enumerate_modules(struct exception_handler_data *data,
+						  obs_win_crash_handler_visit_fn visit, void *ctx);
+void obs_win_crash_handler_host_append_report(struct exception_handler_data *data, const char *bytes, size_t len);
+void obs_win_crash_handler_host_append_module_list(struct exception_handler_data *data, const char *bytes, size_t len);
+void obs_win_crash_handler_host_append_module_list_to_report(struct exception_handler_data *data);
+void obs_win_crash_handler_host_bcrash(struct exception_handler_data *data);
+uint32_t obs_win_crash_handler_host_current_thread_id(void);
+uint32_t obs_win_crash_handler_host_current_process_id(void);
+HANDLE obs_win_crash_handler_host_create_thread_snapshot(void);
+bool obs_win_crash_handler_host_snapshot_first(struct exception_handler_data *data, HANDLE snapshot,
+					       uint32_t *thread_id, uint32_t *owner_process_id);
+bool obs_win_crash_handler_host_snapshot_next(struct exception_handler_data *data, HANDLE snapshot, uint32_t *thread_id,
+					      uint32_t *owner_process_id);
+void obs_win_crash_handler_host_close_snapshot(HANDLE snapshot);
+HANDLE obs_win_crash_handler_host_open_thread(uint32_t thread_id);
+void obs_win_crash_handler_host_close_thread(HANDLE thread);
+bool obs_win_crash_handler_host_thread_name(struct exception_handler_data *data, HANDLE thread, const char **out,
+					    size_t *len);
+void obs_win_crash_handler_host_release_thread_name(struct exception_handler_data *data);
+void obs_win_crash_handler_host_prefix_thread_name(struct exception_handler_data *data);
+void obs_win_crash_handler_host_lowercase_name(struct exception_handler_data *data, char *name);
+size_t obs_win_crash_handler_host_date_time(struct exception_handler_data *data, char *out, size_t cap);
+const char *obs_win_crash_handler_host_obs_version(void);
+const char *obs_win_crash_handler_host_release_id(void);
+bool obs_win_crash_handler_host_is_64_bit(void);
+bool obs_win_crash_handler_host_windows_is_64_bit(void);
+bool obs_win_crash_handler_host_is_debugger_present(struct exception_handler_data *data);
+#endif
+
 OBS_WIN_CRASH_HANDLER_ADAPTER_API BOOL CALLBACK obs_win_crash_handler_host_visit_module(PCTSTR module_name,
 											DWORD64 module_base,
 											ULONG module_size,

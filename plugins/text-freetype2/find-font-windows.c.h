@@ -155,6 +155,8 @@ char *sfnt_name_to_utf8(FT_SfntName *sfnt_name)
 	return utf8_str;
 }
 
+uint32_t get_font_checksum(void);
+
 uint32_t get_font_checksum(void)
 {
 	uint32_t checksum = 0;

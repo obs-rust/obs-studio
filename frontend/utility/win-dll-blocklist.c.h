@@ -333,6 +333,8 @@ static NTSTATUS NtMapViewOfSection_hook(HANDLE SectionHandle, HANDLE ProcessHand
 	return ret;
 }
 
+void install_dll_blocklist_hook(void);
+
 void install_dll_blocklist_hook(void)
 {
 	HMODULE nt = GetModuleHandle(L"NTDLL");
@@ -379,6 +381,8 @@ void install_dll_blocklist_hook(void)
 		DetourTransactionCommit();
 	}
 }
+
+void log_blocked_dlls(void);
 
 void log_blocked_dlls(void)
 {

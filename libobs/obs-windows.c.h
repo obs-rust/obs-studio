@@ -20,12 +20,14 @@
 static uint32_t win_ver = 0;
 static uint32_t win_build = 0;
 
+const char *get_module_extension(void);
 const char *get_module_extension(void)
 {
 	return ".dll";
 }
 
 /* on windows, points to [base directory]/data/libobs */
+char *find_libobs_data_file(const char *file);
 char *find_libobs_data_file(const char *file)
 {
 	struct dstr path;
@@ -303,6 +305,7 @@ static void log_security_products(void)
 	FreeLibrary(h_wsc);
 }
 
+void log_system_info(void);
 void log_system_info(void)
 {
 	struct win_version_info ver;
@@ -695,12 +698,12 @@ uint32_t obs_host_texture_shared_handle(gs_texture_t *tex)
 }
 
 struct winrt_exports {
-	void (*winrt_initialize)();
-	void (*winrt_uninitialize)();
-	struct winrt_disaptcher *(*winrt_dispatcher_init)();
+	void (*winrt_initialize)(void);
+	void (*winrt_uninitialize)(void);
+	struct winrt_disaptcher *(*winrt_dispatcher_init)(void);
 	void (*winrt_dispatcher_free)(struct winrt_disaptcher *dispatcher);
-	void (*winrt_capture_thread_start)();
-	void (*winrt_capture_thread_stop)();
+	void (*winrt_capture_thread_start)(void);
+	void (*winrt_capture_thread_stop)(void);
 };
 
 /* os_dlsym returns a void *, and assigning it straight to a function-pointer

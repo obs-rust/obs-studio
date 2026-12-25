@@ -172,7 +172,7 @@ typedef NvAFX_Status NVAFX_API (*NvAFX_Reset_t)(NvAFX_Handle effect);
 /* SDK >= 1.6.0 */
 typedef NvAFX_Status NVAFX_API (*NvAFX_InitializeLogger_t)(LoggingSeverity level, LoggingTarget target,
 							   const char *filename, logging_cb_t cb, void *userdata);
-typedef NvAFX_Status NVAFX_API (*NvAFX_UninitializeLogger_t)();
+typedef NvAFX_Status NVAFX_API (*NvAFX_UninitializeLogger_t)(void);
 
 static NvAFX_CreateEffect_t NvAFX_CreateEffect = NULL;
 static NvAFX_DestroyEffect_t NvAFX_DestroyEffect = NULL;

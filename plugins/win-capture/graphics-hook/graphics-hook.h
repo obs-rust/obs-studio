@@ -249,7 +249,7 @@ static inline bool capture_should_init(void)
 extern __declspec(thread) int vk_presenting;
 #endif
 
-static inline bool should_passthrough()
+static inline bool should_passthrough(void)
 {
 #if COMPILE_VULKAN_HOOK
 	return vk_presenting > 0;

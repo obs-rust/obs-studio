@@ -14,4 +14,4 @@ struct compat_result {
 extern struct compat_result *check_compatibility(const char *win_title, const char *win_class, const char *exe,
 						 enum source_type type);
 extern void compat_result_free(struct compat_result *res);
-extern void compat_json_free();
+extern void compat_json_free(void);

@@ -32,6 +32,8 @@ volatile bool shutting_down_atomic = false;
 struct asio_device *current_asio_devices[MAX_NUM_ASIO_DEVICES] = {0};
 
 void asio_device_destroy_all(void);
+void OBSEvent(enum obs_frontend_event event, void *none);
+
 void OBSEvent(enum obs_frontend_event event, void *none)
 {
 	UNUSED_PARAMETER(none);
@@ -41,7 +43,7 @@ void OBSEvent(enum obs_frontend_event event, void *none)
 	}
 }
 
-void asio_device_get_sample_format(int type, char *message)
+static void asio_device_get_sample_format(int type, char *message)
 {
 	switch (type) {
 	case ASIOSTInt24LSB:
@@ -246,7 +248,7 @@ static void asio_device_disable_buffer_processing(struct asio_device *dev)
 	}
 }
 
-void asio_device_reset_buffers(struct asio_device *dev)
+static void asio_device_reset_buffers(struct asio_device *dev)
 {
 	if (!dev) {
 		return;
@@ -282,8 +284,8 @@ static bool contains_size(struct asio_device *dev, long value)
 	return false;
 }
 
-void asio_device_add_buffer_sizes(struct asio_device *dev, long min_size, long max_size, long preferred_size,
-				  long granularity)
+static void asio_device_add_buffer_sizes(struct asio_device *dev, long min_size, long max_size, long preferred_size,
+					 long granularity)
 {
 	if (!dev) {
 		return;
@@ -313,7 +315,7 @@ void asio_device_add_buffer_sizes(struct asio_device *dev, long min_size, long m
 	}
 }
 
-ASIOError asio_device_refresh_buffer_sizes(struct asio_device *dev)
+static ASIOError asio_device_refresh_buffer_sizes(struct asio_device *dev)
 {
 	if (!dev || !dev->asio) {
 		return ASE_NotPresent;
@@ -347,7 +349,7 @@ long asio_device_get_preferred_buffer_size(struct asio_device *dev)
 	return 0;
 }
 
-long asio_device_read_buffer_size(struct asio_device *dev, long requested_size)
+static long asio_device_read_buffer_size(struct asio_device *dev, long requested_size)
 {
 	if (!dev || !dev->asio) {
 		return requested_size;
@@ -422,7 +424,7 @@ static bool asio_device_try_create_driver(struct asio_device *dev, bool *crashed
 	return success;
 }
 
-bool asio_device_load_driver(struct asio_device *dev)
+static bool asio_device_load_driver(struct asio_device *dev)
 {
 	if (!dev) {
 		return false;
@@ -448,7 +450,7 @@ bool asio_device_load_driver(struct asio_device *dev)
 	return ok;
 }
 
-bool asio_device_init_driver(struct asio_device *dev, char *driver_error)
+static bool asio_device_init_driver(struct asio_device *dev, char *driver_error)
 {
 	if (!dev) {
 		return false;
@@ -544,7 +546,7 @@ struct asio_device *asio_device_create(const char *name, CLSID clsid, int device
 	return dev;
 }
 
-bool are_any_devices_still_active(void)
+static bool are_any_devices_still_active(void)
 {
 	for (int i = 0; i < MAX_NUM_ASIO_DEVICES; ++i) {
 		if (current_asio_devices[i] != NULL) {
@@ -614,8 +616,8 @@ void asio_device_destroy_all(void)
 	}
 }
 
-bool get_channel_name(struct asio_device *dev, char channel_names[MAX_DEVICE_CHANNELS][MAX_CH_NAME_LENGTH], int index,
-		      bool is_input)
+static bool get_channel_name(struct asio_device *dev, char channel_names[MAX_DEVICE_CHANNELS][MAX_CH_NAME_LENGTH],
+			     int index, bool is_input)
 {
 	if (!dev) {
 		return false;
@@ -636,7 +638,7 @@ bool get_channel_name(struct asio_device *dev, char channel_names[MAX_DEVICE_CHA
 	return true;
 }
 
-void clear_channel_names(char names[MAX_DEVICE_CHANNELS][MAX_CH_NAME_LENGTH])
+static void clear_channel_names(char names[MAX_DEVICE_CHANNELS][MAX_CH_NAME_LENGTH])
 {
 	for (int i = 0; i < MAX_DEVICE_CHANNELS; ++i) {
 		names[i][0] = '\0';
@@ -650,7 +652,7 @@ double asio_device_get_sample_rate(struct asio_device *dev)
 	return cr;
 }
 
-bool asio_device_set_sample_rate(struct asio_device *dev, double new_rate)
+static bool asio_device_set_sample_rate(struct asio_device *dev, double new_rate)
 {
 	if (!dev || !dev->asio) {
 		return false;
@@ -690,7 +692,7 @@ bool asio_device_set_sample_rate(struct asio_device *dev, double new_rate)
 	return true;
 }
 
-void asio_device_update_sample_rates_list(struct asio_device *dev)
+static void asio_device_update_sample_rates_list(struct asio_device *dev)
 {
 	if (!dev || !dev->asio) {
 		return;
@@ -745,7 +747,7 @@ void asio_device_update_sample_rates_list(struct asio_device *dev)
 	da_free(new_rates);
 }
 
-void asio_device_update_clock_sources(struct asio_device *dev)
+static void asio_device_update_clock_sources(struct asio_device *dev)
 {
 	if (!dev || !dev->asio) {
 		return;
@@ -840,7 +842,7 @@ void asio_device_reload_channel_names(struct asio_device *dev)
 	}
 }
 
-bool asio_device_create_dummy_buffers(struct asio_device *dev)
+static bool asio_device_create_dummy_buffers(struct asio_device *dev)
 {
 	if (!dev || !dev->asio) {
 		return false;
@@ -1472,11 +1474,6 @@ static void asio_device_process_buffer_with_ts(struct asio_device *dev, long buf
 	if (dev->post_output) {
 		ASIO_OutputReady(dev);
 	}
-}
-
-void asio_device_process_buffer(struct asio_device *dev, long buffer_index)
-{
-	asio_device_process_buffer_with_ts(dev, buffer_index, os_gettime_ns());
 }
 
 static void asio_device_callback_internal(struct asio_device *dev, const ASIOTime *time_info, long index)
