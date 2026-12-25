@@ -1,0 +1,440 @@
+/* A source and its canvas let go of each other on two threads.
+ *
+ * #7742: a scene renamed after it left its canvas's name table was put back in
+ *        the table, or crashed the rename. A rename also changed the table
+ *        without the canvas's lock.
+ * #7743: a scene's size was read through the weak canvas reference that
+ *        obs_source_remove() had just freed.
+ * #7744: a source destroyed after the last reference of its canvas, but before
+ *        the canvas emptied its list, stayed in the list and was read there
+ *        after it was freed.
+ *
+ * For #7742 and #7744 a libobs signal is emitted at the bad moment, so its
+ * handler puts the two steps in order: no sleeps and no repetition. #7743 has
+ * no such point. Its case runs the two threads against each other many times:
+ * it fails under AddressSanitizer or ThreadSanitizer, not in a plain build.
+ * rename_while_the_list_changes also runs two threads many times.
+ *
+ * The original C has all three bugs (they are fixed in the Rust code only), so
+ * these cases skip against libobs-c-reference. OBS_TEST_C_REFERENCE_BUGS=1 runs
+ * them there too, to show them. Public API only. obs_startup() needs a display
+ * on Linux; without one the cases skip. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* dladdr() */
+#endif
+#include <stdarg.h>
+#include <stddef.h>
+#include <setjmp.h>
+#include <cmocka.h>
+
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <obs.h>
+#include <util/bmem.h>
+#include <util/threading.h>
+
+static bool obs_up;
+static bool c_reference;
+
+/* Tier 2 runs the C reference from its own directory with LD_LIBRARY_PATH. */
+static bool loaded_c_reference(void)
+{
+	Dl_info info;
+	if (!dladdr((void *)obs_startup, &info) || !info.dli_fname)
+		return false;
+	return strstr(info.dli_fname, "libobs-c-reference") != NULL;
+}
+
+static void require_fixed_libobs(void)
+{
+	if (!obs_up)
+		skip();
+	if (c_reference && !getenv("OBS_TEST_C_REFERENCE_BUGS")) {
+		fprintf(stderr, "skipped: the C reference has this bug\n");
+		skip();
+	}
+}
+
+static void on_thread(void *(*run)(void *), void *param)
+{
+	pthread_t thread;
+	assert_int_equal(pthread_create(&thread, NULL, run, param), 0);
+	assert_int_equal(pthread_join(thread, NULL), 0);
+}
+
+static pthread_barrier_t round_edge;
+
+static bool canvas_has(obs_canvas_t *canvas, const char *name)
+{
+	obs_source_t *source = obs_canvas_get_source_by_name(canvas, name);
+	obs_source_release(source);
+	return source != NULL;
+}
+
+/* ------------------------------------------------------------------------- */
+/* #7742 */
+
+static int renames;
+
+static void *rename_thread(void *source)
+{
+	obs_source_set_name(source, "renamed");
+	return NULL;
+}
+
+static void rename_on_remove(void *param, calldata_t *cd)
+{
+	(void)param;
+	on_thread(rename_thread, calldata_ptr(cd, "source"));
+}
+
+static void count_rename(void *param, calldata_t *cd)
+{
+	(void)param;
+	(void)cd;
+	renames++;
+}
+
+static void rename_while_leaving(bool others)
+{
+	require_fixed_libobs();
+	obs_canvas_t *canvas = obs_canvas_create_private("rename canvas", NULL, PROGRAM);
+	assert_non_null(canvas);
+	obs_scene_t *other = others ? obs_canvas_scene_create(canvas, "other") : NULL;
+	obs_scene_t *scene = obs_canvas_scene_create(canvas, "scene");
+	assert_non_null(scene);
+	obs_source_t *source = obs_scene_get_source(scene);
+	obs_weak_source_t *weak = obs_source_get_weak_source(source);
+
+	signal_handler_t *signals = obs_canvas_get_signal_handler(canvas);
+	signal_handler_connect(signals, "source_remove", rename_on_remove, NULL);
+	signal_handler_connect(signals, "source_rename", count_rename, NULL);
+	renames = 0;
+	obs_source_remove(source);
+	signal_handler_disconnect(signals, "source_remove", rename_on_remove, NULL);
+
+	/* As a rename after the removal: nothing happens. */
+	assert_int_equal(renames, 0);
+	assert_string_equal(obs_source_get_name(source), "scene");
+	assert_false(canvas_has(canvas, "scene"));
+	assert_false(canvas_has(canvas, "renamed"));
+	assert_int_equal(canvas_has(canvas, "other"), others);
+	obs_source_set_name(source, "renamed later");
+	assert_string_equal(obs_source_get_name(source), "scene");
+
+	/* The table still works, and the scene is not held by it. */
+	obs_scene_t *next = obs_canvas_scene_create(canvas, "scene");
+	assert_string_equal(obs_source_get_name(obs_scene_get_source(next)), "scene");
+	obs_source_set_name(obs_scene_get_source(next), "next");
+	assert_int_equal(renames, 1);
+	assert_true(canvas_has(canvas, "next"));
+
+	obs_scene_release(scene);
+	obs_wait_for_destroy_queue();
+	assert_true(obs_weak_source_expired(weak));
+	obs_weak_source_release(weak);
+
+	obs_scene_release(next);
+	obs_scene_release(other);
+	obs_canvas_release(canvas);
+	obs_wait_for_destroy_queue();
+}
+
+static void rename_while_leaving_the_last_place(void **state)
+{
+	(void)state;
+	rename_while_leaving(false);
+}
+
+static void rename_while_leaving_other_scenes(void **state)
+{
+	(void)state;
+	rename_while_leaving(true);
+}
+
+/* Two threads change one canvas's name table: one renames a scene, the other
+ * adds and removes scenes. Both must hold the canvas's lock. */
+#define TABLE_ROUNDS 20000
+
+static void *rename_many(void *source)
+{
+	pthread_barrier_wait(&round_edge);
+	for (int i = 0; i < TABLE_ROUNDS; i++)
+		obs_source_set_name(source, i % 2 ? "odd" : "even");
+	return NULL;
+}
+
+static void rename_while_the_list_changes(void **state)
+{
+	(void)state;
+	require_fixed_libobs();
+	obs_canvas_t *canvas = obs_canvas_create_private("table canvas", NULL, PROGRAM);
+	obs_scene_t *scene = obs_canvas_scene_create(canvas, "renamed scene");
+	pthread_barrier_init(&round_edge, NULL, 2);
+	pthread_t thread;
+	assert_int_equal(pthread_create(&thread, NULL, rename_many, obs_scene_get_source(scene)), 0);
+	pthread_barrier_wait(&round_edge);
+	for (int i = 0; i < TABLE_ROUNDS / 10; i++) {
+		obs_scene_t *other = obs_canvas_scene_create(canvas, "comes and goes");
+		assert_true(canvas_has(canvas, "comes and goes"));
+		obs_source_remove(obs_scene_get_source(other));
+		obs_scene_release(other);
+		assert_false(canvas_has(canvas, "comes and goes"));
+	}
+	assert_int_equal(pthread_join(thread, NULL), 0);
+	pthread_barrier_destroy(&round_edge);
+	assert_true(canvas_has(canvas, "odd"));
+	assert_false(canvas_has(canvas, "even"));
+	obs_scene_release(scene);
+	obs_canvas_release(canvas);
+	obs_wait_for_destroy_queue();
+}
+
+/* The same mistake with another second step: the source_remove handler removes
+ * or moves the scene again. Only one of the two may drop the canvas's
+ * reference on it. */
+static obs_canvas_t *move_to;
+
+static void *move_thread(void *source)
+{
+	obs_canvas_move_scene(obs_scene_from_source(source), move_to);
+	return NULL;
+}
+
+static void move_on_remove(void *param, calldata_t *cd)
+{
+	(void)param;
+	on_thread(move_thread, calldata_ptr(cd, "source"));
+}
+
+static void move_while_leaving(void **state)
+{
+	(void)state;
+	require_fixed_libobs();
+	obs_canvas_t *from = obs_canvas_create_private("move from", NULL, PROGRAM);
+	move_to = obs_canvas_create_private("move to", NULL, PROGRAM);
+	obs_scene_t *scene = obs_canvas_scene_create(from, "moved");
+	obs_source_t *source = obs_scene_get_source(scene);
+	obs_weak_source_t *weak = obs_source_get_weak_source(source);
+
+	signal_handler_t *signals = obs_canvas_get_signal_handler(from);
+	signal_handler_connect(signals, "source_remove", move_on_remove, NULL);
+	obs_source_remove(source);
+	signal_handler_disconnect(signals, "source_remove", move_on_remove, NULL);
+
+	assert_false(canvas_has(from, "moved"));
+	assert_true(canvas_has(move_to, "moved"));
+	obs_canvas_t *canvas = obs_source_get_canvas(source);
+	assert_ptr_equal(canvas, move_to);
+	obs_canvas_release(canvas);
+
+	/* The new canvas's reference is the only one left. */
+	obs_scene_release(scene);
+	obs_wait_for_destroy_queue();
+	assert_false(obs_weak_source_expired(weak));
+	obs_canvas_release(from);
+	obs_canvas_release(move_to);
+	obs_wait_for_destroy_queue();
+	assert_true(obs_weak_source_expired(weak));
+	obs_weak_source_release(weak);
+}
+
+/* ------------------------------------------------------------------------- */
+/* #7743 */
+
+#define SIZE_ROUNDS 3000
+
+static obs_scene_t *sized;
+
+static void *read_sizes(void *param)
+{
+	(void)param;
+	for (int i = 0; i < SIZE_ROUNDS; i++) {
+		pthread_barrier_wait(&round_edge);
+		obs_source_t *source = obs_scene_get_source(sized);
+		for (int j = 0; j < 100; j++) {
+			obs_source_get_width(source);
+			obs_source_get_height(source);
+			obs_canvas_release(obs_source_get_canvas(source));
+		}
+		pthread_barrier_wait(&round_edge);
+	}
+	return NULL;
+}
+
+static void size_while_leaving(void **state)
+{
+	(void)state;
+	require_fixed_libobs();
+	pthread_barrier_init(&round_edge, NULL, 2);
+	pthread_t reader;
+	assert_int_equal(pthread_create(&reader, NULL, read_sizes, NULL), 0);
+	long before = bnum_allocs();
+
+	for (int i = 0; i < SIZE_ROUNDS; i++) {
+		/* The scene keeps the last weak reference on its canvas. */
+		obs_canvas_t *canvas = obs_canvas_create_private("size canvas", NULL, DEVICE);
+		sized = obs_canvas_scene_create(canvas, "sized");
+		obs_canvas_release(canvas);
+		pthread_barrier_wait(&round_edge);
+		obs_source_remove(obs_scene_get_source(sized));
+		pthread_barrier_wait(&round_edge);
+		obs_scene_release(sized);
+	}
+
+	assert_int_equal(pthread_join(reader, NULL), 0);
+	pthread_barrier_destroy(&round_edge);
+	obs_wait_for_destroy_queue();
+	/* Every reader gave its reference back. */
+	assert_true(bnum_allocs() - before < SIZE_ROUNDS / 2);
+}
+
+/* ------------------------------------------------------------------------- */
+/* #7744 */
+
+static void *release_scene_thread(void *scene)
+{
+	obs_scene_release(scene);
+	obs_wait_for_destroy_queue();
+	return NULL;
+}
+
+static void release_on_destroy(void *param, calldata_t *cd)
+{
+	(void)cd;
+	on_thread(release_scene_thread, param);
+}
+
+static void destroy_with_canvas(bool others)
+{
+	require_fixed_libobs();
+	/* A DEVICE canvas holds no reference on its scenes. */
+	obs_canvas_t *canvas = obs_canvas_create_private("destroy canvas", NULL, DEVICE);
+	obs_scene_t *first = others ? obs_canvas_scene_create(canvas, "first") : NULL;
+	obs_scene_t *scene = obs_canvas_scene_create(canvas, "scene");
+	obs_scene_t *last = others ? obs_canvas_scene_create(canvas, "last") : NULL;
+	obs_weak_source_t *weak = obs_source_get_weak_source(obs_scene_get_source(scene));
+
+	signal_handler_connect(obs_canvas_get_signal_handler(canvas), "destroy", release_on_destroy, scene);
+	obs_canvas_release(canvas);
+
+	assert_true(obs_weak_source_expired(weak));
+	obs_weak_source_release(weak);
+	/* The scenes that outlive the canvas can still be destroyed. */
+	obs_scene_release(first);
+	obs_scene_release(last);
+	obs_wait_for_destroy_queue();
+}
+
+static void source_destroyed_with_its_canvas(void **state)
+{
+	(void)state;
+	destroy_with_canvas(false);
+}
+
+static void source_destroyed_between_others(void **state)
+{
+	(void)state;
+	destroy_with_canvas(true);
+}
+
+/* A scene removed or moved in the same window leaves the list as well, and the
+ * reference a PROGRAM canvas has on it is dropped once. */
+static void *remove_scene_thread(void *scene)
+{
+	obs_source_remove(obs_scene_get_source(scene));
+	return NULL;
+}
+
+static void remove_on_destroy(void *param, calldata_t *cd)
+{
+	(void)cd;
+	on_thread(remove_scene_thread, param);
+}
+
+static void *move_scene_thread(void *scene)
+{
+	obs_canvas_move_scene(scene, move_to);
+	return NULL;
+}
+
+static void move_on_destroy(void *param, calldata_t *cd)
+{
+	(void)cd;
+	on_thread(move_scene_thread, param);
+}
+
+static void scene_leaves_dying_canvas(void **state)
+{
+	(void)state;
+	require_fixed_libobs();
+	const uint32_t flags[] = {PROGRAM, DEVICE};
+	for (size_t i = 0; i < OBS_COUNTOF(flags); i++) {
+		obs_canvas_t *canvas = obs_canvas_create_private("leave canvas", NULL, flags[i]);
+		move_to = obs_canvas_create_private("leave to", NULL, flags[i]);
+		obs_scene_t *stays = obs_canvas_scene_create(canvas, "stays");
+		obs_scene_t *removed = obs_canvas_scene_create(canvas, "removed");
+		obs_scene_t *moved = obs_canvas_scene_create(canvas, "moved");
+		obs_weak_source_t *weak[] = {
+			obs_source_get_weak_source(obs_scene_get_source(stays)),
+			obs_source_get_weak_source(obs_scene_get_source(removed)),
+			obs_source_get_weak_source(obs_scene_get_source(moved)),
+		};
+
+		signal_handler_t *signals = obs_canvas_get_signal_handler(canvas);
+		signal_handler_connect(signals, "destroy", remove_on_destroy, removed);
+		signal_handler_connect(signals, "destroy", move_on_destroy, moved);
+		obs_canvas_release(canvas);
+
+		assert_true(canvas_has(move_to, "moved"));
+		obs_scene_release(stays);
+		obs_scene_release(removed);
+		obs_wait_for_destroy_queue();
+		assert_true(obs_weak_source_expired(weak[0]));
+		assert_true(obs_weak_source_expired(weak[1]));
+		assert_false(obs_weak_source_expired(weak[2]));
+		obs_scene_release(moved);
+		obs_canvas_release(move_to);
+		obs_wait_for_destroy_queue();
+		assert_true(obs_weak_source_expired(weak[2]));
+		for (size_t j = 0; j < OBS_COUNTOF(weak); j++)
+			obs_weak_source_release(weak[j]);
+	}
+}
+
+static int group_setup(void **state)
+{
+	(void)state;
+	c_reference = loaded_c_reference();
+	obs_up = obs_startup("en-US", NULL, NULL);
+	if (!obs_up)
+		fprintf(stderr, "skipped: obs_startup failed (no display?)\n");
+	return 0;
+}
+
+static int group_teardown(void **state)
+{
+	(void)state;
+	if (obs_up)
+		obs_shutdown();
+	return 0;
+}
+
+int main(void)
+{
+	const struct CMUnitTest tests[] = {
+		cmocka_unit_test(rename_while_leaving_other_scenes),
+		cmocka_unit_test(rename_while_leaving_the_last_place),
+		cmocka_unit_test(rename_while_the_list_changes),
+		cmocka_unit_test(move_while_leaving),
+		cmocka_unit_test(size_while_leaving),
+		cmocka_unit_test(source_destroyed_with_its_canvas),
+		cmocka_unit_test(source_destroyed_between_others),
+		cmocka_unit_test(scene_leaves_dying_canvas),
+	};
+	return cmocka_run_group_tests(tests, group_setup, group_teardown);
+}
