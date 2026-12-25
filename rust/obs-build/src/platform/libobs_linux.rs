@@ -46,11 +46,6 @@ pub fn configure(
         library
             .sources
             .push(root.join("libobs/build/libobs.rust-pulse-enum-devices+.h.c"));
-        // The Rust pulse_output shims call the monitor's C half; CMake adds
-        // it to libobs-objects.
-        library
-            .sources
-            .push(root.join("libobs/build/libobs.rust-pulse-output+.h.c"));
     } else {
         library
             .sources

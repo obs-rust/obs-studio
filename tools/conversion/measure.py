@@ -53,7 +53,6 @@ HOSTS = ported_sources.HOSTS
 REFERENCE_SETS = {
     "linux": ["LIBOBS_SOURCES", "LIBOBS_LINUX_SOURCES",
               "build/libobs.pulse-wrapper+.h.c", "build/libobs.rust-pulse-enum-devices+.h.c",
-              "build/libobs.rust-pulse-output+.h.c",
               "build/libobs.nix-wayland+.h.c", "build/libobs.nix-portal-shortcuts+.h.c"],
     "windows": ["LIBOBS_SOURCES", "LIBOBS_WINDOWS_SOURCES", "LIBOBS_WINDOWS_OBFUSCATE_SOURCES"],
     "macos": ["LIBOBS_SOURCES", "LIBOBS_MACOS_SOURCES"],

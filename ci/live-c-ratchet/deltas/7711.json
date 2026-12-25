@@ -1,0 +1,17 @@
+{
+  "reason": "three list accessors for the Rust monitors, one shared file for every host; they go with #7702 and #7708",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 15
+      }
+    },
+    "linux": {
+      "other": {
+        "files": -1,
+        "lines": -771
+      }
+    }
+  }
+}
