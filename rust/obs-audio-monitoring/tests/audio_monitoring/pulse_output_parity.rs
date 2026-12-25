@@ -14,7 +14,8 @@
 //! the same server calls, in the same order, with the same arguments:
 //! server and sink queries, stream creation, flags, buffer attributes,
 //! subscriptions, resampling setup and teardown, and the reconnect path a
-//! sink event queues.
+//! sink event queues. They also have to log the same lines, with the same
+//! level and the same format, which a log handler gets.
 //!
 //! The Tier 3 oracle compiles the C reference (oracle/pulse_output_posix.c)
 //! into itself through the shared adapter translation unit; this file is what
@@ -26,9 +27,12 @@
 //! `test_pulse_monitor_teardown` covers it.
 
 use std::ffi::{CStr, CString, c_int};
+use std::ptr;
 
 use obs_audio_monitoring::pulse_monitor::DO_NOT_SELF_MONITOR;
+use obs_audio_monitoring::pulse_output::Host;
 use obs_audio_monitoring::pulse_stream_flags::SUBSCRIPTION_EVENT_REMOVE;
+use obs_c_oracle::pulse_output as c;
 use obs_c_oracle::pulse_output::{
     oracle_audio_monitor_create, oracle_audio_monitor_destroy, oracle_audio_monitor_reset,
     oracle_pulse_output_adapter_reset, oracle_pulse_output_fire_audio,
@@ -37,7 +41,7 @@ use obs_c_oracle::pulse_output::{
     oracle_pulse_output_source_free, oracle_pulse_output_source_new,
     oracle_pulse_output_source_set, oracle_pulse_shim_fire_sink_event,
     oracle_pulse_shim_fire_stream_state, oracle_pulse_shim_set_timing,
-    oracle_pulse_shim_set_write_limit,
+    oracle_pulse_shim_set_write_limit, take_log,
 };
 use obs_c_oracle::pulse_wrapper::{Knob, oracle_pulse_reset, oracle_pulse_shim_reset, take_trace};
 
@@ -109,6 +113,7 @@ where
         assert!(!source.is_null(), "fixture source");
         let c = reference(source);
         let c_trace = take_trace();
+        let c_log = take_log();
         oracle_pulse_output_source_free(source);
 
         start_fixture(monitoring_device, knobs);
@@ -116,11 +121,153 @@ where
         assert!(!source.is_null(), "fixture source");
         let r = port(source);
         let r_trace = take_trace();
+        let r_log = take_log();
         oracle_pulse_output_source_free(source);
 
         assert_eq!(c_trace, r_trace, "the libpulse calls of the two sides");
+        assert_eq!(c_log, r_log, "the log lines of the two sides");
         assert_eq!(c, r, "the value the two sides returned");
         r
+    }
+}
+
+/// One log line of the original C, and the same one of the Rust host.
+type LogLine = (unsafe fn(), fn(&mut rust::OracleHost));
+
+/// Every log line, with and without its strings.
+const LOG_LINES: &[LogLine] = &[
+    (
+        || unsafe { c::pulse_out_log_server(c"sink é".as_ptr(), c"50%s".as_ptr()) },
+        |host| host.log_server(Some("sink é".as_bytes()), Some("50%s".as_bytes())),
+    ),
+    (
+        || unsafe { c::pulse_out_log_server(ptr::null(), ptr::null()) },
+        |host| host.log_server(None, None),
+    ),
+    (
+        || unsafe { c::pulse_out_log_sink_format(c"sink é".as_ptr(), 48000, 2) },
+        |host| host.log_sink_format(Some("sink é".as_bytes()), 48000, 2),
+    ),
+    (
+        || unsafe { c::pulse_out_log_sink_format(ptr::null(), 48000, 2) },
+        |host| host.log_sink_format(None, 48000, 2),
+    ),
+    (
+        || unsafe { c::pulse_out_log_format_unsupported(c"sink é".as_ptr(), c"50%s".as_ptr()) },
+        |host| host.log_format_unsupported(Some("sink é".as_bytes()), Some("50%s".as_bytes())),
+    ),
+    (
+        || unsafe { c::pulse_out_log_format_unsupported(ptr::null(), ptr::null()) },
+        |host| host.log_format_unsupported(None, None),
+    ),
+    (
+        || unsafe { c::pulse_out_log_channels_unsupported(9, 2) },
+        |host| host.log_channels_unsupported(9, 2),
+    ),
+    (
+        || unsafe {
+            c::pulse_out_log_dropped(c"sink é".as_ptr(), 9223372036854775813, 1099511627776)
+        },
+        |host| {
+            host.log_dropped(
+                Some("sink é".as_bytes()),
+                9223372036854775813,
+                1099511627776,
+            )
+        },
+    ),
+    (
+        || unsafe { c::pulse_out_log_dropped(ptr::null(), 9223372036854775813, 1099511627776) },
+        |host| host.log_dropped(None, 9223372036854775813, 1099511627776),
+    ),
+    (
+        || unsafe { c::pulse_out_log_stopped(c"sink é".as_ptr()) },
+        |host| host.log_stopped(Some("sink é".as_bytes())),
+    ),
+    (
+        || unsafe { c::pulse_out_log_stopped(ptr::null()) },
+        |host| host.log_stopped(None),
+    ),
+    (
+        || unsafe { c::pulse_out_log_counts(18446744073709551615, 8589934592) },
+        |host| host.log_counts(18446744073709551615, 8589934592),
+    ),
+    (
+        || unsafe { c::pulse_out_log_feedback(c"sink é".as_ptr()) },
+        |host| host.log_feedback(Some("sink é".as_bytes())),
+    ),
+    (
+        || unsafe { c::pulse_out_log_feedback(ptr::null()) },
+        |host| host.log_feedback(None),
+    ),
+    (
+        || unsafe { c::pulse_out_log_no_server_info() },
+        |host| host.log_no_server_info(),
+    ),
+    (
+        || unsafe { c::pulse_out_log_no_sink_info() },
+        |host| host.log_no_sink_info(),
+    ),
+    (
+        || unsafe { c::pulse_out_log_fallback(c"sink é".as_ptr()) },
+        |host| host.log_fallback(Some("sink é".as_bytes())),
+    ),
+    (
+        || unsafe { c::pulse_out_log_fallback(ptr::null()) },
+        |host| host.log_fallback(None),
+    ),
+    (
+        || unsafe { c::pulse_out_log_invalid_source_info() },
+        |host| host.log_invalid_source_info(),
+    ),
+    (
+        || unsafe { c::pulse_out_log_invalid_spec() },
+        |host| host.log_invalid_spec(),
+    ),
+    (
+        || unsafe { c::pulse_out_log_resampler_failed(c"audio_monitor_init".as_ptr()) },
+        |host| host.log_resampler_failed(b"audio_monitor_init"),
+    ),
+    (
+        || unsafe { c::pulse_out_log_no_stream() },
+        |host| host.log_no_stream(),
+    ),
+    (
+        || unsafe { c::pulse_out_log_no_connect() },
+        |host| host.log_no_connect(),
+    ),
+    (
+        || unsafe { c::pulse_out_log_started(c"sink é".as_ptr(), false) },
+        |host| host.log_started(Some("sink é".as_bytes()), false),
+    ),
+    (
+        || unsafe { c::pulse_out_log_started(ptr::null(), true) },
+        |host| host.log_started(None, true),
+    ),
+    (
+        || unsafe { c::pulse_out_log_server_lost() },
+        |host| host.log_server_lost(),
+    ),
+    (
+        || unsafe { c::pulse_out_log_stream_lost(c"sink é".as_ptr()) },
+        |host| host.log_stream_lost(Some("sink é".as_bytes())),
+    ),
+    (
+        || unsafe { c::pulse_out_log_stream_lost(ptr::null()) },
+        |host| host.log_stream_lost(None),
+    ),
+];
+
+#[test]
+fn log_lines_match() {
+    let _serial = serial();
+    for (reference, port) in LOG_LINES {
+        // SAFETY: single-threaded test; literal or null strings.
+        unsafe { reference() };
+        let c = take_log();
+        port(&mut rust::OracleHost::default());
+        assert_eq!(c.len(), 1, "one line: {c:?}");
+        assert_eq!(c, take_log());
     }
 }
 

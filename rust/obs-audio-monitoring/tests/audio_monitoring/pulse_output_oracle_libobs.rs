@@ -11,6 +11,7 @@ use obs_audio_monitoring::pulse_output::MAX_AV_PLANES;
 use obs_media_io::ffi::audio_io::{audio_output_info, resample_info};
 
 unsafe extern "C" {
+    fn oracle_pulse_output_blog(level: c_int, format: *const c_char, ...);
     fn pulse_out_monitoring_device_id() -> *const c_char;
     fn pulse_out_monitors_lock();
     fn pulse_out_monitors_unlock();
@@ -64,7 +65,10 @@ unsafe extern "C" {
 
 static SINK_EVENTS: SinkEvents = SinkEvents::new();
 
-struct Oracle;
+pub struct Oracle;
+
+/// The Rust monitor's host on the oracle's libobs.
+pub type OracleHost = port::Adapter<Oracle>;
 
 // SAFETY: every method is the oracle's fake of the libobs call it names. One
 // scenario runs at a time, and its fixture outlives the monitor.
@@ -72,8 +76,10 @@ unsafe impl Libobs for Oracle {
     fn sink_events() -> &'static SinkEvents {
         &SINK_EVENTS
     }
-    /// The oracle's `blog()` drops every line too.
-    fn log(_level: c_int, _message: &CStr) {}
+    fn log(level: c_int, message: &CStr) {
+        // SAFETY: a "%s" format with its string.
+        unsafe { oracle_pulse_output_blog(level, c"%s".as_ptr(), message.as_ptr()) };
+    }
 
     fn monitoring_device_id() -> *const c_char {
         // SAFETY: see the impl.

@@ -62,4 +62,41 @@ unsafe extern "C" {
     );
     /// The most bytes one write to the fake server may have; 0 refuses it.
     pub fn oracle_pulse_shim_set_write_limit(bytes: usize);
+
+    /// The lines logged so far, as `level | format | text`; resets them.
+    pub fn oracle_pulse_output_take_log(out: *mut c_char, capacity: usize) -> usize;
+
+    // The original C's log lines, in the adapter.
+    pub fn pulse_out_log_server(name: *const c_char, version: *const c_char);
+    pub fn pulse_out_log_sink_format(format: *const c_char, rate: u32, channels: u8);
+    pub fn pulse_out_log_format_unsupported(from: *const c_char, to: *const c_char);
+    pub fn pulse_out_log_channels_unsupported(from: u8, to: u8);
+    pub fn pulse_out_log_dropped(device: *const c_char, behind_ms: u64, dropped_ms: u64);
+    pub fn pulse_out_log_stopped(device: *const c_char);
+    pub fn pulse_out_log_counts(packets: u64, frames: u64);
+    pub fn pulse_out_log_feedback(device_id: *const c_char);
+    pub fn pulse_out_log_no_server_info();
+    pub fn pulse_out_log_no_sink_info();
+    pub fn pulse_out_log_fallback(device: *const c_char);
+    pub fn pulse_out_log_invalid_source_info();
+    pub fn pulse_out_log_invalid_spec();
+    pub fn pulse_out_log_resampler_failed(func: *const c_char);
+    pub fn pulse_out_log_no_stream();
+    pub fn pulse_out_log_no_connect();
+    pub fn pulse_out_log_started(device: *const c_char, fallback: bool);
+    pub fn pulse_out_log_server_lost();
+    pub fn pulse_out_log_stream_lost(device: *const c_char);
+}
+
+/// The lines both sides logged since the last take or host reset, each with
+/// its level and the format a log handler gets. `PRIu8` is `%u` or `%hhu`,
+/// as the C library's headers have it; both read `%u` here.
+pub fn take_log() -> Vec<String> {
+    let mut buffer = vec![0u8; 65536];
+    // SAFETY: a writable buffer of the capacity passed.
+    let len = unsafe { oracle_pulse_output_take_log(buffer.as_mut_ptr().cast(), buffer.len()) };
+    String::from_utf8_lossy(buffer.get(..len).unwrap_or_default())
+        .lines()
+        .map(|line| line.replace("%hhu", "%u"))
+        .collect()
 }

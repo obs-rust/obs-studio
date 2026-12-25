@@ -210,6 +210,12 @@ impl Monitor {
 /// and in [`Libobs::sink_events`].
 pub struct Adapter<L>(PhantomData<L>);
 
+impl<L: Libobs> Default for Adapter<L> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<L: Libobs> Adapter<L> {
     const fn new() -> Self {
         Self(PhantomData)

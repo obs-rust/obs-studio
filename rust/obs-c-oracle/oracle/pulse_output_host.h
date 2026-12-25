@@ -51,6 +51,10 @@ bool oracle_pulse_output_fire_audio(obs_source_t *source, uint32_t frames);
 /* Runs every task the fake os_task_queue has been given, in order. */
 void oracle_pulse_output_run_queue(void);
 
+/* The lines logged since the last call or host reset, one per line, as
+ * "level | format | text". Returns their length. */
+size_t oracle_pulse_output_take_log(char *out, size_t capacity);
+
 /* ---- The renamed libobs calls ----------------------------------------- */
 
 void oracle_pulse_output_blog(int level, const char *format, ...);
