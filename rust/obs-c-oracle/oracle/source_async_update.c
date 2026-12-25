@@ -509,8 +509,9 @@ void oracle_au_result(int side, struct oracle_au_result *out)
 
 /* Whether the two sides' sources and frames are byte for byte the same
  * outside their own allocations: the frame and texture pointers, the
- * texrender and the mutex are taken from side 0 (the parity test compares
- * them by token). */
+ * texrender and the two mutexes are taken from side 0 (the parity test
+ * compares the pointers by token). A mutex is a pointer of its own on
+ * Windows. */
 bool oracle_au_same(void);
 bool oracle_au_same(void)
 {
@@ -520,6 +521,7 @@ bool oracle_au_same(void)
 	y->async_textures[0] = x->async_textures[0];
 	y->async_texrender = x->async_texrender;
 	memcpy(&y->audio_buf_mutex, &x->audio_buf_mutex, sizeof(x->audio_buf_mutex));
+	memcpy(&y->async_mutex, &x->async_mutex, sizeof(x->async_mutex));
 	bool same = memcmp(x, y, sizeof(*x)) == 0;
 	same = same && memcmp(au_sides[0].frames, au_sides[1].frames, sizeof(au_sides[0].frames)) == 0;
 	same = same && memcmp(au_sides[0].textures, au_sides[1].textures, sizeof(au_sides[0].textures)) == 0;
