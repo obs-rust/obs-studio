@@ -854,6 +854,50 @@ fn an_early_source_adds_buffering_and_names_itself() {
     assert!(m.has(&format!("discard 0 false 2 48000 {}", START - TICK)));
 }
 
+/// #7708: a removed source is in the audio source list and not in the render
+/// order, so nothing else holds it once the list's mutex is let go.
+#[test]
+fn the_source_that_adds_buffering_is_held_until_its_last_use() {
+    let mut m = Model::new(vec![input()]);
+    m.src[0].audio_ts = START - TICK;
+    m.src[0].removed = true;
+    m.audio_list(&[0]);
+    m.add_step = Step {
+        added: true,
+        max_reached: true,
+        ticks: 1,
+        ms: 21,
+        total_ms: 42,
+    };
+    m.run(0x1);
+    assert_eq!(m.render, Vec::<usize>::new());
+    assert_eq!((m.count("ref 0"), m.count("release 0")), (1, 1));
+    let line = m.pos("log adding 21 42 Some(0)");
+    assert!(m.pos("ref 0") < m.pos("log max"));
+    assert!(line < m.pos("release 0"));
+    assert_eq!(m.src[0].refs, 0);
+}
+
+/// A source whose destroy has begun still adds its buffering, unnamed.
+#[test]
+fn a_dying_source_adds_buffering_without_a_name() {
+    let mut m = Model::new(vec![input()]);
+    m.src[0].audio_ts = START - TICK;
+    m.src[0].dead = true;
+    m.audio_list(&[0]);
+    m.add_step = Step {
+        added: true,
+        max_reached: false,
+        ticks: 1,
+        ms: 21,
+        total_ms: 42,
+    };
+    m.run(0x1);
+    assert!(m.has("log adding 21 42 None"));
+    assert_eq!(m.count("release"), 0);
+    assert!(m.counted.iter().all(|c| !c.starts_with("buffering")));
+}
+
 #[test]
 fn buffering_that_adds_nothing_logs_nothing() {
     let mut m = Model::new(vec![input()]);
