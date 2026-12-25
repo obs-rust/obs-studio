@@ -290,6 +290,49 @@ class FailureTest(unittest.TestCase):
         self.assertIn("HTTP 502", summary)
 
 
+class GateWaitTest(unittest.TestCase):
+    """#7838: the summary shows how long a finished run waited for its gate.
+
+    Run 51729815068: every other job was done at 05:45:28Z, and the gate, a
+    14 s job, got a machine 677 s later.
+    """
+
+    now = "2026-12-14T06:00:00Z"
+    reserved = ("self-hosted", "lease-5f0c0b0e8d41a9c2e7d3b1aa")
+    quick = ("self-hosted", "forge-quick")
+
+    def report(self, *jobs: dict) -> tuple[str, list[str]]:
+        rows = [job("Build / Fast Gate", "05:00:00", "05:00:05", "05:45:28"), *jobs]
+        lines = queue_report.annotations(QUEUE_RUN, rows, queue_report.Budgets(), self.now)
+        return (queue_report.summary(QUEUE_RUN, rows, (1, []), self.now),
+                [line for line in lines if line.startswith("::warning title=CI Gate wait::")])
+
+    def test_a_long_wait_is_shown_and_flagged(self):
+        md, warnings = self.report(job("CI Gate ✅", "05:45:29", "05:56:46", conclusion=None))
+        self.assertIn("- CI Gate wait: 677 s for a hosted runner (over 60 s)\n", md)
+        self.assertEqual(warnings, ["::warning title=CI Gate wait::CI Gate waited 677 s for a hosted runner, limit 60 s"])
+
+    def test_the_time_of_the_reservation_counts(self):
+        md, warnings = self.report(
+            job("Reserve CI Gate Runner", "05:45:29", "05:45:40", "05:46:20", labels=self.quick),
+            job("CI Gate ✅", "05:46:21", "05:46:31", conclusion=None, labels=self.reserved))
+        self.assertIn("- CI Gate wait: 62 s for a forge runner, 52 s of it for the reservation (over 60 s)\n", md)
+        self.assertEqual(len(warnings), 1)
+
+    def test_a_minute_or_less_is_shown_without_a_flag(self):
+        md, warnings = self.report(
+            job("Reserve CI Gate Runner", "05:45:29", "05:45:29", "05:45:29", conclusion="skipped", labels=self.quick),
+            job("CI Gate ✅", "05:45:29", "05:46:29", conclusion=None))
+        self.assertIn("- CI Gate wait: 60 s for a hosted runner\n", md)
+        self.assertEqual(warnings, [])
+
+    def test_a_run_without_a_started_gate_reports_nothing(self):
+        for rows in ((), (job("CI Gate ✅", "05:45:29", None, conclusion=None),)):
+            md, warnings = self.report(*rows)
+            self.assertNotIn("CI Gate wait", md)
+            self.assertEqual(warnings, [])
+
+
 class WorkflowTest(unittest.TestCase):
     def test_ci_gate_reports_on_queue_runs_without_failing(self):
         text = WORKFLOW.read_text(encoding="utf-8")

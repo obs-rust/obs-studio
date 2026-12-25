@@ -327,7 +327,6 @@ class CiScopeTest(unittest.TestCase):
         light = {
             "ci.yml": {
                 "cancel-superseded": "${{ github.event_name == 'merge_group' && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}",
-                "ci-gate": "ubuntu-latest",
                 "cache-janitor": "ubuntu-latest",
                 "tier2-lane-proof": "ubuntu-latest",
             },

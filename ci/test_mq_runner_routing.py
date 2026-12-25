@@ -162,6 +162,75 @@ class HostedRunnerRoutingTest(unittest.TestCase):
         # No fork-excluding job guard: forks still get the required check.
         self.assertIn('    if: always()\n', job)
 
+    def gate_runner(self, event='merge_group', attempt='1', outputs=None):
+        """Evaluate the gate's `runs-on:` the way GitHub does."""
+        import json
+
+        expression = re.search(r"^    runs-on: \$\{\{ (.+) \}\}$", self.job('ci.yml', 'ci-gate'), re.M)
+        self.assertIsNotNone(expression, 'the gate has one fixed machine')
+        text = expression.group(1)
+        outputs = outputs or {}
+        for name, value in (
+            ('needs.reserve-gate-runner.outputs.run-attempt', outputs.get('run-attempt', '')),
+            ('needs.reserve-gate-runner.outputs.runs-on', outputs.get('runs-on', '')),
+            ('github.event_name', event),
+            ('github.run_attempt', attempt),
+        ):
+            text = text.replace(name, repr(value))
+        text = text.replace('&&', ' and ').replace('||', ' or ')
+        # The workflow is this repository's own file, and only fromJSON resolves.
+        return eval(text, {'__builtins__': {}, 'fromJSON': json.loads})
+
+    def test_ci_gate_uses_its_reserved_runner_and_falls_back_to_hosted(self):
+        # #7838: on 2026-12-25 the gate of a finished queue run waited 677 s in
+        # the hosted line of the whole org.
+        lease = ['self-hosted', 'lease-5f0c0b0e8d41a9c2e7d3b1aa']
+        granted = {'run-attempt': '1', 'runs-on': '["self-hosted","lease-5f0c0b0e8d41a9c2e7d3b1aa"]'}
+        self.assertEqual(self.gate_runner(outputs=granted), lease)
+        for reason, outputs in (
+            ('no class is configured, or the job was skipped or lost', {}),
+            ('the reservation job was cancelled before it had an answer', {'run-attempt': '1', 'runs-on': ''}),
+            ('the pool declined, or its runner did not start in time',
+             {'run-attempt': '1', 'runs-on': '"ubuntu-latest"'}),
+        ):
+            with self.subTest(reason=reason):
+                self.assertEqual(self.gate_runner(outputs=outputs), 'ubuntu-latest')
+        # "Re-run failed jobs" keeps the outputs of the first attempt. That lease
+        # has ended, so a job that asks for it may never get a machine.
+        self.assertEqual(self.gate_runner(attempt='2', outputs=granted), 'ubuntu-latest')
+        # A PR, from a fork or not, never uses a pool machine for its gate.
+        for event in ('pull_request', 'workflow_dispatch', 'push', 'schedule'):
+            with self.subTest(event=event):
+                self.assertEqual(self.gate_runner(event=event, outputs=granted), 'ubuntu-latest')
+
+    def test_the_gate_reservation_never_waits_in_the_hosted_line(self):
+        reserve = self.job('ci.yml', 'reserve-gate-runner')
+        condition = re.search(r'^    if: \$\{\{ (.+) \}\}$', reserve, re.M).group(1)
+        self.assertEqual(set(condition.split(' && ')), {
+            '!cancelled()',
+            "github.event_name == 'merge_group'",
+            # The variable is the switch: unset, the gate runs hosted as before.
+            "vars.FORGE_GATE_LEASE_CLASS != ''",
+            # Without forge-quick the reservation itself would wait for a hosted
+            # machine. The selector's answer shows that forge-quick ran this run.
+            "vars.FORGE_QUICK_LABELS != ''",
+            "needs.select-mq-runner.outputs.heavy-labels != ''",
+        })
+        self.assert_runner('ci.yml', 'reserve-gate-runner',
+            "${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}")
+        self.assertIn('    timeout-minutes: 2\n', reserve)
+        self.assertIn('    permissions:\n      id-token: write\n    outputs:\n', reserve)
+        self.assertIn('      runs-on: ${{ steps.reserve.outputs.runs-on }}\n', reserve)
+        self.assertIn('      run-attempt: ${{ github.run_attempt }}\n', reserve)
+        # The same pinned selector as the Event Data reservation.
+        uses = re.compile(r'uses: (forge-ci/ci\.yml/actions/pool-select@[0-9a-f]{40})')
+        self.assertEqual(uses.findall(reserve), uses.findall(self.job('ci.yml', 'reserve-event-data')))
+        self.assertEqual(len(re.findall(r'uses: ', reserve)), 1)
+        for line in ('source: lease', 'fallback: ubuntu-latest', 'lease-job: ci-gate',
+                     'lease-class: ${{ vars.FORGE_GATE_LEASE_CLASS }}',
+                     'labels: ${{ needs.select-mq-runner.outputs.heavy-labels }}'):
+            self.assertIn(f'          {line}\n', reserve + '\n')
+
     def test_light_jobs_use_latest(self):
         # The proof jobs upload artifacts with actions/upload-artifact, which is
         # not on the forge-quick allowlist (RUN-004), so they stay hosted.
@@ -241,9 +310,9 @@ class HostedRunnerRoutingTest(unittest.TestCase):
             'actions/checkout': '3d3c42e5aac5ba805825da76410c181273ba90b1',
             'astral-sh/setup-uv': '1db35dd8eee11c5894872e0b383ae6c406cf738d',
         }
-        # CI Gate stays on hosted ubuntu-latest (#7220): forge-quick's 256 MiB
-        # memory guard (85% pre-kill) kills fetch-depth: 0 + uv/gh with exit 143.
-        self.assert_runner('ci.yml', 'ci-gate', 'ubuntu-latest')
+        # CI Gate never runs on forge-quick (#7220): its 256 MiB memory guard
+        # (85% pre-kill) kills fetch-depth: 0 + uv/gh with exit 143.
+        self.assertNotIn('FORGE_QUICK_LABELS', self.job('ci.yml', 'ci-gate'))
         qt = self.job('build-project.yaml', 'linux-qt-frontend')
         # runner.* context is only valid inside steps, never in job-level env:.
         qt_header, qt_steps = qt.split('    steps:\n', 1)

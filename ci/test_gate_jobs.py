@@ -395,7 +395,8 @@ class GateJobs(unittest.TestCase):
     def test_a_queue_helper_that_ran_over_does_not_fail_the_gate(self):
         """Run 51709600745 (#7776): every validating job passed, but two of the
         forge-quick helpers hit their 2 minute limit after doing their work."""
-        helpers = ("Select Merge Queue Runner", "Cancel Superseded Queue Runs 🧹", "Reserve Event Data Runner")
+        helpers = ("Select Merge Queue Runner", "Cancel Superseded Queue Runs 🧹", "Reserve Event Data Runner",
+                   "Reserve CI Gate Runner")
         scope = job(gate_jobs.SCOPE_JOB, "success")
         for conclusion in ("cancelled", "failure", "timed_out"):
             jobs = [scope, *(job(name, conclusion) for name in helpers)]
@@ -405,7 +406,8 @@ class GateJobs(unittest.TestCase):
                 for name in ("Build 🧱 / Fast Gate ⚡", f"Build 🧱 / {helpers[0]}", f"{helpers[0]} 2"):
                     self.assertEqual(blocking([*jobs, job(name, conclusion)], require_scope=True), [name])
                 self.assertEqual(blocking(jobs, expected={helpers[0]}), [helpers[0]])
-        # `needs.*.result` fails the gate too, so the helpers stay out of it.
+        # A failed `needs` job fails the gate too, so the helpers stay out of it. The
+        # gate reads the reservation's output, but not its result (test_merge_queue.py).
         gate = PULL.split("\n  ci-gate:\n", 1)[1]
         needs = re.search(r"^    needs: \[(.*)\]$", gate, re.MULTILINE)
         assert needs is not None

@@ -97,7 +97,8 @@ class PlatformLaneOverlapTest(unittest.TestCase):
         caller_gate = CALLER.read_text().split("  ci-gate:", 1)[1]
         self.assertIn("uv run --no-project ci/gate_jobs.py", caller_gate,
                       "CI Gate must fail on any unsuccessful job of the run")
-        self.assertIn("contains(needs.*.result, 'failure')", caller_gate)
+        self.assertIn(
+            "contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.build-project.result)", caller_gate)
         self.assertIn("build-project", caller_gate.split("steps:", 1)[0])
 
 

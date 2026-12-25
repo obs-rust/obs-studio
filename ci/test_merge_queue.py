@@ -140,14 +140,50 @@ class MergeQueue(unittest.TestCase):
         # maintenance: a sweep never gates, and the final one runs after it.
         # tier2-lane-proof publishes a proof the gate already vouched for (#3018).
         # The optional lease is consumed by Build, which can fall back to hosted.
-        self.assertEqual(listed, set(top_level_jobs(PULL)) - {
+        # reserve-gate-runner only picks the gate's machine (#7838).
+        self.assertIn("reserve-gate-runner", listed)
+        self.assertEqual(listed - {"reserve-gate-runner"}, set(top_level_jobs(PULL)) - {
             "ci-gate", "ci-pre", "cache-janitor", "tier2-lane-proof", "reserve-event-data",
             # Queue helpers that validate nothing (#7776); gate_jobs.py's
             # ADVISORY_JOBS lists the same ones.
-            "select-mq-runner", "cancel-superseded",
+            "select-mq-runner", "cancel-superseded", "reserve-gate-runner",
         })
-        self.assertIn("contains(needs.*.result, 'failure')", gate)
-        self.assertIn("contains(needs.*.result, 'cancelled')", gate)
+
+    def test_the_reservation_starts_when_the_gate_would(self):
+        def listed(job: str) -> set[str]:
+            found = re.search(r"needs: \[([^\]]*)\]", job_block(PULL, job))
+            assert found is not None
+            return {name.strip() for name in found.group(1).split(",")}
+
+        self.assertEqual(listed("reserve-gate-runner") - {"select-mq-runner"},
+                         listed("ci-gate") - {"reserve-gate-runner"})
+
+    def test_gate_fails_for_every_failed_or_cancelled_validating_job(self):
+        """The verdict of `needs.*.result`, without the job that picks the gate's machine."""
+        gate = job_block(PULL, "ci-gate")
+        needs = re.search(r"needs: \[([^\]]*)\]", gate)
+        assert needs is not None
+        validating = [n.strip() for n in needs.group(1).split(",") if n.strip() != "reserve-gate-runner"]
+        step = re.search(r"- name: Check Job Results ✅\n        if: >-\n((?:          .+\n)+)        run: exit 1\n", gate)
+        assert step is not None
+        condition = " ".join(step.group(1).split()).replace("||", " or ")
+
+        def fails(results: dict[str, str]) -> bool:
+            text = re.sub(r"needs\.([\w-]+)\.result", lambda m: repr(results[m.group(1)]), condition)
+            # The workflow is this repository's own file, and only these two names resolve.
+            return bool(eval(text, {"__builtins__": {}, "fromJSON": json.loads,
+                                    "contains": lambda items, item: item in items}))
+
+        passed = dict.fromkeys([*validating, "reserve-gate-runner"], "success")
+        self.assertFalse(fails(passed))
+        self.assertFalse(fails(dict.fromkeys(passed, "skipped")))
+        for name in validating:
+            for result, verdict in (("failure", True), ("cancelled", True), ("skipped", False), ("success", False)):
+                with self.subTest(job=name, result=result):
+                    self.assertEqual(fails(passed | {name: result}), verdict)
+        # A reservation that was lost or ran over must not eject a green PR (#7776).
+        for result in ("failure", "cancelled", "skipped"):
+            self.assertFalse(fails(passed | {"reserve-gate-runner": result}), result)
 
     def test_scope_uses_merge_group_base(self):
         self.assertIn("github.event.merge_group.base_sha", job_block(BUILD, "check-event"))

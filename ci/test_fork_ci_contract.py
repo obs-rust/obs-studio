@@ -35,8 +35,10 @@ class ForkCiContractTest(unittest.TestCase):
 
         gate = ci["ci-gate"]
         self.assertIn("    name: CI Gate ✅\n    if: always()\n", gate)
-        self.assertEqual(runner(gate), "ubuntu-latest")
-        self.assertIn("contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')", gate)
+        # A fork PR is no merge_group event: no reservation, and a hosted gate.
+        self.assertTrue(runner(gate).startswith(f"${{{{ {QUEUE} && "), runner(gate))
+        self.assertTrue(runner(gate).endswith(" || 'ubuntu-latest' }}"), runner(gate))
+        self.assertIn(f"    if: ${{{{ !cancelled() && {QUEUE} && ", ci["reserve-gate-runner"])
         self.assertNotIn("vars.FORGE_", gate.split("    steps:", 1)[1])
 
     def _assert_special_runner(self, key: str, host: str, job: str) -> bool:
@@ -90,7 +92,7 @@ class ForkCiContractTest(unittest.TestCase):
                     host = runner(job)
                     if re.fullmatch(HOSTED, host) or host == quick:
                         continue
-                    if name == "ci.yml" and key in {"select-mq-runner", "reserve-event-data", "ci-gate"}:
+                    if name == "ci.yml" and key in {"select-mq-runner", "reserve-event-data", "reserve-gate-runner", "ci-gate"}:
                         continue  # Guards and outputs are checked above.
                     if self._assert_special_runner(key, host, job):
                         continue

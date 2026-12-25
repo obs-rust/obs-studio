@@ -72,8 +72,8 @@ class QtFastPathTest(unittest.TestCase):
     def test_required_gate_still_rejects_either_build_failure(self):
         gate = (ROOT / ".github/workflows/ci.yml").read_text().split("  ci-gate:", 1)[1]
         self.assertIn("build-project", gate.split("steps:", 1)[0])
-        self.assertIn("contains(needs.*.result, 'failure')", gate)
-        self.assertIn("contains(needs.*.result, 'cancelled')", gate)
+        self.assertIn(
+            "contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.build-project.result)", gate)
         self.assertNotIn("continue-on-error", self.job())
 
 
