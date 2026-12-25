@@ -20,3 +20,9 @@ workspace = true
 crate-type = ["cdylib", "rlib"]
 test = false
 doctest = false
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[build-dependencies]
+cc = { workspace = true, default-features = true, features = ["parallel"] }

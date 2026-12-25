@@ -1,14 +1,18 @@
 //! The exports the C module has on every platform, in the order of
 //! `struct gs_exports` (`libobs/graphics/graphics-internal.h`).
 //!
-//! Identity is implemented. The rest are placeholders that report failure:
-//! null, `false` or 0. They leave their out parameters alone, which no caller
-//! sees, because without a device there is nothing to call them with.
+//! Identity, vertex and index buffers and GPU timers are implemented. The rest
+//! are placeholders that report failure: null, `false` or 0, and leave their
+//! out parameters alone. `device_create` is one of those, so no caller has a
+//! device to call the others with.
 //!
 //! C enums are `c_int`. `tests/opengl/surface.rs` compares every signature
 //! with the C header.
 
 use std::ffi::{c_char, c_int, c_void};
+
+pub use super::buffers::gs_vb_data;
+use super::{buffers, timers};
 
 /// `GS_DEVICE_OPENGL` of `libobs/graphics/graphics.h`.
 pub const GS_DEVICE_OPENGL: c_int = 1;
@@ -42,7 +46,6 @@ opaque!(
     gs_texture_t,
     gs_timer_range_t,
     gs_timer_t,
-    gs_vb_data,
     gs_vertbuffer_t,
     gs_zstencil_t,
     matrix3,
@@ -235,34 +238,48 @@ pub extern "C" fn device_pixelshader_create(
     std::ptr::null_mut()
 }
 
+/// # Safety
+/// The contract of [`buffers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_vertexbuffer_create(
-    _device: *mut gs_device_t,
-    _data: *mut gs_vb_data,
-    _flags: u32,
+pub unsafe extern "C" fn device_vertexbuffer_create(
+    device: *mut gs_device_t,
+    data: *mut gs_vb_data,
+    flags: u32,
 ) -> *mut gs_vertbuffer_t {
-    std::ptr::null_mut()
+    // SAFETY: the caller keeps the contract of `buffers`.
+    unsafe { buffers::vertexbuffer_create(device.cast(), data, flags).cast() }
 }
 
+/// # Safety
+/// The contract of [`buffers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_indexbuffer_create(
-    _device: *mut gs_device_t,
-    _type: c_int,
-    _indices: *mut c_void,
-    _num: usize,
-    _flags: u32,
+pub unsafe extern "C" fn device_indexbuffer_create(
+    device: *mut gs_device_t,
+    ty: c_int,
+    indices: *mut c_void,
+    num: usize,
+    flags: u32,
 ) -> *mut gs_indexbuffer_t {
-    std::ptr::null_mut()
+    // SAFETY: the caller keeps the contract of `buffers`.
+    unsafe { buffers::indexbuffer_create(device.cast(), ty, indices, num, flags).cast() }
 }
 
+/// # Safety
+/// The contract of [`timers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_timer_create(_device: *mut gs_device_t) -> *mut gs_timer_t {
-    std::ptr::null_mut()
+pub unsafe extern "C" fn device_timer_create(device: *mut gs_device_t) -> *mut gs_timer_t {
+    // SAFETY: the caller keeps the contract of `timers`.
+    unsafe { timers::timer_create(device.cast()).cast() }
 }
 
+/// # Safety
+/// The contract of [`timers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_timer_range_create(_device: *mut gs_device_t) -> *mut gs_timer_range_t {
-    std::ptr::null_mut()
+pub unsafe extern "C" fn device_timer_range_create(
+    device: *mut gs_device_t,
+) -> *mut gs_timer_range_t {
+    // SAFETY: the caller keeps the contract of `timers`.
+    unsafe { timers::range_create(device.cast()).cast() }
 }
 
 #[unsafe(no_mangle)]
@@ -270,18 +287,26 @@ pub extern "C" fn device_get_texture_type(_texture: *const gs_texture_t) -> c_in
     0
 }
 
+/// # Safety
+/// The contract of [`buffers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_load_vertexbuffer(
-    _device: *mut gs_device_t,
-    _vertbuffer: *mut gs_vertbuffer_t,
+pub unsafe extern "C" fn device_load_vertexbuffer(
+    device: *mut gs_device_t,
+    vertbuffer: *mut gs_vertbuffer_t,
 ) {
+    // SAFETY: the caller keeps the contract of `buffers`.
+    unsafe { buffers::load_vertexbuffer(device.cast(), vertbuffer.cast()) };
 }
 
+/// # Safety
+/// The contract of [`buffers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_load_indexbuffer(
-    _device: *mut gs_device_t,
-    _indexbuffer: *mut gs_indexbuffer_t,
+pub unsafe extern "C" fn device_load_indexbuffer(
+    device: *mut gs_device_t,
+    indexbuffer: *mut gs_indexbuffer_t,
 ) {
+    // SAFETY: the caller keeps the contract of `buffers`.
+    unsafe { buffers::load_indexbuffer(device.cast(), indexbuffer.cast()) };
 }
 
 #[unsafe(no_mangle)]
@@ -683,86 +708,179 @@ pub extern "C" fn gs_zstencil_destroy(_zstencil: *mut gs_zstencil_t) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn gs_samplerstate_destroy(_samplerstate: *mut gs_samplerstate_t) {}
 
+/// # Safety
+/// The contract of [`buffers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_vertexbuffer_destroy(_vertbuffer: *mut gs_vertbuffer_t) {}
+pub unsafe extern "C" fn gs_vertexbuffer_destroy(vertbuffer: *mut gs_vertbuffer_t) {
+    // SAFETY: the caller keeps the contract of `buffers`.
+    unsafe { buffers::vertexbuffer_destroy(vertbuffer.cast()) };
+}
 
+/// # Safety
+/// The contract of [`buffers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_vertexbuffer_flush(_vertbuffer: *mut gs_vertbuffer_t) {}
+pub unsafe extern "C" fn gs_vertexbuffer_flush(vertbuffer: *mut gs_vertbuffer_t) {
+    // SAFETY: the caller keeps the contract of `buffers`.
+    unsafe { buffers::vertexbuffer_flush(vertbuffer.cast(), std::ptr::null()) };
+}
 
+/// # Safety
+/// The contract of [`buffers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_vertexbuffer_flush_direct(
-    _vertbuffer: *mut gs_vertbuffer_t,
-    _data: *const gs_vb_data,
+pub unsafe extern "C" fn gs_vertexbuffer_flush_direct(
+    vertbuffer: *mut gs_vertbuffer_t,
+    data: *const gs_vb_data,
 ) {
+    // SAFETY: the caller keeps the contract of `buffers`.
+    unsafe { buffers::vertexbuffer_flush(vertbuffer.cast(), data) };
 }
 
+/// # Safety
+/// The contract of [`buffers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_vertexbuffer_get_data(_vertbuffer: *const gs_vertbuffer_t) -> *mut gs_vb_data {
-    std::ptr::null_mut()
+pub unsafe extern "C" fn gs_vertexbuffer_get_data(
+    vertbuffer: *const gs_vertbuffer_t,
+) -> *mut gs_vb_data {
+    // SAFETY: the caller keeps the contract of `buffers`.
+    unsafe { buffers::vertexbuffer_data(vertbuffer.cast()) }
 }
 
+/// # Safety
+/// The contract of [`buffers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_indexbuffer_destroy(_indexbuffer: *mut gs_indexbuffer_t) {}
+pub unsafe extern "C" fn gs_indexbuffer_destroy(indexbuffer: *mut gs_indexbuffer_t) {
+    // SAFETY: the caller keeps the contract of `buffers`.
+    unsafe { buffers::indexbuffer_destroy(indexbuffer.cast()) };
+}
 
+/// # Safety
+/// The contract of [`buffers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_indexbuffer_flush(_indexbuffer: *mut gs_indexbuffer_t) {}
+pub unsafe extern "C" fn gs_indexbuffer_flush(indexbuffer: *mut gs_indexbuffer_t) {
+    // SAFETY: the caller keeps the contract of `buffers`.
+    unsafe { buffers::indexbuffer_flush(indexbuffer.cast(), None) };
+}
 
+/// # Safety
+/// The contract of [`buffers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_indexbuffer_flush_direct(
-    _indexbuffer: *mut gs_indexbuffer_t,
-    _data: *const c_void,
+pub unsafe extern "C" fn gs_indexbuffer_flush_direct(
+    indexbuffer: *mut gs_indexbuffer_t,
+    data: *const c_void,
 ) {
+    // SAFETY: the caller keeps the contract of `buffers`.
+    unsafe { buffers::indexbuffer_flush(indexbuffer.cast(), Some(data)) };
 }
 
+/// # Safety
+/// The contract of [`buffers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_indexbuffer_get_data(_indexbuffer: *const gs_indexbuffer_t) -> *mut c_void {
-    std::ptr::null_mut()
+pub unsafe extern "C" fn gs_indexbuffer_get_data(
+    indexbuffer: *const gs_indexbuffer_t,
+) -> *mut c_void {
+    // SAFETY: the caller keeps the contract of `buffers`.
+    unsafe { buffers::indexbuffer_data(indexbuffer.cast()) }
 }
 
+/// # Safety
+/// The contract of [`buffers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_indexbuffer_get_num_indices(_indexbuffer: *const gs_indexbuffer_t) -> usize {
-    0
+pub unsafe extern "C" fn gs_indexbuffer_get_num_indices(
+    indexbuffer: *const gs_indexbuffer_t,
+) -> usize {
+    // SAFETY: the caller keeps the contract of `buffers`.
+    unsafe { buffers::indexbuffer_len(indexbuffer.cast()) }
 }
 
+/// # Safety
+/// The contract of [`buffers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_indexbuffer_get_type(_indexbuffer: *const gs_indexbuffer_t) -> c_int {
-    0
+pub unsafe extern "C" fn gs_indexbuffer_get_type(indexbuffer: *const gs_indexbuffer_t) -> c_int {
+    // SAFETY: the caller keeps the contract of `buffers`.
+    unsafe { buffers::indexbuffer_type(indexbuffer.cast()) }
 }
 
+/// # Safety
+/// The contract of [`timers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_timer_destroy(_timer: *mut gs_timer_t) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gs_timer_begin(_timer: *mut gs_timer_t) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gs_timer_end(_timer: *mut gs_timer_t) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gs_timer_get_data(_timer: *mut gs_timer_t, _ticks: *mut u64) -> bool {
-    false
+pub unsafe extern "C" fn gs_timer_destroy(timer: *mut gs_timer_t) {
+    // SAFETY: the caller keeps the contract of `timers`.
+    unsafe { timers::timer_destroy(timer.cast()) };
 }
 
+/// # Safety
+/// The contract of [`timers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_timer_range_destroy(_range: *mut gs_timer_range_t) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gs_timer_range_begin(_range: *mut gs_timer_range_t) -> bool {
-    false
+pub unsafe extern "C" fn gs_timer_begin(timer: *mut gs_timer_t) {
+    // SAFETY: the caller keeps the contract of `timers`.
+    unsafe { timers::timer_begin(timer.cast()) };
 }
 
+/// # Safety
+/// The contract of [`timers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_timer_range_end(_range: *mut gs_timer_range_t) -> bool {
-    false
+pub unsafe extern "C" fn gs_timer_end(timer: *mut gs_timer_t) {
+    // SAFETY: the caller keeps the contract of `timers`.
+    unsafe { timers::timer_end(timer.cast()) };
 }
 
+/// # Safety
+/// The contract of [`timers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_timer_range_get_data(
-    _range: *mut gs_timer_range_t,
-    _disjoint: *mut bool,
-    _frequency: *mut u64,
+pub unsafe extern "C" fn gs_timer_get_data(timer: *mut gs_timer_t, ticks: *mut u64) -> bool {
+    // SAFETY: the caller keeps the contract of `timers`, and
+    // `ticks` is a live out parameter.
+    unsafe {
+        let Some(time) = timers::timer_ticks(timer.cast()) else {
+            return false;
+        };
+        ticks.write(time);
+    }
+    true
+}
+
+/// # Safety
+/// The contract of [`timers`], and out parameters are live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_timer_range_destroy(range: *mut gs_timer_range_t) {
+    // SAFETY: the caller keeps the contract of `timers`.
+    unsafe { timers::range_destroy(range.cast()) };
+}
+
+/// # Safety
+/// The contract of [`timers`], and out parameters are live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_timer_range_begin(range: *mut gs_timer_range_t) -> bool {
+    // SAFETY: the caller keeps the contract of `timers`.
+    unsafe { timers::range_begin(range.cast()) };
+    true
+}
+
+/// # Safety
+/// The contract of [`timers`], and out parameters are live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_timer_range_end(range: *mut gs_timer_range_t) -> bool {
+    // SAFETY: the caller keeps the contract of `timers`.
+    unsafe { timers::range_end(range.cast()) };
+    true
+}
+
+/// # Safety
+/// The contract of [`timers`], and out parameters are live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_timer_range_get_data(
+    range: *mut gs_timer_range_t,
+    disjoint: *mut bool,
+    frequency: *mut u64,
 ) -> bool {
-    false
+    // SAFETY: the caller keeps the contract of `timers`, and
+    // the out parameters are live.
+    unsafe {
+        disjoint.write(timers::range_is_disjoint(range.cast()));
+        // Ticks per second.
+        frequency.write(1_000_000_000);
+    }
+    true
 }
 
 #[unsafe(no_mangle)]

@@ -9,6 +9,17 @@
     reason = "the gs_exports C ABI surface is #[no_mangle] extern \"C\""
 )]
 
+/// Vertex and index buffers.
+pub mod buffers;
+/// The state of a device.
+pub mod device;
+/// OpenGL.
+pub mod gl;
+/// The functions of libobs.
+pub mod host;
+/// GPU timers.
+pub mod timers;
+
 /// The exports every platform has.
 pub mod exports;
 

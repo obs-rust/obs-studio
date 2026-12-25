@@ -738,6 +738,10 @@ version = "0.1.0"
 [[package]]
 name = "obs-graphics-opengl"
 version = "0.1.0"
+dependencies = [
+ "cc",
+ "libc",
+]
 
 [[package]]
 name = "obs-happy-eyeballs"

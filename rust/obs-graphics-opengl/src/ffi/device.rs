@@ -1,0 +1,31 @@
+//! The device behind a `gs_device_t`: `struct gs_device` of
+//! `libobs-opengl/gl-subsystem.h`, with the fields the ported parts use.
+//! `device_create` does not make one yet.
+
+use super::buffers::{IndexBuffer, VertexBuffer};
+use super::gl::Gl;
+use super::timers::TimerChains;
+
+pub struct Device {
+    pub gl: Gl,
+    /// `timer_chain` and the fields that go with it. `None` when timers are
+    /// pairs of timestamps.
+    pub chains: Option<TimerChains>,
+    /// The buffers of the next draw. The caller of the graphics API keeps them
+    /// alive while they are loaded.
+    pub vertex_buffer: *mut VertexBuffer,
+    pub index_buffer: *mut IndexBuffer,
+}
+
+impl Device {
+    /// `chained_timers`: measure with a chain of `GL_TIME_ELAPSED` queries,
+    /// for a driver without timestamp queries.
+    pub fn new(gl: Gl, chained_timers: bool) -> Self {
+        Self {
+            gl,
+            chains: chained_timers.then(TimerChains::default),
+            vertex_buffer: std::ptr::null_mut(),
+            index_buffer: std::ptr::null_mut(),
+        }
+    }
+}
