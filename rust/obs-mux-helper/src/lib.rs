@@ -10,8 +10,11 @@
 //!   queue, and a thread writes them to the file in large pieces,
 //! - [`recording`] opens the output and writes packets,
 //! - [`run`] is the main loop,
-//! - [`host`] is what it needs from FFmpeg and the C library, and [`ffi`]
-//!   provides that through a private C adapter (`mux-ffmpeg.h`).
+//! - [`host`] is what it needs from FFmpeg and the C library.
+//!
+//! `obs-mux-helper-plugin` provides that through a private C adapter
+//! (`mux-ffmpeg.h`). The calls are not in this crate: on Windows a test binary
+//! that links it would need the adapter and FFmpeg.
 //!
 //! A panic must not lose the recording: [`run::run`] catches it, writes the
 //! trailer, closes the file and returns the error exit code. The staticlib is
@@ -20,8 +23,6 @@
 #![deny(unsafe_code)]
 
 pub mod args;
-#[allow(unsafe_code)] // the C ABI shim
-pub mod ffi;
 pub mod host;
 pub mod queue;
 pub mod recording;

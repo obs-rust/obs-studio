@@ -2,7 +2,7 @@
  * C library. Private to this executable, not an API: each function is one step
  * of the original helper, so the FFmpeg layouts and the C runtime's FILE stay
  * in C while Rust decides the steps. The structs and constants are mirrored in
- * rust/obs-mux-helper/src/ffi.rs. */
+ * rust/obs-mux-helper-plugin/src/ffi.rs. */
 
 #pragma once
 
