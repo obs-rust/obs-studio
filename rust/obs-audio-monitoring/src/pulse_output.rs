@@ -938,31 +938,40 @@ pub fn on_stream_lost<H: Host>(host: &mut H) {
     host.sink_unlock();
 }
 
-/// `sink_events_start()`: creates the queue and subscribes to sink events.
-pub fn sink_events_start<H: Host>(host: &mut H) {
+/// `sink_events_create_queue()`: creates the queue unless there is one.
+fn sink_events_create_queue<H: Host>(host: &mut H) {
     host.sink_lock();
     if !host.has_queue() {
         host.create_queue();
     }
     host.sink_unlock();
+}
+
+/// `sink_events_start()`: creates the queue and subscribes to sink events.
+pub fn sink_events_start<H: Host>(host: &mut H) {
+    sink_events_create_queue(host);
 
     host.set_failed_callback();
     host.subscribe_sinks();
 }
 
-/// `sink_events_stop()`: destroys the queue and clears the backoff.
-pub fn sink_events_stop<H: Host>(host: &mut H) {
+/// `sink_events_take_queue()`: takes the queue and clears the backoff. The
+/// caller destroys the queue, without the monitors lock: its tasks take it.
+fn sink_events_take_queue<H: Host>(host: &mut H) -> Option<H::Queue> {
     host.sink_lock();
     let queue = host.take_queue();
-    host.sink_unlock();
-
-    host.destroy_queue(queue);
-
-    host.sink_lock();
+    // A pass that never ran must not keep the next queue from getting one.
     host.set_server_lost_queued(false);
     host.set_server_lost_delay(SERVER_LOST_FIRST_DELAY_MS);
     host.set_stream_lost_retry(0);
     host.sink_unlock();
+    queue
+}
+
+/// Takes the queue and destroys it.
+pub fn sink_events_stop<H: Host>(host: &mut H) {
+    let queue = sink_events_take_queue(host);
+    host.destroy_queue(queue);
 }
 
 /// `audio_monitor_init_final()`: adds the capture callback.
@@ -1008,6 +1017,11 @@ pub fn create<H: Host>(host: &mut H, source: H::Source) -> Option<H::Monitor> {
 
     host.monitors_lock();
     host.register_monitor(out);
+    // The last monitor may have left with the queue since the stream was
+    // opened (#7905).
+    if !host.ignore(out) {
+        sink_events_create_queue(host);
+    }
     host.monitors_unlock();
 
     init_final(host, out);
@@ -1073,11 +1087,15 @@ pub fn destroy<H: Host>(host: &mut H, monitor: Option<H::Monitor>) {
     host.monitors_lock();
     host.unregister_monitor(monitor);
     let count = host.monitor_count();
-    let last = host.last_monitor(count);
+    // Under the same lock as the count: a monitor registered after this must
+    // not lose its queue.
+    let queue = host
+        .last_monitor(count)
+        .then(|| sink_events_take_queue(host));
     host.monitors_unlock();
 
-    if last {
-        sink_events_stop(host);
+    if let Some(queue) = queue {
+        host.destroy_queue(queue);
     }
 
     host.release_monitor(monitor);
