@@ -68,6 +68,10 @@ struct Model {
     signals: RefCell<Vec<Seen>>,
     /// The sources `add_internal()` refuses (returns NULL for).
     refused: Vec<u32>,
+    /// The sources whose new item is removed before its add returns.
+    removed_in_add: Vec<u32>,
+    /// The same, for the copies.
+    removed_in_copy: Vec<u32>,
     /// The group leaves its scene while the scene's lock is waited for.
     group_leaves: Cell<Option<u32>>,
     /// The item that another thread takes out of its scene right after its
@@ -162,6 +166,14 @@ impl Model {
         self.signals.borrow_mut().push(seen);
     }
 
+    /// What a handler's `obs_sceneitem_remove()` does.
+    fn remove(&self, item: u32) {
+        self.lists.borrow_mut()[SCENE as usize].retain(|&i| i != item);
+        let mut items = self.items.borrow_mut();
+        items[item as usize].parent = NULL;
+        items[item as usize].refs -= 1;
+    }
+
     /// The offset of the group item `group` in its scene.
     fn offset(&self, group: u32) -> i32 {
         self.item(group).pos
@@ -239,6 +251,7 @@ impl Ungroup for Model {
 
     fn add_internal(&self, scene: u32, source: u32, insert_after: u32) -> Option<u32> {
         self.log(Call::AddInternal(scene, source, insert_after));
+        assert!(self.item(insert_after).refs > 0, "a freed insert point");
         if self.refused.contains(&source) {
             return None;
         }
@@ -251,12 +264,24 @@ impl Ungroup for Model {
             Some(index) => list.insert(index + 1, item),
             None => list.push(item),
         }
+        drop(lists);
+        if self.removed_in_add.contains(&source) {
+            self.remove(item);
+        }
         Some(item)
     }
 
     fn duplicate_item_data(&self, dst: u32, src: u32) {
         self.log(Call::DuplicateItemData(dst, src));
+        assert_eq!(
+            self.item(dst).parent,
+            SCENE,
+            "a copy to an item in no scene"
+        );
         let src = self.item(src);
+        if self.removed_in_copy.contains(&src.source) {
+            self.remove(dst);
+        }
         let mut items = self.items.borrow_mut();
         let dst = &mut items[dst as usize];
         dst.pos = src.pos;
@@ -533,6 +558,46 @@ fn refused_items_are_left_out() {
         // Every item is back in the group's frame, and goes with the group.
         for (i, &item) in (0..).zip(&inner) {
             assert_eq!(model.item(item).pos, 5 * i);
+        }
+        assert_eq!(model.item(group).refs, 0);
+        assert_eq!(model.locks(), [0, 0]);
+    }
+}
+
+/// #7814: a handler removes new items while they are added or copied. Nothing
+/// is copied to an item in no scene, the next add never gets a freed item, and the items left keep their order between
+/// the others.
+#[test]
+fn new_items_can_be_removed_by_handlers() {
+    for (removed, in_copy) in (0u32..8).flat_map(|r| [(r, false), (r, true)]) {
+        let (mut model, a, group, b, inner) = Model::with_group(3);
+        let gone = |i: u32| removed & (1 << i) != 0;
+        let sources: Vec<u32> = inner.iter().map(|&i| model.item(i).source).collect();
+        let removed_sources = (0..3)
+            .filter(|&i| gone(i))
+            .map(|i| sources[i as usize])
+            .collect();
+        if in_copy {
+            model.removed_in_copy = removed_sources;
+        } else {
+            model.removed_in_add = removed_sources;
+        }
+
+        ungroup(&model, group);
+
+        let left: Vec<u32> = (0..3)
+            .filter(|&i| !gone(i))
+            .map(|i| sources[i as usize])
+            .collect();
+        let list = model.list(SCENE);
+        assert_eq!((list[0], list[list.len() - 1]), (a, b));
+        let middle = &list[1..list.len() - 1];
+        let got: Vec<u32> = middle.iter().map(|&i| model.item(i).source).collect();
+        assert_eq!(got, left, "removed {removed:b}");
+        // Only the scene's reference is left, or none.
+        for new in 7..model.items.borrow().len() {
+            let new = u32::try_from(new).unwrap();
+            assert_eq!(model.item(new).refs, u32::from(middle.contains(&new)));
         }
         assert_eq!(model.item(group).refs, 0);
         assert_eq!(model.locks(), [0, 0]);
