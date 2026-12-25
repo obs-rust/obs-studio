@@ -304,6 +304,12 @@ class FedoraPresetAndScriptTest(unittest.TestCase):
         self.assertIn("-DOBS_RUST_VERSION=1.1.0-beta.20261220", dry.stdout)
         self.assertIn("-G RPM", dry.stdout)
 
+    def _shim_git(self, bin_dir: Path) -> None:
+        """A `git` for install-fedora.sh that leaves out `submodule update`, which would clone into this checkout."""
+        shim = bin_dir / "git"
+        shim.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        shim.chmod(0o755)
+
     def _make_fake_toolchain(self, bin_dir: Path) -> dict[str, str]:
         bin_dir.mkdir(parents=True, exist_ok=True)
         for tool in ("cmake", "ninja", "rpmbuild"):
@@ -472,6 +478,7 @@ class FedoraPresetAndScriptTest(unittest.TestCase):
             cmake_shim = fake_bin / "cmake"
             cmake_shim.write_text("#!/bin/sh\nexit 42\n", encoding="utf-8")
             cmake_shim.chmod(0o755)
+            self._shim_git(fake_bin)
             env = os.environ.copy()
             env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
 
@@ -526,6 +533,7 @@ class FedoraPresetAndScriptTest(unittest.TestCase):
             (fake_bin / "dnf").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{dnf_log}"\n', encoding="utf-8")
             for shim in ("cmake", "ninja", "sudo", "dnf"):
                 (fake_bin / shim).chmod(0o755)
+            self._shim_git(fake_bin)
 
             env = os.environ.copy()
             env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
