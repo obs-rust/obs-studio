@@ -765,6 +765,8 @@ FEATURE_SETS: tuple[tuple[str, ...], ...] = (
     # The tsan pass's annotations (#3507). It calls libtsan, so a clippy run
     # builds it and only sanitize.py links it.
     ("-p", "libobs-rust", "--features", "tsan"),
+    # The same for the obs-ffmpeg-mux helper's staticlib (#7693).
+    ("-p", "obs-mux-helper-plugin", "--features", "tsan"),
 )
 FEATURE_TEST_SETS: tuple[tuple[str, ...], ...] = (
     ("-p", "obs-util"),

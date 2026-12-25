@@ -50,7 +50,11 @@ impl Params {
     /// The file name for messages: the stream key is replaced.
     #[must_use]
     pub fn printable_file(&self) -> Vec<u8> {
-        self.file.to_bytes().to_vec()
+        replace(
+            self.file.as_bytes(),
+            self.stream_key.as_bytes(),
+            b"{stream_key}",
+        )
     }
 }
 
@@ -73,8 +77,26 @@ fn replace(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 /// number outside `long` stops at its limit and is cut to `int`, as glibc does.
 #[must_use]
 pub fn int(text: &CStr) -> i32 {
-    let _ = text;
-    0
+    let text = text.to_bytes();
+    let start = text
+        .iter()
+        .position(|byte| !matches!(byte, b' ' | b'\t'..=b'\r'))
+        .unwrap_or(text.len());
+    let (negative, digits) = match text[start..] {
+        [b'-', ref rest @ ..] => (true, rest),
+        [b'+', ref rest @ ..] => (false, rest),
+        ref rest => (false, rest),
+    };
+    let mut value = 0i64;
+    for digit in digits.iter().take_while(|byte| byte.is_ascii_digit()) {
+        let digit = i64::from(digit - b'0');
+        value = value
+            .saturating_mul(10)
+            .saturating_add(if negative { -digit } else { digit });
+    }
+    #[allow(clippy::cast_possible_truncation)] // as atoi() does
+    let value = value as i32;
+    value
 }
 
 struct Reader<'a> {
@@ -128,6 +150,43 @@ impl Reader<'_> {
 /// Read the arguments after the program name. `print` gets what the C printed
 /// to stdout for a wrong command line.
 pub fn parse(args: &[CString], print: &mut dyn FnMut(&[u8])) -> Option<Params> {
-    let _ = (args, print);
-    None
+    let mut reader = Reader {
+        args: args.iter(),
+        print,
+    };
+    let file = reader.text("file name")?;
+    let videos = reader.number("video track count")?;
+    let tracks = reader.number("audio track count")?;
+    // The C's puts() ended each with an empty line.
+    let problem = match (videos, tracks) {
+        (..0 | 2.., _) => Some("Invalid number of video tracks\n\n"),
+        (_, ..0) => Some("Invalid number of audio tracks\n\n"),
+        (0, 0) => Some("Must have at least 1 audio track or 1 video track\n\n"),
+        _ => None,
+    };
+    if let Some(problem) = problem {
+        (reader.print)(problem.as_bytes());
+        return None;
+    }
+    let video = if videos == 1 {
+        Some(reader.video()?)
+    } else {
+        None
+    };
+    let mut audio_codec = CString::default();
+    let mut audio = Vec::new();
+    if tracks > 0 {
+        audio_codec = reader.text("audio codec")?;
+        for _ in 0..tracks {
+            audio.push(reader.audio()?);
+        }
+    }
+    Some(Params {
+        file,
+        video,
+        audio_codec,
+        audio,
+        stream_key: reader.text("stream key").unwrap_or_default(),
+        muxer_settings: reader.text("muxer settings"),
+    })
 }

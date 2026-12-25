@@ -64,8 +64,28 @@ struct Helper<'a, H: Host, R> {
 /// The helper with `args` (the program's name first) and the pipe from OBS.
 /// Returns the exit code.
 pub fn run<H: Host>(host: &H, args: &[CString], pipe: impl Read) -> i32 {
-    let _ = (host, args, pipe);
-    SUCCESS
+    let log = host.log();
+    let mut recording = None;
+    let mut code = catch_unwind(AssertUnwindSafe(|| {
+        Helper {
+            host,
+            log: log.as_ref(),
+            pipe: Pipe(pipe),
+            recording: &mut recording,
+        }
+        .record(args)
+    }))
+    .unwrap_or_else(|_| {
+        log.error(b"The recording stopped: internal error in the muxer\n");
+        ERROR
+    });
+    if let Some(recording) = recording {
+        let finished = catch_unwind(AssertUnwindSafe(|| recording.finish()));
+        if !finished.unwrap_or(false) {
+            code = ERROR;
+        }
+    }
+    code
 }
 
 impl<H: Host, R: Read> Helper<'_, H, R> {

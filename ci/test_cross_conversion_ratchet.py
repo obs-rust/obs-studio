@@ -417,6 +417,7 @@ int main(void)
         """Keep both Windows and POSIX mux-helper host groups measured (#2625)."""
         targets = [match.group("target") for match in OPT_IN.finditer(source())]
         self.assertEqual(targets.count("obs-ffmpeg-mux-helper-host-cross"), 2)
+        self.assertEqual(targets.count("obs-ffmpeg-mux-adapter-cross"), 2)
 
     def test_the_frontend_tools_host_slice_is_opted_in_on_both_hosts(self) -> None:
         """Keep both frontend-tools host wrappers measured (#2625)."""
