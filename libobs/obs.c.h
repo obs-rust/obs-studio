@@ -36,6 +36,9 @@ bool obs_init_textures(struct obs_core_video_mix *video);
 bool restore_canvases(void)
 {
 	bool success = true;
+	/* Released after the unlock: the last one destroys the canvas. */
+	DARRAY(obs_canvas_t *) canvases;
+	da_init(canvases);
 
 	pthread_mutex_lock(&obs->data.canvases_mutex);
 	struct obs_context_data *ctx, *tmp;
@@ -45,6 +48,11 @@ bool restore_canvases(void)
 			continue;
 		if (!obs_canvas_has_valid_video_info(canvas))
 			continue;
+		/* A canvas that is being destroyed must not get a new mix: it
+		 * may have dropped its mix for good already (#7847). */
+		if (!obs_canvas_get_ref(canvas))
+			continue;
+		da_push_back(canvases, &canvas);
 
 		if (!obs_canvas_reset_video_internal(canvas, &canvas->ovi)) {
 			blog(LOG_ERROR, "Failed restoring video mix for canvas '%s'", canvas->context.name);
@@ -52,6 +60,10 @@ bool restore_canvases(void)
 		}
 	}
 	pthread_mutex_unlock(&obs->data.canvases_mutex);
+
+	for (size_t i = 0; i < canvases.num; i++)
+		obs_canvas_release(canvases.array[i]);
+	da_free(canvases);
 
 	return success;
 }

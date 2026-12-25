@@ -1,0 +1,11 @@
+{
+  "reason": "bug fix #7847: restore_canvases() holds a reference on each canvas it resets, so a canvas that is being destroyed gets no new mix; it goes when #7713 moves the canvas's memory to Rust",
+  "areas": {
+    "core": {
+      "other": {
+        "files": 0,
+        "lines": 8
+      }
+    }
+  }
+}
