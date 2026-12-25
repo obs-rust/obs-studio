@@ -29,6 +29,11 @@
 //! marks each source as unlisted when it is done with it. The C has neither
 //! step, so the fixture does not record them; Tier 1 checks their order.
 //!
+//! Two more (#7763): the Rust destroy waits for the size reads that take no
+//! canvas reference, and one that begins on the graphics or audio thread while
+//! the mix list is locked goes to the destruction queue. The C has neither;
+//! the probes run on another thread, so there the destroy is never queued.
+//!
 //! Six mutants over the same adapters show the probes catch a skipped
 //! signal, a skipped scene release, a destroy that releases inside the walk
 //! again (the C order), a reset that signals first, a save in the wrong key

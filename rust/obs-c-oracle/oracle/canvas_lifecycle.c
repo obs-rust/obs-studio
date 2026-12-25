@@ -363,6 +363,27 @@ void obs_canvas_lifecycle_signal_destroy(obs_canvas_t *canvas)
 	cl_signal("canvas_destroy", "destroy");
 }
 
+/* The destroy probes run on a thread that never renders. The deferral is Rust
+ * only (#7763); Tier 1 and test_canvas_render_release cover it. */
+bool obs_canvas_lifecycle_on_media_thread(void);
+bool obs_canvas_lifecycle_on_media_thread(void)
+{
+	return false;
+}
+
+bool obs_canvas_lifecycle_mixes_held(void);
+bool obs_canvas_lifecycle_mixes_held(void)
+{
+	return false;
+}
+
+bool obs_canvas_lifecycle_queue_destroy(obs_canvas_t *canvas);
+bool obs_canvas_lifecycle_queue_destroy(obs_canvas_t *canvas)
+{
+	(void)canvas;
+	return false;
+}
+
 void obs_canvas_lifecycle_clear_mix(obs_canvas_t *canvas)
 {
 	cl_put("Q(");
