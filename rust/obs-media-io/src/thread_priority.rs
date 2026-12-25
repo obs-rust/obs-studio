@@ -116,8 +116,13 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    /// The startup log line.
+    /// The startup log line of the audio thread.
     pub fn log_line(&self) -> String {
+        self.log_line_for("audio thread")
+    }
+
+    /// The startup log line, naming `thread` ("graphics thread").
+    pub fn log_line_for(&self, thread: &str) -> String {
         let reasons = if self.reasons.is_empty() {
             String::new()
         } else {
@@ -125,20 +130,20 @@ impl Outcome {
         };
         match self.method {
             Some(Method::Direct) => format!(
-                "audio thread: real-time priority {} (SCHED_RR){reasons}",
+                "{thread}: real-time priority {} (SCHED_RR){reasons}",
                 self.priority
             ),
             Some(Method::Realtime(service)) => format!(
-                "audio thread: real-time priority {} through {}{reasons}",
+                "{thread}: real-time priority {} through {}{reasons}",
                 self.priority,
                 service.name()
             ),
             Some(Method::HighPriority(service)) => format!(
-                "audio thread: high priority, nice {}, through {}{reasons}",
+                "{thread}: high priority, nice {}, through {}{reasons}",
                 self.priority,
                 service.name()
             ),
-            None => format!("audio thread: default priority{reasons}"),
+            None => format!("{thread}: default priority{reasons}"),
         }
     }
 
@@ -301,6 +306,23 @@ pub fn raise(host: &mut impl RealtimeHost, previous: Previous) -> Outcome {
         priority: 0,
         reasons,
     }
+}
+
+/// Raises the calling thread to high priority (a negative nice level), never
+/// to real time: the request of the graphics thread (#7802).
+///
+/// The render thread runs at default priority otherwise, and on a loaded
+/// host it loses frames to run-queue wait. Real time does not suit it: it
+/// can run long without blocking (shader compiles, a driver that spins on
+/// the GPU), so the process-wide `RLIMIT_RTTIME` the audio thread needs
+/// would send it `SIGXCPU`, and at the audio thread's priority it would
+/// compete with that thread. A nice level only weights it above the other
+/// default-priority work. The services are asked in [`Service::ORDER`]; the
+/// first one that grants the request wins, and nothing applied leaves the
+/// thread at default priority.
+pub fn raise_high_priority(host: &mut impl RealtimeHost, previous: Previous) -> Outcome {
+    let _ = (host, previous);
+    todo!("#7802")
 }
 
 /// The time-constraint policy of the macOS audio thread (#5771), in
