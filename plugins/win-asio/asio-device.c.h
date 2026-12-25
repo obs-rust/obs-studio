@@ -391,11 +391,6 @@ static long asio_device_read_buffer_size(struct asio_device *dev, long requested
 	return requested_size;
 }
 
-#ifdef __clang__
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wlanguage-extension-token" /* __try has no standard C form */
-#endif
-
 static bool asio_device_remove_current_driver(struct asio_device *dev)
 {
 	bool released_ok = true;
@@ -428,10 +423,6 @@ static bool asio_device_try_create_driver(struct asio_device *dev, bool *crashed
 	}
 	return success;
 }
-
-#ifdef __clang__
-#pragma clang diagnostic pop
-#endif
 
 static bool asio_device_load_driver(struct asio_device *dev)
 {

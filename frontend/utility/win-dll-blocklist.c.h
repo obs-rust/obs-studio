@@ -302,10 +302,6 @@ static NTSTATUS NtMapViewOfSection_hook(HANDLE SectionHandle, HANDLE ProcessHand
 	// Examine the PE header. Perhaps the map is small
 	// so wrap it in an exception handler in case we
 	// read past the end of the buffer.
-#ifdef __clang__
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wlanguage-extension-token" /* __try has no standard C form */
-#endif
 	__try {
 		BYTE *p = (BYTE *)*BaseAddress;
 		IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)p;
@@ -323,9 +319,6 @@ static NTSTATUS NtMapViewOfSection_hook(HANDLE SectionHandle, HANDLE ProcessHand
 	} __except (EXCEPTION_EXECUTE_HANDLER) {
 		return ret;
 	}
-#ifdef __clang__
-#pragma clang diagnostic pop
-#endif
 
 	// Get the actual filename if possible
 	if (K32GetMappedFileNameW(ProcessHandle, *BaseAddress, fileName, _countof(fileName)) == 0) {
