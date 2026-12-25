@@ -69,6 +69,18 @@ cd obs-studio
 
 Start your coding agent here and paste one of these prompts. The [worker skill](.claude/skills/obs-worker/SKILL.md) guides the agent through filing or claiming an issue, testing the change, and opening the PR.
 
+### Pick an open issue
+
+These are ready to work on and nobody has claimed them, highest priority and smallest first. The list is regenerated every 4 hours; click it for the live list.
+
+[![Open issues that are ready and unclaimed, highest priority first](https://raw.githubusercontent.com/obs-rust/obs-studio/leaderboard/top-issues.svg)](https://github.com/obs-rust/obs-studio/issues?q=is%3Aissue+is%3Aopen+label%3Aready+label%3AP0%2CP1+no%3Aassignee+sort%3Acreated-asc)
+
+Replace the placeholder with a number from the card.
+
+```text
+Read the worker skill and work on issue #<NUMBER FROM THE CARD>
+```
+
 ### Report and fix a bug
 
 Replace the placeholder with what happened and what you expected.
