@@ -848,6 +848,8 @@ mod host {
 
     #[cfg(any(target_os = "freebsd", target_os = "dragonfly"))]
     fn read_exe() -> Option<Vec<u8>> {
+        use super::{LOG_ERROR, blog, errno};
+
         let mut mib = [
             libc::CTL_KERN,
             libc::KERN_PROC,
