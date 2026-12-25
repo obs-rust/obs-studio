@@ -547,6 +547,7 @@ test_sceneitem_get_group
 test_scene_item_group_scene
 test_scene_item_hotkeys
 test_scene_item_id
+test_scene_item_ids_threads
 test_scene_item_info_getters
 test_scene_item_locked_setter
 test_sceneitem_matrix_getters
