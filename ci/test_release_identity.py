@@ -64,11 +64,11 @@ class ReleaseVersionCMake(unittest.TestCase):
 
 
 class CrateVersion(unittest.TestCase):
-    def test_daily_base_is_after_the_1_1_1_stable_release(self):
+    def test_daily_base_is_after_the_1_1_2_stable_release(self):
         cargo = text("rust/libobs-rust/Cargo.toml")
-        self.assertIn('\nversion = "1.1.2"\n', cargo)
+        self.assertIn('\nversion = "1.1.3"\n', cargo)
         lock = text("Cargo.lock")
-        self.assertIn('name = "libobs-rust"\nversion = "1.1.2"\n', lock)
+        self.assertIn('name = "libobs-rust"\nversion = "1.1.3"\n', lock)
 
 
 class Wiring(unittest.TestCase):
