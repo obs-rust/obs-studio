@@ -87,7 +87,24 @@ impl Fake {
     }
 }
 
+/// `audio_buf_mutex`, held.
+struct Locked<'a>(&'a Fake);
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert!(
+                self.0.audio_buf_locked.replace(false),
+                "audio_buf_mutex not held"
+            );
+            self.0.record("unlock audio_buf");
+        }
+    }
+}
+
 impl Source for Fake {
+    type Buffers<'a> = Locked<'a>;
+
     fn valid(source: Option<&Self>, func: &'static CStr) -> bool {
         static_log(format!("valid {}", func.to_str().unwrap()));
         source.is_some()
@@ -106,20 +123,13 @@ impl Source for Fake {
         self.private.get()
     }
 
-    fn lock_audio_buf(&self) {
+    fn lock_audio_buf(&self) -> Locked<'_> {
         assert!(
             !self.audio_buf_locked.replace(true),
             "audio_buf_mutex twice"
         );
         self.record("lock audio_buf");
-    }
-
-    fn unlock_audio_buf(&self) {
-        assert!(
-            self.audio_buf_locked.replace(false),
-            "audio_buf_mutex not held"
-        );
-        self.record("unlock audio_buf");
+        Locked(self)
     }
 
     fn lock_actions(&self) {
@@ -138,40 +148,40 @@ impl Source for Fake {
         self.record("unlock actions");
     }
 
-    fn user_volume(&self) -> f32 {
+    fn user_volume(&self, _: &Locked<'_>) -> f32 {
         self.need_audio_buf("user_volume");
         self.user_volume.get()
     }
 
-    fn set_user_volume(&self, value: f32) {
+    fn set_user_volume(&self, _: &Locked<'_>, value: f32) {
         self.need_audio_buf("user_volume");
         self.record(format!("user_volume {value}"));
         self.user_volume.set(value);
     }
 
-    fn sync_offset(&self) -> i64 {
+    fn sync_offset(&self, _: &Locked<'_>) -> i64 {
         self.need_audio_buf("sync_offset");
         self.sync_offset.get()
     }
 
-    fn set_sync_offset(&self, value: i64) {
+    fn set_sync_offset(&self, _: &Locked<'_>, value: i64) {
         self.need_audio_buf("sync_offset");
         self.record(format!("sync_offset {value}"));
         self.sync_offset.set(value);
     }
 
-    fn balance(&self) -> f32 {
+    fn balance(&self, _: &Locked<'_>) -> f32 {
         self.need_audio_buf("balance");
         self.balance.get()
     }
 
-    fn set_balance(&self, value: f32) {
+    fn set_balance(&self, _: &Locked<'_>, value: f32) {
         self.need_audio_buf("balance");
         self.record(format!("balance {value}"));
         self.balance.set(value);
     }
 
-    fn set_monitoring_type(&self, value: i32) {
+    fn set_monitoring_type(&self, _: &Locked<'_>, value: i32) {
         self.need_audio_buf("monitoring_type");
         self.record(format!("monitoring_type {value}"));
         self.monitoring_type.set(value);

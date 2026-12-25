@@ -7,8 +7,9 @@
 //! call into the rest of libobs. The C shims live in the `obs-source-seam`
 //! crate, which implements [`Source`] over
 //! `libobs/obs-source-audio-settings-seam.h`, so this crate calls nothing in
-//! libobs. The fields stay in `struct obs_source`, and each read and write is
-//! C, so ThreadSanitizer keeps seeing them.
+//! libobs. The fields stay in `struct obs_source`. Except for `sync_offset`
+//! (`obs_core::ffi::source_audio_buffers`), each read and write is C, so
+//! ThreadSanitizer sees them.
 //!
 //! What the C does and these keep (characterized, not endorsed;
 //! `test_source_audio_settings` pins most of it):
@@ -55,6 +56,13 @@ pub const GET_TYPE_DEPRECATED: &CStr =
 /// signal and libobs call. A lock method is one lock call, and none of the
 /// others takes a lock of its own.
 pub trait Source {
+    /// `audio_buf_mutex`, held: the fields it guards are read and written
+    /// through it, and dropping it is
+    /// `pthread_mutex_unlock(&source->audio_buf_mutex)`.
+    type Buffers<'a>
+    where
+        Self: 'a;
+
     /// `obs_source_valid()`: logs `func` for `None`.
     fn valid(source: Option<&Self>, func: &'static CStr) -> bool;
     /// `os_gettime_ns()`.
@@ -65,29 +73,27 @@ pub trait Source {
     /// `source->context.private`.
     fn is_private(&self) -> bool;
 
-    /// Lock `audio_buf_mutex`.
-    fn lock_audio_buf(&self);
-    /// Unlock `audio_buf_mutex`.
-    fn unlock_audio_buf(&self);
+    /// Lock `audio_buf_mutex` until the value is dropped.
+    fn lock_audio_buf(&self) -> Self::Buffers<'_>;
     /// Lock `audio_actions_mutex`.
     fn lock_actions(&self);
     /// Unlock `audio_actions_mutex`.
     fn unlock_actions(&self);
 
     /// Read `user_volume`, under `audio_buf_mutex`.
-    fn user_volume(&self) -> f32;
+    fn user_volume(&self, buffers: &Self::Buffers<'_>) -> f32;
     /// Write `user_volume`, under `audio_buf_mutex`.
-    fn set_user_volume(&self, value: f32);
+    fn set_user_volume(&self, buffers: &Self::Buffers<'_>, value: f32);
     /// Read `sync_offset`, under `audio_buf_mutex`.
-    fn sync_offset(&self) -> i64;
+    fn sync_offset(&self, buffers: &Self::Buffers<'_>) -> i64;
     /// Write `sync_offset`, under `audio_buf_mutex`.
-    fn set_sync_offset(&self, value: i64);
+    fn set_sync_offset(&self, buffers: &Self::Buffers<'_>, value: i64);
     /// Read `balance`, under `audio_buf_mutex`.
-    fn balance(&self) -> f32;
+    fn balance(&self, buffers: &Self::Buffers<'_>) -> f32;
     /// Write `balance`, under `audio_buf_mutex`.
-    fn set_balance(&self, value: f32);
+    fn set_balance(&self, buffers: &Self::Buffers<'_>, value: f32);
     /// Write `monitoring_type`, under `audio_buf_mutex`.
-    fn set_monitoring_type(&self, value: i32);
+    fn set_monitoring_type(&self, buffers: &Self::Buffers<'_>, value: i32);
 
     /// Atomic load of `user_muted`.
     fn user_muted(&self) -> bool;
@@ -170,9 +176,9 @@ pub fn set_volume<S: Source>(source: Option<&S>, volume: f32) {
     source.push_volume_action(timestamp, volume);
     source.unlock_actions();
 
-    source.lock_audio_buf();
-    source.set_user_volume(stored);
-    source.unlock_audio_buf();
+    let buffers = source.lock_audio_buf();
+    source.set_user_volume(&buffers, stored);
+    drop(buffers);
 }
 
 /// `obs_source_get_volume()`.
@@ -184,9 +190,9 @@ pub fn get_volume<S: Source>(source: Option<&S>) -> f32 {
     let Some(source) = source else {
         return VOLUME_INVALID;
     };
-    source.lock_audio_buf();
-    let volume = source.user_volume();
-    source.unlock_audio_buf();
+    let buffers = source.lock_audio_buf();
+    let volume = source.user_volume(&buffers);
+    drop(buffers);
     volume
 }
 
@@ -199,9 +205,9 @@ pub fn set_sync_offset<S: Source>(source: Option<&S>, offset: i64) {
 
     let changed = source.signal_sync_offset(offset);
 
-    source.lock_audio_buf();
-    source.set_sync_offset(changed);
-    source.unlock_audio_buf();
+    let buffers = source.lock_audio_buf();
+    source.set_sync_offset(&buffers, changed);
+    drop(buffers);
 }
 
 /// `obs_source_get_sync_offset()`.
@@ -211,9 +217,9 @@ pub fn get_sync_offset<S: Source>(source: Option<&S>) -> i64 {
         return 0;
     }
     let Some(source) = source else { return 0 };
-    source.lock_audio_buf();
-    let offset = source.sync_offset();
-    source.unlock_audio_buf();
+    let buffers = source.lock_audio_buf();
+    let offset = source.sync_offset(&buffers);
+    drop(buffers);
     offset
 }
 
@@ -270,9 +276,9 @@ pub fn set_monitoring_enabled<S: Source>(source: Option<&S>, enabled: bool) {
 
     let was_on = source.monitoring_enabled();
     source.set_monitoring_enabled(enabled);
-    source.lock_audio_buf();
-    source.set_monitoring_type(monitoring::stored_type(enabled));
-    source.unlock_audio_buf();
+    let buffers = source.lock_audio_buf();
+    source.set_monitoring_type(&buffers, monitoring::stored_type(enabled));
+    drop(buffers);
 
     match monitoring::monitor(was_on, enabled) {
         Monitor::Create => source.monitor_create(),
@@ -364,9 +370,9 @@ pub fn set_balance_value<S: Source>(source: Option<&S>, balance: f32) {
     let changed = source.signal_balance(f64::from(monitoring::balance(balance)));
     let stored = monitoring::balance(to_f32(changed));
 
-    source.lock_audio_buf();
-    source.set_balance(stored);
-    source.unlock_audio_buf();
+    let buffers = source.lock_audio_buf();
+    source.set_balance(&buffers, stored);
+    drop(buffers);
 }
 
 /// `obs_source_get_balance_value()`.
@@ -378,8 +384,8 @@ pub fn get_balance_value<S: Source>(source: Option<&S>) -> f32 {
     let Some(source) = source else {
         return BALANCE_INVALID;
     };
-    source.lock_audio_buf();
-    let balance = source.balance();
-    source.unlock_audio_buf();
+    let buffers = source.lock_audio_buf();
+    let balance = source.balance(&buffers);
+    drop(buffers);
     balance
 }

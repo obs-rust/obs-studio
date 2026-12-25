@@ -5,9 +5,9 @@
 //! The function is the safe core's (`obs_source::audio_input_path`), run on
 //! [`Seam`], which implements its `Source` over
 //! `libobs/obs-source-audio-input-path-seam.h`, still C in `libobs.core-source`:
-//! one seam call per method. `struct obs_source` is never mirrored, the fields
-//! stay in C, so ThreadSanitizer keeps seeing their reads and writes, and the
-//! samples stay in C. `struct obs_source_audio` is public ABI, so the shim reads
+//! one seam call per method. `struct obs_source` is never mirrored. Except for
+//! the input buffers' (`obs_core::ffi::source_audio_buffers`), the fields are read
+//! and written in C, so ThreadSanitizer sees that. The samples stay in C. `struct obs_source_audio` is public ABI, so the shim reads
 //! it as `obs_source::audio_input_path::Audio`. The C seam checks that layout at
 //! compile time, and the parity test checks it against the C. The locking is the
 //! C's.
@@ -225,8 +225,12 @@ impl Source for Seam {
         unsafe { obs_source_audio_input_path_seam_set_last_async_compensation(self.0, value) }
     }
     fn async_compensation(&self) -> bool {
-        // SAFETY: see the impl.
-        unsafe { obs_source_audio_input_path_seam_get_async_compensation(self.0) }
+        // SAFETY: see the impl. libobs compensates audio on a clock of its own
+        // itself (#4182).
+        unsafe {
+            obs_source_audio_input_path_seam_get_async_compensation(self.0)
+                || AudioBuffers::own_clock_compensation_unlocked(NonNull::new_unchecked(self.0))
+        }
     }
     fn audio_failed(&self) -> bool {
         // SAFETY: see the impl.

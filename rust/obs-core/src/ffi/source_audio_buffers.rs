@@ -15,6 +15,10 @@
 //! lives, its thread locks nothing else and calls no callback, signal or log
 //! handler. No method here does.
 //!
+//! ThreadSanitizer builds instrument only the C, so they see the mutex but not
+//! the reads and writes made here. The guard and
+//! `ci/test_audio_buffers_field_access.py` are what keep them under the lock.
+//!
 //! No intentional differences from C.
 
 use core::ffi::c_void;
@@ -127,6 +131,22 @@ impl AudioBuffers {
         })
     }
 
+    /// `os_atomic_load_bool(&own_clock_compensation)` without the mutex, for
+    /// the input path, which reads the flag before it takes it.
+    ///
+    /// # Safety
+    /// `source` is a live source.
+    #[inline]
+    pub unsafe fn own_clock_compensation_unlocked(source: NonNull<c_void>) -> bool {
+        // SAFETY: C's `offsetof` of the flag in the live source; every side uses
+        // the `os_atomic_*_bool()` calls on it.
+        unsafe {
+            let flag = source.as_ptr().byte_add(OFFSETS.own_clock_compensation);
+            AtomicBool::from_ptr(flag.cast())
+        }
+        .load(Ordering::SeqCst)
+    }
+
     /// The address of the field at `offset`, one of [`OFFSETS`].
     #[inline]
     fn at<T>(&self, offset: usize) -> *mut T {
@@ -150,6 +170,19 @@ impl AudioBuffers {
         /// `resample_offset`: what the resampler holds back, in nanoseconds.
         resample_offset,
         set_resample_offset,
+        u64
+    );
+    field!(
+        /// `sync_offset`, in nanoseconds.
+        sync_offset,
+        set_sync_offset,
+        i64
+    );
+    field!(
+        /// `last_output_frame_ts`: the timestamp of the source's last video
+        /// frame, 0 for none.
+        last_output_frame_ts,
+        set_last_output_frame_ts,
         u64
     );
     field!(
@@ -195,18 +228,6 @@ impl AudioBuffers {
         // SAFETY: see the impl.
         unsafe { self.at::<u64>(OFFSETS.timing_adjust).write_volatile(value) }
     }
-    /// `sync_offset`.
-    #[inline]
-    pub fn sync_offset(&self) -> i64 {
-        // SAFETY: see the impl.
-        unsafe { self.at::<i64>(OFFSETS.sync_offset).read() }
-    }
-    /// `last_output_frame_ts`.
-    #[inline]
-    pub fn last_output_frame_ts(&self) -> u64 {
-        // SAFETY: see the impl.
-        unsafe { self.at::<u64>(OFFSETS.last_output_frame_ts).read() }
-    }
     /// `last_audio_input_buf_size = 0`.
     #[inline]
     pub fn clear_last_input_size(&self) {
@@ -242,6 +263,12 @@ impl AudioBuffers {
         assert!(channel < MAX_CHANNELS, "audio channel {channel}");
         // SAFETY: an element of `audio_input_buf[MAX_AUDIO_CHANNELS]`.
         unsafe { self.at::<deque>(OFFSETS.input).add(channel) }
+    }
+    /// The address of `audio_input_buf[channel]`, for a C step that reads the
+    /// buffer. Valid while the value lives.
+    #[inline]
+    pub fn input(&self, channel: usize) -> *mut deque {
+        self.channel(channel)
     }
     /// `audio_input_buf[channel].size`, in bytes.
     #[inline]

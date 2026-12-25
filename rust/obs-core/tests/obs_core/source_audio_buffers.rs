@@ -122,6 +122,8 @@ fn each_setter_stores_its_field() {
     buffers.set_timing_adjust(1);
     buffers.set_next_audio_sys_ts_min(2);
     buffers.set_audio_ts(3);
+    buffers.set_sync_offset(-5);
+    buffers.set_last_output_frame_ts(7);
     buffers.set_resample_offset(4);
     buffers.set_last_sync_offset(-6);
     buffers.set_timing_set(true);
@@ -182,4 +184,40 @@ fn each_channel_has_its_own_buffer() {
     buffers.pop_back(3, 20);
     let sizes: Vec<usize> = (0..MAX_CHANNELS).map(|c| buffers.input_size(c)).collect();
     assert_eq!(sizes, [24, 8, 12, 4, 32, 40, 48, 56]);
+}
+
+/// The buffer a C step is handed is the channel's own.
+#[test]
+fn input_is_the_buffer_of_its_channel() {
+    let source = Source::new(Init::default());
+    let buffers = source.lock();
+    let samples = [0x5au8; 64];
+    for channel in 0..MAX_CHANNELS {
+        // SAFETY: 8 * channel readable bytes outside the buffers.
+        unsafe { buffers.push_back(channel, samples.as_ptr().cast(), 8 * channel) };
+        // SAFETY: a deque of the live source, whose mutex is held.
+        assert_eq!(unsafe { (*buffers.input(channel)).size }, 8 * channel);
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| buffers.input(MAX_CHANNELS)));
+    assert!(result.is_err(), "a channel past the last one");
+}
+
+/// The flag is read with the mutex free and with another holder.
+#[test]
+fn the_own_clock_flag_is_read_without_the_mutex() {
+    for flag in [false, true] {
+        let source = Source::new(Init {
+            timing_set: !flag,
+            own_clock_timing_set: !flag,
+            own_clock_compensation: flag,
+            ..Init::default()
+        });
+        // SAFETY: a live source.
+        let read = || unsafe { AudioBuffers::own_clock_compensation_unlocked(source.0) };
+        assert_eq!(read(), flag);
+        let buffers = source.lock();
+        assert_eq!(read(), flag);
+        drop(buffers);
+        assert!(source.free());
+    }
 }

@@ -15,6 +15,8 @@ other ones that name them:
   oracle, never in the hybrid build.
 - NOT_MOVED: live C that still reaches the fields itself, because its unit has
   not moved to the owner yet. This list may only get shorter.
+- LIFECYCLE: C that creates or destroys all the mutexes of a source together,
+  before any thread can use it or after the last one did.
 - OTHER_STRUCTS: C whose own structs have members of the same names.
 - CMOCKA_FIELD_USERS: the unchanged C tests that read or write the fields.
   They are why the fields are C-stored.
@@ -60,17 +62,11 @@ REFERENCE = (
 NOT_MOVED = (
     "libobs/audio-monitoring/monitoring-mix.c.h",  # sync_offset
     "libobs/obs-audio-seam.c.h",  # the audio tick: the buffers, audio_ts and the lock
-    "libobs/obs-source-async-decoupled-fields.c.h",  # timing_set and the lock
-    "libobs/obs-source-async-update-fields.c.h",  # timing_set, timing_adjust and the lock
-    "libobs/obs-source-audio-input-path-seam.c.h",  # own_clock_compensation, atomic, with no lock
-    "libobs/obs-source-audio-render-steps-fields.c.h",  # the buffers, audio_ts and the lock
-    "libobs/obs-source-audio-settings-seam.c.h",  # sync_offset and the lock
-    "libobs/obs-source-audio-volume-apply-fields.c.h",  # audio_ts
-    "libobs/obs-source-destroy-defer-fields.c.h",  # frees the buffers and destroys the mutex
-    "libobs/obs-source-duplicate-entry-fields.c.h",  # sync_offset
-    "libobs/obs-source-init-fields.c.h",  # sync_offset, and initializes the mutex
-    "libobs/obs-source-output-video-internal-fields.c.h",  # last_output_frame_ts and the lock
-    "libobs/obs-source-show-preloaded-video-fields.c.h",  # the lock
+)
+
+LIFECYCLE = (
+    "libobs/obs-source-destroy-defer-fields.c.h",
+    "libobs/obs-source-init-fields.c.h",
 )
 
 OTHER_STRUCTS = ("libobs/obs-source-audio-timing.c.h",)
@@ -122,7 +118,7 @@ class AudioBuffersFieldAccess(unittest.TestCase):
         roots = ("libobs", "plugins", "frontend", "shared")
         sources = [p for d in roots for p in (ROOT / d).rglob("*.[ch]*") if p.is_file()]
         self.assertEqual(
-            sorted((OWNER, *REFERENCE, *NOT_MOVED, *OTHER_STRUCTS)),
+            sorted((OWNER, *REFERENCE, *NOT_MOVED, *LIFECYCLE, *OTHER_STRUCTS)),
             users(sources, FIELD),
             "a source's audio input buffers are Rust-owned: go through "
             "rust/obs-core/src/ffi/source_audio_buffers.rs, and take a file off "

@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "libobs/build/libobs.pch.h"
+#include "source_audio_buffers.h"
 
 enum {
 	SPV_LOCK = 1,
@@ -261,8 +262,14 @@ typedef void (*spv_get_log)(log_handler_t *, void **);
 typedef void (*spv_set_log)(log_handler_t, void *);
 
 void oracle_spv_log_begin(spv_get_log get_log, spv_set_log set_log);
+static const struct oracle_audio_buffers_hooks spv_audio_hooks = {
+	.lock = spv_mutex_lock,
+	.unlock = spv_mutex_unlock,
+};
+
 void oracle_spv_log_begin(spv_get_log get_log, spv_set_log set_log)
 {
+	oracle_audio_buffers_set_hooks(&spv_audio_hooks);
 	memset(&spv_log, 0, sizeof(spv_log));
 	get_log(&spv_previous, &spv_previous_param);
 	set_log(spv_capture, &spv_log);
@@ -272,6 +279,7 @@ void oracle_spv_log_begin(spv_get_log get_log, spv_set_log set_log)
 unsigned oracle_spv_log_end(spv_set_log set_log, int *level, char *message, size_t size);
 unsigned oracle_spv_log_end(spv_set_log set_log, int *level, char *message, size_t size)
 {
+	oracle_audio_buffers_set_hooks(NULL);
 	set_log(spv_previous, spv_previous_param);
 	*level = spv_log.level;
 	snprintf(message, size, "%s", spv_log.message);

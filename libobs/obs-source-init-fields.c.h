@@ -50,12 +50,6 @@ void obs_source_init_set_volume(obs_source_t *source, float volume)
 	source->volume = volume;
 }
 
-void obs_source_init_set_sync_offset(obs_source_t *source, int64_t offset);
-void obs_source_init_set_sync_offset(obs_source_t *source, int64_t offset)
-{
-	source->sync_offset = offset;
-}
-
 void obs_source_init_set_balance(obs_source_t *source, float balance);
 void obs_source_init_set_balance(obs_source_t *source, float balance)
 {

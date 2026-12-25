@@ -32,8 +32,8 @@
  *   the storage, the copy, the balance, the downmix and the filters.
  * - filter_async_audio() stays in obs-source.c.
  *
- * The fields stay in C so that ThreadSanitizer keeps seeing their reads and
- * writes. Hidden in libobs: not EXPORT. */
+ * The fields here are read and written in C, so ThreadSanitizer sees that.
+ * Hidden in libobs: not EXPORT. */
 
 bool obs_source_audio_input_path_seam_valid(const obs_source_t *source);
 bool obs_source_audio_input_path_seam_destroying(const obs_source_t *source);

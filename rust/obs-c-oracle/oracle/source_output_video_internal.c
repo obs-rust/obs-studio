@@ -22,6 +22,7 @@
 #include <string.h>
 #include "libobs/build/libobs.pch.h"
 #include "source_async_frames.h"
+#include "source_audio_buffers.h"
 
 enum {
 	OVI_LOCK = 1,
@@ -193,11 +194,17 @@ static const struct oracle_async_frames_hooks ovi_hooks = {
 	.destroy = ovi_frame_destroy,
 };
 
+static const struct oracle_audio_buffers_hooks ovi_audio_hooks = {
+	.lock = ovi_mutex_lock,
+	.unlock = ovi_mutex_unlock,
+};
+
 /* Record the Rust export's calls on this thread, or stop. */
 void oracle_ovi_record(bool on);
 void oracle_ovi_record(bool on)
 {
 	oracle_async_frames_set_hooks(on ? &ovi_hooks : NULL);
+	oracle_audio_buffers_set_hooks(on ? &ovi_audio_hooks : NULL);
 }
 
 /* The calls recorded since the last read, oldest first; returns the count

@@ -7,9 +7,9 @@
 //! generic over a [`Source`]: one method per field read or write, lock and call
 //! into the rest of libobs. The C shims live in the `obs-source-seam` crate, which
 //! implements [`Source`] over `libobs/obs-source-audio-input-path-seam.h`, so this
-//! crate calls nothing in libobs. The fields stay in `struct obs_source`, and each
-//! read and write is C, so ThreadSanitizer keeps seeing them. The samples stay in
-//! C: the resampler, the storage, the copy, the balance, the downmix and the
+//! crate calls nothing in libobs. The fields stay in `struct obs_source`. Except for
+//! the input buffers' (`obs_core::ffi::source_audio_buffers`), each read and write
+//! is C, so ThreadSanitizer sees them. The samples stay in C: the resampler, the storage, the copy, the balance, the downmix and the
 //! filters are one seam call each, and a plane is opaque here.
 //!
 //! What the C does and this keeps (characterized, not endorsed;

@@ -48,16 +48,20 @@ pub trait Host {
     type Guard<'a>
     where
         Self: 'a;
+    /// `audio_buf_mutex`, held: the fields it guards are read and written
+    /// through it, and dropping it is
+    /// `pthread_mutex_unlock(&source->audio_buf_mutex)`.
+    type Buffers<'a>
+    where
+        Self: 'a;
     /// `obs_source_valid(NULL, func)`: the `LOG_DEBUG` line.
     fn null_source(&self, func: &'static CStr);
     /// `pthread_mutex_lock(&source->audio_buf_mutex)`.
-    fn lock_audio_buf(&self, source: Self::Source);
+    fn lock_audio_buf(&self, source: Self::Source) -> Self::Buffers<'_>;
     /// `frame->timestamp`.
     fn frame_timestamp(&self, frame: Self::Frame) -> u64;
     /// `source->last_output_frame_ts = timestamp`.
-    fn set_last_output_frame_ts(&self, source: Self::Source, timestamp: u64);
-    /// `pthread_mutex_unlock(&source->audio_buf_mutex)`.
-    fn unlock_audio_buf(&self, source: Self::Source);
+    fn set_last_output_frame_ts(&self, buffers: &Self::Buffers<'_>, timestamp: u64);
     /// `pthread_mutex_lock(&source->async_mutex)`.
     fn lock_async(&self, source: Self::Source) -> Self::Guard<'_>;
     /// `os_atomic_set_bool(&source->async_active, active)`.
@@ -97,10 +101,10 @@ pub fn output_video_internal<H: Host>(
 
     // The clock of the source's video, for its audio (#3747): taken alone,
     // the graphics thread takes audio_buf_mutex inside async_mutex.
-    host.lock_audio_buf(source);
+    let buffers = host.lock_audio_buf(source);
     let timestamp = frame.map_or(0, |frame| host.frame_timestamp(frame));
-    host.set_last_output_frame_ts(source, timestamp);
-    host.unlock_audio_buf(source);
+    host.set_last_output_frame_ts(&buffers, timestamp);
+    drop(buffers);
 
     let Some(frame) = frame else {
         let guard = host.lock_async(source);

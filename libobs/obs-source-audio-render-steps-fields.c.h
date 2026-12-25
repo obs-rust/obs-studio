@@ -3,8 +3,7 @@
 /* Private adapters of the Rust obs_source_audio_render() (obs-internal.h,
  * no EXPORT; obs-source::ffi::source_audio_render_steps, #5923), each one
  * access of obs-source-audio-render-steps.c.h: the route's reads, the
- * submix flag, audio_buf_mutex, audio_pending, audio_ts, audio_mixers and
- * the input size, the buffers the callbacks get, the memsets, the peek and
+ * submix flag, audio_pending, audio_mixers, the buffers the callbacks get, the memsets, the peek and
  * the memcpy, the two plugin callbacks, obs_source_apply_audio_volume() and
  * obs_source_output_audio(). The callers pass a live source; the buffer
  * adapters are reached only with its output (or mix) buffers, a mix below
@@ -47,46 +46,16 @@ bool obs_source_audio_render_steps_is_submix(const obs_source_t *source)
 	return !!(source->info.output_flags & OBS_SOURCE_SUBMIX);
 }
 
-void obs_source_audio_render_steps_lock(obs_source_t *source);
-void obs_source_audio_render_steps_lock(obs_source_t *source)
-{
-	pthread_mutex_lock(&source->audio_buf_mutex);
-}
-
-void obs_source_audio_render_steps_unlock(obs_source_t *source);
-void obs_source_audio_render_steps_unlock(obs_source_t *source)
-{
-	pthread_mutex_unlock(&source->audio_buf_mutex);
-}
-
 void obs_source_audio_render_steps_set_audio_pending(obs_source_t *source, bool pending);
 void obs_source_audio_render_steps_set_audio_pending(obs_source_t *source, bool pending)
 {
 	source->audio_pending = pending;
 }
 
-uint64_t obs_source_audio_render_steps_audio_ts(const obs_source_t *source);
-uint64_t obs_source_audio_render_steps_audio_ts(const obs_source_t *source)
-{
-	return source->audio_ts;
-}
-
-void obs_source_audio_render_steps_set_audio_ts(obs_source_t *source, uint64_t ts);
-void obs_source_audio_render_steps_set_audio_ts(obs_source_t *source, uint64_t ts)
-{
-	source->audio_ts = ts;
-}
-
 uint32_t obs_source_audio_render_steps_audio_mixers(const obs_source_t *source);
 uint32_t obs_source_audio_render_steps_audio_mixers(const obs_source_t *source)
 {
 	return source->audio_mixers;
-}
-
-size_t obs_source_audio_render_steps_input_size(const obs_source_t *source);
-size_t obs_source_audio_render_steps_input_size(const obs_source_t *source)
-{
-	return source->audio_input_buf[0].size;
 }
 
 uint32_t obs_source_audio_render_steps_snapshot(const obs_source_t *source, size_t mix, float **row, size_t channels);
@@ -119,10 +88,10 @@ void obs_source_audio_render_steps_clear_mix_buf(obs_source_t *source, size_t by
 	memset(source->audio_mix_buf[0], 0, bytes);
 }
 
-void obs_source_audio_render_steps_peek_input(obs_source_t *source, size_t channel, size_t size);
-void obs_source_audio_render_steps_peek_input(obs_source_t *source, size_t channel, size_t size)
+void obs_source_audio_render_steps_peek_input(obs_source_t *source, struct deque *input, size_t channel, size_t size);
+void obs_source_audio_render_steps_peek_input(obs_source_t *source, struct deque *input, size_t channel, size_t size)
 {
-	deque_peek_front(&source->audio_input_buf[channel], source->audio_output_buf[0][channel], size);
+	deque_peek_front(input, source->audio_output_buf[0][channel], size);
 	obs_source_audio_zero_written(source, 0, channel + 1);
 }
 

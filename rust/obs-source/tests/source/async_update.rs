@@ -144,8 +144,22 @@ impl Drop for AsyncLocked<'_> {
     }
 }
 
+/// `audio_buf_mutex`, held.
+struct Locked<'a>(&'a Model);
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            self.0.held("unlock");
+            self.0.s.borrow_mut().audio_locked = false;
+            self.0.push(Event::UnlockAudio);
+        }
+    }
+}
+
 impl Host for Model {
     type Source = ();
+    type Buffers<'a> = Locked<'a>;
     type Frame = u32;
     type Guard<'a> = AsyncLocked<'a>;
     fn lock_async(&self, (): ()) -> AsyncLocked<'_> {
@@ -224,26 +238,22 @@ impl Host for Model {
         self.push(Event::Unbuffered);
         self.s.borrow().unbuffered
     }
-    fn lock_audio(&self, (): ()) {
+    fn lock_audio(&self, (): ()) -> Locked<'_> {
         self.unlocked("lock");
         self.s.borrow_mut().audio_locked = true;
         self.push(Event::LockAudio);
-    }
-    fn unlock_audio(&self, (): ()) {
-        self.held("unlock");
-        self.s.borrow_mut().audio_locked = false;
-        self.push(Event::UnlockAudio);
+        Locked(self)
     }
     fn frame_time(&self) -> u64 {
         self.held("the frame time");
         self.push(Event::FrameTime);
         NOW
     }
-    fn set_timing_adjust(&self, (): (), adjust: u64) {
+    fn set_timing_adjust(&self, _: &Locked<'_>, adjust: u64) {
         self.held("timing_adjust");
         self.push(Event::SetAdjust(adjust));
     }
-    fn set_timing_set(&self, (): (), set: bool) {
+    fn set_timing_set(&self, _: &Locked<'_>, set: bool) {
         self.held("timing_set");
         self.push(Event::SetTimingSet(set));
     }

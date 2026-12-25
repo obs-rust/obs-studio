@@ -78,8 +78,22 @@ impl Model {
     }
 }
 
+/// `audio_buf_mutex`, held.
+struct Locked<'a>(&'a Model);
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert!(self.0.audio_only());
+            self.0.0.borrow_mut().audio_locked = false;
+            self.0.push(Event::UnlockAudio);
+        }
+    }
+}
+
 impl Host for Model {
     type Source = ();
+    type Buffers<'a> = Locked<'a>;
     fn null_source(&self, func: &'static core::ffi::CStr) {
         assert!(self.idle());
         self.push(Event::NullSource(func));
@@ -139,10 +153,11 @@ impl Host for Model {
         self.0.borrow_mut().async_locked = false;
         self.push(Event::UnlockAsync);
     }
-    fn lock_audio(&self, (): ()) {
+    fn lock_audio(&self, (): ()) -> Locked<'_> {
         assert!(self.idle());
         self.0.borrow_mut().audio_locked = true;
         self.push(Event::LockAudio);
+        Locked(self)
     }
     fn monitor_only(&self, (): ()) -> bool {
         assert!(self.audio_only());
@@ -154,18 +169,13 @@ impl Host for Model {
         self.push(Event::Now);
         self.0.borrow().now
     }
-    fn reset_audio_timing(&self, (): (), timestamp: u64, os_time: u64) {
+    fn reset_audio_timing(&self, (): (), _: &Locked<'_>, timestamp: u64, os_time: u64) {
         assert!(self.audio_only());
         self.push(Event::ResetTiming(timestamp, os_time));
     }
-    fn reset_audio_data(&self, (): (), os_time: u64) {
+    fn reset_audio_data(&self, (): (), _: &Locked<'_>, os_time: u64) {
         assert!(self.audio_only());
         self.push(Event::ResetData(os_time));
-    }
-    fn unlock_audio(&self, (): ()) {
-        assert!(self.audio_only());
-        self.0.borrow_mut().audio_locked = false;
-        self.push(Event::UnlockAudio);
     }
 }
 

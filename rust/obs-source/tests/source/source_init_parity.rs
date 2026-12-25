@@ -8,6 +8,8 @@
 //! of the source, with each buffer pointer compared as its allocation and
 //! offset.
 use core::ffi::{CStr, c_char, c_int, c_long, c_void};
+use core::ptr::NonNull;
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
 use obs_source::ffi::source_init::obs_source_create_internal_init;
 use obs_source::source_init::{Mutex, OBS_SOURCE_AUDIO, OBS_SOURCE_COMPOSITE, SourceInit, init};
 use proptest::prelude::*;
@@ -37,7 +39,6 @@ unsafe extern "C" {
     ) -> bool;
     fn obs_source_init_set_user_volume(source: *mut c_void, volume: f32);
     fn obs_source_init_set_volume(source: *mut c_void, volume: f32);
-    fn obs_source_init_set_sync_offset(source: *mut c_void, offset: i64);
     fn obs_source_init_set_balance(source: *mut c_void, balance: f32);
     fn obs_source_init_set_audio_active(source: *mut c_void, active: bool);
     fn obs_source_init_mutex_init_value(source: *mut c_void, mutex: c_int);
@@ -303,7 +304,7 @@ impl SourceInit for MutantHost {
         unsafe { obs_source_init_set_volume(self.source, volume) }
     }
     fn set_sync_offset(&mut self, offset: i64) {
-        unsafe { obs_source_init_set_sync_offset(self.source, offset) }
+        unsafe { AudioBuffers::held(NonNull::new_unchecked(self.source)) }.set_sync_offset(offset);
     }
     fn set_balance(&mut self, balance: f32) {
         let balance = if self.mutant == Mutant::ZeroBalance {

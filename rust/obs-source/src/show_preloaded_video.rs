@@ -30,6 +30,12 @@ use core::ffi::CStr;
 pub trait Host {
     /// A live, non-null source.
     type Source: Copy;
+    /// `audio_buf_mutex`, held: the fields it guards are read and written
+    /// through it, and dropping it is
+    /// `pthread_mutex_unlock(&source->audio_buf_mutex)`.
+    type Buffers<'a>
+    where
+        Self: 'a;
     /// `obs_source_valid(NULL, func)`: the `LOG_DEBUG` line.
     fn null_source(&self, func: &'static CStr);
     /// `destroying(source)`.
@@ -56,17 +62,21 @@ pub trait Host {
     /// `pthread_mutex_unlock(&source->async_mutex)`.
     fn unlock_async(&self, source: Self::Source);
     /// `pthread_mutex_lock(&source->audio_buf_mutex)`.
-    fn lock_audio(&self, source: Self::Source);
+    fn lock_audio(&self, source: Self::Source) -> Self::Buffers<'_>;
     /// `source->monitoring_type == OBS_MONITORING_TYPE_MONITOR_ONLY`.
     fn monitor_only(&self, source: Self::Source) -> bool;
     /// `os_gettime_ns()`.
     fn now(&self) -> u64;
     /// `reset_audio_timing(source, timestamp, os_time)`.
-    fn reset_audio_timing(&self, source: Self::Source, timestamp: u64, os_time: u64);
+    fn reset_audio_timing(
+        &self,
+        source: Self::Source,
+        buffers: &Self::Buffers<'_>,
+        timestamp: u64,
+        os_time: u64,
+    );
     /// `reset_audio_data_at_sys_time(source, os_time)`.
-    fn reset_audio_data(&self, source: Self::Source, os_time: u64);
-    /// `pthread_mutex_unlock(&source->audio_buf_mutex)`.
-    fn unlock_audio(&self, source: Self::Source);
+    fn reset_audio_data(&self, source: Self::Source, buffers: &Self::Buffers<'_>, os_time: u64);
 }
 
 /// `obs_source_show_preloaded_video(source)`.
@@ -90,13 +100,12 @@ pub fn show_preloaded_video<H: Host>(host: &H, source: Option<H::Source>) {
     let last_frame_ts = host.last_frame_ts(source);
     host.unlock_async(source);
 
-    host.lock_audio(source);
+    let buffers = host.lock_audio(source);
     let sys_ts = if host.monitor_only(source) {
         0
     } else {
         host.now()
     };
-    host.reset_audio_timing(source, last_frame_ts, sys_ts);
-    host.reset_audio_data(source, sys_ts);
-    host.unlock_audio(source);
+    host.reset_audio_timing(source, &buffers, last_frame_ts, sys_ts);
+    host.reset_audio_data(source, &buffers, sys_ts);
 }

@@ -1,36 +1,43 @@
 //! Thin ABI adapter for the safe async decoupling sequence.
 use core::ffi::{c_char, c_int, c_void};
-use obs_source::async_decoupled::{self, Source};
+use core::ptr::NonNull;
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
+use obs_source::async_decoupled::{self, Buffers, Source};
 
 unsafe extern "C" {
     fn obs_source_async_decoupled_store(source: *mut c_void, value: bool);
-    fn obs_source_async_decoupled_lock(source: *mut c_void);
-    fn obs_source_async_decoupled_invalidate(source: *mut c_void);
-    fn obs_source_async_decoupled_unlock(source: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
 struct Seam(*mut c_void);
 impl Source for Seam {
+    type Buffers<'a> = Held;
     fn set_decoupled(&mut self, value: bool) {
         // SAFETY: the entry point checked this live source before constructing Seam.
         unsafe { obs_source_async_decoupled_store(self.0, value) };
     }
-    fn lock_audio(&mut self) {
-        // SAFETY: live source with an initialized audio mutex, as required by C.
-        unsafe { obs_source_async_decoupled_lock(self.0) };
+    fn lock_audio(&mut self) -> Held {
+        Held {
+            source: self.0,
+            // SAFETY: a live, non-null source that outlives the value; no
+            // caller holds its audio_buf_mutex.
+            buffers: unsafe { AudioBuffers::lock(NonNull::new_unchecked(self.0)) },
+        }
     }
+}
+
+/// `audio_buf_mutex` of a source, held.
+struct Held {
+    source: *mut c_void,
+    buffers: AudioBuffers,
+}
+impl Buffers for Held {
     fn invalidate_timing(&mut self) {
-        // SAFETY: the safe core holds the source's audio mutex.
-        unsafe { obs_source_async_decoupled_invalidate(self.0) };
+        self.buffers.set_timing_set(false);
     }
     fn reset_audio(&mut self, timestamp: u64) {
-        // SAFETY: live source, with its audio mutex held by the safe core.
-        unsafe { super::source_audio_output::reset_audio_data(self.0, timestamp) };
-    }
-    fn unlock_audio(&mut self) {
-        // SAFETY: this call balances the safe core's lock on the same mutex.
-        unsafe { obs_source_async_decoupled_unlock(self.0) };
+        // SAFETY: the live source, whose audio mutex this value holds.
+        unsafe { super::source_audio_output::reset_audio_data(self.source, timestamp) };
     }
 }
 

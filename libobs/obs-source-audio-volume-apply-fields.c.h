@@ -3,7 +3,7 @@
 /* Private adapters of the Rust obs_source_apply_audio_volume()
  * (obs-internal.h, no EXPORT; obs-source::ffi::source_audio_volume_apply,
  * #5915), each one access of obs-source-audio-volume-apply.c.h: the action
- * queue and its mutex, audio_ts and audio_mixers, the four fields an action
+ * queue and its mutex, audio_mixers, the four fields an action
  * sets, the clear of every mix and a channel's output buffer. The callers
  * pass a live source; the queue adapters run with audio_actions_mutex held,
  * and an action's index is below the queue's count. */
@@ -67,12 +67,6 @@ void obs_source_audio_volume_apply_erase_action(obs_source_t *source, size_t ind
 void obs_source_audio_volume_apply_erase_action(obs_source_t *source, size_t index)
 {
 	da_erase(source->audio_actions, index);
-}
-
-uint64_t obs_source_audio_volume_apply_audio_ts(const obs_source_t *source);
-uint64_t obs_source_audio_volume_apply_audio_ts(const obs_source_t *source)
-{
-	return source->audio_ts;
 }
 
 uint32_t obs_source_audio_volume_apply_audio_mixers(const obs_source_t *source);

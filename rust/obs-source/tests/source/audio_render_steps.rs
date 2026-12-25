@@ -111,8 +111,22 @@ impl Rec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Planes([usize; 8]);
 
+/// `audio_buf_mutex`, held.
+struct Locked<'a>(&'a Rec);
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert!(self.0.locked(), "unlocked twice");
+            *self.0.locked.borrow_mut() = false;
+            self.0.push(Ev::Unlock);
+        }
+    }
+}
+
 impl Host for Rec {
     type Source = ();
+    type Buffers<'a> = Locked<'a>;
     type Mix = Vec<(usize, usize)>;
     type Planes = Planes;
 
@@ -136,25 +150,21 @@ impl Host for Rec {
         self.push(Ev::IsSubmix);
         self.m.borrow().submix
     }
-    fn lock(&self, (): ()) {
+    fn lock(&self, (): ()) -> Locked<'_> {
         assert!(!self.locked(), "locked twice");
         *self.locked.borrow_mut() = true;
         self.push(Ev::Lock);
-    }
-    fn unlock(&self, (): ()) {
-        assert!(self.locked(), "unlocked twice");
-        *self.locked.borrow_mut() = false;
-        self.push(Ev::Unlock);
+        Locked(self)
     }
     fn set_audio_pending(&self, (): (), pending: bool) {
         self.push(Ev::SetPending(pending));
     }
-    fn audio_ts(&self, (): ()) -> u64 {
+    fn audio_ts(&self, _: &Locked<'_>) -> u64 {
         assert!(self.locked(), "audio_ts read without audio_buf_mutex");
         self.push(Ev::AudioTs);
         self.m.borrow().audio_ts
     }
-    fn set_audio_ts(&self, (): (), ts: u64) {
+    fn set_audio_ts(&self, _: &Locked<'_>, ts: u64) {
         assert!(self.locked(), "audio_ts written without audio_buf_mutex");
         self.push(Ev::SetAudioTs(ts));
         self.m.borrow_mut().audio_ts = ts;
@@ -167,7 +177,7 @@ impl Host for Rec {
         *reads += 1;
         value
     }
-    fn input_size(&self, (): ()) -> usize {
+    fn input_size(&self, _: &Locked<'_>) -> usize {
         assert!(self.locked(), "input read without audio_buf_mutex");
         self.push(Ev::InputSize);
         self.m.borrow().input_size
@@ -241,7 +251,7 @@ impl Host for Rec {
         assert!(!self.locked(), "audio output under audio_buf_mutex");
         self.push(Ev::Output(channels, sample_rate, ts, data.0));
     }
-    fn peek_input(&self, (): (), channel: usize, size: usize) {
+    fn peek_input(&self, (): (), _: &Locked<'_>, channel: usize, size: usize) {
         assert!(self.locked(), "input peeked without audio_buf_mutex");
         self.push(Ev::Peek(channel, size));
     }

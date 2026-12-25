@@ -64,6 +64,12 @@ pub trait Host {
     type Mix;
     /// A `struct audio_output_data`: the submix's planes.
     type Planes;
+    /// `audio_buf_mutex`, held: the fields it guards are read and written
+    /// through it, and dropping it is
+    /// `pthread_mutex_unlock(&source->audio_buf_mutex)`.
+    type Buffers<'a>
+    where
+        Self: 'a;
 
     /// `source->audio_output_buf[0][0] != NULL`.
     fn has_output_buffer(&self, source: Self::Source) -> bool;
@@ -76,19 +82,17 @@ pub trait Host {
     /// `!!(source->info.output_flags & OBS_SOURCE_SUBMIX)`.
     fn is_submix(&self, source: Self::Source) -> bool;
     /// `pthread_mutex_lock(&source->audio_buf_mutex)`.
-    fn lock(&self, source: Self::Source);
-    /// `pthread_mutex_unlock(&source->audio_buf_mutex)`.
-    fn unlock(&self, source: Self::Source);
+    fn lock(&self, source: Self::Source) -> Self::Buffers<'_>;
     /// `source->audio_pending = pending`.
     fn set_audio_pending(&self, source: Self::Source, pending: bool);
     /// `source->audio_ts`.
-    fn audio_ts(&self, source: Self::Source) -> u64;
+    fn audio_ts(&self, buffers: &Self::Buffers<'_>) -> u64;
     /// `source->audio_ts = ts`.
-    fn set_audio_ts(&self, source: Self::Source, ts: u64);
+    fn set_audio_ts(&self, buffers: &Self::Buffers<'_>, ts: u64);
     /// `source->audio_mixers`.
     fn audio_mixers(&self, source: Self::Source) -> u32;
     /// `source->audio_input_buf[0].size`.
-    fn input_size(&self, source: Self::Source) -> usize;
+    fn input_size(&self, buffers: &Self::Buffers<'_>) -> usize;
 
     /// The custom render's buffers before they are pointed (the C's
     /// uninitialized local).
@@ -149,7 +153,13 @@ pub trait Host {
 
     /// `deque_peek_front(&source->audio_input_buf[channel],
     /// source->audio_output_buf[0][channel], size)`.
-    fn peek_input(&self, source: Self::Source, channel: usize, size: usize);
+    fn peek_input(
+        &self,
+        source: Self::Source,
+        buffers: &Self::Buffers<'_>,
+        channel: usize,
+        size: usize,
+    );
     /// `memcpy(source->audio_output_buf[mix][channel],
     /// source->audio_output_buf[0][channel], size)`.
     fn copy_output(&self, source: Self::Source, mix: usize, channel: usize, size: usize);
@@ -175,13 +185,12 @@ pub fn custom_audio_render<H: Host>(
 
     let (success, ts) = host.audio_render(source, &mut data, mixers, channels, sample_rate);
     // The callback may render other sources or submit capture audio.
-    host.lock(source);
+    let buffers = host.lock(source);
     // ts is passed but not used when the callback failed.
-    host.set_audio_ts(source, plan::custom_ts(success, ts));
+    host.set_audio_ts(&buffers, plan::custom_ts(success, ts));
     host.set_audio_pending(source, plan::custom_pending(success));
 
-    if plan::custom_pending(success) || plan::custom_unmixed(host.audio_ts(source), mixers) {
-        host.unlock(source);
+    if plan::custom_pending(success) || plan::custom_unmixed(host.audio_ts(&buffers), mixers) {
         return;
     }
 
@@ -196,7 +205,6 @@ pub fn custom_audio_render<H: Host>(
     }
 
     host.apply_volume(source, mixers, channels, sample_rate);
-    host.unlock(source);
 }
 
 /// `audio_submix(source, channels, sample_rate)`.
@@ -230,17 +238,18 @@ pub fn process_audio_source_tick<H: Host>(
     let submix = host.is_submix(source);
     let bytes = size.wrapping_mul(channels);
 
-    host.lock(source);
+    let buffers = host.lock(source);
 
     // The input size is read only with a timestamp, as the C's `||` does.
-    if plan::tick_unset(host.audio_ts(source)) || plan::tick_short(host.input_size(source), size) {
+    if plan::tick_unset(host.audio_ts(&buffers))
+        || plan::tick_short(host.input_size(&buffers), size)
+    {
         host.set_audio_pending(source, true);
-        host.unlock(source);
         return;
     }
 
     for channel in 0..channels {
-        host.peek_input(source, channel, size);
+        host.peek_input(source, &buffers, channel, size);
     }
 
     for mix in 1..MAX_AUDIO_MIXES {
@@ -260,7 +269,6 @@ pub fn process_audio_source_tick<H: Host>(
 
     if !plan::tick_volume(submix) {
         host.set_audio_pending(source, false);
-        host.unlock(source);
         return;
     }
 
@@ -270,7 +278,6 @@ pub fn process_audio_source_tick<H: Host>(
 
     host.apply_volume(source, mixers, channels, sample_rate);
     host.set_audio_pending(source, false);
-    host.unlock(source);
 }
 
 /// `obs_source_audio_render(source, mixers, channels, sample_rate, size)`.
