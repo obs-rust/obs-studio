@@ -872,3 +872,30 @@ float obs_filters_expander_sample(float *sample, float envelope, float prev_gain
 #undef EXPANDER_PEAK_DETECT
 #undef EXPANDER_SUBNORMAL_FLOOR
 #undef EXPANDER_GAIN_ZERO_EPS
+
+/* The C backend's sample loops of the noise suppression: what
+ * noise-suppress-filter.c.h ran before the Rust port (#7696). */
+void obs_filters_noise_suppress_to_i16(const float *src, int16_t *dst, size_t frames)
+{
+	for (size_t j = 0; j < frames; j++) {
+		float s = src[j];
+		if (s > 1.0f)
+			s = 1.0f;
+		else if (s < -1.0f)
+			s = -1.0f;
+		dst[j] = (int16_t)(s * (float)INT16_MAX);
+	}
+}
+
+void obs_filters_noise_suppress_from_i16(const int16_t *src, float *dst, size_t frames)
+{
+	for (size_t j = 0; j < frames; j++)
+		dst[j] = (float)src[j] / ((float)INT16_MAX + 1.0f);
+}
+
+void obs_filters_noise_suppress_copy_last(const float *src, size_t src_frames, float *dst, size_t dst_frames,
+					  float scale)
+{
+	for (ptrdiff_t j = 0, k = (ptrdiff_t)src_frames - (ptrdiff_t)dst_frames; j < (ptrdiff_t)dst_frames; ++j, ++k)
+		dst[j] = k >= 0 ? src[k] * scale : 0.0f;
+}

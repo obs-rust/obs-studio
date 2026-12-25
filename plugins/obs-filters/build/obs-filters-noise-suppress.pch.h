@@ -13,6 +13,8 @@
 #include <util/threading.h>
 #include <obs-module.h>
 
+#include "plugins/obs-filters/filters-dsp.h"
+
 #ifdef LIBSPEEXDSP_ENABLED
 #include <speex/speex_preprocess.h>
 #endif

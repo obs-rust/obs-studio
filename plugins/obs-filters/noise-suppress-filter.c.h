@@ -99,11 +99,6 @@ struct noise_suppress_data {
 #define SUP_MIN -60
 #define SUP_MAX 0
 
-#ifdef LIBSPEEXDSP_ENABLED
-static const float c_32_to_16 = (float)INT16_MAX;
-static const float c_16_to_32 = ((float)INT16_MAX + 1.0f);
-#endif
-
 /* -------------------------------------------------------- */
 
 static const char *noise_suppress_name(void *unused)
@@ -293,14 +288,7 @@ static inline void process_speexdsp(struct noise_suppress_data *ng)
 
 	/* Convert to 16bit */
 	for (size_t i = 0; i < ng->channels; i++)
-		for (size_t j = 0; j < ng->frames; j++) {
-			float s = ng->copy_buffers[i][j];
-			if (s > 1.0f)
-				s = 1.0f;
-			else if (s < -1.0f)
-				s = -1.0f;
-			ng->spx_segment_buffers[i][j] = (spx_int16_t)(s * c_32_to_16);
-		}
+		obs_filters_noise_suppress_to_i16(ng->copy_buffers[i], ng->spx_segment_buffers[i], ng->frames);
 
 	/* Execute */
 	for (size_t i = 0; i < ng->channels; i++)
@@ -308,8 +296,7 @@ static inline void process_speexdsp(struct noise_suppress_data *ng)
 
 	/* Convert back to 32bit */
 	for (size_t i = 0; i < ng->channels; i++)
-		for (size_t j = 0; j < ng->frames; j++)
-			ng->copy_buffers[i][j] = (float)ng->spx_segment_buffers[i][j] / c_16_to_32;
+		obs_filters_noise_suppress_from_i16(ng->spx_segment_buffers[i], ng->copy_buffers[i], ng->frames);
 #else
 	UNUSED_PARAMETER(ng);
 #endif
@@ -320,28 +307,20 @@ static inline void process_rnnoise(struct noise_suppress_data *ng)
 #ifdef LIBRNNOISE_ENABLED
 	/* Adjust signal level to what RNNoise expects, resample if necessary */
 	if (ng->rnn_resampler) {
-		float *output[MAX_PREPROC_CHANNELS];
-		uint32_t out_frames;
+		/* Silence if the resampler fails. */
+		float *output[MAX_PREPROC_CHANNELS] = {NULL};
+		uint32_t out_frames = 0;
 		uint64_t ts_offset;
 		audio_resampler_resample(ng->rnn_resampler, (uint8_t **)output, &out_frames, &ts_offset,
 					 (const uint8_t **)(void *)ng->copy_buffers, (uint32_t)ng->frames);
 
-		for (size_t i = 0; i < ng->channels; i++) {
-			for (ssize_t j = 0, k = (ssize_t)out_frames - RNNOISE_FRAME_SIZE; j < RNNOISE_FRAME_SIZE;
-			     ++j, ++k) {
-				if (k >= 0) {
-					ng->rnn_segment_buffers[i][j] = output[i][k] * 32768.0f;
-				} else {
-					ng->rnn_segment_buffers[i][j] = 0;
-				}
-			}
-		}
+		for (size_t i = 0; i < ng->channels; i++)
+			obs_filters_noise_suppress_copy_last(output[i], out_frames, ng->rnn_segment_buffers[i],
+							     RNNOISE_FRAME_SIZE, 32768.0f);
 	} else {
-		for (size_t i = 0; i < ng->channels; i++) {
-			for (size_t j = 0; j < RNNOISE_FRAME_SIZE; ++j) {
-				ng->rnn_segment_buffers[i][j] = ng->copy_buffers[i][j] * 32768.0f;
-			}
-		}
+		for (size_t i = 0; i < ng->channels; i++)
+			obs_filters_noise_suppress_copy_last(ng->copy_buffers[i], RNNOISE_FRAME_SIZE,
+							     ng->rnn_segment_buffers[i], RNNOISE_FRAME_SIZE, 32768.0f);
 	}
 
 	/* Compare the actual segment after buffering and resampling. A later
@@ -369,28 +348,20 @@ static inline void process_rnnoise(struct noise_suppress_data *ng)
 
 	/* Revert signal level adjustment, resample back if necessary */
 	if (ng->rnn_resampler) {
-		float *output[MAX_PREPROC_CHANNELS];
-		uint32_t out_frames;
+		/* Silence if the resampler fails. */
+		float *output[MAX_PREPROC_CHANNELS] = {NULL};
+		uint32_t out_frames = 0;
 		uint64_t ts_offset;
 		audio_resampler_resample(ng->rnn_resampler_back, (uint8_t **)output, &out_frames, &ts_offset,
 					 (const uint8_t **)(void *)ng->rnn_segment_buffers, RNNOISE_FRAME_SIZE);
 
-		for (size_t i = 0; i < ng->channels; i++) {
-			for (ssize_t j = 0, k = (ssize_t)out_frames - (ssize_t)ng->frames; j < (ssize_t)ng->frames;
-			     ++j, ++k) {
-				if (k >= 0) {
-					ng->copy_buffers[i][j] = output[i][k] / 32768.0f;
-				} else {
-					ng->copy_buffers[i][j] = 0;
-				}
-			}
-		}
+		for (size_t i = 0; i < ng->channels; i++)
+			obs_filters_noise_suppress_copy_last(output[i], out_frames, ng->copy_buffers[i], ng->frames,
+							     1.0f / 32768.0f);
 	} else {
-		for (size_t i = 0; i < ng->channels; i++) {
-			for (size_t j = 0; j < RNNOISE_FRAME_SIZE; ++j) {
-				ng->copy_buffers[i][j] = ng->rnn_segment_buffers[i][j] / 32768.0f;
-			}
-		}
+		for (size_t i = 0; i < ng->channels; i++)
+			obs_filters_noise_suppress_copy_last(ng->rnn_segment_buffers[i], RNNOISE_FRAME_SIZE,
+							     ng->copy_buffers[i], RNNOISE_FRAME_SIZE, 1.0f / 32768.0f);
 	}
 #else
 	UNUSED_PARAMETER(ng);

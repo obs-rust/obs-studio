@@ -747,6 +747,27 @@ proptest! {
     }
 }
 
+/// The conversion rounds down to a whole number by hand: every sample whose
+/// result changes, and the floats next to it.
+#[test]
+fn noise_suppress_to_i16_matches_oracle_at_every_step() {
+    let mut src: Vec<f32> = (-32_768i16..=32_767)
+        .map(|whole| f32::from(whole) / f32::from(i16::MAX))
+        .flat_map(|step| [step.next_down(), step, step.next_up()])
+        .chain([0.0, -0.0, f32::MIN_POSITIVE, f32::NAN, f32::INFINITY])
+        .chain([f32::NEG_INFINITY, f32::MAX, f32::MIN])
+        .collect();
+    let (mut rust, mut original) = (vec![9i16; src.len()], vec![9i16; src.len()]);
+    // SAFETY: all three have the same length.
+    unsafe {
+        obs_filters_noise_suppress_to_i16(src.as_ptr(), rust.as_mut_ptr(), src.len());
+        oracle_noise_suppress_to_i16(src.as_mut_ptr(), original.as_mut_ptr(), src.len());
+    }
+    for ((sample, rust), original) in src.iter().zip(rust).zip(original) {
+        assert_eq!(rust, original, "{sample:e}");
+    }
+}
+
 /// Every 16 bit sample, once.
 #[test]
 fn noise_suppress_from_i16_matches_oracle() {
@@ -764,7 +785,7 @@ fn noise_suppress_from_i16_matches_oracle() {
 const RNNOISE_FRAMES: usize = 480;
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
+    #![proptest_config(ProptestConfig::with_cases(obs_c_oracle::parity::cases(256)))]
 
     /// No NaN: the C converts it to an integer, which is undefined.
     #[test]

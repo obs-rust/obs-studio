@@ -10,7 +10,13 @@
         "plugins/obs-filters/rnnoise/src/pitch.c",
         "plugins/obs-filters/rnnoise/src/rnn.c",
         "plugins/obs-filters/rnnoise/src/rnn_data.c",
-        "plugins/obs-filters/rnnoise/src/rnn_reader.c"
+        "plugins/obs-filters/rnnoise/src/rnn_reader.c",
+        {
+          "path": "plugins/obs-filters/build/obs-filters.dsp-c-reference+.h.c",
+          "requires": {
+            "not": "HAVE_OBS_FILTERS"
+          }
+        }
       ],
       "requires": "OS_LINUX",
       "definitions": [
@@ -34,6 +40,10 @@
       ],
       "libraries": [
         "OBS::libobs",
+        {
+          "name": "OBS::filters-dsp",
+          "requires": "HAVE_OBS_FILTERS"
+        },
         "m"
       ],
       "watch_inputs": [
