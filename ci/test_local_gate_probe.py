@@ -399,6 +399,9 @@ class ProbeScopeTest(unittest.TestCase):
         self.assertEqual(env["SOLDR_CACHE_DIR"], str(root))
         self.assertEqual(env["SOLDR_VERDICTS"], "off")
         self.assertEqual(env["PATH"], "/bin")
+        # The pool's soldr wrapper must not hold the probe for the commit's
+        # compiled layer, up to 900 s (#7749).
+        self.assertEqual(env["FORGE_SKIP_COMPILE_SHIMS"], "1")
         for name in ("SOLDR_BROKER_SERVICE", "SOLDR_SESSION_ENDPOINT_PATH", "SOLDR_DAEMON_CONTROL_ENDPOINT_PATH",
                      "SOLDR_EFFECTIVE_RUSTC_WRAPPER", "SOLDR_EFFECTIVE_RUSTC_WRAPPER_ORIGIN"):
             self.assertNotIn(name, env)

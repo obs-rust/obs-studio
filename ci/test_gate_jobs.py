@@ -392,6 +392,28 @@ class GateJobs(unittest.TestCase):
             blocking([job(n, "success") for n in names], require_scope=True), []
         )
 
+    def test_a_queue_helper_that_ran_over_does_not_fail_the_gate(self):
+        """Run 51709600745 (#7776): every validating job passed, but two
+        forge-quick helpers hit their 2 minute limit after doing their work."""
+        helpers = ("Select Merge Queue Runner", "Cancel Superseded Queue Runs 🧹")
+        scope = job(gate_jobs.SCOPE_JOB, "success")
+        for conclusion in ("cancelled", "failure", "timed_out"):
+            jobs = [scope, *(job(name, conclusion) for name in helpers)]
+            with self.subTest(conclusion=conclusion):
+                self.assertEqual(blocking(jobs, require_scope=True), [])
+                # Exact names only, and every validating job stays required.
+                for name in ("Build 🧱 / Fast Gate ⚡", f"Build 🧱 / {helpers[0]}", f"{helpers[0]} 2"):
+                    self.assertEqual(blocking([*jobs, job(name, conclusion)], require_scope=True), [name])
+                self.assertEqual(blocking(jobs, expected={helpers[0]}), [helpers[0]])
+        # `needs.*.result` fails the gate too, so the helpers stay out of it.
+        gate = PULL.split("\n  ci-gate:\n", 1)[1]
+        needs = re.search(r"^    needs: \[(.*)\]$", gate, re.MULTILINE)
+        assert needs is not None
+        listed = needs.group(1).split(", ")
+        self.assertIn("build-project", listed)
+        self.assertNotIn("select-mq-runner", listed)
+        self.assertNotIn("cancel-superseded", listed)
+
     def test_gate_resolves_scope_without_reusable_outputs(self):
         gate = PULL.split("  ci-gate:\n", 1)[1].split("  tier2-lane-proof:", 1)[0]
         self.assertNotIn("CORE_SCOPE:", gate)
