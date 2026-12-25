@@ -45,14 +45,18 @@ class LinkArgsTest(unittest.TestCase):
         calls = []
         with mock.patch.object(windows_link_check, "check_plugin_staticlibs"), \
              mock.patch.object(windows_link_check.local_gate, "add_target", lambda t: calls.append(("add", t))), \
+             mock.patch.object(windows_link_check.cmocka_link_check, "fetch_windows_tools",
+                               lambda t: calls.append(("fetch", t)), create=True), \
              mock.patch.object(windows_link_check.local_gate, "soldr_cargo", lambda a: calls.append(("cargo", a))), \
              mock.patch.dict("os.environ", {"OBS_CMOCKA_LINK": "false"}):
             self.assertEqual(windows_link_check.main(), 0)
-        self.assertEqual(calls, [("add", "x86_64-pc-windows-msvc"), ("cargo", windows_link_check.link_args())])
+        self.assertEqual(calls, [("add", "x86_64-pc-windows-msvc"), ("fetch", "x86_64-pc-windows-msvc"),
+                                 ("cargo", windows_link_check.link_args())])
 
     def test_categories_do_not_serialize_cmocka_passes(self):
         with mock.patch.object(windows_link_check, "check_plugin_staticlibs"), \
              mock.patch.object(windows_link_check.local_gate, "add_target"), \
+             mock.patch.object(windows_link_check.cmocka_link_check, "fetch_windows_tools", create=True), \
              mock.patch.object(windows_link_check.local_gate, "soldr_cargo") as cargo, \
              mock.patch("cmocka_link_check.link") as link, \
              mock.patch.dict("os.environ", {"OBS_CMOCKA_LINK": "false"}):
@@ -63,6 +67,7 @@ class LinkArgsTest(unittest.TestCase):
     def test_selected_tier2_pass_links_after_categories(self):
         with mock.patch.object(windows_link_check, "check_plugin_staticlibs"), \
              mock.patch.object(windows_link_check.local_gate, "add_target"), \
+             mock.patch.object(windows_link_check.cmocka_link_check, "fetch_windows_tools", create=True), \
              mock.patch.object(windows_link_check.local_gate, "soldr_cargo"), \
              mock.patch.object(windows_link_check.cmocka_link_check, "link") as link, \
              mock.patch.dict(windows_link_check.os.environ, {"OBS_CMOCKA_LINK": "true"}):
@@ -79,6 +84,7 @@ class LinkArgsTest(unittest.TestCase):
         failure = subprocess.CalledProcessError(1, ["cmake", "--build"])
         with mock.patch.object(windows_link_check, "check_plugin_staticlibs"), \
              mock.patch.object(windows_link_check.local_gate, "add_target"), \
+             mock.patch.object(windows_link_check.cmocka_link_check, "fetch_windows_tools", create=True), \
              mock.patch.object(windows_link_check.local_gate, "soldr_cargo"), \
              mock.patch.object(windows_link_check.cmocka_link_check, "link", side_effect=[None, failure]), \
              mock.patch.dict(windows_link_check.os.environ, {"OBS_CMOCKA_LINK": "true"}):

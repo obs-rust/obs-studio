@@ -132,19 +132,21 @@ class ToolchainTest(unittest.TestCase):
         self.assertTrue(text.startswith("failed\n"))
         self.assertIn("sha256 mismatch", text)
 
-    def test_the_darwin_sdk_is_there_before_cargo_needs_it(self):
-        # cargo downloads the SDK too, without the retry (#7788's queue run).
+    def test_the_cross_tools_are_there_before_cargo_needs_them(self):
+        # cargo downloads them too, without the retry (#7788's queue run, #7812).
         order = []
 
         def stop(*_):
             order.append("cargo")
             raise InterruptedError
 
-        for alias, expected in (("mac-arm64", ["download", "cargo"]), ("win-x64", ["cargo"])):
+        for alias, expected in (("mac-arm64", ["download", "cargo"]), ("win-x64", ["download", "cargo"])):
             order.clear()
             with self.subTest(alias=alias), mock.patch.object(cmocka_link_check.local_gate, "add_target"), \
                     mock.patch.object(cmocka_link_check, "darwin_runtime_flags",
                                       side_effect=lambda: order.append("download")), \
+                    mock.patch.object(cmocka_link_check, "fetch_windows_tools", create=True,
+                                      side_effect=lambda _target: order.append("download")), \
                     mock.patch.object(cmocka_link_check.local_gate, "soldr_cargo", side_effect=stop):
                 with self.assertRaises(InterruptedError):
                     cmocka_link_check._link(alias, Path("unused"), 1, {})
