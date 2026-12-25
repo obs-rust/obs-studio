@@ -25,8 +25,23 @@ pub const REQUEST_IFACE: &str = "org.freedesktop.portal.Request";
 pub const PROPERTIES_IFACE: &str = "org.freedesktop.DBus.Properties";
 pub const CALL_FLAGS_NONE: i32 = 0;
 pub const CALL_TIMEOUT_INFINITE: i32 = -1;
+/// How long discovery waits for the portal to answer (#7791). C waits
+/// GDBus's default 25 s, on the UI thread before the main window exists;
+/// a portal starved on a busy host kept OBS without a window that long.
+pub const DISCOVERY_TIMEOUT_MS: i32 = 500;
 /// `G_DBUS_SIGNAL_FLAGS_NO_MATCH_RULE`.
 pub const SIGNAL_FLAGS_NO_MATCH_RULE: u32 = 1;
+
+/// How the `Get` of the portal's `version` property ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Property {
+    /// The portal answered with the property.
+    Found,
+    /// An error reply: no portal, or no Inhibit interface.
+    Missing,
+    /// No answer within the timeout (`G_IO_ERROR_TIMED_OUT`).
+    NoAnswer,
+}
 
 /// How `g_dbus_connection_call_finish` ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,7 +60,14 @@ pub trait Host {
 
     fn bus_get(&self, bus_type: i32) -> Result<Self::Conn, String>;
     fn unique_name(&self, conn: &Self::Conn) -> String;
-    fn properties_get(&self, conn: &Self::Conn, interface: &str, property: &str) -> bool;
+    /// A `Properties.Get` on the portal, waiting at most `timeout` ms.
+    fn properties_get(
+        &self,
+        conn: &Self::Conn,
+        interface: &str,
+        property: &str,
+        timeout: i32,
+    ) -> Property;
     fn request_id(&self) -> u32;
     #[allow(clippy::too_many_arguments)]
     fn subscribe(
@@ -138,8 +160,21 @@ impl<H: Host + 'static> Portal<H> {
             }
         };
         let sender_name = sender_name(&host.unique_name(&conn));
-        if !host.properties_get(&conn, INHIBIT_IFACE, "version") {
-            return None;
+        match host.properties_get(&conn, INHIBIT_IFACE, "version", DISCOVERY_TIMEOUT_MS) {
+            Property::Found => {}
+            Property::Missing => return None,
+            Property::NoAnswer => {
+                // A silent portal counts as none: outside a Flatpak the
+                // session inhibitors take over, as without a portal.
+                host.log(
+                    LOG_WARNING,
+                    &format!(
+                        "Portal inhibitor: {PORTAL_NAME} did not answer Get({INHIBIT_IFACE}, version) \
+                         within {DISCOVERY_TIMEOUT_MS} ms, using no portal"
+                    ),
+                );
+                return None;
+            }
         }
         host.log(LOG_DEBUG, "Found portal inhibitor");
         Some(Self {
