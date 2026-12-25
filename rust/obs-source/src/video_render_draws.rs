@@ -61,7 +61,9 @@ pub trait Host {
 
     /// `pthread_mutex_lock(&source->filter_mutex)`.
     fn lock_filters(&self, source: Self::Source);
-    /// `source->filters.array[0]`; `None` is NULL.
+    /// `source->filters.array[0]` when `filters.num` is not 0, else NULL
+    /// (`None`): the draw route read the count before the lock, and the
+    /// only filter may have been removed since (#7746).
     fn first_filter(&self, source: Self::Source) -> Option<Self::Source>;
     /// `obs_source_get_ref(source)`: NULL (`None`) for NULL or a source
     /// being destroyed.

@@ -25,7 +25,9 @@ void obs_source_video_render_draws_lock(obs_source_t *source)
 obs_source_t *obs_source_video_render_draws_first_filter(const obs_source_t *source);
 obs_source_t *obs_source_video_render_draws_first_filter(const obs_source_t *source)
 {
-	return source->filters.array[0];
+	/* The caller saw a filter before it took filter_mutex; when the only one
+	 * was removed meanwhile, the array still names it (#7746). */
+	return source->filters.num ? source->filters.array[0] : NULL;
 }
 
 obs_source_t *obs_source_video_render_draws_get_ref(obs_source_t *source);
