@@ -440,25 +440,35 @@ class X86DarlingTest(unittest.TestCase):
 
             def fake_run(cmd, *, env, check):
                 calls.append((cmd, env, prefix.exists()))
-                prefix.mkdir(parents=True, exist_ok=True)
-                (prefix / ".darling-prefix").write_text("initialized\n", encoding="utf-8")
 
             with mock.patch.object(artifact.shutil, "which", return_value="/usr/bin/darling"), \
                  mock.patch.object(artifact.subprocess, "run", side_effect=fake_run):
                 returned = artifact.ensure_darling_prefix(root, prefix)
                 self.assertEqual(returned, prefix)
                 self.assertEqual(len(calls), 1)
-                self.assertEqual(calls[0][0], ["darling", "shell", "true"])
+                self.assertEqual(calls[0][0][:3], ["darling", "shell", "sh"])
+                self.assertEqual(calls[0][0][3], "-c")
+                resolved = root.resolve()
+                target = Path("/Volumes/SystemRoot") / resolved.relative_to("/")
+                self.assertIn(f"mkdir -p {artifact.shlex.quote(str(resolved.parent))}", calls[0][0][4])
+                self.assertIn(
+                    f"ln -sfn {artifact.shlex.quote(str(target))} {artifact.shlex.quote(str(resolved))}",
+                    calls[0][0][4],
+                )
                 self.assertEqual(calls[0][1]["HOME"], str(prefix.parent))
                 self.assertEqual(calls[0][1]["DPREFIX"], str(prefix))
                 self.assertEqual(calls[0][1]["DARLINGPREFIX"], str(prefix))
-                self.assertFalse(calls[0][2])  # prefix must not be populated before darling initializes it
+                # Never mutate host upperdir before or after darling mounts OverlayFS.
+                self.assertFalse(calls[0][2])
+                self.assertFalse(prefix.exists())
+
+            # Without darling installed (unit-test/offline path), host-side symlink still maps root.
+            with mock.patch.object(artifact.shutil, "which", return_value=None):
+                returned = artifact.ensure_darling_prefix(root, prefix)
+                self.assertEqual(returned, prefix)
                 link = prefix / root.resolve().relative_to("/")
                 self.assertTrue(link.is_symlink())
                 self.assertEqual(Path(os.readlink(link)), Path("/Volumes/SystemRoot") / root.resolve().relative_to("/"))
-                # Idempotent on repeated calls: already initialized, no second bootstrap.
-                artifact.ensure_darling_prefix(root, prefix)
-                self.assertEqual(len(calls), 1)
 
     def test_failed_darling_list_names_exit_code_and_last_output(self):
         """Every way to end without test names says why (#7773 covered only a failed run with output)."""

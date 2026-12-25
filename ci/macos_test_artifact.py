@@ -390,16 +390,26 @@ def darling_prefix_path(prefix: Path | None = None) -> Path:
 
 
 def ensure_darling_prefix(root: Path, prefix: Path | None = None) -> Path:
-    """Initialize the Darling prefix if needed and map `{root}` -> `/Volumes/SystemRoot{root}`."""
+    """Initialize the Darling prefix if needed and map `{root}` -> `/Volumes/SystemRoot{root}`.
+
+    When `darling` is installed, create the workspace symlink from inside Darling's live
+    OverlayFS mount rather than mutating the host-side `upperdir` after boot (mutating a
+    mounted OverlayFS upperdir triggers stale negative dentries / ESTALE on `/opt`).
+    """
     prefix_dir = darling_prefix_path(prefix)
     prefix_dir.parent.mkdir(parents=True, exist_ok=True)
-    if shutil.which("darling") and not (prefix_dir / ".darling-prefix").is_file():
-        subprocess.run(["darling", "shell", "true"], env=darling_host_env(prefix_dir), check=True)
-    prefix_dir.mkdir(parents=True, exist_ok=True)
     resolved = root.resolve()
     relative = resolved.relative_to("/")
-    link = prefix_dir / relative
     target = Path("/Volumes/SystemRoot") / relative
+    if shutil.which("darling"):
+        script = (
+            f"mkdir -p {shlex.quote(str(resolved.parent))} && "
+            f"ln -sfn {shlex.quote(str(target))} {shlex.quote(str(resolved))}"
+        )
+        subprocess.run(["darling", "shell", "sh", "-c", script], env=darling_host_env(prefix_dir), check=True)
+        return prefix_dir
+    prefix_dir.mkdir(parents=True, exist_ok=True)
+    link = prefix_dir / relative
     link.parent.mkdir(parents=True, exist_ok=True)
     if link.is_symlink():
         if Path(os.readlink(link)) == target:
