@@ -31,8 +31,8 @@ void obs_filters_invert_polarity(uint8_t *const *data, uint32_t frames)
 	}
 }
 
-/* The C backend's limiter, as limiter-filter.c.h ran it before the Rust port
- * (#7696). */
+/* The C backend's limiter and compressor, as limiter-filter.c.h ran it before
+ * the Rust port (#7696). compressor-filter.c.h had a copy of its own. */
 #define LIMITER_CHUNK_FRAMES 256u
 #define LIMITER_SUBNORMAL_FLOOR 1e-20f
 

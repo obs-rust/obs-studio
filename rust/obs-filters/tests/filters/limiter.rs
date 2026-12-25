@@ -157,3 +157,15 @@ fn ffi_ignores_null_arguments_and_zero_frames() {
     assert_eq!(plane, [0.5; 2]);
     assert_eq!(buffer, [0.5; 2]);
 }
+
+/// The compressor at a ratio of 1: any envelope gives the output gain, also
+/// one that is not finite.
+#[test]
+fn a_slope_of_zero_applies_the_output_gain_only() {
+    let envelope = [0.0, 0.1, 1.0, 8.0, f32::INFINITY, f32::NAN];
+    let mut plane = [0.5f32; 6];
+    compress(&mut [Some(&mut plane)], &envelope, -20.0, 0.0, 0.5);
+    assert_eq!(plane, [0.25; 6]);
+    compress(&mut [Some(&mut plane)], &envelope, -20.0, 0.0, 1.0);
+    assert_eq!(plane, [0.25; 6]);
+}
