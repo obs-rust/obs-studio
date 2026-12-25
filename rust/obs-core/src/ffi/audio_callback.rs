@@ -148,6 +148,23 @@ pub unsafe trait Calls {
     /// # Safety
     /// `source` is a live `obs_source_t` the caller holds a reference on.
     unsafe fn release(source: *mut c_void);
+    /// [`Tick::hold`]: [`Calls::get_ref`], on its own so that a recording
+    /// stand-in can tell the call the C does not make.
+    ///
+    /// # Safety
+    /// As [`Calls::get_ref`].
+    unsafe fn hold(source: *mut c_void) -> *mut c_void {
+        // SAFETY: the caller's.
+        unsafe { Self::get_ref(source) }
+    }
+    /// [`Tick::unhold`]: [`Calls::release`].
+    ///
+    /// # Safety
+    /// As [`Calls::release`].
+    unsafe fn unhold(source: *mut c_void) {
+        // SAFETY: the caller's.
+        unsafe { Self::release(source) }
+    }
     /// `obs_source_get_name(source)`.
     ///
     /// # Safety
@@ -674,6 +691,15 @@ impl<L: Calls> Tick for Seam<L> {
     fn release(&mut self, source: Source) {
         // SAFETY: see the impl; the reference the render order took.
         unsafe { L::release(source.0) }
+    }
+    fn hold(&mut self, source: Source) -> Option<Source> {
+        // SAFETY: see the impl; still in the list, whose mutex is held, so
+        // its destroy has not got past the unlink.
+        self::source(unsafe { L::hold(source.0) })
+    }
+    fn unhold(&mut self, source: Source) {
+        // SAFETY: see the impl; the reference `hold` took.
+        unsafe { L::unhold(source.0) }
     }
     fn name(&mut self, source: Source) -> Name {
         // SAFETY: see the impl.

@@ -27,11 +27,19 @@
 //! call is one [`Tick`] method, called where and under the condition the C
 //! has it.
 //!
-//! One intentional difference: the C checks a root source's
+//! An intentional difference: the C checks a root source's
 //! `audio_pending` before it takes that source's `audio_buf_mutex`, while
 //! every other read and write of the flag is under that lock. Here the mix
 //! takes the lock first and checks the flag under it, so another thread
 //! can't change it between the check and the mix.
+//!
+//! Another: the C logs the name of the source that added buffering, and
+//! counts the milliseconds on it, after it let `audio_sources_mutex` go. That
+//! source can be a removed one, which the render order does not hold, so its
+//! last release on another thread frees it under the tick. Here the tick takes
+//! a reference ([`Tick::hold`]) under the mutex and gives it back after the
+//! last use, with no lock held (#7708). A source that is already being
+//! destroyed still adds the buffering, but the log line names no source.
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -244,6 +252,16 @@ pub trait Tick {
     fn get_ref(&mut self, source: Self::Source) -> Option<Self::Source>;
     /// `obs_source_release(source)`.
     fn release(&mut self, source: Self::Source);
+    /// A reference on the source that adds buffering, so that it outlives
+    /// `audio_sources_mutex`; `None` for a source that is being destroyed.
+    /// The C has no such call.
+    fn hold(&mut self, source: Self::Source) -> Option<Self::Source> {
+        self.get_ref(source)
+    }
+    /// Gives the reference of [`Tick::hold`] back.
+    fn unhold(&mut self, source: Self::Source) {
+        self.release(source);
+    }
     /// `obs_source_get_name(source)`.
     fn name(&mut self, source: Self::Source) -> Self::Name;
     /// `obs_source_removed(source)`.
@@ -700,7 +718,7 @@ pub fn audio_callback<T: Tick>(t: &mut T, start_ts: u64, end_ts: u64, mixers: u3
 
     /* get minimum audio timestamp */
     t.lock_audio_sources();
-    let buffering_source = calc_min_ts(t, sample_rate, &mut min_ts);
+    let buffering_source = calc_min_ts(t, sample_rate, &mut min_ts).and_then(|s| t.hold(s));
     let buffering_name = buffering_source.map(|s| t.name(s));
     t.unlock_audio_sources();
 
@@ -718,6 +736,9 @@ pub fn audio_callback<T: Tick>(t: &mut T, start_ts: u64, end_ts: u64, mixers: u3
             }
         }
         BufferingChoice::None => {}
+    }
+    if let Some(source) = buffering_source {
+        t.unhold(source);
     }
 
     /* mix audio */
