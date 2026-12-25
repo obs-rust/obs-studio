@@ -3,6 +3,7 @@
 //! "destroyed" line, the stop, the wait and join, the service's back
 //! pointer, the plugin's destroy, every encoder and caption track call and
 //! every free in C.
+use super::output_threads::{self, obs_output_destroy_entry_wait_stop_done};
 use crate::output_destroy::{Output, destroy};
 use crate::output_slots::SlotKind;
 use ::core::ffi::c_void;
@@ -14,7 +15,6 @@ unsafe extern "C" {
     fn obs_output_destroy_entry_active(output: *const c_void) -> bool;
     fn obs_output_destroy_entry_reconnecting(output: *const c_void) -> bool;
     fn obs_output_destroy_entry_actual_stop(output: *mut c_void, force: bool, ts: u64);
-    fn obs_output_destroy_entry_wait_stop_done(output: *mut c_void);
     fn obs_output_destroy_entry_wait_stopping(output: *mut c_void);
     fn obs_output_destroy_entry_join_end_data_capture(output: *mut c_void);
     fn obs_output_destroy_entry_has_service(output: *const c_void) -> bool;
@@ -89,6 +89,8 @@ impl Output for Live {
         unsafe { obs_output_destroy_entry_wait_stopping(self.0) }
     }
     fn join_end_data_capture(&mut self) {
+        // SAFETY: see the impl.
+        unsafe { output_threads::wait_end_threads_published(self.0) }
         // SAFETY: see the impl.
         unsafe { obs_output_destroy_entry_join_end_data_capture(self.0) }
     }
@@ -184,16 +186,29 @@ impl Output for Live {
     fn free_output(&mut self) {
         // SAFETY: see the impl; the core's last call, after which the
         // pointer is never used.
+        unsafe { output_threads::free(self.0) };
+        // SAFETY: as above.
         unsafe { obs_output_destroy_entry_free_output(self.0) }
     }
 }
 
 /// `void obs_output_destroy(obs_output_t *output)`.
 ///
+/// Intentional difference (#7705, #7919): while a call that sends signals is
+/// inside the output, on any thread, or on one of the output's own threads,
+/// the output only leaves the core list here. Its last user hands it to the
+/// destruction queue. The C freed the output under that user, or waited
+/// forever for the stop it ran in.
+///
 /// # Safety
 /// A non-NULL output is live, holds no strong reference any more, and is
 /// not used after the call, as the C requires.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_output_destroy(output: *mut c_void) {
-    destroy(&mut Live(output));
+    let mut live = Live(output);
+    // SAFETY: the output is live or NULL, and the caller's to give.
+    if unsafe { output_threads::leave_to_last(output, || live.remove_from_list()) } {
+        return;
+    }
+    destroy(&mut live);
 }

@@ -228,6 +228,7 @@ mod output_stop_signal;
 mod output_stop_signal_parity;
 mod output_supported_codecs;
 mod output_supported_codecs_parity;
+mod output_threads;
 mod output_type_info;
 mod output_type_info_parity;
 mod packet_fanout;

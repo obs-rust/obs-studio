@@ -328,6 +328,7 @@ pub mod output_reconnect_attempt;
 pub mod output_reconnect_thread;
 pub mod output_remove_encoder;
 pub mod output_signal_stop;
+pub mod output_threads;
 
 pub mod output_encoder_getters;
 pub mod output_encoder_setters;

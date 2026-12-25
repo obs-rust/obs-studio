@@ -1,11 +1,13 @@
 //! `output_reconnect()` (hidden, #6928) over the real private C steps: the
-//! stop event, the reconnect fields and flags, the stop code, the delay flag,
-//! the capture end, the thread and its log lines, and the "reconnect" signal,
-//! each behind a private adapter of the live
-//! `libobs/obs-output-reconnect-attempt-fields.c.h`. libobs reaches it as
+//! stop event, the reconnect fields and flag, the stop code, the delay flag,
+//! the capture end, the thread's log lines, and the "reconnect" signal, each
+//! behind a private adapter of the live
+//! `libobs/obs-output-reconnect-attempt-fields.c.h`; the thread is
+//! [`super::output_threads`]'s. libobs reaches it as
 //! `obs_output_reconnect_attempt()`, through that file's forwarder, which
 //! `obs_output_signal_stop()` calls. The order is the safe core's
 //! ([`crate::output_reconnect_attempt`]).
+use super::output_threads::start_attempt;
 use crate::output_reconnect_attempt::{ReconnectAttemptFields, output_reconnect};
 use core::ffi::c_void;
 
@@ -27,19 +29,17 @@ unsafe extern "C" {
     fn obs_output_reconnect_attempt_clear_delay_active(output: *mut Output);
     fn obs_output_reconnect_attempt_end_data_capture(output: *mut Output);
     fn obs_output_reconnect_attempt_reset_stop_event(output: *mut Output);
-    fn obs_output_reconnect_attempt_set_thread_active(output: *mut Output, value: bool);
-    fn obs_output_reconnect_attempt_create_thread(output: *mut Output) -> i32;
     fn obs_output_reconnect_attempt_log_create_failed();
     fn obs_output_reconnect_attempt_log_reconnecting(output: *mut Output, msec: u32);
     fn obs_output_reconnect_attempt_signal_reconnect(output: *mut Output, msec: u32);
 }
 
-/// The caller's output, live and non-NULL.
-struct Live(*mut Output);
+/// The caller's output, live and non-NULL, and what starts its thread.
+struct Live<S>(*mut Output, S);
 
 // SAFETY (every method): `obs_output_signal_stop()`, the only caller, passes
 // a live output it holds through the call, with its stop event created.
-impl ReconnectAttemptFields for Live {
+impl<S: FnMut() -> bool> ReconnectAttemptFields for Live<S> {
     fn stop_requested(&mut self) -> bool {
         // SAFETY: see the impl.
         unsafe { obs_output_reconnect_attempt_stop_requested(self.0) }
@@ -96,14 +96,8 @@ impl ReconnectAttemptFields for Live {
         // SAFETY: see the impl.
         unsafe { obs_output_reconnect_attempt_reset_stop_event(self.0) }
     }
-    fn set_thread_active(&mut self, value: bool) {
-        // SAFETY: see the impl.
-        unsafe { obs_output_reconnect_attempt_set_thread_active(self.0, value) }
-    }
-    fn create_thread(&mut self) -> bool {
-        // SAFETY: see the impl; the thread gets the live output, and
-        // `obs_output_destroy()` waits for the thread before it frees it.
-        unsafe { obs_output_reconnect_attempt_create_thread(self.0) == 0 }
+    fn start_thread(&mut self) -> bool {
+        (self.1)()
     }
     fn log_create_failed(&mut self) {
         // SAFETY: no arguments.
@@ -126,5 +120,23 @@ impl ReconnectAttemptFields for Live {
 /// As for the C function: `output` is a live output.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_output_reconnect_attempt(output: *mut Output, was_reconnecting: bool) {
-    output_reconnect(&mut Live(output), was_reconnecting);
+    // SAFETY: the caller's.
+    let _using = unsafe { super::output_threads::call(output) };
+    // SAFETY: the output is the caller's live one.
+    let start_thread = || unsafe { start_attempt(output) };
+    // SAFETY: as above.
+    unsafe { attempt_with(output, was_reconnecting, start_thread) };
+}
+
+/// [`obs_output_reconnect_attempt`] with another way to start the thread, for
+/// the parity test.
+///
+/// # Safety
+/// `output` is a live output.
+pub unsafe fn attempt_with(
+    output: *mut Output,
+    was_reconnecting: bool,
+    start_thread: impl FnMut() -> bool,
+) {
+    output_reconnect(&mut Live(output, start_thread), was_reconnecting);
 }

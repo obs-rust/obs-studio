@@ -156,6 +156,8 @@ impl EndCaptureThreadsFields for Live {
 /// As for the C function: `data` is a live output.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_output_end_data_capture_thread(data: *mut c_void) -> *mut c_void {
+    // SAFETY: the caller's.
+    let _using = unsafe { super::output_threads::end_thread(data) };
     end_data_capture_thread(&mut Live(data));
     core::ptr::null_mut()
 }

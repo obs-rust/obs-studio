@@ -68,11 +68,11 @@ pub trait ReconnectAttemptFields {
     fn end_data_capture(&mut self);
     /// `os_event_reset(output->reconnect_stop_event)`.
     fn reset_stop_event(&mut self);
-    /// `output->reconnect_thread_active = value`.
-    fn set_thread_active(&mut self, value: bool);
     /// `pthread_create(&output->reconnect_thread, NULL, &reconnect_thread,
-    /// output) == 0`.
-    fn create_thread(&mut self) -> bool;
+    /// output) == 0`, with `reconnect_thread_active` set before the thread
+    /// exists (#6503) and clear again when it could not be created. The
+    /// thread's owner does both ([`crate::output_threads`], #7705).
+    fn start_thread(&mut self) -> bool;
     /// The "Failed to create reconnect thread" warning.
     fn log_create_failed(&mut self);
     /// The "Reconnecting in" line, with the delay `msec`.
@@ -125,14 +125,11 @@ pub fn output_reconnect<F: ReconnectAttemptFields + ?Sized>(
     // Read before the thread exists: its next attempt can grow the delay
     // before the line and the signal go out (#7014).
     let msec = output.retry_cur_msec();
-    // Before the thread exists, so a stop from now on waits for it (#6503).
-    output.set_thread_active(true);
-    if output.create_thread() {
+    if output.start_thread() {
         output.log_reconnecting(msec);
         output.signal_reconnect(msec);
     } else {
         output.log_create_failed();
-        output.set_thread_active(false);
         output.set_reconnecting(false);
     }
 }

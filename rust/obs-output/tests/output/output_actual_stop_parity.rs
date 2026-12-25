@@ -4,12 +4,17 @@
 //! adapter. The unpause, the wait for the reconnect thread, each capture end, the plugin's
 //! stop with its timestamp, the "stop" signal, every caption mutex lock and
 //! unlock (each with the output's state as it sees it), and the output,
-//! tracks and keyframe tracking afterwards are compared. No intentional
-//! differences. The one-stop-at-a-time guard (#6491) runs on calls made
+//! tracks and keyframe tracking afterwards are compared. The one-stop-at-a-time guard (#6491) runs on calls made
 //! while a stop already runs, and on a plugin stop that stops the output
 //! again from inside it, forced or not. `obs_output_shutdown_stop()`
 //! (#7577) runs on the same grid, against the C and against a forced stop
 //! that does not look under the guard.
+//!
+//! Intentional difference (#7705): the wait for the reconnect thread and the
+//! shutdown stop's wait for a running stop are the Rust thread owner's and
+//! call nothing the oracle can record, so its log of the original leaves them
+//! out. Tier 1 has their order (`output_actual_stop.rs`) and what they wait
+//! for (`output_threads.rs`).
 use core::ffi::c_void;
 use obs_c_oracle::parity::cases;
 use obs_output::ffi::output_actual_stop::{obs_output_actual_stop, obs_output_shutdown_stop};
@@ -197,10 +202,14 @@ fn random_calls_match_c() {
     });
 }
 
-/// #7577: the shutdown stop matches the C on every call of the grid.
+/// #7577: the shutdown stop matches the C on every call of the grid. Not with
+/// a plugin that calls it again from inside its own stop: that call waits for
+/// the stop it runs in, forever, in the C as well. Only the oracle's sleep,
+/// which ends the running stop, got the original out of it.
 #[test]
 fn every_shutdown_stop_matches_c() {
-    for script in grid().filter(|s| s.force != 0) {
+    let nested = NESTED_FORCE | NESTED_STOP;
+    for script in grid().filter(|s| s.force != 0 && s.plugin_does & nested == 0) {
         // SAFETY: the oracle owns the real-layout output it passes.
         let result = unsafe { oracle_output_shutdown_stop_probe(shutdown_as_stop, &script) };
         assert_eq!(result, 0, "{script:?}");

@@ -139,6 +139,7 @@
 #include "libobs/obs-output-stop-entry-fields.c.h"
 #include "libobs/obs-output-stop-signal-fields.c.h"
 #include "libobs/obs-output-supported-codecs-fields.c.h"
+#include "libobs/obs-output-threads-fields.c.h"
 #include "libobs/obs-output-total-bytes-fields.c.h"
 #include "libobs/obs-output-total-frames-fields.c.h"
 #include "libobs/obs-output-type-info-fields.c.h"

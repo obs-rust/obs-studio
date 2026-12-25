@@ -2667,6 +2667,14 @@ struct obs_output {
 	 * obs_output_profiler_enum(). */
 	uint64_t profiler_serial;
 	struct obs_output_profiler_counters profiler;
+
+	/* Hybrid only: the Rust owner of the reconnect threads and of the
+	 * stop guard (#7705, obs-output-threads-fields.c.h). With it,
+	 * stop_state is unused, and reconnect_thread, reconnect_thread_active
+	 * and reconnect_threads_running are copies for the C tests, until
+	 * Rust tests replace the cases that read them. NULL in
+	 * the C reference and in an output that libobs did not create. */
+	void *state;
 };
 
 /* One output as the source profiler reads it (#6057), as

@@ -518,6 +518,8 @@ pub unsafe extern "C" fn process_delay(
     packet: *mut encoder_packet,
     packet_time: *mut encoder_packet_time,
 ) {
+    // SAFETY: the caller's.
+    let _using = unsafe { super::output_threads::call(data) };
     // SAFETY: forwarded caller contract.
     unsafe { process_delay_at(data, packet, packet_time, os_gettime_ns()) };
 }
@@ -548,6 +550,8 @@ pub unsafe fn process_delay_at(
 /// `output` is a live `obs_output_t`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_output_delay_start(output: *mut c_void) -> bool {
+    // SAFETY: the caller's.
+    let _using = unsafe { super::output_threads::call(output) };
     // SAFETY: forwarded caller contract.
     unsafe { obs_output_delay_start_at(output, os_gettime_ns()) }
 }
@@ -570,6 +574,8 @@ pub unsafe fn obs_output_delay_start_at(output: *mut c_void, now: u64) -> bool {
 /// As [`obs_output_delay_start`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_output_delay_stop(output: *mut c_void) {
+    // SAFETY: the caller's.
+    let _using = unsafe { super::output_threads::call(output) };
     // SAFETY: forwarded caller contract.
     unsafe { obs_output_delay_stop_at(output, os_gettime_ns()) };
 }

@@ -10,10 +10,15 @@
 //! started thread grows the delay at once, as its next attempt can (#7014);
 //! the line and the signal carry the delay read before. The logs and that
 //! state afterwards must match. Planted mutants of the
-//! original run through the same fixture and must be caught. No intentional
-//! differences.
+//! original run through the same fixture and must be caught.
+//!
+//! The thread is `output_threads.rs`'s (#7705), so here the Rust starts it
+//! through the oracle's `pthread_create()` stand-in, with the flag set around
+//! that call as the owner sets it. Intentional difference: after a failed
+//! create the owner clears `reconnect_thread_active` at once, the original
+//! after the warning ([`clear_at_once`]).
 use core::ffi::c_void;
-use obs_output::ffi::output_reconnect_attempt::obs_output_reconnect_attempt;
+use obs_output::ffi::output_reconnect_attempt::attempt_with;
 use proptest::prelude::*;
 
 type ReconnectFn = unsafe extern "C" fn(*mut c_void, bool);
@@ -96,6 +101,7 @@ unsafe extern "C" {
         input: *const Input,
         run: *mut Run,
     );
+    fn oracle_output_reconnect_attempt_start_thread(output: *mut c_void) -> bool;
     fn oracle_output_reconnect_attempt_mutants() -> u32;
     fn oracle_output_reconnect_attempt_mutant_run(index: u32, input: *const Input, run: *mut Run);
 }
@@ -139,7 +145,25 @@ fn original(case: &Input) -> Run {
 }
 
 fn rust(case: &Input) -> Run {
-    run(Some(obs_output_reconnect_attempt), case)
+    unsafe extern "C" fn attempt(output: *mut c_void, was_reconnecting: bool) {
+        // SAFETY: the oracle passes its live real-layout output, which its
+        // stand-in takes back.
+        unsafe {
+            attempt_with(output, was_reconnecting, || {
+                oracle_output_reconnect_attempt_start_thread(output)
+            });
+        }
+    }
+    run(Some(attempt), case)
+}
+
+/// The original's run with the thread flag clear already at the warning.
+fn clear_at_once(mut run: Run) -> Run {
+    for entry in run.log.iter_mut().filter(|e| e.op == LOG_FAILED) {
+        assert_eq!(entry.thread_active, 1);
+        entry.thread_active = 0;
+    }
+    run
 }
 
 fn mutant(index: u32, case: &Input) -> Run {
@@ -200,7 +224,7 @@ fn rust_matches_the_original_over_the_grid() {
     for case in grid() {
         let c = original(&case);
         assert!(c.entries().iter().all(|e| e.ok == 1), "{case:?}: {c:?}");
-        assert_eq!(rust(&case), c, "{case:?}");
+        assert_eq!(rust(&case), clear_at_once(c), "{case:?}");
     }
 }
 
@@ -308,6 +332,6 @@ proptest! {
         create_ret in prop_oneof![Just(0i32), 1i32..=200],
     ) {
         let case = input(was, stop, retry_sec, retry_max, exp, retries, cur, delay, create_ret);
-        prop_assert_eq!(rust(&case), original(&case));
+        prop_assert_eq!(rust(&case), clear_at_once(original(&case)));
     }
 }

@@ -1,6 +1,6 @@
 //! Tier 3 (#6944): the verbatim C `reconnect_thread()` and
-//! `reconnect_wait_capture_end()` against the Rust export
-//! `obs_output_reconnect_thread_run()`, on the calling thread over the same
+//! `reconnect_wait_capture_end()` against the Rust `run_attempt()`, on the
+//! calling thread over the same
 //! real-layout output with a scripted retry delay, stop event (each wait's
 //! answer and the final try), capture end and thread identity. The export
 //! runs the production adapter; recording stand-ins for the two event calls,
@@ -8,9 +8,15 @@
 //! the three pthread calls log each step with its arguments and the output's
 //! `reconnecting` and `reconnect_thread_active` when it ran. The logs and
 //! that state afterwards must match. Planted mutants of the original run
-//! through the same fixture and must be caught. No intentional differences.
+//! through the same fixture and must be caught.
+//!
+//! Intentional difference (#7705): the original ends with its own thread
+//! (`pthread_equal()`, the plain clear of `reconnect_thread_active`,
+//! `pthread_detach()`). In Rust the thread's owner does that, and joins it,
+//! so those steps and that flag are left out of the comparison
+//! ([`without_the_thread`]); `output_threads.rs` has their tests.
 use core::ffi::c_void;
-use obs_output::ffi::output_reconnect_thread::obs_output_reconnect_thread_run;
+use obs_output::ffi::output_reconnect_thread::run_attempt;
 use proptest::prelude::*;
 
 type ThreadFn = unsafe extern "C" fn(*mut c_void);
@@ -119,7 +125,33 @@ fn original(case: &Input) -> Run {
 }
 
 fn rust(case: &Input) -> Run {
-    run(Some(obs_output_reconnect_thread_run), case)
+    unsafe extern "C" fn attempt(output: *mut c_void) {
+        // SAFETY: the oracle passes its live real-layout output.
+        unsafe { run_attempt(output) };
+    }
+    run(Some(attempt), case)
+}
+
+/// A run without the steps and the flag of the thread itself.
+fn without_the_thread(run: Run) -> Run {
+    let mut out = Run {
+        thread_active: 0,
+        log: [Entry::default(); LOG_MAX],
+        ..run
+    };
+    let kept = run
+        .entries()
+        .iter()
+        .filter(|e| e.op != EQUAL && e.op != DETACH);
+    out.log_count = 0;
+    for (slot, entry) in out.log.iter_mut().zip(kept) {
+        *slot = Entry {
+            thread_active: 0,
+            ..*entry
+        };
+        out.log_count += 1;
+    }
+    out
 }
 
 fn mutant(index: u32, case: &Input) -> Run {
@@ -181,7 +213,14 @@ fn rust_matches_the_original_over_the_grid() {
     for case in grid() {
         let c = original(&case);
         assert!(c.entries().iter().all(|e| e.ok == 1), "{case:?}: {c:?}");
-        assert_eq!(rust(&case), c, "{case:?}");
+        let rust = rust(&case);
+        assert!(
+            !rust
+                .entries()
+                .iter()
+                .any(|e| [EQUAL, DETACH].contains(&e.op))
+        );
+        assert_eq!(without_the_thread(rust), without_the_thread(c), "{case:?}");
     }
 }
 
@@ -289,6 +328,9 @@ proptest! {
         active in any::<bool>(),
     ) {
         let case = input(cur, waits, ending, stop, current, reconnecting, active);
-        prop_assert_eq!(rust(&case), original(&case));
+        prop_assert_eq!(
+            without_the_thread(rust(&case)),
+            without_the_thread(original(&case))
+        );
     }
 }
