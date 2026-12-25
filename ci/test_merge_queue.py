@@ -142,6 +142,9 @@ class MergeQueue(unittest.TestCase):
         # The optional lease is consumed by Build, which can fall back to hosted.
         self.assertEqual(listed, set(top_level_jobs(PULL)) - {
             "ci-gate", "ci-pre", "cache-janitor", "tier2-lane-proof", "reserve-event-data",
+            # Queue helpers that validate nothing (#7776); gate_jobs.py's
+            # ADVISORY_JOBS lists the same ones.
+            "select-mq-runner", "cancel-superseded",
         })
         self.assertIn("contains(needs.*.result, 'failure')", gate)
         self.assertIn("contains(needs.*.result, 'cancelled')", gate)

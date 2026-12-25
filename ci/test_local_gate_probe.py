@@ -175,6 +175,11 @@ def probe_env(caller: dict[str, str], root: Path) -> dict[str, str]:
     # verdict ledger (0.9.41+) keyed this ignored scratch crate on none of its
     # files (forge-ci/soldr#3913, #2293).
     env["SOLDR_VERDICTS"] = "off"
+    # On the forge pool the first soldr build of a job waits for another job to
+    # publish the commit's compiled layer, up to 900 s, which is longer than
+    # PROBE_TIMEOUT_S (#7749). The scratch crate has no use for that layer, and
+    # the first real build still asks for it.
+    env["FORGE_SKIP_COMPILE_SHIMS"] = "1"
     return env
 
 
@@ -399,6 +404,9 @@ class ProbeScopeTest(unittest.TestCase):
         self.assertEqual(env["SOLDR_CACHE_DIR"], str(root))
         self.assertEqual(env["SOLDR_VERDICTS"], "off")
         self.assertEqual(env["PATH"], "/bin")
+        # The pool's soldr wrapper must not hold the probe for the commit's
+        # compiled layer, up to 900 s (#7749).
+        self.assertEqual(env["FORGE_SKIP_COMPILE_SHIMS"], "1")
         for name in ("SOLDR_BROKER_SERVICE", "SOLDR_SESSION_ENDPOINT_PATH", "SOLDR_DAEMON_CONTROL_ENDPOINT_PATH",
                      "SOLDR_EFFECTIVE_RUSTC_WRAPPER", "SOLDR_EFFECTIVE_RUSTC_WRAPPER_ORIGIN"):
             self.assertNotIn(name, env)
