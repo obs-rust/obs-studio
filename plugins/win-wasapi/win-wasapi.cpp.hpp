@@ -650,6 +650,9 @@ static DWORD GetSpeakerChannelMask(speaker_layout layout)
 		return KSAUDIO_SPEAKER_5POINT1_SURROUND;
 	case SPEAKERS_7POINT1:
 		return KSAUDIO_SPEAKER_7POINT1_SURROUND;
+	case SPEAKERS_UNKNOWN:
+	case SPEAKERS_MONO:
+		break;
 	}
 
 	return (DWORD)layout;
