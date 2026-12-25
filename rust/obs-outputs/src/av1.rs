@@ -12,9 +12,6 @@ const OBU_FRAME: u8 = 6;
 const OBU_REDUNDANT_FRAME_HEADER: u8 = 7;
 const OBU_TILE_LIST: u8 = 8;
 
-/// `MAX_OBU_HEADER_SIZE`: 2 bytes and a size of up to 8.
-const MAX_OBU_HEADER_SIZE: usize = 2 + 8;
-
 /// The size of the record in front of the OBUs, all a record adds.
 pub const RECORD_SIZE: usize = 4;
 
@@ -56,19 +53,6 @@ impl<'a> Bits<'a> {
         self.get(count).map(drop)
     }
 
-    /// At most 8 bytes, also if the last one says that more follow.
-    fn leb128(&mut self) -> Option<u64> {
-        let mut value = 0;
-        for i in 0..8 {
-            let byte = self.get(8)?;
-            value |= u64::from(byte & 0x7f) << (i * 7);
-            if byte & 0x80 == 0 {
-                break;
-            }
-        }
-        Some(value)
-    }
-
     /// Steps over a `uvlc()`.
     fn skip_uvlc(&mut self) -> Option<()> {
         let mut leading_zeros = 0;
@@ -90,27 +74,35 @@ struct Obu<'a> {
 }
 
 impl<'a> Obu<'a> {
-    /// `parse_obu_header`: the OBU at the start of `data`, if all of it is there.
+    /// `parse_obu_header`: the OBU at the start of `data`, if all of it is
+    /// there. Reads bytes, not bits: this runs for every packet.
     fn first(data: &'a [u8]) -> Option<Self> {
-        let mut bits = Bits::new(&data[..data.len().min(MAX_OBU_HEADER_SIZE)]);
-        if bits.flag()? {
+        let header = *data.first()?;
+        if header & 0x80 != 0 {
             return None; // obu_forbidden_bit
         }
-        let kind = bits.get(4)? as u8;
-        let has_extension = bits.flag()?;
-        let has_size = bits.flag()?;
-        bits.skip(1)?;
-        if has_extension {
-            bits.skip(8)?;
-        }
-        let size = if has_size { Some(bits.leb128()?) } else { None };
-        let header_len = bits.pos / 8;
-        let len = match size {
-            Some(size) => header_len.checked_add(usize::try_from(size).ok()?)?,
-            None => data.len(),
+        let has_extension = header & 4 != 0;
+        let has_size = header & 2 != 0;
+        let mut header_len = 1 + usize::from(has_extension);
+        let len = if has_size {
+            // leb128: at most 8 bytes, also if the last one says that more follow
+            let mut size = 0;
+            for i in 0..8 {
+                let byte = *data.get(header_len)?;
+                header_len += 1;
+                size |= u64::from(byte & 0x7f) << (i * 7);
+                if byte & 0x80 == 0 {
+                    break;
+                }
+            }
+            header_len.checked_add(usize::try_from(size).ok()?)?
+        } else if header_len <= data.len() {
+            data.len()
+        } else {
+            return None;
         };
         Some(Self {
-            kind,
+            kind: header >> 3 & 15,
             bytes: data.get(..len)?,
             header_len,
         })
@@ -381,42 +373,29 @@ impl Rating {
     }
 }
 
-/// `serialize_av1_data`: the OBUs of `data` that an output keeps, in order.
-/// Temporal delimiters, redundant frame headers and tile lists are left out,
-/// and so is everything from an OBU that is not valid.
-pub fn kept_obus(data: &[u8]) -> impl Iterator<Item = &[u8]> {
-    walk(data).map(|(_, obu)| obu.bytes)
-}
-
-/// `rating` after the frames in `data`.
+/// `serialize_av1_data`: gives `keep` the OBUs of `data` that an output keeps,
+/// in order, and rates the packet by its frames. Temporal delimiters, redundant
+/// frame headers and tile lists are left out, and so is everything from an OBU
+/// that is not valid.
 #[must_use]
-pub fn rate(data: &[u8], mut rating: Rating) -> Rating {
-    for (at, obu) in walk(data) {
-        if obu.kind == OBU_FRAME || obu.kind == OBU_FRAME_HEADER {
-            // As in the C, a frame without a payload is rated by the byte
-            // behind it. At the end of the packet the C reads one too far;
-            // that frame changes nothing here.
-            if let Some(&header) = data.get(at + obu.header_len) {
-                rating.update(header);
+pub fn packet<'a>(data: &'a [u8], mut rating: Rating, mut keep: impl FnMut(&'a [u8])) -> Rating {
+    let mut rest = data;
+    while let Some(obu) = Obu::first(rest) {
+        match obu.kind {
+            OBU_TEMPORAL_DELIMITER | OBU_REDUNDANT_FRAME_HEADER | OBU_TILE_LIST => {}
+            kind => {
+                if kind == OBU_FRAME || kind == OBU_FRAME_HEADER {
+                    // As in the C, a frame without a payload is rated by the
+                    // byte behind it. At the end of the packet the C reads one
+                    // too far; that frame changes nothing here.
+                    if let Some(&header) = rest.get(obu.header_len) {
+                        rating.update(header);
+                    }
+                }
+                keep(obu.bytes);
             }
         }
+        rest = &rest[obu.bytes.len()..];
     }
     rating
-}
-
-/// The kept OBUs with their offsets.
-fn walk(data: &[u8]) -> impl Iterator<Item = (usize, Obu<'_>)> {
-    let mut at = 0;
-    core::iter::from_fn(move || {
-        let obu = Obu::first(&data[at..])?;
-        let start = at;
-        at += obu.bytes.len();
-        Some((start, obu))
-    })
-    .filter(|(_, obu)| {
-        !matches!(
-            obu.kind,
-            OBU_TEMPORAL_DELIMITER | OBU_REDUNDANT_FRAME_HEADER | OBU_TILE_LIST
-        )
-    })
 }

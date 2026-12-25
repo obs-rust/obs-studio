@@ -330,11 +330,27 @@ pub unsafe extern "C" fn obs_outputs_av1_packet(
             priority: priority.read(),
         }
     };
-    let rating = av1::rate(data, rating);
+    // The OBUs are at most as long as the packet: with room for that, as the
+    // plugin has, one walk is enough.
+    let fits = data.len() <= out.len();
+    let mut len = 0;
+    let rating = av1::packet(data, rating, |obu| {
+        if fits {
+            out[len..len + obu.len()].write_copy_of_slice(obu);
+        }
+        len += obu.len();
+    });
+    if !fits && len <= out.len() {
+        let mut at = 0;
+        let _ = av1::packet(data, rating, |obu| {
+            out[at..at + obu.len()].write_copy_of_slice(obu);
+            at += obu.len();
+        });
+    }
     // SAFETY: the caller's contract.
     unsafe {
         keyframe.write(rating.keyframe);
         priority.write(rating.priority);
     }
-    write_parts(|| av1::kept_obus(data), out)
+    len
 }

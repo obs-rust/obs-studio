@@ -68,7 +68,8 @@ pub fn collect_av1_header(data: &[u8], header: Av1Header) -> Option<Vec<u8>> {
     (!out.is_empty()).then_some(out)
 }
 
-/// The OBUs an output keeps, and the packet's keyframe flag and priority.
+/// The OBUs an output keeps, and the packet's keyframe flag and priority. Also
+/// checks a buffer as long as the packet, which is what the plugin gives.
 pub fn collect_av1_packet(
     data: &[u8],
     keyframe: bool,
@@ -76,7 +77,7 @@ pub fn collect_av1_packet(
     packet: Av1Packet,
 ) -> (Vec<u8>, bool, i32) {
     let rated = core::cell::Cell::new(None);
-    let out = collect(|out, capacity| {
+    let call = |out: *mut u8, capacity: usize| {
         let (mut keyframe, mut priority) = (keyframe, priority);
         // SAFETY: `data` is live and `out` has `capacity` bytes.
         let size = unsafe {
@@ -93,8 +94,13 @@ pub fn collect_av1_packet(
         assert_eq!(*rated.get().get_or_insert(rating), rating);
         rated.set(Some(rating));
         size
-    });
+    };
+    let out = collect(call);
     assert!(out.len() <= data.len());
+    let mut roomy = vec![0xeeu8; data.len()];
+    assert_eq!(call(roomy.as_mut_ptr(), roomy.len()), out.len());
+    assert_eq!(roomy[..out.len()], out);
+    assert!(roomy[out.len()..].iter().all(|&byte| byte == 0xee));
     let (keyframe, priority) = rated.get().unwrap();
     (out, keyframe, priority)
 }
