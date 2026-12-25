@@ -8,6 +8,8 @@
 //! of the export, built on the same adapters, must not. No intentional
 //! differences or exclusions.
 use core::ffi::{c_char, c_int, c_void};
+use core::ptr::NonNull;
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
 use obs_source::ffi::source_show_preloaded_video::obs_source_show_preloaded_video as rust_show;
 use obs_util::ffi::base::{base_get_log_handler, base_set_log_handler};
 use proptest::prelude::*;
@@ -57,12 +59,10 @@ unsafe extern "C" {
     fn obs_source_preloaded_video_lock_async(source: *mut c_void);
     fn obs_source_preloaded_video_last_frame_ts(source: *const c_void) -> u64;
     fn obs_source_preloaded_video_unlock_async(source: *mut c_void);
-    fn obs_source_preloaded_video_lock_audio(source: *mut c_void);
     fn obs_source_preloaded_video_monitor_only(source: *const c_void) -> bool;
     fn obs_source_preloaded_video_now() -> u64;
     fn obs_source_preloaded_video_reset_timing(source: *mut c_void, timestamp: u64, os_time: u64);
     fn obs_source_preloaded_video_reset_data(source: *mut c_void, os_time: u64);
-    fn obs_source_preloaded_video_unlock_audio(source: *mut c_void);
 }
 
 /// `OBS_MONITORING_TYPE_MONITOR_ONLY`.
@@ -273,7 +273,7 @@ fn mutant_show(mutant: Mutant, source: *mut c_void) {
             obs_source_preloaded_video_unlock_async(source);
             last
         };
-        obs_source_preloaded_video_lock_audio(source);
+        let buffers = AudioBuffers::lock(NonNull::new_unchecked(source));
         let monitor_only = obs_source_preloaded_video_monitor_only(source);
         let sys = if monitor_only && !matches!(mutant, Mutant::AlwaysReadClock) {
             0
@@ -282,7 +282,7 @@ fn mutant_show(mutant: Mutant, source: *mut c_void) {
         };
         obs_source_preloaded_video_reset_timing(source, last, sys);
         obs_source_preloaded_video_reset_data(source, sys);
-        obs_source_preloaded_video_unlock_audio(source);
+        drop(buffers);
     }
 }
 

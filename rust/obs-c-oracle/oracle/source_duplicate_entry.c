@@ -381,6 +381,9 @@ bool oracle_sd_run(sd_duplicate duplicate, sd_get_log get_log, sd_set_log set_lo
 	created->private_settings = sd_marker(SD_CREATED_PRIVATE);
 	created->user_muted = (bools & 4) != 0;
 	created->muted = (bools & 8) != 0;
+	/* the Rust side writes the new source's sync offset under this mutex */
+	for (size_t i = 0; i < sizeof(f->sources) / sizeof(f->sources[0]); i++)
+		pthread_mutex_init(&f->sources[i].audio_buf_mutex, NULL);
 	f->sources[SD_COPY_SOURCE].user_muted = false;
 	f->sources[SD_COPY_SOURCE].muted = false;
 	f->answers = answers;

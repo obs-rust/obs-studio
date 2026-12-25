@@ -14,6 +14,9 @@
 //! No intentional differences from C.
 
 use core::ffi::{CStr, c_char, c_int, c_void};
+use core::ptr::NonNull;
+
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
 
 use crate::show_preloaded_video::{self, Host};
 
@@ -29,12 +32,10 @@ unsafe extern "C" {
     fn obs_source_preloaded_video_lock_async(source: *mut c_void);
     fn obs_source_preloaded_video_last_frame_ts(source: *const c_void) -> u64;
     fn obs_source_preloaded_video_unlock_async(source: *mut c_void);
-    fn obs_source_preloaded_video_lock_audio(source: *mut c_void);
     fn obs_source_preloaded_video_monitor_only(source: *const c_void) -> bool;
     fn obs_source_preloaded_video_now() -> u64;
     fn obs_source_preloaded_video_reset_timing(source: *mut c_void, timestamp: u64, os_time: u64);
     fn obs_source_preloaded_video_reset_data(source: *mut c_void, os_time: u64);
-    fn obs_source_preloaded_video_unlock_audio(source: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
@@ -49,6 +50,7 @@ struct Libobs;
 // adapters take no argument.
 impl Host for Libobs {
     type Source = *mut c_void;
+    type Buffers<'a> = AudioBuffers;
     fn null_source(&self, func: &'static CStr) {
         // SAFETY: static strings match the two %s arguments of the format.
         unsafe {
@@ -104,9 +106,10 @@ impl Host for Libobs {
         // SAFETY: a live source whose async_mutex this call locked.
         unsafe { obs_source_preloaded_video_unlock_async(source) }
     }
-    fn lock_audio(&self, source: *mut c_void) {
-        // SAFETY: a live, non-null source.
-        unsafe { obs_source_preloaded_video_lock_audio(source) }
+    fn lock_audio(&self, source: *mut c_void) -> AudioBuffers {
+        // SAFETY: a live, non-null source that outlives the value; no caller
+        // holds its audio_buf_mutex.
+        unsafe { AudioBuffers::lock(NonNull::new_unchecked(source)) }
     }
     fn monitor_only(&self, source: *mut c_void) -> bool {
         // SAFETY: a live source with its audio_buf_mutex held.
@@ -116,17 +119,19 @@ impl Host for Libobs {
         // SAFETY: no argument.
         unsafe { obs_source_preloaded_video_now() }
     }
-    fn reset_audio_timing(&self, source: *mut c_void, timestamp: u64, os_time: u64) {
+    fn reset_audio_timing(
+        &self,
+        source: *mut c_void,
+        _: &AudioBuffers,
+        timestamp: u64,
+        os_time: u64,
+    ) {
         // SAFETY: a live source with its audio_buf_mutex held.
         unsafe { obs_source_preloaded_video_reset_timing(source, timestamp, os_time) }
     }
-    fn reset_audio_data(&self, source: *mut c_void, os_time: u64) {
+    fn reset_audio_data(&self, source: *mut c_void, _: &AudioBuffers, os_time: u64) {
         // SAFETY: a live source with its audio_buf_mutex held.
         unsafe { obs_source_preloaded_video_reset_data(source, os_time) }
-    }
-    fn unlock_audio(&self, source: *mut c_void) {
-        // SAFETY: a live source whose audio_buf_mutex this call locked.
-        unsafe { obs_source_preloaded_video_unlock_audio(source) }
     }
 }
 

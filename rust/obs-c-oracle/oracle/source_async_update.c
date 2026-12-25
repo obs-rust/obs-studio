@@ -24,6 +24,7 @@
 #include <string.h>
 #include "libobs/build/libobs.pch.h"
 #include "source_async_frames.h"
+#include "source_audio_buffers.h"
 
 #define AU_FRAMES 4
 #define AU_TEXTURES 8
@@ -435,16 +436,23 @@ void oracle_au_free(int side)
 	if (au_watched == s)
 		au_watched = NULL;
 	oracle_async_frames_set_hooks(NULL);
+	oracle_audio_buffers_set_hooks(NULL);
 	pthread_mutex_destroy(&s->source->audio_buf_mutex);
 	pthread_mutex_destroy(&s->source->async_mutex);
 	bfree(s->source);
 	s->source = NULL;
 }
 
+static const struct oracle_audio_buffers_hooks au_audio_hooks = {
+	.lock = au_mutex_lock,
+	.unlock = au_mutex_unlock,
+};
+
 /* Watch side `side` on this thread and clear the log. */
 void oracle_au_watch(int side);
 void oracle_au_watch(int side)
 {
+	oracle_audio_buffers_set_hooks(&au_audio_hooks);
 	au_watched = &au_sides[side ? 1 : 0];
 	oracle_async_frames_set_hooks(&au_hooks);
 	au_depth = 0;

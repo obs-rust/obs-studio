@@ -61,6 +61,12 @@ pub trait Host {
     type Guard<'a>
     where
         Self: 'a;
+    /// `audio_buf_mutex`, held: the fields it guards are read and written
+    /// through it, and dropping it is
+    /// `pthread_mutex_unlock(&source->audio_buf_mutex)`.
+    type Buffers<'a>
+    where
+        Self: 'a;
 
     /// `pthread_mutex_lock(&source->async_mutex)`.
     fn lock_async(&self, source: Self::Source) -> Self::Guard<'_>;
@@ -92,15 +98,13 @@ pub trait Host {
     /// `source->async_unbuffered`.
     fn async_unbuffered(&self, source: Self::Source) -> bool;
     /// `pthread_mutex_lock(&source->audio_buf_mutex)`.
-    fn lock_audio(&self, source: Self::Source);
-    /// `pthread_mutex_unlock(&source->audio_buf_mutex)`.
-    fn unlock_audio(&self, source: Self::Source);
+    fn lock_audio(&self, source: Self::Source) -> Self::Buffers<'_>;
     /// `obs_video_stats_frame_time(&obs->video.stats)`.
     fn frame_time(&self) -> u64;
     /// `source->timing_adjust = adjust`.
-    fn set_timing_adjust(&self, source: Self::Source, adjust: u64);
+    fn set_timing_adjust(&self, buffers: &Self::Buffers<'_>, adjust: u64);
     /// `source->timing_set = set`.
-    fn set_timing_set(&self, source: Self::Source, set: bool);
+    fn set_timing_set(&self, buffers: &Self::Buffers<'_>, set: bool);
     /// `source->async_update_texture`.
     fn async_update_texture(&self, source: Self::Source) -> bool;
     /// `source->async_update_texture = update`.
@@ -146,11 +150,10 @@ pub fn update_async_video<H: Host>(host: &H, source: H::Source) {
     let unbuffered =
         async_upload::reanchor_reads_unbuffered(decoupled) && host.async_unbuffered(source);
     if async_upload::reanchor(decoupled, unbuffered) {
-        host.lock_audio(source);
+        let buffers = host.lock_audio(source);
         let adjust = host.frame_time().wrapping_sub(host.timestamp(frame));
-        host.set_timing_adjust(source, adjust);
-        host.set_timing_set(source, true);
-        host.unlock_audio(source);
+        host.set_timing_adjust(&buffers, adjust);
+        host.set_timing_set(&buffers, true);
     }
 
     if update_texture {

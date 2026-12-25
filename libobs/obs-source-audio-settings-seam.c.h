@@ -37,16 +37,6 @@ bool obs_source_audio_settings_seam_is_private(const obs_source_t *source)
 }
 
 /* Locking synchronizes the reads without changing the logical source. */
-void obs_source_audio_settings_seam_lock_audio_buf(const obs_source_t *source)
-{
-	pthread_mutex_lock((pthread_mutex_t *)(uintptr_t)&source->audio_buf_mutex);
-}
-
-void obs_source_audio_settings_seam_unlock_audio_buf(const obs_source_t *source)
-{
-	pthread_mutex_unlock((pthread_mutex_t *)(uintptr_t)&source->audio_buf_mutex);
-}
-
 void obs_source_audio_settings_seam_lock_actions(const obs_source_t *source)
 {
 	pthread_mutex_lock((pthread_mutex_t *)(uintptr_t)&source->audio_actions_mutex);
@@ -65,16 +55,6 @@ float obs_source_audio_settings_seam_get_user_volume(const obs_source_t *source)
 void obs_source_audio_settings_seam_set_user_volume(obs_source_t *source, float value)
 {
 	source->user_volume = value;
-}
-
-int64_t obs_source_audio_settings_seam_get_sync_offset(const obs_source_t *source)
-{
-	return source->sync_offset;
-}
-
-void obs_source_audio_settings_seam_set_sync_offset(obs_source_t *source, int64_t value)
-{
-	source->sync_offset = value;
 }
 
 float obs_source_audio_settings_seam_get_balance(const obs_source_t *source)

@@ -8,28 +8,10 @@
  * the frames' references are the Rust owner's
  * (obs-source-async-frames-fields.c.h, #7690). The caller rejects a NULL
  * source first; the frame adapter takes a non-NULL frame only. */
-void obs_source_output_internal_lock_audio_buf(obs_source_t *source);
-void obs_source_output_internal_lock_audio_buf(obs_source_t *source)
-{
-	pthread_mutex_lock(&source->audio_buf_mutex);
-}
-
 uint64_t obs_source_output_internal_frame_timestamp(const struct obs_source_frame *frame);
 uint64_t obs_source_output_internal_frame_timestamp(const struct obs_source_frame *frame)
 {
 	return frame->timestamp;
-}
-
-void obs_source_output_internal_set_last_output_frame_ts(obs_source_t *source, uint64_t timestamp);
-void obs_source_output_internal_set_last_output_frame_ts(obs_source_t *source, uint64_t timestamp)
-{
-	source->last_output_frame_ts = timestamp;
-}
-
-void obs_source_output_internal_unlock_audio_buf(obs_source_t *source);
-void obs_source_output_internal_unlock_audio_buf(obs_source_t *source)
-{
-	pthread_mutex_unlock(&source->audio_buf_mutex);
 }
 
 void obs_source_output_internal_set_async_active(obs_source_t *source, bool active);

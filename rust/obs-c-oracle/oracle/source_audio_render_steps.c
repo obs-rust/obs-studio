@@ -18,6 +18,7 @@
 #include <stddef.h>
 #include <string.h>
 #include "libobs/build/libobs.pch.h"
+#include "source_audio_buffers.h"
 
 #define RS_EVENTS 128
 
@@ -511,9 +512,15 @@ float *oracle_rs_out(struct obs_source *source)
 }
 
 /* Watch `source` on this thread with `script`, and clear the log. */
+static const struct oracle_audio_buffers_hooks rs_audio_hooks = {
+	.lock = rs_mutex_lock,
+	.unlock = rs_mutex_unlock,
+};
+
 void oracle_rs_watch(struct obs_source *source, const struct oracle_rs_script *script);
 void oracle_rs_watch(struct obs_source *source, const struct oracle_rs_script *script)
 {
+	oracle_audio_buffers_set_hooks(source ? &rs_audio_hooks : NULL);
 	rs_watched = source;
 	if (script)
 		rs_script = *script;

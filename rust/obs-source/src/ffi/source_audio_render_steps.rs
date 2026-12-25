@@ -5,7 +5,8 @@
 //! without `EXPORT`, so the shim stays hidden (`rust-hidden.d`).
 //!
 //! Runs the safe core ([`crate::audio_render_steps`]) over the C-owned
-//! source: every field, `audio_buf_mutex`, the buffers, the input deques,
+//! source: `audio_buf_mutex`, `audio_ts` and the input deques are the Rust
+//! owner's (`obs-core`, `ffi::source_audio_buffers`); every other field, the buffers,
 //! the memsets, the peek and the memcpy, the plugin's `audio_render` and
 //! `audio_mix`, `obs_source_apply_audio_volume()` and
 //! `obs_source_output_audio()` are one access each through the adapters of
@@ -18,6 +19,10 @@
 //! No intentional differences from C.
 
 use core::ffi::c_void;
+use core::ptr::NonNull;
+
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
+use obs_util::ffi::deque::deque;
 
 use crate::audio_render_steps::{self, Host, MAX_AUDIO_MIXES};
 
@@ -50,13 +55,8 @@ unsafe extern "C" {
     fn obs_source_audio_render_steps_has_context_data(source: *const c_void) -> bool;
     fn obs_source_audio_render_steps_has_audio_mix(source: *const c_void) -> bool;
     fn obs_source_audio_render_steps_is_submix(source: *const c_void) -> bool;
-    fn obs_source_audio_render_steps_lock(source: *mut c_void);
-    fn obs_source_audio_render_steps_unlock(source: *mut c_void);
     fn obs_source_audio_render_steps_set_audio_pending(source: *mut c_void, pending: bool);
-    fn obs_source_audio_render_steps_audio_ts(source: *const c_void) -> u64;
-    fn obs_source_audio_render_steps_set_audio_ts(source: *mut c_void, ts: u64);
     fn obs_source_audio_render_steps_audio_mixers(source: *const c_void) -> u32;
-    fn obs_source_audio_render_steps_input_size(source: *const c_void) -> usize;
     fn obs_source_audio_render_steps_snapshot(
         source: *const c_void,
         mix: usize,
@@ -66,7 +66,12 @@ unsafe extern "C" {
     fn obs_source_audio_render_steps_mix_buf(source: *mut c_void, channel: usize) -> *mut f32;
     fn obs_source_audio_render_steps_clear_output(source: *mut c_void, mix: usize, bytes: usize);
     fn obs_source_audio_render_steps_clear_mix_buf(source: *mut c_void, bytes: usize);
-    fn obs_source_audio_render_steps_peek_input(source: *mut c_void, channel: usize, size: usize);
+    fn obs_source_audio_render_steps_peek_input(
+        source: *mut c_void,
+        input: *mut deque,
+        channel: usize,
+        size: usize,
+    );
     fn obs_source_audio_render_steps_copy_output(
         source: *mut c_void,
         mix: usize,
@@ -119,6 +124,7 @@ impl Host for Libobs {
     type Source = Source;
     type Mix = AudioMix;
     type Planes = AudioOutputData;
+    type Buffers<'a> = AudioBuffers;
 
     fn has_output_buffer(&self, source: Source) -> bool {
         // SAFETY: a live source.
@@ -140,33 +146,27 @@ impl Host for Libobs {
         // SAFETY: a live source.
         unsafe { obs_source_audio_render_steps_is_submix(source.0) }
     }
-    fn lock(&self, source: Source) {
-        // SAFETY: a live source.
-        unsafe { obs_source_audio_render_steps_lock(source.0) }
-    }
-    fn unlock(&self, source: Source) {
-        // SAFETY: a live source whose mutex this thread holds.
-        unsafe { obs_source_audio_render_steps_unlock(source.0) }
+    fn lock(&self, source: Source) -> AudioBuffers {
+        // SAFETY: a live, non-null source that outlives the value; no caller
+        // holds its audio_buf_mutex.
+        unsafe { AudioBuffers::lock(NonNull::new_unchecked(source.0)) }
     }
     fn set_audio_pending(&self, source: Source, pending: bool) {
         // SAFETY: a live source.
         unsafe { obs_source_audio_render_steps_set_audio_pending(source.0, pending) }
     }
-    fn audio_ts(&self, source: Source) -> u64 {
-        // SAFETY: a live source; audio_buf_mutex held.
-        unsafe { obs_source_audio_render_steps_audio_ts(source.0) }
+    fn audio_ts(&self, buffers: &AudioBuffers) -> u64 {
+        buffers.audio_ts()
     }
-    fn set_audio_ts(&self, source: Source, ts: u64) {
-        // SAFETY: a live source; audio_buf_mutex held.
-        unsafe { obs_source_audio_render_steps_set_audio_ts(source.0, ts) }
+    fn set_audio_ts(&self, buffers: &AudioBuffers, ts: u64) {
+        buffers.set_audio_ts(ts);
     }
     fn audio_mixers(&self, source: Source) -> u32 {
         // SAFETY: a live source; read without a lock, as in the C.
         unsafe { obs_source_audio_render_steps_audio_mixers(source.0) }
     }
-    fn input_size(&self, source: Source) -> usize {
-        // SAFETY: a live source; audio_buf_mutex held.
-        unsafe { obs_source_audio_render_steps_input_size(source.0) }
+    fn input_size(&self, buffers: &AudioBuffers) -> usize {
+        buffers.input_size(0)
     }
     fn new_mix(&self) -> AudioMix {
         AudioMix {
@@ -271,10 +271,17 @@ impl Host for Libobs {
             );
         }
     }
-    fn peek_input(&self, source: Source, channel: usize, size: usize) {
+    fn peek_input(&self, source: Source, buffers: &AudioBuffers, channel: usize, size: usize) {
         // SAFETY: a live source with its output buffers; the input holds at
         // least `size` bytes (the tick checked channel 0, as the C does).
-        unsafe { obs_source_audio_render_steps_peek_input(source.0, channel, size) }
+        unsafe {
+            obs_source_audio_render_steps_peek_input(
+                source.0,
+                buffers.input(channel),
+                channel,
+                size,
+            );
+        }
     }
     fn copy_output(&self, source: Source, mix: usize, channel: usize, size: usize) {
         // SAFETY: a live source with its output buffers; the C's count.

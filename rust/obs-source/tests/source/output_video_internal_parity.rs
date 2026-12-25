@@ -14,7 +14,9 @@
 //! No intentional differences or exclusions.
 use core::ffi::{c_char, c_int, c_void};
 use core::mem::MaybeUninit;
+use core::ptr::NonNull;
 use core::sync::atomic::{AtomicU64, Ordering};
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
 use obs_source::ffi::async_frames::{AsyncFrames, Fields, Frame, Source};
 use obs_source::ffi::source_output_video_internal::obs_source_output_video_internal as rust_output;
 use obs_util::ffi::base::{base_get_log_handler, base_set_log_handler};
@@ -61,10 +63,7 @@ unsafe extern "C" {
     fn oracle_ovi_refs(refs: *mut i64, max: usize) -> usize;
     fn obs_source_async_frames_lock(source: *mut c_void, out: *mut Fields);
     fn obs_source_async_frames_unlock(source: *mut c_void);
-    fn obs_source_output_internal_lock_audio_buf(source: *mut c_void);
     fn obs_source_output_internal_frame_timestamp(frame: *const c_void) -> u64;
-    fn obs_source_output_internal_set_last_output_frame_ts(source: *mut c_void, timestamp: u64);
-    fn obs_source_output_internal_unlock_audio_buf(source: *mut c_void);
     fn obs_source_output_internal_set_async_active(source: *mut c_void, active: bool);
     fn obs_source_output_internal_mark_stale(source: *mut c_void);
     fn obs_source_output_internal_last_frame_ts_ptr(source: *mut c_void) -> *mut u64;
@@ -376,18 +375,19 @@ fn mutant_output(mutant: Mutant, source: *mut c_void, frame: *const c_void) {
     // SAFETY: a live source and NULL or live frame from the oracle; the
     // adapters pair as the export pairs them.
     unsafe {
-        obs_source_output_internal_lock_audio_buf(source);
+        let live = NonNull::new_unchecked(source);
+        let buffers = AudioBuffers::lock(live);
         let ts = if frame.is_null() {
             0
         } else {
             obs_source_output_internal_frame_timestamp(frame)
         };
         if matches!(mutant, Mutant::TimestampOutsideLock) {
-            obs_source_output_internal_unlock_audio_buf(source);
-            obs_source_output_internal_set_last_output_frame_ts(source, ts);
+            drop(buffers);
+            AudioBuffers::held(live).set_last_output_frame_ts(ts);
         } else {
-            obs_source_output_internal_set_last_output_frame_ts(source, ts);
-            obs_source_output_internal_unlock_audio_buf(source);
+            buffers.set_last_output_frame_ts(ts);
+            drop(buffers);
         }
         if frame.is_null() {
             lock_async(source);

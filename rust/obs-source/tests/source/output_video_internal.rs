@@ -140,25 +140,40 @@ impl Model {
     }
 }
 
+/// `audio_buf_mutex`, held.
+struct AudioLocked<'a>(&'a Model);
+
+impl Drop for AudioLocked<'_> {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert!(self.0.audio_locked());
+            self.0.0.borrow_mut().audio_buf_locked = false;
+            self.0.push(Event::UnlockAudioBuf);
+        }
+    }
+}
+
 impl Host for Model {
     type Source = ();
     type Frame = u64;
     type Cached = u32;
     type Guard<'a> = Locked<'a>;
+    type Buffers<'a> = AudioLocked<'a>;
     fn null_source(&self, func: &'static CStr) {
         assert!(self.settled());
         self.push(Event::NullSource(func));
     }
-    fn lock_audio_buf(&self, (): ()) {
+    fn lock_audio_buf(&self, (): ()) -> AudioLocked<'_> {
         assert!(self.settled(), "audio_buf_mutex is taken alone (#3747)");
         self.0.borrow_mut().audio_buf_locked = true;
         self.push(Event::LockAudioBuf);
+        AudioLocked(self)
     }
     fn frame_timestamp(&self, frame: u64) -> u64 {
         self.push(Event::FrameTimestamp);
         frame
     }
-    fn set_last_output_frame_ts(&self, (): (), timestamp: u64) {
+    fn set_last_output_frame_ts(&self, _: &AudioLocked<'_>, timestamp: u64) {
         assert!(
             self.audio_locked(),
             "last_output_frame_ts under audio_buf_mutex"
@@ -166,11 +181,6 @@ impl Host for Model {
         assert!(!self.async_locked());
         self.0.borrow_mut().last_output_frame_ts = timestamp;
         self.push(Event::SetLastOutputFrameTs(timestamp));
-    }
-    fn unlock_audio_buf(&self, (): ()) {
-        assert!(self.audio_locked());
-        self.0.borrow_mut().audio_buf_locked = false;
-        self.push(Event::UnlockAudioBuf);
     }
     fn lock_async(&self, (): ()) -> Locked<'_> {
         assert!(self.settled());

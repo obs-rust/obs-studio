@@ -6,13 +6,17 @@
 //! [`Seam`], which implements its `Source` over
 //! `libobs/obs-source-audio-settings-seam.h`, still C in
 //! `libobs.core-source`: one seam call per method. `struct obs_source` is
-//! never mirrored, and the fields stay in C, so ThreadSanitizer keeps seeing
-//! their reads and writes. The locking is the C's: no signal goes out with a
+//! never mirrored. Except for `sync_offset`
+//! (`obs_core::ffi::source_audio_buffers`), the fields are read and written in
+//! C, so ThreadSanitizer sees that. The locking is the C's: no signal goes out with a
 //! lock held.
 //!
 //! `enum obs_monitoring_type` crosses as `int`, as libobs passes it (checked
 //! in `obs-source-audio-settings-seam.c.h`).
 
+use std::ptr::NonNull;
+
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr;
 
@@ -25,15 +29,11 @@ unsafe extern "C" {
     fn obs_source_audio_settings_seam_warn(message: *const c_char);
     fn obs_source_audio_settings_seam_is_private(source: *const c_void) -> bool;
 
-    fn obs_source_audio_settings_seam_lock_audio_buf(source: *const c_void);
-    fn obs_source_audio_settings_seam_unlock_audio_buf(source: *const c_void);
     fn obs_source_audio_settings_seam_lock_actions(source: *const c_void);
     fn obs_source_audio_settings_seam_unlock_actions(source: *const c_void);
 
     fn obs_source_audio_settings_seam_get_user_volume(source: *const c_void) -> f32;
     fn obs_source_audio_settings_seam_set_user_volume(source: *mut c_void, value: f32);
-    fn obs_source_audio_settings_seam_get_sync_offset(source: *const c_void) -> i64;
-    fn obs_source_audio_settings_seam_set_sync_offset(source: *mut c_void, value: i64);
     fn obs_source_audio_settings_seam_get_balance(source: *const c_void) -> f32;
     fn obs_source_audio_settings_seam_set_balance(source: *mut c_void, value: f32);
     fn obs_source_audio_settings_seam_set_monitoring_type(source: *mut c_void, value: c_int);
@@ -81,6 +81,8 @@ pub struct Seam(*mut c_void);
 // SAFETY (every method): `self.0` is the live source the C caller passed, and
 // each call is the one seam function that names it.
 impl Source for Seam {
+    type Buffers<'a> = AudioBuffers;
+
     fn valid(source: Option<&Self>, func: &'static CStr) -> bool {
         let ptr = source.map_or(ptr::null(), |s| s.0.cast_const());
         // SAFETY: NULL or the caller's live source, and a static name.
@@ -98,13 +100,10 @@ impl Source for Seam {
         // SAFETY: see the impl.
         unsafe { obs_source_audio_settings_seam_is_private(self.0) }
     }
-    fn lock_audio_buf(&self) {
-        // SAFETY: see the impl.
-        unsafe { obs_source_audio_settings_seam_lock_audio_buf(self.0) }
-    }
-    fn unlock_audio_buf(&self) {
-        // SAFETY: see the impl; the core locked it.
-        unsafe { obs_source_audio_settings_seam_unlock_audio_buf(self.0) }
+    fn lock_audio_buf(&self) -> AudioBuffers {
+        // SAFETY: a live, non-null source that outlives the value; no caller
+        // holds its audio_buf_mutex.
+        unsafe { AudioBuffers::lock(NonNull::new_unchecked(self.0)) }
     }
     fn lock_actions(&self) {
         // SAFETY: see the impl.
@@ -114,31 +113,29 @@ impl Source for Seam {
         // SAFETY: see the impl; the core locked it.
         unsafe { obs_source_audio_settings_seam_unlock_actions(self.0) }
     }
-    fn user_volume(&self) -> f32 {
+    fn user_volume(&self, _: &AudioBuffers) -> f32 {
         // SAFETY: see the impl; the core holds audio_buf_mutex.
         unsafe { obs_source_audio_settings_seam_get_user_volume(self.0) }
     }
-    fn set_user_volume(&self, value: f32) {
+    fn set_user_volume(&self, _: &AudioBuffers, value: f32) {
         // SAFETY: see the impl; the core holds audio_buf_mutex.
         unsafe { obs_source_audio_settings_seam_set_user_volume(self.0, value) }
     }
-    fn sync_offset(&self) -> i64 {
-        // SAFETY: see the impl; the core holds audio_buf_mutex.
-        unsafe { obs_source_audio_settings_seam_get_sync_offset(self.0) }
+    fn sync_offset(&self, buffers: &AudioBuffers) -> i64 {
+        buffers.sync_offset()
     }
-    fn set_sync_offset(&self, value: i64) {
-        // SAFETY: see the impl; the core holds audio_buf_mutex.
-        unsafe { obs_source_audio_settings_seam_set_sync_offset(self.0, value) }
+    fn set_sync_offset(&self, buffers: &AudioBuffers, value: i64) {
+        buffers.set_sync_offset(value);
     }
-    fn balance(&self) -> f32 {
+    fn balance(&self, _: &AudioBuffers) -> f32 {
         // SAFETY: see the impl; the core holds audio_buf_mutex.
         unsafe { obs_source_audio_settings_seam_get_balance(self.0) }
     }
-    fn set_balance(&self, value: f32) {
+    fn set_balance(&self, _: &AudioBuffers, value: f32) {
         // SAFETY: see the impl; the core holds audio_buf_mutex.
         unsafe { obs_source_audio_settings_seam_set_balance(self.0, value) }
     }
-    fn set_monitoring_type(&self, value: i32) {
+    fn set_monitoring_type(&self, _: &AudioBuffers, value: i32) {
         // SAFETY: see the impl; the core holds audio_buf_mutex.
         unsafe { obs_source_audio_settings_seam_set_monitoring_type(self.0, value) }
     }

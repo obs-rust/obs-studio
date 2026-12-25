@@ -20,6 +20,10 @@
 //! proptest. Thirteen mutants, built on the same adapters and the same safe core, must not
 //! match. No intentional differences or exclusions.
 use core::ffi::c_void;
+use core::mem::ManuallyDrop;
+use core::ptr::NonNull;
+
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
 use obs_source::async_update::{self, Host};
 use obs_source::conversion_plan::{gs_color_format as gs, video_format as vf};
 use obs_source::ffi::async_frames::{AsyncFrames, Source};
@@ -120,11 +124,7 @@ unsafe extern "C" {
     fn obs_source_async_update_timestamp(frame: *const c_void) -> u64;
     fn obs_source_async_update_decoupled(source: *const c_void) -> bool;
     fn obs_source_async_update_unbuffered(source: *const c_void) -> bool;
-    fn obs_source_async_update_lock_audio(source: *mut c_void);
-    fn obs_source_async_update_unlock_audio(source: *mut c_void);
     fn obs_source_async_update_frame_time() -> u64;
-    fn obs_source_async_update_set_timing_adjust(source: *mut c_void, adjust: u64);
-    fn obs_source_async_update_set_timing_set(source: *mut c_void, set: bool);
     fn obs_source_async_update_update_texture(source: *const c_void) -> bool;
     fn obs_source_async_update_set_update_texture(source: *mut c_void, update: bool);
     fn obs_source_async_update_fit_textures(source: *mut c_void, frame: *const c_void) -> bool;
@@ -205,6 +205,39 @@ impl MutantHost {
     }
 }
 
+/// `audio_buf_mutex`, taken unless the mutant leaves it out.
+struct MaybeLocked {
+    buffers: ManuallyDrop<AudioBuffers>,
+    locked: bool,
+}
+
+impl MaybeLocked {
+    /// # Safety
+    /// A live, non-null source whose mutex this thread does not hold.
+    unsafe fn new(source: *mut c_void, locked: bool) -> Self {
+        let source = NonNull::new(source).unwrap();
+        // SAFETY: the caller's; without the lock, only this thread uses the
+        // oracle's source.
+        let buffers = unsafe {
+            if locked {
+                ManuallyDrop::new(AudioBuffers::lock(source))
+            } else {
+                AudioBuffers::held(source)
+            }
+        };
+        Self { buffers, locked }
+    }
+}
+
+impl Drop for MaybeLocked {
+    fn drop(&mut self) {
+        if self.locked {
+            // SAFETY: locked in `new`, and dropped only here.
+            unsafe { ManuallyDrop::drop(&mut self.buffers) }
+        }
+    }
+}
+
 // SAFETY (every call): the oracle's live source, its frames and textures,
 // called as the core calls the production host.
 impl Host for MutantHost {
@@ -217,6 +250,7 @@ impl Host for MutantHost {
         }
         unsafe { Source::new(s.0) }.map(AsyncFrames::lock)
     }
+    type Buffers<'a> = MaybeLocked;
     fn async_rendered(&self, s: Src) -> bool {
         if self.is(Mutant::DecoupledFirst) {
             self.decoupled
@@ -285,24 +319,17 @@ impl Host for MutantHost {
         }
         unsafe { obs_source_async_update_unbuffered(s.0) }
     }
-    fn lock_audio(&self, s: Src) {
-        if !self.is(Mutant::ReanchorUnlocked) {
-            unsafe { obs_source_async_update_lock_audio(s.0) }
-        }
-    }
-    fn unlock_audio(&self, s: Src) {
-        if !self.is(Mutant::ReanchorUnlocked) {
-            unsafe { obs_source_async_update_unlock_audio(s.0) }
-        }
+    fn lock_audio(&self, s: Src) -> MaybeLocked {
+        unsafe { MaybeLocked::new(s.0, !self.is(Mutant::ReanchorUnlocked)) }
     }
     fn frame_time(&self) -> u64 {
         unsafe { obs_source_async_update_frame_time() }
     }
-    fn set_timing_adjust(&self, s: Src, adjust: u64) {
-        unsafe { obs_source_async_update_set_timing_adjust(s.0, adjust) }
+    fn set_timing_adjust(&self, held: &MaybeLocked, adjust: u64) {
+        held.buffers.set_timing_adjust(adjust);
     }
-    fn set_timing_set(&self, s: Src, set: bool) {
-        unsafe { obs_source_async_update_set_timing_set(s.0, set) }
+    fn set_timing_set(&self, held: &MaybeLocked, set: bool) {
+        held.buffers.set_timing_set(set);
     }
     fn async_update_texture(&self, s: Src) -> bool {
         unsafe { obs_source_async_update_update_texture(s.0) }

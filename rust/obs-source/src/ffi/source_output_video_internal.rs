@@ -4,7 +4,8 @@
 //! every `obs_source_output_video*()` entry ends in.
 //!
 //! Runs the safe core ([`crate::output_video_internal`]) over the C-owned
-//! source and frame. The two mutexes, the field writes, the atomics, the
+//! source and frame. `audio_buf_mutex` and `last_output_frame_ts` are the
+//! owner's (`obs-core`, `ffi::source_audio_buffers`); the other field writes, the atomics, the
 //! profiler call, `cache_video()`, `free_async_cache()`, the reference
 //! drop, `obs_source_frame_destroy()` and the `async_frames` push are the
 //! adapters of `obs-source-output-video-internal-fields.c.h`, each the line
@@ -17,16 +18,16 @@
 //! monitors read the field with no lock.
 
 use core::ffi::{CStr, c_char, c_int, c_long, c_void};
+use core::ptr::NonNull;
 use core::sync::atomic::{AtomicU64, Ordering};
+
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
 
 use super::async_frames::{AsyncFrames, Frame, Source};
 use crate::output_video_internal::{self, Host};
 
 unsafe extern "C" {
-    fn obs_source_output_internal_lock_audio_buf(source: *mut c_void);
     fn obs_source_output_internal_frame_timestamp(frame: *const c_void) -> u64;
-    fn obs_source_output_internal_set_last_output_frame_ts(source: *mut c_void, timestamp: u64);
-    fn obs_source_output_internal_unlock_audio_buf(source: *mut c_void);
     fn obs_source_output_internal_set_async_active(source: *mut c_void, active: bool);
     fn obs_source_output_internal_mark_stale(source: *mut c_void);
     fn obs_source_output_internal_last_frame_ts_ptr(source: *mut c_void) -> *mut u64;
@@ -54,6 +55,7 @@ impl Host for Libobs {
     type Frame = *const c_void;
     type Cached = Frame;
     type Guard<'a> = AsyncFrames;
+    type Buffers<'a> = AudioBuffers;
     fn null_source(&self, func: &'static CStr) {
         // SAFETY: static strings match the two %s arguments of the format.
         unsafe {
@@ -65,21 +67,17 @@ impl Host for Libobs {
             );
         }
     }
-    fn lock_audio_buf(&self, source: Source) {
-        // SAFETY: a live, non-null source.
-        unsafe { obs_source_output_internal_lock_audio_buf(source.as_ptr()) }
+    fn lock_audio_buf(&self, source: Source) -> AudioBuffers {
+        // SAFETY: a live, non-null source that outlives the value; no caller
+        // holds its audio_buf_mutex.
+        unsafe { AudioBuffers::lock(NonNull::new_unchecked(source.as_ptr())) }
     }
     fn frame_timestamp(&self, frame: *const c_void) -> u64 {
         // SAFETY: a live, non-null frame.
         unsafe { obs_source_output_internal_frame_timestamp(frame) }
     }
-    fn set_last_output_frame_ts(&self, source: Source, timestamp: u64) {
-        // SAFETY: a live source with its audio_buf_mutex held.
-        unsafe { obs_source_output_internal_set_last_output_frame_ts(source.as_ptr(), timestamp) }
-    }
-    fn unlock_audio_buf(&self, source: Source) {
-        // SAFETY: a live source whose audio_buf_mutex this call locked.
-        unsafe { obs_source_output_internal_unlock_audio_buf(source.as_ptr()) }
+    fn set_last_output_frame_ts(&self, buffers: &AudioBuffers, timestamp: u64) {
+        buffers.set_last_output_frame_ts(timestamp);
     }
     fn lock_async(&self, source: Source) -> AsyncFrames {
         AsyncFrames::lock(source)

@@ -1839,9 +1839,6 @@ const uint64_t *obs_source_async_last_ts_field(const obs_source_t *source);
 
 /* Private operations for the Rust async-decoupling core; source is live and non-NULL. */
 void obs_source_async_decoupled_store(obs_source_t *source, bool value);
-void obs_source_async_decoupled_lock(obs_source_t *source);
-void obs_source_async_decoupled_invalidate(obs_source_t *source);
-void obs_source_async_decoupled_unlock(obs_source_t *source);
 
 /* Borrowed addresses only; source must be non-NULL and live. No ownership or
  * synchronization changes, and each getter reads only its requested field.
@@ -2139,12 +2136,10 @@ extern void obs_source_preloaded_video_leave_graphics(void);
 extern void obs_source_preloaded_video_lock_async(obs_source_t *source);
 extern uint64_t obs_source_preloaded_video_last_frame_ts(const obs_source_t *source);
 extern void obs_source_preloaded_video_unlock_async(obs_source_t *source);
-extern void obs_source_preloaded_video_lock_audio(obs_source_t *source);
 extern bool obs_source_preloaded_video_monitor_only(const obs_source_t *source);
 extern uint64_t obs_source_preloaded_video_now(void);
 extern void obs_source_preloaded_video_reset_timing(obs_source_t *source, uint64_t timestamp, uint64_t os_time);
 extern void obs_source_preloaded_video_reset_data(obs_source_t *source, uint64_t os_time);
-extern void obs_source_preloaded_video_unlock_audio(obs_source_t *source);
 
 /* obs-source-async-filter.c.h (#5917), for obs_source_output_audio(), with
  * filter_mutex held */
