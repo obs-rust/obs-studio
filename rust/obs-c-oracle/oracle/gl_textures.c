@@ -35,6 +35,7 @@ void blog(int level, const char *format, ...);
 #define gs_texture_get_color_format GLN(texture_get_color_format)
 #define gs_cubetexture_get_color_format GLN(cubetexture_get_color_format)
 #define gs_cubetexture_get_size GLN(cubetexture_get_size)
+#define device_forget_texture GLN(forget_texture)
 #define device_get_texture_type GLN(get_texture_type)
 #define gs_texture_is_rect GLN(texture_is_rect)
 #define gs_texture_get_obj GLN(texture_get_obj)
