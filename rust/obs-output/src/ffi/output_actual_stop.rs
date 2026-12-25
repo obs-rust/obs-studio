@@ -6,6 +6,7 @@
 //! are [`super::output_threads`]'s.
 use super::output_threads;
 use crate::output_actual_stop::{Output, actual_stop, finish_reconnect, shutdown_stop};
+use crate::output_threads::Reconnect;
 use ::core::ffi::c_void;
 
 unsafe extern "C" {
@@ -127,12 +128,12 @@ impl Output for Live {
             answers.ask(in_progress);
         }
     }
-    fn settle(&mut self, ending: bool, stopping: bool) -> bool {
+    fn settle(&mut self, was_reconnecting: bool, ending: bool, stopping: bool) -> bool {
         // SAFETY: as in stopping().
         match unsafe { output_threads::answers(self.0) } {
             // Read again, now that the end thread cannot pass unseen.
-            Some(answers) => answers.settle(|| ending && self.active()),
-            None => stopping && !ending,
+            Some(answers) => answers.settle(was_reconnecting, || ending && self.active()),
+            None => was_reconnecting && stopping && !ending,
         }
     }
     fn end_data_capture(&mut self) {
@@ -175,6 +176,29 @@ impl Output for Live {
         // SAFETY: as in stopping(); the adapter joins the end-capture thread
         // only when it is still joinable.
         unsafe { obs_output_actual_stop_entry_join_end_data_capture(self.0) }
+    }
+}
+
+/// Marks an output whose connection dropped as reconnecting, with `begin`, and
+/// returns true; or finds that it was told to stop, and sends the "stop" that
+/// is missing, if nobody else will (#7880).
+///
+/// # Safety
+/// `output` is live and not NULL.
+pub(crate) unsafe fn begin_reconnect(output: *mut c_void, begin: impl FnOnce()) -> bool {
+    // SAFETY: the caller's.
+    let Some(answers) = (unsafe { output_threads::answers(output) }) else {
+        begin();
+        return true;
+    };
+    match answers.reconnect(begin, || Live(output).active()) {
+        Reconnect::Begun => true,
+        Reconnect::Refused { finish } => {
+            if finish {
+                finish_reconnect(&mut Live(output));
+            }
+            false
+        }
     }
 }
 

@@ -101,14 +101,15 @@ pub trait Output {
     /// No C counterpart: a stop begins, `in_progress` when another one has not
     /// ended (#7927).
     fn ask(&mut self, in_progress: bool);
-    /// The stop of an output that waited to reconnect is to be finished: true
-    /// when this stop does it, false when the plugin or the end-capture thread
-    /// does (#7927). `ending` is `active(output)` and `stopping` is
+    /// The stop is over but for its "stop", which this one sends when true;
+    /// false when the plugin or the end-capture thread does, or none is
+    /// missing (#7927). `ending` is `active(output)` and `stopping` is
     /// `stopping(output)`, as the plugin's stop left them; the C asks
-    /// `stopping && !ending`. An end thread that finished before this stop
-    /// looked signalled the event, so `stopping` alone cannot tell that the
-    /// stop was answered.
-    fn settle(&mut self, ending: bool, stopping: bool) -> bool;
+    /// `was_reconnecting && stopping && !ending`. An end thread that finished
+    /// before this stop looked signalled the event, so `stopping` alone cannot
+    /// tell that the stop was answered. True as well for a reconnect that was
+    /// given up while this stop ran (#7880).
+    fn settle(&mut self, was_reconnecting: bool, ending: bool, stopping: bool) -> bool;
     /// `obs_output_end_data_capture(output)`.
     fn end_data_capture(&mut self);
     /// `os_event_signal(output->stopping_event)`.
@@ -295,10 +296,10 @@ fn stop_seen<O: Output>(output: &mut O, force: bool, ts: u64, was_stopping: bool
             output.end_data_capture();
         }
         // After that end, which is an answer.
-        if was_reconnecting && output.settle(active, stopping) {
+        if output.settle(was_reconnecting, active, stopping) {
             finish_reconnect(output);
         }
-    } else if reconnect_finish && output.settle(false, true) {
+    } else if output.settle(reconnect_finish, !reconnect_finish, true) {
         finish_reconnect(output);
     }
 

@@ -42,6 +42,8 @@ struct Model {
     /// The delay a reconnect attempt racing on the new thread stores as
     /// soon as the thread exists (#7014).
     racing_msec: Option<u32>,
+    /// A stop came since the start (#7880).
+    told_to_stop: bool,
     ops: Vec<Op>,
     stop_reads: usize,
 }
@@ -59,6 +61,7 @@ impl Model {
             create_ok: true,
             reconnecting: false,
             racing_msec: None,
+            told_to_stop: false,
             ops: Vec::new(),
             stop_reads: 0,
         }
@@ -111,8 +114,13 @@ impl ReconnectAttemptFields for Model {
     fn end_data_capture(&mut self) {
         self.ops.push(Op::EndDataCapture);
     }
-    fn reset_stop_event(&mut self) {
+    fn begin(&mut self) -> bool {
+        if self.told_to_stop {
+            return false;
+        }
+        self.set_reconnecting(true);
         self.ops.push(Op::ResetStopEvent);
+        true
     }
     fn start_thread(&mut self) -> bool {
         self.ops.push(Op::StartThread);
@@ -380,7 +388,7 @@ fn model_c(m: &mut Model, was: bool) {
     }
     if !was {
         m.set_reconnecting(true);
-        m.reset_stop_event();
+        m.ops.push(Op::ResetStopEvent);
     }
     if m.retries != 0 {
         let d = obs_output::output_reconnect::next_delay(m.cur_msec, m.retry_exp);
@@ -430,4 +438,22 @@ proptest! {
         model_c(&mut want, was);
         prop_assert_eq!(run(start, was), want);
     }
+}
+
+/// #7880: an output that was told to stop is not reconnected; an attempt that
+/// runs already looks at the stop event instead.
+#[test]
+fn a_stop_before_the_first_attempt_gives_it_up() {
+    let mut m = Model::new();
+    m.told_to_stop = true;
+    // An active delay marked it before the capture ended.
+    m.reconnecting = true;
+    let m = run(m, false);
+    assert!(!m.reconnecting);
+    assert!(!m.ops.contains(&Op::StartThread));
+    assert!(!m.ops.iter().any(|op| matches!(op, Op::SignalReconnect(_))));
+
+    let mut m = Model::new();
+    m.told_to_stop = true;
+    assert!(run(m, true).ops.contains(&Op::StartThread));
 }

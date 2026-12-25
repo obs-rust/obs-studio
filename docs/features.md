@@ -4152,6 +4152,10 @@ area.
   A plugin that answers late no longer causes a second "stop" signal. *All*,
   pending merge. Issue
   [#7927](https://github.com/obs-rust/obs-studio/issues/7927).
+- Stopping a stream at the very moment its connection drops now stops it.
+  Before, OBS could reconnect a few seconds later and go on streaming after
+  the stop. *All*, pending merge. Issue
+  [#7880](https://github.com/obs-rust/obs-studio/issues/7880).
 
 ### Security hardening
 

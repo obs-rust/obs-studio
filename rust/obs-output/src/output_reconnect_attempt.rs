@@ -19,6 +19,13 @@
 //!   and sends "reconnect", both with the delay read before it started: its
 //!   next attempt can grow the output's delay at any time (#7014).
 //!
+//! Intentional difference from the C (#7880): a first attempt of an output that
+//! was told to stop since its start is given up ([`begin`]): it clears
+//! `reconnecting` and starts no thread. The C reconnected, and the output
+//! started again after the stop.
+//!
+//! [`begin`]: ReconnectAttemptFields::begin
+//!
 //! Each step goes through [`ReconnectAttemptFields`] once, in the C's order.
 //! Nothing comes from outside OBS: the settings are the frontend's.
 
@@ -66,8 +73,10 @@ pub trait ReconnectAttemptFields {
     fn clear_delay_active(&mut self);
     /// `obs_output_end_data_capture(output)`.
     fn end_data_capture(&mut self);
-    /// `os_event_reset(output->reconnect_stop_event)`.
-    fn reset_stop_event(&mut self);
+    /// `os_atomic_set_bool(&output->reconnecting, true)`, then
+    /// `os_event_reset(output->reconnect_stop_event)`. False, with neither
+    /// done, when a stop came before (#7880); its "stop" is seen to.
+    fn begin(&mut self) -> bool;
     /// `pthread_create(&output->reconnect_thread, NULL, &reconnect_thread,
     /// output) == 0`, with `reconnect_thread_active` set before the thread
     /// exists (#6503) and clear again when it could not be created. The
@@ -108,9 +117,10 @@ pub fn output_reconnect<F: ReconnectAttemptFields + ?Sized>(
         return;
     }
 
-    if !was_reconnecting {
-        output.set_reconnecting(true);
-        output.reset_stop_event();
+    if !was_reconnecting && !output.begin() {
+        // An active delay set it before the capture ended (#5722).
+        output.set_reconnecting(false);
+        return;
     }
 
     if grows(retries) {

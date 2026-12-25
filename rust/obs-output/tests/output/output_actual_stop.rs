@@ -101,6 +101,9 @@ struct Model {
     /// What `ask()` and `settle()` were given.
     asked: Vec<bool>,
     settled: Vec<(bool, bool)>,
+    settles: usize,
+    /// A reconnect was given up while this stop ran (#7880).
+    dropped: bool,
     calls: Vec<Call>,
     /// `stop_running`: a stop holds the output.
     stop_running: bool,
@@ -162,6 +165,8 @@ impl Model {
             answered: false,
             asked: Vec::new(),
             settled: Vec::new(),
+            settles: 0,
+            dropped: false,
             calls: Vec::new(),
             stop_running: false,
             forced_pending: false,
@@ -333,7 +338,14 @@ impl Output for Model {
     fn ask(&mut self, in_progress: bool) {
         self.asked.push(in_progress);
     }
-    fn settle(&mut self, ending: bool, stopping: bool) -> bool {
+    fn settle(&mut self, was_reconnecting: bool, ending: bool, stopping: bool) -> bool {
+        self.settles += 1;
+        if self.dropped {
+            return true;
+        }
+        if !was_reconnecting {
+            return false;
+        }
         self.settled.push((ending, stopping));
         // The plugin that signalled the event answered.
         !ending && !self.answered && !self.plugin_signals_stopping
@@ -1238,4 +1250,23 @@ fn a_stop_beside_a_running_one_asks_for_the_same_answer() {
     o.reconnecting = true;
     actual_stop(&mut o, true, 1);
     assert_eq!(o.asked, [true]);
+}
+
+/// #7880: every stop that asks settles, once, whether or not it calls the
+/// plugin, and finishes a reconnect that was given up while it ran.
+#[test]
+fn every_stop_settles_once() {
+    for bits in 0..16 {
+        let [data, reconnecting, force, dropped] = [1, 2, 4, 8].map(|bit| bits & bit != 0);
+        let mut o = Model::new();
+        o.active = true;
+        o.data = data;
+        o.reconnecting = reconnecting;
+        o.dropped = dropped;
+        actual_stop(&mut o, force, 1);
+        assert_eq!((o.asked.len(), o.settles), (1, 1));
+        if dropped {
+            assert_eq!(o.stop_signals, [SUCCESS]);
+        }
+    }
 }

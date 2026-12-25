@@ -7,7 +7,7 @@
 //! stop, by the reaper or by the destroy, once; the destroy waits for all.
 //! The mirror records what the C fields would hold.
 use obs_output::output_threads::{
-    Answers, HandOver, Mirror, Reconnects, StopWord, Users, inside_any,
+    Answers, HandOver, Mirror, Reconnect, Reconnects, StopWord, Users, inside_any,
 };
 use obs_output::output_threads::{STOP_FORCED_PENDING, STOP_RUNNING};
 use obs_util::platform::CLongAtomic;
@@ -518,14 +518,14 @@ fn a_stop_is_answered_once_in_every_order() {
     // The capture ended before the stop looked: the stop answers.
     let answers = Answers::default();
     answers.ask(false);
-    assert!(answers.settle(|| false));
+    assert!(answers.settle(true, || false));
     assert!(!answers.take_owed());
     assert!(!answers.by_plugin());
 
     // It still ends: the end thread answers, and a late plugin does not.
     let answers = Answers::default();
     answers.ask(false);
-    assert!(!answers.settle(|| true));
+    assert!(!answers.settle(true, || true));
     assert!(answers.take_owed());
     assert!(!answers.take_owed());
     assert!(!answers.by_plugin());
@@ -533,7 +533,7 @@ fn a_stop_is_answered_once_in_every_order() {
     // The plugin comes before the end thread.
     let answers = Answers::default();
     answers.ask(false);
-    assert!(!answers.settle(|| true));
+    assert!(!answers.settle(true, || true));
     assert!(answers.by_plugin());
     assert!(!answers.take_owed());
 
@@ -541,7 +541,7 @@ fn a_stop_is_answered_once_in_every_order() {
     let answers = Answers::default();
     answers.ask(false);
     assert!(answers.by_plugin());
-    assert!(!answers.settle(|| panic!("nothing to look at")));
+    assert!(!answers.settle(true, || panic!("nothing to look at")));
     assert!(!answers.take_owed());
 }
 
@@ -557,13 +557,13 @@ fn an_end_without_a_stop_is_the_plugin_s() {
 fn a_stop_in_progress_keeps_its_answer_and_a_start_forgets_it() {
     let answers = Answers::default();
     answers.ask(false);
-    assert!(answers.settle(|| false));
+    assert!(answers.settle(true, || false));
     answers.ask(true);
-    assert!(!answers.settle(|| false));
+    assert!(!answers.settle(true, || false));
     assert!(!answers.by_plugin());
     // Another stop after that one ended.
     answers.ask(false);
-    assert!(answers.settle(|| false));
+    assert!(answers.settle(true, || false));
     answers.started();
     assert!(answers.by_plugin());
 }
@@ -582,7 +582,7 @@ fn a_racing_stop_and_end_thread_answer_once() {
                 answers.take_owed()
             })
         };
-        let stop = answers.settle(|| active.load(SeqCst));
+        let stop = answers.settle(true, || active.load(SeqCst));
         assert_ne!(stop, end.join().unwrap());
     }
 }
@@ -600,4 +600,69 @@ fn a_table_knows_its_own_attempt() {
     ));
     assert_eq!(rx.recv_timeout(LONG), Ok((true, false)));
     table.wait_all();
+}
+
+/// #7880: the reconnect begins only when no stop came, and otherwise the "stop"
+/// comes once, from whoever is last.
+#[test]
+fn a_reconnect_after_a_stop_is_refused() {
+    let never = || panic!("began after a stop");
+    let refused = |finish| Reconnect::Refused { finish };
+
+    let answers = Answers::default();
+    let mut begun = false;
+    let looked = answers.reconnect(|| begun = true, || panic!("nothing to look at"));
+    assert_eq!(looked, Reconnect::Begun);
+    assert!(begun);
+
+    // The stop still runs: it finishes, although it saw no reconnect.
+    let answers = Answers::default();
+    answers.ask(false);
+    assert_eq!(answers.reconnect(never, || false), refused(false));
+    assert!(answers.settle(false, || false));
+    assert!(!answers.by_plugin());
+
+    // It returned, and the capture has ended, or still ends.
+    let answers = Answers::default();
+    answers.ask(false);
+    assert!(!answers.settle(false, || true));
+    assert!(!answers.take_owed());
+    assert_eq!(answers.reconnect(never, || false), refused(true));
+    let answers = Answers::default();
+    answers.ask(false);
+    assert!(!answers.settle(false, || true));
+    assert_eq!(answers.reconnect(never, || true), refused(false));
+    assert!(answers.take_owed());
+
+    // The plugin answered it.
+    let answers = Answers::default();
+    answers.ask(false);
+    assert!(answers.by_plugin());
+    assert!(!answers.settle(false, || false));
+    assert_eq!(answers.reconnect(never, || false), refused(false));
+
+    // The next start may reconnect again.
+    answers.started();
+    assert_eq!(answers.reconnect(|| (), || false), Reconnect::Begun);
+}
+
+/// The reconnect races with a whole stop: the output is reconnecting for the
+/// stop to see, or one "stop" is sent.
+#[test]
+fn a_racing_reconnect_and_stop_miss_nothing() {
+    for _ in 0..2000 {
+        let answers = Arc::new(Answers::default());
+        let reconnecting = Arc::new(AtomicBool::new(false));
+        let drop = {
+            let (answers, reconnecting) = (Arc::clone(&answers), Arc::clone(&reconnecting));
+            thread::spawn(move || answers.reconnect(|| reconnecting.store(true, SeqCst), || false))
+        };
+        answers.ask(false);
+        let seen = reconnecting.load(SeqCst);
+        let by_stop = answers.settle(seen, || false);
+        match drop.join().unwrap() {
+            Reconnect::Begun => assert!(seen && by_stop),
+            Reconnect::Refused { finish } => assert!(!seen && (by_stop != finish)),
+        }
+    }
 }
