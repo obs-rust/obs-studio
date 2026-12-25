@@ -136,7 +136,6 @@ static int cl_source_index(const void *pointer)
 void *obs_canvas_lifecycle_alloc(void);
 void obs_canvas_lifecycle_free(void *canvas);
 void obs_canvas_lifecycle_set_flags(obs_canvas_t *canvas, uint32_t flags);
-uint32_t obs_canvas_lifecycle_flags(const obs_canvas_t *canvas);
 bool obs_canvas_lifecycle_context_init(obs_canvas_t *canvas, const char *name, const char *uuid, bool private);
 void obs_canvas_lifecycle_context_free(obs_canvas_t *canvas);
 bool obs_canvas_lifecycle_add_signals(obs_canvas_t *canvas);
@@ -214,11 +213,6 @@ void obs_canvas_lifecycle_free(void *canvas)
 void obs_canvas_lifecycle_set_flags(obs_canvas_t *canvas, uint32_t flags)
 {
 	canvas->flags = flags;
-}
-
-uint32_t obs_canvas_lifecycle_flags(const obs_canvas_t *canvas)
-{
-	return canvas->flags;
 }
 
 bool obs_canvas_lifecycle_context_init(obs_canvas_t *canvas, const char *name, const char *uuid, bool private)
@@ -1067,7 +1061,7 @@ bool oracle_cl_mutant_reset_signal_first(obs_canvas_t *canvas, struct obs_video_
 void *oracle_cl_mutant_save_key_order(obs_canvas_t *canvas);
 void *oracle_cl_mutant_save_key_order(obs_canvas_t *canvas)
 {
-	if (!obs_canvas_rules_saves(obs_canvas_lifecycle_flags(canvas)))
+	if (!obs_canvas_rules_saves(canvas->flags))
 		return NULL;
 	obs_data_t *data = obs_canvas_lifecycle_data_create();
 	if (!data)

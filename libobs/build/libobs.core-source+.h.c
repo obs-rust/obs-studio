@@ -9,7 +9,6 @@
 #include "libobs/obs-canvas-has-valid-video-info-fields.c.h"
 #include "libobs/obs-canvas-lifecycle-fields.c.h"
 #include "libobs/obs-canvas-readonly-fields.c.h"
-#include "libobs/obs-canvas-remove-fields.c.h"
 #include "libobs/obs-canvas-rename-source-fields.c.h"
 #include "libobs/obs-canvas-reset-video-fields.c.h"
 #include "libobs/obs-canvas-scene-fields.c.h"

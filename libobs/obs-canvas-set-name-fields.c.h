@@ -1,17 +1,11 @@
 #include "libobs/build/libobs.pch.h"
 
-uint32_t obs_canvas_rename_flags(const obs_canvas_t *canvas);
 const char *obs_canvas_rename_name(const obs_canvas_t *canvas);
 bool obs_canvas_rename_private(const obs_canvas_t *canvas);
 void obs_canvas_rename_set_private(obs_canvas_t *canvas, const char *name);
 void obs_canvas_rename_set_public(obs_canvas_t *canvas, const char *name);
 void obs_canvas_rename_local(obs_canvas_t *canvas, calldata_t *data);
 void obs_canvas_rename_global(obs_canvas_t *canvas, calldata_t *data);
-
-uint32_t obs_canvas_rename_flags(const obs_canvas_t *canvas)
-{
-	return canvas->flags;
-}
 
 const char *obs_canvas_rename_name(const obs_canvas_t *canvas)
 {

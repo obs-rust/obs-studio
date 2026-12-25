@@ -6,7 +6,6 @@
  * the scene enumerations stay C. The original is in obs-canvas-source-list.c.h
  * (group libobs.ported-canvas-source-list). */
 
-uint32_t obs_canvas_source_list_flags(const obs_canvas_t *canvas);
 bool obs_canvas_source_list_is_scene(const obs_source_t *source);
 void obs_canvas_source_list_get_ref(obs_source_t *source);
 bool obs_canvas_source_list_has_canvas(const obs_source_t *source);
@@ -28,11 +27,6 @@ obs_source_t *obs_canvas_source_list_item_source(const obs_sceneitem_t *item);
 void obs_canvas_source_list_remove_item(obs_sceneitem_t *item);
 void obs_canvas_source_list_release_canvas(obs_canvas_t *canvas);
 void obs_canvas_source_list_clear(obs_source_t *source);
-
-uint32_t obs_canvas_source_list_flags(const obs_canvas_t *canvas)
-{
-	return canvas->flags;
-}
 
 bool obs_canvas_source_list_is_scene(const obs_source_t *source)
 {

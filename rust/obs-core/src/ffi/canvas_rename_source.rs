@@ -17,7 +17,6 @@ unsafe extern "C" {
     fn obs_canvas_rename_source_set(source: *mut c_void, name: *const c_char, canvas: *mut c_void);
     fn obs_canvas_rename_source_local(source: *mut c_void, data: *mut calldata);
     fn obs_canvas_rename_source_on_canvas(canvas: *mut c_void, data: *mut calldata);
-    fn obs_canvas_rename_source_flags(canvas: *const c_void) -> u32;
     fn obs_canvas_rename_source_global(data: *mut calldata);
     fn obs_canvas_rename_source_release(canvas: *mut c_void);
 }
@@ -115,7 +114,7 @@ impl Host for Source {
     }
     fn flags(&self, canvas: Canvas) -> u32 {
         // SAFETY: this call holds the canvas reference.
-        unsafe { obs_canvas_rename_source_flags(canvas.0) }
+        unsafe { super::canvas_flags_getter::obs_canvas_get_flags(canvas.0) }
     }
     fn signal_global(&mut self, data: &mut calldata) {
         // SAFETY: the core handler and the payload live through the callbacks.
