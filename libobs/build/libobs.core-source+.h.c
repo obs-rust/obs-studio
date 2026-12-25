@@ -113,7 +113,7 @@
 #include "libobs/obs-source-async-update-fields.c.h"
 #include "libobs/obs-source-audio-active-fields.c.h"
 #include "libobs/obs-source-audio-active-setter-fields.c.h"
-#include "libobs/obs-source-audio-buffer-getters-fields.c.h"
+#include "libobs/obs-source-audio-buffers-fields.c.h"
 #include "libobs/obs-source-audio-capture-callback-fields.c.h"
 #include "libobs/obs-source-audio-hotkeys-fields.c.h"
 #include "libobs/obs-source-audio-input-path-seam.c.h"

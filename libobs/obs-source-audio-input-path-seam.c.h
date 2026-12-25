@@ -79,16 +79,6 @@ size_t obs_source_audio_input_path_seam_channels(void)
 	return audio_output_get_channels(obs->audio.audio);
 }
 
-void obs_source_audio_input_path_seam_lock_audio_buf(obs_source_t *source)
-{
-	pthread_mutex_lock(&source->audio_buf_mutex);
-}
-
-void obs_source_audio_input_path_seam_unlock_audio_buf(obs_source_t *source)
-{
-	pthread_mutex_unlock(&source->audio_buf_mutex);
-}
-
 void obs_source_audio_input_path_seam_lock_filter(obs_source_t *source)
 {
 	pthread_mutex_lock(&source->filter_mutex);
@@ -170,16 +160,6 @@ bool obs_source_audio_input_path_seam_get_audio_failed(const obs_source_t *sourc
 void obs_source_audio_input_path_seam_set_audio_failed(obs_source_t *source, bool value)
 {
 	source->audio_failed = value;
-}
-
-uint64_t obs_source_audio_input_path_seam_get_resample_offset(const obs_source_t *source)
-{
-	return source->resample_offset;
-}
-
-void obs_source_audio_input_path_seam_set_resample_offset(obs_source_t *source, uint64_t value)
-{
-	source->resample_offset = value;
 }
 
 size_t obs_source_audio_input_path_seam_get_audio_storage_size(const obs_source_t *source)

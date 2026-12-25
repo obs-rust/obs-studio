@@ -136,6 +136,7 @@ pub mod set_locale;
 pub mod set_output_source;
 pub mod set_video_levels;
 pub mod shutdown_detach;
+pub mod source_audio_buffers;
 pub mod source_load;
 pub mod source_profiler;
 pub mod source_profiler_procs;

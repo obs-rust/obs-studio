@@ -25,8 +25,9 @@
  * struct obs_source (obs-source-audio-input-path-seam.c).
  *
  * - One lock and one unlock per mutex, each a single pthread_mutex_*() call.
- * - One get and one set per field, each a single read or write. The caller
- *   holds audio_buf_mutex around resample_offset.
+ * - One get and one set per field, each a single read or write.
+ *   resample_offset is not here: it is one of the input buffers' fields, which
+ *   have a Rust owner (obs-source-audio-buffers-fields.c.h, #7708).
  * - One function per call into libobs. The samples stay in C: the resampler,
  *   the storage, the copy, the balance, the downmix and the filters.
  * - filter_async_audio() stays in obs-source.c.
@@ -44,8 +45,6 @@ size_t obs_source_audio_input_path_seam_planes(void);
 size_t obs_source_audio_input_path_seam_block_size(void);
 size_t obs_source_audio_input_path_seam_channels(void);
 
-void obs_source_audio_input_path_seam_lock_audio_buf(obs_source_t *source);
-void obs_source_audio_input_path_seam_unlock_audio_buf(obs_source_t *source);
 void obs_source_audio_input_path_seam_lock_filter(obs_source_t *source);
 void obs_source_audio_input_path_seam_unlock_filter(obs_source_t *source);
 void obs_source_audio_input_path_seam_lock_audio(obs_source_t *source);
@@ -63,8 +62,6 @@ void obs_source_audio_input_path_seam_set_last_async_compensation(obs_source_t *
 bool obs_source_audio_input_path_seam_get_async_compensation(const obs_source_t *source);
 bool obs_source_audio_input_path_seam_get_audio_failed(const obs_source_t *source);
 void obs_source_audio_input_path_seam_set_audio_failed(obs_source_t *source, bool value);
-uint64_t obs_source_audio_input_path_seam_get_resample_offset(const obs_source_t *source);
-void obs_source_audio_input_path_seam_set_resample_offset(obs_source_t *source, uint64_t value);
 size_t obs_source_audio_input_path_seam_get_audio_storage_size(const obs_source_t *source);
 void obs_source_audio_input_path_seam_set_audio_storage_size(obs_source_t *source, size_t value);
 void obs_source_audio_input_path_seam_set_data_frames(obs_source_t *source, uint32_t value);

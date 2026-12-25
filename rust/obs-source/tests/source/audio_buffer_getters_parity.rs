@@ -4,6 +4,8 @@
 //! or excluded inputs.
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::size_of;
+use core::ptr::NonNull;
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
 use obs_source::audio_buffer_getters::{MAX_AUDIO_CHANNELS, MAX_AUDIO_MIXES, Mix};
 use obs_source::ffi::source_audio_buffer_getters::{
     obs_source_get_audio_mix, obs_source_get_audio_timestamp,
@@ -49,7 +51,6 @@ unsafe extern "C" {
     fn oracle_source_audio_buffer_free(source: *mut c_void);
     fn oracle_source_audio_buffer_lock(source: *mut c_void);
     fn oracle_source_audio_buffer_unlock_with(source: *mut c_void, ts: u64);
-    fn obs_source_audio_ts_field(source: *const c_void) -> *const u64;
 }
 
 fn message(buffer: &[c_char; 256]) -> String {
@@ -163,7 +164,7 @@ unsafe extern "C" fn ts_unlocked(source: *const c_void) -> u64 {
         return unsafe { obs_source_get_audio_timestamp(source) };
     }
     // SAFETY: a live oracle source; the mutant reads without the mutex.
-    unsafe { obs_source_audio_ts_field(source).read() }
+    unsafe { AudioBuffers::held(NonNull::new_unchecked(source.cast_mut())) }.audio_ts()
 }
 unsafe extern "C" fn mix_drops_last(source: *const c_void, audio: *mut c_void) {
     let last = audio.cast::<Mix<*mut f32>>();

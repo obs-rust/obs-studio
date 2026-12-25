@@ -15,6 +15,7 @@
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr::{self, NonNull};
 
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
 use obs_source::audio_input::Format;
 use obs_source::audio_input_path::{self as core, Audio, MAX_PLANES, Planes, Resampled, Source};
 
@@ -58,8 +59,6 @@ unsafe extern "C" {
     fn obs_source_audio_input_path_seam_block_size() -> usize;
     fn obs_source_audio_input_path_seam_channels() -> usize;
 
-    fn obs_source_audio_input_path_seam_lock_audio_buf(source: *mut c_void);
-    fn obs_source_audio_input_path_seam_unlock_audio_buf(source: *mut c_void);
     fn obs_source_audio_input_path_seam_lock_filter(source: *mut c_void);
     fn obs_source_audio_input_path_seam_unlock_filter(source: *mut c_void);
     fn obs_source_audio_input_path_seam_lock_audio(source: *mut c_void);
@@ -79,8 +78,6 @@ unsafe extern "C" {
     fn obs_source_audio_input_path_seam_get_async_compensation(source: *const c_void) -> bool;
     fn obs_source_audio_input_path_seam_get_audio_failed(source: *const c_void) -> bool;
     fn obs_source_audio_input_path_seam_set_audio_failed(source: *mut c_void, value: bool);
-    fn obs_source_audio_input_path_seam_get_resample_offset(source: *const c_void) -> u64;
-    fn obs_source_audio_input_path_seam_set_resample_offset(source: *mut c_void, value: u64);
     fn obs_source_audio_input_path_seam_get_audio_storage_size(source: *const c_void) -> usize;
     fn obs_source_audio_input_path_seam_set_audio_storage_size(source: *mut c_void, value: usize);
     fn obs_source_audio_input_path_seam_set_data_frames(source: *mut c_void, value: u32);
@@ -179,14 +176,6 @@ impl Source for Seam {
         // SAFETY: as for `output_format`.
         unsafe { obs_source_audio_input_path_seam_channels() }
     }
-    fn lock_audio_buf(&self) {
-        // SAFETY: see the impl.
-        unsafe { obs_source_audio_input_path_seam_lock_audio_buf(self.0) }
-    }
-    fn unlock_audio_buf(&self) {
-        // SAFETY: see the impl; the core locked it.
-        unsafe { obs_source_audio_input_path_seam_unlock_audio_buf(self.0) }
-    }
     fn lock_filter(&self) {
         // SAFETY: see the impl.
         unsafe { obs_source_audio_input_path_seam_lock_filter(self.0) }
@@ -248,12 +237,12 @@ impl Source for Seam {
         unsafe { obs_source_audio_input_path_seam_set_audio_failed(self.0, value) }
     }
     fn resample_offset(&self) -> u64 {
-        // SAFETY: see the impl.
-        unsafe { obs_source_audio_input_path_seam_get_resample_offset(self.0) }
+        // SAFETY: a live source, not NULL; the core has no other value.
+        unsafe { AudioBuffers::lock(NonNull::new_unchecked(self.0)) }.resample_offset()
     }
     fn set_resample_offset(&self, value: u64) {
-        // SAFETY: see the impl.
-        unsafe { obs_source_audio_input_path_seam_set_resample_offset(self.0, value) }
+        // SAFETY: as above.
+        unsafe { AudioBuffers::lock(NonNull::new_unchecked(self.0)) }.set_resample_offset(value);
     }
     fn audio_storage_size(&self) -> usize {
         // SAFETY: see the impl.

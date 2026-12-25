@@ -197,14 +197,6 @@ impl Source for Fake {
         self.rec("channels");
         self.channels.get()
     }
-    fn lock_audio_buf(&self) {
-        assert!(!self.audio_buf.replace(true), "audio_buf_mutex twice");
-        self.rec("lock buf");
-    }
-    fn unlock_audio_buf(&self) {
-        assert!(self.audio_buf.replace(false), "audio_buf_mutex not locked");
-        self.rec("unlock buf");
-    }
     fn lock_filter(&self) {
         assert!(!self.filter.replace(true), "filter_mutex twice");
         self.rec("lock filter");
@@ -265,14 +257,18 @@ impl Source for Fake {
         self.failed.set(value);
     }
     fn resample_offset(&self) -> u64 {
-        assert!(self.audio_buf.get(), "resample_offset without the mutex");
+        assert!(!self.audio_buf.get(), "audio_buf_mutex locked twice");
+        self.rec("lock buf");
         self.rec("read offset");
+        self.rec("unlock buf");
         self.resample_offset.get()
     }
     fn set_resample_offset(&self, value: u64) {
-        assert!(self.audio_buf.get(), "resample_offset without the mutex");
+        assert!(!self.audio_buf.get(), "audio_buf_mutex locked twice");
+        self.rec("lock buf");
         self.rec(format!("offset={value}"));
         self.resample_offset.set(value);
+        self.rec("unlock buf");
     }
     fn audio_storage_size(&self) -> usize {
         self.storage.get()

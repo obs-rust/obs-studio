@@ -277,6 +277,7 @@ mod set_video_levels_parity;
 mod shutdown_detach;
 mod shutdown_detach_layout;
 mod shutdown_detach_parity;
+mod source_audio_buffers;
 mod source_load;
 mod source_load_parity;
 mod source_profiler;

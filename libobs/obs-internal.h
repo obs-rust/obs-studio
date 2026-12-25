@@ -2345,6 +2345,33 @@ extern bool obs_source_frame_wrappers_destroying(obs_source_t *source);
 extern void obs_source_frame_wrappers_output(obs_source_t *source, const struct obs_source_frame *frame);
 extern void obs_source_frame_wrappers_preload(obs_source_t *source, const struct obs_source_frame *frame);
 extern void obs_source_frame_wrappers_set(obs_source_t *source, const struct obs_source_frame *frame);
+/* Where the fields of a source's audio input buffers and their timing are in
+ * struct obs_source, for their Rust owner (obs-core,
+ * ffi/source_audio_buffers.rs, #7708; mirrored there). All of them are guarded
+ * by audio_buf_mutex; process_audio() also reads own_clock_compensation, which
+ * is atomic, without it. */
+struct obs_source_audio_buffers_offsets {
+	size_t input; /* audio_input_buf[MAX_AUDIO_CHANNELS] */
+	size_t last_input_size;
+	size_t audio_ts;
+	size_t timing_set;
+	size_t timing_adjust;
+	size_t next_audio_sys_ts_min;
+	size_t resample_offset;
+	size_t sync_offset;
+	size_t last_sync_offset;
+	size_t last_output_frame_ts;
+	size_t own_clock_timing_adjust;
+	size_t own_clock_timing_set;
+	size_t own_clock_compensation;
+	size_t own_clock_drift;
+};
+
+/* obs-source-audio-buffers-fields.c.h: used by the Rust owner only. */
+extern const struct obs_source_audio_buffers_offsets obs_source_audio_buffers_offsets;
+extern void obs_source_audio_buffers_lock(obs_source_t *source);
+extern void obs_source_audio_buffers_unlock(obs_source_t *source);
+
 /* The fields of a source's async frame queue and cache, by address, for their
  * Rust owner (obs-source, ffi/async_frames.rs, #7690; mirrored there). All
  * of them are guarded by async_mutex. */
