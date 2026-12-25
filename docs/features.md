@@ -2942,6 +2942,9 @@ area.
   merge. Issue
   [#7427](https://github.com/obs-rust/obs-studio/issues/7427), upstream
   [obsproject/obs-studio#14343](https://github.com/obsproject/obs-studio/issues/14343).
+- With OpenGL, the SDR on HDR filter could be added, but did nothing and had
+  no settings. *Linux, macOS*, pending merge. Issue
+  [#7815](https://github.com/obs-rust/obs-studio/issues/7815).
 
 ### Scenes and UI
 
