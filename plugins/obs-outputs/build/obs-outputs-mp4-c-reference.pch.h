@@ -16,3 +16,7 @@
 #include <assert.h>
 #include <stdarg.h>
 #include <string.h>
+
+/* outputs-mp4-queues-c-reference.c */
+#include <util/deque.h>
+#include <util/util_uint64.h>
