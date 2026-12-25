@@ -205,6 +205,10 @@ include(compiler_common)
 if(_host STREQUAL MACOS)
   # cmake/macos/compilerconfig.cmake: arm64 clang fuses multiply-add by default.
   add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-ffp-contract=off>")
+  # A PCH holds its headers' times and clang refuses it when they differ. ccache
+  # can return one from another checkout (#7823), so leave the times out. Clang
+  # then does not check them: Ninja and ccache rebuild a PCH when a header changes.
+  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:SHELL:-Xclang -fno-pch-timestamp>")
   # cmake/macos/xcode.cmake hides every symbol by default (Xcode's GCC_SYMBOLS_PRIVATE_EXTERN);
   # CMake's C/C++ presets above do not reach the Objective-C sources, which then leak
   # obs_host_* and friends into the exports the Cargo-native core is compared against.

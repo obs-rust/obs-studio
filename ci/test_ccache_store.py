@@ -153,6 +153,10 @@ class RealCcacheTest(unittest.TestCase):
         self.assertRegex(log, r"cache_(hit|miss)")
         return "cache_miss" not in log
 
+    def objects(self) -> list[Path]:
+        # Without the host's read-only mount ccache still updates its counters.
+        return sorted(p for p in self.store.rglob("*") if p.is_file() and p.name not in ("stats", "CACHEDIR.TAG"))
+
     def test_a_second_job_hits_and_a_changed_compiler_flag_or_header_misses(self):
         self.assertFalse(self.compile())
         self.assertTrue(self.compile())
@@ -167,7 +171,7 @@ class RealCcacheTest(unittest.TestCase):
 
     def test_a_reader_hits_and_adds_nothing(self):
         self.assertFalse(self.compile())
-        before = sorted(p for p in self.store.rglob("*") if p.is_file())
+        before = self.objects()
         self.assertTrue(self.compile(readonly=True))
         folders = [self.store, *(p for p in self.store.rglob("*") if p.is_dir())]
         try:
@@ -178,7 +182,7 @@ class RealCcacheTest(unittest.TestCase):
         finally:
             for folder in folders:
                 folder.chmod(0o755)
-        self.assertEqual(sorted(p for p in self.store.rglob("*") if p.is_file()), before)
+        self.assertEqual(self.objects(), before)
 
 
 if __name__ == "__main__":

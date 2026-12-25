@@ -19,6 +19,7 @@ import time
 import tempfile
 from pathlib import Path
 
+import ccache_store
 import local_gate
 import macos_test_artifact
 import tier2_front_cache
@@ -218,8 +219,9 @@ def windows_toolchain(work: Path, target: str) -> Path:
     return path
 
 
-def cache_env(work: Path, tools: Path | None = None) -> dict[str, str]:
-    """Fresh per-pass cache: share identical support compiles, never link results."""
+def cache_env(work: Path, tools: Path | None = None, store: ccache_store.Store | None = None,
+              namespace: str = "") -> dict[str, str]:
+    """Share identical compiles, never link results: in the host's store, or in a fresh cache for this pass."""
     # Keep the launcher command stable for kept Ninja trees; only cached objects
     # and policy are ephemeral. The installer re-verifies its pinned binary.
     binary = tier2_front_cache.install(tools or work)
@@ -228,8 +230,78 @@ def cache_env(work: Path, tools: Path | None = None) -> dict[str, str]:
     env = {key: value for key, value in local_gate.soldr_env().items() if not key.startswith("CCACHE_")}
     env.update(CCACHE_CONFIGPATH=str(config), CCACHE_DIR=str(work / "objects"),
                CCACHE_MAXSIZE="512M", CCACHE_COMPILERCHECK="content",
+               CCACHE_TEMPDIR=str(work / "tmp"), CCACHE_STATSLOG=str(work / "stats.log"),
                CMAKE_C_COMPILER_LAUNCHER=str(binary), CMAKE_CXX_COMPILER_LAUNCHER=str(binary))
+    if store is not None:
+        env.update(CCACHE_DIR=str(store.directory), CCACHE_MAXSIZE=ccache_store.MAX_SIZE, CCACHE_NAMESPACE=namespace)
+        if store.readonly:
+            env["CCACHE_READONLY"] = "true"
     return env
+
+
+def compiler_driver(alias: str) -> Path:
+    """The compiler CMake gets for `alias` (cmake/common/soldr.cmake, windows_toolchain)."""
+    mode = ["--driver-mode", "cl"] if alias == "win-x64" else []
+    return Path(subprocess.run(["soldr", "cc", "--target", TRIPLES[alias], *mode, "--print-cc"], cwd=ROOT,
+                               stdout=subprocess.PIPE, text=True, check=True).stdout.strip())
+
+
+def permanent_store(alias: str) -> tuple[ccache_store.Store | None, str]:
+    """The host's compiler cache and this compiler's part of it, or (None, "")."""
+    directory = os.environ.get("OBS_CMOCKA_CCACHE_DIR", "").strip()
+    store = ccache_store.find(directory, os.environ)
+    if store is None:
+        print(f"Tier 2 {alias}: no compiler cache at {directory or 'OBS_CMOCKA_CCACHE_DIR'}; using one for this run only",
+              flush=True)
+        return None, ""
+    try:
+        namespace = ccache_store.namespace(compiler_driver(alias))
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"::warning::Tier 2 {alias}: cannot identify the compiler, so its objects stay in this run: {error}", flush=True)
+        return None, ""
+    print(f"Tier 2 {alias}: compiler cache {store.directory} ({'read-only' if store.readonly else 'writable'}, "
+          f"at most {ccache_store.MAX_SIZE}, {namespace})", flush=True)
+    return store, namespace
+
+
+# More workers than this gain nothing: the longest single step sets the end.
+MAX_JOBS = 16
+MEMORY_PER_JOB = 1024 ** 3
+
+
+def default_jobs() -> int:
+    """Ninja workers for this job's CPU and memory limits, not the host's."""
+    memory = local_gate.linux_memory_limit_bytes()
+    by_memory = max(1, memory // MEMORY_PER_JOB) if memory else MAX_JOBS
+    return min(MAX_JOBS, local_gate.cpu_limit(), by_memory)
+
+
+def step_times(log: Path, since_ns: int) -> list[str]:
+    """Compile, Rust and link time of one Ninja run, and its slowest steps, from .ninja_log."""
+    steps: dict[tuple[int, int, str], str] = {}
+    for line in log.read_text(encoding="utf-8").splitlines():
+        fields = line.split("\t")
+        # start ms, end ms, start time as ns, output, command hash; a kept tree has older runs too.
+        if len(fields) == 5 and int(fields[2]) >= since_ns:
+            steps.setdefault((int(fields[0]), int(fields[1]), fields[4]), fields[3])
+    kinds: dict[str, list[tuple[int, int]]] = {"compile": [], "Rust": [], "link and generate": []}
+    for (start, end, _), name in sorted(steps.items()):
+        compiled = name.endswith((".o", ".obj", ".pch"))
+        kinds["compile" if compiled else "Rust" if "cargo" in name or "/target/" in name else "link and generate"].append((start, end))
+    lines = []
+    for kind, spans in kinds.items():
+        # Time with at least one such step running; waits for another kind do not count.
+        wall = last = 0
+        for start, end in spans:
+            wall += max(0, end - max(start, last))
+            last = max(last, end)
+        if spans:
+            busy = sum(end - start for start, end in spans)
+            lines.append(f"{kind}: {len(spans)} steps in {wall / 1000:.0f} s ({busy / 1000:.0f} s summed)")
+    slowest = sorted(steps.items(), key=lambda step: step[0][0] - step[0][1])[:3]
+    if slowest:
+        lines.append("slowest: " + ", ".join(f"{name} {(key[1] - key[0]) / 1000:.0f} s" for key, name in slowest))
+    return lines
 
 
 def windows_plugin_targets(reply: Path) -> list[str]:
@@ -275,8 +347,15 @@ def build_targets(alias: str, work: Path, jobs: int, env: dict[str, str],
     print(f"Tier 2 {alias}: linking hybrid libobs and {len(targets) - 1} targets ({jobs} Ninja workers)", flush=True)
     # Only ordinary Wine can defer missing binaries to the runner. CTest
     # cannot detect a failed compile-only target in the combined build.
-    subprocess.run(["cmake", "--build", str(work), "--parallel", str(jobs), "--target", *targets,
-                    "--", "-k", "0"], cwd=ROOT, env=env, check=not wine_only)
+    started = time.time_ns()
+    try:
+        subprocess.run(["cmake", "--build", str(work), "--parallel", str(jobs), "--target", *targets,
+                        "--", "-k", "0"], cwd=ROOT, env=env, check=not wine_only)
+    finally:
+        log = work / ".ninja_log"
+        if log.is_file():
+            for line in step_times(log, started):
+                print(f"Tier 2 {alias} {line}", flush=True)
     if alias in MAC_ARCHES:
         verify_signed_images(work, arch=MAC_ARCHES[alias])
         record_registry(work, env)
@@ -284,21 +363,16 @@ def build_targets(alias: str, work: Path, jobs: int, env: dict[str, str],
 
 def link(alias: str, work: Path, jobs: int,
          all_tests: bool = False, include_link_checks: bool = False) -> None:
-    persist = os.environ.get("OBS_CMOCKA_CCACHE_DIR", "").strip()
-    if persist:
-        cache_root = Path(persist) / alias
-        cache_root.mkdir(parents=True, exist_ok=True)
-        env = cache_env(cache_root, work / "compiler-cache")
-        try:
-            _link(alias, work, jobs, env, all_tests, include_link_checks)
-        finally:
-            subprocess.run([env["CMAKE_C_COMPILER_LAUNCHER"], "--show-stats"], env=env, check=False)
-        return
+    store, namespace = permanent_store(alias)
     with tempfile.TemporaryDirectory(prefix="cmocka-link-cache-") as directory:
-        env = cache_env(Path(directory), work / "compiler-cache")
+        env = cache_env(Path(directory), work / "compiler-cache", store, namespace)
         try:
             _link(alias, work, jobs, env, all_tests, include_link_checks)
         finally:
+            # This run's calls; --show-stats adds up every job that used the store.
+            print(f"Tier 2 {alias} compiler cache, this run:", flush=True)
+            subprocess.run([env["CMAKE_C_COMPILER_LAUNCHER"], "--show-log-stats"], env=env, check=False)
+            print(f"Tier 2 {alias} compiler cache, in total:", flush=True)
             subprocess.run([env["CMAKE_C_COMPILER_LAUNCHER"], "--show-stats"], env=env, check=False)
 
 
@@ -368,7 +442,7 @@ def main() -> int:
     parser.add_argument("--all-tests", action="store_true", help="build every cmocka executable, not only the Rust fixtures")
     parser.add_argument("--include-link-checks", action="store_true",
                         help="also require the standalone Windows link inventory and a successful build")
-    parser.add_argument("--jobs", type=int, default=min(4, os.process_cpu_count() or 1))
+    parser.add_argument("--jobs", type=int, default=default_jobs())
     args = parser.parse_args()
     if args.include_link_checks and (not args.all_tests or args.alias != "win-x64"):
         parser.error("--include-link-checks requires --alias win-x64 --all-tests")

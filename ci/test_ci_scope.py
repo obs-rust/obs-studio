@@ -442,7 +442,7 @@ class CiScopeTest(unittest.TestCase):
         gate = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertIn("build-project", gate.split("  ci-gate:", 1)[1].split("    steps:", 1)[0])
         for event in ("pull_request", "merge_group"):
-            for path in ("libobs/obs.c.h", "ci/cmocka_link_check.py", "ci/tier2_front_cache.py"):
+            for path in ("libobs/obs.c.h", "ci/cmocka_link_check.py", "ci/tier2_front_cache.py", "ci/ccache_store.py"):
                 with self.subTest(event=event, path=path):
                     self.assertTrue(scope([path], event=event).cmocka_link)
 

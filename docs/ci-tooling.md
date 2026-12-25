@@ -363,11 +363,18 @@ that native MSVC LINK would reject (#5246). The check builds
 against real target cmocka and SDK libraries, never executes target programs,
 and saves `link-targets.json` in its build tree. It always refreshes the Rust
 archive through soldr so source-only edits cannot reuse the cross project's
-manifest-only custom-command result. Ninja uses the process CPU budget, capped at
-four workers. Each alias uses a fresh 512M ccache from the checksum-pinned
-`ci/tier2_front_cache.py` installer to share identical support-file compiles
-within that pass. No cache is uploaded, no relaxed policy is inherited, and
-the cache never stores link results. The matrix disables fail-fast so one failing alias cannot
+manifest-only custom-command result. Ninja uses the CPU and memory limits
+of the job's container, at most 16 workers. ccache comes from the checksum-pinned
+`ci/tier2_front_cache.py` installer. On a pool host that mounts
+`/opt/forge-cache/ccache` (forge-ci/gh-runner#1862), the mac-arm64 job keeps its
+objects there for later jobs of that host (`ci/ccache_store.py`, #7823): merge
+queue and master runs write, PR runs only read, and the limit is 20 GB. Each
+compiler has its own namespace, a digest of soldr's driver script and the clang
+behind it, because ccache sees only the script. Everywhere else a pass uses a
+fresh 512M cache, which only shares identical compiles within it. No cache is
+uploaded, no relaxed policy is inherited, and the cache never stores link
+results. The log ends with the compile time, the link time, the slowest steps
+and this run's cache hits. The matrix disables fail-fast so one failing alias cannot
 cancel the other. `ci/gate_jobs.py` requires each selected alias on fallback
 PRs and merge groups. Fully attested PRs defer both aliases to the merge queue.
 The jobs retain the 30-minute deadline and existing Linux heavy-pool routing.
