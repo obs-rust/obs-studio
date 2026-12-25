@@ -3055,6 +3055,9 @@ jobs:
   #     explicitly partitioned Darling-fallout CTests in ci/macos_execution_tiers.toml.
   #   Tier 3 (macos-26): nightly hosted Apple Silicon runner for arm64 Qt SDK,
   #     OBS_NATIVE_FIXTURES, libobs-metal Cargo-native, app startup, and ASan.
+  # The hosted fallback of tiers 1 and 2 is an Intel Mac: the bundles are x86_64,
+  # and an arm64 runner translates them with Rosetta, where a float compare
+  # sometimes takes the wrong branch (#7876, #7666).
   select-macos-darling:
     name: Select macOS Tier 1 Runner (Darling)
     needs: [check-event, ci-mode, rust-tests-macos-build, rust-tier2-macos-build]
@@ -3064,7 +3067,7 @@ jobs:
     permissions:
       id-token: write
     outputs:
-      runs-on: ${{ steps.select.outputs.runs-on || '"macos-26"' }}
+      runs-on: ${{ steps.select.outputs.runs-on || '"macos-26-intel"' }}
       pool: ${{ steps.select.outputs.pool || 'false' }}
     steps:
       - id: select
@@ -3073,7 +3076,7 @@ jobs:
           source: route
           labels: ${{ vars.FORGE_DARLING_LABELS }}
           onboarded-labels: ${{ vars.FORGE_DARLING_LABELS }}
-          fallback: macos-26
+          fallback: macos-26-intel
           lease-job: rust-tests-macos-darling
 
   select-macos-kvm:
@@ -3085,7 +3088,7 @@ jobs:
     permissions:
       id-token: write
     outputs:
-      runs-on: ${{ steps.select.outputs.runs-on || '"macos-26"' }}
+      runs-on: ${{ steps.select.outputs.runs-on || '"macos-26-intel"' }}
       pool: ${{ steps.select.outputs.pool || 'false' }}
     steps:
       - id: select
@@ -3094,14 +3097,15 @@ jobs:
           source: route
           labels: ${{ vars.FORGE_KVM_LABELS }}
           onboarded-labels: ${{ vars.FORGE_KVM_LABELS }}
-          fallback: macos-26
+          fallback: macos-26-intel
           lease-job: rust-tier2-macos-kvm
 
   rust-tests-macos-darling:
     # Tier 1 Darling consumer (TEST-006): runs Linux-built x86_64-apple-darwin
     # Rust tests and Tier 1 cmocka CTests directly on Dell Linux runners (zero
-    # hosted macos-26 acquisition; fails open to macos-26 if Dell pool is down).
-    timeout-minutes: 30
+    # hosted macOS acquisition; fails open to macos-26-intel if Dell pool is down).
+    # Rosetta runners needed up to 15 minutes; the Intel ones have slow cores (#3221).
+    timeout-minutes: 45
     name: macOS Tier 1 Tests 🐧 (Darling)
     if: ${{ always() && !cancelled() && needs.select-macos-darling.result == 'success' && (needs.rust-tests-macos-build.result == 'success' || needs.rust-tier2-macos-build.result == 'success') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.ci-mode.outputs.skip_rust-tests-macos != 'true' || needs.ci-mode.outputs.skip_rust-tier2-macos != 'true') && needs.check-event.outputs.macos == 'true' }}
     runs-on: ${{ fromJSON(needs.select-macos-darling.outputs.runs-on) }}
@@ -3218,7 +3222,7 @@ jobs:
     # Tier 2 KVM fallout consumer (TEST-006): runs ONLY the explicitly
     # partitioned Darling-fallout CTests (ci/macos_execution_tiers.toml) inside
     # an ephemeral warm-snapshotted x86_64 macOS KVM guest on Dell (or natively
-    # on macos-26 if Dell pool is down).
+    # on macos-26-intel if Dell pool is down).
     timeout-minutes: 25
     name: macOS Tier 2 Fallout 🖥️ (KVM)
     if: ${{ always() && !cancelled() && needs.select-macos-kvm.result == 'success' && needs.rust-tier2-macos-build.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' && needs.check-event.outputs.macos == 'true' }}

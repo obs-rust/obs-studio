@@ -732,6 +732,7 @@ def main() -> int:
         return 0
     # unpack already extracted the bundle over the common checkout; verify in place.
     expected_arch = "x86_64" if (args.darling or args.kvm) else args.arch
+    macos_test_artifact.refuse_rosetta(expected_arch)
     manifest = verify_in_place(args.root, args.source_sha, expected_arch=expected_arch)
     if args.darling:
         run_darling_suites(args.root, manifest["work"], jobs=args.jobs or DEFAULT_DARLING_JOBS,

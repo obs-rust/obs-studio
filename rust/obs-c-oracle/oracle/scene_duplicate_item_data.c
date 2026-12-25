@@ -124,11 +124,13 @@ static uint32_t bits(float f)
 /* FNV-1a over a matrix's bit patterns. */
 static unsigned long long matrix_hash(const struct matrix4 *m)
 {
-	const float *f = m->x.ptr;
+	const struct vec4 *rows[4] = {&m->x, &m->y, &m->z, &m->t};
 	uint64_t h = 1469598103934665603ull;
-	for (int i = 0; i < 16; i++) {
-		h ^= bits(f[i]);
-		h *= 1099511628211ull;
+	for (int row = 0; row < 4; row++) {
+		for (int col = 0; col < 4; col++) {
+			h ^= bits(rows[row]->ptr[col]);
+			h *= 1099511628211ull;
+		}
 	}
 	return (unsigned long long)h;
 }
@@ -581,9 +583,16 @@ static unsigned run(char *out, copy_fn copy, const struct sdid_script *script)
 	src->scale_filter = (enum obs_scale_type)(script->align % 6);
 	src->blend_method = (enum obs_blending_method)(script->align % 2);
 	src->blend_type = (enum obs_blending_type)(script->align % 7);
-	for (int i = 0; i < 16; i++) {
-		src->box_transform.x.ptr[i] = script->pos[0] + (float)i;
-		src->draw_transform.x.ptr[i] = script->scale[1] - (float)i;
+	struct vec4 *box_rows[4] = {&src->box_transform.x, &src->box_transform.y, &src->box_transform.z,
+				    &src->box_transform.t};
+	struct vec4 *draw_rows[4] = {&src->draw_transform.x, &src->draw_transform.y, &src->draw_transform.z,
+				     &src->draw_transform.t};
+	for (int row = 0; row < 4; row++) {
+		for (int col = 0; col < 4; col++) {
+			int i = row * 4 + col;
+			box_rows[row]->ptr[col] = script->pos[0] + (float)i;
+			draw_rows[row]->ptr[col] = script->scale[1] - (float)i;
+		}
 	}
 	src->box_scale.x = script->rot * 0.5f;
 	src->box_scale.y = script->pos[0];

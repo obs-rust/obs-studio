@@ -49,7 +49,7 @@ class ForkCiContractTest(unittest.TestCase):
             self.assertIn(trusted_push, job)
             self.assertEqual(host, quick_any)
             self.assertIn("source: route", job)
-            self.assertIn("fallback: macos-26", job)
+            self.assertIn("fallback: macos-26-intel\n", job)
             self.assertIn("id-token: write", job)
             return True
         expected = {

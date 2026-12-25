@@ -2949,6 +2949,9 @@ area.
 - A Media Source no longer leaks a packet when a seek, or the loop back to
   the start, meets one that is only half decoded. *All*, pending merge.
   Issue [#7691](https://github.com/obs-rust/obs-studio/issues/7691).
+- With OpenGL, the SDR on HDR filter could be added, but did nothing and had
+  no settings. *Linux, macOS*, pending merge. Issue
+  [#7815](https://github.com/obs-rust/obs-studio/issues/7815).
 
 ### Scenes and UI
 

@@ -499,6 +499,43 @@ class X86DarlingTest(unittest.TestCase):
                 self.assertEqual(sum(f"mod_{i // 3}::test_{i}" in script for script in shard_scripts), 1)
 
 
+class RosettaTest(unittest.TestCase):
+    """x86_64 tests must not run translated: a compare can take the wrong branch (#7876)."""
+
+    def host(self, macos: bool, arm64: str | None) -> mock._patch:
+        def sysctl(command, **_):
+            self.assertEqual(command, ["sysctl", "-n", "hw.optional.arm64"])
+            return subprocess.CompletedProcess(command, 0 if arm64 else 1, f"{arm64}\n" if arm64 else "", "")
+        return mock.patch.multiple(artifact, host_platform=mock.Mock(is_macos=lambda: macos),
+                                   subprocess=mock.Mock(run=mock.Mock(side_effect=sysctl)))
+
+    def test_only_x86_64_on_apple_silicon_is_refused(self):
+        for macos, arm64, arch, refused in (
+                (True, "1", "x86_64", True), (True, "1", "arm64", False),
+                (True, None, "x86_64", False), (True, "0", "x86_64", False),
+                (False, None, "x86_64", False)):
+            with self.subTest(macos=macos, arm64=arm64, arch=arch), self.host(macos, arm64):
+                if refused:
+                    with self.assertRaisesRegex(ValueError, "Rosetta.*#7876"):
+                        artifact.refuse_rosetta(arch)
+                else:
+                    artifact.refuse_rosetta(arch)
+
+    def test_run_checks_the_host_before_any_test(self):
+        import macos_tier2_bundle as bundle
+
+        refuse = mock.Mock(side_effect=ValueError("Rosetta"))
+        for module, argv, runner in (
+                (artifact, ["run", "--manifest", "m.json", "--target", "x86_64-apple-darwin"], "execute"),
+                (bundle, ["run", "--arch", "x86_64", "--source-sha", "0" * 40], "verify_in_place")):
+            with (self.subTest(module=module.__name__), mock.patch.object(artifact, "refuse_rosetta", refuse),
+                  mock.patch.object(module, runner) as run, mock.patch("sys.argv", ["tool", *argv])):
+                with self.assertRaisesRegex(ValueError, "Rosetta"):
+                    module.main()
+                run.assert_not_called()
+                refuse.assert_called_with("x86_64")
+
+
 class WorkflowTest(unittest.TestCase):
     def assert_run_only_job(self, job):
         self.assertTrue("rust-tests-macos-build" in job, "macOS job has no Linux artifact producer dependency")
