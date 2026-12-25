@@ -18,6 +18,8 @@
 
 namespace obs::activation {
 inline constexpr qint64 maxMessage = 16384;
+// macOS allows 103 characters, Linux 107. Leave some room.
+inline constexpr qsizetype maxSocketPath = 96;
 
 inline QString serverName(const QString &configDir, const QString &user)
 {
@@ -27,6 +29,21 @@ inline QString serverName(const QString &configDir, const QString &user)
 	const auto identity = user.toUtf8() + '\0' + path.toUtf8();
 	return "obs-activate-" +
 	       QString::fromLatin1(QCryptographicHash::hash(identity, QCryptographicHash::Sha256).toHex().left(40));
+}
+
+/* The place of the socket, the same for the running OBS and for a second
+ * launch. Qt puts a socket without a path in the temporary directory, but a
+ * socket path has a limit of about 100 characters, and TMPDIR can differ
+ * between two launches (#7723). So it goes in XDG_RUNTIME_DIR, the user's own
+ * directory for sockets, when there is one that is not too long. */
+inline QString socketAddress(const QString &name)
+{
+	const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
+	if (!QDir::isAbsolutePath(runtime) || !QFileInfo(runtime).isDir()) {
+		return name;
+	}
+	const QString path = QDir(runtime).filePath(name);
+	return QFile::encodeName(path).size() <= maxSocketPath ? path : name;
 }
 
 inline QJsonObject request(const QString &token, const QString &startupId)
@@ -57,7 +74,7 @@ inline bool activate(const QString &name, const QJsonObject &message, int timeou
 		return qMax(0, timeout - static_cast<int>(elapsed.elapsed()));
 	};
 	QLocalSocket socket;
-	socket.connectToServer(name);
+	socket.connectToServer(socketAddress(name));
 	if (!socket.waitForConnected(remaining()) || socket.write(bytes) != bytes.size()) {
 		return false;
 	}
@@ -135,6 +152,7 @@ class Server {
 	QLocalServer server;
 	std::unique_ptr<QLockFile> lock;
 	QString metadata;
+	QString problem;
 
 	void accept(const Handler &handler)
 	{
@@ -164,12 +182,15 @@ public:
 		// A live owner is never displaced merely because it has been up >30 s.
 		lock->setStaleLockTime(0);
 		if (!lock->tryLock(0)) {
+			problem = "another OBS holds " + lock->fileName();
 			return false;
 		}
 		// Only the lock owner may remove a socket left by a crashed process.
-		QLocalServer::removeServer(name);
+		const QString address = socketAddress(name);
+		QLocalServer::removeServer(address);
 		server.setSocketOptions(QLocalServer::UserAccessOption);
-		if (!server.listen(name)) {
+		if (!server.listen(address)) {
+			problem = server.errorString();
 			lock->unlock();
 			return false;
 		}
@@ -179,5 +200,8 @@ public:
 				 [this, handler]() { accept(handler); });
 		return true;
 	}
+
+	/* Why the last listen() failed. */
+	QString error() const { return problem; }
 };
 } // namespace obs::activation

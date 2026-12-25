@@ -652,7 +652,8 @@ static int run_program(fstream &logFile, int argc, char *argv[])
 					    return true;
 				    },
 				    display)) {
-				blog(LOG_WARNING, "Could not listen for instance activation requests");
+				blog(LOG_WARNING, "Could not listen for instance activation requests: %s",
+				     QT_TO_UTF8(activationServer.error()));
 			}
 		}
 

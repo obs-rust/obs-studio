@@ -3,8 +3,10 @@
 #include "../utility/InstanceActivation.hpp"
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QFileInfo>
 #include <QLocalServer>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
@@ -76,12 +78,75 @@ inline void testInstanceActivation()
 	// socket path limit under a long TMPDIR that the real name still fit.
 	const auto silentName = serverName(dir.path(), "silent");
 	CHECK(silentName != name && silentName.size() == name.size());
-	if (!silent.listen(silentName)) {
-		qFatal("Failed: silent.listen(%s) in %s: %s", qPrintable(silentName), qPrintable(QDir::tempPath()),
+	const auto silentAddress = socketAddress(silentName);
+	if (!silent.listen(silentAddress)) {
+		qFatal("Failed: silent.listen(%s) in %s: %s", qPrintable(silentAddress), qPrintable(QDir::tempPath()),
 		       qPrintable(silent.errorString()));
 	}
 	QElapsedTimer timer;
 	timer.start();
 	CHECK(!activate(silentName, message, 50));
 	CHECK(timer.elapsed() >= 40 && timer.elapsed() < 1000);
+}
+
+/* Whether a second process, with a TMPDIR of its own, reaches the listener. */
+inline bool secondLaunchActivates(const QString &name, const QString &temporary)
+{
+	auto environment = QProcessEnvironment::systemEnvironment();
+	environment.insert("TMPDIR", temporary);
+	QProcess child;
+	child.setProcessEnvironment(environment);
+	QEventLoop loop;
+	QObject::connect(&child, &QProcess::finished, &loop, &QEventLoop::quit);
+	QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+	child.start(QCoreApplication::applicationFilePath(), {"--activation-client", name});
+	loop.exec();
+	return child.state() == QProcess::NotRunning && child.exitStatus() == QProcess::NormalExit &&
+	       child.exitCode() == 0;
+}
+
+/* The socket is found whatever TMPDIR is, long or different (#7723). */
+inline void testActivationSocketPlace()
+{
+	using namespace obs::activation;
+	const auto runtimeBefore = qgetenv("XDG_RUNTIME_DIR");
+	const auto temporaryBefore = qgetenv("TMPDIR");
+	const auto restore = qScopeGuard([&]() {
+		qputenv("XDG_RUNTIME_DIR", runtimeBefore);
+		qputenv("TMPDIR", temporaryBefore);
+	});
+	/* Not in TMPDIR, which is long on some CI runners. */
+	QTemporaryDir dir("/tmp/obs-XXXXXX");
+	CHECK(dir.isValid());
+	const QDir root(dir.path());
+	const QString longName(60, 't');
+	CHECK(root.mkdir("run") && root.mkdir("other") && root.mkdir(longName));
+	const QString runtime = root.filePath("run");
+	const QString longTemporary = root.filePath(longName);
+	const auto name = serverName(dir.path(), "user");
+	const auto accept = [](const QJsonObject &) {
+		return true;
+	};
+
+	qputenv("TMPDIR", longTemporary.toUtf8());
+	qputenv("XDG_RUNTIME_DIR", runtime.toUtf8());
+	{
+		Server server;
+		CHECK(server.listen(name, dir.path(), accept));
+		CHECK(QFileInfo::exists(runtime + "/" + name));
+		CHECK(secondLaunchActivates(name, longTemporary));
+		CHECK(secondLaunchActivates(name, root.filePath("other")));
+	}
+	CHECK(!QFileInfo::exists(runtime + "/" + name));
+
+	/* No usable runtime directory: the temporary directory, as before. */
+	for (const QString &unusable : {QString(), QString("run"), root.filePath("missing"), longTemporary}) {
+		qputenv("XDG_RUNTIME_DIR", unusable.toUtf8());
+		CHECK(socketAddress(name) == name);
+	}
+
+	/* No place at all: the reason is there for the log. */
+	Server server;
+	CHECK(!server.listen(name, dir.path(), accept));
+	CHECK(!server.error().isEmpty());
 }
