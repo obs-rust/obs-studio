@@ -605,6 +605,7 @@ def execute(manifest: Path, root: Path, *, require_qt: bool = False, target: str
 
 
 def build(output: Path, base: str | None, *, target: str = TARGET) -> int:
+    import cmocka_link_check
     import local_gate
 
     arch_for_target(target)
@@ -622,6 +623,7 @@ def build(output: Path, base: str | None, *, target: str = TARGET) -> int:
                           "tests": [], "scope_skipped": True, "doctests_complete": True})
         return 0
     local_gate.add_target(target)
+    cmocka_link_check.fetch_cross_tools(target)
     command = ["soldr", "cargo", "test", "--no-run", "--target", target, *packages, "--locked", "--message-format=json"]
     # Do not pipe Cargo through a parser: the producer exit code is authoritative.
     result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True)
