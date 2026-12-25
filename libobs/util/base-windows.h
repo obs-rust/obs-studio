@@ -15,13 +15,15 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ******************************************************************************/
 /* Windows printf checking and symbol visibility for util/base (#876). MinGW
- * checks GNU printf formats, MSVC has no format attribute, and Windows
+ * checks GNU printf formats, clang-cl checks MSVC's, cl.exe has no format attribute, and Windows
  * (MinGW included) has no ELF visibility. No include guard: this file defines
  * nothing off Windows. */
 #ifdef _WIN32
 #define BASE_HOST_VPRINTFATTR 1
 #if defined(__MINGW32__)
 #define VPRINTFATTR(f) __attribute__((__format__(__gnu_printf__, f, 0)))
+#elif defined(__clang__)
+#define VPRINTFATTR(f) __attribute__((__format__(__printf__, f, 0)))
 #else
 #define VPRINTFATTR(f)
 #endif
