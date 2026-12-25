@@ -5,7 +5,8 @@
     uv run ci/windows_app_verify.py update <native package dir>
 
 check: every .exe, .dll and .pyd of the native package is there and nothing else, and our own files still export
-every name. New exports are listed and pass, so a port that adds API needs no change here. With --build it also reads
+every name. New exports are listed and pass, so a port that adds API needs no change here. Batch files need CRLF line
+ends: cmd.exe can miss a goto label without them. With --build it also reads
 each Rust archive the app's link commands name: only libobs may define DllMain, and no plugin may use an adapter that
 libobs keeps to itself. The 32-bit helpers are not built on Linux yet (#7841): without them the check prints that, and
 fails with --release.
@@ -87,6 +88,10 @@ def package_problems(root: Path, inventory: Inventory, release: bool = False) ->
             out += [f"{name} does not export {symbol}" for symbol in sorted(set(expected) - actual)]
             for symbol in sorted(actual - set(expected)):
                 print(f"new export in {name}: {symbol}")
+    for path in sorted(root.rglob("*.bat")):
+        data = path.read_bytes()
+        if data.count(b"\n") != data.count(b"\r\n"):
+            out.append(f"{path.relative_to(root).as_posix()} has LF line ends")
     return out + [f"{name} is not in the native package" for name in files if name not in inventory]
 
 

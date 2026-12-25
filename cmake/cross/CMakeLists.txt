@@ -1054,6 +1054,20 @@ _obs_cross_plugin(
 )
 _obs_cross_conversion_ratchet(obs-ffmpeg-cross)
 
+# media-playback's unity groups (BUILD.md), of both libobs backends.
+_obs_cross_plugin(
+  media-playback-cross
+  DIR shared/media-playback
+  SOURCES
+    build/media-playback.cache+.h.c
+    build/media-playback.core+.h.c
+    build/media-playback.decode+.h.c
+    build/media-playback.decode-ffmpeg+.h.c
+)
+# clang reports no unused function from a target's own precompiled header. The app compiles these groups in targets
+# with another one, so it reads media-playback's headers as text; so does this check (#7923).
+set_target_properties(media-playback-cross PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
+
 # obs-x264's unity group (BUILD.md).
 _obs_cross_plugin(
   obs-x264-cross
