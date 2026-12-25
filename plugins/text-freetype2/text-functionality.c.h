@@ -164,7 +164,7 @@ void fill_vertex_buffer(struct ft2_source *srcdata)
 		if (srcdata->custom_width < 100)
 			goto skip_custom_width;
 
-		if (dx + src_glyph->xadv > srcdata->custom_width) {
+		if ((FT_Pos)dx + src_glyph->xadv > (FT_Pos)srcdata->custom_width) {
 			dx = offset;
 			dy += srcdata->max_h + 4;
 		}

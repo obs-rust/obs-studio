@@ -533,7 +533,7 @@ static void compute_av1_keyframe_priority(const uint8_t *buf, bool *is_keyframe,
 	if (get_bit1(&gb))
 		return;
 
-	enum frame_type type = av1_get_bits(&gb, 2);
+	enum frame_type type = (enum frame_type)av1_get_bits(&gb, 2);
 	bool show_frame = get_bit1(&gb);
 
 	switch (type) {
