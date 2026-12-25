@@ -64,12 +64,12 @@ if(ENABLE_RNNOISE)
   endif()
 
   target_sources(obs-filters PRIVATE build/obs-filters.noise-suppress+.h.c)
-  # rnnoise.h uses ssize_t, which MSVC lacks. Only this file includes it, so
+  # rnnoise.h uses ssize_t, which the Windows SDK lacks with any compiler. Only this file includes it, so
   # the define is scoped to it (was an #ifdef _MSC_VER in the source, #864).
   set_property(
     SOURCE build/obs-filters.noise-suppress+.h.c
     APPEND
-    PROPERTY COMPILE_DEFINITIONS "$<$<C_COMPILER_ID:MSVC>:ssize_t=intptr_t>"
+    PROPERTY COMPILE_DEFINITIONS "$<$<PLATFORM_ID:Windows>:ssize_t=intptr_t>"
   )
 
   target_link_libraries(obs-filters PRIVATE Librnnoise::Librnnoise)
