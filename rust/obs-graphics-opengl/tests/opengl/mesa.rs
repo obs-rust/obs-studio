@@ -17,13 +17,7 @@ const REQUIRE: &str = "OBS_TEST_REQUIRE_GL";
 
 /// Shipped passes that are not valid GLSL, with a part of the error. The C
 /// gives the same GLSL. Remove a pass here together with its fix.
-const KNOWN_FAILURES: [(&str, &str); 1] = [
-    // obs-rust/obs-studio#7815
-    (
-        "plugins/obs-filters/data/sdr_on_hdr_filter.effect#3",
-        "pow(vec3, float)",
-    ),
-];
+const KNOWN_FAILURES: [(&str, &str); 0] = [];
 
 type Create = unsafe extern "C" fn(c_uint) -> c_uint;
 type CreateProgram = unsafe extern "C" fn() -> c_uint;
