@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -419,6 +420,36 @@ class FedoraPresetAndScriptTest(unittest.TestCase):
             self.assertNotEqual(res_foreign.returncode, 0)
             self.assertIn("refuses to remove", res_foreign.stderr)
             self.assertTrue(sentinel.is_file())
+
+    def test_installer_runs_leave_the_checkouts_submodules_alone(self) -> None:
+        """The self-tests run side by side, and others read the submodules: no case may clone them (#7914)."""
+        with tempfile.TemporaryDirectory(prefix="obs-rpm-checkout-") as td:
+            checkout = Path(td) / "checkout"
+            for part in ("ci", "build-aux/fedora", "cmake"):
+                shutil.copytree(ROOT / part, checkout / part, ignore=shutil.ignore_patterns("__pycache__"))
+            version = "rust/libobs-rust/Cargo.toml"
+            (checkout / version).parent.mkdir(parents=True)
+            for file in (version, PRESETS.name):
+                shutil.copy2(ROOT / file, checkout / file)
+            (checkout / ".git").mkdir()  # a checkout without its submodules, as in the Checks job
+            log = Path(td) / "git.log"
+            fake_bin = Path(td) / "bin"
+            fake_bin.mkdir()
+            git = fake_bin / "git"
+            git.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{log}"\n', encoding="utf-8")
+            git.chmod(0o755)
+            res = subprocess.run(
+                [sys.executable, "-m", "unittest", "discover", "-s", "ci", "-p", Path(__file__).name]
+                + ["-k", "test_clean_", "-k", "test_staging_", "-k", "dry_run"],
+                cwd=checkout,
+                env={**os.environ, "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertNotIn("Ran 0 tests", res.stderr)
+            calls = log.read_text(encoding="utf-8") if log.exists() else ""
+            self.assertNotIn("submodule", calls)
 
     def test_clean_allows_verified_obs_build_directory(self) -> None:
         with tempfile.TemporaryDirectory(prefix="obs-clean-valid-") as td:
