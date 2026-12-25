@@ -312,7 +312,7 @@ fn a_name_that_starts_with_another_name() {
 #[test]
 fn an_array_keeps_its_count() {
     let text = "uniform float weights[4]; uniform float4 colors[2]; uniform float one;\n\
-                float4 main(float2 uv : TEXCOORD0) : TARGET { return colors[1] * weights[3]; }";
+                float4 main(float uv : TEXCOORD0) : TARGET { return colors[1] * weights[3]; }";
     for stage in STAGES {
         let output = translate(text, stage).unwrap();
         assert!(
@@ -430,7 +430,7 @@ fn a_struct_cannot_contain_itself() {
             );
         }
         // It may be there when no input or output uses it.
-        let text = format!("{structs}\nfloat4 main(float2 uv : TEXCOORD0) : TARGET {{ }}");
+        let text = format!("{structs}\nfloat4 main(float uv : TEXCOORD0) : TARGET {{ }}");
         assert_eq!(check(&c_string(&text), Stage::Pixel), Ok(Case::Translated));
     }
 }
@@ -468,7 +468,7 @@ void main(void)
 fn nesting_has_a_limit() {
     let nested = |depth: usize| {
         c_string(&format!(
-            "float4 main(float2 uv : TEXCOORD0) : TARGET {{ {}1{}; }}",
+            "float4 main(float uv : TEXCOORD0) : TARGET {{ {}1{}; }}",
             "(".repeat(depth),
             ")".repeat(depth)
         ))
@@ -526,7 +526,7 @@ fn structs_that_double_reach_the_limit() {
 fn nested_sincos_reaches_the_limit() {
     let nested = |depth: usize| {
         c_string(&format!(
-            "float4 main(float2 uv : TEXCOORD0) : TARGET {{ {} }}",
+            "float4 main(float uv : TEXCOORD0) : TARGET {{ {} }}",
             "sincos(".repeat(depth)
         ))
     };
