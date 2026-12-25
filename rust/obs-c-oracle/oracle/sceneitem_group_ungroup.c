@@ -181,6 +181,8 @@ static obs_sceneitem_t *rec_add(obs_scene_t *scene, obs_source_t *source, obs_sc
 	if (run->script->add_null & (1u << index))
 		return NULL;
 	run->log->added++;
+	/* In the scene, as after a real add: the export looks (#7814). */
+	run->added[index].parent = scene;
 	return &run->added[index];
 }
 

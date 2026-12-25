@@ -18,7 +18,12 @@
 //!   another thread or in a handler of the `"item_remove"` that is signalled
 //!   first. The C took it out again and released it again. Here it is left
 //!   alone.
-//! - #7740: a new item comes with a reference, released after the copy.
+//! - #7740: a new item comes with a reference, released once the next one is
+//!   in the scene, or after the unlock.
+//! - #7814: a signal handler can remove a new item while it is added or
+//!   copied, on this thread, which the locks do not stop. The C used the freed
+//!   item. Here nothing is copied to an item that is in no scene, and the next
+//!   item goes after the last one that was still there after its copy.
 
 use crate::item_order::item_attached;
 
@@ -93,7 +98,8 @@ pub fn ungroup<T: Ungroup>(t: &T, item: T::Item) {
         return;
     }
     let subscene = t.group_scene(item);
-    let mut insert_after = item;
+    // The last new item that is still in the scene, with its reference.
+    let mut previous: Option<T::Item> = None;
 
     t.signal_item_remove(scene, item);
 
@@ -108,10 +114,19 @@ pub fn ungroup<T: Ungroup>(t: &T, item: T::Item) {
     let mut last = t.first_item(subscene);
     while let Some(src) = last {
         t.remove_group_transform(item, src);
-        if let Some(dst) = t.add_internal(scene, t.source(src), insert_after) {
-            t.duplicate_item_data(dst, src);
-            t.release(dst);
-            insert_after = dst;
+        if let Some(dst) = t.add_internal(scene, t.source(src), previous.unwrap_or(item)) {
+            if t.parent(dst) == scene {
+                t.duplicate_item_data(dst, src);
+            }
+            // The copy signals too, so look again.
+            let done = if t.parent(dst) == scene {
+                previous.replace(dst)
+            } else {
+                Some(dst)
+            };
+            if let Some(done) = done {
+                t.release(done);
+            }
         }
         t.apply_group_transform(src, item);
 
@@ -123,6 +138,9 @@ pub fn ungroup<T: Ungroup>(t: &T, item: T::Item) {
     t.detach(item);
     t.unlock(scene);
 
+    if let Some(previous) = previous {
+        t.release(previous);
+    }
     t.release(item);
 }
 
