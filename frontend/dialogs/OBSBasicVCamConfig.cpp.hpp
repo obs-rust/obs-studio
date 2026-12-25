@@ -16,10 +16,10 @@ bool PopulateVCamPropertyCombo(obs_properties_t *props, const char *propName, QC
 } // namespace
 
 OBSBasicVCamConfig::OBSBasicVCamConfig(const VCamConfig &_config, bool _vcamActive, QWidget *parent)
-	: config(_config),
+	: QDialog(parent),
+	  config(_config),
 	  vcamActive(_vcamActive),
 	  activeType(_config.type),
-	  QDialog(parent),
 	  ui(new Ui::OBSBasicVCamConfig)
 {
 	setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);

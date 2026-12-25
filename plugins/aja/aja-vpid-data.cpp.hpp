@@ -4,8 +4,8 @@ VPIDData::VPIDData()
 	: mVpidA{0},
 	  mVpidB{0},
 	  mStandardA{VPIDStandard_Unknown},
-	  mStandardB{VPIDStandard_Unknown},
 	  mSamplingA{VPIDSampling_XYZ_444},
+	  mStandardB{VPIDStandard_Unknown},
 	  mSamplingB{VPIDSampling_XYZ_444},
 	  mBitDepthA{VPIDBitDepth_8},
 	  mBitDepthB{VPIDBitDepth_8}
@@ -16,8 +16,8 @@ VPIDData::VPIDData(ULWord vpidA, ULWord vpidB)
 	: mVpidA{vpidA},
 	  mVpidB{vpidB},
 	  mStandardA{VPIDStandard_Unknown},
-	  mStandardB{VPIDStandard_Unknown},
 	  mSamplingA{VPIDSampling_XYZ_444},
+	  mStandardB{VPIDStandard_Unknown},
 	  mSamplingB{VPIDSampling_XYZ_444},
 	  mBitDepthA{VPIDBitDepth_8},
 	  mBitDepthB{VPIDBitDepth_8}
@@ -29,8 +29,8 @@ VPIDData::VPIDData(const VPIDData &other)
 	: mVpidA{other.mVpidA},
 	  mVpidB{other.mVpidB},
 	  mStandardA{VPIDStandard_Unknown},
-	  mStandardB{VPIDStandard_Unknown},
 	  mSamplingA{VPIDSampling_XYZ_444},
+	  mStandardB{VPIDStandard_Unknown},
 	  mSamplingB{VPIDSampling_XYZ_444},
 	  mBitDepthA{VPIDBitDepth_8},
 	  mBitDepthB{VPIDBitDepth_8}
@@ -41,8 +41,8 @@ VPIDData::VPIDData(VPIDData &&other)
 	: mVpidA{other.mVpidA},
 	  mVpidB{other.mVpidB},
 	  mStandardA{VPIDStandard_Unknown},
-	  mStandardB{VPIDStandard_Unknown},
 	  mSamplingA{VPIDSampling_XYZ_444},
+	  mStandardB{VPIDStandard_Unknown},
 	  mSamplingB{VPIDSampling_XYZ_444},
 	  mBitDepthA{VPIDBitDepth_8},
 	  mBitDepthB{VPIDBitDepth_8}
