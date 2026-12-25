@@ -42,6 +42,26 @@ function(obs_msvc_exempt_c4505 target)
   target_compile_options(${target} PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/wd4505>)
 endfunction()
 
+# obs_clang_cl_relax_submodule: Fit a submodule target to clang-cl (#7840)
+#
+# The browser and WebSocket submodules keep their own warning policy (BUILD.md)
+# and are not edited for this build. Their -Wall means -Weverything to clang-cl;
+# /W4 already is clang's -Wall -Wextra, so that option is dropped here. The
+# warnings given after the target stay visible but do not stop the build.
+function(obs_clang_cl_relax_submodule target)
+  if(NOT TARGET ${target})
+    return()
+  endif()
+  get_target_property(_options ${target} COMPILE_OPTIONS)
+  if(_options)
+    list(REMOVE_ITEM _options "$<$<COMPILE_LANG_AND_ID:CXX,GNU,AppleClang,Clang>:-Wall>")
+    set_property(TARGET ${target} PROPERTY COMPILE_OPTIONS "${_options}")
+  endif()
+  foreach(_warning IN LISTS ARGN)
+    target_compile_options(${target} PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,Clang>:-Wno-error=${_warning}>)
+  endforeach()
+endfunction()
+
 # _obs_architecture_matches: ARCHITECTURES entries name a Visual Studio
 # platform on Windows (#3234).
 function(_obs_architecture_matches architecture result_var)

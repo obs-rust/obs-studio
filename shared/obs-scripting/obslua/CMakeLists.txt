@@ -32,6 +32,8 @@ target_compile_options(
     $<$<PLATFORM_ID:Windows>:/wd4189>
     $<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang>:-Wno-shorten-64-to-32>
     $<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang>:-Wno-unreachable-code>
+    $<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang>:-Wno-unused-but-set-variable>
+    $<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang>:-Wno-unused-variable>
     $<$<COMPILE_LANG_AND_ID:C,GNU>:-Wno-maybe-uninitialized>
     $<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang,GNU>:-Wno-undef>
     $<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang,GNU>:-Wno-double-promotion>

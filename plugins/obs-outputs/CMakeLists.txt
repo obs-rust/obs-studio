@@ -168,7 +168,7 @@ set_source_files_properties(
   librtmp/rtmp.c
   PROPERTIES
     COMPILE_OPTIONS
-      "$<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang,GNU>:-Wno-cast-qual;-Wno-shadow;-Wno-pedantic;-Wno-missing-prototypes;-Wno-strict-prototypes;-Wno-conversion;-Wno-sign-conversion>;$<$<COMPILE_LANG_AND_ID:C,MSVC>:/wd4244;/wd4245;/wd4456;/wd4702;/wd4706>"
+      "$<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang,GNU>:-Wno-cast-qual;-Wno-shadow;-Wno-pedantic;-Wno-missing-prototypes;-Wno-strict-prototypes;-Wno-conversion;-Wno-sign-conversion>;$<$<COMPILE_LANG_AND_ID:C,Clang>:-Wno-parentheses;-Wno-sign-compare>;$<$<COMPILE_LANG_AND_ID:C,MSVC>:/wd4244;/wd4245;/wd4456;/wd4702;/wd4706>"
 )
 
 target_compile_options(
