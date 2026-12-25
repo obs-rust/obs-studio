@@ -79,6 +79,10 @@ static enum gs_color_format get_swap_format_from_space(gs_color_space space, gs_
 	case GS_CS_SRGB_16F:
 	case GS_CS_709_SCRGB:
 		format = GS_RGBA16F;
+		break;
+	case GS_CS_SRGB:
+	case GS_CS_709_EXTENDED:
+		break;
 	}
 
 	return format;

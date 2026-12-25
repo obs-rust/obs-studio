@@ -615,6 +615,9 @@ extern "C" EXPORT void winrt_capture_render(struct winrt_capture *capture)
 			case GS_CS_709_EXTENDED:
 				tech_name = "DrawMultiply";
 				multiplier = 80.f / obs_get_video_sdr_white_level();
+				break;
+			case GS_CS_709_SCRGB:
+				break;
 			}
 		} else if (current_space == GS_CS_709_SCRGB) {
 			tech_name = "DrawMultiply";
