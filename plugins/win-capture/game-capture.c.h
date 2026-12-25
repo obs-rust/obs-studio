@@ -2190,15 +2190,6 @@ static bool window_changed_callback(obs_properties_t *ppts, obs_property_t *p, o
 	return true;
 }
 
-static BOOL CALLBACK EnumFirstMonitor(HMONITOR monitor, HDC hdc, LPRECT rc, LPARAM data)
-{
-	*(HMONITOR *)data = monitor;
-
-	UNUSED_PARAMETER(hdc);
-	UNUSED_PARAMETER(rc);
-	return false;
-}
-
 static bool window_not_blacklisted(const char *title, const char *class, const char *exe)
 {
 	UNUSED_PARAMETER(title);
@@ -2209,23 +2200,6 @@ static bool window_not_blacklisted(const char *title, const char *class, const c
 
 static obs_properties_t *game_capture_properties(void *data)
 {
-	HMONITOR monitor;
-	uint32_t cx = 1920;
-	uint32_t cy = 1080;
-
-	/* scaling is free form, this is mostly just to provide some common
-	 * values */
-	bool success = !!EnumDisplayMonitors(NULL, NULL, EnumFirstMonitor, (LPARAM)&monitor);
-	if (success) {
-		MONITORINFO mi = {0};
-		mi.cbSize = sizeof(mi);
-
-		if (!!GetMonitorInfo(monitor, &mi)) {
-			cx = (uint32_t)(mi.rcMonitor.right - mi.rcMonitor.left);
-			cy = (uint32_t)(mi.rcMonitor.bottom - mi.rcMonitor.top);
-		}
-	}
-
 	/* update from deprecated settings */
 	if (data) {
 		struct game_capture *gc = data;
