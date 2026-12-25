@@ -214,7 +214,7 @@ static bool is_module_blocked(wchar_t *dll, uint32_t timestamp)
 	// Default behavior is to not block
 	bool should_block = false;
 
-	for (int i = 0; i < _countof(blocked_modules); i++) {
+	for (size_t i = 0; i < _countof(blocked_modules); i++) {
 		blocked_module_t *b = &blocked_modules[i];
 		wchar_t *dll_ptr;
 
@@ -358,7 +358,7 @@ void install_dll_blocklist_hook(void)
 	}
 
 	// Pre-compute length of all DLL names for exact matching
-	for (int i = 0; i < _countof(blocked_modules); i++) {
+	for (size_t i = 0; i < _countof(blocked_modules); i++) {
 		blocked_module_t *b = &blocked_modules[i];
 		b->name_len = wcslen(b->name);
 	}
@@ -386,7 +386,7 @@ void log_blocked_dlls(void);
 
 void log_blocked_dlls(void)
 {
-	for (int i = 0; i < _countof(blocked_modules); i++) {
+	for (size_t i = 0; i < _countof(blocked_modules); i++) {
 		blocked_module_t *b = &blocked_modules[i];
 		if (b->blocked_count) {
 			blog(LOG_WARNING, "Blocked loading of '%S' %" PRIu64 " time%S.", b->name, b->blocked_count,

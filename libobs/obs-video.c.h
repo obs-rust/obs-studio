@@ -101,8 +101,8 @@ static void draw_backdrop(struct obs_core_video_mix *mix, obs_sceneitem_t *item,
 	calldata_init_fixed(&args, stack, sizeof(stack));
 	calldata_set_ptr(&args, "texture", texture);
 	calldata_set_ptr(&args, "transform", &transform);
-	calldata_set_float(&args, "crop_x", crop_x);
-	calldata_set_float(&args, "crop_y", crop_y);
+	calldata_set_float(&args, "crop_x", (double)crop_x);
+	calldata_set_float(&args, "crop_y", (double)crop_y);
 	calldata_set_int(&args, "width", width);
 	calldata_set_int(&args, "height", height);
 	calldata_set_int(&args, "item_width", cx);

@@ -87,10 +87,11 @@ static bool get_client_box(HWND window, uint32_t width, uint32_t height, D3D11_B
 							   sizeof(window_rect)) == S_OK) &&
 				    ClientToScreen(window, &upper_left);
 	if (client_box_available) {
-		const uint32_t left = (upper_left.x > window_rect.left) ? (upper_left.x - window_rect.left) : 0;
+		const uint32_t left = (upper_left.x > window_rect.left) ? (uint32_t)(upper_left.x - window_rect.left)
+									: 0;
 		client_box->left = left;
 
-		const uint32_t top = (upper_left.y > window_rect.top) ? (upper_left.y - window_rect.top) : 0;
+		const uint32_t top = (upper_left.y > window_rect.top) ? (uint32_t)(upper_left.y - window_rect.top) : 0;
 		client_box->top = top;
 
 		uint32_t texture_width = 1;

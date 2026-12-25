@@ -98,7 +98,7 @@ CaptionsDialog::CaptionsDialog(QWidget *parent) : QDialog(parent), ui(new Ui_Cap
 
 	ui->language->blockSignals(true);
 	for (int locale_idx = 0; locale_idx < (int)locales.size(); locale_idx++) {
-		locale_info &locale = locales[locale_idx];
+		locale_info &locale = locales[(size_t)locale_idx];
 
 		ui->language->addItem(locale.name->array, (int)locale.id);
 
@@ -375,7 +375,7 @@ static void save_caption_data(obs_data_t *save_data, bool saving, void *)
 
 		bool enabled = obs_data_get_bool(obj, "enabled");
 		captions->source_name = obs_data_get_string(obj, "source");
-		captions->lang_id = (int)obs_data_get_int(obj, "lang_id");
+		captions->lang_id = (LANGID)obs_data_get_int(obj, "lang_id");
 		captions->handler_id = obs_data_get_string(obj, "provider");
 		captions->source = GetWeakSourceByName(captions->source_name.c_str());
 

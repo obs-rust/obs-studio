@@ -295,7 +295,7 @@ static void asio_update(void *vptr, obs_data_t *settings, bool is_output)
 				 "\n\tcurrent buffer: %ld,"
 				 "\n\tinput latency: %f ms\n",
 				 data->device_name, dev->current_sample_rate, dev->current_buffer_size,
-				 1000.0f * (float)dev->input_latency / dev->current_sample_rate);
+				 1000.0 * (double)dev->input_latency / dev->current_sample_rate);
 		}
 	}
 	data->initial_update = false;
