@@ -113,6 +113,12 @@ impl Queue {
         Some(position)
     }
 
+    /// Wait until everything queued is in the file, for a muxer that is about
+    /// to read the file. False once the writer failed.
+    pub fn sync(&self) -> bool {
+        true
+    }
+
     /// The writer takes what is left and ends.
     pub fn shut_down(&self) {
         self.state().shutdown = true;

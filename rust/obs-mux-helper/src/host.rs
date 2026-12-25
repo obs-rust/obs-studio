@@ -29,6 +29,8 @@ pub trait File: Send + 'static {
     fn seek(&mut self, offset: u64);
     /// Write all of `data`, or return the system's error text.
     fn write(&mut self, data: &[u8]) -> Result<(), Vec<u8>>;
+    /// Let everybody who opens the file see what is written so far.
+    fn flush(&mut self) -> Result<(), Vec<u8>>;
 }
 
 /// A reference counted packet buffer (`AVBufferRef`). FFmpeg holds a reference

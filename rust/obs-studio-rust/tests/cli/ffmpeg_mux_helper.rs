@@ -184,8 +184,8 @@ fn same(file: &str, options: &[String], settings: &str, pipe: &[u8]) -> Option<(
 /// Matroska writes random IDs without this.
 const EXACT: &str = "fflags=+bitexact";
 const FRAGMENTED: &str = "movflags=frag_keyframe+empty_moov+delay_moov";
-/// Not `movflags=faststart`: FFmpeg then reads the file back while the writer
-/// thread is still writing it, so neither helper makes the same file twice.
+/// Not the settings of [`ffmpeg_mux_helper_keeps_recordings_that_ffmpeg_reads_back`]:
+/// the C helper damages those files, never twice in the same way.
 const CONTAINERS: [(&str, &str); 5] = [
     ("out.mkv", EXACT),
     ("out.mp4", ""),
@@ -617,5 +617,74 @@ fn ffmpeg_mux_helper_hides_the_stream_key() {
         assert_eq!(ours.status.code(), Some(255), "{file}");
         assert!(text(&ours.stderr).starts_with(message), "{file}: {ours:?}");
         assert!(!text(&ours.stderr).contains(KEY), "{file}");
+    }
+}
+
+/// The data of every packet, cut at the start codes of the video: containers
+/// put the length there instead.
+fn pieces(stream: &[u8]) -> Vec<Vec<u8>> {
+    let mut pieces = Vec::new();
+    for message in &messages(stream)[2..] {
+        let mut rest = &message[INFO..];
+        while let Some(at) = rest.windows(3).position(|bytes| bytes == [0, 0, 1]) {
+            pieces.push(rest[..at].to_vec());
+            rest = &rest[at + 3..];
+        }
+        pieces.push(rest.to_vec());
+    }
+    for piece in &mut pieces {
+        // The first zero of a longer start code.
+        while piece.last() == Some(&0) {
+            piece.pop();
+        }
+    }
+    pieces.retain(|piece| !piece.is_empty());
+    pieces
+}
+
+fn contains(file: &[u8], piece: &[u8]) -> bool {
+    file.windows(piece.len()).any(|part| part == piece)
+}
+
+/// An intentional difference from the C (#7970). With these settings FFmpeg
+/// reads the unfinished file back to move the data behind the index. In the C
+/// helper the end of the recording was still in the queue, so it was lost.
+#[test]
+fn ffmpeg_mux_helper_keeps_recordings_that_ffmpeg_reads_back() {
+    let Some(program) = helper(RUST) else {
+        return;
+    };
+    for (codec, stream) in [("h264", H264), ("hevc", HEVC)] {
+        for (file, settings) in [
+            ("out.mp4", "movflags=faststart"),
+            ("out.mov", "movflags=faststart"),
+            ("out.mkv", "fflags=+bitexact cues_to_front=1"),
+            ("out.flv", "flvflags=add_keyframe_index"),
+        ] {
+            let record = || {
+                let directory = tempfile::tempdir().unwrap();
+                let options = video_options(codec);
+                let output = run(
+                    &program,
+                    directory.path(),
+                    file,
+                    &options,
+                    settings,
+                    send(stream),
+                );
+                assert_eq!(output.status.code(), Some(0), "{codec} {file}");
+                assert_eq!(text(&output.stderr), "", "{codec} {file}");
+                files(directory.path())
+            };
+            let first = record();
+            let missing = pieces(stream)
+                .iter()
+                .filter(|piece| !contains(&first[0].1, piece))
+                .count();
+            assert_eq!(missing, 0, "{codec} {file}: data is lost");
+            for _ in 0..4 {
+                assert!(record() == first, "{codec} {file}: the bytes differ");
+            }
+        }
     }
 }
