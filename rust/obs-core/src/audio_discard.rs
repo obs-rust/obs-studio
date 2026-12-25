@@ -47,7 +47,7 @@
     clippy::unreachable
 )]
 
-use crate::audio_mix::{AUDIO_OUTPUT_FRAMES, NS, TsInfo, mul_div64, rate_u64};
+use crate::audio_mix::{AUDIO_OUTPUT_FRAMES, NS, TsInfo, mul_div64, rate_u64, sub_sample_early};
 
 /// `sizeof(float)`: the deques hold `f32` samples.
 const SAMPLE_SIZE: usize = 4;
@@ -128,7 +128,8 @@ pub enum DiscardPath {
     RenderSource,
     /// `audio_ts` at or after the tick end.
     Ahead,
-    /// `audio_ts` before `ts.start - 1`.
+    /// `audio_ts` a sample or more before `ts.start` (the C: before
+    /// `ts.start - 1`).
     Behind,
     /// The start point is [`AUDIO_OUTPUT_FRAMES`].
     StartAtEnd,
@@ -255,8 +256,10 @@ pub fn discard_tick(
         return (step, Pop::None);
     }
 
+    // Intentional difference from C (#7896): the C allows 1 ns.
     let start_minus_1 = ts.start.wrapping_sub(1);
-    if state.audio_ts < start_minus_1 {
+    let early = sub_sample_early(state.audio_ts, ts.start, sample_rate);
+    if state.audio_ts < start_minus_1 && !early {
         step.path = DiscardPath::Behind;
         let mut pop = Pop::None;
         if state.pending && size < MAX_AUDIO_SIZE {
@@ -266,7 +269,7 @@ pub fn discard_tick(
     }
 
     let mut total_floats = AUDIO_OUTPUT_FRAMES;
-    if state.audio_ts != ts.start && state.audio_ts != start_minus_1 {
+    if state.audio_ts != ts.start && state.audio_ts != start_minus_1 && !early {
         let since_start = state.audio_ts.wrapping_sub(ts.start);
         let start_point = mul_div64(since_start, rate_u64(sample_rate), NS) as usize;
         if start_point == AUDIO_OUTPUT_FRAMES {

@@ -1998,6 +1998,11 @@ area.
   silent for about the stall's length (up to about a second), and other
   sources keep their latency. *All*, pending merge. Issue
   [#2335](https://github.com/obs-rust/obs-studio/issues/2335).
+- An audio source that starts less than one sample (about 0.02 ms) before
+  the audio mixer's next step no longer raises the audio buffering of every
+  source to the maximum. By chance, the program sound could end up 960 ms
+  late until OBS was restarted. *All*, pending merge. Issue
+  [#7896](https://github.com/obs-rust/obs-studio/issues/7896).
 - A source set to "Monitor Only" before 33.0 no longer plays into the
   stream and recordings after the upgrade: it loads with monitoring on and
   muted, the 33.0 form of monitor-only. Sources saved by 33.0 are
