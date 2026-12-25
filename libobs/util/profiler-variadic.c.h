@@ -9,6 +9,11 @@
 
 extern const char *profiler_name_store_push(profiler_name_store_t *store, char *owned);
 
+#if defined(_MSC_VER) && defined(__clang__)
+/* The header leaves the format attribute out for every _MSC_VER compiler. */
+__attribute__((__format__(__printf__, 2, 3))) const char *profile_store_name(profiler_name_store_t *store, const char *format, ...);
+#endif
+
 const char *profile_store_name(profiler_name_store_t *store, const char *format, ...)
 {
 	va_list args;
