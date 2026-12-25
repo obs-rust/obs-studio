@@ -545,17 +545,50 @@ jobs:
           retention-days: 1
           if-no-files-found: warn
 
+  # Reserve the machine of CI Gate right before the gate starts (#7838): a
+  # finished queue run waited up to 11 minutes in the hosted line for a 15 s job.
+  # Off until vars.FORGE_GATE_LEASE_CLASS names a pool class that grants a lease
+  # almost every time (forge-ci/gh-runner#1863); unset it to turn this off again.
+  # It runs only when forge-quick already served this run's selector, so it does
+  # not wait in the hosted line itself. A skipped, failed or declined reservation
+  # leaves the gate hosted. It validates nothing: the gate ignores its result.
+  reserve-gate-runner:
+    name: Reserve CI Gate Runner
+    needs: [select-mq-runner, check-format, check-format-queue, build-project, validate-data, update-documentation, tier2-setup-producer, tier2-setup-consumer, native-cache-consumer, flatpak-runtime-reuse]
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && vars.FORGE_GATE_LEASE_CLASS != '' && vars.FORGE_QUICK_LABELS != '' && needs.select-mq-runner.outputs.heavy-labels != '' }}
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
+    timeout-minutes: 2
+    permissions:
+      id-token: write
+    outputs:
+      runs-on: ${{ steps.reserve.outputs.runs-on }}
+      run-attempt: ${{ github.run_attempt }}
+    steps:
+      - id: reserve
+        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0 # ci.yml#569
+        with:
+          source: lease
+          labels: ${{ needs.select-mq-runner.outputs.heavy-labels }}
+          fallback: ubuntu-latest
+          lease-class: ${{ vars.FORGE_GATE_LEASE_CLASS }}
+          lease-job: ci-gate
+
   ci-gate:
     timeout-minutes: 2
     name: CI Gate ✅
     if: always()
     # Not select-mq-runner or cancel-superseded: they validate nothing, and
-    # needs.*.result below would fail a green run when one runs over (#7776).
-    needs: [check-format, check-format-queue, build-project, validate-data, update-documentation, tier2-setup-producer, tier2-setup-consumer, native-cache-consumer, flatpak-runtime-reuse]
-    # Keep CI Gate on hosted ubuntu-latest (#7220): forge-quick's 256 MiB
-    # memory guard (85% pre-kill at ~218 MiB) leaves ~18 MiB above Runner.Worker
-    # + Runner.Listener (~200 MiB), killing fetch-depth: 0 + uv/gh with exit 143.
-    runs-on: ubuntu-latest
+    # a green run must not fail when one runs over (#7776). reserve-gate-runner
+    # is here for its output only; Check Job Results leaves its result out.
+    needs: [check-format, check-format-queue, build-project, validate-data, update-documentation, tier2-setup-producer, tier2-setup-consumer, native-cache-consumer, flatpak-runtime-reuse, reserve-gate-runner]
+    # The runner reserved for this attempt, else hosted (#7838). "Re-run failed
+    # jobs" keeps the outputs of the old attempt, whose lease has ended, so the
+    # attempt must match. PRs, forks included, always run hosted.
+    # Never forge-quick (#7220): its 256 MiB memory guard (85% pre-kill at
+    # ~218 MiB) leaves ~18 MiB above Runner.Worker + Runner.Listener (~200 MiB),
+    # killing fetch-depth: 0 + uv/gh with exit 143. The gate's own steps peak at
+    # about 100 MiB.
+    runs-on: ${{ github.event_name == 'merge_group' && needs.reserve-gate-runner.outputs.run-attempt == github.run_attempt && needs.reserve-gate-runner.outputs.runs-on != '' && fromJSON(needs.reserve-gate-runner.outputs.runs-on) || 'ubuntu-latest' }}
     permissions:
       actions: read
       contents: read
@@ -563,8 +596,7 @@ jobs:
       # Queue wall time, runner time and rebuilds in the job summary (#930
       # E1), so a regression or a bypass that rebuilt the queue shows up.
       # Treeless sparse checkout keeps full commit history (fetch-depth: 0)
-      # while checking out only the files ci_scope/gate_jobs read (~38 MiB),
-      # fitting inside forge-quick's 256 MiB RAM/tmpfs budget.
+      # while checking out only the files ci_scope/gate_jobs read (~38 MiB).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -596,8 +628,19 @@ jobs:
         env:
           BUILD_PROJECT: ${{ toJSON(needs.build-project) }}
         run: echo "$BUILD_PROJECT"
+      # Every needed job except reserve-gate-runner, which validates nothing.
+      # ci/test_merge_queue.py fails when a job is missing here.
       - name: Check Job Results ✅
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        if: >-
+          contains(fromJSON('["failure", "cancelled"]'), needs.check-format.result) ||
+          contains(fromJSON('["failure", "cancelled"]'), needs.check-format-queue.result) ||
+          contains(fromJSON('["failure", "cancelled"]'), needs.build-project.result) ||
+          contains(fromJSON('["failure", "cancelled"]'), needs.validate-data.result) ||
+          contains(fromJSON('["failure", "cancelled"]'), needs.update-documentation.result) ||
+          contains(fromJSON('["failure", "cancelled"]'), needs.tier2-setup-producer.result) ||
+          contains(fromJSON('["failure", "cancelled"]'), needs.tier2-setup-consumer.result) ||
+          contains(fromJSON('["failure", "cancelled"]'), needs.native-cache-consumer.result) ||
+          contains(fromJSON('["failure", "cancelled"]'), needs.flatpak-runtime-reuse.result)
         run: exit 1
       # needs.*.result misses a job cancelled inside a reusable workflow,
       # such as a macOS job no hosted runner acquired (#1793).

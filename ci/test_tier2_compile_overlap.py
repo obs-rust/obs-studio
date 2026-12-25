@@ -1,5 +1,6 @@
 """Verify independent Tier 2 execution while Fast Gate remains required."""
 import ast
+import json
 from pathlib import Path
 import re
 import unittest
@@ -66,13 +67,15 @@ class CompileOverlapTest(unittest.TestCase):
 
     def test_final_gate_rejects_failed_or_cancelled_independent_workflow(self):
         gate = (ROOT / ".github/workflows/ci.yml").read_text().split("  ci-gate:", 1)[1]
-        condition = re.search(r"if: (contains\(needs\.\*\.result[^\n]+)", gate)[1]
+        condition = re.search(r"- name: Check Job Results ✅\n        if: >-\n((?:          .+\n)+)", gate)[1]
         for result in ("success", "skipped", "failure", "cancelled"):
             with self.subTest(result=result):
-                values = ["success", result]  # Successful suites cannot mask Fast Gate.
-                expression = re.sub(r"contains\(needs\.\*\.result, '([^']+)'\)",
-                                    lambda m: repr(m[1] in values), condition).replace("||", " or ")
-                self.assertEqual(eval(expression, {"__builtins__": {}}),
+                # Successful suites cannot mask the build call that holds Fast Gate.
+                expression = re.sub(r"needs\.([\w-]+)\.result",
+                                    lambda m: repr(result if m[1] == "build-project" else "success"),
+                                    " ".join(condition.split())).replace("||", " or ")
+                self.assertEqual(eval(expression, {"__builtins__": {}, "fromJSON": json.loads,
+                                                   "contains": lambda items, item: item in items}),
                                  result in {"failure", "cancelled"})
         self.assertNotIn("continue-on-error:", job("rust-tests-linux"))
 
@@ -84,7 +87,8 @@ class CompileOverlapTest(unittest.TestCase):
         self.assertIn("fail-fast: false", tests)
         gate = (ROOT / ".github/workflows/ci.yml").read_text().split("  ci-gate:", 1)[1]
         self.assertIn("build-project", gate.split("steps:", 1)[0])
-        self.assertIn("contains(needs.*.result, 'failure')", gate)
+        self.assertIn(
+            "contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.build-project.result)", gate)
 
 
 if __name__ == "__main__":

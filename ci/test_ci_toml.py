@@ -747,6 +747,7 @@ class AllowPermissionsTest(unittest.TestCase):
                 ("build-project", "contents: write"),
                 ("build-project", "id-token: write"),
                 ("reserve-event-data", "id-token: write"),
+                ("reserve-gate-runner", "id-token: write"),
                 ("validate-data", "checks: write"),
             },
             "ci.yml's job-level write scopes")

@@ -11,7 +11,7 @@ attempt this is for the PR: attempt 2 or later means master moved under the
 PR (a merge ahead of it failed, or a bypass merged outside the queue) and
 it was rebuilt.
 
-Two guardrails ride on it (#7245):
+Three guardrails ride on it (#7245):
 
 - Runner wait (#7249). A job's wait for a runner is `started_at` minus the
   moment it could run: its `created_at`, or the last `needs:` dependency's
@@ -21,6 +21,10 @@ Two guardrails ride on it (#7245):
   already excludes dependency waiting.) When the run's p90 wait is over 60 s
   or any job waited over 5 min, a `::warning title=Runner wait::` names the
   worst job and its pool (hosted, forge-quick or the forge/Dell pool).
+- CI Gate wait (#7838). The gate is the last job, so its wait holds a finished
+  PR and the PRs behind it. The wait runs from when the gate's last validating
+  job finished to the start of the gate, the reservation of its machine included.
+  Over 60 s it is flagged in the summary and in a `::warning`.
 - Lane budgets (#7248). `ci/lane-budgets.toml` maps job-name patterns to
   duration budgets from the pre-regression baseline. A finished job over its
   budget (`completed_at - started_at`, so runner wait is not counted) and a
@@ -51,6 +55,9 @@ from cache_metrics import creation_to_start_seconds
 BUDGETS = Path(__file__).resolve().parent / "lane-budgets.toml"
 WAIT_P90_MAX_S = 60.0
 WAIT_MAX_S = 5 * 60.0
+GATE = "CI Gate ✅"
+GATE_RESERVATION = "Reserve CI Gate Runner"
+GATE_WAIT_MAX_S = 60.0
 
 
 def _t(stamp: str) -> datetime:
@@ -121,6 +128,24 @@ def pool(job: dict) -> str:
     return "forge-quick" if "forge-quick" in labels else "forge"
 
 
+def gate_wait(jobs: list[dict]) -> tuple[float, float, str] | None:
+    """(seconds from the last validating job to the gate's start, seconds of it
+    that the reservation took, the gate's pool), or None before the gate starts.
+
+    GitHub creates a job when its `needs:` have finished, and the reservation
+    needs the same jobs as the gate, so the earlier `created_at` is that moment.
+    """
+    gate = next((job for job in jobs if job["name"] == GATE), None)
+    if gate is None or not gate.get("created_at") or not gate.get("started_at"):
+        return None
+    ready = created = _t(gate["created_at"])
+    reservation = next((job for job in jobs if job["name"] == GATE_RESERVATION), None)
+    if reservation and reservation.get("conclusion") != "skipped" and reservation.get("created_at"):
+        ready = min(created, _t(reservation["created_at"]))
+    return (max(0.0, (_t(gate["started_at"]) - ready).total_seconds()),
+            (created - ready).total_seconds(), pool(gate))
+
+
 def percentile(values: list[float], q: float) -> float:
     """Nearest-rank percentile of a non-empty sample."""
     ordered = sorted(values)
@@ -171,6 +196,9 @@ def annotations(current: dict, jobs: list[dict], budgets: Budgets, now: str) -> 
         if p90 > WAIT_P90_MAX_S or worst > WAIT_MAX_S:
             lines.append("::warning title=Runner wait::" + _escape(
                 f"p90 {p90 / 60:.1f} min, max {worst / 60:.1f} min ({job['name']}); pool={pool(job)}"))
+    if (gate := gate_wait(jobs)) is not None and gate[0] > GATE_WAIT_MAX_S:
+        lines.append("::warning title=CI Gate wait::" + _escape(
+            f"CI Gate waited {gate[0]:.0f} s for a {gate[2]} runner, limit {GATE_WAIT_MAX_S:.0f} s"))
     for job, minutes, lane in over_budget(jobs, budgets):
         if minutes > lane.minutes:
             lines.append("::error title=Lane over budget::" + _escape(
@@ -243,6 +271,11 @@ def summary(current: dict, jobs: list[dict], att: tuple[int, list[int]], now: st
         f"- Wall time: {wall:.1f} min (run created to CI Gate)",
         f"- Runner time: {sum(m for m, _ in timed):.1f} min across {len(timed)} finished jobs",
     ]
+    if (gate := gate_wait(jobs)) is not None:
+        wait, reserving, gate_pool = gate
+        lines.append(f"- CI Gate wait: {wait:.0f} s for a {gate_pool} runner"
+                     + (f", {reserving:.0f} s of it for the reservation" if reserving else "")
+                     + (f" (over {GATE_WAIT_MAX_S:.0f} s)" if wait > GATE_WAIT_MAX_S else ""))
     if n > 1:
         lines.append(f"- rebuilt: master moved under this PR; earlier queue runs: {', '.join(map(str, earlier))}")
     lines += ["", "| Job | min |", "|---|---|"]

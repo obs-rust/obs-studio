@@ -44,7 +44,7 @@ UNSUCCESSFUL = {
 }
 # Maintenance outside the gate (ci/test_merge_queue.py), and the gate itself.
 EXEMPT_PREFIXES = ("CI Pre 🧹", "Cache Janitor 🧹", "CI Gate ✅")
-# Queue helpers that validate nothing (#7776): two pick where jobs run (without
+# Queue helpers that validate nothing (#7776): three pick where jobs run (without
 # an answer they run hosted), one stops outdated runs. They run on forge-quick
 # with a 2 minute limit, which a slow runner exceeds after the work is done.
 # Exact names, and never a job of the execution manifest.
@@ -52,6 +52,7 @@ ADVISORY_JOBS = frozenset({
     "Select Merge Queue Runner",
     "Cancel Superseded Queue Runs 🧹",
     "Reserve Event Data Runner",
+    "Reserve CI Gate Runner",
 })
 # The jobs listing is one API call; three attempts cover a 5xx blip or a
 # momentary rate-limit without holding the gate's 30 s budget.
