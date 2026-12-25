@@ -42,6 +42,7 @@ test_canvas_public_constructors
 test_canvas_readonly_getters
 test_canvas_release
 test_canvas_remove_lifecycle
+test_canvas_remove_threads
 test_canvas_render
 test_canvas_rules_steps
 test_canvas_save_load
@@ -702,6 +703,7 @@ test_source_refs
 test_source_registration
 test_source_remove
 test_source_removed
+test_source_rename_threads
 test_source_render_route_steps
 test_source_render_route_steps_rust
 test_source_replace_missing_file
