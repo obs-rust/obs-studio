@@ -33,13 +33,20 @@ if(NOT TARGET OBS::bpm)
 endif()
 
 # The packet writers the Rust port owns (outputs-mux.h, #7692). The original C
-# stays the explicit reference and the OBS_LIBOBS_BACKEND=C implementation. It
-# calls librtmp's AMF encoders, which its consumer compiles (librtmp/amf.c).
+# stays the explicit reference and the OBS_LIBOBS_BACKEND=C implementation. Its
+# FLV writer calls librtmp's AMF encoders, which its consumer compiles
+# (librtmp/amf.c).
 add_library(obs-outputs-mux-c-reference STATIC)
 add_library(OBS::outputs-mux-c-reference ALIAS obs-outputs-mux-c-reference)
-target_sources(obs-outputs-mux-c-reference PRIVATE build/obs-outputs.mux-c-reference+.h.c PUBLIC outputs-mux.h)
+target_sources(
+  obs-outputs-mux-c-reference
+  PRIVATE build/obs-outputs.codec-c-reference+.h.c build/obs-outputs.mux-c-reference+.h.c
+  PUBLIC outputs-mux.h
+)
 target_include_directories(obs-outputs-mux-c-reference PUBLIC "${CMAKE_SOURCE_DIR}")
-target_compile_definitions(obs-outputs-mux-c-reference PRIVATE NO_CRYPTO)
+# The HEVC half follows the build option here: the cross-built libobs of
+# cmake/cross does not pass ENABLE_HEVC on, as the real one does.
+target_compile_definitions(obs-outputs-mux-c-reference PRIVATE NO_CRYPTO $<$<BOOL:${ENABLE_HEVC}>:ENABLE_HEVC>)
 target_link_libraries(obs-outputs-mux-c-reference PUBLIC OBS::libobs)
 set_target_properties(obs-outputs-mux-c-reference PROPERTIES FOLDER plugins/obs-outputs POSITION_INDEPENDENT_CODE TRUE)
 target_compile_options(
