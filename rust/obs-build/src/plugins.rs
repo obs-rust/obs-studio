@@ -536,6 +536,7 @@ pub fn outputs_mux_c_reference(
         name: "obs-outputs-mux-c-reference".into(),
         sources: vec![
             root.join("plugins/obs-outputs/build/obs-outputs.codec-c-reference+.h.c"),
+            root.join("plugins/obs-outputs/build/obs-outputs.mp4-c-reference+.h.c"),
             root.join("plugins/obs-outputs/build/obs-outputs.mux-c-reference+.h.c"),
         ],
         include_dirs: vec![root.to_path_buf(), root.join("libobs")],

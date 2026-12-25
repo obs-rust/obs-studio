@@ -7,6 +7,7 @@
 
 /* mp4-mux.c */
 #include "plugins/obs-outputs/mp4-mux-internal.h"
+#include "plugins/obs-outputs/outputs-mux.h"
 
 #include "plugins/obs-outputs/rtmp-hevc.h"
 #include "plugins/obs-outputs/rtmp-av1.h"
