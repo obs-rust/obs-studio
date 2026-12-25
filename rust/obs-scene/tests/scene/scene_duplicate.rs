@@ -106,6 +106,8 @@ struct Model {
     reuse_at_index: bool,
     /// Runs after each add, with the new item.
     hook: Option<Hook>,
+    /// Runs during each copy, with the new item.
+    copy_hook: Option<Hook>,
 }
 
 impl Model {
@@ -226,6 +228,11 @@ impl Model {
             .iter()
             .position(|&c| c == call)
             .unwrap_or_else(|| panic!("{call:?} not called"))
+    }
+
+    /// Whether the item is in some scene.
+    fn listed(&self, item: u32) -> bool {
+        self.scenes.values().any(|s| s.items.contains(&item))
     }
 
     /// obs_sceneitem_remove() of a new scene's item, as a signal handler.
@@ -416,6 +423,12 @@ impl Duplicate for Model {
 
     fn copy_item_data(&mut self, new_item: u32, item: u32) {
         self.calls.push(Call::CopyItemData(new_item, item));
+        assert!(self.listed(new_item), "a copy to an item in no scene");
+        if let Some(mut hook) = self.copy_hook.take() {
+            hook(self, new_item);
+            self.copy_hook = Some(hook);
+        }
+        assert!(self.items[&new_item].refs > 0, "a freed item");
         self.items.get_mut(&new_item).unwrap().data_of = Some(item);
     }
 
@@ -779,6 +792,51 @@ fn kept_copy_outlives_its_removed_item() {
     assert_eq!(model.sources[&copy_a].copy_of, Some(a));
     assert_eq!(model.refs(copy_a), 1);
     assert!(model.calls.contains(&Call::GetRef(copy_a)));
+}
+
+/// #7853: a handler removes a new item while it is added or while its data is
+/// copied. The item is alive for the copy, and nothing is copied to an item
+/// in no scene.
+#[test]
+fn a_new_item_can_be_removed_by_a_handler() {
+    for in_copy in [false, true] {
+        for gone in 0..2 {
+            let mut model = Model::new();
+            let inputs = [model.input(), model.input()];
+            for input in inputs {
+                model.put(OLD, input, false);
+            }
+            let mut calls = 0;
+            let hook: Hook = Box::new(move |model, item| {
+                if calls == gone {
+                    let scene = *model
+                        .scenes
+                        .iter()
+                        .find(|(_, s)| s.items.contains(&item))
+                        .unwrap()
+                        .0;
+                    model.remove(scene, item);
+                }
+                calls += 1;
+            });
+            if in_copy {
+                model.copy_hook = Some(hook);
+            } else {
+                model.hook = Some(hook);
+            }
+
+            let new = model.run(DUP_REFS).unwrap();
+
+            assert_eq!(model.sources_of(new), [inputs[1 - gone]]);
+            assert_eq!(model.item_refs(new), [1]);
+            assert_eq!(model.item_refs(OLD), [1, 1]);
+            // The old item's, the input's own, and the new item's if it is left.
+            assert_eq!(model.refs(inputs[gone]), 2);
+            assert_eq!(model.refs(inputs[1 - gone]), 3);
+            let freed = model.items.values().filter(|i| i.refs == 0).count();
+            assert_eq!(freed, 1);
+        }
+    }
 }
 
 /// The C's own obs_scene_duplicate_reuse() answer (the new scene's item at
