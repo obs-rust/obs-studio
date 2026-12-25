@@ -343,11 +343,10 @@ fn for_each_case(mut visit: impl FnMut(u64, Draw, &Spec) -> bool) {
                     s.linear_srgb = bit(6);
                     s.effect = bit(7);
                     s.clobber = clobber;
+                    // The filter chain with no filter too: the route read a
+                    // filter before the lock, and the only one was removed
+                    // since (#7746).
                     for draw in [Draw::Main, Draw::Filters] {
-                        // the filter chain is drawn only with a filter
-                        if draw == Draw::Filters && filters == 0 {
-                            continue;
-                        }
                         if !visit(index, draw, &s) {
                             return;
                         }
@@ -597,11 +596,7 @@ fn matches_c_on_random_states() {
     });
     runner
         .run(&(arb_spec(), any::<bool>()), |(s, filters)| {
-            let draw = if filters && s.filters != 0 {
-                Draw::Filters
-            } else {
-                Draw::Main
-            };
+            let draw = if filters { Draw::Filters } else { Draw::Main };
             let (c, r, same) = compare(&s, draw, Side::Rust);
             prop_assert_eq!(c, r);
             prop_assert!(same);
