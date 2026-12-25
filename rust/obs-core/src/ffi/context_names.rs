@@ -135,8 +135,8 @@ static HINTS: std::sync::Mutex<Option<Hints>> = std::sync::Mutex::new(None);
 /// # Safety
 ///
 /// As [`obs_context_name_deduplicate`] with `table` as `param`. The caller
-/// holds the table's mutex, and calls [`obs_context_name_hints_forget`]
-/// whenever a name leaves any name table or one is emptied.
+/// holds the table's mutex, and calls [`obs_context_name_hints_forget`] with
+/// that table's head whenever a name leaves it or it is emptied.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_context_name_deduplicate_table(
     name: *const c_char,
@@ -166,15 +166,20 @@ pub unsafe extern "C" fn obs_context_name_deduplicate_table(
     result.map_or(ptr::null_mut(), |name| bstrdup(&name))
 }
 
-/// A name left a name table, or one was emptied: drop every hint
-/// [`obs_context_name_deduplicate_table`] keeps.
+/// A name left the name table whose head is `table`, or that table was
+/// emptied: drop that table's hints, leaving every other table's alone
+/// (#7778). A NULL `table` drops every table's hints.
 #[unsafe(no_mangle)]
-pub extern "C" fn obs_context_name_hints_forget() {
+pub extern "C" fn obs_context_name_hints_forget(table: *mut c_void) {
     if let Some(hints) = HINTS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .as_mut()
     {
-        hints.forget();
+        if table.is_null() {
+            hints.forget();
+        } else {
+            hints.forget_table(table as usize);
+        }
     }
 }

@@ -1214,11 +1214,12 @@ char *obs_context_name_deduplicate(const char *name, obs_context_name_exists_t e
  * which exists() is asked about with table as param. The same names, but
  * many copies of one name stay linear: it may start past suffixes it knew
  * were taken (#6515). Anything that takes a name out of a name table, or
- * empties one, calls obs_context_name_hints_forget() under that table's
- * mutex. In the C reference they are obs_context_name_deduplicate() and a
- * no-op. */
+ * empties one, calls obs_context_name_hints_forget() with the table's head
+ * under that table's mutex; only that table's hints are dropped (#7778).
+ * A NULL table drops every table's hints. In the C reference they are
+ * obs_context_name_deduplicate() and a no-op. */
 char *obs_context_name_deduplicate_table(const char *name, obs_context_name_exists_t exists, void *table);
-void obs_context_name_hints_forget(void);
+void obs_context_name_hints_forget(void *table);
 
 /* Source registration rules (obs-module-source-rules.c): pure, no libobs
  * state. obs_register_source_s() keeps the duplicate lookup, the module's

@@ -1,0 +1,11 @@
+{
+  "reason": "Forget unique-name hints per table (#7778): each removal/clear shim passes its table head to obs_context_name_hints_forget, adding a local head and argument in three accessor shims.",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 5
+      }
+    }
+  }
+}
