@@ -39,10 +39,7 @@ fn canonical_plugin_sdk_headless_runs_unchanged() {
     let core = built_core(&build, &root);
     let interfaces = [
         ("OBS::libobs".into(), core.dependency),
-        (
-            "OBS::pipewire-helpers".into(),
-            crate::native_build::pipewire_helpers(&build, &root),
-        ),
+        crate::native_build::pipewire_helpers(&build, &root),
         (
             "PipeWire::PipeWire".into(),
             Dependency::package(&build.target, "libpipewire-0.3").unwrap(),

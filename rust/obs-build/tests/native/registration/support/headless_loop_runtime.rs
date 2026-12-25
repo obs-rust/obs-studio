@@ -88,10 +88,7 @@ fn canonical_headless_loop_run_unchanged() {
             Dependency::package(&build.target, package).unwrap(),
         );
     }
-    interfaces.insert(
-        "OBS::pipewire-helpers".into(),
-        crate::native_build::pipewire_helpers(&build, &root),
-    );
+    interfaces.extend([crate::native_build::pipewire_helpers(&build, &root)]);
     let glad = SharedLibrary {
         name: "native-headless-glad".into(),
         sources: vec![root.join("deps/glad/src/glad.c")],

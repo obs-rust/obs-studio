@@ -165,10 +165,7 @@ fn interfaces(
             Dependency::package(&build.target, package).unwrap(),
         );
     }
-    result.insert(
-        "OBS::pipewire-helpers".into(),
-        crate::native_build::pipewire_helpers(build, root),
-    );
+    result.extend([crate::native_build::pipewire_helpers(build, root)]);
     let mut idian = result["Qt6::Svg"].clone();
     idian
         .artifacts

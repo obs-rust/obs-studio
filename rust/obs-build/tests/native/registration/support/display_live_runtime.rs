@@ -536,10 +536,7 @@ fn add_capture(
             ..Default::default()
         },
     );
-    interfaces.insert(
-        "OBS::pipewire-helpers".into(),
-        crate::native_build::pipewire_helpers(build, root),
-    );
+    interfaces.extend([crate::native_build::pipewire_helpers(build, root)]);
     for (name, package) in [
         ("X11::X11", "x11"),
         ("X11::XCB", "x11-xcb"),
