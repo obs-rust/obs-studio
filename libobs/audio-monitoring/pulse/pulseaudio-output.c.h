@@ -445,31 +445,33 @@ static void on_stream_lost(void)
 	pulse_out_sink_unlock();
 }
 
-static void sink_events_start(void)
+static void sink_events_create_queue(void)
 {
 	pulse_out_sink_lock();
 	if (!pulse_out_has_queue())
 		pulse_out_create_queue();
 	pulse_out_sink_unlock();
+}
+
+static void sink_events_start(void)
+{
+	sink_events_create_queue();
 
 	pulse_out_set_failed_callback(on_context_failed);
 	pulse_out_subscribe_sinks(on_sink_event);
 }
 
-static void sink_events_stop(void)
+/* The caller destroys the queue, without the monitors lock: its tasks take it. */
+static os_task_queue_t *sink_events_take_queue(void)
 {
 	pulse_out_sink_lock();
 	os_task_queue_t *queue = pulse_out_take_queue();
-	pulse_out_sink_unlock();
-
-	pulse_out_destroy_queue(queue);
-
 	/* A pass that never ran must not keep the next queue from getting one. */
-	pulse_out_sink_lock();
 	pulse_out_set_server_lost_queued(false);
 	pulse_out_set_server_lost_delay(SERVER_LOST_FIRST_DELAY_MS);
 	pulse_out_set_stream_lost_retry(0);
 	pulse_out_sink_unlock();
+	return queue;
 }
 
 static void audio_monitor_init_final(struct audio_monitor *monitor)
@@ -511,6 +513,10 @@ struct audio_monitor *audio_monitor_create(obs_source_t *source)
 
 	pulse_out_monitors_lock();
 	pulse_out_register_monitor(out);
+	/* The last monitor may have left with the queue since the stream was
+	 * opened (obs-rust/obs-studio#7905). */
+	if (!pulse_out_ignore(out))
+		sink_events_create_queue();
 	pulse_out_monitors_unlock();
 
 	audio_monitor_init_final(out);
@@ -569,10 +575,13 @@ void audio_monitor_destroy(struct audio_monitor *monitor)
 		pulse_out_monitors_lock();
 		pulse_out_unregister_monitor(monitor);
 		bool last = pulse_out_last_monitor(pulse_out_monitor_count());
+		/* Under the same lock as the count: a monitor registered after
+		 * this must not lose its queue. */
+		os_task_queue_t *queue = last ? sink_events_take_queue() : NULL;
 		pulse_out_monitors_unlock();
 
 		if (last)
-			sink_events_stop();
+			pulse_out_destroy_queue(queue);
 
 		pulse_out_free_monitor(monitor);
 	}
