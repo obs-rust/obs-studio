@@ -321,8 +321,51 @@ pub fn raise(host: &mut impl RealtimeHost, previous: Previous) -> Outcome {
 /// first one that grants the request wins, and nothing applied leaves the
 /// thread at default priority.
 pub fn raise_high_priority(host: &mut impl RealtimeHost, previous: Previous) -> Outcome {
-    let _ = (host, previous);
-    todo!("#7802")
+    const PORTAL: &[Service] = &[Service::Portal];
+    const RTKIT: &[Service] = &[Service::Rtkit];
+    let services: &[Service] = match previous {
+        Previous::Nothing => {
+            return Outcome {
+                method: None,
+                priority: 0,
+                reasons: vec!["no method applied for an earlier graphics thread".into()],
+            };
+        }
+        Previous::Worked(Method::HighPriority(Service::Portal)) => PORTAL,
+        Previous::Worked(Method::HighPriority(Service::Rtkit)) => RTKIT,
+        // Only high priority is ever recorded for this thread.
+        Previous::Unknown | Previous::Worked(_) => &Service::ORDER,
+    };
+    let mut reasons = Vec::new();
+    for &service in services {
+        let limits = match host.limits(service) {
+            Ok(limits) => limits,
+            Err(error) => {
+                reasons.push(format!("{}: {error}", service.name()));
+                continue;
+            }
+        };
+        let nice = HIGH_PRIORITY_NICE.max(limits.min_nice_level);
+        if nice >= 0 {
+            reasons.push(format!("{}: no higher priority allowed", service.name()));
+            continue;
+        }
+        match host.make_high_priority(service, nice) {
+            Ok(()) => {
+                return Outcome {
+                    method: Some(Method::HighPriority(service)),
+                    priority: nice,
+                    reasons,
+                };
+            }
+            Err(error) => reasons.push(format!("{} (high priority): {error}", service.name())),
+        }
+    }
+    Outcome {
+        method: None,
+        priority: 0,
+        reasons,
+    }
 }
 
 /// The time-constraint policy of the macOS audio thread (#5771), in

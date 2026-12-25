@@ -1,0 +1,8 @@
+{
+  "LIBOBS_LINUX_PORTED_SOURCES": [
+    "build/libobs.ported-nix-graphics-thread+.h.c"
+  ],
+  "headers": [
+    "obs-nix-graphics-thread.h"
+  ]
+}
