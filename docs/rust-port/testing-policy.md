@@ -519,7 +519,17 @@ and write the classes in the claim comment. The
 - One guard type locks the C mutex and unlocks it on drop. The state that the
   mutex guards is reachable only through that guard. `AsyncFrames::lock()` in
   `rust/obs-source/src/ffi/async_frames.rs` (#7690) is an example.
-- Lock order does not change in an ownership port.
+- Lock order does not change in an ownership port. One exception, a commit or
+  PR of its own: a source's `async_mutex` and the graphics context (#7690).
+  **The rule: never enter graphics while you hold a source's `async_mutex` or
+  `filter_mutex`.** A thread that needs both enters graphics first, as a draw
+  does: any thread may call `obs_source_video_render()` inside
+  `obs_enter_graphics()`, which takes `async_mutex` for the current frame and
+  `filter_mutex` for the first filter. So `async_tick()` decides under
+  `async_mutex`, releases it, and only then makes textures; in Rust the
+  texture step wants the `Released` token that giving up the guard makes, so
+  the wrong order does not compile there.
+  `test_source_async_tick_lock_order` deadlocks if the order is wrong.
 - Do not hold a guard while a plugin callback, signal or `obs_enum_*` callback
   runs, unless the C did and a test pins it.
 

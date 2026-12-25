@@ -22,7 +22,9 @@ use core::ffi::c_void;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use super::async_frames::{AsyncFrames, Frame, Source};
-use crate::async_tick::{self, Host, Slot};
+use super::source_async_upload::obs_source_async_upload_format;
+use crate::async_tick::{self, Host, Released, Slot};
+use crate::async_upload::Format;
 
 unsafe extern "C" {
     fn obs_source_async_tick_frame_time() -> u64;
@@ -36,7 +38,15 @@ unsafe extern "C" {
     fn obs_source_async_tick_unbuffered(source: *const c_void) -> bool;
     fn obs_source_async_tick_count_queue(source: *mut c_void, queued: usize, dropped: usize);
     fn obs_source_async_tick_filter(source: *mut c_void, frame: *mut c_void) -> *mut c_void;
-    fn obs_source_async_tick_set_texture_size(source: *mut c_void, frame: *const c_void) -> bool;
+    fn obs_source_async_tick_texture_format(
+        source: *const c_void,
+    ) -> obs_source_async_upload_format;
+    fn obs_source_async_tick_enter_context();
+    fn obs_source_async_tick_leave_context();
+    fn obs_source_async_tick_set_texture_size(
+        source: *mut c_void,
+        shape: obs_source_async_upload_format,
+    ) -> bool;
     fn obs_source_async_tick_set_update_texture(source: *mut c_void, update: bool);
 }
 
@@ -132,9 +142,30 @@ impl Host for Libobs {
             ))
         }
     }
-    fn set_async_texture_size(&self, source: Source, value: Frame) -> bool {
-        // SAFETY: a live source and its current frame.
-        unsafe { obs_source_async_tick_set_texture_size(source.as_ptr(), value.as_ptr()) }
+    fn frame_format(&self, frame: Frame) -> Format {
+        Format {
+            width: frame.width(),
+            height: frame.height(),
+            format: frame.format(),
+            full_range: frame.full_range(),
+            trc: frame.trc(),
+        }
+    }
+    fn texture_format(&self, source: Source) -> Format {
+        // SAFETY: a live source.
+        unsafe { obs_source_async_tick_texture_format(source.as_ptr()) }.into()
+    }
+    fn enter_context(&self, _: &Released) {
+        // SAFETY: libobs video is up while a source ticks.
+        unsafe { obs_source_async_tick_enter_context() }
+    }
+    fn leave_context(&self) {
+        // SAFETY: the core's `enter_context()`, on this thread.
+        unsafe { obs_source_async_tick_leave_context() }
+    }
+    fn set_async_texture_size(&self, source: Source, frame: Format) -> bool {
+        // SAFETY: a live source, in the graphics context.
+        unsafe { obs_source_async_tick_set_texture_size(source.as_ptr(), frame.into()) }
     }
     fn set_async_update_texture(&self, source: Source, update: bool) {
         // SAFETY: a live source.
