@@ -88,6 +88,10 @@ fn canonical_headless_loop_run_unchanged() {
             Dependency::package(&build.target, package).unwrap(),
         );
     }
+    interfaces.insert(
+        "OBS::pipewire-helpers".into(),
+        crate::native_build::pipewire_helpers(&build, &root),
+    );
     let glad = SharedLibrary {
         name: "native-headless-glad".into(),
         sources: vec![root.join("deps/glad/src/glad.c")],
@@ -152,6 +156,7 @@ list(APPEND CMAKE_MODULE_PATH "${{ECM_FIND_MODULE_DIR}}")
 add_library(native-glad STATIC "{source}/deps/glad/src/glad.c")
 target_include_directories(native-glad PUBLIC "{source}/deps/glad/include")
 add_library(OBS::glad ALIAS native-glad)
+include("{source}/rust/obs-build/tests/native/pipewire-helpers.cmake")
 if(WITH_OWNERS)
  add_library(OBS::pipewire INTERFACE IMPORTED)
  add_library(linux-capture INTERFACE IMPORTED)

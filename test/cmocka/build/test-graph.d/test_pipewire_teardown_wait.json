@@ -5,12 +5,11 @@
       "sources": [
         "test/cmocka/test_pipewire_teardown_wait.c",
         "plugins/linux-pipewire/formats.c.h",
-        "plugins/linux-pipewire/frame-layout.c.h",
-        "plugins/linux-pipewire/frame-pacing.c.h",
-        "plugins/linux-pipewire/reconnect-policy.c.h"
+        "plugins/linux-pipewire/frame-layout.c.h"
       ],
       "libraries": [
         "OBS::libobs",
+        "OBS::pipewire-helpers",
         "OBS::glad",
         "PipeWire::PipeWire",
         "gio::gio",

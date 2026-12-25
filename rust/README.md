@@ -34,6 +34,7 @@ are in [docs/rust-port/naming.md](../docs/rust-port/naming.md#repository-layout-
 | `obs-nvenc/`, `obs-nvenc-plugin/` | Port of the `plugins/obs-nvenc` CUDA/NVENC loader, and the staticlib that plugin links |
 | `obs-filters/`, `obs-filters-plugin/` | Port of the device-independent DSP in `plugins/obs-filters` (Phase 7 pilot: the gain sample loop), and the staticlib that plugin links |
 | `obs-outputs/`, `obs-outputs-plugin/` | Port of the packet writers in `plugins/obs-outputs` (so far the FLV tags and AMF metadata of `flv-mux.c.h`; no intentional differences), and the staticlib that plugin links, which also holds happy-eyeballs |
+| `obs-linux-pipewire/`, `obs-linux-pipewire-plugin/` | Port of the pure parts of `plugins/linux-pipewire` (so far the frame layout, the frame pacer and the reconnect policy), and the staticlib that plugin links. One intentional difference: each value of a chunk is read once, because the server can change it at any time, and a refused buffer leaves the frame untouched |
 | `obs-happy-eyeballs/`, `obs-happy-eyeballs-plugin/` | Port of `shared/happy-eyeballs` (RFC 6555 IPv6-first TCP fast fallback), and its staticlib for targets that link no other Rust; `plugins/obs-outputs` takes it from `obs-outputs-plugin` |
 | `obs-gpu-status/`, `obs-frontend/` | GPU acceleration status (#846), and the staticlib the frontend links |
 | `obs-fallback-warning/` | The shared warning for fallbacks that lower security (#2218): when a dialog shows, how it ends, the countdown and the log line |

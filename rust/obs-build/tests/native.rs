@@ -171,6 +171,17 @@ struct BuiltCore {
     cmake: String,
 }
 
+/// `OBS::pipewire-helpers` (#7694) for a graph replay: its C reference.
+/// `native/pipewire-helpers.cmake` is the same for the CMake side.
+#[cfg(all(feature = "libobs-integration", target_os = "linux"))]
+fn pipewire_helpers(build: &NativeBuild, root: &Path) -> obs_build::validation::graph::Dependency {
+    obs_build::validation::graph::Dependency {
+        artifacts: vec![obs_build::plugins::pipewire_helpers_c_reference(build, root).unwrap()],
+        include_dirs: vec![root.to_path_buf()],
+        ..Default::default()
+    }
+}
+
 #[cfg(all(feature = "libobs-integration", target_os = "linux"))]
 fn built_core(build: &NativeBuild, root: &Path) -> BuiltCore {
     use obs_build::libobs;

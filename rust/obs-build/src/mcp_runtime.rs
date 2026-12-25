@@ -65,6 +65,7 @@ pub fn build(request: &Request) -> Result<Manifest, String> {
             &root,
             &core,
             plugins::SourceModule::V4l2 { udev: false },
+            None,
         )?,
         plugins::build_ffmpeg(
             &build,

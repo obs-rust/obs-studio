@@ -757,6 +757,13 @@ name = "obs-linux-pipewire"
 version = "0.1.0"
 
 [[package]]
+name = "obs-linux-pipewire-plugin"
+version = "0.1.0"
+dependencies = [
+ "obs-linux-pipewire",
+]
+
+[[package]]
 name = "obs-mcp"
 version = "0.1.0"
 dependencies = [
