@@ -482,6 +482,7 @@ test_profile_qsv
 test_profiler
 test_profile_remove
 test_profiler_io
+test_python_tick_callback_deferred_add
 test_qsv_probe
 test_quat
 test_raster_state_entrypoints
