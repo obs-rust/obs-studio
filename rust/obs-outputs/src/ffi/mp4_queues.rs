@@ -115,9 +115,11 @@ pub unsafe extern "C" fn obs_outputs_mp4_queues_add_track(
         kind: kind(info.kind),
         codec: codec(info.codec),
         id: info.id,
+        timebase_num: info.timebase_num,
         timebase_den: info.timebase_den,
         timescale: info.timescale,
         sample_size: info.sample_size,
+        frame_size: info.frame_size,
     }) {
         TrackId::Media(index) => index,
         TrackId::Chapters => OBS_OUTPUTS_MP4_CHAPTERS,

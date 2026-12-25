@@ -37,10 +37,13 @@ pub struct TrackInfo {
     pub kind: Kind,
     pub codec: Codec,
     pub id: u32,
+    pub timebase_num: u32,
     pub timebase_den: u32,
     pub timescale: u32,
     /// The size of every sample, or 0 if they differ.
     pub sample_size: u32,
+    /// The audio frames of a packet, or 0.
+    pub frame_size: u32,
 }
 
 #[derive(Debug)]
@@ -106,6 +109,20 @@ impl<T> Queue<T> {
         self.packets.push_back(packet);
     }
 
+    /// The duration of a packet with none after it or before it in its fragment:
+    /// that of the track's last sample, or one frame if it is the first.
+    fn lone_duration(&self, packet: &Packet<T>) -> u32 {
+        // The deltas of PCM are those of its samples, not of its packets.
+        if let Some(samples) = packet.size.checked_div(self.info.sample_size as usize) {
+            return samples as u32;
+        }
+        match self.deltas.last() {
+            Some(last) => last.delta,
+            None if self.info.kind == Kind::Audio => self.info.frame_size,
+            None => self.info.timebase_num,
+        }
+    }
+
     /// Selects the packets before `next_frag_pts` for the next fragment and
     /// adds them to the tables. 0 is the final flush and selects all. Returns
     /// the size of their data.
@@ -128,7 +145,7 @@ impl<T> Queue<T> {
             let duration = match (self.packets.get(i + 1), self.fragment_samples.last()) {
                 (Some(next), _) => next.dts.wrapping_sub(packet.dts) as u32,
                 (None, Some(previous)) => previous.duration,
-                (None, None) => break,
+                (None, None) => self.lone_duration(packet),
             };
             let size = packet.size as u32;
             let mut offset = packet.pts.wrapping_sub(packet.dts) as i32;
