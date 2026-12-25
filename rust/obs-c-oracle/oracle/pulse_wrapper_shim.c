@@ -51,6 +51,7 @@ static void *shim_state_userdata;
 static pa_buffer_attr shim_buffer_attr;
 static pa_timing_info shim_timing_info;
 static unsigned char shim_write_buffer[1 << 20];
+static size_t shim_write_limit = sizeof(shim_write_buffer);
 
 static int shim_context_states[SHIM_MAX_STATES];
 static size_t shim_context_state_count;
@@ -142,6 +143,22 @@ void oracle_pulse_shim_reset(void)
 	shim_state_userdata = NULL;
 	memset(&shim_buffer_attr, 0, sizeof(shim_buffer_attr));
 	memset(&shim_timing_info, 0, sizeof(shim_timing_info));
+	shim_write_limit = sizeof(shim_write_buffer);
+}
+
+void oracle_pulse_shim_set_timing(int64_t write_index, int64_t read_index, int playing, int corrupt, uint32_t tlength)
+{
+	shim_timing_info.write_index = write_index;
+	shim_timing_info.read_index = read_index;
+	shim_timing_info.playing = playing;
+	shim_timing_info.write_index_corrupt = corrupt & 1;
+	shim_timing_info.read_index_corrupt = (corrupt >> 1) & 1;
+	shim_buffer_attr.tlength = tlength;
+}
+
+void oracle_pulse_shim_set_write_limit(size_t bytes)
+{
+	shim_write_limit = bytes < sizeof(shim_write_buffer) ? bytes : sizeof(shim_write_buffer);
 }
 
 void oracle_pulse_shim_set(int knob, int value)
@@ -564,8 +581,8 @@ pa_operation *pa_stream_cork(pa_stream *s, int b, pa_stream_success_cb_t cb, voi
 int pa_stream_begin_write(pa_stream *p, void **data, size_t *nbytes)
 {
 	size_t requested = nbytes ? *nbytes : 0;
-	int ok = p && data && nbytes;
-	size_t granted = requested > sizeof(shim_write_buffer) ? sizeof(shim_write_buffer) : requested;
+	int ok = p && data && nbytes && shim_write_limit;
+	size_t granted = requested > shim_write_limit ? shim_write_limit : requested;
 	if (ok) {
 		*data = shim_write_buffer;
 		*nbytes = granted;
@@ -583,7 +600,12 @@ int pa_stream_cancel_write(pa_stream *p)
 int pa_stream_write(pa_stream *p, const void *data, size_t nbytes, pa_free_cb_t free_cb, int64_t offset,
 		    pa_seek_mode_t seek)
 {
-	shim_append("stream.write:%d:%d:%zu:%" PRId64 ":%d\n", p != NULL, data != NULL, nbytes, offset, (int)seek);
+	/* The audio itself, as an FNV-1a hash. */
+	uint32_t hash = 2166136261U;
+	for (size_t i = 0; data && i < nbytes; i++)
+		hash = (hash ^ ((const uint8_t *)data)[i]) * 16777619U;
+	shim_append("stream.write:%d:%d:%zu:%" PRId64 ":%d:%08" PRIx32 "\n", p != NULL, data != NULL, nbytes, offset,
+		    (int)seek, hash);
 	(void)free_cb;
 	return 0;
 }
