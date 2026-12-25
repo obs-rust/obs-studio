@@ -10,6 +10,7 @@
 //! callback on the same stack. Real GLib can invoke the async callback from
 //! inside `g_cancellable_cancel`.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use crate::base::{LOG_DEBUG, LOG_ERROR, LOG_WARNING};
@@ -68,6 +69,11 @@ pub trait Host {
         property: &str,
         timeout: i32,
     ) -> Property;
+    /// Inside a Flatpak (`/.flatpak-info` exists), where only the portal
+    /// may inhibit.
+    fn in_flatpak(&self) -> bool {
+        Path::new(super::nix_inhibit::FLATPAK_INFO).exists()
+    }
     fn request_id(&self) -> u32;
     #[allow(clippy::too_many_arguments)]
     fn subscribe(

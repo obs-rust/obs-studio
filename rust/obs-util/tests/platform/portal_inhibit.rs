@@ -37,6 +37,7 @@ struct Inner {
     bus_missing: Cell<bool>,
     portal_missing: Cell<bool>,
     portal_silent: Cell<bool>,
+    in_flatpak: Cell<bool>,
     discovery_timeout: Cell<Option<i32>>,
     next_id: Cell<u32>,
     inhibits: Cell<u32>,
@@ -63,6 +64,7 @@ impl Transport {
             bus_missing: Cell::new(false),
             portal_missing: Cell::new(false),
             portal_silent: Cell::new(false),
+            in_flatpak: Cell::new(false),
             discovery_timeout: Cell::new(None),
             next_id: Cell::new(7),
             inhibits: Cell::new(0),
@@ -135,6 +137,10 @@ impl Host for Transport {
         } else {
             Property::Found
         }
+    }
+
+    fn in_flatpak(&self) -> bool {
+        self.0.in_flatpak.get()
     }
 
     fn request_id(&self) -> u32 {
@@ -488,5 +494,38 @@ fn test_discovery_bounds_the_wait_for_a_silent_portal() {
             )
         )]
     );
+    assert_eq!(transport.0.live.get(), 0);
+}
+
+/// #7791 review: inside a Flatpak nothing but the portal may inhibit, so a
+/// portal that is only slow to start (first D-Bus activation after login, a
+/// busy host) must not leave the session without sleep prevention. A silent
+/// portal there is kept, with a warning; the `Inhibit` call is asynchronous,
+/// so keeping it blocks nothing. Outside a Flatpak it still counts as none.
+#[test]
+fn test_silent_portal_is_kept_only_in_a_flatpak() {
+    let transport = Transport::new();
+    transport.0.portal_silent.set(true);
+
+    transport.0.in_flatpak.set(false);
+    assert!(Portal::create(transport.clone()).is_none());
+
+    transport.0.logs.borrow_mut().clear();
+    transport.0.in_flatpak.set(true);
+    let info = Portal::create(transport.clone()).expect("a Flatpak keeps a silent portal");
+    assert_eq!(
+        transport.0.logs.borrow().as_slice(),
+        &[
+            (
+                200,
+                format!(
+                    "Portal inhibitor: {PORTAL_NAME} did not answer Get({INHIBIT_IFACE}, version) \
+                 within {DISCOVERY_TIMEOUT_MS} ms, keeping it (in a Flatpak only the portal may inhibit)"
+                ),
+            ),
+            (400, "Found portal inhibitor".into()),
+        ]
+    );
+    Portal::destroy(Some(info));
     assert_eq!(transport.0.live.get(), 0);
 }
