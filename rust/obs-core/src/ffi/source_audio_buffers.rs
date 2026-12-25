@@ -127,6 +127,17 @@ impl AudioBuffers {
         })
     }
 
+    /// `os_atomic_load_bool(&own_clock_compensation)` without the mutex, for
+    /// the input path, which reads the flag before it takes it.
+    ///
+    /// # Safety
+    /// `source` is a live source.
+    #[inline]
+    pub unsafe fn own_clock_compensation_unlocked(source: NonNull<c_void>) -> bool {
+        let _ = source;
+        todo!("#7708")
+    }
+
     /// The address of the field at `offset`, one of [`OFFSETS`].
     #[inline]
     fn at<T>(&self, offset: usize) -> *mut T {
@@ -152,6 +163,27 @@ impl AudioBuffers {
         set_resample_offset,
         u64
     );
+    /// `sync_offset`, in nanoseconds.
+    pub fn sync_offset(&self) -> i64 {
+        // SAFETY: see the impl.
+        unsafe { self.at::<i64>(OFFSETS.sync_offset).read() }
+    }
+    /// Stores the field of the same name.
+    pub fn set_sync_offset(&self, value: i64) {
+        let _ = (self, value);
+        todo!("#7708")
+    }
+    /// `last_output_frame_ts`: the timestamp of the source's last video
+    /// frame, 0 for none.
+    pub fn last_output_frame_ts(&self) -> u64 {
+        // SAFETY: see the impl.
+        unsafe { self.at::<u64>(OFFSETS.last_output_frame_ts).read() }
+    }
+    /// Stores the field of the same name.
+    pub fn set_last_output_frame_ts(&self, value: u64) {
+        let _ = (self, value);
+        todo!("#7708")
+    }
     field!(
         /// `last_sync_offset`.
         last_sync_offset,
@@ -195,18 +227,6 @@ impl AudioBuffers {
         // SAFETY: see the impl.
         unsafe { self.at::<u64>(OFFSETS.timing_adjust).write_volatile(value) }
     }
-    /// `sync_offset`.
-    #[inline]
-    pub fn sync_offset(&self) -> i64 {
-        // SAFETY: see the impl.
-        unsafe { self.at::<i64>(OFFSETS.sync_offset).read() }
-    }
-    /// `last_output_frame_ts`.
-    #[inline]
-    pub fn last_output_frame_ts(&self) -> u64 {
-        // SAFETY: see the impl.
-        unsafe { self.at::<u64>(OFFSETS.last_output_frame_ts).read() }
-    }
     /// `last_audio_input_buf_size = 0`.
     #[inline]
     pub fn clear_last_input_size(&self) {
@@ -242,6 +262,13 @@ impl AudioBuffers {
         assert!(channel < MAX_CHANNELS, "audio channel {channel}");
         // SAFETY: an element of `audio_input_buf[MAX_AUDIO_CHANNELS]`.
         unsafe { self.at::<deque>(OFFSETS.input).add(channel) }
+    }
+    /// The address of `audio_input_buf[channel]`, for a C step that reads the
+    /// buffer. Valid while the value lives.
+    #[inline]
+    pub fn input(&self, channel: usize) -> *mut deque {
+        let _ = (self, channel);
+        todo!("#7708")
     }
     /// `audio_input_buf[channel].size`, in bytes.
     #[inline]
