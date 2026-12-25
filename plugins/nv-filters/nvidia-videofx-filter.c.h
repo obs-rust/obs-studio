@@ -306,12 +306,7 @@ static void *nvvfx_filter_create(obs_data_t *settings, obs_source_t *context, en
 
 #ifdef _DEBUG
 	/* sanity check of sdk version */
-	if (NvVFX_GetVersion(&filter->version) == NVCV_SUCCESS) {
-		uint8_t major = (filter->version >> 24) & 0xff;
-		uint8_t minor = (filter->version >> 16) & 0x00ff;
-		uint8_t build = (filter->version >> 8) & 0x0000ff;
-		uint8_t revision = (filter->version >> 0) & 0x000000ff;
-	}
+	NvVFX_GetVersion(&filter->version);
 #endif
 	/* 1. Create FX */
 	/* 2. Set models path & initialize CudaStream */
@@ -794,6 +789,9 @@ static const char *get_tech_name_and_multiplier(enum gs_color_space current_spac
 		case GS_CS_709_SCRGB:
 			tech_name = "DrawMultiply";
 			*multiplier = obs_get_video_sdr_white_level() / 80.0f;
+			break;
+		case GS_CS_709_EXTENDED:
+			break;
 		}
 		break;
 	case GS_CS_709_SCRGB:
@@ -806,6 +804,9 @@ static const char *get_tech_name_and_multiplier(enum gs_color_space current_spac
 		case GS_CS_709_EXTENDED:
 			tech_name = "DrawMultiply";
 			*multiplier = 80.0f / obs_get_video_sdr_white_level();
+			break;
+		case GS_CS_709_SCRGB:
+			break;
 		}
 	}
 
@@ -935,6 +936,10 @@ static void nvvfx_filter_render(void *data, gs_effect_t *effect, bool has_blur)
 			case GS_CS_709_SCRGB:
 				tech_name = "ConvertUnormMultiplyTonemap";
 				multiplier = 80.0f / obs_get_video_sdr_white_level();
+				break;
+			case GS_CS_SRGB:
+			case GS_CS_SRGB_16F:
+				break;
 			}
 
 			gs_effect_set_texture_srgb(filter->image_param, gs_texrender_get_texture(render));
@@ -1083,6 +1088,8 @@ static void nvvfx_filter_defaults(obs_data_t *settings)
 	obs_data_set_default_double(settings, S_STRENGTH, S_STRENGTH_DEFAULT);
 }
 
+bool load_nvidia_vfx(void);
+
 bool load_nvidia_vfx(void)
 {
 	unsigned int version = get_vfx_lib_version();
@@ -1180,6 +1187,8 @@ unload_everything:
 	release_vfx_lib();
 	return false;
 }
+
+void unload_nvidia_vfx(void);
 
 void unload_nvidia_vfx(void)
 {

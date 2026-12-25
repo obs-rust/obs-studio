@@ -26,8 +26,8 @@
 
 #define INVALID_DISPLAY "DUMMY"
 
-typedef BOOL (*PFN_winrt_capture_supported)();
-typedef BOOL (*PFN_winrt_capture_cursor_toggle_supported)();
+typedef BOOL (*PFN_winrt_capture_supported)(void);
+typedef BOOL (*PFN_winrt_capture_cursor_toggle_supported)(void);
 typedef struct winrt_capture *(*PFN_winrt_capture_init_monitor)(BOOL cursor, HMONITOR monitor, BOOL force_sdr);
 typedef void (*PFN_winrt_capture_free)(struct winrt_capture *capture);
 
@@ -764,6 +764,9 @@ static void duplicator_capture_render(void *data, gs_effect_t *unused)
 				case GS_CS_709_EXTENDED:
 					tech_name = "DrawMultiply";
 					multiplier = 80.f / obs_get_video_sdr_white_level();
+					break;
+				case GS_CS_709_SCRGB:
+					break;
 				}
 			}
 		} else if (current_space == GS_CS_709_SCRGB) {
@@ -896,8 +899,8 @@ static obs_properties_t *duplicator_capture_properties(void *data)
 	return props;
 }
 
-enum gs_color_space duplicator_capture_get_color_space(void *data, size_t count,
-						       const enum gs_color_space *preferred_spaces)
+static enum gs_color_space duplicator_capture_get_color_space(void *data, size_t count,
+							      const enum gs_color_space *preferred_spaces)
 {
 	enum gs_color_space capture_space = GS_CS_SRGB;
 

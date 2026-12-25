@@ -892,7 +892,6 @@ bool AdvancedOutput::StartReplayBuffer()
 	const char *recFormat;
 	const char *filenameFormat;
 	bool noSpace = false;
-	bool overwriteIfExists = false;
 	const char *rbPrefix;
 	const char *rbSuffix;
 	int rbTime;
@@ -918,7 +917,6 @@ bool AdvancedOutput::StartReplayBuffer()
 			config_get_string(main->Config(), "AdvOut", ffmpegRecording ? "FFExtension" : "RecFormat2");
 		recFormat = RecordingContainer(replayBuffer, configuredFormat);
 		filenameFormat = config_get_string(main->Config(), "Output", "FilenameFormatting");
-		overwriteIfExists = config_get_bool(main->Config(), "Output", "OverwriteIfExists");
 		noSpace = config_get_bool(main->Config(), "AdvOut",
 					  ffmpegRecording ? "FFFileNameWithoutSpace" : "RecFileNameWithoutSpace");
 		rbPrefix = config_get_string(main->Config(), "SimpleOutput", "RecRBPrefix");

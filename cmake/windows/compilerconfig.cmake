@@ -73,6 +73,13 @@ add_compile_options(
   "$<$<COMPILE_LANG_AND_ID:CXX,MSVC>:${_obs_msvc_cpp_options}>"
   "$<$<COMPILE_LANG_AND_ID:C,Clang>:${_obs_clang_c_options}>"
   "$<$<COMPILE_LANG_AND_ID:CXX,Clang>:${_obs_clang_cxx_options}>"
+  # The only warnings switched off for our own code with clang-cl. Both report an
+  # extension we use on purpose; ci/test_msvc_warning_level.py wants a reason
+  # above each and rejects a third.
+  # `, ##__VA_ARGS__` in the blog() wrappers, allowed on Linux as well (#3398):
+  $<$<COMPILE_LANG_AND_ID:C,CXX,Clang>:-Wno-gnu-zero-variadic-macro-arguments>
+  # __int32 in the public header libobs/util/threading-windows.h, and __try:
+  $<$<COMPILE_LANG_AND_ID:C,CXX,Clang>:-Wno-language-extension-token>
   $<$<NOT:$<CONFIG:Debug>>:/Gy>
   $<$<NOT:$<CONFIG:Debug>>:/Oi>
 )

@@ -106,6 +106,9 @@ endfunction()
 function(obs_msvc_exempt_c4505 target)
 endfunction()
 
+function(obs_clang_cl_relax_submodule target)
+endfunction()
+
 # _obs_architecture_matches: Whether a module ARCHITECTURES entry is the target
 # architecture. cmake/windows/helpers.cmake and cmake/macos/helpers.cmake
 # redefine it for their architecture variables (#3234).

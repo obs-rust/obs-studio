@@ -20,6 +20,7 @@ endif()
 if(NOT TARGET OBS::libdshowcapture)
   add_subdirectory("${CMAKE_SOURCE_DIR}/deps/libdshowcapture" libdshowcapture)
 endif()
+libdshowcapture_relax_clang_warnings()
 
 if(NOT TARGET OBS::winhandle)
   add_subdirectory("${CMAKE_SOURCE_DIR}/libobs" "${CMAKE_BINARY_DIR}/libobs")

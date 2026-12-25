@@ -9,7 +9,8 @@
 #
 # or, from a configured OBS build: cmake --build <build> --target cross-win-x64
 # (cross-all for every alias). Aliases: win-x64, mac-arm64, mac-x64.
-# Warnings are reported; -DOBS_CROSS_WERROR=ON makes them errors. PR CI runs
+# Warnings are errors for win-x64 (not for its Tier 2 tests) and only reported for macOS;
+# -DOBS_CROSS_WERROR=ON|OFF overrides that. PR CI runs
 # it (build-project.yaml, Cross Compile) when a change touches Windows or
 # macOS host code in a component listed here (ci/ci_scope.py, #1294).
 
@@ -36,7 +37,15 @@ if(NOT OBS_CROSS_TARGET)
   string(REPLACE ";" ", " _aliases "${OBS_CROSS_ALIASES}")
   message(FATAL_ERROR "Set -DOBS_CROSS_TARGET=<alias> (${_aliases})")
 endif()
-option(OBS_CROSS_WERROR "Treat warnings as errors in the cross-compile check" OFF)
+# The Windows app builds with clang-cl on Linux, where warnings are errors
+# (#7840), so the check that PR CI runs has to stop on them as well. Not the
+# Tier 2 build: it compiles C tests that must not change, without the app's options.
+if(OBS_CROSS_TARGET STREQUAL "win-x64" AND NOT OBS_CROSS_TIER2)
+  set(_werror_default ON)
+else()
+  set(_werror_default OFF)
+endif()
+option(OBS_CROSS_WERROR "Treat warnings as errors in the cross-compile check" ${_werror_default})
 # Opt-in link step: produce a real shared libobs (DLL/dylib) for the alias from
 # the same objects the compile check builds, against the prebuilt dependencies'
 # import libraries. The default stays compile-only: the link needs the deps'
@@ -184,6 +193,12 @@ function(_obs_cross_c_conversion_ratchet target)
   get_target_property(_sources ${target} SOURCES)
   foreach(_source IN LISTS _sources)
     if(_source MATCHES "libobs\\.ported-nsgif-")
+      # Vendored: it compares its enums with array sizes.
+      set_property(
+        SOURCE "${_source}" TARGET_DIRECTORY ${target}
+        APPEND
+        PROPERTY COMPILE_OPTIONS "$<$<COMPILE_LANG_AND_ID:C,Clang,AppleClang>:-Wno-sign-compare>"
+      )
       continue()
     endif()
     set_property(
@@ -202,6 +217,11 @@ endfunction()
 set(HAS_INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
 set(CMAKE_COMPILE_WARNING_AS_ERROR ${OBS_CROSS_WERROR})
 include(compiler_common)
+if(_host STREQUAL WINDOWS)
+  # The two extensions cmake/windows/compilerconfig.cmake allows, and why.
+  list(APPEND _obs_clang_c_options -Wno-gnu-zero-variadic-macro-arguments -Wno-language-extension-token)
+  list(APPEND _obs_clang_cxx_options -Wno-gnu-zero-variadic-macro-arguments -Wno-language-extension-token)
+endif()
 if(_host STREQUAL MACOS)
   # cmake/macos/compilerconfig.cmake: arm64 clang fuses multiply-add by default.
   add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-ffp-contract=off>")

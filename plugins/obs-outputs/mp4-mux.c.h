@@ -782,7 +782,8 @@ static size_t mp4_write_prores(struct mp4_mux *mux, obs_encoder_t *enc)
 	codec_tag.i = (uint32_t)obs_data_get_int(settings, "codec_type");
 	obs_data_release(settings);
 
-#if __BYTE_ORDER == __LITTLE_ENDIAN
+/* MSVC does not define __BYTE_ORDER__; its targets are little-endian. */
+#if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 	codec_tag.i = ((codec_tag.i >> 24) & 0x000000FF) | ((codec_tag.i << 8) & 0x00FF0000) |
 		      ((codec_tag.i >> 8) & 0x0000FF00) | ((codec_tag.i << 24) & 0xFF000000);
 #endif
@@ -1245,7 +1246,7 @@ static size_t mp4_write_chan(struct mp4_mux *mux, struct mp4_track *track)
 
 	audio_t *audio = obs_encoder_audio(track->encoder);
 	const struct audio_output_info *info = audio_output_get_info(audio);
-	uint32_t layout = get_mov_channel_layout(track->codec, info->speakers);
+	uint32_t layout = (uint32_t)get_mov_channel_layout(track->codec, info->speakers);
 	uint32_t bitmap = layout == kAudioChannelLayoutTag_UseChannelBitmap ? get_mov_channel_bitmap(info->speakers)
 									    : 0;
 	if (layout == kAudioChannelLayoutTag_UseChannelBitmap && !bitmap) {

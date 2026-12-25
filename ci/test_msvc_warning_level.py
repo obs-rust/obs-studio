@@ -50,6 +50,42 @@ class MsvcWarningLevelTest(unittest.TestCase):
         self.assertNotIn("/WX", call_tokens(self.text, "add_compile_options"))
 
 
+# The two warnings clang-cl may not report for our own code (#7840), by
+# maintainer decision: both flag an extension the sources use on purpose. Every
+# other kind is an error. Fix the code instead of adding to this list.
+CLANG_CL_ALLOWED = ["gnu-zero-variadic-macro-arguments", "language-extension-token"]
+
+
+class ClangClWarningTest(unittest.TestCase):
+    def test_only_the_two_explained_warnings_are_off(self) -> None:
+        lines = WINDOWS.read_text(encoding="utf-8").splitlines()
+        found = []
+        for number, line in enumerate(lines):
+            if line.lstrip().startswith("#"):
+                continue
+            warnings = re.findall(r"-Wno-([\w+-]+)", line)
+            if warnings:
+                self.assertEqual(len(warnings), 1, f"one warning per line, so each has its reason: {line}")
+                self.assertRegex(lines[number - 1], r"^\s*# \S", f"no reason above {line.strip()}")
+            found += warnings
+        self.assertEqual(sorted(found), CLANG_CL_ALLOWED)
+
+    def test_strict_warnings_leave_the_tier2_test_build_alone(self) -> None:
+        # The Tier 2 jobs configure the same file (OBS_CROSS_TIER2) to build the unchanged C tests, which must not
+        # be edited, and dependencies without the app's own options. An error there drops test programs.
+        text = (ROOT / "cmake/cross/CMakeLists.txt").read_text(encoding="utf-8")
+        default = re.search(r'if\((.*)\)\n  set\(_werror_default ON\)\nelse\(\)\n  set\(_werror_default OFF\)', text)
+        assert default
+        self.assertEqual(default[1], 'OBS_CROSS_TARGET STREQUAL "win-x64" AND NOT OBS_CROSS_TIER2')
+
+    def test_the_cross_check_allows_the_same_two(self) -> None:
+        text = (ROOT / "cmake" / "cross" / "CMakeLists.txt").read_text(encoding="utf-8")
+        for language in ("c", "cxx"):
+            with self.subTest(language=language):
+                appended = re.findall(rf"list\(APPEND _obs_clang_{language}_options ([^)]*)\)", text)
+                self.assertEqual(re.findall(r"-Wno-([\w+-]+)", " ".join(appended)), CLANG_CL_ALLOWED)
+
+
 HELPERS = ROOT / "cmake" / "windows" / "helpers.cmake"
 
 # Every product C++ target that compiles a translation unit including

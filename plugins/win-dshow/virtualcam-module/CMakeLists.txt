@@ -63,6 +63,7 @@ endif()
 if(NOT TARGET OBS::libdshowcapture)
   add_subdirectory("${CMAKE_SOURCE_DIR}/deps/libdshowcapture" libdshowcapture)
 endif()
+libdshowcapture_relax_clang_warnings()
 
 add_library(obs-virtualcam-guid INTERFACE)
 add_library(OBS::virtualcam-guid ALIAS obs-virtualcam-guid)

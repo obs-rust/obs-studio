@@ -25,9 +25,9 @@
 #define RESIZE_CHECK_TIME 0.2f
 #define CURSOR_CHECK_TIME 0.2f
 
-typedef BOOL (*PFN_winrt_capture_supported)();
-typedef BOOL (*PFN_winrt_capture_cursor_toggle_supported)();
-typedef BOOL (*PFN_winrt_capture_secondary_windows_supported)();
+typedef BOOL (*PFN_winrt_capture_supported)(void);
+typedef BOOL (*PFN_winrt_capture_cursor_toggle_supported)(void);
+typedef BOOL (*PFN_winrt_capture_secondary_windows_supported)(void);
 typedef struct winrt_capture *(*PFN_winrt_capture_init_window)(BOOL cursor, HWND window, BOOL client_area,
 							       BOOL force_sdr);
 typedef struct winrt_capture *(*PFN_winrt_capture_init_window_ex)(BOOL cursor, HWND window, BOOL client_area,
@@ -840,7 +840,7 @@ static void wc_render(void *data, gs_effect_t *effect)
 	UNUSED_PARAMETER(effect);
 }
 
-enum gs_color_space wc_get_color_space(void *data, size_t count, const enum gs_color_space *preferred_spaces)
+static enum gs_color_space wc_get_color_space(void *data, size_t count, const enum gs_color_space *preferred_spaces)
 {
 	struct window_capture *wc = data;
 

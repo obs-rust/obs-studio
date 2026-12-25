@@ -85,7 +85,7 @@ struct nvidia_audio_data {
 	unsigned int num_samples_per_frame, num_channels;
 	char *model;
 	bool nvafx_initialized;
-	const char *fx;
+	char *fx;
 	char *sdk_path;
 
 	/* Resampler */
@@ -152,7 +152,7 @@ static void nvidia_audio_destroy(void *data)
 	}
 	bfree(ng->model);
 	bfree(ng->sdk_path);
-	bfree((void *)ng->fx);
+	bfree(ng->fx);
 	if (ng->nvidia_sdk_dir_found) {
 		pthread_join(ng->nvafx_thread, NULL);
 		pthread_mutex_unlock(&ng->nvafx_mutex);
@@ -172,6 +172,8 @@ bool nvidia_afx_loaded = false;
 #pragma warning(push)
 #pragma warning(disable : 4706)
 #endif
+
+bool load_nvidia_afx(void);
 
 bool load_nvidia_afx(void)
 {
@@ -255,6 +257,8 @@ unload_everything:
 #pragma warning(pop)
 #endif
 
+void unload_nvidia_afx(void);
+
 void unload_nvidia_afx(void)
 {
 	release_afx_lib();
@@ -291,7 +295,7 @@ static bool nvidia_audio_initialize_internal(void *data)
 			err = NvAFX_SetFloat(ng->handle[i], NVAFX_PARAM_INTENSITY_RATIO, ng->intensity_ratio);
 			if (err != NVAFX_STATUS_SUCCESS) {
 				do_log(LOG_ERROR, "NvAFX_SetFloat(Intensity Ratio: %f) failed, error %i",
-				       ng->intensity_ratio, err);
+				       (double)ng->intensity_ratio, err);
 				goto failure;
 			}
 
@@ -471,7 +475,7 @@ static void nvidia_audio_update(void *data, obs_data_t *s)
 				err = NvAFX_SetFloat(ng->handle[i], NVAFX_PARAM_INTENSITY_RATIO, ng->intensity_ratio);
 				if (err != NVAFX_STATUS_SUCCESS) {
 					do_log(LOG_ERROR, "NvAFX_SetFloat(Intensity Ratio: %f) failed, error %i",
-					       ng->intensity_ratio, err);
+					       (double)ng->intensity_ratio, err);
 					nvidia_audio_disable(ng);
 				}
 			}
@@ -497,7 +501,7 @@ static void nvidia_audio_update(void *data, obs_data_t *s)
 		/* swapping to a new FX requires a reinitialization */
 		if ((strcmp(ng->fx, method) != 0)) {
 			pthread_mutex_lock(&ng->nvafx_mutex);
-			bfree((void *)ng->fx);
+			bfree(ng->fx);
 			ng->fx = bstrdup(method);
 			ng->intensity_ratio = intensity;
 			ng->vad = vad;
@@ -624,7 +628,7 @@ static inline void process_fx(struct nvidia_audio_data *ng)
 		uint32_t out_frames;
 		uint64_t ts_offset;
 		audio_resampler_resample(ng->nvafx_resampler, (uint8_t **)output, &out_frames, &ts_offset,
-					 (const uint8_t **)ng->copy_buffers, (uint32_t)ng->frames);
+					 (const uint8_t *const *)ng->copy_buffers, (uint32_t)ng->frames);
 
 		for (size_t i = 0; i < ng->channels; i++) {
 			for (ssize_t j = 0, k = (ssize_t)out_frames - NVAFX_FRAME_SIZE; j < NVAFX_FRAME_SIZE;
@@ -649,9 +653,9 @@ static inline void process_fx(struct nvidia_audio_data *ng)
 	if (ng->reinit_done) {
 		pthread_mutex_lock(&ng->nvafx_mutex);
 		for (size_t i = 0; i < runs; i++) {
-			NvAFX_Status err = NvAFX_Run(ng->handle[i], &ng->nvafx_segment_buffers[i],
-						     &ng->nvafx_segment_buffers[i], ng->num_samples_per_frame,
-						     ng->num_channels);
+			const float *input = ng->nvafx_segment_buffers[i];
+			NvAFX_Status err = NvAFX_Run(ng->handle[i], &input, &ng->nvafx_segment_buffers[i],
+						     ng->num_samples_per_frame, ng->num_channels);
 			if (err != NVAFX_STATUS_SUCCESS) {
 				if (err == NVAFX_STATUS_FAILED) {
 					do_log(LOG_DEBUG,
@@ -675,7 +679,7 @@ static inline void process_fx(struct nvidia_audio_data *ng)
 		uint32_t out_frames;
 		uint64_t ts_offset;
 		audio_resampler_resample(ng->nvafx_resampler_back, (uint8_t **)output, &out_frames, &ts_offset,
-					 (const uint8_t **)ng->nvafx_segment_buffers, NVAFX_FRAME_SIZE);
+					 (const uint8_t *const *)ng->nvafx_segment_buffers, NVAFX_FRAME_SIZE);
 
 		for (size_t i = 0; i < ng->channels; i++) {
 			/* Both counts fit ssize_t: uint32_t output and a 10 ms input block. */
@@ -833,7 +837,7 @@ static obs_properties_t *nvidia_audio_properties(void *data)
 		obs_property_list_add_string(method, TEXT_METHOD_NVAFX_DEREVERB_DENOISER,
 					     S_METHOD_NVAFX_DEREVERB_DENOISER);
 		obs_property_t *slider = obs_properties_add_float_slider(ppts, S_NVAFX_INTENSITY, TEXT_NVAFX_INTENSITY,
-									 0.0f, 1.0f, 0.01f);
+									 0.0, 1.0, (double)0.01f);
 		UNUSED_PARAMETER(slider);
 		obs_properties_add_bool(ppts, S_NVAFX_VAD, TEXT_NVAFX_VAD);
 		obs_property_set_modified_callback2(method, nvidia_audio_method_modified, ng);

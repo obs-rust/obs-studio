@@ -37,7 +37,13 @@ typedef void (*defer_call_cb)(void *param);
 
 extern void defer_call_post(defer_call_cb call, void *cb);
 
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((__format__(__printf__, 3, 4)))
+#endif
 extern void script_log(obs_script_t *script, int level, const char *format, ...);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((__format__(__printf__, 3, 0)))
+#endif
 extern void script_log_va(obs_script_t *script, int level, const char *format, va_list args);
 
 #define script_error(script, format, ...) script_log(script, LOG_ERROR, format, ##__VA_ARGS__)

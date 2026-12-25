@@ -140,7 +140,7 @@ const uint8_t *get_placeholder_ptr()
 	return nullptr;
 }
 
-const bool get_placeholder_size(int *out_cx, int *out_cy)
+bool get_placeholder_size(int *out_cx, int *out_cy)
 {
 	if (initialized) {
 		*out_cx = cx;

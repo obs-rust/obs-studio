@@ -82,7 +82,7 @@ static void setup_resize_buffers1_hook(IDXGISwapChain *swap)
 
 	DetourTransactionBegin();
 	RealResizeBuffers1 = (resize_buffers1_t)resize1_addr;
-	DetourAttach(&(PVOID &)RealResizeBuffers1, hook_resize_buffers1);
+	DetourAttach(&(PVOID &)RealResizeBuffers1, (PVOID)hook_resize_buffers1);
 	const LONG error = DetourTransactionCommit();
 	if (error == NO_ERROR) {
 		hlog("Hooked IDXGISwapChain3::ResizeBuffers1");
@@ -353,14 +353,14 @@ bool hook_dxgi(void)
 	DetourTransactionBegin();
 
 	RealPresent = (present_t)present_addr;
-	DetourAttach(&(PVOID &)RealPresent, hook_present);
+	DetourAttach(&(PVOID &)RealPresent, (PVOID)hook_present);
 
 	RealResizeBuffers = (resize_buffers_t)resize_addr;
-	DetourAttach(&(PVOID &)RealResizeBuffers, hook_resize_buffers);
+	DetourAttach(&(PVOID &)RealResizeBuffers, (PVOID)hook_resize_buffers);
 
 	if (present1_addr) {
 		RealPresent1 = (present1_t)present1_addr;
-		DetourAttach(&(PVOID &)RealPresent1, hook_present1);
+		DetourAttach(&(PVOID &)RealPresent1, (PVOID)hook_present1);
 	}
 
 	const LONG error = DetourTransactionCommit();

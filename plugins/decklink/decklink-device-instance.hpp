@@ -12,7 +12,7 @@
 class AudioRepacker;
 class DecklinkBase;
 
-template<typename T> class RenderDelegate : public IDeckLinkVideoOutputCallback {
+template<typename T> class RenderDelegate final : public IDeckLinkVideoOutputCallback {
 private:
 	std::atomic<unsigned long> m_refCount = 1;
 	T *m_pOwner;

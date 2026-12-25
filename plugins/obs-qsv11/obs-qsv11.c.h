@@ -829,6 +829,8 @@ static void *obs_qsv_create(enum qsv_codec codec, obs_data_t *settings, obs_enco
 			bfree(obsqsv);
 			return NULL;
 		}
+		default:
+			break;
 		}
 	}
 

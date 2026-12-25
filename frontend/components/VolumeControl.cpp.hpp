@@ -33,11 +33,11 @@ void showUnassignedWarning(const char *name)
 } // namespace
 
 VolumeControl::VolumeControl(obs_source_t *source, QWidget *parent, bool vertical)
-	: weakSource_(OBSGetWeakRef(source)),
+	: QFrame(parent),
+	  weakSource_(OBSGetWeakRef(source)),
 	  obs_fader(obs_fader_create(OBS_FADER_LOG)),
 	  vertical(vertical),
-	  contextMenu(nullptr),
-	  QFrame(parent)
+	  contextMenu(nullptr)
 {
 	uuid = obs_source_get_uuid(source);
 

@@ -2033,6 +2033,9 @@ static void game_capture_render(void *data, gs_effect_t *unused)
 			case GS_CS_709_SCRGB:
 				tech_name = "DrawMultiply";
 				multiplier = obs_get_video_sdr_white_level() / 80.f;
+				break;
+			case GS_CS_709_EXTENDED:
+				break;
 			}
 		}
 		break;
@@ -2047,6 +2050,9 @@ static void game_capture_render(void *data, gs_effect_t *unused)
 		case GS_CS_709_EXTENDED:
 			tech_name = "DrawMultiply";
 			multiplier = 80.f / obs_get_video_sdr_white_level();
+			break;
+		case GS_CS_709_SCRGB:
+			break;
 		}
 	}
 
@@ -2184,15 +2190,6 @@ static bool window_changed_callback(obs_properties_t *ppts, obs_property_t *p, o
 	return true;
 }
 
-static BOOL CALLBACK EnumFirstMonitor(HMONITOR monitor, HDC hdc, LPRECT rc, LPARAM data)
-{
-	*(HMONITOR *)data = monitor;
-
-	UNUSED_PARAMETER(hdc);
-	UNUSED_PARAMETER(rc);
-	return false;
-}
-
 static bool window_not_blacklisted(const char *title, const char *class, const char *exe)
 {
 	UNUSED_PARAMETER(title);
@@ -2203,23 +2200,6 @@ static bool window_not_blacklisted(const char *title, const char *class, const c
 
 static obs_properties_t *game_capture_properties(void *data)
 {
-	HMONITOR monitor;
-	uint32_t cx = 1920;
-	uint32_t cy = 1080;
-
-	/* scaling is free form, this is mostly just to provide some common
-	 * values */
-	bool success = !!EnumDisplayMonitors(NULL, NULL, EnumFirstMonitor, (LPARAM)&monitor);
-	if (success) {
-		MONITORINFO mi = {0};
-		mi.cbSize = sizeof(mi);
-
-		if (!!GetMonitorInfo(monitor, &mi)) {
-			cx = (uint32_t)(mi.rcMonitor.right - mi.rcMonitor.left);
-			cy = (uint32_t)(mi.rcMonitor.bottom - mi.rcMonitor.top);
-		}
-	}
-
 	/* update from deprecated settings */
 	if (data) {
 		struct game_capture *gc = data;
@@ -2293,7 +2273,8 @@ static obs_properties_t *game_capture_properties(void *data)
 	return ppts;
 }
 
-enum gs_color_space game_capture_get_color_space(void *data, size_t count, const enum gs_color_space *preferred_spaces)
+static enum gs_color_space game_capture_get_color_space(void *data, size_t count,
+							const enum gs_color_space *preferred_spaces)
 {
 	enum gs_color_space capture_space = GS_CS_SRGB;
 

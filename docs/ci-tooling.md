@@ -355,7 +355,7 @@ cmake --build build --target cross-win-x64      # cross-mac-arm64, cross-mac-x64
   - The checkout is a copy-on-write overlay at `/src`.
   - Writable caches are named volumes the next run reattaches: `/build` per checkout; soldr's LLVM and SDKs and the prebuilt deps shared.
   - `--clean` starts the build volume over.
-- **Warnings** are reported; `-DOBS_CROSS_WERROR=ON` makes them errors.
+- **Warnings** are errors for `win-x64` (#7840), except in the Tier 2 test build, and only reported for macOS; `-DOBS_CROSS_WERROR=ON|OFF` overrides that.
   The [dependency warning boundary](../BUILD.md#dependency-warning-boundary-decision-of-2026-11-06-2625)
   exempts third-party headers through SYSTEM includes while keeping OBS headers
   and source strict. `ci/test_cross_conversion_ratchet.py` enforces it in

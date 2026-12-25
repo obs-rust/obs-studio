@@ -216,8 +216,8 @@ std::optional<OBSSource> setupNewSource(QWidget *parent, const char *id, const c
 OBSBasicSourceSelect::OBSBasicSourceSelect(OBSBasic *parent, undo_stack &undo_s)
 	: QDialog(parent),
 	  ui(new Ui::OBSBasicSourceSelect),
-	  undo_s(undo_s),
 	  selectedTypeId(kRecentTypeId.toString()),
+	  undo_s(undo_s),
 	  sourceButtons(new QButtonGroup(this))
 {
 	setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);

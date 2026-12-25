@@ -57,7 +57,7 @@ class VCamFilter : public DShow::OutputFilter {
 	void ShowOBSFrame(uint8_t *ptr);
 	void ShowDefaultFrame(uint8_t *ptr);
 	void UpdatePlaceholder(void);
-	const int GetOutputBufferSize(void);
+	int GetOutputBufferSize(void);
 
 protected:
 	const wchar_t *FilterName() const override;
