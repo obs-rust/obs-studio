@@ -121,8 +121,11 @@ unsafe impl Libobs for Oracle {
         unsafe { pulse_out_source_output_flags(source) }
     }
     fn source_activate_refs(source: *mut c_void) -> i64 {
+        // `long` is already `i64` on the 64-bit hosts.
+        #[allow(clippy::useless_conversion)]
         // SAFETY: see the impl.
-        i64::from(unsafe { pulse_out_activate_refs(source) })
+        let refs = i64::from(unsafe { pulse_out_activate_refs(source) });
+        refs
     }
     fn source_user_volume(source: *mut c_void) -> f32 {
         // SAFETY: see the impl.
