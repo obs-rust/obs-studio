@@ -38,7 +38,7 @@ static inline bool ipc_pipe_internal_create_events(ipc_pipe_server_t *pipe)
 	return success;
 }
 
-static inline void *create_full_access_security_descriptor()
+static inline void *create_full_access_security_descriptor(void)
 {
 	void *sd = malloc(SECURITY_DESCRIPTOR_MIN_LENGTH);
 	if (!sd) {
