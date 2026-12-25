@@ -19,6 +19,11 @@
 //! The Tier 3 oracle compiles the C reference (oracle/pulse_output_posix.c)
 //! into itself through the shared adapter translation unit; this file is what
 //! compares the two implementations over one fake server.
+//!
+//! Intentional difference from the original C, made in the C reference too:
+//! `audio_monitor_destroy()` takes the monitor off the list before it frees
+//! it, so no sink event opens it again in between (#7866).
+//! `test_pulse_monitor_teardown` covers it.
 
 use std::ffi::{CStr, CString, c_int};
 
