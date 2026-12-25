@@ -1,8 +1,8 @@
 /* Reading the ffmpeg-mux pipe protocol: struct ffm_packet_info headers
- * (ffmpeg-mux.h), each followed by `size` bytes (#7693). The hybrid build
- * links rust/obs-mux-protocol-plugin for these, which refuses damaged
- * messages; the C backend links the original reads
- * (mux-protocol-c-reference.c.h). */
+ * (ffmpeg-mux.h), each followed by `size` bytes (#7693): the original reads
+ * (mux-protocol-c-reference.c.h), which the C backend and the C reference of
+ * the helper link. The Rust helper (rust/obs-mux-helper) reads the same
+ * structs with rust/obs-mux-protocol, which refuses damaged messages. */
 
 #pragma once
 

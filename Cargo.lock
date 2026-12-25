@@ -851,13 +851,6 @@ name = "obs-mux-protocol"
 version = "0.1.0"
 
 [[package]]
-name = "obs-mux-protocol-plugin"
-version = "0.1.0"
-dependencies = [
- "obs-mux-protocol",
-]
-
-[[package]]
 name = "obs-nvenc"
 version = "0.1.0"
 dependencies = [

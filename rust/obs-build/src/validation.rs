@@ -500,10 +500,6 @@ pub fn build_c_tests(
     // header search (including CFLAGS/CPATH). Uthash is header-only and already
     // required by the built core; it contributes no artifact or link flags.
     interfaces.insert("Uthash::Uthash".into(), graph::Dependency::default());
-    interfaces.insert(
-        "OBS::mux-protocol".into(),
-        crate::plugins::mux_protocol_c_reference(build, &root)?,
-    );
     if options.filters {
         // This builder has no obs-filters-plugin archive, so the DSP the
         // hybrid takes from Rust comes from its C reference here, as

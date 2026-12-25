@@ -4,13 +4,10 @@
 //! `size` bytes of payload.
 //!
 //! [`message`] decodes and checks a header, [`reader`] reads messages through
-//! a read callback. The helper keeps `stdin` and the FFmpeg calls in C and
-//! reads through [`ffi`]. The wire format is the C struct's own bytes, so a
+//! a read callback. `obs-mux-helper` is the helper that uses them. The wire format is the C struct's own bytes, so a
 //! helper and a plugin from different releases still understand each other.
 
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 
-#[allow(unsafe_code)] // the C ABI shim
-pub mod ffi;
 pub mod message;
 pub mod reader;

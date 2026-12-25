@@ -1,15 +1,10 @@
 //! Tier 1 for `obs-mux-protocol` (#7693): the ffmpeg-mux pipe protocol.
 //!
 //! The helper's end-to-end cases, with the file it must keep, are in
-//! `test/cmocka/test_ffmpeg_mux_protocol.c`.
+//! `obs-studio-rust/tests/cli/ffmpeg_mux_helper.rs`.
 
 mod parity;
 
-use core::ffi::{c_int, c_void};
-use obs_mux_protocol::ffi::{
-    FfmPacketInfo, READ_END, READ_ERROR, READ_OK, obs_mux_read_header, obs_mux_read_packet,
-    obs_mux_read_payload,
-};
 use obs_mux_protocol::message::{
     INFO_SIZE, MAX_FILE_NAME, MAX_PAYLOAD, PacketInfo, PacketType, ProtocolError,
 };
@@ -183,100 +178,4 @@ fn fill_reports_how_a_read_ended() {
     // A callback that claims more than it was asked for.
     assert_eq!(fill(4, |_, left| left + 1), Fill::CutOff);
     assert_eq!(fill(4, |_, _| usize::MAX), Fill::CutOff);
-}
-
-/// `obs_mux_read_t` over a `Pipe`.
-unsafe extern "C" fn read_pipe(opaque: *mut c_void, data: *mut c_void, size: usize) -> usize {
-    // SAFETY: every test passes a live `Pipe` that nothing else uses.
-    let pipe = unsafe { &mut *opaque.cast::<Pipe>() };
-    let count = size.min(pipe.chunk).min(pipe.data.len());
-    let (now, later) = pipe.data.split_at(count);
-    // SAFETY: `data` holds `size` writable bytes, and `count <= size`.
-    unsafe {
-        data.cast::<u8>()
-            .copy_from_nonoverlapping(now.as_ptr(), count)
-    };
-    pipe.data = later;
-    count
-}
-
-fn ffi_packet(bytes: &[u8]) -> (c_int, FfmPacketInfo) {
-    let mut pipe = Pipe {
-        data: bytes,
-        chunk: 5,
-    };
-    let mut info = FfmPacketInfo::default();
-    // SAFETY: `pipe` and `info` outlive the call.
-    let ret =
-        unsafe { obs_mux_read_packet(Some(read_pipe), (&raw mut pipe).cast(), &raw mut info) };
-    (ret, info)
-}
-
-#[test]
-fn ffi_writes_the_header_only_when_it_is_valid() {
-    let untouched = FfmPacketInfo::default();
-    let bytes = PACKET.encode();
-    assert_eq!(ffi_packet(&bytes), (READ_OK, PACKET.into()));
-    assert_eq!(ffi_packet(&[]), (READ_END, untouched));
-    assert_eq!(ffi_packet(&bytes[..31]), (READ_ERROR, untouched));
-    assert_eq!(ffi_packet(&with_word(24, 3)), (READ_ERROR, untouched));
-
-    let mut info = untouched;
-    let mut pipe = Pipe {
-        data: &bytes,
-        chunk: 32,
-    };
-    let opaque = (&raw mut pipe).cast();
-    // SAFETY: `pipe` and `info` outlive the calls; NULLs are allowed.
-    unsafe {
-        assert_eq!(obs_mux_read_packet(None, opaque, &raw mut info), READ_ERROR);
-        let null = core::ptr::null_mut();
-        assert_eq!(
-            obs_mux_read_packet(Some(read_pipe), opaque, null),
-            READ_ERROR
-        );
-        // Index 1 is not a track of a one-track recording.
-        let ret = obs_mux_read_header(Some(read_pipe), opaque, 1, &raw mut info);
-        assert_eq!(ret, READ_ERROR);
-    }
-    assert_eq!(info, untouched);
-}
-
-#[test]
-fn ffi_payload_never_writes_past_the_buffer() {
-    let source: Vec<u8> = (1..=9).collect();
-    let run = |capacity: usize, size: u32| {
-        let mut pipe = Pipe {
-            data: &source,
-            chunk: 4,
-        };
-        let mut data = [0u8; 12];
-        let opaque = (&raw mut pipe).cast();
-        // SAFETY: every `capacity` used below is at most `data.len()`.
-        let ok = unsafe {
-            obs_mux_read_payload(
-                Some(read_pipe),
-                opaque,
-                data.as_mut_ptr().cast(),
-                capacity,
-                size,
-            )
-        };
-        (ok, data, pipe.data.len())
-    };
-    assert_eq!(run(9, 9), (true, [1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0], 0));
-    assert_eq!(run(12, 0), (true, [0; 12], 9));
-    // The pipe ends inside the payload.
-    assert!(!run(12, 10).0);
-    // Too long for the buffer: nothing is read.
-    assert_eq!(run(8, 9), (false, [0; 12], 9));
-    assert_eq!(run(8, u32::MAX), (false, [0; 12], 9));
-    let null = core::ptr::null_mut();
-    // SAFETY: a NULL buffer is allowed for an empty payload, and refused for
-    // any other; `read_pipe` is never called.
-    unsafe {
-        assert!(obs_mux_read_payload(Some(read_pipe), null, null, 0, 0));
-        assert!(!obs_mux_read_payload(Some(read_pipe), null, null, 4, 4));
-        assert!(!obs_mux_read_payload(None, null, null, 0, 0));
-    }
 }
