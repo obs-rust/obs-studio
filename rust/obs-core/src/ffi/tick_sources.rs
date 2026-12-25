@@ -10,10 +10,12 @@
 //! mirrored. The snapshot stays C-owned: it is cleared each frame, never
 //! replaced, and freed only by C shutdown.
 //!
-//! `obs_enum_sources_lock/unlock/first/next` operate on the initialized
-//! global core, so like the original caller this shim is for live libobs,
-//! not a synthetic fixture.
+//! The registry of sources (#7702) and `obs_enum_sources_lock/unlock` are the
+//! initialized global core's, so like the original caller this shim is for live
+//! libobs, not a synthetic fixture. The walk allocates nothing.
 
+use crate::context_registry::Place;
+use crate::ffi::context_registry::{Held, Kind};
 use crate::ffi::tick_callbacks::obs_video_tick_callbacks_call;
 use crate::ffi::video_frame_timing::obs_video_frame_timing_tick;
 use crate::tick_sources::{self, Tick};
@@ -27,8 +29,6 @@ unsafe extern "C" {
     fn obs_video_tick_sources_array(data: *mut c_void) -> *mut darray;
     fn obs_enum_sources_lock();
     fn obs_enum_sources_unlock();
-    fn obs_enum_sources_first() -> *mut c_void;
-    fn obs_enum_sources_next(source: *const c_void) -> *mut c_void;
     fn obs_source_removed(source: *const c_void) -> bool;
     fn obs_source_get_ref(source: *mut c_void) -> *mut c_void;
     fn obs_source_release(source: *mut c_void);
@@ -42,6 +42,18 @@ struct Host {
     core: *mut c_void,
     data: *mut c_void,
     array: *mut darray,
+    /// Where the walk over the sources is, while it holds their mutex.
+    walk: Option<(Held, Place)>,
+}
+
+impl Host {
+    /// The source at the walk's place or after it; the walk moves past it.
+    fn step(&mut self) -> Option<*mut c_void> {
+        let (sources, place) = self.walk.as_mut()?;
+        let (at, source) = sources.at(*place)?;
+        *place = at.past();
+        Some(source.as_ptr())
+    }
 }
 
 // SAFETY: each method is one step of the C original on the live core data;
@@ -80,13 +92,15 @@ impl Tick for Host {
     fn lock_sources(&mut self) {
         // SAFETY: the live core's recursive sources_mutex, not held by this
         // thread (the safe core locks once and unlocks once).
-        unsafe { obs_enum_sources_lock() };
+        let sources = unsafe {
+            obs_enum_sources_lock();
+            Held::new(Kind::Source)
+        };
+        self.walk = Some((sources, Place::default()));
     }
 
     fn first_source(&mut self) -> Option<Self::Source> {
-        // SAFETY: read under sources_mutex.
-        let source = unsafe { obs_enum_sources_first() };
-        (!source.is_null()).then_some(source)
+        self.step()
     }
 
     fn removed(&mut self, source: Self::Source) -> bool {
@@ -113,13 +127,12 @@ impl Tick for Host {
         };
     }
 
-    fn next_source(&mut self, source: Self::Source) -> Option<Self::Source> {
-        // SAFETY: follows the uuid link under sources_mutex.
-        let next = unsafe { obs_enum_sources_next(source) };
-        (!next.is_null()).then_some(next)
+    fn next_source(&mut self, _: Self::Source) -> Option<Self::Source> {
+        self.step()
     }
 
     fn unlock_sources(&mut self) {
+        self.walk = None;
         // SAFETY: this thread acquired sources_mutex in lock_sources.
         unsafe { obs_enum_sources_unlock() };
     }
@@ -181,7 +194,12 @@ pub unsafe extern "C" fn obs_video_tick_sources(
     // SAFETY: data is the live core data; the accessor returns its C-owned
     // snapshot darray, whose storage remains owned by C for the whole pass.
     let array = unsafe { obs_video_tick_sources_array(data) };
-    let mut host = Host { core, data, array };
+    let mut host = Host {
+        core,
+        data,
+        array,
+        walk: None,
+    };
     // SAFETY: the caller guarantees the live core and graphics-thread
     // contract required by the original C implementation.
     tick_sources::tick(&mut host, cur_time, last_time, interval_ns)

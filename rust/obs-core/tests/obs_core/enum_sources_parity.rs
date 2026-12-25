@@ -17,9 +17,15 @@
 //!
 //! Excluded: an uninitialized core, a dead canvas or listed entry, a NULL
 //! callback and a table change from another thread, outside the original's
-//! contract. No intentional differences. Mutants show the probe catches
-//! each broken step.
+//! contract. The core's sources are in the registry for the shims (#7702).
+//! One intentional difference, not probed: `obs_enum_sources()` goes on after
+//! a callback that destroyed the source, where the original reads the next
+//! link from the freed source (`source_walk.rs`, and Tier 2
+//! `test_source_registry_threads`). Mutants show the probe catches each broken
+//! step.
+use super::source_registry_ops;
 use core::ffi::{CStr, c_char, c_void};
+use obs_core::context_registry::Place;
 use obs_core::ffi::enum_sources::{
     EnumProc, obs_canvas_enum_scenes, obs_enum_all_sources, obs_enum_canvases, obs_enum_sources,
 };
@@ -109,6 +115,7 @@ fn case(flags: &[u8], walk: u8, actions: Actions) -> Case {
 }
 
 fn probe_with(candidates: &Candidates, flags: &[u8], walk: u8, actions: Actions) -> u32 {
+    source_registry_ops::install();
     let case = case(flags, walk, actions);
     // SAFETY: the oracle owns the fixture core every adapter reaches; the
     // flags outlive the call.
@@ -223,8 +230,6 @@ fn characterized_edges() {
 unsafe extern "C" {
     fn obs_enum_sources_lock();
     fn obs_enum_sources_unlock();
-    fn obs_enum_sources_first() -> *mut c_void;
-    fn obs_enum_sources_next(source: *const c_void) -> *mut c_void;
     fn obs_enum_sources_get_ref(source: *mut c_void) -> *mut c_void;
     fn obs_enum_sources_release(source: *mut c_void);
     fn obs_enum_sources_canvases_lock();
@@ -240,8 +245,8 @@ unsafe extern "C" fn every_source(enum_proc: EnumProc, param: *mut c_void) {
     // SAFETY: the fixture's adapters, on this thread's fixture.
     unsafe {
         obs_enum_sources_lock();
-        let mut source = obs_enum_sources_first();
-        while !source.is_null() {
+        let mut entry = source_registry_ops::at(Place::default());
+        while let Some((place, source)) = entry {
             let s = obs_enum_sources_get_ref(source);
             if !s.is_null() {
                 let more = enum_proc(param, s);
@@ -250,24 +255,28 @@ unsafe extern "C" fn every_source(enum_proc: EnumProc, param: *mut c_void) {
                     break;
                 }
             }
-            source = obs_enum_sources_next(source);
+            entry = source_registry_ops::at(place.past());
         }
         obs_enum_sources_unlock();
     }
 }
 
-/// obs_enum_all_sources reading the next link after the callback.
-unsafe extern "C" fn next_after_call(enum_proc: EnumProc, param: *mut c_void) {
+/// obs_enum_all_sources passing over a source without a reference left.
+unsafe extern "C" fn skips_dying(enum_proc: EnumProc, param: *mut c_void) {
     let enum_proc = enum_proc.unwrap();
     // SAFETY: as above.
     unsafe {
         obs_enum_sources_lock();
-        let mut source = obs_enum_sources_first();
-        while !source.is_null() {
-            if !enum_proc(param, source) {
-                break;
+        let mut entry = source_registry_ops::at(Place::default());
+        while let Some((place, source)) = entry {
+            let s = obs_enum_sources_get_ref(source);
+            if !s.is_null() {
+                obs_enum_sources_release(s);
+                if !enum_proc(param, source) {
+                    break;
+                }
             }
-            source = obs_enum_sources_next(source);
+            entry = source_registry_ops::at(place.past());
         }
         obs_enum_sources_unlock();
     }
@@ -306,19 +315,8 @@ fn mutants_are_caught() {
     };
     let every = mutant(|c| c.sources = every_source);
     assert_ne!(probe_with(&every, &POPULATED, SOURCES, NONE), 0);
-    let late = mutant(|c| c.all = next_after_call);
-    assert_ne!(
-        probe_with(
-            &late,
-            &[0, 0, 0],
-            ALL,
-            Actions {
-                unlink_at: 1,
-                ..NONE
-            }
-        ),
-        0
-    );
+    let alive = mutant(|c| c.all = skips_dying);
+    assert_ne!(probe_with(&alive, &[0, DEAD, 0], ALL, NONE), 0);
     let locked = mutant(|c| c.canvases = head_under_lock);
     assert_ne!(probe_with(&locked, &[0, 0], CANVASES, NONE), 0);
     let wrong = mutant(|c| c.scenes = wrong_table);

@@ -32,6 +32,7 @@
  * and marked, the same way for both runs. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
+#include "source_registry.h"
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -71,7 +72,14 @@ typedef void (*cs_setname_ht_fn)(struct obs_context_data *, const char *, void *
 
 struct cs_fixture {
 	pthread_mutex_t mutexes[CS_MUTEXES];
+	/* The original's table; the registry's name is the address of the core's
+	 * own table head (source_registry.h). */
 	struct obs_context_data *table;
+	struct obs_core core;
+	bool registry;
+	/* Leave out what only a hash table has: the frees of its own blocks and
+	 * the deduplication with its head. */
+	bool quiet;
 	struct obs_context_data contexts[CS_POOL];
 	bool listed[CS_POOL];
 	unsigned table_depth[CS_MUTEXES];
@@ -116,6 +124,26 @@ static char cs_label(size_t index)
 static char cs_digit(size_t value)
 {
 	return (char)('0' + (int)(value % 10));
+}
+
+static size_t cs_count(const struct cs_fixture *f)
+{
+	return f->registry ? oracle_source_registry_count(true) : HASH_CNT(hh, f->table);
+}
+
+/* What the code under test gets as its table. */
+static void *cs_table(struct cs_fixture *f)
+{
+	return f->registry ? (void *)&f->core.data.public_sources : (void *)&f->table;
+}
+
+static struct obs_context_data *cs_find(const struct cs_fixture *f, const char *key)
+{
+	struct obs_context_data *found = NULL;
+	if (f->registry)
+		return oracle_source_registry_ops()->find(true, key);
+	HASH_FIND_STR(f->table, key, found);
+	return found;
 }
 
 /* A table mutex is '0'/'1', context i's rename-cache mutex is 'a' + i. */
@@ -168,7 +196,7 @@ static int cs_mutex_event(pthread_mutex_t *mutex, char what, int delta)
 	cs_event(what);
 	cs_event(name);
 	*depth = delta < 0 ? *depth - 1 : *depth + 1;
-	cs_event(cs_digit(HASH_CNT(hh, f->table)));
+	cs_event(cs_digit(cs_count(f)));
 	if (context < CS_POOL)
 		cs_event(cs_digit(f->contexts[context].rename_cache.num));
 	return 0;
@@ -215,13 +243,16 @@ static char *cs_deduplicate(void *phash, const char *name)
 	struct obs_context_data *item = NULL;
 
 	cs_check_locked(true);
-	cs_event('d');
-	cs_event(head == f->table ? 't' : '?');
-	cs_text(name);
+	if (!f->quiet) {
+		cs_event('d');
+		cs_event(head == f->table ? 't' : '?');
+		cs_text(name);
+	}
 
 	HASH_FIND_STR(head, name, item);
 	if (!item) {
-		cs_event('0');
+		if (!f->quiet)
+			cs_event('0');
 		return NULL;
 	}
 	for (int n = 2;; n++) {
@@ -230,7 +261,8 @@ static char *cs_deduplicate(void *phash, const char *name)
 		item = NULL;
 		HASH_FIND_STR(head, candidate, item);
 		if (!item) {
-			cs_text(candidate);
+			if (!f->quiet)
+				cs_text(candidate);
 			return bstrdup(candidate);
 		}
 	}
@@ -295,10 +327,14 @@ void oracle_obs_context_data_setname_ht(struct obs_context_data *context, const 
 #pragma pop_macro("pthread_mutex_unlock")
 #pragma pop_macro("pthread_mutex_lock")
 
-static void cs_arm(struct cs_fixture *f)
+static void cs_arm(struct cs_fixture *f, bool registry, bool quiet)
 {
 	memset(f, 0, sizeof(*f));
 	cs_current = f;
+	f->registry = registry;
+	f->quiet = quiet;
+	if (registry)
+		oracle_source_registry_use(&f->core);
 	for (size_t i = 0; i < CS_POOL; i++) {
 		f->contexts[i].private = i >= CS_PRIVATE_FROM;
 		f->contexts[i].name = cs_initial[i] ? bstrdup(cs_initial[i]) : NULL;
@@ -319,9 +355,12 @@ static size_t cs_index(const struct cs_fixture *f, const struct obs_context_data
  * when listed, 'y' when its name finds it; '.' ends the step. */
 static void cs_summary(struct cs_fixture *f)
 {
-	struct obs_context_data *head = f->table;
+	const struct obs_context_data *context;
+	const struct obs_context_data *next = f->table;
+	uint64_t place = 0;
 	cs_event('|');
-	for (struct obs_context_data *context = head; context; context = context->hh.next) {
+	while ((context = f->registry ? oracle_source_registry_ops()->walk(true, &place) : next) != NULL) {
+		next = context->hh.next;
 		size_t i = cs_index(f, context);
 		if (i == CS_POOL) {
 			cs_event('?');
@@ -331,9 +370,9 @@ static void cs_summary(struct cs_fixture *f)
 		cs_text(context->name);
 	}
 	cs_event('#');
-	cs_event(cs_digit(HASH_CNT(hh, head)));
+	cs_event(cs_digit(cs_count(f)));
 	for (size_t i = 0; i < CS_POOL; i++) {
-		struct obs_context_data *context = &f->contexts[i];
+		context = &f->contexts[i];
 		cs_event(cs_mutex_name(f, context->mutex));
 		cs_text(context->name);
 		cs_event('[');
@@ -341,9 +380,7 @@ static void cs_summary(struct cs_fixture *f)
 			cs_text(context->rename_cache.array[n]);
 		cs_event(']');
 		if (f->listed[i] && context->name) {
-			struct obs_context_data *found = NULL;
-			HASH_FIND_STR(head, context->name, found);
-			cs_event(found == context ? 'y' : 'n');
+			cs_event(cs_find(f, context->name) == context ? 'y' : 'n');
 		}
 	}
 	cs_event('.');
@@ -351,6 +388,8 @@ static void cs_summary(struct cs_fixture *f)
 
 static void cs_disarm(struct cs_fixture *f)
 {
+	if (f->registry)
+		oracle_source_registry_end();
 	HASH_CLEAR(hh, f->table);
 	for (size_t i = 0; i < CS_POOL; i++) {
 		struct obs_context_data *context = &f->contexts[i];
@@ -403,7 +442,7 @@ static void cs_step(struct cs_fixture *f, cs_setname_fn setname, cs_setname_ht_f
 			cs_event('-');
 			return;
 		}
-		setname_ht(context, name, &f->table, wanted);
+		setname_ht(context, name, cs_table(f), wanted);
 		cs_names(wanted);
 		break;
 	}
@@ -413,7 +452,10 @@ static void cs_step(struct cs_fixture *f, cs_setname_fn setname, cs_setname_ht_f
 			return;
 		}
 		context->mutex = &f->mutexes[op->arg & 1];
-		HASH_ADD_STR(f->table, name, context);
+		if (f->registry)
+			oracle_source_registry_ops()->insert(true, context, context->name);
+		else
+			HASH_ADD_STR(f->table, name, context);
 		f->listed[i] = true;
 		break;
 	case CS_REMOVE:
@@ -421,7 +463,10 @@ static void cs_step(struct cs_fixture *f, cs_setname_fn setname, cs_setname_ht_f
 			cs_event('-');
 			return;
 		}
-		HASH_DEL(f->table, context);
+		if (f->registry)
+			oracle_source_registry_ops()->remove(true, context);
+		else
+			HASH_DEL(f->table, context);
 		f->listed[i] = false;
 		break;
 	default:
@@ -433,16 +478,19 @@ static void cs_step(struct cs_fixture *f, cs_setname_fn setname, cs_setname_ht_f
 
 /* Runs `count` steps with the original (NULL candidates) or the candidates
  * and copies the trace, NUL-terminated, into `out`; returns its length, or
- * SIZE_MAX when out of memory. A mutex left held ends the trace with '!'. */
+ * SIZE_MAX when out of memory. A mutex left held ends the trace with '!'.
+ * With `sources`, the candidates get the table of the core's public sources, so
+ * they use the registry; both traces are then without what only a hash table
+ * has. */
 size_t oracle_context_setname_run(cs_setname_fn setname, cs_setname_ht_fn setname_ht, const struct oracle_cs_op *ops,
-				  size_t count, char *out, size_t cap);
+				  size_t count, bool sources, char *out, size_t cap);
 size_t oracle_context_setname_run(cs_setname_fn setname, cs_setname_ht_fn setname_ht, const struct oracle_cs_op *ops,
-				  size_t count, char *out, size_t cap)
+				  size_t count, bool sources, char *out, size_t cap)
 {
 	struct cs_fixture *f = malloc(sizeof(*f));
 	if (!f)
 		return SIZE_MAX;
-	cs_arm(f);
+	cs_arm(f, sources && setname_ht, sources);
 	for (size_t i = 0; i < count; i++)
 		cs_step(f, setname ? setname : oracle_obs_context_data_setname,
 			setname_ht ? setname_ht : oracle_obs_context_data_setname_ht, &ops[i]);

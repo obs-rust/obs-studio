@@ -1,41 +1,28 @@
-//! `obs_reset_source_uuids()` (#5520) over C-owned state: the core's uuid
-//! table, its mutex and links, the uthash unlink and add, the uuid free and
-//! generation and the head store, behind the private adapters of
+//! `obs_reset_source_uuids()` (#5520) over the registry of sources
+//! ([`crate::ffi::context_registry`], #7702). The mutex and the UUID's free and
+//! generation are C, behind the private adapters of
 //! `libobs/obs-reset-source-uuids-fields.c.h`. The walk is the safe core's
-//! ([`crate::reset_source_uuids`]); the working table's head and the new
-//! table's head are this walk's own locals, as in the original, and are
-//! handed to the adapters by address.
-use core::ffi::c_void;
-use core::ptr::{self, NonNull};
+//! ([`crate::reset_source_uuids`]).
+use core::ffi::{CStr, c_char, c_void};
+use core::ptr::NonNull;
 
-use crate::reset_source_uuids::{Sources, reset_source_uuids};
-
-/// `struct obs_context_data`, opaque here.
-pub type Context = c_void;
+use crate::context_registry::Place;
+use crate::ffi::context_registry::{Held, Kind};
+use crate::reset_source_uuids::{Uuids, reset_source_uuids};
+use crate::source_walk::Listed;
 
 unsafe extern "C" {
     fn obs_reset_source_uuids_lock();
     fn obs_reset_source_uuids_unlock();
-    fn obs_reset_source_uuids_head() -> *mut Context;
-    fn obs_reset_source_uuids_next(ctx: *const Context) -> *mut Context;
-    fn obs_reset_source_uuids_delete(table: *mut *mut Context, ctx: *mut Context);
-    fn obs_reset_source_uuids_free_uuid(ctx: *mut Context);
-    fn obs_reset_source_uuids_new_uuid(ctx: *mut Context);
-    fn obs_reset_source_uuids_add(table: *mut *mut Context, ctx: *mut Context);
-    fn obs_reset_source_uuids_store(table: *mut Context);
+    fn obs_reset_source_uuids_free_uuid(ctx: *mut c_void);
+    fn obs_reset_source_uuids_new_uuid(ctx: *mut c_void) -> *const c_char;
 }
 
-/// A table head local, as the C `struct obs_context_data *` it is.
-fn head_ptr(table: &mut Option<NonNull<Context>>) -> *mut *mut Context {
-    // `Option<NonNull<T>>` has the layout of a nullable `*mut T`.
-    ptr::from_mut(table).cast::<*mut Context>()
-}
+/// The core's sources, and the last UUID generated.
+struct CoreSources(*const c_char);
 
-/// The core's uuid table.
-struct CoreSources;
-
-impl Sources for CoreSources {
-    type Entry = NonNull<Context>;
+impl Listed for CoreSources {
+    type Source = NonNull<c_void>;
     fn lock(&mut self) {
         // SAFETY: the initialized core's sources mutex.
         unsafe { obs_reset_source_uuids_lock() }
@@ -44,46 +31,37 @@ impl Sources for CoreSources {
         // SAFETY: paired with this walk's own `lock`.
         unsafe { obs_reset_source_uuids_unlock() }
     }
-    fn head(&mut self) -> Option<NonNull<Context>> {
-        // SAFETY: the table head, read under the sources mutex.
-        NonNull::new(unsafe { obs_reset_source_uuids_head() })
-    }
-    fn next(&mut self, entry: NonNull<Context>) -> Option<NonNull<Context>> {
-        // SAFETY: a listed context, live while the sources mutex is held.
-        NonNull::new(unsafe { obs_reset_source_uuids_next(entry.as_ptr()) })
-    }
-    fn delete(&mut self, table: &mut Option<NonNull<Context>>, entry: NonNull<Context>) {
-        // SAFETY: `table` is this walk's working table head and `entry` is
-        // listed in it, under the sources mutex.
-        unsafe { obs_reset_source_uuids_delete(head_ptr(table), entry.as_ptr()) }
-    }
-    fn free_uuid(&mut self, entry: NonNull<Context>) {
-        // SAFETY: a context just unlinked by this walk; its uuid is the
-        // table's allocation, freed once and replaced by `new_uuid`.
-        unsafe { obs_reset_source_uuids_free_uuid(entry.as_ptr()) }
-    }
-    fn new_uuid(&mut self, entry: NonNull<Context>) {
-        // SAFETY: a context unlinked by this walk, its old uuid freed.
-        unsafe { obs_reset_source_uuids_new_uuid(entry.as_ptr()) }
-    }
-    fn add(&mut self, table: &mut Option<NonNull<Context>>, entry: NonNull<Context>) {
-        // SAFETY: `table` is this walk's new table head; `entry` is in no
-        // table and holds its new uuid.
-        unsafe { obs_reset_source_uuids_add(head_ptr(table), entry.as_ptr()) }
-    }
-    fn store(&mut self, table: Option<NonNull<Context>>) {
-        // SAFETY: the new table, every context of the old one moved into
-        // it, stored under the sources mutex.
-        unsafe { obs_reset_source_uuids_store(table.map_or(ptr::null_mut(), NonNull::as_ptr)) }
+    fn at(&mut self, place: Place) -> Option<(Place, NonNull<c_void>)> {
+        // SAFETY: the walk calls this under the sources mutex.
+        unsafe { Held::new(Kind::Source) }.at(place)
     }
 }
 
-/// Gives every source of the core's uuid table a new uuid, keeping the
-/// table order.
+impl Uuids for CoreSources {
+    fn free_uuid(&mut self, source: NonNull<c_void>) {
+        // SAFETY: a listed source, under the mutex; `new_uuid` replaces the
+        // UUID before anything reads it.
+        unsafe { obs_reset_source_uuids_free_uuid(source.as_ptr()) }
+    }
+    fn new_uuid(&mut self, source: NonNull<c_void>) {
+        // SAFETY: a listed source whose old UUID is freed.
+        self.0 = unsafe { obs_reset_source_uuids_new_uuid(source.as_ptr()) };
+    }
+    fn list_uuid(&mut self, source: NonNull<c_void>) {
+        // SAFETY: the UUID that `new_uuid` just generated for this source,
+        // under the mutex.
+        unsafe {
+            let uuid = CStr::from_ptr(self.0).to_bytes();
+            Held::new(Kind::Source).rename(source, Some(uuid));
+        }
+    }
+}
+
+/// Gives every source a new UUID, keeping the order of the sources.
 ///
 /// # Safety
 /// As for the C function: the core is initialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_reset_source_uuids() {
-    reset_source_uuids(&mut CoreSources);
+    reset_source_uuids(&mut CoreSources(core::ptr::null()));
 }

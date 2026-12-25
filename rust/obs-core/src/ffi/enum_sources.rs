@@ -1,16 +1,20 @@
 //! `obs_enum_sources()`, `obs_enum_all_sources()`, `obs_enum_canvases()` and
-//! `obs_canvas_enum_scenes()` (#5495) over C-owned state: the core's source
-//! table, its named canvases and a canvas's sources, their mutexes and
-//! links, `obs_source_get_ref`/`obs_source_release` and the source fields
-//! read, behind the private adapters of `libobs/obs-enum-sources-fields.c.h`.
-//! The walks are the safe core's ([`crate::enum_sources`]); the caller's
+//! `obs_canvas_enum_scenes()` (#5495). The core's sources are in a registry
+//! ([`crate::ffi::context_registry`], #7702). Still C, behind the private
+//! adapters of `libobs/obs-enum-sources-fields.c.h`: the named canvases and a
+//! canvas's sources with their links, the mutexes,
+//! `obs_source_get_ref`/`obs_source_release` and the source fields read. The
+//! walks are the safe cores' ([`crate::enum_sources`], [`crate::source_walk`]); the caller's
 //! callback is called here, with its `param` and the entry.
 use core::ffi::c_void;
 use core::ptr::NonNull;
 
+use crate::context_registry::Place;
 use crate::enum_sources::{
-    Referenced, Scenes, Sources, Table, canvas_enum_scenes, enum_canvases, enum_sources, enum_uuid,
+    Referenced, Scenes, Sources, Table, canvas_enum_scenes, enum_canvases, enum_sources,
 };
+use crate::ffi::context_registry::{Held, Kind};
+use crate::source_walk::{Listed, each};
 
 /// `obs_source_t`, opaque here.
 pub type Source = c_void;
@@ -24,8 +28,6 @@ pub type EnumProc = Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> boo
 unsafe extern "C" {
     fn obs_enum_sources_lock();
     fn obs_enum_sources_unlock();
-    fn obs_enum_sources_first() -> *mut Source;
-    fn obs_enum_sources_next(source: *const Source) -> *mut Source;
     fn obs_enum_sources_get_ref(source: *mut Source) -> *mut Source;
     fn obs_enum_sources_release(source: *mut Source);
     fn obs_enum_sources_private(source: *const Source) -> bool;
@@ -57,12 +59,12 @@ impl Callback {
     }
 }
 
-/// The core's source table (`obs_enum_sources()` and
+/// Every source of the core, oldest first (`obs_enum_sources()` and
 /// `obs_enum_all_sources()`).
 struct CoreSources(Callback);
 
-impl Table for CoreSources {
-    type Entry = NonNull<Source>;
+impl Listed for CoreSources {
+    type Source = NonNull<Source>;
     fn lock(&mut self) {
         // SAFETY: the initialized core's re-entrant sources mutex.
         unsafe { obs_enum_sources_lock() }
@@ -71,41 +73,56 @@ impl Table for CoreSources {
         // SAFETY: paired with this walk's own `lock`.
         unsafe { obs_enum_sources_unlock() }
     }
-    fn first(&mut self) -> Option<NonNull<Source>> {
-        // SAFETY: the table head, read under the sources mutex.
-        NonNull::new(unsafe { obs_enum_sources_first() })
+    fn at(&mut self, place: Place) -> Option<(Place, NonNull<Source>)> {
+        // SAFETY: the walks call this under the sources mutex.
+        unsafe { Held::new(Kind::Source) }.at(place)
     }
-    fn next(&mut self, entry: NonNull<Source>) -> Option<NonNull<Source>> {
-        // SAFETY: a listed source, live while the sources mutex is held.
-        NonNull::new(unsafe { obs_enum_sources_next(entry.as_ptr()) })
+}
+
+impl Table for CoreSources {
+    /// A source and its place: the place finds the next one even when the
+    /// callback destroyed the source.
+    type Entry = (Place, NonNull<Source>);
+    fn lock(&mut self) {
+        Listed::lock(self);
     }
-    fn visit(&mut self, entry: NonNull<Source>) -> bool {
+    fn unlock(&mut self) {
+        Listed::unlock(self);
+    }
+    fn first(&mut self) -> Option<Self::Entry> {
+        self.at(Place::default())
+    }
+    fn next(&mut self, (place, _): Self::Entry) -> Option<Self::Entry> {
+        self.at(place.past())
+    }
+    fn visit(&mut self, (_, entry): Self::Entry) -> bool {
         self.0.call(entry)
     }
 }
 
 impl Referenced for CoreSources {
-    fn get_ref(&mut self, entry: NonNull<Source>) -> Option<NonNull<Source>> {
+    fn get_ref(&mut self, (place, entry): Self::Entry) -> Option<Self::Entry> {
         // SAFETY: a listed source under the sources mutex; one with no
         // reference left answers NULL.
         NonNull::new(unsafe { obs_enum_sources_get_ref(entry.as_ptr()) })
+            .map(|source| (place, source))
     }
-    fn release(&mut self, entry: NonNull<Source>) {
+    fn release(&mut self, (_, entry): Self::Entry) {
         // SAFETY: a reference this walk took with `get_ref`, released once.
         unsafe { obs_enum_sources_release(entry.as_ptr()) }
     }
 }
 
 impl Sources for CoreSources {
-    fn private(&mut self, source: NonNull<Source>) -> bool {
+    fn private(&mut self, (_, source): Self::Entry) -> bool {
         // SAFETY: a referenced source.
         unsafe { obs_enum_sources_private(source.as_ptr()) }
     }
-    fn input(&mut self, source: NonNull<Source>) -> bool {
+    fn input(&mut self, (_, source): Self::Entry) -> bool {
         // SAFETY: a referenced source.
         unsafe { obs_enum_sources_input(source.as_ptr()) }
     }
-    fn group(&mut self, source: NonNull<Source>) -> bool {
+    fn group(&mut self, (_, source): Self::Entry) -> bool {
         // SAFETY: a referenced source; its id is a C string.
         unsafe { obs_enum_sources_group(source.as_ptr()) }
     }
@@ -213,7 +230,9 @@ pub unsafe extern "C" fn obs_enum_sources(enum_proc: EnumProc, param: *mut c_voi
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_enum_all_sources(enum_proc: EnumProc, param: *mut c_void) {
     if let Some(callback) = callback(enum_proc, param) {
-        enum_uuid(&mut CoreSources(callback));
+        each(&mut CoreSources(callback), |sources, source| {
+            sources.0.call(source)
+        });
     }
 }
 

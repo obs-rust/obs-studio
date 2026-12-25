@@ -1,6 +1,6 @@
 //! Tier 3: the original C shutdown detachment and the Rust one through the
-//! private ABI and the production bridge's calls, over the same real UUID
-//! source table.
+//! private ABI and the production bridge's calls, over the same sources: in
+//! the real UUID table for the C and in the registry for the Rust (#7702).
 //!
 //! The libobs calls the C makes (the table mutex, `obs_source_get_ref`,
 //! `obs_scene_from_source`, `obs_group_from_source`, `obs_scene_enum_items`,
@@ -15,6 +15,7 @@
 //!
 //! There are no intentional differences.
 use super::shutdown_detach::{Call, Kind, Model, State};
+use super::source_registry_ops;
 use core::ffi::c_void;
 use obs_c_oracle::shutdown_detach::*;
 use obs_core::ffi::shutdown_detach::{Calls, obs_shutdown_detach_scene_items_run};
@@ -69,6 +70,12 @@ unsafe extern "C" fn release(m: *mut c_void, source: usize) {
 }
 unsafe extern "C" fn wait(m: *mut c_void) -> bool {
     model(m).wait_destruction()
+}
+
+unsafe extern "C" fn detach(data: *mut c_void, calls: *const c_void) {
+    // SAFETY: the oracle passes the fixture core's data and the production
+    // bridge's calls.
+    unsafe { obs_shutdown_detach_scene_items_run(data.cast(), calls.cast::<Calls>()) }
 }
 
 /// One random case.
@@ -155,6 +162,7 @@ fn outcome(s: &State) -> Outcome {
 
 /// Run `case` through the original C (`rust` false) or the Rust.
 fn run(case: &Case, rust: bool) -> Outcome {
+    source_registry_ops::install();
     let model = case.model();
     let hooks = Hooks {
         model: (&raw const model).cast_mut().cast(),
@@ -176,10 +184,7 @@ fn run(case: &Case, rust: bool) -> Outcome {
         assert!(!fixture.is_null(), "out of memory");
         oracle_shutdown_detach_install(fixture, &hooks);
         if rust {
-            obs_shutdown_detach_scene_items_run(
-                oracle_shutdown_detach_data(fixture),
-                oracle_shutdown_detach_calls().cast::<Calls>(),
-            );
+            oracle_shutdown_detach_rust(fixture, detach);
         } else {
             oracle_shutdown_detach_original(fixture);
         }

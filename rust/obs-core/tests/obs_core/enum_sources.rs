@@ -5,7 +5,7 @@
 //! the entry's count at the call, can stop the walk and can unlink the
 //! current entry. Every case of the C test is mirrored on the walk it uses:
 //! `obs_enum_sources()` ([`enum_sources`]), `obs_enum_all_sources()`
-//! ([`enum_uuid`]), `obs_enum_canvases()` ([`enum_canvases`]) and
+//! ([`each`]), `obs_enum_canvases()` ([`enum_canvases`]) and
 //! `obs_canvas_enum_scenes()` ([`canvas_enum_scenes`]).
 //!
 //! Plus what the C test cannot see: the exact order of every read and call
@@ -16,9 +16,11 @@
 //! callback of the unreferenced walks, an input whose id is the group's
 //! called back twice, and the scene type asked of every referenced entry of
 //! a canvas.
+use obs_core::context_registry::{Place, Registry};
 use obs_core::enum_sources::{
-    Referenced, Scenes, Sources, Table, canvas_enum_scenes, enum_canvases, enum_sources, enum_uuid,
+    Referenced, Scenes, Sources, Table, canvas_enum_scenes, enum_canvases, enum_sources,
 };
+use obs_core::source_walk::{Listed, each};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -81,6 +83,8 @@ struct Host {
     entries: Vec<Entry>,
     head: Option<usize>,
     next: Vec<Option<usize>>,
+    /// The same entries as a registry, for `each`.
+    listed: Registry<usize>,
     depth: u32,
     events: Vec<Event>,
     /// Each visit: the entry and its count at the call.
@@ -94,7 +98,12 @@ struct Host {
 impl Host {
     fn new(entries: &[Entry]) -> Self {
         let count = entries.len();
+        let mut listed = Registry::default();
+        for id in 0..count {
+            listed.insert(id, None);
+        }
         Host {
+            listed,
             entries: entries.to_vec(),
             head: (count > 0).then_some(0),
             next: (0..count)
@@ -116,6 +125,7 @@ impl Host {
     }
 
     fn unlink(&mut self, id: usize) {
+        self.listed.remove(id);
         let next = self.next[id];
         if self.head == Some(id) {
             self.head = next;
@@ -145,7 +155,7 @@ impl Host {
     }
 
     fn all(&mut self) {
-        enum_uuid(self);
+        each(self, Table::visit);
         assert_eq!(self.depth, 0, "mutex left held");
     }
 
@@ -161,6 +171,20 @@ impl Host {
 
     fn assert_locked(&self, what: &str) {
         assert!(self.depth > 0, "{what} outside the lock");
+    }
+}
+
+impl Listed for Host {
+    type Source = usize;
+    fn lock(&mut self) {
+        Table::lock(self);
+    }
+    fn unlock(&mut self) {
+        Table::unlock(self);
+    }
+    fn at(&mut self, place: Place) -> Option<(Place, usize)> {
+        self.assert_locked("next read");
+        self.listed.at(place)
     }
 }
 
@@ -278,7 +302,7 @@ fn empty_core() {
     let mut all = Host::new(&[]);
     all.all();
     assert!(all.seen.is_empty());
-    assert_eq!(all.events, [Event::Lock, Event::First(1), Event::Unlock]);
+    assert_eq!(all.events, [Event::Lock, Event::Unlock]);
 
     // The main canvas is always named.
     let mut canvases = Host::new(&[entry(Kind::Scene)]);
@@ -505,39 +529,24 @@ fn enum_sources_input_with_group_id() {
     assert_eq!(stop.refs(), [0, 0]);
 }
 
+/// Under one hold of the mutex, without a reference. The order of its steps is
+/// checked in `source_walk.rs`.
 #[test]
-fn enum_uuid_reads_next_before_each_callback() {
+fn every_source_is_visited_under_the_lock() {
     use Event::*;
     let mut host = Host::new(&[entry(Kind::Input); 3]);
     host.all();
-    assert_eq!(
-        host.events,
-        [
-            Lock,
-            First(1),
-            Next(0),
-            Visit(0),
-            Next(1),
-            Visit(1),
-            Next(2),
-            Visit(2),
-            Unlock
-        ]
-    );
+    assert_eq!(host.events, [Lock, Visit(0), Visit(1), Visit(2), Unlock]);
 
-    // So a callback unlinking the current entry still reaches the rest.
+    // A callback unlinking the current entry still reaches the rest.
     let mut unlinking = Host::new(&[entry(Kind::Input); 3]);
     unlinking.unlink_at = Some(1);
     unlinking.all();
     assert_eq!(unlinking.visited(), [0, 1, 2]);
 
-    // A stop reads no further link.
     let mut stop = Host::stopping(&[entry(Kind::Input); 3], 2);
     stop.all();
-    assert_eq!(
-        stop.events,
-        [Lock, First(1), Next(0), Visit(0), Next(1), Visit(1), Unlock]
-    );
+    assert_eq!(stop.events, [Lock, Visit(0), Visit(1), Unlock]);
 }
 
 #[test]

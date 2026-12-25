@@ -1,7 +1,8 @@
 //! The registries of the live core (#7702) and the C ABI of the context list
 //! functions they replace: `libobs/obs-context-list.c.h` (#6387),
 //! `libobs/obs-enum-contexts.c.h` and `libobs/obs-registry-by-name.c.h` are the
-//! originals.
+//! originals. The two registries of sources take the place of the uthash tables
+//! `obs->data.sources` (by UUID) and `public_sources` (by name).
 //!
 //! - **State.** `struct obs_core_data` has one slot per type. The first insert
 //!   allocates the [`Registry`], and the remove that empties it frees it, so
@@ -16,13 +17,14 @@
 //!   `struct obs_core_data` are not written.
 //! - **References.** [`Strong`] is the only way an object leaves this module,
 //!   except for the walks of live C under the lock
-//!   (`obs_context_registry_first()` and `_next()`).
-use crate::context_registry::Registry;
+//!   (`obs_context_registry_first()` and `_next()`), and for the sources. Their
+//!   shims lock and take references themselves, with [`Held`].
+use crate::context_registry::{Place, Registry};
 use crate::control_block::CoreCheck;
 use crate::ffi::control_block;
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr::{self, NonNull};
-use core::sync::atomic::{AtomicPtr, Ordering::Relaxed};
+use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering::Relaxed};
 
 /// Opaque `struct obs_context_data`, the first member of every object.
 #[repr(C)]
@@ -65,18 +67,26 @@ unsafe extern "C" {
     fn obs_context_registry_slot(kind: c_int, slot: *mut Slot);
     fn obs_context_registry_lock(mutex: Mutex);
     fn obs_context_registry_unlock(mutex: Mutex);
+    fn obs_context_registry_of_table(table: *const c_void) -> c_int;
 }
 
-/// The types that have a registry, by their `enum obs_obj_type`.
+/// The registries: the types that have one, by their `enum obs_obj_type`, and
+/// the public sources.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 pub enum Kind {
+    /// Every source, by UUID.
+    Source = 1,
     Output = 2,
     Encoder = 3,
     Service = 4,
+    /// `OBS_CONTEXT_REGISTRY_PUBLIC_SOURCES`: the public sources that are in no
+    /// canvas, by name.
+    PublicSource = 100,
 }
 
 impl Kind {
+    /// The registry with the C list functions that a type has.
     fn of(kind: c_int) -> Option<Self> {
         [Self::Output, Self::Encoder, Self::Service]
             .into_iter()
@@ -90,30 +100,61 @@ struct Listed(NonNull<obs_context_data>);
 
 type Objects = Registry<Listed>;
 
-/// The registry of one type, locked by its C mutex until dropped.
-struct Lock {
-    mutex: Mutex,
+/// Where the next registry starts ([`Place::order`]): after every place that a
+/// freed one had. A callback can remove every source and create one, and the
+/// walk that called it goes on from its place.
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// A registry whose C mutex this thread holds. The shims of the sources lock it
+/// themselves, so that they make the C's lock calls.
+pub struct Held {
     state: *mut *mut c_void,
 }
 
-impl Lock {
+/// The registry of one type, locked by its C mutex until dropped.
+struct Lock {
+    mutex: Mutex,
+    held: Held,
+}
+
+fn slot(kind: Kind) -> Slot {
+    let mut slot = Slot {
+        state: ptr::null_mut(),
+        mutex: ptr::null_mut(),
+    };
+    // SAFETY: the adapter only takes addresses in the live core, which every
+    // caller has by contract.
+    unsafe { obs_context_registry_slot(kind as c_int, &mut slot) };
+    slot
+}
+
+fn listed_as(handle: Listed) -> NonNull<c_void> {
+    handle.0.cast()
+}
+
+impl Held {
     /// # Safety
-    /// The core is initialized.
-    unsafe fn new(kind: Kind) -> Self {
-        let mut slot = Slot {
-            state: ptr::null_mut(),
-            mutex: ptr::null_mut(),
-        };
-        // SAFETY: the adapter fills the slot of the live core, whose mutex is
-        // initialized by contract.
-        unsafe {
-            obs_context_registry_slot(kind as c_int, &mut slot);
-            obs_context_registry_lock(slot.mutex);
-        }
+    /// The core is initialized, and this thread holds the mutex of `kind` for as
+    /// long as it uses the result.
+    pub unsafe fn new(kind: Kind) -> Self {
         Self {
-            mutex: slot.mutex,
-            state: slot.state,
+            state: slot(kind).state,
         }
+    }
+
+    /// The registry that replaces the hash table whose head is at `table`; `None`
+    /// for a table that is still in C (a canvas's sources, the canvases).
+    ///
+    /// # Safety
+    /// As [`Held::new`], for a table that has a registry.
+    pub unsafe fn of_table(table: NonNull<c_void>) -> Option<Self> {
+        // SAFETY: the adapter only compares addresses.
+        let id = unsafe { obs_context_registry_of_table(table.as_ptr()) };
+        [Kind::Source, Kind::PublicSource]
+            .into_iter()
+            .find(|kind| *kind as c_int == id)
+            // SAFETY: by contract.
+            .map(|kind| unsafe { Self::new(kind) })
     }
 
     /// Borrow the registry. `read` must not call out of this module: the mutex
@@ -130,16 +171,97 @@ impl Lock {
         // SAFETY: as in `read`. The slot is NULL again before the box is freed.
         unsafe {
             if (*self.state).is_null() {
-                *self.state = Box::into_raw(Box::<Objects>::default()).cast();
+                let new = Objects::starting_at(Place::from_order(NEXT.load(Relaxed)));
+                *self.state = Box::into_raw(Box::new(new)).cast();
             }
             let objects: *mut Objects = (*self.state).cast();
             let result = write(&mut *objects);
             if (*objects).is_empty() {
                 *self.state = ptr::null_mut();
+                NEXT.fetch_max((*objects).end().order(), Relaxed);
                 drop(Box::from_raw(objects));
             }
             result
         }
+    }
+
+    /// The oldest object at `place` or after it. It has no reference of its own.
+    pub fn at(&self, place: Place) -> Option<(Place, NonNull<c_void>)> {
+        let (place, handle) = self.read(|objects| objects.at(place)).flatten()?;
+        Some((place, listed_as(handle)))
+    }
+
+    /// The object called exactly `name`, without a reference of its own.
+    pub fn find(&self, name: &[u8]) -> Option<NonNull<c_void>> {
+        self.read(|objects| objects.named(name).next())
+            .flatten()
+            .map(listed_as)
+    }
+
+    pub fn contains(&self, context: NonNull<c_void>) -> bool {
+        self.read(|objects| objects.contains(Listed(context.cast())))
+            .unwrap_or(false)
+    }
+
+    /// Add `context` as the newest object.
+    pub fn insert(&self, context: NonNull<c_void>, name: &[u8]) {
+        self.write(|objects| objects.insert(Listed(context.cast()), Some(name)));
+    }
+
+    /// Change the name that finds `context`; nothing when it is not listed.
+    pub fn rename(&self, context: NonNull<c_void>, name: Option<&[u8]>) {
+        self.write(|objects| objects.rename(Listed(context.cast()), name));
+    }
+
+    /// Take `context` out; nothing when it is not listed.
+    pub fn remove(&self, context: NonNull<c_void>) {
+        self.write(|objects| objects.remove(Listed(context.cast())));
+    }
+
+    /// A key for the unique-name hints of this registry
+    /// (`obs_context_name_deduplicate_table()`), which [`name_is_taken`] turns
+    /// back into the registry.
+    pub fn as_table(&self) -> *mut c_void {
+        self.state.cast()
+    }
+}
+
+/// Whether a registry has the name: the `exists` callback for
+/// [`Held::as_table`].
+///
+/// # Safety
+/// `table` is the [`Held::as_table`] of a registry whose mutex this thread
+/// holds; `name` is NULL or NUL-terminated.
+pub unsafe extern "C" fn name_is_taken(table: *mut c_void, name: *const c_char) -> bool {
+    let held = Held {
+        state: table.cast(),
+    };
+    // SAFETY: by contract.
+    !name.is_null()
+        && held
+            .find(unsafe { CStr::from_ptr(name) }.to_bytes())
+            .is_some()
+}
+
+impl Lock {
+    /// # Safety
+    /// The core is initialized.
+    unsafe fn new(kind: Kind) -> Self {
+        let Slot { state, mutex } = slot(kind);
+        // SAFETY: the mutex of the live core is initialized by contract.
+        unsafe { obs_context_registry_lock(mutex) };
+        Self {
+            mutex,
+            held: Held { state },
+        }
+    }
+
+    fn read<R>(&self, read: impl FnOnce(&Objects) -> R) -> Option<R> {
+        self.held.read(read)
+    }
+
+    fn write<R>(&self, write: impl FnOnce(&mut Objects) -> R) -> R {
+        self.held.write(write)
     }
 
     /// The first of `objects` that still has a reference, with one more.
@@ -179,6 +301,29 @@ impl Drop for Strong {
         // SAFETY: this is the reference that `get_ref` took. None of the three
         // types checks the core on a release.
         unsafe { control_block::release(self.as_ptr(), CoreCheck::None, c"") }
+    }
+}
+
+/// A strong reference to a source, given back when dropped, which can destroy
+/// the source.
+pub struct StrongSource(NonNull<c_void>);
+
+impl StrongSource {
+    /// `None` for a source whose last reference is gone.
+    ///
+    /// # Safety
+    /// `source` is alive: it is listed, and this thread holds the mutex.
+    pub unsafe fn new(source: NonNull<c_void>) -> Option<Self> {
+        // SAFETY: by contract.
+        NonNull::new(unsafe { control_block::get_ref(source.as_ptr()) }).map(Self)
+    }
+}
+
+impl Drop for StrongSource {
+    fn drop(&mut self) {
+        // SAFETY: this is the reference that `get_ref` took. The walk that holds
+        // it runs in a live core, so there is no shutdown to warn about.
+        unsafe { control_block::release(self.0.as_ptr(), CoreCheck::None, c"") }
     }
 }
 
@@ -405,4 +550,40 @@ pub unsafe extern "C" fn obs_context_registry_next(context: Context) -> Context 
     lock.read(|objects| objects.older_than(Listed(context)))
         .flatten()
         .map_or(ptr::null_mut(), |Listed(older)| older.as_ptr())
+}
+
+/// Whether `context` is in the registry of `kind`, read under its lock.
+///
+/// # Safety
+/// The core is initialized.
+pub unsafe fn contains(kind: Kind, context: NonNull<c_void>) -> bool {
+    // SAFETY: by contract.
+    unsafe { Lock::new(kind) }.held.contains(context)
+}
+
+/// The walk of live C over the sources at shutdown, oldest first: the source at
+/// `*place` or after it, with `*place` moved past it, or NULL at the end. Start
+/// with 0. The sources may change between two calls. The result has no
+/// reference of its own.
+///
+/// # Safety
+/// The core is initialized and `place` is valid. The caller keeps the source
+/// listed while it uses it: it holds `sources_mutex`, or no other thread
+/// destroys sources.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_source_registry_walk(public_only: bool, place: *mut u64) -> Context {
+    let kind = if public_only {
+        Kind::PublicSource
+    } else {
+        Kind::Source
+    };
+    // SAFETY: by contract.
+    let (lock, place) = unsafe { (Lock::new(kind), &mut *place) };
+    match lock.held.at(Place::from_order(*place)) {
+        Some((at, source)) => {
+            *place = at.past().order();
+            source.as_ptr().cast()
+        }
+        None => ptr::null_mut(),
+    }
 }

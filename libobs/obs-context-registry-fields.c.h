@@ -9,6 +9,12 @@ void obs_context_registry_slot(int type, struct obs_context_registry_slot *slot)
 	struct obs_core_data *data = &obs->data;
 
 	switch (type) {
+	case OBS_OBJ_TYPE_SOURCE:
+		*slot = (struct obs_context_registry_slot){&data->sources_registry, &data->sources_mutex};
+		break;
+	case OBS_CONTEXT_REGISTRY_PUBLIC_SOURCES:
+		*slot = (struct obs_context_registry_slot){&data->public_sources_registry, &data->sources_mutex};
+		break;
 	case OBS_OBJ_TYPE_OUTPUT:
 		*slot = (struct obs_context_registry_slot){&data->outputs_registry, &data->outputs_mutex};
 		break;
@@ -19,6 +25,15 @@ void obs_context_registry_slot(int type, struct obs_context_registry_slot *slot)
 		*slot = (struct obs_context_registry_slot){&data->services_registry, &data->services_mutex};
 		break;
 	}
+}
+
+int obs_context_registry_of_table(const void *table)
+{
+	if (table == &obs->data.sources)
+		return OBS_OBJ_TYPE_SOURCE;
+	if (table == &obs->data.public_sources)
+		return OBS_CONTEXT_REGISTRY_PUBLIC_SOURCES;
+	return 0;
 }
 
 void obs_context_registry_links(struct obs_context_data *context, struct obs_context_links *links)

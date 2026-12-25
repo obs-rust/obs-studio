@@ -227,7 +227,8 @@ static bool never(void *param, obs_source_t *source)
 {
 	(void)param;
 	(void)source;
-	fail_msg("a source is still listed");
+	fprintf(stderr, "a source is still listed\n");
+	fail();
 	return false;
 }
 

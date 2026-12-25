@@ -24,10 +24,10 @@ void obs_context_uuid_unlock(pthread_mutex_t *mutex)
 	pthread_mutex_unlock(mutex);
 }
 
-bool obs_context_uuid_has_uuid(const struct obs_context_data *context);
-bool obs_context_uuid_has_uuid(const struct obs_context_data *context)
+const char *obs_context_uuid_get(const struct obs_context_data *context);
+const char *obs_context_uuid_get(const struct obs_context_data *context)
 {
-	return context->uuid != NULL;
+	return context->uuid;
 }
 
 /* HASH_FIND_UUID of context->uuid in the table whose head is *ptable. */

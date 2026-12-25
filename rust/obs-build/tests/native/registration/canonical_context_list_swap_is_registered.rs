@@ -25,6 +25,7 @@ fn canonical_context_list_swap_is_registered() {
         "obs_context_wait",
         "obs_context_registry_first",
         "obs_context_registry_next",
+        "obs_source_registry_walk",
     ] {
         assert!(hidden.lines().any(|line| line.trim() == name), "{name}");
     }
