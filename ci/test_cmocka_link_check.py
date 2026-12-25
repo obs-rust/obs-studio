@@ -145,7 +145,7 @@ class ToolchainTest(unittest.TestCase):
             with self.subTest(alias=alias), mock.patch.object(cmocka_link_check.local_gate, "add_target"), \
                     mock.patch.object(cmocka_link_check, "darwin_runtime_flags",
                                       side_effect=lambda: order.append("download")), \
-                    mock.patch.object(cmocka_link_check, "fetch_cross_tools", create=True,
+                    mock.patch.object(cmocka_link_check, "fetch_cross_tools",
                                       side_effect=lambda _target: order.append("download")), \
                     mock.patch.object(cmocka_link_check.local_gate, "soldr_cargo", side_effect=stop):
                 with self.assertRaises(InterruptedError):
