@@ -1162,7 +1162,7 @@ jobs:
       always() && needs.release.result == 'success'
       && needs.check.outputs.verify_only != 'true'
       && github.repository == 'obs-rust/obs-studio'
-    runs-on: macos-26
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:
       contents: write
@@ -1193,6 +1193,15 @@ jobs:
         with:
           save-cache: ${{ github.ref == 'refs/heads/master' }}
 
+      # Before any key is on disk: the locked packages (ci/*.py.lock, by hash),
+      # wheels only, so no package's code runs. Later steps run uv offline (#7920).
+      - name: Install the feed scripts' packages 📦
+        if: steps.secrets.outputs.ok == 'true'
+        run: |
+          set -euo pipefail
+          uv sync --script ci/sparkle_mac_info.py --locked --no-build
+          uv sync --script ci/update_feed.py --locked --no-build
+
       - name: Download release assets 📥
         if: steps.secrets.outputs.ok == 'true'
         run: |
@@ -1201,17 +1210,6 @@ jobs:
             --pattern SHA256SUMS --pattern '*-macos-arm64.dmg' --pattern '*-macos-x86_64.dmg' \
             --pattern '*-windows-x64.zip' --pattern '*-windows-arm64.zip'
           (cd dist && shasum -a 256 -c SHA256SUMS --ignore-missing)
-
-      - name: Set Up Sparkle ✨
-        if: steps.secrets.outputs.ok == 'true'
-        run: |
-          set -euo pipefail
-          IFS=';' read -r version base_url hash <<<"$(jq -r '.configurePresets[] | select(.name=="dependencies")
-            | .vendor["obsproject.com/obs-studio"].tools.sparkle | [.version, .baseUrl, .hash] | join(";")' CMakePresets.json)"
-          curl -fsSL -o "$RUNNER_TEMP/Sparkle.tar.xz" "$base_url/$version/Sparkle-$version.tar.xz"
-          echo "$hash  $RUNNER_TEMP/Sparkle.tar.xz" | shasum -a 256 -c -
-          mkdir -p "$RUNNER_TEMP/Sparkle"
-          tar -xJf "$RUNNER_TEMP/Sparkle.tar.xz" -C "$RUNNER_TEMP/Sparkle"
 
       - name: Write the nightly feed 🌙
         if: steps.secrets.outputs.ok == 'true'
@@ -1223,8 +1221,8 @@ jobs:
           keys="$RUNNER_TEMP/keys"
           (umask 077 && mkdir -p "$keys" && printf '%s' "$SPARKLE_KEY" >"$keys/sparkle.key" && printf '%s\n' "$RSA_KEY" >"$keys/rsa.pem")
           trap 'rm -rf "$keys"' EXIT
-          uv run --no-project --script ci/sparkle_mac_info.py dist "$keys/sparkle.key" "$RUNNER_TEMP/Sparkle/bin/sign_update" mac.json
-          uv run --script ci/update_feed.py build --channel nightly --tag "$TAG" --assets dist \
+          uv run --script --locked --offline --no-build ci/sparkle_mac_info.py dist "$keys/sparkle.key" mac.json
+          uv run --script --locked --offline --no-build ci/update_feed.py build --channel nightly --tag "$TAG" --assets dist \
             --mac-info mac.json --rsa-key "$keys/rsa.pem" --out feed
           ls -l feed
 
@@ -1246,7 +1244,7 @@ jobs:
       (github.event_name != 'schedule' || github.repository == 'obs-rust/obs-studio')
       && github.event_name == 'workflow_dispatch' && inputs.certify != ''
       && github.repository == 'obs-rust/obs-studio'
-    runs-on: macos-26
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:
       contents: write
@@ -1261,6 +1259,14 @@ jobs:
       - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           save-cache: ${{ github.ref == 'refs/heads/master' }}
+
+      # Before any key is on disk: the locked packages (ci/*.py.lock, by hash),
+      # wheels only, so no package's code runs. Later steps run uv offline (#7920).
+      - name: Install the feed scripts' packages 📦
+        run: |
+          set -euo pipefail
+          uv sync --script ci/sparkle_mac_info.py --locked --no-build
+          uv sync --script ci/update_feed.py --locked --no-build
 
       # Blessing (Latest, the stable feed) happens only on the maintainer's
       # certify dispatch, behind the automated gates below (#1818).
@@ -1296,7 +1302,7 @@ jobs:
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,publishedAt >release.json
           jq -n --arg tag "$TAG" --arg sha "$sha" --slurpfile release release.json --slurpfile runs runs-with-jobs.json \
             '{tag: $tag, tag_sha: $sha, release: $release[0], runs: $runs[0]}' >facts.json
-          uv run --script ci/update_feed.py check-certifiable --facts facts.json --min-age-days "$MIN_AGE_DAYS"
+          uv run --script --locked --offline --no-build ci/update_feed.py check-certifiable --facts facts.json --min-age-days "$MIN_AGE_DAYS"
 
       - name: Download release assets 📥
         run: |
@@ -1305,16 +1311,6 @@ jobs:
             --pattern SHA256SUMS --pattern '*-macos-arm64.dmg' --pattern '*-macos-x86_64.dmg' \
             --pattern '*-windows-x64.zip' --pattern '*-windows-arm64.zip'
           (cd dist && shasum -a 256 -c SHA256SUMS --ignore-missing)
-
-      - name: Set Up Sparkle ✨
-        run: |
-          set -euo pipefail
-          IFS=';' read -r version base_url hash <<<"$(jq -r '.configurePresets[] | select(.name=="dependencies")
-            | .vendor["obsproject.com/obs-studio"].tools.sparkle | [.version, .baseUrl, .hash] | join(";")' CMakePresets.json)"
-          curl -fsSL -o "$RUNNER_TEMP/Sparkle.tar.xz" "$base_url/$version/Sparkle-$version.tar.xz"
-          echo "$hash  $RUNNER_TEMP/Sparkle.tar.xz" | shasum -a 256 -c -
-          mkdir -p "$RUNNER_TEMP/Sparkle"
-          tar -xJf "$RUNNER_TEMP/Sparkle.tar.xz" -C "$RUNNER_TEMP/Sparkle"
 
       - name: Write the update feed 🎙️
         env:
@@ -1329,8 +1325,8 @@ jobs:
           keys="$RUNNER_TEMP/keys"
           (umask 077 && mkdir -p "$keys" && printf '%s' "$SPARKLE_KEY" >"$keys/sparkle.key" && printf '%s\n' "$RSA_KEY" >"$keys/rsa.pem")
           trap 'rm -rf "$keys"' EXIT
-          uv run --no-project --script ci/sparkle_mac_info.py dist "$keys/sparkle.key" "$RUNNER_TEMP/Sparkle/bin/sign_update" mac.json
-          uv run --script ci/update_feed.py build --tag "$TAG" --assets dist --mac-info mac.json \
+          uv run --script --locked --offline --no-build ci/sparkle_mac_info.py dist "$keys/sparkle.key" mac.json
+          uv run --script --locked --offline --no-build ci/update_feed.py build --tag "$TAG" --assets dist --mac-info mac.json \
             --rsa-key "$keys/rsa.pem" --out feed
           ls -l feed
 

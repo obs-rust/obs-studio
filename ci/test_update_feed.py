@@ -16,16 +16,19 @@ never offered.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
+import plistlib
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
+import tomllib
 import unittest
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,6 +41,9 @@ DOWNLOAD = f"https://github.com/obs-rust/obs-studio/releases/download/{TAG}/"
 SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 UV = shutil.which("uv")
 CRYPTO = "cryptography>=50.0.2,<51"
+FEED_SCRIPTS = ("ci/sparkle_mac_info.py", "ci/update_feed.py")
+# How the release jobs run them, once `uv sync` has installed their packages.
+UV_OFFLINE = "--locked --offline --no-build"
 KEYGEN = """
 import sys
 from cryptography.hazmat.primitives import serialization
@@ -124,7 +130,7 @@ class UpdateFeedScriptTests(unittest.TestCase):
     def build(self, tag: str = TAG, *extra: str) -> subprocess.CompletedProcess:
         return subprocess.run(
             [
-                UV, "run", "--script", str(SCRIPT), "build",
+                UV, "run", "--script", "--locked", str(SCRIPT), "build",
                 "--tag", tag, "--assets", str(self.assets), "--mac-info", str(self.mac),
                 "--rsa-key", str(self.key), "--out", str(self.out), *extra,
             ],
@@ -370,7 +376,7 @@ class CheckCertifiableTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "facts.json"
             env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
-            base = [UV, "run", "--script", str(SCRIPT), "check-certifiable", "--facts", str(path), "--now", NOW]
+            base = [UV, "run", "--script", "--locked", str(SCRIPT), "check-certifiable", "--facts", str(path), "--now", NOW]
             path.write_text(json.dumps(facts()))
             ok = subprocess.run([*base, "--min-age-days", "2"], capture_output=True, text=True, env=env)
             self.assertEqual(ok.returncode, 0, ok.stderr)
@@ -451,9 +457,125 @@ class CertifiedReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("ci/sparkle_mac_info.py", nightly)
         self.assertIn("ci/sparkle_mac_info.py", job(self.text, "certify"))
 
+    def test_the_feed_jobs_need_no_mac(self) -> None:
+        """#7920: 1.1.2 waited for a macOS runner three times. The jobs hold the
+        signing keys, so they stay on GitHub's own machines."""
+        for name in ("certify", "nightly_feed"):
+            with self.subTest(job=name):
+                text = job(self.text, name)
+                self.assertEqual(re.findall(r"^    runs-on: (.*)$", text, re.M), ["ubuntu-26.04"])
+                self.assertNotIn("sign_update", text)
 
+    def test_the_feed_jobs_keep_their_checks_and_key_handling(self) -> None:
+        for name in ("certify", "nightly_feed"):
+            with self.subTest(job=name):
+                text = job(self.text, name)
+                self.assertIn("-c SHA256SUMS --ignore-missing", text)
+                write = text.index('(umask 077 && mkdir -p "$keys"')
+                remove = text.index("trap 'rm -rf \"$keys\"' EXIT")
+                sign = text.index("ci/sparkle_mac_info.py dist")
+                self.assertLess(write, remove)
+                self.assertLess(remove, sign)
+                self.assertLess(sign, text.index("ci/update_feed.py build"))
+                self.assertLess(sign, text.index("gh release upload"))
+
+    def test_the_feed_scripts_have_a_current_lock(self) -> None:
+        for name in FEED_SCRIPTS:
+            with self.subTest(script=name):
+                lock = ROOT / f"{name}.lock"
+                self.assertTrue(lock.is_file(), f"no {lock.name}: uv lock --script {name}")
+                packages = tomllib.loads(lock.read_text(encoding="utf-8"))["package"]
+                self.assertIn("cryptography", [package["name"] for package in packages])
+                for package in packages:
+                    self.assertTrue(package["wheels"], package["name"])
+                    for wheel in package["wheels"]:
+                        self.assertRegex(wheel["hash"], r"^sha256:[0-9a-f]{64}$")
+                if UV:
+                    check = subprocess.run([UV, "lock", "--check", "--script", str(ROOT / name)],
+                                           capture_output=True, text=True)
+                    self.assertEqual(check.returncode, 0, check.stderr)
+
+    def test_no_package_is_fetched_while_a_key_is_on_disk(self) -> None:
+        """An earlier step without secrets installs both environments, from
+        wheels only; the step that writes the keys runs uv offline."""
+        for name in ("certify", "nightly_feed"):
+            with self.subTest(job=name):
+                steps = re.split(r"^      - (?=name:|uses:)", job(self.text, name), flags=re.M)[1:]
+                prepare = [i for i, step in enumerate(steps) if "uv sync" in step]
+                keys = [i for i, step in enumerate(steps) if "umask 077" in step]
+                self.assertEqual((len(prepare), len(keys)), (1, 1))
+                self.assertLess(prepare[0], keys[0])
+                self.assertNotIn("${{ secrets.", steps[prepare[0]])
+                for script in FEED_SCRIPTS:
+                    self.assertIn(f"uv sync --script {script} --locked --no-build\n", steps[prepare[0]])
+                    self.assertIn(f"uv run --script {UV_OFFLINE} {script} ", steps[keys[0]])
+                # Every other uv call in the job, too.
+                for i, step in enumerate(steps):
+                    if i != prepare[0]:
+                        self.assertEqual(len(re.findall(r"\buvx |\buv (?:run|sync|pip|tool) ", step)),
+                                         step.count(f"uv run --script {UV_OFFLINE} ci/"), step)
+
+
+# A throwaway key: the seed is the bytes 0 to 31.
+SPARKLE_SEED = bytes(range(32))
+SPARKLE_MESSAGE = b"obs-rust feed test\n"
+# What Sparkle 2.9.2's own Ed25519 code (Vendor/ed25519-sparkle, the code behind
+# sign_update) returns for that key and message. Sparkle publishes no vector.
+SPARKLE_VECTOR = "UIg1SkYAkqhO2o+kt4ZAWjMHluCjTI+I1YrOlUpc0pyN2RyXvRL+G4Exb5588DRCQNdd9efWGy3iDlBePjjKDw=="
+SPARKLE_PUBLIC = """
+import base64, sys
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+print(base64.b64encode(Ed25519PrivateKey.from_private_bytes(bytes.fromhex(sys.argv[1]))
+    .public_key().public_bytes_raw()).decode())
+"""
+SPARKLE_VERIFY = """
+import base64, sys
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+Ed25519PublicKey.from_public_bytes(base64.b64decode(sys.argv[1])).verify(
+    base64.b64decode(sys.argv[2]), open(sys.argv[3], "rb").read())
+"""
+SPARKLE_LOAD = """
+import importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("sparkle_mac_info", sys.argv[1])
+script = sys.modules[spec.name] = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(script)
+"""
+SPARKLE_SIGN = SPARKLE_LOAD + """
+print(script.signature(script.load_key(Path(sys.argv[2])), Path(sys.argv[3])))
+"""
+# The script with a signature() that only says it was called.
+SPARKLE_TRACE = SPARKLE_LOAD + """
+def signature(key, dmg):
+    print("SIGNED", flush=True)
+    return "x"
+script.signature = signature
+sys.exit(script.main(sys.argv[1:]))
+"""
+
+
+# On a CI machine a missing 7z is a failure, not a skip.
+@unittest.skipUnless(UV and (shutil.which("7z") or os.environ.get("CI")), "uv and 7z are required")
 class SparkleMacInfoTests(unittest.TestCase):
-    """The macOS half of a feed's input, read out of the shipped DMGs (#1742)."""
+    """The macOS half of a feed's input, read out of the shipped DMGs (#1742)
+    without a Mac (#7920). The images here are ZIP files: 7z, which the script
+    runs, tells an archive by its content."""
+
+    public: str
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.public = cls.python(SPARKLE_PUBLIC, SPARKLE_SEED.hex())
+        # As the release jobs do: install first, then run offline.
+        subprocess.run([UV, "sync", "--script", str(ROOT / "ci" / "sparkle_mac_info.py"), "--locked", "--no-build"],
+                       capture_output=True)
+
+    @staticmethod
+    def python(code: str, *args: str) -> str:
+        result = uv_python(code, *args)
+        if result.returncode != 0:
+            raise AssertionError(result.stderr)
+        return result.stdout.strip()
 
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -462,74 +584,125 @@ class SparkleMacInfoTests(unittest.TestCase):
         self.dist = self.root / "dist"
         self.dist.mkdir()
         for arch in ("arm64", "x86_64"):
-            (self.dist / f"obs-studio-rust-0.1.0-macos-{arch}.dmg").write_bytes(b"dmg")
-        self.calls = self.root / "calls.log"
-        self.bin = self.root / "bin"
-        self.bin.mkdir()
-        self.stub("hdiutil", """
-            echo "hdiutil $*" >>"$CALLS"
-            [[ "$1" == attach ]] || exit 0
-            mount=''; previous=''
-            for arg in "$@"; do [[ "$previous" == -mountpoint ]] && mount=$arg; previous=$arg; done
-            mkdir -p "$mount/OBS.app/Contents"
-            : >"$mount/OBS.app/Contents/Info.plist"
-        """)
-        self.stub("plutil", """
-            case "$2" in
-                CFBundleVersion) echo 20261020 ;;
-                CFBundleShortVersionString) echo 0.1.0 ;;
-                LSMinimumSystemVersion) echo '12.0' ;;
-                *) exit 1 ;;
-            esac
-        """)
-        self.stub("sign_update", """
-            [[ -n "${NO_SIGNATURE:-}" ]] && exit 0
-            echo "sparkle:edSignature=\\"sig-$(basename "${!#}" .dmg)\\" length=\\"1\\""
-        """)
+            self.image(arch)
         self.key = self.root / "sparkle.key"
-        self.key.write_text("key")
-        self.sign_update = self.bin / "sign_update"
+        # As the job writes it: no newline at the end.
+        self.key.write_text(base64.b64encode(SPARKLE_SEED).decode())
         self.out = self.root / "mac.json"
 
-    def stub(self, name: str, body: str) -> None:
-        path = self.bin / name
-        path.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + body)
-        path.chmod(0o755)
+    def dmg(self, arch: str) -> Path:
+        return self.dist / f"obs-studio-rust-0.1.0-macos-{arch}.dmg"
 
-    def run_script(self, *args: str, **env: str) -> subprocess.CompletedProcess:
-        environment = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
-        environment.update(PATH=f"{self.bin}{os.pathsep}{environment['PATH']}", CALLS=str(self.calls), **env)
+    def image(self, arch: str, apps: tuple[str, ...] = ("OBS-Studio-Rust",), **plist: str | None) -> None:
+        """An image laid out as ours: a volume folder, the app, an app inside it."""
+        fields = {"CFBundleVersion": "2026.10.20", "CFBundleShortVersionString": "0.1.0",
+                  "LSMinimumSystemVersion": "13.0", "SUPublicEDKey": self.public, **plist}
+        data = plistlib.dumps({k: v for k, v in fields.items() if v is not None})
+        volume = f"OBS-Studio-Rust 0.1.0 ({arch})"
+        with zipfile.ZipFile(self.dmg(arch), "w", zipfile.ZIP_STORED) as image:
+            image.writestr(f"{volume}/read me.txt", arch * 1000)
+            for app in apps:
+                image.writestr(f"{volume}/{app}.app/Contents/Info.plist", data)
+                helper = f"{volume}/{app}.app/Contents/Frameworks/Helper.app/Contents/Info.plist"
+                image.writestr(helper, plistlib.dumps({"CFBundleVersion": "helper"}))
+
+    def run_script(self) -> subprocess.CompletedProcess:
         return subprocess.run(
-            [sys.executable, str(ROOT / "ci" / "sparkle_mac_info.py"),
-             str(self.dist), str(self.key), str(self.sign_update), str(self.out), *args],
-            capture_output=True, text=True, env=environment,
+            [UV, "run", "--script", *UV_OFFLINE.split(), str(ROOT / "ci" / "sparkle_mac_info.py"),
+             str(self.dist), str(self.key), str(self.out)],
+            capture_output=True, text=True, env={k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"},
         )
+
+    def refused(self, message: str) -> None:
+        # A file from an earlier run must not pass for this one's.
+        self.out.write_text("{}")
+        key = self.key.read_text().strip() if self.key.exists() else ""
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(message, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        if key:
+            self.assertNotIn(key[:8], result.stdout + result.stderr)
+        self.assertFalse(self.out.exists(), "a refused run leaves no input for the feed")
+
+    def test_the_script_pins_the_library_that_signs(self) -> None:
+        script = (ROOT / "ci" / "sparkle_mac_info.py").read_text(encoding="utf-8")
+        self.assertIn('# dependencies = ["cryptography==50.0.2"]', script)
 
     def test_each_architecture_gets_its_plist_fields_and_signature(self) -> None:
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(self.out.read_text(encoding="utf-8")), {
-            "arm64": {"bundle_version": "20261020", "short_version": "0.1.0",
-                      "minimum_system_version": "12.0",
-                      "ed_signature": "sig-obs-studio-rust-0.1.0-macos-arm64"},
-            "x86_64": {"bundle_version": "20261020", "short_version": "0.1.0",
-                       "minimum_system_version": "12.0",
-                       "ed_signature": "sig-obs-studio-rust-0.1.0-macos-x86_64"},
-        })
-        verbs = [line.split()[1] for line in self.calls.read_text().splitlines()]
-        self.assertEqual(verbs, ["attach", "detach", "attach", "detach"])
+        info = json.loads(self.out.read_text(encoding="utf-8"))
+        self.assertEqual(set(info), {"arm64", "x86_64"})
+        for arch, entry in info.items():
+            with self.subTest(arch=arch):
+                signature = entry.pop("ed_signature")
+                self.assertEqual(entry, {"bundle_version": "2026.10.20", "short_version": "0.1.0",
+                                         "minimum_system_version": "13.0"})
+                self.python(SPARKLE_VERIFY, self.public, signature, str(self.dmg(arch)))
 
-    def test_a_signature_that_does_not_parse_fails_the_step(self) -> None:
-        result = self.run_script(NO_SIGNATURE="1")
+    def test_the_signature_is_the_one_sparkle_makes(self) -> None:
+        message = self.root / "message"
+        message.write_bytes(SPARKLE_MESSAGE)
+        script = str(ROOT / "ci" / "sparkle_mac_info.py")
+        self.assertEqual(self.python(SPARKLE_SIGN, script, str(self.key), str(message)), SPARKLE_VECTOR)
+
+    def test_a_key_that_is_not_32_bytes_is_refused(self) -> None:
+        for name, text in (
+            ("empty", ""),
+            ("not base64", "not a key at all!"),
+            ("31 bytes", base64.b64encode(b"k" * 31).decode()),
+            ("33 bytes", base64.b64encode(b"k" * 33).decode()),
+            ("Sparkle's old 96-byte format", base64.b64encode(b"k" * 96).decode()),
+        ):
+            with self.subTest(key=name):
+                self.key.write_text(text)
+                self.refused("32 bytes")
+
+    def test_a_missing_key_is_refused(self) -> None:
+        self.key.unlink()
+        self.refused("cannot read the Sparkle key")
+
+    def test_a_key_the_app_does_not_trust_is_refused(self) -> None:
+        self.key.write_text(base64.b64encode(b"w" * 32).decode())
+        self.refused("SUPublicEDKey")
+
+    def test_nothing_is_signed_before_every_app_trusts_the_key(self) -> None:
+        """The second image is wrong, and the first is not signed either."""
+        script = str(ROOT / "ci" / "sparkle_mac_info.py")
+        args = (script, str(self.dist), str(self.key), str(self.out))
+        self.assertEqual(self.python(SPARKLE_TRACE, *args).split(), ["SIGNED", "SIGNED"])
+        self.image("x86_64", SUPublicEDKey=base64.b64encode(b"other public key, 32 bytes long!").decode())
+        result = uv_python(SPARKLE_TRACE, *args)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("::error::sign_update produced no signature", result.stderr)
+        self.assertIn("SUPublicEDKey", result.stderr)
+        self.assertNotIn("SIGNED", result.stdout)
+
+    def test_a_damaged_image_is_refused(self) -> None:
+        good = self.dmg("x86_64").read_bytes()
+        at = good.index(b"x86_64x86_64")
+        flipped = good[:at] + b"X" + good[at + 1:]
+        for name, data in (("one byte changed", flipped), ("cut short", good[: len(good) // 2]), ("empty", b"")):
+            with self.subTest(damage=name):
+                self.dmg("x86_64").write_bytes(data)
+                self.refused("7z cannot read")
+
+    def test_an_image_without_exactly_one_app_plist_is_refused(self) -> None:
+        for apps in ((), ("A", "B")):
+            with self.subTest(apps=apps):
+                self.image("arm64", apps=apps)
+                self.refused(f"found {len(apps)}")
+
+    def test_a_plist_without_a_value_is_refused(self) -> None:
+        for key in ("CFBundleVersion", "CFBundleShortVersionString", "LSMinimumSystemVersion", "SUPublicEDKey"):
+            with self.subTest(key=key):
+                self.image("arm64", **{key: None})
+                self.refused(key)
 
     def test_an_architecture_with_two_dmgs_is_refused(self) -> None:
         for name in ("a", "b"):
             (self.dist / f"{name}-macos-arm64.dmg").write_bytes(b"dmg")
-        result = self.run_script()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("exactly one", result.stderr)
+        self.refused("exactly one")
 
 
 class NightlyFeedUrlTests(unittest.TestCase):
