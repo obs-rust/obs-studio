@@ -23,7 +23,17 @@
  * The other cases: a filter that was never attached calls the skip directly,
  * and an attached filter that skips still draws its parent (both routes of a
  * filter whose target is its parent, and a filter whose target is another
- * filter), checked on the pixels and on the parent's render count. */
+ * filter), checked on the pixels and on the parent's render count.
+ *
+ * The last case is #7736: a filter whose target is another filter read that
+ * target without a reference. obs_source_process_filter_begin() of the top
+ * filter reads its target, the filter below, then asks it for its size and
+ * draws it. When another thread removes that filter and drops the last
+ * reference in between, its destroy runs (on the destruction thread, which
+ * needs no graphics for it) and the draw that follows reaches a destroyed
+ * filter. The lower filter parks the graphics thread in its get_width
+ * until the other thread has removed and released it and its destroy has
+ * run, or 2 s have passed (it does not run while a reference is held). */
 
 #include <stdarg.h>
 #include <stddef.h>
@@ -41,6 +51,8 @@
 #define CUSTOM_PARENT_ID "filter_skip_removed_custom_parent"
 #define PLAIN_PARENT_ID "filter_skip_removed_plain_parent"
 #define SKIP_FILTER_ID "filter_skip_removed_skip_filter"
+#define EFFECT_FILTER_ID "filter_skip_removed_effect_filter"
+#define PARK_FILTER_ID "filter_skip_removed_park_filter"
 #define PARENT_SIZE 16
 #define CANVAS_SIZE 64
 
@@ -362,6 +374,167 @@ static void attached_skip_chain_draws_parent(void **state)
 	check_skip_draws_parent(PLAIN_PARENT_ID, 2, false);
 }
 
+/* #7736: the top filter draws its target through a texrender. */
+static void effect_filter_render(void *data, gs_effect_t *effect)
+{
+	obs_source_t *source = data;
+	(void)effect;
+	if (!obs_source_process_filter_begin(source, GS_RGBA, OBS_NO_DIRECT_RENDERING))
+		return;
+	obs_source_process_filter_end(source, obs_get_base_effect(OBS_EFFECT_DEFAULT), PARENT_SIZE, PARENT_SIZE);
+}
+
+static void *effect_filter_create(obs_data_t *settings, obs_source_t *source)
+{
+	(void)settings;
+	return source;
+}
+
+static void effect_filter_destroy(void *data)
+{
+	(void)data;
+}
+
+/* The filter below it: parks in get_width once armed, and counts its draws
+ * and whether it was destroyed before one. Only globals are touched after the
+ * park, as its data may be gone by then. */
+static pthread_mutex_t park_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t park_cond = PTHREAD_COND_INITIALIZER;
+static bool park_armed;
+static bool parked;
+static bool park_go;
+static volatile long park_destroyed;
+static volatile long park_renders;
+static volatile long park_renders_after_destroy;
+
+static void *park_filter_create(obs_data_t *settings, obs_source_t *source)
+{
+	(void)settings;
+	return source;
+}
+
+static void park_filter_destroy(void *data)
+{
+	(void)data;
+	pthread_mutex_lock(&park_mutex);
+	os_atomic_inc_long(&park_destroyed);
+	pthread_cond_broadcast(&park_cond);
+	pthread_mutex_unlock(&park_mutex);
+}
+
+static uint32_t park_filter_width(void *data)
+{
+	(void)data;
+	pthread_mutex_lock(&park_mutex);
+	if (park_armed) {
+		park_armed = false;
+		parked = true;
+		pthread_cond_broadcast(&park_cond);
+		while (!park_go)
+			pthread_cond_wait(&park_cond, &park_mutex);
+	}
+	pthread_mutex_unlock(&park_mutex);
+	return PARENT_SIZE;
+}
+
+static uint32_t park_filter_height(void *data)
+{
+	(void)data;
+	return PARENT_SIZE;
+}
+
+static void park_filter_render(void *data, gs_effect_t *effect)
+{
+	(void)effect;
+	os_atomic_inc_long(&park_renders);
+	if (os_atomic_load_long(&park_destroyed))
+		os_atomic_inc_long(&park_renders_after_destroy);
+	obs_source_skip_video_filter(data);
+}
+
+struct remover {
+	obs_source_t *parent;
+	obs_source_t *filter;
+	bool destroy_seen;
+};
+
+/* Waits until the graphics thread is parked, removes the lower filter,
+ * drops the last reference the test held and waits up to 2 s for its
+ * destroy, then lets the render go on. */
+static void *remove_parked_filter(void *param)
+{
+	struct remover *r = param;
+
+	pthread_mutex_lock(&park_mutex);
+	while (!parked)
+		pthread_cond_wait(&park_cond, &park_mutex);
+	pthread_mutex_unlock(&park_mutex);
+
+	obs_source_filter_remove(r->parent, r->filter);
+	obs_source_release(r->filter);
+
+	uint64_t deadline = os_gettime_ns() + 2000000000ULL;
+	pthread_mutex_lock(&park_mutex);
+	while (!os_atomic_load_long(&park_destroyed) && os_gettime_ns() < deadline) {
+		pthread_mutex_unlock(&park_mutex);
+		os_sleep_ms(5);
+		pthread_mutex_lock(&park_mutex);
+	}
+	r->destroy_seen = os_atomic_load_long(&park_destroyed) != 0;
+	park_go = true;
+	pthread_cond_broadcast(&park_cond);
+	pthread_mutex_unlock(&park_mutex);
+	return NULL;
+}
+
+/* #7736: the filter below the top one is removed and released while the top
+ * filter's process_filter_begin holds it as its target. The draw must reach
+ * a live filter: it is destroyed only after the render lets it go. */
+static void target_filter_removed_during_begin_stays_alive(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	obs_source_t *parent = obs_source_create_private(PLAIN_PARENT_ID, "parent", NULL);
+	assert_non_null(parent);
+	obs_source_t *lower = obs_source_create_private(PARK_FILTER_ID, "lower", NULL);
+	assert_non_null(lower);
+	obs_source_t *top = obs_source_create_private(EFFECT_FILTER_ID, "top", NULL);
+	assert_non_null(top);
+	/* Added first, the lower filter ends up below: the top filter's target. */
+	obs_source_filter_add(parent, lower);
+	obs_source_filter_add(parent, top);
+	assert_ptr_equal(obs_filter_get_target(top), lower);
+	assert_ptr_equal(obs_filter_get_target(lower), parent);
+
+	pthread_mutex_lock(&park_mutex);
+	park_armed = true;
+	pthread_mutex_unlock(&park_mutex);
+
+	struct remover r = {parent, lower, false};
+	pthread_t thread;
+	assert_int_equal(pthread_create(&thread, NULL, remove_parked_filter, &r), 0);
+	render_and_count(parent);
+	pthread_join(thread, NULL);
+	settle();
+
+	fprintf(stderr,
+		"lower filter: destroyed during the park %s, %ld draw(s), %ld after its destroy; destroyed by the end %ld\n",
+		r.destroy_seen ? "yes" : "no", os_atomic_load_long(&park_renders),
+		os_atomic_load_long(&park_renders_after_destroy), os_atomic_load_long(&park_destroyed));
+	assert_false(r.destroy_seen);
+	assert_int_equal(os_atomic_load_long(&park_renders), 1);
+	assert_int_equal(os_atomic_load_long(&park_renders_after_destroy), 0);
+	assert_int_equal(os_atomic_load_long(&park_destroyed), 1);
+	assert_ptr_equal(obs_filter_get_target(top), parent);
+
+	obs_source_filter_remove(parent, top);
+	obs_source_release(top);
+	obs_source_release(parent);
+	settle();
+}
+
 static int setup(void **state)
 {
 	(void)state;
@@ -424,6 +597,30 @@ static int setup(void **state)
 	};
 	obs_register_source(&skip_filter);
 
+	struct obs_source_info effect_filter = {
+		.id = EFFECT_FILTER_ID,
+		.type = OBS_SOURCE_TYPE_FILTER,
+		.output_flags = OBS_SOURCE_VIDEO,
+		.get_name = skip_filter_name,
+		.create = effect_filter_create,
+		.destroy = effect_filter_destroy,
+		.video_render = effect_filter_render,
+	};
+	obs_register_source(&effect_filter);
+
+	struct obs_source_info park_filter = {
+		.id = PARK_FILTER_ID,
+		.type = OBS_SOURCE_TYPE_FILTER,
+		.output_flags = OBS_SOURCE_VIDEO,
+		.get_name = skip_filter_name,
+		.create = park_filter_create,
+		.destroy = park_filter_destroy,
+		.get_width = park_filter_width,
+		.get_height = park_filter_height,
+		.video_render = park_filter_render,
+	};
+	obs_register_source(&park_filter);
+
 	/* Let the graphics thread get through its first frames before the
 	 * cases render on its context. */
 	for (int i = 0; i < 500 && obs_get_total_frames() < 3; i++)
@@ -448,6 +645,7 @@ int main(void)
 		cmocka_unit_test(attached_skip_draws_plain_parent),
 		cmocka_unit_test(attached_skip_chain_draws_parent),
 		cmocka_unit_test(unattached_filter_skips),
+		cmocka_unit_test(target_filter_removed_during_begin_stays_alive),
 		cmocka_unit_test(filter_removed_during_render_skips),
 	};
 
