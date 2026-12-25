@@ -10,6 +10,15 @@ use super::host::{self, LOG_DEBUG, LOG_ERROR};
 
 pub const GL_ARRAY_BUFFER: c_uint = 0x8892;
 pub const GL_ELEMENT_ARRAY_BUFFER: c_uint = 0x8893;
+pub const GL_PIXEL_PACK_BUFFER: c_uint = 0x88EB;
+pub const GL_PIXEL_UNPACK_BUFFER: c_uint = 0x88EC;
+pub const GL_TEXTURE_2D: c_uint = 0x0DE1;
+pub const GL_TEXTURE_3D: c_uint = 0x806F;
+pub const GL_TEXTURE_CUBE_MAP: c_uint = 0x8513;
+pub const GL_CLAMP_TO_BORDER: c_int = 0x812D;
+pub const GL_READ_ONLY: c_uint = 0x88B8;
+pub const GL_WRITE_ONLY: c_uint = 0x88B9;
+pub const GL_DYNAMIC_READ: c_uint = 0x88E9;
 pub const GL_STREAM_DRAW: c_uint = 0x88E0;
 pub const GL_STATIC_DRAW: c_uint = 0x88E4;
 pub const GL_DYNAMIC_DRAW: c_uint = 0x88E8;
@@ -22,6 +31,13 @@ const GL_NO_ERROR: c_uint = 0;
 const GL_TRUE: u8 = 1;
 const GL_MAP_WRITE_BIT: c_uint = 0x0002;
 const GL_MAP_INVALIDATE_BUFFER_BIT: c_uint = 0x0008;
+const GL_READ_FRAMEBUFFER: c_uint = 0x8CA8;
+const GL_READ_FRAMEBUFFER_BINDING: c_uint = 0x8CAA;
+const GL_COLOR_ATTACHMENT0: c_uint = 0x8CE0;
+const GL_TEXTURE_MAX_LEVEL: c_uint = 0x813D;
+const GL_TEXTURE_BORDER_COLOR: c_uint = 0x1004;
+const GL_TEXTURE_MAX_ANISOTROPY_EXT: c_uint = 0x84FE;
+const GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT: c_uint = 0x84FF;
 const GL_QUERY_RESULT: c_uint = 0x8866;
 const GL_QUERY_RESULT_AVAILABLE: c_uint = 0x8867;
 
@@ -31,6 +47,23 @@ pub mod glad {
     use std::ffi::{c_int, c_uint, c_void};
 
     pub type Names = unsafe extern "system" fn(c_int, *mut c_uint);
+    pub type CopyImage = unsafe extern "system" fn(
+        c_uint,
+        c_uint,
+        c_int,
+        c_int,
+        c_int,
+        c_int,
+        c_uint,
+        c_uint,
+        c_int,
+        c_int,
+        c_int,
+        c_int,
+        c_int,
+        c_int,
+        c_int,
+    );
     pub type ConstNames = unsafe extern "system" fn(c_int, *const c_uint);
 
     unsafe extern "C" {
@@ -42,6 +75,115 @@ pub mod glad {
             Option<unsafe extern "system" fn(c_uint, isize, *const c_void, c_uint)>;
         pub static mut glad_glMapBufferRange:
             Option<unsafe extern "system" fn(c_uint, isize, isize, c_uint) -> *mut c_void>;
+        pub static mut GLAD_GL_EXT_texture_filter_anisotropic: c_int;
+        pub static mut glad_glGetIntegerv: Option<unsafe extern "system" fn(c_uint, *mut c_int)>;
+        pub static mut glad_glMapBuffer:
+            Option<unsafe extern "system" fn(c_uint, c_uint) -> *mut c_void>;
+        pub static mut glad_glGenTextures: Option<Names>;
+        pub static mut glad_glDeleteTextures: Option<ConstNames>;
+        pub static mut glad_glBindTexture: Option<unsafe extern "system" fn(c_uint, c_uint)>;
+        pub static mut glad_glTexParameteri:
+            Option<unsafe extern "system" fn(c_uint, c_uint, c_int)>;
+        pub static mut glad_glTexImage2D: Option<
+            unsafe extern "system" fn(
+                c_uint,
+                c_int,
+                c_int,
+                c_int,
+                c_int,
+                c_int,
+                c_uint,
+                c_uint,
+                *const c_void,
+            ),
+        >;
+        pub static mut glad_glCompressedTexImage2D: Option<
+            unsafe extern "system" fn(
+                c_uint,
+                c_int,
+                c_uint,
+                c_int,
+                c_int,
+                c_int,
+                c_int,
+                *const c_void,
+            ),
+        >;
+        pub static mut glad_glTexSubImage2D: Option<
+            unsafe extern "system" fn(
+                c_uint,
+                c_int,
+                c_int,
+                c_int,
+                c_int,
+                c_int,
+                c_uint,
+                c_uint,
+                *const c_void,
+            ),
+        >;
+        pub static mut glad_glCompressedTexSubImage2D: Option<
+            unsafe extern "system" fn(
+                c_uint,
+                c_int,
+                c_int,
+                c_int,
+                c_int,
+                c_int,
+                c_uint,
+                c_int,
+                *const c_void,
+            ),
+        >;
+        pub static mut glad_glTexImage3D: Option<
+            unsafe extern "system" fn(
+                c_uint,
+                c_int,
+                c_int,
+                c_int,
+                c_int,
+                c_int,
+                c_int,
+                c_uint,
+                c_uint,
+                *const c_void,
+            ),
+        >;
+        pub static mut glad_glCompressedTexImage3D: Option<
+            unsafe extern "system" fn(
+                c_uint,
+                c_int,
+                c_uint,
+                c_int,
+                c_int,
+                c_int,
+                c_int,
+                c_int,
+                *const c_void,
+            ),
+        >;
+        pub static mut glad_glGetTexImage:
+            Option<unsafe extern "system" fn(c_uint, c_int, c_uint, c_uint, *mut c_void)>;
+        pub static mut glad_glReadPixels: Option<
+            unsafe extern "system" fn(c_int, c_int, c_int, c_int, c_uint, c_uint, *mut c_void),
+        >;
+        pub static mut glad_glGenSamplers: Option<Names>;
+        pub static mut glad_glDeleteSamplers: Option<ConstNames>;
+        pub static mut glad_glSamplerParameteri:
+            Option<unsafe extern "system" fn(c_uint, c_uint, c_int)>;
+        pub static mut glad_glSamplerParameterfv:
+            Option<unsafe extern "system" fn(c_uint, c_uint, *const f32)>;
+        pub static mut glad_glCopyImageSubData: Option<CopyImage>;
+        pub static mut glad_glCopyImageSubDataNV: Option<CopyImage>;
+        pub static mut glad_glGenFramebuffers: Option<Names>;
+        pub static mut glad_glDeleteFramebuffers: Option<ConstNames>;
+        pub static mut glad_glBindFramebuffer: Option<unsafe extern "system" fn(c_uint, c_uint)>;
+        pub static mut glad_glFramebufferTexture2D:
+            Option<unsafe extern "system" fn(c_uint, c_uint, c_uint, c_uint, c_int)>;
+        pub static mut glad_glReadBuffer: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glCopyTexSubImage2D: Option<
+            unsafe extern "system" fn(c_uint, c_int, c_int, c_int, c_int, c_int, c_int, c_int),
+        >;
         pub static mut glad_glUnmapBuffer: Option<unsafe extern "system" fn(c_uint) -> u8>;
         pub static mut glad_glGenVertexArrays: Option<Names>;
         pub static mut glad_glDeleteVertexArrays: Option<ConstNames>;
@@ -148,6 +290,306 @@ impl Gl {
         self.success_hot("glBindBuffer")
     }
 
+    /// `glMapBuffer`. `None` if it fails, which is logged.
+    pub fn map_buffer(self, target: c_uint, access: c_uint) -> Option<*mut c_void> {
+        self.clear_errors();
+        let mapped = gl!(glad_glMapBuffer(target, access));
+        (self.success("glMapBuffer") && !mapped.is_null()).then_some(mapped)
+    }
+
+    /// Maps the first `size` bytes for writing and drops their old content,
+    /// which is faster than to keep it.
+    pub fn map_buffer_to_replace(self, target: c_uint, size: usize) -> Option<*mut c_void> {
+        self.clear_errors();
+        let mapped = gl!(glad_glMapBufferRange(
+            target,
+            0,
+            size as isize,
+            GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT,
+        ));
+        (self.success("glMapBufferRange") && !mapped.is_null()).then_some(mapped)
+    }
+
+    pub fn unmap_buffer(self, target: c_uint) -> bool {
+        gl!(glad_glUnmapBuffer(target));
+        self.success_hot("glUnmapBuffer")
+    }
+
+    pub fn bind_texture(self, target: c_uint, name: c_uint) -> bool {
+        gl!(glad_glBindTexture(target, name));
+        self.success_hot("glBindTexture")
+    }
+
+    /// Of the bound texture: the last level it has.
+    pub fn set_texture_max_level(self, target: c_uint, level: c_int) -> bool {
+        gl!(glad_glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, level));
+        self.success_hot("glTexParameteri")
+    }
+
+    /// Makes one level of the bound texture, with a copy of `data`, or with
+    /// undefined content if that is null.
+    ///
+    /// # Safety
+    /// `data` is null or as large as the image.
+    pub unsafe fn define_image(self, image: &Image, data: *const c_void) -> bool {
+        let &Image {
+            target,
+            level,
+            internal_format,
+            format,
+            ty,
+            width,
+            height,
+            ..
+        } = image;
+        let internal = internal_format as c_int;
+        self.clear_errors();
+        let function = match (image.depth, image.compressed_size) {
+            (None, None) => {
+                gl!(glad_glTexImage2D(
+                    target, level, internal, width, height, 0, format, ty, data
+                ));
+                "glTexImage2D"
+            }
+            (None, Some(size)) => {
+                gl!(glad_glCompressedTexImage2D(
+                    target,
+                    level,
+                    internal_format,
+                    width,
+                    height,
+                    0,
+                    size,
+                    data
+                ));
+                "glCompressedTexImage2D"
+            }
+            (Some(depth), None) => {
+                gl!(glad_glTexImage3D(
+                    target, level, internal, width, height, depth, 0, format, ty, data
+                ));
+                "glTexImage3D"
+            }
+            (Some(depth), Some(size)) => {
+                gl!(glad_glCompressedTexImage3D(
+                    target,
+                    level,
+                    internal_format,
+                    width,
+                    height,
+                    depth,
+                    0,
+                    size,
+                    data
+                ));
+                "glCompressedTexImage3D"
+            }
+        };
+        self.success(function)
+    }
+
+    /// Replaces the content of a 2D image from the bound unpack buffer.
+    pub fn replace_image_from_buffer(self, image: &Image) -> bool {
+        let &Image {
+            target,
+            level,
+            internal_format,
+            format,
+            ty,
+            width,
+            height,
+            ..
+        } = image;
+        let start = ptr::null();
+        if let Some(size) = image.compressed_size {
+            // glTexSubImage2D cannot fill compressed storage.
+            gl!(glad_glCompressedTexSubImage2D(
+                target,
+                level,
+                0,
+                0,
+                width,
+                height,
+                internal_format,
+                size,
+                start
+            ));
+            self.success_hot("glCompressedTexSubImage2D")
+        } else {
+            gl!(glad_glTexSubImage2D(
+                target, level, 0, 0, width, height, format, ty, start
+            ));
+            self.success_hot("glTexSubImage2D")
+        }
+    }
+
+    /// Copies the bound 2D texture to the start of the bound pack buffer.
+    pub fn read_texture_to_buffer(self, format: c_uint, ty: c_uint) -> bool {
+        gl!(glad_glGetTexImage(
+            GL_TEXTURE_2D,
+            0,
+            format,
+            ty,
+            ptr::null_mut()
+        ));
+        self.success("glGetTexImage")
+    }
+
+    /// Copies from the read framebuffer to the start of the bound pack buffer.
+    pub fn read_pixels_to_buffer(
+        self,
+        width: u32,
+        height: u32,
+        format: c_uint,
+        ty: c_uint,
+    ) -> bool {
+        self.clear_errors();
+        gl!(glad_glReadPixels(
+            0,
+            0,
+            width as c_int,
+            height as c_int,
+            format,
+            ty,
+            ptr::null_mut()
+        ));
+        self.success("glReadPixels")
+    }
+
+    pub fn has_anisotropy(self) -> bool {
+        // SAFETY: glad writes it once, before `Gl::current` can be called.
+        unsafe { glad::GLAD_GL_EXT_texture_filter_anisotropic != 0 }
+    }
+
+    /// `None` without the extension.
+    pub fn max_anisotropy(self) -> Option<c_int> {
+        self.has_anisotropy().then(|| {
+            let mut most = 1;
+            gl!(glad_glGetIntegerv(
+                GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT,
+                &raw mut most
+            ));
+            self.success("glGetIntegerv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT)");
+            most
+        })
+    }
+
+    /// Copies between textures, given as target and name, with
+    /// `glCopyImageSubData`.
+    pub fn copy_image(
+        self,
+        source: (c_uint, c_uint),
+        from: (u32, u32),
+        destination: (c_uint, c_uint),
+        to: (u32, u32),
+        size: (u32, u32),
+    ) -> bool {
+        self.clear_errors();
+        gl!(glad_glCopyImageSubData(
+            source.1,
+            source.0,
+            0,
+            from.0 as c_int,
+            from.1 as c_int,
+            0,
+            destination.1,
+            destination.0,
+            0,
+            to.0 as c_int,
+            to.1 as c_int,
+            0,
+            size.0 as c_int,
+            size.1 as c_int,
+            1,
+        ));
+        self.success("glCopyImageSubData")
+    }
+
+    /// [`Gl::copy_image`] with `glCopyImageSubDataNV`.
+    pub fn copy_image_nv(
+        self,
+        source: (c_uint, c_uint),
+        from: (u32, u32),
+        destination: (c_uint, c_uint),
+        to: (u32, u32),
+        size: (u32, u32),
+    ) -> bool {
+        self.clear_errors();
+        gl!(glad_glCopyImageSubDataNV(
+            source.1,
+            source.0,
+            0,
+            from.0 as c_int,
+            from.1 as c_int,
+            0,
+            destination.1,
+            destination.0,
+            0,
+            to.0 as c_int,
+            to.1 as c_int,
+            0,
+            size.0 as c_int,
+            size.1 as c_int,
+            1,
+        ));
+        self.success("glCopyImageSubDataNV")
+    }
+
+    pub fn read_framebuffer_binding(self) -> Option<c_uint> {
+        let mut name = 0;
+        gl!(glad_glGetIntegerv(
+            GL_READ_FRAMEBUFFER_BINDING,
+            &raw mut name
+        ));
+        self.success("glGetIntegerv").then_some(name as c_uint)
+    }
+
+    pub fn bind_read_framebuffer(self, name: c_uint) -> bool {
+        gl!(glad_glBindFramebuffer(GL_READ_FRAMEBUFFER, name));
+        self.success_hot("glBindFramebuffer")
+    }
+
+    /// Makes the texture the color image of the bound read framebuffer.
+    pub fn attach_to_read_framebuffer(self, target: c_uint, name: c_uint) -> bool {
+        self.clear_errors();
+        gl!(glad_glFramebufferTexture2D(
+            GL_READ_FRAMEBUFFER,
+            GL_COLOR_ATTACHMENT0,
+            target,
+            name,
+            0
+        ));
+        self.success("glFrameBufferTexture2D")
+    }
+
+    pub fn read_first_attachment(self) -> bool {
+        self.clear_errors();
+        gl!(glad_glReadBuffer(GL_COLOR_ATTACHMENT0));
+        self.success("glReadBuffer")
+    }
+
+    /// Copies from the read framebuffer into the bound texture.
+    pub fn copy_to_texture(
+        self,
+        target: c_uint,
+        to: (u32, u32),
+        from: (u32, u32),
+        size: (u32, u32),
+    ) -> bool {
+        self.clear_errors();
+        gl!(glad_glCopyTexSubImage2D(
+            target,
+            0,
+            to.0 as c_int,
+            to.1 as c_int,
+            from.0 as c_int,
+            from.1 as c_int,
+            size.0 as c_int,
+            size.1 as c_int,
+        ));
+        self.success("glCopyTexSubImage2D")
+    }
+
     /// Points attribute `location` of the bound vertex array at the start of
     /// the bound array buffer, tightly packed and normalized.
     pub fn vertex_attrib_pointer(self, location: c_uint, width: c_int, ty: c_uint) -> bool {
@@ -186,6 +628,21 @@ fn error_name(error: c_uint) -> &'static str {
     }
 }
 
+/// One level of a texture, or of a face of a cube.
+pub struct Image {
+    pub target: c_uint,
+    pub level: c_int,
+    pub internal_format: c_uint,
+    pub format: c_uint,
+    pub ty: c_uint,
+    pub width: c_int,
+    pub height: c_int,
+    /// `None` for a 2D image.
+    pub depth: Option<c_int>,
+    /// The bytes of the image, if the format is compressed.
+    pub compressed_size: Option<c_int>,
+}
+
 /// Buffer objects that are deleted together.
 pub struct Buffers {
     gl: Gl,
@@ -221,6 +678,22 @@ impl Buffers {
         size: usize,
         usage: c_uint,
     ) -> bool {
+        // SAFETY: as the caller promises.
+        unsafe { self.create_checked(target, data, size, usage, false) }
+    }
+
+    /// `check_unbind`: also false if the buffer cannot be unbound.
+    ///
+    /// # Safety
+    /// See [`Buffers::create`].
+    unsafe fn create_checked(
+        &mut self,
+        target: c_uint,
+        data: *const c_void,
+        size: usize,
+        usage: c_uint,
+        check_unbind: bool,
+    ) -> bool {
         let gl = self.gl;
         let mut name = 0;
         gl.clear_errors();
@@ -235,8 +708,17 @@ impl Buffers {
         gl.clear_errors();
         gl!(glad_glBufferData(target, size as isize, data, usage));
         let success = gl.success("glBufferData");
-        gl.bind_buffer(target, 0);
-        success
+        let unbound = gl.bind_buffer(target, 0);
+        success && (unbound || !check_unbind)
+    }
+}
+
+impl Buffers {
+    /// Adds a buffer of `size` bytes with undefined content. False if GL
+    /// reports an error; the buffer is then still deleted with the others.
+    pub fn reserve(&mut self, target: c_uint, size: usize, usage: c_uint) -> bool {
+        // SAFETY: null is allowed.
+        unsafe { self.create_checked(target, ptr::null(), size, usage, true) }
     }
 }
 
@@ -399,6 +881,113 @@ impl Drop for Queries {
                 self.names.as_ptr()
             ));
             self.gl.success("glDeleteQueries");
+        }
+    }
+}
+
+/// A texture object, once [`TextureName::generate`] made it.
+pub struct TextureName {
+    gl: Gl,
+    name: c_uint,
+}
+
+impl TextureName {
+    pub fn new(gl: Gl) -> Self {
+        Self { gl, name: 0 }
+    }
+
+    /// Call it once. False if GL reports an error.
+    pub fn generate(&mut self) -> bool {
+        self.gl.clear_errors();
+        gl!(glad_glGenTextures(1, &raw mut self.name));
+        self.gl.success("glGenTextures")
+    }
+
+    pub fn get(&self) -> c_uint {
+        self.name
+    }
+
+    pub fn address(&self) -> *const c_uint {
+        &raw const self.name
+    }
+}
+
+impl Drop for TextureName {
+    fn drop(&mut self) {
+        if self.name != 0 {
+            gl!(glad_glDeleteTextures(1, &raw const self.name));
+            self.gl.success("glDeleteTextures");
+        }
+    }
+}
+
+/// A sampler object.
+pub struct SamplerName {
+    gl: Gl,
+    name: c_uint,
+}
+
+impl SamplerName {
+    pub fn generate(gl: Gl) -> Option<Self> {
+        let mut sampler = Self { gl, name: 0 };
+        gl.clear_errors();
+        gl!(glad_glGenSamplers(1, &raw mut sampler.name));
+        (gl.success("glGenSamplers") && sampler.name != 0).then_some(sampler)
+    }
+
+    /// An error is logged with the label.
+    pub fn set(&self, parameter: c_uint, value: c_int, label: &str) {
+        gl!(glad_glSamplerParameteri(self.name, parameter, value));
+        self.gl.success(&format!("glSamplerParameteri ({label})"));
+    }
+
+    pub fn set_border_color(&self, color: &[f32; 4]) {
+        gl!(glad_glSamplerParameterfv(
+            self.name,
+            GL_TEXTURE_BORDER_COLOR,
+            color.as_ptr()
+        ));
+        self.gl.success("glSamplerParameterfv (BORDER_COLOR)");
+    }
+
+    pub fn set_anisotropy(&self, value: c_int) {
+        self.set(GL_TEXTURE_MAX_ANISOTROPY_EXT, value, "MAX_ANISOTROPY");
+    }
+}
+
+impl Drop for SamplerName {
+    fn drop(&mut self) {
+        if self.name != 0 {
+            gl!(glad_glDeleteSamplers(1, &raw const self.name));
+            self.gl.success("glDeleteSamplers");
+        }
+    }
+}
+
+/// A framebuffer object.
+pub struct Framebuffer {
+    gl: Gl,
+    name: c_uint,
+}
+
+impl Framebuffer {
+    pub fn generate(gl: Gl) -> Option<Self> {
+        let mut framebuffer = Self { gl, name: 0 };
+        gl.clear_errors();
+        gl!(glad_glGenFramebuffers(1, &raw mut framebuffer.name));
+        gl.success("glGenFramebuffers").then_some(framebuffer)
+    }
+
+    pub fn name(&self) -> c_uint {
+        self.name
+    }
+}
+
+impl Drop for Framebuffer {
+    fn drop(&mut self) {
+        if self.name != 0 {
+            gl!(glad_glDeleteFramebuffers(1, &raw const self.name));
+            self.gl.success("glDeleteFramebuffers");
         }
     }
 }

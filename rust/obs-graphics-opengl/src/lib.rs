@@ -11,9 +11,12 @@
 //! the one that ships.
 //!
 //! Second slice (#7710), so far the translation of shaders to GLSL
-//! ([`shader_parser`]), vertex and index buffers ([`ffi::buffers`]) and GPU
-//! timers ([`ffi::timers`]). Their exports are complete, but nothing can call
-//! them until there is a device.
+//! ([`shader_parser`]), vertex and index buffers ([`ffi::buffers`]), GPU timers
+//! ([`ffi::timers`]), textures and the copies between them
+//! ([`ffi::textures`]), staging surfaces ([`ffi::stagesurf`]) and sampler
+//! states ([`ffi::samplers`]). Their exports are complete, but nothing can call
+//! them until there is a device. Loading a texture or a sampler onto a unit
+//! needs the parameters of the pixel shader, and comes with the shaders.
 //!
 //! [`ffi::gl::Gl`] stands for a current context, and the types that own a GL
 //! object keep one, so an object cannot be made or deleted without it.
@@ -27,6 +30,16 @@
 //!   a query, in debug builds, after an error of `glEndQuery`.
 //! - A flush skips texture coordinates without an array, as it does the other
 //!   arrays. The C copies from null.
+//! - Compressed volume textures, and compressed cube textures with a side that
+//!   is not a multiple of 4, have the right size in bytes. The C passes 0 for
+//!   the one and leaves out the partial blocks of the other, and GL rejects
+//!   both.
+//! - A copy through a framebuffer deletes the framebuffer for the size before.
+//!   The C loses it.
+//! - Staging on macOS fails when GL has no framebuffer. The C reads through a
+//!   null pointer.
+//! - A failed map leaves the caller's address and pitch alone, and a null
+//!   address is a failure.
 //! - A null handle does nothing. libobs checks for one before every call.
 //!
 //! # GL function loader
