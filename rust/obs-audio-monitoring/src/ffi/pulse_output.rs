@@ -1419,3 +1419,129 @@ pub unsafe extern "C" fn audio_monitor_destroy(monitor: *mut c_void) {
         },
     );
 }
+
+/// The state of the sink-event queue.
+#[derive(Default)]
+pub struct SinkEvents;
+
+impl SinkEvents {
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+use core::MAX_AV_PLANES;
+use obs_media_io::ffi::audio_io::{audio_output_info, resample_info};
+
+/// `struct audio_data` of `media-io/audio-io.h`.
+#[repr(C)]
+pub struct AudioData {
+    pub data: [*mut u8; MAX_AV_PLANES],
+    pub frames: u32,
+    pub timestamp: u64,
+}
+
+/// `obs_source_audio_capture_t`.
+pub type CaptureCallback = unsafe extern "C" fn(*mut c_void, *mut c_void, *const AudioData, bool);
+/// `os_task_t`.
+pub type Task = unsafe extern "C" fn(*mut c_void);
+
+/// What the monitor asks of libobs. Every method is one libobs call or one
+/// field access; the pointers are libobs' own objects, passed back untouched.
+///
+/// # Safety
+///
+/// Each method does what the C function or field it names does, for the
+/// arguments that function takes, and what it returns is what that returns.
+pub unsafe trait Libobs: 'static {
+    /// The sink-event queue's state, one per libobs.
+    fn sink_events() -> &'static SinkEvents;
+
+    /// `blog(level, "%s", message)`.
+    fn log(level: c_int, message: &CStr);
+
+    /// `obs->audio.monitoring_device_id`.
+    fn monitoring_device_id() -> *const c_char;
+    /// `audio_output_get_info(obs->audio.audio)`.
+    fn audio_output_info() -> *const audio_output_info;
+    /// `obs_reset_audio_monitoring()`.
+    fn reset_audio_monitoring();
+    /// `pthread_mutex_lock(&obs->audio.monitoring_mutex)`.
+    fn monitors_lock();
+    /// `pthread_mutex_unlock(&obs->audio.monitoring_mutex)`.
+    fn monitors_unlock();
+    /// `obs->audio.monitors.num`.
+    fn monitor_count() -> usize;
+    /// `obs->audio.monitors.array[index]`.
+    fn monitor_at(index: usize) -> *mut c_void;
+    /// `da_push_back(obs->audio.monitors, &monitor)`.
+    fn register_monitor(monitor: *mut c_void);
+    /// `da_erase_item(obs->audio.monitors, &monitor)`.
+    fn unregister_monitor(monitor: *mut c_void);
+
+    /// `obs_source_get_name(source)`.
+    fn source_name(source: *mut c_void) -> *const c_char;
+    /// `source->info.output_flags`.
+    fn source_output_flags(source: *mut c_void) -> u32;
+    /// `os_atomic_load_long(&source->activate_refs)`.
+    fn source_activate_refs(source: *mut c_void) -> i64;
+    /// `source->user_volume`.
+    fn source_user_volume(source: *mut c_void) -> f32;
+    /// `obs_source_get_settings(source)`.
+    fn source_settings(source: *mut c_void) -> *mut c_void;
+    /// `obs_data_get_string(settings, "device_id")`.
+    fn settings_device_id(settings: *mut c_void) -> *const c_char;
+    /// `obs_data_release(settings)`.
+    fn release_settings(settings: *mut c_void);
+    /// `obs_source_add_audio_capture_callback(source, callback, param)`.
+    fn add_capture_callback(source: *mut c_void, callback: CaptureCallback, param: *mut c_void);
+    /// `obs_source_remove_audio_capture_callback(source, callback, param)`.
+    fn remove_capture_callback(source: *mut c_void, callback: CaptureCallback, param: *mut c_void);
+
+    /// `audio_resampler_create(to, from)`.
+    fn resampler_create(to: &resample_info, from: &resample_info) -> *mut c_void;
+    /// `audio_resampler_destroy(resampler)`.
+    fn resampler_destroy(resampler: *mut c_void);
+    /// `audio_resampler_resample(...)`.
+    fn resample(
+        resampler: *mut c_void,
+        output: &mut [*mut u8; MAX_AV_PLANES],
+        frames: &mut u32,
+        input: &[*const u8; MAX_AV_PLANES],
+        in_frames: u32,
+    ) -> bool;
+
+    /// `os_gettime_ns()`.
+    fn now_ns() -> u64;
+    /// `os_sleep_ms(ms)`.
+    fn sleep_ms(ms: u32);
+    /// `os_task_queue_create()`.
+    fn queue_create() -> *mut c_void;
+    /// `os_task_queue_destroy(queue)`.
+    fn queue_destroy(queue: *mut c_void);
+    /// `os_task_queue_queue_task(queue, task, param)`.
+    fn queue_task(queue: *mut c_void, task: Task, param: *mut c_void);
+}
+
+/// `audio_monitor_create()` on libobs `L`; not written yet.
+///
+/// # Safety
+///
+/// `source` is an `obs_source_t *` that outlives the monitor.
+pub unsafe fn create<L: Libobs>(_source: *mut c_void) -> *mut c_void {
+    ptr::null_mut()
+}
+
+/// `audio_monitor_reset()` on libobs `L`; not written yet.
+///
+/// # Safety
+///
+/// `monitor` came from [`create`] with the same `L`.
+pub unsafe fn reset<L: Libobs>(_monitor: *mut c_void) {}
+
+/// `audio_monitor_destroy()` on libobs `L`; not written yet.
+///
+/// # Safety
+///
+/// `monitor` came from [`create`] with the same `L` and is not used again.
+pub unsafe fn destroy<L: Libobs>(_monitor: *mut c_void) {}

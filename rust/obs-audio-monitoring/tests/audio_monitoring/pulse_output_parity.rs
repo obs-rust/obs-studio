@@ -1,11 +1,13 @@
 //! Tier 3 parity: the Rust port of
 //! `libobs/audio-monitoring/pulse/pulseaudio-output.c.h` against the original
-//! C (oracle/pulse_output_posix.c), both over the shared adapter translation
-//! unit (oracle/pulse_output_adapter_posix.c) and the fake libpulse server of
-//! oracle/pulse_wrapper_shim.c.
+//! C (oracle/pulse_output_posix.c), both over one fake libobs
+//! (oracle/pulse_output_adapter_posix.c) and one fake libpulse server
+//! (oracle/pulse_wrapper_shim.c). The C reaches them through its adapter, the
+//! Rust host (`ffi::pulse_output::Adapter`) directly, with
+//! `pulse_output_oracle_libobs` as its libobs.
 //!
-//! A scenario resets the fake libobs core, the shared adapter's queue and
-//! wrapper statics and the fake server, builds a source with fixed flags,
+//! A scenario resets the fake libobs core, the queue and wrapper statics and
+//! the fake server, builds a source with fixed flags,
 //! name and device setting, runs one side, takes the trace of every libpulse
 //! call it made, then repeats the same fixture for the other side and
 //! compares the traces and return values. Both sides therefore have to make
@@ -20,7 +22,6 @@
 
 use std::ffi::{CStr, CString, c_int};
 
-use obs_audio_monitoring::ffi::pulse_output as rust;
 use obs_audio_monitoring::pulse_monitor::DO_NOT_SELF_MONITOR;
 use obs_audio_monitoring::pulse_stream_flags::SUBSCRIPTION_EVENT_REMOVE;
 use obs_c_oracle::pulse_output::{
@@ -29,11 +30,15 @@ use obs_c_oracle::pulse_output::{
     oracle_pulse_output_host_reset, oracle_pulse_output_run_queue,
     oracle_pulse_output_set_monitoring_device, oracle_pulse_output_set_time,
     oracle_pulse_output_source_free, oracle_pulse_output_source_new,
-    oracle_pulse_shim_fire_sink_event, oracle_pulse_shim_fire_stream_state,
+    oracle_pulse_output_source_set, oracle_pulse_shim_fire_sink_event,
+    oracle_pulse_shim_fire_stream_state, oracle_pulse_shim_set_timing,
+    oracle_pulse_shim_set_write_limit,
 };
 use obs_c_oracle::pulse_wrapper::{Knob, oracle_pulse_reset, oracle_pulse_shim_reset, take_trace};
 
 use proptest::prelude::*;
+
+use super::pulse_output_oracle_libobs as rust;
 
 /// Both sides drive the shared fake libpulse and the adapter's file-scope
 /// queue, so one scenario runs at a time. On Linux and FreeBSD,
@@ -321,6 +326,35 @@ struct Packet {
     state: c_int,
     playback_ret: c_int,
     now_ns: u64,
+    audio: Sound,
+}
+
+/// The source's side of a packet, and what the server says of its buffer.
+#[derive(Clone, Copy, Debug)]
+struct Sound {
+    frames: u32,
+    volume: f32,
+    activate_refs: std::ffi::c_long,
+    queued: i64,
+    playing: bool,
+    corrupt: c_int,
+    server_tlength: u32,
+    write_limit: usize,
+}
+
+impl Default for Sound {
+    fn default() -> Self {
+        Self {
+            frames: 480,
+            volume: 1.0,
+            activate_refs: 1,
+            queued: 0,
+            playing: false,
+            corrupt: 0,
+            server_tlength: 0,
+            write_limit: usize::MAX,
+        }
+    }
 }
 
 /// Creates a monitor, feeds it the packets, running the queue after each one,
@@ -345,7 +379,17 @@ fn feed(
                 obs_c_oracle::pulse_wrapper::oracle_pulse_shim_set(knob.index(), value);
             }
             oracle_pulse_output_set_time(packet.now_ns);
-            fired.push(oracle_pulse_output_fire_audio(source, 480));
+            let sound = packet.audio;
+            oracle_pulse_output_source_set(source, sound.volume, sound.activate_refs);
+            oracle_pulse_shim_set_timing(
+                sound.queued + 1000,
+                1000,
+                sound.playing.into(),
+                sound.corrupt,
+                sound.server_tlength,
+            );
+            oracle_pulse_shim_set_write_limit(sound.write_limit);
+            fired.push(oracle_pulse_output_fire_audio(source, sound.frames));
             oracle_pulse_output_run_queue();
         }
         destroy(monitor);
@@ -389,6 +433,7 @@ fn failed_stream_matches() {
         state,
         playback_ret,
         now_ns,
+        audio: Sound::default(),
     };
     compare_packets(&[
         at(STREAM_CREATING, 0, 1),
@@ -400,6 +445,33 @@ fn failed_stream_matches() {
         at(STREAM_TERMINATED, -1, 1_000_000_003),
         at(STREAM_FAILED, 0, 2_000_000_003),
         at(STREAM_READY, 0, 2_000_000_004),
+    ]);
+}
+
+/// The server holds more than it should for longer than the window: the
+/// monitor drops the excess from its own queue and rewinds for the rest. The
+/// written audio has to be the same too.
+#[test]
+fn backlog_drop_matches() {
+    let at = |ms: u64, queued: i64, write_limit| Packet {
+        state: STREAM_READY,
+        playback_ret: 0,
+        now_ns: 1 + ms * 1_000_000,
+        audio: Sound {
+            volume: 0.5,
+            queued,
+            playing: true,
+            write_limit,
+            ..Sound::default()
+        },
+    };
+    compare_packets(&[
+        at(0, 200_000, usize::MAX),
+        // The server refuses the writes, so the monitor queues the audio.
+        at(500, 200_000, 0),
+        at(1000, 190_000, 0),
+        at(2100, 190_000, usize::MAX),
+        at(2110, 0, usize::MAX),
     ]);
 }
 
@@ -477,7 +549,50 @@ proptest! {
     ) {
         let packets: Vec<Packet> = packets
             .into_iter()
-            .map(|(state, playback_ret, now_ns)| Packet { state, playback_ret, now_ns })
+            .map(|(state, playback_ret, now_ns)| Packet {
+                state,
+                playback_ret,
+                now_ns,
+                audio: Sound::default(),
+            })
+            .collect();
+        compare_packets(&packets);
+    }
+
+    /// Random audio over a stream that plays: sizes, volumes, an inactive
+    /// source, what the server holds and how much it takes.
+    #[test]
+    fn random_audio_matches(
+        packets in proptest::collection::vec(
+            (
+                (0u32..=1024, prop_oneof![Just(1.0f32), 0.0f32..4.0], 0..=1i64),
+                (0i64..=400_000, any::<bool>(), prop_oneof![8 => Just(0i32), 1 => 1..=3i32]),
+                (0u32..=100_000, prop_oneof![Just(usize::MAX), Just(0), 64usize..=5000], 0u64..=900),
+            ),
+            1..12,
+        ),
+    ) {
+        let mut ms = 0;
+        let packets: Vec<Packet> = packets
+            .into_iter()
+            .map(|((frames, volume, refs), (queued, playing, corrupt), (tlength, limit, step))| {
+                ms += step;
+                Packet {
+                    state: STREAM_READY,
+                    playback_ret: 0,
+                    now_ns: 1 + ms * 1_000_000,
+                    audio: Sound {
+                        frames,
+                        volume,
+                        activate_refs: refs as std::ffi::c_long,
+                        queued,
+                        playing,
+                        corrupt,
+                        server_tlength: tlength,
+                        write_limit: limit,
+                    },
+                }
+            })
             .collect();
         compare_packets(&packets);
     }

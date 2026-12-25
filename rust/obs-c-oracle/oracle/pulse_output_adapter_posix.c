@@ -167,6 +167,12 @@ obs_source_t *oracle_pulse_output_source_new(uint32_t output_flags, const char *
 	return source;
 }
 
+void oracle_pulse_output_source_set(obs_source_t *source, float volume, long activate_refs)
+{
+	source->user_volume = volume;
+	source->activate_refs = activate_refs;
+}
+
 void oracle_pulse_output_source_free(obs_source_t *source)
 {
 	if (!source)
@@ -299,10 +305,18 @@ void oracle_pulse_output_obs_source_remove_audio_capture_callback(obs_source_t *
 
 bool oracle_pulse_output_fire_audio(obs_source_t *source, uint32_t frames)
 {
-	static float silence[2][1024];
+	/* The fake resampler hands out these planes and the volume changes them,
+	 * so each packet fills them again: S16LE samples, as the sink takes them. */
+	static float planes[2][1024];
 	if (!capture_callback || frames > 1024)
 		return false;
-	struct audio_data audio = {.data = {(uint8_t *)silence[0], (uint8_t *)silence[1]}, .frames = frames};
+	for (size_t plane = 0; plane < 2; plane++) {
+		for (size_t i = 0; i < 2048; i++) {
+			int16_t sample = (int16_t)((int)((i * 37 + plane * 11) % 40000) - 20000);
+			memcpy((uint8_t *)planes[plane] + i * sizeof(sample), &sample, sizeof(sample));
+		}
+	}
+	struct audio_data audio = {.data = {(uint8_t *)planes[0], (uint8_t *)planes[1]}, .frames = frames};
 	capture_callback(capture_param, source, &audio, false);
 	return true;
 }
