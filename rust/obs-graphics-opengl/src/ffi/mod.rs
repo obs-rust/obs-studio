@@ -1,0 +1,26 @@
+//! The C ABI of the OpenGL backend: the functions `gs_create()` resolves
+//! from the module into `struct gs_exports`
+//! (`libobs/graphics/graphics-internal.h`), and the types they name.
+//!
+//! Names mirror the C headers.
+#![allow(non_camel_case_types, reason = "names mirror the C headers")]
+#![allow(
+    unsafe_code,
+    reason = "the gs_exports C ABI surface is #[no_mangle] extern \"C\""
+)]
+
+/// The exports every platform has.
+pub mod exports;
+
+/// The exports of `graphics-imports-linux.h`, and the two optional ones that
+/// the C module defines only on Linux and the BSDs.
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "dragonfly"))]
+pub mod exports_linux;
+
+/// The exports of `graphics-imports-macos.h`.
+#[cfg(target_os = "macos")]
+pub mod exports_macos;
+
+/// The exports of `graphics-imports-windows.h` that the C module has.
+#[cfg(windows)]
+pub mod exports_windows;

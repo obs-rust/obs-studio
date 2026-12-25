@@ -717,8 +717,10 @@ name = "obs-graphics"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "libloading",
  "obs-c-oracle",
  "obs-graphics-d3d11",
+ "obs-graphics-opengl",
  "obs-util",
  "proptest",
  "tempfile",
@@ -726,6 +728,10 @@ dependencies = [
 
 [[package]]
 name = "obs-graphics-d3d11"
+version = "0.1.0"
+
+[[package]]
+name = "obs-graphics-opengl"
 version = "0.1.0"
 
 [[package]]

@@ -27,12 +27,14 @@ GNU_ORACLE_INPUTS = (
     "libobs/",
     "deps/",
     "plugins/obs-nvenc/",
+    "libobs-opengl/",
     "rust/obs-hotkey/src/nix_wayland_keys/",
 )
 
 # Inputs outside rust/ that a crate's tests read: obs-build's graph contract
-# counts the test/cmocka targets (#1891).
-CRATE_INPUTS = {"test/cmocka/": "obs-build"}
+# counts the test/cmocka targets (#1891), and obs-graphics compares the Rust
+# OpenGL backend with the C module's sources (#7697).
+CRATE_INPUTS = {"test/cmocka/": "obs-build", "libobs-opengl/": "obs-graphics"}
 
 
 def touches_gnu_oracle(files: list[str]) -> bool:
