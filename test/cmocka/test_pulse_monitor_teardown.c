@@ -68,6 +68,13 @@ static volatile bool hold_write;
 static os_event_t *write_held;
 static os_event_t *write_release;
 
+/* The next stream to end loses its sink right then: see
+ * a_device_removed_while_stopping_opens_nothing(). */
+static volatile bool unplug_on_stop;
+static volatile bool nothing_may_open;
+static _Thread_local bool stream_ended;
+static void unplug_while_stopping(void);
+
 static struct test_stream *use(const pa_stream *s, const char *call)
 {
 	struct test_stream *stream = (struct test_stream *)s;
@@ -106,6 +113,11 @@ void pa_threaded_mainloop_unlock(pa_threaded_mainloop *m)
 {
 	UNUSED_PARAMETER(m);
 	pthread_mutex_unlock(&mainloop_mutex);
+	if (stream_ended && os_atomic_load_bool(&unplug_on_stop)) {
+		stream_ended = false;
+		os_atomic_set_bool(&unplug_on_stop, false);
+		unplug_while_stopping();
+	}
 }
 /* Every reply below is synchronous, so nothing ever has to wait. */
 void pa_threaded_mainloop_wait(pa_threaded_mainloop *m)
@@ -216,6 +228,10 @@ pa_stream *pa_stream_new_with_proplist(pa_context *c, const char *name, const pa
 	UNUSED_PARAMETER(ss);
 	UNUSED_PARAMETER(map);
 	UNUSED_PARAMETER(p);
+	if (os_atomic_load_bool(&nothing_may_open)) {
+		fprintf(stderr, "a stream was opened for a monitor that is being freed\n");
+		_exit(1);
+	}
 	long index = os_atomic_inc_long(&streams_created) - 1;
 	if (index >= MAX_STREAMS) {
 		fprintf(stderr, "more than %d streams\n", MAX_STREAMS);
@@ -267,6 +283,7 @@ int pa_stream_disconnect(pa_stream *s)
 	}
 	stream->disconnects++;
 	stream->state = PA_STREAM_TERMINATED;
+	stream_ended = true;
 	return 0;
 }
 void pa_stream_unref(pa_stream *s)
@@ -355,6 +372,16 @@ static void plug(struct test_sink *sink)
 	sink->index = next_sink_index++;
 	pthread_mutex_unlock(&mainloop_mutex);
 	sink_event(PA_SUBSCRIPTION_EVENT_NEW, sink->index);
+}
+
+/* Runs on the thread that stops the monitor, between the end of its stream and
+ * the rest of the teardown, with the mainloop unlocked. The event queue gets
+ * the time to act on the removal. */
+static void unplug_while_stopping(void)
+{
+	os_atomic_set_bool(&nothing_may_open, true);
+	unplug(&sinks[0]);
+	usleep(500000);
 }
 
 /* The server has created the stream. */
@@ -555,6 +582,24 @@ static void a_device_removed_while_connecting_falls_back(void **state)
 	wait_for_stream_on(SINK_A);
 }
 
+/* The sink events run on a thread of their own. One for the sink of a monitor
+ * that is being freed must not open that monitor again: its new stream and
+ * capture callback would outlive it. */
+static void a_device_removed_while_stopping_opens_nothing(void **state)
+{
+	UNUSED_PARAMETER(state);
+	obs_source_set_monitoring_enabled(source, true);
+	wait_for_stream_on(SINK_A);
+
+	stream_ended = false;
+	os_atomic_set_bool(&unplug_on_stop, true);
+	obs_source_set_monitoring_enabled(source, false);
+	assert_false(os_atomic_load_bool(&unplug_on_stop));
+	assert_true(os_atomic_load_bool(&nothing_may_open));
+	os_atomic_set_bool(&nothing_may_open, false);
+	assert_int_equal(os_atomic_load_long(&streams_created), 1);
+}
+
 static void the_device_changes_while_audio_plays(void **state)
 {
 	UNUSED_PARAMETER(state);
@@ -620,6 +665,8 @@ int main(void)
 		cmocka_unit_test_setup_teardown(stopping_waits_for_a_running_capture_callback, open_source,
 						close_source),
 		cmocka_unit_test_setup_teardown(a_device_removed_while_connecting_falls_back, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(a_device_removed_while_stopping_opens_nothing, open_source,
 						close_source),
 		cmocka_unit_test_setup_teardown(the_device_changes_while_audio_plays, open_source, close_source),
 	};
