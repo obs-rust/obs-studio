@@ -45,7 +45,7 @@
 //! null callback abort where the C reads through a null pointer or past the
 //! end (the interleaver never reaches those).
 
-use core::ffi::{c_char, c_int, c_longlong, c_void};
+use core::ffi::{c_char, c_int, c_long, c_longlong, c_void};
 use core::mem::{offset_of, size_of};
 use core::ptr;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -54,6 +54,7 @@ use obs_util::ffi::darray::{
     darray, darray_erase, darray_erase_range, darray_free, darray_insert, darray_pop_front,
     darray_push_back_new,
 };
+use obs_util::platform::CLongAtomic;
 
 use crate::interleave::{
     self, EncoderInfo, InterleaveOutput, KeyframeGroup, Kind, MAX_OUTPUT_AUDIO_ENCODERS,
@@ -164,7 +165,8 @@ pub struct obs_output_interleave_fields {
     pub pkt_callbacks_mutex: *mut c_void,
     /// `obs_packet_callback_array_t *`.
     pub pkt_callbacks: *mut darray,
-    pub total_frames: *mut c_int,
+    /// `volatile long *`.
+    pub total_frames: *mut c_long,
     pub interleaver_max_batch_size: *const usize,
     pub active_delay_ns: *const u64,
     pub encoded_packet: *const encoded_packet_t,
@@ -597,8 +599,9 @@ impl InterleaveOutput for COutput {
     }
 
     fn inc_total_frames(&mut self) {
-        // SAFETY: a live field; `int` arithmetic wraps as it does in practice.
-        unsafe { *self.f.total_frames = (*self.f.total_frames).wrapping_add(1) };
+        // SAFETY: a live, aligned `long`, which every thread accesses with an
+        // atomic of its width, as here (#3571, #7955); it wraps as in the C.
+        unsafe { CLongAtomic::from_ptr(self.f.total_frames.cast()) }.fetch_add(1, Ordering::SeqCst);
     }
 
     fn packets(&self) -> &[encoder_packet] {

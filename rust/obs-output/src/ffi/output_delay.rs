@@ -369,8 +369,10 @@ impl DelayOutput for COutput {
     }
 
     fn reconnecting(&self) -> bool {
-        // SAFETY: a live `volatile bool`, read as the C reads it.
-        unsafe { ptr::read_volatile(self.f.reconnecting) }
+        // SAFETY: a live `bool` that other threads write with atomics. The C
+        // reads it through its `volatile` alone, which is a race in Rust
+        // (#7955).
+        unsafe { AtomicBool::from_ptr(self.f.reconnecting) }.load(Ordering::SeqCst)
     }
 
     fn flags(&self) -> u32 {

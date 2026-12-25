@@ -25,7 +25,9 @@
 //! leaves it uninitialized otherwise). The runs that compare log lines swap
 //! the process-wide log handler, so they run in a child process.
 //!
-//! Intentional differences: none. Nothing is excluded. One oracle artifact
+//! Intentional difference (#7955): `reconnecting` is loaded atomically, where
+//! the C reads it plainly; the value is the same. Nothing is excluded.
+//! One oracle artifact
 //! is undone before comparing: `obs_output_set_delay` logs its own name
 //! through `__FUNCTION__`, which in the renamed oracle reads
 //! `oracle_obs_output_set_delay`.

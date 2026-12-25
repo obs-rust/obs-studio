@@ -808,7 +808,7 @@ pub unsafe extern "C" fn obs_output_interleave_fields(
             keyframe_group_tracking: &raw mut (*o).groups,
             pkt_callbacks_mutex: (*o).callbacks_mutex,
             pkt_callbacks: &raw mut (*o).callbacks,
-            total_frames: (&raw mut (*o).total_frames).cast(),
+            total_frames: &raw mut (*o).total_frames,
             interleaver_max_batch_size: &raw const (*o).max_batch,
             active_delay_ns: &raw const (*o).active_delay_ns,
             encoded_packet: &raw const (*o).encoded_packet,
