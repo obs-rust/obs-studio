@@ -362,6 +362,7 @@
     "utility/AdvancedOutput.hpp",
     "utility/BaseLexer.hpp",
     "utility/close-top-level.hpp",
+    "utility/SpinBoxTextWidth.hpp",
     "utility/window-placement.hpp",
     "utility/dock-window.hpp",
     "build/frontend.utility-basicoutputhandler+.hpp.cpp",

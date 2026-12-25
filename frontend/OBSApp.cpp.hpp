@@ -1012,6 +1012,10 @@ OBSApp::OBSApp(int &argc, char **argv, profiler_name_store_t *store)
 	nativeEventFilter_ = std::make_unique<OBS::NativeEventFilter>();
 	installNativeEventFilter(nativeEventFilter_.get());
 
+	/* A theme's spin box min-width must not cut a spin box's own text,
+	 * such as "300 ms" in Scene Transitions (obs-rust/obs-studio#7798). */
+	installEventFilter(new SpinBoxTextWidth(this));
+
 	/* fix float handling */
 #if defined(Q_OS_UNIX)
 	if (!setlocale(LC_NUMERIC, "C")) {
