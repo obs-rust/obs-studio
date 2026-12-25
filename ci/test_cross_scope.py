@@ -29,6 +29,11 @@ class CrossScopeTest(unittest.TestCase):
     def targets(self, *files: str) -> str:
         return cross_targets(list(files), read)
 
+    def test_media_playback_runs_the_windows_check(self) -> None:
+        # Shared files, but the Windows app compiles them and no other lane does: #7794 broke it unseen (#7923).
+        path = "shared/media-playback/build/media-playback.decode-ffmpeg+.h.c"
+        self.assertEqual(cross_targets([path], lambda name: (ROOT / name).read_text(encoding="utf-8")), "win-x64")
+
     def test_dirs_come_from_the_cross_cmakelists(self):
         dirs = cross_dirs(read)
         for d in ("libobs", "plugins/win-capture", "plugins/mac-capture", "plugins/frontend-tools", "frontend", "shared"):
