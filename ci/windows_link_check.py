@@ -64,8 +64,8 @@ def check_plugin_staticlibs(target: str = TARGET) -> None:
         local_gate.soldr_cargo(["build", "-p", package, "--locked", "--target", target])
         failures += test_plugin_staticlib_adapters.check_archive(target_dir / target / "debug" / archive, str(readobj))
     if failures:
-        raise SystemExit("plugin staticlibs reference libobs-internal adapters:\n" + "\n".join(failures))
-    print("plugin staticlibs: no libobs-internal adapter references", flush=True)
+        raise SystemExit("plugin staticlibs reference libobs-internal adapters or define DllMain:\n" + "\n".join(failures))
+    print("plugin staticlibs: no libobs-internal adapter references, no DllMain", flush=True)
 
 
 def main() -> int:
