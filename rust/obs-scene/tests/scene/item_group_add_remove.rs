@@ -71,6 +71,9 @@ struct Model {
     calls: RefCell<Vec<(Call, [u32; 2])>>,
     /// The item that leaves its scene while the first lock is waited for.
     leaves: Cell<Option<u32>>,
+    /// The item another thread moves to that scene (or out of every scene)
+    /// right after its parent was read for the first time.
+    moves_after_read: Cell<Option<(u32, u32)>>,
     signals: RefCell<Vec<Seen>>,
     warnings: RefCell<Vec<(u32, u32)>>,
 }
@@ -162,6 +165,24 @@ impl Model {
         [depth[SCENE as usize], depth[GROUP_SCENE as usize]]
     }
 
+    /// One read of the item's parent.
+    fn read_parent(&self, item: u32) -> u32 {
+        let parent = self.item(item).parent;
+        if let Some((moved, to)) = self
+            .moves_after_read
+            .get()
+            .filter(|&(moved, _)| moved == item)
+        {
+            self.moves_after_read.set(None);
+            self.lists.borrow_mut()[parent as usize].retain(|&i| i != moved);
+            if to != NULL {
+                self.lists.borrow_mut()[to as usize].push(moved);
+            }
+            self.set(moved, |item| item.parent = to);
+        }
+        parent
+    }
+
     fn log(&self, call: Call) {
         let locks = self.locks();
         self.calls.borrow_mut().push((call, locks));
@@ -189,13 +210,13 @@ impl GroupMove for Model {
         self.item(item).is_group
     }
 
-    fn has_parent(&self, item: u32) -> bool {
-        self.item(item).parent != NULL
+    fn exists(&self, scene: u32) -> bool {
+        scene != NULL
     }
 
     fn parent(&self, item: u32) -> u32 {
         self.log(Call::Parent(item));
-        self.item(item).parent
+        self.read_parent(item)
     }
 
     fn group_scene(&self, group: u32) -> u32 {
@@ -215,6 +236,7 @@ impl GroupMove for Model {
 
     fn lock(&self, scene: u32) {
         self.log(Call::Lock(scene));
+        assert_ne!(scene, NULL, "locked a NULL scene");
         if let Some(item) = self.leaves.take() {
             let parent = self.item(item).parent;
             self.lists.borrow_mut()[parent as usize].retain(|&i| i != item);
@@ -491,7 +513,8 @@ fn remove_last_item() {
 }
 
 /// The original's calls in order: the item's parent is read before the
-/// group's and once more for the check; no group transform comes back.
+/// group's; no group transform comes back. The C reads the item's parent once
+/// more for the check, an intentional difference (#7738).
 #[test]
 fn remove_call_order_and_locks() {
     let f = Fixture::new(1);
@@ -506,7 +529,6 @@ fn remove_call_order_and_locks() {
             (Call::IsGroup(g), [0, 0]),
             (Call::Parent(g1), [0, 0]),
             (Call::Parent(g), [0, 0]),
-            (Call::Parent(g1), [0, 0]),
             (Call::GroupScene(g), [0, 0]),
             (Call::Lock(SCENE), [0, 0]),
             (Call::Lock(GROUP_SCENE), [1, 0]),
@@ -542,7 +564,6 @@ fn remove_refuses_items_outside_the_group() {
                 Call::IsGroup(f.group),
                 Call::Parent(item),
                 Call::Parent(f.group),
-                Call::Parent(item),
                 Call::GroupScene(f.group),
             ]
         );
@@ -630,5 +651,62 @@ fn a_group_in_no_scene_is_left_alone() {
     remove_item(m, Some(f.group), Some(f.inner[0]));
 
     assert_eq!(f.lists(), before);
-    assert_eq!(m.calls(), [Call::IsGroup(f.group), Call::IsGroup(f.group)]);
+    assert_eq!(
+        m.calls(),
+        [
+            Call::IsGroup(f.group),
+            Call::Parent(f.group),
+            Call::IsGroup(f.group),
+            Call::Parent(f.inner[0]),
+            Call::Parent(f.group),
+        ]
+    );
+}
+
+/// #7738: the group left its scene right after the first look at its parent.
+/// No NULL scene is locked, nothing moves, and nothing is signalled.
+#[test]
+fn a_group_that_left_after_the_first_look_is_left_alone() {
+    for add in [false, true] {
+        let f = Fixture::new(2);
+        let m = &f.model;
+        let item = if add { f.b } else { f.inner[0] };
+        m.moves_after_read.set(Some((f.group, NULL)));
+        let mut left = f.lists();
+        left[SCENE as usize].retain(|&i| i != f.group);
+
+        if add {
+            add_item(m, Some(f.group), Some(item));
+        } else {
+            remove_item(m, Some(f.group), Some(item));
+        }
+
+        assert_eq!(f.lists(), left);
+        assert!(m.signals.borrow().is_empty());
+        assert_eq!(m.locks(), [0, 0]);
+    }
+}
+
+/// #7738: an item in no scene at the first look came back to the group right
+/// after it. The scene that was read first is the one that counts.
+#[test]
+fn an_item_that_came_back_after_the_first_look_is_left_alone() {
+    let f = Fixture::new(2);
+    let m = &f.model;
+    let item = f.inner[1];
+    m.lists.borrow_mut()[GROUP_SCENE as usize].retain(|&i| i != item);
+    m.set(item, |item| item.parent = NULL);
+    m.moves_after_read.set(Some((item, GROUP_SCENE)));
+    let there = f.lists().map(|mut list| {
+        if list == [f.inner[0]] {
+            list.push(item);
+        }
+        list
+    });
+
+    remove_item(m, Some(f.group), Some(item));
+
+    assert_eq!(f.lists(), there);
+    assert!(m.signals.borrow().is_empty());
+    assert_eq!(m.locks(), [0, 0]);
 }

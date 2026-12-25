@@ -15,7 +15,6 @@ const GROUP_SCENE: u32 = 2;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Call {
     IsGroup(u32),
-    HasParent(u32),
     Parent(u32),
     GroupScene(u32),
     SignalItemRemove(u32, u32),
@@ -71,6 +70,9 @@ struct Model {
     refused: Vec<u32>,
     /// The group leaves its scene while the scene's lock is waited for.
     group_leaves: Cell<Option<u32>>,
+    /// The item that another thread takes out of its scene right after its
+    /// parent was read for the first time.
+    leaves_after_read: Cell<Option<u32>>,
 }
 
 impl Model {
@@ -125,6 +127,17 @@ impl Model {
         [depth[SCENE as usize], depth[GROUP_SCENE as usize]]
     }
 
+    /// One read of the item's parent.
+    fn read_parent(&self, item: u32) -> u32 {
+        let parent = self.item(item).parent;
+        if self.leaves_after_read.get() == Some(item) {
+            self.leaves_after_read.set(None);
+            self.lists.borrow_mut()[parent as usize].retain(|&i| i != item);
+            self.items.borrow_mut()[item as usize].parent = NULL;
+        }
+        parent
+    }
+
     fn log(&self, call: Call) {
         let locks = self.locks();
         self.calls.borrow_mut().push((call, locks));
@@ -165,14 +178,13 @@ impl Ungroup for Model {
         self.item(item).is_group
     }
 
-    fn has_parent(&self, item: u32) -> bool {
-        self.log(Call::HasParent(item));
-        self.item(item).parent != NULL
+    fn exists(&self, scene: u32) -> bool {
+        scene != NULL
     }
 
     fn parent(&self, item: u32) -> u32 {
         self.log(Call::Parent(item));
-        self.item(item).parent
+        self.read_parent(item)
     }
 
     fn group_scene(&self, item: u32) -> u32 {
@@ -187,6 +199,7 @@ impl Ungroup for Model {
 
     fn lock(&self, scene: u32) {
         self.log(Call::Lock(scene));
+        assert_ne!(scene, NULL, "locked a NULL scene");
         if let Some(group) = self.group_leaves.take() {
             self.lists.borrow_mut()[scene as usize].retain(|&i| i != group);
             self.items.borrow_mut()[group as usize].parent = NULL;
@@ -292,17 +305,13 @@ fn null_and_plain_items() {
     assert!(model.calls().is_empty());
 
     ungroup2(&model, Some(a), false);
-    assert_eq!(
-        model.calls(),
-        [Call::HasParent(a), Call::Parent(a), Call::IsGroup(a)]
-    );
+    assert_eq!(model.calls(), [Call::Parent(a), Call::IsGroup(a)]);
     model.calls.borrow_mut().clear();
 
     ungroup2(&model, Some(a), true);
     assert_eq!(
         model.calls(),
         [
-            Call::HasParent(a),
             Call::Parent(a),
             Call::IsGroup(a),
             Call::SignalRefresh(SCENE)
@@ -371,7 +380,6 @@ fn empty_group() {
         model.calls(),
         [
             Call::IsGroup(group),
-            Call::HasParent(group),
             Call::Parent(group),
             Call::GroupScene(group),
             Call::SignalItemRemove(SCENE, group),
@@ -407,7 +415,6 @@ fn call_order_and_locks() {
         calls,
         [
             (Call::IsGroup(group), [0, 0]),
-            (Call::HasParent(group), [0, 0]),
             (Call::Parent(group), [0, 0]),
             (Call::GroupScene(group), [0, 0]),
             (Call::SignalItemRemove(SCENE, group), [0, 0]),
@@ -450,10 +457,10 @@ fn ungroup2_refreshes_only_when_asked() {
         assert_eq!(
             calls[..4],
             [
-                Call::HasParent(group),
                 Call::Parent(group),
                 Call::IsGroup(group),
-                Call::HasParent(group),
+                Call::Parent(group),
+                Call::GroupScene(group),
             ]
         );
         let list = model.list(SCENE);
@@ -496,10 +503,7 @@ fn ungroup2_detached_group() {
     ungroup2(&model, Some(group), true);
     ungroup2(&model, Some(group), false);
 
-    assert_eq!(
-        model.calls(),
-        [Call::HasParent(group), Call::HasParent(group)]
-    );
+    assert_eq!(model.calls(), [Call::Parent(group), Call::Parent(group)]);
     assert_eq!(model.list(SCENE), [a, b]);
     assert_eq!(model.list(GROUP_SCENE), inner);
     assert!(model.signals().is_empty());
@@ -551,7 +555,6 @@ fn a_group_that_left_while_waiting_is_left_alone() {
         model.calls(),
         [
             Call::IsGroup(group),
-            Call::HasParent(group),
             Call::Parent(group),
             Call::GroupScene(group),
             Call::SignalItemRemove(SCENE, group),
@@ -571,9 +574,28 @@ fn a_group_in_no_scene_is_left_alone() {
 
     ungroup(&model, group);
 
-    assert_eq!(
-        model.calls(),
-        [Call::IsGroup(group), Call::HasParent(group)]
-    );
+    assert_eq!(model.calls(), [Call::IsGroup(group), Call::Parent(group)]);
     assert_eq!(model.item(group).refs, 1);
+}
+
+/// #7738: the group left its scene right after the first look at its parent.
+/// No NULL scene is locked or signalled, and the items stay in the group.
+#[test]
+fn a_group_that_left_after_the_first_look_is_left_alone() {
+    for through_ungroup2 in [false, true] {
+        let (model, a, group, b, inner) = Model::with_group(2);
+        model.leaves_after_read.set(Some(group));
+
+        if through_ungroup2 {
+            ungroup2(&model, Some(group), true);
+        } else {
+            ungroup(&model, group);
+        }
+
+        assert_eq!(model.list(SCENE), [a, b]);
+        assert_eq!(model.list(GROUP_SCENE), inner);
+        assert!(model.signals().iter().all(|seen| seen.scene == SCENE));
+        assert_eq!(model.item(group).refs, 1);
+        assert_eq!(model.locks(), [0, 0]);
+    }
 }

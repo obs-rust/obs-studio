@@ -27,8 +27,10 @@ pub trait GroupMove {
 
     /// `item->is_group`.
     fn is_group(&self, item: Self::Item) -> bool;
-    /// `item->parent != NULL`.
-    fn has_parent(&self, item: Self::Item) -> bool;
+    /// `scene != NULL`, for a parent that [`parent`](Self::parent) returned.
+    /// Another thread can detach the item between two reads of its parent
+    /// (#7738), so the parent is read once and that value is checked.
+    fn exists(&self, scene: Self::Scene) -> bool;
     /// `item->parent`.
     fn parent(&self, item: Self::Item) -> Self::Scene;
     /// `group->source->context.data`: the group's own scene.
@@ -71,7 +73,7 @@ pub fn add_item<T: GroupMove>(t: &T, group: Option<T::Item>, item: Option<T::Ite
     let Some(group) = group else {
         return;
     };
-    if !t.is_group(group) || !t.has_parent(group) {
+    if !t.is_group(group) {
         return;
     }
     let Some(item) = item else {
@@ -79,6 +81,9 @@ pub fn add_item<T: GroupMove>(t: &T, group: Option<T::Item>, item: Option<T::Ite
     };
 
     let scene = t.parent(group);
+    if !t.exists(scene) {
+        return;
+    }
     let group_scene = t.group_scene(group);
 
     if !add_item_allowed(&t.parent(item), &scene, &group_scene) {
@@ -127,14 +132,17 @@ pub fn remove_item<T: GroupMove>(t: &T, group: Option<T::Item>, item: Option<T::
     let Some(group) = group else {
         return;
     };
-    if !t.is_group(group) || !t.has_parent(group) {
+    if !t.is_group(group) {
         return;
     }
 
     let group_scene = t.parent(item);
     let scene = t.parent(group);
+    if !t.exists(scene) {
+        return;
+    }
 
-    if !remove_item_allowed(t.parent(item) == t.group_scene(group)) {
+    if !remove_item_allowed(group_scene == t.group_scene(group)) {
         return;
     }
 
