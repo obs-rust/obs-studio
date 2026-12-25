@@ -11,7 +11,7 @@
 //!
 //! There are no intentional differences on the rest.
 
-use super::flv::collect;
+use super::collect::collect;
 use core::ffi::{CStr, c_char};
 use core::mem::{align_of, offset_of, size_of};
 use core::ptr;

@@ -1,0 +1,2 @@
+# The original plugins/obs-outputs/rtmp-av1.c.h (#7692), without the plugin PCH.
+obs-outputs-rtmp-av1-original.inc|rust/obs-c-oracle/legacy/obs-outputs-rtmp-av1.inc|#include "plugins/obs-outputs/build/obs-outputs-av1.pch.h"

@@ -5,6 +5,7 @@
 //! the C shim (`flv-mux.c.h`), which stays C. Cases named "odd" are
 //! characterized, not endorsed.
 
+use super::collect::collect;
 use core::ffi::CStr;
 use core::ptr;
 use obs_outputs::ffi::{
@@ -23,20 +24,6 @@ const HEVC: u32 = 3;
 const START: u32 = 0;
 const FRAMES: u32 = 1;
 const END: u32 = 2;
-
-/// What `call` writes, after checking that it returns the same size without a
-/// buffer, and that it leaves a buffer one byte short alone.
-pub fn collect(call: impl Fn(*mut u8, usize) -> usize) -> Vec<u8> {
-    let size = call(ptr::null_mut(), 0);
-    let mut out = vec![0xeeu8; size + 1];
-    if size > 0 {
-        assert_eq!(call(out.as_mut_ptr(), size - 1), size);
-        assert!(out.iter().all(|&byte| byte == 0xee), "wrote a short buffer");
-    }
-    assert_eq!(call(out.as_mut_ptr(), size), size);
-    assert_eq!(out.pop(), Some(0xee), "wrote past the buffer");
-    out
-}
 
 fn packet(video: bool, payload: &[u8]) -> FlvPacket {
     FlvPacket {

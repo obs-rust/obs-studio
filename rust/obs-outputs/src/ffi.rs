@@ -1,7 +1,9 @@
-//! The C ABI of `plugins/obs-outputs/outputs-mux.h`, which
-//! `flv-mux.c.h` calls in the hybrid build.
+//! The C ABI of `plugins/obs-outputs/outputs-mux.h`, which `flv-mux.c.h`,
+//! `rtmp-hevc.c.h` and `rtmp-av1.c.h` call in the hybrid build.
 
+use crate::av1::{self, Rating};
 use crate::flv::{self, Color, Kind, Meta, Packet, Tag, VideoCodec};
+use crate::hevc::{self, NoRecord};
 use core::ffi::{CStr, c_char};
 use core::mem::MaybeUninit;
 
@@ -65,14 +67,9 @@ unsafe fn buffer<'a>(out: *mut u8, capacity: usize) -> &'a mut [MaybeUninit<u8>]
 /// `packet.data` is NULL or points to `packet.size` bytes that stay readable
 /// and unchanged during `'a`.
 unsafe fn borrow<'a>(packet: &FlvPacket) -> Packet<'a> {
-    let payload = if packet.data.is_null() {
-        &[]
-    } else {
-        // SAFETY: the caller's contract.
-        unsafe { core::slice::from_raw_parts(packet.data, packet.size) }
-    };
     Packet {
-        payload,
+        // SAFETY: the caller's contract.
+        payload: unsafe { input(packet.data, packet.size) },
         size: packet.size,
         pts: packet.pts,
         dts: packet.dts,
@@ -89,10 +86,36 @@ fn write_tag(tag: Option<Tag>, out: &mut [MaybeUninit<u8>]) -> usize {
 }
 
 fn write_bytes(bytes: &[u8], out: &mut [MaybeUninit<u8>]) -> usize {
-    if let Some(out) = out.get_mut(..bytes.len()) {
-        out.write_copy_of_slice(bytes);
+    write_parts(|| [bytes].into_iter(), out)
+}
+
+/// The `parts` one after the other, or nothing if they do not all fit.
+fn write_parts<'a, I: Iterator<Item = &'a [u8]>>(
+    parts: impl Fn() -> I,
+    out: &mut [MaybeUninit<u8>],
+) -> usize {
+    let size = parts().map(<[u8]>::len).sum();
+    if size <= out.len() {
+        let mut rest = out;
+        for part in parts() {
+            let (head, tail) = rest.split_at_mut(part.len());
+            head.write_copy_of_slice(part);
+            rest = tail;
+        }
     }
-    bytes.len()
+    size
+}
+
+/// # Safety
+///
+/// `data` is NULL or points to `size` bytes that stay readable and unchanged
+/// during `'a`.
+unsafe fn input<'a>(data: *const u8, size: usize) -> &'a [u8] {
+    if data.is_null() {
+        return &[];
+    }
+    // SAFETY: the caller's contract.
+    unsafe { core::slice::from_raw_parts(data, size) }
 }
 
 fn video_codec(codec: u32) -> Option<VideoCodec> {
@@ -235,4 +258,83 @@ pub unsafe extern "C" fn obs_outputs_flv_file_info(
     // SAFETY: the caller's contract.
     let out = unsafe { buffer(out, capacity) };
     write_bytes(&flv::file_info(duration_ms, size), out)
+}
+
+/// `size_t obs_outputs_hevc_header(...)`.
+///
+/// # Safety
+///
+/// `data` is NULL or points to `size` readable bytes, `has_header` is valid,
+/// and `out` is NULL or points to `capacity` writable bytes that do not
+/// overlap them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_outputs_hevc_header(
+    data: *const u8,
+    size: usize,
+    out: *mut u8,
+    capacity: usize,
+    has_header: *mut bool,
+) -> usize {
+    // SAFETY: the caller's contract.
+    let (data, out) = unsafe { (input(data, size), buffer(out, capacity)) };
+    let header = hevc::configuration_record(data);
+    // SAFETY: the caller's contract.
+    unsafe { has_header.write(header.is_ok()) };
+    match header {
+        Ok(header) => write_bytes(&header, out),
+        Err(NoRecord { size, .. }) => size,
+    }
+}
+
+/// `size_t obs_outputs_av1_header(...)`.
+///
+/// # Safety
+///
+/// `data` is NULL or points to `size` readable bytes, and `out` is NULL or
+/// points to `capacity` writable bytes that do not overlap them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_outputs_av1_header(
+    data: *const u8,
+    size: usize,
+    out: *mut u8,
+    capacity: usize,
+) -> usize {
+    // SAFETY: the caller's contract.
+    let (data, out) = unsafe { (input(data, size), buffer(out, capacity)) };
+    av1::configuration_record(data)
+        .map_or(0, |record| write_parts(|| record.parts().into_iter(), out))
+}
+
+/// `size_t obs_outputs_av1_packet(...)`.
+///
+/// # Safety
+///
+/// `data` is NULL or points to `size` readable bytes, `keyframe` and
+/// `priority` are valid, and `out` is NULL or points to `capacity` writable
+/// bytes that do not overlap them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_outputs_av1_packet(
+    data: *const u8,
+    size: usize,
+    keyframe: *mut bool,
+    priority: *mut i32,
+    out: *mut u8,
+    capacity: usize,
+) -> usize {
+    // SAFETY: the caller's contract.
+    let (data, out) = unsafe { (input(data, size), buffer(out, capacity)) };
+    // SAFETY: the caller's contract.
+    let rating = unsafe {
+        Rating {
+            keyframe: keyframe.read(),
+            priority: priority.read(),
+        }
+    };
+    let rating = av1::rate(data, rating);
+    // SAFETY: the caller's contract.
+    unsafe {
+        keyframe.write(rating.keyframe);
+        priority.write(rating.priority);
+    }
+    write_parts(|| av1::kept_obus(data), out)
 }
