@@ -68,7 +68,7 @@ def check_plugin_staticlibs(target: str = TARGET) -> None:
 
 def main() -> int:
     local_gate.add_target(TARGET)
-    cmocka_link_check.fetch_windows_tools(TARGET)
+    cmocka_link_check.fetch_cross_tools(TARGET)
     local_gate.soldr_cargo(link_args())
     check_plugin_staticlibs()
     if os.environ.get("OBS_CMOCKA_LINK", "true") == "true":

@@ -148,6 +148,26 @@ class ArtifactTest(unittest.TestCase):
             self.assertEqual(entry["args"], ["--test-threads=2"])
             self.assertTrue((bundle / "target/out/fixture").is_file())
 
+    def test_the_darwin_tools_are_there_before_cargo_builds(self):
+        """Cargo downloads them too, but without the retry (#7812)."""
+        import cmocka_link_check
+        import local_gate
+
+        order = []
+
+        def run(command, **_):
+            if command[:3] == ["soldr", "cargo", "test"]:
+                order.append("cargo")
+                raise InterruptedError
+            return subprocess.CompletedProcess(command, 0, stdout='{"packages": []}', stderr="")
+
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(local_gate, "add_target"), \
+                mock.patch.object(cmocka_link_check, "fetch_cross_tools", side_effect=order.append), \
+                mock.patch.object(artifact.subprocess, "run", side_effect=run), \
+                self.assertRaises(InterruptedError):
+            artifact.build(Path(temporary), None)
+        self.assertEqual(order, [artifact.TARGET, "cargo"])
+
     def test_failed_or_incomplete_build_is_rejected(self):
         for events in ([], [{"reason": "build-finished", "success": False}]):
             with self.subTest(events=events), self.assertRaises(ValueError):

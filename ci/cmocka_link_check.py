@@ -169,8 +169,8 @@ def soldr_tool(target: str, *options: str) -> str:
     return soldr_download(["soldr", "cc", "--target", target, *options]).strip()
 
 
-def fetch_windows_tools(target: str) -> None:
-    """LLVM and the Windows SDK. Cargo needs them too, but downloads them without the retry."""
+def fetch_cross_tools(target: str) -> None:
+    """LLVM and the target's SDK. Cargo needs them too, but downloads them without the retry."""
     for option in ("--print-ar", "--print-sysroot"):
         soldr_tool(target, option)
 
@@ -361,7 +361,7 @@ def _link(alias: str, work: Path, jobs: int, env: dict[str, str],
         # Cargo needs the SDK too, but downloads it without the retry.
         darwin_runtime_flags()
     if alias == "win-x64":
-        fetch_windows_tools(target)
+        fetch_cross_tools(target)
     # Invoke Cargo even on a warm tree: the cross project's legacy custom
     # command only depends on manifests, which cannot detect a Rust source edit.
     local_gate.soldr_cargo(["build", "--release", "--locked", "--target", target, "-p", "libobs-rust"])
