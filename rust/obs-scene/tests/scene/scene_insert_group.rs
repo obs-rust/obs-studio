@@ -38,6 +38,8 @@ enum Call {
     ApplyGroupTransform(u32, u32),
     ResizeGroup(u32),
     SignalItemAdd(u32, u32),
+    Discard(u32),
+    ItemRelease(u32),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -52,6 +54,7 @@ struct Item {
     group_scene: u32,
     /// The item has an active reference.
     active: bool,
+    refs: i32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -91,6 +94,10 @@ struct Model {
     depth: RefCell<Vec<u32>>,
     /// `obs_scene_add_internal()` gives NULL.
     add_fails: Cell<bool>,
+    /// The item that leaves its scene while the scene's lock is waited for.
+    leaves: Cell<Option<u32>>,
+    /// The item that another thread moves into the new group meanwhile.
+    joins: Cell<Option<u32>>,
     calls: RefCell<Vec<(Call, [u32; 2])>>,
     signals: RefCell<Vec<Seen>>,
 }
@@ -223,6 +230,20 @@ impl Model {
         })
     }
 
+    /// `detach_sceneitem()`, link for link.
+    fn unlink(&self, item: u32) {
+        let it = self.item(item);
+        if it.prev == NULL {
+            self.scenes.borrow_mut()[it.parent as usize].first = it.next;
+        } else {
+            self.set(it.prev, |p| p.next = it.next);
+        }
+        if it.next != NULL {
+            self.set(it.next, |n| n.prev = it.prev);
+        }
+        self.set(item, |i| i.parent = NULL);
+    }
+
     fn call(&self, scene: Option<u32>, array: &[u32], count: usize) -> Option<u32> {
         *self.array.borrow_mut() = array.to_vec();
         insert_group(self, scene, NAME, !array.is_empty(), count)
@@ -268,20 +289,22 @@ impl GroupInsert for Model {
         self.canvas_refs.set(self.canvas_refs.get() - 1);
     }
 
-    fn add_internal(&self, scene: u32, group_scene: u32, insert_after: Option<u32>) -> u32 {
+    fn add_internal(&self, scene: u32, group_scene: u32, insert_after: Option<u32>) -> Option<u32> {
         self.log(Call::AddInternal(
             scene,
             group_scene,
             insert_after.unwrap_or(NULL),
         ));
         if self.add_fails.get() {
-            return NULL;
+            return None;
         }
         let id = {
             let mut items = self.items.borrow_mut();
             items.push(Item {
                 is_group: true,
                 group_scene,
+                // The scene's reference, and the caller's.
+                refs: 2,
                 ..Item::default()
             });
             u32::try_from(items.len() - 1).unwrap()
@@ -291,7 +314,22 @@ impl GroupInsert for Model {
         // obs_scene_add_internal() appends with no insert_after.
         let after = insert_after.or_else(|| self.list(scene).last().copied());
         self.link_after(scene, id, after);
-        id
+        Some(id)
+    }
+
+    fn first_item(&self, scene: u32) -> Option<u32> {
+        assert_eq!(self.depth.borrow()[scene as usize], 1);
+        Some(self.scenes.borrow()[scene as usize].first).filter(|&item| item != NULL)
+    }
+
+    fn discard(&self, group: u32) {
+        self.log(Call::Discard(group));
+        self.unlink(group);
+    }
+
+    fn item_release(&self, item: u32) {
+        self.log(Call::ItemRelease(item));
+        self.set(item, |i| i.refs -= 1);
     }
 
     fn scene_release(&self, scene: u32) {
@@ -301,6 +339,13 @@ impl GroupInsert for Model {
 
     fn lock(&self, scene: u32) {
         self.log(Call::Lock(scene));
+        if let Some(item) = self.leaves.take() {
+            self.unlink(item);
+        }
+        if let Some(item) = self.joins.take() {
+            self.unlink(item);
+            self.link_after(GROUP_SCENE, item, None);
+        }
         self.depth.borrow_mut()[scene as usize] += 1;
     }
 
@@ -329,17 +374,7 @@ impl GroupInsert for Model {
 
     fn detach(&self, item: u32) {
         self.log(Call::Detach(item));
-        // detach_sceneitem(), link for link.
-        let it = self.item(item);
-        if it.prev == NULL {
-            self.scenes.borrow_mut()[it.parent as usize].first = it.next;
-        } else {
-            self.set(it.prev, |p| p.next = it.next);
-        }
-        if it.next != NULL {
-            self.set(it.next, |n| n.prev = it.prev);
-        }
-        self.set(item, |i| i.parent = NULL);
+        self.unlink(item);
     }
 
     fn set_next(&self, item: u32, next: Option<u32>) {
@@ -468,8 +503,9 @@ fn refuses_foreign_items_and_groups() {
 }
 
 /// No items (a NULL array, or a count of 0 whatever the array holds): the
-/// group scene is created and the group added at the end, its creation
-/// reference released, and nothing else: no lock, no signal.
+/// group scene is created and the group added at the end, the creation
+/// reference and the caller's reference to the item released, and nothing
+/// else: no lock, no signal.
 #[test]
 fn without_items_appends_an_empty_group() {
     let m = Model::new();
@@ -485,6 +521,7 @@ fn without_items_appends_an_empty_group() {
             Call::CanvasRelease(CANVAS),
             Call::AddInternal(SCENE, GROUP_SCENE, NULL),
             Call::SceneRelease(GROUP_SCENE),
+            Call::ItemRelease(a),
         ]
     );
     m.clear();
@@ -586,6 +623,9 @@ fn call_order_and_locks() {
             (Call::AddInternal(SCENE, gs, a), [0, 0]),
             (Call::Lock(SCENE), [0, 0]),
             (Call::Lock(gs), [1, 0]),
+            (Call::Parent(g), [1, 1]),
+            (Call::Parent(b), [1, 1]),
+            (Call::Parent(a), [1, 1]),
             (Call::SetFirstItem(gs, b), [1, 1]),
             (Call::RemoveGroupTransform(g, a), [1, 1]),
             (Call::Detach(a), [1, 1]),
@@ -606,8 +646,10 @@ fn call_order_and_locks() {
             (Call::Unlock(SCENE), [1, 0]),
             (Call::SignalItemAdd(SCENE, g), [0, 0]),
             (Call::SceneRelease(gs), [0, 0]),
+            (Call::ItemRelease(g), [0, 0]),
         ]
     );
+    assert_eq!(m.item(g).refs, 1);
 }
 
 /// Each moved item is drawn where it was; the group sits where its content
@@ -648,20 +690,104 @@ fn active_children_follow_the_items() {
     );
 }
 
-/// A NULL group item from obs_scene_add_internal() is passed on unchecked,
-/// as in C, and returned.
+/// No group item from `obs_scene_add_internal()`: NULL, with the items where
+/// they were and the group's scene released. The C read through it.
 #[test]
-fn null_group_item_is_passed_on() {
+fn a_refused_group_item_answers_null() {
+    for with_items in [false, true] {
+        let m = Model::new();
+        let a = m.push(SCENE, 0);
+        m.add_fails.set(true);
+
+        let items: &[u32] = if with_items { &[a] } else { &[] };
+        assert_eq!(m.call(Some(SCENE), items, items.len()), None);
+
+        assert_eq!(m.list(SCENE), [a]);
+        assert_eq!(m.calls().last(), Some(&Call::SceneRelease(GROUP_SCENE)));
+        assert_eq!(m.scene(GROUP_SCENE).refs, 0);
+        assert!(m.signals.borrow().is_empty());
+        assert_eq!(m.locks(), [0, 0]);
+    }
+}
+
+/// #7739: an item left the scene before the lock was free. The group is taken
+/// out again without a signal, both its references are released, and the other
+/// items stay where they are.
+#[test]
+fn an_item_that_left_while_waiting_answers_null() {
+    for gone in 0..3 {
+        let m = Model::new();
+        let items = [m.push(SCENE, 1), m.push(SCENE, 2), m.push(SCENE, 3)];
+        let last = m.push(SCENE, 4);
+        m.leaves.set(Some(items[gone]));
+
+        assert_eq!(m.call(Some(SCENE), &items, 3), None);
+
+        let mut left = items.to_vec();
+        left.remove(gone);
+        left.push(last);
+        assert_eq!(m.list(SCENE), left);
+        assert!(m.signals.borrow().is_empty());
+        let group = u32::try_from(m.items.borrow().len() - 1).unwrap();
+        assert_eq!((m.item(group).refs, m.item(group).parent), (0, NULL));
+        let calls = m.calls.borrow().clone();
+        assert!(calls.contains(&(Call::Discard(group), [1, 1])));
+        assert!(calls.contains(&(Call::ItemRelease(group), [0, 0])));
+        assert!(!calls.iter().any(|(c, _)| matches!(c, Call::Detach(_))));
+        assert_eq!(m.locks(), [0, 0]);
+    }
+}
+
+/// The group item itself left before the lock was free: whoever took it out
+/// released the scene's reference, so only the caller's is released.
+#[test]
+fn a_group_that_left_while_waiting_answers_null() {
     let m = Model::new();
-    let a = m.push(SCENE, 0);
-    m.add_fails.set(true);
+    let a = m.push(SCENE, 1);
+    let group = a + 1;
+    m.leaves.set(Some(group));
 
-    assert_eq!(m.call(Some(SCENE), &[a], 1), Some(NULL));
+    assert_eq!(m.call(Some(SCENE), &[a], 1), None);
 
-    let calls = m.calls();
-    assert!(calls.contains(&Call::RemoveGroupTransform(NULL, a)));
-    assert!(calls.contains(&Call::ApplyGroupTransform(a, NULL)));
-    assert!(calls.contains(&Call::ResizeGroup(NULL)));
-    assert!(calls.contains(&Call::SignalItemAdd(SCENE, NULL)));
-    assert_eq!(calls.last(), Some(&Call::SceneRelease(GROUP_SCENE)));
+    assert_eq!(m.list(SCENE), [a]);
+    assert_eq!(m.item(group).refs, 1);
+    assert!(!m.calls().contains(&Call::Discard(group)));
+    assert!(m.signals.borrow().is_empty());
+    assert_eq!(m.locks(), [0, 0]);
+}
+
+/// #7739: another thread moved an item into the new group before the lock was
+/// free. It follows the array's items; the C lost it.
+#[test]
+fn an_item_that_joined_while_waiting_stays_in_the_group() {
+    let m = Model::new();
+    let items = [m.push(SCENE, 1), m.push(SCENE, 2)];
+    let joins = m.push(SCENE, 3);
+    m.joins.set(Some(joins));
+
+    let group = m.call(Some(SCENE), &items, 2).unwrap();
+
+    assert_eq!(m.list(SCENE), [group]);
+    assert_eq!(m.list(GROUP_SCENE), [items[0], items[1], joins]);
+    assert_eq!(m.locks(), [0, 0]);
+}
+
+/// A group that an item joined is not taken out again, though one of the
+/// array's items left: it would take the other item with it.
+#[test]
+fn a_group_that_an_item_joined_stays() {
+    let m = Model::new();
+    let items = [m.push(SCENE, 1), m.push(SCENE, 2)];
+    let joins = m.push(SCENE, 3);
+    m.joins.set(Some(joins));
+    m.leaves.set(Some(items[0]));
+
+    assert_eq!(m.call(Some(SCENE), &items, 2), None);
+
+    let group = joins + 1;
+    assert_eq!(m.list(SCENE), [items[1], group]);
+    assert_eq!(m.list(GROUP_SCENE), [joins]);
+    assert_eq!(m.item(group).refs, 1);
+    assert_eq!(m.signals.borrow().len(), 1);
+    assert_eq!(m.locks(), [0, 0]);
 }

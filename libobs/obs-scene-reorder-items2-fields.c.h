@@ -43,7 +43,6 @@ void obs_scene_reorder_items2_move_hotkeys(obs_scene_t *parent, obs_sceneitem_t 
 bool obs_scene_reorder_items2_scene_is_group(obs_scene_t *scene);
 void obs_scene_reorder_items2_set_prev(obs_sceneitem_t *item, obs_sceneitem_t *prev);
 void obs_scene_reorder_items2_set_next(obs_sceneitem_t *item, obs_sceneitem_t *next);
-void obs_scene_reorder_items2_set_parent(obs_sceneitem_t *item, obs_scene_t *scene);
 void obs_scene_reorder_items2_move_active_child(obs_scene_t *from, obs_scene_t *to, obs_sceneitem_t *item);
 void obs_scene_reorder_items2_apply_transform(obs_sceneitem_t *item, obs_sceneitem_t *group);
 void obs_scene_reorder_items2_resize(obs_sceneitem_t *group, bool scene_resize);
@@ -144,11 +143,6 @@ void obs_scene_reorder_items2_set_prev(obs_sceneitem_t *item, obs_sceneitem_t *p
 void obs_scene_reorder_items2_set_next(obs_sceneitem_t *item, obs_sceneitem_t *next)
 {
 	item->next = next;
-}
-
-void obs_scene_reorder_items2_set_parent(obs_sceneitem_t *item, obs_scene_t *scene)
-{
-	obs_scene_item_change_parent(item, scene);
 }
 
 void obs_scene_reorder_items2_move_active_child(obs_scene_t *from, obs_scene_t *to, obs_sceneitem_t *item)

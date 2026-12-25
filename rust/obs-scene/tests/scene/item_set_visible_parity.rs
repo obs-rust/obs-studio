@@ -2,7 +2,9 @@
 //! production adapter, with every operation it makes as a shared recorder.
 //! Each step compares the result, the ordered operation log (with the item's
 //! user_visible and active_refs at each operation), the whole item and the
-//! queued audio actions. No intentional differences.
+//! queued audio actions. Intentional difference:
+//! an item that leaves its scene during the call gets no active child and no
+//! signal (#7738); that is in test/cmocka/test_scene_item_lifetimes.c.
 use core::ffi::{c_long, c_void};
 use obs_scene::ffi::item_set_visible::obs_sceneitem_set_visible as set_visible;
 use proptest::prelude::*;

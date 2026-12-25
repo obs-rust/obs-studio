@@ -13,7 +13,7 @@
 //!    add would recurse) logs its warning, releases the reference and answers
 //!    NULL; the refused child destroys the mutex first.
 //! 5. The item is allocated with the given id, or the scene's next one, and
-//!    its defaults; `is_group` and `is_scene` come from the source's type id
+//!    its defaults, with two references: the scene's, and the caller's; `is_group` and `is_scene` come from the source's type id
 //!    ([`crate::kind`]); it takes the scene's coordinate mode and the scene's
 //!    dimensions as its scale reference, and a relative item converts its
 //!    (zero) position from absolute.
@@ -23,16 +23,27 @@
 //!    or at the end of the list.
 //! 8. A scene that is not private registers the item's visibility hotkeys
 //!    under the source's name; the item always connects to the source's
-//!    `rename` signal. The new item is the answer.
+//!    `rename` signal. The new item is the answer; the caller releases it.
 //!
 //! The safe core decides and orders the calls; C keeps the allocation, the
 //! fields, the mutex, the logs and the libobs calls behind [`AddInternal`].
-//! No intentional differences.
+//!
+//! Intentional differences:
+//!
+//! - #7740: from step 7 on, another thread can find the item and remove it.
+//!   The C gave the item the scene's reference only, so step 8, and what the
+//!   callers do with the item, could use freed memory. Here the item has a
+//!   second reference, which the caller releases when it is done with the
+//!   item. Until then nothing frees the item, so its hotkeys and its handler
+//!   go with it whenever it was removed.
+//! - #7739: `insert_after` can have left the scene when the lock is held. The
+//!   new item then goes to the end of the list; the C linked it to an item
+//!   that is not in the list.
 
 /// The fields and calls of `obs_scene_add_internal()`.
 pub trait AddInternal {
     /// A scene.
-    type Scene: Copy;
+    type Scene: Copy + PartialEq;
     /// A source (the one passed may be NULL).
     type Source: Copy;
     /// A scene item.
@@ -67,8 +78,8 @@ pub trait AddInternal {
     fn source_release(&mut self, source: Self::Source);
     /// `++scene->id_counter`.
     fn next_id(&mut self, scene: Self::Scene) -> i64;
-    /// `bzalloc()` of the item and its defaults: source, id, parent, one
-    /// reference, top-left alignment, the actions mutex, user-visible,
+    /// `bzalloc()` of the item and its defaults: source, id, parent, two
+    /// references (the scene's and the caller's), top-left alignment, the actions mutex, user-visible,
     /// unlocked, new private settings, no hotkey pair, one active
     /// reference, scale 1 and identity draw and box transforms.
     fn item_alloc(&mut self, scene: Self::Scene, source: Self::Source, id: i64) -> Self::Item;
@@ -97,6 +108,8 @@ pub trait AddInternal {
     fn full_lock(&mut self, scene: Self::Scene);
     /// `full_unlock(scene)`.
     fn full_unlock(&mut self, scene: Self::Scene);
+    /// `item->parent`, `None` for NULL.
+    fn parent(&mut self, item: Self::Item) -> Option<Self::Scene>;
     /// `scene->first_item`.
     fn first_item(&mut self, scene: Self::Scene) -> Option<Self::Item>;
     /// `scene->first_item = item`.
@@ -119,7 +132,7 @@ pub trait AddInternal {
 }
 
 /// `obs_scene_add_internal(scene, source, insert_after, id)`; `None` is a
-/// NULL scene, item or answer.
+/// NULL scene, item or answer. The caller releases the answer.
 pub fn add_internal<T: AddInternal>(
     t: &mut T,
     scene: Option<T::Scene>,
@@ -190,10 +203,10 @@ pub fn add_internal<T: AddInternal>(
     Some(item)
 }
 
-/// The list step, under the full lock: right after `insert_after`, or at
-/// the end.
+/// The list step, under the full lock: right after `insert_after` when it is
+/// still in the scene, or at the end.
 fn link<T: AddInternal>(t: &mut T, scene: T::Scene, item: T::Item, insert_after: Option<T::Item>) {
-    if let Some(after) = insert_after {
+    if let Some(after) = insert_after.filter(|&after| t.parent(after) == Some(scene)) {
         if let Some(next) = t.next(after) {
             t.set_prev(next, Some(item));
         }

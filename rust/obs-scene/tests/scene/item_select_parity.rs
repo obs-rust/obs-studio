@@ -1,6 +1,7 @@
 //! Original C setter parity over complete C-owned items and real signal handlers.
 //! Reuses SceneItemPrefix's full real-header layout test in item_state_getters_parity.
-//! No intended behavior differences or excluded inputs.
+//! Intentional difference: no signal when another thread removed the item since the
+//! check (#7738), which these inputs do not do. No excluded inputs.
 use obs_scene::ffi::item_select::obs_sceneitem_select;
 use obs_scene::ffi::item_state_getters::SceneItemPrefix;
 use proptest::prelude::*;

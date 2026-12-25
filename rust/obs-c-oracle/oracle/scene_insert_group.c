@@ -94,6 +94,10 @@ struct gi_script {
 struct gi_log {
 	unsigned count;
 	struct gi_entry entries[GI_LOG_MAX];
+	/* Group items the add gave, and releases of them; only the export
+	 * releases. */
+	unsigned added;
+	unsigned released;
 };
 
 /* Stand-ins nothing dereferences. */
@@ -251,7 +255,25 @@ static obs_sceneitem_t *rec_add_internal(obs_scene_t *scene, obs_source_t *sourc
 	group->is_group = true;
 	group->source = source;
 	link_after(scene, group, insert_after ? insert_after : last_of(scene));
+	run->log->added++;
 	return group;
+}
+
+static void rec_item_release(obs_sceneitem_t *item)
+{
+	struct gi_run *run = current_run;
+	if (item != &run->items[GI_ITEMS - 1])
+		abort();
+	run->log->released++;
+}
+
+/* Only for a group that is taken out again, when an item left the scene
+ * during the call: not in these calls. */
+static void rec_set_visibility(obs_sceneitem_t *item, bool vis)
+{
+	UNUSED_PARAMETER(item);
+	UNUSED_PARAMETER(vis);
+	abort();
 }
 
 static void rec_move_active_child(obs_scene_t *from, obs_scene_t *to, obs_sceneitem_t *item)
@@ -317,10 +339,14 @@ static void rec_signal(signal_handler_t *handler, const char *signal, calldata_t
 #define obs_canvas_release rec_canvas_release
 #define obs_scene_release rec_scene_release
 #define signal_handler_signal rec_signal
+#define obs_sceneitem_release rec_item_release
+#define obs_sceneitem_set_visibility rec_set_visibility
 
 /* The production adapter the Rust export calls; the helpers are static in
  * obs-scene.c.h, so it reaches the stand-ins here. */
 #include "libobs/obs-scene-insert-group-fields.c.h"
+#undef obs_sceneitem_set_visibility
+#undef obs_sceneitem_release
 #undef resize_group
 #undef apply_group_transform
 #undef remove_group_transform
@@ -570,8 +596,9 @@ static bool logs_equal(const struct gi_log *x, const struct gi_log *y)
 	return true;
 }
 
-/* Bit 0: the logs differ; bit 1: a log overflowed. */
-static unsigned compare(insert_fn expected, insert_fn actual, const struct gi_script *s)
+/* Bit 0: the logs differ; bit 1: a log overflowed; bit 2: the export kept or
+ * over-released the group item's reference. */
+static unsigned compare(insert_fn expected, insert_fn actual, const struct gi_script *s, bool export)
 {
 	struct gi_log *logs = calloc(2, sizeof(*logs));
 	if (!logs)
@@ -583,6 +610,10 @@ static unsigned compare(insert_fn expected, insert_fn actual, const struct gi_sc
 		result |= 2;
 	if (!logs_equal(&logs[0], &logs[1]))
 		result |= 1;
+	/* The caller's reference to an added item (#7740), which the C does not
+	 * give or release. */
+	if (export && logs[1].added != logs[1].released)
+		result |= 4;
 	free(logs);
 	return result;
 }
@@ -590,7 +621,7 @@ static unsigned compare(insert_fn expected, insert_fn actual, const struct gi_sc
 /* The original against `actual`, the Rust export. */
 unsigned oracle_scene_insert_group_probe(insert_fn actual, const struct gi_script *script)
 {
-	return compare(oracle_obs_scene_insert_group, actual, script);
+	return compare(oracle_obs_scene_insert_group, actual, script, true);
 }
 
 unsigned oracle_scene_insert_group_mutants(void)
@@ -604,7 +635,7 @@ unsigned oracle_scene_insert_group_mutant_probe(unsigned index, const struct gi_
 	if (index >= GI_MUTANTS)
 		return 0;
 	current_shape = &shapes[index];
-	unsigned result = compare(oracle_obs_scene_insert_group, mutant, script);
+	unsigned result = compare(oracle_obs_scene_insert_group, mutant, script, false);
 	current_shape = NULL;
 	return result;
 }

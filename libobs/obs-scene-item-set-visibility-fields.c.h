@@ -5,7 +5,6 @@ void obs_sceneitem_visibility_lock(struct obs_scene_item *item);
 void obs_sceneitem_visibility_unlock(struct obs_scene_item *item);
 void obs_sceneitem_visibility_clear(struct obs_scene_item *item);
 long obs_sceneitem_visibility_refs(struct obs_scene_item *item);
-obs_source_t *obs_sceneitem_visibility_parent_source(struct obs_scene_item *item);
 obs_source_t *obs_sceneitem_visibility_source(struct obs_scene_item *item);
 void obs_sceneitem_visibility_set_refs(struct obs_scene_item *item, bool visible);
 void obs_sceneitem_visibility_set_visible(struct obs_scene_item *item, bool visible);
@@ -29,11 +28,6 @@ void obs_sceneitem_visibility_clear(struct obs_scene_item *item)
 long obs_sceneitem_visibility_refs(struct obs_scene_item *item)
 {
 	return os_atomic_load_long(&item->active_refs);
-}
-
-obs_source_t *obs_sceneitem_visibility_parent_source(struct obs_scene_item *item)
-{
-	return item->parent->source;
 }
 
 obs_source_t *obs_sceneitem_visibility_source(struct obs_scene_item *item)

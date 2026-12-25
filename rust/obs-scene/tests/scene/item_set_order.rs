@@ -29,7 +29,7 @@ enum Event {
     Detach(usize),
     Attach(usize, Option<usize>),
     Unlock,
-    Signal(usize, Option<u8>, bool),
+    Signal(u8, bool),
     Release,
 }
 
@@ -39,6 +39,9 @@ struct Model {
     refs: u32,
     locked: bool,
     trace: Vec<Event>,
+    /// The item that leaves the scene while the lock is waited for, and the
+    /// scene it is in then.
+    leaves: Option<(usize, Option<u8>)>,
 }
 
 impl Model {
@@ -57,7 +60,25 @@ impl Model {
             refs: 1,
             locked: false,
             trace: Vec::new(),
+            leaves: None,
         }
+    }
+
+    /// Another thread takes the item out of the scene.
+    fn leave(&mut self, item: usize, parent: Option<u8>) {
+        let Item { prev, next, .. } = self.items[item];
+        match prev {
+            Some(prev) => self.items[prev].next = next,
+            None => self.first = next,
+        }
+        if let Some(next) = next {
+            self.items[next].prev = prev;
+        }
+        self.items[item] = Item {
+            prev: None,
+            next: None,
+            parent,
+        };
     }
 
     /// The list from `first_item` up, checking every link and parent.
@@ -97,6 +118,13 @@ impl SetOrderScene for Model {
         assert!(!self.locked);
         self.locked = true;
         self.trace.push(Event::Lock);
+        if let Some((item, parent)) = self.leaves.take() {
+            self.leave(item, parent);
+        }
+    }
+    fn in_scene(&mut self, item: usize, scene: u8) -> bool {
+        assert!(self.locked, "parent read outside the lock");
+        self.items[item].parent == Some(scene)
     }
     fn next(&mut self, item: usize) -> Option<usize> {
         assert!(self.locked, "next read outside the lock");
@@ -151,9 +179,8 @@ impl SetOrderScene for Model {
         self.locked = false;
         self.trace.push(Event::Unlock);
     }
-    fn signal_reorder(&mut self, item: usize) {
-        let parent = self.items[item].parent;
-        self.trace.push(Event::Signal(item, parent, !self.locked));
+    fn signal_reorder(&mut self, scene: u8) {
+        self.trace.push(Event::Signal(scene, !self.locked));
     }
     fn release(&mut self, scene: u8) {
         assert_eq!(scene, SCENE);
@@ -227,18 +254,10 @@ fn every_movement_on_every_item() {
                 if in_enum(movement) {
                     // Detached and attached once, unlock, signal, release.
                     assert_eq!((detaches, attaches), (1, 1), "{case}");
-                    assert_eq!(
-                        signals,
-                        [&Event::Signal(index, Some(SCENE), true)],
-                        "{case}"
-                    );
+                    assert_eq!(signals, [&Event::Signal(SCENE, true)], "{case}");
                     assert_eq!(
                         trace[trace.len() - 3..],
-                        [
-                            Event::Unlock,
-                            Event::Signal(index, Some(SCENE), true),
-                            Event::Release
-                        ],
+                        [Event::Unlock, Event::Signal(SCENE, true), Event::Release],
                         "{case}"
                     );
                 } else {
@@ -266,7 +285,7 @@ fn every_movement_on_every_item() {
 fn call_order_of_each_anchor() {
     use Event::*;
     let head = [Ref(Some(SCENE)), Lock];
-    let tail = |item| [Unlock, Signal(item, Some(SCENE), true), Release];
+    let tail = [Unlock, Signal(SCENE, true), Release];
     let cases: [(usize, i32, &[Event]); 8] = [
         // Down with an item below: after prev->prev, read after the detach.
         (
@@ -330,7 +349,7 @@ fn call_order_of_each_anchor() {
         set_order(&mut model, Some(index), movement);
         let mut want = head.to_vec();
         want.extend_from_slice(middle);
-        want.extend_from_slice(&tail(index));
+        want.extend_from_slice(&tail);
         assert_eq!(model.trace, want, "index {index} movement {movement}");
     }
 }
@@ -418,4 +437,27 @@ fn characterization_sequence() {
     assert_eq!(reorders(&model), 6);
     assert_eq!(model.refs, 1);
     assert!(!model.locked);
+}
+
+/// #7738: the item left the scene, for none or for another one, before the
+/// lock was free. It is not put back, and nothing is signalled.
+#[test]
+fn an_item_that_left_while_waiting_is_left_alone() {
+    for parent in [None, Some(SCENE + 1)] {
+        let mut model = Model::new(3);
+        model.leaves = Some((1, parent));
+        set_order(&mut model, Some(1), OBS_ORDER_MOVE_TOP);
+        assert_eq!(model.order(), [0, 2]);
+        assert_eq!(model.items[1].parent, parent);
+        assert_eq!(
+            model.trace,
+            [
+                Event::Ref(Some(SCENE)),
+                Event::Lock,
+                Event::Unlock,
+                Event::Release,
+            ]
+        );
+        assert_eq!(model.refs, 1);
+    }
 }

@@ -3473,6 +3473,14 @@ area.
 
 ### Stability
 
+- **Scene items that go away during another change to the scene.** A plugin,
+  script or obs-websocket request that adds, removes, moves, groups or
+  ungroups scene items while another one (or the video render) removes the
+  same items no longer crashes OBS or leaves a removed item in the scene.
+  Ungrouping a group that holds a source that was just removed leaves that
+  source out instead of crashing. *All*, pending merge. Issues
+  [#7737](https://github.com/obs-rust/obs-studio/issues/7737), [#7738](https://github.com/obs-rust/obs-studio/issues/7738), [#7739](https://github.com/obs-rust/obs-studio/issues/7739) and
+  [#7740](https://github.com/obs-rust/obs-studio/issues/7740).
 - **Signed downloads from servers with LF-only headers.** The update and
   What's New checks no longer read past an empty header line, which aborted
   OBS builds with standard-library assertions on (common in distribution

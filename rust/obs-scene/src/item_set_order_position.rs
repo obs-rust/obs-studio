@@ -41,6 +41,13 @@ pub fn set_order_position<S: SetOrderPositionScene>(
 
     scene_list.lock(scene);
 
+    // As in `set_order`, an intentional difference (#7738).
+    if !scene_list.in_scene(item, scene) {
+        scene_list.unlock(scene);
+        scene_list.release(scene);
+        return;
+    }
+
     scene_list.detach(item);
 
     let first = scene_list.first(scene);
@@ -61,6 +68,6 @@ pub fn set_order_position<S: SetOrderPositionScene>(
 
     scene_list.unlock(scene);
 
-    scene_list.signal_reorder(item);
+    scene_list.signal_reorder(scene);
     scene_list.release(scene);
 }

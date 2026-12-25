@@ -10,7 +10,6 @@
  * original in the reference-only group reaches the static ones through the
  * calls below, which keep their signatures. */
 bool obs_sceneitem_group_ungroup_is_group(obs_sceneitem_t *item);
-obs_scene_t *obs_sceneitem_group_ungroup_parent(obs_sceneitem_t *item);
 obs_scene_t *obs_sceneitem_group_ungroup_subscene(obs_sceneitem_t *item);
 obs_sceneitem_t *obs_sceneitem_group_ungroup_first(obs_scene_t *scene);
 obs_sceneitem_t *obs_sceneitem_group_ungroup_next(obs_sceneitem_t *item);
@@ -31,11 +30,6 @@ void obs_sceneitem_group_ungroup_refresh(obs_scene_t *scene);
 bool obs_sceneitem_group_ungroup_is_group(obs_sceneitem_t *item)
 {
 	return item->is_group;
-}
-
-obs_scene_t *obs_sceneitem_group_ungroup_parent(obs_sceneitem_t *item)
-{
-	return item->parent;
 }
 
 obs_scene_t *obs_sceneitem_group_ungroup_subscene(obs_sceneitem_t *item)
