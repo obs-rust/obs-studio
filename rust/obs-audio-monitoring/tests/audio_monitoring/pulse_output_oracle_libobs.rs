@@ -2,7 +2,7 @@
 //! (`oracle/pulse_output_adapter_posix.c`), the one the reference C runs on:
 //! the same monitor list, sources, clock, task queue and capture callback.
 
-use std::ffi::{CStr, c_char, c_int, c_long, c_void};
+use std::ffi::{c_char, c_int, c_long, c_void};
 
 use obs_audio_monitoring::ffi::pulse_output::{
     self as port, CaptureCallback, Libobs, SinkEvents, Task,
@@ -76,10 +76,8 @@ unsafe impl Libobs for Oracle {
     fn sink_events() -> &'static SinkEvents {
         &SINK_EVENTS
     }
-    fn log(level: c_int, message: &CStr) {
-        // SAFETY: a "%s" format with its string.
-        unsafe { oracle_pulse_output_blog(level, c"%s".as_ptr(), message.as_ptr()) };
-    }
+    const BLOG: unsafe extern "C" fn(level: c_int, format: *const c_char, ...) =
+        oracle_pulse_output_blog;
 
     fn monitoring_device_id() -> *const c_char {
         // SAFETY: see the impl.

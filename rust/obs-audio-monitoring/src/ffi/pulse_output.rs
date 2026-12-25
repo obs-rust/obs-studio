@@ -19,7 +19,7 @@
     any(target_os = "linux", target_os = "freebsd")
 ))]
 
-use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_ulong, c_void};
 use std::io::Read;
 use std::marker::PhantomData;
 use std::mem;
@@ -80,8 +80,9 @@ pub unsafe trait Libobs: 'static {
     /// The sink-event queue's state, one per libobs.
     fn sink_events() -> &'static SinkEvents;
 
-    /// `blog(level, "%s", message)`.
-    fn log(level: c_int, message: &CStr);
+    /// `blog()`. A log handler gets the format, so every line passes the
+    /// original one with its arguments.
+    const BLOG: unsafe extern "C" fn(level: c_int, format: *const c_char, ...);
 
     /// `obs->audio.monitoring_device_id`.
     fn monitoring_device_id() -> *const c_char;
@@ -243,18 +244,11 @@ fn c_opt(bytes: Option<&[u8]>) -> Option<CString> {
     bytes.and_then(|bytes| CString::new(bytes).ok())
 }
 
-/// `%s`, which prints a null string as glibc does.
-fn text(string: Option<&[u8]>) -> &[u8] {
-    string.unwrap_or(b"(null)")
-}
-
-/// One log line, with the file's prefix.
-fn log<L: Libobs>(level: c_int, parts: &[&[u8]]) {
-    let mut line = b"pulse-am: ".to_vec();
-    line.extend(parts.concat());
-    if let Ok(line) = CString::new(line) {
-        L::log(level, &line);
-    }
+/// The string a `%s` takes, null for none.
+fn c_ptr(string: &Option<CString>) -> *const c_char {
+    string
+        .as_ref()
+        .map_or(ptr::null(), |string| string.as_ptr())
 }
 
 /// Every `pa_*_cb_t` crosses the wrapper as [`Callback`].
@@ -1091,125 +1085,203 @@ impl<L: Libobs> Host for Adapter<L> {
     }
 
     fn log_server(&mut self, name: Option<&[u8]>, version: Option<&[u8]>) {
-        log::<L>(
-            LOG_INFO,
-            &[b"Server name: '", text(name), b" ", text(version), b"'"],
-        );
+        let name = c_opt(name);
+        let version = c_opt(version);
+        // SAFETY: the C format with the arguments it takes, live for the call.
+        unsafe {
+            L::BLOG(
+                LOG_INFO,
+                c"pulse-am: Server name: '%s %s'".as_ptr(),
+                c_ptr(&name),
+                c_ptr(&version),
+            )
+        };
     }
 
     fn log_sink_format(&mut self, format: Option<&[u8]>, rate: u32, channels: u8) {
-        let rest = format!(", {rate} Hz, {channels} channels");
-        log::<L>(
-            LOG_INFO,
-            &[b"Audio format: ", text(format), rest.as_bytes()],
-        );
+        let format = c_opt(format);
+        // SAFETY: the C format with the arguments it takes, live for the call.
+        unsafe {
+            L::BLOG(
+                LOG_INFO,
+                c"pulse-am: Audio format: %s, %u Hz, %u channels".as_ptr(),
+                c_ptr(&format),
+                rate,
+                c_int::from(channels),
+            )
+        };
     }
 
     fn log_format_unsupported(&mut self, from: Option<&[u8]>, to: Option<&[u8]>) {
-        log::<L>(
-            LOG_INFO,
-            &[
-                b"Sample format ",
-                text(from),
-                b" not supported by OBS,using ",
-                text(to),
-                b" instead for recording",
-            ],
-        );
+        let from = c_opt(from);
+        let to = c_opt(to);
+        // SAFETY: the C format with the arguments it takes, live for the call.
+        unsafe {
+            L::BLOG(
+                LOG_INFO,
+                c"pulse-am: Sample format %s not supported by OBS,using %s instead for recording"
+                    .as_ptr(),
+                c_ptr(&from),
+                c_ptr(&to),
+            )
+        };
     }
 
     fn log_channels_unsupported(&mut self, from: u8, to: u8) {
-        let line = format!("{from} channels not supported by OBS,using {to} instead for recording");
-        log::<L>(LOG_INFO, &[line.as_bytes()]);
+        // SAFETY: the C format with the arguments it takes, live for the call.
+        unsafe {
+            L::BLOG(
+                LOG_INFO,
+                c"pulse-am: %u channels not supported by OBS,using %u instead for recording"
+                    .as_ptr(),
+                c_int::from(from),
+                c_int::from(to),
+            )
+        };
     }
 
     fn log_dropped(&mut self, device: Option<&[u8]>, behind_ms: u64, dropped_ms: u64) {
-        let rest = format!("' was {behind_ms} ms behind; dropped {dropped_ms} ms to catch up");
-        log::<L>(
-            LOG_INFO,
-            &[b"Monitoring in '", text(device), rest.as_bytes()],
-        );
+        let device = c_opt(device);
+        // SAFETY: the C format with the arguments it takes, live for the call.
+        unsafe {
+            L::BLOG(
+                LOG_INFO,
+                c"pulse-am: Monitoring in '%s' was %lu ms behind; dropped %lu ms to catch up"
+                    .as_ptr(),
+                c_ptr(&device),
+                behind_ms as c_ulong,
+                dropped_ms as c_ulong,
+            )
+        };
     }
 
     fn log_stopped(&mut self, device: Option<&[u8]>) {
-        log::<L>(LOG_INFO, &[b"Stopped Monitoring in '", text(device), b"'"]);
+        let device = c_opt(device);
+        // SAFETY: the C format with the arguments it takes, live for the call.
+        unsafe {
+            L::BLOG(
+                LOG_INFO,
+                c"pulse-am: Stopped Monitoring in '%s'".as_ptr(),
+                c_ptr(&device),
+            )
+        };
     }
 
     fn log_counts(&mut self, packets: u64, frames: u64) {
-        let line = format!("Got {packets} packets with {frames} frames");
-        log::<L>(LOG_INFO, &[line.as_bytes()]);
+        // SAFETY: the C format with the arguments it takes, live for the call.
+        unsafe {
+            L::BLOG(
+                LOG_INFO,
+                c"pulse-am: Got %lu packets with %lu frames".as_ptr(),
+                packets as c_ulong,
+                frames as c_ulong,
+            )
+        };
     }
 
     fn log_feedback(&mut self, device: Option<&[u8]>) {
-        log::<L>(
-            LOG_INFO,
-            &[b"Prevented feedback-loop in '", text(device), b"'"],
-        );
+        let device = c_opt(device);
+        // SAFETY: the C format with the arguments it takes, live for the call.
+        unsafe {
+            L::BLOG(
+                LOG_INFO,
+                c"pulse-am: Prevented feedback-loop in '%s'".as_ptr(),
+                c_ptr(&device),
+            )
+        };
     }
 
     fn log_no_server_info(&mut self) {
-        log::<L>(LOG_ERROR, &[b"Unable to get server info !"]);
+        // SAFETY: the C format with the arguments it takes, live for the call.
+        unsafe { L::BLOG(LOG_ERROR, c"pulse-am: Unable to get server info !".as_ptr()) };
     }
 
     fn log_no_sink_info(&mut self) {
-        log::<L>(LOG_ERROR, &[b"Unable to get sink info !"]);
+        // SAFETY: the C format with the arguments it takes, live for the call.
+        unsafe { L::BLOG(LOG_ERROR, c"pulse-am: Unable to get sink info !".as_ptr()) };
     }
 
     fn log_fallback(&mut self, device: Option<&[u8]>) {
-        log::<L>(
-            LOG_WARNING,
-            &[
-                b"'",
-                text(device),
-                b"' is not available, monitoring on the default device until it returns",
-            ],
-        );
+        let device = c_opt(device);
+        // SAFETY: the C format with the arguments it takes, live for the call.
+        unsafe {
+            L::BLOG(LOG_WARNING, c"pulse-am: '%s' is not available, monitoring on the default device until it returns".as_ptr(), c_ptr(&device))
+        };
     }
 
     fn log_invalid_source_info(&mut self) {
-        log::<L>(
-            LOG_ERROR,
-            &[b"An error occurred while getting the source info!"],
-        );
+        // SAFETY: the C format with the arguments it takes, live for the call.
+        unsafe {
+            L::BLOG(
+                LOG_ERROR,
+                c"pulse-am: An error occurred while getting the source info!".as_ptr(),
+            )
+        };
     }
 
     fn log_invalid_spec(&mut self) {
-        log::<L>(LOG_ERROR, &[b"Sample spec is not valid"]);
+        // SAFETY: the C format with the arguments it takes, live for the call.
+        unsafe { L::BLOG(LOG_ERROR, c"pulse-am: Sample spec is not valid".as_ptr()) };
     }
 
     fn log_resampler_failed(&mut self, func: &[u8]) {
-        log::<L>(LOG_WARNING, &[func, b": Failed to create resampler"]);
+        let func = c_opt(Some(func));
+        // SAFETY: the C format with the arguments it takes, live for the call.
+        unsafe {
+            L::BLOG(
+                LOG_WARNING,
+                c"pulse-am: %s: %s".as_ptr(),
+                c_ptr(&func),
+                c"Failed to create resampler".as_ptr(),
+            )
+        };
     }
 
     fn log_no_stream(&mut self) {
-        log::<L>(LOG_ERROR, &[b"Unable to create stream"]);
+        // SAFETY: the C format with the arguments it takes, live for the call.
+        unsafe { L::BLOG(LOG_ERROR, c"pulse-am: Unable to create stream".as_ptr()) };
     }
 
     fn log_no_connect(&mut self) {
-        log::<L>(LOG_ERROR, &[b"Unable to connect to stream"]);
+        // SAFETY: the C format with the arguments it takes, live for the call.
+        unsafe { L::BLOG(LOG_ERROR, c"pulse-am: Unable to connect to stream".as_ptr()) };
     }
 
     fn log_started(&mut self, device: Option<&[u8]>, fallback: bool) {
-        let end: &[u8] = if fallback { b"' (fallback)" } else { b"'" };
-        log::<L>(LOG_INFO, &[b"Started Monitoring in '", text(device), end]);
+        let device = c_opt(device);
+        let end = if fallback { c" (fallback)" } else { c"" };
+        // SAFETY: the C format with the arguments it takes, live for the call.
+        unsafe {
+            L::BLOG(
+                LOG_INFO,
+                c"pulse-am: Started Monitoring in '%s'%s".as_ptr(),
+                c_ptr(&device),
+                end.as_ptr(),
+            )
+        };
     }
 
     fn log_server_lost(&mut self) {
-        log::<L>(
-            LOG_INFO,
-            &[b"Lost the connection to the sound server, reconnecting monitoring"],
-        );
+        // SAFETY: the C format with the arguments it takes, live for the call.
+        unsafe {
+            L::BLOG(
+                LOG_INFO,
+                c"pulse-am: Lost the connection to the sound server, reconnecting monitoring"
+                    .as_ptr(),
+            )
+        };
     }
 
     fn log_stream_lost(&mut self, device: Option<&[u8]>) {
-        log::<L>(
-            LOG_INFO,
-            &[
-                b"The monitoring stream on '",
-                text(device),
-                b"' failed, opening it again",
-            ],
-        );
+        let device = c_opt(device);
+        // SAFETY: the C format with the arguments it takes, live for the call.
+        unsafe {
+            L::BLOG(
+                LOG_INFO,
+                c"pulse-am: The monitoring stream on '%s' failed, opening it again".as_ptr(),
+                c_ptr(&device),
+            )
+        };
     }
 }
 
@@ -1343,7 +1415,7 @@ pub unsafe fn destroy<L: Libobs>(monitor: *mut c_void) {
 #[cfg(feature = "libobs-adapters")]
 mod live {
     use super::{CaptureCallback, Libobs, SinkEvents, Task};
-    use std::ffi::{CStr, c_char, c_int, c_long, c_void};
+    use std::ffi::{c_char, c_int, c_long, c_void};
     use std::ptr;
 
     use obs_media_io::ffi::audio_io::{audio_output_get_info, audio_output_info, resample_info};
@@ -1404,10 +1476,7 @@ mod live {
             &SINK_EVENTS
         }
 
-        fn log(level: c_int, message: &CStr) {
-            // SAFETY: a "%s" format with its string.
-            unsafe { blog(level, c"%s".as_ptr(), message.as_ptr()) };
-        }
+        const BLOG: unsafe extern "C" fn(level: c_int, format: *const c_char, ...) = blog;
 
         fn monitoring_device_id() -> *const c_char {
             let mut id = ptr::null();
