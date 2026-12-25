@@ -300,6 +300,7 @@ mod source_save;
 mod source_save_parity;
 mod source_type_enum;
 mod source_type_enum_parity;
+mod source_walk;
 mod start_ready_encoder_groups;
 mod start_ready_encoder_groups_parity;
 mod task_queue;

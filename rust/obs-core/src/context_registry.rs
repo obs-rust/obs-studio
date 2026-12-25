@@ -32,6 +32,19 @@ use std::sync::Arc;
 /// Creation order: a higher number is a newer object.
 type Order = u64;
 
+/// A place in the creation order, for a walk from the oldest object that lets
+/// go of the registry at every step. It names no object, so it stays usable
+/// when the object at it, or the next one, is taken out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Place(Order);
+
+impl Place {
+    /// Just after this place.
+    pub fn past(self) -> Self {
+        todo!("#7702")
+    }
+}
+
 struct Entry<H> {
     handle: H,
     /// The key in [`Registry::names`]. `None`: not found by name.
@@ -143,6 +156,11 @@ impl<H: Copy + Eq + Hash> Registry<H> {
     /// Every object, newest first.
     pub fn iter(&self) -> impl Iterator<Item = H> + '_ {
         self.entries.values().rev().map(|entry| entry.handle)
+    }
+
+    /// The oldest object at `place` or after it, and its own place.
+    pub fn at(&self, _place: Place) -> Option<(Place, H)> {
+        todo!("#7702")
     }
 
     /// The objects called exactly `name`, newest first.
