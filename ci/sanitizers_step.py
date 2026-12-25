@@ -10,7 +10,7 @@ itself (`rust/tools/sanitize/sanitize.py`, `triage.py`) was already Python.
 
 `select` is `jobs.matrix.steps[0]` (`id: pick`). It turns the `tools` input into
 the `tools` matrix list and appends it to `$GITHUB_OUTPUT`: the literal `all`
-means the three passes, anything else is that single pass, exactly as the
+means every pass, anything else is that single pass, exactly as the
 if/else did.
 
 `triage` is `jobs.sanitize.steps[6]` (`Triage 🩺`). A missing results directory
@@ -38,13 +38,13 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 TRIAGE = ROOT / "rust" / "tools" / "sanitize" / "triage.py"
 
-# sanitize.py builds and runs these three passes; `all` is the default.
-PASSES = ("asan", "tsan", "valgrind")
+# sanitize.py builds and runs these passes; `all` is the default.
+PASSES = ("asan", "tsan", "valgrind", "tsan-rust")
 
 NO_RESULTS = "No results (build failed?)"
 NO_FINDING = "no sanitizer finding; the lane failed earlier (setup/build/OOM)"
 
-USAGE = "usage: sanitizers_step.py select --tools <all|asan|tsan|valgrind> | triage <out>/<tool>"
+USAGE = "usage: sanitizers_step.py select --tools <all|asan|tsan|valgrind|tsan-rust> | triage <out>/<tool>"
 
 
 def append(path: str, text: str) -> bool:

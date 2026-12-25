@@ -98,6 +98,8 @@ Rust and its standard library with TSan and needs no such calls.
 TSan does not model `fence()` in either pass. A plain access that only a fence
 orders is reported although it is correct; atomic accesses around a fence are not.
 
+The nightly runs both and gates on neither.
+
 To check a port, build once and run the tests of its unit:
 
 ```sh
