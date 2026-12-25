@@ -280,6 +280,8 @@ impl<H: Host> Default for Output<H> {
 enum Step {
     /// A frame, after taking this much of the packet.
     Frame(i32),
+    /// A frame whose download failed, after taking this much of the packet.
+    Skipped(i32),
     /// No frame yet, but it took this much of the packet.
     Taken(i32),
     /// Nothing more will come.
@@ -319,8 +321,19 @@ impl<H: Host> Decoder<'_, H> {
         self.output.key_from_packet = self.host.is_libvpx(codec);
 
         if let Err(error) = self.open_context(stream, codec, kind, hw) {
-            self.host.warn(self.audio, Warning::OpenFailed(error));
-            return false;
+            if !self.output.hw {
+                self.host.warn(self.audio, Warning::OpenFailed(error));
+                return false;
+            }
+            // A device the codec will not open with is dropped, and the
+            // context is tried once more without one.
+            self.codec.device = None;
+            self.output.hw = false;
+            self.output.hw_format = 0;
+            if let Err(error) = self.open_context(stream, codec, kind, false) {
+                self.host.warn(self.audio, Warning::OpenFailed(error));
+                return false;
+            }
         }
 
         self.output.sw_frame = self.host.new_frame();
@@ -467,6 +480,10 @@ impl<H: Host> Decoder<'_, H> {
                     self.output.eof = true;
                     return;
                 }
+                Step::Skipped(taken) => {
+                    self.take(taken);
+                    continue;
+                }
                 Step::Failed => {
                     if self.output.packet_pending {
                         self.drop_packet();
@@ -581,11 +598,15 @@ impl<H: Host> Decoder<'_, H> {
             return Step::Frame(taken);
         }
         self.host.unref_frame(to);
-        let done = self.host.download(to, from);
-        self.output.frame = Some(self.host.frame_ref(to));
-        match done {
-            Ok(()) => Step::Frame(taken),
-            Err(_) => Step::End,
+        match self.host.download(to, from) {
+            Ok(()) => {
+                self.output.frame = Some(self.host.frame_ref(to));
+                Step::Frame(taken)
+            }
+            Err(_) => {
+                self.output.frame = None;
+                Step::Skipped(taken)
+            }
         }
     }
 
