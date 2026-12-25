@@ -103,8 +103,13 @@ impl AudioBuffers {
     /// hold its `audio_buf_mutex`.
     #[inline]
     pub unsafe fn lock(source: NonNull<c_void>) -> Self {
-        let _ = (source, obs_source_audio_buffers_lock);
-        todo!("#7708")
+        let buffers = Self {
+            source,
+            thread: PhantomData,
+        };
+        // SAFETY: a live source whose mutex this thread does not hold.
+        unsafe { obs_source_audio_buffers_lock(source.as_ptr()) };
+        buffers
     }
 
     /// The buffers of a source whose `audio_buf_mutex` is not this value's to
@@ -115,9 +120,11 @@ impl AudioBuffers {
     /// its `audio_buf_mutex` for as long as the value lives, or nothing else
     /// can reach the source.
     #[inline]
-    pub unsafe fn held(source: NonNull<c_void>) -> ManuallyDrop<Self> {
-        let _ = source;
-        todo!("#7708")
+    pub const unsafe fn held(source: NonNull<c_void>) -> ManuallyDrop<Self> {
+        ManuallyDrop::new(Self {
+            source,
+            thread: PhantomData,
+        })
     }
 
     /// The address of the field at `offset`, one of [`OFFSETS`].
