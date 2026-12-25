@@ -40,7 +40,10 @@ add_library(obs-outputs-mux-c-reference STATIC)
 add_library(OBS::outputs-mux-c-reference ALIAS obs-outputs-mux-c-reference)
 target_sources(
   obs-outputs-mux-c-reference
-  PRIVATE build/obs-outputs.codec-c-reference+.h.c build/obs-outputs.mux-c-reference+.h.c
+  PRIVATE
+    build/obs-outputs.codec-c-reference+.h.c
+    build/obs-outputs.mp4-c-reference+.h.c
+    build/obs-outputs.mux-c-reference+.h.c
   PUBLIC outputs-mux.h
 )
 target_include_directories(obs-outputs-mux-c-reference PUBLIC "${CMAKE_SOURCE_DIR}")

@@ -4,7 +4,14 @@
 //! so. The muxer's queues and the file stay in C: it describes the movie with
 //! plain values ([`Movie`]), and these functions write the bytes in one pass.
 
-use core::mem::MaybeUninit;
+mod fragment;
+mod movie;
+mod sample_entry;
+mod writer;
+
+pub use fragment::fragment_contents;
+pub use movie::{file_type, movie_contents};
+use writer::Writer;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flavor {
@@ -37,6 +44,12 @@ pub enum Codec {
     PcmI24,
     PcmF32,
     Text,
+}
+
+impl Codec {
+    fn is_pcm(self) -> bool {
+        matches!(self, Self::PcmI16 | Self::PcmI24 | Self::PcmF32)
+    }
 }
 
 /// `struct chunk`: samples of one track that follow each other in the file.
@@ -145,6 +158,29 @@ pub struct Track<'a> {
     pub settings: Option<&'a [u8]>,
 }
 
+impl Track<'_> {
+    /// A time in the track's timescale. Video counts in frames until here.
+    fn scaled(&self, duration: u64) -> u64 {
+        match self.kind {
+            Kind::Video => mul_div(duration, self.timescale, self.timebase_den),
+            Kind::Audio | Kind::Chapters => duration,
+        }
+    }
+
+    /// The duration in the movie's timescale, milliseconds.
+    fn milliseconds(&self) -> u64 {
+        mul_div(self.duration, MOVIE_TIMESCALE, self.timebase_den)
+    }
+
+    /// A composition offset in the track's timescale.
+    fn scaled_offset(&self, offset: i32) -> u32 {
+        let scaled = i64::from(offset) * i64::from(self.timescale);
+        scaled
+            .checked_div(i64::from(self.timebase_den))
+            .unwrap_or(0) as u32
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Movie<'a> {
     pub flavor: Flavor,
@@ -176,14 +212,16 @@ pub enum Warning {
     TooManySamples(u32),
 }
 
-pub fn file_type(_: &Movie, _: bool, _: &mut [MaybeUninit<u8>]) -> usize {
-    0
-}
+const MOVIE_TIMESCALE: u32 = 1000;
 
-pub fn movie_contents(_: &Movie, _: bool, _: &mut [MaybeUninit<u8>]) -> (usize, Vec<Warning>) {
-    (0, Vec::new())
-}
-
-pub fn fragment_contents(_: &Movie, _: u64, _: &mut [MaybeUninit<u8>]) -> usize {
-    0
+/// `util_mul_div64`, which gives 0 for a division by 0 on ARM and stops the
+/// program on x86.
+fn mul_div(num: u64, mul: u32, div: u32) -> u64 {
+    let (mul, div) = (u64::from(mul), u64::from(div));
+    if div == 0 {
+        return 0;
+    }
+    (num / div)
+        .wrapping_mul(mul)
+        .wrapping_add(num % div * mul / div)
 }
