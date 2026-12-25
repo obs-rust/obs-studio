@@ -1006,8 +1006,8 @@ std::vector<UpdateBranch> OBSApp::GetBranches()
 
 OBSApp::OBSApp(int &argc, char **argv, profiler_name_store_t *store)
 	: QApplication(argc, argv),
-	  profilerNameStore(store),
-	  appLaunchUUID_(QUuid::createUuid())
+	  appLaunchUUID_(QUuid::createUuid()),
+	  profilerNameStore(store)
 {
 	nativeEventFilter_ = std::make_unique<OBS::NativeEventFilter>();
 	installNativeEventFilter(nativeEventFilter_.get());

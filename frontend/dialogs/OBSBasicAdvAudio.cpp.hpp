@@ -1,6 +1,6 @@
 #include "frontend/build/frontend-dialogs.pch.hpp"
 
-OBSBasicAdvAudio::OBSBasicAdvAudio(QWidget *parent) : QDialog(parent), ui(new Ui::OBSAdvAudio), showInactive(false)
+OBSBasicAdvAudio::OBSBasicAdvAudio(QWidget *parent) : QDialog(parent), showInactive(false), ui(new Ui::OBSAdvAudio)
 {
 	ui->setupUi(this);
 
