@@ -27,6 +27,7 @@ import json
 import os
 import random
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -128,6 +129,7 @@ VALGRIND = (
 # test_video_output_formats 18 s -> 4 s, test_dock_proportions 17 s -> 4 s).
 # So only the tests that can reach FFmpeg keep it; see UnwindPolicy.
 TSAN_SUPPRESSIONS = Path(__file__).resolve().parent / "tsan.supp"
+TSAN_CLOCKJOIN = Path(__file__).resolve().parent / "tsan_clockjoin.c"
 # LeakSanitizer suppressions for leaks wholly inside a library OBS uses
 # (#3365). LSAN_OPTIONS carries no log_path: the reports keep going to the
 # ASan log that ASAN_OPTIONS names.
@@ -295,8 +297,24 @@ def tool_cmake_args(tool: str) -> list[str]:
 
 
 def tsan_clockjoin_flags(build: Path, libtsan: Path | None = None) -> list[str]:
-    """Linker flags that let TSan see pthread_clockjoin_np() (#7906)."""
-    return []
+    """Linker flags that let TSan see pthread_clockjoin_np() (#7906): the
+    object of tsan_clockjoin.c, exported so that Qt calls it too. Nothing when
+    libtsan knows the function itself, or is not there."""
+    compiler = os.environ.get("CC") or "cc"
+    if libtsan is None:
+        query = [*shlex.split(compiler), "-print-file-name=libtsan.so"]
+        libtsan = Path(subprocess.run(query, capture_output=True, text=True, check=True).stdout.strip())
+    # The compiler prints the bare name back when it has no such file.
+    if not libtsan.is_file():
+        return []
+    if b"\0pthread_clockjoin_np\0" in libtsan.read_bytes():
+        print("== [tsan] libtsan intercepts pthread_clockjoin_np now: tsan_clockjoin.c can go (#7906)", flush=True)
+        return []
+    build.mkdir(parents=True, exist_ok=True)
+    obj = build / "tsan_clockjoin.o"
+    compile_command = [*shlex.split(compiler), "-O2", "-g1", "-fPIC", "-c", str(TSAN_CLOCKJOIN), "-o", str(obj)]
+    subprocess.run(compile_command, check=True)
+    return [str(obj), "-Wl,--export-dynamic-symbol=pthread_clockjoin_np"]
 
 
 def configure_command(
@@ -597,8 +615,9 @@ def build_obs(tool: str, flags: str, build_type: str, layout: Layout) -> Path | 
         return None
     version = os.environ.get("OBS_VERSION_OVERRIDE") or git_describe()
     configure_log = layout.out / "configure.log"
+    exe_flags = shlex.join(tsan_clockjoin_flags(layout.build)) if tool == "tsan" else ""
     configure = configure_command(
-        src=SRC, build=layout.build, build_type=build_type, flags=flags, backend=backend, version=version
+        src=SRC, build=layout.build, build_type=build_type, flags=flags, backend=backend, version=version, exe_flags=exe_flags
     ) + tool_cmake_args(tool)
     if not run_logged(configure, log=configure_log):
         print(tail(configure_log, 40), flush=True)
