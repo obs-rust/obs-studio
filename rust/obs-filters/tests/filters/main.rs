@@ -4,6 +4,7 @@
 //! `test/cmocka/test_filters_dsp_parity.c` (unity, 0.25 and 2.5 over six
 //! planes with plane 3 missing), plus the edges that test leaves out.
 
+mod expander;
 mod limiter;
 mod noise_gate;
 mod parity;

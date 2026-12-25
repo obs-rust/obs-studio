@@ -61,6 +61,36 @@ void obs_filters_noise_gate_apply(uint8_t *const *data, size_t channels, uint32_
 				  const struct obs_filters_noise_gate_params *params,
 				  struct obs_filters_noise_gate_state *state);
 
+/* The settings of the expander and the upward compressor, as
+ * expander_update() derives them. `threshold` and `knee` are in dB, the
+ * coefficients are per sample, and each inverse is 1 minus its coefficient.
+ * `detector` is 0 for RMS, 2 for peak, anything else for silence. */
+struct obs_filters_expander_params {
+	float threshold;
+	float slope;
+	float attack_gain;
+	float inv_attack_gain;
+	float release_gain;
+	float inv_release_gain;
+	float output_gain;
+	float knee;
+	float rmscoef;
+	int32_t detector;
+	bool is_upwcomp;
+};
+
+/* The sample loop of the expander and the upward compressor on the first
+ * `channels` planes that are not NULL, `frames` floats each. `runave`,
+ * `envelope` and `gain_db` hold one value per channel between buffers. */
+void obs_filters_expander_apply(uint8_t *const *data, size_t channels, uint32_t frames,
+				const struct obs_filters_expander_params *params, float *runave, float *envelope,
+				float *gain_db);
+
+/* The exact gain of one sample of that loop, for a linear `envelope`: scale
+ * `sample` and return the new gain in dB. `prev_gain` is the one before. */
+float obs_filters_expander_sample(float *sample, float envelope, float prev_gain,
+				  const struct obs_filters_expander_params *params);
+
 #ifdef __cplusplus
 }
 #endif

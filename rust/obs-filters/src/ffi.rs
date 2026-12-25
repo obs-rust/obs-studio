@@ -1,7 +1,7 @@
 //! The C ABI the filters of `plugins/obs-filters` call in the hybrid build
 //! (`plugins/obs-filters/filters-dsp.h`).
 
-use crate::{MAX_AV_PLANES, gain, limiter, noise_gate, polarity};
+use crate::{MAX_AV_PLANES, expander, gain, limiter, noise_gate, polarity};
 
 /// The first `channels` planes of `data` as slices of `frames` floats, `None`
 /// for a NULL one.
@@ -171,4 +171,81 @@ pub unsafe extern "C" fn obs_filters_noise_gate_apply(
     // nothing else accesses the state.
     let (params, state) = unsafe { (&*params, &mut *state) };
     noise_gate::apply(&mut planes, params, state);
+}
+
+/// `void obs_filters_expander_apply(uint8_t *const data[MAX_AV_PLANES],
+/// size_t channels, uint32_t frames,
+/// const struct obs_filters_expander_params *params, float *runave,
+/// float *envelope, float *gain_db)`.
+///
+/// With no frames or a NULL argument it changes nothing. A NULL plane keeps
+/// its state.
+///
+/// # Safety
+///
+/// `data` as for [`obs_filters_gain_apply`]. `params` is NULL or valid for a
+/// read. `runave`, `envelope` and `gain_db` are each NULL or point to one
+/// float for each of the first `channels` planes (at most [`MAX_AV_PLANES`]).
+/// They overlap neither each other nor a plane, and nothing else accesses
+/// them during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_filters_expander_apply(
+    data: *const *mut u8,
+    channels: usize,
+    frames: u32,
+    params: *const expander::Params,
+    runave: *mut f32,
+    envelope: *mut f32,
+    gain_db: *mut f32,
+) {
+    if data.is_null()
+        || params.is_null()
+        || runave.is_null()
+        || envelope.is_null()
+        || gain_db.is_null()
+        || frames == 0
+    {
+        return;
+    }
+    // SAFETY: this function's own contract.
+    let mut planes = unsafe { planes_mut(data, channels, frames as usize) };
+    // SAFETY: not NULL, and the caller guarantees it is valid.
+    let params = unsafe { &*params };
+    for (channel, plane) in planes.iter_mut().enumerate() {
+        let Some(plane) = plane else { continue };
+        // SAFETY: not NULL, `planes_mut` gives a plane only below `channels`,
+        // and the caller guarantees an exclusive float for each of those.
+        let state = unsafe {
+            expander::State {
+                runave: &mut *runave.add(channel),
+                envelope: &mut *envelope.add(channel),
+                gain_db: &mut *gain_db.add(channel),
+            }
+        };
+        expander::apply(plane, params, state);
+    }
+}
+
+/// `float obs_filters_expander_sample(float *sample, float envelope,
+/// float prev_gain, const struct obs_filters_expander_params *params)`.
+///
+/// With a NULL argument it changes nothing and returns `prev_gain`.
+///
+/// # Safety
+///
+/// `sample` is NULL or valid for a read and a write that nothing else does
+/// during the call. `params` is NULL or valid for a read.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_filters_expander_sample(
+    sample: *mut f32,
+    envelope: f32,
+    prev_gain: f32,
+    params: *const expander::Params,
+) -> f32 {
+    if sample.is_null() || params.is_null() {
+        return prev_gain;
+    }
+    // SAFETY: not NULL, and the caller guarantees both are valid.
+    let (sample, params) = unsafe { (&mut *sample, &*params) };
+    expander::step(sample, envelope, prev_gain, params)
 }
