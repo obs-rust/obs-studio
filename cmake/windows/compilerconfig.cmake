@@ -73,6 +73,10 @@ add_compile_options(
   "$<$<COMPILE_LANG_AND_ID:CXX,MSVC>:${_obs_msvc_cpp_options}>"
   "$<$<COMPILE_LANG_AND_ID:C,Clang>:${_obs_clang_c_options}>"
   "$<$<COMPILE_LANG_AND_ID:CXX,Clang>:${_obs_clang_cxx_options}>"
+  # Two extensions the Windows sources use on purpose, which Clang's -Wpedantic
+  # flags: `, ##__VA_ARGS__` in the blog() wrappers, as on Linux (#3398), and
+  # Microsoft keywords (__int32 in libobs/util/threading-windows.h, __try).
+  "$<$<COMPILE_LANG_AND_ID:C,CXX,Clang>:-Wno-gnu-zero-variadic-macro-arguments;-Wno-language-extension-token>"
   $<$<NOT:$<CONFIG:Debug>>:/Gy>
   $<$<NOT:$<CONFIG:Debug>>:/Oi>
 )
