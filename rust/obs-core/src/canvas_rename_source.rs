@@ -6,23 +6,23 @@
 pub trait Host {
     /// A strong reference to the source's canvas.
     type Canvas: Copy;
-    /// A copy of the old name, made before the context is renamed.
-    type Previous;
+    /// The old and the new name of this rename.
+    type Names;
     /// The signal payload, shared by every notification.
     type Data;
     /// The canvas behind the source's weak reference, if it is still alive.
     fn canvas(&mut self) -> Option<Self::Canvas>;
-    fn save_previous(&mut self) -> Self::Previous;
-    /// Rename the source's context in the canvas name table.
-    fn rename(&mut self, canvas: Self::Canvas);
-    /// The payload: the source, its new name read back and the old name.
-    fn data(&mut self, previous: &Self::Previous) -> Self::Data;
+    /// Rename the source's context in the canvas name table. Both names come
+    /// from the rename itself: read before or after it, the source's name can
+    /// be another thread's (#7748).
+    fn rename(&mut self, canvas: Self::Canvas) -> Self::Names;
+    /// The payload: the source, its new name and the old name.
+    fn data(&mut self, names: Self::Names) -> Self::Data;
     fn signal_source(&mut self, data: &mut Self::Data);
     fn signal_canvas(&mut self, canvas: Self::Canvas, data: &mut Self::Data);
     fn flags(&self, canvas: Self::Canvas) -> u32;
     fn signal_global(&mut self, data: &mut Self::Data);
     fn free_data(&mut self, data: Self::Data);
-    fn free_previous(&mut self, previous: Self::Previous);
     fn release(&mut self, canvas: Self::Canvas);
 }
 
@@ -33,9 +33,8 @@ pub fn rename_source(host: &mut impl Host) {
     let Some(canvas) = host.canvas() else {
         return;
     };
-    let previous = host.save_previous();
-    host.rename(canvas);
-    let mut data = host.data(&previous);
+    let names = host.rename(canvas);
+    let mut data = host.data(names);
     host.signal_source(&mut data);
     host.signal_canvas(canvas, &mut data);
     // Read after both callbacks, as the C does.
@@ -43,6 +42,5 @@ pub fn rename_source(host: &mut impl Host) {
         host.signal_global(&mut data);
     }
     host.free_data(data);
-    host.free_previous(previous);
     host.release(canvas);
 }

@@ -52,11 +52,11 @@ void obs_context_setname_delete(void *ptable, struct obs_context_data *context)
 	obs_context_name_hints_forget(head);
 }
 
-/* context->name != NULL. */
-bool obs_context_setname_has_name(const struct obs_context_data *context);
-bool obs_context_setname_has_name(const struct obs_context_data *context)
+/* context->name. */
+char *obs_context_setname_name(const struct obs_context_data *context);
+char *obs_context_setname_name(const struct obs_context_data *context)
 {
-	return context->name != NULL;
+	return context->name;
 }
 
 /* da_push_back of context->name to context->rename_cache, which keeps the

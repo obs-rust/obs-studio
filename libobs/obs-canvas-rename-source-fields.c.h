@@ -6,11 +6,10 @@
  * obs-canvas-rename-source.c.h (group libobs.ported-canvas-rename-source). */
 
 obs_canvas_t *obs_canvas_rename_source_canvas(obs_source_t *source);
-const char *obs_canvas_rename_source_name(const obs_source_t *source);
-void obs_canvas_rename_source_set(obs_source_t *source, const char *name, obs_canvas_t *canvas);
+void obs_canvas_rename_source_set(obs_source_t *source, const char *name, obs_canvas_t *canvas,
+				  struct obs_context_names *names);
 void obs_canvas_rename_source_local(obs_source_t *source, calldata_t *data);
 void obs_canvas_rename_source_on_canvas(obs_canvas_t *canvas, calldata_t *data);
-uint32_t obs_canvas_rename_source_flags(const obs_canvas_t *canvas);
 void obs_canvas_rename_source_global(calldata_t *data);
 void obs_canvas_rename_source_release(obs_canvas_t *canvas);
 
@@ -19,14 +18,10 @@ obs_canvas_t *obs_canvas_rename_source_canvas(obs_source_t *source)
 	return obs_weak_canvas_get_canvas(source->canvas);
 }
 
-const char *obs_canvas_rename_source_name(const obs_source_t *source)
+void obs_canvas_rename_source_set(obs_source_t *source, const char *name, obs_canvas_t *canvas,
+				  struct obs_context_names *names)
 {
-	return source->context.name;
-}
-
-void obs_canvas_rename_source_set(obs_source_t *source, const char *name, obs_canvas_t *canvas)
-{
-	obs_context_data_setname_ht(&source->context, name, &canvas->sources);
+	obs_context_data_setname_ht(&source->context, name, &canvas->sources, names);
 }
 
 void obs_canvas_rename_source_local(obs_source_t *source, calldata_t *data)
@@ -37,11 +32,6 @@ void obs_canvas_rename_source_local(obs_source_t *source, calldata_t *data)
 void obs_canvas_rename_source_on_canvas(obs_canvas_t *canvas, calldata_t *data)
 {
 	signal_handler_signal(canvas->context.signals, "source_rename", data);
-}
-
-uint32_t obs_canvas_rename_source_flags(const obs_canvas_t *canvas)
-{
-	return canvas->flags;
 }
 
 void obs_canvas_rename_source_global(calldata_t *data)

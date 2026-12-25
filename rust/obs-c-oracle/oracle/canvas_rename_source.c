@@ -25,6 +25,8 @@ struct crs_fixture {
 	char trace[2048];
 	size_t trace_len;
 	char *taken;
+	/* The name before the rename, kept as rename_cache keeps it. */
+	char *replaced;
 	bool has_canvas;
 	unsigned mutate;
 	char source_signals;
@@ -37,7 +39,8 @@ static _Thread_local struct crs_fixture *crs_current;
 
 static obs_canvas_t *crs_get_canvas(obs_weak_canvas_t *weak);
 static void crs_release(obs_canvas_t *canvas);
-static void crs_setname_ht(struct obs_context_data *context, const char *name, void *phead);
+static void crs_setname_ht(struct obs_context_data *context, const char *name, void *phead,
+			   struct obs_context_names *names);
 static void crs_signal(signal_handler_t *handler, const char *signal, calldata_t *data);
 
 void oracle_obs_canvas_rename_source(obs_source_t *source, const char *name);
@@ -92,7 +95,8 @@ static void crs_release(obs_canvas_t *canvas)
 	crs_log(f, "release %s\n", canvas == &f->canvas ? "ok" : "other");
 }
 
-static void crs_setname_ht(struct obs_context_data *context, const char *name, void *phead)
+static void crs_setname_ht(struct obs_context_data *context, const char *name, void *phead,
+			   struct obs_context_names *names)
 {
 	struct crs_fixture *f = crs_current;
 	crs_log(f, "setname_ht ctx=%s head=%s name=%s\n", context == &f->source.context ? "ok" : "other",
@@ -102,8 +106,11 @@ static void crs_setname_ht(struct obs_context_data *context, const char *name, v
 	dstr_copy(&resolved, name);
 	if (name && f->taken && strcmp(name, f->taken) == 0)
 		dstr_cat(&resolved, " 2");
-	bfree(context->name);
+	bfree(f->replaced);
+	f->replaced = context->name;
 	context->name = resolved.array;
+	names->prev_name = f->replaced;
+	names->new_name = context->name;
 }
 
 static void crs_signal(signal_handler_t *handler, const char *signal, calldata_t *data)
@@ -177,6 +184,7 @@ void oracle_crs_free(void *handle)
 {
 	struct crs_fixture *f = handle;
 	bfree(f->source.context.name);
+	bfree(f->replaced);
 	bfree(f->taken);
 	bfree(f);
 	crs_current = NULL;

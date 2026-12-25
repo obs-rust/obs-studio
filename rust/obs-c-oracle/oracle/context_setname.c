@@ -17,8 +17,8 @@
  * table mutex held is marked 'X', any of them without a rename-cache mutex
  * held 'Y'.
  *
- * Each step runs one rename (plain, or in the table) with a chosen name,
- * or puts a context in the table or takes it out directly (as the name
+ * Each step runs one rename (plain, or in the table) with a chosen name and
+ * records the old and new name it hands out, or puts a context in the table or takes it out directly (as the name
  * pair, already ported, does), then appends the table: each entry in
  * next-link order with its name, the count, each context's stored mutex,
  * name and rename cache and, for a context in the table, whether its name
@@ -66,8 +66,8 @@ struct oracle_cs_op {
 	uint8_t arg;
 };
 
-typedef void (*cs_setname_fn)(struct obs_context_data *, const char *);
-typedef void (*cs_setname_ht_fn)(struct obs_context_data *, const char *, void *);
+typedef void (*cs_setname_fn)(struct obs_context_data *, const char *, struct obs_context_names *);
+typedef void (*cs_setname_ht_fn)(struct obs_context_data *, const char *, void *, struct obs_context_names *);
 
 struct cs_fixture {
 	pthread_mutex_t mutexes[CS_MUTEXES];
@@ -255,8 +255,10 @@ static void cs_blog(int level, const char *format, ...)
 	cs_event(';');
 }
 
-void oracle_obs_context_data_setname(struct obs_context_data *context, const char *name);
-void oracle_obs_context_data_setname_ht(struct obs_context_data *context, const char *name, void *phead);
+void oracle_obs_context_data_setname(struct obs_context_data *context, const char *name,
+				     struct obs_context_names *names);
+void oracle_obs_context_data_setname_ht(struct obs_context_data *context, const char *name, void *phead,
+					struct obs_context_names *names);
 
 /* The mingw build renames every pthread function on the command line
  * (w32-pthreads): keep that name for the rest of the file and use the
@@ -365,12 +367,25 @@ static const char *cs_requested(const struct obs_context_data *context, unsigned
 	return choice == CS_OWN ? context->name : cs_choices[choice];
 }
 
+/* 'N', the old and the new name the rename handed out. */
+static void cs_names(const struct obs_context_names *names)
+{
+	if (!names)
+		return;
+	cs_event('N');
+	cs_text(names->prev_name);
+	cs_text(names->new_name);
+}
+
 static void cs_step(struct cs_fixture *f, cs_setname_fn setname, cs_setname_ht_fn setname_ht,
 		    const struct oracle_cs_op *op)
 {
 	size_t i = op->context % CS_POOL;
 	struct obs_context_data *context = &f->contexts[i];
 	unsigned choice = op->arg % CS_CHOICES;
+	struct obs_context_names names = {0};
+	/* A context with an odd index does not ask for the names. */
+	struct obs_context_names *wanted = i % 2 ? NULL : &names;
 
 	cs_event('>');
 	cs_event((char)('0' + op->kind));
@@ -378,7 +393,8 @@ static void cs_step(struct cs_fixture *f, cs_setname_fn setname, cs_setname_ht_f
 	switch (op->kind) {
 	case CS_SETNAME:
 		cs_event(cs_digit(choice));
-		setname(context, cs_requested(context, choice));
+		setname(context, cs_requested(context, choice), wanted);
+		cs_names(wanted);
 		break;
 	case CS_SETNAME_HT: {
 		const char *name = cs_requested(context, choice);
@@ -387,7 +403,8 @@ static void cs_step(struct cs_fixture *f, cs_setname_fn setname, cs_setname_ht_f
 			cs_event('-');
 			return;
 		}
-		setname_ht(context, name, &f->table);
+		setname_ht(context, name, &f->table, wanted);
+		cs_names(wanted);
 		break;
 	}
 	case CS_INSERT:
@@ -445,4 +462,14 @@ size_t oracle_context_setname_run(cs_setname_fn setname, cs_setname_ht_fn setnam
 	cs_disarm(f);
 	free(f);
 	return len;
+}
+
+/* The size, alignment and field offsets of struct obs_context_names. */
+void oracle_context_names_layout(size_t *layout);
+void oracle_context_names_layout(size_t *layout)
+{
+	layout[0] = sizeof(struct obs_context_names);
+	layout[1] = _Alignof(struct obs_context_names);
+	layout[2] = offsetof(struct obs_context_names, prev_name);
+	layout[3] = offsetof(struct obs_context_names, new_name);
 }

@@ -7,7 +7,6 @@
  * (group libobs.ported-canvas-channel-setter). */
 
 obs_view_t *obs_canvas_channel_setter_view(obs_canvas_t *canvas);
-uint32_t obs_canvas_channel_setter_flags(const obs_canvas_t *canvas);
 void obs_canvas_channel_setter_lock(obs_view_t *view);
 void obs_canvas_channel_setter_unlock(obs_view_t *view);
 obs_source_t *obs_canvas_channel_setter_get_ref(obs_source_t *source);
@@ -23,11 +22,6 @@ void obs_canvas_channel_setter_deactivate(obs_source_t *source, uint32_t view_ty
 obs_view_t *obs_canvas_channel_setter_view(obs_canvas_t *canvas)
 {
 	return &canvas->view;
-}
-
-uint32_t obs_canvas_channel_setter_flags(const obs_canvas_t *canvas)
-{
-	return canvas->flags;
 }
 
 void obs_canvas_channel_setter_lock(obs_view_t *view)

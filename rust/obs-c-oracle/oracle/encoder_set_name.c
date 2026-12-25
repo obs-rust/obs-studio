@@ -19,8 +19,9 @@ struct set_name_fixture {
 };
 
 /* A callback spy, not a replacement for Tier 2's real context implementation. */
-void oracle_encoder_set_name_spy(struct obs_context_data *context, const char *name)
+void oracle_encoder_set_name_spy(struct obs_context_data *context, const char *name, struct obs_context_names *names)
 {
+	(void)names;
 	struct set_name_fixture *fixture = (void *)context;
 	fixture->calls++;
 	fixture->argument = name;

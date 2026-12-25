@@ -12,9 +12,9 @@ void obs_canvas_set_name(obs_canvas_t *canvas, const char *name)
 	char *prev_name = bstrdup(canvas->context.name);
 
 	if (!obs_canvas_rules_public(canvas->context.private))
-		obs_context_data_setname(&canvas->context, name);
+		obs_context_data_setname(&canvas->context, name, NULL);
 	else
-		obs_context_data_setname_ht(&canvas->context, name, &obs->data.named_canvases);
+		obs_context_data_setname_ht(&canvas->context, name, &obs->data.named_canvases, NULL);
 
 	struct calldata data;
 	calldata_init(&data);

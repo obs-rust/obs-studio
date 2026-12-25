@@ -19,8 +19,9 @@ struct canvas_rename_fixture {
 	bool flip_private;
 };
 static struct obs_core *canvas_rename_obs;
-static void canvas_rename_update(struct obs_context_data *context, const char *name);
-static void canvas_rename_update_ht(struct obs_context_data *context, const char *name, void *head);
+static void canvas_rename_update(struct obs_context_data *context, const char *name, struct obs_context_names *names);
+static void canvas_rename_update_ht(struct obs_context_data *context, const char *name, void *head,
+				    struct obs_context_names *names);
 static void canvas_rename_signal(signal_handler_t *handler, const char *signal, calldata_t *data);
 
 void oracle_obs_canvas_set_name(obs_canvas_t *canvas, const char *name);
@@ -41,16 +42,18 @@ void oracle_obs_canvas_set_name(obs_canvas_t *canvas, const char *name);
 #undef obs_context_data_setname
 #undef obs
 
-static void canvas_rename_update(struct obs_context_data *context, const char *name)
+static void canvas_rename_update(struct obs_context_data *context, const char *name, struct obs_context_names *names)
 {
 	struct canvas_rename_fixture *f = (void *)context;
+	(void)names;
 	char *copy = bstrdup(name);
 	bfree(context->name);
 	context->name = copy;
 	f->updates++;
 }
 
-static void canvas_rename_update_ht(struct obs_context_data *context, const char *name, void *head)
+static void canvas_rename_update_ht(struct obs_context_data *context, const char *name, void *head,
+				    struct obs_context_names *names)
 {
 	struct canvas_rename_fixture *f = (void *)context;
 	(void)head;
@@ -60,10 +63,10 @@ static void canvas_rename_update_ht(struct obs_context_data *context, const char
 	if (strcmp(name, f->taken) == 0) {
 		dstr_copy(&candidate, name);
 		dstr_cat(&candidate, " 2");
-		canvas_rename_update(context, candidate.array);
+		canvas_rename_update(context, candidate.array, names);
 		dstr_free(&candidate);
 	} else {
-		canvas_rename_update(context, name);
+		canvas_rename_update(context, name, names);
 	}
 }
 

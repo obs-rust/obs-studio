@@ -46,12 +46,6 @@ void obs_canvas_lifecycle_set_flags(obs_canvas_t *canvas, uint32_t flags)
 	canvas->flags = flags;
 }
 
-uint32_t obs_canvas_lifecycle_flags(const obs_canvas_t *canvas);
-uint32_t obs_canvas_lifecycle_flags(const obs_canvas_t *canvas)
-{
-	return canvas->flags;
-}
-
 bool obs_canvas_lifecycle_context_init(obs_canvas_t *canvas, const char *name, const char *uuid, bool private);
 bool obs_canvas_lifecycle_context_init(obs_canvas_t *canvas, const char *name, const char *uuid, bool private)
 {
@@ -100,7 +94,7 @@ void obs_canvas_lifecycle_create_mix(obs_canvas_t *canvas)
 	canvas->mix = obs_create_video_mix(&canvas->ovi);
 	if (canvas->mix) {
 		canvas->mix->view = &canvas->view;
-		canvas->mix->mix_audio = obs_canvas_rules_mix_audio(canvas->flags);
+		canvas->mix->mix_audio = obs_canvas_rules_mix_audio(obs_canvas_get_flags(canvas));
 
 		pthread_mutex_lock(&obs->video.mixes_mutex);
 		da_push_back(obs->video.mixes, &canvas->mix);
@@ -271,7 +265,7 @@ void obs_canvas_lifecycle_save_private(obs_canvas_t *canvas, obs_data_t *data)
 void obs_canvas_lifecycle_save_flags(obs_canvas_t *canvas, obs_data_t *data);
 void obs_canvas_lifecycle_save_flags(obs_canvas_t *canvas, obs_data_t *data)
 {
-	obs_data_set_int(data, "flags", canvas->flags);
+	obs_data_set_int(data, "flags", obs_canvas_get_flags(canvas));
 }
 
 const char *obs_canvas_lifecycle_load_name(obs_data_t *data);

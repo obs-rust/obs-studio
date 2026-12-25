@@ -41,7 +41,7 @@ bool restore_canvases(void)
 	struct obs_context_data *ctx, *tmp;
 	HASH_ITER (hh, (struct obs_context_data *)obs->data.canvases, ctx, tmp) {
 		obs_canvas_t *canvas = (obs_canvas_t *)ctx;
-		if (canvas->flags & MAIN)
+		if (obs_canvas_get_flags(canvas) & MAIN)
 			continue;
 		if (!obs_canvas_has_valid_video_info(canvas))
 			continue;

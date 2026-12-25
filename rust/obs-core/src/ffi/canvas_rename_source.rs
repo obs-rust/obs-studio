@@ -7,17 +7,21 @@ use core::ptr;
 use std::ffi::CStr;
 
 use obs_callback::ffi::calldata::{calldata, calldata_set_data};
-use obs_util::ffi::bmem::{bfree, bmemdup};
+use obs_util::ffi::bmem::bfree;
 
+use super::context_setname::obs_context_names;
 use crate::canvas_rename_source::{self, Host};
 
 unsafe extern "C" {
     fn obs_canvas_rename_source_canvas(source: *mut c_void) -> *mut c_void;
-    fn obs_canvas_rename_source_name(source: *const c_void) -> *const c_char;
-    fn obs_canvas_rename_source_set(source: *mut c_void, name: *const c_char, canvas: *mut c_void);
+    fn obs_canvas_rename_source_set(
+        source: *mut c_void,
+        name: *const c_char,
+        canvas: *mut c_void,
+        names: *mut obs_context_names,
+    );
     fn obs_canvas_rename_source_local(source: *mut c_void, data: *mut calldata);
     fn obs_canvas_rename_source_on_canvas(canvas: *mut c_void, data: *mut calldata);
-    fn obs_canvas_rename_source_flags(canvas: *const c_void) -> u32;
     fn obs_canvas_rename_source_global(data: *mut calldata);
     fn obs_canvas_rename_source_release(canvas: *mut c_void);
 }
@@ -25,9 +29,6 @@ unsafe extern "C" {
 /// A strong canvas reference taken from the source's weak one.
 #[derive(Clone, Copy)]
 struct Canvas(*mut c_void);
-
-/// The old name copied with libobs allocation (`bstrdup`), or NULL.
-struct Previous(*mut c_char);
 
 struct Source {
     source: *mut c_void,
@@ -57,7 +58,7 @@ unsafe fn set_string(data: &mut calldata, name: &CStr, value: *const c_char) {
 
 impl Host for Source {
     type Canvas = Canvas;
-    type Previous = Previous;
+    type Names = obs_context_names;
     type Data = calldata;
 
     fn canvas(&mut self) -> Option<Canvas> {
@@ -65,30 +66,21 @@ impl Host for Source {
         let canvas = unsafe { obs_canvas_rename_source_canvas(self.source) };
         (!canvas.is_null()).then_some(Canvas(canvas))
     }
-    fn save_previous(&mut self) -> Previous {
-        // SAFETY: the source is live; its name is NULL or a live C string.
-        let name = unsafe { obs_canvas_rename_source_name(self.source) };
-        if name.is_null() {
-            return Previous(ptr::null_mut());
-        }
-        // SAFETY: as bstrdup: copy the live string and its terminator.
-        let bytes = unsafe { CStr::from_ptr(name) }.to_bytes_with_nul();
-        // SAFETY: `bytes` is a live slice of the length given.
-        Previous(unsafe { bmemdup(bytes.as_ptr().cast(), bytes.len()) }.cast())
-    }
-    fn rename(&mut self, canvas: Canvas) {
+    fn rename(&mut self, canvas: Canvas) -> obs_context_names {
+        let mut names = obs_context_names::EMPTY;
         // SAFETY: the source, the requested name and the canvas reference are live.
-        unsafe { obs_canvas_rename_source_set(self.source, self.name, canvas.0) }
+        unsafe { obs_canvas_rename_source_set(self.source, self.name, canvas.0, &mut names) }
+        names
     }
-    fn data(&mut self, previous: &Previous) -> calldata {
+    fn data(&mut self, names: obs_context_names) -> calldata {
         let mut data = calldata {
             stack: ptr::null_mut(),
             size: 0,
             capacity: 0,
             fixed: false,
         };
-        // SAFETY: the source and its renamed context name are live; `previous`
-        // is this call's own copy.
+        // SAFETY: the source is live, and its context keeps both names (or
+        // NULL) until it is freed.
         unsafe {
             calldata_set_data(
                 &mut data,
@@ -96,12 +88,8 @@ impl Host for Source {
                 (&raw const self.source).cast(),
                 size_of::<*mut c_void>(),
             );
-            set_string(
-                &mut data,
-                c"new_name",
-                obs_canvas_rename_source_name(self.source),
-            );
-            set_string(&mut data, c"prev_name", previous.0);
+            set_string(&mut data, c"new_name", names.new_name);
+            set_string(&mut data, c"prev_name", names.prev_name);
         }
         data
     }
@@ -115,7 +103,7 @@ impl Host for Source {
     }
     fn flags(&self, canvas: Canvas) -> u32 {
         // SAFETY: this call holds the canvas reference.
-        unsafe { obs_canvas_rename_source_flags(canvas.0) }
+        unsafe { super::canvas_flags_getter::obs_canvas_get_flags(canvas.0) }
     }
     fn signal_global(&mut self, data: &mut calldata) {
         // SAFETY: the core handler and the payload live through the callbacks.
@@ -127,10 +115,6 @@ impl Host for Source {
             unsafe { bfree(data.stack.cast()) }
         }
     }
-    fn free_previous(&mut self, previous: Previous) {
-        // SAFETY: save_previous made this copy with libobs allocation (or NULL).
-        unsafe { bfree(previous.0.cast()) }
-    }
     fn release(&mut self, canvas: Canvas) {
         // SAFETY: drops the reference `canvas()` took.
         unsafe { obs_canvas_rename_source_release(canvas.0) }
@@ -141,8 +125,7 @@ impl Host for Source {
 ///
 /// # Safety
 /// `source` is a live source; when its canvas is alive, `name` is what
-/// `obs_context_data_setname_ht` accepts. The caller synchronizes renames
-/// under the original API rules.
+/// `obs_context_data_setname_ht` accepts.
 pub unsafe fn rename_source_bridge(source: *mut c_void, name: *const c_char) {
     canvas_rename_source::rename_source(&mut Source { source, name });
 }

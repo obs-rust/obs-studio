@@ -129,13 +129,21 @@ static void sfr_filter_remove(void *data, obs_source_t *parent)
 	sfr_event(SFR_EV_CALLBACK, i, sfr_id(parent), field);
 }
 
+/* The locked getter: these fixtures have no rename_cache_mutex. */
+static const char *sfr_name(struct obs_context_data *context)
+{
+	return context->name;
+}
+
 #define obs sfr_obs
+#define obs_context_data_name sfr_name
 static _Thread_local struct obs_core *sfr_obs;
 #define obs_source_release sfr_release
 #include "source-filter-remove.inc"
 #undef obs_source_filter_remove
 #undef obs_source_filter_remove_refless
 #include "source_filter_remove_fields.inc"
+#undef obs_context_data_name
 #undef obs_source_release
 #undef obs
 

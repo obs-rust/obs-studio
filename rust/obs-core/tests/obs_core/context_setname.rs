@@ -2,7 +2,7 @@
 //! call and checks every table operation happens under the table's mutex and
 //! every name or cache change under the context's rename-cache mutex.
 
-use obs_core::context_setname::{RenameHost, Renamed, setname, setname_ht};
+use obs_core::context_setname::{Names, RenameHost, Renamed, setname, setname_ht};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mutex {
@@ -59,8 +59,14 @@ impl Host {
         self
     }
 
-    fn name(&self, context: usize) -> Option<&str> {
+    fn current(&self, context: usize) -> Option<&str> {
         self.names[context].as_deref()
+    }
+
+    /// The names a rename handed out, as (old, new).
+    fn handed_out(&self, names: Names<usize>) -> (Option<&str>, Option<&str>) {
+        let text = |name: Option<usize>| name.map(|n| self.allocated[n].as_str());
+        (text(names.previous), text(names.new))
     }
 
     fn assert_table(&self, table: usize) {
@@ -81,7 +87,7 @@ impl Host {
         self.tables[table]
             .iter()
             .copied()
-            .find(|&c| self.name(c) == Some(name))
+            .find(|&c| self.current(c) == Some(name))
     }
 }
 
@@ -117,8 +123,11 @@ impl RenameHost for Host {
             .expect("deleted a context not in the table");
         self.tables[table].remove(at);
     }
-    fn has_name(&mut self, context: usize) -> bool {
-        self.names[context].is_some()
+    fn name(&mut self, context: usize) -> Option<usize> {
+        self.assert_rename(context);
+        let name = self.names[context].clone()?;
+        self.allocated.push(name);
+        Some(self.allocated.len() - 1)
     }
     fn cache_name(&mut self, context: usize) {
         self.assert_rename(context);
@@ -191,7 +200,7 @@ fn setname_caches_the_old_name_under_the_rename_mutex() {
             Call::Unlock(R0),
         ]
     );
-    assert_eq!(host.name(0), Some("b"));
+    assert_eq!(host.current(0), Some("b"));
     assert_eq!(host.caches[0], ["a"]);
     assert!(host.held.is_empty());
 }
@@ -216,7 +225,7 @@ fn setname_passes_a_null_or_empty_name_to_dup_name() {
     let mut host = Host::new(0, &[Some("a")]);
     setname(&mut host, 0, None);
     setname(&mut host, 0, Some(""));
-    assert_eq!(host.name(0), Some("__unnamed0001"));
+    assert_eq!(host.current(0), Some("__unnamed0001"));
     assert_eq!(host.caches[0], ["a", "__unnamed0000"]);
     assert!(host.calls.contains(&Call::AssignDup(0, None)));
 }
@@ -235,7 +244,10 @@ fn setname_of_a_listed_context_leaves_the_table_alone() {
 #[test]
 fn setname_ht_locks_the_table_then_the_rename_mutex() {
     let mut host = Host::new(1, &[Some("a")]).listed(0, 0);
-    assert_eq!(setname_ht(&mut host, 0, Some("b"), 0), Renamed::Renamed);
+    let Renamed::Renamed(names) = setname_ht(&mut host, 0, Some("b"), 0) else {
+        panic!("the context has a table mutex");
+    };
+    assert_eq!(host.handed_out(names), (Some("a"), Some("b")));
     assert_eq!(
         host.calls,
         [
@@ -260,7 +272,10 @@ fn setname_ht_of_a_taken_name_warns_and_renames() {
     let mut host = Host::new(1, &[Some("a"), Some("b")])
         .listed(0, 0)
         .listed(1, 0);
-    setname_ht(&mut host, 1, Some("a"), 0);
+    let Renamed::Renamed(names) = setname_ht(&mut host, 1, Some("a"), 0) else {
+        panic!("the context has a table mutex");
+    };
+    assert_eq!(host.handed_out(names), (Some("b"), Some("a 2")));
     assert_eq!(
         host.calls,
         [
@@ -287,7 +302,7 @@ fn setname_ht_to_its_own_name_is_not_a_duplicate() {
     let mut host = Host::new(1, &[Some("a")]).listed(0, 0);
     setname_ht(&mut host, 0, Some("a"), 0);
     assert!(!host.calls.iter().any(|c| matches!(c, Call::Warn(..))));
-    assert_eq!(host.name(0), Some("a"));
+    assert_eq!(host.current(0), Some("a"));
     assert_eq!(host.caches[0], ["a"]);
 }
 
@@ -308,7 +323,7 @@ fn setname_ht_of_a_null_name_is_not_deduplicated() {
             Call::Unlock(T0),
         ]
     );
-    assert_eq!(host.name(0), Some("__unnamed0000"));
+    assert_eq!(host.current(0), Some("__unnamed0000"));
 }
 
 #[test]
@@ -316,7 +331,7 @@ fn setname_ht_of_an_empty_name_is_deduplicated() {
     let mut host = Host::new(1, &[Some("a")]).listed(0, 0);
     setname_ht(&mut host, 0, Some(""), 0);
     assert!(host.calls.contains(&Call::Deduplicate(0, "")));
-    assert_eq!(host.name(0), Some("__unnamed0000"));
+    assert_eq!(host.current(0), Some("__unnamed0000"));
 }
 
 #[test]
@@ -347,5 +362,20 @@ fn setname_ht_without_a_table_mutex_touches_nothing() {
     host.tables[0].push(0);
     assert_eq!(setname_ht(&mut host, 0, Some("b"), 0), Renamed::Broken);
     assert!(host.calls.is_empty());
-    assert_eq!(host.name(0), Some("a"));
+    assert_eq!(host.current(0), Some("a"));
+}
+
+#[test]
+fn setname_hands_out_the_names_of_its_own_rename() {
+    let mut host = Host::new(0, &[Some("a"), None]);
+    host.private[1] = true;
+    let names = setname(&mut host, 0, Some("b"));
+    assert_eq!(host.handed_out(names), (Some("a"), Some("b")));
+    // The next rename does not change what the first one handed out.
+    let next = setname(&mut host, 0, Some("c"));
+    assert_eq!(host.handed_out(names), (Some("a"), Some("b")));
+    assert_eq!(host.handed_out(next), (Some("b"), Some("c")));
+    // A private context without a name, renamed to NULL.
+    let none = setname(&mut host, 1, None);
+    assert_eq!(host.handed_out(none), (None, None));
 }

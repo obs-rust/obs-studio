@@ -5,17 +5,26 @@ use core::ptr;
 use std::ffi::CStr;
 
 use obs_callback::ffi::calldata::{calldata, calldata_set_data};
-use obs_util::ffi::bmem::{bfree, bmemdup};
+use obs_core::ffi::context_setname::obs_context_names;
+use obs_util::ffi::bmem::bfree;
 
 use crate::set_name::{self, Source};
 
 unsafe extern "C" {
     fn obs_source_set_name_requires_canvas(source: *const c_void) -> bool;
-    fn obs_source_set_name_current(source: *const c_void) -> *const c_char;
+    fn obs_source_set_name_current(source: *mut c_void) -> *const c_char;
     fn obs_source_set_name_private(source: *const c_void) -> bool;
     fn obs_source_set_name_canvas(source: *mut c_void, name: *const c_char);
-    fn obs_source_set_name_public(source: *mut c_void, name: *const c_char);
-    fn obs_source_set_name_unlisted(source: *mut c_void, name: *const c_char);
+    fn obs_source_set_name_public(
+        source: *mut c_void,
+        name: *const c_char,
+        names: *mut obs_context_names,
+    );
+    fn obs_source_set_name_unlisted(
+        source: *mut c_void,
+        name: *const c_char,
+        names: *mut obs_context_names,
+    );
     fn obs_source_set_name_global(source: *mut c_void, data: *mut calldata);
     fn obs_source_set_name_local(source: *mut c_void, data: *mut calldata);
     fn blog(level: c_int, format: *const c_char, ...);
@@ -55,7 +64,7 @@ unsafe fn set_string(data: &mut calldata, key: &CStr, text: *const c_char) {
 }
 
 impl Source for Live {
-    type Previous = *mut c_char;
+    type Names = obs_context_names;
     type Data = calldata;
 
     fn requested(&self) -> Option<&[u8]> {
@@ -63,8 +72,8 @@ impl Source for Live {
         unsafe { bytes(self.name) }
     }
     fn current(&self) -> Option<&[u8]> {
-        // SAFETY: the source is live; the borrow ends before any C call
-        // that could rename it.
+        // SAFETY: the source is live, and its context keeps this name until
+        // it is freed, also when another thread renames it.
         unsafe { bytes(obs_source_set_name_current(self.source)) }
     }
     fn requires_canvas(&self) -> bool {
@@ -79,33 +88,27 @@ impl Source for Live {
         // SAFETY: both pointers stay live; this is the original canvas call.
         unsafe { obs_source_set_name_canvas(self.source, self.name) }
     }
-    fn save_previous(&mut self) -> *mut c_char {
-        // SAFETY: the context name is NULL or a live C string; bstrdup's copy
-        // with libobs allocation, NULL for NULL.
-        unsafe {
-            match bytes(obs_source_set_name_current(self.source)) {
-                Some(name) => bmemdup(name.as_ptr().cast(), name.len() + 1).cast(),
-                None => ptr::null_mut(),
-            }
-        }
-    }
-    fn rename_public(&mut self) {
+    fn rename_public(&mut self) -> obs_context_names {
+        let mut names = obs_context_names::EMPTY;
         // SAFETY: both pointers stay live; C passes the public source table.
-        unsafe { obs_source_set_name_public(self.source, self.name) }
+        unsafe { obs_source_set_name_public(self.source, self.name, &mut names) }
+        names
     }
-    fn rename_private(&mut self) {
+    fn rename_private(&mut self) -> obs_context_names {
+        let mut names = obs_context_names::EMPTY;
         // SAFETY: both pointers stay live; this is the plain context setter.
-        unsafe { obs_source_set_name_unlisted(self.source, self.name) }
+        unsafe { obs_source_set_name_unlisted(self.source, self.name, &mut names) }
+        names
     }
-    fn data(&mut self, previous: &*mut c_char) -> calldata {
+    fn data(&mut self, names: obs_context_names) -> calldata {
         let mut data = calldata {
             stack: ptr::null_mut(),
             size: 0,
             capacity: 0,
             fixed: false,
         };
-        // SAFETY: the source is live, the context name is read after the
-        // rename as in C, and the previous name is this call's own copy.
+        // SAFETY: the source is live, and its context keeps both names (or
+        // NULL) until it is freed.
         unsafe {
             calldata_set_data(
                 &mut data,
@@ -113,12 +116,8 @@ impl Source for Live {
                 (&raw const self.source).cast(),
                 size_of::<*mut c_void>(),
             );
-            set_string(
-                &mut data,
-                c"new_name",
-                obs_source_set_name_current(self.source),
-            );
-            set_string(&mut data, c"prev_name", *previous);
+            set_string(&mut data, c"new_name", names.new_name);
+            set_string(&mut data, c"prev_name", names.prev_name);
         }
         data
     }
@@ -135,10 +134,6 @@ impl Source for Live {
             // SAFETY: as in calldata_free, release only a non-fixed libobs stack.
             unsafe { bfree(data.stack.cast()) }
         }
-    }
-    fn free_previous(&mut self, previous: *mut c_char) {
-        // SAFETY: save_previous allocated this copy (or NULL) with libobs allocation.
-        unsafe { bfree(previous.cast()) }
     }
 }
 

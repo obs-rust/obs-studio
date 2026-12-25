@@ -7,7 +7,6 @@ use core::ffi::{c_char, c_void};
 use crate::canvas_source_list::{self, Host, Signal};
 
 unsafe extern "C" {
-    fn obs_canvas_source_list_flags(canvas: *const c_void) -> u32;
     fn obs_canvas_source_list_is_scene(source: *const c_void) -> bool;
     fn obs_canvas_source_list_get_ref(source: *mut c_void);
     fn obs_canvas_source_list_has_canvas(source: *const c_void) -> bool;
@@ -55,7 +54,7 @@ impl Host for Libobs {
 
     fn flags(&self, canvas: *mut c_void) -> u32 {
         // SAFETY: the caller's canvas, or the reference this call took, is live.
-        unsafe { obs_canvas_source_list_flags(canvas) }
+        unsafe { super::canvas_flags_getter::obs_canvas_get_flags(canvas) }
     }
     fn is_scene(&mut self, source: *mut c_void) -> bool {
         // SAFETY: the caller keeps the source live.

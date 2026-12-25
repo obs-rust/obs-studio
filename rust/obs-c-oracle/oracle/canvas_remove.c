@@ -8,7 +8,6 @@ void oracle_obs_canvas_remove(obs_canvas_t *canvas);
 #define obs_canvas_remove oracle_obs_canvas_remove
 #include "canvas-remove.inc"
 #undef obs_canvas_remove
-#include "canvas_remove_fields.inc"
 
 void oracle_core_global_set(char *locale, signal_handler_t *signals, proc_handler_t *procs);
 void oracle_core_initialized_set(void *core);

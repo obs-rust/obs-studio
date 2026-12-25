@@ -50,8 +50,8 @@ void obs_source_filter_add(obs_source_t *source, obs_source_t *filter)
 	signal_handler_signal(obs->signals, "source_filter_add", &cd);
 	signal_handler_signal(source->context.signals, "filter_add", &cd);
 
-	blog(LOG_DEBUG, "- filter '%s' (%s) added to source '%s'", filter->context.name, filter->info.id,
-	     source->context.name);
+	blog(LOG_DEBUG, "- filter '%s' (%s) added to source '%s'", obs_context_data_name(&filter->context),
+	     filter->info.id, obs_context_data_name(&source->context));
 
 	if (filter->info.filter_add)
 		filter->info.filter_add(filter->context.data, filter->filter_parent);

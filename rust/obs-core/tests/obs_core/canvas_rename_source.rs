@@ -19,7 +19,7 @@ struct Source {
     rewrite_prev_on_source_signal: bool,
     rename_inside_source_signal: bool,
     calls: Vec<String>,
-    previous_live: usize,
+    raced_to: Option<Vec<u8>>,
     canvas_refs: i32,
 }
 
@@ -57,7 +57,7 @@ struct CanvasRef;
 
 impl Host for Source {
     type Canvas = CanvasRef;
-    type Previous = Option<Vec<u8>>;
+    type Names = Payload;
     type Data = Payload;
 
     fn canvas(&mut self) -> Option<CanvasRef> {
@@ -69,23 +69,23 @@ impl Host for Source {
             None
         }
     }
-    fn save_previous(&mut self) -> Self::Previous {
-        self.calls.push("save_previous".into());
-        self.previous_live += 1;
-        self.name.clone()
-    }
-    fn rename(&mut self, _canvas: CanvasRef) {
+    fn rename(&mut self, _canvas: CanvasRef) -> Payload {
         self.calls
             .push(format!("rename {}", show(Some(&self.requested))));
         let mut name = self.requested.clone();
         if self.taken.as_deref() == Some(&name[..]) {
             name.extend_from_slice(b" 2");
         }
-        self.name = Some(name);
+        let previous = self.name.replace(name.clone());
+        // Another thread renames the source right after this rename.
+        if let Some(raced) = self.raced_to.take() {
+            self.name = Some(raced);
+        }
+        (Some(name), previous)
     }
-    fn data(&mut self, previous: &Self::Previous) -> Payload {
+    fn data(&mut self, names: Payload) -> Payload {
         self.calls.push("data".into());
-        (self.name.clone(), previous.clone())
+        names
     }
     fn signal_source(&mut self, data: &mut Payload) {
         self.signal("source", data);
@@ -111,10 +111,6 @@ impl Host for Source {
     fn free_data(&mut self, _data: Payload) {
         self.calls.push("free_data".into());
     }
-    fn free_previous(&mut self, _previous: Self::Previous) {
-        self.calls.push("free_previous".into());
-        self.previous_live -= 1;
-    }
     fn release(&mut self, _canvas: CanvasRef) {
         self.calls.push("release".into());
         self.canvas_refs -= 1;
@@ -123,7 +119,6 @@ impl Host for Source {
 
 fn run(source: &mut Source) -> Vec<String> {
     rename_source(source);
-    assert_eq!(source.previous_live, 0, "the old-name copy is freed");
     assert_eq!(source.canvas_refs, 0, "the canvas reference is dropped");
     source.calls.clone()
 }
@@ -135,14 +130,12 @@ fn main_canvas_signals_source_canvas_then_core() {
         run(&mut source),
         [
             "canvas",
-            "save_previous",
             "rename scene 2",
             "data",
             "signal source new=scene 2 prev=scene",
             "signal canvas new=scene 2 prev=scene",
             "signal core new=scene 2 prev=scene",
             "free_data",
-            "free_previous",
             "release",
         ]
     );
@@ -166,7 +159,7 @@ fn no_live_canvas_does_nothing() {
 }
 
 #[test]
-fn new_name_is_read_back_after_the_rename() {
+fn new_name_is_the_one_the_rename_gave() {
     let mut source = Source::new(b"a", b"b", MAIN);
     source.taken = Some(b"b".to_vec());
     let calls = run(&mut source);
@@ -177,6 +170,17 @@ fn new_name_is_read_back_after_the_rename() {
     let calls = run(&mut source);
     assert!(calls.contains(&"signal core new=b prev=a".to_string()));
     assert_eq!(source.name.as_deref(), Some(&b"inside"[..]));
+}
+
+#[test]
+fn a_rename_by_another_thread_does_not_reach_the_payload() {
+    let mut source = Source::new(b"a", b"b", MAIN);
+    source.raced_to = Some(b"c".to_vec());
+    let calls = run(&mut source);
+    for who in ["source", "canvas", "core"] {
+        assert!(calls.contains(&format!("signal {who} new=b prev=a")));
+    }
+    assert_eq!(source.name.as_deref(), Some(&b"c"[..]));
 }
 
 #[test]

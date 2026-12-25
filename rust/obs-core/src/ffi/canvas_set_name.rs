@@ -9,7 +9,6 @@ use obs_util::ffi::bmem::{bfree, bmemdup};
 use crate::canvas_set_name::{self, Host};
 
 unsafe extern "C" {
-    fn obs_canvas_rename_flags(canvas: *const c_void) -> u32;
     fn obs_canvas_rename_name(canvas: *const c_void) -> *const c_char;
     fn obs_canvas_rename_private(canvas: *const c_void) -> bool;
     fn obs_canvas_rename_set_private(canvas: *mut c_void, name: *const c_char);
@@ -37,7 +36,7 @@ impl Host for Canvas {
     }
     fn flags(&self) -> u32 {
         // SAFETY: the ABI caller retains a live canvas.
-        unsafe { obs_canvas_rename_flags(self.canvas) }
+        unsafe { super::canvas_flags_getter::obs_canvas_get_flags(self.canvas) }
     }
     fn current(&self) -> &[u8] {
         // SAFETY: the original strcmp requires a live, non-null context name.

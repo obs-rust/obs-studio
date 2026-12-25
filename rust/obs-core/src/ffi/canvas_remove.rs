@@ -2,10 +2,6 @@
 use crate::canvas_remove::{self, Host};
 use core::ffi::c_void;
 
-unsafe extern "C" {
-    fn obs_canvas_remove_set_flags(canvas: *mut c_void, flags: u32);
-}
-
 struct CanvasHost;
 impl Host for CanvasHost {
     type Canvas = *mut c_void;
@@ -20,9 +16,8 @@ impl Host for CanvasHost {
         (!retained.is_null()).then_some(retained)
     }
     fn set_flags(&mut self, canvas: Self::Canvas, flags: u32) {
-        // SAFETY: the promoted canvas is writable under the original caller's
-        // synchronization contract. No field borrow survives this call.
-        unsafe { obs_canvas_remove_set_flags(canvas, flags) };
+        // SAFETY: this call holds a reference to the promoted canvas.
+        unsafe { super::canvas_flags_getter::store_flags(canvas, flags) };
     }
     fn signal(&mut self, canvas: Self::Canvas) {
         // SAFETY: hold the promoted canvas across both synchronous signals.

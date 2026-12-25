@@ -65,8 +65,8 @@ void obs_source_filter_remove_signal(obs_source_t *source, obs_source_t *filter)
 void obs_source_filter_remove_log(obs_source_t *source, obs_source_t *filter);
 void obs_source_filter_remove_log(obs_source_t *source, obs_source_t *filter)
 {
-	blog(LOG_DEBUG, "- filter '%s' (%s) removed from source '%s'", filter->context.name, filter->info.id,
-	     source->context.name);
+	blog(LOG_DEBUG, "- filter '%s' (%s) removed from source '%s'", obs_context_data_name(&filter->context),
+	     filter->info.id, obs_context_data_name(&source->context));
 }
 
 bool obs_source_filter_remove_has_callback(const obs_source_t *filter);

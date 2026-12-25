@@ -1,17 +1,22 @@
 #include "libobs/build/libobs.pch.h"
 
-void obs_context_data_setname(struct obs_context_data *context, const char *name)
+void obs_context_data_setname(struct obs_context_data *context, const char *name, struct obs_context_names *names)
 {
 	pthread_mutex_lock(&context->rename_cache_mutex);
 
+	if (names)
+		names->prev_name = context->name;
 	if (context->name)
 		da_push_back(context->rename_cache, &context->name);
 	context->name = dup_name(name, context->private);
+	if (names)
+		names->new_name = context->name;
 
 	pthread_mutex_unlock(&context->rename_cache_mutex);
 }
 
-void obs_context_data_setname_ht(struct obs_context_data *context, const char *name, void *phead)
+void obs_context_data_setname_ht(struct obs_context_data *context, const char *name, void *phead,
+				 struct obs_context_names *names)
 {
 	struct obs_context_data **head = phead;
 	char *new_name;
@@ -20,6 +25,8 @@ void obs_context_data_setname_ht(struct obs_context_data *context, const char *n
 	pthread_mutex_lock(&context->rename_cache_mutex);
 
 	HASH_DEL(*head, context);
+	if (names)
+		names->prev_name = context->name;
 	if (context->name)
 		da_push_back(context->rename_cache, &context->name);
 
@@ -37,6 +44,8 @@ void obs_context_data_setname_ht(struct obs_context_data *context, const char *n
 	}
 
 	HASH_ADD_STR(*head, name, context);
+	if (names)
+		names->new_name = context->name;
 
 	pthread_mutex_unlock(&context->rename_cache_mutex);
 	pthread_mutex_unlock(context->mutex);

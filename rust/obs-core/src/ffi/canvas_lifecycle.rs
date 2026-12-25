@@ -24,7 +24,6 @@ unsafe extern "C" {
     fn obs_canvas_lifecycle_alloc() -> *mut c_void;
     fn obs_canvas_lifecycle_free(canvas: *mut c_void);
     fn obs_canvas_lifecycle_set_flags(canvas: *mut c_void, flags: u32);
-    fn obs_canvas_lifecycle_flags(canvas: *const c_void) -> u32;
     fn obs_canvas_lifecycle_context_init(
         canvas: *mut c_void,
         name: *const c_char,
@@ -102,7 +101,7 @@ impl Host for Live {
     }
     fn flags(&mut self, canvas: *mut c_void) -> u32 {
         // SAFETY: the live canvas the caller passed.
-        unsafe { obs_canvas_lifecycle_flags(canvas) }
+        unsafe { super::canvas_flags_getter::obs_canvas_get_flags(canvas) }
     }
     fn context_init(
         &mut self,
