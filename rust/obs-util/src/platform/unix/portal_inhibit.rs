@@ -169,8 +169,19 @@ impl<H: Host + 'static> Portal<H> {
         match host.properties_get(&conn, INHIBIT_IFACE, "version", DISCOVERY_TIMEOUT_MS) {
             Property::Found => {}
             Property::Missing => return None,
+            Property::NoAnswer if host.in_flatpak() => {
+                // Only the portal may inhibit in a Flatpak: keep one that is
+                // slow to start. Inhibit is asynchronous, so nothing waits.
+                host.log(
+                    LOG_WARNING,
+                    &format!(
+                        "Portal inhibitor: {PORTAL_NAME} did not answer Get({INHIBIT_IFACE}, version) \
+                         within {DISCOVERY_TIMEOUT_MS} ms, keeping it (in a Flatpak only the portal may inhibit)"
+                    ),
+                );
+            }
             Property::NoAnswer => {
-                // A silent portal counts as none: outside a Flatpak the
+                // Outside a Flatpak a silent portal counts as none: the
                 // session inhibitors take over, as without a portal.
                 host.log(
                     LOG_WARNING,
