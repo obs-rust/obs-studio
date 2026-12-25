@@ -14,6 +14,8 @@ struct Canvas {
     trace: Vec<&'static str>,
     table: std::collections::BTreeSet<Vec<u8>>,
     privatize_on_signal: bool,
+    /// Another thread renames the canvas to this right after the rename.
+    raced_to: Option<Vec<u8>>,
 }
 impl Canvas {
     fn new(name: &[u8], private: bool) -> Self {
@@ -28,13 +30,22 @@ impl Canvas {
             ..Self::default()
         }
     }
+    /// Take `name`; the old and new name of this rename.
+    fn replace_name(&mut self, name: Vec<u8>) -> (Vec<u8>, Vec<u8>) {
+        let previous = std::mem::replace(&mut self.name, name.clone());
+        if let Some(raced) = self.raced_to.take() {
+            self.name = raced;
+        }
+        (previous, name)
+    }
     fn rename(&mut self, name: Option<&[u8]>) {
         self.requested = name.map(<[u8]>::to_vec);
         set_name(self);
     }
 }
 impl Host for Canvas {
-    type Previous = Vec<u8>;
+    /// (previous, new), as in the payload.
+    type Names = (Vec<u8>, Vec<u8>);
     type Data = (Vec<u8>, Vec<u8>);
     fn requested(&self) -> Option<&[u8]> {
         self.requested.as_deref()
@@ -48,19 +59,15 @@ impl Host for Canvas {
     fn private(&self) -> bool {
         self.private
     }
-    fn save_previous(&mut self) -> Vec<u8> {
-        self.trace.push("save");
-        self.name.clone()
-    }
-    fn rename_private(&mut self) {
+    fn rename_private(&mut self) -> Self::Names {
         self.trace.push("private");
-        self.name = self.requested.clone().unwrap();
+        self.replace_name(self.requested.clone().unwrap())
     }
-    fn rename_public(&mut self) {
+    fn rename_public(&mut self) -> Self::Names {
         self.trace.push("public");
         self.table.remove(&self.name);
         let requested = self.requested.as_deref().unwrap();
-        self.name = context_names::deduplicate(Some(requested), |candidate| {
+        let name = context_names::deduplicate(Some(requested), |candidate| {
             let candidate = match candidate {
                 context_names::Lookup::Name(name) => name.unwrap(),
                 context_names::Lookup::Candidate(name) => name,
@@ -68,11 +75,12 @@ impl Host for Canvas {
             self.taken.iter().any(|name| name == candidate)
         })
         .unwrap_or_else(|| requested.to_vec());
-        self.table.insert(self.name.clone());
+        self.table.insert(name.clone());
+        self.replace_name(name)
     }
-    fn data(&mut self, previous: &Vec<u8>) -> Self::Data {
+    fn data(&mut self, names: Self::Names) -> Self::Data {
         self.trace.push("data");
-        (previous.clone(), self.name.clone())
+        names
     }
     fn signal_local(&mut self, data: &mut Self::Data) {
         self.trace.push("local");
@@ -87,9 +95,6 @@ impl Host for Canvas {
     }
     fn free_data(&mut self, _: Self::Data) {
         self.trace.push("free data");
-    }
-    fn free_previous(&mut self, _: Vec<u8>) {
-        self.trace.push("free previous");
     }
 }
 
@@ -128,32 +133,14 @@ fn test_canvas_rules_callers_set_name_rules() {
     assert!(!public.table.contains(b"rules name public".as_slice()));
     assert_eq!(
         public.trace,
-        [
-            "save",
-            "public",
-            "data",
-            "local",
-            "global",
-            "free data",
-            "free previous"
-        ]
+        ["public", "data", "local", "global", "free data"]
     );
     private.rename(Some(b"rules name private 2"));
     assert_eq!(private.name, b"rules name private 2");
     assert_eq!(private.events.len(), 1);
     assert_eq!(private.events[0].0, "local");
     assert!(!private.table.contains(b"rules name private 2".as_slice()));
-    assert_eq!(
-        private.trace,
-        [
-            "save",
-            "private",
-            "data",
-            "local",
-            "free data",
-            "free previous"
-        ]
-    );
+    assert_eq!(private.trace, ["private", "data", "local", "free data"]);
     public.flags |= canvas_rules::REMOVED;
     public.rename(Some(b"rules name public 3"));
     assert_eq!(public.name, b"rules name public 3");
@@ -212,5 +199,19 @@ fn local_callback_controls_later_global_signal_and_bytes_are_preserved() {
     canvas.rename(Some(b"\xff%name"));
     assert_eq!(canvas.name, b"\xff%name");
     assert_eq!(canvas.events.len(), 1);
-    assert_eq!(canvas.trace.last(), Some(&"free previous"));
+    assert_eq!(canvas.trace.last(), Some(&"free data"));
+}
+
+#[test]
+fn a_rename_by_another_thread_does_not_reach_the_signals() {
+    for private in [false, true] {
+        let mut canvas = Canvas::new(b"old", private);
+        canvas.raced_to = Some(b"other".to_vec());
+        canvas.rename(Some(b"new"));
+        assert_eq!(canvas.events.len(), if private { 1 } else { 2 });
+        for (_, previous, new) in &canvas.events {
+            assert_eq!((&previous[..], &new[..]), (&b"old"[..], &b"new"[..]));
+        }
+        assert_eq!(canvas.name, b"other");
+    }
 }
