@@ -102,8 +102,13 @@ static struct stream_info monitoring_stream(void)
 {
 	struct stream_info stream = {.index = PA_INVALID_INDEX, .sink_name = "(no stream)"};
 	finish(pa_context_get_sink_input_info_list(client, on_stream, &stream));
-	if (stream.count)
+	if (stream.count && stream.sink == PA_INVALID_INDEX) {
+		/* PipeWire accepts a stream before it links it to a sink, and
+		 * answers a lookup of this index with the default sink (#7931). */
+		snprintf(stream.sink_name, sizeof(stream.sink_name), "(not linked to a sink)");
+	} else if (stream.count) {
 		finish(pa_context_get_sink_info_by_index(client, stream.sink, on_sink, &stream));
+	}
 	return stream;
 }
 
