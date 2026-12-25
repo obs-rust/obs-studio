@@ -3390,6 +3390,13 @@ area.
   longer crashes OBS. *All*, pending merge. Issue
   [#7893](https://github.com/obs-rust/obs-studio/issues/7893)
   (obsproject/obs-studio#14379).
+- A spin box no longer cuts off its own text when its window is made small:
+  at the main window's minimum size, Scene Transitions showed `300 r`
+  instead of `300 ms`. A spin box is now never narrower than Qt's own
+  minimum for it, so the main window's minimum width goes from 719 to
+  765 px at the default density, and a narrower saved window opens at
+  765 px. *All*, pending merge. Issue
+  [#7798](https://github.com/obs-rust/obs-studio/issues/7798).
 
 ### Scripting
 
