@@ -296,7 +296,7 @@ fn out_of_enum_movement_moves_nothing() {
 /// moved filter's flags again at every step, the move, then each filter's
 /// target from the first.
 #[test]
-fn a_move_reads_and_writes_in_the_c_order() {
+fn a_move_reads_and_writes_in_order() {
     // Filter 1 (sync) goes up past async 2 to sync 3.
     let model = check_move(4, 0b0100, 1, MOVE_UP, Some(&[0, 2, 3, 1]));
     use Event::*;
@@ -319,27 +319,23 @@ fn a_move_reads_and_writes_in_the_c_order() {
             At(3),
             Flags(3),
             Move(1, 3),
-            // reorder_filter_targets()
-            Count,
-            Count,
-            At(1),
-            At(0),
-            Target(0, Some(2)),
-            Count,
-            Count,
-            At(2),
-            At(1),
-            Target(2, Some(3)),
-            Count,
-            Count,
-            At(3),
-            At(2),
-            Target(3, Some(1)),
-            Count,
+            // reorder_filter_targets(), from the last filter to the first; the
+            // entries after a filter tell whether it is listed twice
             Count,
             At(3),
             Target(1, None),
-            Count,
+            At(2),
+            At(3),
+            Target(3, Some(1)),
+            At(1),
+            At(2),
+            At(3),
+            Target(2, Some(3)),
+            At(0),
+            At(1),
+            At(2),
+            At(3),
+            Target(0, Some(2)),
             Unlock,
             Signal,
         ]

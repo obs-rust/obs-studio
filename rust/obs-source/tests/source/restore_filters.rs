@@ -249,7 +249,10 @@ fn expected(
             events.push(LoadPrivate(k));
             LOADED + k
         });
-        if let Some(prev) = prev {
+        if list.contains(&filter) {
+            events.push(SetTarget(filter, SOURCE));
+        }
+        if let Some(prev) = prev.filter(|&prev| prev != filter) {
             events.push(SetTarget(prev, filter));
         }
         prev = Some(filter);
@@ -265,6 +268,24 @@ fn expected(
     (events, list)
 }
 
+/// After every single write the way along the targets ends: a size query
+/// follows them without the lock (#7921).
+fn assert_no_circle(events: &[Event]) {
+    let mut targets = std::collections::HashMap::new();
+    for event in events {
+        let &Event::SetTarget(filter, target) = event else {
+            continue;
+        };
+        targets.insert(filter, target);
+        let (mut at, mut steps) = (filter, 0);
+        while let Some(&next) = targets.get(&at) {
+            at = next;
+            steps += 1;
+            assert!(steps <= targets.len(), "circle: {targets:?}");
+        }
+    }
+}
+
 /// Runs one restore and checks it against the C's calls and end state.
 fn check(count: usize, items: &[Option<&[u8]>], dying: Option<usize>) -> Vec<usize> {
     let model = Model::new(count, items, dying);
@@ -273,6 +294,7 @@ fn check(count: usize, items: &[Option<&[u8]>], dying: Option<usize>) -> Vec<usi
     assert_eq!(model.events(), events, "{count} {items:?} {dying:?}");
     assert_eq!(model.list(), list);
     assert!(!model.locked.get());
+    assert_no_circle(&events);
     let targets = model.targets.borrow();
     let parents = model.parents.borrow();
     let refs = model.refs.borrow();
@@ -363,6 +385,10 @@ fn empty_array_drops_every_filter() {
 #[test]
 fn duplicates_and_unnamed_filters() {
     assert_eq!(check(2, &[Some(b"a"), Some(b"a")], None), [0, 0]);
+    assert_eq!(
+        check(3, &[Some(b"a"), Some(b"bb"), Some(b"a")], None),
+        [0, 1, 0]
+    );
     assert_eq!(check(6, &[Some(b"a")], None), [0]);
     // Filter 2 is unnamed: an empty name matches filter 3 only.
     assert_eq!(check(4, &[Some(b""), Some(b"")], None), [3, 3]);

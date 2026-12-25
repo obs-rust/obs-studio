@@ -775,6 +775,7 @@ tests pin that an unlisted context takes no lock.
 | Deinterlacing, per tick | `deinterlace_rendered` | C | `source_video_tick_entry` |
 | Filter list | `filters` | C | `source_enum_filters`, `source_filter_index` (both by hand) |
 | Filter links | `filter_parent`, `filter_target`, `rendering_filter` | M | `source_filter_relationship_getters` |
+| Filter walks | `filter_walks`, `filter_changes`, `parked_filters` | R | none |
 | Filter rendering | `filter_texrender` | C | `source_video_tick_entry` |
 | Filter rendering, private | `allow_direct`, `filter_bypass_active` | R | none |
 | Backdrop | `backdrop_enabled` | R | none. Live C: `obs.c.h` |

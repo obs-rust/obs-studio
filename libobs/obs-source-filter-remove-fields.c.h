@@ -33,13 +33,14 @@ obs_source_t *obs_source_filter_remove_target(const obs_source_t *filter)
 void obs_source_filter_remove_set_target(obs_source_t *filter, obs_source_t *target);
 void obs_source_filter_remove_set_target(obs_source_t *filter, obs_source_t *target)
 {
-	filter->filter_target = target;
+	obs_filter_link_store(&filter->filter_target, target);
 }
 
 void obs_source_filter_remove_erase(obs_source_t *source, size_t index);
 void obs_source_filter_remove_erase(obs_source_t *source, size_t index)
 {
 	da_erase(source->filters, index);
+	source->filter_changes++;
 }
 
 void obs_source_filter_remove_unlock(obs_source_t *source);
@@ -84,12 +85,12 @@ void obs_source_filter_remove_callback(obs_source_t *filter)
 void obs_source_filter_remove_clear_links(obs_source_t *filter);
 void obs_source_filter_remove_clear_links(obs_source_t *filter)
 {
-	filter->filter_parent = NULL;
-	filter->filter_target = NULL;
+	obs_filter_link_store(&filter->filter_parent, NULL);
+	obs_filter_link_store(&filter->filter_target, NULL);
 }
 
-void obs_source_filter_remove_release(obs_source_t *filter);
-void obs_source_filter_remove_release(obs_source_t *filter)
+void obs_source_filter_remove_release(obs_source_t *source, obs_source_t *filter);
+void obs_source_filter_remove_release(obs_source_t *source, obs_source_t *filter)
 {
-	obs_source_release(filter);
+	obs_source_filter_release(source, filter);
 }

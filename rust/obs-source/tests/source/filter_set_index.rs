@@ -124,23 +124,16 @@ fn moved(count: usize, idx: usize, index: usize) -> Vec<usize> {
     list
 }
 
-/// The events of the retarget: each step reads the count twice, the next
-/// filter before the one it writes, which targets the filter after it — the
-/// last one the source — and a final read ends the loop.
+/// The events of the retarget: the count once, then from the last filter to the
+/// first the filter, the ones after it (to see whether it is listed twice) and
+/// the write: the filter after it, or the source for the last one.
 fn retarget_events(list: &[usize]) -> Vec<Event> {
-    let mut events = Vec::new();
-    for (i, filter) in list.iter().enumerate() {
-        events.extend([Event::Count, Event::Count]);
-        let next = match list.get(i + 1) {
-            Some(next) => {
-                events.push(Event::At(i + 1));
-                Some(*next)
-            }
-            None => None,
-        };
-        events.extend([Event::At(i), Event::Target(*filter, next)]);
+    let mut events = vec![Event::Count];
+    for (i, filter) in list.iter().enumerate().rev() {
+        events.push(Event::At(i));
+        events.extend((i + 1..list.len()).map(Event::At));
+        events.push(Event::Target(*filter, list.get(i + 1).copied()));
     }
-    events.push(Event::Count);
     events
 }
 

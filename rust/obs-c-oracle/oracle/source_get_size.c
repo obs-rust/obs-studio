@@ -8,8 +8,10 @@
  * binary links), which call each node's get_width / get_height callback.
  * The callbacks record which node answered, the axis and which nodes'
  * filter_mutex is held at that moment (an error-checking mutex, so a
- * trylock from the owning thread reports it held). The real sources are
- * covered by the Tier 2 tests that reach these exports. */
+ * trylock from the owning thread reports it held). The walk around a filter's
+ * callback is a recording stand-in for both sides, which reports a changed
+ * list as often as the case says; the real one is covered with real sources
+ * by the Tier 2 test test_source_size_filter_walk. */
 #define _NO_CRT_STDIO_INLINE
 #include <stdlib.h>
 #include <stdio.h>
@@ -24,15 +26,19 @@
 
 #define GET_SIZE_NODES 4
 #define GET_SIZE_FILTERS 3
-#define GET_SIZE_EVENTS 16
+#define GET_SIZE_EVENTS 24
+#define GET_SIZE_BEGIN 2
+#define GET_SIZE_END 3
 
 /* One call: width (which 0) or height (1) of node `source` (-1 for NULL).
  * Each node has a type, data or not, enabled or not, a filter parent and
- * target (-1 for NULL), a filter list and a width and height. */
+ * target (-1 for NULL), a filter list and a width and height. The first
+ * `changes` walks report that the list has changed. */
 struct get_size_case {
 	uint8_t which;
 	int8_t source;
 	uint8_t noise;
+	uint8_t changes;
 	int32_t type[GET_SIZE_NODES];
 	bool data[GET_SIZE_NODES];
 	bool enabled[GET_SIZE_NODES];
@@ -43,8 +49,9 @@ struct get_size_case {
 	uint32_t size[GET_SIZE_NODES][2];
 };
 
-/* What one side did: its callback events in order, three words each (node,
- * axis, mask of nodes whose filter_mutex was held), what it returned, its
+/* What one side did: its events in order, three words each (node, axis of a
+ * callback or GET_SIZE_BEGIN or GET_SIZE_END of a walk, mask of nodes whose
+ * filter_mutex was held), what it returned, its
  * log lines (count, level of the last, the last), and whether every
  * filter_mutex was free afterwards. */
 struct get_size_result {
@@ -67,6 +74,8 @@ struct get_size_fixture {
 	struct get_size_data data[GET_SIZE_NODES];
 	obs_source_t *lists[GET_SIZE_NODES][GET_SIZE_FILTERS];
 	struct get_size_result *out;
+	uint8_t changes;
+	bool walk_ok;
 };
 
 static _Thread_local struct get_size_fixture *get_size_current;
@@ -84,17 +93,39 @@ static uint64_t get_size_held(void)
 	return mask;
 }
 
-static uint32_t get_size_answer(void *data, uint64_t axis)
+static void get_size_event(uint64_t node, uint64_t what)
 {
-	struct get_size_data *d = data;
 	struct get_size_result *out = get_size_current->out;
 	if (out->events < GET_SIZE_EVENTS) {
-		out->trace[3 * out->events] = d->index;
-		out->trace[3 * out->events + 1] = axis;
+		out->trace[3 * out->events] = node;
+		out->trace[3 * out->events + 1] = what;
 		out->trace[3 * out->events + 2] = get_size_held();
 	}
 	out->events++;
+}
+
+static uint32_t get_size_answer(void *data, uint64_t axis)
+{
+	struct get_size_data *d = data;
+	get_size_event(d->index, axis);
 	return d->size[axis];
+}
+
+struct obs_source_filter_walk obs_source_filter_walk_begin(obs_source_t *source)
+{
+	get_size_event((uint64_t)(source - get_size_current->nodes), GET_SIZE_BEGIN);
+	return (struct obs_source_filter_walk){source, source, 7};
+}
+
+bool obs_source_filter_walk_end(obs_source_t *source, struct obs_source_filter_walk walk)
+{
+	struct get_size_fixture *f = get_size_current;
+	get_size_event((uint64_t)(source - f->nodes), GET_SIZE_END);
+	f->walk_ok = f->walk_ok && walk.ref == source && walk.first == source && walk.changes == 7;
+	if (!f->changes)
+		return false;
+	f->changes--;
+	return true;
 }
 
 static uint32_t get_size_width(void *data)
@@ -151,6 +182,8 @@ bool oracle_source_get_size_run(get_size_fn width, get_size_fn height, get_size_
 	memset(out, 0, sizeof(*out));
 	out->log_level = -1;
 	f->out = out;
+	f->changes = c->changes;
+	f->walk_ok = true;
 	get_size_current = f;
 
 	pthread_mutexattr_t attr;
@@ -192,8 +225,9 @@ bool oracle_source_get_size_run(get_size_fn width, get_size_fn height, get_size_
 		obs_source_t *n = &f->nodes[i];
 		valid = obs_source_get_size_has_data(n) == c->data[i] &&
 			obs_source_get_size_type(n) == (int)n->info.type &&
-			obs_source_get_size_has_filters(n) == (n->filters.num != 0) &&
-			(n->filters.num == 0 || obs_source_get_size_first_filter(n) == n->filters.array[0]);
+			obs_source_get_size_filter_count(n) == n->filters.num;
+		for (size_t k = 0; valid && k < n->filters.num; k++)
+			valid = obs_source_get_size_filter(n, k) == n->filters.array[k];
 		obs_source_get_size_lock(n);
 		valid = valid && get_size_held() == (uint64_t)1 << i;
 		obs_source_get_size_unlock(n);
@@ -209,6 +243,7 @@ bool oracle_source_get_size_run(get_size_fn width, get_size_fn height, get_size_
 		out->returned = c->which == 0 ? width(source) : height(source);
 		set(old_handler, old_param);
 		out->unlocked = get_size_held() == 0;
+		valid = f->walk_ok;
 	}
 	get_size_current = NULL;
 

@@ -4,7 +4,8 @@
 //! source_get_size.c): the production field and lock adapters,
 //! `obs_source_size_entry()` and `obs_source_base_width()` / `_height()`,
 //! whose size callbacks record which node answered, on which axis, and which
-//! nodes' `filter_mutex` was held. Compares those events in order, the
+//! nodes' `filter_mutex` was held, and whose filter walks a stand-in records
+//! and reports as changed. Compares those events in order, the
 //! result, the log lines and whether every mutex was free afterwards.
 //!
 //! Excluded input: a NULL entry in a filter list, which
@@ -13,7 +14,7 @@
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr::NonNull;
 use obs_source::ffi::source_get_size::{
-    Libobs, get_with, obs_source_get_height, obs_source_get_width,
+    Libobs, Walk, get_with, obs_source_get_height, obs_source_get_width,
 };
 use obs_source::get_size::{self, Axis, HEIGHT_FUNCTION, WIDTH_FUNCTION};
 use obs_source::size_route::{TYPE_FILTER, TYPE_TRANSITION};
@@ -22,7 +23,10 @@ use proptest::prelude::*;
 
 const NODES: usize = 4;
 const FILTERS: usize = 3;
-const EVENTS: usize = 16;
+const EVENTS: usize = 24;
+/// The events of a walk, in place of an axis.
+const BEGIN: u64 = 2;
+const END: u64 = 3;
 const INPUT: i32 = 0;
 const SCENE: i32 = 3;
 
@@ -32,6 +36,7 @@ struct Case {
     which: u8,
     source: i8,
     noise: u8,
+    changes: u8,
     kind: [i32; NODES],
     data: [bool; NODES],
     enabled: [bool; NODES],
@@ -177,12 +182,15 @@ enum Change {
     SilentNull,
     SwapNullName,
     SwapAxis,
+    KeepChanged,
+    NeverSkip,
 }
 
 struct Mutant(Change);
 
 impl get_size::Libobs for Mutant {
     type Source = NonNull<c_void>;
+    type Walk = Walk;
 
     fn log_null(&mut self, function: &'static CStr) {
         match self.0 {
@@ -214,11 +222,27 @@ impl get_size::Libobs for Mutant {
             Libobs.unlock_filters(source);
         }
     }
-    fn has_filters(&mut self, source: Self::Source) -> bool {
-        !matches!(self.0, Change::IgnoreFilters) && Libobs.has_filters(source)
+    fn filter_count(&mut self, source: Self::Source) -> usize {
+        match self.0 {
+            Change::IgnoreFilters => 0,
+            _ => Libobs.filter_count(source),
+        }
     }
-    fn first_filter(&mut self, source: Self::Source) -> Option<Self::Source> {
-        Libobs.first_filter(source)
+    fn filter(&mut self, source: Self::Source, index: usize) -> Option<Self::Source> {
+        // Every query looks like the first one: the filter asked last is
+        // never left out.
+        let index = if matches!(self.0, Change::NeverSkip) {
+            0
+        } else {
+            index
+        };
+        Libobs.filter(source, index)
+    }
+    fn begin_walk(&mut self, source: Self::Source) -> Walk {
+        Libobs.begin_walk(source)
+    }
+    fn end_walk(&mut self, source: Self::Source, walk: Walk) -> bool {
+        Libobs.end_walk(source, walk) && !matches!(self.0, Change::KeepChanged)
     }
     fn base_size(&mut self, source: Self::Source, axis: Axis) -> u32 {
         let axis = match (self.0, axis) {
@@ -251,6 +275,8 @@ mutant!(width_ignore, height_ignore, Change::IgnoreFilters);
 mutant!(width_silent, height_silent, Change::SilentNull);
 mutant!(width_swap_name, height_swap_name, Change::SwapNullName);
 mutant!(width_swap_axis, height_swap_axis, Change::SwapAxis);
+mutant!(width_keep, height_keep, Change::KeepChanged);
+mutant!(width_never_skip, height_never_skip, Change::NeverSkip);
 
 const FILTER_LISTS: [&[i8]; 5] = [&[], &[1], &[2], &[2, 1], &[1, 2, 3]];
 
@@ -268,7 +294,10 @@ fn grid() -> impl Iterator<Item = Case> {
                                 c.enabled[0] = enabled;
                                 c.enabled[1] = enabled;
                                 c.filter_parent[0] = parent;
-                                cases.push(c);
+                                for changes in [0, 1, 4, 5] {
+                                    c.changes = changes;
+                                    cases.push(c);
+                                }
                             }
                         }
                     }
@@ -295,10 +324,32 @@ fn pinned() {
     let plain = check(&case(0, 0, INPUT, &[]));
     assert_eq!((plain.returned, plain.log_count), (100, 0));
     assert!(plain.unlocked);
-    assert_eq!(plain.events(), [[0, 0, 0b0001]]);
+    // The plugin is asked without the lock (#7921).
+    assert_eq!(plain.events(), [[0, 0, 0]]);
     let filtered = check(&case(1, 0, SCENE, &[2, 1]));
     assert_eq!(filtered.returned, 202);
-    assert_eq!(filtered.events(), [[2, 1, 0b0001]]);
+    let query = |node| [[0, BEGIN, 0b0001], [node, 1, 0], [0, END, 0]];
+    assert_eq!(filtered.events(), query(2));
+    // A changed list is asked again, and the fifth time without the filter
+    // asked last.
+    let mut changing = case(1, 0, SCENE, &[2, 1]);
+    changing.changes = 1;
+    let changed = check(&changing);
+    assert_eq!(changed.returned, 202);
+    assert_eq!(changed.events(), [query(2), query(2)].concat());
+    changing.changes = 5;
+    let changed = check(&changing);
+    assert_eq!(changed.returned, 201);
+    assert_eq!(
+        changed.events(),
+        [query(2), query(2), query(2), query(2), query(1)].concat()
+    );
+    let mut alone = case(1, 0, SCENE, &[2]);
+    alone.changes = 5;
+    let alone = check(&alone);
+    assert_eq!(alone.returned, 200);
+    assert_eq!(alone.events().len(), 4 * 3 + 1);
+    assert_eq!(alone.events().last(), Some(&[0, 1, 0]));
     let filter = check(&case(0, 1, INPUT, &[1]));
     assert_eq!(filter.returned, 101);
     assert_eq!(filter.events(), [[1, 0, 0]]);
@@ -323,16 +374,18 @@ fn grid_and_mutants() {
         assert!(out.unlocked);
         count += 1;
     }
-    assert_eq!(count, 2 * 4 * 5 * FILTER_LISTS.len() * 2 * 2 * 2);
+    assert_eq!(count, 2 * 4 * 5 * FILTER_LISTS.len() * 2 * 2 * 2 * 4);
 
     // Each mutant disagrees with the original somewhere on the grid.
-    let mutants: [(&str, Get, Get); 6] = [
+    let mutants: [(&str, Get, Get); 8] = [
         ("no lock", width_no_lock, height_no_lock),
         ("filter as input", width_filter_input, height_filter_input),
         ("filters ignored", width_ignore, height_ignore),
         ("silent NULL", width_silent, height_silent),
         ("NULL names swapped", width_swap_name, height_swap_name),
         ("axes swapped", width_swap_axis, height_swap_axis),
+        ("changes ignored", width_keep, height_keep),
+        ("last filter kept", width_never_skip, height_never_skip),
     ];
     for (name, width, height) in mutants {
         assert!(
@@ -351,16 +404,17 @@ fn random_cases() {
     runner
         .run(
             &(
-                (0u8..2, -1i8..4, any::<u8>()),
+                (0u8..2, -1i8..4, any::<u8>(), 0u8..7),
                 proptest::array::uniform4(-1i32..5),
                 proptest::array::uniform4(any::<bool>()),
                 proptest::array::uniform4(any::<bool>()),
                 proptest::collection::vec(0i8..4, 0..=FILTERS),
                 proptest::array::uniform4(any::<[u32; 2]>()),
             ),
-            |((which, source, noise), kind, data, enabled, filters, size)| {
+            |((which, source, noise, changes), kind, data, enabled, filters, size)| {
                 let mut c = case(which, source, INPUT, &filters);
                 c.noise = noise;
+                c.changes = changes;
                 c.data = data;
                 c.enabled = enabled;
                 c.size = size;

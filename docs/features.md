@@ -3876,6 +3876,11 @@ area.
   [obs-rust/obs-browser#13](https://github.com/obs-rust/obs-browser/pull/13), upstream
   [obsproject/obs-studio#14088](https://github.com/obsproject/obs-studio/issues/14088),
   [obsproject/obs-browser#554](https://github.com/obsproject/obs-browser/pull/554).
+- OBS no longer freezes when a script uses the graphics card while OBS asks
+  one of its sources or filters for its size. The size question held a lock
+  that the graphics thread waited for, while the script waited for the
+  graphics thread. *All*, pending merge. Issue
+  [#7921](https://github.com/obs-rust/obs-studio/issues/7921).
 - With a YouTube account connected, OBS no longer freezes (often seconds
   after launch, or while logging in) when the YouTube Live Control Panel
   dock navigates: the dock reacts to the new address after the browser has

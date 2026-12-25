@@ -26,7 +26,7 @@ use crate::source_filter_chain::{Target, target_of};
 /// the order it asks.
 pub trait FilterTargets {
     /// A filter handle.
-    type Filter: Copy;
+    type Filter: Copy + PartialEq;
     /// `filters.num`, read now.
     fn count(&self) -> usize;
     /// `filters.array[index]`, read now; `index` is below a count just read.
@@ -35,20 +35,25 @@ pub trait FilterTargets {
     fn set_target(&self, filter: Self::Filter, target: Option<Self::Filter>);
 }
 
-/// `reorder_filter_targets()`: for each index from the first, while it is
-/// below the count (read again each step), the filter there targets the
-/// filter after it, or the source when it is the last. As the C does, the
-/// count is read twice a step and the next filter is read before the
-/// filter it is written to. No filters: nothing is read past the count or
-/// written.
+/// `reorder_filter_targets()`: each filter targets the filter after it, the
+/// last one the source. The count is read once. A size query follows the
+/// targets without the lock (#7921), so they are written from the last filter
+/// to the first: then no step makes a circle, and a query always gets to the
+/// source. A filter listed twice, as after a restore of two filters with one
+/// name, keeps the target of its last place.
 pub fn reorder_filter_targets<C: FilterTargets + ?Sized>(source: &C) {
-    let mut i: usize = 0;
-    while i < source.count() {
-        let target = match target_of(i, source.count()) {
+    let count = source.count();
+    let mut next = None;
+    for i in (0..count).rev() {
+        let filter = source.filter(i);
+        let target = match target_of(i, count) {
             Target::Source => None,
-            Target::Filter => Some(source.filter(i.wrapping_add(1))),
+            Target::Filter => next,
         };
-        source.set_target(source.filter(i), target);
-        i = i.wrapping_add(1);
+        let listed_later = (i.saturating_add(1)..count).any(|later| source.filter(later) == filter);
+        if !listed_later {
+            source.set_target(filter, target);
+        }
+        next = Some(filter);
     }
 }

@@ -1,4 +1,5 @@
 //! C ABI over borrowed relationship fields, without mirroring obs_source.
+use super::source_base_size::link;
 use crate::filter_relationship_getters;
 use core::ffi::{CStr, c_char, c_int, c_void};
 
@@ -33,7 +34,10 @@ pub unsafe extern "C" fn obs_filter_get_parent(filter: *const c_void) -> *mut c_
     // SAFETY: the adapter returns borrowed addresses or NULL fields only.
     let fields = unsafe { obs_source_filter_relationship_fields(filter) };
     // SAFETY: only the requested field is read, while the filter remains live.
-    filter_relationship_getters::parent(unsafe { fields.parent.as_ref() }.copied(), null_log)
+    filter_relationship_getters::parent(
+        (!fields.parent.is_null()).then(|| unsafe { link(fields.parent) }),
+        null_log,
+    )
 }
 
 /// # Safety
@@ -44,5 +48,8 @@ pub unsafe extern "C" fn obs_filter_get_target(filter: *const c_void) -> *mut c_
     // SAFETY: the adapter returns borrowed addresses or NULL fields only.
     let fields = unsafe { obs_source_filter_relationship_fields(filter) };
     // SAFETY: only the requested field is read, while the filter remains live.
-    filter_relationship_getters::target(unsafe { fields.target.as_ref() }.copied(), null_log)
+    filter_relationship_getters::target(
+        (!fields.target.is_null()).then(|| unsafe { link(fields.target) }),
+        null_log,
+    )
 }
