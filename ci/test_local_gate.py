@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -533,6 +534,51 @@ class CrossTargetsTest(unittest.TestCase):
             ("aarch64-pc-windows-msvc", "x86_64-apple-darwin", "aarch64-unknown-linux-gnu"),
         )
         self.assertIn("cross-release", local_gate.LANES)
+
+
+class SysrootQueryTest(unittest.TestCase):
+    """`soldr rustc --print sysroot` took up to 876 s with nothing in the log (#7823)."""
+
+    def query(self, script: str) -> tuple[bool, str]:
+        with tempfile.TemporaryDirectory() as directory:
+            soldr = Path(directory) / "soldr"
+            soldr.write_text(f"#!/bin/sh\n{script}\necho {directory}\n")
+            soldr.chmod(0o755)
+            library = Path(directory) / "lib/rustlib/some-target/lib"
+            library.mkdir(parents=True)
+            (library / "libcore-1.rlib").touch()
+            code = "import local_gate; print('installed', local_gate.target_std_installed('some-target'))"
+            started = time.monotonic()
+            done = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parent, text=True, timeout=20,
+                                  env={**os.environ, "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}"},
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=True)
+            return time.monotonic() - started < 15, done.stdout
+
+    def test_the_command_its_messages_and_its_time_reach_the_log(self):
+        _, output = self.query("echo waiting for a lock >&2")
+        self.assertIn("+ soldr rustc --print sysroot", output)
+        self.assertIn("waiting for a lock", output)
+        self.assertRegex(output, r"soldr rustc --print sysroot: \d+\.\d\d s")
+        self.assertIn("installed True", output)
+
+    def test_a_child_that_keeps_the_output_open_does_not_hold_the_query(self):
+        quick, output = self.query("sleep 16 2>/dev/null &")
+        self.assertTrue(quick)
+        self.assertIn("installed True", output)
+
+
+class CpuLimitTest(unittest.TestCase):
+    def test_the_cgroup_quota_lowers_the_cpu_count(self):
+        with tempfile.TemporaryDirectory() as directory:
+            quota = Path(directory) / "cpu.max"
+            for text, expected in (("max 100000\n", 80), ("400000 100000\n", 4), ("1600000 100000\n", 16),
+                                   ("50000 100000\n", 1), ("junk\n", 80), (None, 80)):
+                quota.unlink(missing_ok=True)
+                if text is not None:
+                    quota.write_text(text)
+                with self.subTest(text=text), mock.patch.object(local_gate, "CGROUP_CPU_MAX", quota), \
+                        mock.patch.object(local_gate.os, "process_cpu_count", create=True, return_value=80):
+                    self.assertEqual(local_gate.cpu_limit(), expected)
 
 
 class ClientLanesTest(unittest.TestCase):
