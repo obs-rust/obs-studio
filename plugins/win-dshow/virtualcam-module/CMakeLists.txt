@@ -136,12 +136,13 @@ endif()
 
 target_sources(obs-virtualcam-module PRIVATE cmake/windows/${_OUTPUT_NAME}.def)
 
-configure_file(virtualcam-install.bat.in virtualcam-install.bat)
+# cmd.exe can miss a goto label in a file with LF line ends, which a Linux checkout has.
+configure_file(virtualcam-install.bat.in virtualcam-install.bat NEWLINE_STYLE CRLF)
 target_add_resource(obs-virtualcam-module "${CMAKE_CURRENT_BINARY_DIR}/virtualcam-install.bat"
                     "${OBS_PLUGIN_DESTINATION}/win-dshow/data"
 )
 
-configure_file(virtualcam-uninstall.bat.in virtualcam-uninstall.bat)
+configure_file(virtualcam-uninstall.bat.in virtualcam-uninstall.bat NEWLINE_STYLE CRLF)
 target_add_resource(obs-virtualcam-module "${CMAKE_CURRENT_BINARY_DIR}/virtualcam-uninstall.bat"
                     "${OBS_PLUGIN_DESTINATION}/win-dshow/data"
 )

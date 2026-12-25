@@ -54,6 +54,11 @@ class CrossSourcesTest(unittest.TestCase):
         # An unused function in a header these groups share broke the native Windows app unseen (#7923).
         groups = set((ROOT / "shared/media-playback/build").glob("*+.h.c"))
         self.assertEqual({path for target, path in cross_sources() if target == "media-playback-cross"}, groups)
+        # From a precompiled header clang would not report it.
+        self.assertIn(
+            "set_target_properties(media-playback-cross PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)",
+            CROSS.read_text(encoding="utf-8"),
+        )
 
 
 if __name__ == "__main__":
