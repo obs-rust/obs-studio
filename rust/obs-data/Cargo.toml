@@ -38,6 +38,7 @@ obs-mcp = { path = "../obs-mcp" }
 base64 = { workspace = true, features = ["std", "simd-unsafe"] }
 flate2 = { workspace = true, features = ["rust_backend"] }
 serde_json = { workspace = true, features = ["std"] }
+obs-linux-pipewire = { path = "../obs-linux-pipewire" }
 obs-missing-files = { path = "../obs-missing-files" }
 obs-mux-protocol = { path = "../obs-mux-protocol" }
 obs-output = { path = "../obs-output" }

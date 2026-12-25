@@ -633,6 +633,7 @@ dependencies = [
  "obs-graphics",
  "obs-happy-eyeballs",
  "obs-hotkey",
+ "obs-linux-pipewire",
  "obs-mcp",
  "obs-media-io",
  "obs-media-playback",
@@ -760,6 +761,10 @@ dependencies = [
  "obs-util",
  "proptest",
 ]
+
+[[package]]
+name = "obs-linux-pipewire"
+version = "0.1.0"
 
 [[package]]
 name = "obs-mcp"
