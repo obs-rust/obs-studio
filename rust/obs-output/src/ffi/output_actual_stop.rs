@@ -69,6 +69,10 @@ impl Output for Live {
     fn reset_stopping(&mut self) {
         // SAFETY: as in stopping().
         unsafe { obs_output_actual_stop_entry_reset_stopping(self.0) }
+        // SAFETY: as in stopping().
+        if let Some(answers) = unsafe { output_threads::answers(self.0) } {
+            answers.resets_event();
+        }
     }
     fn reconnecting(&mut self) -> bool {
         // SAFETY: as in stopping(); the adapter loads the atomic.

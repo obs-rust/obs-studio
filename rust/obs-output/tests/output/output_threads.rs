@@ -698,3 +698,60 @@ fn a_start_during_an_unanswered_stop_leaves_it_its_stop() {
         assert_eq!(answers.reconnect(|| (), || false), Reconnect::Begun);
     }
 }
+
+/// Until the stop settles, its own thread speaks for it and every other one for
+/// the capture that was started since.
+#[test]
+fn a_running_stop_and_a_new_start_keep_apart() {
+    let elsewhere = |answers: &Arc<Answers>, call: fn(&Answers) -> bool| {
+        let answers = Arc::clone(answers);
+        thread::spawn(move || call(&answers)).join().unwrap()
+    };
+    let begins = |answers: &Answers| {
+        answers.reconnect(|| (), || panic!("asked for the new capture")) == Reconnect::Begun
+    };
+
+    // The new capture ends on another thread, and that is not the old answer.
+    let answers = Arc::new(Answers::default());
+    answers.ask(false);
+    assert!(elsewhere(&answers, |a| {
+        a.started();
+        a.by_plugin()
+    }));
+    assert!(elsewhere(&answers, begins));
+    // The plugin's late answer inside its stop is.
+    assert!(answers.by_plugin());
+    assert!(!answers.settle(true, || panic!("asked for the new capture")));
+
+    // The plugin drops the connection inside its stop.
+    let answers = Arc::new(Answers::default());
+    answers.ask(false);
+    elsewhere(&answers, |a| {
+        a.started();
+        true
+    });
+    assert!(!begins(&answers));
+    assert!(answers.settle(false, || panic!("asked for the new capture")));
+    assert!(begins(&answers));
+
+    // A handler of the stop starts the output, on the stop's thread.
+    let answers = Arc::new(Answers::default());
+    answers.ask(false);
+    assert!(answers.by_plugin());
+    answers.started();
+    assert!(begins(&answers));
+    assert!(!answers.settle(true, || panic!("asked for the new capture")));
+}
+
+/// A start that came before the stop reset the event is stopped as well: one
+/// "stop" for both, from the end thread while the capture ends.
+#[test]
+fn a_start_before_the_event_is_reset_is_stopped_too() {
+    let answers = Answers::default();
+    answers.ask(false);
+    answers.started();
+    answers.resets_event();
+    assert!(!answers.settle(true, || true));
+    assert!(answers.take_owed());
+    assert!(!answers.by_plugin());
+}

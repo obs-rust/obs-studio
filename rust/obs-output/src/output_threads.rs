@@ -30,7 +30,7 @@
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::thread::{self, JoinHandle};
+use std::thread::{self, JoinHandle, ThreadId};
 
 use obs_util::ffi::tsan;
 use obs_util::platform::{CLong, CLongAtomic};
@@ -249,6 +249,10 @@ impl<T> Drop for EndStart<T> {
 /// reconnect sees the stop. It then has the same "stop" to send, and leaves it
 /// to a stop that still runs.
 ///
+/// A start waits for the stopping event and not for the stop, which may still
+/// be inside the plugin. The record then stays that stop's until it settles;
+/// everyone else sees an output with no stop.
+///
 /// Each function is one step under the lock, which is not held while a signal
 /// is sent.
 #[derive(Default)]
@@ -260,8 +264,12 @@ pub struct Answers {
 #[derive(Default)]
 struct LastStop {
     answer: Answer,
-    /// It is between [`Answers::ask`] and [`Answers::settle`].
-    running: bool,
+    /// The thread it is on between [`Answers::ask`] and [`Answers::settle`].
+    running: Option<ThreadId>,
+    /// The output was started again meanwhile.
+    restarted: bool,
+    /// By the stop's own thread.
+    handed_on: bool,
     /// A reconnect was given up for it while it ran.
     dropped: bool,
 }
@@ -291,15 +299,22 @@ pub enum Reconnect {
 }
 
 impl LastStop {
+    /// No stop concerns the calling thread's end of a capture: none came, or
+    /// the output was started since and only the stop's own thread is still at
+    /// it.
+    fn over(&self) -> bool {
+        self.answer == Answer::None
+            || (self.restarted && (self.handed_on || self.running != Some(thread::current().id())))
+    }
+
     fn settle(&mut self, ending: impl FnOnce() -> bool) -> bool {
         match self.answer {
-            // None: a start forgot this stop, which still has to end.
-            Answer::None | Answer::Asked | Answer::Owed => {
+            Answer::Asked | Answer::Owed => {
                 let owed = ending();
                 self.answer = if owed { Answer::Owed } else { Answer::ByLibobs };
                 !owed
             }
-            Answer::ByPlugin | Answer::ByLibobs => false,
+            Answer::None | Answer::ByPlugin | Answer::ByLibobs => false,
         }
     }
 }
@@ -314,9 +329,25 @@ impl Answers {
         result
     }
 
-    /// The output starts, not for a reconnect: the last stop is over.
+    /// The output starts, not for a reconnect: the last stop is over, or is
+    /// only to settle.
     pub fn started(&self) {
-        self.with_stop(|stop| stop.answer = Answer::None);
+        self.with_stop(|stop| {
+            if stop.running.is_none() {
+                stop.answer = Answer::None;
+                return;
+            }
+            stop.restarted = true;
+            // A handler of the stop started it: from here on, what this thread
+            // ends is the new capture.
+            stop.handed_on |= stop.running == Some(thread::current().id());
+        });
+    }
+
+    /// The running stop resets the stopping event. A start that came before
+    /// that is one it stops as well.
+    pub fn resets_event(&self) {
+        self.with_stop(|stop| stop.restarted = false);
     }
 
     /// A stop begins, before it looks for a reconnect; [`Self::settle`] ends
@@ -327,7 +358,9 @@ impl Answers {
             if !in_progress || stop.answer == Answer::None {
                 stop.answer = Answer::Asked;
             }
-            stop.running = true;
+            stop.running = Some(thread::current().id());
+            stop.restarted = false;
+            stop.handed_on = false;
             stop.dropped = false;
         });
     }
@@ -336,6 +369,7 @@ impl Answers {
     /// it sends one. False after libobs answered the stop.
     pub fn by_plugin(&self) -> bool {
         self.with_stop(|stop| match stop.answer {
+            _ if stop.over() => true,
             Answer::Asked | Answer::Owed => {
                 stop.answer = Answer::ByPlugin;
                 true
@@ -352,9 +386,16 @@ impl Answers {
     /// asks [`Self::take_owed`] after it changed that.
     pub fn settle(&self, was_reconnecting: bool, ending: impl FnOnce() -> bool) -> bool {
         self.with_stop(|stop| {
-            stop.running = false;
+            stop.running = None;
             let dropped = core::mem::take(&mut stop.dropped);
-            (was_reconnecting || dropped) && stop.settle(ending)
+            let restarted = core::mem::take(&mut stop.restarted);
+            // The start waited for the end of the capture that was stopped;
+            // what may be ending now is the new one.
+            let finish = (was_reconnecting || dropped) && stop.settle(|| !restarted && ending());
+            if restarted {
+                stop.answer = Answer::None;
+            }
+            finish
         })
     }
 
@@ -363,15 +404,15 @@ impl Answers {
     /// `ending` is as for [`Self::settle`].
     pub fn reconnect(&self, begin: impl FnOnce(), ending: impl FnOnce() -> bool) -> Reconnect {
         self.with_stop(|stop| {
-            if stop.answer == Answer::None {
+            if stop.over() {
                 begin();
                 return Reconnect::Begun;
             }
             // A running stop may still reset the stopping event, which has to
             // be signalled after that: it finishes this itself.
-            stop.dropped = stop.running;
+            stop.dropped = stop.running.is_some();
             Reconnect::Refused {
-                finish: !stop.running && stop.settle(ending),
+                finish: stop.running.is_none() && stop.settle(ending),
             }
         })
     }
