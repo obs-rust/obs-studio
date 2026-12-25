@@ -1,6 +1,6 @@
 //! Tier 1: the registry of one object type (#7702). Creation order, the name
 //! index and the neighbours a removal reports are checked against a plain list.
-use obs_core::context_registry::{Neighbours, Registry};
+use obs_core::context_registry::{Neighbours, Place, Registry};
 use proptest::prelude::*;
 
 fn filled(names: &[&str]) -> Registry<usize> {
@@ -148,6 +148,10 @@ proptest! {
                 }
             }
             prop_assert_eq!(all(&registry), list.iter().map(|e| e.0).collect::<Vec<_>>());
+            prop_assert_eq!(
+                oldest_first(&registry),
+                list.iter().rev().map(|e| e.0).collect::<Vec<_>>()
+            );
             for name in ["", "a", "b", "A"] {
                 let expected: Vec<_> =
                     list.iter().filter(|e| e.1 == Some(name)).map(|e| e.0).collect();
@@ -155,4 +159,36 @@ proptest! {
             }
         }
     }
+}
+
+fn oldest_first(registry: &Registry<usize>) -> Vec<usize> {
+    let mut place = Place::default();
+    std::iter::from_fn(|| {
+        let (at, handle) = registry.at(place)?;
+        place = at.past();
+        Some(handle)
+    })
+    .collect()
+}
+
+#[test]
+fn a_place_outlives_its_object() {
+    let mut registry = filled(&["a", "b", "c", "d"]);
+    assert_eq!(oldest_first(&registry), [0, 1, 2, 3]);
+    let (first, _) = registry.at(Place::default()).unwrap();
+    let (second, handle) = registry.at(first.past()).unwrap();
+    assert_eq!(handle, 1);
+    registry.remove(1);
+    assert_eq!(registry.at(second).map(|(_, h)| h), Some(2));
+    registry.remove(2);
+    registry.remove(3);
+    assert_eq!(registry.at(second), None);
+    registry.insert(1, Some(b"again"));
+    assert_eq!(
+        registry.at(second).map(|(_, h)| h),
+        Some(1),
+        "listed again: the newest"
+    );
+    assert_eq!(oldest_first(&registry), [0, 1]);
+    assert_eq!(oldest_first(&Registry::default()), [0; 0]);
 }
