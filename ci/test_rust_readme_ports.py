@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -481,6 +482,20 @@ class RealTreeTest(unittest.TestCase):
             lines[2:-1],
             sorted(rows, key=lambda item: (ports.c_source_path(item), item)),
         )
+
+    def test_every_rust_directory_without_a_manifest_is_excluded_from_the_workspace(self):
+        # Cargo expects a Cargo.toml in every directory its member glob matches.
+        workspace = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
+        excluded = {path.rstrip("/") for path in workspace.get("exclude", [])}
+        for pattern in workspace["members"]:
+            for directory in ROOT.glob(pattern):
+                if directory.is_dir() and not (directory / "Cargo.toml").is_file():
+                    relative = directory.relative_to(ROOT).as_posix()
+                    self.assertIn(
+                        relative,
+                        excluded,
+                        f"{relative} has no Cargo.toml; add it to the workspace exclude list",
+                    )
 
 
 class MergeTest(unittest.TestCase):

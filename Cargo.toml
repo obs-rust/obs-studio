@@ -1,6 +1,6 @@
 [workspace]
 members = ["rust/*"]
-exclude = ["rust/tools"]
+exclude = ["rust/tools", "rust/README.d"]
 resolver = "3"
 
 [workspace.package]
