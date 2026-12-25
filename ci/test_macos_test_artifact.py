@@ -415,14 +415,30 @@ class X86DarlingTest(unittest.TestCase):
             base = Path(temporary)
             root = base / "workspace"
             root.mkdir()
-            prefix = base / "darling-prefix"
-            returned = artifact.ensure_darling_prefix(root, prefix)
-            self.assertEqual(returned, prefix)
-            link = prefix / root.resolve().relative_to("/")
-            self.assertTrue(link.is_symlink())
-            self.assertEqual(Path(os.readlink(link)), Path("/Volumes/SystemRoot") / root.resolve().relative_to("/"))
-            # Idempotent on repeated calls.
-            artifact.ensure_darling_prefix(root, prefix)
+            prefix = base / "darling-home" / ".darling"
+            calls: list[tuple[list[str], dict[str, str], bool]] = []
+
+            def fake_run(cmd, *, env, check):
+                calls.append((cmd, env, prefix.exists()))
+                prefix.mkdir(parents=True, exist_ok=True)
+                (prefix / ".darling-prefix").write_text("initialized\n", encoding="utf-8")
+
+            with mock.patch.object(artifact.shutil, "which", return_value="/usr/bin/darling"), \
+                 mock.patch.object(artifact.subprocess, "run", side_effect=fake_run):
+                returned = artifact.ensure_darling_prefix(root, prefix)
+                self.assertEqual(returned, prefix)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0][0], ["darling", "shell", "true"])
+                self.assertEqual(calls[0][1]["HOME"], str(prefix.parent))
+                self.assertEqual(calls[0][1]["DPREFIX"], str(prefix))
+                self.assertEqual(calls[0][1]["DARLINGPREFIX"], str(prefix))
+                self.assertFalse(calls[0][2])  # prefix must not be populated before darling initializes it
+                link = prefix / root.resolve().relative_to("/")
+                self.assertTrue(link.is_symlink())
+                self.assertEqual(Path(os.readlink(link)), Path("/Volumes/SystemRoot") / root.resolve().relative_to("/"))
+                # Idempotent on repeated calls: already initialized, no second bootstrap.
+                artifact.ensure_darling_prefix(root, prefix)
+                self.assertEqual(len(calls), 1)
 
     def test_shard_test_names_groups_by_prefix_and_bounds_shard_size(self):
         names = [f"alpha::case_{i}" for i in range(7)] + [f"beta::case_{i}" for i in range(4)] + ["gamma::only"]
