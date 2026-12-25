@@ -174,6 +174,24 @@ class AppBuildTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertNotIn(command, startup)
 
+    def test_unsigned_arm64_dmg_is_made_on_linux_and_only_checked_on_macos(self):
+        package = "fromJSON(needs.check-event.outputs.package)"
+        steps = jobs()["macos-build"].split("    steps:", 1)[1]
+        for name, texts in (
+            ("Package arm64 DMG on Linux", ("ci/macos_dmg.py --arch arm64", "OBS-Studio-Rust-arm64.app.tar.gz")),
+            ("Upload arm64 DMG", ("name: obs-studio-macos-arm64-${{ needs.check-event.outputs.commitHash }}\n",
+                                  "if-no-files-found: error")),
+        ):
+            step = steps.split(f"- name: {name}", 1)[1].split("\n      - ", 1)[0]
+            for text in ("matrix.target == 'arm64'", package, *texts):
+                self.assertIn(text, step)
+        startup = jobs()["macos-app-startup"]
+        self.assertEqual(startup.count(f"        if: {package}\n"), 2)
+        self.assertIn("ci/macos_dmg_check.py --dmg", startup)
+        self.assertIn('--app "${APP_DIR:-$RUNNER_TEMP/macos-app}/OBS-Studio-Rust.app"', startup)
+        self.assertLess(startup.index("ci/macos_dmg_check.py"), startup.index("test/packaged-startup.py"))
+        self.assertNotIn("ci/macos_dmg.py", startup)
+
     def test_macos_native_cache_plumbing_is_gone(self):
         text = (ROOT / ".github/workflows/build-project.yaml").read_text()
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -237,10 +255,16 @@ class ReleaseSignTest(unittest.TestCase):
                 gate = re.split(r"\n        (?:run|with|env):", block)[0]
                 self.assertIn("matrix.target == 'x86_64'", gate, block[:60])
 
-    def test_forks_get_an_ad_hoc_tarball_instead(self):
-        build = release_jobs()["build"]
-        self.assertIn("needs.check.outputs.macos_sign != 'true'", build)
-        self.assertIn(".tar.xz", build)
+    def test_only_forks_get_the_linux_made_dmg(self):
+        release = release_jobs()
+        step = release["build"].split("- name: Package the ad-hoc macOS app for a fork", 1)[1].split("\n      - ", 1)[0]
+        self.assertIn("needs.check.outputs.macos_sign != 'true'", step)
+        self.assertIn("ci/macos_dmg.py --arch arm64 --version", step)
+        self.assertIn("OBS-Studio-Rust-$VERSION-macos-arm64.dmg", step)  # the name macos_dmg_startup.py mounts
+        self.assertNotIn(".tar.xz", step)
+        # #7104, decision 2: the signed DMG is hdiutil's, made by the signing job.
+        self.assertEqual([name for name, body in release.items() if "ci/macos_dmg.py" in body], ["build"])
+        self.assertIn("ci/macos_sign.py dmg", release["macos_sign"])
 
     def test_release_and_feed_need_the_signing_job(self):
         jobs_ = release_jobs()
