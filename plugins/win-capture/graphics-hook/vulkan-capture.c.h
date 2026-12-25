@@ -1203,6 +1203,17 @@ static VkResult VKAPI_CALL OBS_QueuePresentKHR(VkQueue queue, const VkPresentInf
 /* ======================================================================== */
 /* setup hooks                                                              */
 
+/* Vulkan passes some structures as const that a layer has to change: the
+ * loader's own chain link, and the image usage flags. */
+static inline void *vk_mutable(const void *ptr)
+{
+	union {
+		const void *in;
+		void *out;
+	} u = {ptr};
+	return u.out;
+}
+
 static inline bool is_inst_link_info(VkLayerInstanceCreateInfo *lici)
 {
 	return lici->sType == VK_STRUCTURE_TYPE_LOADER_INSTANCE_CREATE_INFO && lici->function == VK_LAYER_LINK_INFO;
@@ -1216,9 +1227,9 @@ static VkResult VKAPI_CALL OBS_CreateInstance(const VkInstanceCreateInfo *cinfo,
 	/* -------------------------------------------------------- */
 	/* step through chain until we get to the link info         */
 
-	VkLayerInstanceCreateInfo *lici = (void *)info.pNext;
+	VkLayerInstanceCreateInfo *lici = vk_mutable(info.pNext);
 	while (lici && !is_inst_link_info(lici)) {
-		lici = (VkLayerInstanceCreateInfo *)lici->pNext;
+		lici = vk_mutable(lici->pNext);
 	}
 
 	if (lici == NULL) {
@@ -1373,13 +1384,13 @@ static VkResult VKAPI_CALL OBS_CreateDevice(VkPhysicalDevice phy_device, const V
 
 	VkResult ret = VK_ERROR_INITIALIZATION_FAILED;
 
-	VkLayerDeviceCreateInfo *ldci = (void *)info->pNext;
+	VkLayerDeviceCreateInfo *ldci = vk_mutable(info->pNext);
 
 	/* -------------------------------------------------------- */
 	/* step through chain until we get to the link info         */
 
 	while (ldci && !is_device_link_info(ldci)) {
-		ldci = (VkLayerDeviceCreateInfo *)ldci->pNext;
+		ldci = vk_mutable(ldci->pNext);
 	}
 
 	if (!ldci) {
@@ -1684,7 +1695,8 @@ static VkResult VKAPI_CALL OBS_CreateImageView(VkDevice device, const VkImageVie
 			VkBaseInStructure baseIn;
 			memcpy(&baseIn, pCurrent, sizeof(baseIn));
 			if (baseIn.sType == VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO) {
-				((VkImageViewUsageCreateInfo *)pCurrent)->usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+				((VkImageViewUsageCreateInfo *)vk_mutable(pCurrent))->usage |=
+					VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 				break;
 			}
 
@@ -1730,7 +1742,7 @@ generate_framebuffer_variants(PFN_vkCreateFramebuffer func, VkDevice device, con
 			if (usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) {
 				pPreviousUsage[colorIndex] = usage;
 				if (colorMask & (1 << colorIndex)) {
-					((VkFramebufferAttachmentImageInfo *)pInfo)->usage |=
+					((VkFramebufferAttachmentImageInfo *)vk_mutable(pInfo))->usage |=
 						VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 				}
 
@@ -1752,7 +1764,8 @@ generate_framebuffer_variants(PFN_vkCreateFramebuffer func, VkDevice device, con
 				&pAttachmentsCreateInfo->pAttachmentImageInfos[infoIndex];
 			if (pInfo->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) {
 				if (colorMask & (1 << colorIndex)) {
-					((VkFramebufferAttachmentImageInfo *)pInfo)->usage = pPreviousUsage[colorIndex];
+					((VkFramebufferAttachmentImageInfo *)vk_mutable(pInfo))->usage =
+						pPreviousUsage[colorIndex];
 				}
 
 				++colorIndex;

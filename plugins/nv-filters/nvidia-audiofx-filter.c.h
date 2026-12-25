@@ -85,7 +85,7 @@ struct nvidia_audio_data {
 	unsigned int num_samples_per_frame, num_channels;
 	char *model;
 	bool nvafx_initialized;
-	const char *fx;
+	char *fx;
 	char *sdk_path;
 
 	/* Resampler */
@@ -152,7 +152,7 @@ static void nvidia_audio_destroy(void *data)
 	}
 	bfree(ng->model);
 	bfree(ng->sdk_path);
-	bfree((void *)ng->fx);
+	bfree(ng->fx);
 	if (ng->nvidia_sdk_dir_found) {
 		pthread_join(ng->nvafx_thread, NULL);
 		pthread_mutex_unlock(&ng->nvafx_mutex);
@@ -501,7 +501,7 @@ static void nvidia_audio_update(void *data, obs_data_t *s)
 		/* swapping to a new FX requires a reinitialization */
 		if ((strcmp(ng->fx, method) != 0)) {
 			pthread_mutex_lock(&ng->nvafx_mutex);
-			bfree((void *)ng->fx);
+			bfree(ng->fx);
 			ng->fx = bstrdup(method);
 			ng->intensity_ratio = intensity;
 			ng->vad = vad;
@@ -628,7 +628,7 @@ static inline void process_fx(struct nvidia_audio_data *ng)
 		uint32_t out_frames;
 		uint64_t ts_offset;
 		audio_resampler_resample(ng->nvafx_resampler, (uint8_t **)output, &out_frames, &ts_offset,
-					 (const uint8_t **)ng->copy_buffers, (uint32_t)ng->frames);
+					 (const uint8_t *const *)ng->copy_buffers, (uint32_t)ng->frames);
 
 		for (size_t i = 0; i < ng->channels; i++) {
 			for (ssize_t j = 0, k = (ssize_t)out_frames - NVAFX_FRAME_SIZE; j < NVAFX_FRAME_SIZE;
@@ -653,9 +653,9 @@ static inline void process_fx(struct nvidia_audio_data *ng)
 	if (ng->reinit_done) {
 		pthread_mutex_lock(&ng->nvafx_mutex);
 		for (size_t i = 0; i < runs; i++) {
-			NvAFX_Status err = NvAFX_Run(ng->handle[i], &ng->nvafx_segment_buffers[i],
-						     &ng->nvafx_segment_buffers[i], ng->num_samples_per_frame,
-						     ng->num_channels);
+			const float *input = ng->nvafx_segment_buffers[i];
+			NvAFX_Status err = NvAFX_Run(ng->handle[i], &input, &ng->nvafx_segment_buffers[i],
+						     ng->num_samples_per_frame, ng->num_channels);
 			if (err != NVAFX_STATUS_SUCCESS) {
 				if (err == NVAFX_STATUS_FAILED) {
 					do_log(LOG_DEBUG,
@@ -679,7 +679,7 @@ static inline void process_fx(struct nvidia_audio_data *ng)
 		uint32_t out_frames;
 		uint64_t ts_offset;
 		audio_resampler_resample(ng->nvafx_resampler_back, (uint8_t **)output, &out_frames, &ts_offset,
-					 (const uint8_t **)ng->nvafx_segment_buffers, NVAFX_FRAME_SIZE);
+					 (const uint8_t *const *)ng->nvafx_segment_buffers, NVAFX_FRAME_SIZE);
 
 		for (size_t i = 0; i < ng->channels; i++) {
 			/* Both counts fit ssize_t: uint32_t output and a 10 ms input block. */

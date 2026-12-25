@@ -32,7 +32,7 @@ static bool has_elevation(void)
 	return elevated;
 }
 
-static bool add_aap_perms(const wchar_t *dir)
+static bool add_aap_perms(wchar_t *dir)
 {
 	PSECURITY_DESCRIPTOR sd = NULL;
 	PSID aap_sid = NULL;
@@ -72,8 +72,8 @@ static bool add_aap_perms(const wchar_t *dir)
 		goto fail;
 	}
 
-	if (SetNamedSecurityInfoW((wchar_t *)dir, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, new_dacl2,
-				  NULL) != ERROR_SUCCESS) {
+	if (SetNamedSecurityInfoW(dir, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, new_dacl2, NULL) !=
+	    ERROR_SUCCESS) {
 		goto fail;
 	}
 
