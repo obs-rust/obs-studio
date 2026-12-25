@@ -32,6 +32,24 @@ unsafe extern "C" {
         slope: f32,
         output_gain: f32,
     );
+    fn oracle_compressor_analyze(
+        data: *mut *mut u8,
+        channels: usize,
+        frames: u32,
+        attack_gain: f32,
+        release_gain: f32,
+        envelope: *mut f32,
+        envelope_buf: *mut f32,
+    ) -> f32;
+    fn oracle_compressor_compress(
+        data: *mut *mut u8,
+        channels: usize,
+        frames: u32,
+        envelope_buf: *mut f32,
+        threshold: f32,
+        slope: f32,
+        output_gain: f32,
+    );
     fn oracle_noise_gate_filter_audio(
         data: *mut *mut u8,
         channels: usize,
@@ -238,6 +256,77 @@ proptest! {
                 threshold, slope, output_gain,
             );
             oracle_limiter_compress(
+                pointers(&mut original).as_mut_ptr(), channels, count, envelope.as_mut_ptr(),
+                threshold, slope, output_gain,
+            );
+        }
+        prop_assert_eq!(plane_bits(&rust), plane_bits(&original));
+    }
+}
+
+// The compressor runs the limiter's two steps with a slope of its own, and 0
+// for a ratio of 1.
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    /// The state goes from one buffer to the next, as in the filter. The C
+    /// reads before its buffer with no frames, and its callback returns
+    /// before that, so there is at least one.
+    #[test]
+    fn compressor_analyze_matches_oracle(
+        buffers in prop::collection::vec((planes(LIMITER_FRAMES), 1..=LIMITER_FRAMES), 1..4),
+        channels in 0usize..=MAX_AV_PLANES,
+        attack in coefficient(),
+        release in coefficient(),
+        initial in prop_oneof![4 => 0.0f32..1.5, 1 => sample()],
+    ) {
+        let (mut rust_env, mut original_env) = (initial, initial);
+        for (mut planes, frames) in buffers {
+            let mut data = pointers(&mut planes);
+            let count = u32::try_from(frames).expect("small frame count");
+            let mut rust_buf = vec![3.0f32; frames];
+            let mut original_buf = vec![3.0f32; frames];
+            // SAFETY: planes and envelope buffers own at least `frames` floats.
+            let (rust_max, original_max) = unsafe {
+                (
+                    obs_filters_limiter_analyze(
+                        data.as_ptr(), channels, count, attack, release,
+                        &raw mut rust_env, rust_buf.as_mut_ptr(),
+                    ),
+                    oracle_compressor_analyze(
+                        data.as_mut_ptr(), channels, count, attack, release,
+                        &raw mut original_env, original_buf.as_mut_ptr(),
+                    ),
+                )
+            };
+            prop_assert_eq!(canonical_bits(rust_max), canonical_bits(original_max));
+            prop_assert_eq!(canonical_bits(rust_env), canonical_bits(original_env));
+            prop_assert_eq!(bits(&rust_buf), bits(&original_buf));
+        }
+    }
+
+    #[test]
+    fn compressor_compress_matches_oracle(
+        planes in planes(LIMITER_FRAMES),
+        mut envelope in prop::collection::vec(
+            prop_oneof![8 => 0.0f32..2.0, 2 => Just(0.5f32), 1 => sample()],
+            LIMITER_FRAMES,
+        ),
+        frames in 0..=LIMITER_FRAMES,
+        channels in 0usize..=MAX_AV_PLANES,
+        threshold in prop_oneof![8 => -60.0f32..=0.0, 1 => sample()],
+        slope in prop_oneof![1 => Just(0.0f32), 4 => 0.0f32..1.0, 1 => sample()],
+        output_gain in multiple(),
+    ) {
+        let (mut rust, mut original) = (planes.clone(), planes);
+        let count = u32::try_from(frames).expect("small frame count");
+        // SAFETY: planes and the envelope own at least `frames` floats.
+        unsafe {
+            obs_filters_limiter_compress(
+                pointers(&mut rust).as_ptr(), channels, count, envelope.as_ptr(),
+                threshold, slope, output_gain,
+            );
+            oracle_compressor_compress(
                 pointers(&mut original).as_mut_ptr(), channels, count, envelope.as_mut_ptr(),
                 threshold, slope, output_gain,
             );
