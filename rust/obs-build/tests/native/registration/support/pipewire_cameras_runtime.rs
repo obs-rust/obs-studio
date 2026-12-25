@@ -57,10 +57,7 @@ fn canonical_pipewire_cameras_runs_unchanged() {
             Dependency::package(&build.target, package).unwrap(),
         );
     }
-    interfaces.insert(
-        "OBS::pipewire-helpers".into(),
-        crate::native_build::pipewire_helpers(&build, &root),
-    );
+    interfaces.extend([crate::native_build::pipewire_helpers(&build, &root)]);
     interfaces.insert(
         "OBS::glad".into(),
         Dependency {
