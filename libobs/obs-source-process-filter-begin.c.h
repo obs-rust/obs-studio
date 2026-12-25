@@ -17,20 +17,14 @@ bool obs_source_process_filter_begin(obs_source_t *filter, enum gs_color_format 
 	return obs_source_process_filter_begin_with_color_space(filter, format, GS_CS_SRGB, allow_direct);
 }
 
-bool obs_source_process_filter_begin_with_color_space(obs_source_t *filter, enum gs_color_format format,
-						      enum gs_color_space space,
-						      enum obs_allow_direct_render allow_direct)
+/* The begin past the target lookup; the caller holds the target. */
+static bool process_filter_begin_with_target(obs_source_t *filter, obs_source_t *target, enum gs_color_format format,
+					     enum gs_color_space space, enum obs_allow_direct_render allow_direct)
 {
-	obs_source_t *target, *parent;
+	obs_source_t *parent;
 	uint32_t filter_flags, parent_flags;
 	int cx, cy;
 
-	if (!obs_ptr_valid(filter, "obs_source_process_filter_begin_with_color_space"))
-		return false;
-
-	filter->filter_bypass_active = false;
-
-	target = obs_filter_get_target(filter);
 	parent = obs_filter_get_parent(filter);
 
 	switch (obs_source_render_route_filter(target != NULL, parent != NULL)) {
@@ -96,4 +90,21 @@ bool obs_source_process_filter_begin_with_color_space(obs_source_t *filter, enum
 		gs_texrender_end(filter->filter_texrender);
 	}
 	return true;
+}
+
+bool obs_source_process_filter_begin_with_color_space(obs_source_t *filter, enum gs_color_format format,
+						      enum gs_color_space space,
+						      enum obs_allow_direct_render allow_direct)
+{
+	if (!obs_ptr_valid(filter, "obs_source_process_filter_begin_with_color_space"))
+		return false;
+
+	filter->filter_bypass_active = false;
+
+	/* Held for the draw: another thread can remove the target and drop
+	 * its last reference meanwhile (#7736). */
+	obs_source_t *target = obs_filter_get_target_ref(filter);
+	const bool ok = process_filter_begin_with_target(filter, target, format, space, allow_direct);
+	obs_source_release(target);
+	return ok;
 }

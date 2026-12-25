@@ -254,7 +254,7 @@ fn mutant(
     space: c_int,
     allow_direct: c_int,
 ) -> bool {
-    let mut d = Libobs;
+    let mut d = Libobs::default();
     let Some(filter) = NonNull::new(filter) else {
         if change != Change::NoLog {
             d.log_null_filter();
@@ -399,11 +399,12 @@ fn pinned() {
     // The texture path: target, parent, size, no texrender: one created
     // (RGBA, GS_ZS_NONE), begun 16x9 in sRGB, the blend state pushed, the
     // separate blend function, the clear to transparent, the ortho, the
-    // parent's default render, popped, ended.
+    // parent's default render, popped, ended; then the target's reference
+    // dropped (#7736).
     let out = check(&base());
     assert_eq!(
         out.calls(),
-        "T0 P0 W1 H1 N3/0 G3/16/9/0 U J4/5/1/5 K1/1/0/0 O0/16x0/9/-100/100 E1 Q Z3"
+        "T0 P0 W1 H1 N3/0 G3/16/9/0 U J4/5/1/5 K1/1/0/0 O0/16x0/9/-100/100 E1 Q Z3 R1"
     );
     assert!(out.result);
     assert_eq!(out.texrender, [3, 1, 2]);
@@ -417,26 +418,26 @@ fn pinned() {
     let out = check(&c);
     assert_eq!(
         out.calls(),
-        "T0 P0 W1 H1 F0 G0/16/9/0 U J4/5/1/5 K1/1/0/0 O0/16x0/9/-100/100 E1 Q Z0"
+        "T0 P0 W1 H1 F0 G0/16/9/0 U J4/5/1/5 K1/1/0/0 O0/16x0/9/-100/100 E1 Q Z0 R1"
     );
     assert_eq!(out.texrender[0], 0);
     c.texrender_format = R8;
     let out = check(&c);
     assert_eq!(
         out.calls(),
-        "T0 P0 W1 H1 F0 D0 N3/0 G3/16/9/0 U J4/5/1/5 K1/1/0/0 O0/16x0/9/-100/100 E1 Q Z3"
+        "T0 P0 W1 H1 F0 D0 N3/0 G3/16/9/0 U J4/5/1/5 K1/1/0/0 O0/16x0/9/-100/100 E1 Q Z3 R1"
     );
     assert_eq!(out.texrender[0], 3);
     // Not created, or not begun: nothing drawn, still true.
     let mut c = base();
     c.creates = false;
     let out = check(&c);
-    assert_eq!(out.calls(), "T0 P0 W1 H1 N3/0 G-/16/9/0");
+    assert_eq!(out.calls(), "T0 P0 W1 H1 N3/0 G-/16/9/0 R1");
     assert!(out.result);
     assert_eq!(out.texrender[0], NULL);
     let mut c = base();
     c.begins = false;
-    assert_eq!(check(&c).calls(), "T0 P0 W1 H1 N3/0 G3/16/9/0");
+    assert_eq!(check(&c).calls(), "T0 P0 W1 H1 N3/0 G3/16/9/0 R1");
 }
 
 fn pinned_routes() {
@@ -446,17 +447,17 @@ fn pinned_routes() {
     assert!(
         check(&c)
             .calls()
-            .ends_with("W2 H2 N3/0 G3/16/9/0 U J4/5/1/5 K1/1/0/0 O0/16x0/9/-100/100 V2 Q Z3")
+            .ends_with("W2 H2 N3/0 G3/16/9/0 U J4/5/1/5 K1/1/0/0 O0/16x0/9/-100/100 V2 Q Z3 R2")
     );
     let mut c = base();
     c.flags[1] = FLAG_VIDEO | FLAG_CUSTOM_DRAW;
-    assert!(check(&c).calls().ends_with(" V1 Q Z3"));
+    assert!(check(&c).calls().ends_with(" V1 Q Z3 R1"));
 
     // The bypass: the space read, the flag set, nothing drawn.
     let mut c = base();
     c.allow_direct = ALLOW_DIRECT_RENDERING;
     let out = check(&c);
-    assert_eq!(out.calls(), "T0 P0 W1 H1 C");
+    assert_eq!(out.calls(), "T0 P0 W1 H1 C R1");
     assert!(out.result);
     assert!(out.bypass[0]);
     assert_eq!(out.allow_direct[0], ALLOW_DIRECT_RENDERING);
@@ -483,7 +484,7 @@ fn pinned_failures() {
     c.width = 0;
     c.texrender[0] = true;
     let out = check(&c);
-    assert_eq!(out.calls(), "T0 P0 W1 H1 S0");
+    assert_eq!(out.calls(), "T0 P0 W1 H1 S0 R1");
     assert!(!out.result);
     assert_eq!(out.texrender[0], 0);
 
@@ -504,17 +505,32 @@ fn pinned_failures() {
     }
 
     // Removed: the flag cleared, the line with the name, false.
-    for (target, parent, line) in [
-        (-1, -1, "filter 'filter' being processed with no target!"),
-        (-1, 1, "filter 'filter' being processed with no target!"),
-        (1, -1, "filter 'filter' being processed with no parent!"),
+    for (target, parent, line, calls) in [
+        (
+            -1,
+            -1,
+            "filter 'filter' being processed with no target!",
+            "T0 P0 R-",
+        ),
+        (
+            -1,
+            1,
+            "filter 'filter' being processed with no target!",
+            "T0 P0 R-",
+        ),
+        (
+            1,
+            -1,
+            "filter 'filter' being processed with no parent!",
+            "T0 P0 R1",
+        ),
     ] {
         let mut c = base();
         c.target = target;
         c.parent = parent;
         c.bypass[0] = true;
         let out = check(&c);
-        assert_eq!(out.calls(), "T0 P0");
+        assert_eq!(out.calls(), calls);
         assert_eq!((out.result, out.log_count, out.log_level), (false, 1, 300));
         assert_eq!(out.log(), line);
         assert_eq!(out.bypass, [false, false, false]);

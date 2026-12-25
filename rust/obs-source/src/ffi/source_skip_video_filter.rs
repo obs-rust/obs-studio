@@ -12,6 +12,7 @@ use core::ptr::NonNull;
 
 unsafe extern "C" {
     fn obs_source_skip_video_filter_get_target(filter: *mut c_void) -> *mut c_void;
+    fn obs_source_skip_video_filter_release_target(target: *mut c_void);
     fn obs_source_skip_video_filter_get_parent(filter: *mut c_void) -> *mut c_void;
     fn obs_source_skip_video_filter_parent_flags(parent: *const c_void) -> u32;
     fn obs_source_skip_video_filter_has_video_render(target: *const c_void) -> bool;
@@ -48,9 +49,24 @@ impl Source {
     }
 }
 
-/// libobs.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Libobs;
+/// libobs. The target it looks up comes with a strong reference, read under
+/// the parent's `filter_mutex`, and is held until it is dropped, so a target
+/// that another thread removes and releases meanwhile is not destroyed under
+/// the draw (#7736).
+#[derive(Debug, Default)]
+pub struct Libobs {
+    /// The looked-up target (NULL without one), once looked up.
+    target: Option<*mut c_void>,
+}
+
+impl Drop for Libobs {
+    fn drop(&mut self) {
+        if let Some(target) = self.target.take() {
+            // SAFETY: the reference the lookup took (NULL is ignored).
+            unsafe { obs_source_skip_video_filter_release_target(target) }
+        }
+    }
+}
 
 impl Skip for Libobs {
     type Source = Source;
@@ -68,7 +84,12 @@ impl Skip for Libobs {
     }
     fn target(&mut self, filter: Source) -> Option<Source> {
         // SAFETY: the caller's live filter.
-        Source::new(unsafe { obs_source_skip_video_filter_get_target(filter.ptr()) })
+        let target = unsafe { obs_source_skip_video_filter_get_target(filter.ptr()) };
+        if let Some(previous) = self.target.replace(target) {
+            // SAFETY: the reference an earlier lookup took (NULL is ignored).
+            unsafe { obs_source_skip_video_filter_release_target(previous) }
+        }
+        Source::new(target)
     }
     fn parent(&mut self, filter: Source) -> Option<Source> {
         // SAFETY: the caller's live filter.
@@ -115,7 +136,7 @@ impl Skip for Libobs {
 /// (a filter's `video_render`, on the graphics thread, when it draws).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_source_skip_video_filter(filter: *mut c_void) {
-    skip_video_filter(&mut Libobs, Source::new(filter));
+    skip_video_filter(&mut Libobs::default(), Source::new(filter));
 }
 
 /// `obs_source_skip_video_filter_main_render()`: `obs-source.c.h`'s hidden
