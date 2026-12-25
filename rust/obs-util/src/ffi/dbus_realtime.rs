@@ -8,7 +8,8 @@
 //!
 //! Every call has a short timeout, and a bus whose socket is missing is not
 //! connected at all: without a session bus, GIO would otherwise try to
-//! autolaunch one.
+//! autolaunch one. [`Cancellable`] ends a call early from another thread; it
+//! also covers the connection itself, which has no timeout (#7870).
 
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr::{self, NonNull};
@@ -48,10 +49,53 @@ unsafe extern "C" {
     fn g_variant_unref(value: *mut c_void);
     fn g_object_unref(object: *mut c_void);
     fn g_error_free(error: *mut GError);
+    fn g_cancellable_new() -> *mut c_void;
+    fn g_cancellable_cancel(cancellable: *mut c_void);
+    fn g_cancellable_is_cancelled(cancellable: *mut c_void) -> c_int;
 }
 
 /// The timeout of every call, in milliseconds.
 pub const TIMEOUT_MS: c_int = 500;
+
+/// Ends the calls that were given it, from any thread. A call that starts
+/// after [`cancel`](Self::cancel) fails at once.
+pub struct Cancellable(NonNull<c_void>);
+
+// SAFETY: a GCancellable may be used from any thread (GIO documentation), and
+// this type owns one reference to it.
+unsafe impl Send for Cancellable {}
+// SAFETY: as above; every method only calls the thread-safe functions.
+unsafe impl Sync for Cancellable {}
+
+impl Cancellable {
+    pub fn new() -> Self {
+        // SAFETY: no preconditions; GObject allocation aborts, never NULL.
+        Self(NonNull::new(unsafe { g_cancellable_new() }).expect("g_cancellable_new"))
+    }
+
+    pub fn cancel(&self) {
+        // SAFETY: `self.0` is a live GCancellable.
+        unsafe { g_cancellable_cancel(self.0.as_ptr()) }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        // SAFETY: `self.0` is a live GCancellable.
+        unsafe { g_cancellable_is_cancelled(self.0.as_ptr()) != 0 }
+    }
+}
+
+impl Default for Cancellable {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for Cancellable {
+    fn drop(&mut self) {
+        // SAFETY: the reference from `g_cancellable_new` is ours.
+        unsafe { g_object_unref(self.0.as_ptr()) }
+    }
+}
 
 /// A message bus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,7 +170,7 @@ fn bus_present(bus: Bus) -> bool {
     }
 }
 
-fn connect(bus: Bus) -> Result<Connection, String> {
+fn connect(bus: Bus, cancellable: &Cancellable) -> Result<Connection, String> {
     if !bus_present(bus) {
         return Err(match bus {
             Bus::System => "no system bus".into(),
@@ -138,8 +182,8 @@ fn connect(bus: Bus) -> Result<Connection, String> {
         Bus::Session => 2, // G_BUS_TYPE_SESSION
     };
     let mut error = ptr::null_mut();
-    // SAFETY: out-pointer and NULL cancellable follow the GIO API.
-    let connection = unsafe { g_bus_get_sync(bus_type, ptr::null_mut(), &raw mut error) };
+    // SAFETY: a live cancellable and an out-pointer, as the GIO API wants.
+    let connection = unsafe { g_bus_get_sync(bus_type, cancellable.0.as_ptr(), &raw mut error) };
     match NonNull::new(connection) {
         Some(connection) => Ok(Connection(connection)),
         // SAFETY: GIO owns the error returned on failure.
@@ -155,9 +199,11 @@ fn call(
     interface: &CStr,
     method: &CStr,
     params: *mut c_void,
+    cancellable: &Cancellable,
 ) -> Result<NonNull<c_void>, String> {
     let mut error = ptr::null_mut();
-    // SAFETY: the connection, the static names and `params` are live.
+    // SAFETY: the connection, the static names, `params` and the
+    // cancellable are live.
     let reply = unsafe {
         g_dbus_connection_call_sync(
             connection.0.as_ptr(),
@@ -169,7 +215,7 @@ fn call(
             ptr::null(),
             0,
             TIMEOUT_MS,
-            ptr::null_mut(),
+            cancellable.0.as_ptr(),
             &raw mut error,
         )
     };
@@ -181,8 +227,8 @@ fn call(
 }
 
 /// An integer property (`i`, `u` or `x`) of `target`.
-pub fn property(target: &Target, name: &CStr) -> Result<i64, String> {
-    let connection = connect(target.bus)?;
+pub fn property(target: &Target, name: &CStr, cancellable: &Cancellable) -> Result<i64, String> {
+    let connection = connect(target.bus, cancellable)?;
     // SAFETY: two NUL-terminated strings match `(ss)`.
     let params =
         unsafe { g_variant_new(c"(ss)".as_ptr(), target.interface.as_ptr(), name.as_ptr()) };
@@ -192,6 +238,7 @@ pub fn property(target: &Target, name: &CStr) -> Result<i64, String> {
         c"org.freedesktop.DBus.Properties",
         c"Get",
         params,
+        cancellable,
     )?;
     let mut inner: *mut c_void = ptr::null_mut();
     // SAFETY: `Get` returns `(v)`; `inner` receives one owned reference.
@@ -228,8 +275,9 @@ pub fn make_thread_realtime(
     pid: u64,
     tid: u64,
     priority: u32,
+    cancellable: &Cancellable,
 ) -> Result<(), String> {
-    let connection = connect(target.bus)?;
+    let connection = connect(target.bus, cancellable)?;
     // SAFETY: two guint64 and one guint32 match `(ttu)`.
     let params = unsafe { g_variant_new(c"(ttu)".as_ptr(), pid, tid, priority) };
     let reply = call(
@@ -238,6 +286,7 @@ pub fn make_thread_realtime(
         target.interface,
         c"MakeThreadRealtimeWithPID",
         params,
+        cancellable,
     )?;
     // SAFETY: the reply is ours.
     unsafe { g_variant_unref(reply.as_ptr()) };
@@ -250,8 +299,9 @@ pub fn make_thread_high_priority(
     pid: u64,
     tid: u64,
     nice: i32,
+    cancellable: &Cancellable,
 ) -> Result<(), String> {
-    let connection = connect(target.bus)?;
+    let connection = connect(target.bus, cancellable)?;
     // SAFETY: two guint64 and one gint32 match `(tti)`.
     let params = unsafe { g_variant_new(c"(tti)".as_ptr(), pid, tid, nice) };
     let reply = call(
@@ -260,6 +310,7 @@ pub fn make_thread_high_priority(
         target.interface,
         c"MakeThreadHighPriorityWithPID",
         params,
+        cancellable,
     )?;
     // SAFETY: the reply is ours.
     unsafe { g_variant_unref(reply.as_ptr()) };

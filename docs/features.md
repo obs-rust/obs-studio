@@ -393,7 +393,11 @@ not get a line.
   time-constraint policy, as Core Audio's own threads do: the share of audio
   ticks within ±2 % of their period rose from 14 % to 99.8 % (idle and under
   full load, profiler output at quit). The log says at start which
-  method applied, or why none did. *Linux, macOS*, 2026-11-26. Issues
+  method applied, or why none did. A desktop service that answers slowly no
+  longer delays the start of the audio thread on Linux, which could leave the
+  program audio up to 1 s behind for the whole session (pending merge,
+  [#7870](https://github.com/obs-rust/obs-studio/issues/7870)).
+  *Linux, macOS*, 2026-11-26. Issues
   [#5770](https://github.com/obs-rust/obs-studio/issues/5770),
   [#5771](https://github.com/obs-rust/obs-studio/issues/5771), PRs
   [#5781](https://github.com/obs-rust/obs-studio/pull/5781),
