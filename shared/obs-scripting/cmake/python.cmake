@@ -1,8 +1,8 @@
 option(ENABLE_SCRIPTING_PYTHON "Enable Python scripting support" ON)
 
 if(ENABLE_SCRIPTING_PYTHON)
-  # Only the Windows and macOS obs-deps builds of SWIG implement this extension.
-  if(OS_WINDOWS OR XCODE)
+  # Only the Windows and macOS obs-deps builds of SWIG implement this extension; a Linux host runs stock SWIG.
+  if((OS_WINDOWS AND NOT CMAKE_CROSSCOMPILING) OR XCODE)
     set(_obs_swig_python_flags -py3-stable-abi)
   endif()
   add_subdirectory(obspython)
