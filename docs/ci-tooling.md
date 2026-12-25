@@ -74,7 +74,7 @@ reusable workflow. [`ci/build-hosts.toml`](../ci/build-hosts.toml) must list eac
 | Kind | Meaning | The check fails when |
 | --- | --- | --- |
 | `run-only` | runs or checks what Linux built | a step compiles, links, packages or signs |
-| `signing` | signs with the platform's own tools | a step compiles, links or packages |
+| `signing` | signs Linux-built files with the platform's own tools; on macOS also makes, notarizes and staples the release DMG | a step compiles, links or packages, except `ci/macos_sign.py` |
 | `native-build` | a leftover that `issue` removes | one is added, gains a build step, or stays after its job is gone |
 
 `uv run --no-project ci/build_hosts.py` prints the jobs and their build steps.

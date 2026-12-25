@@ -8,7 +8,8 @@
 # kind:
 #   run-only      runs or checks what Linux built; no compile, link, package or
 #                 signing step
-#   signing       signs with the platform's own tools; compiles nothing
+#   signing       signs Linux-built files with the platform's own tools, on macOS
+#                 with the release DMG; compiles and links nothing
 #   native-build  a leftover that `issue` removes. No new one is accepted, and
 #                 `steps` names its build steps, so it cannot grow either.
 # legs: the matrix legs that run on macOS or Windows. Legs on Linux are not listed.
@@ -164,7 +165,7 @@ why = "installs the finished DMG and starts the app"
 workflow = "release-rust.yaml"
 job = "macos_sign"
 kind = "signing"
-why = "signs and notarizes the app that Linux built, and wraps it in the DMG that must be signed with it"
+why = "signs the app that Linux built, then makes, signs, notarizes and staples the release DMG (#7104, decision 2); compiles and links nothing"
 
 [[job]]
 workflow = "release-rust.yaml"
@@ -337,7 +338,7 @@ workflow = "dispatch.yaml"
 job = "windows-patches"
 kind = "native-build"
 issue = 7846
-why = "upstream only (obsproject): packs updater patches from finished releases. No issue names it; #7846 covers every Windows job"
+why = "upstream only (obsproject): packs updater patches from finished releases. Noted on #7846"
 steps = [
   "uses ./.github/actions/windows-patches > Setup bouf",
   "uses ./.github/actions/windows-patches > Install NSIS",
@@ -349,7 +350,7 @@ workflow = "publish.yaml"
 job = "windows-patches"
 kind = "native-build"
 issue = 7846
-why = "upstream only (obsproject): packs updater patches from finished releases. No issue names it; #7846 covers every Windows job"
+why = "upstream only (obsproject): packs updater patches from finished releases. Noted on #7846"
 steps = [
   "uses ./.github/actions/windows-patches > Setup bouf",
   "uses ./.github/actions/windows-patches > Install NSIS",
@@ -387,7 +388,7 @@ workflow = "vcam-audio-hardware.yaml"
 job = "macos"
 kind = "native-build"
 issue = 7130
-why = "compiles a small C program that feeds the virtual microphone. No issue names it; the guard of #7130 cannot pass before it is built on Linux"
+why = "compiles a small C program that feeds the virtual microphone. Noted on #7130"
 steps = [
   "Feed the ring as OBS does",
 ]

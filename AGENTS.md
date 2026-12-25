@@ -25,8 +25,9 @@ and releases. That covers compiling, linking, packaging, sanitizer builds and
 analyzers, for Rust, C, C++, Objective-C and Swift.
 
 - **macOS and Windows machines only run and verify** what Linux built. The one
-  exception is a short signing job that uses the platform's own tools and
-  compiles nothing.
+  exception is one short signing job per platform, which uses the platform's
+  own tools on Linux-built files. On macOS that includes making, notarizing and
+  stapling the release DMG (#7104, decision 2). It compiles and links nothing.
 - **Never add or restore a build on a macOS or Windows machine**, also not as
   a fallback, for one platform, or only at night. When the Linux build lacks a
   tool, SDK part or runtime, add it to soldr-toolchain and use it through soldr.
