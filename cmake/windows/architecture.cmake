@@ -2,6 +2,16 @@
 
 include_guard(GLOBAL)
 
+# The Linux cross build (Ninja with soldr's Windows toolchain, #7840) has no Visual Studio generator to name the
+# platform and the SDK. Set the same variables, which the rest of the project and the submodules read.
+if(CMAKE_CROSSCOMPILING)
+  if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64)$")
+    message(FATAL_ERROR "Unsupported processor for Windows cross builds: ${CMAKE_SYSTEM_PROCESSOR}")
+  endif()
+  set(CMAKE_VS_PLATFORM_NAME x64)
+  set(CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION 10.0.26100.0)
+endif()
+
 include(compilerconfig)
 
 if(NOT DEFINED OBS_PARENT_ARCHITECTURE)
@@ -13,7 +23,9 @@ if(NOT DEFINED OBS_PARENT_ARCHITECTURE)
 endif()
 
 if(OBS_PARENT_ARCHITECTURE STREQUAL CMAKE_VS_PLATFORM_NAME)
-  if(OBS_PARENT_ARCHITECTURE STREQUAL ARM64)
+  if(CMAKE_CROSSCOMPILING)
+    # The 32-bit helpers are built separately (#7841).
+  elseif(OBS_PARENT_ARCHITECTURE STREQUAL ARM64)
     execute_process(
       COMMAND
         "${CMAKE_COMMAND}" -S ${CMAKE_CURRENT_SOURCE_DIR} -B ${CMAKE_SOURCE_DIR}/build_x64 -A

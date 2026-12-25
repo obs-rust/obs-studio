@@ -13,6 +13,21 @@ function(target_add_idl_files target)
     set(idl_file_header "${CMAKE_CURRENT_BINARY_DIR}/${idl_file_name}.h")
     set(idl_file_source "${CMAKE_CURRENT_BINARY_DIR}/${idl_file_name}_i.c")
 
+    if(OBS_WIDL)
+      add_custom_command(
+        OUTPUT "${idl_file_header}" "${idl_file_source}"
+        DEPENDS "${idl_file}"
+        COMMAND "${OBS_WIDL}" -h -o "${idl_file_name}.h" "${CMAKE_CURRENT_SOURCE_DIR}/${idl_file}"
+        COMMAND "${OBS_WIDL}" -u -o "${idl_file_name}_i.c" "${CMAKE_CURRENT_SOURCE_DIR}/${idl_file}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+        COMMENT "Generate idl files"
+        VERBATIM
+      )
+      set_source_files_properties(${idl_file} PROPERTIES HEADER_FILE_ONLY TRUE)
+      target_sources(${target} PRIVATE "${idl_file_source}" "${idl_file_header}")
+      continue()
+    endif()
+
     add_custom_command(
       OUTPUT "${idl_file_header}" "${idl_file_source}"
       DEPENDS "${idl_file}"
