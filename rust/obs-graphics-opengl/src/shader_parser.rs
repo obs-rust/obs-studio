@@ -102,6 +102,8 @@ pub struct Var<'a> {
     /// The semantic, such as `POSITION`.
     pub mapping: Option<&'a [u8]>,
     pub qualifier: Qualifier,
+    /// The count of an array, or 0. Only a parameter of the shader has one.
+    pub array_count: usize,
 }
 
 /// `struct shader_struct`.
@@ -755,6 +757,7 @@ fn output_var<'a>(main: &Func<'a>) -> Var<'a> {
         name: b"outputval",
         mapping: main.mapping,
         qualifier: Qualifier::None,
+        array_count: 0,
     }
 }
 

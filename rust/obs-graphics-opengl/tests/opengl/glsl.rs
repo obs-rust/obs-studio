@@ -156,6 +156,7 @@ impl Parsed {
                 // SAFETY: as above.
                 let (type_name, name, mapping) =
                     unsafe { (bytes(var.r#type), bytes(var.name), bytes(var.mapping)) };
+                let array_count = usize::try_from(var.array_count).unwrap();
                 Var {
                     type_name: type_name.unwrap(),
                     name: name.unwrap(),
@@ -168,6 +169,7 @@ impl Parsed {
                         4 => Qualifier::Const,
                         other => panic!("unknown variable type {other}"),
                     },
+                    array_count,
                 }
             })
             .collect()
@@ -303,6 +305,8 @@ pub struct Fixes {
     /// An attribute's name is part of a longer name, which the C's rename
     /// changes too.
     pub names: bool,
+    /// An array parameter, which the C declares without its count.
+    pub arrays: bool,
 }
 
 /// What [`check`] compared.
@@ -387,6 +391,7 @@ fn given_names(shader: &Shader<'_>, stage: Stage) -> Vec<String> {
         name: b"outputval",
         mapping: main.mapping,
         qualifier: Qualifier::None,
+        array_count: 0,
     };
     walk(shader, stage, &output, false, "", &mut names);
     names
@@ -411,6 +416,16 @@ fn as_c(rust: &Output, shader: &Shader<'_>, stage: Stage) -> (Output, Fixes) {
         c.glsl = c.glsl.replace(name.as_str(), attribute);
     }
     fixes.names = c.glsl != rust.glsl;
+
+    // The parameters come first, each on its own line.
+    for param in shader.params.iter().filter(|param| param.array_count > 0) {
+        let name = string(param.name);
+        let array = format!(" {name}[{}];\n", param.array_count);
+        let at = c.glsl.find(&array).unwrap();
+        c.glsl
+            .replace_range(at..at + array.len(), &format!(" {name};\n"));
+        fixes.arrays = true;
+    }
 
     (c, fixes)
 }

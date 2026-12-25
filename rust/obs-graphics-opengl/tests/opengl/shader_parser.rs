@@ -266,7 +266,10 @@ fn a_name_that_starts_with_another_name() {
             "float2 uv : TEXCOORD0; float2 uv2 : TEXCOORD1;",
             0,
             1,
-            Case::Fixed(Fixes { names: true }),
+            Case::Fixed(Fixes {
+                names: true,
+                ..Fixes::default()
+            }),
         ),
         (
             "float2 uv2 : TEXCOORD1; float2 uv : TEXCOORD0;",
@@ -302,6 +305,30 @@ fn a_name_that_starts_with_another_name() {
         assert!(output.glsl.contains(&assign_uv), "{}", output.glsl);
         assert!(output.glsl.contains(&assign_uv2), "{}", output.glsl);
         assert_eq!(check(&c_string(&text), Stage::Pixel), Ok(case));
+    }
+}
+
+/// An array keeps its count, which the C leaves out (#7835).
+#[test]
+fn an_array_keeps_its_count() {
+    let text = "uniform float weights[4]; uniform float4 colors[2]; uniform float one;\n\
+                float4 main(float2 uv : TEXCOORD0) : TARGET { return colors[1] * weights[3]; }";
+    for stage in STAGES {
+        let output = translate(text, stage).unwrap();
+        assert!(
+            output.glsl.contains(
+                "uniform float weights[4];\nuniform vec4 colors[2];\nuniform float one;\n"
+            ),
+            "{}",
+            output.glsl
+        );
+        assert_eq!(
+            check(&c_string(text), stage),
+            Ok(Case::Fixed(Fixes {
+                arrays: true,
+                ..Fixes::default()
+            }))
+        );
     }
 }
 
@@ -497,7 +524,11 @@ fn every_effect_shader_matches_c() {
     let mut renamed = Vec::new();
     for shader in shaders {
         let case = check(&shader.text, shader.stage);
-        if case == Ok(Case::Fixed(Fixes { names: true })) {
+        let names = Fixes {
+            names: true,
+            ..Fixes::default()
+        };
+        if case == Ok(Case::Fixed(names)) {
             renamed.push(shader.name.as_str());
             continue;
         }
