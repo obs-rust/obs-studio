@@ -24,6 +24,13 @@
  * retried. */
 #define RECONNECT_ATTEMPT_TIMEOUT_MS 3000
 
+/* How long loading the module waits for the portal. */
+#define PORTAL_LOAD_TIMEOUT_MS 1000
+
+#define PORTAL_NAME "org.freedesktop.portal.Desktop"
+#define PORTAL_PATH "/org/freedesktop/portal/desktop"
+#define SCREENCAST_INTERFACE "org.freedesktop.portal.ScreenCast"
+
 enum portal_capture_type {
 	PORTAL_CAPTURE_TYPE_MONITOR = 1 << 0,
 	PORTAL_CAPTURE_TYPE_WINDOW = 1 << 1,
@@ -88,6 +95,12 @@ struct screencast_portal_capture {
 		obs_pipewire_stream *held_obs_pw_stream;
 	} reconnect;
 
+	/* A session that waits for the portal's first answer. */
+	struct {
+		uint32_t attempts;
+		guint retry_id;
+	} portal_wait;
+
 	/* Main loop source that frees the capture after destroy(). */
 	GSource *finish_destroy_source;
 };
@@ -96,6 +109,7 @@ static void on_pipewire_disconnected(void *user_data);
 static void reconnect_attempt_failed(struct screencast_portal_capture *capture, bool cancelled_by_user);
 static void arm_reconnect_stream_check(struct screencast_portal_capture *capture);
 static void clear_reconnect_timer(guint *id);
+static void wait_for_portal(struct screencast_portal_capture *capture);
 
 /* Portal replies are handled on the main loop, but libobs destroys sources on
  * its destruction thread, so a reply could be handled while the capture is
@@ -140,19 +154,36 @@ static void portal_call_failed(struct screencast_portal_capture *capture)
 
 static GDBusProxy *screencast_proxy = NULL;
 
+/* Whether screencast_proxy has the properties of the portal that runs now. */
+static gint portal_answered = FALSE;
+
+static void on_portal_owner_changed(GObject *proxy, GParamSpec *property, void *user_data)
+{
+	UNUSED_PARAMETER(proxy);
+	UNUSED_PARAMETER(property);
+	UNUSED_PARAMETER(user_data);
+
+	g_atomic_int_set(&portal_answered, FALSE);
+}
+
+/* Does not wait for the portal: the proxy has no properties until a reply to
+ * GetAll is given to use_portal_properties(). */
 static void ensure_screencast_portal_proxy(void)
 {
 	g_autoptr(GError) error = NULL;
 	if (!screencast_proxy) {
-		screencast_proxy = g_dbus_proxy_new_sync(portal_get_dbus_connection(), G_DBUS_PROXY_FLAGS_NONE, NULL,
-							 "org.freedesktop.portal.Desktop",
-							 "/org/freedesktop/portal/desktop",
-							 "org.freedesktop.portal.ScreenCast", NULL, &error);
+		screencast_proxy = g_dbus_proxy_new_sync(portal_get_dbus_connection(),
+							 G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES |
+								 G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START_AT_CONSTRUCTION,
+							 NULL, PORTAL_NAME, PORTAL_PATH, SCREENCAST_INTERFACE, NULL,
+							 &error);
 
 		if (error) {
 			blog(LOG_WARNING, "[portals] Error retrieving D-Bus proxy: %s", error->message);
 			return;
 		}
+
+		g_signal_connect(screencast_proxy, "notify::g-name-owner", G_CALLBACK(on_portal_owner_changed), NULL);
 	}
 }
 
@@ -162,20 +193,64 @@ static GDBusProxy *get_screencast_portal_proxy(void)
 	return screencast_proxy;
 }
 
+static void use_portal_properties(GVariant *reply)
+{
+	g_autoptr(GVariantIter) properties = NULL;
+	const char *name;
+	GVariant *value;
+
+	g_variant_get(reply, "(a{sv})", &properties);
+	while (g_variant_iter_loop(properties, "{&sv}", &name, &value))
+		g_dbus_proxy_set_cached_property(screencast_proxy, name, value);
+
+	g_atomic_int_set(&portal_answered, TRUE);
+}
+
+/* The portal exists, or the bus is starting it, but there was no answer. A
+ * name that nobody has and nothing can start is an error of its own, which the
+ * bus sends at once. */
+static bool is_silence(const GError *error)
+{
+	return g_error_matches(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT) ||
+	       g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_NO_REPLY) ||
+	       g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_TIMEOUT) ||
+	       g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_TIMED_OUT);
+}
+
+/* The capture types to register. This blocks the start of OBS, so it gives the
+ * portal little time. A silent portal may offer every type: a type that is not
+ * registered now is missing until OBS restarts, and so are the saved captures
+ * that use it. */
 static uint32_t get_available_capture_types(void)
 {
 	g_autoptr(GVariant) cached_source_types = NULL;
-	uint32_t available_source_types;
+	g_autoptr(GVariant) reply = NULL;
+	g_autoptr(GError) error = NULL;
 
 	ensure_screencast_portal_proxy();
 
 	if (!screencast_proxy)
 		return 0;
 
-	cached_source_types = g_dbus_proxy_get_cached_property(screencast_proxy, "AvailableSourceTypes");
-	available_source_types = cached_source_types ? g_variant_get_uint32(cached_source_types) : 0;
+	reply = g_dbus_connection_call_sync(portal_get_dbus_connection(), PORTAL_NAME, PORTAL_PATH,
+					    "org.freedesktop.DBus.Properties", "GetAll",
+					    g_variant_new("(s)", SCREENCAST_INTERFACE), G_VARIANT_TYPE("(a{sv})"),
+					    G_DBUS_CALL_FLAGS_NONE, PORTAL_LOAD_TIMEOUT_MS, NULL, &error);
+	if (!reply) {
+		if (!is_silence(error)) {
+			blog(LOG_INFO, "[pipewire] No ScreenCast portal: %s", error->message);
+			return 0;
+		}
+		blog(LOG_WARNING,
+		     "[pipewire] The portal did not answer within %d ms (GetAll of " SCREENCAST_INTERFACE
+		     "). Screen captures start when it does",
+		     PORTAL_LOAD_TIMEOUT_MS);
+		return PORTAL_CAPTURE_TYPE_MONITOR | PORTAL_CAPTURE_TYPE_WINDOW;
+	}
+	use_portal_properties(reply);
 
-	return available_source_types;
+	cached_source_types = g_dbus_proxy_get_cached_property(screencast_proxy, "AvailableSourceTypes");
+	return cached_source_types ? g_variant_get_uint32(cached_source_types) : 0;
 }
 
 static uint32_t get_available_cursor_modes(void)
@@ -567,6 +642,13 @@ static void create_session(struct screencast_portal_capture *capture)
 	char *request_token;
 	char *request_path;
 
+	/* What the session asks for depends on the portal's version and cursor
+	 * modes: without them the restore token would not be used. */
+	if (!g_atomic_int_get(&portal_answered)) {
+		wait_for_portal(capture);
+		return;
+	}
+
 	portal_create_request_path(&request_path, &request_token);
 	portal_create_session_path(NULL, &session_token);
 
@@ -648,6 +730,76 @@ static void clear_reconnect_timer(guint *id)
 	*id = 0;
 }
 
+static gboolean on_portal_wait_retry(void *user_data)
+{
+	struct screencast_portal_capture *capture;
+	obs_source_t *source;
+
+	capture = capture_from_weak(user_data, &source);
+	if (capture) {
+		capture->portal_wait.retry_id = 0;
+		create_session(capture);
+	}
+	obs_source_release(source);
+
+	return G_SOURCE_REMOVE;
+}
+
+/* The portal went away before it answered, or there is none at the moment. */
+static void portal_wait_failed(struct screencast_portal_capture *capture, const char *reason)
+{
+	uint32_t delay_ms;
+
+	/* A reconnection has retries of its own. */
+	if (capture->reconnect.active) {
+		reconnect_attempt_failed(capture, false);
+		return;
+	}
+
+	delay_ms = obs_pipewire_reconnect_next_delay(&capture->portal_wait.attempts);
+	blog(capture->portal_wait.attempts == 1 ? LOG_WARNING : LOG_DEBUG,
+	     "[pipewire] The portal gave no answer (%s), asking again in %u ms", reason, delay_ms);
+
+	clear_reconnect_timer(&capture->portal_wait.retry_id);
+	capture->portal_wait.retry_id = schedule_reconnect_timer(capture, delay_ms, on_portal_wait_retry);
+}
+
+static void on_portal_answered_cb(GObject *source, GAsyncResult *res, void *user_data)
+{
+	g_autoptr(GVariant) reply = NULL;
+	g_autoptr(GError) error = NULL;
+	struct screencast_portal_capture *capture = user_data;
+	obs_source_t *held_source;
+
+	reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), res, &error);
+	/* Cancelled means the capture may be gone: don't touch it. */
+	if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+		return;
+
+	held_source = capture_hold(capture);
+	if (!held_source)
+		return;
+
+	if (reply) {
+		use_portal_properties(reply);
+		capture->portal_wait.attempts = 0;
+		create_session(capture);
+	} else {
+		portal_wait_failed(capture, error->message);
+	}
+	obs_source_release(held_source);
+}
+
+/* Creates the session once the portal has said what it offers, however long
+ * that takes. Cancelled with the capture's other requests. */
+static void wait_for_portal(struct screencast_portal_capture *capture)
+{
+	g_dbus_connection_call(portal_get_dbus_connection(), PORTAL_NAME, PORTAL_PATH,
+			       "org.freedesktop.DBus.Properties", "GetAll", g_variant_new("(s)", SCREENCAST_INTERFACE),
+			       G_VARIANT_TYPE("(a{sv})"), G_DBUS_CALL_FLAGS_NONE, G_MAXINT, capture->cancellable,
+			       on_portal_answered_cb, capture);
+}
+
 static void close_session(struct screencast_portal_capture *capture)
 {
 	if (!capture->session_handle)
@@ -709,6 +861,8 @@ static void stop_reconnect(struct screencast_portal_capture *capture)
 {
 	clear_reconnect_timer(&capture->reconnect.attempt_timeout_id);
 	clear_reconnect_timer(&capture->reconnect.retry_id);
+	clear_reconnect_timer(&capture->portal_wait.retry_id);
+	capture->portal_wait.attempts = 0;
 	capture->reconnect.active = false;
 	capture->reconnect.attempts = 0;
 	release_held_stream(capture);
@@ -1320,9 +1474,14 @@ void screencast_portal_unload(void)
 	}
 
 	g_clear_object(&screencast_proxy);
+	g_atomic_int_set(&portal_answered, FALSE);
 
 	blog(LOG_DEBUG, "[portals] Screencast portal unloaded");
 }
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef RECONNECT_ATTEMPT_TIMEOUT_MS
+#undef PORTAL_LOAD_TIMEOUT_MS
+#undef PORTAL_NAME
+#undef PORTAL_PATH
+#undef SCREENCAST_INTERFACE
