@@ -115,8 +115,8 @@ IDXGIAdapter *GetIntelDeviceAdapterHandle(mfxSession session)
 mfxStatus CreateHWDevice(mfxSession session, mfxHDL *deviceHandle, HWND hWnd, bool bCreateSharedHandles)
 {
 	//Note: not using bCreateSharedHandles for DX11 -- for API consistency only
-	hWnd;                 // Window handle not required by DX11 since we do not showcase rendering.
-	bCreateSharedHandles; // For rendering, not used here. Just for consistencies sake.
+	(void)hWnd;                 // Window handle not required by DX11 since we do not showcase rendering.
+	(void)bCreateSharedHandles; // For rendering, not used here. Just for consistencies sake.
 
 	HRESULT hres = S_OK;
 
@@ -375,7 +375,7 @@ mfxStatus simple_alloc(mfxHDL pthis, mfxFrameAllocRequest *request, mfxFrameAllo
 
 mfxStatus simple_lock(mfxHDL pthis, mfxMemId mid, mfxFrameData *ptr)
 {
-	pthis; // To suppress warning for this unused parameter
+	(void)pthis; // To suppress warning for this unused parameter
 
 	HRESULT hRes = S_OK;
 
@@ -482,7 +482,7 @@ mfxStatus simple_lock(mfxHDL pthis, mfxMemId mid, mfxFrameData *ptr)
 
 mfxStatus simple_unlock(mfxHDL pthis, mfxMemId mid, mfxFrameData *ptr)
 {
-	pthis; // To suppress warning for this unused parameter
+	(void)pthis; // To suppress warning for this unused parameter
 
 	CustomMemId *memId = (CustomMemId *)mid;
 	ID3D11Texture2D *pSurface = memId->surface;
@@ -594,7 +594,7 @@ mfxStatus simple_copytex(mfxHDL pthis, mfxMemId mid, void *tex, mfxU64 lock_key,
 
 mfxStatus simple_gethdl(mfxHDL pthis, mfxMemId mid, mfxHDL *handle)
 {
-	pthis; // To suppress warning for this unused parameter
+	(void)pthis; // To suppress warning for this unused parameter
 
 	if (NULL == handle) {
 		return MFX_ERR_INVALID_HANDLE;

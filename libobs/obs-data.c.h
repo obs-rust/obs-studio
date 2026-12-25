@@ -2130,7 +2130,10 @@ bool obs_data_get_default_frames_per_second(obs_data_t *data, const char *name, 
 bool obs_data_get_autoselect_frames_per_second(obs_data_t *data, const char *name, struct media_frames_per_second *fps,
 					       const char **option)
 {
-	return get_frames_per_second(obs_data_get_autoselect_obj(data, name), fps, option);
+	/* obs_data_get_autoselect_obj() without its deprecation notice. */
+	obs_data_t *obj = data_item_get_obj(get_item(data, name), get_item_autoselect_obj);
+
+	return get_frames_per_second(obj, fps, option);
 }
 
 void obs_data_item_set_frames_per_second(obs_data_item_t **item, struct media_frames_per_second fps, const char *option)

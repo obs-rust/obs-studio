@@ -38,12 +38,11 @@ class CaptionStream : public ISpAudio {
 
 	Deque buf;
 	ULONG wait_size = 0;
-	DWORD samplerate = 0;
 	ULARGE_INTEGER pos = {};
 	ULONGLONG write_pos = 0;
 
 public:
-	CaptionStream(DWORD samplerate, mssapi_captions *handler_);
+	CaptionStream(mssapi_captions *handler_);
 
 	void Stop();
 	void PushAudio(const void *data, size_t frames);

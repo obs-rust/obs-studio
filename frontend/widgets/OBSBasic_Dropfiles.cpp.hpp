@@ -167,7 +167,7 @@ void OBSBasic::AddDropSource(const char *droppedValue, DropType image)
 			OBSSourceAutoRelease scene = obs_get_source_by_uuid(sceneUUID.c_str());
 			OBSBasic::Get()->SetCurrentScene(scene.Get(), true);
 		};
-		auto redo = [sceneUUID, sourceName, type](const std::string &jsonText) {
+		auto redo = [sceneUUID, sourceName](const std::string &jsonText) {
 			OBSSourceAutoRelease scene = obs_get_source_by_uuid(sceneUUID.c_str());
 			OBSBasic::Get()->SetCurrentScene(scene.Get(), true);
 

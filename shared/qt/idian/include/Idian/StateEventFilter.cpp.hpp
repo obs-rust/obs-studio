@@ -99,10 +99,10 @@ bool StateEventFilter::eventFilter(QObject *obj, QEvent *event)
 		// Delay icon update
 		if (QLabel *label = qobject_cast<QLabel *>(widget)) {
 			QMetaObject::invokeMethod(
-				this, [this, label]() { Utils::applyColorToIcon(label); }, Qt::QueuedConnection);
+				this, [label]() { Utils::applyColorToIcon(label); }, Qt::QueuedConnection);
 		} else if (QAbstractButton *button = qobject_cast<QAbstractButton *>(widget)) {
 			QMetaObject::invokeMethod(
-				this, [this, button]() { Utils::applyColorToIcon(button); }, Qt::QueuedConnection);
+				this, [button]() { Utils::applyColorToIcon(button); }, Qt::QueuedConnection);
 		}
 	}
 

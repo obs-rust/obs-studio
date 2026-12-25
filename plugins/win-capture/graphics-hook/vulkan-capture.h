@@ -865,7 +865,7 @@ static DXGI_FORMAT vk_format_to_dxgi(VkFormat format)
 
 #else
 #define debug(x, ...)
-#define debug_res(x, y)
+#define debug_res(x, y) (void)(y)
 #endif
 
 #ifdef DEBUG_PRINT_PROCADDR
