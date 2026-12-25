@@ -3417,6 +3417,11 @@ area.
   available, allowing the rest of the frame to proceed. All; pending merge.
   Issue [#1275](https://github.com/obs-rust/obs-studio/issues/1275).
 
+- A Python script that adds a tick callback (`obs_add_tick_callback`) while
+  another Python callback runs no longer freezes OBS, and removing one while
+  it is about to run no longer crashes. As in Lua, the callback starts a
+  moment after the call returns. *All*, pending merge. Issue
+  [#7943](https://github.com/obs-rust/obs-studio/issues/7943).
 - quat_set, which Lua and Python scripts can call, now stores the x, y, z
   and w values in the correct order. *All*, 2026-10-10. PR
   [#86](https://github.com/obs-rust/obs-studio/pull/86).
