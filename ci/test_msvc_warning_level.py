@@ -61,7 +61,8 @@ class ClangClWarningTest(unittest.TestCase):
         lines = WINDOWS.read_text(encoding="utf-8").splitlines()
         found = []
         for number, line in enumerate(lines):
-            if line.lstrip().startswith("#"):
+            # A TRANSFORM line turns a shared flag around; see test_an_unused_static_function_is_an_error.
+            if line.lstrip().startswith(("#", "list(TRANSFORM ")):
                 continue
             warnings = re.findall(r"-Wno-([\w+-]+)", line)
             if warnings:
@@ -69,6 +70,19 @@ class ClangClWarningTest(unittest.TestCase):
                 self.assertRegex(lines[number - 1], r"^\s*# \S", f"no reason above {line.strip()}")
             found += warnings
         self.assertEqual(sorted(found), CLANG_CL_ALLOWED)
+
+    def test_an_unused_static_function_is_an_error(self) -> None:
+        # What cl.exe reports as C4505: #7794 broke the native app that way, unseen until the nightly (#7923).
+        # The shared clang flags switch it off, so both Windows builds have to turn that entry around.
+        self.assertIn("-Wno-unused-function", COMMON.read_text(encoding="utf-8"))
+        for path in (WINDOWS, ROOT / "cmake" / "cross" / "CMakeLists.txt"):
+            text = path.read_text(encoding="utf-8")
+            for language in ("c", "cxx"):
+                with self.subTest(file=path.name, language=language):
+                    self.assertIn(
+                        f'list(TRANSFORM _obs_clang_{language}_options REPLACE "^-Wno-unused-function$" "-Wunused-function")',
+                        text,
+                    )
 
     def test_strict_warnings_leave_the_tier2_test_build_alone(self) -> None:
         # The Tier 2 jobs configure the same file (OBS_CROSS_TIER2) to build the unchanged C tests, which must not
