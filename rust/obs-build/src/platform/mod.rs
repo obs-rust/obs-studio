@@ -83,6 +83,7 @@ pub fn application_rust_archives(
         gpu_status: directory.join("libobs_frontend.a"),
         filters: directory.join("libobs_filters_plugin.a"),
         nvenc: directory.join("libobs_nvenc_plugin.a"),
+        outputs: directory.join("libobs_outputs_plugin.a"),
         vst3_host: directory.join("libobs_vst3.a"),
         vst3_scanner: directory.join("obs-vst3-scanner"),
     })

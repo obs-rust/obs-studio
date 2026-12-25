@@ -69,7 +69,8 @@ One name per thing, so releases, crates and tags can't be confused (#320).
 | `plugins/obs-nvenc/` (CUDA/NVENC loader) | `rust/obs-nvenc`, linked through `rust/obs-nvenc-plugin` |
 | `plugins/win-asio/` (Windows ASIO SIMD DSP, ring bank, routing) | `rust/obs-asio`, linked through `rust/obs-asio-native` |
 | `plugins/obs-filters/` (device-independent DSP, Phase 7 pilot) | `rust/obs-filters`, linked through `rust/obs-filters-plugin` |
-| `shared/happy-eyeballs/` (RFC 6555 connect) | `rust/obs-happy-eyeballs`, linked through `rust/obs-happy-eyeballs-plugin` |
+| `plugins/obs-outputs/` (packet writers: `flv-mux.c.h`) | `rust/obs-outputs`, linked through `rust/obs-outputs-plugin` |
+| `shared/happy-eyeballs/` (RFC 6555 connect) | `rust/obs-happy-eyeballs`, linked through `rust/obs-happy-eyeballs-plugin`, and into `plugins/obs-outputs` through `rust/obs-outputs-plugin` |
 | GPU acceleration status (frontend, #846) | `rust/obs-gpu-status`, linked through `rust/obs-frontend` |
 | Dock layout model (frontend, #5230) | `rust/obs-dock-layout`, linked through `rust/obs-frontend` |
 | Output filename format and reservation (frontend, #6114) | `rust/obs-output-filename`, with its C ABI in `rust/obs-output-filename-ffi`, linked through `rust/obs-frontend` |

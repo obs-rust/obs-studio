@@ -1,0 +1,16 @@
+[package]
+autotests = false
+name = "obs-outputs"
+version = "0.1.0"
+description = "Rust port of the packet writers in plugins/obs-outputs; see rust/README.md"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Tests live in tests/outputs and run in the shared `obs-tests-core` binary.
+[lints]
+workspace = true
+
+[lib]
+test = false

@@ -32,6 +32,54 @@ if(NOT TARGET OBS::bpm)
   add_subdirectory("${CMAKE_SOURCE_DIR}/shared/bpm" bpm)
 endif()
 
+# The packet writers the Rust port owns (outputs-mux.h, #7692). The original C
+# stays the explicit reference and the OBS_LIBOBS_BACKEND=C implementation. It
+# calls librtmp's AMF encoders, which its consumer compiles (librtmp/amf.c).
+add_library(obs-outputs-mux-c-reference STATIC)
+add_library(OBS::outputs-mux-c-reference ALIAS obs-outputs-mux-c-reference)
+target_sources(obs-outputs-mux-c-reference PRIVATE build/obs-outputs.mux-c-reference+.h.c PUBLIC outputs-mux.h)
+target_include_directories(obs-outputs-mux-c-reference PUBLIC "${CMAKE_SOURCE_DIR}")
+target_compile_definitions(obs-outputs-mux-c-reference PRIVATE NO_CRYPTO)
+target_link_libraries(obs-outputs-mux-c-reference PUBLIC OBS::libobs)
+set_target_properties(obs-outputs-mux-c-reference PROPERTIES FOLDER plugins/obs-outputs POSITION_INDEPENDENT_CODE TRUE)
+target_compile_options(
+  obs-outputs-mux-c-reference
+  PRIVATE "$<$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>:-Wconversion;-Wsign-conversion;-Wfloat-conversion>"
+)
+
+# What obs-outputs and the tests that compile its sources link: the packet
+# writers and happy-eyeballs, from the C references or from Rust. Two Rust
+# staticlibs cannot share a link (each has its own copy of std, whose symbols
+# clash), so the hybrid backend takes both from obs-outputs-plugin, and a
+# target that links this must not link OBS::happy-eyeballs too.
+add_library(obs-outputs-helpers INTERFACE)
+add_library(OBS::outputs-helpers ALIAS obs-outputs-helpers)
+if(OBS_LIBOBS_BACKEND STREQUAL HYBRID)
+  corrosion_import_crate(
+    MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"
+    CRATES obs-outputs-plugin
+    CRATE_TYPES staticlib
+    PROFILE release
+  )
+  obs_serialize_cargo_build(obs-outputs-plugin)
+  target_include_directories(
+    obs-outputs-helpers
+    INTERFACE
+      "${CMAKE_SOURCE_DIR}"
+      "${CMAKE_SOURCE_DIR}/shared/happy-eyeballs"
+      "${CMAKE_SOURCE_DIR}/shared/happy-eyeballs/hosts/$<IF:$<PLATFORM_ID:Windows>,windows,posix>"
+  )
+  target_link_libraries(obs-outputs-helpers INTERFACE obs_outputs_plugin-static OBS::libobs)
+  if(OS_WINDOWS)
+    target_link_libraries(obs-outputs-helpers INTERFACE ws2_32)
+  endif()
+  if(OS_LINUX)
+    target_link_options(obs-outputs-helpers INTERFACE "LINKER:--exclude-libs,ALL")
+  endif()
+else()
+  target_link_libraries(obs-outputs-helpers INTERFACE obs-outputs-mux-c-reference OBS::happy-eyeballs-c-reference)
+endif()
+
 add_library(obs-outputs MODULE)
 add_library(OBS::outputs ALIAS obs-outputs)
 
@@ -73,6 +121,7 @@ target_sources(
     net-if-host.h
     net-if.h
     obs-output-ver.h
+    outputs-mux.h
     rtmp-av1.h
     rtmp-helpers.h
     rtmp-stream.h
@@ -138,7 +187,7 @@ target_link_libraries(
   obs-outputs
   PRIVATE
     OBS::libobs
-    OBS::happy-eyeballs
+    OBS::outputs-helpers
     OBS::opts-parser
     OBS::bpm
     MbedTLS::mbedtls

@@ -578,6 +578,20 @@ pub fn build_c_tests(
             ..Default::default()
         };
         happy.artifacts.push(core.into());
+        // As OBS::filters-dsp above: no obs-outputs-plugin archive here.
+        let mux = crate::plugins::outputs_mux_c_reference(build, &root, options.hevc)?;
+        let mut helpers = happy.clone();
+        helpers.artifacts.insert(0, mux.clone());
+        helpers.include_dirs.push(root.clone());
+        interfaces.insert("OBS::outputs-helpers".into(), helpers);
+        interfaces.insert(
+            "OBS::outputs-mux-c-reference".into(),
+            graph::Dependency {
+                artifacts: vec![mux, core.into()],
+                include_dirs: vec![root.clone()],
+                ..Default::default()
+            },
+        );
         interfaces.insert("OBS::happy-eyeballs".into(), happy);
         let mut tls = SharedLibrary::default();
         for package in ["mbedtls", "mbedx509", "mbedcrypto"] {
