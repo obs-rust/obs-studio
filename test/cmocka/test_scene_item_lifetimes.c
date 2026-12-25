@@ -71,10 +71,12 @@ static void save_crash_action(void) {}
 static void end_on_crash(void) {}
 #endif
 
+/* CMake builds the C reference in libobs-c-reference, the Cargo pass of Tier 2
+ * in cargo-native-core/obs-c-reference (#7949): match the part they share. */
 static bool env_has_c_reference(const char *name)
 {
 	const char *val = getenv(name);
-	return val && strstr(val, "libobs-c-reference") != NULL;
+	return val && strstr(val, "obs-c-reference") != NULL;
 }
 
 static bool running_c_reference(void)
