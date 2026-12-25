@@ -303,7 +303,7 @@ class HostArchiveCacheTest(unittest.TestCase):
 
     def fetch(self, job):
         destination = self.root / job
-        fixtures.fetch_archive("https://example.invalid/tool", self.digest, destination)
+        fixtures.fetch_archive("Tool", "https://example.invalid/tool", self.digest, destination)
         return destination.read_bytes()
 
     def downloads(self, side_effect=None):
@@ -355,7 +355,14 @@ class HostArchiveCacheTest(unittest.TestCase):
     def test_both_toolchains_use_it(self):
         source = Path(fixtures.__file__).read_text(encoding="utf-8")
         for name in ("SWIFT", "LLVM_TOOLS"):
-            self.assertIn(f"fetch_archive({name}_URL, {name}_SHA256, archive)", source)
+            self.assertIn(f"{name}_URL, {name}_SHA256, archive)", source)
+
+    def test_another_users_file_is_still_a_hit(self):
+        (self.cache / self.digest).write_bytes(self.payload)
+        with self.downloads() as download, \
+                patch.object(fixtures.os, "utime", side_effect=PermissionError("not the owner")):
+            self.assertEqual(self.fetch("a"), self.payload)
+        download.assert_not_called()
 
 
 class FixtureInventoryTest(unittest.TestCase):

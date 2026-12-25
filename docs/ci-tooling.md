@@ -1991,6 +1991,12 @@ loaded image IDs retain their integrity checks. Image and asset cache hits/misse
 appear in the setup log. The host owner reports all six Dell runners restarted
 with the HDD-backed mount deployed on 2026-11-18.
 
+The Darwin fixtures (`fetch_archive` in `ci/macos_native_fixtures.py`) keep the
+pinned Swift and LLVM-tools archives in the same directory, under the same
+marker, because a Dell job starts with an empty `RUNNER_TOOL_CACHE` (#7755). A
+lock file lets jobs that run at once share one download, and a damaged entry is
+replaced when its owner allows it.
+
 ### Host Ubuntu package acquisition (#1269)
 
 The existing Fast Gate, Qt frontend, full Ubuntu app and both Flatpak
