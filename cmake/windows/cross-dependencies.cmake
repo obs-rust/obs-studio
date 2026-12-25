@@ -10,13 +10,7 @@ cmake_path(NORMAL_PATH OBS_WINDOWS_CROSS_DIR)
 
 # obs_windows_cross_fetch(<out-var> <name> <url> <sha256>): the directory the
 # archive is unpacked in. A failed download or another hash stops the configure.
-function(
-  obs_windows_cross_fetch
-  out
-  name
-  url
-  sha256
-)
+function(obs_windows_cross_fetch out name url sha256)
   string(SUBSTRING "${sha256}" 0 12 key)
   set(dir "${OBS_WINDOWS_CROSS_DIR}/${name}-${key}")
   if(NOT EXISTS "${dir}/.sha256")
@@ -48,7 +42,13 @@ function(obs_windows_cross_tools)
     set(OBS_SOURCE_ROOT "${CMAKE_SOURCE_DIR}")
     include("${CMAKE_SOURCE_DIR}/cmake/cross/host-qt.cmake")
     _obs_cross_uic(_)
-    set(QT_HOST_PATH "${CMAKE_SOURCE_DIR}/.deps/host-${OBS_CROSS_HOST_QT_TAG}" CACHE PATH "Linux Qt for moc, uic and rcc" FORCE)
+    set(
+      QT_HOST_PATH
+      "${CMAKE_SOURCE_DIR}/.deps/host-${OBS_CROSS_HOST_QT_TAG}"
+      CACHE PATH
+      "Linux Qt for moc, uic and rcc"
+      FORCE
+    )
   endif()
 
   # The IDL compiler in place of midl.exe. TODO(forge-ci/soldr#5299): ask soldr.
@@ -74,8 +74,41 @@ function(obs_windows_cross_tools)
       "https://files.pythonhosted.org/packages/2f/df/11c14b2a71b0d94a226682cee3beaecf7cdb88cc20a4f276f5fc316b93e1/swig-4.2.1-py2.py3-none-manylinux_2_5_x86_64.manylinux1_x86_64.whl"
       c7b2db2ccff556dbfc88ef98773b3524b18bc4077ea1d7a5d7339c3a1f3f70dc
     )
-    file(CHMOD "${swig}/swig/data/bin/swig" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE)
+    file(
+      CHMOD
+      "${swig}/swig/data/bin/swig"
+      PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE
+    )
     set(SWIG_EXECUTABLE "${swig}/swig/data/bin/swig" CACHE FILEPATH "SWIG that runs on the build host" FORCE)
     set(SWIG_DIR "${swig}/swig/data/share/swig/4.2.1" CACHE PATH "SWIG library directory" FORCE)
   endif()
+endfunction()
+
+# obs_windows_cross_microsoft_files(): ATL and the Visual C++ runtime, downloaded
+# from Microsoft on the machine that builds. Never put them in a repository, a
+# toolchain catalogue or a public cache of ours.
+function(obs_windows_cross_microsoft_files)
+  # ATL (sphelper.h and the Elgato code use it) is not in soldr's SDK.
+  obs_windows_cross_fetch(
+    headers atl-headers
+    "https://download.visualstudio.microsoft.com/download/pr/21aa3adf-5c7d-463b-af25-e82d1b5f26dd/5ab35192943cbc5e03c039b621661585b0ba3c0337e7c8306b154d3661b35b4c/Microsoft.VC.14.44.17.14.ATL.Headers.base.vsix"
+    5ab35192943cbc5e03c039b621661585b0ba3c0337e7c8306b154d3661b35b4c
+  )
+  obs_windows_cross_fetch(
+    libraries atl-x64
+    "https://download.visualstudio.microsoft.com/download/pr/21aa3adf-5c7d-463b-af25-e82d1b5f26dd/ca1d4bdc0d5aca4504a6eec77833e52aee47c7eca983072e2aa253646d8d7318/Microsoft.VC.14.44.17.14.ATL.X64.base.vsix"
+    ca1d4bdc0d5aca4504a6eec77833e52aee47c7eca983072e2aa253646d8d7318
+  )
+  # An option, not include_directories(): that would also reach targets that compile
+  # nothing, which cmake/third-party-headers.cmake cannot change.
+  set(atl "${headers}/Contents/VC/Tools/MSVC/14.44.35207/atlmfc/include")
+  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:SHELL:/imsvc \"${atl}\">")
+  link_directories("${libraries}/Contents/VC/Tools/MSVC/14.44.35207/atlmfc/lib/x64")
+
+  obs_windows_cross_fetch(
+    runtime vc-runtime
+    "https://download.visualstudio.microsoft.com/download/pr/aad09a18-fd5d-45d3-91e5-9fc87e932d9f/40d09d7e3ee369b84c7fb47cb76e773c54f2614e24d72fbcbf38a3821f67f86b/Microsoft.VC.14.52.CRT.Redist.X64.base.vsix"
+    40d09d7e3ee369b84c7fb47cb76e773c54f2614e24d72fbcbf38a3821f67f86b
+  )
+  set(OBS_VC_RUNTIME_DIR "${runtime}/Contents/VC/Redist/MSVC/14.52.37025/x64/Microsoft.VC145.CRT" PARENT_SCOPE)
 endfunction()
