@@ -23,7 +23,13 @@
  *   waited there for that stop to end, which could not end before it;
  * - two threads that end one output's capture at the same moment start one
  *   end thread, and each sends its "stop" (#7903), without a wait for the
- *   other. Both could start one, and the first was never joined.
+ *   other. Both could start one, and the first was never joined;
+ * - the last release in a handler of any signal that is followed by a use of
+ *   the output (#7919), and a wait for the destroy queue in that handler. The
+ *   use came after the free, or the queue and the handler waited for each
+ *   other;
+ * - the last release on one thread while another is inside such a call, and
+ *   an obs_shutdown() at that moment.
  *
  * libobs is a shared library here, so this executable can define
  * pthread_create, pthread_detach and pthread_join itself, which the dynamic
@@ -156,6 +162,8 @@ static struct {
 	volatile bool stop_returned;
 	/* the output is released from this signal's handler */
 	const char *release_in;
+	/* which then waits for the destroy queue */
+	bool wait_for_queue;
 	volatile bool released;
 	volatile bool handler_returned;
 	/* the plugin's destroy */
@@ -291,6 +299,8 @@ static void on_signal(void *param, const char *signal, calldata_t *cd)
 	obs_output_release(calldata_ptr(cd, "output"));
 	/* Time for a destroy on another thread to come too early. */
 	os_sleep_ms(50);
+	if (rec.wait_for_queue)
+		obs_wait_for_destroy_queue();
 	inside--;
 	os_atomic_set_bool(&rec.handler_returned, true);
 }
@@ -717,6 +727,171 @@ static void two_ends_start_one_thread(void **state)
 	assert_int_equal(os_atomic_load_long(&created) - created_before, os_atomic_load_long(&joined) - joined_before);
 }
 
+/* ------------------------------------------------------------------------- */
+/* a last release while a call is inside the output (#7919) */
+
+static void assert_destroyed_after_the_handler(void)
+{
+	assert_int_equal(os_event_timedwait(destroyed, WAIT_MS), 0);
+	assert_true(os_atomic_load_bool(&rec.handler_returned));
+	assert_false(os_atomic_load_bool(&rec.destroyed_inside));
+	assert_int_equal(rec.destroys, 1);
+}
+
+static void a_release_and_a_queue_wait_inside_a_stop_finish(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	obs_output_t *out = create(ATTEMPT_CONNECTS, 60);
+	rec.release_in = "stop";
+	rec.wait_for_queue = true;
+	assert_true(obs_output_start(out));
+	obs_output_stop(out);
+	assert_destroyed_after_the_handler();
+}
+
+static void a_release_and_a_queue_wait_on_the_reconnect_thread_finish(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	obs_output_t *out = create(ATTEMPT_DROPS, 0);
+	rec.release_in = "reconnect";
+	rec.wait_for_queue = true;
+	assert_true(obs_output_start(out));
+	drop_connection(out);
+	assert_destroyed_after_the_handler();
+}
+
+/* A destroy on the end thread would join its own thread. */
+static void a_release_and_a_queue_wait_on_the_end_thread_finish(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	obs_output_t *out = create(ATTEMPT_CONNECTS, 60);
+	rec.release_in = "deactivate";
+	rec.wait_for_queue = true;
+	assert_true(obs_output_start(out));
+	obs_output_stop(out);
+	assert_destroyed_after_the_handler();
+}
+
+/* An end that no obs_output_stop() is around, as a plugin's thread makes it. */
+static void release_in_the_stop_of_an_end(const char *id, bool ended_before)
+{
+	/* before the first end, whose thread still sends when the handler is there */
+	rec.release_in = "stop";
+	rec.wait_for_queue = true;
+	obs_output_t *out = obs_output_create(id, "thread owner output", NULL, NULL);
+	assert_non_null(out);
+	if (ended_before) {
+		obs_output_set_service(out, service);
+		assert_true(obs_output_start(out));
+		obs_output_end_data_capture(out);
+	}
+	signal_handler_connect_global(obs_output_get_signal_handler(out), on_signal, NULL);
+	obs_output_end_data_capture(out);
+	assert_destroyed_after_the_handler();
+}
+
+static void a_release_and_a_queue_wait_in_an_inactive_end_finish(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	release_in_the_stop_of_an_end(ENCODED_ID, false);
+}
+
+static void a_release_and_a_queue_wait_in_a_second_end_finish(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	release_in_the_stop_of_an_end(OUTPUT_ID, true);
+}
+
+/* A handler that stays in its call until the test lets it go. */
+static os_event_t *in_handler;
+static os_event_t *let_go;
+
+static void hold_in_handler(void *param, calldata_t *cd)
+{
+	UNUSED_PARAMETER(param);
+	UNUSED_PARAMETER(cd);
+	os_event_signal(in_handler);
+	os_event_timedwait(let_go, WAIT_MS);
+}
+
+static void *end_thread(void *param)
+{
+	obs_output_end_data_capture(param);
+	return NULL;
+}
+
+static obs_output_t *create_held_in_an_end(pthread_t *thread)
+{
+	assert_int_equal(os_event_init(&in_handler, OS_EVENT_TYPE_MANUAL), 0);
+	assert_int_equal(os_event_init(&let_go, OS_EVENT_TYPE_MANUAL), 0);
+	obs_output_t *out = obs_output_create(ENCODED_ID, "held output", NULL, NULL);
+	assert_non_null(out);
+	signal_handler_connect(obs_output_get_signal_handler(out), "stop", hold_in_handler, NULL);
+	assert_int_equal(pthread_create(thread, NULL, end_thread, out), 0);
+	assert_int_equal(os_event_timedwait(in_handler, WAIT_MS), 0);
+	return out;
+}
+
+static void a_release_beside_a_call_leaves_the_output_to_it(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	pthread_t thread;
+	obs_output_t *out = create_held_in_an_end(&thread);
+	/* It returns although the call cannot. */
+	obs_output_release(out);
+	assert_int_equal(os_atomic_load_long(&rec.destroys), 0);
+	while (obs_wait_for_destroy_queue())
+		;
+	assert_int_equal(os_atomic_load_long(&rec.destroys), 0);
+	os_event_signal(let_go);
+	assert_int_equal(pthread_join(thread, NULL), 0);
+	assert_int_equal(os_event_timedwait(destroyed, WAIT_MS), 0);
+	assert_int_equal(rec.destroys, 1);
+	os_event_destroy(in_handler);
+	os_event_destroy(let_go);
+}
+
+static void *let_go_later(void *param)
+{
+	UNUSED_PARAMETER(param);
+	os_sleep_ms(100);
+	os_event_signal(let_go);
+	return NULL;
+}
+
+/* The last case: it shuts libobs down. */
+static void a_shutdown_waits_for_an_output_that_was_left_to_a_call(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	pthread_t thread, other;
+	obs_output_t *out = create_held_in_an_end(&thread);
+	obs_output_release(out);
+	assert_int_equal(os_atomic_load_long(&rec.destroys), 0);
+	assert_int_equal(pthread_create(&other, NULL, let_go_later, NULL), 0);
+	obs_service_release(service);
+	obs_shutdown();
+	obs_up = false;
+	assert_int_equal(os_atomic_load_long(&rec.destroys), 1);
+	assert_int_equal(pthread_join(thread, NULL), 0);
+	assert_int_equal(pthread_join(other, NULL), 0);
+	os_event_destroy(in_handler);
+	os_event_destroy(let_go);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -730,6 +905,15 @@ int main(void)
 		cmocka_unit_test_setup_teardown(the_last_release_on_the_reconnect_thread_is_safe, setup, teardown),
 		cmocka_unit_test_setup_teardown(the_last_release_inside_a_stop_is_safe, setup, teardown),
 		cmocka_unit_test_setup_teardown(two_ends_start_one_thread, setup, teardown),
+		cmocka_unit_test_setup_teardown(a_release_and_a_queue_wait_inside_a_stop_finish, setup, teardown),
+		cmocka_unit_test_setup_teardown(a_release_and_a_queue_wait_on_the_reconnect_thread_finish, setup,
+						teardown),
+		cmocka_unit_test_setup_teardown(a_release_and_a_queue_wait_on_the_end_thread_finish, setup, teardown),
+		cmocka_unit_test_setup_teardown(a_release_and_a_queue_wait_in_an_inactive_end_finish, setup, teardown),
+		cmocka_unit_test_setup_teardown(a_release_and_a_queue_wait_in_a_second_end_finish, setup, teardown),
+		cmocka_unit_test_setup_teardown(a_release_beside_a_call_leaves_the_output_to_it, setup, teardown),
+		cmocka_unit_test_setup_teardown(a_shutdown_waits_for_an_output_that_was_left_to_a_call, setup,
+						teardown),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }
