@@ -4,7 +4,7 @@ using namespace DShow;
 
 extern bool initialize_placeholder();
 extern const uint8_t *get_placeholder_ptr();
-extern const bool get_placeholder_size(int *out_cx, int *out_cy);
+extern bool get_placeholder_size(int *out_cx, int *out_cy);
 extern volatile long locks;
 
 /* ========================================================================= */
@@ -361,7 +361,7 @@ void VCamFilter::UpdatePlaceholder(void)
 
 /* Calculate the size of the output buffer based on the filter's
    resolution and format */
-const int VCamFilter::GetOutputBufferSize(void)
+int VCamFilter::GetOutputBufferSize(void)
 {
 	int bits = VFormatBits(format);
 	return GetCX() * GetCY() * bits / 8;

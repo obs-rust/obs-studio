@@ -11,7 +11,7 @@ volatile long locks = 0;
 
 /* ========================================================================= */
 
-class VCamFactory : public IClassFactory {
+class VCamFactory final : public IClassFactory {
 	volatile long refs = 1;
 	CLSID cls;
 
