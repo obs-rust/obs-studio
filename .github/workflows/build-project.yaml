@@ -528,7 +528,7 @@ jobs:
       # step below to `soldr rustup` without adding this, and both app builds
       # then died with `command not found: soldr` (#2699).
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+        uses: zackees/setup-soldr@58ef5bcf3bfcc9fbd061ec15ec82e7994beb7ef3 # forge-ci/setup-soldr main (setup-soldr#831 yank-audit evicts from the restoring tier, setup-soldr#835 large catalogue bundles in S3, setup-soldr#832 restore into a symlinked GITHUB_WORKSPACE, setup-soldr#829 per-lane cache identity, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -1520,7 +1520,7 @@ jobs:
       # step below to `soldr rustup` without adding this, and both app builds
       # then died with `The term 'soldr' is not recognized` (#2699).
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+        uses: zackees/setup-soldr@58ef5bcf3bfcc9fbd061ec15ec82e7994beb7ef3 # forge-ci/setup-soldr main (setup-soldr#831 yank-audit evicts from the restoring tier, setup-soldr#835 large catalogue bundles in S3, setup-soldr#832 restore into a symlinked GITHUB_WORKSPACE, setup-soldr#829 per-lane cache identity, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -1885,7 +1885,7 @@ jobs:
       # merge-group runs restore. Local act/act2 saves stay enabled.
       - name: Set Up soldr 🦀
         id: setup-soldr
-        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+        uses: zackees/setup-soldr@58ef5bcf3bfcc9fbd061ec15ec82e7994beb7ef3 # forge-ci/setup-soldr main (setup-soldr#831 yank-audit evicts from the restoring tier, setup-soldr#835 large catalogue bundles in S3, setup-soldr#832 restore into a symlinked GITHUB_WORKSPACE, setup-soldr#829 per-lane cache identity, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -2244,7 +2244,7 @@ jobs:
         run: git submodule update --init --depth 1 deps/libdshowcapture/src
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+        uses: zackees/setup-soldr@58ef5bcf3bfcc9fbd061ec15ec82e7994beb7ef3 # forge-ci/setup-soldr main (setup-soldr#831 yank-audit evicts from the restoring tier, setup-soldr#835 large catalogue bundles in S3, setup-soldr#832 restore into a symlinked GITHUB_WORKSPACE, setup-soldr#829 per-lane cache identity, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           verdict-scope: build-project
@@ -2364,7 +2364,7 @@ jobs:
           clean: ${{ steps.compiled-seed.outputs.clean != 'false' }}
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+        uses: zackees/setup-soldr@58ef5bcf3bfcc9fbd061ec15ec82e7994beb7ef3 # forge-ci/setup-soldr main (setup-soldr#831 yank-audit evicts from the restoring tier, setup-soldr#835 large catalogue bundles in S3, setup-soldr#832 restore into a symlinked GITHUB_WORKSPACE, setup-soldr#829 per-lane cache identity, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -2487,7 +2487,7 @@ jobs:
           persist-credentials: false
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+        uses: zackees/setup-soldr@58ef5bcf3bfcc9fbd061ec15ec82e7994beb7ef3 # forge-ci/setup-soldr main (setup-soldr#831 yank-audit evicts from the restoring tier, setup-soldr#835 large catalogue bundles in S3, setup-soldr#832 restore into a symlinked GITHUB_WORKSPACE, setup-soldr#829 per-lane cache identity, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # Same scope and layer as rust-cross-lint, so it replays master's cache.
@@ -2553,7 +2553,7 @@ jobs:
           persist-credentials: false
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+        uses: zackees/setup-soldr@58ef5bcf3bfcc9fbd061ec15ec82e7994beb7ef3 # forge-ci/setup-soldr main (setup-soldr#831 yank-audit evicts from the restoring tier, setup-soldr#835 large catalogue bundles in S3, setup-soldr#832 restore into a symlinked GITHUB_WORKSPACE, setup-soldr#829 per-lane cache identity, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # Same scope and layer as rust-windows-link, so it replays its cache.
@@ -2663,7 +2663,7 @@ jobs:
         run: git submodule update --init --depth 1 plugins/obs-websocket
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+        uses: zackees/setup-soldr@58ef5bcf3bfcc9fbd061ec15ec82e7994beb7ef3 # forge-ci/setup-soldr main (setup-soldr#831 yank-audit evicts from the restoring tier, setup-soldr#835 large catalogue bundles in S3, setup-soldr#832 restore into a symlinked GITHUB_WORKSPACE, setup-soldr#829 per-lane cache identity, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # Same scope and layer as rust-cross-lint, so it replays master's cache.
@@ -2736,7 +2736,7 @@ jobs:
           persist-credentials: false
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+        uses: zackees/setup-soldr@58ef5bcf3bfcc9fbd061ec15ec82e7994beb7ef3 # forge-ci/setup-soldr main (setup-soldr#831 yank-audit evicts from the restoring tier, setup-soldr#835 large catalogue bundles in S3, setup-soldr#832 restore into a symlinked GITHUB_WORKSPACE, setup-soldr#829 per-lane cache identity, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           verdict-scope: build-project
@@ -2844,7 +2844,7 @@ jobs:
           clean: ${{ steps.compiled-seed.outputs.clean != 'false' }}
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+        uses: zackees/setup-soldr@58ef5bcf3bfcc9fbd061ec15ec82e7994beb7ef3 # forge-ci/setup-soldr main (setup-soldr#831 yank-audit evicts from the restoring tier, setup-soldr#835 large catalogue bundles in S3, setup-soldr#832 restore into a symlinked GITHUB_WORKSPACE, setup-soldr#829 per-lane cache identity, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -2948,7 +2948,7 @@ jobs:
 
       - name: Set Up soldr 🦀
         id: setup-soldr
-        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+        uses: zackees/setup-soldr@58ef5bcf3bfcc9fbd061ec15ec82e7994beb7ef3 # forge-ci/setup-soldr main (setup-soldr#831 yank-audit evicts from the restoring tier, setup-soldr#835 large catalogue bundles in S3, setup-soldr#832 restore into a symlinked GITHUB_WORKSPACE, setup-soldr#829 per-lane cache identity, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           verdict-scope: build-project
@@ -3458,7 +3458,7 @@ jobs:
       # merge-group runs restore. Local act/act2 saves stay enabled.
       - name: Set Up soldr 🦀
         id: setup-soldr
-        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+        uses: zackees/setup-soldr@58ef5bcf3bfcc9fbd061ec15ec82e7994beb7ef3 # forge-ci/setup-soldr main (setup-soldr#831 yank-audit evicts from the restoring tier, setup-soldr#835 large catalogue bundles in S3, setup-soldr#832 restore into a symlinked GITHUB_WORKSPACE, setup-soldr#829 per-lane cache identity, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -3925,7 +3925,7 @@ jobs:
       # the shims put soldr's cargo/rustc (rust-toolchain.toml) on PATH.
       - name: Set Up soldr 🦀
         id: setup-soldr
-        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+        uses: zackees/setup-soldr@58ef5bcf3bfcc9fbd061ec15ec82e7994beb7ef3 # forge-ci/setup-soldr main (setup-soldr#831 yank-audit evicts from the restoring tier, setup-soldr#835 large catalogue bundles in S3, setup-soldr#832 restore into a symlinked GITHUB_WORKSPACE, setup-soldr#829 per-lane cache identity, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -4659,7 +4659,7 @@ jobs:
           uv run --no-project ci/macos_test_workspace.py place --source "${GITHUB_WORKSPACE}" --destination "${COMMON_PARENT}/src"
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+        uses: zackees/setup-soldr@58ef5bcf3bfcc9fbd061ec15ec82e7994beb7ef3 # forge-ci/setup-soldr main (setup-soldr#831 yank-audit evicts from the restoring tier, setup-soldr#835 large catalogue bundles in S3, setup-soldr#832 restore into a symlinked GITHUB_WORKSPACE, setup-soldr#829 per-lane cache identity, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # Cross-release archives and Corrosion use separate target trees (#5224).
@@ -4748,7 +4748,7 @@ jobs:
       # Production hybrid libobs builds Rust ports through Corrosion; shims select
       # pinned soldr. Native C/C++ caches remain separate from the Rust bypass.
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+        uses: zackees/setup-soldr@58ef5bcf3bfcc9fbd061ec15ec82e7994beb7ef3 # forge-ci/setup-soldr main (setup-soldr#831 yank-audit evicts from the restoring tier, setup-soldr#835 large catalogue bundles in S3, setup-soldr#832 restore into a symlinked GITHUB_WORKSPACE, setup-soldr#829 per-lane cache identity, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -4934,7 +4934,7 @@ jobs:
       # Production hybrid libobs builds Rust ports through Corrosion; shims select
       # pinned soldr. Native C/C++ caches remain separate from the Rust bypass.
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+        uses: zackees/setup-soldr@58ef5bcf3bfcc9fbd061ec15ec82e7994beb7ef3 # forge-ci/setup-soldr main (setup-soldr#831 yank-audit evicts from the restoring tier, setup-soldr#835 large catalogue bundles in S3, setup-soldr#832 restore into a symlinked GITHUB_WORKSPACE, setup-soldr#829 per-lane cache identity, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
