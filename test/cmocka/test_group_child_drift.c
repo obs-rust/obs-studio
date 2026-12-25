@@ -29,10 +29,15 @@
 #include <obs.h>
 #include <graphics/matrix4.h>
 #include <util/platform.h>
+#include <util/threading.h>
 
 #define BOX_ID "group_child_drift_box"
 
+/* Only against a hang: a loaded machine can hold the video thread up. */
+#define TICK_LIMIT_MS 30000
+
 static bool obs_up;
+static volatile long ticks;
 
 static const char *box_name(void *type_data)
 {
@@ -77,11 +82,27 @@ static struct vec3 child_on_canvas(obs_sceneitem_t *group, obs_sceneitem_t *chil
 	return v;
 }
 
+/* Called at the start of each video tick, before the scene ticks. */
+static void count_tick(void *param, float seconds)
+{
+	(void)param;
+	(void)seconds;
+	os_atomic_inc_long(&ticks);
+}
+
 /* Waits until the video thread has ticked the scene (and resized the group)
- * at least twice. */
+ * twice from start to end. A tick can be running now, so two whole ones have
+ * passed when the third one from here starts. */
 static void wait_for_ticks(void)
 {
-	os_sleep_ms(40);
+	const long from = os_atomic_load_long(&ticks);
+	for (int ms = 0; os_atomic_load_long(&ticks) - from < 3; ms++) {
+		if (ms >= TICK_LIMIT_MS) {
+			fprintf(stderr, "only %ld video ticks in %d ms\n", os_atomic_load_long(&ticks) - from, ms);
+			fail();
+		}
+		os_sleep_ms(1);
+	}
 }
 
 static void check_sibling_stays(uint32_t group_align, const char *what)
@@ -209,14 +230,17 @@ static int setup(void **state)
 		.get_height = box_height,
 	};
 	obs_register_source(&info);
+	obs_add_tick_callback(count_tick, NULL);
 	return 0;
 }
 
 static int teardown(void **state)
 {
 	(void)state;
-	if (obs_up)
+	if (obs_up) {
+		obs_remove_tick_callback(count_tick, NULL);
 		obs_shutdown();
+	}
 	return 0;
 }
 
