@@ -599,7 +599,6 @@ struct gs_texture {
 	GLint srgb_decode;
 	bool swizzle_applied;
 
-	gs_samplerstate_t *cur_sampler;
 	struct fbo_info *fbo;
 };
 
@@ -723,6 +722,9 @@ struct gs_device {
 };
 
 typedef void *gs_sync;
+
+/* The device must not use a texture that is being destroyed. */
+extern void device_forget_texture(gs_device_t *device, const gs_texture_t *tex);
 
 extern struct fbo_info *get_fbo(gs_texture_t *tex, uint32_t width, uint32_t height);
 
