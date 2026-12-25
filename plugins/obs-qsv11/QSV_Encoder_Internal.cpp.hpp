@@ -66,7 +66,9 @@ mfxHDL QSV_Encoder_Internal::g_GFX_Handle = NULL;
 mfxU16 QSV_Encoder_Internal::g_numEncodersOpen = 0;
 
 QSV_Encoder_Internal::QSV_Encoder_Internal(mfxVersion &version, bool useTexAlloc)
-	: m_pmfxSurfaces(NULL),
+	: m_ver(version),
+	  m_sessionData(NULL),
+	  m_pmfxSurfaces(NULL),
 	  m_pmfxENC(NULL),
 	  m_nSPSBufferSize(1024),
 	  m_nPPSBufferSize(1024),
@@ -76,9 +78,7 @@ QSV_Encoder_Internal::QSV_Encoder_Internal(mfxVersion &version, bool useTexAlloc
 	  m_nFirstSyncTask(0),
 	  m_outBitstream(),
 	  m_bUseD3D11(false),
-	  m_bUseTexAlloc(useTexAlloc),
-	  m_sessionData(NULL),
-	  m_ver(version)
+	  m_bUseTexAlloc(useTexAlloc)
 {
 	mfxVariant tempImpl;
 	mfxStatus sts;
