@@ -8,7 +8,9 @@
  *   - a session bus that accepts the connection but never answers does not
  *     hold up the first tick, nor audio_output_close();
  *   - a portal that answers still gets the request for the audio thread
- *     (hybrid only).
+ *     (hybrid only);
+ *   - obs_shutdown() ends a request that the portal has not answered yet, and
+ *     does not wait for its timeout (hybrid only).
  *
  * The user's buses are never touched: the environment names the test's own.
  * obs_startup() needs a display on Linux. */
@@ -34,6 +36,7 @@
 
 #include <obs.h>
 #include <media-io/audio-io.h>
+#include <util/base.h>
 #include <util/platform.h>
 #include <util/threading.h>
 
@@ -46,6 +49,10 @@
 /* The silent bus hangs up after this, so that a wait for it ends. */
 #define SILENT_BUS_MS 20000
 #define CLOSE_LIMIT_MS 5000
+/* Half of the timeout of one D-Bus call in libobs. */
+#define CALL_LIMIT_MS 250
+
+static bool obs_up;
 
 /* ------------------------------------------------------------------------ */
 /* An audio output that notes its thread and its first tick                  */
@@ -173,6 +180,10 @@ static struct {
 	os_event_t *ready;
 	os_event_t *asked;
 	bool serving;
+	/* The portal keeps the next request unanswered until `let_go`. */
+	volatile bool hold;
+	os_event_t *held;
+	os_event_t *let_go;
 	volatile long pid;
 	volatile long tid;
 	volatile long priority;
@@ -207,6 +218,10 @@ static GVariant *portal_property(GDBusConnection *connection, const char *sender
 	(void)interface;
 	(void)error;
 	(void)data;
+	if (os_atomic_load_bool(&portal.hold)) {
+		os_event_signal(portal.held);
+		os_event_timedwait(portal.let_go, SILENT_BUS_MS);
+	}
 	if (strcmp(name, "MaxRealtimePriority") == 0)
 		return g_variant_new_int32(20);
 	if (strcmp(name, "MinNiceLevel") == 0)
@@ -264,28 +279,51 @@ static bool loaded_c_reference(void)
 	return strstr(info.dli_fname, "libobs-c-reference") != NULL;
 }
 
-static void a_portal_is_asked_for_the_audio_thread(void **state)
+static void portal_start(void)
 {
-	(void)state;
-	/* The C reference makes no request; the other case covers it. */
-	if (loaded_c_reference())
-		skip();
-
 	/* Not the direct call, which needs no portal. */
 	struct rlimit limit;
 	assert_int_equal(getrlimit(RLIMIT_RTPRIO, &limit), 0);
 	limit.rlim_cur = 0;
 	assert_int_equal(setrlimit(RLIMIT_RTPRIO, &limit), 0);
 
+	memset(&portal, 0, sizeof(portal));
 	portal.bus = g_test_dbus_new(G_TEST_DBUS_NONE);
 	g_test_dbus_up(portal.bus);
 	portal.context = g_main_context_new();
 	portal.loop = g_main_loop_new(portal.context, FALSE);
 	assert_int_equal(os_event_init(&portal.ready, OS_EVENT_TYPE_MANUAL), 0);
 	assert_int_equal(os_event_init(&portal.asked, OS_EVENT_TYPE_MANUAL), 0);
+	assert_int_equal(os_event_init(&portal.held, OS_EVENT_TYPE_MANUAL), 0);
+	assert_int_equal(os_event_init(&portal.let_go, OS_EVENT_TYPE_MANUAL), 0);
 	portal.thread = g_thread_new("fake-portal", portal_thread, NULL);
 	os_event_wait(portal.ready);
 	assert_true(portal.serving);
+}
+
+static void portal_stop(void)
+{
+	os_event_signal(portal.let_go);
+	g_main_loop_quit(portal.loop);
+	g_thread_join(portal.thread);
+	g_main_loop_unref(portal.loop);
+	g_main_context_unref(portal.context);
+	os_event_destroy(portal.ready);
+	os_event_destroy(portal.asked);
+	os_event_destroy(portal.held);
+	os_event_destroy(portal.let_go);
+	g_test_dbus_down(portal.bus);
+	g_object_unref(portal.bus);
+	setenv("DBUS_SESSION_BUS_ADDRESS", NO_BUS, 1);
+}
+
+static void a_portal_is_asked_for_the_audio_thread(void **state)
+{
+	(void)state;
+	/* The C reference makes no request; the other case covers it. */
+	if (loaded_c_reference())
+		skip();
+	portal_start();
 
 	struct ticks ticks = {0};
 	audio_t *audio = open_output(&ticks);
@@ -297,14 +335,51 @@ static void a_portal_is_asked_for_the_audio_thread(void **state)
 	audio_output_close(audio);
 	os_event_destroy(ticks.first);
 
-	g_main_loop_quit(portal.loop);
-	g_thread_join(portal.thread);
-	g_main_loop_unref(portal.loop);
-	g_main_context_unref(portal.context);
-	os_event_destroy(portal.ready);
-	os_event_destroy(portal.asked);
-	g_test_dbus_down(portal.bus);
-	g_object_unref(portal.bus);
+	portal_stop();
+}
+
+/* The line that ends a request, which a cancelled one does not log. */
+static void watch_log(int level, const char *format, va_list args, void *param)
+{
+	char line[512];
+	(void)level;
+	vsnprintf(line, sizeof(line), format, args);
+	if (strncmp(line, "audio thread: ", 14) == 0)
+		os_atomic_inc_long((volatile long *)param);
+}
+
+/* Last: it shuts OBS down. */
+static void shutdown_ends_a_request_without_an_answer(void **state)
+{
+	(void)state;
+	if (loaded_c_reference())
+		skip();
+	portal_start();
+	os_atomic_set_bool(&portal.hold, true);
+
+	static volatile long answers;
+	log_handler_t old_handler;
+	void *old_param;
+	base_get_log_handler(&old_handler, &old_param);
+	base_set_log_handler(watch_log, (void *)&answers);
+
+	struct obs_audio_info info = {.samples_per_sec = 48000, .speakers = SPEAKERS_STEREO};
+	const bool reset = obs_reset_audio(&info);
+	const int held = os_event_timedwait(portal.held, TICK_LIMIT_MS);
+	const uint64_t start = os_gettime_ns();
+	obs_shutdown();
+	const int took_ms = (int)((os_gettime_ns() - start) / 1000000);
+	const long answered = os_atomic_load_long(&answers);
+	obs_up = false;
+	base_set_log_handler(old_handler, old_param);
+	portal_stop();
+
+	fprintf(stderr, "obs_shutdown(): %d ms, request %s\n", took_ms, answered ? "timed out" : "cancelled");
+	assert_true(reset);
+	assert_int_equal(held, 0);
+	/* On a stalled machine the call can time out before the shutdown starts;
+	 * the shutdown did not wait for it then. */
+	assert_true(!answered || took_ms < CALL_LIMIT_MS);
 }
 
 static int group_setup(void **state)
@@ -312,13 +387,15 @@ static int group_setup(void **state)
 	(void)state;
 	setenv("DBUS_SESSION_BUS_ADDRESS", NO_BUS, 1);
 	setenv("DBUS_SYSTEM_BUS_ADDRESS", NO_BUS, 1);
-	return obs_startup("en-US", NULL, NULL) ? 0 : -1;
+	obs_up = obs_startup("en-US", NULL, NULL);
+	return obs_up ? 0 : -1;
 }
 
 static int group_teardown(void **state)
 {
 	(void)state;
-	obs_shutdown();
+	if (obs_up)
+		obs_shutdown();
 	return 0;
 }
 
@@ -328,6 +405,7 @@ int main(void)
 		/* First: libobs remembers a request that failed. */
 		cmocka_unit_test(a_portal_is_asked_for_the_audio_thread),
 		cmocka_unit_test(a_silent_bus_does_not_hold_up_the_audio_thread),
+		cmocka_unit_test(shutdown_ends_a_request_without_an_answer),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }
