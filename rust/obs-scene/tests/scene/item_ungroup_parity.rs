@@ -17,8 +17,11 @@
 //!
 //! The reference that comes with each new item (#7740) is counted by the
 //! oracle and not compared. The group leaving its scene during the call
-//! (#7738) and a new item removed by a handler (#7814) are in
-//! test/cmocka/test_scene_item_lifetimes.c.
+//! (#7738), and a new item (#7814), the group or one of its items
+//! (#7852) removed by a handler are in
+//! test/cmocka/test_scene_item_lifetimes.c. The oracle does not log the
+//! references that the export takes on the group and its items, only checks
+//! that none is left.
 use core::ffi::c_void;
 use obs_scene::ffi::item_ungroup::{
     obs_sceneitem_group_ungroup as export, obs_sceneitem_group_ungroup2 as export2,

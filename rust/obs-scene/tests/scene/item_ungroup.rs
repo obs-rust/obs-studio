@@ -28,6 +28,7 @@ enum Call {
     DuplicateItemData(u32, u32),
     ApplyGroupTransform(u32, u32),
     Detach(u32),
+    Addref(u32),
     Release(u32),
     SignalRefresh(u32),
 }
@@ -318,6 +319,12 @@ impl Ungroup for Model {
         self.items.borrow_mut()[item as usize].parent = NULL;
     }
 
+    fn addref(&self, item: u32) {
+        self.log(Call::Addref(item));
+        self.assert_alive(item);
+        self.items.borrow_mut()[item as usize].refs += 1;
+    }
+
     fn release(&self, item: u32) {
         self.log(Call::Release(item));
         let mut items = self.items.borrow_mut();
@@ -423,14 +430,17 @@ fn empty_group() {
             Call::IsGroup(group),
             Call::Parent(group),
             Call::GroupScene(group),
+            Call::Addref(group),
             Call::SignalItemRemove(SCENE, group),
             Call::Lock(SCENE),
             Call::Parent(group),
             Call::Lock(GROUP_SCENE),
             Call::FirstItem(GROUP_SCENE),
             Call::Unlock(GROUP_SCENE),
+            Call::Parent(group),
             Call::Detach(group),
             Call::Unlock(SCENE),
+            Call::Release(group),
             Call::Release(group),
         ]
     );
@@ -458,11 +468,13 @@ fn call_order_and_locks() {
             (Call::IsGroup(group), [0, 0]),
             (Call::Parent(group), [0, 0]),
             (Call::GroupScene(group), [0, 0]),
+            (Call::Addref(group), [0, 0]),
             (Call::SignalItemRemove(SCENE, group), [0, 0]),
             (Call::Lock(SCENE), [0, 0]),
             (Call::Parent(group), [1, 0]),
             (Call::Lock(GROUP_SCENE), [1, 0]),
             (Call::FirstItem(GROUP_SCENE), [1, 1]),
+            (Call::Addref(g1), [1, 1]),
             (Call::RemoveGroupTransform(group, g1), [1, 1]),
             (Call::Source(g1), [1, 1]),
             (Call::AddInternal(SCENE, s1, group), [1, 1]),
@@ -470,7 +482,10 @@ fn call_order_and_locks() {
             (Call::DuplicateItemData(n1, g1), [1, 1]),
             (Call::Parent(n1), [1, 1]),
             (Call::ApplyGroupTransform(g1, group), [1, 1]),
+            (Call::Parent(group), [1, 1]),
+            (Call::Parent(g1), [1, 1]),
             (Call::Next(g1), [1, 1]),
+            (Call::Addref(g2), [1, 1]),
             (Call::RemoveGroupTransform(group, g2), [1, 1]),
             (Call::Source(g2), [1, 1]),
             (Call::AddInternal(SCENE, s2, n1), [1, 1]),
@@ -479,11 +494,17 @@ fn call_order_and_locks() {
             (Call::Parent(n2), [1, 1]),
             (Call::Release(n1), [1, 1]),
             (Call::ApplyGroupTransform(g2, group), [1, 1]),
+            (Call::Parent(group), [1, 1]),
+            (Call::Parent(g2), [1, 1]),
             (Call::Next(g2), [1, 1]),
             (Call::Unlock(GROUP_SCENE), [1, 1]),
+            (Call::Parent(group), [1, 0]),
             (Call::Detach(group), [1, 0]),
             (Call::Unlock(SCENE), [1, 0]),
             (Call::Release(n2), [0, 0]),
+            (Call::Release(g1), [0, 0]),
+            (Call::Release(g2), [0, 0]),
+            (Call::Release(group), [0, 0]),
             (Call::Release(group), [0, 0]),
         ]
     );
@@ -693,10 +714,12 @@ fn a_group_that_left_while_waiting_is_left_alone() {
             Call::IsGroup(group),
             Call::Parent(group),
             Call::GroupScene(group),
+            Call::Addref(group),
             Call::SignalItemRemove(SCENE, group),
             Call::Lock(SCENE),
             Call::Parent(group),
             Call::Unlock(SCENE),
+            Call::Release(group),
         ]
     );
     assert_eq!(model.locks(), [0, 0]);

@@ -24,6 +24,10 @@
 //!   copied, on this thread, which the locks do not stop. The C used the freed
 //!   item. Here nothing is copied to an item that is in no scene, and the next
 //!   item goes after the last one that was still there after its copy.
+//! - #7852: such a handler can remove the group, or an item of it. The C used
+//!   them after their free. Here both are held. The walk ends when the group
+//!   has left the scene, and goes on after the last item that is still in the
+//!   group when an item has left it.
 
 use crate::item_order::item_attached;
 
@@ -79,8 +83,10 @@ pub trait Ungroup {
     /// `detach_sceneitem(item)`: unlinks it from its scene and clears its
     /// parent.
     fn detach(&self, item: Self::Item);
-    /// `obs_sceneitem_release(item)`: the scene's reference to the group, or
-    /// the caller's to a new item.
+    /// `obs_sceneitem_addref(item)`.
+    fn addref(&self, item: Self::Item);
+    /// `obs_sceneitem_release(item)`: the scene's reference to the group, the
+    /// caller's to a new item, or one that `addref()` took.
     fn release(&self, item: Self::Item);
     /// `signal_refresh(scene)`: `"refresh"` on the scene.
     fn signal_refresh(&self, scene: Self::Scene);
@@ -98,6 +104,9 @@ pub fn ungroup<T: Ungroup>(t: &T, item: T::Item) {
         return;
     }
     let subscene = t.group_scene(item);
+    t.addref(item);
+    // The items of the group that were put back, each with a reference.
+    let mut walked: Vec<T::Item> = Vec::new();
     // The last new item that is still in the scene, with its reference.
     let mut previous: Option<T::Item> = None;
 
@@ -107,12 +116,15 @@ pub fn ungroup<T: Ungroup>(t: &T, item: T::Item) {
 
     if t.parent(item) != scene {
         t.unlock(scene);
+        t.release(item);
         return;
     }
 
     t.lock(subscene);
     let mut last = t.first_item(subscene);
     while let Some(src) = last {
+        t.addref(src);
+        walked.push(src);
         t.remove_group_transform(item, src);
         if let Some(dst) = t.add_internal(scene, t.source(src), previous.unwrap_or(item)) {
             if t.parent(dst) == scene {
@@ -130,18 +142,42 @@ pub fn ungroup<T: Ungroup>(t: &T, item: T::Item) {
         }
         t.apply_group_transform(src, item);
 
+        if t.parent(item) != scene {
+            break;
+        }
+
         // `next` is read after the transform is back, as in the original.
-        last = t.next(src);
+        last = next(t, subscene, &walked);
     }
     t.unlock(subscene);
 
-    t.detach(item);
+    let here = t.parent(item) == scene;
+    if here {
+        t.detach(item);
+    }
     t.unlock(scene);
 
     if let Some(previous) = previous {
         t.release(previous);
     }
+    for src in walked {
+        t.release(src);
+    }
+    if here {
+        // The scene's reference.
+        t.release(item);
+    }
     t.release(item);
+}
+
+/// The item after the last of `walked` that is still in the group, or the
+/// group's first item when none is.
+fn next<T: Ungroup>(t: &T, subscene: T::Scene, walked: &[T::Item]) -> Option<T::Item> {
+    walked
+        .iter()
+        .rev()
+        .find(|&&src| t.parent(src) == subscene)
+        .map_or_else(|| t.first_item(subscene), |&src| t.next(src))
 }
 
 /// `obs_sceneitem_group_ungroup2(item, signal)`: a NULL item, or one with no

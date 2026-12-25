@@ -79,6 +79,8 @@ struct ug_log {
 	/* Items the add gave, and releases of them; only the exports release. */
 	unsigned added;
 	unsigned released;
+	/* References of the group and its items that are left. */
+	long held;
 };
 
 struct ug_run {
@@ -210,6 +212,12 @@ static void rec_release(obs_sceneitem_t *item)
 			run->log->released++;
 			return;
 		}
+	}
+	/* A reference the export took itself (#7852): the items start with a
+	 * count of 0, and the original takes none. */
+	if (item->ref > 0) {
+		item->ref--;
+		return;
 	}
 	record(OP_RELEASE, item, NULL, 0, 0);
 }
@@ -414,6 +422,9 @@ static void run(struct ug_log *log, ungroup_fn fn, ungroup2_fn fn2, const struct
 	else
 		fn(item);
 	current_run = NULL;
+	log->held = group.ref;
+	for (unsigned i = 0; i < UG_INNER_MAX; i++)
+		log->held += inner[i].ref;
 	free(group_source);
 }
 
@@ -433,7 +444,7 @@ static bool logs_equal(const struct ug_log *a, const struct ug_log *b)
 }
 
 /* Bit 0: the logs differ; bit 1: a log overflowed; bit 2: an export kept or
- * over-released a new item's reference. */
+ * over-released a reference. */
 static unsigned compare(ungroup_fn expected, ungroup2_fn expected2, ungroup_fn actual, ungroup2_fn actual2,
 			const struct ug_script *s, bool exports)
 {
@@ -448,7 +459,7 @@ static unsigned compare(ungroup_fn expected, ungroup2_fn expected2, ungroup_fn a
 		result |= 1;
 	/* The caller's reference to an added item (#7740), which the C does not
 	 * give or release. */
-	if (exports && logs[1].added != logs[1].released)
+	if (exports && (logs[1].added != logs[1].released || logs[1].held != 0))
 		result |= 4;
 	return result;
 }

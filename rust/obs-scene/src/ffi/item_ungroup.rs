@@ -3,6 +3,7 @@
 //! keeps the items' and scenes' fields, the scenes' locks, the group
 //! transforms, the item add and copy, the detach, the signals and the release
 //! in C. No layout is mirrored.
+use super::item_addref::obs_sceneitem_addref;
 use super::item_parent_getter::peek;
 use crate::item_ungroup::{self, Ungroup};
 use core::ffi::c_void;
@@ -55,8 +56,8 @@ struct Live;
 // caller of obs_sceneitem_group_ungroup() guarantees, and every other item,
 // scene and source is one the adapter just read from it, its scenes or their
 // lists, or one obs_scene_add_internal() returned, passed on unchanged and
-// in the original's order, with the same locks held. The release is the
-// group's last call: nothing touches it after.
+// in the original's order, with the same locks held. The group and
+// the items walked are held for the call.
 impl Ungroup for Live {
     type Item = Item;
     type Scene = Scene;
@@ -137,6 +138,11 @@ impl Ungroup for Live {
     fn detach(&self, item: Item) {
         // SAFETY: see the impl.
         unsafe { obs_sceneitem_group_ungroup_detach(item.0) }
+    }
+
+    fn addref(&self, item: Item) {
+        // SAFETY: see the impl; the item is live.
+        unsafe { obs_sceneitem_addref(item.0) }
     }
 
     fn release(&self, item: Item) {
