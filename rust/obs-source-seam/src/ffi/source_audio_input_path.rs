@@ -48,6 +48,8 @@ impl From<Format> for CFormat {
     }
 }
 
+use obs_util::lock_order::{self, Lock};
+
 unsafe extern "C" {
     fn obs_source_audio_input_path_seam_valid(source: *const c_void) -> bool;
     fn obs_source_audio_input_path_seam_destroying(source: *const c_void) -> bool;
@@ -178,11 +180,13 @@ impl Source for Seam {
     }
     fn lock_filter(&self) {
         // SAFETY: see the impl.
-        unsafe { obs_source_audio_input_path_seam_lock_filter(self.0) }
+        unsafe { obs_source_audio_input_path_seam_lock_filter(self.0) };
+        lock_order::locked(Lock::Filter);
     }
     fn unlock_filter(&self) {
         // SAFETY: see the impl; the core locked it.
-        unsafe { obs_source_audio_input_path_seam_unlock_filter(self.0) }
+        unsafe { obs_source_audio_input_path_seam_unlock_filter(self.0) };
+        lock_order::unlocked(Lock::Filter);
     }
     fn lock_audio(&self) {
         // SAFETY: see the impl.
