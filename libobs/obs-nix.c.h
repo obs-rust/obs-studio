@@ -201,13 +201,23 @@ void obs_host_monitoring_mix_sleep_to_ns(void *timer, uint64_t deadline_ns)
 	os_sleepto_ns_fast(deadline_ns);
 }
 
+/* Graphics thread hooks: high priority for the thread (#7802). The adapter
+ * is Rust in hybrid libobs and a no-op in the C reference. */
+void obs_host_graphics_thread_begin(void)
+{
+	obs_nix_graphics_thread_raise_priority();
+}
+
+void obs_host_graphics_thread_end(void) {}
+
+void obs_host_pump_messages(void) {}
+
 /* The obs-host capabilities this host lacks (#1051): no-op headers, built
  * here rather than as unity group members (BUILD.md). */
 #include "libobs/obs-host/noop/com.hpp"
 #include "libobs/obs-host/noop/default-monitoring-device.hpp"
 #include "libobs/obs-host/noop/display-clear-workaround.hpp"
 #include "libobs/obs-host/noop/display-srgb-clear.hpp"
-#include "libobs/obs-host/noop/graphics-thread-hooks.hpp"
 #include "libobs/obs-host/noop/graphics-thread.hpp"
 #include "libobs/obs-host/noop/module-paths.hpp"
 #include "libobs/obs-host/noop/module-symbols.hpp"

@@ -1,0 +1,4 @@
+# obs-nix.c: obs_host_graphics_thread_begin() asks for the graphics thread's
+# priority through this adapter inside libobs (obs-nix-graphics-thread.h, no
+# EXPORT, #7802).
+obs_nix_graphics_thread_raise_priority

@@ -78,6 +78,13 @@ impl Drop for RecursiveMutex {
 }
 
 /// The BSDs: no audio thread class yet.
+/// No priority service is asked on this host: the graphics thread keeps
+/// default priority and logs nothing (#7802 covers Linux).
+#[cfg(not(any(target_os = "linux", target_os = "macos")))] // `super::linux`
+pub(crate) fn raise_graphics_thread_priority() -> Option<String> {
+    None
+}
+
 /// Unix has no MMCSS registration. The Windows worker calls
 /// `AvSetMmThreadCharacteristicsW`; this keeps the call site host-neutral.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))] // `super::linux`, `super::macos`

@@ -17,6 +17,7 @@ cfg_select! {
         #[allow(unsafe_code)] // scheduler, rlimit, sigaction; see the module docs
         mod linux;
         pub(crate) use linux::AudioThreadClass;
+        pub(crate) use linux::raise_graphics_thread_priority;
 
         /// Expands its items only on hosts that build the `audio-io.c` port.
         macro_rules! with_audio_thread_port {
@@ -41,6 +42,7 @@ cfg_select! {
         mod unix;
         pub(crate) use unix::AudioThreadClass;
         pub(crate) use unix::RecursiveMutex;
+        pub(crate) use unix::raise_graphics_thread_priority;
 
         /// Expands its items only on hosts that build the `audio-io.c` port.
         macro_rules! with_audio_thread_port {

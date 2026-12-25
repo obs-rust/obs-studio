@@ -1,6 +1,7 @@
 //! Linux side of the [platform boundary](super): real-time priority for the
 //! audio thread (obs-rust/obs-studio#5770), the counterpart of the MMCSS
-//! "Audio" class on Windows.
+//! "Audio" class on Windows, and high priority for the graphics thread
+//! (#7802).
 //!
 //! [`crate::thread_priority::raise`] decides; this host does the side
 //! effects: `RLIMIT_RTPRIO` and `RLIMIT_RTTIME`, `SCHED_RR`, the D-Bus calls
@@ -22,7 +23,9 @@ use std::sync::Mutex;
 use std::sync::Once;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 
-use crate::thread_priority::{Limits, Outcome, Previous, RealtimeHost, Service, raise};
+use crate::thread_priority::{
+    Limits, Outcome, Previous, RealtimeHost, Service, raise, raise_high_priority,
+};
 
 const LOG_WARNING: i32 = 200;
 const LOG_INFO: i32 = 300;
@@ -30,6 +33,10 @@ const LOG_INFO: i32 = 300;
 /// What the first audio thread of the process found; later threads reuse it
 /// (no D-Bus round trip per thread when nothing applies).
 static PREVIOUS: Mutex<Previous> = Mutex::new(Previous::Unknown);
+
+/// What the first graphics thread of the process found (#7802); a graphics
+/// thread started again by a video reset reuses it.
+static GRAPHICS_PREVIOUS: Mutex<Previous> = Mutex::new(Previous::Unknown);
 
 /// Audio threads the `SIGXCPU` guard demotes (0 = free slot).
 const GUARD_SLOTS: usize = 16;
@@ -255,17 +262,37 @@ pub(crate) struct AudioThreadClass {
     demotion_logged: bool,
 }
 
+/// The process id and the calling thread's id.
+fn current_ids() -> (i32, i32) {
+    // The raw syscall, not libc::gettid: that wrapper is glibc 2.30, above
+    // the AppImage's glibc 2.28 floor (#5790). A thread id fits in pid_t.
+    // SAFETY: getpid and SYS_gettid have no preconditions.
+    unsafe {
+        (
+            libc::getpid(),
+            libc::syscall(libc::SYS_gettid) as libc::pid_t,
+        )
+    }
+}
+
+/// High priority for the calling thread, the graphics thread (#7802); the
+/// line for the log. Never real time, so no `SIGXCPU` guard is armed.
+pub(crate) fn raise_graphics_thread_priority() -> Option<String> {
+    let (pid, tid) = current_ids();
+    let mut host = LinuxHost {
+        pid,
+        tid,
+        armed: false,
+    };
+    let mut previous = GRAPHICS_PREVIOUS.lock().unwrap_or_else(|e| e.into_inner());
+    let outcome = raise_high_priority(&mut host, *previous);
+    *previous = outcome.previous();
+    Some(outcome.log_line_for("graphics thread"))
+}
+
 impl AudioThreadClass {
     pub(crate) fn enter(_samples_per_sec: u32) -> Self {
-        // The raw syscall, not libc::gettid: that wrapper is glibc 2.30, above
-        // the AppImage's glibc 2.28 floor (#5790). A thread id fits in pid_t.
-        // SAFETY: getpid and SYS_gettid have no preconditions.
-        let (pid, tid) = unsafe {
-            (
-                libc::getpid(),
-                libc::syscall(libc::SYS_gettid) as libc::pid_t,
-            )
-        };
+        let (pid, tid) = current_ids();
         let mut host = LinuxHost {
             pid,
             tid,

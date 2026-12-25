@@ -9,6 +9,8 @@ crate::platform::with_audio_thread_port! {
 }
 pub mod format_conversion;
 pub mod frame_rate;
+#[cfg(all(unix, not(target_os = "macos")))] // obs-nix.c calls it: Linux and the BSDs
+pub mod graphics_thread;
 pub mod media_remux;
 pub mod video_fourcc;
 pub mod video_frame;

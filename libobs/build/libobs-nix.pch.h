@@ -38,7 +38,9 @@
 
 /* obs-nix.c */
 #include "obs-nix.h"
+#include "obs-host/graphics-thread-hooks.h"
 #include "obs-host/monitoring-mix.h"
+#include "libobs/obs-nix-graphics-thread.h"
 
 #ifdef ENABLE_WAYLAND
 #include "obs-nix-wayland.h"

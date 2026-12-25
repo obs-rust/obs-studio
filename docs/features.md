@@ -398,6 +398,11 @@ not get a line.
   [#5771](https://github.com/obs-rust/obs-studio/issues/5771), PRs
   [#5781](https://github.com/obs-rust/obs-studio/pull/5781),
   [#5783](https://github.com/obs-rust/obs-studio/pull/5783).
+- **High-priority graphics thread.** The thread that renders every frame
+  asks the Realtime portal or rtkit for high priority (nice -11, never real
+  time), so frames lose less time waiting for a CPU on a busy machine. The
+  log says at start what it got, or why it got nothing. *Linux*. Issue
+  [#7802](https://github.com/obs-rust/obs-studio/issues/7802).
 - **ALSA captures 24-bit devices at 24 bits.** A USB audio interface that
   offers `S24_3LE` and `S16_LE` is opened at 24 bits, where before OBS tried
   16 bits first. *Linux*, 2026-10-16. Issue
