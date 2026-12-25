@@ -310,7 +310,7 @@ static void *happy_connect_worker(void *arg)
 
 	he_platform_socket_nosigpipe(args->sockfd);
 	if (context->bind_addr.ss_family != 0 && bind(args->sockfd, (const struct sockaddr *)&context->bind_addr,
-						      he_platform_addr_len(context->bind_addr_len)) < 0) {
+						      he_platform_addr_len((size_t)context->bind_addr_len)) < 0) {
 		goto failure;
 	}
 
@@ -660,7 +660,7 @@ int happy_eyeballs_set_bind_addr(struct happy_eyeballs_ctx *context, socklen_t a
 
 SOCKET happy_eyeballs_get_socket_fd(const struct happy_eyeballs_ctx *context)
 {
-	return context ? context->socket_fd : STATUS_INVALID_ARGUMENT;
+	return context ? context->socket_fd : (SOCKET)STATUS_INVALID_ARGUMENT;
 }
 
 int happy_eyeballs_get_remote_addr(const struct happy_eyeballs_ctx *context, struct sockaddr_storage *addr)
@@ -668,7 +668,7 @@ int happy_eyeballs_get_remote_addr(const struct happy_eyeballs_ctx *context, str
 	if (!context || !addr)
 		return STATUS_INVALID_ARGUMENT;
 	if (context->winner_addr_len > 0)
-		memcpy(addr, &context->winner_addr, context->winner_addr_len);
+		memcpy(addr, &context->winner_addr, (size_t)context->winner_addr_len);
 	return (int)context->winner_addr_len;
 }
 

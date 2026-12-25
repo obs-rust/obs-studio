@@ -1245,7 +1245,7 @@ static size_t mp4_write_chan(struct mp4_mux *mux, struct mp4_track *track)
 
 	audio_t *audio = obs_encoder_audio(track->encoder);
 	const struct audio_output_info *info = audio_output_get_info(audio);
-	uint32_t layout = get_mov_channel_layout(track->codec, info->speakers);
+	uint32_t layout = (uint32_t)get_mov_channel_layout(track->codec, info->speakers);
 	uint32_t bitmap = layout == kAudioChannelLayoutTag_UseChannelBitmap ? get_mov_channel_bitmap(info->speakers)
 									    : 0;
 	if (layout == kAudioChannelLayoutTag_UseChannelBitmap && !bitmap) {

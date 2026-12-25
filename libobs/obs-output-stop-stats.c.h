@@ -25,8 +25,8 @@ struct obs_output_stop_stats obs_output_stop_stats(uint32_t total_frames, uint32
 	uint32_t drawn = total_frames - starting_drawn;
 	uint32_t lagged = lagged_frames - starting_lagged;
 
-	double percentage_lagged = 0.0f;
-	double percentage_dropped = 0.0f;
+	double percentage_lagged = 0.0;
+	double percentage_dropped = 0.0;
 
 	if (drawn)
 		percentage_lagged = (double)lagged / (double)drawn * 100.0;
