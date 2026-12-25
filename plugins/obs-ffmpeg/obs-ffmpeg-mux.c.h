@@ -182,7 +182,8 @@ static void add_video_encoder_params(struct ffmpeg_muxer *stream, os_process_arg
 	const struct video_output_info *info = video_output_get_info(video);
 
 	uint32_t codec_tag = (uint32_t)obs_data_get_int(settings, "codec_type");
-#if __BYTE_ORDER == __LITTLE_ENDIAN
+/* MSVC does not define __BYTE_ORDER__; its targets are little-endian. */
+#if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 	codec_tag = ((codec_tag >> 24) & 0x000000FF) | ((codec_tag << 8) & 0x00FF0000) |
 		    ((codec_tag >> 8) & 0x0000FF00) | ((codec_tag << 24) & 0xFF000000);
 #endif
