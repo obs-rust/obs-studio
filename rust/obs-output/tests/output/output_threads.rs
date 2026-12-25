@@ -666,3 +666,35 @@ fn a_racing_reconnect_and_stop_miss_nothing() {
         }
     }
 }
+
+/// A start needs only the stopping event, so it can come while the plugin is
+/// still inside its stop. The plugin answered: the stop sends nothing more, and
+/// the new start owes and inherits nothing.
+#[test]
+fn a_start_during_an_answered_stop_gets_no_stop() {
+    for active in [false, true] {
+        let answers = Answers::default();
+        answers.ask(false);
+        assert!(answers.by_plugin());
+        answers.started();
+        assert!(!answers.settle(true, || active));
+        assert!(!answers.take_owed());
+        assert!(answers.by_plugin());
+        assert_eq!(answers.reconnect(|| (), || false), Reconnect::Begun);
+    }
+}
+
+/// The end thread signalled the event and nobody answered: the stop still gets
+/// its "stop", and leaves it to no thread of the new capture.
+#[test]
+fn a_start_during_an_unanswered_stop_leaves_it_its_stop() {
+    for active in [false, true] {
+        let answers = Answers::default();
+        answers.ask(false);
+        answers.started();
+        assert!(answers.settle(true, || active));
+        assert!(!answers.take_owed());
+        assert!(answers.by_plugin());
+        assert_eq!(answers.reconnect(|| (), || false), Reconnect::Begun);
+    }
+}

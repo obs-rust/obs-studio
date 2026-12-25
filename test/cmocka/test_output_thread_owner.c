@@ -34,6 +34,8 @@
  *   thread that ends its capture still runs (#7927). A plugin's stop that only
  *   sets a flag got no "stop";
  * - a plugin that answers such a stop after libobs did: "stop" is sent once;
+ * - a start on another thread while the plugin is still inside its stop, which
+ *   it has answered: the stop sends no second "stop" (#7927);
  * - a stop that comes after the connection dropped and before the output is
  *   marked as reconnecting, or whose plugin answers with a dropped connection
  *   (#7880). The output reconnected and started again after the stop.
@@ -87,6 +89,11 @@ static bool other_waited;
 /* The next thread that this one creates waits for let_run before it runs. */
 static __thread bool hold_next_thread;
 static os_event_t *let_run;
+
+/* For start_in_stop. */
+static os_event_t *stop_answered;
+static os_event_t *started_in_stop;
+static os_event_t *stop_over;
 
 struct held_thread {
 	void *(*start)(void *);
@@ -201,6 +208,9 @@ static struct {
 	bool silent_stop;
 	/* the plugin answers a stop with a dropped connection */
 	bool dropping_stop;
+	/* the plugin's stop returns only once the output is started again, and
+	 * that start only once the stop is over */
+	bool start_in_stop;
 	/* the output is released from this signal's handler */
 	const char *release_in;
 	/* which then waits for the destroy queue */
@@ -298,6 +308,11 @@ static bool owner_start(void *data)
 	long start = os_atomic_inc_long(&rec.starts);
 	if (start == 1)
 		return begin(data);
+	if (rec.start_in_stop) {
+		os_event_signal(started_in_stop);
+		os_event_wait(stop_over);
+		return false;
+	}
 
 	role = ROLE_RECONNECT;
 	inside++;
@@ -318,6 +333,10 @@ static void owner_stop(void *data, uint64_t ts)
 		obs_output_signal_stop(data, OBS_OUTPUT_DISCONNECTED);
 	else if (!rec.silent_stop)
 		obs_output_signal_stop(data, OBS_OUTPUT_SUCCESS);
+	if (rec.start_in_stop) {
+		os_event_signal(stop_answered);
+		os_event_wait(started_in_stop);
+	}
 }
 
 static void owner_packet(void *data, struct encoder_packet *packet)
@@ -955,6 +974,20 @@ static void signal_event(void *param, calldata_t *cd)
 	os_event_signal(param);
 }
 
+/* Lets the held end thread run, and returns once the capture has ended. The
+ * output still waits to reconnect. */
+static void end_the_capture(obs_output_t *out)
+{
+	os_event_t *deactivated;
+	assert_int_equal(os_event_init(&deactivated, OS_EVENT_TYPE_MANUAL), 0);
+	signal_handler_t *signals = obs_output_get_signal_handler(out);
+	signal_handler_connect(signals, "deactivate", signal_event, deactivated);
+	os_event_signal(let_run);
+	assert_int_equal(os_event_timedwait(deactivated, WAIT_MS), 0);
+	signal_handler_disconnect(signals, "deactivate", signal_event, deactivated);
+	os_event_destroy(deactivated);
+}
+
 /* libobs answers first, in the end thread or in the stop itself. */
 static void a_plugin_that_answers_after_libobs_sends_no_second_stop(void **state)
 {
@@ -968,16 +1001,8 @@ static void a_plugin_that_answers_after_libobs_sends_no_second_stop(void **state
 		os_event_reset(stopped);
 		os_event_reset(destroyed);
 		obs_output_t *out = create_dropped_with_the_end_held();
-		if (ended) {
-			os_event_t *deactivated;
-			assert_int_equal(os_event_init(&deactivated, OS_EVENT_TYPE_MANUAL), 0);
-			signal_handler_t *signals = obs_output_get_signal_handler(out);
-			signal_handler_connect(signals, "deactivate", signal_event, deactivated);
-			os_event_signal(let_run);
-			assert_int_equal(os_event_timedwait(deactivated, WAIT_MS), 0);
-			signal_handler_disconnect(signals, "deactivate", signal_event, deactivated);
-			os_event_destroy(deactivated);
-		}
+		if (ended)
+			end_the_capture(out);
 		obs_output_stop(out);
 		os_event_signal(let_run);
 		assert_int_equal(os_event_timedwait(stopped, WAIT_MS), 0);
@@ -985,6 +1010,45 @@ static void a_plugin_that_answers_after_libobs_sends_no_second_stop(void **state
 		obs_output_signal_stop(out, OBS_OUTPUT_SUCCESS);
 		release_after_one_stop(out);
 	}
+}
+
+static void *start_after_the_answer(void *param)
+{
+	os_event_wait(stop_answered);
+	/* It fails, after the stop is over. */
+	return (void *)(uintptr_t)obs_output_start(param);
+}
+
+static void a_start_inside_the_plugin_s_stop_gets_no_stop(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	assert_int_equal(os_event_init(&stop_answered, OS_EVENT_TYPE_MANUAL), 0);
+	assert_int_equal(os_event_init(&started_in_stop, OS_EVENT_TYPE_MANUAL), 0);
+	assert_int_equal(os_event_init(&stop_over, OS_EVENT_TYPE_MANUAL), 0);
+	obs_output_t *out = create_dropped_with_the_end_held();
+	end_the_capture(out);
+	rec.silent_stop = false;
+	rec.start_in_stop = true;
+	pthread_t thread;
+	assert_int_equal(pthread_create(&thread, NULL, start_after_the_answer, out), 0);
+
+	obs_output_stop(out);
+	long sent = os_atomic_load_long(&stop_signals);
+	os_event_signal(stop_over);
+	void *started;
+	assert_int_equal(pthread_join(thread, &started), 0);
+	rec.start_in_stop = false;
+	obs_output_release(out);
+	assert_int_equal(os_event_timedwait(destroyed, WAIT_MS), 0);
+	os_event_destroy(stop_answered);
+	os_event_destroy(started_in_stop);
+	os_event_destroy(stop_over);
+	assert_null(started);
+	assert_int_equal(rec.starts, 2);
+	assert_int_equal(sent, 1);
+	assert_int_equal(os_atomic_load_long(&stop_signals), 1);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1189,6 +1253,7 @@ int main(void)
 						teardown),
 		cmocka_unit_test_setup_teardown(a_plugin_that_answers_after_libobs_sends_no_second_stop, setup,
 						teardown),
+		cmocka_unit_test_setup_teardown(a_start_inside_the_plugin_s_stop_gets_no_stop, setup, teardown),
 		cmocka_unit_test_setup_teardown(a_stop_before_the_reconnect_is_not_undone, setup, teardown),
 		cmocka_unit_test_setup_teardown(a_silent_stop_before_the_reconnect_is_not_undone, setup, teardown),
 		cmocka_unit_test_setup_teardown(a_stop_answered_with_a_dropped_connection_stops, setup, teardown),
