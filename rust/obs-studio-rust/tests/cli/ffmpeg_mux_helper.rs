@@ -688,3 +688,33 @@ fn ffmpeg_mux_helper_keeps_recordings_that_ffmpeg_reads_back() {
         }
     }
 }
+
+/// An intentional difference from the C (#7971): the disk is full, and the
+/// recording ends before the helper wrote anything. The C says so and exits 0.
+#[cfg(target_os = "linux")]
+#[test]
+fn ffmpeg_mux_helper_reports_a_disk_that_is_full_at_the_end() {
+    let (Some(rust), Some(c)) = (helper(RUST), helper(C)) else {
+        return;
+    };
+    for (file, settings) in CONTAINERS {
+        let [ours, theirs] = [&rust, &c].map(|program| {
+            let directory = tempfile::tempdir().unwrap();
+            std::os::unix::fs::symlink("/dev/full", directory.path().join(file)).unwrap();
+            let options = video_options("h264");
+            run(
+                program,
+                directory.path(),
+                file,
+                &options,
+                settings,
+                send(H264),
+            )
+        });
+        let message = format!("Error writing to '{file}', No space left on device\n");
+        assert_eq!(text(&ours.stderr), message);
+        assert_eq!(ours.status.code(), Some(255), "{file}");
+        assert_eq!(text(&theirs.stderr), message);
+        assert_eq!(theirs.status.code(), Some(0), "{file}: the C changed");
+    }
+}

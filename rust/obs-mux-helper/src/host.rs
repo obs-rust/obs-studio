@@ -29,6 +29,8 @@ pub trait File: Send + 'static {
     fn seek(&mut self, offset: u64);
     /// Write all of `data`, or return the system's error text.
     fn write(&mut self, data: &[u8]) -> Result<(), Vec<u8>>;
+    /// Close the file. Its last data may only be written now.
+    fn close(self) -> Result<(), Vec<u8>>;
     /// Let everybody who opens the file see what is written so far.
     fn flush(&mut self) -> Result<(), Vec<u8>>;
 }
@@ -108,7 +110,11 @@ pub trait Output {
     fn write_header(&mut self) -> i32;
     /// `None` when the packet could not be made; otherwise an FFmpeg result.
     fn write_packet(&mut self, buffer: &Self::Buffer, packet: &Packet) -> Option<i32>;
-    fn write_trailer(&mut self);
+    /// Write the packets FFmpeg still holds to sort them. An FFmpeg result:
+    /// negative is an error.
+    fn write_held(&mut self) -> i32;
+    /// An FFmpeg result, as above.
+    fn write_trailer(&mut self) -> i32;
 }
 
 /// One muxer setting: key and value.
