@@ -199,6 +199,91 @@ size_t obs_outputs_mp4_moov(const struct obs_outputs_mp4_movie *movie, bool frag
 size_t obs_outputs_mp4_moof(const struct obs_outputs_mp4_movie *movie, uint64_t moof_start, uint8_t *out,
 			    size_t capacity);
 
+/* The packets of the tracks that wait for their fragment, and the tables of
+ * those that are written: the state of one muxer. Its functions neither wait
+ * nor write files, and are not called at the same time from two threads. */
+struct obs_outputs_mp4_queues;
+
+/* The track of the chapters, of which there is one at most. */
+#define OBS_OUTPUTS_MP4_CHAPTERS SIZE_MAX
+
+struct obs_outputs_mp4_track_info {
+	int32_t type;  /* enum mp4_track_type, not TRACK_UNKNOWN */
+	int32_t codec; /* enum mp4_codec */
+	uint32_t track_id;
+	uint32_t timebase_num;
+	uint32_t timebase_den;
+	uint32_t timescale;
+	uint32_t sample_size; /* of every sample, or 0 */
+	uint32_t frame_size;  /* audio frames in a packet, or 0 */
+};
+
+struct obs_outputs_mp4_packet {
+	uint8_t *data; /* of a struct encoder_packet: stands for one reference */
+	size_t size;
+	int64_t pts;
+	int64_t dts;
+	int32_t timebase_den;
+	bool keyframe;
+};
+
+/* Lets go of a packet's reference. It may call the functions below, except
+ * obs_outputs_mp4_queues_destroy(). */
+typedef void (*obs_outputs_mp4_release_t)(void *param, uint8_t *data);
+
+struct obs_outputs_mp4_queues *obs_outputs_mp4_queues_create(bool negative_cts, obs_outputs_mp4_release_t release,
+							     void *release_param);
+
+/* Releases every packet that is still queued. NULL is allowed. */
+void obs_outputs_mp4_queues_destroy(struct obs_outputs_mp4_queues *queues);
+
+/* Returns the number of the track: 0, 1, ..., or OBS_OUTPUTS_MP4_CHAPTERS. */
+size_t obs_outputs_mp4_queues_add_track(struct obs_outputs_mp4_queues *queues,
+					const struct obs_outputs_mp4_track_info *info);
+
+/* Takes over the packet's reference, in any case: without such a track it
+ * releases the packet and returns false. */
+bool obs_outputs_mp4_queues_push(struct obs_outputs_mp4_queues *queues, size_t track,
+				 const struct obs_outputs_mp4_packet *packet);
+
+/* The number of packets that wait. */
+size_t obs_outputs_mp4_queues_queued(const struct obs_outputs_mp4_queues *queues, size_t track);
+
+/* Whether every track but the chapters has reached this time in microseconds.
+ * Never if it is 0. */
+bool obs_outputs_mp4_queues_ready(const struct obs_outputs_mp4_queues *queues, int64_t next_frag_pts);
+
+/* The duration of the longest track but the chapters, in milliseconds */
+uint64_t obs_outputs_mp4_queues_duration(const struct obs_outputs_mp4_queues *queues);
+
+/* Selects the packets before `next_frag_pts` (0: all) for the next fragment.
+ * Returns the size of their data. */
+uint64_t obs_outputs_mp4_queues_collect(struct obs_outputs_mp4_queues *queues, size_t track, int64_t next_frag_pts);
+
+/* Sets what the queues know of a track, up to its tables. They stay valid until
+ * the next call that changes the queues. */
+void obs_outputs_mp4_queues_describe(const struct obs_outputs_mp4_queues *queues, size_t track,
+				     struct obs_outputs_mp4_track *out);
+
+/* Between these two, take() gives the selected packets one after the other, and
+ * their references with them. `pos` is the position in the file, or -1 if that
+ * failed. begin_chunk() returns false if there is nothing to write; the other
+ * two are not called then. */
+bool obs_outputs_mp4_queues_begin_chunk(struct obs_outputs_mp4_queues *queues, size_t track, int64_t pos);
+bool obs_outputs_mp4_queues_take(struct obs_outputs_mp4_queues *queues, size_t track,
+				 struct obs_outputs_mp4_packet *packet);
+void obs_outputs_mp4_queues_end_chunk(struct obs_outputs_mp4_queues *queues, size_t track, int64_t pos);
+
+/* These write at most OBS_OUTPUTS_MP4_HEADER_SIZE bytes and return how many. */
+#define OBS_OUTPUTS_MP4_HEADER_SIZE 16
+
+/* A box that is replaced with the header of the media data at the end. */
+size_t obs_outputs_mp4_placeholder(bool mov, uint8_t *out);
+
+/* The header of a media data box of `size` bytes, or, if that needs more than
+ * 32 bits, of `large_size` bytes. */
+size_t obs_outputs_mp4_mdat_header(uint64_t size, uint64_t large_size, uint8_t *out);
+
 #ifdef __cplusplus
 }
 #endif
