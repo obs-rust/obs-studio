@@ -1,0 +1,1 @@
+ffmpeg-mux-protocol.inc|plugins/obs-ffmpeg/ffmpeg-mux/ffmpeg-mux.h|#include <stdint.h>
