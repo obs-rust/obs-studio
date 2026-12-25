@@ -731,6 +731,29 @@ fn configure_transport_test_sdks(
             graph::Dependency::package(&build.target, package)?,
         );
     }
+    // This builder has no obs-media-playback-plugin archive, so the decoder
+    // comes from the original C here, as OBS::filters-dsp does. CMake's Tier 2
+    // links the Rust staticlib.
+    let mut decoder = SharedLibrary {
+        name: "media-decode-c-reference".into(),
+        sources: vec![root.join("shared/media-playback/build/media-playback.decode+.h.c")],
+        include_dirs: vec![root.into(), root.join("shared/media-playback")],
+        ..SharedLibrary::default()
+    };
+    decoder
+        .include_dirs
+        .extend(interfaces["OBS::libobs"].include_dirs.clone());
+    for package in ["libavcodec", "libavutil", "libavformat"] {
+        add_package(&mut decoder, &build.target, package)?;
+    }
+    interfaces.insert(
+        "OBS::media-decode".into(),
+        graph::Dependency {
+            artifacts: vec![build.static_library(&decoder)?],
+            include_dirs: vec![root.join("shared/media-playback")],
+            ..Default::default()
+        },
+    );
     facts.insert("HAVE_MEDIA_PACKET_TEST_SDK".into(), true);
     Ok(())
 }

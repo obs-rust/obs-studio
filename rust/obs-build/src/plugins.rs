@@ -326,6 +326,10 @@ pub struct FfmpegOptions {
     pub mpegts: bool,
     pub nvenc: bool,
     pub mux_debug: bool,
+    /// `obs-media-playback-plugin`'s staticlib, the hybrid media decoder
+    /// (`shared/media-playback/media-playback/decode.h`, #7691). `None`
+    /// compiles the original C in its place.
+    pub rust_archive: Option<PathBuf>,
 }
 
 impl Default for FfmpegOptions {
@@ -335,6 +339,7 @@ impl Default for FfmpegOptions {
             mpegts: true,
             nvenc: false,
             mux_debug: false,
+            rust_archive: None,
         }
     }
 }
@@ -627,7 +632,17 @@ pub fn build_ffmpeg(
     if options.hevc {
         library.definitions.push(("ENABLE_HEVC".into(), None));
     }
-    for group in ["cache", "core"] {
+    let decoder = match &features.rust_archive {
+        Some(archive) => {
+            library
+                .dependencies
+                .push(archive.canonicalize().map_err(|e| e.to_string())?);
+            crate::platform::configure_rust_module_archive(&build.target, &mut library)?;
+            "decode-ffmpeg"
+        }
+        None => "decode",
+    };
+    for group in ["cache", "core", decoder] {
         library.sources.push(root.join(format!(
             "shared/media-playback/build/media-playback.{group}+.h.c"
         )));

@@ -1,11 +1,11 @@
 /* Precompiled header (BUILD.md) for the shared/media-playback unity groups
- * media-playback.core. C. Every implementation file in them includes this header and
- * nothing else: the includes and macro setup below are theirs, in group and
- * file order. */
+ * media-playback.core, .decode and .decode-ffmpeg. C. Every implementation
+ * file in them includes this header and nothing else: the includes and macro
+ * setup below are theirs, in group and file order. */
 
 #pragma once
 
-/* media-playback/decode.c */
+/* media-playback/decode.c, media-playback/decode-ffmpeg.c */
 #include "media-playback/decode.h"
 
 #include "media-playback/media-playback.h"

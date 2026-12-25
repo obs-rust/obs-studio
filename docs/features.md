@@ -2946,6 +2946,9 @@ area.
   merge. Issue
   [#7427](https://github.com/obs-rust/obs-studio/issues/7427), upstream
   [obsproject/obs-studio#14343](https://github.com/obsproject/obs-studio/issues/14343).
+- A Media Source no longer leaks a packet when a seek, or the loop back to
+  the start, meets one that is only half decoded. *All*, pending merge.
+  Issue [#7691](https://github.com/obs-rust/obs-studio/issues/7691).
 
 ### Scenes and UI
 

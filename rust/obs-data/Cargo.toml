@@ -48,6 +48,7 @@ obs-audio-controls = { path = "../obs-audio-controls" }
 obs-asio = { path = "../obs-asio" }
 obs-graphics = { path = "../obs-graphics" }
 obs-gpu-offload = { path = "../obs-gpu-offload" }
+obs-media-playback = { path = "../obs-media-playback" }
 obs-media-io = { path = "../obs-media-io" }
 obs-callback = { path = "../obs-callback" }
 obs-c-oracle = { path = "../obs-c-oracle" }

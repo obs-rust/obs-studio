@@ -565,6 +565,7 @@ dependencies = [
  "obs-graphics",
  "obs-hotkey",
  "obs-media-io",
+ "obs-media-playback",
  "obs-missing-files",
  "obs-output",
  "obs-properties",
@@ -634,6 +635,7 @@ dependencies = [
  "obs-hotkey",
  "obs-mcp",
  "obs-media-io",
+ "obs-media-playback",
  "obs-missing-files",
  "obs-output",
  "obs-outputs",
@@ -791,6 +793,17 @@ dependencies = [
  "obs-graphics",
  "obs-util",
  "proptest",
+]
+
+[[package]]
+name = "obs-media-playback"
+version = "0.1.0"
+
+[[package]]
+name = "obs-media-playback-plugin"
+version = "0.1.0"
+dependencies = [
+ "obs-media-playback",
 ]
 
 [[package]]

@@ -138,6 +138,9 @@ extern int64_t mp_media_get_frames(mp_media_t *m);
 extern int64_t mp_media_get_duration(mp_media_t *m);
 extern void mp_media_seek(mp_media_t *m, int64_t pos);
 
+/* The decoder gives a used packet back to the media's pool. */
+extern void mp_media_free_packet(mp_media_t *media, AVPacket *pkt);
+
 /* #define DETAILED_DEBUG_INFO */
 
 #ifdef __cplusplus

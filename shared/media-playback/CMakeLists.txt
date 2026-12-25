@@ -2,6 +2,31 @@ cmake_minimum_required(VERSION 3.28...3.30)
 
 find_package(FFmpeg 8.0 REQUIRED avcodec avdevice avutil avformat)
 
+# The decoder and packet queue (media-playback/decode.h, #7691). The hybrid
+# backend links the Rust port and the C file with its FFmpeg calls; the C
+# backend compiles the original. Both are INTERFACE sources, as the rest of
+# this library, so the unchanged tests get whichever backend is built.
+add_library(media-decode INTERFACE)
+add_library(OBS::media-decode ALIAS media-decode)
+target_include_directories(media-decode INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(media-decode INTERFACE FFmpeg::avcodec FFmpeg::avutil FFmpeg::avformat)
+if(OBS_LIBOBS_BACKEND STREQUAL HYBRID)
+  corrosion_import_crate(
+    MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"
+    CRATES obs-media-playback-plugin
+    CRATE_TYPES staticlib
+    PROFILE release
+  )
+  obs_serialize_cargo_build(obs-media-playback-plugin)
+  target_sources(media-decode INTERFACE build/media-playback.decode-ffmpeg+.h.c)
+  target_link_libraries(media-decode INTERFACE obs_media_playback_plugin-static)
+  if(OS_LINUX)
+    target_link_options(media-decode INTERFACE "LINKER:--exclude-libs,ALL")
+  endif()
+else()
+  target_sources(media-decode INTERFACE build/media-playback.decode+.h.c)
+endif()
+
 add_library(media-playback INTERFACE)
 add_library(OBS::media-playback ALIAS media-playback)
 
@@ -25,4 +50,7 @@ target_sources(
 
 target_include_directories(media-playback INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
 
-target_link_libraries(media-playback INTERFACE FFmpeg::avcodec FFmpeg::avdevice FFmpeg::avutil FFmpeg::avformat)
+target_link_libraries(
+  media-playback
+  INTERFACE OBS::media-decode FFmpeg::avcodec FFmpeg::avdevice FFmpeg::avutil FFmpeg::avformat
+)
