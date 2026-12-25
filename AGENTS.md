@@ -17,6 +17,24 @@ Fix compatibility failures in Rust OBS. This directive supersedes earlier
 plans to port OBS WebSocket, including `docs/rust-port/websocket-port.md`.
 Changing this policy requires an explicit user request.
 
+## Build host directive: everything is built on Linux
+
+Every build is made on Linux with soldr's cross compiler, for every platform:
+Linux, macOS and Windows, x86_64 and arm64, on PRs, the merge queue, nightlies
+and releases. That covers compiling, linking, packaging, sanitizer builds and
+analyzers, for Rust, C, C++, Objective-C and Swift.
+
+- **macOS and Windows machines only run and verify** what Linux built. The one
+  exception is a short signing job that uses the platform's own tools and
+  compiles nothing.
+- **Never add or restore a build on a macOS or Windows machine**, also not as
+  a fallback, for one platform, or only at night. When the Linux build lacks a
+  tool, SDK part or runtime, add it to soldr-toolchain and use it through soldr.
+- **Jobs that still build natively are leftovers to remove**, not examples.
+  They are tracked in #7104 (macOS) and #7839 (Windows).
+
+Changing this policy requires an explicit user request.
+
 ## Worker role
 
 Minimize Rust test executables: use one amalgamated binary for each category
