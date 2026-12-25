@@ -2,6 +2,7 @@
 """Prepare obs-build's runtime fixtures on Linux for Darwin (#5008)."""
 from __future__ import annotations
 
+import contextlib
 import json
 import hashlib
 import errno
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -29,6 +31,9 @@ SWIFT_SHA256 = "ed40901b5bccf9022ff5d41425e2316f8e710a7e0c99717ba62080744e81fd66
 LLVM_TOOLS_URL = "https://media.githubusercontent.com/media/zackees/soldr-toolchain/c84b2d6ed993c4fa6106145c90c4654520051cd5/llvm-tools/20.1.7/linux-x64-gnu/bundle.tar.zst"
 LLVM_TOOLS_SHA256 = "a359fdba95ab7529a03c3e72410e2bb5aab523c21c1816a96daa2c6fff82d44a"
 DSYMUTIL_SHA256 = "61722bc1457bb9a7e630276e17f4c31474bb797fc9518ba915a30f8df4da1e6b"
+# What a Dell keeps between jobs, as in rust/tools/linux-validate/ci-runtime.py.
+HOST_CACHE_DIR = Path("/var/cache/obs-runner/assets")
+HOST_CACHE_MARKER = Path("/var/cache/obs-runner/.persistent-cache")
 # All default-enabled Darwin runtime compilation contracts, including CMake's
 # independent consumer and Swift. Qt/libobs feature contracts are another slice.
 TESTS = (
@@ -57,6 +62,80 @@ def tool(option: str, root: Path, env: dict) -> str:
                           env=env, text=True, capture_output=True, check=True).stdout.strip()
 
 
+def host_cache_directory() -> Path | None:
+    try:
+        return HOST_CACHE_DIR if HOST_CACHE_MARKER.is_file() and HOST_CACHE_DIR.is_dir() else None
+    except OSError:
+        return None
+
+
+@contextlib.contextmanager
+def host_cache_lock(path: Path):
+    """One job downloads and the others wait. Without a lock (another user's
+    file, a read-only mount) they download at the same time, which is safe."""
+    import fcntl  # POSIX only, and so is the cache.
+
+    descriptor = None
+    try:
+        try:
+            descriptor = os.open(path, os.O_RDONLY)
+        except FileNotFoundError:
+            descriptor = os.open(path, os.O_RDONLY | os.O_CREAT, 0o644)
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+    except OSError as error:
+        print(f"Darwin archive cache: no lock ({error})", flush=True)
+    try:
+        yield
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def has_digest(path: Path, digest: str) -> bool:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest() == digest
+
+
+def fetch_archive(name: str, url: str, digest: str, destination: Path) -> None:
+    """Download a pinned archive, or copy the one this host kept.
+
+    A Dell job starts with an empty RUNNER_TOOL_CACHE. Every job then loaded
+    these archives again, for up to 22 minutes each on a slow line (#7755).
+    The job's own copy is what gets verified, so nothing that happens to the
+    shared file afterwards can change it."""
+    directory = host_cache_directory()
+    if directory is None:
+        urllib.request.urlretrieve(url, destination)
+        if not has_digest(destination, digest):
+            raise ValueError(f"{name} checksum mismatch: {url}")
+        return
+    kept = directory / digest
+    with host_cache_lock(directory / f".{digest}.lock"):
+        try:
+            shutil.copyfile(kept, destination)
+            if has_digest(destination, digest):
+                with contextlib.suppress(OSError):  # Another user's file.
+                    os.utime(kept)  # The host drops the oldest files first.
+                print(f"Darwin archive cache: hit {kept}", flush=True)
+                return
+            print(f"Darwin archive cache: damaged {kept}", flush=True)
+        except OSError as error:
+            print(f"Darwin archive cache: miss ({error})", flush=True)
+        urllib.request.urlretrieve(url, destination)
+        if not has_digest(destination, digest):
+            raise ValueError(f"{name} checksum mismatch: {url}")
+        part = directory / f".{digest}.{os.getpid()}.{threading.get_ident()}.part"
+        try:
+            try:
+                shutil.copyfile(destination, part)
+                part.chmod(0o644)
+                os.replace(part, kept)
+            finally:
+                part.unlink(missing_ok=True)
+        except OSError as error:
+            print(f"Darwin archive cache: not kept ({error})", flush=True)
+
+
 def swift_compiler(root: Path, env: dict) -> Path:
     explicit = env.get("SWIFTC_aarch64-apple-darwin") or env.get("SWIFTC_aarch64_apple_darwin") or env.get("SWIFTC")
     if explicit:
@@ -80,11 +159,7 @@ def swift_compiler(root: Path, env: dict) -> Path:
     with tempfile.TemporaryDirectory(prefix=".swift-", dir=cache.parent) as temporary:
         staging = Path(temporary)
         archive = staging / "swift.tar.gz"
-        urllib.request.urlretrieve(SWIFT_URL, archive)
-        with archive.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        if digest != SWIFT_SHA256:
-            raise ValueError("Swift toolchain checksum mismatch")
+        fetch_archive("Swift toolchain", SWIFT_URL, SWIFT_SHA256, archive)
         install = staging / "install"
         with tarfile.open(archive) as tar:
             tar.extractall(install, filter="data")
@@ -141,11 +216,8 @@ def provision_dsymutil(root: Path, env: dict) -> Path:
         staging = Path(temporary)
         archive = staging / "bundle.tar.zst"
         downloaded = time.monotonic()
-        urllib.request.urlretrieve(LLVM_TOOLS_URL, archive)
-        print(f"Darwin dsymutil: archive downloaded in {time.monotonic() - downloaded:.2f}s", flush=True)
-        with archive.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != LLVM_TOOLS_SHA256:
-                raise ValueError("LLVM-tools archive checksum mismatch")
+        fetch_archive("LLVM-tools archive", LLVM_TOOLS_URL, LLVM_TOOLS_SHA256, archive)
+        print(f"Darwin dsymutil: archive ready in {time.monotonic() - downloaded:.2f}s", flush=True)
         install = staging / "install"
         # Python 3.14 supplies zstd. Keep only the regular executable, with its
         # archive mode, and validate it before atomic publication.

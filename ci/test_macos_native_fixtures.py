@@ -6,6 +6,7 @@ import subprocess
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
@@ -281,6 +282,87 @@ class DsymutilCacheTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "dsymutil checksum mismatch"):
                 fixtures.provision_dsymutil(self.root, self.env)
             download.assert_not_called()
+
+
+class HostArchiveCacheTest(unittest.TestCase):
+    """A Dell job starts with an empty RUNNER_TOOL_CACHE, so only the host's
+    persistent directory saves the next job a download (#7755)."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.cache = self.root / "assets"
+        self.cache.mkdir()
+        marker = self.root / ".persistent-cache"
+        marker.touch()
+        self.payload = b"pinned toolchain archive"
+        self.digest = hashlib.sha256(self.payload).hexdigest()
+        self.enterContext(patch.object(fixtures, "HOST_CACHE_DIR", self.cache, create=True))
+        self.enterContext(patch.object(fixtures, "HOST_CACHE_MARKER", marker, create=True))
+
+    def fetch(self, job):
+        destination = self.root / job
+        fixtures.fetch_archive("Tool", "https://example.invalid/tool", self.digest, destination)
+        return destination.read_bytes()
+
+    def downloads(self, side_effect=None):
+        return patch.object(fixtures.urllib.request, "urlretrieve", side_effect=side_effect or (
+            lambda url, path: Path(path).write_bytes(self.payload)))
+
+    def test_the_next_job_does_not_download(self):
+        with self.downloads() as download:
+            self.assertEqual([self.fetch("a"), self.fetch("b")], [self.payload] * 2)
+        download.assert_called_once()
+
+    def test_jobs_at_the_same_time_share_one_download(self):
+        def slow(url, path):
+            time.sleep(0.2)
+            Path(path).write_bytes(self.payload)
+
+        with self.downloads(slow) as download, ThreadPoolExecutor(max_workers=3) as pool:
+            self.assertEqual(list(pool.map(self.fetch, "abc")), [self.payload] * 3)
+        download.assert_called_once()
+
+    def test_a_damaged_entry_is_replaced(self):
+        (self.cache / self.digest).write_bytes(b"damaged")
+        with self.downloads() as download:
+            self.assertEqual([self.fetch("a"), self.fetch("b")], [self.payload] * 2)
+        download.assert_called_once()
+
+    def test_a_wrong_download_fails_and_is_not_kept(self):
+        with self.downloads(lambda url, path: Path(path).write_bytes(b"wrong")):
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                self.fetch("a")
+        self.assertFalse((self.cache / self.digest).exists())
+
+    def test_a_failed_download_is_reported_and_not_tried_twice(self):
+        with self.downloads(OSError("connection reset")) as download:
+            with self.assertRaisesRegex(OSError, "connection reset"):
+                self.fetch("a")
+        download.assert_called_once()
+
+    def test_a_full_or_read_only_cache_does_not_fail_the_job(self):
+        with self.downloads(), patch.object(fixtures.os, "replace", side_effect=OSError("read-only")):
+            self.assertEqual(self.fetch("a"), self.payload)
+        self.assertEqual([path.name for path in self.cache.iterdir() if path.suffix == ".part"], [])
+
+    def test_without_the_host_marker_nothing_is_kept(self):
+        with self.downloads(), patch.object(fixtures, "HOST_CACHE_MARKER", self.root / "none"):
+            self.assertEqual(self.fetch("a"), self.payload)
+        self.assertEqual(list(self.cache.iterdir()), [])
+
+    def test_both_toolchains_use_it(self):
+        source = Path(fixtures.__file__).read_text(encoding="utf-8")
+        for name in ("SWIFT", "LLVM_TOOLS"):
+            self.assertIn(f"{name}_URL, {name}_SHA256, archive)", source)
+
+    def test_another_users_file_is_still_a_hit(self):
+        (self.cache / self.digest).write_bytes(self.payload)
+        with self.downloads() as download, \
+                patch.object(fixtures.os, "utime", side_effect=PermissionError("not the owner")):
+            self.assertEqual(self.fetch("a"), self.payload)
+        download.assert_not_called()
 
 
 class FixtureInventoryTest(unittest.TestCase):
