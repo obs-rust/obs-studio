@@ -117,8 +117,8 @@ fn frame_and_blocks() -> impl Strategy<Value = (Frame, Vec<Block>)> {
         let need = row.saturating_mul(u64::from(frame.height));
         let size = prop_oneof![
             3 => near(need),
-            2 => near(need + need / 2),
-            2 => near(u64::from(frame.width) * u64::from(frame.height) * 2),
+            2 => near(need.saturating_add(need / 2)),
+            2 => near((u64::from(frame.width) * u64::from(frame.height)).saturating_mul(2)),
             3 => 0u32..60_000,
             1 => any::<u32>(),
         ];
