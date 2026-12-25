@@ -40,6 +40,10 @@ fn canonical_plugin_sdk_headless_runs_unchanged() {
     let interfaces = [
         ("OBS::libobs".into(), core.dependency),
         (
+            "OBS::pipewire-helpers".into(),
+            crate::native_build::pipewire_helpers(&build, &root),
+        ),
+        (
             "PipeWire::PipeWire".into(),
             Dependency::package(&build.target, "libpipewire-0.3").unwrap(),
         ),
@@ -104,6 +108,7 @@ option(WITHOUT_TEST_HEADERS "Search an empty pkg-config SDK directory" OFF)
 find_package(PkgConfig REQUIRED)
 {core}pkg_check_modules(CMOCKA REQUIRED IMPORTED_TARGET cmocka)
 add_library(OBS::native-test-cmocka ALIAS PkgConfig::CMOCKA)
+include("{source}/rust/obs-build/tests/native/pipewire-helpers.cmake")
 if(WITH_PLUGINS)
   foreach(plugin IN ITEMS pipewire pulseaudio)
     add_library(OBS::${{plugin}} INTERFACE IMPORTED)

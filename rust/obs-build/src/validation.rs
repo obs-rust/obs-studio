@@ -527,6 +527,15 @@ pub fn build_c_tests(
         let mut dependency = SharedLibrary::default();
         add_package(&mut dependency, &build.target, "libpipewire-0.3")?;
         interfaces.insert("PipeWire::PipeWire".into(), dependency.into());
+        // As OBS::filters-dsp above: no obs-linux-pipewire-plugin archive here.
+        interfaces.insert(
+            "OBS::pipewire-helpers".into(),
+            graph::Dependency {
+                artifacts: vec![crate::plugins::pipewire_helpers_c_reference(build, &root)?],
+                include_dirs: vec![root.clone()],
+                ..Default::default()
+            },
+        );
     }
     if options.pulseaudio || options.pulseaudio_plugin {
         let mut dependency = SharedLibrary::default();

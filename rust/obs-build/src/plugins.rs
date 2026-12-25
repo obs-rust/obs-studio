@@ -769,11 +769,29 @@ impl SourceModule {
     }
 }
 
+/// The C reference of the pure part of linux-pipewire (`pipewire-helpers.h`,
+/// #7694), for a build without the Rust archive.
+pub fn pipewire_helpers_c_reference(build: &NativeBuild, root: &Path) -> Result<PathBuf, String> {
+    let mut library = SharedLibrary {
+        name: "linux-pipewire-helpers-c-reference".into(),
+        sources: vec![
+            root.join("plugins/linux-pipewire/build/linux-pipewire.helpers-c-reference+.h.c"),
+        ],
+        include_dirs: vec![root.to_path_buf(), root.join("libobs")],
+        ..SharedLibrary::default()
+    };
+    add_package(&mut library, &build.target, "libpipewire-0.3")?;
+    build.static_library(&library)
+}
+
+/// `rust_archive` is the staticlib with the ported part of the module. `None`
+/// links its C reference in its place. Only PipeWire has one.
 pub fn build_source(
     build: &NativeBuild,
     root: &Path,
     core: &Path,
     source: SourceModule,
+    rust_archive: Option<&Path>,
 ) -> Result<Module, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let mut library = module(build, &root, core, source.name())?;
@@ -793,6 +811,19 @@ pub fn build_source(
         library
             .dependencies
             .push(crate::graphics::build_glad(build, &root)?);
+    }
+    if matches!(source, SourceModule::PipeWire) {
+        match rust_archive {
+            Some(archive) => {
+                library
+                    .dependencies
+                    .push(archive.canonicalize().map_err(|e| e.to_string())?);
+                crate::platform::configure_rust_module_archive(&build.target, &mut library)?;
+            }
+            None => library
+                .dependencies
+                .push(pipewire_helpers_c_reference(build, &root)?),
+        }
     }
     finish(build, &root, library)
 }

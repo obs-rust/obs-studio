@@ -60,6 +60,10 @@ fn expected_target(name: &str) -> serde_json::Value {
             .unwrap()
             .push("deps/glad/include".into());
         target["header_packages"] = serde_json::json!(["libdrm", "gio-2.0"]);
+        target["libraries"]
+            .as_array_mut()
+            .unwrap()
+            .insert(1, "OBS::pipewire-helpers".into());
     } else {
         target["sources"].as_array_mut().unwrap().extend([
             "plugins/linux-pulseaudio/pulse-reconnect.c.h".into(),

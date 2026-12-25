@@ -205,6 +205,7 @@ add_library(obsglad STATIC "{source}/deps/glad/src/glad.c")
 set_property(TARGET obsglad PROPERTY POSITION_INDEPENDENT_CODE ON)
 target_include_directories(obsglad SYSTEM PUBLIC "{source}/deps/glad/include")
 add_library(OBS::glad ALIAS obsglad)
+include("{source}/rust/obs-build/tests/native/pipewire-helpers.cmake")
 foreach(pair IN ITEMS "X11::X11=x11" "X11::XCB=x11-xcb" "XCB::XCB=xcb" "XCB::XFIXES=xcb-xfixes" "XCB::RANDR=xcb-randr" "XCB::SHM=xcb-shm" "XCB::XINERAMA=xcb-xinerama" "XCB::COMPOSITE=xcb-composite" "PipeWire::PipeWire=libpipewire-0.3" "gio::gio=gio-2.0" "PkgConfig::_portal_test_glib=gobject-2.0")
   string(REPLACE "=" ";" fields "${{pair}}")
   list(GET fields 0 name)
@@ -534,6 +535,10 @@ fn add_capture(
             include_dirs: vec![root.join("deps/glad/include")],
             ..Default::default()
         },
+    );
+    interfaces.insert(
+        "OBS::pipewire-helpers".into(),
+        crate::native_build::pipewire_helpers(build, root),
     );
     for (name, package) in [
         ("X11::X11", "x11"),

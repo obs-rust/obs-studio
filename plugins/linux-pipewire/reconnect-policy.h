@@ -16,12 +16,19 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
+/* rust/obs-linux-pipewire has this in the hybrid build, and
+ * pipewire-helpers-c-reference.c.h in the C backend. */
+
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
 
 #include <pipewire/stream.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /* Decisions for recovering from a lost PipeWire connection, kept free of
  * PipeWire and portal calls so they can be tested on their own. */
@@ -81,3 +88,7 @@ enum obs_pipewire_reconnect_stream_state {
  * (it did not, although its source is showing) or is still to be waited for
  * (its source is hidden, which pauses the stream on purpose). */
 enum obs_pipewire_reconnect_stream_state obs_pipewire_reconnect_check_stream(bool streamed, bool showing);
+
+#ifdef __cplusplus
+}
+#endif
