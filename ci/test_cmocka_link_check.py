@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import struct
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -74,6 +76,22 @@ class ToolchainTest(unittest.TestCase):
             # The cc-driver's llvm-mt needs libxml2.so.2, which CI runners lack;
             # the managed LLVM's does not (Tier 2 Link Check, run 46117487857).
             self.assertIn(f"CMAKE_MT [==[{llvm / 'llvm-mt'}]==]", content)
+
+    def test_a_failing_soldr_shows_its_reason_in_the_log(self):
+        # #7812: the job log had only "returned non-zero exit status 1".
+        with tempfile.TemporaryDirectory() as directory:
+            soldr = Path(directory) / "soldr"
+            soldr.write_text("#!/bin/sh\necho 'no archive: status 503' >&2\nexit 1\n")
+            soldr.chmod(0o755)
+            for call in ("darwin_runtime_flags()",
+                         "windows_toolchain(__import__('pathlib').Path(sys.argv[1]), 'x86_64-pc-windows-msvc')"):
+                with self.subTest(call=call):
+                    done = subprocess.run(
+                        [sys.executable, "-c", f"import sys, cmocka_link_check as c; c.{call}", directory],
+                        cwd=Path(cmocka_link_check.__file__).parent, text=True, capture_output=True,
+                        env={**os.environ, "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}"})
+                    self.assertNotEqual(done.returncode, 0)
+                    self.assertIn("no archive: status 503", done.stderr)
 
 
 class BuildTest(unittest.TestCase):
