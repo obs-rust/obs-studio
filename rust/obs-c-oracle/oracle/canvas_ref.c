@@ -22,21 +22,6 @@ obs_canvas_t *oracle_obs_weak_canvas_get_canvas(obs_weak_canvas_t *weak);
 #undef obs_canvas_get_weak_canvas
 #undef obs_weak_canvas_get_canvas
 
-#include "canvas_ref_fields.inc"
-
-void oracle_canvas_ref_layout(size_t *layout);
-void oracle_canvas_ref_layout(size_t *layout)
-{
-	layout[0] = sizeof(struct obs_weak_ref);
-	layout[1] = _Alignof(struct obs_weak_ref);
-	layout[2] = offsetof(struct obs_weak_ref, refs);
-	layout[3] = offsetof(struct obs_weak_ref, weak_refs);
-	layout[4] = sizeof(struct obs_weak_canvas);
-	layout[5] = _Alignof(struct obs_weak_canvas);
-	layout[6] = offsetof(struct obs_weak_canvas, ref);
-	layout[7] = offsetof(struct obs_weak_canvas, canvas);
-}
-
 bool oracle_canvas_ref_probe(unsigned operation, long strong, long weak_count, bool null_handle,
 			     void (*addref)(obs_weak_canvas_t *), void (*release)(obs_weak_canvas_t *),
 			     obs_canvas_t *(*get_ref)(obs_canvas_t *), obs_weak_canvas_t *(*get_weak)(obs_canvas_t *),

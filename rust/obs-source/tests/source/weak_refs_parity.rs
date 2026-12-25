@@ -1,9 +1,8 @@
 //! Tier 3: the original C `obs_weak_source_addref`/`obs_weak_source_release`
-//! and the Rust exports over real-header controls, with the real weak-count
-//! adapter. Counts stay far from overflow (C UB). No intentional differences.
+//! and the Rust exports over real-header controls.
+//! Counts stay far from overflow (C UB). No intentional differences.
 use core::ffi::{c_long, c_void};
 use obs_source::ffi::source_weak_refs::{obs_weak_source_addref, obs_weak_source_release};
-use obs_util::platform::CLongAtomic;
 use proptest::prelude::*;
 
 unsafe extern "C" {
@@ -12,7 +11,6 @@ unsafe extern "C" {
     fn oracle_source_weak_refs_counts(handle: *mut c_void, counts: *mut c_long);
     fn oracle_source_weak_refs_intact(handle: *mut c_void) -> bool;
     fn oracle_source_weak_refs_free(handle: *mut c_void, released: bool);
-    fn oracle_source_weak_refs_layout(layout: *mut usize);
     fn oracle_obs_weak_source_addref(weak: *mut c_void);
     fn oracle_obs_weak_source_release(weak: *mut c_void);
 }
@@ -46,17 +44,6 @@ impl Drop for Fixture {
         // SAFETY: owns the fixture; a released control was already bfreed.
         unsafe { oracle_source_weak_refs_free(self.handle, self.released) };
     }
-}
-
-#[test]
-fn native_long_layout() {
-    let mut layout = [0; 2];
-    // SAFETY: the oracle writes exactly two entries.
-    unsafe { oracle_source_weak_refs_layout(layout.as_mut_ptr()) };
-    assert_eq!(
-        layout,
-        [size_of::<CLongAtomic>(), align_of::<CLongAtomic>()]
-    );
 }
 
 /// Runs `ops` (even: addref, odd: release) on a Rust and a C fixture. Returns

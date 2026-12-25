@@ -25,5 +25,6 @@ fn canonical_source_get_weak_swap_is_registered() {
     assert!(group.contains("#include \"libobs/obs-source-get-weak.c.h\""));
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-source+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-source-get-weak.c.h\""));
-    assert!(hybrid.contains("#include \"libobs/obs-source-get-weak-fields.c.h\""));
+    // Counted on the shared control block (#7689), without an adapter.
+    assert!(!hybrid.contains("#include \"libobs/obs-source-get-weak-fields.c.h\""));
 }

@@ -1,4 +1,4 @@
-/* Original extracted C, renamed; real-header fixtures and production adapters. */
+/* Original extracted C, renamed; real-header fixtures. */
 #include <stddef.h>
 #include <stdlib.h>
 #define obs_weak_object_addref oracle_obs_weak_object_addref
@@ -10,7 +10,6 @@
 #undef obs_weak_object_release
 #undef obs_object_get_weak_object
 #undef obs_weak_object_get_object
-#include "weak_object_refs_fields.inc"
 
 struct weak_object_refs_fixture {
 	struct obs_context_data object;
@@ -54,23 +53,4 @@ void oracle_weak_object_refs_free(void *handle, bool released)
 	if (!released)
 		bfree(f->weak);
 	free(f);
-}
-void oracle_weak_object_refs_layout(size_t *layout);
-void oracle_weak_object_refs_layout(size_t *layout)
-{
-	layout[0] = sizeof(struct obs_weak_object_refs_fields);
-	layout[1] = _Alignof(struct obs_weak_object_refs_fields);
-	layout[2] = offsetof(struct obs_weak_object_refs_fields, refs);
-	layout[3] = offsetof(struct obs_weak_object_refs_fields, weak_refs);
-	layout[4] = offsetof(struct obs_weak_object_refs_fields, object);
-	layout[5] = sizeof(long);
-	layout[6] = _Alignof(long);
-}
-bool oracle_weak_object_refs_addresses(void *handle);
-bool oracle_weak_object_refs_addresses(void *handle)
-{
-	struct weak_object_refs_fixture *f = handle;
-	struct obs_weak_object_refs_fields fields = obs_weak_object_refs_fields(f->weak);
-	return fields.refs == &f->weak->ref.refs && fields.weak_refs == &f->weak->ref.weak_refs &&
-	       fields.object == &f->object && obs_object_refs_control(&f->object) == f->weak;
 }

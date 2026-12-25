@@ -9,7 +9,6 @@
 #undef obs_weak_encoder_addref
 #undef obs_weak_encoder_release
 #undef obs_encoder_get_weak_encoder
-#include "encoder_weak_refs_fields.inc"
 
 struct encoder_weak_fixture {
 	struct obs_encoder encoder;
@@ -56,9 +55,7 @@ bool oracle_encoder_weak_unchanged(void *fixture)
 	struct encoder_weak_fixture *f = fixture;
 	f->weak_before.ref.weak_refs = f->weak->ref.weak_refs;
 	return memcmp(&f->before, &f->encoder, sizeof(f->before)) == 0 &&
-	       memcmp(&f->weak_before, f->weak, sizeof(f->weak_before)) == 0 &&
-	       obs_encoder_weak_refs_count(f->weak) == &f->weak->ref.weak_refs &&
-	       obs_encoder_weak_refs_control(&f->encoder) == (obs_weak_encoder_t *)f->encoder.context.control;
+	       memcmp(&f->weak_before, f->weak, sizeof(f->weak_before)) == 0;
 }
 void oracle_encoder_weak_free(void *fixture, bool released);
 void oracle_encoder_weak_free(void *fixture, bool released)
@@ -67,10 +64,4 @@ void oracle_encoder_weak_free(void *fixture, bool released)
 	if (!released)
 		bfree(f->weak);
 	free(f);
-}
-void oracle_encoder_weak_layout(size_t *values);
-void oracle_encoder_weak_layout(size_t *values)
-{
-	values[0] = sizeof(long);
-	values[1] = _Alignof(long);
 }

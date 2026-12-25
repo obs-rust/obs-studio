@@ -1,10 +1,8 @@
 //! Tier 3 over the original C and real private encoder/control layouts.
 //! Dangling input handles and signed native-long overflow are outside C's domain.
 use core::ffi::{c_long, c_void};
-use core::mem::{align_of, size_of};
 use obs_encoder::ffi::weak_refs::*;
 use obs_util::ffi::bmem::bnum_allocs;
-use obs_util::platform::CLongAtomic;
 use proptest::prelude::*;
 
 unsafe extern "C" {
@@ -20,7 +18,6 @@ unsafe extern "C" {
     fn oracle_encoder_weak_count(fixture: *mut c_void) -> c_long;
     fn oracle_encoder_weak_unchanged(fixture: *mut c_void) -> bool;
     fn oracle_encoder_weak_free(fixture: *mut c_void, released: bool);
-    fn oracle_encoder_weak_layout(values: *mut usize);
     fn oracle_obs_weak_encoder_addref(weak: *mut c_void);
     fn oracle_obs_weak_encoder_release(weak: *mut c_void);
     fn oracle_obs_encoder_get_weak_encoder(encoder: *mut c_void) -> *mut c_void;
@@ -101,17 +98,6 @@ fn check(refs: c_long, weak: c_long, control: bool, owner: bool, noise: u8, ops:
             assert!(oracle_encoder_weak_unchanged(c.handle));
         }
     }
-}
-
-#[test]
-fn native_long_layout() {
-    let mut layout = [0; 2];
-    // SAFETY: writes exactly two entries from the real header's native long.
-    unsafe { oracle_encoder_weak_layout(layout.as_mut_ptr()) };
-    assert_eq!(
-        layout,
-        [size_of::<CLongAtomic>(), align_of::<CLongAtomic>()]
-    );
 }
 
 #[test]

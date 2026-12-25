@@ -190,8 +190,8 @@
 //! signal handler stay C);
 //! `libobs/obs-source-refs.c.h`, the strong-reference entries
 //! `obs_source_addref()`, `obs_source_release()`, `obs_source_get_ref()` and
-//! `obs_weak_source_get_source()` (the control, the core check and the
-//! destroy stay in a C fields adapter);
+//! `obs_weak_source_get_source()` (thin exports over
+//! [`obs_core::control_block`]);
 //! `libobs/obs-source-remove.c.h`, `obs_source_remove()` (the removed
 //! flag, reference, signals, canvas removal and release stay in a C fields
 //! adapter);
@@ -420,7 +420,6 @@ pub mod frame_wrappers;
 pub mod get_color_space;
 pub mod get_release_frame;
 pub mod get_size;
-pub mod get_weak;
 pub mod handler_getters;
 pub mod hidden_setter;
 pub mod info_lookup;
@@ -481,7 +480,6 @@ pub mod source_owners;
 pub mod source_public_constructors;
 pub mod source_remove;
 pub mod state_getters;
-pub mod strong_refs;
 pub mod theme_icon;
 pub mod transition_access;
 pub mod transition_audio;
@@ -507,8 +505,6 @@ pub mod video_tick_callbacks;
 pub mod video_tick_entry;
 pub mod volume_apply;
 pub mod volume_mul;
-pub mod weak_predicates;
-pub mod weak_refs;
 
 mod platform;
 

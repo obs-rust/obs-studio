@@ -65,19 +65,6 @@ static void object_ref_warning(int level, const char *message, va_list args, voi
 			   strcmp(message, "Tried to release an object when the OBS core is shut down!") == 0;
 }
 
-void oracle_object_ref_layout(size_t *layout);
-void oracle_object_ref_layout(size_t *layout)
-{
-	layout[0] = sizeof(struct obs_weak_ref);
-	layout[1] = _Alignof(struct obs_weak_ref);
-	layout[2] = offsetof(struct obs_weak_ref, refs);
-	layout[3] = offsetof(struct obs_weak_ref, weak_refs);
-	layout[4] = sizeof(struct obs_weak_object);
-	layout[5] = _Alignof(struct obs_weak_object);
-	layout[6] = offsetof(struct obs_weak_object, ref);
-	layout[7] = offsetof(struct obs_weak_object, object);
-}
-
 typedef obs_object_t *(*object_ref_get)(obs_object_t *);
 typedef void (*object_ref_release)(obs_object_t *);
 

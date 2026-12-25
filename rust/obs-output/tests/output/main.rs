@@ -255,10 +255,6 @@ mod service_settings;
 mod service_settings_parity;
 mod service_state;
 mod service_state_parity;
-mod service_weak_acquire;
-mod service_weak_acquire_parity;
-mod service_weak_release;
-mod service_weak_release_parity;
 mod stop_stats;
 mod stop_stats_parity;
 mod video_checks;
@@ -304,8 +300,6 @@ pub(crate) fn isolated(test: &str) -> bool {
     false
 }
 
-mod weak_encoder_identity;
-
 mod weak_encoder_identity_parity;
 
 mod output_total_bytes;
@@ -347,7 +341,6 @@ mod output_conversion_callbacks;
 
 mod output_conversion_callbacks_parity;
 
-mod output_weak_lifetime;
 mod output_weak_lifetime_parity;
 
 mod output_actual_stop;
@@ -395,7 +388,6 @@ mod output_set_preferred_size2;
 mod output_set_preferred_size2_parity;
 mod output_set_service;
 mod output_set_service_parity;
-mod output_strong_ref;
 mod output_strong_ref_parity;
 mod output_update;
 mod output_update_parity;

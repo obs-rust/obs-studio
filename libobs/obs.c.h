@@ -185,8 +185,7 @@ static void obs_free_data(void)
 	da_init(controls);
 	struct obs_context_data *alive, *next_alive;
 	HASH_ITER (hh_uuid, *(struct obs_context_data **)&data->sources, alive, next_alive) {
-		obs_weak_source_t *control = (obs_weak_source_t *)alive->control;
-		obs_weak_source_addref(control);
+		obs_weak_source_t *control = obs_source_get_weak_source((obs_source_t *)alive);
 		da_push_back(controls, &control);
 	}
 
@@ -205,7 +204,7 @@ static void obs_free_data(void)
 	 * the host releases it (#3364). */
 	for (size_t i = 0; i < controls.num; i++) {
 		obs_weak_source_t *control = controls.array[i];
-		if (!obs_weak_ref_expired(&control->ref))
+		if (!obs_weak_source_expired(control))
 			obs_weak_source_release(control);
 		obs_weak_source_release(control);
 	}

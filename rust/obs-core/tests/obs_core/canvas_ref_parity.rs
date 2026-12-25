@@ -1,48 +1,27 @@
-//! Real-header layout and parity of all five helpers. Strong LONG_MAX upgrades
+//! Parity of all five helpers. Strong LONG_MAX upgrades
 //! are excluded because owners + 1 overflows signed C long. Stack controls keep
 //! a weak owner; final release has its own allocator-backed probe.
 use core::ffi::{c_long, c_void};
-use core::mem::{align_of, offset_of, size_of};
 use obs_core::ffi::canvas_ref::{
-    WeakCanvas, WeakRef, obs_canvas_get_ref, obs_canvas_get_weak_canvas, obs_weak_canvas_addref,
+    obs_canvas_get_ref, obs_canvas_get_weak_canvas, obs_weak_canvas_addref,
     obs_weak_canvas_get_canvas, obs_weak_canvas_release,
 };
+use obs_core::ffi::control_block::ControlBlock;
 use proptest::prelude::*;
 
 unsafe extern "C" {
-    fn oracle_canvas_ref_layout(layout: *mut usize);
     fn oracle_canvas_ref_probe(
         operation: u32,
         strong: c_long,
         weak_count: c_long,
         null_handle: bool,
-        addref: unsafe extern "C" fn(*mut WeakCanvas),
-        release: unsafe extern "C" fn(*mut WeakCanvas),
+        addref: unsafe extern "C" fn(*mut ControlBlock),
+        release: unsafe extern "C" fn(*mut ControlBlock),
         get_ref: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-        get_weak: unsafe extern "C" fn(*mut c_void) -> *mut WeakCanvas,
-        upgrade: unsafe extern "C" fn(*mut WeakCanvas) -> *mut c_void,
+        get_weak: unsafe extern "C" fn(*mut c_void) -> *mut ControlBlock,
+        upgrade: unsafe extern "C" fn(*mut ControlBlock) -> *mut c_void,
     ) -> bool;
-    fn oracle_canvas_ref_final_release(release: unsafe extern "C" fn(*mut WeakCanvas));
-}
-
-#[test]
-fn real_header_layout() {
-    let mut layout = [0; 8];
-    // SAFETY: the real C header probe writes eight size/alignment/offset values.
-    unsafe { oracle_canvas_ref_layout(layout.as_mut_ptr()) };
-    assert_eq!(
-        layout,
-        [
-            size_of::<WeakRef>(),
-            align_of::<WeakRef>(),
-            offset_of!(WeakRef, refs),
-            offset_of!(WeakRef, weak_refs),
-            size_of::<WeakCanvas>(),
-            align_of::<WeakCanvas>(),
-            offset_of!(WeakCanvas, counts),
-            offset_of!(WeakCanvas, canvas),
-        ]
-    );
+    fn oracle_canvas_ref_final_release(release: unsafe extern "C" fn(*mut ControlBlock));
 }
 
 fn check(operation: u32, strong: c_long, weak_count: c_long, null_handle: bool) {

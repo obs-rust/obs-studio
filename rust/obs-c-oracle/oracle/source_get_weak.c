@@ -1,7 +1,6 @@
 /* Tier 3: the original source weak-handle acquisition over the real private
- * layout, beside the Rust export, with the real control adapter. The Rust
- * export calls the Rust obs_weak_source_addref (#5665); the original calls a
- * renamed copy of the original addref body that records its calls, so the
+ * layout, beside the Rust export. The Rust export counts on the shared control
+ * block (#7689); the original calls a renamed copy of the original addref body that records its calls, so the
  * Rust side is compared on returns and counts, and the call record pins the
  * original. */
 #include <stdlib.h>
@@ -13,7 +12,6 @@
 #include "source-get-weak.inc"
 #undef obs_weak_source_addref
 #undef obs_source_get_weak_source
-#include "source_get_weak_fields.inc"
 
 static _Thread_local unsigned source_get_weak_addrefs;
 static _Thread_local obs_weak_source_t *source_get_weak_last_addref;

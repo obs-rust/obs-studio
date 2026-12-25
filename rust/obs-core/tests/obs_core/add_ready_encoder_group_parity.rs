@@ -25,7 +25,7 @@ use proptest::prelude::*;
 
 unsafe extern "C" {
     fn obs_encoder_get_weak_encoder(encoder: *mut c_void) -> *mut c_void;
-    fn obs_encoder_weak_refs_control(encoder: *mut c_void) -> *mut c_void;
+    fn obs_object_ref_control(encoder: *mut c_void) -> *mut c_void;
     fn obs_add_ready_encoder_group_lock();
     fn obs_add_ready_encoder_group_unlock();
     fn obs_add_ready_encoder_group_list() -> *mut darray;
@@ -177,7 +177,7 @@ unsafe fn run(encoder: *mut c_void, b: Breaks) {
     unsafe {
         let take = || {
             if b.borrow_control {
-                obs_encoder_weak_refs_control(encoder)
+                obs_object_ref_control(encoder)
             } else {
                 obs_encoder_get_weak_encoder(encoder)
             }

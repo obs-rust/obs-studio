@@ -151,6 +151,27 @@ def member_errors(member: str, pch: Path, component: Path) -> list[str]:
     return errors
 
 
+# Former hybrid accessors that no group compiles any more. The ownership rules
+# in docs/rust-port/testing-policy.md keep such a file while a test target
+# compiles it: here a `test/cmocka/*-link-support.c` wrapper. Delete a file, its
+# wrapper and its line here together.
+TEST_ONLY = {
+    f"libobs/obs-{name}-fields.c.h"
+    for name in (  # the shared control block (#7689)
+        "canvas-ref",
+        "encoder-refcounts",
+        "encoder-weak-refs",
+        "output-strong-ref",
+        "output-weak-lifetime",
+        "source-get-weak",
+        "source-weak-predicates",
+        "source-weak-refs",
+        "weak-object-expired",
+        "weak-object-refs",
+    )
+}
+
+
 class BuildGroupsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -225,7 +246,14 @@ class BuildGroupsTest(unittest.TestCase):
 
     def test_every_implementation_file_is_in_a_group(self):
         grouped = {m for _, members, _ in self.parsed.values() for m in members}
-        self.assertEqual(sorted(set(self.impls) - grouped), [], "add these to a group (BUILD.md rule 4)")
+        self.assertEqual(sorted(set(self.impls) - grouped - TEST_ONLY), [], "add these to a group (BUILD.md rule 4)")
+        self.assertEqual(sorted(TEST_ONLY & grouped), [], "in a group again: drop these from TEST_ONLY")
+
+    def test_every_test_only_file_is_compiled_by_a_test_target(self):
+        wrapped = set()
+        for path in (ROOT / "test" / "cmocka").glob("*-link-support.c"):
+            wrapped.update(re.findall(r'^#include "([^"]+)"', path.read_text(encoding="utf-8"), re.M))
+        self.assertEqual(sorted(TEST_ONLY - wrapped), [], "nothing compiles these: delete them")
 
     def test_one_group_per_build(self):
         homes = defaultdict(list)
