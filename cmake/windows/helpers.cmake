@@ -283,6 +283,11 @@ function(_target_install_obs target)
   cmake_parse_arguments(PARSE_ARGV 0 _TIO "${options}" "${oneValueArgs}" "${multiValueArgs}")
 
   if(_TIO_x86)
+    # A Linux cross build has no 32-bit helpers yet; architecture.cmake warns (#7841).
+    if(CMAKE_CROSSCOMPILING)
+      return()
+    endif()
+
     get_target_property(target_type ${target} TYPE)
     if(target_type STREQUAL EXECUTABLE)
       set(suffix exe)
