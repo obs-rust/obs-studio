@@ -1441,6 +1441,10 @@ area.
   the other on the UI thread, and every request gets its answer. *All*,
   pending merge. Issue
   [#6495](https://github.com/obs-rust/obs-studio/issues/6495).
+- OBS no longer hangs or crashes on quit while a client is still changing the
+  profile through obs-websocket (`SetVideoSettings`). The profile was freed
+  with the main window, before the plugins had stopped. *All*, pending merge.
+  Issue [#7879](https://github.com/obs-rust/obs-studio/issues/7879).
 
 ### Video capture
 
