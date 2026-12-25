@@ -23,6 +23,8 @@
 #include <QWidget>
 #include <QWindow>
 
+#include <utility>
+
 /* Keeps the window of a native child widget where the widget is.
  *
  * Qt moves that window when the widget itself moves, but not when only a
@@ -36,7 +38,7 @@ class NativeChildPosition : public QObject {
 
 	void Watch()
 	{
-		for (const QPointer<QWidget> &old : watched) {
+		for (const QPointer<QWidget> &old : std::as_const(watched)) {
 			if (old) {
 				old->removeEventFilter(this);
 			}
