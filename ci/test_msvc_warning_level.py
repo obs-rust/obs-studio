@@ -163,6 +163,22 @@ OUTPUTS = ROOT / "plugins" / "obs-outputs" / "CMakeLists.txt"
 DSHOW = ROOT / "deps" / "libdshowcapture" / "CMakeLists.txt"
 
 
+class MsvcSharedHeaderFunctionTest(unittest.TestCase):
+    """Several build groups share media-playback.pch.h, and not each calls every function its headers define."""
+
+    def test_the_media_playback_headers_define_inline_functions_only(self) -> None:
+        pch = (ROOT / "shared/media-playback/build/media-playback.pch.h").read_text(encoding="utf-8")
+        headers = re.findall(r'#include "(media-playback/[^"]+)"', pch)
+        self.assertIn("media-playback/closest-format.h", headers)
+        plain = [
+            f"{header}: {line}"
+            for header in headers
+            for line in (ROOT / "shared/media-playback" / header).read_text(encoding="utf-8").splitlines()
+            if re.match(r"static (?!inline\b)[^=;]*\(", line)
+        ]
+        self.assertEqual(plain, [], "cl.exe fails a group that does not call it (C4505)")
+
+
 class MsvcVendoredDependencyExemptionTest(unittest.TestCase):
     """The /W4-only findings left in vendored code are suppressed, not edited (#516)."""
 
