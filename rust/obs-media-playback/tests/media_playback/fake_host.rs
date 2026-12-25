@@ -289,8 +289,8 @@ impl Host for FakeHost {
     fn low_delay(&mut self, _context: &mut Context) {
         self.event("low delay");
     }
-    fn open(&mut self, _context: &mut Context, _codec: &'static str) -> Result<(), i32> {
-        if self.fails("open") {
+    fn open(&mut self, context: &mut Context, _codec: &'static str) -> Result<(), i32> {
+        if self.fails("open") || (self.fails("open with device") && context._device.is_some()) {
             return Err(-13);
         }
         Ok(())
