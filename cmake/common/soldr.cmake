@@ -12,6 +12,8 @@
 #   CRT + Windows SDK). The compiler, linker, archiver, resource compiler and
 #   sysroot come from `soldr cc --target <triple> --print-*` (soldr#2335);
 #   soldr's install layout is not an interface and is never parsed here.
+#   With DRIVER_MODE cl (win-x64) the file is for building the app rather than for
+#   compile checks: clang-cl, lld-link and llvm-lib, and CMake's own checks link.
 
 include_guard(GLOBAL)
 
@@ -116,7 +118,7 @@ function(
   workdir
 )
   execute_process(
-    COMMAND "${soldr}" cc --target ${triple} --print-${what}
+    COMMAND "${soldr}" cc --target ${triple} ${ARGN} --print-${what}
     WORKING_DIRECTORY "${workdir}"
     OUTPUT_VARIABLE value
     ERROR_VARIABLE error
@@ -130,6 +132,11 @@ function(
 endfunction()
 
 function(obs_soldr_cross_toolchain alias toolchain_file)
+  cmake_parse_arguments(PARSE_ARGV 2 _OSCT "" DRIVER_MODE "")
+  set(driver_mode "")
+  if(_OSCT_DRIVER_MODE)
+    set(driver_mode --driver-mode ${_OSCT_DRIVER_MODE})
+  endif()
   if(NOT DEFINED _obs_cross_${alias})
     string(REPLACE ";" ", " aliases "${OBS_CROSS_ALIASES}")
     message(FATAL_ERROR "Unknown cross target '${alias}'. Use one of: ${aliases}")
@@ -148,11 +155,11 @@ function(obs_soldr_cross_toolchain alias toolchain_file)
     message(FATAL_ERROR "soldr: `soldr toolchain prepare` failed (${result})")
   endif()
 
-  _obs_soldr_cc_print(cc "${soldr}" ${triple} cc "${source_root}")
-  _obs_soldr_cc_print(cxx "${soldr}" ${triple} cxx "${source_root}")
-  _obs_soldr_cc_print(linker "${soldr}" ${triple} linker "${source_root}")
-  _obs_soldr_cc_print(sysroot "${soldr}" ${triple} sysroot "${source_root}")
-  _obs_soldr_cc_print(ar "${soldr}" ${triple} ar "${source_root}")
+  _obs_soldr_cc_print(cc "${soldr}" ${triple} cc "${source_root}" ${driver_mode})
+  _obs_soldr_cc_print(cxx "${soldr}" ${triple} cxx "${source_root}" ${driver_mode})
+  _obs_soldr_cc_print(linker "${soldr}" ${triple} linker "${source_root}" ${driver_mode})
+  _obs_soldr_cc_print(sysroot "${soldr}" ${triple} sysroot "${source_root}" ${driver_mode})
+  _obs_soldr_cc_print(ar "${soldr}" ${triple} ar "${source_root}" ${driver_mode})
 
   # CMake drives this clang in its GNU-like mode (the driver is named *-clang,
   # not clang-cl), whose static-archive rule is `ar qc`; on the MSVC targets
@@ -162,11 +169,11 @@ function(obs_soldr_cross_toolchain alias toolchain_file)
   set(ar_cli "${ar}")
   set(ranlib "${ar}")
   get_filename_component(ar_dir "${ar}" DIRECTORY)
-  if(EXISTS "${ar_dir}/llvm-ar")
+  if(NOT driver_mode AND EXISTS "${ar_dir}/llvm-ar")
     set(ar_cli "${ar_dir}/llvm-ar")
     set(ranlib "${ar_cli}")
   endif()
-  if(EXISTS "${ar_dir}/llvm-ranlib")
+  if(NOT driver_mode AND EXISTS "${ar_dir}/llvm-ranlib")
     set(ranlib "${ar_dir}/llvm-ranlib")
   endif()
 
@@ -185,8 +192,13 @@ function(obs_soldr_cross_toolchain alias toolchain_file)
   endforeach()
   string(APPEND content "set(CMAKE_LINKER \"${linker}\")\n")
   string(APPEND content "set(CMAKE_AR \"${ar_cli}\")\nset(CMAKE_RANLIB \"${ranlib}\")\n")
-  # Compile checks only: nothing links, so CMake's compiler probes must not either.
-  string(APPEND content "set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)\n")
+  if(driver_mode)
+    # The app links. The SDK on Linux has no debug CRT, which a Debug check needs.
+    string(APPEND content "set(CMAKE_TRY_COMPILE_CONFIGURATION Release)\n")
+  else()
+    # Compile checks only: nothing links, so CMake's compiler probes must not either.
+    string(APPEND content "set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)\n")
+  endif()
   if(system STREQUAL Darwin)
     string(APPEND content "set(CMAKE_OSX_SYSROOT \"${sysroot}\")\n")
     string(APPEND content "set(CMAKE_OSX_ARCHITECTURES ${processor})\n")
@@ -194,7 +206,7 @@ function(obs_soldr_cross_toolchain alias toolchain_file)
   else()
     # CMake's Windows-Clang platform requires a resource compiler (CMake 4.2
     # fails without one); soldr ships llvm-rc for the MSVC targets.
-    _obs_soldr_cc_print(rc "${soldr}" ${triple} rc "${source_root}")
+    _obs_soldr_cc_print(rc "${soldr}" ${triple} rc "${source_root}" ${driver_mode})
     string(APPEND content "set(CMAKE_RC_COMPILER \"${rc}\")\n")
   endif()
   string(APPEND content "set(CMAKE_FIND_ROOT_PATH \"${sysroot}\")\n")

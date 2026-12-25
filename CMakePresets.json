@@ -247,6 +247,35 @@
       }
     },
     {
+      "name": "windows-cross-x64",
+      "displayName": "Windows x64 (Linux cross build)",
+      "description": "Ninja cross build of the Windows x64 app on Linux with soldr's clang-cl toolchain; without the 32-bit helpers (#7841)",
+      "inherits": ["environmentVars"],
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build_x64",
+      "toolchainFile": "${sourceDir}/cmake/windows/toolchain-soldr-x64.cmake",
+      "cacheVariables": {
+        "CMAKE_SYSTEM_NAME": {"type": "STRING", "value": "Windows"},
+        "CMAKE_BUILD_TYPE": {"type": "STRING", "value": "RelWithDebInfo"},
+        "CMAKE_CXX_SCAN_FOR_MODULES": false,
+        "GPU_PRIORITY_VAL": {"type": "STRING", "value": "$penv{GPU_PRIORITY_VAL}"},
+        "VIRTUALCAM_GUID": {"type": "STRING", "value": "A3FCE0F5-3493-419F-958A-ABA1250EC20B"},
+        "ENABLE_BROWSER": true,
+        "ENABLE_VST3": true
+      }
+    },
+    {
+      "name": "windows-cross-ci-x64",
+      "displayName": "Windows x64 (Linux cross build, CI)",
+      "description": "CI variant of windows-cross-x64",
+      "inherits": ["windows-cross-x64"],
+      "warnings": {"dev": true, "deprecated": true},
+      "cacheVariables": {
+        "CMAKE_COMPILE_WARNING_AS_ERROR": true,
+        "OBS_RELWITHDEBINFO_IPO": true
+      }
+    },
+    {
       "name": "windows-arm64",
       "displayName": "Windows ARM64",
       "description": "Default Windows build (ARM64)",
