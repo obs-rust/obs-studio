@@ -3,6 +3,7 @@
 //! `gl-helpers.c.h` and `gl-subsystem.c.h`. Loading a texture onto a unit
 //! comes with the shaders.
 
+use std::cell::Cell;
 use std::ffi::{c_int, c_uint, c_void};
 use std::ptr;
 
@@ -10,6 +11,7 @@ use super::device::{CopyMethod, Device};
 use super::formats::{Format, total_levels};
 use super::gl::{self, Buffers, Framebuffer, Gl, Image, TextureName};
 use super::host::{self, LOG_ERROR};
+use super::samplers::Decode;
 
 /// `GS_DYNAMIC` and `GS_GL_DUMMYTEX` of `libobs/graphics/graphics.h`.
 const GS_DYNAMIC: u32 = 1 << 1;
@@ -62,6 +64,10 @@ pub struct Texture {
     pub format: Format,
     pub shape: Shape,
     dynamic: bool,
+    /// The parameters that [`super::units`] sets when the texture is bound.
+    swizzled: Cell<bool>,
+    decode: Cell<Option<Decode>>,
+    device: *mut Device,
 }
 
 /// The images that a caller gives for a new texture: each face, and in it
@@ -94,6 +100,7 @@ impl Texture {
     /// that the format gives it, or null.
     unsafe fn new(
         gl: Gl,
+        device: *mut Device,
         shape: Shape,
         format: Format,
         levels: u32,
@@ -109,6 +116,9 @@ impl Texture {
             format,
             shape,
             dynamic: flat_or_volume && flags & GS_DYNAMIC != 0,
+            swizzled: Cell::new(false),
+            decode: Cell::new(None),
+            device,
         };
         if !texture.name.generate() {
             return None;
@@ -275,6 +285,46 @@ impl Texture {
 
     pub fn name(&self) -> c_uint {
         self.name.get()
+    }
+
+    pub fn target(&self) -> c_uint {
+        self.shape.target()
+    }
+
+    /// `apply_swizzle`, once: a shader reads the one channel of `GS_A8` as
+    /// alpha, with white. The texture is bound.
+    pub fn apply_swizzle(&self) -> bool {
+        const GL_TEXTURE_SWIZZLE_R: c_uint = 0x8E42;
+        const GL_ONE: c_int = 1;
+        const GL_RED: c_int = 0x1903;
+        if !self.format.alpha_only() || self.swizzled.get() {
+            return true;
+        }
+        let mut success = true;
+        for (parameter, value) in (GL_TEXTURE_SWIZZLE_R..).zip([GL_ONE, GL_ONE, GL_ONE, GL_RED]) {
+            success &= self
+                .gl
+                .set_texture_parameter(self.target(), parameter, value);
+        }
+        self.swizzled.set(success);
+        success
+    }
+
+    /// What [`Texture::set_decode`] set last.
+    pub fn decode(&self) -> Option<Decode> {
+        self.decode.get()
+    }
+
+    /// For reading the texture without a sampler. It is bound.
+    pub fn set_decode(&self, decode: Decode) -> bool {
+        const GL_TEXTURE_SRGB_DECODE_EXT: c_uint = 0x8A48;
+        let success =
+            self.gl
+                .set_texture_parameter(self.target(), GL_TEXTURE_SRGB_DECODE_EXT, decode.raw());
+        if success {
+            self.decode.set(Some(decode));
+        }
+        success
     }
 
     fn unpack_buffer(&self) -> c_uint {
@@ -454,6 +504,7 @@ pub unsafe fn texture_create(
     let texture = unsafe {
         Texture::new(
             (*device).gl,
+            device,
             shape,
             Format::new(format),
             levels,
@@ -477,8 +528,12 @@ pub unsafe fn texture_create(
 /// See [`texture_create`]. The handle is no longer live after this.
 pub unsafe fn texture_destroy(texture: *mut Texture) {
     if !texture.is_null() {
-        // SAFETY: a live handle from `texture_create`.
-        drop(unsafe { Box::from_raw(texture) });
+        // SAFETY: a live handle from `texture_create`, whose device is live
+        // too.
+        unsafe {
+            super::shaders::forget_texture((*texture).device, texture);
+            drop(Box::from_raw(texture));
+        }
     }
 }
 
