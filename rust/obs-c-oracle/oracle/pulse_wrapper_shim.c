@@ -336,6 +336,12 @@ void pa_context_disconnect(pa_context *c)
 	shim_append("context.disconnect:%d\n", c != NULL);
 }
 
+int pa_context_errno(const pa_context *c)
+{
+	(void)c;
+	return PA_ERR_NOENTITY;
+}
+
 pa_context_state_t pa_context_get_state(const pa_context *c)
 {
 	int state = shim_next_state(shim_context_states, shim_context_state_count, &shim_context_state_index,

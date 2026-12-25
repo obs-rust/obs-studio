@@ -25,6 +25,10 @@
 //! `audio_monitor_destroy()` takes the monitor off the list before it frees
 //! it, so no sink event opens it again in between (#7866).
 //! `test_pulse_monitor_teardown` covers it.
+//!
+//! And a second one, in both too: a new monitor looks once, when it is listed,
+//! whether its sink changed since the stream was opened (#7931). The same test
+//! covers it.
 
 use std::ffi::{CStr, CString, c_int};
 use std::ptr;

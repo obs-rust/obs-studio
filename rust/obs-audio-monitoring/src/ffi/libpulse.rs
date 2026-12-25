@@ -163,6 +163,7 @@ unsafe extern "C" {
     ) -> c_int;
     pub fn pa_context_disconnect(context: *mut pa_context);
     pub fn pa_context_get_state(context: *const pa_context) -> c_int;
+    pub fn pa_context_errno(context: *const pa_context) -> c_int;
     pub fn pa_context_set_state_callback(
         context: *mut pa_context,
         cb: pa_context_notify_cb_t,
