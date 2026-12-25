@@ -9,6 +9,8 @@ mod prebuilt;
 #[cfg(feature = "libobs-integration")]
 #[path = "native/qt_contract_artifacts.rs"]
 mod qt_contract_artifacts;
+#[path = "native/replay_output.rs"]
+mod replay_output;
 
 use obs_build::{NativeBuild, SharedLibrary};
 use prebuilt::{FixtureBuild as _, FixtureGraph as _};

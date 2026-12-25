@@ -30,19 +30,7 @@ fn assert_cases(output: &std::process::Output, name: &str) {
         eprintln!("{name}: {text}");
         return;
     }
-    let count = match name {
-        "test_qsv_update" => 3,
-        "test_qsv_encode_bounds" => 8,
-        "test_v4l2_device_identity" => 11,
-        "test_vcam_format" | "test_v4l2_input_caps" => 4,
-        _ => panic!("unknown fixture"),
-    };
-    assert_eq!(
-        text.matches(&format!("[  PASSED  ] {count} test(s)."))
-            .count(),
-        1,
-        "{text}"
-    );
+    crate::native_build::replay_output::assert_all_passed(name, &text);
     eprintln!("{name}: {text}");
 }
 #[test]

@@ -18,21 +18,10 @@ fn cases(output: &std::process::Output, name: &str) {
         String::from_utf8_lossy(&output.stderr)
     )
     .replace("\r\n", "\n");
-    let count = match name {
-        "test_ws_current_scene_removed"
-        | "test_ws_filter_settings_event"
-        | "test_ws_transform_bounds" => 4,
-        "test_ws_remove_input" => 2,
-        "test_ws_list_property_items" => 3,
-        _ => 5,
-    };
-    assert!(
-        text.contains(&format!("[  PASSED  ] {count} test(s).")),
-        "{name}: {text}"
-    );
+    let groups = crate::native_build::replay_output::assert_all_passed(name, &text);
     assert!(!text.contains("[  SKIPPED ]"), "{name}: {text}");
     assert!(!text.contains("[  FAILED  ]"), "{name}: {text}");
-    eprintln!("{name}: PASS {count} cases");
+    eprintln!("{name}: PASS {groups:?} cases");
 }
 fn unavailable_owners(directory: &Path, root: &str) {
     let absent = directory.join("absent-sources");

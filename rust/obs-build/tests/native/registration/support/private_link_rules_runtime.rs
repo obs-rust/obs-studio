@@ -24,15 +24,7 @@ fn assert_cases(output: &Output, name: &str) {
         String::from_utf8_lossy(&output.stderr)
     )
     .replace("\r\n", "\n");
-    let cases = match name {
-        "test_graphics_state_stacks_rust" => 5,
-        "test_window_match_steps_rust" => 20,
-        _ => panic!("unknown fixture {name}"),
-    };
-    assert!(
-        text.contains(&format!("[  PASSED  ] {cases} test(s).")),
-        "{name}: {text}"
-    );
+    crate::native_build::replay_output::assert_all_passed(name, &text);
     assert!(!text.contains("[  SKIPPED ]"), "{name}: {text}");
     assert!(!text.contains("[  FAILED  ]"), "{name}: {text}");
 }

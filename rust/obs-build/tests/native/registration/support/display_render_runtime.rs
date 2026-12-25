@@ -118,7 +118,7 @@ fn canonical_display_render_runs_unchanged() {
                 .unwrap()
                 .env("CMOCKA_MESSAGE_OUTPUT", "STDOUT"),
         );
-        assert_cases(&result, expected_cases(name));
+        assert_cases(&result, name);
         eprintln!("Cargo {name}: {}", String::from_utf8_lossy(&result.stdout));
     }
     fs::write(directory.path().join("graph.json"), selected.to_string()).unwrap();
@@ -205,11 +205,7 @@ fn replay_cmake(directory: &Path, core: &Path) {
                         .arg(format!("^{name}$"))
                         .env("CMOCKA_MESSAGE_OUTPUT", "STDOUT"),
                 );
-                assert_cases(&result, expected_cases(name));
-                assert!(
-                    String::from_utf8_lossy(&result.stdout)
-                        .contains("100% tests passed, 0 tests failed out of 1")
-                );
+                assert_cases(&result, name);
                 eprintln!("CMake {name}: {}", String::from_utf8_lossy(&result.stdout));
             }
         }
@@ -268,22 +264,14 @@ fn check_inventory(output: &Path, expected: &[&str], built: bool) {
     }
 }
 
-fn expected_cases(name: &str) -> usize {
-    match name {
-        "test_image_size_precheck" => 4,
-        "test_sprite_flip_render" => 12,
-        "test_encoding_lag_rescale" => 6,
-        _ => 2,
-    }
-}
-
-fn assert_cases(output: &std::process::Output, count: usize) {
+fn assert_cases(output: &std::process::Output, name: &str) {
     assert_no_skips(output);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        stdout.contains(&format!("[  PASSED  ] {count} test(s).")),
-        "{stdout}"
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
+    crate::native_build::replay_output::assert_all_passed(name, &text);
 }
 
 fn assert_core_binding(executable: &Path, core: &Path) {

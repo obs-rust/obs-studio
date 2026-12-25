@@ -27,18 +27,7 @@ fn assert_cases(output: &Output, name: &str) {
         String::from_utf8_lossy(&output.stderr)
     )
     .replace("\r\n", "\n");
-    let count = match name {
-        "test_encoder_counter_getters" | "test_config_close_fault" => 2,
-        "test_inhibit_portal" => 9,
-        "test_inhibit_sleep_dbus" => 10,
-        "test_portal_shortcuts" => 32,
-        "test_output_stop_while_reconnecting" => 3,
-        _ => panic!("unknown fixture {name}"),
-    };
-    assert!(
-        text.contains(&format!("[  PASSED  ] {count} test(s).")),
-        "{name}: {text}"
-    );
+    crate::native_build::replay_output::assert_all_passed(name, &text);
     assert!(!text.contains("[  SKIPPED ]"), "{name}: {text}");
     assert!(!text.contains("[  FAILED  ]"), "{name}: {text}");
 }

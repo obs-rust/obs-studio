@@ -32,20 +32,9 @@ fn assert_cases(output: &std::process::Output, name: &str) {
             && line.to_ascii_lowercase().contains("skipped")),
         "{text}"
     );
-    let count = match name {
-        "test_wayland_hotkeys" | "test_lua_graphics_lock" => 8,
-        "test_service_state" => 1,
-        "test_lua_graphics_lock_bounded" => 5,
-        "test_vcam_audio_config" | "test_virtual_cam_shutdown" => 0,
-        _ => panic!("unknown fixture"),
-    };
-    if count > 0 {
-        assert_eq!(
-            text.matches(&format!("[  PASSED  ] {count} test(s)."))
-                .count(),
-            1,
-            "{text}"
-        );
+    // These two report to CTest without cmocka.
+    if !matches!(name, "test_vcam_audio_config" | "test_virtual_cam_shutdown") {
+        crate::native_build::replay_output::assert_all_passed(name, &text);
     }
     eprintln!("{name}: {text}");
 }
