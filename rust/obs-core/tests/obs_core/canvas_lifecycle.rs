@@ -55,6 +55,7 @@ enum Event {
     Private(bool),
     RemoveName,
     LogDestroyed,
+    WaitForSizeReads,
     DestroyMutex,
     ViewFree,
     Free,
@@ -411,6 +412,9 @@ impl Host for Fixture {
     fn log_destroyed(&mut self, _canvas: usize) {
         self.events.push(Event::LogDestroyed);
     }
+    fn wait_for_size_reads(&mut self) {
+        self.events.push(Event::WaitForSizeReads);
+    }
     fn destroy_mutex(&mut self, _canvas: usize) {
         self.events.push(Event::DestroyMutex);
     }
@@ -765,11 +769,12 @@ fn destroy_clears_mix_and_tables() {
             .windows(2)
             .any(|pair| pair == [Event::Destroy, Event::ClearMix])
     );
-    let tail = &events[events.len() - 5..];
+    let tail = &events[events.len() - 6..];
     assert_eq!(
         tail,
         [
             Event::LogDestroyed,
+            Event::WaitForSizeReads,
             Event::DestroyMutex,
             Event::ContextFree,
             Event::ViewFree,

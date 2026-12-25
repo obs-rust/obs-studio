@@ -231,6 +231,9 @@ impl Host for Live {
         // SAFETY: the live canvas's context name and uuid.
         unsafe { obs_canvas_lifecycle_log_destroyed(canvas) }
     }
+    fn wait_for_size_reads(&mut self) {
+        crate::canvas_size_gate::CANVAS_SIZES.wait_for_readers();
+    }
     fn destroy_mutex(&mut self, canvas: *mut c_void) {
         // SAFETY: the live canvas's initialized sources_mutex, destroyed once.
         unsafe { obs_canvas_lifecycle_destroy_mutex(canvas) }

@@ -48,6 +48,9 @@
 //! reading the next entry, which read freed memory when a scene's release
 //! freed a listed group (#6439). The scenes released and their order are
 //! unchanged.
+//!
+//! Another one, which only a second thread can tell: before the canvas is
+//! freed, the destroy waits for the size reads that take no reference (#7763).
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -161,6 +164,9 @@ pub trait Host {
     fn remove_name(&mut self, canvas: Self::Canvas);
     /// The C's destruction log line.
     fn log_destroyed(&mut self, canvas: Self::Canvas);
+    /// Waits for the reads of the canvas's size that no reference covers
+    /// ([`crate::canvas_size_gate`]).
+    fn wait_for_size_reads(&mut self);
     /// `pthread_mutex_destroy(&canvas->sources_mutex)`.
     fn destroy_mutex(&mut self, canvas: Self::Canvas);
     /// `obs_view_free(&canvas->view)`.
@@ -346,6 +352,8 @@ pub fn destroy<H: Host>(host: &mut H, canvas: H::Canvas) {
 
     host.log_destroyed(canvas);
 
+    // Freed from here on. The last reference is gone, so no new read starts.
+    host.wait_for_size_reads();
     host.destroy_mutex(canvas);
     host.context_free(canvas);
     host.view_free(canvas);

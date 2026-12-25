@@ -6,14 +6,19 @@
  * (libobs/obs-scenes-canvas-size-fields.c.h, compiled here under its own
  * names).
  *
- * Both read the same real-layout canvas through the same recording
- * stand-ins for obs_weak_canvas_get_canvas() (NULL for a NULL reference or a
- * gone canvas) and obs_canvas_release(). The release stand-in overwrites the
- * canvas's base size, so a read after the release shows, and the strong
- * count the stand-ins keep must be back at 0 after each call. Each stand-in
- * call is logged with its argument and answer, then the size and the count.
- * Planted mutants of the original run through the same probe. No
- * intentional differences. */
+ * Both read the same real-layout canvas and weak reference. The original
+ * goes through recording stand-ins for obs_weak_canvas_get_canvas() (NULL for
+ * a NULL reference or a gone canvas) and obs_canvas_release(). The release
+ * stand-in overwrites the canvas's base size, so a read after the release
+ * shows, and the strong count the stand-ins keep must be back at 0 after each
+ * call. Each stand-in call is logged with its argument and answer, then the
+ * size and the count. Planted mutants of the original are compared with it on
+ * the whole log.
+ *
+ * Intentional difference (#7763): the exports take no strong reference, so
+ * they call neither stand-in. They are compared on the size and on what they
+ * leave: the strong count, the weak reference and the canvas's size. A gone
+ * canvas is freed memory for them. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include <stdlib.h>
@@ -33,6 +38,7 @@ enum csize_op {
 	OP_RELEASE,
 	OP_SIZE,
 	OP_STRONG,
+	OP_WEAK_CHANGED,
 };
 
 /* `struct Script` of canvas_size_parity.rs. */
@@ -62,8 +68,8 @@ struct csize_run {
 	struct csize_log *log;
 	const struct csize_script *script;
 	struct obs_canvas *canvas;
-	/* The weak reference, never dereferenced. */
-	char weak;
+	/* The weak reference; only the exports look into it. */
+	struct obs_weak_canvas weak;
 	long strong;
 };
 
@@ -198,17 +204,36 @@ static void run_one(size_fn fn, const struct csize_script *script, struct csize_
 		abort();
 	canvas->ovi.base_width = script->cx;
 	canvas->ovi.base_height = script->cy;
+	run.weak.canvas = canvas;
+	run.weak.ref.refs = script->alive ? 0 : -1;
+	const struct obs_weak_canvas weak_before = run.weak;
 	run.canvas = canvas;
 
 	struct csize_run *prev_run = current_run;
 	current_run = &run;
 
-	uint32_t size = fn(script->weak ? (obs_weak_canvas_t *)&run.weak : NULL);
+	uint32_t size = fn(script->weak ? &run.weak : NULL);
 	record(OP_SIZE, NULL, size);
 	record(OP_STRONG, NULL, run.strong);
+	if (memcmp(&run.weak, &weak_before, sizeof(weak_before)) != 0)
+		record(OP_WEAK_CHANGED, NULL, 0);
 
 	current_run = prev_run;
 	free(canvas);
+}
+
+/* The size and the strong count, the last two entries. */
+static bool same_state(const struct csize_log *a, const struct csize_log *b)
+{
+	if (a->count < 2 || b->count != 2)
+		return false;
+	for (unsigned i = 1; i <= 2; i++) {
+		const struct csize_entry *x = &a->entries[a->count - i];
+		const struct csize_entry *y = &b->entries[b->count - i];
+		if (x->op != y->op || x->d != y->d)
+			return false;
+	}
+	return true;
 }
 
 static bool same_log(const struct csize_log *a, const struct csize_log *b)
@@ -235,6 +260,16 @@ static unsigned compare(size_fn a, size_fn b, const struct csize_script *script)
 	return same_log(&log_a, &log_b) ? 0 : 1;
 }
 
+/* 0 when the export answers and leaves what the original does. */
+static unsigned compare_export(size_fn original, size_fn export, const struct csize_script *script)
+{
+	struct csize_log log_a;
+	struct csize_log log_b;
+	run_one(original, script, &log_a);
+	run_one(export, script, &log_b);
+	return same_state(&log_a, &log_b) ? 0 : 1;
+}
+
 static uint32_t mutant_width(obs_weak_canvas_t *weak)
 {
 	mutant_height = false;
@@ -257,10 +292,10 @@ unsigned oracle_canvas_size_mutant_probe(unsigned index, const struct csize_scri
 unsigned oracle_canvas_size_probe(size_fn width, size_fn height, const struct csize_script *script)
 {
 	unsigned result = 0;
-	result |= compare(oracle_canvas_getwidth, width, script) << 0;
-	result |= compare(oracle_canvas_getheight, height, script) << 1;
-	result |= compare(oracle_canvas_getwidth, canvas_getwidth, script) << 2;
-	result |= compare(oracle_canvas_getheight, canvas_getheight, script) << 3;
+	result |= compare_export(oracle_canvas_getwidth, width, script) << 0;
+	result |= compare_export(oracle_canvas_getheight, height, script) << 1;
+	result |= compare_export(oracle_canvas_getwidth, canvas_getwidth, script) << 2;
+	result |= compare_export(oracle_canvas_getheight, canvas_getheight, script) << 3;
 	return result;
 }
 
