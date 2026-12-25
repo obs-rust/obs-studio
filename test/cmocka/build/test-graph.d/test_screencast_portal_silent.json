@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_screencast_portal_silent": {
+      "sources": [
+        "test/cmocka/test_screencast_portal_silent.c",
+        "plugins/linux-pipewire/formats.c.h",
+        "plugins/linux-pipewire/frame-layout.c.h",
+        "plugins/linux-pipewire/frame-pacing.c.h",
+        "plugins/linux-pipewire/pipewire.c.h",
+        "plugins/linux-pipewire/portal.c.h",
+        "plugins/linux-pipewire/reconnect-policy.c.h",
+        "plugins/linux-pipewire/screencast-portal.c.h"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka",
+        "OBS::glad",
+        "PipeWire::PipeWire",
+        "gio::gio",
+        "PkgConfig::_portal_test_glib",
+        "X11::X11"
+      ],
+      "includes": [
+        "plugins/linux-pipewire"
+      ],
+      "header_packages": [
+        "libdrm"
+      ],
+      "watch_inputs": [
+        "plugins/linux-pipewire/build/linux-pipewire-nix.pch.h",
+        "test/cmocka/fake-portal.h"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_X11_DISPLAY",
+          "HAVE_OBS_PIPEWIRE"
+        ]
+      }
+    }
+  },
+  "tests": {
+    "test_screencast_portal_silent": {
+      "target": "test_screencast_portal_silent",
+      "timeout_seconds": 120,
+      "skip_return_code": 77,
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_X11_DISPLAY",
+          "HAVE_OBS_PIPEWIRE"
+        ]
+      },
+      "suite": "graphics"
+    }
+  }
+}
