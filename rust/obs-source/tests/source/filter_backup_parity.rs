@@ -1,5 +1,7 @@
-//! Tier 3 runs the original C loop and Rust shim over real private source layouts.
-//! The save seam supplies metadata and checks locking; Tier 2 uses real plugins.
+//! Tier 3 runs the C reference and Rust shim over real private source layouts.
+//! The seams supply metadata, count references and check the lock: held for
+//! every reference, free for every save and release (#7921). Tier 2 uses real
+//! plugins.
 //! No intentional differences or excluded valid inputs. No ABI structs are copied.
 use core::ffi::{CStr, c_void};
 use obs_data::ffi::obs_data::{
@@ -14,22 +16,42 @@ type Backup = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
 type GetLog = unsafe extern "C" fn(*mut *mut c_void, *mut *mut c_void);
 type SetLog = unsafe extern "C" fn(*mut c_void, *mut c_void);
 unsafe extern "C" {
-    fn oracle_filter_backup_new(values: *const u8, count: usize, grow: bool) -> *mut c_void;
-    fn oracle_filter_backup_healthy(source: *mut c_void, saves: usize) -> bool;
+    fn oracle_filter_backup_new(values: *const u8, count: usize, change: u32) -> *mut c_void;
+    fn oracle_filter_backup_healthy(source: *mut c_void, saves: usize, count: usize) -> bool;
     fn oracle_filter_backup_free(source: *mut c_void) -> bool;
     fn oracle_obs_source_backup_filters(source: *mut c_void) -> *mut c_void;
     fn oracle_filter_backup_logs(backup: Backup, get: GetLog, set: SetLog) -> bool;
 }
 
-/// `oracle/source_filter_backup.c`'s `ORACLE_FILTER_BACKUP_NULL_SAVE`.
+/// `oracle/source_filter_backup.c`'s `ORACLE_FILTER_BACKUP_NO_REF`.
+const NO_REF: u8 = 253;
+/// Its `ORACLE_FILTER_BACKUP_NULL_SAVE`.
 const NULL_SAVE: u8 = 254;
+
+/// What the first save does to the list: its `enum backup_change`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+enum Change {
+    None,
+    Grow,
+    Shrink,
+    SwapEnds,
+    Clear,
+}
+const CHANGES: [Change; 5] = [
+    Change::None,
+    Change::Grow,
+    Change::Shrink,
+    Change::SwapEnds,
+    Change::Clear,
+];
 
 struct Fixture(*mut c_void);
 impl Fixture {
-    fn new(values: &[u8], grow: bool) -> Self {
+    fn new(values: &[u8], change: Change) -> Self {
         // SAFETY: the oracle copies at most 16 bytes into a fully initialized fixture.
         let fixture =
-            Self(unsafe { oracle_filter_backup_new(values.as_ptr(), values.len(), grow) });
+            Self(unsafe { oracle_filter_backup_new(values.as_ptr(), values.len(), change as u32) });
         assert!(!fixture.0.is_null());
         fixture
     }
@@ -84,9 +106,9 @@ impl Item {
     }
 }
 
-fn check(values: &[u8], grow: bool) {
-    let r = Fixture::new(values, grow);
-    let c = Fixture::new(values, grow);
+fn check(values: &[u8], change: Change) {
+    let r = Fixture::new(values, change);
+    let c = Fixture::new(values, change);
     // SAFETY: both fixtures have real source layouts, live mutexes and bounded lists.
     let (rust, original) = unsafe {
         (
@@ -96,15 +118,24 @@ fn check(values: &[u8], grow: bool) {
     };
     assert!(!rust.0.is_null());
     assert!(!original.0.is_null());
-    let saves = values.len() + usize::from(grow && !values.is_empty() && values.len() < 16);
+    // The list as it was: a change during the first save adds and drops nothing.
+    let of = |wanted| values.iter().filter(|&&value| value == wanted).count();
+    let saves = values.len() - of(NO_REF);
     // A filter whose save gives NULL is passed to the push, which skips it.
-    let count = saves - values.iter().filter(|&&value| value == NULL_SAVE).count();
+    let count = saves - of(NULL_SAVE);
+    let left = match change {
+        _ if saves == 0 => values.len(),
+        Change::None | Change::SwapEnds => values.len(),
+        Change::Grow => (values.len() + 1).min(16),
+        Change::Shrink => values.len() - 1,
+        Change::Clear => 0,
+    };
     assert_eq!(rust.count(), count);
     assert_eq!(original.count(), count);
     // SAFETY: observers only inspect live fixtures and check the mutex is unlocked.
     unsafe {
-        assert!(oracle_filter_backup_healthy(r.0, saves));
-        assert!(oracle_filter_backup_healthy(c.0, saves));
+        assert!(oracle_filter_backup_healthy(r.0, saves, left));
+        assert!(oracle_filter_backup_healthy(c.0, saves, left));
     }
     // Saved objects must remain usable after all their source storage is freed.
     drop(r);
@@ -127,7 +158,7 @@ fn check(values: &[u8], grow: bool) {
 }
 
 #[test]
-fn empty_singleton_disabled_order_duplicates_null_saves_and_callback_growth() {
+fn empty_singleton_disabled_order_duplicates_null_saves_and_list_changes() {
     for values in [
         &[][..],
         &[0],
@@ -138,9 +169,12 @@ fn empty_singleton_disabled_order_duplicates_null_saves_and_callback_growth() {
         &[NULL_SAVE],
         &[1, NULL_SAVE, 2],
         &[NULL_SAVE; 16],
+        &[NO_REF],
+        &[1, NO_REF, 2],
     ] {
-        check(values, false);
-        check(values, true);
+        for change in CHANGES {
+            check(values, change);
+        }
     }
 }
 
@@ -164,7 +198,7 @@ fn repeated_backups_release_temporary_references() {
         return;
     }
     for implementation in [backup as Backup, oracle_obs_source_backup_filters as Backup] {
-        let fixture = Fixture::new(&[3, 2, 1], false);
+        let fixture = Fixture::new(&[3, 2, 1], Change::None);
         // SAFETY: fixture remains live, each returned array owns a reference.
         drop(Array(unsafe { implementation(fixture.0) }));
         // SAFETY: this isolated child is the only user of allocation accounting.
@@ -187,7 +221,7 @@ proptest! {
         ..ProptestConfig::default()
     })]
     #[test]
-    fn arbitrary_filter_lists_match_c(values in prop::collection::vec(any::<u8>(), 0..=16), grow in any::<bool>()) {
-        check(&values, grow);
+    fn arbitrary_filter_lists_match_c(values in prop::collection::vec(any::<u8>(), 0..=16), change in prop::sample::select(CHANGES.to_vec())) {
+        check(&values, change);
     }
 }

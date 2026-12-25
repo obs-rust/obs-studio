@@ -3964,6 +3964,11 @@ area.
   that the graphics thread waited for, while the script waited for the
   graphics thread. *All*, pending merge. Issue
   [#7921](https://github.com/obs-rust/obs-studio/issues/7921).
+- OBS no longer freezes when a script uses the graphics card while filters are
+  pasted onto a source that has a script's filter. OBS saves the filters for
+  undo then, and held the same lock as in the size question above. *All*,
+  pending merge.
+  Issue [#7921](https://github.com/obs-rust/obs-studio/issues/7921).
 - With a YouTube account connected, OBS no longer freezes (often seconds
   after launch, or while logging in) when the YouTube Live Control Panel
   dock navigates: the dock reacts to the new address after the browser has

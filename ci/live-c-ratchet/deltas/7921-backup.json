@@ -1,0 +1,11 @@
+{
+  "reason": "The filter backup saves without filter_mutex (#7921): it takes a reference to each filter under the lock and releases it afterwards, which needs one more adapter until filters move to Rust.",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 5
+      }
+    }
+  }
+}
