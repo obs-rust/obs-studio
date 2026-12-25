@@ -110,4 +110,5 @@
 #include "util/base-windows.h"
 #include "util/bmem-windows.h"
 #include "util/config-file-windows.h"
+#include "util/printf-format-windows.h"
 #include "util/utf8-windows.h"
