@@ -1,6 +1,6 @@
-//! FFmpeg and the C library behind [`crate::host`], through the private C
-//! adapter `plugins/obs-ffmpeg/ffmpeg-mux/mux-ffmpeg.h`, and the entry point
-//! the C host files call.
+//! FFmpeg and the C library behind [`obs_mux_helper::host`], through the
+//! private C adapter `plugins/obs-ffmpeg/ffmpeg-mux/mux-ffmpeg.h`, and the
+//! entry point the C host files call.
 //!
 //! FFmpeg calls back into Rust for writes and seeks. A panic there is caught
 //! and becomes a write error, so none crosses C.
@@ -12,12 +12,12 @@ use std::io::BufReader;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-use crate::args::{Audio, Video};
-use crate::host::{
+use obs_mux_helper::args::{Audio, Video};
+use obs_mux_helper::host::{
     Buffer, Container, File, Host, Log, Output, OutputError, Packet, Setting, StreamError,
 };
-use crate::queue::Queue;
-use crate::run::{ERROR, run};
+use obs_mux_helper::queue::Queue;
+use obs_mux_helper::run::{ERROR, run};
 
 type Raw = *mut c_void;
 
