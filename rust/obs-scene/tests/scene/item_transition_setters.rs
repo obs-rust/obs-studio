@@ -9,6 +9,8 @@ enum Event {
     Store(bool, Option<u8>),
     Lock,
     Unlock,
+    AudioLock,
+    AudioUnlock,
 }
 #[derive(Default)]
 struct SceneItem {
@@ -35,6 +37,12 @@ impl Item for SceneItem {
     }
     fn unlock(&mut self, (): ()) {
         self.events.borrow_mut().push(Event::Unlock);
+    }
+    fn audio_lock(&mut self, (): &()) {
+        self.events.borrow_mut().push(Event::AudioLock);
+    }
+    fn audio_unlock(&mut self, (): &()) {
+        self.events.borrow_mut().push(Event::AudioUnlock);
     }
     fn store_transition(&mut self, show: bool, source: Option<u8>) {
         self.events.borrow_mut().push(Event::Store(show, source));
@@ -69,13 +77,16 @@ fn replacement_order_and_selected_slot() {
                 item.transitions[usize::from(show)] = old;
                 set_transition(Some(&mut item), show, new);
                 let result = new.filter(|&s| s != 0);
-                // The swap happens under the parent lock; the references
-                // are taken and dropped outside it (#6509).
+                // The swap happens under the parent's video lock (#6509)
+                // and audio lock (#7772), in that order; the references are
+                // taken and dropped outside both.
                 let mut expected = vec![
                     Event::Acquire(new),
                     Event::Lock,
+                    Event::AudioLock,
                     Event::Read(show),
                     Event::Store(show, result),
+                    Event::AudioUnlock,
                     Event::Unlock,
                 ];
                 if let Some(old) = old {
