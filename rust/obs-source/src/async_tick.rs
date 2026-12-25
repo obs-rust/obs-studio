@@ -121,6 +121,8 @@ pub trait Host {
     /// `os_atomic_inc_long(&frame->refs)`.
     fn add_ref(&self, frame: Self::Frame);
     /// `os_atomic_dec_long(&frame->refs)` (the result is not looked at).
+    /// The caller gives up a reference it has; the frame lives on the one of
+    /// the cache.
     fn drop_ref(&self, frame: Self::Frame);
     /// `filter_async_video(source, frame)`; `None` is NULL.
     fn filter_async_video(&self, source: Self::Source, frame: Self::Frame) -> Option<Self::Frame>;

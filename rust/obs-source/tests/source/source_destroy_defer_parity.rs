@@ -492,9 +492,8 @@ impl SourceDestroyDefer for Host {
     }
     fn decref_cached_frame(&mut self, index: usize) {
         let frame = unsafe { held(self.source) }.entry_frame(index).unwrap();
-        if frame.drop_ref() == 0 {
-            frame.destroy();
-        }
+        // SAFETY: the entry's reference, dropped once.
+        unsafe { frame.release() };
     }
     fn enter_graphics(&mut self) {
         unsafe { obs_source_destroy_defer_enter_graphics() }

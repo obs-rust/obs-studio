@@ -114,7 +114,8 @@ pub trait Host {
     fn set_refs(&self, frame: Self::Frame, refs: c_long);
     /// `os_atomic_inc_long(&frame->refs)` (the result is not looked at).
     fn add_ref(&self, frame: Self::Frame);
-    /// `os_atomic_dec_long(&frame->refs)`: the count left.
+    /// `os_atomic_dec_long(&frame->refs)`: the count left. The caller gives
+    /// up a reference it has; at 0 it only destroys the frame.
     fn drop_ref(&self, frame: Self::Frame) -> c_long;
 
     /// `source->async_cache.num`.
@@ -145,9 +146,11 @@ pub trait Host {
 
     /// `obs_source_frame_create(format, width, height)`.
     fn create(&self, format: i32, width: u32, height: u32) -> Option<Self::Frame>;
-    /// `obs_source_frame_destroy(frame)`.
+    /// `obs_source_frame_destroy(frame)`. The caller has the last reference
+    /// (or dropped it), and nothing reads the frame afterwards.
     fn destroy(&self, frame: Self::Frame);
-    /// `obs_source_frame_copy(dst, src)`.
+    /// `obs_source_frame_copy(dst, src)`. The planes of `dst` were made for
+    /// the size and convert type of `src`, and only the caller uses `dst`.
     fn copy(&self, dst: Self::Frame, src: Self::Frame);
 }
 

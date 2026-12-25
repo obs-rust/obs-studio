@@ -45,9 +45,11 @@ pub trait Host {
     fn take_current(&self, guard: &Self::Guard<'_>) -> Option<Self::Frame>;
     /// `os_atomic_inc_long(&frame->refs)`.
     fn addref(&self, frame: Self::Frame);
-    /// `os_atomic_dec_long(&frame->refs) == 0`.
+    /// `os_atomic_dec_long(&frame->refs) == 0`. The caller gives up a
+    /// reference it has; if true, it only destroys the frame.
     fn release_ref(&self, frame: Self::Frame) -> bool;
-    /// `obs_source_frame_destroy(frame)`.
+    /// `obs_source_frame_destroy(frame)`. Nothing else refers to the frame,
+    /// and the caller does not use it afterwards.
     fn destroy(&self, frame: Self::Frame);
     /// `remove_async_frame(source, frame)`.
     fn return_to_cache(&self, guard: &Self::Guard<'_>, frame: Self::Frame);

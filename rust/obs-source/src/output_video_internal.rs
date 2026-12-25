@@ -73,9 +73,12 @@ pub trait Host {
     /// `cache_video(source, frame)`: the cached copy with one reference
     /// added, or `None` when the queue overflowed.
     fn cache_video(&self, source: Self::Source, frame: Self::Frame) -> Option<Self::Cached>;
-    /// `os_atomic_dec_long(&cached->refs)`: the count left.
+    /// `os_atomic_dec_long(&cached->refs)`: the count left. The caller gives
+    /// up the reference `cache_video()` added; at 0 it only destroys the
+    /// frame.
     fn release_ref(&self, cached: Self::Cached) -> c_long;
-    /// `obs_source_frame_destroy(cached)`.
+    /// `obs_source_frame_destroy(cached)`. Nothing else refers to the frame,
+    /// and the caller does not use it afterwards.
     fn destroy_frame(&self, cached: Self::Cached);
     /// `da_push_back(source->async_frames, &cached)`.
     fn push_frame(&self, guard: &Self::Guard<'_>, cached: Self::Cached);

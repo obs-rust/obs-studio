@@ -99,7 +99,9 @@ impl Host for Libobs {
         frame.add_ref();
     }
     fn drop_ref(&self, frame: Frame) -> c_long {
-        frame.drop_ref()
+        // SAFETY: `Host::drop_ref`: the cache entry's own reference, whose
+        // entry `free_async_cache()` clears before it returns.
+        unsafe { frame.drop_ref() }
     }
     fn cache_len(&self, frames: &AsyncFrames) -> usize {
         frames.cached()
@@ -141,10 +143,16 @@ impl Host for Libobs {
         Frame::create(format, width, height)
     }
     fn destroy(&self, frame: Frame) {
-        frame.destroy();
+        // SAFETY: `Host::destroy`: the count is 0, or the frame has only the
+        // reference of an unused entry. The core drops the entry next, under
+        // the same lock, without another look at its frame.
+        unsafe { frame.destroy() }
     }
     fn copy(&self, dst: Frame, src: Frame) {
-        dst.copy_from(src);
+        // SAFETY: `Host::copy`: an entry made for the cache's key, which is
+        // the size and convert type of `src`. It is marked used and not
+        // queued yet, so no other thread has it.
+        unsafe { dst.copy_from(src) }
     }
 }
 

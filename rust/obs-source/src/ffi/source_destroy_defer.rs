@@ -129,10 +129,11 @@ impl SourceDestroyDefer for Live {
         self.frames().map_or(0, |frames| frames.cached())
     }
     fn decref_cached_frame(&mut self, index: usize) {
-        if let Some(frame) = self.frames().and_then(|frames| frames.entry_frame(index))
-            && frame.drop_ref() == 0
-        {
-            frame.destroy();
+        if let Some(frame) = self.frames().and_then(|frames| frames.entry_frame(index)) {
+            // SAFETY: the entry's own reference. The core visits each entry
+            // once and then frees the cache's array, and nothing else reaches
+            // a source in its destroy.
+            unsafe { frame.release() };
         }
     }
     fn enter_graphics(&mut self) {

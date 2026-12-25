@@ -181,9 +181,13 @@ impl Frame {
     pub fn add_ref(self) {
         self.refs().fetch_add(1, Ordering::SeqCst);
     }
-    /// `os_atomic_dec_long(&frame->refs)`: the count left. The caller gives
-    /// up a reference it has.
-    pub fn drop_ref(self) -> c_long {
+    /// `os_atomic_dec_long(&frame->refs)`: the count left.
+    ///
+    /// # Safety
+    /// The caller gives up a reference it has: later uses of the frame, by
+    /// this or any copy of the value, rest on a reference that is left. This
+    /// call frees nothing, so at 0 the caller still has to destroy the frame.
+    pub unsafe fn drop_ref(self) -> c_long {
         self.refs().fetch_sub(1, Ordering::SeqCst).wrapping_sub(1)
     }
     /// `obs_source_frame_create(format, width, height)`: a zeroed frame
@@ -192,14 +196,40 @@ impl Frame {
         // SAFETY: allocates; takes any format and size.
         NonNull::new(unsafe { obs_source_async_frames_create(format, width, height) }).map(Self)
     }
-    /// `obs_source_frame_destroy(frame)`. Nothing uses the frame afterwards.
-    pub fn destroy(self) {
+    /// `obs_source_frame_destroy(frame)`.
+    ///
+    /// # Safety
+    /// Nothing else refers to the frame: no reference is left but the
+    /// caller's, and no queue, cache or slot is read for it again. No copy
+    /// of this value is used afterwards.
+    pub unsafe fn destroy(self) {
         // SAFETY: a live frame (`new`) that its last user gives up.
         unsafe { obs_source_async_frames_destroy(self.0.as_ptr()) }
     }
+    /// `obs_source_frame_decref(frame)`: drops one reference and destroys
+    /// the frame if it was the last. True if it did.
+    ///
+    /// # Safety
+    /// The caller gives up a reference it has and uses no copy of this value
+    /// afterwards on the strength of that reference. Whatever still refers
+    /// to the frame has a reference of its own, or is not read for it again.
+    pub unsafe fn release(self) -> bool {
+        // SAFETY: the caller's reference; at 0 nothing else refers to it.
+        unsafe {
+            let last = self.drop_ref() == 0;
+            if last {
+                self.destroy();
+            }
+            last
+        }
+    }
     /// `obs_source_frame_copy(self, src)`.
-    pub fn copy_from(self, src: Self) {
-        // SAFETY: two live frames (`new`) of the same size and format.
+    ///
+    /// # Safety
+    /// The planes of `self` were allocated for the size and the plane layout
+    /// (convert type) of `src`, and no other thread uses `self` meanwhile.
+    pub unsafe fn copy_from(self, src: Self) {
+        // SAFETY: two live frames (`new`) with the same planes.
         unsafe { obs_source_async_frames_copy(self.0.as_ptr(), src.0.as_ptr()) }
     }
 }

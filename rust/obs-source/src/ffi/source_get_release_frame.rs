@@ -56,10 +56,15 @@ impl Host for Libobs {
         frame.add_ref();
     }
     fn release_ref(&self, frame: Frame) -> bool {
-        frame.drop_ref() == 0
+        // SAFETY: `Host::release_ref`: the reference the caller of
+        // `obs_source_release_frame()` gives back (or a dropped `HeldFrame`).
+        unsafe { frame.drop_ref() == 0 }
     }
     fn destroy(&self, frame: Frame) {
-        frame.destroy();
+        // SAFETY: `Host::destroy`: `release_ref()` left 0, so the cache let
+        // go of the frame before; or a frame without a source, which the
+        // caller of `obs_source_release_frame()` gives up.
+        unsafe { frame.destroy() }
     }
     fn return_to_cache(&self, frames: &AsyncFrames, frame: Frame) {
         frames.recycle(frame);

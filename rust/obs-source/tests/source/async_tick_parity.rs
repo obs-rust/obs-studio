@@ -294,7 +294,8 @@ impl Host for MutantHost {
         } else {
             frame
         };
-        frame.drop_ref();
+        // SAFETY: the test's frames outlive the call at any count.
+        unsafe { frame.drop_ref() };
     }
     fn filter_async_video(&self, s: Source, frame: Frame) -> Option<Frame> {
         if self.is(Mutant::FilterUnlocked) {

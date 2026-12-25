@@ -55,9 +55,8 @@ impl Live {
             return false;
         };
         let frames = self.frames();
-        if made.drop_ref() == 0 {
-            made.destroy();
-        } else {
+        // SAFETY: the reference `cache_video()` added for this caller.
+        if !unsafe { made.release() } {
             frames.push(made);
         }
         true

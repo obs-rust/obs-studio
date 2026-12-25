@@ -118,7 +118,10 @@ impl Host for Libobs {
         frame.add_ref();
     }
     fn drop_ref(&self, frame: Frame) {
-        frame.drop_ref();
+        // SAFETY: `Host::drop_ref`: the reference `filter_frame()` added,
+        // which `filter_async_video()` handed on with the frame it returned.
+        // The slot's frame lives on the cache's reference, as in C.
+        unsafe { frame.drop_ref() };
     }
     fn filter_async_video(&self, source: Source, value: Frame) -> Option<Frame> {
         // SAFETY: a live source and a frame it holds.

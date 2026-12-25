@@ -121,10 +121,14 @@ impl Host for Libobs {
         }
     }
     fn release_ref(&self, cached: Frame) -> c_long {
-        cached.drop_ref()
+        // SAFETY: `Host::release_ref`: the reference `cache_video()` added
+        // for this caller.
+        unsafe { cached.drop_ref() }
     }
     fn destroy_frame(&self, cached: Frame) {
-        cached.destroy();
+        // SAFETY: `Host::destroy_frame`: `release_ref()` left 0, so the cache
+        // let go of the frame before, and it was never queued.
+        unsafe { cached.destroy() }
     }
     fn push_frame(&self, frames: &AsyncFrames, cached: Frame) {
         frames.push(cached);
