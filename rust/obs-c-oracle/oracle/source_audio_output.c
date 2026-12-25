@@ -4,7 +4,8 @@
  *
  * The Rust shims reach the fields through the seam,
  * libobs/obs-source-audio-output-seam.c.h, compiled here under its own names, as
- * it stays C in libobs.core-source. The decisions are the C oracles'
+ * it stays C in libobs.core-source, and the input buffers through their owner
+ * (source_audio_buffers.c). The decisions are the C oracles'
  * (source_audio_timing.c, source_audio_place.c), so this side is C throughout.
  *
  * A test source is a zeroed struct obs_source with its mutexes, and a small

@@ -115,10 +115,6 @@ pub trait Source {
     /// `audio_output_get_channels(obs->audio.audio)`.
     fn channels(&self) -> usize;
 
-    /// `pthread_mutex_lock(&source->audio_buf_mutex)`.
-    fn lock_audio_buf(&self);
-    /// `pthread_mutex_unlock(&source->audio_buf_mutex)`.
-    fn unlock_audio_buf(&self);
     /// `pthread_mutex_lock(&source->filter_mutex)`.
     fn lock_filter(&self);
     /// `pthread_mutex_unlock(&source->filter_mutex)`.
@@ -152,9 +148,11 @@ pub trait Source {
     fn audio_failed(&self) -> bool;
     /// `source->audio_failed = value`.
     fn set_audio_failed(&self, value: bool);
-    /// `source->resample_offset`.
+    /// `source->resample_offset`, read under `audio_buf_mutex`, which this takes
+    /// and releases.
     fn resample_offset(&self) -> u64;
-    /// `source->resample_offset = value`.
+    /// `source->resample_offset = value`, under `audio_buf_mutex`, which this
+    /// takes and releases.
     fn set_resample_offset(&self, value: u64);
     /// `source->audio_storage_size`.
     fn audio_storage_size(&self) -> usize;
@@ -220,9 +218,7 @@ fn reset_resampler<S: Source>(source: &S, audio: &Audio<S::Plane>) {
     source.set_last_async_compensation(source.async_compensation());
 
     source.destroy_resampler();
-    source.lock_audio_buf();
     source.set_resample_offset(0);
-    source.unlock_audio_buf();
 
     if !audio_input::resampler_needed(
         source.sample_info(),
@@ -305,16 +301,12 @@ fn process_audio<S: Source>(source: &S, audio: &Audio<S::Plane>) {
     if source.has_resampler() {
         // The audio path reads the offset under audio_buf_mutex. The resampler
         // works on a copy, so it does not run with the mutex held.
-        source.lock_audio_buf();
         let offset = source.resample_offset();
-        source.unlock_audio_buf();
 
         let resampled = source.resample(&audio.data, audio.frames, offset);
         frames = resampled.frames;
 
-        source.lock_audio_buf();
         source.set_resample_offset(resampled.offset);
-        source.unlock_audio_buf();
 
         copy_audio_data(source, &resampled.planes, frames, audio.timestamp);
     } else {

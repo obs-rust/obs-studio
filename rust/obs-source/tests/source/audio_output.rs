@@ -2,15 +2,15 @@
 //! `libobs/obs-source-audio-output.c.h`.
 //!
 //! The cases run the functions on a fake source that records every write and
-//! call in order, and panics on a field or buffer touched without the lock the
-//! C holds there, a lock taken twice, or the capture callback or a log line
-//! with the lock held. `test_source_audio_output.c` pins the same path on the
+//! call in order, and panics on a lock taken twice, or on the capture callback
+//! or a log line with the lock held. The fields and buffers `audio_buf_mutex`
+//! guards are on the guard only. `test_source_audio_output.c` pins the same path on the
 //! real libobs.
 
 use std::cell::{Cell, RefCell};
 
 use obs_source::audio_output::{
-    MAX_CHANNELS, Packet, Source, duration, output_audio_data, reset_audio_data,
+    Buffers, MAX_CHANNELS, Packet, Source, duration, output_audio_data, reset_audio_data,
     reset_audio_data_at_sys_time, reset_audio_timing,
 };
 use obs_source::audio_place::{MAX_BUF_SIZE, MONITOR_ONLY};
@@ -51,6 +51,9 @@ struct Fake {
     compensating: Cell<bool>,
     muted: Cell<bool>,
     sizes: RefCell<[usize; MAX_CHANNELS]>,
+    /// `timing_adjust` as another thread, such as the graphics thread, sets it
+    /// after each unlock.
+    adjust_after_unlock: Cell<Option<u64>>,
 }
 
 impl Fake {
@@ -75,18 +78,33 @@ impl Fake {
         self.sizes.borrow_mut()[channel] = value;
     }
 
-    fn guard(&self, what: &str) {
-        assert!(self.locked.get(), "{what} without audio_buf_mutex");
-    }
-
     fn free(&self, what: &str) {
         assert!(!self.locked.get(), "{what} with audio_buf_mutex held");
     }
 }
 
+/// The fake under its `audio_buf_mutex`: unlocks it when dropped.
+struct Locked<'a>(&'a Fake);
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        assert!(self.0.locked.replace(false), "audio_buf_mutex not locked");
+        self.0.rec("unlock");
+        if let Some(value) = self.0.adjust_after_unlock.get() {
+            self.0.timing_adjust.set(value);
+        }
+    }
+}
+
 impl Source for Fake {
     type Data = u32;
+    type Buffers<'a> = Locked<'a>;
 
+    fn lock_audio_buf(&self) -> Locked<'_> {
+        assert!(!self.locked.replace(true), "audio_buf_mutex locked twice");
+        self.rec("lock");
+        Locked(self)
+    }
     fn now(&self) -> u64 {
         self.rec("now");
         NOW
@@ -99,33 +117,6 @@ impl Source for Fake {
         self.rec("channels");
         2
     }
-    fn lock_audio_buf(&self) {
-        assert!(!self.locked.replace(true), "audio_buf_mutex locked twice");
-        self.rec("lock");
-    }
-    fn unlock_audio_buf(&self) {
-        assert!(self.locked.replace(false), "audio_buf_mutex not locked");
-        self.rec("unlock");
-    }
-    fn timing_set(&self) -> bool {
-        self.guard("timing_set");
-        self.timing_set.get()
-    }
-    fn set_timing_set(&self, value: bool) {
-        self.guard("timing_set");
-        self.rec(format!("timing_set={value}"));
-        self.timing_set.set(value);
-    }
-    fn timing_adjust(&self) -> u64 {
-        self.guard("timing_adjust");
-        self.rec("read adjust");
-        self.timing_adjust.get()
-    }
-    fn set_timing_adjust(&self, value: u64) {
-        self.guard("timing_adjust");
-        self.rec(format!("adjust={value}"));
-        self.timing_adjust.set(value);
-    }
     fn next_audio_ts_min(&self) -> u64 {
         self.next_audio_ts_min.get()
     }
@@ -133,47 +124,8 @@ impl Source for Fake {
         self.rec(format!("next_min={value}"));
         self.next_audio_ts_min.set(value);
     }
-    fn next_audio_sys_ts_min(&self) -> u64 {
-        self.guard("next_audio_sys_ts_min");
-        self.next_audio_sys_ts_min.get()
-    }
-    fn set_next_audio_sys_ts_min(&self, value: u64) {
-        self.guard("next_audio_sys_ts_min");
-        self.rec(format!("next_sys={value}"));
-        self.next_audio_sys_ts_min.set(value);
-    }
-    fn audio_ts(&self) -> u64 {
-        self.guard("audio_ts");
-        self.audio_ts.get()
-    }
-    fn set_audio_ts(&self, value: u64) {
-        self.guard("audio_ts");
-        self.rec(format!("audio_ts={value}"));
-        self.audio_ts.set(value);
-    }
-    fn clear_last_buf_size(&self) {
-        self.guard("last_audio_input_buf_size");
-        self.rec("clear_last");
-    }
-    fn sync_offset(&self) -> i64 {
-        self.guard("sync_offset");
-        self.sync_offset.get()
-    }
-    fn last_sync_offset(&self) -> i64 {
-        self.guard("last_sync_offset");
-        self.last_sync_offset.get()
-    }
-    fn set_last_sync_offset(&self, value: i64) {
-        self.guard("last_sync_offset");
-        self.rec(format!("last_sync={value}"));
-        self.last_sync_offset.set(value);
-    }
-    fn resample_offset(&self) -> u64 {
-        self.guard("resample_offset");
-        self.resample_offset.get()
-    }
     fn monitoring_type(&self) -> i32 {
-        self.guard("monitoring_type");
+        assert!(self.locked.get(), "monitoring_type without audio_buf_mutex");
         self.monitoring_type.get()
     }
     fn async_unbuffered(&self) -> bool {
@@ -182,80 +134,11 @@ impl Source for Fake {
     fn async_decoupled(&self) -> bool {
         self.async_decoupled.get()
     }
-    fn last_output_frame_ts(&self) -> u64 {
-        self.guard("last_output_frame_ts");
-        self.last_output_frame_ts.get()
-    }
-    fn own_clock_timing_adjust(&self) -> u64 {
-        self.guard("own_clock_timing_adjust");
-        self.rec("read own adjust");
-        self.own_clock_timing_adjust.get()
-    }
-    fn set_own_clock_timing_adjust(&self, value: u64) {
-        self.guard("own_clock_timing_adjust");
-        self.rec(format!("own adjust={value}"));
-        self.own_clock_timing_adjust.set(value);
-    }
-    fn own_clock_timing_set(&self) -> bool {
-        self.guard("own_clock_timing_set");
-        self.own_clock_timing_set.get()
-    }
-    fn set_own_clock_timing_set(&self, value: bool) {
-        self.guard("own_clock_timing_set");
-        self.rec(format!("own timing_set={value}"));
-        self.own_clock_timing_set.set(value);
-    }
-    fn own_clock_compensation(&self) -> bool {
-        self.guard("own_clock_compensation");
-        self.own_clock_compensation.get()
-    }
-    fn set_own_clock_compensation(&self, value: bool) {
-        self.guard("own_clock_compensation");
-        self.rec(format!("own compensation={value}"));
-        self.own_clock_compensation.set(value);
-    }
-    fn own_clock_drift(&self) -> OwnClockDriftRaw {
-        self.guard("own_clock_drift");
-        self.own_clock_drift.get()
-    }
-    fn set_own_clock_drift(&self, value: OwnClockDriftRaw) {
-        self.guard("own_clock_drift");
-        self.rec("own drift");
-        self.own_clock_drift.set(value);
-    }
     fn compensating(&self) -> bool {
         self.compensating.get()
     }
     fn set_compensation_error(&self, error: i64) {
         self.rec(format!("error={error}"));
-    }
-    fn buf_size(&self, channel: usize) -> usize {
-        self.guard("audio_input_buf");
-        self.size(channel)
-    }
-    fn pop_front(&self, channel: usize, size: usize) {
-        self.guard("audio_input_buf");
-        self.rec(format!("pop_front {channel} {size}"));
-        let now = self.size(channel);
-        self.set_size(channel, now - size);
-    }
-    fn pop_back(&self, channel: usize, size: usize) {
-        self.guard("audio_input_buf");
-        self.rec(format!("pop_back {channel} {size}"));
-        let now = self.size(channel);
-        self.set_size(channel, now - size);
-    }
-    fn place(&self, channel: usize, placement: usize, data: u32, size: usize) {
-        self.guard("audio_input_buf");
-        self.rec(format!("place {channel} {placement} {data} {size}"));
-        let now = self.size(channel);
-        self.set_size(channel, now.max(placement + size));
-    }
-    fn push_back(&self, channel: usize, data: u32, size: usize) {
-        self.guard("audio_input_buf");
-        self.rec(format!("push {channel} {data} {size}"));
-        let now = self.size(channel);
-        self.set_size(channel, now + size);
     }
     fn log_ts_jump(&self, diff: u64, expected: u64, timestamp: u64) {
         self.free("the jump's log line");
@@ -273,6 +156,112 @@ impl Source for Fake {
     fn signal_audio_data(&self, data: u32, muted: bool) {
         self.free("the capture callback");
         self.rec(format!("signal {data} {muted}"));
+    }
+}
+
+impl Buffers for Locked<'_> {
+    type Data = u32;
+
+    fn timing_set(&self) -> bool {
+        self.0.timing_set.get()
+    }
+    fn set_timing_set(&self, value: bool) {
+        self.0.rec(format!("timing_set={value}"));
+        self.0.timing_set.set(value);
+    }
+    fn timing_adjust(&self) -> u64 {
+        self.0.rec("read adjust");
+        self.0.timing_adjust.get()
+    }
+    fn set_timing_adjust(&self, value: u64) {
+        self.0.rec(format!("adjust={value}"));
+        self.0.timing_adjust.set(value);
+    }
+    fn next_audio_sys_ts_min(&self) -> u64 {
+        self.0.next_audio_sys_ts_min.get()
+    }
+    fn set_next_audio_sys_ts_min(&self, value: u64) {
+        self.0.rec(format!("next_sys={value}"));
+        self.0.next_audio_sys_ts_min.set(value);
+    }
+    fn audio_ts(&self) -> u64 {
+        self.0.audio_ts.get()
+    }
+    fn set_audio_ts(&self, value: u64) {
+        self.0.rec(format!("audio_ts={value}"));
+        self.0.audio_ts.set(value);
+    }
+    fn clear_last_buf_size(&self) {
+        self.0.rec("clear_last");
+    }
+    fn sync_offset(&self) -> i64 {
+        self.0.sync_offset.get()
+    }
+    fn last_sync_offset(&self) -> i64 {
+        self.0.last_sync_offset.get()
+    }
+    fn set_last_sync_offset(&self, value: i64) {
+        self.0.rec(format!("last_sync={value}"));
+        self.0.last_sync_offset.set(value);
+    }
+    fn resample_offset(&self) -> u64 {
+        self.0.resample_offset.get()
+    }
+    fn last_output_frame_ts(&self) -> u64 {
+        self.0.last_output_frame_ts.get()
+    }
+    fn own_clock_timing_adjust(&self) -> u64 {
+        self.0.rec("read own adjust");
+        self.0.own_clock_timing_adjust.get()
+    }
+    fn set_own_clock_timing_adjust(&self, value: u64) {
+        self.0.rec(format!("own adjust={value}"));
+        self.0.own_clock_timing_adjust.set(value);
+    }
+    fn own_clock_timing_set(&self) -> bool {
+        self.0.own_clock_timing_set.get()
+    }
+    fn set_own_clock_timing_set(&self, value: bool) {
+        self.0.rec(format!("own timing_set={value}"));
+        self.0.own_clock_timing_set.set(value);
+    }
+    fn own_clock_compensation(&self) -> bool {
+        self.0.own_clock_compensation.get()
+    }
+    fn set_own_clock_compensation(&self, value: bool) {
+        self.0.rec(format!("own compensation={value}"));
+        self.0.own_clock_compensation.set(value);
+    }
+    fn own_clock_drift(&self) -> OwnClockDriftRaw {
+        self.0.own_clock_drift.get()
+    }
+    fn set_own_clock_drift(&self, value: OwnClockDriftRaw) {
+        self.0.rec("own drift");
+        self.0.own_clock_drift.set(value);
+    }
+    fn buf_size(&self, channel: usize) -> usize {
+        self.0.size(channel)
+    }
+    fn pop_front(&self, channel: usize, size: usize) {
+        self.0.rec(format!("pop_front {channel} {size}"));
+        let now = self.0.size(channel);
+        self.0.set_size(channel, now - size);
+    }
+    fn pop_back(&self, channel: usize, size: usize) {
+        self.0.rec(format!("pop_back {channel} {size}"));
+        let now = self.0.size(channel);
+        self.0.set_size(channel, now - size);
+    }
+    fn place(&self, channel: usize, placement: usize, data: u32, size: usize) {
+        self.0
+            .rec(format!("place {channel} {placement} {data} {size}"));
+        let now = self.0.size(channel);
+        self.0.set_size(channel, now.max(placement + size));
+    }
+    fn push_back(&self, channel: usize, data: u32, size: usize) {
+        self.0.rec(format!("push {channel} {data} {size}"));
+        let now = self.0.size(channel);
+        self.0.set_size(channel, now + size);
     }
 }
 
@@ -984,159 +973,24 @@ fn the_resampler_gets_the_error_after_the_jump_and_before_the_store() {
     assert!(!f.take().iter().any(|l| l.starts_with("error=")));
 }
 
-/// Moves `timing_adjust` at each unlock, as the graphics thread can.
-struct Moves(Fake);
-impl Source for Moves {
-    type Data = u32;
-    fn now(&self) -> u64 {
-        self.0.now()
-    }
-    fn sample_rate(&self) -> u32 {
-        self.0.sample_rate()
-    }
-    fn channels(&self) -> usize {
-        self.0.channels()
-    }
-    fn lock_audio_buf(&self) {
-        self.0.lock_audio_buf();
-    }
-    fn unlock_audio_buf(&self) {
-        self.0.unlock_audio_buf();
-        self.0.timing_adjust.set(1000);
-    }
-    fn timing_set(&self) -> bool {
-        self.0.timing_set()
-    }
-    fn set_timing_set(&self, value: bool) {
-        self.0.set_timing_set(value);
-    }
-    fn timing_adjust(&self) -> u64 {
-        self.0.timing_adjust()
-    }
-    fn set_timing_adjust(&self, value: u64) {
-        self.0.set_timing_adjust(value);
-    }
-    fn next_audio_ts_min(&self) -> u64 {
-        self.0.next_audio_ts_min()
-    }
-    fn set_next_audio_ts_min(&self, value: u64) {
-        self.0.set_next_audio_ts_min(value);
-    }
-    fn next_audio_sys_ts_min(&self) -> u64 {
-        self.0.next_audio_sys_ts_min()
-    }
-    fn set_next_audio_sys_ts_min(&self, value: u64) {
-        self.0.set_next_audio_sys_ts_min(value);
-    }
-    fn audio_ts(&self) -> u64 {
-        self.0.audio_ts()
-    }
-    fn set_audio_ts(&self, value: u64) {
-        self.0.set_audio_ts(value);
-    }
-    fn clear_last_buf_size(&self) {
-        self.0.clear_last_buf_size();
-    }
-    fn sync_offset(&self) -> i64 {
-        self.0.sync_offset()
-    }
-    fn last_sync_offset(&self) -> i64 {
-        self.0.last_sync_offset()
-    }
-    fn set_last_sync_offset(&self, value: i64) {
-        self.0.set_last_sync_offset(value);
-    }
-    fn resample_offset(&self) -> u64 {
-        self.0.resample_offset()
-    }
-    fn monitoring_type(&self) -> i32 {
-        self.0.monitoring_type()
-    }
-    fn async_unbuffered(&self) -> bool {
-        self.0.async_unbuffered()
-    }
-    fn async_decoupled(&self) -> bool {
-        self.0.async_decoupled()
-    }
-    fn last_output_frame_ts(&self) -> u64 {
-        self.0.last_output_frame_ts()
-    }
-    fn own_clock_timing_adjust(&self) -> u64 {
-        self.0.own_clock_timing_adjust()
-    }
-    fn set_own_clock_timing_adjust(&self, value: u64) {
-        self.0.set_own_clock_timing_adjust(value);
-    }
-    fn own_clock_timing_set(&self) -> bool {
-        self.0.own_clock_timing_set()
-    }
-    fn set_own_clock_timing_set(&self, value: bool) {
-        self.0.set_own_clock_timing_set(value);
-    }
-    fn compensating(&self) -> bool {
-        self.0.compensating()
-    }
-    fn set_compensation_error(&self, error: i64) {
-        self.0.set_compensation_error(error);
-    }
-    fn own_clock_compensation(&self) -> bool {
-        self.0.own_clock_compensation()
-    }
-    fn set_own_clock_compensation(&self, value: bool) {
-        self.0.set_own_clock_compensation(value);
-    }
-    fn own_clock_drift(&self) -> OwnClockDriftRaw {
-        self.0.own_clock_drift()
-    }
-    fn set_own_clock_drift(&self, value: OwnClockDriftRaw) {
-        self.0.set_own_clock_drift(value);
-    }
-    fn buf_size(&self, channel: usize) -> usize {
-        self.0.buf_size(channel)
-    }
-    fn pop_front(&self, channel: usize, size: usize) {
-        self.0.pop_front(channel, size);
-    }
-    fn pop_back(&self, channel: usize, size: usize) {
-        self.0.pop_back(channel, size);
-    }
-    fn place(&self, channel: usize, placement: usize, data: u32, size: usize) {
-        self.0.place(channel, placement, data, size);
-    }
-    fn push_back(&self, channel: usize, data: u32, size: usize) {
-        self.0.push_back(channel, data, size);
-    }
-    fn log_ts_jump(&self, diff: u64, expected: u64, timestamp: u64) {
-        self.0.log_ts_jump(diff, expected, timestamp);
-    }
-    fn log_ts_exceeded(&self, diff: u64, expected: u64, timestamp: u64) {
-        self.0.log_ts_exceeded(diff, expected, timestamp);
-    }
-    fn muted(&self, os_time: u64) -> bool {
-        self.0.muted(os_time)
-    }
-    fn signal_audio_data(&self, data: u32, muted: bool) {
-        self.0.signal_audio_data(data, muted);
-    }
-}
-
 /// A value the graphics thread sets between the regions is the one used.
 #[test]
 fn the_second_region_reads_the_timing_again() {
-    let f = Moves(Fake::new());
-    f.0.timing_set.set(true);
-    f.0.next_audio_ts_min.set(FAR);
-    f.0.audio_ts.set(FAR);
+    let f = Fake::new();
+    f.adjust_after_unlock.set(Some(1000));
+    f.timing_set.set(true);
+    f.next_audio_ts_min.set(FAR);
+    f.audio_ts.set(FAR);
     output_audio_data(&f, packet(FAR));
-    assert_eq!(f.0.next_audio_sys_ts_min.get(), FAR + DUR + 1000);
+    assert_eq!(f.next_audio_sys_ts_min.get(), FAR + DUR + 1000);
 }
 
 #[test]
 fn reset_audio_timing_stores_the_flag_then_the_value() {
     let f = Fake::new();
-    f.lock_audio_buf();
-    reset_audio_timing(&f, 30, 10);
-    f.unlock_audio_buf();
+    let buffers = f.lock_audio_buf();
+    reset_audio_timing(&buffers, 30, 10);
+    drop(buffers);
     let adjust = 10u64.wrapping_sub(30);
     expect(
         &f,
@@ -1154,9 +1008,9 @@ fn reset_audio_data_pops_every_channel_with_data() {
     let f = Fake::new();
     f.set_size(0, 8);
     f.set_size(MAX_CHANNELS - 1, 16);
-    f.lock_audio_buf();
-    reset_audio_data(&f, 55);
-    f.unlock_audio_buf();
+    let buffers = f.lock_audio_buf();
+    reset_audio_data(&buffers, 55);
+    drop(buffers);
     expect(
         &f,
         &[
@@ -1176,9 +1030,9 @@ fn reset_audio_data_at_sys_time_starts_the_buffer_with_the_offsets() {
     let f = Fake::new();
     f.sync_offset.set(-5);
     f.resample_offset.set(2);
-    f.lock_audio_buf();
-    reset_audio_data_at_sys_time(&f, 100);
-    f.unlock_audio_buf();
+    let buffers = f.lock_audio_buf();
+    reset_audio_data_at_sys_time(&buffers, 100);
+    drop(buffers);
     expect(
         &f,
         &[
@@ -1194,9 +1048,9 @@ fn reset_audio_data_at_sys_time_starts_the_buffer_with_the_offsets() {
     // 0 stays 0: a monitor-only source's preload passes 0
     let f = Fake::new();
     f.sync_offset.set(-5);
-    f.lock_audio_buf();
-    reset_audio_data_at_sys_time(&f, 0);
-    f.unlock_audio_buf();
+    let buffers = f.lock_audio_buf();
+    reset_audio_data_at_sys_time(&buffers, 0);
+    drop(buffers);
     assert_eq!(f.audio_ts.get(), 0);
 }
 
