@@ -256,6 +256,8 @@
       "toolchainFile": "${sourceDir}/cmake/windows/toolchain-soldr-x64.cmake",
       "cacheVariables": {
         "CMAKE_SYSTEM_NAME": {"type": "STRING", "value": "Windows"},
+        "HAS_INTERPROCEDURAL_OPTIMIZATION": true,
+        "QT_DEFAULT_IMPORT_CONFIGURATION": {"type": "STRING", "value": "RELWITHDEBINFO"},
         "CMAKE_BUILD_TYPE": {"type": "STRING", "value": "RelWithDebInfo"},
         "CMAKE_CXX_SCAN_FOR_MODULES": false,
         "GPU_PRIORITY_VAL": {"type": "STRING", "value": "$penv{GPU_PRIORITY_VAL}"},
