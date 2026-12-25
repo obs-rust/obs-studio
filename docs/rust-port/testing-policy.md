@@ -640,7 +640,8 @@ behavior that a user or plugin can see. That is why coverage comes first.
    each case: the case, its kind, its checks, the Rust tests and the bug it
    guards. `./lint` fails if a case or target disappears without a row, or if a
    named Rust test does not exist. **Retire nothing until that check is on
-   master.**
+   master.** The format, and what the check leaves to the reviewer:
+   [retired-c-tests.md](retired-c-tests.md).
 9. **Mixed files:** remove only the retired cases and the helpers that nothing
    uses any more. Do not touch the other cases. When no case is left, delete
    the file, its graph entry and its registry entries.
@@ -655,6 +656,11 @@ behavior that a user or plugin can see. That is why coverage comes first.
 12. **A failing C test is a bug in the port** until the PR shows that the check
     was about the private layout only. Never change an assertion to match the
     Rust result.
+13. **Removed features.** A test whose feature the maintainer removed goes with
+    a ledger row of kind `feature-removed`. The row names the issue or PR with
+    that decision and says what was removed; it needs no Rust tests. The
+    reviewer confirms that the removal was really decided and that the code is
+    gone from both the C and the Rust side. A port never uses this kind.
 
 ### Worked example: `obs_view`
 
