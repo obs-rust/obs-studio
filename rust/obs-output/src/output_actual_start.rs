@@ -22,6 +22,9 @@ pub trait Output {
     /// `os_event_wait(output->stopping_event)`: returns once no stop is in
     /// progress.
     fn wait_stopping(&mut self);
+    /// No C counterpart: the stop before this start is over (#7927). Not for
+    /// the start of a reconnect.
+    fn forget_stop(&mut self);
     /// `output->stop_code = 0`.
     fn clear_stop_code(&mut self);
     /// `output->last_error_message` is not NULL.
@@ -51,6 +54,7 @@ pub trait Output {
 /// `obs_output_actual_start(output)`.
 pub fn actual_start<O: Output>(output: &mut O) -> bool {
     output.wait_stopping();
+    output.forget_stop();
     output.clear_stop_code();
     if output.has_last_error() {
         output.free_last_error();

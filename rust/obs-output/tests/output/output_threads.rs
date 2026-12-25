@@ -6,7 +6,9 @@
 //! that thread itself and from an older one; a finished thread is joined by a
 //! stop, by the reaper or by the destroy, once; the destroy waits for all.
 //! The mirror records what the C fields would hold.
-use obs_output::output_threads::{HandOver, Mirror, Reconnects, StopWord, Users, inside_any};
+use obs_output::output_threads::{
+    Answers, HandOver, Mirror, Reconnects, StopWord, Users, inside_any,
+};
 use obs_output::output_threads::{STOP_FORCED_PENDING, STOP_RUNNING};
 use obs_util::platform::CLongAtomic;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
@@ -508,4 +510,94 @@ fn a_thread_knows_whether_it_is_inside_an_output() {
     assert!(!thread::spawn(inside_any).join().unwrap());
     drop(call);
     assert!(!inside_any());
+}
+
+/// Who sent the "stop" of a stop (#7927), in every order the three can come in.
+#[test]
+fn a_stop_is_answered_once_in_every_order() {
+    // The capture ended before the stop looked: the stop answers.
+    let answers = Answers::default();
+    answers.ask(false);
+    assert!(answers.settle(|| false));
+    assert!(!answers.take_owed());
+    assert!(!answers.by_plugin());
+
+    // It still ends: the end thread answers, and a late plugin does not.
+    let answers = Answers::default();
+    answers.ask(false);
+    assert!(!answers.settle(|| true));
+    assert!(answers.take_owed());
+    assert!(!answers.take_owed());
+    assert!(!answers.by_plugin());
+
+    // The plugin comes before the end thread.
+    let answers = Answers::default();
+    answers.ask(false);
+    assert!(!answers.settle(|| true));
+    assert!(answers.by_plugin());
+    assert!(!answers.take_owed());
+
+    // The plugin answers inside its stop.
+    let answers = Answers::default();
+    answers.ask(false);
+    assert!(answers.by_plugin());
+    assert!(!answers.settle(|| panic!("nothing to look at")));
+    assert!(!answers.take_owed());
+}
+
+#[test]
+fn an_end_without_a_stop_is_the_plugin_s() {
+    let answers = Answers::default();
+    assert!(!answers.take_owed());
+    assert!(answers.by_plugin());
+    assert!(answers.by_plugin());
+}
+
+#[test]
+fn a_stop_in_progress_keeps_its_answer_and_a_start_forgets_it() {
+    let answers = Answers::default();
+    answers.ask(false);
+    assert!(answers.settle(|| false));
+    answers.ask(true);
+    assert!(!answers.settle(|| false));
+    assert!(!answers.by_plugin());
+    // Another stop after that one ended.
+    answers.ask(false);
+    assert!(answers.settle(|| false));
+    answers.started();
+    assert!(answers.by_plugin());
+}
+
+/// The stop and the end thread race on `active`: one of them answers.
+#[test]
+fn a_racing_stop_and_end_thread_answer_once() {
+    for _ in 0..2000 {
+        let answers = Arc::new(Answers::default());
+        let active = Arc::new(AtomicBool::new(true));
+        answers.ask(false);
+        let end = {
+            let (answers, active) = (Arc::clone(&answers), Arc::clone(&active));
+            thread::spawn(move || {
+                active.store(false, SeqCst);
+                answers.take_owed()
+            })
+        };
+        let stop = answers.settle(|| active.load(SeqCst));
+        assert_ne!(stop, end.join().unwrap());
+    }
+}
+
+#[test]
+fn a_table_knows_its_own_attempt() {
+    let (table, _) = threads();
+    let (other, _) = threads();
+    assert!(!table.on_attempt());
+    let (tx, rx) = channel();
+    let (mine, its) = (Arc::clone(&table), Arc::clone(&other));
+    assert!(table.start(
+        move || tx.send((mine.on_attempt(), its.on_attempt())).unwrap(),
+        no_reaper
+    ));
+    assert_eq!(rx.recv_timeout(LONG), Ok((true, false)));
+    table.wait_all();
 }

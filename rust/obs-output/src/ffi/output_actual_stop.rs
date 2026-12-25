@@ -5,7 +5,7 @@
 //! tracking clear in C. The stop guard and the wait for the reconnect thread
 //! are [`super::output_threads`]'s.
 use super::output_threads;
-use crate::output_actual_stop::{Output, actual_stop, shutdown_stop};
+use crate::output_actual_stop::{Output, actual_stop, finish_reconnect, shutdown_stop};
 use ::core::ffi::c_void;
 
 unsafe extern "C" {
@@ -121,6 +121,20 @@ impl Output for Live {
         // SAFETY: as in stopping().
         unsafe { obs_output_actual_stop_entry_set_stop_success(self.0) }
     }
+    fn ask(&mut self, in_progress: bool) {
+        // SAFETY: as in stopping().
+        if let Some(answers) = unsafe { output_threads::answers(self.0) } {
+            answers.ask(in_progress);
+        }
+    }
+    fn settle(&mut self, ending: bool, stopping: bool) -> bool {
+        // SAFETY: as in stopping().
+        match unsafe { output_threads::answers(self.0) } {
+            // Read again, now that the end thread cannot pass unseen.
+            Some(answers) => answers.settle(|| ending && self.active()),
+            None => stopping && !ending,
+        }
+    }
     fn end_data_capture(&mut self) {
         // SAFETY: as in stopping(); the adapter calls
         // obs_output_end_data_capture().
@@ -161,6 +175,18 @@ impl Output for Live {
         // SAFETY: as in stopping(); the adapter joins the end-capture thread
         // only when it is still joinable.
         unsafe { obs_output_actual_stop_entry_join_end_data_capture(self.0) }
+    }
+}
+
+/// Sends the "stop" that a stop waits for, on the end-capture thread (#7927).
+///
+/// # Safety
+/// `output` is live and not NULL.
+pub(crate) unsafe fn finish_owed_stop(output: *mut c_void) {
+    // SAFETY: the caller's.
+    let owed = unsafe { output_threads::answers(output) }.is_some_and(|a| a.take_owed());
+    if owed {
+        finish_reconnect(&mut Live(output));
     }
 }
 

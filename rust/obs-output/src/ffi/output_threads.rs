@@ -23,7 +23,7 @@ use obs_util::ffi::tsan;
 use obs_util::platform::{CLong, CLongAtomic};
 
 use crate::output_threads::{
-    EndStart, EndThreads, HandOver, Mirror, Reconnects, StopWord, User, Users, inside_any,
+    Answers, EndStart, EndThreads, HandOver, Mirror, Reconnects, StopWord, User, Users, inside_any,
 };
 
 /// `struct obs_output_threads_fields` of
@@ -110,6 +110,7 @@ struct State {
     end_threads: Arc<EndThreads<EndThread>>,
     reconnects: Arc<Reconnects<FieldMirror>>,
     users: Arc<Users<Left>>,
+    answers: Answers,
 }
 
 /// # Safety
@@ -147,6 +148,7 @@ pub(crate) unsafe fn create(output: *mut c_void) {
         end_threads: Arc::default(),
         reconnects: Arc::new(Reconnects::new(FieldMirror(fields))),
         users: Arc::default(),
+        answers: Answers::default(),
     });
     // SAFETY: as above; the slot is this module's.
     unsafe { *fields.state = Box::into_raw(state).cast() };
@@ -179,6 +181,30 @@ pub(crate) unsafe fn stop_word<'a>(output: *mut c_void) -> StopWord<'a> {
         None => unsafe { &*fields(output).stop_state },
     };
     StopWord::new(word)
+}
+
+/// Who answers the output's stops (#7927). None for an output without a state,
+/// whose stops go as in the C.
+///
+/// # Safety
+/// `output` is live while the result is used.
+pub(crate) unsafe fn answers<'a>(output: *mut c_void) -> Option<&'a Answers> {
+    // SAFETY: the caller keeps the output live.
+    unsafe { state(output) }.map(|state| &state.answers)
+}
+
+/// The output is about to be started. A reconnect attempt belongs to the start
+/// before it, and to a stop since.
+///
+/// # Safety
+/// `output` is live.
+pub(crate) unsafe fn started(output: *mut c_void) {
+    // SAFETY: the caller keeps the output live.
+    if let Some(state) = unsafe { state(output) }
+        && !state.reconnects.on_attempt()
+    {
+        state.answers.started();
+    }
 }
 
 /// Waits until the calling stop holds the guard (#7577).

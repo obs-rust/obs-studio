@@ -130,6 +130,10 @@ impl EndCaptureThreadsFields for Live {
         // SAFETY: see the impl; the signal is libobs's own.
         unsafe { obs_output_end_capture_threads_signal_deactivate(self.0) }
     }
+    fn finish_owed_stop(&mut self) {
+        // SAFETY: see the impl.
+        unsafe { super::output_actual_stop::finish_owed_stop(self.0) }
+    }
     fn signal_stopping(&mut self) {
         // SAFETY: see the impl.
         unsafe { obs_output_end_capture_threads_signal_stopping(self.0) }

@@ -13,6 +13,10 @@
 //! afterwards and the return value must match. Planted mutants of the
 //! originals run through the same fixture and must be caught. No
 //! intentional differences.
+//!
+//! Intentional difference (#7927): with a state, the end thread may send the
+//! "stop" that a stop waits for, before the stopping event. The outputs here
+//! have none, and end as in the C.
 use core::ffi::c_void;
 use obs_output::ffi::output_end_data_capture_threads::{
     obs_output_end_data_capture_thread, obs_output_shutdown_unstarted_encoders,

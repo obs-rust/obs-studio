@@ -43,6 +43,10 @@ impl Output for Live {
         // its stopping event.
         unsafe { obs_output_actual_start_entry_wait_stopping(self.0) }
     }
+    fn forget_stop(&mut self) {
+        // SAFETY: as in wait_stopping().
+        unsafe { super::output_threads::started(self.0) }
+    }
     fn clear_stop_code(&mut self) {
         // SAFETY: as in wait_stopping().
         unsafe { obs_output_actual_start_entry_clear_stop_code(self.0) }

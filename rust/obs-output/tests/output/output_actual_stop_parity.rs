@@ -15,6 +15,12 @@
 //! call nothing the oracle can record, so its log of the original leaves them
 //! out. Tier 1 has their order (`output_actual_stop.rs`) and what they wait
 //! for (`output_threads.rs`).
+//!
+//! Intentional difference (#7927): who sends the "stop" of a stop that found
+//! the output waiting to reconnect is kept in the output's state, which the
+//! outputs here do not have, so both sides decide as the C does. Tier 1
+//! (`output_actual_stop.rs`, `output_threads.rs`) and
+//! `test/cmocka/test_output_thread_owner.c` cover the difference.
 use core::ffi::c_void;
 use obs_c_oracle::parity::cases;
 use obs_output::ffi::output_actual_stop::{obs_output_actual_stop, obs_output_shutdown_stop};

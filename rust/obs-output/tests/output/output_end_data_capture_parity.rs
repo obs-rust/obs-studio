@@ -19,6 +19,10 @@
 //! same time, one starts the end thread. One caller, as here, never sees it;
 //! the C fails with two (`two_ends_*` in Tier 1, `two_ends_start_one_thread`
 //! in `test_output_thread_owner`).
+//!
+//! Intentional difference (#7927): an output with a state sends no "stop" for
+//! a stop that libobs already answered. The outputs here have none, and end as
+//! in the C.
 use core::ffi::c_void;
 use obs_c_oracle::parity::cases;
 use obs_output::ffi::output_end_data_capture::{

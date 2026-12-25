@@ -20,6 +20,10 @@
 //! - `shutdown_unstarted_encoders_thread()`: that, then
 //!   `end_data_capture_thread_active` cleared.
 //!
+//! Intentional difference from the C (#7927): after "deactivate", the thread
+//! sends the "stop" of a stop that waits for the capture to end. The C left it
+//! out when the plugin's stop answered nothing.
+//!
 //! Each step goes through [`EndCaptureThreadsFields`] once, in the C's
 //! order. The callbacks are opaque here: the adapter hands back the
 //! addresses the capture connected, and they pass through unchanged, so each
@@ -78,6 +82,8 @@ pub trait EndCaptureThreadsFields {
     fn clear_active(&mut self);
     /// `do_output_signal(output, "deactivate")`.
     fn signal_deactivate(&mut self);
+    /// No C counterpart: finishes a stop that waits for this end (#7927).
+    fn finish_owed_stop(&mut self);
     /// `os_event_signal(output->stopping_event)`.
     fn signal_stopping(&mut self);
     /// `os_atomic_set_bool(&output->end_data_capture_thread_active, false)`.
@@ -129,6 +135,7 @@ pub fn end_data_capture_thread<F: EndCaptureThreadsFields + ?Sized>(output: &mut
     // cleared before they wake.
     output.clear_active();
     output.signal_deactivate();
+    output.finish_owed_stop();
     output.signal_stopping();
     output.clear_end_thread_active();
 }

@@ -21,6 +21,12 @@
 //! thread, the plugin call, the capture end, the signal, the atomics and the
 //! caption mutexes stay in C.
 //!
+//! Intentional difference from the C (#7927): the C finishes a stop made while
+//! the output waited to reconnect only if the capture had ended when it looked,
+//! and otherwise nobody did. Here [`Output::settle`] leaves that finish to the
+//! end-capture thread, so "stop" is sent, and sent once: not after a plugin
+//! that answered, and a plugin that answers later sends no second one.
+//!
 //! One stop of an output runs at a time (#6491). An encoder error
 //! force-stops its outputs from the encode thread while a stop from the UI,
 //! a script or obs-websocket may be running, and two stops at once ran the
@@ -92,6 +98,17 @@ pub trait Output {
     fn clear_delay_capturing(&mut self);
     /// `output->stop_code = OBS_OUTPUT_SUCCESS`.
     fn set_stop_success(&mut self);
+    /// No C counterpart: a stop begins, `in_progress` when another one has not
+    /// ended (#7927).
+    fn ask(&mut self, in_progress: bool);
+    /// The stop of an output that waited to reconnect is to be finished: true
+    /// when this stop does it, false when the plugin or the end-capture thread
+    /// does (#7927). `ending` is `active(output)` and `stopping` is
+    /// `stopping(output)`, as the plugin's stop left them; the C asks
+    /// `stopping && !ending`. An end thread that finished before this stop
+    /// looked signalled the event, so `stopping` alone cannot tell that the
+    /// stop was answered.
+    fn settle(&mut self, ending: bool, stopping: bool) -> bool;
     /// `obs_output_end_data_capture(output)`.
     fn end_data_capture(&mut self);
     /// `os_event_signal(output->stopping_event)`.
@@ -130,7 +147,7 @@ fn steps(plan: StopPlan) -> (bool, bool, bool, bool) {
 
 /// Success, the "stop" signal and the stopping event: the finish of a stop
 /// made while the output waited to reconnect.
-fn finish_reconnect<O: Output>(output: &mut O) {
+pub fn finish_reconnect<O: Output>(output: &mut O) {
     output.set_stop_success();
     output.signal_stop();
     output.signal_stopping();
@@ -203,6 +220,7 @@ fn stop_seen<O: Output>(output: &mut O, force: bool, ts: u64, was_stopping: bool
     if was_stopping && !force {
         return;
     }
+    output.ask(was_stopping);
 
     output.unpause();
 
@@ -260,7 +278,7 @@ fn stop_seen<O: Output>(output: &mut O, force: bool, ts: u64, was_stopping: bool
         let delay_active = output.delay_active();
         let delivered_packet = output.delivered_packet();
         let stop_encoded = encoded(output.flags());
-        let (_, _, end_capture, reconnect_finish) = steps(plan(
+        let (_, _, end_capture, _) = steps(plan(
             stopping,
             true,
             active,
@@ -276,10 +294,11 @@ fn stop_seen<O: Output>(output: &mut O, force: bool, ts: u64, was_stopping: bool
         if end_capture {
             output.end_data_capture();
         }
-        if reconnect_finish {
+        // After that end, which is an answer.
+        if was_reconnecting && output.settle(active, stopping) {
             finish_reconnect(output);
         }
-    } else if reconnect_finish {
+    } else if reconnect_finish && output.settle(false, true) {
         finish_reconnect(output);
     }
 

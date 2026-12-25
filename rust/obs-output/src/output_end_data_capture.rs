@@ -39,6 +39,10 @@
 //! output. The others start nothing, send their "stop" and return, as a later
 //! caller does in the C. None of them waits for another.
 //!
+//! Intentional difference from the C (#7927): after libobs answered the stop of
+//! an output that waited to reconnect, a plugin that answers it too sends no
+//! second "stop" ([`Output::claim_answer`]).
+//!
 //! Every read and write of the output goes through [`Output`], in the
 //! original's order, so the private layout, the atomics, the threads, the
 //! joins, the frame log, the stop parameters and the signals stay in C.
@@ -67,6 +71,8 @@ pub trait Output {
     /// `end_data_capture_thread_active` atomic. True for one caller at a time,
     /// until it called [`Output::set_end_thread_active`] (#7903).
     fn claim_shutdown(&mut self) -> bool;
+    /// No C counterpart: true when the caller is to send "stop" (#7927).
+    fn claim_answer(&mut self) -> bool;
     /// `stop_params_init(output, &params)`: the stop code, the last error
     /// and the output, copied.
     fn stop_params(&mut self) -> Self::Params;
@@ -146,6 +152,8 @@ pub fn end_data_capture<O: Output>(output: &mut O, signal: bool) {
     // The reset comes before the thread too: once it has run, a new start
     // can set its own code (#7086).
     let params = signal.then(|| {
+        // A capture that ran is always answered.
+        output.claim_answer();
         let params = output.stop_params();
         output.reset_stop_code();
         params
@@ -172,8 +180,12 @@ fn end_inactive<O: Output>(output: &mut O, signal: bool) {
         // The output stopped before its data capture began: the
         // parameters are copied before the thread below starts, which
         // clears the encoders' last errors that "stop" reports (#2086).
-        let params = output.stop_params();
-        output.reset_stop_code();
+        // Without the answer, the stopping event is its sender's as well.
+        let params = output.claim_answer().then(|| {
+            let params = output.stop_params();
+            output.reset_stop_code();
+            params
+        });
         if !output.active() && output_stop::encoded(output.flags()) && output.claim_shutdown() {
             // A finished thread is still unjoined: this never waits.
             output.join_end_thread();
@@ -185,7 +197,9 @@ fn end_inactive<O: Output>(output: &mut O, signal: bool) {
                 output.set_end_thread_joinable();
             }
         }
-        output.signal_stop(params);
-        output.signal_stopping();
+        if let Some(params) = params {
+            output.signal_stop(params);
+            output.signal_stopping();
+        }
     }
 }
