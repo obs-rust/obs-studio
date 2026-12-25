@@ -1,24 +1,24 @@
 {
   "repo": "obs-rust/obs-studio",
-  "generated_at": "2026-12-25T10:18:30Z",
-  "generated_pacific": "Dec 25, 2026 02:18 AM PST",
+  "generated_at": "2026-12-25T11:40:12Z",
+  "generated_pacific": "Dec 25, 2026 03:40 AM PST",
   "since": "2026-12-25T08:00:00Z",
   "since_caption": "new since 12:00 AM Pacific (America/Los_Angeles)",
-  "today_total": 7,
+  "today_total": 19,
   "ranked_by": "merged_prs",
-  "merged_pr_total": 4176,
+  "merged_pr_total": 4227,
   "unattributed_prs": [],
   "contributors": [
     {
       "login": "zackees",
       "avatar_url": "https://github.com/zackees.png?size=200",
-      "merged_prs": 2397,
-      "issues_filed": 1916,
-      "today_prs": 4,
-      "today_badge": "<span class=\"delta delta-up\" title=\"+4 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+4</span>",
-      "score": 2397,
+      "merged_prs": 2430,
+      "issues_filed": 1918,
+      "today_prs": 10,
+      "today_badge": "<span class=\"delta delta-up\" title=\"+10 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+10</span>",
+      "score": 2430,
       "first_contribution": "2026-10-08T20:57:49Z",
-      "last_contribution": "2026-12-25T09:57:11Z",
+      "last_contribution": "2026-12-25T11:24:26Z",
       "pr_numbers": [
         2,
         3,
@@ -2167,7 +2167,11 @@
         6303,
         6306,
         6314,
-        6324,
+        6316,
+        6318,
+        6319,
+        6321,
+        6323,
         6354,
         6355,
         6360,
@@ -2175,8 +2179,12 @@
         6377,
         6422,
         6443,
+        6446,
         6447,
-        6458,
+        6450,
+        6451,
+        6452,
+        6454,
         6473,
         6529,
         6540,
@@ -2205,12 +2213,14 @@
         6659,
         6746,
         6747,
+        6748,
         6749,
         6750,
         6751,
         6753,
         6754,
         6756,
+        6781,
         6789,
         6809,
         6810,
@@ -2234,9 +2244,29 @@
         6849,
         6850,
         6851,
+        6852,
+        6853,
+        6855,
+        6858,
+        6860,
+        6863,
+        6865,
+        6866,
+        6867,
+        6868,
+        6869,
+        6870,
         6871,
         6872,
+        6873,
+        6874,
+        6877,
+        6879,
+        6880,
+        6887,
+        6888,
         6892,
+        6904,
         6906,
         6907,
         6908,
@@ -2306,11 +2336,6 @@
         7209,
         7211,
         7215,
-        7226,
-        7227,
-        7228,
-        7229,
-        7230,
         7239,
         7259,
         7266,
@@ -2355,16 +2380,21 @@
         7405,
         7409,
         7418,
+        7459,
+        7462,
         7465,
         7476,
         7479,
         7480,
         7481,
+        7482,
         7483,
         7485,
+        7487,
+        7490,
         7492,
+        7499,
         7500,
-        7502,
         7516,
         7519,
         7522,
@@ -2376,9 +2406,6 @@
         7553,
         7554,
         7557,
-        7562,
-        7563,
-        7564,
         7590,
         7592,
         7596,
@@ -2413,12 +2440,20 @@
         7773,
         7782,
         7786,
+        7787,
         7788,
         7794,
+        7810,
+        7821,
         7837,
-        7871
+        7850,
+        7854,
+        7859,
+        7885
       ],
       "issue_numbers": [
+        7897,
+        7896,
         7890,
         7889,
         7888,
@@ -4341,13 +4376,13 @@
     {
       "login": "rdoupe",
       "avatar_url": "https://github.com/rdoupe.png?size=200",
-      "merged_prs": 1135,
-      "issues_filed": 917,
-      "today_prs": 0,
-      "today_badge": "<span class=\"delta delta-none\" title=\"none since midnight Pacific\">&ndash;</span>",
-      "score": 1135,
+      "merged_prs": 1139,
+      "issues_filed": 918,
+      "today_prs": 4,
+      "today_badge": "<span class=\"delta delta-up\" title=\"+4 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+4</span>",
+      "score": 1139,
       "first_contribution": "2026-10-10T22:17:15Z",
-      "last_contribution": "2026-12-25T07:37:30Z",
+      "last_contribution": "2026-12-25T10:31:31Z",
       "pr_numbers": [
         109,
         193,
@@ -5483,9 +5518,14 @@
         7753,
         7754,
         7757,
-        7771
+        7770,
+        7771,
+        7809,
+        7816,
+        7836
       ],
       "issue_numbers": [
+        7893,
         7749,
         7671,
         7655,
@@ -7085,13 +7125,13 @@
     {
       "login": "Garuda2703",
       "avatar_url": "https://github.com/Garuda2703.png?size=200",
-      "merged_prs": 56,
+      "merged_prs": 58,
       "issues_filed": 53,
-      "today_prs": 1,
-      "today_badge": "<span class=\"delta delta-up\" title=\"+1 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+1</span>",
-      "score": 56,
+      "today_prs": 3,
+      "today_badge": "<span class=\"delta delta-up\" title=\"+3 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+3</span>",
+      "score": 58,
       "first_contribution": "2026-12-08T12:19:49Z",
-      "last_contribution": "2026-12-25T09:57:11Z",
+      "last_contribution": "2026-12-25T10:33:35Z",
       "pr_numbers": [
         6287,
         6375,
@@ -7148,7 +7188,9 @@
         7438,
         7640,
         7641,
-        7650
+        7650,
+        7818,
+        7867
       ],
       "issue_numbers": [
         7648,
@@ -7394,13 +7436,13 @@
     {
       "login": "KelboLive",
       "avatar_url": "https://github.com/KelboLive.png?size=200",
-      "merged_prs": 47,
+      "merged_prs": 49,
       "issues_filed": 46,
       "today_prs": 0,
       "today_badge": "<span class=\"delta delta-none\" title=\"none since midnight Pacific\">&ndash;</span>",
-      "score": 47,
+      "score": 49,
       "first_contribution": "2026-11-30T07:54:22Z",
-      "last_contribution": "2026-12-22T18:16:39Z",
+      "last_contribution": "2026-12-23T09:01:31Z",
       "pr_numbers": [
         5969,
         5971,
@@ -7448,7 +7490,9 @@
         7510,
         7511,
         7512,
-        7514
+        7513,
+        7514,
+        7536
       ],
       "issue_numbers": [
         7541,
@@ -7612,6 +7656,32 @@
       "rank": 11
     },
     {
+      "login": "akbar1214",
+      "avatar_url": "https://github.com/akbar1214.png?size=200",
+      "merged_prs": 11,
+      "issues_filed": 0,
+      "today_prs": 0,
+      "today_badge": "<span class=\"delta delta-none\" title=\"none since midnight Pacific\">&ndash;</span>",
+      "score": 11,
+      "first_contribution": "2026-12-17T11:26:53Z",
+      "last_contribution": "2026-12-23T09:01:31Z",
+      "pr_numbers": [
+        7060,
+        7525,
+        7526,
+        7527,
+        7528,
+        7529,
+        7530,
+        7531,
+        7532,
+        7533,
+        7534
+      ],
+      "issue_numbers": [],
+      "rank": 12
+    },
+    {
       "login": "indicouchcoding",
       "avatar_url": "https://github.com/indicouchcoding.png?size=200",
       "merged_prs": 8,
@@ -7635,7 +7705,7 @@
         6997,
         6948
       ],
-      "rank": 12
+      "rank": 13
     },
     {
       "login": "MCPVOT",
@@ -7658,7 +7728,7 @@
       "issue_numbers": [
         291
       ],
-      "rank": 13
+      "rank": 14
     },
     {
       "login": "wesleyhawes",
@@ -7679,7 +7749,7 @@
       "issue_numbers": [
         4850
       ],
-      "rank": 14
+      "rank": 15
     },
     {
       "login": "icp4u",
@@ -7702,7 +7772,7 @@
         24,
         21
       ],
-      "rank": 15
+      "rank": 16
     },
     {
       "login": "Mquarmoc",
@@ -7720,7 +7790,7 @@
         72
       ],
       "issue_numbers": [],
-      "rank": 16
+      "rank": 17
     },
     {
       "login": "cmdr-chara",
@@ -7738,7 +7808,7 @@
         278
       ],
       "issue_numbers": [],
-      "rank": 17
+      "rank": 18
     },
     {
       "login": "amsterdamboomer",
@@ -7758,7 +7828,7 @@
       "issue_numbers": [
         2482
       ],
-      "rank": 18
+      "rank": 19
     },
     {
       "login": "aj47",
@@ -7781,7 +7851,7 @@
         6155,
         6154
       ],
-      "rank": 19
+      "rank": 20
     },
     {
       "login": "nglmercer",
@@ -7802,7 +7872,7 @@
         7270,
         7237
       ],
-      "rank": 20
+      "rank": 21
     },
     {
       "login": "probonopd",
@@ -7819,7 +7889,7 @@
         269
       ],
       "issue_numbers": [],
-      "rank": 21
+      "rank": 22
     },
     {
       "login": "Hermes Agent",
@@ -7836,7 +7906,7 @@
         3110
       ],
       "issue_numbers": [],
-      "rank": 22
+      "rank": 23
     },
     {
       "login": "irhas92-web",
@@ -7853,7 +7923,7 @@
         6235
       ],
       "issue_numbers": [],
-      "rank": 23
+      "rank": 24
     },
     {
       "login": "bryanlundberg",
@@ -7870,7 +7940,7 @@
         7507
       ],
       "issue_numbers": [],
-      "rank": 24
+      "rank": 25
     },
     {
       "login": "nmoinvaz",
@@ -7886,7 +7956,7 @@
         402
       ],
       "issue_numbers": [],
-      "rank": 25
+      "rank": 26
     },
     {
       "login": "wininusthefirst",
@@ -7902,7 +7972,7 @@
         5905
       ],
       "issue_numbers": [],
-      "rank": 26
+      "rank": 27
     },
     {
       "login": "neonekki",
@@ -7916,22 +7986,6 @@
       "last_contribution": "2026-12-16T18:40:30Z",
       "pr_numbers": [
         7009
-      ],
-      "issue_numbers": [],
-      "rank": 27
-    },
-    {
-      "login": "akbar1214",
-      "avatar_url": "https://github.com/akbar1214.png?size=200",
-      "merged_prs": 1,
-      "issues_filed": 0,
-      "today_prs": 0,
-      "today_badge": "<span class=\"delta delta-none\" title=\"none since midnight Pacific\">&ndash;</span>",
-      "score": 1,
-      "first_contribution": "2026-12-17T11:26:53Z",
-      "last_contribution": "2026-12-17T11:26:53Z",
-      "pr_numbers": [
-        7060
       ],
       "issue_numbers": [],
       "rank": 28
@@ -8017,14 +8071,8 @@
     {
       "login": "Garuda2703",
       "avatar_url": "https://github.com/Garuda2703.png?size=200",
-      "recent_prs": 3,
+      "recent_prs": 5,
       "rank": 2
-    },
-    {
-      "login": "deanxbox",
-      "avatar_url": "https://github.com/deanxbox.png?size=200",
-      "recent_prs": 1,
-      "rank": 3
     },
     {
       "login": "IchiPemis",
