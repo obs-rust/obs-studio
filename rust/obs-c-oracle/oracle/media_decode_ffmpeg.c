@@ -112,8 +112,6 @@ const void *oracle_decode_frame(const struct mp_decode *d);
 size_t oracle_decode_log(char *out, size_t size);
 void oracle_decode_log_clear(void);
 int64_t oracle_decode_live(void);
-void oracle_decode_blog(int log_level, const char *format, ...);
-void mp_media_free_packet(struct mp_media *media, AVPacket *pkt);
 
 struct AVBufferRef {
 	int refs;
@@ -173,6 +171,8 @@ static AVCodec libvpx_codec;
 #define DECODE_PRINTF(fmt, args)
 #endif
 
+static void record_args(const char *prefix, const char *fmt, va_list args) DECODE_PRINTF(2, 0);
+
 static void record_args(const char *prefix, const char *fmt, va_list args)
 {
 	if (call_log_len + 256 > DECODE_LOG_SIZE)
@@ -192,6 +192,8 @@ static void record(const char *fmt, ...)
 	record_args("", fmt, args);
 	va_end(args);
 }
+
+void oracle_decode_blog(int log_level, const char *fmt, ...) DECODE_PRINTF(2, 3);
 
 void oracle_decode_blog(int log_level, const char *fmt, ...)
 {

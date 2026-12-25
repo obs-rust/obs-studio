@@ -277,6 +277,8 @@ where
             "obs-filters-plugin",
             "-p",
             "obs-outputs-plugin",
+            "-p",
+            "obs-media-playback-plugin",
             "--target",
         ])
         .arg(&build.target)

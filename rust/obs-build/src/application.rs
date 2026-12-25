@@ -83,6 +83,7 @@ pub struct RustArchives {
     pub core: PathBuf,
     pub gpu_status: PathBuf,
     pub filters: PathBuf,
+    pub media_playback: PathBuf,
     pub nvenc: PathBuf,
     pub outputs: PathBuf,
     pub vst3_host: PathBuf,
@@ -229,7 +230,10 @@ pub fn build(
         root,
         &core,
         &core_options,
-        &plugins::FfmpegOptions::default(),
+        &plugins::FfmpegOptions {
+            rust_archive: Some(archives.media_playback.clone()),
+            ..Default::default()
+        },
     )?;
     if options.fdk {
         modules.push(plugins::build_fdk(build, root, &core)?);

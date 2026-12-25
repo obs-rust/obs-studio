@@ -17,7 +17,16 @@ use core::ffi::{c_int, c_void};
 use core::ptr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use obs_c_oracle::media_decode::{ERROR_AGAIN, ERROR_EOF, ERROR_INVALID_DATA, MAX_SIDE_DATA, OracleDecodePacket, OracleDecodeRational, OracleDecodeScript, OracleDecodeSideData, OracleDecodeState, SIDE_DATA_LIGHT_LEVEL, SIDE_DATA_MASTERING, obs_media_decode_of, oracle_decode_frame, oracle_decode_live, oracle_decode_log, oracle_decode_log_clear, oracle_decode_media_free, oracle_decode_media_new, oracle_decode_media_set_eof, oracle_decode_packet_new, oracle_decode_state, oracle_mp_decode_clear_packets, oracle_mp_decode_flush, oracle_mp_decode_free, oracle_mp_decode_init, oracle_mp_decode_is_keyframe, oracle_mp_decode_next, oracle_mp_decode_push_packet};
+use obs_c_oracle::media_decode::{
+    ERROR_AGAIN, ERROR_EOF, ERROR_INVALID_DATA, MAX_SIDE_DATA, OracleDecodePacket,
+    OracleDecodeRational, OracleDecodeScript, OracleDecodeSideData, OracleDecodeState,
+    SIDE_DATA_LIGHT_LEVEL, SIDE_DATA_MASTERING, obs_media_decode_of, oracle_decode_frame,
+    oracle_decode_live, oracle_decode_log, oracle_decode_log_clear, oracle_decode_media_free,
+    oracle_decode_media_new, oracle_decode_media_set_eof, oracle_decode_packet_new,
+    oracle_decode_state, oracle_mp_decode_clear_packets, oracle_mp_decode_flush,
+    oracle_mp_decode_free, oracle_mp_decode_init, oracle_mp_decode_is_keyframe,
+    oracle_mp_decode_next, oracle_mp_decode_push_packet,
+};
 use obs_media_playback::ffi::decode as rust;
 use proptest::prelude::*;
 

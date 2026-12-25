@@ -167,8 +167,6 @@ void obs_media_decode_publish_next_pts(struct mp_decode *d, int64_t next_pts)
 	pthread_mutex_unlock(&d->m->mutex);
 }
 
-extern void mp_media_free_packet(mp_media_t *m, AVPacket *pkt);
-
 void obs_media_decode_recycle(mp_media_t *m, AVPacket *pkt)
 {
 	mp_media_free_packet(m, pkt);

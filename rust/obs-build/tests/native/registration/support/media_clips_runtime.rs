@@ -121,7 +121,7 @@ fn add_media(
 ) {
     let mut library = SharedLibrary {
         name: "headless-media-playback".into(),
-        sources: ["cache", "core"]
+        sources: ["cache", "core", "decode"]
             .iter()
             .map(|group| {
                 root.join(format!(
@@ -142,6 +142,7 @@ fn add_media(
     for (group, header) in [
         ("cache", "media-playback-cache.pch.h"),
         ("core", "media-playback.pch.h"),
+        ("decode", "media-playback.pch.h"),
     ] {
         library
             .precompiled_headers
