@@ -378,26 +378,6 @@ RunOnceMutex CheckIfAlreadyRunning(bool &already_running)
 	return rom;
 }
 
-struct MonitorData {
-	const wchar_t *id;
-	MONITORINFOEX info;
-	bool found;
-};
-
-static BOOL CALLBACK GetMonitorCallback(HMONITOR monitor, HDC, LPRECT, LPARAM param)
-{
-	MonitorData *data = (MonitorData *)param;
-
-	if (GetMonitorInfoW(monitor, &data->info)) {
-		if (wcscmp(data->info.szDevice, data->id) == 0) {
-			data->found = true;
-			return false;
-		}
-	}
-
-	return true;
-}
-
 /* Based on https://www.winehq.org/pipermail/wine-devel/2008-September/069387.html */
 typedef const char *(CDECL *WINEGETVERSION)(void);
 bool IsRunningOnWine()

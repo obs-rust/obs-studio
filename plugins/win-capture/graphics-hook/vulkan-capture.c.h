@@ -249,11 +249,6 @@ static struct vk_data *remove_device_data(VkDevice device)
 	return (struct vk_data *)remove_obj_data(&devices, (uint64_t)GET_LDT(device));
 }
 
-static void free_device_data(struct vk_data *data, const VkAllocationCallbacks *ac)
-{
-	vk_free(ac, data);
-}
-
 /* ------------------------------------------------------------------------- */
 
 static struct vk_queue_data *add_queue_data(struct vk_data *data, VkQueue queue, uint32_t fam_idx,

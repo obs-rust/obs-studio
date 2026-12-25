@@ -33,14 +33,14 @@ enum video_id_t {
 	CODEC_HEVC,
 };
 
-static enum audio_id_t to_audio_type(const char *codec)
+static inline enum audio_id_t to_audio_type(const char *codec)
 {
 	if (strcmp(codec, "aac") == 0)
 		return AUDIO_CODEC_AAC;
 	return AUDIO_CODEC_NONE;
 }
 
-static enum video_id_t to_video_type(const char *codec)
+static inline enum video_id_t to_video_type(const char *codec)
 {
 	if (strcmp(codec, "h264") == 0)
 		return CODEC_H264;
@@ -53,7 +53,7 @@ static enum video_id_t to_video_type(const char *codec)
 	return 0;
 }
 
-static int32_t get_ms_time(struct encoder_packet *packet, int64_t val)
+static inline int32_t get_ms_time(struct encoder_packet *packet, int64_t val)
 {
 	return (int32_t)(val * MILLISECOND_DEN / packet->timebase_den);
 }

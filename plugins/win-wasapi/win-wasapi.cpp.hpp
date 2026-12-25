@@ -10,7 +10,6 @@ using namespace std;
 #define OPT_PRIORITY "priority"
 
 WASAPINotify *GetNotify();
-static void GetWASAPIDefaults(obs_data_t *settings);
 
 #define OBS_KSAUDIO_SPEAKER_4POINT1 (KSAUDIO_SPEAKER_SURROUND | SPEAKER_LOW_FREQUENCY)
 
@@ -1578,18 +1577,6 @@ static void ActivateWASAPISource(void *obj)
 static void DeactivateWASAPISource(void *obj)
 {
 	static_cast<WASAPISource *>(obj)->Deactivate();
-}
-
-static bool UpdateWASAPIMethod(obs_properties_t *props, obs_property_t *, obs_data_t *settings)
-{
-	WASAPISource *source = (WASAPISource *)obs_properties_get_param(props);
-	if (!source) {
-		return false;
-	}
-
-	source->Update(settings);
-
-	return true;
 }
 
 static obs_properties_t *GetWASAPIPropertiesInput(void *)

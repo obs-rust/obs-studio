@@ -32,7 +32,7 @@ static inline DXGI_FORMAT apply_dxgi_format_typeless(DXGI_FORMAT format, bool al
 	return format;
 }
 
-static void print_swap_desc(const DXGI_SWAP_CHAIN_DESC *desc)
+static inline void print_swap_desc(const DXGI_SWAP_CHAIN_DESC *desc)
 {
 	hlog("DXGI_SWAP_CHAIN_DESC:\n"
 	     "    BufferDesc.Width: %u\n"
