@@ -374,8 +374,11 @@ def darling_prefix_path(prefix: Path | None = None) -> Path:
 
 
 def ensure_darling_prefix(root: Path, prefix: Path | None = None) -> Path:
-    """Ensure Darling prefix maps `{root}` -> `/Volumes/SystemRoot{root}`."""
+    """Initialize the Darling prefix if needed and map `{root}` -> `/Volumes/SystemRoot{root}`."""
     prefix_dir = darling_prefix_path(prefix)
+    prefix_dir.parent.mkdir(parents=True, exist_ok=True)
+    if shutil.which("darling") and not (prefix_dir / ".darling-prefix").is_file():
+        subprocess.run(["darling", "shell", "true"], env=darling_host_env(prefix_dir), check=True)
     prefix_dir.mkdir(parents=True, exist_ok=True)
     resolved = root.resolve()
     relative = resolved.relative_to("/")
@@ -396,6 +399,8 @@ def darling_host_env(prefix: Path) -> dict[str, str]:
     env = dict(os.environ)
     env["DARLINGPREFIX"] = str(prefix)
     env["DPREFIX"] = str(prefix)
+    if prefix.parent.is_dir():
+        env["HOME"] = str(prefix.parent)
     return env
 
 
@@ -453,6 +458,9 @@ def list_darling_tests(binary: Path, arguments: list[str], cwd: Path,
     cmd = darling_shell_command([str(binary), *arguments, "--list"], cwd, env_overrides)
     result = subprocess.run(cmd, env=host_env, capture_output=True, text=True, timeout=timeout)
     if result.returncode:
+        detail = (result.stderr or result.stdout or "").strip()
+        if detail:
+            print(f"darling --list stderr ({binary}): {detail}", flush=True)
         return None
     names = parse_libtest_list(result.stdout)
     return names or None
