@@ -31,8 +31,8 @@ bool obs_source_filter_remove_refless(obs_source_t *source, obs_source_t *filter
 	signal_handler_signal(obs->signals, "source_filter_remove", &cd);
 	signal_handler_signal(source->context.signals, "filter_remove", &cd);
 
-	blog(LOG_DEBUG, "- filter '%s' (%s) removed from source '%s'", filter->context.name, filter->info.id,
-	     source->context.name);
+	blog(LOG_DEBUG, "- filter '%s' (%s) removed from source '%s'", obs_context_data_name(&filter->context),
+	     filter->info.id, obs_context_data_name(&source->context));
 
 	if (filter->info.filter_remove)
 		filter->info.filter_remove(filter->context.data, filter->filter_parent);

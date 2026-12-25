@@ -14,19 +14,28 @@ struct source_rename_fixture {
 	char local_tag;
 	char global_tag;
 	char *taken;
+	/* The name before the last rename, kept as rename_cache keeps it. */
+	char *replaced;
 	struct dstr trace;
 	bool flip;
 	bool mutate;
 };
 static struct obs_core *source_rename_obs;
 static void source_rename_canvas(obs_source_t *source, const char *name);
-static void source_rename_update(struct obs_context_data *context, const char *name);
-static void source_rename_update_ht(struct obs_context_data *context, const char *name, void *head);
+static void source_rename_update(struct obs_context_data *context, const char *name, struct obs_context_names *names);
+static void source_rename_update_ht(struct obs_context_data *context, const char *name, void *head,
+				    struct obs_context_names *names);
+/* The locked getter: these fixtures have no rename_cache_mutex. */
+static const char *source_rename_name(struct obs_context_data *context)
+{
+	return context->name;
+}
 static void source_rename_signal(signal_handler_t *handler, const char *signal, calldata_t *data);
 
 void oracle_obs_source_set_name(obs_source_t *source, const char *name);
 #define obs source_rename_obs
 #define obs_canvas_rename_source source_rename_canvas
+#define obs_context_data_name source_rename_name
 #define obs_context_data_setname source_rename_update
 #define obs_context_data_setname_ht source_rename_update_ht
 #define signal_handler_signal source_rename_signal
@@ -37,6 +46,7 @@ void oracle_obs_source_set_name(obs_source_t *source, const char *name);
 #undef signal_handler_signal
 #undef obs_context_data_setname_ht
 #undef obs_context_data_setname
+#undef obs_context_data_name
 #undef obs_canvas_rename_source
 #undef obs
 
@@ -58,11 +68,14 @@ static const char *source_rename_text(const char *name)
 	return name ? name : "<NULL>";
 }
 
-static void source_rename_store(struct source_rename_fixture *f, const char *name)
+static void source_rename_store(struct source_rename_fixture *f, const char *name, struct obs_context_names *names)
 {
 	char *copy = bstrdup(name);
-	bfree(f->source.context.name);
+	bfree(f->replaced);
+	f->replaced = f->source.context.name;
 	f->source.context.name = copy;
+	names->prev_name = f->replaced;
+	names->new_name = copy;
 	/* A table setter that changes privacy shows whether the setter reads
 	 * it again before choosing its signals. */
 	if (f->flip)
@@ -77,14 +90,15 @@ static void source_rename_canvas(obs_source_t *source, const char *name)
 	f->source.context.name = bstrdup(name);
 }
 
-static void source_rename_update(struct obs_context_data *context, const char *name)
+static void source_rename_update(struct obs_context_data *context, const char *name, struct obs_context_names *names)
 {
 	struct source_rename_fixture *f = (void *)context;
 	source_rename_log(&f->trace, "unlisted(%s)", source_rename_text(name));
-	source_rename_store(f, name);
+	source_rename_store(f, name, names);
 }
 
-static void source_rename_update_ht(struct obs_context_data *context, const char *name, void *head)
+static void source_rename_update_ht(struct obs_context_data *context, const char *name, void *head,
+				    struct obs_context_names *names)
 {
 	struct source_rename_fixture *f = (void *)context;
 	bool table = head == &source_rename_obs->data.public_sources;
@@ -94,10 +108,10 @@ static void source_rename_update_ht(struct obs_context_data *context, const char
 		struct dstr resolved = {0};
 		dstr_copy(&resolved, name);
 		dstr_cat(&resolved, " 2");
-		source_rename_store(f, resolved.array);
+		source_rename_store(f, resolved.array, names);
 		dstr_free(&resolved);
 	} else {
-		source_rename_store(f, name);
+		source_rename_store(f, name, names);
 	}
 }
 
@@ -165,6 +179,7 @@ void oracle_source_rename_free(void *handle)
 {
 	struct source_rename_fixture *f = handle;
 	bfree(f->source.context.name);
+	bfree(f->replaced);
 	bfree(f->taken);
 	dstr_free(&f->trace);
 	bfree(f);

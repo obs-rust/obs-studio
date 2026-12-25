@@ -5,8 +5,8 @@
 
 /// Operations on a live source and the requested name, captured by the host.
 pub trait Source {
-    /// A copy of the old name, taken before the context is renamed.
-    type Previous;
+    /// The old and the new name of this rename.
+    type Names;
     /// Signal payload, kept until both notifications have returned.
     type Data;
     /// The requested name, `None` for NULL.
@@ -18,19 +18,19 @@ pub trait Source {
     fn private(&self) -> bool;
     /// `obs_canvas_rename_source()`, which renames and signals itself.
     fn rename_canvas(&mut self);
-    fn save_previous(&mut self) -> Self::Previous;
-    /// The context setter on the public source table.
-    fn rename_public(&mut self);
-    /// The context setter with no table.
-    fn rename_private(&mut self);
-    /// The payload: the source, the context's new name and the previous one.
-    fn data(&mut self, previous: &Self::Previous) -> Self::Data;
+    /// The context setter on the public source table. Both names come from
+    /// the rename itself: read before or after it, the source's name can be
+    /// another thread's (#7748).
+    fn rename_public(&mut self) -> Self::Names;
+    /// The context setter with no table, with the names as above.
+    fn rename_private(&mut self) -> Self::Names;
+    /// The payload: the source, the new name and the previous one.
+    fn data(&mut self, names: Self::Names) -> Self::Data;
     /// `source_rename` on the core signal handler.
     fn signal_global(&mut self, data: &mut Self::Data);
     /// `rename` on the source's own signal handler.
     fn signal_local(&mut self, data: &mut Self::Data);
     fn free_data(&mut self, data: Self::Data);
-    fn free_previous(&mut self, previous: Self::Previous);
 }
 
 /// Run the original setter: the NULL check, the unchanged-name check, then
@@ -48,20 +48,18 @@ pub fn set_name<S: Source>(source: Option<&mut S>, log_null: impl FnOnce()) {
         source.rename_canvas();
         return;
     }
-    let previous = source.save_previous();
-    if source.private() {
-        source.rename_private();
+    let names = if source.private() {
+        source.rename_private()
     } else {
-        source.rename_public();
-    }
-    let mut data = source.data(&previous);
+        source.rename_public()
+    };
+    let mut data = source.data(names);
     // Read again, as the C does: the context setters run in between.
     if !source.private() {
         source.signal_global(&mut data);
     }
     source.signal_local(&mut data);
     source.free_data(data);
-    source.free_previous(previous);
 }
 
 /// A NULL or empty request, or a NULL current name, always renames; otherwise

@@ -149,13 +149,21 @@ static bool sfa_compatible(obs_source_t *source, obs_source_t *filter)
 	return obs_source_filter_chain_compatible(source->info.output_flags, filter->info.output_flags);
 }
 
+/* The locked getter: these fixtures have no rename_cache_mutex. */
+static const char *sfa_name(struct obs_context_data *context)
+{
+	return context->name;
+}
+
 #define obs sfa_obs
+#define obs_context_data_name sfa_name
 static _Thread_local struct obs_core *sfa_obs;
 #define obs_source_get_ref sfa_get_ref
 #define filter_compatible sfa_compatible
 #include "source-filter-add.inc"
 #undef obs_source_filter_add
 #include "source_filter_add_fields.inc"
+#undef obs_context_data_name
 #undef filter_compatible
 #undef obs_source_get_ref
 #undef obs

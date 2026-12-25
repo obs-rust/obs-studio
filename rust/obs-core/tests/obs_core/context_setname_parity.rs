@@ -8,13 +8,13 @@
 //! contexts and either of two table mutexes, runs once through the original
 //! C and once through the Rust shims; the traces (every lock and unlock with
 //! the table and rename-cache sizes, every `dup_name`, deduplication and
-//! warning, then the table, the stored mutexes, names and rename caches and
+//! warning, the old and new name each rename hands out, then the table, the stored mutexes, names and rename caches and
 //! the lookups after each step) must match.
 
 use core::ffi::{c_char, c_void};
 
 use obs_core::ffi::context_setname::{
-    obs_context_data, obs_context_data_setname, obs_context_data_setname_ht,
+    obs_context_data, obs_context_data_setname, obs_context_data_setname_ht, obs_context_names,
 };
 use proptest::prelude::*;
 
@@ -41,8 +41,9 @@ const B: u8 = 4;
 const OWN: u8 = 5;
 const CHOICES: u8 = 6;
 
-type SetnameFn = unsafe extern "C" fn(*mut obs_context_data, *const c_char);
-type SetnameHtFn = unsafe extern "C" fn(*mut obs_context_data, *const c_char, *mut c_void);
+type SetnameFn = unsafe extern "C" fn(*mut obs_context_data, *const c_char, *mut obs_context_names);
+type SetnameHtFn =
+    unsafe extern "C" fn(*mut obs_context_data, *const c_char, *mut c_void, *mut obs_context_names);
 
 unsafe extern "C" {
     fn oracle_context_setname_run(
@@ -53,6 +54,7 @@ unsafe extern "C" {
         out: *mut u8,
         cap: usize,
     ) -> usize;
+    fn oracle_context_names_layout(layout: *mut usize);
 }
 
 fn op(kind: u8, context: u8, arg: u8) -> Op {
@@ -96,6 +98,22 @@ fn assert_parity(ops: &[Op]) -> String {
 }
 
 #[test]
+fn names_layout_matches_the_c() {
+    let mut c = [0usize; 4];
+    // SAFETY: the probe writes four values.
+    unsafe { oracle_context_names_layout(c.as_mut_ptr()) };
+    assert_eq!(
+        c,
+        [
+            size_of::<obs_context_names>(),
+            align_of::<obs_context_names>(),
+            core::mem::offset_of!(obs_context_names, prev_name),
+            core::mem::offset_of!(obs_context_names, new_name),
+        ]
+    );
+}
+
+#[test]
 fn plain_renames_match_the_c() {
     let trace = assert_parity(&[
         op(SETNAME, 0, B),
@@ -113,6 +131,10 @@ fn plain_renames_match_the_c() {
         op(SETNAME, 3, B),
     ]);
     assert!(trace.contains("La"), "{trace}");
+    assert!(
+        trace.contains("N\"A\"\"B\""),
+        "no names handed out: {trace}"
+    );
     assert!(!trace.contains("L0") && !trace.contains("L1"), "{trace}");
     assert!(!trace.contains('W'), "{trace}");
     assert!(!trace.contains('Y'), "outside the rename lock: {trace}");

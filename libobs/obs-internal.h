@@ -1132,8 +1132,30 @@ extern void obs_context_data_remove_uuid(struct obs_context_data *context, pthre
 
 extern void obs_context_wait(struct obs_context_data *context);
 
-extern void obs_context_data_setname(struct obs_context_data *context, const char *name);
-extern void obs_context_data_setname_ht(struct obs_context_data *context, const char *name, void *phead);
+/* The old and the new name of one rename, taken while it holds
+ * rename_cache_mutex. Both stay valid until the context is freed: a replaced
+ * name stays in rename_cache. */
+struct obs_context_names {
+	const char *prev_name;
+	const char *new_name;
+};
+
+/* names may be NULL. */
+extern void obs_context_data_setname(struct obs_context_data *context, const char *name,
+				     struct obs_context_names *names);
+extern void obs_context_data_setname_ht(struct obs_context_data *context, const char *name, void *phead,
+					struct obs_context_names *names);
+
+/* The current name, read under the lock that replaces it. It stays valid as
+ * the names above do. Not for a log handler: a rename can log while it holds
+ * the lock. */
+static inline const char *obs_context_data_name(struct obs_context_data *context)
+{
+	pthread_mutex_lock(&context->rename_cache_mutex);
+	const char *name = context->name;
+	pthread_mutex_unlock(&context->rename_cache_mutex);
+	return name;
+}
 
 /* Private shared loader context; not part of the public module API. */
 struct fail_info {

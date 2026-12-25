@@ -19,12 +19,12 @@ bool obs_canvas_rename_private(const obs_canvas_t *canvas)
 
 void obs_canvas_rename_set_private(obs_canvas_t *canvas, const char *name)
 {
-	obs_context_data_setname(&canvas->context, name);
+	obs_context_data_setname(&canvas->context, name, NULL);
 }
 
 void obs_canvas_rename_set_public(obs_canvas_t *canvas, const char *name)
 {
-	obs_context_data_setname_ht(&canvas->context, name, &obs->data.named_canvases);
+	obs_context_data_setname_ht(&canvas->context, name, &obs->data.named_canvases, NULL);
 }
 
 void obs_canvas_rename_local(obs_canvas_t *canvas, calldata_t *data)

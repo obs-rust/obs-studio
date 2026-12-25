@@ -10,6 +10,10 @@
 //! replaced by a unique one. A NULL requested name is never deduplicated: it
 //! takes the next unnamed name, as an empty one does.
 //!
+//! A rename hands out the old and the new name, both read under the
+//! rename-cache mutex: the context's name read before or after the rename can
+//! be another thread's (#7748).
+//!
 //! The table stays C-owned, as do the allocator, the unnamed and unique-name
 //! rules and the log: [`RenameHost`] wraps the uthash operations, the mutex
 //! calls and the field reads and writes; this module decides which calls
@@ -35,8 +39,8 @@ pub trait RenameHost {
     fn unlock(&mut self, mutex: Self::Mutex);
     /// `HASH_DEL` of `context` (link `hh`).
     fn delete(&mut self, table: Self::Table, context: Self::Context);
-    /// `context->name != NULL`.
-    fn has_name(&mut self, context: Self::Context) -> bool;
+    /// `context->name`, `None` for NULL.
+    fn name(&mut self, context: Self::Context) -> Option<Self::Name>;
     /// `da_push_back(context->rename_cache, &context->name)`.
     fn cache_name(&mut self, context: Self::Context);
     /// `obs_context_deduplicate_name(*table, name)`: `None` when the name is
@@ -52,24 +56,39 @@ pub trait RenameHost {
     fn add(&mut self, table: Self::Table, context: Self::Context);
 }
 
+/// The old and the new name of one rename. Both stay valid until the context
+/// is freed: a replaced name stays in the rename cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Names<N> {
+    pub previous: Option<N>,
+    pub new: Option<N>,
+}
+
 /// `obs_context_data_setname`: under the rename-cache mutex, keep the old
 /// name in the rename cache and take a copy of `name`.
-pub fn setname<H: RenameHost>(host: &mut H, context: H::Context, name: Option<H::Requested>) {
+pub fn setname<H: RenameHost>(
+    host: &mut H,
+    context: H::Context,
+    name: Option<H::Requested>,
+) -> Names<H::Name> {
     let rename_mutex = host.rename_mutex(context);
 
     host.lock(rename_mutex);
-    if host.has_name(context) {
+    let previous = host.name(context);
+    if previous.is_some() {
         host.cache_name(context);
     }
     host.assign_dup(context, name);
+    let new = host.name(context);
     host.unlock(rename_mutex);
+    Names { previous, new }
 }
 
 /// What [`setname_ht`] did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Renamed {
+pub enum Renamed<N> {
     /// Renamed in its table.
-    Renamed,
+    Renamed(Names<N>),
     /// The context has no table mutex (it was never put in a table): the
     /// caller broke the contract, nothing was touched.
     Broken,
@@ -83,7 +102,7 @@ pub fn setname_ht<H: RenameHost>(
     context: H::Context,
     name: Option<H::Requested>,
     table: H::Table,
-) -> Renamed {
+) -> Renamed<H::Name> {
     let Some(table_mutex) = host.table_mutex(context) else {
         return Renamed::Broken;
     };
@@ -93,7 +112,8 @@ pub fn setname_ht<H: RenameHost>(
     host.lock(rename_mutex);
 
     host.delete(table, context);
-    if host.has_name(context) {
+    let previous = host.name(context);
+    if previous.is_some() {
         host.cache_name(context);
     }
 
@@ -108,8 +128,9 @@ pub fn setname_ht<H: RenameHost>(
     }
 
     host.add(table, context);
+    let new = host.name(context);
 
     host.unlock(rename_mutex);
     host.unlock(table_mutex);
-    Renamed::Renamed
+    Renamed::Renamed(Names { previous, new })
 }
