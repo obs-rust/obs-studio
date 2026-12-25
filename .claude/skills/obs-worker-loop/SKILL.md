@@ -91,7 +91,7 @@ Rank what is left:
 2. Follow-ups of your own merged work (the dead code it left, docs it made
    wrong), filed by you as you go.
 3. Bugs with a clear failing-test sketch.
-4. The next unit in the port order (testing-policy.md, the trackers on #4).
+4. The next unit in the port order (testing-policy.md, the phases of #7676).
 
 **Batch compatible candidates using the
 [shared defaults](../../../docs/rust-port/coordination.md#4-pull-requests) and

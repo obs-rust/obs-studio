@@ -204,7 +204,7 @@ when needed.
    unclaimed issue in Triage or `needs-investigation`, then `/ready` it when
    it meets the [definition of Ready](https://github.com/obs-rust/.github/blob/master/WORKFLOW.md#definition-of-ready).
    For port work, follow the port order in testing-policy.md and the
-   trackers on #4.
+   phases of #7676.
    A claim, assignment or authored issue under the account you act as
    (`gh api user --jq .login`) is already yours, fresh or stale: resume it
    without asking anyone, and comment that you are continuing it.
