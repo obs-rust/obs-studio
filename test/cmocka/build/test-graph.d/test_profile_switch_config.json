@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_profile_switch_config": {
+      "sources": [
+        "test/cmocka/test_profile_switch_config.cpp"
+      ],
+      "cpp_standard": "17",
+      "includes": [
+        "frontend/utility"
+      ],
+      "watch_inputs": [
+        "frontend/utility/ReplacedConfigs.hpp"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_profile_switch_config": {
+      "target": "test_profile_switch_config"
+    }
+  }
+}

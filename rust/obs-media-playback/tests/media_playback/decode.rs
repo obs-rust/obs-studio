@@ -432,10 +432,38 @@ fn hardware_falls_back_to_software() {
     s.close();
 }
 
-/// Characterized, not endorsed: a frame that cannot be copied from the device
-/// ends the stream instead of being skipped.
+/// A codec that cannot open with a device opens again without one.
 #[test]
-fn a_failed_download_ends_the_stream() {
+fn a_failed_open_with_a_device_falls_back_to_software() {
+    let host = FakeHost {
+        hw_configs: configs(&[0]),
+        devices: vec![0],
+        fails: Some("open with device"),
+        ..FakeHost::default()
+    };
+    let mut s = Stream::open(host, true);
+    assert!(!s.output.hw);
+    assert_eq!(s.output.hw_format, 0);
+    assert!(s.output.hw_frame.is_none());
+    assert!(s.codec.device.is_none());
+    assert_eq!(s.host.events, ["device 0", "auto threads", "auto threads"]);
+    assert_eq!(s.host.live.count("device"), 0);
+    assert_eq!(s.host.live.count("context"), 1);
+    assert!(
+        !s.host.events.iter().any(|event| event.starts_with("warn")),
+        "abandoning the device is not an error"
+    );
+
+    s.push(Spec::frames(&[40]));
+    assert_eq!(s.next(), Some(40));
+    assert_eq!(s.output.frame, s.output.in_frame);
+    s.close();
+}
+
+/// A hardware frame that cannot be copied to memory is skipped: the stream
+/// goes on and later frames are shown.
+#[test]
+fn a_failed_download_is_skipped_and_the_stream_continues() {
     let host = FakeHost {
         hw_configs: configs(&[0]),
         devices: vec![0],
@@ -443,13 +471,33 @@ fn a_failed_download_ends_the_stream() {
     };
     let mut s = Stream::open(host, true);
     s.push(device_frame(0, 0));
+    assert_eq!(s.next(), Some(0));
+
     s.push(Spec {
         download: Err(-5),
         ..device_frame(0, 40)
     });
-    assert_eq!(s.next(), Some(0));
-    assert_eq!(s.next(), None);
-    assert!(s.output.eof);
+    assert_eq!(s.next(), None, "the failed frame is skipped");
+    assert!(!s.output.eof, "a failed download is not the end");
+    assert!(s.output.frame.is_none(), "no frame is shown for it");
+
+    s.push(device_frame(0, 80));
+    assert_eq!(s.next(), Some(80), "frames after it still play");
+    assert_eq!(s.output.frame, Some(1), "shows the copy in memory");
+    assert!(!s.output.eof);
+
+    s.push(device_frame(0, 120));
+    s.push(Spec {
+        download: Err(-12),
+        ..device_frame(0, 160)
+    });
+    assert_eq!(s.next(), Some(120));
+    assert_eq!(s.next(), None, "the failed frame is skipped");
+    assert!(!s.output.eof, "a failed download is not the end");
+    assert!(s.output.frame.is_none());
+    s.host.at_end = true;
+    assert_eq!(s.next(), None, "the end is separate");
+    assert!(s.output.eof, "the stream ends only at the end");
     s.close();
 }
 

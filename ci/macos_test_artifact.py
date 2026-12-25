@@ -473,13 +473,14 @@ def list_darling_tests(binary: Path, arguments: list[str], cwd: Path,
                        timeout: float | None) -> list[str] | None:
     cmd = darling_shell_command([str(binary), *arguments, "--list"], cwd, env_overrides)
     result = subprocess.run(cmd, env=host_env, capture_output=True, text=True, timeout=timeout)
-    if result.returncode:
-        detail = (result.stderr or result.stdout or "").strip()
-        if detail:
-            print(f"darling --list stderr ({binary}): {detail}", flush=True)
-        return None
-    names = parse_libtest_list(result.stdout)
-    return names or None
+    names = parse_libtest_list(result.stdout) if result.returncode == 0 else []
+    if names:
+        return names
+    # Without names the caller fails the run, so say why (20 lines of each stream).
+    tails = ["\n".join(stream.splitlines()[-20:]) for stream in (result.stdout, result.stderr) if stream.strip()]
+    print(f"darling --list found no tests ({binary}), exit code {result.returncode}:\n"
+          + ("\n".join(tails) or "(no output)"), flush=True)
+    return None
 
 
 def normalize_returncode(status: int) -> int:
@@ -604,6 +605,7 @@ def execute(manifest: Path, root: Path, *, require_qt: bool = False, target: str
 
 
 def build(output: Path, base: str | None, *, target: str = TARGET) -> int:
+    import cmocka_link_check
     import local_gate
 
     arch_for_target(target)
@@ -621,6 +623,7 @@ def build(output: Path, base: str | None, *, target: str = TARGET) -> int:
                           "tests": [], "scope_skipped": True, "doctests_complete": True})
         return 0
     local_gate.add_target(target)
+    cmocka_link_check.fetch_cross_tools(target)
     command = ["soldr", "cargo", "test", "--no-run", "--target", target, *packages, "--locked", "--message-format=json"]
     # Do not pipe Cargo through a parser: the producer exit code is authoritative.
     result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True)

@@ -140,6 +140,9 @@ pub struct Fake {
     pub reset_on_sink_event: bool,
     pub event_queued: bool,
     pub has_queue: bool,
+    /// Another thread destroys the last registered monitor, and with it the
+    /// queue, after a new monitor opened and before it is registered.
+    pub last_one_leaves_before_register: bool,
     pub sink_format_override: Option<i32>,
     pub sink_channels_override: Option<u8>,
     pub sink_result_override: Option<i32>,
@@ -200,6 +203,7 @@ impl Fake {
             reset_on_sink_event: false,
             event_queued: false,
             has_queue: true,
+            last_one_leaves_before_register: false,
             sink_format_override: None,
             sink_channels_override: None,
             sink_result_override: None,
@@ -263,6 +267,9 @@ impl Host for Fake {
 
     fn duplicate_monitor(&mut self, monitor: M) -> M {
         self.step("duplicate_monitor");
+        if self.last_one_leaves_before_register {
+            self.queue = None;
+        }
         let copy = self.monitors[monitor.0 as usize].clone();
         self.add_monitor(copy)
     }
@@ -764,6 +771,11 @@ impl Host for Fake {
         self.queue = Some(Queue(1));
     }
     fn take_queue(&mut self) -> Option<Queue> {
+        self.step(if self.monitors_locked {
+            "take_queue under the monitors lock"
+        } else {
+            "take_queue"
+        });
         self.queue.take()
     }
     fn destroy_queue(&mut self, _queue: Option<Queue>) {

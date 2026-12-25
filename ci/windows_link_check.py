@@ -23,7 +23,6 @@ run on PRs, including trusted member PRs, and on merge groups.
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -56,8 +55,7 @@ def check_plugin_staticlibs(target: str = TARGET) -> None:
     workspace's, so this sees what win-asio links. Release-only plugin links
     are where a libobs-internal reference fails (#7029); PR CI never links them.
     """
-    readobj = Path(subprocess.run(["soldr", "cc", "--target", target, "--print-ar"], cwd=local_gate.ROOT,
-                                  capture_output=True, text=True, check=True).stdout.strip()).with_name("llvm-readobj")
+    readobj = Path(cmocka_link_check.soldr_tool(target, "--print-ar")).with_name("llvm-readobj")
     target_dir = Path(os.environ.get("CARGO_TARGET_DIR") or local_gate.ROOT / "target")
     failures = []
     for package, archive in PLUGIN_STATICLIBS.items():
@@ -70,6 +68,7 @@ def check_plugin_staticlibs(target: str = TARGET) -> None:
 
 def main() -> int:
     local_gate.add_target(TARGET)
+    cmocka_link_check.fetch_cross_tools(TARGET)
     local_gate.soldr_cargo(link_args())
     check_plugin_staticlibs()
     if os.environ.get("OBS_CMOCKA_LINK", "true") == "true":

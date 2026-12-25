@@ -148,6 +148,26 @@ class ArtifactTest(unittest.TestCase):
             self.assertEqual(entry["args"], ["--test-threads=2"])
             self.assertTrue((bundle / "target/out/fixture").is_file())
 
+    def test_the_darwin_tools_are_there_before_cargo_builds(self):
+        """Cargo downloads them too, but without the retry (#7812)."""
+        import cmocka_link_check
+        import local_gate
+
+        order = []
+
+        def run(command, **_):
+            if command[:3] == ["soldr", "cargo", "test"]:
+                order.append("cargo")
+                raise InterruptedError
+            return subprocess.CompletedProcess(command, 0, stdout='{"packages": []}', stderr="")
+
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(local_gate, "add_target"), \
+                mock.patch.object(cmocka_link_check, "fetch_cross_tools", side_effect=order.append), \
+                mock.patch.object(artifact.subprocess, "run", side_effect=run), \
+                self.assertRaises(InterruptedError):
+            artifact.build(Path(temporary), None)
+        self.assertEqual(order, [artifact.TARGET, "cargo"])
+
     def test_failed_or_incomplete_build_is_rejected(self):
         for events in ([], [{"reason": "build-finished", "success": False}]):
             with self.subTest(events=events), self.assertRaises(ValueError):
@@ -439,6 +459,25 @@ class X86DarlingTest(unittest.TestCase):
                 # Idempotent on repeated calls: already initialized, no second bootstrap.
                 artifact.ensure_darling_prefix(root, prefix)
                 self.assertEqual(len(calls), 1)
+
+    def test_failed_darling_list_names_exit_code_and_last_output(self):
+        """Every way to end without test names says why (#7773 covered only a failed run with output)."""
+        long = "".join(f"line {i}\n" for i in range(100))
+        for name, code, stdout, stderr, expected, missing in (
+                ("failed silently", 134, "", "", ("exit code 134", "no output"), ()),
+                ("no tests listed", 0, "0 tests, 0 benchmarks\n", "", ("exit code 0", "0 tests, 0 benchmarks"), ()),
+                ("both streams", 1, "from stdout\n", "from stderr\n", ("exit code 1", "from stdout", "from stderr"), ()),
+                ("long output", 1, "", long, ("line 80", "line 99"), ("line 79\n",))):
+            result = subprocess.CompletedProcess([], code, stdout, stderr)
+            with (self.subTest(name), mock.patch.object(artifact.subprocess, "run", return_value=result),
+                  mock.patch("builtins.print") as output):
+                self.assertIsNone(artifact.list_darling_tests(Path("/t/bin"), [], Path("/t"), {}, {}, None))
+                output.assert_called_once()
+                text = output.call_args.args[0]
+                for part in ("/t/bin", *expected):
+                    self.assertIn(part, text)
+                for part in missing:
+                    self.assertNotIn(part, text)
 
     def test_shard_test_names_groups_by_prefix_and_bounds_shard_size(self):
         names = [f"alpha::case_{i}" for i in range(7)] + [f"beta::case_{i}" for i in range(4)] + ["gamma::only"]

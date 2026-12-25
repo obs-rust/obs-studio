@@ -20,6 +20,17 @@
 //! where the C reads it just before taking the lock. Nothing is excluded
 //! for it; Tier 1's `pending_is_read_under_the_buffer_lock` checks it.
 //!
+//! A second one: the Rust holds a reference on the source that adds
+//! buffering, which the C does not take (#7708). [`Stand`] leaves it out of
+//! the log; Tier 1's `the_source_that_adds_buffering_is_held_until_its_last_use`
+//! and the C test `test_audio_tick_source_lifetime` check it.
+//! A third one (#7896): a source less than one sample before the tick is on
+//! time. The C neither mixes nor discards it, so its buffering grows by one
+//! tick on each tick. The random worlds leave that window out, and
+//! `any_start_outside_the_sub_sample_window_buffers_like_the_c` runs 60
+//! ticks around it. `a_sub_sample_start_buffers_once` checks the window
+//! itself on both sides.
+//!
 //! The oracle's core is one global, so the cases run one at a time under
 //! [`LOCK`].
 
@@ -36,6 +47,8 @@ const RATE: u32 = 48_000;
 const START: u64 = 10_000_000_000;
 /// One tick of 1024 frames at 48 kHz.
 const TICK: u64 = 21_333_333;
+/// One sample at 48 kHz, rounded up.
+const SAMPLE: u64 = 20_834;
 const TYPE_FILTER: u32 = 1;
 const TYPE_TRANSITION: u32 = 2;
 const TYPE_SCENE: u32 = 3;
@@ -63,6 +76,13 @@ unsafe impl Calls for Stand {
         // SAFETY: as above.
         unsafe { c::oracle_tick_release(source) }
     }
+    /* The reference the C does not take (#7708): not in the call log, and
+     * given to a dying source too, whose name the C logs. The unit tests
+     * cover both. */
+    unsafe fn hold(source: *mut c_void) -> *mut c_void {
+        source
+    }
+    unsafe fn unhold(_source: *mut c_void) {}
     unsafe fn get_name(source: *const c_void) -> *const c_char {
         // SAFETY: as above.
         unsafe { c::oracle_tick_get_name(source) }
@@ -154,6 +174,14 @@ impl World {
             }
             Self(w)
         }
+    }
+
+    /// The core's `total_buffering_ticks`, from the state dump.
+    fn total_buffering_ticks(&self) -> u32 {
+        let state = self.state();
+        let (_, rest) = state.rsplit_once(" total ").unwrap();
+        let hex = rest.split(' ').next().unwrap();
+        u32::from_str_radix(hex.trim_start_matches("0x"), 16).unwrap()
     }
 
     fn state(&self) -> String {
@@ -372,11 +400,11 @@ fn stamp() -> impl Strategy<Value = u64> {
     prop_oneof![
         Just(0),
         Just(START),
-        Just(START - 1),
         Just(START + 1),
         (1u64..6).prop_map(|k| START - k * TICK),
-        (1u64..TICK).prop_map(|d| START - d),
-        (1u64..TICK).prop_map(|d| START + d),
+        // not less than one sample before a tick (#7896)
+        (SAMPLE..TICK).prop_map(|d| START - d),
+        (1u64..TICK - SAMPLE).prop_map(|d| START + d),
         Just(START + TICK),
     ]
 }
@@ -500,6 +528,94 @@ proptest! {
     #[test]
     fn any_world_matches_the_c((spec, steps) in world()) {
         check(&spec, &steps);
+    }
+}
+
+/// One root input per start, with enough audio for `ticks` ticks.
+fn early_inputs(starts: &[u64], ticks: u32) -> Spec {
+    let sources = starts
+        .iter()
+        .map(|&audio_ts| {
+            let init = SourceInit {
+                audio_ts,
+                frames: 1024 * ticks,
+                ..input()
+            };
+            src(init, &[])
+        })
+        .collect();
+    let all: Vec<c_int> = (0..).take(starts.len()).collect();
+    let mut s = spec(sources);
+    s.views = vec![(0..).zip(all.iter().copied()).collect()];
+    s.mixes = vec![(0, true)];
+    s.audio_list = all;
+    s
+}
+
+/// The buffering ticks each side adds in `ticks` ticks: `(rust, c)`.
+fn buffering_added(spec: &Spec, ticks: u64) -> (u32, u32) {
+    let _guard = LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let rust = World::new(spec);
+    let other = World::new(spec);
+    for i in 0..ticks {
+        let start = START + i * TICK;
+        // SAFETY: as in `check`.
+        unsafe {
+            let mixes = c::oracle_tick_clear_mixes(rust.0).cast::<audio_output_data>();
+            let out_ts = c::oracle_tick_out_ts(rust.0);
+            c::oracle_tick_use(rust.0);
+            rs::audio_callback_with::<Stand>(start, start + TICK, out_ts, 0x3f, mixes);
+            let mut c_ts = 0;
+            c::oracle_tick_run_c(other.0, start, start + TICK, 0x3f, &raw mut c_ts);
+        }
+    }
+    (rust.total_buffering_ticks(), other.total_buffering_ticks())
+}
+
+/// #7896: a source that starts less than one sample before the tick, or a
+/// whole number of ticks earlier than that, gets the ticks its start needs,
+/// once. The C adds one more on each tick, up to the maximum.
+#[test]
+fn a_sub_sample_start_buffers_once() {
+    for whole in 0..4u32 {
+        // Not up to the last ns: this world's tick grid is rounded down.
+        for early in [2, 100, 10_000, SAMPLE - 34] {
+            let ticks = u64::from(whole) * 64_000_000 / 3;
+            let s = early_inputs(&[START - ticks - early], 60);
+            assert_eq!(
+                buffering_added(&s, 55),
+                (whole, 45),
+                "{whole} ticks and {early} ns early"
+            );
+        }
+    }
+}
+
+/// A start before (positive) or after the first tick, not less than one
+/// sample before any tick.
+fn start_outside_the_window() -> impl Strategy<Value = u64> {
+    (0u64..8, SAMPLE..TICK - 100, any::<bool>()).prop_map(|(ticks, d, early)| {
+        if early {
+            START - ticks * TICK - d
+        } else {
+            START + ticks * TICK + (TICK - d)
+        }
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(obs_c_oracle::parity::cases(32)))]
+
+    /// #7896: outside the window the whole tick is still the C's, over 60
+    /// ticks: the ticks added, the log, the input left and the mixes.
+    #[test]
+    fn any_start_outside_the_sub_sample_window_buffers_like_the_c(
+        starts in prop::collection::vec(start_outside_the_window(), 1..4),
+    ) {
+        let all: Vec<c_int> = (0..).take(starts.len()).collect();
+        check(&early_inputs(&starts, 10), &steady(60, &all));
     }
 }
 

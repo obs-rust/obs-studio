@@ -1448,6 +1448,15 @@ area.
   the other on the UI thread, and every request gets its answer. *All*,
   pending merge. Issue
   [#6495](https://github.com/obs-rust/obs-studio/issues/6495).
+- OBS no longer hangs or crashes on quit while a client is still changing the
+  profile through obs-websocket (`SetVideoSettings`). The profile was freed
+  with the main window, before the plugins had stopped. *All*, pending merge.
+  Issue [#7879](https://github.com/obs-rust/obs-studio/issues/7879).
+- OBS no longer hangs or crashes when the profile is switched while a client
+  is still changing the old one through obs-websocket (`SetVideoSettings`).
+  The old profile was freed at the switch; OBS now keeps the 64 profiles that
+  were replaced last. *All*, pending merge.
+  Issue [#7901](https://github.com/obs-rust/obs-studio/issues/7901).
 
 ### Video capture
 
@@ -1996,6 +2005,11 @@ area.
   silent for about the stall's length (up to about a second), and other
   sources keep their latency. *All*, pending merge. Issue
   [#2335](https://github.com/obs-rust/obs-studio/issues/2335).
+- An audio source that starts less than one sample (about 0.02 ms) before
+  the audio mixer's next step no longer raises the audio buffering of every
+  source to the maximum. By chance, the program sound could end up 960 ms
+  late until OBS was restarted. *All*, pending merge. Issue
+  [#7896](https://github.com/obs-rust/obs-studio/issues/7896).
 - A source set to "Monitor Only" before 33.0 no longer plays into the
   stream and recordings after the upgrade: it loads with monitoring on and
   muted, the 33.0 form of monitor-only. Sources saved by 33.0 are
@@ -2556,6 +2570,9 @@ area.
   reference to an active output, such as the replay buffer: outputs still
   running at exit stop while video and audio still run. *All*, pending
   merge. Issue [#7577](https://github.com/obs-rust/obs-studio/issues/7577).
+- A Hybrid MP4 or MOV recording could lose its last video frame or last
+  audio packet, for example when it was stopped right after a keyframe. *All*,
+  pending merge. Issue [#7883](https://github.com/obs-rust/obs-studio/issues/7883).
 
 ### Sources and filters
 
@@ -2821,6 +2838,10 @@ area.
   can make OBS draw the removed filter once more, which could reach a freed
   filter. *All*, pending merge. Issue
   [#7746](https://github.com/obs-rust/obs-studio/issues/7746).
+- Removing an audio source while its late audio makes OBS add audio
+  buffering no longer can crash OBS: the audio thread keeps the source until
+  it has logged its name. *All*, pending merge. Issue
+  [#7708](https://github.com/obs-rust/obs-studio/issues/7708).
 
 - Display Capture can follow the same monitor after a dock or output change
   during a session when its EDID manufacturer, product and serial identify
@@ -2953,12 +2974,16 @@ area.
   merge. Issue
   [#7427](https://github.com/obs-rust/obs-studio/issues/7427), upstream
   [obsproject/obs-studio#14343](https://github.com/obsproject/obs-studio/issues/14343).
-- A Media Source no longer leaks a packet when a seek, or the loop back to
-  the start, meets one that is only half decoded. *All*, pending merge.
-  Issue [#7691](https://github.com/obs-rust/obs-studio/issues/7691).
+- Hardware decoding of a Media Source skips a frame that cannot be copied to
+  memory instead of ending the stream, and tries software once when the
+  hardware decoder fails to open. *All*, pending merge. Issue
+  [#7779](https://github.com/obs-rust/obs-studio/issues/7779).
 - With OpenGL, the SDR on HDR filter could be added, but did nothing and had
   no settings. *Linux, macOS*, pending merge. Issue
   [#7815](https://github.com/obs-rust/obs-studio/issues/7815).
+- A Media Source no longer leaks a packet when a seek, or the loop back to
+  the start, meets one that is only half decoded. *All*, pending merge.
+  Issue [#7691](https://github.com/obs-rust/obs-studio/issues/7691).
 
 ### Scenes and UI
 
@@ -3361,6 +3386,10 @@ area.
   frees the scene item while the audio mix is still reading it, which could
   crash OBS. *All*, pending merge. Issue
   [#7764](https://github.com/obs-rust/obs-studio/issues/7764).
+- Pressing F2 in a source's Filters window while its filter list is empty no
+  longer crashes OBS. *All*, pending merge. Issue
+  [#7893](https://github.com/obs-rust/obs-studio/issues/7893)
+  (obsproject/obs-studio#14379).
 
 ### Scripting
 
@@ -4375,3 +4404,6 @@ area.
 - **Showing, hiding or duplicating a scene item no longer races a transition change.** When a script, a hotkey or an obs-websocket client showed or hid a scene item, or duplicated its scene, while another thread replaced or removed that item's show or hide transition, OBS could free the transition while it was still starting or being copied, and crash. The transition is now held for as long as it is used. (#7783)
 
 - **Removing a scene while something else uses it no longer crashes.** When a scene of an extra canvas was removed or destroyed on one thread while another renamed it, asked for its size or closed the canvas, OBS could crash or keep a removed scene in the canvas's list. Upstream OBS has the same problem. *All platforms*, pending merge. Issues [#7742](https://github.com/obs-rust/obs-studio/issues/7742), [#7743](https://github.com/obs-rust/obs-studio/issues/7743), [#7744](https://github.com/obs-rust/obs-studio/issues/7744).
+- **A silent desktop portal no longer delays the start by 25 s for the sleep inhibitor.** When the xdg-desktop-portal owned its name but did not answer (for example on a heavily loaded host), OBS waited 25 s before the main window appeared, just to find the portal's sleep inhibitor. It now waits at most 0.5 s, uses the session inhibitors instead, and logs which call got no answer. *Linux, FreeBSD*, pending merge. Issue [#7791](https://github.com/obs-rust/obs-studio/issues/7791).
+- **A silent desktop portal no longer delays the start by 25 s for the sleep inhibitor.** When the xdg-desktop-portal owned its name but did not answer (for example on a heavily loaded host), OBS waited 25 s before the main window appeared, just to find the portal's sleep inhibitor. It now waits at most 0.5 s and logs which call got no answer. Outside a Flatpak it then uses the session inhibitors; in a Flatpak, where only the portal may inhibit, it keeps the portal, so one that starts late still prevents sleep. *Linux, FreeBSD*, pending merge. Issue [#7791](https://github.com/obs-rust/obs-studio/issues/7791).
+- **Audio monitoring no longer falls silent for good after another source stopped being monitored.** When the only monitored source was removed at the moment another one started monitoring, OBS could lose the part that opens a broken monitoring stream again, so the new source stayed silent after the sound server ended its stream or its sound device was unplugged. *Linux, FreeBSD*, pending merge. Issue [#7905](https://github.com/obs-rust/obs-studio/issues/7905).

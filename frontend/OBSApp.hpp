@@ -20,6 +20,7 @@
 #include <utility/AppIdentity.hpp>
 #include <utility/NativeEventFilter.hpp>
 #include <utility/OBSTheme.hpp>
+#include <utility/ReplacedConfigs.hpp>
 #include <utility/ThumbnailManager.hpp>
 #include <widgets/OBSMainWindow.hpp>
 
@@ -41,6 +42,7 @@
 #include <deque>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 typedef std::function<void()> VoidFunc;
@@ -80,6 +82,8 @@ private:
 
 	ConfigFile appConfig;
 	ConfigFile userConfig;
+	/* Freed with this object, after obs_shutdown(). */
+	ReplacedConfigs replacedProfileConfigs;
 	TextLookup textLookup;
 	QPointer<OBSMainWindow> mainWindow;
 	profiler_name_store_t *profilerNameStore = nullptr;
@@ -152,6 +156,7 @@ public:
 
 	inline config_t *GetAppConfig() const { return appConfig; }
 	inline config_t *GetUserConfig() const { return userConfig; }
+	ReplacedConfigs &ReplacedProfileConfigs() { return replacedProfileConfigs; }
 	std::filesystem::path userConfigLocation;
 	std::filesystem::path userScenesLocation;
 	std::filesystem::path userProfilesLocation;

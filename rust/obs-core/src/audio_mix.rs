@@ -26,6 +26,10 @@
 //! - a delay below one sample still counts as buffering: [`buffering_add`]
 //!   returns an added step with 0 ticks and 0 ms, which `obs-audio.c` logs.
 //!
+//! Intentional difference from C (#7896): audio that starts less than one
+//! sample before the window is on time ([`sub_sample_early`]). The C mixes
+//! none of it.
+//!
 //! Intentional differences from C, all where C has undefined behaviour and
 //! libobs never gets there:
 //! - audio after frame [`AUDIO_OUTPUT_FRAMES`] of a window longer than one
@@ -173,10 +177,28 @@ pub fn time_to_frames(sample_rate: usize, t: u64) -> usize {
     ns_to_frames(sample_rate, t) as usize
 }
 
+/// Whether `audio_ts` is less than one sample before `start`: too little for
+/// [`buffering_add`] to add a tick for, so the source is on time.
+///
+/// Intentional difference from C (#7896): the C allows 1 ns when it discards
+/// the tick and nothing when it mixes it. Such a source was neither mixed nor
+/// discarded, so it was a whole tick behind on the next tick, which added one
+/// more tick of buffering, on every tick up to the maximum.
+#[must_use]
+pub fn sub_sample_early(audio_ts: u64, start: u64, sample_rate: usize) -> bool {
+    audio_ts != 0
+        && sample_rate != 0
+        && audio_ts < start
+        && time_to_frames(sample_rate, start.wrapping_sub(audio_ts)) == 0
+}
+
 /// The frame of the tick `ts` that audio starting at `audio_ts` goes to,
-/// or `None` when it adds nothing: before the window, at or after its end,
-/// or on frame [`AUDIO_OUTPUT_FRAMES`] or later.
+/// or `None` when it adds nothing: a sample or more before the window, at or
+/// after its end, or on frame [`AUDIO_OUTPUT_FRAMES`] or later.
 pub fn mix_start(audio_ts: u64, ts: TsInfo, sample_rate: usize) -> Option<usize> {
+    if sub_sample_early(audio_ts, ts.start, sample_rate) {
+        return Some(0);
+    }
     if audio_ts < ts.start || ts.end <= audio_ts {
         return None;
     }

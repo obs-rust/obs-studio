@@ -269,7 +269,14 @@ private:
 
 	QScopedPointer<QThread> logUploadThread;
 
-	ConfigFile activeConfiguration;
+	/* obs_frontend_get_profile_config() hands plugins the bare pointer, and
+	 * they run until obs_shutdown(), after this window is gone: a request
+	 * thread of obs-websocket then locked a freed config, and OBS hung or
+	 * crashed on quit (#7879). The application frees it after them. */
+	struct ProfileConfig : ConfigFile {
+		~ProfileConfig() { App()->ReplacedProfileConfigs().Keep(std::move(*this)); }
+	};
+	ProfileConfig activeConfiguration;
 
 	QScopedPointer<QThread> patronJsonThread;
 	std::string patronJson;

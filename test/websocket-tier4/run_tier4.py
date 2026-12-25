@@ -1283,6 +1283,51 @@ def obs_pids(server):
     return pids
 
 
+def install_gdb():
+    """The CI runner image has no gdb: get it once a run hangs, not before."""
+    limit = ["sudo", "-n", "timeout", "-k", "5", "90", "apt-get"]
+    if not os.environ.get("GITHUB_ACTIONS") or not shutil.which("sudo"):
+        return
+    for args in (["update", "-qq"], ["install", "-y", "-qq", "--no-install-recommends", "gdb"]):
+        subprocess.run([*limit, *args], stdout=subprocess.DEVNULL, check=False)
+
+
+def thread_stacks(pid):
+    """The stacks of all threads of a process that hangs, as text.
+
+    gdb needs sudo to attach to a process that is not its child under
+    ptrace_scope=1. `timeout` runs below sudo: a limit on sudo would leave the
+    root gdb alive, and OBS stopped (as in rust/tools/sanitize/sanitize.py).
+    """
+    if not shutil.which("gdb"):
+        install_gdb()
+    if not shutil.which("gdb"):
+        return "gdb is not installed: no stacks\n"
+    gdb = ["timeout", "-k", "5", "90", "gdb", "-batch", "-ex", "set pagination off",
+           "-ex", "info threads", "-ex", "thread apply all bt 64", "-p", str(pid)]
+    out = ""
+    for command in ([["sudo", "-n", *gdb]] if shutil.which("sudo") else []) + [gdb]:
+        run = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, check=False)
+        out = run.stdout.decode(errors="replace")
+        # 124 and 137 are the limit: keep what gdb wrote, a second one is as slow.
+        if run.returncode in (0, 124, 137):
+            break
+    return out
+
+
+def pids_left_after_sigterm(server):
+    """obs_pids() after the time OBS had to quit. What is left hangs, and the
+    phase kills it next: print where it waits while it still exists (#7879)."""
+    pids = obs_pids(server)
+    for pid in pids:
+        print(f"--- stacks of obs {pid}, still running after SIGTERM ---", flush=True)
+        print(thread_stacks(pid) + "--- end stacks ---", flush=True)
+    if pids:
+        server.dump_log(60)
+    return pids
+
+
 def test_one_libsrt_mapped(server):
     """One libsrt in the OBS process. obs-ffmpeg's SRT output links libsrt,
     and FFmpeg's libavformat (srt:// Media Sources) links it too. If they
@@ -1394,7 +1439,7 @@ async def test_sigterm_while_recording(server, rec_dir):
     deadline = time.time() + 30
     while time.time() < deadline and obs_pids(server):
         time.sleep(0.2)
-    left = obs_pids(server)
+    left = pids_left_after_sigterm(server)
     check("sigterm:OBS quits on SIGTERM while recording", active and not left,
           f"recording active={active}; still running 30 s after SIGTERM "
           f"(the exit confirmation dialog is open)" if left else "")
@@ -1427,7 +1472,7 @@ def test_sigterm_during_startup_dialog(server):
     deadline = time.time() + 30
     while time.time() < deadline and obs_pids(server):
         time.sleep(0.2)
-    left = obs_pids(server)
+    left = pids_left_after_sigterm(server)
     time.sleep(1)
     with open(server.log, errors="replace") as f:
         log = f.read()
@@ -1669,7 +1714,7 @@ async def test_srt_listener_quit_while_waiting(server):
     deadline = time.time() + 30
     while time.time() < deadline and obs_pids(server):
         time.sleep(0.2)
-    left = obs_pids(server)
+    left = pids_left_after_sigterm(server)
     time.sleep(1)
     with open(server.log, errors="replace") as f:
         log = f.read()
@@ -2610,7 +2655,7 @@ async def test_quit_during_video_resets(server):
         except websockets.ConnectionClosed:
             await asyncio.sleep(0.2)
     print(f"  {sent} requests sent", flush=True)
-    left = obs_pids(server)
+    left = pids_left_after_sigterm(server)
     await c.close_conn()
     await asyncio.sleep(1)
     with open(server.log, errors="replace") as f:

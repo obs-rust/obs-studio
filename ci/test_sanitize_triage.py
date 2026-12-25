@@ -25,6 +25,12 @@ A ported Rust function in libobs.so has no source line in an ASan stack, only
 its module (`libobs/libobs.so.30+0x...`). It is still OBS's first frame: a
 driver allocation under it (`<unknown module>` frames only) is external, as it
 is under gs_create (#6025).
+
+A test that a sanitizer killed, or that ended before cmocka was done, is a
+finding although its exit code is 0 (#7904).
+
+A non-zero exit of the app launch is a finding, unless it only repeats a
+report of the sanitizer (#7910).
 """
 
 import contextlib
@@ -71,12 +77,44 @@ Indirect leak of 56 byte(s) in 1 object(s) allocated from:
     #5 0x57103e5e6e8b in ffmpeg_source_activate /build/plugins/obs-ffmpeg/obs-ffmpeg-source.c.h:674
 
 """
+# The same driver leak in the app launch, which loads libobs from the rundir
+# (asan.73051 of the nightly of 2026-12-24, shortened).
+LAUNCH_DRIVER_LEAK = """\
+Direct leak of 128 byte(s) in 1 object(s) allocated from:
+    #0 0x7f0fec928e9f in realloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:81
+    #1 0x7b0fc2eae666  (<unknown module>)
+    #2 0x7b0fc2eaeb46  (<unknown module>)
+    #3 0x7f0fe60b15bb in __pthread_once_slow nptl/pthread_once.c:116
+    #4 0x7f0fe60b1638 in ___pthread_once nptl/pthread_once.c:143
+    #5 0x7b0fc31ef316  (<unknown module>)
+    #17 0x7f0fe83b264f in _RINvNtCslekHqWq2DU5_12obs_graphics7context6createNtNtNtB4_3ffi7context4LiveEB4_ (/home/runner/work/obs-studio/obs-studio/.sanitize/build-asan/rundir/RelWithDebInfo/lib/libobs.so.30+0x3b264f)
+    #19 0x7f0fe834e59f in obs_init_graphics (/home/runner/work/obs-studio/obs-studio/.sanitize/build-asan/rundir/RelWithDebInfo/lib/libobs.so.30+0x34e59f)
+    #22 0x55bfacc74b15 in AttemptToResetVideo /home/runner/work/obs-studio/obs-studio/frontend/widgets/OBSBasic.cpp.hpp:1411
+
+"""
+LAUNCH_RUST_LEAK = """\
+Direct leak of 32 byte(s) in 1 object(s) allocated from:
+    #0 0x7f0fec929ddf in malloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:67
+    #1 0x7f0fe834e59f in obs_init_graphics (/home/runner/work/obs-studio/obs-studio/.sanitize/build-asan/rundir/RelWithDebInfo/lib/libobs.so.30+0x34e59f)
+    #2 0x55bfacc74b15 in AttemptToResetVideo /home/runner/work/obs-studio/obs-studio/frontend/widgets/OBSBasic.cpp.hpp:1411
+
+"""
+UBSAN_ERROR = "/home/runner/work/obs-studio/obs-studio/libobs/obs-canvas.c.h:330:5: runtime error: signed integer overflow\n"
+# The *_OPTIONS of sanitize.py each name a log_path that ends in the kind.
+SANITIZER_LOGS = ("asan", "ubsan", "tsan")
 # A real leak whose allocator sits under a Rust frame in libobs.so.
 RUST_OBS_LEAK = """\
 Direct leak of 32 byte(s) in 1 object(s) allocated from:
     #0 0x784546d29bdf in malloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:67
     #1 0x7845463df163 in _RNvNtCsl2CA9roJFVj_10obs_source5frame9new_frame (/build/.sanitize/build-asan/libobs/libobs.so.30+0x3df163)
     #2 0x57103e5e6e8b in ffmpeg_source_activate /build/plugins/obs-ffmpeg/obs-ffmpeg-source.c.h:674
+
+"""
+ASAN_ERROR = """\
+=================================================================
+==1==ERROR: AddressSanitizer: heap-use-after-free on address 0x7bf1a8de0011 at pc 0x55d1 bp 0x7ffd sp 0x7ffd
+READ of size 1 at 0x7bf1a8de0011 thread T0
+    #0 0x55d1c1b2a1f4 in obs_canvas_insert_source /home/runner/work/obs-studio/obs-studio/libobs/obs-canvas.c.h:330
 
 """
 HEADER = "=================================================================\n==1==ERROR: LeakSanitizer: detected memory leaks\n\n"
@@ -156,13 +194,49 @@ SUMMARY: ThreadSanitizer: data race test/cmocka/test_source_muted_volume.c:182 i
 """
 
 
-def triage_run(*leaks, tool="asan", text=None, test="test_x", summary=None):
+# ThreadSanitizer ending a process by one of its own checks, exit code 0: the
+# end-capture thread overlap of #7705 (#7904). Shortened, with the CI checkout path.
+TSAN_CRASH = """\
+ThreadSanitizer: CHECK failed: sanitizer_thread_registry.cpp:186 "((live_.try_emplace(user_id, tid).second)) != (0)" (0x0, 0x0) (tid=408665)
+    #0 __tsan::CheckUnwind() ../../../../src/libsanitizer/tsan/tsan_rtl.cpp:696 (libtsan.so.2+0xaeb9a) (BuildId: 2166df8c8dbf4187aab26ede687581333ee4fcec)
+    #1 __sanitizer::CheckFailed(char const*, int, char const*, unsigned long long, unsigned long long) ../../../../src/libsanitizer/sanitizer_common/sanitizer_termination.cpp:86 (libtsan.so.2+0xee350) (BuildId: 2166df8c8dbf4187aab26ede687581333ee4fcec)
+    #5 pthread_create ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1117 (libtsan.so.2+0x5cc52) (BuildId: 2166df8c8dbf4187aab26ede687581333ee4fcec)
+    #6 obs_output_end_data_capture_entry_create_end_thread /home/runner/work/obs-studio/obs-studio/libobs/obs-output-end-data-capture-fields.c.h:162 (libobs.so.30+0x478740) (BuildId: 9e10a2a913ed8814c97183b7210c3de1211277af)
+
+"""
+# The same without a stack, as the deadlock detector's checks print it.
+TSAN_CRASH_NO_STACK = """\
+ThreadSanitizer: CHECK failed: sanitizer_deadlock_detector1.cpp:166 "((!dd.isHeld(&lt->dd, m->id))) != (0)" (0x0, 0x0) (tid=2867161)
+"""
+# The log of test_ws_batch_order in the nightly of 2026-12-24 (run 51603100553).
+CMOCKA_CUT_OFF = """\
+[==========] tests: Running 5 test(s).
+[ RUN      ] test_parallel_slow_first
+[       OK ] test_parallel_slow_first
+[ RUN      ] test_parallel_reverse_finish
+"""
+CMOCKA_DONE = """\
+[==========] tests: Running 1 test(s).
+[ RUN      ] test_one
+[       OK ] test_one
+[==========] tests: 1 test(s) run.
+[  PASSED  ] 1 test(s).
+"""
+
+
+def triage_run(*leaks, tool="asan", text=None, test="test_x", summary=None, log=None, app=None, app_exit=None):
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / tool
         (out / "tests").mkdir(parents=True)
         (out / "tests" / "summary.txt").write_text(summary if summary is not None else f"{test} exit=0\n")
         if leaks or text is not None:
             (out / "tests" / f"{test}.{tool}.1").write_text(text if text is not None else HEADER + "".join(leaks))
+        if log is not None:
+            (out / "tests" / f"{test}.log").write_text(log)
+        if app is not None:
+            (out / ("app.vg.log" if tool == "valgrind" else f"{tool}.1")).write_text(app)
+        if app_exit is not None:
+            (out / "app-exit.txt").write_text(app_exit + "\n")
         return subprocess.run(
             ["uv", "run", "--no-project", str(TRIAGE), str(out), "--fail-on-findings"],
             capture_output=True, text=True,
@@ -189,7 +263,7 @@ def load_triage():
     return module
 
 
-def triage_with(known, *leaks, tool="asan", test="test_x", summary=None):
+def triage_with(known, *leaks, tool="asan", test="test_x", summary=None, text=None):
     """triage() in this process, with `known` added to the module's KNOWN."""
     module = load_triage()
     module.KNOWN = {**module.KNOWN, **known}
@@ -197,8 +271,8 @@ def triage_with(known, *leaks, tool="asan", test="test_x", summary=None):
         out = Path(tmp) / tool
         (out / "tests").mkdir(parents=True)
         (out / "tests" / "summary.txt").write_text(summary if summary is not None else f"{test} exit=0\n")
-        if leaks:
-            (out / "tests" / f"{test}.{tool}.1").write_text(HEADER + "".join(leaks))
+        if leaks or text is not None:
+            (out / "tests" / f"{test}.{tool}.1").write_text(text if text is not None else HEADER + "".join(leaks))
         stdout = io.StringIO()
         code = 0
         with mock.patch.object(sys, "argv", ["triage.py", str(out), "--fail-on-findings"]), \
@@ -274,6 +348,160 @@ class LeakTriageTest(unittest.TestCase):
         code, md = triage(RUST_DRIVER_LEAK, RUST_OBS_LEAK)
         self.assertEqual(code, 1, md)
         self.assertIn("Sanitizer reports in unit tests", md)
+
+
+class DiedTest(unittest.TestCase):
+    """TSan runs with exitcode=0 (#3701), and it also exits 0 when one of its
+    own checks fails. Such a test counted as clean (#7904)."""
+
+    def assert_one_finding(self, run, *messages):
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("0/1 clean", run.stdout)
+        self.assertIn(": 1 finding::", run.stderr)
+        for message in messages:
+            self.assertIn(message, run.stderr)
+
+    def test_a_tsan_crash_counts(self):
+        self.assert_one_finding(
+            triage_run(tool="tsan", text=TSAN_CRASH),
+            "test_x: killed by ThreadSanitizer (CHECK failed: sanitizer_thread_registry.cpp:186)",
+            "libobs/obs-output-end-data-capture-fields.c.h:162",
+        )
+
+    def test_a_crash_without_a_stack_counts(self):
+        """It follows an external race, which stays external."""
+        run = triage_run(tool="tsan", text=GLIB_RACE + TSAN_CRASH_NO_STACK)
+        self.assert_one_finding(run, "CHECK failed: sanitizer_deadlock_detector1.cpp:166")
+        self.assertIn("External", run.stdout)
+
+    def test_a_crash_right_after_a_race_counts(self):
+        """No separator line between the two."""
+        race = GLIB_RACE.rstrip("\n").removesuffix("=" * 18)
+        self.assert_one_finding(triage_run(tool="tsan", text=race + TSAN_CRASH), "killed by ThreadSanitizer")
+
+    def test_a_known_entry_does_not_hide_a_crash(self):
+        known = {("tsan", "test_x"): ("bug", "a synthetic race (#1)")}
+        code, md = triage_with(known, tool="tsan", text=TSAN_CRASH)
+        self.assertEqual(code, 1, md)
+        self.assertIn("killed by ThreadSanitizer", md)
+
+    def test_an_app_crash_counts(self):
+        run = triage_run(tool="tsan", app=TSAN_CRASH)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("app launch: killed by ThreadSanitizer", run.stderr)
+
+    def test_a_test_that_ends_before_cmocka_is_done_counts(self):
+        self.assert_one_finding(
+            triage_run(tool="tsan", log=CMOCKA_CUT_OFF),
+            "test_x ended with exit code 0 before cmocka was done, in test_parallel_reverse_finish",
+        )
+
+    def test_a_crash_that_cut_cmocka_off_counts_once(self):
+        self.assert_one_finding(triage_run(tool="tsan", text=TSAN_CRASH, log=CMOCKA_CUT_OFF), "killed by ThreadSanitizer")
+
+    def test_a_finished_test_is_clean(self):
+        for log in (CMOCKA_DONE, CMOCKA_DONE * 2, "test_gpu_status_dialog: ok\n", ""):
+            with self.subTest(log=log):
+                run = triage_run(tool="tsan", log=log)
+                self.assertEqual(run.returncode, 0, run.stdout)
+                self.assertIn("1/1 clean", run.stdout)
+
+    def test_a_death_by_signal_names_the_signal(self):
+        """subprocess gives -11; xvfb-run and shells give 128 + 11."""
+        for code in ("-11", "139"):
+            with self.subTest(code=code):
+                run = triage_run(tool="tsan", summary=f"test_x exit={code}\n", log=CMOCKA_CUT_OFF)
+                self.assert_one_finding(run, f"test_x killed by SIGSEGV (exit {code})")
+
+    def test_other_exits_read_as_before(self):
+        for code in ("1", "124", "255"):
+            with self.subTest(code=code):
+                self.assert_one_finding(triage_run(tool="tsan", summary=f"test_x exit={code}\n"), f"test_x exited {code}")
+
+
+class AppLaunchExitTest(unittest.TestCase):
+    """A launch that failed without a sanitizer report had no finding (#7910)."""
+
+    def assert_findings(self, run, count, *messages):
+        self.assertEqual(run.returncode, 1 if count else 0, run.stdout)
+        if count:
+            self.assertIn(f": {count} finding{'s' if count > 1 else ''}::", run.stderr)
+        for message in messages:
+            self.assertIn(message, run.stderr)
+
+    def test_a_failed_launch_counts(self):
+        for tool in ("asan", "tsan", "valgrind"):
+            for line, text in (
+                ("app exit=1 (exited)", "app launch exited 1"),
+                ("app exit=139 (exited)", "app launch killed by SIGSEGV (exit 139)"),
+                ("app exit=-6 (closed)", "app launch killed by SIGABRT (exit -6)"),
+            ):
+                with self.subTest(tool=tool, line=line):
+                    self.assert_findings(triage_run(tool=tool, app_exit=line), 1, text)
+
+    def test_a_clean_launch_or_none_is_clean(self):
+        for line in ("app exit=0 (exited)", None):
+            with self.subTest(line=line):
+                self.assert_findings(triage_run(app_exit=line), 0)
+
+    def test_a_hang_counts_once(self):
+        run = triage_run(app_exit="app exit=-9 (killed)")
+        self.assert_findings(run, 1, "app launch hung (killed)")
+
+    def test_an_exit_code_that_repeats_a_report_counts_once(self):
+        """ASan exits 1 after a memory error, valgrind has its own code."""
+        self.assert_findings(triage_run(app=ASAN_ERROR, app_exit="app exit=1 (exited)"), 1, "heap-use-after-free")
+        self.assert_findings(triage_run(tool="valgrind", app=VG_STRMEM_FROM_OBS, app_exit="app exit=99 (exited)"), 1)
+        self.assert_findings(triage_run(tool="tsan", app=TSAN_CRASH, app_exit="app exit=66 (exited)"), 1)
+
+    def test_a_leak_does_not_explain_an_exit_code(self):
+        """With halt_on_error=0 a leak report leaves the exit code at 0, so a
+        harmless one must not hide a failed launch."""
+        self.assert_findings(triage_run(app=HEADER + DRIVER_LEAK, app_exit="app exit=0 (exited)"), 0)
+        self.assert_findings(triage_run(app=HEADER + DRIVER_LEAK, app_exit="app exit=1 (exited)"), 1, "app launch exited 1")
+        self.assert_findings(triage_run(app=HEADER + OBS_LEAK, app_exit="app exit=1 (exited)"), 2, "app launch exited 1")
+
+    def test_an_external_valgrind_error_stays_uncounted(self):
+        run = triage_run(tool="valgrind", app=VG_STRMEM, app_exit="app exit=99 (exited)")
+        self.assert_findings(run, 0)
+
+    def test_a_signal_or_a_tsan_exit_is_not_a_report(self):
+        """TSan runs with exitcode=0, so its races do not set an exit code. The
+        race here has GLib on one side: not counted for the launch."""
+        self.assert_findings(
+            triage_run(app=HEADER + DRIVER_LEAK, app_exit="app exit=139 (exited)"), 1, "killed by SIGSEGV"
+        )
+        self.assert_findings(triage_run(tool="tsan", app=OBS_RACE, app_exit="app exit=1 (exited)"), 1, "app launch exited 1")
+
+
+class AppLaunchLogTest(unittest.TestCase):
+    """The triage read ubsan.<pid> of the launch, but not asan.<pid> (#7911)."""
+
+    def test_a_leak_in_the_app_launch_counts(self):
+        run = triage_run(app=HEADER + OBS_LEAK)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("libobs/obs-canvas.c.h:330", run.stderr)
+
+    def test_the_driver_leak_of_the_launch_is_external(self):
+        run = triage_run(app=HEADER + LAUNCH_DRIVER_LEAK)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertIn("External", run.stdout)
+
+    def test_an_obs_leak_in_an_installed_library_counts(self):
+        """The path of the module alone must not make a leak external."""
+        run = triage_run(app=HEADER + LAUNCH_RUST_LEAK)
+        self.assertEqual(run.returncode, 1, run.stdout)
+
+    def test_every_sanitizer_log_of_the_launch_is_read(self):
+        reports = {"asan": HEADER + OBS_LEAK, "ubsan": UBSAN_ERROR, "tsan": TSAN_CRASH}
+        for kind in SANITIZER_LOGS:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / ("tsan" if kind == "tsan" else "asan")
+                out.mkdir()
+                (out / f"{kind}.73051").write_text(reports[kind])
+                command = ["uv", "run", "--no-project", str(TRIAGE), str(out), "--fail-on-findings"]
+                run = subprocess.run(command, capture_output=True, text=True)
+                self.assertEqual(run.returncode, 1, run.stdout)
 
 
 class RaceTriageTest(unittest.TestCase):
