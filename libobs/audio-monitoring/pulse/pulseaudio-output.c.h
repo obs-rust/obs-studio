@@ -500,10 +500,40 @@ static inline void audio_monitor_free(struct audio_monitor *monitor)
 	pulse_out_free_device(monitor);
 }
 
+/* No sink event reaches a monitor that is not listed yet, and the server opens
+ * a stream for a missing sink on the default one without a word. So a monitor
+ * that is listed now looks once whether the sink still has the index it was
+ * opened for, and a fallback whether the chosen sink is back
+ * (obs-rust/obs-studio#7931).
+ *
+ * Without the monitors' lock, since the server may not answer: until the lock
+ * is taken again and the opening is found on the list, the monitor may be
+ * reset or gone. */
+static void reopen_if_sink_changed(struct audio_monitor *monitor, long opening, char *device, uint32_t opened_for)
+{
+	uint32_t index;
+	bool changed = pulse_out_find_sink(device, &index) && index != opened_for;
+	pulse_out_free_string(device);
+	if (!changed)
+		return;
+
+	pulse_out_monitors_lock();
+	for (size_t i = 0; i < pulse_out_monitor_count(); i++) {
+		if (pulse_out_monitor_at(i) == monitor && pulse_out_opening(monitor) == opening) {
+			audio_monitor_reset(monitor);
+			break;
+		}
+	}
+	pulse_out_monitors_unlock();
+}
+
 struct audio_monitor *audio_monitor_create(obs_source_t *source)
 {
 	struct audio_monitor *monitor = pulse_out_zero_monitor();
 	struct audio_monitor *out;
+	char *device = NULL;
+	uint32_t opened_for = PA_INVALID_INDEX;
+	long opening;
 
 	if (!audio_monitor_init(monitor, source))
 		goto fail;
@@ -515,11 +545,22 @@ struct audio_monitor *audio_monitor_create(obs_source_t *source)
 	pulse_out_register_monitor(out);
 	/* The last monitor may have left with the queue since the stream was
 	 * opened (obs-rust/obs-studio#7905). */
-	if (!pulse_out_ignore(out))
+	if (!pulse_out_ignore(out)) {
 		sink_events_create_queue();
+		/* Before the lock is released: a reset adds the callback too. */
+		audio_monitor_init_final(out);
+		if (pulse_out_fallback(out)) {
+			device = pulse_out_strdup(pulse_out_monitoring_device_id());
+		} else {
+			device = pulse_out_strdup(pulse_out_device(out));
+			opened_for = pulse_out_sink_idx(out);
+		}
+	}
+	opening = pulse_out_opening(out);
 	pulse_out_monitors_unlock();
 
-	audio_monitor_init_final(out);
+	if (device)
+		reopen_if_sink_changed(out, opening, device, opened_for);
 	return out;
 
 fail:

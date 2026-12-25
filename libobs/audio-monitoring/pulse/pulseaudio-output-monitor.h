@@ -52,6 +52,10 @@ struct audio_monitor {
 	 * default sink only because the chosen one is missing. */
 	uint32_t sink_idx;
 	bool fallback;
+
+	/* A number no other opening has: a reset, and a new monitor at the
+	 * same address, get another one. */
+	long opening;
 };
 
 /* Sink events arrive on the pulse mainloop thread, which must not block;

@@ -184,6 +184,13 @@ uint64_t pulse_out_backlog_excess(struct audio_monitor *monitor, uint64_t now_ns
 /* ---- Sink info and server info ---- */
 
 int32_t pulse_out_get_server_info(struct audio_monitor *monitor, pulse_out_server_info_cb cb);
+/* monitor->opening */
+long pulse_out_opening(const struct audio_monitor *monitor);
+/* Frees what pulse_out_strdup() returned. */
+void pulse_out_free_string(char *string);
+/* The index of the sink of this name, or PA_INVALID_INDEX if there is none.
+ * Returns false when the server did not answer. */
+bool pulse_out_find_sink(const char *device, uint32_t *index);
 int32_t pulse_out_get_sink_info(struct audio_monitor *monitor, const char *device, pulse_out_sink_info_cb cb);
 const char *pulse_out_server_name(const void *info);
 const char *pulse_out_server_version(const void *info);
