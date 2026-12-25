@@ -158,7 +158,11 @@ impl Param {
             (_, Some(uniform)) => uniform.size(),
             (_, None) => 0,
         };
-        let count = if self.array_count == 0 { 1 } else { self.array_count };
+        let count = if self.array_count == 0 {
+            1
+        } else {
+            self.array_count
+        };
         // A negative count is huge in C, and matches no size either.
         one.wrapping_mul(count as usize)
     }
