@@ -77,6 +77,7 @@ mod context_lookup;
 mod context_lookup_parity;
 mod context_names;
 mod context_names_parity;
+mod context_registry;
 mod context_runtime;
 mod context_runtime_parity;
 mod context_setname;
