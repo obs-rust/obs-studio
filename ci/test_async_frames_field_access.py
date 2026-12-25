@@ -38,6 +38,7 @@ OWNER = "libobs/obs-source-async-frames-fields.c.h"
 REFERENCE = (
     "libobs/obs-source-async-cache.c.h",
     "libobs/obs-source-async-tick.c.h",
+    "libobs/obs-source-async-update.c.h",
     "libobs/obs-source-deinterlace.c.h",
     "libobs/obs-source-destroy-defer.c.h",
     "libobs/obs-source-get-release-frame.c.h",
@@ -62,6 +63,7 @@ CMOCKA_FIELD_USERS = (
     "test/cmocka/test_source_async_cache.c",
     "test/cmocka/test_source_async_texture_size.c",
     "test/cmocka/test_source_async_tick_entry.c",
+    "test/cmocka/test_source_async_tick_lock_order.c",
     "test/cmocka/test_source_async_update_video.c",
     "test/cmocka/test_source_deinterlace.c",
     "test/cmocka/test_source_deinterlace_seam.c",

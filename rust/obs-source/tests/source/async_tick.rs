@@ -10,12 +10,16 @@
 //! keeps, replaces or drops the frame and the references around it, the
 //! deinterlace route with the previous frame filtered first, the mode read
 //! twice, the texture size only with a frame left, and the heap copy of
-//! the timestamps past `MAX_ASYNC_FRAMES`. The model fails a test on any
-//! field, frame or call touched with `async_mutex` in the wrong state (the
-//! frame time only before the lock, everything else under it).
+//! the timestamps past `MAX_ASYNC_FRAMES`. The textures are remade inside
+//! the graphics context, entered only after the unlock (#7690), and not at
+//! all when they fit or when a draw took the frame meanwhile. The model
+//! fails a test on any field, frame or call touched with `async_mutex` in
+//! the wrong state (the frame time only before the lock, graphics and the
+//! texture size only without it, everything else under it).
 use obs_source::async_tick::{
-    Host, MAX_ASYNC_FRAMES, Slot, async_tick, filter_frame, get_closest_frame,
+    Host, MAX_ASYNC_FRAMES, Released, Slot, async_tick, filter_frame, get_closest_frame,
 };
+use obs_source::async_upload::Format;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -48,6 +52,10 @@ enum Event {
     AddRef(u32),
     DropRef(u32),
     Filter(u32),
+    FrameFormat(u32),
+    TextureFormat,
+    EnterContext,
+    LeaveContext,
     TextureSize(u32),
     SetUpdate(bool),
 }
@@ -86,6 +94,12 @@ struct State {
     events: Vec<Event>,
     chain: BTreeMap<u32, Chain>,
     texture_size: bool,
+    /// The frame whose format the textures have.
+    textures_fit: Option<u32>,
+    in_graphics: bool,
+    /// A draw on another thread takes the current frame just before the tick
+    /// gets the graphics context.
+    draw_first: bool,
     deinterlace: Deinterlace,
     /// remove_async_frame() switches the mode to this.
     remove_sets_mode: Option<bool>,
@@ -309,9 +323,40 @@ impl Host for Model {
             Chain::Other(other) => Some(other),
         }
     }
-    fn set_async_texture_size(&self, (): (), frame: u32) -> bool {
-        self.in_mutex("set_async_texture_size()");
-        self.push(Event::TextureSize(frame));
+    fn frame_format(&self, frame: u32) -> Format {
+        self.in_mutex("a frame's format");
+        self.push(Event::FrameFormat(frame));
+        format_of(frame)
+    }
+    fn texture_format(&self, (): ()) -> Format {
+        self.in_mutex("the textures' format");
+        self.push(Event::TextureFormat);
+        self.s
+            .borrow()
+            .textures_fit
+            .map(format_of)
+            .unwrap_or_default()
+    }
+    fn enter_context(&self, _: &Released) {
+        assert!(!self.s.borrow().locked, "graphics under async_mutex");
+        self.push(Event::EnterContext);
+        let mut s = self.s.borrow_mut();
+        s.in_graphics = true;
+        if s.draw_first {
+            s.cur = None;
+            s.update_texture = Some(false);
+        }
+    }
+    fn leave_context(&self) {
+        assert!(!self.s.borrow().locked, "graphics left under async_mutex");
+        self.push(Event::LeaveContext);
+        assert!(std::mem::take(&mut self.s.borrow_mut().in_graphics));
+    }
+    fn set_async_texture_size(&self, (): (), frame: Format) -> bool {
+        assert!(!self.s.borrow().locked, "the textures under async_mutex");
+        assert!(self.s.borrow().in_graphics, "the textures out of graphics");
+        assert_eq!(frame, format_of(frame.width));
+        self.push(Event::TextureSize(frame.width));
         self.s.borrow().texture_size
     }
     fn set_async_update_texture(&self, (): (), update: bool) {
@@ -325,7 +370,35 @@ fn seq(parts: &[&[Event]]) -> Vec<Event> {
     parts.concat()
 }
 
+/// The format of frame `id`, its own in every field.
+fn format_of(id: u32) -> Format {
+    Format {
+        width: id,
+        height: id + 100,
+        format: 7,
+        full_range: true,
+        trc: 2,
+    }
+}
+
 use Event::*;
+
+/// The end of a tick with `frame` current and textures of another format.
+fn refit(frame: u32) -> [Event; 11] {
+    [
+        Frame(Slot::Cur),
+        FrameFormat(frame),
+        TextureFormat,
+        SetUpdate(true),
+        Unlock,
+        EnterContext,
+        Lock,
+        Frame(Slot::Cur),
+        Unlock,
+        TextureSize(frame),
+        LeaveContext,
+    ]
+}
 
 /// The accesses of `get_closest_frame()` up to the pacing, for `ids`
 /// queued.
@@ -402,8 +475,7 @@ fn unbuffered_takes_the_newest() {
             &[SetLastFrameTs(T + 3), QueuedFrame(0), EraseFront],
             &[SetFrame(Slot::Cur, Some(3)), SetLastSys(NOW)],
             &filter_kept(Slot::Cur, 3),
-            &[Frame(Slot::Cur), Frame(Slot::Cur), TextureSize(3)],
-            &[SetUpdate(true), Unlock],
+            &refit(3),
         ])
     );
     let s = m.s.borrow();
@@ -637,15 +709,20 @@ fn no_texture_size_without_a_frame_left() {
     });
     async_tick(&m, ());
     let events = m.events();
-    assert!(!events.iter().any(|e| matches!(e, TextureSize(_))));
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, TextureSize(_) | EnterContext))
+    );
     assert_eq!(m.s.borrow().update_texture, None);
     assert_eq!(events[events.len() - 2..], [Frame(Slot::Cur), Unlock]);
 }
 
 /// `set_async_texture_size()` gets the frame left after the filters, and
-/// a false result is stored too.
+/// a false result takes `async_update_texture` back, under the lock and
+/// before graphics is left.
 #[test]
-fn the_texture_size_result_is_stored() {
+fn a_failed_texture_size_takes_the_update_back() {
     let m = Model::new()
         .frame(50, T + 50)
         .queue(&[(1, T + 1)])
@@ -656,14 +733,40 @@ fn the_texture_size_result_is_stored() {
     async_tick(&m, ());
     let events = m.events();
     assert_eq!(
-        events[events.len() - 5..],
-        [
-            Frame(Slot::Cur),
-            Frame(Slot::Cur),
-            TextureSize(50),
-            SetUpdate(false),
-            Unlock,
-        ]
+        events[events.len() - 14..],
+        seq(&[
+            &refit(50)[..10],
+            &[Lock, SetUpdate(false), Unlock, LeaveContext],
+        ])
+    );
+    assert_eq!(m.s.borrow().update_texture, Some(false));
+}
+
+/// Textures of the frame's format: graphics is not entered.
+#[test]
+fn textures_that_fit_need_no_graphics() {
+    let m = Model::new()
+        .queue(&[(1, T + 1)])
+        .with(|s| s.textures_fit = Some(1));
+    async_tick(&m, ());
+    let events = m.events();
+    assert_eq!(events[events.len() - 5..], refit(1)[..5]);
+    assert_eq!(m.s.borrow().update_texture, Some(true));
+}
+
+/// A draw on another thread gets graphics first: it has taken the frame and
+/// fitted the textures, which the tick then leaves alone (#7690).
+#[test]
+fn a_draw_that_came_first_keeps_its_textures() {
+    let m = Model::new().queue(&[(1, T + 1)]).with(|s| {
+        s.draw_first = true;
+        s.texture_size = false;
+    });
+    async_tick(&m, ());
+    let events = m.events();
+    assert_eq!(
+        events[events.len() - 10..],
+        seq(&[&refit(1)[..9], &[LeaveContext]])
     );
     assert_eq!(m.s.borrow().update_texture, Some(false));
 }
@@ -692,8 +795,7 @@ fn deinterlacing_filters_prev_then_cur() {
             &[SetLastSys(NOW)],
             &filter_kept(Slot::Prev, 1),
             &filter_kept(Slot::Cur, 2),
-            &[Frame(Slot::Cur), Frame(Slot::Cur), TextureSize(2)],
-            &[SetUpdate(true), Unlock],
+            &refit(2),
         ])
     );
 }

@@ -79,10 +79,42 @@ static void filter_frame(obs_source_t *source, struct obs_source_frame **ref_fra
 	*ref_frame = frame;
 }
 
+/* Makes the textures async_tick() found too small, too large or of another
+ * format for the current frame, whose shape it copied. Called with
+ * async_mutex released: a thread that needs both locks enters graphics
+ * first (#7690). A draw on another thread may have come first; it has then
+ * taken the frame and fitted the textures itself, so they are left alone. */
+static void refit_async_textures(obs_source_t *source, const struct obs_source_async_upload_format *shape)
+{
+	const struct obs_source_frame frame = {
+		.width = shape->width,
+		.height = shape->height,
+		.format = (enum video_format)shape->format,
+		.full_range = shape->full_range,
+		.trc = shape->trc,
+	};
+
+	gs_enter_context(obs->video.graphics);
+
+	pthread_mutex_lock(&source->async_mutex);
+	const bool waiting = source->cur_async_frame != NULL;
+	pthread_mutex_unlock(&source->async_mutex);
+
+	if (waiting && !set_async_texture_size(source, &frame)) {
+		pthread_mutex_lock(&source->async_mutex);
+		source->async_update_texture = false;
+		pthread_mutex_unlock(&source->async_mutex);
+	}
+
+	gs_leave_context();
+}
+
 void async_tick(obs_source_t *source);
 void async_tick(obs_source_t *source)
 {
 	uint64_t sys_time = obs_video_stats_frame_time(&obs->video.stats);
+	struct obs_source_async_upload_format shape = {0};
+	bool refit = false;
 
 	pthread_mutex_lock(&source->async_mutex);
 
@@ -109,10 +141,30 @@ void async_tick(obs_source_t *source)
 		filter_frame(source, &source->prev_async_frame);
 	filter_frame(source, &source->cur_async_frame);
 
-	if (source->cur_async_frame)
-		source->async_update_texture = set_async_texture_size(source, source->cur_async_frame);
+	const struct obs_source_frame *cur = source->cur_async_frame;
+	if (cur) {
+		const struct obs_source_async_upload_format textures = {
+			.width = source->async_width,
+			.height = source->async_height,
+			.format = (int)source->async_format,
+			.full_range = source->async_full_range,
+			.trc = source->async_trc,
+		};
+		shape.width = cur->width;
+		shape.height = cur->height;
+		shape.format = (int)cur->format;
+		shape.full_range = cur->full_range;
+		shape.trc = cur->trc;
+		refit = obs_source_async_upload_texture_changed(textures, shape);
+		/* before the unlock: a draw on another thread can take the
+		 * frame as soon as async_mutex is free, and must upload it */
+		source->async_update_texture = true;
+	}
 
 	pthread_mutex_unlock(&source->async_mutex);
+
+	if (refit)
+		refit_async_textures(source, &shape);
 }
 
 #undef MAX_ASYNC_FRAMES

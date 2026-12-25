@@ -14,7 +14,17 @@
 //!   (`deinterlace_mode` is read once a tick, #7385), then of
 //!   `cur_async_frame`,
 //!   and when a current frame is left (read for the check and again for
-//!   the call) `async_update_texture` from `set_async_texture_size()`.
+//!   its format) `async_update_texture` is set, and the frame's format is
+//!   compared with the textures'. When they differ, [`refit_textures`]
+//!   runs after the unlock.
+//! - [`refit_textures`]: inside graphics, and only while the frame is still
+//!   the source's (a draw on another thread that took it has fitted the
+//!   textures itself), `set_async_texture_size()`; when it fails,
+//!   `async_update_texture` is cleared. **Graphics is entered only with
+//!   `async_mutex` released** (#7690): a draw takes `async_mutex` inside
+//!   graphics, so the other order deadlocks. [`Released`] makes that a
+//!   compile error here: `Host::enter_context()` wants one, and only giving
+//!   the guard up makes one.
 //! - [`filter_frame`]: the slot read; a frame gets one more reference,
 //!   goes through `filter_async_video()`, and the frame that comes back
 //!   (not the one passed in) loses one. The slot is stored, NULL included,
@@ -38,7 +48,9 @@
 //! access at a time; in libobs the queue, the slots and the mutex are
 //! [`crate::ffi::async_frames`]'s (#7690).
 //!
-//! No intentional differences from C.
+//! Intentional difference from the original C, made in both builds
+//! (`obs-source-async-tick.c.h` has it too): the texture step runs after the
+//! unlock, as described above (#7690).
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -52,6 +64,7 @@
 )]
 
 use crate::async_pacing::{self, State};
+use crate::async_upload::{Format, texture_changed};
 use crate::video_tick::{self, AsyncRoute};
 
 /// `MAX_ASYNC_FRAMES` (`obs-source.c.h`): the stack array's length.
@@ -64,6 +77,24 @@ pub enum Slot {
     Prev,
     /// `source->cur_async_frame`.
     Cur,
+}
+
+/// Proof that the tick has given up its guard of `async_mutex`. Only
+/// [`Released::unlock`] makes one, from the guard.
+///
+/// ```compile_fail,E0603
+/// // Entering graphics needs one, and nobody else can make it.
+/// let released = obs_source::async_tick::Released(());
+/// ```
+#[derive(Debug)]
+pub struct Released(());
+
+impl Released {
+    /// `pthread_mutex_unlock(&source->async_mutex)`.
+    fn unlock<G>(guard: G) -> Self {
+        drop(guard);
+        Released(())
+    }
 }
 
 /// The source's fields, `async_mutex`, the frame queue, the references and
@@ -126,8 +157,17 @@ pub trait Host {
     fn drop_ref(&self, frame: Self::Frame);
     /// `filter_async_video(source, frame)`; `None` is NULL.
     fn filter_async_video(&self, source: Self::Source, frame: Self::Frame) -> Option<Self::Frame>;
-    /// `set_async_texture_size(source, frame)`.
-    fn set_async_texture_size(&self, source: Self::Source, frame: Self::Frame) -> bool;
+    /// `frame->width`, `height`, `format`, `full_range` and `trc`.
+    fn frame_format(&self, frame: Self::Frame) -> Format;
+    /// `source->async_width`, `async_height`, `async_format`,
+    /// `async_full_range` and `async_trc`.
+    fn texture_format(&self, source: Self::Source) -> Format;
+    /// `gs_enter_context(obs->video.graphics)`, with `async_mutex` released.
+    fn enter_context(&self, released: &Released);
+    /// `gs_leave_context()`.
+    fn leave_context(&self);
+    /// `set_async_texture_size()` with a frame of this format.
+    fn set_async_texture_size(&self, source: Self::Source, frame: Format) -> bool;
     /// `source->async_update_texture = update`.
     fn set_async_update_texture(&self, source: Self::Source, update: bool);
 }
@@ -167,14 +207,39 @@ pub fn async_tick<H: Host>(host: &H, source: H::Source) {
     }
     filter_frame(host, source, guard, Slot::Cur);
 
-    if host.frame(guard, Slot::Cur).is_some()
-        && let Some(cur) = host.frame(guard, Slot::Cur)
-    {
-        let update = host.set_async_texture_size(source, cur);
-        host.set_async_update_texture(source, update);
+    let refit = host.frame(guard, Slot::Cur).and_then(|cur| {
+        let format = host.frame_format(cur);
+        let refit = texture_changed(host.texture_format(source), format).then_some(format);
+        // Before the unlock: a draw on another thread can take the frame as
+        // soon as `async_mutex` is free, and must upload it.
+        host.set_async_update_texture(source, true);
+        refit
+    });
+
+    let released = Released::unlock(locked);
+
+    if let Some(format) = refit {
+        refit_textures(host, source, format, &released);
+    }
+}
+
+/// `refit_async_textures(source, shape)`: the textures for the current
+/// frame, of format `format`, made with `async_mutex` released.
+pub fn refit_textures<H: Host>(host: &H, source: H::Source, format: Format, released: &Released) {
+    host.enter_context(released);
+
+    // A draw on another thread that came first has taken the frame and
+    // fitted the textures itself.
+    let waiting = {
+        let guard = host.lock(source);
+        host.frame(&guard, Slot::Cur).is_some()
+    };
+    if waiting && !host.set_async_texture_size(source, format) {
+        let _guard = host.lock(source);
+        host.set_async_update_texture(source, false);
     }
 
-    drop(locked);
+    host.leave_context();
 }
 
 /// `filter_frame(source, &source->prev_async_frame)` or

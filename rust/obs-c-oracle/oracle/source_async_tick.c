@@ -9,7 +9,8 @@
  * real names, the one definition of each in the test binaries. Both they
  * and the original go through the same stand-ins: async_mutex's lock and
  * unlock, the canvas frame time, deinterlace_process_last_frame(),
- * remove_async_frame(), filter_async_video() and set_async_texture_size()
+ * remove_async_frame(), filter_async_video(), the graphics context's enter
+ * and leave and set_async_texture_size()
  * log one event each, with this thread's hold of the watched source's
  * async_mutex at that moment, and follow the case's script. With the
  * clobber bits set they also rewrite fields as they go, so a field read or
@@ -35,6 +36,8 @@ enum at_kind {
 	AT_REMOVE,
 	AT_FILTER,
 	AT_TEXTURE,
+	AT_ENTER,
+	AT_LEAVE,
 };
 
 struct oracle_at_event {
@@ -71,13 +74,18 @@ struct oracle_at_spec {
 	/* bit 0: remove_async_frame() flips the deinterlace mode; bit 1: it
 	 * writes last_frame_ts and flips async_unbuffered; bit 2: the filter
 	 * of the previous frame stores clob_cur in cur_async_frame; bit 3: each
-	 * filter call writes last_sys_timestamp */
+	 * filter call writes last_sys_timestamp; bit 4: entering graphics
+	 * takes the current frame, as a draw on another thread that came
+	 * first does */
 	uint32_t clobber;
 	int32_t clob_cur;
 	bool unbuffered;
 	bool deinterlacing;
 	bool update_texture;
 	bool texture_size;
+	/* which of the five values of the textures' format differ from
+	 * the frames' (bit 0 the width, ... bit 4 the transfer) */
+	uint8_t texture_differs;
 };
 
 struct at_side {
@@ -190,8 +198,25 @@ static struct obs_source_frame *at_filter(obs_source_t *source, struct obs_sourc
 
 static bool at_texture(obs_source_t *source, const struct obs_source_frame *frame)
 {
-	at_record(AT_TEXTURE, at_token(frame), at_token(source->cur_async_frame));
+	at_record(AT_TEXTURE, ((int64_t)frame->width << 32) | frame->height,
+		  ((int64_t)at_token(source->cur_async_frame) << 32) | ((int64_t)frame->format << 16) |
+			  ((int64_t)frame->full_range << 8) | frame->trc);
 	return at_spec.texture_size;
+}
+
+static void at_enter(void)
+{
+	at_record(AT_ENTER, at_watched ? at_token(at_watched->source->cur_async_frame) : -1,
+		  at_watched ? at_watched->source->async_update_texture : 0);
+	if (at_watched && (at_spec.clobber & 16)) {
+		at_watched->source->cur_async_frame = NULL;
+		at_watched->source->async_update_texture = false;
+	}
+}
+
+static void at_leave(void)
+{
+	at_record(AT_LEAVE, at_watched ? at_watched->source->async_update_texture : 0, 0);
 }
 
 #pragma push_macro("pthread_mutex_lock")
@@ -205,10 +230,13 @@ static bool at_texture(obs_source_t *source, const struct obs_source_frame *fram
 #define remove_async_frame at_remove
 #define filter_async_video at_filter
 #define set_async_texture_size at_texture
+#define gs_enter_context(graphics) at_enter()
+#define gs_leave_context at_leave
 
 #define async_tick oracle_async_tick
 #define obs_source_async_pacing oracle_obs_source_async_pacing
 #define obs_source_video_tick_async_route oracle_obs_source_video_tick_async_route
+#define obs_source_async_upload_texture_changed oracle_obs_source_async_upload_texture_changed
 
 void oracle_async_tick(obs_source_t *source);
 struct obs_source_async_pacing_result oracle_obs_source_async_pacing(const uint64_t *timestamps, size_t count,
@@ -218,15 +246,20 @@ struct obs_source_async_pacing_result oracle_obs_source_async_pacing(const uint6
 /* The route as its enum's underlying int: the rename in source_video_tick.c
  * also renames the enum's tag. */
 unsigned oracle_obs_source_video_tick_async_route(bool deinterlacing);
+bool oracle_obs_source_async_upload_texture_changed(struct obs_source_async_upload_format cur,
+						    struct obs_source_async_upload_format frame);
 
 #include "source-async-tick.inc"
 
+#undef obs_source_async_upload_texture_changed
 #undef obs_source_video_tick_async_route
 #undef obs_source_async_pacing
 #undef async_tick
 
 #include "source-async-tick-fields.inc"
 
+#undef gs_leave_context
+#undef gs_enter_context
 #undef set_async_texture_size
 #undef filter_async_video
 #undef remove_async_frame
@@ -260,8 +293,10 @@ struct obs_source *oracle_at_new(const struct oracle_at_spec *spec, int side)
 		s->frames[i].timestamp = spec->ts[i];
 		s->frames[i].refs = spec->refs[i];
 		s->frames[i].width = 4;
-		s->frames[i].height = 4;
+		s->frames[i].height = 6;
 		s->frames[i].format = VIDEO_FORMAT_BGRA;
+		s->frames[i].full_range = true;
+		s->frames[i].trc = 2;
 	}
 	s->source = source;
 	pthread_mutex_init_recursive(&source->async_mutex);
@@ -278,6 +313,11 @@ struct obs_source *oracle_at_new(const struct oracle_at_spec *spec, int side)
 	source->last_frame_ts = spec->last_frame_ts;
 	source->async_unbuffered = spec->unbuffered;
 	source->async_update_texture = spec->update_texture;
+	source->async_width = spec->texture_differs & 1 ? 5 : 4;
+	source->async_height = spec->texture_differs & 2 ? 5 : 6;
+	source->async_format = spec->texture_differs & 4 ? VIDEO_FORMAT_NV12 : VIDEO_FORMAT_BGRA;
+	source->async_full_range = !(spec->texture_differs & 8);
+	source->async_trc = spec->texture_differs & 16 ? 1 : 2;
 	source->deinterlace_mode = spec->deinterlacing ? OBS_DEINTERLACE_MODE_BLEND : OBS_DEINTERLACE_MODE_DISABLE;
 	return source;
 }

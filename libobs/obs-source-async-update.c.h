@@ -29,7 +29,16 @@ void obs_source_update_async_video(obs_source_t *source)
 	if (!source->async_rendered) {
 		source->async_rendered = true;
 
+		/* The frame and its async_update_texture together: async_tick()
+		 * sets both under async_mutex, so a frame it brings while this
+		 * one is drawn keeps its own flag (#7690). */
+		pthread_mutex_lock(&source->async_mutex);
 		struct obs_source_frame *frame = obs_source_get_frame(source);
+		const bool update_texture = frame && source->async_update_texture;
+		if (update_texture)
+			source->async_update_texture = false;
+		pthread_mutex_unlock(&source->async_mutex);
+
 		if (frame) {
 			check_to_swap_bgrx_bgra(source, frame);
 
@@ -46,7 +55,7 @@ void obs_source_update_async_video(obs_source_t *source)
 				pthread_mutex_unlock(&source->audio_buf_mutex);
 			}
 
-			if (source->async_update_texture) {
+			if (update_texture) {
 				/* obs_source_show_preloaded_video() can remake the
 				 * textures for another frame between async_tick() and
 				 * this render: fit them to this frame before the
@@ -54,7 +63,6 @@ void obs_source_update_async_video(obs_source_t *source)
 				if (set_async_texture_size(source, frame))
 					update_async_textures(source, frame, source->async_textures,
 							      source->async_texrender);
-				source->async_update_texture = false;
 				os_atomic_set_bool(&source->async_textures_stale, false);
 			}
 

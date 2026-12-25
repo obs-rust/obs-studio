@@ -4,8 +4,9 @@
  * EXPORT; obs-source::ffi::source_async_tick, #5929), each one access of
  * obs-source-async-tick.c.h: the canvas frame time, the deinterlace mode,
  * last_sys_timestamp, last_frame_ts, async_unbuffered, async_update_texture,
- * and the calls of deinterlace_process_last_frame(), filter_async_video()
- * and set_async_texture_size(). async_mutex, the slots, the queue and the
+ * the format of the textures, the graphics context, and the calls of
+ * deinterlace_process_last_frame(), filter_async_video() and
+ * set_async_texture_size(). async_mutex, the slots, the queue and the
  * frames are the Rust owner's (obs-source-async-frames-fields.c.h, #7690).
  * The callers pass a live source and a frame the source holds. */
 
@@ -72,10 +73,41 @@ struct obs_source_frame *obs_source_async_tick_filter(obs_source_t *source, stru
 	return filter_async_video(source, frame);
 }
 
-bool obs_source_async_tick_set_texture_size(obs_source_t *source, const struct obs_source_frame *frame);
-bool obs_source_async_tick_set_texture_size(obs_source_t *source, const struct obs_source_frame *frame)
+struct obs_source_async_upload_format obs_source_async_tick_texture_format(const obs_source_t *source);
+struct obs_source_async_upload_format obs_source_async_tick_texture_format(const obs_source_t *source)
 {
-	return set_async_texture_size(source, frame);
+	return (struct obs_source_async_upload_format){
+		.width = source->async_width,
+		.height = source->async_height,
+		.format = (int)source->async_format,
+		.full_range = source->async_full_range,
+		.trc = source->async_trc,
+	};
+}
+
+void obs_source_async_tick_enter_context(void);
+void obs_source_async_tick_enter_context(void)
+{
+	gs_enter_context(obs->video.graphics);
+}
+
+void obs_source_async_tick_leave_context(void);
+void obs_source_async_tick_leave_context(void)
+{
+	gs_leave_context();
+}
+
+bool obs_source_async_tick_set_texture_size(obs_source_t *source, struct obs_source_async_upload_format shape);
+bool obs_source_async_tick_set_texture_size(obs_source_t *source, struct obs_source_async_upload_format shape)
+{
+	const struct obs_source_frame frame = {
+		.width = shape.width,
+		.height = shape.height,
+		.format = (enum video_format)shape.format,
+		.full_range = shape.full_range,
+		.trc = shape.trc,
+	};
+	return set_async_texture_size(source, &frame);
 }
 
 void obs_source_async_tick_set_update_texture(obs_source_t *source, bool update);

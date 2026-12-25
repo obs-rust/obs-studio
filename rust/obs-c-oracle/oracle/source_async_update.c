@@ -23,6 +23,7 @@
 #include <stddef.h>
 #include <string.h>
 #include "libobs/build/libobs.pch.h"
+#include "source_async_frames.h"
 
 #define AU_FRAMES 4
 #define AU_TEXTURES 8
@@ -42,6 +43,8 @@ enum au_kind {
 	AU_TEX_CREATE,
 	AU_UPLOAD,
 	AU_FIT,
+	AU_ASYNC_LOCK,
+	AU_ASYNC_UNLOCK,
 };
 
 struct oracle_au_event {
@@ -78,7 +81,8 @@ struct oracle_au_spec {
 	 * async_rendered false; bit 2: gs_texture_get_width() points
 	 * async_textures[0] at texture clob_tex; bit 3: locking
 	 * audio_buf_mutex flips async_update_texture and moves the frame's
-	 * timestamp on by 3 */
+	 * timestamp on by 3; bit 4: unlocking async_mutex sets
+	 * async_update_texture */
 	uint32_t clobber;
 	int32_t clob_tex;
 	bool rendered;
@@ -111,6 +115,7 @@ static THREAD_LOCAL struct oracle_au_spec au_spec;
 static THREAD_LOCAL struct oracle_au_log au_log;
 static THREAD_LOCAL struct au_side *au_watched;
 static THREAD_LOCAL int32_t au_depth;
+static THREAD_LOCAL int32_t au_async_depth;
 
 static void au_record(uint32_t kind, int64_t a, int64_t b, int64_t c)
 {
@@ -170,10 +175,20 @@ static bool au_mine(pthread_mutex_t *mutex)
 	return au_watched && au_watched->source && mutex == &au_watched->source->audio_buf_mutex;
 }
 
+static bool au_async(pthread_mutex_t *mutex)
+{
+	return au_watched && au_watched->source && mutex == &au_watched->source->async_mutex;
+}
+
 static int au_mutex_lock(pthread_mutex_t *mutex)
 {
 	int ret = pthread_mutex_lock(mutex);
 	const bool mine = au_mine(mutex);
+	if (au_async(mutex)) {
+		au_async_depth++;
+		au_record(AU_ASYNC_LOCK, au_async_depth, au_watched->source->async_update_texture, 0);
+		return ret;
+	}
 	if (mine)
 		au_depth++;
 	au_record(mine ? AU_LOCK : AU_OTHER_MUTEX, 0, 0, 0);
@@ -189,6 +204,16 @@ static int au_mutex_lock(pthread_mutex_t *mutex)
 static int au_mutex_unlock(pthread_mutex_t *mutex)
 {
 	const bool mine = au_mine(mutex);
+	if (au_async(mutex)) {
+		au_async_depth--;
+		au_record(AU_ASYNC_UNLOCK, au_async_depth, au_watched->source->async_update_texture, 0);
+		int ret = pthread_mutex_unlock(mutex);
+		/* bit 4: async_tick() on another thread brings the next frame
+		 * as soon as the lock is free, with a flag of its own */
+		if (au_spec.clobber & 16)
+			au_watched->source->async_update_texture = true;
+		return ret;
+	}
 	if (mine)
 		au_depth--;
 	au_record(mine ? AU_UNLOCK : AU_OTHER_MUTEX, 0, 0, 0);
@@ -209,7 +234,7 @@ static struct obs_source_frame *au_get_frame(obs_source_t *source)
 	source->cur_async_frame = NULL;
 	if (frame)
 		os_atomic_inc_long(&frame->refs);
-	au_record(AU_GET_FRAME, au_frame_token(frame), frame ? (int64_t)frame->refs : -1, 0);
+	au_record(AU_GET_FRAME, au_frame_token(frame), frame ? (int64_t)frame->refs : -1, au_async_depth);
 	if (au_spec.clobber & 1) {
 		source->async_decoupled = !source->async_decoupled;
 		source->async_unbuffered = !source->async_unbuffered;
@@ -346,6 +371,12 @@ bool oracle_obs_source_async_upload_reanchor(bool decoupled, bool unbuffered);
 #pragma pop_macro("pthread_mutex_unlock")
 #pragma pop_macro("pthread_mutex_lock")
 
+/* The same stand-ins behind the Rust export's owner of async_mutex. */
+static const struct oracle_async_frames_hooks au_hooks = {
+	.lock = au_mutex_lock,
+	.unlock = au_mutex_unlock,
+};
+
 /* ------------------------------------------------------------------------ */
 /* the fixtures */
 
@@ -376,6 +407,7 @@ struct obs_source *oracle_au_new(const struct oracle_au_spec *spec, int side)
 	}
 	s->source = source;
 	pthread_mutex_init(&source->audio_buf_mutex, NULL);
+	pthread_mutex_init_recursive(&source->async_mutex);
 	struct au_side *watched = au_watched;
 	au_watched = s;
 	source->cur_async_frame = spec->cur >= 0 && spec->cur < AU_FRAMES ? &s->frames[spec->cur] : NULL;
@@ -402,7 +434,9 @@ void oracle_au_free(int side)
 		return;
 	if (au_watched == s)
 		au_watched = NULL;
+	oracle_async_frames_set_hooks(NULL);
 	pthread_mutex_destroy(&s->source->audio_buf_mutex);
+	pthread_mutex_destroy(&s->source->async_mutex);
 	bfree(s->source);
 	s->source = NULL;
 }
@@ -412,7 +446,9 @@ void oracle_au_watch(int side);
 void oracle_au_watch(int side)
 {
 	au_watched = &au_sides[side ? 1 : 0];
+	oracle_async_frames_set_hooks(&au_hooks);
 	au_depth = 0;
+	au_async_depth = 0;
 	memset(&au_log, 0, sizeof(au_log));
 }
 

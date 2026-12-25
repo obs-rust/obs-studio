@@ -38,6 +38,18 @@ pub struct obs_source_async_upload_format {
     pub trc: u8,
 }
 
+impl From<Format> for obs_source_async_upload_format {
+    fn from(f: Format) -> Self {
+        Self {
+            width: f.width,
+            height: f.height,
+            format: f.format,
+            full_range: f.full_range,
+            trc: f.trc,
+        }
+    }
+}
+
 impl From<obs_source_async_upload_format> for Format {
     fn from(f: obs_source_async_upload_format) -> Self {
         Self {

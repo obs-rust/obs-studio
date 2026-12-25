@@ -14,11 +14,13 @@
 //! the C, nothing checks the source: `source_render_video()` passes a live
 //! one, inside the graphics context. Frame pointers cross as they are.
 //!
-//! No intentional differences from C.
+//! No intentional differences from C but the one of
+//! [`crate::async_update`], which both builds have (#7690).
 
 use core::ffi::{c_int, c_void};
 use core::ptr::NonNull;
 
+use super::async_frames::{self, AsyncFrames};
 use crate::async_update::{self, Host};
 
 unsafe extern "C" {
@@ -65,6 +67,11 @@ struct Libobs;
 impl Host for Libobs {
     type Source = Source;
     type Frame = Frame;
+    type Guard<'a> = Option<AsyncFrames>;
+    fn lock_async(&self, source: Source) -> Option<AsyncFrames> {
+        // SAFETY: a live source, never NULL.
+        unsafe { async_frames::Source::new(source.0) }.map(AsyncFrames::lock)
+    }
     fn async_rendered(&self, source: Source) -> bool {
         // SAFETY: a live source.
         unsafe { obs_source_async_update_rendered(source.0) }

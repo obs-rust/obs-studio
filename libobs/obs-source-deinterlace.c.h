@@ -306,9 +306,9 @@ static void enable_deinterlacing(obs_source_t *source, enum obs_deinterlace_mode
 
 	obs_leave_graphics();
 
-	/* Outside graphics: async_tick() holds async_mutex and then enters
-	 * graphics, so taking them in the other order here could deadlock with
-	 * the graphics thread (#6494). */
+	/* Outside graphics since #6494, when async_tick() still entered
+	 * graphics with async_mutex held. Now graphics always comes first
+	 * (#7690), so either place is right. */
 	pthread_mutex_lock(&source->async_mutex);
 	if (source->prev_async_frame) {
 		remove_async_frame(source, source->prev_async_frame);
