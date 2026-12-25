@@ -15,7 +15,7 @@ pub enum Fill {
 }
 
 /// Call `read_at(offset, remaining)` until `size` bytes arrived. Takes no
-/// buffer, so the C ABI can fill memory that is not initialized yet.
+/// buffer, so the caller decides how to split it.
 ///
 /// A callback that claims more bytes than it was asked for ends the read as
 /// [`Fill::CutOff`]: its buffer can no longer be trusted.

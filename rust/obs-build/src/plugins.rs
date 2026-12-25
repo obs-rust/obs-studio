@@ -611,28 +611,9 @@ pub fn build_outputs(
     finish(build, &root, library)
 }
 
-/// The C reference of the pipe reads the hybrid helper takes from Rust.
+/// The original helper's pipe reads.
 const MUX_PROTOCOL_C_REFERENCE: &str =
     "plugins/obs-ffmpeg/ffmpeg-mux/build/ffmpeg-mux.protocol-c-reference+.h.c";
-
-/// `OBS::mux-protocol` for the native C test graph, which has no
-/// `obs-mux-protocol-plugin` archive. CMake's Tier 2 links the Rust staticlib.
-pub fn mux_protocol_c_reference(
-    build: &NativeBuild,
-    root: &Path,
-) -> Result<crate::validation::graph::Dependency, String> {
-    let library = SharedLibrary {
-        name: "obs-mux-protocol-c-reference".into(),
-        sources: vec![root.join(MUX_PROTOCOL_C_REFERENCE)],
-        include_dirs: vec![root.into()],
-        ..SharedLibrary::default()
-    };
-    Ok(crate::validation::graph::Dependency {
-        artifacts: vec![build.static_library(&library)?],
-        include_dirs: vec![root.into()],
-        ..Default::default()
-    })
-}
 
 pub fn build_ffmpeg(
     build: &NativeBuild,

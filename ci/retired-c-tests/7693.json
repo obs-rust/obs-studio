@@ -1,0 +1,231 @@
+{
+  "rows": [
+    {
+      "file": "test/cmocka/test_ffmpeg_mux_helper.c",
+      "case": "test_seek_reports_position",
+      "kind": "private-function",
+      "checks": [
+        {
+          "check": "SEEK_SET, a relative seek and AVSEEK_FORCE return the new position, and the next write goes there",
+          "rust_tests": [
+            "rust/obs-mux-helper/tests/mux_helper/queue.rs::seek_reports_the_new_position",
+            "rust/obs-mux-helper/tests/mux_helper/queue.rs::batches_rebuild_the_file",
+            "rust/obs-studio-rust/tests/cli/ffmpeg_mux_helper.rs::ffmpeg_mux_helper_records_the_same_files_as_the_c"
+          ]
+        }
+      ],
+      "guards": "#1464"
+    },
+    {
+      "file": "test/cmocka/test_ffmpeg_mux_helper.c",
+      "case": "test_seek_rejects_unsupported",
+      "kind": "private-function",
+      "checks": [
+        {
+          "check": "AVSEEK_SIZE, SEEK_END and a position before the start fail and leave the position",
+          "rust_tests": [
+            "rust/obs-mux-helper/tests/mux_helper/queue.rs::seek_rejects_size_end_and_negative_positions"
+          ]
+        }
+      ],
+      "guards": "#1464"
+    },
+    {
+      "file": "test/cmocka/test_ffmpeg_mux_helper.c",
+      "case": "test_failed_open_cleanup",
+      "kind": "private-function",
+      "checks": [
+        {
+          "check": "a file that cannot be created is an error",
+          "rust_tests": [
+            "rust/obs-mux-helper/tests/mux_helper/recording.rs::a_failed_open_frees_the_output",
+            "rust/obs-studio-rust/tests/cli/ffmpeg_mux_helper.rs::ffmpeg_mux_helper_fails_when_the_file_cannot_be_created"
+          ]
+        },
+        {
+          "check": "the output is freed, without its I/O context",
+          "rust_tests": [
+            "rust/obs-mux-helper/tests/mux_helper/recording.rs::a_failed_open_frees_the_output"
+          ]
+        }
+      ],
+      "guards": "#1464"
+    },
+    {
+      "file": "test/cmocka/test_ffmpeg_mux_helper.c",
+      "case": "test_writer_event_init_failure",
+      "kind": "private-function",
+      "checks": [
+        {
+          "check": "a writer that cannot start fails the open and does not run",
+          "rust_tests": [
+            "rust/obs-mux-helper/tests/mux_helper/writer.rs::a_writer_that_cannot_start_closes_the_file",
+            "rust/obs-mux-helper/tests/mux_helper/recording.rs::a_failed_open_frees_the_output"
+          ]
+        },
+        {
+          "check": "the second event is not made after the first one failed",
+          "layout_only": "std's Mutex and Condvar cannot fail to start; the thread is the one step that can"
+        }
+      ],
+      "guards": "#2164"
+    },
+    {
+      "file": "test/cmocka/test_ffmpeg_mux_helper.c",
+      "case": "test_main_reports_packet_failure",
+      "kind": "private-function",
+      "checks": [
+        {
+          "check": "a payload that ends early gives exit code 255",
+          "rust_tests": [
+            "rust/obs-studio-rust/tests/cli/ffmpeg_mux_helper.rs::ffmpeg_mux_helper_exit_status_reports_a_cut_off_packet",
+            "rust/obs-mux-helper/tests/mux_helper/run.rs::a_cut_off_message_is_an_error_and_keeps_the_file"
+          ]
+        }
+      ],
+      "guards": "#1464"
+    },
+    {
+      "file": "test/cmocka/test_ffmpeg_mux_helper.c",
+      "case": "test_change_file_failure_restores_argv",
+      "kind": "private-function",
+      "checks": [
+        {
+          "check": "a next file that cannot be opened ends the recording with an error",
+          "rust_tests": [
+            "rust/obs-studio-rust/tests/cli/ffmpeg_mux_helper.rs::ffmpeg_mux_helper_fails_when_the_next_file_cannot_be_opened",
+            "rust/obs-mux-helper/tests/mux_helper/run.rs::a_failed_split_keeps_the_first_file"
+          ]
+        },
+        {
+          "check": "argv[1] points at the caller's string again",
+          "layout_only": "the Rust owns a copy of the options and never writes to argv"
+        }
+      ],
+      "guards": "#1464"
+    },
+    {
+      "file": "test/cmocka/test_ffmpeg_mux_buffer.c",
+      "case": "retained_keyframe_does_not_inflate_audio",
+      "kind": "private-function",
+      "checks": [
+        {
+          "check": "a small packet after a held keyframe gets a small writable buffer, and the held data stays",
+          "rust_tests": [
+            "rust/obs-mux-helper/tests/mux_helper/recording.rs::a_held_keyframe_does_not_grow_later_buffers",
+            "rust/obs-mux-helper/tests/mux_helper/run.rs::held_packets_stay_as_they_were"
+          ]
+        },
+        {
+          "check": "a free buffer that is large enough is used again",
+          "rust_tests": [
+            "rust/obs-mux-helper/tests/mux_helper/recording.rs::a_held_keyframe_does_not_grow_later_buffers"
+          ]
+        },
+        {
+          "check": "a size above INT_MAX less the padding is refused and the buffer stays",
+          "rust_tests": [
+            "rust/obs-mux-helper/tests/mux_helper/recording.rs::a_held_keyframe_does_not_grow_later_buffers"
+          ]
+        }
+      ],
+      "guards": "#6574"
+    },
+    {
+      "file": "test/cmocka/test_ffmpeg_mux_protocol.c",
+      "case": "clean_end_is_a_success",
+      "kind": "private-function",
+      "checks": [
+        {
+          "check": "exit code 0 and every packet in a finished file",
+          "rust_tests": [
+            "rust/obs-studio-rust/tests/cli/ffmpeg_mux_helper.rs::ffmpeg_mux_helper_records_the_same_files_as_the_c",
+            "rust/obs-studio-rust/tests/cli/ffmpeg_mux_helper.rs::ffmpeg_mux_helper_refuses_a_damaged_message"
+          ]
+        },
+        {
+          "check": "a packet of a track that the file does not have is skipped",
+          "rust_tests": [
+            "rust/obs-studio-rust/tests/cli/ffmpeg_mux_helper.rs::ffmpeg_mux_helper_refuses_a_damaged_message",
+            "rust/obs-mux-helper/tests/mux_helper/recording.rs::a_refused_track_is_left_out"
+          ]
+        }
+      ],
+      "guards": "#7693"
+    },
+    {
+      "file": "test/cmocka/test_ffmpeg_mux_protocol.c",
+      "case": "cut_off_header_keeps_the_file",
+      "kind": "private-function",
+      "checks": [
+        {
+          "check": "a header cut off anywhere gives exit code 255 and a finished file with every packet before it",
+          "rust_tests": [
+            "rust/obs-studio-rust/tests/cli/ffmpeg_mux_helper.rs::ffmpeg_mux_helper_exit_status_reports_a_cut_off_packet",
+            "rust/obs-mux-protocol/tests/mux_protocol/main.rs::the_pipe_may_only_end_between_messages",
+            "rust/obs-mux-helper/tests/mux_helper/run.rs::a_cut_off_message_is_an_error_and_keeps_the_file"
+          ]
+        }
+      ],
+      "guards": "#7693"
+    },
+    {
+      "file": "test/cmocka/test_ffmpeg_mux_protocol.c",
+      "case": "cut_off_payload_keeps_the_file",
+      "kind": "private-function",
+      "checks": [
+        {
+          "check": "a payload cut off gives exit code 255 and a finished file with every packet before it",
+          "rust_tests": [
+            "rust/obs-studio-rust/tests/cli/ffmpeg_mux_helper.rs::ffmpeg_mux_helper_exit_status_reports_a_cut_off_packet",
+            "rust/obs-mux-helper/tests/mux_helper/run.rs::a_cut_off_message_is_an_error_and_keeps_the_file"
+          ]
+        }
+      ],
+      "guards": "#7693"
+    },
+    {
+      "file": "test/cmocka/test_ffmpeg_mux_protocol.c",
+      "case": "damaged_message_keeps_the_file",
+      "kind": "private-function",
+      "checks": [
+        {
+          "check": "an oversized packet, an unknown type, a negative track and an oversized file name give exit code 255 and keep the file",
+          "rust_tests": [
+            "rust/obs-studio-rust/tests/cli/ffmpeg_mux_helper.rs::ffmpeg_mux_helper_refuses_a_damaged_message"
+          ]
+        }
+      ],
+      "guards": "#7693"
+    },
+    {
+      "file": "test/cmocka/test_ffmpeg_mux_protocol.c",
+      "case": "damaged_codec_header_is_an_error",
+      "kind": "private-function",
+      "checks": [
+        {
+          "check": "a codec header for another track, of another type or oversized gives exit code 255 and no file",
+          "rust_tests": [
+            "rust/obs-studio-rust/tests/cli/ffmpeg_mux_helper.rs::ffmpeg_mux_helper_refuses_a_damaged_message",
+            "rust/obs-mux-protocol/tests/mux_protocol/main.rs::a_codec_header_must_name_a_track_of_the_recording"
+          ]
+        }
+      ],
+      "guards": "#7693"
+    },
+    {
+      "file": "test/cmocka/test_ffmpeg_mux_protocol.c",
+      "case": "split_recording_keeps_both_files",
+      "kind": "private-function",
+      "checks": [
+        {
+          "check": "both files of a split are finished when the second one breaks",
+          "rust_tests": [
+            "rust/obs-studio-rust/tests/cli/ffmpeg_mux_helper.rs::ffmpeg_mux_helper_keeps_both_files_of_a_broken_split"
+          ]
+        }
+      ],
+      "guards": "#7693"
+    }
+  ]
+}

@@ -1213,7 +1213,7 @@ class UnwindPolicyTest(unittest.TestCase):
         # Declared with FFmpeg:: or OBS::media-playback in tests.d/*.cmake and
         # build/test-graph.d: a leak inside FFmpeg must still name its OBS
         # caller, which the fast unwinder cannot (#2035).
-        for name in ("test_media_alpha_network", "test_media_remux", "test_svt_av1", "test_ffmpeg_mux_helper"):
+        for name in ("test_media_alpha_network", "test_media_remux", "test_svt_av1", "test_ffmpeg_mux_unwritable_path"):
             self.assertIn(name, policy.ffmpeg, name)
             self.assertFalse(policy.fast_unwind("asan", name), name)
         # The hand-kept exception: no FFmpeg library, but it dlopens every
