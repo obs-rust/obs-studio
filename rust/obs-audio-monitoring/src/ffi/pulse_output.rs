@@ -20,6 +20,7 @@
 ))]
 
 use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
+use std::io::Read;
 use std::marker::PhantomData;
 use std::mem;
 use std::ptr;
@@ -632,12 +633,8 @@ impl<L: Libobs> Host for Adapter<L> {
             // core asks for that many or, checked by `write_short()`, for no
             // more than are queued.
             let out = unsafe { std::slice::from_raw_parts_mut(buffer.data, bytes) };
-            let (front, back) = playback.new_data.as_slices();
-            let front = &front[..front.len().min(bytes)];
-            let back = &back[..bytes - front.len()];
-            out[..front.len()].copy_from_slice(front);
-            out[front.len()..].copy_from_slice(back);
-            playback.new_data.drain(..bytes);
+            // It fails only for more than is queued.
+            let _ = playback.new_data.read_exact(out);
             mem::take(&mut playback.rewind)
         });
         let offset = i64::try_from(rewind).map_or(0, |rewind| -rewind);

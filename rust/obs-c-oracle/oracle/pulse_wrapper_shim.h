@@ -97,6 +97,10 @@ void oracle_pulse_shim_sinks(const struct oracle_pulse_sink *sinks, size_t count
  * it and returns the byte count stored (not counting the NUL). */
 size_t oracle_pulse_shim_take_trace(char *out, size_t capacity);
 
+/* Invokes the callback pa_context_set_state_callback() stored, as a context
+ * that changed its state; the script says to which. */
+void oracle_pulse_shim_fire_context_state(void);
+
 /* Invokes the callback pa_context_set_subscribe_callback() stored, as the
  * server reporting a sink subscription event. */
 void oracle_pulse_shim_fire_sink_event(int event, uint32_t index);

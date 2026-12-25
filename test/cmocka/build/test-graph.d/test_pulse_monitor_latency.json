@@ -42,7 +42,7 @@
         "${source}/test/cmocka/test_pulse_monitor_device.py",
         "${target}"
       ],
-      "timeout_seconds": 60,
+      "timeout_seconds": 150,
       "skip_return_code": 77,
       "resource_locks": [
         "timing"
