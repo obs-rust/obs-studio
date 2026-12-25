@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import tempfile
 from pathlib import Path
@@ -142,6 +143,27 @@ def sanitizer_runtimes(directory: Path) -> list[Path]:
     return [directory / name for name in SANITIZER_RUNTIMES]
 
 
+def soldr_download(command: list[str]) -> str:
+    """The output of a soldr command that may download, repeated after a network error.
+
+    soldr makes its own four attempts within about a second, so a brief HTTP 503
+    ended the whole job (#7812). Remove this when CI uses a soldr with the fix of
+    forge-ci/soldr#5298. Any other failure is final.
+    """
+    for delay in (10, 30, 60, None):
+        try:
+            return subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  text=True, check=True).stdout
+        except subprocess.CalledProcessError as error:
+            # It says why soldr failed (#7812).
+            print(error.stderr, end="", file=sys.stderr, flush=True)
+            if delay is None or "network error:" not in error.stderr:
+                raise
+            print(f"download failed; trying again in {delay} s", file=sys.stderr, flush=True)
+            time.sleep(delay)
+    raise AssertionError("unreachable")
+
+
 def darwin_runtime_flags() -> dict[str, str]:
     """Link flags from soldr's managed Darwin compiler-rt.
 
@@ -149,10 +171,8 @@ def darwin_runtime_flags() -> dict[str, str]:
     tests use __isPlatformVersionAtLeast) and no sanitizer runtimes; the
     managed resource directory has libclang_rt.osx.a and the ASan/UBSan dylibs.
     """
-    # stderr goes to the job log: it says why soldr failed (#7812).
-    receipt = json.loads(subprocess.run(
-        ["soldr", "toolchain", "darwin", "--target", TRIPLES["mac-arm64"], "--sdk-version", "26.5", "--json"],
-        cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True).stdout)
+    receipt = json.loads(soldr_download(
+        ["soldr", "toolchain", "darwin", "--target", TRIPLES["mac-arm64"], "--sdk-version", "26.5", "--json"]))
     directory = Path(receipt["compiler_rt"])
     for name in ("libclang_rt.osx.a", *SANITIZER_RUNTIMES):
         if not (directory / name).is_file():
@@ -330,6 +350,9 @@ def _link(alias: str, work: Path, jobs: int, env: dict[str, str],
     started = time.monotonic()
     target = TRIPLES[alias]
     local_gate.add_target(target)
+    if alias == "mac-arm64":
+        # Cargo needs the SDK too, but downloads it without the retry.
+        darwin_runtime_flags()
     # Invoke Cargo even on a warm tree: the cross project's legacy custom
     # command only depends on manifests, which cannot detect a Rust source edit.
     local_gate.soldr_cargo(["build", "--release", "--locked", "--target", target, "-p", "libobs-rust"])
