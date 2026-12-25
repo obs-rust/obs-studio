@@ -1,7 +1,7 @@
 //! The C ABI the filters of `plugins/obs-filters` call in the hybrid build
 //! (`plugins/obs-filters/filters-dsp.h`).
 
-use crate::{MAX_AV_PLANES, expander, gain, limiter, noise_gate, polarity};
+use crate::{MAX_AV_PLANES, expander, gain, limiter, noise_gate, noise_suppress, polarity};
 
 /// The first `channels` planes of `data` as slices of `frames` floats, `None`
 /// for a NULL one.
@@ -248,4 +248,91 @@ pub unsafe extern "C" fn obs_filters_expander_sample(
     // SAFETY: not NULL, and the caller guarantees both are valid.
     let (sample, params) = unsafe { (&mut *sample, &*params) };
     expander::step(sample, envelope, prev_gain, params)
+}
+
+/// `void obs_filters_noise_suppress_to_i16(const float *src, int16_t *dst,
+/// size_t frames)`.
+///
+/// A NULL argument does nothing.
+///
+/// # Safety
+///
+/// `src` is NULL or points to `frames` floats, `dst` is NULL or points to
+/// `frames` writable samples that nothing else accesses during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_filters_noise_suppress_to_i16(
+    src: *const f32,
+    dst: *mut i16,
+    frames: usize,
+) {
+    if src.is_null() || dst.is_null() {
+        return;
+    }
+    // SAFETY: not NULL, and the caller guarantees `frames` samples in each.
+    let (src, dst) = unsafe {
+        (
+            core::slice::from_raw_parts(src, frames),
+            core::slice::from_raw_parts_mut(dst, frames),
+        )
+    };
+    noise_suppress::to_i16(src, dst);
+}
+
+/// `void obs_filters_noise_suppress_from_i16(const int16_t *src, float *dst,
+/// size_t frames)`.
+///
+/// A NULL argument does nothing.
+///
+/// # Safety
+///
+/// As [`obs_filters_noise_suppress_to_i16`], with the types swapped.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_filters_noise_suppress_from_i16(
+    src: *const i16,
+    dst: *mut f32,
+    frames: usize,
+) {
+    if src.is_null() || dst.is_null() {
+        return;
+    }
+    // SAFETY: not NULL, and the caller guarantees `frames` samples in each.
+    let (src, dst) = unsafe {
+        (
+            core::slice::from_raw_parts(src, frames),
+            core::slice::from_raw_parts_mut(dst, frames),
+        )
+    };
+    noise_suppress::from_i16(src, dst);
+}
+
+/// `void obs_filters_noise_suppress_copy_last(const float *src,
+/// size_t src_frames, float *dst, size_t dst_frames, float scale)`.
+///
+/// A NULL `dst` does nothing, a NULL `src` counts as no samples.
+///
+/// # Safety
+///
+/// `src` is NULL or points to `src_frames` floats, `dst` is NULL or points to
+/// `dst_frames` writable floats that `src` does not overlap and nothing else
+/// accesses during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_filters_noise_suppress_copy_last(
+    src: *const f32,
+    src_frames: usize,
+    dst: *mut f32,
+    dst_frames: usize,
+    scale: f32,
+) {
+    if dst.is_null() {
+        return;
+    }
+    let src = if src.is_null() {
+        &[]
+    } else {
+        // SAFETY: not NULL, and the caller guarantees `src_frames` floats.
+        unsafe { core::slice::from_raw_parts(src, src_frames) }
+    };
+    // SAFETY: not NULL, and the caller guarantees `dst_frames` exclusive floats.
+    let dst = unsafe { core::slice::from_raw_parts_mut(dst, dst_frames) };
+    noise_suppress::copy_last(src, dst, scale);
 }
