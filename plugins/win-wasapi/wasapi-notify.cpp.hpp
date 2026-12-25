@@ -1,6 +1,6 @@
 #include "plugins/win-wasapi/build/win-wasapi-windows.pch.hpp"
 
-class NotificationClient : public IMMNotificationClient {
+class NotificationClient final : public IMMNotificationClient {
 	volatile long refs = 1;
 	WASAPINotifyDefaultDeviceChangedCallback cb;
 

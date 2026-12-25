@@ -22,7 +22,7 @@ public:
 
 class mssapi_captions;
 
-class CaptionStream : public ISpAudio {
+class CaptionStream final : public ISpAudio {
 	volatile long refs = 1;
 	SPAUDIOBUFFERINFO buf_info = {};
 	mssapi_captions *handler;
