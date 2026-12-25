@@ -14,7 +14,17 @@
 
 #include "plugins/obs-outputs/build/obs-outputs-av1.pch.h"
 
+/* MSVC's -W4 reports 'buffer_delay_length_minus_1' as maybe uninitialized
+ * (C4701). The original reads it only when decoder_model_info_present_flag is
+ * set, and sets it together with that flag. */
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4701)
+#endif
 #include "obs-outputs-rtmp-av1-original.inc"
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif
 
 /* Test-only exports called from Rust over FFI. */
 size_t oracle_outputs_av1_header(const uint8_t *data, size_t size, uint8_t *out, size_t capacity);
