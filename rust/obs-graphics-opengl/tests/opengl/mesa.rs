@@ -34,7 +34,6 @@ const LINK_STATUS: c_uint = 0x8B82;
 
 /// An OpenGL 3.3 core context, current on this thread.
 struct Gl {
-    _egl: libloading::Library,
     get_proc: GlLoader,
     renderer: String,
     create_shader: Create,
@@ -64,6 +63,9 @@ impl Gl {
         // and GL headers, with every handle as a pointer.
         unsafe {
             let egl = libloading::Library::new("libEGL.so.1").map_err(|e| e.to_string())?;
+            // Never closed: Mesa's threads run its code until the process ends
+            // (#7990).
+            let egl = Box::leak(Box::new(egl));
             let get_proc: GlLoader = *egl.get(b"eglGetProcAddress\0").map_err(|e| e.to_string())?;
             macro_rules! function {
                 ($name:literal, $ty:ty) => {{
@@ -138,7 +140,6 @@ impl Gl {
                 get_program_log: function!(c"glGetProgramInfoLog", GetLog),
                 get_attrib_location: function!(c"glGetAttribLocation", GetAttribLocation),
                 delete_program: function!(c"glDeleteProgram", Use),
-                _egl: egl,
             })
         }
     }
@@ -256,8 +257,11 @@ fn with_mesa(name: &str, test: impl FnOnce(&Gl)) {
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stdout.contains("running 1 test"), "{stdout}");
-        assert!(output.status.success(), "{stdout}\n{stderr}");
+        let status = output.status;
+        assert!(
+            stdout.contains("running 1 test") && status.success(),
+            "{status}\n{stdout}\n{stderr}"
+        );
         print!("{stdout}");
         return;
     }
