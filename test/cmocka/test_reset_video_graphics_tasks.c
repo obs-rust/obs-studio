@@ -68,6 +68,24 @@ static void wait_or_die(os_event_t *event, const char *what)
 	_exit(1);
 }
 
+/* What a plugin's delayed destroy does: textures, inside the context and by
+ * mistake outside of it. */
+static bool made_texture;
+
+static void use_textures(void *param)
+{
+	obs_enter_graphics();
+	gs_texture_t *texture = gs_texture_create(16, 16, GS_RGBA, 1, NULL, 0);
+	made_texture = texture != NULL;
+	gs_texrender_t *render = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+	gs_texrender_destroy(render);
+	gs_texture_destroy(texture);
+	obs_leave_graphics();
+
+	gs_texture_destroy(gs_texture_create(16, 16, GS_RGBA, 1, NULL, 0));
+	note(param);
+}
+
 struct waiter {
 	pthread_t thread;
 	os_event_t *done;
@@ -286,7 +304,7 @@ static void output_stop(void *data, uint64_t ts)
 {
 	(void)ts;
 	obs_queue_task(OBS_TASK_GRAPHICS, note, (void *)"a", false);
-	obs_queue_task(OBS_TASK_GRAPHICS, note, (void *)"b", false);
+	obs_queue_task(OBS_TASK_GRAPHICS, use_textures, (void *)"b", false);
 	obs_output_end_data_capture(data);
 }
 
@@ -322,6 +340,23 @@ static void tasks_of_the_last_frame_run_at_shutdown(void **state)
 	obs_up = false;
 	obs_shutdown();
 	assert_ran("ab");
+	assert_true(made_texture);
+}
+
+/* No obs_reset_video() at all: the task runs without a graphics device, and
+ * its gs_* calls do nothing. */
+static void tasks_run_at_shutdown_without_a_device(void **state)
+{
+	(void)state;
+	REQUIRE_OBS();
+
+	made_texture = true;
+	obs_queue_task(OBS_TASK_GRAPHICS, use_textures, (void *)"a", false);
+
+	obs_up = false;
+	obs_shutdown();
+	assert_ran("a");
+	assert_false(made_texture);
 }
 
 static const char *source_name(void *unused)
@@ -365,16 +400,25 @@ static void late_tasks_are_dropped_at_shutdown(void **state)
 	assert_ran("");
 }
 
-static int setup(void **state)
+static int setup_without_video(void **state)
 {
 	(void)state;
 	memset(ran, 0, sizeof(ran));
 	wrong_thread = false;
+	made_texture = false;
 	obs_up = obs_startup("en-US", NULL, NULL);
 	if (!obs_up) {
 		fprintf(stderr, "skipped: obs_startup failed (no display?)\n");
 		return 0;
 	}
+	return 0;
+}
+
+static int setup(void **state)
+{
+	setup_without_video(state);
+	if (!obs_up)
+		return 0;
 	int ret = reset_video(30);
 	if (ret != OBS_VIDEO_SUCCESS) {
 		fprintf(stderr, "skipped: obs_reset_video failed: %d\n", ret);
@@ -401,6 +445,7 @@ int main(void)
 		cmocka_unit_test_setup_teardown(tasks_run_at_shutdown, setup, teardown),
 		cmocka_unit_test_setup_teardown(shutdown_does_not_wait_for_a_task_that_waits, setup, teardown),
 		cmocka_unit_test_setup_teardown(tasks_of_the_last_frame_run_at_shutdown, setup, teardown),
+		cmocka_unit_test_setup_teardown(tasks_run_at_shutdown_without_a_device, setup_without_video, teardown),
 		cmocka_unit_test_setup_teardown(late_tasks_are_dropped_at_shutdown, setup, teardown),
 	};
 	cmocka_set_test_filter(getenv("OBS_TEST_CASE"));

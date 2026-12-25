@@ -34,7 +34,6 @@ unsafe extern "C" {
     fn obs_video_free_ready_group_count() -> usize;
     fn obs_video_free_ready_group_release(index: usize);
     fn obs_video_free_ready_groups_free();
-    fn obs_video_free_tasks();
 
     fn obs_video_free_graphics_present() -> bool;
     fn obs_video_free_graphics_enter();
@@ -137,11 +136,6 @@ impl crate::video_free::Host for Core {
     fn free_ready_groups(&mut self) {
         // SAFETY: every group was released; freed once.
         unsafe { obs_video_free_ready_groups_free() };
-    }
-
-    fn free_tasks(&mut self) {
-        // SAFETY: the core's task deque, freed once with the video state.
-        unsafe { obs_video_free_tasks() };
     }
 
     fn graphics_present(&mut self) -> bool {

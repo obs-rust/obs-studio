@@ -546,6 +546,11 @@ void obs_shutdown(void)
 	if (!obs)
 		return;
 
+	/* A failed reset leaves no graphics thread. The destruction thread may
+	 * wait for a graphics task, and is waited for next (#7953). */
+	if (!obs->video.thread_initialized)
+		obs_run_remaining_graphics_tasks();
+
 	/* Destroying a scene queues the destruction of its items' sources
 	 * behind the wait marker, so a single wait returns while nested scenes,
 	 * groups and sources are still being destroyed. Wait until a pass
@@ -556,6 +561,8 @@ void obs_shutdown(void)
 	obs_shutdown_stop_outputs();
 
 	stop_video();
+	/* While the modules that queued them are still loaded. */
+	obs_run_remaining_graphics_tasks();
 	stop_audio();
 	stop_hotkeys();
 
@@ -611,6 +618,7 @@ void obs_shutdown(void)
 
 	obs_free_audio();
 	obs_free_video();
+	deque_free(&obs->video.tasks);
 	obs_video_stats_destroy(&obs->video.stats);
 	os_task_queue_destroy(obs->destruction_task_thread);
 	obs_free_hotkeys();

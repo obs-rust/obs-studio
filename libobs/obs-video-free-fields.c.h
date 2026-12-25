@@ -127,12 +127,6 @@ void obs_video_free_ready_groups_free(void)
 	da_free(obs->video.ready_encoder_groups);
 }
 
-void obs_video_free_tasks(void);
-void obs_video_free_tasks(void)
-{
-	deque_free(&obs->video.tasks);
-}
-
 /* The graphics device: the gate, the context and the handles it owns. */
 bool obs_video_free_graphics_present(void);
 bool obs_video_free_graphics_present(void)
