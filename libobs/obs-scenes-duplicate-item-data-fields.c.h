@@ -9,7 +9,16 @@
  * The static stays here for obs-scene-duplicate-fields.c.h and
  * obs-sceneitem-group-ungroup-fields.c.h, which declare it. The C
  * reference's obs-scenes-duplicate-item-data-entry.c.h gives the original
- * the same symbol. */
+ * the same symbol.
+ *
+ * obs_scene_item_data_transition() gives a reference, read under the
+ * parent's video lock that obs_sceneitem_set_transition() swaps it under:
+ * obs_scene_duplicate() copies outside the source scene's lock, so another
+ * thread can replace the transition and release its last reference during
+ * the duplicate (#7783). The core releases it. The original reads it with no
+ * lock and no reference. */
+obs_scene_t *obs_sceneitem_fields_lock(const obs_sceneitem_t *item);
+void obs_sceneitem_fields_unlock(obs_scene_t *scene);
 void obs_scene_item_data_copy_run(struct obs_scene_item *dst, struct obs_scene_item *src, bool defer_texture_update,
 				  bool duplicate_hotkeys);
 
@@ -81,7 +90,10 @@ void obs_scene_item_data_copy_fields(struct obs_scene_item *dst, struct obs_scen
 
 obs_source_t *obs_scene_item_data_transition(struct obs_scene_item *item, bool show)
 {
-	return show ? item->show_transition : item->hide_transition;
+	obs_scene_t *scene = obs_sceneitem_fields_lock(item);
+	obs_source_t *transition = obs_source_get_ref(show ? item->show_transition : item->hide_transition);
+	obs_sceneitem_fields_unlock(scene);
+	return transition;
 }
 
 obs_source_t *obs_scene_item_data_duplicate_transition(obs_source_t *transition)

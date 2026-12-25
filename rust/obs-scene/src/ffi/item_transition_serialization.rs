@@ -1,4 +1,5 @@
 //! Thin bridge to existing libobs source/data APIs. No private layout is mirrored.
+use super::item_bounds_getters::SceneItemPrefix;
 use super::item_transition_getters::{
     obs_sceneitem_get_transition, obs_sceneitem_get_transition_duration,
 };
@@ -21,6 +22,8 @@ unsafe extern "C" {
         settings: *mut c_void,
     ) -> *mut c_void;
     fn obs_source_release(source: *mut c_void);
+    fn obs_sceneitem_fields_lock(item: *const SceneItemPrefix) -> *mut c_void;
+    fn obs_sceneitem_fields_unlock(scene: *mut c_void);
     fn obs_source_get_unversioned_id(source: *mut c_void) -> *const c_char;
     fn obs_source_get_id(source: *mut c_void) -> *const c_char;
     fn obs_source_get_name(source: *mut c_void) -> *const c_char;
@@ -141,12 +144,27 @@ pub unsafe extern "C" fn obs_sceneitem_transition_load(
         show,
     );
 }
+/// The save runs under the parent's video lock, which
+/// `obs_sceneitem_set_transition()` swaps the slot under: a caller that does
+/// not hold the scene's lock (the frontend) could otherwise see another
+/// thread release the transition while it is read (#7783). The save calls no
+/// plugin and emits no signal. Intentional difference: the original takes no
+/// lock.
+///
 /// # Safety
-/// Item must be live and non-null; its transitions must remain live throughout.
+/// Item must be live and non-null.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_sceneitem_transition_save(
     item: *mut c_void,
     show: bool,
 ) -> *mut c_void {
-    engine::save(&mut C, item, show)
+    // SAFETY: a live item; C captures and locks its parent's video mutex
+    // (recursive, so a caller holding the scene's lock is fine), and the
+    // matching unlock follows.
+    unsafe {
+        let parent = obs_sceneitem_fields_lock(item.cast_const().cast());
+        let data = engine::save(&mut C, item, show);
+        obs_sceneitem_fields_unlock(parent);
+        data
+    }
 }

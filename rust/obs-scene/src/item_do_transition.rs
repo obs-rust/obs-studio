@@ -5,6 +5,13 @@
 //!
 //! The safe core decides the order of the original's libobs calls; C keeps
 //! the item's fields, the running check and every call behind [`Transition`].
+//!
+//! Intentional difference: the original reads the slots and the transition
+//! with no lock and no reference, so another thread that replaces the
+//! transition with `obs_sceneitem_set_transition()` could release its last
+//! reference while this one still used it (#7783). Here [`Transition::slot`]
+//! and [`Transition::transition`] give references, read under the lock the
+//! setter swaps the slot under, and each is released after its last use.
 
 /// The libobs calls of `obs_sceneitem_do_transition()`, for one item.
 pub trait Transition {
@@ -12,16 +19,20 @@ pub trait Transition {
     type Source: Copy;
     /// A source's signal handler.
     type Handler;
-    /// `item->show_transition` (`show`) or `item->hide_transition`, NULL
-    /// included.
+    /// A reference to `item->show_transition` (`show`) or
+    /// `item->hide_transition`, NULL included, taken under the parent's
+    /// video lock; [`Transition::release`] gives it back.
     fn slot(&self, show: bool) -> Self::Source;
+    /// `obs_source_release(transition)`, NULL included.
+    fn release(&self, transition: Self::Source);
     /// `scene_transition_active(transition)`: false for NULL.
     fn running(&self, transition: Self::Source) -> bool;
     /// `obs_transition_force_stop(transition)`.
     fn force_stop(&self, transition: Self::Source);
     /// `obs_transition_clear(transition)`.
     fn clear(&self, transition: Self::Source);
-    /// `obs_sceneitem_get_transition(item, visible)`; `None` for NULL.
+    /// A reference to `obs_sceneitem_get_transition(item, visible)`, taken
+    /// under the parent's video lock; `None` for NULL.
     fn transition(&self, visible: bool) -> Option<Self::Source>;
     /// `obs_sceneitem_get_transition_duration(item, visible)`.
     fn duration(&self, visible: bool) -> u32;
@@ -75,13 +86,21 @@ fn stop_item_transition<T: Transition>(item: &T, transition: T::Source) {
 /// item's source to nothing, show from nothing to the item's source, for the
 /// item's duration (300 ms for 0).
 pub fn do_transition<T: Transition>(item: &T, visible: bool) {
-    stop_item_transition(item, item.slot(true));
-    stop_item_transition(item, item.slot(false));
+    for show in [true, false] {
+        let slot = item.slot(show);
+        stop_item_transition(item, slot);
+        item.release(slot);
+    }
 
     let Some(transition) = item.transition(visible) else {
         return;
     };
+    start(item, transition, visible);
+    item.release(transition);
+}
 
+/// Sizes, places and starts the item's transition for `visible`.
+fn start<T: Transition>(item: &T, transition: T::Source, visible: bool) {
     let mut duration = item.duration(visible);
 
     let cx = item.width(item.source());
