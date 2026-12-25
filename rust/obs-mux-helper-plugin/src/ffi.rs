@@ -195,6 +195,10 @@ impl File for CFile {
             Err(reason.into_bytes())
         }
     }
+
+    fn flush(&mut self) -> Result<(), Vec<u8>> {
+        Ok(())
+    }
 }
 
 impl Drop for CFile {

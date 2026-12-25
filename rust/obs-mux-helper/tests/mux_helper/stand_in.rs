@@ -37,6 +37,8 @@ pub enum Fault {
     /// The disk write with this number fails or panics.
     Disk(usize),
     PanicInDisk(usize),
+    /// The C library's buffer cannot be written.
+    Flush,
 }
 
 #[derive(Default)]
@@ -66,11 +68,17 @@ pub struct Disk {
     pub data: Mutex<Vec<u8>>,
     pub closed: AtomicUsize,
     writes: AtomicUsize,
+    flushed: AtomicUsize,
 }
 
 impl Disk {
     pub fn text(&self) -> String {
         String::from_utf8(lock(&self.data).clone()).unwrap()
+    }
+
+    /// How much of the file another reader of it sees.
+    pub fn flushed(&self) -> usize {
+        self.flushed.load(Ordering::SeqCst)
     }
 
     pub fn is_closed(&self) -> bool {
@@ -101,6 +109,15 @@ impl File for Handle {
         file.resize(size, b'.');
         file[self.position..end].copy_from_slice(data);
         self.position = end;
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), Vec<u8>> {
+        if self.fault == Fault::Flush {
+            return Err(b"No space left on device".to_vec());
+        }
+        let size = lock(&self.disk.data).len();
+        self.disk.flushed.store(size, Ordering::SeqCst);
         Ok(())
     }
 }
