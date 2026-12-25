@@ -2809,6 +2809,10 @@ area.
   crash OBS: the filter above keeps it alive until it has drawn it. *All*,
   pending merge. Issue
   [#7736](https://github.com/obs-rust/obs-studio/issues/7736).
+- Removing a source's last filter while the source is on screen no longer
+  can make OBS draw the removed filter once more, which could reach a freed
+  filter. *All*, pending merge. Issue
+  [#7746](https://github.com/obs-rust/obs-studio/issues/7746).
 
 - Display Capture can follow the same monitor after a dock or output change
   during a session when its EDID manufacturer, product and serial identify

@@ -18,8 +18,10 @@ static inline void obs_source_render_filters(obs_source_t *source)
 {
 	obs_source_t *first_filter;
 
+	/* The draw route read the count before this lock: the only filter may
+	 * have been removed since, and the array still names it (#7746). */
 	pthread_mutex_lock(&source->filter_mutex);
-	first_filter = obs_source_get_ref(source->filters.array[0]);
+	first_filter = obs_source_get_ref(source->filters.num ? source->filters.array[0] : NULL);
 	pthread_mutex_unlock(&source->filter_mutex);
 
 	source->rendering_filter = true;
