@@ -277,6 +277,140 @@ static void last_release_in_its_own_render(void **state)
 	assert_int_equal(d.count, 1);
 }
 
+static void count_reset(void *param, calldata_t *data)
+{
+	(void)data;
+	os_atomic_inc_long(param);
+}
+
+struct gate {
+	os_event_t *reached;
+	os_event_t *open;
+};
+
+static void wait_at_gate(void *param)
+{
+	struct gate *gate = param;
+	os_event_signal(gate->reached);
+	wait_or_die(gate->open, "the destruction queue was not let go");
+}
+
+static const char *output_name(void *unused)
+{
+	(void)unused;
+	return "output";
+}
+
+static void *output_create(obs_data_t *settings, obs_output_t *output)
+{
+	(void)settings;
+	return output;
+}
+
+static bool output_start(void *data)
+{
+	return obs_output_begin_data_capture(data, 0);
+}
+
+static void output_video(void *data, struct video_data *frame)
+{
+	(void)data;
+	(void)frame;
+}
+
+/* The canvas has no reference left and waits in the destruction queue when the
+ * video is reset. It gets no new video, and an output on its old one is left
+ * with none. */
+static void video_reset_before_the_queued_destroy(void **state)
+{
+	(void)state;
+	REQUIRE_FIXED_OBS();
+
+	static struct destroyed d;
+	static volatile long resets;
+	obs_source_t *probe = show_probe(&d);
+	obs_canvas_t *canvas = canvas_with_video(&d);
+	obs_weak_canvas_t *weak = obs_canvas_get_weak_canvas(canvas);
+	signal_handler_connect(obs_canvas_get_signal_handler(canvas), "video_reset", count_reset, (void *)&resets);
+	obs_output_t *output = obs_output_create(PROBE_ID, "output", NULL, NULL);
+	assert_non_null(output);
+	obs_output_set_media(output, obs_canvas_get_video(canvas), NULL);
+
+	struct gate gate;
+	assert_int_equal(os_event_init(&gate.reached, OS_EVENT_TYPE_AUTO), 0);
+	assert_int_equal(os_event_init(&gate.open, OS_EVENT_TYPE_AUTO), 0);
+	obs_queue_task(OBS_TASK_DESTROY, wait_at_gate, &gate, false);
+	wait_or_die(gate.reached, "the destruction queue did not run");
+
+	in_next_render(release_canvas, canvas);
+	wait_or_die(step_done, "obs_canvas_release() did not return");
+	assert_int_equal(d.count, 0);
+	assert_null(obs_weak_canvas_get_canvas(weak));
+
+	struct obs_video_info ovi;
+	assert_true(obs_get_video_info(&ovi));
+	assert_int_equal(obs_reset_video(&ovi), OBS_VIDEO_SUCCESS);
+	long resets_while_queued = resets;
+	video_t *output_video_after = obs_output_video(output);
+
+	os_event_signal(gate.open);
+	obs_wait_for_destroy_queue();
+	obs_weak_canvas_release(weak);
+	obs_output_release(output);
+	hide_probe(probe);
+	os_event_destroy(gate.reached);
+	os_event_destroy(gate.open);
+
+	assert_int_equal(d.count, 1);
+	assert_int_equal(resets_while_queued, 0);
+	assert_null(output_video_after);
+}
+
+static void sleep_task(void *param)
+{
+	(void)param;
+	os_sleep_ms(500);
+}
+
+/* Set for release_in_the_last_renders: its output is active, so obs_shutdown()
+ * stops it, after its first wait for the destruction queue and before it stops
+ * the video. */
+static obs_canvas_t *release_on_stop;
+
+/* The destroy is queued by a render when obs_shutdown() has begun, and the
+ * queue is busy, so it is still waiting when the video stops. It must run while
+ * the core is still there. Last: it shuts libobs down. */
+static void release_in_the_last_renders(void **state)
+{
+	(void)state;
+	REQUIRE_FIXED_OBS();
+
+	static struct destroyed d;
+	obs_source_t *probe = show_probe(&d);
+	obs_source_release(probe); /* the channel keeps it */
+	release_on_stop = canvas_with_video(&d);
+	obs_output_t *output = obs_output_create(PROBE_ID, "output", NULL, NULL);
+	assert_non_null(output);
+	assert_true(obs_output_start(output));
+
+	obs_up = false;
+	obs_shutdown();
+	assert_null(release_on_stop);
+	assert_int_equal(d.count, 1);
+	assert_int_equal(d.in_render, 0);
+	os_event_destroy(step_done);
+}
+
+static void output_stop(void *data, uint64_t ts)
+{
+	(void)ts;
+	obs_queue_task(OBS_TASK_DESTROY, sleep_task, NULL, false);
+	in_next_render(release_canvas, release_on_stop);
+	wait_or_die(step_done, "obs_canvas_release() did not return");
+	release_on_stop = NULL;
+	obs_output_end_data_capture(data);
+}
+
 static int setup(void **state)
 {
 	(void)state;
@@ -317,6 +451,17 @@ static int setup(void **state)
 		.video_render = probe_render,
 	};
 	obs_register_source(&info);
+	struct obs_output_info output = {
+		.id = PROBE_ID,
+		.flags = OBS_OUTPUT_VIDEO,
+		.get_name = output_name,
+		.create = output_create,
+		.destroy = probe_destroy,
+		.start = output_start,
+		.stop = output_stop,
+		.raw_video = output_video,
+	};
+	obs_register_output(&output);
 	return os_event_init(&step_done, OS_EVENT_TYPE_AUTO);
 }
 
@@ -338,6 +483,8 @@ int main(void)
 		cmocka_unit_test(size_read_in_a_render),
 		cmocka_unit_test(last_release_in_a_render),
 		cmocka_unit_test(last_release_in_its_own_render),
+		cmocka_unit_test(video_reset_before_the_queued_destroy),
+		cmocka_unit_test(release_in_the_last_renders),
 	};
 	cmocka_set_test_filter(getenv("OBS_TEST_CASE"));
 	return cmocka_run_group_tests(tests, setup, teardown);

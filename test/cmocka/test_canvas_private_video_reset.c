@@ -22,6 +22,7 @@
 #include <obs.h>
 
 #define OUTPUT_ID "private_canvas_reset_output"
+#define FILTER_ID "private_canvas_reset_filter"
 #define FLAGS (ACTIVATE | MIX_AUDIO)
 
 static bool obs_up;
@@ -167,6 +168,45 @@ static void output_follows_its_private_canvas(void **state)
 	obs_wait_for_destroy_queue();
 }
 
+static int reset_in_destroy;
+
+static void reset_on_filter_remove(void *param, calldata_t *data)
+{
+	(void)param;
+	(void)data;
+	reset_in_destroy = reset_video(128, 72);
+}
+
+/* The canvas has dropped its video and releases its scene, but it is still in
+ * the list of canvases. A new video would outlive it, with a pointer to the
+ * freed canvas's view. */
+static void dying_canvas_gets_no_new_video(void **state)
+{
+	(void)state;
+	REQUIRE_OBS();
+
+	static struct watched w;
+	struct obs_video_info ovi = video_info(80, 32);
+	watch(&w, obs_canvas_create("dying", &ovi, FLAGS | SCENE_REF), 80);
+	obs_scene_t *scene = obs_canvas_scene_create(w.canvas, "scene");
+	assert_non_null(scene);
+	/* The canvas's destroy takes the filter off, on the calling thread. */
+	obs_source_t *source = obs_scene_get_source(scene);
+	obs_source_t *filter = obs_source_create_private(FILTER_ID, "filter", NULL);
+	assert_non_null(filter);
+	obs_source_filter_add(source, filter);
+	obs_source_release(filter);
+	signal_handler_connect(obs_source_get_signal_handler(source), "filter_remove", reset_on_filter_remove, NULL);
+	/* The canvas's own reference is the last one. */
+	obs_scene_release(scene);
+
+	reset_in_destroy = -100;
+	obs_canvas_release(w.canvas);
+	obs_wait_for_destroy_queue();
+	assert_int_equal(reset_in_destroy, OBS_VIDEO_SUCCESS);
+	assert_int_equal(w.resets, 0);
+}
+
 static const char *output_name(void *unused)
 {
 	(void)unused;
@@ -177,6 +217,12 @@ static void *output_create(obs_data_t *settings, obs_output_t *output)
 {
 	(void)settings;
 	return output;
+}
+
+static void *filter_create(obs_data_t *settings, obs_source_t *source)
+{
+	(void)settings;
+	return source;
 }
 
 static void output_destroy(void *data)
@@ -228,6 +274,15 @@ static int setup(void **state)
 		.raw_video = output_video,
 	};
 	obs_register_output(&info);
+	struct obs_source_info filter = {
+		.id = FILTER_ID,
+		.type = OBS_SOURCE_TYPE_FILTER,
+		.output_flags = OBS_SOURCE_VIDEO,
+		.get_name = output_name,
+		.create = filter_create,
+		.destroy = output_destroy,
+	};
+	obs_register_source(&filter);
 	return 0;
 }
 
@@ -248,6 +303,7 @@ int main(void)
 		cmocka_unit_test(private_canvases_are_reset),
 		cmocka_unit_test(private_canvas_without_video_stays_without),
 		cmocka_unit_test(output_follows_its_private_canvas),
+		cmocka_unit_test(dying_canvas_gets_no_new_video),
 	};
 	return cmocka_run_group_tests(tests, setup, teardown);
 }
