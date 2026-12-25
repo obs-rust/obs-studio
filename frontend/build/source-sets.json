@@ -462,6 +462,7 @@
     "utility/RemuxEntryPathItemDelegate.hpp",
     "utility/RemuxQueueModel.hpp",
     "utility/RemuxWorker.hpp",
+    "utility/ReplacedConfigs.hpp",
     "utility/ShrinkableControls.hpp",
     "utility/ResizeSignaler.hpp",
     "utility/RtmpsFallback.hpp",
