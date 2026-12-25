@@ -150,6 +150,24 @@ message(STATUS "platform=${CMAKE_VS_PLATFORM_NAME} parent=${OBS_PARENT_ARCHITECT
         for helper in HELPERS_32BIT:
             self.assertIn(helper, warning)
 
+    def test_a_cross_build_does_not_copy_32_bit_files_nobody_built(self) -> None:
+        # Without build_x86 the copy after each helper's link failed the build of a fresh checkout.
+        project = f"""project(copy LANGUAGES NONE)
+{MODULE_PATH}include(helpers)
+set(OBS_SOURCE_DIR "${{CMAKE_CURRENT_SOURCE_DIR}}")
+set(OBS_OUTPUT_DIR "${{CMAKE_BINARY_DIR}}/rundir")
+add_custom_target(inject-helper ALL)
+_target_install_obs(inject-helper DESTINATION data x86)
+"""
+        self.assertOk(self.configure(project, *CROSS))
+        self.assertOk(run("cmake", "--build", self.scratch / "build"))
+        # The native build still needs its 32-bit helpers.
+        shutil.rmtree(self.scratch / "build")
+        self.assertOk(self.configure(project))
+        native = run("cmake", "--build", self.scratch / "build")
+        self.assertNotEqual(native.returncode, 0)
+        self.assertIn("inject-helper32.dll", native.stdout + native.stderr)
+
     def test_another_processor_is_refused(self) -> None:
         result = self.configure(self.PROJECT, "-DCMAKE_SYSTEM_NAME=Windows", "-DCMAKE_SYSTEM_PROCESSOR=ARM64")
         self.assertNotEqual(result.returncode, 0)
