@@ -1,0 +1,2 @@
+# The C backend's MP4 packet queues, the original ones of mp4-mux.c.h (#7692), without the plugin PCH.
+obs-outputs-mp4-queues-c-reference.inc|plugins/obs-outputs/outputs-mp4-queues-c-reference.c.h|#include "plugins/obs-outputs/build/obs-outputs-mp4-c-reference.pch.h"

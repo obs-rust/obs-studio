@@ -2,6 +2,7 @@
 //! `rtmp-hevc.c.h` and `rtmp-av1.c.h` call in the hybrid build.
 
 pub mod mp4;
+pub mod mp4_queues;
 
 use crate::av1::{self, Rating};
 use crate::flv::{self, Color, Kind, Meta, Packet, Tag, VideoCodec};
