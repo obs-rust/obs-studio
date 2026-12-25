@@ -324,7 +324,7 @@ static int setup(void **state)
 	(void)state;
 	base_set_log_handler(log_handler, NULL);
 	const char *path = getenv("LD_LIBRARY_PATH");
-	c_reference = path && strstr(path, "libobs-c-reference");
+	c_reference = path && strstr(path, "obs-c-reference");
 	if (!getenv("DISPLAY") || !obs_startup("en-US", NULL, NULL)) {
 		fprintf(stderr, "skipped: obs_startup needs a display\n");
 		return 0;

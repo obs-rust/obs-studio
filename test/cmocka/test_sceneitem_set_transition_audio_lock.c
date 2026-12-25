@@ -361,7 +361,7 @@ static int group_setup(void **state)
 {
 	(void)state;
 	const char *path = getenv("LD_LIBRARY_PATH");
-	c_reference = path && strstr(path, "libobs-c-reference");
+	c_reference = path && strstr(path, "obs-c-reference");
 	if (c_reference) {
 		fprintf(stderr, "skipped: libobs-c-reference keeps the original's lock\n");
 		return 0;
