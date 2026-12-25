@@ -48,6 +48,11 @@
 //! reading the next entry, which read freed memory when a scene's release
 //! freed a listed group (#6439). The scenes released and their order are
 //! unchanged.
+//!
+//! Another one, which only a second thread can tell: before the canvas is
+//! freed, the destroy waits for the size reads that take no reference (#7763). A destroy that begins on
+//! the graphics or audio thread while the mix list is locked goes to the
+//! destruction queue, because that thread may hold the lock itself (#7763).
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -161,6 +166,16 @@ pub trait Host {
     fn remove_name(&mut self, canvas: Self::Canvas);
     /// The C's destruction log line.
     fn log_destroyed(&mut self, canvas: Self::Canvas);
+    /// Waits for the reads of the canvas's size that no reference covers
+    /// ([`crate::canvas_size_gate`]).
+    fn wait_for_size_reads(&mut self);
+    /// Whether this is the graphics or the audio thread, which call sources
+    /// with `mixes_mutex` held.
+    fn on_media_thread(&mut self) -> bool;
+    /// Whether some thread, this one included, holds `mixes_mutex`.
+    fn mixes_held(&mut self) -> bool;
+    /// Has the destruction queue call [`destroy`]; false when it cannot.
+    fn queue_destroy(&mut self, canvas: Self::Canvas) -> bool;
     /// `pthread_mutex_destroy(&canvas->sources_mutex)`.
     fn destroy_mutex(&mut self, canvas: Self::Canvas);
     /// `obs_view_free(&canvas->view)`.
@@ -291,6 +306,18 @@ pub fn create_private<H: Host>(
 
 /// `obs_canvas_destroy()`.
 pub fn destroy<H: Host>(host: &mut H, canvas: H::Canvas) {
+    // Inside a render, or while the audio thread collects its sources, this
+    // thread holds the mix list's mutex, which `clear_mix` needs, and the
+    // canvas's own view may be the one in use (#7763). Another thread may be
+    // the one that holds it; then the destroy only comes a little later.
+    if host.on_media_thread()
+        && host.has_mix(canvas)
+        && host.mixes_held()
+        && host.queue_destroy(canvas)
+    {
+        return;
+    }
+
     host.signal_destroy(canvas);
 
     host.clear_mix(canvas);
@@ -346,6 +373,8 @@ pub fn destroy<H: Host>(host: &mut H, canvas: H::Canvas) {
 
     host.log_destroyed(canvas);
 
+    // Freed from here on. The last reference is gone, so no new read starts.
+    host.wait_for_size_reads();
     host.destroy_mutex(canvas);
     host.context_free(canvas);
     host.view_free(canvas);

@@ -922,6 +922,7 @@ dependencies = [
 name = "obs-scene"
 version = "0.1.0"
 dependencies = [
+ "obs-core",
  "obs-graphics",
  "obs-source",
 ]

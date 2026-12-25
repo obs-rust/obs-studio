@@ -1,0 +1,11 @@
+{
+  "reason": "bug fix #7763: three one-call accessors let the Rust destroy see that its own thread may hold the mix list, and queue itself; they go when #7713 moves the canvas's memory to Rust",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 15
+      }
+    }
+  }
+}

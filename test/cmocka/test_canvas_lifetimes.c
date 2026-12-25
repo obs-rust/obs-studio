@@ -8,14 +8,20 @@
  * #7744: a source destroyed after the last reference of its canvas, but before
  *        the canvas emptied its list, stayed in the list and was read there
  *        after it was freed.
+ * #7763: a scene's size read took a strong canvas reference. When another
+ *        thread released the others meanwhile, the read destroyed the canvas
+ *        under the locks its caller held: a deadlock, or in insert_group a
+ *        stack overflow (#7925).
  *
  * For #7742 and #7744 a libobs signal is emitted at the bad moment, so its
  * handler puts the two steps in order: no sleeps and no repetition. #7743 has
  * no such point. Its case runs the two threads against each other many times:
  * it fails under AddressSanitizer or ThreadSanitizer, not in a plain build.
- * rename_while_the_list_changes also runs two threads many times.
+ * rename_while_the_list_changes also runs two threads many times. The #7763
+ * cases do so too, but fail in a plain build: they note which thread destroys
+ * the canvas.
  *
- * The original C has all three bugs (they are fixed in the Rust code only), so
+ * The original C has all four bugs (they are fixed in the Rust code only), so
  * these cases skip against libobs-c-reference. OBS_TEST_C_REFERENCE_BUGS=1 runs
  * them there too, to show them. Public API only. obs_startup() needs a display
  * on Linux; without one the cases skip. */
@@ -406,6 +412,143 @@ static void scene_leaves_dying_canvas(void **state)
 	}
 }
 
+/* ------------------------------------------------------------------------- */
+/* #7763 */
+
+#define LAST_ROUNDS 500
+#define GROUP_ITEMS 32
+#define GROUP_ROUNDS 100
+
+static pthread_t size_reader;
+static int destroyed_by_reader;
+static volatile long canvas_gone;
+
+static void note_destroyer(void *param, calldata_t *cd)
+{
+	(void)param;
+	(void)cd;
+	if (pthread_equal(pthread_self(), size_reader))
+		destroyed_by_reader++;
+	os_atomic_set_long(&canvas_gone, 1);
+}
+
+static obs_canvas_t *noted_canvas(uint32_t flags)
+{
+	obs_canvas_t *canvas = obs_canvas_create_private("last canvas", NULL, flags);
+	signal_handler_connect(obs_canvas_get_signal_handler(canvas), "destroy", note_destroyer, NULL);
+	os_atomic_set_long(&canvas_gone, 0);
+	return canvas;
+}
+
+/* Runs with the scene locked. The destroy is on its way, so this ends. */
+static void read_until_gone(void *param, obs_scene_t *scene)
+{
+	(void)param;
+	pthread_barrier_wait(&round_edge);
+	while (!os_atomic_load_long(&canvas_gone))
+		obs_source_get_width(obs_scene_get_source(scene));
+}
+
+static void *read_locked(void *scene)
+{
+	obs_scene_atomic_update(scene, read_until_gone, NULL);
+	return NULL;
+}
+
+static void size_read_is_never_the_last_owner(void **state)
+{
+	(void)state;
+	require_fixed_libobs();
+	destroyed_by_reader = 0;
+	pthread_barrier_init(&round_edge, NULL, 2);
+	for (int i = 0; i < LAST_ROUNDS; i++) {
+		obs_canvas_t *canvas = noted_canvas(DEVICE);
+		obs_scene_t *scene = obs_canvas_scene_create(canvas, "last scene");
+		assert_int_equal(pthread_create(&size_reader, NULL, read_locked, scene), 0);
+		pthread_barrier_wait(&round_edge);
+		obs_canvas_release(canvas);
+		assert_int_equal(pthread_join(size_reader, NULL), 0);
+		assert_int_equal(obs_source_get_width(obs_scene_get_source(scene)), 0);
+		obs_scene_release(scene);
+	}
+	pthread_barrier_destroy(&round_edge);
+	obs_wait_for_destroy_queue();
+	assert_int_equal(destroyed_by_reader, 0);
+}
+
+/* insert_group reads the size for each item, with both scenes locked. The
+ * first "item_transform" lets the other thread release the canvas. */
+static bool transform_seen;
+
+static void on_transform(void *param, calldata_t *cd)
+{
+	(void)param;
+	(void)cd;
+	if (pthread_equal(pthread_self(), size_reader) && !transform_seen) {
+		transform_seen = true;
+		pthread_barrier_wait(&round_edge);
+	}
+}
+
+static obs_sceneitem_t *grouped[GROUP_ITEMS];
+
+static void *insert_group_thread(void *scene)
+{
+	void *group = obs_scene_insert_group(scene, "last group", grouped, GROUP_ITEMS);
+	if (!transform_seen)
+		pthread_barrier_wait(&round_edge); /* no signal came: do not hang */
+	return group;
+}
+
+static void insert_group_while_the_canvas_goes(bool active)
+{
+	require_fixed_libobs();
+	destroyed_by_reader = 0;
+	pthread_barrier_init(&round_edge, NULL, 2);
+	for (int i = 0; i < GROUP_ROUNDS; i++) {
+		obs_canvas_t *canvas = noted_canvas(active ? PROGRAM : DEVICE);
+		obs_scene_t *scene = obs_canvas_scene_create(canvas, "grouped scene");
+		for (size_t j = 0; j < GROUP_ITEMS; j++) {
+			obs_scene_t *inner = obs_scene_create_private("grouped item");
+			grouped[j] = obs_scene_add(scene, obs_scene_get_source(inner));
+			assert_non_null(grouped[j]);
+			obs_scene_release(inner);
+		}
+		if (active)
+			obs_canvas_set_channel(canvas, 0, obs_scene_get_source(scene));
+		signal_handler_t *signals = obs_source_get_signal_handler(obs_scene_get_source(scene));
+		signal_handler_connect(signals, "item_transform", on_transform, NULL);
+
+		transform_seen = false;
+		void *group = NULL;
+		assert_int_equal(pthread_create(&size_reader, NULL, insert_group_thread, scene), 0);
+		pthread_barrier_wait(&round_edge);
+		obs_canvas_release(canvas);
+		assert_int_equal(pthread_join(size_reader, &group), 0);
+		assert_int_equal(os_atomic_load_long(&canvas_gone), 1);
+		assert_non_null(group);
+		assert_ptr_equal(obs_sceneitem_get_scene(group), scene);
+		signal_handler_disconnect(signals, "item_transform", on_transform, NULL);
+		obs_scene_release(scene);
+	}
+	pthread_barrier_destroy(&round_edge);
+	obs_wait_for_destroy_queue();
+	assert_int_equal(destroyed_by_reader, 0);
+}
+
+static void insert_group_is_never_the_last_owner(void **state)
+{
+	(void)state;
+	insert_group_while_the_canvas_goes(false);
+}
+
+/* The destroy also deactivates the scene, so it walks the scene's sources. */
+static void insert_group_in_an_active_scene(void **state)
+{
+	(void)state;
+	insert_group_while_the_canvas_goes(true);
+}
+
 static int group_setup(void **state)
 {
 	(void)state;
@@ -435,6 +578,9 @@ int main(void)
 		cmocka_unit_test(source_destroyed_with_its_canvas),
 		cmocka_unit_test(source_destroyed_between_others),
 		cmocka_unit_test(scene_leaves_dying_canvas),
+		cmocka_unit_test(size_read_is_never_the_last_owner),
+		cmocka_unit_test(insert_group_is_never_the_last_owner),
+		cmocka_unit_test(insert_group_in_an_active_scene),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }

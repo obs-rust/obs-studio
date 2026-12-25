@@ -21,7 +21,7 @@ void collect_mix_videos(struct freed_video **out, size_t *out_num)
 	 * restore_canvases() do: those are the canvases that get a new mix. */
 	pthread_mutex_lock(&obs->data.canvases_mutex);
 	struct obs_context_data *ctx, *tmp;
-	HASH_ITER (hh, (struct obs_context_data *)obs->data.canvases, ctx, tmp) {
+	HASH_ITER (hh_uuid, (struct obs_context_data *)obs->data.canvases, ctx, tmp) {
 		obs_canvas_t *canvas = (obs_canvas_t *)ctx;
 		if (!canvas->mix)
 			continue;

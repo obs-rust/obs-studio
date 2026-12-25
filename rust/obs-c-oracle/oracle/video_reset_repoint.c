@@ -270,10 +270,10 @@ void oracle_rp_arm(const struct rp_case *c)
 	for (uint32_t i = 0; i < canvases; i++) {
 		int32_t mix = c->canvas_mix[i];
 		f->canvas[i].mix = mix >= 0 && (uint32_t)mix < mixes ? &f->mix[mix] : NULL;
-		f->canvas[i].context.hh.next = NULL;
+		f->canvas[i].context.hh_uuid.next = NULL;
 		f->canvas_refs[i] = 1;
 		if (previous)
-			previous->hh.next = &f->canvas[i];
+			previous->hh_uuid.next = &f->canvas[i];
 		previous = &f->canvas[i].context;
 	}
 	f->core.data.canvases = canvases ? &f->canvas[0] : NULL;

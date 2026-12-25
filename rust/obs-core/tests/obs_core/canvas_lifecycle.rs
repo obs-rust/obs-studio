@@ -55,6 +55,7 @@ enum Event {
     Private(bool),
     RemoveName,
     LogDestroyed,
+    WaitForSizeReads,
     DestroyMutex,
     ViewFree,
     Free,
@@ -110,6 +111,12 @@ struct Fixture {
     /// The source a scene's item keeps alive: the last scene release frees it.
     owns: Vec<Option<usize>>,
     events: Vec<Event>,
+    /// This is the graphics or audio thread, `mixes_mutex` is held, and the
+    /// destruction queue takes tasks (#7763).
+    media_thread: bool,
+    mixes_held: bool,
+    queue_works: bool,
+    queued: Vec<usize>,
     mix_works: bool,
     context_fails: bool,
     signal_fails: bool,
@@ -139,6 +146,10 @@ impl Fixture {
             released_in_signal: None,
             owns: Vec::new(),
             events: Vec::new(),
+            media_thread: false,
+            mixes_held: false,
+            queue_works: true,
+            queued: Vec::new(),
             mix_works: true,
             context_fails: false,
             signal_fails: false,
@@ -410,6 +421,21 @@ impl Host for Fixture {
     }
     fn log_destroyed(&mut self, _canvas: usize) {
         self.events.push(Event::LogDestroyed);
+    }
+    fn wait_for_size_reads(&mut self) {
+        self.events.push(Event::WaitForSizeReads);
+    }
+    fn on_media_thread(&mut self) -> bool {
+        self.media_thread
+    }
+    fn mixes_held(&mut self) -> bool {
+        self.mixes_held
+    }
+    fn queue_destroy(&mut self, canvas: usize) -> bool {
+        if self.queue_works {
+            self.queued.push(canvas);
+        }
+        self.queue_works
     }
     fn destroy_mutex(&mut self, _canvas: usize) {
         self.events.push(Event::DestroyMutex);
@@ -742,6 +768,47 @@ fn main_canvas_static_identity() {
     );
 }
 
+/// The last reference went in a render, which holds the mix list (#7763):
+/// nothing of the canvas is touched until the destruction queue runs.
+#[test]
+fn destroy_in_a_render_is_queued() {
+    let mut f = Fixture::new();
+    let canvas = canvas_lifecycle::create(&mut f, Some("rendered"), Some(1), PROGRAM).unwrap();
+    f.take_events();
+    f.media_thread = true;
+    f.mixes_held = true;
+    canvas_lifecycle::destroy(&mut f, canvas);
+    assert_eq!(f.take_events(), [Event::HasMix(true)]);
+    assert_eq!(f.queued, [canvas]);
+    assert!(f.canvas(canvas).alive);
+
+    // The queue's own thread.
+    f.media_thread = false;
+    canvas_lifecycle::destroy(&mut f, canvas);
+    assert_eq!(f.queued, [canvas], "queued once");
+    assert!(!f.canvas(canvas).alive);
+}
+
+/// Every other destroy still happens at once, on the calling thread.
+#[test]
+fn destroy_outside_a_render_is_not_queued() {
+    for (media_thread, mixes_held, info, queue_works) in [
+        (false, true, Some(1), true),
+        (true, false, Some(1), true),
+        (true, true, None, true),
+        (true, true, Some(1), false),
+    ] {
+        let mut f = Fixture::new();
+        let canvas = canvas_lifecycle::create(&mut f, Some("direct"), info, PROGRAM).unwrap();
+        f.media_thread = media_thread;
+        f.mixes_held = mixes_held;
+        f.queue_works = queue_works;
+        canvas_lifecycle::destroy(&mut f, canvas);
+        assert!(f.queued.is_empty());
+        assert!(!f.canvas(canvas).alive);
+    }
+}
+
 #[test]
 fn destroy_clears_mix_and_tables() {
     let mut f = Fixture::new();
@@ -765,11 +832,12 @@ fn destroy_clears_mix_and_tables() {
             .windows(2)
             .any(|pair| pair == [Event::Destroy, Event::ClearMix])
     );
-    let tail = &events[events.len() - 5..];
+    let tail = &events[events.len() - 6..];
     assert_eq!(
         tail,
         [
             Event::LogDestroyed,
+            Event::WaitForSizeReads,
             Event::DestroyMutex,
             Event::ContextFree,
             Event::ViewFree,

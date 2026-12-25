@@ -139,6 +139,33 @@ void obs_canvas_lifecycle_clear_mix(obs_canvas_t *canvas)
 	obs_canvas_clear_mix(canvas);
 }
 
+/* Defined in obs.c.h; as in obs-task-queue-fields.c.h. */
+extern THREAD_LOCAL bool is_graphics_thread;
+extern THREAD_LOCAL bool is_audio_thread;
+
+/* The two threads that call sources while they hold mixes_mutex. */
+bool obs_canvas_lifecycle_on_media_thread(void);
+bool obs_canvas_lifecycle_on_media_thread(void)
+{
+	return is_graphics_thread || is_audio_thread;
+}
+
+/* Whether any thread holds mixes_mutex, the caller included. */
+bool obs_canvas_lifecycle_mixes_held(void);
+bool obs_canvas_lifecycle_mixes_held(void)
+{
+	if (pthread_mutex_trylock(&obs->video.mixes_mutex) != 0)
+		return true;
+	pthread_mutex_unlock(&obs->video.mixes_mutex);
+	return false;
+}
+
+bool obs_canvas_lifecycle_queue_destroy(obs_canvas_t *canvas);
+bool obs_canvas_lifecycle_queue_destroy(obs_canvas_t *canvas)
+{
+	return os_task_queue_queue_task(obs->destruction_task_thread, (os_task_t)obs_canvas_destroy, canvas);
+}
+
 void obs_canvas_lifecycle_lock_sources(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_lock_sources(obs_canvas_t *canvas)
 {
