@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -92,6 +93,62 @@ class ToolchainTest(unittest.TestCase):
                         env={**os.environ, "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}"})
                     self.assertNotEqual(done.returncode, 0)
                     self.assertIn("no archive: status 503", done.stderr)
+
+    def run_with_failures(self, *failures: str) -> tuple[int, list[float], str]:
+        """soldr fails once with each of these messages, then works."""
+        left = list(failures)
+        calls = []
+
+        def run(args, **kw):
+            calls.append(args)
+            if left:
+                raise subprocess.CalledProcessError(1, args, output="", stderr=left.pop(0))
+            return subprocess.CompletedProcess(args, 0, stdout="receipt", stderr="")
+
+        with mock.patch.object(cmocka_link_check.subprocess, "run", side_effect=run), \
+                mock.patch.object(cmocka_link_check.time, "sleep") as sleep, \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as log:
+            try:
+                out = cmocka_link_check.soldr_download(["soldr", "toolchain", "darwin"])
+            except subprocess.CalledProcessError:
+                out = "failed"
+        return len(calls), [call.args[0] for call in sleep.call_args_list], out + "\n" + log.getvalue()
+
+    def test_a_brief_download_failure_does_not_fail_the_job(self):
+        # forge-ci/soldr#5298: soldr's own four attempts are over within about a second.
+        outage = "soldr: network error: catalogue part download https://x failed: HTTP 503 Retry-After: 0\n"
+        calls, waits, text = self.run_with_failures(outage, outage)
+        self.assertEqual((calls, waits), (3, [10, 30]))
+        self.assertTrue(text.startswith("receipt\n"))
+        self.assertEqual(text.count("HTTP 503"), 2, "every failure stays in the log")
+
+        calls, waits, text = self.run_with_failures(*[outage] * 9)
+        self.assertEqual((calls, waits), (4, [10, 30, 60]))
+        self.assertTrue(text.startswith("failed\n"))
+
+    def test_any_other_soldr_failure_is_final(self):
+        calls, waits, text = self.run_with_failures("soldr: sha256 mismatch\n")
+        self.assertEqual((calls, waits), (1, []))
+        self.assertTrue(text.startswith("failed\n"))
+        self.assertIn("sha256 mismatch", text)
+
+    def test_the_darwin_sdk_is_there_before_cargo_needs_it(self):
+        # cargo downloads the SDK too, without the retry (#7788's queue run).
+        order = []
+
+        def stop(*_):
+            order.append("cargo")
+            raise InterruptedError
+
+        for alias, expected in (("mac-arm64", ["download", "cargo"]), ("win-x64", ["cargo"])):
+            order.clear()
+            with self.subTest(alias=alias), mock.patch.object(cmocka_link_check.local_gate, "add_target"), \
+                    mock.patch.object(cmocka_link_check, "darwin_runtime_flags",
+                                      side_effect=lambda: order.append("download")), \
+                    mock.patch.object(cmocka_link_check.local_gate, "soldr_cargo", side_effect=stop):
+                with self.assertRaises(InterruptedError):
+                    cmocka_link_check._link(alias, Path("unused"), 1, {})
+                self.assertEqual(order, expected)
 
 
 class BuildTest(unittest.TestCase):
