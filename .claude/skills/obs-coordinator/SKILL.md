@@ -171,6 +171,17 @@ Build the stack as in §1a, with these differences:
 
 - A jump restarts the runs behind it. If the front run has only its last jobs
   left, let it land first. Say in the report which runs the jump restarted.
+- A PR that is already queued cannot jump. Dequeue it, then enqueue it with
+  `jump: true`:
+
+  ```sh
+  uv run --no-project --script ci/gh_graphql.py -f query='mutation{dequeuePullRequest(input:{id:"<node id>"}){clientMutationId}}'
+  ```
+
+- A jumped PR lands behind the ones that jumped before it.
+- A jump can leave runs going that no queue entry uses any more. Compare each
+  merge group run's `head_sha` with the entries' `headCommit` and cancel the
+  runs that match none (`POST .../actions/runs/<id>/force-cancel`).
 - One fix that cannot join a stack, or a single flaky-CI fix, may go to the
   front alone.
 

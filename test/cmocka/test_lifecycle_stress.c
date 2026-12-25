@@ -128,7 +128,7 @@ static bool loaded_c_reference(void)
 	Dl_info info;
 	if (!dladdr((void *)obs_startup, &info) || !info.dli_fname)
 		return false;
-	return strstr(info.dli_fname, "libobs-c-reference") != NULL;
+	return strstr(info.dli_fname, "obs-c-reference") != NULL;
 }
 
 static bool wanted_bug(int issue)

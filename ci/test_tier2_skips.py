@@ -165,5 +165,24 @@ class CheckTier2SkipsTest(unittest.TestCase):
         self.assertFalse(SHELL_SCRIPT.exists(), f"{SHELL_SCRIPT} should have been deleted")
 
 
+class CReferenceSkipTest(unittest.TestCase):
+    """Tests that skip on the original C recognise it in every Tier 2 pass."""
+
+    def test_both_directory_names_are_recognised(self):
+        # CMake builds the reference in libobs-c-reference/. The Cargo passes on
+        # Windows and macOS put it in cargo-native-core/obs-c-reference/, where a
+        # test that looked for the first name ran on the C it must skip.
+        found = 0
+        for source in sorted((ROOT / "test" / "cmocka").glob("*.c")):
+            text = source.read_text(encoding="utf-8")
+            names = set(re.findall(r'strstr\([^,;]+, "([a-z-]*c-reference)"\)', text))
+            if names:
+                found += 1
+                with self.subTest(source.name):
+                    for directory in ("libobs-c-reference", "obs-c-reference"):
+                        self.assertTrue(any(name in directory for name in names), f"{names} misses {directory}/")
+        self.assertGreater(found, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

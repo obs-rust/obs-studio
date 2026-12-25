@@ -195,7 +195,7 @@ static bool c_reference(void)
 	Dl_info info;
 	if (!dladdr((void *)(uintptr_t)obs_startup, &info) || !info.dli_fname)
 		return false;
-	return strstr(info.dli_fname, "libobs-c-reference") != NULL;
+	return strstr(info.dli_fname, "obs-c-reference") != NULL;
 }
 
 static const char *owner_name(void *unused)
