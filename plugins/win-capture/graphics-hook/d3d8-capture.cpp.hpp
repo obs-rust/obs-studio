@@ -260,7 +260,7 @@ static void setup_reset_hooks(IDirect3DDevice8 *device)
 	DetourTransactionBegin();
 
 	RealReset = (reset_t)vtable[14];
-	DetourAttach((PVOID *)&RealReset, hook_reset);
+	DetourAttach((PVOID *)&RealReset, (PVOID)hook_reset);
 
 	const LONG error = DetourTransactionCommit();
 	const bool success = error == NO_ERROR;
@@ -374,7 +374,7 @@ bool hook_d3d8(void)
 	DetourTransactionBegin();
 
 	RealPresent = (present_t)present_addr;
-	DetourAttach((PVOID *)&RealPresent, hook_present);
+	DetourAttach((PVOID *)&RealPresent, (PVOID)hook_present);
 
 	const LONG error = DetourTransactionCommit();
 	const bool success = error == NO_ERROR;

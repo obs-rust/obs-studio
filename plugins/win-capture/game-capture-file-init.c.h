@@ -35,8 +35,8 @@ static bool has_elevation(void)
 static bool add_aap_perms(const wchar_t *dir)
 {
 	PSECURITY_DESCRIPTOR sd = NULL;
-	SID *aap_sid = NULL;
-	SID *bu_sid = NULL;
+	PSID aap_sid = NULL;
+	PSID bu_sid = NULL;
 	PACL new_dacl1 = NULL;
 	PACL new_dacl2 = NULL;
 	bool success = false;
