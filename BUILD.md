@@ -367,7 +367,8 @@ changes, or when a newer CEF turns out to be incompatible.
 - A change to `cmake/common/`, `cmake/pch/` or a precompiled header itself
   must pass a full Windows and macOS build
   (`gh workflow run ci.yml --ref <branch>`, which runs every build) before
-  it merges. PR CI never builds the OBS apps: `cmake/common/` starts only
+  it merges. Where that run still builds on a macOS or Windows machine, it is a
+  leftover to remove (#7126, #7844); do not add another. PR CI never builds the OBS apps: `cmake/common/` starts only
   the macOS and Windows Rust tests and Tier 2, `cmake/pch/` starts nothing
   beyond the Fast Gate, and a `libobs/build/` file starts Linux Tier 2. A
   port that only adds its source's `#include` to a `ported-*` group does

@@ -32,6 +32,8 @@ analyzers, for Rust, C, C++, Objective-C and Swift.
   tool, SDK part or runtime, add it to soldr-toolchain and use it through soldr.
 - **Jobs that still build natively are leftovers to remove**, not examples.
   They are tracked in #7104 (macOS) and #7839 (Windows).
+- **`ci/test_build_hosts.py` checks this.** Every job that can run on macOS or
+  Windows is in `ci/build-hosts.toml`; its native builds can only become fewer.
 
 Changing this policy requires an explicit user request.
 
@@ -165,7 +167,7 @@ Environment failures: [troubleshooting](docs/rust-port/troubleshooting.md).
 - For legacy local-gate diagnostics, commit, then run
   `uvx --from git+https://github.com/zackees/ci.yml@a1917ce76598904ce515cd7eec83450c317ea6f2 ci-lint local-gate run`.
   This legacy path remains available for diagnostics; use complete client gates for fast admission and sign only after stamping.
-- Fallback PR execution runs the lanes its changed paths select (the `LANES` table in `ci/ci_scope.py`: Fast Gate always, plus a Linux-hosted Windows MSVC link of every test binary (`ci/windows_link_check.py`) on every non-docs PR and queue run, Tier 2 for libobs/linked crates/`test/cmocka/`, Qt for `frontend/`, a Linux build of only the touched `plugins/<x>`/`shared/<x>` targets; macOS/Windows only for their own platform files). The full OBS app builds never run from a PR path. No label changes what runs. A master push adds every lane a PR defers (Tier 2, Qt, the workspace tests) and runs the macOS/Windows Rust tests and Tier 2 only for paths that select them; it builds no OBS app. Schedule, workflow_dispatch, tags, release branches and the release gate run everything, including the macOS, Windows, Ubuntu and Flatpak app builds (#436).
+- Fallback PR execution runs the lanes its changed paths select (the `LANES` table in `ci/ci_scope.py`: Fast Gate always, plus a Linux-hosted Windows MSVC link of every test binary (`ci/windows_link_check.py`) on every non-docs PR and queue run, Tier 2 for libobs/linked crates/`test/cmocka/`, Qt for `frontend/`, a Linux build of only the touched `plugins/<x>`/`shared/<x>` targets; macOS/Windows only for their own platform files). The full OBS app builds never run from a PR path. No label changes what runs. A master push adds every lane a PR defers (Tier 2, Qt, the workspace tests) and runs the macOS/Windows Rust tests and Tier 2 only for paths that select them; it builds no OBS app. Schedule, workflow_dispatch, tags, release branches and the release gate run everything, including the macOS, Windows, Ubuntu and Flatpak app builds (#436). The macOS and Windows lanes that still compile on their own runners there are leftovers (see "Build host directive").
 
 ## Quick rules
 

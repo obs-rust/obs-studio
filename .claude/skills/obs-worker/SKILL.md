@@ -264,6 +264,9 @@ when needed.
   [docs/knowledge/test-leaks.md](../../../docs/knowledge/test-leaks.md). The
   rest of the bundle: [docs/knowledge/index.md](../../../docs/knowledge/index.md).
 - Host-specific code goes only in `src/platform/` or `src/ffi/`.
+- Build everything on Linux with soldr, for every platform. Never add a compile,
+  link or package step to a job on a macOS or Windows machine, also not as a
+  fallback ([Build hosts](../../../docs/ci-tooling.md#build-hosts)).
 - Rust only through `soldr cargo …` from the repo root; Python only through
   `uv run` / `uvx`.
 

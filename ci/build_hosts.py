@@ -640,7 +640,22 @@ class Repository:
 def problems(repository: Repository, ceiling: dict[str, int]) -> list[str]:
     """Where the list and the workflows disagree. `ceiling` is the largest set of
     native builds allowed, each with its number of build steps."""
-    return []  # RED: the comparison is not written yet
+    found = {leg.name: leg for leg in repository.found()}
+    listed = repository.policy.entries
+    entries = {name: entry for entry in listed for name in entry.names}
+    out = [problem for entry in listed for problem in entry_problems(entry)]
+    names = [name for entry in listed for name in entry.names]
+    out += [f"{name}: listed twice in {POLICY}" for name in entries if names.count(name) > 1]
+    out += [problem for name, leg in found.items() for problem in leg_problems(leg, entries.get(name))]
+    out += [f"{name}: listed, but no such job runs on macOS or Windows any more. Remove the entry"
+            for name in entries if name not in found]
+    leftovers = [entry for entry in listed if entry.kind == "native-build"]
+    for entry in leftovers:
+        out += leftover_problems(entry, [found[name] for name in entry.names if name in found], ceiling)
+    left = {name for entry in leftovers for name in entry.names}
+    out += [f"{name}: no longer a listed native build. Remove it from CEILING too, so that it cannot come back"
+            for name in ceiling if name not in left]
+    return out
 
 
 def entry_problems(entry: Entry) -> list[str]:
