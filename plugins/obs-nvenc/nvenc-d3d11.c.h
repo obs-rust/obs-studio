@@ -63,7 +63,7 @@ bool d3d11_init(struct nvenc_data *enc, obs_data_t *settings)
 		return false;
 	}
 
-	hr = create_dxgi(&IID_IDXGIFactory1, &factory);
+	hr = create_dxgi(&IID_IDXGIFactory1, (void **)&factory);
 	if (FAILED(hr)) {
 		error_hr("CreateDXGIFactory1 failed");
 		return false;
@@ -275,13 +275,14 @@ static ID3D11Texture2D *get_tex_from_handle(struct nvenc_data *enc, uint32_t han
 		}
 	}
 
-	hr = device->lpVtbl->OpenSharedResource(device, (HANDLE)(uintptr_t)handle, &IID_ID3D11Texture2D, &input_tex);
+	hr = device->lpVtbl->OpenSharedResource(device, (HANDLE)(uintptr_t)handle, &IID_ID3D11Texture2D,
+						(void **)&input_tex);
 	if (FAILED(hr)) {
 		error_hr("OpenSharedResource failed");
 		return NULL;
 	}
 
-	hr = input_tex->lpVtbl->QueryInterface(input_tex, &IID_IDXGIKeyedMutex, &km);
+	hr = input_tex->lpVtbl->QueryInterface(input_tex, &IID_IDXGIKeyedMutex, (void **)&km);
 	if (FAILED(hr)) {
 		error_hr("QueryInterface(IDXGIKeyedMutex) failed");
 		input_tex->lpVtbl->Release(input_tex);
