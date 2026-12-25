@@ -1,7 +1,7 @@
 /* Tier 3 (#6944): the unchanged reconnect_thread() and
  * reconnect_wait_capture_end() of libobs/obs-output-reconnect-thread.c.h,
  * renamed oracle_reconnect_thread and oracle_reconnect_wait_capture_end,
- * against the Rust export obs_output_reconnect_thread_run().
+ * against the Rust run_attempt().
  *
  * Both run on the calling thread over the same real-layout struct
  * obs_output with a scripted stop event, capture end, thread identity and
@@ -212,11 +212,8 @@ static int ora_pthread_detach(pthread_t thread)
 #undef pthread_detach
 #define pthread_detach ora_pthread_detach
 
-/* The production adapter the Rust export calls, under its real names. Its
- * start routine names the export and is never used here. */
-#define reconnect_thread(param) ora_fields_reconnect_thread(param)
+/* The production adapter the Rust calls, under its real names. */
 #include "libobs/obs-output-reconnect-thread-fields.c.h"
-#undef reconnect_thread
 
 /* The original. */
 #define reconnect_wait_capture_end oracle_reconnect_wait_capture_end

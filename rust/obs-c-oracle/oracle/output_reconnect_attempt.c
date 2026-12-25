@@ -223,6 +223,17 @@ static inline void signal_reconnect(struct obs_output *output, uint32_t msec)
 #define pthread_create ora_pthread_create
 #define blog ora_blog
 
+/* What the thread's Rust owner does (#7705), over the stand-in. */
+bool oracle_output_reconnect_attempt_start_thread(struct obs_output *output);
+bool oracle_output_reconnect_attempt_start_thread(struct obs_output *output)
+{
+	output->reconnect_thread_active = true;
+	bool started = pthread_create(&output->reconnect_thread, NULL, reconnect_thread, output) == 0;
+	if (!started)
+		output->reconnect_thread_active = false;
+	return started;
+}
+
 /* The production adapter the Rust export calls, under its real names. Its
  * forwarder names the export and is never used here. */
 #include "libobs/obs-output-reconnect-attempt-fields.c.h"

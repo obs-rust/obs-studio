@@ -283,17 +283,12 @@ static void at_wait(uint32_t ms)
 
 /* The production adapter, renamed at_real_*: the real names below run it
  * for this oracle's output. */
-#define obs_output_actual_stop_entry_begin_stop at_real_begin_stop
-#define obs_output_actual_stop_entry_take_stop at_real_take_stop
-#define obs_output_actual_stop_entry_defer_forced_stop at_real_defer_forced_stop
-#define obs_output_actual_stop_entry_end_stop at_real_end_stop
 #define obs_output_actual_stop_entry_stopping at_real_stopping
 #define obs_output_actual_stop_entry_unpause at_real_unpause
 #define obs_output_actual_stop_entry_reset_stopping at_real_reset_stopping
 #define obs_output_actual_stop_entry_reconnecting at_real_reconnecting
 #define obs_output_actual_stop_entry_delay_active at_real_delay_active
 #define obs_output_actual_stop_entry_signal_reconnect_stop at_real_signal_reconnect_stop
-#define obs_output_actual_stop_entry_wait_reconnect_thread at_real_wait_reconnect_thread
 #define obs_output_actual_stop_entry_active at_real_active
 #define obs_output_actual_stop_entry_data_active at_real_data_active
 #define obs_output_actual_stop_entry_delay_capturing at_real_delay_capturing
@@ -331,17 +326,12 @@ static void at_wait(uint32_t ms)
 #undef obs_output_actual_stop_entry_delay_capturing
 #undef obs_output_actual_stop_entry_data_active
 #undef obs_output_actual_stop_entry_active
-#undef obs_output_actual_stop_entry_wait_reconnect_thread
 #undef obs_output_actual_stop_entry_signal_reconnect_stop
 #undef obs_output_actual_stop_entry_delay_active
 #undef obs_output_actual_stop_entry_reconnecting
 #undef obs_output_actual_stop_entry_reset_stopping
 #undef obs_output_actual_stop_entry_unpause
 #undef obs_output_actual_stop_entry_stopping
-#undef obs_output_actual_stop_entry_end_stop
-#undef obs_output_actual_stop_entry_defer_forced_stop
-#undef obs_output_actual_stop_entry_take_stop
-#undef obs_output_actual_stop_entry_begin_stop
 
 /* The adapter under its real names, the one definition in the test binary.
  * The delay parity (tests/output/delay_parity.rs) also calls
@@ -364,17 +354,12 @@ void oracle_output_actual_stop_set_foreign(foreign_stop_fn stop)
 	foreign_stop = stop;
 }
 
-bool obs_output_actual_stop_entry_begin_stop(obs_output_t *output);
-void obs_output_actual_stop_entry_take_stop(obs_output_t *output);
-bool obs_output_actual_stop_entry_defer_forced_stop(obs_output_t *output);
-bool obs_output_actual_stop_entry_end_stop(obs_output_t *output);
 bool obs_output_actual_stop_entry_stopping(const obs_output_t *output);
 void obs_output_actual_stop_entry_unpause(obs_output_t *output);
 void obs_output_actual_stop_entry_reset_stopping(obs_output_t *output);
 bool obs_output_actual_stop_entry_reconnecting(const obs_output_t *output);
 bool obs_output_actual_stop_entry_delay_active(const obs_output_t *output);
 void obs_output_actual_stop_entry_signal_reconnect_stop(obs_output_t *output);
-void obs_output_actual_stop_entry_wait_reconnect_thread(obs_output_t *output);
 bool obs_output_actual_stop_entry_active(const obs_output_t *output);
 bool obs_output_actual_stop_entry_data_active(obs_output_t *output);
 bool obs_output_actual_stop_entry_delay_capturing(const obs_output_t *output);
@@ -399,27 +384,36 @@ static bool own(const obs_output_t *output)
 	return current_run && output == current_run->output;
 }
 
-/* A foreign output (the delay parity's) runs every stop once: no other is
- * ever running on it. */
-bool obs_output_actual_stop_entry_begin_stop(obs_output_t *output)
-{
-	return !own(output) || at_real_begin_stop(output);
-}
+/* The thread owner's fields (#7705): this oracle's output has its real ones,
+ * with no state, so the guard is the C word stop_state. Every other output of
+ * the parity tests gets a set of its own per call: the delay parity's has
+ * another layout and runs every stop once, and the create and destroy
+ * parities have no stop and no thread. */
+#define obs_output_threads_fields(output, fields) at_real_threads_fields(output, fields)
+#include "libobs/obs-output-threads-fields.c.h"
+#undef obs_output_threads_fields
 
-void obs_output_actual_stop_entry_take_stop(obs_output_t *output)
+void obs_output_threads_fields(obs_output_t *output, struct obs_output_threads_fields *fields);
+void obs_output_threads_fields(obs_output_t *output, struct obs_output_threads_fields *fields)
 {
-	if (own(output))
-		at_real_take_stop(output);
-}
+	static AT_TLS struct {
+		void *state;
+		volatile long stop_state;
+		volatile long threads_running;
+		volatile bool thread_active;
+		pthread_t reconnect_thread;
+	} foreign;
 
-bool obs_output_actual_stop_entry_defer_forced_stop(obs_output_t *output)
-{
-	return own(output) && at_real_defer_forced_stop(output);
-}
-
-bool obs_output_actual_stop_entry_end_stop(obs_output_t *output)
-{
-	return own(output) && at_real_end_stop(output);
+	if (own(output)) {
+		at_real_threads_fields(output, fields);
+		return;
+	}
+	memset((void *)&foreign, 0, sizeof(foreign));
+	fields->state = &foreign.state;
+	fields->stop_state = &foreign.stop_state;
+	fields->threads_running = &foreign.threads_running;
+	fields->thread_active = &foreign.thread_active;
+	fields->reconnect_thread = &foreign.reconnect_thread;
 }
 
 bool obs_output_actual_stop_entry_stopping(const obs_output_t *output)
@@ -457,12 +451,6 @@ void obs_output_actual_stop_entry_signal_reconnect_stop(obs_output_t *output)
 {
 	if (own(output))
 		at_real_signal_reconnect_stop(output);
-}
-
-void obs_output_actual_stop_entry_wait_reconnect_thread(obs_output_t *output)
-{
-	if (own(output))
-		at_real_wait_reconnect_thread(output);
 }
 
 bool obs_output_actual_stop_entry_active(const obs_output_t *output)
@@ -892,6 +880,45 @@ static bool logs_equal(const struct at_log *x, const struct at_log *y)
 	return true;
 }
 
+/* Leaves out the entries of `op`. */
+static void drop(struct at_log *log, unsigned op)
+{
+	unsigned kept = 0;
+	unsigned count = log->count < AT_LOG_MAX ? log->count : AT_LOG_MAX;
+	for (unsigned i = 0; i < count; i++)
+		if (log->entries[i].op != op)
+			log->entries[kept++] = log->entries[i];
+	log->count -= count - kept;
+}
+
+/* The original against the Rust, whose two waits are the thread owner's
+ * (#7705, tests/output/output_threads.rs) and call no stand-in: the wait for
+ * the reconnect thread is left out of the original's log. So is the shutdown
+ * stop's wait for a running stop, which on this one thread only the original
+ * can come out of: the Rust starts where that wait ends, with no stop
+ * running. */
+static unsigned compare_rust(stop_fn expected, stop_fn actual, const struct at_script *s, bool waits_for_stop)
+{
+	struct at_log *logs = calloc(2, sizeof(*logs));
+	if (!logs)
+		abort();
+	struct at_script rust = *s;
+	if (waits_for_stop)
+		rust.busy = 0;
+	run(&logs[0], expected, s);
+	run(&logs[1], actual, &rust);
+	unsigned result = 0;
+	if (logs[0].count > AT_LOG_MAX || logs[1].count > AT_LOG_MAX)
+		result |= 2;
+	drop(&logs[0], OP_WAIT_RECONNECT);
+	if (waits_for_stop)
+		drop(&logs[0], OP_WAIT);
+	if (!logs_equal(&logs[0], &logs[1]))
+		result |= 1;
+	free(logs);
+	return result;
+}
+
 /* Bit 0: the logs differ; bit 1: a log overflowed. */
 static unsigned compare(stop_fn expected, stop_fn actual, const struct at_script *s)
 {
@@ -929,7 +956,7 @@ unsigned oracle_output_actual_stop_slots(void)
 /* The original against the Rust shim. */
 unsigned oracle_output_actual_stop_probe(stop_fn actual, const struct at_script *script)
 {
-	return compare(oracle_obs_output_actual_stop, actual, script);
+	return compare_rust(oracle_obs_output_actual_stop, actual, script, false);
 }
 
 unsigned oracle_output_actual_stop_mutants(void)
@@ -972,7 +999,7 @@ unsigned oracle_output_shutdown_stop_unchecked_probe(const struct at_script *scr
 /* The original against the Rust shim, the actual side wrapped the same way. */
 unsigned oracle_output_shutdown_stop_probe(stop_fn actual, const struct at_script *script)
 {
-	return compare(oracle_shutdown_as_stop, actual, script);
+	return compare_rust(oracle_shutdown_as_stop, actual, script, true);
 }
 
 /* The original against a forced stop that does not look; bit 0 when they

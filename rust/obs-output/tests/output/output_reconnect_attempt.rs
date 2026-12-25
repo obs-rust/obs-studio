@@ -4,8 +4,8 @@
 //! output stops as disconnected, clears `reconnecting` and an active delay
 //! and ends its capture; otherwise a first attempt marks it reconnecting and
 //! resets the stop event, the delay grows from the second retry on, the
-//! retries go up, the stop code is set and the thread flag is set before the
-//! thread is created. A failed create warns and clears the flag and
+//! retries go up and the stop code is set before the
+//! thread is created. A failed create warns and clears
 //! `reconnecting`; a created thread logs the line and signals "reconnect",
 //! both with the delay read before the thread started, which its next attempt
 //! can grow (#7014). A proptest runs any state over a model of the C.
@@ -22,8 +22,7 @@ enum Op {
     ClearDelayActive,
     EndDataCapture,
     ResetStopEvent,
-    SetThreadActive(bool),
-    CreateThread,
+    StartThread,
     LogCreateFailed,
     LogReconnecting(u32),
     SignalReconnect(u32),
@@ -40,7 +39,6 @@ struct Model {
     delay_active: bool,
     create_ok: bool,
     reconnecting: bool,
-    thread_active: bool,
     /// The delay a reconnect attempt racing on the new thread stores as
     /// soon as the thread exists (#7014).
     racing_msec: Option<u32>,
@@ -60,7 +58,6 @@ impl Model {
             delay_active: false,
             create_ok: true,
             reconnecting: false,
-            thread_active: false,
             racing_msec: None,
             ops: Vec::new(),
             stop_reads: 0,
@@ -117,13 +114,8 @@ impl ReconnectAttemptFields for Model {
     fn reset_stop_event(&mut self) {
         self.ops.push(Op::ResetStopEvent);
     }
-    fn set_thread_active(&mut self, value: bool) {
-        self.thread_active = value;
-        self.ops.push(Op::SetThreadActive(value));
-    }
-    fn create_thread(&mut self) -> bool {
-        assert!(self.thread_active, "thread created before its flag (#6503)");
-        self.ops.push(Op::CreateThread);
+    fn start_thread(&mut self) -> bool {
+        self.ops.push(Op::StartThread);
         if self.create_ok
             && let Some(msec) = self.racing_msec
         {
@@ -147,9 +139,8 @@ fn run(mut m: Model, was_reconnecting: bool) -> Model {
     m
 }
 
-const STARTED: [Op; 4] = [
-    Op::SetThreadActive(true),
-    Op::CreateThread,
+const STARTED: [Op; 3] = [
+    Op::StartThread,
     Op::LogReconnecting(0),
     Op::SignalReconnect(0),
 ];
@@ -202,13 +193,12 @@ fn first_attempt_sets_the_first_delay_and_marks_reconnecting() {
             Op::ResetStopEvent,
             Op::SetRetries(1),
             Op::SetStopCode(OBS_OUTPUT_DISCONNECTED),
-            Op::SetThreadActive(true),
-            Op::CreateThread,
+            Op::StartThread,
             Op::LogReconnecting(2_000),
             Op::SignalReconnect(2_000),
         ]
     );
-    assert!(m.reconnecting && m.thread_active);
+    assert!(m.reconnecting);
 }
 
 #[test]
@@ -228,8 +218,7 @@ fn a_later_attempt_grows_the_delay_and_keeps_reconnecting() {
             Op::SetCurMsec(3_000),
             Op::SetRetries(2),
             Op::SetStopCode(OBS_OUTPUT_DISCONNECTED),
-            Op::SetThreadActive(true),
-            Op::CreateThread,
+            Op::StartThread,
             Op::LogReconnecting(3_000),
             Op::SignalReconnect(3_000),
         ]
@@ -289,7 +278,7 @@ fn past_the_limit_the_output_stops_and_ends_its_capture() {
         }
         want.push(Op::EndDataCapture);
         assert_eq!(m.ops, want, "delay_active {delay_active}");
-        assert!(!m.delay_active && !m.thread_active);
+        assert!(!m.delay_active);
     }
 }
 
@@ -315,7 +304,7 @@ fn a_zero_limit_gives_up_on_the_first_attempt_after_its_delay() {
 }
 
 #[test]
-fn a_failed_thread_warns_and_clears_its_flag_and_reconnecting() {
+fn a_failed_thread_warns_and_clears_reconnecting() {
     let m = run(
         Model {
             create_ok: false,
@@ -324,16 +313,14 @@ fn a_failed_thread_warns_and_clears_its_flag_and_reconnecting() {
         false,
     );
     assert_eq!(
-        m.ops[m.ops.len() - 5..],
+        m.ops[m.ops.len() - 3..],
         [
-            Op::SetThreadActive(true),
-            Op::CreateThread,
+            Op::StartThread,
             Op::LogCreateFailed,
-            Op::SetThreadActive(false),
             Op::SetReconnecting(false),
         ]
     );
-    assert!(!m.reconnecting && !m.thread_active);
+    assert!(!m.reconnecting);
     assert!(!m.ops.iter().any(|op| matches!(op, Op::SignalReconnect(_))));
 }
 
@@ -346,7 +333,7 @@ fn a_started_thread_logs_then_signals() {
         },
         false,
     );
-    assert_eq!(m.ops[m.ops.len() - 4..], STARTED);
+    assert_eq!(m.ops[m.ops.len() - STARTED.len()..], STARTED);
 }
 
 /// #7014: once the thread exists, its next attempt can fail fast and grow
@@ -403,13 +390,11 @@ fn model_c(m: &mut Model, was: bool) {
     m.set_retries(r);
     m.set_stop_code(OBS_OUTPUT_DISCONNECTED);
     let msec = m.cur_msec;
-    m.set_thread_active(true);
-    if m.create_thread() {
+    if m.start_thread() {
         m.log_reconnecting(msec);
         m.signal_reconnect(msec);
     } else {
         m.log_create_failed();
-        m.set_thread_active(false);
         m.set_reconnecting(false);
     }
 }

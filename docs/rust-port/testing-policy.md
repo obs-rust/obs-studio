@@ -535,8 +535,10 @@ and write the classes in the claim comment. The
 - A handle that a C test names stays a `pthread_t` in its C field. For example,
   `test_output_can_begin_data_capture.c` starts its own thread in
   `end_data_capture_thread` and expects libobs to join it.
-- One exception exists today: the reconnect thread detaches itself
-  (`obs-output-reconnect-thread-fields.c.h`). #7705 removes it.
+- Join only a thread that marked itself finished, and wait for that mark on a
+  condition variable. A join on a thread that still runs can deadlock on a lock
+  that the joining thread's caller holds (`rust/obs-output/src/output_threads.rs`,
+  #7705).
 
 ### Accessors
 
@@ -816,10 +818,10 @@ the offsets of `struct obs_weak_ref`, as atomics in place.
 |---|---|---|---|
 | Embedded structs | `context` (above), `info` | C, not moved | `output_can_begin_data_capture` |
 | Activity | `active`, `starting`, `data_active`, `valid`, `stop_code`, `paused`, `pause` | C | `output_actual_start`, `output_signal_stop` |
-| Stop flags | `stop_state` | R | none |
+| Stop flags | `stop_state` | R (done, #7705) | none |
 | End-capture thread | `end_data_capture_thread`, `end_data_capture_thread_active`, `end_data_capture_thread_joinable` | C | `output_can_begin_data_capture`, `output_end_data_capture` |
-| Reconnect thread | `reconnect_thread`, `reconnect_thread_active`, `reconnecting` | C | `output_reconnect_thread_end` |
-| Reconnect thread count | `reconnect_threads_running` | M | `output_reconnect_thread_end`, `output_signal_stop` |
+| Reconnect threads | `reconnect_thread`, `reconnect_thread_active`, `reconnect_threads_running` | M (done, #7705) | `output_reconnect_thread_end`, `output_reconnect_route`, `output_signal_stop` |
+| Reconnecting | `reconnecting` | C | `output_reconnect_thread_end` |
 | Events | `stopping_event`, `reconnect_stop_event` | C | `output_actual_stop` |
 | Reconnect timing | `reconnect_retries`, `reconnect_retry_cur_msec`, `reconnect_retry_exp` | C | `output_signal_stop` |
 | Reconnect settings | `reconnect_retry_sec`, `reconnect_retry_max`, `reconnect_callback` | M | `output_create`, `output_reconnect_callback` |

@@ -4,5 +4,6 @@
 #include "libobs/build/libobs.pch.h"
 
 #include "libobs/obs-output-reconnect-thread-entry.c.h"
+#include "libobs/obs-output-reconnect-thread-reference.c.h"
 #include "libobs/obs-output-reconnect-thread-support.c.h"
 #include "libobs/obs-output-reconnect-thread.c.h"

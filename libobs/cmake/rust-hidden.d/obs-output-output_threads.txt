@@ -1,0 +1,4 @@
+# The wait for an output's stops and reconnect threads (#7705), for
+# obs_output_destroy() and obs_shutdown(). Declared only in libobs sources,
+# not in a public header, so the shim stays hidden.
+obs_output_destroy_entry_wait_stop_done

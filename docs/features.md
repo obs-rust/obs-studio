@@ -4067,6 +4067,10 @@ area.
   at the same time, each rename event now carries its own old and new name;
   before, an event could carry a name of the other rename. *All*, pending
   merge. Issue [#7748](https://github.com/obs-rust/obs-studio/issues/7748).
+- A plugin that releases the last reference to an output from the output's
+  own "reconnect" handler, or while that output is stopping, no longer hangs
+  OBS or leaves the output running for good. *All*, pending merge. Issue
+  [#7705](https://github.com/obs-rust/obs-studio/issues/7705).
 
 ### Security hardening
 

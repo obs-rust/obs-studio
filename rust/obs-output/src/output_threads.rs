@@ -53,26 +53,53 @@ impl<'a> StopWord<'a> {
 
     /// Takes the guard: true when no stop was running.
     pub fn begin(self) -> bool {
-        todo!("#7705")
+        self.step(|word| {
+            word.compare_exchange(0, STOP_RUNNING, SeqCst, SeqCst)
+                .is_ok()
+        })
+    }
+
+    /// One atomic step, told to ThreadSanitizer as the C `os_atomic_*` on the
+    /// same word was (#3507): a destroy frees the output after the step that
+    /// cleared the word.
+    fn step<R>(self, op: impl FnOnce(&CLongAtomic) -> R) -> R {
+        tsan::release(self.0);
+        let result = op(self.0);
+        tsan::acquire(self.0);
+        result
     }
 
     /// Marks a forced stop pending for the running stop. True when that stop
     /// had ended before the mark: the mark took the guard, and the caller runs
     /// the pending stop.
     pub fn defer_forced(self) -> bool {
-        todo!("#7705")
+        self.step(|word| word.swap(STOP_RUNNING | STOP_FORCED_PENDING, SeqCst) == 0)
     }
 
     /// Ends the stop that holds the guard: true when a forced stop came in,
     /// which the caller runs next, still holding it. When false, this was the
     /// stop's last access to the output (#7032).
     pub fn end(self) -> bool {
-        todo!("#7705")
+        // One read-modify-write decides, so that a forced stop that comes in
+        // later finds the word clear and takes it itself.
+        self.step(|word| {
+            let next = |state| {
+                if state & STOP_FORCED_PENDING == 0 {
+                    0
+                } else {
+                    STOP_RUNNING
+                }
+            };
+            word.try_update(SeqCst, SeqCst, |state| Some(next(state)))
+                .is_ok_and(|state| next(state) != 0)
+        })
     }
 
     /// No stop runs.
     pub fn idle(self) -> bool {
-        todo!("#7705")
+        let idle = self.0.load(SeqCst) == 0;
+        tsan::acquire(self.0);
+        idle
     }
 }
 
@@ -104,6 +131,16 @@ struct Table {
     attempts: Vec<Attempt>,
     current: Option<AttemptId>,
     created: u64,
+}
+
+impl Table {
+    /// The handle of a finished thread that nobody joins yet.
+    fn take_finished(&mut self) -> Option<(AttemptId, JoinHandle<()>)> {
+        self.attempts
+            .iter_mut()
+            .filter(|a| a.finished)
+            .find_map(|a| Some((a.id, a.handle.take()?)))
+    }
 }
 
 /// The reconnect threads of one output.
@@ -139,26 +176,117 @@ impl<M: Mirror + 'static> Reconnects<M> {
         attempt: impl FnOnce() + Send + 'static,
         reap_later: impl FnOnce(Arc<Self>) + Send + 'static,
     ) -> bool {
-        let _ = (attempt, reap_later);
-        todo!("#7705")
+        let threads = Arc::clone(self);
+        // The lock is held until the handle is in the table, so the thread
+        // cannot finish before that.
+        self.with_table(|table| {
+            table.created += 1;
+            let id = AttemptId(table.created);
+            // Before the thread exists, as the C did (#6503, #7015).
+            self.mirror.set_running(table.attempts.len() + 1);
+            self.mirror.set_active(true);
+            let spawned = thread::Builder::new()
+                .stack_size(STACK_BYTES)
+                .spawn(move || {
+                    ATTEMPT.set(Some((threads.address(), id)));
+                    attempt();
+                    threads.finish(id);
+                    reap_later(threads);
+                });
+            let Ok(handle) = spawned else {
+                table.current = None;
+                self.mirror.set_active(false);
+                self.mirror.set_running(table.attempts.len());
+                return false;
+            };
+            self.mirror.set_thread(&handle);
+            table.current = Some(id);
+            table.attempts.push(Attempt {
+                id,
+                handle: Some(handle),
+                finished: false,
+            });
+            true
+        })
+    }
+
+    fn address(&self) -> usize {
+        core::ptr::from_ref(self).addr()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Table> {
+        self.table.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Runs `f` under the lock. TSan does not see a Rust lock: it is told the
+    /// order of the critical sections, as a `pthread_mutex_t` would give it
+    /// (#3507).
+    fn with_table<R>(&self, f: impl FnOnce(&mut Table) -> R) -> R {
+        let mut table = self.lock();
+        tsan::acquire(&self.table);
+        let result = f(&mut table);
+        tsan::release(&self.table);
+        result
+    }
+
+    /// Waits until `done` holds.
+    fn wait_until(&self, done: impl Fn(&Table) -> bool) {
+        let table = self
+            .changed
+            .wait_while(self.lock(), |table| !done(table))
+            .unwrap_or_else(PoisonError::into_inner);
+        tsan::acquire(&self.table);
+        drop(table);
+    }
+
+    /// The last time the thread of `id` takes the lock.
+    fn finish(&self, id: AttemptId) {
+        self.with_table(|table| {
+            if let Some(attempt) = table.attempts.iter_mut().find(|a| a.id == id) {
+                attempt.finished = true;
+            }
+            // The attempt may have started the next one, whose flag it is
+            // then (#6503).
+            if table.current == Some(id) {
+                table.current = None;
+                self.mirror.set_active(false);
+            }
+            self.changed.notify_all();
+        });
     }
 
     /// For a stop, after it signalled the stop event: waits until there is no
     /// current attempt, then joins the threads that finished. Returns at once
     /// on the current attempt's own thread.
     pub fn wait_current(&self) {
-        todo!("#7705")
+        let own = match ATTEMPT.get() {
+            Some((table, id)) if table == self.address() => Some(id),
+            _ => None,
+        };
+        self.wait_until(|table| table.current.is_none() || table.current == own);
+        self.reap();
     }
 
     /// Joins every finished thread that nobody joins yet.
     pub fn reap(&self) {
-        todo!("#7705")
+        while let Some((id, handle)) = self.with_table(Table::take_finished) {
+            // An `Err` is a panic of the attempt, which was already reported.
+            let _ = handle.join();
+            self.with_table(|table| {
+                table.attempts.retain(|a| a.id != id);
+                self.mirror.set_running(table.attempts.len());
+                self.changed.notify_all();
+            });
+        }
     }
 
     /// For a destroy: waits until every thread finished and is joined. Not on
     /// a thread of this output: see [`Inside`].
     pub fn wait_all(&self) {
-        todo!("#7705")
+        self.wait_until(|table| table.attempts.iter().all(|a| a.finished));
+        self.reap();
+        // Another caller may still join some.
+        self.wait_until(|table| table.attempts.is_empty());
     }
 }
 
@@ -171,13 +299,19 @@ pub struct Inside(());
 impl Inside {
     /// Until the value is dropped, on this thread.
     pub fn enter(output: usize) -> Self {
-        let _ = output;
-        todo!("#7705")
+        INSIDE.with_borrow_mut(|outputs| outputs.push(output));
+        Self(())
     }
 
     /// This thread is inside `output`.
     pub fn is(output: usize) -> bool {
-        let _ = output;
-        todo!("#7705")
+        INSIDE.with_borrow(|outputs| outputs.contains(&output))
+    }
+}
+
+impl Drop for Inside {
+    /// The values of one thread nest, so the last one entered ends first.
+    fn drop(&mut self) {
+        INSIDE.with_borrow_mut(|outputs| outputs.pop());
     }
 }

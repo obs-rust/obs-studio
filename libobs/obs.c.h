@@ -512,6 +512,11 @@ static void obs_shutdown_stop_outputs(void)
 		obs_output_release(output);
 	}
 
+	/* An output whose last reference a handler released inside a stop is
+	 * destroyed on that queue (#7705), and needs video and audio too. */
+	while (os_task_queue_wait(obs->destruction_task_thread))
+		;
+
 	da_free(outputs);
 }
 

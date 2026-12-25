@@ -6,8 +6,8 @@
  * signal_reconnect() forward to the live adapters of
  * obs-output-reconnect-attempt-fields.c.h in libobs.core-output, which call
  * the helpers themselves. reconnect_thread() is the thread function the
- * original creates: it runs the core group's own reconnect_thread() on that
- * thread, which then finds itself in output->reconnect_thread as before. */
+ * original creates: it runs obs-output-reconnect-thread-reference.c.h's start
+ * routine on that thread, which then finds itself in output->reconnect_thread as before. */
 bool obs_output_reconnect_attempt_delay_active(const obs_output_t *output);
 void obs_output_reconnect_attempt_signal_reconnect(obs_output_t *output, uint32_t msec);
 void *obs_output_reconnect_attempt_thread(void *param);

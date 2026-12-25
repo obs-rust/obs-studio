@@ -1,24 +1,20 @@
 //! `obs_output_actual_stop()` (hidden, `rust-hidden.d`, #6256) over the
 //! live adapter `libobs/obs-output-actual-stop-fields.c.h`, which keeps the
-//! stopping and reconnect events, the unpause, the reconnect thread's join,
-//! every atomic and field, the plugin's stop, the capture end, the "stop"
+//! stopping and reconnect events, the unpause, every other atomic and field, the plugin's stop, the capture end, the "stop"
 //! signal, each caption track's frees under its mutex and the keyframe
-//! tracking clear in C.
+//! tracking clear in C. The stop guard and the wait for the reconnect thread
+//! are [`super::output_threads`]'s.
+use super::output_threads;
 use crate::output_actual_stop::{Output, actual_stop, shutdown_stop};
 use ::core::ffi::c_void;
 
 unsafe extern "C" {
-    fn obs_output_actual_stop_entry_begin_stop(output: *mut c_void) -> bool;
-    fn obs_output_actual_stop_entry_take_stop(output: *mut c_void);
-    fn obs_output_actual_stop_entry_defer_forced_stop(output: *mut c_void) -> bool;
-    fn obs_output_actual_stop_entry_end_stop(output: *mut c_void) -> bool;
     fn obs_output_actual_stop_entry_stopping(output: *const c_void) -> bool;
     fn obs_output_actual_stop_entry_unpause(output: *mut c_void);
     fn obs_output_actual_stop_entry_reset_stopping(output: *mut c_void);
     fn obs_output_actual_stop_entry_reconnecting(output: *const c_void) -> bool;
     fn obs_output_actual_stop_entry_delay_active(output: *const c_void) -> bool;
     fn obs_output_actual_stop_entry_signal_reconnect_stop(output: *mut c_void);
-    fn obs_output_actual_stop_entry_wait_reconnect_thread(output: *mut c_void);
     fn obs_output_actual_stop_entry_active(output: *const c_void) -> bool;
     fn obs_output_actual_stop_entry_data_active(output: *mut c_void) -> bool;
     fn obs_output_actual_stop_entry_delay_capturing(output: *const c_void) -> bool;
@@ -44,23 +40,21 @@ struct Live(*mut c_void);
 
 impl Output for Live {
     fn begin_stop(&mut self) -> bool {
-        // SAFETY: the output is the caller's live one; the adapter exchanges
-        // its stop_state atomic.
-        unsafe { obs_output_actual_stop_entry_begin_stop(self.0) }
+        // SAFETY: the output is the caller's live one.
+        unsafe { output_threads::stop_word(self.0) }.begin()
     }
     fn take_stop(&mut self) {
-        // SAFETY: as in begin_stop(); the adapter waits on and exchanges the
-        // same atomic.
-        unsafe { obs_output_actual_stop_entry_take_stop(self.0) }
+        // SAFETY: as in begin_stop().
+        unsafe { output_threads::take_stop(self.0) }
     }
     fn defer_forced_stop(&mut self) -> bool {
-        // SAFETY: as in begin_stop(); the adapter stores and exchanges the
-        // guard's atomics.
-        unsafe { obs_output_actual_stop_entry_defer_forced_stop(self.0) }
+        // SAFETY: as in begin_stop().
+        unsafe { output_threads::stop_word(self.0) }.defer_forced()
     }
     fn end_stop(&mut self) -> bool {
-        // SAFETY: as in defer_forced_stop().
-        unsafe { obs_output_actual_stop_entry_end_stop(self.0) }
+        // SAFETY: as in begin_stop(): this stop holds the guard until the
+        // step inside, its last access to the output (#7032).
+        unsafe { output_threads::stop_word(self.0) }.end()
     }
     fn stopping(&mut self) -> bool {
         // SAFETY: the output is the caller's live one; the adapter tries its
@@ -88,9 +82,8 @@ impl Output for Live {
         unsafe { obs_output_actual_stop_entry_signal_reconnect_stop(self.0) }
     }
     fn wait_reconnect_thread(&mut self) {
-        // SAFETY: as in stopping(); the adapter polls the flag of the
-        // output's current reconnect thread.
-        unsafe { obs_output_actual_stop_entry_wait_reconnect_thread(self.0) }
+        // SAFETY: as in stopping().
+        unsafe { output_threads::wait_current_attempt(self.0) }
     }
     fn active(&mut self) -> bool {
         // SAFETY: as in reconnecting().
@@ -177,6 +170,7 @@ impl Output for Live {
 /// The output is live and not NULL, as the C requires.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_output_actual_stop(output: *mut c_void, force: bool, ts: u64) {
+    let _inside = output_threads::enter(output);
     actual_stop(&mut Live(output), force, ts);
 }
 
@@ -186,5 +180,6 @@ pub unsafe extern "C" fn obs_output_actual_stop(output: *mut c_void, force: bool
 /// The output is live and not NULL, as the C requires.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_output_shutdown_stop(output: *mut c_void) {
+    let _inside = output_threads::enter(output);
     shutdown_stop(&mut Live(output));
 }
