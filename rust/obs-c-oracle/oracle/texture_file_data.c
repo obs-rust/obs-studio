@@ -20,7 +20,9 @@ struct tfd_record {
 	enum gs_color_format *format;
 	uint32_t *width, *height;
 	const char *file;
-	struct ffmpeg_image *image;
+	/* Identity only, compared while the caller's image is live. Kept as an
+	 * integer so this thread-local record never stores a stack pointer. */
+	uintptr_t image_address;
 	uint8_t *pixels;
 	unsigned events;
 	int allocations;
@@ -80,7 +82,7 @@ static bool tfd_init(struct ffmpeg_image *image, const char *file, uint32_t (*ma
 	image->cx = 71;
 	image->cy = 72;
 	image->format = TFD_INITIAL;
-	tfd_current->image = image;
+	tfd_current->image_address = (uintptr_t)image;
 	return tfd_current->config[0] != 0;
 }
 static void *tfd_decode(void *context, int alpha)
@@ -88,12 +90,13 @@ static void *tfd_decode(void *context, int alpha)
 	tfd_event(2);
 	struct tfd_record *r = tfd_current;
 	struct gs_image_decode_context *decode = context;
-	tfd_check(decode->image == r->image && decode->check_size == tfd_check_size && decode->convert == tfd_convert);
+	tfd_check((uintptr_t)decode->image == r->image_address && decode->check_size == tfd_check_size &&
+		  decode->convert == tfd_convert);
 	tfd_check(alpha == GS_IMAGE_ALPHA_STRAIGHT);
 	tfd_check(*r->format == GS_BGRX && *r->width == 91 && *r->height == 92);
-	r->image->format = TFD_DECODED;
-	r->image->cx = r->config[2];
-	r->image->cy = r->config[3];
+	decode->image->format = TFD_DECODED;
+	decode->image->cx = r->config[2];
+	decode->image->cy = r->config[3];
 	if (!r->config[1])
 		return NULL;
 	static const uint8_t bytes[] = {1, 2, 3, 128, 4, 5, 6, 0};
@@ -111,7 +114,7 @@ static void tfd_free(struct ffmpeg_image *image)
 {
 	tfd_event(4);
 	struct tfd_record *r = tfd_current;
-	tfd_check(image == r->image);
+	tfd_check((uintptr_t)image == r->image_address);
 	bool ok = r->config[1] != 0;
 	tfd_check((uint32_t)*r->format == (ok ? (uint32_t)r->config[4] : GS_BGRX));
 	tfd_check(*r->width == (ok ? (uint32_t)r->config[2] : 91));
@@ -153,7 +156,7 @@ void oracle_texture_file_data_run(tfd_loader loader, const int32_t *config, uint
 	uint32_t width = 91, height = 92;
 	const char file[] = "legacy-image.png";
 	memset(out, 0, 24 * sizeof(*out));
-	struct tfd_record record = {config, out, &format, &width, &height, file, NULL, NULL, 0, 0};
+	struct tfd_record record = {config, out, &format, &width, &height, file, 0, NULL, 0, 0};
 	tfd_current = &record;
 	uint8_t *result = (loader ? loader : oracle_gs_create_texture_file_data)(file, &format, &width, &height);
 	out[0] = (uint32_t)format;

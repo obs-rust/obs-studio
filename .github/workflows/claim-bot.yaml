@@ -6,8 +6,10 @@ name: Claim bot
 on:
   issue_comment:
     types: [created]
+  # No `synchronize`: the bot reads the title, the body and the issues, and a
+  # push changes none of them (#7831).
   pull_request:
-    types: [opened, edited, synchronize, ready_for_review, reopened]
+    types: [opened, edited, ready_for_review, reopened]
   schedule:
     - cron: "23 * * * *"
   workflow_dispatch:

@@ -15,8 +15,16 @@ class ClaimPullRequestEventsTest(unittest.TestCase):
         self.assertIsNotNone(match, "PR claim checks must be routed to the reusable claim bot")
         self.assertEqual(
             {x.strip() for x in match.group(1).split(",")},
-            {"opened", "edited", "synchronize", "ready_for_review", "reopened"},
+            {"opened", "edited", "ready_for_review", "reopened"},
         )
+
+    def test_a_push_does_not_start_a_runner(self):
+        """The bot reads the PR's title, body and issues; a push changes none of
+        them. Each push cost a hosted runner while 57 jobs waited (#7831)."""
+        text = (ROOT / ".github/workflows/claim-bot.yaml").read_text()
+        types = re.search(r"^  pull_request:\n    types: \[([^]]+)\]", text, re.M)
+        self.assertIsNotNone(types)
+        self.assertNotIn("synchronize", types.group(1))
 
     def test_pr_runs_are_serialized_with_comments_on_the_same_number(self):
         text = (ROOT / ".github/workflows/claim-bot.yaml").read_text()

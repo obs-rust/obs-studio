@@ -8,6 +8,7 @@
  * undefined behaviour and excluded, as is a release without strong
  * ownership. */
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 #include "obs-internal.h"
 
@@ -32,9 +33,9 @@ typedef obs_output_t *(*get_ref_fn)(obs_output_t *);
 
 struct output_strong_ref_fixture;
 #ifdef _MSC_VER
-static __declspec(thread) struct output_strong_ref_fixture *output_strong_ref_current;
+static __declspec(thread) uintptr_t output_strong_ref_address;
 #else
-static _Thread_local struct output_strong_ref_fixture *output_strong_ref_current;
+static _Thread_local uintptr_t output_strong_ref_address;
 #endif
 
 struct output_strong_ref_observation {
@@ -56,10 +57,12 @@ struct output_strong_ref_fixture {
 };
 
 /* Test-only, never linked into libobs. The original reaches it as
- * obs_output_destroy(), the Rust export as the context's stored destroy. */
+ * obs_output_destroy(), the Rust export as the context's stored destroy.
+ * The probe saves the live fixture's address in thread-local state, so the
+ * destroy recovers it and still checks the argument it was actually passed. */
 static void output_strong_ref_destroy(obs_output_t *output)
 {
-	struct output_strong_ref_fixture *fixture = output_strong_ref_current;
+	struct output_strong_ref_fixture *fixture = (struct output_strong_ref_fixture *)output_strong_ref_address;
 	struct output_strong_ref_observation *o = &fixture->observation;
 	o->destroys += 1;
 	o->destroy_identity = o->destroy_identity && output == &fixture->output;
@@ -141,7 +144,8 @@ bool oracle_output_strong_ref_probe(unsigned operation, unsigned mutant, long re
 		fixture.output.context.destroy = output_strong_ref_stored_destroy;
 		memcpy(&fixture.before, &fixture.output, sizeof(fixture.before));
 		fixture.observation.destroy_identity = true;
-		output_strong_ref_current = &fixture;
+		/* Destroy callbacks run synchronously below, while fixture is live. */
+		output_strong_ref_address = (uintptr_t)&fixture;
 		obs_output_t *argument = null_argument ? NULL : &fixture.output;
 		obs_output_t *result = NULL;
 		if (operation == 0) {
@@ -159,7 +163,7 @@ bool oracle_output_strong_ref_probe(unsigned operation, unsigned mutant, long re
 			else
 				result = oracle_obs_output_get_ref(argument);
 		}
-		output_strong_ref_current = NULL;
+		output_strong_ref_address = 0;
 		struct output_strong_ref_observation *o = &fixture.observation;
 		o->returned = result == NULL ? 0 : (result == &fixture.output ? 1 : 2);
 		o->refs = fixture.control.ref.refs;

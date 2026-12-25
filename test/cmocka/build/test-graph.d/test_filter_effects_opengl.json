@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_filter_effects_opengl": {
+      "sources": [
+        "test/cmocka/test_filter_effects_opengl.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ],
+      "artifact_definitions": {
+        "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl",
+        "FILTERS_MODULE_PATH": "obs-filters"
+      },
+      "definitions": [
+        "FILTERS_DATA_PATH=\"${source}/plugins/obs-filters/data\""
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_OPENGL",
+          "HAVE_X11_DISPLAY",
+          "HAVE_OBS_FILTERS"
+        ]
+      },
+      "watch_inputs": [
+        "plugins/obs-filters/sdr-on-hdr-filter.c.h",
+        "plugins/obs-filters/build/obs-filters.pch.h",
+        "plugins/obs-filters/data"
+      ]
+    }
+  },
+  "tests": {
+    "test_filter_effects_opengl": {
+      "target": "test_filter_effects_opengl",
+      "timeout_seconds": 120,
+      "working_directory": "${runtime}",
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_OPENGL",
+          "HAVE_X11_DISPLAY",
+          "HAVE_OBS_FILTERS"
+        ]
+      },
+      "suite": "graphics"
+    }
+  }
+}
