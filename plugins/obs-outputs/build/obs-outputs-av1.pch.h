@@ -6,6 +6,7 @@
 #pragma once
 
 /* rtmp-av1.c */
+#include "plugins/obs-outputs/outputs-mux.h"
 #include "plugins/obs-outputs/rtmp-av1.h"
 #include "plugins/obs-outputs/utils.h"
 

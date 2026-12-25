@@ -13,6 +13,7 @@ libfuzzer-sys = "0.4"
 obs-codec = { path = ".." }
 obs-c-oracle = { path = "../../obs-c-oracle" }
 obs-graphics = { path = "../../obs-graphics" }
+obs-outputs = { path = "../../obs-outputs" }
 obs-util = { path = "../../obs-util" }
 
 # Not part of the main workspace: built only by `soldr cargo fuzz` (nightly).
@@ -50,6 +51,20 @@ bench = false
 [[bin]]
 name = "config_ini_diff"
 path = "fuzz_targets/config_ini_diff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "outputs_hevc_diff"
+path = "fuzz_targets/outputs_hevc_diff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "outputs_av1_diff"
+path = "fuzz_targets/outputs_av1_diff.rs"
 test = false
 doc = false
 bench = false

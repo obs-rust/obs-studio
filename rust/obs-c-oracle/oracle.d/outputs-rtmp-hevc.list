@@ -1,0 +1,2 @@
+# The original plugins/obs-outputs/rtmp-hevc.c.h (#7692), without the plugin PCH.
+obs-outputs-rtmp-hevc-original.inc|rust/obs-c-oracle/legacy/obs-outputs-rtmp-hevc.inc|#include "plugins/obs-outputs/build/obs-outputs-hevc.pch.h"
