@@ -92,6 +92,18 @@ class QtCacheBudgetTest(unittest.TestCase):
         _, calls = self.run_cache_steps(prepare=False)
         self.assertFalse(any("--evict-older-than" in call for call in calls))
 
+    def test_a_slow_cache_save_cannot_end_the_job(self):
+        # Master runs 51715178220 and 51718548643: saving took 12 and 8 minutes, and
+        # the first one ran into the job's limit after every test had passed (#7805).
+        saves = [s for s in self.job.split("\n      - ") if "mode: save" in s]
+        self.assertEqual(len(saves), 3)
+        for step in saves:
+            name = step.splitlines()[0]
+            limit = re.search(r"^        timeout-minutes: (\d+)$", step, re.M)
+            self.assertIsNotNone(limit, f"{name}: bound the upload")
+            self.assertLessEqual(int(limit[1]), 10, name)
+            self.assertRegex(step, r"(?m)^        continue-on-error: true$", name)
+
 
 if __name__ == "__main__":
     unittest.main()
