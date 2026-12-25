@@ -39,6 +39,7 @@ enum Call {
     GetRef(u32),
     DuplicateSource(u32, Option<u32>, bool),
     Add(u32, u32),
+    InScene(u32, u32),
     CopyItemData(u32, u32),
     ReleaseSource(Option<u32>),
     Resize(u32),
@@ -414,11 +415,19 @@ impl Duplicate for Model {
             return None;
         }
         let item = self.put(scene, source, false);
+        // The caller's.
+        self.items.get_mut(&item).unwrap().refs += 1;
         if let Some(mut hook) = self.hook.take() {
             hook(self, item);
             self.hook = Some(hook);
         }
         Some(item)
+    }
+
+    fn in_scene(&mut self, item: u32, scene: u32) -> bool {
+        self.calls.push(Call::InScene(item, scene));
+        assert!(self.items[&item].refs > 0, "a freed item");
+        self.scenes[&scene].items.contains(&item)
     }
 
     fn copy_item_data(&mut self, new_item: u32, item: u32) {
@@ -926,7 +935,9 @@ fn call_order() {
             Call::SourceName(a),
             Call::DuplicateSource(a, Some(a), false),
             Call::Add(new, ca),
+            Call::InScene(items[0], new),
             Call::CopyItemData(items[0], i0),
+            Call::ItemRelease(items[0]),
             Call::GetRef(ca),
             Call::ReleaseSource(Some(ca)),
             // B
@@ -936,7 +947,9 @@ fn call_order() {
             Call::SourceName(b),
             Call::DuplicateSource(b, Some(b), false),
             Call::Add(new, cb),
+            Call::InScene(items[1], new),
             Call::CopyItemData(items[1], i1),
+            Call::ItemRelease(items[1]),
             Call::GetRef(cb),
             Call::ReleaseSource(Some(cb)),
             // A again: the first item's copy
@@ -945,7 +958,9 @@ fn call_order() {
             Call::ItemSource(i0),
             Call::GetRef(ca),
             Call::Add(new, ca),
+            Call::InScene(items[2], new),
             Call::CopyItemData(items[2], i2),
+            Call::ItemRelease(items[2]),
             Call::GetRef(ca),
             Call::ReleaseSource(Some(ca)),
             Call::ItemRelease(i0),

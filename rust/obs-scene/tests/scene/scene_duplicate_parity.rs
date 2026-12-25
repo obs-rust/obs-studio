@@ -9,7 +9,13 @@
 //! depths and a hash of every reference when it starts; then every scene's
 //! fields and first item, every item's parent, links, source and
 //! references, every source's references, name, id and privacy, and the
-//! result) are compared field by field. No intentional differences.
+//! result) are compared field by field.
+//!
+//! Intentional difference: a copy to a new item that a handler removed in the
+//! add, which the C makes after the item's free and the Rust leaves out
+//! (#7853). The oracle does not log such a copy, and checks that the export
+//! makes none and releases the reference that comes with each new item. The
+//! real use after the free is in test/cmocka/test_scene_item_lifetimes.c.
 use core::ffi::{c_char, c_int, c_void};
 use obs_scene::ffi::scene_duplicate::obs_scene_duplicate as export;
 

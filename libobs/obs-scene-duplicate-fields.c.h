@@ -193,9 +193,15 @@ obs_source_t *obs_scene_duplicate_source(obs_source_t *source, const char *name,
 	return obs_source_duplicate(source, name, create_private);
 }
 
+/* obs_scene_add(), but the caller releases the item (#7853): it keeps the
+ * reference that the Rust obs_scene_add_internal() gives. */
 obs_sceneitem_t *obs_scene_duplicate_add(obs_scene_t *scene, obs_source_t *source)
 {
-	return obs_scene_add(scene, source);
+	obs_sceneitem_t *item = obs_scene_add_attach(scene, source, NULL, 0);
+
+	if (item)
+		obs_scene_add_signal(scene, item);
+	return item;
 }
 
 void obs_scene_duplicate_item_data(struct obs_scene_item *dst, struct obs_scene_item *src, bool defer_texture_update,
