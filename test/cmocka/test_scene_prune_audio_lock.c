@@ -297,6 +297,8 @@ static void item_stays_while_audio_is_at_it(bool in_group, bool render)
 	obs_sceneitem_set_visible(fx.item, false);
 	os_atomic_set_bool(&hold_armed, true);
 	pthread_t audio, graphics;
+	/* Set on every path: MSVC cannot follow `stopped` to the join (C4701). */
+	memset(&graphics, 0, sizeof(graphics));
 	assert_int_equal(pthread_create(&audio, NULL, audio_walk, &fx), 0);
 	const bool stopped = os_event_timedwait(held, HANG_MS) == 0;
 
