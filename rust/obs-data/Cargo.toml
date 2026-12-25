@@ -39,6 +39,7 @@ base64 = { workspace = true, features = ["std", "simd-unsafe"] }
 flate2 = { workspace = true, features = ["rust_backend"] }
 serde_json = { workspace = true, features = ["std"] }
 obs-missing-files = { path = "../obs-missing-files" }
+obs-mux-protocol = { path = "../obs-mux-protocol" }
 obs-output = { path = "../obs-output" }
 obs-outputs = { path = "../obs-outputs" }
 obs-scene = { path = "../obs-scene" }

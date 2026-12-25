@@ -24,6 +24,8 @@ mod mcp;
 mod media_playback;
 #[path = "../../obs-missing-files/tests/missing_files/main.rs"]
 mod missing_files;
+#[path = "../../obs-mux-protocol/tests/mux_protocol/main.rs"]
+mod mux_protocol;
 #[path = "../../obs-core/tests/obs_core/main.rs"]
 mod obs_core;
 #[path = "../../obs-output/tests/output/main.rs"]
