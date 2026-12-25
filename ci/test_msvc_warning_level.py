@@ -50,6 +50,34 @@ class MsvcWarningLevelTest(unittest.TestCase):
         self.assertNotIn("/WX", call_tokens(self.text, "add_compile_options"))
 
 
+# The two warnings clang-cl may not report for our own code (#7840), by
+# maintainer decision: both flag an extension the sources use on purpose. Every
+# other kind is an error. Fix the code instead of adding to this list.
+CLANG_CL_ALLOWED = ["gnu-zero-variadic-macro-arguments", "language-extension-token"]
+
+
+class ClangClWarningTest(unittest.TestCase):
+    def test_only_the_two_explained_warnings_are_off(self) -> None:
+        lines = WINDOWS.read_text(encoding="utf-8").splitlines()
+        found = []
+        for number, line in enumerate(lines):
+            if line.lstrip().startswith("#"):
+                continue
+            warnings = re.findall(r"-Wno-([\w+-]+)", line)
+            if warnings:
+                self.assertEqual(len(warnings), 1, f"one warning per line, so each has its reason: {line}")
+                self.assertRegex(lines[number - 1], r"^\s*# \S", f"no reason above {line.strip()}")
+            found += warnings
+        self.assertEqual(sorted(found), CLANG_CL_ALLOWED)
+
+    def test_the_cross_check_allows_the_same_two(self) -> None:
+        text = (ROOT / "cmake" / "cross" / "CMakeLists.txt").read_text(encoding="utf-8")
+        for language in ("c", "cxx"):
+            with self.subTest(language=language):
+                appended = re.findall(rf"list\(APPEND _obs_clang_{language}_options ([^)]*)\)", text)
+                self.assertEqual(re.findall(r"-Wno-([\w+-]+)", " ".join(appended)), CLANG_CL_ALLOWED)
+
+
 HELPERS = ROOT / "cmake" / "windows" / "helpers.cmake"
 
 # Every product C++ target that compiles a translation unit including
