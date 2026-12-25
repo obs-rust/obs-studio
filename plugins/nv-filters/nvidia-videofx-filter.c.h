@@ -794,6 +794,9 @@ static const char *get_tech_name_and_multiplier(enum gs_color_space current_spac
 		case GS_CS_709_SCRGB:
 			tech_name = "DrawMultiply";
 			*multiplier = obs_get_video_sdr_white_level() / 80.0f;
+			break;
+		case GS_CS_709_EXTENDED:
+			break;
 		}
 		break;
 	case GS_CS_709_SCRGB:
@@ -806,6 +809,9 @@ static const char *get_tech_name_and_multiplier(enum gs_color_space current_spac
 		case GS_CS_709_EXTENDED:
 			tech_name = "DrawMultiply";
 			*multiplier = 80.0f / obs_get_video_sdr_white_level();
+			break;
+		case GS_CS_709_SCRGB:
+			break;
 		}
 	}
 
@@ -935,6 +941,10 @@ static void nvvfx_filter_render(void *data, gs_effect_t *effect, bool has_blur)
 			case GS_CS_709_SCRGB:
 				tech_name = "ConvertUnormMultiplyTonemap";
 				multiplier = 80.0f / obs_get_video_sdr_white_level();
+				break;
+			case GS_CS_SRGB:
+			case GS_CS_SRGB_16F:
+				break;
 			}
 
 			gs_effect_set_texture_srgb(filter->image_param, gs_texrender_get_texture(render));

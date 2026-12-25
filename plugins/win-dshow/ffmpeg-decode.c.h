@@ -344,6 +344,9 @@ bool ffmpeg_decode_video(struct ffmpeg_decode *decode, uint8_t *data, size_t siz
 			packet->flags |= AV_PKT_FLAG_KEY;
 		}
 #endif
+		break;
+	default:
+		break;
 	}
 
 	ret = avcodec_send_packet(decode->decoder, packet);

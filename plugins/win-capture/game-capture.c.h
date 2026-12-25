@@ -2033,6 +2033,9 @@ static void game_capture_render(void *data, gs_effect_t *unused)
 			case GS_CS_709_SCRGB:
 				tech_name = "DrawMultiply";
 				multiplier = obs_get_video_sdr_white_level() / 80.f;
+				break;
+			case GS_CS_709_EXTENDED:
+				break;
 			}
 		}
 		break;
@@ -2047,6 +2050,9 @@ static void game_capture_render(void *data, gs_effect_t *unused)
 		case GS_CS_709_EXTENDED:
 			tech_name = "DrawMultiply";
 			multiplier = 80.f / obs_get_video_sdr_white_level();
+			break;
+		case GS_CS_709_SCRGB:
+			break;
 		}
 	}
 

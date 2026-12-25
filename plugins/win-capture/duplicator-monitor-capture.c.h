@@ -764,6 +764,9 @@ static void duplicator_capture_render(void *data, gs_effect_t *unused)
 				case GS_CS_709_EXTENDED:
 					tech_name = "DrawMultiply";
 					multiplier = 80.f / obs_get_video_sdr_white_level();
+					break;
+				case GS_CS_709_SCRGB:
+					break;
 				}
 			}
 		} else if (current_space == GS_CS_709_SCRGB) {

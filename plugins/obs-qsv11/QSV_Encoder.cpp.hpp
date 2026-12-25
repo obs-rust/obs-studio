@@ -116,6 +116,8 @@ qsv_t *qsv_encoder_open(qsv_param_t *pParams, enum qsv_codec codec, bool useTexA
 			WARN_ERR(MFX_WRN_PARTIAL_ACCELERATION, "The hardware does not support the specified "
 							       "configuration. Encoding, decoding, or video "
 							       "processing may be partially accelerated");
+		default:
+			break;
 		}
 
 #undef WARN_ERR
