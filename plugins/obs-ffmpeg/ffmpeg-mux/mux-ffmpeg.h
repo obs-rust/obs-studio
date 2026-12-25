@@ -86,7 +86,10 @@ int obs_mux_output_open_network(struct AVFormatContext *output, const char *url)
 int obs_mux_output_write_header(struct AVFormatContext *output, struct AVDictionary *settings);
 int obs_mux_output_write_packet(struct AVFormatContext *output, struct AVBufferRef *buffer,
 				const struct obs_mux_packet *packet);
-void obs_mux_output_write_trailer(struct AVFormatContext *output);
+/* Writes the packets FFmpeg still holds. The trailer would do it too, but
+ * return the first error of either. */
+int obs_mux_output_write_held(struct AVFormatContext *output);
+int obs_mux_output_write_trailer(struct AVFormatContext *output);
 
 int obs_mux_settings_parse(const char *text, struct AVDictionary **settings);
 /* The entry after `previous` (NULL: the first), or NULL. */
@@ -106,4 +109,5 @@ void *obs_mux_file_create(const char *path, char *reason, size_t reason_size);
 void obs_mux_file_seek(void *file, int64_t offset);
 bool obs_mux_file_write(void *file, const uint8_t *data, size_t size, char *reason, size_t reason_size);
 bool obs_mux_file_flush(void *file, char *reason, size_t reason_size);
-void obs_mux_file_close(void *file);
+/* Closes `file` also when it fails. */
+bool obs_mux_file_close(void *file, char *reason, size_t reason_size);

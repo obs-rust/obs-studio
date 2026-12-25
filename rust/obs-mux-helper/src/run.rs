@@ -59,6 +59,8 @@ struct Helper<'a, H: Host, R> {
     pipe: Pipe<R>,
     /// Kept out of the main loop, so that a panic there cannot lose it.
     recording: &'a mut Option<Recording<H>>,
+    /// An earlier file of a split is damaged.
+    damaged: bool,
 }
 
 /// The helper with `args` (the program's name first) and the pipe from OBS.
@@ -72,6 +74,7 @@ pub fn run<H: Host>(host: &H, args: &[CString], pipe: impl Read) -> i32 {
             log: log.as_ref(),
             pipe: Pipe(pipe),
             recording: &mut recording,
+            damaged: false,
         }
         .record(args)
     }))
@@ -80,7 +83,7 @@ pub fn run<H: Host>(host: &H, args: &[CString], pipe: impl Read) -> i32 {
         ERROR
     });
     if let Some(recording) = recording {
-        let finished = catch_unwind(AssertUnwindSafe(|| recording.finish()));
+        let finished = catch_unwind(AssertUnwindSafe(|| recording.finish(host)));
         if !finished.unwrap_or(false) {
             code = ERROR;
         }
@@ -99,6 +102,7 @@ impl<H: Host, R: Read> Helper<'_, H, R> {
         loop {
             let info = match read_packet(|bytes| self.pipe.read(bytes)) {
                 Ok(Some(info)) => info,
+                Ok(None) if self.damaged => return ERROR,
                 Ok(None) => return SUCCESS,
                 Err(_) => {
                     self.log
@@ -158,10 +162,9 @@ impl<H: Host, R: Read> Helper<'_, H, R> {
         if let Some(file) = options.first_mut() {
             *file = name.to_owned();
         }
-        if let Some(recording) = self.recording.take()
-            && !recording.finish()
-        {
-            return false;
+        if let Some(recording) = self.recording.take() {
+            // The next file may be fine. OBS hears of this one at the end.
+            self.damaged |= !recording.finish(self.host);
         }
         if self.open(&options).is_err() {
             self.log.error(b"Couldn't initialize muxer\n");

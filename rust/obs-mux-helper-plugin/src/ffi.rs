@@ -9,6 +9,7 @@ use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr::{NonNull, null, null_mut};
 use std::ffi::CString;
 use std::io::BufReader;
+use std::mem::ManuallyDrop;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
@@ -103,7 +104,8 @@ unsafe extern "C" {
     fn obs_mux_output_open_network(output: Raw, url: *const c_char) -> c_int;
     fn obs_mux_output_write_header(output: Raw, settings: Raw) -> c_int;
     fn obs_mux_output_write_packet(output: Raw, buffer: Raw, packet: *const RawPacket) -> c_int;
-    fn obs_mux_output_write_trailer(output: Raw);
+    fn obs_mux_output_write_held(output: Raw) -> c_int;
+    fn obs_mux_output_write_trailer(output: Raw) -> c_int;
     fn obs_mux_settings_parse(text: *const c_char, settings: *mut Raw) -> c_int;
     fn obs_mux_settings_next(
         settings: Raw,
@@ -126,7 +128,7 @@ unsafe extern "C" {
         reason_size: usize,
     ) -> bool;
     fn obs_mux_file_flush(file: Raw, reason: *mut c_char, reason_size: usize) -> bool;
-    fn obs_mux_file_close(file: Raw);
+    fn obs_mux_file_close(file: Raw, reason: *mut c_char, reason_size: usize) -> bool;
 }
 
 /// A text the C writes into a buffer of ours.
@@ -205,7 +207,7 @@ impl File for CFile {
     }
 
     fn close(self) -> Result<(), Vec<u8>> {
-        Ok(())
+        ManuallyDrop::new(self).close_once()
     }
 
     fn flush(&mut self) -> Result<(), Vec<u8>> {
@@ -217,10 +219,22 @@ impl File for CFile {
     }
 }
 
+impl CFile {
+    /// Only for `close` and `drop`: the file is gone afterwards.
+    fn close_once(&mut self) -> Result<(), Vec<u8>> {
+        let mut reason = Text::new();
+        let size = reason.size();
+        // SAFETY: the file is open, nothing uses it afterwards, and `reason`
+        // is writable for its size.
+        let closed = unsafe { obs_mux_file_close(self.0.as_ptr(), reason.pointer(), size) };
+        closed.then_some(()).ok_or_else(|| reason.into_bytes())
+    }
+}
+
 impl Drop for CFile {
     fn drop(&mut self) {
-        // SAFETY: this value owns the file, and this is its end.
-        unsafe { obs_mux_file_close(self.0.as_ptr()) }
+        // Only after an error that is already reported.
+        let _ = self.close_once();
     }
 }
 
@@ -295,7 +309,7 @@ unsafe extern "C" fn write_queue(opaque: Raw, data: *const u8, size: c_int) -> c
         Ok(true) => size,
         Ok(false) => -1,
         Err(_) => {
-            let _ = catch_unwind(AssertUnwindSafe(|| queue.fail_after_panic()));
+            let _ = catch_unwind(AssertUnwindSafe(|| queue.fail()));
             -1
         }
     }
@@ -307,7 +321,7 @@ unsafe extern "C" fn seek_queue(opaque: Raw, offset: i64, whence: c_int) -> i64 
     match catch_unwind(AssertUnwindSafe(|| queue.seek(offset, whence))) {
         Ok(position) => position.unwrap_or(-1),
         Err(_) => {
-            let _ = catch_unwind(AssertUnwindSafe(|| queue.fail_after_panic()));
+            let _ = catch_unwind(AssertUnwindSafe(|| queue.fail()));
             -1
         }
     }
@@ -449,13 +463,13 @@ impl Output for AvOutput {
     }
 
     fn write_held(&mut self) -> i32 {
-        0
+        // SAFETY: the context is valid and its header is written.
+        unsafe { obs_mux_output_write_held(self.raw.as_ptr()) }
     }
 
     fn write_trailer(&mut self) -> i32 {
         // SAFETY: the context is valid and its header is written.
-        unsafe { obs_mux_output_write_trailer(self.raw.as_ptr()) };
-        0
+        unsafe { obs_mux_output_write_trailer(self.raw.as_ptr()) }
     }
 }
 
