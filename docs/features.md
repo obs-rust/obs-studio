@@ -2814,6 +2814,10 @@ area.
   can make OBS draw the removed filter once more, which could reach a freed
   filter. *All*, pending merge. Issue
   [#7746](https://github.com/obs-rust/obs-studio/issues/7746).
+- Removing an audio source while its late audio makes OBS add audio
+  buffering no longer can crash OBS: the audio thread keeps the source until
+  it has logged its name. *All*, pending merge. Issue
+  [#7708](https://github.com/obs-rust/obs-studio/issues/7708).
 
 - Display Capture can follow the same monitor after a dock or output change
   during a session when its EDID manufacturer, product and serial identify

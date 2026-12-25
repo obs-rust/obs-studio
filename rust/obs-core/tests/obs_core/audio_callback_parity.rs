@@ -20,6 +20,11 @@
 //! where the C reads it just before taking the lock. Nothing is excluded
 //! for it; Tier 1's `pending_is_read_under_the_buffer_lock` checks it.
 //!
+//! A second one: the Rust holds a reference on the source that adds
+//! buffering, which the C does not take (#7708). [`Stand`] leaves it out of
+//! the log; Tier 1's `the_source_that_adds_buffering_is_held_until_its_last_use`
+//! and the C test `test_audio_tick_source_lifetime` check it.
+//!
 //! The oracle's core is one global, so the cases run one at a time under
 //! [`LOCK`].
 
@@ -63,6 +68,13 @@ unsafe impl Calls for Stand {
         // SAFETY: as above.
         unsafe { c::oracle_tick_release(source) }
     }
+    /* The reference the C does not take (#7708): not in the call log, and
+     * given to a dying source too, whose name the C logs. The unit tests
+     * cover both. */
+    unsafe fn hold(source: *mut c_void) -> *mut c_void {
+        source
+    }
+    unsafe fn unhold(_source: *mut c_void) {}
     unsafe fn get_name(source: *const c_void) -> *const c_char {
         // SAFETY: as above.
         unsafe { c::oracle_tick_get_name(source) }
