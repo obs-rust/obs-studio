@@ -571,19 +571,19 @@ static inline bool vk_shtex_init_d3d11(struct vk_data *data)
 	}
 
 	HRESULT(WINAPI * create_factory)
-	(REFIID, void **) = (void *)GetProcAddress(dxgi, "CreateDXGIFactory1");
+	(REFIID, void **) = (HRESULT(WINAPI *)(REFIID, void **))GetProcAddress(dxgi, "CreateDXGIFactory1");
 	if (!create_factory) {
 		flog("failed to get CreateDXGIFactory1 address: %d", GetLastError());
 		return false;
 	}
 
-	PFN_D3D11_CREATE_DEVICE create = (void *)GetProcAddress(d3d11, "D3D11CreateDevice");
+	PFN_D3D11_CREATE_DEVICE create = (PFN_D3D11_CREATE_DEVICE)GetProcAddress(d3d11, "D3D11CreateDevice");
 	if (!create) {
 		flog("failed to get D3D11CreateDevice address: %d", GetLastError());
 		return false;
 	}
 
-	hr = create_factory(&IID_IDXGIFactory1, &factory);
+	hr = create_factory(&IID_IDXGIFactory1, (void **)&factory);
 	if (FAILED(hr)) {
 		flog_hr("failed to create factory", hr);
 		return false;
@@ -652,7 +652,7 @@ static inline bool vk_shtex_init_d3d11_tex(struct vk_data *data, struct vk_swap_
 		return false;
 	}
 
-	hr = ID3D11Texture2D_QueryInterface(swap->d3d11_tex, &IID_IDXGIResource, &dxgi_res);
+	hr = ID3D11Texture2D_QueryInterface(swap->d3d11_tex, &IID_IDXGIResource, (void **)&dxgi_res);
 	if (FAILED(hr)) {
 		flog_hr("failed to get IDXGIResource", hr);
 		return false;
@@ -1263,7 +1263,7 @@ static VkResult VKAPI_CALL OBS_CreateInstance(const VkInstanceCreateInfo *cinfo,
 	/* -------------------------------------------------------- */
 	/* create instance                                          */
 
-	PFN_vkCreateInstance create = (void *)gpa(NULL, "vkCreateInstance");
+	PFN_vkCreateInstance create = (PFN_vkCreateInstance)gpa(NULL, "vkCreateInstance");
 
 	VkResult res = create(&info, ac, p_inst);
 	bool valid = res == VK_SUCCESS;
@@ -1286,7 +1286,7 @@ static VkResult VKAPI_CALL OBS_CreateInstance(const VkInstanceCreateInfo *cinfo,
 
 #define GETADDR(x)                                      \
 	do {                                            \
-		ifuncs->x = (void *)gpa(inst, "vk" #x); \
+		ifuncs->x = (PFN_vk##x)gpa(inst, "vk" #x); \
 		if (!ifuncs->x) {                       \
 			flog("could not get instance "  \
 			     "address for vk" #x);      \
@@ -1433,7 +1433,7 @@ static VkResult VKAPI_CALL OBS_CreateDevice(VkPhysicalDevice phy_device, const V
 
 #define GETADDR(x)                                         \
 	do {                                               \
-		dfuncs->x = (void *)gdpa(device, "vk" #x); \
+		dfuncs->x = (PFN_vk##x)gdpa(device, "vk" #x); \
 		if (!dfuncs->x) {                          \
 			flog("could not get device "       \
 			     "address for vk" #x);         \
@@ -1442,7 +1442,7 @@ static VkResult VKAPI_CALL OBS_CreateDevice(VkPhysicalDevice phy_device, const V
 	} while (false)
 #define GETADDR_OPTIONAL(x)                                \
 	do {                                               \
-		dfuncs->x = (void *)gdpa(device, "vk" #x); \
+		dfuncs->x = (PFN_vk##x)gdpa(device, "vk" #x); \
 	} while (false)
 
 	GETADDR(GetDeviceProcAddr);

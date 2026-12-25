@@ -701,12 +701,12 @@ static void setup_reset_hooks(IDirect3DDevice9 *device)
 	DetourTransactionBegin();
 
 	RealReset = (reset_t)vtable[16];
-	DetourAttach((PVOID *)&RealReset, hook_reset);
+	DetourAttach((PVOID *)&RealReset, (PVOID)hook_reset);
 
 	hr = device->QueryInterface(IID_PPV_ARGS(&d3d9ex));
 	if (SUCCEEDED(hr)) {
 		RealResetEx = (reset_ex_t)vtable[132];
-		DetourAttach((PVOID *)&RealResetEx, hook_reset_ex);
+		DetourAttach((PVOID *)&RealResetEx, (PVOID)hook_reset_ex);
 
 		d3d9ex->Release();
 	}
@@ -827,15 +827,15 @@ bool hook_d3d9(void)
 
 	if (present_swap_addr) {
 		RealPresentSwap = (present_swap_t)present_swap_addr;
-		DetourAttach((PVOID *)&RealPresentSwap, hook_present_swap);
+		DetourAttach((PVOID *)&RealPresentSwap, (PVOID)hook_present_swap);
 	}
 	if (present_ex_addr) {
 		RealPresentEx = (present_ex_t)present_ex_addr;
-		DetourAttach((PVOID *)&RealPresentEx, hook_present_ex);
+		DetourAttach((PVOID *)&RealPresentEx, (PVOID)hook_present_ex);
 	}
 	if (present_addr) {
 		RealPresent = (present_t)present_addr;
-		DetourAttach((PVOID *)&RealPresent, hook_present);
+		DetourAttach((PVOID *)&RealPresent, (PVOID)hook_present);
 	}
 
 	const LONG error = DetourTransactionCommit();
