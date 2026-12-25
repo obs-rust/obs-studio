@@ -1,0 +1,36 @@
+{
+  "updated": "2026-12-25 10:18 UTC",
+  "filter": "https://github.com/obs-rust/obs-studio/issues?q=is%3Aissue+is%3Aopen+label%3Aready+label%3AP0%2CP1+no%3Aassignee+sort%3Acreated-asc",
+  "issues": [
+    {
+      "number": 6570,
+      "title": "perf(obs-vst3,obs-vst): eliminate mandatory 10 ms VST3 reblocking, 6x sample copies, and GUI Mutex dropouts (+ VST2 hot-path allocs)",
+      "priority": "P0",
+      "size": "M"
+    },
+    {
+      "number": 6579,
+      "title": "perf(ci,mq): fix CI Gate conclusion=None race, deduplicate 3 MQ job pairs, persist cmocka_link_check ccache + PCH sloppiness, and trim redundant master Push jobs",
+      "priority": "P0",
+      "size": "M"
+    },
+    {
+      "number": 6569,
+      "title": "perf(obs-audio): configurable sub-1024 core audio quantum, lock-free async audio encoder offload, and active-mix/channel zeroing + lock-storm reduction",
+      "priority": "P0",
+      "size": "L"
+    },
+    {
+      "number": 6580,
+      "title": "perf(build,devloop): consolidate 177 cmocka DEFER hooks + delete 684 dead stubs, use lld + profile.tier2 + -g1, add targeted local Tier 2, speed up ./push, and cache/split obs-c-oracle",
+      "priority": "P0",
+      "size": "L"
+    },
+    {
+      "number": 6568,
+      "title": "perf(mac-capture,mac-avcapture): remove bogus CVPixelBufferLockBaseAddress GPU sync stalls, reduce SCK queueDepth 8->3-4 & conditional 64RGBAHalf, and cache AVFoundation lookups",
+      "priority": "P1",
+      "size": "S"
+    }
+  ]
+}

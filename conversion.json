@@ -1,17 +1,17 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 93127,
-      "libobs": 140776,
-      "plugins": 163804,
-      "shared": 16622
+      "frontend": 93138,
+      "libobs": 140376,
+      "plugins": 163982,
+      "shared": 17119
     },
-    "percent": 22.05,
-    "ported_lines": 91372,
-    "total_lines": 414329
+    "percent": 22.13,
+    "ported_lines": 91735,
+    "total_lines": 414615
   },
-  "commit": "15acc971",
-  "date": "2026-12-24",
+  "commit": "36fc89c6",
+  "date": "2026-12-25",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,14 +29,14 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 57.17,
-          "ported_lines": 59767,
-          "total_lines": 104545
+          "percent": 57.74,
+          "ported_lines": 60126,
+          "total_lines": 104128
         },
         "graphics": {
-          "percent": 77.65,
-          "ported_lines": 12689,
-          "total_lines": 16341
+          "percent": 77.6,
+          "ported_lines": 12693,
+          "total_lines": 16358
         },
         "media-io": {
           "percent": 78.35,
@@ -49,24 +49,24 @@
           "total_lines": 16199
         }
       },
-      "files": 1633,
-      "hybrid_lines": 49404,
-      "percent": 64.91,
-      "ported_lines": 91372,
-      "total_lines": 140776
+      "files": 1619,
+      "hybrid_lines": 48641,
+      "percent": 65.35,
+      "ported_lines": 91735,
+      "total_lines": 140376
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 57.93,
-            "ported_lines": 56511,
-            "total_lines": 97547
+            "percent": 58.55,
+            "ported_lines": 56870,
+            "total_lines": 97130
           },
           "graphics": {
-            "percent": 78.2,
-            "ported_lines": 12615,
-            "total_lines": 16131
+            "percent": 78.15,
+            "ported_lines": 12619,
+            "total_lines": 16148
           },
           "media-io": {
             "percent": 78.35,
@@ -79,9 +79,9 @@
             "total_lines": 12699
           }
         },
-        "files": 1584,
-        "hybrid_lines": 45351,
-        "percent": 65.13,
+        "files": 1570,
+        "hybrid_lines": 44588,
+        "percent": 65.61,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-outputs.c.h",
@@ -477,6 +477,7 @@
           "obs-nix-portal-shortcut-sets.c.h",
           "obs-nix-portal-shortcut-status.c.h",
           "obs-nix-system-info.c.h",
+          "obs-nix-system-log.c.h",
           "obs-nix-wayland-key-names.c.h",
           "obs-nix-wayland-keys.c.h",
           "obs-nix-wayland-seats.c.h",
@@ -1086,20 +1087,20 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 84717,
-        "total_lines": 130068
+        "ported_lines": 85080,
+        "total_lines": 129668
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 57.62,
-            "ported_lines": 52495,
-            "total_lines": 91104
+            "percent": 57.97,
+            "ported_lines": 52547,
+            "total_lines": 90645
           },
           "graphics": {
-            "percent": 78.2,
-            "ported_lines": 12615,
-            "total_lines": 16131
+            "percent": 78.15,
+            "ported_lines": 12619,
+            "total_lines": 16148
           },
           "media-io": {
             "percent": 78.35,
@@ -1112,9 +1113,9 @@
             "total_lines": 12642
           }
         },
-        "files": 1561,
-        "hybrid_lines": 42924,
-        "percent": 65.26,
+        "files": 1546,
+        "hybrid_lines": 42426,
+        "percent": 65.54,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-outputs.c.h",
@@ -2101,20 +2102,20 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 80644,
-        "total_lines": 123568
+        "ported_lines": 80700,
+        "total_lines": 123126
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 58.34,
-            "ported_lines": 54069,
-            "total_lines": 92680
+            "percent": 58.69,
+            "ported_lines": 54121,
+            "total_lines": 92221
           },
           "graphics": {
-            "percent": 77.72,
-            "ported_lines": 12689,
-            "total_lines": 16326
+            "percent": 77.67,
+            "ported_lines": 12693,
+            "total_lines": 16343
           },
           "media-io": {
             "percent": 78.35,
@@ -2127,9 +2128,9 @@
             "total_lines": 13493
           }
         },
-        "files": 1582,
-        "hybrid_lines": 43222,
-        "percent": 65.75,
+        "files": 1567,
+        "hybrid_lines": 42724,
+        "percent": 66.02,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -3132,12 +3133,12 @@
           "util/windows/window-helpers.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 82968,
-        "total_lines": 126190
+        "ported_lines": 83024,
+        "total_lines": 125748
       }
     }
   },
   "rust": {
-    "lines": 397427
+    "lines": 403067
   }
 }
