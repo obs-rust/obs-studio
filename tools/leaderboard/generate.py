@@ -26,9 +26,14 @@ Credit goes to the ORIGINATING contributor, not whoever rebased or merged.
   3. Bots and AI agents (`[bot]` logins, is_bot, Claude/Anthropic/Copilot
      co-authors) are never credited or ranked. Each credited person gets one
      merged-PR credit per PR, however many signals name them.
-  4. Ranking is by merged PRs ONLY. Each merged PR is credited to exactly one
+  4. A stack counts as the PRs in it. The queue squashes a stack of several PRs
+     into one, and the PRs it carried are closed, not merged. When a merged
+     PR's body closes two or more PRs of this repo ("Closes #N", one per line),
+     each of them is credited by the rules above instead of the stack, dated
+     when the stack merged. A PR counts once, however it landed.
+  5. Ranking is by merged PRs ONLY. Each merged PR is credited to exactly one
      originator (the first found above; others named are logged). Issues and
-     closed-unmerged PRs earn nothing (the unmerged original of a re-land is
+     other closed-unmerged PRs earn nothing (the unmerged original of a re-land is
      never counted, so the work counts once). Issue counts are kept in the
      JSON for reference only.
 Completeness: all merged PRs are fetched with full pagination and checked
@@ -51,6 +56,12 @@ W_PR = 1
 BOT_RE = re.compile(r"(\[bot\]$|^(claude|copilot|dependabot|github-actions|coderabbit)|anthropic|noreply@github\.com$)", re.I)
 TRAILER = re.compile(r"(?im)^\s*co-authored-by:\s*(.+?)\s*<([^>]*)>")
 REFS = re.compile(r"(?i)(?:supersedes|superseding|re-?lands?|rebase of|rebased from|carr(?:y|ies) over)\s+#(\d+)")
+CLOSES = re.compile(r"(?im)^\s*(?:[-*]\s+)?(?:closes|fixes|resolves)\s+#(\d+)\s*$")
+# Stacks from before the "Closes #N" lines, read from their descriptions.
+OLD_STACKS = {
+    6324: (6316, 6318, 6319, 6321, 6323),
+    6458: (6446, 6450, 6451, 6452, 6454),
+}
 NOREPLY = re.compile(r"^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$", re.I)
 
 def gh(*a):
@@ -152,6 +163,21 @@ def merged_list_complete(fetched, total):
     """
     return fetched >= total
 
+def landed(merged, by_num):
+    """`[(pr, merged_at)]` of every PR that landed, by PR number. A stack is
+    replaced by the PRs it carried; each PR appears once."""
+    out = {p["number"]: (p, p["mergedAt"]) for p in merged}
+    for stack in sorted(merged, key=lambda p: p["number"]):
+        number = stack["number"]
+        listed = OLD_STACKS.get(number) or map(int, CLOSES.findall(stack["body"] or ""))
+        carried = [by_num[n] for n in dict.fromkeys(listed) if n in by_num and n != number]
+        if len(carried) < 2:
+            continue
+        del out[number]
+        for p in carried:
+            out.setdefault(p["number"], (p, stack["mergedAt"]))
+    return [out[n] for n in sorted(out)]
+
 PACIFIC = ZoneInfo("America/Los_Angeles")
 SINCE_CAPTION = "new since 12:00 AM Pacific (America/Los_Angeles)"
 
@@ -228,10 +254,10 @@ def main():  # noqa: C901
                                          "merged_prs": 0, "issues_filed": 0, "prs": [], "issues": [], "dates": []})
     notes, unattributed, seen_humans = [], [], set()
     assigned = {}
-    ordered = sorted(merged, key=lambda p: p["number"])
-    numbers = [p["number"] for p in ordered]
+    ordered = landed(merged, by_num)
+    numbers = [p["number"] for p, _ in ordered]
     cache = load_commit_cache(o.commit_cache)
-    for p, commits in zip(ordered, cached_commits(repo, numbers, cache)):
+    for (p, merged_at), commits in zip(ordered, cached_commits(repo, numbers, cache)):
         a = p["author"] or {}
         login = a.get("login", "")
         for c in commits:
@@ -276,7 +302,7 @@ def main():  # noqa: C901
         q = person(l)
         q["merged_prs"] += 1
         q["prs"].append(p["number"])
-        q["dates"].append(p["mergedAt"])
+        q["dates"].append(merged_at)
     for i in issues:
         l = (i["author"] or {}).get("login", "")
         if not l or is_bot(l) or (i["author"] or {}).get("is_bot"):
@@ -301,13 +327,13 @@ def main():  # noqa: C901
     for n, q in enumerate(rows, 1):
         q["rank"] = n
     # Completeness assertions
-    assert len(assigned) + len(unattributed) == len(merged)
+    assert len(assigned) + len(unattributed) == len(ordered)
     assert sum(q["merged_prs"] for q in rows) == len(assigned)
     out = {"repo": repo, "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
            "generated_pacific": now.astimezone(PACIFIC).strftime("%b %d, %Y %I:%M %p %Z"),
            "since": cutoff.strftime("%Y-%m-%dT%H:%M:%SZ"), "since_caption": SINCE_CAPTION,
            "today_total": sum(q["today_prs"] for q in rows),
-           "ranked_by": "merged_prs", "merged_pr_total": len(merged), "unattributed_prs": unattributed,
+           "ranked_by": "merged_prs", "merged_pr_total": len(ordered), "unattributed_prs": unattributed,
            "contributors": rows, "rising_stars": stars, "welcome_aboard": welcomes}
     with open(o.out, "w") as f:
         json.dump(out, f, indent=2); f.write("\n")
@@ -318,7 +344,7 @@ def main():  # noqa: C901
     zero = sorted(h for h in seen_humans if h not in people)
     if zero:
         print(f"WARNING: humans in merged PRs with 0 credit (check for a missed originator): {zero}", file=sys.stderr)
-    print(f"wrote {o.out}: {len(rows)} contributors, {len(merged)} merged PRs, "
+    print(f"wrote {o.out}: {len(rows)} contributors, {len(ordered)} PRs landed in {len(merged)} merges, "
           f"{len(assigned)} attributed", file=sys.stderr)
 
 if __name__ == "__main__":
