@@ -14,7 +14,10 @@
  * check of ungroup2 is the Rust obs_scene_item_order_item_attached() for both
  * (the C one reads through a NULL or detached item, the intentional
  * difference of obs-scene-item-order.c.h). Planted mutants of the original
- * run through the same probe. No intentional differences. */
+ * run through the same probe. The intentional differences (the header of
+ * item_ungroup_parity.rs): a new item comes with a reference, whose releases
+ * are counted here, not logged; an add that gives NULL and a group in no
+ * scene are left out by the test. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include <stdlib.h>
@@ -73,6 +76,9 @@ struct ug_script {
 struct ug_log {
 	unsigned count;
 	struct ug_entry entries[UG_LOG_MAX];
+	/* Items the add gave, and releases of them; only the exports release. */
+	unsigned added;
+	unsigned released;
 };
 
 struct ug_run {
@@ -174,6 +180,7 @@ static obs_sceneitem_t *rec_add(obs_scene_t *scene, obs_source_t *source, obs_sc
 	unsigned index = run->adds++;
 	if (run->script->add_null & (1u << index))
 		return NULL;
+	run->log->added++;
 	return &run->added[index];
 }
 
@@ -195,6 +202,13 @@ static void rec_detach(obs_sceneitem_t *item)
 
 static void rec_release(obs_sceneitem_t *item)
 {
+	struct ug_run *run = current_run;
+	for (unsigned i = 0; run && i < UG_INNER_MAX; i++) {
+		if (item == &run->added[i]) {
+			run->log->released++;
+			return;
+		}
+	}
 	record(OP_RELEASE, item, NULL, 0, 0);
 }
 
@@ -416,9 +430,10 @@ static bool logs_equal(const struct ug_log *a, const struct ug_log *b)
 	return true;
 }
 
-/* Bit 0: the logs differ; bit 1: a log overflowed. */
+/* Bit 0: the logs differ; bit 1: a log overflowed; bit 2: an export kept or
+ * over-released a new item's reference. */
 static unsigned compare(ungroup_fn expected, ungroup2_fn expected2, ungroup_fn actual, ungroup2_fn actual2,
-			const struct ug_script *s)
+			const struct ug_script *s, bool exports)
 {
 	struct ug_log logs[2];
 	memset(logs, 0, sizeof(logs));
@@ -429,14 +444,18 @@ static unsigned compare(ungroup_fn expected, ungroup2_fn expected2, ungroup_fn a
 		result |= 2;
 	if (!logs_equal(&logs[0], &logs[1]))
 		result |= 1;
+	/* The caller's reference to an added item (#7740), which the C does not
+	 * give or release. */
+	if (exports && logs[1].added != logs[1].released)
+		result |= 4;
 	return result;
 }
 
 /* The originals against `actual` and `actual2`, the Rust exports. */
 unsigned oracle_sceneitem_group_ungroup_probe(ungroup_fn actual, ungroup2_fn actual2, const struct ug_script *script)
 {
-	return compare(oracle_obs_sceneitem_group_ungroup, oracle_obs_sceneitem_group_ungroup2, actual, actual2,
-		       script);
+	return compare(oracle_obs_sceneitem_group_ungroup, oracle_obs_sceneitem_group_ungroup2, actual, actual2, script,
+		       true);
 }
 
 unsigned oracle_sceneitem_group_ungroup_mutants(void)
@@ -451,7 +470,7 @@ unsigned oracle_sceneitem_group_ungroup_mutant_probe(unsigned index, const struc
 		return 0;
 	current_shape = &shapes[index];
 	unsigned result = compare(oracle_obs_sceneitem_group_ungroup, oracle_obs_sceneitem_group_ungroup2,
-				  mutant_ungroup, mutant_ungroup2, script);
+				  mutant_ungroup, mutant_ungroup2, script, false);
 	current_shape = NULL;
 	return result;
 }

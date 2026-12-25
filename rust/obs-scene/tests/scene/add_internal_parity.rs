@@ -9,7 +9,12 @@
 //! scene's list and its id counter are compared field by field, over a grid
 //! of every failure and option flag with every list shape and insert point,
 //! given, zero and negative ids, NULL scenes and sources and every source
-//! kind, plus a proptest. No intentional differences.
+//! kind, plus a proptest.
+//!
+//! Intentional differences: the new item has a second reference, for the
+//! caller (#7740), which the oracle takes off before the comparison; and an
+//! insert point that is not in the scene when the lock is held is not used
+//! (#7739), so the oracle gives the original none there.
 use core::ffi::c_void;
 use obs_scene::ffi::add_internal::obs_scene_add_internal_run;
 use proptest::prelude::*;

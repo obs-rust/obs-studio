@@ -11,7 +11,6 @@
  * group reaches the static ones through the calls below, which keep their
  * signatures. */
 bool obs_sceneitem_group_add_remove_is_group(obs_sceneitem_t *item);
-obs_scene_t *obs_sceneitem_group_add_remove_parent(obs_sceneitem_t *item);
 obs_scene_t *obs_sceneitem_group_add_remove_group_scene(obs_sceneitem_t *group);
 bool obs_sceneitem_group_add_remove_would_recurse(obs_scene_t *to, obs_sceneitem_t *item);
 void obs_sceneitem_group_add_remove_warn_recurse(obs_sceneitem_t *item, obs_sceneitem_t *group);
@@ -28,11 +27,6 @@ void obs_sceneitem_group_add_remove_refresh(obs_scene_t *scene);
 bool obs_sceneitem_group_add_remove_is_group(obs_sceneitem_t *item)
 {
 	return item->is_group;
-}
-
-obs_scene_t *obs_sceneitem_group_add_remove_parent(obs_sceneitem_t *item)
-{
-	return item->parent;
 }
 
 obs_scene_t *obs_sceneitem_group_add_remove_group_scene(obs_sceneitem_t *group)

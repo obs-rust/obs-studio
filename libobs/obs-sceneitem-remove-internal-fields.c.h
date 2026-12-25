@@ -37,7 +37,7 @@ obs_scene_t *obs_sceneitem_remove_internal_parent(const obs_sceneitem_t *item)
 
 void obs_sceneitem_remove_internal_set_removed(obs_sceneitem_t *item)
 {
-	item->removed = true;
+	os_atomic_store_bool(&item->removed, true);
 }
 
 void obs_sceneitem_remove_internal_select(obs_sceneitem_t *item, bool select)

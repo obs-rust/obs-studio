@@ -4,13 +4,13 @@
 //! recursion check and its warning, the group transforms, the detach and
 //! attach, the active-child move, the group resize and the signal in C. No
 //! layout is mirrored.
+use super::item_parent_getter::peek;
 use crate::item_group_add_remove::{self, GroupMove};
 use core::ffi::c_void;
 use core::ptr::{self, NonNull};
 
 unsafe extern "C" {
     fn obs_sceneitem_group_add_remove_is_group(item: *mut c_void) -> bool;
-    fn obs_sceneitem_group_add_remove_parent(item: *mut c_void) -> *mut c_void;
     fn obs_sceneitem_group_add_remove_group_scene(group: *mut c_void) -> *mut c_void;
     fn obs_sceneitem_group_add_remove_would_recurse(to: *mut c_void, item: *mut c_void) -> bool;
     fn obs_sceneitem_group_add_remove_warn_recurse(item: *mut c_void, group: *mut c_void);
@@ -59,9 +59,14 @@ impl GroupMove for Live {
         unsafe { obs_sceneitem_group_add_remove_is_group(item.0) }
     }
 
+    fn has_parent(&self, item: Item) -> bool {
+        // SAFETY: see the impl.
+        !unsafe { peek(item.0) }.is_null()
+    }
+
     fn parent(&self, item: Item) -> Scene {
         // SAFETY: see the impl.
-        Scene(unsafe { obs_sceneitem_group_add_remove_parent(item.0) })
+        Scene(unsafe { peek(item.0) })
     }
 
     fn group_scene(&self, group: Item) -> Scene {

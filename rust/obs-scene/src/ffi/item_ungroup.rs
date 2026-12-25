@@ -3,13 +3,13 @@
 //! keeps the items' and scenes' fields, the scenes' locks, the group
 //! transforms, the item add and copy, the detach, the signals and the release
 //! in C. No layout is mirrored.
+use super::item_parent_getter::peek;
 use crate::item_ungroup::{self, Ungroup};
 use core::ffi::c_void;
 use core::ptr::NonNull;
 
 unsafe extern "C" {
     fn obs_sceneitem_group_ungroup_is_group(item: *mut c_void) -> bool;
-    fn obs_sceneitem_group_ungroup_parent(item: *mut c_void) -> *mut c_void;
     fn obs_sceneitem_group_ungroup_subscene(item: *mut c_void) -> *mut c_void;
     fn obs_sceneitem_group_ungroup_first(scene: *mut c_void) -> *mut c_void;
     fn obs_sceneitem_group_ungroup_next(item: *mut c_void) -> *mut c_void;
@@ -36,13 +36,12 @@ unsafe extern "C" {
     fn obs_sceneitem_group_ungroup_refresh(scene: *mut c_void);
 }
 
-/// A scene item as the adapter returned it; NULL only where the original
-/// passes it on unchecked (the item `obs_scene_add_internal()` returned).
+/// A non-NULL scene item as the adapter returned it.
 #[derive(Clone, Copy)]
 struct Item(*mut c_void);
 
 /// A scene as the adapter returned it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Scene(*mut c_void);
 
 /// An item's source as the adapter returned it.
@@ -70,12 +69,12 @@ impl Ungroup for Live {
 
     fn has_parent(&self, item: Item) -> bool {
         // SAFETY: see the impl.
-        !unsafe { obs_sceneitem_group_ungroup_parent(item.0) }.is_null()
+        !unsafe { peek(item.0) }.is_null()
     }
 
     fn parent(&self, item: Item) -> Scene {
         // SAFETY: see the impl.
-        Scene(unsafe { obs_sceneitem_group_ungroup_parent(item.0) })
+        Scene(unsafe { peek(item.0) })
     }
 
     fn group_scene(&self, item: Item) -> Scene {
@@ -120,9 +119,10 @@ impl Ungroup for Live {
         unsafe { obs_sceneitem_group_ungroup_remove_transform(group.0, item.0) }
     }
 
-    fn add_internal(&self, scene: Scene, source: Source, insert_after: Item) -> Item {
+    fn add_internal(&self, scene: Scene, source: Source, insert_after: Item) -> Option<Item> {
         // SAFETY: see the impl; id 0, as the original passes.
-        Item(unsafe { obs_sceneitem_group_ungroup_add(scene.0, source.0, insert_after.0, 0) })
+        let item = unsafe { obs_sceneitem_group_ungroup_add(scene.0, source.0, insert_after.0, 0) };
+        (!item.is_null()).then_some(Item(item))
     }
 
     fn duplicate_item_data(&self, dst: Item, src: Item) {
@@ -156,8 +156,9 @@ impl Ungroup for Live {
 /// in `obs.h` (`rust-exports.d`).
 ///
 /// # Safety
-/// As the original: `item` is NULL or a live scene item; a group item is in
-/// a scene that holds a reference to it.
+/// `item` is NULL or a scene item that stays alive for the call, as does the
+/// scene it is in. A group that another thread can take out needs a reference
+/// of the caller's own (`obs_sceneitem_addref()`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_sceneitem_group_ungroup(item: *mut c_void) {
     if let Some(item) = NonNull::new(item) {

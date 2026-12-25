@@ -41,6 +41,20 @@ struct Model {
     signals: RefCell<Vec<Seen>>,
     destroyed: RefCell<Option<Seen>>,
     calls: RefCell<Vec<Call>>,
+    /// What another thread does while this one waits for its first lock.
+    waiting: Cell<Meanwhile>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Meanwhile {
+    #[default]
+    Nothing,
+    /// Removes the item and releases the scene's reference.
+    Removes,
+    /// Moves the item to the group.
+    Moves,
+    /// Takes the item out without marking it removed, as an ungroup does.
+    Detaches,
 }
 
 impl Model {
@@ -55,6 +69,7 @@ impl Model {
             signals: RefCell::default(),
             destroyed: RefCell::default(),
             calls: RefCell::default(),
+            waiting: Cell::default(),
         }
     }
 
@@ -83,13 +98,24 @@ impl Remove for Model {
         self.removed.get()
     }
 
-    fn parent(&self) -> u32 {
+    fn parent(&self) -> Option<u32> {
         self.log(Call::Parent);
-        self.parent.get()
+        Some(self.parent.get()).filter(|&scene| scene != NULL)
     }
 
     fn lock(&self, scene: u32) {
         self.log(Call::Lock(scene));
+        match self.waiting.take() {
+            Meanwhile::Nothing => {}
+            Meanwhile::Removes => {
+                self.removed.set(true);
+                self.listed.set(false);
+                self.parent.set(NULL);
+                self.refs.set(self.refs.get() - 1);
+            }
+            Meanwhile::Moves => self.parent.set(GROUP),
+            Meanwhile::Detaches => self.parent.set(NULL),
+        }
         let index = scene as usize;
         self.video.borrow_mut()[index] += 1;
         assert!(self.video.borrow()[index] > 0);
@@ -226,8 +252,8 @@ fn group_item_locks_the_group() {
     assert!(locks_free(&item));
 }
 
-/// The parent is read once, before the lock: the unlock goes to that scene
-/// though detaching cleared the item's parent.
+/// The unlock goes to the scene that was locked, though detaching cleared the
+/// item's parent.
 #[test]
 fn unlock_uses_the_parent_read_before_the_lock() {
     let item = Model::new(SCENE, 2);
@@ -239,9 +265,75 @@ fn unlock_uses_the_parent_read_before_the_lock() {
             Call::Removed,
             Call::Parent,
             Call::Lock(SCENE),
+            Call::Removed,
+            Call::Parent,
             Call::RemoveInternal,
             Call::Unlock(SCENE),
             Call::Release,
         ]
     );
+}
+
+/// #7738: another thread removed the item while this one waited for the lock.
+/// It is not taken out again, and the scene's reference is not released again.
+#[test]
+fn an_item_removed_while_waiting_is_left_alone() {
+    let item = Model::new(SCENE, 2);
+    item.waiting.set(Meanwhile::Removes);
+    remove(&item);
+    assert_eq!(item.refs.get(), 1);
+    assert!(item.signals.borrow().is_empty());
+    assert_eq!(
+        item.calls(),
+        [
+            Call::Removed,
+            Call::Parent,
+            Call::Lock(SCENE),
+            Call::Removed,
+            Call::Unlock(SCENE),
+            Call::Removed,
+        ]
+    );
+    assert!(locks_free(&item));
+}
+
+/// An item that moved while this thread waited is removed from the scene it is
+/// in now, under that scene's lock.
+#[test]
+fn an_item_moved_while_waiting_is_removed_from_its_new_scene() {
+    let item = Model::new(SCENE, 2);
+    item.waiting.set(Meanwhile::Moves);
+    remove(&item);
+    assert_eq!(item.refs.get(), 1);
+    assert_eq!(
+        *item.signals.borrow(),
+        [Seen {
+            scene: GROUP,
+            removed: true,
+            free: (false, false),
+        }]
+    );
+    let calls = item.calls();
+    let at = |call| calls.iter().position(|&c| c == call).unwrap();
+    assert!(at(Call::Unlock(SCENE)) < at(Call::Lock(GROUP)));
+    assert!(at(Call::Lock(GROUP)) < at(Call::RemoveInternal));
+    assert!(locks_free(&item));
+}
+
+/// An item in no scene that is not marked removed (an ungrouped group) is
+/// left alone, whether it left before the call or during it.
+#[test]
+fn an_item_in_no_scene_is_left_alone() {
+    let before = Model::new(NULL, 1);
+    remove(&before);
+    assert_eq!(before.calls(), [Call::Removed, Call::Parent]);
+    assert_eq!(before.refs.get(), 1);
+
+    let during = Model::new(SCENE, 1);
+    during.waiting.set(Meanwhile::Detaches);
+    remove(&during);
+    assert_eq!(during.refs.get(), 1);
+    assert!(during.signals.borrow().is_empty());
+    assert!(!during.calls().contains(&Call::RemoveInternal));
+    assert!(locks_free(&during));
 }

@@ -129,13 +129,13 @@ struct obs_scene {
 	volatile long list_generation;
 };
 
-/* item->parent = parent, for the adapters of the paths that move items. The
- * scene the item leaves, if any, gets a new list generation. */
-static inline void obs_scene_item_change_parent(struct obs_scene_item *item, struct obs_scene *parent)
+/* Before item->parent = parent, which the paths that move items store in Rust
+ * (item_link's store_parent()): the scene the item leaves, if any, gets a new
+ * list generation. */
+static inline void obs_scene_item_leave(struct obs_scene_item *item, struct obs_scene *parent)
 {
 	if (item->parent && item->parent != parent)
 		os_atomic_inc_long(&item->parent->list_generation);
-	item->parent = parent;
 }
 
 /* Scene item crop arithmetic for obs-scene.c, here so that

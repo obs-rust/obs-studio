@@ -38,6 +38,7 @@ enum Call {
     Lock(usize),
     Unlock(usize),
     First(usize),
+    Parent(usize),
     SetFirst(usize, usize),
     Next(usize),
     SetNext(usize, Option<usize>),
@@ -72,6 +73,9 @@ struct SourceM {
     parents: Vec<usize>,
 }
 
+/// The scene of an item in no scene.
+const GONE: usize = usize::MAX;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 struct ItemM {
     scene: usize,
@@ -88,6 +92,7 @@ struct ItemM {
     prev: Option<usize>,
     hotkeys: Option<usize>,
     renames: bool,
+    refs: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -264,6 +269,8 @@ impl AddInternal for Model {
             scene,
             source: s,
             id,
+            // The scene's, and the caller's.
+            refs: 2,
             ..ItemM::default()
         });
         self.items.len() - 1
@@ -337,6 +344,13 @@ impl AddInternal for Model {
         self.calls.push(Unlock(scene));
         assert!(self.scenes[scene].locked);
         self.scenes[scene].locked = false;
+    }
+
+    fn parent(&mut self, item: usize) -> Option<usize> {
+        self.calls.push(Parent(item));
+        let scene = self.items[item].scene;
+        assert!(self.scenes.iter().any(|s| s.locked), "read unlocked");
+        (scene != GONE).then_some(scene)
     }
 
     fn first_item(&mut self, scene: usize) -> Option<usize> {
@@ -588,6 +602,7 @@ fn inserts_right_after_an_item_in_the_middle() {
         tail,
         vec![
             Lock(0),
+            Parent(0),
             Next(0),
             SetPrev(1, Some(3)),
             Next(0),
@@ -617,6 +632,7 @@ fn inserts_after_the_last_item() {
         tail,
         vec![
             Lock(0),
+            Parent(1),
             Next(1),
             Next(1),
             SetNext(2, None),
@@ -775,5 +791,25 @@ proptest! {
             prop_assert_eq!(m.items.len(), seeded);
             prop_assert_eq!(m.scenes[0].id_counter, seeded as i64);
         }
+    }
+}
+
+/// #7739: `insert_after` left the scene, or went to another one, before the
+/// lock was free. The new item goes to the end of its own scene.
+#[test]
+fn an_insert_point_that_left_the_scene_is_not_used() {
+    for scene in [GONE, 1] {
+        let mut m = Model::new(2, 3);
+        m.seed(0, 0);
+        m.seed(0, 1);
+        m.items.push(ItemM {
+            scene,
+            source: 1,
+            ..ItemM::default()
+        });
+        assert_eq!(add_internal(&mut m, Some(0), Some(2), Some(2), 0), Some(3));
+        assert_eq!(m.order(0), vec![0, 1, 3]);
+        assert_eq!((m.items[2].next, m.items[2].prev), (None, None));
+        m.assert_links(0);
     }
 }

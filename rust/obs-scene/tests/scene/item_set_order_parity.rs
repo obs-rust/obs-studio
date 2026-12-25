@@ -7,9 +7,12 @@
 //! and the lock depth), every scene, source and item byte (links, parents
 //! and noise), the reference count and the lock depth. Every movement of
 //! the enum and outside it, on every item of lists of 0 to 6 items in both
-//! link orders, NULL, detached and dying-scene items. No intentional
-//! differences: the original runs on the anchor hybrid libobs ships
-//! (#2895). Mutants show the probe catches each broken contract.
+//! link orders, NULL, detached and dying-scene items. The original
+//! runs on the anchor hybrid libobs ships (#2895). The shim leaves an item
+//! alone that has left the scene when the lock is held, and signals on the
+//! scene it locked (#7738); the original does not. Only another thread can
+//! do that during a call, so these cases have none of it: the race is in
+//! test/cmocka/test_scene_item_lifetimes.c. Mutants show the probe catches each broken contract.
 use core::ffi::{c_int, c_void};
 use obs_scene::ffi::item_set_order::obs_sceneitem_set_order;
 use obs_scene::item_order::{
@@ -38,7 +41,7 @@ unsafe extern "C" {
     fn obs_sceneitem_set_order_prev(item: *const c_void) -> *mut c_void;
     fn obs_sceneitem_set_order_detach(item: *mut c_void);
     fn obs_sceneitem_set_order_attach(scene: *mut c_void, item: *mut c_void, prev: *mut c_void);
-    fn obs_sceneitem_set_order_signal(item: *mut c_void);
+    fn obs_sceneitem_set_order_signal_scene(scene: *mut c_void);
 }
 
 /// Bits of the oracle fixture: linked count, target (6 and 7 NULL; at or
@@ -205,6 +208,10 @@ impl<const M: u8> SetOrderScene for Mutant<M> {
             unsafe { obs_scene_atomic_full_lock(scene) };
         }
     }
+    fn in_scene(&mut self, item: *mut c_void, scene: *mut c_void) -> bool {
+        // SAFETY: a fixture item.
+        unsafe { *obs_sceneitem_parent_fields(item) == scene }
+    }
     fn next(&mut self, item: *mut c_void) -> Option<*mut c_void> {
         // SAFETY: a fixture item.
         let next = unsafe { obs_scene_lookup_next(item) };
@@ -235,22 +242,22 @@ impl<const M: u8> SetOrderScene for Mutant<M> {
     }
     fn unlock(&mut self, scene: *mut c_void) {
         if M == SIGNAL_UNDER_LOCK && !self.stayed {
-            // SAFETY: the attached fixture item.
-            unsafe { obs_sceneitem_set_order_signal(self.item) };
+            // SAFETY: the fixture scene, referenced.
+            unsafe { obs_sceneitem_set_order_signal_scene(scene) };
         }
         if M != NO_LOCK {
             // SAFETY: paired with the lock.
             unsafe { obs_scene_atomic_full_unlock(scene) };
         }
         if M == STAY_SIGNALS && self.stayed {
-            // SAFETY: the fixture item, still attached.
-            unsafe { obs_sceneitem_set_order_signal(self.item) };
+            // SAFETY: the fixture scene, referenced.
+            unsafe { obs_sceneitem_set_order_signal_scene(scene) };
         }
     }
-    fn signal_reorder(&mut self, item: *mut c_void) {
+    fn signal_reorder(&mut self, scene: *mut c_void) {
         if M != SIGNAL_UNDER_LOCK {
-            // SAFETY: the attached fixture item.
-            unsafe { obs_sceneitem_set_order_signal(item) };
+            // SAFETY: the fixture scene, referenced.
+            unsafe { obs_sceneitem_set_order_signal_scene(scene) };
         }
     }
     fn release(&mut self, scene: *mut c_void) {
