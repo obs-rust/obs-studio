@@ -5,6 +5,10 @@
 //! buffers stay in C behind [`Host`]; the order of the steps, the error codes
 //! and the reference count are here. [`get_context`] is the thread's current
 //! context, which the C keeps in one thread-local pointer.
+//!
+//! One addition to the C (#7690): the outermost [`enter_context`] first reports
+//! a lock that this thread holds and a draw takes inside graphics
+//! ([`Host::check_lock_order`], `obs_util::lock_order`).
 use std::ffi::CStr;
 
 pub const GS_SUCCESS: i32 = 0;
@@ -75,6 +79,9 @@ pub trait Host {
     fn free_viewport_stack(&mut self, graphics: Self::Graphics);
     fn free_blend_state_stack(&mut self, graphics: Self::Graphics);
 
+    /// This thread is about to wait for the graphics lock: reports a lock
+    /// that a draw takes inside graphics and this thread holds.
+    fn check_lock_order(&mut self);
     fn lock(&mut self, graphics: Self::Graphics);
     fn unlock(&mut self, graphics: Self::Graphics);
     fn ref_inc(&mut self, graphics: Self::Graphics);
