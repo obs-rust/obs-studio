@@ -7,7 +7,8 @@ Do exactly this:
    current master; the other side is the PR commit. Most conflicts here are
    shared append points (unity-group includes in `libobs/build/*.h.c`,
    declarations in `obs-internal.h`, `test/cmocka/build/test-graph.d/`,
-   `mod` lists, `rust/README.md` table rows): keep both sides' additions, keep every line the PR deleted deleted (a port
+   `mod` lists, `rust/README.md` table rows from before #7825, whose port
+   records now live one per file in `rust/README.d/`): keep both sides' additions, keep every line the PR deleted deleted (a port
    removes a C file's include from a core unity group when it moves the file to
    its ported group; putting the include back compiles the C twice), and
    keep sorted lists sorted. When both sides changed the same line, combine

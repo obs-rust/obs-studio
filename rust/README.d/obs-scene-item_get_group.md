@@ -1,0 +1,5 @@
+# `obs-scene::item_get_group`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-scene-item-get-group.c.h` | `obs-scene::item_get_group` | Swapped in hybrid `libobs`. Safe Rust rejects a NULL scene or item before any read, and a group item (read through the existing `obs_sceneitem_group_scene_flag` adapter) before any lock, then takes the C-owned full lock once around the C-owned walk (`obs_sceneitem_parent_group_lookup`, shared with the reorder callers) and returns its result as a borrowed pointer, with no reference taken. Kept, characterized, not endorsed (the walk's behaviour): the removed flag is not consulted and a NULL parent matches a NULL group context. Tier 1 mirrors every assertion of the unchanged `test_sceneitem_get_group`; Tier 2 runs it against both libobs builds; Tier 3 compares the original C wrapper on the same fixture (result pointer, lock/walk trace, every scene and item byte) with mutants for a missing unlock, an unlocked walk, locking a group item, a second flag read and a dropped result. No intentional differences; no network protocol (Tier 4 inapplicable). |

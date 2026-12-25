@@ -1,0 +1,5 @@
+# `obs-core::profiler_name_store`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-context-profiler-name-store.c.h` | `obs-core::profiler_name_store` | Swapped in hybrid `libobs` (group `libobs.ported-profiler-name-store`). The public `obs_get_profiler_name_store` returns the global `obs->name_store` exactly as stored, including null, without allocating, locking, copying the store or taking a reference on it; the store, its names and its lifetime stay in C, reached through the private one-field adapter `obs_core_profiler_name_store_field()`. Tier 1 pins the reported token, the null field, a replaced store and an unchanged store; unchanged Tier 2 runs `test_profiler` and reaches the accessor through the real module init of `test_core_module_load` and `test_module_owner` on both libraries. Tier 3 is not needed: the original C body is one field read with no branch, arithmetic or hidden state that a differential could disagree on, and the Rust shim copies that same field. C requires an initialized core (it dereferences `obs`); no defined C behavior changes, and Tier 4 does not apply. |

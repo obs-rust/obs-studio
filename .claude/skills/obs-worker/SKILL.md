@@ -443,8 +443,9 @@ each unit isolated, reviewable and attested:
 3. **Combine and chaperone the stack PR of 5:**
    - Branch fresh from `origin/master` (e.g. `batch/<area>-<topic>`) and apply
      the 5 similar draft PRs in distinct per-issue commits, resolving any
-     shared-file merges (unity group include sorting, `rust/README.md`, module
-     registrations) and running the combined unit/parity/registration tests.
+     shared-file merges (unity group include sorting, module registrations;
+     each port's record is its own file in `rust/README.d/`) and running the
+     combined unit/parity/registration tests.
    - Reference every issue (`Fixes #N` for completed ports, `Refs #N` otherwise)
      and list every superseded draft PR in the stack PR body.
    - Attest and push the stack PR via `./push` (complete signed `prooft`

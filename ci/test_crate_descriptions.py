@@ -5,7 +5,7 @@
 
 Each port used to append its file to its crate's one-line `description`,
 so every pair of open ports of a crate conflicted on that line. The
-per-file record is rust/README.md's table.
+per-file record is the port's own file in `rust/README.d/` (#7825).
 """
 
 import tomllib
@@ -28,7 +28,7 @@ class CrateDescriptionTest(unittest.TestCase):
             long,
             [],
             "Keep crate descriptions a fixed summary of at most "
-            f"{LIMIT} characters; record ported files in rust/README.md's table, "
+            f"{LIMIT} characters; record ported files in rust/README.d/ (one file per port), "
             "not Cargo.toml (a conflict hot spot for every open port)",
         )
 

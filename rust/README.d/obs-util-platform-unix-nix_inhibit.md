@@ -1,0 +1,5 @@
+# `obs-util::platform::unix::nix_inhibit`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/util/platform-nix-inhibit.c.h` | `obs-util::platform::unix::nix_inhibit` | Swapped on Linux and FreeBSD in hybrid `libobs`. The portal inhibitor is Rust (`platform-nix-portal.c`, the next row); the session D-Bus inhibitor is Rust (`platform-nix-dbus.c`). Both are called as before: the portal first, the session inhibitors only without one, nothing in a Flatpak without the portal, else the `xdg-screensaver reset` thread every 30 s. `GIO_FOUND` is the `libobs-rust` feature `gio`, set by CMake from `find_package(Gio)` (on by default for a plain Cargo build). The inhibitor is a `Box` and the reason a `CString` (C: `bzalloc`, `bstrdup`). A thread that cannot start returns false and stays inactive; C checks `pthread_create < 0`, never true, and reports success. The reset retries its wait only when interrupted; C retries any `waitpid` error, so with `SIGCHLD` ignored it never stops. The child is started by std's `Command`, with the C's empty signal mask and default `SIGPIPE`. |

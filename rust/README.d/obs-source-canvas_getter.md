@@ -1,0 +1,5 @@
+# `obs-source::canvas_getter`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-source-canvas-getter.c.h` | `obs-source::canvas_getter` | #5147: source canvas ownership query. The private C accessor reads the stored weak handle after Rust rejects NULL source; safe Rust delegates exactly one acquisition to the existing weak-canvas API, returning an independent strong reference or NULL for absent/expired handles. Original C stays in a reference-only group and Tier 3 uses the original C weak upgrade, checking moved ownership, independent returns, counts and unchanged source bytes. Tier 1 mirrors the unchanged C characterization; Tier 2 runs both libraries. NULL source, dead controls and overflowing counts are C UB, excluded; no Tier 4 surface. Intentional difference (#7743): the accessor returns a weak reference of the call's own, taken under the source's link lock and released after the upgrade; the C upgraded the source's, which `obs_source_remove()` can free meanwhile. `test_canvas_lifetimes` runs it on two threads; it skips on the C reference, which still has the bug. |

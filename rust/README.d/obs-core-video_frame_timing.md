@@ -1,0 +1,5 @@
+# `obs-core::video_frame_timing`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-video-frame-timing.c.h` | `obs-core::video_frame_timing` | Swapped in hybrid `libobs` (group `libobs.ported-video-frame-timing`). Two pure functions on plain values, declared in `obs-video-frame-timing.h` without `EXPORT` and hidden: `obs_video_frame_timing_tick` (`tick_sources()`: the last tick time one interval back on the first frame, the wrapping delta, and its seconds as `(float)((double)delta / 1e9)`) and `obs_video_frame_timing_stats` (the end of `obs_graphics_thread_loop()`: the render time, frame time and frame sums, and at one second of frame time the `double` fps, the average render time and the reset). `obs-video.c` keeps the clock, the tick callbacks and the source list with their mutexes, the profiler and `obs_video_stats_set_timing()`. Intentional difference, unreachable: a report with the frame count wrapped to 0 gives an average of 0 (the C divides by zero). Tier 1 ports `test_video_frame_timing_steps`; Tier 3 parity compares the float and double results bit for bit (#2754). |

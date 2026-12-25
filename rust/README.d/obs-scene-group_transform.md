@@ -1,0 +1,5 @@
+# `obs-scene::group_transform`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-scene-group-transform.c.h` | `obs-scene::group_transform` | Swapped in hybrid `libobs` (group `libobs.ported-scene-group-transform`). `obs-scene.c` calls the two functions inside libobs. The C file has no `EXPORT`, so the shims stay hidden. The scene still converts absolute and relative coordinates, still inverts the draw transform when an item joins a group, and still calls `update_item_transform`. Translation moves position only. Scale is the column length after the translation is cleared, and a scale that is not greater than zero takes the minus sign, so a zero scale becomes negative zero. A rotation in the matrix does not change the scale. The C writes `x_base` and never reads it; the Rust core skips that store. `vec4_len` and the scale multiply are the header operations, written out so this object does not call into `obs-graphics`. `test_scene_group_transform` compiles the C into itself, so only Tier 3 compares the swap. No intentional differences. |

@@ -1,0 +1,5 @@
+# `obs-core::object_data`, shim in `obs-core::ffi::object_data`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-object-data.c.h` | `obs-core::object_data`, shim in `obs-core::ffi::object_data` | Swapped in hybrid `libobs` (group `libobs.ported-object-data`, #6410). Public `obs_obj_get_data` returns NULL for a NULL object, else the context's `data` pointer, never dereferenced. It reads the slot through the private, NULL-guarded data-slot adapter the validity query already uses (`libobs/obs-object-validity-fields.c.h`); Rust mirrors no layout. The obs-properties oracle's stand-in copy under the real name is gone; its tests take obs-core's. Tier 1 covers no object and empty, populated and dangling slots; Tier 2 runs the unchanged tests that read their data through it (`test_service_getters`, `test_group_empty_bounds` and the fixtures) against both libraries; Tier 3 compares the original C and the shim on real contexts of every object type (NULL, edge cases, 512 random states), checking the context and payload stay unchanged. No exclusions or intentional differences; Tier 4 does not apply. |

@@ -1,0 +1,5 @@
+# `obs-util::platform::unix::portal_inhibit`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/util/platform-nix-portal.c.h` | `obs-util::platform::unix::portal_inhibit` | Swapped on Linux and FreeBSD when GIO is found (group `libobs.ported-nix-portal`, `LIBOBS_NIX_GIO_PORTED_SOURCES`). The three entry points have no `EXPORT`, so the shims stay hidden. The handle is a `Box` around an `Arc` (C: `bzalloc` and `gatomicrefcount`). A NULL reason becomes `""`, because `g_variant_new_string` does not take NULL. Fields other than `destroying` sit behind one mutex. C leaves them unsynchronized. Destroying an active inhibit still does not send `Request.Close`. Only `portal_inhibit(..., false)` does. Kept, characterized, not endorsed. Discovery waits at most 500 ms for the portal (C: GDBus's 25 s default, on the UI thread before the main window exists); a portal that does not answer counts as none, with a warning naming the call, so the session inhibitors take over (#7791). In a Flatpak, where nothing else may inhibit, a silent portal is kept, with the warning: `Inhibit` is asynchronous, so a portal that only started late still prevents sleep. |

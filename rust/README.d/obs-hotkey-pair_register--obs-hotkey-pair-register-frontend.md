@@ -1,0 +1,5 @@
+# `obs-hotkey::pair_register`, shim in `obs-hotkey::ffi::pair_register`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-hotkey-pair-register-frontend.c.h` | `obs-hotkey::pair_register`, shim in `obs-hotkey::ffi::pair_register` | #5671: swapped in hybrid `libobs` (same reference-only group `libobs.ported-hotkey-pair-register`). `obs_hotkey_pair_register_frontend()` has no owner to check: its kind (`OBS_HOTKEY_REGISTERER_FRONTEND`), a NULL registerer, the original identity weak helper and a NULL context go through `obs-hotkey-pair-register-fields.c.h` (`obs_hotkey_pair_register_frontend_fields`) to the unchanged `register_hotkey_pair_internal`, whose result (the invalid ID without a core) is returned unchanged. Empty and repeated names stay admitted (characterized, not endorsed). Tier 2 is the unchanged `test_hotkey_pair_register_frontend`; Tier 3 compares the original wrapper on the same recording engine over every NULL argument, swapped callbacks and full-width results. No intentional differences. |
