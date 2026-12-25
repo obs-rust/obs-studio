@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use crate::host::{File, Host, Log};
-use crate::queue::{Batch, LIMIT, Queue};
+use crate::queue::{Batch, LIMIT, Queue, Step};
 
 /// The running writer. Dropping it writes what is queued and closes the file.
 pub struct Writer {
@@ -66,16 +66,27 @@ fn write_file(queue: &Queue, mut file: impl File, name: &[u8], log: &dyn Log) ->
         return false;
     };
     let mut position = 0;
-    while queue.next(&mut batch) {
-        if batch.offset() != position {
-            file.seek(batch.offset());
-        }
-        if let Err(reason) = file.write(batch.data()) {
+    loop {
+        let step = queue.next(&mut batch);
+        let result = match step {
+            Step::Write => {
+                if batch.offset() != position {
+                    file.seek(batch.offset());
+                }
+                file.write(batch.data())
+            }
+            Step::Sync => file.flush(),
+            Step::End => return true,
+        };
+        if let Err(reason) = result {
             log.error(&[b"Error writing to '", name, b"', ", &reason, b"\n"].concat());
             return false;
         }
-        batch.clear();
-        position = batch.offset();
+        if step == Step::Sync {
+            queue.synced();
+        } else {
+            batch.clear();
+            position = batch.offset();
+        }
     }
-    true
 }

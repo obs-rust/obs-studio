@@ -2573,6 +2573,11 @@ area.
 - A Hybrid MP4 or MOV recording could lose its last video frame or last
   audio packet, for example when it was stopped right after a keyframe. *All*,
   pending merge. Issue [#7883](https://github.com/obs-rust/obs-studio/issues/7883).
+- Recordings that put the index at the start of the file, through the custom
+  muxer settings `movflags=faststart` (MP4, MOV), `cues_to_front=1` (MKV) or
+  `flvflags=add_keyframe_index` (FLV), no longer lose or damage the end of
+  the recording. Mostly short recordings were affected. *All*, pending merge.
+  Issue [#7970](https://github.com/obs-rust/obs-studio/issues/7970).
 
 ### Sources and filters
 

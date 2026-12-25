@@ -70,6 +70,7 @@ const NO_ENCODER: c_int = -2;
 
 type WriteFn = unsafe extern "C" fn(Raw, *const u8, c_int) -> c_int;
 type SeekFn = unsafe extern "C" fn(Raw, i64, c_int) -> i64;
+type SyncFn = unsafe extern "C" fn(Raw) -> bool;
 
 unsafe extern "C" {
     fn obs_mux_stdio_init();
@@ -92,7 +93,13 @@ unsafe extern "C" {
         extradata: *const u8,
         size: c_int,
     ) -> c_int;
-    fn obs_mux_output_set_writer(output: Raw, opaque: Raw, write: WriteFn, seek: SeekFn) -> bool;
+    fn obs_mux_output_set_writer(
+        output: Raw,
+        opaque: Raw,
+        write: WriteFn,
+        seek: SeekFn,
+        sync: SyncFn,
+    ) -> bool;
     fn obs_mux_output_open_network(output: Raw, url: *const c_char) -> c_int;
     fn obs_mux_output_write_header(output: Raw, settings: Raw) -> c_int;
     fn obs_mux_output_write_packet(output: Raw, buffer: Raw, packet: *const RawPacket) -> c_int;
@@ -118,6 +125,7 @@ unsafe extern "C" {
         reason: *mut c_char,
         reason_size: usize,
     ) -> bool;
+    fn obs_mux_file_flush(file: Raw, reason: *mut c_char, reason_size: usize) -> bool;
     fn obs_mux_file_close(file: Raw);
 }
 
@@ -197,7 +205,11 @@ impl File for CFile {
     }
 
     fn flush(&mut self) -> Result<(), Vec<u8>> {
-        Ok(())
+        let mut reason = Text::new();
+        let size = reason.size();
+        // SAFETY: the file is open and `reason` writable for its size.
+        let flushed = unsafe { obs_mux_file_flush(self.0.as_ptr(), reason.pointer(), size) };
+        flushed.then_some(()).ok_or_else(|| reason.into_bytes())
     }
 }
 
@@ -297,6 +309,12 @@ unsafe extern "C" fn seek_queue(opaque: Raw, offset: i64, whence: c_int) -> i64 
     }
 }
 
+unsafe extern "C" fn sync_queue(opaque: Raw) -> bool {
+    // SAFETY: as in `write_queue`.
+    let queue = unsafe { &*opaque.cast_const().cast::<Queue>() };
+    catch_unwind(AssertUnwindSafe(|| queue.sync())).unwrap_or(false)
+}
+
 /// The result of a function that adds a stream.
 fn stream(result: c_int) -> Result<i32, StreamError> {
     match result {
@@ -361,7 +379,15 @@ impl Output for AvOutput {
         self.queue = Some(Arc::clone(queue));
         // SAFETY: `opaque` stays valid while `self.queue` holds it, which is
         // as long as the context, and the callbacks only take a `&Queue`.
-        unsafe { obs_mux_output_set_writer(self.raw.as_ptr(), opaque, write_queue, seek_queue) }
+        unsafe {
+            obs_mux_output_set_writer(
+                self.raw.as_ptr(),
+                opaque,
+                write_queue,
+                seek_queue,
+                sync_queue,
+            )
+        }
     }
 
     fn open_network(&mut self, url: &CStr) -> Result<(), i32> {
