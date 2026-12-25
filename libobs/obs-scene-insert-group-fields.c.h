@@ -22,8 +22,8 @@ static void move_active_child(obs_scene_t *from, obs_scene_t *to, obs_sceneitem_
 static void remove_group_transform(obs_sceneitem_t *group, obs_sceneitem_t *item);
 static void apply_group_transform(obs_sceneitem_t *item, obs_sceneitem_t *group);
 static void resize_group(obs_sceneitem_t *group, bool scene_resize);
+void obs_sceneitem_set_visibility(struct obs_scene_item *item, bool vis);
 
-obs_scene_t *obs_scene_insert_group_parent(obs_sceneitem_t *item);
 bool obs_scene_insert_group_is_group(obs_sceneitem_t *item);
 obs_canvas_t *obs_scene_insert_group_canvas(obs_scene_t *scene);
 const char *obs_scene_insert_group_id(void);
@@ -33,6 +33,8 @@ obs_source_t *obs_scene_insert_group_source(obs_scene_t *scene);
 obs_sceneitem_t *obs_scene_insert_group_add_internal(obs_scene_t *scene, obs_source_t *source,
 						     obs_sceneitem_t *insert_after, int64_t id);
 void obs_scene_insert_group_release(obs_scene_t *scene);
+void obs_scene_insert_group_discard(obs_sceneitem_t *group);
+void obs_scene_insert_group_item_release(obs_sceneitem_t *item);
 void obs_scene_insert_group_lock(obs_scene_t *scene);
 void obs_scene_insert_group_unlock(obs_scene_t *scene);
 void obs_scene_insert_group_set_first(obs_scene_t *scene, obs_sceneitem_t *item);
@@ -40,16 +42,10 @@ void obs_scene_insert_group_remove_transform(obs_sceneitem_t *group, obs_sceneit
 void obs_scene_insert_group_detach(obs_sceneitem_t *item);
 void obs_scene_insert_group_set_next(obs_sceneitem_t *item, obs_sceneitem_t *next);
 void obs_scene_insert_group_set_prev(obs_sceneitem_t *item, obs_sceneitem_t *prev);
-void obs_scene_insert_group_set_parent(obs_sceneitem_t *item, obs_scene_t *scene);
 void obs_scene_insert_group_move_active_child(obs_scene_t *from, obs_scene_t *to, obs_sceneitem_t *item);
 void obs_scene_insert_group_apply_transform(obs_sceneitem_t *item, obs_sceneitem_t *group);
 void obs_scene_insert_group_resize(obs_sceneitem_t *group, bool scene_resize);
 void obs_scene_insert_group_signal_add(obs_scene_t *scene, obs_sceneitem_t *item);
-
-obs_scene_t *obs_scene_insert_group_parent(obs_sceneitem_t *item)
-{
-	return item->parent;
-}
 
 bool obs_scene_insert_group_is_group(obs_sceneitem_t *item)
 {
@@ -92,6 +88,21 @@ void obs_scene_insert_group_release(obs_scene_t *scene)
 	obs_scene_release(scene);
 }
 
+/* obs_sceneitem_remove_internal() for a group item whose "item_add" was not
+ * signalled: without its signals (#7739). A new item is not selected and has
+ * no transitions. */
+void obs_scene_insert_group_discard(obs_sceneitem_t *group)
+{
+	os_atomic_store_bool(&group->removed, true);
+	obs_sceneitem_set_visibility(group, false);
+	detach_sceneitem(group);
+}
+
+void obs_scene_insert_group_item_release(obs_sceneitem_t *item)
+{
+	obs_sceneitem_release(item);
+}
+
 void obs_scene_insert_group_lock(obs_scene_t *scene)
 {
 	full_lock(scene);
@@ -125,11 +136,6 @@ void obs_scene_insert_group_set_next(obs_sceneitem_t *item, obs_sceneitem_t *nex
 void obs_scene_insert_group_set_prev(obs_sceneitem_t *item, obs_sceneitem_t *prev)
 {
 	item->prev = prev;
-}
-
-void obs_scene_insert_group_set_parent(obs_sceneitem_t *item, obs_scene_t *scene)
-{
-	obs_scene_item_change_parent(item, scene);
 }
 
 void obs_scene_insert_group_move_active_child(obs_scene_t *from, obs_scene_t *to, obs_sceneitem_t *item)

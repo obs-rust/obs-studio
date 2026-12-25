@@ -8,23 +8,33 @@
 //! items' and scenes' fields, the scenes' locks, the group transforms, the
 //! item add and copy, the detach, the signals and the release behind
 //! [`Ungroup`].
+//!
+//! Intentional differences:
+//!
+//! - #7737: `obs_scene_add_internal()` refuses the source of an item when it
+//!   was removed. The C copied the item's data to NULL then. Here the item is
+//!   left out, and goes with the group.
+//! - #7738: the group can leave its scene until the scene's lock is held, by
+//!   another thread or in a handler of the `"item_remove"` that is signalled
+//!   first. The C took it out again and released it again. Here it is left
+//!   alone.
+//! - #7740: a new item comes with a reference, released after the copy.
 
 use crate::item_order::item_attached;
 
 /// The steps of `obs_sceneitem_group_ungroup()` and
 /// `obs_sceneitem_group_ungroup2()`, for non-NULL items.
 pub trait Ungroup {
-    /// A scene item, possibly NULL where the original passes one on
-    /// unchecked (the item `obs_scene_add_internal()` returned).
+    /// A scene item.
     type Item: Copy;
-    /// A scene, possibly NULL where the original passes one on unchecked.
-    type Scene: Copy;
+    /// A scene, possibly NULL: the parent of an item in no scene.
+    type Scene: Copy + PartialEq;
     /// An item's source.
     type Source: Copy;
 
     /// `item->is_group`.
     fn is_group(&self, item: Self::Item) -> bool;
-    /// `item->parent != NULL`, the check of `obs_sceneitem_group_ungroup2()`.
+    /// `item->parent != NULL`.
     fn has_parent(&self, item: Self::Item) -> bool;
     /// `item->parent`.
     fn parent(&self, item: Self::Item) -> Self::Scene;
@@ -46,13 +56,14 @@ pub trait Ungroup {
     /// group's parent scene.
     fn remove_group_transform(&self, group: Self::Item, item: Self::Item);
     /// `obs_scene_add_internal(scene, source, insert_after, 0)`: a new item
-    /// of `source` in `scene` after `insert_after`.
+    /// of `source` in `scene` after `insert_after`, with a reference for the
+    /// caller; `None` for NULL (the source was removed).
     fn add_internal(
         &self,
         scene: Self::Scene,
         source: Self::Source,
         insert_after: Self::Item,
-    ) -> Self::Item;
+    ) -> Option<Self::Item>;
     /// `duplicate_item_data(dst, src, true, true)`.
     fn duplicate_item_data(&self, dst: Self::Item, src: Self::Item);
     /// `apply_group_transform(item, group)`: the item's transform back in
@@ -61,16 +72,17 @@ pub trait Ungroup {
     /// `detach_sceneitem(item)`: unlinks it from its scene and clears its
     /// parent.
     fn detach(&self, item: Self::Item);
-    /// `obs_sceneitem_release(item)`: the scene's reference.
+    /// `obs_sceneitem_release(item)`: the scene's reference to the group, or
+    /// the caller's to a new item.
     fn release(&self, item: Self::Item);
     /// `signal_refresh(scene)`: `"refresh"` on the scene.
     fn signal_refresh(&self, scene: Self::Scene);
 }
 
 /// `obs_sceneitem_group_ungroup(item)` for a non-NULL item: an item that is
-/// not a group is left alone.
+/// not a group, or is in no scene, is left alone.
 pub fn ungroup<T: Ungroup>(t: &T, item: T::Item) {
-    if !t.is_group(item) {
+    if !t.is_group(item) || !t.has_parent(item) {
         return;
     }
 
@@ -82,17 +94,24 @@ pub fn ungroup<T: Ungroup>(t: &T, item: T::Item) {
 
     t.lock(scene);
 
+    if t.parent(item) != scene {
+        t.unlock(scene);
+        return;
+    }
+
     t.lock(subscene);
     let mut last = t.first_item(subscene);
     while let Some(src) = last {
         t.remove_group_transform(item, src);
-        let dst = t.add_internal(scene, t.source(src), insert_after);
-        t.duplicate_item_data(dst, src);
+        if let Some(dst) = t.add_internal(scene, t.source(src), insert_after) {
+            t.duplicate_item_data(dst, src);
+            t.release(dst);
+            insert_after = dst;
+        }
         t.apply_group_transform(src, item);
 
         // `next` is read after the transform is back, as in the original.
         last = t.next(src);
-        insert_after = dst;
     }
     t.unlock(subscene);
 

@@ -76,6 +76,7 @@ unsafe extern "C" {
     fn obs_scene_load_set_blend_type(item: *mut c_void, value: c_int);
     fn obs_scene_load_transition(item: *mut c_void, data: *mut c_void, show: bool);
     fn obs_scene_load_update_transform(item: *mut c_void);
+    fn obs_scene_load_item_release(item: *mut c_void);
 }
 
 /// A scene item the adapter added.
@@ -385,6 +386,12 @@ impl Load for Live {
     fn update_transform(&mut self, item: Item) {
         // SAFETY: see the impl.
         unsafe { obs_scene_load_update_transform(item.0) }
+    }
+
+    fn item_release(&mut self, item: Item) {
+        // SAFETY: the reference the add gave; the core does not touch the
+        // item after it.
+        unsafe { obs_scene_load_item_release(item.0) }
     }
 }
 

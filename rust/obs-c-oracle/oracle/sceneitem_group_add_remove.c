@@ -16,7 +16,8 @@
  * obs_scene_item_order_remove_item_allowed() for both (the C remove check
  * let an item outside the group through, the intentional difference of
  * obs-scene-item-order.c.h). Planted mutants of the original run through the
- * same probe. No intentional differences. */
+ * same probe. The intentional differences are in the header of
+ * item_group_add_remove_parity.rs. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include <stdlib.h>

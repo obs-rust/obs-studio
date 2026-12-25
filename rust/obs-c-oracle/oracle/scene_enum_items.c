@@ -464,7 +464,8 @@ static void unlink_item(struct obs_scene *scene, struct obs_scene_item *item)
 	item->prev = NULL;
 	item->next = NULL;
 	/* As the production detach does (obs-scenes-item-link-fields.c.h). */
-	obs_scene_item_change_parent(item, NULL);
+	obs_scene_item_leave(item, NULL);
+	item->parent = NULL;
 }
 
 static void link_last(struct obs_scene *scene, struct obs_scene_item *item)

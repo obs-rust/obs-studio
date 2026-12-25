@@ -3,7 +3,12 @@
 //! recording stand-ins for `obs_scene_add_internal()` and
 //! `signal_handler_signal()`. The call logs (each call with its arguments;
 //! the signal with its handler, name and calldata) and the returned items
-//! are compared. No intentional differences.
+//! are compared.
+//!
+//! Intentional difference (#7740): `obs_scene_add_internal()` gives the Rust
+//! a reference to the item, which it releases last. The oracle counts it, and
+//! does not compare it. The race it closes is in
+//! test/cmocka/test_scene_item_lifetimes.c.
 use core::ffi::c_void;
 use obs_scene::ffi::scene_add::obs_scene_add as export;
 

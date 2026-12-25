@@ -21,7 +21,7 @@ struct obs_scene *obs_scene_item_link_parent(const struct obs_scene_item *item);
 struct obs_scene_item *obs_scene_item_link_first_item(const struct obs_scene *scene);
 void obs_scene_item_link_set_prev(struct obs_scene_item *item, struct obs_scene_item *prev);
 void obs_scene_item_link_set_next(struct obs_scene_item *item, struct obs_scene_item *next);
-void obs_scene_item_link_set_parent(struct obs_scene_item *item, struct obs_scene *parent);
+void obs_scene_item_link_leave(struct obs_scene_item *item, struct obs_scene *parent);
 void obs_scene_item_link_set_first_item(struct obs_scene *scene, struct obs_scene_item *item);
 
 static inline void detach_sceneitem(struct obs_scene_item *item)
@@ -64,9 +64,9 @@ void obs_scene_item_link_set_next(struct obs_scene_item *item, struct obs_scene_
 	item->next = next;
 }
 
-void obs_scene_item_link_set_parent(struct obs_scene_item *item, struct obs_scene *parent)
+void obs_scene_item_link_leave(struct obs_scene_item *item, struct obs_scene *parent)
 {
-	obs_scene_item_change_parent(item, parent);
+	obs_scene_item_leave(item, parent);
 }
 
 void obs_scene_item_link_set_first_item(struct obs_scene *scene, struct obs_scene_item *item)

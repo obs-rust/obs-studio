@@ -10,6 +10,12 @@
 //! [`crate::item_order::anchor`] (#2895), so a movement outside
 //! `enum obs_order_movement` leaves the item where it was, unlocks and
 //! releases without a signal, as the extracted C does with that anchor.
+//!
+//! Intentional difference (#7738): the C reads the item's parent before the
+//! lock only, and put an item back in the list that another thread had removed
+//! by then. Here the parent is read again under the lock, and an item that has
+//! left the scene is left alone. `reorder` is signalled on the scene the item
+//! was moved in; the C read the item's parent again, after the unlock.
 
 use crate::item_order::{Anchor, anchor};
 
@@ -24,6 +30,8 @@ pub trait SetOrderScene {
     fn parent_ref(&mut self, item: Self::Item) -> Option<Self::Scene>;
     /// Take the scene's full lock (video, then audio).
     fn lock(&mut self, scene: Self::Scene);
+    /// `item->parent == scene`, under the lock.
+    fn in_scene(&mut self, item: Self::Item, scene: Self::Scene) -> bool;
     /// `item->next`: the item above, under the lock.
     fn next(&mut self, item: Self::Item) -> Option<Self::Item>;
     /// `item->prev`: the item below, under the lock.
@@ -35,8 +43,8 @@ pub trait SetOrderScene {
     fn attach(&mut self, scene: Self::Scene, item: Self::Item, after: Option<Self::Item>);
     /// Release the full lock.
     fn unlock(&mut self, scene: Self::Scene);
-    /// `signal_reorder()`: signal `reorder` on the item's parent.
-    fn signal_reorder(&mut self, item: Self::Item);
+    /// Signal `reorder` on the scene.
+    fn signal_reorder(&mut self, scene: Self::Scene);
     /// `obs_scene_release()`.
     fn release(&mut self, scene: Self::Scene);
 }
@@ -57,6 +65,12 @@ pub fn set_order<S: SetOrderScene>(scene_list: &mut S, item: Option<S::Item>, mo
     };
 
     scene_list.lock(scene);
+
+    if !scene_list.in_scene(item, scene) {
+        scene_list.unlock(scene);
+        scene_list.release(scene);
+        return;
+    }
 
     let next = scene_list.next(item);
     let prev = scene_list.prev(item);
@@ -92,6 +106,6 @@ pub fn set_order<S: SetOrderScene>(scene_list: &mut S, item: Option<S::Item>, mo
 
     scene_list.unlock(scene);
 
-    scene_list.signal_reorder(item);
+    scene_list.signal_reorder(scene);
     scene_list.release(scene);
 }

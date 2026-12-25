@@ -6,7 +6,7 @@
 //! signal; the real scenes, transforms, locks and signals stay Tier 2 and
 //! Tier 3.
 use obs_scene::item_group_add_remove::{GroupMove, add_item, remove_item};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 /// Model ids: 0 is NULL.
 const NULL: u32 = 0;
@@ -69,6 +69,8 @@ struct Model {
     children: RefCell<[Vec<u32>; SCENES]>,
     depth: RefCell<[u32; SCENES]>,
     calls: RefCell<Vec<(Call, [u32; 2])>>,
+    /// The item that leaves its scene while the first lock is waited for.
+    leaves: Cell<Option<u32>>,
     signals: RefCell<Vec<Seen>>,
     warnings: RefCell<Vec<(u32, u32)>>,
 }
@@ -187,6 +189,10 @@ impl GroupMove for Model {
         self.item(item).is_group
     }
 
+    fn has_parent(&self, item: u32) -> bool {
+        self.item(item).parent != NULL
+    }
+
     fn parent(&self, item: u32) -> u32 {
         self.log(Call::Parent(item));
         self.item(item).parent
@@ -209,6 +215,11 @@ impl GroupMove for Model {
 
     fn lock(&self, scene: u32) {
         self.log(Call::Lock(scene));
+        if let Some(item) = self.leaves.take() {
+            let parent = self.item(item).parent;
+            self.lists.borrow_mut()[parent as usize].retain(|&i| i != item);
+            self.set(item, |item| item.parent = NULL);
+        }
         self.depth.borrow_mut()[scene as usize] += 1;
     }
 
@@ -416,6 +427,8 @@ fn add_call_order_and_locks() {
             (Call::WouldRecurse(GROUP_SCENE, b), [0, 0]),
             (Call::Lock(SCENE), [0, 0]),
             (Call::Lock(GROUP_SCENE), [1, 0]),
+            (Call::Parent(g), [1, 1]),
+            (Call::Parent(b), [1, 1]),
             (Call::RemoveGroupTransform(g, b), [1, 1]),
             (Call::Detach(b), [1, 1]),
             (Call::Attach(GROUP_SCENE, b), [1, 1]),
@@ -497,6 +510,8 @@ fn remove_call_order_and_locks() {
             (Call::GroupScene(g), [0, 0]),
             (Call::Lock(SCENE), [0, 0]),
             (Call::Lock(GROUP_SCENE), [1, 0]),
+            (Call::Parent(g), [1, 1]),
+            (Call::Parent(g1), [1, 1]),
             (Call::RemoveGroupTransform(g, g1), [1, 1]),
             (Call::Detach(g1), [1, 1]),
             (Call::Attach(SCENE, g1), [1, 1]),
@@ -570,4 +585,50 @@ fn inactive_item_keeps_no_link() {
             .contains(&Call::MoveActiveChild(SCENE, GROUP_SCENE, f.b))
     );
     assert!(m.children.borrow().iter().all(Vec::is_empty));
+}
+
+/// #7738: the item or the group left its scene before the locks were free.
+/// Nothing moves, and nothing is signalled.
+#[test]
+fn an_item_or_group_that_left_while_waiting_is_left_alone() {
+    for group_leaves in [false, true] {
+        for add in [false, true] {
+            let f = Fixture::new(2);
+            let m = &f.model;
+            let item = if add { f.b } else { f.inner[0] };
+            let gone = if group_leaves { f.group } else { item };
+            m.leaves.set(Some(gone));
+            let mut left = f.lists();
+            for list in &mut left {
+                list.retain(|&i| i != gone);
+            }
+
+            if add {
+                add_item(m, Some(f.group), Some(item));
+            } else {
+                remove_item(m, Some(f.group), Some(item));
+            }
+
+            assert_eq!(f.lists(), left);
+            assert_eq!(m.item(gone).parent, NULL);
+            assert!(m.signals.borrow().is_empty());
+            assert_eq!(m.locks(), [0, 0]);
+        }
+    }
+}
+
+/// A group in no scene is left alone.
+#[test]
+fn a_group_in_no_scene_is_left_alone() {
+    let f = Fixture::new(2);
+    let m = &f.model;
+    m.set(f.group, |item| item.parent = NULL);
+    m.set(f.b, |item| item.parent = NULL);
+    let before = f.lists();
+
+    add_item(m, Some(f.group), Some(f.b));
+    remove_item(m, Some(f.group), Some(f.inner[0]));
+
+    assert_eq!(f.lists(), before);
+    assert_eq!(m.calls(), [Call::IsGroup(f.group), Call::IsGroup(f.group)]);
 }

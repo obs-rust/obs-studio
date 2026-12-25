@@ -2,8 +2,11 @@
 //! `libobs/obs-scenes-item-link-fields.c.h`, which keeps the items' `prev`,
 //! `next` and `parent` and the scenes' `first_item` in C. No layout is
 //! mirrored: the scenes and items stay opaque.
+use super::item_parent_getter::parent_field;
 use crate::item_link::{self, ItemLink};
 use core::ffi::c_void;
+use core::ptr::NonNull;
+use core::sync::atomic::Ordering;
 
 unsafe extern "C" {
     fn obs_scene_item_link_prev(item: *const c_void) -> *mut c_void;
@@ -12,7 +15,7 @@ unsafe extern "C" {
     fn obs_scene_item_link_first_item(scene: *const c_void) -> *mut c_void;
     fn obs_scene_item_link_set_prev(item: *mut c_void, prev: *mut c_void);
     fn obs_scene_item_link_set_next(item: *mut c_void, next: *mut c_void);
-    fn obs_scene_item_link_set_parent(item: *mut c_void, parent: *mut c_void);
+    fn obs_scene_item_link_leave(item: *mut c_void, parent: *mut c_void);
     fn obs_scene_item_link_set_first_item(scene: *mut c_void, item: *mut c_void);
 }
 
@@ -23,6 +26,21 @@ struct Scene(*mut c_void);
 /// A scene item.
 #[derive(Clone, Copy)]
 struct Item(*mut c_void);
+
+/// `item->parent = parent`; the scene the item leaves, if any, gets a new
+/// list generation. The store is atomic: another thread can look at the parent
+/// without the scene's lock (`item_parent_getter::peek`, #7738).
+///
+/// # Safety
+/// A live item, in a scene whose full lock is held or in none, and a live
+/// scene or NULL.
+pub(super) unsafe fn store_parent(item: NonNull<c_void>, parent: *mut c_void) {
+    // SAFETY: the caller's; C reads the item's scene, which is locked.
+    unsafe {
+        obs_scene_item_link_leave(item.as_ptr(), parent);
+        parent_field(item).store(parent, Ordering::Release);
+    }
+}
 
 /// The adapter.
 struct Live;
@@ -73,9 +91,9 @@ impl ItemLink for Live {
     }
 
     fn set_parent(&mut self, it: Item, parent: Option<Scene>) {
-        // SAFETY: see the impl.
-        unsafe {
-            obs_scene_item_link_set_parent(it.0, parent.map_or(core::ptr::null_mut(), |s| s.0))
+        if let Some(it) = NonNull::new(it.0) {
+            // SAFETY: see the impl.
+            unsafe { store_parent(it, parent.map_or(core::ptr::null_mut(), |s| s.0)) }
         }
     }
 

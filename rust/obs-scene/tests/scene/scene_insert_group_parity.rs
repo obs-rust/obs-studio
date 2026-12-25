@@ -7,7 +7,13 @@
 //! `signal_handler_signal()`. The call logs (each call with its arguments,
 //! the lock depths and the links of the item it gets, in order; then every
 //! item's parent and links, each scene's first item and the result) are
-//! compared field by field. No intentional differences.
+//! compared field by field.
+//!
+//! Intentional differences: with items, a group item that could not be added
+//! answers NULL, the calls `differs()` picks out; the C reads through it. The
+//! reference that comes with the group item (#7740) is counted by the oracle
+//! and not compared. An item that leaves the scene, or joins the group, during
+//! the call (#7739) is in test/cmocka/test_scene_item_lifetimes.c.
 use core::ffi::{c_char, c_void};
 use obs_scene::ffi::scene_insert_group::obs_scene_insert_group as export;
 
@@ -66,11 +72,35 @@ fn grid() -> impl Iterator<Item = Script> {
     })
 }
 
+/// The array's items by position: permutation `order`, as in the oracle.
+const ORDERS: [[u32; 3]; 6] = [
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
+];
+
+/// The intentional differences, and nothing else: items that pass the checks,
+/// and an add that gives NULL.
+fn differs(script: &Script) -> bool {
+    let refused = script.foreign | script.groups;
+    let mut items = ORDERS[script.order as usize]
+        .iter()
+        .take(script.count as usize);
+    script.add_null
+        && !script.null_scene
+        && script.count > 0
+        && items.all(|i| refused >> i & 1 == 0)
+}
+
 #[test]
 fn every_call_matches_c() {
     let mut cases = 0;
     for script in grid() {
-        assert_eq!(probe(&script), 0, "{script:?}");
+        let expected = u32::from(differs(&script));
+        assert_eq!(probe(&script), expected, "{script:?}");
         cases += 1;
     }
     assert_eq!(cases, 7680);
@@ -85,7 +115,7 @@ fn planted_mutants_are_caught() {
     assert_eq!(count, 20);
     for index in 0..count {
         assert!(
-            grid().any(|script| {
+            grid().filter(|script| !differs(script)).any(|script| {
                 // SAFETY: as in `probe`; the index is in range.
                 let result = unsafe { oracle_scene_insert_group_mutant_probe(index, &script) };
                 result & 1 != 0

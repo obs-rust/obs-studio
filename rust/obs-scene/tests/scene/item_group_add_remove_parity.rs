@@ -6,7 +6,12 @@
 //! `move_active_child()`, `resize_group()`, `signal_refresh()`, `blog()` and
 //! `obs_source_get_name()`. The call logs (each call with its arguments and
 //! the scenes' lock depths, in order, then where the item ended up) are
-//! compared field by field. No intentional differences.
+//! compared field by field.
+//!
+//! Intentional differences (#7738): a group in no scene is left alone, the
+//! calls `differs()` picks out; the C goes on with a NULL scene. An item or a
+//! group that leaves its scene before the locks are held is left alone too;
+//! that race is in test/cmocka/test_scene_item_lifetimes.c.
 use core::ffi::c_void;
 use obs_scene::ffi::item_group_add_remove::{
     obs_sceneitem_group_add_item as add_export, obs_sceneitem_group_remove_item as remove_export,
@@ -70,11 +75,27 @@ fn grid() -> impl Iterator<Item = Script> {
     })
 }
 
+/// The intentional differences, and nothing else: a group in no scene, with an
+/// item that the parent checks let through.
+fn differs(script: &Script) -> bool {
+    let allowed = if script.entry == 0 {
+        script.item_parent == 0
+    } else {
+        script.item_parent == 2
+    };
+    !script.null_group
+        && !script.null_item
+        && script.is_group
+        && script.group_parent == 0
+        && allowed
+}
+
 #[test]
 fn every_call_matches_c() {
     let mut cases = 0;
     for script in grid() {
-        assert_eq!(probe(&script), 0, "{script:?}");
+        let expected = u32::from(differs(&script));
+        assert_eq!(probe(&script), expected, "{script:?}");
         cases += 1;
     }
     assert_eq!(cases, 512);
@@ -89,7 +110,7 @@ fn planted_mutants_are_caught() {
     assert_eq!(count, 17);
     for index in 0..count {
         assert!(
-            grid().any(|script| {
+            grid().filter(|script| !differs(script)).any(|script| {
                 // SAFETY: as in `probe`; the index is in range.
                 let result =
                     unsafe { oracle_sceneitem_group_add_remove_mutant_probe(index, &script) };

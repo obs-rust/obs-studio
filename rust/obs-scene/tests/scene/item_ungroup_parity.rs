@@ -6,7 +6,18 @@
 //! `obs_scene_add_internal()`, `duplicate_item_data()`,
 //! `detach_sceneitem()`, `signal_refresh()` and `obs_sceneitem_release()`.
 //! The call logs (each call with its arguments and both scenes' lock depths,
-//! in order) are compared field by field. No intentional differences.
+//! in order) are compared field by field.
+//!
+//! Intentional differences, the calls `differs()` picks out:
+//!
+//! - An item whose add gives NULL (its source was removed) is left out; the
+//!   C copies its data to NULL (#7737).
+//! - `obs_sceneitem_group_ungroup()` leaves a group in no scene alone; the C
+//!   goes on with a NULL scene (#7738).
+//!
+//! The reference that comes with each new item (#7740) is counted by the
+//! oracle and not compared. The group leaving its scene during the call
+//! (#7738) is in test/cmocka/test_scene_item_lifetimes.c.
 use core::ffi::c_void;
 use obs_scene::ffi::item_ungroup::{
     obs_sceneitem_group_ungroup as export, obs_sceneitem_group_ungroup2 as export2,
@@ -71,11 +82,19 @@ fn grid() -> impl Iterator<Item = Script> {
         })
 }
 
+/// The intentional differences, and nothing else.
+fn differs(script: &Script) -> bool {
+    let detached = script.entry == 0 && !script.has_parent;
+    let refused = script.has_parent && script.add_null != 0;
+    !script.null_item && script.is_group && (detached || refused)
+}
+
 #[test]
 fn every_call_matches_c() {
     let mut cases = 0;
     for script in grid() {
-        assert_eq!(probe(&script), 0, "{script:?}");
+        let expected = u32::from(differs(&script));
+        assert_eq!(probe(&script), expected, "{script:?}");
         cases += 1;
     }
     assert_eq!(cases, 360);
@@ -90,7 +109,7 @@ fn planted_mutants_are_caught() {
     assert_eq!(count, 14);
     for index in 0..count {
         assert!(
-            grid().any(|script| {
+            grid().filter(|script| !differs(script)).any(|script| {
                 // SAFETY: as in `probe`; the index is in range.
                 let result = unsafe { oracle_sceneitem_group_ungroup_mutant_probe(index, &script) };
                 result & 1 != 0

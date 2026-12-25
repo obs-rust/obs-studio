@@ -35,3 +35,16 @@ void obs_sceneitem_set_order_signal(struct obs_scene_item *item)
 {
 	signal_reorder(item);
 }
+
+/* signal_reorder() with the scene the item was moved in, which the item can
+ * have left by now (#7738). */
+static void signal_parent(obs_scene_t *parent, const char *command, calldata_t *params);
+void obs_sceneitem_set_order_signal_scene(struct obs_scene *scene);
+void obs_sceneitem_set_order_signal_scene(struct obs_scene *scene)
+{
+	struct calldata params;
+	uint8_t stack[128];
+
+	calldata_init_fixed(&params, stack, sizeof(stack));
+	signal_parent(scene, "reorder", &params);
+}

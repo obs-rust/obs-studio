@@ -1,4 +1,6 @@
 //! Opaque-item bridge for immediate visibility reconciliation. No C layout is mirrored.
+use super::item_parent_getter::peek;
+use super::source_getters::obs_scene_get_source;
 use core::ffi::{c_long, c_void};
 use core::ptr::NonNull;
 
@@ -9,7 +11,6 @@ unsafe extern "C" {
     fn obs_sceneitem_visibility_unlock(item: *mut c_void);
     fn obs_sceneitem_visibility_clear(item: *mut c_void);
     fn obs_sceneitem_visibility_refs(item: *mut c_void) -> c_long;
-    fn obs_sceneitem_visibility_parent_source(item: *mut c_void) -> *mut c_void;
     fn obs_sceneitem_visibility_source(item: *mut c_void) -> *mut c_void;
     fn obs_source_add_active_child(parent: *mut c_void, child: *mut c_void) -> bool;
     fn obs_source_remove_active_child(parent: *mut c_void, child: *mut c_void);
@@ -51,11 +52,12 @@ impl VisibilityItem for Item {
     }
 
     fn add_active_child(&mut self) {
-        // SAFETY: the caller retains the scene and both sources; the adapter uses
-        // their original addresses. The original helper ignores insertion failure.
+        // SAFETY: the caller retains the scene and both sources. An item that
+        // left its scene meanwhile (#7738) has a NULL parent, whose source is NULL
+        // and refused. The original helper ignores insertion failure.
         unsafe {
             (self.add)(
-                obs_sceneitem_visibility_parent_source(self.item.as_ptr()),
+                obs_scene_get_source(peek(self.item.as_ptr())),
                 obs_sceneitem_visibility_source(self.item.as_ptr()),
             );
         }
@@ -65,7 +67,7 @@ impl VisibilityItem for Item {
         // SAFETY: the caller retains the scene and both sources, as in C.
         unsafe {
             (self.remove)(
-                obs_sceneitem_visibility_parent_source(self.item.as_ptr()),
+                obs_scene_get_source(peek(self.item.as_ptr())),
                 obs_sceneitem_visibility_source(self.item.as_ptr()),
             );
         }

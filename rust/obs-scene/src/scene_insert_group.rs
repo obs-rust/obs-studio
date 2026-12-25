@@ -10,12 +10,28 @@
 //! the group scene's creation, the item add, the detach, the group
 //! transforms, the active-child move, the group resize, the signal and the
 //! releases behind [`GroupInsert`].
+//!
+//! Intentional differences:
+//!
+//! - #7739: the C checks the items before the scene's lock only. Another
+//!   thread, or a handler of the group's `"source_create"`, can take an item
+//!   out before the lock is held, and the C linked it into the group anyway.
+//!   Here the items and the new group are checked again under the lock. When
+//!   one has left the scene, the group is taken out again, with no signal, as
+//!   its `"item_add"` was not signalled either, and the answer is NULL.
+//! - #7739: the new group is in the scene before the lock is held, so another
+//!   thread can move an item into it. The C overwrote the group's list and
+//!   lost that item. Here it follows the array's items, and a group that holds
+//!   one is not taken out again: it stays, `"item_add"` is signalled and the
+//!   answer is still NULL.
+//! - #7740: the group item comes with a reference, released last.
+//! - A failed add of the group item answers NULL; with items, the C read
+//!   through it.
 
 /// The steps of `obs_scene_insert_group()`, for a non-NULL scene.
 pub trait GroupInsert {
     /// A scene item, possibly NULL where the original passes one on
-    /// unchecked (an array element, the item `obs_scene_add_internal()`
-    /// returned).
+    /// unchecked (an array element).
     type Item: Copy;
     /// A scene.
     type Scene: Copy + PartialEq;
@@ -39,13 +55,21 @@ pub trait GroupInsert {
     /// `obs_canvas_release(canvas)`.
     fn canvas_release(&self, canvas: Self::Canvas);
     /// `obs_scene_add_internal(scene, group_scene->source, insert_after, 0)`:
-    /// the group item, after `insert_after` (at the end for `None`).
+    /// the group item, after `insert_after` (at the end for `None`), with a
+    /// reference for the caller; `None` for NULL.
     fn add_internal(
         &self,
         scene: Self::Scene,
         group_scene: Self::Scene,
         insert_after: Option<Self::Item>,
-    ) -> Self::Item;
+    ) -> Option<Self::Item>;
+    /// `scene->first_item`, under its lock; `None` for NULL.
+    fn first_item(&self, scene: Self::Scene) -> Option<Self::Item>;
+    /// Takes the new group item out of its locked scene again:
+    /// `obs_sceneitem_remove_internal()` without the signals.
+    fn discard(&self, group: Self::Item);
+    /// `obs_sceneitem_release(item)`.
+    fn item_release(&self, item: Self::Item);
     /// `obs_scene_release(scene)`: the creation's reference to the group's
     /// scene.
     fn scene_release(&self, scene: Self::Scene);
@@ -82,7 +106,8 @@ pub trait GroupInsert {
 
 /// `obs_scene_insert_group(scene, name, items, count)`: `None` (NULL) for a
 /// NULL scene, or when an item of the array, walked from last to first, is
-/// not in `scene` or is a group; otherwise the group item. `has_items` is
+/// not in `scene` or is a group, or is no longer in `scene` when its lock is
+/// held; otherwise the group item. `has_items` is
 /// `items != NULL`; as in C, the array is read without that check whenever
 /// `count` is not 0.
 pub fn insert_group<T: GroupInsert>(
@@ -108,15 +133,40 @@ pub fn insert_group<T: GroupInsert>(
     t.canvas_release(canvas);
 
     let last = count.checked_sub(1).filter(|_| has_items);
-    let group = t.add_internal(scene, group_scene, last.map(|index| t.item_at(index)));
+    let insert_after = last.map(|index| t.item_at(index));
+    let Some(group) = t.add_internal(scene, group_scene, insert_after) else {
+        t.scene_release(group_scene);
+        return None;
+    };
 
     let Some(last) = last else {
         t.scene_release(group_scene);
+        t.item_release(group);
         return Some(group);
     };
 
     t.lock(scene);
     t.lock(group_scene);
+    let others = t.first_item(group_scene);
+    let group_here = t.parent(group) == scene;
+    let items_here = (0..count).all(|index| t.parent(t.item_at(index)) == scene);
+    if !(group_here && items_here) {
+        let discard = group_here && others.is_none();
+        if discard {
+            t.discard(group);
+        }
+        t.unlock(group_scene);
+        t.unlock(scene);
+        if discard {
+            // The scene's reference.
+            t.item_release(group);
+        } else if group_here {
+            t.signal_item_add(scene, group);
+        }
+        t.scene_release(group_scene);
+        t.item_release(group);
+        return None;
+    }
     t.set_first_item(group_scene, t.item_at(0));
 
     for index in (0..count).rev() {
@@ -129,7 +179,12 @@ pub fn insert_group<T: GroupInsert>(
                 t.set_next(t.item_at(index), Some(t.item_at(next)));
                 t.set_prev(t.item_at(next), Some(t.item_at(index)));
             }
-            None => t.set_next(t.item_at(index), None),
+            None => {
+                t.set_next(t.item_at(index), others);
+                if let Some(other) = others {
+                    t.set_prev(other, Some(t.item_at(index)));
+                }
+            }
         }
         t.set_parent(t.item_at(index), group_scene);
         t.move_active_child(scene, group_scene, t.item_at(index));
@@ -143,5 +198,6 @@ pub fn insert_group<T: GroupInsert>(
     t.signal_item_add(scene, group);
 
     t.scene_release(group_scene);
+    t.item_release(group);
     Some(group)
 }

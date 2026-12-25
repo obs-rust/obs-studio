@@ -8,7 +8,11 @@
 //! transitions and the transform update. The call logs (each call with its
 //! object, its key's hash and its value, in order; then every item's and the
 //! scene's fields and every data object's, array's and source's reference
-//! count) are compared field by field. No intentional differences.
+//! count) are compared field by field.
+//!
+//! Intentional difference (#7740): `obs_scene_add_internal()` gives the Rust
+//! a reference to each new item, which it releases after the item is loaded.
+//! The oracle counts it, and does not compare it.
 use core::ffi::c_void;
 use obs_scene::ffi::scene_load::{obs_scene_load, obs_scene_load_item};
 use proptest::prelude::*;

@@ -131,12 +131,16 @@ void obs_scene_item_transform_update_unlock(obs_scene_t *scene)
 void obs_scene_item_transform_update_signal(struct obs_scene_item *item);
 void obs_scene_item_transform_update_signal(struct obs_scene_item *item)
 {
+	obs_scene_t *scene = item->parent;
 	struct calldata params;
 	uint8_t stack[128];
 
+	/* The item can have left its scene since the lock was free (#7738). */
+	if (!scene)
+		return;
 	calldata_init_fixed(&params, stack, sizeof(stack));
 	calldata_set_ptr(&params, "item", item);
-	signal_parent(item->parent, "item_transform", &params);
+	signal_parent(scene, "item_transform", &params);
 }
 
 /* The three steps of compute_item_transform()'s DEBUG_TRANSFORM output, in

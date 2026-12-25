@@ -145,7 +145,9 @@ obs_sceneitem_t *obs_scene_add_internal_item_alloc(struct obs_scene_add_internal
 	item->source = source;
 	item->id = id;
 	item->parent = scene;
-	item->ref = 1;
+	/* The scene's, and one for the caller of obs_scene_add_internal(), who
+	 * releases it (#7740). */
+	item->ref = 2;
 	item->align = OBS_ALIGN_TOP | OBS_ALIGN_LEFT;
 	item->actions_mutex = ctx->mutex;
 	os_atomic_set_bool(&item->user_visible, true);

@@ -9,7 +9,8 @@
 //! scene's size and `signal_parent()` are stand-ins that count the calls and
 //! answer from the case, so both sides see the same one.
 //!
-//! No intentional differences.
+//! Intentional difference: no signal for an item that left its scene since
+//! the lock was free (#7738), which none of these calls does.
 use core::ffi::{c_long, c_void};
 use obs_scene::ffi::item_transform_update::{
     calc_cx, calc_cy, item_needs_transform_update, scene_size_changed, update_item_transform,

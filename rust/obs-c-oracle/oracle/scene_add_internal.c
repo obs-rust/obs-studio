@@ -14,8 +14,8 @@
  * list as it stands, so a link made outside the lock shows. The logs, the
  * answer, every field of the new item (the mutex as its bytes, floats as
  * bit patterns), the scene's list and id counter are compared field by
- * field. Planted mutants of the original run through the same probe. No
- * intentional differences. */
+ * field. Planted mutants of the original run through the same probe. The
+ * intentional differences are in the header of add_internal_parity.rs. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include <stdlib.h>
@@ -662,12 +662,20 @@ static void run(struct sai_log *log, add_fn add, add_run_fn export_run, const st
 
 	current = w;
 	obs_sceneitem_t *item;
+	/* The intentional difference (#7739): the export does not use an insert
+	 * point that is not in the scene, so the original gets none. */
+	if (!export_run && after && after->parent != scene)
+		after = NULL;
 	if (add) {
 		item = add(scene, source, after, script->id);
 	} else {
 		current_run = export_run;
 		item = fields_scene_add_internal(scene, source, after, script->id);
 		current_run = NULL;
+		/* The intentional difference (#7740): a second reference, for
+		 * the caller. */
+		if (item)
+			item->ref--;
 	}
 	log->answer = item ? SAI_NEW : -1;
 	if (item)
