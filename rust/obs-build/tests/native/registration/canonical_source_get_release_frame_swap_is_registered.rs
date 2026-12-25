@@ -32,7 +32,11 @@ fn canonical_source_get_release_frame_swap_is_registered() {
     assert!(!hybrid.contains("#include \"libobs/obs-source-get-release-frame.c.h\""));
     // The owner of the async frames (#7690) has the one accessor file.
     assert!(hybrid.contains("#include \"libobs/obs-source-async-frames-fields.c.h\""));
-    assert!(!root.join("libobs/obs-source-get-release-frame-fields.c.h").exists());
+    assert!(
+        !root
+            .join("libobs/obs-source-get-release-frame-fields.c.h")
+            .exists()
+    );
     let support =
         fs::read_to_string(root.join("test/cmocka/build/rust-static-support.json")).unwrap();
     assert!(support.contains("test/cmocka/source-get-release-frame-link-support.c"));

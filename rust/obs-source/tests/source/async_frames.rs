@@ -144,8 +144,9 @@ fn read_fill(frame: Frame) -> u8 {
         for row in 0..rows {
             let start = usize::try_from(row * linesize).unwrap();
             // SAFETY: `rows` lines of `linesize` bytes in the frame's plane.
-            let line =
-                unsafe { core::slice::from_raw_parts(data.add(start), usize::try_from(bytes).unwrap()) };
+            let line = unsafe {
+                core::slice::from_raw_parts(data.add(start), usize::try_from(bytes).unwrap())
+            };
             for &byte in line {
                 assert_eq!(*fill.get_or_insert(byte), byte, "a torn frame");
             }
@@ -219,7 +220,11 @@ fn a_held_frame_stays_valid_when_the_size_and_the_format_change() {
     assert_eq!(read_fill(held.frame()), 0x11);
 
     drop(held);
-    assert_eq!(destroyed(), 1, "the cache let go of it: gone with its holder");
+    assert_eq!(
+        destroyed(),
+        1,
+        "the cache let go of it: gone with its holder"
+    );
 
     source.tick();
     let next = source.take().expect("the frame in the new format");

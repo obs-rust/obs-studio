@@ -12,8 +12,8 @@
 //! call sequences on one source. Six mutants of the export, built on the
 //! same adapters, must not.
 //! No intentional differences or exclusions.
-use core::mem::MaybeUninit;
 use core::ffi::{c_char, c_int, c_void};
+use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicU64, Ordering};
 use obs_source::ffi::async_frames::{AsyncFrames, Fields, Frame, Source};
 use obs_source::ffi::source_output_video_internal::obs_source_output_video_internal as rust_output;
@@ -569,6 +569,9 @@ fn pins_the_characterized_sequence() {
     };
     let (c, rust) = compare(&case);
     assert_eq!(c, rust);
+    // The table is the C's full record, with the drop and the push that
+    // the Rust side does itself.
+    let c = run(&case, c_output);
     let silent = (0, 0, Vec::new());
     let lock = |m: Ptr, snap: [u64; 3]| {
         (

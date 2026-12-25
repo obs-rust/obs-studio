@@ -226,7 +226,18 @@ impl Drop for AsyncFrames {
 impl AsyncFrames {
     /// Takes `async_mutex` (recursive) until the value is dropped.
     pub fn lock(source: Source) -> Self {
-        todo!("#7690")
+        let mut fields = MaybeUninit::uninit();
+        // SAFETY: a live source; the call writes every field of `fields`.
+        let fields = unsafe {
+            obs_source_async_frames_lock(source.as_ptr(), fields.as_mut_ptr());
+            fields.assume_init()
+        };
+        Self {
+            source,
+            fields,
+            unlock: true,
+            thread: PhantomData,
+        }
     }
 
     /// The frames of a source whose `async_mutex` is not this value's to
@@ -236,7 +247,18 @@ impl AsyncFrames {
     /// This thread holds `async_mutex` for as long as the value lives, or
     /// nothing else can reach the source (its destroy).
     pub unsafe fn held(source: Source) -> Self {
-        todo!("#7690")
+        let mut fields = MaybeUninit::uninit();
+        // SAFETY: a live source; the call writes every field of `fields`.
+        let fields = unsafe {
+            obs_source_async_frames_fields(source.as_ptr(), fields.as_mut_ptr());
+            fields.assume_init()
+        };
+        Self {
+            source,
+            fields,
+            unlock: false,
+            thread: PhantomData,
+        }
     }
 
     /// The source.
@@ -331,8 +353,9 @@ impl AsyncFrames {
     /// `async_cache.array[index].unused_count`; 0 past the end.
     pub fn entry_unused_count(&self, index: usize) -> c_long {
         // SAFETY: see above.
-        self.entry(index)
-            .map_or(0, |entry| unsafe { (&raw const (*entry).unused_count).read() })
+        self.entry(index).map_or(0, |entry| unsafe {
+            (&raw const (*entry).unused_count).read()
+        })
     }
 
     /// `async_cache.array[index].unused_count = count`.
@@ -412,7 +435,11 @@ impl AsyncFrames {
     /// `remove_async_frame(source, frame)`: the frame is not a previous one
     /// any more, and its cache entry, if it still has one, is free again.
     pub fn recycle(&self, frame: Frame) {
-        todo!("#7690")
+        frame.clear_prev_frame();
+        let entry = (0..self.cached()).find(|&i| self.entry_frame(i) == Some(frame));
+        if let Some(index) = entry {
+            self.set_entry_used(index, false);
+        }
     }
 
     /// `async_cache_width`.
@@ -479,7 +506,8 @@ impl HeldFrame {
     /// `obs_source_get_frame(source)`: takes the current frame out of its
     /// slot, with a reference of its own.
     pub fn take(source: Source) -> Option<Self> {
-        todo!("#7690")
+        let frame = get_release_frame::get_frame(&Libobs, Some(source))?;
+        Some(Self { source, frame })
     }
 
     /// The frame, valid until the value is dropped.

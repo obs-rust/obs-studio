@@ -2,13 +2,12 @@
 
 /* Private adapters of the Rust async_tick() (declared in obs-source.c.h, no
  * EXPORT; obs-source::ffi::source_async_tick, #5929), each one access of
- * obs-source-async-tick.c.h: the canvas frame time, async_mutex, the
- * deinterlace mode, the two frame slots, the queue and its timestamps,
- * last_sys_timestamp, last_frame_ts, async_unbuffered, a frame's refs,
- * async_update_texture, and the calls of remove_async_frame(),
- * deinterlace_process_last_frame(), filter_async_video() and
- * set_async_texture_size(). The callers pass a live source, a frame the
- * source holds and an index below the count read before. */
+ * obs-source-async-tick.c.h: the canvas frame time, the deinterlace mode,
+ * last_sys_timestamp, last_frame_ts, async_unbuffered, async_update_texture,
+ * and the calls of deinterlace_process_last_frame(), filter_async_video()
+ * and set_async_texture_size(). async_mutex, the slots, the queue and the
+ * frames are the Rust owner's (obs-source-async-frames-fields.c.h, #7690).
+ * The callers pass a live source and a frame the source holds. */
 
 uint64_t obs_source_async_tick_frame_time(void);
 uint64_t obs_source_async_tick_frame_time(void)

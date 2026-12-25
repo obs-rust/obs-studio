@@ -3,7 +3,8 @@
 /* What obs_source_destroy_defer() reads, stores, frees, logs and calls (the
  * hidden obs-source export of obs_source_destroy_defer(), #6001): each is
  * one field read or store, one free, one destroy, one log line or one
- * call. obs_source_destroy() queues the export on the destruction thread
+ * call. The async frames are freed by their Rust owner
+ * (obs-source-async-frames-fields.c.h, #7690). obs_source_destroy() queues the export on the destruction thread
  * by name (obs-source-destroy-fields.c.h). */
 
 void obs_source_destroy_defer_context_wait(obs_source_t *source);

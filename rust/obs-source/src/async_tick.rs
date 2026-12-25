@@ -191,7 +191,12 @@ pub fn filter_frame<H: Host>(host: &H, source: H::Source, guard: &H::Guard<'_>, 
 }
 
 /// `get_closest_frame(source, sys_time)`, with `async_mutex` held.
-pub fn get_closest_frame<H: Host>(host: &H, source: H::Source, guard: &H::Guard<'_>, sys_time: u64) -> Option<H::Frame> {
+pub fn get_closest_frame<H: Host>(
+    host: &H,
+    source: H::Source,
+    guard: &H::Guard<'_>,
+    sys_time: u64,
+) -> Option<H::Frame> {
     let num = host.queued(guard);
     if num == 0 {
         host.count_queue(source, 0, 0);

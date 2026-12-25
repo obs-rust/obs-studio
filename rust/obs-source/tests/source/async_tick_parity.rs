@@ -19,11 +19,11 @@
 //! replace, texture results, deinterlace scripts and clobbers, and a
 //! proptest. Eight mutants, built on the same adapters and the same safe
 //! core, must not match. No intentional differences or exclusions.
-use core::mem::MaybeUninit;
 use core::ffi::c_void;
+use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicU64, Ordering};
-use obs_source::ffi::async_frames::{AsyncFrames, Fields, Frame, Source};
 use obs_source::async_tick::{self, Host, Slot};
+use obs_source::ffi::async_frames::{AsyncFrames, Fields, Frame, Source};
 use obs_source::ffi::source_async_tick as rust;
 use proptest::prelude::*;
 use std::cell::Cell;

@@ -4,8 +4,10 @@
  * (obs-internal.h, no EXPORT; obs-source::ffi::source_output_video_internal,
  * #5841), each the line of obs-source-output-video-internal.c.h it stands
  * for. The async frame cache (cache_video(), free_async_cache()) is the
- * hidden obs-source-async-cache.c.h port (#5934). The caller rejects a NULL
- * source first; the frame adapters take non-NULL frames only. */
+ * hidden obs-source-async-cache.c.h port (#5934); async_mutex, the queue and
+ * the frames' references are the Rust owner's
+ * (obs-source-async-frames-fields.c.h, #7690). The caller rejects a NULL
+ * source first; the frame adapter takes a non-NULL frame only. */
 void obs_source_output_internal_lock_audio_buf(obs_source_t *source);
 void obs_source_output_internal_lock_audio_buf(obs_source_t *source)
 {

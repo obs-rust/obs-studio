@@ -122,7 +122,12 @@ impl Host for Libobs {
     }
     fn filter_async_video(&self, source: Source, value: Frame) -> Option<Frame> {
         // SAFETY: a live source and a frame it holds.
-        unsafe { Frame::new(obs_source_async_tick_filter(source.as_ptr(), value.as_ptr())) }
+        unsafe {
+            Frame::new(obs_source_async_tick_filter(
+                source.as_ptr(),
+                value.as_ptr(),
+            ))
+        }
     }
     fn set_async_texture_size(&self, source: Source, value: Frame) -> bool {
         // SAFETY: a live source and its current frame.

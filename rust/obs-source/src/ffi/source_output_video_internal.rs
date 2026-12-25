@@ -95,8 +95,12 @@ impl Host for Libobs {
     fn clear_last_frame_ts(&self, source: Source) {
         // SAFETY: a live source with its async_mutex held; the adapter
         // returns the address of its aligned `uint64_t last_frame_ts`.
-        unsafe { AtomicU64::from_ptr(obs_source_output_internal_last_frame_ts_ptr(source.as_ptr())) }
-            .store(0, Ordering::Relaxed);
+        unsafe {
+            AtomicU64::from_ptr(obs_source_output_internal_last_frame_ts_ptr(
+                source.as_ptr(),
+            ))
+        }
+        .store(0, Ordering::Relaxed);
     }
     fn free_async_cache(&self, source: Source) {
         // SAFETY: a live source with its async_mutex held.
@@ -109,7 +113,12 @@ impl Host for Libobs {
     fn cache_video(&self, source: Source, frame: *const c_void) -> Option<Frame> {
         // SAFETY: a live source, no lock held (cache_video() takes
         // async_mutex itself), and a live frame.
-        unsafe { Frame::new(obs_source_output_internal_cache_video(source.as_ptr(), frame)) }
+        unsafe {
+            Frame::new(obs_source_output_internal_cache_video(
+                source.as_ptr(),
+                frame,
+            ))
+        }
     }
     fn release_ref(&self, cached: Frame) -> c_long {
         cached.drop_ref()

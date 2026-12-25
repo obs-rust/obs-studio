@@ -7,9 +7,9 @@
 //! steps stay in a C fields adapter, the walk in
 //! `obs_source_enum_active_tree()`);
 //! `libobs/obs-source-async-cache.c.h`, the hidden `cache_video()` and
-//! `free_async_cache()` with `clean_cache()` (the fields, `async_mutex`, the
-//! cache array, the queue, the frames' refs and the frame calls stay in a C
-//! fields adapter);
+//! `free_async_cache()` with `clean_cache()` (the cache, its key, the
+//! queue, `async_mutex` and the frames' refs belong to
+//! `ffi::async_frames`, #7690);
 //! `libobs/obs-source-async-decoupled.c.h`, the async decoupled setter
 //! `obs_source_set_async_decoupled()` (generic over the source; its C shim
 //! is in `obs-source-seam`);
@@ -32,8 +32,9 @@
 //! fields adapter);
 //! `libobs/obs-source-async-tick.c.h`, the hidden
 //! `async_tick()` with `filter_frame()` and `get_closest_frame()` (the
-//! fields, `async_mutex`, the queue, the frames' refs and the calls stay in
-//! a C fields adapter); `libobs/obs-source-async-update.c.h`, the hidden
+//! slots, the queue and `async_mutex` belong to `ffi::async_frames`, #7690;
+//! the other fields and the calls stay in a C fields adapter);
+//! `libobs/obs-source-async-update.c.h`, the hidden
 //! `obs_source_update_async_video()` with `check_to_swap_bgrx_bgra()` and
 //! `recreate_async_texture()` (the fields, `audio_buf_mutex`, the first
 //! texture, the frame and the calls stay in a C fields adapter);
