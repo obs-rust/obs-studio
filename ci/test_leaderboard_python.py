@@ -169,6 +169,26 @@ class GenerateTest(StubCase):
         )
         self.assertEqual(done.returncode, 3)
 
+    def test_a_failing_issue_card_warns_and_keeps_the_previous_card(self):
+        """The card matters less than the leaderboard: a failed issue query must
+        not stop the rest from being published (#7837 review)."""
+        previous = self.data / "top-issues.svg"
+        previous.write_text("<svg>previous</svg>", encoding="utf-8")
+        done = self.run_module(
+            "generate",
+            "--repo",
+            "obs-rust/obs-studio",
+            "--data",
+            str(self.data),
+            "--site",
+            str(SITE),
+            FAIL_ON_CALL="2",
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("::warning::", done.stdout + done.stderr)
+        self.assertIn("top-issues", done.stdout + done.stderr)
+        self.assertEqual(previous.read_text(encoding="utf-8"), "<svg>previous</svg>")
+
 
 class RenderTest(StubCase):
     """`Render JPEG`: playwright install, then the four renders in order."""

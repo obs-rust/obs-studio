@@ -180,8 +180,14 @@ class RenderTest(unittest.TestCase):
 class WiringTest(unittest.TestCase):
     def test_the_filter_link_matches_what_select_keeps(self):
         mod = load()
-        for part in ("is%3Aopen", "label%3Aready", "label%3AP0", "no%3Aassignee"):
+        for part in ("is%3Aopen", "label%3Aready", "no%3Aassignee"):
             self.assertIn(part, mod.FILTER_URL)
+
+    def test_the_filter_link_lists_every_priority_the_card_can_show(self):
+        """A comma is OR in GitHub's label search; the card fills with P1, so a
+        P0-only link would not list a P1 row (#7837 review)."""
+        mod = load()
+        self.assertIn("label%3A" + "%2C".join(mod.PRIORITIES), mod.FILTER_URL)
 
     def test_the_readme_shows_the_card_and_links_the_live_filter(self):
         mod = load()
