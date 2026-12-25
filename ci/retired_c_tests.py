@@ -611,6 +611,7 @@ class Kind(StrEnum):
     PRIVATE_FIELD = "private-field"
     PRIVATE_FUNCTION = "private-function"
     C_ONLY_TWIN = "c-only-twin"
+    FEATURE_REMOVED = "feature-removed"  # the maintainer removed what it tested; never for a port
 
 
 @dataclass(frozen=True)
@@ -628,8 +629,10 @@ class Row:
     gone: Case | str  # a case, or the name of a target
     kind: Kind
     checks: tuple[Check, ...]
-    twin: str
     guards: str
+    twin: str = ""  # c-only-twin: the target that keeps the cases
+    decided: str = ""  # feature-removed: the issue or PR with the decision
+    removed: str = ""  # feature-removed: what was removed
 
     def __str__(self) -> str:
         return f"{self.ledger}: {self.gone}"
@@ -652,32 +655,50 @@ def read_check(value: object, where: str) -> Check:
     return Check(text_of(found.get("check"), f"{where}: check"), tests, reason)
 
 
-def read_row(value: object, ledger: str, where: str) -> Row:
-    found = fields(value, where, ("file", "case", "target", "kind", "checks", "twin", "guards"))
+def issue_of(value: object, where: str) -> str:
+    found = text_of(value, where)
+    if not re.fullmatch(r"(?:[\w.-]+/[\w.-]+)?#[1-9][0-9]*", found):
+        raise LedgerError(f"{where} must be an issue or PR, such as #1234")
+    return found
+
+
+def read_gone(found: Mapping[str, object], where: str) -> Case | str:
     if "target" in found and not {"file", "case"} & set(found):
-        gone: Case | str = text_of(found["target"], f"{where}: target")
-    elif "target" not in found and {"file", "case"} <= set(found):
-        gone = Case(text_of(found["file"], f"{where}: file"), text_of(found["case"], f"{where}: case"))
-    else:
-        raise LedgerError(f"{where}: name a file and case, or a target")
+        return text_of(found["target"], f"{where}: target")
+    if "target" not in found and {"file", "case"} <= set(found):
+        return Case(text_of(found["file"], f"{where}: file"), text_of(found["case"], f"{where}: case"))
+    raise LedgerError(f"{where}: name a file and case, or a target")
+
+
+def read_row(value: object, ledger: str, where: str) -> Row:
+    names = ("file", "case", "target", "kind", "checks", "guards", "twin", "decided", "removed")
+    found = fields(value, where, names)
+    gone = read_gone(found, where)
     try:
         kind = Kind(text_of(found.get("kind"), f"{where}: kind"))
     except ValueError as error:
         raise LedgerError(f"{where}: kind must be one of {', '.join(Kind)}") from error
-    guards = text_of(found["guards"], f"{where}: guards") if "guards" in found else ""
-    if guards and not re.fullmatch(r"(?:[\w.-]+/[\w.-]+)?#[0-9]+", guards):
-        raise LedgerError(f"{where}: guards must be an issue, such as #1234")
+    guards = issue_of(found["guards"], f"{where}: guards") if "guards" in found else ""
+    if kind is Kind.FEATURE_REMOVED:
+        if {"checks", "twin"} & set(found):
+            raise LedgerError(f"{where}: feature-removed takes no checks or twin")
+        decided = issue_of(found.get("decided"), f"{where}: decided")
+        return Row(ledger, gone, kind, (), guards, decided=decided, removed=text_of(found.get("removed"), f"{where}: removed"))
+    if {"decided", "removed"} & set(found):
+        raise LedgerError(f"{where}: only feature-removed has decided and removed")
     if kind is Kind.C_ONLY_TWIN:
         if isinstance(gone, Case) or "checks" in found:
             raise LedgerError(f"{where}: c-only-twin is for a target whose twin keeps the cases: give target and twin")
-        return Row(ledger, gone, kind, (), text_of(found.get("twin"), f"{where}: twin"), guards)
+        return Row(ledger, gone, kind, (), guards, twin=text_of(found.get("twin"), f"{where}: twin"))
     if "twin" in found:
         raise LedgerError(f"{where}: only c-only-twin has a twin")
-    checks = found.get("checks")
-    if not isinstance(checks, list) or not checks:
+    return Row(ledger, gone, kind, read_checks(found.get("checks"), where), guards)
+
+
+def read_checks(value: object, where: str) -> tuple[Check, ...]:
+    if not isinstance(value, list) or not value:
         raise LedgerError(f"{where}: checks must list what the case checked")
-    items = enumerate(cast(list[object], checks), 1)
-    return Row(ledger, gone, kind, tuple(read_check(item, f"{where}: check {n}") for n, item in items), "", guards)
+    return tuple(read_check(item, f"{where}: check {n}") for n, item in enumerate(cast(list[object], value), 1))
 
 
 def read_ledger(name: str, value: object) -> list[Row]:
@@ -951,10 +972,15 @@ def compare(root: Path, commit: str, before: Tree, now: Tree) -> Report:  # noqa
             report.errors.append(f"{thing}: gone, and no row in {LEDGER}/ says why")
         elif websocket(before, before.runners[thing] if isinstance(thing, Case) else [thing]):
             report.errors.append(f"{row}: an obs-websocket test cannot be retired")
+        elif isinstance(thing, str) and before.target_cases[thing] and row.kind is not Kind.C_ONLY_TWIN:
+            report.errors.append(f"{row}: another target still runs its cases, so its kind is {Kind.C_ONLY_TWIN}")
+        elif row.kind is Kind.FEATURE_REMOVED:
+            report.notes.append(
+                f"{thing}: removed with its feature in {row.decided} ({row.removed}). Reviewer: was that decided there, "
+                "and is the code gone from both the C and the Rust side? A port never uses this kind."
+            )
         elif isinstance(thing, str):
-            if before.target_cases[thing] and row.kind is not Kind.C_ONLY_TWIN:
-                report.errors.append(f"{row}: another target still runs its cases, so its kind is {Kind.C_ONLY_TWIN}")
-            elif row.kind is Kind.C_ONLY_TWIN and (why := twin_error(before, now, before.targets[thing], row.twin)):
+            if row.kind is Kind.C_ONLY_TWIN and (why := twin_error(before, now, before.targets[thing], row.twin)):
                 report.errors.append(f"{row}: {why}")
         else:
             headers = headers or read_headers(before, root, commit)
