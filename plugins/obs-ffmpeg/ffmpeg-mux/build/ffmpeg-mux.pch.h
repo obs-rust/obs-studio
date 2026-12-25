@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include "plugins/obs-ffmpeg/ffmpeg-mux/ffmpeg-mux.h"
 #include "plugins/obs-ffmpeg/ffmpeg-mux/ffmpeg-mux-host.h"
+#include "plugins/obs-ffmpeg/ffmpeg-mux/mux-protocol.h"
 
 #include <util/threading.h>
 #include <util/platform.h>

@@ -67,18 +67,57 @@ pub struct PacketInfo {
 }
 
 impl PacketInfo {
-    /// The header's bytes on the pipe. Stub (RED).
+    /// The header's bytes on the pipe. The three padding bytes are zero.
     #[must_use]
     pub fn encode(&self) -> [u8; INFO_SIZE] {
-        [0; INFO_SIZE]
+        let mut bytes = [0u8; INFO_SIZE];
+        bytes[0..8].copy_from_slice(&self.pts.to_ne_bytes());
+        bytes[8..16].copy_from_slice(&self.dts.to_ne_bytes());
+        bytes[16..20].copy_from_slice(&self.size.to_ne_bytes());
+        bytes[20..24].copy_from_slice(&self.index.to_ne_bytes());
+        bytes[24..28].copy_from_slice(&self.kind.to_wire().to_ne_bytes());
+        bytes[28] = u8::from(self.keyframe);
+        bytes
     }
 
-    /// Check and decode the bytes of one header. Stub (RED).
-    pub fn decode(_bytes: &[u8; INFO_SIZE]) -> Result<Self, ProtocolError> {
-        Err(
-            PacketType::from_wire(u32::MAX).map_or(ProtocolError::CutOff, |kind| {
-                ProtocolError::UnexpectedType(kind.to_wire())
-            }),
-        )
+    /// Check and decode the bytes of one header.
+    ///
+    /// Any nonzero `keyframe` byte is a keyframe, and the padding is ignored:
+    /// the plugin copies its struct as it is.
+    pub fn decode(bytes: &[u8; INFO_SIZE]) -> Result<Self, ProtocolError> {
+        let word = |at: usize| u32::from_ne_bytes(core::array::from_fn(|i| bytes[at + i]));
+        let long = |at: usize| i64::from_ne_bytes(core::array::from_fn(|i| bytes[at + i]));
+        let (size, index, wire_type) = (word(16), word(20), word(24));
+        let kind =
+            PacketType::from_wire(wire_type).ok_or(ProtocolError::UnexpectedType(wire_type))?;
+        let limit = match kind {
+            PacketType::ChangeFile => MAX_FILE_NAME,
+            PacketType::Video | PacketType::Audio => MAX_PAYLOAD,
+        };
+        if size > limit {
+            return Err(ProtocolError::TooLarge(size));
+        }
+        // The helper compares the track as an `int`.
+        if kind == PacketType::Audio && i32::try_from(index).is_err() {
+            return Err(ProtocolError::BadTrack(index));
+        }
+        Ok(Self {
+            pts: long(0),
+            dts: long(8),
+            size,
+            index,
+            kind,
+            keyframe: bytes[28] != 0,
+        })
+    }
+
+    /// Check a codec extradata header, which the helper stores by track.
+    pub fn check_header(self, tracks: u32) -> Result<Self, ProtocolError> {
+        match self.kind {
+            PacketType::Video => Ok(self),
+            PacketType::Audio if self.index < tracks => Ok(self),
+            PacketType::Audio => Err(ProtocolError::BadTrack(self.index)),
+            PacketType::ChangeFile => Err(ProtocolError::UnexpectedType(self.kind.to_wire())),
+        }
     }
 }

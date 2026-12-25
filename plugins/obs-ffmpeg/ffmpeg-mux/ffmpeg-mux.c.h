@@ -585,40 +585,27 @@ static void ffmpeg_mux_header(struct ffmpeg_mux *ffm, uint8_t *data, struct ffm_
 	}
 }
 
-static size_t safe_read(void *vdata, size_t size)
+/* The pipe, as obs_mux_read_t. The host file made stdin binary. */
+static size_t read_stdin(void *opaque, void *data, size_t size)
 {
-	uint8_t *data = vdata;
-	size_t total = size;
-
-	while (size > 0) {
-		size_t in_size = fread(data, 1, size, stdin);
-		if (in_size == 0)
-			return 0;
-
-		size -= in_size;
-		data += in_size;
-	}
-
-	return total;
+	UNUSED_PARAMETER(opaque);
+	return fread(data, 1, size, stdin);
 }
 
 static bool ffmpeg_mux_get_header(struct ffmpeg_mux *ffm)
 {
 	struct ffm_packet_info info = {0};
 
-	bool success = safe_read(&info, sizeof(info)) == sizeof(info);
-	if (success) {
-		uint8_t *data = malloc(info.size);
+	if (obs_mux_read_header(read_stdin, NULL, (uint32_t)ffm->params.tracks, &info) != OBS_MUX_READ_OK)
+		return false;
 
-		if (safe_read(data, info.size) == info.size) {
-			ffmpeg_mux_header(ffm, data, &info);
-		} else {
-			success = false;
-		}
+	uint8_t *data = malloc(info.size);
+	/* malloc(0) may return NULL. */
+	bool success = (data || !info.size) && obs_mux_read_payload(read_stdin, NULL, data, info.size, info.size);
+	if (success)
+		ffmpeg_mux_header(ffm, data, &info);
 
-		free(data);
-	}
-
+	free(data);
 	return success;
 }
 
@@ -1124,8 +1111,8 @@ static inline bool ffmpeg_mux_packet(struct ffmpeg_mux *ffm, AVBufferRef *pkt_bu
 static inline bool read_change_file(struct ffmpeg_mux *ffm, uint32_t size, struct resize_buf *filename, int argc,
 				    char **argv)
 {
-	resize_buf_resize(filename, size + 1);
-	if (safe_read(filename->buf, size) != size) {
+	resize_buf_resize(filename, (size_t)size + 1);
+	if (!obs_mux_read_payload(read_stdin, NULL, filename->buf, size, size)) {
 		return false;
 	}
 	filename->buf[size] = 0;
@@ -1151,6 +1138,8 @@ static inline bool read_change_file(struct ffmpeg_mux *ffm, uint32_t size, struc
 }
 
 /* ------------------------------------------------------------------------- */
+
+_Static_assert(AV_INPUT_BUFFER_PADDING_SIZE <= OBS_MUX_PAYLOAD_PADDING, "MAX_PAYLOAD leaves too little room");
 
 static bool prepare_packet_buffer(AVBufferRef **buffer, uint32_t size)
 {
@@ -1189,7 +1178,16 @@ int ffmpeg_mux_main(int argc, char *argv[])
 		return ret;
 	}
 
-	while (!fail && safe_read(&info, sizeof(info)) == sizeof(info)) {
+	while (!fail) {
+		const int result = obs_mux_read_packet(read_stdin, NULL, &info);
+		if (result == OBS_MUX_READ_END)
+			break;
+		if (result != OBS_MUX_READ_OK) {
+			fprintf(stderr, "Received a damaged or incomplete message from OBS\n");
+			fail = true;
+			break;
+		}
+
 		if (info.type == FFM_PACKET_CHANGE_FILE) {
 			fail = !read_change_file(&ffm, info.size, &rb_filename, argc, argv);
 			continue;
@@ -1200,7 +1198,8 @@ int ffmpeg_mux_main(int argc, char *argv[])
 			break;
 		}
 
-		if (safe_read(pkt_buf->data, info.size) == info.size) {
+		if (obs_mux_read_payload(read_stdin, NULL, pkt_buf->data, pkt_buf->size - AV_INPUT_BUFFER_PADDING_SIZE,
+					 info.size)) {
 			memset(pkt_buf->data + info.size, 0, AV_INPUT_BUFFER_PADDING_SIZE);
 			fail = !ffmpeg_mux_packet(&ffm, pkt_buf, &info);
 		} else {
