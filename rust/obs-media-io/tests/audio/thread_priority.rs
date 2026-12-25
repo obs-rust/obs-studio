@@ -6,7 +6,7 @@
 use obs_media_io::thread_priority::{
     AUDIO_RT_PRIORITY, HIGH_PRIORITY_NICE, Limits, Method, Outcome, Previous, RealtimeHost,
     Service, TimeConstraint, WorkgroupHost, join_audio_workgroup, ns_to_mach_abs, raise,
-    time_constraint,
+    raise_high_priority, time_constraint,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -363,6 +363,141 @@ fn a_service_that_allows_nothing_is_not_asked() {
             .any(|r| r.contains("no higher priority allowed")),
         "{:?}",
         outcome.reasons
+    );
+}
+
+/// No graphics-thread request touches real time (#7802): no `RLIMIT_RTPRIO`
+/// lookup, no `SCHED_RR`, no CPU-time limit or guard, even where every one
+/// would be granted.
+fn no_realtime_call(calls: &[Call]) -> bool {
+    !calls.iter().any(|c| {
+        matches!(
+            c,
+            Call::RtprioLimit
+                | Call::Direct(..)
+                | Call::RttimeLimit(..)
+                | Call::ArmDemotion
+                | Call::Realtime(..)
+        )
+    })
+}
+
+/// #7802: the graphics thread asks rtkit for high priority when the portal
+/// is missing, and the log line says what it got and why the portal did not.
+#[test]
+fn graphics_thread_gets_high_priority_through_rtkit() {
+    let mut host = Fake::desktop();
+    let outcome = raise_high_priority(&mut host, Previous::Unknown);
+    assert_eq!(outcome.method, Some(Method::HighPriority(Service::Rtkit)));
+    assert_eq!(outcome.priority, HIGH_PRIORITY_NICE);
+    assert_eq!(
+        host.calls,
+        [
+            Call::Limits(Service::Portal),
+            Call::Limits(Service::Rtkit),
+            Call::HighPriority(Service::Rtkit, HIGH_PRIORITY_NICE),
+        ]
+    );
+    assert_eq!(
+        outcome.log_line_for("graphics thread"),
+        "graphics thread: high priority, nice -11, through rtkit \
+         (the Realtime portal: org.freedesktop.portal.Desktop not running)"
+    );
+}
+
+#[test]
+fn graphics_thread_never_asks_for_real_time() {
+    let mut host = Fake::desktop();
+    host.rtprio_limit = 99;
+    host.direct = Ok(());
+    host.portal = Ok(RTKIT_DEFAULTS);
+    host.realtime_portal = Ok(());
+    host.high_portal = Ok(());
+    let outcome = raise_high_priority(&mut host, Previous::Unknown);
+    assert_eq!(outcome.method, Some(Method::HighPriority(Service::Portal)));
+    assert_eq!(
+        host.calls,
+        [
+            Call::Limits(Service::Portal),
+            Call::HighPriority(Service::Portal, HIGH_PRIORITY_NICE),
+        ]
+    );
+    assert!(no_realtime_call(&host.calls), "{:?}", host.calls);
+}
+
+#[test]
+fn graphics_thread_uses_the_service_minimum_nice_when_it_is_higher() {
+    let mut host = Fake::desktop();
+    host.rtkit = Ok(Limits {
+        min_nice_level: -5,
+        ..RTKIT_DEFAULTS
+    });
+    let outcome = raise_high_priority(&mut host, Previous::Unknown);
+    assert_eq!(outcome.priority, -5);
+    assert_eq!(
+        host.calls.last(),
+        Some(&Call::HighPriority(Service::Rtkit, -5))
+    );
+}
+
+#[test]
+fn graphics_thread_falls_back_to_rtkit_when_the_portal_refuses() {
+    let mut host = Fake::desktop();
+    host.portal = Ok(RTKIT_DEFAULTS);
+    let outcome = raise_high_priority(&mut host, Previous::Unknown);
+    assert_eq!(outcome.method, Some(Method::HighPriority(Service::Rtkit)));
+    assert_eq!(
+        outcome.reasons,
+        ["the Realtime portal (high priority): portal refused"]
+    );
+    assert!(no_realtime_call(&host.calls), "{:?}", host.calls);
+}
+
+/// The portal without rtkit behind it and no rtkit (this build host): the
+/// thread stays at default priority, asks for nothing, and says why.
+#[test]
+fn graphics_thread_stays_at_default_priority_when_nothing_allows_more() {
+    let mut host = Fake::desktop();
+    host.portal = Ok(Limits::default());
+    host.rtkit = Err("org.freedesktop.RealtimeKit1 not activatable".into());
+    let outcome = raise_high_priority(&mut host, Previous::Unknown);
+    assert_eq!(outcome.method, None);
+    assert_eq!(outcome.previous(), Previous::Nothing);
+    assert_eq!(
+        host.calls,
+        [Call::Limits(Service::Portal), Call::Limits(Service::Rtkit)]
+    );
+    assert_eq!(
+        outcome.log_line_for("graphics thread"),
+        "graphics thread: default priority (the Realtime portal: no higher priority allowed; \
+         rtkit: org.freedesktop.RealtimeKit1 not activatable)"
+    );
+}
+
+/// A graphics thread started again (a video reset) asks only the service
+/// that granted the first one, and nothing when none did.
+#[test]
+fn a_later_graphics_thread_reuses_what_the_first_found() {
+    let mut host = Fake::desktop();
+    let first = raise_high_priority(&mut host, Previous::Unknown);
+    host.calls.clear();
+    let second = raise_high_priority(&mut host, first.previous());
+    assert_eq!(second.method, Some(Method::HighPriority(Service::Rtkit)));
+    assert_eq!(
+        host.calls,
+        [
+            Call::Limits(Service::Rtkit),
+            Call::HighPriority(Service::Rtkit, HIGH_PRIORITY_NICE),
+        ]
+    );
+
+    let mut host = Fake::desktop();
+    let outcome = raise_high_priority(&mut host, Previous::Nothing);
+    assert_eq!(outcome.method, None);
+    assert!(host.calls.is_empty(), "{:?}", host.calls);
+    assert_eq!(
+        outcome.log_line_for("graphics thread"),
+        "graphics thread: default priority (no method applied for an earlier graphics thread)"
     );
 }
 
