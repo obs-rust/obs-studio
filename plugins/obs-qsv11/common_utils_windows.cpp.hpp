@@ -169,11 +169,11 @@ static bool enum_luids(void *param, uint32_t idx, uint64_t luid)
  * still started and cost ~70 ms of every launch to report nothing. */
 static bool has_intel_adapter()
 {
-	CComPtr<IDXGIFactory1> factory;
+	ComPtr<IDXGIFactory1> factory;
 	if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void **)&factory))) {
 		return true; /* Unknown: let the test process decide. */
 	}
-	CComPtr<IDXGIAdapter1> adapter;
+	ComPtr<IDXGIAdapter1> adapter;
 	for (UINT i = 0; factory->EnumAdapters1(i, &adapter) == S_OK; i++) {
 		DXGI_ADAPTER_DESC1 desc;
 		const bool intel = SUCCEEDED(adapter->GetDesc1(&desc)) && desc.VendorId == INTEL_VENDOR_ID;

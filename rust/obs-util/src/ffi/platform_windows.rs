@@ -814,7 +814,7 @@ pub unsafe extern "C" fn get_win_release_id() -> *const c_char {
 /// # Safety
 /// Called by the loader. `reason` is a `DLL_*` value. The pthread
 /// static-lib hooks are not called: libobs does not define `PTW32_STATIC_LIB`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "libobs-dll-entry", unsafe(no_mangle))]
 pub unsafe extern "system" fn DllMain(
     _hinst: *mut c_void,
     reason: u32,

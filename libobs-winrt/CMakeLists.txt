@@ -19,3 +19,8 @@ target_link_libraries(libobs-winrt PRIVATE OBS::libobs OBS::COMutils Dwmapi wind
 target_compile_definitions(libobs-winrt PRIVATE _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
 
 set_target_properties_obs(libobs-winrt PROPERTIES FOLDER core)
+
+# <experimental/coroutine>, which winrt/base.h falls back to below C++20, rejects Clang.
+if(CMAKE_CXX_COMPILER_ID STREQUAL Clang)
+  target_compile_features(libobs-winrt PRIVATE cxx_std_20)
+endif()

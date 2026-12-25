@@ -140,8 +140,8 @@ mfxStatus CreateHWDevice(mfxSession session, mfxHDL *deviceHandle, HWND hWnd, bo
 	}
 
 	// turn on multithreading for the DX11 context
-	CComQIPtr<ID3D10Multithread> p_mt(g_pD3D11Ctx);
-	if (p_mt) {
+	ComPtr<ID3D10Multithread> p_mt;
+	if (SUCCEEDED(g_pD3D11Ctx->QueryInterface(__uuidof(ID3D10Multithread), (void **)&p_mt))) {
 		p_mt->SetMultithreadProtected(true);
 	} else {
 		return MFX_ERR_DEVICE_FAILED;
@@ -152,7 +152,7 @@ mfxStatus CreateHWDevice(mfxSession session, mfxHDL *deviceHandle, HWND hWnd, bo
 	return MFX_ERR_NONE;
 }
 
-void SetHWDeviceContext(CComPtr<ID3D11DeviceContext> devCtx)
+void SetHWDeviceContext(ComPtr<ID3D11DeviceContext> devCtx)
 {
 	g_pD3D11Ctx = devCtx;
 	devCtx->GetDevice(&g_pD3D11Device);
@@ -181,7 +181,7 @@ void CleanupHWDevice()
 	}
 }
 
-CComPtr<ID3D11DeviceContext> GetHWDeviceContext()
+ComPtr<ID3D11DeviceContext> GetHWDeviceContext()
 {
 	return g_pD3D11Ctx;
 }

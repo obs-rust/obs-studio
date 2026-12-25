@@ -69,7 +69,7 @@ if(ENABLE_RNNOISE)
   set_property(
     SOURCE build/obs-filters.noise-suppress+.h.c
     APPEND
-    PROPERTY COMPILE_DEFINITIONS "$<$<C_COMPILER_ID:MSVC>:ssize_t=intptr_t>"
+    PROPERTY COMPILE_DEFINITIONS "$<$<PLATFORM_ID:Windows>:ssize_t=intptr_t>"
   )
 
   target_link_libraries(obs-filters PRIVATE Librnnoise::Librnnoise)

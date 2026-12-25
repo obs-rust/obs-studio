@@ -110,3 +110,6 @@ set_property(
 )
 
 set_target_properties_obs(obspython PROPERTIES FOLDER scripting PREFIX "_" XCODE_ATTRIBUTE_STRIP_STYLE non-global)
+if(OS_WINDOWS AND CMAKE_CROSSCOMPILING)
+  target_compile_definitions(obspython PRIVATE Py_LIMITED_API=0x03080000)
+endif()
