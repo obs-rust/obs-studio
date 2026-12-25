@@ -194,6 +194,18 @@ class MacosExecutionTiersTest(unittest.TestCase):
         ):
             self.assertIn(needle, workflow)
 
+    def test_x86_64_consumers_never_fall_back_to_rosetta(self):
+        """The bundles are x86_64: an arm64 runner translates them and compares floats wrongly (#7876)."""
+        workflow = (ROOT / ".github" / "workflows" / "build-project.yaml").read_text(encoding="utf-8")
+        jobs = dict(re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:|\Z)", workflow, re.M | re.S))
+        selectors = {re.search(r"runs-on: \$\{\{ fromJSON\(needs\.([\w-]+)\.outputs\.runs-on\) \}\}", job)[1]
+                     for job in jobs.values()
+                     if re.search(r"ci/macos_(?:test_artifact|tier2_bundle)\.py run .*x86_64", job)}
+        self.assertEqual(selectors, {"select-macos-darling", "select-macos-kvm"})
+        for name in sorted(selectors):
+            with self.subTest(selector=name):
+                self.assertEqual(set(re.findall(r"macos-26[\w-]*", jobs[name])), {"macos-26-intel"})
+
 
 if __name__ == "__main__":
     unittest.main()
