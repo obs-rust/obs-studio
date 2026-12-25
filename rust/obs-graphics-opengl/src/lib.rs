@@ -11,7 +11,23 @@
 //! the one that ships.
 //!
 //! Second slice (#7710), so far the translation of shaders to GLSL
-//! ([`shader_parser`]). Nothing calls it yet.
+//! ([`shader_parser`]), vertex and index buffers ([`ffi::buffers`]) and GPU
+//! timers ([`ffi::timers`]). Their exports are complete, but nothing can call
+//! them until there is a device.
+//!
+//! [`ffi::gl::Gl`] stands for a current context, and the types that own a GL
+//! object keep one, so an object cannot be made or deleted without it.
+//!
+//! Differences from the C, all in cases where the C crashes or leaks:
+//!
+//! - A flush of a vertex buffer that is not dynamic logs the C's error. The C
+//!   reads through a null pointer first.
+//! - When GL has no memory for texture coordinates, the buffer that was made
+//!   for them is deleted with the others. The C loses its name. It also loses
+//!   a query, in debug builds, after an error of `glEndQuery`.
+//! - A flush skips texture coordinates without an array, as it does the other
+//!   arrays. The C copies from null.
+//! - A null handle does nothing. libobs checks for one before every call.
 //!
 //! # GL function loader
 //!
@@ -27,8 +43,8 @@
 //! - `libobs-opengl` and `plugins/linux-pipewire` still need `deps/glad`, so
 //!   replacing it here would remove no code.
 //!
-//! The first slice that calls GL links it. This one calls no GL function, so
-//! it does not. The question can be opened again when the C module goes.
+//! `build.rs` links it since the buffers and timers. The question can be opened
+//! again when the C module goes.
 //!
 //! The tests are modules of `obs-tests-graphics`, included from
 //! `rust/obs-graphics/tests/graphics.rs` out of

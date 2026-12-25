@@ -721,11 +721,6 @@ fn main() {
     }
     // The whole shader translator (#7710), for oracle/gl_shaderparser.c.
     let gl_shaderparser = opengl_dir.join("gl-shaderparser.c.h");
-    println!("cargo:rerun-if-changed={}", gl_shaderparser.display());
-    println!(
-        "cargo:rerun-if-changed={}",
-        opengl_dir.join("gl-shaderparser.h").display()
-    );
     oracle_incremental::write_if_changed(
         &extract_dir.join("gl-shaderparser.inc"),
         extract_after_pch(
@@ -735,6 +730,49 @@ fn main() {
         .as_bytes(),
     )
     .expect("write gl-shaderparser extract");
+    // Vertex and index buffers and GPU timers (#7710), for oracle/gl_buffers.c.
+    for (name, file) in [
+        ("opengl-helpers.inc", "gl-helpers.c.h"),
+        ("opengl-vertexbuffer.inc", "gl-vertexbuffer.c.h"),
+        ("opengl-indexbuffer.inc", "gl-indexbuffer.c.h"),
+    ] {
+        let text = extract_after_pch(
+            &opengl_dir.join(file),
+            "#include \"libobs-opengl/build/opengl.pch.h\"",
+        );
+        oracle_incremental::write_if_changed(&extract_dir.join(name), text.as_bytes())
+            .expect("write libobs-opengl extract");
+    }
+    let timers: String = [
+        "gs_timer_t *device_timer_create(",
+        "gs_timer_range_t *device_timer_range_create(",
+        "static void timer_chain_next(",
+        "void gs_timer_destroy(",
+        "void gs_timer_begin(",
+        "void gs_timer_end(",
+        "static int gl_timer_query_available(",
+        "static uint64_t gl_timer_query_result(",
+        "bool gs_timer_get_data(",
+        "void gs_timer_range_destroy(",
+        "void gs_timer_range_begin(",
+        "void gs_timer_range_end(",
+        "bool gs_timer_range_get_data(",
+    ]
+    .iter()
+    .map(|start| extract_c(&opengl_dir.join("gl-subsystem.c.h"), start, "}"))
+    .collect();
+    oracle_incremental::write_if_changed(&extract_dir.join("opengl-timers.inc"), timers.as_bytes())
+        .expect("write GPU timer extract");
+    println!("cargo:rerun-if-changed={}", opengl_dir.display());
+    // The precompiled header finds its own headers by name.
+    oracle.include(&opengl_dir);
+    // glad.h declares functions with empty parameter lists.
+    let glad = libobs.with_file_name("deps").join("glad");
+    if oracle.get_compiler().is_like_msvc() {
+        oracle.include(glad.join("include"));
+    } else {
+        oracle.flag("-isystem").flag(glad.join("include"));
+    }
     println!("cargo:rerun-if-changed=legacy/obs-video-render-size.inc");
     oracle_incremental::write_if_changed(
         &extract_dir.join("scene-ref-source.inc"),
@@ -1002,10 +1040,8 @@ fn main() {
         media_playback.clone(),
         libobs.with_file_name("deps").join("w32-pthreads"),
         nvenc_dir.clone(),
-        opengl_dir.join("gl-subsystem.c.h"),
-        opengl_dir.join("gl-nix.c.h"),
-        opengl_dir.join("gl-shaderparser.h"),
-        gl_shaderparser,
+        opengl_dir.clone(),
+        glad.clone(),
         scale_effect_caller.clone(),
         render_test,
         keysyms_source,
@@ -1160,6 +1196,28 @@ fn main() {
         );
         println!("cargo:rustc-link-lib=static:+whole-archive=obs_video_info_query_fallback");
     }
+
+    // The GL loader of libobs-opengl, for oracle/gl_buffers.c and for the port
+    // that the tests build into the same program. Generated third-party code.
+    let mut glad_loader = cc::Build::new();
+    glad_loader
+        .include(glad.join("include"))
+        .file(glad.join("src/glad.c"))
+        .warnings(false);
+    let glad_key = format!(
+        "{}:tree={}",
+        build_config_fingerprint(&glad_loader, "obs_c_oracle_glad", &script_files),
+        oracle_incremental::hash_tree_files(std::slice::from_ref(&glad), &["c", "h"])
+    );
+    compile_cached_archive(
+        &glad_loader,
+        "obs_c_oracle_glad",
+        &out_dir,
+        &glad_key,
+        is_msvc_env,
+        incremental_enabled,
+        true,
+    );
 
     // Jansson 2.14.1 for cargo test. libobs links its own copy, so this
     // staticlib stays on the oracle and is not a rustc-link-lib of obs-data.

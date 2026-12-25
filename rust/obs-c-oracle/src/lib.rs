@@ -106,6 +106,7 @@ pub mod frame_rate;
 pub mod gif;
 pub mod gif_blocks;
 pub mod gif_frame;
+pub mod gl_buffers;
 pub mod gl_shaderparser;
 pub mod graphics_immediate;
 pub mod graphics_math;
