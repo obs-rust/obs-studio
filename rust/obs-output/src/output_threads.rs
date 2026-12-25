@@ -124,7 +124,6 @@ struct EndTable<T> {
     starting: usize,
     /// One of them starts the shutdown thread of an inactive output, and has
     /// not marked it active yet.
-    #[allow(dead_code)]
     shutdown_claimed: bool,
     /// Handles that a later one took the field from before anyone joined them.
     displaced: Vec<T>,
@@ -169,7 +168,7 @@ impl<T> EndThreads<T> {
     /// another caller is about to start that shutdown thread.
     pub fn claim_shutdown(self: &Arc<Self>, ending: impl FnOnce() -> bool) -> Option<EndStart<T>> {
         self.with_table(|table| {
-            if ending() {
+            if table.shutdown_claimed || ending() {
                 return false;
             }
             table.shutdown_claimed = true;
@@ -194,7 +193,7 @@ impl<T> EndThreads<T> {
     pub fn wait_published(&self) {
         let table = self
             .published
-            .wait_while(self.lock(), |_| false)
+            .wait_while(self.lock(), |table| table.starting != 0)
             .unwrap_or_else(PoisonError::into_inner);
         tsan::acquire(&self.table);
         drop(table);
@@ -221,8 +220,7 @@ impl<T> EndStart<T> {
     /// `field` takes the handle that is in the field, which is kept here.
     pub fn publish(self, field: impl FnOnce() -> Option<T>, store: impl FnOnce()) {
         self.0.with_table(|table| {
-            // Stub: loses the handle that is in the field.
-            drop(field());
+            table.displaced.extend(field());
             store();
         });
     }

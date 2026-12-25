@@ -4071,6 +4071,10 @@ area.
   own "reconnect" handler, or while that output is stopping, no longer hangs
   OBS or leaves the output running for good. *All*, pending merge. Issue
   [#7705](https://github.com/obs-rust/obs-studio/issues/7705).
+- When two threads end the same output at the same moment, for example a stop
+  and a lost connection, OBS no longer starts two shutdown threads and loses
+  track of one. *All*, pending merge. Issue
+  [#7903](https://github.com/obs-rust/obs-studio/issues/7903).
 
 ### Security hardening
 

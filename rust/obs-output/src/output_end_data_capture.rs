@@ -129,8 +129,11 @@ pub fn end_data_capture<O: Output>(output: &mut O, signal: bool) {
         }
     }
 
-    // Stub: does not ask who ended the capture.
-    output.clear_data_active();
+    if !output.clear_data_active() {
+        // Another caller ended this capture since the look above.
+        end_inactive(output, signal);
+        return;
+    }
 
     if output_stop::has_video(output.flags()) {
         output.log_frame_info();
