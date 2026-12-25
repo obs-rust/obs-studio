@@ -19,7 +19,7 @@ static bool operator!=(const media_frames_per_second &a, const media_frames_per_
 	return lhs != rhs;
 }
 
-static bool operator==(const media_frames_per_second &a, const media_frames_per_second &b)
+static inline bool operator==(const media_frames_per_second &a, const media_frames_per_second &b)
 {
 	return !(a != b);
 }

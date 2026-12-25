@@ -28,7 +28,7 @@ enum codec_type {
 	CODEC_AV1,
 };
 
-static const char *get_codec_name(enum codec_type type)
+static inline const char *get_codec_name(enum codec_type type)
 {
 	switch (type) {
 	case CODEC_H264:

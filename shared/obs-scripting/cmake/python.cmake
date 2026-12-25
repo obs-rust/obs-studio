@@ -108,7 +108,9 @@ if(ENABLE_SCRIPTING_PYTHON)
   set_property(
     SOURCE build/obs-scripting.python+.h.c build/obs-scripting.python-frontend+.h.c
     APPEND
-    PROPERTY COMPILE_OPTIONS "$<$<C_COMPILER_ID:Clang>:-Wno-deprecated-declarations;-Wno-unused-parameter>"
+    PROPERTY
+      COMPILE_OPTIONS
+        "$<$<C_COMPILER_ID:Clang>:-Wno-deprecated-declarations;-Wno-unused-parameter;-Wno-unused-function>"
   )
   # The SWIG runtime obs-scripting-python.h includes: unused parameters,
   # non-constant aggregate initializers (MSVC C4100, C4204).

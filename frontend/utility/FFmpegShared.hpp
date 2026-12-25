@@ -26,7 +26,7 @@ enum FFmpegCodecType { AUDIO, VIDEO, UNKNOWN };
  * - strequal("", nullptr) must be true
  * - strequal(nullptr, nullptr) must be true
  */
-static bool strequal(const char *a, const char *b)
+static inline bool strequal(const char *a, const char *b)
 {
 	if (!a && !b) {
 		return true;

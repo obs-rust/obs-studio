@@ -68,6 +68,11 @@ if(CMAKE_CXX_STANDARD GREATER_EQUAL 20)
   list(APPEND _obs_msvc_cpp_options /Zc:char8_t-)
 endif()
 
+# cl.exe reports an unused static function (C4505, #7923), so clang-cl does too. Replaced, not appended: CMake drops
+# a repeated option, which would lose the -Wno-unused-function of a target with generated code.
+list(TRANSFORM _obs_clang_c_options REPLACE "^-Wno-unused-function$" "-Wunused-function")
+list(TRANSFORM _obs_clang_cxx_options REPLACE "^-Wno-unused-function$" "-Wunused-function")
+
 add_compile_options(
   /W4
   /utf-8
