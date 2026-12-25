@@ -730,11 +730,16 @@ fn main() {
         .as_bytes(),
     )
     .expect("write gl-shaderparser extract");
-    // Vertex and index buffers and GPU timers (#7710), for oracle/gl_buffers.c.
+    // Buffers, textures and GPU timers (#7710), for oracle/gl_buffers.c and
+    // oracle/gl_textures.c.
     for (name, file) in [
         ("opengl-helpers.inc", "gl-helpers.c.h"),
         ("opengl-vertexbuffer.inc", "gl-vertexbuffer.c.h"),
         ("opengl-indexbuffer.inc", "gl-indexbuffer.c.h"),
+        ("opengl-texture2d.inc", "gl-texture2d.c.h"),
+        ("opengl-texture3d.inc", "gl-texture3d.c.h"),
+        ("opengl-texturecube.inc", "gl-texturecube.c.h"),
+        ("opengl-stagesurf.inc", "gl-stagesurf.c.h"),
     ] {
         let text = extract_after_pch(
             &opengl_dir.join(file),
@@ -763,6 +768,37 @@ fn main() {
     .collect();
     oracle_incremental::write_if_changed(&extract_dir.join("opengl-timers.inc"), timers.as_bytes())
         .expect("write GPU timer extract");
+    let textures: String = [
+        "void convert_sampler_info(",
+        "static GLuint create_gl_sampler(",
+        "gs_samplerstate_t *device_samplerstate_create(",
+        "static inline bool samplerstate_owns_obj(",
+        "void gs_samplerstate_destroy(",
+        "enum gs_texture_type device_get_texture_type(",
+        "struct fbo_info *get_fbo(",
+        "void device_copy_texture_region(",
+        "void device_copy_texture(",
+    ]
+    .iter()
+    .map(|start| extract_c(&opengl_dir.join("gl-subsystem.c.h"), start, "}"))
+    .collect();
+    oracle_incremental::write_if_changed(
+        &extract_dir.join("opengl-textures.inc"),
+        textures.as_bytes(),
+    )
+    .expect("write texture extract");
+    // The first of the two is the one for macOS.
+    let stage = extract_c(
+        &opengl_dir.join("gl-stagesurf.c.h"),
+        "void device_stage_texture(",
+        "}",
+    );
+    assert!(stage.contains("glReadPixels"));
+    oracle_incremental::write_if_changed(
+        &extract_dir.join("opengl-stage-macos.inc"),
+        stage.as_bytes(),
+    )
+    .expect("write staging extract");
     println!("cargo:rerun-if-changed={}", opengl_dir.display());
     // The precompiled header finds its own headers by name.
     oracle.include(&opengl_dir);

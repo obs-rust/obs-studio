@@ -11,18 +11,26 @@ use core::ffi::{c_int, c_void};
 use obs_c_oracle::gl_buffers::GlBuffers;
 
 use self::buffers::{Attrib, AttribType, IndexBuffer};
-use self::device::Device;
+use self::device::{CopyMethod, Device};
 use self::gl::Gl;
 
 #[path = "../../src/ffi/buffers.rs"]
 pub mod buffers;
 #[path = "../../src/ffi/device.rs"]
 pub mod device;
+#[path = "../../src/ffi/formats.rs"]
+pub mod formats;
 #[path = "../../src/ffi/gl.rs"]
 pub mod gl;
 #[cfg(unix)]
 #[path = "../../src/ffi/host.rs"]
 mod real_host;
+#[path = "../../src/ffi/samplers.rs"]
+pub mod samplers;
+#[path = "../../src/ffi/stagesurf.rs"]
+pub mod stagesurf;
+#[path = "../../src/ffi/textures.rs"]
+pub mod textures;
 #[path = "../../src/ffi/timers.rs"]
 pub mod timers;
 
@@ -46,7 +54,7 @@ pub mod host {
 unsafe extern "C" fn device_new(chained: bool) -> *mut c_void {
     // SAFETY: the tests put a fake or a real GL into glad's pointers first.
     let gl = unsafe { Gl::current() };
-    Box::into_raw(Box::new(Device::new(gl, chained))).cast()
+    Box::into_raw(Box::new(Device::new(gl, chained, CopyMethod::Arb))).cast()
 }
 
 unsafe extern "C" fn device_free(device: *mut c_void) {

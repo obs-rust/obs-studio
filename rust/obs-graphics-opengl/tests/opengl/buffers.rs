@@ -4,14 +4,13 @@
 
 use core::ffi::{c_int, c_void};
 use core::ptr;
-use std::collections::BTreeSet;
 
 use obs_c_oracle::gl_buffers::{CHECKED, GlBuffers, RELEASE};
 use obs_util::ffi::darray::bmalloc;
 
 use super::gl_port::PORT;
 use super::gl_port::buffers::{gs_tvertarray, gs_vb_data};
-use super::recorder::{Failure, Recording, TOO_MANY_ERRORS, c_log, note, record};
+use super::recorder::{Failure, Recording, TOO_MANY_ERRORS, assert_same, note, record};
 
 const GS_DYNAMIC: u32 = 2;
 
@@ -138,7 +137,6 @@ fn run(
     record(checked, failure, || {
         // SAFETY: a new device, freed after its last use.
         unsafe {
-            (api.set_log)(Some(c_log));
             let device = (api.device_new)(chained);
             steps(api, device);
             (api.device_free)(device);
@@ -146,62 +144,12 @@ fn run(
     })
 }
 
-/// Takes the objects that the C forgets to delete out of the port's trace.
-/// `create_buffers()` loses the name of a texture coordinate buffer when GL
-/// has no memory for its content. `timer_chain_next()` loses a query when a
-/// checked build finds an error of the `glEndQuery` before it.
-fn without(mut trace: Vec<String>, leaked: &BTreeSet<(&'static str, u32)>) -> Vec<String> {
-    for (kind, name) in leaked {
-        let function = match *kind {
-            "buffer" => "glDeleteBuffers",
-            "query" => "glDeleteQueries",
-            _ => panic!("the C leaks a {kind}"),
-        };
-        let last = format!("{name}])");
-        let alone = format!("{function}(1, [{name}])");
-        let at = trace
-            .iter()
-            .position(|line| {
-                *line == alone || line.starts_with(function) && line.ends_with(&format!(", {last}"))
-            })
-            .unwrap_or_else(|| panic!("the port does not delete {kind} {name}: {trace:#?}"));
-        if trace[at] == alone {
-            // And its error check.
-            trace.drain(at..at + 2);
-        } else {
-            let (count, names) = trace[at][function.len() + 1..].split_once(", ").unwrap();
-            let count = count.parse::<usize>().unwrap() - 1;
-            let names = names.strip_suffix(&format!(", {last}")).unwrap();
-            trace[at] = format!("{function}({count}, {names}])");
-        }
-    }
-    trace
-}
-
 fn compare_run(checked: bool, chained: bool, failure: Option<Failure>, steps: Steps<'_>) -> usize {
     let api = if checked { CHECKED } else { RELEASE };
     let c = run(&api, checked, chained, failure, steps);
     let port = run(&PORT, checked, chained, failure, steps);
     let context = format!("checked {checked}, chained {chained}, {failure:?}");
-    assert!(port.leaked.is_empty(), "{context}: {port:#?}");
-    let port_trace = if c.leaked.is_empty() {
-        port.trace
-    } else {
-        without(port.trace, &c.leaked)
-    };
-    if port_trace != c.trace {
-        let at = port_trace
-            .iter()
-            .zip(&c.trace)
-            .take_while(|(port, c)| port == c)
-            .count();
-        panic!(
-            "{context}: line {at}\nport: {:#?}\nC: {:#?}\nbefore: {:#?}",
-            port_trace.get(at..(at + 4).min(port_trace.len())),
-            c.trace.get(at..(at + 4).min(c.trace.len())),
-            &c.trace[at.saturating_sub(6)..at],
-        );
-    }
+    assert_same(&context, port, &c);
     c.calls
 }
 

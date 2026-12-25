@@ -12,7 +12,9 @@
 use std::ffi::{c_char, c_int, c_void};
 
 pub use super::buffers::gs_vb_data;
-use super::{buffers, timers};
+pub use super::samplers::gs_sampler_info;
+use super::textures::{Region, Shape};
+use super::{buffers, samplers, stagesurf, textures, timers};
 
 /// `GS_DEVICE_OPENGL` of `libobs/graphics/graphics.h`.
 pub const GS_DEVICE_OPENGL: c_int = 1;
@@ -35,7 +37,6 @@ opaque!(
     gs_indexbuffer_t,
     gs_init_data,
     gs_rect,
-    gs_sampler_info,
     gs_samplerstate_t,
     gs_shader_param_info,
     gs_shader_t,
@@ -151,43 +152,86 @@ pub extern "C" fn device_get_height(_device: *const gs_device_t) -> u32 {
     0
 }
 
+/// # Safety
+/// The contract of [`textures`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_texture_create(
-    _device: *mut gs_device_t,
-    _width: u32,
-    _height: u32,
-    _color_format: c_int,
-    _levels: u32,
-    _data: *mut *const u8,
-    _flags: u32,
+pub unsafe extern "C" fn device_texture_create(
+    device: *mut gs_device_t,
+    width: u32,
+    height: u32,
+    color_format: c_int,
+    levels: u32,
+    data: *mut *const u8,
+    flags: u32,
 ) -> *mut gs_texture_t {
-    std::ptr::null_mut()
+    // SAFETY: the caller keeps the contract of `textures`.
+    unsafe {
+        textures::texture_create(
+            device.cast(),
+            Shape::Flat { width, height },
+            color_format,
+            levels,
+            data.cast_const(),
+            flags,
+        )
+        .cast()
+    }
 }
 
+/// # Safety
+/// The contract of [`textures`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_cubetexture_create(
-    _device: *mut gs_device_t,
-    _size: u32,
-    _color_format: c_int,
-    _levels: u32,
-    _data: *mut *const u8,
-    _flags: u32,
+pub unsafe extern "C" fn device_cubetexture_create(
+    device: *mut gs_device_t,
+    size: u32,
+    color_format: c_int,
+    levels: u32,
+    data: *mut *const u8,
+    flags: u32,
 ) -> *mut gs_texture_t {
-    std::ptr::null_mut()
+    // SAFETY: the caller keeps the contract of `textures`.
+    unsafe {
+        textures::texture_create(
+            device.cast(),
+            Shape::Cube { size },
+            color_format,
+            levels,
+            data.cast_const(),
+            flags,
+        )
+        .cast()
+    }
 }
 
+/// # Safety
+/// The contract of [`textures`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_voltexture_create(
-    _device: *mut gs_device_t,
-    _width: u32,
-    _height: u32,
-    _depth: u32,
-    _color_format: c_int,
-    _levels: u32,
-    _data: *const *const u8,
-    _flags: u32,
+pub unsafe extern "C" fn device_voltexture_create(
+    device: *mut gs_device_t,
+    width: u32,
+    height: u32,
+    depth: u32,
+    color_format: c_int,
+    levels: u32,
+    data: *const *const u8,
+    flags: u32,
 ) -> *mut gs_texture_t {
-    std::ptr::null_mut()
+    // SAFETY: the caller keeps the contract of `textures`.
+    unsafe {
+        textures::texture_create(
+            device.cast(),
+            Shape::Volume {
+                width,
+                height,
+                depth,
+            },
+            color_format,
+            levels,
+            data,
+            flags,
+        )
+        .cast()
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -200,22 +244,28 @@ pub extern "C" fn device_zstencil_create(
     std::ptr::null_mut()
 }
 
+/// # Safety
+/// The contract of [`stagesurf`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_stagesurface_create(
-    _device: *mut gs_device_t,
-    _width: u32,
-    _height: u32,
-    _color_format: c_int,
+pub unsafe extern "C" fn device_stagesurface_create(
+    device: *mut gs_device_t,
+    width: u32,
+    height: u32,
+    color_format: c_int,
 ) -> *mut gs_stagesurf_t {
-    std::ptr::null_mut()
+    // SAFETY: the caller keeps the contract of `stagesurf`.
+    unsafe { stagesurf::stagesurface_create(device.cast(), width, height, color_format).cast() }
 }
 
+/// # Safety
+/// The contract of [`samplers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_samplerstate_create(
-    _device: *mut gs_device_t,
-    _info: *const gs_sampler_info,
+pub unsafe extern "C" fn device_samplerstate_create(
+    device: *mut gs_device_t,
+    info: *const gs_sampler_info,
 ) -> *mut gs_samplerstate_t {
-    std::ptr::null_mut()
+    // SAFETY: the caller keeps the contract of `samplers`.
+    unsafe { samplers::samplerstate_create(device.cast(), info).cast() }
 }
 
 #[unsafe(no_mangle)]
@@ -282,9 +332,12 @@ pub unsafe extern "C" fn device_timer_range_create(
     unsafe { timers::range_create(device.cast()).cast() }
 }
 
+/// # Safety
+/// The contract of [`textures`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_get_texture_type(_texture: *const gs_texture_t) -> c_int {
-    0
+pub unsafe extern "C" fn device_get_texture_type(texture: *const gs_texture_t) -> c_int {
+    // SAFETY: the caller keeps the contract of `textures`.
+    unsafe { textures::texture_type(texture.cast()) }
 }
 
 /// # Safety
@@ -409,34 +462,67 @@ pub extern "C" fn device_framebuffer_srgb_enabled(_device: *mut gs_device_t) -> 
     false
 }
 
+/// # Safety
+/// The contract of [`textures`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_copy_texture(
-    _device: *mut gs_device_t,
-    _dst: *mut gs_texture_t,
-    _src: *mut gs_texture_t,
+pub unsafe extern "C" fn device_copy_texture(
+    device: *mut gs_device_t,
+    dst: *mut gs_texture_t,
+    src: *mut gs_texture_t,
 ) {
+    // SAFETY: the caller keeps the contract of `textures`.
+    unsafe {
+        let region = Region {
+            to: (0, 0),
+            from: (0, 0),
+            size: (0, 0),
+        };
+        textures::copy_texture(device.cast(), dst.cast(), src.cast(), region);
+    }
 }
 
+/// # Safety
+/// The contract of [`textures`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_copy_texture_region(
-    _device: *mut gs_device_t,
-    _dst: *mut gs_texture_t,
-    _dst_x: u32,
-    _dst_y: u32,
-    _src: *mut gs_texture_t,
-    _src_x: u32,
-    _src_y: u32,
-    _src_w: u32,
-    _src_h: u32,
+pub unsafe extern "C" fn device_copy_texture_region(
+    device: *mut gs_device_t,
+    dst: *mut gs_texture_t,
+    dst_x: u32,
+    dst_y: u32,
+    src: *mut gs_texture_t,
+    src_x: u32,
+    src_y: u32,
+    src_w: u32,
+    src_h: u32,
 ) {
+    // SAFETY: the caller keeps the contract of `textures`.
+    unsafe {
+        let region = Region {
+            to: (dst_x, dst_y),
+            from: (src_x, src_y),
+            size: (src_w, src_h),
+        };
+        textures::copy_texture(device.cast(), dst.cast(), src.cast(), region);
+    }
 }
 
+/// # Safety
+/// The contract of [`stagesurf`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_stage_texture(
-    _device: *mut gs_device_t,
-    _dst: *mut gs_stagesurf_t,
-    _src: *mut gs_texture_t,
+pub unsafe extern "C" fn device_stage_texture(
+    device: *mut gs_device_t,
+    dst: *mut gs_stagesurf_t,
+    src: *mut gs_texture_t,
 ) {
+    // SAFETY: the caller keeps the contract of `stagesurf`.
+    unsafe {
+        stagesurf::stage_texture(
+            device.cast(),
+            dst.cast(),
+            src.cast(),
+            cfg!(target_os = "macos"),
+        );
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -596,61 +682,120 @@ pub extern "C" fn device_projection_pop(_device: *mut gs_device_t) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn gs_swapchain_destroy(_swapchain: *mut gs_swapchain_t) {}
 
+/// # Safety
+/// The contract of [`textures`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_texture_destroy(_tex: *mut gs_texture_t) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gs_texture_get_width(_tex: *const gs_texture_t) -> u32 {
-    0
+pub unsafe extern "C" fn gs_texture_destroy(tex: *mut gs_texture_t) {
+    // SAFETY: the caller keeps the contract of `textures`.
+    unsafe {
+        textures::texture_destroy(tex.cast());
+    }
 }
 
+/// # Safety
+/// The contract of [`textures`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_texture_get_height(_tex: *const gs_texture_t) -> u32 {
-    0
+pub unsafe extern "C" fn gs_texture_get_width(tex: *const gs_texture_t) -> u32 {
+    // SAFETY: the caller keeps the contract of `textures`.
+    unsafe { textures::texture_size(tex.cast(), "gs_texture_get_width").0 }
 }
 
+/// # Safety
+/// The contract of [`textures`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_texture_get_color_format(_tex: *const gs_texture_t) -> c_int {
-    0
+pub unsafe extern "C" fn gs_texture_get_height(tex: *const gs_texture_t) -> u32 {
+    // SAFETY: the caller keeps the contract of `textures`.
+    unsafe { textures::texture_size(tex.cast(), "gs_texture_get_height").1 }
 }
 
+/// # Safety
+/// The contract of [`textures`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_texture_map(
-    _tex: *mut gs_texture_t,
-    _ptr: *mut *mut u8,
-    _linesize: *mut u32,
+pub unsafe extern "C" fn gs_texture_get_color_format(tex: *const gs_texture_t) -> c_int {
+    // SAFETY: the caller keeps the contract of `textures`.
+    unsafe { textures::texture_format(tex.cast()) }
+}
+
+/// # Safety
+/// The contract of [`textures`], and out parameters are live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_texture_map(
+    tex: *mut gs_texture_t,
+    ptr: *mut *mut u8,
+    linesize: *mut u32,
 ) -> bool {
-    false
+    // SAFETY: the caller keeps the contract of `textures`.
+    unsafe {
+        let Some((address, pitch)) = textures::texture_map(tex.cast()) else {
+            return false;
+        };
+        ptr.write(address);
+        linesize.write(pitch);
+        true
+    }
 }
 
+/// # Safety
+/// The contract of [`textures`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_texture_unmap(_tex: *mut gs_texture_t) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gs_texture_is_rect(_tex: *const gs_texture_t) -> bool {
-    false
+pub unsafe extern "C" fn gs_texture_unmap(tex: *mut gs_texture_t) {
+    // SAFETY: the caller keeps the contract of `textures`.
+    unsafe {
+        textures::texture_unmap(tex.cast());
+    }
 }
 
+/// # Safety
+/// The contract of [`textures`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_texture_get_obj(_tex: *const gs_texture_t) -> *mut c_void {
-    std::ptr::null_mut()
+pub unsafe extern "C" fn gs_texture_is_rect(tex: *const gs_texture_t) -> bool {
+    // SAFETY: the caller keeps the contract of `textures`.
+    unsafe { textures::texture_is_rect(tex.cast()) }
 }
 
+/// # Safety
+/// The contract of [`textures`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_cubetexture_destroy(_cubetex: *mut gs_texture_t) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gs_cubetexture_get_size(_cubetex: *const gs_texture_t) -> u32 {
-    0
+pub unsafe extern "C" fn gs_texture_get_obj(tex: *const gs_texture_t) -> *mut c_void {
+    // SAFETY: the caller keeps the contract of `textures`.
+    unsafe { textures::texture_object(tex.cast()) }
 }
 
+/// # Safety
+/// The contract of [`textures`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_cubetexture_get_color_format(_cubetex: *const gs_texture_t) -> c_int {
-    0
+pub unsafe extern "C" fn gs_cubetexture_destroy(cubetex: *mut gs_texture_t) {
+    // SAFETY: the caller keeps the contract of `textures`.
+    unsafe {
+        textures::texture_destroy(cubetex.cast());
+    }
 }
 
+/// # Safety
+/// The contract of [`textures`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_voltexture_destroy(_voltex: *mut gs_texture_t) {}
+pub unsafe extern "C" fn gs_cubetexture_get_size(cubetex: *const gs_texture_t) -> u32 {
+    // SAFETY: the caller keeps the contract of `textures`.
+    unsafe { textures::cubetexture_size(cubetex.cast()) }
+}
+
+/// # Safety
+/// The contract of [`textures`], and out parameters are live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_cubetexture_get_color_format(cubetex: *const gs_texture_t) -> c_int {
+    // SAFETY: the caller keeps the contract of `textures`.
+    unsafe { textures::texture_format(cubetex.cast()) }
+}
+
+/// # Safety
+/// The contract of [`textures`], and out parameters are live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_voltexture_destroy(voltex: *mut gs_texture_t) {
+    // SAFETY: the caller keeps the contract of `textures`.
+    unsafe {
+        textures::texture_destroy(voltex.cast());
+    }
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn gs_voltexture_get_width(_voltex: *const gs_texture_t) -> u32 {
@@ -672,41 +817,83 @@ pub extern "C" fn gs_voltexture_get_color_format(_voltex: *const gs_texture_t) -
     0
 }
 
+/// # Safety
+/// The contract of [`stagesurf`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_stagesurface_destroy(_stagesurf: *mut gs_stagesurf_t) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gs_stagesurface_get_width(_stagesurf: *const gs_stagesurf_t) -> u32 {
-    0
+pub unsafe extern "C" fn gs_stagesurface_destroy(stagesurf: *mut gs_stagesurf_t) {
+    // SAFETY: the caller keeps the contract of `stagesurf`.
+    unsafe {
+        stagesurf::stagesurface_destroy(stagesurf.cast());
+    }
 }
 
+/// # Safety
+/// The contract of [`stagesurf`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_stagesurface_get_height(_stagesurf: *const gs_stagesurf_t) -> u32 {
-    0
+pub unsafe extern "C" fn gs_stagesurface_get_width(stagesurf: *const gs_stagesurf_t) -> u32 {
+    // SAFETY: the caller keeps the contract of `stagesurf`.
+    unsafe { stagesurf::stagesurface_size(stagesurf.cast()).0 }
 }
 
+/// # Safety
+/// The contract of [`stagesurf`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_stagesurface_get_color_format(_stagesurf: *const gs_stagesurf_t) -> c_int {
-    0
+pub unsafe extern "C" fn gs_stagesurface_get_height(stagesurf: *const gs_stagesurf_t) -> u32 {
+    // SAFETY: the caller keeps the contract of `stagesurf`.
+    unsafe { stagesurf::stagesurface_size(stagesurf.cast()).1 }
 }
 
+/// # Safety
+/// The contract of [`stagesurf`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_stagesurface_map(
-    _stagesurf: *mut gs_stagesurf_t,
-    _data: *mut *mut u8,
-    _linesize: *mut u32,
+pub unsafe extern "C" fn gs_stagesurface_get_color_format(
+    stagesurf: *const gs_stagesurf_t,
+) -> c_int {
+    // SAFETY: the caller keeps the contract of `stagesurf`.
+    unsafe { stagesurf::stagesurface_format(stagesurf.cast()) }
+}
+
+/// # Safety
+/// The contract of [`stagesurf`], and out parameters are live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_stagesurface_map(
+    stagesurf: *mut gs_stagesurf_t,
+    data: *mut *mut u8,
+    linesize: *mut u32,
 ) -> bool {
-    false
+    // SAFETY: the caller keeps the contract of `stagesurf`.
+    unsafe {
+        let Some((address, pitch)) = stagesurf::stagesurface_map(stagesurf.cast()) else {
+            return false;
+        };
+        data.write(address);
+        linesize.write(pitch);
+        true
+    }
 }
 
+/// # Safety
+/// The contract of [`stagesurf`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_stagesurface_unmap(_stagesurf: *mut gs_stagesurf_t) {}
+pub unsafe extern "C" fn gs_stagesurface_unmap(stagesurf: *mut gs_stagesurf_t) {
+    // SAFETY: the caller keeps the contract of `stagesurf`.
+    unsafe {
+        stagesurf::stagesurface_unmap(stagesurf.cast());
+    }
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn gs_zstencil_destroy(_zstencil: *mut gs_zstencil_t) {}
 
+/// # Safety
+/// The contract of [`samplers`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_samplerstate_destroy(_samplerstate: *mut gs_samplerstate_t) {}
+pub unsafe extern "C" fn gs_samplerstate_destroy(samplerstate: *mut gs_samplerstate_t) {
+    // SAFETY: the caller keeps the contract of `samplers`.
+    unsafe {
+        samplers::samplerstate_destroy(samplerstate.cast());
+    }
+}
 
 /// # Safety
 /// The contract of [`buffers`], and out parameters are live.
