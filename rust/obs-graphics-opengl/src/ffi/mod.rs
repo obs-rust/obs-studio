@@ -19,6 +19,8 @@ pub mod formats;
 pub mod gl;
 /// The functions of libobs.
 pub mod host;
+/// Shader parameters.
+pub mod params;
 /// Sampler states.
 pub mod samplers;
 /// Staging surfaces.
