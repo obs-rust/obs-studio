@@ -55,7 +55,7 @@ macro(check_obs_websocket)
     # Same C4201 exemption as obs-browser: the target comes from the submodule
     # (#2626).
     obs_msvc_exempt_c4201(obs-websocket)
-    obs_clang_cl_relax_submodule(obs-websocket double-promotion missing-prototypes shorten-64-to-32)
+    obs_clang_cl_relax_submodule(obs-websocket shorten-64-to-32)
   endif()
 endmacro()
 
