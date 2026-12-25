@@ -58,7 +58,7 @@ bool obs_scene_insert_group_is_group(obs_sceneitem_t *item)
 
 obs_canvas_t *obs_scene_insert_group_canvas(obs_scene_t *scene)
 {
-	return obs_weak_canvas_get_canvas(scene->source->canvas);
+	return obs_source_get_canvas(scene->source);
 }
 
 const char *obs_scene_insert_group_id(void)

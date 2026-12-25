@@ -12,6 +12,7 @@ unsafe extern "C" {
     fn obs_scene_size_load_cx(scene: *mut c_void) -> u32;
     fn obs_scene_size_load_cy(scene: *mut c_void) -> u32;
     fn obs_scene_size_canvas(scene: *mut c_void) -> *mut c_void;
+    fn obs_scene_size_canvas_release(weak: *mut c_void);
     fn obs_scene_size_canvas_width(weak: *mut c_void) -> u32;
     fn obs_scene_size_canvas_height(weak: *mut c_void) -> u32;
     fn obs_scene_size_main_mix() -> bool;
@@ -19,9 +20,15 @@ unsafe extern "C" {
     fn obs_scene_size_main_height() -> u32;
 }
 
-/// A non-NULL weak canvas reference.
-#[derive(Clone, Copy)]
+/// A non-NULL weak canvas reference of this call's own.
 struct Canvas(NonNull<c_void>);
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        // SAFETY: the reference the adapter's canvas read took, dropped once.
+        unsafe { obs_scene_size_canvas_release(self.0.as_ptr()) }
+    }
+}
 
 /// One call's scene (the source type's data), passed through as given.
 struct Libobs {
@@ -52,9 +59,8 @@ impl Size for Libobs {
     }
 
     fn canvas_base(&mut self, canvas: Canvas, axis: Axis) -> u32 {
-        // SAFETY: the scene's source's weak canvas reference, read just
-        // before, as the original reads it; the adapter takes a strong
-        // reference for the read and answers 0 when there is no canvas.
+        // SAFETY: this call's own weak canvas reference; the adapter takes a
+        // strong reference for the read and answers 0 when there is no canvas.
         unsafe {
             match axis {
                 Axis::Width => obs_scene_size_canvas_width(canvas.0.as_ptr()),

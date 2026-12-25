@@ -23,6 +23,7 @@ void obs_scene_dimensions_run(const obs_sceneitem_t *item, float *x, float *y);
 obs_scene_t *obs_scene_dimensions_parent(const obs_sceneitem_t *item);
 bool obs_scene_dimensions_is_group(const obs_scene_t *scene);
 obs_weak_canvas_t *obs_scene_dimensions_canvas(const obs_scene_t *scene);
+void obs_scene_dimensions_canvas_release(obs_weak_canvas_t *weak);
 const struct obs_core_video_mix *obs_scene_dimensions_main_mix(void);
 uint32_t obs_scene_dimensions_mix_width(const struct obs_core_video_mix *mix);
 uint32_t obs_scene_dimensions_mix_height(const struct obs_core_video_mix *mix);
@@ -46,9 +47,17 @@ bool obs_scene_dimensions_is_group(const obs_scene_t *scene)
 	return scene->is_group;
 }
 
+/* A weak reference of the caller's own, which
+ * obs_scene_dimensions_canvas_release() drops: the source's can go at any time
+ * (#7743). */
 obs_weak_canvas_t *obs_scene_dimensions_canvas(const obs_scene_t *scene)
 {
-	return scene->source->canvas;
+	return obs_source_canvas_getter_weak(scene->source);
+}
+
+void obs_scene_dimensions_canvas_release(obs_weak_canvas_t *weak)
+{
+	obs_weak_canvas_release(weak);
 }
 
 const struct obs_core_video_mix *obs_scene_dimensions_main_mix(void)

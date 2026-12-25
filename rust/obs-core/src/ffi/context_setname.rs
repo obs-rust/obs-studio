@@ -209,3 +209,30 @@ pub unsafe extern "C" fn obs_context_data_setname_ht(
         Renamed::Broken => panic!("obs_context_data_setname_ht: context has no table mutex"),
     }
 }
+
+/// [`obs_context_data_setname_ht`] for a caller that holds the table's lock:
+/// the context's own table mutex is not taken. A canvas's scenes need this:
+/// their context mutex is the global sources mutex, not their canvas's
+/// (`obs_context_data_insert_uuid()` sets it last), see #7742. No C symbol.
+///
+/// # Safety
+///
+/// As [`obs_context_data_setname_ht`], with the table locked by this thread.
+pub(crate) unsafe extern "C" fn setname_in_locked_table(
+    context: Context,
+    name: *const c_char,
+    phead: *mut c_void,
+    names: *mut obs_context_names,
+) {
+    let (Some(context), Some(table)) = (NonNull::new(context), NonNull::new(phead)) else {
+        panic!("setname_in_locked_table: NULL context or table");
+    };
+    let renamed = context_setname::setname_in_locked_table(
+        &mut live(),
+        context,
+        NonNull::new(name.cast_mut()),
+        table,
+    );
+    // SAFETY: the caller's contract.
+    unsafe { hand_out(renamed, names) };
+}

@@ -25,8 +25,8 @@ pub trait Dimensions {
     type Item: Copy;
     /// A scene (a group's own scene included).
     type Scene: Copy;
-    /// A non-NULL weak canvas reference.
-    type Canvas: Copy;
+    /// A non-NULL weak canvas reference, held until it is dropped.
+    type Canvas;
     /// A non-NULL video mix.
     type Mix: Copy;
 

@@ -11,6 +11,7 @@ unsafe extern "C" {
     fn obs_scene_dimensions_parent(item: *const c_void) -> *mut c_void;
     fn obs_scene_dimensions_is_group(scene: *const c_void) -> bool;
     fn obs_scene_dimensions_canvas(scene: *const c_void) -> *mut c_void;
+    fn obs_scene_dimensions_canvas_release(weak: *mut c_void);
     fn obs_scene_dimensions_main_mix() -> *const c_void;
     fn obs_scene_dimensions_mix_width(mix: *const c_void) -> u32;
     fn obs_scene_dimensions_mix_height(mix: *const c_void) -> u32;
@@ -28,9 +29,15 @@ struct Item(*const c_void);
 #[derive(Clone, Copy)]
 struct Scene(NonNull<c_void>);
 
-/// A non-NULL weak canvas reference.
-#[derive(Clone, Copy)]
+/// A non-NULL weak canvas reference of this call's own.
 struct Canvas(NonNull<c_void>);
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        // SAFETY: the reference the adapter's canvas read took, dropped once.
+        unsafe { obs_scene_dimensions_canvas_release(self.0.as_ptr()) }
+    }
+}
 
 /// The main canvas's non-NULL mix.
 #[derive(Clone, Copy)]
@@ -39,14 +46,15 @@ struct Mix(NonNull<c_void>);
 /// The adapter.
 struct Live;
 
-fn weak(canvas: Option<Canvas>) -> *mut c_void {
-    canvas.map_or(core::ptr::null_mut(), |canvas| canvas.0.as_ptr())
+fn weak(canvas: &Option<Canvas>) -> *mut c_void {
+    canvas
+        .as_ref()
+        .map_or(core::ptr::null_mut(), |canvas| canvas.0.as_ptr())
 }
 
 // SAFETY (every call below): the item is the live scene item the caller
 // passed, the scene its parent read from it (live while the item is in it,
-// as in the original), the weak reference that scene's source's, read just
-// before each canvas read, and the mix the main canvas's, read just before,
+// as in the original), the weak reference one this call holds, and the mix the main canvas's, read just before,
 // all of a started libobs.
 impl Dimensions for Live {
     type Item = Item;
@@ -87,12 +95,12 @@ impl Dimensions for Live {
     fn canvas_width(&mut self, canvas: Option<Canvas>) -> u32 {
         // SAFETY: see the impl; the adapter takes a strong reference for the
         // read and answers 0 for NULL or a canvas that is gone.
-        unsafe { obs_scene_dimensions_canvas_width(weak(canvas)) }
+        unsafe { obs_scene_dimensions_canvas_width(weak(&canvas)) }
     }
 
     fn canvas_height(&mut self, canvas: Option<Canvas>) -> u32 {
         // SAFETY: as in `canvas_width`.
-        unsafe { obs_scene_dimensions_canvas_height(weak(canvas)) }
+        unsafe { obs_scene_dimensions_canvas_height(weak(&canvas)) }
     }
 
     fn scene_width(&mut self, scene: Scene) -> u32 {

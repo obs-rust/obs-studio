@@ -5,8 +5,14 @@
 //! canvases, the name table, the signal, the scene predicates and both
 //! enumerations are recording stand-ins shared by both sides, so the traces
 //! hold every call and its arguments in order, then each source's weak
-//! canvas and wait mutex and the canvas flags. No exclusions or intentional
-//! differences.
+//! canvas and wait mutex and the canvas flags.
+//!
+//! One intentional difference in these sequential runs (#7743): the C releases
+//! the source's weak reference before it clears the pointer to it; the Rust
+//! takes one of its own, clears the pointer after `source_remove`, and then
+//! releases both. [`own_weak`] rewrites only the original's trace that way. The
+//! rest of the difference shows only with two threads (#7742, #7744) and is in
+//! the Tier 1 tests and in `test/cmocka/test_canvas_lifetimes.c`.
 use core::ffi::{CStr, c_char, c_void};
 
 use obs_core::ffi::canvas_source_list::{insert_source_bridge, remove_source_bridge};
@@ -118,10 +124,37 @@ fn run(rust: bool, case: &Case) -> String {
     }
 }
 
+/// The original's trace with each removal's weak reference handled as the Rust
+/// does it: one more is taken before the upgrade, and both go at the end.
+fn own_weak(original: &str) -> String {
+    let mut out = String::new();
+    let mut pending = None;
+    for line in original.lines() {
+        if let Some(upgrade) = line.strip_prefix("get_canvas ") {
+            let (weak, canvas) = upgrade.split_once(" -> ").unwrap();
+            out += &format!("own_weak {weak}\n{line}\n");
+            pending = Some((weak, canvas == "canvas"));
+        } else if line.starts_with("release_weak ") {
+            let (weak, alive) = pending.unwrap();
+            assert_eq!(line, format!("release_weak {weak}"));
+            if !alive {
+                out += &format!("{line}\n{line}\n");
+            }
+        } else {
+            out += &format!("{line}\n");
+            if line.starts_with("release_canvas ") {
+                let (weak, _) = pending.unwrap();
+                out += &format!("release_weak {weak}\nrelease_weak {weak}\n");
+            }
+        }
+    }
+    out
+}
+
 fn compare(case: &Case) -> String {
     let c = run(false, case);
     let rust = run(true, case);
-    assert_eq!(rust, c, "{case:?}");
+    assert_eq!(rust, own_weak(&c), "{case:?}");
     c
 }
 

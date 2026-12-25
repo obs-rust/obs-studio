@@ -106,9 +106,22 @@ pub fn setname_ht<H: RenameHost>(
     let Some(table_mutex) = host.table_mutex(context) else {
         return Renamed::Broken;
     };
-    let rename_mutex = host.rename_mutex(context);
 
     host.lock(table_mutex);
+    let names = setname_in_locked_table(host, context, name, table);
+    host.unlock(table_mutex);
+    Renamed::Renamed(names)
+}
+
+/// The rename inside [`setname_ht`], for a caller that holds the lock of
+/// `table` itself.
+pub fn setname_in_locked_table<H: RenameHost>(
+    host: &mut H,
+    context: H::Context,
+    name: Option<H::Requested>,
+    table: H::Table,
+) -> Names<H::Name> {
+    let rename_mutex = host.rename_mutex(context);
     host.lock(rename_mutex);
 
     host.delete(table, context);
@@ -131,6 +144,5 @@ pub fn setname_ht<H: RenameHost>(
     let new = host.name(context);
 
     host.unlock(rename_mutex);
-    host.unlock(table_mutex);
-    Renamed::Renamed(Names { previous, new })
+    Names { previous, new }
 }

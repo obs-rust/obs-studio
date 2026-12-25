@@ -2,11 +2,12 @@
 //! orchestration (#6604) over a recording host. Pins the call order of the
 //! original: the scene reference only for a scene in a canvas that holds
 //! scenes (`is_scene` asked only then), the previous canvas left first, the
-//! weak reference released even when the canvas is gone (#2038), the wait
+//! weak reference released even when the canvas is gone (#2038), but never
+//! while the source still points at it (#7743), the wait
 //! mutex restored only when it is the canvas's (#2547), the flags read after
 //! `source_remove`, a group taken out of every scene of the old canvas, and
 //! the canvas pointer always cleared.
-use obs_core::canvas_source_list::{Host, Signal, insert_source, remove_source};
+use obs_core::canvas_source_list::{Host, Leave, Signal, insert_source, remove_source};
 
 const SCENE_REF: u32 = 1 << 3;
 
@@ -16,6 +17,14 @@ struct World {
     /// The source's weak canvas, by index.
     canvas_of: Vec<Option<usize>>,
     alive: [bool; 2],
+    /// Not in its canvas's name table, although it points at the canvas.
+    unlisted: Vec<bool>,
+    /// What the list of a canvas with no strong reference answers, in order.
+    dying: Vec<Leave>,
+    /// Weak references this call holds.
+    own_weak: usize,
+    /// Another thread moves the source to this canvas in the signal.
+    moved_in_signal: Option<usize>,
     scene_sources: Vec<usize>,
     groups: Vec<usize>,
     canvas_mutex: Vec<bool>,
@@ -30,6 +39,10 @@ impl World {
             flags: [SCENE_REF, 0],
             canvas_of: vec![None; sources],
             alive: [true, true],
+            unlisted: vec![false; sources],
+            dying: Vec::new(),
+            own_weak: 0,
+            moved_in_signal: None,
             scene_sources: Vec::new(),
             groups: Vec::new(),
             canvas_mutex: vec![false; sources],
@@ -45,6 +58,7 @@ impl World {
 
 impl Host for World {
     type Canvas = usize;
+    type Weak = Option<usize>;
     type Source = usize;
     type Scene = usize;
     type Item = (usize, usize);
@@ -74,17 +88,37 @@ impl Host for World {
         if self.flip_flags_on_signal {
             self.flags[canvas] ^= SCENE_REF;
         }
+        if let Some(moved) = self.moved_in_signal.take() {
+            self.canvas_of[source] = Some(moved);
+        }
     }
-    fn canvas(&mut self, source: usize) -> Option<usize> {
-        let canvas = self.canvas_of[source].filter(|&c| self.alive[c]);
-        self.log(format!("canvas s{source} -> {canvas:?}"));
+    fn weak(&mut self, source: usize) -> Option<usize> {
+        self.own_weak += 1;
+        self.canvas_of[source]
+    }
+    fn canvas(&mut self, weak: Option<usize>) -> Option<usize> {
+        assert!(self.own_weak > 0, "upgraded without a weak reference");
+        let canvas = weak.filter(|&c| self.alive[c]);
+        self.log(format!("canvas {weak:?} -> {canvas:?}"));
         canvas
     }
-    fn release_weak(&mut self, source: usize) {
-        self.log(format!("release_weak s{source}"));
+    fn release_weak(&mut self, _weak: Option<usize>) {
+        self.own_weak -= 1;
     }
-    fn remove_name(&mut self, canvas: usize, source: usize) {
+    fn remove_name(&mut self, canvas: usize, source: usize) -> bool {
         self.log(format!("remove_name c{canvas} s{source}"));
+        !std::mem::replace(&mut self.unlisted[source], true)
+    }
+    fn leave_dying(&mut self, source: usize, weak: Option<usize>) -> Leave {
+        assert!(!weak.is_some_and(|c| self.alive[c]));
+        if self.dying.is_empty() {
+            return Leave::NotListed;
+        }
+        self.log(format!("leave_dying s{source}"));
+        self.dying.remove(0)
+    }
+    fn wait(&mut self) {
+        self.log("wait");
     }
     fn uses_canvas_mutex(&self, source: usize, _canvas: usize) -> bool {
         self.canvas_mutex[source]
@@ -126,9 +160,12 @@ impl Host for World {
     fn release_canvas(&mut self, canvas: usize) {
         self.log(format!("release_canvas c{canvas}"));
     }
-    fn clear(&mut self, source: usize) {
-        self.log(format!("clear s{source}"));
-        self.canvas_of[source] = None;
+    fn clear(&mut self, source: usize, weak: Option<usize>) {
+        assert!(self.own_weak > 0, "compared with a released reference");
+        if self.canvas_of[source] == weak {
+            self.log(format!("clear s{source}"));
+            self.canvas_of[source] = None;
+        }
     }
 }
 
@@ -187,8 +224,7 @@ fn insert_leaves_the_previous_canvas_first() {
         [
             "is_scene s0",
             "get_ref s0",
-            "canvas s0 -> Some(1)",
-            "release_weak s0",
+            "canvas Some(1) -> Some(1)",
             "remove_name c1 s0",
             "signal Remove c1 s0",
             "is_group s0",
@@ -211,8 +247,7 @@ fn insert_with_a_dead_previous_canvas_still_releases_the_weak_reference() {
     assert_eq!(
         w.calls,
         [
-            "canvas s0 -> None",
-            "release_weak s0",
+            "canvas Some(1) -> None",
             "clear s0",
             "set_weak s0 c1",
             "insert_name c1 s0",
@@ -225,19 +260,13 @@ fn insert_with_a_dead_previous_canvas_still_releases_the_weak_reference() {
 fn remove_with_no_canvas_only_releases_and_clears() {
     let mut w = World::new(1);
     remove_source(&mut w, 0);
-    assert_eq!(
-        w.calls,
-        ["canvas s0 -> None", "release_weak s0", "clear s0"]
-    );
+    assert_eq!(w.calls, ["canvas None -> None", "clear s0"]);
 
     let mut w = World::new(1);
     w.canvas_of[0] = Some(0);
     w.alive[0] = false;
     remove_source(&mut w, 0);
-    assert_eq!(
-        w.calls,
-        ["canvas s0 -> None", "release_weak s0", "clear s0"]
-    );
+    assert_eq!(w.calls, ["canvas Some(0) -> None", "clear s0"]);
     assert_eq!(w.canvas_of[0], None);
 }
 
@@ -248,11 +277,7 @@ fn remove_restores_the_wait_mutex_only_when_it_is_the_canvas_one() {
         w.canvas_of[0] = Some(1);
         w.canvas_mutex[0] = uses;
         remove_source(&mut w, 0);
-        let mut expected = vec![
-            "canvas s0 -> Some(1)",
-            "release_weak s0",
-            "remove_name c1 s0",
-        ];
+        let mut expected = vec!["canvas Some(1) -> Some(1)", "remove_name c1 s0"];
         if uses {
             expected.push("restore_mutex s0");
         }
@@ -275,8 +300,7 @@ fn remove_releases_a_scene_held_by_the_canvas() {
     assert_eq!(
         w.calls,
         [
-            "canvas s0 -> Some(0)",
-            "release_weak s0",
+            "canvas Some(0) -> Some(0)",
             "remove_name c0 s0",
             "signal Remove c0 s0",
             "is_scene s0",
@@ -319,8 +343,7 @@ fn remove_takes_a_group_out_of_every_scene_of_the_canvas() {
     assert_eq!(
         w.calls,
         [
-            "canvas s0 -> Some(1)",
-            "release_weak s0",
+            "canvas Some(1) -> Some(1)",
             "remove_name c1 s0",
             "signal Remove c1 s0",
             "is_group s0",
@@ -338,4 +361,62 @@ fn remove_takes_a_group_out_of_every_scene_of_the_canvas() {
             "clear s0"
         ]
     );
+}
+
+/// #7742: another thread took the source out of the table first. It signals and
+/// drops the canvas's reference; this call must not do it again.
+#[test]
+fn remove_of_a_source_that_left_the_table_does_nothing_more() {
+    let mut w = World::new(1);
+    w.scene_sources.push(0);
+    w.groups.push(0);
+    w.canvas_of[0] = Some(0);
+    w.unlisted[0] = true;
+    remove_source(&mut w, 0);
+    assert_eq!(
+        w.calls,
+        [
+            "canvas Some(0) -> Some(0)",
+            "remove_name c0 s0",
+            "release_canvas c0",
+            "clear s0"
+        ]
+    );
+    assert_eq!(w.own_weak, 0);
+}
+
+/// #7743: a canvas the source got in the meantime stays.
+#[test]
+fn remove_clears_only_the_canvas_it_removed_the_source_from() {
+    let mut w = World::new(1);
+    w.canvas_of[0] = Some(0);
+    w.moved_in_signal = Some(1);
+    remove_source(&mut w, 0);
+    assert_eq!(w.canvas_of[0], Some(1));
+    assert_eq!(w.own_weak, 0);
+}
+
+/// #7744: the canvas's last strong reference is gone, but its destroy has not
+/// reached the list yet.
+#[test]
+fn remove_leaves_the_list_of_a_dying_canvas() {
+    for held in [false, true] {
+        let mut w = World::new(1);
+        w.canvas_of[0] = Some(0);
+        w.alive[0] = false;
+        w.dying = vec![Leave::Busy, Leave::Done { held }];
+        remove_source(&mut w, 0);
+        let mut expected = vec![
+            "canvas Some(0) -> None",
+            "leave_dying s0",
+            "wait",
+            "leave_dying s0",
+        ];
+        if held {
+            expected.push("release_source s0");
+        }
+        expected.push("clear s0");
+        assert_eq!(w.calls, expected, "held: {held}");
+        assert_eq!(w.own_weak, 0);
+    }
 }

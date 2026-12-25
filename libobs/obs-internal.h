@@ -1422,6 +1422,7 @@ extern bool obs_canvas_has_valid_video_info(obs_canvas_t *canvas);
 extern bool obs_canvas_reset_video_internal(obs_canvas_t *canvas, struct obs_video_info *ovi);
 extern void obs_canvas_insert_source(obs_canvas_t *canvas, obs_source_t *source);
 extern void obs_canvas_remove_source(obs_source_t *source);
+extern obs_weak_canvas_t *obs_source_canvas_getter_weak(const obs_source_t *source);
 extern void obs_canvas_rename_source(obs_source_t *source, const char *name);
 
 /* ------------------------------------------------------------------------- */
@@ -1746,9 +1747,26 @@ struct obs_source {
 	/* private data */
 	obs_data_t *private_settings;
 
-	/* canvas this source belongs to (only used for scenes) */
+	/* canvas this source belongs to (only used for scenes);
+	 * guarded by obs_source_canvas_link_mutex() */
 	obs_weak_canvas_t *canvas;
 };
+
+/* The lock on source->canvas: the source's rename mutex, which is taken last
+ * (after a canvas's sources_mutex). While it is held no callback runs and no
+ * other lock is waited for, except the leaf lock of the name hints. */
+static inline pthread_mutex_t *obs_source_canvas_link_mutex(const obs_source_t *source)
+{
+	return (pthread_mutex_t *)(uintptr_t)&source->context.rename_cache_mutex;
+}
+
+/* Whether the source is in the canvas's name table. The caller holds
+ * canvas->sources_mutex. In the hybrid a source that leaves a canvas's table
+ * gets hh.tbl = NULL, so a table freed and allocated again cannot match. */
+static inline bool obs_canvas_lists_source(const obs_canvas_t *canvas, const obs_source_t *source)
+{
+	return canvas->sources && source->context.hh.tbl == canvas->sources->context.hh.tbl;
+}
 
 /* Borrowed field addresses only; no locking, type validation or references.
  * The caller keeps the filter live and synchronizes exactly as for the C getters. */

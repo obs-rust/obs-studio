@@ -481,6 +481,7 @@ static void rec_resize(obs_scene_t *scene)
 #define obs_sceneitem_addref rec_item_addref
 #define obs_sceneitem_release rec_item_release
 #define obs_weak_canvas_get_canvas rec_get_canvas
+#define obs_source_get_canvas(source) rec_get_canvas((source)->canvas)
 #define obs_canvas_release rec_canvas_release
 #define create_id rec_create_id
 #define create_private_id rec_create_private_id
@@ -713,6 +714,7 @@ static const struct mutant_shape shapes[SD_MUTANTS] = {
 #undef obs_object_valid
 #undef obs_sceneitem_addref
 #undef obs_sceneitem_release
+#undef obs_source_get_canvas
 #undef obs_weak_canvas_get_canvas
 #undef obs_canvas_release
 #undef obs_source_copy_filters

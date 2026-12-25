@@ -131,6 +131,10 @@ pub trait Host {
     fn signal_destroy(&mut self, canvas: Self::Canvas);
     /// `obs_canvas_clear_mix(canvas)`.
     fn clear_mix(&mut self, canvas: Self::Canvas);
+    /// `pthread_mutex_lock(&canvas->sources_mutex)`.
+    fn lock_sources(&mut self, canvas: Self::Canvas);
+    /// `pthread_mutex_unlock(&canvas->sources_mutex)`.
+    fn unlock_sources(&mut self, canvas: Self::Canvas);
     /// One read of `canvas->sources`.
     fn source_head(&mut self, canvas: Self::Canvas) -> Option<Self::Source>;
     /// `HASH_CLEAR(hh, *(struct obs_context_data **)&canvas->sources)`.
@@ -141,6 +145,8 @@ pub trait Host {
     fn source_waits_on_canvas(&mut self, source: Self::Source, canvas: Self::Canvas) -> bool;
     /// `source->context.mutex = &obs->data.sources_mutex`.
     fn source_wait_on_global(&mut self, source: Self::Source);
+    /// The source is out of the list: `hh.tbl = NULL` under its link lock.
+    fn source_unlisted(&mut self, source: Self::Source);
     /// `obs_source_is_scene(source)`.
     fn source_is_scene(&mut self, source: Self::Source) -> bool;
     /// `obs_source_release(source)`.
@@ -292,6 +298,13 @@ pub fn destroy<H: Host>(host: &mut H, canvas: H::Canvas) {
     // Empty the list before releasing anything: HASH_CLEAR reads the table
     // through the list head, and a release can free the head on the
     // destruction task thread (#2038, #2049).
+    //
+    // The list's mutex keeps the sources alive for the walk: one that is
+    // destroyed meanwhile has to leave the list first, which it can only do
+    // under this mutex, or see that the walk took it out (#7744). The C had
+    // no lock here and read sources freed since the last canvas reference
+    // went.
+    host.lock_sources(canvas);
     let mut source = host.source_head(canvas);
     host.hash_clear_sources(canvas);
 
@@ -314,7 +327,11 @@ pub fn destroy<H: Host>(host: &mut H, canvas: H::Canvas) {
         if holds_scenes && host.source_is_scene(current) {
             scenes.push(current);
         }
+
+        // Last: unless the canvas holds it, `current` can be freed from here on.
+        host.source_unlisted(current);
     }
+    host.unlock_sources(canvas);
 
     // Each collected scene still has this canvas's reference until its own
     // release, so no earlier release can have freed it.

@@ -2,6 +2,17 @@
 //! `obs_canvas_remove_source`, #6604). C keeps the source and canvas layouts,
 //! the references, the canvas name table, the signals and the scene
 //! enumerations; this decides what runs and in which order.
+//!
+//! Intentional differences from the C, all for a source and a canvas that two
+//! threads take apart at the same time:
+//!
+//! - the source's weak canvas reference is dropped after the pointer to it is
+//!   cleared, not before, and readers take their own (#7743);
+//! - only the call that takes the source out of the name table signals, drops
+//!   the canvas's reference and removes a group's items. The C did all three
+//!   for a source that was not in the table, too (#7742);
+//! - a source leaves the list of a canvas whose last strong reference is gone.
+//!   The C left it there, to be read after it was freed (#7744).
 
 /// Which canvas signal a membership change sends (`canvas_dosignal_source`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,10 +23,24 @@ pub enum Signal {
     Remove,
 }
 
+/// What [`Host::leave_dying`] found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leave {
+    /// The source is not in the canvas's list (any more).
+    NotListed,
+    /// Another thread is using the list; ask again.
+    Busy,
+    /// The source left the list; `held` when the canvas had a reference on it,
+    /// which is now the caller's to release.
+    Done { held: bool },
+}
+
 /// Operations on the source, its canvas and the canvas's scenes.
 pub trait Host {
     /// A canvas pointer: the caller's, or a strong reference from a weak one.
     type Canvas: Copy;
+    /// A weak canvas reference of the caller's own, or NULL.
+    type Weak: Copy;
     type Source: Copy + PartialEq;
     type Scene: Copy;
     type Item: Copy;
@@ -29,10 +54,20 @@ pub trait Host {
     fn set_weak(&mut self, source: Self::Source, canvas: Self::Canvas);
     fn insert_name(&mut self, canvas: Self::Canvas, source: Self::Source);
     fn signal(&mut self, signal: Signal, canvas: Self::Canvas, source: Self::Source);
-    /// The canvas behind the source's weak reference, if it is still alive.
-    fn canvas(&mut self, source: Self::Source) -> Option<Self::Canvas>;
-    fn release_weak(&mut self, source: Self::Source);
-    fn remove_name(&mut self, canvas: Self::Canvas, source: Self::Source);
+    /// A weak reference on the source's canvas, for the caller to release.
+    fn weak(&mut self, source: Self::Source) -> Self::Weak;
+    /// The canvas behind the weak reference, if it is still alive.
+    fn canvas(&mut self, weak: Self::Weak) -> Option<Self::Canvas>;
+    /// Drop the reference [`Host::weak`] took.
+    fn release_weak(&mut self, weak: Self::Weak);
+    /// Take the source out of the canvas's name table: `false` if another
+    /// thread already did.
+    fn remove_name(&mut self, canvas: Self::Canvas, source: Self::Source) -> bool;
+    /// Take the source out of the list of a canvas that has no strong
+    /// reference left, if it is still there.
+    fn leave_dying(&mut self, source: Self::Source, weak: Self::Weak) -> Leave;
+    /// Let another thread finish with the list.
+    fn wait(&mut self);
     /// Whether the source's wait mutex is the canvas's source mutex.
     fn uses_canvas_mutex(&self, source: Self::Source, canvas: Self::Canvas) -> bool;
     /// Point the source's wait mutex back at the global source mutex.
@@ -48,8 +83,9 @@ pub trait Host {
     fn item_source(&self, item: Self::Item) -> Self::Source;
     fn remove_item(&mut self, item: Self::Item);
     fn release_canvas(&mut self, canvas: Self::Canvas);
-    /// Drop the source's (already released) weak canvas pointer.
-    fn clear(&mut self, source: Self::Source);
+    /// Clear the source's canvas pointer if it is still `weak`, then drop the
+    /// source's own weak reference.
+    fn clear(&mut self, source: Self::Source, weak: Self::Weak);
 }
 
 /// Put `source` in `canvas`: hold a scene when the canvas holds scenes, take
@@ -70,35 +106,55 @@ pub fn insert_source<H: Host>(host: &mut H, canvas: H::Canvas, source: H::Source
 /// Take `source` out of its canvas. The weak reference is released even when
 /// the canvas is gone (#2038), and the source's canvas pointer always cleared.
 pub fn remove_source<H: Host>(host: &mut H, source: H::Source) {
-    let canvas = host.canvas(source);
-    host.release_weak(source);
-    if let Some(canvas) = canvas {
-        host.remove_name(canvas, source);
-        // Out of the canvas name list, the source waits on the global source
-        // mutex again; the canvas one would dangle once the canvas is freed
-        // (#2547).
-        if host.uses_canvas_mutex(source, canvas) {
-            host.restore_mutex(source);
-        }
-        host.signal(Signal::Remove, canvas, source);
-        // The flags are read after the signal, as the C does.
-        if holds_scene(host, canvas, source) {
-            host.release_source(source);
-        }
-        // A group also leaves every other scene of the old canvas.
-        if host.is_group(source) {
-            host.enum_scenes(canvas, |host, scene_source| {
-                let scene = host.scene(scene_source);
-                host.enum_items(scene, |host, item| {
-                    if host.item_source(item) == source {
-                        host.remove_item(item);
-                    }
-                });
-            });
+    let weak = host.weak(source);
+    if let Some(canvas) = host.canvas(weak) {
+        if host.remove_name(canvas, source) {
+            leave(host, canvas, source);
         }
         host.release_canvas(canvas);
+    } else if leave_dying(host, source, weak) {
+        host.release_source(source);
     }
-    host.clear(source);
+    host.clear(source, weak);
+    host.release_weak(weak);
+}
+
+/// The canvas's destroy has begun but may not have reached its list yet.
+/// Returns whether the canvas's reference on the source is now the caller's.
+fn leave_dying<H: Host>(host: &mut H, source: H::Source, weak: H::Weak) -> bool {
+    loop {
+        match host.leave_dying(source, weak) {
+            Leave::NotListed => return false,
+            Leave::Done { held } => return held,
+            Leave::Busy => host.wait(),
+        }
+    }
+}
+
+/// What follows once the source is out of a live canvas's name table.
+fn leave<H: Host>(host: &mut H, canvas: H::Canvas, source: H::Source) {
+    // Out of the canvas name list, the source waits on the global source
+    // mutex again; the canvas one would dangle once the canvas is freed
+    // (#2547).
+    if host.uses_canvas_mutex(source, canvas) {
+        host.restore_mutex(source);
+    }
+    host.signal(Signal::Remove, canvas, source);
+    // The flags are read after the signal, as the C does.
+    if holds_scene(host, canvas, source) {
+        host.release_source(source);
+    }
+    // A group also leaves every other scene of the old canvas.
+    if host.is_group(source) {
+        host.enum_scenes(canvas, |host, scene_source| {
+            let scene = host.scene(scene_source);
+            host.enum_items(scene, |host, item| {
+                if host.item_source(item) == source {
+                    host.remove_item(item);
+                }
+            });
+        });
+    }
 }
 
 /// The canvas holds scenes and the source is one (`is_scene` asked only then).

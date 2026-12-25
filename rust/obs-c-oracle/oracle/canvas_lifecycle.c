@@ -150,6 +150,9 @@ void obs_canvas_lifecycle_signal_create(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_log_created(obs_canvas_t *canvas, bool private);
 void obs_canvas_lifecycle_signal_destroy(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_clear_mix(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_lock_sources(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_unlock_sources(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_source_unlisted(void *source);
 void *obs_canvas_lifecycle_source_head(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_hash_clear_sources(obs_canvas_t *canvas);
 void *obs_canvas_lifecycle_source_next(void *source);
@@ -366,6 +369,24 @@ void obs_canvas_lifecycle_clear_mix(obs_canvas_t *canvas)
 	cl_put_u(canvas->mix ? 1 : 0);
 	cl_put(");");
 	canvas->mix = NULL;
+}
+
+/* The Rust walks the list under the canvas's mutex and marks each source it
+ * took out (#7744); the C has neither, so they are not recorded. Tier 1 checks
+ * where they are. */
+void obs_canvas_lifecycle_lock_sources(obs_canvas_t *canvas)
+{
+	(void)canvas;
+}
+
+void obs_canvas_lifecycle_unlock_sources(obs_canvas_t *canvas)
+{
+	(void)canvas;
+}
+
+void obs_canvas_lifecycle_source_unlisted(void *source)
+{
+	(void)source;
 }
 
 void *obs_canvas_lifecycle_source_head(obs_canvas_t *canvas)
