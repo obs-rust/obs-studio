@@ -48,9 +48,13 @@ if(ENABLE_SCRIPTING_LUA)
 
   set_source_files_properties(
     build/obs-scripting.lua+.h.c
-    PROPERTIES
-      COMPILE_OPTIONS
-        "$<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang>:-Wno-error=shorten-64-to-32>;$<$<COMPILE_LANG_AND_ID:C,Clang>:-Wno-unused-but-set-variable;-Wno-unused-variable>"
+    PROPERTIES COMPILE_OPTIONS $<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang>:-Wno-error=shorten-64-to-32>
+  )
+  # clang-cl reports unused locals in the SWIG runtime.
+  set_property(
+    SOURCE build/obs-scripting.lua+.h.c build/obs-scripting.lua-frontend+.h.c
+    APPEND
+    PROPERTY COMPILE_OPTIONS "$<$<COMPILE_LANG_AND_ID:C,Clang>:-Wno-unused-but-set-variable;-Wno-unused-variable>"
   )
   # The SWIG runtime obs-scripting-lua.h includes: unused parameters and
   # locals, narrowing conversions (MSVC C4100, C4189, C4244, C4267).
