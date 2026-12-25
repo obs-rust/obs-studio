@@ -393,8 +393,50 @@ class DarlingAndKvmTest(unittest.TestCase):
             self.assertIn(f"{recovery}:/opt/macos-recovery:ro", docker_cmd)
             self.assertIn(f"{recovery / 'Launch-penryn-avx2.sh'}:/home/user/OSX-KVM/Launch.sh:ro", docker_cmd)
             self.assertIn("INCOMING=exec:zstd -dc /opt/macos-recovery/vm.state.zst", docker_cmd)
+            self.assertIn(f"EXTRA=-qmp tcp:0.0.0.0:{bundle.DEFAULT_KVM_QMP_PORT},server,nowait", docker_cmd)
+            self.assertIn(f"127.0.0.1:0:{bundle.DEFAULT_KVM_QMP_PORT}", docker_cmd)
             self.assertIn(f"{overlay}:/home/user/OSX-KVM/mac_hdd_ng.img", docker_cmd)
             self.assertEqual(docker_cmd[-1], bundle.DEFAULT_KVM_IMAGE)
+
+    def test_kvm_resume_snapshot_qmp_waits_for_inmigrate_then_continues(self):
+        import socketserver
+        import threading
+
+        seen: list[str] = []
+        state = {"queries": 0, "running": False}
+
+        class QmpHandler(socketserver.StreamRequestHandler):
+            def handle(self):
+                self.wfile.write(b'{"QMP":{"version":{"qemu":{"major":6}}}}\n')
+                self.wfile.flush()
+                for raw in self.rfile:
+                    cmd = json.loads(raw.decode("utf-8"))["execute"]
+                    seen.append(cmd)
+                    if cmd == "qmp_capabilities":
+                        self.wfile.write(b'{"return":{}}\n')
+                    elif cmd == "query-status":
+                        state["queries"] += 1
+                        if state["running"]:
+                            self.wfile.write(b'{"return":{"running":true,"status":"running"}}\n')
+                        elif state["queries"] == 1:
+                            self.wfile.write(b'{"return":{"running":false,"status":"inmigrate"}}\n')
+                        else:
+                            self.wfile.write(b'{"return":{"running":false,"status":"paused"}}\n')
+                    elif cmd == "cont":
+                        state["running"] = True
+                        self.wfile.write(b'{"return":{}}\n')
+                    self.wfile.flush()
+
+        server = socketserver.TCPServer(("127.0.0.1", 0), QmpHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            bundle.kvm_resume_snapshot_qmp("127.0.0.1", port, timeout_s=10.0)
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(seen, ["qmp_capabilities", "query-status", "query-status", "cont", "query-status"])
 
     def test_kvm_overlay_in_docker_gives_the_backing_size(self):
         # `qemu-img create -u` does not open the backing image, so without a
