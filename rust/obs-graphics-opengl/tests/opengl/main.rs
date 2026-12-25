@@ -1,4 +1,4 @@
-//! obs-graphics-opengl tests (obs-rust/obs-studio#7697). They run in
+//! obs-graphics-opengl tests (obs-rust/obs-studio#7697, #7710). They run in
 //! `obs-tests-graphics`, included by `rust/obs-graphics/tests/graphics.rs`.
 //!
 //! The tests load the built module, as `gs_create()` does, instead of
@@ -6,8 +6,13 @@
 //! symbols (`gs_texture_destroy`, `gs_shader_set_texture`, ...).
 
 mod c_source;
+mod effects;
+mod glsl;
 #[cfg(not(target_os = "macos"))]
 mod identity;
+#[cfg(target_os = "linux")]
+mod mesa;
+mod shader_parser;
 mod surface;
 mod winsys;
 
