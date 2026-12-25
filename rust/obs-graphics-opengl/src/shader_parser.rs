@@ -5,16 +5,24 @@
 //! parameters, structs, samplers and functions. [`translate`] walks that and
 //! writes the GLSL the C writes, byte for byte, with the C's quirks:
 //!
-//! - an array parameter loses its count, and a type or function it does not
-//!   know is copied as it is;
-//! - `main` declares its parameters with their HLSL types, and fills only the
-//!   first one from the inputs;
-//! - the attributes are renamed by text, so a name that starts with another
-//!   attribute's name is changed by that rename too ([`Attribute::name`]);
+//! - a type or function it does not know is copied as it is;
 //! - a call without its closing parenthesis takes tokens past the end of its
 //!   function.
 //!
 //! # Intentional differences
+//!
+//! The C writes wrong GLSL for these valid shaders (#7835):
+//!
+//! - The C renames the attributes by text, so an attribute name that starts
+//!   with an earlier one's, such as `uv2` after `uv`, is changed by that
+//!   rename too. The GLSL then has a name that the attribute list does not.
+//!   Here only whole names are renamed.
+//! - The C declares an array parameter without its count, so
+//!   `uniform float weights[4];` becomes `uniform float weights;`. Here it
+//!   keeps the count.
+//! - The C's GLSL `main` declares the parameters of the shader's `main` with
+//!   their HLSL types, such as `float4 pos;`, and fills only the first one
+//!   from the inputs. Here each has its GLSL type and is filled.
 //!
 //! The C crashes on these shaders, and an effect file can contain any of them:
 //!
@@ -97,6 +105,8 @@ pub struct Var<'a> {
     /// The semantic, such as `POSITION`.
     pub mapping: Option<&'a [u8]>,
     pub qualifier: Qualifier,
+    /// The count of an array, or 0. Only a parameter of the shader has one.
+    pub array_count: usize,
 }
 
 /// `struct shader_struct`.
@@ -131,9 +141,7 @@ pub struct Shader<'a> {
 /// `struct gl_parser_attrib`: an input or output of the shader.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attribute<'a> {
-    /// The name the attribute was given. The GLSL has a different one when an
-    /// earlier attribute's name is the start of this one's: that attribute's
-    /// rename already changed it.
+    /// The name the GLSL gives the attribute.
     pub name: Vec<u8>,
     pub mapping: &'a [u8],
     pub input: bool,
@@ -357,7 +365,11 @@ impl<'s, 'a> Writer<'s, 'a> {
         })?;
         self.type_name(var.type_name)?;
         self.push(" ")?;
-        self.push(var.name)
+        self.push(var.name)?;
+        if var.array_count > 0 {
+            self.push(format!("[{}]", var.array_count))?;
+        }
+        Ok(())
     }
 
     /// `gl_write_storage_var()` with `gl_unwrap_storage_struct()`: declares an
@@ -646,7 +658,7 @@ impl<'s, 'a> Writer<'s, 'a> {
         self.push("void main(void)\n{\n")?;
         for param in &main.params {
             self.push("\t")?;
-            self.push(param.type_name)?;
+            self.type_name(param.type_name)?;
             self.push(" ")?;
             self.push(param.name)?;
             self.push(";\n")?;
@@ -656,7 +668,7 @@ impl<'s, 'a> Writer<'s, 'a> {
             self.push(main.return_type)?;
             self.push(" outputval;\n\n")?;
         }
-        if let Some(param) = main.params.first() {
+        for param in &main.params {
             self.main_input(param, b"\t", b"inputval_")?;
         }
 
@@ -739,7 +751,7 @@ impl<'s, 'a> Writer<'s, 'a> {
             };
             let name = format!("{prefix}{count}").into_bytes();
             *count += 1;
-            self.glsl = replace(&self.glsl, &attribute.name, &name);
+            self.glsl = replace_name(&self.glsl, &attribute.name, &name);
             attribute.name = name;
         }
     }
@@ -752,18 +764,34 @@ fn output_var<'a>(main: &Func<'a>) -> Var<'a> {
         name: b"outputval",
         mapping: main.mapping,
         qualifier: Qualifier::None,
+        array_count: 0,
     }
 }
 
-/// `dstr_replace()`: `text` with every `find` replaced, from left to right.
-fn replace(text: &[u8], find: &[u8], with: &[u8]) -> Vec<u8> {
+/// `dstr_replace()` for whole names: `text` with every `find` that is not
+/// part of a longer name replaced, from left to right.
+fn replace_name(text: &[u8], find: &[u8], with: &[u8]) -> Vec<u8> {
+    let is_name = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_';
     let mut out = Vec::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.windows(find.len()).position(|window| window == find) {
-        out.extend_from_slice(&rest[..at]);
-        out.extend_from_slice(with);
-        rest = &rest[at + find.len()..];
+    let (mut from, mut at) = (0, 0);
+    while let Some(found) = text[at..]
+        .windows(find.len())
+        .position(|window| window == find)
+    {
+        let start = at + found;
+        let end = start + find.len();
+        let whole = !start
+            .checked_sub(1)
+            .and_then(|before| text.get(before))
+            .is_some_and(is_name)
+            && !text.get(end).is_some_and(is_name);
+        if whole {
+            out.extend_from_slice(&text[from..start]);
+            out.extend_from_slice(with);
+            from = end;
+        }
+        at = end;
     }
-    out.extend_from_slice(rest);
+    out.extend_from_slice(&text[from..]);
     out
 }

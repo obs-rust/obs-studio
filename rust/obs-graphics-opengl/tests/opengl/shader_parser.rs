@@ -24,7 +24,7 @@ use proptest::sample::{Index, select};
 
 use super::effects;
 use super::glsl::port::{Error, MAX_GLSL, MAX_MEMBERS, MAX_NESTING, Stage};
-use super::glsl::{Case, Crash, Failure, Output, STAGES, check, rust_translate};
+use super::glsl::{Case, Crash, Failure, Fixes, Output, STAGES, check, rust_translate};
 
 fn c_string(text: &str) -> CString {
     CString::new(text).unwrap()
@@ -256,15 +256,125 @@ fn a_texture_keeps_its_last_sampler() {
     assert_eq!(output.sampler_ids, [Some(1), None, None]);
 }
 
-/// `uv` is the start of `uv2`, so renaming the first also changes the second.
-/// The attribute then has a name that the GLSL does not.
+/// `uv` is the start of `uv2`. Only whole names are renamed, so the GLSL
+/// has the attributes' names whatever their order. The C's rename of `uv`
+/// changes `uv2` too, when `uv` comes first (#7835).
 #[test]
 fn a_name_that_starts_with_another_name() {
-    let text = "float4 main(float2 uv : TEXCOORD0, float2 uv2 : TEXCOORD1) : TARGET { }";
+    for (members, uv, uv2, case) in [
+        (
+            "float2 uv : TEXCOORD0; float2 uv2 : TEXCOORD1;",
+            0,
+            1,
+            Case::Fixed(Fixes {
+                names: true,
+                ..Fixes::default()
+            }),
+        ),
+        (
+            "float2 uv2 : TEXCOORD1; float2 uv : TEXCOORD0;",
+            1,
+            0,
+            Case::Translated,
+        ),
+    ] {
+        let text = format!(
+            "struct V {{ {members} }};\n\
+             float4 main(V v) : TARGET {{ return float4(v.uv, v.uv2); }}"
+        );
+        let output = translate(&text, Stage::Pixel).unwrap();
+        let names = ["_vertex_shader_attrib0", "_vertex_shader_attrib1"];
+        assert_eq!(
+            output
+                .attributes
+                .iter()
+                .filter(|a| a.2)
+                .map(|a| a.0.as_str())
+                .collect::<Vec<_>>(),
+            names
+        );
+        assert!(
+            output
+                .glsl
+                .contains(&format!("in vec2 {};\nin vec2 {};\n", names[0], names[1])),
+            "{}",
+            output.glsl
+        );
+        let assign_uv = format!("\tv.uv = {};\n", names[uv]);
+        let assign_uv2 = format!("\tv.uv2 = {};\n", names[uv2]);
+        assert!(output.glsl.contains(&assign_uv), "{}", output.glsl);
+        assert!(output.glsl.contains(&assign_uv2), "{}", output.glsl);
+        assert_eq!(check(&c_string(&text), Stage::Pixel), Ok(case));
+    }
+}
+
+/// An array keeps its count, which the C leaves out (#7835).
+#[test]
+fn an_array_keeps_its_count() {
+    let text = "uniform float weights[4]; uniform float4 colors[2]; uniform float one;\n\
+                float4 main(float uv : TEXCOORD0) : TARGET { return colors[1] * weights[3]; }";
+    for stage in STAGES {
+        let output = translate(text, stage).unwrap();
+        assert!(
+            output.glsl.contains(
+                "uniform float weights[4];\nuniform vec4 colors[2];\nuniform float one;\n"
+            ),
+            "{}",
+            output.glsl
+        );
+        assert_eq!(
+            check(&c_string(text), stage),
+            Ok(Case::Fixed(Fixes {
+                arrays: true,
+                ..Fixes::default()
+            }))
+        );
+    }
+}
+
+/// Every parameter of `main` has its GLSL type and is filled from the inputs.
+/// The C fills only the first one, and keeps the HLSL types (#7835).
+#[test]
+fn main_fills_every_parameter() {
+    let text = "float4 main(float4 pos : POSITION, float2 uv : TEXCOORD0) : TARGET\n\
+                { return float4(uv, pos.xy); }";
     let output = translate(text, Stage::Pixel).unwrap();
-    assert!(output.glsl.contains("in vec2 _vertex_shader_attrib02;\n"));
-    assert_eq!(output.attributes[1].0, "_vertex_shader_attrib1");
-    assert!(!output.glsl.contains("_vertex_shader_attrib1"));
+    assert!(
+        output.glsl.ends_with(
+            "void main(void)
+{
+\tvec4 pos;
+\tvec2 uv;
+\tpos = gl_FragCoord;
+\tuv = _vertex_shader_attrib0;
+
+\t_pixel_shader_attrib0 = _main_wrap(pos, uv);
+}
+"
+        ),
+        "{}",
+        output.glsl
+    );
+    let main_params = Case::Fixed(Fixes {
+        main_params: true,
+        ..Fixes::default()
+    });
+    for stage in STAGES {
+        assert_eq!(check(&c_string(text), stage), Ok(main_params));
+    }
+    // A struct and then another parameter.
+    let text = "struct V { float4 pos : POSITION; float2 uv : TEXCOORD0; };\n\
+                float4 main(V v, float2 more : TEXCOORD1) : TARGET { return v.pos; }";
+    let output = translate(text, Stage::Pixel).unwrap();
+    assert!(
+        output.glsl.contains(
+            "\tv.pos = gl_FragCoord;\n\tv.uv = _vertex_shader_attrib0;\n\
+             \tmore = _vertex_shader_attrib1;\n"
+        ),
+        "{}",
+        output.glsl
+    );
+    assert_eq!(check(&c_string(text), Stage::Pixel), Ok(main_params));
 }
 
 #[test]
@@ -320,7 +430,7 @@ fn a_struct_cannot_contain_itself() {
             );
         }
         // It may be there when no input or output uses it.
-        let text = format!("{structs}\nfloat4 main(float2 uv : TEXCOORD0) : TARGET {{ }}");
+        let text = format!("{structs}\nfloat4 main(float uv : TEXCOORD0) : TARGET {{ }}");
         assert_eq!(check(&c_string(&text), Stage::Pixel), Ok(Case::Translated));
     }
 }
@@ -358,7 +468,7 @@ void main(void)
 fn nesting_has_a_limit() {
     let nested = |depth: usize| {
         c_string(&format!(
-            "float4 main(float2 uv : TEXCOORD0) : TARGET {{ {}1{}; }}",
+            "float4 main(float uv : TEXCOORD0) : TARGET {{ {}1{}; }}",
             "(".repeat(depth),
             ")".repeat(depth)
         ))
@@ -416,7 +526,7 @@ fn structs_that_double_reach_the_limit() {
 fn nested_sincos_reaches_the_limit() {
     let nested = |depth: usize| {
         c_string(&format!(
-            "float4 main(float2 uv : TEXCOORD0) : TARGET {{ {} }}",
+            "float4 main(float uv : TEXCOORD0) : TARGET {{ {} }}",
             "sincos(".repeat(depth)
         ))
     };
@@ -441,17 +551,39 @@ fn the_glsl_has_a_limit() {
 
 // Tier 3.
 
+/// The shipped effects whose attribute names start with an earlier one's
+/// (`uv` and `uv2`), in both shaders of their pass. The C's rename changes
+/// both shaders the same way, so they still link; the port gives them the
+/// names of the attribute list (#7835).
+const RENAMED_BY_THE_C: &[&str] = &[
+    "plugins/obs-filters/data/blend_add_filter.effect",
+    "plugins/obs-filters/data/blend_mul_filter.effect",
+    "plugins/obs-filters/data/blend_sub_filter.effect",
+    "plugins/obs-filters/data/mask_alpha_filter.effect",
+    "plugins/obs-filters/data/mask_color_filter.effect",
+];
+
 #[test]
 fn every_effect_shader_matches_c() {
     let shaders = effects::shaders();
+    let mut renamed = Vec::new();
     for shader in shaders {
-        assert_eq!(
-            check(&shader.text, shader.stage),
-            Ok(Case::Translated),
-            "{}",
-            shader.name
-        );
+        let case = check(&shader.text, shader.stage);
+        let names = Fixes {
+            names: true,
+            ..Fixes::default()
+        };
+        if case == Ok(Case::Fixed(names)) {
+            renamed.push(shader.name.as_str());
+            continue;
+        }
+        assert_eq!(case, Ok(Case::Translated), "{}", shader.name);
     }
+    let expected = RENAMED_BY_THE_C
+        .iter()
+        .flat_map(|file| [format!("{file}#0"), format!("{file}#1")])
+        .collect::<Vec<_>>();
+    assert_eq!(renamed, expected);
     let count = |stage| shaders.iter().filter(|s| s.stage == stage).count();
     // Each pass has both. Fewer than this means that files were not found.
     assert_eq!(count(Stage::Vertex), count(Stage::Pixel));
@@ -521,7 +653,7 @@ fn fixed_shaders_match_c() {
         for stage in STAGES {
             let case = check(&c_string(text), stage).unwrap_or_else(|error| panic!("{error}"));
             assert!(
-                matches!(case, Case::Translated | Case::Refused),
+                matches!(case, Case::Translated | Case::Refused | Case::Fixed(_)),
                 "{case:?}: {text}"
             );
         }

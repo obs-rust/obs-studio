@@ -27,6 +27,7 @@ type Use = unsafe extern "C" fn(c_uint);
 type Attach = unsafe extern "C" fn(c_uint, c_uint);
 type GetIv = unsafe extern "C" fn(c_uint, c_uint, *mut c_int);
 type GetLog = unsafe extern "C" fn(c_uint, c_int, *mut c_int, *mut c_char);
+type GetAttribLocation = unsafe extern "C" fn(c_uint, *const c_char) -> c_int;
 
 const COMPILE_STATUS: c_uint = 0x8B81;
 const LINK_STATUS: c_uint = 0x8B82;
@@ -46,6 +47,7 @@ struct Gl {
     link_program: Use,
     get_program_iv: GetIv,
     get_program_log: GetLog,
+    get_attrib_location: GetAttribLocation,
     delete_program: Use,
 }
 
@@ -134,6 +136,7 @@ impl Gl {
                 link_program: function!(c"glLinkProgram", Use),
                 get_program_iv: function!(c"glGetProgramiv", GetIv),
                 get_program_log: function!(c"glGetProgramInfoLog", GetLog),
+                get_attrib_location: function!(c"glGetAttribLocation", GetAttribLocation),
                 delete_program: function!(c"glDeleteProgram", Use),
                 _egl: egl,
             })
@@ -183,7 +186,9 @@ impl Gl {
         Ok(shader)
     }
 
-    fn link(&self, vertex: c_uint, pixel: c_uint) -> Result<(), String> {
+    /// Links both shaders. Each of `attributes` must be an active input of
+    /// the program, as `gl_shader_init()` looks them up by name.
+    fn link(&self, vertex: c_uint, pixel: c_uint, attributes: &[String]) -> Result<(), String> {
         // SAFETY: the context is current, and both shaders are compiled.
         let program = unsafe {
             let program = (self.create_program)();
@@ -197,10 +202,41 @@ impl Gl {
             LINK_STATUS,
             self.get_program_iv,
             self.get_program_log,
-        );
+        )
+        .and_then(|()| {
+            let missing = attributes
+                .iter()
+                .filter(|name| {
+                    let name = CString::new(name.as_str()).unwrap();
+                    // SAFETY: a linked program and a NUL-terminated name.
+                    let location = unsafe { (self.get_attrib_location)(program, name.as_ptr()) };
+                    location < 0
+                })
+                .collect::<Vec<_>>();
+            if missing.is_empty() {
+                Ok(())
+            } else {
+                Err(format!("no attribute {missing:?}"))
+            }
+        });
         // SAFETY: the program is not used again.
         unsafe { (self.delete_program)(program) };
         result
+    }
+
+    /// Translates both shaders of a pass, then compiles and links them.
+    fn pass(&self, vertex: &CStr, pixel: &CStr) -> Result<(), String> {
+        let vertex = rust_translate(vertex, Stage::Vertex).map_err(|e| format!("{e:?}"))?;
+        let pixel = rust_translate(pixel, Stage::Pixel).map_err(|e| format!("{e:?}"))?;
+        let inputs = vertex
+            .attributes
+            .iter()
+            .filter(|(_, _, input)| *input)
+            .map(|(name, _, _)| name.clone())
+            .collect::<Vec<_>>();
+        let v = self.compile(Stage::Vertex, &vertex.glsl)?;
+        let p = self.compile(Stage::Pixel, &pixel.glsl)?;
+        self.link(v, p, &inputs)
     }
 }
 
@@ -250,23 +286,69 @@ fn check_effects(gl: &Gl) {
             panic!("{}: a pass without a pixel shader", pass[0].name);
         };
         assert_eq!((vertex.stage, pixel.stage), (Stage::Vertex, Stage::Pixel));
-        let glsl = pass
-            .iter()
-            .map(|shader| rust_translate(&shader.text, shader.stage).unwrap().glsl)
-            .collect::<Vec<_>>();
         // Many passes share both shaders.
-        if !passes.insert(glsl.clone()) {
+        if !passes.insert((vertex.text.clone(), pixel.text.clone())) {
             continue;
         }
-        let result = gl
-            .compile(Stage::Vertex, &glsl[0])
-            .and_then(|v| Ok((v, gl.compile(Stage::Pixel, &glsl[1])?)))
-            .and_then(|(v, p)| gl.link(v, p));
-        if let Err(error) = result {
+        if let Err(error) = gl.pass(&vertex.text, &pixel.text) {
             failures.push(format!("{}: {error}", pixel.name));
         }
     }
     println!("{} passes on {}", passes.len(), gl.renderer);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Valid effect shaders that the C translates wrongly (#7835). The port
+/// differs from the C there on purpose (`src/shader_parser.rs`).
+const FIXED: &[(&str, &str, &str)] = &[
+    (
+        "an attribute name that starts with another one's",
+        "struct V { float4 pos : POSITION; float2 uv : TEXCOORD0; float2 uv2 : TEXCOORD1; };\n\
+         V main(V v) { return v; }",
+        "struct V { float4 pos : POSITION; float2 uv : TEXCOORD0; float2 uv2 : TEXCOORD1; };\n\
+         float4 main(V v) : TARGET { return float4(v.uv, v.uv2); }",
+    ),
+    (
+        "the same, declared the other way round",
+        "struct V { float4 pos : POSITION; float2 uv2 : TEXCOORD1; float2 uv : TEXCOORD0; };\n\
+         V main(V v) { return v; }",
+        "struct V { float4 pos : POSITION; float2 uv2 : TEXCOORD1; float2 uv : TEXCOORD0; };\n\
+         float4 main(V v) : TARGET { return float4(v.uv, v.uv2); }",
+    ),
+    (
+        "an array parameter",
+        "struct V { float4 pos : POSITION; float2 uv : TEXCOORD0; };\n\
+         V main(V v) { return v; }",
+        "uniform float weights[4];\n\
+         struct V { float4 pos : POSITION; float2 uv : TEXCOORD0; };\n\
+         float4 main(V v) : TARGET { return float4(v.uv, weights[1], weights[3]); }",
+    ),
+    (
+        "plain parameters of main",
+        "struct V { float4 pos : POSITION; float2 uv : TEXCOORD0; };\n\
+         V main(float4 pos : POSITION, float2 uv : TEXCOORD0)\n\
+         { V v; v.pos = pos; v.uv = uv; return v; }",
+        "float4 main(float4 pos : POSITION, float2 uv : TEXCOORD0) : TARGET\n\
+         { return float4(uv, pos.xy); }",
+    ),
+];
+
+#[test]
+fn fixed_shaders_compile_and_link() {
+    with_mesa("fixed_shaders_compile_and_link", check_fixed);
+}
+
+fn check_fixed(gl: &Gl) {
+    let failures = FIXED
+        .iter()
+        .filter_map(|(what, vertex, pixel)| {
+            let vertex = CString::new(*vertex).unwrap();
+            let pixel = CString::new(*pixel).unwrap();
+            gl.pass(&vertex, &pixel)
+                .err()
+                .map(|e| format!("{what}: {e}"))
+        })
+        .collect::<Vec<_>>();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
