@@ -175,7 +175,7 @@ impl Model {
         std::mem::take(&mut self.s.borrow_mut().events)
     }
     #[track_caller]
-    fn held(&self, what: &str) {
+    fn in_mutex(&self, what: &str) {
         assert!(self.s.borrow().locked, "{what} without async_mutex");
     }
     #[track_caller]
@@ -215,125 +215,156 @@ impl Model {
     }
 }
 
-impl Host for Model {
-    type Source = ();
-    type Frame = u32;
-    fn lock(&self, (): ()) {
-        assert!(!self.s.borrow().locked, "locked twice");
-        self.s.borrow_mut().locked = true;
-        self.push(Lock);
+/// `async_mutex`, held. The guard of a lock unlocks it when it is dropped;
+/// the one of a test that starts inside the mutex does not.
+struct Locked<'a> {
+    model: &'a Model,
+    unlock: bool,
+}
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        if self.unlock && !std::thread::panicking() {
+            self.model.unlock();
+        }
     }
-    fn unlock(&self, (): ()) {
-        self.held("unlock");
+}
+
+impl Model {
+    fn unlock(&self) {
+        self.in_mutex("unlock");
         self.s.borrow_mut().locked = false;
         self.push(Unlock);
     }
-    fn queued(&self, (): ()) -> usize {
-        self.held("async_frames.num");
+    /// Inside the mutex, for a step that runs there.
+    #[allow(dead_code, reason = "not every model starts inside the mutex")]
+    fn held(&self) -> Locked<'_> {
+        Locked {
+            model: self,
+            unlock: false,
+        }
+    }
+}
+
+impl Host for Model {
+    type Source = ();
+    type Frame = u32;
+    type Guard<'a> = Locked<'a>;
+    fn lock(&self, (): ()) -> Locked<'_> {
+        assert!(!self.s.borrow().locked, "locked twice");
+        self.s.borrow_mut().locked = true;
+        self.push(Lock);
+        Locked {
+            model: self,
+            unlock: true,
+        }
+    }
+    fn queued(&self, _: &Locked<'_>) -> usize {
+        self.in_mutex("async_frames.num");
         self.push(Queued);
         self.s.borrow().queue.len()
     }
     fn count_received(&self, (): (), refused: bool) {
-        self.held("the queue counters");
+        self.in_mutex("the queue counters");
         self.s.borrow_mut().received.push(refused);
     }
-    fn cache_width(&self, (): ()) -> u32 {
-        self.held("async_cache_width");
+    fn cache_width(&self, _: &Locked<'_>) -> u32 {
+        self.in_mutex("async_cache_width");
         self.push(CacheWidth);
         self.key().width
     }
-    fn cache_height(&self, (): ()) -> u32 {
-        self.held("async_cache_height");
+    fn cache_height(&self, _: &Locked<'_>) -> u32 {
+        self.in_mutex("async_cache_height");
         self.push(CacheHeight);
         self.key().height
     }
-    fn cache_format(&self, (): ()) -> i32 {
-        self.held("async_cache_format");
+    fn cache_format(&self, _: &Locked<'_>) -> i32 {
+        self.in_mutex("async_cache_format");
         self.push(CacheFormat);
         self.key().format
     }
-    fn cache_full_range(&self, (): ()) -> bool {
-        self.held("async_cache_full_range");
+    fn cache_full_range(&self, _: &Locked<'_>) -> bool {
+        self.in_mutex("async_cache_full_range");
         self.push(CacheFullRange);
         self.key().full_range
     }
-    fn cache_trc(&self, (): ()) -> u8 {
-        self.held("async_cache_trc");
+    fn cache_trc(&self, _: &Locked<'_>) -> u8 {
+        self.in_mutex("async_cache_trc");
         self.push(CacheTrc);
         self.key().trc
     }
-    fn set_cache_width(&self, (): (), width: u32) {
-        self.held("async_cache_width");
+    fn set_cache_width(&self, _: &Locked<'_>, width: u32) {
+        self.in_mutex("async_cache_width");
         self.push(SetCacheWidth(width));
         self.s.borrow_mut().key.width = width;
     }
-    fn set_cache_height(&self, (): (), height: u32) {
-        self.held("async_cache_height");
+    fn set_cache_height(&self, _: &Locked<'_>, height: u32) {
+        self.in_mutex("async_cache_height");
         self.push(SetCacheHeight(height));
         self.s.borrow_mut().key.height = height;
     }
-    fn set_cache_format(&self, (): (), format: i32) {
-        self.held("async_cache_format");
+    fn set_cache_format(&self, _: &Locked<'_>, format: i32) {
+        self.in_mutex("async_cache_format");
         self.push(SetCacheFormat(format));
         self.s.borrow_mut().key.format = format;
     }
-    fn set_cache_full_range(&self, (): (), full_range: bool) {
-        self.held("async_cache_full_range");
+    fn set_cache_full_range(&self, _: &Locked<'_>, full_range: bool) {
+        self.in_mutex("async_cache_full_range");
         self.push(SetCacheFullRange(full_range));
         self.s.borrow_mut().key.full_range = full_range;
     }
-    fn set_cache_trc(&self, (): (), trc: u8) {
-        self.held("async_cache_trc");
+    fn set_cache_trc(&self, _: &Locked<'_>, trc: u8) {
+        self.in_mutex("async_cache_trc");
         self.push(SetCacheTrc(trc));
         self.s.borrow_mut().key.trc = trc;
     }
     fn width(&self, frame: u32) -> u32 {
-        self.held("a frame's width");
+        self.in_mutex("a frame's width");
         self.push(Width(frame));
         self.live(frame).width
     }
     fn height(&self, frame: u32) -> u32 {
-        self.held("a frame's height");
+        self.in_mutex("a frame's height");
         self.push(Height(frame));
         self.live(frame).height
     }
     fn format(&self, frame: u32) -> i32 {
-        self.held("a frame's format");
+        self.in_mutex("a frame's format");
         self.push(Format(frame));
         self.live(frame).format
     }
     fn full_range(&self, frame: u32) -> bool {
-        self.held("a frame's full_range");
+        self.in_mutex("a frame's full_range");
         self.push(FullRange(frame));
         self.live(frame).full_range
     }
     fn trc(&self, frame: u32) -> u8 {
-        self.held("a frame's trc");
+        self.in_mutex("a frame's trc");
         self.push(Trc(frame));
         self.live(frame).trc
     }
     fn set_format(&self, frame: u32, format: i32) {
-        self.held("a frame's format");
+        self.in_mutex("a frame's format");
         self.push(SetFormat(frame, format));
         self.frame_mut(frame, |f| f.format = format);
     }
     fn clear_prev_frame(&self, frame: u32) {
-        self.held("a frame's prev_frame");
+        self.in_mutex("a frame's prev_frame");
         self.push(ClearPrevFrame(frame));
         self.frame_mut(frame, |f| f.prev_frame = false);
     }
     fn set_refs(&self, frame: u32, refs: c_long) {
-        self.held("a frame's refs");
+        self.in_mutex("a frame's refs");
         self.push(SetRefs(frame, refs));
         self.frame_mut(frame, |f| f.refs = refs);
     }
     fn add_ref(&self, frame: u32) {
-        self.held("a frame's refs");
+        self.in_mutex("a frame's refs");
         self.push(AddRef(frame));
         self.frame_mut(frame, |f| f.refs += 1);
     }
     fn drop_ref(&self, frame: u32) -> c_long {
-        self.held("a frame's refs");
+        self.in_mutex("a frame's refs");
         self.push(DropRef(frame));
         let mut left = 0;
         self.frame_mut(frame, |f| {
@@ -342,44 +373,44 @@ impl Host for Model {
         });
         left
     }
-    fn cache_len(&self, (): ()) -> usize {
-        self.held("async_cache.num");
+    fn cache_len(&self, _: &Locked<'_>) -> usize {
+        self.in_mutex("async_cache.num");
         self.push(CacheLen);
         self.s.borrow().cache.len()
     }
-    fn entry_frame(&self, (): (), index: usize) -> u32 {
-        self.held("an entry's frame");
+    fn entry_frame(&self, _: &Locked<'_>, index: usize) -> Option<u32> {
+        self.in_mutex("an entry's frame");
         self.push(EntryFrame(index));
-        self.entry(index).frame
+        Some(self.entry(index).frame)
     }
-    fn entry_used(&self, (): (), index: usize) -> bool {
-        self.held("an entry's used");
+    fn entry_used(&self, _: &Locked<'_>, index: usize) -> bool {
+        self.in_mutex("an entry's used");
         self.push(EntryUsed(index));
         self.entry(index).used
     }
-    fn set_entry_used(&self, (): (), index: usize, used: bool) {
-        self.held("an entry's used");
+    fn set_entry_used(&self, _: &Locked<'_>, index: usize, used: bool) {
+        self.in_mutex("an entry's used");
         self.push(SetEntryUsed(index, used));
         self.entry_mut(index, |e| e.used = used);
     }
-    fn entry_unused_count(&self, (): (), index: usize) -> c_long {
-        self.held("an entry's unused_count");
+    fn entry_unused_count(&self, _: &Locked<'_>, index: usize) -> c_long {
+        self.in_mutex("an entry's unused_count");
         self.push(EntryCount(index));
         self.entry(index).count
     }
-    fn set_entry_unused_count(&self, (): (), index: usize, count: c_long) {
-        self.held("an entry's unused_count");
+    fn set_entry_unused_count(&self, _: &Locked<'_>, index: usize, count: c_long) {
+        self.in_mutex("an entry's unused_count");
         self.push(SetEntryCount(index, count));
         self.entry_mut(index, |e| e.count = count);
     }
-    fn erase_entry(&self, (): (), index: usize) {
-        self.held("da_erase(async_cache)");
+    fn erase_entry(&self, _: &Locked<'_>, index: usize) {
+        self.in_mutex("da_erase(async_cache)");
         self.push(Erase(index));
         let _ = self.entry(index);
         self.s.borrow_mut().cache.remove(index);
     }
-    fn push_entry(&self, (): (), frame: u32) {
-        self.held("da_push_back(async_cache)");
+    fn push_entry(&self, _: &Locked<'_>, frame: u32) {
+        self.in_mutex("da_push_back(async_cache)");
         self.push(Push(frame));
         self.s.borrow_mut().cache.push(Entry {
             frame,
@@ -387,28 +418,28 @@ impl Host for Model {
             count: 0,
         });
     }
-    fn clear_cache(&self, (): ()) {
-        self.held("da_resize(async_cache)");
+    fn clear_cache(&self, _: &Locked<'_>) {
+        self.in_mutex("da_resize(async_cache)");
         self.push(ClearCache);
         self.s.borrow_mut().cache.clear();
     }
-    fn clear_queue(&self, (): ()) {
-        self.held("da_resize(async_frames)");
+    fn clear_queue(&self, _: &Locked<'_>) {
+        self.in_mutex("da_resize(async_frames)");
         self.push(ClearQueue);
         self.s.borrow_mut().queue.clear();
     }
-    fn clear_cur_async_frame(&self, (): ()) {
-        self.held("cur_async_frame");
+    fn clear_cur_async_frame(&self, _: &Locked<'_>) {
+        self.in_mutex("cur_async_frame");
         self.push(ClearCur);
         self.s.borrow_mut().cur = None;
     }
-    fn clear_prev_async_frame(&self, (): ()) {
-        self.held("prev_async_frame");
+    fn clear_prev_async_frame(&self, _: &Locked<'_>) {
+        self.in_mutex("prev_async_frame");
         self.push(ClearPrev);
         self.s.borrow_mut().prev = None;
     }
-    fn create(&self, format: i32, width: u32, height: u32) -> u32 {
-        self.held("obs_source_frame_create()");
+    fn create(&self, format: i32, width: u32, height: u32) -> Option<u32> {
+        self.in_mutex("obs_source_frame_create()");
         self.push(Create(format, width, height));
         let mut s = self.s.borrow_mut();
         let id = s.next_id;
@@ -417,10 +448,10 @@ impl Host for Model {
         let mut made = frame(format, width, height);
         made.refs = 0;
         s.frames.insert(id, made);
-        id
+        Some(id)
     }
     fn destroy(&self, frame: u32) {
-        self.held("obs_source_frame_destroy()");
+        self.in_mutex("obs_source_frame_destroy()");
         self.push(Destroy(frame));
         self.frame_mut(frame, |f| f.destroyed = true);
     }
@@ -837,7 +868,7 @@ fn free_async_cache_reads_the_count_before_each_entry() {
             s.locked = true;
         });
 
-    free_async_cache(&m, ());
+    free_async_cache(&m, &m.held());
 
     assert_eq!(
         m.events(),
@@ -868,7 +899,7 @@ fn free_async_cache_on_an_empty_cache() {
         s.prev = Some(INPUT);
         s.locked = true;
     });
-    free_async_cache(&m, ());
+    free_async_cache(&m, &m.held());
     assert_eq!(
         m.events(),
         [CacheLen, ClearCache, ClearQueue, ClearCur, ClearPrev]
@@ -884,7 +915,7 @@ fn clean_cache_reads_the_count_once() {
         .entries(&[(1, false, 4), (2, false, 4)])
         .with(|s| s.locked = true);
 
-    clean_cache(&m, ());
+    clean_cache(&m, &m.held());
 
     assert_eq!(
         m.events(),
@@ -910,7 +941,7 @@ fn clean_cache_reads_the_count_once() {
 #[test]
 fn clean_cache_on_an_empty_cache() {
     let m = Model::new(BGRA_KEY, frame(vf::BGRA, 2, 2)).with(|s| s.locked = true);
-    clean_cache(&m, ());
+    clean_cache(&m, &m.held());
     assert_eq!(m.events(), [CacheLen]);
 }
 

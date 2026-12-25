@@ -8,6 +8,7 @@
 //! stand-ins: the log of every call, every byte of the source and the
 //! cached frames' reference counts.
 use core::ffi::{CStr, c_char, c_void};
+use obs_source::ffi::async_frames::{AsyncFrames, Source};
 use obs_source::ffi::source_destroy_defer::obs_source_destroy_defer;
 use obs_source::source_destroy_defer::{
     MAX_AUDIO_CHANNELS, MAX_AV_PLANES, OBS_SOURCE_TYPE_TRANSITION, SourceDestroyDefer,
@@ -79,8 +80,6 @@ unsafe extern "C" {
     fn obs_source_destroy_defer_unregister_push_to_mute(source: *mut c_void);
     fn obs_source_destroy_defer_unregister_mute_pair(source: *mut c_void);
     fn obs_source_destroy_defer_unregister_monitor_pair(source: *mut c_void);
-    fn obs_source_destroy_defer_async_cache_num(source: *const c_void) -> usize;
-    fn obs_source_destroy_defer_decref_cached_frame(source: *mut c_void, index: usize);
     fn obs_source_destroy_defer_enter_graphics();
     fn obs_source_destroy_defer_has_async_texrender(source: *const c_void) -> bool;
     fn obs_source_destroy_defer_destroy_async_texrender(source: *mut c_void);
@@ -104,8 +103,6 @@ unsafe extern "C" {
     fn obs_source_destroy_defer_free_audio_actions(source: *mut c_void);
     fn obs_source_destroy_defer_free_audio_cb_list(source: *mut c_void);
     fn obs_source_destroy_defer_free_caption_cb_list(source: *mut c_void);
-    fn obs_source_destroy_defer_free_async_cache(source: *mut c_void);
-    fn obs_source_destroy_defer_free_async_frames(source: *mut c_void);
     fn obs_source_destroy_defer_free_filters(source: *mut c_void);
     fn obs_source_destroy_defer_free_media_actions(source: *mut c_void);
     fn obs_source_destroy_defer_destroy_filter_mutex(source: *mut c_void);
@@ -447,6 +444,14 @@ struct Host {
     source: *mut c_void,
 }
 
+/// The source's async frames, as the export reaches them (#7690).
+///
+/// # Safety
+/// `source` is the oracle's live source, on this thread only.
+unsafe fn held(source: *mut c_void) -> AsyncFrames {
+    unsafe { AsyncFrames::held(Source::new(source).unwrap()) }
+}
+
 // SAFETY (every adapter call below): the oracle's live fixture.
 impl SourceDestroyDefer for Host {
     fn context_wait(&mut self) {
@@ -483,10 +488,12 @@ impl SourceDestroyDefer for Host {
         unsafe { obs_source_destroy_defer_unregister_monitor_pair(self.source) }
     }
     fn async_cache_num(&mut self) -> usize {
-        unsafe { obs_source_destroy_defer_async_cache_num(self.source) }
+        unsafe { held(self.source) }.cached()
     }
     fn decref_cached_frame(&mut self, index: usize) {
-        unsafe { obs_source_destroy_defer_decref_cached_frame(self.source, index) }
+        let frame = unsafe { held(self.source) }.entry_frame(index).unwrap();
+        // SAFETY: the entry's reference, dropped once.
+        unsafe { frame.release() };
     }
     fn enter_graphics(&mut self) {
         unsafe { obs_source_destroy_defer_enter_graphics() }
@@ -558,10 +565,10 @@ impl SourceDestroyDefer for Host {
         unsafe { obs_source_destroy_defer_free_caption_cb_list(self.source) }
     }
     fn free_async_cache(&mut self) {
-        unsafe { obs_source_destroy_defer_free_async_cache(self.source) }
+        unsafe { held(self.source) }.free_cache_array();
     }
     fn free_async_frames(&mut self) {
-        unsafe { obs_source_destroy_defer_free_async_frames(self.source) }
+        unsafe { held(self.source) }.free_queue_array();
     }
     fn free_filters(&mut self) {
         unsafe { obs_source_destroy_defer_free_filters(self.source) }

@@ -2278,16 +2278,29 @@ extern bool obs_source_frame_wrappers_destroying(obs_source_t *source);
 extern void obs_source_frame_wrappers_output(obs_source_t *source, const struct obs_source_frame *frame);
 extern void obs_source_frame_wrappers_preload(obs_source_t *source, const struct obs_source_frame *frame);
 extern void obs_source_frame_wrappers_set(obs_source_t *source, const struct obs_source_frame *frame);
-/* Async frame adapters for the Rust obs_source_get_frame() and
- * obs_source_release_frame() (obs-source-get-release-frame-fields.c.h).
- * Non-NULL only. */
-extern void obs_source_async_frame_lock(obs_source_t *source);
-extern void obs_source_async_frame_unlock(obs_source_t *source);
-extern struct obs_source_frame *obs_source_async_frame_take_current(obs_source_t *source);
-extern void obs_source_async_frame_addref(struct obs_source_frame *frame);
-extern bool obs_source_async_frame_release_ref(struct obs_source_frame *frame);
-extern void obs_source_async_frame_destroy(struct obs_source_frame *frame);
-extern void obs_source_async_frame_return(obs_source_t *source, struct obs_source_frame *frame);
+/* The fields of a source's async frame queue and cache, by address, for their
+ * Rust owner (obs-source, ffi/async_frames.rs, #7690; mirrored there). All
+ * of them are guarded by async_mutex. */
+struct obs_source_async_frames_fields {
+	struct darray *frames; /* of struct obs_source_frame * */
+	struct darray *cache;  /* of struct async_frame */
+	struct obs_source_frame **cur;
+	struct obs_source_frame **prev;
+	enum video_format *cache_format;
+	bool *cache_full_range;
+	uint8_t *cache_trc;
+	uint32_t *cache_width;
+	uint32_t *cache_height;
+};
+
+/* obs-source-async-frames-fields.c.h: called by the Rust owner only. */
+extern void obs_source_async_frames_fields(obs_source_t *source, struct obs_source_async_frames_fields *out);
+extern void obs_source_async_frames_lock(obs_source_t *source, struct obs_source_async_frames_fields *out);
+extern void obs_source_async_frames_unlock(obs_source_t *source);
+extern struct obs_source_frame *obs_source_async_frames_create(int format, uint32_t width, uint32_t height);
+extern void obs_source_async_frames_destroy(struct obs_source_frame *frame);
+extern void obs_source_async_frames_free_array(struct darray *array);
+extern void obs_source_async_frames_copy(struct obs_source_frame *dst, const struct obs_source_frame *src);
 
 extern void set_deinterlace_texture_size(obs_source_t *source);
 extern void deinterlace_process_last_frame(obs_source_t *source, uint64_t sys_time);

@@ -54,25 +54,56 @@ impl Model {
     }
 }
 
-impl Host for Model {
-    type Source = ();
-    type Frame = usize;
-    fn null_source(&self, func: &'static core::ffi::CStr) {
-        self.0.borrow_mut().events.push(Event::NullSource(func));
+/// `async_mutex`, held. The guard of a lock unlocks it when it is dropped;
+/// the one of a test that starts inside the mutex does not.
+struct Locked<'a> {
+    model: &'a Model,
+    unlock: bool,
+}
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        if self.unlock && !std::thread::panicking() {
+            self.model.unlock();
+        }
     }
-    fn lock(&self, (): ()) {
-        let mut s = self.0.borrow_mut();
-        assert!(!s.locked, "locks once");
-        s.locked = true;
-        s.events.push(Event::Lock);
-    }
-    fn unlock(&self, (): ()) {
+}
+
+impl Model {
+    fn unlock(&self) {
         let mut s = self.0.borrow_mut();
         assert!(s.locked);
         s.locked = false;
         s.events.push(Event::Unlock);
     }
-    fn take_current(&self, (): ()) -> Option<usize> {
+    /// Inside the mutex, for a step that runs there.
+    #[allow(dead_code, reason = "not every model starts inside the mutex")]
+    fn held(&self) -> Locked<'_> {
+        Locked {
+            model: self,
+            unlock: false,
+        }
+    }
+}
+
+impl Host for Model {
+    type Source = ();
+    type Frame = usize;
+    type Guard<'a> = Locked<'a>;
+    fn null_source(&self, func: &'static core::ffi::CStr) {
+        self.0.borrow_mut().events.push(Event::NullSource(func));
+    }
+    fn lock(&self, (): ()) -> Locked<'_> {
+        let mut s = self.0.borrow_mut();
+        assert!(!s.locked, "locks once");
+        s.locked = true;
+        s.events.push(Event::Lock);
+        Locked {
+            model: self,
+            unlock: true,
+        }
+    }
+    fn take_current(&self, _: &Locked<'_>) -> Option<usize> {
         let mut s = self.0.borrow_mut();
         assert!(s.locked, "cur_async_frame is read under async_mutex");
         s.events.push(Event::Take);
@@ -97,7 +128,7 @@ impl Host for Model {
         assert!(!s.frames[frame].destroyed);
         s.frames[frame].destroyed = true;
     }
-    fn return_to_cache(&self, (): (), frame: usize) {
+    fn return_to_cache(&self, _: &Locked<'_>, frame: usize) {
         let mut s = self.0.borrow_mut();
         assert!(s.locked);
         s.events.push(Event::Return(frame));

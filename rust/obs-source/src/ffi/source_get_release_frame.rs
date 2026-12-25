@@ -1,28 +1,24 @@
 //! C ABI for `libobs/obs-source-get-release-frame.c.h`:
 //! `obs_source_get_frame()` and `obs_source_release_frame()` (`EXPORT` in
-//! `obs.h`, `rust-exports.d`).
+//! `obs.h`, `rust-exports.d`), and `remove_async_frame()`, declared in
+//! `obs-internal.h` without `EXPORT` (`rust-hidden.d`).
 //!
-//! Runs the safe core ([`crate::get_release_frame`]) over the C-owned
-//! source and frame: `async_mutex`, `cur_async_frame`, the frame's `refs`,
-//! `obs_source_frame_destroy()` and `remove_async_frame()` are reached
-//! through the adapters in `obs-source-get-release-frame-fields.c.h`, each
-//! the line of the C it stands for, so the atomics and the mutex stay the
-//! C's own. A NULL source logs the `obs_source_valid()` line.
+//! Runs the safe core ([`crate::get_release_frame`]) over
+//! [`super::async_frames`], the owner of `cur_async_frame`, the cache and
+//! `async_mutex`. The frame crosses as a [`HeldFrame`]: taken out by
+//! `obs_source_get_frame()`, given back by `obs_source_release_frame()`. A
+//! NULL source logs the `obs_source_valid()` line.
 //!
 //! No intentional differences from C.
 
 use core::ffi::{CStr, c_char, c_int, c_void};
+use core::ptr::null_mut;
 
+use super::async_frames::{AsyncFrames, Frame, HeldFrame, Source};
+use crate::async_tick::Slot;
 use crate::get_release_frame::{self, Host};
 
 unsafe extern "C" {
-    fn obs_source_async_frame_lock(source: *mut c_void);
-    fn obs_source_async_frame_unlock(source: *mut c_void);
-    fn obs_source_async_frame_take_current(source: *mut c_void) -> *mut c_void;
-    fn obs_source_async_frame_addref(frame: *mut c_void);
-    fn obs_source_async_frame_release_ref(frame: *mut c_void) -> bool;
-    fn obs_source_async_frame_destroy(frame: *mut c_void);
-    fn obs_source_async_frame_return(source: *mut c_void, frame: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
@@ -30,11 +26,13 @@ unsafe extern "C" {
 const LOG_DEBUG: c_int = 400;
 
 /// The live libobs objects the caller hands over.
-struct Libobs;
+#[derive(Debug, Clone, Copy)]
+pub struct Libobs;
 
 impl Host for Libobs {
-    type Source = *mut c_void;
-    type Frame = *mut c_void;
+    type Source = Source;
+    type Frame = Frame;
+    type Guard<'a> = AsyncFrames;
     fn null_source(&self, func: &'static CStr) {
         // SAFETY: static strings match the two %s arguments of the format.
         unsafe {
@@ -46,35 +44,30 @@ impl Host for Libobs {
             );
         }
     }
-    fn lock(&self, source: *mut c_void) {
-        // SAFETY: a live, non-null source.
-        unsafe { obs_source_async_frame_lock(source) }
+    fn lock(&self, source: Source) -> AsyncFrames {
+        AsyncFrames::lock(source)
     }
-    fn unlock(&self, source: *mut c_void) {
-        // SAFETY: a live source whose async_mutex this call locked.
-        unsafe { obs_source_async_frame_unlock(source) }
+    fn take_current(&self, frames: &AsyncFrames) -> Option<Frame> {
+        let current = frames.frame(Slot::Cur);
+        frames.set_frame(Slot::Cur, None);
+        current
     }
-    fn take_current(&self, source: *mut c_void) -> Option<*mut c_void> {
-        // SAFETY: a live source with its async_mutex held.
-        let frame = unsafe { obs_source_async_frame_take_current(source) };
-        (!frame.is_null()).then_some(frame)
+    fn addref(&self, frame: Frame) {
+        frame.add_ref();
     }
-    fn addref(&self, frame: *mut c_void) {
-        // SAFETY: the non-null frame the source held, under its mutex.
-        unsafe { obs_source_async_frame_addref(frame) }
+    fn release_ref(&self, frame: Frame) -> bool {
+        // SAFETY: `Host::release_ref`: the reference the caller of
+        // `obs_source_release_frame()` gives back (or a dropped `HeldFrame`).
+        unsafe { frame.drop_ref() == 0 }
     }
-    fn release_ref(&self, frame: *mut c_void) -> bool {
-        // SAFETY: the caller's live, non-null frame.
-        unsafe { obs_source_async_frame_release_ref(frame) }
+    fn destroy(&self, frame: Frame) {
+        // SAFETY: `Host::destroy`: `release_ref()` left 0, so the cache let
+        // go of the frame before; or a frame without a source, which the
+        // caller of `obs_source_release_frame()` gives up.
+        unsafe { frame.destroy() }
     }
-    fn destroy(&self, frame: *mut c_void) {
-        // SAFETY: the caller's live, non-null frame, given up here.
-        unsafe { obs_source_async_frame_destroy(frame) }
-    }
-    fn return_to_cache(&self, source: *mut c_void, frame: *mut c_void) {
-        // SAFETY: a live source with its async_mutex held and the caller's
-        // live frame.
-        unsafe { obs_source_async_frame_return(source, frame) }
+    fn return_to_cache(&self, frames: &AsyncFrames, frame: Frame) {
+        frames.recycle(frame);
     }
 }
 
@@ -84,8 +77,14 @@ impl Host for Libobs {
 /// `source` is NULL or a live source.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_source_get_frame(source: *mut c_void) -> *mut c_void {
-    get_release_frame::get_frame(&Libobs, (!source.is_null()).then_some(source))
-        .unwrap_or(core::ptr::null_mut())
+    // SAFETY: NULL or the caller's live source.
+    match unsafe { Source::new(source) } {
+        Some(source) => HeldFrame::take(source).map_or(null_mut(), HeldFrame::into_raw),
+        None => {
+            Libobs.null_source(c"obs_source_get_frame");
+            null_mut()
+        }
+    }
 }
 
 /// `obs_source_release_frame(source, frame)`.
@@ -95,9 +94,29 @@ pub unsafe extern "C" fn obs_source_get_frame(source: *mut c_void) -> *mut c_voi
 /// caller holds a reference to (or owns, with a NULL source).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_source_release_frame(source: *mut c_void, frame: *mut c_void) {
-    get_release_frame::release_frame(
-        &Libobs,
-        (!source.is_null()).then_some(source),
-        (!frame.is_null()).then_some(frame),
-    );
+    // SAFETY: NULL or the caller's live source and frame.
+    let (source, frame) = unsafe { (Source::new(source), Frame::new(frame)) };
+    match (source, frame) {
+        // SAFETY: the caller gives up the reference it holds.
+        (Some(source), Some(frame)) => drop(unsafe { HeldFrame::from_raw(source, frame) }),
+        (source, frame) => get_release_frame::release_frame(&Libobs, source, frame),
+    }
+}
+
+/// `remove_async_frame(source, frame)`: the frame's cache entry is free
+/// again.
+///
+/// # Safety
+/// `source` is a live source whose `async_mutex` this thread holds; `frame`
+/// is NULL or a live frame.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn remove_async_frame(source: *mut c_void, frame: *mut c_void) {
+    // SAFETY: the caller's live source, whose mutex the caller holds, and
+    // NULL or its live frame. No cache entry holds NULL, so NULL is nothing
+    // to do.
+    unsafe {
+        if let (Some(source), Some(frame)) = (Source::new(source), Frame::new(frame)) {
+            AsyncFrames::held(source).recycle(frame);
+        }
+    }
 }

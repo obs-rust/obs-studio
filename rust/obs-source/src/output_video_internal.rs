@@ -42,6 +42,12 @@ pub trait Host {
     type Frame: Copy;
     /// A non-null frame of the source's async frame cache.
     type Cached: Copy;
+    /// `async_mutex`, held: the fields it guards are read and written
+    /// through it, and dropping it is
+    /// `pthread_mutex_unlock(&source->async_mutex)`.
+    type Guard<'a>
+    where
+        Self: 'a;
     /// `obs_source_valid(NULL, func)`: the `LOG_DEBUG` line.
     fn null_source(&self, func: &'static CStr);
     /// `pthread_mutex_lock(&source->audio_buf_mutex)`.
@@ -53,7 +59,7 @@ pub trait Host {
     /// `pthread_mutex_unlock(&source->audio_buf_mutex)`.
     fn unlock_audio_buf(&self, source: Self::Source);
     /// `pthread_mutex_lock(&source->async_mutex)`.
-    fn lock_async(&self, source: Self::Source);
+    fn lock_async(&self, source: Self::Source) -> Self::Guard<'_>;
     /// `os_atomic_set_bool(&source->async_active, active)`.
     fn set_async_active(&self, source: Self::Source, active: bool);
     /// `os_atomic_set_bool(&source->async_textures_stale, true)`.
@@ -62,19 +68,20 @@ pub trait Host {
     fn clear_last_frame_ts(&self, source: Self::Source);
     /// `free_async_cache(source)`.
     fn free_async_cache(&self, source: Self::Source);
-    /// `pthread_mutex_unlock(&source->async_mutex)`.
-    fn unlock_async(&self, source: Self::Source);
     /// `source_profiler_async_frame_received(source)`.
     fn frame_received(&self, source: Self::Source);
     /// `cache_video(source, frame)`: the cached copy with one reference
     /// added, or `None` when the queue overflowed.
     fn cache_video(&self, source: Self::Source, frame: Self::Frame) -> Option<Self::Cached>;
-    /// `os_atomic_dec_long(&cached->refs)`: the count left.
+    /// `os_atomic_dec_long(&cached->refs)`: the count left. The caller gives
+    /// up the reference `cache_video()` added; at 0 it only destroys the
+    /// frame.
     fn release_ref(&self, cached: Self::Cached) -> c_long;
-    /// `obs_source_frame_destroy(cached)`.
+    /// `obs_source_frame_destroy(cached)`. Nothing else refers to the frame,
+    /// and the caller does not use it afterwards.
     fn destroy_frame(&self, cached: Self::Cached);
     /// `da_push_back(source->async_frames, &cached)`.
-    fn push_frame(&self, source: Self::Source, cached: Self::Cached);
+    fn push_frame(&self, guard: &Self::Guard<'_>, cached: Self::Cached);
 }
 
 /// `obs_source_output_video_internal(source, frame)`.
@@ -96,13 +103,13 @@ pub fn output_video_internal<H: Host>(
     host.unlock_audio_buf(source);
 
     let Some(frame) = frame else {
-        host.lock_async(source);
+        let guard = host.lock_async(source);
         host.set_async_active(source, false);
         // Not drawn again until a new frame is rendered.
         host.mark_textures_stale(source);
         host.clear_last_frame_ts(source);
         host.free_async_cache(source);
-        host.unlock_async(source);
+        drop(guard);
         return;
     };
 
@@ -110,14 +117,14 @@ pub fn output_video_internal<H: Host>(
 
     let cached = host.cache_video(source, frame);
 
-    host.lock_async(source);
+    let guard = host.lock_async(source);
     if let Some(cached) = cached {
         if host.release_ref(cached) == 0 {
             host.destroy_frame(cached);
         } else {
-            host.push_frame(source, cached);
+            host.push_frame(&guard, cached);
             host.set_async_active(source, true);
         }
     }
-    host.unlock_async(source);
+    drop(guard);
 }

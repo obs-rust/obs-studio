@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "libobs/build/libobs.pch.h"
+#include "source_async_frames.h"
 
 enum {
 	OVI_LOCK = 1,
@@ -183,6 +184,22 @@ void oracle_obs_source_output_video_internal(obs_source_t *source, const struct 
 #pragma pop_macro("pthread_mutex_unlock")
 #pragma pop_macro("pthread_mutex_lock")
 
+/* The same recorders behind the Rust export's owner of the frames. It has no
+ * call for the reference it drops and for its push: the parity test leaves
+ * OVI_DEC and OVI_PUSH out and compares the queue and the references. */
+static const struct oracle_async_frames_hooks ovi_hooks = {
+	.lock = ovi_mutex_lock,
+	.unlock = ovi_mutex_unlock,
+	.destroy = ovi_frame_destroy,
+};
+
+/* Record the Rust export's calls on this thread, or stop. */
+void oracle_ovi_record(bool on);
+void oracle_ovi_record(bool on)
+{
+	oracle_async_frames_set_hooks(on ? &ovi_hooks : NULL);
+}
+
 /* The calls recorded since the last read, oldest first; returns the count
  * (more than max when some were dropped) and clears the log. Each event is
  * its kind, three pointers and four numbers. */
@@ -272,6 +289,16 @@ size_t oracle_ovi_queued(const struct obs_source *source, const void **frames, s
 	for (size_t i = 0; i < count && i < max; i++)
 		frames[i] = source->async_frames.array[i];
 	return count;
+}
+
+/* The references left on every frame made so far (up to max); returns how
+ * many. */
+size_t oracle_ovi_refs(int64_t *refs, size_t max);
+size_t oracle_ovi_refs(int64_t *refs, size_t max)
+{
+	for (size_t i = 0; i < ovi_made_count && i < max; i++)
+		refs[i] = (int64_t)os_atomic_load_long(&ovi_made[i]->refs);
+	return ovi_made_count;
 }
 
 /* The addresses the recorders see, for the roles: audio_buf_mutex,

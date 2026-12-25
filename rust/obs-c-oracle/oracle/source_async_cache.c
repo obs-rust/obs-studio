@@ -5,9 +5,8 @@
  * the ageing and the convert type it asks are the oracle's original C
  * (source_frame_copy.c, source_conversion_plan.c).
  *
- * The production adapters the Rust exports call
- * (libobs/obs-source-async-cache-fields.c.h) are compiled here under their
- * real names, the one definition of each in the test binaries. Both they
+ * The Rust exports reach the source through the owner of its async frames
+ * (#7690), whose production adapters are in source_async_frames.c. Both they
  * and the original go through the same stand-ins: async_mutex's lock and
  * unlock, obs_source_frame_create(), obs_source_frame_destroy() and
  * obs_source_frame_copy() log one event each, with this thread's hold of
@@ -23,6 +22,7 @@
 #include <stddef.h>
 #include <string.h>
 #include "libobs/build/libobs.pch.h"
+#include "source_async_frames.h"
 
 #define AC_FRAMES 64
 #define AC_MADE 48
@@ -234,8 +234,6 @@ void oracle_obs_source_conversion_plan_fill(int format, bool full_range, int trc
 #undef free_async_cache
 #undef cache_video
 
-#include "source-async-cache-fields.inc"
-
 #undef obs_source_frame_copy
 #undef obs_source_frame_destroy
 #undef obs_source_frame_create
@@ -243,6 +241,15 @@ void oracle_obs_source_conversion_plan_fill(int format, bool full_range, int trc
 #undef pthread_mutex_lock
 #pragma pop_macro("pthread_mutex_unlock")
 #pragma pop_macro("pthread_mutex_lock")
+
+/* The same stand-ins behind the Rust exports. */
+static const struct oracle_async_frames_hooks ac_hooks = {
+	.lock = ac_mutex_lock,
+	.unlock = ac_mutex_unlock,
+	.create = ac_create,
+	.destroy = ac_destroy,
+	.copy = ac_copy,
+};
 
 /* ------------------------------------------------------------------------ */
 /* the fixtures */
@@ -307,6 +314,7 @@ void oracle_ac_free(int side)
 		return;
 	if (ac_watched == s)
 		ac_watched = NULL;
+	oracle_async_frames_set_hooks(NULL);
 	da_free(s->source->async_cache);
 	da_free(s->source->async_frames);
 	pthread_mutex_destroy(&s->source->async_mutex);
@@ -319,6 +327,7 @@ void oracle_ac_watch(int side);
 void oracle_ac_watch(int side)
 {
 	ac_watched = &ac_sides[side ? 1 : 0];
+	oracle_async_frames_set_hooks(&ac_hooks);
 	ac_depth = 0;
 	memset(&ac_log, 0, sizeof(ac_log));
 }

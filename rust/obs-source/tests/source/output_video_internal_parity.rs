@@ -12,8 +12,10 @@
 //! call sequences on one source. Six mutants of the export, built on the
 //! same adapters, must not.
 //! No intentional differences or exclusions.
-use core::ffi::{c_char, c_int, c_long, c_void};
+use core::ffi::{c_char, c_int, c_void};
+use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicU64, Ordering};
+use obs_source::ffi::async_frames::{AsyncFrames, Fields, Frame, Source};
 use obs_source::ffi::source_output_video_internal::obs_source_output_video_internal as rust_output;
 use obs_util::ffi::base::{base_get_log_handler, base_set_log_handler};
 use proptest::prelude::*;
@@ -55,24 +57,23 @@ unsafe extern "C" {
     -> u32;
 
     // The production adapters, for the mutants.
+    fn oracle_ovi_record(on: bool);
+    fn oracle_ovi_refs(refs: *mut i64, max: usize) -> usize;
+    fn obs_source_async_frames_lock(source: *mut c_void, out: *mut Fields);
+    fn obs_source_async_frames_unlock(source: *mut c_void);
     fn obs_source_output_internal_lock_audio_buf(source: *mut c_void);
     fn obs_source_output_internal_frame_timestamp(frame: *const c_void) -> u64;
     fn obs_source_output_internal_set_last_output_frame_ts(source: *mut c_void, timestamp: u64);
     fn obs_source_output_internal_unlock_audio_buf(source: *mut c_void);
-    fn obs_source_output_internal_lock_async(source: *mut c_void);
     fn obs_source_output_internal_set_async_active(source: *mut c_void, active: bool);
     fn obs_source_output_internal_mark_stale(source: *mut c_void);
     fn obs_source_output_internal_last_frame_ts_ptr(source: *mut c_void) -> *mut u64;
     fn obs_source_output_internal_free_cache(source: *mut c_void);
-    fn obs_source_output_internal_unlock_async(source: *mut c_void);
     fn obs_source_output_internal_frame_received(source: *mut c_void);
     fn obs_source_output_internal_cache_video(
         source: *mut c_void,
         frame: *const c_void,
     ) -> *mut c_void;
-    fn obs_source_output_internal_release_ref(frame: *mut c_void) -> c_long;
-    fn obs_source_output_internal_destroy_frame(frame: *mut c_void);
-    fn obs_source_output_internal_push_frame(source: *mut c_void, frame: *mut c_void);
 }
 
 /// One call: a NULL source, and the frame's timestamp or a NULL frame.
@@ -129,6 +130,20 @@ struct Outcome {
     /// `last_output_frame_ts`, `last_frame_ts`, `async_active`,
     /// `async_textures_stale` and the queue after the last call.
     state: (u64, u64, bool, bool, Vec<Ptr>),
+    /// The references left on each frame the source had or the cache made.
+    refs: Vec<i64>,
+}
+
+impl Outcome {
+    /// Without the C's events that the Rust owner has no call for: the
+    /// reference it drops ([`DEC`]) and the push ([`PUSH`]). The queue, its
+    /// length in every later event and the references show both.
+    fn comparable(mut self) -> Self {
+        for (events, _) in &mut self.calls {
+            events.retain(|event| event.0 != DEC && event.0 != PUSH);
+        }
+        self
+    }
 }
 
 const LOCK: c_int = 1;
@@ -277,7 +292,9 @@ fn run(case: &Case, output: Output) -> Outcome {
             } else {
                 source
             };
+            oracle_ovi_record(true);
             let log = logged_call(output, target, frame);
+            oracle_ovi_record(false);
             calls.push((take_events(&mut roles, &mut made), log));
         }
 
@@ -299,6 +316,9 @@ fn run(case: &Case, output: Output) -> Outcome {
             .take(count)
             .map(|&frame| name(&roles, frame))
             .collect();
+        let mut refs = [0_i64; 64];
+        let count = oracle_ovi_refs(refs.as_mut_ptr(), refs.len());
+        let refs = refs[..count].to_vec();
         for frame in frames {
             if !frame.is_null() {
                 oracle_ovi_frame_free(frame);
@@ -308,6 +328,7 @@ fn run(case: &Case, output: Output) -> Outcome {
         Outcome {
             calls,
             state: (last_output, last_frame, active, stale, queue),
+            refs,
         }
     }
 }
@@ -339,6 +360,13 @@ enum Mutant {
     ProfilerAfterCache,
 }
 
+/// The owner's lock, without its guard.
+unsafe fn lock_async(source: *mut c_void) {
+    let mut fields = MaybeUninit::uninit();
+    // SAFETY: the caller's live source; the call writes all of `fields`.
+    unsafe { obs_source_async_frames_lock(source, fields.as_mut_ptr()) }
+}
+
 fn mutant_output(mutant: Mutant, source: *mut c_void, frame: *const c_void) {
     if source.is_null() {
         // SAFETY: the export's own NULL handling.
@@ -362,7 +390,7 @@ fn mutant_output(mutant: Mutant, source: *mut c_void, frame: *const c_void) {
             obs_source_output_internal_unlock_audio_buf(source);
         }
         if frame.is_null() {
-            obs_source_output_internal_lock_async(source);
+            lock_async(source);
             obs_source_output_internal_set_async_active(source, false);
             if !matches!(mutant, Mutant::NullFrameKeepsStale) {
                 obs_source_output_internal_mark_stale(source);
@@ -370,7 +398,7 @@ fn mutant_output(mutant: Mutant, source: *mut c_void, frame: *const c_void) {
             AtomicU64::from_ptr(obs_source_output_internal_last_frame_ts_ptr(source))
                 .store(0, Ordering::Relaxed);
             obs_source_output_internal_free_cache(source);
-            obs_source_output_internal_unlock_async(source);
+            obs_source_async_frames_unlock(source);
             return;
         }
         if !matches!(mutant, Mutant::ProfilerAfterCache) {
@@ -378,28 +406,30 @@ fn mutant_output(mutant: Mutant, source: *mut c_void, frame: *const c_void) {
         }
         let inside = matches!(mutant, Mutant::CacheInsideAsyncMutex);
         if inside {
-            obs_source_output_internal_lock_async(source);
+            lock_async(source);
         }
         let cached = obs_source_output_internal_cache_video(source, frame);
         if matches!(mutant, Mutant::ProfilerAfterCache) {
             obs_source_output_internal_frame_received(source);
         }
         if !inside {
-            obs_source_output_internal_lock_async(source);
+            lock_async(source);
         }
         if !cached.is_null() {
-            let left = obs_source_output_internal_release_ref(cached);
+            let cached = Frame::new(cached).unwrap();
+            let frames = AsyncFrames::held(Source::new(source).unwrap());
+            let left = cached.drop_ref();
             if left == 0 && !matches!(mutant, Mutant::QueuesTheLastReference) {
-                obs_source_output_internal_destroy_frame(cached);
+                cached.destroy();
             } else if matches!(mutant, Mutant::ActiveBeforePush) {
                 obs_source_output_internal_set_async_active(source, true);
-                obs_source_output_internal_push_frame(source, cached);
+                frames.push(cached);
             } else {
-                obs_source_output_internal_push_frame(source, cached);
+                frames.push(cached);
                 obs_source_output_internal_set_async_active(source, true);
             }
         }
-        obs_source_output_internal_unlock_async(source);
+        obs_source_async_frames_unlock(source);
     }
 }
 
@@ -426,7 +456,8 @@ fn compare(case: &Case) -> (Outcome, Outcome) {
     let _guard = RUN_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    (run(case, c_output), run(case, r_output))
+    let c = run(case, c_output);
+    (c.comparable(), run(case, r_output).comparable())
 }
 
 const fn call(timestamp: u64) -> Call {
@@ -538,6 +569,9 @@ fn pins_the_characterized_sequence() {
     };
     let (c, rust) = compare(&case);
     assert_eq!(c, rust);
+    // The table is the C's full record, with the drop and the push that
+    // the Rust side does itself.
+    let c = run(&case, c_output);
     let silent = (0, 0, Vec::new());
     let lock = |m: Ptr, snap: [u64; 3]| {
         (
@@ -715,8 +749,8 @@ fn rejects_mutants() {
         let _guard = RUN_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let c = run(case, c_output);
-        let m = run(case, mutant);
+        let c = run(case, c_output).comparable();
+        let m = run(case, mutant).comparable();
         assert_ne!(c, m, "{case:?}");
     }
 }

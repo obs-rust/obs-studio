@@ -21,6 +21,7 @@
 #include <stddef.h>
 #include <string.h>
 #include "libobs/build/libobs.pch.h"
+#include "source_async_frames.h"
 
 #define AT_FRAMES 72
 #define AT_EVENTS 512
@@ -236,6 +237,12 @@ unsigned oracle_obs_source_video_tick_async_route(bool deinterlacing);
 #pragma pop_macro("pthread_mutex_unlock")
 #pragma pop_macro("pthread_mutex_lock")
 
+/* The same mutex stand-ins behind the Rust export's owner of the frames. */
+static const struct oracle_async_frames_hooks at_hooks = {
+	.lock = at_mutex_lock,
+	.unlock = at_mutex_unlock,
+};
+
 /* ------------------------------------------------------------------------ */
 /* the fixtures */
 
@@ -283,6 +290,7 @@ void oracle_at_free(int side)
 		return;
 	if (at_watched == s)
 		at_watched = NULL;
+	oracle_async_frames_set_hooks(NULL);
 	da_free(s->source->async_frames);
 	pthread_mutex_destroy(&s->source->async_mutex);
 	bfree(s->source);
@@ -294,6 +302,7 @@ void oracle_at_watch(int side);
 void oracle_at_watch(int side)
 {
 	at_watched = &at_sides[side ? 1 : 0];
+	oracle_async_frames_set_hooks(&at_hooks);
 	at_depth = 0;
 	memset(&at_log, 0, sizeof(at_log));
 }
