@@ -740,7 +740,7 @@ void OBSBasicSourceSelect::createNew()
 		main->SetCurrentScene(sceneSource.Get(), true);
 	};
 
-	auto redo = [sceneUuid](const std::string &data) {
+	auto redo = [sceneUuid](const std::string &redoData) {
 		OBSBasic *main = OBSBasic::Get();
 
 		OBSSourceAutoRelease sceneSource = obs_get_source_by_uuid(sceneUuid.c_str());
@@ -749,9 +749,9 @@ void OBSBasicSourceSelect::createNew()
 			return;
 		}
 
-		OBSDataAutoRelease dat = obs_data_create_from_json(data.c_str());
+		OBSDataAutoRelease dat = obs_data_create_from_json(redoData.c_str());
 
-		OBSSource source = SourceCreateRedo(data);
+		OBSSource source = SourceCreateRedo(redoData);
 		if (!source) {
 			return;
 		}
