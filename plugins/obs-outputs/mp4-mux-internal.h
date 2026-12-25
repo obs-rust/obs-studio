@@ -21,7 +21,6 @@
 
 #include <util/array-serializer.h>
 #include <util/darray.h>
-#include <util/deque.h>
 #include <util/serializer.h>
 
 enum mp4_track_type {
@@ -53,79 +52,12 @@ enum mp4_codec {
 	MP4_CODEC_TEXT,
 };
 
-struct chunk {
-	uint64_t offset;
-	uint32_t size;
-	uint32_t samples;
-};
-
-struct sample_delta {
-	uint32_t count;
-	uint32_t delta;
-};
-
-struct sample_offset {
-	uint32_t count;
-	int32_t offset;
-};
-
-struct fragment_sample {
-	uint32_t size;
-	int32_t offset;
-	uint32_t duration;
-};
-
 struct mp4_track {
 	enum mp4_track_type type;
 	enum mp4_codec codec;
 
-	/* Track ID in container */
-	uint8_t track_id;
-	/* Number of samples for this track  */
-	uint64_t samples;
-	/* Duration for this track  */
-	uint64_t duration;
-
 	/* Encoder associated with this track */
 	obs_encoder_t *encoder;
-
-	/* Time Base (1/FPS for video, 1/sample rate for audio) */
-	uint32_t timebase_num;
-	uint32_t timebase_den;
-	/* Output timescale calculated from time base */
-	uint32_t timescale;
-
-	/* First PTS this track has seen (in track timescale) */
-	int64_t first_pts;
-	/* Highest PTS this track has seen (in usec) */
-	int64_t last_pts_usec;
-
-	/* deque of encoder_packet belonging to this track */
-	struct deque packets;
-
-	/* Sample sizes (fixed for PCM) */
-	uint32_t sample_size;
-	DARRAY(uint32_t) sample_sizes;
-	/* Data chunks in file containing samples for this track */
-	DARRAY(struct chunk) chunks;
-	/* Time delta between samples */
-	DARRAY(struct sample_delta) deltas;
-
-	/* Sample CT-DT offset, i.e. DTS-PTS offset (Video only) */
-	bool needs_ctts;
-	int32_t dts_offset;
-	DARRAY(struct sample_offset) offsets;
-	/* Sync samples, i.e. keyframes (Video only) */
-	DARRAY(uint32_t) sync_samples;
-
-	/* Temporary array with information about the samples to be included
-	 * in the next fragment. */
-	DARRAY(struct fragment_sample) fragment_samples;
-
-	/* Of the C backend only: where the current moof has this track's trun data_offset, and that
-	 * offset without the size of the moof, which is known last. */
-	int64_t data_offset_pos;
-	uint64_t mdat_offset;
 };
 
 struct mp4_mux {
@@ -149,10 +81,13 @@ struct mp4_mux {
 	size_t placeholder_offset;
 
 	uint8_t track_ctr;
-	/* Audio/Video tracks */
+	/* Audio/Video tracks. Their packets and sample tables are in `queues`, under the same index. */
 	DARRAY(struct mp4_track) tracks;
-	/* Special tracks */
-	struct mp4_track *chapter_track;
+	/* Whether `queues` also has a track of chapters */
+	bool has_chapters;
+
+	/* The packets that wait for their fragment, and the tables of the samples in the file */
+	struct obs_outputs_mp4_queues *queues;
 
 	/* Buffer for the boxes of a fragment, kept for the next one */
 	struct serializer fragment_serializer;

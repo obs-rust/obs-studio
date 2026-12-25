@@ -80,43 +80,6 @@ static void mp4_warn(void *param, int32_t warning, uint32_t value)
 	}
 }
 
-#define TABLE(da) ((struct obs_outputs_mp4_table){(da).array, (da).num})
-
-/* The times and tables, all that a moof needs. */
-static void describe_samples(struct obs_outputs_mp4_track *out, struct mp4_track *track)
-{
-	out->type = (int32_t)track->type;
-	out->codec = (int32_t)track->codec;
-	out->track_id = track->track_id;
-	out->timebase_den = track->timebase_den;
-	out->timescale = track->timescale;
-	out->sample_size = track->sample_size;
-	out->samples = track->samples;
-	out->duration = track->duration;
-	out->first_pts = track->first_pts;
-	out->needs_ctts = track->needs_ctts;
-
-	out->sample_sizes = TABLE(track->sample_sizes);
-	out->chunks = TABLE(track->chunks);
-	out->deltas = TABLE(track->deltas);
-	out->offsets = TABLE(track->offsets);
-	out->sync_samples = TABLE(track->sync_samples);
-	out->fragment_samples = TABLE(track->fragment_samples);
-
-	if (track->offsets.num) {
-		out->first_offset = track->offsets.array[0].offset;
-	} else if (track->packets.size) {
-		/* If no offset data exists yet (i.e. when writing the
-		 * incomplete moov in a fragmented file) use the raw
-		 * data from the current queued packets instead. */
-		struct encoder_packet pkt;
-		deque_peek_front(&track->packets, &pkt, sizeof(pkt));
-		out->first_offset = pkt.pts - pkt.dts;
-	}
-}
-
-#undef TABLE
-
 static void describe_picture(struct obs_outputs_mp4_track *out, obs_encoder_t *enc)
 {
 	const struct video_output_info *info = video_output_get_info(obs_encoder_video(enc));
@@ -207,8 +170,9 @@ static void mp4_describe(struct mp4_description *d, struct mp4_mux *mux)
 	assert(mux->tracks.num <= MAX_TRACKS);
 	memset(d, 0, sizeof(*d));
 
+	/* The times and tables, all that a moof needs. */
 	for (size_t i = 0; i < mux->tracks.num; i++)
-		describe_samples(&d->tracks[i], &mux->tracks.array[i]);
+		obs_outputs_mp4_queues_describe(mux->queues, i, &d->tracks[i]);
 
 	d->movie = (struct obs_outputs_mp4_movie){
 		.mov = mux->flavor == FLAVOR_MOV,
@@ -230,11 +194,11 @@ static void mp4_describe_encoders(struct mp4_description *d, struct mp4_mux *mux
 	for (size_t i = 0; i < mux->tracks.num; i++)
 		describe_encoder(d, i, &mux->tracks.array[i], d->movie.write_encoder_info);
 
-	if (mux->chapter_track) {
-		describe_samples(&d->chapters, mux->chapter_track);
+	if (mux->has_chapters) {
+		obs_outputs_mp4_queues_describe(mux->queues, OBS_OUTPUTS_MP4_CHAPTERS, &d->chapters);
 		/* 0 x 0, because the chapter track has no encoder */
-		d->chapters.width = obs_encoder_get_width(mux->chapter_track->encoder);
-		d->chapters.height = obs_encoder_get_height(mux->chapter_track->encoder);
+		d->chapters.width = obs_encoder_get_width(NULL);
+		d->chapters.height = obs_encoder_get_height(NULL);
 		d->movie.chapters = &d->chapters;
 	}
 
@@ -265,13 +229,20 @@ static void mp4_write_ftyp(struct mp4_mux *mux, bool fragmented)
 /// 8.1.2 Free Space Box
 static void mp4_write_free(struct mp4_mux *mux)
 {
-	struct serializer *s = mux->serializer;
+	uint8_t box[OBS_OUTPUTS_MP4_HEADER_SIZE];
 
-	/* Write a 16-byte free box, so it can be replaced with a 64-bit size
+	/* A 16-byte free box, so it can be replaced with a 64-bit size
 	 * box header (u32 + char[4] + u64) */
-	s_wb32(s, 16);
-	s_write(s, mux->flavor == FLAVOR_MOV ? "wide" : "free", 4);
-	s_wb64(s, 0);
+	size_t size = obs_outputs_mp4_placeholder(mux->flavor == FLAVOR_MOV, box);
+	s_write(mux->serializer, box, size);
+}
+
+/// 8.1.1 Media Data Box, its header: `size` bytes, or `large_size` with a 64-bit size
+static void mp4_write_mdat_header(struct serializer *s, uint64_t size, uint64_t large_size)
+{
+	uint8_t header[OBS_OUTPUTS_MP4_HEADER_SIZE];
+
+	s_write(s, header, obs_outputs_mp4_mdat_header(size, large_size, header));
 }
 
 enum mp4_box {
@@ -314,7 +285,7 @@ static void mp4_write_large_box(struct serializer *s, struct array_output_data *
 /* Size of the full moov box, rounded up: the tables that grow with the
  * recording, and room for the boxes that do not. The buffer still grows if
  * those are larger, for example because of long encoder settings. */
-static size_t mp4_estimate_track_size(const struct mp4_track *track)
+static size_t mp4_estimate_track_size(const struct obs_outputs_mp4_track *track)
 {
 	size_t size = 8192;
 
@@ -327,14 +298,14 @@ static size_t mp4_estimate_track_size(const struct mp4_track *track)
 	return size;
 }
 
-static size_t mp4_estimate_moov_size(const struct mp4_mux *mux)
+static size_t mp4_estimate_moov_size(const struct obs_outputs_mp4_movie *movie)
 {
 	size_t size = 8192;
 
-	for (size_t i = 0; i < mux->tracks.num; i++)
-		size += mp4_estimate_track_size(&mux->tracks.array[i]);
-	if (mux->chapter_track)
-		size += mp4_estimate_track_size(mux->chapter_track);
+	for (size_t i = 0; i < movie->num_tracks; i++)
+		size += mp4_estimate_track_size(&movie->tracks[i]);
+	if (movie->chapters)
+		size += mp4_estimate_track_size(movie->chapters);
 
 	return size;
 }
@@ -347,7 +318,7 @@ static void mp4_write_moov(struct mp4_mux *mux, struct serializer *s, struct arr
 	mp4_describe(&d, mux);
 	mp4_describe_encoders(&d, mux);
 	mp4_write_large_box(s, aod, fragmented ? MP4_BOX_FRAGMENTED_MOOV : MP4_BOX_MOOV, &d.movie, 0,
-			    mp4_estimate_moov_size(mux));
+			    mp4_estimate_moov_size(&d.movie));
 	mp4_description_free(&d);
 }
 
@@ -400,166 +371,45 @@ static inline int64_t packet_pts_usec(struct encoder_packet *packet)
 	return packet->pts * 1000000 / packet->timebase_den;
 }
 
-static inline struct encoder_packet *get_pkt_at(struct deque *dq, size_t idx)
+/* Lets go of a packet's reference (obs_outputs_mp4_release_t). */
+static void release_packet(void *param, uint8_t *data)
 {
-	return deque_data(dq, idx * sizeof(struct encoder_packet));
+	struct encoder_packet pkt = {.data = data};
+
+	UNUSED_PARAMETER(param);
+	obs_encoder_packet_release(&pkt);
 }
 
-static inline uint64_t get_longest_track_duration(struct mp4_mux *mux)
+/* Hands the packet's reference over to the queue of a track. */
+static void queue_packet(struct mp4_mux *mux, size_t track, const struct encoder_packet *pkt)
 {
-	uint64_t dur = 0;
+	const struct obs_outputs_mp4_packet packet = {
+		.data = pkt->data,
+		.size = pkt->size,
+		.pts = pkt->pts,
+		.dts = pkt->dts,
+		.timebase_den = pkt->timebase_den,
+		.keyframe = pkt->keyframe,
+	};
 
-	for (size_t i = 0; i < mux->tracks.num; i++) {
-		struct mp4_track *track = &mux->tracks.array[i];
-		uint64_t track_dur = util_mul_div64(track->duration, 1000, track->timebase_den);
-
-		if (track_dur > dur)
-			dur = track_dur;
-	}
-
-	return dur;
-}
-
-/* The duration of a packet that no other follows: as long as the one before it,
- * or one frame if it is the track's first. */
-static uint32_t last_packet_duration(const struct mp4_track *track, const struct encoder_packet *pkt)
-{
-	if (track->fragment_samples.num)
-		return track->fragment_samples.array[track->fragment_samples.num - 1].duration;
-	/* The deltas of PCM are those of its samples, not of its packets. */
-	if (track->sample_size)
-		return (uint32_t)(pkt->size / track->sample_size);
-	if (track->deltas.num)
-		return track->deltas.array[track->deltas.num - 1].delta;
-	if (track->type == TRACK_AUDIO)
-		return (uint32_t)obs_encoder_get_frame_size(track->encoder);
-	return track->timebase_num;
-}
-
-static void process_packets(struct mp4_mux *mux, struct mp4_track *track, uint64_t *mdat_size)
-{
-	size_t count = track->packets.size / sizeof(struct encoder_packet);
-
-	if (!count)
-		return;
-
-	/* Unless it is the final flush, only iterate up to penultimate packet so we can determine duration for all
-	 * processed packets. */
-	const bool final_flush = mux->next_frag_pts == 0;
-	const size_t end_offset = final_flush ? 0 : 1;
-
-	for (size_t i = 0; i < count - end_offset; i++) {
-		struct encoder_packet *pkt = get_pkt_at(&track->packets, i);
-
-		if (!final_flush && packet_pts_usec(pkt) >= mux->next_frag_pts)
-			break;
-
-		uint32_t duration;
-		if (i < count - 1) {
-			/* If a next packet is available: Duration is just distance between current and next DTS. */
-			struct encoder_packet *next = get_pkt_at(&track->packets, i + 1);
-			duration = (uint32_t)(next->dts - pkt->dts);
-		} else {
-			/* The last packet of the final flush */
-			duration = last_packet_duration(track, pkt);
-		}
-
-		uint32_t sample_count = 1;
-		uint32_t size = (uint32_t)pkt->size;
-		int32_t offset = (int32_t)(pkt->pts - pkt->dts);
-
-		/* When using negative CTS, subtract DTS-PTS offset. */
-		if (track->type == TRACK_VIDEO && mux->flags & MP4_USE_NEGATIVE_CTS) {
-			if (!track->offsets.num)
-				track->dts_offset = offset;
-
-			offset -= track->dts_offset;
-		}
-
-		/* Create temporary sample information for moof */
-		struct fragment_sample *smp = da_push_back_new(track->fragment_samples);
-		smp->size = size;
-		smp->offset = offset;
-		smp->duration = duration;
-
-		*mdat_size += size;
-
-		/* Update global sample information for full moov */
-		track->duration += duration;
-
-		if (track->sample_size) {
-			/* Adjust duration/count for fixed sample size */
-			sample_count = size / track->sample_size;
-			duration = 1;
-		}
-
-		if (!track->samples)
-			track->first_pts = pkt->pts;
-
-		track->samples += sample_count;
-
-		/* If delta (duration) matche sprevious, increment counter,
-		 * otherwise create a new entry. */
-		if (track->deltas.num == 0 || track->deltas.array[track->deltas.num - 1].delta != duration) {
-			struct sample_delta *new = da_push_back_new(track->deltas);
-			new->delta = duration;
-			new->count = sample_count;
-		} else {
-			track->deltas.array[track->deltas.num - 1].count += sample_count;
-		}
-
-		if (!track->sample_size)
-			da_push_back(track->sample_sizes, &size);
-
-		if (track->type != TRACK_VIDEO)
-			continue;
-
-		if (pkt->keyframe)
-			da_push_back(track->sync_samples, &track->samples);
-
-		/* Only require ctts box if offset is non-zero */
-		if (offset && !track->needs_ctts)
-			track->needs_ctts = true;
-
-		/* If dts-pts offset matche sprevious, increment counter,
-		 * otherwise create a new entry. */
-		if (track->offsets.num == 0 || track->offsets.array[track->offsets.num - 1].offset != offset) {
-			struct sample_offset *new = da_push_back_new(track->offsets);
-			new->offset = offset;
-			new->count = 1;
-		} else {
-			track->offsets.array[track->offsets.num - 1].count += 1;
-		}
-	}
+	obs_outputs_mp4_queues_push(mux->queues, track, &packet);
 }
 
 /* Write track data to file */
-static void write_packets(struct mp4_mux *mux, struct mp4_track *track)
+static void write_packets(struct mp4_mux *mux, size_t track)
 {
 	struct serializer *s = mux->serializer;
+	struct obs_outputs_mp4_packet pkt;
 
-	size_t count = track->packets.size / sizeof(struct encoder_packet);
-	if (!count || !track->fragment_samples.num)
+	if (!obs_outputs_mp4_queues_begin_chunk(mux->queues, track, serializer_get_pos(s)))
 		return;
 
-	struct chunk *chk = da_push_back_new(track->chunks);
-	chk->offset = (uint64_t)serializer_get_pos(s);
-	chk->samples = (uint32_t)track->fragment_samples.num;
-
-	for (size_t i = 0; i < track->fragment_samples.num; i++) {
-		struct encoder_packet pkt;
-		deque_pop_front(&track->packets, &pkt, sizeof(struct encoder_packet));
+	while (obs_outputs_mp4_queues_take(mux->queues, track, &pkt)) {
 		s_write(s, pkt.data, pkt.size);
-		obs_encoder_packet_release(&pkt);
+		release_packet(NULL, pkt.data);
 	}
 
-	chk->size = (uint32_t)((uint64_t)serializer_get_pos(s) - chk->offset);
-
-	/* Fixup sample count for fixed-size codecs */
-	if (track->sample_size)
-		chk->samples = chk->size / track->sample_size;
-
-	da_clear(track->fragment_samples);
+	obs_outputs_mp4_queues_end_chunk(mux->queues, track, serializer_get_pos(s));
 }
 
 static void mp4_flush_fragment(struct mp4_mux *mux)
@@ -592,19 +442,17 @@ static void mp4_flush_fragment(struct mp4_mux *mux)
 
 	uint64_t mdat_size = 8;
 
-	for (size_t idx = 0; idx < mux->tracks.num; idx++) {
-		struct mp4_track *track = &mux->tracks.array[idx];
-		process_packets(mux, track, &mdat_size);
-	}
+	for (size_t i = 0; i < mux->tracks.num; i++)
+		mdat_size += obs_outputs_mp4_queues_collect(mux->queues, i, mux->next_frag_pts);
 
-	if (!mux->next_frag_pts && mux->chapter_track) {
+	if (!mux->next_frag_pts && mux->has_chapters) {
 		// Create dummy chapter marker at the end so duration is correct
-		uint64_t duration = get_longest_track_duration(mux);
-		struct encoder_packet pkt;
+		uint64_t duration = obs_outputs_mp4_queues_duration(mux->queues);
+		struct encoder_packet pkt = {0};
 		mp4_create_chapter_pkt(&pkt, (int64_t)duration * 1000, "Dummy");
-		deque_push_back(&mux->chapter_track->packets, &pkt, sizeof(struct encoder_packet));
+		queue_packet(mux, OBS_OUTPUTS_MP4_CHAPTERS, &pkt);
 
-		process_packets(mux, mux->chapter_track, &mdat_size);
+		mdat_size += obs_outputs_mp4_queues_collect(mux->queues, OBS_OUTPUTS_MP4_CHAPTERS, 0);
 	}
 
 	mp4_write_moof(mux, &mux->fragment_serializer, aod, serializer_get_pos(s));
@@ -615,38 +463,20 @@ static void mp4_flush_fragment(struct mp4_mux *mux)
 	/* Write audio and video samples (in chunks). Also update    */
 	/* global chunk and sample information for final moov.       */
 
-	if (mdat_size > UINT32_MAX) {
-		s_wb32(s, 1);
-		s_write(s, "mdat", 4);
-		s_wb64(s, mdat_size + 8);
-	} else {
-		s_wb32(s, (uint32_t)mdat_size);
-		s_write(s, "mdat", 4);
-	}
+	mp4_write_mdat_header(s, mdat_size, mdat_size + 8);
 
-	for (size_t i = 0; i < mux->tracks.num; i++) {
-		struct mp4_track *track = &mux->tracks.array[i];
-		write_packets(mux, track);
-	}
+	for (size_t i = 0; i < mux->tracks.num; i++)
+		write_packets(mux, i);
 
 	/* Only write chapter packets on final flush. */
-	if (!mux->next_frag_pts && mux->chapter_track)
-		write_packets(mux, mux->chapter_track);
+	if (!mux->next_frag_pts && mux->has_chapters)
+		write_packets(mux, OBS_OUTPUTS_MP4_CHAPTERS);
 
 	mux->next_frag_pts = 0;
 }
 
 /* ========================================================================== */
 /* Track object functions                                                     */
-
-static inline void track_insert_packet(struct mp4_track *track, struct encoder_packet *pkt)
-{
-	int64_t pts_usec = packet_pts_usec(pkt);
-	if (pts_usec > track->last_pts_usec)
-		track->last_pts_usec = pts_usec;
-
-	deque_push_back(&track->packets, pkt, sizeof(struct encoder_packet));
-}
 
 static inline uint32_t get_sample_size(struct mp4_track *track)
 {
@@ -708,69 +538,52 @@ static inline void add_track(struct mp4_mux *mux, obs_encoder_t *enc)
 	track->type = obs_encoder_get_type(enc) == OBS_ENCODER_VIDEO ? TRACK_VIDEO : TRACK_AUDIO;
 	track->encoder = obs_encoder_get_ref(enc);
 	track->codec = get_codec(enc);
-	track->track_id = ++mux->track_ctr;
+
+	struct obs_outputs_mp4_track_info queue = {
+		.type = (int32_t)track->type,
+		.codec = (int32_t)track->codec,
+		.track_id = ++mux->track_ctr,
+	};
 
 	/* Set timebase/timescale */
 	if (track->type == TRACK_VIDEO) {
 		video_t *video = obs_encoder_video(enc);
 		const struct video_output_info *info = video_output_get_info(video);
-		track->timebase_num = info->fps_den;
-		track->timebase_den = info->fps_num;
+		queue.timebase_num = info->fps_den;
+		queue.timebase_den = info->fps_num;
 
-		track->timescale = track->timebase_den;
+		queue.timescale = queue.timebase_den;
 	} else {
 		uint32_t sample_rate = obs_encoder_get_sample_rate(enc);
 		/* Opus is always 48 kHz */
 		if (track->codec == MP4_CODEC_OPUS)
 			sample_rate = 48000;
-		track->timebase_num = 1;
-		track->timebase_den = sample_rate;
-		track->timescale = sample_rate;
+		queue.timebase_num = 1;
+		queue.timebase_den = sample_rate;
+		queue.timescale = sample_rate;
+		queue.frame_size = (uint32_t)obs_encoder_get_frame_size(enc);
 	}
 
 	/* Set sample size (if fixed) */
 	if (track->type == TRACK_AUDIO)
-		track->sample_size = get_sample_size(track);
+		queue.sample_size = get_sample_size(track);
+
+	obs_outputs_mp4_queues_add_track(mux->queues, &queue);
 }
 
 static inline void add_chapter_track(struct mp4_mux *mux)
 {
-	mux->chapter_track = bzalloc(sizeof(struct mp4_track));
-	mux->chapter_track->type = TRACK_CHAPTERS;
-	mux->chapter_track->codec = MP4_CODEC_TEXT;
-	mux->chapter_track->timescale = 1000;
-	mux->chapter_track->timebase_num = 1;
-	mux->chapter_track->timebase_den = 1000;
-	mux->chapter_track->track_id = ++mux->track_ctr;
-}
+	const struct obs_outputs_mp4_track_info queue = {
+		.type = TRACK_CHAPTERS,
+		.codec = MP4_CODEC_TEXT,
+		.track_id = ++mux->track_ctr,
+		.timebase_num = 1,
+		.timebase_den = 1000,
+		.timescale = 1000,
+	};
 
-static inline void mp4_free_packets(struct deque *dq)
-{
-	size_t num = dq->size / sizeof(struct encoder_packet);
-
-	for (size_t i = 0; i < num; i++) {
-		struct encoder_packet pkt;
-		deque_pop_front(dq, &pkt, sizeof(struct encoder_packet));
-		obs_encoder_packet_release(&pkt);
-	}
-}
-
-static inline void free_track(struct mp4_track *track)
-{
-	if (!track)
-		return;
-
-	obs_encoder_release(track->encoder);
-
-	mp4_free_packets(&track->packets);
-	deque_free(&track->packets);
-
-	da_free(track->sample_sizes);
-	da_free(track->chunks);
-	da_free(track->deltas);
-	da_free(track->offsets);
-	da_free(track->sync_samples);
-	da_free(track->fragment_samples);
+	obs_outputs_mp4_queues_add_track(mux->queues, &queue);
+	mux->has_chapters = true;
 }
 
 /* ===========================================================================*/
@@ -785,6 +598,7 @@ struct mp4_mux *mp4_mux_create(obs_output_t *output, struct serializer *serializ
 	mux->serializer = serializer;
 	mux->flags = flags;
 	mux->flavor = flavor;
+	mux->queues = obs_outputs_mp4_queues_create(flags & MP4_USE_NEGATIVE_CTS, release_packet, NULL);
 	array_output_serializer_init(&mux->fragment_serializer, &mux->fragment_buffer);
 	/* Timestamp is based on 1904 rather than 1970. */
 	mux->creation_time = (uint64_t)time(NULL) + 0x7C25B080;
@@ -815,10 +629,9 @@ struct mp4_mux *mp4_mux_create(obs_output_t *output, struct serializer *serializ
 void mp4_mux_destroy(struct mp4_mux *mux)
 {
 	for (size_t i = 0; i < mux->tracks.num; i++)
-		free_track(&mux->tracks.array[i]);
+		obs_encoder_release(mux->tracks.array[i].encoder);
 
-	free_track(mux->chapter_track);
-	bfree(mux->chapter_track);
+	obs_outputs_mp4_queues_destroy(mux->queues);
 	da_free(mux->tracks);
 	array_output_serializer_free(&mux->fragment_buffer);
 	bfree(mux);
@@ -826,21 +639,16 @@ void mp4_mux_destroy(struct mp4_mux *mux)
 
 bool mp4_mux_submit_packet(struct mp4_mux *mux, struct encoder_packet *pkt)
 {
-	struct mp4_track *track = NULL;
+	const struct mp4_track *track = NULL;
 	/* Every branch below fills this except one: a video packet whose track
 	 * codec matches no parse arm. Zero-init keeps that path well defined
 	 * (MSVC reports C4701 at /W4 because it cannot prove a branch ran). */
 	struct encoder_packet parsed_packet = {0};
 	enum obs_encoder_type type = pkt->type;
-	bool fragment_ready = mux->next_frag_pts > 0;
 
 	for (size_t i = 0; i < mux->tracks.num; i++) {
-		struct mp4_track *tmp = &mux->tracks.array[i];
-
-		fragment_ready = fragment_ready && tmp->last_pts_usec >= mux->next_frag_pts;
-
-		if (tmp->encoder == pkt->encoder)
-			track = tmp;
+		if (mux->tracks.array[i].encoder == pkt->encoder)
+			track = &mux->tracks.array[i];
 	}
 
 	if (!track) {
@@ -852,7 +660,7 @@ bool mp4_mux_submit_packet(struct mp4_mux *mux, struct encoder_packet *pkt)
 
 	/* If all tracks have caught up to the keyframe we want to fragment on,
 	 * flush the current fragment to disk. */
-	if (fragment_ready)
+	if (obs_outputs_mp4_queues_ready(mux->queues, mux->next_frag_pts))
 		mp4_flush_fragment(mux);
 
 	if (type == OBS_ENCODER_AUDIO) {
@@ -875,7 +683,7 @@ bool mp4_mux_submit_packet(struct mp4_mux *mux, struct encoder_packet *pkt)
 		}
 	}
 
-	track_insert_packet(track, &parsed_packet);
+	queue_packet(mux, (size_t)(track - mux->tracks.array), &parsed_packet);
 
 	return true;
 }
@@ -884,19 +692,19 @@ bool mp4_mux_add_chapter(struct mp4_mux *mux, int64_t dts_usec, const char *name
 {
 	if (dts_usec < 0)
 		return false;
-	if (!mux->chapter_track)
+	if (!mux->has_chapters)
 		add_chapter_track(mux);
 
 	/* To work correctly there needs to be a chapter at PTS 0,
 	 * create that here if necessary. */
-	if (dts_usec > 0 && mux->chapter_track->packets.size == 0) {
+	if (dts_usec > 0 && obs_outputs_mp4_queues_queued(mux->queues, OBS_OUTPUTS_MP4_CHAPTERS) == 0) {
 		mp4_mux_add_chapter(mux, 0, obs_module_text("MP4Output.StartChapter"));
 	}
 
 	/* Create packets that will be muxed on final flush */
-	struct encoder_packet pkt;
+	struct encoder_packet pkt = {0};
 	mp4_create_chapter_pkt(&pkt, dts_usec, name);
-	track_insert_packet(mux->chapter_track, &pkt);
+	queue_packet(mux, OBS_OUTPUTS_MP4_CHAPTERS, &pkt);
 
 	return true;
 }
@@ -948,14 +756,7 @@ bool mp4_mux_finalise(struct mp4_mux *mux)
 
 	/* If data is more than 4 GiB the mdat header becomes 16 bytes, hence
 	 * why we create a 16-byte placeholder "free" box at the start. */
-	if (data_size > UINT32_MAX) {
-		s_wb32(s, 1); // 1 = use "largesize" field instead
-		s_write(s, "mdat", 4);
-		s_wb64(s, data_size); // largesize (64-bit)
-	} else {
-		s_wb32(s, (uint32_t)data_size);
-		s_write(s, "mdat", 4);
-	}
+	mp4_write_mdat_header(s, data_size, data_size);
 
 	info("Final mdat size: %zu KiB", data_size / 1024);
 	return true;
