@@ -771,13 +771,15 @@ if(_host STREQUAL WINDOWS)
     INCLUDES libobs/util/windows
     DEFINES _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
   )
+  # As in its CMakeLists.txt: the WinRT headers need C++20 with Clang.
+  set_target_properties(libobs-winrt-cross PROPERTIES CXX_STANDARD 20 CXX_SCAN_FOR_MODULES OFF)
   _obs_cross_conversion_ratchet(libobs-winrt-cross)
   # obs-filters' noise suppression, with both prebuilt libraries' headers.
   _obs_cross_plugin(
     obs-filters-noise-suppress-cross
     DIR plugins/obs-filters
     SOURCES build/obs-filters.noise-suppress+.h.c
-    DEFINES LIBSPEEXDSP_ENABLED LIBRNNOISE_ENABLED HAS_NOISEREDUCTION
+    DEFINES LIBSPEEXDSP_ENABLED LIBRNNOISE_ENABLED HAS_NOISEREDUCTION ssize_t=intptr_t
   )
   _obs_cross_conversion_ratchet(obs-filters-noise-suppress-cross)
   # obs-text's unity group (BUILD.md).

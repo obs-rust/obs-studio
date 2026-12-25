@@ -79,7 +79,7 @@ macro(Libx264_find_dll)
 
   string(REGEX REPLACE "[0-9]+\\.([0-9]+)\\.[0-9]+.*" "\\1" _dll_version "${Libx264_VERSION}")
 
-  find_program(
+  find_file(
     Libx264_LIBRARY
     NAMES libx264-${_dll_version}.dll x264-${_dll_version}.dll libx264.dll x264.dll
     HINTS ${_implib_path} ${_bin_path}
