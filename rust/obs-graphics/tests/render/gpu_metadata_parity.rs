@@ -4,10 +4,11 @@
 //! allocates nothing (`bnum_allocs` is unchanged by every ported call).
 use obs_c_oracle as _;
 use obs_graphics::ffi::gpu_metadata as rust;
-use obs_util::ffi::bmem::bnum_allocs;
+use obs_util::ffi::bmem::{bfree, bmalloc, bnum_allocs};
 use proptest::prelude::*;
 use std::ffi::{CStr, c_char};
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 unsafe extern "C" {
     fn oracle_gs_get_driver_version() -> *const c_char;
@@ -233,4 +234,32 @@ proptest! {
             }, slot);
         }
     }
+}
+
+/// `cargo test` runs the tests of this executable as threads of one process,
+/// and many of them allocate: that must not fail the cases above (#7855).
+#[test]
+fn cases_hold_while_other_threads_allocate() {
+    struct StopOnDrop<'a>(&'a AtomicBool);
+    impl Drop for StopOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    // SAFETY: each block is freed once, by this thread.
+                    unsafe { bfree(bmalloc(1)) };
+                }
+            });
+        }
+        // Also when a case panics: the scope joins its threads.
+        let _stop = StopOnDrop(&stop);
+        characterized_matrix_matches_c();
+        random_queries_match_c();
+    });
 }
