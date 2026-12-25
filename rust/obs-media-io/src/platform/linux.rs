@@ -7,6 +7,14 @@
 //! to the Realtime portal and rtkit (with the `gio` feature), and the
 //! `SIGXCPU` guard.
 //!
+//! The services can take seconds to answer, and `audio_thread()` must not wait
+//! for them: a source that delivers audio before the first tick makes libobs
+//! add buffering that stays for the session (#7870). So a helper thread makes
+//! the request for the audio thread's id. The audio thread starts at default
+//! priority; the helper logs the answer. When the audio thread stops, it
+//! cancels the request and joins the helper, so its id stays valid until
+//! nothing can use it.
+//!
 //! The guard: the portal and rtkit grant real time only with a process-wide
 //! `RLIMIT_RTTIME`. A real-time thread that runs longer than the soft limit
 //! without blocking gets `SIGXCPU`, and is killed at the hard limit. The
@@ -17,12 +25,19 @@
 //! thread may not clear), so OBS loses real-time priority but keeps running.
 //! It then calls the handler that was installed before it, if any.
 
-use core::ffi::{c_int, c_void};
-use std::sync::Mutex;
-use std::sync::Once;
+use core::ffi::{c_char, c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, Once};
+use std::thread::JoinHandle;
 
 use crate::thread_priority::{Limits, Outcome, Previous, RealtimeHost, Service, raise};
+
+#[cfg(feature = "gio")]
+use obs_util::ffi::dbus_realtime::Cancellable;
+
+unsafe extern "C" {
+    fn blog(level: c_int, format: *const c_char, ...);
+}
 
 const LOG_WARNING: i32 = 200;
 const LOG_INFO: i32 = 300;
@@ -118,11 +133,26 @@ fn unregister(tid: i32) {
     }
 }
 
-fn errno_text(code: c_int) -> String {
-    std::io::Error::from_raw_os_error(code).to_string()
+/// Without D-Bus nothing waits, so there is nothing to end.
+#[cfg(not(feature = "gio"))]
+#[derive(Default)]
+struct Cancellable(AtomicBool);
+
+#[cfg(not(feature = "gio"))]
+impl Cancellable {
+    fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
 }
 
-struct LinuxHost {
+/// The host for the audio thread `tid`, from the helper thread.
+struct LinuxHost<'a> {
+    #[cfg_attr(not(feature = "gio"), allow(dead_code))] // only the D-Bus calls use it
+    cancellable: &'a Cancellable,
     #[cfg_attr(not(feature = "gio"), allow(dead_code))] // only the D-Bus calls name the process
     pid: i32,
     tid: i32,
@@ -138,7 +168,7 @@ fn target(service: Service) -> &'static obs_util::ffi::dbus_realtime::Target {
     }
 }
 
-impl RealtimeHost for LinuxHost {
+impl RealtimeHost for LinuxHost<'_> {
     fn rtprio_limit(&mut self) -> u64 {
         let mut limit = libc::rlimit {
             rlim_cur: 0,
@@ -157,18 +187,15 @@ impl RealtimeHost for LinuxHost {
         };
         // SCHED_RESET_ON_FORK: a process the thread starts does not inherit
         // real time.
-        // SAFETY: the calling thread and a live sched_param.
-        let error = unsafe {
-            libc::pthread_setschedparam(
-                libc::pthread_self(),
-                libc::SCHED_RR | libc::SCHED_RESET_ON_FORK,
-                &param,
-            )
+        // SAFETY: the audio thread's id, which it keeps until it has joined
+        // this thread, and a live sched_param.
+        let result = unsafe {
+            libc::sched_setscheduler(self.tid, libc::SCHED_RR | libc::SCHED_RESET_ON_FORK, &param)
         };
-        if error == 0 {
+        if result == 0 {
             Ok(())
         } else {
-            Err(errno_text(error))
+            Err(std::io::Error::last_os_error().to_string())
         }
     }
 
@@ -177,13 +204,13 @@ impl RealtimeHost for LinuxHost {
         use obs_util::ffi::dbus_realtime::property;
         let target = target(service);
         let int = |name| {
-            property(target, name)
+            property(target, name, self.cancellable)
                 .and_then(|value| i32::try_from(value).map_err(|_| format!("{value} out of range")))
         };
         Ok(Limits {
             max_realtime_priority: int(c"MaxRealtimePriority")?,
             min_nice_level: int(c"MinNiceLevel")?,
-            rttime_usec_max: property(target, c"RTTimeUSecMax")?,
+            rttime_usec_max: property(target, c"RTTimeUSecMax", self.cancellable)?,
         })
     }
 
@@ -222,6 +249,7 @@ impl RealtimeHost for LinuxHost {
             self.pid as u64,
             self.tid as u64,
             priority,
+            self.cancellable,
         )
     }
 
@@ -237,6 +265,7 @@ impl RealtimeHost for LinuxHost {
             self.pid as u64,
             self.tid as u64,
             nice,
+            self.cancellable,
         )
     }
 
@@ -246,16 +275,56 @@ impl RealtimeHost for LinuxHost {
     }
 }
 
+#[derive(Default)]
+struct Request {
+    cancellable: Cancellable,
+    /// The guard covers the audio thread: it has a raised priority to lose.
+    armed: AtomicBool,
+}
+
+impl Request {
+    /// The helper thread: asks for the audio thread `tid`.
+    fn run(&self, pid: i32, tid: i32) {
+        let mut host = LinuxHost {
+            cancellable: &self.cancellable,
+            pid,
+            tid,
+            armed: false,
+        };
+        // Not held while asking: another output's request must not wait here,
+        // where nothing can cancel it.
+        let previous = *PREVIOUS.lock().unwrap_or_else(|e| e.into_inner());
+        let outcome: Outcome = raise(&mut host, previous);
+        let armed = host.armed && outcome.method.is_some();
+        if host.armed && !armed {
+            unregister(tid);
+        }
+        self.armed.store(armed, Ordering::Release);
+        // A cancelled request says nothing about the services.
+        if !self.cancellable.is_cancelled() {
+            *PREVIOUS.lock().unwrap_or_else(|e| e.into_inner()) = outcome.previous();
+            log(LOG_INFO, outcome.log_line());
+        }
+    }
+}
+
+fn log(level: i32, line: String) {
+    let line = std::ffi::CString::new(line).unwrap_or_default();
+    // SAFETY: one `%s` with one NUL-terminated string.
+    unsafe { blog(level, c"%s".as_ptr(), line.as_ptr()) };
+}
+
 /// Real-time (or high) priority for the audio thread's lifetime, with the
 /// `SIGXCPU` guard registered while it runs.
 pub(crate) struct AudioThreadClass {
     tid: i32,
-    armed: bool,
-    line: Option<String>,
+    request: Arc<Request>,
+    helper: Option<JoinHandle<()>>,
     demotion_logged: bool,
 }
 
 impl AudioThreadClass {
+    /// Starts the request and returns at once.
     pub(crate) fn enter(_samples_per_sec: u32) -> Self {
         // The raw syscall, not libc::gettid: that wrapper is glibc 2.30, above
         // the AppImage's glibc 2.28 floor (#5790). A thread id fits in pid_t.
@@ -266,35 +335,37 @@ impl AudioThreadClass {
                 libc::syscall(libc::SYS_gettid) as libc::pid_t,
             )
         };
-        let mut host = LinuxHost {
-            pid,
-            tid,
-            armed: false,
+        let request = Arc::new(Request::default());
+        let helper = std::thread::Builder::new()
+            .name("audio-priority".into())
+            .spawn({
+                let request = request.clone();
+                move || request.run(pid, tid)
+            });
+        let helper = match helper {
+            Ok(helper) => Some(helper),
+            Err(error) => {
+                log(
+                    LOG_INFO,
+                    format!("audio thread: default priority (no helper thread: {error})"),
+                );
+                None
+            }
         };
-        let outcome: Outcome = {
-            let mut previous = PREVIOUS.lock().unwrap_or_else(|e| e.into_inner());
-            let outcome = raise(&mut host, *previous);
-            *previous = outcome.previous();
-            outcome
-        };
-        let armed = host.armed && outcome.method.is_some();
-        if host.armed && !armed {
-            unregister(tid);
-        }
         Self {
             tid,
-            armed,
-            line: Some(outcome.log_line()),
+            request,
+            helper,
             demotion_logged: false,
         }
     }
 
-    /// A line for the log, once at the first tick and once after a demotion.
+    /// A line for the log, once after a demotion.
     pub(crate) fn notice(&mut self) -> Option<(i32, String)> {
-        if let Some(line) = self.line.take() {
-            return Some((LOG_INFO, line));
-        }
-        if self.armed && !self.demotion_logged && DEMOTED.load(Ordering::Acquire) {
+        if self.request.armed.load(Ordering::Acquire)
+            && !self.demotion_logged
+            && DEMOTED.load(Ordering::Acquire)
+        {
             self.demotion_logged = true;
             return Some((
                 LOG_WARNING,
@@ -309,7 +380,11 @@ impl AudioThreadClass {
 
 impl Drop for AudioThreadClass {
     fn drop(&mut self) {
-        if self.armed {
+        self.request.cancellable.cancel();
+        if let Some(helper) = self.helper.take() {
+            let _ = helper.join();
+        }
+        if self.request.armed.load(Ordering::Acquire) {
             unregister(self.tid);
         }
     }
