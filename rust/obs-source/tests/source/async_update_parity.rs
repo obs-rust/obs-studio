@@ -17,11 +17,12 @@
 //! every other byte of the source and the frames must match over a grid of
 //! render states, frames, texture and frame format pairs, sizes, decoupled
 //! and unbuffered flags, fit and upload results and clobbers, and a
-//! proptest. Eleven mutants, built on the same adapters and the same safe core, must not
+//! proptest. Thirteen mutants, built on the same adapters and the same safe core, must not
 //! match. No intentional differences or exclusions.
 use core::ffi::c_void;
 use obs_source::async_update::{self, Host};
 use obs_source::conversion_plan::{gs_color_format as gs, video_format as vf};
+use obs_source::ffi::async_frames::{AsyncFrames, Source};
 use obs_source::ffi::source_async_update as rust;
 use proptest::prelude::*;
 
@@ -157,9 +158,13 @@ enum Mutant {
     DecoupledFirst,
     /// The textures are not fitted to the frame before the upload.
     NoFit,
+    /// `async_update_texture` is cleared after the upload, as before #7690.
+    ClearedLate,
+    /// The frame is taken outside `async_mutex`.
+    TakenUnlocked,
 }
 
-const MUTANTS: [Mutant; 11] = [
+const MUTANTS: [Mutant; 13] = [
     Mutant::NoRenderedSet,
     Mutant::ReanchorUnlocked,
     Mutant::AlwaysReanchor,
@@ -171,6 +176,8 @@ const MUTANTS: [Mutant; 11] = [
     Mutant::NoRelease,
     Mutant::DecoupledFirst,
     Mutant::NoFit,
+    Mutant::ClearedLate,
+    Mutant::TakenUnlocked,
 ];
 
 #[derive(Debug, Clone, Copy)]
@@ -203,6 +210,13 @@ impl MutantHost {
 impl Host for MutantHost {
     type Source = Src;
     type Frame = Frm;
+    type Guard<'a> = Option<AsyncFrames>;
+    fn lock_async(&self, s: Src) -> Option<AsyncFrames> {
+        if self.is(Mutant::TakenUnlocked) {
+            return None;
+        }
+        unsafe { Source::new(s.0) }.map(AsyncFrames::lock)
+    }
     fn async_rendered(&self, s: Src) -> bool {
         if self.is(Mutant::DecoupledFirst) {
             self.decoupled
@@ -294,7 +308,7 @@ impl Host for MutantHost {
         unsafe { obs_source_async_update_update_texture(s.0) }
     }
     fn set_async_update_texture(&self, s: Src, update: bool) {
-        if !self.is(Mutant::UpdateKept) {
+        if !self.is(Mutant::UpdateKept) && !self.is(Mutant::ClearedLate) {
             unsafe { obs_source_async_update_set_update_texture(s.0, update) }
         }
     }
@@ -308,6 +322,9 @@ impl Host for MutantHost {
         unsafe { obs_source_async_update_upload(s.0, frame.0) }
     }
     fn set_async_textures_stale(&self, s: Src, stale: bool) {
+        if self.is(Mutant::ClearedLate) {
+            unsafe { obs_source_async_update_set_update_texture(s.0, false) }
+        }
         if !self.is(Mutant::StaleKept) {
             unsafe { obs_source_async_update_set_stale(s.0, stale) }
         }
@@ -444,7 +461,7 @@ fn spec() -> Spec {
 
 const TEXTURE_FORMATS: [i32; 5] = [gs::UNKNOWN, gs::RGBA, gs::BGRX, gs::BGRA, gs::R10G10B10A2];
 const FRAME_FORMATS: [i32; 6] = [0, vf::I420, vf::NV12, vf::RGBA, vf::BGRA, vf::BGRX];
-const CLOBBERS: [u32; 6] = [0, 1, 2, 4, 8, 15];
+const CLOBBERS: [u32; 7] = [0, 1, 2, 4, 8, 15, 16];
 
 /// Visits every case of the grid with its index, built one at a time;
 /// `visit` returns false to stop.
@@ -530,7 +547,9 @@ fn the_logs_see_the_lock_and_the_calls() {
     assert_eq!(
         events,
         [
-            (5, 0, i64::from(FRAME), 2, 0),
+            (14, 0, 1, 1, 0),
+            (5, 0, i64::from(FRAME), 2, 1),
+            (15, 0, 0, 0, 0),
             (7, 0, 0, 0, 0),
             (8, 0, 0, 0, 0),
             (9, 0, 0, 0, 0),
@@ -582,7 +601,7 @@ fn any_spec() -> impl Strategy<Value = Spec> {
             any_token(FRAMES),
             any_token(TEXTURES),
             any_token(TEXTURES),
-            0..16_u32,
+            0..32_u32,
         ),
         (
             prop::collection::vec(-1..12_i32, FRAMES),

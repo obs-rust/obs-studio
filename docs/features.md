@@ -3844,6 +3844,12 @@ area.
   new transition although it was not, and the next set took the scene's
   active reference away. *All*, pending merge. Issue
   [#2486](https://github.com/obs-rust/obs-studio/issues/2486).
+- Drawing a camera or media source from another thread no longer freezes OBS.
+  When a plugin drew such a source on its own thread and the source changed
+  its size or format at the same moment, both threads could wait for each
+  other. A new picture that arrived during such a draw could also be skipped.
+  *All*, pending merge. Issue
+  [#7690](https://github.com/obs-rust/obs-studio/issues/7690).
 - OBS no longer hangs when a plugin or script sets a transition to a scene
   that contains that transition (or to the transition itself); the set is
   refused with a warning in the log, as loading such a transition already

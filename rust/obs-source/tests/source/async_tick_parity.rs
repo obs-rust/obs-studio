@@ -4,7 +4,7 @@
 //! against the Rust export, each side on its own real-layout source and
 //! frames set up the same way. Both go through the oracle's stand-ins for
 //! `async_mutex`, the canvas frame time, `deinterlace_process_last_frame()`,
-//! `remove_async_frame()`, `filter_async_video()` and
+//! `remove_async_frame()`, `filter_async_video()`, the graphics context and
 //! `set_async_texture_size()` (the Rust side through the production
 //! adapters), so one log holds every lock, unlock and call in order with
 //! what it got and how deep the thread held `async_mutex`; with the clobber
@@ -16,15 +16,17 @@
 //! match over a grid of routes, held frames, queues of 0 to 40 frames in
 //! four timestamp patterns (around `MAX_ASYNC_FRAMES` for the heap copy),
 //! buffered and unbuffered clocks, filter chains that keep, drop or
-//! replace, texture results, deinterlace scripts and clobbers, and a
-//! proptest. Eight mutants, built on the same adapters and the same safe
+//! replace, texture formats and results, a draw that comes first,
+//! deinterlace scripts and clobbers, and a proptest. Eleven mutants, built on the same adapters and the same safe
 //! core, must not match. No intentional differences or exclusions.
 use core::ffi::c_void;
 use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicU64, Ordering};
-use obs_source::async_tick::{self, Host, Slot};
+use obs_source::async_tick::{self, Host, Released, Slot};
+use obs_source::async_upload::Format;
 use obs_source::ffi::async_frames::{AsyncFrames, Fields, Frame, Source};
 use obs_source::ffi::source_async_tick as rust;
+use obs_source::ffi::source_async_upload::obs_source_async_upload_format;
 use proptest::prelude::*;
 use std::cell::Cell;
 
@@ -56,6 +58,7 @@ struct Spec {
     deinterlacing: bool,
     update_texture: bool,
     texture_size: bool,
+    texture_differs: u8,
 }
 
 #[repr(C)]
@@ -112,7 +115,15 @@ unsafe extern "C" {
     fn obs_source_async_tick_last_frame_ts_ptr(source: *mut c_void) -> *mut u64;
     fn obs_source_async_tick_unbuffered(source: *const c_void) -> bool;
     fn obs_source_async_tick_filter(source: *mut c_void, frame: *mut c_void) -> *mut c_void;
-    fn obs_source_async_tick_set_texture_size(source: *mut c_void, frame: *const c_void) -> bool;
+    fn obs_source_async_tick_texture_format(
+        source: *const c_void,
+    ) -> obs_source_async_upload_format;
+    fn obs_source_async_tick_enter_context();
+    fn obs_source_async_tick_leave_context();
+    fn obs_source_async_tick_set_texture_size(
+        source: *mut c_void,
+        shape: obs_source_async_upload_format,
+    ) -> bool;
     fn obs_source_async_tick_set_update_texture(source: *mut c_void, update: bool);
 }
 
@@ -130,21 +141,30 @@ enum Mutant {
     RemoveBeforeErase,
     /// The filters run without `async_mutex`.
     FilterUnlocked,
-    /// `async_update_texture` is always set true.
+    /// `async_update_texture` stays true when the textures fail.
     UpdateAlwaysTrue,
+    /// Graphics is entered with `async_mutex` held, as before #7690.
+    GraphicsUnderLock,
+    /// Every frame has the textures remade.
+    AlwaysRefit,
+    /// The textures are remade though a draw took the frame first.
+    RefitTakenFrame,
     /// `last_sys_timestamp` is not stored.
     NoSysTimestamp,
     /// `last_frame_ts` is not stored.
     NoLastFrameTs,
 }
 
-const MUTANTS: [Mutant; 8] = [
+const MUTANTS: [Mutant; 11] = [
     Mutant::NoNullStore,
     Mutant::DropRefOnInput,
     Mutant::ModeReadAgain,
     Mutant::RemoveBeforeErase,
     Mutant::FilterUnlocked,
     Mutant::UpdateAlwaysTrue,
+    Mutant::GraphicsUnderLock,
+    Mutant::AlwaysRefit,
+    Mutant::RefitTakenFrame,
     Mutant::NoSysTimestamp,
     Mutant::NoLastFrameTs,
 ];
@@ -161,6 +181,8 @@ struct MutantHost {
     mode: Cell<Option<bool>>,
     last_ref: Cell<Option<Frame>>,
     pending_erase: Cell<bool>,
+    in_graphics: Cell<Option<Frame>>,
+    cur: Cell<Option<Frame>>,
     source: Source,
 }
 
@@ -226,7 +248,11 @@ impl Host for MutantHost {
     }
     fn frame(&self, g: &MutantGuard<'_>, which: Slot) -> Option<Frame> {
         self.flush();
-        g.frames.frame(which)
+        let frame = g.frames.frame(which);
+        if self.is(Mutant::RefitTakenFrame) && self.in_graphics.get().is_some() {
+            return self.in_graphics.get();
+        }
+        frame
     }
     fn set_frame(&self, g: &MutantGuard<'_>, which: Slot, frame: Option<Frame>) {
         self.flush();
@@ -308,8 +334,38 @@ impl Host for MutantHost {
         }
         out
     }
-    fn set_async_texture_size(&self, s: Source, frame: Frame) -> bool {
-        unsafe { obs_source_async_tick_set_texture_size(s.as_ptr(), frame.as_ptr()) }
+    fn frame_format(&self, frame: Frame) -> Format {
+        self.cur.set(Some(frame));
+        Format {
+            width: frame.width(),
+            height: frame.height(),
+            format: frame.format(),
+            full_range: frame.full_range(),
+            trc: frame.trc(),
+        }
+    }
+    fn texture_format(&self, s: Source) -> Format {
+        if self.is(Mutant::AlwaysRefit) {
+            return Format::default();
+        }
+        unsafe { obs_source_async_tick_texture_format(s.as_ptr()) }.into()
+    }
+    fn enter_context(&self, _: &Released) {
+        if self.is(Mutant::GraphicsUnderLock) {
+            let mut fields = MaybeUninit::uninit();
+            unsafe { obs_source_async_frames_lock(self.source.as_ptr(), fields.as_mut_ptr()) }
+        }
+        self.in_graphics.set(self.cur.get());
+        unsafe { obs_source_async_tick_enter_context() }
+    }
+    fn leave_context(&self) {
+        unsafe { obs_source_async_tick_leave_context() }
+        if self.is(Mutant::GraphicsUnderLock) {
+            unsafe { obs_source_async_frames_unlock(self.source.as_ptr()) }
+        }
+    }
+    fn set_async_texture_size(&self, s: Source, frame: Format) -> bool {
+        unsafe { obs_source_async_tick_set_texture_size(s.as_ptr(), frame.into()) }
     }
     fn set_async_update_texture(&self, s: Source, update: bool) {
         let update = update || self.is(Mutant::UpdateAlwaysTrue);
@@ -371,6 +427,8 @@ fn tick(spec: &Spec, side: Side) -> Run {
                 mode: Cell::new(None),
                 last_ref: Cell::new(None),
                 pending_erase: Cell::new(false),
+                in_graphics: Cell::new(None),
+                cur: Cell::new(None),
                 source: unsafe { Source::new(source) }.unwrap(),
             },
             unsafe { Source::new(source) }.unwrap(),
@@ -471,6 +529,7 @@ fn spec(pattern: Pattern, queued: u32, last_frame_ts: u64, unbuffered: bool) -> 
         deinterlacing: false,
         update_texture: false,
         texture_size: true,
+        texture_differs: 1,
     }
 }
 
@@ -501,7 +560,7 @@ const DEINTERLACE: [(i32, i32, i32); 5] = [
     (-1, DL_CUR, 1),
 ];
 
-const CLOBBERS: [u32; 6] = [0, 1, 2, 4, 8, 15];
+const CLOBBERS: [u32; 7] = [0, 1, 2, 4, 8, 16, 31];
 
 /// Visits every case of the grid with its index, built one at a time (a
 /// `Spec` is about 1.2 KB, so the grid is never held); `visit` returns
@@ -526,11 +585,12 @@ fn for_each_case(mut visit: impl FnMut(u64, &Spec) -> bool) {
                                 (-1, HELD_PREV),
                                 (HELD_CUR, HELD_PREV),
                             ] {
-                                for (chain, texture_size) in [
-                                    (Chain::Keep, true),
-                                    (Chain::Null, true),
-                                    (Chain::Replace, false),
-                                    (Chain::Mixed, false),
+                                for (chain, texture_size, texture_differs) in [
+                                    (Chain::Keep, true, 1),
+                                    (Chain::Keep, true, 0),
+                                    (Chain::Null, true, 1),
+                                    (Chain::Replace, false, 4),
+                                    (Chain::Mixed, false, 2),
                                 ] {
                                     for clobber in CLOBBERS {
                                         let mut s = base;
@@ -541,6 +601,7 @@ fn for_each_case(mut visit: impl FnMut(u64, &Spec) -> bool) {
                                         s.cur = cur;
                                         s.prev = prev;
                                         s.texture_size = texture_size;
+                                        s.texture_differs = texture_differs;
                                         s.clobber = clobber;
                                         set_chain(&mut s, chain);
                                         if !visit(index, &s) {
@@ -584,8 +645,8 @@ fn matches_c_over_the_grid() {
     assert!(ran > 0);
 }
 
-/// The logs see the frame time before the lock, the filters under it and
-/// the drops with the queue already shortened.
+/// The logs see the frame time before the lock, the filters under it,
+/// graphics and the textures after it (#7690), and the drops with the queue already shortened.
 #[test]
 fn the_logs_see_the_lock_and_the_calls() {
     let s = spec(Pattern::OnTime, 3, T, true);
@@ -602,8 +663,12 @@ fn the_logs_see_the_lock_and_the_calls() {
             (6, 1, 0, 2),
             (6, 1, 1, 1),
             (7, 1, 2, 2),
-            (8, 1, 2, 2),
             (2, 0, 0, 0),
+            (9, 0, 2, 1),
+            (1, 1, 0, 0),
+            (2, 0, 0, 0),
+            (8, 0, (4 << 32) | 6, (2 << 32) | (7 << 16) | (1 << 8) | 2),
+            (10, 0, 1, 0),
         ]
     );
     assert_eq!(c.outcome.cur, 2);
@@ -629,7 +694,13 @@ fn any_token() -> impl Strategy<Value = i32> {
 
 fn any_spec() -> impl Strategy<Value = Spec> {
     (
-        (0..=45_u32, any::<[u64; 3]>(), any::<[bool; 5]>(), 0..16_u32),
+        (
+            0..=45_u32,
+            any::<[u64; 3]>(),
+            any::<[bool; 5]>(),
+            0..32_u32,
+            0..32_u8,
+        ),
         (
             any_token(),
             any_token(),
@@ -644,7 +715,7 @@ fn any_spec() -> impl Strategy<Value = Spec> {
     )
         .prop_map(
             |(
-                (queued, [t0, last_sys, last_frame], flags, clobber),
+                (queued, [t0, last_sys, last_frame], flags, clobber, differs),
                 (cur, prev, dl_prev, dl_cur, dl_mode),
                 (gaps, chain),
             )| {
@@ -661,6 +732,7 @@ fn any_spec() -> impl Strategy<Value = Spec> {
                 s.last_frame_ts = if flags[1] { 0 } else { last_frame >> 2 };
                 s.deinterlacing = flags[2];
                 s.texture_size = flags[3];
+                s.texture_differs = differs;
                 s.update_texture = flags[4];
                 s.clobber = clobber;
                 s.cur = cur;
