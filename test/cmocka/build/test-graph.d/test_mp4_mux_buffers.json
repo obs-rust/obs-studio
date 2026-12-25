@@ -18,6 +18,7 @@
       ],
       "libraries": [
         "OBS::libobs",
+        "OBS::outputs-helpers",
         "OBS::native-test-cmocka"
       ]
     }

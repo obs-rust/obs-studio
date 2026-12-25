@@ -8,6 +8,7 @@ cron job, not from GitHub Actions.
 |---|---|---|
 | `avc_diff`, `hevc_diff`, `av1_differential` | bitstream parsers | listed in each target's header comment |
 | `nal_diff` | `obs_nal_find_startcode`: C, Rust C ABI, safe Rust | NULL, near-zero and reversed ranges are not generated (C UB). Inputs sit inside a padded allocation at four alignments. |
+| `outputs_hevc_diff`, `outputs_av1_diff` | codec headers and AV1 packets of the FLV, RTMP and MP4 outputs | Listed in `rust/obs-outputs/tests/outputs/codec_oracle.rs`: empty HEVC data and units that the C reads past, AV1 sequence headers that the C never returns from. Seeds: `rust/obs-outputs/tests/outputs/streams`. |
 | `config_ini_diff` | `config_open_string`, section order and string lookups | Duplicate section names and keys are compared (uthash model, #681). File I/O and NULL handles are not exercised. |
 
 AMF has no Rust port yet. Add a target when it lands.
