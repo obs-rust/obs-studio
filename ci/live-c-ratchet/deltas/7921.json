@@ -1,0 +1,11 @@
+{
+  "reason": "libobs asks a filter for its size without filter_mutex: the counted walk and its three fields need C for the lock, the list and the destruction queue (#7921)",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 1,
+        "lines": 38
+      }
+    }
+  }
+}

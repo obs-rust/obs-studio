@@ -33,11 +33,11 @@ void obs_source_filter_add(obs_source_t *source, obs_source_t *filter)
 		return;
 	}
 
-	filter->filter_parent = source;
-	filter->filter_target = obs_source_filter_chain_add_target(source->filters.num) ==
-						OBS_SOURCE_FILTER_CHAIN_TARGET_SOURCE
-					? source
-					: source->filters.array[0];
+	obs_filter_link_store(&filter->filter_parent, source);
+	obs_filter_link_store(&filter->filter_target, obs_source_filter_chain_add_target(source->filters.num) ==
+								      OBS_SOURCE_FILTER_CHAIN_TARGET_SOURCE
+							      ? source
+							      : source->filters.array[0]);
 
 	da_insert(source->filters, 0, &filter);
 

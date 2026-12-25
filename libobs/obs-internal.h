@@ -1709,6 +1709,13 @@ struct obs_source {
 	struct obs_source *filter_target;
 	DARRAY(struct obs_source *) filters;
 	pthread_mutex_t filter_mutex;
+	/* A size query calls the plugin without filter_mutex (#7921). Under it:
+	 * the queries in progress, a count that goes up when a filter leaves
+	 * the list, and the filters that left the list during a query, each
+	 * with the reference the list held. */
+	long filter_walks;
+	unsigned long filter_changes;
+	DARRAY(struct obs_source *) parked_filters;
 	gs_texrender_t *filter_texrender;
 	enum obs_allow_direct_render allow_direct;
 	bool rendering_filter;
@@ -1874,6 +1881,54 @@ extern void obs_source_filter_index_unlock(obs_source_t *source);
 /* Retargets every filter of the list (obs-source.c.h), called with
  * filter_mutex held; obs-source-filter-set-order.c.h calls it after a move. */
 extern void reorder_filter_targets(obs_source_t *source);
+
+/* filter_parent and filter_target, read by a size query and by plugins without
+ * filter_mutex (#7921). */
+static inline obs_source_t *obs_filter_link_load(struct obs_source *const *link)
+{
+#if defined(__GNUC__) || defined(__clang__)
+	return __atomic_load_n(link, __ATOMIC_ACQUIRE);
+#else
+	/* MSVC: volatile alone gives no order on ARM64 */
+	return (obs_source_t *)_InterlockedCompareExchangePointer((void *volatile *)link, NULL, NULL);
+#endif
+}
+
+static inline void obs_filter_link_store(struct obs_source **link, obs_source_t *source)
+{
+#if defined(__GNUC__) || defined(__clang__)
+	__atomic_store_n(link, source, __ATOMIC_RELEASE);
+#else
+	_InterlockedExchangePointer((void *volatile *)link, source);
+#endif
+}
+
+/* A call into the filters of a source without its filter_mutex
+ * (obs-source-filter-walk-fields.c.h). Every filter that is in the list at any
+ * time between begin and end stays alive until end: the list owns a reference
+ * on it. The one exception is a filter that a plugin released once too often:
+ * obs_source_destroy() takes it out of the list and no walk keeps it alive.
+ * Begin runs with
+ * filter_mutex held, end without it; end tells whether a filter left the list
+ * since begin or the list now starts with another one.
+ *
+ * No other move matters. A query starts at the first filter, enabled or not,
+ * and gets to the others through filter_target; a disabled filter passes the
+ * question on. A move never clears a target, and no single write of
+ * reorder_filter_targets() makes a circle, so the query always gets to the
+ * source and answers for the old order, the new one, or a step between them.
+ * Existing C tests require that a move writes nothing to the source, so it is
+ * not counted. */
+struct obs_source_filter_walk {
+	obs_source_t *ref;
+	const obs_source_t *first;
+	unsigned long changes;
+};
+extern struct obs_source_filter_walk obs_source_filter_walk_begin(obs_source_t *source);
+extern bool obs_source_filter_walk_end(obs_source_t *source, struct obs_source_filter_walk walk);
+/* Gives up the list's reference on a filter that has left the list, once no
+ * walk can still use it. Without filter_mutex. */
+extern void obs_source_filter_release(obs_source_t *source, obs_source_t *filter);
 
 /* A filter's target with a strong reference, read under its parent's
  * filter_mutex, which obs_source_filter_remove() and the reorders hold while

@@ -202,8 +202,7 @@ fn walk<C: FilterFlags>(source: &C, filter: C::Filter, idx: usize, up: bool) -> 
 }
 
 /// The retarget of `reorder_filter_targets()` ([`crate::filter_targets`]):
-/// each filter, from the first, targets the next one, the last one the
-/// source.
+/// each filter targets the next one, the last one the source.
 fn retarget<C: FilterChain>(source: &C) {
     reorder_filter_targets(&Targets(source));
 }

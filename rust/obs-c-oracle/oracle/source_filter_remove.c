@@ -138,13 +138,13 @@ static const char *sfr_name(struct obs_context_data *context)
 #define obs sfr_obs
 #define obs_context_data_name sfr_name
 static _Thread_local struct obs_core *sfr_obs;
-#define obs_source_release sfr_release
+#define obs_source_filter_release(source, filter) ((void)(source), sfr_release(filter))
 #include "source-filter-remove.inc"
 #undef obs_source_filter_remove
 #undef obs_source_filter_remove_refless
 #include "source_filter_remove_fields.inc"
 #undef obs_context_data_name
-#undef obs_source_release
+#undef obs_source_filter_release
 #undef obs
 
 static char sfr_parent_name[] = "parent";
@@ -331,6 +331,8 @@ bool oracle_sfr_run(sfr_remove remove, sfr_refless refless_fn, sfr_get_log get_l
 		out[SFR_OUT_PARENTS + i] = sfr_link(&f->filters_before[i].filter_parent, &f->filters[i].filter_parent);
 	}
 
+	/* a filter that left is one more change for a size query (#7921) */
+	f->parent_before.filter_changes += (f->parent.filters.num != f->parent_before.filters.num) ? 1 : 0;
 	bool unchanged = sfr_equal_except(&f->parent_before, &f->parent, sizeof(f->parent),
 					  offsetof(struct obs_source, filter_mutex), sizeof(f->parent.filter_mutex),
 					  offsetof(struct obs_source, filters.num), sizeof(f->parent.filters.num));
