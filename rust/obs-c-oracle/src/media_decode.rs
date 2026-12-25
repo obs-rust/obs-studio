@@ -62,6 +62,8 @@ pub struct OracleDecodeScript {
     pub hw_opens: u32,
     pub parameters_ret: i32,
     pub open_ret: i32,
+    /// The result of `avcodec_open2` when a device context is attached.
+    pub open_hw_ret: i32,
     pub threads: i32,
     /// Frames the codec holds back until it is drained.
     pub delay: u32,
@@ -97,6 +99,7 @@ impl Default for OracleDecodeScript {
             hw_opens: 0,
             parameters_ret: 0,
             open_ret: 0,
+            open_hw_ret: 0,
             threads: 1,
             delay: 0,
             frame_fails: 0,

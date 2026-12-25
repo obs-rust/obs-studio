@@ -44,6 +44,8 @@ struct oracle_decode_script {
 	uint32_t hw_opens;
 	int32_t parameters_ret;
 	int32_t open_ret;
+	/* The result of avcodec_open2 when a device context is attached. */
+	int32_t open_hw_ret;
 	int32_t threads;
 	/* Frames the codec holds back until it is drained. */
 	uint32_t delay;
@@ -580,7 +582,7 @@ int avcodec_open2(AVCodecContext *avctx, const AVCodec *codec, AVDictionary **op
 	record("avcodec_open2 %s options=%d flags=%d threads=%d,%d opaque=%d device=%d time_base=%d/%d", codec->name,
 	       options != NULL, avctx->flags, avctx->thread_count, avctx->thread_type, avctx->opaque != NULL,
 	       avctx->hw_device_ctx != NULL, avctx->pkt_timebase.num, avctx->pkt_timebase.den);
-	return script.open_ret;
+	return avctx->hw_device_ctx ? script.open_hw_ret : script.open_ret;
 }
 
 void avcodec_flush_buffers(AVCodecContext *avctx)
