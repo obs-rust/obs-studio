@@ -687,6 +687,14 @@ named are examples, without their `test_` prefix; "by hand" means that the
 test writes the list only on an object it built. "Live C" lists files, apart
 from accessors, that use an R field and must be ported or changed first.
 
+The hotkey, module, service and display tables below (#7784) were measured on
+master `f99fe5e83b` by inspecting the headers, the live C and the C tests; they
+are not a libclang pass. `uv run ci/live_c_ratchet.py --report` at that commit
+reports 590 live files and 37,133 lines (core: 520 files / 27,168 lines),
+including 512 accessor files / 25,009 lines, plus 1,038 ported reference files
+/ 65,436 lines. No port is done here; these tables inform Phase 13 (#7682) and
+#7701.
+
 #### `obs_context_data`, `obs_weak_ref` (#7689, #7702)
 
 `obs_context_data` has no state slot, so there is no place for an M or R value.
@@ -905,6 +913,114 @@ the main live C user.
 | Other lists | `tick_callbacks`, `sources_to_tick`, `protocols`, `private_data` | R | none |
 | Locks that tests name | `task_mutex` (video and audio), `encoder_group_mutex`, `mixes_mutex`, `audio_sources_mutex`, `displays_mutex`, `draw_callbacks_mutex`, `canvases_mutex` | C | `audio_seam`, `main_render_callbacks_api` |
 | Locks that only live C names | `sources_mutex`, `outputs_mutex`, `encoders_mutex`, `services_mutex`, `monitoring_mutex` | C until that C is ported, then R | none |
+
+#### `obs_hotkey`, `obs_hotkey_pair`, `obs_hotkey_binding` (#7784)
+
+`obs_hotkey` and `obs_hotkey_pair` share crash class #7741 (fixed in
+`30959ea7e8`): releasing a scene item unregistered its visibility hotkey pair
+before disconnecting the source's "rename" handler, so a rename on another
+thread could still set the pair descriptions and write freed hotkeys (a
+heap-use-after-free, and a double free on hybrid). No known crash class for
+`obs_hotkey_binding`.
+
+| Group | Fields | Class | C tests that decide it |
+|---|---|---|---|
+| `obs_hotkey` callback state | `pressed` | C | `hotkey_binding_press_steps`, `hotkey_press_steps` |
+| `obs_hotkey` identity and callbacks | `id`, `name`, `description`, `func`, `data`, `registerer_type`, `registerer`, `pair_partner_id` | M | `hotkey_identity_getters`, `hotkey_object_getters`, `hotkey_binding_getters`, `hotkey_dispatch`, `hotkey_pair_steps` |
+| `obs_hotkey` hash link | `hh` | R | none. Live C: `obs-hotkey.c.h` |
+| `obs_hotkey_pair` latches | `pressed0`, `pressed1` | C | `hotkey_pair_steps` |
+| `obs_hotkey_pair` identity and callbacks | `pair_id`, `id`, `func`, `data` | M | `hotkey_pair_steps`, `source_audio_hotkeys`, `source_mute_monitor_hotkeys`, `hotkey_unregister_entry` |
+| `obs_hotkey_pair` hash link | `hh` | M | `hotkey_unregister_entry` |
+| `obs_hotkey_binding` identity | `key`, `hotkey_id`, `hotkey` | M | `hotkey_binding_getters`, `hotkey_dispatch`, `hotkey_press_steps` |
+| `obs_hotkey_binding` press state | `pressed` | C | `hotkey_binding_press_steps` |
+| `obs_hotkey_binding` modifier latch | `modifiers_match` | C | `hotkey_press_steps` |
+
+#### `obs_hotkeys_background`
+
+`obs-nix-portal-shortcuts.c.h` is live C that writes most of these fields. No
+known crash class.
+
+| Group | Fields | Class | C tests that decide it |
+|---|---|---|---|
+| State and identity | `state`, `flags`, `error`, `app_id` | C | `hotkey_background_clear_shortcuts`, `hotkey_background_state`, `portal_shortcuts` |
+| Portal callbacks | `shortcut_id`, `shortcut_trigger`, `wake`, `wake_data` | C | `hotkey_combination_background_id`, `hotkey_background_trigger`, `hotkey_background_control` |
+| Pending work | `retry`, `configure` | C | `hotkey_background_control` |
+| Shortcut list | `shortcuts` | C | `hotkey_background_clear_shortcuts`, `hotkey_background_enum`, `portal_shortcuts` |
+| Shortcut entries | `combo`, `trigger`, `bound` (each `shortcuts` element) | C | `hotkey_background_clear_shortcuts`, `hotkey_background_enum` |
+| Probe flag | `probe` | M | `hotkey_background_control` |
+
+#### `obs_core_hotkeys`
+
+No known crash class. `obs-hotkey.c.h` is the live owner;
+`obs-nix-portal-shortcuts.c.h` and the platform files below write fields from
+outside it.
+
+| Group | Fields | Class | C tests that decide it |
+|---|---|---|---|
+| Lock | `mutex` | C | `portal_shortcuts`, `wayland_hotkeys`, `hotkey_binding_press_steps` |
+| Hash tables | `hotkeys`, `hotkey_pairs` | C | `hotkey_dispatch`, `hotkey_unregister_entry` |
+| Binding list | `bindings` | C | `hotkey_dispatch`, `hotkey_binding_press_steps`, `hotkey_press_steps` |
+| Thread handle and events | `hotkey_thread`, `hotkey_thread_initialized`, `ready_event` | R | none |
+| Stop event | `stop_event` | C | `portal_shortcuts`, `wayland_hotkeys` |
+| Next ID | `next_id` | R | none. Live C: `obs-hotkey.c.h` |
+| Next pair ID | `next_pair_id` | M | `hotkey_unregister_entry` |
+| Name map | `name_map_init_token`, `name_map` | R | none |
+| Host key order and poll hooks | `saved_volume_keys_swapped`, `poll_begin`, `poll_end` | C until `obs-nix.c.h` and `obs-nix-x11.c.h` are ported, then R | none |
+| Platform context | `platform_context` | C until `obs-cocoa.m.h`, `obs-nix-x11.c.h`, `obs-nix-wayland.c.h`, `obs-windows-hotkeys-adapter.c.h` and `obs-windows-hotkeys.c.h` are ported, then R | none |
+| Press controls | `thread_disable_press`, `strict_modifiers` | M | `hotkey_background_press`, `hotkey_binding_press_steps`, `hotkey_getters_characterization`, `hotkey_inject_entry`, `hotkey_pair_steps`, `hotkey_press_steps`, `portal_shortcuts`, `wayland_hotkeys` |
+| Callback routing | `reroute_hotkeys`, `router_func`, `router_func_data` | M | `hotkey_dispatch`, `hotkey_binding_press_steps`, `hotkey_press_steps` |
+| Signals | `signals` | M | `hotkey_background_press`, `hotkey_binding_press_steps`, `hotkey_getters_characterization`, `hotkey_load`, `hotkeys_background_status_changed`, `hotkey_pair_steps`, `hotkey_press_steps`, `portal_shortcuts`, `wayland_hotkeys` |
+| Embedded background | `background` | C, not moved | `hotkey_background_clear_shortcuts`, `hotkey_background_control`, `portal_shortcuts` |
+| Key translations | `translations` | M | `hotkey_key_translation` |
+| Default descriptions | `mute`, `unmute`, `push_to_mute`, `push_to_talk`, `sceneitem_show`, `sceneitem_hide`, `monitor_on`, `monitor_off` | R | none |
+
+#### `obs_module`, `obs_disabled_module`, `obs_module_path`
+
+No known crash class. `obs-module-metadata-adapter.c.h` (live) reads the module
+paths, library, metadata and callback fields. `obs_disabled_module` is named by
+neither live C nor a C test, so all its fields, including its lists, are R.
+
+| Group | Fields | Class | C tests that decide it |
+|---|---|---|---|
+| `obs_module` identity and state | `mod_name`, `loaded`, `module_type`, `next` | M | `create_disabled_module`, `module_post_load`, `module_lists_seam` |
+| `obs_module` paths and metadata | `file`, `bin_path`, `data_path`, `module`, `metadata` | M | `create_disabled_module`, `module_metadata`, `module_load_metadata` |
+| `obs_module` callbacks | `load`, `unload`, `post_load`, `set_locale`, `get_string`, `free_locale`, `ver`, `set_pointer`, `name`, `description`, `author` | M | `create_disabled_module`, `module_post_load`, `set_locale`, `module_metadata`, `module_locale_getters` |
+| `obs_module` load state | `load_state` | C | `encoder_module`, `output_module`, `source_module`, `create_disabled_module` |
+| `obs_module` lists | `sources`, `outputs`, `encoders`, `services` | C | `module_lists_seam`, `create_disabled_module`, `encoder_module`, `output_module` |
+| `obs_disabled_module` fields | `mod_name`, `load_state`, `metadata`, `next`, `sources`, `outputs`, `encoders`, `services` | R | none |
+| `obs_module_path` fields | `bin`, `data`, `type` | M | `module_lists_seam` |
+
+#### `obs_core` module lists
+
+No known crash class. `obs.c.h` manages these lists; `obs-service.c.h` and the
+`obs-*-module-roots.c.h` files read them.
+
+| Group | Fields | Class | C tests that decide it |
+|---|---|---|---|
+| Module heads | `first_module`, `first_disabled_module` | C | `module_lists_seam`, `module_post_load`, `set_locale` |
+| Module path list | `module_paths` | C | `module_lists_seam` |
+| Safe and disabled module lists | `safe_modules`, `disabled_modules` | C | `module_lists_seam` |
+
+#### `obs_service`
+
+No known crash class.
+
+| Group | Fields | Class | C tests that decide it |
+|---|---|---|---|
+| Embedded structs | `context`, `info` | C, not moved | `service_state`, `service_info_accessors`, `service_handler_getters` |
+| Info ID ownership | `owns_info_id` | R | none. Live C: `obs-service.c.h` |
+| Lifecycle and output | `active`, `destroy`, `output` | M | `service_state`, `output_destroy` |
+
+#### `obs_display`
+
+No known crash class.
+
+| Group | Fields | Class | C tests that decide it |
+|---|---|---|---|
+| Size and color | `cx`, `cy`, `next_cx`, `next_cy`, `background_color`, `update_color_space`, `enabled`, `swap`, `use_clear_workaround` | M | `display_lifecycle`, `display_render`, `display_seam`, `display_state`, `display_size` |
+| List links | `next`, `prev_next` | M | `display_lifecycle`, `display_seam` |
+| Callback list | `draw_callbacks` | C | `display_lifecycle`, `display_seam` |
+| Locks | `draw_callbacks_mutex`, `draw_info_mutex` | C | `display_lifecycle`, `display_render`, `display_seam`, `display_size` |
 
 ## Python runs through uv
 
