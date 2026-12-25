@@ -2,3 +2,5 @@
 # obs_output_destroy() and obs_shutdown(). Declared only in libobs sources,
 # not in a public header, so the shim stays hidden.
 obs_output_destroy_entry_wait_stop_done
+# join_end_data_capture_thread() of obs-output.c.h (#7903). Hidden as well.
+obs_output_join_end_threads

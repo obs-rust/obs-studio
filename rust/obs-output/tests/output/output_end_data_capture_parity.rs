@@ -14,6 +14,11 @@
 //! compared with the oracle's fixed copy (the original with only that reset
 //! moved), which must match the Rust on every input; the two C copies must
 //! differ on exactly the excluded inputs.
+//!
+//! Intentional difference (#7903): of the callers that end one capture at the
+//! same time, one starts the end thread. One caller, as here, never sees it;
+//! the C fails with two (`two_ends_*` in Tier 1, `two_ends_start_one_thread`
+//! in `test_output_thread_owner`).
 use core::ffi::c_void;
 use obs_c_oracle::parity::cases;
 use obs_output::ffi::output_end_data_capture::{

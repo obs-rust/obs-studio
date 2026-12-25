@@ -22,7 +22,7 @@ use obs_util::ffi::task::os_task_queue_queue_task;
 use obs_util::ffi::tsan;
 use obs_util::platform::{CLong, CLongAtomic};
 
-use crate::output_threads::{Inside, Mirror, Reconnects, StopWord};
+use crate::output_threads::{EndStart, EndThreads, Inside, Mirror, Reconnects, StopWord};
 
 /// `struct obs_output_threads_fields` of
 /// `libobs/obs-output-threads-fields.c.h`: where the output's fields are.
@@ -39,6 +39,25 @@ struct Fields {
 unsafe extern "C" {
     fn obs_output_threads_fields(output: *mut c_void, fields: *mut Fields);
     fn obs_task_queue_destruction() -> *mut c_void;
+    fn obs_output_end_data_capture_entry_store_end_thread(
+        output: *mut c_void,
+        thread: *const EndThread,
+    );
+    fn obs_output_end_data_capture_entry_take_end_thread(
+        output: *mut c_void,
+        thread: *mut EndThread,
+    ) -> bool;
+    fn obs_output_end_data_capture_entry_join_taken(thread: *const EndThread);
+}
+
+/// Room for the `pthread_t` of an end-capture thread, which only the adapter
+/// (`libobs/obs-output-end-data-capture-fields.c.h`) reads.
+#[repr(C)]
+pub(crate) struct EndThread([usize; 2]);
+
+impl EndThread {
+    /// No thread was created yet.
+    pub(crate) const NONE: Self = Self([0; 2]);
 }
 
 /// The C copies of one output.
@@ -86,6 +105,7 @@ impl Mirror for FieldMirror {
 /// What `output->state` points to.
 struct State {
     stop: CLongAtomic,
+    end_threads: Arc<EndThreads<EndThread>>,
     reconnects: Arc<Reconnects<FieldMirror>>,
 }
 
@@ -121,6 +141,7 @@ pub(crate) unsafe fn create(output: *mut c_void) {
     let fields = unsafe { fields(output) };
     let state = Box::new(State {
         stop: CLongAtomic::new(0),
+        end_threads: Arc::default(),
         reconnects: Arc::new(Reconnects::new(FieldMirror(fields))),
     });
     // SAFETY: as above; the slot is this module's.
@@ -165,6 +186,81 @@ pub(crate) unsafe fn take_stop(output: *mut c_void) {
     let word = unsafe { stop_word(output) };
     while !word.begin() {
         thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// The output's end-capture threads. None for an output without a state, which
+/// one thread uses, as a test does.
+///
+/// # Safety
+/// `output` is live while the result is used.
+pub(crate) unsafe fn end_threads<'a>(
+    output: *mut c_void,
+) -> Option<&'a Arc<EndThreads<EndThread>>> {
+    // SAFETY: the caller keeps the output live.
+    unsafe { state(output) }.map(|state| &state.end_threads)
+}
+
+/// The end thread in the C fields, which nobody else joins then.
+///
+/// # Safety
+/// `output` is live.
+unsafe fn take_end_thread(output: *mut c_void) -> Option<EndThread> {
+    let mut thread = EndThread::NONE;
+    // SAFETY: the caller keeps the output live; the adapter writes one handle.
+    unsafe { obs_output_end_data_capture_entry_take_end_thread(output, &raw mut thread) }
+        .then_some(thread)
+}
+
+/// Puts a created end thread into the C fields, where the next join finds it.
+///
+/// # Safety
+/// `output` is live; `thread` was created and not published.
+pub(crate) unsafe fn publish_end_thread(
+    output: *mut c_void,
+    start: Option<EndStart<EndThread>>,
+    thread: &EndThread,
+) {
+    // SAFETY: the caller's.
+    let store = || unsafe { obs_output_end_data_capture_entry_store_end_thread(output, thread) };
+    match start {
+        // SAFETY: the caller keeps the output live.
+        Some(start) => start.publish(|| unsafe { take_end_thread(output) }, store),
+        None => store(),
+    }
+}
+
+/// For a destroy, before its join: waits for an end thread that another caller
+/// is about to start and publish (#7903).
+///
+/// # Safety
+/// `output` is live.
+pub(crate) unsafe fn wait_end_threads_published(output: *mut c_void) {
+    // SAFETY: the caller keeps the output live.
+    if let Some(threads) = unsafe { end_threads(output) } {
+        threads.wait_published();
+    }
+}
+
+/// `join_end_data_capture_thread(output)` of `obs-output.c.h`: joins every
+/// published end-capture thread, running or finished, that nobody joins yet
+/// (#2063). One that another caller joins, or has not published, is not waited
+/// for.
+///
+/// # Safety
+/// `output` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_output_join_end_threads(output: *mut c_void) {
+    // SAFETY: the caller keeps the output live.
+    let field = || unsafe { take_end_thread(output) };
+    // SAFETY: as above.
+    let taken = match unsafe { end_threads(output) } {
+        Some(threads) => threads.take(field),
+        None => field().into_iter().collect(),
+    };
+    for thread in &taken {
+        // SAFETY: the handle was taken, so it is joined once.
+        unsafe { obs_output_end_data_capture_entry_join_taken(thread) };
     }
 }
 

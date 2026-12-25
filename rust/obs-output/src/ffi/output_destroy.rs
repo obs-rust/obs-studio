@@ -90,6 +90,8 @@ impl Output for Live {
     }
     fn join_end_data_capture(&mut self) {
         // SAFETY: see the impl.
+        unsafe { output_threads::wait_end_threads_published(self.0) }
+        // SAFETY: see the impl.
         unsafe { obs_output_destroy_entry_join_end_data_capture(self.0) }
     }
     fn has_service(&mut self) -> bool {

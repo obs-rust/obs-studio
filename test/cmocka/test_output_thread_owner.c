@@ -20,11 +20,14 @@
  *   the lock of the signal that the handler runs under, or it freed the
  *   output under its own thread;
  * - the last release in a "stop" handler, inside a running stop. The destroy
- *   waited there for that stop to end, which could not end before it.
+ *   waited there for that stop to end, which could not end before it;
+ * - two threads that end one output's capture at the same moment start one
+ *   end thread, and each sends its "stop" (#7903), without a wait for the
+ *   other. Both could start one, and the first was never joined.
  *
  * libobs is a shared library here, so this executable can define
- * pthread_detach and pthread_join itself, which the dynamic linker binds
- * libobs to. obs_startup() needs a display on Linux: without one the cases
+ * pthread_create, pthread_detach and pthread_join itself, which the dynamic
+ * linker binds libobs to. obs_startup() needs a display on Linux: without one the cases
  * skip. No video, audio or graphics is used. */
 
 #define _GNU_SOURCE
@@ -46,6 +49,7 @@
 
 #define OUTPUT_ID "test_output_thread_owner"
 #define SERVICE_ID "test_output_thread_owner_service"
+#define ENCODED_ID "test_output_thread_owner_encoded"
 #define PROTOCOL "test_thread_owner"
 #define WAIT_MS 10000
 /* A stop that never returns ends the test here, not at the ctest limit. */
@@ -57,6 +61,30 @@
 
 static volatile long detached;
 static volatile long joined;
+static volatile long created;
+
+/* two_ends_start_one_thread() holds one thread in here: it joined the last end
+ * thread and has not started the next one. */
+static __thread bool hold_after_join;
+static os_event_t *held;
+static os_event_t *other_ended;
+static bool other_waited;
+
+__attribute__((visibility("default"))) int pthread_create(pthread_t *thread, const pthread_attr_t *attr,
+							  void *(*start)(void *), void *param)
+{
+	typedef int (*create_t)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+	static create_t resolved;
+	create_t real = __atomic_load_n(&resolved, __ATOMIC_ACQUIRE);
+	if (!real) {
+		real = (create_t)dlsym(RTLD_NEXT, "pthread_create");
+		__atomic_store_n(&resolved, real, __ATOMIC_RELEASE);
+	}
+	int err = real(thread, attr, start, param);
+	if (err == 0)
+		os_atomic_inc_long(&created);
+	return err;
+}
 
 __attribute__((visibility("default"))) int pthread_join(pthread_t thread, void **result)
 {
@@ -70,6 +98,12 @@ __attribute__((visibility("default"))) int pthread_join(pthread_t thread, void *
 	int err = real(thread, result);
 	if (err == 0)
 		os_atomic_inc_long(&joined);
+	if (hold_after_join) {
+		hold_after_join = false;
+		os_event_signal(held);
+		/* The other end must not wait for this one. */
+		other_waited = os_event_timedwait(other_ended, WAIT_MS) != 0;
+	}
 	return err;
 }
 
@@ -234,6 +268,12 @@ static void owner_stop(void *data, uint64_t ts)
 	obs_output_signal_stop(data, OBS_OUTPUT_SUCCESS);
 }
 
+static void owner_packet(void *data, struct encoder_packet *packet)
+{
+	UNUSED_PARAMETER(data);
+	UNUSED_PARAMETER(packet);
+}
+
 static void on_signal(void *param, const char *signal, calldata_t *cd)
 {
 	UNUSED_PARAMETER(param);
@@ -295,7 +335,8 @@ static int group_setup(void **state)
 	base_set_log_handler(log_handler, NULL);
 	if (os_event_init(&destroyed, OS_EVENT_TYPE_MANUAL) != 0 ||
 	    os_event_init(&attempted, OS_EVENT_TYPE_MANUAL) != 0 ||
-	    os_event_init(&announced, OS_EVENT_TYPE_MANUAL) != 0)
+	    os_event_init(&announced, OS_EVENT_TYPE_MANUAL) != 0 || os_event_init(&held, OS_EVENT_TYPE_MANUAL) != 0 ||
+	    os_event_init(&other_ended, OS_EVENT_TYPE_MANUAL) != 0)
 		return -1;
 	if (!obs_startup("en-US", NULL, NULL)) {
 		fprintf(stderr, "obs_startup failed (no display?): cases skip\n");
@@ -312,6 +353,12 @@ static int group_setup(void **state)
 		.stop = owner_stop,
 	};
 	obs_register_output(&info);
+	struct obs_output_info encoded_info = info;
+	encoded_info.id = ENCODED_ID;
+	encoded_info.flags = OBS_OUTPUT_AV | OBS_OUTPUT_ENCODED;
+	encoded_info.protocols = NULL;
+	encoded_info.encoded_packet = owner_packet;
+	obs_register_output(&encoded_info);
 	struct obs_service_info service_info = {
 		.id = SERVICE_ID,
 		.get_name = owner_service_name,
@@ -336,6 +383,8 @@ static int group_teardown(void **state)
 	os_event_destroy(destroyed);
 	os_event_destroy(attempted);
 	os_event_destroy(announced);
+	os_event_destroy(held);
+	os_event_destroy(other_ended);
 	return 0;
 }
 
@@ -610,6 +659,64 @@ static void the_last_release_inside_a_stop_is_safe(void **state)
 	assert_int_equal(rec.destroys, 1);
 }
 
+static volatile long stop_signals;
+
+static void count_stop(void *param, calldata_t *cd)
+{
+	UNUSED_PARAMETER(param);
+	UNUSED_PARAMETER(cd);
+	os_atomic_inc_long(&stop_signals);
+}
+
+struct ends {
+	obs_output_t *output;
+	long calls;
+};
+
+/* Ends the capture until one end found the last end thread finished and was
+ * held after its join. */
+static void *end_until_held(void *param)
+{
+	struct ends *ends = param;
+	hold_after_join = true;
+	while (hold_after_join) {
+		obs_output_end_data_capture(ends->output);
+		ends->calls++;
+	}
+	return NULL;
+}
+
+/* Every end of an encoded output that did not start its capture starts a
+ * thread, for the encoders that never started, unless one runs. */
+static void two_ends_start_one_thread(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	long created_before = os_atomic_load_long(&created);
+	long joined_before = os_atomic_load_long(&joined);
+	obs_output_t *out = obs_output_create(ENCODED_ID, "encoded thread owner output", NULL, NULL);
+	assert_non_null(out);
+	assert_true(obs_output_get_flags(out) & OBS_OUTPUT_ENCODED);
+	stop_signals = 0;
+	signal_handler_connect(obs_output_get_signal_handler(out), "stop", count_stop, NULL);
+
+	struct ends ends = {.output = out};
+	pthread_t thread;
+	assert_int_equal(pthread_create(&thread, NULL, end_until_held, &ends), 0);
+	assert_int_equal(os_event_timedwait(held, WAIT_MS), 0);
+	obs_output_end_data_capture(out);
+	os_event_signal(other_ended);
+	assert_int_equal(pthread_join(thread, NULL), 0);
+	assert_false(other_waited);
+	assert_int_equal(os_atomic_load_long(&stop_signals), ends.calls + 1);
+
+	obs_output_release(out);
+	assert_int_equal(rec.destroys, 1);
+	/* The destroy joins the last end thread. */
+	assert_int_equal(os_atomic_load_long(&created) - created_before, os_atomic_load_long(&joined) - joined_before);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -622,6 +729,7 @@ int main(void)
 		cmocka_unit_test_setup_teardown(every_reconnect_thread_is_joined, setup, teardown),
 		cmocka_unit_test_setup_teardown(the_last_release_on_the_reconnect_thread_is_safe, setup, teardown),
 		cmocka_unit_test_setup_teardown(the_last_release_inside_a_stop_is_safe, setup, teardown),
+		cmocka_unit_test_setup_teardown(two_ends_start_one_thread, setup, teardown),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }

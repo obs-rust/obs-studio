@@ -25,6 +25,16 @@ static void *shutdown_unstarted_encoders_thread(void *data);
  * obs-output-end-data-capture-entry.c.h over the original. */
 void obs_output_end_data_capture_with_signal(obs_output_t *output, bool signal);
 
+/* The Rust EndThread: a created end-capture thread that is not in the
+ * output's fields yet, or was taken out of them to be joined (#7903). */
+struct end_thread {
+	union {
+		pthread_t thread;
+		size_t room[2];
+	} u;
+};
+_Static_assert(sizeof(struct end_thread) == 2 * sizeof(size_t), "EndThread has room for a pthread_t");
+
 bool obs_output_end_data_capture_entry_valid(const obs_output_t *output, const char *func);
 void obs_output_end_data_capture_entry_clear_starting(obs_output_t *output);
 bool obs_output_end_data_capture_entry_active(const obs_output_t *output);
@@ -34,8 +44,10 @@ bool obs_output_end_data_capture_entry_data_capture_ending(const obs_output_t *o
 void obs_output_end_data_capture_entry_stop_params(obs_output_t *output, struct calldata *params);
 void obs_output_end_data_capture_entry_join_end_thread(obs_output_t *output);
 void obs_output_end_data_capture_entry_set_end_thread_active(obs_output_t *output, bool value);
-int obs_output_end_data_capture_entry_create_shutdown_thread(obs_output_t *output);
-void obs_output_end_data_capture_entry_set_end_thread_joinable(obs_output_t *output);
+int obs_output_end_data_capture_entry_create_shutdown_thread(obs_output_t *output, struct end_thread *thread);
+void obs_output_end_data_capture_entry_store_end_thread(obs_output_t *output, const struct end_thread *thread);
+bool obs_output_end_data_capture_entry_take_end_thread(obs_output_t *output, struct end_thread *thread);
+void obs_output_end_data_capture_entry_join_taken(const struct end_thread *thread);
 void obs_output_end_data_capture_entry_signal_stop(obs_output_t *output, struct calldata *params);
 void obs_output_end_data_capture_entry_reset_stop_code(obs_output_t *output);
 void obs_output_end_data_capture_entry_signal_stopping(obs_output_t *output);
@@ -43,9 +55,9 @@ bool obs_output_end_data_capture_entry_delay_active(const obs_output_t *output);
 void obs_output_end_data_capture_entry_clear_delay_capturing(obs_output_t *output);
 long obs_output_end_data_capture_entry_delay_restart_refs(obs_output_t *output);
 void obs_output_end_data_capture_entry_clear_delay_active(obs_output_t *output);
-void obs_output_end_data_capture_entry_clear_data_active(obs_output_t *output);
+bool obs_output_end_data_capture_entry_clear_data_active(obs_output_t *output);
 void obs_output_end_data_capture_entry_log_frame_info(obs_output_t *output);
-int obs_output_end_data_capture_entry_create_end_thread(obs_output_t *output);
+int obs_output_end_data_capture_entry_create_end_thread(obs_output_t *output, struct end_thread *thread);
 void obs_output_end_data_capture_entry_warn_end_thread_failed(obs_output_t *output);
 void obs_output_end_data_capture_entry_run_end_thread(obs_output_t *output);
 void obs_output_end_data_capture_entry_run_shutdown_thread(obs_output_t *output);
@@ -102,14 +114,28 @@ void obs_output_end_data_capture_entry_set_end_thread_active(obs_output_t *outpu
 	os_atomic_set_bool(&output->end_data_capture_thread_active, value);
 }
 
-int obs_output_end_data_capture_entry_create_shutdown_thread(obs_output_t *output)
+int obs_output_end_data_capture_entry_create_shutdown_thread(obs_output_t *output, struct end_thread *thread)
 {
-	return pthread_create(&output->end_data_capture_thread, NULL, shutdown_unstarted_encoders_thread, output);
+	return pthread_create(&thread->u.thread, NULL, shutdown_unstarted_encoders_thread, output);
 }
 
-void obs_output_end_data_capture_entry_set_end_thread_joinable(obs_output_t *output)
+void obs_output_end_data_capture_entry_store_end_thread(obs_output_t *output, const struct end_thread *thread)
 {
+	output->end_data_capture_thread = thread->u.thread;
 	os_atomic_set_bool(&output->end_data_capture_thread_joinable, true);
+}
+
+bool obs_output_end_data_capture_entry_take_end_thread(obs_output_t *output, struct end_thread *thread)
+{
+	if (!os_atomic_exchange_bool(&output->end_data_capture_thread_joinable, false))
+		return false;
+	thread->u.thread = output->end_data_capture_thread;
+	return true;
+}
+
+void obs_output_end_data_capture_entry_join_taken(const struct end_thread *thread)
+{
+	pthread_join(thread->u.thread, NULL);
 }
 
 void obs_output_end_data_capture_entry_signal_stop(obs_output_t *output, struct calldata *params)
@@ -147,9 +173,9 @@ void obs_output_end_data_capture_entry_clear_delay_active(obs_output_t *output)
 	os_atomic_set_bool(&output->delay_active, false);
 }
 
-void obs_output_end_data_capture_entry_clear_data_active(obs_output_t *output)
+bool obs_output_end_data_capture_entry_clear_data_active(obs_output_t *output)
 {
-	os_atomic_set_bool(&output->data_active, false);
+	return os_atomic_exchange_bool(&output->data_active, false);
 }
 
 void obs_output_end_data_capture_entry_log_frame_info(obs_output_t *output)
@@ -157,9 +183,9 @@ void obs_output_end_data_capture_entry_log_frame_info(obs_output_t *output)
 	log_frame_info(output);
 }
 
-int obs_output_end_data_capture_entry_create_end_thread(obs_output_t *output)
+int obs_output_end_data_capture_entry_create_end_thread(obs_output_t *output, struct end_thread *thread)
 {
-	return pthread_create(&output->end_data_capture_thread, NULL, end_data_capture_thread, output);
+	return pthread_create(&thread->u.thread, NULL, end_data_capture_thread, output);
 }
 
 void obs_output_end_data_capture_entry_warn_end_thread_failed(obs_output_t *output)

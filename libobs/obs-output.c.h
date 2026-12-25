@@ -48,11 +48,13 @@ static inline bool data_capture_ending(const struct obs_output *output)
 }
 
 /* Joins the last end-capture thread, running or finished: it clears
- * end_data_capture_thread_active itself when it returns (#2063). */
+ * end_data_capture_thread_active itself when it returns (#2063). In Rust
+ * (#7903, rust/obs-output/src/ffi/output_threads.rs); the C reference's is in
+ * obs-output-end-data-capture-reference.c.h. */
+void obs_output_join_end_threads(struct obs_output *output);
 static inline void join_end_data_capture_thread(struct obs_output *output)
 {
-	if (os_atomic_exchange_bool(&output->end_data_capture_thread_joinable, false))
-		pthread_join(output->end_data_capture_thread, NULL);
+	obs_output_join_end_threads(output);
 }
 
 static inline bool flag_encoded(const struct obs_output *output)
