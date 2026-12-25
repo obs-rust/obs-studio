@@ -142,13 +142,14 @@ void obs_main_view_free(struct obs_view *view)
 			blog(LOG_INFO, "\t%d " #type "(s) were remaining", unfreed); \
 	} while (false)
 
-#define FREE_OBS_LINKED_LIST(type)                                                   \
+/* Destroy the objects that are left: first() is the next one, and a destroy
+ * takes its object out of the list or registry that first() reads. */
+#define FREE_OBS_REMAINING(type, first)                                              \
 	do {                                                                         \
+		obs_##type##_t *left;                                                \
 		int unfreed = 0;                                                     \
-		while (data->first_##type) {                                         \
-			obs_##type##_destroy(data->first_##type);                    \
-			unfreed++;                                                   \
-		}                                                                    \
+		for (; (left = (obs_##type##_t *)(first)) != NULL; unfreed++)        \
+			obs_##type##_destroy(left);                                  \
 		if (unfreed)                                                         \
 			blog(LOG_INFO, "\t%d " #type "(s) were remaining", unfreed); \
 	} while (false)
@@ -164,10 +165,10 @@ static void obs_free_data(void)
 	/* Free main canvas */
 	obs_canvas_release(data->main_canvas);
 
-	FREE_OBS_LINKED_LIST(output);
-	FREE_OBS_LINKED_LIST(encoder);
-	FREE_OBS_LINKED_LIST(display);
-	FREE_OBS_LINKED_LIST(service);
+	FREE_OBS_REMAINING(output, obs_context_registry_first(OBS_OBJ_TYPE_OUTPUT));
+	FREE_OBS_REMAINING(encoder, obs_context_registry_first(OBS_OBJ_TYPE_ENCODER));
+	FREE_OBS_REMAINING(display, data->first_display);
+	FREE_OBS_REMAINING(service, obs_context_registry_first(OBS_OBJ_TYPE_SERVICE));
 
 	/* Releasing the main canvas queued the destroy of the scenes it held,
 	 * and their teardown releases the sources in their items. Let it run
@@ -490,9 +491,9 @@ static void obs_shutdown_stop_outputs(void)
 	da_init(outputs);
 
 	pthread_mutex_lock(&data->outputs_mutex);
-	for (struct obs_output *output = data->first_output; output;
-	     output = (struct obs_output *)output->context.next) {
-		obs_output_t *ref = obs_output_get_ref(output);
+	for (struct obs_context_data *output = obs_context_registry_first(OBS_OBJ_TYPE_OUTPUT); output;
+	     output = obs_context_registry_next(output)) {
+		obs_output_t *ref = obs_output_get_ref((obs_output_t *)output);
 		if (ref)
 			da_push_back(outputs, &ref);
 	}
@@ -669,7 +670,7 @@ void set_audio_thread(void *unused)
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef FREE_OBS_HASH_TABLE
-#undef FREE_OBS_LINKED_LIST
+#undef FREE_OBS_REMAINING
 #undef OBS_SIZE_MIN
 #undef OBS_SIZE_MAX
 #undef SEC_TO_MSEC

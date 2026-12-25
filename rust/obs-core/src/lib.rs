@@ -148,7 +148,6 @@ pub mod canvas_source_list;
 pub mod canvas_valid_video_info;
 pub mod canvas_video_getter;
 pub mod canvas_video_info_getter;
-pub mod context_list;
 pub mod context_lookup;
 pub mod context_names;
 pub mod context_registry;

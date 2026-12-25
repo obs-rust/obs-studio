@@ -13,7 +13,17 @@
 //! under the lock of the registry. Two objects may have the same name: C never
 //! made these names unique.
 
-#![allow(dead_code, clippy::todo)]
+#![deny(
+    clippy::arithmetic_side_effects,
+    clippy::as_conversions,
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::unreachable
+)]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
@@ -55,31 +65,101 @@ impl<H> Default for Registry<H> {
 }
 
 impl<H: Copy + Eq + Hash> Registry<H> {
-    pub fn insert(&mut self, _handle: H, _name: Option<&[u8]>) -> Option<H> {
-        todo!("#7702")
+    /// Add `handle` as the newest object. `name` is `None` for an object that
+    /// a lookup must not find (a private one). Returns the object that was the
+    /// newest until now. A handle that is already listed stays where it is.
+    pub fn insert(&mut self, handle: H, name: Option<&[u8]>) -> Option<H> {
+        let older = self.newest();
+        if self.orders.contains_key(&handle) {
+            return older;
+        }
+        let order = self.next;
+        self.next = self.next.saturating_add(1);
+        self.orders.insert(handle, order);
+        self.entries.insert(order, Entry { handle, name: None });
+        self.set_name(order, name);
+        older
     }
-    pub fn remove(&mut self, _handle: H) -> Option<Neighbours<H>> {
-        todo!("#7702")
+
+    /// Take `handle` out: the objects that were next to it, or `None` when it
+    /// is not listed.
+    pub fn remove(&mut self, handle: H) -> Option<Neighbours<H>> {
+        let order = self.orders.remove(&handle)?;
+        self.set_name(order, None);
+        self.entries.remove(&order);
+        Some(Neighbours {
+            newer: self.entries.range(order..).next().map(|(_, e)| e.handle),
+            older: self.before(order),
+        })
     }
-    pub fn rename(&mut self, _handle: H, _name: Option<&[u8]>) -> bool {
-        todo!("#7702")
+
+    /// Change the name that finds `handle`. Its place in the order stays.
+    /// False when it is not listed.
+    pub fn rename(&mut self, handle: H, name: Option<&[u8]>) -> bool {
+        let Some(&order) = self.orders.get(&handle) else {
+            return false;
+        };
+        self.set_name(order, name);
+        true
     }
+
+    fn set_name(&mut self, order: Order, name: Option<&[u8]>) {
+        let Some(entry) = self.entries.get_mut(&order) else {
+            return;
+        };
+        let name: Option<Arc<[u8]>> = name.map(Arc::from);
+        let old = std::mem::replace(&mut entry.name, name.clone());
+        if let Some(old) = old
+            && let Some(orders) = self.names.get_mut(&old)
+        {
+            orders.remove(&order);
+            if orders.is_empty() {
+                self.names.remove(&old);
+            }
+        }
+        if let Some(name) = name {
+            self.names.entry(name).or_default().insert(order);
+        }
+    }
+
+    fn before(&self, order: Order) -> Option<H> {
+        self.entries
+            .range(..order)
+            .next_back()
+            .map(|(_, entry)| entry.handle)
+    }
+
+    /// The head of the C list.
     pub fn newest(&self) -> Option<H> {
-        todo!("#7702")
+        self.entries.values().next_back().map(|entry| entry.handle)
     }
-    pub fn older_than(&self, _handle: H) -> Option<H> {
-        todo!("#7702")
+
+    /// The object after `handle` in the C list; `None` when `handle` is the
+    /// oldest one or is not listed.
+    pub fn older_than(&self, handle: H) -> Option<H> {
+        self.before(*self.orders.get(&handle)?)
     }
+
+    /// Every object, newest first.
     pub fn iter(&self) -> impl Iterator<Item = H> + '_ {
-        std::iter::from_fn(|| todo!("#7702"))
+        self.entries.values().rev().map(|entry| entry.handle)
     }
-    pub fn named(&self, _name: &[u8]) -> impl Iterator<Item = H> + '_ {
-        std::iter::from_fn(|| todo!("#7702"))
+
+    /// The objects called exactly `name`, newest first.
+    pub fn named(&self, name: &[u8]) -> impl Iterator<Item = H> + '_ {
+        self.names
+            .get(name)
+            .into_iter()
+            .flat_map(|orders| orders.iter().rev())
+            .filter_map(|order| self.entries.get(order))
+            .map(|entry| entry.handle)
     }
+
     pub fn len(&self) -> usize {
-        todo!("#7702")
+        self.entries.len()
     }
+
     pub fn is_empty(&self) -> bool {
-        todo!("#7702")
+        self.entries.is_empty()
     }
 }

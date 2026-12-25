@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_context_registry_threads": {
+      "sources": [
+        "test/cmocka/test_context_registry_threads.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_context_registry_threads": {
+      "target": "test_context_registry_threads",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 90
+    }
+  }
+}

@@ -11,19 +11,25 @@ fn canonical_context_list_swap_is_registered() {
     assert!(group.contains("#include \"libobs/obs-context-list.c.h\""));
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-context-list.c.h\""));
-    assert!(hybrid.contains("#include \"libobs/obs-context-list-fields.c.h\""));
+    assert!(hybrid.contains("#include \"libobs/obs-context-registry-fields.c.h\""));
+    // The C reference walks its lists where the hybrid asks the registry (#7702).
+    let reference = "#include \"libobs/obs-context-registry-reference.c.h\"";
+    assert!(group.contains(reference));
+    assert!(!hybrid.contains(reference));
     let hidden =
-        fs::read_to_string(root.join("libobs/cmake/rust-hidden.d/obs-core-context_list.txt"))
+        fs::read_to_string(root.join("libobs/cmake/rust-hidden.d/obs-core-context_registry.txt"))
             .unwrap();
     for name in [
         "obs_context_data_insert",
         "obs_context_data_remove",
         "obs_context_wait",
+        "obs_context_registry_first",
+        "obs_context_registry_next",
     ] {
         assert!(hidden.lines().any(|line| line.trim() == name), "{name}");
     }
     let support =
         fs::read_to_string(root.join("test/cmocka/context-runtime-link-support.c")).unwrap();
-    assert!(support.contains("#include \"libobs/obs-context-list-fields.c.h\""));
+    assert!(support.contains("#include \"libobs/obs-context-registry-fields.c.h\""));
     assert!(!support.contains("#include \"libobs/obs-context-list.c.h\""));
 }

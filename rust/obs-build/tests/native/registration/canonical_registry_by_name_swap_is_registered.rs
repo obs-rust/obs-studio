@@ -31,7 +31,6 @@ fn canonical_registry_by_name_swap_is_registered() {
 
     let core = fs::read_to_string(root.join("libobs/build/libobs.core+.h.c")).unwrap();
     assert!(!core.contains("#include \"libobs/obs-registry-by-name.c.h\""));
-    assert!(core.contains("#include \"libobs/obs-registry-by-name-fields.c.h\""));
 
     let exports =
         fs::read_to_string(root.join("libobs/cmake/rust-exports.d/obs-core-registry_by_name.txt"))

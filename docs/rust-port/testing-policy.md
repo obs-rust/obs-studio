@@ -711,6 +711,11 @@ what the C tests allow after that.
 So Rust allocates and frees the control block (#7689), but its counts stay at
 the offsets of `struct obs_weak_ref`, as atomics in place.
 
+The registries of #7702 write `next` and `prev_next` under the type's mutex. A
+remove reads `prev_next` before it takes that mutex, as an atomic, because C
+tests pin that an unlisted context takes no lock.
+`ci/test_context_registry_access.py` refuses other uses in live C.
+
 #### `obs_source` (#7690, #7703, #7708)
 
 | Group | Fields | Class | C tests that decide it |
@@ -899,7 +904,8 @@ the main live C user.
 | Audio tick lists | `render_order`, `root_nodes`, `buffered_timestamps`, `tasks` of `obs_core_audio` | C | `audio_seam` |
 | Audio buffering | `audio`, `buffered_ts`, `buffering_wait_ticks`, `total_buffering_ticks`, `max_buffering_ticks`, `fixed_buffer`, `monitoring_duplicating_source` | M | `audio_info_queries`, `audio_seam` |
 | Audio monitoring | `monitors`, `monitoring_device_name`, `monitoring_device_id`, `monitoring_mix`, `mutexes_initialised` | R | none. Live C: `audio-monitoring/` |
-| Registries | `sources`, `public_sources`, `canvases`, `named_canvases`, `first_output`, `first_encoder`, `first_service`, `unnamed_index` | R | none |
+| Registries of outputs, encoders, services | `first_output`, `first_encoder`, `first_service` | R, done (#7702): NULL in the hybrid | none |
+| Registries of sources, canvases | `sources`, `public_sources`, `canvases`, `named_canvases`, `unnamed_index` | R | none |
 | Audio source and display lists | `first_audio_source`, `first_display`, `main_canvas`, `valid` | M | `audio_seam`, `display_seam` |
 | Render callbacks | `draw_callbacks`, `rendered_callbacks` | C | `main_render_callbacks_api` |
 | Other lists | `tick_callbacks`, `sources_to_tick`, `protocols`, `private_data` | R | none |
