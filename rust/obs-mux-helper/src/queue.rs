@@ -39,7 +39,6 @@ struct State {
     /// [`Queue::sync`] waits.
     sync: bool,
     failed: bool,
-    panicked: bool,
 }
 
 /// What the writer does next.
@@ -160,15 +159,10 @@ impl Queue {
         self.space.notify_all();
     }
 
-    /// As [`Self::fail`], after a panic.
-    pub fn fail_after_panic(&self) {
-        self.state().panicked = true;
-        self.fail();
-    }
-
+    /// Whether the writer ended early.
     #[must_use]
-    pub fn panicked(&self) -> bool {
-        self.state().panicked
+    pub fn failed(&self) -> bool {
+        self.state().failed
     }
 
     /// Wait for enough data to write, and move it to `batch`.
