@@ -85,6 +85,7 @@ if(ENABLE_SCRIPTING_PYTHON)
 
   target_include_directories(
     obs-scripting
+    SYSTEM
     PRIVATE "$<$<PLATFORM_ID:Windows,Darwin>:$<TARGET_PROPERTY:Python::Python,INTERFACE_INCLUDE_DIRECTORIES>>"
   )
 
@@ -102,6 +103,12 @@ if(ENABLE_SCRIPTING_PYTHON)
       build/obs-scripting.python-import+.h.c
     APPEND
     PROPERTY COMPILE_OPTIONS "$<$<C_COMPILER_ID:MSVC>:/wd4115>"
+  )
+  # clang-cl reports the same in the SWIG runtime, and a field Python deprecated.
+  set_property(
+    SOURCE build/obs-scripting.python+.h.c build/obs-scripting.python-frontend+.h.c
+    APPEND
+    PROPERTY COMPILE_OPTIONS "$<$<C_COMPILER_ID:Clang>:-Wno-deprecated-declarations;-Wno-unused-parameter>"
   )
   # The SWIG runtime obs-scripting-python.h includes: unused parameters,
   # non-constant aggregate initializers (MSVC C4100, C4204).

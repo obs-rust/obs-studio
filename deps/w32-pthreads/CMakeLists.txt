@@ -23,6 +23,9 @@ target_compile_options(
     $<$<COMPILE_LANG_AND_ID:C,MSVC>:/wd4310>
     $<$<COMPILE_LANG_AND_ID:C,MSVC>:/wd4324>
     $<$<COMPILE_LANG_AND_ID:C,MSVC>:/wd4456>
+    # The same exemption for clang-cl (#7840).
+    "$<$<COMPILE_LANG_AND_ID:C,Clang>:-Wno-cast-qual;-Wno-language-extension-token;-Wno-missing-prototypes>"
+    "$<$<COMPILE_LANG_AND_ID:C,Clang>:-Wno-pointer-sign;-Wno-shadow;-Wno-strict-prototypes>"
 )
 
 target_include_directories(w32-pthreads PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>")

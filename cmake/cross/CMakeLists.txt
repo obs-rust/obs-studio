@@ -192,6 +192,12 @@ function(_obs_cross_c_conversion_ratchet target)
   get_target_property(_sources ${target} SOURCES)
   foreach(_source IN LISTS _sources)
     if(_source MATCHES "libobs\\.ported-nsgif-")
+      # Vendored: it compares its enums with array sizes.
+      set_property(
+        SOURCE "${_source}" TARGET_DIRECTORY ${target}
+        APPEND
+        PROPERTY COMPILE_OPTIONS "$<$<COMPILE_LANG_AND_ID:C,Clang,AppleClang>:-Wno-sign-compare>"
+      )
       continue()
     endif()
     set_property(
