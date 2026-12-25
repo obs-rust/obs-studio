@@ -9,7 +9,7 @@
 #
 # or, from a configured OBS build: cmake --build <build> --target cross-win-x64
 # (cross-all for every alias). Aliases: win-x64, mac-arm64, mac-x64.
-# Warnings are errors for win-x64 and only reported for macOS;
+# Warnings are errors for win-x64 (not for its Tier 2 tests) and only reported for macOS;
 # -DOBS_CROSS_WERROR=ON|OFF overrides that. PR CI runs
 # it (build-project.yaml, Cross Compile) when a change touches Windows or
 # macOS host code in a component listed here (ci/ci_scope.py, #1294).
@@ -38,8 +38,9 @@ if(NOT OBS_CROSS_TARGET)
   message(FATAL_ERROR "Set -DOBS_CROSS_TARGET=<alias> (${_aliases})")
 endif()
 # The Windows app builds with clang-cl on Linux, where warnings are errors
-# (#7840), so the check that PR CI runs has to stop on them as well.
-if(OBS_CROSS_TARGET STREQUAL "win-x64")
+# (#7840), so the check that PR CI runs has to stop on them as well. Not the
+# Tier 2 build: it compiles C tests that must not change, without the app's options.
+if(OBS_CROSS_TARGET STREQUAL "win-x64" AND NOT OBS_CROSS_TIER2)
   set(_werror_default ON)
 else()
   set(_werror_default OFF)

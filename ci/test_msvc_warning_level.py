@@ -70,6 +70,14 @@ class ClangClWarningTest(unittest.TestCase):
             found += warnings
         self.assertEqual(sorted(found), CLANG_CL_ALLOWED)
 
+    def test_strict_warnings_leave_the_tier2_test_build_alone(self) -> None:
+        # The Tier 2 jobs configure the same file (OBS_CROSS_TIER2) to build the unchanged C tests, which must not
+        # be edited, and dependencies without the app's own options. An error there drops test programs.
+        text = (ROOT / "cmake/cross/CMakeLists.txt").read_text(encoding="utf-8")
+        default = re.search(r'if\((.*)\)\n  set\(_werror_default ON\)\nelse\(\)\n  set\(_werror_default OFF\)', text)
+        assert default
+        self.assertEqual(default[1], 'OBS_CROSS_TARGET STREQUAL "win-x64" AND NOT OBS_CROSS_TIER2')
+
     def test_the_cross_check_allows_the_same_two(self) -> None:
         text = (ROOT / "cmake" / "cross" / "CMakeLists.txt").read_text(encoding="utf-8")
         for language in ("c", "cxx"):
