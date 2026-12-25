@@ -535,6 +535,79 @@ static void target_filter_removed_during_begin_stays_alive(void **state)
 	settle();
 }
 
+/* #7746: the draw route reads the parent's filter count before
+ * obs_source_render_filters() takes filter_mutex and reads its first filter.
+ * When the only filter is removed in between, the count is 0 again, but the
+ * entry the removal left in the array still names the removed filter, and the
+ * render drew it. The test holds the parent's filter_mutex through
+ * obs_source_enum_filters() (it is recursive, so the removal inside the
+ * callback takes it again), starts a render of the parent on another thread,
+ * which reads the count of 1 and waits on the mutex, then removes the filter
+ * and lets the render go on. The removed filter must not be drawn. */
+struct stale_render {
+	obs_source_t *parent;
+	obs_source_t *filter;
+	pthread_t thread;
+	volatile long rendering;
+	bool started;
+};
+
+static void *render_parent_thread(void *param)
+{
+	struct stale_render *s = param;
+	os_atomic_set_long(&s->rendering, 1);
+	render_and_count(s->parent);
+	return NULL;
+}
+
+static void remove_while_render_waits(obs_source_t *parent, obs_source_t *child, void *param)
+{
+	struct stale_render *s = param;
+	(void)parent;
+	if (child != s->filter || s->started)
+		return;
+
+	s->started = pthread_create(&s->thread, NULL, render_parent_thread, s) == 0;
+	assert_true(s->started);
+	for (int i = 0; i < 500 && !os_atomic_load_long(&s->rendering); i++)
+		os_sleep_ms(1);
+	/* Long enough for the render to get the graphics context, read the
+	 * count and block on the filter_mutex this thread holds. */
+	os_sleep_ms(250);
+
+	obs_source_filter_remove(s->parent, s->filter);
+}
+
+static void removed_only_filter_is_not_drawn(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	obs_source_t *parent = obs_source_create_private(PLAIN_PARENT_ID, "parent", NULL);
+	assert_non_null(parent);
+	obs_source_t *filter = obs_source_create_private(SKIP_FILTER_ID, "removed while the render waits", NULL);
+	assert_non_null(filter);
+	obs_source_filter_add(parent, filter);
+	assert_int_equal(obs_source_filter_count(parent), 1);
+
+	struct stale_render s = {.parent = parent, .filter = filter};
+	obs_source_enum_filters(parent, remove_while_render_waits, &s);
+	assert_true(s.started);
+	pthread_join(s.thread, NULL);
+	settle();
+
+	fprintf(stderr, "filter removed while the render waited: drawn %ld time(s), parent rendered %ld time(s)\n",
+		os_atomic_load_long(&filter_data(filter)->renders), os_atomic_load_long(&parent_data(parent)->renders));
+	assert_int_equal(obs_source_filter_count(parent), 0);
+	assert_null(obs_filter_get_parent(filter));
+	assert_int_equal(os_atomic_load_long(&filter_data(filter)->renders), 0);
+
+	obs_source_release(filter);
+	obs_source_release(parent);
+	settle();
+}
+
 static int setup(void **state)
 {
 	(void)state;
@@ -646,6 +719,7 @@ int main(void)
 		cmocka_unit_test(attached_skip_chain_draws_parent),
 		cmocka_unit_test(unattached_filter_skips),
 		cmocka_unit_test(target_filter_removed_during_begin_stays_alive),
+		cmocka_unit_test(removed_only_filter_is_not_drawn),
 		cmocka_unit_test(filter_removed_during_render_skips),
 	};
 
