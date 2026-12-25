@@ -18,8 +18,8 @@ GitHub resolves to the newest full release, never a pre-release (daily beta).
 <dir> holds the release's assets and its SHA256SUMS; every file used is checked
 against SHA256SUMS. mac.json gives, per macOS arch (arm64, x86_64), the DMG
 app's bundle_version (CFBundleVersion), short_version, minimum_system_version
-and the Sparkle ed_signature from `sign_update` (the EdDSA key stays with
-Sparkle's own tool). Outputs:
+and the Sparkle ed_signature, as `ci/sparkle_mac_info.py` writes them (only
+that script reads the EdDSA key). Outputs:
 
 - updates_<arch>_v2.xml: Sparkle appcast, one item, enclosure on the tag's DMG.
 - manifest.json (+ .sig): the Windows updater's manifest: version, tag, notes

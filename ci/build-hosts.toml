@@ -84,7 +84,6 @@ scripts = [
 signing-scripts = [
   "ci/macos_sign.py",
   "ci/setup_macos_codesigning.py",
-  "ci/sparkle_mac_info.py",
   "ci/windows_sign.py",
   "ci/windows_signing.py download-previous",
   "ci/windows_signing.py extract-artifact",
@@ -166,18 +165,6 @@ workflow = "release-rust.yaml"
 job = "macos_sign"
 kind = "signing"
 why = "signs the app that Linux built, then makes, signs, notarizes and staples the release DMG (#7104, decision 2); compiles and links nothing"
-
-[[job]]
-workflow = "release-rust.yaml"
-job = "nightly_feed"
-kind = "signing"
-why = "signs the update feed with Sparkle's macOS tool"
-
-[[job]]
-workflow = "release-rust.yaml"
-job = "certify"
-kind = "signing"
-why = "signs the update feed with Sparkle's macOS tool"
 
 [[job]]
 workflow = "vcam-audio-hardware.yaml"
