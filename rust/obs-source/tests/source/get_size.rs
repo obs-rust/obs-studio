@@ -1,22 +1,24 @@
 //! Tier 1: `obs_source_get_width()` and `obs_source_get_height()` on a model
 //! of what the core reaches: sources with data or not, a type, filters, a
-//! base width and height each, and the `filter_mutex` lock and unlock,
-//! recorded in call order. The Tier 2 cmocka tests that reach these exports
-//! (test_filter_size_no_target, test_async_rotation_normalize,
+//! base width and height each, the `filter_mutex` lock and unlock and the
+//! walks over the filters, recorded in call order. The Tier 2 cmocka tests that reach these exports
+//! (test_source_size_filter_walk, test_filter_size_no_target, test_async_rotation_normalize,
 //! test_group_empty_bounds, ...) cover the real C.
 use core::ffi::CStr;
-use obs_source::get_size::{Axis, HEIGHT_FUNCTION, Libobs, SOURCE, WIDTH_FUNCTION, get};
+use obs_source::get_size::{Axis, HEIGHT_FUNCTION, Libobs, QUERIES, SOURCE, WIDTH_FUNCTION, get};
 use obs_source::size_route::{TYPE_FILTER, TYPE_TRANSITION};
+use std::collections::VecDeque;
 
 const INPUT: i32 = 0;
 const SCENE: i32 = 3;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Event {
     Log(&'static CStr),
     Lock(usize),
     Unlock(usize),
-    FirstFilter(usize),
+    Begin(usize),
+    End(usize),
     Base(usize, Axis),
 }
 
@@ -32,6 +34,9 @@ struct Model {
     nodes: Vec<Node>,
     events: Vec<Event>,
     locked: Vec<usize>,
+    walking: bool,
+    /// What the list becomes during each query, in order.
+    changes: VecDeque<Vec<usize>>,
 }
 
 impl Model {
@@ -40,6 +45,8 @@ impl Model {
             nodes,
             events: Vec::new(),
             locked: Vec::new(),
+            walking: false,
+            changes: VecDeque::new(),
         }
     }
 }
@@ -55,6 +62,7 @@ fn node(kind: i32, filters: &[usize], size: [u32; 2]) -> Node {
 
 impl Libobs for Model {
     type Source = usize;
+    type Walk = usize;
 
     fn log_null(&mut self, function: &'static CStr) {
         self.events.push(Event::Log(function));
@@ -74,16 +82,33 @@ impl Libobs for Model {
         assert_eq!(self.locked.pop(), Some(source), "unlocked out of order");
         self.events.push(Event::Unlock(source));
     }
-    fn has_filters(&mut self, source: usize) -> bool {
+    fn filter_count(&mut self, source: usize) -> usize {
         assert!(self.locked.contains(&source), "filters read unlocked");
-        !self.nodes[source].filters.is_empty()
+        self.nodes[source].filters.len()
     }
-    fn first_filter(&mut self, source: usize) -> Option<usize> {
+    fn filter(&mut self, source: usize, index: usize) -> Option<usize> {
         assert!(self.locked.contains(&source), "filters read unlocked");
-        self.events.push(Event::FirstFilter(source));
-        self.nodes[source].filters.first().copied()
+        Some(self.nodes[source].filters[index])
+    }
+    fn begin_walk(&mut self, source: usize) -> usize {
+        assert!(self.locked.contains(&source), "walk begun unlocked");
+        self.walking = true;
+        self.events.push(Event::Begin(source));
+        source
+    }
+    fn end_walk(&mut self, source: usize, walk: usize) -> bool {
+        assert_eq!(walk, source);
+        assert!(self.locked.is_empty(), "walk ended under a lock");
+        self.walking = false;
+        self.events.push(Event::End(source));
+        let Some(filters) = self.changes.pop_front() else {
+            return false;
+        };
+        self.nodes[source].filters = filters;
+        true
     }
     fn base_size(&mut self, source: usize, axis: Axis) -> u32 {
+        assert!(self.locked.is_empty(), "the plugin is asked under a lock");
         self.events.push(Event::Base(source, axis));
         self.nodes[source].size[match axis {
             Axis::Width => 0,
@@ -140,7 +165,7 @@ fn filter_answers_its_own_base_without_a_lock() {
 }
 
 #[test]
-fn unfiltered_source_answers_its_base_under_its_lock() {
+fn unfiltered_source_answers_its_base_after_the_unlock() {
     for kind in [INPUT, TYPE_TRANSITION, SCENE, 4, -1] {
         for axis in AXES {
             let mut m = Model::new(vec![node(kind, &[], [1920, 1080])]);
@@ -148,7 +173,7 @@ fn unfiltered_source_answers_its_base_under_its_lock() {
             assert_eq!(get(&mut m, Some(0), axis), want);
             assert_eq!(
                 m.events,
-                [Event::Lock(0), Event::Base(0, axis), Event::Unlock(0)]
+                [Event::Lock(0), Event::Unlock(0), Event::Base(0, axis)]
             );
             assert!(m.locked.is_empty());
         }
@@ -166,15 +191,7 @@ fn filtered_source_starts_at_its_first_filter() {
             ]);
             let want = if axis == Axis::Width { 1280 } else { 720 };
             assert_eq!(get(&mut m, Some(0), axis), want);
-            assert_eq!(
-                m.events,
-                [
-                    Event::Lock(0),
-                    Event::FirstFilter(0),
-                    Event::Base(2, axis),
-                    Event::Unlock(0)
-                ]
-            );
+            assert_eq!(m.events, query(2, axis));
         }
     }
 }
@@ -186,9 +203,71 @@ fn zero_base_size_passes_through() {
         assert_eq!(get(&mut m, Some(0), axis), 0);
         assert_eq!(
             m.events,
-            [Event::Lock(0), Event::Base(0, axis), Event::Unlock(0)]
+            [Event::Lock(0), Event::Unlock(0), Event::Base(0, axis)]
         );
     }
+}
+
+/// A query of node 0 that asks the filter `node`.
+fn query(node: usize, axis: Axis) -> [Event; 5] {
+    [
+        Event::Lock(0),
+        Event::Begin(0),
+        Event::Unlock(0),
+        Event::Base(node, axis),
+        Event::End(0),
+    ]
+}
+
+/// Node 0 with the filters 1 and 2, whose list becomes each of `changes`
+/// during a query.
+fn changing(filters: &[usize], changes: &[&[usize]]) -> Model {
+    let mut m = Model::new(vec![
+        node(INPUT, filters, [100, 200]),
+        node(TYPE_FILTER, &[], [101, 201]),
+        node(TYPE_FILTER, &[], [102, 202]),
+    ]);
+    m.changes = changes.iter().map(|list| list.to_vec()).collect();
+    m
+}
+
+#[test]
+fn a_changed_list_is_asked_again() {
+    let mut m = changing(&[1, 2], &[&[2]]);
+    assert_eq!(get(&mut m, Some(0), Axis::Width), 102);
+    assert_eq!(
+        m.events,
+        [query(1, Axis::Width), query(2, Axis::Width)].concat()
+    );
+}
+
+#[test]
+fn the_source_answers_when_the_last_filter_left() {
+    let mut m = changing(&[1], &[&[]]);
+    assert_eq!(get(&mut m, Some(0), Axis::Height), 200);
+    let mut want = query(1, Axis::Height).to_vec();
+    want.extend([
+        Event::Lock(0),
+        Event::Unlock(0),
+        Event::Base(0, Axis::Height),
+    ]);
+    assert_eq!(m.events, want);
+    assert!(!m.walking);
+}
+
+#[test]
+fn a_list_that_always_changes_is_asked_without_the_last_filter() {
+    let always: Vec<&[usize]> = vec![&[1, 2]; QUERIES + 3];
+    let mut m = changing(&[1, 2], &always);
+    assert_eq!(get(&mut m, Some(0), Axis::Width), 102);
+    let mut want = query(1, Axis::Width).repeat(QUERIES);
+    want.extend(query(2, Axis::Width));
+    assert_eq!(m.events, want);
+
+    let always: Vec<&[usize]> = vec![&[1]; QUERIES + 3];
+    let mut m = changing(&[1], &always);
+    assert_eq!(get(&mut m, Some(0), Axis::Width), 100);
+    assert!(!m.walking && m.locked.is_empty());
 }
 
 #[test]

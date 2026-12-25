@@ -37,7 +37,7 @@ void obs_source_filter_set_order_move(obs_source_t *source, size_t from, size_t 
 void obs_source_filter_set_order_target(obs_source_t *filter, obs_source_t *target);
 void obs_source_filter_set_order_target(obs_source_t *filter, obs_source_t *target)
 {
-	filter->filter_target = target;
+	obs_filter_link_store(&filter->filter_target, target);
 }
 
 void obs_source_filter_set_order_unlock(obs_source_t *source);

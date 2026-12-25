@@ -206,6 +206,12 @@ Source Definition Structure (obs_source_info)
    Returns the width/height of the source.  These callbacks are required
    if this is a video source and is synchronous.
 
+   For a filter, these can be called from any thread, also while
+   :c:member:`obs_source_info.filter_remove` runs for the same filter or
+   shortly after it, but never after
+   :c:member:`obs_source_info.destroy`.  :c:func:`obs_filter_get_target()`
+   and :c:func:`obs_filter_get_parent()` can then return *NULL*.
+
    (Author's note: These should really be consolidated in to one
    function, not two)
 

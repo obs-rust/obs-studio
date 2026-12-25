@@ -108,31 +108,84 @@ fn three_filters_target_the_next_and_the_last_the_source() {
 }
 
 #[test]
-fn reads_and_writes_in_the_c_order() {
+fn targets_are_written_from_the_last_filter_to_the_first() {
     let chain = Chain::new(&[4, 5, 6]);
     reorder_filter_targets(&chain);
-    // The loop condition reads the count, target_of() reads it again, the
-    // next filter is read before the filter it is written to.
+    // The entries after a filter are read again to see whether it is listed
+    // twice.
     assert_eq!(
         *chain.events.borrow(),
         [
             Event::Count,
-            Event::Count,
-            Event::At(1),
-            Event::At(0),
-            Event::Target(4, Some(5)),
-            Event::Count,
-            Event::Count,
-            Event::At(2),
-            Event::At(1),
-            Event::Target(5, Some(6)),
-            Event::Count,
-            Event::Count,
             Event::At(2),
             Event::Target(6, None),
-            Event::Count,
+            Event::At(1),
+            Event::At(2),
+            Event::Target(5, Some(6)),
+            Event::At(0),
+            Event::At(1),
+            Event::At(2),
+            Event::Target(4, Some(5)),
         ]
     );
+}
+
+/// A size query follows the targets without the lock (#7921): after every
+/// single write, the way from each filter must end at the source.
+#[test]
+fn no_write_makes_a_circle() {
+    fn ends(targets: &[Slot; FILTERS], list: &[usize]) -> bool {
+        list.iter().all(|&start| {
+            let mut at = start;
+            for _ in 0..=FILTERS {
+                match targets[at] {
+                    Slot::Filter(next) => at = next,
+                    Slot::Source => return true,
+                    Slot::Untouched => return false,
+                }
+            }
+            false
+        })
+    }
+    fn each(prefix: &mut Vec<usize>, len: usize, f: &mut dyn FnMut(&[usize])) {
+        if prefix.len() == len {
+            f(prefix);
+            return;
+        }
+        for id in 0..4 {
+            prefix.push(id);
+            each(prefix, len, f);
+            prefix.pop();
+        }
+    }
+    // Every order of four entries, also with filters listed twice, after
+    // every other order of the same filters.
+    let mut lists = Vec::new();
+    each(&mut Vec::new(), 4, &mut |list| lists.push(list.to_vec()));
+    let sorted = |list: &[usize]| {
+        let mut list = list.to_vec();
+        list.sort_unstable();
+        list
+    };
+    let mut moves = 0;
+    for old in &lists {
+        let before = Chain::new(old);
+        reorder_filter_targets(&before);
+        assert!(ends(&before.targets(), old), "{old:?}");
+        for new in lists.iter().filter(|new| sorted(new) == sorted(old)) {
+            let chain = Chain::new(new);
+            reorder_filter_targets(&chain);
+            let mut targets = before.targets();
+            for event in chain.events.borrow().iter() {
+                if let Event::Target(filter, target) = event {
+                    targets[*filter] = target.map_or(Slot::Source, Slot::Filter);
+                    assert!(ends(&targets, new), "{old:?} to {new:?}: {targets:?}");
+                }
+            }
+            moves += 1;
+        }
+    }
+    assert!(moves > 1000, "{moves}");
 }
 
 #[test]
@@ -167,8 +220,8 @@ fn every_permutation_is_retargeted_once_per_filter() {
 }
 
 #[test]
-fn a_filter_listed_twice_keeps_its_last_write() {
-    // Characterized, not endorsed: the list never holds a filter twice.
+fn a_filter_listed_twice_keeps_the_target_of_its_last_place() {
+    // As after a restore of two filters with one name.
     let chain = Chain::new(&[0, 1, 0]);
     reorder_filter_targets(&chain);
     assert_eq!(
@@ -181,7 +234,7 @@ fn a_filter_listed_twice_keeps_its_last_write() {
                 _ => None,
             })
             .collect::<Vec<_>>(),
-        [(0, Some(1)), (1, Some(0)), (0, None)]
+        [(0, None), (1, Some(0))]
     );
     assert_eq!(chain.targets()[0], Slot::Source);
     assert_eq!(chain.targets()[1], Slot::Filter(0));

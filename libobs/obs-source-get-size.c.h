@@ -10,44 +10,46 @@ static inline bool obs_source_get_size_data_valid(const struct obs_source *sourc
 }
 #define data_valid obs_source_get_size_data_valid
 
-/* Where obs_source_get_width() and obs_source_get_height() start a source
- * that is not a filter. The caller holds its filter_mutex. */
-static const obs_source_t *size_start(const obs_source_t *source)
+/* How often a filter that left the list, or a new first one, makes the
+ * query ask again. */
+#define SIZE_QUERIES 4
+
+static const obs_source_t *first_filter_except(const obs_source_t *source, const obs_source_t *skip)
 {
-	switch (obs_source_size_entry((int)source->info.type, source->filters.num != 0)) {
-	case OBS_SOURCE_SIZE_ENTRY_FIRST_FILTER:
-		return source->filters.array[0];
-	case OBS_SOURCE_SIZE_ENTRY_SELF:
-		break;
+	for (size_t i = 0; i < source->filters.num; i++) {
+		if (source->filters.array[i] != skip)
+			return source->filters.array[i];
 	}
-
-	return source;
+	return NULL;
 }
 
-static uint32_t get_recurse_width(obs_source_t *source)
+/* The size of a source that is not a filter. The plugin is asked without
+ * filter_mutex (#7921). A filter that has lost its target meanwhile answers 0,
+ * so a changed list is asked again; after SIZE_QUERIES times, without the
+ * filter asked last. */
+static uint32_t ask_size(obs_source_t *source, uint32_t (*base_size)(const obs_source_t *))
 {
-	uint32_t width;
+	const obs_source_t *skip = NULL;
 
-	pthread_mutex_lock(&source->filter_mutex);
+	for (int query = 0;; query++) {
+		const obs_source_t *start = NULL;
 
-	width = obs_source_base_width(size_start(source));
+		pthread_mutex_lock(&source->filter_mutex);
+		if (obs_source_size_entry((int)source->info.type, source->filters.num != 0) ==
+		    OBS_SOURCE_SIZE_ENTRY_FIRST_FILTER)
+			start = first_filter_except(source, query == SIZE_QUERIES ? skip : NULL);
+		if (!start) {
+			pthread_mutex_unlock(&source->filter_mutex);
+			return base_size(source);
+		}
+		const struct obs_source_filter_walk walk = obs_source_filter_walk_begin(source);
+		pthread_mutex_unlock(&source->filter_mutex);
 
-	pthread_mutex_unlock(&source->filter_mutex);
-
-	return width;
-}
-
-static uint32_t get_recurse_height(obs_source_t *source)
-{
-	uint32_t height;
-
-	pthread_mutex_lock(&source->filter_mutex);
-
-	height = obs_source_base_height(size_start(source));
-
-	pthread_mutex_unlock(&source->filter_mutex);
-
-	return height;
+		const uint32_t size = base_size(start);
+		if (!obs_source_filter_walk_end(source, walk) || query == SIZE_QUERIES)
+			return size;
+		skip = start;
+	}
 }
 
 uint32_t obs_source_get_width(obs_source_t *source)
@@ -57,7 +59,7 @@ uint32_t obs_source_get_width(obs_source_t *source)
 
 	/* a filter starts at itself (obs_source_size_entry()) and takes no
 	 * lock: its filter_mutex guards filters it never reads */
-	return (source->info.type != OBS_SOURCE_TYPE_FILTER) ? get_recurse_width(source)
+	return (source->info.type != OBS_SOURCE_TYPE_FILTER) ? ask_size(source, obs_source_base_width)
 							     : obs_source_base_width(source);
 }
 
@@ -67,8 +69,9 @@ uint32_t obs_source_get_height(obs_source_t *source)
 		return 0;
 
 	/* as obs_source_get_width() */
-	return (source->info.type != OBS_SOURCE_TYPE_FILTER) ? get_recurse_height(source)
+	return (source->info.type != OBS_SOURCE_TYPE_FILTER) ? ask_size(source, obs_source_base_height)
 							     : obs_source_base_height(source);
 }
 
 #undef data_valid
+#undef SIZE_QUERIES

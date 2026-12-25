@@ -22,11 +22,12 @@ void obs_source_restore_filters(obs_source_t *source, obs_data_array_t *array)
 	for (size_t i = 0; i < source->filters.num; i++) {
 		obs_source_t *filter = source->filters.array[i];
 		da_push_back(cur_filters, &filter);
-		filter->filter_parent = NULL;
-		filter->filter_target = NULL;
+		obs_filter_link_store(&filter->filter_parent, NULL);
+		obs_filter_link_store(&filter->filter_target, NULL);
 	}
 
 	da_free(source->filters);
+	source->filter_changes++;
 	pthread_mutex_unlock(&source->filter_mutex);
 
 	/* add backed up filters */
@@ -52,9 +53,14 @@ void obs_source_restore_filters(obs_source_t *source, obs_data_array_t *array)
 		else if (restore_step == OBS_SOURCE_FILTER_CHAIN_RESTORE_LOAD_PRIVATE)
 			filter = obs_load_private_source(data);
 
-		/* add filter; parents are set once every target is (#2172) */
-		if (prev)
-			prev->filter_target = filter;
+		/* add filter; parents are set once every target is (#2172). A
+		 * filter listed twice ends the chain before another one targets
+		 * it again: a size query follows the targets without the lock,
+		 * and must not meet a circle (#7921). */
+		if (da_find(new_filters, &filter, 0) != DARRAY_INVALID)
+			obs_filter_link_store(&filter->filter_target, source);
+		if (prev && prev != filter)
+			obs_filter_link_store(&prev->filter_target, filter);
 		prev = filter;
 		da_push_back(new_filters, &filter);
 
@@ -62,9 +68,9 @@ void obs_source_restore_filters(obs_source_t *source, obs_data_array_t *array)
 	}
 
 	if (prev)
-		prev->filter_target = source;
+		obs_filter_link_store(&prev->filter_target, source);
 	for (size_t i = 0; i < new_filters.num; i++)
-		new_filters.array[i]->filter_parent = source;
+		obs_filter_link_store(&new_filters.array[i]->filter_parent, source);
 
 	pthread_mutex_lock(&source->filter_mutex);
 	da_move(source->filters, new_filters);
@@ -73,7 +79,7 @@ void obs_source_restore_filters(obs_source_t *source, obs_data_array_t *array)
 	/* release filters */
 	for (size_t i = 0; i < cur_filters.num; i++) {
 		obs_source_t *filter = cur_filters.array[i];
-		obs_source_release(filter);
+		obs_source_filter_release(source, filter);
 	}
 
 	da_free(cur_filters);

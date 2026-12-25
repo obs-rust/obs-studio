@@ -2,7 +2,7 @@
 use crate::base_size::{self, Axis, Source};
 use crate::size_route::Node;
 use core::ffi::{c_char, c_int, c_long, c_void};
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr, Ordering};
 
 type SizeCallback = Option<unsafe extern "C" fn(*mut c_void) -> u32>;
 #[repr(C)]
@@ -43,6 +43,14 @@ unsafe fn atomic_long(value: *const c_long) -> c_long {
         }
     }
 }
+/// `obs_filter_link_load()`: a filter link that another thread may change.
+///
+/// # Safety
+/// `field` is the readable `filter_parent` or `filter_target` of a live source.
+pub(crate) unsafe fn link(field: *const *mut c_void) -> *mut c_void {
+    // SAFETY: the caller's contract; an AtomicPtr has the layout of a pointer.
+    unsafe { (*field.cast::<AtomicPtr<c_void>>()).load(Ordering::Acquire) }
+}
 impl Source for Native {
     fn has_data(self) -> bool {
         // SAFETY: the accessor returns a readable context data field.
@@ -62,7 +70,7 @@ impl Source for Native {
                     f.get_height
                 })
                 .is_some(),
-                has_filter_parent: !(*f.filter_parent).is_null(),
+                has_filter_parent: !link(f.filter_parent).is_null(),
                 enabled: *f.enabled,
                 async_active: (*f.async_active.cast::<AtomicBool>()).load(Ordering::SeqCst),
                 async_rotation: *f.async_rotation,
@@ -94,7 +102,7 @@ impl Source for Native {
     }
     fn target(self) -> Option<Self> {
         // SAFETY: a target read follows the C caller's synchronization contract.
-        let target = unsafe { *self.fields().filter_target };
+        let target = unsafe { link(self.fields().filter_target) };
         (!target.is_null()).then_some(Self(target))
     }
     fn async_size(self, axis: Axis) -> u32 {
