@@ -40,47 +40,104 @@ impl Chain {
     /// `timer_chain_next`: ends the running segment and starts the next. False
     /// on a GL error.
     fn next(&mut self, gl: Gl) -> bool {
-        todo!()
+        if self.segments > 0 {
+            gl.end_elapsed();
+        }
+        if self.segments == self.queries.count() && !self.queries.generate(1) {
+            return false;
+        }
+        if !self.queries.begin_elapsed(self.segments) {
+            return false;
+        }
+        self.segments += 1;
+        true
     }
 
     /// Reads the results, which waits for the GPU. False on a GL error; the
     /// next call then tries again.
     fn resolve(&mut self) -> bool {
-        todo!()
+        if !self.sums.is_empty() {
+            return true;
+        }
+        let mut sums = vec![0u64];
+        let mut total = 0u64;
+        for segment in 0..self.segments {
+            let (elapsed, success) = self.queries.result(segment);
+            if !success {
+                return false;
+            }
+            total = total.wrapping_add(elapsed);
+            sums.push(total);
+        }
+        self.sums = sums;
+        true
     }
 }
 
 impl TimerChains {
     fn add(&mut self, gl: Gl) -> RangeId {
-        todo!()
+        self.last_id += 1;
+        let id = RangeId(self.last_id);
+        self.ranges.push(Chain {
+            id,
+            queries: Queries::new(gl),
+            segments: 0,
+            run: 0,
+            sums: Vec::new(),
+        });
+        id
     }
 
     fn remove(&mut self, gl: Gl, id: RangeId) {
-        todo!()
+        self.stop(gl, id);
+        self.ranges.retain(|chain| chain.id != id);
     }
 
     fn get_mut(&mut self, id: RangeId) -> Option<&mut Chain> {
-        todo!()
+        self.ranges.iter_mut().find(|chain| chain.id == id)
     }
 
     /// Ends the chain of `id` if it runs.
     fn stop(&mut self, gl: Gl, id: RangeId) {
-        todo!()
+        if self.running == Some(id) {
+            gl.end_elapsed();
+            gl.success_hot("glEndQuery");
+            self.running = None;
+        }
     }
 
     fn start(&mut self, gl: Gl, id: RangeId) {
-        todo!()
+        if let Some(running) = self.running {
+            self.stop(gl, running);
+        }
+        self.last_run += 1;
+        let run = self.last_run;
+        if let Some(chain) = self.get_mut(id) {
+            chain.segments = 0;
+            chain.sums.clear();
+            chain.run = run;
+            self.running = Some(id);
+            self.boundary(gl);
+        }
     }
 
     /// Starts the next segment of the chain that runs, and returns its run and
     /// the segment. On a GL error the chain stops, and the timers of this run
     /// give no data.
     fn boundary(&mut self, gl: Gl) -> Option<(u64, usize)> {
-        todo!()
+        let chain = self.get_mut(self.running?)?;
+        if chain.next(gl) {
+            return Some((chain.run, chain.segments - 1));
+        }
+        chain.run = 0;
+        self.running = None;
+        None
     }
 
     fn running_run(&self) -> Option<u64> {
-        todo!()
+        let running = self.running?;
+        let chain = self.ranges.iter().find(|chain| chain.id == running)?;
+        Some(chain.run)
     }
 }
 
@@ -116,25 +173,84 @@ pub struct TimerRange {
 /// For all functions here: a handle is null or live, no two threads use the
 /// device at once, its context is current, and it outlives its timers.
 pub unsafe fn timer_create(device: *mut Device) -> *mut Timer {
-    todo!()
+    // SAFETY: as the caller promises.
+    let Some(state) = (unsafe { device.as_ref() }) else {
+        return std::ptr::null_mut();
+    };
+    let kind = if state.chains.is_some() {
+        Kind::Chained(None)
+    } else {
+        let mut queries = Queries::new(state.gl);
+        if !queries.generate(2) {
+            return std::ptr::null_mut();
+        }
+        Kind::Timestamps(queries)
+    };
+    Box::into_raw(Box::new(Timer { device, kind }))
 }
 
 /// # Safety
 /// See [`timer_create`]. The handle is no longer live after this.
 pub unsafe fn timer_destroy(timer: *mut Timer) {
-    todo!()
+    if !timer.is_null() {
+        // SAFETY: made by `timer_create`.
+        drop(unsafe { Box::from_raw(timer) });
+    }
 }
 
 /// # Safety
 /// See [`timer_create`].
 pub unsafe fn timer_begin(timer: *mut Timer) {
-    todo!()
+    // SAFETY: as the caller promises.
+    let Some(timer) = (unsafe { timer.as_mut() }) else {
+        return;
+    };
+    match &mut timer.kind {
+        Kind::Timestamps(queries) => queries.record_timestamp(0),
+        Kind::Chained(measured) => {
+            // SAFETY: the device outlives the timer.
+            let device = unsafe { &mut *timer.device };
+            let gl = device.gl;
+            *measured = device
+                .chains
+                .as_mut()
+                .and_then(|chains| chains.boundary(gl))
+                .map(|(run, begin)| Measured {
+                    run,
+                    begin,
+                    end: None,
+                });
+        }
+    }
 }
 
 /// # Safety
 /// See [`timer_create`].
 pub unsafe fn timer_end(timer: *mut Timer) {
-    todo!()
+    // SAFETY: as the caller promises.
+    let Some(timer) = (unsafe { timer.as_mut() }) else {
+        return;
+    };
+    match &mut timer.kind {
+        Kind::Timestamps(queries) => queries.record_timestamp(1),
+        Kind::Chained(measured) => {
+            // SAFETY: the device outlives the timer.
+            let device = unsafe { &mut *timer.device };
+            let gl = device.gl;
+            // A timer belongs to the run it began in.
+            *measured = measured.take().and_then(|started| {
+                let chains = device.chains.as_mut()?;
+                if chains.running_run() != Some(started.run) {
+                    return None;
+                }
+                let (_, end) = chains.boundary(gl)?;
+                Some(Measured {
+                    end: Some(end),
+                    ..started
+                })
+            });
+        }
+    }
 }
 
 /// The nanoseconds between begin and end, if they are known. Waits for
@@ -143,13 +259,48 @@ pub unsafe fn timer_end(timer: *mut Timer) {
 /// # Safety
 /// See [`timer_create`].
 pub unsafe fn timer_ticks(timer: *const Timer) -> Option<u64> {
-    todo!()
+    // SAFETY: as the caller promises.
+    let timer = unsafe { timer.as_ref() }?;
+    match &timer.kind {
+        Kind::Timestamps(queries) => {
+            // The end is ready last, so ask for it first (#6897).
+            if !queries.available(1) || !queries.available(0) {
+                return None;
+            }
+            let (begin, _) = queries.result(0);
+            let (end, _) = queries.result(1);
+            Some(end.wrapping_sub(begin))
+        }
+        Kind::Chained(measured) => {
+            let Measured {
+                run,
+                begin,
+                end: Some(end),
+            } = (*measured)?
+            else {
+                return None;
+            };
+            // SAFETY: the device outlives the timer.
+            let device = unsafe { &*timer.device };
+            let chains = device.chains.as_ref()?;
+            let chain = chains.ranges.iter().find(|chain| chain.run == run)?;
+            // Empty until the range is resolved.
+            let (begin, end) = (chain.sums.get(begin)?, chain.sums.get(end)?);
+            Some(end.wrapping_sub(*begin))
+        }
+    }
 }
 
 /// # Safety
 /// See [`timer_create`].
 pub unsafe fn range_create(device: *mut Device) -> *mut TimerRange {
-    todo!()
+    // SAFETY: as the caller promises.
+    let Some(state) = (unsafe { device.as_mut() }) else {
+        return std::ptr::null_mut();
+    };
+    let gl = state.gl;
+    let chain = state.chains.as_mut().map(|chains| chains.add(gl));
+    Box::into_raw(Box::new(TimerRange { device, chain }))
 }
 
 /// Calls `run` with the chains of the device, for a range that has one.
@@ -160,13 +311,24 @@ unsafe fn with_chain<T>(
     range: *mut TimerRange,
     run: impl FnOnce(&mut TimerChains, Gl, RangeId) -> T,
 ) -> Option<T> {
-    todo!()
+    // SAFETY: as the caller promises, and the device outlives the range.
+    unsafe {
+        let range = range.as_ref()?;
+        let device = &mut *range.device;
+        Some(run(device.chains.as_mut()?, device.gl, range.chain?))
+    }
 }
 
 /// # Safety
 /// See [`timer_create`]. The handle is no longer live after this.
 pub unsafe fn range_destroy(range: *mut TimerRange) {
-    todo!()
+    // SAFETY: as the caller promises; made by `range_create`.
+    unsafe {
+        with_chain(range, |chains, gl, id| chains.remove(gl, id));
+        if !range.is_null() {
+            drop(Box::from_raw(range));
+        }
+    }
 }
 
 /// Ends another range that still runs.
@@ -174,13 +336,15 @@ pub unsafe fn range_destroy(range: *mut TimerRange) {
 /// # Safety
 /// See [`timer_create`].
 pub unsafe fn range_begin(range: *mut TimerRange) {
-    todo!()
+    // SAFETY: as the caller promises.
+    unsafe { with_chain(range, |chains, gl, id| chains.start(gl, id)) };
 }
 
 /// # Safety
 /// See [`timer_create`].
 pub unsafe fn range_end(range: *mut TimerRange) {
-    todo!()
+    // SAFETY: as the caller promises.
+    unsafe { with_chain(range, |chains, gl, id| chains.stop(gl, id)) };
 }
 
 /// Makes the times of the range's timers available, and returns if they are
@@ -189,5 +353,15 @@ pub unsafe fn range_end(range: *mut TimerRange) {
 /// # Safety
 /// See [`timer_create`].
 pub unsafe fn range_is_disjoint(range: *mut TimerRange) -> bool {
-    todo!()
+    // SAFETY: as the caller promises.
+    let resolved = unsafe {
+        with_chain(range, |chains, _, id| {
+            let running = chains.running == Some(id);
+            chains
+                .get_mut(id)
+                .is_some_and(|chain| !running && chain.run != 0 && chain.resolve())
+        })
+    };
+    // Timestamps are always valid.
+    resolved.is_some_and(|resolved| !resolved)
 }
