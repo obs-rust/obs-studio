@@ -115,7 +115,10 @@ The org-wide rules, commands and the definition of Ready are in
   triage and help workers coordinate it. When the merge queue falls behind,
   coordinators combine up to five similar finished PRs into one stack, and
   every author keeps the credit
-  ([obs-coordinator](../../.claude/skills/obs-coordinator/SKILL.md) §1a). Compatible
+  ([obs-coordinator](../../.claude/skills/obs-coordinator/SKILL.md) §1a). Low-risk
+  bug fixes have priority: they are delivered together at the front of the
+  queue, flaky-CI fixes first (§1b there; say `Low risk: <why>` in the PR
+  body so that they are easy to find). Compatible
   work shares a platform lane or an area (crate, plugin, workflow or test binary), with validation that a shared
   run covers. Batching shares the PR, merge-queue and master-push runs that
   each separate PR would require. Use these shared defaults:

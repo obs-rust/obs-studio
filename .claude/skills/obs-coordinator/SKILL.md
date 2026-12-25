@@ -123,7 +123,7 @@ after you have read its whole diff, because on our branch its code runs as ours.
 7. Comment on each PR: which stack it is in, that its author keeps the credit,
    and that GitHub will show it as closed, not merged.
 8. Mark the stack ready and `gh pr merge <stack> --auto`. It takes its normal
-   place: no jump to the front, no `--admin`.
+   place: no jump to the front (only §1b stacks do that), no `--admin`.
 
 **Credit is not optional.** The leaderboard reads the `Closes #<PR>` lines and
 counts each PR for its own author (`tools/leaderboard/generate.py`,
@@ -144,6 +144,38 @@ the PRs one by one again, so that no good PR waits for a bad one.
 **After the merge,** check that every PR and every fixed issue is closed; close
 a leftover PR with `Landed in #<stack>.` and release the leases. Revert one
 change with a PR that reverts only that PR's part.
+
+## 1b. Low-risk bug fixes go first, together
+
+Maintainer policy (2026-12-24): low-risk bug fixes have priority. Deliver them
+together in one stack whenever possible, at the **front** of the merge queue.
+Fixes for flaky CI come before all others, because every later run gains from them.
+
+**Low risk** means a small bug fix with a test or other proof that it works,
+reviewed, and easy to revert alone. It does not change the public C API or ABI,
+a protocol, a saved file format, signing, releases or who CI trusts, and it is
+not a port or a refactor. When in doubt, it is not low risk.
+
+Build the stack as in §1a, with these differences:
+
+- The fixes need not be similar, there is no limit of five, and two are enough.
+  Do not wait for the queue to fall behind.
+- A fix may join before its own CI is green when machines are short: the
+  stack's CI then covers it. It still needs its review.
+- Order the commits with the flaky-CI fixes first.
+- When the stack's CI is green, put it at the front:
+
+  ```sh
+  uv run --no-project --script ci/gh_graphql.py -f query='mutation{enqueuePullRequest(input:{pullRequestId:"<node id>",jump:true}){mergeQueueEntry{position}}}'
+  ```
+
+- A jump restarts the runs behind it. If the front run has only its last jobs
+  left, let it land first. Say in the report which runs the jump restarted.
+- One fix that cannot join a stack, or a single flaky-CI fix, may go to the
+  front alone.
+
+A failing fix comes out as in §1a, and the rest go on without it. Never use
+`--admin`. Apart from these fixes, only a fix for a broken master goes to the front.
 
 ## 2. Unstick PRs
 
