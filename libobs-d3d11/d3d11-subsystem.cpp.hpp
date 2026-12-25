@@ -2052,8 +2052,10 @@ static void device_load_texture_internal(gs_device_t *device, gs_texture_t *tex,
 	}
 
 	ID3D11Resource *srvRes = get_texture_resource(tex);
-	if (srvRes && device->pipelineState.IsResourceBoundAsRenderTarget(srvRes) && device->curFramebufferInvalidate) {
-		device->FlushOutputViews();
+	if (srvRes && device->pipelineState.IsResourceBoundAsRenderTarget(srvRes)) {
+		device->context->OMSetRenderTargets(0, nullptr, nullptr);
+		device->pipelineState.ClearBoundRenderTarget();
+		device->curFramebufferInvalidate = true;
 	}
 
 	if (!device->pipelineState.BindTexture(static_cast<size_t>(unit), tex, view, srvRes)) {
@@ -2141,10 +2143,6 @@ static inline void clear_textures(gs_device_t *device)
 
 void device_load_pixelshader(gs_device_t *device, gs_shader_t *pixelshader)
 {
-	if (device->curPixelShader == pixelshader) {
-		return;
-	}
-
 	gs_pixel_shader *ps = static_cast<gs_pixel_shader *>(pixelshader);
 
 	if (pixelshader) {
@@ -2155,6 +2153,10 @@ void device_load_pixelshader(gs_device_t *device, gs_shader_t *pixelshader)
 			return;
 		}
 
+		/* Restore the shader's default samplers even when it is already
+		 * current: an immediate sampler override (nextSampler) replaced
+		 * them since the last load. FlushPixelShader still skips the
+		 * unchanged shader bind at draw time. */
 		ID3D11SamplerState *states[GS_MAX_TEXTURES];
 		ps->GetSamplerStates(states);
 
@@ -2169,6 +2171,10 @@ void device_load_pixelshader(gs_device_t *device, gs_shader_t *pixelshader)
 		device->curPixelShader = ps;
 		device->pipelineState.SetPixelShader(ps, statePtrs);
 	} else {
+		if (!device->curPixelShader) {
+			return;
+		}
+
 		device->curPixelShader = nullptr;
 		device->pipelineState.SetPixelShader(nullptr, nullptr);
 	}

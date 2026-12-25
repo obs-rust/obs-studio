@@ -20,6 +20,7 @@
 #include "../util/threading.h"
 #include "../util/darray.h"
 #include "graphics.h"
+#include "effect.h"
 #include "matrix3.h"
 #include "matrix4.h"
 #include "graphics-state-stacks.h"
@@ -284,7 +285,32 @@ struct graphics_subsystem {
 
 	/* Last, so the layout above stays as it was (#6087). */
 	const struct gs_memory_hook *memory_hook;
+	/* D3D11 defers shader binds until draw and preserves them across
+	 * technique end when the next pass uses the same shaders (#6562).
+	 * -1 = device type not queried yet, 0 = false, 1 = true. */
+	int8_t retain_shaders_on_technique_end;
 };
+
+/* Whether gs_technique_end may leave the current shaders bound (#6562).
+ * Queries the device type lazily and caches it, so device creation never
+ * calls device_get_type (absent from test and oracle exports). */
+static inline bool gs_effect_retains_shaders(gs_effect_t *effect)
+{
+	if (!effect || !effect->graphics)
+		return false;
+
+	graphics_t *graphics = effect->graphics;
+	if (graphics->retain_shaders_on_technique_end < 0) {
+		const bool retain = graphics->exports.device_get_type &&
+				    graphics->exports.device_get_type() == GS_DEVICE_DIRECT3D_11;
+		graphics->retain_shaders_on_technique_end = retain ? 1 : 0;
+	}
+	return graphics->retain_shaders_on_technique_end != 0;
+}
+
+/* Same answer as an out-of-line symbol for the Rust effect-passes FFI
+ * (obs-graphics-adapter.c.h). */
+bool obs_graphics_effect_retains_shaders(gs_effect_t *effect);
 
 static inline void gs_memory_created(const struct graphics_subsystem *graphics, const void *resource, uint64_t bytes)
 {

@@ -92,7 +92,12 @@ bool obs_graphics_context_load_imports(graphics_t *graphics, const char *module_
 int obs_graphics_context_device_create(graphics_t *graphics, uint32_t adapter);
 int obs_graphics_context_device_create(graphics_t *graphics, uint32_t adapter)
 {
-	return graphics->exports.device_create(&graphics->device, adapter);
+	const int errcode = graphics->exports.device_create(&graphics->device, adapter);
+	if (errcode == GS_SUCCESS) {
+		/* Queried lazily by obs_graphics_effect_retains_shaders() on first use. */
+		graphics->retain_shaders_on_technique_end = -1;
+	}
+	return errcode;
 }
 
 void obs_graphics_context_store(graphics_t **graphics, graphics_t *value);

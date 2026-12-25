@@ -584,6 +584,30 @@ struct obs_task_info {
 	void *param;
 };
 
+struct obs_video_scale_cache {
+	gs_effect_t *effect;
+	bool ready;
+	gs_eparam_t *image;
+	gs_eparam_t *base_dimension;
+	gs_eparam_t *base_dimension_i;
+	gs_technique_t *draw;
+	gs_technique_t *draw_horizontal;
+	gs_technique_t *draw_vertical;
+};
+
+struct obs_video_conversion_cache {
+	gs_effect_t *effect;
+	bool ready;
+	gs_eparam_t *color_vec0;
+	gs_eparam_t *color_vec1;
+	gs_eparam_t *color_vec2;
+	gs_eparam_t *image;
+	gs_eparam_t *width_i;
+	gs_eparam_t *height_i;
+	gs_eparam_t *sdr_white_nits_over_maximum;
+	gs_eparam_t *hdr_lw;
+};
+
 struct obs_core_video_mix {
 	struct obs_view *view;
 
@@ -651,6 +675,7 @@ struct obs_core_video_mix {
 	long encoder_refs;
 
 	bool mix_audio;
+	struct obs_video_scale_cache scale_effect_cache;
 };
 
 extern struct obs_core_video_mix *obs_create_video_mix(struct obs_video_info *ovi);
@@ -745,6 +770,7 @@ struct obs_core_video {
 
 	pthread_mutex_t mixes_mutex;
 	DARRAY(struct obs_core_video_mix *) mixes;
+	struct obs_video_conversion_cache conversion_effect_cache;
 };
 
 extern void add_ready_encoder_group(obs_encoder_t *encoder);

@@ -223,6 +223,9 @@ struct D3D11PipelineState {
 		boundTextures[unit] = tex;
 		boundTextureViews[unit] = view;
 		boundTextureResources[unit] = resource;
+		if (view != nullptr && resource != nullptr && boundRenderTargetResource == resource) {
+			boundRenderTargetResource = nullptr;
+		}
 		if (view != nullptr) {
 			boundTextureMask |= (uint32_t{1} << unit);
 		} else {

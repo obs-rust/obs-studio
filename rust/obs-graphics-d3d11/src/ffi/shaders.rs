@@ -1962,9 +1962,10 @@ pub(crate) unsafe fn device_load_vertexshader(
     }
 }
 
-/// `device_load_pixelshader` (`d3d11-subsystem.cpp.hpp:2098-2131`): record
-/// the desired pixel shader, its default samplers and clear stale
-/// `cur_samplers` entries whose state differs from the new default.
+/// `device_load_pixelshader` (`d3d11-subsystem.cpp.hpp`): record the desired
+/// pixel shader, restore its default samplers and clear stale `cur_samplers`
+/// entries whose state differs from the default, even when the shader is
+/// already current because an immediate sampler override replaced them.
 pub(crate) unsafe fn device_load_pixelshader(
     device: *mut gs_device_t,
     pixelshader: *mut gs_shader_t,
@@ -1975,9 +1976,6 @@ pub(crate) unsafe fn device_load_pixelshader(
             return;
         }
         let state = d3d11::state(device);
-        if state.cur_pixel_shader == pixelshader {
-            return;
-        }
         if !pixelshader.is_null() {
             let shader = &*pixelshader.cast::<Shader>();
             if shader.shader_type != pure::GS_SHADER_PIXEL {
@@ -2006,6 +2004,9 @@ pub(crate) unsafe fn device_load_pixelshader(
                 .pipeline_state
                 .set_pixel_shader(pixelshader.cast::<c_void>(), Some(&defaults));
         } else {
+            if state.cur_pixel_shader.is_null() {
+                return;
+            }
             state.cur_pixel_shader = ptr::null_mut();
             state
                 .core

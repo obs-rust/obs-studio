@@ -67,6 +67,7 @@ void obs_free_graphics(void)
 
 	if (video->graphics) {
 		gs_enter_context(video->graphics);
+		memset(&video->conversion_effect_cache, 0, sizeof(video->conversion_effect_cache));
 
 		gs_texture_destroy(video->transparent_texture);
 

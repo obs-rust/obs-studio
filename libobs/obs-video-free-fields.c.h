@@ -162,6 +162,7 @@ void obs_video_free_graphics_destroy_effects(void);
 void obs_video_free_graphics_destroy_effects(void)
 {
 	struct obs_core_video *video = &obs->video;
+	memset(&video->conversion_effect_cache, 0, sizeof(video->conversion_effect_cache));
 
 	gs_effect_destroy(video->default_effect);
 	gs_effect_destroy(video->default_rect_effect);

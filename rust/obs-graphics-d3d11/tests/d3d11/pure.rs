@@ -7735,3 +7735,73 @@ fn nv12_probe_outcome_drives_the_feature_gate() {
         (false, false)
     );
 }
+
+#[test]
+fn binding_same_resource_srv_clears_bound_render_target() {
+    let mut pipeline = sc::PipelineState::default();
+    let resource = ptr(0x6100);
+    let texture = ptr(0x6200);
+    let view = ptr(0x6300);
+
+    // Binding an SRV for the resource still attached as the output render
+    // target must clear the tracker so it cannot be skipped as a hazard.
+    pipeline.bound_render_target_resource = resource;
+    assert!(pipeline.bind_texture(0, texture, view, resource));
+    assert!(!pipeline.is_resource_bound_as_render_target(resource));
+
+    // A null view (unbinding) never changes the bound render target.
+    let other = ptr(0x6400);
+    pipeline.bound_render_target_resource = other;
+    assert!(pipeline.bind_texture(1, texture, std::ptr::null(), other));
+    assert!(pipeline.is_resource_bound_as_render_target(other));
+    assert_eq!(pipeline.bound_texture_resources[1], other);
+}
+
+#[test]
+fn reloading_same_pixel_shader_restores_default_samplers() {
+    let mut pipeline = sc::PipelineState::default();
+    let ps = ptr(0x7100) as *const c_void;
+    let default0 = ptr(0x7200) as *const c_void;
+    let override0 = ptr(0x7300) as *const c_void;
+    let mut defaults = [std::ptr::null::<c_void>(); sc::GS_MAX_TEXTURES];
+    defaults[0] = default0;
+
+    // First load: the default sampler is desired and dirty, and the hardware
+    // bind is deferred until the draw-time flush.
+    pipeline.set_pixel_shader(ps, Some(&defaults));
+    assert_eq!(pipeline.cur_pixel_shader, ps);
+    assert_eq!(pipeline.desired_samplers[0], default0);
+    assert_ne!(pipeline.sampler_dirty_mask & 1, 0);
+    let mut out_ps: *const c_void = std::ptr::null();
+    assert!(pipeline.flush_pixel_shader(&mut out_ps));
+    assert_eq!(out_ps, ps);
+    assert_eq!(
+        pipeline.flush_samplers(),
+        Some(sc::SlotRange { start: 0, count: 1 })
+    );
+    assert_eq!(pipeline.bound_samplers[0], default0);
+
+    // gs_effect_set_next_sampler: the immediate override replaces the default
+    // in both desired and hardware-bound slots.
+    assert!(pipeline.set_sampler_immediate(0, override0));
+    assert_eq!(pipeline.desired_samplers[0], override0);
+    assert_eq!(pipeline.bound_samplers[0], override0);
+    assert_eq!(pipeline.sampler_dirty_mask & 1, 0);
+
+    // Loading the same shader again, with no NULL in between, restores its
+    // default sampler as desired and dirty while the PS bind stays skipped.
+    pipeline.set_pixel_shader(ps, Some(&defaults));
+    assert_eq!(pipeline.cur_pixel_shader, ps);
+    assert_eq!(pipeline.desired_samplers[0], default0);
+    assert_eq!(pipeline.bound_samplers[0], override0);
+    assert_eq!(pipeline.sampler_dirty_mask, 1);
+    let mut out_ps: *const c_void = ptr(0x1);
+    assert!(!pipeline.flush_pixel_shader(&mut out_ps));
+    assert_eq!(out_ps, ptr(0x1));
+    assert_eq!(
+        pipeline.flush_samplers(),
+        Some(sc::SlotRange { start: 0, count: 1 })
+    );
+    assert_eq!(pipeline.bound_samplers[0], default0);
+    assert_eq!(pipeline.sampler_dirty_mask, 0);
+}
