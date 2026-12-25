@@ -2549,6 +2549,9 @@ area.
   reference to an active output, such as the replay buffer: outputs still
   running at exit stop while video and audio still run. *All*, pending
   merge. Issue [#7577](https://github.com/obs-rust/obs-studio/issues/7577).
+- A Hybrid MP4 or MOV recording could lose its last video frame or last
+  audio packet, for example when it was stopped right after a keyframe. *All*,
+  pending merge. Issue [#7883](https://github.com/obs-rust/obs-studio/issues/7883).
 
 ### Sources and filters
 

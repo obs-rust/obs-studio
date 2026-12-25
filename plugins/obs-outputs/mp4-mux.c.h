@@ -2628,6 +2628,22 @@ static inline uint64_t get_longest_track_duration(struct mp4_mux *mux)
 	return dur;
 }
 
+/* The duration of a packet that no other follows: as long as the one before it,
+ * or one frame if it is the track's first. */
+static uint32_t last_packet_duration(const struct mp4_track *track, const struct encoder_packet *pkt)
+{
+	if (track->fragment_samples.num)
+		return track->fragment_samples.array[track->fragment_samples.num - 1].duration;
+	/* The deltas of PCM are those of its samples, not of its packets. */
+	if (track->sample_size)
+		return (uint32_t)(pkt->size / track->sample_size);
+	if (track->deltas.num)
+		return track->deltas.array[track->deltas.num - 1].delta;
+	if (track->type == TRACK_AUDIO)
+		return (uint32_t)obs_encoder_get_frame_size(track->encoder);
+	return track->timebase_num;
+}
+
 static void process_packets(struct mp4_mux *mux, struct mp4_track *track, uint64_t *mdat_size)
 {
 	size_t count = track->packets.size / sizeof(struct encoder_packet);
@@ -2652,11 +2668,8 @@ static void process_packets(struct mp4_mux *mux, struct mp4_track *track, uint64
 			struct encoder_packet *next = get_pkt_at(&track->packets, i + 1);
 			duration = (uint32_t)(next->dts - pkt->dts);
 		} else {
-			/* If this is the last packet, and we're doing a final flush: Reuse the previous duration */
-			if (!track->fragment_samples.num)
-				break; /* no previous sample */
-
-			duration = track->fragment_samples.array[track->fragment_samples.num - 1].duration;
+			/* The last packet of the final flush */
+			duration = last_packet_duration(track, pkt);
 		}
 
 		uint32_t sample_count = 1;
