@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -31,6 +32,33 @@ float obs_filters_limiter_analyze(uint8_t *const *data, size_t channels, uint32_
  * what `envelope_buf` asks for over `threshold` (dB), times `output_gain`. */
 void obs_filters_limiter_compress(uint8_t *const *data, size_t channels, uint32_t frames, const float *envelope_buf,
 				  float threshold, float slope, float output_gain);
+
+/* The noise gate's settings, as noise_gate_update() derives them. Thresholds
+ * are linear, rates are per frame, times are in seconds. */
+struct obs_filters_noise_gate_params {
+	float open_threshold;
+	float close_threshold;
+	float decay_rate;
+	float attack_rate;
+	float release_rate;
+	float hold_time;
+	float sample_rate_i;
+};
+
+/* What the noise gate carries from one buffer to the next. */
+struct obs_filters_noise_gate_state {
+	bool is_open;
+	float attenuation;
+	float level;
+	float held_time;
+};
+
+/* The noise gate's sample loop: open and close the gate by the loudest of the
+ * first `channels` planes, none of them NULL, and scale all of them by its
+ * attenuation, `frames` floats each. */
+void obs_filters_noise_gate_apply(uint8_t *const *data, size_t channels, uint32_t frames,
+				  const struct obs_filters_noise_gate_params *params,
+				  struct obs_filters_noise_gate_state *state);
 
 #ifdef __cplusplus
 }

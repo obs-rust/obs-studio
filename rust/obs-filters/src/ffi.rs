@@ -1,7 +1,7 @@
 //! The C ABI the filters of `plugins/obs-filters` call in the hybrid build
 //! (`plugins/obs-filters/filters-dsp.h`).
 
-use crate::{MAX_AV_PLANES, gain, limiter, polarity};
+use crate::{MAX_AV_PLANES, gain, limiter, noise_gate, polarity};
 
 /// The first `channels` planes of `data` as slices of `frames` floats, `None`
 /// for a NULL one.
@@ -140,4 +140,35 @@ pub unsafe extern "C" fn obs_filters_limiter_compress(
     // SAFETY: not NULL, and the caller guarantees `frames` floats.
     let envelope_buf = unsafe { core::slice::from_raw_parts(envelope_buf, frames) };
     limiter::compress(&mut planes, envelope_buf, threshold, slope, output_gain);
+}
+
+/// `void obs_filters_noise_gate_apply(uint8_t *const data[MAX_AV_PLANES],
+/// size_t channels, uint32_t frames,
+/// const struct obs_filters_noise_gate_params *params,
+/// struct obs_filters_noise_gate_state *state)`.
+///
+/// With no channels, no frames or a NULL argument it changes nothing.
+///
+/// # Safety
+///
+/// `data` as for [`obs_filters_gain_apply`]. `params` is NULL or valid for a
+/// read, `state` is NULL or valid for a read and a write, and neither overlaps
+/// a plane.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_filters_noise_gate_apply(
+    data: *const *mut u8,
+    channels: usize,
+    frames: u32,
+    params: *const noise_gate::Params,
+    state: *mut noise_gate::State,
+) {
+    if data.is_null() || params.is_null() || state.is_null() || channels == 0 || frames == 0 {
+        return;
+    }
+    // SAFETY: this function's own contract.
+    let mut planes = unsafe { planes_mut(data, channels, frames as usize) };
+    // SAFETY: not NULL, and the caller guarantees both are valid and that
+    // nothing else accesses the state.
+    let (params, state) = unsafe { (&*params, &mut *state) };
+    noise_gate::apply(&mut planes, params, state);
 }

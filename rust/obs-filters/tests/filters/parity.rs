@@ -6,8 +6,9 @@
 use obs_filters::MAX_AV_PLANES;
 use obs_filters::ffi::{
     obs_filters_gain_apply, obs_filters_invert_polarity, obs_filters_limiter_analyze,
-    obs_filters_limiter_compress,
+    obs_filters_limiter_compress, obs_filters_noise_gate_apply,
 };
+use obs_filters::noise_gate::{Params, State};
 use proptest::prelude::*;
 
 unsafe extern "C" {
@@ -31,6 +32,14 @@ unsafe extern "C" {
         slope: f32,
         output_gain: f32,
     );
+    fn oracle_noise_gate_filter_audio(
+        data: *mut *mut u8,
+        channels: usize,
+        frames: u32,
+        params: *const Params,
+        state: *mut State,
+    );
+    fn oracle_noise_gate_layout(layout: *mut usize);
 }
 
 /// Longer than two of the limiter's chunks of 256 frames.
@@ -234,5 +243,148 @@ proptest! {
             );
         }
         prop_assert_eq!(plane_bits(&rust), plane_bits(&original));
+    }
+}
+
+#[test]
+fn noise_gate_layout_matches_c() {
+    use core::mem::offset_of;
+    let mut c = [0usize; 15];
+    // SAFETY: the probe writes 15 values.
+    unsafe { oracle_noise_gate_layout(c.as_mut_ptr()) };
+    assert_eq!(
+        c,
+        [
+            size_of::<Params>(),
+            align_of::<Params>(),
+            offset_of!(Params, open_threshold),
+            offset_of!(Params, close_threshold),
+            offset_of!(Params, decay_rate),
+            offset_of!(Params, attack_rate),
+            offset_of!(Params, release_rate),
+            offset_of!(Params, hold_time),
+            offset_of!(Params, sample_rate_i),
+            size_of::<State>(),
+            align_of::<State>(),
+            offset_of!(State, is_open),
+            offset_of!(State, attenuation),
+            offset_of!(State, level),
+            offset_of!(State, held_time),
+        ]
+    );
+}
+
+/// Longer than two of the noise gate's chunks of 256 frames.
+const GATE_FRAMES: usize = 600;
+
+/// No signalling NaN: whether `fmaxf()` ignores one is up to the host's libm.
+fn quiet(value: f32) -> f32 {
+    if value.is_nan() { f32::NAN } else { value }
+}
+
+/// A plane that switches between loud and quiet parts, so the gate opens,
+/// holds and closes; now and then with broken samples.
+fn gated_plane() -> impl Strategy<Value = Vec<f32>> {
+    let parts = prop::collection::vec((1usize..200, prop_oneof![Just(0.0f32), 0.0f32..1.5]), 1..8);
+    let noise = prop::collection::vec(-1.0f32..1.0, GATE_FRAMES);
+    let broken = prop::collection::vec((0..GATE_FRAMES, sample().prop_map(quiet)), 0..4);
+    (parts, noise, prop::option::weighted(0.2, broken)).prop_map(|(parts, noise, broken)| {
+        let peaks = parts
+            .iter()
+            .flat_map(|&(len, peak)| std::iter::repeat_n(peak, len));
+        let mut plane: Vec<f32> = noise
+            .into_iter()
+            .zip(peaks.chain(std::iter::repeat(0.01)))
+            .map(|(sample, peak)| sample * peak)
+            .collect();
+        for (at, value) in broken.into_iter().flatten() {
+            plane[at] = value;
+        }
+        plane
+    })
+}
+
+/// A value from `usual`, or now and then any float.
+fn mostly(usual: impl Strategy<Value = f32> + 'static) -> BoxedStrategy<f32> {
+    prop_oneof![30 => usual, 1 => sample().prop_map(quiet)].boxed()
+}
+
+fn gate_params() -> impl Strategy<Value = Params> {
+    (
+        mostly(0.0f32..1.0),
+        mostly(0.0f32..0.5),
+        mostly(0.0f32..0.05),
+        mostly(0.0005f32..1.5),
+        mostly(0.0005f32..1.5),
+        mostly(0.0f32..100.0),
+        mostly(Just(1.0f32)),
+    )
+        .prop_map(|v| Params {
+            open_threshold: v.0,
+            close_threshold: v.1,
+            decay_rate: v.2,
+            attack_rate: v.3,
+            release_rate: v.4,
+            hold_time: v.5,
+            sample_rate_i: v.6,
+        })
+}
+
+/// Not -0: which zero `fmaxf()` gives for 0 and -0 is up to the host's libm,
+/// and the filter never has one.
+fn gate_state() -> impl Strategy<Value = State> {
+    let not_negative_zero = |value: f32| if value == 0.0 { 0.0 } else { value };
+    (
+        any::<bool>(),
+        mostly(0.0f32..=1.0).prop_map(not_negative_zero),
+        mostly(0.0f32..1.5).prop_map(not_negative_zero),
+        mostly(0.0f32..100.0).prop_map(not_negative_zero),
+    )
+        .prop_map(|(is_open, attenuation, level, held_time)| State {
+            is_open,
+            attenuation,
+            level,
+            held_time,
+        })
+}
+
+fn gate_state_bits(state: &State) -> (bool, [u32; 3]) {
+    let floats = [state.attenuation, state.level, state.held_time];
+    (state.is_open, floats.map(canonical_bits))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(512))]
+
+    /// The state goes from one buffer to the next, as in the filter. Every
+    /// channel has a plane, as the C callback assumes.
+    #[test]
+    fn noise_gate_matches_oracle(
+        buffers in prop::collection::vec(
+            (prop::collection::vec(gated_plane(), MAX_AV_PLANES), 0..=GATE_FRAMES),
+            1..4,
+        ),
+        channels in prop_oneof![2 => Just(2usize), 3 => 0usize..=MAX_AV_PLANES],
+        params in gate_params(),
+        initial in prop_oneof![1 => Just(State::default()), 2 => gate_state()],
+    ) {
+        let (mut rust_state, mut original_state) = (initial, initial);
+        for (planes, frames) in buffers {
+            let mut rust: Vec<_> = planes.into_iter().map(Some).collect();
+            let mut original = rust.clone();
+            let count = u32::try_from(frames).expect("small frame count");
+            // SAFETY: every plane owns GATE_FRAMES floats.
+            unsafe {
+                obs_filters_noise_gate_apply(
+                    pointers(&mut rust).as_ptr(), channels, count, &params, &mut rust_state,
+                );
+                oracle_noise_gate_filter_audio(
+                    pointers(&mut original).as_mut_ptr(), channels, count, &params,
+                    &mut original_state,
+                );
+            }
+            prop_assert_eq!(gate_state_bits(&rust_state), gate_state_bits(&original_state));
+            prop_assert_eq!(plane_bits(&rust), plane_bits(&original));
+        }
     }
 }
