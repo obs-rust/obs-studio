@@ -18,7 +18,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/third-party-headers.cmake")
 # architecture builds below, which configure only a few subdirectories.
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}")
 
-if(CMAKE_HOST_SYSTEM_NAME MATCHES "Windows")
+if(OS_WINDOWS)
   include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/windows/architecture.cmake")
   if(NOT OBS_PARENT_ARCHITECTURE STREQUAL CMAKE_VS_PLATFORM_NAME)
     return()

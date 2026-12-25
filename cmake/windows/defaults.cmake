@@ -21,5 +21,11 @@ set(OBS_DATA_PATH "../../${OBS_DATA_DESTINATION}")
 # Enable find_package targets to become globally available targets
 set(CMAKE_FIND_PACKAGE_TARGETS_GLOBAL TRUE)
 
+if(CMAKE_CROSSCOMPILING)
+  include(cross-dependencies)
+  obs_windows_cross_tools()
+  obs_windows_cross_microsoft_files()
+endif()
+
 include(buildspec)
 include(cpackconfig)

@@ -3,6 +3,10 @@
 include_guard(GLOBAL)
 
 include(ccache)
+if(CMAKE_CROSSCOMPILING)
+  # soldr's cache (ENABLE_ZCCACHE), as on Linux and macOS.
+  include(zccache)
+endif()
 include(compiler_common)
 
 if(ENABLE_CCACHE AND CCACHE_PROGRAM)
