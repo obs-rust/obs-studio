@@ -260,7 +260,7 @@ bool SetDisplayAffinitySupported(void)
 	   older Windows builds behaves like WDA_MONITOR (black box) */
 
 	if (!checked) {
-		if (GetWindowsVersion() > 0x0A00 || GetWindowsVersion() == 0x0A00 && GetWindowsBuild() >= 19041) {
+		if (GetWindowsVersion() > 0x0A00 || (GetWindowsVersion() == 0x0A00 && GetWindowsBuild() >= 19041)) {
 			supported = true;
 		} else {
 			supported = false;

@@ -4,7 +4,7 @@
 #include "obs.hpp"
 #include <atomic>
 
-class OBSVideoFrame : public IDeckLinkMutableVideoFrame {
+class OBSVideoFrame final : public IDeckLinkMutableVideoFrame {
 private:
 	BMDFrameFlags flags = bmdFrameFlagDefault;
 	BMDPixelFormat pixelFormat = bmdFormat8BitYUV;
