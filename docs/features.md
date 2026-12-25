@@ -4337,6 +4337,11 @@ area.
   the scene's lock is never held while the old canvas's other scenes are
   locked. *All*, pending merge. Issue
   [#8021](https://github.com/obs-rust/obs-studio/issues/8021).
+- When two obs-websocket clients, plugins or scripts add to the same scene at
+  the same time, every item gets its own id; before, two items could get the
+  same one, and a request with that id reached only one of them. *All*,
+  pending merge. Issue
+  [#7765](https://github.com/obs-rust/obs-studio/issues/7765).
 
 ### Security hardening
 

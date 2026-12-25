@@ -51,7 +51,7 @@ static obs_sceneitem_t *obs_scene_add_internal(obs_scene_t *scene, obs_source_t 
 
 	item = bzalloc(sizeof(struct obs_scene_item));
 	item->source = source;
-	item->id = id ? id : ++scene->id_counter;
+	item->id = id;
 	item->parent = scene;
 	item->ref = 1;
 	item->align = OBS_ALIGN_TOP | OBS_ALIGN_LEFT;
@@ -81,6 +81,10 @@ static obs_sceneitem_t *obs_scene_add_internal(obs_scene_t *scene, obs_source_t 
 	}
 
 	full_lock(scene);
+
+	/* Under the lock: another thread can add to this scene too (#7765). */
+	if (!id)
+		item->id = ++scene->id_counter;
 
 	if (insert_after) {
 		obs_sceneitem_t *next = insert_after->next;

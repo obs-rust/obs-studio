@@ -23,7 +23,7 @@ enum Call {
     LogRecursion,
     MutexDestroy,
     Release(usize),
-    NextId(usize),
+    NextId(usize, usize),
     Alloc(usize, usize, i64),
     Kind(usize),
     SetKind(usize, bool, bool),
@@ -256,10 +256,11 @@ impl AddInternal for Model {
         self.sources[s].refs -= 1;
     }
 
-    fn next_id(&mut self, scene: usize) -> i64 {
-        self.calls.push(NextId(scene));
+    fn assign_next_id(&mut self, scene: usize, item: usize) {
+        self.calls.push(NextId(scene, item));
+        assert!(self.scenes[scene].locked, "the id is taken unlocked");
         self.scenes[scene].id_counter += 1;
-        self.scenes[scene].id_counter
+        self.items[item].id = self.scenes[scene].id_counter;
     }
 
     fn item_alloc(&mut self, scene: usize, source: Option<usize>, id: i64) -> usize {
@@ -406,25 +407,17 @@ impl AddInternal for Model {
     }
 }
 
-/// The calls of a successful add of `source` (item `item`, id `id`) into an
-/// empty, public, relative scene 0 without audio: the exact order.
-fn success_head(item: usize, source: usize, id_given: Option<i64>) -> Vec<Call> {
-    let mut calls = vec![
+/// The calls of a successful add of `source` (item `item`, id `id`, 0 for the
+/// next one) into an empty, public, relative scene 0 without audio, up to the
+/// lock: the exact order.
+fn success_head(item: usize, source: usize, id: i64) -> Vec<Call> {
+    vec![
         Now,
         GetRef(Some(source)),
         Removed(source),
         MutexInit,
         SceneSource(0),
         AddChild(100, source),
-    ];
-    let id = match id_given {
-        Some(id) => id,
-        None => {
-            calls.push(NextId(0));
-            1
-        }
-    };
-    calls.extend([
         Alloc(0, source, id),
         Kind(source),
         SetKind(item, false, false),
@@ -435,8 +428,7 @@ fn success_head(item: usize, source: usize, id_given: Option<i64>) -> Vec<Call> 
         PosFromAbsolute(item),
         HasAudio(source),
         SetVisible(item, true),
-    ]);
-    calls
+    ]
 }
 
 #[test]
@@ -523,9 +515,10 @@ fn a_recursive_add_destroys_the_mutex_and_releases() {
 fn first_item_of_an_empty_scene_in_exact_order() {
     let mut m = Model::new(1, 1);
     assert_eq!(add_internal(&mut m, Some(0), Some(0), None, 0), Some(0));
-    let mut want = success_head(0, 0, None);
+    let mut want = success_head(0, 0, 0);
     want.extend([
         Lock(0),
+        NextId(0, 0),
         First(0),
         SetFirst(0, 0),
         Unlock(0),
@@ -566,6 +559,7 @@ fn appends_after_the_last_item() {
         tail,
         vec![
             Lock(0),
+            NextId(0, 3),
             First(0),
             Next(0),
             Next(1),
@@ -602,6 +596,7 @@ fn inserts_right_after_an_item_in_the_middle() {
         tail,
         vec![
             Lock(0),
+            NextId(0, 3),
             Parent(0),
             Next(0),
             SetPrev(1, Some(3)),
@@ -632,6 +627,7 @@ fn inserts_after_the_last_item() {
         tail,
         vec![
             Lock(0),
+            NextId(0, 2),
             Parent(1),
             Next(1),
             Next(1),
@@ -649,10 +645,10 @@ fn a_given_id_is_kept_and_the_counter_untouched() {
     let mut m = Model::new(1, 1);
     m.scenes[0].id_counter = 5;
     assert_eq!(add_internal(&mut m, Some(0), Some(0), None, 42), Some(0));
-    assert!(!m.calls.contains(&NextId(0)));
+    assert!(!m.calls.iter().any(|c| matches!(c, NextId(..))));
     assert_eq!(m.items[0].id, 42);
     assert_eq!(m.scenes[0].id_counter, 5);
-    assert_eq!(m.calls[..16], success_head(0, 0, Some(42))[..]);
+    assert_eq!(m.calls[..16], success_head(0, 0, 42)[..]);
 }
 
 #[test]

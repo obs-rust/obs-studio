@@ -76,8 +76,8 @@ pub trait AddInternal {
     fn mutex_destroy(&mut self);
     /// `obs_source_release(source)`.
     fn source_release(&mut self, source: Self::Source);
-    /// `++scene->id_counter`.
-    fn next_id(&mut self, scene: Self::Scene) -> i64;
+    /// `item->id = ++scene->id_counter`, under the full lock.
+    fn assign_next_id(&mut self, scene: Self::Scene, item: Self::Item);
     /// `bzalloc()` of the item and its defaults: source, id, parent, two
     /// references (the scene's and the caller's), top-left alignment, the actions mutex, user-visible,
     /// unlocked, new private settings, no hotkey pair, one active
@@ -168,7 +168,6 @@ pub fn add_internal<T: AddInternal>(
         return None;
     }
 
-    let id = if id != 0 { id } else { t.next_id(scene) };
     let item = t.item_alloc(scene, source, id);
     let (is_group, is_scene) = t.source_kind(source);
     t.set_kind(item, is_group, is_scene);
@@ -191,6 +190,10 @@ pub fn add_internal<T: AddInternal>(
     }
 
     t.full_lock(scene);
+    // Under the lock: another thread can add to this scene too (#7765).
+    if id == 0 {
+        t.assign_next_id(scene, item);
+    }
     link(t, scene, item, insert_after);
     t.full_unlock(scene);
 

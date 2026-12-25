@@ -1,0 +1,11 @@
+{
+  "reason": "bug fix: scene_load() sets the id counter under the scene's full lock",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 2
+      }
+    }
+  }
+}

@@ -196,7 +196,9 @@ void obs_scene_load_set_custom_size(obs_scene_t *scene)
 
 void obs_scene_load_set_id_counter(obs_scene_t *scene, int64_t value)
 {
+	full_lock(scene);
 	scene->id_counter = value;
+	full_unlock(scene);
 }
 
 bool obs_scene_load_private_absolute(void)
