@@ -154,10 +154,15 @@ void *obs_canvas_lifecycle_source_head(obs_canvas_t *canvas)
 void obs_canvas_lifecycle_hash_clear_sources(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_hash_clear_sources(obs_canvas_t *canvas)
 {
+	struct obs_context_data *head = (struct obs_context_data *)canvas->sources;
+
 	HASH_CLEAR(hh, *(struct obs_context_data **)&canvas->sources);
 	/* The table's names are gone and its head may be freed and reused:
-	 * drop the unique-name hints (#6515). */
-	obs_context_name_hints_forget();
+	 * drop that table's unique-name hints (#6515, #7778). A NULL head is
+	 * an empty table, which has no hints to drop. */
+	if (head) {
+		obs_context_name_hints_forget(head);
+	}
 }
 
 void *obs_canvas_lifecycle_source_next(void *source);

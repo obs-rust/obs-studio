@@ -59,10 +59,13 @@ char *obs_context_name_deduplicate(const char *name, obs_context_name_exists_t e
 }
 
 /* The C reference keeps no unique-name hints: the same names, found from
- * suffix 2 each time (#6515). */
+ * suffix 2 each time, and forgetting is a no-op (#6515). */
 char *obs_context_name_deduplicate_table(const char *name, obs_context_name_exists_t exists, void *table)
 {
 	return obs_context_name_deduplicate(name, exists, table);
 }
 
-void obs_context_name_hints_forget(void) {}
+void obs_context_name_hints_forget(void *table)
+{
+	(void)table;
+}
