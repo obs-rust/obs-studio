@@ -3365,6 +3365,10 @@ area.
   frees the scene item while the audio mix is still reading it, which could
   crash OBS. *All*, pending merge. Issue
   [#7764](https://github.com/obs-rust/obs-studio/issues/7764).
+- Pressing F2 in a source's Filters window while its filter list is empty no
+  longer crashes OBS. *All*, pending merge. Issue
+  [#7893](https://github.com/obs-rust/obs-studio/issues/7893)
+  (obsproject/obs-studio#14379).
 
 ### Scripting
 
