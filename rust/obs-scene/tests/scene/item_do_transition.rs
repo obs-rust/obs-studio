@@ -2,7 +2,8 @@
 //! model is one item (its source, show and hide transitions and durations),
 //! its scene's active children and the transitions' state (running, slots,
 //! size, alignment, scale, duration, connected `"transition_stop"`
-//! handlers); the real transitions and signals stay Tier 2 and Tier 3.
+//! handlers) and the references the core holds; the real transitions and
+//! signals stay Tier 2 and Tier 3 (`test_sceneitem_transition_ref`, #7783).
 use obs_scene::item_do_transition::{DEFAULT_DURATION_MS, Transition, do_transition};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -21,6 +22,7 @@ const INPUT_CY: u32 = 48;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Call {
     Slot(bool),
+    Release(u32),
     Running(u32),
     ForceStop(u32),
     Clear(u32),
@@ -66,6 +68,8 @@ struct Model {
     /// Active children of the scene, with their counts.
     children: RefCell<BTreeMap<u32, u32>>,
     calls: RefCell<Vec<Call>>,
+    /// References the core holds, by source.
+    refs: RefCell<BTreeMap<u32, u32>>,
 }
 
 impl Model {
@@ -79,6 +83,7 @@ impl Model {
             states: RefCell::default(),
             children: RefCell::default(),
             calls: RefCell::default(),
+            refs: RefCell::default(),
         };
         for id in [SHOW, HIDE] {
             model.states.borrow_mut().insert(
@@ -102,6 +107,21 @@ impl Model {
 
     fn child(&self, id: u32) -> u32 {
         self.children.borrow().get(&id).copied().unwrap_or(0)
+    }
+
+    fn take_ref(&self, id: u32) {
+        if id != NULL {
+            *self.refs.borrow_mut().entry(id).or_default() += 1;
+        }
+    }
+
+    /// Whether the core gave back every reference it took.
+    fn assert_released(&self) {
+        assert!(
+            self.refs.borrow().values().all(|&n| n == 0),
+            "{:?}",
+            self.refs
+        );
     }
 
     fn take_calls(&self) -> Vec<Call> {
@@ -134,7 +154,20 @@ impl Transition for Model {
 
     fn slot(&self, show: bool) -> u32 {
         self.log(Call::Slot(show));
-        if show { self.show } else { self.hide }
+        let id = if show { self.show } else { self.hide };
+        self.take_ref(id);
+        id
+    }
+
+    fn release(&self, transition: u32) {
+        self.log(Call::Release(transition));
+        if transition != NULL {
+            let mut refs = self.refs.borrow_mut();
+            let count = refs
+                .get_mut(&transition)
+                .expect("released without a reference");
+            *count -= 1;
+        }
     }
 
     fn running(&self, transition: u32) -> bool {
@@ -174,6 +207,7 @@ impl Transition for Model {
     fn transition(&self, visible: bool) -> Option<u32> {
         self.log(Call::Transition(visible));
         let id = if visible { self.show } else { self.hide };
+        self.take_ref(id);
         (id != NULL).then_some(id)
     }
 
@@ -271,8 +305,10 @@ fn idle_prefix(model: &Model) -> Vec<Call> {
     vec![
         Call::Slot(true),
         Call::Running(model.show),
+        Call::Release(model.show),
         Call::Slot(false),
         Call::Running(model.hide),
+        Call::Release(model.hide),
     ]
 }
 
@@ -313,6 +349,7 @@ fn hide_runs_from_the_source() {
         Call::Source,
         Call::Set(HIDE, INPUT),
         Call::Start(HIDE, 500, NULL),
+        Call::Release(HIDE),
     ]);
     assert_eq!(model.take_calls(), expected);
     model.force_stop(HIDE);
@@ -327,11 +364,12 @@ fn show_runs_to_the_source() {
     model.assert_idle(HIDE);
     let calls = model.take_calls();
     assert_eq!(
-        calls[calls.len() - 3..],
+        calls[calls.len() - 4..],
         [
             Call::Set(SHOW, NULL),
             Call::Source,
-            Call::Start(SHOW, 300, INPUT)
+            Call::Start(SHOW, 300, INPUT),
+            Call::Release(SHOW),
         ]
     );
 }
@@ -353,14 +391,16 @@ fn running_hide_stops_for_show() {
     model.assert_idle(HIDE);
     model.assert_started(SHOW, 700, NULL, INPUT);
     assert_eq!(
-        model.take_calls()[..6],
+        model.take_calls()[..8],
         [
             Call::Slot(true),
             Call::Running(SHOW),
+            Call::Release(SHOW),
             Call::Slot(false),
             Call::Running(HIDE),
             Call::ForceStop(HIDE),
             Call::Clear(HIDE),
+            Call::Release(HIDE),
         ]
     );
 }
@@ -374,14 +414,16 @@ fn running_show_stops_for_hide() {
     model.assert_idle(SHOW);
     model.assert_started(HIDE, 300, INPUT, NULL);
     assert_eq!(
-        model.take_calls()[..6],
+        model.take_calls()[..8],
         [
             Call::Slot(true),
             Call::Running(SHOW),
             Call::ForceStop(SHOW),
             Call::Clear(SHOW),
+            Call::Release(SHOW),
             Call::Slot(false),
             Call::Running(HIDE),
+            Call::Release(HIDE),
         ]
     );
 }
@@ -400,8 +442,10 @@ fn running_show_stops_without_hide() {
             Call::Running(SHOW),
             Call::ForceStop(SHOW),
             Call::Clear(SHOW),
+            Call::Release(SHOW),
             Call::Slot(false),
             Call::Running(NULL),
+            Call::Release(NULL),
             Call::Transition(false),
         ]
     );
@@ -453,5 +497,46 @@ fn null_item_source_is_passed_on() {
         assert_eq!(state.size, (0, 0));
         assert_eq!((state.a, state.b), (NULL, NULL));
         assert!(state.running);
+    }
+}
+
+/// Each reference the core takes is given back, after the last call that
+/// uses that transition (#7783).
+#[test]
+fn every_reference_is_released_after_its_last_use() {
+    for (show, hide) in [(false, false), (true, false), (false, true), (true, true)] {
+        for visible in [false, true] {
+            for running in [false, true] {
+                let model = Model::new(show, hide);
+                if running {
+                    do_transition(&model, !visible);
+                    model.take_calls();
+                }
+                do_transition(&model, visible);
+                model.assert_released();
+                let calls = model.take_calls();
+                for id in [SHOW, HIDE] {
+                    let uses = |call: &Call| match *call {
+                        Call::Release(_) | Call::Slot(_) | Call::Transition(_) => false,
+                        Call::Running(t)
+                        | Call::ForceStop(t)
+                        | Call::Clear(t)
+                        | Call::Width(t)
+                        | Call::Height(t)
+                        | Call::Center(t)
+                        | Call::ScaleAspect(t)
+                        | Call::Handler(t) => t == id,
+                        Call::SetSize(t, ..) | Call::Set(t, _) | Call::Start(t, ..) => t == id,
+                        Call::AddChild(_, t) => t == id,
+                        Call::Connect(..) | Call::Duration(_) | Call::Source | Call::Parent => {
+                            false
+                        }
+                    };
+                    if let Some(last) = calls.iter().rposition(uses) {
+                        assert!(calls[last..].contains(&Call::Release(id)), "{calls:?}");
+                    }
+                }
+            }
+        }
     }
 }

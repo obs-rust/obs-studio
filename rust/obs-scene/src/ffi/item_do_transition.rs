@@ -8,6 +8,7 @@ use core::ptr::NonNull;
 
 unsafe extern "C" {
     fn obs_sceneitem_do_transition_slot(item: *mut c_void, show: bool) -> *mut c_void;
+    fn obs_sceneitem_do_transition_release(transition: *mut c_void);
     fn obs_sceneitem_do_transition_running(transition: *mut c_void) -> bool;
     fn obs_sceneitem_do_transition_force_stop(transition: *mut c_void);
     fn obs_sceneitem_do_transition_clear(transition: *mut c_void);
@@ -58,6 +59,12 @@ impl Transition for Item {
     fn slot(&self, show: bool) -> Source {
         // SAFETY: see the impl.
         Source(unsafe { obs_sceneitem_do_transition_slot(self.ptr(), show) })
+    }
+
+    fn release(&self, transition: Source) {
+        // SAFETY: see the impl; the reference slot() or transition() took,
+        // or NULL.
+        unsafe { obs_sceneitem_do_transition_release(transition.0) }
     }
 
     fn running(&self, transition: Source) -> bool {

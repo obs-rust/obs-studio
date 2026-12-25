@@ -2810,6 +2810,10 @@ area.
   crash OBS: the filter above keeps it alive until it has drawn it. *All*,
   pending merge. Issue
   [#7736](https://github.com/obs-rust/obs-studio/issues/7736).
+- Removing a source's last filter while the source is on screen no longer
+  can make OBS draw the removed filter once more, which could reach a freed
+  filter. *All*, pending merge. Issue
+  [#7746](https://github.com/obs-rust/obs-studio/issues/7746).
 
 - Display Capture can follow the same monitor after a dock or output change
   during a session when its EDID manufacturer, product and serial identify
@@ -3340,6 +3344,10 @@ area.
   playing audio no longer frees the old transition while the audio mix is
   still using it, which could crash OBS. *All*, pending merge. Issue
   [#7772](https://github.com/obs-rust/obs-studio/issues/7772).
+- Removing a source while its scene is on screen and playing audio no longer
+  frees the scene item while the audio mix is still reading it, which could
+  crash OBS. *All*, pending merge. Issue
+  [#7764](https://github.com/obs-rust/obs-studio/issues/7764).
 
 ### Scripting
 
@@ -4338,3 +4346,5 @@ area.
 - **No leftover monitoring streams on the sound server.** On Linux and FreeBSD, when OBS replaced its audio monitoring stream before PulseAudio or PipeWire had finished creating it (for example when a dock added several outputs at once), the old stream stayed in the sound mixer, paused, until monitoring stopped. It now ends as soon as the server has created it. *Linux, FreeBSD*, pending merge. Issue [#7639](https://github.com/obs-rust/obs-studio/issues/7639).
 
 - **The monitoring device list in Settings is filled again.** Since 1.1.1 betas of 2026-12-15, Settings > Audio showed an empty Monitoring Device list unless the Advanced page had been opened first. On Windows, "Disable Windows audio ducking" showed as off there and its change was not saved. The Network options on the Advanced page are locked again during a stream or recording, also when the Output page was not opened. Issue [#7661](https://github.com/obs-rust/obs-studio/issues/7661).
+
+- **Showing, hiding or duplicating a scene item no longer races a transition change.** When a script, a hotkey or an obs-websocket client showed or hid a scene item, or duplicated its scene, while another thread replaced or removed that item's show or hide transition, OBS could free the transition while it was still starting or being copied, and crash. The transition is now held for as long as it is used. (#7783)

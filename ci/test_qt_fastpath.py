@@ -74,7 +74,11 @@ class QtFastPathTest(unittest.TestCase):
         self.assertIn("build-project", gate.split("steps:", 1)[0])
         self.assertIn("contains(needs.*.result, 'failure')", gate)
         self.assertIn("contains(needs.*.result, 'cancelled')", gate)
-        self.assertNotIn("continue-on-error", self.job())
+        # Only a cache upload may fail without failing the job (#7805).
+        for step in self.job().split("\n      - "):
+            if "        uses: ./.github/actions/cache\n" in step and "mode: save" in step:
+                continue
+            self.assertNotIn("continue-on-error", step, step.splitlines()[0])
 
 
 def tar_zst(members: dict[str, bytes]) -> bytes:

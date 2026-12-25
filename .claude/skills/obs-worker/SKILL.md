@@ -204,7 +204,7 @@ when needed.
    unclaimed issue in Triage or `needs-investigation`, then `/ready` it when
    it meets the [definition of Ready](https://github.com/obs-rust/.github/blob/master/WORKFLOW.md#definition-of-ready).
    For port work, follow the port order in testing-policy.md and the
-   trackers on #4.
+   phases of #7676.
    A claim, assignment or authored issue under the account you act as
    (`gh api user --jq .login`) is already yours, fresh or stale: resume it
    without asking anyone, and comment that you are continuing it.
@@ -257,7 +257,10 @@ when needed.
 - Ports need every applicable tier: Tier 1 Rust unit, Tier 2 unchanged C
   tests against `libobs` and `libobs-c-reference`, Tier 3 differential, Tier 4 for
   protocol code.
-- Never edit an existing C test or public C header to make a port pass.
+- Never edit an existing C test or public C header to make a port pass. A C
+  test case that uses private fields or unexported C functions may be retired
+  once Rust tests cover the same checks: follow
+  [the retirement rules](../../../docs/rust-port/testing-policy.md#retiring-c-tests-of-private-code).
 - Before a test that waits for frames or audio, read
   [docs/knowledge/timing-tests.md](../../../docs/knowledge/timing-tests.md);
   before a test that touches something OBS's destroy path frees, read

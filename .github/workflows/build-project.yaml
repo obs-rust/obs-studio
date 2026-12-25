@@ -4591,6 +4591,9 @@ jobs:
           du -sh "$CCACHE_DIR"
 
       - name: Save Qt ccache 💾
+        # The tests have passed by now: a slow upload costs a cache entry, not the job (#7805).
+        timeout-minutes: 10
+        continue-on-error: true
         uses: ./.github/actions/cache
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && steps.qt-compiler-cache.outputs.cache-hit != 'true'
         with:
@@ -4599,6 +4602,8 @@ jobs:
           key: qt-ccache-linux-inputs-v2-${{ steps.qt-cache-identity.outputs.digest }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
 
       - name: Save Prebuilt Qt 💾
+        timeout-minutes: 5
+        continue-on-error: true
         if: github.ref == 'refs/heads/master' && steps.qt-libs-cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/cache
         with:
@@ -4607,6 +4612,8 @@ jobs:
           key: libs-qt-${{ env.QT_SHA256 }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
 
       - name: Save Prebuilt FFmpeg 💾
+        timeout-minutes: 5
+        continue-on-error: true
         if: github.ref == 'refs/heads/master' && steps.ffmpeg-libs-cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/cache
         with:

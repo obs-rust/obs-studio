@@ -6,8 +6,18 @@
  * group) and the "transition_stop" connect, which names
  * obs_sceneitem_transition_stop as the original does. The original in the
  * reference-only group reaches scene_transition_active() through
- * obs_sceneitem_do_transition_running(). */
+ * obs_sceneitem_do_transition_running().
+ *
+ * The slot and the transition come back as references, read under the
+ * parent's video lock that obs_sceneitem_set_transition() swaps them under:
+ * another thread can replace the transition and release its last reference
+ * while this one still uses it (#7783). The core releases them with
+ * obs_sceneitem_do_transition_release(). The original reads them with no
+ * lock and no reference. */
+obs_scene_t *obs_sceneitem_fields_lock(const obs_sceneitem_t *item);
+void obs_sceneitem_fields_unlock(obs_scene_t *scene);
 obs_source_t *obs_sceneitem_do_transition_slot(obs_sceneitem_t *item, bool show);
+void obs_sceneitem_do_transition_release(obs_source_t *transition);
 bool obs_sceneitem_do_transition_running(obs_source_t *transition);
 void obs_sceneitem_do_transition_force_stop(obs_source_t *transition);
 void obs_sceneitem_do_transition_clear(obs_source_t *transition);
@@ -29,7 +39,15 @@ void obs_sceneitem_transition_stop(void *data, calldata_t *calldata);
 
 obs_source_t *obs_sceneitem_do_transition_slot(obs_sceneitem_t *item, bool show)
 {
-	return show ? item->show_transition : item->hide_transition;
+	obs_scene_t *scene = obs_sceneitem_fields_lock(item);
+	obs_source_t *transition = obs_source_get_ref(show ? item->show_transition : item->hide_transition);
+	obs_sceneitem_fields_unlock(scene);
+	return transition;
+}
+
+void obs_sceneitem_do_transition_release(obs_source_t *transition)
+{
+	obs_source_release(transition);
 }
 
 bool obs_sceneitem_do_transition_running(obs_source_t *transition)
@@ -49,7 +67,10 @@ void obs_sceneitem_do_transition_clear(obs_source_t *transition)
 
 obs_source_t *obs_sceneitem_do_transition_get(obs_sceneitem_t *item, bool visible)
 {
-	return obs_sceneitem_get_transition(item, visible);
+	obs_scene_t *scene = obs_sceneitem_fields_lock(item);
+	obs_source_t *transition = obs_source_get_ref(obs_sceneitem_get_transition(item, visible));
+	obs_sceneitem_fields_unlock(scene);
+	return transition;
 }
 
 uint32_t obs_sceneitem_do_transition_duration(obs_sceneitem_t *item, bool visible)

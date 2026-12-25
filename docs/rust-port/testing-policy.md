@@ -27,7 +27,9 @@ have been ported or moved behind an internal accessor. Inventory those users
 before changing a field. Adapt remaining C callers in a separate,
 behavior-neutral commit or PR, with the existing C tests still passing;
 then port the isolated unit. Do not edit a public header or an existing C test
-to accommodate the Rust implementation.
+to accommodate the Rust implementation. The one exception is a test of private
+code: see
+[Retiring C tests of private code](#retiring-c-tests-of-private-code).
 
 This distinction matters for Phase 6. Core files share `obs-internal.h` by
 direct field access, while `obs-data.h` exposes opaque handles whose layouts
@@ -56,7 +58,9 @@ cannot prove both, so every ported unit carries the four tiers below.
 
 - The existing C tests (`test/cmocka/*.c`, and any other C/C++ test for the
   unit) are **kept and never rewritten or edited** to accommodate the port.
-  They are the compatibility check.
+  They are the compatibility check. Cases that test private code can be
+  retired, never edited to pass: see
+  [Retiring C tests of private code](#retiring-c-tests-of-private-code).
 - The Rust crate exports the original C symbols through a thin
   `#[no_mangle] pub extern "C"` shim with `#[repr(C)]` structs. The shim only
   converts types and delegates to the safe core; it contains no logic.
@@ -247,8 +251,7 @@ CURRENT C behavior, including odd or buggy behavior. Comment such cases as
 4. `text-lookup.c`
 5. `dstr.c`
 6. `base.c` (done: the variadic `blog`/`blogva`/`bcrash` stay in
-   `util/base-variadic.c`). `cf-lexer.c` / `cf-parser.c` from step 3 are
-   deferred to a follow-up.
+   `util/base-variadic.c`)
 7. `bmem.c` last: a wrong allocator breaks every other Tier 2 run.
 
 - The `utf8` and `dstr` Tier 3 parity tests MUST generate arbitrary byte
@@ -387,6 +390,25 @@ The Rust VST3 host (#5534) was planned separately and does not wait for these.
 - Out of scope: `plugins/obs-websocket` (AGENTS.md), and any plugin whose
   unit needs a device or SDK to run.
 
+### Port order for phases 8 to 13
+
+The plan is #7676. Each phase there is a sub-issue, and each unit is a sub-issue
+of its phase: claim a unit, not a phase. Phases 2 to 5 above are finished; their
+rules still apply. What was left of Phase 6 moved into phases 9 and 10.
+
+| Phase | Units, in order |
+|---|---|
+| 8, groundwork (#7677) | the ownership rules (#7683), then the live-C ratchet (#7684), the lifecycle stress test (#7685) and tracker cleanup (#7686) |
+| 9, object lifetime (#7678) | reference counts (#7689); registries (#7702) and filters (#7703); scenes (#7704), then canvases and views (#7713); shutdown (#7716) last |
+| 10, outputs, encoders and mixes (#7679) | output threads (#7705), then packet queues (#7714); encoders (#7706); video mixes (#7707), then video and audio reset (#7715). Async frames (#7690) and source audio (#7708) do not depend on the others |
+| 11, plugins (#7680) | [the order above](#port-order-and-rules-for-plugins-phase-7-pilot-phase-11) |
+| 12, graphics backends (#7681) | D3D11 (#6531), then its nightly build (#7688); OpenGL (#7648), slice 1 (#7697) before slice 2 (#7710) |
+| 13, host adapters (#7682) | audio monitoring (#7711), Linux and BSD (#7698), Windows and macOS (#7699), and FFmpeg and graphics core (#7712), in any order; C reference units (#7700); the next plan (#7701) last |
+
+- Phases 9 and 10 follow [Ownership ports](#ownership-ports).
+- Phases 11 and 12 touch other files, so they run beside 9 and 10.
+- If this table and a phase issue differ, the phase issue is right.
+
 ## Header-inline code (static inline functions and macros)
 
 Code that lives entirely in a public header as `static inline` functions or
@@ -415,7 +437,9 @@ encoders, video mixes and the core state. These rules are on top of the four
 tiers and the workflow above.
 
 The point is one owner and one copy of each fact. Most of the rules below
-exist because the unchanged C tests reach into the same structs.
+exist because the C tests reach into the same structs. When a unit is ready to
+let go of those fields, its tests can go too: see
+[Retiring C tests of private code](#retiring-c-tests-of-private-code).
 
 ### Mechanism
 
@@ -434,8 +458,14 @@ exist because the unchanged C tests reach into the same structs.
 - No Rust reference (`&` or `&mut`) covers the C struct. Reach a C field
   through a raw pointer to that field, and a `volatile` field through an
   atomic at its address.
-- `Box` aborts when memory runs out where `bzalloc` returned NULL. List this
-  as an intentional difference.
+- **Free memory with the allocator that made it.** Use `Box` for memory that
+  only Rust allocates and frees, such as the state. A block that a C test
+  allocates with `bzalloc()` and libobs frees, or the other way round, must use
+  the Rust `bmem` port (`obs_util::ffi::bmem`). The control blocks of #7689 are
+  an example.
+- When memory runs out, `Box` aborts, while `bmalloc()` and `bzalloc()` call
+  `bcrash()`, which runs the crash handler. List this as an intentional
+  difference.
 
 ### Field classes
 
@@ -485,7 +515,8 @@ and write the classes in the claim comment. The
   place, such a probe fails, or passes without testing anything. Today a test
   names almost every mutex in these structs.
 - One guard type locks the C mutex and unlocks it on drop. The state that the
-  mutex guards is reachable only through that guard.
+  mutex guards is reachable only through that guard. `AsyncFrames::lock()` in
+  `rust/obs-source/src/ffi/async_frames.rs` (#7690) is an example.
 - Lock order does not change in an ownership port.
 - Do not hold a guard while a plugin callback, signal or `obs_enum_*` callback
   runs, unless the C did and a test pins it.
@@ -513,6 +544,10 @@ and write the classes in the claim comment. The
 - Removing a file from the hybrid build does not delete it. 99 test targets
   compile 42 of the live accessor files themselves. Keep a file while the C
   reference, an oracle wrapper or a test target compiles it.
+- `ci/test_build_groups.py` wants every implementation file in a unity group.
+  If only a `test/cmocka/*-link-support.c` wrapper still compiles the file, add
+  it to `TEST_ONLY` in that check. The check fails once nothing compiles the
+  file; then delete the file, its wrapper and its line together.
 - Add a check like `ci/test_view_field_access.py`: it lists the only files that
   may touch the moved fields, and the C tests that do.
 
@@ -525,6 +560,13 @@ and write the classes in the claim comment. The
   test, which fails on the original C. If it cannot fail reliably there, make
   it deterministic with a hook or a barrier, or show the ThreadSanitizer
   report. List the difference as for any intentional difference (Tier 3).
+- **Tier 3 needs hooks per unit.** One owner replaces accessors that several
+  oracles used to record. Compile the owner's production adapters once in
+  `obs-c-oracle`, with a table of hooks for the calling thread; a NULL hook makes
+  the real call. Each oracle installs its own recorder and removes it again.
+  A step that the owner now does itself is no longer a call to record, so
+  compare the state it leaves. `rust/obs-c-oracle/oracle/source_async_frames.h`
+  (#7690) is an example.
 - **Speed.** A field behind `state` costs one more pointer load. If the unit is
   on a per-frame, per-packet or audio path, record the benchmark against C and
   stay within the 10% hot-path bound of
@@ -559,12 +601,60 @@ The mirror does not end there. A field stays in the struct while a C test, live
 C, an oracle wrapper or a file in `legacy/` names it. Retiring a unit's C
 therefore frees only R fields, and only once the oracle does not use them.
 
-**Decision needed:** may a white-box C test that pins the private fields of a
-unit be retired together with the unit's C reference, once Tier 1 has its
-assertions? If not, M fields keep their mirror and C fields stay C-stored for
-good, because existing C tests may not be edited. No safe default removes them.
-Until a maintainer decides, no such test is edited or removed, and the classes
-below apply. No unit of #7678 or #7679 has to wait for the answer.
+Such a test does not pin a field forever: see the next section.
+
+### Retiring C tests of private code
+
+Maintainer decision, 2026-12-24: C tests that pin private code may be retired
+once Rust tests cover the same checks, so that the legacy C behind them can go.
+This is standing permission. Do not ask for each unit. "Uses a private field"
+does not mean "tests only internals": in a sample of 12 such tests, 9 checked
+behavior that a user or plugin can see. That is why coverage comes first.
+
+1. **What may be retired,** once the hybrid build runs the Rust replacement:
+   - (a) a case that uses private struct fields, directly or through a helper
+     or setup function;
+   - (b) a case that calls a `static` or unexported C function, for example by
+     including a `.c.h` file.
+2. **Targets that compile replaced C:** first point the target at hybrid
+   `libobs` or the Rust library. Change only its entry in
+   `test/cmocka/build/test-graph.d/`. If a twin target already runs the same
+   source against Rust, remove only the C target. Otherwise rule 1 applies to
+   each case.
+3. **Never retire** a case that uses only public headers and exported
+   functions, a test of a public layout, a `plugins/obs-websocket` test, or a
+   Tier 3 test. If it compiles old C, point it at the Rust library.
+4. **Coverage first.** Every check of a retired case maps to a named Rust test
+   that passes before the C case goes. A check of a private layout alone may
+   map to `layout-only`, with a reason.
+5. **Same level.** Behavior visible through the C API, a process or a file is
+   tested there, not only on the Rust type. A test written for a bug names its
+   issue and fails without the fix.
+6. **One planted fault for each group of related checks.** Break the Rust code
+   on purpose: the Rust test must fail, and so must the C test if it runs that
+   code. If the C test runs only old C, plant the same fault in a scratch copy
+   of the C. Do this before the fields move.
+7. **Tests of threads, lifetime or memory** keep their repeat counts, failure
+   injection and sanitizer lanes. Other tests do not need them.
+8. **Ledger.** The PR adds `ci/retired-c-tests/<issue>.json` with one row for
+   each case: the case, its kind, its checks, the Rust tests and the bug it
+   guards. `./lint` fails if a case or target disappears without a row, or if a
+   named Rust test does not exist. **Retire nothing until that check is on
+   master.**
+9. **Mixed files:** remove only the retired cases and the helpers that nothing
+   uses any more. Do not touch the other cases. When no case is left, delete
+   the file, its graph entry and its registry entries.
+10. **One unit at a time,** as a separate commit in the port's PR. If that is
+    too large to review, land the Rust coverage first.
+11. **Finish the job.** Remove the freed fields, mirrors and accessors in that
+    PR or in a named follow-up, update the
+    [tables](#field-classes-per-struct) and book the live-C ratchet. The oracle
+    uses the private header too. Where it needs the old layout, give it a
+    frozen copy under `rust/obs-c-oracle/legacy/`, and never pass it an object
+    of hybrid `libobs`.
+12. **A failing C test is a bug in the port** until the PR shows that the check
+    was about the private layout only. Never change an assertion to match the
+    Rust result.
 
 ### Worked example: `obs_view`
 
@@ -597,10 +687,15 @@ from accessors, that use an R field and must be ported or changed first.
 
 #### `obs_context_data`, `obs_weak_ref` (#7689, #7702)
 
+`obs_context_data` has no state slot, so there is no place for an M or R value.
+Until a unit gives the values another home (a slot, or for the links a registry,
+#7702), every field of this struct is C-stored, with one owner. M and R below say
+what the C tests allow after that.
+
 | Group | Fields | Class | C tests that decide it |
 |---|---|---|---|
 | Reference counts | `refs`, `weak_refs` | C | `encoder_destroy`, `enum_sources`, `source_video_render` |
-| Control block pointer | `control` | M | `canvas_channel_getter`, `output_strong_ref` |
+| Control block pointer | `control` | C (#7689) | `canvas_channel_getter`, `output_strong_ref` |
 | Name and plugin data | `name`, `data` | C | `output_get_name`, `output_start` |
 | Identity | `uuid`, `type`, `private`, `destroy`, `owner` | M | `object_ref`, `canvas_readonly_getters` |
 | Settings and handlers | `settings`, `signals`, `procs` | M | `encoder_defaults_dispatch`, `output_handler_getters` |
@@ -611,7 +706,7 @@ from accessors, that use an R field and must be ported or changed first.
 | Rename cache | `rename_cache` | R | none |
 | Locks | `mutex`, `rename_cache_mutex` | C | `output_create`, `pthread_init_failures` |
 
-So #7689 can allocate and free the control block in Rust, but its counts stay at
+So Rust allocates and frees the control block (#7689), but its counts stay at
 the offsets of `struct obs_weak_ref`, as atomics in place.
 
 #### `obs_source` (#7690, #7703, #7708)
@@ -640,7 +735,7 @@ the offsets of `struct obs_weak_ref`, as atomics in place.
 | Async preload frame | `async_preload_frame` | M | `source_preload_video_internal` |
 | Async playback | `async_active`, `async_rendered`, `async_textures_stale`, `async_update_texture`, `async_unbuffered`, `async_decoupled`, `async_last_rendered_ts` | C | `source_async_update_video`, `source_async_tick_entry` |
 | Async format and size | `async_format`, `async_width`, `async_height`, `async_full_range`, `async_trc`, `async_gpu_conversion`, `async_channel_count`, `async_texture_formats`, `async_convert_width`, `async_convert_height`, `async_rotation`, `async_flip`, `async_linear_alpha` | M | `source_async_texture_size`, `source_frame_wrappers` |
-| Async cache format | `async_cache_format`, `async_cache_width`, `async_cache_height`, `async_cache_full_range`, `async_cache_trc` | M | `source_async_cache` |
+| Async cache format | `async_cache_format`, `async_cache_width`, `async_cache_height`, `async_cache_full_range`, `async_cache_trc` | C, with `async_cache` (#7690) | `source_async_cache` |
 | Clock compensation | `async_compensation`, `own_clock_compensation`, `last_async_compensation` | M | `source_async_flag_pair` |
 | Async textures | `async_textures`, `async_prev_textures` | C | `source_async_texture_size` |
 | Render targets | `async_texrender`, `async_prev_texrender`, `color_space_texrender` | M | `source_async_textures`, `source_convert_render` |
@@ -1058,4 +1153,6 @@ uses the `full` profile, which reports SLOW but times nothing out.
   the maintainer. Hook tests into existing workflows instead.
 - Do not edit a public C header, an existing C test, or an exported function
   signature as part of a port. Changing the public API is a separate,
-  explicitly approved decision with its own issue.
+  explicitly approved decision with its own issue. The
+  [retirement of C tests of private code](#retiring-c-tests-of-private-code)
+  is already approved.

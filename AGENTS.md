@@ -161,7 +161,10 @@ Environment failures: [troubleshooting](docs/rust-port/troubleshooting.md).
   (`ci/check_release_version.py` refuses a version that does not sort after the newest stable), but
   the fix is always the same: bump the crate, e.g. to `1.0.1` after shipping `1.0.0`.
 - Pin `rust-toolchain.toml` (unified with `dylints/*/rust-toolchain.toml`) to the dated nightly supported by the CI soldr version's Forge + Dylint catalogue, and keep `[workspace.metadata.soldr] allow_features = []` in `Cargo.toml` so workspace crates stay stable-compatible; bump it only after a soldr bump (see the testing policy).
-- Never edit existing C tests or public C headers to make a port pass.
+- Never edit existing C tests or public C headers to make a port pass. C test
+  cases that use private fields or unexported C functions may be retired once
+  Rust tests cover the same checks; public-API C tests stay. Follow
+  [the retirement rules](docs/rust-port/testing-policy.md#retiring-c-tests-of-private-code).
 - A PR that changes how much C hybrid libobs compiles books it with
   `uv run ci/live_c_ratchet.py --update <issue>`; `./lint` fails when the count
   goes up without a reason. See

@@ -14,8 +14,16 @@
  * adapter (libobs/obs-scenes-duplicate-item-data-fields.c.h, compiled here).
  * Each call is logged in order with its arguments; after the call every
  * field the copy writes is logged (floats and matrices as bit patterns).
- * Planted mutants of the original run through the same probe. No
- * intentional differences. */
+ * Planted mutants of the original run through the same probe.
+ *
+ * Intentional difference (#7783): the adapter reads the source item's
+ * transition under its parent's video lock and gives a reference, which the
+ * Rust core releases after the copy is set; the original borrows it with no
+ * lock. Those calls (obs_sceneitem_fields_lock(), obs_sceneitem_fields_unlock(),
+ * obs_source_get_ref() and the release of the source item's transition) are
+ * not traced: they are checked apart, so the traces still compare call for
+ * call. Bit 2 of a probe says a reference was taken outside the lock, a
+ * released transition was used again, or a reference was not given back. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include <stdarg.h>
@@ -71,6 +79,12 @@ struct sdid_world {
 	char arrays[2];
 	char settings[2];
 	const struct sdid_script *script;
+	/* The references the adapter holds to the source item's transitions,
+	 * whether it took one, and the lock depth. */
+	unsigned held[2];
+	bool taken[2];
+	unsigned locked;
+	bool bad_ref;
 	char *trace;
 	size_t trace_len;
 	bool overflow;
@@ -160,6 +174,42 @@ static int scene_index(const struct obs_scene *scene)
 	return scene ? 9 : 0;
 }
 
+/* A call on the source item's transition: once its reference is given back
+ * it must not be used again. The original takes none. */
+static void note_use(const obs_source_t *source)
+{
+	int i = source_index(source);
+	if ((i == 1 || i == 2) && current->taken[i - 1] && current->held[i - 1] == 0)
+		current->bad_ref = true;
+}
+
+static obs_scene_t *rec_fields_lock(const obs_sceneitem_t *item)
+{
+	current->locked++;
+	return item->parent;
+}
+
+static void rec_fields_unlock(obs_scene_t *scene)
+{
+	(void)scene;
+	if (current->locked-- == 0)
+		current->bad_ref = true;
+}
+
+static obs_source_t *rec_get_ref(obs_source_t *source)
+{
+	int i = source_index(source);
+	if (!source)
+		return NULL;
+	if (!current->locked || (i != 1 && i != 2)) {
+		current->bad_ref = true;
+		return source;
+	}
+	current->taken[i - 1] = true;
+	current->held[i - 1]++;
+	return source;
+}
+
 static void rec_set_visibility(struct obs_scene_item *item, bool vis)
 {
 	trace("visibility(%d,%d);", item_index(item), vis);
@@ -170,6 +220,7 @@ static void rec_set_visibility(struct obs_scene_item *item, bool vis)
 static const char *rec_get_name(const obs_source_t *source)
 {
 	int i = source_index(source);
+	note_use(source);
 	trace("name(%d);", i);
 	return i == 1 ? "show fade" : i == 2 ? "hide fade" : "other";
 }
@@ -177,6 +228,7 @@ static const char *rec_get_name(const obs_source_t *source)
 static obs_source_t *rec_duplicate(obs_source_t *source, const char *new_name, bool create_private)
 {
 	int i = source_index(source);
+	note_use(source);
 	trace("duplicate(%d,[%s],%d);", i, new_name ? new_name : "<NULL>", create_private);
 	unsigned refuse = current->script->refuse_copy;
 	if ((i == 1 && (refuse & 1)) || (i == 2 && (refuse & 2)) || current->next_copy >= 6)
@@ -195,7 +247,17 @@ static void rec_set_transition(obs_sceneitem_t *item, bool show, obs_source_t *t
 
 static void rec_source_release(obs_source_t *source)
 {
-	trace("release(%d);", source_index(source));
+	int i = source_index(source);
+	/* The source item's transitions are never released by the original:
+	 * this is the adapter's reference. */
+	if (i == 1 || i == 2) {
+		if (current->held[i - 1] == 0)
+			current->bad_ref = true;
+		else
+			current->held[i - 1]--;
+		return;
+	}
+	trace("release(%d);", i);
 }
 
 static void rec_pair_save(obs_hotkey_pair_id id, obs_data_array_t **p_data0, obs_data_array_t **p_data1)
@@ -260,7 +322,13 @@ void oracle_dstr_printf(struct dstr *dst, const char *format, ...);
 /* The adapter; its own static wrapper is renamed so the original keeps its
  * name. */
 #define duplicate_item_data fields_duplicate_item_data
+#define obs_sceneitem_fields_lock rec_fields_lock
+#define obs_sceneitem_fields_unlock rec_fields_unlock
+#define obs_source_get_ref rec_get_ref
 #include "libobs/obs-scenes-duplicate-item-data-fields.c.h"
+#undef obs_source_get_ref
+#undef obs_sceneitem_fields_unlock
+#undef obs_sceneitem_fields_lock
 #undef duplicate_item_data
 
 /* The original. */
@@ -542,6 +610,8 @@ static unsigned run(char *out, copy_fn copy, const struct sdid_script *script)
 	dump(dst);
 
 	unsigned result = w->overflow ? 2u : 0u;
+	if (w->bad_ref || w->locked || w->held[0] || w->held[1])
+		result |= 4;
 	current = NULL;
 	free(w);
 	return result;
@@ -561,7 +631,7 @@ static unsigned compare(copy_fn expected, copy_fn actual, const struct sdid_scri
 }
 
 /* The original against the Rust export. Bit 0: the traces differ; bit 1:
- * a trace overflowed. */
+ * a trace overflowed; bit 2: see the top of this file. */
 unsigned oracle_scene_duplicate_item_data_probe(copy_fn actual, const struct sdid_script *script)
 {
 	return compare(original_entry, actual, script);
