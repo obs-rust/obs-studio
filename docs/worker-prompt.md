@@ -1,7 +1,15 @@
 # Worker prompts
 
 Start your agent in the [cloned repository](../README.md#contribute-with-an-ai-agent).
-Keep these prompts in sync with the README. Both use the [worker skill](../.claude/skills/obs-worker/SKILL.md).
+Keep these prompts in sync with the README. All use the [worker skill](../.claude/skills/obs-worker/SKILL.md).
+
+## Pick an open issue
+
+Replace the placeholder with a number from the README's card of ready, unclaimed issues.
+
+```text
+Read the worker skill and work on issue #<NUMBER FROM THE CARD>
+```
 
 ## Report and fix a bug
 

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 import unittest
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -21,6 +22,8 @@ def load():
     spec = importlib.util.spec_from_file_location("leaderboard_top_issues", MODULE)
     assert spec is not None and spec.loader is not None, f"cannot load {MODULE}"
     mod = importlib.util.module_from_spec(spec)
+    # dataclasses looks the module up by name while the class body runs.
+    sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     return mod
 

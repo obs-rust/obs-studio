@@ -12,7 +12,8 @@ it, in order, with the command lines they replaced:
 - `Generate` (`steps[3]`): overlay `tools/leaderboard/site/*` onto the `data`
   checkout, drop the `.nojekyll` marker GitHub Pages needs, then run
   `tools/leaderboard/generate.py` into `data/leaderboard.json`, reusing and
-  updating the merged PRs' commits it keeps in `data/pr-commits.json`.
+  updating the merged PRs' commits it keeps in `data/pr-commits.json`, then
+  `tools/leaderboard/top_issues.py` into `data/top-issues.svg` (#7819).
 - `Render JPEG` (`steps[5]`): install headless Chromium for playwright, then
   render the dashboard, both conversion cards and the newcomer card.
 - `Commit to leaderboard branch` (`steps[6]`, which ran with
@@ -42,6 +43,8 @@ TOOLS = ROOT / "tools" / "leaderboard"
 SITE = TOOLS / "site"
 GENERATE = "tools/leaderboard/generate.py"
 RENDER = "tools/leaderboard/render.py"
+# The README's "pick one now" issue card (#7819).
+TOP_ISSUES = "tools/leaderboard/top_issues.py"
 # The merged PRs' commit attribution generate.py keeps between runs (#7410).
 CACHE = "pr-commits.json"
 
@@ -63,7 +66,7 @@ def uv(*args: str) -> list[str]:
 
 
 def generate(repo: str, data: Path, site: Path = SITE) -> int:
-    """`Generate`: the site overlay, `.nojekyll`, one generate.py run."""
+    """`Generate`: the site overlay, `.nojekyll`, generate.py, then the issue card."""
     data.mkdir(parents=True, exist_ok=True)
     for item in sorted(site.iterdir()):
         # `cp site/* data/` copied the regular files; a directory there would
@@ -71,7 +74,7 @@ def generate(repo: str, data: Path, site: Path = SITE) -> int:
         if item.is_file():
             shutil.copy2(item, data / item.name)
     (data / ".nojekyll").touch()
-    return run(
+    code = run(
         uv(
             "run",
             "--no-project",
@@ -87,6 +90,24 @@ def generate(repo: str, data: Path, site: Path = SITE) -> int:
             # installation's API rate limit (#7410).
             "--commit-cache",
             str(data / CACHE),
+        )
+    )
+    if code:
+        return code
+    # The README's "pick one now" card: plain SVG, so it needs no render step.
+    return run(
+        uv(
+            "run",
+            "--no-project",
+            "--python",
+            PYTHON,
+            TOP_ISSUES,
+            "--repo",
+            repo,
+            "--svg",
+            str(data / "top-issues.svg"),
+            "--json",
+            str(data / "top-issues.json"),
         )
     )
 
