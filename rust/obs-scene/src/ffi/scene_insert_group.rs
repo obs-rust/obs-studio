@@ -4,6 +4,7 @@
 //! locks, the group scene's creation, the item add, the detach, the group
 //! transforms, the active-child move, the group resize, the releases and the
 //! signal in C. No layout is mirrored.
+use super::item_addref::obs_sceneitem_addref;
 use super::item_link::store_parent;
 use super::item_parent_getter::peek;
 use crate::scene_insert_group::{self, GroupInsert};
@@ -33,7 +34,7 @@ unsafe extern "C" {
     fn obs_scene_insert_group_lock(scene: *mut c_void);
     fn obs_scene_insert_group_unlock(scene: *mut c_void);
     fn obs_scene_insert_group_set_first(scene: *mut c_void, item: *mut c_void);
-    fn obs_scene_insert_group_remove_transform(group: *mut c_void, item: *mut c_void);
+    fn obs_scene_insert_group_update_transform(item: *mut c_void);
     fn obs_scene_insert_group_detach(item: *mut c_void);
     fn obs_scene_insert_group_set_next(item: *mut c_void, next: *mut c_void);
     fn obs_scene_insert_group_set_prev(item: *mut c_void, prev: *mut c_void);
@@ -50,7 +51,7 @@ unsafe extern "C" {
 
 /// A scene item as the caller's array or the adapter gave it; NULL only
 /// where the original passes it on unchecked.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Item(*mut c_void);
 
 /// A non-NULL scene: the caller's, or the group's new one.
@@ -145,8 +146,8 @@ impl GroupInsert for Live {
     }
 
     fn item_release(&self, item: Item) {
-        // SAFETY: see the impl; the reference the add gave, or the scene's
-        // after a discard.
+        // SAFETY: see the impl; the reference the add gave, the call's to an
+        // item of the array, or the scene's after a discard.
         unsafe { obs_scene_insert_group_item_release(item.0) }
     }
 
@@ -170,9 +171,14 @@ impl GroupInsert for Live {
         unsafe { obs_scene_insert_group_set_first(scene.0, item.0) }
     }
 
-    fn remove_group_transform(&self, group: Item, item: Item) {
-        // SAFETY: see the impl.
-        unsafe { obs_scene_insert_group_remove_transform(group.0, item.0) }
+    fn item_addref(&self, item: Item) {
+        // SAFETY: see the impl; the scene holds the item, under its lock.
+        unsafe { obs_sceneitem_addref(item.0) }
+    }
+
+    fn update_transform(&self, item: Item) {
+        // SAFETY: see the impl; the call holds the item.
+        unsafe { obs_scene_insert_group_update_transform(item.0) }
     }
 
     fn detach(&self, item: Item) {

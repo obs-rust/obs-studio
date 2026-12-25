@@ -39,6 +39,7 @@ void obs_scene_insert_group_lock(obs_scene_t *scene);
 void obs_scene_insert_group_unlock(obs_scene_t *scene);
 void obs_scene_insert_group_set_first(obs_scene_t *scene, obs_sceneitem_t *item);
 void obs_scene_insert_group_remove_transform(obs_sceneitem_t *group, obs_sceneitem_t *item);
+void obs_scene_insert_group_update_transform(obs_sceneitem_t *item);
 void obs_scene_insert_group_detach(obs_sceneitem_t *item);
 void obs_scene_insert_group_set_next(obs_sceneitem_t *item, obs_sceneitem_t *next);
 void obs_scene_insert_group_set_prev(obs_sceneitem_t *item, obs_sceneitem_t *prev);
@@ -121,6 +122,11 @@ void obs_scene_insert_group_set_first(obs_scene_t *scene, obs_sceneitem_t *item)
 void obs_scene_insert_group_remove_transform(obs_sceneitem_t *group, obs_sceneitem_t *item)
 {
 	remove_group_transform(group, item);
+}
+
+void obs_scene_insert_group_update_transform(obs_sceneitem_t *item)
+{
+	update_item_transform(item, false);
 }
 
 void obs_scene_insert_group_detach(obs_sceneitem_t *item)

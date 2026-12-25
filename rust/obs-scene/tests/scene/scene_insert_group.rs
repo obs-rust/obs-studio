@@ -29,7 +29,8 @@ enum Call {
     Lock(u32),
     Unlock(u32),
     SetFirstItem(u32, u32),
-    RemoveGroupTransform(u32, u32),
+    ItemAddref(u32),
+    UpdateTransform(u32),
     Detach(u32),
     SetNext(u32, u32),
     SetPrev(u32, u32),
@@ -463,16 +464,14 @@ impl GroupInsert for Model {
         self.scenes.borrow_mut()[scene as usize].first = item;
     }
 
-    fn remove_group_transform(&self, group: u32, item: u32) {
-        self.log(Call::RemoveGroupTransform(group, item));
-        // Nothing for an item with no parent or no group; otherwise the
-        // item's transform out of the group's frame.
-        if self.item(item).parent == NULL || group == NULL {
-            return;
-        }
-        let offset = self.item(group).pos;
-        self.set(item, |item| item.pos += offset);
-        self.callback("remove_group_transform", Some(At::InScene(item)));
+    fn item_addref(&self, item: u32) {
+        self.log(Call::ItemAddref(item));
+        self.set(item, |i| i.refs += 1);
+    }
+
+    fn update_transform(&self, item: u32) {
+        self.log(Call::UpdateTransform(item));
+        self.callback("update_transform", Some(At::InScene(item)));
     }
 
     fn detach(&self, item: u32) {
@@ -704,7 +703,7 @@ fn one_item_in_the_middle() {
     assert_eq!(m.signals.borrow().len(), 1);
 }
 
-/// The original's calls in order, each with the lock depths of the scene
+/// The calls in order, each with the lock depths of the scene
 /// and the group's scene when it starts.
 #[test]
 fn call_order_and_locks() {
@@ -733,27 +732,49 @@ fn call_order_and_locks() {
             (Call::Parent(g), [1, 1]),
             (Call::Parent(b), [1, 1]),
             (Call::Parent(a), [1, 1]),
-            (Call::SetFirstItem(gs, b), [1, 1]),
-            (Call::RemoveGroupTransform(g, a), [1, 1]),
+            (Call::ItemAddref(b), [1, 1]),
+            (Call::ItemAddref(a), [1, 1]),
+            (Call::Parent(a), [1, 1]),
+            (Call::UpdateTransform(a), [1, 1]),
+            (Call::Parent(b), [1, 1]),
+            (Call::UpdateTransform(b), [1, 1]),
+            (Call::Parent(g), [1, 1]),
+            (Call::Parent(b), [1, 1]),
+            (Call::Parent(a), [1, 1]),
             (Call::Detach(a), [1, 1]),
-            (Call::RemoveGroupTransform(g, b), [1, 1]),
             (Call::Detach(b), [1, 1]),
             (Call::SetNext(b, a), [1, 1]),
             (Call::SetPrev(a, b), [1, 1]),
             (Call::SetParent(b, gs), [1, 1]),
-            (Call::MoveActiveChild(SCENE, gs, b), [1, 1]),
-            (Call::ApplyGroupTransform(b, g), [1, 1]),
             (Call::SetNext(a, NULL), [1, 1]),
             (Call::SetParent(a, gs), [1, 1]),
-            (Call::MoveActiveChild(SCENE, gs, a), [1, 1]),
-            (Call::ApplyGroupTransform(a, g), [1, 1]),
             (Call::SetPrev(b, NULL), [1, 1]),
+            (Call::SetFirstItem(gs, b), [1, 1]),
+            (Call::Parent(g), [1, 1]),
+            (Call::Parent(b), [1, 1]),
+            (Call::MoveActiveChild(SCENE, gs, b), [1, 1]),
+            (Call::Parent(g), [1, 1]),
+            (Call::Parent(a), [1, 1]),
+            (Call::MoveActiveChild(SCENE, gs, a), [1, 1]),
+            (Call::Parent(g), [1, 1]),
+            (Call::Parent(b), [1, 1]),
+            (Call::ApplyGroupTransform(b, g), [1, 1]),
+            (Call::Parent(g), [1, 1]),
+            (Call::Parent(a), [1, 1]),
+            (Call::ApplyGroupTransform(a, g), [1, 1]),
+            (Call::Parent(g), [1, 1]),
             (Call::ResizeGroup(g), [1, 1]),
+            (Call::Parent(g), [1, 1]),
             (Call::Unlock(gs), [1, 1]),
             (Call::Unlock(SCENE), [1, 0]),
             (Call::SignalItemAdd(SCENE, g), [0, 0]),
+            (Call::Lock(SCENE), [0, 0]),
+            (Call::Parent(g), [1, 0]),
+            (Call::Unlock(SCENE), [1, 0]),
             (Call::SceneRelease(gs), [0, 0]),
             (Call::ItemRelease(g), [0, 0]),
+            (Call::ItemRelease(b), [0, 0]),
+            (Call::ItemRelease(a), [0, 0]),
         ]
     );
     assert_eq!(m.item(g).refs, 1);

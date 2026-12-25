@@ -3534,6 +3534,14 @@ area.
   [#7814](https://github.com/obs-rust/obs-studio/issues/7814),
   [#7852](https://github.com/obs-rust/obs-studio/issues/7852) and
   [#7853](https://github.com/obs-rust/obs-studio/issues/7853).
+- **Plugins and scripts that look at a scene while items are grouped.** A
+  plugin, script or source that goes through the scene's items while some of
+  them are put into a new group no longer sends OBS into an endless loop that
+  crashes it, and it may remove, move or group items at that moment.
+  `obs_scene_insert_group()` and `obs_scene_insert_group2()` now return NULL
+  when the list of items has the same item twice, which could crash OBS or
+  lose an item, and when the new group, or an item before it has moved, is
+  taken away during the call. *All*, pending merge. Issue [#7925](https://github.com/obs-rust/obs-studio/issues/7925).
 - **Signed downloads from servers with LF-only headers.** The update and
   What's New checks no longer read past an empty header line, which aborted
   OBS builds with standard-library assertions on (common in distribution

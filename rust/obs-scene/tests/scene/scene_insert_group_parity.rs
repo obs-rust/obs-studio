@@ -13,7 +13,14 @@
 //! answers NULL, the calls `differs()` picks out; the C reads through it. The
 //! reference that comes with the group item (#7740) is counted by the oracle
 //! and not compared. An item that leaves the scene, or joins the group, during
-//! the call (#7739) is in test/cmocka/test_scene_item_lifetimes.c.
+//! the call (#7739) is in test/cmocka/test_scene_item_lifetimes.c. The calls
+//! for the items are compared by kind, each kind in its order and without the
+//! links they saw: the group's list is complete before any of them runs, or
+//! still empty (#7925). `remove_group_transform()` of the original is matched
+//! with the export's transform update of the same item. The export's look at
+//! the group after the signal, one lock and unlock of the scene, is dropped.
+//! What a handler does during the call, and an array that has an item twice,
+//! are in test/cmocka/test_scene_insert_group.c.
 use core::ffi::{c_char, c_void};
 use obs_scene::ffi::scene_insert_group::obs_scene_insert_group as export;
 
