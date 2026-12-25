@@ -12,12 +12,15 @@
 //! source: the callers pass a live one. The frame and the packet cross as
 //! they are; neither is read here.
 //!
-//! No intentional differences from C.
+//! One addition to the C: the lock and the running filter are noted for the
+//! lock-order check of `gs_enter_context` ([`obs_util::lock_order`], #7690).
 
-use core::ffi::c_void;
+use core::ffi::{CStr, c_char, c_void};
 use core::ptr::{NonNull, null_mut};
 
 use crate::async_filter::{self, Host};
+
+use obs_util::lock_order::{self, Lock};
 
 unsafe extern "C" {
     fn obs_source_async_filter_lock(source: *mut c_void);
@@ -29,6 +32,7 @@ unsafe extern "C" {
     fn obs_source_async_filter_has_video(filter: *const c_void) -> bool;
     fn obs_source_async_filter_has_audio(filter: *const c_void) -> bool;
     fn obs_source_async_filter_video(filter: *mut c_void, frame: *mut c_void) -> *mut c_void;
+    fn obs_source_get_id(source: *const c_void) -> *const c_char;
     fn obs_source_async_filter_audio(filter: *mut c_void, audio: *mut c_void) -> *mut c_void;
 }
 
@@ -52,6 +56,26 @@ fn ptr(data: Option<Data>) -> *mut c_void {
     data.map_or(null_mut(), |d| d.0.as_ptr())
 }
 
+/// Runs a filter's callback, noting the filter for the lock-order check.
+fn run<R>(filter: Filter, callback: impl FnOnce() -> R) -> R {
+    match NonNull::new(filter.0) {
+        Some(filter) => lock_order::run_filter(filter, id, callback),
+        None => callback(),
+    }
+}
+
+/// The id of a filter whose callback runs.
+fn id(filter: NonNull<c_void>) -> String {
+    // SAFETY: `run` hands over a live filter, which its source's list keeps
+    // while its callback runs.
+    let id = unsafe { obs_source_get_id(filter.as_ptr()) };
+    if id.is_null() {
+        return String::from("?");
+    }
+    // SAFETY: a source's id is NUL-terminated and lives as long as the source.
+    unsafe { CStr::from_ptr(id) }.to_string_lossy().into_owned()
+}
+
 /// The live libobs source the caller hands over.
 struct Libobs;
 
@@ -65,11 +89,13 @@ impl Host for Libobs {
     type Audio = Data;
     fn lock_filters(&self, source: Source) {
         // SAFETY: a live source.
-        unsafe { obs_source_async_filter_lock(source.0) }
+        unsafe { obs_source_async_filter_lock(source.0) };
+        lock_order::locked(Lock::Filter);
     }
     fn unlock_filters(&self, source: Source) {
         // SAFETY: a live source whose mutex this thread holds.
-        unsafe { obs_source_async_filter_unlock(source.0) }
+        unsafe { obs_source_async_filter_unlock(source.0) };
+        lock_order::unlocked(Lock::Filter);
     }
     fn filter_count(&self, source: Source) -> usize {
         // SAFETY: a live source.
@@ -96,12 +122,16 @@ impl Host for Libobs {
         unsafe { obs_source_async_filter_has_audio(filter.0) }
     }
     fn filter_video(&self, filter: Filter, frame: Option<Data>) -> Option<Data> {
-        // SAFETY: a filter of the list with data and the callback.
-        data(unsafe { obs_source_async_filter_video(filter.0, ptr(frame)) })
+        run(filter, || {
+            // SAFETY: a filter of the list with data and the callback.
+            data(unsafe { obs_source_async_filter_video(filter.0, ptr(frame)) })
+        })
     }
     fn filter_audio(&self, filter: Filter, audio: Option<Data>) -> Option<Data> {
-        // SAFETY: a filter of the list with data and the callback.
-        data(unsafe { obs_source_async_filter_audio(filter.0, ptr(audio)) })
+        run(filter, || {
+            // SAFETY: a filter of the list with data and the callback.
+            data(unsafe { obs_source_async_filter_audio(filter.0, ptr(audio)) })
+        })
     }
 }
 

@@ -2,6 +2,8 @@
 use crate::filter_backup::{self, Backend};
 use core::ffi::{c_char, c_int, c_void};
 
+use obs_util::lock_order::{self, Lock};
+
 unsafe extern "C" {
     fn obs_source_filter_backup_lock(source: *mut c_void);
     fn obs_source_filter_backup_unlock(source: *mut c_void);
@@ -28,7 +30,8 @@ impl Backend for Source {
     }
     fn lock(&mut self) {
         // SAFETY: Source contains a live non-NULL handle with an initialized mutex.
-        unsafe { obs_source_filter_backup_lock(self.0) }
+        unsafe { obs_source_filter_backup_lock(self.0) };
+        lock_order::locked(Lock::Filter);
     }
     fn count(&self) -> usize {
         // SAFETY: the core reads the live list only while its mutex is held.
@@ -49,7 +52,8 @@ impl Backend for Source {
     }
     fn unlock(&mut self) {
         // SAFETY: matches the core's earlier lock of this same live source.
-        unsafe { obs_source_filter_backup_unlock(self.0) }
+        unsafe { obs_source_filter_backup_unlock(self.0) };
+        lock_order::unlocked(Lock::Filter);
     }
 }
 
