@@ -197,10 +197,11 @@ jobs:
       runs-on: ${{ steps.reserve.outputs.runs-on }}
     steps:
       - id: reserve
-        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0 # ci.yml#569
+        uses: forge-ci/ci.yml/actions/pool-select@dbe7551a381fc67dc0bbbf6c01d13574fc32a9f8 # ci.yml#569
         with:
           source: lease
           labels: ${{ needs.select-mq-runner.outputs.heavy-labels }}
+          onboarded-labels: ${{ needs.select-mq-runner.outputs.heavy-labels }}
           fallback: ubuntu-latest
           lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
           lease-job: check-event
@@ -672,4 +673,4 @@ jobs:
       - name: Sweep Caches 🧹
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: uvx --from git+https://github.com/forge-ci/ci.yml@24362f3e60248ebe72ffd261e5585640228cbc5d ci-lint cache janitor --repo . --default-branch master
+        run: uvx --from git+https://github.com/forge-ci/ci.yml@5cc9e0a2ccbb526c5b3683e496551fcb5910e84f ci-lint cache janitor --repo . --default-branch master

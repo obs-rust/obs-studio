@@ -3074,7 +3074,7 @@ jobs:
       pool: ${{ steps.select.outputs.pool || 'false' }}
     steps:
       - id: select
-        uses: forge-ci/ci.yml/actions/pool-select@cae6f67e23729f03d56b5199558d807b27615612 # ci.yml#674
+        uses: forge-ci/ci.yml/actions/pool-select@dbe7551a381fc67dc0bbbf6c01d13574fc32a9f8 # ci.yml#674
         with:
           source: route
           labels: ${{ vars.FORGE_DARLING_LABELS }}
@@ -3095,7 +3095,7 @@ jobs:
       pool: ${{ steps.select.outputs.pool || 'false' }}
     steps:
       - id: select
-        uses: forge-ci/ci.yml/actions/pool-select@cae6f67e23729f03d56b5199558d807b27615612 # ci.yml#674
+        uses: forge-ci/ci.yml/actions/pool-select@dbe7551a381fc67dc0bbbf6c01d13574fc32a9f8 # ci.yml#674
         with:
           source: route
           labels: ${{ vars.FORGE_KVM_LABELS }}
@@ -3426,10 +3426,11 @@ jobs:
       runs-on: ${{ steps.reserve.outputs.runs-on }}
     steps:
       - id: reserve
-        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0 # ci.yml#569
+        uses: forge-ci/ci.yml/actions/pool-select@dbe7551a381fc67dc0bbbf6c01d13574fc32a9f8 # ci.yml#569
         with:
           source: lease
           labels: ${{ vars.FORGE_POOL_LABELS }}
+          onboarded-labels: ${{ vars.FORGE_POOL_LABELS }}
           fallback: ubuntu-latest
           lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
           lease-job: rust-linux-tier2-build

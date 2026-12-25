@@ -16,7 +16,7 @@ its selected heavy checks on the actual combined result. Missing merge history
 or diff errors retain real checks.
 
 forge-ci/prooft 0.2.0 source pin:
-d08d58bebcd8592e4526b9bde9ca4717966a8786 (used by the isolated subprocess adapter).
+1a869b3b1afafdad73b5661acc7eb3a1611ebc29 (used by the isolated subprocess adapter).
 Uses its v1 Policy, Trailers, verify and lane_key APIs, not another trailer
 format. This wrapper rejects malformed/duplicate/invalid supplied evidence
 globally; omitted gates receive no credit. prooft's stricter 60-second future
@@ -50,7 +50,7 @@ import sys
 import tempfile
 import time
 
-PROOFT_REF = "d08d58bebcd8592e4526b9bde9ca4717966a8786"
+PROOFT_REF = "1a869b3b1afafdad73b5661acc7eb3a1611ebc29"
 REPOSITORY = "obs-rust/obs-studio"
 ORG = "obs-rust"
 SHA = re.compile(r"[0-9a-f]{40}\Z")
