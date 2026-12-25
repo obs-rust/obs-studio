@@ -24,7 +24,7 @@ use proptest::sample::{Index, select};
 
 use super::effects;
 use super::glsl::port::{Error, MAX_GLSL, MAX_MEMBERS, MAX_NESTING, Stage};
-use super::glsl::{Case, Crash, Failure, Output, STAGES, check, rust_translate};
+use super::glsl::{Case, Crash, Failure, Fixes, Output, STAGES, check, rust_translate};
 
 fn c_string(text: &str) -> CString {
     CString::new(text).unwrap()
@@ -256,15 +256,53 @@ fn a_texture_keeps_its_last_sampler() {
     assert_eq!(output.sampler_ids, [Some(1), None, None]);
 }
 
-/// `uv` is the start of `uv2`, so renaming the first also changes the second.
-/// The attribute then has a name that the GLSL does not.
+/// `uv` is the start of `uv2`. Only whole names are renamed, so the GLSL
+/// has the attributes' names whatever their order. The C's rename of `uv`
+/// changes `uv2` too, when `uv` comes first (#7835).
 #[test]
 fn a_name_that_starts_with_another_name() {
-    let text = "float4 main(float2 uv : TEXCOORD0, float2 uv2 : TEXCOORD1) : TARGET { }";
-    let output = translate(text, Stage::Pixel).unwrap();
-    assert!(output.glsl.contains("in vec2 _vertex_shader_attrib02;\n"));
-    assert_eq!(output.attributes[1].0, "_vertex_shader_attrib1");
-    assert!(!output.glsl.contains("_vertex_shader_attrib1"));
+    for (members, uv, uv2, case) in [
+        (
+            "float2 uv : TEXCOORD0; float2 uv2 : TEXCOORD1;",
+            0,
+            1,
+            Case::Fixed(Fixes { names: true }),
+        ),
+        (
+            "float2 uv2 : TEXCOORD1; float2 uv : TEXCOORD0;",
+            1,
+            0,
+            Case::Translated,
+        ),
+    ] {
+        let text = format!(
+            "struct V {{ {members} }};\n\
+             float4 main(V v) : TARGET {{ return float4(v.uv, v.uv2); }}"
+        );
+        let output = translate(&text, Stage::Pixel).unwrap();
+        let names = ["_vertex_shader_attrib0", "_vertex_shader_attrib1"];
+        assert_eq!(
+            output
+                .attributes
+                .iter()
+                .filter(|a| a.2)
+                .map(|a| a.0.as_str())
+                .collect::<Vec<_>>(),
+            names
+        );
+        assert!(
+            output
+                .glsl
+                .contains(&format!("in vec2 {};\nin vec2 {};\n", names[0], names[1])),
+            "{}",
+            output.glsl
+        );
+        let assign_uv = format!("\tv.uv = {};\n", names[uv]);
+        let assign_uv2 = format!("\tv.uv2 = {};\n", names[uv2]);
+        assert!(output.glsl.contains(&assign_uv), "{}", output.glsl);
+        assert!(output.glsl.contains(&assign_uv2), "{}", output.glsl);
+        assert_eq!(check(&c_string(&text), Stage::Pixel), Ok(case));
+    }
 }
 
 #[test]

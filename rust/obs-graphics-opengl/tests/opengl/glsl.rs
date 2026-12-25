@@ -297,11 +297,22 @@ pub fn c_crashes(shader: &Shader<'_>) -> Option<Crash> {
         .or_else(|| main.params.is_empty().then_some(Crash::NoParameter))
 }
 
+/// Where the port writes other GLSL than the C on purpose (#7835).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Fixes {
+    /// An attribute's name is part of a longer name, which the C's rename
+    /// changes too.
+    pub names: bool,
+}
+
 /// What [`check`] compared.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Case {
     /// Both sides translated it.
     Translated,
+    /// Both sides translated it, and the port's GLSL is the C's once the C's
+    /// faults are put back in.
+    Fixed(Fixes),
     /// Both sides refused it.
     Refused,
     /// The C would crash, and the port gave the result it documents.
@@ -310,12 +321,106 @@ pub enum Case {
     OverLimit,
 }
 
+fn is_name(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// `text` with every whole name `find` replaced.
+fn replace_name(text: &str, find: &str, with: &str) -> String {
+    let (bytes, mut out, mut from) = (text.as_bytes(), String::new(), 0);
+    let mut at = 0;
+    while let Some(found) = text[at..].find(find) {
+        let start = at + found;
+        let end = start + find.len();
+        let whole = (start == 0 || !is_name(bytes[start - 1]))
+            && bytes.get(end).is_none_or(|&byte| !is_name(byte));
+        if whole {
+            out.push_str(&text[from..start]);
+            out.push_str(with);
+            from = end;
+        }
+        at = end;
+    }
+    out + &text[from..]
+}
+
+/// The names the attributes have before the rename: what
+/// `gl_write_storage_var()` declares, in its order.
+fn given_names(shader: &Shader<'_>, stage: Stage) -> Vec<String> {
+    fn walk(
+        shader: &Shader<'_>,
+        stage: Stage,
+        var: &Var<'_>,
+        input: bool,
+        prefix: &str,
+        names: &mut Vec<String>,
+    ) {
+        let name = format!("{prefix}{}", string(var.name));
+        if let Some(st) = shader.structs.iter().find(|st| st.name == var.type_name) {
+            for member in &st.vars {
+                walk(shader, stage, member, input, &format!("{name}_"), names);
+            }
+            return;
+        }
+        let built_in = match (var.mapping, input) {
+            (Some(b"VERTEXID"), input) => input,
+            (Some(b"POSITION"), true) => stage == Stage::Pixel,
+            (Some(b"POSITION"), false) => stage == Stage::Vertex,
+            _ => false,
+        };
+        if !built_in {
+            names.push(name);
+        }
+    }
+
+    let main = shader
+        .funcs
+        .iter()
+        .find(|func| func.name == b"main")
+        .unwrap();
+    let mut names = Vec::new();
+    for param in &main.params {
+        walk(shader, stage, param, true, "inputval_", &mut names);
+    }
+    let output = Var {
+        type_name: main.return_type,
+        name: b"outputval",
+        mapping: main.mapping,
+        qualifier: Qualifier::None,
+    };
+    walk(shader, stage, &output, false, "", &mut names);
+    names
+}
+
+/// The port's result with the C's faults put back in, and which ones that
+/// changed. Only for a shader the C does not crash on.
+fn as_c(rust: &Output, shader: &Shader<'_>, stage: Stage) -> (Output, Fixes) {
+    let mut c = rust.clone();
+    let mut fixes = Fixes::default();
+
+    // The C renames by text, so an earlier attribute's rename also changes
+    // a longer name that starts with it. Back to the given names, then the
+    // C's renames. This assumes that the shader's own text has none of the
+    // final names.
+    let given = given_names(shader, stage);
+    assert_eq!(given.len(), c.attributes.len(), "{given:?}");
+    for (name, (attribute, ..)) in given.iter().zip(&rust.attributes) {
+        c.glsl = replace_name(&c.glsl, attribute, name);
+    }
+    for (name, (attribute, ..)) in given.iter().zip(&rust.attributes) {
+        c.glsl = c.glsl.replace(name.as_str(), attribute);
+    }
+    fixes.names = c.glsl != rust.glsl;
+
+    (c, fixes)
+}
+
 /// Compares both sides on `text`. `Err` says how they differ.
 pub fn check(text: &CStr, stage: Stage) -> Result<Case, String> {
     let rust = rust_translate(text, stage);
-    let crash = Parsed::new(text)
-        .shader()
-        .and_then(|shader| c_crashes(&shader));
+    let parsed = Parsed::new(text);
+    let shader = parsed.shader();
+    let crash = shader.as_ref().and_then(|shader| c_crashes(shader));
     let differ = |c: &dyn core::fmt::Debug| {
         Err(format!(
             "{stage:?}\n--- shader\n{}\n--- C\n{c:#?}\n--- Rust\n{rust:#?}",
@@ -333,9 +438,13 @@ pub fn check(text: &CStr, stage: Stage) -> Result<Case, String> {
         _ => {}
     }
     let c = c_translate(text, stage);
-    match (&rust, &c) {
-        (Ok(rust), Some(c)) if rust == c => Ok(Case::Translated),
-        (Err(Failure::Parse | Failure::Translate(Error::NoMain)), None) => Ok(Case::Refused),
+    match (&rust, &c, &shader) {
+        (Ok(rust), Some(c), _) if rust == c => Ok(Case::Translated),
+        (Ok(rust), Some(c), Some(shader)) => match as_c(rust, shader, stage) {
+            (as_c, fixes) if as_c == *c && fixes != Fixes::default() => Ok(Case::Fixed(fixes)),
+            _ => differ(&c),
+        },
+        (Err(Failure::Parse | Failure::Translate(Error::NoMain)), None, _) => Ok(Case::Refused),
         _ => differ(&c),
     }
 }
