@@ -64,6 +64,7 @@ pub mod glad {
         c_int,
         c_int,
     );
+    pub type SetUniform = unsafe extern "system" fn(c_int, c_int, *const c_void);
     pub type ConstNames = unsafe extern "system" fn(c_int, *const c_uint);
 
     unsafe extern "C" {
@@ -184,6 +185,17 @@ pub mod glad {
         pub static mut glad_glCopyTexSubImage2D: Option<
             unsafe extern "system" fn(c_uint, c_int, c_int, c_int, c_int, c_int, c_int, c_int),
         >;
+        // `const GLint *` or `const GLfloat *`.
+        pub static mut glad_glUniform1iv: Option<SetUniform>;
+        pub static mut glad_glUniform2iv: Option<SetUniform>;
+        pub static mut glad_glUniform3iv: Option<SetUniform>;
+        pub static mut glad_glUniform4iv: Option<SetUniform>;
+        pub static mut glad_glUniform1fv: Option<SetUniform>;
+        pub static mut glad_glUniform2fv: Option<SetUniform>;
+        pub static mut glad_glUniform3fv: Option<SetUniform>;
+        pub static mut glad_glUniform4fv: Option<SetUniform>;
+        pub static mut glad_glUniformMatrix4fv:
+            Option<unsafe extern "system" fn(c_int, c_int, u8, *const c_void)>;
         pub static mut glad_glUnmapBuffer: Option<unsafe extern "system" fn(c_uint) -> u8>;
         pub static mut glad_glGenVertexArrays: Option<Names>;
         pub static mut glad_glDeleteVertexArrays: Option<ConstNames>;
@@ -218,6 +230,25 @@ macro_rules! gl {
 /// this thread. Not `Send`.
 #[derive(Clone, Copy)]
 pub struct Gl(PhantomData<*const ()>);
+
+/// What a uniform holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Uniform {
+    /// 1 to 4 of them.
+    Ints(usize),
+    Floats(usize),
+    /// 4 rows of 4 floats.
+    Matrix,
+}
+
+impl Uniform {
+    pub fn size(self) -> usize {
+        match self {
+            Self::Ints(count) | Self::Floats(count) => count * 4,
+            Self::Matrix => 64,
+        }
+    }
+}
 
 impl Gl {
     /// # Safety
@@ -602,6 +633,34 @@ impl Gl {
             ptr::null()
         ));
         self.success_hot("glVertexAttribPointer")
+    }
+
+    /// Of the program in use. `value` has the size of the uniform.
+    pub fn set_uniform(self, location: c_int, uniform: Uniform, value: &[u8]) -> bool {
+        assert_eq!(value.len(), uniform.size());
+        // The C passes its byte array too. GL copies the value.
+        let data = value.as_ptr().cast::<c_void>();
+        macro_rules! set {
+            ($name:ident, $label:literal) => {{
+                gl!($name(location, 1, data));
+                $label
+            }};
+        }
+        let label = match uniform {
+            Uniform::Ints(1) => set!(glad_glUniform1iv, "glUniform1iv"),
+            Uniform::Ints(2) => set!(glad_glUniform2iv, "glUniform2iv"),
+            Uniform::Ints(3) => set!(glad_glUniform3iv, "glUniform3iv"),
+            Uniform::Ints(_) => set!(glad_glUniform4iv, "glUniform4iv"),
+            Uniform::Floats(1) => set!(glad_glUniform1fv, "glUniform1fv"),
+            Uniform::Floats(2) => set!(glad_glUniform2fv, "glUniform2fv"),
+            Uniform::Floats(3) => set!(glad_glUniform3fv, "glUniform3fv"),
+            Uniform::Floats(_) => set!(glad_glUniform4fv, "glUniform4fv"),
+            Uniform::Matrix => {
+                gl!(glad_glUniformMatrix4fv(location, 1, 0, data));
+                "glUniformMatrix4fv"
+            }
+        };
+        self.success_hot(label)
     }
 
     pub fn enable_vertex_attrib_array(self, location: c_uint) -> bool {
