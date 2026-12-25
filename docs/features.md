@@ -3867,6 +3867,11 @@ area.
   other. A new picture that arrived during such a draw could also be skipped.
   *All*, pending merge. Issue
   [#7690](https://github.com/obs-rust/obs-studio/issues/7690).
+- The log now names a filter that can freeze OBS. A filter plugin that uses
+  the graphics card at the wrong moment can freeze it; a warning with the
+  filter's id appears the first time that happens, and the plugin
+  documentation says how to avoid it. *All*, pending merge. Issue
+  [#7690](https://github.com/obs-rust/obs-studio/issues/7690).
 - OBS no longer hangs when a plugin or script sets a transition to a scene
   that contains that transition (or to the transition itself); the set is
   refused with a warning in the log, as loading such a transition already

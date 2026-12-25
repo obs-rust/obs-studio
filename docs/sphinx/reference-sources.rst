@@ -323,6 +323,16 @@ Source Definition Structure (obs_source_info)
    :return:       New video frame data.  This can defer video data to
                   be drawn later if time is needed for processing
 
+   .. warning::
+
+      Do not enter graphics in this callback (:c:func:`obs_enter_graphics()`),
+      and do not wait for a thread that does.  libobs holds locks of the
+      source here that drawing the source needs too, so OBS can freeze.
+      Set a flag here, and do the GPU work in
+      :c:member:`obs_source_info.video_tick` or
+      :c:member:`obs_source_info.video_render`.  OBS logs a warning, once
+      per filter id, when a filter enters graphics in this callback.
+
 .. member:: struct obs_audio_data *(*obs_source_info.filter_audio)(void *data, struct obs_audio_data *audio)
 
    Called to filter raw audio data.  This function is only used with
@@ -336,6 +346,16 @@ Source Definition Structure (obs_source_info)
                   the next call to the
                   :c:member:`obs_source_info.filter_audio` callback or
                   until the filter is removed/destroyed
+
+   .. warning::
+
+      Do not enter graphics in this callback (:c:func:`obs_enter_graphics()`),
+      and do not wait for a thread that does.  libobs holds locks of the
+      source here that drawing the source needs too, so OBS can freeze.
+      Set a flag here, and do the GPU work in
+      :c:member:`obs_source_info.video_tick` or
+      :c:member:`obs_source_info.video_render`.  OBS logs a warning, once
+      per filter id, when a filter enters graphics in this callback.
 
 .. member:: void (*obs_source_info.enum_active_sources)(void *data, obs_source_enum_proc_t enum_callback, void *param)
 

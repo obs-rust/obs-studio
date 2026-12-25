@@ -118,8 +118,7 @@ pub fn violation() -> Option<Violation> {
     HELD.with(|held| {
         let async_mutex = held.async_mutex.get() != 0;
         let filter_mutex = held.filter_mutex.get() != 0;
-        // RED stub: never a violation.
-        (false && (async_mutex || filter_mutex)).then(|| Violation {
+        (async_mutex || filter_mutex).then(|| Violation {
             async_mutex,
             filter_mutex,
             filter: held

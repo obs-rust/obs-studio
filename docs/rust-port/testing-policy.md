@@ -530,6 +530,11 @@ and write the classes in the claim comment. The
   texture step wants the `Released` token that giving up the guard makes, so
   the wrong order does not compile there.
   `test_source_async_tick_lock_order` deadlocks if the order is wrong.
+  The Rust `gs_enter_context` checks the rule on the outermost entry
+  (`obs_util::lock_order`): a build logs a violation once per filter id, and
+  `OBS_LOCK_ORDER_FATAL=1` makes it abort, which Tier 2 sets for every test.
+  An adapter that holds one of the two locks while other code runs calls
+  `lock_order::locked` and `unlocked`.
 - Do not hold a guard while a plugin callback, signal or `obs_enum_*` callback
   runs, unless the C did and a test pins it.
 

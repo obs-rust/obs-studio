@@ -218,6 +218,7 @@ pub fn enter_context<H: Host>(host: &mut H, graphics: H::Graphics) {
     }
 
     if !is_current {
+        host.check_lock_order();
         host.lock(graphics);
         host.device_enter_context(graphics);
         host.set_context(Some(graphics));
