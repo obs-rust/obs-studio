@@ -1619,10 +1619,23 @@ overrides the implicit `success()` (#7257).
 | --- | --- | --- |
 | Select Merge Queue Runner (`ci.yml`) | `merge_group`, same-repo `pull_request`, only while `FORGE_POOL_LABELS` is set | job skipped |
 | Cancel Superseded Queue Runs (`ci.yml`) | `merge_group` | not run |
-| CI Gate ✅ (`ci.yml`, required check) | `merge_group`, same-repo `pull_request` | `ubuntu-latest` |
+| Reserve CI Gate Runner (`ci.yml`) | `merge_group`, only while `FORGE_GATE_LEASE_CLASS` is set | not run |
 | CI Mode (`build-project.yaml`) | `merge_group` | `ubuntu-latest` |
 | Reserve Event Data / Tier 2 Linux Build Runner | `merge_group` | not run |
 | Select Push Runner (`push.yaml`) | master push | not run |
+
+`CI Gate ✅` (`ci.yml`, the required check) never runs on forge-quick: 256 MiB
+is too little for the Actions runner plus the gate (#7220). In a queue run it
+can use a reserved pool machine (#7838). When all other jobs are done, `Reserve
+CI Gate Runner` asks for a lease of the class in the repository variable
+`FORGE_GATE_LEASE_CLASS`. That job runs on forge-quick, and only if forge-quick
+already ran the selector of the same run. If it is skipped, fails, is declined
+or gets no runner within 90 seconds, the gate runs on `ubuntu-latest`. PRs, forks
+included, always use `ubuntu-latest`. The reservation costs some seconds itself,
+so set the variable only for a class that grants a lease almost every time
+(forge-ci/gh-runner#1863). Its result never changes the gate's verdict. The queue
+summary shows the wait of the gate and flags more than 60 seconds. Kill switch:
+`gh variable delete FORGE_GATE_LEASE_CLASS -R obs-rust/obs-studio`.
 
 Jobs that stay hosted on purpose: Format (about 2.5 min), Event Data and PR
 CI Mode (full-history checkout), Validate Data (full checkout and
