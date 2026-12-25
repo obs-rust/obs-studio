@@ -1,1437 +1,59 @@
-//! C ABI for `libobs/audio-monitoring/pulse/pulseaudio-output-adapter.c.h`
-//! (#7072).
+//! The PulseAudio output monitor's host: the safe core
+//! (`crate::pulse_output`) on libpulse and libobs (#7072, #7711).
+//!
+//! The monitor and its stream are Rust's ([`super::pulse_monitor_state`],
+//! [`super::pulse_stream`]). libpulse is called directly, its context through
+//! the port of `pulseaudio-wrapper.c.h` ([`super::pulse_context`]). What
+//! libobs still stores in C - the monitor list, its mutex and the source's
+//! fields - and every other libobs service is one method of [`Libobs`], so
+//! the Tier 3 oracle runs this same host on its fake libobs.
 //!
 //! `audio_monitor_create()`, `audio_monitor_reset()` and
-//! `audio_monitor_destroy()` are the C names `obs-internal.h` and
-//! `pulseaudio-output.h` already declare without `EXPORT`; the existing
-//! hidden-symbol list (`obs-audio-monitoring-wasapi_monitor.txt`) covers all
-//! three, so this module adds no export fragment. Every other name here is an
-//! adapter step declared by `pulseaudio-output-adapter.h` and compiled only
-//! on Linux and FreeBSD with `ENABLE_PULSEAUDIO`.
-//!
-//! The opaque handles are Copy newtypes around the C pointers: the safe core
-//! never sees a pointer, and the adapter remains the only side that
-//! dereferences one.
+//! `audio_monitor_destroy()` are the C names `obs-internal.h` declares
+//! without `EXPORT`; the existing hidden-symbol list
+//! (`obs-audio-monitoring-wasapi_monitor.txt`) covers all three. They need
+//! libobs itself, so they come with the `libobs-adapters` feature.
 
 #![cfg(all(
     feature = "pulseaudio",
     any(target_os = "linux", target_os = "freebsd")
 ))]
 
-use std::ffi::{CStr, CString, c_char, c_int, c_long, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
+use std::marker::PhantomData;
+use std::mem;
 use std::ptr;
+use std::sync::atomic::Ordering::Relaxed;
 
-use crate::pulse_format::DropSplit;
-use crate::pulse_monitor::SinkResult;
-use crate::pulse_output::{self as core, Audio, Host, Timing};
-
-/// `struct audio_monitor *`.
-#[derive(Clone, Copy)]
-pub struct Monitor(*mut c_void);
-/// `obs_source_t *`.
-#[derive(Clone, Copy)]
-pub struct Source(*mut c_void);
-/// `obs_data_t *`.
-#[derive(Clone, Copy)]
-pub struct Settings(*mut c_void);
-/// `struct pulse_out_playback *`.
-#[derive(Clone, Copy)]
-pub struct Playback(*mut c_void);
-/// `struct pulse_out_write *`.
-#[derive(Clone, Copy)]
-pub struct Write(*mut c_void);
-/// `struct sink_event *`.
-#[derive(Clone, Copy)]
-pub struct Event(*mut c_void);
-/// `os_task_queue_t *`.
-#[derive(Clone, Copy)]
-pub struct Queue(*mut c_void);
-/// `const pa_server_info *` or `const pa_sink_info *`.
-#[derive(Clone, Copy)]
-pub struct Info(*const c_void);
-
-/// `struct pulse_out_timing`.
-#[repr(C)]
-#[derive(Default, Clone, Copy)]
-struct PulseOutTiming {
-    valid: bool,
-    write_index_corrupt: bool,
-    read_index_corrupt: bool,
-    write_index: i64,
-    read_index: i64,
-    playing: bool,
-    age_usec: u64,
-    has_attr: bool,
-    attr_tlength: u32,
-}
-
-/// `struct pulseaudio_monitor_drop`.
-#[repr(C)]
-#[derive(Default, Clone, Copy)]
-struct DropSplitC {
-    unwritten: usize,
-    rewind: usize,
-}
-
-/// `struct audio_data` of `media-io/audio-io.h`.
-#[repr(C)]
-struct AudioDataC {
-    data: [*mut u8; core::MAX_AV_PLANES],
-    frames: u32,
-    timestamp: u64,
-}
-
-type FailedCb = unsafe extern "C" fn();
-type SinkEventCb = unsafe extern "C" fn(*mut c_void, u32, u32, *mut c_void);
-type ServerInfoCb = unsafe extern "C" fn(*mut c_void, *const c_void, *mut c_void);
-type SinkInfoCb = unsafe extern "C" fn(*mut c_void, *const c_void, c_int, *mut c_void);
-type CaptureCb = unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_void, bool);
-type TaskCb = unsafe extern "C" fn(*mut c_void);
-
-unsafe extern "C" {
-    fn pulse_out_zero_monitor() -> *mut c_void;
-    fn pulse_out_duplicate_monitor(monitor: *const c_void) -> *mut c_void;
-    fn pulse_out_install_monitor(monitor: *mut c_void, new_monitor: *const c_void);
-    fn pulse_out_free_monitor(monitor: *mut c_void);
-    fn pulse_out_mark_ignored(monitor: *mut c_void, source: *mut c_void);
-
-    fn pulse_out_source(monitor: *const c_void) -> *mut c_void;
-    fn pulse_out_set_source(monitor: *mut c_void, source: *mut c_void);
-    fn pulse_out_stream(monitor: *const c_void) -> *mut c_void;
-    fn pulse_out_set_stream(monitor: *mut c_void, stream: *mut c_void);
-    fn pulse_out_device(monitor: *const c_void) -> *const c_char;
-    fn pulse_out_set_device(monitor: *mut c_void, device: *mut c_char);
-    fn pulse_out_free_device(monitor: *mut c_void);
-    fn pulse_out_set_default_device(monitor: *mut c_void);
-    fn pulse_out_attr_tlength(monitor: *const c_void) -> u32;
-    fn pulse_out_resampler(monitor: *const c_void) -> *mut c_void;
-    fn pulse_out_bytes_per_frame(monitor: *const c_void) -> u64;
-    fn pulse_out_samples_per_sec(monitor: *const c_void) -> u64;
-    fn pulse_out_format(monitor: *const c_void) -> i32;
-    fn pulse_out_set_format(monitor: *mut c_void, format: i32);
-    fn pulse_out_set_sink_fields(monitor: *mut c_void, sink_idx: u32, rate: u32, channels: u8);
-    fn pulse_out_set_speakers(monitor: *mut c_void);
-    fn pulse_out_set_frame_size(monitor: *mut c_void);
-    fn pulse_out_packets(monitor: *const c_void) -> u64;
-    fn pulse_out_frames(monitor: *const c_void) -> u64;
-    fn pulse_out_count_packet(monitor: *mut c_void, frames: u32);
-    fn pulse_out_clear_counts(monitor: *mut c_void);
-    fn pulse_out_queued_size(monitor: *const c_void) -> usize;
-    fn pulse_out_add_rewind(monitor: *mut c_void, rewind: usize);
-    fn pulse_out_sink_idx(monitor: *const c_void) -> u32;
-    fn pulse_out_ignore(monitor: *const c_void) -> bool;
-    fn pulse_out_set_ignore(monitor: *mut c_void, ignore: bool);
-    fn pulse_out_fallback(monitor: *const c_void) -> bool;
-    fn pulse_out_set_fallback(monitor: *mut c_void, fallback: bool);
-
-    fn pulse_out_grow(queued: usize, tlength: u32) -> bool;
-    fn pulse_out_uncork(queued: usize, tlength: u32) -> bool;
-    fn pulse_out_write_more(queued: usize) -> bool;
-    fn pulse_out_write_short(asked: usize, queued: usize) -> bool;
-    fn pulse_out_playback_idle(activate_refs: c_long) -> bool;
-    fn pulse_out_playback_bytes(bytes_per_frame: u64, frames: u32) -> usize;
-    fn pulse_out_needs_volume(volume: f32) -> bool;
-    fn pulse_out_sink_result(eol: c_int) -> i32;
-    fn pulse_out_has_device(id: *const c_char) -> bool;
-    fn pulse_out_self_monitor_check(output_flags: u32) -> bool;
-    fn pulse_out_is_default(id: *const c_char) -> bool;
-    fn pulse_out_fallback_sink(format: i32, id: *const c_char) -> bool;
-    fn pulse_out_sink_named(device: *const c_char) -> bool;
-    fn pulse_out_format_invalid(format: i32) -> bool;
-    fn pulse_out_event_queued(event: u32) -> bool;
-    fn pulse_out_context_state_good(state: u32) -> bool;
-    fn pulse_out_last_monitor(count: usize) -> bool;
-    fn pulse_out_reset_on_sink_event(
-        event: u32,
-        event_idx: u32,
-        sink_idx: u32,
-        fallback: bool,
-    ) -> bool;
-    fn pulse_out_queued_bytes(
-        write_index: i64,
-        read_index: i64,
-        played_usec: u64,
-        bytes_per_sec: u64,
-        unwritten: usize,
-    ) -> u64;
-    fn pulse_out_drop_split(
-        excess_usec: u64,
-        bytes_per_sec: u64,
-        bytes_per_frame: u64,
-        unwritten: usize,
-    ) -> DropSplitC;
-    fn pulse_out_sink_format(format: i32) -> i32;
-    fn pulse_out_sink_channels(channels: u8) -> u8;
-
-    fn pulse_out_playback_create(monitor: *mut c_void) -> *mut c_void;
-    fn pulse_out_playback_destroy(playback: *mut c_void);
-    fn pulse_out_playback_lock(monitor: *mut c_void);
-    fn pulse_out_playback_try_lock(monitor: *mut c_void) -> bool;
-    fn pulse_out_playback_unlock(monitor: *mut c_void);
-    fn pulse_out_activate_refs(source: *mut c_void) -> c_long;
-    fn pulse_out_user_volume(source: *const c_void) -> f32;
-    fn pulse_out_resample(playback: *mut c_void, audio_data: *const AudioDataC) -> bool;
-    fn pulse_out_playback_frames(playback: *const c_void) -> u32;
-    fn pulse_out_playback_volume(playback: *mut c_void, volume: f32);
-    fn pulse_out_playback_push(playback: *mut c_void, bytes: usize);
-
-    fn pulse_out_grow_buffer_attr(monitor: *mut c_void);
-    fn pulse_out_get_timing(monitor: *mut c_void, timing: *mut PulseOutTiming) -> bool;
-    fn pulse_out_set_buffer_attr(monitor: *mut c_void);
-    fn pulse_out_stream_is_corked(monitor: *mut c_void) -> i32;
-    fn pulse_out_stream_failed(monitor: *mut c_void) -> bool;
-    fn pulse_out_stream_cork(monitor: *mut c_void, cork: c_int);
-    fn pulse_out_begin_write(monitor: *mut c_void, queued: usize) -> *mut c_void;
-    fn pulse_out_write_bytes(write: *const c_void) -> usize;
-    fn pulse_out_cancel_write(write: *mut c_void);
-    fn pulse_out_write_data(write: *mut c_void, bytes: usize);
-    fn pulse_out_free_write(write: *mut c_void);
-    fn pulse_out_deque_pop(monitor: *mut c_void, data: *mut c_void, bytes: usize);
-    fn pulse_out_deque_free(monitor: *mut c_void);
-    fn pulse_out_now_ns() -> u64;
-    fn pulse_out_mul_div(num: u64, mul: u64, div: u64) -> u64;
-    fn pulse_out_backlog_excess(
-        monitor: *mut c_void,
-        now_ns: u64,
-        queued_usec: u64,
-        target_usec: u64,
-    ) -> u64;
-
-    fn pulse_out_get_server_info(monitor: *mut c_void, cb: ServerInfoCb) -> i32;
-    fn pulse_out_get_sink_info(monitor: *mut c_void, device: *const c_char, cb: SinkInfoCb) -> i32;
-    fn pulse_out_server_name(info: *const c_void) -> *const c_char;
-    fn pulse_out_server_version(info: *const c_void) -> *const c_char;
-    fn pulse_out_sink_info_format(info: *const c_void) -> i32;
-    fn pulse_out_sink_info_rate(info: *const c_void) -> u32;
-    fn pulse_out_sink_info_channels(info: *const c_void) -> u8;
-    fn pulse_out_sink_info_index(info: *const c_void) -> u32;
-    fn pulse_out_sample_format_name(format: i32) -> *const c_char;
-
-    fn pulse_out_init_mutex(monitor: *mut c_void);
-    fn pulse_out_monitoring_device_id() -> *const c_char;
-    fn pulse_out_source_output_flags(source: *const c_void) -> u32;
-    fn pulse_out_source_settings(source: *mut c_void) -> *mut c_void;
-    fn pulse_out_settings_device_id(settings: *mut c_void) -> *const c_char;
-    fn pulse_out_release_settings(settings: *mut c_void);
-    fn pulse_out_devices_match(id1: *const c_char, id2: *const c_char) -> bool;
-    fn pulse_out_init_context();
-    fn pulse_out_strdup(str: *const c_char) -> *mut c_char;
-    fn pulse_out_sample_spec_valid(monitor: *const c_void) -> bool;
-    fn pulse_out_create_resampler(monitor: *mut c_void) -> bool;
-    fn pulse_out_resampler_destroy(resampler: *mut c_void);
-    fn pulse_out_create_stream(monitor: *mut c_void) -> bool;
-    fn pulse_out_prepare_attr(monitor: *mut c_void);
-    fn pulse_out_unref_context();
-    fn pulse_out_context_lock();
-    fn pulse_out_context_unlock();
-    fn pulse_out_context_signal();
-    fn pulse_out_context_good() -> bool;
-    fn pulse_out_set_failed_callback(cb: FailedCb);
-    fn pulse_out_subscribe_sinks(cb: SinkEventCb);
-    fn pulse_out_stream_disconnect(monitor: *mut c_void) -> bool;
-    fn pulse_out_stream_disconnect_when_ready(monitor: *mut c_void);
-    fn pulse_out_stream_clear_write_callback(monitor: *mut c_void);
-    fn pulse_out_stream_unref(monitor: *mut c_void);
-    fn pulse_out_stream_context_state(monitor: *const c_void, state: *mut u32) -> bool;
-    fn pulse_out_connect_playback(
-        monitor: *mut c_void,
-        device: *const c_char,
-        fallback: bool,
-        id: *const c_char,
-    ) -> i32;
-
-    fn pulse_out_sink_lock();
-    fn pulse_out_sink_unlock();
-    fn pulse_out_has_queue() -> bool;
-    fn pulse_out_create_queue();
-    fn pulse_out_take_queue() -> *mut c_void;
-    fn pulse_out_destroy_queue(queue: *mut c_void);
-    fn pulse_out_event_new(event: u32, idx: u32) -> *mut c_void;
-    fn pulse_out_event_type(event: *const c_void) -> u32;
-    fn pulse_out_event_index(event: *const c_void) -> u32;
-    fn pulse_out_free_event(event: *mut c_void);
-    fn pulse_out_queue_task(kind: c_int, event: *mut c_void, cb: TaskCb);
-    fn pulse_out_server_lost_queued() -> bool;
-    fn pulse_out_set_server_lost_queued(queued: bool);
-    fn pulse_out_server_lost_delay() -> u32;
-    fn pulse_out_set_server_lost_delay(delay_ms: u32);
-    fn pulse_out_stream_lost_retry() -> u64;
-    fn pulse_out_set_stream_lost_retry(retry_ns: u64);
-    fn pulse_out_sleep_ms(ms: u32);
-    fn pulse_out_reset_audio_monitoring();
-    fn pulse_out_monitors_lock();
-    fn pulse_out_monitors_unlock();
-    fn pulse_out_monitor_count() -> usize;
-    fn pulse_out_monitor_at(index: usize) -> *mut c_void;
-    fn pulse_out_register_monitor(monitor: *mut c_void);
-    fn pulse_out_unregister_monitor(monitor: *mut c_void);
-    fn pulse_out_add_capture_callback(monitor: *mut c_void, cb: CaptureCb);
-    fn pulse_out_remove_capture_callback(monitor: *mut c_void, cb: CaptureCb);
-
-    fn pulse_out_log_server(name: *const c_char, version: *const c_char);
-    fn pulse_out_log_sink_format(format: *const c_char, rate: u32, channels: u8);
-    fn pulse_out_log_format_unsupported(from: *const c_char, to: *const c_char);
-    fn pulse_out_log_channels_unsupported(from: u8, to: u8);
-    fn pulse_out_log_dropped(device: *const c_char, behind_ms: u64, dropped_ms: u64);
-    fn pulse_out_log_stopped(device: *const c_char);
-    fn pulse_out_log_counts(packets: u64, frames: u64);
-    fn pulse_out_log_feedback(device_id: *const c_char);
-    fn pulse_out_log_no_server_info();
-    fn pulse_out_log_no_sink_info();
-    fn pulse_out_log_fallback(device: *const c_char);
-    fn pulse_out_log_invalid_source_info();
-    fn pulse_out_log_invalid_spec();
-    fn pulse_out_log_resampler_failed(func: *const c_char);
-    fn pulse_out_log_no_stream();
-    fn pulse_out_log_no_connect();
-    fn pulse_out_log_started(device: *const c_char, fallback: bool);
-    fn pulse_out_log_server_lost();
-    fn pulse_out_log_stream_lost(device: *const c_char);
-}
-
-fn owned(ptr: *const c_char) -> Option<Vec<u8>> {
-    if ptr.is_null() {
-        return None;
-    }
-    // SAFETY: the adapter returns a live NUL-terminated string for this call.
-    Some(unsafe { CStr::from_ptr(ptr) }.to_bytes().to_vec())
-}
-
-fn c_string(bytes: &[u8]) -> Option<CString> {
-    CString::new(bytes).ok()
-}
-
-fn c_ptr(string: &Option<CString>) -> *const c_char {
-    string.as_ref().map_or(ptr::null(), |s| s.as_ptr())
-}
-
-fn c_opt(bytes: Option<&[u8]>) -> Option<CString> {
-    bytes.and_then(c_string)
-}
-
-fn log_two(name: Option<&[u8]>, version: Option<&[u8]>) {
-    let name = c_opt(name);
-    let version = c_opt(version);
-    // SAFETY: both pointers are live CString data or null for this call.
-    unsafe { pulse_out_log_server(c_ptr(&name), c_ptr(&version)) };
-}
-
-/// The stateless adapter host. All state lives in the C translation unit.
-#[derive(Clone, Copy)]
-pub struct Adapter;
-
-impl Host for Adapter {
-    type Monitor = Monitor;
-    type Source = Source;
-    type Settings = Settings;
-    type Playback = Playback;
-    type Write = Write;
-    type Event = Event;
-    type Queue = Queue;
-    type Info = Info;
-
-    fn new_monitor(&mut self) -> Monitor {
-        // SAFETY: adapter allocation.
-        Monitor(unsafe { pulse_out_zero_monitor() })
-    }
-
-    fn duplicate_monitor(&mut self, monitor: Monitor) -> Monitor {
-        // SAFETY: monitor is a live handle.
-        Monitor(unsafe { pulse_out_duplicate_monitor(monitor.0) })
-    }
-
-    fn install_monitor(&mut self, monitor: Monitor, new_monitor: Monitor) {
-        // SAFETY: both are live handles.
-        unsafe { pulse_out_install_monitor(monitor.0, new_monitor.0) };
-    }
-
-    fn release_monitor(&mut self, monitor: Monitor) {
-        // SAFETY: monitor is a live handle.
-        unsafe { pulse_out_free_monitor(monitor.0) };
-    }
-
-    fn mark_ignored(&mut self, monitor: Monitor, source: Option<Source>) {
-        // SAFETY: monitor is live; a null source is the C's null.
-        unsafe { pulse_out_mark_ignored(monitor.0, source.map_or(ptr::null_mut(), |s| s.0)) };
-    }
-
-    fn source(&mut self, monitor: Monitor) -> Option<Source> {
-        // SAFETY: monitor is live.
-        let source = unsafe { pulse_out_source(monitor.0) };
-        if source.is_null() {
-            None
-        } else {
-            Some(Source(source))
-        }
-    }
-
-    fn set_source(&mut self, monitor: Monitor, source: Source) {
-        // SAFETY: live handles.
-        unsafe { pulse_out_set_source(monitor.0, source.0) };
-    }
-
-    fn has_stream(&mut self, monitor: Monitor) -> bool {
-        // SAFETY: monitor is live.
-        !unsafe { pulse_out_stream(monitor.0) }.is_null()
-    }
-
-    fn set_stream_none(&mut self, monitor: Monitor) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_set_stream(monitor.0, ptr::null_mut()) };
-    }
-
-    fn device(&mut self, monitor: Monitor) -> Option<Vec<u8>> {
-        // SAFETY: monitor is live.
-        owned(unsafe { pulse_out_device(monitor.0) })
-    }
-
-    fn set_device(&mut self, monitor: Monitor, id: &[u8]) {
-        let Some(id) = c_string(id) else {
-            return;
-        };
-        // SAFETY: the adapter copies the string into its own allocation.
-        let device = unsafe { pulse_out_strdup(id.as_ptr()) };
-        // SAFETY: live handle and adapter allocation.
-        unsafe { pulse_out_set_device(monitor.0, device) };
-    }
-
-    fn free_device(&mut self, monitor: Monitor) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_free_device(monitor.0) };
-    }
-
-    fn set_default_device(&mut self, monitor: Monitor) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_set_default_device(monitor.0) };
-    }
-
-    fn attr_tlength(&mut self, monitor: Monitor) -> u32 {
-        // SAFETY: live handle.
-        unsafe { pulse_out_attr_tlength(monitor.0) }
-    }
-
-    fn grow_buffer_attr(&mut self, monitor: Monitor) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_grow_buffer_attr(monitor.0) };
-    }
-
-    fn set_buffer_attr(&mut self, monitor: Monitor) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_set_buffer_attr(monitor.0) };
-    }
-
-    fn bytes_per_frame(&mut self, monitor: Monitor) -> u64 {
-        // SAFETY: live handle.
-        unsafe { pulse_out_bytes_per_frame(monitor.0) }
-    }
-
-    fn samples_per_sec(&mut self, monitor: Monitor) -> u64 {
-        // SAFETY: live handle.
-        unsafe { pulse_out_samples_per_sec(monitor.0) }
-    }
-
-    fn format(&mut self, monitor: Monitor) -> i32 {
-        // SAFETY: live handle.
-        unsafe { pulse_out_format(monitor.0) }
-    }
-
-    fn set_format(&mut self, monitor: Monitor, format: i32) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_set_format(monitor.0, format) };
-    }
-
-    fn set_sink_fields(&mut self, monitor: Monitor, sink_idx: u32, rate: u32, channels: u8) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_set_sink_fields(monitor.0, sink_idx, rate, channels) };
-    }
-
-    fn set_speakers(&mut self, monitor: Monitor) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_set_speakers(monitor.0) };
-    }
-
-    fn set_frame_size(&mut self, monitor: Monitor) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_set_frame_size(monitor.0) };
-    }
-
-    fn packets(&mut self, monitor: Monitor) -> u64 {
-        // SAFETY: live handle.
-        unsafe { pulse_out_packets(monitor.0) }
-    }
-
-    fn frames(&mut self, monitor: Monitor) -> u64 {
-        // SAFETY: live handle.
-        unsafe { pulse_out_frames(monitor.0) }
-    }
-
-    fn count_packet(&mut self, monitor: Monitor, frames: u32) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_count_packet(monitor.0, frames) };
-    }
-
-    fn clear_counts(&mut self, monitor: Monitor) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_clear_counts(monitor.0) };
-    }
-
-    fn queued_size(&mut self, monitor: Monitor) -> usize {
-        // SAFETY: live handle.
-        unsafe { pulse_out_queued_size(monitor.0) }
-    }
-
-    fn add_rewind(&mut self, monitor: Monitor, rewind: usize) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_add_rewind(monitor.0, rewind) };
-    }
-
-    fn sink_idx(&mut self, monitor: Monitor) -> u32 {
-        // SAFETY: live handle.
-        unsafe { pulse_out_sink_idx(monitor.0) }
-    }
-
-    fn ignore(&mut self, monitor: Monitor) -> bool {
-        // SAFETY: live handle.
-        unsafe { pulse_out_ignore(monitor.0) }
-    }
-
-    fn set_ignore(&mut self, monitor: Monitor, ignore: bool) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_set_ignore(monitor.0, ignore) };
-    }
-
-    fn fallback(&mut self, monitor: Monitor) -> bool {
-        // SAFETY: live handle.
-        unsafe { pulse_out_fallback(monitor.0) }
-    }
-
-    fn set_fallback(&mut self, monitor: Monitor, fallback: bool) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_set_fallback(monitor.0, fallback) };
-    }
-
-    fn timing(&mut self, monitor: Monitor) -> Option<Timing> {
-        let mut timing = PulseOutTiming::default();
-        // SAFETY: live handle and local output.
-        if !unsafe { pulse_out_get_timing(monitor.0, &mut timing) } {
-            return None;
-        }
-        Some(Timing {
-            valid: timing.valid,
-            write_index_corrupt: timing.write_index_corrupt,
-            read_index_corrupt: timing.read_index_corrupt,
-            write_index: timing.write_index,
-            read_index: timing.read_index,
-            playing: timing.playing,
-            age_usec: timing.age_usec,
-            has_attr: timing.has_attr,
-            attr_tlength: timing.attr_tlength,
-        })
-    }
-
-    fn queued_bytes(
-        &mut self,
-        write_index: i64,
-        read_index: i64,
-        played_usec: u64,
-        bytes_per_sec: u64,
-        unwritten: usize,
-    ) -> u64 {
-        // SAFETY: pure adapter call.
-        unsafe {
-            pulse_out_queued_bytes(
-                write_index,
-                read_index,
-                played_usec,
-                bytes_per_sec,
-                unwritten,
-            )
-        }
-    }
-
-    fn drop_split(
-        &mut self,
-        excess_usec: u64,
-        bytes_per_sec: u64,
-        bytes_per_frame: u64,
-        unwritten: usize,
-    ) -> DropSplit {
-        // SAFETY: pure adapter call.
-        let drop =
-            unsafe { pulse_out_drop_split(excess_usec, bytes_per_sec, bytes_per_frame, unwritten) };
-        DropSplit {
-            unwritten: drop.unwritten,
-            rewind: drop.rewind,
-        }
-    }
-
-    fn backlog_excess(
-        &mut self,
-        monitor: Monitor,
-        now_ns: u64,
-        queued_usec: u64,
-        target_usec: u64,
-    ) -> u64 {
-        // SAFETY: live handle and pure values.
-        unsafe { pulse_out_backlog_excess(monitor.0, now_ns, queued_usec, target_usec) }
-    }
-
-    fn now_ns(&mut self) -> u64 {
-        // SAFETY: pure adapter call.
-        unsafe { pulse_out_now_ns() }
-    }
-
-    fn mul_div(&mut self, num: u64, mul: u64, div: u64) -> u64 {
-        // SAFETY: pure adapter call.
-        unsafe { pulse_out_mul_div(num, mul, div) }
-    }
-
-    fn grow(&mut self, queued: usize, tlength: u32) -> bool {
-        // SAFETY: pure adapter call.
-        unsafe { pulse_out_grow(queued, tlength) }
-    }
-
-    fn uncork(&mut self, queued: usize, tlength: u32) -> bool {
-        // SAFETY: pure adapter call.
-        unsafe { pulse_out_uncork(queued, tlength) }
-    }
-
-    fn write_more(&mut self, queued: usize) -> bool {
-        // SAFETY: pure adapter call.
-        unsafe { pulse_out_write_more(queued) }
-    }
-
-    fn write_short(&mut self, asked: usize, queued: usize) -> bool {
-        // SAFETY: pure adapter call.
-        unsafe { pulse_out_write_short(asked, queued) }
-    }
-
-    fn playback_idle(&mut self, activate_refs: i64) -> bool {
-        // SAFETY: pure adapter call; the C `long` is the same width as i64 on
-        // the hosts this module compiles for.
-        unsafe { pulse_out_playback_idle(activate_refs as c_long) }
-    }
-
-    fn playback_bytes(&mut self, bytes_per_frame: u64, frames: u32) -> usize {
-        // SAFETY: pure adapter call.
-        unsafe { pulse_out_playback_bytes(bytes_per_frame, frames) }
-    }
-
-    fn needs_volume(&mut self, volume: f32) -> bool {
-        // SAFETY: pure adapter call.
-        unsafe { pulse_out_needs_volume(volume) }
-    }
-
-    fn sink_result(&mut self, eol: i32) -> SinkResult {
-        // SAFETY: pure adapter call.
-        match unsafe { pulse_out_sink_result(eol) } {
-            0 => SinkResult::Info,
-            1 => SinkResult::End,
-            _ => SinkResult::Error,
-        }
-    }
-
-    fn has_device(&mut self, id: Option<&[u8]>) -> bool {
-        let id = c_opt(id);
-        // SAFETY: pointer is live or null for this call.
-        unsafe { pulse_out_has_device(c_ptr(&id)) }
-    }
-
-    fn self_monitor_check(&mut self, output_flags: u32) -> bool {
-        // SAFETY: pure adapter call.
-        unsafe { pulse_out_self_monitor_check(output_flags) }
-    }
-
-    fn is_default(&mut self, id: Option<&[u8]>) -> bool {
-        let id = c_opt(id);
-        // SAFETY: pointer is live or null for this call.
-        unsafe { pulse_out_is_default(c_ptr(&id)) }
-    }
-
-    fn fallback_sink(&mut self, format: i32, id: Option<&[u8]>) -> bool {
-        let id = c_opt(id);
-        // SAFETY: pointer is live or null for this call.
-        unsafe { pulse_out_fallback_sink(format, c_ptr(&id)) }
-    }
-
-    fn sink_named(&mut self, device: Option<&[u8]>) -> bool {
-        let device = c_opt(device);
-        // SAFETY: pointer is live or null for this call.
-        unsafe { pulse_out_sink_named(c_ptr(&device)) }
-    }
-
-    fn format_invalid(&mut self, format: i32) -> bool {
-        // SAFETY: pure adapter call.
-        unsafe { pulse_out_format_invalid(format) }
-    }
-
-    fn event_queued(&mut self, event: u32) -> bool {
-        // SAFETY: pure adapter call.
-        unsafe { pulse_out_event_queued(event) }
-    }
-
-    fn context_state_good(&mut self, state: u32) -> bool {
-        // SAFETY: pure adapter call.
-        unsafe { pulse_out_context_state_good(state) }
-    }
-
-    fn last_monitor(&mut self, count: usize) -> bool {
-        // SAFETY: pure adapter call.
-        unsafe { pulse_out_last_monitor(count) }
-    }
-
-    fn reset_on_sink_event(
-        &mut self,
-        event: u32,
-        event_idx: u32,
-        sink_idx: u32,
-        fallback: bool,
-    ) -> bool {
-        // SAFETY: pure adapter call.
-        unsafe { pulse_out_reset_on_sink_event(event, event_idx, sink_idx, fallback) }
-    }
-
-    fn sink_format(&mut self, format: i32) -> i32 {
-        // SAFETY: pure adapter call.
-        unsafe { pulse_out_sink_format(format) }
-    }
-
-    fn sink_channels(&mut self, channels: u8) -> u8 {
-        // SAFETY: pure adapter call.
-        unsafe { pulse_out_sink_channels(channels) }
-    }
-
-    fn stream_is_corked(&mut self, monitor: Monitor) -> i32 {
-        // SAFETY: live handle.
-        unsafe { pulse_out_stream_is_corked(monitor.0) }
-    }
-
-    fn stream_failed(&mut self, monitor: Monitor) -> bool {
-        // SAFETY: live handle.
-        unsafe { pulse_out_stream_failed(monitor.0) }
-    }
-
-    fn stream_cork(&mut self, monitor: Monitor, cork: bool) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_stream_cork(monitor.0, if cork { 1 } else { 0 }) };
-    }
-
-    fn begin_write(&mut self, monitor: Monitor, queued: usize) -> Option<Write> {
-        // SAFETY: live handle.
-        let write = unsafe { pulse_out_begin_write(monitor.0, queued) };
-        if write.is_null() {
-            None
-        } else {
-            Some(Write(write))
-        }
-    }
-
-    fn write_bytes(&mut self, write: Write) -> usize {
-        // SAFETY: live handle.
-        unsafe { pulse_out_write_bytes(write.0) }
-    }
-
-    fn cancel_write(&mut self, write: Write) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_cancel_write(write.0) };
-    }
-
-    fn write_data(&mut self, write: Write, bytes: usize) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_write_data(write.0, bytes) };
-    }
-
-    fn free_write(&mut self, write: Write) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_free_write(write.0) };
-    }
-
-    fn deque_pop(&mut self, monitor: Monitor, bytes: usize) {
-        // SAFETY: live handle; the adapter pops into a scratch allocation.
-        unsafe { pulse_out_deque_pop(monitor.0, ptr::null_mut(), bytes) };
-    }
-
-    fn deque_free(&mut self, monitor: Monitor) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_deque_free(monitor.0) };
-    }
-
-    fn playback_create(&mut self, monitor: Monitor) -> Playback {
-        // SAFETY: live handle.
-        Playback(unsafe { pulse_out_playback_create(monitor.0) })
-    }
-
-    fn playback_destroy(&mut self, playback: Playback) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_playback_destroy(playback.0) };
-    }
-
-    fn playback_lock(&mut self, monitor: Monitor) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_playback_lock(monitor.0) };
-    }
-
-    fn playback_try_lock(&mut self, monitor: Monitor) -> bool {
-        // SAFETY: live handle.
-        unsafe { pulse_out_playback_try_lock(monitor.0) }
-    }
-
-    fn playback_unlock(&mut self, monitor: Monitor) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_playback_unlock(monitor.0) };
-    }
-
-    fn activate_refs(&mut self, source: Source) -> i64 {
-        // SAFETY: live handle.
-        unsafe { pulse_out_activate_refs(source.0) as i64 }
-    }
-
-    fn user_volume(&mut self, source: Source) -> f32 {
-        // SAFETY: live handle.
-        unsafe { pulse_out_user_volume(source.0) }
-    }
-
-    fn resample(&mut self, playback: Playback, audio: &Audio) -> bool {
-        let mut data = [ptr::null_mut(); core::MAX_AV_PLANES];
-        for (slot, plane) in data.iter_mut().zip(audio.data.iter()) {
-            *slot = if plane.is_empty() {
-                ptr::null_mut()
-            } else {
-                plane.as_ptr().cast_mut()
-            };
-        }
-        let audio = AudioDataC {
-            data,
-            frames: audio.frames,
-            timestamp: 0,
-        };
-        // SAFETY: live playback and a local audio packet.
-        unsafe { pulse_out_resample(playback.0, &audio) }
-    }
-
-    fn playback_frames(&mut self, playback: Playback) -> u32 {
-        // SAFETY: live handle.
-        unsafe { pulse_out_playback_frames(playback.0) }
-    }
-
-    fn playback_volume(&mut self, playback: Playback, volume: f32) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_playback_volume(playback.0, volume) };
-    }
-
-    fn playback_push(&mut self, playback: Playback, bytes: usize) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_playback_push(playback.0, bytes) };
-    }
-
-    fn get_server_info(&mut self, monitor: Monitor) -> i32 {
-        // SAFETY: live handle and the Rust shim's ABI.
-        unsafe { pulse_out_get_server_info(monitor.0, server_info_shim) }
-    }
-
-    fn get_sink_info(&mut self, monitor: Monitor, device: Option<&[u8]>) -> i32 {
-        let device = c_opt(device);
-        // SAFETY: live handle, optional string and the Rust shim's ABI.
-        unsafe { pulse_out_get_sink_info(monitor.0, c_ptr(&device), sink_info_shim) }
-    }
-
-    fn server_name(&mut self, info: Info) -> Option<Vec<u8>> {
-        // SAFETY: info is live for this callback.
-        owned(unsafe { pulse_out_server_name(info.0) })
-    }
-
-    fn server_version(&mut self, info: Info) -> Option<Vec<u8>> {
-        // SAFETY: info is live for this callback.
-        owned(unsafe { pulse_out_server_version(info.0) })
-    }
-
-    fn sink_info_format(&mut self, info: Info) -> i32 {
-        // SAFETY: info is live for this callback.
-        unsafe { pulse_out_sink_info_format(info.0) }
-    }
-
-    fn sink_info_rate(&mut self, info: Info) -> u32 {
-        // SAFETY: info is live for this callback.
-        unsafe { pulse_out_sink_info_rate(info.0) }
-    }
-
-    fn sink_info_channels(&mut self, info: Info) -> u8 {
-        // SAFETY: info is live for this callback.
-        unsafe { pulse_out_sink_info_channels(info.0) }
-    }
-
-    fn sink_info_index(&mut self, info: Info) -> u32 {
-        // SAFETY: info is live for this callback.
-        unsafe { pulse_out_sink_info_index(info.0) }
-    }
-
-    fn sample_format_name(&mut self, format: i32) -> Option<Vec<u8>> {
-        // SAFETY: adapter returns a static or null string.
-        owned(unsafe { pulse_out_sample_format_name(format) })
-    }
-
-    fn init_mutex(&mut self, monitor: Monitor) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_init_mutex(monitor.0) };
-    }
-
-    fn monitoring_device_id(&mut self) -> Option<Vec<u8>> {
-        // SAFETY: adapter returns a live string for this call.
-        owned(unsafe { pulse_out_monitoring_device_id() })
-    }
-
-    fn source_output_flags(&mut self, source: Source) -> u32 {
-        // SAFETY: live handle.
-        unsafe { pulse_out_source_output_flags(source.0) }
-    }
-
-    fn source_settings(&mut self, source: Source) -> Settings {
-        // SAFETY: live handle.
-        Settings(unsafe { pulse_out_source_settings(source.0) })
-    }
-
-    fn settings_device_id(&mut self, settings: Settings) -> Option<Vec<u8>> {
-        // SAFETY: settings is live until release_settings().
-        owned(unsafe { pulse_out_settings_device_id(settings.0) })
-    }
-
-    fn release_settings(&mut self, settings: Settings) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_release_settings(settings.0) };
-    }
-
-    fn devices_match(&mut self, id1: Option<&[u8]>, id2: Option<&[u8]>) -> bool {
-        let id1 = c_opt(id1);
-        let id2 = c_opt(id2);
-        // SAFETY: pointers are live or null for this call.
-        unsafe { pulse_out_devices_match(c_ptr(&id1), c_ptr(&id2)) }
-    }
-
-    fn init_context(&mut self) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_init_context() };
-    }
-
-    fn sample_spec_valid(&mut self, monitor: Monitor) -> bool {
-        // SAFETY: live handle.
-        unsafe { pulse_out_sample_spec_valid(monitor.0) }
-    }
-
-    fn create_resampler(&mut self, monitor: Monitor) -> bool {
-        // SAFETY: live handle.
-        unsafe { pulse_out_create_resampler(monitor.0) }
-    }
-
-    fn destroy_resampler(&mut self, monitor: Monitor) {
-        // SAFETY: live handle; the adapter reads the resampler field.
-        unsafe { pulse_out_resampler_destroy(pulse_out_resampler(monitor.0)) };
-    }
-
-    fn create_stream(&mut self, monitor: Monitor) -> bool {
-        // SAFETY: live handle.
-        unsafe { pulse_out_create_stream(monitor.0) }
-    }
-
-    fn prepare_attr(&mut self, monitor: Monitor) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_prepare_attr(monitor.0) };
-    }
-
-    fn unref_context(&mut self) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_unref_context() };
-    }
-
-    fn context_lock(&mut self) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_context_lock() };
-    }
-
-    fn context_unlock(&mut self) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_context_unlock() };
-    }
-
-    fn context_signal(&mut self) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_context_signal() };
-    }
-
-    fn context_good(&mut self) -> bool {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_context_good() }
-    }
-
-    fn set_failed_callback(&mut self) {
-        // SAFETY: the shim has the adapter's callback ABI.
-        unsafe { pulse_out_set_failed_callback(context_failed_shim) };
-    }
-
-    fn subscribe_sinks(&mut self) {
-        // SAFETY: the shim has the adapter's callback ABI.
-        unsafe { pulse_out_subscribe_sinks(sink_event_shim) };
-    }
-
-    fn stream_disconnect(&mut self, monitor: Monitor) -> bool {
-        // SAFETY: live handle.
-        unsafe { pulse_out_stream_disconnect(monitor.0) }
-    }
-
-    fn stream_disconnect_when_ready(&mut self, monitor: Monitor) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_stream_disconnect_when_ready(monitor.0) };
-    }
-
-    fn stream_clear_write_callback(&mut self, monitor: Monitor) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_stream_clear_write_callback(monitor.0) };
-    }
-
-    fn stream_unref(&mut self, monitor: Monitor) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_stream_unref(monitor.0) };
-    }
-
-    fn stream_context_state(&mut self, monitor: Monitor) -> Option<u32> {
-        let mut state = 0_u32;
-        // SAFETY: live handle and local output.
-        if unsafe { pulse_out_stream_context_state(monitor.0, &mut state) } {
-            Some(state)
-        } else {
-            None
-        }
-    }
-
-    fn connect_playback(
-        &mut self,
-        monitor: Monitor,
-        device: Option<&[u8]>,
-        fallback: bool,
-        id: Option<&[u8]>,
-    ) -> i32 {
-        let device = c_opt(device);
-        let id = c_opt(id);
-        // SAFETY: live handle and optional strings.
-        unsafe { pulse_out_connect_playback(monitor.0, c_ptr(&device), fallback, c_ptr(&id)) }
-    }
-
-    fn sink_lock(&mut self) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_sink_lock() };
-    }
-
-    fn sink_unlock(&mut self) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_sink_unlock() };
-    }
-
-    fn has_queue(&mut self) -> bool {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_has_queue() }
-    }
-
-    fn create_queue(&mut self) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_create_queue() };
-    }
-
-    fn take_queue(&mut self) -> Option<Queue> {
-        // SAFETY: adapter call.
-        let queue = unsafe { pulse_out_take_queue() };
-        if queue.is_null() {
-            None
-        } else {
-            Some(Queue(queue))
-        }
-    }
-
-    fn destroy_queue(&mut self, queue: Option<Queue>) {
-        // SAFETY: optional live handle.
-        unsafe { pulse_out_destroy_queue(queue.map_or(ptr::null_mut(), |q| q.0)) };
-    }
-
-    fn event_new(&mut self, event: u32, idx: u32) -> Event {
-        // SAFETY: adapter allocation.
-        Event(unsafe { pulse_out_event_new(event, idx) })
-    }
-
-    fn event_type(&mut self, event: Event) -> u32 {
-        // SAFETY: live handle.
-        unsafe { pulse_out_event_type(event.0) }
-    }
-
-    fn event_index(&mut self, event: Event) -> u32 {
-        // SAFETY: live handle.
-        unsafe { pulse_out_event_index(event.0) }
-    }
-
-    fn free_event(&mut self, event: Event) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_free_event(event.0) };
-    }
-
-    fn queue_sink_event(&mut self, event: Event) {
-        // SAFETY: the task shim has the adapter's callback ABI.
-        unsafe { pulse_out_queue_task(core::TASK_SINK_EVENT, event.0, sink_event_task_shim) };
-    }
-
-    fn queue_server_lost(&mut self) {
-        // SAFETY: the task shim has the adapter's callback ABI.
-        unsafe {
-            pulse_out_queue_task(
-                core::TASK_SERVER_LOST,
-                ptr::null_mut(),
-                server_lost_task_shim,
-            )
-        };
-    }
-
-    fn server_lost_queued(&mut self) -> bool {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_server_lost_queued() }
-    }
-
-    fn set_server_lost_queued(&mut self, queued: bool) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_set_server_lost_queued(queued) };
-    }
-
-    fn server_lost_delay(&mut self) -> u32 {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_server_lost_delay() }
-    }
-
-    fn set_server_lost_delay(&mut self, delay_ms: u32) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_set_server_lost_delay(delay_ms) };
-    }
-
-    fn queue_stream_lost(&mut self) {
-        // SAFETY: the task shim has the adapter's callback ABI.
-        unsafe {
-            pulse_out_queue_task(
-                core::TASK_STREAM_LOST,
-                ptr::null_mut(),
-                stream_lost_task_shim,
-            )
-        };
-    }
-
-    fn stream_lost_retry(&mut self) -> u64 {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_stream_lost_retry() }
-    }
-
-    fn set_stream_lost_retry(&mut self, retry_ns: u64) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_set_stream_lost_retry(retry_ns) };
-    }
-
-    fn sleep_ms(&mut self, ms: u32) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_sleep_ms(ms) };
-    }
-
-    fn reset_audio_monitoring(&mut self) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_reset_audio_monitoring() };
-    }
-
-    fn monitors_lock(&mut self) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_monitors_lock() };
-    }
-
-    fn monitors_unlock(&mut self) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_monitors_unlock() };
-    }
-
-    fn monitor_count(&mut self) -> usize {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_monitor_count() }
-    }
-
-    fn monitor_at(&mut self, index: usize) -> Monitor {
-        // SAFETY: adapter returns a registered monitor.
-        Monitor(unsafe { pulse_out_monitor_at(index) })
-    }
-
-    fn register_monitor(&mut self, monitor: Monitor) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_register_monitor(monitor.0) };
-    }
-
-    fn unregister_monitor(&mut self, monitor: Monitor) {
-        // SAFETY: live handle.
-        unsafe { pulse_out_unregister_monitor(monitor.0) };
-    }
-
-    fn add_capture_callback(&mut self, monitor: Monitor) {
-        // SAFETY: the shim has the adapter's callback ABI.
-        unsafe { pulse_out_add_capture_callback(monitor.0, audio_playback_shim) };
-    }
-
-    fn remove_capture_callback(&mut self, monitor: Monitor) {
-        // SAFETY: the shim has the adapter's callback ABI.
-        unsafe { pulse_out_remove_capture_callback(monitor.0, audio_playback_shim) };
-    }
-
-    fn log_server(&mut self, name: Option<&[u8]>, version: Option<&[u8]>) {
-        log_two(name, version);
-    }
-
-    fn log_sink_format(&mut self, format: Option<&[u8]>, rate: u32, channels: u8) {
-        let format = c_opt(format);
-        // SAFETY: pointer is live or null for this call.
-        unsafe { pulse_out_log_sink_format(c_ptr(&format), rate, channels) };
-    }
-
-    fn log_format_unsupported(&mut self, from: Option<&[u8]>, to: Option<&[u8]>) {
-        let from = c_opt(from);
-        let to = c_opt(to);
-        // SAFETY: pointers are live or null for this call.
-        unsafe { pulse_out_log_format_unsupported(c_ptr(&from), c_ptr(&to)) };
-    }
-
-    fn log_channels_unsupported(&mut self, from: u8, to: u8) {
-        // SAFETY: pure adapter call.
-        unsafe { pulse_out_log_channels_unsupported(from, to) };
-    }
-
-    fn log_dropped(&mut self, device: Option<&[u8]>, behind_ms: u64, dropped_ms: u64) {
-        let device = c_opt(device);
-        // SAFETY: pointer is live or null for this call.
-        unsafe { pulse_out_log_dropped(c_ptr(&device), behind_ms, dropped_ms) };
-    }
-
-    fn log_stopped(&mut self, device: Option<&[u8]>) {
-        let device = c_opt(device);
-        // SAFETY: pointer is live or null for this call.
-        unsafe { pulse_out_log_stopped(c_ptr(&device)) };
-    }
-
-    fn log_counts(&mut self, packets: u64, frames: u64) {
-        // SAFETY: pure adapter call.
-        unsafe { pulse_out_log_counts(packets, frames) };
-    }
-
-    fn log_feedback(&mut self, device: Option<&[u8]>) {
-        let device = c_opt(device);
-        // SAFETY: pointer is live or null for this call.
-        unsafe { pulse_out_log_feedback(c_ptr(&device)) };
-    }
-
-    fn log_no_server_info(&mut self) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_log_no_server_info() };
-    }
-
-    fn log_no_sink_info(&mut self) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_log_no_sink_info() };
-    }
-
-    fn log_fallback(&mut self, device: Option<&[u8]>) {
-        let device = c_opt(device);
-        // SAFETY: pointer is live or null for this call.
-        unsafe { pulse_out_log_fallback(c_ptr(&device)) };
-    }
-
-    fn log_invalid_source_info(&mut self) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_log_invalid_source_info() };
-    }
-
-    fn log_invalid_spec(&mut self) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_log_invalid_spec() };
-    }
-
-    fn log_resampler_failed(&mut self, func: &[u8]) {
-        let func = c_string(func);
-        // SAFETY: pointer is live or null for this call.
-        unsafe { pulse_out_log_resampler_failed(c_ptr(&func)) };
-    }
-
-    fn log_no_stream(&mut self) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_log_no_stream() };
-    }
-
-    fn log_no_connect(&mut self) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_log_no_connect() };
-    }
-
-    fn log_started(&mut self, device: Option<&[u8]>, fallback: bool) {
-        let device = c_opt(device);
-        // SAFETY: pointer is live or null for this call.
-        unsafe { pulse_out_log_started(c_ptr(&device), fallback) };
-    }
-
-    fn log_server_lost(&mut self) {
-        // SAFETY: adapter call.
-        unsafe { pulse_out_log_server_lost() };
-    }
-
-    fn log_stream_lost(&mut self, device: Option<&[u8]>) {
-        let device = c_opt(device);
-        // SAFETY: pointer is live or null for this call.
-        unsafe { pulse_out_log_stream_lost(c_ptr(&device)) };
-    }
-}
-
-unsafe extern "C" fn context_failed_shim() {
-    let mut host = Adapter;
-    core::on_context_failed(&mut host);
-}
-
-unsafe extern "C" fn sink_event_shim(
-    _context: *mut c_void,
-    event: u32,
-    index: u32,
-    _userdata: *mut c_void,
-) {
-    let mut host = Adapter;
-    core::on_sink_event(&mut host, event, index);
-}
-
-unsafe extern "C" fn server_info_shim(
-    _context: *mut c_void,
-    info: *const c_void,
-    _userdata: *mut c_void,
-) {
-    let mut host = Adapter;
-    core::server_info(
-        &mut host,
-        if info.is_null() {
-            None
-        } else {
-            Some(Info(info))
-        },
-    );
-}
-
-unsafe extern "C" fn sink_info_shim(
-    _context: *mut c_void,
-    info: *const c_void,
-    eol: c_int,
-    userdata: *mut c_void,
-) {
-    let mut host = Adapter;
-    core::sink_info(
-        &mut host,
-        Monitor(userdata),
-        if info.is_null() {
-            None
-        } else {
-            Some(Info(info))
-        },
-        eol,
-    );
-}
-
-unsafe extern "C" fn audio_playback_shim(
-    param: *mut c_void,
-    _source: *mut c_void,
-    audio_data: *const c_void,
-    _muted: bool,
-) {
-    if param.is_null() || audio_data.is_null() {
-        return;
-    }
-
-    // SAFETY: the callback's audio_data is live for this call.
-    let data = unsafe { &*audio_data.cast::<AudioDataC>() };
-    let frames = usize::try_from(data.frames).unwrap_or(0);
-    let bytes = frames.saturating_mul(4);
-    let mut planes: [&[u8]; core::MAX_AV_PLANES] = [&[][..]; core::MAX_AV_PLANES];
-    for (slot, plane) in planes.iter_mut().zip(data.data.iter()) {
-        if !plane.is_null() {
-            // SAFETY: the C packet promises `frames` floats per plane.
-            *slot = unsafe { std::slice::from_raw_parts(*plane, bytes) };
-        }
-    }
-
-    let audio = Audio {
-        data: planes,
-        frames: data.frames,
-    };
-    let mut host = Adapter;
-    core::on_audio_playback(&mut host, Monitor(param), Source(_source), &audio);
-}
-
-unsafe extern "C" fn sink_event_task_shim(event: *mut c_void) {
-    let mut host = Adapter;
-    core::handle_sink_event(&mut host, Event(event));
-}
-
-unsafe extern "C" fn server_lost_task_shim(_event: *mut c_void) {
-    let mut host = Adapter;
-    core::handle_server_lost(&mut host);
-}
-
-unsafe extern "C" fn stream_lost_task_shim(_event: *mut c_void) {
-    let mut host = Adapter;
-    core::handle_stream_lost(&mut host);
-}
-
-/// `audio_monitor_create()`.
-///
-/// # Safety
-///
-/// `source` is an `obs_source_t *` libobs keeps alive for as long as the
-/// monitor, as the C requires.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn audio_monitor_create(source: *mut c_void) -> *mut c_void {
-    let mut host = Adapter;
-    core::create(&mut host, Source(source)).map_or(ptr::null_mut(), |m| m.0)
-}
-
-/// `audio_monitor_reset()`.
-///
-/// # Safety
-///
-/// `monitor` is a monitor `audio_monitor_create()` returned that the caller
-/// still owns; the C dereferences it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn audio_monitor_reset(monitor: *mut c_void) {
-    let mut host = Adapter;
-    core::reset(&mut host, Monitor(monitor));
-}
-
-/// `audio_monitor_destroy()`.
-///
-/// # Safety
-///
-/// `monitor` is a monitor `audio_monitor_create()` returned, released once,
-/// or NULL (the C checks it).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn audio_monitor_destroy(monitor: *mut c_void) {
-    let mut host = Adapter;
-    core::destroy(
-        &mut host,
-        if monitor.is_null() {
-            None
-        } else {
-            Some(Monitor(monitor))
-        },
-    );
-}
-
-/// The state of the sink-event queue.
-#[derive(Default)]
-pub struct SinkEvents;
-
-impl SinkEvents {
-    pub const fn new() -> Self {
-        Self
-    }
-}
-
-use core::MAX_AV_PLANES;
 use obs_media_io::ffi::audio_io::{audio_output_info, resample_info};
+use obs_util::ffi::bmem::bfree;
+
+use super::libpulse::{
+    pa_buffer_attr, pa_frame_size, pa_sample_format_to_string, pa_sample_spec_valid,
+    pa_server_info, pa_sink_info, pa_usec_to_bytes,
+};
+use super::pulse_context::{
+    self, Callback, get_default_id, pulseaudio_context_good, pulseaudio_get_server_info,
+    pulseaudio_get_sink_info, pulseaudio_init, pulseaudio_lock,
+    pulseaudio_set_context_failed_callback, pulseaudio_signal, pulseaudio_subscribe_sinks,
+    pulseaudio_unlock, pulseaudio_unref,
+};
+use super::pulse_format::{pulseaudio_channel_map, pulseaudio_monitor_process_volume};
+use super::pulse_monitor_state::{AudioMonitor, Config, Playback as PlaybackState};
+pub use super::pulse_monitor_state::{RawLock, SinkEvents};
+use super::pulse_stream::{Buffer, Stream};
+use crate::pulse_format::{self, DropSplit};
+use crate::pulse_monitor::{self, SinkResult};
+use crate::pulse_output::{self as core, Audio, Host, MAX_AV_PLANES, Timing};
+use crate::pulse_stream_flags;
+
+/// `LOG_ERROR`, `LOG_WARNING` and `LOG_INFO` of `util/base.h`.
+const LOG_ERROR: c_int = 100;
+const LOG_WARNING: c_int = 200;
+const LOG_INFO: c_int = 300;
+
+/// `AUDIO_FORMAT_FLOAT_PLANAR`.
+const FORMAT_FLOAT_PLANAR: c_int = 8;
 
 /// `struct audio_data` of `media-io/audio-io.h`.
 #[repr(C)]
@@ -1523,25 +145,1466 @@ pub unsafe trait Libobs: 'static {
     fn queue_task(queue: *mut c_void, task: Task, param: *mut c_void);
 }
 
-/// `audio_monitor_create()` on libobs `L`; not written yet.
+/// `struct audio_monitor *`: a live allocation of [`Adapter::new_monitor`].
+#[derive(Clone, Copy)]
+pub struct Monitor(*mut AudioMonitor);
+/// `obs_source_t *`.
+#[derive(Clone, Copy)]
+pub struct Source(*mut c_void);
+/// `obs_data_t *`.
+#[derive(Clone, Copy)]
+pub struct Settings(*mut c_void);
+/// The server's buffer for one write to a monitor's stream.
+#[derive(Clone, Copy)]
+pub struct Write(Monitor, Buffer);
+/// `struct sink_event *`: a leaked `Box<SinkEvent>`.
+#[derive(Clone, Copy)]
+pub struct Event(*mut SinkEvent);
+/// `os_task_queue_t *`.
+#[derive(Clone, Copy)]
+pub struct Queue(*mut c_void);
+/// `const pa_server_info *` or `const pa_sink_info *`.
+#[derive(Clone, Copy)]
+pub struct Info(*const c_void);
+
+/// `struct sink_event`: sink events arrive on the pulse mainloop thread, which
+/// must not block; monitors are reset from the queue instead.
+struct SinkEvent {
+    event: u32,
+    idx: u32,
+}
+
+impl Monitor {
+    fn lock(&self) -> &RawLock {
+        // SAFETY: a live monitor; the lock is never written after creation.
+        unsafe { &(*self.0).playback_lock }
+    }
+
+    fn config<R>(self, read: impl FnOnce(&Config) -> R) -> R {
+        // SAFETY: a live monitor. Whoever writes the configuration has it to
+        // itself (see `pulse_monitor_state`), and `read` calls nothing that
+        // could write it.
+        read(unsafe { &*(*self.0).config.get() })
+    }
+
+    fn set_config<R>(self, write: impl FnOnce(&mut Config) -> R) -> R {
+        // SAFETY: a live monitor that nobody else can reach now (see
+        // `pulse_monitor_state`); `write` does not reach it another way.
+        write(unsafe { &mut *(*self.0).config.get() })
+    }
+
+    fn playback<R>(self, run: impl FnOnce(&mut PlaybackState) -> R) -> R {
+        // SAFETY: a live monitor whose playback lock this thread holds, or
+        // whose capture callback is not registered; `run` does not reach the
+        // state another way.
+        run(unsafe { &mut *(*self.0).playback.get() })
+    }
+
+    fn stream<R>(self, run: impl FnOnce(&Stream) -> R) -> Option<R> {
+        self.config(|config| config.stream.as_ref().map(run))
+    }
+}
+
+/// The host of the monitor's core on libobs `L`. All state is in the monitors
+/// and in [`Libobs::sink_events`].
+pub struct Adapter<L>(PhantomData<L>);
+
+impl<L: Libobs> Adapter<L> {
+    const fn new() -> Self {
+        Self(PhantomData)
+    }
+
+    fn events() -> &'static SinkEvents {
+        L::sink_events()
+    }
+
+    fn queue(task: Task, param: *mut c_void) {
+        L::queue_task(Self::events().queue.load(Relaxed), task, param);
+    }
+}
+
+/// The bytes of a string C lends, copied.
+fn owned(string: *const c_char) -> Option<Vec<u8>> {
+    if string.is_null() {
+        return None;
+    }
+    // SAFETY: a NUL-terminated string that is live for this call.
+    Some(unsafe { CStr::from_ptr(string) }.to_bytes().to_vec())
+}
+
+fn c_opt(bytes: Option<&[u8]>) -> Option<CString> {
+    bytes.and_then(|bytes| CString::new(bytes).ok())
+}
+
+/// `%s`, which prints a null string as glibc does.
+fn text(string: Option<&[u8]>) -> &[u8] {
+    string.unwrap_or(b"(null)")
+}
+
+/// One log line, with the file's prefix.
+fn log<L: Libobs>(level: c_int, parts: &[&[u8]]) {
+    let mut line = b"pulse-am: ".to_vec();
+    line.extend(parts.concat());
+    if let Ok(line) = CString::new(line) {
+        L::log(level, &line);
+    }
+}
+
+/// Every `pa_*_cb_t` crosses the wrapper as [`Callback`].
+macro_rules! callback {
+    ($function:expr, $type:ty) => {{
+        let function: $type = $function;
+        // SAFETY: the wrapper hands the pointer to the libpulse call that
+        // takes this very type, and never calls it itself.
+        Callback::Some(unsafe { mem::transmute::<$type, unsafe extern "C" fn()>(function) })
+    }};
+}
+
+type ServerInfoCb = unsafe extern "C" fn(*mut c_void, *const c_void, *mut c_void);
+type SinkInfoCb = unsafe extern "C" fn(*mut c_void, *const c_void, c_int, *mut c_void);
+type SinkEventCb = unsafe extern "C" fn(*mut c_void, c_uint, u32, *mut c_void);
+
+impl<L: Libobs> Host for Adapter<L> {
+    type Monitor = Monitor;
+    type Source = Source;
+    type Settings = Settings;
+    type Playback = Monitor;
+    type Write = Write;
+    type Event = Event;
+    type Queue = Queue;
+    type Info = Info;
+
+    fn new_monitor(&mut self) -> Monitor {
+        Monitor(Box::into_raw(Box::default()))
+    }
+
+    fn duplicate_monitor(&mut self, monitor: Monitor) -> Monitor {
+        let copy = self.new_monitor();
+        self.install_monitor(copy, monitor);
+        copy
+    }
+
+    /// Moves what `new_monitor` holds, which leaves it empty.
+    fn install_monitor(&mut self, monitor: Monitor, new_monitor: Monitor) {
+        let config = new_monitor.set_config(mem::take);
+        let playback = new_monitor.playback(mem::take);
+        monitor.set_config(|old| *old = config);
+        monitor.playback(|old| *old = playback);
+    }
+
+    fn release_monitor(&mut self, monitor: Monitor) {
+        // SAFETY: made by `new_monitor`, and released once by the core.
+        drop(unsafe { Box::from_raw(monitor.0) });
+    }
+
+    fn mark_ignored(&mut self, monitor: Monitor, source: Option<Source>) {
+        monitor.set_config(|config| {
+            *config = Config {
+                source: source.map_or(ptr::null_mut(), |source| source.0),
+                ignore: true,
+                ..Config::default()
+            };
+        });
+        monitor.playback(|playback| *playback = PlaybackState::default());
+    }
+
+    fn source(&mut self, monitor: Monitor) -> Option<Source> {
+        let source = monitor.config(|config| config.source);
+        (!source.is_null()).then_some(Source(source))
+    }
+
+    fn set_source(&mut self, monitor: Monitor, source: Source) {
+        monitor.set_config(|config| config.source = source.0);
+    }
+
+    fn has_stream(&mut self, monitor: Monitor) -> bool {
+        monitor.config(|config| config.stream.is_some())
+    }
+
+    /// `stream_unref()` already took it.
+    fn set_stream_none(&mut self, monitor: Monitor) {
+        drop(monitor.set_config(|config| config.stream.take()));
+    }
+
+    fn device(&mut self, monitor: Monitor) -> Option<Vec<u8>> {
+        monitor.config(|config| {
+            config
+                .device
+                .as_ref()
+                .map(|device| device.as_bytes().to_vec())
+        })
+    }
+
+    fn set_device(&mut self, monitor: Monitor, id: &[u8]) {
+        monitor.set_config(|config| config.device = CString::new(id).ok());
+    }
+
+    fn free_device(&mut self, monitor: Monitor) {
+        monitor.set_config(|config| config.device = None);
+    }
+
+    fn set_default_device(&mut self, monitor: Monitor) {
+        let mut id = ptr::null_mut();
+        // SAFETY: a local out parameter; the buffer is ours to release.
+        unsafe { get_default_id(&mut id) };
+        let device = (!id.is_null()).then(|| {
+            // SAFETY: the NUL-terminated buffer `get_default_id()` made.
+            unsafe { CStr::from_ptr(id) }.to_owned()
+        });
+        // SAFETY: allocated by bmem, released once.
+        unsafe { bfree(id.cast()) };
+        monitor.set_config(|config| config.device = device);
+    }
+
+    fn attr_tlength(&mut self, monitor: Monitor) -> u32 {
+        monitor.playback(|playback| playback.attr.tlength)
+    }
+
+    fn grow_buffer_attr(&mut self, monitor: Monitor) {
+        monitor.playback(|playback| {
+            playback.attr = server_chosen(pulse_monitor::grown_tlength(playback.new_data.len()));
+        });
+    }
+
+    fn set_buffer_attr(&mut self, monitor: Monitor) {
+        let attr = monitor.playback(|playback| playback.attr);
+        monitor.stream(|stream| stream.set_buffer_attr(&attr));
+    }
+
+    fn bytes_per_frame(&mut self, monitor: Monitor) -> u64 {
+        monitor.config(|config| u64::from(config.bytes_per_frame))
+    }
+
+    fn samples_per_sec(&mut self, monitor: Monitor) -> u64 {
+        monitor.config(|config| u64::from(config.samples_per_sec))
+    }
+
+    fn format(&mut self, monitor: Monitor) -> i32 {
+        monitor.config(|config| config.format)
+    }
+
+    fn set_format(&mut self, monitor: Monitor, format: i32) {
+        monitor.set_config(|config| config.format = format);
+    }
+
+    fn set_sink_fields(&mut self, monitor: Monitor, sink_idx: u32, rate: u32, channels: u8) {
+        monitor.set_config(|config| {
+            config.sink_idx = sink_idx;
+            config.samples_per_sec = rate;
+            config.channels = channels;
+        });
+    }
+
+    fn set_speakers(&mut self, monitor: Monitor) {
+        monitor.set_config(|config| {
+            config.speakers = pulse_format::channels_to_speakers(u64::from(config.channels));
+        });
+    }
+
+    fn set_frame_size(&mut self, monitor: Monitor) {
+        monitor.set_config(|config| {
+            // SAFETY: a local sample spec.
+            let size = unsafe { pa_frame_size(&config.sample_spec()) };
+            // At most 32 channels of 4 bytes.
+            config.bytes_per_frame = u32::try_from(size).unwrap_or(0);
+        });
+    }
+
+    fn packets(&mut self, monitor: Monitor) -> u64 {
+        monitor.playback(|playback| playback.packets)
+    }
+
+    fn frames(&mut self, monitor: Monitor) -> u64 {
+        monitor.playback(|playback| playback.frames)
+    }
+
+    fn count_packet(&mut self, monitor: Monitor, frames: u32) {
+        monitor.playback(|playback| {
+            playback.packets = playback.packets.wrapping_add(1);
+            playback.frames = playback.frames.wrapping_add(u64::from(frames));
+        });
+    }
+
+    fn clear_counts(&mut self, monitor: Monitor) {
+        monitor.playback(|playback| {
+            playback.packets = 0;
+            playback.frames = 0;
+        });
+    }
+
+    fn queued_size(&mut self, monitor: Monitor) -> usize {
+        monitor.playback(|playback| playback.new_data.len())
+    }
+
+    fn add_rewind(&mut self, monitor: Monitor, rewind: usize) {
+        monitor.playback(|playback| playback.rewind = playback.rewind.wrapping_add(rewind));
+    }
+
+    fn sink_idx(&mut self, monitor: Monitor) -> u32 {
+        monitor.config(|config| config.sink_idx)
+    }
+
+    fn ignore(&mut self, monitor: Monitor) -> bool {
+        monitor.config(|config| config.ignore)
+    }
+
+    fn set_ignore(&mut self, monitor: Monitor, ignore: bool) {
+        monitor.set_config(|config| config.ignore = ignore);
+    }
+
+    fn fallback(&mut self, monitor: Monitor) -> bool {
+        monitor.config(|config| config.fallback)
+    }
+
+    fn set_fallback(&mut self, monitor: Monitor, fallback: bool) {
+        monitor.set_config(|config| config.fallback = fallback);
+    }
+
+    fn timing(&mut self, monitor: Monitor) -> Option<Timing> {
+        monitor.stream(Stream::timing).flatten()
+    }
+
+    fn queued_bytes(
+        &mut self,
+        write_index: i64,
+        read_index: i64,
+        played_usec: u64,
+        bytes_per_sec: u64,
+        unwritten: usize,
+    ) -> u64 {
+        pulse_format::queued_bytes(
+            write_index,
+            read_index,
+            played_usec,
+            bytes_per_sec,
+            unwritten,
+        )
+    }
+
+    fn drop_split(
+        &mut self,
+        excess_usec: u64,
+        bytes_per_sec: u64,
+        bytes_per_frame: u64,
+        unwritten: usize,
+    ) -> DropSplit {
+        // `size_t`, as `pulseaudio_monitor_drop()` takes it; a frame is a few
+        // dozen bytes.
+        let bytes_per_frame = usize::try_from(bytes_per_frame).unwrap_or(usize::MAX);
+        pulse_format::drop_split(excess_usec, bytes_per_sec, bytes_per_frame, unwritten)
+    }
+
+    fn backlog_excess(
+        &mut self,
+        monitor: Monitor,
+        now_ns: u64,
+        queued_usec: u64,
+        target_usec: u64,
+    ) -> u64 {
+        monitor.playback(|playback| playback.backlog.excess(now_ns, queued_usec, target_usec))
+    }
+
+    fn now_ns(&mut self) -> u64 {
+        L::now_ns()
+    }
+
+    fn mul_div(&mut self, num: u64, mul: u64, div: u64) -> u64 {
+        obs_util::util_uint64::mul_div64(num, mul, div)
+    }
+
+    fn grow(&mut self, queued: usize, tlength: u32) -> bool {
+        pulse_monitor::grow(queued, tlength)
+    }
+
+    fn uncork(&mut self, queued: usize, tlength: u32) -> bool {
+        pulse_monitor::uncork(queued, tlength)
+    }
+
+    fn write_more(&mut self, queued: usize) -> bool {
+        pulse_monitor::write_more(queued)
+    }
+
+    fn write_short(&mut self, asked: usize, queued: usize) -> bool {
+        pulse_monitor::write_short(asked, queued)
+    }
+
+    fn playback_idle(&mut self, activate_refs: i64) -> bool {
+        pulse_monitor::playback_idle(activate_refs)
+    }
+
+    fn playback_bytes(&mut self, bytes_per_frame: u64, frames: u32) -> usize {
+        pulse_monitor::playback_bytes(bytes_per_frame, frames, true)
+    }
+
+    fn needs_volume(&mut self, volume: f32) -> bool {
+        pulse_monitor::needs_volume(volume)
+    }
+
+    fn sink_result(&mut self, eol: i32) -> SinkResult {
+        pulse_monitor::sink_result(eol)
+    }
+
+    fn has_device(&mut self, id: Option<&[u8]>) -> bool {
+        pulse_monitor::has_device(id)
+    }
+
+    fn self_monitor_check(&mut self, output_flags: u32) -> bool {
+        pulse_monitor::self_monitor_check(output_flags)
+    }
+
+    fn is_default(&mut self, id: Option<&[u8]>) -> bool {
+        id.is_some_and(pulse_monitor::is_default)
+    }
+
+    fn fallback_sink(&mut self, format: i32, id: Option<&[u8]>) -> bool {
+        id.is_some_and(|id| pulse_monitor::fallback(format, id))
+    }
+
+    fn sink_named(&mut self, device: Option<&[u8]>) -> bool {
+        pulse_monitor::sink_named(device)
+    }
+
+    fn format_invalid(&mut self, format: i32) -> bool {
+        pulse_monitor::format_invalid(format)
+    }
+
+    fn event_queued(&mut self, event: u32) -> bool {
+        pulse_monitor::event_queued(event)
+    }
+
+    fn context_state_good(&mut self, state: u32) -> bool {
+        pulse_monitor::context_good(state)
+    }
+
+    fn last_monitor(&mut self, count: usize) -> bool {
+        pulse_monitor::last(count)
+    }
+
+    fn reset_on_sink_event(
+        &mut self,
+        event: u32,
+        event_idx: u32,
+        sink_idx: u32,
+        fallback: bool,
+    ) -> bool {
+        pulse_stream_flags::reset_on_sink_event(event, event_idx, sink_idx, fallback)
+    }
+
+    fn sink_format(&mut self, format: i32) -> i32 {
+        pulse_format::sink_format(format)
+    }
+
+    fn sink_channels(&mut self, channels: u8) -> u8 {
+        pulse_format::sink_channels(channels)
+    }
+
+    fn stream_is_corked(&mut self, monitor: Monitor) -> i32 {
+        monitor.stream(Stream::is_corked).unwrap_or(-1)
+    }
+
+    fn stream_failed(&mut self, monitor: Monitor) -> bool {
+        monitor.stream(Stream::failed).unwrap_or(false)
+    }
+
+    fn stream_cork(&mut self, monitor: Monitor, cork: bool) {
+        monitor.stream(|stream| stream.cork(cork));
+    }
+
+    fn begin_write(&mut self, monitor: Monitor, queued: usize) -> Option<Write> {
+        monitor
+            .stream(|stream| stream.begin_write(queued))
+            .flatten()
+            .map(|buffer| Write(monitor, buffer))
+    }
+
+    fn write_bytes(&mut self, write: Write) -> usize {
+        write.1.bytes
+    }
+
+    fn cancel_write(&mut self, write: Write) {
+        write.0.stream(Stream::cancel_write);
+    }
+
+    fn write_data(&mut self, write: Write, bytes: usize) {
+        let Write(monitor, buffer) = write;
+        let rewind = monitor.playback(|playback| {
+            // SAFETY: libpulse granted `buffer.bytes` writable bytes, and the
+            // core asks for that many or, checked by `write_short()`, for no
+            // more than are queued.
+            let out = unsafe { std::slice::from_raw_parts_mut(buffer.data, bytes) };
+            let (front, back) = playback.new_data.as_slices();
+            let front = &front[..front.len().min(bytes)];
+            let back = &back[..bytes - front.len()];
+            out[..front.len()].copy_from_slice(front);
+            out[front.len()..].copy_from_slice(back);
+            playback.new_data.drain(..bytes);
+            mem::take(&mut playback.rewind)
+        });
+        let offset = i64::try_from(rewind).map_or(0, |rewind| -rewind);
+        monitor.stream(|stream| stream.write(buffer.data, bytes, offset));
+    }
+
+    /// Nothing was allocated.
+    fn free_write(&mut self, _write: Write) {}
+
+    fn deque_pop(&mut self, monitor: Monitor, bytes: usize) {
+        monitor.playback(|playback| {
+            let bytes = bytes.min(playback.new_data.len());
+            playback.new_data.drain(..bytes);
+        });
+    }
+
+    fn deque_free(&mut self, monitor: Monitor) {
+        drop(monitor.playback(|playback| mem::take(&mut playback.new_data)));
+    }
+
+    /// The resampled packet lives in the monitor's playback state.
+    fn playback_create(&mut self, monitor: Monitor) -> Monitor {
+        monitor
+    }
+
+    fn playback_destroy(&mut self, _playback: Monitor) {}
+
+    fn playback_lock(&mut self, monitor: Monitor) {
+        monitor.lock().lock();
+    }
+
+    fn playback_try_lock(&mut self, monitor: Monitor) -> bool {
+        monitor.lock().try_lock()
+    }
+
+    fn playback_unlock(&mut self, monitor: Monitor) {
+        monitor.lock().unlock();
+    }
+
+    fn activate_refs(&mut self, source: Source) -> i64 {
+        L::source_activate_refs(source.0)
+    }
+
+    fn user_volume(&mut self, source: Source) -> f32 {
+        L::source_user_volume(source.0)
+    }
+
+    fn resample(&mut self, playback: Monitor, audio: &Audio) -> bool {
+        let mut input = [ptr::null(); MAX_AV_PLANES];
+        for (slot, plane) in input.iter_mut().zip(audio.data) {
+            if !plane.is_empty() {
+                *slot = plane.as_ptr();
+            }
+        }
+        playback.playback(|playback| {
+            playback.resampled = [ptr::null_mut(); MAX_AV_PLANES];
+            playback.resampled_frames = 0;
+            L::resample(
+                playback.resampler,
+                &mut playback.resampled,
+                &mut playback.resampled_frames,
+                &input,
+                audio.frames,
+            )
+        })
+    }
+
+    fn playback_frames(&mut self, playback: Monitor) -> u32 {
+        playback.playback(|playback| playback.resampled_frames)
+    }
+
+    fn playback_volume(&mut self, playback: Monitor, volume: f32) {
+        let (format, channels) = playback.config(|config| (config.format, config.channels));
+        playback.playback(|playback| {
+            // SAFETY: the resampler's own first plane, `resampled_frames` long
+            // in this format, which nothing else reads until it is pushed.
+            unsafe {
+                pulseaudio_monitor_process_volume(
+                    format,
+                    channels,
+                    volume,
+                    playback.resampled.as_ptr(),
+                    playback.resampled_frames,
+                )
+            };
+        });
+    }
+
+    fn playback_push(&mut self, playback: Monitor, bytes: usize) {
+        playback.playback(|playback| {
+            let plane = playback.resampled[0];
+            if plane.is_null() || bytes == 0 {
+                return;
+            }
+            // SAFETY: the interleaved frames the resampler just returned.
+            playback
+                .new_data
+                .extend(unsafe { std::slice::from_raw_parts(plane, bytes) });
+        });
+    }
+
+    fn get_server_info(&mut self, monitor: Monitor) -> i32 {
+        let ret = pulseaudio_get_server_info(
+            callback!(server_info_cb::<L>, ServerInfoCb),
+            monitor.0.cast(),
+        );
+        // `int_fast32_t` is already `i64` where glibc widens it.
+        #[allow(clippy::useless_conversion)]
+        sign(i64::from(ret))
+    }
+
+    fn get_sink_info(&mut self, monitor: Monitor, device: Option<&[u8]>) -> i32 {
+        let device = c_opt(device);
+        let callback = callback!(sink_info_cb::<L>, SinkInfoCb);
+        // SAFETY: the name is live for the call, and the monitor until the
+        // answer, which the call waits for.
+        let ret = unsafe {
+            pulseaudio_get_sink_info(
+                callback,
+                device.as_ref().map_or(ptr::null(), |name| name.as_ptr()),
+                monitor.0.cast(),
+            )
+        };
+        // `int_fast32_t` is already `i64` where glibc widens it.
+        #[allow(clippy::useless_conversion)]
+        sign(i64::from(ret))
+    }
+
+    fn server_name(&mut self, info: Info) -> Option<Vec<u8>> {
+        // SAFETY: the server info libpulse lends to this callback.
+        owned(unsafe { (*info.0.cast::<pa_server_info>()).server_name })
+    }
+
+    fn server_version(&mut self, info: Info) -> Option<Vec<u8>> {
+        // SAFETY: the server info libpulse lends to this callback.
+        owned(unsafe { (*info.0.cast::<pa_server_info>()).server_version })
+    }
+
+    fn sink_info_format(&mut self, info: Info) -> i32 {
+        // SAFETY: the sink info libpulse lends to this callback.
+        unsafe { (*info.0.cast::<pa_sink_info>()).sample_spec.format }
+    }
+
+    fn sink_info_rate(&mut self, info: Info) -> u32 {
+        // SAFETY: the sink info libpulse lends to this callback.
+        unsafe { (*info.0.cast::<pa_sink_info>()).sample_spec.rate }
+    }
+
+    fn sink_info_channels(&mut self, info: Info) -> u8 {
+        // SAFETY: the sink info libpulse lends to this callback.
+        unsafe { (*info.0.cast::<pa_sink_info>()).sample_spec.channels }
+    }
+
+    fn sink_info_index(&mut self, info: Info) -> u32 {
+        // SAFETY: the sink info libpulse lends to this callback.
+        unsafe { (*info.0.cast::<pa_sink_info>()).index }
+    }
+
+    fn sample_format_name(&mut self, format: i32) -> Option<Vec<u8>> {
+        // SAFETY: a static string, or null for a format it does not know.
+        owned(unsafe { pa_sample_format_to_string(format) })
+    }
+
+    /// The lock is made with the monitor.
+    fn init_mutex(&mut self, _monitor: Monitor) {}
+
+    fn monitoring_device_id(&mut self) -> Option<Vec<u8>> {
+        owned(L::monitoring_device_id())
+    }
+
+    fn source_output_flags(&mut self, source: Source) -> u32 {
+        L::source_output_flags(source.0)
+    }
+
+    fn source_settings(&mut self, source: Source) -> Settings {
+        Settings(L::source_settings(source.0))
+    }
+
+    fn settings_device_id(&mut self, settings: Settings) -> Option<Vec<u8>> {
+        owned(L::settings_device_id(settings.0))
+    }
+
+    fn release_settings(&mut self, settings: Settings) {
+        L::release_settings(settings.0);
+    }
+
+    fn devices_match(&mut self, id1: Option<&[u8]>, id2: Option<&[u8]>) -> bool {
+        let (id1, id2) = (c_opt(id1), c_opt(id2));
+        let raw = |id: &Option<CString>| id.as_ref().map_or(ptr::null(), |id| id.as_ptr());
+        // SAFETY: two NUL-terminated strings, or null.
+        unsafe { pulse_context::devices_match(raw(&id1), raw(&id2)) }
+    }
+
+    fn init_context(&mut self) {
+        pulseaudio_init();
+    }
+
+    fn sample_spec_valid(&mut self, monitor: Monitor) -> bool {
+        let spec = monitor.config(Config::sample_spec);
+        // SAFETY: a local sample spec.
+        unsafe { pa_sample_spec_valid(&spec) != 0 }
+    }
+
+    fn create_resampler(&mut self, monitor: Monitor) -> bool {
+        // SAFETY: the audio output's own description, live as long as it is;
+        // NULL without an audio output, where the C dereferences it.
+        let Some(info) = (unsafe { L::audio_output_info().as_ref() }) else {
+            return false;
+        };
+        let from = resample_info {
+            samples_per_sec: info.samples_per_sec,
+            format: FORMAT_FLOAT_PLANAR,
+            speakers: info.speakers,
+        };
+        let to = monitor.config(|config| resample_info {
+            samples_per_sec: config.samples_per_sec,
+            format: pulse_format::to_obs_audio_format(config.format) as c_int,
+            speakers: pulse_format::channels_to_speakers(u64::from(config.channels)) as c_int,
+        });
+        let resampler = L::resampler_create(&to, &from);
+        monitor.playback(|playback| playback.resampler = resampler);
+        !resampler.is_null()
+    }
+
+    fn destroy_resampler(&mut self, monitor: Monitor) {
+        let resampler =
+            monitor.playback(|playback| mem::replace(&mut playback.resampler, ptr::null_mut()));
+        L::resampler_destroy(resampler);
+    }
+
+    fn create_stream(&mut self, monitor: Monitor) -> bool {
+        let (source, spec, speakers) =
+            monitor.config(|config| (config.source, config.sample_spec(), config.speakers));
+        let map = pulseaudio_channel_map(speakers);
+        // The C hands libpulse the NULL name of a source without one, which
+        // refuses to make a stream; so does this.
+        let name = L::source_name(source);
+        if name.is_null() {
+            return false;
+        }
+        // SAFETY: the source's own name, which libpulse copies.
+        let stream = Stream::new(unsafe { CStr::from_ptr(name) }, &spec, &map);
+        monitor.set_config(|config| config.stream = stream);
+        self.has_stream(monitor)
+    }
+
+    fn prepare_attr(&mut self, monitor: Monitor) {
+        let spec = monitor.config(Config::sample_spec);
+        // SAFETY: a local sample spec.
+        let tlength = unsafe { pa_usec_to_bytes(pulse_monitor::tlength_usec(), &spec) };
+        // The C's cast.
+        #[allow(clippy::cast_possible_truncation)]
+        let attr = server_chosen(tlength as u32);
+        monitor.playback(|playback| playback.attr = attr);
+    }
+
+    fn unref_context(&mut self) {
+        pulseaudio_unref();
+    }
+
+    fn context_lock(&mut self) {
+        pulseaudio_lock();
+    }
+
+    fn context_unlock(&mut self) {
+        pulseaudio_unlock();
+    }
+
+    fn context_signal(&mut self) {
+        pulseaudio_signal(0);
+    }
+
+    fn context_good(&mut self) -> bool {
+        pulseaudio_context_good()
+    }
+
+    fn set_failed_callback(&mut self) {
+        pulseaudio_set_context_failed_callback(Some(context_failed_cb::<L>));
+    }
+
+    fn subscribe_sinks(&mut self) {
+        pulseaudio_subscribe_sinks(callback!(sink_event_cb::<L>, SinkEventCb), ptr::null_mut());
+    }
+
+    fn stream_disconnect(&mut self, monitor: Monitor) -> bool {
+        monitor.set_config(|config| config.stream.as_mut().is_some_and(Stream::disconnect))
+    }
+
+    fn stream_disconnect_when_ready(&mut self, monitor: Monitor) {
+        monitor.set_config(|config| {
+            if let Some(stream) = &mut config.stream {
+                stream.disconnect_when_ready();
+            }
+        });
+    }
+
+    fn stream_clear_write_callback(&mut self, monitor: Monitor) {
+        monitor.set_config(|config| {
+            if let Some(stream) = &mut config.stream {
+                stream.clear_write_callback();
+            }
+        });
+    }
+
+    fn stream_unref(&mut self, monitor: Monitor) {
+        drop(monitor.set_config(|config| config.stream.take()));
+    }
+
+    fn stream_context_state(&mut self, monitor: Monitor) -> Option<u32> {
+        monitor.stream(Stream::context_state).flatten()
+    }
+
+    fn connect_playback(
+        &mut self,
+        monitor: Monitor,
+        device: Option<&[u8]>,
+        fallback: bool,
+        id: Option<&[u8]>,
+    ) -> i32 {
+        let device = c_opt(device);
+        let flags = pulse_monitor::open_flags(fallback, id);
+        let attr = monitor.playback(|playback| playback.attr);
+        monitor
+            .stream(|stream| stream.connect(device.as_deref(), &attr, flags))
+            .unwrap_or(-1)
+    }
+
+    fn sink_lock(&mut self) {
+        Self::events().lock.lock();
+    }
+
+    fn sink_unlock(&mut self) {
+        Self::events().lock.unlock();
+    }
+
+    fn has_queue(&mut self) -> bool {
+        !Self::events().queue.load(Relaxed).is_null()
+    }
+
+    fn create_queue(&mut self) {
+        Self::events().queue.store(L::queue_create(), Relaxed);
+    }
+
+    fn take_queue(&mut self) -> Option<Queue> {
+        let queue = Self::events().queue.swap(ptr::null_mut(), Relaxed);
+        (!queue.is_null()).then_some(Queue(queue))
+    }
+
+    fn destroy_queue(&mut self, queue: Option<Queue>) {
+        L::queue_destroy(queue.map_or(ptr::null_mut(), |queue| queue.0));
+    }
+
+    fn event_new(&mut self, event: u32, idx: u32) -> Event {
+        Event(Box::into_raw(Box::new(SinkEvent { event, idx })))
+    }
+
+    fn event_type(&mut self, event: Event) -> u32 {
+        // SAFETY: a live event, freed by `free_event`.
+        unsafe { (*event.0).event }
+    }
+
+    fn event_index(&mut self, event: Event) -> u32 {
+        // SAFETY: a live event, freed by `free_event`.
+        unsafe { (*event.0).idx }
+    }
+
+    fn free_event(&mut self, event: Event) {
+        // SAFETY: made by `event_new`, and released once by its task.
+        drop(unsafe { Box::from_raw(event.0) });
+    }
+
+    fn queue_sink_event(&mut self, event: Event) {
+        Self::queue(sink_event_task::<L>, event.0.cast());
+    }
+
+    fn queue_server_lost(&mut self) {
+        Self::queue(server_lost_task::<L>, ptr::null_mut());
+    }
+
+    fn server_lost_queued(&mut self) -> bool {
+        Self::events().server_lost_queued.load(Relaxed)
+    }
+
+    fn set_server_lost_queued(&mut self, queued: bool) {
+        Self::events().server_lost_queued.store(queued, Relaxed);
+    }
+
+    fn server_lost_delay(&mut self) -> u32 {
+        Self::events().server_lost_delay_ms.load(Relaxed)
+    }
+
+    fn set_server_lost_delay(&mut self, delay_ms: u32) {
+        Self::events().server_lost_delay_ms.store(delay_ms, Relaxed);
+    }
+
+    fn queue_stream_lost(&mut self) {
+        Self::queue(stream_lost_task::<L>, ptr::null_mut());
+    }
+
+    fn stream_lost_retry(&mut self) -> u64 {
+        Self::events().stream_lost_retry_ns.load(Relaxed)
+    }
+
+    fn set_stream_lost_retry(&mut self, retry_ns: u64) {
+        Self::events().stream_lost_retry_ns.store(retry_ns, Relaxed);
+    }
+
+    fn sleep_ms(&mut self, ms: u32) {
+        L::sleep_ms(ms);
+    }
+
+    fn reset_audio_monitoring(&mut self) {
+        L::reset_audio_monitoring();
+    }
+
+    fn monitors_lock(&mut self) {
+        L::monitors_lock();
+    }
+
+    fn monitors_unlock(&mut self) {
+        L::monitors_unlock();
+    }
+
+    fn monitor_count(&mut self) -> usize {
+        L::monitor_count()
+    }
+
+    fn monitor_at(&mut self, index: usize) -> Monitor {
+        Monitor(L::monitor_at(index).cast())
+    }
+
+    fn register_monitor(&mut self, monitor: Monitor) {
+        L::register_monitor(monitor.0.cast());
+    }
+
+    fn unregister_monitor(&mut self, monitor: Monitor) {
+        L::unregister_monitor(monitor.0.cast());
+    }
+
+    fn add_capture_callback(&mut self, monitor: Monitor) {
+        let source = monitor.config(|config| config.source);
+        L::add_capture_callback(source, audio_playback_cb::<L>, monitor.0.cast());
+    }
+
+    fn remove_capture_callback(&mut self, monitor: Monitor) {
+        let source = monitor.config(|config| config.source);
+        L::remove_capture_callback(source, audio_playback_cb::<L>, monitor.0.cast());
+    }
+
+    fn log_server(&mut self, name: Option<&[u8]>, version: Option<&[u8]>) {
+        log::<L>(
+            LOG_INFO,
+            &[b"Server name: '", text(name), b" ", text(version), b"'"],
+        );
+    }
+
+    fn log_sink_format(&mut self, format: Option<&[u8]>, rate: u32, channels: u8) {
+        let rest = format!(", {rate} Hz, {channels} channels");
+        log::<L>(
+            LOG_INFO,
+            &[b"Audio format: ", text(format), rest.as_bytes()],
+        );
+    }
+
+    fn log_format_unsupported(&mut self, from: Option<&[u8]>, to: Option<&[u8]>) {
+        log::<L>(
+            LOG_INFO,
+            &[
+                b"Sample format ",
+                text(from),
+                b" not supported by OBS,using ",
+                text(to),
+                b" instead for recording",
+            ],
+        );
+    }
+
+    fn log_channels_unsupported(&mut self, from: u8, to: u8) {
+        let line = format!("{from} channels not supported by OBS,using {to} instead for recording");
+        log::<L>(LOG_INFO, &[line.as_bytes()]);
+    }
+
+    fn log_dropped(&mut self, device: Option<&[u8]>, behind_ms: u64, dropped_ms: u64) {
+        let rest = format!("' was {behind_ms} ms behind; dropped {dropped_ms} ms to catch up");
+        log::<L>(
+            LOG_INFO,
+            &[b"Monitoring in '", text(device), rest.as_bytes()],
+        );
+    }
+
+    fn log_stopped(&mut self, device: Option<&[u8]>) {
+        log::<L>(LOG_INFO, &[b"Stopped Monitoring in '", text(device), b"'"]);
+    }
+
+    fn log_counts(&mut self, packets: u64, frames: u64) {
+        let line = format!("Got {packets} packets with {frames} frames");
+        log::<L>(LOG_INFO, &[line.as_bytes()]);
+    }
+
+    fn log_feedback(&mut self, device: Option<&[u8]>) {
+        log::<L>(
+            LOG_INFO,
+            &[b"Prevented feedback-loop in '", text(device), b"'"],
+        );
+    }
+
+    fn log_no_server_info(&mut self) {
+        log::<L>(LOG_ERROR, &[b"Unable to get server info !"]);
+    }
+
+    fn log_no_sink_info(&mut self) {
+        log::<L>(LOG_ERROR, &[b"Unable to get sink info !"]);
+    }
+
+    fn log_fallback(&mut self, device: Option<&[u8]>) {
+        log::<L>(
+            LOG_WARNING,
+            &[
+                b"'",
+                text(device),
+                b"' is not available, monitoring on the default device until it returns",
+            ],
+        );
+    }
+
+    fn log_invalid_source_info(&mut self) {
+        log::<L>(
+            LOG_ERROR,
+            &[b"An error occurred while getting the source info!"],
+        );
+    }
+
+    fn log_invalid_spec(&mut self) {
+        log::<L>(LOG_ERROR, &[b"Sample spec is not valid"]);
+    }
+
+    fn log_resampler_failed(&mut self, func: &[u8]) {
+        log::<L>(LOG_WARNING, &[func, b": Failed to create resampler"]);
+    }
+
+    fn log_no_stream(&mut self) {
+        log::<L>(LOG_ERROR, &[b"Unable to create stream"]);
+    }
+
+    fn log_no_connect(&mut self) {
+        log::<L>(LOG_ERROR, &[b"Unable to connect to stream"]);
+    }
+
+    fn log_started(&mut self, device: Option<&[u8]>, fallback: bool) {
+        let end: &[u8] = if fallback { b"' (fallback)" } else { b"'" };
+        log::<L>(LOG_INFO, &[b"Started Monitoring in '", text(device), end]);
+    }
+
+    fn log_server_lost(&mut self) {
+        log::<L>(
+            LOG_INFO,
+            &[b"Lost the connection to the sound server, reconnecting monitoring"],
+        );
+    }
+
+    fn log_stream_lost(&mut self, device: Option<&[u8]>) {
+        log::<L>(
+            LOG_INFO,
+            &[
+                b"The monitoring stream on '",
+                text(device),
+                b"' failed, opening it again",
+            ],
+        );
+    }
+}
+
+/// The buffer attributes the monitor asks for: a target length, and the
+/// server's own choice for the rest.
+fn server_chosen(tlength: u32) -> pa_buffer_attr {
+    pa_buffer_attr {
+        maxlength: u32::MAX,
+        tlength,
+        prebuf: u32::MAX,
+        minreq: u32::MAX,
+        fragsize: u32::MAX,
+    }
+}
+
+/// The wrapper's result, of which the core reads the sign.
+fn sign(ret: i64) -> i32 {
+    i32::from(ret > 0) - i32::from(ret < 0)
+}
+
+fn info(info: *const c_void) -> Option<Info> {
+    (!info.is_null()).then_some(Info(info))
+}
+
+unsafe extern "C" fn context_failed_cb<L: Libobs>() {
+    core::on_context_failed(&mut Adapter::<L>::new());
+}
+
+unsafe extern "C" fn sink_event_cb<L: Libobs>(
+    _context: *mut c_void,
+    event: c_uint,
+    index: u32,
+    _userdata: *mut c_void,
+) {
+    core::on_sink_event(&mut Adapter::<L>::new(), event, index);
+}
+
+unsafe extern "C" fn server_info_cb<L: Libobs>(
+    _context: *mut c_void,
+    server: *const c_void,
+    _userdata: *mut c_void,
+) {
+    core::server_info(&mut Adapter::<L>::new(), info(server));
+}
+
+unsafe extern "C" fn sink_info_cb<L: Libobs>(
+    _context: *mut c_void,
+    sink: *const c_void,
+    eol: c_int,
+    userdata: *mut c_void,
+) {
+    let monitor = Monitor(userdata.cast());
+    core::sink_info(&mut Adapter::<L>::new(), monitor, info(sink), eol);
+}
+
+unsafe extern "C" fn audio_playback_cb<L: Libobs>(
+    param: *mut c_void,
+    source: *mut c_void,
+    audio: *const AudioData,
+    _muted: bool,
+) {
+    // SAFETY: the packet libobs lends to this call.
+    let Some(packet) = (unsafe { audio.as_ref() }) else {
+        return;
+    };
+    let bytes = usize::try_from(packet.frames).unwrap_or(0) * size_of::<f32>();
+    let data = packet.data.map(|plane| {
+        if plane.is_null() {
+            &[][..]
+        } else {
+            // SAFETY: a source's audio is planar float, `frames` per plane.
+            unsafe { std::slice::from_raw_parts(plane, bytes) }
+        }
+    });
+    let audio = Audio {
+        data,
+        frames: packet.frames,
+    };
+    core::on_audio_playback(
+        &mut Adapter::<L>::new(),
+        Monitor(param.cast()),
+        Source(source),
+        &audio,
+    );
+}
+
+unsafe extern "C" fn sink_event_task<L: Libobs>(event: *mut c_void) {
+    core::handle_sink_event(&mut Adapter::<L>::new(), Event(event.cast()));
+}
+
+unsafe extern "C" fn server_lost_task<L: Libobs>(_param: *mut c_void) {
+    core::handle_server_lost(&mut Adapter::<L>::new());
+}
+
+unsafe extern "C" fn stream_lost_task<L: Libobs>(_param: *mut c_void) {
+    core::handle_stream_lost(&mut Adapter::<L>::new());
+}
+
+/// `audio_monitor_create()` on libobs `L`.
 ///
 /// # Safety
 ///
 /// `source` is an `obs_source_t *` that outlives the monitor.
-pub unsafe fn create<L: Libobs>(_source: *mut c_void) -> *mut c_void {
-    ptr::null_mut()
+pub unsafe fn create<L: Libobs>(source: *mut c_void) -> *mut c_void {
+    core::create(&mut Adapter::<L>::new(), Source(source))
+        .map_or(ptr::null_mut(), |monitor| monitor.0.cast())
 }
 
-/// `audio_monitor_reset()` on libobs `L`; not written yet.
+/// `audio_monitor_reset()` on libobs `L`.
 ///
 /// # Safety
 ///
-/// `monitor` came from [`create`] with the same `L`.
-pub unsafe fn reset<L: Libobs>(_monitor: *mut c_void) {}
+/// `monitor` came from [`create`] with the same `L`, is not destroyed, and
+/// the caller holds the monitors' lock.
+pub unsafe fn reset<L: Libobs>(monitor: *mut c_void) {
+    core::reset(&mut Adapter::<L>::new(), Monitor(monitor.cast()));
+}
 
-/// `audio_monitor_destroy()` on libobs `L`; not written yet.
+/// `audio_monitor_destroy()` on libobs `L`.
 ///
 /// # Safety
 ///
-/// `monitor` came from [`create`] with the same `L` and is not used again.
-pub unsafe fn destroy<L: Libobs>(_monitor: *mut c_void) {}
+/// `monitor` is null, or came from [`create`] with the same `L` and is not
+/// used again.
+pub unsafe fn destroy<L: Libobs>(monitor: *mut c_void) {
+    let monitor = (!monitor.is_null()).then(|| Monitor(monitor.cast()));
+    core::destroy(&mut Adapter::<L>::new(), monitor);
+}
+
+/// libobs itself, and the C names it calls.
+#[cfg(feature = "libobs-adapters")]
+mod live {
+    use super::{CaptureCallback, Libobs, SinkEvents, Task};
+    use std::ffi::{CStr, c_char, c_int, c_long, c_void};
+    use std::ptr;
+
+    use obs_media_io::ffi::audio_io::{audio_output_get_info, audio_output_info, resample_info};
+    use obs_media_io::ffi::audio_resampler::{
+        audio_resampler_create, audio_resampler_destroy, audio_resampler_resample,
+    };
+    use obs_util::ffi::task::{
+        os_task_queue_create, os_task_queue_destroy, os_task_queue_queue_task,
+    };
+
+    use crate::pulse_output::MAX_AV_PLANES;
+
+    unsafe extern "C" {
+        fn blog(level: c_int, format: *const c_char, ...);
+        fn os_gettime_ns() -> u64;
+        fn os_sleep_ms(ms: u32);
+
+        fn obs_get_audio() -> *mut c_void;
+        fn obs_get_audio_monitoring_device(name: *mut *const c_char, id: *mut *const c_char);
+        fn obs_reset_audio_monitoring();
+        fn obs_source_get_name(source: *const c_void) -> *const c_char;
+        fn obs_source_get_settings(source: *const c_void) -> *mut c_void;
+        fn obs_source_add_audio_capture_callback(
+            source: *mut c_void,
+            callback: CaptureCallback,
+            param: *mut c_void,
+        );
+        fn obs_source_remove_audio_capture_callback(
+            source: *mut c_void,
+            callback: CaptureCallback,
+            param: *mut c_void,
+        );
+        fn obs_data_get_string(data: *mut c_void, name: *const c_char) -> *const c_char;
+        fn obs_data_release(data: *mut c_void);
+
+        // obs-audio-monitoring-device-fields.c.h
+        fn obs_audio_monitoring_device_lock();
+        fn obs_audio_monitoring_device_unlock();
+        fn obs_audio_monitoring_device_monitor_count() -> usize;
+        fn obs_audio_monitoring_device_monitor_at(index: usize) -> *mut c_void;
+        fn obs_audio_monitoring_device_register_monitor(monitor: *mut c_void);
+        fn obs_audio_monitoring_device_unregister_monitor(monitor: *mut c_void);
+        fn obs_audio_monitoring_device_output_flags(source: *const c_void) -> u32;
+        // obs-source-showing-active-fields.c.h
+        fn obs_source_activate_refs_field(source: *const c_void) -> *const c_long;
+        // obs-source-audio-settings-seam.c.h
+        fn obs_source_audio_settings_seam_get_user_volume(source: *const c_void) -> f32;
+    }
+
+    static SINK_EVENTS: SinkEvents = SinkEvents::new();
+
+    pub(super) struct Live;
+
+    // SAFETY: every method is the libobs call or field it names. The core
+    // passes the pointers libobs gave it, while libobs keeps them alive.
+    unsafe impl Libobs for Live {
+        fn sink_events() -> &'static SinkEvents {
+            &SINK_EVENTS
+        }
+
+        fn log(level: c_int, message: &CStr) {
+            // SAFETY: a "%s" format with its string.
+            unsafe { blog(level, c"%s".as_ptr(), message.as_ptr()) };
+        }
+
+        fn monitoring_device_id() -> *const c_char {
+            let mut id = ptr::null();
+            // SAFETY: a local out parameter; the name is not asked for.
+            unsafe { obs_get_audio_monitoring_device(ptr::null_mut(), &mut id) };
+            id
+        }
+
+        fn audio_output_info() -> *const audio_output_info {
+            // SAFETY: the audio output of the running core, or NULL.
+            unsafe { audio_output_get_info(obs_get_audio()) }
+        }
+
+        fn reset_audio_monitoring() {
+            // SAFETY: the core is running; the monitors' lock is not held.
+            unsafe { obs_reset_audio_monitoring() };
+        }
+
+        fn monitors_lock() {
+            // SAFETY: the core pairs it with `monitors_unlock`.
+            unsafe { obs_audio_monitoring_device_lock() };
+        }
+
+        fn monitors_unlock() {
+            // SAFETY: held by this thread.
+            unsafe { obs_audio_monitoring_device_unlock() };
+        }
+
+        fn monitor_count() -> usize {
+            // SAFETY: with the monitors' lock held.
+            unsafe { obs_audio_monitoring_device_monitor_count() }
+        }
+
+        fn monitor_at(index: usize) -> *mut c_void {
+            // SAFETY: with the monitors' lock held; the core checked the count.
+            unsafe { obs_audio_monitoring_device_monitor_at(index) }
+        }
+
+        fn register_monitor(monitor: *mut c_void) {
+            // SAFETY: with the monitors' lock held.
+            unsafe { obs_audio_monitoring_device_register_monitor(monitor) };
+        }
+
+        fn unregister_monitor(monitor: *mut c_void) {
+            // SAFETY: with the monitors' lock held.
+            unsafe { obs_audio_monitoring_device_unregister_monitor(monitor) };
+        }
+
+        fn source_name(source: *mut c_void) -> *const c_char {
+            // SAFETY: a live source.
+            unsafe { obs_source_get_name(source) }
+        }
+
+        fn source_output_flags(source: *mut c_void) -> u32 {
+            // SAFETY: a live source.
+            unsafe { obs_audio_monitoring_device_output_flags(source) }
+        }
+
+        fn source_activate_refs(source: *mut c_void) -> i64 {
+            // SAFETY: a live source's counter, which C only accesses
+            // atomically (`os_atomic_*`).
+            let refs = unsafe {
+                std::sync::atomic::AtomicIsize::from_ptr(
+                    obs_source_activate_refs_field(source)
+                        .cast::<isize>()
+                        .cast_mut(),
+                )
+                .load(std::sync::atomic::Ordering::SeqCst)
+            };
+            refs as i64
+        }
+
+        fn source_user_volume(source: *mut c_void) -> f32 {
+            // SAFETY: a live source. Read without its lock, as in the C.
+            unsafe { obs_source_audio_settings_seam_get_user_volume(source) }
+        }
+
+        fn source_settings(source: *mut c_void) -> *mut c_void {
+            // SAFETY: a live source; the reference is released below.
+            unsafe { obs_source_get_settings(source) }
+        }
+
+        fn settings_device_id(settings: *mut c_void) -> *const c_char {
+            // SAFETY: the settings `source_settings` returned, or NULL.
+            unsafe { obs_data_get_string(settings, c"device_id".as_ptr()) }
+        }
+
+        fn release_settings(settings: *mut c_void) {
+            // SAFETY: released once.
+            unsafe { obs_data_release(settings) };
+        }
+
+        fn add_capture_callback(
+            source: *mut c_void,
+            callback: CaptureCallback,
+            param: *mut c_void,
+        ) {
+            // SAFETY: a live source; the monitor outlives the registration.
+            unsafe { obs_source_add_audio_capture_callback(source, callback, param) };
+        }
+
+        fn remove_capture_callback(
+            source: *mut c_void,
+            callback: CaptureCallback,
+            param: *mut c_void,
+        ) {
+            // SAFETY: a live source; waits for a running callback.
+            unsafe { obs_source_remove_audio_capture_callback(source, callback, param) };
+        }
+
+        fn resampler_create(to: &resample_info, from: &resample_info) -> *mut c_void {
+            // SAFETY: two live descriptions.
+            unsafe { audio_resampler_create(to, from) }.cast()
+        }
+
+        fn resampler_destroy(resampler: *mut c_void) {
+            // SAFETY: NULL, or from `resampler_create` and destroyed once.
+            unsafe { audio_resampler_destroy(resampler.cast()) };
+        }
+
+        fn resample(
+            resampler: *mut c_void,
+            output: &mut [*mut u8; MAX_AV_PLANES],
+            frames: &mut u32,
+            input: &[*const u8; MAX_AV_PLANES],
+            in_frames: u32,
+        ) -> bool {
+            let mut ts_offset = 0;
+            // SAFETY: the monitor's own resampler, under its playback lock,
+            // with `in_frames` frames in every plane of the input layout.
+            unsafe {
+                audio_resampler_resample(
+                    resampler.cast(),
+                    output.as_mut_ptr(),
+                    frames,
+                    &mut ts_offset,
+                    input.as_ptr(),
+                    in_frames,
+                )
+            }
+        }
+
+        fn now_ns() -> u64 {
+            // SAFETY: no arguments, no preconditions.
+            unsafe { os_gettime_ns() }
+        }
+
+        fn sleep_ms(ms: u32) {
+            // SAFETY: no preconditions.
+            unsafe { os_sleep_ms(ms) };
+        }
+
+        fn queue_create() -> *mut c_void {
+            // SAFETY: no preconditions.
+            unsafe { os_task_queue_create() }.cast()
+        }
+
+        fn queue_destroy(queue: *mut c_void) {
+            // SAFETY: NULL, or from `queue_create` and destroyed once.
+            unsafe { os_task_queue_destroy(queue.cast()) };
+        }
+
+        fn queue_task(queue: *mut c_void, task: Task, param: *mut c_void) {
+            // SAFETY: a live queue; the task owns its parameter.
+            unsafe { os_task_queue_queue_task(queue.cast(), Some(task), param) };
+        }
+    }
+
+    /// `audio_monitor_create()`.
+    ///
+    /// # Safety
+    ///
+    /// `source` is an `obs_source_t *` that outlives the monitor.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn audio_monitor_create(source: *mut c_void) -> *mut c_void {
+        // SAFETY: the caller's contract.
+        unsafe { super::create::<Live>(source) }
+    }
+
+    /// `audio_monitor_reset()`.
+    ///
+    /// # Safety
+    ///
+    /// `monitor` came from [`audio_monitor_create`] and is not destroyed; the
+    /// caller holds `monitoring_mutex`.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn audio_monitor_reset(monitor: *mut c_void) {
+        // SAFETY: the caller's contract.
+        unsafe { super::reset::<Live>(monitor) };
+    }
+
+    /// `audio_monitor_destroy()`.
+    ///
+    /// # Safety
+    ///
+    /// `monitor` is NULL, or came from [`audio_monitor_create`] and is not
+    /// used again.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn audio_monitor_destroy(monitor: *mut c_void) {
+        // SAFETY: the caller's contract.
+        unsafe { super::destroy::<Live>(monitor) };
+    }
+}

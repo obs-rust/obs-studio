@@ -7,6 +7,7 @@ pub mod coreaudio_devices;
 #[cfg(all(target_os = "macos", feature = "libobs-adapters"))]
 pub mod coreaudio_enum_devices;
 pub mod coreaudio_pacing;
+pub mod libpulse;
 pub mod monitor_delay;
 pub mod monitoring_mix;
 pub mod null_monitoring;
@@ -14,7 +15,9 @@ pub mod pulse_context;
 pub mod pulse_enum_devices;
 pub mod pulse_format;
 pub mod pulse_monitor;
+mod pulse_monitor_state;
 pub mod pulse_output;
+mod pulse_stream;
 pub mod pulse_stream_flags;
 pub mod speaker_layout;
 // The CoreAudio output shims call the macOS adapter (`coreaudio_out_*`) the

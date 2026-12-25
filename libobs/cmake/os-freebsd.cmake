@@ -49,8 +49,6 @@ if(ENABLE_PULSEAUDIO)
   # audio-monitoring/pulse/pulseaudio-enum-devices.c: the adapter the hybrid
   # keeps, next to the Rust pulse_enum_devices shims (#7058).
   target_sources(libobs-objects PRIVATE build/libobs.rust-pulse-enum-devices+.h.c)
-  # audio-monitoring/pulse/pulseaudio-output-adapter.c, kept by the hybrid.
-  target_sources(libobs-objects PRIVATE build/libobs.rust-pulse-output+.h.c)
   libobs_add_ported_sources(LIBOBS_PULSE_PORTED_SOURCES)
   target_link_libraries(libobs-objects PUBLIC PulseAudio::PulseAudio)
   target_enable_feature(libobs "PulseAudio audio monitoring (FreeBSD)")

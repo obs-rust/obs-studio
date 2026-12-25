@@ -49,6 +49,26 @@ size_t obs_audio_monitoring_device_monitor_count(void)
 	return obs->audio.monitors.num;
 }
 
+/* The next three are the host monitors' own (#7711): each host's
+ * audio_monitor_create() and audio_monitor_destroy() keep the list. */
+struct audio_monitor *obs_audio_monitoring_device_monitor_at(size_t index);
+struct audio_monitor *obs_audio_monitoring_device_monitor_at(size_t index)
+{
+	return obs->audio.monitors.array[index];
+}
+
+void obs_audio_monitoring_device_register_monitor(struct audio_monitor *monitor);
+void obs_audio_monitoring_device_register_monitor(struct audio_monitor *monitor)
+{
+	da_push_back(obs->audio.monitors, &monitor);
+}
+
+void obs_audio_monitoring_device_unregister_monitor(struct audio_monitor *monitor);
+void obs_audio_monitoring_device_unregister_monitor(struct audio_monitor *monitor)
+{
+	da_erase_item(obs->audio.monitors, &monitor);
+}
+
 void obs_audio_monitoring_device_reset_monitor(size_t index);
 void obs_audio_monitoring_device_reset_monitor(size_t index)
 {
