@@ -23,6 +23,9 @@ exit code is then 0 (exitcode=0, #3701). That is a finding whatever its frames
 are, and so is a cmocka test that exits 0 before cmocka is done (#7904). KNOWN
 hides neither.
 
+An app launch that exits non-zero is a finding too, unless the exit code only
+repeats a sanitizer report (#7910).
+
 Unit tests that exit 77 (ctest's skip code) are skipped, not failed. A test in
 KNOWN, a limitation of the tool or a failure an open issue tracks, is listed
 but not counted: its exit and its sanitizer reports. A KNOWN test that ran
@@ -159,6 +162,23 @@ def exit_text(code):
     if number in {s.value for s in signal.Signals}:
         return f"killed by {signal.Signals(number).name} (exit {code})"
     return f"exited {code}"
+
+
+def launch_failed(tool, launch, crashed, reported):
+    """The exit code of an app launch that failed, or None (#7910). A hang has
+    its own finding, and an exit code that a sanitizer sets for its reports
+    says nothing new: valgrind's 99 (sanitize.py), and ASan's 1 after a memory
+    error. A leak leaves the code at 0 (halt_on_error=0), and so does TSan
+    (exitcode=0, #3701). A death by signal is explained only by a crash that
+    the sanitizer reported."""
+    m = re.search(r"exit=(-?\d+) \((\w+)\)", launch)
+    if not m or m.group(1) == "0" or m.group(2) == "killed" or crashed:
+        return None
+    code = m.group(1)
+    if not exit_text(code).startswith("killed"):
+        if (tool == "valgrind" and code == "99") or (tool == "asan" and code == "1" and reported):
+            return None
+    return code
 
 
 def leaks(lines):
@@ -400,6 +420,7 @@ def main():  # noqa: C901
         "killed = still running after the grace period, then SIGKILL)"
     )
     md.append("")
+    launch_crashed = launch_reported = False
     hang = out / "hang-backtrace.txt"
     if "(killed)" in launch:
         # A shutdown hang is an OBS finding (#462).
@@ -418,6 +439,7 @@ def main():  # noqa: C901
             if crash:
                 md += [f"Process crashed: {crash[0]} at `{crash[1]}`. Leak results skipped (live allocations look lost after a crash).", ""]
                 if OBS_FRAME.search(crash[1]):
+                    launch_crashed = True
                     items.insert(0, ("crash (" + re.sub(r".*signal \d+ \((\w+)\).*", r"\1", crash[0]) + ")", crash[1]))
             findings += len(items)
             subjects += [f"{kind} at {loc}" if loc else kind for kind, loc in items]
@@ -429,8 +451,11 @@ def main():  # noqa: C901
         logs = sorted(out.glob(f"{'tsan' if tool == 'tsan' else '[au]bsan'}.*")) + [out / "app.log"]
         seen = set()
         for f in [f for f in logs if f.exists()]:
-            obs += [(f"app launch: {label}", loc) for label, loc in tool_crashes(f)]
+            crashes = tool_crashes(f)
+            launch_crashed = launch_crashed or bool(crashes)
+            obs += [(f"app launch: {label}", loc) for label, loc in crashes]
             for rep in sanitizer_reports(f):
+                launch_reported = launch_reported or any("ERROR: AddressSanitizer" in line for line in rep)
                 if tool == "tsan":
                     kind, sig, is_obs = tsan_finding(rep)
                     detail = " ↔ ".join(s or "external" for s in sig)
@@ -446,6 +471,12 @@ def main():  # noqa: C901
         md += section("OBS findings", group(obs))
         if ext:
             md += section("External / uninstrumented (not counted)", group(ext), limit=8)
+
+    code = launch_failed(tool, launch, launch_crashed, launch_reported)
+    if code is not None:
+        findings += 1
+        subjects.append(f"app launch {exit_text(code)}")
+        md += section("App launch with a non-zero exit", [(1, exit_text(code), "")])
 
     print("\n".join(md))
     if findings and "--fail-on-findings" in sys.argv:
