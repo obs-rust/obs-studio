@@ -616,6 +616,25 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+      # Unsigned builds only. The signed release DMG comes from macos_sign in release-rust.yaml (#7104, decision 2).
+      # Fails unless every entry of the finished image equals the staged one (#7128).
+      - name: Package arm64 DMG on Linux 📀
+        if: ${{ matrix.target == 'arm64' && fromJSON(needs.check-event.outputs.package) }}
+        shell: bash
+        run: >-
+          uv run --no-project ci/macos_dmg.py --arch arm64
+          --app-tarball "$RUNNER_TEMP/macos-app/OBS-Studio-Rust-arm64.app.tar.gz" --output "$RUNNER_TEMP/macos-dmg"
+
+      - name: Upload arm64 DMG 📡
+        if: ${{ matrix.target == 'arm64' && fromJSON(needs.check-event.outputs.package) }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          overwrite: true
+          name: obs-studio-macos-arm64-${{ needs.check-event.outputs.commitHash }}
+          path: ${{ runner.temp }}/macos-dmg/
+          compression-level: 0
+          if-no-files-found: error
+
       - name: Upload arm64 Debug Symbols 🪲
         if: ${{ matrix.target == 'arm64' && needs.check-event.outputs.config == 'Release' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -721,16 +740,30 @@ jobs:
           shasum -a 256 -c OBS-Studio-Rust-arm64.app.tar.gz.sha256
           tar -xzf OBS-Studio-Rust-arm64.app.tar.gz
 
+      - name: Download arm64 DMG
+        if: fromJSON(needs.check-event.outputs.package)
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: obs-studio-macos-arm64-${{ needs.check-event.outputs.commitHash }}
+          path: ${{ runner.temp }}/macos-dmg
+
+      # hdiutil verify, attach, compare every entry, copy the app out: the startup below then runs that copy (#7128).
+      - name: Check the Linux-made DMG with Apple's tools
+        if: fromJSON(needs.check-event.outputs.package)
+        run: |
+          uv run --no-project ci/macos_dmg_check.py --dmg "$RUNNER_TEMP"/macos-dmg/obs-studio-*-macos-apple.dmg --copy-to "$RUNNER_TEMP/from-dmg"
+          echo "APP_DIR=$RUNNER_TEMP/from-dmg" >> "$GITHUB_ENV"
+
       # Informational: the app carries link-time ad-hoc signatures only.
       - name: Report codesign verification
-        run: codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/macos-app/OBS-Studio-Rust.app" 2>&1 || true
+        run: codesign --verify --deep --strict --verbose=2 "${APP_DIR:-$RUNNER_TEMP/macos-app}/OBS-Studio-Rust.app" 2>&1 || true
 
       - name: Start the packaged app
         run: |
           uv sync --script test/packaged-startup.py --locked
           for mode in fresh migrate-default migrate-custom existing; do
             echo "::group::config mode $mode"
-            uv run --no-project --locked test/packaged-startup.py --app "$RUNNER_TEMP/macos-app/OBS-Studio-Rust.app" --config-dir "$HOME/Library/Application Support/obs-studio-rust" --platform macos --config-mode "$mode"
+            uv run --no-project --locked test/packaged-startup.py --app "${APP_DIR:-$RUNNER_TEMP/macos-app}/OBS-Studio-Rust.app" --config-dir "$HOME/Library/Application Support/obs-studio-rust" --platform macos --config-mode "$mode"
             echo "::endgroup::"
           done
 

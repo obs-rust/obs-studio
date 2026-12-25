@@ -15,7 +15,9 @@ The tools are stand-ins here, around a real 16 MiB volume that `hfsplus` wrote
 """
 from __future__ import annotations
 
+import contextlib
 import dataclasses
+import io
 import json
 import lzma
 import os
@@ -307,7 +309,9 @@ class MacCheckTest(TempTest):
         return calls
 
     def test_verifies_mounts_compares_copies_and_detaches(self):
-        calls = self.check()
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            calls = self.check()
+        self.assertIn("only reports", log.getvalue())
         self.assertEqual([call[:2] for call in calls[:3]],
                          [["hdiutil", "verify"], ["hdiutil", "attach"], ["diskutil", "info"]])
         self.assertIn("-readonly", calls[1])

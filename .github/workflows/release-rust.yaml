@@ -664,8 +664,9 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-      # A fork has no signing secrets: it ships the ad-hoc app as a .tar.xz.
-      - name: Pack the ad-hoc macOS app for a fork 📦
+      # A fork has no signing secrets: it ships the ad-hoc app in a DMG made here on Linux (#7128).
+      # A signed release never runs this step: macos_sign makes its DMG with hdiutil (#7104, decision 2).
+      - name: Package the ad-hoc macOS app for a fork 📦
         if: matrix.os == 'macos' && matrix.target == 'arm64' && needs.check.outputs.macos_sign != 'true'
         shell: bash
         env:
@@ -673,8 +674,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p pkg
-          tar -xzf "$RUNNER_TEMP/macos-app/OBS-Studio-Rust-arm64.app.tar.gz" -C "$RUNNER_TEMP"
-          XZ_OPT=-T0 tar -cJf "pkg/OBS-Studio-Rust-$VERSION-macos-arm64.tar.xz" -C "$RUNNER_TEMP" OBS-Studio-Rust.app
+          name="OBS-Studio-Rust-$VERSION-macos-arm64.dmg"
+          uv run --no-project ci/macos_dmg.py --arch arm64 --version "$VERSION" \
+            --app-tarball "$RUNNER_TEMP/macos-app/OBS-Studio-Rust-arm64.app.tar.gz" --output "$RUNNER_TEMP/macos-dmg/$name"
+          mv "$RUNNER_TEMP/macos-dmg/$name" pkg/
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: matrix.os == 'macos' && matrix.target == 'arm64' && needs.check.outputs.macos_sign != 'true'

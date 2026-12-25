@@ -26,6 +26,24 @@ def verify_notarization(dmg, app):
     run("spctl", "--assess", "--type", "execute", "-vv", app)
 
 
+def verify_codesign(app):
+    """Strict where the bundle is sealed or must be: every signed release, and every Xcode build.
+
+    A Linux-built app that nobody signed has link-time signatures and no seal (#7104, rule 7), so
+    `codesign` can only report on it; macOS checks these signatures itself when the app starts.
+    """
+    sealed = (app / "Contents/_CodeSignature/CodeResources").is_file()
+    if sealed or os.environ.get("OBS_MACOS_REQUIRE_NOTARIZATION") == "1":
+        run("codesign", "--verify", "--deep", "--strict", app)
+    else:
+        print(
+            "codesign: this check only reports, a failure below does not fail the job: nobody signed this app, "
+            "so it has link-time signatures and no seal (#7104, rule 7)",
+            flush=True,
+        )
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=False)
+
+
 def main():
     target, version = os.environ["TARGET"], os.environ["VERSION"]
     if platform.machine() != target:
@@ -50,7 +68,7 @@ def main():
         if not mcp_plugin.exists():
             raise RuntimeError(f"missing packaged MCP plugin: {mcp_plugin}")
         run("lipo", mcp_bridge, "-verify_arch", target)
-        run("codesign", "--verify", "--deep", "--strict", app)
+        verify_codesign(app)
         run("codesign", "-dvv", app)
         verify_notarization(dmg, app)
         run("uv", "run", "--no-project", "ci/app_identity_check.py", "bundle", app)

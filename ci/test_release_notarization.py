@@ -113,7 +113,9 @@ class ReleaseNotarizationTest(unittest.TestCase):
         self.assertLess(runner.index("\n        verify_notarization(dmg, app)"), runner.index('"test/packaged-startup.py", "--locked"'))
 
     def test_codesign_is_strict_except_for_an_unsealed_app_nobody_signed(self):
+        import contextlib
         import importlib.util
+        import io
         import subprocess
         import tempfile
         from unittest.mock import patch
@@ -124,13 +126,16 @@ class ReleaseNotarizationTest(unittest.TestCase):
         for flag, sealed, strict in (("1", True, True), ("1", False, True), ("0", True, True), ("0", False, False)):
             with self.subTest(flag=flag, sealed=sealed), tempfile.TemporaryDirectory() as tmp, \
                     patch.dict("os.environ", {"OBS_MACOS_REQUIRE_NOTARIZATION": flag}), \
-                    patch.object(module.subprocess, "run") as call:
+                    patch.object(module.subprocess, "run") as call, \
+                    contextlib.redirect_stdout(io.StringIO()) as log:
                 app = Path(tmp)
                 if sealed:
                     (app / "Contents/_CodeSignature").mkdir(parents=True)
                     (app / "Contents/_CodeSignature/CodeResources").write_text("")
                 module.verify_codesign(app)
                 call.assert_called_once_with(["codesign", "--verify", "--deep", "--strict", str(app)], check=strict)
+                # A failure text in a green log must not mislead anybody.
+                self.assertEqual("only reports" in log.getvalue(), not strict)
 
     def test_beta_bundle_versions_remain_numeric_and_keep_the_full_identity(self):
         with tempfile.TemporaryDirectory() as root:

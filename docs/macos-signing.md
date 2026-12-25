@@ -23,6 +23,14 @@ the rules that keep the credentials safe. Background: #2383, #2424, #2430.
   `rcodesign` or other third-party signer. A new prebuilt framework with
   nested code gets a manifest rule in `cmake/macos/bundle.cmake`. The x86_64
   app still builds and signs on a Mac until #7126.
+- **The unsigned DMG is another one.** Nightly, push and `Seeking Testers`
+  builds of `build-project.yaml`, and releases of a fork, get a DMG that
+  `ci/macos_dmg.py` makes on Linux (#7128), arm64 only until #7126. It is
+  never signed, notarized or published by `obs-rust/obs-studio` as a release:
+  those DMGs come only from `macos_sign`. The Linux step reads its finished
+  image back and fails when an entry, a mode or a symlink is missing;
+  `ci/macos_dmg_check.py` repeats that on a Mac with `hdiutil verify` and
+  `hdiutil attach`.
 - **Everything inside the bundle.** Xcode's sign-on-copy signs only the top
   level of each embedded framework, so the manifest lists every code item and
   the job requires `codesign --verify --strict --deep` before the DMG.
