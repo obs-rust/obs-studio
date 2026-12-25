@@ -1,7 +1,8 @@
 //! Tier 3: original C, real graphics layouts, and production field adapters.
 //! No intentional differences. The strings are borrowed identities: both sides
 //! return the very pointer the backend recorded, NULL included, and the shim
-//! allocates nothing (`bnum_allocs` is unchanged by every ported call).
+//! allocates nothing (`bnum_allocs` is unchanged by every ported call). That
+//! counter is process-wide, so each test runs in its own process.
 use obs_c_oracle as _;
 use obs_graphics::ffi::gpu_metadata as rust;
 use obs_util::ffi::bmem::{bfree, bmalloc, bnum_allocs};
@@ -180,8 +181,37 @@ fn compare(step: Step, slot: usize) {
     assert_eq!(ported.value, expected);
 }
 
+/// The allocation counter is process-wide, and the other tests in this
+/// executable allocate too: in the parent, re-exec the test `name` of this
+/// module alone, in this same test executable, and return false; in that
+/// child, return true.
+fn in_own_process(name: &str) -> bool {
+    const CHILD: &str = "OBS_GPU_METADATA_PARITY_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        return true;
+    }
+    let name = format!("{}::{name}", module_path!());
+    let name = name.split_once("::").unwrap().1;
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture", "--test-threads=1"])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("running 1 test"), "{stdout}");
+    assert!(
+        output.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}
+
 #[test]
 fn characterized_matrix_matches_c() {
+    if !in_own_process("characterized_matrix_matches_c") {
+        return;
+    }
     let memories = [
         (0, 0),
         (1024, 2048),
@@ -213,26 +243,47 @@ fn characterized_matrix_matches_c() {
     }
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig {
-        cases: obs_c_oracle::parity::cases(128), failure_persistence: None, ..ProptestConfig::default()
-    })]
-    #[test]
-    fn random_queries_match_c(steps in prop::collection::vec(
-        (any::<bool>(), any::<u8>(), 0..4usize, 0..5usize, any::<u64>(), any::<u64>()), 1..=16,
-    )) {
+#[test]
+fn random_queries_match_c() {
+    if !in_own_process("random_queries_match_c") {
+        return;
+    }
+    let steps = prop::collection::vec(
+        (
+            any::<bool>(),
+            any::<u8>(),
+            0..4usize,
+            0..5usize,
+            any::<u64>(),
+            any::<u64>(),
+        ),
+        1..=16,
+    );
+    let config = ProptestConfig {
+        cases: obs_c_oracle::parity::cases(128),
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    };
+    let result = proptest::test_runner::TestRunner::new(config).run(&steps, |steps| {
         for (context, mask, slot, text_index, dmem_value, smem_value) in steps {
-            compare(Step {
-                context,
-                driver_version: mask & 1 != 0,
-                renderer: mask & 2 != 0,
-                dmem: mask & 4 != 0,
-                smem: mask & 8 != 0,
-                text: text_index,
-                dmem_value,
-                smem_value,
-            }, slot);
+            compare(
+                Step {
+                    context,
+                    driver_version: mask & 1 != 0,
+                    renderer: mask & 2 != 0,
+                    dmem: mask & 4 != 0,
+                    smem: mask & 8 != 0,
+                    text: text_index,
+                    dmem_value,
+                    smem_value,
+                },
+                slot,
+            );
         }
+        Ok(())
+    });
+    if let Err(error) = result {
+        panic!("{error}");
     }
 }
 
