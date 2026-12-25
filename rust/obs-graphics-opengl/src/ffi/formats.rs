@@ -40,37 +40,85 @@ pub struct Format {
 
 impl Format {
     pub fn new(raw: c_int) -> Self {
-        todo!()
+        const BYTE: c_uint = GL_UNSIGNED_BYTE;
+        const SHORT: c_uint = GL_UNSIGNED_SHORT;
+        let (gl_format, gl_internal_format, gl_type, bits_per_pixel) = match raw {
+            // GS_A8 (drawn with a swizzle) and GS_R8: GL_R8
+            1 | 2 => (GL_RED, 0x8229, BYTE, 8),
+            // GL_SRGB8_ALPHA8, and GL_SRGB8 without the alpha
+            GS_RGBA => (GL_RGBA, 0x8C43, BYTE, 32),
+            GS_BGRX => (GL_BGRA, 0x8C41, BYTE, 32),
+            GS_BGRA => (GL_BGRA, 0x8C43, BYTE, 32),
+            // GS_R10G10B10A2: GL_RGB10_A2
+            6 => (GL_RGBA, 0x8059, GL_UNSIGNED_INT_2_10_10_10_REV, 32),
+            // GS_RGBA16, GS_R16
+            7 => (GL_RGBA, 0x805B, SHORT, 64),
+            8 => (GL_RED, 0x822A, SHORT, 16),
+            // GS_RGBA16F, GS_RGBA32F, GS_RG16F, GS_RG32F, GS_R16F, GS_R32F
+            9 => (GL_RGBA, 0x881A, GL_HALF_FLOAT, 64),
+            10 => (GL_RGBA, 0x8814, GL_FLOAT, 128),
+            11 => (GL_RG, 0x822F, GL_HALF_FLOAT, 32),
+            12 => (GL_RG, 0x8230, GL_FLOAT, 64),
+            13 => (GL_RED, 0x822D, GL_HALF_FLOAT, 16),
+            14 => (GL_RED, 0x822E, GL_FLOAT, 32),
+            // GL_COMPRESSED_RGBA_S3TC_*_EXT
+            GS_DXT1 => (GL_RGB, 0x83F1, BYTE, 4),
+            16 => (GL_RGBA, 0x83F2, BYTE, 8),
+            GS_DXT5 => (GL_RGBA, 0x83F3, BYTE, 8),
+            // GS_R8G8: GL_RG8
+            18 => (GL_RG, 0x822B, BYTE, 16),
+            GS_RGBA_UNORM => (GL_RGBA, GL_RGBA, BYTE, 32),
+            GS_BGRX_UNORM => (GL_BGRA, GL_RGB, BYTE, 32),
+            GS_BGRA_UNORM => (GL_BGRA, GL_RGBA, BYTE, 32),
+            // GS_RG16: GL_RG16
+            22 => (GL_RG, 0x822C, SHORT, 32),
+            // GS_UNKNOWN
+            0 => (0, 0, 0, 0),
+            _ => (0, 0, BYTE, 0),
+        };
+        Self {
+            raw,
+            gl_format,
+            gl_internal_format,
+            gl_type,
+            bits_per_pixel,
+        }
     }
 
     /// `gs_is_compressed_format`: stored as 4x4 blocks.
     pub fn compressed(self) -> bool {
-        todo!()
+        (GS_DXT1..=GS_DXT5).contains(&self.raw)
     }
 
     /// `gs_generalize_format`: the same for the linear and the sRGB form.
     pub fn general(self) -> c_int {
-        todo!()
+        match self.raw {
+            GS_RGBA_UNORM => GS_RGBA,
+            GS_BGRX_UNORM => GS_BGRX,
+            GS_BGRA_UNORM => GS_BGRA,
+            raw => raw,
+        }
     }
 
     /// `gl_compressed_pitch`: the bytes of a row of blocks, partial ones
     /// included.
     pub fn compressed_pitch(self, width: u32) -> u32 {
-        todo!()
+        (width.wrapping_add(3) / 4).wrapping_mul(self.bits_per_pixel * 2)
     }
 
     /// `gl_compressed_size`
     pub fn compressed_size(self, width: u32, height: u32) -> u32 {
-        todo!()
+        self.compressed_pitch(width)
+            .wrapping_mul(height.wrapping_add(3) / 4)
     }
 
     /// The bytes of `width` pixels, with each row on a 4 byte boundary.
     pub fn pitch(self, width: u32) -> u32 {
-        todo!()
+        (width.wrapping_mul(self.bits_per_pixel) / 8).wrapping_add(3) & !3
     }
 }
 
 /// `gs_get_total_levels`: the levels down to one pixel.
 pub fn total_levels(width: u32, height: u32, depth: u32) -> u32 {
-    todo!()
+    width.max(height).max(depth).max(1).ilog2() + 1
 }
