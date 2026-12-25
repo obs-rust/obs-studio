@@ -41,6 +41,7 @@
 #include <deque>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 typedef std::function<void()> VoidFunc;
@@ -80,6 +81,8 @@ private:
 
 	ConfigFile appConfig;
 	ConfigFile userConfig;
+	/* Freed with this object, after obs_shutdown(). */
+	std::vector<ConfigFile> configsKeptForPlugins;
 	TextLookup textLookup;
 	QPointer<OBSMainWindow> mainWindow;
 	profiler_name_store_t *profilerNameStore = nullptr;
@@ -152,6 +155,7 @@ public:
 
 	inline config_t *GetAppConfig() const { return appConfig; }
 	inline config_t *GetUserConfig() const { return userConfig; }
+	void KeepConfigForPlugins(ConfigFile &&config) { configsKeptForPlugins.emplace_back(std::move(config)); }
 	std::filesystem::path userConfigLocation;
 	std::filesystem::path userScenesLocation;
 	std::filesystem::path userProfilesLocation;
