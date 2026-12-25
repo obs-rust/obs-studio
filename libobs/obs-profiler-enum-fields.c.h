@@ -29,14 +29,13 @@ void obs_profiler_enum_unlock(uint32_t list)
 struct obs_context_data *obs_profiler_enum_first(uint32_t list);
 struct obs_context_data *obs_profiler_enum_first(uint32_t list)
 {
-	return list ? (struct obs_context_data *)obs->data.first_output
-		    : (struct obs_context_data *)obs->data.first_encoder;
+	return obs_context_registry_first(list ? OBS_OBJ_TYPE_OUTPUT : OBS_OBJ_TYPE_ENCODER);
 }
 
 struct obs_context_data *obs_profiler_enum_next(const struct obs_context_data *context);
 struct obs_context_data *obs_profiler_enum_next(const struct obs_context_data *context)
 {
-	return context->next;
+	return obs_context_registry_next((struct obs_context_data *)(uintptr_t)context);
 }
 
 const obs_module_t *obs_profiler_enum_owner(const struct obs_context_data *context);

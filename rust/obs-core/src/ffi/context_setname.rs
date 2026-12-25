@@ -15,6 +15,7 @@ use core::marker::PhantomData;
 use core::ptr::NonNull;
 
 use crate::context_setname::{self, Names, RenameHost, Renamed};
+use crate::ffi::context_registry;
 
 /// Opaque `struct obs_context_data`.
 #[repr(C)]
@@ -157,7 +158,8 @@ unsafe fn hand_out(names: Names<NonNull<c_char>>, out: *mut obs_context_names) {
 /// Same contract as C `obs_context_data_setname`: under the context's
 /// rename-cache mutex, keep its old name in the rename cache and give it a
 /// copy of `name` (the next unnamed name for a NULL or empty one). `names`,
-/// when not NULL, gets the old and the new name.
+/// when not NULL, gets the old and the new name. A listed encoder is renamed
+/// under the lock of its registry, taken first (#7702).
 ///
 /// # Safety
 ///
@@ -173,7 +175,12 @@ pub unsafe extern "C" fn obs_context_data_setname(
         // The C dereferences it.
         panic!("obs_context_data_setname: NULL context");
     };
-    let renamed = context_setname::setname(&mut live(), context, NonNull::new(name.cast_mut()));
+    // SAFETY: a live context, and the closure only changes its name.
+    let renamed = unsafe {
+        context_registry::rename(context.cast(), || {
+            context_setname::setname(&mut live(), context, NonNull::new(name.cast_mut()))
+        })
+    };
     // SAFETY: the caller's contract.
     unsafe { hand_out(renamed, names) };
 }

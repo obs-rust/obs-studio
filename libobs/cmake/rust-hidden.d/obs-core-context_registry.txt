@@ -4,3 +4,6 @@
 obs_context_data_insert
 obs_context_data_remove
 obs_context_wait
+# The walks that live C still does over the registries (#7702).
+obs_context_registry_first
+obs_context_registry_next

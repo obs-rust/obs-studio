@@ -31,7 +31,16 @@
 
 struct obs_core *obs;
 
+/* The live walks go through the registry (#7702). Here they walk the fixture's
+ * list, as the C reference does. */
+struct obs_context_data *rp_registry_first(int type);
+struct obs_context_data *rp_registry_next(struct obs_context_data *context);
+#define obs_context_registry_first rp_registry_first
+#define obs_context_registry_next rp_registry_next
+#include "libobs/obs-context-registry-reference.c.h"
 #include "libobs/obs-video-reset-repoint-fields.c.h"
+#undef obs_context_registry_next
+#undef obs_context_registry_first
 
 struct rp_case {
 	uint32_t mixes;

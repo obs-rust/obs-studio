@@ -865,6 +865,11 @@ struct obs_core_data {
 
 	DARRAY(char *) protocols;
 	DARRAY(obs_source_t *) sources_to_tick;
+
+	/* The registries of obs-core (#7702), one per type. */
+	void *outputs_registry;
+	void *encoders_registry;
+	void *services_registry;
 };
 
 /* obs-core-data-init.c: obs_init() creates the core's data locks and
@@ -1147,6 +1152,34 @@ extern bool obs_context_data_init(struct obs_context_data *context, enum obs_obj
 				  const char *name, const char *uuid, obs_data_t *hotkey_data, bool private);
 extern void obs_context_init_control(struct obs_context_data *context, void *object, obs_destroy_cb destroy);
 extern void obs_context_data_free(struct obs_context_data *context);
+
+/* Outputs, encoders and services are in one registry per type, which obs-core
+ * owns (#7702). Its state is behind the *_registry slots of struct
+ * obs_core_data; NULL is a core without objects of that type. The hybrid keeps
+ * context->next and prev_next as a mirror for the C tests and does not write
+ * the first_output, first_encoder and first_service heads. */
+struct obs_context_registry_slot {
+	void **state;
+	pthread_mutex_t *mutex;
+};
+/* The addresses of what a registry reads or writes in one context. */
+struct obs_context_links {
+	pthread_mutex_t **mutex;
+	struct obs_context_data **next;
+	struct obs_context_data ***prev_next;
+	char *const *name;
+	const bool *private;
+	int type;
+};
+extern void obs_context_registry_slot(int type, struct obs_context_registry_slot *slot);
+extern void obs_context_registry_links(struct obs_context_data *context, struct obs_context_links *links);
+extern void obs_context_registry_lock(pthread_mutex_t *mutex);
+extern void obs_context_registry_unlock(pthread_mutex_t *mutex);
+
+/* The newest object of an enum obs_obj_type, and the next older one; NULL at
+ * the end. The caller holds the type's mutex, which is recursive. */
+extern struct obs_context_data *obs_context_registry_first(int type);
+extern struct obs_context_data *obs_context_registry_next(struct obs_context_data *context);
 
 extern void obs_context_data_insert(struct obs_context_data *context, pthread_mutex_t *mutex, void *first);
 extern void obs_context_data_insert_name(struct obs_context_data *context, pthread_mutex_t *mutex, void *first);

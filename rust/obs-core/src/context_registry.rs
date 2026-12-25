@@ -1,0 +1,165 @@
+//! The core's object registries (#7702): the outputs, the encoders and the
+//! services that exist, in creation order, with an index by name.
+//!
+//! One [`Registry`] replaces the intrusive list of one type
+//! (`obs->data.first_output`, `first_encoder`, `first_service`). It stores
+//! handles and never looks through one. An object is in it from its creation
+//! until its destroy takes it out, so a listed object may already have lost
+//! its last reference: whoever hands one out must first get a strong reference
+//! ([`crate::ffi::context_registry`] does).
+//!
+//! The names are a second copy of `context.name`, as the hash of a uthash
+//! table is. Insert and [`Registry::rename`] are the only ways to change them,
+//! under the lock of the registry. Two objects may have the same name: C never
+//! made these names unique.
+
+#![deny(
+    clippy::arithmetic_side_effects,
+    clippy::as_conversions,
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::unreachable
+)]
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::Hash;
+use std::sync::Arc;
+
+/// Creation order: a higher number is a newer object.
+type Order = u64;
+
+struct Entry<H> {
+    handle: H,
+    /// The key in [`Registry::names`]. `None`: not found by name.
+    name: Option<Arc<[u8]>>,
+}
+
+/// The objects on both sides of a place in the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Neighbours<H> {
+    pub newer: Option<H>,
+    pub older: Option<H>,
+}
+
+/// The objects of one type.
+pub struct Registry<H> {
+    next: Order,
+    entries: BTreeMap<Order, Entry<H>>,
+    orders: HashMap<H, Order>,
+    names: HashMap<Arc<[u8]>, BTreeSet<Order>>,
+}
+
+impl<H> Default for Registry<H> {
+    fn default() -> Self {
+        Self {
+            next: 0,
+            entries: BTreeMap::new(),
+            orders: HashMap::new(),
+            names: HashMap::new(),
+        }
+    }
+}
+
+impl<H: Copy + Eq + Hash> Registry<H> {
+    /// Add `handle` as the newest object. `name` is `None` for an object that
+    /// a lookup must not find (a private one). Returns the object that was the
+    /// newest until now. A handle that is already listed stays where it is.
+    pub fn insert(&mut self, handle: H, name: Option<&[u8]>) -> Option<H> {
+        let older = self.newest();
+        if self.orders.contains_key(&handle) {
+            return older;
+        }
+        let order = self.next;
+        self.next = self.next.saturating_add(1);
+        self.orders.insert(handle, order);
+        self.entries.insert(order, Entry { handle, name: None });
+        self.set_name(order, name);
+        older
+    }
+
+    /// Take `handle` out: the objects that were next to it, or `None` when it
+    /// is not listed.
+    pub fn remove(&mut self, handle: H) -> Option<Neighbours<H>> {
+        let order = self.orders.remove(&handle)?;
+        self.set_name(order, None);
+        self.entries.remove(&order);
+        Some(Neighbours {
+            newer: self.entries.range(order..).next().map(|(_, e)| e.handle),
+            older: self.before(order),
+        })
+    }
+
+    /// Change the name that finds `handle`. Its place in the order stays.
+    /// False when it is not listed.
+    pub fn rename(&mut self, handle: H, name: Option<&[u8]>) -> bool {
+        let Some(&order) = self.orders.get(&handle) else {
+            return false;
+        };
+        self.set_name(order, name);
+        true
+    }
+
+    fn set_name(&mut self, order: Order, name: Option<&[u8]>) {
+        let Some(entry) = self.entries.get_mut(&order) else {
+            return;
+        };
+        let name: Option<Arc<[u8]>> = name.map(Arc::from);
+        let old = std::mem::replace(&mut entry.name, name.clone());
+        if let Some(old) = old
+            && let Some(orders) = self.names.get_mut(&old)
+        {
+            orders.remove(&order);
+            if orders.is_empty() {
+                self.names.remove(&old);
+            }
+        }
+        if let Some(name) = name {
+            self.names.entry(name).or_default().insert(order);
+        }
+    }
+
+    fn before(&self, order: Order) -> Option<H> {
+        self.entries
+            .range(..order)
+            .next_back()
+            .map(|(_, entry)| entry.handle)
+    }
+
+    /// The head of the C list.
+    pub fn newest(&self) -> Option<H> {
+        self.entries.values().next_back().map(|entry| entry.handle)
+    }
+
+    /// The object after `handle` in the C list; `None` when `handle` is the
+    /// oldest one or is not listed.
+    pub fn older_than(&self, handle: H) -> Option<H> {
+        self.before(*self.orders.get(&handle)?)
+    }
+
+    /// Every object, newest first.
+    pub fn iter(&self) -> impl Iterator<Item = H> + '_ {
+        self.entries.values().rev().map(|entry| entry.handle)
+    }
+
+    /// The objects called exactly `name`, newest first.
+    pub fn named(&self, name: &[u8]) -> impl Iterator<Item = H> + '_ {
+        self.names
+            .get(name)
+            .into_iter()
+            .flat_map(|orders| orders.iter().rev())
+            .filter_map(|order| self.entries.get(order))
+            .map(|entry| entry.handle)
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}

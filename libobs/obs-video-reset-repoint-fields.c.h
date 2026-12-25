@@ -78,13 +78,13 @@ void obs_video_reset_repoint_outputs_unlock(void)
 void *obs_video_reset_repoint_output_first(void);
 void *obs_video_reset_repoint_output_first(void)
 {
-	return obs->data.first_output;
+	return obs_context_registry_first(OBS_OBJ_TYPE_OUTPUT);
 }
 
 void *obs_video_reset_repoint_output_next(void *output);
 void *obs_video_reset_repoint_output_next(void *output)
 {
-	return ((struct obs_output *)output)->context.next;
+	return obs_context_registry_next(output);
 }
 
 video_t *obs_video_reset_repoint_output_video(void *output);
@@ -114,13 +114,13 @@ void obs_video_reset_repoint_encoders_unlock(void)
 void *obs_video_reset_repoint_encoder_first(void);
 void *obs_video_reset_repoint_encoder_first(void)
 {
-	return obs->data.first_encoder;
+	return obs_context_registry_first(OBS_OBJ_TYPE_ENCODER);
 }
 
 void *obs_video_reset_repoint_encoder_next(void *encoder);
 void *obs_video_reset_repoint_encoder_next(void *encoder)
 {
-	return ((struct obs_encoder *)encoder)->context.next;
+	return obs_context_registry_next(encoder);
 }
 
 bool obs_video_reset_repoint_encoder_is_video(void *encoder);
