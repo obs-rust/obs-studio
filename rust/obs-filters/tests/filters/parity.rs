@@ -2,6 +2,11 @@
 //! (`obs-c-oracle/legacy/obs-filters-*.h`), through both C ABIs, over the same
 //! planes. Bit-exact, with every NaN compared as one: both sides do the same
 //! `f32` operations in the same order.
+//!
+//! One intentional difference: the expander's gain is never above 0 dB. In a
+//! chunk with the same gain throughout, the C skips that limit. A gain above
+//! 0 dB needs a state that the expander filter does not reach, so
+//! `expander_matches_oracle` does not start with one.
 
 use obs_filters::MAX_AV_PLANES;
 use obs_filters::expander::{self, PEAK_DETECT, RMS_DETECT};
@@ -652,7 +657,7 @@ fn expander_state() -> impl Strategy<Value = [Vec<f32>; 3]> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(512))]
+    #![proptest_config(ProptestConfig::with_cases(obs_c_oracle::parity::cases(512)))]
 
     /// The state goes from one buffer to the next, as in the filter.
     #[test]
@@ -667,8 +672,15 @@ proptest! {
         ),
         channels in 0usize..=MAX_AV_PLANES,
         params in expander_params(),
-        initial in expander_state(),
+        mut initial in expander_state(),
     ) {
+        if !params.is_upwcomp {
+            // An expander only lowers. Above 0 dB the C forgets its limit in
+            // one of its paths, and the Rust does not.
+            for gain in &mut initial[2] {
+                *gain = if *gain > 0.0 { 0.0 } else { *gain };
+            }
+        }
         let (mut rust_state, mut original_state) = (initial.clone(), initial);
         for (mut rust, frames, level) in buffers {
             for sample in rust.iter_mut().flatten().flatten() {

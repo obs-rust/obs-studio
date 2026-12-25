@@ -3,7 +3,13 @@
   "targets": {
     "test_expander_unity": {
       "sources": [
-        "test/cmocka/test_expander_unity.c"
+        "test/cmocka/test_expander_unity.c",
+        {
+          "path": "plugins/obs-filters/build/obs-filters.dsp-c-reference+.h.c",
+          "requires": {
+            "not": "HAVE_OBS_FILTERS"
+          }
+        }
       ],
       "requires": true,
       "watch_inputs": [
@@ -11,6 +17,10 @@
       ],
       "libraries": [
         "OBS::libobs",
+        {
+          "name": "OBS::filters-dsp",
+          "requires": "HAVE_OBS_FILTERS"
+        },
         {
           "name": "m",
           "requires": {

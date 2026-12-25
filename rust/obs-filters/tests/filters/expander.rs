@@ -153,6 +153,24 @@ fn the_rms_detector_averages_the_power() {
     assert_eq!(state[1], 0.1875f32.sqrt());
 }
 
+/// A power that overflows, and is NaN from the next sample on, is not a level:
+/// the exact path hears silence there.
+#[test]
+fn an_overflowing_power_takes_the_exact_path() {
+    let rms = Params {
+        detector: RMS_DETECT,
+        rmscoef: 0.0,
+        ..EXPANDER
+    };
+    let mut plane = [2e19f32, 0.5, 0.5];
+    let mut state = [0.0; 3];
+    run(&mut plane, &rms, &mut state);
+    assert!(state[0].is_nan());
+    assert_eq!((state[1], state[2]), (0.0, -60.0));
+    assert_eq!(plane[0], 2e19);
+    assert!((plane[2] - 0.0005).abs() < 1e-8);
+}
+
 /// The detector of the C's enum that nothing sets any more hears silence.
 #[test]
 fn an_unknown_detector_hears_silence() {
@@ -182,6 +200,24 @@ fn the_state_does_not_decay_into_subnormals() {
     assert_eq!(state[2], 0.0);
     run(&mut [0.0; 2000], &rms, &mut state);
     assert_eq!((state[0], state[1]), (0.0, 0.0));
+}
+
+/// Also not when it starts from a gain it would not reach by itself.
+#[test]
+fn the_expander_never_raises_a_sample() {
+    let slow = Params {
+        release_gain: 0.999,
+        inv_release_gain: 0.001,
+        ..EXPANDER
+    };
+    for frames in [1, 4, 300] {
+        let mut plane = vec![1e-6f32; frames];
+        run(&mut plane, &slow, &mut [0.0, 0.0, 48.0]);
+        assert!(
+            plane.iter().all(|&sample| sample <= 1e-6),
+            "{frames} frames"
+        );
+    }
 }
 
 /// Two buffers give what one gives: the state is all that carries over.
