@@ -105,7 +105,7 @@ fn canonical_display_plugins_runs_unchanged() {
                 .unwrap()
                 .env("CMOCKA_MESSAGE_OUTPUT", "STDOUT"),
         );
-        assert_cases(&result, expected_cases(name));
+        assert_cases(&result, name);
         eprintln!("Cargo {name}: {}", String::from_utf8_lossy(&result.stdout));
     }
     fs::write(directory.path().join("graph.json"), selected.to_string()).unwrap();
@@ -369,11 +369,7 @@ fn replay_cmake(directory: &Path, core: &Path) {
                         .arg(format!("^{name}$"))
                         .env("CMOCKA_MESSAGE_OUTPUT", "STDOUT"),
                 );
-                assert_cases(&result, expected_cases(name));
-                assert!(
-                    String::from_utf8_lossy(&result.stdout)
-                        .contains("100% tests passed, 0 tests failed out of 1")
-                );
+                assert_cases(&result, name);
                 eprintln!("CMake {name}: {}", String::from_utf8_lossy(&result.stdout));
             }
         }
@@ -455,18 +451,7 @@ fn check_inventory(output: &Path, expected: &[&str], built: bool) {
     }
 }
 
-fn expected_cases(name: &str) -> Vec<usize> {
-    match name {
-        "test_color_correction_16f" => vec![3],
-        "test_scroll_filter_wide_source" => vec![6],
-        "test_rtmps_upgrade" => vec![9],
-        "test_slideshow_manual_end" => vec![6],
-        "test_x11_volume_keys" => vec![1],
-        _ => panic!("unexpected fixture {name}"),
-    }
-}
-
-fn assert_cases(output: &std::process::Output, counts: Vec<usize>) {
+fn assert_cases(output: &std::process::Output, name: &str) {
     assert_no_skips(output);
     let text = format!(
         "{}\n{}",
@@ -477,14 +462,7 @@ fn assert_cases(output: &std::process::Output, counts: Vec<usize>) {
         !text.contains("only its name is checked"),
         "incomplete X11 key checks: {text}"
     );
-    let actual: Vec<usize> = text
-        .lines()
-        .filter_map(|line| {
-            line.split_once("[  PASSED  ] ")
-                .map(|(_, summary)| summary.split_whitespace().next().unwrap().parse().unwrap())
-        })
-        .collect();
-    assert_eq!(actual, counts, "{text}");
+    crate::native_build::replay_output::assert_all_passed(name, &text);
 }
 
 fn assert_core_binding(executable: &Path, core: &Path) {

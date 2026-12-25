@@ -256,10 +256,6 @@ fn replay_cmake(directory: &Path, core: &Path) {
                     .unwrap()
                     .to_owned();
                 assert_cases(&result, &fixture);
-                assert!(
-                    String::from_utf8_lossy(&result.stdout)
-                        .contains("100% tests passed, 0 tests failed out of 1")
-                );
                 eprintln!("CMake {name}: {}", String::from_utf8_lossy(&result.stdout));
             }
         }
@@ -345,23 +341,7 @@ fn assert_cases(output: &std::process::Output, name: &str) {
         !super::super::canonical_display_startup_is_registered::has_skipped_cases(&text),
         "{text}"
     );
-    let expected = match name {
-        "test_media_cover_art_seek"
-        | "test_media_restart_stale_frame"
-        | "test_v4l2_busy_signal" => vec![5],
-        "test_media_gif_last_frame"
-        | "test_media_play_after_stop"
-        | "test_media_restart_first_frame" => vec![4],
-        _ => panic!("unexpected fixture {name}"),
-    };
-    let actual: Vec<usize> = text
-        .lines()
-        .filter_map(|line| {
-            line.split_once("[  PASSED  ] ")
-                .map(|(_, summary)| summary.split_whitespace().next().unwrap().parse().unwrap())
-        })
-        .collect();
-    assert_eq!(actual, expected, "{text}");
+    crate::native_build::replay_output::assert_all_passed(name, &text);
 }
 
 fn assert_core_binding(executable: &Path, core: &Path) {

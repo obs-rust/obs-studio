@@ -9,8 +9,41 @@
 ///
 /// `ctest -V` puts the number of the test before each line (`3: [  PASSED  ]`),
 /// and with `-j` it mixes the lines of several tests.
-pub(crate) fn passed_groups(_text: &str) -> Result<Vec<usize>, String> {
-    Ok(Vec::new())
+pub(crate) fn passed_groups(text: &str) -> Result<Vec<usize>, String> {
+    // For each test: the groups that began, and those that passed.
+    let mut tests = std::collections::BTreeMap::<&str, [Vec<usize>; 2]>::new();
+    let mut passed = Vec::new();
+    for line in text.lines() {
+        let Some((test, record)) = line.split_once('[') else {
+            continue;
+        };
+        if record.starts_with("  FAILED  ]") || record.starts_with("  SKIPPED ]") {
+            return Err(format!("a case did not pass ({line})"));
+        }
+        if let Some(cases) = number_before_tests(record, "Running ") {
+            tests.entry(test).or_default()[0].push(cases);
+        } else if let Some(cases) = number_before_tests(record, "  PASSED  ] ") {
+            tests.entry(test).or_default()[1].push(cases);
+            passed.push(cases);
+        }
+    }
+    for (test, [began, ended]) in &tests {
+        if began != ended || began.contains(&0) {
+            return Err(format!(
+                "groups of {began:?} cases ran and {ended:?} passed ({test:?})"
+            ));
+        }
+    }
+    if passed.is_empty() {
+        return Err("no cmocka cases ran".into());
+    }
+    Ok(passed)
+}
+
+/// `N` in `<before>N test(s).`
+fn number_before_tests(record: &str, before: &str) -> Option<usize> {
+    let (_, rest) = record.split_once(before)?;
+    rest.trim_end().strip_suffix(" test(s).")?.parse().ok()
 }
 
 /// Every case in the output of `name` passed, and there was one.
@@ -41,6 +74,15 @@ mod tests {
             2: [  PASSED  ] 5 test(s).\n1: [  PASSED  ] 2 test(s).\n\
             100% tests passed out of 2\n";
         assert_eq!(passed_groups(text), Ok(vec![5, 2]));
+    }
+
+    /// cmocka says "Running" on stdout and "PASSED" on stderr, and the replays
+    /// put one after the other.
+    #[test]
+    fn replay_output_reads_one_stream_after_the_other() {
+        let text = "[==========] tests: Running 2 test(s).\n[==========] tests: Running 5 test(s).\n\
+            [  PASSED  ] 2 test(s).\n[  PASSED  ] 5 test(s).\n";
+        assert_eq!(passed_groups(text), Ok(vec![2, 5]));
     }
 
     #[test]

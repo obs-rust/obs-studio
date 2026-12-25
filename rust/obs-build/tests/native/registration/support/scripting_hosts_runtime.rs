@@ -22,12 +22,9 @@ fn assert_cases(output: &std::process::Output, count: usize) {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(!text.to_ascii_lowercase().contains("skipped"), "{text}");
-    // Every unchanged executable contains exactly one cmocka case.
-    assert_eq!(
-        text.matches("[  PASSED  ] 1 test(s).").count(),
-        count,
-        "{text}"
-    );
+    // Each program is one cmocka group.
+    let groups = crate::native_build::replay_output::assert_all_passed("the programs", &text);
+    assert_eq!(groups.len(), count, "{text}");
     eprintln!("{text}");
 }
 
