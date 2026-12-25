@@ -1,0 +1,394 @@
+# Every job that can run on a macOS or Windows machine, and why it may.
+#
+# The rule (AGENTS.md, "Build host directive"): every build is made on Linux with
+# soldr. macOS and Windows machines run, verify and sign what Linux built.
+# ci/test_build_hosts.py compares this list with .github/workflows/ and
+# .github/actions/. Print what it finds: uv run --no-project ci/build_hosts.py
+#
+# kind:
+#   run-only      runs or checks what Linux built; no compile, link, package or
+#                 signing step
+#   signing       signs Linux-built files with the platform's own tools, on macOS
+#                 with the release DMG; compiles and links nothing
+#   native-build  a leftover that `issue` removes. No new one is accepted, and
+#                 `steps` names its build steps, so it cannot grow either.
+# legs: the matrix legs that run on macOS or Windows. Legs on Linux are not listed.
+# When a leftover moves to Linux, remove its entry here and in CEILING.
+
+# What the steps of these jobs may use. A runner label source, an action or a
+# repository script that is not listed counts as macOS/Windows or as a build, so
+# read what a new one does before you add it. A script entry can name one
+# subcommand and an environment variable that the step must set.
+[known]
+# Where labels of our own Linux runners come from.
+linux-labels = [
+  "vars.FORGE_QUICK_LABELS",
+  "build-project.yaml:reserve-tier2-linux-build:steps.reserve.outputs.runs-on",
+  "ci.yml:reserve-event-data:steps.reserve.outputs.runs-on",
+  "ci.yml:select-mq-runner:steps.select.outputs.runs-on",
+  "push.yaml:select-push-runner:steps.select.outputs.runs-on",
+]
+# Reusable workflows of other repositories that use only Linux.
+linux-workflows = ["obs-rust/.github/.github/workflows/claim-bot.yml"]
+actions = [
+  "actions/attest",
+  "actions/cache/restore",
+  "actions/cache/save",
+  "actions/checkout",
+  "actions/download-artifact",
+  "actions/upload-artifact",
+  "andriivitiv/setup-steamcmd",
+  "andriivitiv/steam-totp",
+  "astral-sh/setup-uv",
+  "github/codeql-action/upload-sarif",
+  "google-github-actions/auth",
+  "peter-evans/create-pull-request",
+  "yuzutech/annotations-action",
+]
+signing-actions = ["azure/artifact-signing-action", "azure/login"]
+scripts = [
+  ".github/scripts/retry",
+  "OBS_TIER2_PREBUILT=1 rust/tools/tier2-validate/validate.sh",
+  "build-aux/steam/scripts_macos/launch.sh",
+  "ci/app_identity_check.py",
+  "ci/cache_ledger.py",
+  "ci/fetch_libs_asset.py",
+  "ci/host_apt_mirrors.py",
+  "ci/macos_dmg_startup.py",
+  "ci/macos_startup_diagnostics.py",
+  "ci/macos_test_artifact.py run",
+  "ci/macos_test_workspace.py place",
+  "ci/macos_test_workspace.py restore",
+  "ci/macos_test_workspace.py unpack",
+  "ci/macos_tier2_bundle.py probe",
+  "ci/macos_tier2_bundle.py run",
+  "ci/native_cache_freshness.py",
+  "ci/native_cache_identity.py",
+  "ci/native_cache_seed.py",
+  "ci/native_cache_transport.py",
+  "ci/scheduled_steps.py",
+  "ci/services_validate.py",
+  "ci/soldr_cache_report.py",
+  "ci/update_feed.py",
+  "ci/vcam_audio_hw.py",
+  "ci/vcam_package_run.py",
+  "ci/vst3_package_probe.py",
+  "ci/windows_msi.py roundtrip",
+  "ci/windows_patches.py download",
+  "ci/windows_patches.py download-previous",
+  "ci/windows_patches.py install-tools",
+  "ci/windows_patches.py prepare-notes",
+  "ci/windows_zip_check.py",
+  "test/packaged-startup.py",
+]
+signing-scripts = [
+  "ci/macos_sign.py",
+  "ci/setup_macos_codesigning.py",
+  "ci/sparkle_mac_info.py",
+  "ci/windows_sign.py",
+  "ci/windows_signing.py download-previous",
+  "ci/windows_signing.py extract-artifact",
+  "ci/windows_signing.py install-rclone",
+  "ci/windows_signing.py setup-cng",
+  "ci/windows_signing.py sign-game-capture",
+  "ci/windows_signing.py sync-latest",
+  "ci/windows_signing.py upload-archive",
+]
+
+# Jobs that run, verify or sign what Linux built.
+
+[[job]]
+workflow = "build-project.yaml"
+job = "macos-app-startup"
+kind = "run-only"
+why = "starts the arm64 app that Linux built"
+
+[[job]]
+workflow = "build-project.yaml"
+job = "rust-tests-macos"
+kind = "run-only"
+why = "runs the Rust tests and the Tier 2 programs that Linux built"
+
+[[job]]
+workflow = "build-project.yaml"
+job = "rust-tests-macos-darling"
+kind = "run-only"
+why = "the same programs under Darling on a Linux machine, or on macos-26 when none is free"
+
+[[job]]
+workflow = "build-project.yaml"
+job = "rust-tier2-macos-kvm"
+kind = "run-only"
+why = "Tier 2 programs from Linux in a macOS guest, or on macos-26 when no KVM machine is free"
+
+[[job]]
+workflow = "build-project.yaml"
+job = "native-cache-transport"
+legs = [
+  "platform=windows, architecture=x64, runner=windows-2025-vs2026",
+  "platform=windows, architecture=arm64, runner=windows-2025-vs2026",
+]
+kind = "run-only"
+why = "manual probe: copies compiler cache files between runs, compiles nothing"
+
+[[job]]
+workflow = "release-rust.yaml"
+job = "windows_arm64_smoke"
+legs = [
+  "target=arm64, runner=windows-11-vs2026-arm",
+  "target=x64, runner=windows-2025-vs2026",
+]
+kind = "run-only"
+why = "starts the packaged release on real Windows"
+
+[[job]]
+workflow = "release-rust.yaml"
+job = "windows_msi"
+legs = [
+  "target=arm64, runner=windows-11-vs2026-arm",
+  "target=x64, runner=windows-2025-vs2026",
+]
+kind = "run-only"
+why = "installs and removes the finished MSI"
+
+[[job]]
+workflow = "release-rust.yaml"
+job = "macos_smoke"
+legs = [
+  "target=arm64, runner=macos-26",
+  "target=x86_64, runner=macos-26-intel",
+]
+kind = "run-only"
+why = "installs the finished DMG and starts the app"
+
+[[job]]
+workflow = "release-rust.yaml"
+job = "macos_sign"
+kind = "signing"
+why = "signs the app that Linux built, then makes, signs, notarizes and staples the release DMG (#7104, decision 2); compiles and links nothing"
+
+[[job]]
+workflow = "release-rust.yaml"
+job = "nightly_feed"
+kind = "signing"
+why = "signs the update feed with Sparkle's macOS tool"
+
+[[job]]
+workflow = "release-rust.yaml"
+job = "certify"
+kind = "signing"
+why = "signs the update feed with Sparkle's macOS tool"
+
+[[job]]
+workflow = "vcam-audio-hardware.yaml"
+job = "windows"
+kind = "run-only"
+why = "tests a package from an earlier run with a virtual audio cable"
+
+[[job]]
+workflow = "dispatch.yaml"
+job = "services-validation"
+kind = "run-only"
+why = "upstream only (obsproject): checks streaming service addresses"
+
+[[job]]
+workflow = "scheduled.yaml"
+job = "services-availability"
+kind = "run-only"
+why = "upstream only (obsproject): checks streaming service addresses"
+
+[[job]]
+workflow = "dispatch.yaml"
+job = "steam-upload"
+kind = "run-only"
+why = "upstream only (obsproject): unpacks finished packages and uploads them"
+
+[[job]]
+workflow = "publish.yaml"
+job = "steam-upload"
+kind = "run-only"
+why = "upstream only (obsproject): unpacks finished packages and uploads them"
+
+[[job]]
+workflow = "scheduled.yaml"
+job = "steam-upload"
+kind = "run-only"
+why = "upstream only (obsproject): unpacks finished packages and uploads them"
+
+# Native builds left to remove. This part can only shrink.
+
+[[job]]
+workflow = "build-project.yaml"
+job = "macos-build"
+legs = ["target=x86_64"]
+kind = "native-build"
+issue = 7126
+why = "the x86_64 app and DMG, with Xcode"
+steps = [
+  "Set Up Environment 🔧",
+  "Set Up soldr 🦀",
+  "Add the Rust x86_64 macOS target 🦀",
+  "Build OBS Studio 🧱 > Run macOS Build",
+  "Package OBS Studio 📀 > Run macOS packaging",
+]
+
+[[job]]
+workflow = "release-rust.yaml"
+job = "build"
+legs = ["os=macos, runner=macos-26, target=x86_64"]
+kind = "native-build"
+issue = 7126
+why = "the x86_64 release app and DMG, with Xcode"
+steps = [
+  "Select Xcode 🍏",
+  "Set up soldr 🦀",
+  "Add the Rust x86_64 macOS target 🦀",
+  "Build OBS-Studio-Rust 🧱 > Run macOS Build",
+  "Package OBS-Studio-Rust 📀 > Run macOS packaging",
+  "Build the VST3 package probe",
+]
+
+[[job]]
+workflow = "build-project.yaml"
+job = "rust-tier2-macos-asan"
+kind = "native-build"
+issue = 7127
+why = "Tier 2 with AddressSanitizer, with Xcode"
+steps = [
+  "Set Up soldr 🦀",
+  "Validate Tier 2 on macOS (libobs C vs with Rust) 🍏",
+]
+
+[[job]]
+workflow = "build-project.yaml"
+job = "windows-build"
+legs = [
+  "architecture=x64",
+  "architecture=arm64",
+]
+kind = "native-build"
+issue = 7844
+why = "the Windows app, with Visual Studio"
+steps = [
+  "Set Up soldr 🦀",
+  "Add the Rust arm64 Windows target 🦀",
+  "Build OBS Studio 🧱 > Run Windows Build",
+  "Measure Windows Cache Budgets",
+]
+
+[[job]]
+workflow = "release-rust.yaml"
+job = "build"
+legs = [
+  "os=windows, runner=windows-2025-vs2026, target=x64",
+  "os=windows, runner=windows-2025-vs2026, target=arm64",
+]
+kind = "native-build"
+issue = 7845
+why = "the Windows release packages, with Visual Studio"
+steps = [
+  "Set up soldr 🦀",
+  "Add the Rust Windows arm64 target 🦀",
+  "Build OBS-Studio-Rust 🧱 > Run Windows Build",
+  "Build the VST3 package probe",
+  "Build the BETA MSI 📦",
+]
+
+[[job]]
+workflow = "build-project.yaml"
+job = "rust-tests-windows"
+kind = "native-build"
+issue = 7846
+why = "compiles the Rust tests that it runs"
+steps = [
+  "Set Up soldr 🦀",
+  "Run Rust Tests (changed crates) 🧪",
+  "Run Rust Tests 🧪",
+  "Run Clippy 📎",
+  "Check Formatting 🎨",
+  "Check Published Qt SDK 🧩",
+]
+
+[[job]]
+workflow = "build-project.yaml"
+job = "rust-tier2-windows"
+kind = "native-build"
+issue = 7846
+why = "compiles the Tier 2 programs that it runs"
+steps = [
+  "Set Up soldr 🦀",
+  "Validate Tier 2 on Windows (libobs C vs with Rust) 🪟",
+]
+
+[[job]]
+workflow = "analyze-project.yaml"
+job = "windows"
+kind = "native-build"
+issue = 7846
+why = "PVS-Studio on a native build; switched off with `if: false`"
+steps = [
+  "Build OBS Studio 🧱 > Run Windows Build",
+  "Run PVS-Studio Analysis > Setup PVS-Studio",
+  "Run PVS-Studio Analysis > Activate PVS-Studio",
+  "Run PVS-Studio Analysis > Run PVS-Studio Analysis",
+]
+
+[[job]]
+workflow = "dispatch.yaml"
+job = "windows-patches"
+kind = "native-build"
+issue = 7846
+why = "upstream only (obsproject): packs updater patches from finished releases. Noted on #7846"
+steps = [
+  "uses ./.github/actions/windows-patches > Setup bouf",
+  "uses ./.github/actions/windows-patches > Install NSIS",
+  "uses ./.github/actions/windows-patches > Run bouf",
+]
+
+[[job]]
+workflow = "publish.yaml"
+job = "windows-patches"
+kind = "native-build"
+issue = 7846
+why = "upstream only (obsproject): packs updater patches from finished releases. Noted on #7846"
+steps = [
+  "uses ./.github/actions/windows-patches > Setup bouf",
+  "uses ./.github/actions/windows-patches > Install NSIS",
+  "uses ./.github/actions/windows-patches > Run bouf",
+]
+
+[[job]]
+workflow = "sign-windows.yaml"
+job = "create-windows-update"
+legs = [
+  "architecture=x64",
+  "architecture=arm64",
+]
+kind = "native-build"
+issue = 7845
+why = "signs, but also packs the installer. Called only by upstream"
+steps = [
+  "Run bouf 🥩 > Setup bouf",
+  "Run bouf 🥩 > Install NSIS",
+  "Run bouf 🥩 > Run bouf",
+]
+
+[[job]]
+workflow = "push.yaml"
+job = "sign-windows-build"
+kind = "native-build"
+issue = 7845
+why = "upstream only (obsproject): upstream's own copy of sign-windows.yaml, which this check cannot read"
+steps = [
+  "uses obsproject/obs-studio/.github/workflows/sign-windows.yaml",
+]
+
+[[job]]
+workflow = "vcam-audio-hardware.yaml"
+job = "macos"
+kind = "native-build"
+issue = 7130
+why = "compiles a small C program that feeds the virtual microphone. Noted on #7130"
+steps = [
+  "Feed the ring as OBS does",
+]

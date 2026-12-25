@@ -133,7 +133,9 @@ cannot prove both, so every ported unit carries the four tiers below.
   `rust/tools/linux-validate/run.py` (job `rust-linux-tier2`) and
   `rust/tools/tier2-validate/validate.sh` / `validate.ps1` on macOS and
   Windows (job `rust-tier2`). Each OFF/ON pair must export identical symbol
-  sets.
+  sets. Every new lane compiles on Linux with soldr, and macOS and Windows only
+  run the result ([Build hosts](../ci-tooling.md#build-hosts)). The lanes that
+  still compile on those machines are to be removed (#7127, #7846).
 
 ### Tier 3 — Differential tests against the original C (behavioral parity)
 
