@@ -240,6 +240,12 @@ static struct gs_shader *shader_create(gs_device_t *device, enum gs_shader_type 
 	shader->device = device;
 	shader->type = type;
 
+	shader->next = device->first_shader;
+	shader->prev_next = &device->first_shader;
+	device->first_shader = shader;
+	if (shader->next)
+		shader->next->prev_next = &shader->next;
+
 	gl_shader_parser_init(&glsp, type);
 	if (!gl_shader_parse(&glsp, shader_str, file))
 		success = false;
@@ -264,12 +270,33 @@ gs_shader_t *device_vertexshader_create(gs_device_t *device, const char *shader,
 	return ptr;
 }
 
+/* The device has GS_MAX_TEXTURES units for textures and as many for samplers.
+ * What a shader has beyond that stays unbound; the rest of it works. */
+static void report_units_missing(const struct gs_shader *shader, const char *file)
+{
+	size_t textures = 0;
+
+	for (size_t i = 0; i < shader->params.num; i++) {
+		if (shader->params.array[i].type == GS_SHADER_PARAM_TEXTURE)
+			textures++;
+	}
+
+	if (textures > GS_MAX_TEXTURES || shader->samplers.num > GS_MAX_TEXTURES)
+		blog(LOG_ERROR,
+		     "device_pixelshader_create (GL): %s has %u textures and %u samplers, "
+		     "only the first %u of each are used",
+		     file ? file : "(no file)", (unsigned int)textures, (unsigned int)shader->samplers.num,
+		     (unsigned int)GS_MAX_TEXTURES);
+}
+
 gs_shader_t *device_pixelshader_create(gs_device_t *device, const char *shader, const char *file, char **error_string)
 {
 	struct gs_shader *ptr;
 	ptr = shader_create(device, GS_SHADER_PIXEL, shader, file, error_string);
 	if (!ptr)
 		blog(LOG_ERROR, "device_pixelshader_create (GL) failed");
+	else
+		report_units_missing(ptr, file);
 	return ptr;
 }
 
@@ -301,7 +328,18 @@ void gs_shader_destroy(gs_shader_t *shader)
 	if (!shader)
 		return;
 
+	/* The current shader is unloaded first, so that the device does not use
+	 * it again, and loads a new one that gets the same address (#7977). */
+	if (shader->device->cur_vertex_shader == shader)
+		device_load_vertexshader(shader->device, NULL);
+	if (shader->device->cur_pixel_shader == shader)
+		device_load_pixelshader(shader->device, NULL);
+
 	remove_program_references(shader);
+
+	*shader->prev_next = shader->next;
+	if (shader->next)
+		shader->next->prev_next = shader->prev_next;
 
 	for (i = 0; i < shader->attribs.num; i++)
 		shader_attrib_free(shader->attribs.array + i);
@@ -454,6 +492,10 @@ static void program_set_param_data(struct gs_program *program, struct program_pa
 				pp->uploaded_texture_id = param->texture_id;
 			}
 		}
+
+		/* reported when the shader was created */
+		if (param->texture_id >= GS_MAX_TEXTURES)
+			return;
 
 		if (param->srgb)
 			device_load_texture_srgb(program->device, param->texture, param->texture_id);

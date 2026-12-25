@@ -716,6 +716,28 @@ void device_load_texture_srgb(gs_device_t *device, gs_texture_t *tex, int unit)
 	device_load_texture_internal(device, tex, unit, GL_DECODE_EXT);
 }
 
+void device_forget_texture(gs_device_t *device, const gs_texture_t *tex)
+{
+	/* a texture that was given up before it had its device */
+	if (!device)
+		return;
+
+	/* GL itself unbinds a texture that is deleted */
+	for (size_t i = 0; i < GS_MAX_TEXTURES; i++) {
+		if (device->cur_textures[i] == tex)
+			device->cur_textures[i] = NULL;
+	}
+
+	/* A shader keeps its textures while another one is loaded, and draws
+	 * with them when it is loaded again. */
+	for (struct gs_shader *shader = device->first_shader; shader; shader = shader->next) {
+		for (size_t i = 0; i < shader->params.num; i++) {
+			if (shader->params.array[i].texture == tex)
+				shader->params.array[i].texture = NULL;
+		}
+	}
+}
+
 static bool load_sampler_on_textures(gs_device_t *device, gs_samplerstate_t *ss, int sampler_unit)
 {
 	struct gs_shader *shader = device->cur_pixel_shader;
@@ -725,15 +747,15 @@ static bool load_sampler_on_textures(gs_device_t *device, gs_samplerstate_t *ss,
 		struct gs_shader_param *param = shader->params.array + i;
 
 		if (param->type == GS_SHADER_PARAM_TEXTURE && param->sampler_id == (size_t)sampler_unit &&
-		    param->texture) {
-			GLint decode = GL_SKIP_DECODE_EXT;
-			if (param->texture_id >= 0 && param->texture_id < GS_MAX_TEXTURES &&
-			    device->cur_texture_decode[param->texture_id])
-				decode = device->cur_texture_decode[param->texture_id];
-			else if (param->srgb)
-				decode = GL_DECODE_EXT;
+		    param->texture_id < GS_MAX_TEXTURES) {
+			/* What the unit holds, not param->texture: that is what
+			 * the shader was last used with, which may be destroyed
+			 * by now (#7977). */
+			struct gs_texture *tex = device->cur_textures[param->texture_id];
+			if (!tex)
+				continue;
 
-			GLuint sampler_obj = get_sampler_obj(ss, param->texture, decode);
+			GLuint sampler_obj = get_sampler_obj(ss, tex, device->cur_texture_decode[param->texture_id]);
 			if (ss && !sampler_obj)
 				return false;
 			if (!device_bind_sampler_unit(device, (GLuint)param->texture_id, sampler_obj))
@@ -787,7 +809,8 @@ static void load_default_pixelshader_samplers(struct gs_device *device, struct g
 	if (!ps)
 		return;
 
-	for (i = 0; i < ps->samplers.num; i++) {
+	/* gs_pixelshader_create() reports the samplers that have no unit */
+	for (i = 0; i < ps->samplers.num && i < GS_MAX_TEXTURES; i++) {
 		struct gs_sampler_state *ss = ps->samplers.array[i];
 		device->cur_samplers[i] = ss;
 	}

@@ -774,6 +774,7 @@ fn main() {
         "gs_samplerstate_t *device_samplerstate_create(",
         "static inline bool samplerstate_owns_obj(",
         "void gs_samplerstate_destroy(",
+        "void device_forget_texture(",
         "enum gs_texture_type device_get_texture_type(",
         "struct fbo_info *get_fbo(",
         "void device_copy_texture_region(",

@@ -3587,6 +3587,14 @@ area.
   smaller mip images: the texture is cut to one level as before, and the
   data laid out for the other levels is dropped. *All*, pending merge. Issue
   [#6498](https://github.com/obs-rust/obs-studio/issues/6498).
+- **Shaders and textures destroyed while in use on OpenGL.** A plugin that
+  destroys the shader or texture it last loaded, or a texture still set on
+  another shader, no longer leaves the OpenGL backend with a pointer to freed
+  memory, which could crash OBS or draw the wrong texture. A pixel shader
+  with more than 8 samplers no longer corrupts the backend's state; beyond 8
+  textures or samplers it logs one error when it is created. *Linux, macOS*,
+  pending merge. Issue
+  [#7977](https://github.com/obs-rust/obs-studio/issues/7977).
 - **Cube textures on OpenGL.** A cube texture a plugin creates with initial
   data now shows that data on Linux and macOS: the OpenGL backend bound it
   the wrong way, so every face stayed black, and it would have given faces
