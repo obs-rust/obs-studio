@@ -2947,8 +2947,12 @@ area.
   [#7427](https://github.com/obs-rust/obs-studio/issues/7427), upstream
   [obsproject/obs-studio#14343](https://github.com/obsproject/obs-studio/issues/14343).
 - A Media Source no longer leaks a packet when a seek, or the loop back to
-  the start, meets one that is only half decoded. *All*, pending merge.
-  Issue [#7691](https://github.com/obs-rust/obs-studio/issues/7691).
+  the start, meets one that is only half decoded. Hardware decoding skips a
+  frame that cannot be copied to memory instead of ending the stream, and
+  tries software once when the hardware decoder fails to open. *All*, pending
+  merge. Issues
+  [#7691](https://github.com/obs-rust/obs-studio/issues/7691),
+  [#7779](https://github.com/obs-rust/obs-studio/issues/7779).
 - With OpenGL, the SDR on HDR filter could be added, but did nothing and had
   no settings. *Linux, macOS*, pending merge. Issue
   [#7815](https://github.com/obs-rust/obs-studio/issues/7815).
