@@ -9,7 +9,8 @@
 #
 # or, from a configured OBS build: cmake --build <build> --target cross-win-x64
 # (cross-all for every alias). Aliases: win-x64, mac-arm64, mac-x64.
-# Warnings are reported; -DOBS_CROSS_WERROR=ON makes them errors. PR CI runs
+# Warnings are errors for win-x64 and only reported for macOS;
+# -DOBS_CROSS_WERROR=ON|OFF overrides that. PR CI runs
 # it (build-project.yaml, Cross Compile) when a change touches Windows or
 # macOS host code in a component listed here (ci/ci_scope.py, #1294).
 
@@ -36,7 +37,14 @@ if(NOT OBS_CROSS_TARGET)
   string(REPLACE ";" ", " _aliases "${OBS_CROSS_ALIASES}")
   message(FATAL_ERROR "Set -DOBS_CROSS_TARGET=<alias> (${_aliases})")
 endif()
-option(OBS_CROSS_WERROR "Treat warnings as errors in the cross-compile check" OFF)
+# The Windows app builds with clang-cl on Linux, where warnings are errors
+# (#7840), so the check that PR CI runs has to stop on them as well.
+if(OBS_CROSS_TARGET STREQUAL "win-x64")
+  set(_werror_default ON)
+else()
+  set(_werror_default OFF)
+endif()
+option(OBS_CROSS_WERROR "Treat warnings as errors in the cross-compile check" ${_werror_default})
 # Opt-in link step: produce a real shared libobs (DLL/dylib) for the alias from
 # the same objects the compile check builds, against the prebuilt dependencies'
 # import libraries. The default stays compile-only: the link needs the deps'
