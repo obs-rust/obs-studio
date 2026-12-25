@@ -782,7 +782,8 @@ static size_t mp4_write_prores(struct mp4_mux *mux, obs_encoder_t *enc)
 	codec_tag.i = (uint32_t)obs_data_get_int(settings, "codec_type");
 	obs_data_release(settings);
 
-#if __BYTE_ORDER == __LITTLE_ENDIAN
+/* MSVC does not define __BYTE_ORDER__; its targets are little-endian. */
+#if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 	codec_tag.i = ((codec_tag.i >> 24) & 0x000000FF) | ((codec_tag.i << 8) & 0x00FF0000) |
 		      ((codec_tag.i >> 8) & 0x0000FF00) | ((codec_tag.i << 24) & 0xFF000000);
 #endif
