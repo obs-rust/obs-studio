@@ -8,7 +8,7 @@ static inline struct obs_source_size_node size_node(const obs_source_t *source, 
 		.type = (int)source->info.type,
 		.has_data = source->context.data != NULL,
 		.has_callback = has_callback,
-		.has_filter_parent = source->filter_parent != NULL,
+		.has_filter_parent = obs_filter_link_load(&source->filter_parent) != NULL,
 		.enabled = source->enabled,
 		.async_active = os_atomic_load_bool(&source->async_active),
 		.async_rotation = source->async_rotation,
@@ -23,10 +23,12 @@ uint32_t obs_source_base_width(const obs_source_t *source)
 		return (uint32_t)os_atomic_load_long(&source->transition_actual_cx);
 	case OBS_SOURCE_SIZE_CALLBACK:
 		return source->info.get_width(source->context.data);
-	case OBS_SOURCE_SIZE_ASK_TARGET:
+	case OBS_SOURCE_SIZE_ASK_TARGET: {
 		/* A filter being attached or removed can have a parent and no
 		 * target yet (#2172). */
-		return source->filter_target ? obs_source_base_width(source->filter_target) : 0;
+		const obs_source_t *target = obs_filter_link_load(&source->filter_target);
+		return target ? obs_source_base_width(target) : 0;
+	}
 	case OBS_SOURCE_SIZE_ASYNC:
 		return source->async_width;
 	case OBS_SOURCE_SIZE_ASYNC_SWAPPED:
@@ -45,10 +47,12 @@ uint32_t obs_source_base_height(const obs_source_t *source)
 		return (uint32_t)os_atomic_load_long(&source->transition_actual_cy);
 	case OBS_SOURCE_SIZE_CALLBACK:
 		return source->info.get_height(source->context.data);
-	case OBS_SOURCE_SIZE_ASK_TARGET:
+	case OBS_SOURCE_SIZE_ASK_TARGET: {
 		/* A filter being attached or removed can have a parent and no
 		 * target yet (#2172). */
-		return source->filter_target ? obs_source_base_height(source->filter_target) : 0;
+		const obs_source_t *target = obs_filter_link_load(&source->filter_target);
+		return target ? obs_source_base_height(target) : 0;
+	}
 	case OBS_SOURCE_SIZE_ASYNC:
 		return source->async_height;
 	case OBS_SOURCE_SIZE_ASYNC_SWAPPED:

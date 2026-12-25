@@ -153,6 +153,7 @@
 #include "libobs/obs-source-filter-remove-fields.c.h"
 #include "libobs/obs-source-filter-set-index-fields.c.h"
 #include "libobs/obs-source-filter-set-order-fields.c.h"
+#include "libobs/obs-source-filter-walk-fields.c.h"
 #include "libobs/obs-source-flags-mixers-fields.c.h"
 #include "libobs/obs-source-frame-wrappers-fields.c.h"
 #include "libobs/obs-source-get-color-space-fields.c.h"
