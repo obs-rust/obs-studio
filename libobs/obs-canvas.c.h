@@ -33,12 +33,13 @@ _Static_assert(OBS_CANVAS_RULES_MAX_CHANNELS == MAX_CHANNELS, "MAX_CHANNELS");
 
 /*** Internal API ***/
 
-/* Clear mixes attached to canvases */
+/* Clear mixes attached to canvases, private ones included: those are only in
+ * the UUID table, not in the name table that hh links (#7847). */
 void obs_free_canvas_mixes(void)
 {
 	pthread_mutex_lock(&obs->data.canvases_mutex);
 	struct obs_context_data *ctx, *tmp;
-	HASH_ITER (hh, (struct obs_context_data *)obs->data.canvases, ctx, tmp) {
+	HASH_ITER (hh_uuid, (struct obs_context_data *)obs->data.canvases, ctx, tmp) {
 		obs_canvas_t *canvas = (obs_canvas_t *)ctx;
 		obs_canvas_clear_mix(canvas);
 	}

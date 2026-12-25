@@ -52,7 +52,7 @@ void *obs_video_reset_repoint_canvas_first(void)
 void *obs_video_reset_repoint_canvas_next(void *canvas);
 void *obs_video_reset_repoint_canvas_next(void *canvas)
 {
-	return ((struct obs_context_data *)canvas)->hh.next;
+	return ((struct obs_context_data *)canvas)->hh_uuid.next;
 }
 
 /* A canvas without a mix answers NULL: the original skips it. */
