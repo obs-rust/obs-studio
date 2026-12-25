@@ -189,6 +189,12 @@ class DriverTest(unittest.TestCase):
         self.assertNotIn("--release", steps[3])
         self.assertIn("--release", " ".join(build.steps(build.parse(["--release"]))[-1]))
 
+    def test_c_and_cxx_use_soldrs_compiler_cache(self) -> None:
+        args = build.parse([])
+        self.assertIn("-DOBS_ZCCACHE_LAUNCHER=/soldr/zccache-soldr", build.steps(args, "/soldr/zccache-soldr")[0])
+        self.assertIn("-DENABLE_ZCCACHE=ON", build.steps(args, "/soldr/zccache-soldr")[0])
+        self.assertIn("-DENABLE_ZCCACHE=OFF", build.steps(args, None)[0])
+
     def test_cargo_output_stays_raw(self) -> None:
         self.assertEqual(build.environment({"SOLDR_PORCELAIN": "1"})["SOLDR_PORCELAIN"], "0")
 
