@@ -366,9 +366,14 @@ int obs_mux_output_write_packet(struct AVFormatContext *output, struct AVBufferR
 	return ret > 0 ? 0 : ret;
 }
 
-void obs_mux_output_write_trailer(struct AVFormatContext *output)
+int obs_mux_output_write_held(struct AVFormatContext *output)
 {
-	av_write_trailer(output);
+	return av_interleaved_write_frame(output, NULL);
+}
+
+int obs_mux_output_write_trailer(struct AVFormatContext *output)
+{
+	return av_write_trailer(output);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -473,9 +478,13 @@ bool obs_mux_file_flush(void *file, char *reason, size_t reason_size)
 	return false;
 }
 
-void obs_mux_file_close(void *file)
+bool obs_mux_file_close(void *file, char *reason, size_t reason_size)
 {
-	fclose(file);
+	if (fclose(file) == 0)
+		return true;
+
+	copy_errno_text(reason, reason_size);
+	return false;
 }
 
 /* File-local macros (BUILD.md). */
