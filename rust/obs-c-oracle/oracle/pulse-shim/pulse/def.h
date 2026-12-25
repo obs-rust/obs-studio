@@ -57,8 +57,7 @@ typedef enum pa_context_state {
 	PA_CONTEXT_TERMINATED,
 } pa_context_state_t;
 
-/* For the pulseaudio-wrapper oracle (oracle/pulse_wrapper.c) and its adapter
- * (oracle/pulse_wrapper_adapter.c). */
+/* For the pulseaudio-wrapper oracle (oracle/pulse_wrapper.c). */
 typedef enum pa_stream_state {
 	PA_STREAM_UNCONNECTED,
 	PA_STREAM_CREATING,

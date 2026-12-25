@@ -41,12 +41,19 @@ void oracle_pulse_output_adapter_reset(void);
 /* The time os_gettime_ns() reports; the host reset puts it to 0. */
 void oracle_pulse_output_set_time(uint64_t now_ns);
 
-/* Hands frames of silence to the capture callback the monitor added last;
- * false when there is none. */
+/* The source's volume and activation count; a new source has 1 and 1. */
+void oracle_pulse_output_source_set(obs_source_t *source, float volume, long activate_refs);
+
+/* Hands frames of the same sweep to the capture callback the monitor added
+ * last; false when there is none. */
 bool oracle_pulse_output_fire_audio(obs_source_t *source, uint32_t frames);
 
 /* Runs every task the fake os_task_queue has been given, in order. */
 void oracle_pulse_output_run_queue(void);
+
+/* The lines logged since the last call or host reset, one per line, as
+ * "level | format | text". Returns their length. */
+size_t oracle_pulse_output_take_log(char *out, size_t capacity);
 
 /* ---- The renamed libobs calls ----------------------------------------- */
 

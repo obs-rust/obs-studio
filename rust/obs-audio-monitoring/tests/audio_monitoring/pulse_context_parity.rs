@@ -39,8 +39,9 @@ use obs_c_oracle::bmem::oracle_bfree;
 use obs_c_oracle::pulse_wrapper::{
     CONTEXT_FAILED, CONTEXT_READY, Knob, OPERATION_DONE, OPERATION_RUNNING, oracle_devices_match,
     oracle_get_default_id, oracle_pulse_reset, oracle_pulse_shim_context_states,
-    oracle_pulse_shim_operation_states, oracle_pulse_shim_reset, oracle_pulse_shim_set,
-    oracle_pulseaudio_accept, oracle_pulseaudio_connect_playback, oracle_pulseaudio_context_good,
+    oracle_pulse_shim_fire_context_state, oracle_pulse_shim_operation_states,
+    oracle_pulse_shim_reset, oracle_pulse_shim_set, oracle_pulseaudio_accept,
+    oracle_pulseaudio_connect_playback, oracle_pulseaudio_context_good,
     oracle_pulseaudio_get_server_info, oracle_pulseaudio_get_sink_info,
     oracle_pulseaudio_get_sink_info_list, oracle_pulseaudio_get_source_info,
     oracle_pulseaudio_get_source_info_list, oracle_pulseaudio_init, oracle_pulseaudio_lock,
@@ -517,6 +518,51 @@ fn subscribe_sinks_without_an_operation_fails() {
         },
     );
     assert_eq!(ret, -1);
+}
+
+/// The failed-context callback runs for a failed context alone, and the
+/// mainloop is signalled at every change.
+#[test]
+fn a_failed_context_calls_back() {
+    static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    unsafe extern "C" fn failed() {
+        CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    /// The calls after each of four state changes.
+    fn changes() -> [u32; 4] {
+        CALLS.store(0, std::sync::atomic::Ordering::Relaxed);
+        [(); 4].map(|()| {
+            // SAFETY: single-threaded test; the context is live.
+            unsafe { oracle_pulse_shim_fire_context_state() };
+            CALLS.load(std::sync::atomic::Ordering::Relaxed)
+        })
+    }
+
+    // Connecting, ready, failed and terminated.
+    let plan = Plan::new().context_states(&[1, 4, 5, 6]);
+    let calls = compare(
+        &plan,
+        || {
+            // SAFETY: single-threaded test.
+            unsafe {
+                oracle_pulseaudio_set_context_failed_callback(Some(failed));
+                oracle_pulseaudio_init();
+                let calls = changes();
+                oracle_pulseaudio_set_context_failed_callback(None);
+                oracle_pulseaudio_unref();
+                calls
+            }
+        },
+        || {
+            rust::pulseaudio_set_context_failed_callback(Some(failed));
+            rust::pulseaudio_init();
+            let calls = changes();
+            rust::pulseaudio_set_context_failed_callback(None);
+            rust::pulseaudio_unref();
+            calls
+        },
+    );
+    assert_eq!(calls, [0, 0, 1, 1]);
 }
 
 #[test]

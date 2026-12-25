@@ -1,6 +1,6 @@
 /* Test-only stand-in for libpulse's <pulse/thread-mainloop.h>, for the
- * pulseaudio-wrapper oracle (oracle/pulse_wrapper.c) and its adapter
- * (oracle/pulse_wrapper_adapter.c), so cargo test needs no libpulse headers.
+ * pulseaudio-wrapper oracle (oracle/pulse_wrapper.c), so cargo test needs no
+ * libpulse headers.
  *
  * Where the real header is installed (GCC and Clang see it with
  * __has_include_next), it is used instead and nothing below is defined. The

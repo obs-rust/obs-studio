@@ -2,10 +2,10 @@
 //! the PulseAudio output monitor's lifecycle, capture callback, backlog
 //! catch-up and sink-event reconnect.
 //!
-//! The monitor, its stream, resampler, deque, buffer attributes, playback
-//! lock, the four file statics and every `pa_*`, libobs and task-queue call
-//! stay C in `pulseaudio-output-adapter.c.h`. [`Host`] asks for each of those
-//! steps where the C takes it; this module keeps the decisions and the order.
+//! The monitor, its stream, queue and lock and every `pa_*` and libobs call are
+//! the host's (`ffi::pulse_output`, as `pulseaudio-output-adapter.c.h` is the
+//! C's). [`Host`] asks for each of those steps where the C takes it; this
+//! module keeps the decisions and the order.
 //!
 //! No pointer crosses the boundary: a monitor, source, settings, playback,
 //! write, event, queue or info handle is an opaque Copy token of the host.
@@ -1082,8 +1082,9 @@ pub fn destroy<H: Host>(host: &mut H, monitor: Option<H::Monitor>) {
         return;
     };
 
-    free(host, monitor);
-
+    // Off the list first: the sink event queue and
+    // `obs_reset_audio_monitoring()` reset every monitor on it, and would open
+    // this one again while it is being freed (#7711).
     host.monitors_lock();
     host.unregister_monitor(monitor);
     let count = host.monitor_count();
@@ -1093,6 +1094,8 @@ pub fn destroy<H: Host>(host: &mut H, monitor: Option<H::Monitor>) {
         .last_monitor(count)
         .then(|| sink_events_take_queue(host));
     host.monitors_unlock();
+
+    free(host, monitor);
 
     if let Some(queue) = queue {
         host.destroy_queue(queue);

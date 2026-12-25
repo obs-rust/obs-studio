@@ -1,39 +1,53 @@
 //! Tier 3 parity: the Rust port of
 //! `libobs/audio-monitoring/pulse/pulseaudio-output.c.h` against the original
-//! C (oracle/pulse_output_posix.c), both over the shared adapter translation
-//! unit (oracle/pulse_output_adapter_posix.c) and the fake libpulse server of
-//! oracle/pulse_wrapper_shim.c.
+//! C (oracle/pulse_output_posix.c), both over one fake libobs
+//! (oracle/pulse_output_adapter_posix.c) and one fake libpulse server
+//! (oracle/pulse_wrapper_shim.c). The C reaches them through its adapter, the
+//! Rust host (`ffi::pulse_output::Adapter`) directly, with
+//! `pulse_output_oracle_libobs` as its libobs.
 //!
-//! A scenario resets the fake libobs core, the shared adapter's queue and
-//! wrapper statics and the fake server, builds a source with fixed flags,
+//! A scenario resets the fake libobs core, the queue and wrapper statics and
+//! the fake server, builds a source with fixed flags,
 //! name and device setting, runs one side, takes the trace of every libpulse
 //! call it made, then repeats the same fixture for the other side and
 //! compares the traces and return values. Both sides therefore have to make
 //! the same server calls, in the same order, with the same arguments:
 //! server and sink queries, stream creation, flags, buffer attributes,
 //! subscriptions, resampling setup and teardown, and the reconnect path a
-//! sink event queues.
+//! sink event queues. They also have to log the same lines, with the same
+//! level and the same format, which a log handler gets.
 //!
 //! The Tier 3 oracle compiles the C reference (oracle/pulse_output_posix.c)
 //! into itself through the shared adapter translation unit; this file is what
 //! compares the two implementations over one fake server.
+//!
+//! Intentional difference from the original C, made in the C reference too:
+//! `audio_monitor_destroy()` takes the monitor off the list before it frees
+//! it, so no sink event opens it again in between (#7866).
+//! `test_pulse_monitor_teardown` covers it.
 
 use std::ffi::{CStr, CString, c_int};
+use std::ptr;
 
-use obs_audio_monitoring::ffi::pulse_output as rust;
 use obs_audio_monitoring::pulse_monitor::DO_NOT_SELF_MONITOR;
+use obs_audio_monitoring::pulse_output::Host;
 use obs_audio_monitoring::pulse_stream_flags::SUBSCRIPTION_EVENT_REMOVE;
+use obs_c_oracle::pulse_output as c;
 use obs_c_oracle::pulse_output::{
     oracle_audio_monitor_create, oracle_audio_monitor_destroy, oracle_audio_monitor_reset,
     oracle_pulse_output_adapter_reset, oracle_pulse_output_fire_audio,
     oracle_pulse_output_host_reset, oracle_pulse_output_run_queue,
     oracle_pulse_output_set_monitoring_device, oracle_pulse_output_set_time,
     oracle_pulse_output_source_free, oracle_pulse_output_source_new,
-    oracle_pulse_shim_fire_sink_event, oracle_pulse_shim_fire_stream_state,
+    oracle_pulse_output_source_set, oracle_pulse_shim_fire_sink_event,
+    oracle_pulse_shim_fire_stream_state, oracle_pulse_shim_set_timing,
+    oracle_pulse_shim_set_write_limit, take_log,
 };
 use obs_c_oracle::pulse_wrapper::{Knob, oracle_pulse_reset, oracle_pulse_shim_reset, take_trace};
 
 use proptest::prelude::*;
+
+use super::pulse_output_oracle_libobs as rust;
 
 /// Both sides drive the shared fake libpulse and the adapter's file-scope
 /// queue, so one scenario runs at a time. On Linux and FreeBSD,
@@ -99,6 +113,7 @@ where
         assert!(!source.is_null(), "fixture source");
         let c = reference(source);
         let c_trace = take_trace();
+        let c_log = take_log();
         oracle_pulse_output_source_free(source);
 
         start_fixture(monitoring_device, knobs);
@@ -106,11 +121,153 @@ where
         assert!(!source.is_null(), "fixture source");
         let r = port(source);
         let r_trace = take_trace();
+        let r_log = take_log();
         oracle_pulse_output_source_free(source);
 
         assert_eq!(c_trace, r_trace, "the libpulse calls of the two sides");
+        assert_eq!(c_log, r_log, "the log lines of the two sides");
         assert_eq!(c, r, "the value the two sides returned");
         r
+    }
+}
+
+/// One log line of the original C, and the same one of the Rust host.
+type LogLine = (unsafe fn(), fn(&mut rust::OracleHost));
+
+/// Every log line, with and without its strings.
+const LOG_LINES: &[LogLine] = &[
+    (
+        || unsafe { c::pulse_out_log_server(c"sink é".as_ptr(), c"50%s".as_ptr()) },
+        |host| host.log_server(Some("sink é".as_bytes()), Some("50%s".as_bytes())),
+    ),
+    (
+        || unsafe { c::pulse_out_log_server(ptr::null(), ptr::null()) },
+        |host| host.log_server(None, None),
+    ),
+    (
+        || unsafe { c::pulse_out_log_sink_format(c"sink é".as_ptr(), 48000, 2) },
+        |host| host.log_sink_format(Some("sink é".as_bytes()), 48000, 2),
+    ),
+    (
+        || unsafe { c::pulse_out_log_sink_format(ptr::null(), 48000, 2) },
+        |host| host.log_sink_format(None, 48000, 2),
+    ),
+    (
+        || unsafe { c::pulse_out_log_format_unsupported(c"sink é".as_ptr(), c"50%s".as_ptr()) },
+        |host| host.log_format_unsupported(Some("sink é".as_bytes()), Some("50%s".as_bytes())),
+    ),
+    (
+        || unsafe { c::pulse_out_log_format_unsupported(ptr::null(), ptr::null()) },
+        |host| host.log_format_unsupported(None, None),
+    ),
+    (
+        || unsafe { c::pulse_out_log_channels_unsupported(9, 2) },
+        |host| host.log_channels_unsupported(9, 2),
+    ),
+    (
+        || unsafe {
+            c::pulse_out_log_dropped(c"sink é".as_ptr(), 9223372036854775813, 1099511627776)
+        },
+        |host| {
+            host.log_dropped(
+                Some("sink é".as_bytes()),
+                9223372036854775813,
+                1099511627776,
+            )
+        },
+    ),
+    (
+        || unsafe { c::pulse_out_log_dropped(ptr::null(), 9223372036854775813, 1099511627776) },
+        |host| host.log_dropped(None, 9223372036854775813, 1099511627776),
+    ),
+    (
+        || unsafe { c::pulse_out_log_stopped(c"sink é".as_ptr()) },
+        |host| host.log_stopped(Some("sink é".as_bytes())),
+    ),
+    (
+        || unsafe { c::pulse_out_log_stopped(ptr::null()) },
+        |host| host.log_stopped(None),
+    ),
+    (
+        || unsafe { c::pulse_out_log_counts(18446744073709551615, 8589934592) },
+        |host| host.log_counts(18446744073709551615, 8589934592),
+    ),
+    (
+        || unsafe { c::pulse_out_log_feedback(c"sink é".as_ptr()) },
+        |host| host.log_feedback(Some("sink é".as_bytes())),
+    ),
+    (
+        || unsafe { c::pulse_out_log_feedback(ptr::null()) },
+        |host| host.log_feedback(None),
+    ),
+    (
+        || unsafe { c::pulse_out_log_no_server_info() },
+        |host| host.log_no_server_info(),
+    ),
+    (
+        || unsafe { c::pulse_out_log_no_sink_info() },
+        |host| host.log_no_sink_info(),
+    ),
+    (
+        || unsafe { c::pulse_out_log_fallback(c"sink é".as_ptr()) },
+        |host| host.log_fallback(Some("sink é".as_bytes())),
+    ),
+    (
+        || unsafe { c::pulse_out_log_fallback(ptr::null()) },
+        |host| host.log_fallback(None),
+    ),
+    (
+        || unsafe { c::pulse_out_log_invalid_source_info() },
+        |host| host.log_invalid_source_info(),
+    ),
+    (
+        || unsafe { c::pulse_out_log_invalid_spec() },
+        |host| host.log_invalid_spec(),
+    ),
+    (
+        || unsafe { c::pulse_out_log_resampler_failed(c"audio_monitor_init".as_ptr()) },
+        |host| host.log_resampler_failed(b"audio_monitor_init"),
+    ),
+    (
+        || unsafe { c::pulse_out_log_no_stream() },
+        |host| host.log_no_stream(),
+    ),
+    (
+        || unsafe { c::pulse_out_log_no_connect() },
+        |host| host.log_no_connect(),
+    ),
+    (
+        || unsafe { c::pulse_out_log_started(c"sink é".as_ptr(), false) },
+        |host| host.log_started(Some("sink é".as_bytes()), false),
+    ),
+    (
+        || unsafe { c::pulse_out_log_started(ptr::null(), true) },
+        |host| host.log_started(None, true),
+    ),
+    (
+        || unsafe { c::pulse_out_log_server_lost() },
+        |host| host.log_server_lost(),
+    ),
+    (
+        || unsafe { c::pulse_out_log_stream_lost(c"sink é".as_ptr()) },
+        |host| host.log_stream_lost(Some("sink é".as_bytes())),
+    ),
+    (
+        || unsafe { c::pulse_out_log_stream_lost(ptr::null()) },
+        |host| host.log_stream_lost(None),
+    ),
+];
+
+#[test]
+fn log_lines_match() {
+    let _serial = serial();
+    for (reference, port) in LOG_LINES {
+        // SAFETY: single-threaded test; literal or null strings.
+        unsafe { reference() };
+        let c = take_log();
+        port(&mut rust::OracleHost::default());
+        assert_eq!(c.len(), 1, "one line: {c:?}");
+        assert_eq!(c, take_log());
     }
 }
 
@@ -321,6 +478,35 @@ struct Packet {
     state: c_int,
     playback_ret: c_int,
     now_ns: u64,
+    audio: Sound,
+}
+
+/// The source's side of a packet, and what the server says of its buffer.
+#[derive(Clone, Copy, Debug)]
+struct Sound {
+    frames: u32,
+    volume: f32,
+    activate_refs: std::ffi::c_long,
+    queued: i64,
+    playing: bool,
+    corrupt: c_int,
+    server_tlength: u32,
+    write_limit: usize,
+}
+
+impl Default for Sound {
+    fn default() -> Self {
+        Self {
+            frames: 480,
+            volume: 1.0,
+            activate_refs: 1,
+            queued: 0,
+            playing: false,
+            corrupt: 0,
+            server_tlength: 0,
+            write_limit: usize::MAX,
+        }
+    }
 }
 
 /// Creates a monitor, feeds it the packets, running the queue after each one,
@@ -345,7 +531,17 @@ fn feed(
                 obs_c_oracle::pulse_wrapper::oracle_pulse_shim_set(knob.index(), value);
             }
             oracle_pulse_output_set_time(packet.now_ns);
-            fired.push(oracle_pulse_output_fire_audio(source, 480));
+            let sound = packet.audio;
+            oracle_pulse_output_source_set(source, sound.volume, sound.activate_refs);
+            oracle_pulse_shim_set_timing(
+                sound.queued + 1000,
+                1000,
+                sound.playing.into(),
+                sound.corrupt,
+                sound.server_tlength,
+            );
+            oracle_pulse_shim_set_write_limit(sound.write_limit);
+            fired.push(oracle_pulse_output_fire_audio(source, sound.frames));
             oracle_pulse_output_run_queue();
         }
         destroy(monitor);
@@ -389,6 +585,7 @@ fn failed_stream_matches() {
         state,
         playback_ret,
         now_ns,
+        audio: Sound::default(),
     };
     compare_packets(&[
         at(STREAM_CREATING, 0, 1),
@@ -400,6 +597,33 @@ fn failed_stream_matches() {
         at(STREAM_TERMINATED, -1, 1_000_000_003),
         at(STREAM_FAILED, 0, 2_000_000_003),
         at(STREAM_READY, 0, 2_000_000_004),
+    ]);
+}
+
+/// The server holds more than it should for longer than the window: the
+/// monitor drops the excess from its own queue and rewinds for the rest. The
+/// written audio has to be the same too.
+#[test]
+fn backlog_drop_matches() {
+    let at = |ms: u64, queued: i64, write_limit| Packet {
+        state: STREAM_READY,
+        playback_ret: 0,
+        now_ns: 1 + ms * 1_000_000,
+        audio: Sound {
+            volume: 0.5,
+            queued,
+            playing: true,
+            write_limit,
+            ..Sound::default()
+        },
+    };
+    compare_packets(&[
+        at(0, 200_000, usize::MAX),
+        // The server refuses the writes, so the monitor queues the audio.
+        at(500, 200_000, 0),
+        at(1000, 190_000, 0),
+        at(2100, 190_000, usize::MAX),
+        at(2110, 0, usize::MAX),
     ]);
 }
 
@@ -477,7 +701,50 @@ proptest! {
     ) {
         let packets: Vec<Packet> = packets
             .into_iter()
-            .map(|(state, playback_ret, now_ns)| Packet { state, playback_ret, now_ns })
+            .map(|(state, playback_ret, now_ns)| Packet {
+                state,
+                playback_ret,
+                now_ns,
+                audio: Sound::default(),
+            })
+            .collect();
+        compare_packets(&packets);
+    }
+
+    /// Random audio over a stream that plays: sizes, volumes, an inactive
+    /// source, what the server holds and how much it takes.
+    #[test]
+    fn random_audio_matches(
+        packets in proptest::collection::vec(
+            (
+                (0u32..=1024, prop_oneof![Just(1.0f32), 0.0f32..4.0], 0..=1i64),
+                (0i64..=400_000, any::<bool>(), prop_oneof![8 => Just(0i32), 1 => 1..=3i32]),
+                (0u32..=100_000, prop_oneof![Just(usize::MAX), Just(0), 64usize..=5000], 0u64..=900),
+            ),
+            1..12,
+        ),
+    ) {
+        let mut ms = 0;
+        let packets: Vec<Packet> = packets
+            .into_iter()
+            .map(|((frames, volume, refs), (queued, playing, corrupt), (tlength, limit, step))| {
+                ms += step;
+                Packet {
+                    state: STREAM_READY,
+                    playback_ret: 0,
+                    now_ns: 1 + ms * 1_000_000,
+                    audio: Sound {
+                        frames,
+                        volume,
+                        activate_refs: refs as std::ffi::c_long,
+                        queued,
+                        playing,
+                        corrupt,
+                        server_tlength: tlength,
+                        write_limit: limit,
+                    },
+                }
+            })
             .collect();
         compare_packets(&packets);
     }

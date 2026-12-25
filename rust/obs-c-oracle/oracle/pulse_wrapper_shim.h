@@ -24,6 +24,26 @@ _Static_assert(offsetof(pa_server_info, server_name) == 3 * sizeof(const char *)
 _Static_assert(offsetof(pa_server_info, default_sink_name) == (sizeof(void *) == 8 ? 48 : 28), "default sink offset");
 _Static_assert(offsetof(pa_server_info, channel_map) == (sizeof(void *) == 8 ? 68 : 40), "server channel map offset");
 
+/* What the Rust port reads itself; `ffi::libpulse` asserts the same numbers. */
+_Static_assert(sizeof(pa_sample_spec) == 12 && offsetof(pa_sample_spec, rate) == 4 &&
+		       offsetof(pa_sample_spec, channels) == 8,
+	       "pa_sample_spec");
+_Static_assert(sizeof(pa_buffer_attr) == 20 && offsetof(pa_buffer_attr, tlength) == 4 &&
+		       offsetof(pa_buffer_attr, prebuf) == 8 && offsetof(pa_buffer_attr, minreq) == 12 &&
+		       offsetof(pa_buffer_attr, fragsize) == 16,
+	       "pa_buffer_attr");
+_Static_assert(offsetof(pa_sink_info, index) == sizeof(void *) &&
+		       offsetof(pa_sink_info, description) == 2 * sizeof(void *) &&
+		       offsetof(pa_sink_info, sample_spec) == 3 * sizeof(void *),
+	       "pa_sink_info");
+_Static_assert(sizeof(struct timeval) != 16 ||
+		       (sizeof(pa_timing_info) == 104 && offsetof(pa_timing_info, playing) == 48 &&
+			offsetof(pa_timing_info, write_index_corrupt) == 52 &&
+			offsetof(pa_timing_info, write_index) == 56 &&
+			offsetof(pa_timing_info, read_index_corrupt) == 64 &&
+			offsetof(pa_timing_info, read_index) == 72),
+	       "pa_timing_info");
+
 enum oracle_pulse_knob {
 	/* 1: pa_threaded_mainloop_new() returns a mainloop, else NULL. */
 	ORACLE_PULSE_MAINLOOP_OK = 0,
@@ -77,6 +97,10 @@ void oracle_pulse_shim_sinks(const struct oracle_pulse_sink *sinks, size_t count
  * it and returns the byte count stored (not counting the NUL). */
 size_t oracle_pulse_shim_take_trace(char *out, size_t capacity);
 
+/* Invokes the callback pa_context_set_state_callback() stored, as a context
+ * that changed its state; the script says to which. */
+void oracle_pulse_shim_fire_context_state(void);
+
 /* Invokes the callback pa_context_set_subscribe_callback() stored, as the
  * server reporting a sink subscription event. */
 void oracle_pulse_shim_fire_sink_event(int event, uint32_t index);
@@ -85,3 +109,12 @@ void oracle_pulse_shim_fire_sink_event(int event, uint32_t index);
  * pa_stream_set_state_callback() stored for it, as the server answering.
  * Returns whether there was one. */
 bool oracle_pulse_shim_fire_stream_state(int state);
+
+/* What the server says about the stream's buffer: pa_stream_get_timing_info()
+ * and the target length of pa_stream_get_buffer_attr(). `corrupt` is 1 for the
+ * write index, 2 for the read index, 3 for both. The reset clears it. */
+void oracle_pulse_shim_set_timing(int64_t write_index, int64_t read_index, int playing, int corrupt, uint32_t tlength);
+
+/* The most bytes pa_stream_begin_write() grants, or 0 to make it fail; the
+ * reset lifts the limit. */
+void oracle_pulse_shim_set_write_limit(size_t bytes);

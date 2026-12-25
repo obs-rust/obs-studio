@@ -1,9 +1,7 @@
 //! `oracle_*` build of
 //! `libobs/audio-monitoring/pulse/pulseaudio-wrapper.c.h`
 //! (oracle/pulse_wrapper.c), and the fake libpulse of
-//! oracle/pulse_wrapper_shim.c that both it and the Rust port's adapter
-//! (`audio-monitoring/pulse/pulseaudio-wrapper-fields.c.h`,
-//! oracle/pulse_wrapper_adapter.c) call. Tier 3 runs one side, reads its
+//! oracle/pulse_wrapper_shim.c that both it and the Rust port call. Tier 3 runs one side, reads its
 //! trace, resets the shim, runs the other side and compares the two.
 
 use core::ffi::{c_char, c_int, c_void};
@@ -158,6 +156,9 @@ unsafe extern "C" {
     /// followed by the end-of-list event (eol 1, no sink info). Once called,
     /// the fake answers the list synchronously; the strings are copied.
     pub fn oracle_pulse_shim_sinks(sinks: *const PulseSink, count: usize);
+    /// Invokes the context's state callback, which asks for the next scripted
+    /// state.
+    pub fn oracle_pulse_shim_fire_context_state();
     /// The trace so far, one NUL-terminated line per libpulse call; resets it.
     pub fn oracle_pulse_shim_take_trace(out: *mut c_char, capacity: usize) -> usize;
 }
