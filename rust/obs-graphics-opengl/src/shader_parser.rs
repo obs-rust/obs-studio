@@ -5,8 +5,7 @@
 //! parameters, structs, samplers and functions. [`translate`] walks that and
 //! writes the GLSL the C writes, byte for byte, with the C's quirks:
 //!
-//! - an array parameter loses its count, and a type or function it does not
-//!   know is copied as it is;
+//! - a type or function it does not know is copied as it is;
 //! - `main` declares its parameters with their HLSL types, and fills only the
 //!   first one from the inputs;
 //! - a call without its closing parenthesis takes tokens past the end of its
@@ -20,6 +19,9 @@
 //!   with an earlier one's, such as `uv2` after `uv`, is changed by that
 //!   rename too. The GLSL then has a name that the attribute list does not.
 //!   Here only whole names are renamed.
+//! - The C declares an array parameter without its count, so
+//!   `uniform float weights[4];` becomes `uniform float weights;`. Here it
+//!   keeps the count.
 //!
 //! The C crashes on these shaders, and an effect file can contain any of them:
 //!
@@ -362,7 +364,11 @@ impl<'s, 'a> Writer<'s, 'a> {
         })?;
         self.type_name(var.type_name)?;
         self.push(" ")?;
-        self.push(var.name)
+        self.push(var.name)?;
+        if var.array_count > 0 {
+            self.push(format!("[{}]", var.array_count))?;
+        }
+        Ok(())
     }
 
     /// `gl_write_storage_var()` with `gl_unwrap_storage_struct()`: declares an
