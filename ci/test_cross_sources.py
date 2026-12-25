@@ -50,6 +50,11 @@ class CrossSourcesTest(unittest.TestCase):
         missing = [f"{t}: {p.relative_to(ROOT)}" for t, p in cross_sources() if not p.is_file()]
         self.assertEqual(missing, [], "cmake/cross/CMakeLists.txt names missing sources")
 
+    def test_every_media_playback_group_is_compiled(self) -> None:
+        # An unused function in a header these groups share broke the native Windows app unseen (#7923).
+        groups = set((ROOT / "shared/media-playback/build").glob("*+.h.c"))
+        self.assertEqual({path for target, path in cross_sources() if target == "media-playback-cross"}, groups)
+
 
 if __name__ == "__main__":
     unittest.main()
