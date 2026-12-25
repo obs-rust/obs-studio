@@ -306,12 +306,7 @@ static void *nvvfx_filter_create(obs_data_t *settings, obs_source_t *context, en
 
 #ifdef _DEBUG
 	/* sanity check of sdk version */
-	if (NvVFX_GetVersion(&filter->version) == NVCV_SUCCESS) {
-		uint8_t major = (filter->version >> 24) & 0xff;
-		uint8_t minor = (filter->version >> 16) & 0x00ff;
-		uint8_t build = (filter->version >> 8) & 0x0000ff;
-		uint8_t revision = (filter->version >> 0) & 0x000000ff;
-	}
+	NvVFX_GetVersion(&filter->version);
 #endif
 	/* 1. Create FX */
 	/* 2. Set models path & initialize CudaStream */
