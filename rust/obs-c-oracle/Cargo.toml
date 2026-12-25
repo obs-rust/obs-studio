@@ -28,6 +28,8 @@ obs-core = { path = "../obs-core" }
 # (port_comparison.rs, #6150).
 obs-missing-files = { path = "../obs-missing-files" }
 obs-output = { path = "../obs-output" }
+# The AV1 packet benches (port_comparison/outputs_packets.rs, #7692).
+obs-outputs = { path = "../obs-outputs" }
 # The output oracles call its packet copy and release (port_comparison.rs).
 obs-encoder = { path = "../obs-encoder" }
 obs-media-io = { path = "../obs-media-io" }

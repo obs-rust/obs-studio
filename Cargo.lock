@@ -568,6 +568,7 @@ dependencies = [
  "obs-media-playback",
  "obs-missing-files",
  "obs-output",
+ "obs-outputs",
  "obs-properties",
  "obs-scene",
  "obs-source",
