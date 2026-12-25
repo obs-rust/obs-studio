@@ -183,6 +183,8 @@ static bool has_obs_export(VOID *base, PIMAGE_NT_HEADERS nt_headers)
 	return false;
 }
 
+void get_plugin_info(const char *path, bool *is_obs_plugin);
+
 void get_plugin_info(const char *path, bool *is_obs_plugin)
 {
 	struct dstr dll_name;
@@ -1139,6 +1141,8 @@ void get_win_ver(struct win_version_info *info)
 	*info = ver;
 }
 
+const char *get_win_release_id(void);
+
 const char *get_win_release_id(void)
 {
 	return win_release_id;
@@ -1199,7 +1203,7 @@ void os_oom(void)
 #endif
 }
 
-DWORD num_logical_cores(ULONG_PTR mask)
+static DWORD num_logical_cores(ULONG_PTR mask)
 {
 	DWORD left_shift = sizeof(ULONG_PTR) * 8 - 1;
 	DWORD bit_set_count = 0;

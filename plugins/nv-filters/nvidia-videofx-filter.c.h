@@ -1083,6 +1083,8 @@ static void nvvfx_filter_defaults(obs_data_t *settings)
 	obs_data_set_default_double(settings, S_STRENGTH, S_STRENGTH_DEFAULT);
 }
 
+bool load_nvidia_vfx(void);
+
 bool load_nvidia_vfx(void)
 {
 	unsigned int version = get_vfx_lib_version();
@@ -1180,6 +1182,8 @@ unload_everything:
 	release_vfx_lib();
 	return false;
 }
+
+void unload_nvidia_vfx(void);
 
 void unload_nvidia_vfx(void)
 {
