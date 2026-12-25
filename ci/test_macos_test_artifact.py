@@ -440,6 +440,25 @@ class X86DarlingTest(unittest.TestCase):
                 artifact.ensure_darling_prefix(root, prefix)
                 self.assertEqual(len(calls), 1)
 
+    def test_failed_darling_list_names_exit_code_and_last_output(self):
+        """Every way to end without test names says why (#7773 covered only a failed run with output)."""
+        long = "".join(f"line {i}\n" for i in range(100))
+        for name, code, stdout, stderr, expected, missing in (
+                ("failed silently", 134, "", "", ("exit code 134", "no output"), ()),
+                ("no tests listed", 0, "0 tests, 0 benchmarks\n", "", ("exit code 0", "0 tests, 0 benchmarks"), ()),
+                ("both streams", 1, "from stdout\n", "from stderr\n", ("exit code 1", "from stdout", "from stderr"), ()),
+                ("long output", 1, "", long, ("line 80", "line 99"), ("line 79\n",))):
+            result = subprocess.CompletedProcess([], code, stdout, stderr)
+            with (self.subTest(name), mock.patch.object(artifact.subprocess, "run", return_value=result),
+                  mock.patch("builtins.print") as output):
+                self.assertIsNone(artifact.list_darling_tests(Path("/t/bin"), [], Path("/t"), {}, {}, None))
+                output.assert_called_once()
+                text = output.call_args.args[0]
+                for part in ("/t/bin", *expected):
+                    self.assertIn(part, text)
+                for part in missing:
+                    self.assertNotIn(part, text)
+
     def test_shard_test_names_groups_by_prefix_and_bounds_shard_size(self):
         names = [f"alpha::case_{i}" for i in range(7)] + [f"beta::case_{i}" for i in range(4)] + ["gamma::only"]
         shards = artifact.shard_test_names(names, shard_size=4)
