@@ -68,7 +68,7 @@ fn optional<T>(pointer: *mut T) -> Option<*mut T> {
     }
 }
 
-/// One `gs_create` call: `out` receives the finished context.
+/// The violations of the lock order already logged.
 static REPORTS: Reports = Reports::new();
 
 /// Logs a violation of the lock order once (per filter id), or ends the
@@ -87,6 +87,7 @@ fn report(violation: &Violation) {
     }
 }
 
+/// One `gs_create` call: `out` receives the finished context.
 struct Live {
     out: *mut *mut c_void,
 }
