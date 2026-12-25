@@ -386,8 +386,43 @@ fn thread_voluntary_ctxt_switches() -> u64 {
         .and_then(|v| v.trim().parse().ok())
         .expect("voluntary_ctxt_switches in /proc/thread-self/status")
 }
+/// Waits until the thread is blocked in `poll` and returns whether that call
+/// has no timeout, so that only an event can end it. The kernel shows a blocked
+/// thread's system call as its number and arguments in hexadecimal.
+#[cfg(target_os = "linux")]
+fn blocks_without_timeout(thread: &std::path::Path) -> bool {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let call = std::fs::read_to_string(thread.join("syscall")).unwrap();
+        let mut fields = call.split_whitespace();
+        let number = fields.next().and_then(|n| n.parse::<u32>().ok());
+        let third = fields.nth(2).and_then(|arg| arg.strip_prefix("0x"));
+        let third = third.and_then(|arg| u64::from_str_radix(arg, 16).ok());
+        match (std::env::consts::ARCH, number, third) {
+            // poll(fds, nfds, int timeout): -1 is no timeout.
+            ("x86_64", Some(7), Some(timeout)) => {
+                return timeout & 0xffff_ffff == 0xffff_ffff;
+            }
+            // ppoll(fds, nfds, const struct timespec *timeout, ..): null is no timeout.
+            ("x86_64", Some(271), Some(timeout)) | ("aarch64", Some(73), Some(timeout)) => {
+                return timeout == 0;
+            }
+            _ => (),
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the server thread is not blocked in poll: {call}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
 /// Regression test for #7444: an idle control socket must block on readiness
 /// instead of waking up at 500 Hz in `park_timeout(2ms)`.
+///
+/// Shutdown is checked without a limit on its wall time, which failed on a busy
+/// machine (#7922): the server waits without a timeout, so it returns only if
+/// `stop()` wakes it. The 30 s limits only end a test that would hang.
 #[cfg(target_os = "linux")]
 #[test]
 fn idle_socket_server_does_not_busy_poll() {
@@ -395,11 +430,7 @@ fn idle_socket_server_does_not_busy_poll() {
         platform::{SocketServer, StopSignal, connect},
         server::Server,
     };
-    use std::{
-        io::Write,
-        os::unix::fs::PermissionsExt,
-        time::{Duration, Instant},
-    };
+    use std::{io::Write, os::unix::fs::PermissionsExt, sync::mpsc, time::Duration};
     let dir = tempfile::tempdir().unwrap();
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let options = EndpointOptions {
@@ -408,12 +439,17 @@ fn idle_socket_server_does_not_busy_poll() {
     let socket = SocketServer::bind(&options).unwrap();
     let stop = StopSignal::new().unwrap();
     let thread_stop = stop.clone();
+    let (thread_tx, thread_rx) = mpsc::channel();
+    let (wakeups_tx, wakeups_rx) = mpsc::channel();
     let handle = std::thread::spawn(move || {
+        let thread = std::fs::read_link("/proc/thread-self").unwrap();
+        thread_tx.send(thread).unwrap();
         let before = thread_voluntary_ctxt_switches();
         socket.run_until(&thread_stop, Server::new).unwrap();
         let after = thread_voluntary_ctxt_switches();
-        after.saturating_sub(before)
+        wakeups_tx.send(after.saturating_sub(before)).unwrap();
     });
+    let thread = std::path::Path::new("/proc").join(thread_rx.recv().unwrap());
     std::thread::sleep(Duration::from_millis(250));
     // Verify a live request wakes the blocked poll loop immediately.
     let mut client = connect(&options).unwrap();
@@ -429,16 +465,17 @@ fn idle_socket_server_does_not_busy_poll() {
     );
     drop(client);
     std::thread::sleep(Duration::from_millis(150));
-    let shutdown_start = Instant::now();
+    assert!(
+        blocks_without_timeout(&thread),
+        "the idle SocketServer waits with a timeout"
+    );
     stop.stop();
-    let wakeups = handle.join().unwrap();
-    let shutdown_ms = shutdown_start.elapsed().as_millis();
+    let wakeups = wakeups_rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("stop() did not wake the blocked SocketServer");
+    handle.join().unwrap();
     assert!(
         wakeups <= 8,
         "idle SocketServer woke {wakeups} times across 400 ms + 1 request (expected <= 8)"
-    );
-    assert!(
-        shutdown_ms < 50,
-        "SocketServer shutdown took {shutdown_ms} ms (expected < 50 ms)"
     );
 }
