@@ -852,7 +852,8 @@ void OBSBasicFilters::CustomContextMenu(const QPoint &pos, bool async)
 
 void OBSBasicFilters::EditItem(QListWidgetItem *item, bool async)
 {
-	if (editActive) {
+	/* F2 passes the focused list's currentItem(), null for an empty list. */
+	if (!item || editActive) {
 		return;
 	}
 
