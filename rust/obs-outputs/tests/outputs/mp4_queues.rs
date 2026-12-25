@@ -121,7 +121,7 @@ impl Queues {
             kind,
             codec: if kind == VIDEO { 1 } else { 5 },
             id: 7,
-            timebase_num: 1,
+            timebase_num: if kind == VIDEO { 2 } else { 1 },
             timebase_den,
             timescale: timebase_den,
             sample_size,
@@ -252,6 +252,46 @@ fn sound(number: i64, size: usize) -> Mp4Packet {
         keyframe: true,
         ..PACKET
     }
+}
+
+/// The last packet of a recording has none after it that gives its duration, and
+/// none before it in its fragment if it is alone there (#7883).
+#[test]
+fn lone_last_packet() {
+    const PCM_FRAME: u32 = 12;
+    let sound = |number| sound(number, 6000);
+    let video = |number: i64| frame(number * 3, 0, 100, number == 2);
+    // the first two packets are in a fragment of their own
+    let durations = |kind, sample_size, packets: &[Mp4Packet]| {
+        let den = if kind == VIDEO { 60 } else { 48000 };
+        let mut queues = Queues::new(RUST, false);
+        let track = queues.add(kind, den, sample_size);
+        for &packet in packets {
+            assert!(queues.push(track, packet));
+        }
+        if packets.len() > 1 {
+            let last = packets[packets.len() - 1];
+            queues.collect(track, last.pts * 1_000_000 / i64::from(den));
+            assert_eq!(queues.write(track, 0, 9).unwrap().len(), 2);
+        }
+        assert_eq!(queues.collect(track, 0), packets[0].size as u64);
+        let tables = queues.tables(track);
+        assert_eq!(queues.write(track, 0, 9).unwrap().len(), 1);
+        assert!(queues.end().is_empty());
+        assert_eq!(tables.fragment_samples.len(), 1);
+        (tables.fragment_samples[0].duration, tables.duration)
+    };
+    // the only packet of the track: one frame
+    assert_eq!(durations(VIDEO, 0, &[video(0)]), (2, 2));
+    assert_eq!(durations(AUDIO, 0, &[sound(0)]), (1024, 1024));
+    assert_eq!(durations(AUDIO, PCM_FRAME, &[sound(0)]), (500, 500));
+    // as long as the packet before it
+    let videos: Vec<_> = (0..3).map(video).collect();
+    assert_eq!(durations(VIDEO, 0, &videos), (3, 9));
+    let sounds: Vec<_> = (0..3).map(sound).collect();
+    assert_eq!(durations(AUDIO, 0, &sounds), (1024, 3072));
+    // the deltas of PCM are those of its samples
+    assert_eq!(durations(AUDIO, PCM_FRAME, &sounds), (500, 2548));
 }
 
 /// A fragment is written when every track has reached the time of the next
