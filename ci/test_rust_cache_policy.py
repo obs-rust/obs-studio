@@ -26,7 +26,7 @@ WORKFLOWS = ("build-project.yaml", "release-rust.yaml")
 # build-cache: false, #794 saves the nightly toolchain (solo-toolchain-v4),
 # #793 defaults soldr 0.9.69 and retires the patched 0.9.68 pin, #796 adds
 # the catalogue cache layer, #795 honours the job's SOLDR_CODEGEN_BACKEND.
-SETUP_SOLDR_PIN = "aa891823d4fea1bcf09d22c9713b447469588e7d"
+SETUP_SOLDR_PIN = "58ef5bcf3bfcc9fbd061ec15ec82e7994beb7ef3"
 SOLDR_VERSION = "0.9.69"
 
 # Trust model (#7241, #7242): pull requests restore and never write a remote

@@ -59,7 +59,7 @@ VIA_PREFIXES = {
 # table (and ci.toml) moves the layers from "kept" to "deleted on the next
 # merge-queue run": #3061 pinned this commit on 2026-10-30 and v2 keys stopped
 # being written, while `deps` still resolved to cook-base-v2- (#3166).
-SETUP_SOLDR_PIN = "aa891823d4fea1bcf09d22c9713b447469588e7d"  # forge-ci/setup-soldr main: #823 verify-compile-cache reports verdict-hit for verdict-only jobs, #822 S3 build generations, #821 catalogue-v2 bundle + plan keys, #817 S3 save counts journal-only history, #818 verify-compile-cache judges remote tiers, #797 remote tiers, #794 solo-toolchain-v4, #793 soldr 0.9.69; preserves cook-base-v4
+SETUP_SOLDR_PIN = "58ef5bcf3bfcc9fbd061ec15ec82e7994beb7ef3"  # forge-ci/setup-soldr main (setup-soldr#831 yank-audit evicts from the restoring tier, setup-soldr#835 large catalogue bundles in S3, setup-soldr#832 restore into a symlinked GITHUB_WORKSPACE, setup-soldr#829 per-lane cache identity, setup-soldr#793 soldr 0.9.69); preserves cook-base-v4
 SETUP_SOLDR_COOK_PREFIX = "cook-base-v4-"  # src/lib/cook-cache.ts: COOK_BASE_KEY_PREFIX = "cook-base-v4"
 
 
