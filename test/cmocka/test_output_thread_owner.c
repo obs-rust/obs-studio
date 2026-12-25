@@ -33,7 +33,10 @@
  * - a stop, or a release, of an output that waits to reconnect, while the
  *   thread that ends its capture still runs (#7927). A plugin's stop that only
  *   sets a flag got no "stop";
- * - a plugin that answers such a stop after libobs did: "stop" is sent once.
+ * - a plugin that answers such a stop after libobs did: "stop" is sent once;
+ * - a stop that comes after the connection dropped and before the output is
+ *   marked as reconnecting, or whose plugin answers with a dropped connection
+ *   (#7880). The output reconnected and started again after the stop.
  *
  * libobs is a shared library here, so this executable can define
  * pthread_create, pthread_detach and pthread_join itself, which the dynamic
@@ -196,6 +199,8 @@ static struct {
 	/* the plugin's stop only sets a flag, as ffmpeg_muxer's does, or
 	 * answers later on another thread, as whip_output's does */
 	bool silent_stop;
+	/* the plugin answers a stop with a dropped connection */
+	bool dropping_stop;
 	/* the output is released from this signal's handler */
 	const char *release_in;
 	/* which then waits for the destroy queue */
@@ -309,7 +314,9 @@ static bool owner_start(void *data)
 static void owner_stop(void *data, uint64_t ts)
 {
 	UNUSED_PARAMETER(ts);
-	if (!rec.silent_stop)
+	if (rec.dropping_stop)
+		obs_output_signal_stop(data, OBS_OUTPUT_DISCONNECTED);
+	else if (!rec.silent_stop)
 		obs_output_signal_stop(data, OBS_OUTPUT_SUCCESS);
 }
 
@@ -981,6 +988,100 @@ static void a_plugin_that_answers_after_libobs_sends_no_second_stop(void **state
 }
 
 /* ------------------------------------------------------------------------- */
+/* a stop while the drop of the connection is on its way (#7880) */
+
+static os_event_t *asked;
+
+/* libobs asks whether to reconnect, and the network thread hears yes once the
+ * test says so. It asks for the plugin's own "stop" as well. */
+static bool reconnect_after_let_run(void *data, obs_output_t *output, int code)
+{
+	UNUSED_PARAMETER(data);
+	UNUSED_PARAMETER(output);
+	UNUSED_PARAMETER(code);
+	if (role == ROLE_NETWORK) {
+		os_event_signal(asked);
+		os_event_wait(let_run);
+	}
+	return true;
+}
+
+/* The output could be started again, and does not start by itself. */
+static void assert_stopped_for_good(obs_output_t *out)
+{
+	assert_int_equal(os_event_timedwait(stopped, WAIT_MS), 0);
+	wait_inactive(out);
+	assert_false(obs_output_reconnecting(out));
+	os_sleep_ms(200);
+	assert_int_equal(rec.starts, 1);
+	assert_int_equal(os_atomic_load_long(&stop_signals), 1);
+
+	/* A start waits for the stop to end, which it has. */
+	rec.silent_stop = false;
+	rec.dropping_stop = false;
+	assert_true(obs_output_start(out));
+	assert_int_equal(rec.starts, 2);
+	obs_output_stop(out);
+	wait_inactive(out);
+	assert_int_equal(os_atomic_load_long(&stop_signals), 2);
+	obs_output_release(out);
+	assert_int_equal(os_event_timedwait(destroyed, WAIT_MS), 0);
+	assert_int_equal(rec.destroys, 1);
+}
+
+static void stop_before_the_reconnect(bool silent)
+{
+	obs_output_t *out = create(ATTEMPT_CONNECTS, 0);
+	rec.silent_stop = silent;
+	stop_signals = 0;
+	signal_handler_connect(obs_output_get_signal_handler(out), "stop", count_stop, NULL);
+	obs_output_set_reconnect_callback(out, reconnect_after_let_run, NULL);
+	assert_true(obs_output_start(out));
+	assert_int_equal(os_event_init(&asked, OS_EVENT_TYPE_MANUAL), 0);
+	pthread_t thread;
+	assert_int_equal(pthread_create(&thread, NULL, network_thread, out), 0);
+	assert_int_equal(os_event_timedwait(asked, WAIT_MS), 0);
+	obs_output_stop(out);
+	os_event_signal(let_run);
+	assert_int_equal(pthread_join(thread, NULL), 0);
+	os_event_destroy(asked);
+	obs_output_set_reconnect_callback(out, NULL, NULL);
+	assert_stopped_for_good(out);
+}
+
+/* #3799: the plugin's stop sends "stop" itself. */
+static void a_stop_before_the_reconnect_is_not_undone(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	stop_before_the_reconnect(false);
+}
+
+/* #3739: the plugin's stop only sets a flag, and no packet comes to see it. */
+static void a_silent_stop_before_the_reconnect_is_not_undone(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	stop_before_the_reconnect(true);
+}
+
+static void a_stop_answered_with_a_dropped_connection_stops(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	obs_output_t *out = create(ATTEMPT_CONNECTS, 0);
+	rec.dropping_stop = true;
+	stop_signals = 0;
+	signal_handler_connect(obs_output_get_signal_handler(out), "stop", count_stop, NULL);
+	assert_true(obs_output_start(out));
+	obs_output_stop(out);
+	assert_stopped_for_good(out);
+}
+
+/* ------------------------------------------------------------------------- */
 
 /* A handler that stays in its call until the test lets it go. */
 static os_event_t *in_handler;
@@ -1088,6 +1189,9 @@ int main(void)
 						teardown),
 		cmocka_unit_test_setup_teardown(a_plugin_that_answers_after_libobs_sends_no_second_stop, setup,
 						teardown),
+		cmocka_unit_test_setup_teardown(a_stop_before_the_reconnect_is_not_undone, setup, teardown),
+		cmocka_unit_test_setup_teardown(a_silent_stop_before_the_reconnect_is_not_undone, setup, teardown),
+		cmocka_unit_test_setup_teardown(a_stop_answered_with_a_dropped_connection_stops, setup, teardown),
 		cmocka_unit_test_setup_teardown(a_shutdown_waits_for_an_output_that_was_left_to_a_call, setup,
 						teardown),
 	};
