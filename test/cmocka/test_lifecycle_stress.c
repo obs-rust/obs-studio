@@ -22,17 +22,21 @@
  *   OBS_STRESS_SEED=N  first seed (default 1)
  *   OBS_STRESS_RUNS=N  seeds to run per scenario
  *   OBS_STRESS_OPS=N   operations per thread and seed
- *   OBS_STRESS_KNOWN_BUG=N  also do what reaches the open libobs bug of issue
- *                      N (see enum known_bug), or of all of them with "all"
+ *   OBS_STRESS_KNOWN_BUG=N  also do what reaches the bug of issue N (see enum
+ *                      known_bug and enum c_reference_bug), or all with "all"
  *
  * The core runs video on libobs-opengl, so the test is built on Linux only
  * and needs a display (xvfb-run); without one obs_startup() fails and the
  * scenarios skip. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* dladdr() */
+#endif
 #include <stdarg.h>
 #include <stddef.h>
 #include <setjmp.h>
 #include <cmocka.h>
 
+#include <dlfcn.h>
 #include <errno.h>
 #include <poll.h>
 #include <pthread.h>
@@ -88,6 +92,17 @@
 enum known_bug {
 	/* a filter after the first is freed while it is rendered */
 	BUG_FILTER_FREED_IN_RENDER = 7736,
+	/* a source renamed while one of its scene items is destroyed */
+	BUG_RENAME_FREED_ITEM_HOTKEYS = 7741,
+	/* insert_group in a canvas that loses its last reference: the group's
+	 * list holds the group itself for a moment, and is walked then */
+	BUG_INSERT_GROUP_FREED_CANVAS = 7925,
+};
+
+/* Bugs this test found that are fixed in the Rust code only. The default run
+ * does what reaches them, except against libobs-c-reference, the original C,
+ * which still has them. */
+enum c_reference_bug {
 	/* ungroup of a group that holds a removed source: NULL dereference */
 	BUG_UNGROUP_REMOVED_SOURCE = 7737,
 	/* a scene item removed by two threads, each with a reference */
@@ -96,8 +111,6 @@ enum known_bug {
 	BUG_INSERT_GROUP_REMOVED_ITEM = 7739,
 	/* a scene item removed before obs_scene_add() finished it */
 	BUG_ITEM_REMOVED_IN_ADD = 7740,
-	/* a source renamed while one of its scene items is destroyed */
-	BUG_RENAME_FREED_ITEM_HOTKEYS = 7741,
 	/* a source in a canvas renamed while it leaves the canvas */
 	BUG_RENAME_LEAVING_CANVAS = 7742,
 	/* a scene's size read while the scene leaves its canvas */
@@ -106,10 +119,33 @@ enum known_bug {
 	BUG_CANVAS_SOURCE_DESTROYED = 7744,
 };
 
-static bool known_bug(enum known_bug issue)
+/* Set by main(), before there are other threads. */
+static bool c_reference;
+
+/* Tier 2 runs the C reference from its own directory with LD_LIBRARY_PATH. */
+static bool loaded_c_reference(void)
+{
+	Dl_info info;
+	if (!dladdr((void *)obs_startup, &info) || !info.dli_fname)
+		return false;
+	return strstr(info.dli_fname, "libobs-c-reference") != NULL;
+}
+
+static bool wanted_bug(int issue)
 {
 	const char *wanted = getenv("OBS_STRESS_KNOWN_BUG");
-	return wanted && (strcmp(wanted, "all") == 0 || atoi(wanted) == (int)issue);
+	return wanted && (strcmp(wanted, "all") == 0 || atoi(wanted) == issue);
+}
+
+static bool known_bug(enum known_bug issue)
+{
+	return wanted_bug((int)issue);
+}
+
+/* Whether to do what reaches the bug in the C reference. */
+static bool past_c_bug(enum c_reference_bug issue)
+{
+	return !c_reference || wanted_bug((int)issue);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -733,15 +769,15 @@ static struct {
 
 static obs_canvas_t *canvases[CANVASES];
 
-static void lock_edit(int slot, enum known_bug issue)
+static void lock_edit(int slot, enum c_reference_bug issue)
 {
-	if (!known_bug(issue))
+	if (!past_c_bug(issue))
 		pthread_mutex_lock(&scenes[slot].edit);
 }
 
-static void unlock_edit(int slot, enum known_bug issue)
+static void unlock_edit(int slot, enum c_reference_bug issue)
 {
-	if (!known_bug(issue))
+	if (!past_c_bug(issue))
 		pthread_mutex_unlock(&scenes[slot].edit);
 }
 
@@ -762,14 +798,15 @@ static void scene_remove_task(void *param)
 }
 
 /* The canvas of a scene holds a reference too, until the scene is removed.
- * The removal runs between two renders and between two edits of the scene. */
+ * With the C reference the removal runs between two renders and between two
+ * edits of the scene. */
 static void put_scene(int slot, obs_scene_t *scene)
 {
 	pthread_mutex_lock(&table_mutex);
 	obs_scene_t *old = scenes[slot].scene;
 	scenes[slot].scene = scene;
 	pthread_mutex_unlock(&table_mutex);
-	if (old && known_bug(BUG_SCENE_SIZE_LEAVING_CANVAS)) {
+	if (old && past_c_bug(BUG_SCENE_SIZE_LEAVING_CANVAS)) {
 		obs_source_remove(obs_scene_get_source(old));
 	} else if (old) {
 		pthread_mutex_lock(&scenes[slot].edit);
@@ -942,8 +979,7 @@ static void op_item_remove(struct worker *w)
 	unlock_edit(slot, BUG_ITEM_REMOVED_TWICE);
 }
 
-/* A canvas holds no reference on its groups, so by default groups are made in
- * the main canvas only, which lives as long as libobs. */
+/* Groups are made in the main canvas only, which lives as long as libobs. */
 static bool in_main_canvas(obs_scene_t *scene)
 {
 	obs_canvas_t *canvas = scene ? obs_source_get_canvas(obs_scene_get_source(scene)) : NULL;
@@ -959,7 +995,7 @@ static void op_group(struct worker *w)
 	int slot = pick_slot(w, SCENES);
 	lock_edit(slot, BUG_INSERT_GROUP_REMOVED_ITEM);
 	obs_scene_t *scene = take_scene(slot);
-	bool can_group = known_bug(BUG_CANVAS_SOURCE_DESTROYED) || in_main_canvas(scene);
+	bool can_group = known_bug(BUG_INSERT_GROUP_FREED_CANVAS) || in_main_canvas(scene);
 	obs_sceneitem_t *item = can_group ? take_item(w, scene, ITEM_PLAIN) : NULL;
 	if (item)
 		obs_scene_insert_group(scene, random_name(w), &item, 1);
@@ -1014,7 +1050,7 @@ static void op_canvas_create(struct worker *w)
 	int slot = pick_slot(w, CANVASES);
 	struct obs_video_info ovi = video_info(32);
 	/* A PROGRAM canvas holds references on its scenes, a DEVICE one does not. */
-	uint32_t flags = known_bug(BUG_CANVAS_SOURCE_DESTROYED) && pick(w, 2) ? DEVICE : PROGRAM;
+	uint32_t flags = past_c_bug(BUG_CANVAS_SOURCE_DESTROYED) && pick(w, 2) ? DEVICE : PROGRAM;
 	obs_canvas_t *canvas = obs_canvas_create(random_name(w), &ovi, flags);
 	if (!canvas)
 		stress_fail("obs_canvas_create failed");
@@ -1069,21 +1105,21 @@ static void op_canvas_scene_by_name(struct worker *w)
 enum op_group {
 	OPS_SOURCES = 1 << 0,
 	OPS_SCENES = 1 << 1,
-	/* only where no scene holds the sources, but for the known bugs */
+	/* where no scene holds the sources, or past the bugs above */
 	OPS_REMOVE = 1 << 2,
 	OPS_RENAME = 1 << 3,
-	/* only for its known bug */
+	/* only past its bug */
 	OPS_SCENE_RENAME = 1 << 4,
 };
 
-static int known_bug_ops(void)
+static int past_bug_ops(void)
 {
 	int groups = 0;
-	if (known_bug(BUG_UNGROUP_REMOVED_SOURCE))
+	if (past_c_bug(BUG_UNGROUP_REMOVED_SOURCE))
 		groups |= OPS_REMOVE;
 	if (known_bug(BUG_RENAME_FREED_ITEM_HOTKEYS))
 		groups |= OPS_RENAME;
-	if (known_bug(BUG_RENAME_LEAVING_CANVAS))
+	if (past_c_bug(BUG_RENAME_LEAVING_CANVAS))
 		groups |= OPS_SCENE_RENAME;
 	return groups;
 }
@@ -1303,7 +1339,7 @@ static int child_main(const struct scenario *scenario)
 
 	run.groups = scenario->groups;
 	if (scenario->groups & OPS_SCENES)
-		run.groups |= known_bug_ops();
+		run.groups |= past_bug_ops();
 	run.ops = env_number("OBS_STRESS_OPS", DEFAULT_OPS);
 	uint64_t first = (uint64_t)env_number("OBS_STRESS_SEED", 1);
 	uint64_t runs = (uint64_t)env_number("OBS_STRESS_RUNS", DEFAULT_RUNS);
@@ -1441,6 +1477,7 @@ static void shutdown_with_live_objects(void **state)
 
 int main(void)
 {
+	c_reference = loaded_c_reference();
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(sources_and_filters),
 		cmocka_unit_test(scenes_groups_and_canvases),
