@@ -1775,6 +1775,26 @@ extern void obs_source_filter_index_unlock(obs_source_t *source);
  * filter_mutex held; obs-source-filter-set-order.c.h calls it after a move. */
 extern void reorder_filter_targets(obs_source_t *source);
 
+/* A filter's target with a strong reference, read under its parent's
+ * filter_mutex, which obs_source_filter_remove() and the reorders hold while
+ * they relink the chain. A filter that draws its target holds it for the
+ * draw, so a target removed and released by another thread meanwhile is not
+ * destroyed under it (#7736). NULL without a target; release it with
+ * obs_source_release(). */
+static inline obs_source_t *obs_filter_get_target_ref(obs_source_t *filter)
+{
+	obs_source_t *parent = filter->filter_parent;
+	obs_source_t *target;
+
+	if (!parent)
+		return obs_source_get_ref(filter->filter_target);
+
+	pthread_mutex_lock(&parent->filter_mutex);
+	target = obs_source_get_ref(filter->filter_target);
+	pthread_mutex_unlock(&parent->filter_mutex);
+	return target;
+}
+
 /* obs-source.c.h's filter naming and compatibility check, called by the
  * filter copies of obs-source-copy-filters.c.h. */
 extern char *get_new_filter_name(obs_source_t *dst, const char *name);

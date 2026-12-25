@@ -2799,6 +2799,11 @@ area.
   deactivated no longer can make OBS use a filter that was just freed, or
   skip one filter and notify another twice. *All*, pending merge. Issue
   [#6497](https://github.com/obs-rust/obs-studio/issues/6497).
+- Removing a filter that is below another filter (from the Filters window,
+  a script or obs-websocket) while the source is on screen no longer can
+  crash OBS: the filter above keeps it alive until it has drawn it. *All*,
+  pending merge. Issue
+  [#7736](https://github.com/obs-rust/obs-studio/issues/7736).
 
 - Display Capture can follow the same monitor after a dock or output change
   during a session when its EDID manufacturer, product and serial identify

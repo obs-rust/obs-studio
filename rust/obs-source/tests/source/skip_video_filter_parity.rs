@@ -155,7 +155,7 @@ enum Change {
 }
 
 fn mutant(change: Change, filter: *mut c_void) {
-    let mut d = Libobs;
+    let mut d = Libobs::default();
     // Rebuild the core's steps with one change, through the real adapters.
     let Some(filter) = core::ptr::NonNull::new(filter) else {
         if change != Change::NoLog {
@@ -218,9 +218,10 @@ mutant!(m_draw_parent, Change::DrawParent);
 // --- cases --------------------------------------------------------------
 
 fn pinned() {
-    // A plain parent: target, parent, then the default render of node 1.
+    // A plain parent: target, parent, then the default render of node 1,
+    // and the target's reference dropped after it (#7736).
     let out = check(&base());
-    assert_eq!(out.calls(), "T0 P0 D1");
+    assert_eq!(out.calls(), "T0 P0 D1 R1");
     assert_eq!(out.log_count, 0);
     assert!(out.untouched);
 
@@ -234,29 +235,33 @@ fn pinned() {
         "obs_source_skip_video_filter: Null 'filter' parameter"
     );
 
-    // Removed: both looked up, nothing drawn.
-    for (target, parent) in [(-1, -1), (-1, 1), (1, -1)] {
+    // Removed: both looked up, nothing drawn, the target released.
+    for (target, parent, calls) in [
+        (-1, -1, "T0 P0 R-"),
+        (-1, 1, "T0 P0 R-"),
+        (1, -1, "T0 P0 R1"),
+    ] {
         let mut c = base();
         c.target = target;
         c.parent = parent;
-        assert_eq!(check(&c).calls(), "T0 P0");
+        assert_eq!(check(&c).calls(), calls);
     }
 
     // Another filter below: its render.
     let mut c = base();
     c.target = 2;
-    assert_eq!(check(&c).calls(), "T0 P0 V2");
+    assert_eq!(check(&c).calls(), "T0 P0 V2 R2");
 
     // Custom draw or async: main render with a video_render, else the
     // deinterlacer or the async frame.
     for flags in [FLAG_CUSTOM_DRAW, FLAG_ASYNC] {
         let mut c = base();
         c.flags[1] = flags;
-        assert_eq!(check(&c).calls(), "T0 P0 M1");
+        assert_eq!(check(&c).calls(), "T0 P0 M1 R1");
         c.video_render[1] = false;
-        assert_eq!(check(&c).calls(), "T0 P0 A1");
+        assert_eq!(check(&c).calls(), "T0 P0 A1 R1");
         c.deinterlace_mode[1] = 1;
-        assert_eq!(check(&c).calls(), "T0 P0 I1");
+        assert_eq!(check(&c).calls(), "T0 P0 I1 R1");
     }
 }
 
