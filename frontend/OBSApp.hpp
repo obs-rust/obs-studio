@@ -270,6 +270,10 @@ inline QString QTStr(const char *lookupVal)
 	return QString::fromUtf8(Str(lookupVal));
 }
 
+/* main() keeps its command line here; libobs gets it right before
+ * obs_startup() (#7803). */
+void SaveLaunchArguments(int argc, const char *const *argv);
+
 int GetProgramDataPath(char *path, size_t size, const char *name);
 char *GetProgramDataPathPtr(const char *name);
 
