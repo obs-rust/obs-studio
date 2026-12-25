@@ -201,6 +201,80 @@ class RemovalTest(Repository):
         self.fails("an obs-websocket test cannot be retired")
 
 
+class FeatureRemovedTest(Repository):
+    """#5989 removed the source profiler setting (#5956), and the setting's test with it."""
+
+    SOURCE = "frontend/tests/test_source_profiler_settings.cpp"
+    TARGET = "test_source_profiler_settings"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write(self.SOURCE, "int main() { return 0; }\n")
+        self.target(self.TARGET, self.SOURCE, libraries=())
+        self.on_master()
+        self.remove(self.SOURCE, f"{GRAPH}/{self.TARGET}.json")
+
+    def row(self, **changes: object) -> dict[str, object]:
+        row: dict[str, object] = {
+            "target": self.TARGET,
+            "kind": "feature-removed",
+            "decided": "#5989",
+            "removed": "the source profiler setting; the profiler now runs during outputs",
+        }
+        return {key: value for key, value in (row | changes).items() if value is not None}
+
+    def test_a_removed_feature_needs_a_row_without_rust_tests(self) -> None:
+        self.fails(f"{self.TARGET}: gone, and no row")
+        self.ledger(self.row(), name="5956")
+        out = self.passes()
+        self.assertIn("#5989", out)
+        self.assertIn("both the C and the Rust side", out)
+
+    def test_the_row_needs_the_number_of_the_decision(self) -> None:
+        for decided in (None, " ", "5989", "#0", "the maintainer said so", "#5989 maybe"):
+            with self.subTest(decided):
+                self.ledger(self.row(decided=decided))
+                self.fails("decided")
+
+    def test_the_row_says_what_was_removed(self) -> None:
+        self.ledger(self.row(removed=None))
+        self.fails("removed: expected text")
+
+    def test_its_fields_do_not_mix_with_the_other_kinds(self) -> None:
+        check = [{"check": "c", "rust_tests": [RUST_TEST]}]
+        for row, message in (
+            (self.row(checks=check), "feature-removed takes no checks or twin"),
+            (self.row(twin="x"), "feature-removed takes no checks or twin"),
+            (self.row(kind="private-field", checks=check), "only feature-removed has decided and removed"),
+            (self.row(kind="c-only-twin", twin="x"), "only feature-removed has decided and removed"),
+        ):
+            with self.subTest(message):
+                self.ledger(row)
+                self.fails(message)
+
+    def test_a_public_api_case_of_a_removed_feature_may_go(self) -> None:
+        public = "#include <obs.h>\n"
+        self.write(VIEW, test_file("clears", "locks", head=public))
+        self.on_master()
+        self.write(VIEW, test_file("locks", head=public))
+        self.ledger(self.row(target=None, file=VIEW, case="clears"))
+        self.passes()
+
+    def test_an_obs_websocket_test_still_stays(self) -> None:
+        self.target("test_view", VIEW, "plugins/obs-websocket/src/utils/Json.cpp")
+        self.on_master()
+        self.write(VIEW, test_file("locks"))
+        self.ledger(self.row(target=None, file=VIEW, case="clears"))
+        self.fails("an obs-websocket test cannot be retired")
+
+    def test_a_target_whose_cases_another_target_runs_is_not_a_removed_feature(self) -> None:
+        self.target("test_view_rust", libraries=("libobs_rust-static",))
+        self.on_master()
+        self.remove(f"{GRAPH}/test_view.json")
+        self.ledger(self.row(target="test_view"))
+        self.fails("its kind is c-only-twin")
+
+
 class MoveTest(Repository):
     def test_a_renamed_file_and_target_is_not_retired(self) -> None:
         self.remove(VIEW, f"{GRAPH}/test_view.json")
