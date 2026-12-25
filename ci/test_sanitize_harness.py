@@ -322,19 +322,26 @@ class SanitizeHarnessTest(unittest.TestCase):
             ],
         )
 
-    def test_lsan_suppressions_are_the_ffmpeg_probe_only(self):
+    def test_the_log_kinds_are_the_ones_the_triage_reads(self):
+        from test_sanitize_triage import SANITIZER_LOGS
+
+        self.assertEqual(set(self.module.SANITIZER_OPTIONS), set(SANITIZER_LOGS))
+
+    def test_lsan_suppressions_are_ffmpeg_and_fontconfig_only(self):
         """FFmpeg 8.0.1 leaks while probing a VP9-alpha WebM that starts
         between keyframes, with no OBS frame below avformat_find_stream_info
         (#3365). One entry point, never a module: libavcodec.so would also
         hide an AVPacket OBS forgets to free. LSAN_OPTIONS names no log_path,
-        so the reports stay in the log ASAN_OPTIONS names."""
+        so the reports stay in the log ASAN_OPTIONS names. fontconfig keeps
+        its own configuration until FcFini(), which Qt does not call (#7911);
+        OBS does not call FcConfigGetFonts()."""
         for options in (self.module.sanitizer_options(self.out),
                         self.module.sanitizer_options(self.out / "tests", "test_core.", fast_unwind=True)):
             lsan = options["LSAN_OPTIONS"]
             self.assertNotIn("log_path", lsan)
             path = Path(next(o.split("=", 1)[1] for o in lsan.split(":") if o.startswith("suppressions=")))
             lines = [line for line in path.read_text().splitlines() if line and not line.startswith("#")]
-            self.assertEqual(lines, ["leak:avformat_find_stream_info"])
+            self.assertEqual(lines, ["leak:avformat_find_stream_info", "leak:FcConfigGetFonts"])
 
     def test_valgrind_suppressions_are_the_mesa_draw_leak_only(self):
         """Mesa's llvmpipe keeps one block it allocates during the first draw

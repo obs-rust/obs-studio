@@ -77,6 +77,31 @@ Indirect leak of 56 byte(s) in 1 object(s) allocated from:
     #5 0x57103e5e6e8b in ffmpeg_source_activate /build/plugins/obs-ffmpeg/obs-ffmpeg-source.c.h:674
 
 """
+# The same driver leak in the app launch, which loads libobs from the rundir
+# (asan.73051 of the nightly of 2026-12-24, shortened).
+LAUNCH_DRIVER_LEAK = """\
+Direct leak of 128 byte(s) in 1 object(s) allocated from:
+    #0 0x7f0fec928e9f in realloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:81
+    #1 0x7b0fc2eae666  (<unknown module>)
+    #2 0x7b0fc2eaeb46  (<unknown module>)
+    #3 0x7f0fe60b15bb in __pthread_once_slow nptl/pthread_once.c:116
+    #4 0x7f0fe60b1638 in ___pthread_once nptl/pthread_once.c:143
+    #5 0x7b0fc31ef316  (<unknown module>)
+    #17 0x7f0fe83b264f in _RINvNtCslekHqWq2DU5_12obs_graphics7context6createNtNtNtB4_3ffi7context4LiveEB4_ (/home/runner/work/obs-studio/obs-studio/.sanitize/build-asan/rundir/RelWithDebInfo/lib/libobs.so.30+0x3b264f)
+    #19 0x7f0fe834e59f in obs_init_graphics (/home/runner/work/obs-studio/obs-studio/.sanitize/build-asan/rundir/RelWithDebInfo/lib/libobs.so.30+0x34e59f)
+    #22 0x55bfacc74b15 in AttemptToResetVideo /home/runner/work/obs-studio/obs-studio/frontend/widgets/OBSBasic.cpp.hpp:1411
+
+"""
+LAUNCH_RUST_LEAK = """\
+Direct leak of 32 byte(s) in 1 object(s) allocated from:
+    #0 0x7f0fec929ddf in malloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:67
+    #1 0x7f0fe834e59f in obs_init_graphics (/home/runner/work/obs-studio/obs-studio/.sanitize/build-asan/rundir/RelWithDebInfo/lib/libobs.so.30+0x34e59f)
+    #2 0x55bfacc74b15 in AttemptToResetVideo /home/runner/work/obs-studio/obs-studio/frontend/widgets/OBSBasic.cpp.hpp:1411
+
+"""
+UBSAN_ERROR = "/home/runner/work/obs-studio/obs-studio/libobs/obs-canvas.c.h:330:5: runtime error: signed integer overflow\n"
+# The *_OPTIONS of sanitize.py each name a log_path that ends in the kind.
+SANITIZER_LOGS = ("asan", "ubsan", "tsan")
 # A real leak whose allocator sits under a Rust frame in libobs.so.
 RUST_OBS_LEAK = """\
 Direct leak of 32 byte(s) in 1 object(s) allocated from:
@@ -209,9 +234,7 @@ def triage_run(*leaks, tool="asan", text=None, test="test_x", summary=None, log=
         if log is not None:
             (out / "tests" / f"{test}.log").write_text(log)
         if app is not None:
-            # triage.py does not read the launch's asan.<pid> yet (#7911).
-            name = {"valgrind": "app.vg.log", "asan": "app.log"}.get(tool, f"{tool}.1")
-            (out / name).write_text(app)
+            (out / ("app.vg.log" if tool == "valgrind" else f"{tool}.1")).write_text(app)
         if app_exit is not None:
             (out / "app-exit.txt").write_text(app_exit + "\n")
         return subprocess.run(
@@ -449,6 +472,36 @@ class AppLaunchExitTest(unittest.TestCase):
             triage_run(app=HEADER + DRIVER_LEAK, app_exit="app exit=139 (exited)"), 1, "killed by SIGSEGV"
         )
         self.assert_findings(triage_run(tool="tsan", app=OBS_RACE, app_exit="app exit=1 (exited)"), 1, "app launch exited 1")
+
+
+class AppLaunchLogTest(unittest.TestCase):
+    """The triage read ubsan.<pid> of the launch, but not asan.<pid> (#7911)."""
+
+    def test_a_leak_in_the_app_launch_counts(self):
+        run = triage_run(app=HEADER + OBS_LEAK)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("libobs/obs-canvas.c.h:330", run.stderr)
+
+    def test_the_driver_leak_of_the_launch_is_external(self):
+        run = triage_run(app=HEADER + LAUNCH_DRIVER_LEAK)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertIn("External", run.stdout)
+
+    def test_an_obs_leak_in_an_installed_library_counts(self):
+        """The path of the module alone must not make a leak external."""
+        run = triage_run(app=HEADER + LAUNCH_RUST_LEAK)
+        self.assertEqual(run.returncode, 1, run.stdout)
+
+    def test_every_sanitizer_log_of_the_launch_is_read(self):
+        reports = {"asan": HEADER + OBS_LEAK, "ubsan": UBSAN_ERROR, "tsan": TSAN_CRASH}
+        for kind in SANITIZER_LOGS:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / ("tsan" if kind == "tsan" else "asan")
+                out.mkdir()
+                (out / f"{kind}.73051").write_text(reports[kind])
+                command = ["uv", "run", "--no-project", str(TRIAGE), str(out), "--fail-on-findings"]
+                run = subprocess.run(command, capture_output=True, text=True)
+                self.assertEqual(run.returncode, 1, run.stdout)
 
 
 class RaceTriageTest(unittest.TestCase):
