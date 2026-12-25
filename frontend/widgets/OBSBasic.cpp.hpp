@@ -60,7 +60,7 @@ std::once_flag saveOnceFlag;
 
 extern void setupDockAction(QDockWidget *dock);
 
-OBSBasic::OBSBasic(QWidget *parent) : OBSMainWindow(parent), undo_s(ui), ui(new Ui::OBSBasic)
+OBSBasic::OBSBasic(QWidget *parent) : OBSMainWindow(parent), ui(new Ui::OBSBasic), undo_s(ui)
 {
 	collections = {};
 

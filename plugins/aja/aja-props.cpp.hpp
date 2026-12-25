@@ -9,10 +9,10 @@ SourceProps::SourceProps()
 	  pixelFormat{NTV2_FBF_INVALID},
 	  sdiTransport{SDITransport::SingleLink},
 	  sdi4kTransport{SDITransport4K::TwoSampleInterleave},
+	  vpids{},
 	  audioNumChannels{kDefaultAudioChannels},
 	  audioSampleSize{kDefaultAudioSampleSize},
 	  audioSampleRate{kDefaultAudioSampleRate},
-	  vpids{},
 	  autoDetect{false},
 	  deactivateWhileNotShowing{false},
 	  swapFrontCenterLFE{false}
@@ -27,10 +27,10 @@ SourceProps::SourceProps(NTV2DeviceID devID)
 	  pixelFormat{NTV2_FBF_INVALID},
 	  sdiTransport{SDITransport::SingleLink},
 	  sdi4kTransport{SDITransport4K::TwoSampleInterleave},
+	  vpids{},
 	  audioNumChannels{kDefaultAudioChannels},
 	  audioSampleSize{kDefaultAudioSampleSize},
 	  audioSampleRate{kDefaultAudioSampleRate},
-	  vpids{},
 	  autoDetect{false},
 	  deactivateWhileNotShowing{false},
 	  swapFrontCenterLFE{false}

@@ -42,8 +42,8 @@ PluginManagerWindow::PluginManagerWindow(std::vector<ModuleInfo> const &modules,
 					 OBS::ModuleFailureList const &failedModules, QWidget *parent)
 
 	: QDialog(parent),
-	  modules_(modules),
-	  ui(new Ui::PluginManagerWindow)
+	  ui(new Ui::PluginManagerWindow),
+	  modules_(modules)
 {
 	setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
 
