@@ -90,6 +90,8 @@ fn an_unknown_type_is_refused() {
 
 #[test]
 fn an_oversized_message_is_refused() {
+    // `INT_MAX` less FFmpeg's padding, and 128 KiB.
+    assert_eq!((MAX_PAYLOAD, MAX_FILE_NAME), (2_147_483_583, 131_072));
     for kind in [PacketType::Video, PacketType::Audio, PacketType::ChangeFile] {
         let limit = if kind == PacketType::ChangeFile {
             MAX_FILE_NAME

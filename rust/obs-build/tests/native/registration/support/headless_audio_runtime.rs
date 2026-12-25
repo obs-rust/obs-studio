@@ -88,6 +88,10 @@ fn canonical_headless_audio_run_unchanged() {
             Dependency::package(&build.target, package).unwrap(),
         );
     }
+    interfaces.insert(
+        "OBS::mux-protocol".into(),
+        obs_build::plugins::mux_protocol_c_reference(&build, &root).unwrap(),
+    );
     let facts: std::collections::BTreeMap<String, bool> = [
         ("OS_WINDOWS".into(), false),
         ("OS_LINUX".into(), true),
@@ -140,6 +144,9 @@ option(OS_MACOS "Evaluate original macOS selection" OFF)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(CMOCKA REQUIRED IMPORTED_TARGET cmocka)
 add_library(OBS::native-test-cmocka ALIAS PkgConfig::CMOCKA)
+add_library(mux-protocol STATIC "{source}/plugins/obs-ffmpeg/ffmpeg-mux/build/ffmpeg-mux.protocol-c-reference+.h.c")
+target_include_directories(mux-protocol PUBLIC "{source}")
+add_library(OBS::mux-protocol ALIAS mux-protocol)
 add_library(OBS::w32-pthreads INTERFACE IMPORTED)
 find_package(ALSA REQUIRED)
 set(C_COMPILER_CLANG FALSE)

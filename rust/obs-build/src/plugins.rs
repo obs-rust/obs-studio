@@ -326,6 +326,9 @@ pub struct FfmpegOptions {
     pub mpegts: bool,
     pub nvenc: bool,
     pub mux_debug: bool,
+    /// `obs-mux-protocol-plugin`'s staticlib, the hybrid helper's pipe reads
+    /// (`mux-protocol.h`, #7693). `None` compiles the C reference group.
+    pub rust_archive: Option<PathBuf>,
 }
 
 impl Default for FfmpegOptions {
@@ -335,6 +338,7 @@ impl Default for FfmpegOptions {
             mpegts: true,
             nvenc: false,
             mux_debug: false,
+            rust_archive: None,
         }
     }
 }
@@ -598,6 +602,29 @@ pub fn build_outputs(
     finish(build, &root, library)
 }
 
+/// The C reference of the pipe reads the hybrid helper takes from Rust.
+const MUX_PROTOCOL_C_REFERENCE: &str =
+    "plugins/obs-ffmpeg/ffmpeg-mux/build/ffmpeg-mux.protocol-c-reference+.h.c";
+
+/// `OBS::mux-protocol` for the native C test graph, which has no
+/// `obs-mux-protocol-plugin` archive. CMake's Tier 2 links the Rust staticlib.
+pub fn mux_protocol_c_reference(
+    build: &NativeBuild,
+    root: &Path,
+) -> Result<crate::validation::graph::Dependency, String> {
+    let library = SharedLibrary {
+        name: "obs-mux-protocol-c-reference".into(),
+        sources: vec![root.join(MUX_PROTOCOL_C_REFERENCE)],
+        include_dirs: vec![root.into()],
+        ..SharedLibrary::default()
+    };
+    Ok(crate::validation::graph::Dependency {
+        artifacts: vec![build.static_library(&library)?],
+        include_dirs: vec![root.into()],
+        ..Default::default()
+    })
+}
+
 pub fn build_ffmpeg(
     build: &NativeBuild,
     root: &Path,
@@ -670,6 +697,14 @@ pub fn build_ffmpeg(
         ..SharedLibrary::default()
     };
     crate::platform::configure_ffmpeg_mux(&build.target, &root, &mut mux)?;
+    match &features.rust_archive {
+        Some(archive) => {
+            mux.dependencies
+                .push(archive.canonicalize().map_err(|e| e.to_string())?);
+            crate::platform::configure_rust_module_archive(&build.target, &mut mux)?;
+        }
+        None => mux.sources.push(root.join(MUX_PROTOCOL_C_REFERENCE)),
+    }
     // Executable naming, not the MODULE filename selected by configure_module.
     mux.file_name = None;
     if features.mux_debug {
