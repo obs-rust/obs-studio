@@ -500,6 +500,10 @@ pub fn build_c_tests(
     // header search (including CFLAGS/CPATH). Uthash is header-only and already
     // required by the built core; it contributes no artifact or link flags.
     interfaces.insert("Uthash::Uthash".into(), graph::Dependency::default());
+    interfaces.insert(
+        "OBS::mux-protocol".into(),
+        crate::plugins::mux_protocol_c_reference(build, &root)?,
+    );
     if options.filters {
         // This builder has no obs-filters-plugin archive, so the DSP the
         // hybrid takes from Rust comes from its C reference here, as
@@ -523,6 +527,15 @@ pub fn build_c_tests(
         let mut dependency = SharedLibrary::default();
         add_package(&mut dependency, &build.target, "libpipewire-0.3")?;
         interfaces.insert("PipeWire::PipeWire".into(), dependency.into());
+        // As OBS::filters-dsp above: no obs-linux-pipewire-plugin archive here.
+        interfaces.insert(
+            "OBS::pipewire-helpers".into(),
+            graph::Dependency {
+                artifacts: vec![crate::plugins::pipewire_helpers_c_reference(build, &root)?],
+                include_dirs: vec![root.clone()],
+                ..Default::default()
+            },
+        );
     }
     if options.pulseaudio || options.pulseaudio_plugin {
         let mut dependency = SharedLibrary::default();

@@ -1,0 +1,304 @@
+#include "plugins/linux-pipewire/build/linux-pipewire-helpers-c-reference.pch.h"
+
+/* The C backend's obs_pipewire_frame_layout: frame-layout.c.h before the Rust
+ * port (#7694), on the numbers its shim passes now. */
+
+/* The bytes of pixel data in one row of a plane, its number of rows, the
+ * divisor that gives its stride from the first plane's when the producer
+ * gives none of its own, and the frame plane it becomes. */
+struct plane_shape {
+	uint64_t row_bytes;
+	uint32_t rows;
+	uint32_t stride_div;
+	uint32_t frame_plane;
+};
+
+static uint32_t get_plane_shapes(const struct obs_pipewire_frame *frame,
+				 struct plane_shape planes[OBS_PIPEWIRE_MAX_PLANES])
+{
+	const uint64_t even_width = ((uint64_t)frame->width + 1) & ~(uint64_t)1;
+	const uint32_t half_height = (frame->height + 1) / 2;
+
+	switch (frame->format) {
+	case VIDEO_FORMAT_NV12:
+		/* Luma, then interleaved chroma: half the rows, each as
+		 * wide as a luma row. */
+		planes[0] = (struct plane_shape){frame->width, frame->height, 1, 0};
+		planes[1] = (struct plane_shape){even_width, half_height, 1, 1};
+		return 2;
+	case VIDEO_FORMAT_I420: {
+		/* Luma, then U and V: half the rows, half as wide, with
+		 * half the luma stride rounded up (V4L2's YU12 layout: at
+		 * an odd width a chroma row has (width + 1) / 2 bytes).
+		 * YV12 has V first. */
+		const bool yv12 = frame->v_before_u;
+
+		planes[0] = (struct plane_shape){frame->width, frame->height, 1, 0};
+		planes[1] = (struct plane_shape){even_width / 2, half_height, 2, yv12 ? 2 : 1};
+		planes[2] = (struct plane_shape){even_width / 2, half_height, 2, yv12 ? 1 : 2};
+		return 3;
+	}
+	case VIDEO_FORMAT_YUY2:
+		planes[0] = (struct plane_shape){even_width * 2, frame->height, 1, 0};
+		return 1;
+	default:
+		planes[0] = (struct plane_shape){(uint64_t)frame->width * frame->bpp, frame->height, 1, 0};
+		return 1;
+	}
+}
+
+/* The chunk's stride if the producer set one, else rows rounded up to 4
+ * bytes, as OBS assumed before. */
+static uint64_t chunk_stride(const struct obs_pipewire_block *d, uint64_t fallback)
+{
+	return d->stride > 0 ? (uint64_t)d->stride : fallback;
+}
+
+/* The stride of a plane without one of its own: the first plane's, divided
+ * and rounded up for planar chroma. A tightly packed luma row of an odd
+ * width w has stride w, and its chroma rows (w + 1) / 2 bytes. */
+static uint64_t derived_stride(uint64_t stride, const struct plane_shape *shape)
+{
+	return (stride + shape->stride_div - 1) / shape->stride_div;
+}
+
+/* The plane of `shape` at `pos` bytes into the valid data of block `index`.
+ * The chunk is written by the producer, so it is checked against the mapped
+ * block, and the plane's rows against the chunk: libobs reads up to
+ * stride * rows. */
+static bool place_plane(struct obs_pipewire_plane *planes, const struct obs_pipewire_block *blocks, uint32_t index,
+			uint64_t pos, uint64_t stride, const struct plane_shape *shape)
+{
+	const struct obs_pipewire_block *d = &blocks[index];
+	const uint32_t p = shape->frame_plane;
+
+	if (!d->has_data || stride < shape->row_bytes || stride > UINT32_MAX)
+		return false;
+	if ((uint64_t)d->offset + d->size > d->maxsize)
+		return false;
+	if (pos + stride * shape->rows > d->size)
+		return false;
+
+	planes[p].block = index;
+	planes[p].offset = (uint32_t)(d->offset + pos);
+	planes[p].linesize = (uint32_t)stride;
+	return true;
+}
+
+bool obs_pipewire_frame_layout(const struct obs_pipewire_frame *frame, const struct obs_pipewire_block *blocks,
+			       uint32_t n_blocks, struct obs_pipewire_plane planes[OBS_PIPEWIRE_MAX_PLANES])
+{
+	struct plane_shape shapes[OBS_PIPEWIRE_MAX_PLANES];
+	const uint32_t n_planes = get_plane_shapes(frame, shapes);
+	struct obs_pipewire_plane found[OBS_PIPEWIRE_MAX_PLANES] = {0};
+	uint64_t stride;
+
+	if (n_blocks == 0 || !blocks[0].has_chunk)
+		return false;
+
+	stride = chunk_stride(&blocks[0], (shapes[0].row_bytes + 3) & ~(uint64_t)3);
+
+	if (n_blocks >= n_planes) {
+		/* One block per plane. A plane without a stride of its own
+		 * has the first plane's, halved (rounded up) for planar
+		 * chroma. */
+		for (uint32_t p = 0; p < n_planes; p++) {
+			const struct obs_pipewire_block *d = &blocks[p];
+			const uint64_t plane_stride = derived_stride(stride, &shapes[p]);
+
+			if (!d->has_chunk || !place_plane(found, blocks, p, 0,
+							  p == 0 ? stride : chunk_stride(d, plane_stride), &shapes[p]))
+				return false;
+		}
+	} else if (n_blocks == 1) {
+		/* All planes in one block, one after the other. The chunk
+		 * stride is the first plane's; NV12's chroma rows have the
+		 * same, planar chroma rows half of it, rounded up. */
+		uint64_t pos = 0;
+
+		for (uint32_t p = 0; p < n_planes; p++) {
+			const uint64_t plane_stride = derived_stride(stride, &shapes[p]);
+
+			if (!place_plane(found, blocks, 0, pos, plane_stride, &shapes[p]))
+				return false;
+			pos += plane_stride * shapes[p].rows;
+		}
+	} else {
+		return false;
+	}
+
+	memcpy(planes, found, sizeof(found));
+	return true;
+}
+
+/* The C backend's frame pacer: frame-pacing.c.h before the Rust port. */
+
+/* Frames wait in arrival order and each video tick moves on by at most one,
+ * so two frames landing in one tick interval are drawn on consecutive ticks
+ * instead of the first being dropped and the next tick repeating the second
+ * (obsproject/obs-studio#13292). The backlog is bounded: a source faster
+ * than the output loses its oldest waiting frame, keeping the drawn frame at
+ * most OBS_PW_FRAME_PACER_MAX_FRAMES - 1 frames behind the newest.
+ *
+ * A source sustained faster than the output (a 120-240 Hz display into a
+ * 60 fps canvas) would keep that backlog full forever, drawing a frame one
+ * or two compositor frames old on every tick (obs-rust/obs-studio#6567).
+ * Once the current tick interval (counting the new frame) and the two before
+ * it brought FASTER_FRAMES or more frames between them, a new frame replaces
+ * the waiting one, so each tick draws the newest. A jittery source at the output rate brings at most four frames in
+ * three intervals, so it keeps the drop-free behaviour above. */
+
+#define FASTER_FRAMES 5
+
+#define MAX_QUEUED (OBS_PW_FRAME_PACER_MAX_FRAMES - 1)
+
+void obs_pw_frame_pacer_init(struct obs_pw_frame_pacer *pacer)
+{
+	pacer->queued = 0;
+	pacer->shown = OBS_PW_FRAME_NONE;
+	pacer->pushes = 0;
+	pacer->recent_pushes[0] = 0;
+	pacer->recent_pushes[1] = 0;
+}
+
+static uint64_t pop_oldest(struct obs_pw_frame_pacer *pacer)
+{
+	uint64_t frame = pacer->queue[0];
+
+	pacer->queued--;
+	memmove(pacer->queue, pacer->queue + 1, pacer->queued * sizeof(pacer->queue[0]));
+	return frame;
+}
+
+uint64_t obs_pw_frame_pacer_push(struct obs_pw_frame_pacer *pacer, uint64_t frame)
+{
+	uint64_t released = OBS_PW_FRAME_NONE;
+
+	bool faster = pacer->pushes + 1 + pacer->recent_pushes[0] + pacer->recent_pushes[1] >= FASTER_FRAMES;
+
+	if (pacer->queued == MAX_QUEUED || (faster && pacer->queued > 0))
+		released = pop_oldest(pacer);
+
+	pacer->pushes++;
+
+	pacer->queue[pacer->queued++] = frame;
+	return released;
+}
+
+uint64_t obs_pw_frame_pacer_tick(struct obs_pw_frame_pacer *pacer, uint64_t *released)
+{
+	*released = OBS_PW_FRAME_NONE;
+	pacer->recent_pushes[1] = pacer->recent_pushes[0];
+	pacer->recent_pushes[0] = pacer->pushes;
+	pacer->pushes = 0;
+
+	if (pacer->queued > 0) {
+		*released = pacer->shown;
+		pacer->shown = pop_oldest(pacer);
+	}
+
+	return pacer->shown;
+}
+
+size_t obs_pw_frame_pacer_flush(struct obs_pw_frame_pacer *pacer, uint64_t *released)
+{
+	size_t count = 0;
+
+	for (size_t i = 0; i < pacer->queued; i++)
+		released[count++] = pacer->queue[i];
+	if (pacer->shown != OBS_PW_FRAME_NONE)
+		released[count++] = pacer->shown;
+
+	obs_pw_frame_pacer_init(pacer);
+	return count;
+}
+
+/* File-local macros (BUILD.md): out of the next file in the unity group. */
+#undef MAX_QUEUED
+#undef FASTER_FRAMES
+
+/* The C backend's reconnect policy: reconnect-policy.c.h before the Rust
+ * port. */
+bool obs_pipewire_core_error_is_lost(bool *disconnected, uint32_t id, int res)
+{
+	/* -EPIPE on the core means the connection to the PipeWire daemon is
+	 * gone (e.g. the daemon restarted). It never comes back by itself. */
+	if (id != PW_ID_CORE || res != -EPIPE || *disconnected)
+		return false;
+
+	*disconnected = true;
+	return true;
+}
+
+bool obs_pipewire_stream_state_is_lost(bool *disconnected, bool *streamed, bool replacing, enum pw_stream_state state)
+{
+	if (state == PW_STREAM_STATE_STREAMING)
+		*streamed = true;
+
+	/* A stream that failed after streaming does not recover by itself
+	 * either (e.g. the producer renegotiated to formats we no longer
+	 * accept). Report it like a lost connection so the owner can set
+	 * everything up again. On a first connection, errors before that (no
+	 * matching format, no target node) would fail the same way again, so
+	 * leave those alone. A stream that replaces a lost one is different:
+	 * the old one worked, so whatever broke it may pass (a window that is
+	 * 0 pixels wide for a moment while it animates), and the owner retries
+	 * with a backoff (obs-rust/obs-studio#257). */
+	if (state != PW_STREAM_STATE_ERROR || (!*streamed && !replacing) || *disconnected)
+		return false;
+
+	*disconnected = true;
+	return true;
+}
+
+bool obs_pipewire_node_removed_is_lost(bool *disconnected, uint32_t node, uint32_t removed_id)
+{
+	/* The compositor removes a screencast's node when it ends the
+	 * screencast, e.g. because its monitor was switched off or unplugged.
+	 * The stream connected to it only pauses and never gets another
+	 * frame: a new screencast is a new node, handed out by a new portal
+	 * session. */
+	if (node == PW_ID_ANY || removed_id != node || *disconnected)
+		return false;
+
+	*disconnected = true;
+	return true;
+}
+
+uint32_t obs_pipewire_reconnect_next_delay(uint32_t *attempts)
+{
+	uint32_t shift;
+	uint32_t delay_ms;
+
+	if (*attempts < UINT32_MAX)
+		++*attempts;
+
+	/* Never give up: whatever ended the screencast (a monitor that is
+	 * off, a portal or PipeWire that is restarting) can come back at any
+	 * time. A user who cancels the portal's dialog ends the retries. */
+	if (*attempts >= OBS_PIPEWIRE_RECONNECT_FAST_ATTEMPTS)
+		return OBS_PIPEWIRE_RECONNECT_SLOW_DELAY_MS;
+
+	shift = *attempts < 6 ? *attempts : 6;
+	delay_ms = 250u << shift;
+	if (delay_ms > OBS_PIPEWIRE_RECONNECT_MAX_DELAY_MS)
+		delay_ms = OBS_PIPEWIRE_RECONNECT_MAX_DELAY_MS;
+	return delay_ms;
+}
+
+enum obs_pipewire_reconnect_step obs_pipewire_reconnect_attempt_failed(bool active, bool cancelled_by_user)
+{
+	if (!active)
+		return OBS_PIPEWIRE_RECONNECT_IGNORE;
+	return cancelled_by_user ? OBS_PIPEWIRE_RECONNECT_STOP : OBS_PIPEWIRE_RECONNECT_RETRY;
+}
+
+enum obs_pipewire_reconnect_stream_state obs_pipewire_reconnect_check_stream(bool streamed, bool showing)
+{
+	if (streamed)
+		return OBS_PIPEWIRE_RECONNECT_STREAM_STARTED;
+
+	/* A hidden source pauses its stream on purpose; it starts when the
+	 * source is shown again. */
+	return showing ? OBS_PIPEWIRE_RECONNECT_STREAM_FAILED : OBS_PIPEWIRE_RECONNECT_STREAM_WAIT;
+}

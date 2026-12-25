@@ -145,6 +145,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(CMOCKA REQUIRED IMPORTED_TARGET cmocka)
 add_library(OBS::native-test-cmocka ALIAS PkgConfig::CMOCKA)
 find_package(PipeWire 0.3.60 REQUIRED)
+include("{root}/rust/obs-build/tests/native/pipewire-helpers.cmake")
 find_package(Gio REQUIRED)
 add_link_options("LINKER:--no-copy-dt-needed-entries" "LINKER:--as-needed")
 add_library(OBS::glad STATIC IMPORTED)
@@ -417,6 +418,7 @@ fn interfaces(
             ..Default::default()
         },
     );
+    interfaces.extend([crate::native_build::pipewire_helpers(build, root)]);
     interfaces.insert(
         "OBS::glad".into(),
         Dependency {

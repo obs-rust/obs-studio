@@ -16,7 +16,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "plugins/linux-pipewire/build/linux-pipewire-nix.pch.h"
+/* The original plugins/linux-pipewire/frame-pacing.c.h before its port (#7694), without the
+ * plugin PCH. The wrapper renames its functions. */
 
 /* Frames wait in arrival order and each video tick moves on by at most one,
  * so two frames landing in one tick interval are drawn on consecutive ticks
@@ -61,8 +62,9 @@ uint64_t obs_pw_frame_pacer_push(struct obs_pw_frame_pacer *pacer, uint64_t fram
 
 	bool faster = pacer->pushes + 1 + pacer->recent_pushes[0] + pacer->recent_pushes[1] >= FASTER_FRAMES;
 
-	if (pacer->queued == MAX_QUEUED || (faster && pacer->queued > 0))
+	if (pacer->queued == MAX_QUEUED || (faster && pacer->queued > 0)) {
 		released = pop_oldest(pacer);
+	}
 
 	pacer->pushes++;
 
@@ -89,10 +91,12 @@ size_t obs_pw_frame_pacer_flush(struct obs_pw_frame_pacer *pacer, uint64_t *rele
 {
 	size_t count = 0;
 
-	for (size_t i = 0; i < pacer->queued; i++)
+	for (size_t i = 0; i < pacer->queued; i++) {
 		released[count++] = pacer->queue[i];
-	if (pacer->shown != OBS_PW_FRAME_NONE)
+	}
+	if (pacer->shown != OBS_PW_FRAME_NONE) {
 		released[count++] = pacer->shown;
+	}
 
 	obs_pw_frame_pacer_init(pacer);
 	return count;

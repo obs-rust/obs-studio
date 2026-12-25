@@ -84,8 +84,10 @@ pub struct RustArchives {
     pub gpu_status: PathBuf,
     pub filters: PathBuf,
     pub media_playback: PathBuf,
+    pub mux_protocol: PathBuf,
     pub nvenc: PathBuf,
     pub outputs: PathBuf,
+    pub pipewire: PathBuf,
     pub vst3_host: PathBuf,
     pub vst3_scanner: PathBuf,
 }
@@ -160,11 +162,18 @@ pub fn build(
         &archives.core,
         &archives.gpu_status,
         &archives.filters,
+        &archives.mux_protocol,
         &archives.outputs,
     ]
     .into_iter()
     .chain(options.nvenc.as_ref().map(|_| &archives.nvenc))
-    {
+    .chain(
+        options
+            .sources
+            .iter()
+            .any(|source| matches!(source, plugins::SourceModule::PipeWire))
+            .then_some(&archives.pipewire),
+    ) {
         if !archive.is_file() {
             return Err(format!(
                 "Rust archive does not exist: {}",
@@ -199,7 +208,9 @@ pub fn build(
         )?,
     ];
     for source in &options.sources {
-        modules.push(plugins::build_source(build, root, &core, *source)?);
+        let archive =
+            matches!(source, plugins::SourceModule::PipeWire).then_some(&*archives.pipewire);
+        modules.push(plugins::build_source(build, root, &core, *source, archive)?);
     }
     modules.push(plugins::build_vst(build, root, &core)?);
     let vst3 = options
@@ -232,6 +243,7 @@ pub fn build(
         &core_options,
         &plugins::FfmpegOptions {
             rust_archive: Some(archives.media_playback.clone()),
+            mux_rust_archive: Some(archives.mux_protocol.clone()),
             ..Default::default()
         },
     )?;

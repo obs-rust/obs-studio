@@ -633,10 +633,12 @@ dependencies = [
  "obs-graphics",
  "obs-happy-eyeballs",
  "obs-hotkey",
+ "obs-linux-pipewire",
  "obs-mcp",
  "obs-media-io",
  "obs-media-playback",
  "obs-missing-files",
+ "obs-mux-protocol",
  "obs-output",
  "obs-outputs",
  "obs-properties",
@@ -761,6 +763,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "obs-linux-pipewire"
+version = "0.1.0"
+
+[[package]]
+name = "obs-linux-pipewire-plugin"
+version = "0.1.0"
+dependencies = [
+ "obs-linux-pipewire",
+]
+
+[[package]]
 name = "obs-mcp"
 version = "0.1.0"
 dependencies = [
@@ -811,6 +824,17 @@ name = "obs-missing-files"
 version = "0.1.0"
 dependencies = [
  "obs-util",
+]
+
+[[package]]
+name = "obs-mux-protocol"
+version = "0.1.0"
+
+[[package]]
+name = "obs-mux-protocol-plugin"
+version = "0.1.0"
+dependencies = [
+ "obs-mux-protocol",
 ]
 
 [[package]]

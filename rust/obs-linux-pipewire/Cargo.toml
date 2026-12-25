@@ -1,0 +1,17 @@
+[package]
+autotests = false
+name = "obs-linux-pipewire"
+version = "0.1.0"
+description = "Rust port of the pure parts of plugins/linux-pipewire; see rust/README.md"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Tests live in tests/linux_pipewire and run in the shared `obs-tests-core`
+# binary.
+[lints]
+workspace = true
+
+[lib]
+test = false

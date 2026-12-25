@@ -165,6 +165,7 @@ fn interfaces(
             Dependency::package(&build.target, package).unwrap(),
         );
     }
+    result.extend([crate::native_build::pipewire_helpers(build, root)]);
     let mut idian = result["Qt6::Svg"].clone();
     idian
         .artifacts
@@ -230,6 +231,7 @@ endforeach()
 # GObject directly, concealing missing fixture dependencies under as-needed.
 list(PREPEND CMAKE_MODULE_PATH "{root}/cmake/finders")
 find_package(Gio REQUIRED)
+include("{root}/rust/obs-build/tests/native/pipewire-helpers.cmake")
 add_link_options("LINKER:--no-copy-dt-needed-entries" "LINKER:--as-needed")
 add_library(daemon-glad STATIC IMPORTED)
 set_target_properties(daemon-glad PROPERTIES IMPORTED_LOCATION "{support}/libdaemon-glad.a" INTERFACE_INCLUDE_DIRECTORIES "{root}/deps/glad/include")

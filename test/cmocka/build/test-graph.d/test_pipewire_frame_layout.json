@@ -17,6 +17,7 @@
       ],
       "libraries": [
         "OBS::libobs",
+        "OBS::pipewire-helpers",
         "PipeWire::PipeWire",
         "OBS::native-test-cmocka"
       ],

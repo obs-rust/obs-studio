@@ -56,7 +56,7 @@ function(pkg_check_modules prefix)
 endfunction()
 add_library(fixture INTERFACE)
 set_target_properties(fixture PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}")
-foreach(alias OBS::libobs OBS::pulseaudio OBS::pipewire PulseAudio::PulseAudio
+foreach(alias OBS::libobs OBS::pulseaudio OBS::pipewire OBS::pipewire-helpers PulseAudio::PulseAudio
     Libdrm::Libdrm PipeWire::PipeWire gio::gio OBS::glad X11::X11)
   add_library(${alias} ALIAS fixture)
 endforeach()

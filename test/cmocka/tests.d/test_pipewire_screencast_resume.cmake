@@ -15,10 +15,8 @@ if(OS_LINUX AND TARGET OBS::pipewire)
     test_pipewire_screencast_resume.c
     "${CMAKE_SOURCE_DIR}/plugins/linux-pipewire/formats.c.h"
     "${CMAKE_SOURCE_DIR}/plugins/linux-pipewire/frame-layout.c.h"
-    "${CMAKE_SOURCE_DIR}/plugins/linux-pipewire/frame-pacing.c.h"
     "${CMAKE_SOURCE_DIR}/plugins/linux-pipewire/pipewire.c.h"
     "${CMAKE_SOURCE_DIR}/plugins/linux-pipewire/portal.c.h"
-    "${CMAKE_SOURCE_DIR}/plugins/linux-pipewire/reconnect-policy.c.h"
     "${CMAKE_SOURCE_DIR}/plugins/linux-pipewire/screencast-portal.c.h"
   )
   target_include_directories(
@@ -30,6 +28,7 @@ if(OS_LINUX AND TARGET OBS::pipewire)
     PRIVATE
       OBS::libobs
       OBS::glad
+      OBS::pipewire-helpers
       PipeWire::PipeWire
       gio::gio
       PkgConfig::_screencast_resume_test_glib

@@ -193,6 +193,7 @@ fn canonical_qt_daemons_link_interfaces() {
         pipewire["libraries"],
         serde_json::json!([
             "OBS::libobs",
+            "OBS::pipewire-helpers",
             "OBS::native-test-cmocka",
             "OBS::glad",
             "PipeWire::PipeWire"

@@ -276,9 +276,13 @@ where
             "-p",
             "obs-filters-plugin",
             "-p",
+            "obs-mux-protocol-plugin",
+            "-p",
             "obs-outputs-plugin",
             "-p",
             "obs-media-playback-plugin",
+            "-p",
+            "obs-linux-pipewire-plugin",
             "--target",
         ])
         .arg(&build.target)

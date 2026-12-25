@@ -143,6 +143,7 @@ fn modules(
         root,
         core,
         obs_build::plugins::SourceModule::RtmpServices { updates: false },
+        None,
     )
     .unwrap();
     assert_core_binding(&services.library, core);

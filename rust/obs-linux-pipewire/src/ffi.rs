@@ -1,0 +1,189 @@
+//! The C ABI of `plugins/linux-pipewire` in the hybrid build:
+//! `pipewire-helpers.h`, `frame-pacing.h` and `reconnect-policy.h`.
+
+use crate::frame_layout::{self, Block, Frame, MAX_PLANES, Plane};
+use crate::frame_pacing::{FRAME_NONE, FramePacer};
+use crate::reconnect::{self, Step, StreamState};
+
+/// `bool obs_pipewire_frame_layout(const struct obs_pipewire_frame *frame,
+/// const struct obs_pipewire_block *blocks, uint32_t n_blocks,
+/// struct obs_pipewire_plane planes[OBS_PIPEWIRE_MAX_PLANES])`.
+///
+/// `planes` changes only when it returns true. With a NULL argument it returns
+/// false.
+///
+/// # Safety
+///
+/// Each pointer is NULL or valid: `frame` for a read, `blocks` for `n_blocks`
+/// reads, `planes` for `MAX_PLANES` writes that overlap nothing else.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_frame_layout(
+    frame: *const Frame,
+    blocks: *const Block,
+    n_blocks: u32,
+    planes: *mut [Plane; MAX_PLANES],
+) -> bool {
+    if frame.is_null() || blocks.is_null() || planes.is_null() {
+        return false;
+    }
+    // SAFETY: not NULL, and the caller guarantees both are valid.
+    let (frame, blocks) = unsafe {
+        (
+            &*frame,
+            core::slice::from_raw_parts(blocks, n_blocks as usize),
+        )
+    };
+    let Some(found) = frame_layout::layout(frame, blocks) else {
+        return false;
+    };
+    // SAFETY: not NULL, and the caller guarantees it is valid for the write.
+    unsafe { planes.write(found) };
+    true
+}
+
+/// `void obs_pw_frame_pacer_init(struct obs_pw_frame_pacer *pacer)`.
+///
+/// # Safety
+///
+/// `pacer` is valid for a write; it may be uninitialised.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pw_frame_pacer_init(pacer: *mut FramePacer) {
+    // SAFETY: this function's own contract.
+    unsafe { pacer.write(FramePacer::new()) };
+}
+
+/// `uint64_t obs_pw_frame_pacer_push(struct obs_pw_frame_pacer *pacer,
+/// uint64_t frame)`.
+///
+/// # Safety
+///
+/// `pacer` was initialised, and nothing else accesses it during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pw_frame_pacer_push(pacer: *mut FramePacer, frame: u64) -> u64 {
+    // SAFETY: this function's own contract.
+    unsafe { &mut *pacer }.push(frame)
+}
+
+/// `uint64_t obs_pw_frame_pacer_tick(struct obs_pw_frame_pacer *pacer,
+/// uint64_t *released)`.
+///
+/// # Safety
+///
+/// As [`obs_pw_frame_pacer_push`]. `released` is valid for a write.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pw_frame_pacer_tick(
+    pacer: *mut FramePacer,
+    released: *mut u64,
+) -> u64 {
+    // SAFETY: this function's own contract.
+    let (shown, old) = unsafe { &mut *pacer }.tick();
+    // SAFETY: this function's own contract.
+    unsafe { released.write(old) };
+    shown
+}
+
+/// `size_t obs_pw_frame_pacer_flush(struct obs_pw_frame_pacer *pacer,
+/// uint64_t *released)`.
+///
+/// # Safety
+///
+/// As [`obs_pw_frame_pacer_push`]. `released` has room for
+/// `OBS_PW_FRAME_PACER_MAX_FRAMES + 1` frames.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pw_frame_pacer_flush(
+    pacer: *mut FramePacer,
+    released: *mut u64,
+) -> usize {
+    // SAFETY: this function's own contract.
+    let (frames, count) = unsafe { &mut *pacer }.flush();
+    for (index, frame) in frames.into_iter().take(count).enumerate() {
+        debug_assert_ne!(frame, FRAME_NONE);
+        // SAFETY: `count` is at most the room the caller guarantees.
+        unsafe { released.add(index).write(frame) };
+    }
+    count
+}
+
+/// `bool obs_pipewire_core_error_is_lost(bool *disconnected, uint32_t id,
+/// int res)`.
+///
+/// # Safety
+///
+/// `disconnected` is valid for a read and a write that nothing else does
+/// during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_core_error_is_lost(
+    disconnected: *mut bool,
+    id: u32,
+    res: i32,
+) -> bool {
+    // SAFETY: this function's own contract.
+    reconnect::core_error_is_lost(unsafe { &mut *disconnected }, id, res)
+}
+
+/// `bool obs_pipewire_stream_state_is_lost(bool *disconnected,
+/// bool *streamed, bool replacing, enum pw_stream_state state)`.
+///
+/// # Safety
+///
+/// As [`obs_pipewire_core_error_is_lost`], for both pointers, which are
+/// different.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_stream_state_is_lost(
+    disconnected: *mut bool,
+    streamed: *mut bool,
+    replacing: bool,
+    state: i32,
+) -> bool {
+    // SAFETY: this function's own contract.
+    let (disconnected, streamed) = unsafe { (&mut *disconnected, &mut *streamed) };
+    reconnect::stream_state_is_lost(disconnected, streamed, replacing, state)
+}
+
+/// `bool obs_pipewire_node_removed_is_lost(bool *disconnected,
+/// uint32_t node, uint32_t removed_id)`.
+///
+/// # Safety
+///
+/// As [`obs_pipewire_core_error_is_lost`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_node_removed_is_lost(
+    disconnected: *mut bool,
+    node: u32,
+    removed_id: u32,
+) -> bool {
+    // SAFETY: this function's own contract.
+    reconnect::node_removed_is_lost(unsafe { &mut *disconnected }, node, removed_id)
+}
+
+/// `uint32_t obs_pipewire_reconnect_next_delay(uint32_t *attempts)`.
+///
+/// # Safety
+///
+/// `attempts` is valid for a read and a write that nothing else does during
+/// the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_reconnect_next_delay(attempts: *mut u32) -> u32 {
+    // SAFETY: this function's own contract.
+    reconnect::next_delay(unsafe { &mut *attempts })
+}
+
+/// `enum obs_pipewire_reconnect_step
+/// obs_pipewire_reconnect_attempt_failed(bool active, bool cancelled_by_user)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_pipewire_reconnect_attempt_failed(
+    active: bool,
+    cancelled_by_user: bool,
+) -> Step {
+    reconnect::attempt_failed(active, cancelled_by_user)
+}
+
+/// `enum obs_pipewire_reconnect_stream_state
+/// obs_pipewire_reconnect_check_stream(bool streamed, bool showing)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_pipewire_reconnect_check_stream(
+    streamed: bool,
+    showing: bool,
+) -> StreamState {
+    reconnect::check_stream(streamed, showing)
+}
