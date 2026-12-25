@@ -630,6 +630,36 @@ fn create_registers_and_destroy_stops_last_queue() {
     assert_eq!(f.m(m).device, None);
 }
 
+/// #7905: the last monitor and its queue can leave while a new one opens.
+#[test]
+fn a_monitor_that_replaces_the_last_one_has_a_queue() {
+    let mut f = Fake::new();
+    let s = f.add_source(SourceData::default());
+    f.last_one_leaves_before_register = true;
+    let m = pulse_output::create(&mut f, s).expect("create");
+    assert!(!pulse_output::sink_events_stopped(&mut f));
+
+    // A monitor registered after this one has left finds no queue, and one
+    // registered before it keeps the queue: both decided under one lock.
+    pulse_output::destroy(&mut f, Some(m));
+    assert_eq!(steps(&f, "take_queue under the monitors lock"), 1);
+    assert_eq!(steps(&f, "take_queue"), 0);
+    assert_eq!(steps(&f, "destroy_queue"), 1);
+}
+
+#[test]
+fn an_ignored_monitor_starts_no_queue() {
+    let mut f = Fake::new();
+    let settings = f.add_settings(b"dev.monitor");
+    let s = f.add_source(SourceData {
+        output_flags: DO_NOT_SELF_MONITOR,
+        settings: Some(settings),
+        ..SourceData::default()
+    });
+    pulse_output::create(&mut f, s).expect("create");
+    assert!(pulse_output::sink_events_stopped(&mut f));
+}
+
 #[test]
 fn create_returns_none_when_init_fails_and_destroy_none_is_noop() {
     let mut f = Fake::new();
