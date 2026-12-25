@@ -111,9 +111,9 @@ class StubCase(unittest.TestCase):
 
 
 class GenerateTest(StubCase):
-    """`Generate`: the site overlay, `.nojekyll`, and one generate.py run."""
+    """`Generate`: the site overlay, `.nojekyll`, generate.py, then the issue card."""
 
-    def test_copies_the_site_and_runs_generate_once(self):
+    def test_copies_the_site_and_runs_generate_then_the_issue_card(self):
         done = self.run_module(
             "generate", "--repo", "obs-rust/obs-studio", "--data", str(self.data), "--site", str(SITE)
         )
@@ -138,7 +138,21 @@ class GenerateTest(StubCase):
                     # are fetched once (#7410).
                     "--commit-cache",
                     str(self.data / "pr-commits.json"),
-                ]
+                ],
+                # The README's "pick one now" card, published with the rest (#7819).
+                [
+                    "run",
+                    "--no-project",
+                    "--python",
+                    "3.12",
+                    "tools/leaderboard/top_issues.py",
+                    "--repo",
+                    "obs-rust/obs-studio",
+                    "--svg",
+                    str(self.data / "top-issues.svg"),
+                    "--json",
+                    str(self.data / "top-issues.json"),
+                ],
             ],
         )
 
