@@ -1414,7 +1414,7 @@ static void run_clear(void)
 }
 
 /* The session totals and the run (the oracle's reset calls this too) */
-static void plugin_totals_clear(void)
+static inline void plugin_totals_clear(void)
 {
 	totals_set_clear(&session_totals);
 	pthread_mutex_lock(&run_mutex);
