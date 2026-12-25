@@ -108,7 +108,7 @@ class PluginStaticlibTest(unittest.TestCase):
     def run_check(self, references):
         calls = []
         ar = subprocess.CompletedProcess([], 0, stdout="/llvm/bin/llvm-lib\n")
-        with mock.patch.object(windows_link_check.subprocess, "run", return_value=ar), \
+        with mock.patch.object(windows_link_check.cmocka_link_check.subprocess, "run", return_value=ar), \
              mock.patch.object(windows_link_check.local_gate, "soldr_cargo", lambda a: calls.append(a)), \
              mock.patch.object(windows_link_check.test_plugin_staticlib_adapters, "check_archive",
                                side_effect=lambda archive, tool: calls.append((archive.name, tool)) or references), \
