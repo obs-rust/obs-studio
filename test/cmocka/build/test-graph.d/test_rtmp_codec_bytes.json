@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_rtmp_codec_bytes": {
+      "sources": [
+        "test/cmocka/test_rtmp_codec_bytes.c",
+        "plugins/obs-outputs/rtmp-av1.c.h",
+        {
+          "path": "plugins/obs-outputs/rtmp-hevc.c.h",
+          "requires": "ENABLE_HEVC"
+        }
+      ],
+      "requires": "HAVE_OBS_OUTPUTS",
+      "includes": [
+        "plugins/obs-outputs"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_rtmp_codec_bytes": {
+      "target": "test_rtmp_codec_bytes",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}
