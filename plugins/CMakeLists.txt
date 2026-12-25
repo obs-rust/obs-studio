@@ -38,6 +38,7 @@ macro(check_obs_browser)
       obs_msvc_exempt_c4201(obs-browser)
       # obs-browser-page-main.cpp's dead static function, C4505 (#2626).
       obs_msvc_exempt_c4505(obs-browser-helper)
+      obs_clang_cl_relax_submodule(obs-browser sign-compare switch)
     endif()
   else()
     add_custom_target(obs-browser)
@@ -53,6 +54,7 @@ macro(check_obs_websocket)
     # Same C4201 exemption as obs-browser: the target comes from the submodule
     # (#2626).
     obs_msvc_exempt_c4201(obs-websocket)
+    obs_clang_cl_relax_submodule(obs-websocket double-promotion missing-prototypes shorten-64-to-32)
   endif()
 endmacro()
 
