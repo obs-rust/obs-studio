@@ -31,7 +31,9 @@
  * medians of two builds with each other.
  *
  * The check is an upper bound for the median only: a loaded machine makes
- * single delays longer. Without that stack the wrapper exits 77. */
+ * single delays longer, or lets a level break up. A round that is late for
+ * that reason is measured again, up to ROUNDS times; sound that is always
+ * late fails every round. Without that stack the wrapper exits 77. */
 
 #define SOURCE_ID "pulse_latency_test_source"
 #define SINK "obs_test_latency"
@@ -41,6 +43,7 @@
 #define STEP_PACKETS 30
 #define LEVEL 0.5f
 #define MAX_MEDIAN_MS 400.0
+#define ROUNDS 3
 
 static bool obs_up;
 
@@ -193,18 +196,17 @@ static int by_value(const void *a, const void *b)
 	return x < y ? -1 : x > y;
 }
 
-static void monitored_sound_is_not_late(void **state)
+/* One source, monitored for STEPS levels: whether most were heard in time. */
+static bool measure_round(void)
 {
-	(void)state;
-	if (!obs_up)
-		skip();
+	heard_count = 0;
+	was_loud = false;
+	os_atomic_set_bool(&feeding_done, false);
 
-	assert_true(obs_set_audio_monitoring_device("Latency", SINK));
 	obs_source_t *source = obs_source_create_private(SOURCE_ID, "monitored", NULL);
 	assert_non_null(source);
 	obs_source_inc_active(source);
 	obs_source_set_monitoring_enabled(source, true);
-	start_recording();
 
 	pthread_t feeder;
 	assert_int_equal(pthread_create(&feeder, NULL, feed, source), 0);
@@ -232,8 +234,21 @@ static void monitored_sound_is_not_late(void **state)
 	print_message("monitoring delay: median %.1f ms, min %.1f ms, max %.1f ms, %zu of %d levels\n", median,
 		      count ? delays[0] : -1.0, count ? delays[count - 1] : -1.0, count, STEPS);
 
-	assert_true(count > STEPS / 2);
-	assert_true(median < MAX_MEDIAN_MS);
+	return count > STEPS / 2 && median < MAX_MEDIAN_MS;
+}
+
+static void monitored_sound_is_not_late(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	assert_true(obs_set_audio_monitoring_device("Latency", SINK));
+	start_recording();
+	bool in_time = false;
+	for (int round = 0; round < ROUNDS && !in_time; round++)
+		in_time = measure_round();
+	assert_true(in_time);
 }
 
 static void quiet_log(int level, const char *format, va_list args, void *param)

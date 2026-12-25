@@ -41,6 +41,8 @@ static char shim_trace[SHIM_TRACE_SIZE];
 static size_t shim_trace_len;
 static int shim_knobs[ORACLE_PULSE_KNOB_COUNT];
 static pa_context *shim_context;
+static pa_context_notify_cb_t shim_context_state_cb;
+static void *shim_context_state_userdata;
 static pa_context_subscribe_cb_t shim_subscribe_cb;
 static void *shim_subscribe_userdata;
 static pa_stream *shim_state_stream;
@@ -134,6 +136,8 @@ void oracle_pulse_shim_reset(void)
 	shim_sink_scripted = 0;
 	shim_sink_count = 0;
 	shim_context = NULL;
+	shim_context_state_cb = NULL;
+	shim_context_state_userdata = NULL;
 	shim_subscribe_cb = NULL;
 	shim_subscribe_userdata = NULL;
 	shim_state_stream = NULL;
@@ -343,7 +347,15 @@ pa_context_state_t pa_context_get_state(const pa_context *c)
 void pa_context_set_state_callback(pa_context *c, pa_context_notify_cb_t cb, void *userdata)
 {
 	shim_append("context.state_callback:%d:%d\n", c != NULL, cb != NULL);
-	(void)userdata;
+	shim_context_state_cb = cb;
+	shim_context_state_userdata = userdata;
+}
+
+void oracle_pulse_shim_fire_context_state(void)
+{
+	shim_append("shim.fire_context_state\n");
+	if (shim_context_state_cb)
+		shim_context_state_cb(shim_context, shim_context_state_userdata);
 }
 
 void pa_context_set_subscribe_callback(pa_context *c, pa_context_subscribe_cb_t cb, void *userdata)
@@ -475,8 +487,13 @@ pa_stream *pa_stream_new_with_proplist(pa_context *c, const char *name, const pa
 int pa_stream_connect_playback(pa_stream *s, const char *dev, const pa_buffer_attr *attr, pa_stream_flags_t flags,
 			       const pa_cvolume *volume, pa_stream *sync_stream)
 {
-	shim_append("stream.connect_playback:%d:%s:%" PRIu32 ":%d:%d\n", s != NULL, dev ? dev : "(null)",
-		    (uint32_t)flags, attr != NULL, shim_knobs[ORACLE_PULSE_PLAYBACK_RET]);
+	pa_buffer_attr zero;
+	memset(&zero, 0, sizeof(zero));
+	const pa_buffer_attr *a = attr ? attr : &zero;
+	shim_append("stream.connect_playback:%d:%s:%" PRIu32 ":%d:%" PRIu32 ":%" PRIu32 ":%" PRIu32 ":%" PRIu32
+		    ":%" PRIu32 ":%d\n",
+		    s != NULL, dev ? dev : "(null)", (uint32_t)flags, attr != NULL, a->maxlength, a->tlength, a->prebuf,
+		    a->minreq, a->fragsize, shim_knobs[ORACLE_PULSE_PLAYBACK_RET]);
 	(void)volume;
 	(void)sync_stream;
 	return shim_knobs[ORACLE_PULSE_PLAYBACK_RET];
