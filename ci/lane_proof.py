@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["ci-lint @ git+https://github.com/forge-ci/ci.yml@a1917ce76598904ce515cd7eec83450c317ea6f2"]
+# dependencies = ["ci-lint @ git+https://github.com/forge-ci/ci.yml@ac7e6e6bf3c631a54578aad287584611188fd0be"]
 # ///
 """Lane proofs: skip a CI lane whose exact inputs already passed (#699).
 
