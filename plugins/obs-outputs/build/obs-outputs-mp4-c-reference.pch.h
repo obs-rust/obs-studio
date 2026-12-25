@@ -1,0 +1,18 @@
+/* Precompiled header (BUILD.md) for the plugins/obs-outputs unity group
+ * obs-outputs.mp4-c-reference. C. Every implementation file in it includes this
+ * header and nothing else: the includes and macro setup below are theirs, in
+ * group and file order. */
+
+#pragma once
+
+/* outputs-mp4-c-reference.c */
+#include "plugins/obs-outputs/mp4-mux-internal.h"
+#include "plugins/obs-outputs/outputs-mux.h"
+
+#include <obs.h>
+#include <util/array-serializer.h>
+#include <util/dstr.h>
+
+#include <assert.h>
+#include <stdarg.h>
+#include <string.h>

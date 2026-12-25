@@ -9,3 +9,5 @@ mod flv;
 mod flv_parity;
 mod hevc;
 mod hevc_parity;
+mod mp4;
+mod mp4_parity;
