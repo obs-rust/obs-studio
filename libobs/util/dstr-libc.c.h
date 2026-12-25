@@ -133,6 +133,14 @@ wchar_t *wcsdepad(wchar_t *str)
 	return str;
 }
 
+#if defined(_MSC_VER) && defined(__clang__)
+/* dstr.h leaves the format attribute out for every _MSC_VER compiler. */
+__attribute__((__format__(__printf__, 2, 3))) void dstr_printf(struct dstr *dst, const char *format, ...);
+__attribute__((__format__(__printf__, 2, 3))) void dstr_catf(struct dstr *dst, const char *format, ...);
+__attribute__((__format__(__printf__, 2, 0))) void dstr_vprintf(struct dstr *dst, const char *format, va_list args);
+__attribute__((__format__(__printf__, 2, 0))) void dstr_vcatf(struct dstr *dst, const char *format, va_list args);
+#endif
+
 void dstr_printf(struct dstr *dst, const char *format, ...)
 {
 	va_list args;

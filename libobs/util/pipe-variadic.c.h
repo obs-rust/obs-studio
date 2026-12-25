@@ -8,6 +8,12 @@
 
 #include "build/libobs-util.pch.h"
 
+#if defined(_MSC_VER) && defined(__clang__)
+/* The header leaves the format attribute out for every _MSC_VER compiler. */
+__attribute__((__format__(__printf__, 2, 3))) void os_process_args_add_argf(struct os_process_args *args,
+									    const char *format, ...);
+#endif
+
 void os_process_args_add_argf(struct os_process_args *args, const char *format, ...)
 {
 	/* dstr_vprintf, as util/pipe.c: a vsnprintf(NULL, 0, ...) of its own
