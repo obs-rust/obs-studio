@@ -13,7 +13,8 @@ use crate::tsan;
 pub const LIMIT: usize = 256 * 1024 * 1024;
 /// The most a [`Batch`] writes at once.
 pub const CHUNK: usize = 1024 * 1024;
-/// A smaller batch waits for more data, except at the end.
+/// A smaller batch waits for more data, except at the end and in a
+/// [`Queue::sync`].
 const MIN_WRITE: usize = 64 * 1024;
 
 /// `SEEK_SET` and `SEEK_CUR` (the same on every supported OS), and FFmpeg's
@@ -35,8 +36,21 @@ struct State {
     /// Where the next write goes.
     position: u64,
     shutdown: bool,
+    /// [`Queue::sync`] waits.
+    sync: bool,
     failed: bool,
     panicked: bool,
+}
+
+/// What the writer does next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Write the batch.
+    Write,
+    /// Everything is written: flush the file and call [`Queue::synced`].
+    Sync,
+    /// The recording ended and nothing is left.
+    End,
 }
 
 /// See the module's documentation.
@@ -116,7 +130,22 @@ impl Queue {
     /// Wait until everything queued is in the file, for a muxer that is about
     /// to read the file. False once the writer failed.
     pub fn sync(&self) -> bool {
-        true
+        let mut state = self.state();
+        state.sync = true;
+        self.data.notify_one();
+        while state.sync && !state.failed {
+            state = self
+                .space
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        !state.failed
+    }
+
+    /// The writer did [`Step::Sync`].
+    pub fn synced(&self) {
+        self.state().sync = false;
+        self.space.notify_all();
     }
 
     /// The writer takes what is left and ends.
@@ -142,9 +171,8 @@ impl Queue {
         self.state().panicked
     }
 
-    /// Wait for enough data to write, and move it to `batch`. False when the
-    /// recording ended and nothing is left.
-    pub fn next(&self, batch: &mut Batch) -> bool {
+    /// Wait for enough data to write, and move it to `batch`.
+    pub fn next(&self, batch: &mut Batch) -> Step {
         let mut state = self.state();
         loop {
             tsan::acquire(self);
@@ -152,10 +180,16 @@ impl Queue {
             tsan::release(self);
             self.space.notify_one();
             if full || batch.data.len() >= MIN_WRITE {
-                return true;
+                return Step::Write;
             }
-            if state.shutdown {
-                return !batch.data.is_empty();
+            if state.sync || state.shutdown {
+                return if !batch.data.is_empty() {
+                    Step::Write
+                } else if state.sync {
+                    Step::Sync
+                } else {
+                    Step::End
+                };
             }
             state = self
                 .data

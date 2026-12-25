@@ -97,7 +97,8 @@ pub trait Output {
         audio: &Audio,
         extradata: &[u8],
     ) -> Result<i32, StreamError>;
-    /// Send the muxer's writes and seeks to `queue`.
+    /// Send the muxer's writes and seeks to `queue`. A muxer that opens the
+    /// file to read it waits for [`Queue::sync`] (#7970).
     fn write_to(&mut self, queue: &Arc<Queue>) -> bool;
     fn open_network(&mut self, url: &CStr) -> Result<(), i32>;
     /// Parse the muxer settings and keep them for [`Self::write_header`].
