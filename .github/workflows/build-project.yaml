@@ -2714,6 +2714,9 @@ jobs:
           # Ninja embeds absolute tool paths. Keep them out of the shared uv cache (#7497).
           UV_CACHE_DIR: ${{ runner.temp }}/uv-cmocka-tools
           UV_LINK_MODE: copy
+          # The pool host's ccache directory: queue and master runs write it, PR
+          # runs read it (ci/ccache_store.py). Without it, one cache per run.
+          OBS_CMOCKA_CCACHE_DIR: ${{ inputs.mq-heavy-labels != '' && matrix.alias == 'mac-arm64' && '/opt/forge-cache/ccache' || '' }}
         run: uv run --no-project --with cmake==3.31.10 --with ninja==1.13.0 ci/cmocka_link_check.py --alias ${{ matrix.alias }}
 
   # Windows Tier 2 on Linux (#5844, #5843): the queue cross-builds every cmocka

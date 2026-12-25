@@ -207,8 +207,19 @@ def soldr_cargo(args: list[str], extra_env: dict[str, str] | None = None) -> Non
     run(["soldr", "cargo", *args], env=soldr_env(extra_env))
 
 
+CGROUP_CPU_MAX = Path("/sys/fs/cgroup/cpu.max")
 LINUX_THP_MIN_RAM_BYTES = 32 * 1024 ** 3
 LINUX_THP_MALLOC_CONF = "thp:always,metadata_thp:always"
+
+
+def cpu_limit() -> int:
+    """CPUs this process may use: its affinity, lowered by a container's cgroup quota."""
+    usable = getattr(os, "process_cpu_count", os.cpu_count)() or 1
+    try:
+        quota, period = CGROUP_CPU_MAX.read_text(encoding="utf-8").split()
+        return min(usable, max(1, int(quota) // int(period)))
+    except (OSError, ValueError, ZeroDivisionError):
+        return usable  # no cgroup v2, or "max"
 
 
 def linux_memory_limit_bytes() -> int:
@@ -1037,9 +1048,24 @@ def lane_client_test(fix: bool) -> None:
 
 def target_std_installed(target: str) -> bool:
     """Whether the toolchain has `target`'s core library on disk."""
-    sysroot = subprocess.run(
-        ["soldr", "rustc", "--print", "sysroot"], cwd=ROOT, capture_output=True, text=True, check=True
-    ).stdout.strip()
+    # In CI this query took up to 876 s with nothing in the log (#7823,
+    # forge-ci/soldr#5256). Show its messages, soldr's own phase times and
+    # samples while it runs. A file instead of a pipe: a background process
+    # that inherited a pipe would keep it open after soldr has exited.
+    command = ["soldr", "rustc", "--print", "sysroot"]
+    print("+ " + " ".join(command), flush=True)
+    started = time.monotonic()
+    done, sampler = sample_while(lambda text: print(text, end="", flush=True))
+    try:
+        with tempfile.TemporaryFile("w+") as output:
+            subprocess.run(command, cwd=ROOT, env={**os.environ, "SOLDR_PROFILE_STARTUP": "1"}, stdout=output, check=True)
+            output.seek(0)
+            sysroot = output.read().strip()
+    finally:
+        done.set()
+        if sampler is not None:
+            sampler.join()
+        print(f"{' '.join(command)}: {time.monotonic() - started:.2f} s", flush=True)
     return any((Path(sysroot) / "lib" / "rustlib" / target / "lib").glob("libcore-*.rlib"))
 
 

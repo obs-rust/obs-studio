@@ -420,6 +420,33 @@ class DiscoveryTest(unittest.TestCase):
             self.assertIn("pch_defines", conf)
             self.assertIn("pch_external_checksum = true", conf)
 
+    def test_workers_follow_the_job_limits(self):
+        gib = 1024 ** 3
+        for cpus, memory, expected in ((4, 64 * gib, 4), (16, 64 * gib, 16), (80, 256 * gib, 16), (16, 4 * gib, 4), (1, gib // 2, 1)):
+            with self.subTest(cpus=cpus, memory=memory), \
+                    mock.patch.object(cmocka_link_check.local_gate, "cpu_limit", return_value=cpus), \
+                    mock.patch.object(cmocka_link_check.local_gate, "linux_memory_limit_bytes", return_value=memory):
+                self.assertEqual(cmocka_link_check.default_jobs(), expected)
+
+    def test_step_times_split_compile_and_link_of_this_run_only(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            log = Path(temporary) / ".ninja_log"
+            log.write_text("# ninja log v7\n"
+                           "0\t9000\t50\told/earlier-run.c.o\taa\n"
+                           "0\t4000\t200\ta.dir/cmake_pch.h.pch\t01\n"
+                           "1000\t6000\t200\ta.dir/a.c.o\t02\n"
+                           "0\t1000\t200\tCMakeFiles/_cargo-build_libobs_rust\t05\n"
+                           "1000\t2000\t200\t/work/target/aarch64-apple-darwin/release/liblibobs_rust.a\t07\n"
+                           "20000\t21000\t200\ta.dir/late.c.o\t06\n"
+                           "6000\t7000\t200\ttest_a\t03\n"
+                           "6000\t9000\t200\tlibobs-metal/libobs-metal.dylib\t04\n"
+                           "6000\t9000\t200\tlibobs-metal/alias.dylib\t04\n")
+            lines = cmocka_link_check.step_times(log, since_ns=100)
+        self.assertEqual(lines[0], "compile: 3 steps in 7 s (10 s summed)")
+        self.assertEqual(lines[1], "Rust: 2 steps in 2 s (2 s summed)")
+        self.assertEqual(lines[2], "link and generate: 2 steps in 3 s (4 s summed)")
+        self.assertEqual(lines[3], "slowest: a.dir/a.c.o 5 s, a.dir/cmake_pch.h.pch 4 s, libobs-metal/libobs-metal.dylib 3 s")
+
 
 if __name__ == "__main__":
     unittest.main()
