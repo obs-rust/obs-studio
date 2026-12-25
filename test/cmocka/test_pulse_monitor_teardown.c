@@ -75,6 +75,19 @@ static volatile bool nothing_may_open;
 static _Thread_local bool stream_ended;
 static void unplug_while_stopping(void);
 
+/* What happens to the first sink while the next stream is opened, after its
+ * lookup and before the monitor is listed. No queue takes the event then. */
+static void (*change_while_opening)(struct test_sink *sink);
+static bool lookups_time_out;
+
+/* The next lookup gets its answer from answer_hung_lookup(). */
+static int hung_operation;
+static bool hang_next_lookup;
+static volatile bool lookup_hangs;
+static pthread_cond_t lookup_answered = PTHREAD_COND_INITIALIZER;
+static pa_sink_info_cb_t hung_cb;
+static void *hung_userdata;
+
 static struct test_stream *use(const pa_stream *s, const char *call)
 {
 	struct test_stream *stream = (struct test_stream *)s;
@@ -119,10 +132,14 @@ void pa_threaded_mainloop_unlock(pa_threaded_mainloop *m)
 		unplug_while_stopping();
 	}
 }
-/* Every reply below is synchronous, so nothing ever has to wait. */
+/* Every reply below but a hung lookup's is synchronous: nothing else waits. */
 void pa_threaded_mainloop_wait(pa_threaded_mainloop *m)
 {
 	UNUSED_PARAMETER(m);
+	if (os_atomic_load_bool(&lookup_hangs)) {
+		pthread_cond_wait(&lookup_answered, &mainloop_mutex);
+		return;
+	}
 	fprintf(stderr, "waited for a reply that had already arrived\n");
 	_exit(1);
 }
@@ -174,7 +191,8 @@ pa_context_state_t pa_context_get_state(const pa_context *c)
 
 pa_operation_state_t pa_operation_get_state(const pa_operation *o)
 {
-	UNUSED_PARAMETER(o);
+	if (o == (const pa_operation *)&hung_operation && os_atomic_load_bool(&lookup_hangs))
+		return PA_OPERATION_RUNNING;
 	return PA_OPERATION_DONE;
 }
 void pa_operation_unref(pa_operation *o)
@@ -189,9 +207,22 @@ pa_operation *pa_context_get_server_info(pa_context *c, pa_server_info_cb_t cb, 
 	return (pa_operation *)&fake_operation;
 }
 
+int pa_context_errno(const pa_context *c)
+{
+	UNUSED_PARAMETER(c);
+	return lookups_time_out ? PA_ERR_TIMEOUT : PA_ERR_NOENTITY;
+}
+
 pa_operation *pa_context_get_sink_info_by_name(pa_context *c, const char *name, pa_sink_info_cb_t cb, void *userdata)
 {
-	for (size_t i = 0; i < OBS_COUNTOF(sinks); i++) {
+	if (hang_next_lookup) {
+		hang_next_lookup = false;
+		hung_cb = cb;
+		hung_userdata = userdata;
+		os_atomic_set_bool(&lookup_hangs, true);
+		return (pa_operation *)&hung_operation;
+	}
+	for (size_t i = 0; !lookups_time_out && i < OBS_COUNTOF(sinks); i++) {
 		if (sinks[i].present && strcmp(sinks[i].name, name) == 0) {
 			pa_sink_info info = {.name = name,
 					     .index = sinks[i].index,
@@ -247,6 +278,15 @@ int pa_stream_connect_playback(pa_stream *s, const char *dev, const pa_buffer_at
 	UNUSED_PARAMETER(volume);
 	UNUSED_PARAMETER(sync_stream);
 	struct test_stream *stream = use(s, __func__);
+	if (change_while_opening) {
+		void (*change)(struct test_sink *) = change_while_opening;
+		change_while_opening = NULL;
+		change(&sinks[0]);
+	}
+	/* The server opens a stream for a sink it does not have on the default
+	 * one, and says nothing (obs-rust/obs-studio#7931). */
+	if (dev && strcmp(dev, sinks[0].name) == 0 && !sinks[0].present)
+		dev = default_sink;
 	snprintf(stream->device, sizeof(stream->device), "%s", dev ? dev : "");
 	stream->state = new_stream_state;
 	return 0;
@@ -495,6 +535,9 @@ static int open_source(void **state)
 	memset(streams, 0, sizeof(streams));
 	os_atomic_set_long(&streams_created, 0);
 	new_stream_state = PA_STREAM_READY;
+	change_while_opening = NULL;
+	lookups_time_out = false;
+	hang_next_lookup = false;
 	sinks[0].present = sinks[1].present = true;
 	default_sink = SINK_B;
 	assert_true(obs_set_audio_monitoring_device("Sink A", SINK_A));
@@ -600,6 +643,138 @@ static void a_device_removed_while_stopping_opens_nothing(void **state)
 	assert_int_equal(os_atomic_load_long(&streams_created), 1);
 }
 
+/* The stream plays on the default device, and nothing told the monitor so. It
+ * has to notice, and return when its own device is back. */
+static void a_device_removed_before_the_monitor_is_listed_returns(void **state)
+{
+	UNUSED_PARAMETER(state);
+	change_while_opening = unplug;
+	obs_source_set_monitoring_enabled(source, true);
+	assert_null(change_while_opening);
+	wait_for_stream_on(SINK_B);
+
+	plug(&sinks[0]);
+	wait_for_stream_on(SINK_A);
+}
+
+static void a_device_plugged_before_the_monitor_is_listed_is_used(void **state)
+{
+	UNUSED_PARAMETER(state);
+	sinks[0].present = false;
+	change_while_opening = plug;
+	obs_source_set_monitoring_enabled(source, true);
+	assert_null(change_while_opening);
+	wait_for_stream_on(SINK_A);
+}
+
+static void stop_answering(struct test_sink *sink)
+{
+	UNUSED_PARAMETER(sink);
+	lookups_time_out = true;
+}
+
+/* No answer does not mean that the device is gone. */
+static void a_server_that_does_not_answer_changes_nothing(void **state)
+{
+	UNUSED_PARAMETER(state);
+	change_while_opening = stop_answering;
+	obs_source_set_monitoring_enabled(source, true);
+	assert_null(change_while_opening);
+	wait_for_stream_on(SINK_A);
+	assert_int_equal(os_atomic_load_long(&streams_created), 1);
+}
+
+static void hang_the_next_lookup(struct test_sink *sink)
+{
+	UNUSED_PARAMETER(sink);
+	hang_next_lookup = true;
+}
+
+/* The server says now that it has no such sink. */
+static void answer_hung_lookup(void)
+{
+	pthread_mutex_lock(&mainloop_mutex);
+	hung_cb((pa_context *)&fake_context, NULL, -1, hung_userdata);
+	os_atomic_set_bool(&lookup_hangs, false);
+	pthread_cond_broadcast(&lookup_answered);
+	pthread_mutex_unlock(&mainloop_mutex);
+}
+
+static bool wait_until(const volatile bool *flag)
+{
+	uint64_t start = os_gettime_ns();
+	while (!os_atomic_load_bool(flag) && os_gettime_ns() - start < WAIT_NS)
+		usleep(1000);
+	return os_atomic_load_bool(flag);
+}
+
+static void *start_monitoring(void *param)
+{
+	obs_source_set_monitoring_enabled(param, true);
+	return NULL;
+}
+
+/* Starts the source on a thread, up to the lookup that hangs. */
+static pthread_t start_with_a_hung_lookup(void)
+{
+	pthread_t starter;
+	change_while_opening = hang_the_next_lookup;
+	assert_int_equal(pthread_create(&starter, NULL, start_monitoring, source), 0);
+	if (!wait_until(&lookup_hangs)) {
+		pthread_join(starter, NULL);
+		fail_msg("the new monitor did not look for its sink");
+	}
+	return starter;
+}
+
+static volatile bool other_done;
+static void *start_and_stop_monitoring(void *param)
+{
+	obs_source_set_monitoring_enabled(param, true);
+	obs_source_set_monitoring_enabled(param, false);
+	os_atomic_set_bool(&other_done, true);
+	return NULL;
+}
+
+static void a_hung_lookup_blocks_no_other_monitor(void **state)
+{
+	UNUSED_PARAMETER(state);
+	obs_source_t *other = obs_source_create_private(SOURCE_ID, "other", NULL);
+	assert_non_null(other);
+	pthread_t starter = start_with_a_hung_lookup();
+
+	pthread_t toggler;
+	os_atomic_set_bool(&other_done, false);
+	assert_int_equal(pthread_create(&toggler, NULL, start_and_stop_monitoring, other), 0);
+	bool done = wait_until(&other_done);
+	bool still_hung = os_atomic_load_bool(&lookup_hangs);
+	answer_hung_lookup();
+	pthread_join(toggler, NULL);
+	pthread_join(starter, NULL);
+	obs_source_release(other);
+	assert_true(done);
+	assert_true(still_hung);
+	/* The first, the other one's, and the one the answer asked for. */
+	assert_int_equal(os_atomic_load_long(&streams_created), 3);
+	wait_for_stream_on(SINK_A);
+}
+
+/* A late answer is about a stream that is gone: it opens no third one. */
+static void a_monitor_reset_during_its_lookup_stays(void **state)
+{
+	UNUSED_PARAMETER(state);
+	pthread_t starter = start_with_a_hung_lookup();
+	unplug(&sinks[0]);
+	wait_for_stream_on(SINK_B);
+	answer_hung_lookup();
+	pthread_join(starter, NULL);
+	assert_int_equal(os_atomic_load_long(&streams_created), 2);
+	wait_for_stream_on(SINK_B);
+
+	plug(&sinks[0]);
+	wait_for_stream_on(SINK_A);
+}
+
 static void the_device_changes_while_audio_plays(void **state)
 {
 	UNUSED_PARAMETER(state);
@@ -668,6 +843,14 @@ int main(void)
 						close_source),
 		cmocka_unit_test_setup_teardown(a_device_removed_while_stopping_opens_nothing, open_source,
 						close_source),
+		cmocka_unit_test_setup_teardown(a_device_removed_before_the_monitor_is_listed_returns, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(a_device_plugged_before_the_monitor_is_listed_is_used, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(a_server_that_does_not_answer_changes_nothing, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(a_hung_lookup_blocks_no_other_monitor, open_source, close_source),
+		cmocka_unit_test_setup_teardown(a_monitor_reset_during_its_lookup_stays, open_source, close_source),
 		cmocka_unit_test_setup_teardown(the_device_changes_while_audio_plays, open_source, close_source),
 	};
 	int result = cmocka_run_group_tests(tests, NULL, NULL);
