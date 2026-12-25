@@ -264,10 +264,28 @@ fn mix_from_start_point() {
     }
 }
 
+/// Less than one sample before the tick is on time (#7896): the whole tick is
+/// mixed, where the C mixes nothing.
+#[test]
+fn mix_less_than_a_sample_early_adds_the_tick() {
+    for early in [1, 2, 10_000, 20_833] {
+        let (mut out, source) = mix_setup();
+        mix_all(
+            &mut out,
+            &source,
+            START - early,
+            tick(48_000),
+            MIX_CHANNELS,
+            48_000,
+        );
+        assert_mixed_from(&out, 0);
+    }
+}
+
 #[test]
 fn mix_outside_tick_adds_nothing() {
     let window = tick(48_000);
-    for audio_ts in [START - 1, window.end, window.end + 1] {
+    for audio_ts in [START - 20_834, window.end, window.end + 1] {
         let (mut out, source) = mix_setup();
         mix_all(&mut out, &source, audio_ts, window, MIX_CHANNELS, 48_000);
         assert_mixed_from(&out, AUDIO_OUTPUT_FRAMES);
