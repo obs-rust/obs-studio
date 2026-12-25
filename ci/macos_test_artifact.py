@@ -24,6 +24,7 @@ import tomllib
 import uuid
 from pathlib import Path
 
+import host_platform
 from rust_scope import affected
 
 TARGET = "aarch64-apple-darwin"
@@ -40,6 +41,21 @@ def arch_for_target(target: str) -> str:
     if target not in TARGET_ARCHES:
         raise ValueError(f"unsupported macOS target: {target}")
     return TARGET_ARCHES[target]
+
+
+def refuse_rosetta(arch: str) -> None:
+    """Refuse to run x86_64 tests on Apple silicon.
+
+    Rosetta translates them, and there a float compare sometimes takes the
+    wrong branch: a test then reports equal values as different (#7876, #7666).
+    """
+    if not host_platform.is_macos() or arch != "x86_64":
+        return
+    # 1 on Apple silicon, also for a translated process; Intel Macs do not have it.
+    result = subprocess.run(["sysctl", "-n", "hw.optional.arm64"], capture_output=True, text=True)
+    if result.returncode == 0 and result.stdout.strip() == "1":
+        raise ValueError("x86_64 tests need an Intel Mac (macos-26-intel): this Mac would translate them with "
+                         "Rosetta, which sometimes gets float compares wrong, so no test was run (#7876)")
 
 
 def build_environment(env: dict[str, str], target: str) -> dict[str, str]:
@@ -669,6 +685,7 @@ def main() -> int:
                         Path(os.environ["OBS_MACOS_DOCTEST_BUNDLE"]), Path.cwd(), dict(os.environ),
                         target=os.environ.get("OBS_MACOS_DOCTEST_TARGET", TARGET))
         return 0
+    refuse_rosetta(arch_for_target(args.target or TARGET))
     return execute(args.manifest, args.root.resolve(), require_qt=args.require_qt, target=args.target,
                    darling=args.darling, shard_size=args.shard_size, darling_prefix=args.darling_prefix,
                    partition=args.partition)
