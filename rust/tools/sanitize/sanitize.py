@@ -294,8 +294,16 @@ def tool_cmake_args(tool: str) -> list[str]:
     return {"valgrind": ["-DOBS_TEST_SANITIZE_PER_TARGET=OFF"], "tsan": ["-DOBS_RUST_TSAN=ON"]}.get(tool, [])
 
 
-def configure_command(*, src: Path, build: Path, build_type: str, flags: str, backend: str, version: str) -> list[str]:
-    """The `cmake` configure line for one tool's build."""
+def tsan_clockjoin_flags(build: Path, libtsan: Path | None = None) -> list[str]:
+    """Linker flags that let TSan see pthread_clockjoin_np() (#7906)."""
+    return []
+
+
+def configure_command(
+    *, src: Path, build: Path, build_type: str, flags: str, backend: str, version: str, exe_flags: str = ""
+) -> list[str]:
+    """The `cmake` configure line for one tool's build. `exe_flags` go to the
+    linker for executables only."""
     command = [
         "cmake",
         "-S",
@@ -321,7 +329,7 @@ def configure_command(*, src: Path, build: Path, build_type: str, flags: str, ba
         "-DCMAKE_CXX_ARCHIVE_CREATE=<CMAKE_AR> qcs <TARGET> <LINK_FLAGS> <OBJECTS>",
         "-DCMAKE_C_ARCHIVE_FINISH=",
         "-DCMAKE_CXX_ARCHIVE_FINISH=",
-        f"-DCMAKE_EXE_LINKER_FLAGS={flags} -Wl,--enable-new-dtags",
+        f"-DCMAKE_EXE_LINKER_FLAGS={flags} -Wl,--enable-new-dtags{f' {exe_flags}' if exe_flags else ''}",
         f"-DCMAKE_SHARED_LINKER_FLAGS={flags} -Wl,--enable-new-dtags",
         f"-DCMAKE_MODULE_LINKER_FLAGS={flags} -Wl,--enable-new-dtags",
         "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
