@@ -3422,6 +3422,24 @@ area.
   it is about to run no longer crashes. As in Lua, the callback starts a
   moment after the call returns. *All*, pending merge. Issue
   [#7943](https://github.com/obs-rust/obs-studio/issues/7943).
+- Loading a Python script with a `script_tick` no longer freezes OBS when
+  another script's `script_tick` waits at that moment, for example in
+  `time.sleep()`. The first `script_tick` now comes after `script_load` has
+  returned, as in Lua. *All*, pending merge. Issue
+  [#7946](https://github.com/obs-rust/obs-studio/issues/7946).
+- A Python script's calls and log lines are no longer taken for another
+  script's, and no longer fail with "No active script", when two scripts run
+  at the same time. On a thread that a script starts itself, the functions
+  that add or remove a timer, callback, hotkey or button (such as `timer_add`
+  or `obs_add_tick_callback`) work while OBS runs a function of that script,
+  for example when `script_update` waits for the thread. Later they raise a
+  `RuntimeError` that names the function; before, they crashed OBS, failed with
+  "No active script", or registered with another script. They also raise it when
+  the thread runs such a function directly, as in
+  `threading.Thread(target=obs.timer_add)`: call it from a small Python function
+  instead. Timers and callbacks that a script adds in `script_unload`, or before
+  it fails to load, now end with the script. *All*, pending merge. Issue
+  [#7948](https://github.com/obs-rust/obs-studio/issues/7948).
 - quat_set, which Lua and Python scripts can call, now stores the x, y, z
   and w values in the correct order. *All*, 2026-10-10. PR
   [#86](https://github.com/obs-rust/obs-studio/pull/86).

@@ -61,7 +61,8 @@ struct obs_python_script {
 
 	struct script_callback *first_callback;
 
-	PyObject *tick;
+	PyObject *tick; /* call_script_tick() for script_tick */
+	PyObject *script_tick;
 	struct obs_python_script *next_tick;
 	struct obs_python_script **p_prev_next_tick;
 };
@@ -176,8 +177,33 @@ struct py_source;
 typedef struct py_source py_source_t;
 
 extern PyObject *py_libobs;
-extern struct python_obs_callback *cur_python_cb;
-extern struct obs_python_script *cur_python_script;
+/* The script and the callback that this thread runs. Python hands the GIL to
+ * other threads in the middle of a call, so each thread has its own, as in Lua
+ * (#7948). NULL on a thread that the script started. */
+extern THREAD_LOCAL struct python_obs_callback *cur_python_cb;
+extern THREAD_LOCAL struct obs_python_script *cur_python_script;
+
+/* One call that OBS makes to a script. Only touched with the GIL held. */
+struct python_call {
+	struct obs_python_script *script;
+	struct python_obs_callback *cb;
+	struct obs_python_script *last_script;
+	struct python_obs_callback *last_cb;
+	/* cur_python_script and cur_python_cb of the thread that runs the call */
+	struct obs_python_script **cur_script;
+	struct python_obs_callback **cur_cb;
+	struct python_call *next;
+	struct python_call **p_prev_next;
+};
+
+extern void enter_python_call(struct python_call *call, struct obs_python_script *script,
+			      struct python_obs_callback *cb);
+extern void leave_python_call(struct python_call *call);
+
+/* The script that the calling Python code belongs to, or NULL with a
+ * RuntimeError. Valid while the GIL is held, so ask after the arguments are
+ * converted: that can run Python code. */
+extern struct obs_python_script *active_python_script(const char *function);
 
 extern void py_to_obs_source_info(py_source_t *py_info);
 extern PyObject *py_obs_register_source(PyObject *self, PyObject *args);
