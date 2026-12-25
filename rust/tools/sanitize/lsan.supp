@@ -13,3 +13,11 @@
 # FFmpeg 9.0.2 does not leak there: drop this line once the asan runner's
 # FFmpeg is past 8.0.
 leak:avformat_find_stream_info
+#
+# fontconfig 2.17.1 (Ubuntu 26.04's libfontconfig1 2.17.1-3ubuntu1) keeps the
+# configuration it parses at the first FcConfigGetFonts() until FcFini(), and
+# LeakSanitizer reports 256 + 64 bytes of it. Qt calls it for
+# QFontDatabase::addApplicationFont() and never calls FcFini(). A program with
+# only these two fontconfig calls leaks the same bytes without FcFini() and
+# none with it (#7911). OBS does not call FcConfigGetFonts().
+leak:FcConfigGetFonts

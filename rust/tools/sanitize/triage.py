@@ -82,8 +82,11 @@ def obs_frame(line):
 
 
 # A frame in a library built from this tree, printed by module only: ASan gives
-# a ported Rust function in libobs.so no source line (#6025).
-OBS_MODULE = re.compile(r"\((?!/usr/|/nix/store/)[^()\s]*/(?:libobs|frontend|plugins|shared|deps|test)/[^()\s]*\+0x[0-9a-f]+\)")
+# a ported Rust function in libobs.so no source line (#6025). The app launch
+# loads it from rundir/<build type>/lib (#7911).
+OBS_MODULE = re.compile(
+    r"\((?!/usr/|/nix/store/)[^()\s]*/(?:libobs|frontend|plugins|shared|deps|test|rundir/[^/()\s]+/(?:bin|lib))/[^()\s]*\+0x[0-9a-f]+\)"
+)
 
 
 def frames(lines):
@@ -448,7 +451,7 @@ def main():  # noqa: C901
         obs, ext = [], []
         # Sanitizer log files first, then the app's stderr: UBSan in particular
         # can ignore log_path and print there. A report seen in both counts once.
-        logs = sorted(out.glob(f"{'tsan' if tool == 'tsan' else '[au]bsan'}.*")) + [out / "app.log"]
+        logs = [f for kind in ("asan", "ubsan", "tsan") for f in sorted(out.glob(f"{kind}.*"))] + [out / "app.log"]
         seen = set()
         for f in [f for f in logs if f.exists()]:
             crashes = tool_crashes(f)
