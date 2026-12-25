@@ -16,6 +16,13 @@ endif()
 # new test cannot go unbuilt (and show up in ctest as "Not Run").
 add_custom_target(cmocka-tests)
 
+# The tests that load a real script (tests.d/) need obs-scripting, which only
+# plugins/frontend-tools adds. Without the frontend, as in Tier 2, add it here,
+# or those tests are left out without a message (#7978).
+if(ENABLE_SCRIPTING AND NOT TARGET OBS::scripting)
+  add_subdirectory("${CMAKE_SOURCE_DIR}/shared/obs-scripting" "${CMAKE_BINARY_DIR}/shared/obs-scripting")
+endif()
+
 # The display tests' add_test commands wrap themselves in xvfb-run, found as
 # XVFB_RUN, XVFB_RUN_PROGRAM or XVFB_RUN_EXECUTABLE. Point all three at
 # xvfb-run-or-display.sh, which reuses the display ctest already runs under
