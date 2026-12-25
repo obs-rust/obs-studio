@@ -846,18 +846,18 @@ class ParallelUnitTestsTest(unittest.TestCase):
         ]
 
     def test_independent_tests_overlap_and_keep_their_order(self):
+        # Each test waits until all four run. A time limit instead of this
+        # failed on a loaded machine.
+        all_running = threading.Barrier(4, timeout=60)
 
         def runner(tool, test, command, layout):
-            time.sleep(0.5)
+            all_running.wait()
             return 0
 
         with tempfile.TemporaryDirectory() as tmp:
             tests = self.stub_tests(Path(tmp), "test_", 4)
-            start = time.monotonic()
             summary = self.module.run_tests("asan", tests, self.layout(Path(tmp)), runner=runner, jobs=4)
-            elapsed = time.monotonic() - start
             durations = (Path(tmp) / "out" / "tests" / "durations.tsv").read_text(encoding="utf-8")
-        self.assertLess(elapsed, 1.5, "four 0.5 s tests ran one at a time")
         self.assertEqual(summary, [f"test_{i} exit=0" for i in range(4)])
         self.assertEqual([line.split("\t")[0] for line in durations.splitlines()], [f"test_{i}" for i in range(4)])
 
