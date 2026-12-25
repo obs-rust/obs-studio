@@ -204,6 +204,10 @@ impl File for CFile {
         }
     }
 
+    fn close(self) -> Result<(), Vec<u8>> {
+        Ok(())
+    }
+
     fn flush(&mut self) -> Result<(), Vec<u8>> {
         let mut reason = Text::new();
         let size = reason.size();
@@ -444,9 +448,14 @@ impl Output for AvOutput {
         (result != NO_PACKET).then_some(result)
     }
 
-    fn write_trailer(&mut self) {
+    fn write_held(&mut self) -> i32 {
+        0
+    }
+
+    fn write_trailer(&mut self) -> i32 {
         // SAFETY: the context is valid and its header is written.
-        unsafe { obs_mux_output_write_trailer(self.raw.as_ptr()) }
+        unsafe { obs_mux_output_write_trailer(self.raw.as_ptr()) };
+        0
     }
 }
 
