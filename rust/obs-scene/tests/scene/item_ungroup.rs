@@ -72,6 +72,8 @@ struct Model {
     removed_in_add: Vec<u32>,
     /// The same, for the copies.
     removed_in_copy: Vec<u32>,
+    /// Removed, once, in the first add.
+    lost_in_add: Cell<Option<u32>>,
     /// The group leaves its scene while the scene's lock is waited for.
     group_leaves: Cell<Option<u32>>,
     /// The item that another thread takes out of its scene right after its
@@ -168,10 +170,16 @@ impl Model {
 
     /// What a handler's `obs_sceneitem_remove()` does.
     fn remove(&self, item: u32) {
-        self.lists.borrow_mut()[SCENE as usize].retain(|&i| i != item);
+        let scene = self.item(item).parent;
+        self.lists.borrow_mut()[scene as usize].retain(|&i| i != item);
         let mut items = self.items.borrow_mut();
         items[item as usize].parent = NULL;
         items[item as usize].refs -= 1;
+    }
+
+    /// What a use after the last release would be.
+    fn assert_alive(&self, item: u32) {
+        assert!(self.item(item).refs > 0, "item {item} was freed");
     }
 
     /// The offset of the group item `group` in its scene.
@@ -233,6 +241,7 @@ impl Ungroup for Model {
 
     fn next(&self, item: u32) -> Option<u32> {
         self.log(Call::Next(item));
+        self.assert_alive(item);
         let list = self.list(self.item(item).parent);
         let index = list.iter().position(|&i| i == item).unwrap();
         list.get(index + 1).copied()
@@ -251,7 +260,7 @@ impl Ungroup for Model {
 
     fn add_internal(&self, scene: u32, source: u32, insert_after: u32) -> Option<u32> {
         self.log(Call::AddInternal(scene, source, insert_after));
-        assert!(self.item(insert_after).refs > 0, "a freed insert point");
+        self.assert_alive(insert_after);
         if self.refused.contains(&source) {
             return None;
         }
@@ -268,11 +277,15 @@ impl Ungroup for Model {
         if self.removed_in_add.contains(&source) {
             self.remove(item);
         }
+        if let Some(lost) = self.lost_in_add.take() {
+            self.remove(lost);
+        }
         Some(item)
     }
 
     fn duplicate_item_data(&self, dst: u32, src: u32) {
         self.log(Call::DuplicateItemData(dst, src));
+        self.assert_alive(src);
         assert_eq!(
             self.item(dst).parent,
             SCENE,
@@ -291,12 +304,15 @@ impl Ungroup for Model {
 
     fn apply_group_transform(&self, item: u32, group: u32) {
         self.log(Call::ApplyGroupTransform(item, group));
+        self.assert_alive(item);
+        self.assert_alive(group);
         let offset = self.offset(group);
         self.items.borrow_mut()[item as usize].pos -= offset;
     }
 
     fn detach(&self, item: u32) {
         self.log(Call::Detach(item));
+        self.assert_alive(item);
         let parent = self.item(item).parent;
         self.lists.borrow_mut()[parent as usize].retain(|&i| i != item);
         self.items.borrow_mut()[item as usize].parent = NULL;
@@ -602,6 +618,57 @@ fn new_items_can_be_removed_by_handlers() {
         for new in 7..model.items.borrow().len() {
             let new = u32::try_from(new).unwrap();
             assert_eq!(model.item(new).refs, u32::from(middle.contains(&new)));
+        }
+        assert_eq!(model.item(group).refs, 0);
+        assert_eq!(model.locks(), [0, 0]);
+    }
+}
+
+/// #7852: a handler removes the group in the first add. The item added stays,
+/// the others go with the group, and the group is not taken out again.
+#[test]
+fn a_group_removed_in_an_add_ends_the_walk() {
+    let (model, a, group, b, inner) = Model::with_group(3);
+    model.lost_in_add.set(Some(group));
+
+    ungroup(&model, group);
+
+    let list = model.list(SCENE);
+    assert_eq!(list.len(), 3);
+    assert_eq!((list[0], list[2]), (a, b));
+    assert_eq!(model.item(list[1]).source, model.item(inner[0]).source);
+    assert_eq!(model.item(list[1]).refs, 1);
+    assert_eq!(model.list(GROUP_SCENE), inner);
+    assert!(inner.iter().all(|&i| model.item(i).refs == 1));
+    assert_eq!(model.item(group).refs, 0);
+    assert!(!model.calls().contains(&Call::Detach(group)));
+    assert_eq!(model.locks(), [0, 0]);
+}
+
+/// #7852: a handler removes an item of the group in the first add. The one
+/// being put back still gets its copy; one after it is left out; the walk
+/// goes on.
+#[test]
+fn an_item_of_the_group_removed_in_an_add_does_not_stop_the_walk() {
+    for lost in 0..3 {
+        let (model, a, group, b, inner) = Model::with_group(3);
+        model.lost_in_add.set(Some(inner[lost]));
+
+        ungroup(&model, group);
+
+        let list = model.list(SCENE);
+        assert_eq!((list[0], list[list.len() - 1]), (a, b));
+        let got: Vec<u32> = list[1..list.len() - 1]
+            .iter()
+            .map(|&i| model.item(i).source)
+            .collect();
+        let expected: Vec<u32> = (0..3)
+            .filter(|&i| i == 0 || i != lost)
+            .map(|i| model.item(inner[i]).source)
+            .collect();
+        assert_eq!(got, expected, "lost {lost}");
+        for (i, &item) in inner.iter().enumerate() {
+            assert_eq!(model.item(item).refs, u32::from(i != lost));
         }
         assert_eq!(model.item(group).refs, 0);
         assert_eq!(model.locks(), [0, 0]);

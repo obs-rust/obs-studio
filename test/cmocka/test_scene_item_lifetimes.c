@@ -17,6 +17,7 @@
  *   - ungrouping leaves out an item whose source was removed;
  *   - ungrouping is safe when a new item is removed while it is added or while
  *     its data is copied, and the items after it keep their place (#7814);
+ *     and when the group or one of its items is removed meanwhile (#7852);
  *   - obs_sceneitem_set_visible() is safe when the item is removed when its
  *     show transition starts: no "item_visible" for an item with no scene.
  *
@@ -589,6 +590,94 @@ static void ungroup_with_a_new_item_removed_in_its_copy(void **state)
 	ungroup_removing_a_new_item(true);
 }
 
+enum ungroup_loses {
+	LOSES_GROUP,
+	/* The item being put back, or the one after it. */
+	LOSES_THIS,
+	LOSES_NEXT,
+};
+
+struct ungroup_loss_hook {
+	obs_sceneitem_t *item;
+	int calls;
+};
+
+static void remove_once(void *data, calldata_t *cd)
+{
+	(void)cd;
+	struct ungroup_loss_hook *hook = data;
+	if (!hook->calls++)
+		obs_sceneitem_remove(hook->item);
+}
+
+/* The group, or one of its items, is removed while the ungroup adds the first
+ * new item. */
+static void ungroup_losing(enum ungroup_loses what)
+{
+	end_on_crash();
+	obs_scene_t *scene = obs_scene_create("lifetimes loss");
+	obs_source_t *edge = new_input("lifetimes loss edge");
+	obs_source_t *inputs[3] = {new_input("lifetimes loss 0"), new_input("lifetimes loss 1"),
+				   new_input("lifetimes loss 2")};
+	obs_sceneitem_t *items[3];
+	obs_sceneitem_t *first = obs_scene_add(scene, edge);
+	for (int i = 0; i < 3; i++)
+		items[i] = obs_scene_add(scene, inputs[i]);
+	obs_sceneitem_t *group = obs_scene_insert_group(scene, "lifetimes loss group", items, 3);
+	assert_non_null(group);
+	obs_sceneitem_t *last = obs_scene_add(scene, edge);
+	struct events e;
+	watch(scene, &e);
+
+	struct ungroup_loss_hook hook = {.item = what == LOSES_GROUP ? group : items[what == LOSES_NEXT]};
+	signal_handler_connect(obs_get_signal_handler(), "hotkey_register", remove_once, &hook);
+	obs_sceneitem_group_ungroup(group);
+	signal_handler_disconnect(obs_get_signal_handler(), "hotkey_register", remove_once, &hook);
+	assert_true(hook.calls > 0);
+
+	/* A removed group keeps the items that were not put back yet. */
+	bool back[3] = {true, what == LOSES_THIS, what != LOSES_GROUP};
+	struct list l = list_of(scene);
+	int at = 0;
+	assert_ptr_equal(l.items[at++], first);
+	for (int i = 0; i < 3; i++) {
+		if (back[i])
+			assert_ptr_equal(obs_sceneitem_get_source(l.items[at++]), inputs[i]);
+	}
+	assert_ptr_equal(l.items[at++], last);
+	assert_int_equal(l.count, at);
+
+	unwatch(scene, &e);
+	for (int i = 0; i < 3; i++) {
+		if (!back[i])
+			assert_last_source(inputs[i]);
+	}
+	assert_last_scene(scene);
+	for (int i = 0; i < 3; i++) {
+		if (back[i])
+			assert_last_source(inputs[i]);
+	}
+	assert_last_source(edge);
+}
+
+static void ungroup_with_the_group_removed_in_an_add(void **state)
+{
+	(void)state;
+	ungroup_losing(LOSES_GROUP);
+}
+
+static void ungroup_with_this_item_removed_in_an_add(void **state)
+{
+	(void)state;
+	ungroup_losing(LOSES_THIS);
+}
+
+static void ungroup_with_the_next_item_removed_in_an_add(void **state)
+{
+	(void)state;
+	ungroup_losing(LOSES_NEXT);
+}
+
 /* Removes the group when its "item_remove" fires, before the ungroup has the
  * scene's locks. */
 struct ungroup_hook {
@@ -962,6 +1051,9 @@ int main(int argc, char **argv)
 		cmocka_unit_test(ungroup_with_removed_sources),
 		cmocka_unit_test(ungroup_with_a_new_item_removed_in_its_add),
 		cmocka_unit_test(ungroup_with_a_new_item_removed_in_its_copy),
+		cmocka_unit_test(ungroup_with_the_group_removed_in_an_add),
+		cmocka_unit_test(ungroup_with_this_item_removed_in_an_add),
+		cmocka_unit_test(ungroup_with_the_next_item_removed_in_an_add),
 		cmocka_unit_test(ungroup_with_the_group_gone),
 		cmocka_unit_test(show_with_the_item_removed),
 		cmocka_unit_test(remove_against_remove),
