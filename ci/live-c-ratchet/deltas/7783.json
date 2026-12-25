@@ -1,0 +1,11 @@
+{
+  "reason": "locked, referenced transition reads in the do_transition and duplicate adapters (use-after-free fix); their port is #7704",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 18
+      }
+    }
+  }
+}

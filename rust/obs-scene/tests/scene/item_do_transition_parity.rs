@@ -3,7 +3,9 @@
 //! item and through the production adapter and the same recording stand-ins
 //! for every libobs call. The call logs (each call with its arguments, in
 //! order, and whether the connect names `obs_sceneitem_transition_stop` and
-//! the `"transition_stop"` signal) are compared. No intentional differences.
+//! the `"transition_stop"` signal) are compared. One intentional difference
+//! (#7783): the adapter's references to the slots and the transition, taken
+//! under the lock, are checked apart from the log (bit 2 of a probe).
 use core::ffi::c_void;
 use obs_scene::ffi::item_do_transition::obs_sceneitem_do_transition as export;
 use proptest::prelude::*;
