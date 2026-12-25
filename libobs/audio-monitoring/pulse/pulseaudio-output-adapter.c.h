@@ -164,7 +164,20 @@ void pulse_out_set_fallback(struct audio_monitor *monitor, bool fallback)
 
 struct audio_monitor *pulse_out_zero_monitor(void)
 {
-	return bzalloc(sizeof(struct audio_monitor));
+	static volatile long openings;
+	struct audio_monitor *monitor = bzalloc(sizeof(struct audio_monitor));
+	monitor->opening = os_atomic_inc_long(&openings);
+	return monitor;
+}
+
+long pulse_out_opening(const struct audio_monitor *monitor)
+{
+	return monitor->opening;
+}
+
+void pulse_out_free_string(char *string)
+{
+	bfree(string);
 }
 
 struct audio_monitor *pulse_out_duplicate_monitor(const struct audio_monitor *monitor)
@@ -494,6 +507,32 @@ uint64_t pulse_out_backlog_excess(struct audio_monitor *monitor, uint64_t now_ns
 int32_t pulse_out_get_server_info(struct audio_monitor *monitor, pulse_out_server_info_cb cb)
 {
 	return (int32_t)pulseaudio_get_server_info(cb, monitor);
+}
+
+struct found_sink {
+	uint32_t index;
+	bool answered;
+};
+
+static void found_sink(pa_context *c, const pa_sink_info *info, int eol, void *param)
+{
+	struct found_sink *found = param;
+	if (eol == 0 && info) {
+		found->index = info->index;
+		found->answered = true;
+	} else if (eol < 0) {
+		/* Any other error, a timeout for one, says nothing about the sink. */
+		found->answered = pa_context_errno(c) == PA_ERR_NOENTITY;
+	}
+	pulseaudio_signal(0);
+}
+
+bool pulse_out_find_sink(const char *device, uint32_t *index)
+{
+	struct found_sink found = {.index = PA_INVALID_INDEX};
+	bool asked = pulseaudio_get_sink_info(found_sink, device, &found) >= 0;
+	*index = found.index;
+	return asked && found.answered;
 }
 
 int32_t pulse_out_get_sink_info(struct audio_monitor *monitor, const char *device, pulse_out_sink_info_cb cb)

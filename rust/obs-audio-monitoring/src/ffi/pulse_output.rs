@@ -24,14 +24,14 @@ use std::io::Read;
 use std::marker::PhantomData;
 use std::mem;
 use std::ptr;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use obs_media_io::ffi::audio_io::{audio_output_info, resample_info};
 use obs_util::ffi::bmem::bfree;
 
 use super::libpulse::{
-    pa_buffer_attr, pa_frame_size, pa_sample_format_to_string, pa_sample_spec_valid,
-    pa_server_info, pa_sink_info, pa_usec_to_bytes,
+    pa_buffer_attr, pa_context_errno, pa_frame_size, pa_sample_format_to_string,
+    pa_sample_spec_valid, pa_server_info, pa_sink_info, pa_usec_to_bytes,
 };
 use super::pulse_context::{
     self, Callback, get_default_id, pulseaudio_context_good, pulseaudio_get_server_info,
@@ -46,7 +46,7 @@ use super::pulse_stream::{Buffer, Stream};
 use crate::pulse_format::{self, DropSplit};
 use crate::pulse_monitor::{self, SinkResult};
 use crate::pulse_output::{self as core, Audio, Host, MAX_AV_PLANES, Timing};
-use crate::pulse_stream_flags;
+use crate::pulse_stream_flags::{self, INVALID_INDEX};
 
 /// `LOG_ERROR`, `LOG_WARNING` and `LOG_INFO` of `util/base.h`.
 const LOG_ERROR: c_int = 100;
@@ -148,7 +148,7 @@ pub unsafe trait Libobs: 'static {
 }
 
 /// `struct audio_monitor *`: a live allocation of [`Adapter::new_monitor`].
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Monitor(*mut AudioMonitor);
 /// `obs_source_t *`.
 #[derive(Clone, Copy)]
@@ -276,7 +276,11 @@ impl<L: Libobs> Host for Adapter<L> {
     type Info = Info;
 
     fn new_monitor(&mut self) -> Monitor {
-        Monitor(Box::into_raw(Box::default()))
+        static OPENINGS: AtomicU64 = AtomicU64::new(1);
+        let monitor = Monitor(Box::into_raw(Box::default()));
+        let opening = OPENINGS.fetch_add(1, Relaxed);
+        monitor.set_config(|config| config.opening = opening);
+        monitor
     }
 
     fn duplicate_monitor(&mut self, monitor: Monitor) -> Monitor {
@@ -451,6 +455,10 @@ impl<L: Libobs> Host for Adapter<L> {
 
     fn set_ignore(&mut self, monitor: Monitor, ignore: bool) {
         monitor.set_config(|config| config.ignore = ignore);
+    }
+
+    fn opening(&mut self, monitor: Monitor) -> u64 {
+        monitor.config(|config| config.opening)
     }
 
     fn fallback(&mut self, monitor: Monitor) -> bool {
@@ -761,6 +769,21 @@ impl<L: Libobs> Host for Adapter<L> {
         // `int_fast32_t` is already `i64` where glibc widens it.
         #[allow(clippy::useless_conversion)]
         sign(i64::from(ret))
+    }
+
+    fn find_sink(&mut self, device: Option<&[u8]>) -> Option<u32> {
+        let device = c_opt(device);
+        let callback = callback!(found_sink_cb, SinkInfoCb);
+        let mut found = FoundSink {
+            index: INVALID_INDEX,
+            answered: false,
+        };
+        // SAFETY: the name and `found` are live until the answer, which the
+        // call waits for.
+        let ret = unsafe {
+            pulseaudio_get_sink_info(callback, c_ptr(&device), ptr::from_mut(&mut found).cast())
+        };
+        (ret >= 0 && found.answered).then_some(found.index)
     }
 
     fn server_name(&mut self, info: Info) -> Option<Vec<u8>> {
@@ -1335,6 +1358,35 @@ unsafe extern "C" fn sink_info_cb<L: Libobs>(
 ) {
     let monitor = Monitor(userdata.cast());
     core::sink_info(&mut Adapter::<L>::new(), monitor, info(sink), eol);
+}
+
+struct FoundSink {
+    index: u32,
+    answered: bool,
+}
+
+/// `PA_ERR_NOENTITY` of `pulse/def.h`.
+const ERR_NOENTITY: c_int = 5;
+
+/// The answer to [`Adapter::find_sink`]; `found` is its local.
+unsafe extern "C" fn found_sink_cb(
+    context: *mut c_void,
+    sink: *const c_void,
+    eol: c_int,
+    found: *mut c_void,
+) {
+    // SAFETY: `find_sink` keeps it live while it waits, and reads it after.
+    let found = unsafe { &mut *found.cast::<FoundSink>() };
+    if eol == 0 && !sink.is_null() {
+        // SAFETY: the sink info libpulse lends to this callback.
+        found.index = unsafe { (*sink.cast::<pa_sink_info>()).index };
+        found.answered = true;
+    } else if eol < 0 {
+        // Any other error, a timeout for one, says nothing about the sink.
+        // SAFETY: libpulse passes its live context.
+        found.answered = unsafe { pa_context_errno(context.cast()) } == ERR_NOENTITY;
+    }
+    pulseaudio_signal(0);
 }
 
 unsafe extern "C" fn audio_playback_cb<L: Libobs>(

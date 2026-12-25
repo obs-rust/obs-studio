@@ -46,6 +46,7 @@ pub struct Monitor {
     pub channels: u8,
     pub ignore: bool,
     pub fallback: bool,
+    pub opening: u64,
     pub timing: Option<Timing>,
 }
 
@@ -67,6 +68,7 @@ impl Default for Monitor {
             channels: 2,
             ignore: false,
             fallback: false,
+            opening: 0,
             timing: None,
         }
     }
@@ -116,6 +118,12 @@ pub struct Fake {
     pub default_device: Option<Vec<u8>>,
     pub server_ok: bool,
     pub sink_ok: bool,
+    /// What `find_sink()` answers, and the name it was asked for.
+    pub found_sink: Option<u32>,
+    pub looked_up: Option<Vec<u8>>,
+    /// What another thread does to the new monitor during that lookup.
+    pub during_find_sink: Option<fn(&mut Fake, M)>,
+    pub openings: u64,
     pub sink_named: bool,
     pub create_resampler: bool,
     pub create_stream: bool,
@@ -180,6 +188,10 @@ impl Fake {
             default_device: Some(b"dev".to_vec()),
             server_ok: true,
             sink_ok: true,
+            found_sink: None,
+            looked_up: None,
+            during_find_sink: None,
+            openings: 0,
             sink_named: true,
             create_resampler: true,
             create_stream: true,
@@ -262,7 +274,11 @@ impl Host for Fake {
 
     fn new_monitor(&mut self) -> M {
         self.step("new_monitor");
-        self.add_monitor(Monitor::default())
+        self.openings += 1;
+        self.add_monitor(Monitor {
+            opening: self.openings,
+            ..Monitor::default()
+        })
     }
 
     fn duplicate_monitor(&mut self, monitor: M) -> M {
@@ -412,6 +428,10 @@ impl Host for Fake {
 
     fn set_ignore(&mut self, monitor: M, ignore: bool) {
         self.mm(monitor).ignore = ignore;
+    }
+
+    fn opening(&mut self, monitor: M) -> u64 {
+        self.m(monitor).opening
     }
 
     fn fallback(&mut self, monitor: M) -> bool {
@@ -630,6 +650,17 @@ impl Host for Fake {
     fn get_sink_info(&mut self, _monitor: M, _device: Option<&[u8]>) -> i32 {
         self.step("get_sink_info");
         if self.sink_ok { 0 } else { -1 }
+    }
+    fn find_sink(&mut self, device: Option<&[u8]>) -> Option<u32> {
+        self.step("find_sink");
+        // The server may not answer, and must not keep other monitors waiting.
+        assert!(!self.monitors_locked);
+        self.looked_up = device.map(<[u8]>::to_vec);
+        if let Some(meanwhile) = self.during_find_sink.take() {
+            let monitor = *self.registered.last().expect("a listed monitor");
+            meanwhile(self, monitor);
+        }
+        self.found_sink
     }
     fn server_name(&mut self, info: Info) -> Option<Vec<u8>> {
         self.infos.get(&info.0).and_then(|i| i.name.clone())

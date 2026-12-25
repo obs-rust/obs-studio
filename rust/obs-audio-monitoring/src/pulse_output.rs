@@ -73,7 +73,7 @@ pub struct Audio<'a> {
 /// what a monitor, a source or an info is.
 pub trait Host {
     /// `struct audio_monitor *`.
-    type Monitor: Copy;
+    type Monitor: Copy + PartialEq;
     /// `obs_source_t *`.
     type Source: Copy;
     /// `obs_data_t *`.
@@ -154,6 +154,9 @@ pub trait Host {
     fn ignore(&mut self, monitor: Self::Monitor) -> bool;
     /// `monitor->ignore = ignore`.
     fn set_ignore(&mut self, monitor: Self::Monitor, ignore: bool);
+    /// `monitor->opening`: a number no other opening has. A reset, and a new
+    /// monitor at the same address, get another one.
+    fn opening(&mut self, monitor: Self::Monitor) -> u64;
     /// `monitor->fallback`.
     fn fallback(&mut self, monitor: Self::Monitor) -> bool;
     /// `monitor->fallback = fallback`.
@@ -287,6 +290,9 @@ pub trait Host {
     fn get_server_info(&mut self, monitor: Self::Monitor) -> i32;
     /// `pulseaudio_get_sink_info(cb, device, monitor)`.
     fn get_sink_info(&mut self, monitor: Self::Monitor, device: Option<&[u8]>) -> i32;
+    /// The index of the sink of this name, [`INVALID_INDEX`] if there is none,
+    /// or `None` when the server did not answer.
+    fn find_sink(&mut self, device: Option<&[u8]>) -> Option<u32>;
     /// `info->server_name`.
     fn server_name(&mut self, info: Self::Info) -> Option<Vec<u8>>;
     /// `info->server_version`.
@@ -1019,13 +1025,56 @@ pub fn create<H: Host>(host: &mut H, source: H::Source) -> Option<H::Monitor> {
     host.register_monitor(out);
     // The last monitor may have left with the queue since the stream was
     // opened (#7905).
+    let mut lookup = None;
     if !host.ignore(out) {
         sink_events_create_queue(host);
+        // Before the lock is released: a reset adds the callback too.
+        init_final(host, out);
+        lookup = Some(if host.fallback(out) {
+            (host.monitoring_device_id(), INVALID_INDEX)
+        } else {
+            (host.device(out), host.sink_idx(out))
+        });
     }
+    let opening = host.opening(out);
     host.monitors_unlock();
 
-    init_final(host, out);
+    if let Some((device, opened_for)) = lookup {
+        reopen_if_sink_changed(host, out, opening, device.as_deref(), opened_for);
+    }
     Some(out)
+}
+
+/// `reopen_if_sink_changed()`: no sink event reaches a monitor that is not
+/// listed yet, and the server opens a stream for a missing sink on the default
+/// one without a word. So a monitor that is listed now looks once whether the
+/// sink still has the index it was opened for, and a fallback whether the
+/// chosen sink is back (#7931).
+///
+/// Without the monitors' lock, since the server may not answer: until the lock
+/// is taken again and the opening is found on the list, the monitor may be
+/// reset or gone.
+fn reopen_if_sink_changed<H: Host>(
+    host: &mut H,
+    monitor: H::Monitor,
+    opening: u64,
+    device: Option<&[u8]>,
+    opened_for: u32,
+) {
+    if host
+        .find_sink(device)
+        .is_none_or(|index| index == opened_for)
+    {
+        return;
+    }
+
+    host.monitors_lock();
+    let count = host.monitor_count();
+    if (0..count).any(|index| host.monitor_at(index) == monitor) && host.opening(monitor) == opening
+    {
+        reset(host, monitor);
+    }
+    host.monitors_unlock();
 }
 
 /// `audio_monitor_replace()`: opens a monitor again in place, and returns
