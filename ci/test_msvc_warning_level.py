@@ -72,7 +72,10 @@ class ClangClWarningTest(unittest.TestCase):
 
     def test_the_cross_check_allows_the_same_two(self) -> None:
         text = (ROOT / "cmake" / "cross" / "CMakeLists.txt").read_text(encoding="utf-8")
-        self.assertEqual(sorted(set(re.findall(r"-Wno-([\w+-]+)", text))), CLANG_CL_ALLOWED)
+        for language in ("c", "cxx"):
+            with self.subTest(language=language):
+                appended = re.findall(rf"list\(APPEND _obs_clang_{language}_options ([^)]*)\)", text)
+                self.assertEqual(re.findall(r"-Wno-([\w+-]+)", " ".join(appended)), CLANG_CL_ALLOWED)
 
 
 HELPERS = ROOT / "cmake" / "windows" / "helpers.cmake"
