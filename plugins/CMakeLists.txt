@@ -39,6 +39,7 @@ macro(check_obs_browser)
       # obs-browser-page-main.cpp's dead static function, C4505 (#2626).
       obs_msvc_exempt_c4505(obs-browser-helper)
       obs_clang_cl_relax_submodule(obs-browser sign-compare switch)
+      obs_clang_cl_relax_submodule(obs-browser-helper switch)
     endif()
   else()
     add_custom_target(obs-browser)
