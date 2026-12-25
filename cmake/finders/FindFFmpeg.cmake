@@ -179,7 +179,7 @@ macro(FFmpeg_find_dll)
 
   string(REGEX REPLACE "([0-9]+)\\.[0-9]+\\.[0-9]+" "\\1" _dll_version "${FFmpeg_${component}_VERSION}")
 
-  find_program(
+  find_file(
     FFmpeg_${component}_LIBRARY
     NAMES ${component_name}-${_dll_version}.dll
     HINTS ${_implib_path} ${_bin_path}
