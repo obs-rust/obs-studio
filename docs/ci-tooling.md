@@ -1148,6 +1148,23 @@ symbolic refs are rejected. No unconditional force option is supported.
    compiled on Linux only; the full builds run on schedule,
    workflow_dispatch, tags and the release gate.
 
+## Names the Windows app rejects (frontend)
+
+MSVC makes a name that hides a class member (C4458), a local (C4456), a
+parameter (C4457) or a global (C4459) an error, and PR CI does not build the
+Windows app. The Qt lane catches them instead (#7804): it configures with
+`-DOBS_SHADOW_WARNINGS=ON`, which turns on GCC's `-Wshadow` as a plain
+warning, and `ci/linux_qt_frontend_shadow.py` fails the job on the warnings
+MSVC would also give. To fix one, rename the new name.
+
+GCC reports more than MSVC. `ci/fixtures/shadow_msvc.cpp` lists the shapes
+with MSVC's answers, and the check's self-test compares the two. Add a line
+there, with the answer of a real MSVC, before you change a rule.
+
+Not covered: Windows-only sources (Clang compiles those in the cross check,
+and its `-Wshadow` misses `QWidget::data`), plugins other than
+`frontend-tools`, and a name in a lambda that hides another of the same lambda.
+
 ## C++ lint report (frontend)
 
 The Qt frontend has a C++ lint report (#5453), `ci/cpp_lint.py`:
