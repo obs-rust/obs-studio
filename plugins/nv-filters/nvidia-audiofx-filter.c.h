@@ -295,7 +295,7 @@ static bool nvidia_audio_initialize_internal(void *data)
 			err = NvAFX_SetFloat(ng->handle[i], NVAFX_PARAM_INTENSITY_RATIO, ng->intensity_ratio);
 			if (err != NVAFX_STATUS_SUCCESS) {
 				do_log(LOG_ERROR, "NvAFX_SetFloat(Intensity Ratio: %f) failed, error %i",
-				       ng->intensity_ratio, err);
+				       (double)ng->intensity_ratio, err);
 				goto failure;
 			}
 
@@ -475,7 +475,7 @@ static void nvidia_audio_update(void *data, obs_data_t *s)
 				err = NvAFX_SetFloat(ng->handle[i], NVAFX_PARAM_INTENSITY_RATIO, ng->intensity_ratio);
 				if (err != NVAFX_STATUS_SUCCESS) {
 					do_log(LOG_ERROR, "NvAFX_SetFloat(Intensity Ratio: %f) failed, error %i",
-					       ng->intensity_ratio, err);
+					       (double)ng->intensity_ratio, err);
 					nvidia_audio_disable(ng);
 				}
 			}
@@ -837,7 +837,7 @@ static obs_properties_t *nvidia_audio_properties(void *data)
 		obs_property_list_add_string(method, TEXT_METHOD_NVAFX_DEREVERB_DENOISER,
 					     S_METHOD_NVAFX_DEREVERB_DENOISER);
 		obs_property_t *slider = obs_properties_add_float_slider(ppts, S_NVAFX_INTENSITY, TEXT_NVAFX_INTENSITY,
-									 0.0f, 1.0f, 0.01f);
+									 0.0, 1.0, (double)0.01f);
 		UNUSED_PARAMETER(slider);
 		obs_properties_add_bool(ppts, S_NVAFX_VAD, TEXT_NVAFX_VAD);
 		obs_property_set_modified_callback2(method, nvidia_audio_method_modified, ng);

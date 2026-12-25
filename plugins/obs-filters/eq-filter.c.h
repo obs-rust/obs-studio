@@ -76,8 +76,8 @@ static void *eq_create(obs_data_t *settings, obs_source_t *filter)
 	eq->context = filter;
 
 	float freq = (float)audio_output_get_sample_rate(obs_get_audio());
-	eq->lf = 2.0f * sinf((float)(M_PI * (double)LOW_FREQ / (double)freq));
-	eq->hf = 2.0f * sinf((float)(M_PI * (double)HIGH_FREQ / (double)freq));
+	eq->lf = 2.0f * sinf((float)((double)M_PI * (double)LOW_FREQ / (double)freq));
+	eq->hf = 2.0f * sinf((float)((double)M_PI * (double)HIGH_FREQ / (double)freq));
 
 	eq_update(eq, settings);
 	return eq;

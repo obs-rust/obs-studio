@@ -44,7 +44,7 @@ static std::optional<std::vector<GoLiveApi::Gpu>> system_gpu_data()
 		LARGE_INTEGER umd;
 		hr = adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd);
 		if (SUCCEEDED(hr)) {
-			const uint64_t version = umd.QuadPart;
+			const uint64_t version = (uint64_t)umd.QuadPart;
 			const uint16_t aa = (version >> 48) & 0xffff;
 			const uint16_t bb = (version >> 32) & 0xffff;
 			const uint16_t ccccc = (version >> 16) & 0xffff;
@@ -99,7 +99,7 @@ static void get_processor_info(char **name, DWORD *speed)
 
 static std::optional<GoLiveApi::GamingFeatures> get_gaming_features_data(const win_version_info &ver)
 {
-	uint32_t win_ver = (ver.major << 8) | ver.minor;
+	uint32_t win_ver = (uint32_t)((ver.major << 8) | ver.minor);
 	if (win_ver < 0xA00) {
 		return std::nullopt;
 	}
@@ -128,7 +128,7 @@ static std::optional<GoLiveApi::GamingFeatures> get_gaming_features_data(const w
 		 L"AllowAutoGameMode", false, 0},
 		{&gaming_features.hags_enabled, HKEY_LOCAL_MACHINE, WIN10_HAGS_REG_KEY, L"HwSchMode", 0, true, 1}};
 
-	for (int i = 0; i < sizeof(features) / sizeof(*features); ++i) {
+	for (size_t i = 0; i < sizeof(features) / sizeof(*features); ++i) {
 		struct reg_dword info;
 
 		get_reg_dword(features[i].hkey, features[i].sub_key, features[i].value_name, &info);
