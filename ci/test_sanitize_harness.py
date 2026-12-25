@@ -22,16 +22,20 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from host_platform import is_linux
 from native_test_graph import load_graph
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -689,6 +693,127 @@ echo "output of @NAME@"
 rm -f "$r/@NAME@"
 exit 0
 """
+
+
+@unittest.skipUnless(is_linux() and shutil.which("cc"), "needs a Linux C compiler")
+class TsanClockjoinTest(unittest.TestCase):
+    """Qt 6.9 joins its threads with pthread_clockjoin_np(), which GCC's
+    libtsan does not know: it stopped a test at its next thread (#7906)."""
+
+    def setUp(self):
+        self.module = load_module()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+
+    def build(self, name: str, *arguments: str) -> subprocess.CompletedProcess[str]:
+        command = ["cc", "-O2", "-g1", *arguments, "-o", str(self.tmp / name), "-pthread"]
+        return subprocess.run(command, capture_output=True, text=True)
+
+    def run_program(self, name: str) -> subprocess.CompletedProcess[str]:
+        env = dict(os.environ, TSAN_OPTIONS="exitcode=66")
+        return subprocess.run([str(self.tmp / name)], capture_output=True, text=True, env=env, timeout=120)
+
+    def require_tsan(self) -> None:
+        source = self.tmp / "plain_join.c"
+        source.write_text(
+            "#include <pthread.h>\n"
+            "static void *run(void *p) { return p; }\n"
+            "int main(void)\n{\n\tpthread_t t;\n"
+            "\treturn pthread_create(&t, 0, run, 0) || pthread_join(t, 0);\n}\n",
+            encoding="utf-8",
+        )
+        built = self.build("plain_join", "-fsanitize=thread", str(source))
+        if built.returncode:
+            self.skipTest("cc has no libtsan")
+        ran = self.run_program("plain_join")
+        if ran.returncode:
+            self.skipTest(f"TSan does not run here: {ran.stderr.strip()[-200:]}")
+
+    def test_the_program_holds_for_glibc(self):
+        """The contract below is glibc's own, not only the forwarder's."""
+        built = self.build("glibc", str(SANITIZE / "clockjoin_check.c"))
+        self.assertEqual(built.returncode, 0, built.stderr)
+        ran = self.run_program("glibc")
+        self.assertEqual((ran.returncode, ran.stdout), (0, "ok\n"), ran.stderr)
+
+    def test_tsan_sees_a_clock_join(self):
+        self.require_tsan()
+        with redirect_stdout(io.StringIO()):
+            flags = self.module.tsan_clockjoin_flags(self.tmp)
+        built = self.build("tsan", "-fsanitize=thread", str(SANITIZE / "clockjoin_check.c"), *flags)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        ran = self.run_program("tsan")
+        self.assertEqual((ran.returncode, ran.stdout), (0, "ok\n"), ran.stderr)
+
+    def test_an_uninstrumented_library_calls_the_forwarder(self):
+        """Qt is such a library, and a test can load it with dlopen()."""
+        self.require_tsan()
+        library = self.tmp / "library.c"
+        library.write_text(
+            "#define _GNU_SOURCE\n#include <pthread.h>\n"
+            "int join(pthread_t t) { return pthread_clockjoin_np(t, 0, CLOCK_MONOTONIC, 0); }\n",
+            encoding="utf-8",
+        )
+        program = self.tmp / "program.c"
+        program.write_text(
+            "#include <dlfcn.h>\n#include <pthread.h>\n"
+            "static void *run(void *p) { return p; }\n"
+            "int main(int argc, char **argv)\n{\n"
+            "\tvoid *library = dlopen(argv[argc - 1], RTLD_NOW);\n"
+            "\tif (!library) return 2;\n"
+            '\tint (*join)(pthread_t) = (int (*)(pthread_t))dlsym(library, "join");\n'
+            "\tfor (int i = 0; i < 3; i++) {\n\t\tpthread_t t;\n"
+            "\t\tif (pthread_create(&t, 0, run, 0) || join(t)) return 1;\n\t}\n"
+            "\treturn 0;\n}\n",
+            encoding="utf-8",
+        )
+        built = self.build("library.so", "-shared", "-fPIC", str(library))
+        self.assertEqual(built.returncode, 0, built.stderr)
+        with redirect_stdout(io.StringIO()):
+            flags = self.module.tsan_clockjoin_flags(self.tmp)
+        built = self.build("program", "-fsanitize=thread", str(program), *flags, "-ldl")
+        self.assertEqual(built.returncode, 0, built.stderr)
+        ran = subprocess.run(
+            [str(self.tmp / "program"), str(self.tmp / "library.so")], capture_output=True, text=True, timeout=120
+        )
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+
+    def test_a_libtsan_that_knows_the_function_gets_no_forwarder(self):
+        """GCC may add it, as LLVM did; then tsan_clockjoin.c can go."""
+        libtsan = self.tmp / "libtsan.so.2"
+        libtsan.write_bytes(b"\0pthread_timedjoin_np\0pthread_clockjoin_np\0")
+        printed = io.StringIO()
+        with redirect_stdout(printed):
+            self.assertEqual(self.module.tsan_clockjoin_flags(self.tmp, libtsan), [])
+        self.assertIn("tsan_clockjoin.c can go", printed.getvalue())
+        self.assertFalse((self.tmp / "tsan_clockjoin.o").exists())
+
+    def test_only_executables_link_it(self):
+        def linker_flags(exe_flags: str) -> dict[str, str]:
+            command = self.module.configure_command(
+                src=Path("/src"), build=Path("/b"), build_type="RelWithDebInfo", flags="-fx", backend="HYBRID",
+                version="", exe_flags=exe_flags,
+            )
+            return dict(a[2:].split("=", 1) for a in command if "_LINKER_FLAGS=" in a)
+
+        plain, linked = linker_flags(""), linker_flags("/b/tsan_clockjoin.o")
+        self.assertEqual(linked.pop("CMAKE_EXE_LINKER_FLAGS"), plain.pop("CMAKE_EXE_LINKER_FLAGS") + " /b/tsan_clockjoin.o")
+        self.assertEqual(linked, plain)
+
+    def test_only_the_tsan_pass_links_it(self):
+        for tool, wanted in (("tsan", True), ("asan", False), ("valgrind", False)):
+            with self.subTest(tool=tool):
+                layout = self.module.Layout.for_tool(tool, "RelWithDebInfo")
+                layout = replace(layout, out=self.tmp, build=self.tmp / tool)
+                with (
+                    patch.object(self.module, "run_logged", side_effect=[True, False]) as logged,
+                    patch.object(self.module, "tail", return_value=""),
+                    patch.object(self.module, "tsan_clockjoin_flags", return_value=["/x/tsan_clockjoin.o"]),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.module.build_obs(tool, "-fx", "RelWithDebInfo", layout)
+                self.assertEqual("/x/tsan_clockjoin.o" in " ".join(logged.call_args.args[0]), wanted)
 
 
 class TestIsolationTest(unittest.TestCase):
