@@ -2,7 +2,7 @@
 //! `libobs-opengl/gl-helpers.h`, and types that own a GL object and delete it
 //! when they are dropped.
 
-use std::ffi::{c_int, c_uint, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
 use std::marker::PhantomData;
 use std::ptr;
 
@@ -44,7 +44,7 @@ const GL_QUERY_RESULT_AVAILABLE: c_uint = 0x8867;
 /// The pointers of `deps/glad/include/glad/glad.h` in use. They are null until
 /// `gladLoadGL()` ran.
 pub mod glad {
-    use std::ffi::{c_int, c_uint, c_void};
+    use std::ffi::{c_char, c_int, c_uint, c_void};
 
     pub type Names = unsafe extern "system" fn(c_int, *mut c_uint);
     pub type CopyImage = unsafe extern "system" fn(
@@ -64,6 +64,9 @@ pub mod glad {
         c_int,
         c_int,
     );
+    pub type GetParameter = unsafe extern "system" fn(c_uint, c_uint, *mut c_int);
+    pub type GetInfoLog = unsafe extern "system" fn(c_uint, c_int, *mut c_int, *mut c_char);
+    pub type GetLocation = unsafe extern "system" fn(c_uint, *const c_char) -> c_int;
     pub type SetUniform = unsafe extern "system" fn(c_int, c_int, *const c_void);
     pub type ConstNames = unsafe extern "system" fn(c_int, *const c_uint);
 
@@ -168,6 +171,8 @@ pub mod glad {
         pub static mut glad_glReadPixels: Option<
             unsafe extern "system" fn(c_int, c_int, c_int, c_int, c_uint, c_uint, *mut c_void),
         >;
+        pub static mut glad_glActiveTexture: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glBindSampler: Option<unsafe extern "system" fn(c_uint, c_uint)>;
         pub static mut glad_glGenSamplers: Option<Names>;
         pub static mut glad_glDeleteSamplers: Option<ConstNames>;
         pub static mut glad_glSamplerParameteri:
@@ -185,6 +190,24 @@ pub mod glad {
         pub static mut glad_glCopyTexSubImage2D: Option<
             unsafe extern "system" fn(c_uint, c_int, c_int, c_int, c_int, c_int, c_int, c_int),
         >;
+        pub static mut glad_glCreateShader: Option<unsafe extern "system" fn(c_uint) -> c_uint>;
+        pub static mut glad_glDeleteShader: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glShaderSource:
+            Option<unsafe extern "system" fn(c_uint, c_int, *const *const c_char, *const c_int)>;
+        pub static mut glad_glCompileShader: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glGetShaderiv: Option<GetParameter>;
+        pub static mut glad_glGetShaderInfoLog: Option<GetInfoLog>;
+        pub static mut glad_glCreateProgram: Option<unsafe extern "system" fn() -> c_uint>;
+        pub static mut glad_glDeleteProgram: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glAttachShader: Option<unsafe extern "system" fn(c_uint, c_uint)>;
+        pub static mut glad_glDetachShader: Option<unsafe extern "system" fn(c_uint, c_uint)>;
+        pub static mut glad_glLinkProgram: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glGetProgramiv: Option<GetParameter>;
+        pub static mut glad_glGetProgramInfoLog: Option<GetInfoLog>;
+        pub static mut glad_glGetAttribLocation: Option<GetLocation>;
+        pub static mut glad_glGetUniformLocation: Option<GetLocation>;
+        pub static mut glad_glUseProgram: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glUniform1i: Option<unsafe extern "system" fn(c_int, c_int)>;
         // `const GLint *` or `const GLfloat *`.
         pub static mut glad_glUniform1iv: Option<SetUniform>;
         pub static mut glad_glUniform2iv: Option<SetUniform>;
@@ -349,6 +372,24 @@ impl Gl {
     pub fn bind_texture(self, target: c_uint, name: c_uint) -> bool {
         gl!(glad_glBindTexture(target, name));
         self.success_hot("glBindTexture")
+    }
+
+    /// The unit that [`Gl::bind_texture`] works on.
+    pub fn active_texture(self, unit: usize) -> bool {
+        const GL_TEXTURE0: c_uint = 0x84C0;
+        gl!(glad_glActiveTexture(GL_TEXTURE0 + unit as c_uint));
+        self.success_hot("glActiveTexture")
+    }
+
+    pub fn bind_sampler(self, unit: usize, name: c_uint) -> bool {
+        gl!(glad_glBindSampler(unit as c_uint, name));
+        self.success_hot("glBindSampler")
+    }
+
+    /// `gl_tex_param_i`, of the bound texture.
+    pub fn set_texture_parameter(self, target: c_uint, parameter: c_uint, value: c_int) -> bool {
+        gl!(glad_glTexParameteri(target, parameter, value));
+        self.success_hot("glTexParameteri")
     }
 
     /// Of the bound texture: the last level it has.
@@ -633,6 +674,12 @@ impl Gl {
             ptr::null()
         ));
         self.success_hot("glVertexAttribPointer")
+    }
+
+    /// Of the program in use.
+    pub fn set_uniform_int(self, location: c_int, value: c_int) -> bool {
+        gl!(glad_glUniform1i(location, value));
+        self.success_hot("glUniform1i")
     }
 
     /// Of the program in use. `value` has the size of the uniform.
@@ -994,6 +1041,10 @@ impl SamplerName {
         (gl.success("glGenSamplers") && sampler.name != 0).then_some(sampler)
     }
 
+    pub fn name(&self) -> c_uint {
+        self.name
+    }
+
     /// An error is logged with the label.
     pub fn set(&self, parameter: c_uint, value: c_int, label: &str) {
         gl!(glad_glSamplerParameteri(self.name, parameter, value));
@@ -1048,5 +1099,225 @@ impl Drop for Framebuffer {
             gl!(glad_glDeleteFramebuffers(1, &raw const self.name));
             self.gl.success("glDeleteFramebuffers");
         }
+    }
+}
+
+const GL_COMPILE_STATUS: c_uint = 0x8B81;
+const GL_LINK_STATUS: c_uint = 0x8B82;
+const GL_INFO_LOG_LENGTH: c_uint = 0x8B84;
+
+/// The text that `read` puts into a buffer of `length` bytes.
+fn info_log(length: c_int, read: impl FnOnce(*mut c_char, *mut c_int)) -> CString {
+    // One more than GL asks for, so that there is always a NUL at the end.
+    let mut text = vec![0_u8; usize::try_from(length).unwrap_or(0) + 1];
+    let mut written = 0;
+    read(text.as_mut_ptr().cast(), &raw mut written);
+    let end = text.iter().position(|&byte| byte == 0).unwrap_or(0);
+    text.truncate(end);
+    CString::new(text).unwrap_or_default()
+}
+
+/// A shader object.
+pub struct ShaderName {
+    gl: Gl,
+    name: c_uint,
+}
+
+impl ShaderName {
+    /// `gl_shader_init`. `None`, which is logged, if GL does not compile it.
+    /// `messages` gets what the compiler said, if anything.
+    pub fn compile(
+        gl: Gl,
+        pixel: bool,
+        glsl: &CStr,
+        messages: impl FnOnce(CString),
+    ) -> Option<Self> {
+        const GL_FRAGMENT_SHADER: c_uint = 0x8B30;
+        const GL_VERTEX_SHADER: c_uint = 0x8B31;
+        gl.clear_errors();
+        let shader = Self {
+            gl,
+            name: gl!(glad_glCreateShader(if pixel {
+                GL_FRAGMENT_SHADER
+            } else {
+                GL_VERTEX_SHADER
+            })),
+        };
+        if !gl.success("glCreateShader") || shader.name == 0 {
+            return None;
+        }
+        gl.clear_errors();
+        let text = glsl.as_ptr();
+        gl!(glad_glShaderSource(
+            shader.name,
+            1,
+            &raw const text,
+            ptr::null()
+        ));
+        if !gl.success("glShaderSource") {
+            return None;
+        }
+        gl.clear_errors();
+        gl!(glad_glCompileShader(shader.name));
+        if !gl.success("glCompileShader") {
+            return None;
+        }
+        let compiled = shader.parameter(GL_COMPILE_STATUS) != 0;
+        if !gl.success("glGetShaderiv") {
+            return None;
+        }
+        if !compiled {
+            let length = shader.parameter(GL_INFO_LOG_LENGTH);
+            let log = shader.info_log(length);
+            host::log(
+                LOG_ERROR,
+                &format!("Error compiling shader:\n{}\n", log.to_string_lossy()),
+            );
+        }
+        // `gl_get_shader_info`, with the name of another function, as in C.
+        let length = shader.parameter(GL_INFO_LOG_LENGTH);
+        if gl.success("glGetProgramiv") && length != 0 {
+            let log = shader.info_log(length);
+            gl.success("glGetShaderInfoLog");
+            messages(log);
+        }
+        compiled.then_some(shader)
+    }
+
+    fn parameter(&self, parameter: c_uint) -> c_int {
+        let mut value = 0;
+        gl!(glad_glGetShaderiv(self.name, parameter, &raw mut value));
+        value
+    }
+
+    fn info_log(&self, length: c_int) -> CString {
+        info_log(length, |text, written| {
+            gl!(glad_glGetShaderInfoLog(self.name, length, written, text));
+        })
+    }
+}
+
+impl Drop for ShaderName {
+    fn drop(&mut self) {
+        if self.name != 0 {
+            gl!(glad_glDeleteShader(self.name));
+            self.gl.success("glDeleteShader");
+        }
+    }
+}
+
+/// A program object.
+pub struct ProgramName {
+    gl: Gl,
+    name: c_uint,
+}
+
+impl ProgramName {
+    /// The first part of `gs_program_create`. `None` if GL reports an error,
+    /// or does not link the shaders, for which `messages` gets the reason. The
+    /// shaders stay attached until [`ProgramName::detach`].
+    pub fn link(
+        gl: Gl,
+        vertex: &ShaderName,
+        pixel: &ShaderName,
+        messages: impl FnOnce(CString),
+    ) -> Option<Self> {
+        gl.clear_errors();
+        let program = Self {
+            gl,
+            name: gl!(glad_glCreateProgram()),
+        };
+        if !gl.success("glCreateProgram") {
+            return None;
+        }
+        gl.clear_errors();
+        gl!(glad_glAttachShader(program.name, vertex.name));
+        if !gl.success("glAttachShader (vertex)") {
+            return None;
+        }
+        gl.clear_errors();
+        gl!(glad_glAttachShader(program.name, pixel.name));
+        if !gl.success("glAttachShader (pixel)") {
+            program.detach_one(vertex, "glDetachShader (vertex)");
+            return None;
+        }
+        gl.clear_errors();
+        gl!(glad_glLinkProgram(program.name));
+        if !(gl.success("glLinkProgram") && program.linked(messages)) {
+            program.detach(vertex, pixel, false);
+            return None;
+        }
+        Some(program)
+    }
+
+    fn linked(&self, messages: impl FnOnce(CString)) -> bool {
+        let linked = self.parameter(GL_LINK_STATUS) != 0;
+        if !self.gl.success("glGetProgramiv") {
+            return false;
+        }
+        if !linked {
+            // `print_link_errors`
+            let length = self.parameter(GL_INFO_LOG_LENGTH);
+            if self.gl.success("glGetProgramiv") && length != 0 {
+                let log = info_log(length, |text, written| {
+                    gl!(glad_glGetProgramInfoLog(self.name, length, written, text));
+                });
+                self.gl.success("glGetShaderInfoLog");
+                messages(log);
+            }
+        }
+        linked
+    }
+
+    fn parameter(&self, parameter: c_uint) -> c_int {
+        let mut value = 0;
+        gl!(glad_glGetProgramiv(self.name, parameter, &raw mut value));
+        value
+    }
+
+    fn detach_one(&self, shader: &ShaderName, label: &str) {
+        gl!(glad_glDetachShader(self.name, shader.name));
+        self.gl.success(label);
+    }
+
+    pub fn detach(&self, vertex: &ShaderName, pixel: &ShaderName, vertex_first: bool) {
+        if vertex_first {
+            self.detach_one(vertex, "glDetachShader (vertex)");
+        }
+        self.detach_one(pixel, "glDetachShader (pixel)");
+        if !vertex_first {
+            self.detach_one(vertex, "glDetachShader (vertex)");
+        }
+    }
+
+    /// `None` if GL reports an error, -1 if the program has no such input.
+    pub fn attrib_location(&self, name: &CStr) -> Option<c_int> {
+        let location = gl!(glad_glGetAttribLocation(self.name, name.as_ptr()));
+        self.gl.success("glGetAttribLocation").then_some(location)
+    }
+
+    /// As [`ProgramName::attrib_location`].
+    pub fn uniform_location(&self, name: &CStr) -> Option<c_int> {
+        let location = gl!(glad_glGetUniformLocation(self.name, name.as_ptr()));
+        self.gl.success("glGetUniformLocation").then_some(location)
+    }
+
+    pub fn start_using(&self) -> bool {
+        gl!(glad_glUseProgram(self.name));
+        self.gl.success_hot("glUseProgram")
+    }
+
+    /// GL then uses no program.
+    pub fn stop_using(&self) {
+        gl!(glad_glUseProgram(0));
+        self.gl.success_hot("glUseProgram (zero)");
+    }
+}
+
+impl Drop for ProgramName {
+    fn drop(&mut self) {
+        // Also 0, which GL ignores, as in C.
+        gl!(glad_glDeleteProgram(self.name));
+        self.gl.success("glDeleteProgram");
     }
 }

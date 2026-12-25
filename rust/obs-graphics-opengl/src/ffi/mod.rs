@@ -23,12 +23,17 @@ pub mod host;
 pub mod params;
 /// Sampler states.
 pub mod samplers;
+/// Shaders and programs.
+pub mod shaders;
 /// Staging surfaces.
 pub mod stagesurf;
 /// 2D, volume and cube textures.
 pub mod textures;
 /// GPU timers.
 pub mod timers;
+
+/// Texture units.
+pub mod units;
 
 /// The exports every platform has.
 pub mod exports;
