@@ -1075,6 +1075,11 @@ not get a line.
   after log initialization. *Windows*, 2026-12-22. Issues
   [#7424](https://github.com/obs-rust/obs-studio/issues/7424),
   [#7545](https://github.com/obs-rust/obs-studio/issues/7545).
+- **Renaming a source while one of its scene items is removed.** A source
+  renamed while a script, plugin or obs-websocket client removes one of its
+  scene items at the same time no longer updates that item's show and hide
+  hotkeys after they were freed, which could crash OBS. *All*, pending
+  merge. Issue [#7741](https://github.com/obs-rust/obs-studio/issues/7741).
 
 ### Platforms and packages
 
