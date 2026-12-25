@@ -18,6 +18,7 @@
 /* Not the precompiled header: it has obs-context-name-lookup.h, which must see
  * the traced locks below. */
 #include "obs-internal.h"
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -370,6 +371,10 @@ struct cr_fixture *oracle_context_registry_new(const struct cr_table *table)
 	for (size_t kind = 0; kind < CR_KINDS; kind++) {
 		if (pthread_mutex_init_recursive(cr_mutex(f, kind)) != 0)
 			abort();
+		/* Each object here takes one at most, so that no release frees
+		 * the block, which is part of the fixture. */
+		for (size_t i = 0; i < CR_OBJECTS; i++)
+			f->objects[kind][i].control.ref.weak_refs = LONG_MAX / 2;
 	}
 	oracle_context_registry_select(f);
 	return f;
@@ -394,11 +399,13 @@ void oracle_context_registry_insert(uint32_t kind, uint32_t index, const char *n
 void oracle_context_registry_insert(uint32_t kind, uint32_t index, const char *name, bool private)
 {
 	struct cr_object *object = &cr->objects[kind][index];
-	memset(object, 0, sizeof(*object));
+	memset(&object->context, 0, sizeof(object->context));
+	memset(object->name, 0, sizeof(object->name));
+	object->destroys = 0;
+	/* Not the weak count: the thread that destroyed the previous object may
+	 * still give back that one's weak reference. */
+	object->control.ref.refs = 0;
 	object->control.object = (obs_object_t *)&object->context;
-	/* Held once more, so that the release of the last strong reference never
-	 * frees the block. */
-	object->control.ref.weak_refs = 1;
 	object->context.control = &object->control;
 	object->context.destroy = cr_destroy;
 	object->context.type = (enum obs_obj_type)(OBS_OBJ_TYPE_OUTPUT + kind);
