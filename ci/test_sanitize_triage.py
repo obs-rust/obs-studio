@@ -25,6 +25,9 @@ A ported Rust function in libobs.so has no source line in an ASan stack, only
 its module (`libobs/libobs.so.30+0x...`). It is still OBS's first frame: a
 driver allocation under it (`<unknown module>` frames only) is external, as it
 is under gs_create (#6025).
+
+A test that a sanitizer killed, or that ended before cmocka was done, is a
+finding although its exit code is 0 (#7904).
 """
 
 import contextlib
@@ -156,13 +159,47 @@ SUMMARY: ThreadSanitizer: data race test/cmocka/test_source_muted_volume.c:182 i
 """
 
 
-def triage_run(*leaks, tool="asan", text=None, test="test_x", summary=None):
+# ThreadSanitizer ending a process by one of its own checks, exit code 0: the
+# end-capture thread overlap of #7705 (#7904). Shortened, with the CI checkout path.
+TSAN_CRASH = """\
+ThreadSanitizer: CHECK failed: sanitizer_thread_registry.cpp:186 "((live_.try_emplace(user_id, tid).second)) != (0)" (0x0, 0x0) (tid=408665)
+    #0 __tsan::CheckUnwind() ../../../../src/libsanitizer/tsan/tsan_rtl.cpp:696 (libtsan.so.2+0xaeb9a) (BuildId: 2166df8c8dbf4187aab26ede687581333ee4fcec)
+    #1 __sanitizer::CheckFailed(char const*, int, char const*, unsigned long long, unsigned long long) ../../../../src/libsanitizer/sanitizer_common/sanitizer_termination.cpp:86 (libtsan.so.2+0xee350) (BuildId: 2166df8c8dbf4187aab26ede687581333ee4fcec)
+    #5 pthread_create ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1117 (libtsan.so.2+0x5cc52) (BuildId: 2166df8c8dbf4187aab26ede687581333ee4fcec)
+    #6 obs_output_end_data_capture_entry_create_end_thread /home/runner/work/obs-studio/obs-studio/libobs/obs-output-end-data-capture-fields.c.h:162 (libobs.so.30+0x478740) (BuildId: 9e10a2a913ed8814c97183b7210c3de1211277af)
+
+"""
+# The same without a stack, as the deadlock detector's checks print it.
+TSAN_CRASH_NO_STACK = """\
+ThreadSanitizer: CHECK failed: sanitizer_deadlock_detector1.cpp:166 "((!dd.isHeld(&lt->dd, m->id))) != (0)" (0x0, 0x0) (tid=2867161)
+"""
+# The log of test_ws_batch_order in the nightly of 2026-12-24 (run 51603100553).
+CMOCKA_CUT_OFF = """\
+[==========] tests: Running 5 test(s).
+[ RUN      ] test_parallel_slow_first
+[       OK ] test_parallel_slow_first
+[ RUN      ] test_parallel_reverse_finish
+"""
+CMOCKA_DONE = """\
+[==========] tests: Running 1 test(s).
+[ RUN      ] test_one
+[       OK ] test_one
+[==========] tests: 1 test(s) run.
+[  PASSED  ] 1 test(s).
+"""
+
+
+def triage_run(*leaks, tool="asan", text=None, test="test_x", summary=None, log=None, app=None):
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / tool
         (out / "tests").mkdir(parents=True)
         (out / "tests" / "summary.txt").write_text(summary if summary is not None else f"{test} exit=0\n")
         if leaks or text is not None:
             (out / "tests" / f"{test}.{tool}.1").write_text(text if text is not None else HEADER + "".join(leaks))
+        if log is not None:
+            (out / "tests" / f"{test}.log").write_text(log)
+        if app is not None:
+            (out / f"{tool}.1").write_text(app)
         return subprocess.run(
             ["uv", "run", "--no-project", str(TRIAGE), str(out), "--fail-on-findings"],
             capture_output=True, text=True,
@@ -189,7 +226,7 @@ def load_triage():
     return module
 
 
-def triage_with(known, *leaks, tool="asan", test="test_x", summary=None):
+def triage_with(known, *leaks, tool="asan", test="test_x", summary=None, text=None):
     """triage() in this process, with `known` added to the module's KNOWN."""
     module = load_triage()
     module.KNOWN = {**module.KNOWN, **known}
@@ -197,8 +234,8 @@ def triage_with(known, *leaks, tool="asan", test="test_x", summary=None):
         out = Path(tmp) / tool
         (out / "tests").mkdir(parents=True)
         (out / "tests" / "summary.txt").write_text(summary if summary is not None else f"{test} exit=0\n")
-        if leaks:
-            (out / "tests" / f"{test}.{tool}.1").write_text(HEADER + "".join(leaks))
+        if leaks or text is not None:
+            (out / "tests" / f"{test}.{tool}.1").write_text(text if text is not None else HEADER + "".join(leaks))
         stdout = io.StringIO()
         code = 0
         with mock.patch.object(sys, "argv", ["triage.py", str(out), "--fail-on-findings"]), \
@@ -274,6 +311,75 @@ class LeakTriageTest(unittest.TestCase):
         code, md = triage(RUST_DRIVER_LEAK, RUST_OBS_LEAK)
         self.assertEqual(code, 1, md)
         self.assertIn("Sanitizer reports in unit tests", md)
+
+
+class DiedTest(unittest.TestCase):
+    """TSan runs with exitcode=0 (#3701), and it also exits 0 when one of its
+    own checks fails. Such a test counted as clean (#7904)."""
+
+    def assert_one_finding(self, run, *messages):
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("0/1 clean", run.stdout)
+        self.assertIn(": 1 finding::", run.stderr)
+        for message in messages:
+            self.assertIn(message, run.stderr)
+
+    def test_a_tsan_crash_counts(self):
+        self.assert_one_finding(
+            triage_run(tool="tsan", text=TSAN_CRASH),
+            "test_x: killed by ThreadSanitizer (CHECK failed: sanitizer_thread_registry.cpp:186)",
+            "libobs/obs-output-end-data-capture-fields.c.h:162",
+        )
+
+    def test_a_crash_without_a_stack_counts(self):
+        """It follows an external race, which stays external."""
+        run = triage_run(tool="tsan", text=GLIB_RACE + TSAN_CRASH_NO_STACK)
+        self.assert_one_finding(run, "CHECK failed: sanitizer_deadlock_detector1.cpp:166")
+        self.assertIn("External", run.stdout)
+
+    def test_a_crash_right_after_a_race_counts(self):
+        """No separator line between the two."""
+        race = GLIB_RACE.rstrip("\n").removesuffix("=" * 18)
+        self.assert_one_finding(triage_run(tool="tsan", text=race + TSAN_CRASH), "killed by ThreadSanitizer")
+
+    def test_a_known_entry_does_not_hide_a_crash(self):
+        known = {("tsan", "test_x"): ("bug", "a synthetic race (#1)")}
+        code, md = triage_with(known, tool="tsan", text=TSAN_CRASH)
+        self.assertEqual(code, 1, md)
+        self.assertIn("killed by ThreadSanitizer", md)
+
+    def test_an_app_crash_counts(self):
+        run = triage_run(tool="tsan", app=TSAN_CRASH)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("app launch: killed by ThreadSanitizer", run.stderr)
+
+    def test_a_test_that_ends_before_cmocka_is_done_counts(self):
+        self.assert_one_finding(
+            triage_run(tool="tsan", log=CMOCKA_CUT_OFF),
+            "test_x ended with exit code 0 before cmocka was done, in test_parallel_reverse_finish",
+        )
+
+    def test_a_crash_that_cut_cmocka_off_counts_once(self):
+        self.assert_one_finding(triage_run(tool="tsan", text=TSAN_CRASH, log=CMOCKA_CUT_OFF), "killed by ThreadSanitizer")
+
+    def test_a_finished_test_is_clean(self):
+        for log in (CMOCKA_DONE, CMOCKA_DONE * 2, "test_gpu_status_dialog: ok\n", ""):
+            with self.subTest(log=log):
+                run = triage_run(tool="tsan", log=log)
+                self.assertEqual(run.returncode, 0, run.stdout)
+                self.assertIn("1/1 clean", run.stdout)
+
+    def test_a_death_by_signal_names_the_signal(self):
+        """subprocess gives -11; xvfb-run and shells give 128 + 11."""
+        for code in ("-11", "139"):
+            with self.subTest(code=code):
+                run = triage_run(tool="tsan", summary=f"test_x exit={code}\n", log=CMOCKA_CUT_OFF)
+                self.assert_one_finding(run, f"test_x killed by SIGSEGV (exit {code})")
+
+    def test_other_exits_read_as_before(self):
+        for code in ("1", "124", "255"):
+            with self.subTest(code=code):
+                self.assert_one_finding(triage_run(tool="tsan", summary=f"test_x exit={code}\n"), f"test_x exited {code}")
 
 
 class RaceTriageTest(unittest.TestCase):
