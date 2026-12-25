@@ -100,6 +100,8 @@ cleanup:
 
 static bool logging_initialized = false;
 
+void obs_ffmpeg_load_logging(void);
+
 void obs_ffmpeg_load_logging(void)
 {
 	da_init(active_log_contexts);
@@ -110,6 +112,8 @@ void obs_ffmpeg_load_logging(void)
 		logging_initialized = true;
 	}
 }
+
+void obs_ffmpeg_unload_logging(void);
 
 void obs_ffmpeg_unload_logging(void)
 {

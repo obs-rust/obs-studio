@@ -419,19 +419,14 @@ static void nvenc_defaults_base(enum codec_type codec, obs_data_t *settings)
 	obs_data_set_default_bool(settings, "repeat_headers", false);
 }
 
-void h264_nvenc_defaults(obs_data_t *settings)
+static void h264_nvenc_defaults(obs_data_t *settings)
 {
 	nvenc_defaults_base(CODEC_H264, settings);
 }
 
-void hevc_nvenc_defaults(obs_data_t *settings)
+static void hevc_nvenc_defaults(obs_data_t *settings)
 {
 	nvenc_defaults_base(CODEC_HEVC, settings);
-}
-
-void av1_nvenc_defaults(obs_data_t *settings)
-{
-	nvenc_defaults_base(CODEC_AV1, settings);
 }
 
 static bool ffnvenc_rate_control_modified(obs_properties_t *ppts, obs_property_t *p, obs_data_t *settings)
@@ -455,7 +450,7 @@ static bool ffnvenc_rate_control_modified(obs_properties_t *ppts, obs_property_t
 	return true;
 }
 
-obs_properties_t *nvenc_properties_internal(enum codec_type codec)
+static obs_properties_t *nvenc_properties_internal(enum codec_type codec)
 {
 	obs_properties_t *props = obs_properties_create();
 	obs_property_t *p;
@@ -537,14 +532,14 @@ obs_properties_t *nvenc_properties_internal(enum codec_type codec)
 	return props;
 }
 
-obs_properties_t *h264_nvenc_properties_ffmpeg(void *unused)
+static obs_properties_t *h264_nvenc_properties_ffmpeg(void *unused)
 {
 	UNUSED_PARAMETER(unused);
 	return nvenc_properties_internal(CODEC_H264);
 }
 
 #ifdef ENABLE_HEVC
-obs_properties_t *hevc_nvenc_properties_ffmpeg(void *unused)
+static obs_properties_t *hevc_nvenc_properties_ffmpeg(void *unused)
 {
 	UNUSED_PARAMETER(unused);
 	return nvenc_properties_internal(CODEC_HEVC);

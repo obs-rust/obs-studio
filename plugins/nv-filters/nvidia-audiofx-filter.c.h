@@ -173,6 +173,8 @@ bool nvidia_afx_loaded = false;
 #pragma warning(disable : 4706)
 #endif
 
+bool load_nvidia_afx(void);
+
 bool load_nvidia_afx(void)
 {
 	unsigned int version = get_afx_lib_version();
@@ -254,6 +256,8 @@ unload_everything:
 #ifdef _MSC_VER
 #pragma warning(pop)
 #endif
+
+void unload_nvidia_afx(void);
 
 void unload_nvidia_afx(void)
 {

@@ -52,7 +52,7 @@ void free_device_list(void)
 #define errordata(fmt, ...) ASIODATA_LOG(LOG_ERROR, fmt, ##__VA_ARGS__)
 #define warndata(fmt, ...)  ASIODATA_LOG(LOG_WARNING, fmt, ##__VA_ARGS__)
 
-bool attach_device(struct asio_data *data, const char *name)
+static bool attach_device(struct asio_data *data, const char *name)
 {
 	if (!name || !*name) {
 		return false;

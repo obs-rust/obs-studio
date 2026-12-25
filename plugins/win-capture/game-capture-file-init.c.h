@@ -3,7 +3,7 @@
 /* ------------------------------------------------------------------------- */
 /* helper funcs                                                              */
 
-static bool has_elevation_internal()
+static bool has_elevation_internal(void)
 {
 	SID_IDENTIFIER_AUTHORITY sia = SECURITY_NT_AUTHORITY;
 	PSID sid = NULL;
@@ -20,7 +20,7 @@ static bool has_elevation_internal()
 	return elevated;
 }
 
-static bool has_elevation()
+static bool has_elevation(void)
 {
 	static bool elevated = false;
 	static bool initialized = false;
@@ -137,6 +137,8 @@ static LSTATUS get_reg(HKEY hkey, LPCWSTR sub_key, LPCWSTR value_name, bool b64)
 
 static bool programdata64_hook_exists = false;
 static bool programdata32_hook_exists = false;
+
+char *get_hook_path(bool b64);
 
 char *get_hook_path(bool b64)
 {
@@ -326,7 +328,9 @@ finish:
 		RegCloseKey(key);
 }
 
-void init_hook_files()
+void init_hook_files(void);
+
+void init_hook_files(void)
 {
 	if (update_hook_file(true)) {
 		programdata64_hook_exists = true;

@@ -92,6 +92,8 @@ static bool get_32bit_system_dll_ver(const wchar_t *system_lib, struct win_versi
 	return get_dll_ver(path, ver);
 }
 
+bool cached_versions_match(void);
+
 bool cached_versions_match(void)
 {
 	struct win_version_info d3d8_ver = {0};
@@ -130,6 +132,8 @@ failed:
 	config_close(config);
 	return !ver_mismatch;
 }
+
+bool load_graphics_offsets(bool is32bit, bool use_hook_address_cache, const char *config_path);
 
 bool load_graphics_offsets(bool is32bit, bool use_hook_address_cache, const char *config_path)
 {
@@ -199,6 +203,8 @@ error:
 	dstr_free(&cmd);
 	return success;
 }
+
+bool load_cached_graphics_offsets(bool is32bit, const char *config_path);
 
 bool load_cached_graphics_offsets(bool is32bit, const char *config_path)
 {

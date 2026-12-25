@@ -107,7 +107,7 @@ video_queue_t *video_queue_create(uint32_t cx, uint32_t cy, uint64_t interval)
 	return pvq;
 }
 
-video_queue_t *video_queue_open()
+video_queue_t *video_queue_open(void)
 {
 	struct video_queue vq = {0};
 
