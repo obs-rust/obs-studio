@@ -111,7 +111,7 @@ static bool on_c_reference(void)
 {
 	Dl_info info;
 	return dladdr((void *)(uintptr_t)obs_startup, &info) && info.dli_fname &&
-	       strstr(info.dli_fname, "libobs-c-reference");
+	       strstr(info.dli_fname, "obs-c-reference");
 }
 
 static bool init_core(void)
