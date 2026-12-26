@@ -28,7 +28,7 @@
 
 use core::ffi::{c_char, c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Condvar, Mutex, Once};
 use std::thread::JoinHandle;
 
 use crate::thread_priority::{
@@ -343,11 +343,42 @@ fn current_ids() -> (i32, i32) {
     }
 }
 
+/// Set by the graphics helper once it no longer uses the graphics thread's
+/// id; [`end_graphics_thread_priority`] waits for it.
+#[derive(Default)]
+struct Done {
+    done: Mutex<bool>,
+    signal: Condvar,
+}
+
+impl Done {
+    fn set(&self) {
+        *self.done.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.signal.notify_all();
+    }
+
+    fn wait(&self) {
+        let mut done = self.done.lock().unwrap_or_else(|e| e.into_inner());
+        while !*done {
+            done = self.signal.wait(done).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+/// Sets [`Done`] when the helper's work ends, also on a panic.
+struct SetOnDrop(Arc<Done>);
+
+impl Drop for SetOnDrop {
+    fn drop(&mut self) {
+        self.0.set();
+    }
+}
+
 /// The graphics thread's request, from [`begin_graphics_thread_priority`]
 /// until [`end_graphics_thread_priority`].
 struct GraphicsRequest {
     cancellable: Arc<Cancellable>,
-    helper: JoinHandle<()>,
+    done: Arc<Done>,
 }
 
 static GRAPHICS_REQUEST: Mutex<Option<GraphicsRequest>> = Mutex::new(None);
@@ -355,14 +386,24 @@ static GRAPHICS_REQUEST: Mutex<Option<GraphicsRequest>> = Mutex::new(None);
 /// High priority for the calling thread, the graphics thread (#7802). Never
 /// real time, so no `SIGXCPU` guard is armed. A helper thread asks and logs
 /// what it got, so a slow or silent bus never holds up the first frame.
+///
+/// The helper is detached at once, not joined when the graphics thread ends:
+/// the graphics thread runs for the whole session, and a finished helper kept
+/// for a join until then is a thread left unjoined to anyone who counts them
+/// (test_output_end_capture_thread_join). [`end_graphics_thread_priority`]
+/// waits for [`Done`] instead, which the helper sets after its last use of
+/// the graphics thread's id.
 pub(crate) fn begin_graphics_thread_priority() {
     let (pid, tid) = current_ids();
     let cancellable = Arc::new(Cancellable::default());
+    let done = Arc::new(Done::default());
     let helper = std::thread::Builder::new()
         .name("gfx-priority".into())
         .spawn({
             let cancellable = cancellable.clone();
+            let done = SetOnDrop(done.clone());
             move || {
+                let _done = done;
                 let mut host = LinuxHost {
                     cancellable: &cancellable,
                     pid,
@@ -382,13 +423,12 @@ pub(crate) fn begin_graphics_thread_priority() {
         });
     match helper {
         Ok(helper) => {
+            // Dropping the handle detaches the helper.
+            drop(helper);
             let earlier = GRAPHICS_REQUEST
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .replace(GraphicsRequest {
-                    cancellable,
-                    helper,
-                });
+                .replace(GraphicsRequest { cancellable, done });
             if let Some(earlier) = earlier {
                 earlier.finish();
             }
@@ -401,7 +441,8 @@ pub(crate) fn begin_graphics_thread_priority() {
 }
 
 /// The graphics thread is ending: a request still waiting is cancelled, and
-/// the helper is joined, so it never names a thread id that may be reused.
+/// this waits until the helper is done with the request, so it never names a
+/// thread id that may be reused.
 pub(crate) fn end_graphics_thread_priority() {
     let request = GRAPHICS_REQUEST
         .lock()
@@ -415,7 +456,7 @@ pub(crate) fn end_graphics_thread_priority() {
 impl GraphicsRequest {
     fn finish(self) {
         self.cancellable.cancel();
-        let _ = self.helper.join();
+        self.done.wait();
     }
 }
 
