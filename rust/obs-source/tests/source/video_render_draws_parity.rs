@@ -15,7 +15,7 @@
 //! `context.data` once the flag is cleared or the effect is read, and flip
 //! the flag and the output flags from the draws, so a field read out of
 //! place shows. The log, the references and the flag left and every byte
-//! of the sources must match over a grid and a proptest. Twelve mutants,
+//! of the sources must match over a grid and a proptest. Thirteen mutants,
 //! each the core with one change on the same production adapters, must
 //! not match. No intentional differences or exclusions.
 use core::cell::Cell;
@@ -79,6 +79,8 @@ unsafe extern "C" {
 enum Mutant {
     /// The first filter is referenced after the unlock.
     RefAfterUnlock,
+    /// No filter left under the lock draws nothing (#7746).
+    NoMainFallback,
     /// The release reads the first filter again.
     ReleaseRereads,
     /// `rendering_filter` is never set.
@@ -103,8 +105,9 @@ enum Mutant {
     SrgbIgnored,
 }
 
-const MUTANTS: [Mutant; 12] = [
+const MUTANTS: [Mutant; 13] = [
     Mutant::RefAfterUnlock,
+    Mutant::NoMainFallback,
     Mutant::ReleaseRereads,
     Mutant::NoRenderingFilter,
     Mutant::RenderingFilterLeftSet,
@@ -132,6 +135,12 @@ unsafe extern "C" fn mutant_filters(raw: *mut c_void) {
     let host = Libobs;
     let source = Source::from_raw(raw);
     host.lock_filters(source);
+    if m != Mutant::NoMainFallback && !host.has_filters(source) {
+        host.unlock_filters(source);
+        // SAFETY: the live source the draw was given.
+        unsafe { rust::obs_source_video_render_main_render(raw) };
+        return;
+    }
     let first = if m == Mutant::RefAfterUnlock {
         let first = host.first_filter(source);
         host.unlock_filters(source);

@@ -1,14 +1,10 @@
-//! Convert the private C field address; reject NULL before the adapter.
+//! Read the count through the C adapter, which holds filter_mutex (#7746);
+//! reject NULL before the adapter.
 use crate::filter_count;
 use core::ffi::{CStr, c_char, c_int, c_void};
 
-#[repr(C)]
-pub struct Fields {
-    pub count: *const usize,
-}
-
 unsafe extern "C" {
-    fn obs_source_filter_count_fields(source: *const c_void) -> Fields;
+    fn obs_source_filter_count_read(source: *const c_void) -> usize;
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
@@ -16,9 +12,9 @@ unsafe fn fields(source: *const c_void) -> Option<usize> {
     if source.is_null() {
         return None;
     }
-    // SAFETY: the caller keeps the source readable; NULL was rejected before
-    // the C adapter takes a member address. size_t has Rust usize's layout.
-    unsafe { Some(*obs_source_filter_count_fields(source).count) }
+    // SAFETY: the caller keeps the source live; NULL was rejected before the
+    // C adapter locks its filter_mutex. size_t has Rust usize's layout.
+    unsafe { Some(obs_source_filter_count_read(source)) }
 }
 
 fn log(name: &'static CStr) {
