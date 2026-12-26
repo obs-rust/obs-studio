@@ -11,7 +11,7 @@ use obs_c_oracle::gl_shaders::{CHECKED, GlShaders, RELEASE};
 
 use super::alloc_count::allocations;
 use super::effects;
-use super::gl_port::params::gs_shader_param_info;
+use super::gl_port::params::{Param, gs_shader_param_info};
 use super::gl_port::samplers::gs_sampler_info;
 use super::gl_port_shaders::PORT;
 use super::glsl::port::Stage;
@@ -630,6 +630,80 @@ fn a_texture_destroyed_while_a_shader_has_it() {
             compare_failures(steps);
         }
     }
+}
+
+/// A sampler that is set for the next draw and destroyed before it (#8037).
+/// Without the C, which reads freed memory. The draw uses the sampler of the
+/// shader.
+fn a_sampler_destroyed_before_the_draw(loaded: bool) {
+    let trace = run(&PORT, true, None, &|api, device| {
+        // SAFETY: live handles.
+        unsafe {
+            let vertex = shader(api, device, Stage::Vertex, VERTEX);
+            let pixel = shader(api, device, Stage::Pixel, &wide(1, 1));
+            let other = shader(api, device, Stage::Pixel, &wide(1, 1));
+            let image = texture(api, device, GS_RGBA);
+            (api.load_vertexshader)(device, vertex);
+            (api.load_pixelshader)(device, pixel);
+            let param = param(api, pixel, c"image0");
+            (api.shader_set_texture)(param, image);
+            note("own sampler".into());
+            draw(api, device);
+
+            let mut next = [0, 1].map(|filter| sampler(api, device, filter));
+            (api.shader_set_next_sampler)(param, next[0]);
+            if !loaded {
+                (api.load_pixelshader)(device, other);
+            }
+            // Another one that is destroyed changes nothing.
+            (api.samplerstate_destroy)(next[1]);
+            let set = &(*param.cast::<Param>()).next_sampler;
+            assert_eq!(set.get().cast(), next[0]);
+            (api.samplerstate_destroy)(next[0]);
+            assert!(set.get().is_null());
+
+            // They can get the same addresses.
+            next = [0, 1].map(|filter| sampler(api, device, filter));
+            (api.load_pixelshader)(device, pixel);
+            (api.shader_set_texture)(param, image);
+            note("after".into());
+            draw(api, device);
+            note("end".into());
+            for it in next {
+                (api.samplerstate_destroy)(it);
+            }
+            (api.texture_destroy)(image);
+            for it in [other, pixel, vertex] {
+                (api.shader_destroy)(it);
+            }
+        }
+    });
+    assert!(trace.leaked.is_empty(), "{trace:#?}");
+    let trace = trace.trace;
+    let binds = |from, to| -> Vec<_> {
+        trace[at(&trace, from)..at(&trace, to)]
+            .iter()
+            .filter(|line| line.starts_with("glBindSampler("))
+            .collect()
+    };
+    // The unit keeps the sampler of the shader, so the later draw binds
+    // nothing, or that one again after the other shader.
+    let own = binds("own sampler", "draw true");
+    assert_eq!(own.len(), 1, "{trace:#?}");
+    assert!(
+        binds("after", "end").iter().all(|line| own.contains(line)),
+        "{trace:#?}"
+    );
+}
+
+#[test]
+fn a_sampler_destroyed_before_the_draw_with_its_shader_loaded() {
+    a_sampler_destroyed_before_the_draw(true);
+}
+
+#[test]
+fn a_sampler_destroyed_before_the_draw_with_another_shader_loaded() {
+    a_sampler_destroyed_before_the_draw(false);
 }
 
 /// Setting values and drawing, once the program exists.
