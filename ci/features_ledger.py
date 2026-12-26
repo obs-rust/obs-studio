@@ -106,7 +106,9 @@ def new_bullets(before: str, now: str) -> list[str]:
 
 
 def edited(old: str, new: str) -> bool:
-    """Whether `new` keeps the short name of `old`, or most of its words in their order."""
+    """Whether `new` keeps an issue or PR link of `old`, its short name, or most of its words in their order."""
+    if set(LINK.findall(old)) & set(LINK.findall(new)):
+        return True
     name = re.match(r"\*\*.+?\*\*", old)
     if name and new.startswith(name.group()):
         return True
@@ -214,7 +216,7 @@ def check(root: Path, ref: str | None, today: datetime.date) -> int:
     if added:
         late = today >= REFUSED_FROM
         shown = "".join(f"\n    - {text[:100]}" for text in added)
-        message = f"{LIST}: a new entry goes to a file of its own, {FILES}/<issue>.md (how: {LIST}):{shown}"
+        message = f"{LIST}: a new entry goes to a file of its own, {FILES}/<issue>.md (how: {LIST}). A rewritten old entry must keep its issue link or its short name:{shown}"
         if late:
             errors.append(message)
         else:
