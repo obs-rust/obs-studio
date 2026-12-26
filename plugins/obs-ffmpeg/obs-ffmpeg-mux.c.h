@@ -1338,6 +1338,7 @@ static void *replay_buffer_mux_thread(void *data)
 {
 	struct ffmpeg_muxer *stream = data;
 	bool error = false;
+	int exit_code;
 
 	/* Sorting and the filesystem work of generate_filename() run here, not
 	 * on the encoder thread that called replay_buffer_save() (#6574). */
@@ -1368,11 +1369,17 @@ static void *replay_buffer_mux_thread(void *data)
 		obs_encoder_packet_release(pkt);
 	}
 
-	info("Wrote replay buffer to '%s'", stream->path.array);
-
 error:
-	os_process_pipe_destroy(stream->pipe);
+	/* The helper completes the file only now; its exit code tells whether
+	 * that worked (#7979). */
+	exit_code = os_process_pipe_destroy(stream->pipe);
 	stream->pipe = NULL;
+	if (!error && exit_code != FFM_SUCCESS) {
+		warn("Could not complete file '%s' (ffmpeg-mux ended with %d)", stream->path.array, exit_code);
+		error = true;
+	}
+	if (!error)
+		info("Wrote replay buffer to '%s'", stream->path.array);
 	if (error) {
 		for (size_t i = 0; i < stream->mux_packets.num; i++)
 			obs_encoder_packet_release(&stream->mux_packets.array[i]);
