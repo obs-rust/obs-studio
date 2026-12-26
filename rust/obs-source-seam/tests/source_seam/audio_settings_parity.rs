@@ -9,7 +9,9 @@
 //! action values, on every field and on both mutexes being free. The clock is
 //! the one thing not compared: the two sides read it at different times.
 //!
-//! There is no intentional difference from the C.
+//! One intentional difference (#7982), which a single thread does not see: one
+//! thread at a time creates or destroys the monitor, until it matches the
+//! stored state. Tier 2 covers it, in test/cmocka/test_pulse_monitor_teardown.c.
 
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr;

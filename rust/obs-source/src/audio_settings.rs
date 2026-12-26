@@ -23,6 +23,12 @@
 //! - `obs_source_set_muted()` reads the clock before it checks its source.
 //!   `obs_source_get_monitoring_type()` logs before it checks its source.
 //! - No signal goes out with a lock held.
+//!
+//! Intentional difference (#7982): the C stores the new monitoring state and
+//! then creates or destroys the monitor, with no lock around both. A stop
+//! during a start found no monitor to destroy, and the one that came later
+//! could outlive its source. Here one thread at a time does that work, until
+//! the monitor matches the stored state ([`MonitorWork`]).
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -38,7 +44,7 @@
 
 use std::ffi::CStr;
 
-use crate::monitoring::{self, Monitor, Route, TYPE_NONE};
+use crate::monitoring::{self, Monitor, MonitorWork, Route, TYPE_NONE};
 
 /// What the getter answers for a NULL source.
 pub const VOLUME_INVALID: f32 = 0.0;
@@ -94,6 +100,11 @@ pub trait Source {
     fn set_balance(&self, buffers: &Self::Buffers<'_>, value: f32);
     /// Write `monitoring_type`, under `audio_buf_mutex`.
     fn set_monitoring_type(&self, buffers: &Self::Buffers<'_>, value: i32);
+
+    /// Read `monitor_busy` and `monitor_open`, under `audio_buf_mutex`.
+    fn monitor_work(&self, buffers: &Self::Buffers<'_>) -> MonitorWork;
+    /// Write `monitor_busy` and `monitor_open`, under `audio_buf_mutex`.
+    fn set_monitor_work(&self, buffers: &Self::Buffers<'_>, work: MonitorWork);
 
     /// Atomic load of `user_muted`.
     fn user_muted(&self) -> bool;
@@ -253,6 +264,14 @@ pub fn set_muted<S: Source>(source: Option<&S>, muted: bool) {
 }
 
 /// `obs_source_set_monitoring_enabled()`.
+///
+/// The new state can be read as soon as this returns. When another thread is
+/// creating or destroying the monitor right now, or this one is and got here
+/// from a callback, the monitor follows a little later.
+///
+/// The caller holds a reference to the source, also while it is the busy
+/// thread. So the source is destroyed only after its work, and with it the
+/// monitor the work left.
 pub fn set_monitoring_enabled<S: Source>(source: Option<&S>, enabled: bool) {
     if !S::valid(source, c"obs_source_set_monitoring_enabled") {
         return;
@@ -274,16 +293,25 @@ pub fn set_monitoring_enabled<S: Source>(source: Option<&S>, enabled: bool) {
     source.signal_monitor(enabled);
     source.signal_audio_monitoring(compat_type);
 
-    let was_on = source.monitoring_enabled();
-    source.set_monitoring_enabled(enabled);
     let buffers = source.lock_audio_buf();
+    source.set_monitoring_enabled(enabled);
     source.set_monitoring_type(&buffers, monitoring::stored_type(enabled));
+    let mut work = source.monitor_work(&buffers);
+    let mut step = work.begin(enabled);
+    source.set_monitor_work(&buffers, work);
     drop(buffers);
 
-    match monitoring::monitor(was_on, enabled) {
-        Monitor::Create => source.monitor_create(),
-        Monitor::Destroy => source.monitor_destroy(),
-        Monitor::Keep => {}
+    loop {
+        match step {
+            Monitor::Create => source.monitor_create(),
+            Monitor::Destroy => source.monitor_destroy(),
+            Monitor::Keep => return,
+        }
+
+        let buffers = source.lock_audio_buf();
+        let mut work = source.monitor_work(&buffers);
+        step = work.advance(source.monitoring_enabled());
+        source.set_monitor_work(&buffers, work);
     }
 }
 

@@ -72,6 +72,26 @@ void obs_source_audio_settings_seam_set_monitoring_type(obs_source_t *source, in
 	source->monitoring_type = (enum obs_monitoring_type)value;
 }
 
+bool obs_source_audio_settings_seam_get_monitor_busy(const obs_source_t *source)
+{
+	return source->monitor_busy;
+}
+
+void obs_source_audio_settings_seam_set_monitor_busy(obs_source_t *source, bool value)
+{
+	source->monitor_busy = value;
+}
+
+bool obs_source_audio_settings_seam_get_monitor_open(const obs_source_t *source)
+{
+	return source->monitor_open;
+}
+
+void obs_source_audio_settings_seam_set_monitor_open(obs_source_t *source, bool value)
+{
+	source->monitor_open = value;
+}
+
 bool obs_source_audio_settings_seam_get_user_muted(const obs_source_t *source)
 {
 	return os_atomic_load_bool(&source->user_muted);

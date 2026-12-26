@@ -21,6 +21,7 @@ use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr;
 
 use obs_source::audio_settings::{self as core, Source};
+use obs_source::monitoring::MonitorWork;
 
 unsafe extern "C" {
     fn os_gettime_ns() -> u64;
@@ -37,6 +38,10 @@ unsafe extern "C" {
     fn obs_source_audio_settings_seam_get_balance(source: *const c_void) -> f32;
     fn obs_source_audio_settings_seam_set_balance(source: *mut c_void, value: f32);
     fn obs_source_audio_settings_seam_set_monitoring_type(source: *mut c_void, value: c_int);
+    fn obs_source_audio_settings_seam_get_monitor_busy(source: *const c_void) -> bool;
+    fn obs_source_audio_settings_seam_set_monitor_busy(source: *mut c_void, value: bool);
+    fn obs_source_audio_settings_seam_get_monitor_open(source: *const c_void) -> bool;
+    fn obs_source_audio_settings_seam_set_monitor_open(source: *mut c_void, value: bool);
 
     fn obs_source_audio_settings_seam_get_user_muted(source: *const c_void) -> bool;
     fn obs_source_audio_settings_seam_set_user_muted(source: *mut c_void, value: bool);
@@ -138,6 +143,22 @@ impl Source for Seam {
     fn set_monitoring_type(&self, _: &AudioBuffers, value: i32) {
         // SAFETY: see the impl; the core holds audio_buf_mutex.
         unsafe { obs_source_audio_settings_seam_set_monitoring_type(self.0, value) }
+    }
+    fn monitor_work(&self, _: &AudioBuffers) -> MonitorWork {
+        // SAFETY: see the impl; the core holds audio_buf_mutex.
+        unsafe {
+            MonitorWork {
+                busy: obs_source_audio_settings_seam_get_monitor_busy(self.0),
+                open: obs_source_audio_settings_seam_get_monitor_open(self.0),
+            }
+        }
+    }
+    fn set_monitor_work(&self, _: &AudioBuffers, work: MonitorWork) {
+        // SAFETY: see the impl; the core holds audio_buf_mutex.
+        unsafe {
+            obs_source_audio_settings_seam_set_monitor_busy(self.0, work.busy);
+            obs_source_audio_settings_seam_set_monitor_open(self.0, work.open);
+        }
     }
     fn user_muted(&self) -> bool {
         // SAFETY: see the impl.

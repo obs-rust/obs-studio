@@ -1,0 +1,11 @@
+{
+  "reason": "turning monitoring off during its start (#7982): one get and one set for each of the two new fields of struct obs_source; the logic is in Rust",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 16
+      }
+    }
+  }
+}

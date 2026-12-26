@@ -155,6 +155,41 @@ pub fn monitor(was_on: bool, enabled: bool) -> Monitor {
     }
 }
 
+/// Who creates and destroys a source's monitor (#7982).
+///
+/// Creating one can take long, and other threads can change the wanted state
+/// meanwhile. So one thread at a time does the work, and nobody waits for it:
+/// the others store what they want and return, and the busy thread goes on
+/// until the monitor matches. Read and written under the lock that also guards
+/// the wanted state; the work itself is done without it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MonitorWork {
+    /// A thread is creating or destroying the monitor.
+    pub busy: bool,
+    /// The last thing it began was creating the monitor.
+    pub open: bool,
+}
+
+impl MonitorWork {
+    /// A thread has stored `wanted`. What it has to do now: nothing when
+    /// another one is busy, or when the monitor already matches.
+    pub fn begin(&mut self, wanted: bool) -> Monitor {
+        if self.busy {
+            return Monitor::Keep;
+        }
+        self.advance(wanted)
+    }
+
+    /// What the busy thread has to do next. After [`Monitor::Keep`] it is no
+    /// longer busy.
+    pub fn advance(&mut self, wanted: bool) -> Monitor {
+        let step = monitor(self.open, wanted);
+        self.busy = step != Monitor::Keep;
+        self.open = wanted;
+        step
+    }
+}
+
 /// The steps `obs_source_set_monitoring_type()` takes for a type.
 #[must_use]
 pub fn route(monitoring_type: i32) -> Route {

@@ -25,9 +25,9 @@
  *
  * - One lock and one unlock per mutex, each a single pthread_mutex_*() call.
  * - One get and one set per field, each a single read or write. The caller
- *   holds audio_buf_mutex around user_volume, sync_offset, balance and
- *   monitoring_type. user_muted, monitor_only_muted and monitoring_enabled
- *   are atomic.
+ *   holds audio_buf_mutex around user_volume, sync_offset, balance,
+ *   monitoring_type, monitor_busy and monitor_open. user_muted,
+ *   monitor_only_muted and monitoring_enabled are atomic.
  * - One queue per action type. The caller holds audio_actions_mutex.
  * - One function per signal, which builds the calldata, sends the signal and
  *   returns what a handler can change. The caller holds no lock.
@@ -47,6 +47,10 @@ void obs_source_audio_settings_seam_set_user_volume(obs_source_t *source, float 
 float obs_source_audio_settings_seam_get_balance(const obs_source_t *source);
 void obs_source_audio_settings_seam_set_balance(obs_source_t *source, float value);
 void obs_source_audio_settings_seam_set_monitoring_type(obs_source_t *source, int value);
+bool obs_source_audio_settings_seam_get_monitor_busy(const obs_source_t *source);
+void obs_source_audio_settings_seam_set_monitor_busy(obs_source_t *source, bool value);
+bool obs_source_audio_settings_seam_get_monitor_open(const obs_source_t *source);
+void obs_source_audio_settings_seam_set_monitor_open(obs_source_t *source, bool value);
 
 bool obs_source_audio_settings_seam_get_user_muted(const obs_source_t *source);
 void obs_source_audio_settings_seam_set_user_muted(obs_source_t *source, bool value);

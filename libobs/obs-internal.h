@@ -1774,6 +1774,10 @@ struct obs_source {
 
 	/* audio monitoring */
 	struct audio_monitor *monitor;
+	/* under audio_buf_mutex: a thread creates or destroys the monitor, and
+	 * the last of the two it began (obs_source::audio_settings, #7982) */
+	bool monitor_busy;
+	bool monitor_open;
 	/* written and read under audio_buf_mutex once the source runs */
 	enum obs_monitoring_type monitoring_type;
 	volatile bool monitoring_enabled;

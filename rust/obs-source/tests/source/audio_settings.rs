@@ -15,7 +15,9 @@ use obs_source::audio_settings::{
     get_volume, muted, set_balance_value, set_monitoring_enabled, set_monitoring_type, set_muted,
     set_sync_offset, set_volume,
 };
-use obs_source::monitoring::{TYPE_MONITOR_AND_OUTPUT, TYPE_MONITOR_ONLY, TYPE_NONE};
+use obs_source::monitoring::{
+    Monitor, MonitorWork, TYPE_MONITOR_AND_OUTPUT, TYPE_MONITOR_ONLY, TYPE_NONE,
+};
 use proptest::prelude::*;
 
 const NOW: u64 = 1234;
@@ -46,6 +48,12 @@ struct Fake {
     user_muted: Cell<bool>,
     monitor_only_muted: Cell<bool>,
     monitoring_enabled: Cell<bool>,
+    monitor_work: Cell<MonitorWork>,
+    /// What happens inside the next create or destroy, on its thread or on
+    /// another one: the core cannot tell.
+    during_work: Cell<Option<fn(&Fake)>>,
+    /// What a handler of the next `monitor` signal does.
+    monitor_handler: Cell<Option<fn(&Fake)>>,
     /// What a handler puts in the calldata.
     volume_handler: Cell<Option<f64>>,
     sync_handler: Cell<Option<i64>>,
@@ -73,6 +81,19 @@ impl Fake {
             self.actions_locked.get(),
             "{field} without audio_actions_mutex"
         );
+    }
+
+    fn work(&self, name: &str) {
+        self.no_lock_for_signal(name);
+        assert!(
+            self.monitor_work.get().busy,
+            "{name} by a thread that is not busy"
+        );
+        self.record(format!("monitor {name}"));
+        if let Some(meanwhile) = self.during_work.take() {
+            meanwhile(self);
+            self.record(format!("monitor {name} ends"));
+        }
     }
 
     fn no_lock_for_signal(&self, signal: &str) {
@@ -187,6 +208,16 @@ impl Source for Fake {
         self.monitoring_type.set(value);
     }
 
+    fn monitor_work(&self, _: &Locked<'_>) -> MonitorWork {
+        self.need_audio_buf("monitor_work");
+        self.monitor_work.get()
+    }
+
+    fn set_monitor_work(&self, _: &Locked<'_>, work: MonitorWork) {
+        self.need_audio_buf("monitor_work");
+        self.monitor_work.set(work);
+    }
+
     fn user_muted(&self) -> bool {
         self.user_muted.get()
     }
@@ -250,6 +281,9 @@ impl Source for Fake {
     fn signal_monitor(&self, enabled: bool) {
         self.no_lock_for_signal("monitor");
         self.record(format!("signal monitor {enabled}"));
+        if let Some(handler) = self.monitor_handler.take() {
+            handler(self);
+        }
     }
 
     fn signal_audio_monitoring(&self, monitoring_type: i32) {
@@ -258,11 +292,11 @@ impl Source for Fake {
     }
 
     fn monitor_create(&self) {
-        self.record("monitor create");
+        self.work("create");
     }
 
     fn monitor_destroy(&self) {
-        self.record("monitor destroy");
+        self.work("destroy");
     }
 }
 
@@ -471,11 +505,13 @@ fn set_monitoring_enabled_signals_stores_then_creates() {
         log(&[
             "signal monitor true",
             &format!("signal audio_monitoring {TYPE_MONITOR_AND_OUTPUT}"),
-            "monitoring_enabled true",
             "lock audio_buf",
+            "monitoring_enabled true",
             &format!("monitoring_type {TYPE_MONITOR_AND_OUTPUT}"),
             "unlock audio_buf",
             "monitor create",
+            "lock audio_buf",
+            "unlock audio_buf",
         ])
     );
 }
@@ -483,20 +519,126 @@ fn set_monitoring_enabled_signals_stores_then_creates() {
 #[test]
 fn set_monitoring_enabled_off_destroys_the_monitor() {
     let s = Fake::default();
-    s.monitoring_enabled.set(true);
+    set_monitoring_enabled(Some(&s), true);
+    s.take_log();
     set_monitoring_enabled(Some(&s), false);
     assert_eq!(
         s.take_log(),
         log(&[
             "signal monitor false",
             &format!("signal audio_monitoring {TYPE_NONE}"),
-            "monitoring_enabled false",
             "lock audio_buf",
+            "monitoring_enabled false",
             &format!("monitoring_type {TYPE_NONE}"),
             "unlock audio_buf",
             "monitor destroy",
+            "lock audio_buf",
+            "unlock audio_buf",
         ])
     );
+}
+
+/// Only the creates and destroys, and where one with a call inside ends.
+fn monitor_log(s: &Fake) -> Vec<String> {
+    let mut log = s.take_log();
+    log.retain(|entry| entry.starts_with("monitor "));
+    log
+}
+
+/// #7982: the monitor does not exist yet when the stop comes.
+#[test]
+fn a_stop_during_the_create_destroys_the_monitor_after_it() {
+    let s = Fake::default();
+    s.during_work.set(Some(|s| {
+        set_monitoring_enabled(Some(s), false);
+        assert!(!get_monitoring_enabled(Some(s)));
+        assert_eq!(get_monitoring_type(Some(s)), TYPE_NONE);
+    }));
+    set_monitoring_enabled(Some(&s), true);
+    assert_eq!(
+        monitor_log(&s),
+        log(&["monitor create", "monitor create ends", "monitor destroy"])
+    );
+    assert!(!s.monitoring_enabled.get());
+    assert_eq!(s.monitor_work.get(), MonitorWork::default());
+}
+
+#[test]
+fn a_stop_and_a_start_during_the_create_keep_the_monitor() {
+    let s = Fake::default();
+    s.during_work.set(Some(|s| {
+        set_monitoring_enabled(Some(s), false);
+        set_monitoring_enabled(Some(s), true);
+    }));
+    set_monitoring_enabled(Some(&s), true);
+    assert_eq!(
+        monitor_log(&s),
+        log(&["monitor create", "monitor create ends"])
+    );
+    assert!(s.monitoring_enabled.get());
+}
+
+#[test]
+fn a_start_during_the_destroy_creates_a_monitor_after_it() {
+    let s = Fake::default();
+    set_monitoring_enabled(Some(&s), true);
+    s.take_log();
+    s.during_work
+        .set(Some(|s| set_monitoring_enabled(Some(s), true)));
+    set_monitoring_enabled(Some(&s), false);
+    assert_eq!(
+        monitor_log(&s),
+        log(&["monitor destroy", "monitor destroy ends", "monitor create"])
+    );
+    assert!(s.monitoring_enabled.get());
+}
+
+/// Both starts read that monitoring is off, and one overtakes the other.
+#[test]
+fn two_starts_create_one_monitor() {
+    let s = Fake::default();
+    s.monitor_handler
+        .set(Some(|s| set_monitoring_enabled(Some(s), true)));
+    set_monitoring_enabled(Some(&s), true);
+    assert_eq!(monitor_log(&s), log(&["monitor create"]));
+}
+
+proptest! {
+    /// Threads store a state at any moment, and the busy one takes its steps.
+    #[test]
+    fn one_thread_works_until_the_monitor_matches(
+        ops in prop::collection::vec(prop::option::of(any::<bool>()), 0..60)
+    ) {
+        let mut work = MonitorWork::default();
+        let mut wanted = false;
+        let mut exists = false;
+        let mut running = Monitor::Keep;
+        // `None` is the busy thread finishing its step.
+        for op in ops.into_iter().chain([None; 3]) {
+            let step = match op {
+                Some(state) => {
+                    wanted = state;
+                    let step = work.begin(wanted);
+                    prop_assert!(running == Monitor::Keep || step == Monitor::Keep);
+                    if running != Monitor::Keep {
+                        continue;
+                    }
+                    step
+                }
+                None if running == Monitor::Keep => continue,
+                None => work.advance(wanted),
+            };
+            match step {
+                Monitor::Create => prop_assert!(!std::mem::replace(&mut exists, true)),
+                Monitor::Destroy => prop_assert!(std::mem::replace(&mut exists, false)),
+                Monitor::Keep => prop_assert_eq!(exists, wanted),
+            }
+            prop_assert_eq!(work.busy, step != Monitor::Keep);
+            running = step;
+        }
+        prop_assert!(!work.busy);
+        prop_assert_eq!(exists, wanted);
+    }
 }
 
 #[test]
