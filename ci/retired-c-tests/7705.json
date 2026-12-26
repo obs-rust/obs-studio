@@ -1,0 +1,60 @@
+{
+  "rows": [
+    {
+      "file": "test/cmocka/test_output_end_data_capture.c",
+      "case": "inactive_output_with_thread_running",
+      "kind": "private-field",
+      "checks": [
+        {
+          "check": "no second thread starts while one runs, and the running one is not joined",
+          "rust_tests": ["rust/obs-output/tests/output/output_end_data_capture.rs::an_end_while_a_thread_runs_starts_none_and_still_signals", "rust/obs-output/tests/output/output_end_data_capture.rs::inactive_output_with_thread_running"]
+        },
+        {
+          "check": "stop is still signalled once with the output's code",
+          "rust_tests": ["rust/obs-output/tests/output/output_end_data_capture.rs::an_end_while_a_thread_runs_starts_none_and_still_signals", "rust/obs-output/tests/output/output_end_data_capture.rs::inactive_output_with_thread_running"]
+        },
+        {
+          "check": "the stop code is reset to success and the stopping event is set",
+          "rust_tests": ["rust/obs-output/tests/output/output_end_data_capture.rs::an_end_while_a_thread_runs_starts_none_and_still_signals"]
+        }
+      ]
+    },
+    {
+      "file": "test/cmocka/test_output_can_begin_data_capture.c",
+      "case": "active_delay_is_ready_without_join",
+      "kind": "private-field",
+      "checks": [
+        {
+          "check": "an active delay answers true, for an active output too, and joins no thread",
+          "rust_tests": ["rust/obs-output/tests/output/output_can_begin_data_capture.rs::active_delay_is_ready_without_join"]
+        }
+      ]
+    },
+    {
+      "file": "test/cmocka/test_output_can_begin_data_capture.c",
+      "case": "active_output_refuses_without_join",
+      "kind": "private-field",
+      "checks": [
+        {
+          "check": "an active output that has everything answers false and joins no thread",
+          "rust_tests": ["rust/obs-output/tests/output/output_can_begin_data_capture.rs::active_output_refuses_without_join"]
+        }
+      ]
+    },
+    {
+      "file": "test/cmocka/test_output_can_begin_data_capture.c",
+      "case": "joins_end_thread_before_check",
+      "kind": "private-field",
+      "checks": [
+        {
+          "check": "a thread that still runs is joined before the check, whether the answer is then true or false",
+          "rust_tests": ["rust/obs-output/tests/output/output_can_begin_data_capture.rs::joins_a_running_end_thread_before_check", "rust/obs-output/tests/output/output_can_begin_data_capture.rs::joins_end_thread_before_check"]
+        },
+        {
+          "check": "it answers again with no thread left to join",
+          "rust_tests": ["rust/obs-output/tests/output/output_can_begin_data_capture.rs::joins_a_running_end_thread_before_check", "rust/obs-output/tests/output/output_can_begin_data_capture.rs::joins_end_thread_before_check"]
+        }
+      ]
+    }
+  ]
+}
