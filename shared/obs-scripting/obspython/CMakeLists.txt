@@ -23,7 +23,10 @@ include(UseSWIG)
 
 set_source_files_properties(
   obspython.i
-  PROPERTIES USE_TARGET_INCLUDE_DIRECTORIES TRUE SWIG_FLAGS "${_obs_swig_python_flags}"
+  PROPERTIES
+    USE_TARGET_INCLUDE_DIRECTORIES TRUE
+    SWIG_FLAGS "${_obs_swig_python_flags}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/keep-gil.i"
 )
 
 swig_add_library(obspython LANGUAGE python TYPE MODULE SOURCES obspython.i)

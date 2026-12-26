@@ -3438,6 +3438,10 @@ area.
   signal, registers a hotkey, or calls an `obs_frontend_*` function no longer
   freezes OBS when another script is called at that moment. *All*, pending
   merge. Issue [#7946](https://github.com/obs-rust/obs-studio/issues/7946).
+- A Python script that waits for OBS in any other call, for example in
+  `obs_enter_graphics` or `obs_source_release`, no longer freezes OBS when
+  another script is called at that moment. *All*, pending merge. Issue
+  [#7946](https://github.com/obs-rust/obs-studio/issues/7946).
 - A Python script's calls and log lines are no longer taken for another
   script's, and no longer fail with "No active script", when two scripts run
   at the same time. On a thread that a script starts itself, the functions

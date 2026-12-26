@@ -1,5 +1,4 @@
 %module(threads="1") obspython
-%nothread;
 %{
 #define SWIG_FILE_WITH_INIT
 #define DEPRECATED_START
@@ -63,6 +62,51 @@ static inline void wrap_blog(int log_level, const char *message)
 /* Used to free when using %newobject functions.  E.G.:
  * %newobject obs_module_get_config_path; */
 %typemap(newfree) char * "bfree($1);";
+
+/* Wrappers release the GIL around the C call, except for the ones listed here. */
+%include "keep-gil.i"
+
+/* Only the first enter on a thread waits for the graphics lock. In a draw callback
+ * the thread already has it, and taking the GIL back beside a busy Python thread
+ * would cost Python's switch interval (5 ms) for nothing. */
+%nothread obs_enter_graphics;
+%feature("action") obs_enter_graphics {
+	PyThreadState *released = gs_get_context() ? NULL : PyEval_SaveThread();
+	obs_enter_graphics();
+	if (released)
+		PyEval_RestoreThread(released);
+}
+
+/* These release the GIL and return a string they do not own. SWIG converts it
+ * after it has the GIL back, and until then another script could free it. So the
+ * wrapper copies it before it waits for the GIL, and frees the copy. */
+%define %copy_string(name, args...)
+%newobject name;
+%feature("action") name {
+	result = bstrdup(name(args));
+}
+%enddef
+
+%copy_string(gs_get_device_name)
+%copy_string(gs_get_driver_version)
+%copy_string(gs_get_renderer)
+%copy_string(obs_encoder_get_display_name, arg1)
+%copy_string(obs_get_module_author, arg1)
+%copy_string(obs_get_module_description, arg1)
+%copy_string(obs_get_module_name, arg1)
+%copy_string(obs_hotkeys_get_background_app_id)
+%copy_string(obs_module_get_locale_text, arg1, arg2)
+%copy_string(obs_output_get_display_name, arg1)
+%copy_string(obs_service_get_connect_info, arg1, arg2)
+%copy_string(obs_service_get_display_name, arg1)
+%copy_string(obs_service_get_preferred_output_type, arg1)
+%copy_string(obs_service_get_protocol, arg1)
+%copy_string(obs_source_get_dark_icon, arg1)
+%copy_string(obs_source_get_display_name, arg1)
+%copy_string(obs_source_get_light_icon, arg1)
+#if defined(ENABLE_FRONTEND)
+%copy_string(obs_frontend_get_locale_string, arg1)
+#endif
 
 %ignore blog;
 %ignore blogva;
@@ -134,9 +178,3 @@ static inline void wrap_blog(int log_level, const char *message)
 #if defined(ENABLE_FRONTEND)
 %include "obs-frontend-api.h"
 #endif
-
-/* declare these manually because mutex + GIL = deadlocks */
-%thread;
-void obs_enter_graphics(void); //Should only block on entering mutex
-%nothread;
-%include "obs.h"
