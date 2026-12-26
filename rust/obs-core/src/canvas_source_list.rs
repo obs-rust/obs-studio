@@ -12,7 +12,11 @@
 //!   the canvas's reference and removes a group's items. The C did all three
 //!   for a source that was not in the table, too (#7742);
 //! - a source leaves the list of a canvas whose last strong reference is gone.
-//!   The C left it there, to be read after it was freed (#7744).
+//!   The C left it there, to be read after it was freed (#7744);
+//! - a group is taken out of the canvas's scenes after the canvas's lock is
+//!   released, on references taken under it. The C locks each scene inside the
+//!   canvas's lock, while code that runs with a scene locked takes them the
+//!   other way round (#7980).
 
 /// Which canvas signal a membership change sends (`canvas_dosignal_source`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,7 +78,8 @@ pub trait Host {
     fn restore_mutex(&mut self, source: Self::Source);
     fn release_source(&mut self, source: Self::Source);
     fn is_group(&mut self, source: Self::Source) -> bool;
-    /// `obs_canvas_enum_scenes`: visit each scene source of the canvas.
+    /// `obs_canvas_enum_scenes`: visit each scene source of the canvas, with
+    /// the canvas's source mutex held. A visit must not lock a scene.
     fn enum_scenes<F: FnMut(&mut Self, Self::Source)>(&mut self, canvas: Self::Canvas, visit: F);
     /// `obs_scene_from_source`.
     fn scene(&mut self, source: Self::Source) -> Self::Scene;
@@ -144,16 +149,36 @@ fn leave<H: Host>(host: &mut H, canvas: H::Canvas, source: H::Source) {
     if holds_scene(host, canvas, source) {
         host.release_source(source);
     }
-    // A group also leaves every other scene of the old canvas.
     if host.is_group(source) {
-        host.enum_scenes(canvas, |host, scene_source| {
-            let scene = host.scene(scene_source);
-            host.enum_items(scene, |host, item| {
-                if host.item_source(item) == source {
-                    host.remove_item(item);
-                }
-            });
+        leave_scenes(host, canvas, source);
+    }
+}
+
+/// Take a group that left the canvas out of every scene of the canvas. The
+/// scenes are listed under the canvas's source mutex and walked after it: a
+/// scene's lock comes before the canvas's, never inside it (#7980).
+///
+/// A scene that moves to another canvas between the two steps is still walked.
+/// One that joins this canvas after the first step is not, as when it joined
+/// after the C's walk. A removed group cannot be in such a scene: it is marked
+/// removed before it leaves the canvas, and `obs_scene_add()` refuses it. An
+/// add that passed that check just before may still link the item after its
+/// scene was walked, here as in the C; the scene's next transform update or
+/// `obs_scene_prune_sources()` removes it.
+fn leave_scenes<H: Host>(host: &mut H, canvas: H::Canvas, group: H::Source) {
+    let mut scenes = Vec::new();
+    host.enum_scenes(canvas, |host, scene_source| {
+        host.get_ref(scene_source);
+        scenes.push(scene_source);
+    });
+    for scene_source in scenes {
+        let scene = host.scene(scene_source);
+        host.enum_items(scene, |host, item| {
+            if host.item_source(item) == group {
+                host.remove_item(item);
+            }
         });
+        host.release_source(scene_source);
     }
 }
 
