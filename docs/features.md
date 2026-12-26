@@ -616,7 +616,8 @@ not get a line.
   [#8000](https://github.com/obs-rust/obs-studio/issues/8000), PRs
   [#6360](https://github.com/obs-rust/obs-studio/pull/6360),
   [#6377](https://github.com/obs-rust/obs-studio/pull/6377),
-  [#8009](https://github.com/obs-rust/obs-studio/pull/8009).
+  [#8009](https://github.com/obs-rust/obs-studio/pull/8009),
+  [#8030](https://github.com/obs-rust/obs-studio/pull/8030).
 
 - **`Auto (<resolved>)` Audio Backend selector with Legacy overrides.**
   Settings → Audio → Audio Backend defaults to `"auto"` (migrating saved
