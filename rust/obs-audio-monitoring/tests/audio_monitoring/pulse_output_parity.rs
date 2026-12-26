@@ -29,6 +29,11 @@
 //! And a second one, in both too: a new monitor looks once, when it is listed,
 //! whether its sink changed since the stream was opened (#7931). The same test
 //! covers it.
+//!
+//! And a third: the operations `pa_stream_cork()` and
+//! `pa_stream_set_buffer_attr()` return are released at once, where the
+//! original C leaked them (#7888). `cork_and_buffer_attr_operations_are_released`
+//! covers it.
 
 use std::ffi::{CStr, CString, c_int};
 use std::ptr;
@@ -805,4 +810,102 @@ proptest! {
             },
         );
     }
+}
+
+/// Runs the packets on one side and returns its libpulse calls.
+fn trace_of(
+    packets: &[Packet],
+    create: unsafe extern "C" fn(*mut core::ffi::c_void) -> *mut core::ffi::c_void,
+    destroy: unsafe extern "C" fn(*mut core::ffi::c_void),
+) -> Vec<String> {
+    // SAFETY: single-threaded test (under `serial()`); the source is freed
+    // after the trace.
+    unsafe {
+        let name = source_name();
+        let device = default_device();
+        start_fixture(&device, &[]);
+        let source = oracle_pulse_output_source_new(0, name.as_ptr(), device.as_ptr());
+        assert!(!source.is_null(), "fixture source");
+        feed(source, packets, create, destroy);
+        let trace = take_trace();
+        take_log();
+        oracle_pulse_output_source_free(source);
+        trace
+    }
+}
+
+/// Every call in `calls` that returns an operation is followed at once by
+/// exactly one release of that operation (#7888). libpulse hands the caller a
+/// reference to each `pa_operation`, so `pa_stream_cork()` and
+/// `pa_stream_set_buffer_attr()` leak one each unless it is released.
+fn assert_operations_released(side: &str, trace: &[String], calls: &[&str]) {
+    for call in calls {
+        let at: Vec<usize> = trace
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.starts_with(call))
+            .map(|(i, _)| i)
+            .collect();
+        assert!(!at.is_empty(), "{side}: the fixture reaches {call}");
+        for i in at {
+            assert_eq!(
+                trace.get(i + 1).map(String::as_str),
+                Some("operation.unref:1"),
+                "{side}: the operation of {} is released (#7888)",
+                trace[i],
+            );
+            assert!(
+                !trace
+                    .get(i + 2)
+                    .is_some_and(|line| line.starts_with("operation.unref")),
+                "{side}: the operation of {} is released only once",
+                trace[i],
+            );
+        }
+    }
+}
+
+/// The stream starts corked, is uncorked once a whole tlength is queued, and
+/// the server buffer grows when more is queued than it holds: each of those
+/// calls returns an operation the monitor has to release, on both sides.
+#[test]
+fn cork_and_buffer_attr_operations_are_released() {
+    let _serial = serial();
+    let at = |state, ms: u64, write_limit, server_tlength| Packet {
+        state,
+        playback_ret: 0,
+        now_ns: 1 + ms * 1_000_000,
+        audio: Sound {
+            write_limit,
+            server_tlength,
+            ..Sound::default()
+        },
+    };
+    // 1920 bytes a packet against the 4800-byte tlength the stream opens
+    // with: the third packet uncorks the stream (pa_stream_cork), and the
+    // server takes nothing until more than twice the tlength is queued
+    // (pa_stream_set_buffer_attr).
+    let packets = [
+        at(STREAM_CREATING, 0, 0, 64),
+        at(STREAM_CREATING, 10, 0, 64),
+        at(STREAM_CREATING, 20, 0, 64),
+        at(STREAM_READY, 30, 0, 64),
+        at(STREAM_READY, 40, 0, 64),
+        at(STREAM_READY, 50, 0, 64),
+        at(STREAM_READY, 60, usize::MAX, 64),
+    ];
+    let calls = ["stream.cork:", "stream.set_buffer_attr:"];
+    let c_trace = trace_of(
+        &packets,
+        oracle_audio_monitor_create,
+        oracle_audio_monitor_destroy,
+    );
+    assert_operations_released("C reference", &c_trace, &calls);
+    let r_trace = trace_of(
+        &packets,
+        rust::audio_monitor_create,
+        rust::audio_monitor_destroy,
+    );
+    assert_operations_released("Rust", &r_trace, &calls);
+    assert_eq!(c_trace, r_trace, "the libpulse calls of the two sides");
 }

@@ -420,9 +420,16 @@ void pulse_out_grow_buffer_attr(struct audio_monitor *monitor)
 	monitor->attr.tlength = pulseaudio_monitor_grown_tlength(monitor->new_data.size);
 }
 
+/* Nothing waits for the operation, so it is released at once (#7888). */
+static void pulse_out_release_operation(pa_operation *op)
+{
+	if (op)
+		pa_operation_unref(op);
+}
+
 void pulse_out_set_buffer_attr(struct audio_monitor *monitor)
 {
-	pa_stream_set_buffer_attr(monitor->stream, &monitor->attr, NULL, NULL);
+	pulse_out_release_operation(pa_stream_set_buffer_attr(monitor->stream, &monitor->attr, NULL, NULL));
 }
 
 int32_t pulse_out_stream_is_corked(struct audio_monitor *monitor)
@@ -438,7 +445,7 @@ bool pulse_out_stream_failed(struct audio_monitor *monitor)
 
 void pulse_out_stream_cork(struct audio_monitor *monitor, int cork)
 {
-	pa_stream_cork(monitor->stream, cork, NULL, NULL);
+	pulse_out_release_operation(pa_stream_cork(monitor->stream, cork, NULL, NULL));
 }
 
 struct pulse_out_write *pulse_out_begin_write(struct audio_monitor *monitor, size_t queued)
