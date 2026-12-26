@@ -2,15 +2,15 @@
   "app": {
     "by_dir": {
       "frontend": 93178,
-      "libobs": 140091,
+      "libobs": 140141,
       "plugins": 161396,
       "shared": 17390
     },
     "percent": 22.58,
-    "ported_lines": 93045,
-    "total_lines": 412055
+    "ported_lines": 93053,
+    "total_lines": 412105
   },
-  "commit": "74584333",
+  "commit": "6b9f451e",
   "date": "2026-12-26",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 59.16,
-          "ported_lines": 61432,
-          "total_lines": 103839
+          "percent": 59.14,
+          "ported_lines": 61440,
+          "total_lines": 103889
         },
         "graphics": {
           "percent": 77.6,
@@ -49,19 +49,19 @@
           "total_lines": 16203
         }
       },
-      "files": 1621,
-      "hybrid_lines": 47046,
-      "percent": 66.42,
-      "ported_lines": 93045,
-      "total_lines": 140091
+      "files": 1622,
+      "hybrid_lines": 47088,
+      "percent": 66.4,
+      "ported_lines": 93053,
+      "total_lines": 140141
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 60.09,
-            "ported_lines": 58173,
-            "total_lines": 96813
+            "percent": 60.07,
+            "ported_lines": 58181,
+            "total_lines": 96863
           },
           "graphics": {
             "percent": 78.15,
@@ -79,9 +79,9 @@
             "total_lines": 12699
           }
         },
-        "files": 1572,
-        "hybrid_lines": 42968,
-        "percent": 66.78,
+        "files": 1573,
+        "hybrid_lines": 43010,
+        "percent": 66.76,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-outputs.c.h",
@@ -472,6 +472,7 @@
           "obs-module-type-queries.c.h",
           "obs-module-type-rules.c.h",
           "obs-nal.c.h",
+          "obs-nix-graphics-thread-reference.c.h",
           "obs-nix-hotkey-state.c.h",
           "obs-nix-log-rules.c.h",
           "obs-nix-platform.c.h",
@@ -1091,15 +1092,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 86383,
-        "total_lines": 129351
+        "ported_lines": 86391,
+        "total_lines": 129401
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 58.28,
+            "percent": 58.26,
             "ported_lines": 52786,
-            "total_lines": 90569
+            "total_lines": 90598
           },
           "graphics": {
             "percent": 78.15,
@@ -1118,8 +1119,8 @@
           }
         },
         "files": 1549,
-        "hybrid_lines": 42111,
-        "percent": 65.78,
+        "hybrid_lines": 42140,
+        "percent": 65.76,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-outputs.c.h",
@@ -2110,14 +2111,14 @@
           "util/utf8.c.h"
         ],
         "ported_lines": 80939,
-        "total_lines": 123050
+        "total_lines": 123079
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 58.98,
+            "percent": 58.96,
             "ported_lines": 54363,
-            "total_lines": 92173
+            "total_lines": 92202
           },
           "graphics": {
             "percent": 77.67,
@@ -2136,8 +2137,8 @@
           }
         },
         "files": 1570,
-        "hybrid_lines": 42434,
-        "percent": 66.24,
+        "hybrid_lines": 42463,
+        "percent": 66.23,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -3144,11 +3145,11 @@
           "util/windows/window-match.c.h"
         ],
         "ported_lines": 83270,
-        "total_lines": 125704
+        "total_lines": 125733
       }
     }
   },
   "rust": {
-    "lines": 420116
+    "lines": 420342
   }
 }
