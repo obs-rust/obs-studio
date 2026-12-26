@@ -527,5 +527,89 @@ class DiscoveryTest(unittest.TestCase):
         self.assertEqual(lines[3], "slowest: a.dir/a.c.o 5 s, a.dir/cmake_pch.h.pch 4 s, libobs-metal/libobs-metal.dylib 3 s")
 
 
+class HybridOwnerTest(unittest.TestCase):
+    def test_cross_tier2_selects_hybrid_owner_backends(self):
+        tier2 = (Path(__file__).resolve().parent.parent / "cmake/cross/tier2.cmake").read_text()
+        owner_block = tier2.index("if(OS_MACOS OR OS_WINDOWS)")
+        self.assertLess(tier2.index("set(OBS_LIBOBS_BACKEND HYBRID"), owner_block,
+                        "Tier 2 must select the hybrid owner backends before the recipes")
+        self.assertLess(tier2.index("libobs/cmake/rust-target.cmake"), owner_block,
+                        "Tier 2 must include obs_serialize_cargo_build before the recipes")
+
+    def _reply(self, directory: Path, targets: dict[str, list[str]]) -> Path:
+        refs = []
+        for name, fragments in targets.items():
+            target = {"id": name, "name": name, "type": "EXECUTABLE",
+                      "link": {"commandFragments": [{"fragment": fragment, "role": "libraries"}
+                                                     for fragment in fragments]}}
+            (directory / f"{name}.json").write_text(json.dumps(target))
+            refs.append({"id": name, "name": name, "jsonFile": f"{name}.json"})
+        (directory / "codemodel.json").write_text(json.dumps({"configurations": [{"targets": refs}]}))
+        (directory / "index-1.json").write_text(json.dumps(
+            {"reply": {"codemodel-v2": {"jsonFile": "codemodel.json"}}}))
+        return directory
+
+    def test_win_hybrid_owner_tests_link_the_rust_archives(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            reply = self._reply(Path(temporary), {
+                "test_happy_eyeballs": ["libobs_rust.lib", "obs_happy_eyeballs_plugin.lib"],
+                "test_dynamics_threshold": ["libobs_rust.lib", "obs_filters_plugin.lib"],
+                "test_media_alpha_network": ["libobs_rust.lib", "obs_media_playback_plugin.lib"],
+                "test_flv_mux": ["libobs_rust.lib", "obs_outputs_plugin.lib"],
+            })
+            cmocka_link_check.validate_hybrid_owners(reply, "win-x64")
+
+    def test_mac_hybrid_owner_tests_link_the_rust_archives(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            reply = self._reply(Path(temporary), {
+                "test_happy_eyeballs": ["liblibobs_rust.a", "libobs_happy_eyeballs_plugin.a"],
+                "test_dynamics_threshold": ["liblibobs_rust.a", "libobs_filters_plugin.a"],
+                "test_media_alpha_network": ["liblibobs_rust.a", "libobs_media_playback_plugin.a"],
+                "test_flv_mux": ["liblibobs_rust.a", "libobs_outputs_plugin.a"],
+            })
+            cmocka_link_check.validate_hybrid_owners(reply, "mac-arm64")
+
+    def test_missing_rust_archive_or_c_reference_substitution_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            reply = self._reply(Path(temporary), {
+                "test_happy_eyeballs": ["obs_happy_eyeballs_plugin.lib"],
+                "test_dynamics_threshold": ["obs_filters_plugin.lib"],
+                "test_media_alpha_network": ["obs_media_playback_plugin.lib"],
+                "test_flv_mux": ["obs_outputs_plugin.lib"],
+            })
+            cmocka_link_check.validate_hybrid_owners(reply, "win-x64")
+            (reply / "test_dynamics_threshold.json").write_text(json.dumps(
+                {"name": "test_dynamics_threshold", "type": "EXECUTABLE",
+                 "link": {"commandFragments": [{"fragment": "obs-filters-dsp-c-reference.lib", "role": "libraries"}]}}))
+            with self.assertRaisesRegex(ValueError, "C reference obs-filters-dsp-c-reference"):
+                cmocka_link_check.validate_hybrid_owners(reply, "win-x64")
+            (reply / "test_dynamics_threshold.json").write_text(json.dumps(
+                {"name": "test_dynamics_threshold", "type": "EXECUTABLE",
+                 "link": {"commandFragments": [{"fragment": "obs_filters_plugin.lib", "role": "libraries"}]}}))
+            (reply / "test_media_alpha_network.json").write_text(json.dumps(
+                {"name": "test_media_alpha_network", "type": "EXECUTABLE", "link": {}}))
+            with self.assertRaisesRegex(ValueError, "obs_media_playback_plugin.lib"):
+                cmocka_link_check.validate_hybrid_owners(reply, "win-x64")
+            (reply / "test_flv_mux.json").unlink()
+            with self.assertRaises(FileNotFoundError):
+                cmocka_link_check.validate_hybrid_owners(reply, "win-x64")
+
+    def test_explicit_c_reference_tests_stay_on_the_c_archive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            reply = self._reply(Path(temporary), {
+                "test_happy_eyeballs": ["obs_happy_eyeballs_plugin.lib"],
+                "test_dynamics_threshold": ["obs_filters_plugin.lib"],
+                "test_media_alpha_network": ["obs_media_playback_plugin.lib"],
+                "test_flv_mux": ["obs_outputs_plugin.lib"],
+                "test_happy_eyeballs_c_reference": ["happy-eyeballs-c-reference.lib"],
+            })
+            cmocka_link_check.validate_hybrid_owners(reply, "win-x64")
+            (reply / "test_happy_eyeballs_c_reference.json").write_text(json.dumps(
+                {"name": "test_happy_eyeballs_c_reference", "type": "EXECUTABLE",
+                 "link": {"commandFragments": [{"fragment": "obs_happy_eyeballs_plugin.lib", "role": "libraries"}]}}))
+            with self.assertRaisesRegex(ValueError, "must link happy-eyeballs-c-reference"):
+                cmocka_link_check.validate_hybrid_owners(reply, "win-x64")
+
+
 if __name__ == "__main__":
     unittest.main()
