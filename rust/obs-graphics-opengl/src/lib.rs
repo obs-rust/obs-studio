@@ -45,6 +45,9 @@
 //! - A null handle does nothing. libobs checks for one before every call.
 //! - A sampler that GL made is deleted when an older error is found right after.
 //!   The C loses it.
+//! - A sampler that is set for the next draw and destroyed before it is not
+//!   used. The draw takes the sampler of the shader. The C reads freed memory
+//!   (#8037).
 //! - When GL does not give the compiler's log, the log line ends there. The C
 //!   prints uninitialised memory.
 //!
