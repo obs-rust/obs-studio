@@ -107,24 +107,27 @@ def validate_hybrid_owners(reply: Path, alias: str) -> None:
     print(f"Tier 2 {alias}: {len(HYBRID_OWNER_TESTS)} hybrid owner Rust archives verified", flush=True)
 
 
-def defined_symbols(nm: str, path: Path) -> set[str]:
-    """Defined symbol table entries reported by llvm-nm for one object or archive."""
-    output = subprocess.run([nm, "--defined-only", str(path)], cwd=ROOT,
+def defined_symbols(objdump: str, path: Path) -> set[str]:
+    """Defined symbol table entries reported by llvm-objdump for one Mach-O object or archive."""
+    output = subprocess.run([objdump, "--macho", "--syms", str(path)], cwd=ROOT,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             text=True, check=True).stdout
     symbols = set()
     for line in output.splitlines():
         fields = line.split()
-        if len(fields) >= 3 and len(fields[1]) == 1 and re.fullmatch(r"[0-9A-Fa-f]+", fields[0]):
-            symbols.add(fields[2])
+        if (len(fields) >= 4 and re.fullmatch(r"[0-9A-Fa-f]{8,16}", fields[0])
+                and not any(field.startswith("*UND*") for field in fields)):
+            symbols.add(fields[-1])
     return symbols
 
 
-def verify_linked_hybrid_symbol(reply: Path, work: Path, alias: str, nm: str) -> str:
+def verify_linked_hybrid_symbol(reply: Path, work: Path, alias: str, objdump: str) -> str:
     """Prove the linked test extracted a Rust symbol from its owner archive (#7781).
 
     Listing a static archive in the link command does not prove the linker used
     any member. Compare defined symbols in the target archive and linked test.
+    llvm-objdump reads the symbol tables where soldr's LLVM 21 llvm-nm rejects
+    rustc's LLVM 22 Mach-O debug attributes.
     """
     test = "test_happy_eyeballs"
     crate = HYBRID_OWNER_TESTS[test]
@@ -141,7 +144,7 @@ def verify_linked_hybrid_symbol(reply: Path, work: Path, alias: str, nm: str) ->
     for path in (archive, binary):
         if not path.is_file():
             raise FileNotFoundError(path)
-    common = sorted(symbol for symbol in defined_symbols(nm, archive) & defined_symbols(nm, binary)
+    common = sorted(symbol for symbol in defined_symbols(objdump, archive) & defined_symbols(objdump, binary)
                     if "obs_happy_eyeballs" in symbol)
     if not common:
         raise ValueError(f"{test}: linked binary defines no Rust symbol from {archive}")
@@ -593,7 +596,7 @@ def _link(alias: str, work: Path, jobs: int, env: dict[str, str],
     build_targets(alias, work, jobs, env, all_tests, include_link_checks)
     if alias in MAC_ARCHES:
         verify_linked_hybrid_symbol(work / ".cmake/api/v1/reply", work, alias,
-                                    soldr_tool(target, "--print-prog-name=llvm-nm"))
+                                    soldr_tool(target, "--print-prog-name=llvm-objdump"))
     print(f"Tier 2 {alias}: linked in {time.monotonic() - started:.2f}s", flush=True)
 
 

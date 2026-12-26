@@ -621,29 +621,31 @@ class HybridOwnerTest(unittest.TestCase):
             for path in (archive, binary):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()
-            symbol = "_RNvMs_NtCs26YRnFh3wK8_18obs_happy_eyeballs9connectorNtB4_13HappyEyeballs7connect"
-            archive_output = (f"{archive}(member.o):\n"
-                              "0000000000000000 T happy_eyeballs_connect\n"
-                              f"000000000001da80 t {symbol}\n")
-            binary_output = f"000000000001da80 t {symbol}\n"
+            symbol = "__RNvMs_NtCs26YRnFh3wK8_18obs_happy_eyeballs9connectorNtB4_13HappyEyeballs7connect"
+            archive_output = (f"Archive : {archive}\n{archive}(member.o):\n\nSYMBOL TABLE:\n"
+                              "0000000000000000 g     F __TEXT,__text _happy_eyeballs_connect\n"
+                              f"000000000001da80 g     F __TEXT,__text {symbol}\n")
+            binary_output = ("path: file format Mach-O arm64\n\nSYMBOL TABLE:\n"
+                             f"000000000001da80 g     F __TEXT,__text {symbol}\n")
 
-            def nm(args, **kwargs):
-                self.assertEqual(args[:2], ["/tools/llvm-nm", "--defined-only"])
+            def objdump(args, **kwargs):
+                self.assertEqual(args[:3], ["/tools/llvm-objdump", "--macho", "--syms"])
                 output = archive_output if args[-1] == str(archive) else binary_output
                 return subprocess.CompletedProcess(args, 0, stdout=output, stderr="")
 
-            with mock.patch.object(cmocka_link_check.subprocess, "run", side_effect=nm), \
+            with mock.patch.object(cmocka_link_check.subprocess, "run", side_effect=objdump), \
                     mock.patch("sys.stdout", new_callable=io.StringIO) as log:
                 got = cmocka_link_check.verify_linked_hybrid_symbol(
-                    reply, work, "mac-arm64", "/tools/llvm-nm")
+                    reply, work, "mac-arm64", "/tools/llvm-objdump")
             self.assertEqual(got, symbol)
             self.assertIn(f"{symbol} from {archive}", log.getvalue())
 
-            binary_output = "0000000000000000 T happy_eyeballs_connect\n"
-            with mock.patch.object(cmocka_link_check.subprocess, "run", side_effect=nm), \
+            binary_output = ("SYMBOL TABLE:\n"
+                             "0000000000000000 g     F __TEXT,__text _happy_eyeballs_connect\n")
+            with mock.patch.object(cmocka_link_check.subprocess, "run", side_effect=objdump), \
                     self.assertRaisesRegex(ValueError, "defines no Rust symbol"):
                 cmocka_link_check.verify_linked_hybrid_symbol(
-                    reply, work, "mac-arm64", "/tools/llvm-nm")
+                    reply, work, "mac-arm64", "/tools/llvm-objdump")
 
     def test_link_prints_configure_time_and_verifies_linked_symbols(self):
         events = []
@@ -664,7 +666,10 @@ class HybridOwnerTest(unittest.TestCase):
                 events.append("symbols")
 
             def tool(target, option):
-                return "/tools/llvm-nm" if option == "--print-prog-name=llvm-nm" else "/tools/llvm-ar"
+                if option == "--print-ar":
+                    return "/tools/llvm-ar"
+                self.assertEqual(option, "--print-prog-name=llvm-objdump")
+                return "/tools/llvm-objdump"
 
             with mock.patch.object(cmocka_link_check.local_gate, "add_target"), \
                     mock.patch.object(cmocka_link_check, "darwin_runtime_flags", return_value={}), \
