@@ -3602,6 +3602,11 @@ area.
   1-5 the wrong images, the last read past the end of the plugin's data.
   *Linux, macOS*, pending merge. Issue
   [#6498](https://github.com/obs-rust/obs-studio/issues/6498).
+- **`gs_shader_set_vec3()` on OpenGL.** A plugin that sets a float3 parameter
+  of a shader directly now has the value reach the shader on Linux and macOS.
+  The OpenGL backend rejected it and logged an error for every draw. Effects
+  were not affected. *Linux, macOS*, pending merge. Issue
+  [#8018](https://github.com/obs-rust/obs-studio/issues/8018).
 - **Signal handlers restart interrupted calls.** The frontend's POSIX
   signal handlers install with `SA_RESTART`, so a handled signal (for
   example a child exiting) no longer makes an in-progress file or socket
