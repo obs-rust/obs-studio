@@ -33,7 +33,16 @@
  * needs no graphics for it) and the draw that follows reaches a destroyed
  * filter. The lower filter parks the graphics thread in its get_width
  * until the other thread has removed and released it and its destroy has
- * run, or 2 s have passed (it does not run while a reference is held). */
+ * run, or 2 s have passed (it does not run while a reference is held).
+ *
+ * The last two cases are #7746: the filter list is changed under the
+ * source's filter_mutex, and the render and obs_source_filter_count() read
+ * its count without it. obs_source_enum_filters() holds filter_mutex during
+ * its callback, so a reader started from the callback, while the only filter
+ * is still in the list, must wait until the callback has removed it: the
+ * count is then 0 and the render draws the source itself. Before the fix the
+ * count read 1 and the render drew nothing at all, as the filter it chose
+ * was gone when it took the mutex to draw it. */
 
 #include <stdarg.h>
 #include <stddef.h>
@@ -608,6 +617,113 @@ static void removed_only_filter_is_not_drawn(void **state)
 	settle();
 }
 
+/* #7746. A reader of the count that runs while a change holds filter_mutex. */
+struct waiting_reader {
+	obs_source_t *parent;
+	obs_source_t *filter;
+	pthread_t thread;
+	volatile long started;
+	bool created;
+	size_t count;
+	struct pixel_count pixels;
+};
+
+static void *count_filters_thread(void *param)
+{
+	struct waiting_reader *r = param;
+	os_atomic_set_long(&r->started, 1);
+	r->count = obs_source_filter_count(r->parent);
+	return NULL;
+}
+
+static void *render_waiting_thread(void *param)
+{
+	struct waiting_reader *r = param;
+	os_atomic_set_long(&r->started, 1);
+	r->pixels = render_and_count(r->parent);
+	return NULL;
+}
+
+/* The callback of obs_source_enum_filters(), with filter_mutex held: starts
+ * the reader, gives it time to reach the count, removes the only filter. */
+static void start_reader_then_remove(obs_source_t *parent, obs_source_t *child, void *param, void *(*reader)(void *))
+{
+	struct waiting_reader *r = param;
+	(void)parent;
+	if (child != r->filter || r->created)
+		return;
+
+	r->created = pthread_create(&r->thread, NULL, reader, r) == 0;
+	assert_true(r->created);
+	for (int i = 0; i < 500 && !os_atomic_load_long(&r->started); i++)
+		os_sleep_ms(1);
+	os_sleep_ms(250);
+
+	obs_source_filter_remove(r->parent, r->filter);
+}
+
+static void count_then_remove(obs_source_t *parent, obs_source_t *child, void *param)
+{
+	start_reader_then_remove(parent, child, param, count_filters_thread);
+}
+
+static void render_then_remove(obs_source_t *parent, obs_source_t *child, void *param)
+{
+	start_reader_then_remove(parent, child, param, render_waiting_thread);
+}
+
+static void run_waiting_reader(struct waiting_reader *r, obs_source_enum_proc_t callback)
+{
+	r->parent = obs_source_create_private(PLAIN_PARENT_ID, "parent", NULL);
+	assert_non_null(r->parent);
+	r->filter = obs_source_create_private(SKIP_FILTER_ID, "removed while a reader waits", NULL);
+	assert_non_null(r->filter);
+	obs_source_filter_add(r->parent, r->filter);
+	assert_int_equal(obs_source_filter_count(r->parent), 1);
+
+	obs_source_enum_filters(r->parent, callback, r);
+	assert_true(r->created);
+	pthread_join(r->thread, NULL);
+	settle();
+	assert_int_equal(obs_source_filter_count(r->parent), 0);
+}
+
+static void count_waits_for_filter_removal(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	struct waiting_reader r = {0};
+	r.count = (size_t)-1;
+	run_waiting_reader(&r, count_then_remove);
+	fprintf(stderr, "count read while the only filter was being removed: %zu\n", r.count);
+	assert_int_equal(r.count, 0);
+
+	obs_source_release(r.filter);
+	obs_source_release(r.parent);
+	settle();
+}
+
+static void render_waits_for_filter_removal(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	struct waiting_reader r = {0};
+	run_waiting_reader(&r, render_then_remove);
+	fprintf(stderr, "render while the only filter was being removed: %d green, %d red, %d other pixels\n",
+		r.pixels.green, r.pixels.red, r.pixels.other);
+	assert_int_equal(os_atomic_load_long(&filter_data(r.filter)->renders), 0);
+	assert_int_equal(r.pixels.green, PARENT_SIZE * PARENT_SIZE);
+	assert_int_equal(r.pixels.red + r.pixels.other, 0);
+
+	obs_source_release(r.filter);
+	obs_source_release(r.parent);
+	settle();
+}
+
 static int setup(void **state)
 {
 	(void)state;
@@ -720,6 +836,8 @@ int main(void)
 		cmocka_unit_test(unattached_filter_skips),
 		cmocka_unit_test(target_filter_removed_during_begin_stays_alive),
 		cmocka_unit_test(removed_only_filter_is_not_drawn),
+		cmocka_unit_test(count_waits_for_filter_removal),
+		cmocka_unit_test(render_waits_for_filter_removal),
 		cmocka_unit_test(filter_removed_during_render_skips),
 	};
 
