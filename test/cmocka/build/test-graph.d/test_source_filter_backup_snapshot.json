@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_source_filter_backup_snapshot": {
+      "sources": [
+        "test/cmocka/test_source_filter_backup_snapshot.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    }
+  },
+  "tests": {
+    "test_source_filter_backup_snapshot": {
+      "target": "test_source_filter_backup_snapshot"
+    }
+  }
+}

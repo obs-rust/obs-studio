@@ -1,6 +1,6 @@
-/* Original backup loop and real adapter; only obs_save_source is a fixture
- * seam, the stand-in fb_save_source (the real name is the Rust obs-core
- * export in the same test binary).
+/* The C reference of the backup and the real adapter; obs_save_source,
+ * obs_source_get_ref and obs_source_release are fixture seams, the fb_
+ * stand-ins (the real names are the Rust exports in the same test binary).
  * Tier 2 exercises the unchanged characterization with the real serializer.
  *
  * The MSVC UCRT headers define snprintf, sprintf and friends inline in every
@@ -18,15 +18,32 @@
 #include <string.h>
 #include "libobs/build/libobs.pch.h"
 static obs_data_t *fb_save_source(obs_source_t *source);
+static obs_source_t *fb_get_ref(obs_source_t *source);
+static void fb_release(obs_source_t *source);
 obs_data_array_t *oracle_obs_source_backup_filters(obs_source_t *source);
 #define obs_save_source fb_save_source
+#define obs_source_get_ref fb_get_ref
+#define obs_source_release fb_release
 #define obs_source_backup_filters oracle_obs_source_backup_filters
 #include "obs-source-filter-backup.c.h"
 #undef obs_source_backup_filters
 #include "source_filter_backup_fields.inc"
 #undef obs_save_source
+#undef obs_source_get_ref
+#undef obs_source_release
 
+/* The filter is being destroyed: no reference can be taken. */
+#define ORACLE_FILTER_BACKUP_NO_REF 253
 #define ORACLE_FILTER_BACKUP_NULL_SAVE 254
+
+/* What the first save does to the list. */
+enum backup_change {
+	BACKUP_CHANGE_NONE,
+	BACKUP_CHANGE_GROW,
+	BACKUP_CHANGE_SHRINK,
+	BACKUP_CHANGE_SWAP_ENDS,
+	BACKUP_CHANGE_CLEAR,
+};
 
 static void backup_append(char *out, size_t size, size_t *len, const char *text)
 {
@@ -73,6 +90,7 @@ struct backup_entry {
 	struct obs_source source;
 	struct backup_fixture *owner;
 	unsigned char value;
+	unsigned refs;
 };
 
 struct backup_fixture {
@@ -80,21 +98,72 @@ struct backup_fixture {
 	struct backup_entry entries[16];
 	obs_source_t *items[16];
 	size_t saves;
-	bool locked_saves;
-	bool grow;
+	/* References only under the lock; saves and releases only without it. */
+	bool locked_right;
+	unsigned change;
 };
+
+static void backup_expect_lock(struct backup_fixture *fixture, bool locked)
+{
+	/* The fixture's mutex is not recursive, so this thread sees its own lock. */
+	int result = pthread_mutex_trylock(&fixture->parent.filter_mutex);
+	fixture->locked_right = fixture->locked_right && result == (locked ? EBUSY : 0);
+	if (result == 0)
+		pthread_mutex_unlock(&fixture->parent.filter_mutex);
+}
+
+static void backup_change_list(struct backup_fixture *fixture)
+{
+	size_t *num = &fixture->parent.filters.num;
+	obs_source_t **items = fixture->items;
+	switch (fixture->change) {
+	case BACKUP_CHANGE_GROW:
+		if (*num < 16)
+			(*num)++;
+		break;
+	case BACKUP_CHANGE_SHRINK:
+		(*num)--;
+		break;
+	case BACKUP_CHANGE_SWAP_ENDS: {
+		obs_source_t *first = items[0];
+		items[0] = items[*num - 1];
+		items[*num - 1] = first;
+		break;
+	}
+	case BACKUP_CHANGE_CLEAR:
+		*num = 0;
+		break;
+	default:
+		break;
+	}
+}
+
+static obs_source_t *fb_get_ref(obs_source_t *source)
+{
+	struct backup_entry *entry = source->context.data;
+	backup_expect_lock(entry->owner, true);
+	if (entry->value == ORACLE_FILTER_BACKUP_NO_REF)
+		return NULL;
+	entry->refs++;
+	return source;
+}
+
+static void fb_release(obs_source_t *source)
+{
+	struct backup_entry *entry = source->context.data;
+	backup_expect_lock(entry->owner, false);
+	entry->owner->locked_right = entry->owner->locked_right && entry->refs == 1;
+	entry->refs--;
+}
 
 static obs_data_t *fb_save_source(obs_source_t *source)
 {
 	struct backup_entry *entry = source->context.data;
 	struct backup_fixture *fixture = entry->owner;
-	int result = pthread_mutex_trylock(&fixture->parent.filter_mutex);
-	fixture->locked_saves = fixture->locked_saves && result == EBUSY;
-	if (result == 0)
-		pthread_mutex_unlock(&fixture->parent.filter_mutex);
-	fixture->saves++;
-	if (fixture->grow && fixture->saves == 1 && fixture->parent.filters.num < 16)
-		fixture->parent.filters.num++;
+	backup_expect_lock(fixture, false);
+	fixture->locked_right = fixture->locked_right && entry->refs == 1;
+	if (++fixture->saves == 1)
+		backup_change_list(fixture);
 	/* A save that fails gives NULL; the loop pushes it all the same. */
 	if (entry->value == ORACLE_FILTER_BACKUP_NULL_SAVE)
 		return NULL;
@@ -115,8 +184,8 @@ static obs_data_t *fb_save_source(obs_source_t *source)
 	return saved;
 }
 
-void *oracle_filter_backup_new(const unsigned char *values, size_t count, bool grow);
-void *oracle_filter_backup_new(const unsigned char *values, size_t count, bool grow)
+void *oracle_filter_backup_new(const unsigned char *values, size_t count, unsigned change);
+void *oracle_filter_backup_new(const unsigned char *values, size_t count, unsigned change)
 {
 	if (count > 16)
 		return NULL;
@@ -127,8 +196,8 @@ void *oracle_filter_backup_new(const unsigned char *values, size_t count, bool g
 		free(fixture);
 		return NULL;
 	}
-	fixture->locked_saves = true;
-	fixture->grow = grow;
+	fixture->locked_right = true;
+	fixture->change = change;
 	for (size_t i = 0; i < 16; i++) {
 		fixture->entries[i].owner = fixture;
 		fixture->entries[i].value = i < count ? values[i] : 238;
@@ -141,19 +210,20 @@ void *oracle_filter_backup_new(const unsigned char *values, size_t count, bool g
 	return fixture;
 }
 
-bool oracle_filter_backup_healthy(void *handle, size_t expected_saves);
-bool oracle_filter_backup_healthy(void *handle, size_t expected_saves)
+bool oracle_filter_backup_healthy(void *handle, size_t expected_saves, size_t expected_count);
+bool oracle_filter_backup_healthy(void *handle, size_t expected_saves, size_t expected_count)
 {
 	struct backup_fixture *fixture = handle;
 	int result = pthread_mutex_trylock(&fixture->parent.filter_mutex);
 	if (result != 0)
 		return false;
 	pthread_mutex_unlock(&fixture->parent.filter_mutex);
-	bool ok = fixture->locked_saves && fixture->saves == expected_saves &&
+	bool ok = fixture->locked_right && fixture->saves == expected_saves &&
 		  fixture->parent.filters.array == fixture->items && fixture->parent.filters.capacity == 16 &&
-		  fixture->parent.filters.num == expected_saves;
+		  fixture->parent.filters.num == expected_count;
 	for (size_t i = 0; i < 16; i++)
-		ok = ok && fixture->items[i] == &fixture->entries[i].source;
+		ok = ok && fixture->entries[i].refs == 0 &&
+		     (fixture->change == BACKUP_CHANGE_SWAP_ENDS || fixture->items[i] == &fixture->entries[i].source);
 	return ok;
 }
 
