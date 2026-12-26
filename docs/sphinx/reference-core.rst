@@ -278,6 +278,12 @@ Libobs Objects
    :c:func:`obs_source_get_weak_source()` if you want to retain a
    reference after obs_enum_sources finishes.
 
+   The callback runs without the lock of the source list, with a reference held
+   to its source. So it may lock a scene, and other threads may create, rename
+   and remove sources meanwhile. A source that is destroyed before its turn is
+   not enumerated, and one that is created during the enumeration is. The
+   enumeration therefore does not end while every call creates a source.
+
    For scripting, use :py:func:`obs_enum_sources`.
 
 ---------------------

@@ -10,8 +10,9 @@
 //!
 //! Plus what the C test cannot see: the exact order of every read and call
 //! (the head and each next read under the lock, except the canvases' head,
-//! which the original reads before locking; a reference released before the
-//! next link is read; the private flag, input type and group id asked of a
+//! which the original reads before locking; `obs_enum_sources()`'s callback and
+//! release without the lock (#8020); a reference released before the next link
+//! is read; the private flag, input type and group id asked of a
 //! referenced source in that order), uthash's next read before each
 //! callback of the unreferenced walks, an input whose id is the group's
 //! called back twice, and the scene type asked of every referenced entry of
@@ -20,7 +21,9 @@ use obs_core::context_registry::{Place, Registry};
 use obs_core::enum_sources::{
     Referenced, Scenes, Sources, Table, canvas_enum_scenes, enum_canvases, enum_sources,
 };
-use obs_core::source_walk::{Listed, each};
+use obs_core::source_walk::{self, Listed, each};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -150,7 +153,10 @@ impl Host {
     }
 
     fn sources(&mut self) {
-        enum_sources(self);
+        let host = std::mem::replace(self, Host::new(&[]));
+        let mut shared = Shared(Rc::new(RefCell::new(host)));
+        enum_sources(&mut shared);
+        *self = shared.0.replace(Host::new(&[]));
         assert_eq!(self.depth, 0, "mutex left held");
     }
 
@@ -210,6 +216,13 @@ impl Table for Host {
     }
     fn visit(&mut self, entry: usize) -> bool {
         self.assert_locked("callback");
+        self.record(entry)
+    }
+}
+
+impl Host {
+    /// The caller's callback.
+    fn record(&mut self, entry: usize) -> bool {
         self.events.push(Event::Visit(entry));
         let visit = self.seen.len();
         self.seen.push((entry, self.entries[entry].refs));
@@ -240,18 +253,61 @@ impl Referenced for Host {
     }
 }
 
-impl Sources for Host {
+/// The host for `obs_enum_sources()`, whose references go back when dropped.
+struct Shared(Rc<RefCell<Host>>);
+
+struct Reference(Rc<RefCell<Host>>, usize);
+
+impl Drop for Reference {
+    fn drop(&mut self) {
+        let mut host = self.0.borrow_mut();
+        assert_eq!(host.depth, 0, "a release with the mutex");
+        host.entries[self.1].refs -= 1;
+        host.events.push(Event::Release(self.1));
+    }
+}
+
+impl Listed for Shared {
+    type Source = usize;
+    fn lock(&mut self) {
+        Table::lock(&mut *self.0.borrow_mut());
+    }
+    fn unlock(&mut self) {
+        Table::unlock(&mut *self.0.borrow_mut());
+    }
+    fn at(&mut self, place: Place) -> Option<(Place, usize)> {
+        self.0.borrow_mut().at(place)
+    }
+}
+
+impl source_walk::Sources for Shared {
+    type Strong = Reference;
+    fn strong(&mut self, source: usize) -> Option<Reference> {
+        let got = self.0.borrow_mut().get_ref(source)?;
+        Some(Reference(Rc::clone(&self.0), got))
+    }
+}
+
+impl Sources for Shared {
     fn private(&mut self, source: usize) -> bool {
-        self.events.push(Event::Private(source));
-        self.entries[source].private
+        let mut host = self.0.borrow_mut();
+        host.events.push(Event::Private(source));
+        host.entries[source].private
     }
     fn input(&mut self, source: usize) -> bool {
-        self.events.push(Event::Input(source));
-        self.entries[source].kind == Kind::Input
+        let mut host = self.0.borrow_mut();
+        host.events.push(Event::Input(source));
+        host.entries[source].kind == Kind::Input
     }
     fn group(&mut self, source: usize) -> bool {
-        self.events.push(Event::Group(source));
-        self.entries[source].group
+        let mut host = self.0.borrow_mut();
+        host.events.push(Event::Group(source));
+        host.entries[source].group
+    }
+    fn visit(&mut self, source: usize) -> bool {
+        let mut host = self.0.borrow_mut();
+        assert_eq!(host.depth, 0, "a callback with the mutex");
+        host.record(source)
     }
 }
 
@@ -294,10 +350,7 @@ fn empty_core() {
     let mut sources = Host::new(&[]);
     sources.sources();
     assert!(sources.seen.is_empty());
-    assert_eq!(
-        sources.events,
-        [Event::Lock, Event::First(1), Event::Unlock]
-    );
+    assert_eq!(sources.events, [Event::Lock, Event::Unlock]);
 
     let mut all = Host::new(&[]);
     all.all();
@@ -336,11 +389,9 @@ fn enum_sources_stops_on_false() {
             assert_eq!(refs, before[id] + 1);
         }
         assert_eq!(host.refs(), before);
-        // A stop releases, then unlocks without reading on.
-        assert_eq!(
-            host.events[host.events.len() - 2..],
-            [Event::Release(expected[stop - 1]), Event::Unlock]
-        );
+        // A stop releases and does not lock again.
+        let last = expected[stop - 1];
+        assert_eq!(host.events.last(), Some(&Event::Release(last)));
     }
 }
 
@@ -473,33 +524,35 @@ fn enum_sources_step_order() {
         host.events,
         [
             Lock,
-            First(1),
             GetRef(0, true),
+            Unlock,
             Private(0),
             Input(0),
             Visit(0),
             Group(0),
             Release(0),
-            Next(0),
+            Lock,
             GetRef(1, true),
+            Unlock,
             Private(1),
             Release(1),
-            Next(1),
+            Lock,
             GetRef(2, false),
-            Next(2),
             GetRef(3, true),
+            Unlock,
             Private(3),
             Input(3),
             Group(3),
             Release(3),
-            Next(3),
+            Lock,
             GetRef(4, true),
+            Unlock,
             Private(4),
             Input(4),
             Group(4),
             Visit(4),
             Release(4),
-            Next(4),
+            Lock,
             Unlock,
         ]
     );

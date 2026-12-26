@@ -1,9 +1,10 @@
 //! The walks over the core's sources that run a callback (#7702).
 //!
-//! Both hold the sources' mutex for the whole walk and go in creation order.
-//! The mutex is recursive, so a callback can create, remove, rename and release
-//! sources. The walk keeps a [`Place`] and no link of a source: whatever the
-//! callback takes out, the next step starts from the registry.
+//! All go in creation order. [`each`] and [`each_alive`] hold the sources' mutex
+//! for the whole walk; it is recursive, so a callback can create, remove, rename
+//! and release sources. [`each_unlocked`] runs its callback without it. A walk
+//! keeps a [`Place`] and no link of a source: whatever the callback takes out,
+//! the next step starts from the registry.
 //!
 //! - [`each`] is uthash's `HASH_ITER`, as `obs_enum_all_sources()` has it: the
 //!   next place is chosen before the callback, so a source created during the
@@ -15,6 +16,15 @@
 //!   it visits, passes over one that has none left, and gives the references
 //!   back after the unlock. One of them can be the last: that destroys the
 //!   source, which must not run with the mutex held.
+//!
+//! - [`each_unlocked`] is `obs_enum_sources()` (#8020), one [`next_alive`] after
+//!   the other. A callback may lock a scene, and code that has a scene locked
+//!   may use the list of sources, so the callback must not run with the mutex.
+//!   The walk holds one reference at a time, to the source of the call, and
+//!   gives it back without the mutex, because it can be the last. A source that
+//!   leaves the list before its turn is not visited; one that joins is, also by
+//!   another thread. So the walk has no bound, as the C's: it does not end while
+//!   each callback creates a source.
 //!
 //! # Why a dying source is still valid memory
 //!
@@ -73,14 +83,22 @@ pub trait Sources: Listed {
 
 /// The oldest source at `from` or after it that has a reference left, with one
 /// more, and the place to go on from. The mutex is held only inside.
-///
-/// Stub (#8020).
 pub fn next_alive<S: Sources>(
     sources: &mut S,
     from: Place,
 ) -> Option<(Place, S::Source, S::Strong)> {
-    let _ = (sources, from);
-    None
+    sources.lock();
+    let mut found = None;
+    let mut entry = sources.at(from);
+    while let Some((place, source)) = entry {
+        if let Some(strong) = sources.strong(source) {
+            found = Some((place.past(), source, strong));
+            break;
+        }
+        entry = sources.at(place.past());
+    }
+    sources.unlock();
+    found
 }
 
 /// Visit every source that still has a reference, without the mutex, until

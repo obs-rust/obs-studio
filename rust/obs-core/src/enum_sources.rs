@@ -2,12 +2,12 @@
 //! `obs_enum_sources()`, `obs_enum_all_sources()`, `obs_enum_canvases()` and
 //! `obs_canvas_enum_scenes()` (#5495).
 //!
-//! - [`enum_sources`]: under the source table's mutex, walks the table in
-//!   uuid order from its head; takes a reference on each entry and passes
-//!   over one that has none left; skips a private source; calls back for an
+//! - [`enum_sources`]: every source that has a reference left, in creation
+//!   order ([`each_unlocked`]); skips a private source; calls back for an
 //!   input, then (unless that call answered false) for a source whose id is
-//!   the group's; a false answer releases the reference and stops the walk.
-//!   Every reference taken is released before the next link is read.
+//!   the group's; a false answer stops the walk. Unlike the original, neither
+//!   the callback nor the release after it runs under the sources' mutex
+//!   (#8020).
 //! - `obs_enum_all_sources()` is [`crate::source_walk::each`].
 //! - [`enum_canvases`]: every named canvas, no reference taken; each entry's
 //!   next link is read before its callback (uthash's `HASH_ITER`), so the
@@ -33,6 +33,8 @@
     clippy::unimplemented,
     clippy::unreachable
 )]
+
+use crate::source_walk::{self, each_unlocked};
 
 /// One hash table walk as the original sees it: its mutex, its head, each
 /// entry's next link and the caller's callback.
@@ -61,14 +63,17 @@ pub trait Referenced: Table {
     fn release(&mut self, entry: Self::Entry);
 }
 
-/// The source table as [`enum_sources`] reads it.
-pub trait Sources: Referenced {
+/// The core's sources as [`enum_sources`] reads them.
+pub trait Sources: source_walk::Sources {
     /// `source->context.private`.
-    fn private(&mut self, source: Self::Entry) -> bool;
+    fn private(&mut self, source: Self::Source) -> bool;
     /// `source->info.type == OBS_SOURCE_TYPE_INPUT`.
-    fn input(&mut self, source: Self::Entry) -> bool;
+    fn input(&mut self, source: Self::Source) -> bool;
     /// `strcmp(source->info.id, group_info.id) == 0`.
-    fn group(&mut self, source: Self::Entry) -> bool;
+    fn group(&mut self, source: Self::Source) -> bool;
+    /// The caller's callback with its `param` and the source; `false` stops
+    /// the walk.
+    fn visit(&mut self, source: Self::Source) -> bool;
 }
 
 /// A canvas's sources as [`canvas_enum_scenes`] reads them.
@@ -79,25 +84,12 @@ pub trait Scenes: Referenced {
 
 /// `obs_enum_sources()` over `sources`.
 pub fn enum_sources<S: Sources>(sources: &mut S) {
-    sources.lock();
-    let mut source = sources.first();
-    while let Some(listed) = source {
-        if let Some(s) = sources.get_ref(listed) {
-            // The original's `if (input && !call) ... else if (group &&
-            // !call)`: an input whose call answered true is asked for the
-            // group id too.
-            if !sources.private(s)
-                && ((sources.input(s) && !sources.visit(s))
-                    || (sources.group(s) && !sources.visit(s)))
-            {
-                sources.release(s);
-                break;
-            }
-            sources.release(s);
-        }
-        source = sources.next(listed);
-    }
-    sources.unlock();
+    each_unlocked(sources, |sources, s| {
+        // The original's `if (input && !call) ... else if (group && !call)`:
+        // an input whose call answered true is asked for the group id too.
+        sources.private(s)
+            || !((sources.input(s) && !sources.visit(s)) || (sources.group(s) && !sources.visit(s)))
+    });
 }
 
 /// uthash's `HASH_ITER` from `head`: each entry's next link is read before
