@@ -1,16 +1,16 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 93174,
-      "libobs": 140338,
-      "plugins": 164116,
-      "shared": 17119
+      "frontend": 93178,
+      "libobs": 139989,
+      "plugins": 160892,
+      "shared": 17143
     },
-    "percent": 22.14,
-    "ported_lines": 91840,
-    "total_lines": 414747
+    "percent": 22.6,
+    "ported_lines": 92930,
+    "total_lines": 411202
   },
-  "commit": "6311633e",
+  "commit": "6b515bf7",
   "date": "2026-12-25",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 57.86,
-          "ported_lines": 60227,
-          "total_lines": 104086
+          "percent": 59.11,
+          "ported_lines": 61317,
+          "total_lines": 103737
         },
         "graphics": {
           "percent": 77.6,
@@ -49,19 +49,19 @@
           "total_lines": 16203
         }
       },
-      "files": 1618,
-      "hybrid_lines": 48498,
-      "percent": 65.44,
-      "ported_lines": 91840,
-      "total_lines": 140338
+      "files": 1621,
+      "hybrid_lines": 47059,
+      "percent": 66.38,
+      "ported_lines": 92930,
+      "total_lines": 139989
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 58.68,
-            "ported_lines": 56965,
-            "total_lines": 97079
+            "percent": 60.02,
+            "ported_lines": 58055,
+            "total_lines": 96730
           },
           "graphics": {
             "percent": 78.15,
@@ -79,9 +79,9 @@
             "total_lines": 12699
           }
         },
-        "files": 1569,
-        "hybrid_lines": 44442,
-        "percent": 65.71,
+        "files": 1572,
+        "hybrid_lines": 43003,
+        "percent": 66.73,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-outputs.c.h",
@@ -91,6 +91,7 @@
           "audio-monitoring/pulse/pulseaudio-monitor-format.c.h",
           "audio-monitoring/pulse/pulseaudio-monitor-steps.c.h",
           "audio-monitoring/pulse/pulseaudio-monitoring-available.c.h",
+          "audio-monitoring/pulse/pulseaudio-output-adapter.c.h",
           "audio-monitoring/pulse/pulseaudio-output.c.h",
           "audio-monitoring/pulse/pulseaudio-stream-flags.c.h",
           "audio-monitoring/pulse/pulseaudio-wrapper.c.h",
@@ -530,6 +531,7 @@
           "obs-output-encoder-getters.c.h",
           "obs-output-encoder-setters-support.c.h",
           "obs-output-end-data-capture-entry.c.h",
+          "obs-output-end-data-capture-reference.c.h",
           "obs-output-end-data-capture-support.c.h",
           "obs-output-end-data-capture-threads-entry.c.h",
           "obs-output-end-data-capture-threads-support.c.h",
@@ -595,6 +597,7 @@
           "obs-output-reconnect-callback.c.h",
           "obs-output-reconnect-settings.c.h",
           "obs-output-reconnect-thread-entry.c.h",
+          "obs-output-reconnect-thread-reference.c.h",
           "obs-output-reconnect-thread-support.c.h",
           "obs-output-reconnect-thread.c.h",
           "obs-output-reconnect.c.h",
@@ -1088,15 +1091,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 85175,
-        "total_lines": 129617
+        "ported_lines": 86265,
+        "total_lines": 129268
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 58.1,
-            "ported_lines": 52633,
-            "total_lines": 90585
+            "percent": 58.25,
+            "ported_lines": 52755,
+            "total_lines": 90573
           },
           "graphics": {
             "percent": 78.15,
@@ -1114,9 +1117,9 @@
             "total_lines": 12642
           }
         },
-        "files": 1545,
-        "hybrid_lines": 42280,
-        "percent": 65.64,
+        "files": 1549,
+        "hybrid_lines": 42146,
+        "percent": 65.75,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-outputs.c.h",
@@ -1548,6 +1551,7 @@
           "obs-output-encoder-getters.c.h",
           "obs-output-encoder-setters-support.c.h",
           "obs-output-end-data-capture-entry.c.h",
+          "obs-output-end-data-capture-reference.c.h",
           "obs-output-end-data-capture-support.c.h",
           "obs-output-end-data-capture-threads-entry.c.h",
           "obs-output-end-data-capture-threads-support.c.h",
@@ -1613,6 +1617,7 @@
           "obs-output-reconnect-callback.c.h",
           "obs-output-reconnect-settings.c.h",
           "obs-output-reconnect-thread-entry.c.h",
+          "obs-output-reconnect-thread-reference.c.h",
           "obs-output-reconnect-thread-support.c.h",
           "obs-output-reconnect-thread.c.h",
           "obs-output-reconnect.c.h",
@@ -2104,15 +2109,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 80786,
-        "total_lines": 123066
+        "ported_lines": 80908,
+        "total_lines": 123054
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 58.82,
-            "ported_lines": 54213,
-            "total_lines": 92170
+            "percent": 58.96,
+            "ported_lines": 54335,
+            "total_lines": 92158
           },
           "graphics": {
             "percent": 77.67,
@@ -2130,9 +2135,9 @@
             "total_lines": 13497
           }
         },
-        "files": 1566,
-        "hybrid_lines": 42581,
-        "percent": 66.13,
+        "files": 1570,
+        "hybrid_lines": 42447,
+        "percent": 66.23,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -2568,6 +2573,7 @@
           "obs-output-encoder-getters.c.h",
           "obs-output-encoder-setters-support.c.h",
           "obs-output-end-data-capture-entry.c.h",
+          "obs-output-end-data-capture-reference.c.h",
           "obs-output-end-data-capture-support.c.h",
           "obs-output-end-data-capture-threads-entry.c.h",
           "obs-output-end-data-capture-threads-support.c.h",
@@ -2633,6 +2639,7 @@
           "obs-output-reconnect-callback.c.h",
           "obs-output-reconnect-settings.c.h",
           "obs-output-reconnect-thread-entry.c.h",
+          "obs-output-reconnect-thread-reference.c.h",
           "obs-output-reconnect-thread-support.c.h",
           "obs-output-reconnect-thread.c.h",
           "obs-output-reconnect.c.h",
@@ -3136,12 +3143,12 @@
           "util/windows/window-helpers.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 83120,
-        "total_lines": 125701
+        "ported_lines": 83242,
+        "total_lines": 125689
       }
     }
   },
   "rust": {
-    "lines": 406772
+    "lines": 414167
   }
 }
