@@ -12,8 +12,11 @@
  *        thread released the others meanwhile, the read destroyed the canvas
  *        under the locks its caller held: a deadlock, or in insert_group a
  *        stack overflow (#7925).
+ * #7980: a group that left its canvas was taken out of the canvas's scenes with
+ *        the canvas's lock held, so a scene's lock was taken inside it. Code
+ *        that runs with a scene locked takes the two the other way round.
  *
- * For #7742 and #7744 a libobs signal is emitted at the bad moment, so its
+ * For #7742, #7744 and #7980 a libobs signal is emitted at the bad moment, so its
  * handler puts the two steps in order: no sleeps and no repetition. #7743 has
  * no such point. Its case runs the two threads against each other many times:
  * it fails under AddressSanitizer or ThreadSanitizer, not in a plain build.
@@ -21,7 +24,7 @@
  * cases do so too, but fail in a plain build: they note which thread destroys
  * the canvas.
  *
- * The original C has all four bugs (they are fixed in the Rust code only), so
+ * The original C has all five bugs (they are fixed in the Rust code only), so
  * these cases skip against libobs-c-reference. OBS_TEST_C_REFERENCE_BUGS=1 runs
  * them there too, to show them. Public API only. obs_startup() needs a display
  * on Linux; without one the cases skip. */
@@ -549,6 +552,141 @@ static void insert_group_in_an_active_scene(void **state)
 	insert_group_while_the_canvas_goes(true);
 }
 
+/* ------------------------------------------------------------------------- */
+/* #7980 */
+
+#define LOOKUP_LIMIT_MS 5000
+
+struct leaving_group {
+	obs_canvas_t *canvas;
+	obs_source_t *group;
+	obs_canvas_t *move_to;
+	os_event_t *looked_up;
+	pthread_t lookup;
+	obs_scene_t *late;
+	/* What the handler saw; it runs inside libobs, so it does not assert. */
+	int calls;
+	bool started;
+	bool lookup_waited;
+	bool added_again;
+};
+
+/* Any use of the canvas's list: it takes the canvas's lock. */
+static void *lookup_thread(void *param)
+{
+	struct leaving_group *leaving = param;
+	obs_source_release(obs_canvas_get_source_by_name(leaving->canvas, "no such scene"));
+	os_event_signal(leaving->looked_up);
+	return NULL;
+}
+
+/* The first scene is locked and has just lost the group. Another thread that
+ * needs the canvas's list must get it now: it could hold the next scene's lock,
+ * which this thread takes next. Nothing deadlocks here, the wait only ends. */
+static void on_group_item_remove(void *param, calldata_t *cd)
+{
+	(void)cd;
+	struct leaving_group *leaving = param;
+	if (leaving->calls++)
+		return;
+	leaving->started = pthread_create(&leaving->lookup, NULL, lookup_thread, leaving) == 0;
+	leaving->lookup_waited = os_event_timedwait(leaving->looked_up, LOOKUP_LIMIT_MS) != 0;
+
+	/* A scene that joins the canvas now is not walked any more. */
+	leaving->late = obs_canvas_scene_create(leaving->canvas, "late scene");
+	if (!leaving->move_to)
+		leaving->added_again = obs_scene_add(leaving->late, leaving->group) != NULL;
+}
+
+static bool count_item(obs_scene_t *scene, obs_sceneitem_t *item, void *count)
+{
+	(void)scene;
+	(void)item;
+	(*(int *)count)++;
+	return true;
+}
+
+static int items_in(obs_scene_t *scene)
+{
+	int count = 0;
+	obs_scene_enum_items(scene, count_item, &count);
+	return count;
+}
+
+static void group_leaves_its_canvas(bool move)
+{
+	require_fixed_libobs();
+	struct leaving_group leaving = {0};
+	assert_int_equal(os_event_init(&leaving.looked_up, OS_EVENT_TYPE_MANUAL), 0);
+	leaving.canvas = obs_canvas_create_private("group canvas", NULL, PROGRAM);
+	leaving.move_to = move ? obs_canvas_create_private("group canvas 2", NULL, PROGRAM) : NULL;
+
+	/* The group is in two scenes of three. */
+	static const char *const names[] = {"scene 1", "scene 2", "scene 3"};
+	obs_scene_t *scenes[OBS_COUNTOF(names)];
+	for (size_t i = 0; i < OBS_COUNTOF(names); i++) {
+		scenes[i] = obs_canvas_scene_create(leaving.canvas, names[i]);
+		signal_handler_connect(obs_source_get_signal_handler(obs_scene_get_source(scenes[i])), "item_remove",
+				       on_group_item_remove, &leaving);
+	}
+	obs_sceneitem_t *item = obs_scene_add_group(scenes[0], "group");
+	assert_non_null(item);
+	leaving.group = obs_source_get_ref(obs_sceneitem_get_source(item));
+	assert_true(canvas_has(leaving.canvas, "group"));
+	assert_non_null(obs_scene_add(scenes[2], leaving.group));
+
+	if (move) {
+		/* Moves the groups of a scene with it, out of the other scenes. */
+		obs_canvas_move_scene(scenes[1], leaving.move_to);
+		assert_int_equal(leaving.calls, 0);
+		obs_canvas_move_scene(scenes[0], leaving.move_to);
+	} else {
+		obs_source_remove(leaving.group);
+	}
+	assert_true(leaving.started);
+	assert_int_equal(pthread_join(leaving.lookup, NULL), 0);
+	assert_false(leaving.lookup_waited);
+
+	assert_false(canvas_has(leaving.canvas, "group"));
+	assert_int_equal(leaving.calls, move ? 1 : 2);
+	assert_int_equal(items_in(scenes[0]), move ? 1 : 0);
+	assert_int_equal(items_in(scenes[1]), 0);
+	assert_int_equal(items_in(scenes[2]), 0);
+	assert_non_null(leaving.late);
+	assert_false(leaving.added_again);
+	assert_int_equal(items_in(leaving.late), 0);
+
+	/* Every reference taken on the way was given back. */
+	obs_weak_source_t *weak[OBS_COUNTOF(scenes) + 1];
+	for (size_t i = 0; i < OBS_COUNTOF(scenes); i++) {
+		weak[i] = obs_source_get_weak_source(obs_scene_get_source(scenes[i]));
+		obs_scene_release(scenes[i]);
+	}
+	weak[OBS_COUNTOF(scenes)] = obs_source_get_weak_source(leaving.group);
+	obs_source_release(leaving.group);
+	obs_scene_release(leaving.late);
+	obs_canvas_release(leaving.canvas);
+	obs_canvas_release(leaving.move_to);
+	obs_wait_for_destroy_queue();
+	for (size_t i = 0; i < OBS_COUNTOF(weak); i++) {
+		assert_true(obs_weak_source_expired(weak[i]));
+		obs_weak_source_release(weak[i]);
+	}
+	os_event_destroy(leaving.looked_up);
+}
+
+static void removed_group_leaves_the_list_unlocked(void **state)
+{
+	(void)state;
+	group_leaves_its_canvas(false);
+}
+
+static void moved_group_leaves_the_list_unlocked(void **state)
+{
+	(void)state;
+	group_leaves_its_canvas(true);
+}
+
 static int group_setup(void **state)
 {
 	(void)state;
@@ -581,6 +719,8 @@ int main(void)
 		cmocka_unit_test(size_read_is_never_the_last_owner),
 		cmocka_unit_test(insert_group_is_never_the_last_owner),
 		cmocka_unit_test(insert_group_in_an_active_scene),
+		cmocka_unit_test(removed_group_leaves_the_list_unlocked),
+		cmocka_unit_test(moved_group_leaves_the_list_unlocked),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }
