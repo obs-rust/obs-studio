@@ -299,6 +299,25 @@ pub unsafe fn forget_texture(device: *mut Device, texture: *mut Texture) {
     }
 }
 
+/// The part of `gs_samplerstate_destroy` for the device: before the sampler is
+/// deleted.
+///
+/// # Safety
+/// See [`shader_create`].
+pub unsafe fn forget_sampler(device: *mut Device, sampler: *mut SamplerState) {
+    // SAFETY: as the caller promises.
+    unsafe {
+        let device = &mut *device;
+        device.units.forget_sampler(sampler, &*sampler);
+        // It can be set for a draw that did not come yet (#8037).
+        for param in device.shaders.iter().flat_map(|&it| shader_params(it)) {
+            if ptr::eq(param.next_sampler.get(), sampler) {
+                param.next_sampler.set(ptr::null_mut());
+            }
+        }
+    }
+}
+
 /// # Safety
 /// See [`shader_create`].
 pub unsafe fn shader_params<'a>(shader: *const Shader) -> &'a [Param] {
