@@ -334,6 +334,7 @@ void oracle_vf_arm(const struct vf_case *c)
 	for (size_t i = 0; f && i < VF_SLOTS; i++)
 		free(f->mix[i]);
 	if (f) {
+		deque_free(&f->core.video.tasks);
 		pthread_mutex_destroy(&f->core.video.mixes_mutex);
 		free(f);
 	}
@@ -409,6 +410,7 @@ void oracle_vf_free(void)
 	 * the fixture's to release. */
 	for (size_t i = 0; i < VF_SLOTS; i++)
 		free(f->mix[i]);
+	deque_free(&f->core.video.tasks);
 	pthread_mutex_destroy(&f->core.video.mixes_mutex);
 	free(f);
 	vf_current = NULL;
@@ -484,7 +486,6 @@ void oracle_vf_mutant(int which)
 	for (size_t i = 0; i < obs_video_free_ready_group_count(); i++)
 		obs_video_free_ready_group_release(i);
 	obs_video_free_ready_groups_free();
-	obs_video_free_tasks();
 
 	if (which == 4 || obs_video_free_graphics_present()) {
 		if (which == 3)

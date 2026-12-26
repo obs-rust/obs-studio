@@ -1,7 +1,8 @@
 #include "libobs/build/libobs.pch.h"
 
 /* obs_free_video_mix(), obs_free_video() and obs_free_graphics(), moved out of
- * obs.c.h byte for byte (#6478). obs_free_render_textures() is obs.c.h's static
+ * obs.c.h byte for byte (#6478); since #7953 obs_shutdown() frees the task
+ * queue, which a reset keeps. obs_free_render_textures() is obs.c.h's static
  * and stays there; the one call to it goes through the private adapter of
  * obs-video-free-fields.c.h, which is what the Rust shims reach too. Every
  * other call is the function of that name. obs-video-free.h declares this
@@ -58,7 +59,6 @@ void obs_free_video(void)
 		obs_weak_encoder_release(obs->video.ready_encoder_groups.array[i]);
 	}
 	da_free(obs->video.ready_encoder_groups);
-	deque_free(&obs->video.tasks);
 }
 
 void obs_free_graphics(void)

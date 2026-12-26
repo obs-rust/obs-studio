@@ -5,9 +5,11 @@
 //! gated. `obs_free_video()` walks the mix list under its mutex, re-reading the
 //! length before each step, frees every entry and clears its slot, frees the
 //! list, warns about the views that outlived their mixes, unlocks, and only then
-//! releases the ready encoder groups and the task deque. `obs_free_graphics()`
-//! does nothing without a device; with one it destroys the textures, the sampler
-//! and the effects inside the context, leaves it, and destroys the device.
+//! releases the ready encoder groups. The graphics task queue is not freed: a
+//! video reset keeps it for the next graphics thread, and `obs_shutdown()` frees
+//! it (#7953). `obs_free_graphics()` does nothing without a device; with one it
+//! destroys the textures, the sampler and the effects inside the context, leaves
+//! it, and destroys the device.
 //!
 //! [`Host`] is the seam: every method is one step of the original, in the order
 //! the original took it, and every field it touches stays C.
@@ -67,8 +69,6 @@ pub trait Host {
     fn release_ready_group(&mut self, index: usize);
     /// `da_free(obs->video.ready_encoder_groups)`.
     fn free_ready_groups(&mut self);
-    /// `deque_free(&obs->video.tasks)`.
-    fn free_tasks(&mut self);
 
     /// `obs->video.graphics != NULL`.
     fn graphics_present(&mut self) -> bool;
@@ -97,8 +97,7 @@ pub fn free_video_mix<H: Host>(host: &mut H, mix: H::Mix) {
 }
 
 /// `obs_free_video()`: every mix freed and its slot cleared under the mix lock,
-/// the list freed, the surviving views reported, then the ready encoder groups
-/// and the task deque.
+/// the list freed, the surviving views reported, then the ready encoder groups.
 pub fn free_video<H: Host>(host: &mut H) {
     host.lock_mixes();
 
@@ -129,7 +128,6 @@ pub fn free_video<H: Host>(host: &mut H) {
         index = index.wrapping_add(1);
     }
     host.free_ready_groups();
-    host.free_tasks();
 }
 
 /// `obs_free_graphics()`: the device's own resources destroyed inside its

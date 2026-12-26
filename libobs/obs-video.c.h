@@ -925,6 +925,13 @@ bool obs_graphics_thread_loop(struct obs_graphics_context *context)
 	return !stop_requested();
 }
 
+void obs_run_remaining_graphics_tasks(void)
+{
+	is_graphics_thread = true;
+	execute_graphics_tasks();
+	is_graphics_thread = false;
+}
+
 void *obs_graphics_thread(void *param)
 {
 	obs_host_graphics_thread_begin();

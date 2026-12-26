@@ -1046,6 +1046,9 @@ struct obs_graphics_context {
 };
 
 extern void *obs_graphics_thread(void *param);
+/* Runs the queued graphics tasks on the caller's thread, which counts as the
+ * graphics thread meanwhile. Only when there is no graphics thread. */
+extern void obs_run_remaining_graphics_tasks(void);
 extern bool obs_graphics_thread_loop(struct obs_graphics_context *context);
 
 extern gs_effect_t *obs_load_effect(gs_effect_t **effect, const char *file);
