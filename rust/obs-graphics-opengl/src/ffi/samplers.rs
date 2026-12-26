@@ -20,6 +20,13 @@ pub struct gs_sampler_info {
     pub border_color: u32,
 }
 
+/// If GL converts an sRGB texture to linear values when a shader reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decode {
+    Skip,
+    Srgb,
+}
+
 /// `struct gs_sampler_state`
 pub struct SamplerState {
     _name: SamplerName,

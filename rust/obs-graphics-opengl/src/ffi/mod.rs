@@ -9,6 +9,8 @@
     reason = "the gs_exports C ABI surface is #[no_mangle] extern \"C\""
 )]
 
+use crate::shader_parser;
+
 /// Vertex and index buffers.
 pub mod buffers;
 /// The state of a device.
@@ -19,14 +21,22 @@ pub mod formats;
 pub mod gl;
 /// The functions of libobs.
 pub mod host;
+/// Shader parameters.
+pub mod params;
+/// libobs's shader parser.
+pub mod parser;
 /// Sampler states.
 pub mod samplers;
+/// Shaders and programs.
+pub mod shaders;
 /// Staging surfaces.
 pub mod stagesurf;
 /// 2D, volume and cube textures.
 pub mod textures;
 /// GPU timers.
 pub mod timers;
+/// Texture units.
+pub mod units;
 
 /// The exports every platform has.
 pub mod exports;
