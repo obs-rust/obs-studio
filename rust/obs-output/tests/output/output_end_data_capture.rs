@@ -17,10 +17,11 @@ use obs_output::output_end_data_capture::{
 use obs_output::output_reconnect::{OBS_OUTPUT_DISCONNECTED, OBS_OUTPUT_SUCCESS};
 use obs_output::output_stop::{OBS_OUTPUT_ENCODED, OBS_OUTPUT_VIDEO};
 use obs_output::output_threads::{EndMirror, EndStart, EndThreads};
+use std::io;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 /// `OBS_OUTPUT_CONNECT_FAILED` and `OBS_OUTPUT_ERROR` of `obs-defs.h`.
@@ -806,6 +807,8 @@ struct Shared {
     before_join: Hook,
     before_create: Hook,
     in_thread: Hook,
+    /// No thread can be created.
+    no_threads: bool,
 }
 
 impl Default for Shared {
@@ -829,6 +832,7 @@ impl Default for Shared {
             before_join: Hook::default(),
             before_create: Hook::default(),
             in_thread: Hook::default(),
+            no_threads: false,
         }
     }
 }
@@ -939,19 +943,29 @@ struct Caller {
 }
 
 impl Caller {
-    fn spawn(&mut self) -> bool {
-        let Some(start) = self.start.take() else {
-            return false;
-        };
-        run(&self.output.before_create);
-        self.output.created.fetch_add(1, SeqCst);
+    /// What was asked for before the thread, and how to create it.
+    fn thread(
+        &mut self,
+    ) -> (
+        Option<EndStart<Copies>>,
+        impl FnOnce(thread::Builder) -> io::Result<JoinHandle<()>> + use<>,
+    ) {
+        let start = self.start.take();
+        if start.is_some() {
+            run(&self.output.before_create);
+        }
         let output = Arc::clone(&self.output);
-        assert!(start.spawn(move || {
-            run(&output.in_thread);
-            output.ended.fetch_add(1, SeqCst);
-            output.work();
-        }));
-        true
+        (start, move |thread: thread::Builder| {
+            if output.no_threads {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            output.created.fetch_add(1, SeqCst);
+            thread.spawn(move || {
+                run(&output.in_thread);
+                output.ended.fetch_add(1, SeqCst);
+                output.work();
+            })
+        })
     }
 }
 
@@ -989,7 +1003,8 @@ impl Output for Caller {
         self.output.threads.join();
     }
     fn start_shutdown_thread(&mut self) {
-        assert!(self.spawn());
+        let (start, create) = self.thread();
+        assert_eq!(start.unwrap().spawn(create), !self.output.no_threads);
     }
     fn signal_stop(&mut self, code: i32) {
         self.output.stops.fetch_add(1, SeqCst);
@@ -1019,11 +1034,8 @@ impl Output for Caller {
     }
     fn log_frame_info(&mut self) {}
     fn start_end_thread(&mut self) -> EndThreadStart {
-        if self.spawn() {
-            return EndThreadStart::Started;
-        }
-        self.output.threads.work_here();
-        EndThreadStart::Refused
+        let (start, create) = self.thread();
+        self.output.threads.start_end(start, create)
     }
     fn warn_end_thread_failed(&mut self) {}
     fn run_end_thread(&mut self) {
@@ -1237,6 +1249,42 @@ fn a_finished_thread_is_never_seen_without_being_joinable() {
         );
         output.destroy();
     }
+}
+
+/// #7705: an end whose thread cannot be created goes on on its caller's thread.
+/// It works all the time in between: nobody sees it finished, and nobody can
+/// claim a shutdown thread, before its work is done.
+#[test]
+fn an_end_whose_thread_cannot_start_never_looks_finished() {
+    let output = Arc::new(Shared {
+        no_threads: true,
+        ..Shared::capturing()
+    });
+    output.end();
+    assert_eq!(output.inline.load(SeqCst), 1);
+    assert_eq!(output.stops.load(SeqCst), 1);
+    // Nothing to join before it, then: about to be created, not created, done.
+    assert_eq!(
+        output.copies(),
+        [(false, false), (false, true), (false, true), (false, false)]
+    );
+    output.destroy();
+}
+
+/// A shutdown thread that cannot be created: nobody does its work, so no end
+/// works, and the next end may try again.
+#[test]
+fn a_shutdown_thread_that_cannot_start_leaves_no_end_working() {
+    let output = Arc::new(Shared {
+        no_threads: true,
+        ..Shared::default()
+    });
+    output.end();
+    assert!(!output.threads.ending());
+    assert_eq!(output.copies().last(), Some(&(false, false)));
+    assert_eq!(output.inline.load(SeqCst), 0);
+    assert!(output.threads.claim_shutdown().is_some());
+    output.destroy();
 }
 
 /// #7705: a "deactivate" handler on the end thread asks whether the output can
