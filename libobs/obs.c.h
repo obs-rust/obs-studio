@@ -166,6 +166,34 @@ void obs_main_view_free(struct obs_view *view)
 			blog(LOG_INFO, "\t%d " #type "(s) were remaining", unfreed); \
 	} while (false)
 
+/* As FREE_OBS_REMAINING, for an object with a control block. The destroy
+ * frees the object but not its block: obs_##type##_release() gives back the
+ * object's own reference on the block after the destroy, and the host never
+ * released it. Hold the block over the destroy and give back both, as
+ * obs_free_data() does for the sources the host left alive (#3364), so that
+ * the block is freed unless the host still holds a weak reference.
+ *
+ * No destroy gives back the object's own reference: only a release does,
+ * after the destroy. A service whose destroy defers (output still active)
+ * left the table in that destroy, so the loop never meets it again. The own
+ * reference is given back only while the block is not expired, as for the
+ * sources below, in case a destroy drops the object's last strong
+ * reference from inside it. */
+#define FREE_OBS_REMAINING_CONTROLLED(type, first)                                   \
+	do {                                                                         \
+		obs_##type##_t *left;                                                \
+		int unfreed = 0;                                                     \
+		for (; (left = (obs_##type##_t *)(first)) != NULL; unfreed++) {      \
+			obs_weak_##type##_t *control = obs_##type##_get_weak_##type(left); \
+			obs_##type##_destroy(left);                                  \
+			if (!obs_weak_object_expired((obs_weak_object_t *)control)) \
+				obs_weak_##type##_release(control);                  \
+			obs_weak_##type##_release(control);                          \
+		}                                                                    \
+		if (unfreed)                                                         \
+			blog(LOG_INFO, "\t%d " #type "(s) were remaining", unfreed); \
+	} while (false)
+
 static void obs_free_sources(bool public_only)
 {
 	struct obs_context_data *left;
@@ -189,10 +217,10 @@ static void obs_free_data(void)
 	/* Free main canvas */
 	obs_canvas_release(data->main_canvas);
 
-	FREE_OBS_REMAINING(output, obs_context_registry_first(OBS_OBJ_TYPE_OUTPUT));
-	FREE_OBS_REMAINING(encoder, obs_context_registry_first(OBS_OBJ_TYPE_ENCODER));
+	FREE_OBS_REMAINING_CONTROLLED(output, obs_context_registry_first(OBS_OBJ_TYPE_OUTPUT));
+	FREE_OBS_REMAINING_CONTROLLED(encoder, obs_context_registry_first(OBS_OBJ_TYPE_ENCODER));
 	FREE_OBS_REMAINING(display, data->first_display);
-	FREE_OBS_REMAINING(service, obs_context_registry_first(OBS_OBJ_TYPE_SERVICE));
+	FREE_OBS_REMAINING_CONTROLLED(service, obs_context_registry_first(OBS_OBJ_TYPE_SERVICE));
 
 	/* Releasing the main canvas queued the destroy of the scenes it held,
 	 * and their teardown releases the sources in their items. Let it run
@@ -712,6 +740,7 @@ void set_audio_thread(void *unused)
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef FREE_OBS_HASH_TABLE
 #undef FREE_OBS_REMAINING
+#undef FREE_OBS_REMAINING_CONTROLLED
 #undef OBS_SIZE_MIN
 #undef OBS_SIZE_MAX
 #undef SEC_TO_MSEC

@@ -1,0 +1,11 @@
+{
+  "reason": "obs_free_data() gives back the control block of an output, encoder or service the host left alive, as it does for sources (#8069)",
+  "areas": {
+    "core": {
+      "other": {
+        "files": 0,
+        "lines": 15
+      }
+    }
+  }
+}
