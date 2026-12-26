@@ -198,6 +198,7 @@ test_float_contraction
 test_flv_mux
 test_flv_mux_bytes
 test_flv_mux_bytes_c_reference
+test_flv_unusable_header
 test_format_conversion
 test_formatted_filename
 test_frontend_api_call
@@ -355,6 +356,7 @@ test_mp4_last_packet
 test_mp4_mux_buffers
 test_mp4_mux_multichannel
 test_mp4_split_time
+test_mp4_unusable_header
 test_multitrack_encoder_override
 test_multitrack_ladder
 test_nal
@@ -508,6 +510,7 @@ test_rtmp_ring_audio_bitrate
 test_rtmps_cert_no_fallback
 test_rtmp_send_thread_leak
 test_rtmp_services_ingest_cache
+test_rtmp_unusable_header
 test_rtmps_fallback_warning
 test_rtmps_nanostream
 test_rtmps_restream
