@@ -1,4 +1,4 @@
-//! Runs the port's GLSL and its buffers and timers on Mesa's software renderer:
+//! Runs the port's GLSL, shaders, buffers, textures and timers on Mesa's software renderer:
 //! a check that does not depend on the C, since the port can match the C and
 //! still be wrong.
 //!
@@ -11,15 +11,16 @@ use std::collections::BTreeSet;
 use std::ffi::{CStr, CString};
 
 use obs_c_oracle::gl_buffers::{CHECKED, GlBuffers, GlLoader, RELEASE, gladLoadGLLoader};
+use obs_c_oracle::gl_shaders::{self, GlShaders};
 use obs_c_oracle::gl_textures::{self, GlTextures};
 
 use super::buffers::{Vertices, free_data};
 use super::effects;
 use super::gl_port::PORT;
-use super::gl_port_textures;
 use super::glsl::port::Stage;
 use super::glsl::rust_translate;
 use super::textures;
+use super::{gl_port_shaders, gl_port_textures};
 
 const REQUIRE: &str = "OBS_TEST_REQUIRE_GL";
 
@@ -749,6 +750,194 @@ fn check_compressed(state: &State, api: &GlTextures, port: bool) {
             assert_eq!(!volume.is_null(), port);
             (api.voltexture_destroy)(volume);
         }
+        (api.device_free)(device);
+        state.check_error();
+    }
+}
+
+/// Draws a triangle over all of a 2x2 image and reads it back.
+struct Canvas {
+    viewport: unsafe extern "C" fn(c_int, c_int, c_int, c_int),
+    bind_array: Use,
+    array: c_uint,
+    draw: unsafe extern "C" fn(c_uint, c_int, c_int),
+    read: unsafe extern "C" fn(c_int, c_int, c_int, c_int, c_uint, c_uint, *mut c_void),
+}
+
+impl Canvas {
+    fn new(gl: &Gl) -> Self {
+        type Generate = unsafe extern "C" fn(c_int, *mut c_uint);
+        type Bind = unsafe extern "C" fn(c_uint, c_uint);
+        const FRAMEBUFFER: c_uint = 0x8D40;
+        const RENDERBUFFER: c_uint = 0x8D41;
+        const RGBA8: c_uint = 0x8058;
+        const COLOR_ATTACHMENT0: c_uint = 0x8CE0;
+        // SAFETY: the types are the ones of the GL headers, and the context is
+        // current.
+        unsafe {
+            macro_rules! function {
+                ($name:literal, $ty:ty) => {{
+                    let address = (gl.get_proc)($name.as_ptr());
+                    assert!(!address.is_null(), "{:?}", $name);
+                    core::mem::transmute::<*mut c_void, $ty>(address)
+                }};
+            }
+            let (mut frame, mut color, mut array) = (0, 0, 0);
+            function!(c"glGenFramebuffers", Generate)(1, &raw mut frame);
+            function!(c"glBindFramebuffer", Bind)(FRAMEBUFFER, frame);
+            function!(c"glGenRenderbuffers", Generate)(1, &raw mut color);
+            function!(c"glBindRenderbuffer", Bind)(RENDERBUFFER, color);
+            function!(
+                c"glRenderbufferStorage",
+                unsafe extern "C" fn(c_uint, c_uint, c_int, c_int)
+            )(RENDERBUFFER, RGBA8, 2, 2);
+            function!(
+                c"glFramebufferRenderbuffer",
+                unsafe extern "C" fn(c_uint, c_uint, c_uint, c_uint)
+            )(FRAMEBUFFER, COLOR_ATTACHMENT0, RENDERBUFFER, color);
+            function!(c"glGenVertexArrays", Generate)(1, &raw mut array);
+            Self {
+                viewport: function!(
+                    c"glViewport",
+                    unsafe extern "C" fn(c_int, c_int, c_int, c_int)
+                ),
+                bind_array: function!(c"glBindVertexArray", Use),
+                array,
+                draw: function!(c"glDrawArrays", unsafe extern "C" fn(c_uint, c_int, c_int)),
+                read: function!(
+                    c"glReadPixels",
+                    unsafe extern "C" fn(c_int, c_int, c_int, c_int, c_uint, c_uint, *mut c_void)
+                ),
+            }
+        }
+    }
+
+    /// With the program, values, textures and samplers that are set.
+    fn draw(&self) -> [[u8; 4]; 4] {
+        let mut pixels = [[0; 4]; 4];
+        // SAFETY: the context is current, and `pixels` has room for 2x2 RGBA.
+        unsafe {
+            (self.viewport)(0, 0, 2, 2);
+            (self.bind_array)(self.array);
+            (self.draw)(4, 0, 3);
+            (self.read)(0, 0, 2, 2, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+        }
+        pixels
+    }
+}
+
+#[test]
+fn shaders_draw_with_their_values() {
+    with_mesa("shaders_draw_with_their_values", |gl| {
+        // SAFETY: the context is current.
+        unsafe { gladLoadGLLoader(gl.get_proc) };
+        let state = State::new(gl);
+        let canvas = Canvas::new(gl);
+        for (name, api) in [
+            ("release C", gl_shaders::RELEASE),
+            ("checked C", gl_shaders::CHECKED),
+            ("port", gl_port_shaders::PORT),
+        ] {
+            println!("{name}");
+            check_shaders(&state, &canvas, &api);
+        }
+    });
+}
+
+fn check_shaders(state: &State, canvas: &Canvas, api: &GlShaders) {
+    const VERTEX: &CStr = c"uniform float4x4 ViewProj;
+        struct Out { float4 pos : POSITION; float2 uv : TEXCOORD0; };
+        Out main(uint id : VERTEXID) {
+            Out o;
+            float x = float(id & uint(1)) * 4.0 - 1.0;
+            float y = float(id >> 1) * 4.0 - 1.0;
+            o.pos = mul(float4(x, y, 0.0, 1.0), ViewProj);
+            o.uv = float2(x, y) * 0.5 + 0.5;
+            return o;
+        }";
+    const PIXEL: &CStr = c"uniform texture2d image;
+        uniform float4 tint = {1.0, 1.0, 1.0, 1.0};
+        uniform float3 more;
+        uniform bool swap;
+        sampler_state smp { Filter = Point; AddressU = Clamp; AddressV = Clamp; };
+        struct In { float4 pos : POSITION; float2 uv : TEXCOORD0; };
+        float4 main(In v) : TARGET {
+            float4 color = image.Sample(smp, v.uv) * tint + float4(more, 0.0);
+            return swap ? color.bgra : color;
+        }";
+    const IMAGE: [[u8; 4]; 4] = [
+        [0, 51, 102, 255],
+        [51, 102, 0, 255],
+        [102, 0, 51, 255],
+        [102, 102, 102, 255],
+    ];
+    let mut turn = [0.0f32; 16];
+    for i in 0..4 {
+        turn[i * 5] = 1.0;
+    }
+    // SAFETY: as in `check_vertex_buffer`.
+    unsafe {
+        let device = (api.device_new)();
+        let create = |create: unsafe extern "C" fn(_, _, _, _) -> _, text: &CStr| {
+            let mut message: *mut c_char = ptr::null_mut();
+            let file = c"mesa".as_ptr();
+            let shader: *mut c_void = create(device, text.as_ptr(), file, &raw mut message);
+            let said = (!message.is_null()).then(|| CStr::from_ptr(message));
+            assert!(!shader.is_null(), "{said:?}");
+            shader
+        };
+        let vertex = create(api.vertexshader_create, VERTEX);
+        let pixel = create(api.pixelshader_create, PIXEL);
+        let data = [IMAGE.as_ptr().cast::<u8>()];
+        let image = || (api.texture_create)(device, 2, 2, textures::GS_RGBA, 1, data.as_ptr(), 0);
+        let first = image();
+        let get = |name: &CStr| (api.shader_get_param_by_name)(pixel, name.as_ptr());
+        (api.load_vertexshader)(device, vertex);
+        (api.load_pixelshader)(device, pixel);
+        (api.shader_set_matrix4)(
+            (api.shader_get_viewproj_matrix)(vertex),
+            turn.as_ptr().cast(),
+        );
+        (api.shader_set_texture)(get(c"image"), first);
+        (api.shader_set_vec3)(get(c"more"), [0.0f32; 3].as_ptr().cast());
+        (api.shader_set_bool)(get(c"swap"), false);
+        assert!((api.draw)(device));
+        assert_eq!(canvas.draw(), IMAGE);
+
+        // Changed values, and one that was not declared with a default
+        (api.shader_set_vec3)(get(c"more"), [0.2f32, 0.0, 0.4].as_ptr().cast());
+        (api.shader_set_bool)(get(c"swap"), true);
+        assert!((api.draw)(device));
+        let changed = IMAGE.map(|[r, g, b, a]| [b + 102, g, r + 51, a]);
+        assert_eq!(canvas.draw(), changed);
+        (api.shader_set_vec4)(get(c"tint"), [0.0f32, 1.0, 0.0, 1.0].as_ptr().cast());
+        assert!((api.draw)(device));
+        assert_eq!(canvas.draw(), IMAGE.map(|[_, g, _, a]| [102, g, 51, a]));
+
+        // Upside down
+        (api.shader_set_default)(get(c"tint"));
+        turn[5] = -1.0;
+        (api.shader_set_matrix4)(
+            (api.shader_get_viewproj_matrix)(vertex),
+            turn.as_ptr().cast(),
+        );
+        assert!((api.draw)(device));
+        let [a, b, c, d] = changed;
+        assert_eq!(canvas.draw(), [c, d, a, b]);
+
+        // Without the texture GL reads black, and a new one is drawn.
+        (api.texture_destroy)(first);
+        assert!((api.draw)(device));
+        assert_eq!(canvas.draw(), [[102, 0, 51, 255]; 4]);
+        let second = image();
+        (api.shader_set_texture)(get(c"image"), second);
+        assert!((api.draw)(device));
+        assert_eq!(canvas.draw(), [c, d, a, b]);
+
+        state.check_error();
+        (api.shader_destroy)(pixel);
+        (api.shader_destroy)(vertex);
+        (api.texture_destroy)(second);
         (api.device_free)(device);
         state.check_error();
     }
