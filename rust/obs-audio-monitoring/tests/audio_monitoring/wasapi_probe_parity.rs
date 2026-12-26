@@ -1,5 +1,5 @@
-//! Tier 3 parity for the Windows WASAPI audio monitor's `IAudioClient3`
-//! low-latency probe (#6800, unit B): the safe Rust core against the unchanged
+//! Tier 3 parity for how the Windows WASAPI audio monitor initialises its
+//! stream (#6800, unit B): the safe Rust core against the unchanged
 //! `libobs/audio-monitoring/win32/wasapi-output-probe.c.h` over the same fake
 //! COM host (oracle/wasapi_output_probe_windows.c).
 //!
@@ -17,7 +17,7 @@
 
 use std::ffi::CStr;
 
-use obs_audio_monitoring::wasapi_probe::{self, Log};
+use obs_audio_monitoring::wasapi_probe;
 use obs_c_oracle::wasapi_output as oracle;
 
 use super::wasapi_monitor_parity::lock_oracle;
@@ -81,46 +81,12 @@ fn shipped(text: &str) -> String {
     )
 }
 
-/// The line the shipped C logs for one [`Log`], prefix and all: the probe's two
-/// `format` strings and the monitor's source name. The core carries the values
-/// only, so formatting them here is what makes the two texts comparable.
-fn line(log: Log) -> String {
-    match log {
-        Log::LowLatency {
-            period_frames,
-            sample_rate,
-        } => format!(
-            "[audio monitoring: 'source'] audio_monitor_init_wasapi: initialized \
-             low-latency WASAPI shared stream ({period_frames} frames @ {sample_rate} Hz)"
-        ),
-        Log::InitializeFailed { hr } => format!(
-            "[audio monitoring: 'source'] audio_monitor_init_wasapi: \
-             Failed to initialize: {hr:08X}"
-        ),
-    }
-}
-
-/// One probe scenario, run through the safe core over the fake host, with the
-/// same knobs the oracle's driver sets.
+/// One probe scenario, run through the safe core over the fake host. What the
+/// endpoint offers beyond `Initialize()` does not reach the core.
 fn rust_probe(scenario: i32) -> Probe {
     let mut fake = Fake::new();
-    match scenario {
-        oracle::PROBE_LOW_LATENCY => {
-            fake.engine_min_period(240);
-            fake.shared_hr = 0;
-        }
-        oracle::PROBE_NO_CLIENT3 => fake.has_client3 = false,
-        oracle::PROBE_ENGINE_PERIOD_FAILS => {
-            fake.engine_min_period(240);
-            fake.engine_period.0 = E_FAIL;
-        }
-        oracle::PROBE_NO_MIN_PERIOD => fake.engine_min_period(0),
-        oracle::PROBE_SHARED_STREAM_FAILS => {
-            fake.engine_min_period(240);
-            fake.shared_hr = E_FAIL;
-        }
-        oracle::PROBE_LEGACY_FAILS => fake.legacy_hr = E_FAIL,
-        other => panic!("no such probe scenario: {other}"),
+    if scenario == oracle::PROBE_LEGACY_FAILS {
+        fake.legacy_hr = E_FAIL;
     }
 
     let initialized = wasapi_probe::initialize_stream(&mut fake);
@@ -131,10 +97,15 @@ fn rust_probe(scenario: i32) -> Probe {
         log: fake
             .logs
             .into_iter()
-            .map(line)
+            .map(|hr| {
+                format!(
+                    "[audio monitoring: 'source'] audio_monitor_init_wasapi: \
+                     Failed to initialize: {hr:08X}"
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n"),
-        shared_period: fake.shared_period,
+        shared_period: 0,
         legacy_duration: fake.legacy_duration,
     }
 }

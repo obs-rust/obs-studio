@@ -9,7 +9,7 @@
  * allocates it for the call and drops it at the end; the COM calls that fill it
  * are steps of wasapi-output-adapter.c.h.
  *
- * It is a header of its own because the IAudioClient3 probe of
+ * It is a header of its own because
  * wasapi-output-probe.c.h reads host->wfex: the two halves of the WASAPI
  * monitor are separate unity groups, so the struct cannot stay private to the
  * adapter's translation unit. */
@@ -19,15 +19,10 @@ struct wasapi_monitor_host {
 	WAVEFORMATEX *wfex;
 };
 
-/* The IAudioClient3 low-latency probe of wasapi-output-probe.c.h: the
- * interface query, the engine period, the shared stream at the minimum period,
- * the legacy one-second Initialize() fallback and the release, in the C's
- * order. The decision is the safe core in
- * rust/obs-audio-monitoring/src/wasapi_probe.rs, which asks this file for each
- * step; the trampoline builds the call's state and calls it. It logs its own
- * two lines and reports whether the stream is initialized; the lifecycle core
- * asks for it as one step, as the C's audio_monitor_init_wasapi() ran it
- * inline. */
+/* The stream's initialisation in wasapi-output-probe.c.h, which the lifecycle
+ * core asks for as one step: Initialize() with the buffer that
+ * rust/obs-audio-monitoring/src/wasapi_probe.rs chooses. It logs its own
+ * failure and reports whether the stream is initialized. */
 bool wasapi_monitor_initialize_stream(struct wasapi_monitor_host *host, struct audio_monitor *monitor);
 
 /* The C state of one on_audio_playback() call (#6800, unit C): the resampled

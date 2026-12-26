@@ -110,6 +110,13 @@ enum fail_step {
 
 static int fail_step;
 
+/* No product code names this interface any more (#8000); the fake client still
+ * offers it, so the parity test sees it if the C ever asks. */
+static const GUID oracle_iid_audio_client3 = {0x7ED4EE07,
+					      0x8E67,
+					      0x4CD4,
+					      {0x8C, 0x1A, 0x2B, 0x7A, 0x59, 0x87, 0xAD, 0x42}};
+
 /* The IAudioClient3 probe's knobs (#6800, unit B): whether QueryInterface
  * hands the interface out, what the engine period says and what
  * InitializeSharedAudioStream() answers. Their defaults are the lifecycle's
@@ -532,7 +539,7 @@ static HRESULT STDMETHODCALLTYPE client_qi(IAudioClient3 *self, REFIID riid, voi
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
-	if (IsEqualIID(riid, &IID_IAudioClient3)) {
+	if (IsEqualIID(riid, &oracle_iid_audio_client3)) {
 		probe_trace("query_client3");
 		if (!probe_has_client3)
 			return E_NOINTERFACE;

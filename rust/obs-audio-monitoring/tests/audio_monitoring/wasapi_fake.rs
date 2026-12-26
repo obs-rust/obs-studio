@@ -52,9 +52,9 @@ impl Packet {
 /// frames than the buffer has free.
 pub const AUDCLNT_E_BUFFER_TOO_LARGE: i32 = -2_004_287_482;
 
-/// An endpoint whose buffer depends on how the stream was initialised, which
-/// the plain knobs of [`Fake`] cannot say.
-#[derive(Debug)]
+/// A 48 kHz endpoint with the buffer its initialisation asked for, which the
+/// plain knobs of [`Fake`] cannot say.
+#[derive(Debug, Default)]
 pub struct Endpoint {
     /// The endpoint, as the stream's initialisation sees it.
     pub probe: wasapi_probe_fake::Fake,
@@ -63,33 +63,13 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
-    /// A 48 kHz endpoint that offers `IAudioClient3` with this minimum period.
-    #[must_use]
-    pub fn with_min_period(frames: u32) -> Self {
-        let mut probe = wasapi_probe_fake::Fake::new();
-        probe.engine_min_period(frames);
-        probe.shared_hr = 0;
-        Self {
-            probe,
-            buffer_frames: 0,
-        }
-    }
-
-    /// Runs the shipped initialisation and sizes the buffer from it. Windows
-    /// computes the buffer of a low-latency stream from its period and gives no
-    /// formula: two periods stand for "small". `Initialize()` gives at least
-    /// the duration it was asked for.
+    /// Runs the shipped initialisation and sizes the buffer from it:
+    /// `Initialize()` gives at least the duration it was asked for.
     fn initialize(&mut self) -> bool {
-        self.probe.shared_period = 0;
-        self.probe.legacy_duration = 0;
         let initialized = wasapi_probe::initialize_stream(&mut self.probe);
-        self.buffer_frames = if self.probe.shared_period > 0 {
-            self.probe.shared_period * 2
-        } else {
-            let duration = u64::try_from(self.probe.legacy_duration).expect("a duration");
-            let rate = u64::from(self.probe.sample_rate);
-            u32::try_from(mul_div64(duration, rate, 10_000_000)).expect("a buffer size")
-        };
+        let duration = u64::try_from(self.probe.legacy_duration).expect("a duration");
+        self.buffer_frames =
+            u32::try_from(mul_div64(duration, 48_000, 10_000_000)).expect("a buffer size");
         initialized
     }
 }
@@ -230,8 +210,7 @@ pub struct Fake {
     pub activate: i32,
     /// `GetMixFormat()`.
     pub mix_format_hr: i32,
-    /// `initialize_stream()`, the C's `IAudioClient3` block: whether it
-    /// initialised the stream.
+    /// `initialize_stream()`: whether it initialised the stream.
     pub initialize_stream: bool,
     /// The endpoint whose buffer the stream writes to; `None` never runs full.
     pub endpoint: Option<Endpoint>,

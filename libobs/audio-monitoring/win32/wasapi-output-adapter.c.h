@@ -19,8 +19,8 @@
  * the core calls wasapi_monitor_finish_wasapi_init() for the C's `fail:`
  * label, which is reached on success too.
  *
- * The IAudioClient3 low-latency probe that init_wasapi() runs between the mix
- * format and the resampler is wasapi-output-probe.c.h, a unit of its own
+ * The stream's initialisation, between the mix format and the resampler, is
+ * wasapi-output-probe.c.h, a unit of its own
  * (#6800, unit B). It reads the same host's wfex, so struct
  * wasapi_monitor_host is in wasapi-output-adapter.h together with the probe's
  * declaration. */
