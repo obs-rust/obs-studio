@@ -188,6 +188,32 @@ class DriverTest(unittest.TestCase):
         self.assertNotIn("--release", steps[3])
         self.assertIn("--release", " ".join(build.steps(build.parse(["--release"]))[-1]))
 
+    def test_the_install_starts_empty(self) -> None:
+        # A file of an earlier build would hide one that is no longer installed.
+        with tempfile.TemporaryDirectory() as tmp:
+            old = Path(tmp) / "install" / "bin" / "old.dll"
+            old.parent.mkdir(parents=True)
+            old.touch()
+            seen: list[bool] = []
+
+            def run(step: list[str]) -> int:
+                if "--install" in step:
+                    seen.append(old.exists())
+                return 0
+
+            self.assertEqual(build.build(build.parse([]), Path(tmp), run), 0)
+            self.assertEqual(seen, [False])
+
+    def test_a_soldr_that_cannot_link_the_app_is_refused(self) -> None:
+        for version in ("soldr 0.9.70", "soldr 0.9.70+patch.5db2398b2225", "soldr 0.9.9", "soldr 0.8.72\n"):
+            with self.subTest(version=version):
+                problem = build.soldr_problem(version) or ""
+                for part in ("at least 0.9.71", "forge-ci/soldr#5291", "forge-ci/soldr#5293", version.strip()):
+                    self.assertIn(part, problem)
+        for version in ("soldr 0.9.71", "soldr 0.10.0", "soldr 1.0.0"):
+            self.assertIsNone(build.soldr_problem(version), version)
+        self.assertIn("unknown", build.soldr_problem("") or "")
+
     def test_cargo_output_stays_raw(self) -> None:
         self.assertEqual(build.environment({"SOLDR_PORCELAIN": "1"})["SOLDR_PORCELAIN"], "0")
 
