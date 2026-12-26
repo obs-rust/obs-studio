@@ -68,10 +68,10 @@ fn canonical_encoder_set_group_swap_is_registered() {
     assert!(main.contains("mod set_group;"));
     assert!(main.contains("mod set_group_parity;"));
 
-    let readme = fs::read_to_string(root.join("rust/README.md")).unwrap();
+    let record = fs::read_to_string(root.join("rust/README.d/obs-encoder-set_group.md")).unwrap();
     assert!(
-        readme.contains(ORIGINAL),
-        "README row missing for {ORIGINAL}"
+        record.contains(ORIGINAL),
+        "port record missing for {ORIGINAL}"
     );
     assert!(root.join("test/cmocka/test_encoder_set_group.c").exists());
 }

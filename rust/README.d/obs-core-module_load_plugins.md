@@ -1,0 +1,5 @@
+# `obs-core::module_load_plugins`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-module-load-plugins.c.h` | `obs-core::module_load_plugins` | Swapped in hybrid `libobs` (group `libobs.ported-module-load-plugins`, #5712). `obs_load_plugins` initializes a zeroed failure accumulator, forwards `info->path_info.binary`, `info->path_info.data`, `info->type`, `get_module_extension()`, `obs_host_add_module_extension`, and `load_all_callback` to `obs_module_paths_find`, stores `failure.fail_count` and `strlist_split(failure.fail_modules.array, ';', false)` into `error`, and frees `failure.fail_modules` afterward. Struct layouts and private loader callbacks stay behind `libobs/obs-module-load-plugins-fields.c.h`. Tier 1 mirrors `test_core_module_load.c`'s `obs_load_plugins` cases and splitting/cleanup edges; Tier 2 retains unchanged `test_core_module_load` against reference and hybrid libraries; Tier 3 compares the verbatim extracted C against the Rust shim over a recording fixture with mutants and proptests. No intentional differences. |

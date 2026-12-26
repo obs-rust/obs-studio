@@ -1,0 +1,5 @@
+# `obs-core::video_pacing`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-video-pacing.c.h` | `obs-core::video_pacing` | Swapped in hybrid `libobs` (group `libobs.ported-video-pacing`). Two pure functions on plain values, declared in `obs-video-pacing.h` without `EXPORT` and hidden: `obs_video_pacing_step` (`video_sleep()`: after a sleep that reached the next frame time, the next frame time and 1; after a late wake-up, the clock difference read as `int64_t`, at least one interval, the whole intervals truncated to `int` as the C cast does, and the frame time that many intervals on, wrapping) and `obs_video_pacing_group_starts` (all encoders of a ready encoder's group started and no start timestamp yet). `obs-video.c` keeps the sleep, the clock read, the stats, the encoder groups and their mutexes, and the frame info pushes. Intentional difference, unreachable: an interval of 0 after a late wake-up gives a count of 0 and the frame time unchanged (the C divides by zero; libobs computes the interval from the frame rate). Tier 1 ports `test_video_pacing_steps`; Tier 3 parity is exhaustive over the edges and full range by proptest (#2738). |

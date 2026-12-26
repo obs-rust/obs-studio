@@ -1,0 +1,5 @@
+# `obs-scene::item_transition_setters`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-scene-item-transition-setters.c.h` | `obs-scene::item_transition_setters` | Swapped in hybrid `libobs`. NULL items do nothing; only the selected show/hide transition or uint32 duration is written. Replacement takes the new reference first, swaps the pointer under the parent's locks and releases the previous source after the unlock (#6509), including self replacement and NULL sources. Shims reuse the real-layout getter adapter without holding Rust field references across callbacks. Tier 3 compares complete C-owned items and reference-call traces with the original C. One intentional difference (#7772): the C swaps under the parent's video lock only, the Rust under its video and then its audio lock, because `scene_audio_render()` reads the transitions under the audio lock alone and the C can free one that the audio thread still uses. `test_sceneitem_set_transition_audio_lock` shows it on the audio thread and skips on the C reference. |

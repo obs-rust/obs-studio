@@ -1,0 +1,5 @@
+# `obs-core::context_registry`, C ABI in `obs-core::ffi::registry_by_name`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-registry-by-name.c.h` | `obs-core::context_registry`, C ABI in `obs-core::ffi::registry_by_name` | Swapped in hybrid `libobs` (#5686; group `libobs.ported-registry-by-name` keeps the original for the C reference), over the registries above since #7702. Public `obs_get_output_by_name()`, `obs_get_encoder_by_name()` and `obs_get_service_by_name()` (`EXPORT`, `rust-exports.d`) lock the type's mutex, find the newest public object with exactly that name through the index and return it with a new strong reference, or NULL. Intentional difference: when the newest object of a name is being destroyed (its last reference is gone, but it is still listed), the C answers NULL, and this answers the next older one of that name that is alive. The core of `obs-core::registry_by_name` stays for the source and canvas lookups. Tier 2 runs unchanged `test_registry_by_name` on both libraries; Tier 3 is `context_registry_parity`. Tier 4 does not apply. |

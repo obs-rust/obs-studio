@@ -1,0 +1,5 @@
+# `obs-output::output_get_name`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-output-get-name.c.h` | `obs-output::output_get_name` | Swapped in hybrid `libobs` (group `libobs.ported-output-get-name` keeps the original for the C reference). After `obs_output_valid()`'s exact NULL diagnostic, safe Rust returns the output's borrowed `context.name` pointer, read once through the private `obs-output-get-name-fields` adapter: no copy, cache, reference or lock, and NULL, empty and non-UTF-8 names unchanged. The interleaver names its output through the private `obs_output_interleave_output_name` seam, so its synthetic fixture no longer defines the public getter. Tier 1 mirrors every case of the unchanged `test_output_get_name`; Tier 3 compares the original and the shim on a real-layout output (identity, repeated and renamed reads, exact NULL log, untouched bytes), checks the adapter addresses the original's field, and catches four mutants. No intentional differences; Tier 4 does not apply. |

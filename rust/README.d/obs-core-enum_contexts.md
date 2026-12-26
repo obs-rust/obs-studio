@@ -1,0 +1,5 @@
+# `obs-core::enum_contexts`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-enum-contexts.c.h` | `obs-core::enum_contexts` | `obs_enum_outputs`, `obs_enum_encoders` and `obs_enum_services` swapped in hybrid `libobs` (#5450; group `libobs.ported-enum-contexts` keeps the original for the C reference), over the registries above since #7702. Under the type's recursive mutex the registry gives a snapshot of strong references, newest first, without the objects that have none left. Each callback runs under its own hold of the mutex and the walk stops after the first `false`. The references are released afterwards, in snapshot order and without the lock. So the callback may enumerate again, create an object (not visited by the walk in progress) or release its own reference to the current one (destroyed by the walk's release). A NULL callback (asserted by the C) does nothing. Unchanged Tier 2 `test_obs_enum_contexts` and `test_obs_enum_outputs_removal` run on both libraries; Tier 3 is `context_registry_parity`. No intentional differences; Tier 4 does not apply. |

@@ -1,0 +1,5 @@
+# `obs-output::encoder_interleave_info`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-encoder-interleave-info.c.h` | `obs-output::encoder_interleave_info` | Swapped in hybrid `libobs` (group `libobs.ported-encoder-interleave-info` keeps the original for the C reference). The hidden `obs_encoder_interleave_info` (`obs-internal.h`, listed in `rust-hidden.d`), which output interleaving calls. Rust reads the encoder's `timebase_num`, `timebase_den`, `framesize` and `encoder_group` once each, in the original's initializer order, and returns them by value; every value passes through over its full range, the group stays NULL without a group, and nothing else is read. The four fields stay in C behind private adapters (`obs-encoder-interleave-info-fields.c.h`); Rust never sees the encoder layout. Tier 1 mirrors the pass-through over the `u32`/`usize` extremes and either encoder; real-header layout, the adapters and a differential parity over any values with mutants cover the swap. No intentional differences; no locking or ownership change. |

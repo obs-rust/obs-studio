@@ -1,0 +1,5 @@
+# `obs-core::view`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-view-detach-outputs.c.h` | `obs-core::view` | Extracted from `libobs/obs-view.c.h` and swapped in hybrid `libobs` (group `libobs.ported-view-detach-outputs`), #7366. `obs_view_detach_outputs`, `obs_view_remove()`'s first step (#6487, #7015): under `video.mixes_mutex` it collects the non-NULL `video_t`s of the mixes whose view is the argument, releases that lock, and then, only if it collected any, under `data.outputs_mutex` clears the `video` of every output in `data.first_output`'s list that holds one of them, first match per output; the two locks are never nested, and a NULL view is not excluded (it matches mixes whose view was cleared). Declared in `obs-internal.h` without `EXPORT` and hidden. The mix list, the outputs list and the two mutexes stay in C behind private field adapters; the walk is the safe core's `view::detach_outputs`, generic over `Host`. Tier 1 cases (a recording host, including the model proptest) and Tier 3 differential cases against the original on one fixture core (traces, output videos, both locks released, nothing else written). |

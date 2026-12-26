@@ -1,0 +1,5 @@
+# `obs-source::boolean_queries`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-source-boolean-queries.c.h`, `libobs/obs-source-texcoords-centered-setter.c.h` | `obs-source::boolean_queries` | Swapped in hybrid libobs (#3968, group `libobs.ported-source-boolean-queries`): centered-texture and hidden-state getters preserve independent stored booleans without mutation, and the hidden centered-texture setter (#5599, called by `render_item()`) stores `texcoords_centered` alone with a plain store, no lock and no log, through the texcoords address of the same private field-address adapter; its shim stays hidden (`rust-hidden.d`). Actual-library C characterization of the getters, a C-source characterization of the setter (`test_source_texcoords_centered_setter`, read back through the real getter export), Tier 1, real-header layout and field offset, and exact Tier 3 parity (getter answers, store sequences on twin filled fixtures where only the centered byte changes, proptests). NULL excluded because the C dereferences it; Rust checks NULL before asking for field addresses and does nothing else. No intentional differences on the C domain. |

@@ -1,0 +1,5 @@
+# `obs-hotkey::pair_register`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-hotkey-pair-register.c.h` | `obs-hotkey::pair_register` | Swapped in hybrid `libobs` (group `libobs.ported-hotkey-pair-register`, `LIBOBS_PORTED_SOURCES` through `libobs/build/ported-source-sets/hotkey-pair-register.json`). Four object-bound pair registration wrappers (encoder, output, service, source): a NULL owner returns `OBS_INVALID_HOTKEY_PAIR_ID` before any owner field is read; otherwise the owner, its kind's original weak-reference helper and its embedded context go through the real-layout adapter `obs-hotkey-pair-register-fields.c.h` to the unchanged `register_hotkey_pair_internal`, which keeps locking, per-half weak acquisition, partner IDs, saved bindings and teardown. Private sources and NULL callbacks/data stay admitted (characterized, not endorsed). Tier 2 is the unchanged `test_hotkey_pair_register`; Tier 3 compares the original wrappers over owner presence, every NULL argument, swapped callbacks and full-width results. No intentional differences. |

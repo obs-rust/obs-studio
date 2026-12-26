@@ -1,0 +1,5 @@
+# `obs-scene::item_force_update_transform`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-scene-item-force-update-transform.c.h` | `obs-scene::item_force_update_transform` | Swapped in hybrid `libobs` (group `libobs.ported-scene-item-force-update-transform`). Public `obs_sceneitem_force_update_transform` clears `update_transform` with one sequentially consistent exchange through the layout-checked item state prefix and, only when it was set, calls the live adapter `obs-scene-item-force-update-transform-fields.c.h`, which runs `update_item_transform(item, false)` (its defer check, source size reads and `item_transform` signal stay in C). A deferred item still consumes the flag without computing, and a rebuild that marks the item dirty again leaves it dirty (characterized, not endorsed). NULL stays silent. The unchanged C characterization runs against hybrid and C reference; Tier 3 compares whole-item bytes and every rebuild call (flag, defer count, `update_tex`) against the verbatim C. No intentional differences. |

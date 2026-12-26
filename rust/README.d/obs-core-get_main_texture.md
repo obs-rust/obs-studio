@@ -1,0 +1,5 @@
+# `obs-core::get_main_texture`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-get-main-texture.c.h` | `obs-core::get_main_texture` | Borrowed main-canvas rendered texture (#5430). The private adapters read the current main-canvas field, its mix, the mix's `texture_rendered` flag (an atomic load) and its `render_texture`, one borrowed read each, flag before texture; safe Rust answers NULL for no main canvas, no mix (before the first video reset), an unrendered mix or no texture, else the texture by identity, with no reference, lock or write. Tier 1 mirrors unchanged `test_get_main_texture` plus the NULL main canvas that test cannot reach and the reads a missing or unrendered mix must skip; original-C Tier 3 checks every canvas/mix/flag/texture state switched between reads, unchanged fixture bytes and the real adapter layout. Unchanged Tier 2 runs both actual libraries (`test_get_main_texture`, `test_main_mix_before_video`). Initialized core, live canvas and mix required; no intentional differences. |

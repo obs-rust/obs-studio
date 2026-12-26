@@ -1,0 +1,5 @@
+# `obs-core::module_load_locale`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-module-load-locale.c.h` | `obs-core::module_load_locale` | Swapped in hybrid `libobs` (group `libobs.ported-module-load-locale`). `obs_module_load_locale` loads the default lookup before adding a different locale, preserving NULL warnings, failed-default NULL results, failed-overlay fallback, ASCII case-only matches, and the characterized leading/double slash paths. The safe core delegates path resolution, lookup ownership and warnings to host services; the ABI bridge uses existing module APIs and frees every resolved path with `bfree`. Tier 1 routes the existing `module_locale` assertions through the production safe core. Tier 3 runs the unchanged extracted C body against identical deterministic services and compares call order, nullable paths, failures and warnings over all service outcomes and random locale bytes. Tier 2 retains unchanged `test_core_module_load` against reference and hybrid libraries. No intentional differences. |

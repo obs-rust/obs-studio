@@ -1,0 +1,5 @@
+# `obs-output::interleave`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-output-interleave.c.h` | `obs-output::interleave` | Swapped in hybrid `libobs` (group `libobs.ported-output-interleave`). The output and its encoders are reached only through the hidden `obs_output_interleave_fields()`, `obs_output_caption_track_fields()`, `obs_encoder_interleave_info()`, `obs_encoder_group_num_started()` and the `obs_output_interleave_*` wrappers of `active()`, the first-encoder-index helpers and `add_caption()` (#1599). `interleaved_packets`, `encoder_packet_times[]` and `keyframe_group_tracking` are the C darrays, changed in place with `obs_util::ffi::darray`; queued packets are libobs's reference-counted copies or the delay's. `interleaved_mutex`, `pkt_callbacks_mutex` and the caption mutex are taken where the C takes them. `interleave_packets`, `get_encoder_index` and `free_packets` are not `EXPORT` and stay hidden; `obs-output.c` passes `interleave_packets` to the encoders by name. The "characterized, not endorsed" behaviours of `test_output_interleave` are kept. No intentional differences. |

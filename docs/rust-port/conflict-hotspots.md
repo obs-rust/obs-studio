@@ -42,10 +42,14 @@ remain independent fixtures and are outside this regeneration allowlist.
 
 The canonical graph's independent-fragment migration is tracked separately in
 PR #4655. Until it lands, a graph conflict still needs source resolution before
-snapshot regeneration. README rows and unity groups also remain shared files.
+snapshot regeneration. Unity groups also remain shared files. Each port's
+record is its own file in `rust/README.d/` (#7825), not a row in
+`rust/README.md`, so two ports no longer conflict there.
 
 Crate `description`s in `rust/*/Cargo.toml` are fixed summaries. A port does
-not append its file there; the per-file record is `rust/README.md`'s table.
+not append its file there; the per-file record is its own file in
+`rust/README.d/` (the full table is built on demand with
+`ci/rust_readme_ports.py --table`).
 `ci/test_crate_descriptions.py` fails a description longer than 300
 characters (on 2026-11-28, seven ports needed hand rebases for that line).
 

@@ -1,0 +1,5 @@
+# `obs-source::audio_capture_callbacks` (shared ordered-pair update in `obs-source::callback_registry`)
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-source-audio-capture-callbacks.c.h` | `obs-source::audio_capture_callbacks` (shared ordered-pair update in `obs-source::callback_registry`) | Public audio-capture registration swapped in hybrid libobs (group `libobs.ported-source-audio-capture-callbacks`); append order and duplicates, first exact-pair removal, NULL callback/param entries and the exact NULL-source diagnostics preserved. The real private adapter (`obs-source-audio-capture-callback-fields.c.h`) keeps `audio_cb_mutex`, the C darray and its bmem storage; audio delivery and teardown are unchanged. `test_source_audio_capture_callbacks` compiles the C into itself, and `test_audio_capture_callbacks_rust` runs the same source against `libobs_rust-static` through the private `_rust` entries and the real adapter compiled over its recording mutex. Tier 3 compares generated operation sequences, both entry pairs, the diagnostics and real-header layouts against the original C. | None. |
