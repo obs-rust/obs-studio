@@ -196,6 +196,9 @@ static bool write_video_header(struct flv_output *stream, size_t idx)
 		// Always send H.264 on track 0 as old style for compatibility.
 		if (idx == 0) {
 			write_packet(stream, &packet, true);
+			/* obs_parse_avc_header() allocated it; write_packet_ex()
+			 * frees it for the other tracks */
+			bfree(packet.data);
 		} else {
 			write_packet_ex(stream, &packet, true, false, idx);
 		}

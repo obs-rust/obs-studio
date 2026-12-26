@@ -2594,6 +2594,9 @@ area.
   disk was full, is reported as a recording error instead of as saved. A
   recording split into several files goes on with the next file. *All*, pending
   merge. Issue [#7971](https://github.com/obs-rust/obs-studio/issues/7971).
+- An FLV recording with H.264 video no longer leaks the video header of its
+  first track (about 60 bytes per recording). *All*, pending merge. Issue
+  [#8039](https://github.com/obs-rust/obs-studio/issues/8039).
 
 ### Sources and filters
 
