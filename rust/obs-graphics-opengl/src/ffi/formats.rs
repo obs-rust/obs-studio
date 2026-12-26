@@ -39,6 +39,11 @@ pub struct Format {
 }
 
 impl Format {
+    /// `GS_A8`, which GL stores as red.
+    pub fn alpha_only(self) -> bool {
+        self.raw == 1
+    }
+
     pub fn new(raw: c_int) -> Self {
         const BYTE: c_uint = GL_UNSIGNED_BYTE;
         const SHORT: c_uint = GL_UNSIGNED_SHORT;
