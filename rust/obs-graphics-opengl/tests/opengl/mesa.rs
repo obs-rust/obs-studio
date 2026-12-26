@@ -684,7 +684,7 @@ fn textures_reach_the_gpu_and_come_back() {
             for macos in [false, true] {
                 check_textures(&state, &api, macos);
             }
-            check_compressed(&state, &api, name == "port");
+            check_compressed(&state, &api);
         }
     });
 }
@@ -733,9 +733,9 @@ fn check_textures(state: &State, api: &GlTextures, macos: bool) {
     }
 }
 
-/// The C tells GL a wrong size, which GL rejects. A cube of 5x5 pixels is 2x2
-/// blocks.
-fn check_compressed(state: &State, api: &GlTextures, port: bool) {
+/// GL takes the size of compressed cubes and volumes. A cube of 5x5 pixels is
+/// 2x2 blocks; the C used to tell GL a size GL rejected (#7908).
+fn check_compressed(state: &State, api: &GlTextures) {
     let image = [0u8; 4096];
     let images = [image.as_ptr(); 24];
     // SAFETY: as in `check_vertex_buffer`.
@@ -743,10 +743,10 @@ fn check_compressed(state: &State, api: &GlTextures, port: bool) {
         let device = (api.device_new)(textures::COPY_ARB);
         for format in [textures::GS_DXT1, textures::GS_DXT5] {
             let cube = (api.cubetexture_create)(device, 5, format, 1, images.as_ptr(), 0);
-            assert_eq!(!cube.is_null(), port);
+            assert!(!cube.is_null(), "{format}");
             (api.cubetexture_destroy)(cube);
             let volume = (api.voltexture_create)(device, 8, 8, 4, format, 1, images.as_ptr(), 0);
-            assert_eq!(!volume.is_null(), port);
+            assert!(!volume.is_null(), "{format}");
             (api.voltexture_destroy)(volume);
         }
         (api.device_free)(device);

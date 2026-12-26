@@ -3644,6 +3644,13 @@ area.
   The OpenGL backend rejected it and logged an error for every draw. Effects
   were not affected. *Linux, macOS*, pending merge. Issue
   [#8018](https://github.com/obs-rust/obs-studio/issues/8018).
+- **Compressed volume and cube textures on OpenGL.** A plugin that creates a
+  DXT1, DXT3 or DXT5 volume texture, or a compressed cube texture whose side
+  is not a multiple of 4, now gets the texture on Linux and macOS. The OpenGL
+  backend told GL a size of 0 bytes for every volume level and left the
+  partial 4x4 blocks out of a cube face, so GL refused them and the create
+  returned null. *Linux, macOS*, pending merge. Issue
+  [#7908](https://github.com/obs-rust/obs-studio/issues/7908).
 - **Signal handlers restart interrupted calls.** The frontend's POSIX
   signal handlers install with `SA_RESTART`, so a handled signal (for
   example a child exiting) no longer makes an in-progress file or socket

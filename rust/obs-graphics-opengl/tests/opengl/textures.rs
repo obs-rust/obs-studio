@@ -247,9 +247,10 @@ fn volume_and_cube_textures_make_the_same_calls() {
     assert!(runs > 700, "{runs}");
 }
 
-/// The C tells GL a wrong size for two kinds of compressed images. For a
-/// volume it takes the GL format for an `enum gs_color_format`, and gets 0. For
-/// a cube it computes the first level without the partial blocks.
+/// Compressed volumes and cubes tell GL the size of their 4x4 blocks, partial
+/// ones included. The C used to take the GL format of a volume for an
+/// `enum gs_color_format` and get 0, and left the partial blocks out of a
+/// cube's first level (#7908).
 #[test]
 fn compressed_images_have_their_size() {
     // Every call without the size, and the sizes.
@@ -287,7 +288,7 @@ fn compressed_images_have_their_size() {
                 expected.truncate(1);
             }
             assert_eq!(port, expected);
-            assert_eq!(c, vec![0; expected.len()]);
+            assert_eq!(c, expected, "{format} {flags}");
         }
         for size in [1u32, 4, 5, 8] {
             let (c, port) = sizes(&|api, device| {
@@ -299,7 +300,7 @@ fn compressed_images_have_their_size() {
             });
             let blocks = size.div_ceil(4).pow(2);
             assert_eq!(port, [blocks * block; 6]);
-            assert_eq!(c == port, size.is_multiple_of(4), "{size}: {c:?}");
+            assert_eq!(c, port, "{format} {size}");
         }
     }
 }

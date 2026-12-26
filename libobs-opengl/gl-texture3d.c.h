@@ -17,17 +17,20 @@
 
 #include "libobs-opengl/build/opengl.pch.h"
 
-static bool gl_init_volume(GLenum type, uint32_t num_levels, GLenum format, GLint internal_format, bool compressed,
-			   uint32_t width, uint32_t height, uint32_t depth, const uint8_t *const **p_data)
+static bool gl_init_volume(GLenum type, uint32_t num_levels, enum gs_color_format color_format, GLenum format,
+			   GLint internal_format, bool compressed, uint32_t width, uint32_t height, uint32_t depth,
+			   const uint8_t *const **p_data)
 {
 	bool success = true;
 	const uint8_t *const *data = p_data ? *p_data : NULL;
 	uint32_t i;
-	const uint32_t bpp = gs_get_format_bpp((enum gs_color_format)format);
 
 	for (i = 0; i < num_levels; i++) {
 		if (compressed) {
-			uint32_t mip_size = width * height * depth * bpp / 8;
+			/* Each layer is rows of 4x4 blocks, partial ones
+			 * included. format is the GL format, not a
+			 * gs_color_format, so it cannot give the size (#7908). */
+			uint32_t mip_size = gl_compressed_size(color_format, width, height) * depth;
 			gl_clear_errors();
 			glCompressedTexImage3D(GL_TEXTURE_3D, (GLint)i, (GLenum)internal_format, (GLsizei)width,
 					       (GLsizei)height, (GLsizei)depth, 0, (GLsizei)mip_size,
@@ -71,7 +74,7 @@ static bool upload_texture_3d(struct gs_texture_3d *tex, const uint8_t *const *d
 	if (!gl_bind_texture(GL_TEXTURE_3D, tex->base.texture))
 		return false;
 
-	success = gl_init_volume(tex->base.gl_type, num_levels, tex->base.gl_format,
+	success = gl_init_volume(tex->base.gl_type, num_levels, tex->base.format, tex->base.gl_format,
 				 (GLint)tex->base.gl_internal_format, compressed, tex->width, tex->height, tex->depth,
 				 &data);
 
@@ -151,7 +154,7 @@ gs_texture_t *device_voltexture_create(gs_device_t *device, uint32_t width, uint
 			goto fail;
 
 		bool compressed = gs_is_compressed_format(tex->base.format);
-		bool did_init = gl_init_volume(tex->base.gl_type, 1, tex->base.gl_format,
+		bool did_init = gl_init_volume(tex->base.gl_type, 1, tex->base.format, tex->base.gl_format,
 					       (GLint)tex->base.gl_internal_format, compressed, tex->width, tex->height,
 					       tex->depth, NULL);
 		did_init = gl_tex_param_i(GL_TEXTURE_3D, GL_TEXTURE_MAX_LEVEL, 0);
