@@ -242,20 +242,18 @@ impl<M: EndMirror> EndThreads<M> {
         start: Option<EndStart<M>>,
         create: impl FnOnce(thread::Builder) -> io::Result<JoinHandle<()>>,
     ) -> EndThreadStart {
-        let here = match start {
-            Some(start) => {
-                if start.spawn(create) {
-                    return EndThreadStart::Started;
-                }
-                EndThreadStart::Failed
-            }
-            None => EndThreadStart::Refused,
+        let Some(start) = start else {
+            self.with_table(|table| {
+                table.working += 1;
+                self.copy(table);
+            });
+            return EndThreadStart::Refused;
         };
-        self.with_table(|table| {
-            table.working += 1;
-            self.copy(table);
-        });
-        here
+        if start.create(create, true) {
+            EndThreadStart::Started
+        } else {
+            EndThreadStart::Failed
+        }
     }
 
     /// The last step of an end. Its thread is joinable by now, and does not
@@ -294,9 +292,20 @@ pub struct EndStart<M: EndMirror>(Arc<EndThreads<M>>);
 
 impl<M: EndMirror> EndStart<M> {
     /// Spawns the thread that `create` makes of the builder. Its work ends with
-    /// [`EndThreads::finish`]. False when none could be created. The end counts
-    /// as working from before the thread exists, which also ends the claim.
+    /// [`EndThreads::finish`]. False when none could be created, and then
+    /// nobody does the work.
     pub fn spawn(self, create: impl FnOnce(thread::Builder) -> io::Result<JoinHandle<()>>) -> bool {
+        self.create(create, false)
+    }
+
+    /// The end counts as working from before the thread exists, which also ends
+    /// the claim. Without a thread it still does when the caller does the work
+    /// (`or_here`): it must not look finished in between.
+    fn create(
+        self,
+        create: impl FnOnce(thread::Builder) -> io::Result<JoinHandle<()>>,
+        or_here: bool,
+    ) -> bool {
         let threads = &self.0;
         threads.with_table(|table| {
             table.shutdown_claimed = false;
@@ -306,6 +315,7 @@ impl<M: EndMirror> EndStart<M> {
             let started = spawned.is_ok();
             match spawned {
                 Ok(thread) => table.threads.push(thread),
+                Err(_) if or_here => {}
                 Err(_) => table.working -= 1,
             }
             threads.copy(table);
