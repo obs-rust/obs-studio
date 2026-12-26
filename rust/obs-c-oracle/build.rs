@@ -1177,12 +1177,14 @@ fn main() {
         is_msvc_env,
         incremental_enabled,
     );
+    let fallback_source = manifest.join("link-support/video-info-query-fallback.c");
+    // On every host: ci/uninitialized_lint.py takes the inputs of the Windows build from this list too.
+    println!("cargo:rerun-if-changed={}", fallback_source.display());
     if windows {
         // COFF cannot discover a fallback in an unselected platform.o.
         // Carry its directive/weak definition into every consumer; a real
         // Rust definition still takes precedence over the fallback.
-        let source = manifest.join("link-support/video-info-query-fallback.c");
-        println!("cargo:rerun-if-changed={}", source.display());
+        let source = fallback_source;
         let mut fallback = cc::Build::new();
         fallback.file(&source).cargo_metadata(false);
         let fallback_key = format!(

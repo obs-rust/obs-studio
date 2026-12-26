@@ -167,6 +167,7 @@ class FeatureSetLanesTest(unittest.TestCase):
             mock.patch.object(local_gate, "self_test"),
             mock.patch.object(local_gate, "check_test_binary_inventory"),
             mock.patch.object(local_gate, "check_feature_sets") as check,
+            mock.patch.object(local_gate.uninitialized_lint, "lint"),
             mock.patch.object(local_gate, "toolchain_gcc_ld", return_value="/sysroot/gcc-ld"),
         ):
             lane(False)

@@ -588,6 +588,10 @@ class ClientLanesTest(unittest.TestCase):
         "x86_64-apple-darwin", "aarch64-apple-darwin",
     )
 
+    def setUp(self):
+        # Compiles the C reference; ci/test_uninitialized_lint.py tests it.
+        self.enterContext(mock.patch.object(local_gate.uninitialized_lint, "lint"))
+
     def test_all_six_targets_lint_once_without_test_linking(self):
         for host in self.TARGETS:
             calls = []

@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import local_gate
 import uninitialized_lint as lint
 
 
@@ -63,7 +64,7 @@ class SelectionTest(unittest.TestCase):
 
     def test_without_a_list_or_a_base_it_runs(self) -> None:
         self.assertIsNone(lint.build_inputs(self.root))
-        self.assertTrue(lint.selected([], None))
+        self.assertTrue(lint.selected(["README.md"], None))
         self.built()
         self.assertTrue(lint.selected(None, lint.build_inputs(self.root)))
 
@@ -74,6 +75,39 @@ class SelectionTest(unittest.TestCase):
         script.write_text("", encoding="utf-8")
         os.utime(self.builds / "run/run/stdout", (1, 1))
         self.assertIsNone(lint.build_inputs(self.root))
+
+
+class LaneTest(unittest.TestCase):
+    """client-lint compiles with both compilers, the lint job of a pull request with GCC 13."""
+
+    def lanes(self, inputs: set[str] | None, changed: list[str] | None, clang: bool) -> list[str]:
+        with mock.patch.object(lint, "build_inputs", return_value=inputs), \
+                mock.patch.object(lint, "lint_gcc") as gcc, mock.patch.object(lint, "lint_clang") as cl, \
+                mock.patch("builtins.print"):
+            lint.lint(changed, mock.Mock(), clang=clang)
+        return ["gcc"] * gcc.call_count + ["clang-cl"] * cl.call_count
+
+    def test_the_compilers_of_each_lane(self) -> None:
+        self.assertEqual(self.lanes({"libobs"}, ["libobs/obs.c.h"], True), ["gcc", "clang-cl"])
+        self.assertEqual(self.lanes({"libobs"}, ["libobs/obs.c.h"], False), ["gcc"])
+        self.assertEqual(self.lanes({"libobs"}, ["README.md"], True), [])
+
+    def test_client_lint_calls_it(self) -> None:
+        for host, calls in ((lint.LINUX, 1), ("aarch64-apple-darwin", 0)):
+            with self.subTest(host=host), mock.patch.object(local_gate, "client_host", return_value=host), \
+                    mock.patch.object(local_gate, "lane_lint"), mock.patch.object(local_gate, "soldr_dylint"), \
+                    mock.patch.object(local_gate, "cross_lint"), mock.patch("builtins.print"), \
+                    mock.patch.object(local_gate, "changed_since_master", return_value=["a.c"]), \
+                    mock.patch.object(lint, "lint") as step:
+                local_gate.lane_client_lint(False)
+            self.assertEqual(step.mock_calls, [mock.call(["a.c"], local_gate.soldr_cargo, clang=True)] * calls)
+
+    def test_the_pull_request_diff_is_against_its_base(self) -> None:
+        with mock.patch.object(lint.subprocess, "run",
+                               return_value=subprocess.CompletedProcess([], 0, "libobs/obs.c.h\n", "")) as run:
+            self.assertEqual(lint.ci_changes("abc"), ["libobs/obs.c.h"])
+        self.assertEqual([call.args[0][-1] for call in run.mock_calls], ["abc", "HEAD"])
+        self.assertTrue(all(call.kwargs["check"] for call in run.mock_calls))
 
 
 class CompilerTest(unittest.TestCase):

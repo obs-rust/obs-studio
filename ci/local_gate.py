@@ -52,6 +52,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import host_platform
+import uninitialized_lint
 from nextest_tool import managed_nextest_env
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -984,6 +985,10 @@ def lane_lint(fix: bool, *, self_tests: bool = True, clippy: bool = True) -> Non
         soldr_cargo(["clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"])
         for args in FEATURE_SETS:
             soldr_cargo(["clippy", *args, "--all-targets", "--locked", "--", "-D", "warnings"])
+        if in_ci:
+            # In the pull request's lint job only; its Windows link check has the clang-cl half (#7998).
+            base = os.environ.get("BASE", "")
+            uninitialized_lint.lint(uninitialized_lint.ci_changes(base) if base else None, soldr_cargo, clang=False)
 
 
 def lane_dylint(fix: bool) -> None:
@@ -1034,6 +1039,10 @@ def lane_client_lint(fix: bool) -> None:
     host = client_host()
     lane_lint(fix, self_tests=False)  # client-checks owns the identical full self-test command.
     print(f"== client {host}: clippy passed", flush=True)
+    if host == uninitialized_lint.LINUX:
+        uninitialized_lint.lint(changed_since_master(), soldr_cargo, clang=True)
+    else:
+        print(f"== C reference: GCC 13 and clang-cl check it only on {uninitialized_lint.LINUX}", flush=True)
     # Host Clippy has finished, so Dylint can reuse the caller's build directory.
     # Dylint has no fix mode here.
     soldr_dylint(["--all", "--", "--workspace", "--lib", "--bins"])
