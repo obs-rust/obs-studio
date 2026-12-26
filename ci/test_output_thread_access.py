@@ -1,11 +1,10 @@
 #!/usr/bin/env -S uv run --script
-"""An output's stop guard and reconnect threads have one owner, in Rust (#7705).
+"""An output's stop guard and threads have one owner, in Rust (#7705).
 
     uv run --no-project python -m unittest ci/test_output_thread_access.py
 
-`rust/obs-output/src/output_threads.rs` owns `struct obs_output`'s reconnect
-threads and stop guard, behind the appended `state` slot. Four fields stay in
-the struct:
+`rust/obs-output/src/output_threads.rs` owns `struct obs_output`'s threads and
+stop guard, behind the appended `state` slot. Seven fields stay in the struct:
 
 - `stop_state` is the guard of an output without a state (one that a test
   built). An output that libobs created never uses it.
@@ -14,6 +13,11 @@ the struct:
   writes them and never reads them: a decision made on such a copy is how
   #6503, #7015 and #7653 happened. They go when Rust tests replace the C cases
   below (testing policy, "Retiring C tests of private code").
+- `end_data_capture_thread_active` and `end_data_capture_thread_joinable` are
+  copies as well. One Rust function writes both, `EndMirror::copy`, in the order
+  that its text gives, and nothing in the hybrid reads them.
+  `end_data_capture_thread` is the C reference's only: the hybrid does not write
+  it. #7700 removes all three.
 
 So only `libobs/obs-output-threads-fields.c.h`, which hands their addresses to
 that owner, may name them in the hybrid build. The other files listed here are
@@ -34,12 +38,16 @@ ROOT = Path(__file__).resolve().parent.parent
 
 FIELD = re.compile(
     r"\b(?:output|out|o)(?:->|\.)"
-    r"(?:reconnect_thread|reconnect_thread_active|reconnect_threads_running|stop_state)\b"
+    r"(?:reconnect_thread|reconnect_thread_active|reconnect_threads_running|stop_state"
+    r"|end_data_capture_thread|end_data_capture_thread_active|end_data_capture_thread_joinable)\b"
 )
 
 ALLOWED = (
     "libobs/obs-output-actual-stop.c.h",
     "libobs/obs-output-destroy.c.h",
+    "libobs/obs-output-end-data-capture-reference.c.h",
+    "libobs/obs-output-end-data-capture-threads.c.h",
+    "libobs/obs-output-end-data-capture.c.h",
     "libobs/obs-output-reconnect-attempt.c.h",
     "libobs/obs-output-reconnect-thread-reference.c.h",
     "libobs/obs-output-reconnect-thread.c.h",
@@ -50,10 +58,22 @@ HYBRID = "libobs/obs-output-threads-fields.c.h"
 
 # With the real struct: test_output_stop_steps.c has a model of its own.
 CMOCKA_FIELD_USERS = (
+    # waits until the end thread is not active any more
+    "test/cmocka/test_encoder_shutdown_unstarted.c",
+    # its teardown would join a thread of a case that it no longer has
+    "test/cmocka/test_output_can_begin_data_capture.c",
+    # no end thread is left to join in the plugin's destroy
+    "test/cmocka/test_output_destroy.c",
+    # an end leaves a thread to join, or none
+    "test/cmocka/test_output_end_data_capture.c",
     "test/cmocka/test_output_reconnect_route.c",
     "test/cmocka/test_output_reconnect_thread_end.c",
     "test/cmocka/test_output_signal_stop.c",
 )
+
+# Where the Rust owner has the addresses of the two end-thread copies.
+OWNER = "rust/obs-output/src/ffi/output_threads.rs"
+COPY = re.compile(r"\bend_thread_(?:active|joinable)\b")
 
 
 def strip_comments(text: str) -> str:
@@ -89,12 +109,34 @@ class OutputThreadAccess(unittest.TestCase):
                 if name != HYBRID:
                     self.assertNotIn(f'"{name}"', text, group.name)
 
+    def test_one_function_writes_the_end_thread_copies_and_nothing_reads_them(self) -> None:
+        for path in sorted((ROOT / "rust/obs-output/src").rglob("*.rs")):
+            code = strip_comments(path.read_text(encoding="utf-8"))
+            if path.relative_to(ROOT).as_posix() != OWNER:
+                self.assertIsNone(COPY.search(code), path)
+                continue
+            begin = code.index("impl EndMirror for FieldMirror {")
+            end = code.index("\n}\n", begin)
+            writer, rest = code[begin:end], code[:begin] + code[end:]
+            self.assertIn("fn copy(", writer)
+            self.assertNotIn("load(", writer)
+            self.assertLess(writer.index("end_thread_joinable"), writer.index("end_thread_active"))
+            # Outside of it, only the declaration and the empty value.
+            self.assertEqual(
+                [
+                    "end_thread_active: *const AtomicBool,",
+                    "end_thread_joinable: *const AtomicBool,",
+                    "end_thread_active: ptr::null(),",
+                    "end_thread_joinable: ptr::null(),",
+                ],
+                [line.strip() for line in rest.splitlines() if COPY.search(line)],
+            )
+
     def test_the_c_tests_that_name_the_fields_are_listed(self) -> None:
         self.assertEqual(
             list(CMOCKA_FIELD_USERS),
             users("test/cmocka", "*.c", includes="obs-internal.h"),
-            "a cmocka test reads the copies of the output's thread fields; add it "
-            "here with its reason (issue #7705)",
+            "a cmocka test reads the copies of the output's thread fields; add it here with its reason (issue #7705)",
         )
 
 
