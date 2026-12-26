@@ -835,7 +835,7 @@ fn trace_of(
 }
 
 /// Every call in `calls` that returns an operation is followed at once by
-/// the release of that operation (#7888). libpulse hands the caller a
+/// exactly one release of that operation (#7888). libpulse hands the caller a
 /// reference to each `pa_operation`, so `pa_stream_cork()` and
 /// `pa_stream_set_buffer_attr()` leak one each unless it is released.
 fn assert_operations_released(side: &str, trace: &[String], calls: &[&str]) {
@@ -852,6 +852,13 @@ fn assert_operations_released(side: &str, trace: &[String], calls: &[&str]) {
                 trace.get(i + 1).map(String::as_str),
                 Some("operation.unref:1"),
                 "{side}: the operation of {} is released (#7888)",
+                trace[i],
+            );
+            assert!(
+                !trace
+                    .get(i + 2)
+                    .is_some_and(|line| line.starts_with("operation.unref")),
+                "{side}: the operation of {} is released only once",
                 trace[i],
             );
         }
