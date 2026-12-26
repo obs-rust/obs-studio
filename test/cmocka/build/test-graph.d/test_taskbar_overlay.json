@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_taskbar_overlay": {
+      "sources": [
+        "frontend/tests/test_taskbar_overlay.cpp"
+      ],
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "watch_inputs": [
+        "frontend/utility/TaskbarOverlay.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_taskbar_overlay": {
+      "target": "test_taskbar_overlay",
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}
