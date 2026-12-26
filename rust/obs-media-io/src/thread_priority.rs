@@ -116,8 +116,13 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    /// The startup log line.
+    /// The startup log line of the audio thread.
     pub fn log_line(&self) -> String {
+        self.log_line_for("audio thread")
+    }
+
+    /// The startup log line, naming `thread` ("graphics thread").
+    pub fn log_line_for(&self, thread: &str) -> String {
         let reasons = if self.reasons.is_empty() {
             String::new()
         } else {
@@ -125,20 +130,20 @@ impl Outcome {
         };
         match self.method {
             Some(Method::Direct) => format!(
-                "audio thread: real-time priority {} (SCHED_RR){reasons}",
+                "{thread}: real-time priority {} (SCHED_RR){reasons}",
                 self.priority
             ),
             Some(Method::Realtime(service)) => format!(
-                "audio thread: real-time priority {} through {}{reasons}",
+                "{thread}: real-time priority {} through {}{reasons}",
                 self.priority,
                 service.name()
             ),
             Some(Method::HighPriority(service)) => format!(
-                "audio thread: high priority, nice {}, through {}{reasons}",
+                "{thread}: high priority, nice {}, through {}{reasons}",
                 self.priority,
                 service.name()
             ),
-            None => format!("audio thread: default priority{reasons}"),
+            None => format!("{thread}: default priority{reasons}"),
         }
     }
 
@@ -296,6 +301,66 @@ pub fn raise(host: &mut impl RealtimeHost, previous: Previous) -> Outcome {
         }
     }
 
+    Outcome {
+        method: None,
+        priority: 0,
+        reasons,
+    }
+}
+
+/// Raises the calling thread to high priority (a negative nice level), never
+/// to real time: the request of the graphics thread (#7802).
+///
+/// The render thread runs at default priority otherwise, and on a loaded
+/// host it loses frames to run-queue wait. Real time does not suit it: it
+/// can run long without blocking (shader compiles, a driver that spins on
+/// the GPU), so the process-wide `RLIMIT_RTTIME` the audio thread needs
+/// would send it `SIGXCPU`, and at the audio thread's priority it would
+/// compete with that thread. A nice level only weights it above the other
+/// default-priority work. The services are asked in [`Service::ORDER`]; the
+/// first one that grants the request wins, and nothing applied leaves the
+/// thread at default priority.
+pub fn raise_high_priority(host: &mut impl RealtimeHost, previous: Previous) -> Outcome {
+    const PORTAL: &[Service] = &[Service::Portal];
+    const RTKIT: &[Service] = &[Service::Rtkit];
+    let services: &[Service] = match previous {
+        Previous::Nothing => {
+            return Outcome {
+                method: None,
+                priority: 0,
+                reasons: vec!["no method applied for an earlier graphics thread".into()],
+            };
+        }
+        Previous::Worked(Method::HighPriority(Service::Portal)) => PORTAL,
+        Previous::Worked(Method::HighPriority(Service::Rtkit)) => RTKIT,
+        // Only high priority is ever recorded for this thread.
+        Previous::Unknown | Previous::Worked(_) => &Service::ORDER,
+    };
+    let mut reasons = Vec::new();
+    for &service in services {
+        let limits = match host.limits(service) {
+            Ok(limits) => limits,
+            Err(error) => {
+                reasons.push(format!("{}: {error}", service.name()));
+                continue;
+            }
+        };
+        let nice = HIGH_PRIORITY_NICE.max(limits.min_nice_level);
+        if nice >= 0 {
+            reasons.push(format!("{}: no higher priority allowed", service.name()));
+            continue;
+        }
+        match host.make_high_priority(service, nice) {
+            Ok(()) => {
+                return Outcome {
+                    method: Some(Method::HighPriority(service)),
+                    priority: nice,
+                    reasons,
+                };
+            }
+            Err(error) => reasons.push(format!("{} (high priority): {error}", service.name())),
+        }
+    }
     Outcome {
         method: None,
         priority: 0,

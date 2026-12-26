@@ -1,6 +1,7 @@
 //! Linux side of the [platform boundary](super): real-time priority for the
 //! audio thread (obs-rust/obs-studio#5770), the counterpart of the MMCSS
-//! "Audio" class on Windows.
+//! "Audio" class on Windows, and high priority for the graphics thread
+//! (#7802).
 //!
 //! [`crate::thread_priority::raise`] decides; this host does the side
 //! effects: `RLIMIT_RTPRIO` and `RLIMIT_RTTIME`, `SCHED_RR`, the D-Bus calls
@@ -27,10 +28,12 @@
 
 use core::ffi::{c_char, c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Condvar, Mutex, Once};
 use std::thread::JoinHandle;
 
-use crate::thread_priority::{Limits, Outcome, Previous, RealtimeHost, Service, raise};
+use crate::thread_priority::{
+    Limits, Outcome, Previous, RealtimeHost, Service, raise, raise_high_priority,
+};
 
 #[cfg(feature = "gio")]
 use obs_util::ffi::dbus_realtime::Cancellable;
@@ -45,6 +48,10 @@ const LOG_INFO: i32 = 300;
 /// What the first audio thread of the process found; later threads reuse it
 /// (no D-Bus round trip per thread when nothing applies).
 static PREVIOUS: Mutex<Previous> = Mutex::new(Previous::Unknown);
+
+/// What the first graphics thread of the process found (#7802); a graphics
+/// thread started again by a video reset reuses it.
+static GRAPHICS_PREVIOUS: Mutex<Previous> = Mutex::new(Previous::Unknown);
 
 /// Audio threads the `SIGXCPU` guard demotes (0 = free slot).
 const GUARD_SLOTS: usize = 16;
@@ -149,7 +156,7 @@ impl Cancellable {
     }
 }
 
-/// The host for the audio thread `tid`, from the helper thread.
+/// The host for the thread `tid` (audio or graphics), from a helper thread.
 struct LinuxHost<'a> {
     #[cfg_attr(not(feature = "gio"), allow(dead_code))] // only the D-Bus calls use it
     cancellable: &'a Cancellable,
@@ -323,18 +330,140 @@ pub(crate) struct AudioThreadClass {
     demotion_logged: bool,
 }
 
+/// The process id and the calling thread's id.
+fn current_ids() -> (i32, i32) {
+    // The raw syscall, not libc::gettid: that wrapper is glibc 2.30, above
+    // the AppImage's glibc 2.28 floor (#5790). A thread id fits in pid_t.
+    // SAFETY: getpid and SYS_gettid have no preconditions.
+    unsafe {
+        (
+            libc::getpid(),
+            libc::syscall(libc::SYS_gettid) as libc::pid_t,
+        )
+    }
+}
+
+/// Set by the graphics helper once it no longer uses the graphics thread's
+/// id; [`end_graphics_thread_priority`] waits for it.
+#[derive(Default)]
+struct Done {
+    done: Mutex<bool>,
+    signal: Condvar,
+}
+
+impl Done {
+    fn set(&self) {
+        *self.done.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.signal.notify_all();
+    }
+
+    fn wait(&self) {
+        let mut done = self.done.lock().unwrap_or_else(|e| e.into_inner());
+        while !*done {
+            done = self.signal.wait(done).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+/// Sets [`Done`] when the helper's work ends, also on a panic.
+struct SetOnDrop(Arc<Done>);
+
+impl Drop for SetOnDrop {
+    fn drop(&mut self) {
+        self.0.set();
+    }
+}
+
+/// The graphics thread's request, from [`begin_graphics_thread_priority`]
+/// until [`end_graphics_thread_priority`].
+struct GraphicsRequest {
+    cancellable: Arc<Cancellable>,
+    done: Arc<Done>,
+}
+
+static GRAPHICS_REQUEST: Mutex<Option<GraphicsRequest>> = Mutex::new(None);
+
+/// High priority for the calling thread, the graphics thread (#7802). Never
+/// real time, so no `SIGXCPU` guard is armed. A helper thread asks and logs
+/// what it got, so a slow or silent bus never holds up the first frame.
+///
+/// The helper is detached at once, not joined when the graphics thread ends:
+/// the graphics thread runs for the whole session, and a finished helper kept
+/// for a join until then is a thread left unjoined to anyone who counts them
+/// (test_output_end_capture_thread_join). [`end_graphics_thread_priority`]
+/// waits for [`Done`] instead, which the helper sets after its last use of
+/// the graphics thread's id.
+pub(crate) fn begin_graphics_thread_priority() {
+    let (pid, tid) = current_ids();
+    let cancellable = Arc::new(Cancellable::default());
+    let done = Arc::new(Done::default());
+    let helper = std::thread::Builder::new()
+        .name("gfx-priority".into())
+        .spawn({
+            let cancellable = cancellable.clone();
+            let done = SetOnDrop(done.clone());
+            move || {
+                let _done = done;
+                let mut host = LinuxHost {
+                    cancellable: &cancellable,
+                    pid,
+                    tid,
+                    armed: false,
+                };
+                // Not held while asking, as for the audio thread.
+                let previous = *GRAPHICS_PREVIOUS.lock().unwrap_or_else(|e| e.into_inner());
+                let outcome = raise_high_priority(&mut host, previous);
+                // A cancelled request says nothing about the services.
+                if !cancellable.is_cancelled() {
+                    *GRAPHICS_PREVIOUS.lock().unwrap_or_else(|e| e.into_inner()) =
+                        outcome.previous();
+                    log(LOG_INFO, outcome.log_line_for("graphics thread"));
+                }
+            }
+        });
+    match helper {
+        Ok(helper) => {
+            // Dropping the handle detaches the helper.
+            drop(helper);
+            let earlier = GRAPHICS_REQUEST
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .replace(GraphicsRequest { cancellable, done });
+            if let Some(earlier) = earlier {
+                earlier.finish();
+            }
+        }
+        Err(error) => log(
+            LOG_INFO,
+            format!("graphics thread: default priority (no helper thread: {error})"),
+        ),
+    }
+}
+
+/// The graphics thread is ending: a request still waiting is cancelled, and
+/// this waits until the helper is done with the request, so it never names a
+/// thread id that may be reused.
+pub(crate) fn end_graphics_thread_priority() {
+    let request = GRAPHICS_REQUEST
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    if let Some(request) = request {
+        request.finish();
+    }
+}
+
+impl GraphicsRequest {
+    fn finish(self) {
+        self.cancellable.cancel();
+        self.done.wait();
+    }
+}
+
 impl AudioThreadClass {
     /// Starts the request and returns at once.
     pub(crate) fn enter(_samples_per_sec: u32) -> Self {
-        // The raw syscall, not libc::gettid: that wrapper is glibc 2.30, above
-        // the AppImage's glibc 2.28 floor (#5790). A thread id fits in pid_t.
-        // SAFETY: getpid and SYS_gettid have no preconditions.
-        let (pid, tid) = unsafe {
-            (
-                libc::getpid(),
-                libc::syscall(libc::SYS_gettid) as libc::pid_t,
-            )
-        };
+        let (pid, tid) = current_ids();
         let request = Arc::new(Request::default());
         let helper = std::thread::Builder::new()
             .name("audio-priority".into())
