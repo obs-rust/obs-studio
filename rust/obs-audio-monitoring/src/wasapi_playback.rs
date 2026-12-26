@@ -39,6 +39,7 @@
 )]
 
 use crate::monitor_delay::{self, Verdict};
+use crate::wasapi_retry::Retry;
 
 /// `EPSILON` of `graphics/math-defs.h`: the volume is 1 within this.
 pub const EPSILON: f32 = 1e-4;
@@ -131,6 +132,12 @@ pub trait Host {
     fn set_stream_lost(&mut self, monitor: Self::Monitor, lost: bool);
     /// The warning that names the failed call and its HRESULT.
     fn log_stream_lost(&mut self, monitor: Self::Monitor, call: StreamCall, hr: i32);
+    /// The line for the first packet that plays after a logged loss.
+    fn log_plays_again(&mut self, monitor: Self::Monitor);
+    /// When the monitor may open its device again.
+    fn retry(&mut self, monitor: Self::Monitor) -> Retry;
+    /// Stores [`retry()`](Host::retry).
+    fn set_retry(&mut self, monitor: Self::Monitor, retry: Retry);
 
     /// `monitor->source->last_frame_ts`.
     fn last_frame_ts(&mut self, monitor: Self::Monitor) -> u64;

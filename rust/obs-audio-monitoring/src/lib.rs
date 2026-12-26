@@ -71,6 +71,7 @@ pub mod wasapi_monitor;
 pub mod wasapi_period;
 pub mod wasapi_playback;
 pub mod wasapi_probe;
+pub mod wasapi_retry;
 
 #[allow(unsafe_code)]
 pub mod ffi;

@@ -77,6 +77,7 @@
 
 use crate::pulse_monitor::DO_NOT_SELF_MONITOR;
 use crate::speaker_layout::{UNKNOWN, speaker_layout};
+use crate::wasapi_retry::Retry;
 
 /// `OBS_SOURCE_VIDEO` (`obs-source.h`): the source has video, so the monitor
 /// records it for the C playback path.
@@ -212,6 +213,14 @@ pub trait Host {
 
     /// `blog()` through the file's `warn()` macro.
     fn log(&mut self, monitor: Self::Monitor, log: Log);
+
+    /// `os_gettime_ns()`.
+    fn clock_ns(&mut self) -> u64;
+    /// Stores when the monitor may open its device again.
+    fn set_retry(&mut self, monitor: Self::Monitor, retry: Retry);
+    /// `monitor->retry_wait != 0`: a failure to open the device is logged, and
+    /// nothing has played since.
+    fn is_retrying(&mut self, monitor: Self::Monitor) -> bool;
 
     /// `CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL,
     /// &IID_IMMDeviceEnumerator, (void **)&immde)`.

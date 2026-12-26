@@ -36,6 +36,8 @@ pub struct Fake {
     pub legacy_hr: i32,
     /// `wfex->nSamplesPerSec`.
     pub sample_rate: u32,
+    /// `monitor->retry_wait != 0`.
+    pub retrying: bool,
     /// The frames `InitializeSharedAudioStream()` was given.
     pub shared_period: u32,
     /// The buffer duration the legacy `Initialize()` was given; 0 when the
@@ -64,6 +66,7 @@ impl Default for Fake {
             shared_hr: E_NOTIMPL,
             legacy_hr: 0,
             sample_rate: 48_000,
+            retrying: false,
             shared_period: 0,
             legacy_duration: 0,
         }
@@ -129,6 +132,10 @@ impl Host for Fake {
         self.trace.push("initialize_stream");
         self.legacy_duration = buffer_hns;
         self.legacy_hr
+    }
+
+    fn is_retrying(&mut self) -> bool {
+        self.retrying
     }
 
     fn log(&mut self, log: Log) {
