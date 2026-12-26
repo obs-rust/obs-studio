@@ -339,7 +339,7 @@ pub(super) struct Fixture {
     times: [darray; V],
     groups: darray,
     callbacks: darray,
-    total_frames: c_int,
+    total_frames: c_long,
     max_batch: usize,
     active_delay_ns: u64,
     encoded_packet: encoded_packet_t,
@@ -723,7 +723,7 @@ struct Fields {
     audio_offsets: [i64; A],
     highest_audio_ts: i64,
     highest_video_ts: [i64; V],
-    total_frames: c_int,
+    total_frames: c_long,
     delivered: bool,
 }
 
@@ -2327,6 +2327,30 @@ fn workload_life(c: bool, output: i64, packets: usize) -> (Vec<i64>, Vec<i64>) {
     }
     drop(f);
     (sent, held)
+}
+
+/// `total_frames` is a C `long`, and the whole of it counts (#7955). The C adds
+/// with an atomic of that width; a 32-bit add loses the carry where a `long`
+/// has 64 bits.
+#[test]
+fn the_frame_count_is_a_long() {
+    const PACKETS: usize = 64;
+    let count = |c: bool, before: c_long| {
+        let mut sent = Vec::new();
+        let mut f = workload_output(&mut sent);
+        f.total_frames = before;
+        feed_workload(&mut f, c, 0, PACKETS);
+        f.total_frames
+    };
+    let sent = count(true, 0);
+    assert!(sent > 0);
+    for bits in [0_u32, 0x7fff_ffff, 0xffff_ffff] {
+        // The last is -1 where a `long` has 32 bits.
+        let before = bits as c_long;
+        let after = count(true, before);
+        assert_eq!(after, before.wrapping_add(sent), "C from {before}");
+        assert_eq!(count(false, before), after, "Rust from {before}");
+    }
 }
 
 /// Four outputs on four threads: each sends its packets as the C does while
