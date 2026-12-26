@@ -118,6 +118,8 @@ struct Fields {
     bit_depth_chroma_minus8: u8,
     temporal_layers: u8,
     temporal_id_nested: u8,
+    /// An SPS has `fixed_pic_rate_general_flag`, see [`has_general_picture_rate`].
+    general_picture_rate: bool,
 }
 
 impl Fields {
@@ -137,6 +139,7 @@ impl Fields {
             bit_depth_chroma_minus8: 0,
             temporal_layers: 0,
             temporal_id_nested: 0,
+            general_picture_rate: false,
         }
     }
 
@@ -267,7 +270,7 @@ impl Fields {
                 bits.ue()?; // num_ticks_poc_diff_one_minus1
             }
             if bits.flag()? {
-                hrd_parameters(bits, max_sub_layers_minus1)?;
+                self.general_picture_rate |= hrd_parameters(bits, max_sub_layers_minus1)?;
             }
         }
         if bits.flag()? {
@@ -372,9 +375,11 @@ fn long_term_ref_pics(bits: &mut Bits, log2_max_pic_order_cnt_lsb_minus4: u32) -
     Ok(())
 }
 
-/// `skip_hrd_parameters`. Its result does not matter: the C goes on after a
-/// `cpb_cnt_minus1` out of range too.
-fn hrd_parameters(bits: &mut Bits, max_sub_layers_minus1: u32) -> Parsed<()> {
+/// `skip_hrd_parameters`. Like the C, it only stops at a `cpb_cnt_minus1` out
+/// of range, and the VUI goes on. Returns whether a
+/// `fixed_pic_rate_general_flag` is set.
+fn hrd_parameters(bits: &mut Bits, max_sub_layers_minus1: u32) -> Parsed<bool> {
+    let mut general = false;
     let nal = bits.flag()?;
     let vcl = bits.flag()?;
     let mut sub_picture = false;
@@ -390,9 +395,11 @@ fn hrd_parameters(bits: &mut Bits, max_sub_layers_minus1: u32) -> Parsed<()> {
         bits.skip(15)?;
     }
     for _ in 0..=max_sub_layers_minus1 {
-        // fixed_pic_rate_general_flag, else fixed_pic_rate_within_cvs_flag.
-        // As in the C, the general flag does not imply the other one (#7863).
-        let fixed_within_cvs = !bits.flag()? && bits.flag()?;
+        let fixed_general = bits.flag()?;
+        general |= fixed_general;
+        // The general flag implies fixed_pic_rate_within_cvs_flag (H.265
+        // E.3.2). The C takes that one for 0 then (#7863).
+        let fixed_within_cvs = fixed_general || bits.flag()?;
         let low_delay = if fixed_within_cvs {
             bits.ue()?; // elemental_duration_in_tc_minus1
             false
@@ -403,7 +410,7 @@ fn hrd_parameters(bits: &mut Bits, max_sub_layers_minus1: u32) -> Parsed<()> {
         if !low_delay {
             cpb_cnt_minus1 = bits.ue()?;
             if cpb_cnt_minus1 > 31 {
-                return Ok(());
+                return Ok(general);
             }
         }
         for _ in 0..usize::from(nal) + usize::from(vcl) {
@@ -413,7 +420,7 @@ fn hrd_parameters(bits: &mut Bits, max_sub_layers_minus1: u32) -> Parsed<()> {
             }
         }
     }
-    Ok(())
+    Ok(general)
 }
 
 /// `HVCCNALUnitArray`: the units of one type, each behind its 16-bit size.
@@ -495,8 +502,22 @@ pub fn configuration_record(data: &[u8]) -> Result<Cow<'_, [u8]>, NoRecord> {
     })
 }
 
-fn record(data: &[u8]) -> Parsed<Vec<u8>> {
+/// Whether an SPS in `data` has a `fixed_pic_rate_general_flag`. The C misreads
+/// what follows it (#7863), so the comparisons with the C leave such data out.
+#[doc(hidden)]
+#[must_use]
+pub fn has_general_picture_rate(data: &[u8]) -> bool {
     let mut fields = Fields::new();
+    // also if a later field or unit is refused
+    let _refused = record_with(data, &mut fields);
+    fields.general_picture_rate
+}
+
+fn record(data: &[u8]) -> Parsed<Vec<u8>> {
+    record_with(data, &mut Fields::new())
+}
+
+fn record_with(data: &[u8], fields: &mut Fields) -> Parsed<Vec<u8>> {
     let mut arrays: [Array; KEPT.len()] = Default::default();
     let mut used_arrays = 0u8;
 
@@ -542,7 +563,7 @@ fn record(data: &[u8]) -> Parsed<Vec<u8>> {
     {
         return Err(Refusal::Malformed);
     }
-    Ok(serialize(&fields, &arrays, used_arrays))
+    Ok(serialize(fields, &arrays, used_arrays))
 }
 
 fn serialize(fields: &Fields, arrays: &[Array; KEPT.len()], used_arrays: u8) -> Vec<u8> {

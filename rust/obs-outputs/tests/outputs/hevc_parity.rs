@@ -1,44 +1,46 @@
 //! Tier 3: the Rust HEVC decoder configuration record against the original
 //! `rtmp-hevc.c.h` (`obs-c-oracle/legacy/obs-outputs-rtmp-hevc.inc`): the same
 //! result, the same bytes, and a header in the same cases. `codec_oracle` has
-//! the one intentional difference; no recorded stream shows it.
+//! the intentional differences; no recorded stream shows one.
 
 use super::bit_writer::{BitWriter, Choices};
-use super::codec_oracle::hevc_header_matches as matches_oracle;
+use super::codec_oracle::{compare_hevc_header, hevc_header_matches as matches_oracle};
 use super::hevc::{STREAMS, header_units, sps_with_hrd};
 use obs_c_oracle::parity::cases;
-use obs_outputs::hevc::configuration_record;
+use obs_outputs::hevc::{configuration_record, has_general_picture_rate};
 use proptest::prelude::*;
 
+/// One stream has a `fixed_pic_rate_general_flag`, but nothing behind it that the
+/// C could get wrong.
 #[test]
 fn recorded_streams_match_oracle() {
-    for (name, stream) in STREAMS {
-        assert!(matches_oracle(stream), "{name}");
-        assert!(matches_oracle(&header_units(stream).concat()), "{name}");
+    for (_, stream) in STREAMS {
+        compare_hevc_header(stream);
+        compare_hevc_header(&header_units(stream).concat());
     }
 }
 
 /// Units left out, repeated and in another order.
 #[test]
 fn rearranged_units_match_oracle() {
-    for (name, stream) in STREAMS {
+    for (_, stream) in STREAMS {
         let units = header_units(stream);
         for i in 0..units.len() {
             let mut without = units.clone();
             without.remove(i);
-            assert!(matches_oracle(&without.concat()), "{name} without {i}");
+            compare_hevc_header(&without.concat());
             for count in [2, 16, 17, 64, 65] {
                 let mut repeated = units.clone();
                 repeated.splice(i..i, vec![units[i]; count - 1]);
-                assert!(matches_oracle(&repeated.concat()), "{name} {i} x{count}");
+                compare_hevc_header(&repeated.concat());
             }
             let mut rotated = units.clone();
             rotated.rotate_left(i);
-            assert!(matches_oracle(&rotated.concat()), "{name} from {i}");
+            compare_hevc_header(&rotated.concat());
         }
-        for (other, second) in STREAMS {
+        for (_, second) in STREAMS {
             let both = [units.concat(), header_units(second).concat()].concat();
-            assert!(matches_oracle(&both), "{name} and {other}");
+            compare_hevc_header(&both);
         }
     }
 }
@@ -57,11 +59,48 @@ fn large_input_matches_oracle() {
     }
 }
 
+/// `units` with the `fixed_pic_rate_general_flag` of the recorded stream that has
+/// one written as the other flag.
+fn rate_within_sequence(units: &[&[u8]]) -> Vec<u8> {
+    /// The flag's place in the SPS without its escapes, behind the header.
+    const FLAG: usize = 341 - 16;
+    let at = units.iter().position(|unit| unit[4] >> 1 == 33).unwrap();
+    let mut payload = Vec::new();
+    let mut zeros = 0;
+    for &byte in &units[at][6..] {
+        if zeros >= 2 && byte == 3 {
+            zeros = 0;
+            continue;
+        }
+        zeros = if byte == 0 { zeros + 1 } else { 0 };
+        payload.push(byte);
+    }
+    let mut w = BitWriter::default();
+    for at in 0..payload.len() * 8 {
+        if at == FLAG {
+            w.flag(false);
+        }
+        w.flag(payload[at / 8] << (at % 8) & 0x80 != 0);
+    }
+    [
+        units[..at].concat(),
+        unit(33, true, &w.bytes),
+        units[at + 1..].concat(),
+    ]
+    .concat()
+}
+
 /// Every cut and every single wrong bit in the parameter sets.
 #[test]
 fn damaged_streams_match_oracle() {
     for (name, stream) in STREAMS {
-        let units = header_units(stream).concat();
+        let mut units = header_units(stream).concat();
+        if has_general_picture_rate(&units) {
+            let original = units;
+            units = rate_within_sequence(&header_units(stream));
+            assert!(!has_general_picture_rate(&units));
+            assert_eq!(fields(&units), fields(&original));
+        }
         let sets = &units[..units.len().min(170)];
         let mut compared = 0;
         for len in 0..sets.len() {
@@ -75,6 +114,11 @@ fn damaged_streams_match_oracle() {
         let all = sets.len() * 9;
         assert!(compared * 10 > all * 9, "{name}: {compared} of {all}");
     }
+}
+
+/// A record up to its parameter sets.
+fn fields(data: &[u8]) -> Vec<u8> {
+    configuration_record(data).unwrap()[..22].to_vec()
 }
 
 /// A unit with its start code and `emulation_prevention_three_byte`s.
@@ -390,8 +434,8 @@ proptest! {
         let within = header(FixedRate::WithinSequence);
         prop_assume!(valid.get());
 
+        prop_assert!(has_general_picture_rate(&general) || general == within);
         prop_assert!(matches_oracle(&within));
-        let fields = |data| configuration_record(data).unwrap()[..22].to_vec();
         prop_assert_eq!(fields(&general), fields(&within));
         let want = if segmentation > 4096 { 0 } else { segmentation as u16 & 0xfff };
         prop_assert_eq!(&fields(&general)[13..15], &(0xf000 | want).to_be_bytes());

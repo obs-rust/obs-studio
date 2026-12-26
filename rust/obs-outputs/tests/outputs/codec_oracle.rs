@@ -7,6 +7,10 @@
 //! - HEVC: where the C reads past the 64 zeros behind its copy of a unit, or
 //!   shifts by a width out of range (`Refusal::Undefined`), the Rust refuses
 //!   the unit. This needs a cut or broken parameter set.
+//! - HEVC: the C reads the HRD parameters behind a `fixed_pic_rate_general_flag`
+//!   one field off, and then `min_spatial_segmentation_idc` (#7863). The Rust
+//!   reads them as H.265 E.3.2 says. `hevc_parity` compares such data with the
+//!   C's result for the same fields behind the other flag, which it reads right.
 //! - HEVC: empty data stops the C in `bmalloc(0)`; the Rust returns an empty
 //!   header.
 //! - AV1: the C never returns from a sequence header that ends inside
@@ -20,7 +24,7 @@
 
 use super::collect::{collect_av1_header, collect_av1_packet, collect_hevc_header};
 use obs_outputs::ffi::{obs_outputs_av1_header, obs_outputs_av1_packet, obs_outputs_hevc_header};
-use obs_outputs::hevc::{NoRecord, Refusal, configuration_record};
+use obs_outputs::hevc::{NoRecord, Refusal, configuration_record, has_general_picture_rate};
 
 unsafe extern "C" {
     fn oracle_outputs_hevc_header(
@@ -46,9 +50,10 @@ unsafe extern "C" {
     ) -> usize;
 }
 
-/// Compares both sides, unless the C has no defined result or stops.
+/// Compares both sides, unless the C has no defined result, stops, or misreads
+/// the picture rate.
 pub fn hevc_header_matches(data: &[u8]) -> bool {
-    if data.is_empty() {
+    if data.is_empty() || has_general_picture_rate(data) {
         return false;
     }
     if let Err(NoRecord {
@@ -58,10 +63,15 @@ pub fn hevc_header_matches(data: &[u8]) -> bool {
     {
         return false;
     }
+    compare_hevc_header(data);
+    true
+}
+
+/// Compares both sides for data on which the C is known to be well defined.
+pub fn compare_hevc_header(data: &[u8]) {
     let rust = collect_hevc_header(data, obs_outputs_hevc_header);
     let original = collect_hevc_header(data, oracle_outputs_hevc_header);
     assert_eq!(rust, original, "{data:02x?}");
-    true
 }
 
 /// Whether the C's `uvlc()` never ends on a sequence header in `data`. Its
