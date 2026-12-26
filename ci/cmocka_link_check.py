@@ -332,8 +332,33 @@ def step_times(log: Path, since_ns: int) -> list[str]:
     return lines
 
 
+SCRIPTING_TARGETS = ("obs-scripting", "obslua", "obspython")
+SWIG = "swig==4.2.1"  # as cmake/windows/cross-dependencies.cmake; the output of 4.1 needs more than the stable Python ABI
+
+
+def host_swig() -> Path:
+    """SWIG for this host: obs-deps has it as a Windows program only."""
+    package = subprocess.run([
+        *f"uv run --no-project --with {SWIG} python -c".split(),
+        "import pathlib, swig; print(pathlib.Path(swig.__file__).parent)",
+    ], cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
+    return Path(package) / "data/bin/swig"
+
+
+def swig_library(swig: Path) -> Path:
+    return swig.parents[1] / "share/swig" / SWIG.partition("==")[2]
+
+
+def scripting_args(alias: str, wine_only: bool) -> list[str]:
+    """cmake/cross/tier2.cmake adds obs-scripting when it gets a SWIG (#8026). The Wine run has no use for it."""
+    if alias != "win-x64" or wine_only:
+        return []
+    swig = host_swig()
+    return [f"-DSWIG_EXECUTABLE={swig}", f"-DSWIG_DIR={swig_library(swig)}"]
+
+
 def windows_plugin_targets(reply: Path) -> list[str]:
-    """The Windows plugin OBJECT targets the win-x64 cross link must compile.
+    """The Windows plugin OBJECT targets the win-x64 cross link must compile, and obs-scripting with its modules.
 
     `cmake/cross/CMakeLists.txt` defines one OBJECT library per Windows plugin
     unity group; building it compiles the group without linking. The cross
@@ -346,7 +371,7 @@ def windows_plugin_targets(reply: Path) -> list[str]:
         # A unit test with no configured tree has no reply to read.
         return []
     return sorted(t["name"] for t in targets
-                  if t["name"].endswith("-cross") and t["type"] == "OBJECT_LIBRARY")
+                  if (t["name"].endswith("-cross") and t["type"] == "OBJECT_LIBRARY") or t["name"] in SCRIPTING_TARGETS)
 
 
 def build_targets(alias: str, work: Path, jobs: int, env: dict[str, str],
@@ -447,7 +472,8 @@ def _link(alias: str, work: Path, jobs: int, env: dict[str, str],
         wrapper = wrappers / name
         wrapper.write_text(f'#!/bin/sh\nexec soldr {name} "$@"\n')
         wrapper.chmod(0o755)
-    toolchain_args = configure_toolchain_args(alias, work, target)
+    toolchain_args = [*configure_toolchain_args(alias, work, target),
+                      *scripting_args(alias, all_tests and not include_link_checks)]
     query = work / ".cmake/api/v1/query/codemodel-v2"
     query.parent.mkdir(parents=True, exist_ok=True)
     query.touch()

@@ -233,12 +233,16 @@ class BuildTest(unittest.TestCase):
     def test_only_the_windows_link_check_configures_scripting(self):
         """obs-scripting did not compile for Windows after #7996, with green PR checks (#8026)."""
         with mock.patch.object(cmocka_link_check, "host_swig", return_value=Path("/swig/data/bin/swig")), \
-             mock.patch.object(cmocka_link_check, "swig_library", return_value=Path("/swig/data/share/swig/4.1.0")):
-            expected = ["-DSWIG_EXECUTABLE=/swig/data/bin/swig", "-DSWIG_DIR=/swig/data/share/swig/4.1.0"]
+             mock.patch.object(cmocka_link_check, "swig_library", return_value=Path("/swig/data/share/swig/4.2.1")):
+            expected = ["-DSWIG_EXECUTABLE=/swig/data/bin/swig", "-DSWIG_DIR=/swig/data/share/swig/4.2.1"]
             self.assertEqual(cmocka_link_check.scripting_args("win-x64", False), expected)
             for alias, wine_only in (("win-x64", True), ("mac-arm64", False), ("mac-x64", False)):
                 with self.subTest(alias=alias, wine_only=wine_only):
                     self.assertEqual(cmocka_link_check.scripting_args(alias, wine_only), [])
+
+    def test_the_link_check_has_the_swig_of_the_windows_app_build(self):
+        text = (cmocka_link_check.ROOT / "cmake/windows/cross-dependencies.cmake").read_text(encoding="utf-8")
+        self.assertIn("/" + cmocka_link_check.SWIG.replace("==", "-") + "-", text)
 
     def test_alias_link_failures_propagate(self):
         import subprocess
