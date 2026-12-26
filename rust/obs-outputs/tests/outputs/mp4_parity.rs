@@ -8,6 +8,8 @@
 //!   writes no `dOps` box.
 //! - A `timebase_den`, `timescale` or number of channels of 0: the C divides by
 //!   it, the Rust writes 0.
+//! - Times whose scaled value does not fit in 64 bits: `util_mul_div64` wraps on
+//!   most hosts, but its `_udiv128` stops the process on MSVC x64.
 
 use super::mp4::{Description, Item, audio, chapters, video};
 use obs_c_oracle::parity::cases;
@@ -209,6 +211,31 @@ fn fragment_samples() -> impl Strategy<Value = Vec<FragmentSample>> {
     )
 }
 
+/// Keeps every `util_mul_div64` of the C within 64 bits (see the top of the
+/// file). Only the values that would not fit change.
+fn fit_times(item: &mut Item, negative_cts: bool) {
+    let scale = u128::from(item.timescale.max(1000));
+    let limit = u128::from(u64::MAX) * u128::from(item.timebase_den) / scale;
+    if let Ok(limit) = u64::try_from(limit)
+        && item.duration > limit
+    {
+        item.duration %= limit;
+    }
+    if item.kind != 1 {
+        return;
+    }
+    // `tfdt` subtracts the samples of the fragment from the duration.
+    let fragment = item.fragment_samples.iter().map(|s| u64::from(s.duration));
+    item.duration = item.duration.max(fragment.sum());
+    // `elst` scales the first offset, which is not negative without this flag.
+    if !negative_cts {
+        item.first_offset = item.first_offset.abs();
+        if let Some(first) = item.offsets.first_mut() {
+            first.offset = first.offset.abs();
+        }
+    }
+}
+
 fn item() -> impl Strategy<Value = Item> {
     let numbers = (
         1u32..100_000,
@@ -304,6 +331,9 @@ proptest! {
         description.negative_cts = negative_cts;
         description.creation_time = creation_time;
         description.fragments_written = fragments_written;
+        for track in &mut description.tracks {
+            fit_times(track, negative_cts);
+        }
         matches_oracle(&description, moof_start);
     }
 }
