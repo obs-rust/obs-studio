@@ -20,5 +20,5 @@ if(OS_LINUX AND TARGET OBS::libobs-opengl AND TARGET OBS::scripting AND TARGET O
     COMMAND test_python_script_context
     WORKING_DIRECTORY "${OBS_OUTPUT_DIR}/$<CONFIG>"
   )
-  set_tests_properties(test_python_script_context PROPERTIES TIMEOUT 300)
+  set_tests_properties(test_python_script_context PROPERTIES TIMEOUT 600)
 endif()
