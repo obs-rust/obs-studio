@@ -448,7 +448,8 @@ void gs_shader_set_vec2(gs_sparam_t *param, const struct vec2 *val)
 
 void gs_shader_set_vec3(gs_sparam_t *param, const struct vec3 *val)
 {
-	shader_param_set_data(param, val->ptr, sizeof(*val));
+	/* struct vec3 is padded to four floats, a float3 is not */
+	shader_param_set_data(param, val->ptr, sizeof(float) * 3);
 }
 
 void gs_shader_set_vec4(gs_sparam_t *param, const struct vec4 *val)
