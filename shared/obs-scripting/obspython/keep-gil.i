@@ -800,6 +800,16 @@
 %nothread config_get_section;
 %nothread config_get_string;
 
+/* Scripts call these often. Each takes one lock, the source's audio buffer lock or
+ * the lock of the frame statistics. Under those locks libobs only computes, copies
+ * and logs, and never calls back or waits for another thread, so waiting for them
+ * with the GIL cannot deadlock. This assumes that no log handler takes the GIL:
+ * libobs may log under the audio buffer lock, so a native plugin with such a
+ * handler could block there. The getters of scene items are not here:
+ * obs_scene_enum_items() calls the script with the scene's lock held. */
+%nothread obs_get_active_fps;
+%nothread obs_source_get_volume;
+
 /* Reference counts: one atomic operation, no lock and no callback. */
 %nothread obs_canvas_get_ref;
 %nothread obs_canvas_get_weak_canvas;
@@ -884,3 +894,293 @@
 %nothread obs_source_get_proc_handler;
 %nothread obs_source_get_signal_handler;
 %nothread obs_source_get_type_data;
+
+/* Graphics state and draws: a script calls them many times in a frame, while its
+ * thread has the graphics context. They record state or pass a command to the
+ * driver. No libobs lock, except for the log on an error. */
+%nothread gs_begin_frame;
+%nothread gs_begin_scene;
+%nothread gs_blend_function;
+%nothread gs_blend_function_separate;
+%nothread gs_blend_op;
+%nothread gs_blend_state_pop;
+%nothread gs_blend_state_push;
+%nothread gs_clear;
+%nothread gs_copy_texture;
+%nothread gs_copy_texture_region;
+%nothread gs_cubetexture_get_color_format;
+%nothread gs_cubetexture_get_size;
+%nothread gs_debug_marker_begin;
+%nothread gs_debug_marker_begin_format;
+%nothread gs_debug_marker_end;
+%nothread gs_depth_function;
+%nothread gs_draw;
+%nothread gs_draw_cube_backdrop;
+%nothread gs_draw_quadf;
+%nothread gs_draw_sprite;
+%nothread gs_draw_sprite_subregion;
+%nothread gs_effect_loop;
+%nothread gs_effect_update_params;
+%nothread gs_enable_blending;
+%nothread gs_enable_color;
+%nothread gs_enable_depth_test;
+%nothread gs_enable_framebuffer_srgb;
+%nothread gs_enable_stencil_test;
+%nothread gs_enable_stencil_write;
+%nothread gs_end_scene;
+%nothread gs_framebuffer_srgb_enabled;
+%nothread gs_frustum;
+%nothread gs_generalize_format;
+%nothread gs_get_adapter_count;
+%nothread gs_get_color_space;
+%nothread gs_get_cull_mode;
+%nothread gs_get_device_obj;
+%nothread gs_get_device_type;
+%nothread gs_get_format_bpp;
+%nothread gs_get_format_from_space;
+%nothread gs_get_gpu_dmem;
+%nothread gs_get_gpu_smem;
+%nothread gs_get_height;
+%nothread gs_get_linear_srgb;
+%nothread gs_get_pixel_shader;
+%nothread gs_get_render_target;
+%nothread gs_get_size;
+%nothread gs_get_texture_type;
+%nothread gs_get_total_levels;
+%nothread gs_get_vertex_shader;
+%nothread gs_get_viewport;
+%nothread gs_get_width;
+%nothread gs_get_zstencil_target;
+%nothread gs_indexbuffer_get_data;
+%nothread gs_indexbuffer_get_num_indices;
+%nothread gs_indexbuffer_get_type;
+%nothread gs_is_compressed_format;
+%nothread gs_is_monitor_hdr;
+%nothread gs_is_srgb_format;
+%nothread gs_load_default_samplerstate;
+%nothread gs_load_indexbuffer;
+%nothread gs_load_pixelshader;
+%nothread gs_load_samplerstate;
+%nothread gs_load_texture;
+%nothread gs_load_vertexbuffer;
+%nothread gs_load_vertexshader;
+%nothread gs_nv12_available;
+%nothread gs_ortho;
+%nothread gs_p010_available;
+%nothread gs_param_get_num_annotations;
+%nothread gs_perspective;
+%nothread gs_projection_pop;
+%nothread gs_projection_push;
+%nothread gs_render_start;
+%nothread gs_reset_blend_state;
+%nothread gs_reset_viewport;
+%nothread gs_set_2d_mode;
+%nothread gs_set_3d_mode;
+%nothread gs_set_cube_render_target;
+%nothread gs_set_cull_mode;
+%nothread gs_set_linear_srgb;
+%nothread gs_set_render_target;
+%nothread gs_set_render_target_with_color_space;
+%nothread gs_set_scissor_rect;
+%nothread gs_set_viewport;
+%nothread gs_stagesurface_get_color_format;
+%nothread gs_stagesurface_get_height;
+%nothread gs_stagesurface_get_width;
+%nothread gs_stencil_function;
+%nothread gs_stencil_op;
+%nothread gs_technique_begin;
+%nothread gs_technique_begin_pass;
+%nothread gs_technique_begin_pass_by_name;
+%nothread gs_technique_end;
+%nothread gs_technique_end_pass;
+%nothread gs_texrender_end;
+%nothread gs_texrender_get_format;
+%nothread gs_texrender_reset;
+%nothread gs_texture_get_color_format;
+%nothread gs_texture_get_height;
+%nothread gs_texture_get_obj;
+%nothread gs_texture_get_width;
+%nothread gs_texture_is_rect;
+%nothread gs_timer_begin;
+%nothread gs_timer_end;
+%nothread gs_timer_range_begin;
+%nothread gs_timer_range_end;
+%nothread gs_update_color_space;
+%nothread gs_vertexbuffer_get_data;
+%nothread gs_viewport_pop;
+%nothread gs_viewport_push;
+%nothread gs_voltexture_get_color_format;
+%nothread gs_voltexture_get_depth;
+%nothread gs_voltexture_get_height;
+%nothread gs_voltexture_get_width;
+
+/* These can create a texture, which the source profiler counts under a lock of its
+ * own. Nothing calls back under that lock. */
+%nothread gs_texrender_begin;
+%nothread gs_texrender_begin_with_color_space;
+
+/* This unlocks the graphics and lets the driver release its context. It never
+ * waits for a lock. */
+%nothread obs_leave_graphics;
+
+/* Memory that libobs allocates or frees. No lock and no callback. */
+%nothread base_get_alignment;
+%nothread bfree;
+%nothread bmalloc;
+%nothread bmemdup;
+%nothread bnum_allocs;
+%nothread bzalloc;
+%nothread gs_texrender_create;
+%nothread gs_vbdata_create;
+%nothread gs_vbdata_destroy;
+
+/* These read or count fields and tables of libobs, some of them atomically. No
+ * lock, no callback and no file, except for the log on a wrong argument, and the
+ * lock around the clock's frequency in os_gettime_ns() on Windows. */
+%nothread obs_canvas_get_flags;
+%nothread obs_canvas_get_video_info;
+%nothread obs_canvas_has_video;
+%nothread obs_canvas_removed;
+%nothread obs_display_enabled;
+%nothread obs_encoder_active;
+%nothread obs_encoder_get_caps;
+%nothread obs_encoder_get_encoded_frames;
+%nothread obs_encoder_get_frame_rate_divisor;
+%nothread obs_encoder_get_frame_size;
+%nothread obs_encoder_get_height;
+%nothread obs_encoder_get_mixer_index;
+%nothread obs_encoder_get_pause_offset;
+%nothread obs_encoder_get_preferred_color_space;
+%nothread obs_encoder_get_preferred_range;
+%nothread obs_encoder_get_preferred_video_format;
+%nothread obs_encoder_get_roi_increment;
+%nothread obs_encoder_get_sample_rate;
+%nothread obs_encoder_get_scale_type;
+%nothread obs_encoder_get_type;
+%nothread obs_encoder_get_width;
+%nothread obs_encoder_gpu_scaling_enabled;
+%nothread obs_encoder_has_roi;
+%nothread obs_encoder_paused;
+%nothread obs_encoder_scaling_enabled;
+%nothread obs_enum_encoder_types;
+%nothread obs_enum_filter_types;
+%nothread obs_enum_input_types;
+%nothread obs_enum_input_types2;
+%nothread obs_enum_output_protocols;
+%nothread obs_enum_output_types;
+%nothread obs_enum_service_types;
+%nothread obs_enum_source_types;
+%nothread obs_enum_transition_types;
+%nothread obs_get_audio_info;
+%nothread obs_get_audio_info2;
+%nothread obs_get_audio_monitoring_device;
+%nothread obs_get_cmdline_args;
+%nothread obs_get_encoder_caps;
+%nothread obs_get_encoder_type;
+%nothread obs_get_frame_interval_ns;
+%nothread obs_get_module_allow_disable;
+%nothread obs_get_output_flags;
+%nothread obs_get_source_output_flags;
+%nothread obs_get_version;
+%nothread obs_get_video_hdr_nominal_peak_level;
+%nothread obs_get_video_info;
+%nothread obs_get_video_sdr_white_level;
+%nothread obs_hotkey_binding_get_hotkey_id;
+%nothread obs_hotkey_binding_get_key_combination;
+%nothread obs_hotkey_get_id;
+%nothread obs_hotkey_get_pair_partner_id;
+%nothread obs_hotkey_get_registerer_type;
+%nothread obs_initialized;
+%nothread obs_is_output_protocol_registered;
+%nothread obs_is_source_configurable;
+%nothread obs_key_combination_is_empty;
+%nothread obs_nv12_tex_active;
+%nothread obs_obj_get_type;
+%nothread obs_obj_invalid;
+%nothread obs_obj_is_private;
+%nothread obs_output_active;
+%nothread obs_output_can_pause;
+%nothread obs_output_get_delay;
+%nothread obs_output_get_flags;
+%nothread obs_output_get_height;
+%nothread obs_output_get_height2;
+%nothread obs_output_get_mixer;
+%nothread obs_output_get_mixers;
+%nothread obs_output_get_total_frames;
+%nothread obs_output_get_width;
+%nothread obs_output_get_width2;
+%nothread obs_output_paused;
+%nothread obs_p010_tex_active;
+%nothread obs_scene_is_group;
+%nothread obs_sceneitem_get_blending_method;
+%nothread obs_sceneitem_get_blending_mode;
+%nothread obs_sceneitem_get_id;
+%nothread obs_sceneitem_get_scale_filter;
+%nothread obs_sceneitem_get_transition_duration;
+%nothread obs_sceneitem_is_group;
+%nothread obs_sceneitem_locked;
+%nothread obs_sceneitem_selected;
+%nothread obs_sceneitem_visible;
+%nothread obs_source_active;
+%nothread obs_source_async_compensation;
+%nothread obs_source_async_decoupled;
+%nothread obs_source_async_unbuffered;
+%nothread obs_source_audio_active;
+%nothread obs_source_audio_pending;
+%nothread obs_source_configurable;
+%nothread obs_source_enabled;
+%nothread obs_source_filter_count;
+%nothread obs_source_get_audio_mixers;
+%nothread obs_source_get_deinterlace_field_order;
+%nothread obs_source_get_deinterlace_mode;
+%nothread obs_source_get_flags;
+%nothread obs_source_get_icon_type;
+%nothread obs_source_get_last_obs_version;
+%nothread obs_source_get_monitoring_enabled;
+%nothread obs_source_get_output_flags;
+%nothread obs_source_get_speaker_layout;
+%nothread obs_source_get_texcoords_centered;
+%nothread obs_source_get_type;
+%nothread obs_source_is_group;
+%nothread obs_source_is_hidden;
+%nothread obs_source_is_scene;
+%nothread obs_source_muted;
+%nothread obs_source_removed;
+%nothread obs_source_showing;
+%nothread obs_source_type_is_group;
+%nothread obs_source_type_is_scene;
+%nothread obs_transition_fixed;
+%nothread obs_transition_get_alignment;
+%nothread obs_transition_get_scale_type;
+%nothread obs_transition_get_size;
+%nothread obs_transition_is_active;
+%nothread obs_weak_encoder_references_encoder;
+%nothread obs_weak_object_expired;
+%nothread obs_weak_object_references_object;
+%nothread obs_weak_output_references_output;
+%nothread obs_weak_service_references_service;
+%nothread obs_weak_source_expired;
+%nothread obs_weak_source_references_source;
+%nothread os_gettime_ns;
+
+/* These only store a field or a flag. No lock, no callback and no signal. */
+%nothread obs_display_set_background_color;
+%nothread obs_display_set_enabled;
+%nothread obs_sceneitem_set_blending_method;
+%nothread obs_sceneitem_set_blending_mode;
+%nothread obs_sceneitem_set_scale_filter;
+%nothread obs_sceneitem_set_transition_duration;
+%nothread obs_source_set_async_compensation;
+%nothread obs_source_set_async_rotation;
+%nothread obs_source_set_async_unbuffered;
+%nothread obs_source_set_default_flags;
+%nothread obs_source_set_hidden;
+
+/* Reference counts of weak references and scene items: one atomic operation. */
+%nothread obs_sceneitem_addref;
+%nothread obs_weak_canvas_addref;
+%nothread obs_weak_encoder_addref;
+%nothread obs_weak_object_addref;
+%nothread obs_weak_output_addref;
+%nothread obs_weak_service_addref;
+%nothread obs_weak_source_addref;

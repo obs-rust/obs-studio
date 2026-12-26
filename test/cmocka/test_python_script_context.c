@@ -1588,6 +1588,24 @@ static const struct counted_calls counted_calls[] = {
 	 "obs.obs_leave_graphics(); obs.obs_leave_graphics()", 0},
 	{"obs_enter_graphics after leaving", "obs.obs_enter_graphics(); obs.obs_leave_graphics()",
 	 "obs.obs_enter_graphics()", "obs.obs_leave_graphics()", 1},
+	{"a draw callback", "obs.obs_enter_graphics()",
+	 "obs.obs_enter_graphics(); render = draw(); obs.obs_leave_graphics()",
+	 "obs.gs_texrender_destroy(render); obs.obs_leave_graphics()", 0},
+	{"a draw outside a callback", "pass", "obs.obs_enter_graphics(); render = draw(); obs.obs_leave_graphics()",
+	 "obs.obs_enter_graphics(); obs.gs_texrender_destroy(render); obs.obs_leave_graphics()", 1},
+	{"calls that never wait", "pass",
+	 "assert not any(obs.obs_source_active(source) or obs.obs_source_get_name(source) != 'counted' or "
+	 "obs.obs_source_get_type(source) or obs.os_gettime_ns() == 0 for _ in range(30))",
+	 "pass", 0},
+	{"getters under a lock that nothing calls back under", "pass",
+	 "obs.obs_source_get_volume(source); obs.obs_get_active_fps()", "pass", 0},
+	{"a getter under the scene's lock",
+	 "scene = obs.obs_scene_create('scene'); item = obs.obs_scene_add(scene, source); pos = obs.vec2()",
+	 "obs.obs_sceneitem_get_pos(item, pos)", "obs.obs_scene_release(scene)", 1},
+	{"a getter under the lock that a rename logs under", "pass", "canvas = obs.obs_source_get_canvas(source)",
+	 "obs.obs_canvas_release(canvas)", 1},
+	{"calls that can wait", "pass",
+	 "obs.obs_source_set_volume(source, 0.5); obs.obs_source_set_muted(source, True)", "pass", 2},
 };
 
 static const char *counted_text = "import obspython as obs\n"
