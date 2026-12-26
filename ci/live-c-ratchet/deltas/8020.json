@@ -1,0 +1,11 @@
+{
+  "reason": "the UUID reset keeps the old string until its source is freed",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 3
+      }
+    }
+  }
+}

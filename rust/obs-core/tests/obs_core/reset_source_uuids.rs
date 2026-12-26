@@ -5,9 +5,9 @@
 //! input, a private input, a scene, an input and a private scene, in creation
 //! order).
 //!
-//! Plus what the C test cannot see: the exact order of every call (each free,
-//! then the generation, then the change in the registry, the mutex held
-//! throughout), and a free of each old uuid exactly once.
+//! Plus what the C test cannot see: the exact order of every call (each old
+//! uuid retired, then the generation, then the change in the registry, the mutex held
+//! throughout), and each old uuid retired exactly once.
 use obs_core::context_registry::{Place, Registry};
 use obs_core::reset_source_uuids::{Uuids, reset_source_uuids};
 use obs_core::source_walk::Listed;
@@ -16,13 +16,13 @@ use obs_core::source_walk::Listed;
 enum Event {
     Lock,
     Unlock,
-    Free(usize),
+    Retire(usize),
     Generate(usize),
     List(usize),
     /// A step other than the lock taken without the mutex held.
     Unlocked,
-    /// A free of an already freed uuid.
-    DoubleFree(usize),
+    /// An already retired uuid retired again.
+    RetireTwice(usize),
 }
 
 /// The C test's populate(), in creation order.
@@ -42,7 +42,7 @@ struct Host {
     depth: u32,
     generated: u64,
     events: Vec<Event>,
-    freed: Vec<String>,
+    retired: Vec<String>,
 }
 
 impl Host {
@@ -54,7 +54,7 @@ impl Host {
             depth: 0,
             generated: 0,
             events: Vec::new(),
-            freed: Vec::new(),
+            retired: Vec::new(),
         };
         for i in 0..names.len() {
             let uuid = host.fresh();
@@ -138,12 +138,12 @@ impl Listed for Host {
 }
 
 impl Uuids for Host {
-    fn free_uuid(&mut self, entry: usize) {
+    fn retire_uuid(&mut self, entry: usize) {
         self.check_locked();
-        self.events.push(Event::Free(entry));
+        self.events.push(Event::Retire(entry));
         match self.uuids[entry].take() {
-            Some(old) => self.freed.push(old),
-            None => self.events.push(Event::DoubleFree(entry)),
+            Some(old) => self.retired.push(old),
+            None => self.events.push(Event::RetireTwice(entry)),
         }
     }
     fn new_uuid(&mut self, entry: usize) {
@@ -190,8 +190,8 @@ fn every_source_gets_a_new_unique_uuid() {
     host.reset();
 
     assert_all_new_and_unique(&host, &old);
-    // Each old uuid freed exactly once.
-    assert_eq!(host.freed, old);
+    // Each old uuid retired exactly once.
+    assert_eq!(host.retired, old);
 }
 
 #[test]
@@ -255,7 +255,7 @@ fn second_reset_changes_uuids_again() {
     assert_eq!(host.walk(), (0..NAMES.len()).collect::<Vec<_>>());
 }
 
-/// The original's order: per source, the free, the generation and then the
+/// The original's order: per source, the old uuid, the generation and then the
 /// change of what finds it, all under one hold of the mutex.
 #[test]
 fn every_call_in_the_original_order() {
@@ -265,7 +265,7 @@ fn every_call_in_the_original_order() {
 
     let mut expected = vec![Event::Lock];
     for e in 0..3 {
-        expected.extend([Event::Free(e), Event::Generate(e), Event::List(e)]);
+        expected.extend([Event::Retire(e), Event::Generate(e), Event::List(e)]);
     }
     expected.push(Event::Unlock);
     assert_eq!(host.events, expected);

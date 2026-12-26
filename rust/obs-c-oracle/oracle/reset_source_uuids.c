@@ -26,7 +26,9 @@
  *
  * Excluded: an uninitialized core and another thread's table change,
  * outside the original's contract; the real table stays unchanged Tier 2
- * (test_reset_source_uuids). No intentional differences. */
+ * (test_reset_source_uuids). One intentional difference (#8020): a candidate
+ * retires an old uuid to the source's rename_cache, where the original frees it.
+ * Both are recorded as 'f', and 'K' marks a cache that is not the old uuids. */
 /* The MSVC UCRT headers define snprintf and friends inline in every object
  * that includes them, which lets a COFF link pull this member into an
  * unrelated test; keep them declarations only. */
@@ -56,6 +58,7 @@ struct ru_fixture {
 	struct obs_source sources[RU_POOL];
 	bool listed[RU_POOL];
 	bool registry;
+	size_t c_resets;
 	/* Each listed entry's uuid before the run. */
 	char before[RU_POOL][RU_UUID];
 	/* No 'T'. */
@@ -104,10 +107,28 @@ static void ru_check_locked(void)
 		ru_event('X');
 }
 
-/* 'L'; 'R' marks another mutex. */
+/* The listed source of a rename_cache_mutex, or RU_POOL. */
+static size_t ru_cache_of(const pthread_mutex_t *mutex)
+{
+	struct ru_fixture *f = ru_current;
+	size_t i = 0;
+	while (i < RU_POOL && !(f->listed[i] && mutex == &f->sources[i].context.rename_cache_mutex))
+		i++;
+	return i;
+}
+
+/* 'L'; 'f' and the source for its rename_cache_mutex: only the retirement of an
+ * uuid takes it; 'R' marks another mutex. */
 static int ru_lock(pthread_mutex_t *mutex)
 {
 	struct ru_fixture *f = ru_current;
+	size_t i = ru_cache_of(mutex);
+	if (i < RU_POOL) {
+		ru_check_locked();
+		ru_event('f');
+		ru_event(ru_name(i));
+		return 0;
+	}
 	if (mutex != &f->core.data.sources_mutex) {
 		ru_event('R');
 		return 0;
@@ -121,6 +142,8 @@ static int ru_lock(pthread_mutex_t *mutex)
 static int ru_unlock(pthread_mutex_t *mutex)
 {
 	struct ru_fixture *f = ru_current;
+	if (ru_cache_of(mutex) < RU_POOL)
+		return 0;
 	if (mutex != &f->core.data.sources_mutex || !f->depth) {
 		ru_event('R');
 		return 0;
@@ -310,8 +333,13 @@ static void ru_disarm(struct ru_fixture *f)
 	HASH_CLEAR(hh_uuid, core);
 	*ru_table(f) = NULL;
 	for (size_t i = 0; i < RU_POOL; i++) {
-		if (f->listed[i])
-			bfree((void *)(uintptr_t)f->sources[i].context.uuid);
+		if (!f->listed[i])
+			continue;
+		struct obs_context_data *ctx = &f->sources[i].context;
+		bfree((void *)(uintptr_t)ctx->uuid);
+		for (size_t k = 0; k < ctx->rename_cache.num; k++)
+			bfree(ctx->rename_cache.array[k]);
+		da_free(ctx->rename_cache);
 	}
 	ru_current = NULL;
 }
@@ -344,7 +372,10 @@ static void ru_summary_registry(struct ru_fixture *f)
 	for (size_t i = 0; i < RU_POOL; i++) {
 		if (!f->listed[i])
 			continue;
-		const char *uuid = f->sources[i].context.uuid;
+		const struct obs_context_data *source = &f->sources[i].context;
+		if (source->rename_cache.num != f->c_resets || strcmp(source->rename_cache.array[0], f->before[i]) != 0)
+			ru_event('K');
+		const char *uuid = source->uuid;
 		ru_event(uuid && ops->find(false, uuid) == &f->sources[i].context ? 'y' : 'n');
 		ru_event(ops->find(false, f->before[i]) ? 'n' : 'o');
 	}
@@ -355,6 +386,7 @@ static void ru_run(ru_fn fn, const struct oracle_ru_case *c, struct ru_fixture *
 	ru_arm(f, c);
 	f->quiet = quiet;
 	f->registry = fn != oracle_obs_reset_source_uuids;
+	f->c_resets = c->resets;
 	if (f->registry) {
 		oracle_source_registry_use(&f->core);
 		oracle_source_registry_sync();
@@ -447,7 +479,9 @@ bool oracle_reset_source_uuids_adapters(void)
 	obs_reset_source_uuids_lock();
 	ok = ok && f->depth == 1;
 	HASH_DELETE(hh_uuid, *ru_table(f), s);
-	obs_reset_source_uuids_free_uuid(s);
+	const char *old = s->uuid;
+	obs_reset_source_uuids_retire_uuid(s);
+	ok = ok && s->rename_cache.num == 1 && s->rename_cache.array[0] == old;
 	ok = ok && obs_reset_source_uuids_new_uuid(s) == s->uuid;
 	ok = ok && strcmp(s->uuid, "bbbbbbbb-0000-4000-8000-000000000001") == 0;
 	HASH_ADD_UUID(*ru_table(f), uuid, s);

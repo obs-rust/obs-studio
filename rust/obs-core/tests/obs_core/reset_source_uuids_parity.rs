@@ -13,8 +13,10 @@
 //! The shim finds the sources in the registry (#7702), and its final table is
 //! the registry; the probe leaves out the frees of the hash tables' own blocks.
 //! Excluded: an uninitialized core and another thread's table change,
-//! outside the original's contract. No intentional differences. Mutants
-//! show the probe catches each broken step.
+//! outside the original's contract. One intentional difference (#8020): the shim
+//! keeps an old uuid until its source is freed, where the original frees it. The
+//! two are recorded as the same step, and the oracle checks the kept strings.
+//! Mutants show the probe catches each broken step.
 use super::source_registry_ops;
 use core::ffi::{CStr, c_char, c_void};
 use obs_core::context_registry::Place;
@@ -128,7 +130,7 @@ fn characterized_edges() {
 unsafe extern "C" {
     fn obs_reset_source_uuids_lock();
     fn obs_reset_source_uuids_unlock();
-    fn obs_reset_source_uuids_free_uuid(ctx: *mut c_void);
+    fn obs_reset_source_uuids_retire_uuid(ctx: *mut c_void);
     fn obs_reset_source_uuids_new_uuid(ctx: *mut c_void) -> *const c_char;
 }
 
@@ -157,7 +159,7 @@ unsafe fn walk(mutant: Mutant) {
         }
         let mut entry = source_registry_ops::at(Place::default());
         while let Some((place, ctx)) = entry {
-            obs_reset_source_uuids_free_uuid(ctx);
+            obs_reset_source_uuids_retire_uuid(ctx);
             let uuid = obs_reset_source_uuids_new_uuid(ctx);
             if mutant != Mutant::OldUuidListed {
                 source_registry_ops::list_uuid(ctx, uuid);
