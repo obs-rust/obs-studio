@@ -18,7 +18,9 @@
 //! Excluded: an uninitialized core, a dead canvas or listed entry, a NULL
 //! callback and a table change from another thread, outside the original's
 //! contract. The core's sources are in the registry for the shims (#7702).
-//! One intentional difference, not probed: `obs_enum_sources()` goes on after
+//! Two intentional differences. `obs_enum_sources()` calls back and releases
+//! without the lock (#8020): [`unlocked`] rewrites only the original's trace
+//! that way. And one that is not probed: `obs_enum_sources()` goes on after
 //! a callback that destroyed the source, where the original reads the next
 //! link from the freed source (`source_walk.rs`, and Tier 2
 //! `test_source_registry_threads`). Mutants show the probe catches each broken
@@ -79,6 +81,12 @@ struct Case {
 unsafe extern "C" {
     fn oracle_enum_sources_probe(candidates: *const Candidates, case: *const Case) -> u32;
     fn oracle_enum_sources_original(case: *const Case, trace: *mut c_char, size: usize) -> bool;
+    fn oracle_enum_sources_candidate(
+        candidates: *const Candidates,
+        case: *const Case,
+        trace: *mut c_char,
+        size: usize,
+    ) -> bool;
     fn oracle_enum_sources_adapters() -> bool;
 }
 
@@ -119,7 +127,59 @@ fn probe_with(candidates: &Candidates, flags: &[u8], walk: u8, actions: Actions)
     let case = case(flags, walk, actions);
     // SAFETY: the oracle owns the fixture core every adapter reaches; the
     // flags outlive the call.
-    unsafe { oracle_enum_sources_probe(candidates, &case) }
+    let diff = unsafe { oracle_enum_sources_probe(candidates, &case) };
+    if walk != SOURCES {
+        return diff;
+    }
+    let expected = unlocked(&original(flags, walk, actions), actions.stop_after);
+    let same = read_trace(|trace, size| {
+        // SAFETY: as above; the buffer is writable for its size.
+        unsafe { oracle_enum_sources_candidate(candidates, &case, trace, size) }
+    })
+    .is_some_and(|trace| trace == expected);
+    (diff & !TRACES) | if same { 0 } else { TRACES }
+}
+
+/// The probe's bit for traces that differ.
+const TRACES: u32 = 1;
+
+/// The original's trace of `obs_enum_sources()` with the lock released before
+/// each source's checks, callback and release, and taken again for the next
+/// source, unless the callback ended the walk.
+fn unlocked(original: &str, stop_after: u8) -> String {
+    let steps = original.strip_suffix("Us").unwrap();
+    let mut out = String::new();
+    let mut visits = 0;
+    let mut at = 0;
+    while at < steps.len() {
+        let len = match steps.as_bytes()[at] {
+            b'g' | b'c' => 3,
+            b'r' | b'L' => 2,
+            _ => 1,
+        };
+        let step = &steps[at..at + len];
+        at += len;
+        out += step;
+        if step.starts_with('g') && step.ends_with('+') {
+            out += "Us";
+        }
+        visits += usize::from(step.starts_with('c'));
+        if step.starts_with('r') {
+            if visits > usize::from(stop_after) {
+                return out;
+            }
+            out += "Ls";
+        }
+    }
+    out + "Us"
+}
+
+fn read_trace(run: impl FnOnce(*mut c_char, usize) -> bool) -> Option<String> {
+    let mut trace = [0 as c_char; 1024];
+    let released = run(trace.as_mut_ptr(), trace.len());
+    // SAFETY: NUL-terminated by the oracle, or still all zero.
+    let trace = unsafe { CStr::from_ptr(trace.as_ptr()) };
+    released.then(|| trace.to_str().unwrap().to_owned())
 }
 
 fn probe(flags: &[u8], walk: u8, actions: Actions) -> u32 {
@@ -129,16 +189,12 @@ fn probe(flags: &[u8], walk: u8, actions: Actions) -> u32 {
 /// The original's trace.
 fn original(flags: &[u8], walk: u8, actions: Actions) -> String {
     let case = case(flags, walk, actions);
-    let mut trace = [0 as c_char; 1024];
-    // SAFETY: the buffer is writable for its size; the oracle writes
-    // NUL-terminated text.
-    let released = unsafe { oracle_enum_sources_original(&case, trace.as_mut_ptr(), trace.len()) };
-    assert!(released, "the original left a mutex held");
-    // SAFETY: NUL-terminated by the oracle.
-    unsafe { CStr::from_ptr(trace.as_ptr()) }
-        .to_str()
-        .unwrap()
-        .to_owned()
+    read_trace(|trace, size| {
+        // SAFETY: the buffer is writable for its size; the oracle writes
+        // NUL-terminated text.
+        unsafe { oracle_enum_sources_original(&case, trace, size) }
+    })
+    .expect("the original left a mutex held")
 }
 
 /// The C test's populate(): IN_A, PRIV_IN, SCENE, FILTER, GROUP, IN_B,
@@ -179,6 +235,20 @@ fn original_c_is_the_characterized_walk() {
     assert_eq!(
         original(&[SCENE, 0, GROUP], SCENES, stop(0)),
         "L1gc+cc2rcU1"
+    );
+}
+
+#[test]
+fn the_expected_trace_leaves_the_lock_for_each_callback() {
+    let rewrite =
+        |actions: Actions| unlocked(&original(&POPULATED, SOURCES, actions), actions.stop_after);
+    assert_eq!(
+        rewrite(NONE),
+        "Lsga+Usca2raLsgb+UsrbLsgc+UsrcLsgd+UsrdLsge+Usce2reLsgf+Uscf2rfLsgg+UsrgLsgh+UsrhLsUs"
+    );
+    assert_eq!(
+        rewrite(stop(1)),
+        "Lsga+Usca2raLsgb+UsrbLsgc+UsrcLsgd+UsrdLsge+Usce2re"
     );
 }
 

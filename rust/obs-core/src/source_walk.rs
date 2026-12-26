@@ -71,6 +71,35 @@ pub trait Sources: Listed {
     fn strong(&mut self, source: Self::Source) -> Option<Self::Strong>;
 }
 
+/// The oldest source at `from` or after it that has a reference left, with one
+/// more, and the place to go on from. The mutex is held only inside.
+///
+/// Stub (#8020).
+pub fn next_alive<S: Sources>(
+    sources: &mut S,
+    from: Place,
+) -> Option<(Place, S::Source, S::Strong)> {
+    let _ = (sources, from);
+    None
+}
+
+/// Visit every source that still has a reference, without the mutex, until
+/// `visit` answers false.
+pub fn each_unlocked<S: Sources>(
+    sources: &mut S,
+    mut visit: impl FnMut(&mut S, S::Source) -> bool,
+) {
+    let mut from = Place::default();
+    while let Some((next, source, strong)) = next_alive(sources, from) {
+        let goes_on = visit(sources, source);
+        drop(strong);
+        if !goes_on {
+            break;
+        }
+        from = next;
+    }
+}
+
 /// Visit every source until `visit` answers false.
 pub fn each<S: Listed>(sources: &mut S, mut visit: impl FnMut(&mut S, S::Source) -> bool) {
     sources.lock();

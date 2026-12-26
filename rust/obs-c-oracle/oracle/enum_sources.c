@@ -26,7 +26,10 @@
  * callback (the Rust shims walk nothing for one; the original asserts it or
  * calls it) and a table change from another thread, outside the original's
  * contract; the real tables stay unchanged Tier 2 (test_enum_sources,
- * test_enum_scenes). One intentional difference (#7702), not probed: in
+ * test_enum_scenes). One intentional difference is in the traces (#8020):
+ * obs_enum_sources() calls back and releases without the lock in Rust, and
+ * enum_sources_parity.rs rewrites the original's trace that way. Another one
+ * (#7702) is not probed: in
  * obs_enum_sources() the original reads the next link of a source after the
  * callback may have destroyed it, which ends the walk or reads freed memory
  * when the link is gone. The registry goes on from its place. So the unlink of
@@ -221,6 +224,18 @@ static void es_check_locked(void)
 		es_event('X');
 }
 
+/* The callback and the release after it: under the lock in the original.
+ * obs_enum_sources() runs them without it in Rust (#8020), and 'X' marks one
+ * that holds it. */
+static void es_check_callback(void)
+{
+	const struct es_fixture *f = es_current;
+	if (!f->registry || f->c->walk != ES_SOURCES)
+		es_check_locked();
+	else if (es_walk_depth())
+		es_event('X');
+}
+
 static char es_source_name(size_t index)
 {
 	return (char)('a' + (int)index);
@@ -251,7 +266,7 @@ static obs_source_t *es_get_ref(obs_source_t *source)
 static void es_release(obs_source_t *source)
 {
 	size_t i = es_source_index(source);
-	es_check_locked();
+	es_check_callback();
 	if (i == ES_POOL) {
 		es_event('?');
 		return;
@@ -374,7 +389,7 @@ static bool es_visit(void *param, void *object)
 	struct es_fixture *f = es_current;
 	struct es_state *s = &f->state;
 	const struct oracle_es_case *c = f->c;
-	es_check_locked();
+	es_check_callback();
 	if (param != &f->params[0])
 		es_event('P');
 
@@ -583,6 +598,24 @@ bool oracle_enum_sources_original(const struct oracle_es_case *c, char *trace, s
 	if (!f)
 		return false;
 	es_run(&es_originals, c, f);
+	es_copy(trace, trace_size, f->trace);
+	bool released = es_released(&f->state);
+	free(f);
+	return released;
+}
+
+/* A candidate's trace, as oracle_enum_sources_original(). */
+bool oracle_enum_sources_candidate(const struct oracle_es_candidates *candidates, const struct oracle_es_case *c,
+				   char *trace, size_t trace_size);
+bool oracle_enum_sources_candidate(const struct oracle_es_candidates *candidates, const struct oracle_es_case *c,
+				   char *trace, size_t trace_size)
+{
+	if (!es_valid(c))
+		return false;
+	struct es_fixture *f = malloc(sizeof(*f));
+	if (!f)
+		return false;
+	es_run(candidates, c, f);
 	es_copy(trace, trace_size, f->trace);
 	bool released = es_released(&f->state);
 	free(f);
