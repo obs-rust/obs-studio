@@ -6,7 +6,7 @@
 #pragma once
 
 /* outputs-mp4-c-reference.c */
-#include "plugins/obs-outputs/mp4-mux-internal.h"
+#include "rust/obs-c-oracle/legacy/obs-outputs-mp4-mux-internal.h"
 #include "plugins/obs-outputs/outputs-mux.h"
 
 #include <obs.h>
@@ -16,3 +16,7 @@
 #include <assert.h>
 #include <stdarg.h>
 #include <string.h>
+
+/* outputs-mp4-queues-c-reference.c */
+#include <util/deque.h>
+#include <util/util_uint64.h>
