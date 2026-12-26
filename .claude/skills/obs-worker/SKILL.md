@@ -308,9 +308,10 @@ the normal early-PR workflow.
 The description names the RED commit and how it fails, then the GREEN
 result. Use `Fixes #N` only when the PR completes the issue, `Refs #N`
 otherwise. A user-visible change (behavior, a setting, UI, log output, a
-protocol field, a platform, a fix a user can notice) adds or updates its
-line in [docs/features.md](../../../docs/features.md) in the same PR
-(coordination.md section 4). A PR that adds or changes Rust tests has a
+protocol field, a platform, a fix a user can notice) adds a file
+`docs/features.d/<issue>.md`, or updates its feature's entry, in the same PR
+([how](../../../docs/features.md#how-to-add-an-entry),
+coordination.md section 4). A PR that adds or changes Rust tests has a
 **Test cost** line with the numbers of §5, for example "new tests: longest
 0.7 s, peak RSS 18 MB over 25 runs, no own threads" (#2888). Check `git diff origin/master --stat` for an accidental
 `plugins/obs-websocket` pointer change.

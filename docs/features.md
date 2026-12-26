@@ -2,7 +2,9 @@
 
 Everything OBS-Studio-Rust does differently from upstream OBS Studio, for a
 user: new features, changed behavior, and fixed upstream bugs. A pull
-request announces a change once; this file keeps the list (#1250).
+request announces a change once (#1250). Entries added since 2026-12-25 are
+files in [features.d/](features.d) (#7825); this file keeps the older ones.
+`uv run ci/features_ledger.py --print` prints the whole ledger, by area.
 
 It covers every pull request merged up to 2026-10-17 (#1250): 698 merged
 pull requests were sorted, and CI, test, build, port and refactoring work
@@ -10,35 +12,40 @@ was left out.
 
 ## How to add an entry
 
-A pull request with a user-visible change adds its line here, in the same
-pull request ([coordination.md](rust-port/coordination.md), section 4).
+A pull request with a user-visible change adds a file, `docs/features.d/<issue>.md`,
+in the same pull request ([coordination.md](rust-port/coordination.md), section 4).
 User-visible means: new or changed behavior, a setting, UI, log output, a
 protocol field, a supported platform or package, or a fix for a bug a user
 can notice. CI, tests, ports with no change in behavior and refactors do
 not get a line.
 
-- Put the line in the area that fits, or add an area.
-- One line per feature, not per pull request. A follow-up pull request adds
-  its link to the existing line, and updates the text if the behavior
-  changed.
+- One file per entry, so that two pull requests never add a line at the same
+  place. Name it after the issue, or the pull request if there is no issue:
+  `7825.md`, and `7825-<word>.md` for a second entry.
+- Do not add an entry to this file. `./lint` (`ci/features_ledger.py`) warns
+  about one through 2027-01-02 (UTC) and fails from 2027-01-03 on.
+- The first line names the area: a heading of this file, with its section.
+- One entry per feature, not per pull request. A follow-up pull request adds
+  its link to the existing entry, here or in its file, and updates the text if
+  the behavior changed.
 - Write what changes for the user, not how the code works.
 - Format:
 
   ```markdown
-  - **Short name.** What changes for the user. *Platforms*, merge date.
-    Issue [#N](https://github.com/obs-rust/obs-studio/issues/N), PRs
-    [#N](https://github.com/obs-rust/obs-studio/pull/N).
+  # Features / Audio
+
+  - **Short name.** What changes for the user. *All*. Issue
+    [#1234](https://github.com/obs-rust/obs-studio/issues/1234).
   ```
 
-  *Platforms* is `All`, or a list of `Linux`, `Windows` and `macOS`. The
-  merge date is the date of the first pull request that shipped the
-  feature (`YYYY-MM-DD`, UTC).
-- A fixed upstream bug goes in [Fixed upstream bugs](#fixed-upstream-bugs),
-  in its area and in merge order. It has no bold name: the line starts with
+  The platforms are `*All*`, or a list of `Linux`, `Windows` and `macOS`.
+  Leave out the merge date: git has it.
+- A fixed upstream bug goes under `# Fixed upstream bugs / <area>`
+  ([areas](#fixed-upstream-bugs)). It has no bold name: the line starts with
   the symptom that is gone, and ends with the upstream issue
   (obsproject/obs-studio#N, obsproject/obs-websocket#N) when there is one.
-- A fix for a bug that the fork itself added goes on the line of the
-  feature it fixes, not on a line of its own.
+- A fix for a bug that the fork itself added goes in the entry of
+  the feature it fixes, not in one of its own.
 
 ## Features
 

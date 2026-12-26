@@ -204,7 +204,7 @@ The org-wide rules, commands and the definition of Ready are in
   The coordinator (obs-coordinator skill, §2) acts for the maintainer and
   also rebases a PR that was ejected from the queue, a stacked PR whose base
   landed, a PR about to go in behind the queue head that touches the same
-  files, and a `docs/features.md` ledger conflict. A rebase changes the head,
+  files, and a ledger conflict in `docs/features.md`. A rebase changes the head,
   so it drops a local-gate stamp and PR CI runs the full Linux suite again.
 - **Submodules move forward only.** PR CI fails when a PR moves a submodule
   pointer (for example `plugins/obs-websocket`) to a commit that does not
@@ -221,10 +221,12 @@ The org-wide rules, commands and the definition of Ready are in
   (its Tier 4 test, or by hand), and the PR shows the observed output. #846
   closed with every test green while the light it added called llvmpipe
   green (#929). Without such a run, use `Refs #N`.
-- **User-visible changes get a ledger line.** A PR that changes what a user
+- **User-visible changes get a ledger entry.** A PR that changes what a user
   sees or can do (behavior, a setting, UI, log output, a protocol field, a
-  platform or package, or a fix for a bug a user can notice) adds or
-  updates its line in [docs/features.md](../features.md) in the same PR.
+  platform or package, or a fix for a bug a user can notice) adds a file
+  `docs/features.d/<issue>.md`, or updates the entry of its feature, in the
+  same PR ([how](../features.md#how-to-add-an-entry)). `./lint` refuses new
+  entries in `docs/features.md` itself from 2027-01-03 on (#7825).
   CI, tests, ports with no change in behavior and refactors do not (#1250).
 - `Fixes #N` only when the PR completes the issue; otherwise `Refs #N`, and
   tick the tracking-issue checkbox when it merges.

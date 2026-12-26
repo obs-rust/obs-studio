@@ -212,7 +212,8 @@ A failing fix comes out as in §1a, and the rest go on without it. Never use
     for the author. Do not take the fix over.
 - **`UNMERGEABLE` in the queue, or `DIRTY`:** usually a `docs/features.md`
   ledger conflict with an entry ahead of it. After that entry lands, rebase,
-  keep both lines, force-push with `--force-with-lease`, and queue the PR
+  move the PR's new entry to `docs/features.d/<issue>.md` (#7825; an edit of
+  an existing entry stays), force-push with `--force-with-lease`, and queue the PR
   again. If the conflict is in code, comment for the author instead.
 - **Behind master with stale failures:** rebase it so CI runs fresh.
 - **Ejected from the queue:** read the failed merge-group log first

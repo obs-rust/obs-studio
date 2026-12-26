@@ -121,7 +121,7 @@ class ClientDylintTest(unittest.TestCase):
             self.enterContext(mock.patch.object(local_gate, name, return_value=[]))
         for name in ("clang_format", "gersemi", "ruff_ratchet", "self_test",
                      "check_test_binary_inventory", "check_feature_sets", "platform_ifdef_ratchet", "live_c_ratchet",
-                     "retired_c_tests", "perf_guard_lint", "knowledge_lint", "cpp_lint", "add_target"):
+                     "retired_c_tests", "features_ledger", "perf_guard_lint", "knowledge_lint", "cpp_lint", "add_target"):
             self.enterContext(mock.patch.object(local_gate, name))
         self.commands = self.enterContext(mock.patch.object(local_gate, "run"))
         self.print = self.enterContext(mock.patch("builtins.print"))

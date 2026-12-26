@@ -159,7 +159,7 @@ We're unifying OBS into one hybrid Rust/C/C++ build, migrating **libobs** module
 
 # Features
 
-What OBS-Studio-Rust improves over upstream OBS Studio — every user-visible change and fixed upstream bug is tracked with PR receipts in the **[features ledger](docs/features.md)** and on **[obs-rust.com/#changes](https://obs-rust.com/#changes)**:
+What OBS-Studio-Rust improves over upstream OBS Studio — every user-visible change and fixed upstream bug is tracked with PR receipts in the **[features ledger](docs/features.md)** (newer entries: [docs/features.d](docs/features.d)) and on **[obs-rust.com/#changes](https://obs-rust.com/#changes)**:
 
 - **Built-in Customizable Vertical Canvas (9:16 + 16:9, no plug-in needed):** Compose independent vertical scenes and sources right beside your main 16:9 canvas with interactive drag/resize/Alt-crop preview handles, shared Facecam/Gameplay sources without duplicate capture handles, optional `🔗` Main ↔ Vertical scene-switch linking, independent vertical recording & RTMP/RTMPS streaming, linked *"Record vertical when streaming main"* triggers, per-canvas encoder/bitrate/path settings, and automatic non-destructive deferral if you already run Aitum Vertical ([docs/vertical-canvas.md](docs/vertical-canvas.md), [#7468](https://github.com/obs-rust/obs-studio/issues/7468)).
 

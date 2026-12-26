@@ -152,7 +152,7 @@ repros, and at least six user-visible edit types (section 1b) have no entry.
 1. RED: a test that the Undo action is disabled after `push_disabled()`/`pop_disabled()` on an empty stack; GREEN: fix `undo_stack.cpp.hpp:117`.
 2. Add `actionMainUndo`/`actionMainRedo` to `sourcesToolbar` with new `undo.svg`/`redo.svg` icons in every theme; tooltips from the existing names.
 3. Remove the dead `actionUndo`/`actionRedo`.
-4. A `docs/features.md` ledger line (user-visible change).
+4. A features ledger entry, `docs/features.d/<issue>.md` (user-visible change).
 
 \#5152 is a prerequisite in principle, since a button advertises it, but its
 fix touches libobs `scene_load` semantics and should be its own PR landing
