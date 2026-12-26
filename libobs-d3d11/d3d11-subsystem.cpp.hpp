@@ -323,6 +323,15 @@ VertInOut main(VertInOut vert_in) \
 #define NV12_CX 128
 #define NV12_CY 128
 
+/* Test-only hooks for the WARP NV12 probe runtime test (#7547). Set by
+ * d3d11_nv12_probe_warp_test() immediately before device_create() and cleared
+ * right after, so production device creation never sees them. force_warp lets
+ * InitDevice() run HasBadNV12Output() on the Microsoft Basic Render Driver
+ * (WARP) instead of taking the production early return; evidence collects
+ * positive proof that both probe draws and both plane readbacks ran. */
+static bool g_nv12_probe_force_warp = false;
+static d3d11_nv12_probe_evidence *g_nv12_probe_evidence = nullptr;
+
 bool gs_device::HasBadNV12Output()
 try {
 	vec3 points[4];
@@ -399,6 +408,9 @@ try {
 	UpdateZStencilState();
 	FlushOutputViews();
 	draw_plane();
+	if (g_nv12_probe_evidence) {
+		g_nv12_probe_evidence->y_draw_done = true;
+	}
 
 	device_set_viewport(this, 0, 0, NV12_CX / 2, NV12_CY / 2);
 	device_set_render_target(this, &nv12_uv, nullptr);
@@ -408,6 +420,9 @@ try {
 	UpdateZStencilState();
 	FlushOutputViews();
 	draw_plane();
+	if (g_nv12_probe_evidence) {
+		g_nv12_probe_evidence->uv_draw_done = true;
+	}
 
 	unbind_probe.Run();
 
@@ -419,9 +434,18 @@ try {
 
 	if (gs_stagesurface_map(&nv12_stage, &data, &linesize)) {
 		bad_driver = data[linesize * NV12_CY] == 0;
+		if (g_nv12_probe_evidence) {
+			g_nv12_probe_evidence->readback_mapped = true;
+			g_nv12_probe_evidence->y_readback = data[0];
+			g_nv12_probe_evidence->uv_readback = data[linesize * NV12_CY];
+		}
 		gs_stagesurface_unmap(&nv12_stage);
 	} else {
 		throw "Could not map surface";
+	}
+
+	if (g_nv12_probe_evidence) {
+		g_nv12_probe_evidence->completed = true;
 	}
 
 	if (bad_driver) {
@@ -655,6 +679,13 @@ void gs_device::InitDevice(uint32_t adapterIdx)
 #ifdef _DEBUG
 	//createFlags |= D3D11_CREATE_DEVICE_DEBUG;
 #endif
+	if (g_nv12_probe_force_warp) {
+		/* The WARP probe test (#7547) wants the debug layer's InfoQueue so an
+		 * unbound-shader draw surfaces as a stored error instead of a silent
+		 * no-op. If the debug layer is unavailable the create below retries
+		 * without it; the readback evidence still applies either way. */
+		createFlags |= D3D11_CREATE_DEVICE_DEBUG;
+	}
 
 	adapterName = (adapter->GetDesc(&desc) == S_OK) ? desc.Description : L"<unknown>";
 
@@ -671,6 +702,15 @@ void gs_device::InitDevice(uint32_t adapterIdx)
 	hr = D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, createFlags, featureLevels,
 			       sizeof(featureLevels) / sizeof(D3D_FEATURE_LEVEL), D3D11_SDK_VERSION, device.Assign(),
 			       &levelUsed, context.Assign());
+	if (FAILED(hr) && g_nv12_probe_force_warp) {
+		/* Debug layer not installed: retry without it so the probe still runs. */
+		device.Clear();
+		context.Clear();
+		createFlags &= ~D3D11_CREATE_DEVICE_DEBUG;
+		hr = D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, createFlags, featureLevels,
+				       sizeof(featureLevels) / sizeof(D3D_FEATURE_LEVEL), D3D11_SDK_VERSION,
+				       device.Assign(), &levelUsed, context.Assign());
+	}
 	if (FAILED(hr)) {
 		throw UnsupportedHWError("Failed to create device", hr);
 	}
@@ -706,8 +746,10 @@ void gs_device::InitDevice(uint32_t adapterIdx)
 	nv12Supported = false;
 	p010Supported = false;
 
-	/* WARP NV12 support is suspected to be buggy on older Windows */
-	if (desc.VendorId == 0x1414 && desc.DeviceId == 0x8c) {
+	/* WARP NV12 support is suspected to be buggy on older Windows. The #7547
+	 * runtime test forces this path so HasBadNV12Output() actually runs on
+	 * WARP; production keeps the early return. */
+	if (desc.VendorId == 0x1414 && desc.DeviceId == 0x8c && !g_nv12_probe_force_warp) {
 		return;
 	}
 
@@ -725,6 +767,17 @@ void gs_device::InitDevice(uint32_t adapterIdx)
 
 	nv12Supported = CheckFormat(device, DXGI_FORMAT_NV12) && !HasBadNV12Output();
 	p010Supported = nv12Supported && CheckFormat(device, DXGI_FORMAT_P010);
+
+	if (g_nv12_probe_evidence) {
+		/* Read the debug layer's InfoQueue after the probe so an unbound-shader
+		 * draw shows up as a stored error (#7547). Only meaningful when the
+		 * debug layer is present; the test asserts count==0 then. */
+		ComQIPtr<ID3D11InfoQueue> infoQueue(device);
+		if (infoQueue) {
+			g_nv12_probe_evidence->infoqueue_available = true;
+			g_nv12_probe_evidence->infoqueue_messages = infoQueue->GetNumStoredMessages();
+		}
+	}
 
 	fastClearSupported = FastClearSupported(desc.VendorId, driverVersion);
 }
@@ -1636,6 +1689,242 @@ int device_create(gs_device_t **p_device, uint32_t adapter)
 void device_destroy(gs_device_t *device)
 {
 	delete device;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Test-only WARP NV12 probe runtime entry point (#7547).                     */
+
+/* Enumerate DXGI adapters and return the index of the Microsoft Basic Render
+ * Driver (WARP, vendor 0x1414 / device 0x8c), or -1 when no WARP adapter is
+ * present. Matching on vendor/device rather than a fixed index keeps the test
+ * valid on any Windows host regardless of adapter order. */
+static int FindWarpAdapterIndex()
+{
+	ComPtr<IDXGIFactory1> factory;
+	ComPtr<IDXGIAdapter1> adapter;
+
+	if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) {
+		return -1;
+	}
+
+	for (UINT i = 0; factory->EnumAdapters1(i, adapter.Assign()) == S_OK; ++i) {
+		DXGI_ADAPTER_DESC desc;
+		if (FAILED(adapter->GetDesc(&desc))) {
+			continue;
+		}
+		if (desc.VendorId == 0x1414 && desc.DeviceId == 0x8c) {
+			return static_cast<int>(i);
+		}
+	}
+	return -1;
+}
+
+/* After the probe, run a minimal but real shader draw on the device's own
+ * D3D11 device/context and read one byte back, proving the device is still
+ * healthy (pipeline functional, not removed). Uses SV_Position/SV_Target
+ * semantics directly - what the module's ShaderProcessor emits - compiled via
+ * D3DCompile, which the module already links. Returns true only when the
+ * readback is 255 and the device was not removed. */
+static bool NormalDrawCheck(gs_device *gsd)
+{
+	if (!gsd->device || !gsd->context) {
+		return false;
+	}
+
+	ID3D11Device *dev = gsd->device;
+	ID3D11DeviceContext *ctx = gsd->context;
+
+	D3D11_TEXTURE2D_DESC td = {};
+	td.Width = 32;
+	td.Height = 32;
+	td.MipLevels = 1;
+	td.ArraySize = 1;
+	td.Format = DXGI_FORMAT_R8_UNORM;
+	td.SampleDesc.Count = 1;
+	td.Usage = D3D11_USAGE_DEFAULT;
+	td.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+	ComPtr<ID3D11Texture2D> rt;
+	ComPtr<ID3D11RenderTargetView> rtv;
+	ComPtr<ID3D11Texture2D> staging;
+	if (FAILED(dev->CreateTexture2D(&td, nullptr, rt.Assign()))) {
+		return false;
+	}
+	if (FAILED(dev->CreateRenderTargetView(rt, nullptr, rtv.Assign()))) {
+		return false;
+	}
+	td.Usage = D3D11_USAGE_STAGING;
+	td.BindFlags = 0;
+	td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	if (FAILED(dev->CreateTexture2D(&td, nullptr, staging.Assign()))) {
+		return false;
+	}
+
+	const char *vsSrc = "struct VIn { float4 pos : SV_Position; };\n"
+			    "VIn main(VIn i) { return i; }\n";
+	const char *psSrc = "struct VIn { float4 pos : SV_Position; };\n"
+			    "float main(VIn i) : SV_Target { return 1.0; }\n";
+
+	ComPtr<ID3D10Blob> vsBlob;
+	ComPtr<ID3D10Blob> psBlob;
+	ID3D10Blob *compileErr = nullptr;
+	if (FAILED(D3DCompile(vsSrc, strlen(vsSrc), nullptr, nullptr, nullptr, "main", "vs_4_0", 0, 0,
+			      vsBlob.Assign(), &compileErr))) {
+		if (compileErr) {
+			compileErr->Release();
+		}
+		return false;
+	}
+	if (FAILED(D3DCompile(psSrc, strlen(psSrc), nullptr, nullptr, nullptr, "main", "ps_4_0", 0, 0,
+			      psBlob.Assign(), &compileErr))) {
+		if (compileErr) {
+			compileErr->Release();
+		}
+		return false;
+	}
+
+	ComPtr<ID3D11VertexShader> vs;
+	ComPtr<ID3D11PixelShader> ps;
+	ComPtr<ID3D11InputLayout> il;
+	ComPtr<ID3D11Buffer> vb;
+	ComPtr<ID3D11RasterizerState> rs;
+
+	if (FAILED(dev->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr,
+					  vs.Assign()))) {
+		return false;
+	}
+	if (FAILED(dev->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr,
+					  ps.Assign()))) {
+		return false;
+	}
+
+	D3D11_INPUT_ELEMENT_DESC layout[] = {{"SV_POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0,
+					     D3D11_INPUT_PER_VERTEX_DATA, 0}};
+	if (FAILED(dev->CreateInputLayout(layout, 1, vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(),
+					  il.Assign()))) {
+		return false;
+	}
+
+	struct Vertex {
+		float x, y, z, w;
+	} points[4] = {{-1, -1, 0, 1}, {-1, 1, 0, 1}, {1, -1, 0, 1}, {1, 1, 0, 1}};
+	D3D11_BUFFER_DESC bd = {};
+	bd.ByteWidth = sizeof(points);
+	bd.Usage = D3D11_USAGE_DEFAULT;
+	bd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+	D3D11_SUBRESOURCE_DATA sd = {points, 0, 0};
+	if (FAILED(dev->CreateBuffer(&bd, &sd, vb.Assign()))) {
+		return false;
+	}
+
+	/* Culling off so the result does not depend on triangle winding. */
+	D3D11_RASTERIZER_DESC rd = {};
+	rd.FillMode = D3D11_FILL_SOLID;
+	rd.CullMode = D3D11_CULL_NONE;
+	if (FAILED(dev->CreateRasterizerState(&rd, rs.Assign()))) {
+		return false;
+	}
+
+	const float clearColor[4] = {0, 0, 0, 0};
+	ID3D11RenderTargetView *rtvPtr = rtv.Get();
+	ctx->OMSetRenderTargets(1, &rtvPtr, nullptr);
+	ctx->ClearRenderTargetView(rtvPtr, clearColor);
+
+	D3D11_VIEWPORT vp = {0, 0, 32, 32, 0, 1};
+	ctx->RSSetViewports(1, &vp);
+	ctx->RSSetState(rs);
+	ctx->IASetInputLayout(il);
+
+	ID3D11Buffer *vbPtr = vb.Get();
+	UINT stride = sizeof(Vertex);
+	UINT offset = 0;
+	ctx->IASetVertexBuffers(0, 1, &vbPtr, &stride, &offset);
+	ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+	ctx->VSSetShader(vs, nullptr, 0);
+	ctx->PSSetShader(ps, nullptr, 0);
+	ctx->Draw(4, 0);
+	ctx->Flush();
+
+	ctx->CopyResource(staging, rt);
+	D3D11_MAPPED_SUBRESOURCE mapped = {};
+	uint8_t readback = 0;
+	const bool mappedOk = SUCCEEDED(ctx->Map(staging, 0, D3D11_MAP_READ, 0, &mapped));
+	if (mappedOk) {
+		readback = static_cast<uint8_t>(static_cast<const uint8_t *>(mapped.pData)[0]);
+		ctx->Unmap(staging, 0);
+	}
+
+	ctx->OMSetRenderTargets(0, nullptr, nullptr);
+	ctx->ClearState();
+
+	return mappedOk && readback == 255 && SUCCEEDED(dev->GetDeviceRemovedReason());
+}
+
+/* Runs HasBadNV12Output() on WARP and reports positive evidence that it ran.
+ * Returns 0 on a fully healthy probe; any non-zero code (or a false evidence
+ * field) means the probe did not run cleanly. Never skips when WARP is
+ * missing - it returns -2 so the caller fails loudly (#7547). */
+extern "C" EXPORT int d3d11_nv12_probe_warp_test(d3d11_nv12_probe_evidence *out)
+{
+	if (!out) {
+		return -1;
+	}
+	*out = d3d11_nv12_probe_evidence{};
+
+	const int warpIdx = FindWarpAdapterIndex();
+	if (warpIdx < 0) {
+		blog(LOG_ERROR, "d3d11_nv12_probe_warp_test: no WARP adapter (0x1414/0x8c) found");
+		return -2;
+	}
+
+	d3d11_nv12_probe_evidence local = {};
+	local.force_warp = true;
+
+	try {
+		g_nv12_probe_force_warp = true;
+		g_nv12_probe_evidence = &local;
+
+		gs_device_t *dev = nullptr;
+		const int rc = device_create(&dev, static_cast<uint32_t>(warpIdx));
+
+		/* InitDevice/HasBadNV12Output have run; the hooks are no longer read. */
+		g_nv12_probe_force_warp = false;
+		g_nv12_probe_evidence = nullptr;
+
+		*out = local;
+
+		if (rc != GS_SUCCESS || !dev) {
+			blog(LOG_ERROR, "d3d11_nv12_probe_warp_test: device_create on WARP failed (rc=%d)",
+			     rc);
+			return -3;
+		}
+
+		gs_device *gsd = static_cast<gs_device *>(dev);
+		out->curVertexBuffer_null = gsd->curVertexBuffer == nullptr;
+		out->lastVertexBuffer_null = gsd->lastVertexBuffer == nullptr;
+		out->lastVertexShader_null = gsd->lastVertexShader == nullptr;
+		out->curRenderTarget_null = gsd->curRenderTarget == nullptr;
+		out->boundRenderTargetResource_null = gsd->pipelineState.boundRenderTargetResource == nullptr;
+
+		const HRESULT removed = gsd->device ? gsd->device->GetDeviceRemovedReason() : E_FAIL;
+		out->device_removed = FAILED(removed);
+
+		out->normal_draw_ok = NormalDrawCheck(gsd);
+
+		device_destroy(dev);
+	} catch (const std::exception &error) {
+		g_nv12_probe_force_warp = false;
+		g_nv12_probe_evidence = nullptr;
+		blog(LOG_ERROR, "d3d11_nv12_probe_warp_test: exception: %s", error.what());
+		return -4;
+	} catch (...) {
+		g_nv12_probe_force_warp = false;
+		g_nv12_probe_evidence = nullptr;
+		blog(LOG_ERROR, "d3d11_nv12_probe_warp_test: unknown exception");
+		return -4;
+	}
+
+	return 0;
 }
 
 void device_enter_context(gs_device_t *device)
