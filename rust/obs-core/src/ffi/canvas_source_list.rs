@@ -69,7 +69,8 @@ impl Host for Libobs {
         unsafe { obs_canvas_source_list_is_scene(source) }
     }
     fn get_ref(&mut self, source: *mut c_void) {
-        // SAFETY: as obs_source_get_ref on a live source.
+        // SAFETY: as obs_source_get_ref on a source the caller, or the
+        // enumeration that visits it, holds a reference on: it cannot fail.
         unsafe { obs_canvas_source_list_get_ref(source) }
     }
     fn has_canvas(&self, source: *mut c_void) -> bool {
@@ -133,7 +134,8 @@ impl Host for Libobs {
         unsafe { obs_canvas_source_list_restore_mutex(source) }
     }
     fn release_source(&mut self, source: *mut c_void) {
-        // SAFETY: drops the reference the canvas held on the scene.
+        // SAFETY: drops the reference the canvas held on the scene, or the
+        // one `get_ref()` took.
         unsafe { obs_canvas_source_list_release_source(source) }
     }
     fn is_group(&mut self, source: *mut c_void) -> bool {
@@ -163,7 +165,7 @@ impl Host for Libobs {
         }
     }
     fn scene(&mut self, source: *mut c_void) -> *mut c_void {
-        // SAFETY: the enumeration keeps the scene source live.
+        // SAFETY: the reference `get_ref()` took keeps the scene source live.
         unsafe { obs_canvas_source_list_scene(source) }
     }
     fn enum_items<F: FnMut(&mut Self, *mut c_void)>(&mut self, scene: *mut c_void, visit: F) {
