@@ -639,6 +639,7 @@ dependencies = [
  "obs-media-io",
  "obs-media-playback",
  "obs-missing-files",
+ "obs-mux-helper",
  "obs-mux-protocol",
  "obs-output",
  "obs-outputs",
@@ -832,15 +833,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "obs-mux-protocol"
-version = "0.1.0"
-
-[[package]]
-name = "obs-mux-protocol-plugin"
+name = "obs-mux-helper"
 version = "0.1.0"
 dependencies = [
  "obs-mux-protocol",
 ]
+
+[[package]]
+name = "obs-mux-helper-plugin"
+version = "0.1.0"
+dependencies = [
+ "obs-mux-helper",
+]
+
+[[package]]
+name = "obs-mux-protocol"
+version = "0.1.0"
 
 [[package]]
 name = "obs-nvenc"

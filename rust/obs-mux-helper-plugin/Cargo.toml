@@ -1,0 +1,24 @@
+[package]
+autotests = false
+name = "obs-mux-helper-plugin"
+version = "0.1.0"
+description = "The Rust staticlib the obs-ffmpeg-mux helper process links; see rust/README.md"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+test = false
+doctest = false
+
+[features]
+# The tsan pass only: ffmpeg-mux/CMakeLists.txt sets it from OBS_RUST_TSAN (#3507).
+tsan = ["obs-mux-helper/tsan"]
+
+[dependencies]
+obs-mux-helper = { path = "../obs-mux-helper" }

@@ -104,8 +104,9 @@ FFMPEG_LIBRARY = re.compile(r"FFmpeg::\w+|OBS::media-playback")
 # dlopens every plugin module (OBS::libobs-core-modules) and reaches
 # obs-ffmpeg that way, and it was also the one test unstable under the fast
 # unwinder, 24 of 30 runs failing in XOpenDisplay during hotkey
-# initialization (#3249).
-SLOW_UNWIND_TESTS = frozenset({"test_core_module_load"})
+# initialization (#3249). test_ffmpeg_mux_process starts obs-ffmpeg-mux, which
+# links FFmpeg.
+SLOW_UNWIND_TESTS = frozenset({"test_core_module_load", "test_ffmpeg_mux_process"})
 # valgrind suppressions for leaks wholly inside a library OBS uses (#6012).
 # --keep-debuginfo=yes keeps the names of unloaded objects (Mesa,
 # libobs-opengl, the plugins) for the leak check at exit: a suppression

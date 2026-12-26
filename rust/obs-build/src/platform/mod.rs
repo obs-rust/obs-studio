@@ -73,9 +73,11 @@ pub fn validate_application_build(build: &crate::NativeBuild) -> Result<(), Stri
     Ok(())
 }
 
+/// `helpers` has the archives of the profile that unwinds.
 pub fn application_rust_archives(
     target: &str,
     directory: &Path,
+    helpers: &Path,
 ) -> Result<crate::application::RustArchives, String> {
     application_sources(target, true, true)?;
     Ok(crate::application::RustArchives {
@@ -83,7 +85,7 @@ pub fn application_rust_archives(
         gpu_status: directory.join("libobs_frontend.a"),
         filters: directory.join("libobs_filters_plugin.a"),
         media_playback: directory.join("libobs_media_playback_plugin.a"),
-        mux_protocol: directory.join("libobs_mux_protocol_plugin.a"),
+        mux_helper: helpers.join("libobs_mux_helper_plugin.a"),
         nvenc: directory.join("libobs_nvenc_plugin.a"),
         outputs: directory.join("libobs_outputs_plugin.a"),
         pipewire: directory.join("libobs_linux_pipewire_plugin.a"),

@@ -34,6 +34,16 @@ class CargoReleaseProfileTest(unittest.TestCase):
         ]
         self.assertEqual(errors, [], "\n".join(errors))
 
+    def test_the_mux_helper_unwinds(self):
+        """The obs-ffmpeg-mux process completes the recording after a panic
+        (#7693). With panic = "abort" its catch_unwind does nothing."""
+        manifest = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+        profile = manifest.get("profile", {}).get("release-unwind", {})
+        self.assertEqual(profile, {"inherits": "release", "panic": "unwind"})
+        cmake = (ROOT / "plugins/obs-ffmpeg/ffmpeg-mux/CMakeLists.txt").read_text(encoding="utf-8")
+        crate = cmake.index("CRATES obs-mux-helper-plugin")
+        self.assertIn("PROFILE release-unwind", cmake[crate : cmake.index(")", crate)])
+
     def test_no_profile_uses_one_codegen_unit(self):
         """codegen-units = 1 serializes codegen and, with fat LTO, slowed
         audio_mix 1.8-2.7x (PR #3225). No profile in any workspace manifest

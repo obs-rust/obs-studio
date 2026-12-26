@@ -9,7 +9,7 @@ build artifact without compiling again in each test job.
 
 ```sh
 uv run --no-project rust/tools/linux-validate/run.py --mode ON \
-  --targets test_ffmpeg_mux_helper --only-tests '^test_ffmpeg_mux_helper$' --repeat 2
+  --targets test_ffmpeg_mux_process --only-tests '^test_ffmpeg_mux_process$' --repeat 2
 ```
 
 Use `--mode OFF` for the C reference. Omit the flag to run OFF then ON.

@@ -64,6 +64,12 @@ panic = "abort"
 # The bench profile inherits this, so record.py measures it.
 lto = "thin"
 
+# The obs-ffmpeg-mux helper process (rust/obs-mux-helper-plugin, #7693). It
+# catches a panic to complete the recording, and shares no process with OBS.
+[profile.release-unwind]
+inherits = "release"
+panic = "unwind"
+
 # Build scripts (cc, obs-build, pkg-config) and proc-macros (serde_derive,
 # schemars_derive) run on every dev/test build; optimize them without debuginfo
 # (forge-ci/soldr#4791, obs-rust/obs-studio#6885).

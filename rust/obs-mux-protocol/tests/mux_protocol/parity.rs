@@ -20,13 +20,38 @@
 //! 7. A `keyframe` byte above 1 is a keyframe. Reading it as a C `bool` is
 //!    undefined, so the oracle never sees one.
 
-use super::{Pipe, read_pipe};
+use super::Pipe;
 use core::mem::{align_of, offset_of, size_of};
-use obs_mux_protocol::ffi::{
-    FfmPacketInfo, READ_END, READ_ERROR, READ_OK, obs_mux_read_packet, obs_mux_read_payload,
+use obs_mux_protocol::message::{
+    INFO_SIZE, MAX_FILE_NAME, MAX_PAYLOAD, PacketInfo, PacketType, ProtocolError,
 };
-use obs_mux_protocol::message::{INFO_SIZE, MAX_FILE_NAME, MAX_PAYLOAD, PacketInfo, PacketType};
+use obs_mux_protocol::reader::{Fill, fill, read_packet};
 use proptest::prelude::*;
+
+/// `struct ffm_packet_info`, to compare with what the oracle read.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct FfmPacketInfo {
+    pts: i64,
+    dts: i64,
+    size: u32,
+    index: u32,
+    kind: u32,
+    keyframe: bool,
+}
+
+impl From<PacketInfo> for FfmPacketInfo {
+    fn from(info: PacketInfo) -> Self {
+        Self {
+            pts: info.pts,
+            dts: info.dts,
+            size: info.size,
+            index: info.index,
+            kind: info.kind.to_wire(),
+            keyframe: info.keyframe,
+        }
+    }
+}
 
 #[repr(C)]
 struct OracleStream {
@@ -205,30 +230,23 @@ proptest! {
         for sent in messages.iter().map(Some).chain([None]) {
             let left = bytes.len() - c.pos;
             let mut c_info = FfmPacketInfo::default();
-            let mut info = FfmPacketInfo::default();
             // SAFETY: the streams and structs outlive the calls. The oracle
             // copies bytes into `c_info`, and every keyframe byte sent is 0
             // or 1, so its `bool` is valid.
-            let (c_ok, ret) = unsafe {
-                (
-                    oracle_mux_read_info(&raw mut c, &raw mut c_info),
-                    obs_mux_read_packet(
-                        Some(read_pipe), (&raw mut pipe).cast(), &raw mut info,
-                    ),
-                )
-            };
+            let c_ok = unsafe { oracle_mux_read_info(&raw mut c, &raw mut c_info) };
+            let read = read_packet(|buffer| pipe.read(buffer));
             prop_assert_eq!(c.pos, bytes.len() - pipe.data.len());
             if !c_ok {
                 // Difference 1: only a cut between messages is a normal end.
-                prop_assert_eq!(ret, if left == 0 { READ_END } else { READ_ERROR });
+                prop_assert_eq!(read, if left == 0 { Ok(None) } else { Err(ProtocolError::CutOff) });
                 break;
             }
             let sent = sent.expect("a header came from a message");
             if refused(sent) {
-                prop_assert_eq!(ret, READ_ERROR);
+                prop_assert!(read.is_err());
                 break;
             }
-            prop_assert_eq!(ret, READ_OK);
+            let info: FfmPacketInfo = read.unwrap().expect("a header").into();
             prop_assert_eq!(info, c_info);
 
             // A payload that does not fit the buffer is tier 1's business.
@@ -237,16 +255,12 @@ proptest! {
             }
             let mut c_data = [0u8; 64];
             let mut data = [0u8; 64];
-            // SAFETY: both buffers hold 64 bytes and `size` is at most 64.
-            let (c_ok, ok) = unsafe {
-                (
-                    oracle_mux_read_payload(&raw mut c, c_data.as_mut_ptr(), info.size),
-                    obs_mux_read_payload(
-                        Some(read_pipe), (&raw mut pipe).cast(),
-                        data.as_mut_ptr().cast(), 64, info.size,
-                    ),
-                )
+            // SAFETY: the buffer holds 64 bytes and `size` is at most 64.
+            let c_ok = unsafe {
+                oracle_mux_read_payload(&raw mut c, c_data.as_mut_ptr(), info.size)
             };
+            let payload = &mut data[..info.size as usize];
+            let ok = fill(payload.len(), |at, _| pipe.read(&mut payload[at..])) == Fill::Full;
             prop_assert_eq!(ok, c_ok);
             prop_assert_eq!(data, c_data);
             if !ok {

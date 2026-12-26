@@ -3,7 +3,7 @@ use crate::{NativeBuild, NativeProfile, application, plugins};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 pub const USAGE: &str = "Usage: obs-build build [OPTIONS]\n       obs-build mcp-runtime --request PATH\n\nBuild and stage the Linux hybrid OBS application through Cargo and cc::Build.\n\n  --root PATH                 Source checkout (default: current directory)\n  --output PATH               Build directory (default: ROOT/build_cargo)\n  --target TRIPLE              Requested native target (default: this target)\n  --profile NAME               debug, release, relwithdebinfo, minsizerel\n  --separate-core             Compile core group members individually\n  --core-pch                  Enable core/backend precompiled headers\n  --disable-hevc              Disable HEVC\n  --disable-service-updates   Disable RTMP service updates\n  --without-nvenc             Omit the NVIDIA hardware encoder and helper\n  --without-nvenc-ffmpeg-ids  Do not register FFmpeg NVENC encoder aliases\n  --without-websocket         Omit the original obs-websocket plugin\n  --without-frontend-tools    Omit the frontend Tools plugin\n  --without-scripting         Omit Lua/Python scripting\n  --without-lua               Omit Lua bindings\n  --without-python            Omit Python bindings\n  --with-vlc | --with-jack | --with-sndio | --with-fdk | --with-qsv\n  --vst3-sdk PATH             Build the VST3 filter and scanner using this SDK\n  --cef-root PATH             Build browser source/panels using this CEF SDK\n  --without-browser-panels    Build browser source without panels\n  --datachannel-include PATH  WebRTC SDK headers (requires library)\n  --datachannel-library PATH  WebRTC SDK library (requires headers)\n  -h, --help                  Show help\n";
@@ -261,77 +261,43 @@ where
     build.output = build.output.canonicalize().map_err(|e| e.to_string())?;
     let rust_output = build.output.join("rust");
     let debug = request.profile == NativeProfile::Debug;
-    let cargo_profile = if debug { "DEV" } else { "RELEASE" };
-    let mut cargo = std::process::Command::new("soldr");
-    cargo
-        .current_dir(&root)
-        .args([
-            "cargo",
-            "build",
-            "--locked",
-            "-p",
-            "libobs-rust",
-            "-p",
-            "obs-frontend",
-            "-p",
-            "obs-filters-plugin",
-            "-p",
-            "obs-mux-protocol-plugin",
-            "-p",
-            "obs-outputs-plugin",
-            "-p",
-            "obs-media-playback-plugin",
-            "-p",
-            "obs-linux-pipewire-plugin",
-            "--target",
-        ])
-        .arg(&build.target)
-        .arg("--target-dir")
-        .arg(&rust_output);
+    let mut packages = vec![
+        "libobs-rust",
+        "obs-frontend",
+        "obs-filters-plugin",
+        "obs-outputs-plugin",
+        "obs-media-playback-plugin",
+        "obs-linux-pipewire-plugin",
+    ];
     if request.options.nvenc.is_some() {
-        cargo.args(["-p", "obs-nvenc-plugin"]);
+        packages.push("obs-nvenc-plugin");
     }
     if request.options.vst3_sdk.is_some() {
-        cargo.args(["-p", "obs-vst3-native", "-p", "obs-vst3-scanner"]);
+        packages.extend(["obs-vst3-native", "obs-vst3-scanner"]);
     }
-    if !debug {
-        cargo.arg("--release");
-        // rustc_codegen_forge v0.2.0 rejects `-C lto` on staticlib crates
-        // (libobs-rust, obs-frontend, etc.) with [profile.release] lto = "thin".
-        cargo.env("SOLDR_CODEGEN_BACKEND", "llvm");
-    }
-    cargo
-        .env(
-            format!("CARGO_PROFILE_{cargo_profile}_OPT_LEVEL"),
-            request.profile.optimization(),
-        )
-        .env(
-            format!("CARGO_PROFILE_{cargo_profile}_DEBUG"),
-            if request.profile.debug_info() {
-                "2"
-            } else {
-                "0"
-            },
-        )
-        .env(
-            format!("CARGO_PROFILE_{cargo_profile}_DEBUG_ASSERTIONS"),
-            request.profile.assertions().to_string(),
-        )
-        .env(format!("CARGO_PROFILE_{cargo_profile}_PANIC"), "abort");
-    crate::platform::configure_application_archive_command(&build, &mut cargo)?;
-    let status = cargo
-        .status()
-        .map_err(|e| format!("start soldr Cargo archive build: {e}"))?;
-    if !status.success() {
-        return Err(format!("Rust archive build failed: {status}"));
-    }
+    let profile = if debug { "dev" } else { "release" };
+    build_rust_archives(&build, &root, &rust_output, &packages, profile, "abort")?;
+    // A process of its own, which completes the recording after a panic.
+    let mux = ["obs-mux-helper-plugin"];
+    build_rust_archives(
+        &build,
+        &root,
+        &rust_output,
+        &mux,
+        "release-unwind",
+        "unwind",
+    )?;
     let archives = rust_output
         .join(&build.target)
         .join(if debug { "debug" } else { "release" });
     let artifacts = application::build(
         &build,
         &root,
-        &crate::platform::application_rust_archives(&build.target, &archives)?,
+        &crate::platform::application_rust_archives(
+            &build.target,
+            &archives,
+            &rust_output.join(&build.target).join("release-unwind"),
+        )?,
         &request.options,
     )?;
     let runtime_parent = build.output.join("runtimes");
@@ -363,5 +329,62 @@ where
     .map_err(|e| e.to_string())?;
     println!("Application executable: {}", runtime.executable.display());
     println!("Build manifest: {}", manifest_path.display());
+    Ok(())
+}
+
+/// Builds the Rust archives of `packages` with the Cargo `profile`, at the
+/// optimization and debug information of `build`.
+fn build_rust_archives(
+    build: &NativeBuild,
+    root: &Path,
+    output: &Path,
+    packages: &[&str],
+    profile: &str,
+    panic: &str,
+) -> Result<(), String> {
+    let mut cargo = std::process::Command::new("soldr");
+    cargo
+        .current_dir(root)
+        .args([
+            "cargo",
+            "build",
+            "--locked",
+            "--profile",
+            profile,
+            "--target",
+        ])
+        .arg(&build.target)
+        .arg("--target-dir")
+        .arg(output);
+    for package in packages {
+        cargo.args(["-p", package]);
+    }
+    if profile != "dev" {
+        // rustc_codegen_forge v0.2.0 rejects `-C lto` on staticlib crates
+        // (libobs-rust, obs-frontend, etc.) with [profile.release] lto = "thin".
+        cargo.env("SOLDR_CODEGEN_BACKEND", "llvm");
+    }
+    let setting = |name: &str| {
+        let profile = profile.to_uppercase().replace('-', "_");
+        format!("CARGO_PROFILE_{profile}_{name}")
+    };
+    cargo
+        .env(setting("OPT_LEVEL"), build.profile.optimization())
+        .env(
+            setting("DEBUG"),
+            if build.profile.debug_info() { "2" } else { "0" },
+        )
+        .env(
+            setting("DEBUG_ASSERTIONS"),
+            build.profile.assertions().to_string(),
+        )
+        .env(setting("PANIC"), panic);
+    crate::platform::configure_application_archive_command(build, &mut cargo)?;
+    let status = cargo
+        .status()
+        .map_err(|e| format!("start soldr Cargo archive build: {e}"))?;
+    if !status.success() {
+        return Err(format!("Rust archive build failed: {status}"));
+    }
     Ok(())
 }
