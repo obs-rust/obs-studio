@@ -72,7 +72,7 @@ jobs:
           cache-suffix: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # setup-soldr 0.9.69
+        uses: zackees/setup-soldr@58ef5bcf3bfcc9fbd061ec15ec82e7994beb7ef3 # forge-ci/setup-soldr main (setup-soldr#831 yank-audit evicts from the restoring tier, setup-soldr#835 large catalogue bundles in S3, setup-soldr#832 restore into a symlinked GITHUB_WORKSPACE, setup-soldr#829 per-lane cache identity, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           verdict-scope: analyze-project
