@@ -990,12 +990,6 @@ static void item_moved_to_another_group_refuses(void **state)
 static void nested_insert_refuses(void **state)
 {
 	(void)state;
-#ifdef __SANITIZE_THREAD__
-	/* The handler creates a source with the scene locked, and a group's
-	 * source that is destroyed looks for its items with the canvas's sources
-	 * locked: TSan reports the two orders (#7980). */
-	skip();
-#endif
 	a_change_that_refuses(ACT_NESTED_INSERT);
 }
 
