@@ -49,6 +49,109 @@ def links_rust_archive(target: dict) -> bool:
     return any(Path(part["fragment"].strip('"')).name in ("libobs_rust.lib", "liblibobs_rust.a")
                for part in target.get("link", {}).get("commandFragments", []))
 
+# The cross Tier 2 registry exercises the shipped hybrid owners (#7781). Each
+# test's CMake codemodel link fragments must carry the Rust staticlib Corrosion
+# imports for the target triple, not the C reference archive.
+HYBRID_OWNER_TESTS = {
+    "test_happy_eyeballs": "obs_happy_eyeballs_plugin",
+    "test_dynamics_threshold": "obs_filters_plugin",
+    "test_media_alpha_network": "obs_media_playback_plugin",
+    "test_flv_mux": "obs_outputs_plugin",
+}
+HYBRID_OWNER_FORBIDDEN = {
+    "test_happy_eyeballs": ("happy-eyeballs-c-reference",),
+    "test_dynamics_threshold": ("obs-filters-dsp-c-reference",),
+    "test_flv_mux": ("obs-outputs-mux-c-reference", "happy-eyeballs-c-reference"),
+}
+# These explicit C reference tests only exist when OBS_BUILD_C_REFERENCE is on;
+# when present they must stay on the C archive rather than the Rust staticlib.
+C_REFERENCE_TESTS = {
+    "test_happy_eyeballs_c_reference": "happy-eyeballs-c-reference",
+    "test_happy_eyeballs_cloexec_c_reference": "happy-eyeballs-c-reference",
+    "test_happy_eyeballs_gai_error_c_reference": "happy-eyeballs-c-reference",
+}
+
+
+def archive_name(stem: str, alias: str) -> str:
+    """Cargo/CMake static archive file name for a crate or C reference target."""
+    return f"{stem}.lib" if alias == "win-x64" else f"lib{stem}.a"
+
+
+def link_file_names(target: dict) -> set[str]:
+    return {
+        Path(part["fragment"].strip('"')).name
+        for part in target.get("link", {}).get("commandFragments", [])
+        if part.get("role") == "libraries" and part["fragment"].strip('"').endswith((".lib", ".a"))
+    }
+
+
+def validate_hybrid_owners(reply: Path, alias: str) -> None:
+    """Require the cross-built hybrid owner tests to link the Rust archives (#7781)."""
+    by_name = {target["name"]: target for target in configured_targets(reply)}
+    for test, crate in HYBRID_OWNER_TESTS.items():
+        if test not in by_name:
+            raise ValueError(f"{alias}: hybrid owner test {test} missing from the cross codemodel")
+        names = link_file_names(by_name[test])
+        for forbidden in HYBRID_OWNER_FORBIDDEN.get(test, ()):
+            if archive_name(forbidden, alias) in names:
+                raise ValueError(f"{test}: C reference {forbidden} linked beside the Rust archive")
+        want = archive_name(crate, alias)
+        if want not in names:
+            raise ValueError(f"{test}: expected Rust archive {want} in link libraries, got {sorted(names)}")
+    for test, stem in C_REFERENCE_TESTS.items():
+        if test not in by_name:
+            continue
+        names = link_file_names(by_name[test])
+        if archive_name(stem, alias) not in names or archive_name("obs_happy_eyeballs_plugin", alias) in names:
+            raise ValueError(f"{test}: C reference test must link {stem}, got {sorted(names)}")
+    print(f"Tier 2 {alias}: {len(HYBRID_OWNER_TESTS)} hybrid owner Rust archives verified", flush=True)
+
+
+def defined_symbols(objdump: str, path: Path) -> set[str]:
+    """Defined symbol table entries reported by llvm-objdump for one Mach-O object or archive."""
+    output = subprocess.run([objdump, "--macho", "--syms", str(path)], cwd=ROOT,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, check=True).stdout
+    symbols = set()
+    for line in output.splitlines():
+        fields = line.split()
+        if (len(fields) >= 4 and re.fullmatch(r"[0-9A-Fa-f]{8,16}", fields[0])
+                and not any(field.startswith("*UND*") for field in fields)):
+            symbols.add(fields[-1])
+    return symbols
+
+
+def verify_linked_hybrid_symbol(reply: Path, work: Path, alias: str, objdump: str) -> str:
+    """Prove the linked test extracted a Rust symbol from its owner archive (#7781).
+
+    Listing a static archive in the link command does not prove the linker used
+    any member. Compare defined symbols in the target archive and linked test.
+    llvm-objdump reads the symbol tables where soldr's LLVM 21 llvm-nm rejects
+    rustc's LLVM 22 Mach-O debug attributes.
+    """
+    test = "test_happy_eyeballs"
+    crate = HYBRID_OWNER_TESTS[test]
+    archive_file = archive_name(crate, alias)
+    by_name = {target["name"]: target for target in configured_targets(reply)}
+    fragments = by_name[test].get("link", {}).get("commandFragments", [])
+    matches = [Path(part["fragment"].strip('"')) for part in fragments
+               if part.get("role") == "libraries"
+               and Path(part["fragment"].strip('"')).name == archive_file]
+    if len(matches) != 1:
+        raise ValueError(f"{test}: expected one {archive_file} link fragment, got {matches}")
+    archive = matches[0] if matches[0].is_absolute() else work / matches[0]
+    binary = work / "test" / "cmocka" / test
+    for path in (archive, binary):
+        if not path.is_file():
+            raise FileNotFoundError(path)
+    common = sorted(symbol for symbol in defined_symbols(objdump, archive) & defined_symbols(objdump, binary)
+                    if "obs_happy_eyeballs" in symbol)
+    if not common:
+        raise ValueError(f"{test}: linked binary defines no Rust symbol from {archive}")
+    symbol = next((candidate for candidate in common if "HappyEyeballs7connect" in candidate), common[0])
+    print(f"Tier 2 {alias}: {test} defines Rust symbol {symbol} from {archive}", flush=True)
+    return symbol
+
 
 def validate_msvc_providers(reply: Path) -> None:
     for target in configured_targets(reply):
@@ -489,7 +592,11 @@ def _link(alias: str, work: Path, jobs: int, env: dict[str, str],
                     f"-DCMAKE_C_COMPILER_LAUNCHER={env['CMAKE_C_COMPILER_LAUNCHER']}",
                     f"-DCMAKE_CXX_COMPILER_LAUNCHER={env['CMAKE_CXX_COMPILER_LAUNCHER']}", *toolchain_args], cwd=ROOT, env=env, check=True)
     print(f"Tier 2 {alias}: configured in {time.monotonic() - configured:.2f}s", flush=True)
+    validate_hybrid_owners(work / ".cmake/api/v1/reply", alias)
     build_targets(alias, work, jobs, env, all_tests, include_link_checks)
+    if alias in MAC_ARCHES:
+        verify_linked_hybrid_symbol(work / ".cmake/api/v1/reply", work, alias,
+                                    soldr_tool(target, "--print-prog-name=llvm-objdump"))
     print(f"Tier 2 {alias}: linked in {time.monotonic() - started:.2f}s", flush=True)
 
 

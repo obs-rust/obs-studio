@@ -12,6 +12,12 @@ if(OS_WINDOWS AND NOT MSVC)
 endif()
 list(APPEND CMAKE_MODULE_PATH "${OBS_SOURCE_ROOT}/cmake/finders")
 include(helpers_common)
+
+# The cross Tier 2 registry tests the shipped hybrid owners (#7781). Their own
+# recipes take the Rust staticlibs only when OBS_LIBOBS_BACKEND is HYBRID,
+# otherwise they compile the C references. Same serialization helper as native.
+set(OBS_LIBOBS_BACKEND HYBRID)
+include("${OBS_SOURCE_ROOT}/libobs/cmake/rust-target.cmake")
 enable_testing()
 
 include(FetchContent)

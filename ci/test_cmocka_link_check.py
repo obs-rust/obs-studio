@@ -527,5 +527,169 @@ class DiscoveryTest(unittest.TestCase):
         self.assertEqual(lines[3], "slowest: a.dir/a.c.o 5 s, a.dir/cmake_pch.h.pch 4 s, libobs-metal/libobs-metal.dylib 3 s")
 
 
+class HybridOwnerTest(unittest.TestCase):
+    def test_cross_tier2_selects_hybrid_owner_backends(self):
+        tier2 = (Path(__file__).resolve().parent.parent / "cmake/cross/tier2.cmake").read_text()
+        owner_block = tier2.index("if(OS_MACOS OR OS_WINDOWS)")
+        self.assertLess(tier2.index("set(OBS_LIBOBS_BACKEND HYBRID"), owner_block,
+                        "Tier 2 must select the hybrid owner backends before the recipes")
+        self.assertLess(tier2.index("libobs/cmake/rust-target.cmake"), owner_block,
+                        "Tier 2 must include obs_serialize_cargo_build before the recipes")
+
+    def _reply(self, directory: Path, targets: dict[str, list[str]]) -> Path:
+        refs = []
+        for name, fragments in targets.items():
+            target = {"id": name, "name": name, "type": "EXECUTABLE",
+                      "link": {"commandFragments": [{"fragment": fragment, "role": "libraries"}
+                                                     for fragment in fragments]}}
+            (directory / f"{name}.json").write_text(json.dumps(target))
+            refs.append({"id": name, "name": name, "jsonFile": f"{name}.json"})
+        (directory / "codemodel.json").write_text(json.dumps({"configurations": [{"targets": refs}]}))
+        (directory / "index-1.json").write_text(json.dumps(
+            {"reply": {"codemodel-v2": {"jsonFile": "codemodel.json"}}}))
+        return directory
+
+    def test_win_hybrid_owner_tests_link_the_rust_archives(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            reply = self._reply(Path(temporary), {
+                "test_happy_eyeballs": ["libobs_rust.lib", "obs_happy_eyeballs_plugin.lib"],
+                "test_dynamics_threshold": ["libobs_rust.lib", "obs_filters_plugin.lib"],
+                "test_media_alpha_network": ["libobs_rust.lib", "obs_media_playback_plugin.lib"],
+                "test_flv_mux": ["libobs_rust.lib", "obs_outputs_plugin.lib"],
+            })
+            cmocka_link_check.validate_hybrid_owners(reply, "win-x64")
+
+    def test_mac_hybrid_owner_tests_link_the_rust_archives(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            reply = self._reply(Path(temporary), {
+                "test_happy_eyeballs": ["liblibobs_rust.a", "libobs_happy_eyeballs_plugin.a"],
+                "test_dynamics_threshold": ["liblibobs_rust.a", "libobs_filters_plugin.a"],
+                "test_media_alpha_network": ["liblibobs_rust.a", "libobs_media_playback_plugin.a"],
+                "test_flv_mux": ["liblibobs_rust.a", "libobs_outputs_plugin.a"],
+            })
+            cmocka_link_check.validate_hybrid_owners(reply, "mac-arm64")
+
+    def test_missing_rust_archive_or_c_reference_substitution_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            reply = self._reply(Path(temporary), {
+                "test_happy_eyeballs": ["obs_happy_eyeballs_plugin.lib"],
+                "test_dynamics_threshold": ["obs_filters_plugin.lib"],
+                "test_media_alpha_network": ["obs_media_playback_plugin.lib"],
+                "test_flv_mux": ["obs_outputs_plugin.lib"],
+            })
+            cmocka_link_check.validate_hybrid_owners(reply, "win-x64")
+            (reply / "test_dynamics_threshold.json").write_text(json.dumps(
+                {"name": "test_dynamics_threshold", "type": "EXECUTABLE",
+                 "link": {"commandFragments": [{"fragment": "obs-filters-dsp-c-reference.lib", "role": "libraries"}]}}))
+            with self.assertRaisesRegex(ValueError, "C reference obs-filters-dsp-c-reference"):
+                cmocka_link_check.validate_hybrid_owners(reply, "win-x64")
+            (reply / "test_dynamics_threshold.json").write_text(json.dumps(
+                {"name": "test_dynamics_threshold", "type": "EXECUTABLE",
+                 "link": {"commandFragments": [{"fragment": "obs_filters_plugin.lib", "role": "libraries"}]}}))
+            (reply / "test_media_alpha_network.json").write_text(json.dumps(
+                {"name": "test_media_alpha_network", "type": "EXECUTABLE", "link": {}}))
+            with self.assertRaisesRegex(ValueError, "obs_media_playback_plugin.lib"):
+                cmocka_link_check.validate_hybrid_owners(reply, "win-x64")
+            (reply / "test_flv_mux.json").unlink()
+            with self.assertRaises(FileNotFoundError):
+                cmocka_link_check.validate_hybrid_owners(reply, "win-x64")
+
+    def test_explicit_c_reference_tests_stay_on_the_c_archive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            reply = self._reply(Path(temporary), {
+                "test_happy_eyeballs": ["obs_happy_eyeballs_plugin.lib"],
+                "test_dynamics_threshold": ["obs_filters_plugin.lib"],
+                "test_media_alpha_network": ["obs_media_playback_plugin.lib"],
+                "test_flv_mux": ["obs_outputs_plugin.lib"],
+                "test_happy_eyeballs_c_reference": ["happy-eyeballs-c-reference.lib"],
+            })
+            cmocka_link_check.validate_hybrid_owners(reply, "win-x64")
+            (reply / "test_happy_eyeballs_c_reference.json").write_text(json.dumps(
+                {"name": "test_happy_eyeballs_c_reference", "type": "EXECUTABLE",
+                 "link": {"commandFragments": [{"fragment": "obs_happy_eyeballs_plugin.lib", "role": "libraries"}]}}))
+            with self.assertRaisesRegex(ValueError, "must link happy-eyeballs-c-reference"):
+                cmocka_link_check.validate_hybrid_owners(reply, "win-x64")
+
+    def test_linked_binary_must_define_symbol_extracted_from_rust_archive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            reply = self._reply(work, {
+                "test_happy_eyeballs": ["shared/happy-eyeballs/libobs_happy_eyeballs_plugin.a"],
+            })
+            archive = work / "shared/happy-eyeballs/libobs_happy_eyeballs_plugin.a"
+            binary = work / "test/cmocka/test_happy_eyeballs"
+            for path in (archive, binary):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            symbol = "__RNvMs_NtCs26YRnFh3wK8_18obs_happy_eyeballs9connectorNtB4_13HappyEyeballs7connect"
+            archive_output = (f"Archive : {archive}\n{archive}(member.o):\n\nSYMBOL TABLE:\n"
+                              "0000000000000000 g     F __TEXT,__text _happy_eyeballs_connect\n"
+                              f"000000000001da80 g     F __TEXT,__text {symbol}\n")
+            binary_output = ("path: file format Mach-O arm64\n\nSYMBOL TABLE:\n"
+                             f"000000000001da80 g     F __TEXT,__text {symbol}\n")
+
+            def objdump(args, **kwargs):
+                self.assertEqual(args[:3], ["/tools/llvm-objdump", "--macho", "--syms"])
+                output = archive_output if args[-1] == str(archive) else binary_output
+                return subprocess.CompletedProcess(args, 0, stdout=output, stderr="")
+
+            with mock.patch.object(cmocka_link_check.subprocess, "run", side_effect=objdump), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as log:
+                got = cmocka_link_check.verify_linked_hybrid_symbol(
+                    reply, work, "mac-arm64", "/tools/llvm-objdump")
+            self.assertEqual(got, symbol)
+            self.assertIn(f"{symbol} from {archive}", log.getvalue())
+
+            binary_output = ("SYMBOL TABLE:\n"
+                             "0000000000000000 g     F __TEXT,__text _happy_eyeballs_connect\n")
+            with mock.patch.object(cmocka_link_check.subprocess, "run", side_effect=objdump), \
+                    self.assertRaisesRegex(ValueError, "defines no Rust symbol"):
+                cmocka_link_check.verify_linked_hybrid_symbol(
+                    reply, work, "mac-arm64", "/tools/llvm-objdump")
+
+    def test_link_prints_configure_time_and_verifies_linked_symbols(self):
+        events = []
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+
+            def run(args, **kwargs):
+                events.append("configure")
+                return mock.Mock()
+
+            def validate(*args):
+                events.append("validate")
+
+            def build(*args, **kwargs):
+                events.append("build")
+
+            def verify(*args):
+                events.append("symbols")
+
+            def tool(target, option):
+                if option == "--print-ar":
+                    return "/tools/llvm-ar"
+                self.assertEqual(option, "--print-prog-name=llvm-objdump")
+                return "/tools/llvm-objdump"
+
+            with mock.patch.object(cmocka_link_check.local_gate, "add_target"), \
+                    mock.patch.object(cmocka_link_check, "darwin_runtime_flags", return_value={}), \
+                    mock.patch.object(cmocka_link_check, "configure_toolchain_args", return_value=[]), \
+                    mock.patch.object(cmocka_link_check.local_gate, "soldr_cargo"), \
+                    mock.patch.object(cmocka_link_check, "soldr_tool", side_effect=tool), \
+                    mock.patch.object(cmocka_link_check.subprocess, "run", side_effect=run), \
+                    mock.patch.object(cmocka_link_check, "validate_hybrid_owners", side_effect=validate), \
+                    mock.patch.object(cmocka_link_check, "build_targets", side_effect=build), \
+                    mock.patch.object(cmocka_link_check, "verify_linked_hybrid_symbol", side_effect=verify), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as log:
+                cmocka_link_check._link("mac-arm64", work, 1, {
+                    "CMAKE_C_COMPILER_LAUNCHER": "ccache",
+                    "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
+                })
+        text = log.getvalue()
+        self.assertEqual(events, ["configure", "validate", "build", "symbols"])
+        self.assertRegex(text, r"Tier 2 mac-arm64: configured in \d+\.\d+s")
+        self.assertLess(text.index("configured in"), text.index("linked in"))
+
+
 if __name__ == "__main__":
     unittest.main()
