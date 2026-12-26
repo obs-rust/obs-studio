@@ -22,7 +22,7 @@
 //! them, except for that frame's rating. It gets a buffer with bytes behind the
 //! data that leave the rating as it is, which is what the Rust does.
 
-use super::collect::{collect_av1_header, collect_av1_packet, collect_hevc_header};
+use super::collect::{HevcHeader, collect_av1_header, collect_av1_packet, collect_hevc_header};
 use obs_outputs::ffi::{obs_outputs_av1_header, obs_outputs_av1_packet, obs_outputs_hevc_header};
 use obs_outputs::hevc::{NoRecord, Refusal, configuration_record, original_configuration_record};
 
@@ -52,25 +52,28 @@ unsafe extern "C" {
 
 /// Compares both sides, unless the C has no defined result or stops.
 pub fn hevc_header_matches(data: &[u8]) -> bool {
+    hevc_header_matches_with(data, oracle_outputs_hevc_header)
+}
+
+/// [`hevc_header_matches`] with `oracle` as the C. Where the C, read in its
+/// own order, has no defined result, `oracle` is never called.
+pub fn hevc_header_matches_with(data: &[u8], oracle: HevcHeader) -> bool {
     if data.is_empty() {
         return false;
     }
+    let as_original = original_configuration_record(data);
     if let Err(NoRecord {
         refusal: Refusal::Undefined,
         ..
-    }) = configuration_record(data)
+    }) = as_original
     {
         return false;
     }
-    let original = collect_hevc_header(data, oracle_outputs_hevc_header);
-    let as_original = original_configuration_record(data);
-    if configuration_record(data) != as_original {
+    let differs = configuration_record(data) != as_original;
+    let original = collect_hevc_header(data, oracle);
+    if differs {
         // #7863: only the reading of the HRD parameters differs
         let as_original = match as_original {
-            Err(NoRecord {
-                refusal: Refusal::Undefined,
-                ..
-            }) => return false,
             Ok(record) => (record.len(), Some(record.into_owned())),
             Err(NoRecord { size, .. }) => (size, None),
         };

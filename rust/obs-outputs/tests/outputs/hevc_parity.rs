@@ -4,11 +4,12 @@
 //! the intentional differences; no recorded stream shows them.
 
 use super::bit_writer::{BitWriter, Choices};
-use super::codec_oracle::hevc_header_matches as matches_oracle;
+use super::codec_oracle::{hevc_header_matches as matches_oracle, hevc_header_matches_with};
 use super::hevc::{STREAMS, general_picture_rate_units, header_units};
 use obs_c_oracle::parity::cases;
-use obs_outputs::hevc::configuration_record;
+use obs_outputs::hevc::{NoRecord, Refusal, configuration_record, original_configuration_record};
 use proptest::prelude::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[test]
 fn recorded_streams_match_oracle() {
@@ -25,9 +26,59 @@ fn general_picture_rate_is_the_difference() {
     let data = general_picture_rate_units();
     assert_ne!(
         configuration_record(&data),
-        obs_outputs::hevc::original_configuration_record(&data)
+        original_configuration_record(&data)
     );
     assert!(!matches_oracle(&data));
+}
+
+static ORACLE_CALLED: AtomicBool = AtomicBool::new(false);
+
+/// Stands in for the C, and records that it was called.
+unsafe extern "C" fn called_oracle(
+    _data: *const u8,
+    _size: usize,
+    _out: *mut u8,
+    _capacity: usize,
+    _has_header: *mut bool,
+) -> usize {
+    ORACLE_CALLED.store(true, Ordering::SeqCst);
+    0
+}
+
+/// Where the C read in its own order has no defined result, the C is not
+/// called: the guard follows the C's reading, not the Rust's.
+#[test]
+fn undefined_original_never_calls_oracle() {
+    let mut undefined = 0;
+    let picture_rate = general_picture_rate_units();
+    let streams = STREAMS
+        .iter()
+        .map(|(_, stream)| header_units(stream).concat());
+    for units in streams.chain([picture_rate]) {
+        let sets = &units[..units.len().min(170)];
+        let cuts = (1..sets.len()).map(|len| sets[..len].to_vec());
+        let flips = (0..sets.len() * 8).map(|bit| {
+            let mut damaged = sets.to_vec();
+            damaged[bit / 8] ^= 0x80 >> (bit % 8);
+            damaged
+        });
+        for data in cuts.chain(flips) {
+            if !matches!(
+                original_configuration_record(&data),
+                Err(NoRecord {
+                    refusal: Refusal::Undefined,
+                    ..
+                })
+            ) {
+                continue;
+            }
+            undefined += 1;
+            ORACLE_CALLED.store(false, Ordering::SeqCst);
+            assert!(!hevc_header_matches_with(&data, called_oracle));
+            assert!(!ORACLE_CALLED.load(Ordering::SeqCst), "{data:02x?}");
+        }
+    }
+    assert!(undefined > 0);
 }
 
 /// Units left out, repeated and in another order.
