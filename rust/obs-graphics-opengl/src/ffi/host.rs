@@ -5,14 +5,19 @@
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::sync::LazyLock;
 
+use super::parser;
+
 pub const LOG_ERROR: c_int = 100;
+pub const LOG_WARNING: c_int = 200;
 pub const LOG_DEBUG: c_int = 400;
 
 type Blog = unsafe extern "C" fn(c_int, *const c_char, ...);
+type Bmalloc = unsafe extern "C" fn(usize) -> *mut c_void;
 type Bfree = unsafe extern "C" fn(*mut c_void);
 
 struct Functions {
     blog: Option<Blog>,
+    bmalloc: Option<Bmalloc>,
     bfree: Option<Bfree>,
 }
 
@@ -23,6 +28,8 @@ static FUNCTIONS: LazyLock<Functions> = LazyLock::new(|| {
     unsafe {
         let functions = Functions {
             blog: symbol(c"blog").map(|address| std::mem::transmute::<*mut c_void, Blog>(address)),
+            bmalloc: symbol(c"bmalloc")
+                .map(|address| std::mem::transmute::<*mut c_void, Bmalloc>(address)),
             bfree: symbol(c"bfree")
                 .map(|address| std::mem::transmute::<*mut c_void, Bfree>(address)),
         };
@@ -60,6 +67,63 @@ pub unsafe fn bfree(pointer: *mut c_void) {
         // SAFETY: as the caller promises.
         unsafe { bfree(pointer) };
     }
+}
+
+/// `bmalloc`. Null when the host does not export it.
+///
+/// # Safety
+/// The caller frees the memory with [`bfree`], or gives it to one who does.
+pub unsafe fn bmalloc(size: usize) -> *mut c_void {
+    match FUNCTIONS.bmalloc {
+        // SAFETY: any size may be asked for.
+        Some(bmalloc) => unsafe { bmalloc(size) },
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// The shader parser, or `None` if the host does not export all of it.
+pub fn parser_functions() -> Option<&'static parser::Functions> {
+    static PARSER: LazyLock<Option<parser::Functions>> = LazyLock::new(|| {
+        // SAFETY: the types are the ones of `libobs/graphics/shader-parser.h`,
+        // `libobs/util/lexer.h` and `libobs/util/cf-lexer.h`, and an address
+        // and a function pointer have the same representation.
+        unsafe {
+            Some(parser::Functions {
+                shader_parse: std::mem::transmute::<
+                    *mut c_void,
+                    unsafe extern "C" fn(
+                        *mut parser::shader_parser,
+                        *const c_char,
+                        *const c_char,
+                    ) -> bool,
+                >(symbol(c"shader_parse")?),
+                shader_sampler_convert: std::mem::transmute::<
+                    *mut c_void,
+                    unsafe extern "C" fn(
+                        *mut parser::shader_sampler,
+                        *mut super::samplers::gs_sampler_info,
+                    ),
+                >(symbol(c"shader_sampler_convert")?),
+                get_shader_param_type: std::mem::transmute::<
+                    *mut c_void,
+                    unsafe extern "C" fn(*const c_char) -> c_int,
+                >(symbol(c"get_shader_param_type")?),
+                error_data_buildstring: std::mem::transmute::<
+                    *mut c_void,
+                    unsafe extern "C" fn(*mut parser::error_data) -> *mut c_char,
+                >(symbol(c"error_data_buildstring")?),
+                cf_lexer_free: std::mem::transmute::<
+                    *mut c_void,
+                    unsafe extern "C" fn(*mut parser::cf_lexer),
+                >(symbol(c"cf_lexer_free")?),
+                cf_preprocessor_free: std::mem::transmute::<
+                    *mut c_void,
+                    unsafe extern "C" fn(*mut parser::cf_preprocessor),
+                >(symbol(c"cf_preprocessor_free")?),
+            })
+        }
+    });
+    PARSER.as_ref()
 }
 
 /// The address of a symbol of libobs, or of the program if that has libobs in
