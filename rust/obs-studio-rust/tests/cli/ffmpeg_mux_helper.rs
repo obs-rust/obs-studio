@@ -718,3 +718,28 @@ fn ffmpeg_mux_helper_reports_a_disk_that_is_full_at_the_end() {
         assert_eq!(theirs.status.code(), Some(0), "{file}: the C changed");
     }
 }
+
+/// The same (#7971) for a recording so small that the C library holds all of
+/// it until the file is closed.
+#[cfg(target_os = "linux")]
+#[test]
+fn ffmpeg_mux_helper_reports_a_full_disk_at_the_close() {
+    let (Some(rust), Some(c)) = (helper(RUST), helper(C)) else {
+        return;
+    };
+    let mut stream = message(AUDIO, 0, 0, 0);
+    stream.extend(message(AUDIO, 0, 512, 0));
+    stream.extend([0; 512]);
+    for file in ["out.wav", "out.mkv", "out.aif"] {
+        let [ours, theirs] = [&rust, &c].map(|program| {
+            let directory = tempfile::tempdir().unwrap();
+            std::os::unix::fs::symlink("/dev/full", directory.path().join(file)).unwrap();
+            let options = audio_options("pcm_s16le");
+            run(program, directory.path(), file, &options, "", send(&stream))
+        });
+        let message = format!("Error writing to '{file}', No space left on device\n");
+        assert_eq!(text(&ours.stderr), message);
+        assert_eq!(ours.status.code(), Some(255), "{file}");
+        assert_eq!(theirs.status.code(), Some(0), "{file}: the C changed");
+    }
+}
