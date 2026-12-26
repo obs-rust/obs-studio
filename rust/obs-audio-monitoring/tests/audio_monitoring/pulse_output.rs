@@ -8,7 +8,7 @@ use obs_audio_monitoring::pulse_output::{
     Timing,
 };
 use obs_audio_monitoring::pulse_stream_flags::{
-    SUBSCRIPTION_EVENT_CHANGE, SUBSCRIPTION_EVENT_NEW, SUBSCRIPTION_EVENT_REMOVE,
+    INVALID_INDEX, SUBSCRIPTION_EVENT_CHANGE, SUBSCRIPTION_EVENT_NEW, SUBSCRIPTION_EVENT_REMOVE,
 };
 
 fn monitor_with_audio(f: &mut Fake) -> M {
@@ -645,6 +645,65 @@ fn a_monitor_that_replaces_the_last_one_has_a_queue() {
     assert_eq!(steps(&f, "take_queue under the monitors lock"), 1);
     assert_eq!(steps(&f, "take_queue"), 0);
     assert_eq!(steps(&f, "destroy_queue"), 1);
+}
+
+/// #7931: no sink event reaches a monitor before it is listed, so it looks
+/// once whether its sink (index 0 here) changed since it opened.
+#[test]
+fn a_listed_monitor_looks_for_a_missed_sink_event() {
+    for (found, reopened) in [
+        (None, 0),                // the server did not answer
+        (Some(0), 0),             // the same sink
+        (Some(5), 1),             // unplugged and plugged again
+        (Some(INVALID_INDEX), 1), // gone
+    ] {
+        let mut f = Fake::new();
+        let s = f.add_source(SourceData::default());
+        f.found_sink = found;
+        let m = pulse_output::create(&mut f, s).expect("create");
+        assert_eq!(f.looked_up, Some(b"dev".to_vec()));
+        assert_eq!(steps(&f, "install_monitor"), reopened, "{found:?}");
+        // One capture callback is left, whatever was opened again.
+        assert_eq!(steps(&f, "add_capture_callback"), 1 + reopened);
+        assert_eq!(steps(&f, "remove_capture_callback"), reopened);
+        assert_eq!(f.registered, vec![m]);
+        assert!(!f.monitors_locked);
+    }
+}
+
+/// #7931: the lookup holds no lock, so its answer may come too late.
+#[test]
+fn a_late_answer_reopens_nothing_else() {
+    type Meanwhile = fn(&mut Fake, M);
+
+    fn destroyed(f: &mut Fake, m: M) {
+        pulse_output::destroy(f, Some(m));
+    }
+    fn replaced_at_the_same_address(f: &mut Fake, m: M) {
+        destroyed(f, m);
+        let other = f.new_monitor();
+        f.monitors[m.0 as usize] = f.m(other).clone();
+        f.register_monitor(m);
+    }
+    fn reset(f: &mut Fake, m: M) {
+        pulse_output::reset(f, m);
+    }
+    let cases: [(Meanwhile, usize, usize); 3] = [
+        (destroyed, 0, 0),
+        (replaced_at_the_same_address, 0, 1),
+        (reset, 1, 1),
+    ];
+    for (case, (meanwhile, reopened, listed)) in cases.into_iter().enumerate() {
+        let mut f = Fake::new();
+        let s = f.add_source(SourceData::default());
+        f.found_sink = Some(5);
+        f.during_find_sink = Some(meanwhile);
+        pulse_output::create(&mut f, s);
+        assert!(f.during_find_sink.is_none());
+        assert_eq!(steps(&f, "install_monitor"), reopened, "case {case}");
+        assert_eq!(f.registered.len(), listed, "case {case}");
+        assert!(!f.monitors_locked);
+    }
 }
 
 #[test]

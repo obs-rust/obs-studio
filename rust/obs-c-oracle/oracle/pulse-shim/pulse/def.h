@@ -27,6 +27,7 @@
 #include <stdint.h>
 
 #define PA_INVALID_INDEX ((uint32_t)-1)
+#define PA_ERR_NOENTITY 5
 
 typedef enum pa_stream_flags {
 	PA_STREAM_NOFLAGS = 0x0000U,

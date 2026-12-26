@@ -4507,6 +4507,8 @@ area.
 
 - **The PipeWire audio input no longer crashes with large packets.** With PipeWire 1.6, OBS crashed when an audio input used the native PipeWire capture and the server handed over more than 128 frames at once, for example with `clock.force-quantum` set. The AppImage, which ships an older PipeWire, did not crash. *Linux*. Issue [#7669](https://github.com/obs-rust/obs-studio/issues/7669).
 
+- **Audio monitoring no longer stays on the wrong device after a badly timed unplug.** When the chosen monitoring device was removed just as a source's monitoring started, the sound could play on the default device without a warning, and stay there after the chosen device was back. OBS now notices, says so in the log, and returns to the chosen device. *Linux, FreeBSD*, pending merge. Issue [#7931](https://github.com/obs-rust/obs-studio/issues/7931).
+
 - **Audio monitoring recovers when the sound server ends its stream.** On Linux and FreeBSD, when PulseAudio or PipeWire ended only the monitoring stream (for example the fallback stream opened after the chosen device was unplugged), monitoring stayed silent until the device came back or was selected again. OBS now opens the stream again with the next audio, at most once per second. *Linux, FreeBSD*, pending merge. Issue [#4753](https://github.com/obs-rust/obs-studio/issues/4753).
 
 - **Volume meters are right again with Noise Suppression.** Since the betas of 2026-12-13, the meter of a source with a Noise Suppression filter could jump to 0 dB and show clipping on every channel but the first, for example with some USB microphones. The sound itself was not affected. Issue [#7663](https://github.com/obs-rust/obs-studio/issues/7663).

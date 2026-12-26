@@ -108,6 +108,8 @@ pub(super) struct Config {
     /// default sink only because the chosen one is missing.
     pub(super) sink_idx: u32,
     pub(super) fallback: bool,
+    /// A number no other opening has.
+    pub(super) opening: u64,
 }
 
 impl Default for Config {
@@ -124,6 +126,7 @@ impl Default for Config {
             ignore: false,
             sink_idx: 0,
             fallback: false,
+            opening: 0,
         }
     }
 }
