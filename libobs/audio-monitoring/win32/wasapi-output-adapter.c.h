@@ -563,6 +563,28 @@ int32_t wasapi_playback_release_buffer(struct wasapi_playback *playback)
 	return render->lpVtbl->ReleaseBuffer(render, playback->resample_frames, 0);
 }
 
+bool wasapi_playback_stream_lost(const struct audio_monitor *monitor)
+{
+	return monitor->stream_lost;
+}
+
+void wasapi_playback_set_stream_lost(struct audio_monitor *monitor, bool lost)
+{
+	monitor->stream_lost = lost;
+}
+
+void wasapi_playback_log_stream_lost(const struct audio_monitor *monitor, int call, int32_t hr)
+{
+	const char *name = "GetCurrentPadding";
+
+	if (call == WASAPI_PLAYBACK_GET_BUFFER)
+		name = "GetBuffer";
+	else if (call == WASAPI_PLAYBACK_RELEASE_BUFFER)
+		name = "ReleaseBuffer";
+
+	warn("%s: Lost the stream, reopening it: %s failed: %08lX", "on_audio_playback", name, (unsigned long)hr);
+}
+
 /* ---- process_audio_delay -------------------------------------------- */
 
 const uint64_t *wasapi_playback_last_frame_ts(const struct audio_monitor *monitor)

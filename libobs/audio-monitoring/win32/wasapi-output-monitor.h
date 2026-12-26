@@ -29,6 +29,8 @@ struct audio_monitor {
 	uint32_t channels;
 	bool source_has_video;
 	bool ignore;
+	/* The loss of the stream is logged; false again once a packet plays. */
+	bool stream_lost;
 
 	int64_t lowest_audio_offset;
 	struct deque delay_buffer;

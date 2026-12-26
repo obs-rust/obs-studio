@@ -65,6 +65,20 @@ void wasapi_playback_apply_volume(struct wasapi_playback *playback, float volume
 void wasapi_playback_copy_to_output(struct wasapi_playback *playback);
 int32_t wasapi_playback_release_buffer(struct wasapi_playback *playback);
 
+/* The COM call that lost the stream, in the order of the StreamCall variants
+ * in wasapi_playback.rs. */
+enum wasapi_playback_call {
+	WASAPI_PLAYBACK_GET_CURRENT_PADDING = 0,
+	WASAPI_PLAYBACK_GET_BUFFER,
+	WASAPI_PLAYBACK_RELEASE_BUFFER,
+};
+
+/* Whether the loss of the stream is logged already, and the line for it
+ * (#8000). */
+bool wasapi_playback_stream_lost(const struct audio_monitor *monitor);
+void wasapi_playback_set_stream_lost(struct audio_monitor *monitor, bool lost);
+void wasapi_playback_log_stream_lost(const struct audio_monitor *monitor, int call, int32_t hr);
+
 /* process_audio_delay()'s steps: the source's clock and video timestamp, the
  * packet's sync offset, the queue and the scratch buffer. */
 /* The source's last_frame_ts by address: the video thread writes it under

@@ -12,12 +12,10 @@
 use std::ptr;
 
 use obs_audio_monitoring::wasapi_monitor::Host as MonitorHost;
-use obs_audio_monitoring::wasapi_playback::{self, Audio, EPSILON, close_float};
+use obs_audio_monitoring::wasapi_playback::{self, Audio, EPSILON, StreamCall, close_float};
 
-use super::wasapi_fake::{Fake, MonitorId, Packet, Source, SourceId};
-
-/// The C's `FAILED(hr)` side: any negative HRESULT.
-const E_FAIL: i32 = -1;
+use super::wasapi_fake::{Endpoint, Fake, MonitorId, Packet, Source, SourceId};
+use super::wasapi_probe_fake::E_FAIL;
 
 /// One playback scenario, numbered as `enum oracle_wasapi_playback_scenario`
 /// in `oracle/wasapi_output_host.h`.
@@ -51,6 +49,10 @@ pub(crate) enum Scenario {
     Stale = 12,
     /// 13: the video has stood still for 100 ms and one packet.
     Stalled = 13,
+    /// 14: `GetBuffer()` fails again, and the loss is logged already.
+    GetBufferFailsAgain = 14,
+    /// 15: a packet plays after a logged loss.
+    PlaysAgain = 15,
 }
 
 // The oracle's numbering: only the Tier 3 parity test
@@ -64,7 +66,7 @@ impl Scenario {
     }
 
     /// Every scenario, in the oracle's order.
-    pub(crate) const ALL: [Self; 14] = [
+    pub(crate) const ALL: [Self; 16] = [
         Self::Play,
         Self::Volume,
         Self::VolumeWithinEpsilon,
@@ -79,6 +81,8 @@ impl Scenario {
         Self::Drag,
         Self::Stale,
         Self::Stalled,
+        Self::GetBufferFailsAgain,
+        Self::PlaysAgain,
     ];
 }
 
@@ -163,6 +167,11 @@ pub(crate) fn setup(scenario: Scenario) -> (Fake, SourceId, MonitorId) {
             m.prev_video_ts = 500_000_000;
             m.time_since_prev = 100_000_001;
         }
+        Scenario::GetBufferFailsAgain => {
+            fake.playback_get_buffer = E_FAIL;
+            fake.monitor_mut(monitor).stream_lost = true;
+        }
+        Scenario::PlaysAgain => fake.monitor_mut(monitor).stream_lost = true,
     }
 
     (fake, source, monitor)
@@ -292,7 +301,7 @@ fn a_failed_padding_read_drops_the_stream_for_a_reconnect() {
     assert_eq!(
         fake.trace,
         [
-            &["resample", "get_current_padding"][..],
+            &["resample", "get_current_padding", "log"][..],
             &FREE_FOR_RECONNECT[..]
         ]
         .concat()
@@ -315,7 +324,7 @@ fn a_failed_get_buffer_drops_the_stream_for_a_reconnect() {
     assert_eq!(
         fake.trace,
         [
-            &["resample", "get_current_padding", "get_buffer"][..],
+            &["resample", "get_current_padding", "get_buffer", "log"][..],
             &FREE_FOR_RECONNECT[..]
         ]
         .concat()
@@ -341,7 +350,8 @@ fn a_failed_release_buffer_drops_the_stream_for_a_reconnect() {
                 "resample",
                 "get_current_padding",
                 "get_buffer",
-                "release_buffer"
+                "release_buffer",
+                "log"
             ][..],
             &FREE_FOR_RECONNECT[..]
         ]
@@ -355,6 +365,89 @@ fn a_failed_release_buffer_drops_the_stream_for_a_reconnect() {
     assert!(!m.render);
     assert!(!m.resampler);
     assert!(!m.locked);
+}
+
+/// A source's blocks reach an endpoint whose shortest period makes a buffer
+/// smaller than one block (#8000).
+#[test]
+fn a_block_larger_than_the_low_latency_buffer_still_plays() {
+    const BLOCKS: usize = 10;
+    let mut fake = Fake::new();
+    // 10 ms blocks, as a WASAPI microphone delivers them, and an engine that
+    // goes down to 128 frames.
+    fake.playback_resample_frames = 480;
+    fake.endpoint = Some(Endpoint::with_min_period(128));
+    let source = fake.add_source(Source::default());
+    let monitor = MonitorHost::new_monitor(&mut fake);
+    fake.monitor_mut(monitor).source = Some(source);
+
+    for _ in 0..BLOCKS {
+        call(&mut fake, monitor, source);
+    }
+
+    assert_eq!(
+        (
+            fake.count("release_buffer"),
+            fake.count("initialize_stream")
+        ),
+        (BLOCKS, 1),
+        "blocks played, streams opened"
+    );
+    assert_eq!(fake.playback_output_frames, 480);
+}
+
+#[test]
+fn a_logged_loss_is_not_logged_again_and_a_played_packet_ends_it() {
+    let (mut fake, source, monitor) = setup(Scenario::GetBufferFailsAgain);
+    call(&mut fake, monitor, source);
+    assert!(fake.playback_logs.is_empty());
+    assert!(fake.monitor(monitor).stream_lost);
+    assert!(!fake.monitor(monitor).client);
+
+    let (mut fake, source, monitor) = setup(Scenario::PlaysAgain);
+    call(&mut fake, monitor, source);
+    assert!(fake.playback_logs.is_empty());
+    assert!(!fake.monitor(monitor).stream_lost);
+}
+
+#[test]
+fn a_lost_stream_is_logged_once_until_a_packet_plays() {
+    let mut fake = Fake::new();
+    let source = fake.add_source(Source::default());
+    let monitor = MonitorHost::new_monitor(&mut fake);
+    fake.monitor_mut(monitor).source = Some(source);
+
+    // Three packets in a row lose the stream: one line.
+    fake.playback_get_buffer = E_FAIL;
+    for _ in 0..3 {
+        call(&mut fake, monitor, source);
+    }
+    assert_eq!(fake.playback_logs, vec![(StreamCall::GetBuffer, E_FAIL)]);
+
+    // A packet that is not written says nothing about the stream.
+    fake.playback_get_buffer = 0;
+    fake.playback_resample = false;
+    call(&mut fake, monitor, source);
+    assert!(fake.monitor(monitor).stream_lost);
+
+    // One plays, so the next loss is news.
+    fake.playback_resample = true;
+    call(&mut fake, monitor, source);
+    assert!(!fake.monitor(monitor).stream_lost);
+    fake.playback_padding = E_FAIL;
+    call(&mut fake, monitor, source);
+    fake.playback_padding = 0;
+    call(&mut fake, monitor, source);
+    fake.playback_release_buffer = E_FAIL;
+    call(&mut fake, monitor, source);
+    assert_eq!(
+        fake.playback_logs,
+        vec![
+            (StreamCall::GetBuffer, E_FAIL),
+            (StreamCall::GetCurrentPadding, E_FAIL),
+            (StreamCall::ReleaseBuffer, E_FAIL),
+        ]
+    );
 }
 
 #[test]

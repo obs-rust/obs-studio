@@ -21,7 +21,7 @@
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use crate::wasapi_playback::{self, Audio, Host};
+use crate::wasapi_playback::{self, Audio, Host, StreamCall};
 
 /// `MAX_AV_PLANES` of `media-io/media-io-defs.h`.
 const MAX_AV_PLANES: usize = 8;
@@ -82,6 +82,9 @@ unsafe extern "C" {
     fn wasapi_playback_apply_volume(playback: *mut c_void, volume: f32);
     fn wasapi_playback_copy_to_output(playback: *mut c_void);
     fn wasapi_playback_release_buffer(playback: *mut c_void) -> i32;
+    fn wasapi_playback_stream_lost(monitor: *const c_void) -> bool;
+    fn wasapi_playback_set_stream_lost(monitor: *mut c_void, lost: bool);
+    fn wasapi_playback_log_stream_lost(monitor: *const c_void, call: i32, hr: i32);
 
     fn wasapi_playback_last_frame_ts(monitor: *const c_void) -> *const u64;
     fn wasapi_playback_now_ns() -> u64;
@@ -202,6 +205,27 @@ impl Host for Adapter {
     fn release_buffer(&mut self, playback: Self::Playback) -> i32 {
         // SAFETY: the call's playback, after `get_buffer()`.
         unsafe { wasapi_playback_release_buffer(playback) }
+    }
+
+    fn stream_lost(&mut self, monitor: Self::Monitor) -> bool {
+        // SAFETY: a monitor the adapter returned.
+        unsafe { wasapi_playback_stream_lost(monitor) }
+    }
+
+    fn set_stream_lost(&mut self, monitor: Self::Monitor, lost: bool) {
+        // SAFETY: a monitor the adapter returned.
+        unsafe { wasapi_playback_set_stream_lost(monitor, lost) };
+    }
+
+    fn log_stream_lost(&mut self, monitor: Self::Monitor, call: StreamCall, hr: i32) {
+        // `enum wasapi_playback_call`.
+        let call = match call {
+            StreamCall::GetCurrentPadding => 0,
+            StreamCall::GetBuffer => 1,
+            StreamCall::ReleaseBuffer => 2,
+        };
+        // SAFETY: a monitor the adapter returned, with its source set.
+        unsafe { wasapi_playback_log_stream_lost(monitor, call, hr) };
     }
 
     fn last_frame_ts(&mut self, monitor: Self::Monitor) -> u64 {

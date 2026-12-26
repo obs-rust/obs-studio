@@ -60,6 +60,18 @@ pub struct Audio<'a> {
     pub timestamp: u64,
 }
 
+/// The COM call whose failure lost the stream, in the order of the C's
+/// `enum wasapi_playback_call`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamCall {
+    /// `IAudioClient::GetCurrentPadding()`.
+    GetCurrentPadding,
+    /// `IAudioRenderClient::GetBuffer()`.
+    GetBuffer,
+    /// `IAudioRenderClient::ReleaseBuffer()`.
+    ReleaseBuffer,
+}
+
 /// The C state the playback rules run on. Each method is one call of
 /// `wasapi-output-adapter.c.h`, and the ones that read a COM object, the
 /// source or the monitor name that read.
@@ -112,6 +124,12 @@ pub trait Host {
     fn copy_to_output(&mut self, playback: Self::Playback);
     /// `monitor->render->lpVtbl->ReleaseBuffer()`.
     fn release_buffer(&mut self, playback: Self::Playback) -> i32;
+    /// `monitor->stream_lost`: the loss is logged and nothing has played since.
+    fn stream_lost(&mut self, monitor: Self::Monitor) -> bool;
+    /// Stores `monitor->stream_lost`.
+    fn set_stream_lost(&mut self, monitor: Self::Monitor, lost: bool);
+    /// The warning that names the failed call and its HRESULT.
+    fn log_stream_lost(&mut self, monitor: Self::Monitor, call: StreamCall, hr: i32);
 
     /// `monitor->source->last_frame_ts`.
     fn last_frame_ts(&mut self, monitor: Self::Monitor) -> u64;
