@@ -1,16 +1,19 @@
 //! The boxes of the MP4 and MOV outputs: `plugins/obs-outputs/mp4-mux.c.h`.
 //!
 //! ISO/IEC 14496-12, and Apple's QuickTime File Format (QTFF) where a box says
-//! so. The muxer's queues and the file stay in C: it describes the movie with
-//! plain values ([`Movie`]), and these functions write the bytes in one pass.
+//! so. [`Queues`] has the packets that wait and the tables of the samples. The C
+//! side writes the file: it describes the movie with plain values ([`Movie`]),
+//! and these functions write the bytes of the boxes in one pass.
 
 mod fragment;
 mod movie;
+mod queues;
 mod sample_entry;
 mod writer;
 
 pub use fragment::fragment_contents;
 pub use movie::{file_type, movie_contents};
+pub use queues::{Packet, Queue, Queues, TrackId, TrackInfo, data_header, placeholder};
 use writer::Writer;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,13 +24,15 @@ pub enum Flavor {
     Mov,
 }
 
+/// `enum mp4_track_type`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    Video,
+    Video = 1,
     Audio,
     Chapters,
 }
 
+/// `enum mp4_codec`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Codec {
     /// Gets a sample description without an entry.
