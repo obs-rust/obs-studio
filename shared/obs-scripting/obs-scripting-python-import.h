@@ -70,7 +70,8 @@ PY_EXTERN int (*Import_PyEval_ThreadsInitialized)(void);
 PY_EXTERN void (*Import_PyEval_ReleaseThread)(PyThreadState *tstate);
 PY_EXTERN PyThreadState *(*Import_PyEval_SaveThread)(void);
 PY_EXTERN void (*Import_PyEval_RestoreThread)(PyThreadState *tstate);
-PY_EXTERN PyFrameObject *(*Import_PyEval_GetFrame)(void);
+/* Not PyFrameObject: the Python.h of Python 3.8, which the Windows dependencies pin, does not declare it. */
+PY_EXTERN struct _frame *(*Import_PyEval_GetFrame)(void);
 PY_EXTERN void (*Import_PySys_SetArgv)(int, wchar_t **);
 PY_EXTERN PyObject *(*Import_PyImport_ImportModule)(const char *name);
 PY_EXTERN PyObject *(*Import_PyObject_CallFunctionObjArgs)(PyObject *callable, ...);
