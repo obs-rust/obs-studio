@@ -10,8 +10,11 @@
 //! [`render_filters`] keeps the C's lock, reference and calls in their
 //! order:
 //!
-//! - `filter_mutex` locked; `filters.array[0]` read and
-//!   `obs_source_get_ref()` taken on it; `filter_mutex` unlocked.
+//! - `filter_mutex` locked; `filters.num` read again under it: when it
+//!   is 0 (the only filter was removed after the draw route read it,
+//!   #7746) `filter_mutex` unlocked and [`main_render`] drawn instead;
+//!   else `filters.array[0]` read and `obs_source_get_ref()` taken on it;
+//!   `filter_mutex` unlocked.
 //! - `rendering_filter` set, `obs_source_video_render()` of that reference
 //!   (NULL when none could be taken), `rendering_filter` cleared.
 //! - `obs_source_release()` of the reference.
@@ -97,9 +100,17 @@ pub trait Host {
 }
 
 /// `obs_source_render_filters(source)`: the first filter, referenced under
-/// `filter_mutex`, drawn with `rendering_filter` set, then released.
+/// `filter_mutex`, drawn with `rendering_filter` set, then released; the
+/// main draw when no filter is left under the lock.
 pub fn render_filters<H: Host>(host: &H, source: H::Source) {
     host.lock_filters(source);
+    if !host.has_filters(source) {
+        // The draw route saw a filter before the lock; the only one was
+        // removed since, so the source draws itself (#7746).
+        host.unlock_filters(source);
+        main_render(host, source);
+        return;
+    }
     let first_filter = host.get_ref(host.first_filter(source));
     host.unlock_filters(source);
 

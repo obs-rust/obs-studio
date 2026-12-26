@@ -1879,11 +1879,8 @@ bool *obs_source_enabled_setter_field(obs_source_t *source);
 signal_handler_t *obs_source_enabled_setter_signals(obs_source_t *source);
 
 /* Borrowed procedure-handler address. Caller rejects NULL before access. */
-/* Read-only count address; source lifetime and synchronization stay with C. */
-struct obs_source_filter_count_fields {
-	const size_t *count;
-};
-extern struct obs_source_filter_count_fields obs_source_filter_count_fields(const obs_source_t *source);
+/* The filter count, read under filter_mutex; caller rejects NULL. */
+extern size_t obs_source_filter_count_read(const obs_source_t *source);
 
 /* Caller rejects NULL before taking the writable rotation address. */
 extern long *obs_source_async_rotation_fields(obs_source_t *source);
@@ -1915,6 +1912,18 @@ static inline void obs_filter_link_store(struct obs_source **link, obs_source_t 
 #else
 	_InterlockedExchangePointer((void *volatile *)link, source);
 #endif
+}
+
+/* filters.num, read under filter_mutex: the list is changed under it while
+ * other threads render the source or count its filters (#7746). The mutex is
+ * recursive, so a caller that holds it can read too. */
+static inline size_t obs_source_filter_num(const struct obs_source *source)
+{
+	pthread_mutex_t *mutex = (pthread_mutex_t *)(uintptr_t)&source->filter_mutex;
+	pthread_mutex_lock(mutex);
+	const size_t num = source->filters.num;
+	pthread_mutex_unlock(mutex);
+	return num;
 }
 
 /* A call into the filters of a source without its filter_mutex

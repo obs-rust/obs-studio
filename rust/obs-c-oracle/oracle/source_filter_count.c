@@ -37,22 +37,6 @@ bool oracle_filter_count_unchanged(const void *handle)
 	return memcmp(&fixture->source, &fixture->before, sizeof(fixture->source)) == 0;
 }
 
-bool oracle_filter_count_address(const obs_source_t *source);
-bool oracle_filter_count_address(const obs_source_t *source)
-{
-	return obs_source_filter_count_fields(source).count == &source->filters.num;
-}
-
-void oracle_filter_count_layout(size_t *layout);
-void oracle_filter_count_layout(size_t *layout)
-{
-	layout[0] = sizeof(struct obs_source_filter_count_fields);
-	layout[1] = _Alignof(struct obs_source_filter_count_fields);
-	layout[2] = offsetof(struct obs_source_filter_count_fields, count);
-	layout[3] = sizeof(size_t);
-	layout[4] = _Alignof(size_t);
-}
-
 struct filter_count_log {
 	unsigned count;
 	int level;

@@ -14,14 +14,22 @@
 void obs_source_default_render_source_render(obs_source_t *source, gs_effect_t *effect);
 #define source_render obs_source_default_render_source_render
 
+static inline void obs_source_main_render(obs_source_t *source);
+
 static inline void obs_source_render_filters(obs_source_t *source)
 {
 	obs_source_t *first_filter;
 
 	/* The draw route read the count before this lock: the only filter may
-	 * have been removed since, and the array still names it (#7746). */
+	 * have been removed since, and the array still names it. Then the
+	 * source has no filter to draw it, and draws itself (#7746). */
 	pthread_mutex_lock(&source->filter_mutex);
-	first_filter = obs_source_get_ref(source->filters.num ? source->filters.array[0] : NULL);
+	if (!source->filters.num) {
+		pthread_mutex_unlock(&source->filter_mutex);
+		obs_source_main_render(source);
+		return;
+	}
+	first_filter = obs_source_get_ref(source->filters.array[0]);
 	pthread_mutex_unlock(&source->filter_mutex);
 
 	source->rendering_filter = true;
