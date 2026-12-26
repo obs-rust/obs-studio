@@ -101,7 +101,8 @@ int main(void) {
         run(
             r"""
 typedef intptr_t GLsizeiptr;
-typedef struct { bool is_dynamic; unsigned format; } gs_texture_t;
+enum gs_color_format { GS_UNKNOWN, GS_DXT1 };
+typedef struct { bool is_dynamic; enum gs_color_format format; } gs_texture_t;
 struct gs_texture_2d { gs_texture_t base; unsigned width, height, unpack_buffer; };
 #define is_texture_2d(...) true
 #define gs_get_format_bpp(x) 8u
@@ -121,6 +122,7 @@ static uint8_t *map(int target, int offset, GLsizeiptr size, int flags) {
 }
 static uint8_t *(*glMapBufferRange)(int, int, GLsizeiptr, int) = map;
 """
+            + header_function("gl-helpers.h", "gl_compressed_pitch")
             + function("texture2d", "gs_texture_map")
             + r"""
 int main(void) {
@@ -132,9 +134,11 @@ int main(void) {
         assert(stride == 8 && p == &data);
     }
     printf("range %d legacy %d\n", ranges, legacy);
-    t.base.format = 1;
+    t.base.format = GS_DXT1;
     assert(gs_texture_map(&t.base, &p, &stride));
-    t.base.format = 0;
+    /* 5 pixels are two 4x4 blocks; at the stub's 8 bpp a block is 16 bytes. */
+    assert(stride == 32);
+    t.base.format = GS_UNKNOWN;
     glMapBufferRange = NULL;
     assert(gs_texture_map(&t.base, &p, &stride));
     return ranges != 100 || legacy != 2;
