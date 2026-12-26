@@ -2,16 +2,16 @@
   "app": {
     "by_dir": {
       "frontend": 93178,
-      "libobs": 139989,
-      "plugins": 160892,
-      "shared": 17143
+      "libobs": 139988,
+      "plugins": 161344,
+      "shared": 17371
     },
-    "percent": 22.6,
-    "ported_lines": 92930,
-    "total_lines": 411202
+    "percent": 22.57,
+    "ported_lines": 92946,
+    "total_lines": 411881
   },
-  "commit": "6b515bf7",
-  "date": "2026-12-25",
+  "commit": "94d1abd1",
+  "date": "2026-12-26",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 59.11,
-          "ported_lines": 61317,
-          "total_lines": 103737
+          "percent": 59.12,
+          "ported_lines": 61333,
+          "total_lines": 103736
         },
         "graphics": {
           "percent": 77.6,
@@ -50,18 +50,18 @@
         }
       },
       "files": 1621,
-      "hybrid_lines": 47059,
-      "percent": 66.38,
-      "ported_lines": 92930,
-      "total_lines": 139989
+      "hybrid_lines": 47042,
+      "percent": 66.4,
+      "ported_lines": 92946,
+      "total_lines": 139988
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 60.02,
-            "ported_lines": 58055,
-            "total_lines": 96730
+            "percent": 60.05,
+            "ported_lines": 58074,
+            "total_lines": 96710
           },
           "graphics": {
             "percent": 78.15,
@@ -80,8 +80,8 @@
           }
         },
         "files": 1572,
-        "hybrid_lines": 43003,
-        "percent": 66.73,
+        "hybrid_lines": 42964,
+        "percent": 66.76,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-outputs.c.h",
@@ -1091,15 +1091,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 86265,
-        "total_lines": 129268
+        "ported_lines": 86284,
+        "total_lines": 129248
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 58.25,
-            "ported_lines": 52755,
-            "total_lines": 90573
+            "percent": 58.28,
+            "ported_lines": 52774,
+            "total_lines": 90553
           },
           "graphics": {
             "percent": 78.15,
@@ -1118,8 +1118,8 @@
           }
         },
         "files": 1549,
-        "hybrid_lines": 42146,
-        "percent": 65.75,
+        "hybrid_lines": 42107,
+        "percent": 65.78,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-outputs.c.h",
@@ -2109,15 +2109,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 80908,
-        "total_lines": 123054
+        "ported_lines": 80927,
+        "total_lines": 123034
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 58.96,
-            "ported_lines": 54335,
-            "total_lines": 92158
+            "percent": 58.98,
+            "ported_lines": 54351,
+            "total_lines": 92157
           },
           "graphics": {
             "percent": 77.67,
@@ -2136,8 +2136,8 @@
           }
         },
         "files": 1570,
-        "hybrid_lines": 42447,
-        "percent": 66.23,
+        "hybrid_lines": 42430,
+        "percent": 66.24,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -3143,12 +3143,12 @@
           "util/windows/window-helpers.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 83242,
-        "total_lines": 125689
+        "ported_lines": 83258,
+        "total_lines": 125688
       }
     }
   },
   "rust": {
-    "lines": 414167
+    "lines": 419168
   }
 }
