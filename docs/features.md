@@ -609,12 +609,15 @@ not get a line.
   Silicon `os_workgroup_t` thread membership. Audio monitoring on Windows is
   back on the ordinary one-second WASAPI buffer: with a low-latency stream, a
   device with a short period could stay silent. If a device refuses the audio,
-  the log now says why. *Windows, Linux, macOS*,
-  2026-12-09. Issues
+  the log now says why, once. OBS then tries again after 1 to 30 seconds instead
+  of about 100 times a second, and at once when the chosen device is back.
+  *Windows, Linux, macOS*, 2026-12-09. Issues
   [#6353](https://github.com/obs-rust/obs-studio/issues/6353),
   [#8000](https://github.com/obs-rust/obs-studio/issues/8000), PRs
   [#6360](https://github.com/obs-rust/obs-studio/pull/6360),
-  [#6377](https://github.com/obs-rust/obs-studio/pull/6377).
+  [#6377](https://github.com/obs-rust/obs-studio/pull/6377),
+  [#8009](https://github.com/obs-rust/obs-studio/pull/8009),
+  [#8030](https://github.com/obs-rust/obs-studio/pull/8030).
 
 - **`Auto (<resolved>)` Audio Backend selector with Legacy overrides.**
   Settings → Audio → Audio Backend defaults to `"auto"` (migrating saved

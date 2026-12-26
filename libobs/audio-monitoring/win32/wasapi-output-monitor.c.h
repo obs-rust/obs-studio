@@ -20,6 +20,14 @@
 
 #define warn(format, ...) do_log(LOG_WARNING, format, ##__VA_ARGS__)
 #define info(format, ...) do_log(LOG_INFO, format, ##__VA_ARGS__)
+
+/* Why the device could not be opened, unless this is a further try after a
+ * logged one (#8000). */
+#define warn_open(format, ...)                       \
+	do {                                         \
+		if (monitor->retry_wait == 0)        \
+			warn(format, ##__VA_ARGS__); \
+	} while (false)
 #define debug(format, ...) do_log(LOG_DEBUG, format, ##__VA_ARGS__)
 
 ACTUALLY_DEFINE_GUID(CLSID_MMDeviceEnumerator, 0xBCDE0395, 0xE52F, 0x467C, 0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69,
@@ -27,7 +35,6 @@ ACTUALLY_DEFINE_GUID(CLSID_MMDeviceEnumerator, 0xBCDE0395, 0xE52F, 0x467C, 0x8E,
 ACTUALLY_DEFINE_GUID(IID_IMMDeviceEnumerator, 0xA95664D2, 0x9614, 0x4F35, 0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17,
 		     0xE6);
 ACTUALLY_DEFINE_GUID(IID_IAudioClient, 0x1CB9AD4C, 0xDBFA, 0x4C32, 0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2);
-ACTUALLY_DEFINE_GUID(IID_IAudioClient3, 0x7ED4EE07, 0x8E67, 0x4CD4, 0x8C, 0x1A, 0x2B, 0x7A, 0x59, 0x87, 0xAD, 0x42);
 ACTUALLY_DEFINE_GUID(IID_IAudioRenderClient, 0xF294ACFC, 0x3146, 0x4483, 0xA7, 0xBF, 0xAD, 0xDC, 0xA7, 0xC2, 0x60,
 		     0xE2);
 
@@ -54,7 +61,7 @@ bool audio_monitor_init_wasapi(struct audio_monitor *monitor)
 
 	hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator, (void **)&immde);
 	if (FAILED(hr)) {
-		warn("%s: Failed to create IMMDeviceEnumerator: %08lX", __FUNCTION__, hr);
+		warn_open("%s: Failed to create IMMDeviceEnumerator: %08lX", __FUNCTION__, hr);
 		return false;
 	}
 
@@ -70,7 +77,7 @@ bool audio_monitor_init_wasapi(struct audio_monitor *monitor)
 	}
 
 	if (FAILED(hr)) {
-		warn("%s: Failed to get device: %08lX", __FUNCTION__, hr);
+		warn_open("%s: Failed to get device: %08lX", __FUNCTION__, hr);
 		goto fail;
 	}
 
@@ -80,13 +87,13 @@ bool audio_monitor_init_wasapi(struct audio_monitor *monitor)
 	hr = device->lpVtbl->Activate(device, &IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&monitor->client);
 	device->lpVtbl->Release(device);
 	if (FAILED(hr)) {
-		warn("%s: Failed to activate device: %08lX", __FUNCTION__, hr);
+		warn_open("%s: Failed to activate device: %08lX", __FUNCTION__, hr);
 		goto fail;
 	}
 
 	hr = monitor->client->lpVtbl->GetMixFormat(monitor->client, &wfex);
 	if (FAILED(hr)) {
-		warn("%s: Failed to get mix format: %08lX", __FUNCTION__, hr);
+		warn_open("%s: Failed to get mix format: %08lX", __FUNCTION__, hr);
 		goto fail;
 	}
 
@@ -95,7 +102,7 @@ bool audio_monitor_init_wasapi(struct audio_monitor *monitor)
 	 * (#8000). */
 	hr = monitor->client->lpVtbl->Initialize(monitor->client, AUDCLNT_SHAREMODE_SHARED, 0, 10000000, 0, wfex, NULL);
 	if (FAILED(hr)) {
-		warn("%s: Failed to initialize: %08lX", __FUNCTION__, hr);
+		warn_open("%s: Failed to initialize: %08lX", __FUNCTION__, hr);
 		goto fail;
 	}
 
@@ -118,8 +125,8 @@ bool audio_monitor_init_wasapi(struct audio_monitor *monitor)
 	monitor->sample_rate = (uint32_t)wfex->nSamplesPerSec;
 	monitor->channels = wfex->nChannels;
 	if (to.speakers == SPEAKERS_UNKNOWN) {
-		warn("%s: No speaker layout for %u channels (channel mask 0x%08lX)", __FUNCTION__,
-		     (unsigned int)wfex->nChannels, ext->dwChannelMask);
+		warn_open("%s: No speaker layout for %u channels (channel mask 0x%08lX)", __FUNCTION__,
+			  (unsigned int)wfex->nChannels, ext->dwChannelMask);
 		goto fail;
 	}
 
@@ -133,19 +140,19 @@ bool audio_monitor_init_wasapi(struct audio_monitor *monitor)
 
 	hr = monitor->client->lpVtbl->GetBufferSize(monitor->client, &frames);
 	if (FAILED(hr)) {
-		warn("%s: Failed to get buffer size: %08lX", __FUNCTION__, hr);
+		warn_open("%s: Failed to get buffer size: %08lX", __FUNCTION__, hr);
 		goto fail;
 	}
 
 	hr = monitor->client->lpVtbl->GetService(monitor->client, &IID_IAudioRenderClient, (void **)&monitor->render);
 	if (FAILED(hr)) {
-		warn("%s: Failed to get IAudioRenderClient: %08lX", __FUNCTION__, hr);
+		warn_open("%s: Failed to get IAudioRenderClient: %08lX", __FUNCTION__, hr);
 		goto fail;
 	}
 
 	hr = monitor->client->lpVtbl->Start(monitor->client);
 	if (FAILED(hr)) {
-		warn("%s: Failed to start audio: %08lX", __FUNCTION__, hr);
+		warn_open("%s: Failed to start audio: %08lX", __FUNCTION__, hr);
 		goto fail;
 	}
 
@@ -268,6 +275,11 @@ void audio_monitor_reset(struct audio_monitor *monitor)
 
 	AcquireSRWLockExclusive(&monitor->playback_mutex);
 	success = audio_monitor_init(&new_monitor, monitor->source);
+	if (!success && !monitor->client) {
+		/* This was a try as well, so the monitor's wait starts again. */
+		monitor->retry_wait = AUDIO_MONITOR_FIRST_WAIT_NS;
+		monitor->retry_at = os_gettime_ns() + AUDIO_MONITOR_FIRST_WAIT_NS;
+	}
 	ReleaseSRWLockExclusive(&monitor->playback_mutex);
 
 	if (success) {
@@ -295,6 +307,7 @@ void audio_monitor_destroy(struct audio_monitor *monitor)
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef ACTUALLY_DEFINE_GUID
 #undef do_log
+#undef warn_open
 #undef warn
 #undef info
 #undef debug
