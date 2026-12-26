@@ -23,6 +23,7 @@ use obs_audio_monitoring::wasapi_monitor::{
 };
 use obs_audio_monitoring::wasapi_playback::{self, Audio, StreamCall};
 use obs_audio_monitoring::wasapi_probe;
+use obs_audio_monitoring::wasapi_retry::Retry;
 use obs_util::util_uint64::mul_div64;
 
 use super::wasapi_probe_fake;
@@ -163,6 +164,8 @@ pub struct FakeMonitor {
     pub ignore: bool,
     /// `monitor->stream_lost`.
     pub stream_lost: bool,
+    /// `monitor->retry_wait` and `monitor->retry_at`.
+    pub retry: Retry,
     /// Whether the playback lock is held.
     pub locked: bool,
     /// `monitor->last_recv_time`.
@@ -267,6 +270,8 @@ pub struct Fake {
     pub playback_output_checksum: f64,
     /// The losses of the stream the core logged.
     pub playback_logs: Vec<(StreamCall, i32)>,
+    /// The "plays again" lines the core logged.
+    pub plays_again_logs: usize,
     next_monitor: MonitorId,
     next_playback: PlaybackId,
 }
@@ -314,6 +319,7 @@ impl Default for Fake {
             playback_output_frames: 0,
             playback_output_checksum: 0.0,
             playback_logs: Vec::new(),
+            plays_again_logs: 0,
             next_monitor: 1,
             next_playback: 1,
         }
@@ -522,6 +528,19 @@ impl Host for Fake {
         self.logs.push((name, log));
     }
 
+    fn clock_ns(&mut self) -> u64 {
+        self.trace.push("now_ns");
+        self.playback_now_ns
+    }
+
+    fn set_retry(&mut self, monitor: Self::Monitor, retry: Retry) {
+        self.monitor_mut(monitor).retry = retry;
+    }
+
+    fn is_retrying(&mut self, monitor: Self::Monitor) -> bool {
+        self.monitor(monitor).retry.wait_ns != 0
+    }
+
     fn create_enumerator(&mut self) -> i32 {
         self.trace.push("create_enumerator");
         self.enumerator
@@ -551,10 +570,14 @@ impl Host for Fake {
         self.mix_format_hr
     }
 
-    fn initialize_stream(&mut self, _monitor: Self::Monitor) -> bool {
+    fn initialize_stream(&mut self, monitor: Self::Monitor) -> bool {
         self.trace.push("initialize_stream");
+        let retrying = self.monitor(monitor).retry.wait_ns != 0;
         match &mut self.endpoint {
-            Some(endpoint) => endpoint.initialize(),
+            Some(endpoint) => {
+                endpoint.probe.retrying = retrying;
+                endpoint.initialize()
+            }
             None => self.initialize_stream,
         }
     }
@@ -828,6 +851,19 @@ impl wasapi_playback::Host for Fake {
     fn log_stream_lost(&mut self, _monitor: Self::Monitor, call: StreamCall, hr: i32) {
         self.trace.push("log");
         self.playback_logs.push((call, hr));
+    }
+
+    fn log_plays_again(&mut self, _monitor: Self::Monitor) {
+        self.trace.push("log");
+        self.plays_again_logs += 1;
+    }
+
+    fn retry(&mut self, monitor: Self::Monitor) -> Retry {
+        self.monitor(monitor).retry
+    }
+
+    fn set_retry(&mut self, monitor: Self::Monitor, retry: Retry) {
+        self.monitor_mut(monitor).retry = retry;
     }
 
     fn last_frame_ts(&mut self, monitor: Self::Monitor) -> u64 {

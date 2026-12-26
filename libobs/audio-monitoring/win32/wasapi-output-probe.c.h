@@ -65,6 +65,7 @@ HRESULT wasapi_probe_initialize_shared_audio_stream(struct wasapi_probe *probe, 
 uint32_t wasapi_probe_sample_rate(struct wasapi_probe *probe);
 void wasapi_probe_release_client3(IAudioClient3 *client3);
 HRESULT wasapi_probe_initialize_legacy(struct wasapi_probe *probe, int64_t buffer_hns);
+bool wasapi_probe_is_retrying(const struct wasapi_probe *probe);
 void wasapi_probe_log(struct wasapi_probe *probe, int kind, uint32_t period_frames, uint32_t sample_rate, int32_t hr);
 
 /* The safe core's entry, defined by the Rust half of the unit: it decides the
@@ -117,6 +118,11 @@ HRESULT wasapi_probe_initialize_legacy(struct wasapi_probe *probe, int64_t buffe
 {
 	return probe->monitor->client->lpVtbl->Initialize(probe->monitor->client, AUDCLNT_SHAREMODE_SHARED, 0,
 							  (REFERENCE_TIME)buffer_hns, 0, probe->host->wfex, NULL);
+}
+
+bool wasapi_probe_is_retrying(const struct wasapi_probe *probe)
+{
+	return probe->monitor->retry_wait != 0;
 }
 
 void wasapi_probe_log(struct wasapi_probe *probe, int kind, uint32_t period_frames, uint32_t sample_rate, int32_t hr)

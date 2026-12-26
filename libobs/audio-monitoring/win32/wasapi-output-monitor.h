@@ -31,6 +31,10 @@ struct audio_monitor {
 	bool ignore;
 	/* The loss of the stream is logged; false again once a packet plays. */
 	bool stream_lost;
+	/* The wait between two tries to open the device, 0 while none is needed,
+	 * and the os_gettime_ns() before which there is no next try. */
+	uint64_t retry_wait;
+	uint64_t retry_at;
 
 	int64_t lowest_audio_offset;
 	struct deque delay_buffer;

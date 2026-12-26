@@ -76,6 +76,7 @@ unsafe extern "C" {
     fn wasapi_probe_sample_rate(probe: *mut c_void) -> u32;
     fn wasapi_probe_release_client3(client3: *mut c_void);
     fn wasapi_probe_initialize_legacy(probe: *mut c_void, buffer_hns: i64) -> i32;
+    fn wasapi_probe_is_retrying(probe: *mut c_void) -> bool;
     fn wasapi_probe_log(
         probe: *mut c_void,
         kind: c_int,
@@ -134,6 +135,11 @@ impl Host for Adapter {
         // SAFETY: this call's own probe, with its monitor's client and mix
         // format.
         unsafe { wasapi_probe_initialize_legacy(self.probe, buffer_hns) }
+    }
+
+    fn is_retrying(&mut self) -> bool {
+        // SAFETY: this call's own probe, with its monitor.
+        unsafe { wasapi_probe_is_retrying(self.probe) }
     }
 
     fn log(&mut self, log: Log) {

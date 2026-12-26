@@ -585,6 +585,27 @@ void wasapi_playback_log_stream_lost(const struct audio_monitor *monitor, int ca
 	warn("%s: Lost the stream, reopening it: %s failed: %08lX", "on_audio_playback", name, (unsigned long)hr);
 }
 
+void wasapi_playback_log_plays_again(const struct audio_monitor *monitor)
+{
+	info("%s: Audio plays again", "on_audio_playback");
+}
+
+uint64_t wasapi_monitor_retry_wait(const struct audio_monitor *monitor)
+{
+	return monitor->retry_wait;
+}
+
+uint64_t wasapi_monitor_retry_at(const struct audio_monitor *monitor)
+{
+	return monitor->retry_at;
+}
+
+void wasapi_monitor_set_retry(struct audio_monitor *monitor, uint64_t wait, uint64_t at)
+{
+	monitor->retry_wait = wait;
+	monitor->retry_at = at;
+}
+
 /* ---- process_audio_delay -------------------------------------------- */
 
 const uint64_t *wasapi_playback_last_frame_ts(const struct audio_monitor *monitor)

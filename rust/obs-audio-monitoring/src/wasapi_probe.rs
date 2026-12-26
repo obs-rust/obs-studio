@@ -83,6 +83,9 @@ pub trait Host {
     /// `monitor->client->lpVtbl->Initialize(monitor->client,
     /// AUDCLNT_SHAREMODE_SHARED, 0, buffer_hns, 0, wfex, NULL)`.
     fn initialize_legacy(&mut self, buffer_hns: i64) -> i32;
+    /// `monitor->retry_wait != 0`: a failure to open the device is logged, and
+    /// nothing has played since.
+    fn is_retrying(&mut self) -> bool;
     /// `blog()` through the file's `warn()` and `info()` macros.
     fn log(&mut self, log: Log);
 }

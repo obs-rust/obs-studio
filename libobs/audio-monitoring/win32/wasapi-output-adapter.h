@@ -78,6 +78,12 @@ enum wasapi_playback_call {
 bool wasapi_playback_stream_lost(const struct audio_monitor *monitor);
 void wasapi_playback_set_stream_lost(struct audio_monitor *monitor, bool lost);
 void wasapi_playback_log_stream_lost(const struct audio_monitor *monitor, int call, int32_t hr);
+void wasapi_playback_log_plays_again(const struct audio_monitor *monitor);
+
+/* monitor->retry_wait and monitor->retry_at, which both halves use. */
+uint64_t wasapi_monitor_retry_wait(const struct audio_monitor *monitor);
+uint64_t wasapi_monitor_retry_at(const struct audio_monitor *monitor);
+void wasapi_monitor_set_retry(struct audio_monitor *monitor, uint64_t wait, uint64_t at);
 
 /* process_audio_delay()'s steps: the source's clock and video timestamp, the
  * packet's sync offset, the queue and the scratch buffer. */
