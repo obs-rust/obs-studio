@@ -406,16 +406,13 @@ fn a_failed_release_buffer_drops_the_stream_for_a_reconnect() {
     assert!(!m.locked);
 }
 
-/// A source's blocks reach an endpoint whose shortest period makes a buffer
-/// smaller than one block (#8000).
+/// The buffer the stream asks for has room for the source's blocks (#8000).
 #[test]
-fn a_block_larger_than_the_low_latency_buffer_still_plays() {
+fn the_buffer_is_larger_than_one_block() {
     const BLOCKS: usize = 10;
     let mut fake = Fake::new();
-    // 10 ms blocks, as a WASAPI microphone delivers them, and an engine that
-    // goes down to 128 frames.
-    fake.playback_resample_frames = 480;
-    fake.endpoint = Some(Endpoint::with_min_period(128));
+    fake.playback_resample_frames = 1024;
+    fake.endpoint = Some(Endpoint::default());
     let source = fake.add_source(Source::default());
     let monitor = MonitorHost::new_monitor(&mut fake);
     fake.monitor_mut(monitor).source = Some(source);
@@ -432,7 +429,7 @@ fn a_block_larger_than_the_low_latency_buffer_still_plays() {
         (BLOCKS, 1),
         "blocks played, streams opened"
     );
-    assert_eq!(fake.playback_output_frames, 480);
+    assert_eq!(fake.playback_output_frames, 1024);
 }
 
 #[test]
@@ -598,7 +595,7 @@ fn a_packet_during_the_wait_only_reads_the_clock() {
 #[test]
 fn a_stream_that_cannot_be_initialised_is_logged_once() {
     let (mut fake, source, monitor) = lost_monitor();
-    let mut endpoint = Endpoint::with_min_period(0);
+    let mut endpoint = Endpoint::default();
     endpoint.probe.legacy_hr = E_FAIL;
     fake.endpoint = Some(endpoint);
 

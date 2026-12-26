@@ -5,13 +5,10 @@
 //! `audio_monitor_free_for_reconnect()` and `audio_monitor_init_wasapi()` from
 //! `CoCreateInstance()` through `Start()`.
 //!
-//! The unit stops at the low-latency `IAudioClient3` probe. That probe
-//! (`QueryInterface(IID_IAudioClient3)` -> `GetSharedModeEnginePeriod()` ->
-//! min-period `InitializeSharedAudioStream()` -> the legacy one-second
-//! `Initialize()` fallback, `wasapi-output.c:158-187`) stays C in the
-//! `IAudioClient3` port of its own; the core here asks for it as the single
-//! step [`Host::initialize_stream()`], which logs its own two lines and
-//! reports whether the stream is initialized. The playback half of the file
+//! The stream's initialisation is a unit of its own, [`crate::wasapi_probe`].
+//! The core here asks for it as the single step [`Host::initialize_stream()`],
+//! which logs its own failure and reports whether the stream is initialized.
+//! The playback half of the file
 //! (`on_audio_playback()` and `process_audio_delay()`) is
 //! [`crate::wasapi_playback`]'s.
 //!
@@ -238,11 +235,8 @@ pub trait Host {
     fn activate_client(&mut self, monitor: Self::Monitor) -> i32;
     /// `monitor->client->lpVtbl->GetMixFormat(monitor->client, &wfex)`.
     fn get_mix_format(&mut self, monitor: Self::Monitor) -> i32;
-    /// The `IAudioClient3` probe and its legacy fallback,
-    /// `wasapi-output.c:158-187`, still C: it logs its own
-    /// `"initialized low-latency WASAPI shared stream"` and
-    /// `"Failed to initialize: %08lX"` lines and reports whether the stream is
-    /// initialized.
+    /// [`crate::wasapi_probe`]: `Initialize()` with one second of buffer. It
+    /// logs its own failure and reports whether the stream is initialized.
     fn initialize_stream(&mut self, monitor: Self::Monitor) -> bool;
     /// `audio_output_get_info(obs->audio.audio)`.
     fn output_info(&mut self) -> OutputInfo;

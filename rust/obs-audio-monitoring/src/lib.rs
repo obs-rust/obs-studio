@@ -33,7 +33,7 @@
 //!
 //! [`wasapi_monitor`] is the lifecycle half of the Windows WASAPI monitor,
 //! `audio-monitoring/win32/wasapi-output.c.h` (#6800), and [`wasapi_probe`] the
-//! `IAudioClient3` low-latency probe that half runs,
+//! initialisation of its stream,
 //! `audio-monitoring/win32/wasapi-output-probe.c.h`; [`wasapi_playback`] is its
 //! playback half, `on_audio_playback()` and `process_audio_delay()` of the
 //! same file, and [`wasapi_enum_devices`] is the monitor's device
