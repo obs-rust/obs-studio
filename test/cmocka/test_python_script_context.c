@@ -21,6 +21,7 @@
 #include <setjmp.h>
 #include <cmocka.h>
 
+#include <dlfcn.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1197,6 +1198,13 @@ static void hold_frontend(void)
 	__atomic_store_n(&frontend_released, true, __ATOMIC_SEQ_CST);
 }
 
+static void hold_graphics(void)
+{
+	obs_enter_graphics();
+	call_other_script();
+	obs_leave_graphics();
+}
+
 struct obs_frontend_source_list;
 
 #define FRONTEND_CALL(type, name, params, result)                       \
@@ -1222,6 +1230,9 @@ FRONTEND_CALL(void, obs_frontend_set_current_transition, (obs_source_t * source)
 FRONTEND_CALL(void, obs_frontend_set_transition_duration, (int duration), (void)duration)
 FRONTEND_CALL(void, obs_frontend_set_current_scene_collection, (const char *name), (void)name)
 FRONTEND_CALL(void, obs_frontend_set_current_profile, (const char *name), (void)name)
+/* These two have wrappers that SWIG generates. */
+FRONTEND_CALL(const char *, obs_frontend_get_locale_string, (const char *string), return string ? "text" : NULL)
+FRONTEND_CALL(bool, obs_frontend_preview_program_mode_active, (void), return true)
 
 struct waiting_call {
 	const char *name;
@@ -1256,6 +1267,18 @@ static const struct waiting_call waiting_calls[] = {
 	 NEW_SOURCE "; item = obs.obs_scene_add(held_scene, source); obs.obs_sceneitem_addref(item); "
 		    "obs.obs_sceneitem_remove(item); obs.obs_source_release(source)",
 	 "obs.sceneitem_list_release([item])", "None", "pass", hold_sources},
+
+	/* From here on SWIG generates the wrappers. */
+	{"obs_enter_graphics", "pass", "obs.obs_enter_graphics()", "None", "obs.obs_leave_graphics()", hold_graphics},
+	{"obs_get_source_by_name", "pass", "len(keep([obs.obs_get_source_by_name('held source')]))", "1",
+	 "obs.source_list_release(kept)", hold_sources},
+	{"obs_scene_find_source", "pass", "obs.obs_scene_find_source(held_scene, 'held source') is not None", "True",
+	 "pass", hold_scene},
+	{"obs_source_release", NEW_SOURCE, "obs.obs_source_release(source)", "None", "pass", hold_sources},
+	{"obs_frontend_get_locale_string", "pass", "obs.obs_frontend_get_locale_string('name')", "text", "pass",
+	 hold_frontend},
+	{"obs_frontend_preview_program_mode_active", "pass", "obs.obs_frontend_preview_program_mode_active()", "True",
+	 "pass", hold_frontend},
 
 	{"obs_frontend_get_scene_names", "pass", "obs.obs_frontend_get_scene_names()", "0", "pass", hold_frontend},
 	{"obs_frontend_get_scene_collections", "pass", "obs.obs_frontend_get_scene_collections()", "0", "pass",
@@ -1380,6 +1403,257 @@ static enum result run_waiting_call(const char *name)
 		fprintf(stderr, "%d sources were not destroyed: a reference is missing or left over\n", sources_alive);
 		return RESULT_CALL_FAILED;
 	}
+	return RESULT_OK;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Another script changes a string that a wrapper has just returned. The
+ * wrapper releases the GIL, and converts the string once it has it back.    */
+
+static char service_text[] = "before";
+static os_event_t *gil_held;
+static os_event_t *text_copied;
+static struct job changing_job;
+static bool changed_in_time;
+
+/* The shared libraries find this one before the one in libobs. It does
+ * what that one does, and tells when the wrapper copies the string. */
+void *bmemdup(const void *ptr, size_t size)
+{
+	void *out = bmalloc(size);
+	if (size)
+		memcpy(out, ptr, size);
+	if (ptr == service_text)
+		os_event_signal(text_copied);
+	return out;
+}
+
+/* Has the GIL until it returns, so the wrapper cannot convert its string. */
+static void change_text(const char *text)
+{
+	if (strcmp(text, "changes the text") != 0)
+		return;
+	os_event_signal(gil_held);
+	changed_in_time = os_event_timedwait(text_copied, STEP_TIMEOUT_MS) == 0;
+	memcpy(service_text, "after!", sizeof(service_text));
+}
+
+static const char *test_service_connect_info(void *data, uint32_t type)
+{
+	UNUSED_PARAMETER(data);
+	if (type == OBS_SERVICE_CONNECT_INFO_BEARER_TOKEN)
+		return NULL;
+	if (type == OBS_SERVICE_CONNECT_INFO_USERNAME)
+		return "user";
+	if (!start_job(&changing_job, update_thread) || os_event_timedwait(gil_held, STEP_TIMEOUT_MS) != 0) {
+		fprintf(stderr, "the wrapper called the service with the GIL held\n");
+		_exit(RESULT_DEADLOCK);
+	}
+	return service_text;
+}
+
+static const char *test_service_protocol(void *data)
+{
+	UNUSED_PARAMETER(data);
+	return "test";
+}
+
+static void *test_service_create(obs_data_t *settings, obs_service_t *service)
+{
+	UNUSED_PARAMETER(settings);
+	return service;
+}
+
+static void test_service_destroy(void *data)
+{
+	UNUSED_PARAMETER(data);
+}
+
+static struct obs_service_info test_service = {
+	.id = "test_service",
+	.get_name = test_source_name,
+	.create = test_service_create,
+	.destroy = test_service_destroy,
+	.get_protocol = test_service_protocol,
+	.get_connect_info = test_service_connect_info,
+};
+
+/* 0, 10 and 4 are the server URL, the bearer token and the user name: scripts do
+ * not have the names. */
+static const char *reading_text = "import obspython as obs\n"
+				  "\n"
+				  "def info(service, type):\n"
+				  "    return obs.obs_service_get_connect_info(service, type)\n"
+				  "\n"
+				  "def script_update(settings):\n"
+				  "    if not obs.obs_data_get_bool(settings, 'run'):\n"
+				  "        return\n"
+				  "    service = obs.obs_get_service_by_name('service')\n"
+				  "    text = info(service, 0)\n"
+				  "    obs.script_log(obs.LOG_INFO, 'read %s.' % text)\n"
+				  "    text = info(service, 10)\n"
+				  "    obs.script_log(obs.LOG_INFO, 'without a text %s.' % text)\n"
+				  "    before = obs.bnum_allocs()\n"
+				  "    for _ in range(1000):\n"
+				  "        info(service, 4)\n"
+				  "    leaked = obs.bnum_allocs() - before\n"
+				  "    obs.script_log(obs.LOG_INFO, 'copies freed %s.' % (leaked < 500))\n"
+				  "    obs.obs_service_release(service)\n";
+static const char *changing_text = "import obspython as obs\n"
+				   "\n"
+				   "def script_update(settings):\n"
+				   "    if obs.obs_data_get_bool(settings, 'run'):\n"
+				   "        obs.script_log(obs.LOG_INFO, 'changes the text')\n";
+
+static enum result run_changed_string(const char *unused)
+{
+	UNUSED_PARAMETER(unused);
+
+	if (os_event_init(&gil_held, OS_EVENT_TYPE_MANUAL) != 0 ||
+	    os_event_init(&text_copied, OS_EVENT_TYPE_MANUAL) != 0 || !start_core(false))
+		return RESULT_SETUP_FAILED;
+	obs_register_service(&test_service);
+	obs_service_t *service = obs_service_create("test_service", "service", NULL, NULL);
+	struct job reading = {.script = load_script("reading", reading_text)};
+	changing_job.script = load_script("changing", changing_text);
+	if (!service || !reading.script || !changing_job.script)
+		return RESULT_SCRIPT_FAILED;
+
+	on_line = change_text;
+	if (!start_job(&reading, update_thread))
+		return RESULT_SETUP_FAILED;
+	/* The first wait covers the one in change_text(), which can time out. */
+	if (os_event_timedwait(reading.done, 2 * STEP_TIMEOUT_MS) != 0 || !finish_job(&reading) ||
+	    !finish_job(&changing_job))
+		return RESULT_DEADLOCK;
+	on_line = NULL;
+
+	enum result r = expect_script("read before.", reading.script);
+	if (r == RESULT_OK && !changed_in_time) {
+		fprintf(stderr, "the wrapper did not copy the string\n");
+		r = RESULT_CALL_FAILED;
+	}
+	if (r == RESULT_OK)
+		r = expect_script("without a text None.", reading.script);
+	if (r == RESULT_OK)
+		r = expect_script("copies freed True.", reading.script);
+	if (r != RESULT_OK)
+		return r;
+
+	obs_script_destroy(reading.script);
+	obs_script_destroy(changing_job.script);
+	obs_service_release(service);
+	stop_core();
+	return RESULT_OK;
+}
+
+/* ------------------------------------------------------------------------ */
+/* How often a script's calls release the GIL. Beside a busy Python thread each
+ * release can cost Python's switch interval, 5 ms.                         */
+
+static _Thread_local int releases;
+static int counted = -1;
+
+/* The shared libraries find this one before the one in libpython. */
+__attribute__((visibility("default"))) void *PyEval_SaveThread(void);
+__attribute__((visibility("default"))) void *PyEval_SaveThread(void)
+{
+	static void *(*real)(void);
+	if (!real)
+		*(void **)&real = dlsym(RTLD_NEXT, "PyEval_SaveThread");
+	releases++;
+	return real();
+}
+
+/* Runs on the script's thread. */
+static void count_releases(const char *text)
+{
+	if (strcmp(text, "count") == 0)
+		releases = 0;
+	else if (strcmp(text, "counted") == 0)
+		counted = releases;
+}
+
+struct counted_calls {
+	const char *name;
+	const char *before;
+	const char *calls;
+	const char *after;
+	int releases;
+};
+
+static const struct counted_calls counted_calls[] = {
+	{"first obs_enter_graphics", "pass", "obs.obs_enter_graphics()", "obs.obs_leave_graphics()", 1},
+	{"nested obs_enter_graphics", "obs.obs_enter_graphics()", "obs.obs_enter_graphics()",
+	 "obs.obs_leave_graphics(); obs.obs_leave_graphics()", 0},
+	{"obs_enter_graphics after leaving", "obs.obs_enter_graphics(); obs.obs_leave_graphics()",
+	 "obs.obs_enter_graphics()", "obs.obs_leave_graphics()", 1},
+};
+
+static const char *counted_text = "import obspython as obs\n"
+				  "\n"
+				  "def draw():\n"
+				  "    render = obs.gs_texrender_create(obs.GS_RGBA, obs.GS_ZS_NONE)\n"
+				  "    if obs.gs_texrender_begin(render, 64, 64):\n"
+				  "        effect = obs.obs_get_base_effect(obs.OBS_EFFECT_SOLID)\n"
+				  "        for _ in range(20):\n"
+				  "            obs.gs_matrix_push()\n"
+				  "            while obs.gs_effect_loop(effect, 'Solid'):\n"
+				  "                obs.gs_draw_sprite(None, 0, 8, 8)\n"
+				  "            obs.gs_matrix_pop()\n"
+				  "        obs.gs_texrender_end(render)\n"
+				  "        obs.script_log(obs.LOG_INFO, 'drawn')\n"
+				  "    return render\n"
+				  "\n"
+				  "def script_update(settings):\n"
+				  "    if not obs.obs_data_get_bool(settings, 'run'):\n"
+				  "        return\n"
+				  "    source = obs.obs_get_source_by_name('counted')\n"
+				  "    %s\n"
+				  "    obs.script_log(obs.LOG_INFO, 'count')\n"
+				  "    %s\n"
+				  "    obs.script_log(obs.LOG_INFO, 'counted')\n"
+				  "    %s\n"
+				  "    obs.obs_source_release(source)\n"
+				  "    obs.script_log(obs.LOG_INFO, 'finished')\n";
+
+static enum result run_counted_calls(const char *name)
+{
+	const struct counted_calls *calls = NULL;
+	for (size_t i = 0; i < OBS_COUNTOF(counted_calls); i++) {
+		if (strcmp(counted_calls[i].name, name) == 0)
+			calls = &counted_calls[i];
+	}
+	if (!calls || !start_core(true))
+		return RESULT_SETUP_FAILED;
+	obs_register_source(&test_input);
+	obs_source_t *source = obs_source_create("test_input", "counted", NULL, NULL);
+	struct job job = {.script = load_format("counted", counted_text, calls->before, calls->calls, calls->after)};
+	if (!source || !job.script)
+		return RESULT_SCRIPT_FAILED;
+
+	on_line = count_releases;
+	if (!start_job(&job, update_thread))
+		return RESULT_SETUP_FAILED;
+	if (!finish_job(&job))
+		return RESULT_DEADLOCK;
+	on_line = NULL;
+
+	enum result r = expect_script("finished", job.script);
+	if (r == RESULT_OK && strstr(calls->calls, "draw()") && !find_line("drawn", "", NULL)) {
+		fprintf(stderr, "nothing was drawn\n");
+		r = RESULT_CALL_FAILED;
+	}
+	if (r == RESULT_OK && counted != calls->releases) {
+		fprintf(stderr, "released the GIL %d times instead of %d\n", counted, calls->releases);
+		r = RESULT_CALL_FAILED;
+	}
+	if (r != RESULT_OK)
+		return r;
+
+	obs_script_destroy(job.script);
+	obs_source_release(source);
+	stop_core();
 	return RESULT_OK;
 }
 
@@ -1568,6 +1842,44 @@ static void a_callback_of_a_script_that_failed_to_load_does_not_run(void **state
 	run_one(run_late_callback, "failed load");
 }
 
+/* A case that cannot be set up fails here, because the others have shown that
+ * libobs starts. */
+static void run_or_fail(enum result (*scenario)(const char *), const char *name)
+{
+	if (!have_display())
+		skip();
+	assert_int_equal(run_in_child(scenario, name), RESULT_OK);
+}
+
+static void a_script_that_waits_for_the_graphics_lets_others_run(void **state)
+{
+	UNUSED_PARAMETER(state);
+	run_or_fail(run_waiting_call, "obs_enter_graphics");
+}
+
+static void a_string_another_script_changes_was_already_copied(void **state)
+{
+	UNUSED_PARAMETER(state);
+	run_or_fail(run_changed_string, "changed string");
+}
+
+static void calls_release_the_gil_only_where_they_can_wait(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!have_display())
+		skip();
+
+	size_t failed = 0;
+	for (size_t i = 0; i < OBS_COUNTOF(counted_calls); i++) {
+		int r = run_in_child(run_counted_calls, counted_calls[i].name);
+		if (r != RESULT_OK) {
+			fprintf(stderr, "FAILED: %s (result %d)\n", counted_calls[i].name, r);
+			failed++;
+		}
+	}
+	assert_int_equal(failed, 0);
+}
+
 static void a_call_that_waits_lets_other_scripts_run(void **state)
 {
 	UNUSED_PARAMETER(state);
@@ -1576,6 +1888,9 @@ static void a_call_that_waits_lets_other_scripts_run(void **state)
 
 	size_t failed = 0;
 	for (size_t i = 0; i < OBS_COUNTOF(waiting_calls); i++) {
+		/* This one has a case of its own. */
+		if (waiting_calls[i].hold == hold_graphics)
+			continue;
 		int r = run_in_child(run_waiting_call, waiting_calls[i].name);
 		if (r != RESULT_OK) {
 			fprintf(stderr, "FAILED: %s (result %d)\n", waiting_calls[i].name, r);
@@ -1607,6 +1922,9 @@ int main(void)
 		cmocka_unit_test(a_callback_added_in_script_unload_does_not_run),
 		cmocka_unit_test(a_callback_of_a_script_that_failed_to_load_does_not_run),
 		cmocka_unit_test(a_call_that_waits_lets_other_scripts_run),
+		cmocka_unit_test(a_script_that_waits_for_the_graphics_lets_others_run),
+		cmocka_unit_test(a_string_another_script_changes_was_already_copied),
+		cmocka_unit_test(calls_release_the_gil_only_where_they_can_wait),
 	};
 
 	return cmocka_run_group_tests(tests, NULL, NULL);
