@@ -5,7 +5,7 @@
 
 use super::bit_writer::{BitWriter, Choices};
 use super::codec_oracle::hevc_header_matches as matches_oracle;
-use super::hevc::{STREAMS, header_units};
+use super::hevc::{STREAMS, header_units, sps_with_hrd};
 use obs_c_oracle::parity::cases;
 use obs_outputs::hevc::configuration_record;
 use proptest::prelude::*;
@@ -176,19 +176,34 @@ fn short_term_ref_pic_sets(w: &mut BitWriter, c: &mut Choices) {
     }
 }
 
-fn hrd(w: &mut BitWriter, c: &mut Choices, sub_layers: u32) {
+/// How to write a picture rate that is fixed in general.
+#[derive(Clone, Copy, PartialEq)]
+enum FixedRate {
+    /// `fixed_pic_rate_general_flag`, which implies the other flag.
+    General,
+    /// Only `fixed_pic_rate_within_cvs_flag`. The same fields follow.
+    WithinSequence,
+}
+
+/// Returns whether every number of buffers is valid.
+fn hrd(w: &mut BitWriter, c: &mut Choices, sub_layers: u32, rate: FixedRate) -> bool {
+    let mut valid = true;
     let nal = w.flag(c.flag());
     let vcl = w.flag(c.flag());
     let mut sub_picture = false;
     if nal || vcl {
         sub_picture = w.flag(c.flag());
-        w.bits(if sub_picture { 42 - 32 } else { 0 }, c.word());
+        w.bits(if sub_picture { 46 - 32 } else { 0 }, c.word());
         w.bits(if sub_picture { 32 } else { 23 }, c.word());
     }
     for _ in 0..=sub_layers {
-        // the general flag implies the other one, see `general_picture_rate`
-        let general = w.flag(c.flag());
-        let fixed = general || w.flag(c.flag());
+        let general = c.flag();
+        let fixed = if general && rate == FixedRate::WithinSequence {
+            w.flag(false);
+            w.flag(true)
+        } else {
+            w.flag(general) || w.flag(c.flag())
+        };
         let mut low_delay = false;
         if fixed {
             ue(w, c);
@@ -199,12 +214,14 @@ fn hrd(w: &mut BitWriter, c: &mut Choices, sub_layers: u32) {
         if !low_delay {
             buffers = 1 + u32::from(c.byte() % 3) + 31 * u32::from(c.rarely(20));
             w.ue(buffers - 1);
+            valid &= buffers <= 32;
         }
         for _ in 0..(u32::from(nal) + u32::from(vcl)) * buffers {
             ues(w, c, if sub_picture { 4 } else { 2 });
             w.flag(c.flag());
         }
     }
+    valid
 }
 
 fn vui(w: &mut BitWriter, c: &mut Choices, sub_layers: u32) {
@@ -238,7 +255,7 @@ fn vui(w: &mut BitWriter, c: &mut Choices, sub_layers: u32) {
             ue(w, c);
         }
         if w.flag(c.flag()) {
-            hrd(w, c, sub_layers);
+            hrd(w, c, sub_layers, FixedRate::General);
         }
     }
     if w.flag(!c.rarely(4)) {
@@ -351,6 +368,34 @@ fn parallelism_types_match_oracle() {
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(cases(4096)))]
+
+    /// The C misreads `fixed_pic_rate_general_flag` (#7863), but not the other
+    /// flag, which means the same for the fields behind it.
+    #[test]
+    fn general_rate_reads_like_the_rate_it_implies(
+        entropy in prop::collection::vec(any::<u8>(), 0..300),
+        sub_layers in 0u32..7,
+        segmentation in 0u32..=4097,
+    ) {
+        let valid = std::cell::Cell::new(true);
+        let header = |rate| {
+            let write = |w: &mut BitWriter| {
+                valid.set(hrd(w, &mut Choices(&entropy), sub_layers, rate));
+            };
+            let sps = sps_with_hrd(sub_layers, 1, Some(&write), segmentation);
+            let units = header_units(STREAMS[0].1);
+            [units[0], &unit(33, true, &sps[5..]), units[2]].concat()
+        };
+        let general = header(FixedRate::General);
+        let within = header(FixedRate::WithinSequence);
+        prop_assume!(valid.get());
+
+        prop_assert!(matches_oracle(&within));
+        let fields = |data| configuration_record(data).unwrap()[..22].to_vec();
+        prop_assert_eq!(fields(&general), fields(&within));
+        let want = if segmentation > 4096 { 0 } else { segmentation as u16 & 0xfff };
+        prop_assert_eq!(&fields(&general)[13..15], &(0xf000 | want).to_be_bytes());
+    }
 
     #[test]
     fn generated_parameter_sets_match_oracle(

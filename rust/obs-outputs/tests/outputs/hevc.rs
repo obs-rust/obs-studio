@@ -174,16 +174,34 @@ fn units_are_sorted_by_type() {
     assert_eq!(record(&shuffled.concat()).1, Some(want));
 }
 
-/// The fields a unit of `kind` needs, by hand: a minimal SPS with a VUI that
-/// has only bitstream restrictions, and optional HRD parameters.
+/// A minimal SPS by hand, with a VUI that has only bitstream restrictions, and
+/// optional HRD parameters.
 fn sps(short_term_sets: u32, hrd: &[u32], segmentation: u32) -> Vec<u8> {
+    let write_hrd = |w: &mut BitWriter| hrd.iter().for_each(|&bit| w.bits(1, bit));
+    let write_hrd: Option<&dyn Fn(&mut BitWriter)> = match hrd {
+        [] => None,
+        _ => Some(&write_hrd),
+    };
+    sps_with_hrd(0, short_term_sets, write_hrd, segmentation)
+}
+
+/// The same for `sub_layers` more than one. Only an HRD can need escapes.
+pub fn sps_with_hrd(
+    sub_layers: u32,
+    short_term_sets: u32,
+    hrd: Option<&dyn Fn(&mut BitWriter)>,
+    segmentation: u32,
+) -> Vec<u8> {
     let mut w = BitWriter::default();
     w.bytes = vec![0, 0, 1, 33 << 1, 1];
-    w.bits(8, 0x01); // one layer, nested
+    w.bits(8, sub_layers << 1 | 1); // nested
     w.bits(8, 0x01);
     w.bits(32, 0x6000_0000);
     w.bits(32, 0x9000_0000);
     w.bits(24, 93);
+    if sub_layers > 0 {
+        w.bits(16, 0); // no profile or level of their own
+    }
     for value in [0, 1, 128, 128] {
         w.ue(value); // id, chroma format, width, height
     }
@@ -191,7 +209,7 @@ fn sps(short_term_sets: u32, hrd: &[u32], segmentation: u32) -> Vec<u8> {
     for value in [0, 0, 4] {
         w.ue(value); // bit depths, picture order count
     }
-    w.flag(true);
+    w.flag(sub_layers == 0); // else one ordering for all layers
     for value in [1, 0, 0, 0, 3, 0, 3, 0, 0] {
         w.ue(value); // reordering and block sizes
     }
@@ -204,16 +222,14 @@ fn sps(short_term_sets: u32, hrd: &[u32], segmentation: u32) -> Vec<u8> {
     w.bits(3, 0); // long-term pictures, temporal mvp, smoothing
     w.flag(true); // vui
     w.bits(8, 0);
-    w.flag(!hrd.is_empty());
-    if !hrd.is_empty() {
+    w.flag(hrd.is_some());
+    if let Some(write_hrd) = hrd {
         // no zeros that would look like an escaped start code
         w.bits(32, 0x5555_5555);
         w.bits(32, 0x5555_5555);
         w.flag(false);
         w.flag(true);
-        for &bit in hrd {
-            w.bits(1, bit);
-        }
+        write_hrd(&mut w);
     }
     w.flag(true);
     w.bits(3, 0);
@@ -269,7 +285,7 @@ fn parallelism_type() {
     }
 }
 
-/// Odd: `fixed_pic_rate_general_flag` implies the flag within the coded video
+/// `fixed_pic_rate_general_flag` implies the flag within the coded video
 /// sequence (H.265 E.3.2), so `elemental_duration` follows it. The C reads
 /// `low_delay_hrd_flag` there, and everything behind it is off (#7863).
 #[test]
@@ -281,7 +297,7 @@ fn general_picture_rate() {
     assert_eq!(parallelism(&sps(1, &within, 5), &pps), (5, 1));
     // the general flag, duration 2 (010), one buffer
     let general = [0, 0, 1, 0, 1, 0, 1];
-    assert_ne!(parallelism(&sps(1, &general, 5), &pps), (5, 1));
+    assert_eq!(parallelism(&sps(1, &general, 5), &pps), (5, 1));
 }
 
 /// A value out of range refuses the whole header.
