@@ -1,12 +1,12 @@
 {
   "repo": "obs-rust/obs-studio",
-  "generated_at": "2026-12-26T20:10:32Z",
-  "generated_pacific": "Dec 26, 2026 12:10 PM PST",
+  "generated_at": "2026-12-26T23:43:32Z",
+  "generated_pacific": "Dec 26, 2026 03:43 PM PST",
   "since": "2026-12-26T08:00:00Z",
   "since_caption": "new since 12:00 AM Pacific (America/Los_Angeles)",
-  "today_total": 10,
+  "today_total": 14,
   "ranked_by": "merged_prs",
-  "merged_pr_total": 4306,
+  "merged_pr_total": 4310,
   "unattributed_prs": [],
   "contributors": [
     {
@@ -4519,13 +4519,13 @@
     {
       "login": "rdoupe",
       "avatar_url": "https://github.com/rdoupe.png?size=200",
-      "merged_prs": 1154,
-      "issues_filed": 921,
-      "today_prs": 8,
-      "today_badge": "<span class=\"delta delta-up\" title=\"+8 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+8</span>",
-      "score": 1154,
+      "merged_prs": 1158,
+      "issues_filed": 922,
+      "today_prs": 12,
+      "today_badge": "<span class=\"delta delta-up\" title=\"+12 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+12</span>",
+      "score": 1158,
       "first_contribution": "2026-10-10T22:17:15Z",
-      "last_contribution": "2026-12-26T19:35:16Z",
+      "last_contribution": "2026-12-26T22:42:23Z",
       "pr_numbers": [
         109,
         193,
@@ -5680,9 +5680,14 @@
         8063,
         8064,
         8065,
-        8070
+        8070,
+        8071,
+        8073,
+        8074,
+        8075
       ],
       "issue_numbers": [
+        8072,
         8069,
         7949,
         7913,
@@ -8232,15 +8237,15 @@
   ],
   "rising_stars": [
     {
-      "login": "diamondjirapat",
-      "avatar_url": "https://github.com/diamondjirapat.png?size=200",
-      "recent_prs": 10,
+      "login": "Garuda2703",
+      "avatar_url": "https://github.com/Garuda2703.png?size=200",
+      "recent_prs": 8,
       "rank": 1
     },
     {
-      "login": "Garuda2703",
-      "avatar_url": "https://github.com/Garuda2703.png?size=200",
-      "recent_prs": 9,
+      "login": "diamondjirapat",
+      "avatar_url": "https://github.com/diamondjirapat.png?size=200",
+      "recent_prs": 7,
       "rank": 2
     },
     {
