@@ -136,8 +136,7 @@ void gs_texture_destroy(gs_texture_t *tex)
 	if (!tex)
 		return;
 
-	if (tex->cur_sampler)
-		gs_samplerstate_destroy(tex->cur_sampler);
+	device_forget_texture(tex->device, tex);
 
 	if (!tex->is_dummy && tex->is_dynamic) {
 		if (tex->type == GS_TEXTURE_2D) {
