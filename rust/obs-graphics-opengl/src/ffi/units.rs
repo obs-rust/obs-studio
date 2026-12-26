@@ -244,17 +244,12 @@ impl Units {
         }
     }
 
-    /// `device_forget_texture`. GL itself unbinds a texture that is deleted.
-    /// `params` are the ones of the pixel shader.
-    pub fn forget_texture(&mut self, params: &[Param], texture: *mut Texture) {
+    /// The part of `device_forget_texture` for the units. GL itself unbinds a
+    /// texture that is deleted.
+    pub fn forget_texture(&mut self, texture: *mut Texture) {
         for unit in &mut self.units {
             if ptr::eq(unit.texture, texture) {
                 unit.texture = ptr::null_mut();
-            }
-        }
-        for param in params {
-            if ptr::eq(param.texture.get(), texture) {
-                param.texture.set(ptr::null_mut());
             }
         }
     }

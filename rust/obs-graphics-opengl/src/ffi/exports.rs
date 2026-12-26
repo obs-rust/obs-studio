@@ -1,7 +1,8 @@
 //! The exports the C module has on every platform, in the order of
 //! `struct gs_exports` (`libobs/graphics/graphics-internal.h`).
 //!
-//! Identity, vertex and index buffers and GPU timers are implemented. The rest
+//! Identity, buffers, GPU timers, textures, staging surfaces, samplers and
+//! shaders are implemented. The rest
 //! are placeholders that report failure: null, `false` or 0, and leave their
 //! out parameters alone. `device_create` is one of those, so no caller has a
 //! device to call the others with.
@@ -9,12 +10,17 @@
 //! C enums are `c_int`. `tests/opengl/surface.rs` compares every signature
 //! with the C header.
 
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{CStr, c_char, c_int, c_void};
 
 pub use super::buffers::gs_vb_data;
+use super::device::Device;
+use super::params::Param;
+pub use super::params::gs_shader_param_info;
+use super::samplers::Decode;
 pub use super::samplers::gs_sampler_info;
+use super::shaders::Stage;
 use super::textures::{Region, Shape};
-use super::{buffers, samplers, stagesurf, textures, timers};
+use super::{buffers, params, samplers, shaders, stagesurf, textures, timers};
 
 /// `GS_DEVICE_OPENGL` of `libobs/graphics/graphics.h`.
 pub const GS_DEVICE_OPENGL: c_int = 1;
@@ -38,7 +44,6 @@ opaque!(
     gs_init_data,
     gs_rect,
     gs_samplerstate_t,
-    gs_shader_param_info,
     gs_shader_t,
     gs_sparam_t,
     gs_stagesurf_t,
@@ -268,24 +273,34 @@ pub unsafe extern "C" fn device_samplerstate_create(
     unsafe { samplers::samplerstate_create(device.cast(), info).cast() }
 }
 
+/// # Safety
+/// The contract of [`shaders`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_vertexshader_create(
-    _device: *mut gs_device_t,
-    _shader: *const c_char,
-    _file: *const c_char,
-    _error_string: *mut *mut c_char,
+pub unsafe extern "C" fn device_vertexshader_create(
+    device: *mut gs_device_t,
+    shader: *const c_char,
+    file: *const c_char,
+    error_string: *mut *mut c_char,
 ) -> *mut gs_shader_t {
-    std::ptr::null_mut()
+    // SAFETY: the caller keeps the contract of `shaders`.
+    unsafe {
+        shaders::shader_from_text(device.cast(), Stage::Vertex, shader, file, error_string).cast()
+    }
 }
 
+/// # Safety
+/// The contract of [`shaders`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_pixelshader_create(
-    _device: *mut gs_device_t,
-    _shader: *const c_char,
-    _file: *const c_char,
-    _error_string: *mut *mut c_char,
+pub unsafe extern "C" fn device_pixelshader_create(
+    device: *mut gs_device_t,
+    shader: *const c_char,
+    file: *const c_char,
+    error_string: *mut *mut c_char,
 ) -> *mut gs_shader_t {
-    std::ptr::null_mut()
+    // SAFETY: the caller keeps the contract of `shaders`.
+    unsafe {
+        shaders::shader_from_text(device.cast(), Stage::Pixel, shader, file, error_string).cast()
+    }
 }
 
 /// # Safety
@@ -362,42 +377,72 @@ pub unsafe extern "C" fn device_load_indexbuffer(
     unsafe { buffers::load_indexbuffer(device.cast(), indexbuffer.cast()) };
 }
 
+/// # Safety
+/// The contract of [`shaders`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_load_texture(
-    _device: *mut gs_device_t,
-    _tex: *mut gs_texture_t,
-    _unit: c_int,
+pub unsafe extern "C" fn device_load_texture(
+    device: *mut gs_device_t,
+    tex: *mut gs_texture_t,
+    unit: c_int,
 ) {
+    // SAFETY: the caller keeps the contract of `shaders`.
+    unsafe {
+        shaders::load_texture(device.cast(), tex.cast(), unit, Decode::Skip);
+    }
 }
 
+/// # Safety
+/// The contract of [`shaders`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_load_texture_srgb(
-    _device: *mut gs_device_t,
-    _tex: *mut gs_texture_t,
-    _unit: c_int,
+pub unsafe extern "C" fn device_load_texture_srgb(
+    device: *mut gs_device_t,
+    tex: *mut gs_texture_t,
+    unit: c_int,
 ) {
+    // SAFETY: the caller keeps the contract of `shaders`.
+    unsafe {
+        shaders::load_texture(device.cast(), tex.cast(), unit, Decode::Srgb);
+    }
 }
 
+/// # Safety
+/// The contract of [`shaders`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_load_samplerstate(
-    _device: *mut gs_device_t,
-    _samplerstate: *mut gs_samplerstate_t,
-    _unit: c_int,
+pub unsafe extern "C" fn device_load_samplerstate(
+    device: *mut gs_device_t,
+    samplerstate: *mut gs_samplerstate_t,
+    unit: c_int,
 ) {
+    // SAFETY: the caller keeps the contract of `shaders`.
+    unsafe {
+        shaders::load_samplerstate(device.cast(), samplerstate.cast(), unit);
+    }
 }
 
+/// # Safety
+/// The contract of [`shaders`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_load_vertexshader(
-    _device: *mut gs_device_t,
-    _vertshader: *mut gs_shader_t,
+pub unsafe extern "C" fn device_load_vertexshader(
+    device: *mut gs_device_t,
+    vertshader: *mut gs_shader_t,
 ) {
+    // SAFETY: the caller keeps the contract of `shaders`.
+    unsafe {
+        shaders::load_vertexshader(device.cast(), vertshader.cast());
+    }
 }
 
+/// # Safety
+/// The contract of [`shaders`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_load_pixelshader(
-    _device: *mut gs_device_t,
-    _pixelshader: *mut gs_shader_t,
+pub unsafe extern "C" fn device_load_pixelshader(
+    device: *mut gs_device_t,
+    pixelshader: *mut gs_shader_t,
 ) {
+    // SAFETY: the caller keeps the contract of `shaders`.
+    unsafe {
+        shaders::load_pixelshader(device.cast(), pixelshader.cast());
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -408,14 +453,20 @@ pub extern "C" fn device_load_default_samplerstate(
 ) {
 }
 
+/// # Safety
+/// The contract of [`shaders`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_get_vertex_shader(_device: *const gs_device_t) -> *mut gs_shader_t {
-    std::ptr::null_mut()
+pub unsafe extern "C" fn device_get_vertex_shader(device: *const gs_device_t) -> *mut gs_shader_t {
+    // SAFETY: the caller keeps the contract of `shaders`.
+    unsafe { (*device.cast::<Device>()).vertex_shader.cast() }
 }
 
+/// # Safety
+/// The contract of [`shaders`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_get_pixel_shader(_device: *const gs_device_t) -> *mut gs_shader_t {
-    std::ptr::null_mut()
+pub unsafe extern "C" fn device_get_pixel_shader(device: *const gs_device_t) -> *mut gs_shader_t {
+    // SAFETY: the caller keeps the contract of `shaders`.
+    unsafe { (*device.cast::<Device>()).pixel_shader.cast() }
 }
 
 #[unsafe(no_mangle)]
@@ -1070,85 +1121,215 @@ pub unsafe extern "C" fn gs_timer_range_get_data(
     true
 }
 
+/// # Safety
+/// The contract of [`shaders`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_destroy(_shader: *mut gs_shader_t) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_get_num_params(_shader: *const gs_shader_t) -> c_int {
-    0
+pub unsafe extern "C" fn gs_shader_destroy(shader: *mut gs_shader_t) {
+    // SAFETY: the caller keeps the contract of `shaders`.
+    unsafe {
+        shaders::shader_destroy(shader.cast());
+    }
 }
 
+/// # Safety
+/// The contract of [`shaders`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_get_param_by_idx(
-    _shader: *mut gs_shader_t,
-    _param: u32,
+pub unsafe extern "C" fn gs_shader_get_num_params(shader: *const gs_shader_t) -> c_int {
+    // SAFETY: the caller keeps the contract of `shaders`.
+    unsafe { shaders::shader_params(shader.cast()).len() as c_int }
+}
+
+/// # Safety
+/// The contract of [`shaders`], and out parameters are live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_shader_get_param_by_idx(
+    shader: *mut gs_shader_t,
+    param: u32,
 ) -> *mut gs_sparam_t {
-    std::ptr::null_mut()
+    // SAFETY: the caller keeps the contract of `shaders`.
+    unsafe {
+        shaders::shader_params(shader.cast())
+            .get(param as usize)
+            .map_or(std::ptr::null_mut(), |param| {
+                std::ptr::from_ref(param).cast_mut().cast()
+            })
+    }
 }
 
+/// # Safety
+/// The contract of [`shaders`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_get_param_by_name(
-    _shader: *mut gs_shader_t,
-    _name: *const c_char,
+pub unsafe extern "C" fn gs_shader_get_param_by_name(
+    shader: *mut gs_shader_t,
+    name: *const c_char,
 ) -> *mut gs_sparam_t {
-    std::ptr::null_mut()
+    // SAFETY: the caller keeps the contract of `shaders`.
+    unsafe { shaders::param_by_name(shader.cast(), CStr::from_ptr(name)).cast() }
 }
 
+/// # Safety
+/// The contract of [`shaders`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_get_viewproj_matrix(_shader: *const gs_shader_t) -> *mut gs_sparam_t {
-    std::ptr::null_mut()
+pub unsafe extern "C" fn gs_shader_get_viewproj_matrix(
+    shader: *const gs_shader_t,
+) -> *mut gs_sparam_t {
+    // SAFETY: the caller keeps the contract of `shaders`.
+    unsafe { shaders::param_by_name(shader.cast(), c"ViewProj").cast() }
 }
 
+/// # Safety
+/// The contract of [`shaders`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_get_world_matrix(_shader: *const gs_shader_t) -> *mut gs_sparam_t {
-    std::ptr::null_mut()
+pub unsafe extern "C" fn gs_shader_get_world_matrix(
+    shader: *const gs_shader_t,
+) -> *mut gs_sparam_t {
+    // SAFETY: the caller keeps the contract of `shaders`.
+    unsafe { shaders::param_by_name(shader.cast(), c"World").cast() }
 }
 
+/// # Safety
+/// The contract of [`params`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_get_param_info(
-    _param: *const gs_sparam_t,
-    _info: *mut gs_shader_param_info,
+pub unsafe extern "C" fn gs_shader_get_param_info(
+    param: *const gs_sparam_t,
+    info: *mut gs_shader_param_info,
 ) {
+    // SAFETY: the caller keeps the contract of `params`.
+    unsafe {
+        let param = &*param.cast::<Param>();
+        info.write(gs_shader_param_info {
+            ty: param.ty.raw(),
+            name: param.name.as_ptr(),
+        });
+    }
 }
 
+/// # Safety
+/// The contract of [`params`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_bool(_param: *mut gs_sparam_t, _val: bool) {}
+pub unsafe extern "C" fn gs_shader_set_bool(param: *mut gs_sparam_t, val: bool) {
+    // SAFETY: the caller keeps the contract of `params`.
+    unsafe {
+        let val = c_int::from(val);
+        (*param.cast::<Param>()).set_value(&raw const val);
+    }
+}
 
+/// # Safety
+/// The contract of [`params`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_float(_param: *mut gs_sparam_t, _val: f32) {}
+pub unsafe extern "C" fn gs_shader_set_float(param: *mut gs_sparam_t, val: f32) {
+    // SAFETY: the caller keeps the contract of `params`.
+    unsafe {
+        (*param.cast::<Param>()).set_value(&raw const val);
+    }
+}
 
+/// # Safety
+/// The contract of [`params`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_int(_param: *mut gs_sparam_t, _val: c_int) {}
+pub unsafe extern "C" fn gs_shader_set_int(param: *mut gs_sparam_t, val: c_int) {
+    // SAFETY: the caller keeps the contract of `params`.
+    unsafe {
+        (*param.cast::<Param>()).set_value(&raw const val);
+    }
+}
 
+/// # Safety
+/// The contract of [`params`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_matrix3(_param: *mut gs_sparam_t, _val: *const matrix3) {}
+pub unsafe extern "C" fn gs_shader_set_matrix3(param: *mut gs_sparam_t, val: *const matrix3) {
+    // SAFETY: the caller keeps the contract of `params`.
+    unsafe {
+        (*param.cast::<Param>()).set_matrix3(val.cast());
+    }
+}
 
+/// # Safety
+/// The contract of [`params`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_matrix4(_param: *mut gs_sparam_t, _val: *const matrix4) {}
+pub unsafe extern "C" fn gs_shader_set_matrix4(param: *mut gs_sparam_t, val: *const matrix4) {
+    // SAFETY: the caller keeps the contract of `params`.
+    unsafe {
+        (*param.cast::<Param>()).set_value(val.cast::<[f32; 16]>());
+    }
+}
 
+/// # Safety
+/// The contract of [`params`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_vec2(_param: *mut gs_sparam_t, _val: *const vec2) {}
+pub unsafe extern "C" fn gs_shader_set_vec2(param: *mut gs_sparam_t, val: *const vec2) {
+    // SAFETY: the caller keeps the contract of `params`.
+    unsafe {
+        (*param.cast::<Param>()).set_value(val.cast::<[f32; 2]>());
+    }
+}
 
+/// # Safety
+/// The contract of [`params`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_vec3(_param: *mut gs_sparam_t, _val: *const vec3) {}
+pub unsafe extern "C" fn gs_shader_set_vec3(param: *mut gs_sparam_t, val: *const vec3) {
+    // SAFETY: the caller keeps the contract of `params`.
+    unsafe {
+        (*param.cast::<Param>()).set_value(val.cast::<[f32; 3]>());
+    }
+}
 
+/// # Safety
+/// The contract of [`params`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_vec4(_param: *mut gs_sparam_t, _val: *const vec4) {}
+pub unsafe extern "C" fn gs_shader_set_vec4(param: *mut gs_sparam_t, val: *const vec4) {
+    // SAFETY: the caller keeps the contract of `params`.
+    unsafe {
+        (*param.cast::<Param>()).set_value(val.cast::<[f32; 4]>());
+    }
+}
 
+/// # Safety
+/// The contract of [`params`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_texture(_param: *mut gs_sparam_t, _val: *mut gs_texture_t) {}
+pub unsafe extern "C" fn gs_shader_set_texture(param: *mut gs_sparam_t, val: *mut gs_texture_t) {
+    // SAFETY: the caller keeps the contract of `params`.
+    unsafe {
+        (*param.cast::<Param>()).texture.set(val.cast());
+    }
+}
 
+/// # Safety
+/// The contract of [`params`], and out parameters are live.
 #[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_val(_param: *mut gs_sparam_t, _val: *const c_void, _size: usize) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_default(_param: *mut gs_sparam_t) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gs_shader_set_next_sampler(
-    _param: *mut gs_sparam_t,
-    _sampler: *mut gs_samplerstate_t,
+pub unsafe extern "C" fn gs_shader_set_val(
+    param: *mut gs_sparam_t,
+    val: *const c_void,
+    size: usize,
 ) {
+    // SAFETY: the caller keeps the contract of `params`.
+    unsafe {
+        (*param.cast::<Param>()).set_checked(std::slice::from_raw_parts(val.cast(), size));
+    }
+}
+
+/// # Safety
+/// The contract of [`params`], and out parameters are live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_shader_set_default(param: *mut gs_sparam_t) {
+    // SAFETY: the caller keeps the contract of `params`.
+    unsafe {
+        (*param.cast::<Param>()).set_default();
+    }
+}
+
+/// # Safety
+/// The contract of [`params`], and out parameters are live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_shader_set_next_sampler(
+    param: *mut gs_sparam_t,
+    sampler: *mut gs_samplerstate_t,
+) {
+    // SAFETY: the caller keeps the contract of `params`.
+    unsafe {
+        (*param.cast::<Param>()).next_sampler.set(sampler.cast());
+    }
 }
 
 #[unsafe(no_mangle)]

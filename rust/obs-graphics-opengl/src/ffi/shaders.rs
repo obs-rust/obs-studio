@@ -4,7 +4,7 @@
 //! [`ShaderSource`] is what libobs's shader parser and
 //! [`crate::shader_parser`] make of a shader's text.
 
-use std::ffi::{CStr, CString, c_int};
+use std::ffi::{CStr, CString, c_char, c_int};
 use std::ptr;
 
 use super::buffers::Attrib;
@@ -12,6 +12,7 @@ use super::device::Device;
 use super::gl::{Gl, ProgramName, ShaderName};
 use super::host::{self, LOG_DEBUG, LOG_ERROR};
 use super::params::{Declaration, Param, ParamType, Uploaded};
+use super::parser;
 use super::samplers::{
     Decode, SamplerState, gs_sampler_info, samplerstate_create, samplerstate_destroy,
 };
@@ -71,10 +72,9 @@ pub unsafe fn shader_create(
     device: *mut Device,
     stage: Stage,
     source: ShaderSource,
-    file: &CStr,
+    file: Option<&CStr>,
     messages: &mut Option<CString>,
 ) -> *mut Shader {
-    let file = file.to_string_lossy();
     // SAFETY: as the caller promises.
     let gl = unsafe { (*device).gl };
     let Some(object) = ShaderName::compile(gl, stage == Stage::Pixel, &source.glsl, |log| {
@@ -82,7 +82,9 @@ pub unsafe fn shader_create(
             LOG_DEBUG,
             &format!(
                 "Compiler warnings/errors for {file}:\n{}",
-                log.to_string_lossy()
+                log.to_string_lossy(),
+                // What the C prints for a null pointer.
+                file = file.unwrap_or(c"(null)").to_string_lossy(),
             ),
         );
         *messages = Some(log);
@@ -112,18 +114,22 @@ pub unsafe fn shader_create(
             &format!(
                 "device_pixelshader_create (GL): {file} has {textures} textures and {} samplers, \
                  only the first {UNITS} of each are used",
-                samplers.len()
+                samplers.len(),
+                file = file.unwrap_or(c"(no file)").to_string_lossy(),
             ),
         );
     }
-    Box::into_raw(Box::new(Shader {
+    let shader = Box::into_raw(Box::new(Shader {
         stage,
         object,
         params,
         inputs: source.inputs,
         samplers,
         device,
-    }))
+    }));
+    // SAFETY: as the caller promises.
+    unsafe { (*device).shaders.push(shader) };
+    shader
 }
 
 /// `gs_shader_destroy`. Unloads the shader if it is loaded, and deletes the
@@ -146,6 +152,7 @@ pub unsafe fn shader_destroy(shader: *mut Shader) {
             load_pixelshader(device, ptr::null_mut());
         }
         (*device).programs.remove_shader(shader);
+        (*device).shaders.retain(|&other| !ptr::eq(other, shader));
         let shader = Box::from_raw(shader);
         for &sampler in &shader.samplers {
             samplerstate_destroy(sampler);
@@ -196,6 +203,45 @@ pub unsafe fn load_pixelshader(device: *mut Device, shader: *mut Shader) {
     }
 }
 
+/// `device_vertexshader_create` and `device_pixelshader_create`: from the text
+/// of a shader. Null, which is logged, if it has an error.
+///
+/// # Safety
+/// See [`shader_create`]. `text` is a C string, `file` is null or one, and
+/// `error_string` is null or valid to write.
+pub unsafe fn shader_from_text(
+    device: *mut Device,
+    stage: Stage,
+    text: *const c_char,
+    file: *const c_char,
+    error_string: *mut *mut c_char,
+) -> *mut Shader {
+    let mut messages = None;
+    // SAFETY: as the caller promises.
+    let shader = unsafe {
+        match parser::parse(stage, CStr::from_ptr(text), file) {
+            Some(source) => {
+                let file = (!file.is_null()).then(|| CStr::from_ptr(file));
+                shader_create(device, stage, source, file, &mut messages)
+            }
+            None => ptr::null_mut(),
+        }
+    };
+    // SAFETY: as the caller promises.
+    unsafe { parser::give_message(messages, error_string) };
+    if shader.is_null() {
+        let name = match stage {
+            Stage::Vertex => "vertex",
+            Stage::Pixel => "pixel",
+        };
+        host::log(
+            LOG_ERROR,
+            &format!("device_{name}shader_create (GL) failed"),
+        );
+    }
+    shader
+}
+
 /// `device_load_texture` and `device_load_texture_srgb`
 ///
 /// # Safety
@@ -242,8 +288,14 @@ pub unsafe fn forget_texture(device: *mut Device, texture: *mut Texture) {
     // SAFETY: as the caller promises.
     unsafe {
         let device = &mut *device;
-        let params = params(device.pixel_shader).unwrap_or_default();
-        device.units.forget_texture(params, texture);
+        device.units.forget_texture(texture);
+        // A shader keeps its textures while another one is loaded, and draws
+        // with them when it is loaded again (#7977).
+        for param in device.shaders.iter().flat_map(|&it| shader_params(it)) {
+            if ptr::eq(param.texture.get(), texture) {
+                param.texture.set(ptr::null_mut());
+            }
+        }
     }
 }
 

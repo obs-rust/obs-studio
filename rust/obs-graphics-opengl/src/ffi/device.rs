@@ -30,6 +30,9 @@ pub struct Device {
     /// destroyed.
     pub vertex_shader: *mut Shader,
     pub pixel_shader: *mut Shader,
+    /// All shaders, in a program or not. A shader leaves it when it is
+    /// destroyed.
+    pub shaders: Vec<*mut Shader>,
     pub programs: Programs,
     pub units: Units,
 }
@@ -46,6 +49,7 @@ impl Device {
             index_buffer: std::ptr::null_mut(),
             vertex_shader: std::ptr::null_mut(),
             pixel_shader: std::ptr::null_mut(),
+            shaders: Vec::new(),
             programs: Programs::default(),
             units: Units::new(gl),
         }

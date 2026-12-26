@@ -6,7 +6,7 @@
 //! module.
 
 use std::cell::{Cell, RefCell};
-use std::ffi::{CString, c_int};
+use std::ffi::{CString, c_char, c_int, c_void};
 use std::ptr;
 
 use super::gl::Uniform;
@@ -91,6 +91,13 @@ impl ParamType {
 pub struct gs_shader_texture {
     pub tex: *mut Texture,
     pub srgb: bool,
+}
+
+/// `struct gs_shader_param_info`
+#[repr(C)]
+pub struct gs_shader_param_info {
+    pub ty: c_int,
+    pub name: *const c_char,
 }
 
 /// Room for a matrix, the largest value that can be uploaded.
@@ -215,6 +222,27 @@ impl Param {
         // A texture has no default: the C reports the wrong size, 0.
         // SAFETY: an empty value is not read as a texture.
         unsafe { self.set_checked(&self.default) };
+    }
+
+    /// [`Param::set`] with the bytes of a value.
+    ///
+    /// # Safety
+    /// `value` is live, and has no padding.
+    pub unsafe fn set_value<T>(&self, value: *const T) {
+        // SAFETY: as the caller promises.
+        self.set(unsafe { std::slice::from_raw_parts(value.cast(), size_of::<T>()) });
+    }
+
+    /// `gs_shader_set_matrix3`: as a 4x4 matrix.
+    ///
+    /// # Safety
+    /// `value` is a `struct matrix3`: four vectors of four floats.
+    pub unsafe fn set_matrix3(&self, value: *const c_void) {
+        // SAFETY: as the caller promises.
+        let mut matrix = unsafe { value.cast::<[f32; 16]>().read_unaligned() };
+        matrix[15] = 1.0;
+        // SAFETY: floats.
+        unsafe { self.set_value(&raw const matrix) };
     }
 
     /// The part of `program_set_param_data` for values. The caller handles
