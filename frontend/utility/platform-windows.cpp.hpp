@@ -425,49 +425,59 @@ void TaskbarOverlayInit()
 	hwnd = (HWND)App()->GetMainWindow()->winId();
 }
 
-void TaskbarOverlaySetStatus(TaskbarOverlayStatus status)
+static TaskbarOverlay::Status OverlayStatus(TaskbarOverlayStatus status)
 {
-	ITaskbarList4 *taskbarIcon;
-	auto hr = CoCreateInstance(CLSID_TaskbarList, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&taskbarIcon));
-
-	if (FAILED(hr)) {
-		taskbarIcon->Release();
-		return;
-	}
-
-	hr = taskbarIcon->HrInit();
-
-	if (FAILED(hr)) {
-		taskbarIcon->Release();
-		return;
-	}
-
-	QIcon qicon;
 	switch (status) {
 	case TaskbarOverlayStatusActive:
-		qicon = QIcon::fromTheme("obs-active", QIcon(":/res/images/active.png"));
-		break;
+		return TaskbarOverlay::Status::Active;
 	case TaskbarOverlayStatusPaused:
-		qicon = QIcon::fromTheme("obs-paused", QIcon(":/res/images/paused.png"));
-		break;
+		return TaskbarOverlay::Status::Paused;
 	case TaskbarOverlayStatusInactive:
-		taskbarIcon->SetOverlayIcon(hwnd, nullptr, nullptr);
-		taskbarIcon->Release();
-		return;
+		return TaskbarOverlay::Status::Inactive;
 	}
+	return TaskbarOverlay::Status::Inactive;
+}
 
-	HICON hicon = nullptr;
-	if (!qicon.isNull()) {
-		Q_GUI_EXPORT HICON qt_pixmapToWinHICON(const QPixmap &p);
-		hicon = qt_pixmapToWinHICON(qicon.pixmap(GetSystemMetrics(SM_CXSMICON)));
-		if (!hicon) {
-			return;
-		}
-	}
+void TaskbarOverlaySetStatus(TaskbarOverlayStatus status)
+{
+	Q_GUI_EXPORT HICON qt_pixmapToWinHICON(const QPixmap &p);
 
-	taskbarIcon->SetOverlayIcon(hwnd, hicon, nullptr);
-	DestroyIcon(hicon);
-	taskbarIcon->Release();
+	TaskbarOverlay::Apply<ITaskbarList4>(
+		OverlayStatus(status), hwnd,
+		[](ITaskbarList4 **taskbarIcon) {
+			ComPtr<ITaskbarList4> created;
+			HRESULT hr = CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER,
+						      IID_PPV_ARGS(&created));
+			if (FAILED(hr)) {
+				return false;
+			}
+			*taskbarIcon = created.Detach();
+			return true;
+		},
+		[](TaskbarOverlay::Status overlayStatus) -> TaskbarOverlay::IconResult<HICON> {
+			QIcon qicon;
+			switch (overlayStatus) {
+			case TaskbarOverlay::Status::Active:
+				qicon = QIcon::fromTheme("obs-active", QIcon(":/res/images/active.png"));
+				break;
+			case TaskbarOverlay::Status::Paused:
+				qicon = QIcon::fromTheme("obs-paused", QIcon(":/res/images/paused.png"));
+				break;
+			case TaskbarOverlay::Status::Inactive:
+				break;
+			}
+
+			if (qicon.isNull()) {
+				return {true, nullptr};
+			}
+
+			HICON hicon = qt_pixmapToWinHICON(qicon.pixmap(GetSystemMetrics(SM_CXSMICON)));
+			if (!hicon) {
+				return {false, nullptr};
+			}
+			return {true, hicon};
+		},
+		[](HICON hicon) { DestroyIcon(hicon); });
 }
 
 void *GetGlGetStringProc()
