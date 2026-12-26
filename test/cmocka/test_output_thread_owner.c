@@ -1,4 +1,4 @@
-/* libobs: who ends an output's reconnect threads, and when (#7705).
+/* libobs: who ends an output's threads, and when (#7705).
  *
  * #6503, #7015, #7032 and #7653 were each about a reconnect thread or a stop
  * that ended at another time than its output's destroy expected. This test
@@ -24,6 +24,9 @@
  * - two threads that end one output's capture at the same moment start one
  *   end thread, and each sends its "stop" (#7903), without a wait for the
  *   other. Both could start one, and the first was never joined;
+ * - a "deactivate" handler, on the end thread, that asks whether the output can
+ *   begin. That joins the end thread, which cannot join itself, and after the
+ *   attempt nobody did;
  * - the last release in a handler of any signal that is followed by a use of
  *   the output (#7919), and a wait for the destroy queue in that handler. The
  *   use came after the free, or the queue and the handler waited for each
@@ -874,6 +877,39 @@ static void two_ends_start_one_thread(void **state)
 	assert_int_equal(os_atomic_load_long(&created) - created_before, os_atomic_load_long(&joined) - joined_before);
 }
 
+static volatile bool asked_to_begin;
+
+static void ask_to_begin(void *param, calldata_t *cd)
+{
+	UNUSED_PARAMETER(param);
+	/* Time for the creator of this thread to store its handle. */
+	os_sleep_ms(50);
+	obs_output_can_begin_data_capture(calldata_ptr(cd, "output"), 0);
+	os_atomic_set_bool(&asked_to_begin, true);
+}
+
+static void an_end_thread_that_asks_to_begin_is_joined(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	long created_before = os_atomic_load_long(&created);
+	long joined_before = os_atomic_load_long(&joined);
+	obs_output_t *out = create(ATTEMPT_CONNECTS, 60);
+	signal_handler_connect(obs_output_get_signal_handler(out), "deactivate", ask_to_begin, NULL);
+	os_atomic_set_bool(&asked_to_begin, false);
+	assert_true(obs_output_start(out));
+	obs_output_stop(out);
+	for (int ms = 0; ms < WAIT_MS && !os_atomic_load_bool(&asked_to_begin); ms++)
+		os_sleep_ms(1);
+	assert_true(os_atomic_load_bool(&asked_to_begin));
+
+	obs_output_release(out);
+	assert_int_equal(rec.destroys, 1);
+	assert_int_equal(os_atomic_load_long(&created) - created_before, 1);
+	assert_int_equal(os_atomic_load_long(&joined) - joined_before, 1);
+}
+
 /* ------------------------------------------------------------------------- */
 /* an end after the destroy joined the output's threads (#7705) */
 
@@ -1404,6 +1440,7 @@ int main(void)
 		cmocka_unit_test_setup_teardown(the_last_release_on_the_reconnect_thread_is_safe, setup, teardown),
 		cmocka_unit_test_setup_teardown(the_last_release_inside_a_stop_is_safe, setup, teardown),
 		cmocka_unit_test_setup_teardown(two_ends_start_one_thread, setup, teardown),
+		cmocka_unit_test_setup_teardown(an_end_thread_that_asks_to_begin_is_joined, setup, teardown),
 		cmocka_unit_test_setup_teardown(an_end_of_a_capture_in_the_plugin_s_destroy_starts_no_thread, setup,
 						teardown),
 		cmocka_unit_test_setup_teardown(an_end_on_a_thread_that_the_destroy_joins_starts_no_thread, setup,
