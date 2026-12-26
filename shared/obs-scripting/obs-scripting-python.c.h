@@ -39,8 +39,8 @@ static struct obs_python_script *first_tick_script = NULL;
 static volatile long tick_scripts = 0;
 
 static PyObject *py_obspython = NULL;
-struct obs_python_script *cur_python_script = NULL;
-struct python_obs_callback *cur_python_cb = NULL;
+THREAD_LOCAL struct obs_python_script *cur_python_script = NULL;
+THREAD_LOCAL struct python_obs_callback *cur_python_cb = NULL;
 
 /* -------------------------------------------- */
 
@@ -122,18 +122,136 @@ bool libobs_to_py_(const char *type, void *libobs_in, bool ownership, PyObject *
 	libobs_to_py_(#type " *", obs_obj, ownership, py_obj, NULL, __func__, __LINE__)
 #define py_to_libobs(type, py_obj, libobs_out) py_to_libobs_(#type " *", py_obj, libobs_out, NULL, __func__, __LINE__)
 
-#define lock_callback(cb)                                                \
-	lock_python();                                                   \
-	struct obs_python_script *__last_script = cur_python_script;     \
-	struct python_obs_callback *__last_cb = cur_python_cb;           \
-	cur_python_script = (struct obs_python_script *)cb->base.script; \
-	cur_python_cb = cb
-#define unlock_callback()                  \
-	cur_python_cb = __last_cb;         \
-	cur_python_script = __last_script; \
+/* While this waits for the GIL, the callback can be removed and its script
+ * freed. So check script_callback_removed() after it, before anything that can
+ * hand the GIL over. */
+#define lock_callback(cb)               \
+	lock_python();                  \
+	struct python_call python_call; \
+	enter_python_call(&python_call, python_obs_callback_script(cb), cb)
+#define unlock_callback()                \
+	leave_python_call(&python_call); \
 	unlock_python()
 
 /* ========================================================================= */
+
+static struct python_call *first_python_call = NULL;
+
+void enter_python_call(struct python_call *call, struct obs_python_script *script, struct python_obs_callback *cb)
+{
+	call->script = script;
+	call->cb = cb;
+	call->last_script = cur_python_script;
+	call->last_cb = cur_python_cb;
+	call->cur_script = &cur_python_script;
+	call->cur_cb = &cur_python_cb;
+	call->next = first_python_call;
+	call->p_prev_next = &first_python_call;
+	if (call->next)
+		call->next->p_prev_next = &call->next;
+	first_python_call = call;
+	cur_python_script = script;
+	cur_python_cb = cb;
+}
+
+void leave_python_call(struct python_call *call)
+{
+	cur_python_cb = call->last_cb;
+	cur_python_script = call->last_script;
+	if (call->next)
+		call->next->p_prev_next = call->p_prev_next;
+	*call->p_prev_next = call->next;
+}
+
+static inline void forget_callback_of(struct python_obs_callback **cb, struct obs_python_script *script)
+{
+	if (*cb && python_obs_callback_script(*cb) == script)
+		*cb = NULL;
+}
+
+/* Before the script can be freed, with the GIL held: calls to it may still run
+ * on other threads, and it may have added callbacks since the others were
+ * removed. */
+static void forget_python_script(struct obs_python_script *script)
+{
+	while (script->first_callback)
+		remove_script_callback(script->first_callback);
+
+	for (struct python_call *call = first_python_call; call; call = call->next) {
+		if (call->script == script)
+			call->script = NULL;
+		if (call->last_script == script)
+			call->last_script = NULL;
+		if (*call->cur_script == script)
+			*call->cur_script = NULL;
+		forget_callback_of(&call->cb, script);
+		forget_callback_of(&call->last_cb, script);
+		forget_callback_of(call->cur_cb, script);
+	}
+}
+
+/* Borrowed. While the script's file is imported, only sys.modules has it. */
+static PyObject *python_script_globals(struct obs_python_script *script)
+{
+	PyObject *module = script->module;
+	if (!module) {
+		PyObject *modules = PySys_GetObject("modules");
+		module = modules ? PyDict_GetItemString(modules, script->name.array) : NULL;
+	}
+	return module ? PyModule_GetDict(module) : NULL;
+}
+
+/* For a thread without a current script. If it is in a call, the script of that
+ * call was unloaded: return that call, never an outer one of another script.
+ * Else a script started the thread: the running call of the script whose code,
+ * or a module it called, is on the thread's stack. A script may wait for its
+ * thread in such a call. Never a script that is not in a call. */
+static struct python_call *find_python_call(void)
+{
+	struct python_call *call = first_python_call;
+	while (call && call->cur_script != &cur_python_script)
+		call = call->next;
+	if (call)
+		return call;
+
+	PyObject *frame = (PyObject *)PyEval_GetFrame();
+
+	Py_XINCREF(frame);
+	while (frame && frame != Py_None) {
+		PyObject *globals = PyObject_GetAttrString(frame, "f_globals");
+		call = globals ? first_python_call : NULL;
+		while (call && (!call->script || python_script_globals(call->script) != globals))
+			call = call->next;
+		Py_XDECREF(globals);
+		PyErr_Clear();
+		if (call)
+			break;
+
+		PyObject *back = PyObject_GetAttrString(frame, "f_back");
+		Py_DECREF(frame);
+		frame = back;
+	}
+	Py_XDECREF(frame);
+	PyErr_Clear();
+	return call;
+}
+
+struct obs_python_script *active_python_script(const char *function)
+{
+	struct python_call *call = cur_python_script ? NULL : find_python_call();
+	struct obs_python_script *script = call ? call->script : cur_python_script;
+
+	if (!script) {
+		struct dstr message = {0};
+		dstr_printf(&message,
+			    "%s() needs an active script: call it while OBS runs a function of the script, "
+			    "not later from a thread that the script started",
+			    function);
+		PyErr_SetString(PyExc_RuntimeError, message.array);
+		dstr_free(&message);
+	}
+	return script;
+}
 
 void add_functions_to_py_module(PyObject *module, PyMethodDef *method_list)
 {
@@ -180,6 +298,27 @@ static void get_defaults(struct obs_python_script *data, PyObject *get_defs)
 	Py_XDECREF(py_settings);
 }
 
+/* script_tick() as a call of the script, for find_python_call(). Workaround:
+ * python_tick() should do this itself, but test_scripting_idle_ticks.c and
+ * test_scripting_python_tick_cleanup.c compile it without struct python_call.
+ * Remove this when those tests go (#7946). */
+static PyObject *call_script_tick(PyObject *self, PyObject *seconds)
+{
+	struct obs_python_script *data = PyCapsule_GetPointer(self, NULL);
+	struct python_call call;
+
+	enter_python_call(&call, data, cur_python_cb);
+#if PY_VERSION_HEX >= 0x03090000 && !RUNTIME_LINK
+	PyObject *py_ret = PyObject_CallOneArg(data->script_tick, seconds);
+#else
+	PyObject *args = Py_BuildValue("(O)", seconds);
+	PyObject *py_ret = args ? PyObject_CallObject(data->script_tick, args) : NULL;
+	Py_XDECREF(args);
+#endif
+	leave_python_call(&call);
+	return py_ret;
+}
+
 static bool load_python_script(struct obs_python_script *data)
 {
 	PyObject *py_file = NULL;
@@ -191,7 +330,8 @@ static bool load_python_script(struct obs_python_script *data)
 	bool success = false;
 	int ret;
 
-	cur_python_script = data;
+	struct python_call call;
+	enter_python_call(&call, data, cur_python_cb);
 
 	if (!data->module) {
 		py_file = PyUnicode_FromString(data->name.array);
@@ -262,25 +402,14 @@ static bool load_python_script(struct obs_python_script *data)
 		PyErr_Clear();
 	}
 
-	py_tick = PyObject_GetAttrString(py_module, "script_tick");
-	if (py_tick) {
-		pthread_mutex_lock(&tick_mutex);
-
-		struct obs_python_script *next = first_tick_script;
-		data->next_tick = next;
-		data->p_prev_next_tick = &first_tick_script;
-		if (next)
-			next->p_prev_next_tick = &data->next_tick;
-		first_tick_script = data;
-		os_atomic_inc_long(&tick_scripts);
-
-		data->tick = py_tick;
-		py_tick = NULL;
-
-		pthread_mutex_unlock(&tick_mutex);
-	} else {
-		PyErr_Clear();
+	data->script_tick = PyObject_GetAttrString(py_module, "script_tick");
+	if (data->script_tick) {
+		static PyMethodDef tick_func = {"script_tick", call_script_tick, METH_O, NULL};
+		PyObject *py_script = PyCapsule_New(data, NULL, NULL);
+		py_tick = py_script ? PyCFunction_NewEx(&tick_func, py_script, NULL) : NULL;
+		Py_XDECREF(py_script);
 	}
+	PyErr_Clear();
 
 	py_load = PyObject_GetAttrString(py_module, "script_load");
 	if (py_load) {
@@ -302,6 +431,29 @@ static bool load_python_script(struct obs_python_script *data)
 	data->module = py_module;
 	py_module = NULL;
 
+	/* After script_load(), so that the first script_tick() finds what it set
+	 * up, as in Lua. */
+	if (py_tick) {
+		/* #7946: python_tick() keeps tick_mutex while it runs the scripts,
+		 * which need the GIL to get on. So never wait for it with the GIL. */
+		PyThreadState *thread_state = PyEval_SaveThread();
+		pthread_mutex_lock(&tick_mutex);
+
+		struct obs_python_script *next = first_tick_script;
+		data->next_tick = next;
+		data->p_prev_next_tick = &first_tick_script;
+		if (next)
+			next->p_prev_next_tick = &data->next_tick;
+		first_tick_script = data;
+		os_atomic_inc_long(&tick_scripts);
+
+		data->tick = py_tick;
+		py_tick = NULL;
+
+		pthread_mutex_unlock(&tick_mutex);
+		PyEval_RestoreThread(thread_state);
+	}
+
 	success = true;
 
 fail:
@@ -312,7 +464,7 @@ fail:
 	Py_XDECREF(py_file);
 	if (!success)
 		Py_XDECREF(py_module);
-	cur_python_script = NULL;
+	leave_python_call(&call);
 	return success;
 }
 
@@ -322,7 +474,8 @@ static void unload_python_script(struct obs_python_script *data)
 	PyObject *py_func = NULL;
 	PyObject *py_ret = NULL;
 
-	cur_python_script = data;
+	struct python_call call;
+	enter_python_call(&call, data, cur_python_cb);
 
 	py_func = PyObject_GetAttrString(py_module, "script_unload");
 	if (PyErr_Occurred() || !py_func) {
@@ -338,7 +491,7 @@ fail:
 	Py_XDECREF(py_ret);
 	Py_XDECREF(py_func);
 
-	cur_python_script = NULL;
+	leave_python_call(&call);
 }
 
 static void add_to_python_path(const char *path)
@@ -422,13 +575,16 @@ static inline struct python_obs_callback *python_obs_timer_cb(struct python_obs_
 
 static PyObject *timer_remove(PyObject *self, PyObject *args)
 {
-	struct obs_python_script *script = cur_python_script;
 	PyObject *py_cb;
 
 	UNUSED_PARAMETER(self);
 
 	if (!parse_args(args, "O", &py_cb))
 		return python_none();
+
+	struct obs_python_script *script = active_python_script("timer_remove");
+	if (!script)
+		return NULL;
 
 	struct python_obs_callback *cb = find_python_obs_callback(script, py_cb);
 	if (cb)
@@ -469,7 +625,6 @@ static void defer_timer_init(void *p_cb)
 
 static PyObject *timer_add(PyObject *self, PyObject *args)
 {
-	struct obs_python_script *script = cur_python_script;
 	PyObject *py_cb;
 	int ms;
 
@@ -477,6 +632,10 @@ static PyObject *timer_add(PyObject *self, PyObject *args)
 
 	if (!parse_args(args, "Oi", &py_cb, &ms))
 		return python_none();
+
+	struct obs_python_script *script = active_python_script("timer_add");
+	if (!script)
+		return NULL;
 
 	struct python_obs_callback *cb = add_python_obs_callback_extra(script, py_cb, sizeof(struct python_obs_timer));
 	struct python_obs_timer *timer = python_obs_callback_extra_data(cb);
@@ -528,8 +687,11 @@ static PyObject *obs_python_remove_tick_callback(PyObject *self, PyObject *args)
 	struct obs_python_script *script = cur_python_script;
 	PyObject *py_cb = NULL;
 
+	/* call_with_script() sets the script. The text is active_python_script()'s. */
 	if (!script) {
-		PyErr_SetString(PyExc_RuntimeError, "No active script, report this to Lain");
+		PyErr_SetString(PyExc_RuntimeError,
+				"obs_remove_tick_callback() needs an active script: call it while OBS runs a function "
+				"of the script, not later from a thread that the script started");
 		return NULL;
 	}
 
@@ -567,8 +729,11 @@ static PyObject *obs_python_add_tick_callback(PyObject *self, PyObject *args)
 	struct obs_python_script *script = cur_python_script;
 	PyObject *py_cb = NULL;
 
+	/* call_with_script() sets the script. The text is active_python_script()'s. */
 	if (!script) {
-		PyErr_SetString(PyExc_RuntimeError, "No active script, report this to Lain");
+		PyErr_SetString(PyExc_RuntimeError,
+				"obs_add_tick_callback() needs an active script: call it while OBS runs a function "
+				"of the script, not later from a thread that the script started");
 		return NULL;
 	}
 
@@ -596,6 +761,10 @@ static void calldata_signal_callback(void *priv, calldata_t *cd)
 	}
 
 	lock_callback(cb);
+	if (script_callback_removed(&cb->base)) {
+		unlock_callback();
+		return;
+	}
 
 	PyObject *py_cd;
 
@@ -613,15 +782,9 @@ static void calldata_signal_callback(void *priv, calldata_t *cd)
 
 static PyObject *obs_python_signal_handler_disconnect(PyObject *self, PyObject *args)
 {
-	struct obs_python_script *script = cur_python_script;
 	PyObject *py_sh = NULL;
 	PyObject *py_cb = NULL;
 	const char *signal;
-
-	if (!script) {
-		PyErr_SetString(PyExc_RuntimeError, "No active script, report this to Lain");
-		return NULL;
-	}
 
 	UNUSED_PARAMETER(self);
 
@@ -634,6 +797,10 @@ static PyObject *obs_python_signal_handler_disconnect(PyObject *self, PyObject *
 		return python_none();
 	if (!py_cb || !PyFunction_Check(py_cb))
 		return python_none();
+
+	struct obs_python_script *script = active_python_script("signal_handler_disconnect");
+	if (!script)
+		return NULL;
 
 	struct python_obs_callback *cb = find_python_obs_callback(script, py_cb);
 	while (cb) {
@@ -653,15 +820,9 @@ static PyObject *obs_python_signal_handler_disconnect(PyObject *self, PyObject *
 
 static PyObject *obs_python_signal_handler_connect(PyObject *self, PyObject *args)
 {
-	struct obs_python_script *script = cur_python_script;
 	PyObject *py_sh = NULL;
 	PyObject *py_cb = NULL;
 	const char *signal;
-
-	if (!script) {
-		PyErr_SetString(PyExc_RuntimeError, "No active script, report this to Lain");
-		return NULL;
-	}
 
 	UNUSED_PARAMETER(self);
 
@@ -673,6 +834,10 @@ static PyObject *obs_python_signal_handler_connect(PyObject *self, PyObject *arg
 		return python_none();
 	if (!py_cb || !PyFunction_Check(py_cb))
 		return python_none();
+
+	struct obs_python_script *script = active_python_script("signal_handler_connect");
+	if (!script)
+		return NULL;
 
 	struct python_obs_callback *cb = add_python_obs_callback(script, py_cb);
 	calldata_set_ptr(&cb->base.extra, "handler", handler);
@@ -693,6 +858,10 @@ static void calldata_signal_callback_global(void *priv, const char *signal, call
 	}
 
 	lock_callback(cb);
+	if (script_callback_removed(&cb->base)) {
+		unlock_callback();
+		return;
+	}
 
 	PyObject *py_cd;
 
@@ -710,14 +879,8 @@ static void calldata_signal_callback_global(void *priv, const char *signal, call
 
 static PyObject *obs_python_signal_handler_disconnect_global(PyObject *self, PyObject *args)
 {
-	struct obs_python_script *script = cur_python_script;
 	PyObject *py_sh = NULL;
 	PyObject *py_cb = NULL;
-
-	if (!script) {
-		PyErr_SetString(PyExc_RuntimeError, "No active script, report this to Lain");
-		return NULL;
-	}
 
 	UNUSED_PARAMETER(self);
 
@@ -730,6 +893,10 @@ static PyObject *obs_python_signal_handler_disconnect_global(PyObject *self, PyO
 		return python_none();
 	if (!py_cb || !PyFunction_Check(py_cb))
 		return python_none();
+
+	struct obs_python_script *script = active_python_script("signal_handler_disconnect_global");
+	if (!script)
+		return NULL;
 
 	struct python_obs_callback *cb = find_python_obs_callback(script, py_cb);
 	while (cb) {
@@ -748,14 +915,8 @@ static PyObject *obs_python_signal_handler_disconnect_global(PyObject *self, PyO
 
 static PyObject *obs_python_signal_handler_connect_global(PyObject *self, PyObject *args)
 {
-	struct obs_python_script *script = cur_python_script;
 	PyObject *py_sh = NULL;
 	PyObject *py_cb = NULL;
-
-	if (!script) {
-		PyErr_SetString(PyExc_RuntimeError, "No active script, report this to Lain");
-		return NULL;
-	}
 
 	UNUSED_PARAMETER(self);
 
@@ -768,6 +929,10 @@ static PyObject *obs_python_signal_handler_connect_global(PyObject *self, PyObje
 		return python_none();
 	if (!py_cb || !PyFunction_Check(py_cb))
 		return python_none();
+
+	struct obs_python_script *script = active_python_script("signal_handler_connect_global");
+	if (!script)
+		return NULL;
 
 	struct python_obs_callback *cb = add_python_obs_callback(script, py_cb);
 	calldata_set_ptr(&cb->base.extra, "handler", handler);
@@ -799,6 +964,10 @@ static void hotkey_pressed(void *p_cb, bool pressed)
 		return;
 
 	lock_callback(cb);
+	if (script_callback_removed(&cb->base)) {
+		unlock_callback();
+		return;
+	}
 
 	PyObject *py_pressed = PyBool_FromLong(pressed);
 	PyObject *args = Py_BuildValue("(O)", py_pressed);
@@ -844,18 +1013,16 @@ static void hotkey_callback(void *p_cb, obs_hotkey_id id, obs_hotkey_t *hotkey, 
 
 static PyObject *hotkey_unregister(PyObject *self, PyObject *args)
 {
-	struct obs_python_script *script = cur_python_script;
 	PyObject *py_cb = NULL;
-
-	if (!script) {
-		PyErr_SetString(PyExc_RuntimeError, "No active script, report this to Lain");
-		return NULL;
-	}
 
 	if (!parse_args(args, "O", &py_cb))
 		return python_none();
 	if (!py_cb || !PyFunction_Check(py_cb))
 		return python_none();
+
+	struct obs_python_script *script = active_python_script("obs_hotkey_unregister");
+	if (!script)
+		return NULL;
 
 	struct python_obs_callback *cb = find_python_obs_callback(script, py_cb);
 	if (cb)
@@ -867,7 +1034,6 @@ static PyObject *hotkey_unregister(PyObject *self, PyObject *args)
 
 static PyObject *hotkey_register_frontend(PyObject *self, PyObject *args)
 {
-	struct obs_python_script *script = cur_python_script;
 	const char *name;
 	const char *desc;
 	obs_hotkey_id id;
@@ -877,6 +1043,10 @@ static PyObject *hotkey_register_frontend(PyObject *self, PyObject *args)
 		return py_invalid_hotkey_id();
 	if (!py_cb || !PyFunction_Check(py_cb))
 		return py_invalid_hotkey_id();
+
+	struct obs_python_script *script = active_python_script("obs_hotkey_register_frontend");
+	if (!script)
+		return NULL;
 
 	struct python_obs_callback *cb = add_python_obs_callback(script, py_cb);
 	cb->base.on_remove = on_remove_hotkey;
@@ -901,6 +1071,10 @@ static bool button_prop_clicked(obs_properties_t *props, obs_property_t *p, void
 		return false;
 
 	lock_callback(cb);
+	if (script_callback_removed(&cb->base)) {
+		unlock_callback();
+		return false;
+	}
 
 	PyObject *py_props = NULL;
 	PyObject *py_p = NULL;
@@ -925,7 +1099,6 @@ static bool button_prop_clicked(obs_properties_t *props, obs_property_t *p, void
 
 static PyObject *properties_add_button(PyObject *self, PyObject *args)
 {
-	struct obs_python_script *script = cur_python_script;
 	obs_properties_t *props;
 	obs_property_t *p;
 	PyObject *py_props;
@@ -940,6 +1113,10 @@ static PyObject *properties_add_button(PyObject *self, PyObject *args)
 		return python_none();
 	if (!py_cb || !PyFunction_Check(py_cb))
 		return python_none();
+
+	struct obs_python_script *script = active_python_script("obs_properties_add_button");
+	if (!script)
+		return NULL;
 
 	struct python_obs_callback *cb = add_python_obs_callback(script, py_cb);
 	p = obs_properties_add_button2(props, name, text, button_prop_clicked, cb);
@@ -962,6 +1139,10 @@ static bool modified_callback(void *p_cb, obs_properties_t *props, obs_property_
 		return false;
 
 	lock_callback(cb);
+	if (script_callback_removed(&cb->base)) {
+		unlock_callback();
+		return false;
+	}
 
 	PyObject *py_props = NULL;
 	PyObject *py_p = NULL;
@@ -989,7 +1170,6 @@ static bool modified_callback(void *p_cb, obs_properties_t *props, obs_property_
 
 static PyObject *property_set_modified_callback(PyObject *self, PyObject *args)
 {
-	struct obs_python_script *script = cur_python_script;
 	PyObject *py_p;
 	PyObject *py_cb;
 	obs_property_t *p;
@@ -1000,6 +1180,10 @@ static PyObject *property_set_modified_callback(PyObject *self, PyObject *args)
 		return python_none();
 	if (!py_cb || !PyFunction_Check(py_cb))
 		return python_none();
+
+	struct obs_python_script *script = active_python_script("obs_property_set_modified_callback");
+	if (!script)
+		return NULL;
 
 	struct python_obs_callback *cb = add_python_obs_callback(script, py_cb);
 	obs_property_set_modified_callback2(p, modified_callback, cb);
@@ -1015,8 +1199,10 @@ static PyObject *remove_current_callback(PyObject *self, PyObject *args)
 	UNUSED_PARAMETER(self);
 	UNUSED_PARAMETER(args);
 
-	if (cur_python_cb)
-		remove_python_obs_callback(cur_python_cb);
+	struct python_call *call = cur_python_script ? NULL : find_python_call();
+	struct python_obs_callback *cb = call ? call->cb : cur_python_cb;
+	if (cb)
+		remove_python_obs_callback(cb);
 	return python_none();
 }
 
@@ -1234,13 +1420,15 @@ static PyObject *py_script_log_internal(PyObject *self, PyObject *args, bool add
 	if (add_endl)
 		dstr_cat(&cur_py_log_chunk, "\n");
 
+	struct python_call *call = cur_python_script ? NULL : find_python_call();
+	struct obs_python_script *script = call ? call->script : cur_python_script;
 	const char *start = cur_py_log_chunk.array;
 	char *endl = strchr(start, '\n');
 
 	while (endl) {
 		*endl = 0;
-		if (cur_python_script)
-			script_log(&cur_python_script->base, log_level, "%s", start);
+		if (script)
+			script_log(&script->base, log_level, "%s", start);
 		else
 			script_log(NULL, log_level, "%s", start);
 		*endl = '\n';
@@ -1275,6 +1463,33 @@ static PyObject *py_script_log(PyObject *self, PyObject *args)
 
 /* -------------------------------------------- */
 
+/* Makes the script of find_python_call() the current one for the tick callback
+ * functions. Workaround: they should call active_python_script() themselves,
+ * but test_python_tick_callback_deferred_add.c compiles them without it. Remove
+ * this when that test goes (#7946). Their "O" argument runs no Python code. */
+static PyObject *call_with_script(PyCFunction func, PyObject *self, PyObject *args)
+{
+	struct python_call *caller = cur_python_script ? NULL : find_python_call();
+	if (!caller)
+		return func(self, args);
+
+	struct python_call call;
+	enter_python_call(&call, caller->script, caller->cb);
+	PyObject *py_ret = func(self, args);
+	leave_python_call(&call);
+	return py_ret;
+}
+
+static PyObject *remove_tick_callback(PyObject *self, PyObject *args)
+{
+	return call_with_script(obs_python_remove_tick_callback, self, args);
+}
+
+static PyObject *add_tick_callback(PyObject *self, PyObject *args)
+{
+	return call_with_script(obs_python_add_tick_callback, self, args);
+}
+
 static void add_hook_functions(PyObject *module)
 {
 	static PyMethodDef funcs[] = {
@@ -1292,8 +1507,8 @@ static void add_hook_functions(PyObject *module)
 		DEF_FUNC("obs_source_enum_filters", source_enum_filters),
 		DEF_FUNC("obs_scene_enum_items", scene_enum_items),
 		DEF_FUNC("obs_sceneitem_group_enum_items", sceneitem_group_enum_items),
-		DEF_FUNC("obs_remove_tick_callback", obs_python_remove_tick_callback),
-		DEF_FUNC("obs_add_tick_callback", obs_python_add_tick_callback),
+		DEF_FUNC("obs_remove_tick_callback", remove_tick_callback),
+		DEF_FUNC("obs_add_tick_callback", add_tick_callback),
 		DEF_FUNC("signal_handler_disconnect", obs_python_signal_handler_disconnect),
 		DEF_FUNC("signal_handler_connect", obs_python_signal_handler_connect),
 		DEF_FUNC("signal_handler_disconnect_global", obs_python_signal_handler_disconnect_global),
@@ -1371,9 +1586,7 @@ obs_script_t *obs_python_script_create(const char *path, obs_data_t *settings)
 	data->base.loaded = load_python_script(data);
 	if (data->base.loaded) {
 		blog(LOG_INFO, "[obs-scripting]: Loaded python script: %s", data->base.file.array);
-		cur_python_script = data;
 		obs_python_script_update(&data->base, NULL);
-		cur_python_script = NULL;
 	}
 	unlock_python();
 
@@ -1426,10 +1639,12 @@ void obs_python_script_unload(obs_script_t *s)
 	relock_python();
 
 	Py_XDECREF(data->tick);
+	Py_XDECREF(data->script_tick);
 	Py_XDECREF(data->save);
 	Py_XDECREF(data->update);
 	Py_XDECREF(data->get_properties);
 	data->tick = NULL;
+	data->script_tick = NULL;
 	data->save = NULL;
 	data->update = NULL;
 	data->get_properties = NULL;
@@ -1448,6 +1663,8 @@ void obs_python_script_unload(obs_script_t *s)
 	/* unload                       */
 
 	unload_python_script(data);
+
+	forget_python_script(data);
 	unlock_python();
 
 	s->loaded = false;
@@ -1462,6 +1679,8 @@ void obs_python_script_destroy(obs_script_t *s)
 	if (data) {
 		if (python_loaded) {
 			lock_python();
+			/* A script that failed to load was not unloaded. */
+			forget_python_script(data);
 			Py_XDECREF(data->module);
 			unlock_python();
 		}
@@ -1489,7 +1708,8 @@ void obs_python_script_update(obs_script_t *s, obs_data_t *settings)
 		obs_data_apply(s->settings, settings);
 
 	lock_python();
-	cur_python_script = data;
+	struct python_call call;
+	enter_python_call(&call, data, cur_python_cb);
 
 	PyObject *py_settings;
 	if (libobs_to_py(obs_data_t, s->settings, false, &py_settings)) {
@@ -1502,7 +1722,7 @@ void obs_python_script_update(obs_script_t *s, obs_data_t *settings)
 		Py_XDECREF(py_settings);
 	}
 
-	cur_python_script = NULL;
+	leave_python_call(&call);
 	unlock_python();
 }
 
@@ -1517,14 +1737,15 @@ obs_properties_t *obs_python_script_get_properties(obs_script_t *s)
 		return NULL;
 
 	lock_python();
-	cur_python_script = data;
+	struct python_call call;
+	enter_python_call(&call, data, cur_python_cb);
 
 	PyObject *ret = PyObject_CallObject(data->get_properties, NULL);
 	if (!py_error())
 		py_to_libobs(obs_properties_t, ret, &props);
 	Py_XDECREF(ret);
 
-	cur_python_script = NULL;
+	leave_python_call(&call);
 	unlock_python();
 
 	return props;
@@ -1540,7 +1761,8 @@ void obs_python_script_save(obs_script_t *s)
 		return;
 
 	lock_python();
-	cur_python_script = data;
+	struct python_call call;
+	enter_python_call(&call, data, cur_python_cb);
 
 	PyObject *py_settings;
 	if (libobs_to_py(obs_data_t, s->settings, false, &py_settings)) {
@@ -1552,7 +1774,7 @@ void obs_python_script_save(obs_script_t *s)
 		Py_XDECREF(py_settings);
 	}
 
-	cur_python_script = NULL;
+	leave_python_call(&call);
 	unlock_python();
 }
 
@@ -1566,25 +1788,19 @@ static void python_tick(void *param, float seconds)
 		return;
 
 	struct obs_python_script *data;
-	/* When loading a new Python script, the GIL might be released while
-	 * importing the module, allowing the tick to run and change and reset
-	 * the cur_python_script state variable. Use the busy_script variable
-	 * to save and restore the value if not null.
-	 */
-	struct obs_python_script *busy_script = NULL;
 	uint64_t ts = obs_get_video_frame_time();
 
 	/* --------------------------------- */
 	/* process script_tick calls         */
 
-	/* #7458: acquire the GIL before tick_mutex to match the load path's
-	 * GIL → tick_mutex order (obs_python_script_load holds the GIL when it
-	 * takes tick_mutex to register script_tick). The atomic tick_scripts
-	 * count guards the acquisition so the GIL is only taken when tick
-	 * scripts exist, without holding the list lock. */
+	/* #7946: tick_mutex before the GIL, here and where scripts load and
+	 * unload. A script can hand the GIL to another thread while this holds
+	 * tick_mutex, so a thread that waited for tick_mutex with the GIL would
+	 * never give it back. The atomic tick_scripts count guards both, so they
+	 * are only taken when tick scripts exist (#7458). */
 	if (os_atomic_load_long(&tick_scripts) != 0) {
-		lock_python();
 		pthread_mutex_lock(&tick_mutex);
+		lock_python();
 		data = first_tick_script;
 
 		if (data) {
@@ -1599,8 +1815,7 @@ static void python_tick(void *param, float seconds)
 			if (!arg)
 				py_error();
 
-			if (cur_python_script)
-				busy_script = cur_python_script;
+			struct obs_python_script *last_script = cur_python_script;
 
 			while (data && arg) {
 				cur_python_script = data;
@@ -1616,17 +1831,13 @@ static void python_tick(void *param, float seconds)
 				data = data->next_tick;
 			}
 
-			cur_python_script = NULL;
-			if (busy_script) {
-				cur_python_script = busy_script;
-				busy_script = NULL;
-			}
+			cur_python_script = last_script;
 
 			Py_XDECREF(arg);
 		}
 
-		pthread_mutex_unlock(&tick_mutex);
 		unlock_python();
+		pthread_mutex_unlock(&tick_mutex);
 	}
 
 	/* --------------------------------- */
