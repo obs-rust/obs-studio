@@ -21,6 +21,7 @@ bool obs_source_filter_remove_refless(obs_source_t *source, obs_source_t *filter
 	}
 
 	da_erase(source->filters, idx);
+	obs_source_filters_publish(source);
 	source->filter_changes++;
 
 	pthread_mutex_unlock(&source->filter_mutex);

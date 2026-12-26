@@ -1,0 +1,11 @@
+{
+  "reason": "the render reads the filter count without filter_mutex: every C accessor that changes the list stores the count atomically under the lock (#7746)",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 4
+      }
+    }
+  }
+}

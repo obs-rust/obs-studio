@@ -40,6 +40,7 @@ void obs_source_filter_add(obs_source_t *source, obs_source_t *filter)
 							      : source->filters.array[0]);
 
 	da_insert(source->filters, 0, &filter);
+	obs_source_filters_publish(source);
 
 	pthread_mutex_unlock(&source->filter_mutex);
 

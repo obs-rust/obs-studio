@@ -71,6 +71,7 @@ void obs_source_filter_add_insert_front(obs_source_t *source, obs_source_t *filt
 void obs_source_filter_add_insert_front(obs_source_t *source, obs_source_t *filter)
 {
 	da_insert(source->filters, 0, &filter);
+	obs_source_filters_publish(source);
 }
 
 void obs_source_filter_add_unlock(obs_source_t *source);

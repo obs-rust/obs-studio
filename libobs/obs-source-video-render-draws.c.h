@@ -47,7 +47,7 @@ static inline void obs_source_main_render(obs_source_t *source)
 	const bool has_filter_parent = source->filter_parent != NULL;
 	bool default_effect = obs_source_render_route_main_default_effect(
 		flags, has_filter_parent,
-		obs_source_render_route_main_reads_filters(has_filter_parent) && source->filters.num != 0);
+		obs_source_render_route_main_reads_filters(has_filter_parent) && obs_source_has_filters(source));
 	bool previous_srgb = false;
 
 	if (!srgb_aware) {
