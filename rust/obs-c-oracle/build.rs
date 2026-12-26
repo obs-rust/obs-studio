@@ -736,6 +736,7 @@ fn main() {
         ("opengl-helpers.inc", "gl-helpers.c.h"),
         ("opengl-vertexbuffer.inc", "gl-vertexbuffer.c.h"),
         ("opengl-indexbuffer.inc", "gl-indexbuffer.c.h"),
+        ("opengl-zstencil.inc", "gl-zstencil.c.h"),
         ("opengl-texture2d.inc", "gl-texture2d.c.h"),
         ("opengl-texture3d.inc", "gl-texture3d.c.h"),
         ("opengl-texturecube.inc", "gl-texturecube.c.h"),
@@ -816,6 +817,60 @@ fn main() {
     .collect();
     oracle_incremental::write_if_changed(&extract_dir.join("opengl-units.inc"), units.as_bytes())
         .expect("write texture unit extract");
+    // Render targets, render state and drawing, for oracle/gl_shaders.c.
+    let drawing: String = [
+        "enum gs_color_space device_get_color_space(",
+        "uint32_t device_get_height(",
+        "gs_texture_t *device_get_render_target(",
+        "gs_zstencil_t *device_get_zstencil_target(",
+        "static bool get_tex_dimensions(",
+        "static inline struct fbo_info *get_fbo_by_tex(",
+        "static bool set_current_fbo(",
+        "static bool attach_rendertarget(",
+        "static bool attach_zstencil(",
+        "static bool set_target(",
+        "void device_set_render_target(",
+        "void device_set_render_target_with_color_space(",
+        "void device_set_cube_render_target(",
+        "void device_enable_framebuffer_srgb(",
+        "bool device_framebuffer_srgb_enabled(",
+        "void device_begin_scene(",
+        "static inline bool can_render(",
+        "static void update_viewproj_matrix(",
+        "void device_draw(",
+        "void device_clear(",
+        "void device_set_cull_mode(",
+        "enum gs_cull_mode device_get_cull_mode(",
+        "void device_enable_blending(",
+        "void device_enable_depth_test(",
+        "void device_enable_stencil_test(",
+        "void device_enable_stencil_write(",
+        "void device_enable_color(",
+        "void device_blend_function(",
+        "void device_blend_function_separate(",
+        "void device_blend_op(",
+        "void device_depth_function(",
+        "void device_stencil_function(",
+        "void device_stencil_op(",
+        "static inline uint32_t get_target_height(",
+        "void device_set_viewport(",
+        "void device_get_viewport(",
+        "void device_set_scissor_rect(",
+        "void device_ortho(",
+        "void device_frustum(",
+        "void device_projection_push(",
+        "void device_projection_pop(",
+        "void device_debug_marker_begin(",
+        "void device_debug_marker_end(",
+    ]
+    .iter()
+    .map(|start| extract_c(&subsystem, start, "}"))
+    .collect();
+    oracle_incremental::write_if_changed(
+        &extract_dir.join("opengl-drawing.inc"),
+        drawing.as_bytes(),
+    )
+    .expect("write drawing extract");
     let draw = extract_c(&subsystem, "void device_draw(", "}");
     let from = draw
         .find("\tprogram = get_shader_program(device);")

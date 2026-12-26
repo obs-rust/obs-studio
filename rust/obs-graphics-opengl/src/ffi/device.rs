@@ -2,9 +2,13 @@
 //! `libobs-opengl/gl-subsystem.h`, with the fields the ported parts use.
 //! `device_create` does not make one yet.
 
+use std::ffi::c_int;
+
 use super::buffers::{IndexBuffer, VertexBuffer};
-use super::gl::Gl;
+use super::drawing::{Projection, SwapChain, gs_rect};
+use super::gl::{Gl, VertexArray};
 use super::shaders::{Programs, Shader};
+use super::targets::Target;
 use super::timers::TimerChains;
 use super::units::Units;
 
@@ -35,6 +39,16 @@ pub struct Device {
     pub shaders: Vec<*mut Shader>,
     pub programs: Programs,
     pub units: Units,
+    /// What the next draw goes to.
+    pub target: Target,
+    /// Used when there is no target. Null without one.
+    pub swap: *mut SwapChain,
+    pub projection: Projection,
+    pub viewport: gs_rect,
+    /// `enum gs_cull_mode`
+    pub cull_mode: c_int,
+    /// For a draw without a vertex buffer: GL needs an array then too.
+    pub empty_array: Option<VertexArray>,
 }
 
 impl Device {
@@ -52,6 +66,18 @@ impl Device {
             shaders: Vec::new(),
             programs: Programs::default(),
             units: Units::new(gl),
+            target: Target::default(),
+            swap: std::ptr::null_mut(),
+            projection: Projection::default(),
+            viewport: gs_rect::default(),
+            cull_mode: 0,
+            empty_array: None,
         }
+    }
+
+    /// The part of `device_leave_context` that every platform has: nothing
+    /// that a caller could destroy before the context is entered again stays.
+    pub fn leave_context(&mut self) {
+        todo!()
     }
 }

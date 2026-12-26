@@ -15,6 +15,8 @@ use crate::shader_parser;
 pub mod buffers;
 /// The state of a device.
 pub mod device;
+/// Drawing, clearing, the viewport and the projection.
+pub mod drawing;
 /// Color formats.
 pub mod formats;
 /// OpenGL.
@@ -31,6 +33,10 @@ pub mod samplers;
 pub mod shaders;
 /// Staging surfaces.
 pub mod stagesurf;
+/// The render state that GL keeps.
+pub mod state;
+/// Render targets and depth buffers.
+pub mod targets;
 /// 2D, volume and cube textures.
 pub mod textures;
 /// GPU timers.

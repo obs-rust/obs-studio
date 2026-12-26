@@ -1,5 +1,5 @@
-//! Runs the port's GLSL, shaders, buffers, textures and timers on Mesa's software renderer:
-//! a check that does not depend on the C, since the port can match the C and
+//! Runs the port's GLSL, shaders, buffers, textures, timers and draws on Mesa's software
+//! renderer: a check that does not depend on the C, since the port can match the C and
 //! still be wrong.
 //!
 //! It needs libEGL and Mesa, but no display and no GPU. Without them the test
@@ -11,10 +11,12 @@ use std::collections::BTreeSet;
 use std::ffi::{CStr, CString};
 
 use obs_c_oracle::gl_buffers::{CHECKED, GlBuffers, GlLoader, RELEASE, gladLoadGLLoader};
+use obs_c_oracle::gl_drawing;
 use obs_c_oracle::gl_shaders::{self, GlShaders};
 use obs_c_oracle::gl_textures::{self, GlTextures};
 
 use super::buffers::{Vertices, free_data};
+use super::drawing;
 use super::effects;
 use super::gl_port::PORT;
 use super::glsl::port::Stage;
@@ -940,5 +942,335 @@ fn check_shaders(state: &State, canvas: &Canvas, api: &GlShaders) {
         (api.texture_destroy)(second);
         (api.device_free)(device);
         state.check_error();
+    }
+}
+
+#[test]
+fn draws_onto_textures() {
+    with_mesa("draws_onto_textures", |gl| {
+        // SAFETY: the context is current.
+        unsafe { gladLoadGLLoader(gl.get_proc) };
+        drawing::install_scene(&gl_drawing::RELEASE);
+        drawing::install_scene(&gl_drawing::CHECKED);
+        let state = State::new(gl);
+        let reader = Reader::new(gl);
+        for (name, api) in [
+            ("release C", drawing::RELEASE),
+            ("checked C", drawing::CHECKED),
+            ("port", drawing::PORT),
+        ] {
+            println!("{name}");
+            let painter = Painter::new(&api);
+            // SAFETY: the context is current, and each check only uses handles
+            // of the painter's device that it makes itself.
+            unsafe {
+                check_targets(&painter, &reader);
+                check_render_state(&painter, &reader);
+                check_cube_sides(&painter, &reader, name == "port");
+            }
+            state.check_error();
+            painter.free();
+            state.check_error();
+        }
+    });
+}
+
+type Pixels = [[u8; 4]; 16];
+type ReadPixels = unsafe extern "C" fn(c_int, c_int, c_int, c_int, c_uint, c_uint, *mut c_void);
+type GetAttachment = unsafe extern "C" fn(c_uint, c_uint, c_uint, *mut c_int);
+type AttachTexture = unsafe extern "C" fn(c_uint, c_uint, c_uint, c_uint, c_int);
+type Generate = unsafe extern "C" fn(c_int, *mut c_uint);
+
+const TEXTURE_2D: c_uint = 0x0DE1;
+const RED: [u8; 4] = [255, 0, 0, 255];
+const GREEN: [u8; 4] = [0, 255, 0, 255];
+const BLUE: [u8; 4] = [0, 0, 255, 255];
+const NONE: *mut c_void = ptr::null_mut();
+
+/// Reads one image of a 4x4 texture through a framebuffer of its own.
+struct Reader {
+    frame: c_uint,
+    bind: BindBuffer,
+    attach: AttachTexture,
+    read: ReadPixels,
+    get_attachment: GetAttachment,
+}
+
+impl Reader {
+    fn new(gl: &Gl) -> Self {
+        macro_rules! function {
+            ($name:literal, $ty:ty) => {{
+                // SAFETY: the types of the GL header.
+                unsafe {
+                    let address = (gl.get_proc)($name.as_ptr());
+                    assert!(!address.is_null(), "{:?}", $name);
+                    core::mem::transmute::<*mut c_void, $ty>(address)
+                }
+            }};
+        }
+        let generate = function!(c"glGenFramebuffers", Generate);
+        let mut frame = 0;
+        // SAFETY: the context is current, and `frame` is one name.
+        unsafe { generate(1, &raw mut frame) };
+        Self {
+            frame,
+            bind: function!(c"glBindFramebuffer", BindBuffer),
+            attach: function!(c"glFramebufferTexture2D", AttachTexture),
+            read: function!(c"glReadPixels", ReadPixels),
+            get_attachment: function!(c"glGetFramebufferAttachmentParameteriv", GetAttachment),
+        }
+    }
+
+    /// The texture that GL draws to.
+    fn attached(&self) -> c_uint {
+        let mut name = 0;
+        // SAFETY: the context is current, and `name` is one integer. The draw
+        // framebuffer, its color, and the name of the object.
+        unsafe { (self.get_attachment)(0x8CA9, 0x8CE0, 0x8CD1, &raw mut name) };
+        name as c_uint
+    }
+
+    /// `target` is the one of a 2D texture or of a side of a cube. The first
+    /// row is the lowest one of GL.
+    fn pixels(&self, target: c_uint, texture: c_uint) -> Pixels {
+        const READ_FRAMEBUFFER: c_uint = 0x8CA8;
+        const COLOR_ATTACHMENT0: c_uint = 0x8CE0;
+        let mut pixels = [[0; 4]; 16];
+        // SAFETY: the context is current, and `pixels` has room for 4x4 RGBA.
+        unsafe {
+            (self.bind)(READ_FRAMEBUFFER, self.frame);
+            (self.attach)(READ_FRAMEBUFFER, COLOR_ATTACHMENT0, target, texture, 0);
+            (self.read)(0, 0, 4, 4, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+            (self.bind)(READ_FRAMEBUFFER, 0);
+        }
+        pixels
+    }
+}
+
+/// A device with a shader that fills the viewport with two colors.
+struct Painter<'a> {
+    api: &'a drawing::Api,
+    device: *mut c_void,
+    vertex: *mut c_void,
+    pixel: *mut c_void,
+}
+
+impl<'a> Painter<'a> {
+    fn new(api: &'a drawing::Api) -> Self {
+        /// A triangle over all of the viewport, at the depth `z`.
+        const VERTEX: &CStr = c"uniform float4x4 ViewProj;
+            uniform float z;
+            struct Out { float4 pos : POSITION; float2 uv : TEXCOORD0; };
+            Out main(uint id : VERTEXID) {
+                Out o;
+                float x = float(id & uint(1)) * 4.0 - 1.0;
+                float y = float(id >> 1) * 4.0 - 1.0;
+                o.pos = mul(float4(x, y, z, 1.0), ViewProj);
+                o.uv = float2(x, y) * 0.5 + 0.5;
+                return o;
+            }";
+        const PIXEL: &CStr = c"uniform float4 top;
+            uniform float4 bottom;
+            struct In { float4 pos : POSITION; float2 uv : TEXCOORD0; };
+            float4 main(In v) : TARGET { return v.uv.y > 0.5 ? top : bottom; }";
+        let mut identity = [[0.0; 4]; 4];
+        for (i, row) in identity.iter_mut().enumerate() {
+            row[i] = 1.0;
+        }
+        drawing::set_scene(None, identity);
+        let (s, d) = (&api.shaders, &api.drawing);
+        // SAFETY: the context is current, and the handles are live.
+        unsafe {
+            let device = (s.device_new)();
+            (d.make_empty_vao)(device);
+            let vertex = super::shaders::shader(s, device, Stage::Vertex, VERTEX);
+            let pixel = super::shaders::shader(s, device, Stage::Pixel, PIXEL);
+            assert!(!vertex.is_null() && !pixel.is_null());
+            (s.load_vertexshader)(device, vertex);
+            (s.load_pixelshader)(device, pixel);
+            // x and y as they are, so y goes up, and a larger z is nearer.
+            (d.ortho)(device, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0);
+            // GS_NEITHER and GS_BACK: the triangle is only drawn if GL knows
+            // which side is its front.
+            (d.set_cull_mode)(device, 2);
+            (d.set_cull_mode)(device, 0);
+            Self {
+                api,
+                device,
+                vertex,
+                pixel,
+            }
+        }
+    }
+
+    fn free(self) {
+        let s = &self.api.shaders;
+        // SAFETY: the last use of the handles.
+        unsafe {
+            (s.shader_destroy)(self.pixel);
+            (s.shader_destroy)(self.vertex);
+            (s.device_free)(self.device);
+        }
+    }
+
+    /// A 4x4 texture to draw to.
+    unsafe fn target(&self) -> *mut c_void {
+        // SAFETY: a live device.
+        unsafe { drawing::target(self.api, self.device, 1 << 2) }
+    }
+
+    /// What is in the target.
+    unsafe fn pixels(&self, reader: &Reader, texture: *mut c_void) -> Pixels {
+        // SAFETY: a live 2D texture, whose object is its GL name.
+        let name = unsafe { *(self.api.drawing.texture_get_obj)(texture).cast::<c_uint>() };
+        reader.pixels(TEXTURE_2D, name)
+    }
+
+    /// `flags`: 1 for the color, 2 for the depth, 4 for the stencil.
+    unsafe fn clear(&self, flags: u32, color: [u8; 4]) {
+        let color = floats(color);
+        // SAFETY: a live device.
+        unsafe { (self.api.drawing.clear)(self.device, flags, color.as_ptr().cast(), 1.0, 0) };
+    }
+
+    unsafe fn draw(&self, z: f32, top: [u8; 4], bottom: [u8; 4]) {
+        let s = &self.api.shaders;
+        // SAFETY: live handles.
+        unsafe {
+            let set = |name, color| {
+                let color = floats(color);
+                let param = super::shaders::param(s, self.pixel, name);
+                (s.shader_set_vec4)(param, color.as_ptr().cast());
+            };
+            set(c"top", top);
+            set(c"bottom", bottom);
+            (s.shader_set_float)(super::shaders::param(s, self.vertex, c"z"), z);
+            (self.api.drawing.device_draw)(self.device, 3, 0, 3);
+        }
+    }
+}
+
+fn floats(color: [u8; 4]) -> [f32; 4] {
+    color.map(|value| f32::from(value) / 255.0)
+}
+
+/// A viewport, the depth test, and a depth buffer that two textures share.
+///
+/// # Safety
+/// The context is current.
+unsafe fn check_targets(painter: &Painter<'_>, reader: &Reader) {
+    let (d, device) = (&painter.api.drawing, painter.device);
+    // SAFETY: live handles.
+    unsafe {
+        let (first, second) = (painter.target(), painter.target());
+        let depth = (d.zstencil_create)(device, 4, 4, 2);
+
+        // A part of the target, and the rest stays
+        (d.set_render_target)(device, first, depth);
+        painter.clear(7, BLUE);
+        (d.set_viewport)(device, 0, 0, 2, 4);
+        painter.draw(0.0, RED, GREEN);
+        // A texture has the top row first.
+        let row = |left| [left, left, BLUE, BLUE];
+        let expected = [row(RED), row(RED), row(GREEN), row(GREEN)].concat();
+        assert_eq!(painter.pixels(reader, first).to_vec(), expected);
+
+        // Only what is nearer is drawn over it (GS_LESS).
+        (d.set_viewport)(device, 0, 0, 4, 4);
+        (d.enable_depth_test)(device, true);
+        (d.depth_function)(device, 1);
+        painter.clear(7, BLUE);
+        painter.draw(0.0, RED, RED);
+        painter.draw(-0.5, GREEN, GREEN);
+        assert_eq!(painter.pixels(reader, first), [RED; 16]);
+        painter.draw(0.5, GREEN, GREEN);
+        assert_eq!(painter.pixels(reader, first), [GREEN; 16]);
+
+        // The other texture with the same depth, and then without one
+        (d.set_render_target)(device, second, depth);
+        painter.clear(1, BLUE);
+        painter.draw(0.0, RED, RED);
+        assert_eq!(painter.pixels(reader, second), [BLUE; 16]);
+        (d.set_render_target)(device, second, NONE);
+        painter.draw(0.0, RED, RED);
+        assert_eq!(painter.pixels(reader, second), [RED; 16]);
+        assert_eq!(painter.pixels(reader, first), [GREEN; 16]);
+
+        (d.enable_depth_test)(device, false);
+        (d.set_render_target)(device, NONE, NONE);
+        (d.zstencil_destroy)(depth);
+        (painter.api.shaders.texture_destroy)(first);
+        (painter.api.shaders.texture_destroy)(second);
+    }
+}
+
+/// Blending, the color mask and the scissor.
+///
+/// # Safety
+/// The context is current.
+unsafe fn check_render_state(painter: &Painter<'_>, reader: &Reader) {
+    let (d, device) = (&painter.api.drawing, painter.device);
+    // SAFETY: live handles.
+    unsafe {
+        let texture = painter.target();
+        (d.set_render_target)(device, texture, NONE);
+        (d.set_viewport)(device, 0, 0, 4, 4);
+
+        // By the source's alpha, which itself is taken as it is
+        (d.enable_blending)(device, true);
+        (d.blend_function_separate)(device, 4, 5, 1, 0);
+        painter.clear(1, BLUE);
+        painter.draw(0.0, [255, 0, 0, 51], [255, 0, 0, 51]);
+        assert_eq!(painter.pixels(reader, texture), [[51, 0, 204, 51]; 16]);
+        (d.enable_blending)(device, false);
+
+        painter.clear(1, BLUE);
+        (d.enable_color)(device, true, false, false, true);
+        painter.clear(1, [255, 255, 0, 0]);
+        (d.enable_color)(device, true, true, true, true);
+        assert_eq!(painter.pixels(reader, texture), [[255, 0, 255, 0]; 16]);
+
+        // x, y, width and height
+        let rect = [1, 1, 2, 2];
+        painter.clear(1, GREEN);
+        (d.set_scissor_rect)(device, rect.as_ptr().cast());
+        painter.clear(1, RED);
+        (d.set_scissor_rect)(device, ptr::null());
+        let inside = |i: usize| (1..3).contains(&(i % 4)) && (1..3).contains(&(i / 4));
+        let expected: Pixels = core::array::from_fn(|i| if inside(i) { RED } else { GREEN });
+        assert_eq!(painter.pixels(reader, texture), expected);
+
+        (d.set_render_target)(device, NONE, NONE);
+        (painter.api.shaders.texture_destroy)(texture);
+    }
+}
+
+/// `in_a_row`: without another target between the sides, which the C gets
+/// wrong (#8040).
+///
+/// # Safety
+/// The context is current.
+unsafe fn check_cube_sides(painter: &Painter<'_>, reader: &Reader, in_a_row: bool) {
+    let (s, d) = (&painter.api.shaders, &painter.api.drawing);
+    let device = painter.device;
+    let color = |side: u8| [side * 40, 0, 255 - side, 255];
+    // SAFETY: live handles.
+    unsafe {
+        let cube = drawing::cube(painter.api, device, 1 << 2);
+        for side in 0..6 {
+            if !in_a_row {
+                (d.set_cube_render_target)(device, NONE, 0, NONE);
+            }
+            (d.set_cube_render_target)(device, cube, c_int::from(side), NONE);
+            painter.clear(1, color(side));
+        }
+        let name = reader.attached();
+        assert_ne!(name, 0);
+        (d.set_cube_render_target)(device, NONE, 0, NONE);
+        for side in 0..6 {
+            let pixels = reader.pixels(0x8515 + c_uint::from(side), name);
+            assert_eq!(pixels, [color(side); 16], "{side}");
+        }
+        (s.cubetexture_destroy)(cube);
     }
 }

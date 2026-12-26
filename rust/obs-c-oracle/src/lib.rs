@@ -107,6 +107,7 @@ pub mod gif;
 pub mod gif_blocks;
 pub mod gif_frame;
 pub mod gl_buffers;
+pub mod gl_drawing;
 pub mod gl_shaderparser;
 pub mod gl_shaders;
 pub mod gl_textures;

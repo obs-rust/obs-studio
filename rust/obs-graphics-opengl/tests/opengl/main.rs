@@ -8,8 +8,10 @@
 mod alloc_count;
 mod buffers;
 mod c_source;
+mod drawing;
 mod effects;
 mod gl_port;
+mod gl_port_drawing;
 mod gl_port_shaders;
 mod gl_port_textures;
 mod glsl;

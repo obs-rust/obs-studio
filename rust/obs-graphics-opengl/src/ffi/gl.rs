@@ -235,6 +235,42 @@ pub mod glad {
             Option<unsafe extern "system" fn(c_uint, c_uint, *mut c_int)>;
         pub static mut glad_glGetQueryObjectui64v:
             Option<unsafe extern "system" fn(c_uint, c_uint, *mut u64)>;
+        pub static mut glad_glGenRenderbuffers: Option<Names>;
+        pub static mut glad_glDeleteRenderbuffers: Option<ConstNames>;
+        pub static mut glad_glBindRenderbuffer: Option<unsafe extern "system" fn(c_uint, c_uint)>;
+        pub static mut glad_glRenderbufferStorage:
+            Option<unsafe extern "system" fn(c_uint, c_uint, c_int, c_int)>;
+        pub static mut glad_glFramebufferRenderbuffer:
+            Option<unsafe extern "system" fn(c_uint, c_uint, c_uint, c_uint)>;
+        pub static mut glad_glEnable: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glDisable: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glCullFace: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glFrontFace: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glStencilMask: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glColorMask: Option<unsafe extern "system" fn(u8, u8, u8, u8)>;
+        pub static mut glad_glBlendFunc: Option<unsafe extern "system" fn(c_uint, c_uint)>;
+        pub static mut glad_glBlendFuncSeparate:
+            Option<unsafe extern "system" fn(c_uint, c_uint, c_uint, c_uint)>;
+        pub static mut glad_glBlendEquation: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glDepthFunc: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glStencilFuncSeparate:
+            Option<unsafe extern "system" fn(c_uint, c_uint, c_int, c_uint)>;
+        pub static mut glad_glStencilOpSeparate:
+            Option<unsafe extern "system" fn(c_uint, c_uint, c_uint, c_uint)>;
+        pub static mut glad_glViewport:
+            Option<unsafe extern "system" fn(c_int, c_int, c_int, c_int)>;
+        pub static mut glad_glScissor:
+            Option<unsafe extern "system" fn(c_int, c_int, c_int, c_int)>;
+        pub static mut glad_glClearColor: Option<unsafe extern "system" fn(f32, f32, f32, f32)>;
+        pub static mut glad_glClearDepth: Option<unsafe extern "system" fn(f64)>;
+        pub static mut glad_glClearStencil: Option<unsafe extern "system" fn(c_int)>;
+        pub static mut glad_glClear: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glDrawElements:
+            Option<unsafe extern "system" fn(c_uint, c_int, c_uint, *const c_void)>;
+        pub static mut glad_glDrawArrays: Option<unsafe extern "system" fn(c_uint, c_int, c_int)>;
+        pub static mut glad_glPushDebugGroupKHR:
+            Option<unsafe extern "system" fn(c_uint, c_uint, c_int, *const c_char)>;
+        pub static mut glad_glPopDebugGroupKHR: Option<unsafe extern "system" fn()>;
     }
 }
 

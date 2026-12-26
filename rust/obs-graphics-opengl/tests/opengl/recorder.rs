@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 
-use obs_c_oracle::{gl_buffers, gl_shaders, gl_textures};
+use obs_c_oracle::{gl_buffers, gl_drawing, gl_shaders, gl_textures};
 
 use super::alloc_count::uncounted;
 use super::gl_port::gl::glad::*;
@@ -561,6 +561,95 @@ mod gl {
     pub extern "system" fn sampler_parameteri(sampler: c_uint, name: c_uint, value: c_int) {
         call("glSamplerParameteri", &[&sampler, &name, &value]);
     }
+    pub extern "system" fn bind_renderbuffer(a: c_uint, b: c_uint) {
+        call("glBindRenderbuffer", &[&a, &b]);
+    }
+    pub extern "system" fn renderbuffer_storage(a: c_uint, b: c_uint, c: c_int, d: c_int) {
+        call("glRenderbufferStorage", &[&a, &b, &c, &d]);
+    }
+    pub extern "system" fn framebuffer_renderbuffer(a: c_uint, b: c_uint, c: c_uint, d: c_uint) {
+        call("glFramebufferRenderbuffer", &[&a, &b, &c, &d]);
+    }
+    pub extern "system" fn enable(a: c_uint) {
+        call("glEnable", &[&a]);
+    }
+    pub extern "system" fn disable(a: c_uint) {
+        call("glDisable", &[&a]);
+    }
+    pub extern "system" fn cull_face(a: c_uint) {
+        call("glCullFace", &[&a]);
+    }
+    pub extern "system" fn front_face(a: c_uint) {
+        call("glFrontFace", &[&a]);
+    }
+    pub extern "system" fn stencil_mask(a: c_uint) {
+        call("glStencilMask", &[&a]);
+    }
+    pub extern "system" fn color_mask(a: u8, b: u8, c: u8, d: u8) {
+        call("glColorMask", &[&a, &b, &c, &d]);
+    }
+    pub extern "system" fn blend_func(a: c_uint, b: c_uint) {
+        call("glBlendFunc", &[&a, &b]);
+    }
+    pub extern "system" fn blend_func_separate(a: c_uint, b: c_uint, c: c_uint, d: c_uint) {
+        call("glBlendFuncSeparate", &[&a, &b, &c, &d]);
+    }
+    pub extern "system" fn blend_equation(a: c_uint) {
+        call("glBlendEquation", &[&a]);
+    }
+    pub extern "system" fn depth_func(a: c_uint) {
+        call("glDepthFunc", &[&a]);
+    }
+    pub extern "system" fn stencil_func_separate(a: c_uint, b: c_uint, c: c_int, d: c_uint) {
+        call("glStencilFuncSeparate", &[&a, &b, &c, &d]);
+    }
+    pub extern "system" fn stencil_op_separate(a: c_uint, b: c_uint, c: c_uint, d: c_uint) {
+        call("glStencilOpSeparate", &[&a, &b, &c, &d]);
+    }
+    pub extern "system" fn viewport(a: c_int, b: c_int, c: c_int, d: c_int) {
+        call("glViewport", &[&a, &b, &c, &d]);
+    }
+    pub extern "system" fn scissor(a: c_int, b: c_int, c: c_int, d: c_int) {
+        call("glScissor", &[&a, &b, &c, &d]);
+    }
+    pub extern "system" fn clear_color(a: f32, b: f32, c: f32, d: f32) {
+        call("glClearColor", &[&a, &b, &c, &d]);
+    }
+    pub extern "system" fn clear_depth(a: f64) {
+        call("glClearDepth", &[&a]);
+    }
+    pub extern "system" fn clear_stencil(a: c_int) {
+        call("glClearStencil", &[&a]);
+    }
+    pub extern "system" fn clear(a: c_uint) {
+        call("glClear", &[&a]);
+    }
+    pub extern "system" fn draw_elements(a: c_uint, b: c_int, c: c_uint, d: *const c_void) {
+        call("glDrawElements", &[&a, &b, &c, &d]);
+    }
+    pub extern "system" fn draw_arrays(a: c_uint, b: c_int, c: c_int) {
+        call("glDrawArrays", &[&a, &b, &c]);
+    }
+    pub extern "system" fn push_debug_group(
+        source: c_uint,
+        id: c_uint,
+        length: c_int,
+        text: *const c_char,
+    ) {
+        assert_eq!(length, -1);
+        // SAFETY: a C string.
+        let text = unsafe { CStr::from_ptr(text) };
+        call("glPushDebugGroupKHR", &[&source, &id, &text]);
+    }
+    pub extern "system" fn pop_debug_group() {
+        call("glPopDebugGroupKHR", &[]);
+    }
+    pub extern "system" fn gen_renderbuffers(count: c_int, names: *mut c_uint) {
+        generate("glGenRenderbuffers", "renderbuffer", count, names);
+    }
+    pub extern "system" fn delete_renderbuffers(count: c_int, names: *const c_uint) {
+        delete("glDeleteRenderbuffers", "renderbuffer", count, names);
+    }
     pub extern "system" fn bind_framebuffer(target: c_uint, name: c_uint) {
         call("glBindFramebuffer", &[&target, &name]);
     }
@@ -838,7 +927,11 @@ fn install() {
         ] {
             set_log(Some(c_log));
         }
+        for api in [gl_drawing::RELEASE, gl_drawing::CHECKED] {
+            super::drawing::install_scene(&api);
+        }
         glad_glGetError = Some(gl::get_error);
+        install_drawing();
         glad_glActiveTexture = Some(gl::active_texture);
         glad_glBindSampler = Some(gl::bind_sampler);
         glad_glCreateShader = Some(gl::create_shader);
@@ -912,4 +1005,41 @@ fn install() {
         glad_glGetQueryObjectiv = Some(gl::get_query_object_iv);
         glad_glGetQueryObjectui64v = Some(gl::get_query_object_ui64v);
     });
+}
+
+/// The part of [`install`] that draws.
+///
+/// # Safety
+/// Nothing else uses the pointers at the same time.
+unsafe fn install_drawing() {
+    // SAFETY: as the caller promises, and the pointers have these types.
+    unsafe {
+        glad_glBindRenderbuffer = Some(gl::bind_renderbuffer);
+        glad_glRenderbufferStorage = Some(gl::renderbuffer_storage);
+        glad_glFramebufferRenderbuffer = Some(gl::framebuffer_renderbuffer);
+        glad_glEnable = Some(gl::enable);
+        glad_glDisable = Some(gl::disable);
+        glad_glCullFace = Some(gl::cull_face);
+        glad_glFrontFace = Some(gl::front_face);
+        glad_glStencilMask = Some(gl::stencil_mask);
+        glad_glColorMask = Some(gl::color_mask);
+        glad_glBlendFunc = Some(gl::blend_func);
+        glad_glBlendFuncSeparate = Some(gl::blend_func_separate);
+        glad_glBlendEquation = Some(gl::blend_equation);
+        glad_glDepthFunc = Some(gl::depth_func);
+        glad_glStencilFuncSeparate = Some(gl::stencil_func_separate);
+        glad_glStencilOpSeparate = Some(gl::stencil_op_separate);
+        glad_glViewport = Some(gl::viewport);
+        glad_glScissor = Some(gl::scissor);
+        glad_glClearColor = Some(gl::clear_color);
+        glad_glClearDepth = Some(gl::clear_depth);
+        glad_glClearStencil = Some(gl::clear_stencil);
+        glad_glClear = Some(gl::clear);
+        glad_glDrawElements = Some(gl::draw_elements);
+        glad_glDrawArrays = Some(gl::draw_arrays);
+        glad_glPushDebugGroupKHR = Some(gl::push_debug_group);
+        glad_glPopDebugGroupKHR = Some(gl::pop_debug_group);
+        glad_glGenRenderbuffers = Some(gl::gen_renderbuffers);
+        glad_glDeleteRenderbuffers = Some(gl::delete_renderbuffers);
+    }
 }

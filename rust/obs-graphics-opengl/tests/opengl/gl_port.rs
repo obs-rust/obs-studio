@@ -18,6 +18,8 @@ use self::gl::Gl;
 pub mod buffers;
 #[path = "../../src/ffi/device.rs"]
 pub mod device;
+#[path = "../../src/ffi/drawing.rs"]
+pub mod drawing;
 #[path = "../../src/ffi/formats.rs"]
 pub mod formats;
 #[path = "../../src/ffi/gl.rs"]
@@ -35,6 +37,10 @@ pub mod samplers;
 pub mod shaders;
 #[path = "../../src/ffi/stagesurf.rs"]
 pub mod stagesurf;
+#[path = "../../src/ffi/state.rs"]
+pub mod state;
+#[path = "../../src/ffi/targets.rs"]
+pub mod targets;
 #[path = "../../src/ffi/textures.rs"]
 pub mod textures;
 #[path = "../../src/ffi/timers.rs"]

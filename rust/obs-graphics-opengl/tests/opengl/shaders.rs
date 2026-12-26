@@ -130,7 +130,7 @@ fn wide(textures: usize, samplers: usize) -> CString {
 ///
 /// # Safety
 /// A live device.
-unsafe fn shader(api: &GlShaders, device: Handle, stage: Stage, text: &CStr) -> Handle {
+pub unsafe fn shader(api: &GlShaders, device: Handle, stage: Stage, text: &CStr) -> Handle {
     let create = match stage {
         Stage::Vertex => api.vertexshader_create,
         Stage::Pixel => api.pixelshader_create,
@@ -151,7 +151,7 @@ unsafe fn shader(api: &GlShaders, device: Handle, stage: Stage, text: &CStr) -> 
 
 /// # Safety
 /// A live shader that has this parameter.
-unsafe fn param(api: &GlShaders, shader: Handle, name: &CStr) -> Handle {
+pub unsafe fn param(api: &GlShaders, shader: Handle, name: &CStr) -> Handle {
     // SAFETY: as the caller promises.
     let param = unsafe { (api.shader_get_param_by_name)(shader, name.as_ptr()) };
     assert!(!param.is_null(), "{name:?}");

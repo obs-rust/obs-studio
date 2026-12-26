@@ -1,5 +1,5 @@
-/* Test-only oracle: the original shaders, programs and texture units of
- * libobs-opengl (obs-rust/obs-studio#7710), with their names changed. build.rs
+/* Test-only oracle: the original shaders, programs, texture units, buffers,
+ * render targets, render state and drawing of libobs-opengl (obs-rust/obs-studio#7710), with their names changed. build.rs
  * copies them verbatim. The text of a shader goes through the original C
  * parser, as in gl_shaderparser.c. See gl_buffers.c for how the tests use this.
  *
@@ -84,6 +84,61 @@ void blog(int level, const char *format, ...);
 #define device_get_vertex_shader GLN(get_vertex_shader)
 #define device_get_pixel_shader GLN(get_pixel_shader)
 #define gl_shader_parse GLN(gl_shader_parse)
+#define device_zstencil_create GLN(zstencil_create)
+#define gs_zstencil_destroy GLN(zstencil_destroy)
+#define device_vertexbuffer_create GLN(vertexbuffer_create)
+#define device_load_vertexbuffer GLN(load_vertexbuffer)
+#define gs_vertexbuffer_destroy GLN(vertexbuffer_destroy)
+#define gs_vertexbuffer_flush GLN(vertexbuffer_flush)
+#define gs_vertexbuffer_flush_direct GLN(vertexbuffer_flush_direct)
+#define gs_vertexbuffer_get_data GLN(vertexbuffer_get_data)
+#define device_indexbuffer_create GLN(indexbuffer_create)
+#define device_load_indexbuffer GLN(load_indexbuffer)
+#define gs_indexbuffer_destroy GLN(indexbuffer_destroy)
+#define gs_indexbuffer_flush GLN(indexbuffer_flush)
+#define gs_indexbuffer_flush_direct GLN(indexbuffer_flush_direct)
+#define gs_indexbuffer_get_data GLN(indexbuffer_get_data)
+#define gs_indexbuffer_get_num_indices GLN(indexbuffer_get_num_indices)
+#define gs_indexbuffer_get_type GLN(indexbuffer_get_type)
+#define load_vb_buffers GLN(load_vb_buffers)
+#define device_get_color_space GLN(get_color_space)
+#define device_get_height GLN(get_height)
+#define device_get_render_target GLN(get_render_target)
+#define device_get_zstencil_target GLN(get_zstencil_target)
+#define device_set_render_target GLN(set_render_target)
+#define device_set_render_target_with_color_space GLN(set_render_target_with_color_space)
+#define device_set_cube_render_target GLN(set_cube_render_target)
+#define device_enable_framebuffer_srgb GLN(enable_framebuffer_srgb)
+#define device_framebuffer_srgb_enabled GLN(framebuffer_srgb_enabled)
+#define device_begin_scene GLN(begin_scene)
+#define device_clear GLN(clear)
+#define device_set_cull_mode GLN(set_cull_mode)
+#define device_get_cull_mode GLN(get_cull_mode)
+#define device_enable_blending GLN(enable_blending)
+#define device_enable_depth_test GLN(enable_depth_test)
+#define device_enable_stencil_test GLN(enable_stencil_test)
+#define device_enable_stencil_write GLN(enable_stencil_write)
+#define device_enable_color GLN(enable_color)
+#define device_blend_function GLN(blend_function)
+#define device_blend_function_separate GLN(blend_function_separate)
+#define device_blend_op GLN(blend_op)
+#define device_depth_function GLN(depth_function)
+#define device_stencil_function GLN(stencil_function)
+#define device_stencil_op GLN(stencil_op)
+#define device_set_viewport GLN(set_viewport)
+#define device_get_viewport GLN(get_viewport)
+#define device_set_scissor_rect GLN(set_scissor_rect)
+#define device_ortho GLN(ortho)
+#define device_frustum GLN(frustum)
+#define device_projection_push GLN(projection_push)
+#define device_projection_pop GLN(projection_pop)
+#define device_debug_marker_begin GLN(debug_marker_begin)
+#define device_debug_marker_end GLN(debug_marker_end)
+#define device_draw GLN(device_draw)
+#define gl_getclientsize GLN(client_size)
+#define gs_get_effect GLN(get_effect)
+#define gs_effect_update_params GLN(effect_update_params)
+#define gs_matrix_get GLN(matrix_get)
 
 #define shader_parse oracle_shader_parse
 #define shader_sampler_convert oracle_shader_sampler_convert
@@ -101,6 +156,8 @@ void blog(int level, const char *format, ...);
 #define dstr_ncat oracle_dstr_ncat
 #define dstr_printf oracle_dstr_printf
 #define dstr_replace oracle_dstr_replace
+#define matrix4_mul oracle_matrix4_mul
+#define matrix4_transpose oracle_matrix4_transpose
 
 #include "libobs-opengl/build/opengl.pch.h"
 #include "libobs-opengl/gl-shaderparser.h"
@@ -113,6 +170,10 @@ void blog(int level, const char *format, ...);
 #include "gl-shaderparser.inc"
 #include "opengl-units.inc"
 #include "opengl-shader.inc"
+#include "opengl-vertexbuffer.inc"
+#include "opengl-indexbuffer.inc"
+#include "opengl-zstencil.inc"
+#include "opengl-drawing.inc"
 
 static void (*log_line)(int level, const char *message);
 
@@ -148,6 +209,9 @@ void GLN(device_free)(struct gs_device *device)
 {
 	while (device->first_program)
 		gs_program_destroy(device->first_program);
+	if (device->empty_vao)
+		gl_delete_vertex_arrays(1, &device->empty_vao);
+	da_free(device->proj_stack);
 	bfree(device);
 }
 
@@ -174,6 +238,7 @@ bool GLN(draw)(struct gs_device *device)
 {
 	struct gs_program *program;
 	const bool vb = true;
+#undef load_vb_buffers
 #define load_vb_buffers(program, vb, ib) note_attribs(program)
 #include "opengl-draw-program.inc"
 	program_update_params(program);
@@ -181,4 +246,82 @@ bool GLN(draw)(struct gs_device *device)
 
 fail:
 	return false;
+}
+
+/* What device_draw() calls in libobs. */
+static gs_effect_t *(*host_get_effect)(void);
+static void (*host_update_params)(gs_effect_t *effect);
+static void (*host_get_matrix)(struct matrix4 *matrix);
+
+void GLN(set_scene)(gs_effect_t *(*get_effect)(void), void (*update_params)(gs_effect_t *effect),
+		    void (*get_matrix)(struct matrix4 *matrix));
+void GLN(make_empty_vao)(struct gs_device *device);
+gs_swapchain_t *GLN(swapchain_new)(struct gs_device *device, uint32_t width, uint32_t height);
+void GLN(swapchain_free)(gs_swapchain_t *swap);
+void GLN(set_swapchain)(struct gs_device *device, gs_swapchain_t *swap);
+void GLN(leave_context)(struct gs_device *device);
+
+void GLN(set_scene)(gs_effect_t *(*get_effect)(void), void (*update_params)(gs_effect_t *effect),
+		    void (*get_matrix)(struct matrix4 *matrix))
+{
+	host_get_effect = get_effect;
+	host_update_params = update_params;
+	host_get_matrix = get_matrix;
+}
+
+gs_effect_t *gs_get_effect(void)
+{
+	return host_get_effect();
+}
+
+void gs_effect_update_params(gs_effect_t *effect)
+{
+	host_update_params(effect);
+}
+
+void gs_matrix_get(struct matrix4 *dst)
+{
+	host_get_matrix(dst);
+}
+
+void GLN(make_empty_vao)(struct gs_device *device)
+{
+	gl_gen_vertex_arrays(1, &device->empty_vao);
+}
+
+/* A swap chain without a window. */
+gs_swapchain_t *GLN(swapchain_new)(struct gs_device *device, uint32_t width, uint32_t height)
+{
+	struct gs_swap_chain *swap = bzalloc(sizeof(*swap));
+	swap->device = device;
+	swap->info.cx = width;
+	swap->info.cy = height;
+	return swap;
+}
+
+void GLN(swapchain_free)(gs_swapchain_t *swap)
+{
+	bfree(swap);
+}
+
+void GLN(set_swapchain)(struct gs_device *device, gs_swapchain_t *swap)
+{
+	device->cur_swap = swap;
+}
+
+void gl_getclientsize(const struct gs_swap_chain *swap, uint32_t *width, uint32_t *height)
+{
+	*width = swap->info.cx;
+	*height = swap->info.cy;
+}
+
+/* device_leave_context() of each platform, without the platform's part. */
+void GLN(leave_context)(struct gs_device *device)
+{
+	device->cur_render_target = NULL;
+	device->cur_zstencil_buffer = NULL;
+	device->cur_vertex_buffer = NULL;
+	device->cur_index_buffer = NULL;
+	device->cur_swap = NULL;
+	device->cur_fbo = NULL;
 }

@@ -3,26 +3,9 @@
 
 use core::ffi::{c_char, c_int, c_void};
 
-macro_rules! tables {
-    ($($field:ident $release:ident $checked:ident ($($arg:ty),*) $(-> $ret:ty)?;)*) => {
-        /// The functions of one build. The names are the ones of
-        /// `gl-shader.c.h` and `gl-subsystem.c.h` without the prefix.
-        #[derive(Clone, Copy)]
-        pub struct GlShaders {
-            $(pub $field: unsafe extern "C" fn($($arg),*) $(-> $ret)?,)*
-        }
-        unsafe extern "C" {
-            $(
-                fn $release($(_: $arg),*) $(-> $ret)?;
-                fn $checked($(_: $arg),*) $(-> $ret)?;
-            )*
-        }
-        pub const RELEASE: GlShaders = GlShaders { $($field: $release),* };
-        pub const CHECKED: GlShaders = GlShaders { $($field: $checked),* };
-    };
-}
+use super::gl_drawing::tables;
 
-tables! {
+tables! { GlShaders:
     set_log oracle_gls_set_log oracle_glsc_set_log (Option<extern "C" fn(c_int, *const c_char)>);
     device_new oracle_gls_device_new oracle_glsc_device_new () -> *mut c_void;
     device_free oracle_gls_device_free oracle_glsc_device_free (*mut c_void);
