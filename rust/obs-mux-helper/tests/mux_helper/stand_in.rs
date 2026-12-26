@@ -34,9 +34,18 @@ pub enum Fault {
     Packet(usize, Option<i32>),
     PanicInPacket(usize),
     PanicInTrailer,
+    /// The trailer of the output with this number, from 1, gives this result.
+    Trailer(usize, i32),
+    /// Writing the held packets gives this result.
+    Held(i32),
     /// The disk write with this number fails or panics.
     Disk(usize),
     PanicInDisk(usize),
+    /// The C library's buffer cannot be written.
+    Flush,
+    /// The last data cannot be written: closing the file with this number,
+    /// from 1, fails.
+    Close(usize),
 }
 
 #[derive(Default)]
@@ -66,11 +75,17 @@ pub struct Disk {
     pub data: Mutex<Vec<u8>>,
     pub closed: AtomicUsize,
     writes: AtomicUsize,
+    flushed: AtomicUsize,
 }
 
 impl Disk {
     pub fn text(&self) -> String {
         String::from_utf8(lock(&self.data).clone()).unwrap()
+    }
+
+    /// How much of the file another reader of it sees.
+    pub fn flushed(&self) -> usize {
+        self.flushed.load(Ordering::SeqCst)
     }
 
     pub fn is_closed(&self) -> bool {
@@ -80,6 +95,7 @@ impl Disk {
 
 pub struct Handle {
     disk: Arc<Disk>,
+    number: usize,
     position: usize,
     fault: Fault,
 }
@@ -101,6 +117,22 @@ impl File for Handle {
         file.resize(size, b'.');
         file[self.position..end].copy_from_slice(data);
         self.position = end;
+        Ok(())
+    }
+
+    fn close(self) -> Result<(), Vec<u8>> {
+        if self.fault == Fault::Close(self.number) {
+            return Err(b"No space left on device".to_vec());
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), Vec<u8>> {
+        if self.fault == Fault::Flush {
+            return Err(b"No space left on device".to_vec());
+        }
+        let size = lock(&self.disk.data).len();
+        self.disk.flushed.store(size, Ordering::SeqCst);
         Ok(())
     }
 }
@@ -191,6 +223,7 @@ impl Buffer for Shared {
 
 pub struct Muxer {
     fault: Fault,
+    number: usize,
     no_file: bool,
     no_video: Option<StreamError>,
     no_audio: Option<StreamError>,
@@ -289,9 +322,20 @@ impl Output for Muxer {
         Some(self.write(&buffer.0[..size]))
     }
 
-    fn write_trailer(&mut self) {
+    fn write_held(&mut self) -> i32 {
+        match self.fault {
+            Fault::Held(error) => error,
+            _ => 0,
+        }
+    }
+
+    fn write_trailer(&mut self) -> i32 {
         assert_ne!(self.fault, Fault::PanicInTrailer, "planted");
-        self.write(b"[tail]");
+        let result = self.write(b"[tail]");
+        match self.fault {
+            Fault::Trailer(number, error) if number == self.number => error,
+            _ => result,
+        }
     }
 }
 
@@ -333,6 +377,7 @@ impl Host for StandIn {
         }
         Ok(Muxer {
             fault: self.fault,
+            number: self.seen.outputs_made.get(),
             no_file: self.no_file,
             no_video: self.no_video,
             no_audio: self.no_audio,
@@ -356,6 +401,7 @@ impl Host for StandIn {
         self.seen.disks.borrow_mut().push(Arc::clone(&disk));
         Ok(Handle {
             disk,
+            number: self.seen.disks.borrow().len(),
             position: 0,
             fault: self.fault,
         })

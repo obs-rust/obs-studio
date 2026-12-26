@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use crate::host::{File, Host, Log};
-use crate::queue::{Batch, LIMIT, Queue};
+use crate::queue::{Batch, LIMIT, Queue, Step};
 
 /// The running writer. Dropping it writes what is queued and closes the file.
 pub struct Writer {
@@ -25,10 +25,8 @@ impl Writer {
             let result = catch_unwind(AssertUnwindSafe(|| {
                 write_file(&shared, file, &name, log.as_ref())
             }));
-            match result {
-                Ok(true) => {}
-                Ok(false) => shared.fail(),
-                Err(_) => shared.fail_after_panic(),
+            if !result.unwrap_or(false) {
+                shared.fail();
             }
         };
         let thread = host.spawn(Box::new(body)).ok()?;
@@ -66,16 +64,30 @@ fn write_file(queue: &Queue, mut file: impl File, name: &[u8], log: &dyn Log) ->
         return false;
     };
     let mut position = 0;
-    while queue.next(&mut batch) {
-        if batch.offset() != position {
-            file.seek(batch.offset());
+    let result = loop {
+        let step = queue.next(&mut batch);
+        let result = match step {
+            Step::Write => {
+                if batch.offset() != position {
+                    file.seek(batch.offset());
+                }
+                file.write(batch.data())
+            }
+            Step::Sync => file.flush(),
+            Step::End => break file.close(),
+        };
+        if result.is_err() {
+            break result;
         }
-        if let Err(reason) = file.write(batch.data()) {
-            log.error(&[b"Error writing to '", name, b"', ", &reason, b"\n"].concat());
-            return false;
+        if step == Step::Sync {
+            queue.synced();
+        } else {
+            batch.clear();
+            position = batch.offset();
         }
-        batch.clear();
-        position = batch.offset();
+    };
+    if let Err(reason) = &result {
+        log.error(&[b"Error writing to '", name, b"', ", reason, b"\n"].concat());
     }
-    true
+    result.is_ok()
 }

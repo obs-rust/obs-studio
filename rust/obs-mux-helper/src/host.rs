@@ -29,6 +29,10 @@ pub trait File: Send + 'static {
     fn seek(&mut self, offset: u64);
     /// Write all of `data`, or return the system's error text.
     fn write(&mut self, data: &[u8]) -> Result<(), Vec<u8>>;
+    /// Close the file. Its last data may only be written now.
+    fn close(self) -> Result<(), Vec<u8>>;
+    /// Let everybody who opens the file see what is written so far.
+    fn flush(&mut self) -> Result<(), Vec<u8>>;
 }
 
 /// A reference counted packet buffer (`AVBufferRef`). FFmpeg holds a reference
@@ -95,7 +99,8 @@ pub trait Output {
         audio: &Audio,
         extradata: &[u8],
     ) -> Result<i32, StreamError>;
-    /// Send the muxer's writes and seeks to `queue`.
+    /// Send the muxer's writes and seeks to `queue`. A muxer that opens the
+    /// file to read it waits for [`Queue::sync`] (#7970).
     fn write_to(&mut self, queue: &Arc<Queue>) -> bool;
     fn open_network(&mut self, url: &CStr) -> Result<(), i32>;
     /// Parse the muxer settings and keep them for [`Self::write_header`].
@@ -105,7 +110,11 @@ pub trait Output {
     fn write_header(&mut self) -> i32;
     /// `None` when the packet could not be made; otherwise an FFmpeg result.
     fn write_packet(&mut self, buffer: &Self::Buffer, packet: &Packet) -> Option<i32>;
-    fn write_trailer(&mut self);
+    /// Write the packets FFmpeg still holds to sort them. An FFmpeg result:
+    /// negative is an error.
+    fn write_held(&mut self) -> i32;
+    /// An FFmpeg result, as above.
+    fn write_trailer(&mut self) -> i32;
 }
 
 /// One muxer setting: key and value.

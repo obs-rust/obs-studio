@@ -1,5 +1,6 @@
 use std::io::{self, Read};
 
+use obs_mux_helper::host::{INVALID_ARGUMENT, INVALID_DATA};
 use obs_mux_helper::run::{ERROR, SUCCESS, UNSUPPORTED, run};
 use obs_mux_protocol::message::PacketType;
 
@@ -208,4 +209,96 @@ fn a_full_disk_ends_the_recording() {
     assert!(errors.contains("Error writing to 'out.mkv', No space left on device\n"));
     assert!(errors.contains("av_interleaved_write_frame failed: -1: error -1\n"));
     host.assert_nothing_left();
+}
+
+const FULL: &str = "Error writing to 'out.mkv', No space left on device\n";
+
+/// An intentional difference from the C (#7971): the end of a short recording
+/// is written after the last packet, when nothing asked for errors any more.
+#[test]
+fn a_disk_that_is_full_at_the_end_is_an_error() {
+    let pipe = [audio(""), audio("one")];
+    for fault in [Fault::Disk(0), Fault::Close(1)] {
+        let host = StandIn::with(fault);
+        assert_eq!(record(&host, AUDIO, &pipe), ERROR, "{fault:?}");
+        assert_eq!(host.errors(), FULL, "{fault:?}");
+        host.assert_nothing_left();
+    }
+}
+
+/// As above: a file without its index does not play.
+#[test]
+fn a_trailer_that_fails_is_an_error() {
+    let pipe = [audio(""), audio("one")];
+    let host = StandIn::with(Fault::Trailer(1, -5));
+    assert_eq!(record(&host, AUDIO, &pipe), ERROR);
+    assert_eq!(host.errors(), "Couldn't complete 'out.mkv', error -5\n");
+    assert_eq!(host.disk(0).text(), "[head]one[tail]");
+    host.assert_nothing_left();
+
+    // A container that writes its own files, as HLS.
+    let host = StandIn {
+        fault: Fault::Trailer(1, -5),
+        no_file: true,
+        ..StandIn::default()
+    };
+    assert_eq!(record(&host, AUDIO, &pipe), ERROR);
+
+    // Not to be taken for a refused packet.
+    for error in [INVALID_DATA, INVALID_ARGUMENT] {
+        let host = StandIn::with(Fault::Trailer(1, error));
+        assert_eq!(record(&host, AUDIO, &pipe), ERROR);
+        let message = format!("Couldn't complete 'out.mkv', error {error}\n");
+        assert_eq!(host.errors(), message);
+    }
+}
+
+/// As in the main loop: a refused packet does not end the recording, any other
+/// error does. The file gets its trailer either way.
+#[test]
+fn a_held_packet_may_be_refused() {
+    let pipe = [audio(""), audio("one")];
+    for (error, code, message) in [
+        (INVALID_DATA, SUCCESS, ""),
+        (INVALID_ARGUMENT, SUCCESS, ""),
+        (-5, ERROR, "Couldn't complete 'out.mkv', error -5\n"),
+    ] {
+        let host = StandIn::with(Fault::Held(error));
+        assert_eq!(record(&host, AUDIO, &pipe), code, "{error}");
+        assert_eq!(host.errors(), message, "{error}");
+        assert_eq!(host.disk(0).text(), "[head]one[tail]", "{error}");
+        host.assert_nothing_left();
+    }
+}
+
+/// The server may close first. There is no file to lose, and OBS would take an
+/// error for a lost connection and connect again after a stop.
+#[test]
+fn a_network_stream_that_ends_is_no_error() {
+    let address = AUDIO.replace("out.mkv", "srt://host");
+    let pipe = [audio(""), audio("one")];
+    let host = StandIn::with(Fault::Trailer(1, -32));
+    assert_eq!(record(&host, &address, &pipe), SUCCESS);
+    assert_eq!(host.errors(), "");
+    host.assert_nothing_left();
+}
+
+/// The rest of the recording goes on in the next file, and OBS hears of the
+/// damaged one at the end.
+#[test]
+fn a_file_that_fails_in_a_split_does_not_stop_the_next() {
+    for fault in [Fault::Close(1), Fault::Trailer(1, -5)] {
+        let host = StandIn::with(fault);
+        let pipe = [
+            audio(""),
+            audio("one"),
+            change_file("two.mkv"),
+            audio(""),
+            audio("two"),
+        ];
+        assert_eq!(record(&host, AUDIO, &pipe), ERROR, "{fault:?}");
+        assert!(host.errors().contains("'out.mkv', "), "{fault:?}");
+        assert_eq!(host.disk(1).text(), "[head]two[tail]", "{fault:?}");
+        host.assert_nothing_left();
+    }
 }

@@ -126,12 +126,20 @@ int obs_mux_output_new(bool mpegts, const char *file, struct AVFormatContext **o
 	return ret < 0 ? ret : 0;
 }
 
+/* FFmpeg's own io_open, the caller's sync, and what it syncs: the output that
+ * is open now. */
+static int (*open_file)(AVFormatContext *, AVIOContext **, const char *, int, AVDictionary **);
+static obs_mux_sync_t sync_writer;
+static AVIOContext *synced;
+
 void obs_mux_output_free(struct AVFormatContext *output, bool network)
 {
 	if (output->pb && !(output->oformat->flags & AVFMT_NOFILE)) {
 		if (network) {
 			avio_close(output->pb);
 		} else {
+			if (output->pb == synced)
+				synced = NULL;
 			av_free(output->pb->buffer);
 			avio_context_free(&output->pb);
 		}
@@ -284,16 +292,39 @@ int obs_mux_output_add_audio(struct AVFormatContext *output, const struct obs_mu
 	return stream->id;
 }
 
-bool obs_mux_output_set_writer(struct AVFormatContext *output, void *opaque, obs_mux_write_t write, obs_mux_seek_t seek)
+/* A muxer that moves the index to the front (movflags=faststart,
+ * cues_to_front=1) reads the output file back to move the data behind it, so
+ * all of the data must be there (#7970). A muxer may give io_open to an output
+ * of its own, whose `pb` is not ours. */
+static int open_synced_file(AVFormatContext *output, AVIOContext **pb, const char *url, int flags,
+			    AVDictionary **options)
+{
+	if ((flags & AVIO_FLAG_READ) && synced && output->pb == synced) {
+		avio_flush(synced);
+		if (!sync_writer(synced->opaque))
+			return AVERROR(EIO);
+	}
+	return open_file(output, pb, url, flags, options);
+}
+
+bool obs_mux_output_set_writer(struct AVFormatContext *output, void *opaque, obs_mux_write_t write, obs_mux_seek_t seek,
+			       obs_mux_sync_t sync)
 {
 	unsigned char *buffer = av_malloc(AVIO_BUFFER_SIZE);
 	if (!buffer)
 		return false;
 
 	output->pb = avio_alloc_context(buffer, AVIO_BUFFER_SIZE, 1, opaque, NULL, write, seek);
-	if (!output->pb)
+	if (!output->pb) {
 		av_free(buffer);
-	return output->pb != NULL;
+		return false;
+	}
+
+	open_file = output->io_open;
+	sync_writer = sync;
+	synced = output->pb;
+	output->io_open = open_synced_file;
+	return true;
 }
 
 int obs_mux_output_open_network(struct AVFormatContext *output, const char *url)
@@ -335,9 +366,14 @@ int obs_mux_output_write_packet(struct AVFormatContext *output, struct AVBufferR
 	return ret > 0 ? 0 : ret;
 }
 
-void obs_mux_output_write_trailer(struct AVFormatContext *output)
+int obs_mux_output_write_held(struct AVFormatContext *output)
 {
-	av_write_trailer(output);
+	return av_interleaved_write_frame(output, NULL);
+}
+
+int obs_mux_output_write_trailer(struct AVFormatContext *output)
+{
+	return av_write_trailer(output);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -433,9 +469,22 @@ bool obs_mux_file_write(void *file, const uint8_t *data, size_t size, char *reas
 	return false;
 }
 
-void obs_mux_file_close(void *file)
+bool obs_mux_file_flush(void *file, char *reason, size_t reason_size)
 {
-	fclose(file);
+	if (fflush(file) == 0)
+		return true;
+
+	copy_errno_text(reason, reason_size);
+	return false;
+}
+
+bool obs_mux_file_close(void *file, char *reason, size_t reason_size)
+{
+	if (fclose(file) == 0)
+		return true;
+
+	copy_errno_text(reason, reason_size);
+	return false;
 }
 
 /* File-local macros (BUILD.md). */

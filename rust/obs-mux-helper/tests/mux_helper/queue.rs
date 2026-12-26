@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use obs_mux_helper::queue::{Batch, CHUNK, Queue};
+use obs_mux_helper::queue::{Batch, CHUNK, Queue, Step};
 use proptest::prelude::*;
 
 const SET: i32 = 0;
@@ -38,12 +38,11 @@ fn seek_rejects_size_end_and_negative_positions() {
 #[test]
 fn nothing_works_after_a_failure() {
     let queue = Queue::new(1024);
+    assert!(!queue.failed());
     queue.fail();
+    assert!(queue.failed());
     assert!(!queue.write(b"x"));
     assert_eq!(queue.seek(0, SET), None);
-    assert!(!queue.panicked());
-    queue.fail_after_panic();
-    assert!(queue.panicked());
 }
 
 /// A small write waits for more data until the end of the recording.
@@ -53,7 +52,7 @@ fn small_writes_are_joined() {
     let reader = Arc::clone(&queue);
     let reader = thread::spawn(move || {
         let mut batch = Batch::new().unwrap();
-        assert!(reader.next(&mut batch));
+        assert_eq!(reader.next(&mut batch), Step::Write);
         let first = (batch.offset(), batch.data().to_vec());
         batch.clear();
         (first, reader.next(&mut batch))
@@ -65,7 +64,7 @@ fn small_writes_are_joined() {
     queue.shut_down();
     let (first, more) = reader.join().unwrap();
     assert_eq!(first, (0, b"abcdefghi".to_vec()));
-    assert!(!more, "nothing is left");
+    assert_eq!(more, Step::End);
 }
 
 /// A full queue stops FFmpeg until the disk took something, or failed.
@@ -82,7 +81,7 @@ fn a_full_queue_waits_for_the_writer() {
             queue.fail();
         } else {
             queue.shut_down();
-            assert!(queue.next(&mut Batch::new().unwrap()));
+            assert_eq!(queue.next(&mut Batch::new().unwrap()), Step::Write);
         }
         assert_eq!(producer.join().unwrap(), !fails);
     }
@@ -91,16 +90,16 @@ fn a_full_queue_waits_for_the_writer() {
 }
 
 #[derive(Clone, Debug)]
-enum Step {
+enum Action {
     Write(Vec<u8>),
     Seek(u16),
 }
 
-fn steps() -> impl Strategy<Value = Vec<Step>> {
+fn steps() -> impl Strategy<Value = Vec<Action>> {
     let step = prop_oneof![
         4 => (any::<u8>(), prop_oneof![1usize..200, 60_000usize..70_000])
-            .prop_map(|(byte, size)| Step::Write(vec![byte; size])),
-        1 => any::<u16>().prop_map(Step::Seek),
+            .prop_map(|(byte, size)| Action::Write(vec![byte; size])),
+        1 => any::<u16>().prop_map(Action::Seek),
     ];
     prop::collection::vec(step, 0..60)
 }
@@ -122,12 +121,12 @@ proptest! {
         };
         for step in steps {
             match step {
-                Step::Write(data) => {
+                Action::Write(data) => {
                     prop_assert!(queue.write(&data));
                     put(&mut expected, at, &data);
                     at += data.len();
                 }
-                Step::Seek(to) => {
+                Action::Seek(to) => {
                     prop_assert_eq!(queue.seek(to.into(), SET), Some(to.into()));
                     at = to.into();
                 }
@@ -135,7 +134,7 @@ proptest! {
         }
         queue.shut_down();
         let (mut file, mut batch) = (Vec::new(), Batch::new().unwrap());
-        while queue.next(&mut batch) {
+        while queue.next(&mut batch) == Step::Write {
             prop_assert!((1..=CHUNK).contains(&batch.data().len()));
             put(&mut file, usize::try_from(batch.offset()).unwrap(), batch.data());
             batch.clear();

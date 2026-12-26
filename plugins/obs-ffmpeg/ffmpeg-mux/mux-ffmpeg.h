@@ -60,6 +60,8 @@ struct AVFormatContext;
 
 typedef int (*obs_mux_write_t)(void *opaque, const uint8_t *data, int size);
 typedef int64_t (*obs_mux_seek_t)(void *opaque, int64_t offset, int whence);
+/* Waits until everything written is in the file. */
+typedef bool (*obs_mux_sync_t)(void *opaque);
 
 void obs_mux_stdio_init(void);
 void obs_mux_print(bool error, const char *text, size_t size);
@@ -77,14 +79,17 @@ int obs_mux_output_add_video(struct AVFormatContext *output, const struct obs_mu
 			     const uint8_t *extradata, int extradata_size);
 int obs_mux_output_add_audio(struct AVFormatContext *output, const struct obs_mux_audio *audio,
 			     const uint8_t *extradata, int extradata_size);
-bool obs_mux_output_set_writer(struct AVFormatContext *output, void *opaque, obs_mux_write_t write,
-			       obs_mux_seek_t seek);
+bool obs_mux_output_set_writer(struct AVFormatContext *output, void *opaque, obs_mux_write_t write, obs_mux_seek_t seek,
+			       obs_mux_sync_t sync);
 int obs_mux_output_open_network(struct AVFormatContext *output, const char *url);
 /* Takes and frees `settings`, which may be NULL. */
 int obs_mux_output_write_header(struct AVFormatContext *output, struct AVDictionary *settings);
 int obs_mux_output_write_packet(struct AVFormatContext *output, struct AVBufferRef *buffer,
 				const struct obs_mux_packet *packet);
-void obs_mux_output_write_trailer(struct AVFormatContext *output);
+/* Writes the packets FFmpeg still holds. The trailer would do it too, but
+ * return the first error of either. */
+int obs_mux_output_write_held(struct AVFormatContext *output);
+int obs_mux_output_write_trailer(struct AVFormatContext *output);
 
 int obs_mux_settings_parse(const char *text, struct AVDictionary **settings);
 /* The entry after `previous` (NULL: the first), or NULL. */
@@ -103,4 +108,6 @@ uint8_t *obs_mux_buffer_data(struct AVBufferRef *buffer);
 void *obs_mux_file_create(const char *path, char *reason, size_t reason_size);
 void obs_mux_file_seek(void *file, int64_t offset);
 bool obs_mux_file_write(void *file, const uint8_t *data, size_t size, char *reason, size_t reason_size);
-void obs_mux_file_close(void *file);
+bool obs_mux_file_flush(void *file, char *reason, size_t reason_size);
+/* Closes `file` also when it fails. */
+bool obs_mux_file_close(void *file, char *reason, size_t reason_size);
