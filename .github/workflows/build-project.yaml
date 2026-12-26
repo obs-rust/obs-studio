@@ -4824,6 +4824,9 @@ jobs:
         with:
           python-version: '3.14'
           save-cache: ${{ github.ref == 'refs/heads/master' }}
+          # The ASan path of validate.sh never runs uv, so a cache miss leaves
+          # no uv cache to save; without this the post step fails the job (#8072).
+          ignore-nothing-to-cache: true
 
       - name: Validate Tier 2 on macOS (libobs C vs with Rust) 🍏
         if: runner.os == 'macOS'
