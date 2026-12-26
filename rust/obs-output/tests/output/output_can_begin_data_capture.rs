@@ -5,11 +5,11 @@ use core::ffi::CStr;
 use obs_output::output_can_begin_data_capture::{
     CAN_BEGIN_DATA_CAPTURE, Output, can_begin_data_capture,
 };
-use obs_output::output_threads::EndThreads;
+use obs_output::output_threads::{EndMirror, EndThreads};
 use obs_output::video_checks::{Presence, capture_ready};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::Duration;
 
 /// `OBS_OUTPUT_VIDEO`, `OBS_OUTPUT_AUDIO`, `OBS_OUTPUT_ENCODED`,
@@ -299,11 +299,20 @@ fn joins_end_thread_before_check() {
     assert_eq!(m.take(), checked(false));
 }
 
+/// `end_data_capture_thread_joinable`.
+#[derive(Clone, Default)]
+struct Joinable(Arc<AtomicBool>);
+
+impl EndMirror for Joinable {
+    fn copy(&self, joinable: bool, _: bool) {
+        self.0.store(joinable, SeqCst);
+    }
+}
+
 /// An output with a real end-capture thread and the production owner of it.
-#[derive(Default)]
 struct Slow {
-    threads: Arc<EndThreads<JoinHandle<()>>>,
-    field: Option<JoinHandle<()>>,
+    joinable: Joinable,
+    threads: Arc<EndThreads<Joinable>>,
     done: Arc<AtomicBool>,
     complete: bool,
     /// What the check saw: the thread had finished.
@@ -316,10 +325,13 @@ impl Slow {
     fn start_end_thread(&mut self) {
         self.done.store(false, SeqCst);
         let done = Arc::clone(&self.done);
-        self.field = Some(thread::spawn(move || {
+        let threads = Arc::clone(&self.threads);
+        assert!(self.threads.start().unwrap().spawn(move || {
             thread::sleep(Duration::from_millis(100));
             done.store(true, SeqCst);
+            threads.finish();
         }));
+        assert!(self.joinable.0.load(SeqCst));
         self.checked_after_the_end = None;
     }
 }
@@ -335,9 +347,7 @@ impl Output for Slow {
         false
     }
     fn join_end_data_capture_thread(&mut self) {
-        for thread in self.threads.take(|| self.field.take()) {
-            thread.join().unwrap();
-        }
+        self.threads.join();
     }
     fn ready(&mut self) -> bool {
         self.checked_after_the_end = Some(self.done.load(SeqCst));
@@ -349,13 +359,20 @@ impl Output for Slow {
 /// comes after it finished, whether the answer is then true or false.
 #[test]
 fn joins_a_running_end_thread_before_check() {
-    let mut output = Slow::default();
+    let joinable = Joinable::default();
+    let mut output = Slow {
+        joinable: joinable.clone(),
+        threads: Arc::new(EndThreads::new(joinable)),
+        done: Arc::default(),
+        complete: false,
+        checked_after_the_end: None,
+    };
     for complete in [false, true] {
         output.complete = complete;
         output.start_end_thread();
         assert_eq!(can_begin_data_capture(&mut output, 0), complete);
         assert_eq!(output.checked_after_the_end, Some(true));
-        assert!(output.field.is_none());
+        assert!(!output.joinable.0.load(SeqCst));
     }
     // Nothing left to join: it answers again without one.
     assert!(can_begin_data_capture(&mut output, 0));

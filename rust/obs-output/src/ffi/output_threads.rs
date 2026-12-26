@@ -1,13 +1,14 @@
-//! The owner of an output's reconnect threads and stop guard (#7705), behind
-//! the `void *state` slot of `struct obs_output`. `obs_output_create()`
+//! The owner of an output's reconnect threads, end-capture threads and stop
+//! guard (#7705), behind the `void *state` slot of `struct obs_output`. `obs_output_create()`
 //! allocates the [`State`], the last step of `obs_output_destroy()` frees it.
 //!
 //! An output that libobs did not create has no state (a NULL slot: a struct a
-//! test built). It has no reconnect threads, and its guard is the C word
-//! `stop_state`, which an output with a state never uses.
+//! test built). It has no threads, and its guard is the C word `stop_state`,
+//! which an output with a state never uses.
 //!
-//! `reconnect_thread`, `reconnect_thread_active` and
-//! `reconnect_threads_running` are copies for the unchanged C tests. Only
+//! `reconnect_thread`, `reconnect_thread_active`, `reconnect_threads_running`,
+//! `end_data_capture_thread_active` and `end_data_capture_thread_joinable` are
+//! copies for the unchanged C tests. Only
 //! this module writes them, and nothing here reads them.
 //! `ci/test_output_thread_access.py` lists who may name these fields. The
 //! copies go when Rust tests replace the C cases that read them (#7705).
@@ -22,8 +23,12 @@ use obs_util::ffi::task::os_task_queue_queue_task;
 use obs_util::ffi::tsan;
 use obs_util::platform::{CLong, CLongAtomic};
 
+use super::output_end_data_capture::EndCaptureThreads;
+use super::output_end_data_capture_threads::{run_end_thread, run_shutdown_thread};
+use crate::output_end_data_capture::EndThreadStart;
 use crate::output_threads::{
-    Answers, EndStart, EndThreads, HandOver, Mirror, Reconnects, StopWord, User, Users, inside_any,
+    Answers, EndMirror, EndStart, EndThreads, HandOver, Mirror, Reconnects, StopWord, User, Users,
+    inside_any,
 };
 
 /// `struct obs_output_threads_fields` of
@@ -36,38 +41,22 @@ struct Fields {
     threads_running: *const CLongAtomic,
     thread_active: *const AtomicBool,
     reconnect_thread: *mut c_void,
+    end_thread_active: *const AtomicBool,
+    end_thread_joinable: *const AtomicBool,
 }
 
 unsafe extern "C" {
     fn obs_output_threads_fields(output: *mut c_void, fields: *mut Fields);
     fn obs_task_queue_destruction() -> *mut c_void;
-    fn obs_output_end_data_capture_entry_store_end_thread(
-        output: *mut c_void,
-        thread: *const EndThread,
-    );
-    fn obs_output_end_data_capture_entry_take_end_thread(
-        output: *mut c_void,
-        thread: *mut EndThread,
-    ) -> bool;
-    fn obs_output_end_data_capture_entry_join_taken(thread: *const EndThread);
-}
-
-/// Room for the `pthread_t` of an end-capture thread, which only the adapter
-/// (`libobs/obs-output-end-data-capture-fields.c.h`) reads.
-#[repr(C)]
-pub(crate) struct EndThread([usize; 2]);
-
-impl EndThread {
-    /// No thread was created yet.
-    pub(crate) const NONE: Self = Self([0; 2]);
 }
 
 /// The C copies of one output.
-struct FieldMirror(Fields);
+pub(crate) struct FieldMirror(Fields);
 
-// SAFETY: the pointers name fields of one output. The table calls the mirror
-// only under its lock and only while a thread is in the table; the destroy
-// waits for an empty table before it frees the output.
+// SAFETY: the pointers name fields of one output. The tables call the mirror
+// only under their lock: `Reconnects` only while a thread is in the table, and
+// `EndThreads` only for a caller with a live output or on a thread that is not
+// joined. The destroy waits for both before it frees the output.
 unsafe impl Send for FieldMirror {}
 // SAFETY: as above.
 unsafe impl Sync for FieldMirror {}
@@ -104,10 +93,25 @@ impl Mirror for FieldMirror {
     fn set_thread(&self, _: &JoinHandle<()>) {}
 }
 
+impl EndMirror for FieldMirror {
+    /// The only writer of the two fields in the hybrid.
+    fn copy(&self, joinable: bool, active: bool) {
+        for (field, value) in [
+            (self.0.end_thread_joinable, joinable),
+            (self.0.end_thread_active, active),
+        ] {
+            // SAFETY: see the `Send` impl.
+            let field = unsafe { &*field };
+            tsan::release(field);
+            field.store(value, SeqCst);
+        }
+    }
+}
+
 /// What `output->state` points to.
 struct State {
     stop: CLongAtomic,
-    end_threads: Arc<EndThreads<EndThread>>,
+    end_threads: Arc<EndThreads<FieldMirror>>,
     reconnects: Arc<Reconnects<FieldMirror>>,
     users: Arc<Users<Left>>,
     answers: Answers,
@@ -122,6 +126,8 @@ unsafe fn fields(output: *mut c_void) -> Fields {
         threads_running: ptr::null(),
         thread_active: ptr::null(),
         reconnect_thread: ptr::null_mut(),
+        end_thread_active: ptr::null(),
+        end_thread_joinable: ptr::null(),
     };
     // SAFETY: the output is the caller's live one.
     unsafe { obs_output_threads_fields(output, &raw mut fields) };
@@ -145,7 +151,7 @@ pub(crate) unsafe fn create(output: *mut c_void) {
     let fields = unsafe { fields(output) };
     let state = Box::new(State {
         stop: CLongAtomic::new(0),
-        end_threads: Arc::default(),
+        end_threads: Arc::new(EndThreads::new(FieldMirror(fields))),
         reconnects: Arc::new(Reconnects::new(FieldMirror(fields))),
         users: Arc::default(),
         answers: Answers::default(),
@@ -219,45 +225,97 @@ pub(crate) unsafe fn take_stop(output: *mut c_void) {
     }
 }
 
-/// The output's end-capture threads. None for an output without a state, which
-/// one thread uses, as a test does.
+/// The output's end-capture threads. None for an output without a state.
 ///
 /// # Safety
 /// `output` is live while the result is used.
-pub(crate) unsafe fn end_threads<'a>(
-    output: *mut c_void,
-) -> Option<&'a Arc<EndThreads<EndThread>>> {
+unsafe fn end_threads<'a>(output: *mut c_void) -> Option<&'a Arc<EndThreads<FieldMirror>>> {
     // SAFETY: the caller keeps the output live.
     unsafe { state(output) }.map(|state| &state.end_threads)
 }
 
-/// The end thread in the C fields, which nobody else joins then.
+/// The end-capture threads for one end of a capture (#7903): those of the
+/// output's state. Without a state no thread starts, and the end works on its
+/// caller's thread.
+#[derive(Default)]
+pub(crate) struct Owned(
+    /// While this end may start a thread and did not yet.
+    Option<EndStart<FieldMirror>>,
+);
+
+// SAFETY (every method): the trait's contract, a live output.
+impl EndCaptureThreads for Owned {
+    unsafe fn may_start(&mut self, output: *mut c_void) {
+        // SAFETY: see the impl.
+        self.0 = unsafe { end_threads(output) }.and_then(EndThreads::start);
+    }
+    fn starts_none(&mut self) {
+        self.0 = None;
+    }
+    unsafe fn claim_shutdown(&mut self, output: *mut c_void) -> bool {
+        // SAFETY: see the impl.
+        self.0 = unsafe { end_threads(output) }.and_then(EndThreads::claim_shutdown);
+        self.0.is_some()
+    }
+    unsafe fn join(&mut self, output: *mut c_void) {
+        // SAFETY: see the impl.
+        unsafe { obs_output_join_end_threads(output) };
+    }
+    unsafe fn start_shutdown(&mut self, output: *mut c_void) {
+        let ended = OnThread(output);
+        if let Some(start) = self.0.take() {
+            // Without a thread the encoders stay initialized, as in the C.
+            // SAFETY: see `OnThread`.
+            start.spawn(move || unsafe { run_shutdown_thread(ended.output()) });
+        }
+    }
+    unsafe fn start_end(&mut self, output: *mut c_void) -> EndThreadStart {
+        let start = match self.0.take() {
+            Some(start) => {
+                // The thread, or run_end() without one, takes this over.
+                // SAFETY: see the impl.
+                unsafe { announce_end_thread(output) };
+                let ended = OnThread(output);
+                // SAFETY: see `OnThread`.
+                if start.spawn(move || unsafe { run_end_thread(ended.output()) }) {
+                    return EndThreadStart::Started;
+                }
+                EndThreadStart::Failed
+            }
+            None => EndThreadStart::Refused,
+        };
+        // SAFETY: see the impl.
+        if let Some(threads) = unsafe { end_threads(output) } {
+            threads.work_here();
+        }
+        start
+    }
+    unsafe fn run_end(&mut self, output: *mut c_void) {
+        // SAFETY: see the impl.
+        unsafe { run_end_thread(output) };
+    }
+}
+
+/// The last step of an end, on its thread or on its caller's.
 ///
 /// # Safety
 /// `output` is live.
-unsafe fn take_end_thread(output: *mut c_void) -> Option<EndThread> {
-    let mut thread = EndThread::NONE;
-    // SAFETY: the caller keeps the output live; the adapter writes one handle.
-    unsafe { obs_output_end_data_capture_entry_take_end_thread(output, &raw mut thread) }
-        .then_some(thread)
+pub(crate) unsafe fn end_finished(output: *mut c_void) {
+    // SAFETY: the caller keeps the output live.
+    if let Some(threads) = unsafe { end_threads(output) } {
+        threads.finish();
+    }
 }
 
-/// Puts a created end thread into the C fields, where the next join finds it.
+/// `data_capture_ending(output)` of `obs-output.c.h`: an end of the output's
+/// capture still works.
 ///
 /// # Safety
-/// `output` is live; `thread` was created and not published.
-pub(crate) unsafe fn publish_end_thread(
-    output: *mut c_void,
-    start: Option<EndStart<EndThread>>,
-    thread: &EndThread,
-) {
-    // SAFETY: the caller's.
-    let store = || unsafe { obs_output_end_data_capture_entry_store_end_thread(output, thread) };
-    match start {
-        // SAFETY: the caller keeps the output live.
-        Some(start) => start.publish(|| unsafe { take_end_thread(output) }, store),
-        None => store(),
-    }
+/// `output` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_output_data_capture_ending(output: *const c_void) -> bool {
+    // SAFETY: the caller keeps the output live.
+    unsafe { end_threads(output.cast_mut()) }.is_some_and(|threads| threads.ending())
 }
 
 /// For a destroy, before its join: no end thread starts any more (#7705). Waits
@@ -274,24 +332,16 @@ pub(crate) unsafe fn close_and_wait_end_threads(output: *mut c_void) {
 }
 
 /// `join_end_data_capture_thread(output)` of `obs-output.c.h`: joins every
-/// published end-capture thread, running or finished, that nobody joins yet
-/// (#2063). One that another caller joins, or has not published, is not waited
-/// for.
+/// end-capture thread, running or finished, that nobody joins yet (#2063). One
+/// that another caller joins, or is about to start, is not waited for.
 ///
 /// # Safety
 /// `output` is live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_output_join_end_threads(output: *mut c_void) {
     // SAFETY: the caller keeps the output live.
-    let field = || unsafe { take_end_thread(output) };
-    // SAFETY: as above.
-    let taken = match unsafe { end_threads(output) } {
-        Some(threads) => threads.take(field),
-        None => field().into_iter().collect(),
-    };
-    for thread in &taken {
-        // SAFETY: the handle was taken, so it is joined once.
-        unsafe { obs_output_end_data_capture_entry_join_taken(thread) };
+    if let Some(threads) = unsafe { end_threads(output) } {
+        threads.join();
     }
 }
 
@@ -436,12 +486,12 @@ pub(crate) unsafe fn wait_current_attempt(output: *mut c_void) {
 }
 
 /// A live output on its way to a thread.
-struct Attempted(*mut c_void);
+struct OnThread(*mut c_void);
 
 // SAFETY: the destroy waits for the thread before it frees the output.
-unsafe impl Send for Attempted {}
+unsafe impl Send for OnThread {}
 
-impl Attempted {
+impl OnThread {
     /// Moves the whole value into the closure, not only its pointer.
     fn output(self) -> *mut c_void {
         self.0
@@ -457,11 +507,11 @@ pub(crate) unsafe fn start_attempt(output: *mut c_void) -> bool {
     let Some(state) = (unsafe { state(output) }) else {
         return false;
     };
-    let attempted = Attempted(output);
+    let attempted = OnThread(output);
     state.reconnects.start(
         move || {
             let output = attempted.output();
-            // SAFETY: see `Attempted`.
+            // SAFETY: see `OnThread`.
             unsafe { super::output_reconnect_thread::run_attempt(output) };
         },
         reap_later,

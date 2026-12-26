@@ -547,9 +547,9 @@ and write the classes in the claim comment. The
   to the destruction queue.
 - The thread holds a counted reference to the state it uses, so that a destroy
   cannot free it first.
-- A handle that a C test names stays a `pthread_t` in its C field. For example,
-  `test_output_can_begin_data_capture.c` starts its own thread in
-  `end_data_capture_thread` and expects libobs to join it.
+- A handle that a C test names stays a `pthread_t` in its C field, until those
+  cases are retired. `test_output_can_begin_data_capture.c` started its own
+  thread in `end_data_capture_thread` and expected libobs to join it (#7705).
 - Join only a thread that marked itself finished, and wait for that mark on a
   condition variable. A join on a thread that still runs can deadlock on a lock
   that the joining thread's caller holds (`rust/obs-output/src/output_threads.rs`,
@@ -852,7 +852,8 @@ tests pin that an unlisted context takes no lock.
 | Embedded structs | `context` (above), `info` | C, not moved | `output_can_begin_data_capture` |
 | Activity | `active`, `starting`, `data_active`, `valid`, `stop_code`, `paused`, `pause` | C | `output_actual_start`, `output_signal_stop` |
 | Stop flags | `stop_state` | R (done, #7705) | none |
-| End-capture thread | `end_data_capture_thread`, `end_data_capture_thread_active`, `end_data_capture_thread_joinable` | C | `output_can_begin_data_capture`, `output_end_data_capture` |
+| End-capture thread | `end_data_capture_thread` | R (done, #7705) | none |
+| End-capture flags | `end_data_capture_thread_active`, `end_data_capture_thread_joinable` | M (done, #7705) | `encoder_shutdown_unstarted`, `output_destroy`, `output_end_data_capture` |
 | Reconnect threads | `reconnect_thread`, `reconnect_thread_active`, `reconnect_threads_running` | M (done, #7705) | `output_reconnect_thread_end`, `output_reconnect_route`, `output_signal_stop` |
 | Reconnecting | `reconnecting` | C | `output_reconnect_thread_end` |
 | Events | `stopping_event`, `reconnect_stop_event` | C | `output_actual_stop` |

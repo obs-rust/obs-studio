@@ -20,14 +20,18 @@
 //! the C fails with two (`two_ends_*` in Tier 1, `two_ends_start_one_thread`
 //! in `test_output_thread_owner`).
 //!
+//! The threads are `output_threads.rs`'s (#7705), so here the Rust takes each
+//! step of the C's thread through the oracle ([`Recorded`]).
+//!
 //! Intentional difference (#7927): an output with a state sends no "stop" for
 //! a stop that libobs already answered. The outputs here have none, and end as
 //! in the C.
 use core::ffi::c_void;
 use obs_c_oracle::parity::cases;
 use obs_output::ffi::output_end_data_capture::{
-    Calldata, obs_output_end_data_capture, obs_output_end_data_capture_with_signal,
+    Calldata, EndCaptureThreads, end_data_capture_with,
 };
+use obs_output::output_end_data_capture::EndThreadStart;
 use obs_output::output_stop::{OBS_OUTPUT_ENCODED, OBS_OUTPUT_VIDEO};
 use proptest::prelude::*;
 
@@ -72,6 +76,52 @@ unsafe extern "C" {
     fn oracle_output_end_data_capture_mutant_probe(index: u32, script: *const Script) -> u32;
     fn oracle_output_end_data_capture_script_size() -> usize;
     fn oracle_output_end_data_capture_calldata_size() -> usize;
+    fn oracle_ed_ending(output: *const c_void) -> bool;
+    fn oracle_ed_join(output: *mut c_void);
+    fn oracle_ed_start(output: *mut c_void, shutdown: bool) -> i32;
+    fn oracle_ed_run_end(output: *mut c_void);
+}
+
+/// The steps of the C on the output's one thread.
+struct Recorded;
+
+// SAFETY (every method): the oracle's output, live during the probe.
+impl EndCaptureThreads for Recorded {
+    unsafe fn may_start(&mut self, _: *mut c_void) {}
+    fn starts_none(&mut self) {}
+    unsafe fn claim_shutdown(&mut self, output: *mut c_void) -> bool {
+        // SAFETY: see the impl.
+        !unsafe { oracle_ed_ending(output) }
+    }
+    unsafe fn join(&mut self, output: *mut c_void) {
+        // SAFETY: see the impl.
+        unsafe { oracle_ed_join(output) };
+    }
+    unsafe fn start_shutdown(&mut self, output: *mut c_void) {
+        // SAFETY: see the impl.
+        unsafe { oracle_ed_start(output, true) };
+    }
+    unsafe fn start_end(&mut self, output: *mut c_void) -> EndThreadStart {
+        // SAFETY: see the impl.
+        match unsafe { oracle_ed_start(output, false) } {
+            0 => EndThreadStart::Started,
+            _ => EndThreadStart::Failed,
+        }
+    }
+    unsafe fn run_end(&mut self, output: *mut c_void) {
+        // SAFETY: see the impl.
+        unsafe { oracle_ed_run_end(output) };
+    }
+}
+
+unsafe extern "C" fn public_entry(output: *mut c_void) {
+    // SAFETY: the oracle's output, or NULL.
+    unsafe { end_data_capture_with(output, true, Recorded) };
+}
+
+unsafe extern "C" fn internal(output: *mut c_void, signal: bool) {
+    // SAFETY: as in `public_entry`.
+    unsafe { end_data_capture_with(output, signal, Recorded) };
 }
 
 // The probes swap the process-wide log handler, which a probe in any other
@@ -79,24 +129,12 @@ unsafe extern "C" {
 // alone in its own process (`super::isolated`).
 fn probe(script: &Script) -> u32 {
     // SAFETY: the oracle owns the real-layout output it passes.
-    unsafe {
-        oracle_output_end_data_capture_probe(
-            obs_output_end_data_capture,
-            obs_output_end_data_capture_with_signal,
-            script,
-        )
-    }
+    unsafe { oracle_output_end_data_capture_probe(public_entry, internal, script) }
 }
 
 fn fixed_probe(script: &Script) -> u32 {
     // SAFETY: as in `probe`.
-    unsafe {
-        oracle_output_end_data_capture_fixed_probe(
-            obs_output_end_data_capture,
-            obs_output_end_data_capture_with_signal,
-            script,
-        )
-    }
+    unsafe { oracle_output_end_data_capture_fixed_probe(public_entry, internal, script) }
 }
 
 fn fixed_differs(script: &Script) -> u32 {
