@@ -78,6 +78,8 @@ struct Model {
     restart_on_stop: Option<i32>,
     /// Another caller cleared `data_active` right before this one does.
     ended_by_another: bool,
+    /// The destroy joins no thread any more.
+    refused: bool,
     /// libobs sent the "stop" of this stop (#7927).
     answered: bool,
     calls: Vec<Call>,
@@ -104,6 +106,7 @@ impl Model {
             restart_on_thread: None,
             restart_on_stop: None,
             ended_by_another: false,
+            refused: false,
             answered: false,
             calls: Vec::new(),
         }
@@ -225,6 +228,9 @@ impl Output for Model {
     fn clear_data_active(&mut self) -> bool {
         self.calls.push(Call::ClearDataActive);
         core::mem::take(&mut self.data_active) && !self.ended_by_another
+    }
+    fn end_thread_refused(&mut self) -> bool {
+        self.refused
     }
     fn log_frame_info(&mut self) {
         self.calls.push(Call::LogFrameInfo);
@@ -606,6 +612,26 @@ fn failed_end_thread_runs_inline() {
     assert!(!m.active);
 }
 
+/// #7705: a destroy that joins no thread any more gets none. The body runs
+/// inline, with no thread created and nothing to warn about.
+#[test]
+fn a_refused_end_thread_runs_inline() {
+    for signal in [true, false] {
+        let mut m = Model::capturing();
+        m.refused = true;
+        m.stop_code = ERROR;
+        end_data_capture(&mut m, signal);
+        assert!(m.calls.contains(&Call::RunEndThread));
+        assert!(!m.calls.contains(&Call::CreateEndThread));
+        assert!(!m.calls.contains(&Call::WarnEndThreadFailed));
+        assert!(!m.end_thread_joinable);
+        assert!(!m.end_thread_active);
+        assert!(!m.active);
+        assert!(m.stopping_set);
+        assert_eq!(m.signals(), if signal { vec![ERROR] } else { vec![] });
+    }
+}
+
 /// Over every state, flag word and thread result: the stop signal is sent
 /// exactly when asked and the output was not held by a delay restart, and
 /// "starting" always ends cleared.
@@ -767,6 +793,8 @@ struct Shared {
     /// The C field with its joinable flag.
     field: Mutex<Option<usize>>,
     created: AtomicUsize,
+    /// The ends that did the thread's work themselves.
+    inline: AtomicUsize,
     joined: Mutex<Vec<usize>>,
     stops: AtomicUsize,
     /// The callers that took the look which decides who starts the thread.
@@ -832,8 +860,15 @@ impl Shared {
         }
     }
 
+    /// Starts the capture once more.
+    fn begin(&self) {
+        self.active.store(true, SeqCst);
+        self.data_active.store(true, SeqCst);
+    }
+
     /// The destroy's wait and join: every created thread was joined, once.
     fn destroy(&self) {
+        self.threads.close();
         self.threads.wait_published();
         self.join_published();
         let mut joined = self.joined.lock().unwrap().clone();
@@ -907,11 +942,11 @@ impl Output for Caller {
         self.output.join_published();
     }
     fn set_end_thread_active(&mut self, value: bool) {
-        let output = &self.output;
-        self.start
-            .as_ref()
-            .unwrap()
-            .mark_active(|| output.ending.store(value, SeqCst));
+        let mark = || self.output.ending.store(value, SeqCst);
+        match &self.start {
+            Some(start) => start.mark_active(mark),
+            None => mark(),
+        }
     }
     fn create_shutdown_thread(&mut self) -> i32 {
         self.create()
@@ -937,19 +972,26 @@ impl Output for Caller {
     }
     fn clear_delay_active(&mut self) {}
     fn clear_data_active(&mut self) -> bool {
-        self.start = Some(self.output.threads.start());
+        self.start = self.output.threads.start();
         let cleared = self.output.data_active.swap(false, SeqCst);
         if !cleared {
             self.start = None;
         }
         cleared
     }
+    fn end_thread_refused(&mut self) -> bool {
+        self.start.is_none()
+    }
     fn log_frame_info(&mut self) {}
     fn create_end_thread(&mut self) -> i32 {
         self.create()
     }
     fn warn_end_thread_failed(&mut self) {}
-    fn run_end_thread(&mut self) {}
+    fn run_end_thread(&mut self) {
+        self.output.inline.fetch_add(1, SeqCst);
+        self.output.active.store(false, SeqCst);
+        self.output.ending.store(false, SeqCst);
+    }
 }
 
 /// Both callers may find the data active: one of them starts the end thread,
@@ -1070,6 +1112,47 @@ fn a_destroy_waits_for_a_thread_that_is_not_published() {
     go_on.send(()).unwrap();
     is_done.recv_timeout(LONG).unwrap();
     end.recv_timeout(LONG).unwrap();
+}
+
+/// #7705: a plugin may end a capture in its own destroy, after libobs joined
+/// the output's threads. Nobody would join another one.
+#[test]
+fn an_end_after_the_destroy_joined_starts_no_thread() {
+    for capturing in [true, false] {
+        let output = Arc::new(Shared::default());
+        output.destroy();
+        if capturing {
+            output.begin();
+        }
+        output.end();
+        assert_eq!(output.created.load(SeqCst), 0);
+        assert_eq!(output.inline.load(SeqCst), usize::from(capturing));
+        assert_eq!(output.stops.load(SeqCst), 1);
+        assert!(!output.active.load(SeqCst));
+        assert!(!output.ending.load(SeqCst));
+    }
+}
+
+/// The race: a thread that was about to start before the destroy closed the
+/// table is published and joined, one that comes later is not created, and
+/// neither end waits for the destroy.
+#[test]
+fn an_end_while_the_destroy_waits_starts_no_thread() {
+    let output = Arc::new(Shared::capturing());
+    let (created, go_on) = hold(&output.after_create);
+    let first = output.end_on_a_thread();
+    created.recv_timeout(LONG).unwrap();
+
+    output.threads.close();
+    output.begin();
+    output.end_on_a_thread().recv_timeout(LONG / 2).unwrap();
+    assert_eq!(output.created.load(SeqCst), 1);
+    assert_eq!(output.inline.load(SeqCst), 1);
+
+    go_on.send(()).unwrap();
+    first.recv_timeout(LONG).unwrap();
+    output.destroy();
+    assert_eq!(output.stops.load(SeqCst), 2);
 }
 
 /// #7927: once libobs answered the stop, a plugin's end sends no "stop" and

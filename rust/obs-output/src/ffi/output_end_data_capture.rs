@@ -198,13 +198,17 @@ impl Output for Live {
     fn clear_data_active(&mut self) -> bool {
         // SAFETY: as in clear_starting().
         self.start =
-            unsafe { output_threads::end_threads(self.output) }.map(|threads| threads.start());
+            unsafe { output_threads::end_threads(self.output) }.and_then(|threads| threads.start());
         // SAFETY: as above.
         let cleared = unsafe { obs_output_end_data_capture_entry_clear_data_active(self.output) };
         if !cleared {
             self.start = None;
         }
         cleared
+    }
+    fn end_thread_refused(&mut self) -> bool {
+        // SAFETY: as in clear_starting().
+        self.start.is_none() && unsafe { output_threads::end_threads(self.output) }.is_some()
     }
     fn log_frame_info(&mut self) {
         // SAFETY: as in clear_starting(); the log is libobs's own.

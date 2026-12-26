@@ -43,6 +43,17 @@
 //! an output that waited to reconnect, a plugin that answers it too sends no
 //! second "stop" ([`Output::claim_answer`]).
 //!
+//! Intentional difference from the C (#7993): once the output's destroy is past
+//! its stop, no thread starts, for nobody would join it. A plugin that ends a
+//! capture in its own destroy, or on a thread that this destroy joins, does the
+//! end thread's work itself ([`Output::end_thread_refused`]), as when no thread
+//! can be created. The encoders that never started are left to the destroy.
+//! That caller may be on another thread than the destroy, which does not wait
+//! for it. The plugin guarantees that the call returns before the output is
+//! freed: its destroy, which libobs runs before it frees anything, joins the
+//! plugin's threads. The same holds for every other call a plugin makes on its
+//! output.
+//!
 //! Every read and write of the output goes through [`Output`], in the
 //! original's order, so the private layout, the atomics, the threads, the
 //! joins, the frame log, the stop parameters and the signals stay in C.
@@ -102,6 +113,9 @@ pub trait Output {
     /// `os_atomic_set_bool(&output->data_active, false)`. True for the one
     /// caller that cleared it (#7903).
     fn clear_data_active(&mut self) -> bool;
+    /// No C counterpart: true for the caller that cleared `data_active` when
+    /// the output's destroy joins no thread any more (#7705).
+    fn end_thread_refused(&mut self) -> bool;
     /// `log_frame_info(output)`.
     fn log_frame_info(&mut self);
     /// `pthread_create()` of `end_data_capture_thread`.
@@ -160,8 +174,9 @@ pub fn end_data_capture<O: Output>(output: &mut O, signal: bool) {
     });
 
     output.set_end_thread_active(true);
-    let ret = output.create_end_thread();
-    if output_stop::thread_failed(ret) {
+    if output.end_thread_refused() {
+        output.run_end_thread();
+    } else if output_stop::thread_failed(output.create_end_thread()) {
         output.warn_end_thread_failed();
         output.run_end_thread();
     } else {

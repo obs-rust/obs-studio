@@ -60,12 +60,15 @@
 #include <unistd.h>
 
 #include <obs.h>
+#include <media-io/video-io.h>
 #include <util/platform.h>
 #include <util/threading.h>
 
 #define OUTPUT_ID "test_output_thread_owner"
 #define SERVICE_ID "test_output_thread_owner_service"
 #define ENCODED_ID "test_output_thread_owner_encoded"
+#define VIDEO_ID "test_output_thread_owner_video"
+#define ENCODER_ID "test_output_thread_owner_encoder"
 #define PROTOCOL "test_thread_owner"
 #define WAIT_MS 10000
 /* A stop that never returns ends the test here, not at the ctest limit. */
@@ -78,6 +81,9 @@
 static volatile long detached;
 static volatile long joined;
 static volatile long created;
+/* by this thread */
+static __thread long created_here;
+static __thread pthread_t last_created;
 
 /* two_ends_start_one_thread() holds one thread in here: it joined the last end
  * thread and has not started the next one. */
@@ -128,8 +134,11 @@ __attribute__((visibility("default"))) int pthread_create(pthread_t *thread, con
 		param = next;
 	}
 	int err = real(thread, attr, start, param);
-	if (err == 0)
+	if (err == 0) {
 		os_atomic_inc_long(&created);
+		created_here++;
+		last_created = *thread;
+	}
 	return err;
 }
 
@@ -211,6 +220,18 @@ static struct {
 	/* the plugin's stop returns only once the output is started again, and
 	 * that start only once the stop is over */
 	bool start_in_stop;
+	/* the plugin ends its output's capture in its destroy, one that runs or
+	 * none, as rtmp_stream's does when it still connects */
+	enum end_in_destroy { NO_END, END_OF_NONE, END_OF_A_CAPTURE, END_ON_A_THREAD } end_in_destroy;
+	/* the threads which that end created, and whether it left the output
+	 * active */
+	long created_in_destroy;
+	bool active_after_end;
+	/* what the handlers of its signals look at */
+	obs_weak_output_t *weak;
+	obs_encoder_t *encoder;
+	bool referenced_in_handler;
+	bool unlinked_in_handler;
 	/* the output is released from this signal's handler */
 	const char *release_in;
 	/* which then waits for the destroy queue */
@@ -261,9 +282,32 @@ static void *owner_create(obs_data_t *settings, obs_output_t *out)
 	return out;
 }
 
+static bool begin(obs_output_t *out);
+
+static void *end_in_destroy(void *data)
+{
+	obs_output_t *out = data;
+	if (rec.end_in_destroy != END_OF_NONE && !(obs_output_initialize_encoders(out, 0) && begin(out)))
+		return NULL;
+	long before = created_here;
+	obs_output_end_data_capture(out);
+	rec.created_in_destroy = created_here - before;
+	rec.active_after_end = obs_output_active(out);
+	/* libobs frees the output next */
+	if (rec.created_in_destroy > 0)
+		pthread_join(last_created, NULL);
+	return NULL;
+}
+
 static void owner_destroy(void *data)
 {
-	UNUSED_PARAMETER(data);
+	pthread_t thread;
+	if (rec.end_in_destroy == END_ON_A_THREAD) {
+		if (pthread_create(&thread, NULL, end_in_destroy, data) == 0)
+			pthread_join(thread, NULL);
+	} else if (rec.end_in_destroy != NO_END) {
+		end_in_destroy(data);
+	}
 	if (inside || os_atomic_load_long(&rec.starts_running) > 0)
 		os_atomic_set_bool(&rec.destroyed_inside, true);
 	os_atomic_inc_long(&rec.destroys);
@@ -343,6 +387,26 @@ static void owner_packet(void *data, struct encoder_packet *packet)
 {
 	UNUSED_PARAMETER(data);
 	UNUSED_PARAMETER(packet);
+}
+
+static void *encoder_create(obs_data_t *settings, obs_encoder_t *encoder)
+{
+	UNUSED_PARAMETER(settings);
+	return encoder;
+}
+
+static void encoder_destroy(void *data)
+{
+	UNUSED_PARAMETER(data);
+}
+
+static bool encoder_encode(void *data, struct encoder_frame *frame, struct encoder_packet *packet, bool *received)
+{
+	UNUSED_PARAMETER(data);
+	UNUSED_PARAMETER(frame);
+	UNUSED_PARAMETER(packet);
+	*received = false;
+	return true;
 }
 
 static void on_signal(void *param, const char *signal, calldata_t *cd)
@@ -433,6 +497,20 @@ static int group_setup(void **state)
 	encoded_info.protocols = NULL;
 	encoded_info.encoded_packet = owner_packet;
 	obs_register_output(&encoded_info);
+	struct obs_output_info video_info = encoded_info;
+	video_info.id = VIDEO_ID;
+	video_info.flags = OBS_OUTPUT_VIDEO | OBS_OUTPUT_ENCODED;
+	obs_register_output(&video_info);
+	struct obs_encoder_info encoder_info = {
+		.id = ENCODER_ID,
+		.type = OBS_ENCODER_VIDEO,
+		.codec = "h264",
+		.get_name = owner_name,
+		.create = encoder_create,
+		.destroy = encoder_destroy,
+		.encode = encoder_encode,
+	};
+	obs_register_encoder(&encoder_info);
 	struct obs_service_info service_info = {
 		.id = SERVICE_ID,
 		.get_name = owner_service_name,
@@ -794,6 +872,92 @@ static void two_ends_start_one_thread(void **state)
 	assert_int_equal(rec.destroys, 1);
 	/* The destroy joins the last end thread. */
 	assert_int_equal(os_atomic_load_long(&created) - created_before, os_atomic_load_long(&joined) - joined_before);
+}
+
+/* ------------------------------------------------------------------------- */
+/* an end after the destroy joined the output's threads (#7705) */
+
+/* The strong references are gone, and the output's parts are still there. */
+static void look_at_the_output(void *param, calldata_t *cd)
+{
+	obs_output_t *out = calldata_ptr(cd, "output");
+	obs_output_t *refs[] = {obs_output_get_ref(out), obs_weak_output_get_output(rec.weak)};
+	if (refs[0] || refs[1])
+		rec.referenced_in_handler = true;
+	if (obs_output_get_video_encoder(out) != rec.encoder)
+		rec.unlinked_in_handler = true;
+	os_atomic_inc_long(param);
+}
+
+static void end_in_the_plugin_s_destroy(enum end_in_destroy end)
+{
+	struct video_output_info voi = {
+		.name = "thread owner video",
+		.format = VIDEO_FORMAT_I420,
+		.fps_num = 30,
+		.fps_den = 1,
+		.width = 64,
+		.height = 64,
+		.range = VIDEO_RANGE_PARTIAL,
+		.colorspace = VIDEO_CS_709,
+		.cache_size = 4,
+	};
+	video_t *video;
+	volatile long stops = 0;
+	volatile long deactivates = 0;
+	assert_int_equal(video_output_open(&video, &voi), VIDEO_OUTPUT_SUCCESS);
+	rec.encoder = obs_video_encoder_create(ENCODER_ID, "thread owner encoder", NULL, NULL);
+	assert_non_null(rec.encoder);
+	obs_encoder_set_video(rec.encoder, video);
+
+	rec.end_in_destroy = end;
+	rec.created_in_destroy = -1;
+	rec.active_after_end = true;
+	obs_output_t *out = obs_output_create(VIDEO_ID, "thread owner output", NULL, NULL);
+	assert_non_null(out);
+	obs_output_set_video_encoder(out, rec.encoder);
+	rec.weak = obs_output_get_weak_output(out);
+	signal_handler_t *signals = obs_output_get_signal_handler(out);
+	signal_handler_connect(signals, "stop", look_at_the_output, (void *)&stops);
+	signal_handler_connect(signals, "deactivate", look_at_the_output, (void *)&deactivates);
+
+	obs_output_release(out);
+	assert_int_equal(rec.destroys, 1);
+	obs_weak_output_release(rec.weak);
+	obs_encoder_release(rec.encoder);
+	video_output_close(video);
+
+	assert_int_equal(rec.created_in_destroy, 0);
+	assert_int_equal(os_atomic_load_long(&stops), 1);
+	assert_int_equal(os_atomic_load_long(&deactivates), end == END_OF_NONE ? 0 : 1);
+	assert_false(rec.referenced_in_handler);
+	assert_false(rec.unlinked_in_handler);
+	assert_false(rec.active_after_end);
+}
+
+static void an_end_of_a_capture_in_the_plugin_s_destroy_starts_no_thread(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	end_in_the_plugin_s_destroy(END_OF_A_CAPTURE);
+}
+
+/* As the end of a connect or send thread that the plugin's destroy joins. */
+static void an_end_on_a_thread_that_the_destroy_joins_starts_no_thread(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	end_in_the_plugin_s_destroy(END_ON_A_THREAD);
+}
+
+static void an_end_of_no_capture_in_the_plugin_s_destroy_starts_no_thread(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	end_in_the_plugin_s_destroy(END_OF_NONE);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1240,6 +1404,12 @@ int main(void)
 		cmocka_unit_test_setup_teardown(the_last_release_on_the_reconnect_thread_is_safe, setup, teardown),
 		cmocka_unit_test_setup_teardown(the_last_release_inside_a_stop_is_safe, setup, teardown),
 		cmocka_unit_test_setup_teardown(two_ends_start_one_thread, setup, teardown),
+		cmocka_unit_test_setup_teardown(an_end_of_a_capture_in_the_plugin_s_destroy_starts_no_thread, setup,
+						teardown),
+		cmocka_unit_test_setup_teardown(an_end_on_a_thread_that_the_destroy_joins_starts_no_thread, setup,
+						teardown),
+		cmocka_unit_test_setup_teardown(an_end_of_no_capture_in_the_plugin_s_destroy_starts_no_thread, setup,
+						teardown),
 		cmocka_unit_test_setup_teardown(a_release_and_a_queue_wait_inside_a_stop_finish, setup, teardown),
 		cmocka_unit_test_setup_teardown(a_release_and_a_queue_wait_on_the_reconnect_thread_finish, setup,
 						teardown),
