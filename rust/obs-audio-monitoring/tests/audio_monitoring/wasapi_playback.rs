@@ -11,11 +11,15 @@
 
 use std::ptr;
 
-use obs_audio_monitoring::wasapi_monitor::Host as MonitorHost;
+use obs_audio_monitoring::wasapi_monitor::{self, Host as MonitorHost, Log};
 use obs_audio_monitoring::wasapi_playback::{self, Audio, EPSILON, StreamCall, close_float};
+use obs_audio_monitoring::wasapi_retry::Retry;
 
 use super::wasapi_fake::{Endpoint, Fake, MonitorId, Packet, Source, SourceId};
 use super::wasapi_probe_fake::E_FAIL;
+
+/// One second, which is also the time the fake's clock starts at.
+const SECOND: u64 = 1_000_000_000;
 
 /// One playback scenario, numbered as `enum oracle_wasapi_playback_scenario`
 /// in `oracle/wasapi_output_host.h`.
@@ -53,6 +57,12 @@ pub(crate) enum Scenario {
     GetBufferFailsAgain = 14,
     /// 15: a packet plays after a logged loss.
     PlaysAgain = 15,
+    /// 16: the device could not be opened, and the wait is not over.
+    Waits = 16,
+    /// 17: the first try to open the device after a loss fails.
+    OpenFails = 17,
+    /// 18: the wait is over, and the next try fails too.
+    OpenFailsAgain = 18,
 }
 
 // The oracle's numbering: only the Tier 3 parity test
@@ -66,7 +76,7 @@ impl Scenario {
     }
 
     /// Every scenario, in the oracle's order.
-    pub(crate) const ALL: [Self; 16] = [
+    pub(crate) const ALL: [Self; 19] = [
         Self::Play,
         Self::Volume,
         Self::VolumeWithinEpsilon,
@@ -83,6 +93,9 @@ impl Scenario {
         Self::Stalled,
         Self::GetBufferFailsAgain,
         Self::PlaysAgain,
+        Self::Waits,
+        Self::OpenFails,
+        Self::OpenFailsAgain,
     ];
 }
 
@@ -171,7 +184,33 @@ pub(crate) fn setup(scenario: Scenario) -> (Fake, SourceId, MonitorId) {
             fake.playback_get_buffer = E_FAIL;
             fake.monitor_mut(monitor).stream_lost = true;
         }
-        Scenario::PlaysAgain => fake.monitor_mut(monitor).stream_lost = true,
+        Scenario::PlaysAgain => {
+            let m = fake.monitor_mut(monitor);
+            m.stream_lost = true;
+            m.retry = Retry {
+                wait_ns: 4 * SECOND,
+                at_ns: SECOND,
+            };
+        }
+        Scenario::Waits | Scenario::OpenFails | Scenario::OpenFailsAgain => {
+            fake.default_endpoint = E_FAIL;
+            let m = fake.monitor_mut(monitor);
+            m.client = false;
+            m.render = false;
+            m.resampler = false;
+            m.stream_lost = true;
+            m.retry = match scenario {
+                Scenario::Waits => Retry {
+                    wait_ns: SECOND,
+                    at_ns: SECOND + 1,
+                },
+                Scenario::OpenFails => Retry::NONE,
+                _ => Retry {
+                    wait_ns: SECOND,
+                    at_ns: SECOND,
+                },
+            };
+        }
     }
 
     (fake, source, monitor)
@@ -367,16 +406,13 @@ fn a_failed_release_buffer_drops_the_stream_for_a_reconnect() {
     assert!(!m.locked);
 }
 
-/// A source's blocks reach an endpoint whose shortest period makes a buffer
-/// smaller than one block (#8000).
+/// The buffer the stream asks for has room for the source's blocks (#8000).
 #[test]
-fn a_block_larger_than_the_low_latency_buffer_still_plays() {
+fn the_buffer_is_larger_than_one_block() {
     const BLOCKS: usize = 10;
     let mut fake = Fake::new();
-    // 10 ms blocks, as a WASAPI microphone delivers them, and an engine that
-    // goes down to 128 frames.
-    fake.playback_resample_frames = 480;
-    fake.endpoint = Some(Endpoint::with_min_period(128));
+    fake.playback_resample_frames = 1024;
+    fake.endpoint = Some(Endpoint::default());
     let source = fake.add_source(Source::default());
     let monitor = MonitorHost::new_monitor(&mut fake);
     fake.monitor_mut(monitor).source = Some(source);
@@ -393,7 +429,7 @@ fn a_block_larger_than_the_low_latency_buffer_still_plays() {
         (BLOCKS, 1),
         "blocks played, streams opened"
     );
-    assert_eq!(fake.playback_output_frames, 480);
+    assert_eq!(fake.playback_output_frames, 1024);
 }
 
 #[test]
@@ -407,7 +443,9 @@ fn a_logged_loss_is_not_logged_again_and_a_played_packet_ends_it() {
     let (mut fake, source, monitor) = setup(Scenario::PlaysAgain);
     call(&mut fake, monitor, source);
     assert!(fake.playback_logs.is_empty());
+    assert_eq!(fake.plays_again_logs, 1);
     assert!(!fake.monitor(monitor).stream_lost);
+    assert_eq!(fake.monitor(monitor).retry, Retry::NONE);
 }
 
 #[test]
@@ -421,6 +459,7 @@ fn a_lost_stream_is_logged_once_until_a_packet_plays() {
     fake.playback_get_buffer = E_FAIL;
     for _ in 0..3 {
         call(&mut fake, monitor, source);
+        fake.playback_now_ns += 60 * SECOND;
     }
     assert_eq!(fake.playback_logs, vec![(StreamCall::GetBuffer, E_FAIL)]);
 
@@ -448,6 +487,196 @@ fn a_lost_stream_is_logged_once_until_a_packet_plays() {
             (StreamCall::ReleaseBuffer, E_FAIL),
         ]
     );
+}
+
+/// Runs the capture callback every 10 ms for `seconds` and returns the times,
+/// in seconds, at which it tried to open the device.
+fn opens_in(fake: &mut Fake, monitor: MonitorId, source: SourceId, seconds: u64) -> Vec<f64> {
+    let start = fake.playback_now_ns;
+    let mut opens = Vec::new();
+    while fake.playback_now_ns < start + seconds * SECOND {
+        let before = fake.count("create_enumerator");
+        call(fake, monitor, source);
+        if fake.count("create_enumerator") > before {
+            opens.push((fake.playback_now_ns - start) as f64 / SECOND as f64);
+        }
+        fake.playback_now_ns += SECOND / 100;
+    }
+    opens
+}
+
+/// A monitor that plays, and loses its device for good.
+fn lost_monitor() -> (Fake, SourceId, MonitorId) {
+    let mut fake = Fake::new();
+    let source = fake.add_source(Source::default());
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the device is there");
+    call(&mut fake, monitor, source);
+    fake.clear_trace();
+    fake.playback_padding = E_FAIL;
+    (fake, source, monitor)
+}
+
+#[test]
+fn a_missing_device_is_tried_after_one_second_and_then_less_often() {
+    let (mut fake, source, monitor) = lost_monitor();
+    fake.default_endpoint = E_FAIL;
+
+    let opens = opens_in(&mut fake, monitor, source, 100);
+
+    // The loss, one try at the next packet, then after 1, 2, 4, 8, 16, 30 s.
+    assert_eq!(
+        opens,
+        vec![0.01, 1.01, 3.01, 7.01, 15.01, 31.01, 61.01, 91.01]
+    );
+    // The loss and its reason, each once.
+    assert_eq!(
+        fake.playback_logs,
+        vec![(StreamCall::GetCurrentPadding, E_FAIL)]
+    );
+    assert_eq!(fake.logs.len(), 1, "{:?}", fake.logs);
+    assert_eq!(fake.logs[0].1, Log::GetDevice { hr: E_FAIL });
+
+    // The device is back: the next try plays, and that is logged once.
+    fake.default_endpoint = 0;
+    fake.playback_padding = 0;
+    assert_eq!(opens_in(&mut fake, monitor, source, 60).len(), 1);
+    assert_eq!(fake.plays_again_logs, 1);
+    assert_eq!(fake.monitor(monitor).retry, Retry::NONE);
+}
+
+#[test]
+fn a_device_that_opens_but_refuses_every_packet_is_left_alone_too() {
+    let (mut fake, source, monitor) = lost_monitor();
+    fake.playback_padding = 0;
+    fake.playback_get_buffer = E_FAIL;
+
+    let opens = opens_in(&mut fake, monitor, source, 60);
+
+    // Every try opens the device, so only a packet that plays may end the wait.
+    assert_eq!(opens, vec![0.01, 1.01, 3.01, 7.01, 15.01, 31.01]);
+    assert_eq!(fake.playback_logs, vec![(StreamCall::GetBuffer, E_FAIL)]);
+    assert!(fake.logs.is_empty());
+    assert_eq!(fake.plays_again_logs, 0);
+}
+
+#[test]
+fn a_packet_during_the_wait_only_reads_the_clock() {
+    let (mut fake, source, monitor) = setup(Scenario::Waits);
+    call(&mut fake, monitor, source);
+    assert_eq!(fake.trace, vec!["now_ns"]);
+    assert!(!fake.monitor(monitor).locked);
+
+    // The first failed try is logged and starts the wait.
+    let (mut fake, source, monitor) = setup(Scenario::OpenFails);
+    call(&mut fake, monitor, source);
+    assert_eq!(fake.count("log"), 1);
+    assert_eq!(
+        fake.monitor(monitor).retry,
+        Retry {
+            wait_ns: SECOND,
+            at_ns: 2 * SECOND,
+        }
+    );
+
+    // The next one is not logged and doubles it.
+    let (mut fake, source, monitor) = setup(Scenario::OpenFailsAgain);
+    call(&mut fake, monitor, source);
+    assert_eq!(fake.count("create_enumerator"), 1);
+    assert_eq!(fake.count("log"), 0);
+    assert_eq!(
+        fake.monitor(monitor).retry,
+        Retry {
+            wait_ns: 2 * SECOND,
+            at_ns: 3 * SECOND,
+        }
+    );
+}
+
+#[test]
+fn a_stream_that_cannot_be_initialised_is_logged_once() {
+    let (mut fake, source, monitor) = lost_monitor();
+    let mut endpoint = Endpoint::default();
+    endpoint.probe.legacy_hr = E_FAIL;
+    fake.endpoint = Some(endpoint);
+
+    let opens = opens_in(&mut fake, monitor, source, 10);
+
+    assert_eq!(opens, vec![0.01, 1.01, 3.01, 7.01]);
+    let endpoint = fake.endpoint.expect("the endpoint above");
+    assert_eq!(endpoint.probe.logs.len(), 1);
+}
+
+#[test]
+fn only_a_packet_that_plays_ends_the_wait() {
+    let (mut fake, source, monitor) = lost_monitor();
+    fake.default_endpoint = E_FAIL;
+    opens_in(&mut fake, monitor, source, 20);
+    assert_eq!(fake.monitor(monitor).retry.wait_ns, 16 * SECOND);
+
+    // The device opens, and the packet is lost before it is written.
+    fake.default_endpoint = 0;
+    fake.playback_padding = 0;
+    fake.playback_resample = false;
+    opens_in(&mut fake, monitor, source, 20);
+    assert!(fake.monitor(monitor).client);
+    assert_eq!(fake.monitor(monitor).retry.wait_ns, 16 * SECOND);
+
+    fake.playback_resample = true;
+    call(&mut fake, monitor, source);
+    assert_eq!(fake.monitor(monitor).retry, Retry::NONE);
+
+    // The next loss starts again: one try at once, then after a second.
+    fake.playback_padding = E_FAIL;
+    fake.default_endpoint = E_FAIL;
+    assert_eq!(opens_in(&mut fake, monitor, source, 3), vec![0.01, 1.01]);
+}
+
+#[test]
+fn a_reset_during_the_wait_tries_at_once() {
+    let (mut fake, source, monitor) = lost_monitor();
+    fake.default_endpoint = E_FAIL;
+    opens_in(&mut fake, monitor, source, 20);
+    fake.clear_trace();
+
+    // Still gone: the reset tries, and the wait starts again at one second.
+    wasapi_monitor::reset(&mut fake, monitor);
+    assert_eq!(fake.count("create_enumerator"), 1);
+    assert_eq!(
+        fake.monitor(monitor).retry,
+        Retry {
+            wait_ns: SECOND,
+            at_ns: fake.playback_now_ns + SECOND,
+        }
+    );
+    assert_eq!(
+        opens_in(&mut fake, monitor, source, 2),
+        vec![1.0],
+        "the wait goes on after a failed reset"
+    );
+
+    // Back: the reset opens it, and the next packet plays.
+    fake.default_endpoint = 0;
+    fake.playback_padding = 0;
+    wasapi_monitor::reset(&mut fake, monitor);
+    assert!(fake.monitor(monitor).client);
+    assert_eq!(fake.monitor(monitor).retry, Retry::NONE);
+    fake.clear_trace();
+    call(&mut fake, monitor, source);
+    assert_eq!(fake.count("release_buffer"), 1);
+    assert_eq!(fake.count("create_enumerator"), 0);
+}
+
+#[test]
+fn a_failed_reset_leaves_a_playing_monitor_without_a_wait() {
+    let (mut fake, source, monitor) = lost_monitor();
+    fake.playback_padding = 0;
+    fake.default_endpoint = E_FAIL;
+
+    wasapi_monitor::reset(&mut fake, monitor);
+
+    assert_eq!(fake.monitor(monitor).retry, Retry::NONE);
+    call(&mut fake, monitor, source);
+    assert_eq!(fake.count("release_buffer"), 1);
 }
 
 #[test]
@@ -646,6 +875,7 @@ fn a_failed_reopen_drops_the_stream_for_a_reconnect() {
             "get_mix_format",
             "initialize_stream",
             "finish_init",
+            "now_ns",
             "stop",
             "stop",
             "release_client",

@@ -110,6 +110,13 @@ enum fail_step {
 
 static int fail_step;
 
+/* No product code names this interface any more (#8000); the fake client still
+ * offers it, so the parity test sees it if the C ever asks. */
+static const GUID oracle_iid_audio_client3 = {0x7ED4EE07,
+					      0x8E67,
+					      0x4CD4,
+					      {0x8C, 0x1A, 0x2B, 0x7A, 0x59, 0x87, 0xAD, 0x42}};
+
 /* The IAudioClient3 probe's knobs (#6800, unit B): whether QueryInterface
  * hands the interface out, what the engine period says and what
  * InitializeSharedAudioStream() answers. Their defaults are the lifecycle's
@@ -532,7 +539,7 @@ static HRESULT STDMETHODCALLTYPE client_qi(IAudioClient3 *self, REFIID riid, voi
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
-	if (IsEqualIID(riid, &IID_IAudioClient3)) {
+	if (IsEqualIID(riid, &oracle_iid_audio_client3)) {
 		probe_trace("query_client3");
 		if (!probe_has_client3)
 			return E_NOINTERFACE;
@@ -1130,7 +1137,7 @@ int64_t oracle_wasapi_probe_legacy_duration(void)
 
 /* The monitor the last scenario left behind, in the order of
  * enum oracle_wasapi_playback_field. */
-enum { PLAYBACK_FIELD_COUNT = 12 };
+enum { PLAYBACK_FIELD_COUNT = 14 };
 
 static int64_t playback_fields[PLAYBACK_FIELD_COUNT];
 
@@ -1168,6 +1175,8 @@ static void record_playback(struct audio_monitor *monitor)
 	playback_fields[ORACLE_WASAPI_PLAYBACK_OUTPUT_FRAMES] = (int64_t)playback_output_frames;
 	playback_fields[ORACLE_WASAPI_PLAYBACK_OUTPUT_CHECKSUM] = (int64_t)playback_output_checksum;
 	playback_fields[ORACLE_WASAPI_PLAYBACK_STREAM_LOST] = monitor->stream_lost;
+	playback_fields[ORACLE_WASAPI_PLAYBACK_RETRY_WAIT] = (int64_t)monitor->retry_wait;
+	playback_fields[ORACLE_WASAPI_PLAYBACK_RETRY_AT] = (int64_t)monitor->retry_at;
 }
 
 /* One on_audio_playback() of the C reference on a monitor with a live client,
@@ -1289,6 +1298,21 @@ void oracle_wasapi_playback_run(int scenario)
 		break;
 	case ORACLE_WASAPI_PLAYBACK_PLAYS_AGAIN:
 		monitor.stream_lost = true;
+		monitor.retry_wait = 4000000000;
+		monitor.retry_at = 1000000000;
+		break;
+	case ORACLE_WASAPI_PLAYBACK_WAITS:
+	case ORACLE_WASAPI_PLAYBACK_OPEN_FAILS:
+	case ORACLE_WASAPI_PLAYBACK_OPEN_FAILS_AGAIN:
+		fail_step = STEP_DEVICE;
+		monitor.client = NULL;
+		monitor.render = NULL;
+		monitor.resampler = NULL;
+		monitor.stream_lost = true;
+		if (scenario != ORACLE_WASAPI_PLAYBACK_OPEN_FAILS) {
+			monitor.retry_wait = 1000000000;
+			monitor.retry_at = scenario == ORACLE_WASAPI_PLAYBACK_WAITS ? 1000000001 : 1000000000;
+		}
 		break;
 	}
 

@@ -8,12 +8,14 @@
 #include <mutex>
 
 typedef std::function<void(EDataFlow, ERole, LPCWSTR)> WASAPINotifyDefaultDeviceChangedCallback;
+typedef std::function<void(LPCWSTR)> WASAPINotifyDeviceActiveCallback;
 
 class NotificationClient;
 
 class WASAPINotify {
 public:
-	WASAPINotify();
+	/* The callback runs on a Windows thread when a device becomes active. */
+	explicit WASAPINotify(WASAPINotifyDeviceActiveCallback device_active);
 	~WASAPINotify();
 
 	void AddDefaultDeviceChangedCallback(void *handle, WASAPINotifyDefaultDeviceChangedCallback cb);

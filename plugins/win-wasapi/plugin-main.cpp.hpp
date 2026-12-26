@@ -34,6 +34,41 @@ static void default_device_changed_callback(EDataFlow flow, ERole, LPCWSTR)
 	obs_queue_task(OBS_TASK_UI, task, nullptr, false);
 }
 
+static MonitoringDeviceWatch monitoring_device_watch;
+
+/* On the UI thread, which owns the monitoring device setting. */
+static void check_monitoring_device(void *)
+{
+	/* libobs may be gone by now: only ask it while the plugin is loaded. */
+	if (!notify) {
+		return;
+	}
+
+	const char *id = nullptr;
+	obs_get_audio_monitoring_device(nullptr, &id);
+
+	if (monitoring_device_watch.TakeMatch(id)) {
+		obs_reset_audio_monitoring();
+	}
+}
+
+/* On a Windows thread: only remember the device and queue the check. */
+static void device_active_callback(LPCWSTR wide_id)
+{
+	char *id = nullptr;
+	os_wcs_to_utf8_ptr(wide_id, 0, &id);
+	if (!id) {
+		return;
+	}
+
+	const bool queue = monitoring_device_watch.DeviceActive(id);
+	bfree(id);
+
+	if (queue) {
+		obs_queue_task(OBS_TASK_UI, check_monitoring_device, nullptr, false);
+	}
+}
+
 bool obs_module_load(void)
 {
 	/* MS says 20348, but process filtering seems to work earlier */
@@ -52,7 +87,7 @@ bool obs_module_load(void)
 		RegisterWASAPIProcessOutput();
 	}
 
-	notify = new WASAPINotify();
+	notify = new WASAPINotify(device_active_callback);
 	notify->AddDefaultDeviceChangedCallback(obs_current_module(), default_device_changed_callback);
 
 	return true;
@@ -60,6 +95,7 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+	monitoring_device_watch.Stop();
 	if (notify) {
 		delete notify;
 		notify = nullptr;
