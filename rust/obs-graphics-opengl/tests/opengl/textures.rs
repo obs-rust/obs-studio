@@ -7,10 +7,11 @@ use core::ptr;
 
 use obs_c_oracle::gl_textures::{CHECKED, GlTextures, RELEASE};
 
-use super::gl_port::gl::glad::GLAD_GL_EXT_texture_filter_anisotropic;
 use super::gl_port::samplers::gs_sampler_info;
 use super::gl_port_textures::PORT;
-use super::recorder::{Failure, Recording, TOO_MANY_ERRORS, assert_same, note, record};
+use super::recorder::{
+    Failure, Recording, TOO_MANY_ERRORS, assert_same, note, record, set_anisotropy,
+};
 
 const GS_A8: c_int = 1;
 pub const GS_RGBA: c_int = 3;
@@ -468,11 +469,8 @@ fn staging_surfaces_make_the_same_calls() {
 #[test]
 fn samplers_make_the_same_calls() {
     let mut runs = 0;
-    for extension in [0, 1] {
-        // Loads the fake GL.
-        record(false, None, || {});
-        // SAFETY: no other test makes a sampler with the fake GL.
-        unsafe { GLAD_GL_EXT_texture_filter_anisotropic = extension };
+    for extension in [false, true] {
+        let _anisotropy = set_anisotropy(extension);
         for filter in -1..=9 {
             for address in -1..=5 {
                 for max_anisotropy in [c_int::MIN, 0, 1, 8, 16, 17] {

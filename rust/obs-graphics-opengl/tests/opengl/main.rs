@@ -5,18 +5,22 @@
 //! linking the crate: `obs-graphics` and the C oracle define some of the same
 //! symbols (`gs_texture_destroy`, `gs_shader_set_texture`, ...).
 
+mod alloc_count;
 mod buffers;
 mod c_source;
 mod effects;
 mod gl_port;
+mod gl_port_shaders;
 mod gl_port_textures;
 mod glsl;
 #[cfg(not(target_os = "macos"))]
 mod identity;
 #[cfg(target_os = "linux")]
 mod mesa;
+mod parser_functions;
 mod recorder;
 mod shader_parser;
+mod shaders;
 mod surface;
 mod textures;
 mod winsys;
