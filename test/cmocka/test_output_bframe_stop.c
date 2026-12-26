@@ -13,8 +13,10 @@
  * The test builds flv-output.c into the binary, feeds it an H.264 stream
  * with two B-frames between P-frames, stops it, and reads back the
  * presentation times of the video tags it wrote: they must have no gap.
- * Further cases check the shared stop rule (shared/output-stop) on its own.
- * No libobs start-up. */
+ * Further cases check the shared stop rule (shared/output-stop) on its own,
+ * and that writing the H.264 header of track 0 frees the header it builds
+ * (#8039). No libobs start-up: the header case sends the output's encoder
+ * queries to the stubs below. */
 
 #include <stdarg.h>
 #include <stddef.h>
@@ -24,6 +26,32 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "plugins/obs-outputs/build/obs-outputs.pch.h"
+
+/* The H.264 encoder of track 0, for write_video_header(). */
+static const uint8_t avc_extra[] = {
+	0, 0, 0, 1, 0x67, 0x64, 0x00, 0x1f, 0xac, 0xd9, 0x40, 0x50, /* SPS */
+	0, 0, 0, 1, 0x68, 0xeb, 0xe3, 0xcb,                         /* PPS */
+};
+static int stub_encoder;
+
+static obs_encoder_t *stub_output_video(const obs_output_t *output, size_t idx)
+{
+	(void)output;
+	return idx == 0 ? (obs_encoder_t *)&stub_encoder : NULL;
+}
+
+static bool stub_extra_data(const obs_encoder_t *enc, uint8_t **data, size_t *size)
+{
+	(void)enc;
+	*data = (uint8_t *)(uintptr_t)avc_extra;
+	*size = sizeof(avc_extra);
+	return true;
+}
+
+#define obs_output_get_video_encoder2 stub_output_video
+#define obs_encoder_get_extra_data stub_extra_data
 
 #include "flv-output.c.h"
 
@@ -310,6 +338,33 @@ static void rule_reset_forgets_written_frames(void **state)
 	assert_int_equal(output_stop_check(&stop, &v, 1000), OUTPUT_STOP_END);
 }
 
+/* write_video_header() builds the H.264 header of track 0 with
+ * obs_parse_avc_header(), which allocates it, and write_packet() does not
+ * free it: every FLV recording leaked it once (#8039). */
+static void track0_h264_header_is_freed(void **state)
+{
+	(void)state;
+	const char *path = "test_output_bframe_stop_header.flv";
+
+	struct flv_output *stream = flv_output_create(NULL, NULL);
+	stream->file = fopen(path, "w+b");
+	assert_non_null(stream->file);
+	stream->video_codec[0] = CODEC_H264;
+
+	for (int i = 0; i < 3; i++) {
+		const long before = bnum_allocs();
+		assert_true(write_video_header(stream, 0));
+		assert_int_equal(bnum_allocs(), before);
+	}
+
+	/* the tag holds the AVC decoder configuration record */
+	assert_true(ftell(stream->file) > 0);
+	fclose(stream->file);
+	stream->file = NULL;
+	flv_output_destroy(stream);
+	remove(path);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -320,6 +375,7 @@ int main(void)
 		cmocka_unit_test(rule_follows_each_video_track),
 		cmocka_unit_test(rule_forced_stop_ends_at_once),
 		cmocka_unit_test(rule_reset_forgets_written_frames),
+		cmocka_unit_test(track0_h264_header_is_freed),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }
