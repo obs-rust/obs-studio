@@ -79,8 +79,8 @@ int obs_mux_output_add_video(struct AVFormatContext *output, const struct obs_mu
 			     const uint8_t *extradata, int extradata_size);
 int obs_mux_output_add_audio(struct AVFormatContext *output, const struct obs_mux_audio *audio,
 			     const uint8_t *extradata, int extradata_size);
-bool obs_mux_output_set_writer(struct AVFormatContext *output, void *opaque, obs_mux_write_t write,
-			       obs_mux_seek_t seek, obs_mux_sync_t sync);
+bool obs_mux_output_set_writer(struct AVFormatContext *output, void *opaque, obs_mux_write_t write, obs_mux_seek_t seek,
+			       obs_mux_sync_t sync);
 int obs_mux_output_open_network(struct AVFormatContext *output, const char *url);
 /* Takes and frees `settings`, which may be NULL. */
 int obs_mux_output_write_header(struct AVFormatContext *output, struct AVDictionary *settings);
