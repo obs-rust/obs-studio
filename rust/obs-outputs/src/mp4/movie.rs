@@ -221,8 +221,8 @@ fn media_header(w: &mut Writer, movie: &Movie, track: &Track) {
             w.u64(movie.creation_time);
             w.u64(movie.creation_time);
             w.u32(track.timescale);
-            // As in the C, which cuts the duration (#7875).
-            w.u64((duration as u32).into());
+            // The C writes only the low 32 bits (#7875).
+            w.u64(duration);
         } else {
             let created = movie.creation_time as u32;
             w.u32s(&[created, created, track.timescale, duration as u32]);
