@@ -326,11 +326,13 @@ impl Slow {
         self.done.store(false, SeqCst);
         let done = Arc::clone(&self.done);
         let threads = Arc::clone(&self.threads);
-        assert!(self.threads.start().unwrap().spawn(move || {
+        let work = move || {
             thread::sleep(Duration::from_millis(100));
             done.store(true, SeqCst);
             threads.finish();
-        }));
+        };
+        let start = self.threads.start().unwrap();
+        assert!(start.spawn(|thread| thread.spawn(work)));
         assert!(self.joinable.0.load(SeqCst));
         self.checked_after_the_end = None;
     }

@@ -29,12 +29,15 @@
 //! of (#7919), and [`Answers`] has each stop answered with one "stop" (#7927).
 
 use std::cell::{Cell, RefCell};
+use std::io;
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle, ThreadId};
 
 use obs_util::ffi::tsan;
 use obs_util::platform::{CLong, CLongAtomic};
+
+use crate::output_end_data_capture::EndThreadStart;
 
 /// The stack of an output's threads: glibc's default for `pthread_create()`,
 /// and at least the default of every other host. They run plugin code.
@@ -188,14 +191,6 @@ impl<M: EndMirror + 'static> EndThreads<M> {
         .then(|| EndStart(Arc::clone(self)))
     }
 
-    /// An end began on the calling thread, which calls [`Self::finish`].
-    pub fn work_here(&self) {
-        self.with_table(|table| {
-            table.working += 1;
-            self.copy(table);
-        });
-    }
-
     /// For a destroy, after its stop and before [`Self::wait_published`]: no
     /// thread starts any more. One that was about to start still does.
     pub fn close(&self) {
@@ -238,6 +233,31 @@ impl<M: EndMirror> EndThreads<M> {
         self.with_table(|table| table.working != 0)
     }
 
+    /// The end of a running capture: on the thread of `create`, as in
+    /// [`EndStart::spawn`], or without one on the calling thread, which then
+    /// does the work and calls [`Self::finish`]. `start` is None after
+    /// [`Self::close`].
+    pub fn start_end(
+        &self,
+        start: Option<EndStart<M>>,
+        create: impl FnOnce(thread::Builder) -> io::Result<JoinHandle<()>>,
+    ) -> EndThreadStart {
+        let here = match start {
+            Some(start) => {
+                if start.spawn(create) {
+                    return EndThreadStart::Started;
+                }
+                EndThreadStart::Failed
+            }
+            None => EndThreadStart::Refused,
+        };
+        self.with_table(|table| {
+            table.working += 1;
+            self.copy(table);
+        });
+        here
+    }
+
     /// The last step of an end. Its thread is joinable by now, and does not
     /// take the lock again.
     pub fn finish(&self) {
@@ -273,16 +293,16 @@ impl<M: EndMirror> EndThreads<M> {
 pub struct EndStart<M: EndMirror>(Arc<EndThreads<M>>);
 
 impl<M: EndMirror> EndStart<M> {
-    /// Runs `work`, which ends with [`EndThreads::finish`], on a thread. False
-    /// when none could be created. The end counts as working from before the
-    /// thread exists, which also ends the claim.
-    pub fn spawn(self, work: impl FnOnce() + Send + 'static) -> bool {
+    /// Spawns the thread that `create` makes of the builder. Its work ends with
+    /// [`EndThreads::finish`]. False when none could be created. The end counts
+    /// as working from before the thread exists, which also ends the claim.
+    pub fn spawn(self, create: impl FnOnce(thread::Builder) -> io::Result<JoinHandle<()>>) -> bool {
         let threads = &self.0;
         threads.with_table(|table| {
             table.shutdown_claimed = false;
             table.working += 1;
             threads.copy(table);
-            let spawned = thread::Builder::new().stack_size(STACK_BYTES).spawn(work);
+            let spawned = create(thread::Builder::new().stack_size(STACK_BYTES));
             let started = spawned.is_ok();
             match spawned {
                 Ok(thread) => table.threads.push(thread),

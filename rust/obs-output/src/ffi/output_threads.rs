@@ -266,29 +266,27 @@ impl EndCaptureThreads for Owned {
         if let Some(start) = self.0.take() {
             // Without a thread the encoders stay initialized, as in the C.
             // SAFETY: see `OnThread`.
-            start.spawn(move || unsafe { run_shutdown_thread(ended.output()) });
+            start.spawn(|thread| {
+                thread.spawn(move || unsafe { run_shutdown_thread(ended.output()) })
+            });
         }
     }
     unsafe fn start_end(&mut self, output: *mut c_void) -> EndThreadStart {
-        let start = match self.0.take() {
-            Some(start) => {
-                // The thread, or run_end() without one, takes this over.
-                // SAFETY: see the impl.
-                unsafe { announce_end_thread(output) };
-                let ended = OnThread(output);
-                // SAFETY: see `OnThread`.
-                if start.spawn(move || unsafe { run_end_thread(ended.output()) }) {
-                    return EndThreadStart::Started;
-                }
-                EndThreadStart::Failed
-            }
-            None => EndThreadStart::Refused,
-        };
         // SAFETY: see the impl.
-        if let Some(threads) = unsafe { end_threads(output) } {
-            threads.work_here();
+        let Some(threads) = (unsafe { end_threads(output) }) else {
+            return EndThreadStart::Refused;
+        };
+        let start = self.0.take();
+        if start.is_some() {
+            // The thread, or run_end() without one, takes this over.
+            // SAFETY: see the impl.
+            unsafe { announce_end_thread(output) };
         }
-        start
+        let ended = OnThread(output);
+        threads.start_end(start, |thread| {
+            // SAFETY: see `OnThread`.
+            thread.spawn(move || unsafe { run_end_thread(ended.output()) })
+        })
     }
     unsafe fn run_end(&mut self, output: *mut c_void) {
         // SAFETY: see the impl.
