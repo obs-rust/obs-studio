@@ -102,6 +102,9 @@ pub trait Output {
     /// `os_atomic_set_bool(&output->data_active, false)`. True for the one
     /// caller that cleared it (#7903).
     fn clear_data_active(&mut self) -> bool;
+    /// No C counterpart: true for the caller that cleared `data_active` when
+    /// the output's destroy joins no thread any more (#7705).
+    fn end_thread_refused(&mut self) -> bool;
     /// `log_frame_info(output)`.
     fn log_frame_info(&mut self);
     /// `pthread_create()` of `end_data_capture_thread`.

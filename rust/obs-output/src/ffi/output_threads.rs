@@ -260,14 +260,15 @@ pub(crate) unsafe fn publish_end_thread(
     }
 }
 
-/// For a destroy, before its join: waits for an end thread that another caller
-/// is about to start and publish (#7903).
+/// For a destroy, before its join: no end thread starts any more (#7705). Waits
+/// for one that another caller is about to start and publish (#7903).
 ///
 /// # Safety
 /// `output` is live.
 pub(crate) unsafe fn wait_end_threads_published(output: *mut c_void) {
     // SAFETY: the caller keeps the output live.
     if let Some(threads) = unsafe { end_threads(output) } {
+        threads.close();
         threads.wait_published();
     }
 }

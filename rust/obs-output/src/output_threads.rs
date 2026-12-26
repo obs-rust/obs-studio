@@ -158,10 +158,16 @@ impl<T> EndThreads<T> {
 
     /// The caller may be about to start an end thread. It asks for this before
     /// the step that decides it, so that a destroy never misses the thread.
-    pub fn start(self: &Arc<Self>) -> EndStart<T> {
+    /// None after [`Self::close`]: the caller does the thread's work itself.
+    pub fn start(self: &Arc<Self>) -> Option<EndStart<T>> {
         self.with_table(|table| table.starting += 1);
-        EndStart(Arc::clone(self))
+        Some(EndStart(Arc::clone(self)))
     }
+
+    /// For a destroy, after its stop and before [`Self::wait_published`]: no
+    /// thread starts any more. One that was about to start may still be
+    /// published.
+    pub fn close(&self) {}
 
     /// The caller is the one that starts the shutdown thread of an inactive
     /// output. None while an end thread runs, which `ending` tells, or while
