@@ -6,7 +6,9 @@
 //! that thread itself and from an older one; a finished thread is joined by a
 //! stop, by the reaper or by the destroy, once; the destroy waits for all.
 //! The mirror records what the C fields would hold.
-use obs_output::output_threads::{HandOver, Mirror, Reconnects, StopWord, Users, inside_any};
+use obs_output::output_threads::{
+    Answers, HandOver, Mirror, Reconnect, Reconnects, StopWord, Users, inside_any,
+};
 use obs_output::output_threads::{STOP_FORCED_PENDING, STOP_RUNNING};
 use obs_util::platform::CLongAtomic;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
@@ -508,4 +510,248 @@ fn a_thread_knows_whether_it_is_inside_an_output() {
     assert!(!thread::spawn(inside_any).join().unwrap());
     drop(call);
     assert!(!inside_any());
+}
+
+/// Who sent the "stop" of a stop (#7927), in every order the three can come in.
+#[test]
+fn a_stop_is_answered_once_in_every_order() {
+    // The capture ended before the stop looked: the stop answers.
+    let answers = Answers::default();
+    answers.ask(false);
+    assert!(answers.settle(true, || false));
+    assert!(!answers.take_owed());
+    assert!(!answers.by_plugin());
+
+    // It still ends: the end thread answers, and a late plugin does not.
+    let answers = Answers::default();
+    answers.ask(false);
+    assert!(!answers.settle(true, || true));
+    assert!(answers.take_owed());
+    assert!(!answers.take_owed());
+    assert!(!answers.by_plugin());
+
+    // The plugin comes before the end thread.
+    let answers = Answers::default();
+    answers.ask(false);
+    assert!(!answers.settle(true, || true));
+    assert!(answers.by_plugin());
+    assert!(!answers.take_owed());
+
+    // The plugin answers inside its stop.
+    let answers = Answers::default();
+    answers.ask(false);
+    assert!(answers.by_plugin());
+    assert!(!answers.settle(true, || panic!("nothing to look at")));
+    assert!(!answers.take_owed());
+}
+
+#[test]
+fn an_end_without_a_stop_is_the_plugin_s() {
+    let answers = Answers::default();
+    assert!(!answers.take_owed());
+    assert!(answers.by_plugin());
+    assert!(answers.by_plugin());
+}
+
+#[test]
+fn a_stop_in_progress_keeps_its_answer_and_a_start_forgets_it() {
+    let answers = Answers::default();
+    answers.ask(false);
+    assert!(answers.settle(true, || false));
+    answers.ask(true);
+    assert!(!answers.settle(true, || false));
+    assert!(!answers.by_plugin());
+    // Another stop after that one ended.
+    answers.ask(false);
+    assert!(answers.settle(true, || false));
+    answers.started();
+    assert!(answers.by_plugin());
+}
+
+/// The stop and the end thread race on `active`: one of them answers.
+#[test]
+fn a_racing_stop_and_end_thread_answer_once() {
+    for _ in 0..2000 {
+        let answers = Arc::new(Answers::default());
+        let active = Arc::new(AtomicBool::new(true));
+        answers.ask(false);
+        let end = {
+            let (answers, active) = (Arc::clone(&answers), Arc::clone(&active));
+            thread::spawn(move || {
+                active.store(false, SeqCst);
+                answers.take_owed()
+            })
+        };
+        let stop = answers.settle(true, || active.load(SeqCst));
+        assert_ne!(stop, end.join().unwrap());
+    }
+}
+
+#[test]
+fn a_table_knows_its_own_attempt() {
+    let (table, _) = threads();
+    let (other, _) = threads();
+    assert!(!table.on_attempt());
+    let (tx, rx) = channel();
+    let (mine, its) = (Arc::clone(&table), Arc::clone(&other));
+    assert!(table.start(
+        move || tx.send((mine.on_attempt(), its.on_attempt())).unwrap(),
+        no_reaper
+    ));
+    assert_eq!(rx.recv_timeout(LONG), Ok((true, false)));
+    table.wait_all();
+}
+
+/// #7880: the reconnect begins only when no stop came, and otherwise the "stop"
+/// comes once, from whoever is last.
+#[test]
+fn a_reconnect_after_a_stop_is_refused() {
+    let never = || panic!("began after a stop");
+    let refused = |finish| Reconnect::Refused { finish };
+
+    let answers = Answers::default();
+    let mut begun = false;
+    let looked = answers.reconnect(|| begun = true, || panic!("nothing to look at"));
+    assert_eq!(looked, Reconnect::Begun);
+    assert!(begun);
+
+    // The stop still runs: it finishes, although it saw no reconnect.
+    let answers = Answers::default();
+    answers.ask(false);
+    assert_eq!(answers.reconnect(never, || false), refused(false));
+    assert!(answers.settle(false, || false));
+    assert!(!answers.by_plugin());
+
+    // It returned, and the capture has ended, or still ends.
+    let answers = Answers::default();
+    answers.ask(false);
+    assert!(!answers.settle(false, || true));
+    assert!(!answers.take_owed());
+    assert_eq!(answers.reconnect(never, || false), refused(true));
+    let answers = Answers::default();
+    answers.ask(false);
+    assert!(!answers.settle(false, || true));
+    assert_eq!(answers.reconnect(never, || true), refused(false));
+    assert!(answers.take_owed());
+
+    // The plugin answered it.
+    let answers = Answers::default();
+    answers.ask(false);
+    assert!(answers.by_plugin());
+    assert!(!answers.settle(false, || false));
+    assert_eq!(answers.reconnect(never, || false), refused(false));
+
+    // The next start may reconnect again.
+    answers.started();
+    assert_eq!(answers.reconnect(|| (), || false), Reconnect::Begun);
+}
+
+/// The reconnect races with a whole stop: the output is reconnecting for the
+/// stop to see, or one "stop" is sent.
+#[test]
+fn a_racing_reconnect_and_stop_miss_nothing() {
+    for _ in 0..2000 {
+        let answers = Arc::new(Answers::default());
+        let reconnecting = Arc::new(AtomicBool::new(false));
+        let drop = {
+            let (answers, reconnecting) = (Arc::clone(&answers), Arc::clone(&reconnecting));
+            thread::spawn(move || answers.reconnect(|| reconnecting.store(true, SeqCst), || false))
+        };
+        answers.ask(false);
+        let seen = reconnecting.load(SeqCst);
+        let by_stop = answers.settle(seen, || false);
+        match drop.join().unwrap() {
+            Reconnect::Begun => assert!(seen && by_stop),
+            Reconnect::Refused { finish } => assert!(!seen && (by_stop != finish)),
+        }
+    }
+}
+
+/// A start needs only the stopping event, so it can come while the plugin is
+/// still inside its stop. The plugin answered: the stop sends nothing more, and
+/// the new start owes and inherits nothing.
+#[test]
+fn a_start_during_an_answered_stop_gets_no_stop() {
+    for active in [false, true] {
+        let answers = Answers::default();
+        answers.ask(false);
+        assert!(answers.by_plugin());
+        answers.started();
+        assert!(!answers.settle(true, || active));
+        assert!(!answers.take_owed());
+        assert!(answers.by_plugin());
+        assert_eq!(answers.reconnect(|| (), || false), Reconnect::Begun);
+    }
+}
+
+/// The end thread signalled the event and nobody answered: the stop still gets
+/// its "stop", and leaves it to no thread of the new capture.
+#[test]
+fn a_start_during_an_unanswered_stop_leaves_it_its_stop() {
+    for active in [false, true] {
+        let answers = Answers::default();
+        answers.ask(false);
+        answers.started();
+        assert!(answers.settle(true, || active));
+        assert!(!answers.take_owed());
+        assert!(answers.by_plugin());
+        assert_eq!(answers.reconnect(|| (), || false), Reconnect::Begun);
+    }
+}
+
+/// Until the stop settles, its own thread speaks for it and every other one for
+/// the capture that was started since.
+#[test]
+fn a_running_stop_and_a_new_start_keep_apart() {
+    let elsewhere = |answers: &Arc<Answers>, call: fn(&Answers) -> bool| {
+        let answers = Arc::clone(answers);
+        thread::spawn(move || call(&answers)).join().unwrap()
+    };
+    let begins = |answers: &Answers| {
+        answers.reconnect(|| (), || panic!("asked for the new capture")) == Reconnect::Begun
+    };
+
+    // The new capture ends on another thread, and that is not the old answer.
+    let answers = Arc::new(Answers::default());
+    answers.ask(false);
+    assert!(elsewhere(&answers, |a| {
+        a.started();
+        a.by_plugin()
+    }));
+    assert!(elsewhere(&answers, begins));
+    // The plugin's late answer inside its stop is.
+    assert!(answers.by_plugin());
+    assert!(!answers.settle(true, || panic!("asked for the new capture")));
+
+    // The plugin drops the connection inside its stop.
+    let answers = Arc::new(Answers::default());
+    answers.ask(false);
+    elsewhere(&answers, |a| {
+        a.started();
+        true
+    });
+    assert!(!begins(&answers));
+    assert!(answers.settle(false, || panic!("asked for the new capture")));
+    assert!(begins(&answers));
+
+    // A handler of the stop starts the output, on the stop's thread.
+    let answers = Arc::new(Answers::default());
+    answers.ask(false);
+    assert!(answers.by_plugin());
+    answers.started();
+    assert!(begins(&answers));
+    assert!(!answers.settle(true, || panic!("asked for the new capture")));
+}
+
+/// A start that came before the stop reset the event is stopped as well: one
+/// "stop" for both, from the end thread while the capture ends.
+#[test]
+fn a_start_before_the_event_is_reset_is_stopped_too() {
+    let answers = Answers::default();
+    answers.ask(false);
+    answers.started();
+    answers.resets_event();
+    assert!(!answers.settle(true, || true));
+    assert!(answers.take_owed());
+    assert!(!answers.by_plugin());
 }

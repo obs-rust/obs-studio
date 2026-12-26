@@ -50,6 +50,8 @@ struct Model {
     lagged: u32,
     refs: i64,
     tracks: [Option<Track>; MAX_OUTPUT_VIDEO_ENCODERS],
+    /// The stop before the start is over (#7927).
+    forgot: bool,
     calls: Vec<Call>,
 }
 
@@ -66,6 +68,7 @@ impl Model {
             lagged: 1,
             refs: 0,
             tracks: [None; MAX_OUTPUT_VIDEO_ENCODERS],
+            forgot: false,
             calls: Vec::new(),
         }
     }
@@ -85,6 +88,14 @@ impl Model {
 impl Output for Model {
     fn wait_stopping(&mut self) {
         self.calls.push(Call::WaitStopping);
+    }
+    fn forget_stop(&mut self) {
+        assert_eq!(
+            self.calls,
+            [Call::WaitStopping],
+            "forgot a stop that has not ended"
+        );
+        self.forgot = true;
     }
     fn clear_stop_code(&mut self) {
         self.calls.push(Call::ClearStopCode);
@@ -300,4 +311,13 @@ fn full_start_order() {
         }
     }
     assert_eq!(output.calls, expected);
+}
+
+/// #7927: a start is not answered with the stop before it, which it forgets
+/// once that stop ended.
+#[test]
+fn a_start_forgets_the_stop_before_it() {
+    let mut o = Model::new();
+    actual_start(&mut o);
+    assert!(o.forgot);
 }

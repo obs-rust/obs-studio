@@ -66,6 +66,8 @@ struct Model {
     active: bool,
     end_thread_active: bool,
     ops: Vec<Op>,
+    /// The steps before each `finish_owed_stop()`.
+    finished_after: Vec<Vec<Op>>,
     flag_reads: usize,
     delay_reads: usize,
 }
@@ -80,6 +82,7 @@ impl Model {
             active: true,
             end_thread_active: true,
             ops: Vec::new(),
+            finished_after: Vec::new(),
             flag_reads: 0,
             delay_reads: 0,
         }
@@ -159,6 +162,9 @@ impl EndCaptureThreadsFields for Model {
         self.ops.push(Op::SignalDeactivate {
             active: self.active,
         });
+    }
+    fn finish_owed_stop(&mut self) {
+        self.finished_after.push(self.ops.clone());
     }
     fn signal_stopping(&mut self) {
         self.assert_thread_alive();
@@ -427,4 +433,19 @@ proptest! {
         prop_assert_eq!(m.ops, want);
         prop_assert_eq!(m.end_thread_active, !thread);
     }
+}
+
+/// #7927: a stop that waits for this end is finished once the output is
+/// inactive, and before the stopping event lets a start go on.
+#[test]
+fn an_owed_stop_is_finished_between_deactivate_and_the_event() {
+    let m = end(VIDEO | AUDIO | ENCODED, 0);
+    let [before] = &m.finished_after[..] else {
+        panic!("finished {} times", m.finished_after.len());
+    };
+    assert_eq!(before.last(), Some(&Op::SignalDeactivate { active: false }));
+    assert_eq!(
+        m.ops.get(before.len()),
+        Some(&Op::SignalStopping { active: false })
+    );
 }

@@ -78,6 +78,8 @@ struct Model {
     restart_on_stop: Option<i32>,
     /// Another caller cleared `data_active` right before this one does.
     ended_by_another: bool,
+    /// libobs sent the "stop" of this stop (#7927).
+    answered: bool,
     calls: Vec<Call>,
 }
 
@@ -102,6 +104,7 @@ impl Model {
             restart_on_thread: None,
             restart_on_stop: None,
             ended_by_another: false,
+            answered: false,
             calls: Vec::new(),
         }
     }
@@ -164,6 +167,9 @@ impl Output for Model {
     fn claim_shutdown(&mut self) -> bool {
         self.calls.push(Call::DataCaptureEnding);
         !self.end_thread_active
+    }
+    fn claim_answer(&mut self) -> bool {
+        !self.answered
     }
     fn stop_params(&mut self) -> i32 {
         self.calls.push(Call::StopParams(self.stop_code));
@@ -893,6 +899,9 @@ impl Output for Caller {
         output.meet();
         self.start.is_some()
     }
+    fn claim_answer(&mut self) -> bool {
+        true
+    }
     fn stop_params(&mut self) {}
     fn join_end_thread(&mut self) {
         self.output.join_published();
@@ -1061,4 +1070,25 @@ fn a_destroy_waits_for_a_thread_that_is_not_published() {
     go_on.send(()).unwrap();
     is_done.recv_timeout(LONG).unwrap();
     end.recv_timeout(LONG).unwrap();
+}
+
+/// #7927: once libobs answered the stop, a plugin's end sends no "stop" and
+/// leaves the stop code and the stopping event to the one who answered. The
+/// encoders that never started are still shut down.
+#[test]
+fn an_answered_stop_is_not_signalled_again() {
+    let mut m = Model::new();
+    m.answered = true;
+    m.stop_code = ERROR;
+    end_data_capture(&mut m, true);
+    assert!(m.signals().is_empty());
+    assert!(!m.stopping_set);
+    assert_eq!(m.stop_code, ERROR);
+    assert!(m.calls.contains(&Call::CreateShutdownThread));
+
+    // A capture that ran always sends its own.
+    let mut m = Model::capturing();
+    m.answered = true;
+    end_data_capture(&mut m, true);
+    assert_eq!(m.signals(), [OBS_OUTPUT_SUCCESS]);
 }

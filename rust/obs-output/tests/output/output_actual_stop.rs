@@ -96,6 +96,14 @@ struct Model {
     tracks: [Option<Track>; MAX_OUTPUT_VIDEO_ENCODERS],
     keyframe_groups: usize,
     stop_signals: Vec<i32>,
+    /// The plugin, or the end-capture thread, answers this stop (#7927).
+    answered: bool,
+    /// What `ask()` and `settle()` were given.
+    asked: Vec<bool>,
+    settled: Vec<(bool, bool)>,
+    settles: usize,
+    /// A reconnect was given up while this stop ran (#7880).
+    dropped: bool,
     calls: Vec<Call>,
     /// `stop_running`: a stop holds the output.
     stop_running: bool,
@@ -154,6 +162,11 @@ impl Model {
             tracks: [None; MAX_OUTPUT_VIDEO_ENCODERS],
             keyframe_groups: 0,
             stop_signals: Vec::new(),
+            answered: false,
+            asked: Vec::new(),
+            settled: Vec::new(),
+            settles: 0,
+            dropped: false,
             calls: Vec::new(),
             stop_running: false,
             forced_pending: false,
@@ -322,6 +335,21 @@ impl Output for Model {
     /// The model's `obs_output_end_data_capture()`: an output that is not
     /// active, or whose data is not, sends "stop", resets the code and sets
     /// the stopping event; an active one only ends its data.
+    fn ask(&mut self, in_progress: bool) {
+        self.asked.push(in_progress);
+    }
+    fn settle(&mut self, was_reconnecting: bool, ending: bool, stopping: bool) -> bool {
+        self.settles += 1;
+        if self.dropped {
+            return true;
+        }
+        if !was_reconnecting {
+            return false;
+        }
+        self.settled.push((ending, stopping));
+        // The plugin that signalled the event answered.
+        !ending && !self.answered && !self.plugin_signals_stopping
+    }
     fn end_data_capture(&mut self) {
         self.calls.push(Call::EndDataCapture);
         self.starting = false;
@@ -1175,4 +1203,70 @@ fn shutdown_stop_waits_for_the_reconnect_thread_before_the_reset() {
     let at = |c: &Call| o.calls.iter().position(|x| x == c).unwrap();
     assert!(at(&Call::WaitReconnectThread) < at(&Call::ResetStopping));
     assert!(!o.stopping);
+}
+
+/// #7927: a stop that found the output waiting to reconnect is settled once,
+/// with what `active` was after the plugin's stop; any other stop is not.
+#[test]
+fn a_stop_of_a_reconnect_is_settled_once() {
+    let run = |reconnecting: bool, keeps_active: bool, answered: bool| {
+        let mut o = Model::new();
+        o.reconnecting = reconnecting;
+        o.active = true;
+        o.plugin_keeps_active = keeps_active;
+        o.answered = answered;
+        actual_stop(&mut o, false, 1);
+        assert_eq!(o.asked, [false]);
+        (o.settled, o.stop_signals)
+    };
+    assert_eq!(
+        run(true, false, false),
+        (vec![(false, true)], vec![SUCCESS])
+    );
+    assert_eq!(run(true, true, false), (vec![(true, true)], vec![]));
+    assert_eq!(run(true, false, true), (vec![(false, true)], vec![]));
+    assert_eq!(run(false, true, false), (vec![], vec![]));
+}
+
+/// #7927: the end thread that finished after the stop reset the event, and
+/// before it looked, signalled the event and answered nothing.
+#[test]
+fn a_stop_is_settled_although_the_event_is_signalled() {
+    let mut o = Model::new();
+    o.reconnecting = true;
+    o.active = true;
+    o.plugin_keeps_active = true;
+    o.plugin_signals_stopping = true;
+    actual_stop(&mut o, false, 1);
+    assert_eq!(o.settled, [(true, false)]);
+}
+
+/// #7927: a stop beside one that has not ended says so.
+#[test]
+fn a_stop_beside_a_running_one_asks_for_the_same_answer() {
+    let mut o = Model::new();
+    o.active = true;
+    o.stopping = true;
+    o.reconnecting = true;
+    actual_stop(&mut o, true, 1);
+    assert_eq!(o.asked, [true]);
+}
+
+/// #7880: every stop that asks settles, once, whether or not it calls the
+/// plugin, and finishes a reconnect that was given up while it ran.
+#[test]
+fn every_stop_settles_once() {
+    for bits in 0..16 {
+        let [data, reconnecting, force, dropped] = [1, 2, 4, 8].map(|bit| bits & bit != 0);
+        let mut o = Model::new();
+        o.active = true;
+        o.data = data;
+        o.reconnecting = reconnecting;
+        o.dropped = dropped;
+        actual_stop(&mut o, force, 1);
+        assert_eq!((o.asked.len(), o.settles), (1, 1));
+        if dropped {
+            assert_eq!(o.stop_signals, [SUCCESS]);
+        }
+    }
 }

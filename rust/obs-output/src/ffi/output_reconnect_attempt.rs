@@ -7,6 +7,7 @@
 //! `obs_output_reconnect_attempt()`, through that file's forwarder, which
 //! `obs_output_signal_stop()` calls. The order is the safe core's
 //! ([`crate::output_reconnect_attempt`]).
+use super::output_actual_stop::begin_reconnect;
 use super::output_threads::start_attempt;
 use crate::output_reconnect_attempt::{ReconnectAttemptFields, output_reconnect};
 use core::ffi::c_void;
@@ -92,9 +93,15 @@ impl<S: FnMut() -> bool> ReconnectAttemptFields for Live<S> {
         // SAFETY: see the impl.
         unsafe { obs_output_reconnect_attempt_end_data_capture(self.0) }
     }
-    fn reset_stop_event(&mut self) {
+    fn begin(&mut self) -> bool {
+        let output = self.0;
         // SAFETY: see the impl.
-        unsafe { obs_output_reconnect_attempt_reset_stop_event(self.0) }
+        let begin = || unsafe {
+            obs_output_reconnect_attempt_set_reconnecting(output, true);
+            obs_output_reconnect_attempt_reset_stop_event(output);
+        };
+        // SAFETY: see the impl.
+        unsafe { begin_reconnect(output, begin) }
     }
     fn start_thread(&mut self) -> bool {
         (self.1)()

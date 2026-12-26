@@ -17,6 +17,9 @@
 //! that call as the owner sets it. Intentional difference: after a failed
 //! create the owner clears `reconnect_thread_active` at once, the original
 //! after the warning ([`clear_at_once`]).
+//!
+//! Intentional difference (#7880): an output with a state that was told to stop
+//! is not reconnected. The outputs here have none, and go as in the C.
 use core::ffi::c_void;
 use obs_output::ffi::output_reconnect_attempt::attempt_with;
 use proptest::prelude::*;

@@ -4146,6 +4146,16 @@ area.
   first and the output is destroyed soon after, on the destroy queue. *All*,
   pending merge. Issue
   [#7919](https://github.com/obs-rust/obs-studio/issues/7919).
+- Stopping a stream or recording right after its connection dropped, while OBS
+  still ends the old connection's encoding, always reports the stop. Before,
+  outputs whose stop only sets a flag never did, and OBS stayed at "stopping".
+  A plugin that answers late no longer causes a second "stop" signal. *All*,
+  pending merge. Issue
+  [#7927](https://github.com/obs-rust/obs-studio/issues/7927).
+- Stopping a stream at the very moment its connection drops now stops it.
+  Before, OBS could reconnect a few seconds later and go on streaming after
+  the stop. *All*, pending merge. Issue
+  [#7880](https://github.com/obs-rust/obs-studio/issues/7880).
 
 ### Security hardening
 

@@ -120,6 +120,10 @@ impl Output for Live {
             None => !ending(),
         }
     }
+    fn claim_answer(&mut self) -> bool {
+        // SAFETY: as in clear_starting().
+        unsafe { output_threads::answers(self.output) }.is_none_or(|a| a.by_plugin())
+    }
     fn stop_params(&mut self) -> Calldata {
         let mut params = Calldata::zeroed();
         // SAFETY: as in clear_starting(); the adapter initializes the
