@@ -102,6 +102,7 @@ fn canonical_qt_core_filename_run_unchanged() {
         ("HAVE_QT_CORE_TEST_OWNER".into(), true),
         ("HAVE_CRASH_LOG_TEST_OWNER".into(), true),
         ("HAVE_OBS_OPENGL".into(), true),
+        ("HAVE_LIBOBS_RUST_STATIC".into(), false),
     ]);
     let mut graph = expected();
     for target in graph.targets.values_mut() {
