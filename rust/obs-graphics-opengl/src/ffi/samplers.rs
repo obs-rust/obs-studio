@@ -8,6 +8,7 @@ use std::ffi::{c_int, c_uint};
 use super::device::Device;
 use super::gl::{self, Gl, SamplerName};
 use super::host::{self, LOG_DEBUG};
+use super::shaders;
 
 /// `struct gs_sampler_info`
 #[repr(C)]
@@ -218,11 +219,9 @@ pub unsafe fn samplerstate_destroy(sampler: *mut SamplerState) {
     if !sampler.is_null() {
         // SAFETY: a live handle from `samplerstate_create`, whose device is
         // live too.
-        let state = unsafe {
-            let state = Box::from_raw(sampler);
-            (*state.device).units.forget_sampler(sampler, &state);
-            state
-        };
-        drop(state);
+        unsafe {
+            shaders::forget_sampler((*sampler).device, sampler);
+            drop(Box::from_raw(sampler));
+        }
     }
 }
