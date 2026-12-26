@@ -821,7 +821,7 @@ fn main() {
     let to = draw.find("\tupdate_viewproj_matrix(device);").unwrap();
     oracle_incremental::write_if_changed(
         &extract_dir.join("opengl-draw-program.inc"),
-        draw[from..to].as_bytes(),
+        &draw.as_bytes()[from..to],
     )
     .expect("write draw extract");
     // The first of the two is the one for macOS.

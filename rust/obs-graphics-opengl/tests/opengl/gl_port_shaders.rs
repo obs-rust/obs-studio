@@ -7,7 +7,7 @@ use core::ptr;
 use obs_c_oracle::gl_shaders::GlShaders;
 
 use super::gl_port::device::{CopyMethod, Device};
-use super::gl_port::gl::Gl;
+use super::gl_port::gl::{Gl, VertexArray};
 use super::gl_port::params::{Param, gs_shader_param_info};
 use super::gl_port::samplers::Decode;
 use super::gl_port::shaders::Stage;
@@ -31,7 +31,7 @@ table! {
     device_new() -> *mut c_void = { let gl = Gl::current(); Box::into_raw(Box::new(Device::new(gl, false, CopyMethod::Arb))).cast() };
     device_free(a: *mut c_void) = drop(Box::from_raw(a.cast::<Device>()));
     set_raw_sampler(a: *mut c_void, b: *mut c_void) = (*a.cast::<Device>()).units.raw_sampler = b.cast();
-    draw(a: *mut c_void) -> bool = { let ready = shaders::use_program(a.cast(), |device, _| { device.gl.bind_vertex_array(0); }); if ready { shaders::update_params(a.cast()); } ready };
+    draw(a: *mut c_void) -> bool = { let ready = shaders::use_program(a.cast(), |device, _| { VertexArray::new(device.gl).bind(); }); if ready { shaders::update_params(a.cast()); } ready };
     texture_create(a: *mut c_void, b: u32, c: u32, d: c_int, e: u32, f: *const *const u8, g: u32) -> *mut c_void = textures::texture_create(a.cast(), Shape::Flat { width: b, height: c }, d, e, f, g).cast();
     texture_destroy(a: *mut c_void) = textures::texture_destroy(a.cast());
     cubetexture_create(a: *mut c_void, b: u32, c: c_int, d: u32, e: *const *const u8, f: u32) -> *mut c_void = textures::texture_create(a.cast(), Shape::Cube { size: b }, c, d, e, f).cast();
