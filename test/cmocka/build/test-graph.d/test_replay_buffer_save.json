@@ -1,9 +1,10 @@
 {
   "schema": 1,
   "targets": {
-    "test_replay_buffer_save_failed": {
+    "test_replay_buffer_save": {
       "sources": [
-        "test/cmocka/test_replay_buffer_save_failed.c",
+        "test/cmocka/test_replay_buffer_save.c",
+        "plugins/obs-ffmpeg/obs-ffmpeg-mux.c.h",
         "plugins/obs-ffmpeg/build/obs-ffmpeg.mux-host-posix+.h.c"
       ],
       "requires": "OS_LINUX",
@@ -22,8 +23,8 @@
     }
   },
   "tests": {
-    "test_replay_buffer_save_failed": {
-      "target": "test_replay_buffer_save_failed",
+    "test_replay_buffer_save": {
+      "target": "test_replay_buffer_save",
       "requires": "OS_LINUX",
       "timeout_seconds": 60
     }
