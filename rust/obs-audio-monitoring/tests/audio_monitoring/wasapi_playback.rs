@@ -878,6 +878,7 @@ fn a_failed_reopen_drops_the_stream_for_a_reconnect() {
             "get_mix_format",
             "initialize_stream",
             "finish_init",
+            "now_ns",
             "stop",
             "stop",
             "release_client",

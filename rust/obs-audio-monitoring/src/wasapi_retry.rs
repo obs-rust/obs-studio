@@ -30,21 +30,26 @@ impl Retry {
     /// The first wait, from `now_ns`.
     #[must_use]
     pub fn first(now_ns: u64) -> Self {
-        let _ = now_ns;
-        Self::NONE
+        Self::NONE.after_failure(now_ns)
     }
 
     /// The wait after one more failure at `now_ns`.
     #[must_use]
     pub fn after_failure(self, now_ns: u64) -> Self {
-        let _ = now_ns;
-        self
+        let wait_ns = if self.wait_ns == 0 {
+            FIRST_WAIT_NS
+        } else {
+            self.wait_ns.saturating_mul(2).min(LONGEST_WAIT_NS)
+        };
+        Self {
+            wait_ns,
+            at_ns: now_ns.saturating_add(wait_ns),
+        }
     }
 
     /// Whether `now_ns` is too early for the next try.
     #[must_use]
     pub fn too_early(self, now_ns: u64) -> bool {
-        let _ = now_ns;
-        false
+        self.wait_ns != 0 && now_ns < self.at_ns
     }
 }

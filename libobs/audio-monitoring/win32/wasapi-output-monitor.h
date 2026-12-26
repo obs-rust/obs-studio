@@ -16,6 +16,11 @@
  * (audio_monitor_create()) and copies it with bmemdup(), so the struct must
  * stay trivially copyable and the lock's copy must stay usable, as before. */
 
+/* The wait between two tries to open the device (#8000): one second, twice as
+ * long after each failure, up to 30 seconds. */
+#define AUDIO_MONITOR_FIRST_WAIT_NS 1000000000ULL
+#define AUDIO_MONITOR_LONGEST_WAIT_NS 30000000000ULL
+
 struct audio_monitor {
 	obs_source_t *source;
 	IAudioClient *client;
