@@ -120,7 +120,8 @@ pub trait Host {
     fn attr_tlength(&mut self, monitor: Self::Monitor) -> u32;
     /// `monitor->attr` grows to the queued size and is set on the stream.
     fn grow_buffer_attr(&mut self, monitor: Self::Monitor);
-    /// `pa_stream_set_buffer_attr(monitor->stream, &monitor->attr, NULL, NULL)`.
+    /// `pa_stream_set_buffer_attr(monitor->stream, &monitor->attr, NULL, NULL)`,
+    /// releasing the operation it returns (#7888).
     fn set_buffer_attr(&mut self, monitor: Self::Monitor);
     /// `monitor->bytes_per_frame`.
     fn bytes_per_frame(&mut self, monitor: Self::Monitor) -> u64;
@@ -246,7 +247,7 @@ pub trait Host {
     fn stream_is_corked(&mut self, monitor: Self::Monitor) -> i32;
     /// `pa_stream_get_state()` is `PA_STREAM_FAILED` or `PA_STREAM_TERMINATED`.
     fn stream_failed(&mut self, monitor: Self::Monitor) -> bool;
-    /// `pa_stream_cork()`.
+    /// `pa_stream_cork()`, releasing the operation it returns (#7888).
     fn stream_cork(&mut self, monitor: Self::Monitor, cork: bool);
     /// `pa_stream_begin_write()`; `None` when it fails.
     fn begin_write(&mut self, monitor: Self::Monitor, queued: usize) -> Option<Self::Write>;

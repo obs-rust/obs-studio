@@ -6,8 +6,9 @@
 //! which is to disconnect the stream, clear its write callback and release the
 //! reference, each under the mainloop lock.
 //!
-//! As in the C, the operations `pa_stream_cork()` and
-//! `pa_stream_set_buffer_attr()` return are not released.
+//! The operations `pa_stream_cork()` and `pa_stream_set_buffer_attr()` return
+//! are released at once: nothing waits for them, and libpulse gives the
+//! caller a reference to each (#7888; the C reference does the same).
 
 #![cfg(all(
     feature = "pulseaudio",
@@ -19,9 +20,10 @@ use std::ptr::{self, NonNull};
 
 use super::libpulse::{
     PA_SEEK_RELATIVE, PA_STREAM_FAILED, PA_STREAM_READY, PA_STREAM_TERMINATED, pa_buffer_attr,
-    pa_context_get_state, pa_sample_spec, pa_stream, pa_stream_begin_write, pa_stream_cancel_write,
-    pa_stream_cork, pa_stream_disconnect, pa_stream_get_buffer_attr, pa_stream_get_context,
-    pa_stream_get_state, pa_stream_get_timing_info, pa_stream_is_corked, pa_stream_set_buffer_attr,
+    pa_context_get_state, pa_operation, pa_operation_unref, pa_sample_spec, pa_stream,
+    pa_stream_begin_write, pa_stream_cancel_write, pa_stream_cork, pa_stream_disconnect,
+    pa_stream_get_buffer_attr, pa_stream_get_context, pa_stream_get_state,
+    pa_stream_get_timing_info, pa_stream_is_corked, pa_stream_set_buffer_attr,
     pa_stream_set_state_callback, pa_stream_unref, pa_stream_write, pa_timeval_age,
 };
 use super::pulse_context::{
@@ -111,13 +113,17 @@ impl Stream {
 
     pub(super) fn cork(&self, cork: bool) {
         // SAFETY: a live stream, with the mainloop locked; no callback.
-        unsafe { pa_stream_cork(self.raw(), c_int::from(cork), None, ptr::null_mut()) };
+        let operation =
+            unsafe { pa_stream_cork(self.raw(), c_int::from(cork), None, ptr::null_mut()) };
+        release(operation);
     }
 
     pub(super) fn set_buffer_attr(&self, attr: &pa_buffer_attr) {
         // SAFETY: a live stream, with the mainloop locked; libpulse copies the
         // attributes; no callback.
-        unsafe { pa_stream_set_buffer_attr(self.raw(), attr, None, ptr::null_mut()) };
+        let operation =
+            unsafe { pa_stream_set_buffer_attr(self.raw(), attr, None, ptr::null_mut()) };
+        release(operation);
     }
 
     /// `pulse_out_get_timing()`.
@@ -237,5 +243,13 @@ impl Drop for Stream {
         // SAFETY: our one reference, released once. The monitor holds the
         // mainloop lock here, as `pulseaudio_stop_playback()` does.
         unsafe { pa_stream_unref(self.raw()) };
+    }
+}
+
+/// Releases an operation nobody waits for; libpulse returns NULL on failure.
+fn release(operation: *mut pa_operation) {
+    if !operation.is_null() {
+        // SAFETY: the caller's reference to a live operation, released once.
+        unsafe { pa_operation_unref(operation) };
     }
 }

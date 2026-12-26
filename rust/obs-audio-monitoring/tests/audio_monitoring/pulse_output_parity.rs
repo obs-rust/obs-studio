@@ -29,6 +29,11 @@
 //! And a second one, in both too: a new monitor looks once, when it is listed,
 //! whether its sink changed since the stream was opened (#7931). The same test
 //! covers it.
+//!
+//! And a third: the operations `pa_stream_cork()` and
+//! `pa_stream_set_buffer_attr()` return are released at once, where the
+//! original C leaked them (#7888). `cork_and_buffer_attr_operations_are_released`
+//! covers it.
 
 use std::ffi::{CStr, CString, c_int};
 use std::ptr;
