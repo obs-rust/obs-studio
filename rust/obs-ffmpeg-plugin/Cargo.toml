@@ -1,0 +1,21 @@
+[package]
+autotests = false
+name = "obs-ffmpeg-plugin"
+version = "0.1.0"
+description = "The Rust staticlib plugins/obs-ffmpeg links; see rust/README.md"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+test = false
+doctest = false
+
+[dependencies]
+obs-media-playback = { path = "../obs-media-playback" }
+obs-mux-writer = { path = "../obs-mux-writer" }

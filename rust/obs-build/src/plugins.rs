@@ -326,9 +326,10 @@ pub struct FfmpegOptions {
     pub mpegts: bool,
     pub nvenc: bool,
     pub mux_debug: bool,
-    /// `obs-media-playback-plugin`'s staticlib, the hybrid media decoder
-    /// (`shared/media-playback/media-playback/decode.h`, #7691). `None`
-    /// compiles the original C in its place.
+    /// `obs-ffmpeg-plugin`'s staticlib, the hybrid media decoder
+    /// (`shared/media-playback/media-playback/decode.h`, #7691) and packet
+    /// handling of the ffmpeg-mux outputs (`mux-writer.h`, #7693). `None`
+    /// compiles the original C in their place.
     pub rust_archive: Option<PathBuf>,
     /// `obs-mux-helper-plugin`'s staticlib, the core of the helper process
     /// (#7693). `None` compiles the original C in its place.
@@ -615,6 +616,49 @@ pub fn build_outputs(
 const MUX_PROTOCOL_C_REFERENCE: &str =
     "plugins/obs-ffmpeg/ffmpeg-mux/build/ffmpeg-mux.protocol-c-reference+.h.c";
 
+/// The original packet handling of the ffmpeg-mux outputs (`mux-writer.h`).
+const FFMPEG_MUX_WRITER_C_REFERENCE: &str =
+    "plugins/obs-ffmpeg/build/obs-ffmpeg.mux-writer-c-reference+.h.c";
+
+/// The library of that name, for the tests that compile `obs-ffmpeg-mux.c.h`.
+pub fn ffmpeg_mux_writer_c_reference(build: &NativeBuild, root: &Path) -> Result<PathBuf, String> {
+    build.static_library(&SharedLibrary {
+        name: "obs-ffmpeg-mux-writer-c-reference".into(),
+        sources: vec![root.join(FFMPEG_MUX_WRITER_C_REFERENCE)],
+        include_dirs: vec![
+            root.to_path_buf(),
+            root.join("libobs"),
+            build.output.join("config"),
+        ],
+        ..SharedLibrary::default()
+    })
+}
+
+/// Adds the Rust archive or the original C it replaces, and gives the
+/// `shared/media-playback` decoder group that goes with it.
+fn ffmpeg_ported_units(
+    build: &NativeBuild,
+    root: &Path,
+    features: &FfmpegOptions,
+    library: &mut SharedLibrary,
+) -> Result<&'static str, String> {
+    Ok(match &features.rust_archive {
+        Some(archive) => {
+            library
+                .dependencies
+                .push(archive.canonicalize().map_err(|e| e.to_string())?);
+            crate::platform::configure_rust_module_archive(&build.target, library)?;
+            "decode-ffmpeg"
+        }
+        None => {
+            library
+                .sources
+                .push(root.join(FFMPEG_MUX_WRITER_C_REFERENCE));
+            "decode"
+        }
+    })
+}
+
 pub fn build_ffmpeg(
     build: &NativeBuild,
     root: &Path,
@@ -644,16 +688,7 @@ pub fn build_ffmpeg(
     if options.hevc {
         library.definitions.push(("ENABLE_HEVC".into(), None));
     }
-    let decoder = match &features.rust_archive {
-        Some(archive) => {
-            library
-                .dependencies
-                .push(archive.canonicalize().map_err(|e| e.to_string())?);
-            crate::platform::configure_rust_module_archive(&build.target, &mut library)?;
-            "decode-ffmpeg"
-        }
-        None => "decode",
-    };
+    let decoder = ffmpeg_ported_units(build, &root, features, &mut library)?;
     for group in ["cache", "core", decoder] {
         library.sources.push(root.join(format!(
             "shared/media-playback/build/media-playback.{group}+.h.c"

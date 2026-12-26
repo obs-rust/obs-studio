@@ -189,6 +189,20 @@ fn pipewire_helpers(
     )
 }
 
+/// `OBS::ffmpeg-mux-writer` of a build without the Rust archive (#7693).
+#[cfg(all(feature = "libobs-integration", target_os = "linux"))]
+fn mux_writer_c_reference(
+    build: &NativeBuild,
+    root: &Path,
+) -> obs_build::validation::graph::Dependency {
+    let library = obs_build::plugins::ffmpeg_mux_writer_c_reference(build, root).unwrap();
+    obs_build::validation::graph::Dependency {
+        artifacts: vec![library],
+        include_dirs: vec![root.to_path_buf()],
+        ..Default::default()
+    }
+}
+
 #[cfg(all(feature = "libobs-integration", target_os = "linux"))]
 fn built_core(build: &NativeBuild, root: &Path) -> BuiltCore {
     use obs_build::libobs;

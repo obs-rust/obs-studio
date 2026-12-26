@@ -73,9 +73,10 @@ One name per thing, so releases, crates and tags can't be confused (#320).
 | `plugins/obs-outputs/` (packet writers: `flv-mux.c.h`, `rtmp-hevc.c.h`, `rtmp-av1.c.h`, the boxes of `mp4-mux.c.h`) | `rust/obs-outputs`, linked through `rust/obs-outputs-plugin` |
 | `plugins/obs-ffmpeg/ffmpeg-mux/` (the pipe protocol, #7693) | `rust/obs-mux-protocol`, linked through `rust/obs-mux-helper-plugin` |
 | `plugins/obs-ffmpeg/ffmpeg-mux/` (the helper process, #7693) | `rust/obs-mux-helper`, linked through `rust/obs-mux-helper-plugin` |
+| `plugins/obs-ffmpeg/` (packet handling of the ffmpeg-mux outputs, `mux-writer.h`, #7693) | `rust/obs-mux-writer`, linked through `rust/obs-ffmpeg-plugin` |
 | `plugins/linux-pipewire/` (frame layout, frame pacer, reconnect policy) | `rust/obs-linux-pipewire`, linked through `rust/obs-linux-pipewire-plugin` |
 | `shared/happy-eyeballs/` (RFC 6555 connect) | `rust/obs-happy-eyeballs`, linked through `rust/obs-happy-eyeballs-plugin`, and into `plugins/obs-outputs` through `rust/obs-outputs-plugin` |
-| `shared/media-playback/` (so far the decoder, `media-playback/decode.c.h`) | `rust/obs-media-playback`, linked through `rust/obs-media-playback-plugin` |
+| `shared/media-playback/` (so far the decoder, `media-playback/decode.c.h`) | `rust/obs-media-playback`, linked through `rust/obs-media-playback-plugin`, and into `plugins/obs-ffmpeg` through `rust/obs-ffmpeg-plugin` |
 | GPU acceleration status (frontend, #846) | `rust/obs-gpu-status`, linked through `rust/obs-frontend` |
 | Dock layout model (frontend, #5230) | `rust/obs-dock-layout`, linked through `rust/obs-frontend` |
 | Output filename format and reservation (frontend, #6114) | `rust/obs-output-filename`, with its C ABI in `rust/obs-output-filename-ffi`, linked through `rust/obs-frontend` |
