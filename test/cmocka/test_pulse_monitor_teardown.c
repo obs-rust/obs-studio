@@ -35,7 +35,7 @@
 #define SINK_A "sink_a"
 #define SINK_B "sink_b"
 #define MAX_STREAMS 256
-#define WAIT_NS 10000000000ULL
+#define WAIT_NS 7000000000ULL
 
 struct test_stream {
 	char device[32];
@@ -968,6 +968,152 @@ static void two_threads_that_toggle_leave_no_monitor(void **state)
 	assert_int_equal(live_streams(), 0);
 }
 
+/* ---- A reopening that hangs (obs-rust/obs-studio#7981) ---- */
+
+/* Another source starts and stops while the server still owes the answer. */
+static bool another_monitor_works(void)
+{
+	obs_source_t *other = obs_source_create_private(SOURCE_ID, "other", NULL);
+	pthread_t toggler;
+	os_atomic_set_bool(&other_done, false);
+	assert_int_equal(pthread_create(&toggler, NULL, start_and_stop_monitoring, other), 0);
+	bool works = wait_until(&other_done) && os_atomic_load_bool(&lookup_hangs);
+	answer_hung_lookup_with(&sinks[1]);
+	pthread_join(toggler, NULL);
+	obs_source_release(other);
+	return works;
+}
+
+static void unplug_with_a_hung_reopening(void)
+{
+	hang_next_lookup = true;
+	unplug(&sinks[0]);
+	assert_true(wait_until(&lookup_hangs));
+}
+
+static void a_hung_reopening_after_an_unplug_blocks_no_other_monitor(void **state)
+{
+	UNUSED_PARAMETER(state);
+	obs_source_set_monitoring_enabled(source, true);
+	wait_for_stream_on(SINK_A);
+	unplug_with_a_hung_reopening();
+	assert_true(another_monitor_works());
+	wait_for_stream_on(SINK_B);
+}
+
+static void a_hung_reopening_of_a_lost_stream_blocks_no_other_monitor(void **state)
+{
+	UNUSED_PARAMETER(state);
+	obs_source_set_monitoring_enabled(source, true);
+	struct test_stream *lost = wait_for_stream_on(SINK_A);
+	hang_next_lookup = true;
+	pthread_mutex_lock(&mainloop_mutex);
+	lost->state = PA_STREAM_FAILED;
+	pthread_mutex_unlock(&mainloop_mutex);
+	send_audio(source);
+	assert_true(wait_until(&lookup_hangs));
+	bool works = another_monitor_works();
+	wait_for_stream_on(SINK_A);
+	/* The server ended this one itself. */
+	assert_int_equal(lost->disconnects, 0);
+	lost->disconnects = 1;
+	assert_true(works);
+}
+
+static volatile bool device_changed;
+
+static void *use_sink_b(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	obs_set_audio_monitoring_device("Sink B", SINK_B);
+	os_atomic_set_bool(&device_changed, true);
+	return NULL;
+}
+
+static void a_hung_device_change_blocks_no_other_monitor(void **state)
+{
+	UNUSED_PARAMETER(state);
+	pthread_t changer;
+	obs_source_set_monitoring_enabled(source, true);
+	wait_for_stream_on(SINK_A);
+	hang_next_lookup = true;
+	assert_int_equal(pthread_create(&changer, NULL, use_sink_b, NULL), 0);
+	assert_true(wait_until(&lookup_hangs));
+	bool works = another_monitor_works();
+	pthread_join(changer, NULL);
+	assert_true(works);
+	wait_for_stream_on(SINK_B);
+}
+
+/* The late answer is for the old device: the newer choice stays. */
+static void a_device_change_overtakes_a_hung_reopening(void **state)
+{
+	UNUSED_PARAMETER(state);
+	pthread_t changer;
+	obs_source_set_monitoring_enabled(source, true);
+	wait_for_stream_on(SINK_A);
+	unplug_with_a_hung_reopening();
+	os_atomic_set_bool(&device_changed, false);
+	assert_int_equal(pthread_create(&changer, NULL, use_sink_b, NULL), 0);
+	bool returned = wait_until(&device_changed) && os_atomic_load_bool(&lookup_hangs);
+	sinks[0].present = true;
+	answer_hung_lookup_with(&sinks[0]);
+	pthread_join(changer, NULL);
+	assert_true(returned);
+	/* Long enough for the late stream to take over. */
+	usleep(200000);
+	wait_for_stream_on(SINK_B);
+}
+
+static void *release_monitored(void *param)
+{
+	obs_source_dec_active(param);
+	obs_source_release(param);
+	obs_wait_for_destroy_queue();
+	os_atomic_set_bool(&monitoring_stopped, true);
+	return NULL;
+}
+
+/* The monitor goes while it is being reopened. A second one keeps the event
+ * queue alive, so that nothing has to wait for the reopening. */
+static void end_during_a_hung_reopening(void *(*end)(void *))
+{
+	pthread_t ender;
+	obs_source_t *other = obs_source_create_private(SOURCE_ID, "other", NULL);
+	assert_non_null(other);
+	obs_source_set_monitoring_enabled(source, true);
+	obs_source_set_monitoring_enabled(other, true);
+	assert_int_equal(live_streams(), 2);
+	unplug_with_a_hung_reopening();
+	os_atomic_set_bool(&monitoring_stopped, false);
+	assert_int_equal(pthread_create(&ender, NULL, end, source), 0);
+	bool returned = wait_until(&monitoring_stopped) && os_atomic_load_bool(&lookup_hangs);
+	answer_hung_lookup_with(&sinks[1]);
+	pthread_join(ender, NULL);
+	/* Ends the queue too, after what is running on it. */
+	obs_source_set_monitoring_enabled(other, false);
+	unsigned left = live_streams();
+	obs_source_release(other);
+	if (end == release_monitored) {
+		source = obs_source_create_private(SOURCE_ID, "monitored", NULL);
+		obs_source_inc_active(source);
+	}
+	assert_true(returned);
+	assert_int_equal(left, 0);
+}
+
+static void a_monitor_stops_during_its_hung_reopening(void **state)
+{
+	UNUSED_PARAMETER(state);
+	end_during_a_hung_reopening(stop_monitoring);
+}
+
+static void a_source_is_destroyed_during_a_hung_reopening(void **state)
+{
+	UNUSED_PARAMETER(state);
+	end_during_a_hung_reopening(release_monitored);
+}
+
 static void the_device_changes_while_audio_plays(void **state)
 {
 	UNUSED_PARAMETER(state);
@@ -1053,6 +1199,16 @@ int main(void)
 		cmocka_unit_test_setup_teardown(a_source_released_while_its_monitor_starts_ends_it, open_source,
 						close_source),
 		cmocka_unit_test_setup_teardown(two_threads_that_toggle_leave_no_monitor, open_source, close_source),
+		cmocka_unit_test_setup_teardown(a_hung_reopening_after_an_unplug_blocks_no_other_monitor, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(a_hung_reopening_of_a_lost_stream_blocks_no_other_monitor, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(a_hung_device_change_blocks_no_other_monitor, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(a_device_change_overtakes_a_hung_reopening, open_source, close_source),
+		cmocka_unit_test_setup_teardown(a_monitor_stops_during_its_hung_reopening, open_source, close_source),
+		cmocka_unit_test_setup_teardown(a_source_is_destroyed_during_a_hung_reopening, open_source,
+						close_source),
 		cmocka_unit_test_setup_teardown(the_device_changes_while_audio_plays, open_source, close_source),
 	};
 	int result = cmocka_run_group_tests(tests, NULL, NULL);
