@@ -25,7 +25,8 @@ class ScopeTest(unittest.TestCase):
                      "rust/libobs-rust/src/lib.rs", "rust/obs-build/src/native.rs",
                      "rust/obs-build/test-graph.json", "test/cmocka/tests.d/new_link_support.cmake",
                      "ci/cmocka_link_check.py", "cmake/cross/tier2.cmake", "CMakeLists.txt",
-                     "libobs/build/source-sets.d/LIBOBS_WINDOWS_SOURCES.json"):
+                     "libobs/build/source-sets.d/LIBOBS_WINDOWS_SOURCES.json",
+                     "shared/obs-scripting/obs-scripting-python-import.h", "frontend/api/obs-frontend-api.h"):
             with self.subTest(path=path):
                 for event in ("pull_request", "merge_group"):
                     self.assertTrue(ci_scope.scope([path], event=event).cmocka_link)
@@ -214,6 +215,11 @@ class BuildTest(unittest.TestCase):
         with mock.patch.object(cmocka_link_check, "configured_targets", return_value=objects):
             self.assertEqual(cmocka_link_check.windows_plugin_targets(Path("/unused")),
                              ["win-capture-cross", "win-dshow-cross"])
+        scripting = [{"name": "obs-scripting", "type": "SHARED_LIBRARY"},
+                     {"name": "obspython", "type": "MODULE_LIBRARY"}, {"name": "obslua", "type": "MODULE_LIBRARY"}]
+        with mock.patch.object(cmocka_link_check, "configured_targets", return_value=objects + scripting):
+            self.assertEqual(cmocka_link_check.windows_plugin_targets(Path("/unused")),
+                             ["obs-scripting", "obslua", "obspython", "win-capture-cross", "win-dshow-cross"])
         with tempfile.TemporaryDirectory() as temporary, \
              mock.patch.object(cmocka_link_check, "discover_targets", return_value=["libobs-cross-shared"]), \
              mock.patch.object(cmocka_link_check, "configured_targets", return_value=objects), \
@@ -223,6 +229,16 @@ class BuildTest(unittest.TestCase):
         args = run.call_args.args[0]
         self.assertEqual(args[args.index("--target") + 1:args.index("--")],
                          ["libobs-cross-shared", "win-capture-cross", "win-dshow-cross"])
+
+    def test_only_the_windows_link_check_configures_scripting(self):
+        """obs-scripting did not compile for Windows after #7996, with green PR checks (#8026)."""
+        with mock.patch.object(cmocka_link_check, "host_swig", return_value=Path("/swig/data/bin/swig")), \
+             mock.patch.object(cmocka_link_check, "swig_library", return_value=Path("/swig/data/share/swig/4.1.0")):
+            expected = ["-DSWIG_EXECUTABLE=/swig/data/bin/swig", "-DSWIG_DIR=/swig/data/share/swig/4.1.0"]
+            self.assertEqual(cmocka_link_check.scripting_args("win-x64", False), expected)
+            for alias, wine_only in (("win-x64", True), ("mac-arm64", False), ("mac-x64", False)):
+                with self.subTest(alias=alias, wine_only=wine_only):
+                    self.assertEqual(cmocka_link_check.scripting_args(alias, wine_only), [])
 
     def test_alias_link_failures_propagate(self):
         import subprocess
