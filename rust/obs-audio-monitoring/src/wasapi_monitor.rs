@@ -322,6 +322,14 @@ pub fn init_final<H: Host>(host: &mut H, monitor: H::Monitor) {
     host.add_capture_callback(monitor);
 }
 
+/// Logs why the device could not be opened, unless this is a further try after
+/// a logged one (#8000).
+fn log_failure<H: Host>(host: &mut H, monitor: H::Monitor, log: Log) {
+    if !host.is_retrying(monitor) {
+        host.log(monitor, log);
+    }
+}
+
 /// `audio_monitor_init_wasapi()`: the device, the client, its mix format, the
 /// stream initialisation, the resampler, the render client and `Start()`. On
 /// failure the enumerator and the mix format are released through
@@ -330,7 +338,7 @@ pub fn init_wasapi<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
     let hr = host.create_enumerator();
     if hr < 0 {
         // The enumerator was never created, so the C returns before `fail:`.
-        host.log(monitor, Log::CreateEnumerator { hr });
+        log_failure(host, monitor, Log::CreateEnumerator { hr });
         return false;
     }
 
@@ -340,21 +348,21 @@ pub fn init_wasapi<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
         host.get_device()
     };
     if hr < 0 {
-        host.log(monitor, Log::GetDevice { hr });
+        log_failure(host, monitor, Log::GetDevice { hr });
         host.finish_wasapi_init();
         return false;
     }
 
     let hr = host.activate_client(monitor);
     if hr < 0 {
-        host.log(monitor, Log::Activate { hr });
+        log_failure(host, monitor, Log::Activate { hr });
         host.finish_wasapi_init();
         return false;
     }
 
     let hr = host.get_mix_format(monitor);
     if hr < 0 {
-        host.log(monitor, Log::GetMixFormat { hr });
+        log_failure(host, monitor, Log::GetMixFormat { hr });
         host.finish_wasapi_init();
         return false;
     }
@@ -382,7 +390,8 @@ pub fn init_wasapi<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
     host.set_device_format(monitor, format.sample_rate, format.channels);
 
     if to.speakers == UNKNOWN {
-        host.log(
+        log_failure(
+            host,
             monitor,
             Log::NoSpeakerLayout {
                 channels: format.channels,
@@ -400,21 +409,21 @@ pub fn init_wasapi<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
 
     let hr = host.buffer_size(monitor);
     if hr < 0 {
-        host.log(monitor, Log::GetBufferSize { hr });
+        log_failure(host, monitor, Log::GetBufferSize { hr });
         host.finish_wasapi_init();
         return false;
     }
 
     let hr = host.get_render_client(monitor);
     if hr < 0 {
-        host.log(monitor, Log::GetRenderClient { hr });
+        log_failure(host, monitor, Log::GetRenderClient { hr });
         host.finish_wasapi_init();
         return false;
     }
 
     let hr = host.start_client(monitor);
     if hr < 0 {
-        host.log(monitor, Log::Start { hr });
+        log_failure(host, monitor, Log::Start { hr });
         host.finish_wasapi_init();
         return false;
     }
@@ -500,6 +509,11 @@ pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
     host.lock_playback(monitor);
     let source = host.source(monitor);
     let success = init(host, new_monitor, source);
+    if !success && !host.has_client(monitor) {
+        // This was a try as well, so the monitor's wait starts again.
+        let retry = Retry::first(host.clock_ns());
+        host.set_retry(monitor, retry);
+    }
     host.unlock_playback(monitor);
 
     if success {

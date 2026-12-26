@@ -97,7 +97,9 @@ pub trait Host {
 pub fn initialize_stream<H: Host>(host: &mut H) -> bool {
     let hr = host.initialize_legacy(LEGACY_SHARED_BUFFER_HNS);
     if hr < 0 {
-        host.log(Log::InitializeFailed { hr });
+        if !host.is_retrying() {
+            host.log(Log::InitializeFailed { hr });
+        }
         return false;
     }
     true
