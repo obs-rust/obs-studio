@@ -21,7 +21,8 @@
  * (rust/obs-outputs, #7692), the original C in the C backend. */
 
 /* If there is no record, `*header` stays as it is, but the result is the size
- * of the units with a 4-byte length each, as before the port (#7862). */
+ * of the units with a 4-byte length each, as before the port. The outputs
+ * check `*header`, not the size (#7862). */
 size_t obs_parse_hevc_header(uint8_t **header, const uint8_t *data, size_t size)
 {
 	const size_t capacity = size + OBS_OUTPUTS_CODEC_HEADER_OVERHEAD;

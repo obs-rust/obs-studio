@@ -90,8 +90,8 @@ pub struct FragmentSample {
 #[derive(Clone, Copy, Debug)]
 pub struct Config<'a> {
     pub data: &'a [u8],
-    /// The size an `hvcC` box announces, more than `data` has if the encoder's
-    /// HEVC header is not valid (#7862).
+    /// The size an `hvcC` box announces. A caller could give more than `data`
+    /// has; mp4-mux.c.h no longer does for an unusable header (#7862).
     pub size: usize,
 }
 

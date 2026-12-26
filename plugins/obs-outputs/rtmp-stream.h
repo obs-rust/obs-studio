@@ -70,6 +70,7 @@ struct rtmp_stream {
 	pthread_mutex_t packets_mutex;
 	struct deque packets;
 	bool sent_headers;
+	bool unusable_header; /* ends the stream; only for send_thread */
 
 	bool got_first_packet;
 	int64_t start_dts_offset;

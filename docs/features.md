@@ -2580,6 +2580,11 @@ area.
 - A replay whose file could not be completed, for example because the disk was
   full, was reported as saved. *All*, pending merge. Issue
   [#7979](https://github.com/obs-rust/obs-studio/issues/7979).
+- An RTMP stream or FLV recording whose H.264 or HEVC encoder gives no usable
+  header stops with an error message. Before, it went on, but nobody could
+  play the video. A Hybrid MP4 or MOV recording goes on, so that its audio and
+  other video tracks are kept, and the log names the track. *All*, pending
+  merge. Issue [#7862](https://github.com/obs-rust/obs-studio/issues/7862).
 
 ### Sources and filters
 

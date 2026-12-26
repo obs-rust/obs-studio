@@ -32,6 +32,7 @@ struct flv_output {
 	uint64_t stop_ts;
 	struct output_stop stop_state; /* #14320: trailing B-frames at stop */
 	bool sent_headers;
+	bool unusable_header; /* ends the recording */
 	int64_t last_packet_ts;
 
 	enum audio_id_t audio_codec[MAX_OUTPUT_AUDIO_ENCODERS];
@@ -171,6 +172,25 @@ static bool write_audio_header(struct flv_output *stream, size_t idx)
 	return true;
 }
 
+/* Whether a header could be built from the data the encoder reported. Players
+ * cannot decode H.264 and HEVC without one. AV1 packets can carry the sequence
+ * header themselves, so AV1 goes on with an empty one (#7862). */
+static bool check_video_header(struct flv_output *stream, size_t idx, const struct encoder_packet *header,
+			       size_t reported)
+{
+	if (header->data || !reported)
+		return true;
+	if (stream->video_codec[idx] == CODEC_AV1) {
+		warn("No header in the %zu bytes of header data of AV1 track %zu", reported, idx);
+		return true;
+	}
+
+	do_log(LOG_ERROR, "No usable header in the %zu bytes of header data of video track %zu", reported, idx);
+	obs_output_set_last_error(stream->output, obs_module_text("VideoHeaderUnusable"));
+	stream->unusable_header = true;
+	return false;
+}
+
 static bool write_video_header(struct flv_output *stream, size_t idx)
 {
 	obs_output_t *context = stream->output;
@@ -193,6 +213,8 @@ static bool write_video_header(struct flv_output *stream, size_t idx)
 
 	case CODEC_H264:
 		packet.size = obs_parse_avc_header(&packet.data, header, size);
+		if (!check_video_header(stream, idx, &packet, size))
+			return false;
 		// Always send H.264 on track 0 as old style for compatibility.
 		if (idx == 0) {
 			write_packet(stream, &packet, true);
@@ -211,6 +233,8 @@ static bool write_video_header(struct flv_output *stream, size_t idx)
 		packet.size = obs_parse_av1_header(&packet.data, header, size);
 		break;
 	}
+	if (!check_video_header(stream, idx, &packet, size))
+		return false;
 	write_packet_ex(stream, &packet, true, false, idx);
 
 	return true;
@@ -377,6 +401,7 @@ static bool flv_output_start(void *data)
 
 	stream->got_first_packet = false;
 	stream->sent_headers = false;
+	stream->unusable_header = false;
 	os_atomic_set_bool(&stream->stopping, false);
 
 	/* get path */
@@ -456,6 +481,10 @@ static void flv_output_data(void *data, struct encoder_packet *packet)
 	if (!stream->sent_headers) {
 		write_headers(stream);
 		stream->sent_headers = true;
+		if (stream->unusable_header) {
+			flv_output_actual_stop(stream, OBS_OUTPUT_ENCODE_ERROR);
+			goto unlock;
+		}
 	}
 
 	if (packet->type == OBS_ENCODER_VIDEO) {

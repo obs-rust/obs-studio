@@ -146,7 +146,8 @@ struct obs_outputs_mp4_track {
 	uint32_t bitrate; /* bit/s */
 
 	/* The contents of avcC, hvcC or av1C, or an audio encoder's extra data.
-	 * With a NULL config, the box still announces config_size (#7862). */
+	 * With a NULL config, the box still announces config_size, so the C side
+	 * never leaves it NULL for an unusable header (#7862). */
 	bool has_config;
 	const uint8_t *config;
 	size_t config_size;

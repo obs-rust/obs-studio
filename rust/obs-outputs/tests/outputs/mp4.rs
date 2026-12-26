@@ -565,7 +565,8 @@ fn short_opus_header() {
     assert!(!has_box(&head[..22]));
 }
 
-/// A NULL config announces its size, but has no bytes (#7862).
+/// A NULL config announces its size, but has no bytes. mp4-mux.c.h no longer
+/// passes one (#7862).
 #[test]
 fn config_without_data() {
     let description = Description::new([video(HEVC)]);

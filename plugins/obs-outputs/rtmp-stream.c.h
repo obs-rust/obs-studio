@@ -673,8 +673,12 @@ static void *send_thread(void *data)
 	}
 
 	bool encode_error = os_atomic_load_bool(&stream->encode_error);
+	bool unusable_header = stream->unusable_header;
+	stream->unusable_header = false;
 
-	if (disconnected(stream)) {
+	if (unusable_header) {
+		info("No usable video header, disconnecting");
+	} else if (disconnected(stream)) {
 		info("Disconnected from %s", stream->path.array);
 	} else if (encode_error) {
 		info("Encoder error, disconnecting");
@@ -709,7 +713,9 @@ static void *send_thread(void *data)
 
 	if (!stopping(stream)) {
 		pthread_detach(stream->send_thread);
-		obs_output_signal_stop(stream->output, OBS_OUTPUT_DISCONNECTED);
+		/* a new connection would not bring a usable header */
+		obs_output_signal_stop(stream->output,
+				       unusable_header ? OBS_OUTPUT_ENCODE_ERROR : OBS_OUTPUT_DISCONNECTED);
 	} else if (encode_error) {
 		obs_output_signal_stop(stream->output, OBS_OUTPUT_ENCODE_ERROR);
 	} else {
@@ -760,6 +766,25 @@ static bool send_audio_header(struct rtmp_stream *stream, size_t idx)
 	return false;
 }
 
+/* Whether a header could be built from the data the encoder reported. Players
+ * cannot decode H.264 and HEVC without one. AV1 packets can carry the sequence
+ * header themselves, so AV1 goes on with an empty one (#7862). */
+static bool check_video_header(struct rtmp_stream *stream, size_t idx, const struct encoder_packet *header,
+			       size_t reported)
+{
+	if (header->data || !reported)
+		return true;
+	if (stream->video_codec[idx] == CODEC_AV1) {
+		warn("No header in the %zu bytes of header data of AV1 track %zu", reported, idx);
+		return true;
+	}
+
+	do_log(LOG_ERROR, "No usable header in the %zu bytes of header data of video track %zu", reported, idx);
+	obs_output_set_last_error(stream->output, obs_module_text("VideoHeaderUnusable"));
+	stream->unusable_header = true;
+	return false;
+}
+
 static bool send_video_header(struct rtmp_stream *stream, size_t idx)
 {
 	obs_output_t *context = stream->output;
@@ -782,6 +807,8 @@ static bool send_video_header(struct rtmp_stream *stream, size_t idx)
 
 	case CODEC_H264:
 		packet.size = obs_parse_avc_header(&packet.data, header, size);
+		if (!check_video_header(stream, idx, &packet, size))
+			return false;
 		// Always send H.264 on track 0 as old style for compatibility.
 		if (idx == 0) {
 			return send_packet(stream, &packet, true) >= 0;
@@ -791,12 +818,16 @@ static bool send_video_header(struct rtmp_stream *stream, size_t idx)
 	case CODEC_HEVC:
 #ifdef ENABLE_HEVC
 		packet.size = obs_parse_hevc_header(&packet.data, header, size);
+		if (!check_video_header(stream, idx, &packet, size))
+			return false;
 		return send_packet_ex(stream, &packet, true, false, idx) >= 0;
 #else
 		return false;
 #endif
 	case CODEC_AV1:
 		packet.size = obs_parse_av1_header(&packet.data, header, size);
+		if (!check_video_header(stream, idx, &packet, size))
+			return false;
 		return send_packet_ex(stream, &packet, true, false, idx) >= 0;
 	}
 

@@ -141,18 +141,27 @@ static void describe_sound(struct obs_outputs_mp4_track *out, obs_encoder_t *enc
 	out->frame_size = (uint32_t)obs_encoder_get_frame_size(enc);
 }
 
+/* Records without a parameter set, for an encoder whose header data is
+ * unusable. ffmpeg refuses the whole file, with its other tracks, if an H.264 or
+ * HEVC track has no box or an empty one. The profile is unknown (0), and the
+ * length of a unit has 4 bytes, as in every packet. */
+static const uint8_t avc_without_sets[] = {1, 0, 0, 0, 0xff, 0xe0, 0};
+static const uint8_t hevc_without_sets[] = {1, 0,    0, 0,    0,    0,    0,    0, 0, 0, 0, 0,
+					    0, 0xf0, 0, 0xfc, 0xfc, 0xf8, 0xf8, 0, 0, 3, 0};
+
 /* The contents of the codec's configuration box. Returns what to free. */
-static uint8_t *describe_config(struct obs_outputs_mp4_track *out, const struct mp4_track *track)
+static uint8_t *describe_config(struct mp4_mux *mux, struct obs_outputs_mp4_track *out, struct mp4_track *track)
 {
 	uint8_t *extra_data;
 	uint8_t *header = NULL;
-	size_t size;
+	size_t size, reported;
 
 	if (track->codec == MP4_CODEC_PRORES)
 		return NULL;
 	out->has_config = obs_encoder_get_extra_data(track->encoder, &extra_data, &size);
 	if (!out->has_config)
 		return NULL;
+	reported = size;
 
 	if (track->codec == MP4_CODEC_H264) {
 		size = obs_parse_avc_header(&header, extra_data, size);
@@ -167,15 +176,32 @@ static uint8_t *describe_config(struct obs_outputs_mp4_track *out, const struct 
 		out->config_size = size;
 		return NULL;
 	}
+	/* The other tracks stay as they are, and AV1 packets can do without a
+	 * box (#7862). */
+	if (!header && reported) {
+		out->has_config = track->codec != MP4_CODEC_AV1;
+		if (track->codec == MP4_CODEC_H264) {
+			out->config = avc_without_sets;
+			out->config_size = sizeof(avc_without_sets);
+		} else {
+			out->config = hevc_without_sets;
+			out->config_size = sizeof(hevc_without_sets);
+		}
+		if (!track->header_error_logged)
+			do_log(LOG_ERROR, "No usable header in the %zu bytes of header data of video track %u",
+			       reported, out->track_id);
+		track->header_error_logged = true;
+		return NULL;
+	}
 	out->config = header;
 	out->config_size = size;
 	return header;
 }
 
 /* What only a moov has: the encoder's part. */
-static void describe_encoder(struct mp4_description *d, size_t idx, const struct mp4_track *track,
-			     bool write_encoder_info)
+static void describe_encoder(struct mp4_mux *mux, struct mp4_description *d, size_t idx, bool write_encoder_info)
 {
+	struct mp4_track *track = &mux->tracks.array[idx];
 	struct obs_outputs_mp4_track *out = &d->tracks[idx];
 	obs_encoder_t *enc = track->encoder;
 
@@ -183,7 +209,7 @@ static void describe_encoder(struct mp4_description *d, size_t idx, const struct
 		describe_picture(out, enc);
 	else
 		describe_sound(out, enc);
-	d->configs[idx] = describe_config(out, track);
+	d->configs[idx] = describe_config(mux, out, track);
 
 	out->name = obs_encoder_get_name(enc);
 	out->encoder_id = obs_encoder_get_id(enc);
@@ -228,7 +254,7 @@ static void mp4_describe(struct mp4_description *d, struct mp4_mux *mux)
 static void mp4_describe_encoders(struct mp4_description *d, struct mp4_mux *mux)
 {
 	for (size_t i = 0; i < mux->tracks.num; i++)
-		describe_encoder(d, i, &mux->tracks.array[i], d->movie.write_encoder_info);
+		describe_encoder(mux, d, i, d->movie.write_encoder_info);
 
 	if (mux->chapter_track) {
 		describe_samples(&d->chapters, mux->chapter_track);

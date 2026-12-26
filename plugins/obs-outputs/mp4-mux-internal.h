@@ -88,6 +88,8 @@ struct mp4_track {
 
 	/* Encoder associated with this track */
 	obs_encoder_t *encoder;
+	/* Whether the log has its unusable header (#7862) */
+	bool header_error_logged;
 
 	/* Time Base (1/FPS for video, 1/sample rate for audio) */
 	uint32_t timebase_num;
