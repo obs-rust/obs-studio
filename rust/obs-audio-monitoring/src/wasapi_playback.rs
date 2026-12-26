@@ -8,7 +8,8 @@
 //! the packet, holds it back while it runs ahead of the source's video, and
 //! otherwise writes it to the device with the source's volume. Every branch
 //! that loses the stream frees it for a reconnect, and every path gives the
-//! lock and the call's `struct wasapi_playback` back.
+//! lock and the call's `struct wasapi_playback` back. The first loss is logged
+//! with its HRESULT; the next ones are not until a packet has played (#8000).
 //!
 //! `process_audio_delay()` is the delay queue's decision for one packet: the
 //! stale cut, the packet's timestamp with the source's sync offset, the video
@@ -226,6 +227,7 @@ pub fn on_audio_playback<H: Host>(
 
     let mut playback = None;
     let mut drop_stream = false;
+    let mut lost = None;
 
     'call: {
         if host.activate_refs(source) == 0 {
@@ -244,8 +246,9 @@ pub fn on_audio_playback<H: Host>(
             break 'call;
         }
 
-        if host.get_current_padding(locals) < 0 {
-            drop_stream = true;
+        let hr = host.get_current_padding(locals);
+        if hr < 0 {
+            lost = Some((StreamCall::GetCurrentPadding, hr));
             break 'call;
         }
 
@@ -257,8 +260,9 @@ pub fn on_audio_playback<H: Host>(
             }
         }
 
-        if host.get_buffer(locals) < 0 {
-            drop_stream = true;
+        let hr = host.get_buffer(locals);
+        if hr < 0 {
+            lost = Some((StreamCall::GetBuffer, hr));
             break 'call;
         }
 
@@ -269,13 +273,21 @@ pub fn on_audio_playback<H: Host>(
         }
         host.copy_to_output(locals);
 
-        if host.release_buffer(locals) < 0 {
-            drop_stream = true;
+        let hr = host.release_buffer(locals);
+        if hr < 0 {
+            lost = Some((StreamCall::ReleaseBuffer, hr));
             break 'call;
         }
+        host.set_stream_lost(monitor, false);
     }
 
-    if drop_stream {
+    if let Some((call, hr)) = lost
+        && !host.stream_lost(monitor)
+    {
+        host.set_stream_lost(monitor, true);
+        host.log_stream_lost(monitor, call, hr);
+    }
+    if drop_stream || lost.is_some() {
         host.free_for_reconnect(monitor);
     }
     if let Some(locals) = playback {

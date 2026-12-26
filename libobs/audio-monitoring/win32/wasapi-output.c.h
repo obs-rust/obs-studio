@@ -79,6 +79,17 @@ static bool process_audio_delay(struct wasapi_playback *playback, uint64_t ts, u
 	return false;
 }
 
+/* Logs the first loss of the stream; the next ones are not news until a packet
+ * has played (#8000). */
+static void log_stream_lost(struct audio_monitor *monitor, enum wasapi_playback_call call, int32_t hr)
+{
+	if (wasapi_playback_stream_lost(monitor))
+		return;
+
+	wasapi_playback_set_stream_lost(monitor, true);
+	wasapi_playback_log_stream_lost(monitor, call, hr);
+}
+
 void on_audio_playback(void *param, obs_source_t *source, const struct audio_data *audio_data, bool muted)
 {
 	UNUSED_PARAMETER(muted);
@@ -86,6 +97,7 @@ void on_audio_playback(void *param, obs_source_t *source, const struct audio_dat
 	struct audio_monitor *monitor = param;
 	struct wasapi_playback *playback = NULL;
 	float vol;
+	int32_t hr;
 
 	if (!wasapi_playback_try_lock(monitor)) {
 		return;
@@ -104,7 +116,9 @@ void on_audio_playback(void *param, obs_source_t *source, const struct audio_dat
 		goto unlock;
 	}
 
-	if (FAILED(wasapi_playback_get_current_padding(playback))) {
+	hr = wasapi_playback_get_current_padding(playback);
+	if (FAILED(hr)) {
+		log_stream_lost(monitor, WASAPI_PLAYBACK_GET_CURRENT_PADDING, hr);
 		goto free_for_reconnect;
 	}
 
@@ -115,7 +129,9 @@ void on_audio_playback(void *param, obs_source_t *source, const struct audio_dat
 		}
 	}
 
-	if (FAILED(wasapi_playback_get_buffer(playback))) {
+	hr = wasapi_playback_get_buffer(playback);
+	if (FAILED(hr)) {
+		log_stream_lost(monitor, WASAPI_PLAYBACK_GET_BUFFER, hr);
 		goto free_for_reconnect;
 	}
 
@@ -126,9 +142,12 @@ void on_audio_playback(void *param, obs_source_t *source, const struct audio_dat
 	}
 	wasapi_playback_copy_to_output(playback);
 
-	if (FAILED(wasapi_playback_release_buffer(playback))) {
+	hr = wasapi_playback_release_buffer(playback);
+	if (FAILED(hr)) {
+		log_stream_lost(monitor, WASAPI_PLAYBACK_RELEASE_BUFFER, hr);
 		goto free_for_reconnect;
 	}
+	wasapi_playback_set_stream_lost(monitor, false);
 
 	goto unlock;
 
