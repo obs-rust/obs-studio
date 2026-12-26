@@ -122,6 +122,53 @@ bool libobs_to_py_(const char *type, void *libobs_in, bool ownership, PyObject *
 	libobs_to_py_(#type " *", obs_obj, ownership, py_obj, NULL, __func__, __LINE__)
 #define py_to_libobs(type, py_obj, libobs_out) py_to_libobs_(#type " *", py_obj, libobs_out, NULL, __func__, __LINE__)
 
+void py_release_source(void *source)
+{
+	obs_source_release(source);
+}
+
+static void release_sceneitem(void *item)
+{
+	obs_sceneitem_release(item);
+}
+
+PyObject *py_take_list_(const char *type, void *const *objects, size_t num, void (*release)(void *object))
+{
+	DARRAY(void *) unused;
+	da_init(unused);
+
+	PyObject *list = PyList_New(0);
+	for (size_t i = 0; i < num && list; i++) {
+		PyObject *py_object = NULL;
+
+		if (!libobs_to_py_(type, objects[i], false, &py_object, NULL, __func__, __LINE__)) {
+			da_push_back(unused, &objects[i]);
+		} else if (!py_object || PyList_Append(list, py_object) != 0) {
+			Py_DECREF(list);
+			list = NULL;
+		}
+		Py_XDECREF(py_object);
+	}
+
+	/* The last reference destroys the object, which can wait and call back.
+	 * A callback on this thread must not find our exception. */
+	if (!list || unused.num) {
+		void *const *released = list ? unused.array : objects;
+		size_t count = list ? unused.num : num;
+
+		PyObject *error, *value, *traceback;
+		PyErr_Fetch(&error, &value, &traceback);
+		release_python();
+		for (size_t i = 0; i < count; i++)
+			release(released[i]);
+		reacquire_python();
+		PyErr_Restore(error, value, traceback);
+	}
+
+	da_free(unused);
+	return list;
+}
+
 /* While this waits for the GIL, the callback can be removed and its script
  * freed. So check script_callback_removed() after it, before anything that can
  * hand the GIL over. */
@@ -842,7 +889,11 @@ static PyObject *obs_python_signal_handler_connect(PyObject *self, PyObject *arg
 	struct python_obs_callback *cb = add_python_obs_callback(script, py_cb);
 	calldata_set_ptr(&cb->base.extra, "handler", handler);
 	calldata_set_string(&cb->base.extra, "signal", signal);
+
+	/* Only the callback is safe to use from here on, not the script. */
+	release_python();
 	signal_handler_connect(handler, signal, calldata_signal_callback, cb);
+	reacquire_python();
 	return python_none();
 }
 
@@ -936,7 +987,11 @@ static PyObject *obs_python_signal_handler_connect_global(PyObject *self, PyObje
 
 	struct python_obs_callback *cb = add_python_obs_callback(script, py_cb);
 	calldata_set_ptr(&cb->base.extra, "handler", handler);
+
+	/* Only the callback is safe to use from here on, not the script. */
+	release_python();
 	signal_handler_connect_global(handler, calldata_signal_callback_global, cb);
+	reacquire_python();
 	return python_none();
 }
 
@@ -1049,11 +1104,18 @@ static PyObject *hotkey_register_frontend(PyObject *self, PyObject *args)
 		return NULL;
 
 	struct python_obs_callback *cb = add_python_obs_callback(script, py_cb);
-	cb->base.on_remove = on_remove_hotkey;
+
+	release_python();
 	id = obs_hotkey_register_frontend(name, desc, hotkey_callback, cb);
+	reacquire_python();
 	calldata_set_int(&cb->base.extra, "id", (long long)id);
 
-	if (id == OBS_INVALID_HOTKEY_ID)
+	/* on_remove_hotkey() needs the id. If the script was unloaded before there
+	 * was one, nothing has unregistered the hotkey. */
+	cb->base.on_remove = on_remove_hotkey;
+	if (script_callback_removed(&cb->base))
+		on_remove_hotkey(cb);
+	else if (id == OBS_INVALID_HOTKEY_ID)
 		remove_python_obs_callback(cb);
 
 	UNUSED_PARAMETER(self);
@@ -1254,16 +1316,27 @@ fail:
 
 /* -------------------------------------------- */
 
+/* The enumerations hold a libobs lock while they call back, so they only collect
+ * the objects, with a reference to each, and need no GIL (#7946). */
+struct object_list {
+	DARRAY(void *) objects;
+};
+
+static PyObject *take_list(const char *type, struct object_list *list, void (*release)(void *object))
+{
+	PyObject *py_list = py_take_list_(type, list->objects.array, list->objects.num, release);
+	da_free(list->objects);
+	return py_list;
+}
+
 static bool enum_sources_proc(void *param, obs_source_t *source)
 {
-	PyObject *list = param;
-	PyObject *py_source;
+	struct object_list *list = param;
+	void *ref = obs_source_get_ref(source);
 
-	if (libobs_to_py(obs_source_t, source, false, &py_source)) {
-		obs_source_get_ref(source);
-		PyList_Append(list, py_source);
-		Py_DECREF(py_source);
-	}
+	/* NULL: its last reference is gone, it only waits for the lock */
+	if (ref)
+		da_push_back(list->objects, &ref);
 	return true;
 }
 
@@ -1272,9 +1345,12 @@ static PyObject *enum_sources(PyObject *self, PyObject *args)
 	UNUSED_PARAMETER(self);
 	UNUSED_PARAMETER(args);
 
-	PyObject *list = PyList_New(0);
-	obs_enum_sources(enum_sources_proc, list);
-	return list;
+	struct object_list list = {0};
+
+	release_python();
+	obs_enum_sources(enum_sources_proc, &list);
+	reacquire_python();
+	return take_list("obs_source_t *", &list, py_release_source);
 }
 
 static void source_enum_filters_proc(obs_source_t *parent, obs_source_t *filter, void *param)
@@ -1295,25 +1371,25 @@ static PyObject *source_enum_filters(PyObject *self, PyObject *args)
 	if (!py_to_libobs(obs_source_t, py_source, &source))
 		return python_none();
 
-	PyObject *list = PyList_New(0);
-	obs_source_enum_filters(source, source_enum_filters_proc, list);
-	return list;
+	struct object_list list = {0};
+
+	release_python();
+	obs_source_enum_filters(source, source_enum_filters_proc, &list);
+	reacquire_python();
+	return take_list("obs_source_t *", &list, py_release_source);
 }
 
 /* -------------------------------------------- */
 
 static bool enum_items_proc(obs_scene_t *scene, obs_sceneitem_t *item, void *param)
 {
-	PyObject *list = param;
-	PyObject *py_item;
+	struct object_list *list = param;
+	void *ref = item;
 
 	UNUSED_PARAMETER(scene);
 
-	if (libobs_to_py(obs_sceneitem_t, item, false, &py_item)) {
-		obs_sceneitem_addref(item);
-		PyList_Append(list, py_item);
-		Py_DECREF(py_item);
-	}
+	obs_sceneitem_addref(item);
+	da_push_back(list->objects, &ref);
 	return true;
 }
 
@@ -1329,9 +1405,12 @@ static PyObject *scene_enum_items(PyObject *self, PyObject *args)
 	if (!py_to_libobs(obs_scene_t, py_scene, &scene))
 		return python_none();
 
-	PyObject *list = PyList_New(0);
-	obs_scene_enum_items(scene, enum_items_proc, list);
-	return list;
+	struct object_list list = {0};
+
+	release_python();
+	obs_scene_enum_items(scene, enum_items_proc, &list);
+	reacquire_python();
+	return take_list("obs_sceneitem_t *", &list, release_sceneitem);
 }
 
 static PyObject *sceneitem_group_enum_items(PyObject *self, PyObject *args)
@@ -1346,28 +1425,41 @@ static PyObject *sceneitem_group_enum_items(PyObject *self, PyObject *args)
 	if (!py_to_libobs(obs_sceneitem_t, py_sceneitem, &sceneitem))
 		return python_none();
 
-	PyObject *list = PyList_New(0);
-	obs_sceneitem_group_enum_items(sceneitem, enum_items_proc, list);
-	return list;
+	struct object_list list = {0};
+
+	release_python();
+	obs_sceneitem_group_enum_items(sceneitem, enum_items_proc, &list);
+	reacquire_python();
+	return take_list("obs_sceneitem_t *", &list, release_sceneitem);
 }
 
 /* -------------------------------------------- */
 
+static void release_objects(struct object_list *list, void (*release)(void *object))
+{
+	release_python();
+	for (size_t i = 0; i < list->objects.num; i++)
+		release(list->objects.array[i]);
+	reacquire_python();
+	da_free(list->objects);
+}
+
 static PyObject *source_list_release(PyObject *self, PyObject *args)
 {
 	PyObject *list;
+	struct object_list objects = {0};
 	if (!parse_args(args, "O", &list))
 		return python_none();
 
 	Py_ssize_t count = PyList_Size(list);
 	for (Py_ssize_t i = 0; i < count; i++) {
 		PyObject *py_source = PyList_GetItem(list, i);
-		obs_source_t *source;
+		void *source;
 
-		if (py_to_libobs(obs_source_t, py_source, &source)) {
-			obs_source_release(source);
-		}
+		if (py_to_libobs(obs_source_t, py_source, &source))
+			da_push_back(objects.objects, &source);
 	}
+	release_objects(&objects, py_release_source);
 
 	UNUSED_PARAMETER(self);
 	return python_none();
@@ -1376,18 +1468,19 @@ static PyObject *source_list_release(PyObject *self, PyObject *args)
 static PyObject *sceneitem_list_release(PyObject *self, PyObject *args)
 {
 	PyObject *list;
+	struct object_list objects = {0};
 	if (!parse_args(args, "O", &list))
 		return python_none();
 
 	Py_ssize_t count = PyList_Size(list);
 	for (Py_ssize_t i = 0; i < count; i++) {
 		PyObject *py_item = PyList_GetItem(list, i);
-		obs_sceneitem_t *item;
+		void *item;
 
-		if (py_to_libobs(obs_sceneitem_t, py_item, &item)) {
-			obs_sceneitem_release(item);
-		}
+		if (py_to_libobs(obs_sceneitem_t, py_item, &item))
+			da_push_back(objects.objects, &item);
 	}
+	release_objects(&objects, release_sceneitem);
 
 	UNUSED_PARAMETER(self);
 	return python_none();

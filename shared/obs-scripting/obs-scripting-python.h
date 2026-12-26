@@ -173,6 +173,13 @@ static inline bool py_error_(const char *func, int line)
 #define relock_python() gstate = PyGILState_Ensure()
 #define unlock_python() PyGILState_Release(gstate)
 
+/* Around a libobs or frontend call that can wait for a lock or for another
+ * thread, or that can run callbacks: whoever it waits for may need the GIL
+ * (#7946). Python objects must not be used in between, and afterwards the
+ * script may be unloaded. */
+#define release_python() PyThreadState *thread_state = PyEval_SaveThread()
+#define reacquire_python() PyEval_RestoreThread(thread_state)
+
 struct py_source;
 typedef struct py_source py_source_t;
 
@@ -218,6 +225,11 @@ extern bool py_to_libobs_(const char *type, PyObject *py_in, void *libobs_out, c
 
 extern bool libobs_to_py_(const char *type, void *libobs_in, bool ownership, PyObject **py_out, const char *id,
 			  const char *func, int line);
+
+/* A list of the objects, which takes over the caller's reference to each. NULL
+ * with a Python exception, and without the references, when that fails. */
+extern PyObject *py_take_list_(const char *type, void *const *objects, size_t num, void (*release)(void *object));
+extern void py_release_source(void *source);
 
 extern bool py_call(PyObject *call, PyObject **ret, const char *arg_def, ...);
 extern bool py_import_script(const char *name);
