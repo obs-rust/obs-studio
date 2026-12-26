@@ -674,6 +674,8 @@ fn a_listed_monitor_looks_for_a_missed_sink_event() {
 /// #7931: the lookup holds no lock, so its answer may come too late.
 #[test]
 fn a_late_answer_reopens_nothing_else() {
+    type Meanwhile = fn(&mut Fake, M);
+
     fn destroyed(f: &mut Fake, m: M) {
         pulse_output::destroy(f, Some(m));
     }
@@ -686,7 +688,7 @@ fn a_late_answer_reopens_nothing_else() {
     fn reset(f: &mut Fake, m: M) {
         pulse_output::reset(f, m);
     }
-    let cases: [(fn(&mut Fake, M), usize, usize); 3] = [
+    let cases: [(Meanwhile, usize, usize); 3] = [
         (destroyed, 0, 0),
         (replaced_at_the_same_address, 0, 1),
         (reset, 1, 1),
