@@ -4492,6 +4492,7 @@ area.
 - **Unfinished Hybrid MP4/MOV recordings keep their frame times.** When OBS or the computer stops before a recording is finalized and the encoder had skipped a frame, the frames after it in that fragment had a wrong time, or all the same one. Issue [#7473](https://github.com/obs-rust/obs-studio/issues/7473).
 
 - **High-refresh Wayland screen capture shows the newest frame.** On a 120-240 Hz display captured into a 60 fps canvas, PipeWire screen capture drew a frame one or two compositor frames old on every tick (+8 to +33 ms); once the source is sustained faster than the output, each tick now draws the newest frame. *Linux*. Issue [#6567](https://github.com/obs-rust/obs-studio/issues/6567).
+- **A slow desktop portal no longer removes screen captures.** When the desktop portal did not answer while OBS started, OBS showed no window for 25 seconds. It then loaded the scenes without their PipeWire screen captures, and said that a plugin was missing. It now waits at most one second, keeps the captures, and starts them with their saved screen when the portal answers. *Linux*, pending merge. Issues [#7792](https://github.com/obs-rust/obs-studio/issues/7792), [#7791](https://github.com/obs-rust/obs-studio/issues/7791).
 
 - **Lower NVENC latency without lookahead.** NVENC now waits for one mini-GOP (B-frames + 3 frames) before reading output instead of the whole surface ring, cutting 50-100 ms of encoder delay at the default 2 B-frames and more on UHQ; lookahead keeps the full ring. Issue [#6572](https://github.com/obs-rust/obs-studio/issues/6572).
 
