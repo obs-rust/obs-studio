@@ -85,6 +85,8 @@ struct Model {
     children: RefCell<Vec<Vec<u32>>>,
     calls: RefCell<Vec<Call>>,
     signals: RefCell<Vec<Seen>>,
+    /// What a handler could see that it must not.
+    violations: RefCell<Vec<String>>,
     /// The highest lock depth any scene reached.
     max_depth: Cell<u32>,
 }
@@ -226,6 +228,28 @@ impl Model {
         })
     }
 
+    /// Code that runs now can walk every list: no group may hold itself.
+    fn callback(&self, at: &str) {
+        for id in 1..self.items.borrow().len() as u32 {
+            let item = self.item(id);
+            if !item.is_group {
+                continue;
+            }
+            let mut cur = self.scene(item.group_scene).first;
+            for _ in 0..64 {
+                if cur == id {
+                    let text = format!("{at}: group {id} is in itself");
+                    self.violations.borrow_mut().push(text);
+                    break;
+                }
+                if cur == NULL {
+                    break;
+                }
+                cur = self.item(cur).next;
+            }
+        }
+    }
+
     fn log(&self, call: Call) {
         self.calls.borrow_mut().push(call);
     }
@@ -358,6 +382,7 @@ impl Reorder for Model {
 
     fn remove_group_transform(&self, group: Option<u32>, item: u32) {
         self.log(Call::RemoveGroupTransform(raw(group), item));
+        self.callback("remove_group_transform");
         if let Some(group) = group
             && self.item(item).parent != NULL
         {
@@ -387,6 +412,7 @@ impl Reorder for Model {
 
     fn move_hotkeys(&self, parent: u32, item: u32) {
         self.log(Call::MoveHotkeys(parent, item));
+        self.callback("move_hotkeys");
         self.set(item, |i| i.hotkeys = parent);
     }
 
@@ -411,6 +437,7 @@ impl Reorder for Model {
 
     fn move_active_child(&self, from: Option<u32>, to: u32, item: u32) {
         self.log(Call::MoveActiveChild(raw(from), to, item));
+        self.callback("move_active_child");
         if from == Some(to) || !self.item(item).active {
             return;
         }
@@ -430,10 +457,12 @@ impl Reorder for Model {
         self.log(Call::ApplyGroupTransform(item, raw(group)));
         let offset = self.item(group.expect("a group")).pos;
         self.set(item, |i| i.pos -= offset);
+        self.callback("apply_group_transform");
     }
 
     fn resize_group(&self, group: u32) {
         self.log(Call::ResizeGroup(group));
+        self.callback("resize_group");
     }
 
     fn signal_reorder(&self, scene: u32) {
@@ -642,16 +671,16 @@ fn moves_items_into_a_group_step_by_step() {
             Call::SetFirstItem(gs, NULL),
             Call::AddRef(gs),
             Call::Lock(gs),
-            Call::SetFirstItem(gs, a),
-            Call::MoveHotkeys(gs, a),
             Call::SetPrev(a, NULL),
             Call::SetNext(a, NULL),
+            Call::SetFirstItem(gs, a),
+            Call::MoveHotkeys(gs, a),
             Call::MoveActiveChild(SCENE, gs, a),
             Call::SetParent(a, gs),
             Call::ApplyGroupTransform(a, g),
-            Call::MoveHotkeys(gs, g1),
             Call::SetPrev(g1, a),
             Call::SetNext(g1, NULL),
+            Call::MoveHotkeys(gs, g1),
             Call::MoveActiveChild(gs, gs, g1),
             Call::SetParent(g1, gs),
             Call::SetNext(a, g1),
@@ -771,4 +800,64 @@ fn empties_a_group_without_a_run() {
     assert_eq!(m.item(g1).hotkeys, SCENE);
     assert!(m.calls().contains(&Call::ResizeGroup(g)));
     m.assert_refs();
+}
+
+/// Every order of `items`.
+fn permutations(items: &[u32]) -> Vec<Vec<u32>> {
+    if items.is_empty() {
+        return vec![Vec::new()];
+    }
+    let mut out = Vec::new();
+    for (index, &first) in items.iter().enumerate() {
+        let mut rest = items.to_vec();
+        rest.remove(index);
+        for mut tail in permutations(&rest) {
+            tail.insert(0, first);
+            out.push(tail);
+        }
+    }
+    out
+}
+
+/// #7954: handlers and sources that the call runs can walk the scenes. At none of
+/// those points does a group hold itself: every order of two items, two
+/// groups and an item of the first group, each item in the scene or in a
+/// group.
+#[test]
+fn no_group_is_ever_in_itself() {
+    let mut moved = 0;
+    for choice in 0..27usize {
+        for perm in permutations(&[0, 1, 2, 3, 4]) {
+            let m = Model::new();
+            let a = m.push(SCENE, 1);
+            let g = m.push_group(SCENE, 10);
+            let b = m.push(SCENE, 2);
+            let h = m.push_group(SCENE, 20);
+            let x = m.push(m.group_scene_of(g), 3);
+            let ids = [a, b, x, g, h];
+            let homes = [NULL, g, h];
+            let home = |i: u32| match i {
+                0 => homes[choice % 3],
+                1 => homes[choice / 3 % 3],
+                2 => homes[choice / 9],
+                _ => NULL,
+            };
+            let mut order = Vec::new();
+            for &top in perm.iter().filter(|&&i| home(i) == NULL) {
+                let top = ids[top as usize];
+                order.push((NULL, top));
+                for &sub in perm.iter().filter(|&&i| home(i) == top) {
+                    order.push((top, ids[sub as usize]));
+                }
+            }
+            if order == m.current() {
+                continue;
+            }
+            assert!(m.call(Some(SCENE), &order, order.len()));
+            assert_eq!(m.current(), order);
+            assert_eq!(*m.violations.borrow(), [""; 0], "{order:?}");
+            moved += 1;
+        }
+    }
+    assert!(moved > 3000, "{moved}");
 }

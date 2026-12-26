@@ -13,8 +13,16 @@
  * the detach stand-ins link and unlink as the real ones do; the add answers
  * the group item or NULL, as the script says. After the call the log gets
  * every item's parent and links, each scene's first item and the result.
- * Planted mutants of the original run through the same probe. No
- * intentional differences. */
+ * Planted mutants of the original run through the same probe.
+ *
+ * Intentional difference (#7925): the export updates the items' transforms
+ * before the first detach and moves every active child before the first group
+ * transform, with the group's list complete. So the export's calls for the
+ * items are compared by kind, each kind in its order and without the links;
+ * all other calls, and the final lists, are compared as they are. The export
+ * also looks at the group under the scene's lock after the signal; those two
+ * lock calls are dropped. An array with an item twice, which the export
+ * refuses, can crash the original and is not run here. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include <stdlib.h>
@@ -98,6 +106,8 @@ struct gi_log {
 	 * releases. */
 	unsigned added;
 	unsigned released;
+	/* References to the array's items that the call kept, or released twice. */
+	long held;
 };
 
 /* Stand-ins nothing dereferences. */
@@ -262,9 +272,10 @@ static obs_sceneitem_t *rec_add_internal(obs_scene_t *scene, obs_source_t *sourc
 static void rec_item_release(obs_sceneitem_t *item)
 {
 	struct gi_run *run = current_run;
-	if (item != &run->items[GI_ITEMS - 1])
-		abort();
-	run->log->released++;
+	if (item == &run->items[GI_ITEMS - 1])
+		run->log->released++;
+	else
+		os_atomic_dec_long(&item->ref);
 }
 
 /* Only for a group that is taken out again, when an item left the scene
@@ -284,6 +295,15 @@ static void rec_move_active_child(obs_scene_t *from, obs_scene_t *to, obs_scenei
 static void rec_remove_transform(obs_sceneitem_t *group, obs_sceneitem_t *item)
 {
 	record(OP_REMOVE_TRANSFORM, group, item, NULL, links(item));
+}
+
+/* update_item_transform(item, false): where the original has
+ * remove_group_transform() with the new group, whose transform is none. */
+static void rec_update_transform(obs_sceneitem_t *item, bool update_tex)
+{
+	if (update_tex)
+		abort();
+	record(OP_REMOVE_TRANSFORM, &current_run->items[GI_ITEMS - 1], item, NULL, links(item));
 }
 
 static void rec_apply_transform(obs_sceneitem_t *item, obs_sceneitem_t *group)
@@ -334,6 +354,7 @@ static void rec_signal(signal_handler_t *handler, const char *signal, calldata_t
 #define move_active_child rec_move_active_child
 #define remove_group_transform rec_remove_transform
 #define apply_group_transform rec_apply_transform
+#define update_item_transform rec_update_transform
 #define resize_group rec_resize
 #define obs_weak_canvas_get_canvas rec_get_canvas
 #define obs_source_get_canvas(source) rec_get_canvas((source)->canvas)
@@ -349,6 +370,7 @@ static void rec_signal(signal_handler_t *handler, const char *signal, calldata_t
 #undef obs_sceneitem_set_visibility
 #undef obs_sceneitem_release
 #undef resize_group
+#undef update_item_transform
 #undef apply_group_transform
 #undef remove_group_transform
 #undef move_active_child
@@ -573,6 +595,8 @@ static void run(struct gi_log *log, insert_fn fn, const struct gi_script *s)
 	for (unsigned i = 0; i < GI_SCENES; i++)
 		record(OP_FIRST, &scenes[i], scenes[i].first_item, NULL, state.depth[i]);
 	record(OP_RESULT, result, NULL, NULL, 0);
+	for (unsigned i = 0; i < GI_ITEMS; i++)
+		log->held |= os_atomic_load_long(&items[i].ref);
 
 	current_run = NULL;
 	free(items);
@@ -598,8 +622,53 @@ static bool logs_equal(const struct gi_log *x, const struct gi_log *y)
 	return true;
 }
 
+static bool is_item_call(unsigned op)
+{
+	return op == OP_REMOVE_TRANSFORM || op == OP_DETACH || op == OP_MOVE_ACTIVE_CHILD || op == OP_APPLY_TRANSFORM;
+}
+
+/* Sorts the calls for the items, which come in one run, by kind, and drops
+ * the links they saw. */
+static void sort_item_calls(struct gi_log *log)
+{
+	static const unsigned kinds[] = {OP_REMOVE_TRANSFORM, OP_DETACH, OP_MOVE_ACTIVE_CHILD, OP_APPLY_TRANSFORM};
+	struct gi_entry sorted[GI_LOG_MAX];
+	unsigned count = log->count < GI_LOG_MAX ? log->count : GI_LOG_MAX;
+	unsigned start = 0;
+	while (start < count && !is_item_call(log->entries[start].op))
+		start++;
+	unsigned end = start;
+	while (end < count && is_item_call(log->entries[end].op))
+		end++;
+	unsigned next = 0;
+	for (unsigned kind = 0; kind < 4; kind++) {
+		for (unsigned i = start; i < end; i++) {
+			if (log->entries[i].op != kinds[kind])
+				continue;
+			sorted[next] = log->entries[i];
+			sorted[next++].d = 0;
+		}
+	}
+	for (unsigned i = 0; i < next; i++)
+		log->entries[start + i] = sorted[i];
+}
+
+/* Drops the lock and unlock of the scene right after the signal. */
+static void drop_recheck(struct gi_log *log)
+{
+	for (unsigned i = 0; i + 2 < log->count && i + 2 < GI_LOG_MAX; i++) {
+		struct gi_entry *e = &log->entries[i];
+		if (e[0].op != OP_SIGNAL || e[1].op != OP_LOCK || e[1].a != 1 || e[2].op != OP_UNLOCK || e[2].a != 1)
+			continue;
+		unsigned count = log->count < GI_LOG_MAX ? log->count : GI_LOG_MAX;
+		memmove(&e[1], &e[3], (count - i - 3) * sizeof(*e));
+		log->count -= 2;
+		return;
+	}
+}
+
 /* Bit 0: the logs differ; bit 1: a log overflowed; bit 2: the export kept or
- * over-released the group item's reference. */
+ * over-released a reference to the group item or to an item of the array. */
 static unsigned compare(insert_fn expected, insert_fn actual, const struct gi_script *s, bool export)
 {
 	struct gi_log *logs = calloc(2, sizeof(*logs));
@@ -610,11 +679,16 @@ static unsigned compare(insert_fn expected, insert_fn actual, const struct gi_sc
 	unsigned result = 0;
 	if (logs[0].count > GI_LOG_MAX || logs[1].count > GI_LOG_MAX)
 		result |= 2;
+	if (export) {
+		sort_item_calls(&logs[0]);
+		sort_item_calls(&logs[1]);
+		drop_recheck(&logs[1]);
+	}
 	if (!logs_equal(&logs[0], &logs[1]))
 		result |= 1;
 	/* The caller's reference to an added item (#7740), which the C does not
 	 * give or release. */
-	if (export && logs[1].added != logs[1].released)
+	if (export && (logs[1].added != logs[1].released || logs[1].held))
 		result |= 4;
 	free(logs);
 	return result;

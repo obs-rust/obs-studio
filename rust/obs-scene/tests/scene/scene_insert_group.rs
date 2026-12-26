@@ -29,7 +29,8 @@ enum Call {
     Lock(u32),
     Unlock(u32),
     SetFirstItem(u32, u32),
-    RemoveGroupTransform(u32, u32),
+    ItemAddref(u32),
+    UpdateTransform(u32),
     Detach(u32),
     SetNext(u32, u32),
     SetPrev(u32, u32),
@@ -77,8 +78,38 @@ struct Seen {
     locks: [u32; 2],
 }
 
+/// A call that runs handlers or a source's callbacks for an item: while the
+/// items are still in the scene, or when they are in the group. `Added` is the
+/// group's `"item_add"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum At {
+    InScene(u32),
+    InGroup(u32),
+    Added,
+}
+
+/// What a handler does in such a call.
+#[derive(Clone, Copy, Debug)]
+enum Act {
+    /// `obs_sceneitem_remove(item)`.
+    Remove(u32),
+    /// Moves the item into the other scene (another group's, say).
+    MoveAway(u32),
+    /// Moves the item into the new group.
+    Join(u32),
+    /// Moves the item to the front of its scene.
+    ToFront(u32),
+    /// Changes the item's position.
+    Place(u32, i32),
+}
+
 #[derive(Debug, Default)]
 struct Model {
+    /// What a handler could see that it must not.
+    violations: RefCell<Vec<String>>,
+    /// Items that a handler removed.
+    gone: RefCell<Vec<u32>>,
+    hook: Cell<Option<(At, Act)>>,
     /// Index 0 is the NULL item, never used.
     items: RefCell<Vec<Item>>,
     /// Index 0 is the NULL scene, never used.
@@ -244,6 +275,78 @@ impl Model {
         self.set(item, |i| i.parent = NULL);
     }
 
+    /// The list as a walk finds it, for at most 64 items.
+    fn walk(&self, scene: u32) -> Vec<u32> {
+        let mut out = Vec::new();
+        let mut cur = self.scene(scene).first;
+        while cur != NULL && out.len() < 64 {
+            out.push(cur);
+            cur = self.item(cur).next;
+        }
+        out
+    }
+
+    /// Code that runs now can walk every list: no group may hold itself, and
+    /// each item is in one list, once, the one of its parent.
+    fn callback(&self, at: &str, hook: Option<At>) {
+        let lists: Vec<Vec<u32>> = (0..self.scene_count())
+            .map(|scene| self.walk(scene as u32))
+            .collect();
+        for id in 1..self.items.borrow().len() as u32 {
+            if self.gone.borrow().contains(&id) {
+                continue;
+            }
+            let item = self.item(id);
+            if item.is_group && lists[item.group_scene as usize].contains(&id) {
+                let text = format!("{at}: group {id} is in itself");
+                self.violations.borrow_mut().push(text);
+            }
+            let found: Vec<u32> = lists
+                .iter()
+                .enumerate()
+                .flat_map(|(scene, list)| {
+                    list.iter().filter(|&&i| i == id).map(move |_| scene as u32)
+                })
+                .collect();
+            if found != [item.parent] {
+                let text = format!("{at}: item {id} of scene {} is in {found:?}", item.parent);
+                self.violations.borrow_mut().push(text);
+            }
+        }
+        if let Some((when, act)) = self.hook.get()
+            && Some(when) == hook
+        {
+            self.hook.set(None);
+            self.act(act);
+        }
+    }
+
+    fn act(&self, act: Act) {
+        match act {
+            Act::Remove(item) => {
+                let parent = self.item(item).parent as usize;
+                self.children.borrow_mut()[parent].retain(|&i| i != item);
+                self.unlink(item);
+                self.set(item, |i| i.refs -= 1);
+                self.gone.borrow_mut().push(item);
+            }
+            Act::MoveAway(item) => {
+                self.unlink(item);
+                self.link_after(OTHER, item, None);
+            }
+            Act::Join(item) => {
+                self.unlink(item);
+                self.link_after(GROUP_SCENE, item, None);
+            }
+            Act::ToFront(item) => {
+                let parent = self.item(item).parent;
+                self.unlink(item);
+                self.link_after(parent, item, None);
+            }
+            Act::Place(item, pos) => self.set(item, |i| i.pos = pos),
+        }
+    }
+
     fn call(&self, scene: Option<u32>, array: &[u32], count: usize) -> Option<u32> {
         *self.array.borrow_mut() = array.to_vec();
         insert_group(self, scene, NAME, !array.is_empty(), count)
@@ -361,15 +464,14 @@ impl GroupInsert for Model {
         self.scenes.borrow_mut()[scene as usize].first = item;
     }
 
-    fn remove_group_transform(&self, group: u32, item: u32) {
-        self.log(Call::RemoveGroupTransform(group, item));
-        // Nothing for an item with no parent or no group; otherwise the
-        // item's transform out of the group's frame.
-        if self.item(item).parent == NULL || group == NULL {
-            return;
-        }
-        let offset = self.item(group).pos;
-        self.set(item, |item| item.pos += offset);
+    fn item_addref(&self, item: u32) {
+        self.log(Call::ItemAddref(item));
+        self.set(item, |i| i.refs += 1);
+    }
+
+    fn update_transform(&self, item: u32) {
+        self.log(Call::UpdateTransform(item));
+        self.callback("update_transform", Some(At::InScene(item)));
     }
 
     fn detach(&self, item: u32) {
@@ -396,6 +498,7 @@ impl GroupInsert for Model {
 
     fn move_active_child(&self, from: u32, to: u32, item: u32) {
         self.log(Call::MoveActiveChild(from, to, item));
+        self.callback("move_active_child", None);
         if from == to || !self.item(item).active {
             return;
         }
@@ -408,10 +511,12 @@ impl GroupInsert for Model {
         self.log(Call::ApplyGroupTransform(item, group));
         let offset = self.item(group).pos;
         self.set(item, |item| item.pos -= offset);
+        self.callback("apply_group_transform", Some(At::InGroup(item)));
     }
 
     fn resize_group(&self, group: u32) {
         self.log(Call::ResizeGroup(group));
+        self.callback("resize_group", None);
         // The content starts at the group's origin, and the group moves so
         // the content stays where it is drawn.
         let inner = self.list(self.item(group).group_scene);
@@ -434,6 +539,7 @@ impl GroupInsert for Model {
             locks: self.locks(),
         };
         self.signals.borrow_mut().push(seen);
+        self.callback("signal_item_add", Some(At::Added));
     }
 }
 
@@ -597,7 +703,7 @@ fn one_item_in_the_middle() {
     assert_eq!(m.signals.borrow().len(), 1);
 }
 
-/// The original's calls in order, each with the lock depths of the scene
+/// The calls in order, each with the lock depths of the scene
 /// and the group's scene when it starts.
 #[test]
 fn call_order_and_locks() {
@@ -626,27 +732,49 @@ fn call_order_and_locks() {
             (Call::Parent(g), [1, 1]),
             (Call::Parent(b), [1, 1]),
             (Call::Parent(a), [1, 1]),
-            (Call::SetFirstItem(gs, b), [1, 1]),
-            (Call::RemoveGroupTransform(g, a), [1, 1]),
+            (Call::ItemAddref(b), [1, 1]),
+            (Call::ItemAddref(a), [1, 1]),
+            (Call::Parent(a), [1, 1]),
+            (Call::UpdateTransform(a), [1, 1]),
+            (Call::Parent(b), [1, 1]),
+            (Call::UpdateTransform(b), [1, 1]),
+            (Call::Parent(g), [1, 1]),
+            (Call::Parent(b), [1, 1]),
+            (Call::Parent(a), [1, 1]),
             (Call::Detach(a), [1, 1]),
-            (Call::RemoveGroupTransform(g, b), [1, 1]),
             (Call::Detach(b), [1, 1]),
             (Call::SetNext(b, a), [1, 1]),
             (Call::SetPrev(a, b), [1, 1]),
             (Call::SetParent(b, gs), [1, 1]),
-            (Call::MoveActiveChild(SCENE, gs, b), [1, 1]),
-            (Call::ApplyGroupTransform(b, g), [1, 1]),
             (Call::SetNext(a, NULL), [1, 1]),
             (Call::SetParent(a, gs), [1, 1]),
-            (Call::MoveActiveChild(SCENE, gs, a), [1, 1]),
-            (Call::ApplyGroupTransform(a, g), [1, 1]),
             (Call::SetPrev(b, NULL), [1, 1]),
+            (Call::SetFirstItem(gs, b), [1, 1]),
+            (Call::Parent(g), [1, 1]),
+            (Call::Parent(b), [1, 1]),
+            (Call::MoveActiveChild(SCENE, gs, b), [1, 1]),
+            (Call::Parent(g), [1, 1]),
+            (Call::Parent(a), [1, 1]),
+            (Call::MoveActiveChild(SCENE, gs, a), [1, 1]),
+            (Call::Parent(g), [1, 1]),
+            (Call::Parent(b), [1, 1]),
+            (Call::ApplyGroupTransform(b, g), [1, 1]),
+            (Call::Parent(g), [1, 1]),
+            (Call::Parent(a), [1, 1]),
+            (Call::ApplyGroupTransform(a, g), [1, 1]),
+            (Call::Parent(g), [1, 1]),
             (Call::ResizeGroup(g), [1, 1]),
+            (Call::Parent(g), [1, 1]),
             (Call::Unlock(gs), [1, 1]),
             (Call::Unlock(SCENE), [1, 0]),
             (Call::SignalItemAdd(SCENE, g), [0, 0]),
+            (Call::Lock(SCENE), [0, 0]),
+            (Call::Parent(g), [1, 0]),
+            (Call::Unlock(SCENE), [1, 0]),
             (Call::SceneRelease(gs), [0, 0]),
             (Call::ItemRelease(g), [0, 0]),
+            (Call::ItemRelease(b), [0, 0]),
+            (Call::ItemRelease(a), [0, 0]),
         ]
     );
     assert_eq!(m.item(g).refs, 1);
@@ -790,4 +918,203 @@ fn a_group_that_an_item_joined_stays() {
     assert_eq!(m.item(group).refs, 1);
     assert_eq!(m.signals.borrow().len(), 1);
     assert_eq!(m.locks(), [0, 0]);
+}
+
+/// A scene of three items and one more, and the call's array: `count` of the
+/// three, in one of their orders.
+fn three(order: [usize; 3], count: usize) -> (Model, Vec<u32>, u32) {
+    let m = Model::new();
+    let items = [m.push(SCENE, 10), m.push(SCENE, 20), m.push(SCENE, 30)];
+    let last = m.push(SCENE, 40);
+    for item in items {
+        m.set(item, |i| {
+            i.active = true;
+            i.refs = 1;
+        });
+        m.children.borrow_mut()[SCENE as usize].push(item);
+    }
+    let array = order.iter().take(count).map(|&i| items[i]).collect();
+    (m, array, last)
+}
+
+const ORDERS: [[usize; 3]; 6] = [
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
+];
+
+/// #7925: handlers and sources that the call runs can walk the scenes. At each
+/// of those points no group holds itself, and each item is in one list.
+#[test]
+fn no_group_is_ever_in_itself() {
+    for order in ORDERS {
+        for count in 1..=3 {
+            let (m, array, _) = three(order, count);
+            m.call(Some(SCENE), &array, count).unwrap();
+            assert_eq!(*m.violations.borrow(), [""; 0], "{array:?}");
+        }
+    }
+}
+
+/// #7925: a handler takes an item out while the items are still in the scene:
+/// NULL, no group, no signal, and the others are not changed.
+#[test]
+fn an_item_that_a_handler_took_answers_null() {
+    for at in 0..3 {
+        for taken in 0..3 {
+            for away in [false, true] {
+                let (m, array, last) = three([0, 1, 2], 3);
+                let item = array[taken];
+                let act = if away {
+                    Act::MoveAway(item)
+                } else {
+                    Act::Remove(item)
+                };
+                m.hook.set(Some((At::InScene(array[at]), act)));
+
+                assert_eq!(m.call(Some(SCENE), &array, 3), None);
+
+                let mut left = array.clone();
+                left.remove(taken);
+                left.push(last);
+                assert_eq!(m.list(SCENE), left);
+                assert_eq!(m.list(OTHER), if away { vec![item] } else { vec![] });
+                assert!(m.list(GROUP_SCENE).is_empty());
+                for (index, &item) in array.iter().enumerate() {
+                    assert_eq!(m.item(item).pos, 10 * (index as i32 + 1));
+                    let held = i32::from(away || index != taken);
+                    assert_eq!(m.item(item).refs, held);
+                }
+                assert!(m.signals.borrow().is_empty());
+                assert_eq!(*m.violations.borrow(), [""; 0]);
+                assert_eq!(m.locks(), [0, 0]);
+            }
+        }
+    }
+}
+
+/// #7925: the same for the group itself.
+#[test]
+fn a_group_that_a_handler_removed_answers_null() {
+    let (m, array, last) = three([0, 1, 2], 3);
+    let group = last + 1;
+    m.hook
+        .set(Some((At::InScene(array[1]), Act::Remove(group))));
+
+    assert_eq!(m.call(Some(SCENE), &array, 3), None);
+
+    assert_eq!(m.list(SCENE), [array[0], array[1], array[2], last]);
+    assert_eq!(m.item(group).refs, 0);
+    assert!(m.signals.borrow().is_empty());
+    assert_eq!(*m.violations.borrow(), [""; 0]);
+    assert_eq!(m.locks(), [0, 0]);
+}
+
+/// #7925: a handler puts an item into the new group, changes the order or
+/// moves the group: the call goes on, and the items stay where they are drawn.
+#[test]
+fn other_changes_by_a_handler_are_fine() {
+    let (_, _, last) = three([0, 1, 2], 3);
+    let group = last + 1;
+    for (act, first, inner) in [
+        (Act::Join(last), vec![group], vec![1, 2, 3, last]),
+        (Act::ToFront(3), vec![group, last], vec![1, 2, 3]),
+        (Act::Place(group, 7), vec![group, last], vec![1, 2, 3]),
+    ] {
+        let (m, array, _) = three([0, 1, 2], 3);
+        m.hook.set(Some((At::InScene(array[1]), act)));
+
+        assert_eq!(m.call(Some(SCENE), &array, 3), Some(group));
+
+        assert_eq!(m.list(SCENE), first, "{act:?}");
+        assert_eq!(m.list(GROUP_SCENE), inner, "{act:?}");
+        for (index, &item) in array.iter().enumerate() {
+            assert_eq!(m.on_screen(item), 10 * (index as i32 + 1), "{act:?}");
+        }
+        assert_eq!(*m.violations.borrow(), [""; 0], "{act:?}");
+        assert_eq!(m.signals.borrow().len(), 1);
+    }
+}
+
+/// #7925: a handler removes an item that is in the group already. Its source
+/// is no longer an active child of either scene, and it is left alone.
+#[test]
+fn an_item_removed_from_the_new_group_is_not_active() {
+    for at in 0..3 {
+        for removed in 0..3 {
+            let (m, array, last) = three([0, 1, 2], 3);
+            let item = array[removed];
+            m.hook
+                .set(Some((At::InGroup(array[at]), Act::Remove(item))));
+
+            let group = m.call(Some(SCENE), &array, 3);
+
+            assert_eq!(group, Some(last + 1));
+            let mut left = array.clone();
+            left.remove(removed);
+            assert_eq!(m.list(GROUP_SCENE), left);
+            assert_eq!(m.children.borrow()[GROUP_SCENE as usize], left);
+            assert!(m.children.borrow()[SCENE as usize].is_empty());
+            assert_eq!(m.item(item).refs, 0);
+            assert_eq!(*m.violations.borrow(), [""; 0]);
+        }
+    }
+}
+
+/// #7925: a handler removes the group when the items are in it: NULL and no
+/// "item_add", as the group is gone.
+#[test]
+fn a_group_removed_with_its_items_answers_null() {
+    let (m, array, last) = three([0, 1, 2], 3);
+    let group = last + 1;
+    m.hook
+        .set(Some((At::InGroup(array[0]), Act::Remove(group))));
+
+    assert_eq!(m.call(Some(SCENE), &array, 3), None);
+
+    assert_eq!(m.list(SCENE), [last]);
+    assert_eq!(m.item(group).refs, 0);
+    assert!(m.signals.borrow().is_empty());
+    assert_eq!(m.locks(), [0, 0]);
+}
+
+/// #7925: a handler of "item_add" removes the group: NULL, as nothing holds
+/// the group for the caller.
+#[test]
+fn a_group_removed_when_it_is_added_answers_null() {
+    let (m, array, last) = three([0, 1, 2], 3);
+    let group = last + 1;
+    m.hook.set(Some((At::Added, Act::Remove(group))));
+
+    assert_eq!(m.call(Some(SCENE), &array, 3), None);
+
+    assert_eq!(m.list(SCENE), [last]);
+    assert_eq!(m.item(group).refs, 0);
+    assert_eq!(m.signals.borrow().len(), 1);
+    assert_eq!(*m.violations.borrow(), [""; 0]);
+    assert_eq!(m.locks(), [0, 0]);
+}
+
+/// #7925: an item that is in the array twice: NULL, before anything is
+/// created.
+#[test]
+fn an_item_given_twice_answers_null() {
+    for order in [&[1, 1][..], &[0, 0, 1], &[0, 1, 0], &[1, 0, 0], &[1, 2, 1]] {
+        let (m, items, last) = three([0, 1, 2], 3);
+        let array: Vec<u32> = order.iter().map(|&i| items[i]).collect();
+
+        assert_eq!(m.call(Some(SCENE), &array, array.len()), None, "{order:?}");
+
+        assert_eq!(m.list(SCENE), [items[0], items[1], items[2], last]);
+        assert_eq!(m.scene_count(), 3);
+        assert_eq!(m.canvas_refs.get(), 0);
+        for item in items {
+            assert_eq!(m.item(item).refs, 1);
+        }
+        assert!(m.signals.borrow().is_empty());
+        assert_eq!(m.locks(), [0, 0]);
+    }
 }

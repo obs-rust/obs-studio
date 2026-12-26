@@ -17,8 +17,10 @@
  * as the real one does. obs_scene_item_order_in_group_run() is the real
  * (Rust) one on both sides. After the call the log gets every item's parent
  * and links, each scene's first item and lock depth, and the result.
- * Planted mutants of the original run through the same probe. No
- * intentional differences. */
+ * Planted mutants of the original run through the same probe.
+ *
+ * Intentional difference (#7954): the links an item has when its hotkeys move
+ * into a group; see drop_hotkey_links(). */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include <stdarg.h>
@@ -633,6 +635,18 @@ static void run(struct ri_log *log, reorder_fn fn, const struct ri_script *s, bo
 }
 
 /* Field by field: an entry has padding (#6035). */
+/* The export has given an item its new links when its hotkeys move into a
+ * group, so that no walk from a hotkey handler finds the group in itself
+ * (#7954); the original gives them after. Drops the links that OP_MOVE_HOTKEYS saw. */
+static void drop_hotkey_links(struct ri_log *log)
+{
+	unsigned count = log->count < RI_LOG_MAX ? log->count : RI_LOG_MAX;
+	for (unsigned i = 0; i < count; i++) {
+		if (log->entries[i].op == OP_MOVE_HOTKEYS)
+			log->entries[i].d /= 10000;
+	}
+}
+
 static bool logs_equal(const struct ri_log *x, const struct ri_log *y)
 {
 	if (x->count != y->count)
@@ -649,7 +663,7 @@ static bool logs_equal(const struct ri_log *x, const struct ri_log *y)
 }
 
 /* Bit 0: the logs differ; bit 1: a log overflowed. */
-static unsigned compare(reorder_fn expected, reorder_fn actual, const struct ri_script *s, bool *untracked)
+static unsigned compare(reorder_fn expected, reorder_fn actual, const struct ri_script *s, bool *untracked, bool export)
 {
 	struct ri_log *logs = calloc(2, sizeof(*logs));
 	if (!logs)
@@ -660,6 +674,10 @@ static unsigned compare(reorder_fn expected, reorder_fn actual, const struct ri_
 	unsigned result = 0;
 	if (logs[0].count > RI_LOG_MAX || logs[1].count > RI_LOG_MAX)
 		result |= 2;
+	if (export) {
+		drop_hotkey_links(&logs[0]);
+		drop_hotkey_links(&logs[1]);
+	}
 	if (!logs_equal(&logs[0], &logs[1]))
 		result |= 1;
 	free(logs);
@@ -671,7 +689,7 @@ static unsigned compare(reorder_fn expected, reorder_fn actual, const struct ri_
 unsigned oracle_scene_reorder_items2_probe(reorder_fn actual, const struct ri_script *script)
 {
 	bool untracked = false;
-	unsigned result = compare(oracle_obs_scene_reorder_items2, actual, script, &untracked);
+	unsigned result = compare(oracle_obs_scene_reorder_items2, actual, script, &untracked, true);
 	return result | (untracked ? 4 : 0);
 }
 
@@ -687,7 +705,7 @@ unsigned oracle_scene_reorder_items2_mutant_probe(unsigned index, const struct r
 		return 0;
 	current_shape = &shapes[index];
 	bool ignored = false;
-	unsigned result = compare(oracle_obs_scene_reorder_items2, mutant, script, &ignored);
+	unsigned result = compare(oracle_obs_scene_reorder_items2, mutant, script, &ignored, false);
 	current_shape = NULL;
 	return result;
 }
