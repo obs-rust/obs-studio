@@ -45,6 +45,10 @@ name = "test_remux_queue_model"
 reason = "QtGui.framework references _OBJC_CLASS_$_MTLStageInputOutputDescriptor missing from Darling Metal; verified 7/7 pass with QT_QPA_PLATFORM=offscreen inside Ventura 13.0.1 KVM."
 
 [[tier2_kvm.ctest]]
+name = "test_frontend_api_call"
+reason = "Qt6::Core event-loop test segfaults under Darling (SIGSEGV); verified pass ON+OFF inside Ventura 13.0.1 KVM."
+
+[[tier2_kvm.ctest]]
 name = "test_settings_track_rows"
 reason = "QtGui.framework references _OBJC_CLASS_$_MTLStageInputOutputDescriptor missing from Darling Metal; verified 3/3 pass with QT_QPA_PLATFORM=offscreen inside Ventura 13.0.1 KVM."
 
@@ -82,16 +86,24 @@ target = "aarch64-apple-darwin"
 description = "Apple-only hardware, Swift/Metal, signing/notarization, arm64 app startup, and nightly ASan surfaces."
 
 [[tier3_hosted_macos.ctest]]
+name = "test_config_close_fault"
+reason = "Invokes host cmake -P preload wrapper at test runtime (test/cmocka/config-close-fault-run.cmake); runs natively on Linux and Tier 3 macos-26."
+
+[[tier3_hosted_macos.ctest]]
 name = "test_core_module_manifest_source"
 reason = "Configures and compiles a CMake fixture at test runtime (check_core_module_manifest_source.cmake); native-only residue (#5848)."
 
 # obs-studio-rust (obs-tests-app) native_build::* toolchain-invocation tests:
 # 17 OBS_NATIVE_FIXTURES compiler/Swift/linker replay contracts (ci/macos_native_fixtures.py)
-# plus 23 host-cmake configure contracts. All 40 also run natively on Linux in Fast Gate
+# plus 24 host-cmake configure contracts. All 41 also run natively on Linux in Fast Gate
 # on every PR/MQ/push and on Apple Silicon macOS 26 in Tier 3 nightly.
 [[tier3_hosted_macos.rust]]
 name = "obs-studio-rust::native_build::arc_and_manual_groups_keep_source_flags_through_expansion_and_pch"
 reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::canonical_display_startup_is_registered::canonical_display_startup_declared_runner"
+reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
 
 [[tier3_hosted_macos.rust]]
 name = "obs-studio-rust::native_build::canonical_freetype_file_sdk_is_registered::canonical_freetype_file_sdk_absent_configures"
