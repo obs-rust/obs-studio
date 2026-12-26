@@ -156,12 +156,25 @@ void GLN(set_raw_sampler)(struct gs_device *device, gs_samplerstate_t *sampler)
 	device->raw_load_sampler = sampler;
 }
 
+/* Instead of load_vb_buffers(): what it would read from the vertex buffer. */
+static void note_attribs(struct gs_program *program)
+{
+	struct gs_shader *shader = program->vertex_shader;
+
+	gl_bind_vertex_array(0);
+	for (size_t i = 0; i < shader->attribs.num; i++) {
+		struct shader_attrib *attrib = shader->attribs.array + i;
+		blog(LOG_DEBUG, "attribute %d %zu at %d", (int)attrib->type, attrib->index,
+		     (int)program->attribs.array[i]);
+	}
+}
+
 /* The part of device_draw() for the shaders. */
 bool GLN(draw)(struct gs_device *device)
 {
 	struct gs_program *program;
-	struct gs_vertex_buffer *vb = NULL;
-#define load_vb_buffers(program, vb, ib) ((void)0)
+	const bool vb = true;
+#define load_vb_buffers(program, vb, ib) note_attribs(program)
 #include "opengl-draw-program.inc"
 	program_update_params(program);
 	return true;

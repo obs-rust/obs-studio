@@ -250,20 +250,31 @@ unsafe fn describe(api: &GlShaders, shader: Handle) {
     }
 }
 
-/// Without the GLSL: the tests of `shader_parser` compare that, also where it
-/// differs on purpose.
+/// Each pass of each effect, made and drawn. Without the GLSL: the tests of
+/// `shader_parser` compare that, also where it differs on purpose.
 #[test]
-fn every_effect_shader_is_created_the_same() {
+fn every_effect_pass_is_drawn_the_same() {
     let shaders = effects::shaders();
     assert!(shaders.len() > 100, "{}", shaders.len());
-    for effect in shaders {
+    for pass in shaders.chunks(2) {
+        let [vertex, pixel] = pass else {
+            panic!("{}: a pass without a pixel shader", pass[0].name);
+        };
         let steps: Steps<'_> = &|api, device| {
             // SAFETY: live handles.
             unsafe {
-                let made = shader(api, device, effect.stage, &effect.text);
-                assert!(!made.is_null(), "{}", effect.name);
-                describe(api, made);
-                (api.shader_destroy)(made);
+                let made = [vertex, pixel].map(|effect| {
+                    let made = shader(api, device, effect.stage, &effect.text);
+                    assert!(!made.is_null(), "{}", effect.name);
+                    describe(api, made);
+                    made
+                });
+                (api.load_vertexshader)(device, made[0]);
+                (api.load_pixelshader)(device, made[1]);
+                draw(api, device);
+                for shader in made {
+                    (api.shader_destroy)(shader);
+                }
             }
         };
         for (c, checked) in [(RELEASE, false), (CHECKED, true)] {
@@ -276,7 +287,8 @@ fn every_effect_shader_is_created_the_same() {
                 }
                 recording
             });
-            assert_same(&effect.name, port, &c);
+            assert_eq!(count(&c.trace, "draw true"), 1);
+            assert_same(&pixel.name, port, &c);
         }
     }
 }
@@ -379,6 +391,8 @@ fn loading_and_drawing_make_the_same_calls() {
     let steps: Steps<'_> = &|api, device| unsafe { life(api, device) };
     let trace = compare(steps);
     assert_eq!(count(&trace, "glCreateProgram"), 2);
+    // The six inputs of the vertex shader, on each of the seven draws.
+    assert_eq!(count(&trace, "log 400: attribute 4 "), 14);
     let runs = compare_failures(steps);
     assert!(runs > 500, "{runs}");
 }

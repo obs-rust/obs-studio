@@ -6,15 +6,45 @@ use core::ptr;
 
 use obs_c_oracle::gl_shaders::GlShaders;
 
+use super::alloc_count::uncounted;
+use super::gl_port::buffers::Attrib;
 use super::gl_port::device::{CopyMethod, Device};
 use super::gl_port::gl::{Gl, VertexArray};
 use super::gl_port::params::{Param, gs_shader_param_info};
 use super::gl_port::samplers::Decode;
 use super::gl_port::shaders::Stage;
 use super::gl_port::textures::Shape;
-use super::gl_port::{samplers, shaders, textures};
+use super::gl_port::{host, samplers, shaders, textures};
 
 unsafe extern "C" fn set_log(_: Option<extern "C" fn(c_int, *const c_char)>) {}
+
+/// As `draw()` in `gl_shaders.c`.
+///
+/// # Safety
+/// A live device with both shaders loaded.
+unsafe fn draw_with(device: *mut Device) -> bool {
+    // SAFETY: as the caller promises.
+    unsafe {
+        let ready = shaders::use_program(device, |device, attribs| {
+            VertexArray::new(device.gl).bind();
+            for Attrib {
+                ty,
+                index,
+                location,
+            } in attribs
+            {
+                uncounted(|| {
+                    let line = format!("attribute {} {index} at {location}", *ty as c_int);
+                    host::log(host::LOG_DEBUG, &line);
+                });
+            }
+        });
+        if ready {
+            shaders::update_params(device);
+        }
+        ready
+    }
+}
 
 /// `field = |args| call`, as functions of the C ABI.
 macro_rules! table {
@@ -31,7 +61,7 @@ table! {
     device_new() -> *mut c_void = { let gl = Gl::current(); Box::into_raw(Box::new(Device::new(gl, false, CopyMethod::Arb))).cast() };
     device_free(a: *mut c_void) = drop(Box::from_raw(a.cast::<Device>()));
     set_raw_sampler(a: *mut c_void, b: *mut c_void) = (*a.cast::<Device>()).units.raw_sampler = b.cast();
-    draw(a: *mut c_void) -> bool = { let ready = shaders::use_program(a.cast(), |device, _| { VertexArray::new(device.gl).bind(); }); if ready { shaders::update_params(a.cast()); } ready };
+    draw(a: *mut c_void) -> bool = draw_with(a.cast());
     texture_create(a: *mut c_void, b: u32, c: u32, d: c_int, e: u32, f: *const *const u8, g: u32) -> *mut c_void = textures::texture_create(a.cast(), Shape::Flat { width: b, height: c }, d, e, f, g).cast();
     texture_destroy(a: *mut c_void) = textures::texture_destroy(a.cast());
     cubetexture_create(a: *mut c_void, b: u32, c: c_int, d: u32, e: *const *const u8, f: u32) -> *mut c_void = textures::texture_create(a.cast(), Shape::Cube { size: b }, c, d, e, f).cast();
