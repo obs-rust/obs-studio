@@ -4,7 +4,7 @@ _Static_assert(OBS_SOURCE_FRAME_COPY_PLANES <= MAX_AV_PLANES, "a copy plan's pla
 
 static inline struct obs_source_frame_copy_lines frame_copy_lines(const struct obs_source_frame *frame)
 {
-	struct obs_source_frame_copy_lines lines;
+	struct obs_source_frame_copy_lines lines = {0};
 
 	for (size_t i = 0; i < OBS_SOURCE_FRAME_COPY_PLANES; i++)
 		lines.linesize[i] = frame->linesize[i];

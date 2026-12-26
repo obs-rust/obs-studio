@@ -543,6 +543,11 @@ fn main() {
         oracle.flag("-Wno-error=unused-command-line-argument");
         flags.push("-Wno-error=unused-command-line-argument");
     }
+    if oracle.get_compiler().is_like_clang() || oracle.get_compiler().is_like_clang_cl() {
+        // What cl.exe reports as C4701 and C4703 (#7998); not part of -Wall or -Wextra.
+        oracle.flag("-Wconditional-uninitialized");
+        flags.push("-Wconditional-uninitialized");
+    }
     let windows_gnu =
         windows && std::env::var("CARGO_CFG_TARGET_ENV").ok().as_deref() == Some("gnu");
     if windows_gnu {

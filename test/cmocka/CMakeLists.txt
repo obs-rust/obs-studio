@@ -74,6 +74,13 @@ add_compile_options($<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang,GNU>:-Wno-strict-
 # tests (obs-rust/obs-studio#516, #2842). The macOS CI preset builds with
 # CMAKE_COMPILE_WARNING_AS_ERROR, so without this the lane does not compile.
 add_compile_options($<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang,GNU>:-Wno-comma>)
+# What cl.exe reports as C4701 and C4703 and stops the Windows build on (#7998).
+add_compile_options($<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang>:-Werror=conditional-uninitialized>)
+# A false alarm in an existing C test: the loop sets all three elements of 'moved'.
+set_source_files_properties(
+  test_sceneitem_group_add_remove.c
+  PROPERTIES COMPILE_OPTIONS "$<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang>:-Wno-conditional-uninitialized>"
+)
 # The MSVC /W4 set (obs-rust/obs-studio#2626) needs the same split, and for the
 # same reason: these are existing C tests, never edited to satisfy a new
 # warning (obs-rust/obs-studio#516), and several of them compile libobs /

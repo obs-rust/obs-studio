@@ -14,16 +14,26 @@
 
 #include "plugins/obs-outputs/build/obs-outputs-av1.pch.h"
 
-/* MSVC's -W4 reports 'buffer_delay_length_minus_1' as maybe uninitialized
- * (C4701). The original reads it only when decoder_model_info_present_flag is
+/* Compilers report 'buffer_delay_length_minus_1' as maybe uninitialized (C4701
+ * in MSVC). The original reads it only when decoder_model_info_present_flag is
  * set, and sets it together with that flag. */
 #if defined(_MSC_VER) && !defined(__clang__)
 #pragma warning(push)
 #pragma warning(disable : 4701)
+#elif defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wconditional-uninitialized"
+#elif defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
 #endif
 #include "obs-outputs-rtmp-av1-original.inc"
 #if defined(_MSC_VER) && !defined(__clang__)
 #pragma warning(pop)
+#elif defined(__clang__)
+#pragma clang diagnostic pop
+#elif defined(__GNUC__)
+#pragma GCC diagnostic pop
 #endif
 
 /* Test-only exports called from Rust over FFI. */
