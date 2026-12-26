@@ -196,6 +196,19 @@ static void usable_headers_record(void **state)
 	assert_int_equal(wrong, 0);
 }
 
+/* The H.264 header of track 0 was never freed (#8039). */
+static void a_recording_frees_its_headers(void **state)
+{
+	(void)state;
+
+	for (size_t i = 0; i < CASES(usable_headers); i++) {
+		const long allocs = bnum_allocs();
+
+		assert_true(record_one_frame(&usable_headers[i], &usable_headers[0]));
+		assert_int_equal(bnum_allocs(), allocs);
+	}
+}
+
 static void unusable_headers_end_the_recording(void **state)
 {
 	(void)state;
@@ -214,6 +227,7 @@ int main(void)
 {
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(usable_headers_record),
+		cmocka_unit_test(a_recording_frees_its_headers),
 		cmocka_unit_test(unusable_headers_end_the_recording),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
