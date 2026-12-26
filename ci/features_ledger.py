@@ -92,7 +92,17 @@ def bullets(text: str) -> list[str]:
 
 
 def new_bullets(before: str, now: str) -> list[str]:
-    return []
+    """Entries of `now` that are neither in `before` nor an edited entry of it."""
+    old, new = Counter(bullets(before)), Counter(bullets(now))
+    gone = list((old - new).elements())
+    added: list[str] = []
+    for entry in (new - old).elements():
+        source = next((text for text in gone if edited(text, entry)), None)
+        if source is None:
+            added.append(entry)
+        else:
+            gone.remove(source)
+    return added
 
 
 def edited(old: str, new: str) -> bool:
@@ -106,11 +116,38 @@ def edited(old: str, new: str) -> bool:
 
 
 def areas(text: str) -> list[Area]:
-    return []
+    """The headings of the list that an entry can go under."""
+    found: list[Area] = []
+    section = ""
+    for line in outside_fences(text):
+        if line.startswith("## "):
+            section = line[3:].strip()
+            if section in SECTIONS:
+                found.append(Area(section))
+        elif line.startswith("### ") and section in SECTIONS:
+            found.append(Area(section, line[4:].strip()))
+    return found
 
 
 def read_entry(name: str, text: str, known: Sequence[Area]) -> Entry:
-    return Entry(name, 0, Area(""), text)
+    where = f"{FILES}/{name}"
+    named = NAME.fullmatch(name)
+    if named is None:
+        raise RatchetError(f"{where}: name the file after the issue: 7825.md, or 7825-<word>.md for a second entry")
+    lines = text.strip("\n").split("\n")
+    area = next((area for area in known if lines[0] == f"# {area}"), None)
+    if area is None:
+        choices = "".join(f"\n    # {area}" for area in known)
+        raise RatchetError(f"{where}: the first line must be one of these areas of {LIST}:{choices}")
+    body = [line.rstrip() for line in lines[1:]]
+    while body and not body[0]:
+        body.pop(0)
+    if not body or not body[0].startswith("- ") or any(not line.startswith("  ") for line in body[1:]):
+        raise RatchetError(f"{where}: after the area, write one entry: a line with '- ', the next lines indented by two spaces")
+    entry = Entry(where, int(named.group(1)), area, "\n".join(body))
+    if errors := entry_errors(entry):
+        raise RatchetError("\n  ".join(f"{where}: {error}" for error in errors))
+    return entry
 
 
 def entry_errors(entry: Entry) -> list[str]:
@@ -130,11 +167,43 @@ def entry_errors(entry: Entry) -> list[str]:
 
 
 def load(root: Path) -> tuple[list[Entry], list[str]]:
-    return [], []
+    known = areas((root / LIST).read_text(encoding="utf-8"))
+    entries: list[Entry] = []
+    errors: list[str] = []
+    for path in sorted((root / FILES).glob("*")):
+        if path.name == "README.md":
+            continue
+        try:
+            entries.append(read_entry(path.name, path.read_text(encoding="utf-8"), known))
+        except RatchetError as error:
+            errors.append(str(error))
+    return sorted(entries, key=lambda entry: (entry.issue, entry.file)), errors
 
 
 def whole(text: str, entries: Sequence[Entry]) -> str:
-    return text
+    """The list with each file's entry at the end of its area."""
+    out: list[str] = []
+    area: Area | None = None
+
+    def close() -> None:
+        while out and not out[-1].strip():
+            out.pop()
+        out.append("")
+        if mine := [entry.text for entry in entries if entry.area == area]:
+            out.extend([*mine, ""])
+
+    plain = outside_fences(text)
+    for line, visible in zip(text.splitlines(), plain, strict=True):
+        if re.match(r"#{2,3} ", visible):
+            close()
+            title = visible.lstrip("#").strip()
+            if visible.startswith("## "):
+                area = Area(title)
+            elif area:
+                area = Area(area.section, title)
+        out.append(line)
+    close()
+    return "\n".join(out)
 
 
 def check(root: Path, ref: str | None, today: datetime.date) -> int:
