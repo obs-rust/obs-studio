@@ -1,9 +1,11 @@
-//! The core's object registries (#7702): the outputs, the encoders and the
-//! services that exist, in creation order, with an index by name.
+//! The core's object registries (#7702): the outputs, the encoders, the
+//! services and the sources that exist, in creation order, with an index by
+//! name.
 //!
 //! One [`Registry`] replaces the intrusive list of one type
-//! (`obs->data.first_output`, `first_encoder`, `first_service`). It stores
-//! handles and never looks through one. An object is in it from its creation
+//! (`obs->data.first_output`, `first_encoder`, `first_service`) or one hash
+//! table of sources (`obs->data.sources`, whose names are UUIDs, and
+//! `public_sources`). It stores handles and never looks through one. An object is in it from its creation
 //! until its destroy takes it out, so a listed object may already have lost
 //! its last reference: whoever hands one out must first get a strong reference
 //! ([`crate::ffi::context_registry`] does).
@@ -11,7 +13,8 @@
 //! The names are a second copy of `context.name`, as the hash of a uthash
 //! table is. Insert and [`Registry::rename`] are the only ways to change them,
 //! under the lock of the registry. Two objects may have the same name: C never
-//! made these names unique.
+//! made the names of the listed types unique. Those of sources are, by the
+//! code that inserts them.
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -31,6 +34,28 @@ use std::sync::Arc;
 
 /// Creation order: a higher number is a newer object.
 type Order = u64;
+
+/// A place in the creation order, for a walk from the oldest object that lets
+/// go of the registry at every step. It names no object, so it stays usable
+/// when the object at it, or the next one, is taken out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Place(Order);
+
+impl Place {
+    /// Just after this place.
+    pub fn past(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
+
+    /// The place as a number, for a walk that C drives. 0 is the start.
+    pub fn order(self) -> u64 {
+        self.0
+    }
+
+    pub fn from_order(order: u64) -> Self {
+        Self(order)
+    }
+}
 
 struct Entry<H> {
     handle: H,
@@ -61,6 +86,23 @@ impl<H> Default for Registry<H> {
             orders: HashMap::new(),
             names: HashMap::new(),
         }
+    }
+}
+
+impl<H> Registry<H> {
+    /// An empty registry whose first object comes at `place`. A registry that
+    /// follows another one starts at its [`Registry::end`], so that a walk
+    /// which goes on from the old one finds the new objects.
+    pub fn starting_at(place: Place) -> Self {
+        Self {
+            next: place.0,
+            ..Self::default()
+        }
+    }
+
+    /// After every object that has been listed.
+    pub fn end(&self) -> Place {
+        Place(self.next)
     }
 }
 
@@ -143,6 +185,18 @@ impl<H: Copy + Eq + Hash> Registry<H> {
     /// Every object, newest first.
     pub fn iter(&self) -> impl Iterator<Item = H> + '_ {
         self.entries.values().rev().map(|entry| entry.handle)
+    }
+
+    /// The oldest object at `place` or after it, and its own place.
+    pub fn at(&self, place: Place) -> Option<(Place, H)> {
+        self.entries
+            .range(place.0..)
+            .next()
+            .map(|(&order, entry)| (Place(order), entry.handle))
+    }
+
+    pub fn contains(&self, handle: H) -> bool {
+        self.orders.contains_key(&handle)
     }
 
     /// The objects called exactly `name`, newest first.

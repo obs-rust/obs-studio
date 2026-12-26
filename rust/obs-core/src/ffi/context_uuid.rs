@@ -8,11 +8,12 @@
 //! adapters in `libobs/obs-context-uuid-fields.c.h`; Rust mirrors no C struct
 //! layout. A table is the address of its head, passed through as given.
 
-use core::ffi::c_void;
+use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
 use core::ptr::NonNull;
 
 use crate::context_uuid::{self, UuidHost};
+use crate::ffi::context_registry::Held;
 
 /// Opaque `struct obs_context_data`.
 #[repr(C)]
@@ -35,7 +36,7 @@ unsafe extern "C" {
     fn obs_context_uuid_set_mutex(context: Context, mutex: Mutex);
     fn obs_context_uuid_lock(mutex: Mutex);
     fn obs_context_uuid_unlock(mutex: Mutex);
-    fn obs_context_uuid_has_uuid(context: *const obs_context_data) -> bool;
+    fn obs_context_uuid_get(context: *const obs_context_data) -> *const c_char;
     fn obs_context_uuid_taken(table: *mut c_void, context: *const obs_context_data) -> bool;
     fn obs_context_uuid_warn_duplicate(context: *const obs_context_data);
     fn obs_context_uuid_regenerate(context: Context);
@@ -47,6 +48,25 @@ unsafe extern "C" {
 /// the mutex that guards its table, or the address of that table's head.
 struct Live<'a> {
     tables: PhantomData<&'a mut c_void>,
+    /// The registry that the table of this call is now (#7702). It is only
+    /// used where the hash table is: under the table's mutex.
+    registry: Option<Held>,
+}
+
+/// `context->uuid`, or an empty name for NULL.
+///
+/// # Safety
+/// `context` is alive, and its UUID is not replaced while the result is used.
+unsafe fn uuid<'a>(context: NonNull<obs_context_data>) -> &'a [u8] {
+    // SAFETY: by contract; the UUID is NULL or NUL-terminated.
+    unsafe {
+        let uuid = obs_context_uuid_get(context.as_ptr());
+        if uuid.is_null() {
+            b""
+        } else {
+            CStr::from_ptr(uuid).to_bytes()
+        }
+    }
 }
 
 // SAFETY (every call below): the shims' callers pass a live context, an
@@ -67,10 +87,13 @@ impl UuidHost for Live<'_> {
         unsafe { obs_context_uuid_unlock(mutex.as_ptr()) }
     }
     fn has_uuid(&mut self, context: Self::Context) -> bool {
-        unsafe { obs_context_uuid_has_uuid(context.as_ptr()) }
+        !unsafe { obs_context_uuid_get(context.as_ptr()) }.is_null()
     }
     fn taken(&mut self, table: Self::Table, context: Self::Context) -> bool {
-        unsafe { obs_context_uuid_taken(table.as_ptr(), context.as_ptr()) }
+        match &self.registry {
+            Some(sources) => sources.find(unsafe { uuid(context) }).is_some(),
+            None => unsafe { obs_context_uuid_taken(table.as_ptr(), context.as_ptr()) },
+        }
     }
     fn warn_duplicate(&mut self, context: Self::Context) {
         unsafe { obs_context_uuid_warn_duplicate(context.as_ptr()) }
@@ -79,16 +102,27 @@ impl UuidHost for Live<'_> {
         unsafe { obs_context_uuid_regenerate(context.as_ptr()) }
     }
     fn add(&mut self, table: Self::Table, context: Self::Context) {
-        unsafe { obs_context_uuid_add(table.as_ptr(), context.as_ptr()) }
+        match &self.registry {
+            Some(sources) => sources.insert(context.cast(), unsafe { uuid(context) }),
+            None => unsafe { obs_context_uuid_add(table.as_ptr(), context.as_ptr()) },
+        }
     }
     fn delete(&mut self, table: Self::Table, context: Self::Context) {
-        unsafe { obs_context_uuid_delete(table.as_ptr(), context.as_ptr()) }
+        match &self.registry {
+            Some(sources) => sources.remove(context.cast()),
+            None => unsafe { obs_context_uuid_delete(table.as_ptr(), context.as_ptr()) },
+        }
     }
 }
 
-fn live() -> Live<'static> {
+/// # Safety
+/// `table` is NULL or the address of a table head; its mutex is held wherever
+/// the C uses the table.
+unsafe fn live(table: Option<NonNull<c_void>>) -> Live<'static> {
     Live {
         tables: PhantomData,
+        // SAFETY: by contract.
+        registry: table.and_then(|table| unsafe { Held::of_table(table) }),
     }
 }
 
@@ -115,7 +149,9 @@ pub unsafe extern "C" fn obs_context_data_insert_uuid(
         // The C asserts all three; a release build dereferences them.
         panic!("obs_context_data_insert_uuid: NULL context, mutex or table");
     };
-    context_uuid::insert(&mut live(), context, mutex, table);
+    // SAFETY: by contract; `insert` uses the table under `mutex`.
+    let mut host = unsafe { live(Some(table)) };
+    context_uuid::insert(&mut host, context, mutex, table);
 }
 
 /// Same contract as C `obs_context_data_remove_uuid`: under `mutex`, take
@@ -132,10 +168,8 @@ pub unsafe extern "C" fn obs_context_data_remove_uuid(
     mutex: Mutex,
     puuid_head: *mut c_void,
 ) {
-    context_uuid::remove(
-        &mut live(),
-        NonNull::new(context),
-        NonNull::new(mutex),
-        NonNull::new(puuid_head),
-    );
+    let table = NonNull::new(puuid_head);
+    // SAFETY: by contract; `remove` uses the table under `mutex`.
+    let mut host = unsafe { live(table) };
+    context_uuid::remove(&mut host, NonNull::new(context), NonNull::new(mutex), table);
 }

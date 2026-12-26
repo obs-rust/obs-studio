@@ -3,10 +3,10 @@
 /* Private adapters for the Rust context lookup shims: the core's UUID
  * and name tables, the mutex that guards each one, the reference helpers and
  * the per-context fields stay in C so Rust mirrors no private struct layout.
- * kind: 0 obs->data.sources (UUID), 1 obs->data.canvases (UUID),
- * 2 obs->data.public_sources (name), 3 obs->data.main_canvas->sources (name),
- * 4 obs->data.named_canvases (name), 5 canvas->sources (name, the caller's
- * canvas). Every 0-3 and 5 table holds sources, 1 and 4 hold canvases. */
+ * kind: 0 all sources, 1 obs->data.canvases (UUID), 2 the public sources,
+ * 3 obs->data.main_canvas->sources (name), 4 obs->data.named_canvases (name),
+ * 5 canvas->sources (name, the caller's canvas). 0 and 2 are registries of
+ * obs-core (#7702): only their mutex and references are here. */
 static pthread_mutex_t *obs_context_lookup_mutex(uint32_t kind, obs_canvas_t *canvas)
 {
 	switch (kind) {
@@ -40,21 +40,11 @@ void obs_context_lookup_unlock(uint32_t kind, obs_canvas_t *canvas)
 struct obs_context_data *obs_context_lookup_find_uuid(uint32_t kind, const char *uuid);
 struct obs_context_data *obs_context_lookup_find_uuid(uint32_t kind, const char *uuid)
 {
+	struct obs_context_data *first = (struct obs_context_data *)obs->data.canvases;
 	struct obs_context_data *context = NULL;
 
-	switch (kind) {
-	case 0: {
-		struct obs_context_data *first = (struct obs_context_data *)obs->data.sources;
-		HASH_FIND_UUID(first, uuid, context);
-		break;
-	}
-	default: {
-		struct obs_context_data *first = (struct obs_context_data *)obs->data.canvases;
-		HASH_FIND_UUID(first, uuid, context);
-		break;
-	}
-	}
-
+	UNUSED_PARAMETER(kind);
+	HASH_FIND_UUID(first, uuid, context);
 	return context;
 }
 
@@ -62,12 +52,6 @@ struct obs_context_data *obs_context_lookup_first(uint32_t kind, obs_canvas_t *c
 struct obs_context_data *obs_context_lookup_first(uint32_t kind, obs_canvas_t *canvas)
 {
 	switch (kind) {
-	case 0:
-		return (struct obs_context_data *)obs->data.sources;
-	case 1:
-		return (struct obs_context_data *)obs->data.canvases;
-	case 2:
-		return (struct obs_context_data *)obs->data.public_sources;
 	case 3:
 		return (struct obs_context_data *)obs->data.main_canvas->sources;
 	case 4:
@@ -109,18 +93,11 @@ struct obs_context_data *obs_context_lookup_next(const struct obs_context_data *
 	return context->next;
 }
 
-/* obs_get_transition_by_name() walks the UUID table's own chain, not the
- * name list's, so it needs that link and the source type separately. */
+/* For obs_get_transition_by_name(), which walks all sources. */
 bool obs_context_lookup_is_transition(const struct obs_source *source);
 bool obs_context_lookup_is_transition(const struct obs_source *source)
 {
 	return source->info.type == OBS_SOURCE_TYPE_TRANSITION;
-}
-
-struct obs_source *obs_context_lookup_uuid_next(const struct obs_source *source);
-struct obs_source *obs_context_lookup_uuid_next(const struct obs_source *source)
-{
-	return (struct obs_source *)source->context.hh_uuid.next;
 }
 
 /* One more strong reference on a matched context, or NULL for one that is

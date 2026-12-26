@@ -17,7 +17,7 @@
 #define _NO_CRT_STDIO_INLINE
 /* Not the precompiled header: it has obs-context-name-lookup.h, which must see
  * the traced locks below. */
-#include "obs-internal.h"
+#include "source_registry.h"
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -90,9 +90,17 @@ static void cr_event2(char what, size_t kind)
 	cr_event((char)('0' + kind));
 }
 
+/* The core of another oracle's fixture (source_registry.h). */
+static _Thread_local struct obs_core *cr_sources_core;
+static const struct oracle_source_registry_ops *cr_sources_ops;
+
 static struct obs_core *cr_core(void)
 {
-	return &cr->core;
+	/* No table is in this one: the shims ask for the registry of every
+	 * table they get. */
+	static struct obs_core none;
+
+	return cr_sources_core ? cr_sources_core : cr ? &cr->core : &none;
 }
 
 static pthread_mutex_t *cr_mutex(struct cr_fixture *f, size_t kind)
@@ -119,6 +127,8 @@ static size_t cr_mutex_kind(const pthread_mutex_t *mutex)
 
 static int cr_lock(pthread_mutex_t *mutex)
 {
+	if (cr_sources_core)
+		return 0;
 	size_t kind = cr_mutex_kind(mutex);
 	int result = pthread_mutex_lock(mutex);
 	cr_event2('L', kind);
@@ -129,6 +139,8 @@ static int cr_lock(pthread_mutex_t *mutex)
 
 static int cr_unlock(pthread_mutex_t *mutex)
 {
+	if (cr_sources_core)
+		return 0;
 	size_t kind = cr_mutex_kind(mutex);
 	cr_event2('U', kind);
 	if (kind < CR_KINDS)
@@ -203,6 +215,7 @@ struct obs_context_data *cr_original_next(struct obs_context_data *context);
 #define obs_context_wait cr_original_wait
 #define obs_context_registry_first cr_original_first
 #define obs_context_registry_next cr_original_next
+#define obs_source_registry_walk oracle_source_registry_original_walk
 #define obs_enum_outputs cr_original_enum_outputs
 #define obs_enum_encoders cr_original_enum_encoders
 #define obs_enum_services cr_original_enum_services
@@ -246,6 +259,7 @@ static void *cr_reverted_by_name(size_t kind, const char *name)
 #undef obs_enum_services
 #undef obs_enum_encoders
 #undef obs_enum_outputs
+#undef obs_source_registry_walk
 #undef obs_context_registry_next
 #undef obs_context_registry_first
 #undef obs_context_wait
@@ -592,4 +606,85 @@ bool oracle_context_registry_find(const char *name)
 	if (found)
 		cr_release(found);
 	return found != NULL;
+}
+
+void oracle_source_registry_set_ops(const struct oracle_source_registry_ops *ops)
+{
+	cr_sources_ops = ops;
+}
+
+const struct oracle_source_registry_ops *oracle_source_registry_ops(void)
+{
+	return cr_sources_ops;
+}
+
+void oracle_source_registry_use(struct obs_core *core)
+{
+	if (core && !cr_sources_ops)
+		abort();
+	cr_sources_core = core;
+}
+
+static struct obs_context_data *cr_sources_head(bool public_only)
+{
+	const struct obs_core_data *data = &cr_sources_core->data;
+	return (struct obs_context_data *)(public_only ? data->public_sources : data->sources);
+}
+
+static struct obs_context_data *cr_sources_next(bool public_only, const struct obs_context_data *context)
+{
+	return public_only ? context->hh.next : context->hh_uuid.next;
+}
+
+static bool cr_sources_in_table(bool public_only, const struct obs_context_data *context)
+{
+	const struct obs_context_data *at = cr_sources_head(public_only);
+	while (at && at != context)
+		at = cr_sources_next(public_only, at);
+	return at != NULL;
+}
+
+static void cr_sources_sync(bool public_only)
+{
+	struct obs_context_data *context;
+	uint64_t place = 0;
+
+	while ((context = cr_sources_ops->walk(public_only, &place)) != NULL) {
+		if (!cr_sources_in_table(public_only, context))
+			cr_sources_ops->remove(public_only, context);
+	}
+	for (context = cr_sources_head(public_only); context; context = cr_sources_next(public_only, context)) {
+		if (!cr_sources_ops->contains(public_only, context))
+			cr_sources_ops->insert(public_only, context, public_only ? context->name : context->uuid);
+	}
+}
+
+void oracle_source_registry_sync(void)
+{
+	cr_sources_sync(false);
+	cr_sources_sync(true);
+}
+
+void oracle_source_registry_end(void)
+{
+	for (int i = 0; i < 2; i++) {
+		struct obs_context_data *context;
+		uint64_t place = 0;
+
+		while ((context = cr_sources_ops->walk(i != 0, &place)) != NULL)
+			cr_sources_ops->remove(i != 0, context);
+	}
+	if (cr_sources_core->data.sources_registry || cr_sources_core->data.public_sources_registry)
+		abort();
+	cr_sources_core = NULL;
+}
+
+size_t oracle_source_registry_count(bool public_only)
+{
+	uint64_t place = 0;
+	size_t count = 0;
+
+	while (cr_sources_ops->walk(public_only, &place))
+		count++;
+	return count;
 }

@@ -96,8 +96,8 @@ pub trait TransitionList {
     fn is_transition(&mut self, source: Self::Source) -> bool;
     /// `source->context.name`.
     fn source_name(&mut self, source: Self::Source) -> Option<&CStr>;
-    /// `(void *)source->context.hh_uuid.next`: the walk follows the UUID
-    /// table's chain, not the name list's `next`.
+    /// The next newer source of the UUID table or registry, not the name
+    /// list's `next`.
     fn next(&mut self, source: Self::Source) -> Option<Self::Source>;
     /// `obs_source_addref_safe_()`: one more strong reference, or `None` for a
     /// source that is being destroyed, which the C assigns back over `source`.

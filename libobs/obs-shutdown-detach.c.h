@@ -16,10 +16,12 @@ static void shutdown_detach_unlock(struct obs_core_data *data)
 static void shutdown_detach_each_source(struct obs_core_data *data, void (*visit)(void *param, obs_source_t *source),
 					void *param)
 {
-	struct obs_context_data *ctx, *tmp;
-	HASH_ITER (hh_uuid, *(struct obs_context_data **)&data->sources, ctx, tmp) {
+	struct obs_context_data *ctx;
+	uint64_t place = 0;
+
+	UNUSED_PARAMETER(data);
+	while ((ctx = obs_source_registry_walk(false, &place)) != NULL)
 		visit(param, (obs_source_t *)ctx);
-	}
 }
 
 static bool shutdown_detach_wait_destruction(void)

@@ -4,6 +4,7 @@
  * renamed to stand-ins that forward to the test's model, through hooks the
  * test installs for its thread. */
 #include "libobs/build/libobs.pch.h"
+#include "source_registry.h"
 #include <stddef.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -27,6 +28,8 @@ struct oracle_shutdown_detach {
 	struct obs_source *sources;
 	size_t count;
 	const struct oracle_shutdown_detach_hooks *hooks;
+	/* The production bridge walks the registry, not the hash table. */
+	bool registry;
 };
 
 #if defined(_MSC_VER)
@@ -108,6 +111,12 @@ static bool shutdown_detach_queue_wait(os_task_queue_t *queue)
 	return f->hooks->wait(f->hooks->model);
 }
 
+static struct obs_context_data *shutdown_detach_walk(bool public_only, uint64_t *place)
+{
+	return shutdown_detach_current->registry ? oracle_source_registry_ops()->walk(public_only, place)
+						 : oracle_source_registry_original_walk(public_only, place);
+}
+
 #define obs (&shutdown_detach_current->core)
 /* winpthreads defines these as macros: keep them for after. */
 #pragma push_macro("pthread_mutex_lock")
@@ -123,12 +132,14 @@ static bool shutdown_detach_queue_wait(os_task_queue_t *queue)
 #define obs_sceneitem_remove shutdown_detach_item_remove
 #define obs_source_release shutdown_detach_release
 #define os_task_queue_wait shutdown_detach_queue_wait
+#define obs_source_registry_walk shutdown_detach_walk
 void oracle_obs_shutdown_detach_scene_items_run(struct obs_core_data *data,
 						const struct obs_shutdown_detach_calls *calls);
 #define obs_shutdown_detach_scene_items_run oracle_obs_shutdown_detach_scene_items_run
 #include "libobs/obs-shutdown-detach-reference.c.h"
 #undef obs_shutdown_detach_scene_items_run
 #include "libobs/obs-shutdown-detach.c.h"
+#undef obs_source_registry_walk
 #undef os_task_queue_wait
 #undef obs_source_release
 #undef obs_sceneitem_remove
@@ -144,10 +155,10 @@ void oracle_obs_shutdown_detach_scene_items_run(struct obs_core_data *data,
 
 void *oracle_shutdown_detach_new(size_t count, const size_t *order);
 void oracle_shutdown_detach_free(void *fixture);
-void *oracle_shutdown_detach_data(void *fixture);
-const void *oracle_shutdown_detach_calls(void);
 void oracle_shutdown_detach_install(void *fixture, const struct oracle_shutdown_detach_hooks *hooks);
 void oracle_shutdown_detach_original(void *fixture);
+typedef void (*oracle_shutdown_detach_run_fn)(struct obs_core_data *, const struct obs_shutdown_detach_calls *);
+void oracle_shutdown_detach_rust(void *fixture, oracle_shutdown_detach_run_fn run);
 
 /* A core whose UUID source table holds count sources, inserted in order
  * (each index once): the table walk visits them in that order. */
@@ -187,16 +198,15 @@ void oracle_shutdown_detach_free(void *fixture)
 	free(f);
 }
 
-void *oracle_shutdown_detach_data(void *fixture)
+void oracle_shutdown_detach_rust(void *fixture, oracle_shutdown_detach_run_fn run)
 {
 	struct oracle_shutdown_detach *f = fixture;
-	return &f->core.data;
-}
-
-/* The production bridge's calls, over the stand-ins. */
-const void *oracle_shutdown_detach_calls(void)
-{
-	return &shutdown_detach_calls;
+	oracle_source_registry_use(&f->core);
+	oracle_source_registry_sync();
+	f->registry = true;
+	run(&f->core.data, &shutdown_detach_calls);
+	f->registry = false;
+	oracle_source_registry_end();
 }
 
 /* Route this thread's stand-ins to hooks over fixture; NULL clears it. */

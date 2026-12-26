@@ -166,6 +166,18 @@ void obs_main_view_free(struct obs_view *view)
 			blog(LOG_INFO, "\t%d " #type "(s) were remaining", unfreed); \
 	} while (false)
 
+static void obs_free_sources(bool public_only)
+{
+	struct obs_context_data *left;
+	uint64_t place = 0;
+	int unfreed = 0;
+
+	for (; (left = obs_source_registry_walk(public_only, &place)) != NULL; unfreed++)
+		obs_source_destroy((obs_source_t *)left);
+	if (unfreed)
+		blog(LOG_INFO, "\t%d source(s) were remaining", unfreed);
+}
+
 static void obs_free_data(void)
 {
 	struct obs_core_data *data = &obs->data;
@@ -196,14 +208,15 @@ static void obs_free_data(void)
 	 * drop a source's last strong reference and free the block. */
 	DARRAY(obs_weak_source_t *) controls;
 	da_init(controls);
-	struct obs_context_data *alive, *next_alive;
-	HASH_ITER (hh_uuid, *(struct obs_context_data **)&data->sources, alive, next_alive) {
+	struct obs_context_data *alive;
+	uint64_t place = 0;
+	while ((alive = obs_source_registry_walk(false, &place)) != NULL) {
 		obs_weak_source_t *control = obs_source_get_weak_source((obs_source_t *)alive);
 		da_push_back(controls, &control);
 	}
 
-	FREE_OBS_HASH_TABLE(hh, &data->public_sources, source);
-	FREE_OBS_HASH_TABLE(hh_uuid, &data->sources, source);
+	obs_free_sources(true);
+	obs_free_sources(false);
 	FREE_OBS_HASH_TABLE(hh, &data->named_canvases, canvas);
 	FREE_OBS_HASH_TABLE(hh_uuid, &data->canvases, canvas);
 

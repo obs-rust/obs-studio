@@ -828,7 +828,8 @@ void obs_wait_for_queued_destroys(void);
 
 /* user sources, output channels, and displays */
 struct obs_core_data {
-	/* Hash tables (uthash) */
+	/* Hash tables (uthash). The hybrid keeps the sources in obs-core: these two
+	 * stay NULL there, and their addresses name the registries (#7702). */
 	struct obs_source *sources;        /* Lookup by UUID (hh_uuid) */
 	struct obs_source *public_sources; /* Lookup by name (hh) */
 
@@ -866,7 +867,10 @@ struct obs_core_data {
 	DARRAY(char *) protocols;
 	DARRAY(obs_source_t *) sources_to_tick;
 
-	/* The registries of obs-core (#7702), one per type. */
+	/* The registries of obs-core (#7702), one per type, and the public
+	 * sources. */
+	void *sources_registry;
+	void *public_sources_registry;
 	void *outputs_registry;
 	void *encoders_registry;
 	void *services_registry;
@@ -1174,6 +1178,12 @@ struct obs_context_links {
 	const bool *private;
 	int type;
 };
+/* The registry of the public sources that are in no canvas, next to the
+ * values of enum obs_obj_type. */
+#define OBS_CONTEXT_REGISTRY_PUBLIC_SOURCES 100
+/* The registry that took the place of the table whose head is at this address,
+ * or 0. */
+extern int obs_context_registry_of_table(const void *table);
 extern void obs_context_registry_slot(int type, struct obs_context_registry_slot *slot);
 extern void obs_context_registry_links(struct obs_context_data *context, struct obs_context_links *links);
 extern void obs_context_registry_lock(pthread_mutex_t *mutex);
@@ -1183,6 +1193,10 @@ extern void obs_context_registry_unlock(pthread_mutex_t *mutex);
  * the end. The caller holds the type's mutex, which is recursive. */
 extern struct obs_context_data *obs_context_registry_first(int type);
 extern struct obs_context_data *obs_context_registry_next(struct obs_context_data *context);
+
+/* The walk over all sources or the public ones, oldest first: start with
+ * *place = 0; NULL is the end. A source may go between two calls. */
+extern struct obs_context_data *obs_source_registry_walk(bool public_only, uint64_t *place);
 
 extern void obs_context_data_insert(struct obs_context_data *context, pthread_mutex_t *mutex, void *first);
 extern void obs_context_data_insert_name(struct obs_context_data *context, pthread_mutex_t *mutex, void *first);

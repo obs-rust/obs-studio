@@ -9,6 +9,11 @@
 //! Rust shims; the traces (every lock and unlock, deduplication, name free
 //! and warning, then the table, the stored mutexes and names and the lookups
 //! after each step) must match.
+//!
+//! Each sequence runs a second time with the table of the core's sources, which
+//! is a registry for the Rust (#7702). The traces must match without the frees
+//! of the hash table's own blocks and the calls to the deduplication, which
+//! gets the registry and not a head.
 
 use core::ffi::c_void;
 
@@ -16,6 +21,8 @@ use obs_core::ffi::context_table_names::{
     obs_context_data, obs_context_data_insert_name, obs_context_data_remove_name, pthread_mutex_t,
 };
 use proptest::prelude::*;
+
+use super::source_registry_ops;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -44,6 +51,7 @@ unsafe extern "C" {
         remove: Option<NameFn>,
         ops: *const Op,
         count: usize,
+        sources: bool,
         out: *mut u8,
         cap: usize,
     ) -> usize;
@@ -62,7 +70,8 @@ fn op(kind: u8, context: u8, arg: u8) -> Op {
     Op { kind, context, arg }
 }
 
-fn run(ops: &[Op], rust: bool) -> String {
+fn run(ops: &[Op], rust: bool, sources: bool) -> String {
+    source_registry_ops::install();
     let mut out = vec![0u8; 32768];
     let (ins, rem): (Option<NameFn>, Option<NameFn>) = if rust {
         (
@@ -80,6 +89,7 @@ fn run(ops: &[Op], rust: bool) -> String {
             rem,
             ops.as_ptr(),
             ops.len(),
+            sources,
             out.as_mut_ptr(),
             out.len(),
         )
@@ -90,9 +100,12 @@ fn run(ops: &[Op], rust: bool) -> String {
 }
 
 fn assert_parity(ops: &[Op]) -> String {
-    let c = run(ops, false);
-    let rust = run(ops, true);
+    let c = run(ops, false, false);
+    let rust = run(ops, true, false);
     assert_eq!(rust, c, "ops {ops:?}");
+    // The same on the core's own table of sources, which is a registry.
+    let registry = run(ops, true, true);
+    assert_eq!(registry, run(ops, false, true), "sources, ops {ops:?}");
     // The fixture ends a trace with '!' for a mutex left held.
     assert!(!c.ends_with('!'), "a mutex left held: {c}");
     c

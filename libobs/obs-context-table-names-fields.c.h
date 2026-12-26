@@ -58,6 +58,12 @@ void obs_context_table_name_replace(struct obs_context_data *context, char *new_
 	context->name = new_name;
 }
 
+const char *obs_context_table_name_get(const struct obs_context_data *context);
+const char *obs_context_table_name_get(const struct obs_context_data *context)
+{
+	return context->name;
+}
+
 /* HASH_ADD_STR of context to the table whose head is *ptable. */
 void obs_context_table_name_add(void *ptable, struct obs_context_data *context);
 void obs_context_table_name_add(void *ptable, struct obs_context_data *context)

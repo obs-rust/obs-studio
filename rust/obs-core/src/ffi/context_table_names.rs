@@ -9,11 +9,15 @@
 //! `libobs/obs-context-table-names-fields.c.h`; Rust mirrors no C struct
 //! layout. A table is the address of its head, passed through as given.
 
-use core::ffi::{c_char, c_void};
+use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
 use core::ptr::NonNull;
 
 use crate::context_table_names::{self, NameHost, Removed};
+use crate::ffi::context_names::{
+    obs_context_name_deduplicate_table, obs_context_name_hints_forget,
+};
+use crate::ffi::context_registry::{self, Held, Kind, name_is_taken};
 
 /// Opaque `struct obs_context_data`.
 #[repr(C)]
@@ -45,6 +49,7 @@ unsafe extern "C" {
         new_name: *const c_char,
     );
     fn obs_context_table_name_replace(context: Context, new_name: *mut c_char);
+    fn obs_context_table_name_get(context: *const obs_context_data) -> *const c_char;
     fn obs_context_table_name_add(table: *mut c_void, context: Context);
     fn obs_context_table_name_listed(context: *const obs_context_data) -> bool;
     fn obs_context_table_name_delete(table: *mut c_void, context: Context);
@@ -55,6 +60,9 @@ unsafe extern "C" {
 /// name `obs_context_table_name_deduplicate` just allocated.
 struct Live<'a> {
     tables: PhantomData<&'a mut c_void>,
+    /// The registry that the table of this call is now (#7702). It is only
+    /// used where the hash table is: under the table's mutex.
+    registry: Option<Held>,
 }
 
 // SAFETY (every call below): the shims' callers pass a live context, an
@@ -78,8 +86,12 @@ impl NameHost for Live<'_> {
         unsafe { obs_context_table_name_unlock(mutex.as_ptr()) }
     }
     fn deduplicate(&mut self, table: Self::Table, context: Self::Context) -> Option<Self::Name> {
-        NonNull::new(unsafe {
-            obs_context_table_name_deduplicate(table.as_ptr(), context.as_ptr())
+        NonNull::new(match &self.registry {
+            Some(sources) => unsafe {
+                let name = obs_context_table_name_get(context.as_ptr());
+                obs_context_name_deduplicate_table(name, Some(name_is_taken), sources.as_table())
+            },
+            None => unsafe { obs_context_table_name_deduplicate(table.as_ptr(), context.as_ptr()) },
         })
     }
     fn warn_duplicate(&mut self, context: Self::Context, new_name: Self::Name) {
@@ -89,19 +101,53 @@ impl NameHost for Live<'_> {
         unsafe { obs_context_table_name_replace(context.as_ptr(), new_name.as_ptr()) }
     }
     fn add(&mut self, table: Self::Table, context: Self::Context) {
-        unsafe { obs_context_table_name_add(table.as_ptr(), context.as_ptr()) }
+        match &self.registry {
+            Some(sources) => sources.insert(context.cast(), unsafe { name(context) }),
+            None => unsafe { obs_context_table_name_add(table.as_ptr(), context.as_ptr()) },
+        }
     }
     fn listed(&mut self, context: Self::Context) -> bool {
-        unsafe { obs_context_table_name_listed(context.as_ptr()) }
+        match &self.registry {
+            // The C reads this without the lock; a registry needs it.
+            Some(_) => unsafe { context_registry::contains(Kind::PublicSource, context.cast()) },
+            None => unsafe { obs_context_table_name_listed(context.as_ptr()) },
+        }
     }
     fn delete(&mut self, table: Self::Table, context: Self::Context) {
-        unsafe { obs_context_table_name_delete(table.as_ptr(), context.as_ptr()) }
+        match &self.registry {
+            Some(sources) => {
+                sources.remove(context.cast());
+                obs_context_name_hints_forget(sources.as_table());
+            }
+            None => unsafe { obs_context_table_name_delete(table.as_ptr(), context.as_ptr()) },
+        }
     }
 }
 
-fn live() -> Live<'static> {
+/// `context->name`, or an empty one for NULL.
+///
+/// # Safety
+/// `context` is alive, and its name is not replaced while the result is used.
+unsafe fn name<'a>(context: NonNull<obs_context_data>) -> &'a [u8] {
+    // SAFETY: by contract; the name is NULL or NUL-terminated.
+    unsafe {
+        let name = obs_context_table_name_get(context.as_ptr());
+        if name.is_null() {
+            b""
+        } else {
+            CStr::from_ptr(name).to_bytes()
+        }
+    }
+}
+
+/// # Safety
+/// `table` is NULL or the address of a table head; its mutex is held wherever
+/// the C uses the table.
+unsafe fn live(table: Option<NonNull<c_void>>) -> Live<'static> {
     Live {
         tables: PhantomData,
+        // SAFETY: by contract.
+        registry: table.and_then(|table| unsafe { Held::of_table(table) }),
     }
 }
 
@@ -128,7 +174,9 @@ pub unsafe extern "C" fn obs_context_data_insert_name(
         // The C asserts all three; a release build dereferences them.
         panic!("obs_context_data_insert_name: NULL context, mutex or table");
     };
-    context_table_names::insert(&mut live(), context, mutex, table);
+    // SAFETY: by contract; `insert` uses the table under `mutex`.
+    let mut host = unsafe { live(Some(table)) };
+    context_table_names::insert(&mut host, context, mutex, table);
 }
 
 /// Same contract as C `obs_context_data_remove_name`: under `mutex`, take
@@ -145,12 +193,11 @@ pub unsafe extern "C" fn obs_context_data_remove_name(
     mutex: Mutex,
     phead: *mut c_void,
 ) {
-    let removed = context_table_names::remove(
-        &mut live(),
-        NonNull::new(context),
-        NonNull::new(mutex),
-        NonNull::new(phead),
-    );
+    let table = NonNull::new(phead);
+    // SAFETY: by contract; `remove` uses the table under `mutex`.
+    let mut host = unsafe { live(table) };
+    let removed =
+        context_table_names::remove(&mut host, NonNull::new(context), NonNull::new(mutex), table);
     // The C asserts the table; a release build deletes from `*NULL`. A NULL
     // mutex (which the C locks; no caller passes one) leaves the table alone.
     if removed == Removed::Broken && phead.is_null() {

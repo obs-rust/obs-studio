@@ -2,7 +2,8 @@
 //! `obs_save_sources()` versus the shim on one recording fixture core
 //! (oracle/save_sources.c), through the real-named adapters. The fixture
 //! lists real `struct obs_source` entries from the core's real sources head
-//! through their real `hh_uuid` next links, each with the case's filter type
+//! through their real `hh_uuid` next links, and for the shim in the registry
+//! (#7702), each with the case's filter type
 //! and `removed`, `temp_removed` and `private` fields, and records every lock
 //! and unlock, the array made, every callback (with its source and a check
 //! of its parameter), every save, push and release (with its source, the
@@ -16,11 +17,16 @@
 //! tables.
 //!
 //! Excluded: an uninitialized core and another thread's table change,
-//! outside the original's contract. One intentional difference, not probed
-//! here (the original calls NULL): a NULL callback keeps no source. Mutants
-//! show the probe catches each broken step.
+//! outside the original's contract. Two intentional differences: a NULL
+//! callback keeps no source (not probed here, the original calls NULL), and
+//! the shim holds a reference to each source it visits, so it skips one that
+//! has none left and saves none that the callback destroyed (#7702; the Tier 1
+//! tests and `source_walk.rs` cover it). The probe checks that every reference
+//! is given back. Mutants show the probe catches each broken step.
+use super::source_registry_ops;
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr;
+use obs_core::context_registry::Place;
 use obs_core::ffi::save_sources::{Filter, save_sources_bridge, save_sources_filtered_bridge};
 use proptest::prelude::*;
 
@@ -89,6 +95,7 @@ fn case(order: &[u8], flags: [u8; POOL], runs: u8, filtered: bool, keep: u32) ->
 }
 
 fn probe_with(filtered: Filtered, all: All, case: &Case) -> u32 {
+    source_registry_ops::install();
     // SAFETY: the oracle owns the fixture core every adapter reaches; the
     // order outlives the call.
     unsafe { oracle_save_sources_probe(filtered, all, case) }
@@ -281,8 +288,6 @@ fn edits_from_the_callback_pin_each_read() {
 unsafe extern "C" {
     fn obs_save_sources_lock();
     fn obs_save_sources_unlock();
-    fn obs_save_sources_first() -> *mut c_void;
-    fn obs_save_sources_next(source: *const c_void) -> *mut c_void;
     fn obs_save_sources_is_filter(source: *const c_void) -> bool;
     fn obs_save_sources_removed(source: *const c_void) -> bool;
     fn obs_save_sources_temp_removed(source: *const c_void) -> bool;
@@ -295,7 +300,7 @@ unsafe extern "C" {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mutant {
-    /// The next link read before the callback.
+    /// The next source chosen before the callback.
     NextFirst,
     /// The temp-removed (hidden) check left out.
     KeepsHidden,
@@ -328,9 +333,9 @@ unsafe fn walk(mutant: Mutant, cb: Option<Filter>, param: *mut c_void) -> *mut c
         if early {
             array = obs_save_sources_array_create();
         }
-        let mut source = obs_save_sources_first();
-        while !source.is_null() {
-            let next = (mutant == Mutant::NextFirst).then(|| obs_save_sources_next(source));
+        let mut entry = source_registry_ops::at(Place::default());
+        while let Some((place, source)) = entry {
+            let next = source_registry_ops::at(place.past());
             let candidate = !obs_save_sources_is_filter(source)
                 && !obs_save_sources_removed(source)
                 && (mutant == Mutant::KeepsHidden || !obs_save_sources_temp_removed(source))
@@ -347,7 +352,11 @@ unsafe fn walk(mutant: Mutant, cb: Option<Filter>, param: *mut c_void) -> *mut c
                     obs_save_sources_release(data);
                 }
             }
-            source = next.unwrap_or_else(|| obs_save_sources_next(source));
+            entry = if mutant == Mutant::NextFirst {
+                next
+            } else {
+                source_registry_ops::at(place.past())
+            };
         }
         if mutant != Mutant::Unlocked {
             obs_save_sources_unlock();
@@ -379,14 +388,13 @@ mutant_fns! {
 #[test]
 fn mutants_are_caught() {
     isolated("mutants_are_caught", || {
-        // The mixed table, filtered, once as it is and once with the first
-        // callback ending the walk early (its next link relinked to NULL): every
-        // mutant breaks one step of one of them.
+        // The mixed table, filtered, as it is, and a table to which the last
+        // callback adds a source: every mutant breaks one step of one of them.
         let plain = case(&MIXED_ORDER, MIXED_FLAGS, 1, true, u32::MAX);
-        let mut relinked = plain;
-        relinked.edit_call = 0;
+        let mut relinked = case(&[0, 1], [0; POOL], 1, true, u32::MAX);
+        relinked.edit_call = 1;
         relinked.edit_kind = 1;
-        relinked.edit_target = NONE;
+        relinked.edit_target = 2;
         for mutant in [
             next_first,
             keeps_hidden,
