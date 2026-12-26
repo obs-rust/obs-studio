@@ -237,16 +237,20 @@ impl Event {
 mod tests {
     use super::*;
 
-    /// `os_event_signal` must dispatch `pthread_cond_signal`'s
-    /// equivalent: one waiter woken. A `notify_all` mutation is
-    /// observed exactly here: the seam records the dispatch decision,
-    /// which does not depend on scheduling or waiters being asleep.
+    /// `os_event_signal` wakes every waiter of a manual event, as
+    /// `SetEvent` does on Windows, and one waiter of an automatic event
+    /// (#7860). The C reference signals one waiter for both. The seam
+    /// records the dispatch decision, which does not depend on
+    /// scheduling or on waiters being asleep.
     #[test]
-    fn signal_dispatches_notify_one() {
-        for ty in [EventType::Auto, EventType::Manual] {
+    fn signal_wakes_all_waiters_of_a_manual_event_and_one_of_an_auto_event() {
+        for (ty, want) in [
+            (EventType::Auto, Notify::One),
+            (EventType::Manual, Notify::All),
+        ] {
             let ev = Event::new(ty);
             ev.signal();
-            assert_eq!(ev.last_notify_kind(), Some(Notify::One));
+            assert_eq!(ev.last_notify_kind(), Some(want), "{ty:?}");
         }
     }
 
