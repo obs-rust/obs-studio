@@ -7,6 +7,12 @@
 //! `CLOCK_REALTIME`/`gettimeofday` absolute deadline on every loop
 //! iteration. The two diverge only across a wall-clock jump during a
 //! wait. Spurious wakeups behave the same: both restart the full timeout.
+//!
+//! Intentional difference (bug fix, #7860): [`Event::signal`] wakes every
+//! waiter of a manual event (`notify_all`), as `SetEvent` does on
+//! Windows. The C calls `pthread_cond_signal` for both types, so a second
+//! thread already asleep on a signalled manual event sleeps on until
+//! another signal. Automatic events still wake one waiter.
 
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
@@ -14,17 +20,14 @@ use std::time::Duration;
 use crate::ffi::tsan;
 use crate::platform::EventType;
 
-/// Which condvar wake primitive `signal` dispatches. C signals with
-/// `pthread_cond_signal`, so `One` is correct; recording the dispatch
-/// choice lets a unit test assert it exactly, which a wake count under
-/// real concurrency cannot (a manual event legitimately releases an
-/// extra waiter on a spurious wakeup).
+/// Which condvar wake primitive `signal` dispatches: `One` for an
+/// automatic event (`pthread_cond_signal`), `All` for a manual one.
+/// Recording the dispatch choice lets a unit test assert it exactly,
+/// which a wake count under real concurrency cannot (a manual event
+/// legitimately releases an extra waiter on a spurious wakeup).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Notify {
     One = 1,
-    /// Present so the seam can represent, and the test can detect, a
-    /// `notify_all` dispatch even though correct code never sends one.
-    #[allow(dead_code)]
     All = 2,
 }
 
@@ -52,7 +55,6 @@ impl NotifyCondvar {
     }
 
     #[inline]
-    #[allow(dead_code)]
     fn notify_all(&self) {
         #[cfg(test)]
         self.1.store(2, std::sync::atomic::Ordering::SeqCst);
@@ -103,8 +105,8 @@ impl Event {
         }
     }
 
-    /// Single dispatch point for condvar wakes; `signal` picks `One`,
-    /// matching `pthread_cond_signal`. The [`NotifyCondvar`] records
+    /// Single dispatch point for condvar wakes; `signal` picks `One`
+    /// for an automatic event and `All` for a manual one. The [`NotifyCondvar`] records
     /// the primitive actually invoked, inside the forwarding method.
     fn notify(&self, kind: Notify) {
         #[cfg(test)]
@@ -216,14 +218,19 @@ impl Event {
         true
     }
 
-    /// `os_event_signal`. The wake goes out with the lock held, as in C:
+    /// `os_event_signal`. A manual event wakes every waiter, an automatic
+    /// one wakes one (#7860). The wake goes out with the lock held, as in C:
     /// once the lock is free, a waiter can see the flag, return, and
     /// destroy the event (`obs_queue_task` with `wait` does).
     pub fn signal(&self) {
         let mut signalled = self.signalled.lock().unwrap_or_else(|e| e.into_inner());
         tsan::release(&self.signalled);
         *signalled = true;
-        self.notify(Notify::One);
+        self.notify(if self.manual {
+            Notify::All
+        } else {
+            Notify::One
+        });
         drop(signalled);
     }
 
@@ -237,16 +244,20 @@ impl Event {
 mod tests {
     use super::*;
 
-    /// `os_event_signal` must dispatch `pthread_cond_signal`'s
-    /// equivalent: one waiter woken. A `notify_all` mutation is
-    /// observed exactly here: the seam records the dispatch decision,
-    /// which does not depend on scheduling or waiters being asleep.
+    /// `os_event_signal` wakes every waiter of a manual event, as
+    /// `SetEvent` does on Windows, and one waiter of an automatic event
+    /// (#7860). The C reference signals one waiter for both. The seam
+    /// records the dispatch decision, which does not depend on
+    /// scheduling or on waiters being asleep.
     #[test]
-    fn signal_dispatches_notify_one() {
-        for ty in [EventType::Auto, EventType::Manual] {
+    fn signal_wakes_all_waiters_of_a_manual_event_and_one_of_an_auto_event() {
+        for (ty, want) in [
+            (EventType::Auto, Notify::One),
+            (EventType::Manual, Notify::All),
+        ] {
             let ev = Event::new(ty);
             ev.signal();
-            assert_eq!(ev.last_notify_kind(), Some(Notify::One));
+            assert_eq!(ev.last_notify_kind(), Some(want), "{ty:?}");
         }
     }
 
