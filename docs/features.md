@@ -539,6 +539,12 @@ not get a line.
   warning says so and suggests installing the system's CA certificates. A
   server certificate that does not verify stops the start instead. Custom servers are unchanged. *All*, pending merge. Issue
   [#2205](https://github.com/obs-rust/obs-studio/issues/2205).
+- **NVENC on NVIDIA drivers before 570.** NVENC works again with drivers from
+  551.76 (Windows) and 550.54.14 (Linux), which upstream OBS 32.2 dropped.
+  10-bit H.264, four-way split encoding and HDR mastering data in the video
+  stream still need 570. The log shows the NVENC version in use.
+  *Windows, Linux*, pending merge. Issue
+  [#4853](https://github.com/obs-rust/obs-studio/issues/4853).
 
 ### Sources and filters
 

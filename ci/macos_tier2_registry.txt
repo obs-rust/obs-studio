@@ -371,6 +371,7 @@ test_nsgif_decode_rust
 test_nvenc_dts
 test_nvenc_output_delay
 test_nvenc_override
+test_nvenc_version
 test_object_id
 test_object_queries
 test_object_ref

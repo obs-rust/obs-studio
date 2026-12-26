@@ -6,9 +6,7 @@
 #endif
 
 #include <obs-module.h>
-#include <ffnvcodec/nvEncodeAPI.h>
-
-#define NVCODEC_CONFIGURED_VERSION ((NVENCAPI_MAJOR_VERSION << 4) | NVENCAPI_MINOR_VERSION)
+#include "plugins/obs-nvenc/nvenc-api.h"
 
 #if NVENCAPI_MAJOR_VERSION > 12 || NVENCAPI_MINOR_VERSION >= 1
 #define NVENC_12_1_OR_LATER

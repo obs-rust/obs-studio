@@ -253,6 +253,22 @@ static bool init_encoder_base(struct nvenc_data *enc, obs_data_t *settings)
 	NV_ENC_TUNING_INFO nv_tuning = get_nv_tuning(enc->props.tune);
 	NV_ENC_MULTI_PASS nv_multipass = get_nv_multipass(enc->props.multipass);
 
+#ifdef NVENC_12_2_OR_LATER
+	/* The setting may come from a newer driver or another GPU. */
+	if (nv_tuning == NV_ENC_TUNING_INFO_ULTRA_HIGH_QUALITY && !get_encoder_caps(enc->codec)->uhq) {
+		warn("The UHQ tune is not supported by this driver or GPU, using HQ.");
+		nv_tuning = NV_ENC_TUNING_INFO_HIGH_QUALITY;
+		enc->props.tune = "hq";
+	}
+#endif
+
+#ifdef NVENC_13_0_OR_LATER
+	if (enc->props.split_encode == NV_ENC_SPLIT_FOUR_FORCED_MODE && !nvenc_version_has_13_0(nvenc_version)) {
+		warn("Four-way split encoding is not supported by this driver, letting it choose.");
+		enc->props.split_encode = NV_ENC_SPLIT_AUTO_FORCED_MODE;
+	}
+#endif
+
 	if (lossless) {
 		nv_tuning = NV_ENC_TUNING_INFO_LOSSLESS;
 		nv_multipass = NV_ENC_MULTI_PASS_DISABLED;
@@ -505,9 +521,9 @@ static bool init_encoder_h264(struct nvenc_data *enc, obs_data_t *settings)
 		config->profileGUID = NV_ENC_H264_PROFILE_HIGH_444_GUID;
 		h264_config->chromaFormatIDC = 3;
 #ifdef NVENC_13_0_OR_LATER
-	} else if (astrcmpi(enc->props.profile, "high10") == 0) {
+	} else if (nvenc_version_has_13_0(nvenc_version) && astrcmpi(enc->props.profile, "high10") == 0) {
 		config->profileGUID = NV_ENC_H264_PROFILE_HIGH_10_GUID;
-	} else if (is_10_bit(enc)) {
+	} else if (nvenc_version_has_13_0(nvenc_version) && is_10_bit(enc)) {
 		warn("Forcing high10 for P010");
 		config->profileGUID = NV_ENC_H264_PROFILE_HIGH_10_GUID;
 #endif
@@ -521,10 +537,11 @@ static bool init_encoder_h264(struct nvenc_data *enc, obs_data_t *settings)
 
 #ifdef NVENC_13_0_OR_LATER
 	/* Note: Only supported on Blackwell! */
-	h264_config->inputBitDepth = is_10_bit(enc) ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
-	h264_config->outputBitDepth = memcmp(&config->profileGUID, &NV_ENC_H264_PROFILE_HIGH_10_GUID, sizeof(GUID)) == 0
-					      ? NV_ENC_BIT_DEPTH_10
-					      : NV_ENC_BIT_DEPTH_8;
+	if (nvenc_version_has_13_0(nvenc_version)) {
+		const bool high10 = memcmp(&config->profileGUID, &NV_ENC_H264_PROFILE_HIGH_10_GUID, sizeof(GUID)) == 0;
+		h264_config->inputBitDepth = is_10_bit(enc) ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
+		h264_config->outputBitDepth = high10 ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
+	}
 #endif
 
 	if (!apply_user_args(enc)) {
@@ -640,7 +657,7 @@ static bool init_encoder_hevc(struct nvenc_data *enc, obs_data_t *settings)
 #endif
 
 #ifdef NVENC_13_0_OR_LATER
-	if (is_10_bit(enc) && is_hdr(voi->colorspace)) {
+	if (nvenc_version_has_13_0(nvenc_version) && is_10_bit(enc) && is_hdr(voi->colorspace)) {
 		hevc_config->outputMasteringDisplay = 1;
 		hevc_config->outputMaxCll = 1;
 	}
@@ -734,7 +751,7 @@ static bool init_encoder_av1(struct nvenc_data *enc, obs_data_t *settings)
 	av1_config->repeatSeqHdr = 1;
 
 #ifdef NVENC_13_0_OR_LATER
-	if (is_10_bit(enc) && is_hdr(voi->colorspace)) {
+	if (nvenc_version_has_13_0(nvenc_version) && is_10_bit(enc) && is_hdr(voi->colorspace)) {
 		av1_config->outputMasteringDisplay = 1;
 		av1_config->outputMaxCll = 1;
 	}
@@ -829,7 +846,7 @@ static bool init_encoder(struct nvenc_data *enc, enum codec_type codec, obs_data
 #ifdef NVENC_13_0_OR_LATER
 	const bool pq = voi->colorspace == VIDEO_CS_2100_PQ;
 	const bool hlg = voi->colorspace == VIDEO_CS_2100_HLG;
-	if (pq || hlg) {
+	if (nvenc_version_has_13_0(nvenc_version) && (pq || hlg)) {
 		enc->cll = bzalloc(sizeof(CONTENT_LIGHT_LEVEL));
 		enc->mdi = bzalloc(sizeof(MASTERING_DISPLAY_INFO));
 		const uint16_t hdr_nominal_peak_level = pq ? (uint16_t)obs_get_video_hdr_nominal_peak_level()

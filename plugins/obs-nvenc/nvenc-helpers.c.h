@@ -1,7 +1,8 @@
 #include "plugins/obs-nvenc/build/obs-nvenc.pch.h"
 
 static pthread_mutex_t nvenc_init_mutex = PTHREAD_MUTEX_INITIALIZER;
-NV_ENCODE_API_FUNCTION_LIST nv = {NV_ENCODE_API_FUNCTION_LIST_VER};
+uint32_t nvenc_version = 0;
+NV_ENCODE_API_FUNCTION_LIST nv = {0};
 NV_CREATE_INSTANCE_FUNC nv_create_instance = NULL;
 
 /* Will be populated with results from obs-nvenc-test */
@@ -199,7 +200,7 @@ static inline bool init_nvenc_internal(obs_encoder_t *encoder)
 		return false;
 	}
 
-	if (ver < NVCODEC_CONFIGURED_VERSION) {
+	if (!nvenc_version) {
 		obs_encoder_set_last_error(encoder, obs_module_text("OutdatedDriver"));
 
 		nvh_error("Current driver version does not support this NVENC "
@@ -220,6 +221,7 @@ static inline bool init_nvenc_internal(obs_encoder_t *encoder)
 		return false;
 	}
 
+	nv.version = NV_ENCODE_API_FUNCTION_LIST_VER;
 	if (NVH_FAILED(encoder, nv_create_instance(&nv))) {
 		return false;
 	}
@@ -401,10 +403,10 @@ static bool nvenc_check(void)
 	sscanf(driver_ver, "%d.%d", &driver_version_major, &driver_version_minor);
 
 	blog(LOG_INFO,
-	     "[obs-nvenc] NVENC version: %d.%d (compiled) / %s (driver), "
+	     "[obs-nvenc] NVENC version: %u.%u (compiled) / %s (driver) / %u.%u (used), "
 	     "CUDA driver version: %s, AV1 supported: %s",
-	     NVCODEC_CONFIGURED_VERSION >> 4, NVCODEC_CONFIGURED_VERSION & 0xf, nvenc_ver, cuda_ver,
-	     codec_supported[CODEC_AV1] ? "true" : "false");
+	     NVCODEC_CONFIGURED_VERSION >> 4, NVCODEC_CONFIGURED_VERSION & 0xf, nvenc_ver, nvenc_version >> 4,
+	     nvenc_version & 0xf, cuda_ver, codec_supported[CODEC_AV1] ? "true" : "false");
 
 	if (cache_key && !cached)
 		write_caps_cache(cache_key, &caps_str);
@@ -426,7 +428,12 @@ bool nvenc_supported(void)
 	bool success;
 
 	profile_start(nvenc_check_name);
-	success = load_nvenc_lib() && nvenc_check();
+	success = load_nvenc_lib();
+	if (success) {
+		nvenc_version =
+			nvenc_negotiate_version(NVCODEC_CONFIGURED_VERSION, NVENC_OLDEST_VERSION, get_nvenc_ver());
+		success = nvenc_check();
+	}
 	profile_end(nvenc_check_name);
 
 	return success;
