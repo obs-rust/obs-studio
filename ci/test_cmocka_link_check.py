@@ -610,6 +610,81 @@ class HybridOwnerTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "must link happy-eyeballs-c-reference"):
                 cmocka_link_check.validate_hybrid_owners(reply, "win-x64")
 
+    def test_linked_binary_must_define_symbol_extracted_from_rust_archive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            reply = self._reply(work, {
+                "test_happy_eyeballs": ["shared/happy-eyeballs/libobs_happy_eyeballs_plugin.a"],
+            })
+            archive = work / "shared/happy-eyeballs/libobs_happy_eyeballs_plugin.a"
+            binary = work / "test/cmocka/test_happy_eyeballs"
+            for path in (archive, binary):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            symbol = "_RNvMs_NtCs26YRnFh3wK8_18obs_happy_eyeballs9connectorNtB4_13HappyEyeballs7connect"
+            archive_output = (f"{archive}(member.o):\n"
+                              "0000000000000000 T happy_eyeballs_connect\n"
+                              f"000000000001da80 t {symbol}\n")
+            binary_output = f"000000000001da80 t {symbol}\n"
+
+            def nm(args, **kwargs):
+                self.assertEqual(args[:2], ["/tools/llvm-nm", "--defined-only"])
+                output = archive_output if args[-1] == str(archive) else binary_output
+                return subprocess.CompletedProcess(args, 0, stdout=output, stderr="")
+
+            with mock.patch.object(cmocka_link_check.subprocess, "run", side_effect=nm), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as log:
+                got = cmocka_link_check.verify_linked_hybrid_symbol(
+                    reply, work, "mac-arm64", "/tools/llvm-nm")
+            self.assertEqual(got, symbol)
+            self.assertIn(f"{symbol} from {archive}", log.getvalue())
+
+            binary_output = "0000000000000000 T happy_eyeballs_connect\n"
+            with mock.patch.object(cmocka_link_check.subprocess, "run", side_effect=nm), \
+                    self.assertRaisesRegex(ValueError, "defines no Rust symbol"):
+                cmocka_link_check.verify_linked_hybrid_symbol(
+                    reply, work, "mac-arm64", "/tools/llvm-nm")
+
+    def test_link_prints_configure_time_and_verifies_linked_symbols(self):
+        events = []
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+
+            def run(args, **kwargs):
+                events.append("configure")
+                return mock.Mock()
+
+            def validate(*args):
+                events.append("validate")
+
+            def build(*args, **kwargs):
+                events.append("build")
+
+            def verify(*args):
+                events.append("symbols")
+
+            def tool(target, option):
+                return "/tools/llvm-nm" if option == "--print-prog-name=llvm-nm" else "/tools/llvm-ar"
+
+            with mock.patch.object(cmocka_link_check.local_gate, "add_target"), \
+                    mock.patch.object(cmocka_link_check, "darwin_runtime_flags", return_value={}), \
+                    mock.patch.object(cmocka_link_check, "configure_toolchain_args", return_value=[]), \
+                    mock.patch.object(cmocka_link_check.local_gate, "soldr_cargo"), \
+                    mock.patch.object(cmocka_link_check, "soldr_tool", side_effect=tool), \
+                    mock.patch.object(cmocka_link_check.subprocess, "run", side_effect=run), \
+                    mock.patch.object(cmocka_link_check, "validate_hybrid_owners", side_effect=validate), \
+                    mock.patch.object(cmocka_link_check, "build_targets", side_effect=build), \
+                    mock.patch.object(cmocka_link_check, "verify_linked_hybrid_symbol", side_effect=verify), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as log:
+                cmocka_link_check._link("mac-arm64", work, 1, {
+                    "CMAKE_C_COMPILER_LAUNCHER": "ccache",
+                    "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
+                })
+        text = log.getvalue()
+        self.assertEqual(events, ["configure", "validate", "build", "symbols"])
+        self.assertRegex(text, r"Tier 2 mac-arm64: configured in \d+\.\d+s")
+        self.assertLess(text.index("configured in"), text.index("linked in"))
+
 
 if __name__ == "__main__":
     unittest.main()

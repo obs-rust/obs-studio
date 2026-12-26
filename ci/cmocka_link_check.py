@@ -107,6 +107,49 @@ def validate_hybrid_owners(reply: Path, alias: str) -> None:
     print(f"Tier 2 {alias}: {len(HYBRID_OWNER_TESTS)} hybrid owner Rust archives verified", flush=True)
 
 
+def defined_symbols(nm: str, path: Path) -> set[str]:
+    """Defined symbol table entries reported by llvm-nm for one object or archive."""
+    output = subprocess.run([nm, "--defined-only", str(path)], cwd=ROOT,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, check=True).stdout
+    symbols = set()
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) >= 3 and len(fields[1]) == 1 and re.fullmatch(r"[0-9A-Fa-f]+", fields[0]):
+            symbols.add(fields[2])
+    return symbols
+
+
+def verify_linked_hybrid_symbol(reply: Path, work: Path, alias: str, nm: str) -> str:
+    """Prove the linked test extracted a Rust symbol from its owner archive (#7781).
+
+    Listing a static archive in the link command does not prove the linker used
+    any member. Compare defined symbols in the target archive and linked test.
+    """
+    test = "test_happy_eyeballs"
+    crate = HYBRID_OWNER_TESTS[test]
+    archive_file = archive_name(crate, alias)
+    by_name = {target["name"]: target for target in configured_targets(reply)}
+    fragments = by_name[test].get("link", {}).get("commandFragments", [])
+    matches = [Path(part["fragment"].strip('"')) for part in fragments
+               if part.get("role") == "libraries"
+               and Path(part["fragment"].strip('"')).name == archive_file]
+    if len(matches) != 1:
+        raise ValueError(f"{test}: expected one {archive_file} link fragment, got {matches}")
+    archive = matches[0] if matches[0].is_absolute() else work / matches[0]
+    binary = work / "test" / "cmocka" / test
+    for path in (archive, binary):
+        if not path.is_file():
+            raise FileNotFoundError(path)
+    common = sorted(symbol for symbol in defined_symbols(nm, archive) & defined_symbols(nm, binary)
+                    if "obs_happy_eyeballs" in symbol)
+    if not common:
+        raise ValueError(f"{test}: linked binary defines no Rust symbol from {archive}")
+    symbol = next((candidate for candidate in common if "HappyEyeballs7connect" in candidate), common[0])
+    print(f"Tier 2 {alias}: {test} defines Rust symbol {symbol} from {archive}", flush=True)
+    return symbol
+
+
 def validate_msvc_providers(reply: Path) -> None:
     for target in configured_targets(reply):
         if target["type"] != "EXECUTABLE" or not links_rust_archive(target):
@@ -545,8 +588,12 @@ def _link(alias: str, work: Path, jobs: int, env: dict[str, str],
                     *sanitizer_option(alias),
                     f"-DCMAKE_C_COMPILER_LAUNCHER={env['CMAKE_C_COMPILER_LAUNCHER']}",
                     f"-DCMAKE_CXX_COMPILER_LAUNCHER={env['CMAKE_CXX_COMPILER_LAUNCHER']}", *toolchain_args], cwd=ROOT, env=env, check=True)
+    print(f"Tier 2 {alias}: configured in {time.monotonic() - configured:.2f}s", flush=True)
     validate_hybrid_owners(work / ".cmake/api/v1/reply", alias)
     build_targets(alias, work, jobs, env, all_tests, include_link_checks)
+    if alias in MAC_ARCHES:
+        verify_linked_hybrid_symbol(work / ".cmake/api/v1/reply", work, alias,
+                                    soldr_tool(target, "--print-prog-name=llvm-nm"))
     print(f"Tier 2 {alias}: linked in {time.monotonic() - started:.2f}s", flush=True)
 
 
