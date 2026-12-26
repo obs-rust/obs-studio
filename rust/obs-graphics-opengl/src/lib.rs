@@ -13,10 +13,12 @@
 //! Second slice (#7710), so far the translation of shaders to GLSL
 //! ([`shader_parser`]), vertex and index buffers ([`ffi::buffers`]), GPU timers
 //! ([`ffi::timers`]), textures and the copies between them
-//! ([`ffi::textures`]), staging surfaces ([`ffi::stagesurf`]) and sampler
-//! states ([`ffi::samplers`]). Their exports are complete, but nothing can call
-//! them until there is a device. Loading a texture or a sampler onto a unit
-//! needs the parameters of the pixel shader, and comes with the shaders.
+//! ([`ffi::textures`]), staging surfaces ([`ffi::stagesurf`]), sampler states
+//! ([`ffi::samplers`]), and shaders with their parameters, programs and texture
+//! units ([`ffi::shaders`], [`ffi::params`], [`ffi::units`]). Their exports are
+//! complete, but nothing can call them until there is a device.
+//!
+//! The text of a shader goes through libobs's own parser ([`ffi::parser`]).
 //!
 //! [`ffi::gl::Gl`] stands for a current context, and the types that own a GL
 //! object keep one, so an object cannot be made or deleted without it.
@@ -41,6 +43,10 @@
 //! - A failed map leaves the caller's address and pitch alone, and a null
 //!   address is a failure.
 //! - A null handle does nothing. libobs checks for one before every call.
+//! - A sampler that GL made is deleted when an older error is found right after.
+//!   The C loses it.
+//! - When GL does not give the compiler's log, the log line ends there. The C
+//!   prints uninitialised memory.
 //!
 //! # GL function loader
 //!
