@@ -65,7 +65,11 @@ fn canonical_display_audio_runs_unchanged() {
     )
     .unwrap();
     assert_core_binding(&renderer, &core_path);
-    let interfaces = interfaces(&build, core.dependency, renderer.clone());
+    let mut interfaces = interfaces(&build, core.dependency, renderer.clone());
+    interfaces.insert(
+        "OBS::ffmpeg-mux-writer".into(),
+        mux_writer_c_reference(&build, &root),
+    );
     let facts = [
         ("OS_LINUX".into(), true),
         ("OS_WINDOWS".into(), false),
@@ -183,6 +187,10 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(CMOCKA REQUIRED IMPORTED_TARGET cmocka)
 {core}
 add_library(OBS::native-test-cmocka ALIAS PkgConfig::CMOCKA)
+add_library(mux-writer STATIC "{source}/plugins/obs-ffmpeg/build/obs-ffmpeg.mux-writer-c-reference+.h.c")
+target_include_directories(mux-writer PUBLIC "{source}")
+target_link_libraries(mux-writer PUBLIC OBS::libobs)
+add_library(OBS::ffmpeg-mux-writer ALIAS mux-writer)
 find_package(ZLIB REQUIRED)
 pkg_check_modules(AVFORMAT REQUIRED IMPORTED_TARGET libavformat)
 pkg_check_modules(AVUTIL REQUIRED IMPORTED_TARGET libavutil)

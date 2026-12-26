@@ -2573,6 +2573,9 @@ area.
 - A Hybrid MP4 or MOV recording could lose its last video frame or last
   audio packet, for example when it was stopped right after a keyframe. *All*,
   pending merge. Issue [#7883](https://github.com/obs-rust/obs-studio/issues/7883).
+- When one frame was larger than the replay buffer's memory limit, the replay
+  buffer hung, and with it a recording or stream on the same encoder. *All*,
+  pending merge. Issue [#8028](https://github.com/obs-rust/obs-studio/issues/8028).
 - A replay whose file could not be completed, for example because the disk was
   full, was reported as saved. *All*, pending merge. Issue
   [#7979](https://github.com/obs-rust/obs-studio/issues/7979).

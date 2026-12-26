@@ -19,7 +19,12 @@ if(OBS_LIBOBS_BACKEND STREQUAL HYBRID)
   )
   obs_serialize_cargo_build(obs-media-playback-plugin)
   target_sources(media-decode INTERFACE build/media-playback.decode-ffmpeg+.h.c)
-  target_link_libraries(media-decode INTERFACE obs_media_playback_plugin-static)
+  # Two Rust staticlibs cannot share a link. A target whose own one has the
+  # decoder sets OBS_HAS_RUST_MEDIA_DECODE.
+  target_link_libraries(
+    media-decode
+    INTERFACE "$<$<NOT:$<BOOL:$<TARGET_PROPERTY:OBS_HAS_RUST_MEDIA_DECODE>>>:obs_media_playback_plugin-static>"
+  )
   if(OS_LINUX)
     target_link_options(media-decode INTERFACE "LINKER:--exclude-libs,ALL")
   endif()

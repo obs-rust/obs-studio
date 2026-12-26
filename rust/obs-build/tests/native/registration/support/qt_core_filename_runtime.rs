@@ -92,7 +92,11 @@ fn canonical_qt_core_filename_run_unchanged() {
                 .arg(runtime.join(data).join("libobs")),
         );
     }
-    let interfaces = interfaces(&build, core.dependency, &renderer);
+    let mut interfaces = interfaces(&build, core.dependency, &renderer);
+    interfaces.insert(
+        "OBS::ffmpeg-mux-writer-c-reference".into(),
+        mux_writer_c_reference(&build, &root),
+    );
     let facts = std::collections::BTreeMap::from([
         ("UNIX".into(), true),
         ("OS_LINUX".into(), true),
@@ -217,6 +221,10 @@ set(CMAKE_MODULE_PATH "{root}/cmake/finders")
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(CMOCKA REQUIRED IMPORTED_TARGET cmocka)
 add_library(OBS::native-test-cmocka ALIAS PkgConfig::CMOCKA)
+add_library(mux-writer STATIC "{root}/plugins/obs-ffmpeg/build/obs-ffmpeg.mux-writer-c-reference+.h.c")
+target_include_directories(mux-writer PUBLIC "{root}")
+target_link_libraries(mux-writer PUBLIC OBS::libobs)
+add_library(OBS::ffmpeg-mux-writer-c-reference ALIAS mux-writer)
 find_package(Qt6 REQUIRED COMPONENTS Core)
 find_package(nlohmann_json 3.11 REQUIRED)
 find_package(FFmpeg REQUIRED COMPONENTS avformat avutil)

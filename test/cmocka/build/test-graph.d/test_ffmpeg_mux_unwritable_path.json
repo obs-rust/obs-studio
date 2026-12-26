@@ -9,6 +9,7 @@
       ],
       "libraries": [
         "OBS::libobs",
+        "OBS::ffmpeg-mux-writer",
         "OBS::native-test-cmocka",
         "FFmpeg::avformat",
         "FFmpeg::avutil"

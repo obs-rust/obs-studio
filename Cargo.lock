@@ -680,6 +680,14 @@ name = "obs-fallback-warning"
 version = "0.1.0"
 
 [[package]]
+name = "obs-ffmpeg-plugin"
+version = "0.1.0"
+dependencies = [
+ "obs-media-playback",
+ "obs-mux-writer",
+]
+
+[[package]]
 name = "obs-filters"
 version = "0.1.0"
 

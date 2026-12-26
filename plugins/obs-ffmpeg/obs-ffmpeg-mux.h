@@ -8,6 +8,7 @@
 #include <util/pipe.h>
 #include <util/platform.h>
 #include <util/threading.h>
+#include "plugins/obs-ffmpeg/mux-writer.h"
 #include "shared/output-stop/output-stop.h"
 
 typedef DARRAY(struct encoder_packet) mux_packets_t;
@@ -28,15 +29,15 @@ struct ffmpeg_muxer {
 	struct dstr muxer_settings;
 	struct dstr stream_key;
 
-	/* replay buffer and split file */
+	/* split file */
 	int64_t cur_size;
 	int64_t cur_time;
 	int64_t max_size;
 	int64_t max_time;
 
 	/* replay buffer */
+	obs_mux_replay_t *replay;
 	int64_t save_ts;
-	int keyframes;
 	obs_hotkey_id hotkey;
 	volatile bool muxing;
 	mux_packets_t mux_packets;
@@ -53,9 +54,9 @@ struct ffmpeg_muxer {
 	/* these are accessed both by replay buffer and by HLS */
 	pthread_t mux_thread;
 	bool mux_thread_joinable;
-	struct deque packets;
 
 	/* HLS only */
+	struct deque packets;
 	int keyint_sec;
 	pthread_mutex_t write_mutex;
 	os_sem_t *write_sem;
