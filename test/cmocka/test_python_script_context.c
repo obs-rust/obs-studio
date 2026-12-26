@@ -1005,6 +1005,385 @@ static enum result run_late_callback(const char *name)
 }
 
 /* ------------------------------------------------------------------------ */
+/* A script calls a function that waits, for a libobs lock or for the UI
+ * thread, while the thread it waits for calls another script (#7946).      */
+
+static int sources_alive;
+
+static const char *test_source_name(void *type_data)
+{
+	UNUSED_PARAMETER(type_data);
+	return "test";
+}
+
+static void *test_source_create(obs_data_t *settings, obs_source_t *source)
+{
+	UNUSED_PARAMETER(settings);
+	__atomic_add_fetch(&sources_alive, 1, __ATOMIC_SEQ_CST);
+	return source;
+}
+
+static void test_source_destroy(void *data)
+{
+	UNUSED_PARAMETER(data);
+	__atomic_sub_fetch(&sources_alive, 1, __ATOMIC_SEQ_CST);
+}
+
+static struct obs_source_info test_input = {
+	.id = "test_input",
+	.type = OBS_SOURCE_TYPE_INPUT,
+	.output_flags = OBS_SOURCE_AUDIO,
+	.get_name = test_source_name,
+	.create = test_source_create,
+	.destroy = test_source_destroy,
+};
+static struct obs_source_info test_filter = {
+	.id = "test_filter",
+	.type = OBS_SOURCE_TYPE_FILTER,
+	.output_flags = OBS_SOURCE_AUDIO,
+	.get_name = test_source_name,
+	.create = test_source_create,
+	.destroy = test_source_destroy,
+};
+
+static struct job waiting_job;
+static struct job reached_job;
+static obs_scene_t *held_scene;
+static obs_source_t *held_source;
+static obs_sceneitem_t *held_group;
+
+/* Runs where the waiting script's call cannot go on. */
+static void call_other_script(void)
+{
+	static bool called;
+	if (called)
+		return;
+	called = true;
+
+	if (!start_job(&waiting_job, update_thread) || !wait_line("calls"))
+		_exit(RESULT_SCRIPT_FAILED);
+	os_sleep_ms(200); /* from the log line to the lock */
+	if (find_line("the call returned", "", NULL)) {
+		fprintf(stderr, "the call did not wait\n");
+		_exit(RESULT_CALL_FAILED);
+	}
+	if (!start_job(&reached_job, update_thread) || !finish_job(&reached_job)) {
+		fprintf(stderr, "no other script could run while the call waited\n");
+		_exit(RESULT_DEADLOCK);
+	}
+}
+
+static bool in_enum_sources(void *param, obs_source_t *source)
+{
+	UNUSED_PARAMETER(param);
+	UNUSED_PARAMETER(source);
+	call_other_script();
+	return true;
+}
+
+static void hold_sources(void)
+{
+	obs_enum_sources(in_enum_sources, NULL);
+}
+
+static void in_enum_filters(obs_source_t *parent, obs_source_t *filter, void *param)
+{
+	UNUSED_PARAMETER(parent);
+	UNUSED_PARAMETER(filter);
+	UNUSED_PARAMETER(param);
+	call_other_script();
+}
+
+static void hold_filters(void)
+{
+	obs_source_enum_filters(held_source, in_enum_filters, NULL);
+}
+
+static bool in_enum_items(obs_scene_t *scene, obs_sceneitem_t *item, void *param)
+{
+	UNUSED_PARAMETER(scene);
+	UNUSED_PARAMETER(item);
+	UNUSED_PARAMETER(param);
+	call_other_script();
+	return true;
+}
+
+static void hold_scene(void)
+{
+	obs_scene_enum_items(held_scene, in_enum_items, NULL);
+}
+
+static void hold_group(void)
+{
+	obs_sceneitem_group_enum_items(held_group, in_enum_items, NULL);
+}
+
+static void in_signal(void *param, calldata_t *data)
+{
+	UNUSED_PARAMETER(param);
+	UNUSED_PARAMETER(data);
+	call_other_script();
+}
+
+static void in_global_signal(void *param, const char *signal, calldata_t *data)
+{
+	UNUSED_PARAMETER(param);
+	UNUSED_PARAMETER(data);
+	if (strcmp(signal, "test_context") == 0)
+		call_other_script();
+}
+
+static void emit(void)
+{
+	calldata_t data = {0};
+	signal_handler_signal(obs_get_signal_handler(), "test_context", &data);
+	calldata_free(&data);
+}
+
+static void hold_signal(void)
+{
+	signal_handler_connect(obs_get_signal_handler(), "test_context", in_signal, NULL);
+	emit();
+	signal_handler_disconnect(obs_get_signal_handler(), "test_context", in_signal, NULL);
+}
+
+static void hold_global_signals(void)
+{
+	signal_handler_connect_global(obs_get_signal_handler(), in_global_signal, NULL);
+	emit();
+	signal_handler_disconnect_global(obs_get_signal_handler(), in_global_signal, NULL);
+}
+
+static bool in_enum_hotkeys(void *param, obs_hotkey_id id, obs_hotkey_t *key)
+{
+	UNUSED_PARAMETER(param);
+	UNUSED_PARAMETER(id);
+	UNUSED_PARAMETER(key);
+	call_other_script();
+	return true;
+}
+
+static void on_hotkey(void *param, obs_hotkey_id id, obs_hotkey_t *key, bool pressed)
+{
+	UNUSED_PARAMETER(param);
+	UNUSED_PARAMETER(id);
+	UNUSED_PARAMETER(key);
+	UNUSED_PARAMETER(pressed);
+}
+
+static void hold_hotkeys(void)
+{
+	obs_hotkey_register_frontend("held", "held", on_hotkey, NULL);
+	obs_enum_hotkeys(in_enum_hotkeys, NULL);
+}
+
+/* The frontend's functions, in place of the ones in libobs-frontend-api: they
+ * wait like the ones that ask the UI thread. The scripting library finds these
+ * first, because they are in the executable. */
+static bool frontend_released;
+
+static void wait_like_the_frontend(void)
+{
+	for (int i = 0; i < 3 * STEP_TIMEOUT_MS / 2 / 10; i++) {
+		if (__atomic_load_n(&frontend_released, __ATOMIC_SEQ_CST))
+			return;
+		os_sleep_ms(10);
+	}
+}
+
+static void hold_frontend(void)
+{
+	call_other_script();
+	__atomic_store_n(&frontend_released, true, __ATOMIC_SEQ_CST);
+}
+
+struct obs_frontend_source_list;
+
+#define FRONTEND_CALL(type, name, params, result)                       \
+	__attribute__((visibility("default"))) type name params;        \
+	__attribute__((visibility("default"))) type name params         \
+	{                                                               \
+		wait_like_the_frontend();                               \
+		result;                                                 \
+	}
+
+FRONTEND_CALL(char **, obs_frontend_get_scene_names, (void), return NULL)
+FRONTEND_CALL(char **, obs_frontend_get_scene_collections, (void), return NULL)
+FRONTEND_CALL(char **, obs_frontend_get_profiles, (void), return NULL)
+FRONTEND_CALL(char *, obs_frontend_get_current_scene_collection, (void), return bstrdup("name"))
+FRONTEND_CALL(char *, obs_frontend_get_current_profile, (void), return bstrdup("name"))
+FRONTEND_CALL(void, obs_frontend_get_scenes, (struct obs_frontend_source_list * list), (void)list)
+FRONTEND_CALL(void, obs_frontend_get_transitions, (struct obs_frontend_source_list * list), (void)list)
+FRONTEND_CALL(obs_source_t *, obs_frontend_get_current_scene, (void), return obs_get_source_by_name("held source"))
+FRONTEND_CALL(obs_source_t *, obs_frontend_get_current_transition, (void), return obs_get_source_by_name("held source"))
+FRONTEND_CALL(int, obs_frontend_get_transition_duration, (void), return 300)
+FRONTEND_CALL(void, obs_frontend_set_current_scene, (obs_source_t * source), (void)source)
+FRONTEND_CALL(void, obs_frontend_set_current_transition, (obs_source_t * source), (void)source)
+FRONTEND_CALL(void, obs_frontend_set_transition_duration, (int duration), (void)duration)
+FRONTEND_CALL(void, obs_frontend_set_current_scene_collection, (const char *name), (void)name)
+FRONTEND_CALL(void, obs_frontend_set_current_profile, (const char *name), (void)name)
+
+struct waiting_call {
+	const char *name;
+	/* Runs when the script is loaded. */
+	const char *setup;
+	const char *call;
+	const char *result;
+	/* Gives back what the call returned. */
+	const char *release;
+	void (*hold)(void);
+};
+
+#define NEW_SOURCE "source = obs.obs_source_create('test_input', 'released', None, None)"
+
+static const struct waiting_call waiting_calls[] = {
+	{"obs_enum_sources", "pass", "keep(obs.obs_enum_sources())", "2", "obs.source_list_release(kept)",
+	 hold_sources},
+	{"obs_source_enum_filters", "pass", "keep(obs.obs_source_enum_filters(held_source))", "1",
+	 "obs.source_list_release(kept)", hold_filters},
+	{"obs_scene_enum_items", "pass", "keep(obs.obs_scene_enum_items(held_scene))", "2",
+	 "obs.sceneitem_list_release(kept)", hold_scene},
+	{"obs_sceneitem_group_enum_items", "group = obs.obs_scene_get_group(held_scene, 'held group')",
+	 "keep(obs.obs_sceneitem_group_enum_items(group))", "1", "obs.sceneitem_list_release(kept)", hold_group},
+	{"signal_handler_connect", "pass", "obs.signal_handler_connect(handler, 'test_context', callback)", "None",
+	 "pass", hold_signal},
+	{"signal_handler_connect_global", "pass", "obs.signal_handler_connect_global(handler, callback)", "None",
+	 "pass", hold_global_signals},
+	{"obs_hotkey_register_frontend", "pass", "obs.obs_hotkey_register_frontend('name', 'text', callback) >= 0",
+	 "True", "pass", hold_hotkeys},
+	{"source_list_release", NEW_SOURCE, "obs.source_list_release([source])", "None", "pass", hold_sources},
+	{"sceneitem_list_release",
+	 NEW_SOURCE "; item = obs.obs_scene_add(held_scene, source); obs.obs_sceneitem_addref(item); "
+		    "obs.obs_sceneitem_remove(item); obs.obs_source_release(source)",
+	 "obs.sceneitem_list_release([item])", "None", "pass", hold_sources},
+
+	{"obs_frontend_get_scene_names", "pass", "obs.obs_frontend_get_scene_names()", "0", "pass", hold_frontend},
+	{"obs_frontend_get_scene_collections", "pass", "obs.obs_frontend_get_scene_collections()", "0", "pass",
+	 hold_frontend},
+	{"obs_frontend_get_profiles", "pass", "obs.obs_frontend_get_profiles()", "0", "pass", hold_frontend},
+	{"obs_frontend_get_current_scene_collection", "pass", "obs.obs_frontend_get_current_scene_collection()", "name",
+	 "pass", hold_frontend},
+	{"obs_frontend_get_current_profile", "pass", "obs.obs_frontend_get_current_profile()", "name", "pass",
+	 hold_frontend},
+	{"obs_frontend_get_scenes", "pass", "obs.obs_frontend_get_scenes()", "0", "pass", hold_frontend},
+	{"obs_frontend_get_transitions", "pass", "obs.obs_frontend_get_transitions()", "0", "pass", hold_frontend},
+	{"obs_frontend_get_current_scene", "pass", "len(keep([obs.obs_frontend_get_current_scene()]))", "1",
+	 "obs.source_list_release(kept)", hold_frontend},
+	{"obs_frontend_get_current_transition", "pass", "len(keep([obs.obs_frontend_get_current_transition()]))", "1",
+	 "obs.source_list_release(kept)", hold_frontend},
+	{"obs_frontend_get_transition_duration", "pass", "obs.obs_frontend_get_transition_duration()", "300", "pass",
+	 hold_frontend},
+	{"obs_frontend_set_current_scene", "pass", "obs.obs_frontend_set_current_scene(held_source)", "None", "pass",
+	 hold_frontend},
+	{"obs_frontend_set_current_transition", "pass", "obs.obs_frontend_set_current_transition(held_source)", "None",
+	 "pass", hold_frontend},
+	{"obs_frontend_set_transition_duration", "pass", "obs.obs_frontend_set_transition_duration(1)", "None", "pass",
+	 hold_frontend},
+	{"obs_frontend_set_current_scene_collection", "pass", "obs.obs_frontend_set_current_scene_collection('name')",
+	 "None", "pass", hold_frontend},
+	{"obs_frontend_set_current_profile", "pass", "obs.obs_frontend_set_current_profile('name')", "None", "pass",
+	 hold_frontend},
+};
+
+static const char *waiting_text = "import obspython as obs\n"
+				  "\n"
+				  "handler = obs.obs_get_signal_handler()\n"
+				  "held_source = obs.obs_get_source_by_name('held source')\n"
+				  "scene_source = obs.obs_get_source_by_name('held scene')\n"
+				  "held_scene = obs.obs_scene_from_source(scene_source)\n"
+				  "kept = []\n"
+				  "\n"
+				  "def keep(objects):\n"
+				  "    kept.extend(objects)\n"
+				  "    return objects\n"
+				  "\n"
+				  "def callback(*args):\n"
+				  "    pass\n"
+				  "\n"
+				  "if hasattr(obs, '%s'):\n"
+				  "    %s\n"
+				  "else:\n"
+				  "    obs.script_log(obs.LOG_INFO, 'not in this build')\n"
+				  "\n"
+				  "def script_update(settings):\n"
+				  "    if not obs.obs_data_get_bool(settings, 'run'):\n"
+				  "        return\n"
+				  "    obs.script_log(obs.LOG_INFO, 'calls')\n"
+				  "    result = %s\n"
+				  "    if isinstance(result, list):\n"
+				  "        result = len(result)\n"
+				  "    obs.script_log(obs.LOG_INFO, 'the call returned %%s.' %% result)\n"
+				  "    %s\n"
+				  "    obs.obs_source_release(scene_source)\n"
+				  "    obs.obs_source_release(held_source)\n"
+				  "    obs.script_log(obs.LOG_INFO, 'released')\n";
+static const char *reached_text = "def script_update(settings):\n"
+				  "    pass\n";
+
+static enum result run_waiting_call(const char *name)
+{
+	const struct waiting_call *call = NULL;
+	for (size_t i = 0; i < OBS_COUNTOF(waiting_calls); i++) {
+		if (strcmp(waiting_calls[i].name, name) == 0)
+			call = &waiting_calls[i];
+	}
+	if (!call || !start_core(true))
+		return RESULT_SETUP_FAILED;
+	signal_handler_add(obs_get_signal_handler(), "void test_context()");
+	obs_register_source(&test_input);
+	obs_register_source(&test_filter);
+
+	held_source = obs_source_create("test_input", "held source", NULL, NULL);
+	obs_source_t *filter = obs_source_create("test_filter", "filter", NULL, NULL);
+	obs_source_filter_add(held_source, filter);
+	obs_source_release(filter);
+	held_scene = obs_scene_create("held scene");
+	obs_scene_add(held_scene, held_source);
+	held_group = obs_scene_add_group(held_scene, "held group");
+	obs_scene_add(obs_sceneitem_group_get_scene(held_group), held_source);
+
+	waiting_job.script = load_format("waiting", waiting_text, name, call->setup, call->call, call->release);
+	reached_job.script = load_script("reached", reached_text);
+	if (!waiting_job.script || !reached_job.script)
+		return RESULT_SCRIPT_FAILED;
+
+	if (find_line("not in this build", "", NULL)) {
+		if (call->hold != hold_frontend) {
+			fprintf(stderr, "obspython has no %s()\n", name);
+			return RESULT_CALL_FAILED;
+		}
+		return RESULT_OK;
+	}
+
+	call->hold();
+	if (!waiting_job.done) {
+		fprintf(stderr, "libobs did not call back, so nothing was held\n");
+		return RESULT_SETUP_FAILED;
+	}
+	if (!finish_job(&waiting_job))
+		return RESULT_DEADLOCK;
+	struct dstr returned = {0};
+	dstr_printf(&returned, "the call returned %s.", call->result);
+	enum result r = expect_script(returned.array, waiting_job.script);
+	dstr_free(&returned);
+	if (r == RESULT_OK)
+		r = expect_script("released", waiting_job.script);
+	if (r != RESULT_OK)
+		return r;
+
+	obs_script_destroy(waiting_job.script);
+	obs_script_destroy(reached_job.script);
+	obs_scene_release(held_scene);
+	obs_source_release(held_source);
+	stop_core();
+	if (sources_alive != 0) {
+		fprintf(stderr, "%d sources were not destroyed: a reference is missing or left over\n", sources_alive);
+		return RESULT_CALL_FAILED;
+	}
+	return RESULT_OK;
+}
+
+/* ------------------------------------------------------------------------ */
 
 static bool have_display(void)
 {
@@ -1189,6 +1568,23 @@ static void a_callback_of_a_script_that_failed_to_load_does_not_run(void **state
 	run_one(run_late_callback, "failed load");
 }
 
+static void a_call_that_waits_lets_other_scripts_run(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!have_display())
+		skip();
+
+	size_t failed = 0;
+	for (size_t i = 0; i < OBS_COUNTOF(waiting_calls); i++) {
+		int r = run_in_child(run_waiting_call, waiting_calls[i].name);
+		if (r != RESULT_OK) {
+			fprintf(stderr, "FAILED: %s (result %d)\n", waiting_calls[i].name, r);
+			failed++;
+		}
+	}
+	assert_int_equal(failed, 0);
+}
+
 int main(void)
 {
 	/* No __pycache__ next to the scripts. */
@@ -1210,6 +1606,7 @@ int main(void)
 		cmocka_unit_test(a_callback_removed_while_it_waits_does_not_run),
 		cmocka_unit_test(a_callback_added_in_script_unload_does_not_run),
 		cmocka_unit_test(a_callback_of_a_script_that_failed_to_load_does_not_run),
+		cmocka_unit_test(a_call_that_waits_lets_other_scripts_run),
 	};
 
 	return cmocka_run_group_tests(tests, NULL, NULL);
