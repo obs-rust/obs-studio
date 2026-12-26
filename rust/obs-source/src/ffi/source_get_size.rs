@@ -6,6 +6,8 @@ use crate::get_size::{self, Axis};
 use core::ffi::{CStr, c_char, c_int, c_ulong, c_void};
 use core::ptr::NonNull;
 
+use obs_util::lock_order::{self, Lock};
+
 unsafe extern "C" {
     fn obs_source_get_size_has_data(source: *const c_void) -> bool;
     fn obs_source_get_size_type(source: *const c_void) -> c_int;
@@ -65,12 +67,14 @@ impl get_size::Libobs for Libobs {
 
     fn lock_filters(&mut self, source: Self::Source) {
         // SAFETY: a live source with an initialized filter_mutex.
-        unsafe { obs_source_get_size_lock(source.as_ptr()) }
+        unsafe { obs_source_get_size_lock(source.as_ptr()) };
+        lock_order::locked(Lock::Filter);
     }
 
     fn unlock_filters(&mut self, source: Self::Source) {
         // SAFETY: the core unlocks only what it locked, on this thread.
-        unsafe { obs_source_get_size_unlock(source.as_ptr()) }
+        unsafe { obs_source_get_size_unlock(source.as_ptr()) };
+        lock_order::unlocked(Lock::Filter);
     }
 
     fn filter_count(&mut self, source: Self::Source) -> usize {

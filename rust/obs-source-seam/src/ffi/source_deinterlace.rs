@@ -66,6 +66,8 @@ pub struct DeinterlaceFields {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Vec2(pub [f32; 2]);
 
+use obs_util::lock_order::{self, Lock};
+
 unsafe extern "C" {
     fn blog(level: c_int, format: *const c_char, ...);
     fn obs_source_deinterlace_fields(source: *const c_void) -> DeinterlaceFields;
@@ -515,10 +517,12 @@ impl<L: Calls> Source for Seam<L> {
     fn lock(&self) {
         // SAFETY: see the impl. The C ignores the result too.
         unsafe { obs_source_deinterlace_seam_async_mutex_lock(self.0) };
+        lock_order::locked(Lock::Async);
     }
     fn unlock(&self) {
         // SAFETY: see the impl. The C ignores the result too.
         unsafe { obs_source_deinterlace_seam_async_mutex_unlock(self.0) };
+        lock_order::unlocked(Lock::Async);
     }
 
     fn async_unbuffered(&self) -> bool {

@@ -20,6 +20,8 @@ use obs_core::ffi::source_audio_buffers::AudioBuffers;
 
 use crate::show_preloaded_video::{self, Host};
 
+use obs_util::lock_order::{self, Lock};
+
 unsafe extern "C" {
     fn obs_source_caption_callback_destroying(source: *const c_void) -> bool;
     fn obs_source_preloaded_video_has_frame(source: *const c_void) -> bool;
@@ -96,7 +98,8 @@ impl Host for Libobs {
     }
     fn lock_async(&self, source: *mut c_void) {
         // SAFETY: a live, non-null source.
-        unsafe { obs_source_preloaded_video_lock_async(source) }
+        unsafe { obs_source_preloaded_video_lock_async(source) };
+        lock_order::locked(Lock::Async);
     }
     fn last_frame_ts(&self, source: *mut c_void) -> u64 {
         // SAFETY: a live source with its async_mutex held.
@@ -104,7 +107,8 @@ impl Host for Libobs {
     }
     fn unlock_async(&self, source: *mut c_void) {
         // SAFETY: a live source whose async_mutex this call locked.
-        unsafe { obs_source_preloaded_video_unlock_async(source) }
+        unsafe { obs_source_preloaded_video_unlock_async(source) };
+        lock_order::unlocked(Lock::Async);
     }
     fn lock_audio(&self, source: *mut c_void) -> AudioBuffers {
         // SAFETY: a live, non-null source that outlives the value; no caller

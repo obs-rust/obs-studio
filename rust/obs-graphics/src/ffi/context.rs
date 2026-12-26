@@ -4,10 +4,13 @@
 //! through the private adapters of `graphics-context-fields.c.h`, which keep
 //! the context struct, its mutexes and its buffers in C.
 use crate::context::{self, Host};
-use std::ffi::{CStr, c_char, c_int, c_long, c_void};
+use obs_util::base::LOG_WARNING;
+use obs_util::lock_order::{self, Reports, Violation};
+use std::ffi::{CStr, CString, c_char, c_int, c_long, c_void};
 use std::ptr;
 
 unsafe extern "C" {
+    fn blog(level: c_int, format: *const c_char, ...);
     fn obs_graphics_context_valid(function: *const c_char) -> bool;
     fn obs_graphics_context_object_valid(
         object: *const c_void,
@@ -62,6 +65,25 @@ fn optional<T>(pointer: *mut T) -> Option<*mut T> {
         None
     } else {
         Some(pointer)
+    }
+}
+
+/// The violations of the lock order already logged.
+static REPORTS: Reports = Reports::new();
+
+/// Logs a violation of the lock order once (per filter id), or ends the
+/// process when a test asks for it.
+#[cold]
+fn report(violation: &Violation) {
+    let fatal = std::env::var_os(lock_order::FATAL_VARIABLE).is_some_and(|value| value == "1");
+    if !fatal && !REPORTS.first(violation) {
+        return;
+    }
+    let message = CString::new(violation.to_string()).unwrap_or_default();
+    // SAFETY: one `%s` with one NUL-terminated string.
+    unsafe { blog(LOG_WARNING, c"%s".as_ptr(), message.as_ptr()) };
+    if fatal {
+        std::process::abort();
     }
 }
 
@@ -264,6 +286,12 @@ impl Host for Live {
     fn free_blend_state_stack(&mut self, graphics: Self::Graphics) {
         // SAFETY: frees the array the context owns, then zeroes it.
         unsafe { obs_graphics_context_free_blend_state_stack(graphics) };
+    }
+
+    fn check_lock_order(&mut self) {
+        if let Some(violation) = lock_order::violation() {
+            report(&violation);
+        }
     }
 
     fn lock(&mut self, graphics: Self::Graphics) {

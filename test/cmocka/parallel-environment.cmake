@@ -43,5 +43,8 @@ if(OS_LINUX)
   get_property(_cmocka_registered_tests DIRECTORY PROPERTY TESTS)
   if(_cmocka_registered_tests)
     set_property(TEST ${_cmocka_registered_tests} APPEND PROPERTY ENVIRONMENT "LP_NUM_THREADS=1")
+    # Entering graphics with a source's async_mutex or filter_mutex held ends
+    # the test (obs_util::lock_order, #7690).
+    set_property(TEST ${_cmocka_registered_tests} APPEND PROPERTY ENVIRONMENT "OBS_LOCK_ORDER_FATAL=1")
   endif()
 endif()
