@@ -9,6 +9,10 @@
 //!   the unit. This needs a cut or broken parameter set.
 //! - HEVC: empty data stops the C in `bmalloc(0)`; the Rust returns an empty
 //!   header.
+//! - HEVC: with `fixed_pic_rate_general_flag` in the HRD parameters of an SPS,
+//!   the C reads the rest of them one field off (#7863). Where that changes
+//!   the result, the C is compared with [`original_configuration_record`],
+//!   the Rust reading as the C does, and the input does not count as compared.
 //! - AV1: the C never returns from a sequence header that ends inside
 //!   `num_ticks_per_picture_minus_1` with zeros behind it
 //!   ([`original_hangs`], #7865). The Rust refuses it.
@@ -18,9 +22,9 @@
 //! them, except for that frame's rating. It gets a buffer with bytes behind the
 //! data that leave the rating as it is, which is what the Rust does.
 
-use super::collect::{collect_av1_header, collect_av1_packet, collect_hevc_header};
+use super::collect::{HevcHeader, collect_av1_header, collect_av1_packet, collect_hevc_header};
 use obs_outputs::ffi::{obs_outputs_av1_header, obs_outputs_av1_packet, obs_outputs_hevc_header};
-use obs_outputs::hevc::{NoRecord, Refusal, configuration_record};
+use obs_outputs::hevc::{NoRecord, Refusal, configuration_record, original_configuration_record};
 
 unsafe extern "C" {
     fn oracle_outputs_hevc_header(
@@ -48,18 +52,35 @@ unsafe extern "C" {
 
 /// Compares both sides, unless the C has no defined result or stops.
 pub fn hevc_header_matches(data: &[u8]) -> bool {
+    hevc_header_matches_with(data, oracle_outputs_hevc_header)
+}
+
+/// [`hevc_header_matches`] with `oracle` as the C. Where the C, read in its
+/// own order, has no defined result, `oracle` is never called.
+pub fn hevc_header_matches_with(data: &[u8], oracle: HevcHeader) -> bool {
     if data.is_empty() {
         return false;
     }
+    let as_original = original_configuration_record(data);
     if let Err(NoRecord {
         refusal: Refusal::Undefined,
         ..
-    }) = configuration_record(data)
+    }) = as_original
     {
         return false;
     }
+    let differs = configuration_record(data) != as_original;
+    let original = collect_hevc_header(data, oracle);
+    if differs {
+        // #7863: only the reading of the HRD parameters differs
+        let as_original = match as_original {
+            Ok(record) => (record.len(), Some(record.into_owned())),
+            Err(NoRecord { size, .. }) => (size, None),
+        };
+        assert_eq!(as_original, original, "{data:02x?}");
+        return false;
+    }
     let rust = collect_hevc_header(data, obs_outputs_hevc_header);
-    let original = collect_hevc_header(data, oracle_outputs_hevc_header);
     assert_eq!(rust, original, "{data:02x?}");
     true
 }

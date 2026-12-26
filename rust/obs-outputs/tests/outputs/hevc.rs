@@ -269,7 +269,7 @@ fn parallelism_type() {
     }
 }
 
-/// Odd: `fixed_pic_rate_general_flag` implies the flag within the coded video
+/// `fixed_pic_rate_general_flag` implies the flag within the coded video
 /// sequence (H.265 E.3.2), so `elemental_duration` follows it. The C reads
 /// `low_delay_hrd_flag` there, and everything behind it is off (#7863).
 #[test]
@@ -281,7 +281,17 @@ fn general_picture_rate() {
     assert_eq!(parallelism(&sps(1, &within, 5), &pps), (5, 1));
     // the general flag, duration 2 (010), one buffer
     let general = [0, 0, 1, 0, 1, 0, 1];
-    assert_ne!(parallelism(&sps(1, &general, 5), &pps), (5, 1));
+    assert_eq!(parallelism(&sps(1, &general, 5), &pps), (5, 1));
+    let data = general_picture_rate_units();
+    assert_eq!(record(&data).1.unwrap()[13..16], [0xf0, 0x05, 0xfd]);
+}
+
+/// A VPS, an SPS with the general flag in its HRD parameters, duration 2 (010),
+/// one buffer, and `min_spatial_segmentation_idc` 5, and a PPS.
+pub fn general_picture_rate_units() -> Vec<u8> {
+    let vps = header_units(STREAMS[0].1)[0];
+    let sps = sps(1, &[0, 0, 1, 0, 1, 0, 1], 5);
+    [vps, &sps, &pps(false, false)].concat()
 }
 
 /// A value out of range refuses the whole header.

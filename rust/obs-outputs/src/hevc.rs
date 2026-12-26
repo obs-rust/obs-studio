@@ -48,6 +48,8 @@ type Parsed<T> = Result<T, Refusal>;
 struct Bits<'a> {
     data: &'a [u8],
     pos: usize,
+    /// Read the HRD parameters as the C does (#7863).
+    original_hrd: bool,
 }
 
 impl Bits<'_> {
@@ -390,9 +392,15 @@ fn hrd_parameters(bits: &mut Bits, max_sub_layers_minus1: u32) -> Parsed<()> {
         bits.skip(15)?;
     }
     for _ in 0..=max_sub_layers_minus1 {
-        // fixed_pic_rate_general_flag, else fixed_pic_rate_within_cvs_flag.
-        // As in the C, the general flag does not imply the other one (#7863).
-        let fixed_within_cvs = !bits.flag()? && bits.flag()?;
+        // fixed_pic_rate_general_flag implies fixed_pic_rate_within_cvs_flag
+        // (H.265 E.3.2); the C reads the second flag only without the first,
+        // and leaves it 0 otherwise (#7863).
+        let general = bits.flag()?;
+        let fixed_within_cvs = if general {
+            !bits.original_hrd
+        } else {
+            bits.flag()?
+        };
         let low_delay = if fixed_within_cvs {
             bits.ue()?; // elemental_duration_in_tc_minus1
             false
@@ -480,6 +488,27 @@ fn starts_with_startcode(data: &[u8]) -> bool {
 ///
 /// A parameter set is missing, there are too many, or one is not valid.
 pub fn configuration_record(data: &[u8]) -> Result<Cow<'_, [u8]>, NoRecord> {
+    configuration_record_reading(data, false)
+}
+
+/// [`configuration_record`] as the C makes it: there
+/// `fixed_pic_rate_general_flag` does not imply
+/// `fixed_pic_rate_within_cvs_flag`, and the rest of the HRD parameters is
+/// read one field off (#7863). Only for the differential tests, which compare
+/// the C with this where the two differ.
+///
+/// # Errors
+///
+/// As [`configuration_record`].
+#[doc(hidden)]
+pub fn original_configuration_record(data: &[u8]) -> Result<Cow<'_, [u8]>, NoRecord> {
+    configuration_record_reading(data, true)
+}
+
+fn configuration_record_reading(
+    data: &[u8],
+    original_hrd: bool,
+) -> Result<Cow<'_, [u8]>, NoRecord> {
     if !starts_with_startcode(data) {
         return Ok(Cow::Borrowed(data));
     }
@@ -489,13 +518,15 @@ pub fn configuration_record(data: &[u8]) -> Result<Cow<'_, [u8]>, NoRecord> {
             refusal: Refusal::Malformed,
         });
     }
-    record(data).map(Cow::Owned).map_err(|refusal| NoRecord {
-        size: units(data).map(|unit| 4 + unit.len()).sum(),
-        refusal,
-    })
+    record(data, original_hrd)
+        .map(Cow::Owned)
+        .map_err(|refusal| NoRecord {
+            size: units(data).map(|unit| 4 + unit.len()).sum(),
+            refusal,
+        })
 }
 
-fn record(data: &[u8]) -> Parsed<Vec<u8>> {
+fn record(data: &[u8], original_hrd: bool) -> Parsed<Vec<u8>> {
     let mut fields = Fields::new();
     let mut arrays: [Array; KEPT.len()] = Default::default();
     let mut used_arrays = 0u8;
@@ -526,6 +557,7 @@ fn record(data: &[u8]) -> Parsed<Vec<u8>> {
         let mut bits = Bits {
             data: &unescaped,
             pos: 16, // behind the header
+            original_hrd,
         };
         match kind {
             VPS => fields.vps(&mut bits)?,
