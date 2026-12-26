@@ -740,6 +740,7 @@ fn main() {
         ("opengl-texture3d.inc", "gl-texture3d.c.h"),
         ("opengl-texturecube.inc", "gl-texturecube.c.h"),
         ("opengl-stagesurf.inc", "gl-stagesurf.c.h"),
+        ("opengl-shader.inc", "gl-shader.c.h"),
     ] {
         let text = extract_after_pch(
             &opengl_dir.join(file),
@@ -788,6 +789,43 @@ fn main() {
         textures.as_bytes(),
     )
     .expect("write texture extract");
+    // Texture units and loaded shaders, for oracle/gl_shaders.c.
+    let subsystem = opengl_dir.join("gl-subsystem.c.h");
+    let units: String = [
+        "static void clear_textures(",
+        "static void strip_mipmap_filter(",
+        "static GLuint get_sampler_obj(",
+        "static bool device_bind_sampler_unit(",
+        "static inline bool apply_swizzle(",
+        "static inline struct gs_shader_param *get_texture_param(",
+        "static void device_load_texture_internal(",
+        "void device_load_texture(",
+        "void device_load_texture_srgb(",
+        "static bool load_sampler_on_textures(",
+        "void device_load_samplerstate(",
+        "void device_load_vertexshader(",
+        "static void load_default_pixelshader_samplers(",
+        "void device_load_pixelshader(",
+        "gs_shader_t *device_get_vertex_shader(",
+        "gs_shader_t *device_get_pixel_shader(",
+        "static inline struct gs_program *find_program(",
+        "static inline struct gs_program *get_shader_program(",
+    ]
+    .iter()
+    .map(|start| extract_c(&subsystem, start, "}"))
+    .collect();
+    oracle_incremental::write_if_changed(&extract_dir.join("opengl-units.inc"), units.as_bytes())
+        .expect("write texture unit extract");
+    let draw = extract_c(&subsystem, "void device_draw(", "}");
+    let from = draw
+        .find("\tprogram = get_shader_program(device);")
+        .unwrap();
+    let to = draw.find("\tupdate_viewproj_matrix(device);").unwrap();
+    oracle_incremental::write_if_changed(
+        &extract_dir.join("opengl-draw-program.inc"),
+        &draw.as_bytes()[from..to],
+    )
+    .expect("write draw extract");
     // The first of the two is the one for macOS.
     let stage = extract_c(
         &opengl_dir.join("gl-stagesurf.c.h"),

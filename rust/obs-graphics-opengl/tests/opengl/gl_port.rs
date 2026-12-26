@@ -22,23 +22,34 @@ pub mod device;
 pub mod formats;
 #[path = "../../src/ffi/gl.rs"]
 pub mod gl;
+#[path = "../../src/ffi/params.rs"]
+pub mod params;
+#[path = "../../src/ffi/parser.rs"]
+pub mod parser;
 #[cfg(unix)]
 #[path = "../../src/ffi/host.rs"]
 mod real_host;
 #[path = "../../src/ffi/samplers.rs"]
 pub mod samplers;
+#[path = "../../src/ffi/shaders.rs"]
+pub mod shaders;
 #[path = "../../src/ffi/stagesurf.rs"]
 pub mod stagesurf;
 #[path = "../../src/ffi/textures.rs"]
 pub mod textures;
 #[path = "../../src/ffi/timers.rs"]
 pub mod timers;
+#[path = "../../src/ffi/units.rs"]
+pub mod units;
+
+pub use super::glsl::port as shader_parser;
 
 /// Stands in for `src/ffi/host.rs`.
 pub mod host {
     use core::ffi::{c_int, c_void};
 
     pub const LOG_ERROR: c_int = 100;
+    pub const LOG_WARNING: c_int = 200;
     pub const LOG_DEBUG: c_int = 400;
 
     pub use super::super::recorder::{check_hot_calls, log};
@@ -48,6 +59,18 @@ pub mod host {
     pub unsafe fn bfree(pointer: *mut c_void) {
         // SAFETY: as the caller promises.
         unsafe { obs_util::ffi::darray::bfree(pointer) };
+    }
+
+    /// # Safety
+    /// As `bmalloc`.
+    pub unsafe fn bmalloc(size: usize) -> *mut c_void {
+        // SAFETY: as the caller promises.
+        unsafe { obs_util::ffi::darray::bmalloc(size) }
+    }
+
+    /// The Rust parser of the hybrid libobs.
+    pub fn parser_functions() -> Option<&'static super::parser::Functions> {
+        super::super::parser_functions::get()
     }
 }
 

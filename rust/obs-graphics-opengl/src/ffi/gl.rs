@@ -44,7 +44,7 @@ const GL_QUERY_RESULT_AVAILABLE: c_uint = 0x8867;
 /// The pointers of `deps/glad/include/glad/glad.h` in use. They are null until
 /// `gladLoadGL()` ran.
 pub mod glad {
-    use std::ffi::{c_int, c_uint, c_void};
+    use std::ffi::{c_char, c_int, c_uint, c_void};
 
     pub type Names = unsafe extern "system" fn(c_int, *mut c_uint);
     pub type CopyImage = unsafe extern "system" fn(
@@ -64,6 +64,10 @@ pub mod glad {
         c_int,
         c_int,
     );
+    pub type GetParameter = unsafe extern "system" fn(c_uint, c_uint, *mut c_int);
+    pub type GetInfoLog = unsafe extern "system" fn(c_uint, c_int, *mut c_int, *mut c_char);
+    pub type GetLocation = unsafe extern "system" fn(c_uint, *const c_char) -> c_int;
+    pub type SetUniform = unsafe extern "system" fn(c_int, c_int, *const c_void);
     pub type ConstNames = unsafe extern "system" fn(c_int, *const c_uint);
 
     unsafe extern "C" {
@@ -167,6 +171,8 @@ pub mod glad {
         pub static mut glad_glReadPixels: Option<
             unsafe extern "system" fn(c_int, c_int, c_int, c_int, c_uint, c_uint, *mut c_void),
         >;
+        pub static mut glad_glActiveTexture: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glBindSampler: Option<unsafe extern "system" fn(c_uint, c_uint)>;
         pub static mut glad_glGenSamplers: Option<Names>;
         pub static mut glad_glDeleteSamplers: Option<ConstNames>;
         pub static mut glad_glSamplerParameteri:
@@ -184,6 +190,35 @@ pub mod glad {
         pub static mut glad_glCopyTexSubImage2D: Option<
             unsafe extern "system" fn(c_uint, c_int, c_int, c_int, c_int, c_int, c_int, c_int),
         >;
+        pub static mut glad_glCreateShader: Option<unsafe extern "system" fn(c_uint) -> c_uint>;
+        pub static mut glad_glDeleteShader: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glShaderSource:
+            Option<unsafe extern "system" fn(c_uint, c_int, *const *const c_char, *const c_int)>;
+        pub static mut glad_glCompileShader: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glGetShaderiv: Option<GetParameter>;
+        pub static mut glad_glGetShaderInfoLog: Option<GetInfoLog>;
+        pub static mut glad_glCreateProgram: Option<unsafe extern "system" fn() -> c_uint>;
+        pub static mut glad_glDeleteProgram: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glAttachShader: Option<unsafe extern "system" fn(c_uint, c_uint)>;
+        pub static mut glad_glDetachShader: Option<unsafe extern "system" fn(c_uint, c_uint)>;
+        pub static mut glad_glLinkProgram: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glGetProgramiv: Option<GetParameter>;
+        pub static mut glad_glGetProgramInfoLog: Option<GetInfoLog>;
+        pub static mut glad_glGetAttribLocation: Option<GetLocation>;
+        pub static mut glad_glGetUniformLocation: Option<GetLocation>;
+        pub static mut glad_glUseProgram: Option<unsafe extern "system" fn(c_uint)>;
+        pub static mut glad_glUniform1i: Option<unsafe extern "system" fn(c_int, c_int)>;
+        // `const GLint *` or `const GLfloat *`.
+        pub static mut glad_glUniform1iv: Option<SetUniform>;
+        pub static mut glad_glUniform2iv: Option<SetUniform>;
+        pub static mut glad_glUniform3iv: Option<SetUniform>;
+        pub static mut glad_glUniform4iv: Option<SetUniform>;
+        pub static mut glad_glUniform1fv: Option<SetUniform>;
+        pub static mut glad_glUniform2fv: Option<SetUniform>;
+        pub static mut glad_glUniform3fv: Option<SetUniform>;
+        pub static mut glad_glUniform4fv: Option<SetUniform>;
+        pub static mut glad_glUniformMatrix4fv:
+            Option<unsafe extern "system" fn(c_int, c_int, u8, *const c_void)>;
         pub static mut glad_glUnmapBuffer: Option<unsafe extern "system" fn(c_uint) -> u8>;
         pub static mut glad_glGenVertexArrays: Option<Names>;
         pub static mut glad_glDeleteVertexArrays: Option<ConstNames>;

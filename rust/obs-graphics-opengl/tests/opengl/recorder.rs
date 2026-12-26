@@ -8,11 +8,12 @@
 use core::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use core::fmt::Debug;
 use std::cell::RefCell;
-use std::collections::{BTreeSet, VecDeque};
-use std::sync::Once;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 
-use obs_c_oracle::{gl_buffers, gl_textures};
+use obs_c_oracle::{gl_buffers, gl_shaders, gl_textures};
 
+use super::alloc_count::uncounted;
 use super::gl_port::gl::glad::*;
 
 /// Which call fails, and how many errors it leaves in GL's queue.
@@ -38,6 +39,9 @@ struct Fake {
     mapped: Vec<u8>,
     clock: u64,
     check_hot_calls: bool,
+    /// The text of each shader, and of the shaders of each program. See
+    /// [`text_has`].
+    texts: BTreeMap<c_uint, String>,
 }
 
 /// What a run did.
@@ -56,7 +60,7 @@ thread_local! {
 }
 
 fn with<T>(run: impl FnOnce(&mut Fake) -> T) -> T {
-    FAKE.with_borrow_mut(run)
+    uncounted(|| FAKE.with_borrow_mut(run))
 }
 
 /// Records what `run` does with GL on this thread.
@@ -114,8 +118,8 @@ impl Debug for Bytes {
 /// Writes down a call. False if it is the one that fails; it then has no other
 /// effect than its errors.
 fn call(name: &str, args: &[&dyn Debug]) -> bool {
-    let args: Vec<_> = args.iter().map(|arg| format!("{arg:?}")).collect();
-    with(|fake| {
+    let args: Vec<_> = uncounted(|| args.iter().map(|arg| format!("{arg:?}")).collect());
+    let recorded = with(|fake| {
         fake.trace.push(format!("{name}({})", args.join(", ")));
         let number = fake.calls;
         fake.calls += 1;
@@ -128,7 +132,41 @@ fn call(name: &str, args: &[&dyn Debug]) -> bool {
             }
             _ => true,
         }
+    });
+    drop(args);
+    recorded
+}
+
+/// If the text of a shader or program has a word that makes the fake compiler
+/// do something: `compile_error`, `link_error`, `warning` or `no_attribute`.
+fn text_has(name: c_uint, word: &str) -> bool {
+    with(|fake| {
+        fake.texts
+            .get(&name)
+            .is_some_and(|text| text.contains(word))
     })
+}
+
+/// A `glCreate*` function. 0 if it fails.
+fn create(function: &str, kind: &'static str, args: &[&dyn Debug]) -> c_uint {
+    if !call(function, args) {
+        return 0;
+    }
+    with(|fake| {
+        fake.last_name += 1;
+        fake.live.insert((kind, fake.last_name));
+        fake.last_name
+    })
+}
+
+/// A `glDelete*` function for one object. 0 is no error.
+fn delete_one(function: &str, kind: &'static str, name: c_uint) {
+    call(function, &[&name]);
+    with(|fake| {
+        if name != 0 && !fake.live.remove(&(kind, name)) {
+            fake.trace.push(format!("deleted a dead {kind}: {name}"));
+        }
+    });
 }
 
 /// A `glGen*` function.
@@ -160,17 +198,31 @@ fn delete(function: &str, kind: &'static str, count: c_int, names: *const c_uint
     });
 }
 
+/// If the fake GL has anisotropic filtering. That is one variable for all
+/// threads, so a test that makes samplers holds the guard meanwhile.
+pub fn set_anisotropy(extension: bool) -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    // Loads the fake GL.
+    record(false, None, || {});
+    // SAFETY: only this function writes it, with the lock held.
+    unsafe { GLAD_GL_EXT_texture_filter_anisotropic = extension.into() };
+    guard
+}
+
 /// Takes the objects that the C forgets to delete out of the port's trace.
 /// `create_buffers()` loses the name of a texture coordinate buffer when GL
 /// has no memory for its content. `timer_chain_next()` loses a query when a
 /// checked build finds an error of the `glEndQuery` before it. `get_fbo()`
-/// loses the framebuffer for the size before.
+/// loses the framebuffer for the size before. `create_gl_sampler()` loses a
+/// sampler when it finds an error of an earlier call after making it.
 fn without(mut trace: Vec<String>, leaked: &BTreeSet<(&'static str, u32)>) -> Vec<String> {
     for (kind, name) in leaked {
         let function = match *kind {
             "buffer" => "glDeleteBuffers",
             "query" => "glDeleteQueries",
             "framebuffer" => "glDeleteFramebuffers",
+            "sampler" => "glDeleteSamplers",
             _ => panic!("the C leaks a {kind}"),
         };
         let last = format!("{name}])");
@@ -243,7 +295,162 @@ mod gl {
     /// What `glMapBuffer` gives: enough for the buffers of the tests.
     const MAPPED_BYTES: usize = 4096;
 
-    use super::{Bytes, c_int, c_uint, c_void, call, delete, generate, image_bytes, with};
+    use super::{
+        Bytes, CStr, c_char, c_int, c_uint, c_void, call, create, delete, delete_one, generate,
+        image_bytes, text_has, with,
+    };
+
+    const LOG: &CStr = c"what the compiler says";
+
+    pub extern "system" fn active_texture(unit: c_uint) {
+        call("glActiveTexture", &[&unit]);
+    }
+    pub extern "system" fn bind_sampler(unit: c_uint, name: c_uint) {
+        call("glBindSampler", &[&unit, &name]);
+    }
+    pub extern "system" fn create_shader(ty: c_uint) -> c_uint {
+        create("glCreateShader", "shader", &[&ty])
+    }
+    pub extern "system" fn delete_shader(name: c_uint) {
+        delete_one("glDeleteShader", "shader", name);
+    }
+    pub extern "system" fn shader_source(
+        name: c_uint,
+        count: c_int,
+        texts: *const *const c_char,
+        lengths: *const c_int,
+    ) {
+        assert!(count == 1 && lengths.is_null());
+        // SAFETY: one C string.
+        let text = unsafe { CStr::from_ptr(*texts) };
+        let text = text.to_string_lossy().into_owned();
+        call("glShaderSource", &[&name, &text]);
+        with(|fake| fake.texts.insert(name, text));
+    }
+    pub extern "system" fn compile_shader(name: c_uint) {
+        call("glCompileShader", &[&name]);
+    }
+    /// The status, or the length of the log.
+    fn status(what: c_uint, failed: bool, says_something: bool) -> c_int {
+        match what {
+            0x8B81 | 0x8B82 => (!failed).into(),
+            0x8B84 if says_something => LOG.to_bytes_with_nul().len() as c_int,
+            _ => 0,
+        }
+    }
+    pub extern "system" fn get_shader_iv(name: c_uint, what: c_uint, value: *mut c_int) {
+        // Also when it fails: the C prints uninitialised memory if it does not
+        // get the length or the log.
+        if call("glGetShaderiv", &[&name, &what]) || what == 0x8B84 {
+            let failed = text_has(name, "compile_error");
+            // SAFETY: an out parameter.
+            unsafe { value.write(status(what, failed, failed || text_has(name, "warning"))) };
+        }
+    }
+    fn write_log(function: &str, name: c_uint, room: c_int, written: *mut c_int, log: *mut c_char) {
+        call(function, &[&name, &room]);
+        assert!(room as usize >= LOG.to_bytes_with_nul().len());
+        // SAFETY: out parameters with this much room.
+        unsafe {
+            written.write(LOG.to_bytes().len() as c_int);
+            log.copy_from_nonoverlapping(LOG.as_ptr(), LOG.to_bytes_with_nul().len());
+        }
+    }
+    pub extern "system" fn get_shader_info_log(
+        name: c_uint,
+        room: c_int,
+        written: *mut c_int,
+        log: *mut c_char,
+    ) {
+        write_log("glGetShaderInfoLog", name, room, written, log);
+    }
+    pub extern "system" fn create_program() -> c_uint {
+        create("glCreateProgram", "program", &[])
+    }
+    pub extern "system" fn delete_program(name: c_uint) {
+        delete_one("glDeleteProgram", "program", name);
+    }
+    pub extern "system" fn attach_shader(program: c_uint, shader: c_uint) {
+        call("glAttachShader", &[&program, &shader]);
+        with(|fake| {
+            let text = fake.texts.get(&shader).cloned().unwrap_or_default();
+            *fake.texts.entry(program).or_default() += &text;
+        });
+    }
+    pub extern "system" fn detach_shader(program: c_uint, shader: c_uint) {
+        call("glDetachShader", &[&program, &shader]);
+    }
+    pub extern "system" fn link_program(name: c_uint) {
+        call("glLinkProgram", &[&name]);
+    }
+    pub extern "system" fn get_program_iv(name: c_uint, what: c_uint, value: *mut c_int) {
+        if call("glGetProgramiv", &[&name, &what]) || what == 0x8B84 {
+            let failed = text_has(name, "link_error");
+            // SAFETY: an out parameter.
+            unsafe { value.write(status(what, failed, failed)) };
+        }
+    }
+    pub extern "system" fn get_program_info_log(
+        name: c_uint,
+        room: c_int,
+        written: *mut c_int,
+        log: *mut c_char,
+    ) {
+        write_log("glGetProgramInfoLog", name, room, written, log);
+    }
+    pub extern "system" fn get_attrib_location(program: c_uint, name: *const c_char) -> c_int {
+        // SAFETY: a C string.
+        let name = unsafe { CStr::from_ptr(name) };
+        if !call("glGetAttribLocation", &[&program, &name]) || text_has(program, "no_attribute") {
+            return -1;
+        }
+        c_int::from(name.to_bytes().last().copied().unwrap_or(0)) % 16
+    }
+    pub extern "system" fn get_uniform_location(program: c_uint, name: *const c_char) -> c_int {
+        // SAFETY: a C string.
+        let name = unsafe { CStr::from_ptr(name) };
+        let unused = name.to_bytes().starts_with(b"unused");
+        if !call("glGetUniformLocation", &[&program, &name]) || unused {
+            return -1;
+        }
+        name.to_bytes().iter().map(|&byte| c_int::from(byte)).sum()
+    }
+    pub extern "system" fn use_program(name: c_uint) {
+        call("glUseProgram", &[&name]);
+    }
+    pub extern "system" fn uniform_1i(location: c_int, value: c_int) {
+        call("glUniform1i", &[&location, &value]);
+    }
+    macro_rules! uniforms {
+        ($($fake:ident $function:literal $size:literal;)*) => {$(
+            pub extern "system" fn $fake(location: c_int, count: c_int, values: *const c_void) {
+                assert_eq!(count, 1);
+                call($function, &[&location, &Bytes(values.cast(), $size)]);
+            }
+        )*};
+    }
+    uniforms! {
+        uniform_1iv "glUniform1iv" 4;
+        uniform_2iv "glUniform2iv" 8;
+        uniform_3iv "glUniform3iv" 12;
+        uniform_4iv "glUniform4iv" 16;
+        uniform_1fv "glUniform1fv" 4;
+        uniform_2fv "glUniform2fv" 8;
+        uniform_3fv "glUniform3fv" 12;
+        uniform_4fv "glUniform4fv" 16;
+    }
+    pub extern "system" fn uniform_matrix_4fv(
+        location: c_int,
+        count: c_int,
+        transpose: u8,
+        values: *const c_void,
+    ) {
+        assert_eq!((count, transpose), (1, 0));
+        call(
+            "glUniformMatrix4fv",
+            &[&location, &Bytes(values.cast(), 64)],
+        );
+    }
 
     pub extern "system" fn get_error() -> c_uint {
         with(|fake| {
@@ -626,10 +833,40 @@ fn install() {
             gl_buffers::CHECKED.set_log,
             gl_textures::RELEASE.set_log,
             gl_textures::CHECKED.set_log,
+            gl_shaders::RELEASE.set_log,
+            gl_shaders::CHECKED.set_log,
         ] {
             set_log(Some(c_log));
         }
         glad_glGetError = Some(gl::get_error);
+        glad_glActiveTexture = Some(gl::active_texture);
+        glad_glBindSampler = Some(gl::bind_sampler);
+        glad_glCreateShader = Some(gl::create_shader);
+        glad_glDeleteShader = Some(gl::delete_shader);
+        glad_glShaderSource = Some(gl::shader_source);
+        glad_glCompileShader = Some(gl::compile_shader);
+        glad_glGetShaderiv = Some(gl::get_shader_iv);
+        glad_glGetShaderInfoLog = Some(gl::get_shader_info_log);
+        glad_glCreateProgram = Some(gl::create_program);
+        glad_glDeleteProgram = Some(gl::delete_program);
+        glad_glAttachShader = Some(gl::attach_shader);
+        glad_glDetachShader = Some(gl::detach_shader);
+        glad_glLinkProgram = Some(gl::link_program);
+        glad_glGetProgramiv = Some(gl::get_program_iv);
+        glad_glGetProgramInfoLog = Some(gl::get_program_info_log);
+        glad_glGetAttribLocation = Some(gl::get_attrib_location);
+        glad_glGetUniformLocation = Some(gl::get_uniform_location);
+        glad_glUseProgram = Some(gl::use_program);
+        glad_glUniform1i = Some(gl::uniform_1i);
+        glad_glUniform1iv = Some(gl::uniform_1iv);
+        glad_glUniform1fv = Some(gl::uniform_1fv);
+        glad_glUniform2iv = Some(gl::uniform_2iv);
+        glad_glUniform2fv = Some(gl::uniform_2fv);
+        glad_glUniform3iv = Some(gl::uniform_3iv);
+        glad_glUniform3fv = Some(gl::uniform_3fv);
+        glad_glUniform4iv = Some(gl::uniform_4iv);
+        glad_glUniform4fv = Some(gl::uniform_4fv);
+        glad_glUniformMatrix4fv = Some(gl::uniform_matrix_4fv);
         glad_glGenBuffers = Some(gl::gen_buffers);
         glad_glDeleteBuffers = Some(gl::delete_buffers);
         glad_glBindBuffer = Some(gl::bind_buffer);
