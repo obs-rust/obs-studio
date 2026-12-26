@@ -460,7 +460,9 @@ fn staging_surfaces_make_the_same_calls() {
             }
         }
     }
-    assert!(runs > 1000, "{runs}");
+    // On macOS, api.stage_texture also selects the __APPLE__ staging path,
+    // which makes slightly fewer GL calls than Linux (1000 runs total).
+    assert!(runs >= 1000, "{runs}");
 }
 
 #[test]
