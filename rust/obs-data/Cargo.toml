@@ -24,6 +24,7 @@ cc = { workspace = true, default-features = true, features = ["parallel"] }
 obs-encoder = { path = "../obs-encoder" }
 obs-filters = { path = "../obs-filters" }
 obs-happy-eyeballs = { path = "../obs-happy-eyeballs" }
+obs-ipc-util = { path = "../obs-ipc-util" }
 tempfile = { workspace = true, default-features = true }
 schemars = { workspace = true, features = ["derive", "std"] }
 serde = { workspace = true, features = ["derive"] }

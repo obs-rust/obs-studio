@@ -18,6 +18,8 @@ mod filters;
 mod happy_eyeballs;
 #[path = "../../obs-hotkey/tests/hotkey/main.rs"]
 mod hotkey;
+#[path = "../../obs-ipc-util/tests/ipc_util/main.rs"]
+mod ipc_util;
 #[path = "../../obs-linux-pipewire/tests/linux_pipewire/main.rs"]
 mod linux_pipewire;
 #[path = "../../obs-mcp/tests/mcp/main.rs"]

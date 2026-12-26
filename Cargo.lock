@@ -634,6 +634,7 @@ dependencies = [
  "obs-graphics",
  "obs-happy-eyeballs",
  "obs-hotkey",
+ "obs-ipc-util",
  "obs-linux-pipewire",
  "obs-mcp",
  "obs-media-io",
@@ -766,6 +767,17 @@ dependencies = [
  "obs-c-oracle",
  "obs-util",
  "proptest",
+]
+
+[[package]]
+name = "obs-ipc-util"
+version = "0.1.0"
+
+[[package]]
+name = "obs-ipc-util-plugin"
+version = "0.1.0"
+dependencies = [
+ "obs-ipc-util",
 ]
 
 [[package]]

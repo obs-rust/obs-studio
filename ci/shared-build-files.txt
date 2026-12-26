@@ -93,6 +93,7 @@ rust/obs-graphics/build.rs # test-only bfree export for the D3D11 boot-path test
 rust/obs-graphics/src/platform/mod.rs
 rust/obs-happy-eyeballs/src/platform/mod.rs
 rust/obs-hotkey/build.rs
+rust/obs-ipc-util/src/platform/mod.rs # Windows-only named-pipe server of shared/ipc-util behind the platform boundary (#7695).
 rust/obs-mcp-module/build.rs # Control transport/platform selector; native module ABI requires cross-platform checks (#4448).
 rust/obs-mcp-module/src/platform/mod.rs # Control transport/platform selector; native module ABI requires cross-platform checks (#4448).
 rust/obs-mcp/src/platform/mod.rs # Control transport/platform selector; native module ABI requires cross-platform checks (#4448).

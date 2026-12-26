@@ -129,6 +129,8 @@ pub mod image_pq_scrgb;
 pub mod image_rgba64;
 pub mod image_route;
 pub mod image_wic_checks;
+#[cfg(windows)]
+pub mod ipc_pipe_server;
 pub mod key_combination_host_posix;
 pub mod lexer;
 pub mod lzw;
