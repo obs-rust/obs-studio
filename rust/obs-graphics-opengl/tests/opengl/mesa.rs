@@ -11,12 +11,15 @@ use std::collections::BTreeSet;
 use std::ffi::{CStr, CString};
 
 use obs_c_oracle::gl_buffers::{CHECKED, GlBuffers, GlLoader, RELEASE, gladLoadGLLoader};
+use obs_c_oracle::gl_textures::{self, GlTextures};
 
 use super::buffers::{Vertices, free_data};
 use super::effects;
 use super::gl_port::PORT;
+use super::gl_port_textures;
 use super::glsl::port::Stage;
 use super::glsl::rust_translate;
+use super::textures;
 
 const REQUIRE: &str = "OBS_TEST_REQUIRE_GL";
 
@@ -634,6 +637,118 @@ fn check_timers(state: &State, api: &GlBuffers, chained: bool) {
         (api.timer_destroy)(outer);
         (api.timer_destroy)(inner);
         (api.timer_range_destroy)(range);
+        (api.device_free)(device);
+        state.check_error();
+    }
+}
+
+/// The content of a texture, by way of a staging surface.
+fn staged(api: &GlTextures, device: *mut c_void, texture: *mut c_void, macos: bool) -> Vec<u8> {
+    // SAFETY: live handles and out parameters, and the context is current.
+    unsafe {
+        let size = [api.texture_get_width, api.texture_get_height].map(|get| get(texture));
+        let format = (api.texture_get_color_format)(texture);
+        let surface = (api.stagesurface_create)(device, size[0], size[1], format);
+        assert!(!surface.is_null());
+        let stage = if macos {
+            api.stage_texture_macos
+        } else {
+            api.stage_texture
+        };
+        stage(device, surface, texture);
+        let (mut address, mut pitch) = (ptr::null_mut(), 0);
+        assert!((api.stagesurface_map)(
+            surface,
+            &raw mut address,
+            &raw mut pitch
+        ));
+        let content = core::slice::from_raw_parts(address, (pitch * size[1]) as usize).to_vec();
+        (api.stagesurface_unmap)(surface);
+        (api.stagesurface_destroy)(surface);
+        content
+    }
+}
+
+#[test]
+fn textures_reach_the_gpu_and_come_back() {
+    with_mesa("textures_reach_the_gpu_and_come_back", |gl| {
+        // SAFETY: the context is current.
+        unsafe { gladLoadGLLoader(gl.get_proc) };
+        let state = State::new(gl);
+        for (name, api) in [
+            ("release C", gl_textures::RELEASE),
+            ("checked C", gl_textures::CHECKED),
+            ("port", gl_port_textures::PORT),
+        ] {
+            println!("{name}");
+            for macos in [false, true] {
+                check_textures(&state, &api, macos);
+            }
+            check_compressed(&state, &api, name == "port");
+        }
+    });
+}
+
+fn check_textures(state: &State, api: &GlTextures, macos: bool) {
+    const WIDTH: u32 = 5;
+    const HEIGHT: u32 = 3;
+    let image = |start: u8| -> Vec<u8> { (0..60).map(|i| start + i).collect() };
+    let (first, second) = (image(10), image(100));
+    let data = [first.as_ptr()];
+    // SAFETY: as in `check_vertex_buffer`.
+    unsafe {
+        for copy_type in [textures::COPY_ARB, textures::COPY_FRAMEBUFFER] {
+            let device = (api.device_new)(copy_type);
+            let create = |data: *const *const u8, flags| {
+                let texture =
+                    (api.texture_create)(device, WIDTH, HEIGHT, textures::GS_RGBA, 1, data, flags);
+                assert!(!texture.is_null());
+                texture
+            };
+            let from = create(data.as_ptr(), textures::GS_DYNAMIC);
+            assert_eq!(staged(api, device, from, macos), first);
+
+            let (mut address, mut pitch) = (ptr::null_mut(), 0);
+            assert!((api.texture_map)(from, &raw mut address, &raw mut pitch));
+            assert_eq!(pitch, WIDTH * 4);
+            ptr::copy_nonoverlapping(second.as_ptr(), address, second.len());
+            (api.texture_unmap)(from);
+            assert_eq!(staged(api, device, from, macos), second);
+
+            let to = create(data.as_ptr(), 0);
+            (api.copy_texture_region)(device, to, 2, 1, from, 1, 0, 3, 2);
+            let mut expected = first.clone();
+            for row in 0..2 {
+                let (into, out) = ((row + 1) * 20 + 8, row * 20 + 4);
+                expected[into..into + 12].copy_from_slice(&second[out..out + 12]);
+            }
+            assert_eq!(staged(api, device, to, macos), expected);
+            (api.copy_texture)(device, to, from);
+            assert_eq!(staged(api, device, to, macos), second);
+            state.check_error();
+            (api.texture_destroy)(from);
+            (api.texture_destroy)(to);
+            (api.device_free)(device);
+        }
+    }
+}
+
+/// The C tells GL a wrong size, which GL rejects. A cube of 5x5 pixels is 2x2
+/// blocks.
+fn check_compressed(state: &State, api: &GlTextures, port: bool) {
+    let image = [0u8; 4096];
+    let images = [image.as_ptr(); 24];
+    // SAFETY: as in `check_vertex_buffer`.
+    unsafe {
+        let device = (api.device_new)(textures::COPY_ARB);
+        for format in [textures::GS_DXT1, textures::GS_DXT5] {
+            let cube = (api.cubetexture_create)(device, 5, format, 1, images.as_ptr(), 0);
+            assert_eq!(!cube.is_null(), port);
+            (api.cubetexture_destroy)(cube);
+            let volume = (api.voltexture_create)(device, 8, 8, 4, format, 1, images.as_ptr(), 0);
+            assert_eq!(!volume.is_null(), port);
+            (api.voltexture_destroy)(volume);
+        }
         (api.device_free)(device);
         state.check_error();
     }

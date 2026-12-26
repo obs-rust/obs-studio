@@ -9,6 +9,7 @@ mod buffers;
 mod c_source;
 mod effects;
 mod gl_port;
+mod gl_port_textures;
 mod glsl;
 #[cfg(not(target_os = "macos"))]
 mod identity;
@@ -17,6 +18,7 @@ mod mesa;
 mod recorder;
 mod shader_parser;
 mod surface;
+mod textures;
 mod winsys;
 
 /// The module Cargo built for this test run.

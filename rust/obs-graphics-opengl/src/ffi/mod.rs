@@ -13,10 +13,18 @@
 pub mod buffers;
 /// The state of a device.
 pub mod device;
+/// Color formats.
+pub mod formats;
 /// OpenGL.
 pub mod gl;
 /// The functions of libobs.
 pub mod host;
+/// Sampler states.
+pub mod samplers;
+/// Staging surfaces.
+pub mod stagesurf;
+/// 2D, volume and cube textures.
+pub mod textures;
 /// GPU timers.
 pub mod timers;
 
