@@ -53,9 +53,29 @@ impl MessageAssembler {
     /// message. Its slice is valid until the next call, and the byte right
     /// after it is a NUL, so `slice.as_mut_ptr()` is a C string even when
     /// the sender left out its terminator.
-    pub fn push(&mut self, _bytes: &[u8], _last: bool) -> Step<'_> {
-        // RED stub: nothing is assembled yet.
-        let _ = (&mut self.buffer, self.oversized, self.handed_out);
-        Step::Pending
+    pub fn push(&mut self, bytes: &[u8], last: bool) -> Step<'_> {
+        if self.handed_out {
+            self.buffer.clear();
+            self.handed_out = false;
+        }
+        if !self.oversized {
+            if self.buffer.len() + bytes.len() > MAX_MESSAGE_SIZE {
+                self.oversized = true;
+                self.buffer = Vec::new();
+            } else {
+                self.buffer.extend_from_slice(bytes);
+            }
+        }
+        if !last {
+            return Step::Pending;
+        }
+        if self.oversized {
+            self.oversized = false;
+            return Step::Dropped;
+        }
+        let len = self.buffer.len();
+        self.buffer.push(0);
+        self.handed_out = true;
+        Step::Message(&mut self.buffer[..len])
     }
 }
