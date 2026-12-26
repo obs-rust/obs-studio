@@ -222,8 +222,10 @@ static void vr_update_async(obs_source_t *source)
 		source->enabled = !source->enabled;
 	if (c & 2)
 		source->context.data = source->context.data ? NULL : &vr_data;
-	if (c & 4)
+	if (c & 4) {
 		source->filters.num = source->filters.num ? 0 : 1;
+		source->filters_published = (long)source->filters.num;
+	}
 	if (c & 8)
 		source->rendering_filter = !source->rendering_filter;
 	if (c & 16)
@@ -366,6 +368,7 @@ void oracle_vr_new(const struct oracle_vr_spec *spec, int side)
 		source->filter_parent = vr_node(n->filter_parent);
 		source->filter_target = vr_node(n->filter_target);
 		source->filters.num = n->first_filter >= 0 ? 1 : 0;
+		source->filters_published = (long)source->filters.num;
 		source->deinterlace_mode = (enum obs_deinterlace_mode)n->deinterlace_mode;
 		source->rendering_filter = n->rendering_filter;
 		source->context.data = n->has_data ? &vr_data : NULL;

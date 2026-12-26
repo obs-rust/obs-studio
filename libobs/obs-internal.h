@@ -1733,6 +1733,11 @@ struct obs_source {
 	long filter_walks;
 	unsigned long filter_changes;
 	DARRAY(struct obs_source *) parked_filters;
+	/* filters.num, for the render, which reads it without filter_mutex.
+	 * Every change of the list stores it under the lock:
+	 * obs_source_filters_publish() and obs_source_has_filters() only
+	 * (#7746). */
+	volatile long filters_published;
 	gs_texrender_t *filter_texrender;
 	enum obs_allow_direct_render allow_direct;
 	bool rendering_filter;
@@ -1912,6 +1917,20 @@ static inline void obs_filter_link_store(struct obs_source **link, obs_source_t 
 #else
 	_InterlockedExchangePointer((void *volatile *)link, source);
 #endif
+}
+
+/* Called with filter_mutex held, after each change of source->filters. */
+static inline void obs_source_filters_publish(struct obs_source *source)
+{
+	os_atomic_set_long(&source->filters_published, (long)source->filters.num);
+}
+
+/* Whether the source has a filter, without filter_mutex: the render's route
+ * (#7746). It may be out of date by the time the caller acts on it; the
+ * filter draw checks the list again under the lock. */
+static inline bool obs_source_has_filters(const struct obs_source *source)
+{
+	return os_atomic_load_long(&source->filters_published) != 0;
 }
 
 /* filters.num, read under filter_mutex: the list is changed under it while

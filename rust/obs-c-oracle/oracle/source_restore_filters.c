@@ -294,6 +294,7 @@ static struct srf_fixture *srf_new(uint8_t noise, size_t count, size_t item_coun
 	f->event_count = 0;
 	f->overflow = false;
 	f->message[0] = '\0';
+	f->parent.filters_published = (long)f->parent.filters.num;
 	memcpy(&f->parent_before, &f->parent, sizeof(f->parent));
 	memcpy(f->filters_before, f->filters, sizeof(f->filters));
 	memcpy(f->loaded_before, f->loaded, sizeof(f->loaded));
@@ -420,6 +421,8 @@ bool oracle_srf_run(srf_restore restore, srf_get_log get_log, srf_set_log set_lo
 	 * only its target and parent. */
 	/* a new list is one more change for a size query (#7921) */
 	f->parent_before.filter_changes += (present && with_array) ? 1 : 0;
+	/* the render's count follows the list (#7746) */
+	f->parent_before.filters_published = (long)f->parent.filters.num;
 	bool unchanged = srf_equal_except(&f->parent_before, &f->parent, sizeof(f->parent),
 					  offsetof(struct obs_source, filter_mutex), sizeof(f->parent.filter_mutex),
 					  offsetof(struct obs_source, filters), sizeof(f->parent.filters));
