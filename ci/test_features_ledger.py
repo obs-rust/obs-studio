@@ -128,6 +128,18 @@ class ListTest(Repository):
                 self.write(f.LIST, text)
                 self.passes()
 
+    def test_a_rewritten_entry_with_the_same_link_is_fine(self) -> None:
+        crash = "- OBS no longer crashes. *All*, 2026-10-03."
+        before = LIST.replace(crash, f"{crash} Issue {link(9)}.")
+        self.write(f.LIST, before)
+        self.commit()
+        self.git("update-ref", "refs/remotes/origin/master", "HEAD")
+        rewritten = f"- **Steady.** Nothing of the old text is left here. *Linux*. PRs {link(8)}, {link(9)}."
+        self.write(f.LIST, before.replace(f"{crash} Issue {link(9)}.", rewritten))
+        self.passes()
+        self.write(f.LIST, f"{before}- A second entry for the issue. *All*. Issue {link(9)}.\n")
+        self.fails("- A second entry for the issue.")
+
     def test_a_new_entry_beside_an_edited_one_is_refused(self) -> None:
         self.write(f.LIST, LIST.replace("noisy.", "noisy or late.") + "- A hang is gone. *All*.\n")
         self.fails("- A hang is gone.")
