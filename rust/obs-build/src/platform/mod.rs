@@ -84,7 +84,7 @@ pub fn application_rust_archives(
         core: directory.join("liblibobs_rust.a"),
         gpu_status: directory.join("libobs_frontend.a"),
         filters: directory.join("libobs_filters_plugin.a"),
-        media_playback: directory.join("libobs_media_playback_plugin.a"),
+        ffmpeg: directory.join("libobs_ffmpeg_plugin.a"),
         mux_helper: helpers.join("libobs_mux_helper_plugin.a"),
         nvenc: directory.join("libobs_nvenc_plugin.a"),
         outputs: directory.join("libobs_outputs_plugin.a"),

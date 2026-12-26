@@ -1046,6 +1046,7 @@ _obs_cross_plugin(
     build/obs-ffmpeg.logging+.h.c
     build/obs-ffmpeg.mpegts+.h.c
     build/obs-ffmpeg.mux+.h.c
+    build/obs-ffmpeg.mux-writer-c-reference+.h.c
     build/obs-ffmpeg.nvenc+.h.c
     build/obs-ffmpeg.output+.h.c
     build/obs-ffmpeg.source+.h.c

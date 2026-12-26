@@ -763,6 +763,17 @@ fn configure_transport_test_sdks(
             ..Default::default()
         },
     );
+    // The same for obs-ffmpeg-plugin and the ffmpeg-mux outputs.
+    let mux_writer = graph::Dependency {
+        artifacts: vec![crate::plugins::ffmpeg_mux_writer_c_reference(build, root)?],
+        include_dirs: vec![root.into()],
+        ..Default::default()
+    };
+    interfaces.insert(
+        "OBS::ffmpeg-mux-writer-c-reference".into(),
+        mux_writer.clone(),
+    );
+    interfaces.insert("OBS::ffmpeg-mux-writer".into(), mux_writer);
     facts.insert("HAVE_MEDIA_PACKET_TEST_SDK".into(), true);
     Ok(())
 }

@@ -95,6 +95,15 @@
           }
         },
         {
+          "name": "OBS::ffmpeg-mux-writer-c-reference",
+          "requires": {
+            "all": [
+              "OS_LINUX",
+              "HAVE_OBS_OPENGL"
+            ]
+          }
+        },
+        {
           "name": "OBS::output-filename-mux-test",
           "requires": {
             "all": [

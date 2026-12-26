@@ -36,23 +36,6 @@ static const char *ffmpeg_mpegts_mux_getname(void *type)
 }
 #endif
 
-static inline void replay_buffer_clear(struct ffmpeg_muxer *stream)
-{
-	while (stream->packets.size > 0) {
-		struct encoder_packet pkt;
-		deque_pop_front(&stream->packets, &pkt, sizeof(pkt));
-		obs_encoder_packet_release(&pkt);
-	}
-
-	deque_free(&stream->packets);
-	stream->cur_size = 0;
-	stream->cur_time = 0;
-	stream->max_size = 0;
-	stream->max_time = 0;
-	stream->save_ts = 0;
-	stream->keyframes = 0;
-}
-
 /* Only the regular muxer uses this queue. The writer owns the pipe,
  * split state and headers. Never hold the queue lock during output I/O. */
 enum { MUX_WRITER_CAPACITY = 512, MUX_WRITER_BYTES = 64 * 1024 * 1024 };
@@ -108,7 +91,7 @@ static void ffmpeg_mux_destroy(void *data)
 		pthread_mutex_destroy(&stream->writer->mutex);
 		bfree(stream->writer);
 	}
-	replay_buffer_clear(stream);
+	obs_mux_replay_destroy(stream->replay);
 	if (stream->mux_thread_joinable)
 		pthread_join(stream->mux_thread, NULL);
 	for (size_t i = 0; i < stream->mux_packets.num; i++)
@@ -1134,6 +1117,7 @@ static void *replay_buffer_create(obs_data_t *settings, obs_output_t *output)
 	UNUSED_PARAMETER(settings);
 	struct ffmpeg_muxer *stream = bzalloc(sizeof(*stream));
 	stream->output = output;
+	stream->replay = obs_mux_replay_create();
 
 	proc_handler_t *ph = obs_output_get_proc_handler(output);
 	proc_handler_add(ph, "void save()", save_replay_proc, stream);
@@ -1160,13 +1144,14 @@ static bool replay_buffer_start(void *data)
 	if (!obs_output_initialize_encoders(stream->output, 0))
 		return false;
 
-	/* drop what a stop while paused left behind (see replay_buffer_stop) */
-	replay_buffer_clear(stream);
-
 	obs_data_t *s = obs_output_get_settings(stream->output);
-	stream->max_time = obs_data_get_int(s, "max_time_sec") * 1000000LL;
-	stream->max_size = obs_data_get_int(s, "max_size_mb") * (1024 * 1024);
+	const int64_t max_time = obs_data_get_int(s, "max_time_sec") * 1000000LL;
+	const int64_t max_size = obs_data_get_int(s, "max_size_mb") * (1024 * 1024);
 	obs_data_release(s);
+
+	/* also drops what a stop while paused left behind (see replay_buffer_stop) */
+	obs_mux_replay_start(stream->replay, max_size, max_time);
+	stream->save_ts = 0;
 
 	os_atomic_set_bool(&stream->active, true);
 	os_atomic_set_bool(&stream->capturing, true);
@@ -1177,161 +1162,9 @@ static bool replay_buffer_start(void *data)
 	return true;
 }
 
-static bool purge_front(struct ffmpeg_muxer *stream)
-{
-	struct encoder_packet pkt;
-	bool keyframe;
-
-	if (!stream->packets.size)
-		return false;
-
-	deque_pop_front(&stream->packets, &pkt, sizeof(pkt));
-
-	keyframe = pkt.type == OBS_ENCODER_VIDEO && pkt.keyframe;
-
-	if (keyframe)
-		stream->keyframes--;
-
-	if (!stream->packets.size) {
-		stream->cur_size = 0;
-		stream->cur_time = 0;
-	} else {
-		struct encoder_packet first;
-		deque_peek_front(&stream->packets, &first, sizeof(first));
-		stream->cur_time = first.dts_usec;
-		stream->cur_size -= (int64_t)pkt.size;
-	}
-
-	obs_encoder_packet_release(&pkt);
-	return keyframe;
-}
-
-static inline void purge(struct ffmpeg_muxer *stream)
-{
-	if (purge_front(stream)) {
-		struct encoder_packet pkt;
-
-		for (;;) {
-			if (!stream->packets.size)
-				return;
-			deque_peek_front(&stream->packets, &pkt, sizeof(pkt));
-			if (pkt.type == OBS_ENCODER_VIDEO && pkt.keyframe)
-				return;
-
-			purge_front(stream);
-		}
-	}
-}
-
-static inline void replay_buffer_purge(struct ffmpeg_muxer *stream, struct encoder_packet *pkt)
-{
-	if (stream->max_size) {
-		if (!stream->packets.size || stream->keyframes <= 2)
-			return;
-
-		while ((stream->cur_size + (int64_t)pkt->size) > stream->max_size)
-			purge(stream);
-	}
-
-	if (!stream->packets.size || stream->keyframes <= 2)
-		return;
-
-	while ((pkt->dts_usec - stream->cur_time) > stream->max_time)
-		purge(stream);
-}
-
-static void insert_packet(mux_packets_t *packets, struct encoder_packet *packet, int64_t video_offset,
-			  int64_t *audio_offsets, int64_t video_pts_offset, int64_t *audio_dts_offsets)
-{
-	struct encoder_packet pkt;
-
-	obs_encoder_packet_ref(&pkt, packet);
-
-	if (pkt.type == OBS_ENCODER_VIDEO) {
-		pkt.dts_usec -= video_offset;
-		pkt.dts -= video_pts_offset;
-		pkt.pts -= video_pts_offset;
-	} else {
-		pkt.dts_usec -= audio_offsets[pkt.track_idx];
-		pkt.dts -= audio_dts_offsets[pkt.track_idx];
-		pkt.pts -= audio_dts_offsets[pkt.track_idx];
-	}
-
-	/* O(1) append; the mux thread sorts the snapshot (#6574). */
-	da_push_back(*packets, &pkt);
-}
-
-/* Reverses a[lo..hi), hi > lo. */
-static void replay_sort_reverse(struct encoder_packet *a, size_t lo, size_t hi)
-{
-	for (size_t i = lo, j = hi - 1; i < j; i++, j--) {
-		struct encoder_packet tmp = a[i];
-		a[i] = a[j];
-		a[j] = tmp;
-	}
-}
-
-/* Whether dts_usec never decreases over a[0..num). */
-static bool replay_sort_in_order(const struct encoder_packet *a, size_t num)
-{
-	for (size_t i = 1; i < num; i++) {
-		if (a[i].dts_usec < a[i - 1].dts_usec)
-			return false;
-	}
-	return true;
-}
-
-/* Orders a replay snapshot by dts_usec in O(N log N), giving the order the
- * old per-packet insertion sort gave: equal timestamps end up in reverse
- * arrival order. Reversing first and then merge sorting stably keeps that.
- *
- * Interleaved encoder output is almost always in order already: then each
- * run of equal timestamps is reversed in place, with no scratch copy of the
- * packets and no merge pass (#6672). */
 void replay_buffer_sort_packets(mux_packets_t *packets)
 {
-	size_t num = packets->num;
-	if (num < 2)
-		return;
-
-	struct encoder_packet *a = packets->array;
-	if (replay_sort_in_order(a, num)) {
-		for (size_t lo = 0; lo < num;) {
-			size_t hi = lo + 1;
-			while (hi < num && a[hi].dts_usec == a[lo].dts_usec)
-				hi++;
-			replay_sort_reverse(a, lo, hi);
-			lo = hi;
-		}
-		return;
-	}
-
-	replay_sort_reverse(a, 0, num);
-
-	struct encoder_packet *buf = bmalloc(num * sizeof(*buf));
-	struct encoder_packet *src = a;
-	struct encoder_packet *dst = buf;
-
-	for (size_t width = 1; width < num; width *= 2) {
-		for (size_t lo = 0; lo < num; lo += 2 * width) {
-			size_t mid = lo + width < num ? lo + width : num;
-			size_t hi = lo + 2 * width < num ? lo + 2 * width : num;
-			size_t i = lo, j = mid, k = lo;
-			while (i < mid && j < hi)
-				dst[k++] = (src[j].dts_usec < src[i].dts_usec) ? src[j++] : src[i++];
-			while (i < mid)
-				dst[k++] = src[i++];
-			while (j < hi)
-				dst[k++] = src[j++];
-		}
-		struct encoder_packet *tmp = src;
-		src = dst;
-		dst = tmp;
-	}
-
-	if (src != a)
-		memcpy(a, src, num * sizeof(*a));
-	bfree(buf);
+	obs_mux_replay_sort(packets->array, packets->num);
 }
 
 static void *replay_buffer_mux_thread(void *data)
@@ -1398,42 +1231,9 @@ error:
 
 static void replay_buffer_save(struct ffmpeg_muxer *stream)
 {
-	const size_t size = sizeof(struct encoder_packet);
-	size_t num_packets = stream->packets.size / size;
-
-	da_reserve(stream->mux_packets, num_packets);
-
-	/* ---------------------------- */
-	/* reorder packets */
-
-	bool found_video = false;
-	bool found_audio[MAX_AUDIO_MIXES] = {0};
-	int64_t video_offset = 0;
-	int64_t video_pts_offset = 0;
-	int64_t audio_offsets[MAX_AUDIO_MIXES] = {0};
-	int64_t audio_dts_offsets[MAX_AUDIO_MIXES] = {0};
-
-	for (size_t i = 0; i < num_packets; i++) {
-		struct encoder_packet *pkt;
-		pkt = deque_data(&stream->packets, i * size);
-
-		if (pkt->type == OBS_ENCODER_VIDEO) {
-			if (!found_video) {
-				video_pts_offset = pkt->pts;
-				video_offset = video_pts_offset * 1000000 / pkt->timebase_den;
-				found_video = true;
-			}
-		} else {
-			if (!found_audio[pkt->track_idx]) {
-				found_audio[pkt->track_idx] = true;
-				audio_offsets[pkt->track_idx] = pkt->dts_usec;
-				audio_dts_offsets[pkt->track_idx] = pkt->dts;
-			}
-		}
-
-		insert_packet(&stream->mux_packets, pkt, video_offset, audio_offsets, video_pts_offset,
-			      audio_dts_offsets);
-	}
+	/* The mux thread sorts the snapshot, not the encoder's (#6574). */
+	da_resize(stream->mux_packets, obs_mux_replay_count(stream->replay));
+	obs_mux_replay_snapshot(stream->replay, stream->mux_packets.array, stream->mux_packets.num);
 
 	calldata_t cd = {0};
 	calldata_set_ptr(&cd, "output", stream->output);
@@ -1460,7 +1260,8 @@ static void deactivate_replay_buffer(struct ffmpeg_muxer *stream, int code)
 	os_atomic_set_bool(&stream->active, false);
 	os_atomic_set_bool(&stream->sent_headers, false);
 	os_atomic_set_bool(&stream->stopping, false);
-	replay_buffer_clear(stream);
+	obs_mux_replay_clear(stream->replay);
+	stream->save_ts = 0;
 }
 
 /* Pausing an output pauses its encoders, and so every other output on them.
@@ -1490,7 +1291,6 @@ static void replay_buffer_stop(void *data, uint64_t ts)
 static void replay_buffer_data(void *data, struct encoder_packet *packet)
 {
 	struct ffmpeg_muxer *stream = data;
-	struct encoder_packet pkt;
 
 	if (!active(stream))
 		return;
@@ -1512,17 +1312,7 @@ static void replay_buffer_data(void *data, struct encoder_packet *packet)
 	}
 	output_stop_written(&stream->stop_state, packet);
 
-	obs_encoder_packet_ref(&pkt, packet);
-	replay_buffer_purge(stream, &pkt);
-
-	if (!stream->packets.size)
-		stream->cur_time = pkt.dts_usec;
-	stream->cur_size += (int64_t)pkt.size;
-
-	deque_push_back(&stream->packets, packet, sizeof(*packet));
-
-	if (packet->type == OBS_ENCODER_VIDEO && packet->keyframe)
-		stream->keyframes++;
+	obs_mux_replay_push(stream->replay, packet);
 
 	if (stream->save_ts && packet->sys_dts_usec >= stream->save_ts) {
 		if (os_atomic_load_bool(&stream->muxing))

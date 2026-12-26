@@ -42,7 +42,11 @@ fn canonical_display_outputs_runs_unchanged() {
     let renderer =
         obs_build::graphics::build_opengl(&build, &root, &core_path, &Default::default()).unwrap();
     assert_core_binding(&renderer, &core_path);
-    let interfaces = interfaces(&build, core.dependency, renderer.clone());
+    let mut interfaces = interfaces(&build, core.dependency, renderer.clone());
+    interfaces.insert(
+        "OBS::ffmpeg-mux-writer".into(),
+        mux_writer_c_reference(&build, &root),
+    );
     let facts = [
         ("OS_LINUX".into(), true),
         ("OS_WINDOWS".into(), false),
@@ -148,6 +152,10 @@ pkg_check_modules(CMOCKA REQUIRED IMPORTED_TARGET cmocka)
 # their original default visibility, selected by the graph's compiler option.
 set_property(TARGET OBS::libobs PROPERTY INTERFACE_COMPILE_OPTIONS "")
 add_library(OBS::native-test-cmocka ALIAS PkgConfig::CMOCKA)
+add_library(mux-writer STATIC "{source}/plugins/obs-ffmpeg/build/obs-ffmpeg.mux-writer-c-reference+.h.c")
+target_include_directories(mux-writer PUBLIC "{source}")
+target_link_libraries(mux-writer PUBLIC OBS::libobs)
+add_library(OBS::ffmpeg-mux-writer ALIAS mux-writer)
 foreach(component avcodec avformat avutil swscale swresample)
   pkg_check_modules(${{component}} REQUIRED IMPORTED_TARGET lib${{component}})
   add_library(FFmpeg::${{component}} ALIAS PkgConfig::${{component}})

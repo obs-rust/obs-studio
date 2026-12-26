@@ -9,8 +9,54 @@ endif()
 
 include(cmake/dependencies.cmake)
 
+# What the ffmpeg-mux outputs do with their packets (mux-writer.h, #7693). The
+# original C stays the explicit reference and the OBS_LIBOBS_BACKEND=C
+# implementation.
+add_library(obs-ffmpeg-mux-writer-c-reference STATIC)
+add_library(OBS::ffmpeg-mux-writer-c-reference ALIAS obs-ffmpeg-mux-writer-c-reference)
+target_sources(
+  obs-ffmpeg-mux-writer-c-reference
+  PRIVATE build/obs-ffmpeg.mux-writer-c-reference+.h.c
+  PUBLIC mux-writer.h
+)
+target_include_directories(obs-ffmpeg-mux-writer-c-reference PUBLIC "${CMAKE_SOURCE_DIR}")
+target_link_libraries(obs-ffmpeg-mux-writer-c-reference PUBLIC OBS::libobs)
+set_target_properties(
+  obs-ffmpeg-mux-writer-c-reference
+  PROPERTIES FOLDER plugins/obs-ffmpeg POSITION_INDEPENDENT_CODE TRUE
+)
+target_compile_options(
+  obs-ffmpeg-mux-writer-c-reference
+  PRIVATE "$<$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>:-Wconversion;-Wsign-conversion;-Wfloat-conversion>"
+)
+
+# What obs-ffmpeg and the tests that compile obs-ffmpeg-mux.c.h link. The
+# hybrid archive has the media decoder too (OBS_HAS_RUST_MEDIA_DECODE in
+# shared/media-playback).
+add_library(obs-ffmpeg-mux-writer INTERFACE)
+add_library(OBS::ffmpeg-mux-writer ALIAS obs-ffmpeg-mux-writer)
+if(OBS_LIBOBS_BACKEND STREQUAL HYBRID)
+  corrosion_import_crate(
+    MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"
+    CRATES obs-ffmpeg-plugin
+    CRATE_TYPES staticlib
+    PROFILE release
+  )
+  obs_serialize_cargo_build(obs-ffmpeg-plugin)
+  target_include_directories(obs-ffmpeg-mux-writer INTERFACE "${CMAKE_SOURCE_DIR}")
+  target_compile_definitions(obs-ffmpeg-mux-writer INTERFACE OBS_MUX_WRITER_RUST)
+  target_link_libraries(obs-ffmpeg-mux-writer INTERFACE obs_ffmpeg_plugin-static OBS::libobs)
+  if(OS_LINUX)
+    target_link_options(obs-ffmpeg-mux-writer INTERFACE "LINKER:--exclude-libs,ALL")
+  endif()
+else()
+  target_link_libraries(obs-ffmpeg-mux-writer INTERFACE obs-ffmpeg-mux-writer-c-reference)
+endif()
+
 add_library(obs-ffmpeg MODULE)
 add_library(OBS::ffmpeg ALIAS obs-ffmpeg)
+
+set_target_properties(obs-ffmpeg PROPERTIES OBS_HAS_RUST_MEDIA_DECODE TRUE)
 
 add_subdirectory(ffmpeg-mux)
 
@@ -47,6 +93,7 @@ target_sources(
     build/obs-ffmpeg.video-encoders+.h.c
     obs-ffmpeg-compat.h
     obs-ffmpeg-formats.h
+    mux-writer.h
     obs-ffmpeg-mux.h
     obs-ffmpeg-output.h
     obs-ffmpeg-url-log.h
@@ -73,6 +120,7 @@ target_link_libraries(
   obs-ffmpeg
   PRIVATE
     OBS::libobs
+    OBS::ffmpeg-mux-writer
     OBS::media-playback
     OBS::opts-parser
     FFmpeg::avcodec

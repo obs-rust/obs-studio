@@ -28,6 +28,7 @@ fn canonical_ffmpeg_packet_write_is_registered() {
         target["libraries"],
         serde_json::json!([
             "OBS::libobs",
+            "OBS::ffmpeg-mux-writer",
             "FFmpeg::avformat",
             "FFmpeg::avutil",
             "OBS::native-test-cmocka"

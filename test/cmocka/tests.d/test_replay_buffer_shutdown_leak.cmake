@@ -19,7 +19,7 @@ if(OS_LINUX AND TARGET OBS::libobs-opengl)
   )
   target_link_libraries(
     test_replay_buffer_shutdown_leak
-    PRIVATE OBS::libobs FFmpeg::avformat FFmpeg::avutil ${CMOCKA_LIBRARIES}
+    PRIVATE OBS::libobs OBS::ffmpeg-mux-writer FFmpeg::avformat FFmpeg::avutil ${CMOCKA_LIBRARIES}
   )
   add_dependencies(test_replay_buffer_shutdown_leak libobs-opengl)
   add_dependencies(cmocka-tests test_replay_buffer_shutdown_leak)

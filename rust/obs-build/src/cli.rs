@@ -266,7 +266,7 @@ where
         "obs-frontend",
         "obs-filters-plugin",
         "obs-outputs-plugin",
-        "obs-media-playback-plugin",
+        "obs-ffmpeg-plugin",
         "obs-linux-pipewire-plugin",
     ];
     if request.options.nvenc.is_some() {
