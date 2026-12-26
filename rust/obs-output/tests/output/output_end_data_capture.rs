@@ -11,15 +11,18 @@
 //! capture at the same time, one starts an end thread, not each. The others
 //! return without waiting for it, as in the C.
 use core::ffi::CStr;
-use obs_output::output_end_data_capture::{END_DATA_CAPTURE, Output, end_data_capture};
+use obs_output::output_end_data_capture::{
+    END_DATA_CAPTURE, EndThreadStart, Output, end_data_capture,
+};
 use obs_output::output_reconnect::{OBS_OUTPUT_DISCONNECTED, OBS_OUTPUT_SUCCESS};
 use obs_output::output_stop::{OBS_OUTPUT_ENCODED, OBS_OUTPUT_VIDEO};
-use obs_output::output_threads::{EndStart, EndThreads};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use obs_output::output_threads::{EndMirror, EndStart, EndThreads};
+use std::io;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// `OBS_OUTPUT_CONNECT_FAILED` and `OBS_OUTPUT_ERROR` of `obs-defs.h`.
 const CONNECT_FAILED: i32 = -2;
@@ -36,9 +39,7 @@ enum Call {
     /// The stop parameters, with the stop code they copy.
     StopParams(i32),
     JoinEndThread,
-    SetEndThreadActive(bool),
-    CreateShutdownThread,
-    SetEndThreadJoinable,
+    StartShutdownThread,
     /// "stop", with the stop code its parameters copied.
     SignalStop(i32),
     ResetStopCode,
@@ -49,7 +50,7 @@ enum Call {
     ClearDelayActive,
     ClearDataActive,
     LogFrameInfo,
-    CreateEndThread,
+    StartEndThread,
     WarnEndThreadFailed,
     RunEndThread,
 }
@@ -182,18 +183,11 @@ impl Output for Model {
         self.calls.push(Call::JoinEndThread);
         self.end_thread_joinable = false;
     }
-    fn set_end_thread_active(&mut self, value: bool) {
-        self.calls.push(Call::SetEndThreadActive(value));
-        self.end_thread_active = value;
-    }
-    fn create_shutdown_thread(&mut self) -> i32 {
-        self.calls.push(Call::CreateShutdownThread);
+    fn start_shutdown_thread(&mut self) {
+        self.calls.push(Call::StartShutdownThread);
         self.thread_started();
-        self.create_ret
-    }
-    fn set_end_thread_joinable(&mut self) {
-        self.calls.push(Call::SetEndThreadJoinable);
-        self.end_thread_joinable = true;
+        self.end_thread_active = self.create_ret == 0;
+        self.end_thread_joinable = self.create_ret == 0;
     }
     fn signal_stop(&mut self, params: i32) {
         self.calls.push(Call::SignalStop(params));
@@ -229,16 +223,22 @@ impl Output for Model {
         self.calls.push(Call::ClearDataActive);
         core::mem::take(&mut self.data_active) && !self.ended_by_another
     }
-    fn end_thread_refused(&mut self) -> bool {
-        self.refused
-    }
     fn log_frame_info(&mut self) {
         self.calls.push(Call::LogFrameInfo);
     }
-    fn create_end_thread(&mut self) -> i32 {
-        self.calls.push(Call::CreateEndThread);
+    fn start_end_thread(&mut self) -> EndThreadStart {
+        self.end_thread_active = true;
+        if self.refused {
+            return EndThreadStart::Refused;
+        }
+        self.calls.push(Call::StartEndThread);
         self.thread_started();
-        self.create_ret
+        self.end_thread_joinable = self.create_ret == 0;
+        if self.create_ret == 0 {
+            EndThreadStart::Started
+        } else {
+            EndThreadStart::Failed
+        }
     }
     fn warn_end_thread_failed(&mut self) {
         self.calls.push(Call::WarnEndThreadFailed);
@@ -299,9 +299,7 @@ fn inactive_output_signals_stop() {
                 Call::Flags,
                 Call::DataCaptureEnding,
                 Call::JoinEndThread,
-                Call::SetEndThreadActive(true),
-                Call::CreateShutdownThread,
-                Call::SetEndThreadJoinable,
+                Call::StartShutdownThread,
                 Call::SignalStop(CONNECT_FAILED),
                 Call::SignalStopping,
             ]
@@ -397,15 +395,11 @@ fn failed_shutdown_thread_is_dropped() {
     let calls = m.take();
     let at = calls
         .iter()
-        .position(|c| *c == Call::CreateShutdownThread)
+        .position(|c| *c == Call::StartShutdownThread)
         .unwrap();
     assert_eq!(
         calls[at + 1..],
-        [
-            Call::SetEndThreadActive(false),
-            Call::SignalStop(OBS_OUTPUT_SUCCESS),
-            Call::SignalStopping,
-        ]
+        [Call::SignalStop(OBS_OUTPUT_SUCCESS), Call::SignalStopping,]
     );
     assert!(!m.end_thread_active);
     assert!(!m.end_thread_joinable);
@@ -515,11 +509,7 @@ fn active_route(signal: bool, code: i32, video: bool) -> Vec<Call> {
     if signal {
         v.extend([Call::StopParams(code), Call::ResetStopCode]);
     }
-    v.extend([
-        Call::SetEndThreadActive(true),
-        Call::CreateEndThread,
-        Call::SetEndThreadJoinable,
-    ]);
+    v.push(Call::StartEndThread);
     if signal {
         v.push(Call::SignalStop(code));
     }
@@ -598,7 +588,7 @@ fn failed_end_thread_runs_inline() {
     let calls = m.take();
     let at = calls
         .iter()
-        .position(|c| *c == Call::CreateEndThread)
+        .position(|c| *c == Call::StartEndThread)
         .unwrap();
     assert_eq!(
         calls[at + 1..],
@@ -622,7 +612,7 @@ fn a_refused_end_thread_runs_inline() {
         m.stop_code = ERROR;
         end_data_capture(&mut m, signal);
         assert!(m.calls.contains(&Call::RunEndThread));
-        assert!(!m.calls.contains(&Call::CreateEndThread));
+        assert!(!m.calls.contains(&Call::StartEndThread));
         assert!(!m.calls.contains(&Call::WarnEndThreadFailed));
         assert!(!m.end_thread_joinable);
         assert!(!m.end_thread_active);
@@ -661,7 +651,7 @@ fn route_over_every_state() {
                 let expect = if signal && !held { vec![code] } else { vec![] };
                 assert_eq!(m.signals(), expect, "bits {bits} flags {flags:#x} {signal}");
                 assert!(!m.starting);
-                let shutdown = m.calls.contains(&Call::CreateShutdownThread);
+                let shutdown = m.calls.contains(&Call::StartShutdownThread);
                 assert_eq!(
                     shutdown,
                     signal && bits & 1 == 0 && flags & OBS_OUTPUT_ENCODED != 0 && bits & 16 == 0
@@ -694,7 +684,7 @@ fn restart_after_shutdown_thread_keeps_its_code() {
     m.stop_code = ERROR;
     m.restart_on_thread = Some(CONNECT_FAILED);
     end_data_capture(&mut m, true);
-    assert!(m.calls.contains(&Call::CreateShutdownThread));
+    assert!(m.calls.contains(&Call::StartShutdownThread));
     assert_eq!(m.signals(), vec![ERROR]);
     assert_eq!(m.stop_code, CONNECT_FAILED);
 }
@@ -779,38 +769,78 @@ const LONG: Duration = Duration::from_secs(10);
 /// Long enough for a wrong step to happen.
 const MOMENT: Duration = Duration::from_millis(50);
 
-/// What a caller does at one of its steps.
+/// What a caller or an end thread does at one of its steps, once.
 type Hook = Mutex<Option<Box<dyn FnOnce() + Send>>>;
 
+/// The two C fields that copy the table, as every store left them.
+#[derive(Clone, Default)]
+struct Copies(Arc<Mutex<Vec<(bool, bool)>>>);
+
+impl EndMirror for Copies {
+    fn copy(&self, joinable: bool, active: bool) {
+        self.0.lock().unwrap().push((joinable, active));
+    }
+}
+
 /// One output that several threads end at the same moment (#7903), with the
-/// production owner of its end threads. A handle is a number.
-#[derive(Default)]
+/// production owner of its end threads.
 struct Shared {
     active: AtomicBool,
     data_active: AtomicBool,
-    ending: AtomicBool,
-    threads: Arc<EndThreads<usize>>,
-    /// The C field with its joinable flag.
-    field: Mutex<Option<usize>>,
+    copies: Copies,
+    threads: Arc<EndThreads<Copies>>,
     created: AtomicUsize,
+    /// The threads that did their work.
+    ended: AtomicUsize,
     /// The ends that did the thread's work themselves.
     inline: AtomicUsize,
-    joined: Mutex<Vec<usize>>,
     stops: AtomicUsize,
+    stop_code: AtomicI32,
+    /// The codes that the "stop" signals reported.
+    signalled: Mutex<Vec<i32>>,
+    stopping_set: AtomicBool,
     /// The callers that took the look which decides who starts the thread.
     looked: Mutex<usize>,
     both_looked: Condvar,
     meet: bool,
-    /// Once, in the join of a handle, and after a thread was created.
-    in_join: Hook,
-    after_create: Hook,
+    /// Before a join, before a thread is created, and on an end thread.
+    before_join: Hook,
+    before_create: Hook,
+    in_thread: Hook,
+    /// No thread can be created.
+    no_threads: bool,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        let copies = Copies::default();
+        Self {
+            active: AtomicBool::default(),
+            data_active: AtomicBool::default(),
+            copies: copies.clone(),
+            threads: Arc::new(EndThreads::new(copies)),
+            created: AtomicUsize::default(),
+            ended: AtomicUsize::default(),
+            inline: AtomicUsize::default(),
+            stops: AtomicUsize::default(),
+            stop_code: AtomicI32::default(),
+            signalled: Mutex::default(),
+            stopping_set: AtomicBool::default(),
+            looked: Mutex::default(),
+            both_looked: Condvar::default(),
+            meet: false,
+            before_join: Hook::default(),
+            before_create: Hook::default(),
+            in_thread: Hook::default(),
+            no_threads: false,
+        }
+    }
 }
 
 impl Shared {
     fn capturing() -> Self {
         let output = Self::default();
-        output.active.store(true, SeqCst);
-        output.data_active.store(true, SeqCst);
+        output.begin();
         output
     }
 
@@ -833,7 +863,6 @@ impl Shared {
         let mut caller = Caller {
             output: Arc::clone(self),
             start: None,
-            handle: 0,
         };
         end_data_capture(&mut caller, true);
         assert!(caller.start.is_none(), "a destroy would wait for ever");
@@ -850,14 +879,10 @@ impl Shared {
         returned
     }
 
-    fn join_published(&self) {
-        let taken = self.threads.take(|| self.field.lock().unwrap().take());
-        for handle in taken {
-            if let Some(hook) = self.in_join.lock().unwrap().take() {
-                hook();
-            }
-            self.joined.lock().unwrap().push(handle);
-        }
+    /// The work of an end, on its thread or on its caller's.
+    fn work(&self) {
+        self.active.store(false, SeqCst);
+        self.threads.finish();
     }
 
     /// Starts the capture once more.
@@ -866,15 +891,34 @@ impl Shared {
         self.data_active.store(true, SeqCst);
     }
 
-    /// The destroy's wait and join: every created thread was joined, once.
+    fn wait_until_no_end_works(&self) {
+        let start = Instant::now();
+        while self.threads.ending() {
+            assert!(start.elapsed() < LONG);
+            thread::yield_now();
+        }
+    }
+
+    fn copies(&self) -> Vec<(bool, bool)> {
+        self.copies.0.lock().unwrap().clone()
+    }
+
+    /// The destroy's wait and join: every created thread did its work, and
+    /// nothing is left to join.
     fn destroy(&self) {
         self.threads.close();
         self.threads.wait_published();
-        self.join_published();
-        let mut joined = self.joined.lock().unwrap().clone();
-        joined.sort_unstable();
-        let created: Vec<usize> = (1..=self.created.load(SeqCst)).collect();
-        assert_eq!(joined, created);
+        self.threads.join();
+        assert_eq!(self.ended.load(SeqCst), self.created.load(SeqCst));
+        assert!(!self.threads.ending());
+        assert_eq!(self.copies().last(), Some(&(false, false)));
+    }
+}
+
+fn run(at: &Hook) {
+    let hook = at.lock().unwrap().take();
+    if let Some(hook) = hook {
+        hook();
     }
 }
 
@@ -895,23 +939,38 @@ fn hold(at: &Hook) -> (Receiver<()>, Sender<()>) {
 
 struct Caller {
     output: Arc<Shared>,
-    start: Option<EndStart<usize>>,
-    handle: usize,
+    start: Option<EndStart<Copies>>,
 }
 
 impl Caller {
-    fn create(&mut self) -> i32 {
-        self.handle = self.output.created.fetch_add(1, SeqCst) + 1;
-        let hook = self.output.after_create.lock().unwrap().take();
-        if let Some(hook) = hook {
-            hook();
+    /// What was asked for before the thread, and how to create it.
+    fn thread(
+        &mut self,
+    ) -> (
+        Option<EndStart<Copies>>,
+        impl FnOnce(thread::Builder) -> io::Result<JoinHandle<()>> + use<>,
+    ) {
+        let start = self.start.take();
+        if start.is_some() {
+            run(&self.output.before_create);
         }
-        0
+        let output = Arc::clone(&self.output);
+        (start, move |thread: thread::Builder| {
+            if output.no_threads {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            output.created.fetch_add(1, SeqCst);
+            thread.spawn(move || {
+                run(&output.in_thread);
+                output.ended.fetch_add(1, SeqCst);
+                output.work();
+            })
+        })
     }
 }
 
 impl Output for Caller {
-    type Params = ();
+    type Params = i32;
 
     fn valid(&mut self, _: &'static CStr) -> bool {
         true
@@ -929,40 +988,34 @@ impl Output for Caller {
         OBS_OUTPUT_ENCODED
     }
     fn claim_shutdown(&mut self) -> bool {
-        let output = Arc::clone(&self.output);
-        self.start = output.threads.claim_shutdown(|| output.ending.load(SeqCst));
-        output.meet();
+        self.start = self.output.threads.claim_shutdown();
+        self.output.meet();
         self.start.is_some()
     }
     fn claim_answer(&mut self) -> bool {
         true
     }
-    fn stop_params(&mut self) {}
+    fn stop_params(&mut self) -> i32 {
+        self.output.stop_code.load(SeqCst)
+    }
     fn join_end_thread(&mut self) {
-        self.output.join_published();
+        run(&self.output.before_join);
+        self.output.threads.join();
     }
-    fn set_end_thread_active(&mut self, value: bool) {
-        let mark = || self.output.ending.store(value, SeqCst);
-        match &self.start {
-            Some(start) => start.mark_active(mark),
-            None => mark(),
-        }
+    fn start_shutdown_thread(&mut self) {
+        let (start, create) = self.thread();
+        assert_eq!(start.unwrap().spawn(create), !self.output.no_threads);
     }
-    fn create_shutdown_thread(&mut self) -> i32 {
-        self.create()
-    }
-    fn set_end_thread_joinable(&mut self) {
-        let field = &self.output.field;
-        self.start.take().unwrap().publish(
-            || field.lock().unwrap().take(),
-            || *field.lock().unwrap() = Some(self.handle),
-        );
-    }
-    fn signal_stop(&mut self, (): ()) {
+    fn signal_stop(&mut self, code: i32) {
         self.output.stops.fetch_add(1, SeqCst);
+        self.output.signalled.lock().unwrap().push(code);
     }
-    fn reset_stop_code(&mut self) {}
-    fn signal_stopping(&mut self) {}
+    fn reset_stop_code(&mut self) {
+        self.output.stop_code.store(OBS_OUTPUT_SUCCESS, SeqCst);
+    }
+    fn signal_stopping(&mut self) {
+        self.output.stopping_set.store(true, SeqCst);
+    }
     fn delay_active(&mut self) -> bool {
         false
     }
@@ -979,18 +1032,15 @@ impl Output for Caller {
         }
         cleared
     }
-    fn end_thread_refused(&mut self) -> bool {
-        self.start.is_none()
-    }
     fn log_frame_info(&mut self) {}
-    fn create_end_thread(&mut self) -> i32 {
-        self.create()
+    fn start_end_thread(&mut self) -> EndThreadStart {
+        let (start, create) = self.thread();
+        self.output.threads.start_end(start, create)
     }
     fn warn_end_thread_failed(&mut self) {}
     fn run_end_thread(&mut self) {
         self.output.inline.fetch_add(1, SeqCst);
-        self.output.active.store(false, SeqCst);
-        self.output.ending.store(false, SeqCst);
+        self.output.work();
     }
 }
 
@@ -1002,12 +1052,14 @@ fn two_ends_of_a_running_capture_start_one_thread() {
         meet: true,
         ..Shared::capturing()
     });
+    let (_running, go_on) = hold(&output.in_thread);
     let ends = [output.end_on_a_thread(), output.end_on_a_thread()];
     for end in ends {
         end.recv_timeout(LONG).unwrap();
     }
     assert_eq!(output.created.load(SeqCst), 1);
     assert_eq!(output.stops.load(SeqCst), 2);
+    go_on.send(()).unwrap();
     output.destroy();
 }
 
@@ -1018,12 +1070,39 @@ fn two_ends_of_an_inactive_output_start_one_thread() {
         meet: true,
         ..Shared::default()
     });
+    let (_running, go_on) = hold(&output.in_thread);
     let ends = [output.end_on_a_thread(), output.end_on_a_thread()];
     for end in ends {
         end.recv_timeout(LONG).unwrap();
     }
     assert_eq!(output.created.load(SeqCst), 1);
     assert_eq!(output.stops.load(SeqCst), 2);
+    go_on.send(()).unwrap();
+    output.destroy();
+}
+
+/// An end thread that still runs: no second one, and nobody waits for it. The
+/// "stop" is still signalled with the output's code, which is then reset, and
+/// the stopping event is set.
+#[test]
+fn an_end_while_a_thread_runs_starts_none_and_still_signals() {
+    let output = Arc::new(Shared::default());
+    let (running, go_on) = hold(&output.in_thread);
+    output.end();
+    running.recv_timeout(LONG).unwrap();
+    output.stop_code.store(ERROR, SeqCst);
+    output.stopping_set.store(false, SeqCst);
+
+    output.end_on_a_thread().recv_timeout(LONG / 2).unwrap();
+    assert_eq!(output.created.load(SeqCst), 1);
+    assert_eq!(output.copies().last(), Some(&(true, true)));
+    assert_eq!(
+        *output.signalled.lock().unwrap(),
+        [OBS_OUTPUT_SUCCESS, ERROR]
+    );
+    assert_eq!(output.stop_code.load(SeqCst), OBS_OUTPUT_SUCCESS);
+    assert!(output.stopping_set.load(SeqCst));
+    go_on.send(()).unwrap();
     output.destroy();
 }
 
@@ -1033,30 +1112,27 @@ fn two_ends_of_an_inactive_output_start_one_thread() {
 #[test]
 fn a_handler_on_the_joined_thread_may_wait_for_another_end() {
     let output = Arc::new(Shared::capturing());
-    output.created.store(1, SeqCst);
-    *output.field.lock().unwrap() = Some(1);
-
     let (joining, is_joining) = channel();
+    let (answer, other_ended) = channel();
     let other = Arc::clone(&output);
-    let previous: JoinHandle<bool> = thread::spawn(move || {
+    hook(&output.in_thread, move || {
         // The handler runs while the first caller is in the join.
         is_joining.recv_timeout(LONG).unwrap();
-        other.end_on_a_thread().recv_timeout(LONG).is_ok()
+        let ended = other.end_on_a_thread().recv_timeout(LONG).is_ok();
+        answer.send(ended).unwrap();
     });
-    let (joined, was_joined) = channel();
-    hook(&output.in_join, move || {
-        joining.send(()).unwrap();
-        joined.send(previous.join().unwrap()).unwrap();
-    });
+    output.end();
+    output.begin();
+    hook(&output.before_join, move || joining.send(()).unwrap());
 
     let first = output.end_on_a_thread();
     assert!(
-        was_joined.recv_timeout(LONG * 2).unwrap(),
+        other_ended.recv_timeout(LONG * 2).unwrap(),
         "the third thread waited for the caller that joins the handler's thread"
     );
     first.recv_timeout(LONG).unwrap();
     assert_eq!(output.created.load(SeqCst), 2);
-    assert_eq!(output.stops.load(SeqCst), 2);
+    assert_eq!(output.stops.load(SeqCst), 3);
     output.destroy();
 }
 
@@ -1064,9 +1140,9 @@ fn a_handler_on_the_joined_thread_may_wait_for_another_end() {
 #[test]
 fn an_inactive_end_does_not_wait_for_one_that_joins() {
     let output = Arc::new(Shared::default());
-    output.created.store(1, SeqCst);
-    *output.field.lock().unwrap() = Some(1);
-    let (joining, go_on) = hold(&output.in_join);
+    output.end();
+    output.wait_until_no_end_works();
+    let (joining, go_on) = hold(&output.before_join);
     let first = output.end_on_a_thread();
     joining.recv_timeout(LONG).unwrap();
     output.end_on_a_thread().recv_timeout(LONG / 2).unwrap();
@@ -1078,30 +1154,30 @@ fn an_inactive_end_does_not_wait_for_one_that_joins() {
 }
 
 /// A capture that begins and ends while a shutdown thread is being started
-/// needs a thread of its own: both handles are kept, and nobody waits.
+/// needs a thread of its own: both are kept, and nobody waits.
 #[test]
 fn a_capture_that_ends_during_a_shutdown_start_loses_no_thread() {
     let output = Arc::new(Shared::default());
-    let (created, go_on) = hold(&output.after_create);
+    let (creating, go_on) = hold(&output.before_create);
     let shutdown = output.end_on_a_thread();
-    created.recv_timeout(LONG).unwrap();
-    output.active.store(true, SeqCst);
-    output.data_active.store(true, SeqCst);
+    creating.recv_timeout(LONG).unwrap();
+    output.begin();
     output.end_on_a_thread().recv_timeout(LONG / 2).unwrap();
-    assert_eq!(output.created.load(SeqCst), 2);
+    assert_eq!(output.created.load(SeqCst), 1);
     go_on.send(()).unwrap();
     shutdown.recv_timeout(LONG).unwrap();
+    assert_eq!(output.created.load(SeqCst), 2);
     output.destroy();
 }
 
-/// A destroy waits for a thread that another caller created and has not
-/// published, and then joins it.
+/// A destroy waits for a thread that another caller is about to create, and
+/// then joins it.
 #[test]
 fn a_destroy_waits_for_a_thread_that_is_not_published() {
     let output = Arc::new(Shared::capturing());
-    let (created, go_on) = hold(&output.after_create);
+    let (creating, go_on) = hold(&output.before_create);
     let end = output.end_on_a_thread();
-    created.recv_timeout(LONG).unwrap();
+    creating.recv_timeout(LONG).unwrap();
     let destroyed = Arc::clone(&output);
     let (done, is_done) = channel();
     thread::spawn(move || {
@@ -1112,6 +1188,7 @@ fn a_destroy_waits_for_a_thread_that_is_not_published() {
     go_on.send(()).unwrap();
     is_done.recv_timeout(LONG).unwrap();
     end.recv_timeout(LONG).unwrap();
+    assert_eq!(output.created.load(SeqCst), 1);
 }
 
 /// #7705: a plugin may end a capture in its own destroy, after libobs joined
@@ -1129,30 +1206,99 @@ fn an_end_after_the_destroy_joined_starts_no_thread() {
         assert_eq!(output.inline.load(SeqCst), usize::from(capturing));
         assert_eq!(output.stops.load(SeqCst), 1);
         assert!(!output.active.load(SeqCst));
-        assert!(!output.ending.load(SeqCst));
+        assert!(!output.threads.ending());
     }
 }
 
 /// The race: a thread that was about to start before the destroy closed the
-/// table is published and joined, one that comes later is not created, and
-/// neither end waits for the destroy.
+/// table is created and joined, one that comes later is not, and neither end
+/// waits for the destroy.
 #[test]
 fn an_end_while_the_destroy_waits_starts_no_thread() {
     let output = Arc::new(Shared::capturing());
-    let (created, go_on) = hold(&output.after_create);
+    let (creating, go_on) = hold(&output.before_create);
     let first = output.end_on_a_thread();
-    created.recv_timeout(LONG).unwrap();
+    creating.recv_timeout(LONG).unwrap();
 
     output.threads.close();
     output.begin();
     output.end_on_a_thread().recv_timeout(LONG / 2).unwrap();
-    assert_eq!(output.created.load(SeqCst), 1);
+    assert_eq!(output.created.load(SeqCst), 0);
     assert_eq!(output.inline.load(SeqCst), 1);
 
     go_on.send(()).unwrap();
     first.recv_timeout(LONG).unwrap();
     output.destroy();
+    assert_eq!(output.created.load(SeqCst), 1);
     assert_eq!(output.stops.load(SeqCst), 2);
+}
+
+/// #7705: a thread that finished is joinable by the time anybody sees that it
+/// finished, however short its work is. The C marked it joinable after it was
+/// created, which could be later.
+#[test]
+fn a_finished_thread_is_never_seen_without_being_joinable() {
+    for _ in 0..200 {
+        let output = Arc::new(Shared::capturing());
+        output.end();
+        output.wait_until_no_end_works();
+        // Nothing to join before it, then: about to be created, created, done.
+        assert_eq!(
+            output.copies(),
+            [(false, false), (false, true), (true, true), (true, false)]
+        );
+        output.destroy();
+    }
+}
+
+/// #7705: an end whose thread cannot be created goes on on its caller's thread.
+/// It works all the time in between: nobody sees it finished, and nobody can
+/// claim a shutdown thread, before its work is done.
+#[test]
+fn an_end_whose_thread_cannot_start_never_looks_finished() {
+    let output = Arc::new(Shared {
+        no_threads: true,
+        ..Shared::capturing()
+    });
+    output.end();
+    assert_eq!(output.inline.load(SeqCst), 1);
+    assert_eq!(output.stops.load(SeqCst), 1);
+    // Nothing to join before it, then: about to be created, not created, done.
+    assert_eq!(
+        output.copies(),
+        [(false, false), (false, true), (false, true), (false, false)]
+    );
+    output.destroy();
+}
+
+/// A shutdown thread that cannot be created: nobody does its work, so no end
+/// works, and the next end may try again.
+#[test]
+fn a_shutdown_thread_that_cannot_start_leaves_no_end_working() {
+    let output = Arc::new(Shared {
+        no_threads: true,
+        ..Shared::default()
+    });
+    output.end();
+    assert!(!output.threads.ending());
+    assert_eq!(output.copies().last(), Some(&(false, false)));
+    assert_eq!(output.inline.load(SeqCst), 0);
+    assert!(output.threads.claim_shutdown().is_some());
+    output.destroy();
+}
+
+/// #7705: a "deactivate" handler on the end thread asks whether the output can
+/// begin, which joins the end thread. It cannot join itself, and is kept for
+/// the next caller.
+#[test]
+fn an_end_thread_does_not_join_itself() {
+    let output = Arc::new(Shared::capturing());
+    let same = Arc::clone(&output);
+    hook(&output.in_thread, move || same.threads.join());
+    output.end();
+    output.wait_until_no_end_works();
+    assert_eq!(output.copies().last(), Some(&(true, false)));
+    output.destroy();
 }
 
 /// #7927: once libobs answered the stop, a plugin's end sends no "stop" and
@@ -1167,7 +1313,7 @@ fn an_answered_stop_is_not_signalled_again() {
     assert!(m.signals().is_empty());
     assert!(!m.stopping_set);
     assert_eq!(m.stop_code, ERROR);
-    assert!(m.calls.contains(&Call::CreateShutdownThread));
+    assert!(m.calls.contains(&Call::StartShutdownThread));
 
     // A capture that ran always sends its own.
     let mut m = Model::capturing();

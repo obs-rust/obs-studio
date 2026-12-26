@@ -1,39 +1,15 @@
 #include "libobs/build/libobs.pch.h"
 
-/* Private adapters for the Rust end_data_capture_thread(),
- * shutdown_unstarted_encoders() and shutdown_unstarted_encoders_thread()
- * (#6862), the two bodies obs_output_end_data_capture_internal() runs on the
- * output's end-capture thread: the flags and the delay, the addresses of the
- * callbacks the capture connected, the encoder and raw stops, the service,
- * the delay cleanup, the two atomics, the "deactivate" signal, the stopping
- * event and the slot shutdowns. Rust decides which run and in which order.
- * Hidden in libobs: not EXPORT.
- *
- * The three are static in obs-output.c.h's unity group, where
- * obs_output_end_data_capture_internal()'s adapter starts them: the
- * forwarders below keep those names, on the hybrid's Rust bodies or the C
- * reference's originals (libobs.ported-output-end-data-capture-threads). The
- * callbacks are this group's own addresses, the ones hook_data_capture()
- * connected, so each disconnect names the callback its connect did. */
-
-void *obs_output_end_data_capture_thread(void *data);
-void obs_output_shutdown_unstarted_encoders(obs_output_t *output);
-void *obs_output_shutdown_unstarted_encoders_thread(void *data);
-
-static inline void *end_data_capture_thread(void *data)
-{
-	return obs_output_end_data_capture_thread(data);
-}
-
-static inline void shutdown_unstarted_encoders(obs_output_t *output)
-{
-	obs_output_shutdown_unstarted_encoders(output);
-}
-
-static inline void *shutdown_unstarted_encoders_thread(void *data)
-{
-	return obs_output_shutdown_unstarted_encoders_thread(data);
-}
+/* Private adapters for the Rust end_data_capture_thread() and
+ * shutdown_unstarted_encoders_thread() (#6862), the two bodies
+ * obs_output_end_data_capture_internal() runs on the output's end-capture
+ * thread: the flags and the delay, the addresses of the callbacks the capture
+ * connected, the encoder and raw stops, the service, the delay cleanup, the
+ * active atomic, the "deactivate" signal, the stopping event and the slot
+ * shutdowns. Rust decides which run and in which order, and owns the thread
+ * (#7705). Hidden in libobs: not EXPORT. The callbacks are this group's own
+ * addresses, the ones hook_data_capture() connected, so each disconnect names
+ * the callback its connect did. */
 
 /* Defined later in libobs.core-output. */
 static inline void stop_audio_encoders(obs_output_t *output, encoded_callback_t encoded_callback);
@@ -136,12 +112,6 @@ void obs_output_end_capture_threads_signal_stopping(obs_output_t *output);
 void obs_output_end_capture_threads_signal_stopping(obs_output_t *output)
 {
 	os_event_signal(output->stopping_event);
-}
-
-void obs_output_end_capture_threads_clear_end_thread_active(obs_output_t *output);
-void obs_output_end_capture_threads_clear_end_thread_active(obs_output_t *output)
-{
-	os_atomic_set_bool(&output->end_data_capture_thread_active, false);
 }
 
 /* The slot's encoder: video_encoders[idx] or audio_encoders[idx]. Rust keeps

@@ -253,26 +253,6 @@ static void inactive_output_signals_each_time(void **state)
 	assert_true(thread_joinable(output));
 }
 
-/* An end-capture thread still running: no second thread, but the "stop"
- * signal and the code reset still happen. */
-static void inactive_output_with_thread_running(void **state)
-{
-	if (!obs_up)
-		skip();
-	obs_output_t *output = *state;
-	os_atomic_set_bool(&output->end_data_capture_thread_active, true);
-	output->stop_code = OBS_OUTPUT_ERROR;
-	stop_in_progress(output);
-
-	obs_output_end_data_capture(output);
-
-	assert_string_equal(events, "stop(-4,null)");
-	assert_int_equal(output->stop_code, OBS_OUTPUT_SUCCESS);
-	assert_true(stopping_event_set(output));
-	assert_false(thread_joinable(output));
-	assert_true(os_atomic_load_bool(&output->end_data_capture_thread_active));
-}
-
 /* A raw output that is not active starts no thread. */
 static void inactive_raw_output_starts_no_thread(void **state)
 {
@@ -424,7 +404,6 @@ int main(void)
 		cmocka_unit_test(null_output_diagnostic),
 		cmocka_unit_test_setup_teardown(inactive_output_signals_stop, setup, teardown),
 		cmocka_unit_test_setup_teardown(inactive_output_signals_each_time, setup, teardown),
-		cmocka_unit_test_setup_teardown(inactive_output_with_thread_running, setup, teardown),
 		cmocka_unit_test_setup_teardown(inactive_raw_output_starts_no_thread, setup, teardown),
 		cmocka_unit_test_setup_teardown(data_inactive_output_signals_stop, setup, teardown),
 		cmocka_unit_test_setup_teardown(delay_restart_holds_capture, setup, teardown),

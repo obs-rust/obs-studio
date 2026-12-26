@@ -2,13 +2,12 @@
 //! `obs_output_end_data_capture_with_signal()` that `obs_output_signal_stop()`
 //! reaches for a reconnect, over the live adapter
 //! `libobs/obs-output-end-data-capture-fields.c.h`, which keeps the NULL
-//! check and its diagnostic, every atomic, the flags, the stop parameters and
-//! the "stop" signal, the stopping event, the frame log, the joins, both
-//! threads and the warning in C.
-use super::output_threads::{self, EndThread};
-use crate::output_end_data_capture::{Output, end_data_capture};
-use crate::output_threads::EndStart;
-use ::core::ffi::{CStr, c_char, c_int, c_long, c_void};
+//! check and its diagnostic, the other atomics, the flags, the stop parameters
+//! and the "stop" signal, the stopping event, the frame log and the warning in
+//! C. The threads are [`super::output_threads`]'s.
+use super::output_threads::{self, Owned};
+use crate::output_end_data_capture::{EndThreadStart, Output, end_data_capture};
+use ::core::ffi::{CStr, c_char, c_long, c_void};
 
 /// `struct calldata` of the public `callback/calldata.h`: the stop
 /// parameters, held here between their copy and the "stop" signal, as the
@@ -39,14 +38,7 @@ unsafe extern "C" {
     fn obs_output_end_data_capture_entry_active(output: *const c_void) -> bool;
     fn obs_output_end_data_capture_entry_data_active(output: *mut c_void) -> bool;
     fn obs_output_end_data_capture_entry_flags(output: *const c_void) -> u32;
-    fn obs_output_end_data_capture_entry_data_capture_ending(output: *const c_void) -> bool;
     fn obs_output_end_data_capture_entry_stop_params(output: *mut c_void, params: *mut Calldata);
-    fn obs_output_end_data_capture_entry_join_end_thread(output: *mut c_void);
-    fn obs_output_end_data_capture_entry_set_end_thread_active(output: *mut c_void, value: bool);
-    fn obs_output_end_data_capture_entry_create_shutdown_thread(
-        output: *mut c_void,
-        thread: *mut EndThread,
-    ) -> c_int;
     fn obs_output_end_data_capture_entry_signal_stop(output: *mut c_void, params: *mut Calldata);
     fn obs_output_end_data_capture_entry_reset_stop_code(output: *mut c_void);
     fn obs_output_end_data_capture_entry_signal_stopping(output: *mut c_void);
@@ -56,34 +48,40 @@ unsafe extern "C" {
     fn obs_output_end_data_capture_entry_clear_delay_active(output: *mut c_void);
     fn obs_output_end_data_capture_entry_clear_data_active(output: *mut c_void) -> bool;
     fn obs_output_end_data_capture_entry_log_frame_info(output: *mut c_void);
-    fn obs_output_end_data_capture_entry_create_end_thread(
-        output: *mut c_void,
-        thread: *mut EndThread,
-    ) -> c_int;
     fn obs_output_end_data_capture_entry_warn_end_thread_failed(output: *mut c_void);
-    fn obs_output_end_data_capture_entry_run_end_thread(output: *mut c_void);
+}
+
+/// The end-capture threads, for one end of an output's capture. Tier 3 records
+/// each step of the C with one of its own; libobs has [`Owned`].
+///
+/// # Safety
+/// Every method is called on a live output, and the callers keep the order of
+/// [`Output`]'s methods.
+#[allow(clippy::missing_safety_doc)]
+pub trait EndCaptureThreads {
+    /// The caller is about to clear `data_active`, and may start a thread.
+    unsafe fn may_start(&mut self, output: *mut c_void);
+    /// Another caller cleared `data_active`.
+    fn starts_none(&mut self);
+    /// [`Output::claim_shutdown`].
+    unsafe fn claim_shutdown(&mut self, output: *mut c_void) -> bool;
+    /// [`Output::join_end_thread`].
+    unsafe fn join(&mut self, output: *mut c_void);
+    /// [`Output::start_shutdown_thread`].
+    unsafe fn start_shutdown(&mut self, output: *mut c_void);
+    /// [`Output::start_end_thread`].
+    unsafe fn start_end(&mut self, output: *mut c_void) -> EndThreadStart;
+    /// [`Output::run_end_thread`].
+    unsafe fn run_end(&mut self, output: *mut c_void);
 }
 
 /// The caller's output; NULL only before [`Output::valid`] refuses it.
-struct Live {
+struct Live<T> {
     output: *mut c_void,
-    /// While this caller may start an end thread and has not published it.
-    start: Option<EndStart<EndThread>>,
-    /// The thread it created.
-    thread: EndThread,
+    threads: T,
 }
 
-impl Live {
-    fn new(output: *mut c_void) -> Self {
-        Self {
-            output,
-            start: None,
-            thread: EndThread::NONE,
-        }
-    }
-}
-
-impl Output for Live {
+impl<T: EndCaptureThreads> Output for Live<T> {
     type Params = Calldata;
 
     fn valid(&mut self, func: &'static CStr) -> bool {
@@ -108,17 +106,8 @@ impl Output for Live {
         unsafe { obs_output_end_data_capture_entry_flags(self.output) }
     }
     fn claim_shutdown(&mut self) -> bool {
-        // SAFETY: as in active().
-        let ending =
-            || unsafe { obs_output_end_data_capture_entry_data_capture_ending(self.output) };
-        // SAFETY: as in active().
-        match unsafe { output_threads::end_threads(self.output) } {
-            Some(threads) => {
-                self.start = threads.claim_shutdown(ending);
-                self.start.is_some()
-            }
-            None => !ending(),
-        }
+        // SAFETY: as in clear_starting().
+        unsafe { self.threads.claim_shutdown(self.output) }
     }
     fn claim_answer(&mut self) -> bool {
         // SAFETY: as in clear_starting().
@@ -132,36 +121,12 @@ impl Output for Live {
         params
     }
     fn join_end_thread(&mut self) {
-        // SAFETY: as in clear_starting(); the join is libobs's own.
-        unsafe { obs_output_end_data_capture_entry_join_end_thread(self.output) }
-    }
-    fn set_end_thread_active(&mut self, value: bool) {
         // SAFETY: as in clear_starting().
-        let mark = || unsafe {
-            obs_output_end_data_capture_entry_set_end_thread_active(self.output, value);
-        };
-        match &self.start {
-            Some(start) => start.mark_active(mark),
-            None => mark(),
-        }
-        if !value {
-            // The shutdown thread did not start.
-            self.start = None;
-        }
+        unsafe { self.threads.join(self.output) }
     }
-    fn create_shutdown_thread(&mut self) -> i32 {
-        // SAFETY: as in clear_starting(); the adapter starts libobs's own
-        // thread on the output, which outlives it until joined.
-        unsafe {
-            obs_output_end_data_capture_entry_create_shutdown_thread(
-                self.output,
-                &raw mut self.thread,
-            )
-        }
-    }
-    fn set_end_thread_joinable(&mut self) {
-        // SAFETY: as in clear_starting(); the thread is the one just created.
-        unsafe { output_threads::publish_end_thread(self.output, self.start.take(), &self.thread) }
+    fn start_shutdown_thread(&mut self) {
+        // SAFETY: as in clear_starting().
+        unsafe { self.threads.start_shutdown(self.output) }
     }
     fn signal_stop(&mut self, mut params: Calldata) {
         // SAFETY: as in clear_starting(); the calldata is the one
@@ -197,41 +162,30 @@ impl Output for Live {
     }
     fn clear_data_active(&mut self) -> bool {
         // SAFETY: as in clear_starting().
-        self.start =
-            unsafe { output_threads::end_threads(self.output) }.and_then(|threads| threads.start());
-        // SAFETY: as above.
-        let cleared = unsafe { obs_output_end_data_capture_entry_clear_data_active(self.output) };
-        if !cleared {
-            self.start = None;
+        unsafe {
+            self.threads.may_start(self.output);
+            let cleared = obs_output_end_data_capture_entry_clear_data_active(self.output);
+            if !cleared {
+                self.threads.starts_none();
+            }
+            cleared
         }
-        cleared
-    }
-    fn end_thread_refused(&mut self) -> bool {
-        // SAFETY: as in clear_starting().
-        self.start.is_none() && unsafe { output_threads::end_threads(self.output) }.is_some()
     }
     fn log_frame_info(&mut self) {
         // SAFETY: as in clear_starting(); the log is libobs's own.
         unsafe { obs_output_end_data_capture_entry_log_frame_info(self.output) }
     }
-    fn create_end_thread(&mut self) -> i32 {
-        // The thread, or run_end_thread() without one, takes this over.
+    fn start_end_thread(&mut self) -> EndThreadStart {
         // SAFETY: as in clear_starting().
-        unsafe { output_threads::announce_end_thread(self.output) };
-        // SAFETY: as in create_shutdown_thread().
-        unsafe {
-            obs_output_end_data_capture_entry_create_end_thread(self.output, &raw mut self.thread)
-        }
+        unsafe { self.threads.start_end(self.output) }
     }
     fn warn_end_thread_failed(&mut self) {
         // SAFETY: as in clear_starting(); the adapter logs the name.
         unsafe { obs_output_end_data_capture_entry_warn_end_thread_failed(self.output) }
     }
     fn run_end_thread(&mut self) {
-        // No thread to publish, and a handler in here may destroy the output.
-        self.start = None;
-        // SAFETY: as in clear_starting(); the thread body is libobs's own.
-        unsafe { obs_output_end_data_capture_entry_run_end_thread(self.output) }
+        // SAFETY: as in clear_starting().
+        unsafe { self.threads.run_end(self.output) }
     }
 }
 
@@ -243,7 +197,8 @@ impl Output for Live {
 pub unsafe extern "C" fn obs_output_end_data_capture(output: *mut c_void) {
     // SAFETY: the caller's.
     let _using = unsafe { output_threads::call(output) };
-    end_data_capture(&mut Live::new(output), true);
+    // SAFETY: the caller's.
+    unsafe { end_data_capture_with(output, true, Owned::default()) };
 }
 
 /// `obs_output_end_data_capture_internal(output, signal)`, for
@@ -258,5 +213,18 @@ pub unsafe extern "C" fn obs_output_end_data_capture_with_signal(
 ) {
     // SAFETY: the caller's.
     let _using = unsafe { output_threads::call(output) };
-    end_data_capture(&mut Live::new(output), signal);
+    // SAFETY: the caller's.
+    unsafe { end_data_capture_with(output, signal, Owned::default()) };
+}
+
+/// The end of a capture, with `threads` as the output's threads.
+///
+/// # Safety
+/// As [`obs_output_end_data_capture`].
+pub unsafe fn end_data_capture_with(
+    output: *mut c_void,
+    signal: bool,
+    threads: impl EndCaptureThreads,
+) {
+    end_data_capture(&mut Live { output, threads }, signal);
 }
