@@ -119,6 +119,9 @@ pub struct EndThreads<T> {
 }
 
 struct EndTable<T> {
+    /// The destroy is past its stop, and joins only what is counted or
+    /// published by now.
+    closed: bool,
     /// The [`EndStart`]s that exist: threads that may be about to start, or
     /// that started and are in nobody's list yet.
     starting: usize,
@@ -133,6 +136,7 @@ impl<T> Default for EndThreads<T> {
     fn default() -> Self {
         Self {
             table: Mutex::new(EndTable {
+                closed: false,
                 starting: 0,
                 shutdown_claimed: false,
                 displaced: Vec::new(),
@@ -160,21 +164,29 @@ impl<T> EndThreads<T> {
     /// the step that decides it, so that a destroy never misses the thread.
     /// None after [`Self::close`]: the caller does the thread's work itself.
     pub fn start(self: &Arc<Self>) -> Option<EndStart<T>> {
-        self.with_table(|table| table.starting += 1);
-        Some(EndStart(Arc::clone(self)))
+        self.with_table(|table| {
+            if !table.closed {
+                table.starting += 1;
+            }
+            !table.closed
+        })
+        .then(|| EndStart(Arc::clone(self)))
     }
 
     /// For a destroy, after its stop and before [`Self::wait_published`]: no
     /// thread starts any more. One that was about to start may still be
     /// published.
-    pub fn close(&self) {}
+    pub fn close(&self) {
+        self.with_table(|table| table.closed = true);
+    }
 
     /// The caller is the one that starts the shutdown thread of an inactive
-    /// output. None while an end thread runs, which `ending` tells, or while
-    /// another caller is about to start that shutdown thread.
+    /// output. None while an end thread runs, which `ending` tells, while
+    /// another caller is about to start that shutdown thread, or after
+    /// [`Self::close`].
     pub fn claim_shutdown(self: &Arc<Self>, ending: impl FnOnce() -> bool) -> Option<EndStart<T>> {
         self.with_table(|table| {
-            if table.shutdown_claimed || ending() {
+            if table.closed || table.shutdown_claimed || ending() {
                 return false;
             }
             table.shutdown_claimed = true;

@@ -265,7 +265,7 @@ pub(crate) unsafe fn publish_end_thread(
 ///
 /// # Safety
 /// `output` is live.
-pub(crate) unsafe fn wait_end_threads_published(output: *mut c_void) {
+pub(crate) unsafe fn close_and_wait_end_threads(output: *mut c_void) {
     // SAFETY: the caller keeps the output live.
     if let Some(threads) = unsafe { end_threads(output) } {
         threads.close();
