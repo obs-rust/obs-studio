@@ -90,35 +90,13 @@ bool audio_monitor_init_wasapi(struct audio_monitor *monitor)
 		goto fail;
 	}
 
-	bool low_latency_initialized = false;
-	IAudioClient3 *client3 = NULL;
-	if (SUCCEEDED(
-		    monitor->client->lpVtbl->QueryInterface(monitor->client, &IID_IAudioClient3, (void **)&client3)) &&
-	    client3) {
-		UINT32 default_period = 0;
-		UINT32 fundamental_period = 0;
-		UINT32 min_period = 0;
-		UINT32 max_period = 0;
-		HRESULT hr3 = client3->lpVtbl->GetSharedModeEnginePeriod(client3, wfex, &default_period,
-									 &fundamental_period, &min_period, &max_period);
-		if (SUCCEEDED(hr3) && min_period > 0) {
-			hr3 = client3->lpVtbl->InitializeSharedAudioStream(client3, 0, min_period, wfex, NULL);
-			if (SUCCEEDED(hr3)) {
-				low_latency_initialized = true;
-				info("%s: initialized low-latency WASAPI shared stream (%u frames @ %lu Hz)",
-				     __FUNCTION__, min_period, wfex->nSamplesPerSec);
-			}
-		}
-		client3->lpVtbl->Release(client3);
-	}
-
-	if (!low_latency_initialized) {
-		hr = monitor->client->lpVtbl->Initialize(monitor->client, AUDCLNT_SHAREMODE_SHARED, 0, 10000000, 0,
-							 wfex, NULL);
-		if (FAILED(hr)) {
-			warn("%s: Failed to initialize: %08lX", __FUNCTION__, hr);
-			goto fail;
-		}
+	/* One second of buffer, as in the original. A low-latency IAudioClient3
+	 * stream can have less than one block of the source, and then nothing plays
+	 * (#8000). */
+	hr = monitor->client->lpVtbl->Initialize(monitor->client, AUDCLNT_SHAREMODE_SHARED, 0, 10000000, 0, wfex, NULL);
+	if (FAILED(hr)) {
+		warn("%s: Failed to initialize: %08lX", __FUNCTION__, hr);
+		goto fail;
 	}
 
 	/* ------------------------------------------ *

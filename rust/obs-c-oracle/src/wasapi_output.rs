@@ -102,6 +102,10 @@ pub const PLAYBACK_DRAG: c_int = 11;
 pub const PLAYBACK_STALE: c_int = 12;
 /// The video stood still: the audio plays without being synced to it.
 pub const PLAYBACK_STALLED: c_int = 13;
+/// `GetBuffer()` fails again, and the loss is logged already.
+pub const PLAYBACK_GET_BUFFER_FAILS_AGAIN: c_int = 14;
+/// A packet plays after a logged loss.
+pub const PLAYBACK_PLAYS_AGAIN: c_int = 15;
 
 /// `enum oracle_wasapi_playback_field` in oracle/wasapi_output_host.h: the
 /// monitor the scenario left behind, in order.
@@ -127,6 +131,8 @@ pub const PLAYBACK_BUF_SIZE: usize = 8;
 pub const PLAYBACK_OUTPUT_FRAMES: usize = 9;
 /// The sum of the floats the device was given, 0 when nothing was written.
 pub const PLAYBACK_OUTPUT_CHECKSUM: usize = 10;
+/// `monitor->stream_lost`.
+pub const PLAYBACK_STREAM_LOST: usize = 11;
 
 unsafe extern "C" {
     /// Runs one `enum oracle_wasapi_playback_scenario` from a clean host and

@@ -1130,7 +1130,7 @@ int64_t oracle_wasapi_probe_legacy_duration(void)
 
 /* The monitor the last scenario left behind, in the order of
  * enum oracle_wasapi_playback_field. */
-enum { PLAYBACK_FIELD_COUNT = 11 };
+enum { PLAYBACK_FIELD_COUNT = 12 };
 
 static int64_t playback_fields[PLAYBACK_FIELD_COUNT];
 
@@ -1167,6 +1167,7 @@ static void record_playback(struct audio_monitor *monitor)
 	playback_fields[ORACLE_WASAPI_PLAYBACK_BUF_SIZE] = (int64_t)monitor->buf.num;
 	playback_fields[ORACLE_WASAPI_PLAYBACK_OUTPUT_FRAMES] = (int64_t)playback_output_frames;
 	playback_fields[ORACLE_WASAPI_PLAYBACK_OUTPUT_CHECKSUM] = (int64_t)playback_output_checksum;
+	playback_fields[ORACLE_WASAPI_PLAYBACK_STREAM_LOST] = monitor->stream_lost;
 }
 
 /* One on_audio_playback() of the C reference on a monitor with a live client,
@@ -1281,6 +1282,13 @@ void oracle_wasapi_playback_run(int scenario)
 		fake_source->last_frame_ts = playback_last_frame_ts;
 		monitor.prev_video_ts = 500000000;
 		monitor.time_since_prev = 100000001;
+		break;
+	case ORACLE_WASAPI_PLAYBACK_GET_BUFFER_FAILS_AGAIN:
+		playback_get_buffer_hr = E_FAIL;
+		monitor.stream_lost = true;
+		break;
+	case ORACLE_WASAPI_PLAYBACK_PLAYS_AGAIN:
+		monitor.stream_lost = true;
 		break;
 	}
 

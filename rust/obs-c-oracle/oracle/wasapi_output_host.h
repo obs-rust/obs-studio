@@ -159,8 +159,8 @@ int64_t oracle_wasapi_probe_legacy_duration(void);
 /* One scenario per branch of on_audio_playback() and process_audio_delay():
  * the play itself with and without the volume, a lock that is held, a source
  * that is gone, a resample that fails, each of the three COM calls that can
- * fail, a decoupled source, and the delay queue's hold, drag, stale cut and
- * video stall. */
+ * fail, a decoupled source, the delay queue's hold, drag, stale cut and video
+ * stall, and a stream whose loss is logged already failing and playing. */
 enum oracle_wasapi_playback_scenario {
 	ORACLE_WASAPI_PLAYBACK_PLAY = 0,
 	ORACLE_WASAPI_PLAYBACK_VOLUME = 1,
@@ -176,6 +176,8 @@ enum oracle_wasapi_playback_scenario {
 	ORACLE_WASAPI_PLAYBACK_DRAG = 11,
 	ORACLE_WASAPI_PLAYBACK_STALE = 12,
 	ORACLE_WASAPI_PLAYBACK_STALLED = 13,
+	ORACLE_WASAPI_PLAYBACK_GET_BUFFER_FAILS_AGAIN = 14,
+	ORACLE_WASAPI_PLAYBACK_PLAYS_AGAIN = 15,
 };
 
 /* The monitor the scenario left behind, in the order of
@@ -192,6 +194,7 @@ enum oracle_wasapi_playback_field {
 	ORACLE_WASAPI_PLAYBACK_BUF_SIZE = 8,
 	ORACLE_WASAPI_PLAYBACK_OUTPUT_FRAMES = 9,
 	ORACLE_WASAPI_PLAYBACK_OUTPUT_CHECKSUM = 10,
+	ORACLE_WASAPI_PLAYBACK_STREAM_LOST = 11,
 };
 
 /* Runs one playback scenario from a clean host and leaves its trace and the

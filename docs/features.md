@@ -606,9 +606,13 @@ not get a line.
   audio capture/output, and macOS CoreAudio HAL zero-copy monitoring
   (`AudioDeviceCreateIOProcID`), RT-safe `mac-capture` audio with configurable
   32–256 frame buffer sizes and Aggregate Device channel offsets, and Apple
-  Silicon `os_workgroup_t` thread membership. *Windows, Linux, macOS*,
-  2026-12-09. Issue
-  [#6353](https://github.com/obs-rust/obs-studio/issues/6353), PRs
+  Silicon `os_workgroup_t` thread membership. Audio monitoring on Windows is
+  back on the ordinary one-second WASAPI buffer: with a low-latency stream, a
+  device with a short period could stay silent. If a device refuses the audio,
+  the log now says why. *Windows, Linux, macOS*,
+  2026-12-09. Issues
+  [#6353](https://github.com/obs-rust/obs-studio/issues/6353),
+  [#8000](https://github.com/obs-rust/obs-studio/issues/8000), PRs
   [#6360](https://github.com/obs-rust/obs-studio/pull/6360),
   [#6377](https://github.com/obs-rust/obs-studio/pull/6377).
 
