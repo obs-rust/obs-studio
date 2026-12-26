@@ -181,6 +181,8 @@ WINE_LANE_FILES = frozenset({"ci/windows_wine_tests.py", "ci/wine-runner.sh"})
 LANES: dict[str, tuple[str, ...]] = {
     "cmocka_link": (
         "libobs/**", "rust/libobs-rust/**", "rust/obs-build/**", "test/cmocka/**", "deps/**",
+        # win-x64 builds obs-scripting and its Python and Lua modules (#8026).
+        "shared/obs-scripting/**", "frontend/api/**",
         "cmake/cross/**", "cmake/common/soldr.cmake", "ci/cmocka_link_check.py",
         "ci/windows_link_check.py", "ci/tier2_front_cache.py", "ci/ccache_store.py", "ci/ci_scope.py", ".github/workflows/build-project.yaml",
         "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "CMakeLists.txt",
