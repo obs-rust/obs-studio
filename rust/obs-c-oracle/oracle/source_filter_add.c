@@ -235,6 +235,7 @@ static struct sfa_fixture *sfa_new(uint8_t noise, size_t count, unsigned parente
 	f->event_count = 0;
 	f->overflow = false;
 	f->message[0] = '\0';
+	f->parent.filters_published = (long)f->parent.filters.num;
 	memcpy(&f->parent_before, &f->parent, sizeof(f->parent));
 	memcpy(f->filters_before, f->filters, sizeof(f->filters));
 	return f;
@@ -353,6 +354,8 @@ bool oracle_sfa_run(sfa_add add, sfa_get_log get_log, sfa_set_log set_log, bool 
 
 	/* The list may only change its length and, when it grew, its entries
 	 * (compared above); the array and capacity stay. */
+	/* the render's count follows the list (#7746) */
+	f->parent_before.filters_published = (long)f->parent.filters.num;
 	bool unchanged = sfa_equal_except(&f->parent_before, &f->parent, sizeof(f->parent),
 					  offsetof(struct obs_source, filter_mutex), sizeof(f->parent.filter_mutex),
 					  offsetof(struct obs_source, filters.num), sizeof(f->parent.filters.num));

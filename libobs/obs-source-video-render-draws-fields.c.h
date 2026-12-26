@@ -75,7 +75,7 @@ bool obs_source_video_render_draws_has_filter_parent(const obs_source_t *source)
 bool obs_source_video_render_draws_has_filters(const obs_source_t *source);
 bool obs_source_video_render_draws_has_filters(const obs_source_t *source)
 {
-	return source->filters.num != 0;
+	return obs_source_has_filters(source);
 }
 
 bool obs_source_video_render_draws_linear_srgb(void);

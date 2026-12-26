@@ -102,7 +102,7 @@ bool obs_source_video_render_enabled(const obs_source_t *source)
 bool obs_source_video_render_has_filters(const obs_source_t *source);
 bool obs_source_video_render_has_filters(const obs_source_t *source)
 {
-	return source->filters.num != 0;
+	return obs_source_has_filters(source);
 }
 
 bool obs_source_video_render_has_video_render(const obs_source_t *source);

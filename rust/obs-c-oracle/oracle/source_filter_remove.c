@@ -202,6 +202,7 @@ static struct sfr_fixture *sfr_new(uint8_t noise, size_t count, unsigned callbac
 	f->event_count = 0;
 	f->overflow = false;
 	f->message[0] = '\0';
+	f->parent.filters_published = (long)f->parent.filters.num;
 	memcpy(&f->parent_before, &f->parent, sizeof(f->parent));
 	memcpy(f->filters_before, f->filters, sizeof(f->filters));
 	return f;
@@ -333,6 +334,8 @@ bool oracle_sfr_run(sfr_remove remove, sfr_refless refless_fn, sfr_get_log get_l
 
 	/* a filter that left is one more change for a size query (#7921) */
 	f->parent_before.filter_changes += (f->parent.filters.num != f->parent_before.filters.num) ? 1 : 0;
+	/* the render's count follows the list (#7746) */
+	f->parent_before.filters_published = (long)f->parent.filters.num;
 	bool unchanged = sfr_equal_except(&f->parent_before, &f->parent, sizeof(f->parent),
 					  offsetof(struct obs_source, filter_mutex), sizeof(f->parent.filter_mutex),
 					  offsetof(struct obs_source, filters.num), sizeof(f->parent.filters.num));

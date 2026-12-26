@@ -40,6 +40,7 @@ void obs_source_filter_remove_erase(obs_source_t *source, size_t index);
 void obs_source_filter_remove_erase(obs_source_t *source, size_t index)
 {
 	da_erase(source->filters, index);
+	obs_source_filters_publish(source);
 	source->filter_changes++;
 }
 

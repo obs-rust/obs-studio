@@ -27,6 +27,7 @@ void obs_source_restore_filters(obs_source_t *source, obs_data_array_t *array)
 	}
 
 	da_free(source->filters);
+	obs_source_filters_publish(source);
 	source->filter_changes++;
 	pthread_mutex_unlock(&source->filter_mutex);
 
@@ -74,6 +75,7 @@ void obs_source_restore_filters(obs_source_t *source, obs_data_array_t *array)
 
 	pthread_mutex_lock(&source->filter_mutex);
 	da_move(source->filters, new_filters);
+	obs_source_filters_publish(source);
 	pthread_mutex_unlock(&source->filter_mutex);
 
 	/* release filters */

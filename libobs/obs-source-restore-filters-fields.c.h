@@ -41,6 +41,7 @@ void obs_source_restore_filters_free_list(obs_source_t *source);
 void obs_source_restore_filters_free_list(obs_source_t *source)
 {
 	da_free(source->filters);
+	obs_source_filters_publish(source);
 	source->filter_changes++;
 }
 
@@ -100,6 +101,7 @@ void obs_source_restore_filters_store(obs_source_t *source, obs_source_t *const 
 	da_free(source->filters);
 	if (count)
 		da_push_back_array(source->filters, filters, count);
+	obs_source_filters_publish(source);
 }
 
 void obs_source_restore_filters_release_item(obs_data_t *item);
