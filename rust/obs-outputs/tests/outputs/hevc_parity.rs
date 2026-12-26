@@ -1,11 +1,11 @@
 //! Tier 3: the Rust HEVC decoder configuration record against the original
 //! `rtmp-hevc.c.h` (`obs-c-oracle/legacy/obs-outputs-rtmp-hevc.inc`): the same
 //! result, the same bytes, and a header in the same cases. `codec_oracle` has
-//! the one intentional difference; no recorded stream shows it.
+//! the intentional differences; no recorded stream shows them.
 
 use super::bit_writer::{BitWriter, Choices};
 use super::codec_oracle::hevc_header_matches as matches_oracle;
-use super::hevc::{STREAMS, header_units};
+use super::hevc::{STREAMS, general_picture_rate_units, header_units};
 use obs_c_oracle::parity::cases;
 use obs_outputs::hevc::configuration_record;
 use proptest::prelude::*;
@@ -16,6 +16,18 @@ fn recorded_streams_match_oracle() {
         assert!(matches_oracle(stream), "{name}");
         assert!(matches_oracle(&header_units(stream).concat()), "{name}");
     }
+}
+
+/// The C reads the HRD parameters behind `fixed_pic_rate_general_flag` one
+/// field off, and the Rust as the C does gives its result (#7863).
+#[test]
+fn general_picture_rate_is_the_difference() {
+    let data = general_picture_rate_units();
+    assert_ne!(
+        configuration_record(&data),
+        obs_outputs::hevc::original_configuration_record(&data)
+    );
+    assert!(!matches_oracle(&data));
 }
 
 /// Units left out, repeated and in another order.

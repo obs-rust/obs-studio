@@ -9,6 +9,10 @@
 //!   the unit. This needs a cut or broken parameter set.
 //! - HEVC: empty data stops the C in `bmalloc(0)`; the Rust returns an empty
 //!   header.
+//! - HEVC: with `fixed_pic_rate_general_flag` in the HRD parameters of an SPS,
+//!   the C reads the rest of them one field off (#7863). Where that changes
+//!   the result, the C is compared with [`original_configuration_record`],
+//!   the Rust reading as the C does, and the input does not count as compared.
 //! - AV1: the C never returns from a sequence header that ends inside
 //!   `num_ticks_per_picture_minus_1` with zeros behind it
 //!   ([`original_hangs`], #7865). The Rust refuses it.
@@ -20,7 +24,7 @@
 
 use super::collect::{collect_av1_header, collect_av1_packet, collect_hevc_header};
 use obs_outputs::ffi::{obs_outputs_av1_header, obs_outputs_av1_packet, obs_outputs_hevc_header};
-use obs_outputs::hevc::{NoRecord, Refusal, configuration_record};
+use obs_outputs::hevc::{NoRecord, Refusal, configuration_record, original_configuration_record};
 
 unsafe extern "C" {
     fn oracle_outputs_hevc_header(
@@ -58,8 +62,22 @@ pub fn hevc_header_matches(data: &[u8]) -> bool {
     {
         return false;
     }
-    let rust = collect_hevc_header(data, obs_outputs_hevc_header);
     let original = collect_hevc_header(data, oracle_outputs_hevc_header);
+    let as_original = original_configuration_record(data);
+    if configuration_record(data) != as_original {
+        // #7863: only the reading of the HRD parameters differs
+        let as_original = match as_original {
+            Err(NoRecord {
+                refusal: Refusal::Undefined,
+                ..
+            }) => return false,
+            Ok(record) => (record.len(), Some(record.into_owned())),
+            Err(NoRecord { size, .. }) => (size, None),
+        };
+        assert_eq!(as_original, original, "{data:02x?}");
+        return false;
+    }
+    let rust = collect_hevc_header(data, obs_outputs_hevc_header);
     assert_eq!(rust, original, "{data:02x?}");
     true
 }

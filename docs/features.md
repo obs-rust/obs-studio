@@ -4163,6 +4163,11 @@ area.
   empty or truncated packet): such a packet now gets no caption.
   *All*, pending merge. Issue
   [#6771](https://github.com/obs-rust/obs-studio/issues/6771).
+- An HEVC stream or recording from an encoder that writes HRD parameters
+  with a fixed picture rate (x265 with `hrd=1`, for example) now gets the
+  right spatial segmentation and parallelism type in its `hvcC` record,
+  which a decoder can use to choose its threads. *All*, pending merge.
+  Issue [#7863](https://github.com/obs-rust/obs-studio/issues/7863).
 - A Lua script that registers a source with an id a plugin already uses
   (`color_source`, `image_source`, ...), or with a type or flags OBS
   rejects, no longer corrupts memory and risks a crash at shutdown. The

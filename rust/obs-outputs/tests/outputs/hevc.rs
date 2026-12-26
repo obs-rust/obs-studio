@@ -282,9 +282,16 @@ fn general_picture_rate() {
     // the general flag, duration 2 (010), one buffer
     let general = [0, 0, 1, 0, 1, 0, 1];
     assert_eq!(parallelism(&sps(1, &general, 5), &pps), (5, 1));
+    let data = general_picture_rate_units();
+    assert_eq!(record(&data).1.unwrap()[13..16], [0xf0, 0x05, 0xfd]);
+}
+
+/// A VPS, an SPS with the general flag in its HRD parameters, duration 2 (010),
+/// one buffer, and `min_spatial_segmentation_idc` 5, and a PPS.
+pub fn general_picture_rate_units() -> Vec<u8> {
     let vps = header_units(STREAMS[0].1)[0];
-    let data = [vps, &sps(1, &general, 5), &pps].concat();
-    assert_eq!(record(&data).1.unwrap()[13..15], [0xf0, 0x05]);
+    let sps = sps(1, &[0, 0, 1, 0, 1, 0, 1], 5);
+    [vps, &sps, &pps(false, false)].concat()
 }
 
 /// A value out of range refuses the whole header.
