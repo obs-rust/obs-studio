@@ -2,7 +2,10 @@
 //! `mp4-mux.c.h` (`obs-c-oracle/legacy/obs-outputs-mp4-boxes.inc`), through the
 //! same C ABI: the same bytes, and the same warnings in the same order.
 //!
-//! Intentional differences, which the generated movies leave out:
+//! Intentional differences:
+//!
+//! The generated movies leave out the first three; for the last, only the
+//! affected `mdhd` duration bytes are replaced before comparing the rest.
 //!
 //! - Opus configuration data that is too short: the C reads past it, the Rust
 //!   writes no `dOps` box.
@@ -10,6 +13,8 @@
 //!   it, the Rust writes 0.
 //! - Times whose scaled value does not fit in 64 bits: `util_mul_div64` wraps on
 //!   most hosts, but its `_udiv128` stops the process on MSVC x64.
+//! - A version 1 `mdhd` duration above `u32::MAX`: the C writes only its low 32
+//!   bits, the Rust writes all 64 (#7875).
 
 use super::mp4::{Description, Item, audio, chapters, video};
 use obs_c_oracle::parity::cases;
@@ -51,15 +56,13 @@ fn matches_oracle(description: &Description, moof_start: u64) {
             }),
             "ftyp, fragmented: {fragmented}, {description:?}"
         );
-        assert_eq!(
-            description.write(|movie, out, capacity| unsafe {
-                obs_outputs_mp4_moov(movie, fragmented, out, capacity)
-            }),
-            description.write(|movie, out, capacity| unsafe {
-                oracle_outputs_mp4_moov(movie, fragmented, out, capacity)
-            }),
-            "moov, fragmented: {fragmented}, {description:?}"
-        );
+        let rust = description.write(|movie, out, capacity| unsafe {
+            obs_outputs_mp4_moov(movie, fragmented, out, capacity)
+        });
+        let oracle = description.write(|movie, out, capacity| unsafe {
+            oracle_outputs_mp4_moov(movie, fragmented, out, capacity)
+        });
+        assert_moov_matches_oracle(rust, oracle, fragmented, description);
     }
     assert_eq!(
         description.write(|movie, out, capacity| unsafe {
@@ -70,6 +73,102 @@ fn matches_oracle(description: &Description, moof_start: u64) {
         }),
         "moof, {description:?}"
     );
+}
+
+/// Compares warnings always; bytes may differ only in a version 1 `mdhd`
+/// duration above `u32::MAX`, the eight bytes the C truncates (#7875).
+fn assert_moov_matches_oracle(
+    rust: (Vec<u8>, Vec<(i32, u32)>),
+    oracle: (Vec<u8>, Vec<(i32, u32)>),
+    fragmented: bool,
+    description: &Description,
+) {
+    assert_eq!(
+        rust.1, oracle.1,
+        "warnings, fragmented: {fragmented}, {description:?}"
+    );
+    if rust.0 == oracle.0 {
+        return;
+    }
+    let mut truncated = rust.0;
+    let fields = truncate_mdhd_durations(&mut truncated);
+    assert!(
+        fields > 0,
+        "moov differs outside the mdhd duration, fragmented: {fragmented}, {description:?}"
+    );
+    assert_eq!(
+        truncated, oracle.0,
+        "moov, fragmented: {fragmented}, {description:?}"
+    );
+}
+
+/// A box type and the offsets of its body and end.
+type BoxRange = ([u8; 4], usize, usize);
+
+/// The boxes that fill `data`, whose first byte is at `base`.
+fn child_boxes(data: &[u8], base: usize) -> Vec<BoxRange> {
+    let mut boxes = Vec::new();
+    let mut at = 0;
+    while at < data.len() {
+        assert!(at + 8 <= data.len(), "truncated box header");
+        let size = u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+        assert!(
+            size >= 8 && at + size <= data.len(),
+            "malformed box size {size}"
+        );
+        boxes.push((
+            data[at + 4..at + 8].try_into().unwrap(),
+            base + at + 8,
+            base + at + size,
+        ));
+        at += size;
+    }
+    boxes
+}
+
+/// The offsets of the duration fields of all version 1 `mdhd` boxes in `moov`.
+fn mdhd_durations(moov: &[u8]) -> Vec<usize> {
+    let mut durations = Vec::new();
+    for (name, body, end) in child_boxes(moov, 0) {
+        if &name != b"trak" {
+            continue;
+        }
+        for (name, body, end) in child_boxes(&moov[body..end], body) {
+            if &name != b"mdia" {
+                continue;
+            }
+            for (name, body, end) in child_boxes(&moov[body..end], body) {
+                if &name != b"mdhd" {
+                    continue;
+                }
+                let version = moov[body];
+                if version == 0 {
+                    assert_eq!(end - body, 24);
+                    continue;
+                }
+                assert_eq!(version, 1);
+                // version and flags, then creation, modification and timescale
+                assert_eq!(end - body, 36);
+                durations.push(body + 24);
+            }
+        }
+    }
+    durations
+}
+
+/// Rewrites each version 1 `mdhd` duration above 32 bits as the C does, leaving
+/// every other byte alone.
+fn truncate_mdhd_durations(moov: &mut [u8]) -> usize {
+    let mut fields = 0;
+    for at in mdhd_durations(moov) {
+        let duration = u64::from_be_bytes(moov[at..at + 8].try_into().unwrap());
+        if duration > u64::from(u32::MAX) {
+            let low = u64::from(duration as u32);
+            moov[at..at + 8].copy_from_slice(&low.to_be_bytes());
+            fields += 1;
+        }
+    }
+    fields
 }
 
 /// Every codec in both flavors, with every combination of flags.
