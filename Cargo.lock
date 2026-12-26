@@ -641,6 +641,7 @@ dependencies = [
  "obs-missing-files",
  "obs-mux-helper",
  "obs-mux-protocol",
+ "obs-mux-writer",
  "obs-output",
  "obs-outputs",
  "obs-properties",
@@ -848,6 +849,10 @@ dependencies = [
 
 [[package]]
 name = "obs-mux-protocol"
+version = "0.1.0"
+
+[[package]]
+name = "obs-mux-writer"
 version = "0.1.0"
 
 [[package]]

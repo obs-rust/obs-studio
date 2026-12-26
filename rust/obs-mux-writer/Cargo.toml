@@ -1,0 +1,16 @@
+[package]
+autotests = false
+name = "obs-mux-writer"
+version = "0.1.0"
+description = "Rust port of the ffmpeg-mux outputs' packet handling in plugins/obs-ffmpeg; see rust/README.md"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Tests live in tests/mux_writer and run in the shared `obs-tests-core` binary.
+[lints]
+workspace = true
+
+[lib]
+test = false

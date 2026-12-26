@@ -42,6 +42,7 @@ obs-linux-pipewire = { path = "../obs-linux-pipewire" }
 obs-missing-files = { path = "../obs-missing-files" }
 obs-mux-helper = { path = "../obs-mux-helper" }
 obs-mux-protocol = { path = "../obs-mux-protocol" }
+obs-mux-writer = { path = "../obs-mux-writer" }
 obs-output = { path = "../obs-output" }
 obs-outputs = { path = "../obs-outputs" }
 obs-scene = { path = "../obs-scene" }

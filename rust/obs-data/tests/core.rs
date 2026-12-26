@@ -30,6 +30,8 @@ mod missing_files;
 mod mux_helper;
 #[path = "../../obs-mux-protocol/tests/mux_protocol/main.rs"]
 mod mux_protocol;
+#[path = "../../obs-mux-writer/tests/mux_writer/main.rs"]
+mod mux_writer;
 #[path = "../../obs-core/tests/obs_core/main.rs"]
 mod obs_core;
 #[path = "../../obs-output/tests/output/main.rs"]
