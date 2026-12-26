@@ -1,10 +1,15 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* dladdr() */
+#endif
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <setjmp.h>
+#include <stdlib.h>
 #include <string.h>
+#include <dlfcn.h>
 #include <pthread.h>
 #include <unistd.h>
 #include <cmocka.h>
@@ -555,6 +560,8 @@ static int close_source(void **state)
 	obs_source_dec_active(source);
 	obs_source_release(source);
 	source = NULL;
+	/* A monitor that is left over ends with its source, not in the next case. */
+	obs_wait_for_destroy_queue();
 	long created = os_atomic_load_long(&streams_created);
 	for (long i = 0; i < created; i++) {
 		if (streams[i].disconnects != 1 || streams[i].unrefs != 1) {
@@ -775,6 +782,192 @@ static void a_monitor_reset_during_its_lookup_stays(void **state)
 	wait_for_stream_on(SINK_A);
 }
 
+/* The server finds the sink after all. */
+static void answer_hung_lookup_with(struct test_sink *sink)
+{
+	pthread_mutex_lock(&mainloop_mutex);
+	pa_sink_info info = {.name = sink->name, .index = sink->index, .sample_spec = {PA_SAMPLE_FLOAT32LE, 48000, 2}};
+	hung_cb((pa_context *)&fake_context, &info, 0, hung_userdata);
+	hung_cb((pa_context *)&fake_context, NULL, 1, hung_userdata);
+	os_atomic_set_bool(&lookup_hangs, false);
+	pthread_cond_broadcast(&lookup_answered);
+	pthread_mutex_unlock(&mainloop_mutex);
+}
+
+static unsigned live_streams(void)
+{
+	unsigned count = 0;
+	pthread_mutex_lock(&mainloop_mutex);
+	for (long i = 0; i < os_atomic_load_long(&streams_created); i++)
+		count += !streams[i].unrefs;
+	pthread_mutex_unlock(&mainloop_mutex);
+	return count;
+}
+
+/* libobs-c-reference keeps the original's race (obs-rust/obs-studio#7982);
+ * OBS_TEST_C_REFERENCE_BUGS=1 runs these cases there too. */
+#define REQUIRE_FIXED_START()                                                       \
+	do {                                                                        \
+		if (c_reference() && !getenv("OBS_TEST_C_REFERENCE_BUGS")) {        \
+			fprintf(stderr, "skipped: the C reference has this bug\n"); \
+			skip();                                                     \
+		}                                                                   \
+	} while (false)
+
+static bool c_reference(void)
+{
+	Dl_info info;
+	return dladdr((void *)obs_startup, &info) && info.dli_fname && strstr(info.dli_fname, "c-reference");
+}
+
+/* Starts the source on a thread, up to a lookup that hangs. */
+static pthread_t start_hangs(void *(*start)(void *))
+{
+	pthread_t starter;
+	hang_next_lookup = true;
+	assert_int_equal(pthread_create(&starter, NULL, start, source), 0);
+	if (!wait_until(&lookup_hangs)) {
+		pthread_join(starter, NULL);
+		fail_msg("the start did not look for its sink");
+	}
+	return starter;
+}
+
+static void finish_start(pthread_t starter)
+{
+	answer_hung_lookup_with(&sinks[0]);
+	pthread_join(starter, NULL);
+}
+
+/* The stop comes before the monitor exists. It does not wait for the start,
+ * and its state can be read at once. */
+static void stop_during_the_start(void)
+{
+	pthread_t starter = start_hangs(start_monitoring), stopper;
+	os_atomic_set_bool(&monitoring_stopped, false);
+	assert_int_equal(pthread_create(&stopper, NULL, stop_monitoring, source), 0);
+	bool returned = wait_until(&monitoring_stopped);
+	bool enabled = obs_source_get_monitoring_enabled(source);
+	bool still_hung = os_atomic_load_bool(&lookup_hangs);
+	finish_start(starter);
+	pthread_join(stopper, NULL);
+	assert_true(returned);
+	assert_true(still_hung);
+	assert_false(enabled);
+	assert_false(obs_source_get_monitoring_enabled(source));
+}
+
+static void replace_source(void)
+{
+	obs_source_dec_active(source);
+	obs_source_release(source);
+	obs_wait_for_destroy_queue();
+	unsigned left = live_streams();
+	/* Resets every monitor on the list, and with it its source. */
+	assert_true(obs_set_audio_monitoring_device("Sink B", SINK_B));
+	source = obs_source_create_private(SOURCE_ID, "monitored", NULL);
+	obs_source_inc_active(source);
+	assert_int_equal(left, 0);
+}
+
+static void a_monitor_stopped_while_it_starts_is_silent(void **state)
+{
+	UNUSED_PARAMETER(state);
+	REQUIRE_FIXED_START();
+	stop_during_the_start();
+	assert_int_equal(live_streams(), 0);
+}
+
+static void a_monitor_stopped_while_it_starts_does_not_outlive_its_source(void **state)
+{
+	UNUSED_PARAMETER(state);
+	REQUIRE_FIXED_START();
+	stop_during_the_start();
+	obs_source_set_monitoring_enabled(source, true);
+	obs_source_set_monitoring_enabled(source, false);
+	replace_source();
+}
+
+static void a_monitor_stopped_and_started_while_it_starts_is_one(void **state)
+{
+	UNUSED_PARAMETER(state);
+	REQUIRE_FIXED_START();
+	pthread_t starter = start_hangs(start_monitoring);
+	obs_source_set_monitoring_enabled(source, false);
+	obs_source_set_monitoring_enabled(source, true);
+	finish_start(starter);
+	assert_true(obs_source_get_monitoring_enabled(source));
+	assert_int_equal(live_streams(), 1);
+	wait_for_stream_on(SINK_A);
+}
+
+static void stop_from_inside(struct test_sink *sink)
+{
+	UNUSED_PARAMETER(sink);
+	obs_source_set_monitoring_enabled(source, false);
+}
+
+/* The thread that opens the monitor turns it off from a callback. */
+static void a_stop_from_inside_the_start_is_kept(void **state)
+{
+	UNUSED_PARAMETER(state);
+	REQUIRE_FIXED_START();
+	change_while_opening = stop_from_inside;
+	obs_source_set_monitoring_enabled(source, true);
+	assert_null(change_while_opening);
+	assert_false(obs_source_get_monitoring_enabled(source));
+	assert_int_equal(live_streams(), 0);
+}
+
+static void *start_and_release(void *param)
+{
+	obs_source_set_monitoring_enabled(param, true);
+	obs_source_release(param);
+	return NULL;
+}
+
+/* The starting thread holds the last reference: destroying the source also
+ * ends the monitor it has just opened. */
+static void a_source_released_while_its_monitor_starts_ends_it(void **state)
+{
+	UNUSED_PARAMETER(state);
+	assert_non_null(obs_source_get_ref(source));
+	pthread_t starter = start_hangs(start_and_release);
+	obs_source_dec_active(source);
+	obs_source_release(source);
+	obs_wait_for_destroy_queue();
+	finish_start(starter);
+	obs_wait_for_destroy_queue();
+	unsigned left = live_streams();
+	assert_true(obs_set_audio_monitoring_device("Sink B", SINK_B));
+	source = obs_source_create_private(SOURCE_ID, "monitored", NULL);
+	obs_source_inc_active(source);
+	assert_int_equal(os_atomic_load_long(&streams_created), 1);
+	assert_int_equal(left, 0);
+}
+
+static void *toggle(void *param)
+{
+	for (int i = 0; i < 10; i++) {
+		obs_source_set_monitoring_enabled(param, true);
+		obs_source_set_monitoring_enabled(param, false);
+	}
+	return NULL;
+}
+
+static void two_threads_that_toggle_leave_no_monitor(void **state)
+{
+	UNUSED_PARAMETER(state);
+	REQUIRE_FIXED_START();
+	pthread_t threads[2];
+	for (int i = 0; i < 2; i++)
+		assert_int_equal(pthread_create(&threads[i], NULL, toggle, source), 0);
+	for (int i = 0; i < 2; i++)
+		pthread_join(threads[i], NULL);
+	assert_false(obs_source_get_monitoring_enabled(source));
+	assert_int_equal(live_streams(), 0);
+}
+
 static void the_device_changes_while_audio_plays(void **state)
 {
 	UNUSED_PARAMETER(state);
@@ -851,6 +1044,15 @@ int main(void)
 						close_source),
 		cmocka_unit_test_setup_teardown(a_hung_lookup_blocks_no_other_monitor, open_source, close_source),
 		cmocka_unit_test_setup_teardown(a_monitor_reset_during_its_lookup_stays, open_source, close_source),
+		cmocka_unit_test_setup_teardown(a_monitor_stopped_while_it_starts_is_silent, open_source, close_source),
+		cmocka_unit_test_setup_teardown(a_monitor_stopped_while_it_starts_does_not_outlive_its_source,
+						open_source, close_source),
+		cmocka_unit_test_setup_teardown(a_monitor_stopped_and_started_while_it_starts_is_one, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(a_stop_from_inside_the_start_is_kept, open_source, close_source),
+		cmocka_unit_test_setup_teardown(a_source_released_while_its_monitor_starts_ends_it, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(two_threads_that_toggle_leave_no_monitor, open_source, close_source),
 		cmocka_unit_test_setup_teardown(the_device_changes_while_audio_plays, open_source, close_source),
 	};
 	int result = cmocka_run_group_tests(tests, NULL, NULL);
