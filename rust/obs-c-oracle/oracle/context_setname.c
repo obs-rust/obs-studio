@@ -29,7 +29,11 @@
  * A step that would break the C's contract (a table rename of a context not
  * in the table, or one that leaves a NULL name to hash; putting a context
  * in twice or with a NULL name; taking out one that is not in) is skipped
- * and marked, the same way for both runs. */
+ * and marked, the same way for both runs.
+ *
+ * Without a fixture on this thread the recorders do the plain work and record
+ * nothing: the rename in a canvas's list (canvas_rename_source.c) gets here,
+ * too. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include "source_registry.h"
@@ -204,11 +208,15 @@ static int cs_mutex_event(pthread_mutex_t *mutex, char what, int delta)
 
 static int cs_lock(pthread_mutex_t *mutex)
 {
+	if (!cs_current)
+		return pthread_mutex_lock(mutex);
 	return cs_mutex_event(mutex, 'L', 1);
 }
 
 static int cs_unlock(pthread_mutex_t *mutex)
 {
+	if (!cs_current)
+		return pthread_mutex_unlock(mutex);
 	return cs_mutex_event(mutex, 'U', -1);
 }
 
@@ -216,6 +224,8 @@ static int cs_unlock(pthread_mutex_t *mutex)
 static char *cs_dup_name(const char *name, bool private)
 {
 	struct cs_fixture *f = cs_current;
+	if (!f)
+		return name && *name ? bstrdup(name) : NULL;
 	cs_check_locked(false);
 	cs_event('D');
 	cs_text(name);
@@ -276,6 +286,8 @@ static void cs_blog(int level, const char *format, ...)
 {
 	char message[256];
 	va_list args;
+	if (!cs_current)
+		return;
 	va_start(args, format);
 	vsnprintf(message, sizeof(message), format, args);
 	va_end(args);

@@ -3,7 +3,7 @@
 //! every name or cache change under the context's rename-cache mutex.
 
 use obs_core::context_setname::{
-    Names, RenameHost, Renamed, setname, setname_ht, setname_in_locked_table,
+    Duplicate, Names, RenameHost, Renamed, setname, setname_ht, setname_in_locked_table,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,8 +150,8 @@ impl RenameHost for Host {
     }
     fn warn_duplicate(&mut self, name: &'static str, new_name: usize) {
         assert!(
-            self.held.iter().any(|m| matches!(m, Mutex::Table(_))),
-            "warned outside the table mutex"
+            self.held.is_empty(),
+            "the log handler runs with a lock held"
         );
         self.calls
             .push(Call::Warn(name, self.allocated[new_name].clone()));
@@ -276,8 +276,9 @@ fn setname_in_a_locked_table_takes_only_the_rename_mutex() {
     let mut host = Host::new(1, &[Some("a")]).listed(0, 0);
     host.lock(T0);
     host.calls.clear();
-    let names = setname_in_locked_table(&mut host, 0, Some("b"), 0);
+    let (names, duplicate) = setname_in_locked_table(&mut host, 0, Some("b"), 0);
     assert_eq!(host.handed_out(names), (Some("a"), Some("b")));
+    assert_eq!(duplicate, None);
     assert!(!host.calls.contains(&Call::Lock(T0)));
     assert_eq!(host.calls.first(), Some(&Call::Lock(R0)));
     assert_eq!(host.calls.last(), Some(&Call::Unlock(R0)));
@@ -286,8 +287,23 @@ fn setname_in_a_locked_table_takes_only_the_rename_mutex() {
     assert_eq!(host.held, [T0]);
 }
 
+/// The caller has the lock, so the caller warns.
 #[test]
-fn setname_ht_of_a_taken_name_warns_and_renames() {
+fn setname_in_a_locked_table_hands_the_warning_out() {
+    let mut host = Host::new(1, &[Some("a"), Some("b")])
+        .listed(0, 0)
+        .listed(1, 0);
+    host.lock(T0);
+    let (names, duplicate) = setname_in_locked_table(&mut host, 1, Some("a"), 0);
+    let Duplicate { requested, unique } = duplicate.unwrap();
+    assert_eq!((requested, host.allocated[unique].as_str()), ("a", "a 2"));
+    assert_eq!(host.handed_out(names), (Some("b"), Some("a 2")));
+    assert!(!host.calls.iter().any(|c| matches!(c, Call::Warn(..))));
+    assert_eq!(host.held, [T0]);
+}
+
+#[test]
+fn setname_ht_of_a_taken_name_renames_and_warns_after_the_unlock() {
     let mut host = Host::new(1, &[Some("a"), Some("b")])
         .listed(0, 0)
         .listed(1, 0);
@@ -303,11 +319,11 @@ fn setname_ht_of_a_taken_name_warns_and_renames() {
             Call::Delete(0, 1),
             Call::Cache(1),
             Call::Deduplicate(0, "a"),
-            Call::Warn("a", "a 2".to_owned()),
             Call::Assign(1, "a 2".to_owned()),
             Call::Add(0, 1),
             Call::Unlock(Mutex::Rename(1)),
             Call::Unlock(T0),
+            Call::Warn("a", "a 2".to_owned()),
         ]
     );
     assert_eq!(host.find(0, "a"), Some(0));

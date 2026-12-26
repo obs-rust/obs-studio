@@ -8,9 +8,9 @@
 //! the signal array, the mutex, the view kind, the control, the mix creation
 //! and push, the table inserts and removals, the signals with both routes,
 //! the two log lines, the source walk with each scene check and release, the
-//! clear, the mutex hand-off, the frees, the video reset and every saved or
-//! loaded key), the final canvas fields at its free, and the tables and
-//! strong references the destroy walk left.
+//! frees, the video reset and every saved or loaded key), the final canvas
+//! fields and that no source is listed at its free, and the tables, the strong
+//! references and the wait mutexes the destroy walk left.
 //!
 //! Excluded: a NULL canvas or NULL video info where the C dereferences it
 //! (outside the valid domain); those cases stay in Tier 2.
@@ -25,9 +25,10 @@
 //! releases moved after the checks); the candidate's log is compared as
 //! recorded, so the probe excludes exactly that reordering and no more.
 //!
-//! A second one (#7744): the Rust walk holds the canvas's sources mutex and
-//! marks each source as unlisted when it is done with it. The C has neither
-//! step, so the fixture does not record them; Tier 1 checks their order.
+//! A second one (#7744, #7702): the Rust takes the sources out of the canvas's
+//! registry one by one under its mutex, and waits for the threads that take one
+//! out themselves. The C empties a hash table without a lock. The fixture records
+//! none of these steps; Tier 1 checks their order.
 //!
 //! Two more (#7763): the Rust destroy waits for the size reads that take no
 //! canvas reference, and one that begins on the graphics or audio thread while
@@ -43,6 +44,8 @@ use obs_core::ffi::canvas_lifecycle::{
     obs_canvas_create, obs_canvas_create_private, obs_canvas_destroy,
     obs_canvas_reset_video_internal, obs_create_main_canvas, obs_load_canvas, obs_save_canvas,
 };
+
+use super::source_registry_ops;
 
 const PROGRAM: u32 = 0b1110;
 const MAIN: u32 = 1;
@@ -143,6 +146,7 @@ fn main_canvas(case: &Case) -> bool {
 }
 
 fn destroy(case: &Case) -> bool {
+    source_registry_ops::install();
     // SAFETY: as in `public`.
     unsafe { oracle_cl_probe_destroy(obs_canvas_destroy as DestroyFn as usize, case) }
 }
@@ -314,6 +318,7 @@ fn load_matches_c() {
 /// The probes catch each planted break.
 #[test]
 fn mutants_are_caught() {
+    source_registry_ops::install();
     let create_case = Case {
         flags: PROGRAM,
         name: c"mutant".as_ptr(),

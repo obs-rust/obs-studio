@@ -1,9 +1,11 @@
 /* Tier 3 for obs_canvas_rename_source() (#6593): the original
  * (obs-canvas-rename-source.c.h, renamed oracle_*) and the production adapters
  * of obs-canvas-rename-source-fields.c.h over real struct obs_source and
- * struct obs_canvas layouts. The weak-canvas lookup, the canvas release, the
- * name-table rename and signal delivery are recording stand-ins, shared by
- * both sides, so every call and its payload are traced in order. */
+ * struct obs_canvas layouts. The weak-canvas lookup, the canvas release and
+ * signal delivery are recording stand-ins, shared by both sides, so every call
+ * and its payload are traced in order. The name-table rename is one for the
+ * original only: the Rust renames in the canvas's real list (#7702), where
+ * `other` has the taken name. */
 /* The MSVC UCRT headers define snprintf and friends inline in every object
  * that includes them, which lets a COFF link pull this member into an
  * unrelated test; keep them declarations only. */
@@ -20,13 +22,12 @@
 
 struct crs_fixture {
 	struct obs_source source;
+	struct obs_source other;
 	struct obs_canvas canvas;
 	struct obs_core core;
 	char trace[2048];
 	size_t trace_len;
 	char *taken;
-	/* The name before the rename, kept as rename_cache keeps it. */
-	char *replaced;
 	bool has_canvas;
 	unsigned mutate;
 	char source_signals;
@@ -49,33 +50,16 @@ void oracle_obs_canvas_rename_source(obs_source_t *source, const char *name);
 #define obs crs_obs
 #define obs_weak_canvas_get_canvas crs_get_canvas
 #define obs_source_get_canvas(source) crs_get_canvas((source)->canvas)
-/* The source is in the canvas's list; Tier 1 and test_canvas_lifetimes cover
- * one that has left it (#7742). */
-#define obs_canvas_lists_source(canvas, source) ((void)(source), (canvas) != NULL)
 #define obs_canvas_release crs_release
 #define obs_context_data_setname_ht crs_setname_ht
 #define signal_handler_signal crs_signal
 #define obs_canvas_rename_source oracle_obs_canvas_rename_source
 #include "canvas-rename-source.inc"
 #undef obs_canvas_rename_source
-/* The adapter calls back into Rust for the table; the bridge gets the same
- * recording stand-in there as the C (the real one is covered by the
- * context_setname tests). */
-#define obs_canvas_rename_source_set crs_adapter_set
 #include "canvas_rename_source_fields.inc"
-#undef obs_canvas_rename_source_set
-bool obs_canvas_rename_source_set(obs_source_t *source, const char *name, obs_canvas_t *canvas,
-				  struct obs_context_names *names, obs_canvas_rename_source_setname_t setname);
-bool obs_canvas_rename_source_set(obs_source_t *source, const char *name, obs_canvas_t *canvas,
-				  struct obs_context_names *names, obs_canvas_rename_source_setname_t setname)
-{
-	(void)setname;
-	return crs_adapter_set(source, name, canvas, names, crs_setname_ht);
-}
 #undef signal_handler_signal
 #undef obs_context_data_setname_ht
 #undef obs_canvas_release
-#undef obs_canvas_lists_source
 #undef obs_source_get_canvas
 #undef obs_weak_canvas_get_canvas
 #undef obs
@@ -125,10 +109,10 @@ static void crs_setname_ht(struct obs_context_data *context, const char *name, v
 	dstr_copy(&resolved, name);
 	if (name && f->taken && strcmp(name, f->taken) == 0)
 		dstr_cat(&resolved, " 2");
-	bfree(f->replaced);
-	f->replaced = context->name;
+	/* Kept until the context is freed, as the real setter does. */
+	names->prev_name = context->name;
+	da_push_back(context->rename_cache, &context->name);
 	context->name = resolved.array;
-	names->prev_name = f->replaced;
 	names->new_name = context->name;
 }
 
@@ -168,6 +152,9 @@ void *oracle_crs_new(const char *old_name, const char *taken, uint32_t flags, bo
 	f->canvas.context.signals = (void *)&f->canvas_signals;
 	f->canvas.flags = flags;
 	pthread_mutex_init(&f->canvas.sources_mutex, NULL);
+	pthread_mutex_init(&f->source.context.rename_cache_mutex, NULL);
+	pthread_mutex_init(&f->other.context.rename_cache_mutex, NULL);
+	f->other.context.name = bstrdup(taken);
 	f->core.signals = (void *)&f->core_signals;
 	f->taken = bstrdup(taken);
 	f->has_canvas = has_canvas;
@@ -190,6 +177,20 @@ void *oracle_crs_source(void *handle)
 	return &f->source;
 }
 
+void *oracle_crs_other(void *handle);
+void *oracle_crs_other(void *handle)
+{
+	struct crs_fixture *f = handle;
+	return &f->other;
+}
+
+void *oracle_crs_canvas(void *handle);
+void *oracle_crs_canvas(void *handle)
+{
+	struct crs_fixture *f = handle;
+	return &f->canvas;
+}
+
 /* The trace so far, then the source's name and the canvas flags. */
 const char *oracle_crs_trace(void *handle);
 const char *oracle_crs_trace(void *handle)
@@ -204,8 +205,13 @@ void oracle_crs_free(void *handle)
 {
 	struct crs_fixture *f = handle;
 	bfree(f->source.context.name);
-	bfree(f->replaced);
+	for (size_t i = 0; i < f->source.context.rename_cache.num; i++)
+		bfree(f->source.context.rename_cache.array[i]);
+	da_free(f->source.context.rename_cache);
+	bfree(f->other.context.name);
 	bfree(f->taken);
+	pthread_mutex_destroy(&f->other.context.rename_cache_mutex);
+	pthread_mutex_destroy(&f->source.context.rename_cache_mutex);
 	pthread_mutex_destroy(&f->canvas.sources_mutex);
 	bfree(f);
 	crs_current = NULL;

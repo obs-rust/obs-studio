@@ -7,7 +7,8 @@
  * - No code of another module runs with the list locked when a name is already
  *   taken: the warning, which goes to the log handler, comes after the unlock.
  * - A scene, or the canvas itself, whose last reference a callback of the walk
- *   gives up is destroyed after the unlock.
+ *   gives up is destroyed after the unlock, so it cannot deadlock with a thread
+ *   that has the core's sources locked.
  * - Sources and their canvas can be destroyed at the same time.
  *
  * The C has the bugs of the last three groups (they are fixed in the Rust code
@@ -30,6 +31,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <obs.h>
 #include <util/base.h>
@@ -442,6 +444,77 @@ static void a_scene_given_up_in_the_walk_is_destroyed_unlocked(void **state)
 	walk_free(&walk);
 }
 
+/* The two locks in both orders: another thread has the core's sources locked and
+ * asks for the canvas's list, while the walk, whose callback gave a scene up,
+ * destroys it. That takes the scene out of the core's sources first, before any
+ * signal, so the other thread starts in the callback. Without the fix the walk
+ * has the list locked for the destroy, and both wait forever. */
+struct opposite {
+	struct walk walk; /* first: the callback gets its address */
+	os_event_t *core_locked;
+	os_event_t *walked;
+	pthread_t core_thread;
+	bool started;
+};
+
+static bool ask_for_the_list(void *param, obs_source_t *source)
+{
+	struct opposite *opposite = param;
+	(void)source;
+	os_event_signal(opposite->core_locked);
+	obs_source_release(obs_canvas_get_source_by_name(opposite->walk.canvas, "b"));
+	return false;
+}
+
+static void *walk_the_core(void *param)
+{
+	obs_enum_all_sources(ask_for_the_list, param);
+	return NULL;
+}
+
+static void give_up_scene_beside_the_core_walk(struct walk *walk, obs_source_t *source)
+{
+	struct opposite *opposite = (struct opposite *)walk;
+	opposite->started = pthread_create(&opposite->core_thread, NULL, walk_the_core, opposite) == 0;
+	if (opposite->started)
+		os_event_wait(opposite->core_locked);
+	give_up_scene(walk, source);
+}
+
+static void *walk_the_canvas(void *param)
+{
+	struct opposite *opposite = param;
+	scenes_of(&opposite->walk);
+	os_event_signal(opposite->walked);
+	return NULL;
+}
+
+static void a_scene_given_up_in_the_walk_does_not_deadlock(void **state)
+{
+	(void)state;
+	require_fixed_libobs();
+	/* Static: the threads still use it when they hang. */
+	static struct opposite opposite;
+	walk_init(&opposite.walk, DEVICE);
+	assert_int_equal(os_event_init(&opposite.core_locked, OS_EVENT_TYPE_MANUAL), 0);
+	assert_int_equal(os_event_init(&opposite.walked, OS_EVENT_TYPE_MANUAL), 0);
+	opposite.walk.on_first = give_up_scene_beside_the_core_walk;
+	pthread_t thread;
+	assert_int_equal(pthread_create(&thread, NULL, walk_the_canvas, &opposite), 0);
+	if (os_event_timedwait(opposite.walked, LIMIT_MS) != 0) {
+		/* obs_shutdown() would wait for the same locks. */
+		fprintf(stderr, "[  FAILED  ] deadlock between the canvas's list and the core's sources\n");
+		fflush(NULL);
+		_exit(1);
+	}
+	assert_int_equal(pthread_join(thread, NULL), 0);
+	assert_true(opposite.started);
+	assert_int_equal(pthread_join(opposite.core_thread, NULL), 0);
+	os_event_destroy(opposite.core_locked);
+	os_event_destroy(opposite.walked);
+	walk_free(&opposite.walk);
+}
+
 static void on_canvas_destroy(void *param, calldata_t *cd)
 {
 	(void)cd;
@@ -615,6 +688,8 @@ int main(void)
 		cmocka_unit_test(a_remove_handler_gives_up_the_canvas),
 		cmocka_unit_test(a_destroy_handler_gives_up_the_scenes),
 		cmocka_unit_test(scenes_and_their_canvas_go_together),
+		/* Without the fix this one ends the program. */
+		cmocka_unit_test(a_scene_given_up_in_the_walk_does_not_deadlock),
 		/* Last: without the fix these use the canvas after it is freed. */
 		cmocka_unit_test(a_rename_outlives_the_canvas_references),
 		cmocka_unit_test(an_insert_outlives_the_canvas_references),

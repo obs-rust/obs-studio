@@ -6,13 +6,17 @@
 //! context that is found by name (public sources, named canvases, a
 //! canvas's own sources) is renamed in its table: under the table's mutex,
 //! then the rename-cache mutex, it is taken out of the table, renamed, and
-//! put back; a requested name already in the table is warned about and
-//! replaced by a unique one. A NULL requested name is never deduplicated: it
+//! put back; a requested name already in the table is replaced by a unique one,
+//! and warned about. A NULL requested name is never deduplicated: it
 //! takes the next unnamed name, as an empty one does.
 //!
 //! A rename hands out the old and the new name, both read under the
 //! rename-cache mutex: the context's name read before or after the rename can
 //! be another thread's (#7748).
+//!
+//! Intentional difference: the C warns with both mutexes held. The log handler
+//! is code of another module, which may ask for the same table on another thread
+//! and wait for it, so here the warning comes after the unlock (#7702).
 //!
 //! The table stays C-owned, as do the allocator, the unnamed and unique-name
 //! rules and the log: [`RenameHost`] wraps the uthash operations, the mutex
@@ -64,6 +68,19 @@ pub struct Names<N> {
     pub new: Option<N>,
 }
 
+/// A requested name that was taken, and the one the context got instead. A later
+/// rename keeps that one until the context is freed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use = "warn about it after the unlock"]
+pub struct Duplicate<R, N> {
+    pub requested: R,
+    pub unique: N,
+}
+
+/// The warning a rename in a locked table leaves to its caller, if any.
+pub type RenameWarning<H> =
+    Option<Duplicate<<H as RenameHost>::Requested, <H as RenameHost>::Name>>;
+
 /// `obs_context_data_setname`: under the rename-cache mutex, keep the old
 /// name in the rename cache and take a copy of `name`.
 pub fn setname<H: RenameHost>(
@@ -108,8 +125,11 @@ pub fn setname_ht<H: RenameHost>(
     };
 
     host.lock(table_mutex);
-    let names = setname_in_locked_table(host, context, name, table);
+    let (names, duplicate) = setname_in_locked_table(host, context, name, table);
     host.unlock(table_mutex);
+    if let Some(Duplicate { requested, unique }) = duplicate {
+        host.warn_duplicate(requested, unique);
+    }
     Renamed::Renamed(names)
 }
 
@@ -120,7 +140,7 @@ pub fn setname_in_locked_table<H: RenameHost>(
     context: H::Context,
     name: Option<H::Requested>,
     table: H::Table,
-) -> Names<H::Name> {
+) -> (Names<H::Name>, RenameWarning<H>) {
     let rename_mutex = host.rename_mutex(context);
     host.lock(rename_mutex);
 
@@ -132,11 +152,12 @@ pub fn setname_in_locked_table<H: RenameHost>(
 
     // A NULL name takes the unnamed name, as an empty one does, without
     // asking whether it is taken.
-    match name.and_then(|name| host.deduplicate(table, name).map(|new| (name, new))) {
-        Some((name, new_name)) => {
-            host.warn_duplicate(name, new_name);
-            host.assign(context, new_name);
-        }
+    let duplicate = name.and_then(|requested| {
+        host.deduplicate(table, requested)
+            .map(|unique| Duplicate { requested, unique })
+    });
+    match duplicate {
+        Some(Duplicate { unique, .. }) => host.assign(context, unique),
         None => host.assign_dup(context, name),
     }
 
@@ -144,5 +165,5 @@ pub fn setname_in_locked_table<H: RenameHost>(
     let new = host.name(context);
 
     host.unlock(rename_mutex);
-    Names { previous, new }
+    (Names { previous, new }, duplicate)
 }

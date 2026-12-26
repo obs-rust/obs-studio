@@ -17,8 +17,12 @@
 //!
 //! Excluded: an uninitialized core, a dead canvas or listed entry, a NULL
 //! callback and a table change from another thread, outside the original's
-//! contract. The core's sources are in the registry for the shims (#7702).
-//! One intentional difference, not probed: `obs_enum_sources()` goes on after
+//! contract. The core's sources and those of a canvas are in registries for the
+//! shims (#7702). Two intentional differences of `obs_canvas_enum_scenes()`, which
+//! the oracle's `es_release_after_unlock()` puts into the original's trace and
+//! nothing else: the walk holds a reference on the canvas, and it gives the
+//! references of the sources back after the unlock.
+//! One more, not probed: `obs_enum_sources()` goes on after
 //! a callback that destroyed the source, where the original reads the next
 //! link from the freed source (`source_walk.rs`, and Tier 2
 //! `test_source_registry_threads`). Mutants show the probe catches each broken

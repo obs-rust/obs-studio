@@ -3,7 +3,8 @@
  * obs-canvas-save-load.c.h) and the Rust shim on one recording fixture.
  *
  * The fixture owns one real-layout canvas per run (allocated by the alloc
- * adapter), the source list with up to CL_SOURCES entries and their scene
+ * adapter), the source list with up to CL_SOURCES entries (for a candidate in
+ * the canvas's registry, source_registry.h) and their scene
  * flags, strong references and wait mutexes, the core's mix sentinel and
  * mutex addresses, the tables' presence, and the saved data's values. Every
  * adapter of obs-canvas-lifecycle-fields.c.h is defined here against that
@@ -24,6 +25,7 @@
 #include <string.h>
 
 #include "libobs/build/libobs.pch.h"
+#include "source_registry.h"
 
 #define CL_LOG 8192
 #define CL_SOURCES 4
@@ -55,6 +57,8 @@ struct cl_fixture {
 	struct obs_source sources[CL_SOURCES];
 	struct obs_core_video_mix mix;
 	struct cl_case c;
+	/* The canvas's sources are in its registry, with real mutexes. */
+	bool registry;
 	bool uuid_table;
 	bool name_table;
 	int refs[CL_SOURCES];
@@ -150,14 +154,6 @@ void obs_canvas_lifecycle_signal_create(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_log_created(obs_canvas_t *canvas, bool private);
 void obs_canvas_lifecycle_signal_destroy(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_clear_mix(obs_canvas_t *canvas);
-void obs_canvas_lifecycle_lock_sources(obs_canvas_t *canvas);
-void obs_canvas_lifecycle_unlock_sources(obs_canvas_t *canvas);
-void obs_canvas_lifecycle_source_unlisted(void *source);
-void *obs_canvas_lifecycle_source_head(obs_canvas_t *canvas);
-void obs_canvas_lifecycle_hash_clear_sources(obs_canvas_t *canvas);
-void *obs_canvas_lifecycle_source_next(void *source);
-bool obs_canvas_lifecycle_source_waits_on_canvas(void *source, const obs_canvas_t *canvas);
-void obs_canvas_lifecycle_source_wait_on_global(void *source);
 bool obs_canvas_lifecycle_source_is_scene(void *source);
 void obs_canvas_lifecycle_source_release(void *source);
 void obs_canvas_lifecycle_remove_uuid(obs_canvas_t *canvas);
@@ -206,8 +202,15 @@ void obs_canvas_lifecycle_free(void *canvas)
 		cl_put_u(c->context.private ? 1 : 0);
 		cl_put(",mix=");
 		cl_put_u(c->mix ? 1 : 0);
+		cl_put(",listed=");
+		cl_put_u(c->sources || c->sources_registry ? 1 : 0);
 	}
 	cl_put(");");
+	if (f->registry) {
+		pthread_mutex_destroy(&c->sources_mutex);
+		for (int i = 0; i < CL_SOURCES; i++)
+			pthread_mutex_destroy(&f->sources[i].context.rename_cache_mutex);
+	}
 	bfree(c->context.name);
 	free(c);
 	f->canvas = NULL;
@@ -390,55 +393,6 @@ void obs_canvas_lifecycle_clear_mix(obs_canvas_t *canvas)
 	cl_put_u(canvas->mix ? 1 : 0);
 	cl_put(");");
 	canvas->mix = NULL;
-}
-
-/* The Rust walks the list under the canvas's mutex and marks each source it
- * took out (#7744); the C has neither, so they are not recorded. Tier 1 checks
- * where they are. */
-void obs_canvas_lifecycle_lock_sources(obs_canvas_t *canvas)
-{
-	(void)canvas;
-}
-
-void obs_canvas_lifecycle_unlock_sources(obs_canvas_t *canvas)
-{
-	(void)canvas;
-}
-
-void obs_canvas_lifecycle_source_unlisted(void *source)
-{
-	(void)source;
-}
-
-void *obs_canvas_lifecycle_source_head(obs_canvas_t *canvas)
-{
-	return canvas->sources;
-}
-
-static void cl_hash_clear(void)
-{
-	cl_put("H;");
-}
-
-void obs_canvas_lifecycle_hash_clear_sources(obs_canvas_t *canvas)
-{
-	cl_hash_clear();
-	canvas->sources = NULL;
-}
-
-void *obs_canvas_lifecycle_source_next(void *source)
-{
-	return ((obs_source_t *)source)->context.hh.next;
-}
-
-bool obs_canvas_lifecycle_source_waits_on_canvas(void *source, const obs_canvas_t *canvas)
-{
-	return ((obs_source_t *)source)->context.mutex == &canvas->sources_mutex;
-}
-
-void obs_canvas_lifecycle_source_wait_on_global(void *source)
-{
-	((obs_source_t *)source)->context.mutex = &cl_f()->core.data.sources_mutex;
 }
 
 bool obs_canvas_lifecycle_source_is_scene(void *source)
@@ -645,7 +599,7 @@ const char *obs_canvas_lifecycle_main_uuid(void)
 #define pthread_mutex_lock(m) ((void)(m))
 #define pthread_mutex_unlock(m) ((void)(m))
 #define da_push_back(a, v) ((void)(a), (void)(v), cl_push())
-#define HASH_CLEAR(hh, head) ((head) = NULL, cl_hash_clear())
+#define HASH_CLEAR(hh, head) ((head) = NULL)
 #define obs (&cl_f()->core)
 #define bzalloc(size) ((void)(size), obs_canvas_lifecycle_alloc())
 #define bfree(pointer) obs_canvas_lifecycle_free(pointer)
@@ -751,6 +705,8 @@ obs_canvas_t *oracle_obs_load_canvas(obs_data_t *data);
 
 /* --- arming, running and comparing --- */
 
+static const char *const cl_source_names[CL_SOURCES] = {"s0", "s1", "s2", "s3"};
+
 static void cl_arm(const struct cl_case *c)
 {
 	struct cl_fixture *f = malloc(sizeof(*f));
@@ -760,6 +716,7 @@ static void cl_arm(const struct cl_case *c)
 	uint32_t count = c->sources > CL_SOURCES ? CL_SOURCES : c->sources;
 	for (uint32_t i = 0; i < CL_SOURCES; i++) {
 		f->refs[i] = 1;
+		f->sources[i].context.name = (char *)(uintptr_t)cl_source_names[i];
 		f->sources[i].context.hh.next = i + 1 < count ? &f->sources[i + 1] : NULL;
 	}
 }
@@ -805,6 +762,9 @@ static void cl_observe(void)
 		cl_put_u((unsigned long long)i);
 		cl_put("=");
 		cl_put_u((unsigned long long)f->refs[i]);
+		/* No source may still wait on the mutex of a freed canvas. */
+		if (f->sources[i].context.mutex == &f->core.data.sources_mutex)
+			cl_put("g");
 	}
 }
 
@@ -953,11 +913,33 @@ static void cl_run_main(const struct cl_case *c, uintptr_t candidate)
 	(void)fn();
 }
 
+/* The canvas's sources as the Rust has them (#7702): in its registry, and never
+ * waiting on its mutex. */
+static void cl_use_registry(void)
+{
+	struct cl_fixture *f = cl_f();
+	f->registry = true;
+	pthread_mutex_init_recursive(&f->canvas->sources_mutex);
+	for (int i = 0; i < CL_SOURCES; i++)
+		pthread_mutex_init(&f->sources[i].context.rename_cache_mutex, NULL);
+	oracle_canvas_sources_sync(f->canvas);
+	f->canvas->sources = NULL;
+	for (int i = 0; i < CL_SOURCES; i++) {
+		if (f->sources[i].context.mutex)
+			f->sources[i].context.mutex = &f->core.data.sources_mutex;
+	}
+}
+
+void oracle_cl_mutant_destroy_release_in_walk(obs_canvas_t *canvas);
+
 static void cl_run_destroy(const struct cl_case *c, uintptr_t candidate)
 {
 	cl_destroy_fn fn = (cl_destroy_fn)candidate;
 	(void)c;
 	cl_seed_canvas();
+	/* The C destroy, also as a mutant, has the uthash table. */
+	if (fn != oracle_obs_canvas_destroy && fn != oracle_cl_mutant_destroy_release_in_walk)
+		cl_use_registry();
 	fn(cl_f()->canvas);
 }
 
@@ -1064,14 +1046,7 @@ void oracle_cl_mutant_destroy_no_scene_release(obs_canvas_t *canvas)
 {
 	obs_canvas_lifecycle_signal_destroy(canvas);
 	obs_canvas_lifecycle_clear_mix(canvas);
-	void *source = obs_canvas_lifecycle_source_head(canvas);
-	obs_canvas_lifecycle_hash_clear_sources(canvas);
-	while (source) {
-		void *next = obs_canvas_lifecycle_source_next(source);
-		if (obs_canvas_lifecycle_source_waits_on_canvas(source, canvas))
-			obs_canvas_lifecycle_source_wait_on_global(source);
-		source = next;
-	}
+	oracle_canvas_sources_end(canvas);
 	obs_canvas_lifecycle_remove_uuid(canvas);
 	if (obs_canvas_rules_public(obs_canvas_lifecycle_is_private(canvas)))
 		obs_canvas_lifecycle_remove_name(canvas);
@@ -1084,7 +1059,6 @@ void oracle_cl_mutant_destroy_no_scene_release(obs_canvas_t *canvas)
 
 /* The C destroy itself, as a candidate: it releases each scene inside the walk,
  * the order #6439 removed, so the destroy probe must reject it. */
-void oracle_cl_mutant_destroy_release_in_walk(obs_canvas_t *canvas);
 void oracle_cl_mutant_destroy_release_in_walk(obs_canvas_t *canvas)
 {
 	oracle_obs_canvas_destroy(canvas);

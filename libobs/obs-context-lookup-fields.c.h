@@ -4,8 +4,8 @@
  * and name tables, the mutex that guards each one, the reference helpers and
  * the per-context fields stay in C so Rust mirrors no private struct layout.
  * kind: 0 all sources, 1 obs->data.canvases (UUID), 2 the public sources,
- * 3 obs->data.main_canvas->sources (name), 4 obs->data.named_canvases (name),
- * 5 canvas->sources (name, the caller's canvas). 0 and 2 are registries of
+ * 3 the main canvas's sources (name), 4 obs->data.named_canvases (name), 5 the
+ * sources of the caller's canvas (name). The sources are in registries of
  * obs-core (#7702): only their mutex and references are here. */
 static pthread_mutex_t *obs_context_lookup_mutex(uint32_t kind, obs_canvas_t *canvas)
 {
@@ -48,17 +48,17 @@ struct obs_context_data *obs_context_lookup_find_uuid(uint32_t kind, const char 
 	return context;
 }
 
-struct obs_context_data *obs_context_lookup_first(uint32_t kind, obs_canvas_t *canvas);
-struct obs_context_data *obs_context_lookup_first(uint32_t kind, obs_canvas_t *canvas)
+struct obs_context_data *obs_context_lookup_first(uint32_t kind);
+struct obs_context_data *obs_context_lookup_first(uint32_t kind)
 {
-	switch (kind) {
-	case 3:
-		return (struct obs_context_data *)obs->data.main_canvas->sources;
-	case 4:
-		return (struct obs_context_data *)obs->data.named_canvases;
-	default:
-		return (struct obs_context_data *)canvas->sources;
-	}
+	UNUSED_PARAMETER(kind);
+	return (struct obs_context_data *)obs->data.named_canvases;
+}
+
+obs_canvas_t *obs_context_lookup_main_canvas(void);
+obs_canvas_t *obs_context_lookup_main_canvas(void)
+{
+	return obs->data.main_canvas;
 }
 
 bool obs_context_lookup_has_hash_table(const struct obs_context_data *first);

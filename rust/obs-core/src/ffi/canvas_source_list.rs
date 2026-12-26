@@ -1,17 +1,21 @@
 //! Thin bridge for `obs_canvas_insert_source` and `obs_canvas_remove_source`
-//! (#6604): C owns the source and canvas layouts, the references, the canvas
-//! name table, the signals and the scene enumerations, reached through the
-//! private adapters of `obs-canvas-source-list-fields.c.h`; Rust orders them.
-use core::ffi::{c_char, c_uint, c_void};
+//! (#6604): C owns the source and canvas layouts, the references, the signals
+//! and the scene enumerations, reached through the private adapters of
+//! `obs-canvas-source-list-fields.c.h`; [`canvas_sources`] owns the list. Rust
+//! orders them.
+use core::ffi::{c_char, c_void};
+use core::ptr::NonNull;
 
-use crate::canvas_source_list::{self, Host, Leave, Signal};
+use crate::canvas_source_list::{self, Host, Signal};
+use crate::ffi::canvas_sources::{self, CanvasSources};
 
 unsafe extern "C" {
     fn obs_canvas_source_list_is_scene(source: *const c_void) -> bool;
     fn obs_canvas_source_list_get_ref(source: *mut c_void);
     fn obs_canvas_source_list_has_canvas(source: *const c_void) -> bool;
     fn obs_canvas_source_list_set_weak(source: *mut c_void, canvas: *mut c_void);
-    fn obs_canvas_source_list_insert_name(canvas: *mut c_void, source: *mut c_void);
+    fn obs_canvas_source_list_canvas_ref(canvas: *mut c_void) -> *mut c_void;
+    fn obs_canvas_source_list_is_private(source: *const c_void) -> bool;
     fn obs_canvas_source_list_signal(
         signal: *const c_char,
         canvas: *mut c_void,
@@ -20,13 +24,6 @@ unsafe extern "C" {
     fn obs_canvas_source_list_weak(source: *const c_void) -> *mut c_void;
     fn obs_canvas_source_list_canvas(weak: *mut c_void) -> *mut c_void;
     fn obs_canvas_source_list_release_weak(weak: *mut c_void);
-    fn obs_canvas_source_list_remove_name(canvas: *mut c_void, source: *mut c_void) -> bool;
-    fn obs_canvas_source_list_leave_dying(source: *mut c_void, weak: *mut c_void) -> c_uint;
-    fn obs_canvas_source_list_uses_canvas_mutex(
-        source: *const c_void,
-        canvas: *const c_void,
-    ) -> bool;
-    fn obs_canvas_source_list_restore_mutex(source: *mut c_void);
     fn obs_canvas_source_list_release_source(source: *mut c_void);
     fn obs_canvas_source_list_is_group(source: *const c_void) -> bool;
     fn obs_canvas_source_list_enum_scenes(
@@ -46,12 +43,12 @@ unsafe extern "C" {
     fn obs_canvas_source_list_clear(source: *mut c_void, weak: *mut c_void);
 }
 
-/// `enum obs_canvas_source_list_leave`.
-const LEAVE_BUSY: c_uint = 1;
-const LEAVE_DONE: c_uint = 2;
-const LEAVE_DONE_HELD: c_uint = 3;
-
 struct Libobs;
+
+/// A handle of the C ABI, which its caller must not pass as NULL.
+fn object(object: *mut c_void) -> NonNull<c_void> {
+    NonNull::new(object).expect("a NULL canvas or source")
+}
 
 impl Host for Libobs {
     type Canvas = *mut c_void;
@@ -81,9 +78,20 @@ impl Host for Libobs {
         // SAFETY: the caller keeps the source and the canvas live.
         unsafe { obs_canvas_source_list_set_weak(source, canvas) }
     }
-    fn insert_name(&mut self, canvas: *mut c_void, source: *mut c_void) {
-        // SAFETY: as obs_context_data_insert_name on live objects.
-        unsafe { obs_canvas_source_list_insert_name(canvas, source) }
+    fn hold_canvas(&mut self, canvas: *mut c_void) -> Option<*mut c_void> {
+        // SAFETY: the caller keeps the canvas live until now.
+        let canvas = unsafe { obs_canvas_source_list_canvas_ref(canvas) };
+        (!canvas.is_null()).then_some(canvas)
+    }
+    fn list(&mut self, canvas: *mut c_void, source: *mut c_void) {
+        // SAFETY: both are live. The source has left its previous canvas's list.
+        let duplicate = unsafe {
+            let list = CanvasSources::lock(object(canvas));
+            list.insert(object(source))
+        };
+        if let Some(duplicate) = duplicate {
+            duplicate.log();
+        }
     }
     fn signal(&mut self, signal: Signal, canvas: *mut c_void, source: *mut c_void) {
         let name = match signal {
@@ -107,31 +115,24 @@ impl Host for Libobs {
         // SAFETY: drops the reference `weak()` took (NULL is accepted).
         unsafe { obs_canvas_source_list_release_weak(weak) }
     }
-    fn leave_dying(&mut self, source: *mut c_void, weak: *mut c_void) -> Leave {
-        // SAFETY: the source is live, and so is the weak control this call
-        // holds; the adapter checks under the source's link lock that the
-        // canvas behind it is not freed yet.
-        match unsafe { obs_canvas_source_list_leave_dying(source, weak) } {
-            LEAVE_BUSY => Leave::Busy,
-            LEAVE_DONE => Leave::Done { held: false },
-            LEAVE_DONE_HELD => Leave::Done { held: true },
-            _ => Leave::NotListed,
+    fn unlist(&mut self, canvas: *mut c_void, source: *mut c_void) -> bool {
+        // SAFETY: this call holds the canvas reference; the source is live.
+        unsafe {
+            CanvasSources::lock(object(canvas)).remove(object(source))
+                || obs_canvas_source_list_is_private(source)
         }
     }
-    fn wait(&mut self) {
-        std::thread::yield_now();
-    }
-    fn remove_name(&mut self, canvas: *mut c_void, source: *mut c_void) -> bool {
-        // SAFETY: this call holds the canvas reference; the source is live.
-        unsafe { obs_canvas_source_list_remove_name(canvas, source) }
-    }
-    fn uses_canvas_mutex(&self, source: *mut c_void, canvas: *mut c_void) -> bool {
-        // SAFETY: compares two field addresses of live objects.
-        unsafe { obs_canvas_source_list_uses_canvas_mutex(source, canvas) }
-    }
-    fn restore_mutex(&mut self, source: *mut c_void) {
-        // SAFETY: the source is live.
-        unsafe { obs_canvas_source_list_restore_mutex(source) }
+    fn leave_dying(&mut self, source: *mut c_void, weak: *mut c_void) -> bool {
+        // SAFETY: the source is live, and this call holds `weak`. The two reads
+        // are of a source and a canvas that are not freed, and call nothing.
+        unsafe {
+            canvas_sources::leave_dying(object(source), weak, |canvas| {
+                crate::canvas_rules::holds_scenes(super::canvas_flags_getter::obs_canvas_get_flags(
+                    canvas.as_ptr(),
+                )) && obs_canvas_source_list_is_scene(source)
+            })
+        }
+        .unwrap_or(false)
     }
     fn release_source(&mut self, source: *mut c_void) {
         // SAFETY: drops the reference the canvas held on the scene, or the

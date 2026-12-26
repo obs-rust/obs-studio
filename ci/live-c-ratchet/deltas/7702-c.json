@@ -1,0 +1,11 @@
+{
+  "reason": "the sources of each canvas move into a registry of obs-core: its two slots and the rule for source->listed_in in live C; the accessors of the hash table go",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": -93
+      }
+    }
+  }
+}

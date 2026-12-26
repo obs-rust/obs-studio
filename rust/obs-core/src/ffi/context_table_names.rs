@@ -44,11 +44,8 @@ unsafe extern "C" {
         table: *mut c_void,
         context: *const obs_context_data,
     ) -> *mut c_char;
-    fn obs_context_table_name_warn_duplicate(
-        context: *const obs_context_data,
-        new_name: *const c_char,
-    );
-    fn obs_context_table_name_replace(context: Context, new_name: *mut c_char);
+    fn obs_context_table_name_warn_duplicate(name: *mut c_char, new_name: *const c_char);
+    fn obs_context_table_name_replace(context: Context, new_name: *mut c_char) -> *mut c_char;
     fn obs_context_table_name_get(context: *const obs_context_data) -> *const c_char;
     fn obs_context_table_name_add(table: *mut c_void, context: Context);
     fn obs_context_table_name_listed(context: *const obs_context_data) -> bool;
@@ -94,11 +91,12 @@ impl NameHost for Live<'_> {
             None => unsafe { obs_context_table_name_deduplicate(table.as_ptr(), context.as_ptr()) },
         })
     }
-    fn warn_duplicate(&mut self, context: Self::Context, new_name: Self::Name) {
-        unsafe { obs_context_table_name_warn_duplicate(context.as_ptr(), new_name.as_ptr()) }
+    fn warn_duplicate(&mut self, duplicate: Names) {
+        Duplicate(duplicate).log();
     }
-    fn replace(&mut self, context: Self::Context, new_name: Self::Name) {
-        unsafe { obs_context_table_name_replace(context.as_ptr(), new_name.as_ptr()) }
+    fn replace(&mut self, context: Self::Context, new_name: Self::Name) -> Self::Name {
+        let old = unsafe { obs_context_table_name_replace(context.as_ptr(), new_name.as_ptr()) };
+        NonNull::new(old).expect("a name that is taken")
     }
     fn add(&mut self, table: Self::Table, context: Self::Context) {
         match &self.registry {
@@ -117,11 +115,51 @@ impl NameHost for Live<'_> {
         match &self.registry {
             Some(sources) => {
                 sources.remove(context.cast());
-                obs_context_name_hints_forget(sources.as_table());
+                forget_hints(sources);
             }
             None => unsafe { obs_context_table_name_delete(table.as_ptr(), context.as_ptr()) },
         }
     }
+}
+
+type Names = context_table_names::Duplicate<NonNull<c_char>>;
+
+/// A name that was taken in the list, still to be logged.
+#[must_use = "log it after the unlock"]
+pub struct Duplicate(Names);
+
+impl Duplicate {
+    /// The warning. It runs the log handler, so no lock may be held. The context
+    /// must still be alive: it owns the new name.
+    pub fn log(self) {
+        // SAFETY: the old name is this value's; the new one lives as long as the
+        // context, in its rename cache after another rename.
+        unsafe {
+            obs_context_table_name_warn_duplicate(self.0.taken.as_ptr(), self.0.unique.as_ptr());
+        }
+    }
+}
+
+/// Drop what is known about free names in `registry`: a name has left it.
+pub(super) fn forget_hints(registry: &Held) {
+    obs_context_name_hints_forget(registry.as_table());
+}
+
+/// Add `context` to a registry the caller has locked, under a free name when its
+/// own is taken.
+///
+/// # Safety
+/// `context` is alive and not in the registry, which is locked.
+pub(super) unsafe fn insert_in_registry(
+    registry: &Held,
+    context: NonNull<obs_context_data>,
+) -> Option<Duplicate> {
+    let table = NonNull::new(registry.as_table()).expect("the address of a slot");
+    let mut host = Live {
+        tables: PhantomData,
+        registry: Some(*registry),
+    };
+    context_table_names::insert_in_locked_table(&mut host, context, table).map(Duplicate)
 }
 
 /// `context->name`, or an empty one for NULL.

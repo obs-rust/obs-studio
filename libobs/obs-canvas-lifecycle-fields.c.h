@@ -2,8 +2,8 @@
 
 /* Private adapters for the Rust canvas lifecycle (obs-canvas-lifecycle.c.h,
  * obs-canvas-public-constructors.c.h and obs-canvas-save-load.c.h). The
- * canvas layout, its context, the view, the mix and its list, the source list
- * and its mutex, the tables, the signal arrays, the allocations and the log
+ * canvas layout, its context, the view, the mix and its list, the mutex of
+ * the source list, the tables, the signal arrays, the allocations and the log
  * stay in C; Rust decides when each is used, in the original's order. As in
  * the original, a NULL canvas is outside the valid domain. */
 
@@ -164,69 +164,6 @@ bool obs_canvas_lifecycle_queue_destroy(obs_canvas_t *canvas);
 bool obs_canvas_lifecycle_queue_destroy(obs_canvas_t *canvas)
 {
 	return os_task_queue_queue_task(obs->destruction_task_thread, (os_task_t)obs_canvas_destroy, canvas);
-}
-
-void obs_canvas_lifecycle_lock_sources(obs_canvas_t *canvas);
-void obs_canvas_lifecycle_lock_sources(obs_canvas_t *canvas)
-{
-	pthread_mutex_lock(&canvas->sources_mutex);
-}
-
-void obs_canvas_lifecycle_unlock_sources(obs_canvas_t *canvas);
-void obs_canvas_lifecycle_unlock_sources(obs_canvas_t *canvas)
-{
-	pthread_mutex_unlock(&canvas->sources_mutex);
-}
-
-void *obs_canvas_lifecycle_source_head(obs_canvas_t *canvas);
-void *obs_canvas_lifecycle_source_head(obs_canvas_t *canvas)
-{
-	return canvas->sources;
-}
-
-void obs_canvas_lifecycle_hash_clear_sources(obs_canvas_t *canvas);
-void obs_canvas_lifecycle_hash_clear_sources(obs_canvas_t *canvas)
-{
-	struct obs_context_data *head = (struct obs_context_data *)canvas->sources;
-
-	HASH_CLEAR(hh, *(struct obs_context_data **)&canvas->sources);
-	/* The table's names are gone and its head may be freed and reused:
-	 * drop that table's unique-name hints (#6515, #7778). A NULL head is
-	 * an empty table, which has no hints to drop. */
-	if (head) {
-		obs_context_name_hints_forget(head);
-	}
-}
-
-void *obs_canvas_lifecycle_source_next(void *source);
-void *obs_canvas_lifecycle_source_next(void *source)
-{
-	return ((obs_source_t *)source)->context.hh.next;
-}
-
-bool obs_canvas_lifecycle_source_waits_on_canvas(void *source, const obs_canvas_t *canvas);
-bool obs_canvas_lifecycle_source_waits_on_canvas(void *source, const obs_canvas_t *canvas)
-{
-	return ((obs_source_t *)source)->context.mutex == &canvas->sources_mutex;
-}
-
-void obs_canvas_lifecycle_source_wait_on_global(void *source);
-void obs_canvas_lifecycle_source_wait_on_global(void *source)
-{
-	((obs_source_t *)source)->context.mutex = &obs->data.sources_mutex;
-}
-
-/* The source is out of the canvas's list. A source being destroyed on another
- * thread stops looking for the canvas once it sees this
- * (obs_canvas_source_list_leave_dying(), #7744), and can then be freed. */
-void obs_canvas_lifecycle_source_unlisted(void *source);
-void obs_canvas_lifecycle_source_unlisted(void *source)
-{
-	pthread_mutex_t *link = obs_source_canvas_link_mutex(source);
-
-	pthread_mutex_lock(link);
-	((obs_source_t *)source)->context.hh.tbl = NULL;
-	pthread_mutex_unlock(link);
 }
 
 bool obs_canvas_lifecycle_source_is_scene(void *source);

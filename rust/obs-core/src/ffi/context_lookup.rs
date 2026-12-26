@@ -8,6 +8,7 @@
 //! ([`crate::context_lookup`]).
 use crate::context_lookup::UUID_STR_LENGTH;
 use crate::context_registry::Place;
+use crate::ffi::canvas_sources;
 use crate::ffi::context_registry::{self, Held};
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr::{self, NonNull};
@@ -29,7 +30,8 @@ unsafe extern "C" {
     fn obs_context_lookup_lock(kind: u32, canvas: *mut Context);
     fn obs_context_lookup_unlock(kind: u32, canvas: *mut Context);
     fn obs_context_lookup_find_uuid(kind: u32, uuid: *const c_char) -> *mut Context;
-    fn obs_context_lookup_first(kind: u32, canvas: *mut Context) -> *mut Context;
+    fn obs_context_lookup_first(kind: u32) -> *mut Context;
+    fn obs_context_lookup_main_canvas() -> *mut Context;
     fn obs_context_lookup_has_hash_table(first: *const Context) -> bool;
     fn obs_context_lookup_hash_find(first: *mut Context, name: *const c_char) -> *mut Context;
     fn obs_context_lookup_is_private(context: *const Context) -> bool;
@@ -56,7 +58,7 @@ impl Kind {
         }
     }
 
-    /// `canvas->sources` and its mutex.
+    /// The sources of `canvas` and their mutex.
     fn on(canvas: *mut Context) -> Self {
         Self {
             kind: CANVAS_SOURCES,
@@ -72,6 +74,18 @@ impl Kind {
         let kind = match self.kind {
             SOURCES => context_registry::Kind::Source,
             PUBLIC_SOURCES => context_registry::Kind::PublicSource,
+            MAIN_CANVAS_SOURCES | CANVAS_SOURCES => {
+                // SAFETY: by contract: the main canvas's mutex is locked, so
+                // there is one, or the caller's canvas is live.
+                return unsafe {
+                    let canvas = if self.kind == CANVAS_SOURCES {
+                        self.canvas
+                    } else {
+                        obs_context_lookup_main_canvas()
+                    };
+                    NonNull::new(canvas).map(|canvas| canvas_sources::held(canvas))
+                };
+            }
             _ => return None,
         };
         // SAFETY: the caller of the shim passes an initialized core.
@@ -142,7 +156,7 @@ impl crate::registry_by_name::NameRegistry for Kind {
         match unsafe { self.registry() } {
             Some(sources) => sources.at(Place::default()).map(|(_, first)| first),
             // SAFETY: as above.
-            None => NonNull::new(unsafe { obs_context_lookup_first(self.kind, self.canvas) }),
+            None => NonNull::new(unsafe { obs_context_lookup_first(self.kind) }),
         }
     }
 

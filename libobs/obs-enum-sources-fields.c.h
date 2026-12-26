@@ -2,9 +2,9 @@
 
 /* Private adapters for the Rust obs_enum_sources(), obs_enum_all_sources(),
  * obs_enum_canvases() and obs_canvas_enum_scenes() (#5495): the mutexes,
- * the canvases' table heads and links, the source reference calls and the
- * source fields they read. The core's sources are in a registry of obs-core
- * (#7702). Rust decides which reads and calls are made, and in which order. */
+ * the canvases' table heads and links, the reference calls and the source
+ * fields they read. The core's sources, and those of each canvas, are in
+ * registries of obs-core (#7702). Rust decides which reads and calls are made, and in which order. */
 
 extern const struct obs_source_info group_info;
 
@@ -57,7 +57,7 @@ bool obs_enum_sources_scene(const obs_source_t *source)
 	return source->info.type == OBS_SOURCE_TYPE_SCENE;
 }
 
-/* A canvas's own sources (name order). */
+/* The mutex of a canvas's own sources, and the references a walk holds. */
 void obs_enum_sources_canvas_lock(obs_canvas_t *canvas);
 void obs_enum_sources_canvas_lock(obs_canvas_t *canvas)
 {
@@ -70,16 +70,17 @@ void obs_enum_sources_canvas_unlock(obs_canvas_t *canvas)
 	pthread_mutex_unlock(&canvas->sources_mutex);
 }
 
-obs_source_t *obs_enum_sources_canvas_first(const obs_canvas_t *canvas);
-obs_source_t *obs_enum_sources_canvas_first(const obs_canvas_t *canvas)
+/* NULL for a canvas that is being destroyed. */
+obs_canvas_t *obs_enum_sources_canvas_get_ref(obs_canvas_t *canvas);
+obs_canvas_t *obs_enum_sources_canvas_get_ref(obs_canvas_t *canvas)
 {
-	return canvas->sources;
+	return obs_canvas_get_ref(canvas);
 }
 
-obs_source_t *obs_enum_sources_canvas_next(const obs_source_t *source);
-obs_source_t *obs_enum_sources_canvas_next(const obs_source_t *source)
+void obs_enum_sources_canvas_release(obs_canvas_t *canvas);
+void obs_enum_sources_canvas_release(obs_canvas_t *canvas)
 {
-	return (obs_source_t *)source->context.hh.next;
+	obs_canvas_release(canvas);
 }
 
 /* The core's named canvases (name order). */

@@ -1,7 +1,9 @@
 //! Tier 1: the context name pair (#6398) over a host that records every call
 //! and checks every table operation happens under the table's mutex.
 
-use obs_core::context_table_names::{NameHost, Removed, insert, remove};
+use obs_core::context_table_names::{
+    Duplicate, NameHost, Removed, insert, insert_in_locked_table, remove,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Call {
@@ -9,7 +11,7 @@ enum Call {
     Lock(usize),
     Unlock(usize),
     Deduplicate(usize, usize),
-    Warn(usize, String, String),
+    Warn(String, String),
     Replace(usize, String),
     Add(usize, usize),
     Listed(usize),
@@ -83,17 +85,22 @@ impl NameHost for Host {
         self.allocated.push(unique);
         Some(self.allocated.len() - 1)
     }
-    fn warn_duplicate(&mut self, context: usize, new_name: usize) {
+    fn warn_duplicate(&mut self, Duplicate { taken, unique }: Duplicate<usize>) {
+        assert!(
+            self.held.is_empty(),
+            "the log handler runs with a lock held"
+        );
         self.calls.push(Call::Warn(
-            context,
-            self.names[context].clone(),
-            self.allocated[new_name].clone(),
+            self.allocated[taken].clone(),
+            self.allocated[unique].clone(),
         ));
     }
-    fn replace(&mut self, context: usize, new_name: usize) {
+    fn replace(&mut self, context: usize, new_name: usize) -> usize {
         let name = self.allocated[new_name].clone();
         self.calls.push(Call::Replace(context, name.clone()));
-        self.names[context] = name;
+        let old = std::mem::replace(&mut self.names[context], name);
+        self.allocated.push(old);
+        self.allocated.len() - 1
     }
     fn add(&mut self, table: usize, context: usize) {
         self.assert_held(table);
@@ -155,7 +162,7 @@ fn insert_with_a_free_name_keeps_it() {
 }
 
 #[test]
-fn insert_of_a_taken_name_warns_and_renames_under_the_lock() {
+fn insert_of_a_taken_name_renames_and_warns_after_the_unlock() {
     let mut host = Host::new(1, &["a", "a"]);
     insert(&mut host, 0, 0, 0);
     host.calls.clear();
@@ -166,14 +173,28 @@ fn insert_of_a_taken_name_warns_and_renames_under_the_lock() {
             Call::SetMutex(1, 0),
             Call::Lock(0),
             Call::Deduplicate(0, 1),
-            Call::Warn(1, "a".to_owned(), "a 2".to_owned()),
             Call::Replace(1, "a 2".to_owned()),
             Call::Add(0, 1),
             Call::Unlock(0),
+            Call::Warn("a".to_owned(), "a 2".to_owned()),
         ]
     );
     assert_eq!(host.find(0, "a"), Some(0));
     assert_eq!(host.find(0, "a 2"), Some(1));
+}
+
+/// The caller has the lock, so the caller warns.
+#[test]
+fn insert_in_a_locked_table_hands_the_warning_out() {
+    let mut host = Host::new(1, &["a", "a"]);
+    host.lock(0);
+    assert_eq!(insert_in_locked_table(&mut host, 0, 0), None);
+    let Duplicate { taken, unique } = insert_in_locked_table(&mut host, 1, 0).unwrap();
+    assert_eq!(host.allocated[taken], "a");
+    assert_eq!(host.allocated[unique], "a 2");
+    assert_eq!(host.held, [0]);
+    assert_eq!(host.mutexes, [None, None]);
+    assert!(!host.calls.iter().any(|c| matches!(c, Call::Warn(..))));
 }
 
 #[test]

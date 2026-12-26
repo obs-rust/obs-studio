@@ -15,7 +15,8 @@ pub trait Host {
     /// Rename the source's context in the canvas name table: `None`, with
     /// nothing changed, when the source is not in it. Both names come from
     /// the rename itself: read before or after it, the source's name can be
-    /// another thread's (#7748).
+    /// another thread's (#7748). The source keeps its place in the canvas's
+    /// list; the C made it the newest (#7702).
     fn rename(&mut self, canvas: Self::Canvas) -> Option<Self::Names>;
     /// The payload: the source, its new name and the old name.
     fn data(&mut self, names: Self::Names) -> Self::Data;

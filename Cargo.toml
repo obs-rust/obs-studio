@@ -90,6 +90,11 @@ inherits = "release"
 lto = "off"
 codegen-units = 16
 
+# A canvas destroyed by a thread that has its list locked would wait for the
+# threads that need that lock: obs-core finds it in debug builds (#7702).
+[profile.tier2.package.obs-core]
+debug-assertions = true
+
 # obs-media-io's video_fourcc parity test checks every u32 against the C
 # oracle; optimized, it takes seconds instead of minutes in `cargo test`.
 [profile.dev.package.obs-media-io]

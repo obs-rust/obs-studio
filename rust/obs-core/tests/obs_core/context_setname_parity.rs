@@ -15,6 +15,10 @@
 //! is a registry for the Rust (#7702). The traces must match without the frees
 //! of the hash table's own blocks and the calls to the deduplication, which
 //! gets the registry and not a head.
+//!
+//! One intentional difference (#7702): the warning about a taken name comes after
+//! both unlocks, because it runs the log handler. [`warned_unlocked`] moves it in
+//! the original's trace and changes nothing else.
 
 use core::ffi::{c_char, c_void};
 
@@ -98,13 +102,33 @@ fn run(ops: &[Op], rust: bool, sources: bool) -> String {
     String::from_utf8(out).expect("ascii trace")
 }
 
+/// The original's trace with each warning after the unlock of the table that
+/// follows it ("XY": no lock is held).
+fn warned_unlocked(original: &str) -> String {
+    let mut out = String::new();
+    let mut rest = original;
+    while let Some(at) = rest.find('W') {
+        out += &rest[..at];
+        let (warning, after) = rest[at..].split_at(rest[at..].find(';').unwrap() + 1);
+        let unlock = ["U0", "U1"].iter().filter_map(|u| after.find(u)).min();
+        // The unlock, its mutex and the table's size.
+        let (unlock, after) = after.split_at(unlock.unwrap() + 3);
+        out += unlock;
+        out += "XY";
+        out += warning;
+        rest = after;
+    }
+    out + rest
+}
+
 fn assert_parity(ops: &[Op]) -> String {
     let c = run(ops, false, false);
     let rust = run(ops, true, false);
-    assert_eq!(rust, c, "ops {ops:?}");
+    assert_eq!(rust, warned_unlocked(&c), "ops {ops:?}");
     // The same on the core's own table of sources, which is a registry.
     let registry = run(ops, true, true);
-    assert_eq!(registry, run(ops, false, true), "sources, ops {ops:?}");
+    let sources = run(ops, false, true);
+    assert_eq!(registry, warned_unlocked(&sources), "sources, ops {ops:?}");
     // The fixture ends a trace with '!' for a mutex left held.
     assert!(!c.ends_with('!'), "a mutex left held: {c}");
     c

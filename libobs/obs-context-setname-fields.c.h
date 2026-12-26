@@ -77,6 +77,7 @@ char *obs_context_setname_deduplicate(void *ptable, const char *name)
 	return obs_context_runtime_deduplicate_name(*table, name);
 }
 
+/* Runs the log handler, so without a table's mutex. */
 void obs_context_setname_warn_duplicate(const char *name, const char *new_name);
 void obs_context_setname_warn_duplicate(const char *name, const char *new_name)
 {

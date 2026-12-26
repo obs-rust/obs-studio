@@ -18,6 +18,10 @@ struct oracle_source_registry_ops {
 	bool (*contains)(bool public_only, const struct obs_context_data *context);
 	struct obs_context_data *(*find)(bool public_only, const char *key);
 	struct obs_context_data *(*walk)(bool public_only, uint64_t *place);
+	/* The list of one canvas. */
+	void (*canvas_insert)(obs_canvas_t *canvas, obs_source_t *source);
+	void (*canvas_remove)(obs_canvas_t *canvas, obs_source_t *source);
+	obs_source_t *(*canvas_walk)(obs_canvas_t *canvas, uint64_t *place);
 };
 
 /* The calls, the same for every thread. */
@@ -33,3 +37,9 @@ size_t oracle_source_registry_count(bool public_only);
 /* obs_source_registry_walk() of the C reference, over the hash tables of the
  * core in use. */
 struct obs_context_data *oracle_source_registry_original_walk(bool public_only, uint64_t *place);
+
+/* The same for the list of one canvas, which needs no core in use: make its
+ * registry list what canvas->sources lists, and take every source out. The
+ * sources need a name of their own. */
+void oracle_canvas_sources_sync(obs_canvas_t *canvas);
+void oracle_canvas_sources_end(obs_canvas_t *canvas);

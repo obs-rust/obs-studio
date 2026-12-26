@@ -14,9 +14,12 @@
 //!   callback may unlink the current entry. A false answer stops it. The head
 //!   is read before the canvases' mutex is taken, as the original does.
 //! - [`canvas_enum_scenes`]: under the canvas's own sources mutex, the
-//!   canvas's sources in name-table order, each referenced for the call and
-//!   released after; only a listed entry of scene type is called back; a
-//!   false answer releases and stops.
+//!   canvas's sources in the order they joined it; only one of scene type is
+//!   called back; a false answer stops. Each gets a reference. Unlike the
+//!   original, the walk releases them after the unlock: a release can be the
+//!   last, which destroys the source, and that must not run with the mutex held
+//!   (#7702). A source the callback takes out before its turn is not visited,
+//!   and one that a callback renames keeps its place.
 //!
 //! The tables, their links, the mutexes, the reference counting and the
 //! source fields stay in C, behind the traits below; this module decides
@@ -122,19 +125,23 @@ pub fn enum_canvases<T: Table>(canvases: &mut T) {
 }
 
 /// `obs_canvas_enum_scenes()` over one canvas's sources. The scene type is
-/// asked of the listed entry, as the original does.
+/// asked of the listed entry, as the original does. The references go after the
+/// unlock.
 pub fn canvas_enum_scenes<S: Scenes>(scenes: &mut S) {
+    let mut taken = Vec::new();
     scenes.lock();
     let mut source = scenes.first();
     while let Some(listed) = source {
         if let Some(s) = scenes.get_ref(listed) {
+            taken.push(s);
             if scenes.scene(listed) && !scenes.visit(s) {
-                scenes.release(s);
                 break;
             }
-            scenes.release(s);
         }
         source = scenes.next(listed);
     }
     scenes.unlock();
+    for source in taken {
+        scenes.release(source);
+    }
 }

@@ -129,6 +129,9 @@ static int cr_lock(pthread_mutex_t *mutex)
 {
 	if (cr_sources_core)
 		return 0;
+	/* The list of a canvas in another file's fixture. */
+	if (!cr)
+		return pthread_mutex_lock(mutex);
 	size_t kind = cr_mutex_kind(mutex);
 	int result = pthread_mutex_lock(mutex);
 	cr_event2('L', kind);
@@ -141,6 +144,8 @@ static int cr_unlock(pthread_mutex_t *mutex)
 {
 	if (cr_sources_core)
 		return 0;
+	if (!cr)
+		return pthread_mutex_unlock(mutex);
 	size_t kind = cr_mutex_kind(mutex);
 	cr_event2('U', kind);
 	if (kind < CR_KINDS)
@@ -663,6 +668,40 @@ void oracle_source_registry_sync(void)
 {
 	cr_sources_sync(false);
 	cr_sources_sync(true);
+}
+
+static bool cr_canvas_lists(const obs_canvas_t *canvas, const obs_source_t *source)
+{
+	const struct obs_context_data *at = (const struct obs_context_data *)canvas->sources;
+	while (at && at != &source->context)
+		at = at->hh.next;
+	return at != NULL;
+}
+
+void oracle_canvas_sources_sync(obs_canvas_t *canvas)
+{
+	uint64_t place = 0;
+	obs_source_t *source;
+
+	while ((source = cr_sources_ops->canvas_walk(canvas, &place)) != NULL) {
+		if (!cr_canvas_lists(canvas, source))
+			cr_sources_ops->canvas_remove(canvas, source);
+	}
+	for (source = canvas->sources; source; source = source->context.hh.next) {
+		if (source->listed_in != canvas)
+			cr_sources_ops->canvas_insert(canvas, source);
+	}
+}
+
+void oracle_canvas_sources_end(obs_canvas_t *canvas)
+{
+	uint64_t place = 0;
+	obs_source_t *source;
+
+	while ((source = cr_sources_ops->canvas_walk(canvas, &place)) != NULL)
+		cr_sources_ops->canvas_remove(canvas, source);
+	if (canvas->sources_registry)
+		abort();
 }
 
 void oracle_source_registry_end(void)

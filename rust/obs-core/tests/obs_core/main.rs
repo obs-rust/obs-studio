@@ -66,6 +66,7 @@ mod canvas_signals_parity;
 mod canvas_size_gate;
 mod canvas_source_list;
 mod canvas_source_list_parity;
+mod canvas_sources;
 mod canvas_valid_video_info;
 mod canvas_valid_video_info_parity;
 mod canvas_video_getter;

@@ -2,9 +2,11 @@
  * (#6604): the original (obs-canvas-source-list.c.h, renamed oracle_*) and the
  * production adapters of obs-canvas-source-list-fields.c.h over real struct
  * obs_source, struct obs_canvas, struct obs_scene and struct obs_scene_item
- * layouts. The references, the weak canvases, the name table, the signal, the
- * scene predicates and both enumerations are recording stand-ins, shared by
- * both sides, so every call is traced in order. */
+ * layouts. The references, the weak canvases, the signal, the scene predicates
+ * and both enumerations are recording stand-ins, shared by both sides, so every
+ * call is traced in order. The name table is one for the original only: the Rust
+ * uses the canvas's real list (#7702). The stand-in keeps the same `listed_in`,
+ * so a signal can record for both whether the source is in the list. */
 /* The MSVC UCRT headers define snprintf and friends inline in every object
  * that includes them, which lets a COFF link pull this member into an
  * unrelated test; keep them declarations only. */
@@ -32,6 +34,9 @@ struct csl_fixture {
 	unsigned scene_mask;
 	unsigned group_mask;
 	unsigned mutate;
+	/* The original's lists. */
+	obs_source_t *listed[2][CSL_SOURCES];
+	size_t count[2];
 	char trace[8192];
 	size_t trace_len;
 };
@@ -55,6 +60,7 @@ static obs_scene_t *csl_scene_from_source(const obs_source_t *source);
 static void csl_enum_items(obs_scene_t *scene, bool (*callback)(obs_scene_t *, obs_sceneitem_t *, void *), void *param);
 static void csl_item_remove(obs_sceneitem_t *item);
 static void csl_release_canvas(obs_canvas_t *canvas);
+static obs_canvas_t *csl_hold_canvas(obs_canvas_t *canvas);
 
 void oracle_obs_canvas_insert_source(obs_canvas_t *canvas, obs_source_t *source);
 void oracle_obs_canvas_remove_source(obs_source_t *source);
@@ -81,12 +87,12 @@ void oracle_obs_canvas_remove_source(obs_source_t *source);
 #include "canvas-source-list.inc"
 #undef obs_canvas_remove_source
 #undef obs_canvas_insert_source
-/* The Rust takes a weak reference of its own for the call (#7743). Every source with a live canvas is in its list; Tier 1 and
- * test_canvas_lifetimes cover the others (#7742). */
+/* The Rust takes a weak reference of its own for the call (#7743), and holds the
+ * canvas for an insert (#7702). */
 #define obs_source_canvas_getter_weak csl_own_weak
-#define obs_canvas_lists_source(canvas, source) ((void)(source), (canvas) != NULL)
+#define obs_canvas_get_ref csl_hold_canvas
 #include "canvas_source_list_fields.inc"
-#undef obs_canvas_lists_source
+#undef obs_canvas_get_ref
 #undef obs_source_canvas_getter_weak
 #undef obs_canvas_release
 #undef obs_sceneitem_remove
@@ -183,6 +189,29 @@ static obs_weak_canvas_t *csl_get_weak(obs_canvas_t *canvas)
 	return i >= 0 ? &csl_current->weak[i] : NULL;
 }
 
+static void csl_model_insert(size_t c, obs_source_t *source)
+{
+	struct csl_fixture *f = csl_current;
+	if (c >= 2 || f->count[c] >= CSL_SOURCES || source->listed_in)
+		abort();
+	f->listed[c][f->count[c]++] = source;
+	source->listed_in = &f->canvases[c];
+}
+
+static void csl_model_remove(size_t c, obs_source_t *source)
+{
+	struct csl_fixture *f = csl_current;
+	size_t at = 0, n = 0;
+	if (c >= 2 || source->listed_in != &f->canvases[c])
+		abort();
+	for (; at < f->count[c]; at++) {
+		if (f->listed[c][at] != source)
+			f->listed[c][n++] = f->listed[c][at];
+	}
+	f->count[c] = n;
+	source->listed_in = NULL;
+}
+
 static void csl_insert_name(struct obs_context_data *context, pthread_mutex_t *mutex, void *pfirst)
 {
 	struct csl_fixture *f = csl_current;
@@ -190,13 +219,15 @@ static void csl_insert_name(struct obs_context_data *context, pthread_mutex_t *m
 	csl_log("insert_name s%d mutex=%d head=%s\n", csl_source_index((obs_source_t *)context), c,
 		c >= 0 && c < 2 && pfirst == &f->canvases[c].sources ? "ok" : "other");
 	context->mutex = mutex;
+	csl_model_insert((size_t)c, (obs_source_t *)context);
 }
 
 static void csl_signal(const char *signal, obs_canvas_t *canvas, obs_source_t *source)
 {
 	struct csl_fixture *f = csl_current;
 	int c = csl_canvas_index(canvas);
-	csl_log("signal %s c%d s%d\n", signal, c, csl_source_index(source));
+	csl_log("signal %s c%d s%d %s\n", signal, c, csl_source_index(source),
+		source->listed_in == canvas ? "listed" : "unlisted");
 	if ((f->mutate & CSL_FLIP_ON_SIGNAL) && c >= 0)
 		f->canvases[c].flags ^= SCENE_REF;
 }
@@ -227,6 +258,7 @@ static void csl_remove_name(struct obs_context_data *context, pthread_mutex_t *m
 	int c = csl_mutex_index(mutex);
 	csl_log("remove_name s%d mutex=%d head=%s\n", csl_source_index((obs_source_t *)context), c,
 		c >= 0 && c < 2 && phead == &f->canvases[c].sources ? "ok" : "other");
+	csl_model_remove((size_t)c, (obs_source_t *)context);
 }
 
 static void csl_release_source(obs_source_t *source)
@@ -295,6 +327,15 @@ static void csl_release_canvas(obs_canvas_t *canvas)
 	csl_log("release_canvas c%d\n", csl_canvas_index(canvas));
 }
 
+static obs_canvas_t *csl_hold_canvas(obs_canvas_t *canvas)
+{
+	int c = csl_canvas_index(canvas);
+	csl_log("hold_canvas c%d\n", c);
+	return c >= 0 && csl_current->alive[c] ? canvas : NULL;
+}
+
+static const char *const csl_names[CSL_SOURCES] = {"s0", "s1", "s2", "s3", "s4", "s5"};
+
 /* `canvas_of`: each source's weak canvas (0, 1 or CSL_NONE); `canvas_mutex`:
  * a bit per source whose wait mutex is its canvas's (otherwise another one);
  * `scene_items`: per scene, the scene source then CSL_ITEMS item sources
@@ -313,6 +354,7 @@ void *oracle_csl_new(const uint8_t *canvas_of, unsigned canvas_mutex, unsigned s
 	for (int i = 0; i < CSL_SOURCES; ++i) {
 		uint8_t c = canvas_of[i];
 		pthread_mutex_init(&f->sources[i].context.rename_cache_mutex, NULL);
+		f->sources[i].context.name = bstrdup(csl_names[i]);
 		f->sources[i].canvas = c < 2 ? &f->weak[c] : NULL;
 		f->sources[i].context.mutex = (canvas_mutex >> i & 1u) && c < 2 ? &f->canvases[c].sources_mutex
 										: &f->other_mutex;
@@ -347,11 +389,66 @@ void *oracle_csl_source(void *handle, unsigned index)
 	return &f->sources[index];
 }
 
+void *oracle_csl_weak(void *handle, unsigned index);
+void *oracle_csl_weak(void *handle, unsigned index)
+{
+	struct csl_fixture *f = handle;
+	return &f->weak[index];
+}
+
 void *oracle_csl_canvas(void *handle, unsigned index);
 void *oracle_csl_canvas(void *handle, unsigned index)
 {
 	struct csl_fixture *f = handle;
 	return &f->canvases[index];
+}
+
+/* Whether canvas `index` has a strong reference left; if not, its list is not
+ * compared: the C leaves sources in it (#7744). */
+bool oracle_csl_alive(void *handle, unsigned index);
+bool oracle_csl_alive(void *handle, unsigned index)
+{
+	struct csl_fixture *f = handle;
+	return f->alive[index];
+}
+
+/* The original's list of canvas `index`: put a source in, take every source out
+ * and read it. */
+void oracle_csl_model_insert(void *handle, unsigned index, void *source);
+void oracle_csl_model_insert(void *handle, unsigned index, void *source)
+{
+	(void)handle;
+	csl_model_insert(index, source);
+}
+
+void oracle_csl_model_clear(void *handle, unsigned index);
+void oracle_csl_model_clear(void *handle, unsigned index)
+{
+	struct csl_fixture *f = handle;
+	while (f->count[index])
+		csl_model_remove(index, f->listed[index][0]);
+}
+
+void *oracle_csl_model_at(void *handle, unsigned index, size_t at);
+void *oracle_csl_model_at(void *handle, unsigned index, size_t at)
+{
+	struct csl_fixture *f = handle;
+	return at < f->count[index] ? f->listed[index][at] : NULL;
+}
+
+/* The threads that leave canvas `index` without a reference on it. */
+uint32_t *oracle_csl_leavers(void *handle, unsigned index);
+uint32_t *oracle_csl_leavers(void *handle, unsigned index)
+{
+	struct csl_fixture *f = handle;
+	return &f->canvases[index].source_leavers;
+}
+
+/* A line of the test's own in the trace. */
+void oracle_csl_note(const char *line);
+void oracle_csl_note(const char *line)
+{
+	csl_log("%s\n", line);
 }
 
 /* The trace so far, then each source's weak canvas and wait mutex and the
@@ -373,8 +470,14 @@ void oracle_csl_free(void *handle)
 	struct csl_fixture *f = handle;
 	for (int c = 0; c < 2; ++c)
 		pthread_mutex_destroy(&f->canvases[c].sources_mutex);
-	for (int i = 0; i < CSL_SOURCES; ++i)
-		pthread_mutex_destroy(&f->sources[i].context.rename_cache_mutex);
+	for (int i = 0; i < CSL_SOURCES; ++i) {
+		struct obs_context_data *context = &f->sources[i].context;
+		pthread_mutex_destroy(&context->rename_cache_mutex);
+		for (size_t n = 0; n < context->rename_cache.num; n++)
+			bfree(context->rename_cache.array[n]);
+		da_free(context->rename_cache);
+		bfree(context->name);
+	}
 	bfree(f);
 	csl_current = NULL;
 	csl_obs = NULL;

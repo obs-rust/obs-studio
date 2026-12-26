@@ -31,6 +31,7 @@ pub mod canvas_scene;
 pub mod canvas_set_name;
 pub mod canvas_signals;
 pub mod canvas_source_list;
+pub mod canvas_sources;
 pub mod canvas_valid_video_info;
 pub mod canvas_video_getter;
 pub mod canvas_video_info_getter;

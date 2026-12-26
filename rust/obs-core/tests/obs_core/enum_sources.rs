@@ -11,7 +11,8 @@
 //! Plus what the C test cannot see: the exact order of every read and call
 //! (the head and each next read under the lock, except the canvases' head,
 //! which the original reads before locking; a reference released before the
-//! next link is read; the private flag, input type and group id asked of a
+//! next link is read, but those of `obs_canvas_enum_scenes()` after the unlock
+//! (#7702); the private flag, input type and group id asked of a
 //! referenced source in that order), uthash's next read before each
 //! callback of the unreferenced walks, an input whose id is the group's
 //! called back twice, and the scene type asked of every referenced entry of
@@ -93,6 +94,8 @@ struct Host {
     stop_after: Option<usize>,
     /// Unlink the current entry in its callback at this zero-based visit.
     unlink_at: Option<usize>,
+    /// The walk gives its references back without the lock.
+    release_unlocked: bool,
 }
 
 impl Host {
@@ -114,6 +117,7 @@ impl Host {
             seen: Vec::new(),
             stop_after: None,
             unlink_at: None,
+            release_unlocked: false,
         }
     }
 
@@ -165,6 +169,7 @@ impl Host {
     }
 
     fn scenes(&mut self) {
+        self.release_unlocked = true;
         canvas_enum_scenes(self);
         assert_eq!(self.depth, 0, "mutex left held");
     }
@@ -232,7 +237,7 @@ impl Referenced for Host {
         got.then_some(entry)
     }
     fn release(&mut self, entry: usize) {
-        self.assert_locked("release");
+        assert_eq!(self.depth == 0, self.release_unlocked, "release");
         let e = &mut self.entries[entry];
         assert!(e.refs > -1, "release of a source with no reference");
         e.refs -= 1;
@@ -595,23 +600,23 @@ fn canvas_enum_scenes_step_order() {
             GetRef(0, true),
             Scene(0),
             Visit(0),
-            Release(0),
             Next(0),
             GetRef(1, false),
             Next(1),
             GetRef(2, true),
             Scene(2),
-            Release(2),
             Next(2),
             GetRef(3, true),
             Scene(3),
             Visit(3),
-            Release(3),
             Next(3),
             Unlock,
+            Release(0),
+            Release(2),
+            Release(3),
         ]
     );
-    // A stop releases, then unlocks without reading on.
+    // A stop unlocks without reading on.
     let mut stop = Host::stopping(&[entry(Kind::Scene); 2], 1);
     stop.scenes();
     assert_eq!(
@@ -622,8 +627,8 @@ fn canvas_enum_scenes_step_order() {
             GetRef(0, true),
             Scene(0),
             Visit(0),
-            Release(0),
-            Unlock
+            Unlock,
+            Release(0)
         ]
     );
 }

@@ -41,21 +41,26 @@ char *obs_context_table_name_deduplicate(void *ptable, const struct obs_context_
 	return obs_context_runtime_deduplicate_name(*table, context->name);
 }
 
-void obs_context_table_name_warn_duplicate(const struct obs_context_data *context, const char *new_name);
-void obs_context_table_name_warn_duplicate(const struct obs_context_data *context, const char *new_name)
+/* Runs the log handler, so without a table's mutex. Frees name, which the
+ * context has no more. */
+void obs_context_table_name_warn_duplicate(char *name, const char *new_name);
+void obs_context_table_name_warn_duplicate(char *name, const char *new_name)
 {
 	blog(LOG_WARNING,
 	     "Attempted to insert context with duplicate name \"%s\"!"
 	     " Name has been changed to \"%s\"",
-	     context->name, new_name);
+	     name, new_name);
+	bfree(name);
 }
 
-/* bfree(context->name), then context->name = new_name (taking it). */
-void obs_context_table_name_replace(struct obs_context_data *context, char *new_name);
-void obs_context_table_name_replace(struct obs_context_data *context, char *new_name)
+/* context->name = new_name (taking it); returns the old one. */
+char *obs_context_table_name_replace(struct obs_context_data *context, char *new_name);
+char *obs_context_table_name_replace(struct obs_context_data *context, char *new_name)
 {
-	bfree(context->name);
+	char *name = context->name;
+
 	context->name = new_name;
+	return name;
 }
 
 const char *obs_context_table_name_get(const struct obs_context_data *context);

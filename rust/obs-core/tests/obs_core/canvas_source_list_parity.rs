@@ -2,23 +2,30 @@
 //! (#6604; renamed `oracle_*`) vs the Rust bridges over the production
 //! adapters, on real `struct obs_source` / `struct obs_canvas` /
 //! `struct obs_scene` / `struct obs_scene_item` layouts. References, weak
-//! canvases, the name table, the signal, the scene predicates and both
-//! enumerations are recording stand-ins shared by both sides, so the traces
-//! hold every call and its arguments in order, then each source's weak
-//! canvas and wait mutex and the canvas flags.
+//! canvases, the signal, the scene predicates and both enumerations are recording
+//! stand-ins shared by both sides, so the traces hold every call and its
+//! arguments in order, then each source's weak canvas and wait mutex and the
+//! canvas flags. The Rust uses the canvas's real list (#7702): the lines of the
+//! original's name-table stand-ins are left out, and instead each signal says
+//! whether the source is listed, and the lists are compared after every step.
 //!
-//! Two intentional differences in these sequential runs. #7743: the C releases
+//! Four intentional differences in these sequential runs. #7743: the C releases
 //! the source's weak reference before it clears the pointer to it; the Rust
 //! takes one of its own, clears the pointer after `source_remove`, and then
 //! releases both. #7980: the C locks each scene inside the enumeration, under
 //! the canvas's lock; the Rust only takes references there and walks the scenes
-//! afterwards. [`own_weak`] and [`scenes_after_the_list`] rewrite only the
+//! afterwards. #7702: the Rust holds a reference on the canvas for an insert, and
+//! a source's wait mutex is never the canvas's, so it is not restored either.
+//! [`own_weak`], [`scenes_after_the_list`] and [`canvas_held`] rewrite only the
 //! original's trace that way. The rest of the difference shows only with two threads (#7742, #7744) and is in
 //! the Tier 1 tests and in `test/cmocka/test_canvas_lifetimes.c`.
 use core::ffi::{CStr, c_char, c_void};
+use std::ffi::CString;
 
 use obs_core::ffi::canvas_source_list::{insert_source_bridge, remove_source_bridge};
 use proptest::prelude::*;
+
+use super::source_registry_ops;
 
 unsafe extern "C" {
     fn oracle_obs_canvas_insert_source(canvas: *mut c_void, source: *mut c_void);
@@ -36,6 +43,12 @@ unsafe extern "C" {
     fn oracle_csl_select(fixture: *mut c_void);
     fn oracle_csl_source(fixture: *mut c_void, index: u32) -> *mut c_void;
     fn oracle_csl_canvas(fixture: *mut c_void, index: u32) -> *mut c_void;
+    fn oracle_csl_alive(fixture: *mut c_void, index: u32) -> bool;
+    fn oracle_csl_model_insert(fixture: *mut c_void, index: u32, source: *mut c_void);
+    fn oracle_csl_model_clear(fixture: *mut c_void, index: u32);
+    fn oracle_csl_model_at(fixture: *mut c_void, index: u32, at: usize) -> *mut c_void;
+    fn oracle_csl_note(line: *const c_char);
+    fn oracle_canvas_sources_end(canvas: *mut c_void);
     fn oracle_csl_trace(fixture: *mut c_void) -> *const c_char;
     fn oracle_csl_free(fixture: *mut c_void);
 }
@@ -81,13 +94,80 @@ impl Case {
     }
 }
 
+/// The two lists of a fixture, as the original's stand-ins or the Rust have them.
+struct Lists {
+    fixture: *mut c_void,
+    rust: bool,
+}
+
+impl Lists {
+    fn canvas(&self, index: u32) -> *mut c_void {
+        // SAFETY: the fixture is alive as long as `self`.
+        unsafe { oracle_csl_canvas(self.fixture, index) }
+    }
+    fn insert(&self, index: u32, source: *mut c_void) {
+        // SAFETY: a source and a canvas of the fixture.
+        unsafe {
+            if self.rust {
+                source_registry_ops::canvas_insert(self.canvas(index), source);
+            } else {
+                oracle_csl_model_insert(self.fixture, index, source);
+            }
+        }
+    }
+    fn sources(&self, index: u32) -> Vec<*mut c_void> {
+        if self.rust {
+            return source_registry_ops::canvas_sources(self.canvas(index));
+        }
+        (0..)
+            // SAFETY: as above.
+            .map(|at| unsafe { oracle_csl_model_at(self.fixture, index, at) })
+            .take_while(|source| !source.is_null())
+            .collect()
+    }
+    fn clear(&self, index: u32) {
+        // SAFETY: as above.
+        unsafe {
+            if self.rust {
+                oracle_canvas_sources_end(self.canvas(index));
+            } else {
+                oracle_csl_model_clear(self.fixture, index);
+            }
+        }
+    }
+    /// Note both lists in the trace. That of a canvas without a strong reference
+    /// is emptied instead, as by its destroy: a source that leaves it first is a
+    /// difference of its own (#7744), for Tier 1.
+    fn note(&self) {
+        for index in 0..2 {
+            // SAFETY: as above.
+            unsafe {
+                if !oracle_csl_alive(self.fixture, index) {
+                    self.clear(index);
+                }
+                let first = oracle_csl_source(self.fixture, 0);
+                let size = oracle_csl_source(self.fixture, 1).byte_offset_from(first);
+                let names: Vec<String> = self
+                    .sources(index)
+                    .iter()
+                    .map(|source| format!(" s{}", source.byte_offset_from(first) / size))
+                    .collect();
+                let line = format!("list c{index}{}", names.concat());
+                oracle_csl_note(CString::new(line).unwrap().as_ptr());
+            }
+        }
+    }
+}
+
 fn run(rust: bool, case: &Case) -> String {
+    source_registry_ops::install();
     // SAFETY: the fixture owns real C layouts and lives until freed; the
     // stand-ins it selects are thread-local.
     unsafe {
         let fixture = oracle_csl_new(
             case.canvas_of.as_ptr(),
-            case.canvas_mutex,
+            // A source of the Rust never waits on its canvas's mutex.
+            if rust { 0 } else { case.canvas_mutex },
             case.scene_mask,
             case.group_mask,
             case.flags.as_ptr(),
@@ -97,9 +177,17 @@ fn run(rust: bool, case: &Case) -> String {
         );
         assert!(!fixture.is_null());
         oracle_csl_select(fixture);
+        let lists = Lists { fixture, rust };
+        for (source, canvas) in (0..).zip(case.canvas_of) {
+            if canvas != NONE {
+                lists.insert(canvas.into(), oracle_csl_source(fixture, source));
+            }
+        }
+        lists.note();
         for op in &case.ops {
             match *op {
                 Op::Insert { canvas, source } => {
+                    oracle_csl_note(CString::new(format!("insert c{canvas}")).unwrap().as_ptr());
                     let canvas = oracle_csl_canvas(fixture, canvas);
                     let source = oracle_csl_source(fixture, source);
                     if rust {
@@ -107,6 +195,7 @@ fn run(rust: bool, case: &Case) -> String {
                     } else {
                         oracle_obs_canvas_insert_source(canvas, source);
                     }
+                    oracle_csl_note(c"inserted".as_ptr());
                 }
                 Op::Remove { source } => {
                     let source = oracle_csl_source(fixture, source);
@@ -117,6 +206,10 @@ fn run(rust: bool, case: &Case) -> String {
                     }
                 }
             }
+            lists.note();
+        }
+        for index in 0..2 {
+            lists.clear(index);
         }
         let trace = CStr::from_ptr(oracle_csl_trace(fixture))
             .to_string_lossy()
@@ -182,10 +275,36 @@ fn scenes_after_the_list(original: &str) -> String {
     out
 }
 
+/// The original's trace with a reference on the canvas around each insert (none
+/// for a canvas that is being destroyed), without the calls of the name table
+/// and with the wait mutex that a source has in the Rust: always the other one.
+fn canvas_held(original: &str, alive: [bool; 2]) -> String {
+    let mut out = String::new();
+    let mut canvas = "";
+    for line in original.lines() {
+        if line.starts_with("insert_name ") || line.starts_with("remove_name ") {
+            continue;
+        }
+        if line == "inserted" && alive[usize::from(canvas == "c1")] {
+            out += &format!("release_canvas {canvas}\n");
+        }
+        match line.split_once(" mutex=") {
+            Some((source, _)) => out += &format!("{source} mutex=8\n"),
+            None => out += &format!("{line}\n"),
+        }
+        if let Some(inserted) = line.strip_prefix("insert ") {
+            canvas = inserted;
+            out += &format!("hold_canvas {canvas}\n");
+        }
+    }
+    out
+}
+
 fn compare(case: &Case) -> String {
     let c = run(false, case);
     let rust = run(true, case);
-    assert_eq!(rust, scenes_after_the_list(&own_weak(&c)), "{case:?}");
+    let expected = canvas_held(&scenes_after_the_list(&own_weak(&c)), case.alive);
+    assert_eq!(rust, expected, "{case:?}");
     c
 }
 
@@ -198,11 +317,17 @@ fn insert_scene_matches_the_original() {
     case.scene_mask = 1 << 1;
     let trace = compare(&case);
     assert!(trace.starts_with(
-        "is_scene s1\n\
+        "list c0\n\
+         list c1\n\
+         insert c0\n\
+         is_scene s1\n\
          get_ref s1\n\
          get_weak c0\n\
          insert_name s1 mutex=0 head=ok\n\
-         signal source_add c0 s1\n"
+         signal source_add c0 s1 listed\n\
+         inserted\n\
+         list c0 s1\n\
+         list c1\n"
     ));
     assert!(trace.contains("s1 weak=w0 mutex=0\n"));
 }
@@ -225,7 +350,7 @@ fn move_between_canvases_matches_the_original() {
         "get_canvas w1 -> canvas\n\
          release_weak w1\n\
          remove_name s0 mutex=1 head=ok\n\
-         signal source_remove c1 s0\n\
+         signal source_remove c1 s0 unlisted\n\
          is_group s0\n\
          release_canvas c1\n"
     ));
@@ -238,15 +363,20 @@ fn remove_with_a_dead_canvas_matches_the_original() {
     case.canvas_of[2] = 0;
     case.alive[0] = false;
     let trace = compare(&case);
-    assert!(trace.starts_with("get_canvas w0 -> null\nrelease_weak w0\ns0 weak="));
+    assert!(
+        trace.contains(
+            "list c1\nget_canvas w0 -> null\nrelease_weak w0\nlist c0\nlist c1\ns0 weak="
+        )
+    );
     assert!(trace.contains("s2 weak=w-1 mutex=8\n"));
 
     let never = compare(&Case::new(vec![Op::Remove { source: 3 }]));
-    assert!(never.starts_with("get_canvas w-1 -> null\nrelease_weak w-1\n"));
+    assert!(never.contains("list c1\nget_canvas w-1 -> null\nrelease_weak w-1\nlist c0\n"));
 }
 
+/// The original only: a source of the Rust never waits on its canvas's mutex.
 #[test]
-fn remove_restores_only_the_canvas_mutex() {
+fn the_original_restores_only_the_canvas_mutex() {
     for canvas_mutex in [0, 1 << 2] {
         let mut case = Case::new(vec![Op::Remove { source: 2 }]);
         case.canvas_of[2] = 1;
@@ -274,7 +404,7 @@ fn remove_group_and_scene_references_match_the_original() {
     ];
     let trace = compare(&case);
     assert!(trace.contains(
-        "signal source_remove c0 s0\n\
+        "signal source_remove c0 s0 unlisted\n\
          is_scene s0\n\
          release_source s0\n\
          is_group s0\n\

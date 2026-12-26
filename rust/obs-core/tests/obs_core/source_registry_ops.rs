@@ -4,6 +4,7 @@
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr::{self, NonNull};
 use obs_core::context_registry::Place;
+use obs_core::ffi::canvas_sources::CanvasSources;
 use obs_core::ffi::context_names::obs_context_name_hints_forget;
 use obs_core::ffi::context_registry::{Held, Kind, obs_context_data, obs_source_registry_walk};
 
@@ -16,6 +17,9 @@ struct Ops {
     contains: unsafe extern "C" fn(bool, *const obs_context_data) -> bool,
     find: unsafe extern "C" fn(bool, *const c_char) -> Context,
     walk: unsafe extern "C" fn(bool, *mut u64) -> Context,
+    canvas_insert: unsafe extern "C" fn(*mut c_void, *mut c_void),
+    canvas_remove: unsafe extern "C" fn(*mut c_void, *mut c_void),
+    canvas_walk: unsafe extern "C" fn(*mut c_void, *mut u64) -> *mut c_void,
 }
 
 unsafe extern "C" {
@@ -64,12 +68,54 @@ unsafe extern "C" fn find(public_only: bool, key: *const c_char) -> Context {
         .map_or(ptr::null_mut(), |found| found.as_ptr().cast())
 }
 
+/// The locked list of a fixture's canvas.
+fn canvas_list(canvas: *mut c_void) -> CanvasSources {
+    // SAFETY: a fixture's canvas, which outlives the call.
+    unsafe { CanvasSources::lock(object(canvas)) }
+}
+
+pub unsafe extern "C" fn canvas_insert(canvas: *mut c_void, source: *mut c_void) {
+    // SAFETY: a fixture's source that is in no list.
+    let duplicate = unsafe { canvas_list(canvas).insert(object(source)) };
+    assert!(duplicate.is_none(), "the fixture's names are unique");
+}
+
+unsafe extern "C" fn canvas_remove(canvas: *mut c_void, source: *mut c_void) {
+    // SAFETY: a fixture's source.
+    assert!(unsafe { canvas_list(canvas).remove(object(source)) });
+}
+
+/// The source at `*place` or after it, with `*place` moved past it.
+unsafe extern "C" fn canvas_walk(canvas: *mut c_void, place: *mut u64) -> *mut c_void {
+    // SAFETY: the caller's own place.
+    let place = unsafe { &mut *place };
+    let Some((at, source)) = canvas_list(canvas).at(Place::from_order(*place)) else {
+        return ptr::null_mut();
+    };
+    *place = at.past().order();
+    source.as_ptr()
+}
+
+/// The sources in the list of a fixture's canvas, the oldest first.
+pub fn canvas_sources(canvas: *mut c_void) -> Vec<*mut c_void> {
+    let mut place = 0;
+    core::iter::from_fn(|| {
+        // SAFETY: the place is this call's own.
+        let source = unsafe { canvas_walk(canvas, &mut place) };
+        (!source.is_null()).then_some(source)
+    })
+    .collect()
+}
+
 static OPS: Ops = Ops {
     insert,
     remove,
     contains,
     find,
     walk: obs_source_registry_walk,
+    canvas_insert,
+    canvas_remove,
+    canvas_walk,
 };
 
 /// Give the oracles the calls. They are the same each time.

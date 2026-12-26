@@ -1,31 +1,20 @@
 //! Thin bridge for `obs_canvas_rename_source` (#6593): C owns the source and
-//! canvas layouts, the canvas name table and the signal handlers, reached
-//! through the private adapters of `obs-canvas-rename-source-fields.c.h`;
+//! canvas layouts and the signal handlers, reached through the private adapters
+//! of `obs-canvas-rename-source-fields.c.h`, and [`canvas_sources`] the list;
 //! Rust orders the rename, the notifications and the cleanup.
 use core::ffi::{c_char, c_void};
-use core::ptr;
+use core::ptr::{self, NonNull};
 use std::ffi::CStr;
 
 use obs_callback::ffi::calldata::{calldata, calldata_set_data};
 use obs_util::ffi::bmem::bfree;
 
 use crate::canvas_rename_source::{self, Host};
-use crate::ffi::context_setname::{obs_context_data, obs_context_names, setname_in_locked_table};
+use crate::ffi::canvas_sources::{self, CanvasSources};
+use crate::ffi::context_setname::obs_context_names;
 
 unsafe extern "C" {
     fn obs_canvas_rename_source_canvas(source: *mut c_void) -> *mut c_void;
-    fn obs_canvas_rename_source_set(
-        source: *mut c_void,
-        name: *const c_char,
-        canvas: *mut c_void,
-        names: *mut obs_context_names,
-        setname: unsafe extern "C" fn(
-            *mut obs_context_data,
-            *const c_char,
-            *mut c_void,
-            *mut obs_context_names,
-        ),
-    ) -> bool;
     fn obs_canvas_rename_source_local(source: *mut c_void, data: *mut calldata);
     fn obs_canvas_rename_source_on_canvas(canvas: *mut c_void, data: *mut calldata);
     fn obs_canvas_rename_source_global(data: *mut calldata);
@@ -34,7 +23,7 @@ unsafe extern "C" {
 
 /// A strong canvas reference taken from the source's weak one.
 #[derive(Clone, Copy)]
-struct Canvas(*mut c_void);
+struct Canvas(canvas_sources::Canvas);
 
 struct Source {
     source: *mut c_void,
@@ -70,23 +59,20 @@ impl Host for Source {
     fn canvas(&mut self) -> Option<Canvas> {
         // SAFETY: the ABI caller passes a live source.
         let canvas = unsafe { obs_canvas_rename_source_canvas(self.source) };
-        (!canvas.is_null()).then_some(Canvas(canvas))
+        NonNull::new(canvas).map(Canvas)
     }
     fn rename(&mut self, canvas: Canvas) -> Option<obs_context_names> {
-        let mut names = obs_context_names::EMPTY;
+        let source = NonNull::new(self.source)?;
         // SAFETY: the source, the requested name and the canvas reference are
-        // live; the adapter calls `setname` with the canvas's table locked and
-        // the source in it.
-        let renamed = unsafe {
-            obs_canvas_rename_source_set(
-                self.source,
-                self.name,
-                canvas.0,
-                &mut names,
-                setname_in_locked_table,
-            )
-        };
-        renamed.then_some(names)
+        // live.
+        let (names, duplicate) = unsafe {
+            let list = CanvasSources::lock(canvas.0);
+            list.rename(source, self.name)
+        }?;
+        if let Some(duplicate) = duplicate {
+            duplicate.log();
+        }
+        Some(names)
     }
     fn data(&mut self, names: obs_context_names) -> calldata {
         let mut data = calldata {
@@ -115,11 +101,11 @@ impl Host for Source {
     }
     fn signal_canvas(&mut self, canvas: Canvas, data: &mut calldata) {
         // SAFETY: this call holds the canvas reference; the payload is live.
-        unsafe { obs_canvas_rename_source_on_canvas(canvas.0, data) }
+        unsafe { obs_canvas_rename_source_on_canvas(canvas.0.as_ptr(), data) }
     }
     fn flags(&self, canvas: Canvas) -> u32 {
         // SAFETY: this call holds the canvas reference.
-        unsafe { super::canvas_flags_getter::obs_canvas_get_flags(canvas.0) }
+        unsafe { super::canvas_flags_getter::obs_canvas_get_flags(canvas.0.as_ptr()) }
     }
     fn signal_global(&mut self, data: &mut calldata) {
         // SAFETY: the core handler and the payload live through the callbacks.
@@ -133,7 +119,7 @@ impl Host for Source {
     }
     fn release(&mut self, canvas: Canvas) {
         // SAFETY: drops the reference `canvas()` took.
-        unsafe { obs_canvas_rename_source_release(canvas.0) }
+        unsafe { obs_canvas_rename_source_release(canvas.0.as_ptr()) }
     }
 }
 

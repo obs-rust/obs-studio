@@ -1,19 +1,22 @@
 //! Tier 3: the original `obs_canvas_rename_source` (#6593; renamed
 //! `oracle_*`) vs the Rust bridge over the production adapters, on real
 //! `struct obs_source` / `struct obs_canvas` layouts. The weak-canvas lookup,
-//! the release, the name-table rename and signal delivery are recording
-//! stand-ins shared by both, so the traces hold every call, its arguments and
-//! each signal's payload in order.
+//! the release and signal delivery are recording stand-ins shared by both, so
+//! the traces hold every call, its arguments and each signal's payload in order.
+//! The Rust renames in the canvas's real list (#7702), so the line of the
+//! original's name-table stand-in is checked and left out.
 //!
-//! One intentional difference (#7742), outside these runs: a source another
-//! thread took out of the canvas after the lookup is not renamed. Here the
-//! source is always listed; Tier 1 and `test/cmocka/test_canvas_lifetimes.c`
-//! cover the other case.
+//! Two intentional differences. The source keeps its place in the list (#7702),
+//! which [`run`] checks here. And a source that another thread took out of the
+//! canvas after the lookup is not renamed (#7742): here it is always listed; Tier
+//! 1 and `test/cmocka/test_canvas_lifetimes.c` cover the other case.
 use core::ffi::{c_char, c_void};
 use std::ffi::{CStr, CString};
 
 use obs_core::ffi::canvas_rename_source::rename_source_bridge;
 use proptest::prelude::*;
+
+use super::source_registry_ops;
 
 unsafe extern "C" {
     fn oracle_obs_canvas_rename_source(source: *mut c_void, name: *const c_char);
@@ -26,6 +29,9 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn oracle_crs_select(fixture: *mut c_void);
     fn oracle_crs_source(fixture: *mut c_void) -> *mut c_void;
+    fn oracle_crs_other(fixture: *mut c_void) -> *mut c_void;
+    fn oracle_crs_canvas(fixture: *mut c_void) -> *mut c_void;
+    fn oracle_canvas_sources_end(canvas: *mut c_void);
     fn oracle_crs_trace(fixture: *mut c_void) -> *const c_char;
     fn oracle_crs_free(fixture: *mut c_void);
 }
@@ -68,7 +74,21 @@ fn run(rust: bool, case: &Case) -> String {
         oracle_crs_select(fixture);
         let source = oracle_crs_source(fixture);
         if rust {
+            let (canvas, other) = (oracle_crs_canvas(fixture), oracle_crs_other(fixture));
+            let mut listed = Vec::new();
+            if case.has_canvas {
+                listed.push(source);
+                if case.taken.is_some() {
+                    listed.push(other);
+                }
+            }
+            source_registry_ops::install();
+            for source in &listed {
+                source_registry_ops::canvas_insert(canvas, *source);
+            }
             rename_source_bridge(source, requested.as_ptr());
+            assert_eq!(source_registry_ops::canvas_sources(canvas), listed);
+            oracle_canvas_sources_end(canvas);
         } else {
             oracle_obs_canvas_rename_source(source, requested.as_ptr());
         }
@@ -83,7 +103,12 @@ fn run(rust: bool, case: &Case) -> String {
 fn compare(case: &Case) -> String {
     let c = run(false, case);
     let rust = run(true, case);
-    assert_eq!(rust, c, "{case:?}");
+    let table = format!(
+        "setname_ht ctx=ok head=ok name={}\n",
+        String::from_utf8_lossy(&case.requested)
+    );
+    assert_eq!(c.contains(&table), case.has_canvas);
+    assert_eq!(rust, c.replacen(&table, "", 1), "{case:?}");
     c
 }
 
@@ -164,11 +189,13 @@ proptest! {
     fn any_rename_matches_the_original(
         old in prop::option::of(name()),
         requested in name(),
-        taken in prop::option::of(name()),
+        taken in prop::option::of(name().prop_filter("a name", |name| !name.is_empty())),
         flags in any::<u32>(),
         has_canvas in any::<bool>(),
         mutate in 0u32..8,
     ) {
+        // Two sources of one canvas have different names.
+        prop_assume!(old.is_none() || old != taken);
         compare(&Case { old, requested, taken, flags, has_canvas, mutate });
     }
 }

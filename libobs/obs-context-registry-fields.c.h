@@ -57,3 +57,22 @@ void obs_context_registry_unlock(pthread_mutex_t *mutex)
 {
 	pthread_mutex_unlock(mutex);
 }
+
+/* The list of the sources of one canvas. */
+void obs_canvas_sources_slot(obs_canvas_t *canvas, struct obs_canvas_sources_slot *slot)
+{
+	*slot = (struct obs_canvas_sources_slot){
+		.state = &canvas->sources_registry,
+		.mutex = &canvas->sources_mutex,
+		.leavers = &canvas->source_leavers,
+	};
+}
+
+void obs_canvas_sources_entry(obs_source_t *source, struct obs_canvas_sources_entry *entry)
+{
+	*entry = (struct obs_canvas_sources_entry){
+		.listed_in = &source->listed_in,
+		.canvas = &source->canvas,
+		.link_mutex = obs_source_canvas_link_mutex(source),
+	};
+}

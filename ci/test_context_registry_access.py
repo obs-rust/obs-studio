@@ -15,6 +15,11 @@ The hash tables `obs->data.sources` and `public_sources` stay NULL too, and
 `obs_source_registry_walk()`. It may pass the address of a table, which names
 the registry.
 
+The sources of a canvas are in a registry of their own, of
+`obs_core::ffi::canvas_sources`. `canvas->sources` stays NULL, and only obs-core
+may use `sources_registry`, `source_leavers` and `source->listed_in`: the rule for
+the last one, next to the field, is what keeps a canvas alive.
+
 "Live C" is what the `libobs/build/libobs.core*+.h.c` groups compile.
 """
 
@@ -30,10 +35,13 @@ INCLUDE = re.compile(r'^#include "(libobs/[^"]+\.c\.h)"', re.M)
 HEAD = re.compile(r"(?<!&obs->data\.)\bfirst_(?:output|encoder|service)\b")
 SOURCES = re.compile(r"(?<!&obs->)\bdata(?:\.|->)(?:public_)?sources\b(?!\s*=\s*NULL;)")
 LINK = re.compile(r"\bcontext(?:\.|->)(?:next|prev_next)\b|\bsource->context\.hh_uuid\b")
-STATE = re.compile(r"\b(?:outputs|encoders|services|(?:public_)?sources)_registry\b")
+STATE = re.compile(
+    r"\b(?:outputs|encoders|services|(?:public_)?sources)_registry\b"
+    r"|\bcanvas->sources\b|\bsource_leavers\b|\blisted_in\b"
+)
 
 ADAPTER = "libobs/obs-context-registry-fields.c.h"
-# Walks a canvas table that has no hash; that type is still in C.
+# Walks the table of the named canvases when it has no hash; that type is still in C.
 SOURCE_LOOKUP = "libobs/obs-context-lookup-fields.c.h"
 
 
@@ -74,8 +82,8 @@ class ContextRegistryAccess(unittest.TestCase):
             [],
             offending,
             "obs-core owns the lists of outputs, encoders, services and sources; use "
-            "obs_context_registry_first() and _next(), or obs_source_registry_walk() "
-            "(issue #7702)",
+            "obs_context_registry_first() and _next(), or obs_source_registry_walk(), "
+            "or obs_canvas_enum_scenes() (issue #7702)",
         )
 
     def test_the_check_sees_a_read(self) -> None:
@@ -86,6 +94,10 @@ class ContextRegistryAccess(unittest.TestCase):
         self.assertEqual([1], uses("HASH_ITER (hh, data->public_sources, a, b) {"))
         self.assertEqual([1], uses("source = source->context.hh_uuid.next;"))
         self.assertEqual([1], uses("data->public_sources_registry = NULL;"))
+        self.assertEqual([1], uses("source = canvas->sources;"))
+        self.assertEqual([1], uses("canvas->source_leavers++;"))
+        self.assertEqual([1], uses("if (source->listed_in == canvas)"))
+        self.assertEqual([], uses("pthread_mutex_lock(&canvas->sources_mutex);"))
         self.assertEqual([], uses("data->sources = NULL;"))
         self.assertEqual([], uses("remove_uuid(c, &obs->data.sources_mutex, &obs->data.sources);"))
         self.assertEqual([], uses("obs_context_data_insert(c, m, &obs->data.first_encoder);"))

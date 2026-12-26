@@ -1,9 +1,9 @@
 //! `obs_enum_sources()`, `obs_enum_all_sources()`, `obs_enum_canvases()` and
 //! `obs_canvas_enum_scenes()` (#5495). The core's sources are in a registry
-//! ([`crate::ffi::context_registry`], #7702). Still C, behind the private
-//! adapters of `libobs/obs-enum-sources-fields.c.h`: the named canvases and a
-//! canvas's sources with their links, the mutexes,
-//! `obs_source_get_ref`/`obs_source_release` and the source fields read. The
+//! ([`crate::ffi::context_registry`], #7702), and so are each canvas's
+//! ([`canvas_sources`]). Still C, behind the private adapters of
+//! `libobs/obs-enum-sources-fields.c.h`: the named canvases with their links, the
+//! mutexes, the reference calls and the source fields read. The
 //! walks are the safe cores' ([`crate::enum_sources`], [`crate::source_walk`]); the caller's
 //! callback is called here, with its `param` and the entry.
 use core::ffi::c_void;
@@ -13,6 +13,7 @@ use crate::context_registry::Place;
 use crate::enum_sources::{
     Referenced, Scenes, Sources, Table, canvas_enum_scenes, enum_canvases, enum_sources,
 };
+use crate::ffi::canvas_sources::{self, Holding, hold};
 use crate::ffi::context_registry::{Held, Kind};
 use crate::source_walk::{Listed, each};
 
@@ -36,8 +37,8 @@ unsafe extern "C" {
     fn obs_enum_sources_scene(source: *const Source) -> bool;
     fn obs_enum_sources_canvas_lock(canvas: *mut Canvas);
     fn obs_enum_sources_canvas_unlock(canvas: *mut Canvas);
-    fn obs_enum_sources_canvas_first(canvas: *const Canvas) -> *mut Source;
-    fn obs_enum_sources_canvas_next(source: *const Source) -> *mut Source;
+    fn obs_enum_sources_canvas_get_ref(canvas: *mut Canvas) -> *mut Canvas;
+    fn obs_enum_sources_canvas_release(canvas: *mut Canvas);
     fn obs_enum_sources_canvases_lock();
     fn obs_enum_sources_canvases_unlock();
     fn obs_enum_sources_canvases_first() -> *mut Canvas;
@@ -128,49 +129,82 @@ impl Sources for CoreSources {
     }
 }
 
+/// A strong reference to a canvas, given back when dropped.
+struct CanvasRef(NonNull<Canvas>);
+
+impl CanvasRef {
+    /// `None` for a canvas that is being destroyed.
+    ///
+    /// # Safety
+    /// `canvas` is not freed.
+    unsafe fn new(canvas: NonNull<Canvas>) -> Option<Self> {
+        // SAFETY: by contract.
+        NonNull::new(unsafe { obs_enum_sources_canvas_get_ref(canvas.as_ptr()) }).map(Self)
+    }
+}
+
+impl Drop for CanvasRef {
+    fn drop(&mut self) {
+        // SAFETY: the reference that `new` took. No lock of this walk is held.
+        unsafe { obs_enum_sources_canvas_release(self.0.as_ptr()) }
+    }
+}
+
 /// One canvas's sources (`obs_canvas_enum_scenes()`).
 struct CanvasSources {
-    canvas: *mut Canvas,
+    canvas: NonNull<Canvas>,
     callback: Callback,
+    /// While the mutex is held.
+    holding: Option<Holding>,
+}
+
+impl CanvasSources {
+    fn at(&self, place: Place) -> Option<(Place, NonNull<Source>)> {
+        // SAFETY: the walk calls this under the canvas's mutex.
+        unsafe { canvas_sources::held(self.canvas) }.at(place)
+    }
 }
 
 impl Table for CanvasSources {
-    type Entry = NonNull<Source>;
+    /// A source and its place: the place finds the next one whatever the
+    /// callback does with this one.
+    type Entry = (Place, NonNull<Source>);
     fn lock(&mut self) {
         // SAFETY: the caller's live canvas; its sources mutex is re-entrant.
-        unsafe { obs_enum_sources_canvas_lock(self.canvas) }
+        unsafe { obs_enum_sources_canvas_lock(self.canvas.as_ptr()) }
+        self.holding = Some(hold(self.canvas));
     }
     fn unlock(&mut self) {
+        self.holding = None;
         // SAFETY: paired with this walk's own `lock`.
-        unsafe { obs_enum_sources_canvas_unlock(self.canvas) }
+        unsafe { obs_enum_sources_canvas_unlock(self.canvas.as_ptr()) }
     }
-    fn first(&mut self) -> Option<NonNull<Source>> {
-        // SAFETY: the canvas's head, read under its sources mutex.
-        NonNull::new(unsafe { obs_enum_sources_canvas_first(self.canvas) })
+    fn first(&mut self) -> Option<Self::Entry> {
+        self.at(Place::default())
     }
-    fn next(&mut self, entry: NonNull<Source>) -> Option<NonNull<Source>> {
-        // SAFETY: a listed source, live while the canvas's mutex is held.
-        NonNull::new(unsafe { obs_enum_sources_canvas_next(entry.as_ptr()) })
+    fn next(&mut self, (place, _): Self::Entry) -> Option<Self::Entry> {
+        self.at(place.past())
     }
-    fn visit(&mut self, entry: NonNull<Source>) -> bool {
-        self.callback.call(entry)
+    fn visit(&mut self, (_, source): Self::Entry) -> bool {
+        self.callback.call(source)
     }
 }
 
 impl Referenced for CanvasSources {
-    fn get_ref(&mut self, entry: NonNull<Source>) -> Option<NonNull<Source>> {
+    fn get_ref(&mut self, (place, source): Self::Entry) -> Option<Self::Entry> {
         // SAFETY: a listed source under the canvas's mutex.
-        NonNull::new(unsafe { obs_enum_sources_get_ref(entry.as_ptr()) })
+        NonNull::new(unsafe { obs_enum_sources_get_ref(source.as_ptr()) })
+            .map(|source| (place, source))
     }
-    fn release(&mut self, entry: NonNull<Source>) {
+    fn release(&mut self, (_, source): Self::Entry) {
         // SAFETY: a reference this walk took with `get_ref`, released once.
-        unsafe { obs_enum_sources_release(entry.as_ptr()) }
+        unsafe { obs_enum_sources_release(source.as_ptr()) }
     }
 }
 
 impl Scenes for CanvasSources {
-    fn scene(&mut self, source: NonNull<Source>) -> bool {
-        // SAFETY: a listed source, live under the canvas's mutex.
+    fn scene(&mut self, (_, source): Self::Entry) -> bool {
+        // SAFETY: a source this walk has a reference on.
         unsafe { obs_enum_sources_scene(source.as_ptr()) }
     }
 }
@@ -251,6 +285,11 @@ pub unsafe extern "C" fn obs_enum_canvases(enum_proc: EnumProc, param: *mut c_vo
 /// Calls `enum_proc(param, scene)` for every scene of `canvas`, each
 /// referenced for the call, until it answers false.
 ///
+/// A callback may give up the last reference on the canvas. The walk has its own,
+/// so the canvas is destroyed after the unlock. Its destroy waits for the sources
+/// that are leaving its list, and they need the mutex. Only a handler of
+/// `canvas_destroy` gets no reference: its canvas stays until it returns.
+///
 /// # Safety
 /// As for the C function: `canvas` is a live canvas of the initialized
 /// core and `enum_proc` is a valid callback for `param` that does not
@@ -261,7 +300,13 @@ pub unsafe extern "C" fn obs_canvas_enum_scenes(
     enum_proc: EnumProc,
     param: *mut c_void,
 ) {
-    if let Some(callback) = callback(enum_proc, param) {
-        canvas_enum_scenes(&mut CanvasSources { canvas, callback });
+    if let (Some(callback), Some(canvas)) = (callback(enum_proc, param), NonNull::new(canvas)) {
+        // SAFETY: by contract. Released after the walk.
+        let _canvas = unsafe { CanvasRef::new(canvas) };
+        canvas_enum_scenes(&mut CanvasSources {
+            canvas,
+            callback,
+            holding: None,
+        });
     }
 }

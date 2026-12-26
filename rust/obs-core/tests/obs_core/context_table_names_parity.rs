@@ -14,6 +14,10 @@
 //! is a registry for the Rust (#7702). The traces must match without the frees
 //! of the hash table's own blocks and the calls to the deduplication, which
 //! gets the registry and not a head.
+//!
+//! One intentional difference (#7702): the warning about a taken name comes after
+//! the unlock, because it runs the log handler. [`warned_unlocked`] moves it in
+//! the original's trace, with the free of the old name, and changes nothing else.
 
 use core::ffi::c_void;
 
@@ -99,13 +103,42 @@ fn run(ops: &[Op], rust: bool, sources: bool) -> String {
     String::from_utf8(out).expect("ascii trace")
 }
 
+/// The original's trace with each warning after the unlock that follows it ('X':
+/// no lock is held), and the free of the old name after that. The name is not
+/// the context's any more then: 'T', left out like the table's own blocks.
+fn warned_unlocked(original: &str, sources: bool) -> String {
+    let mut out = String::new();
+    let mut rest = original;
+    while let Some(at) = rest.find('W') {
+        out += &rest[..at];
+        let (warning, after) = rest[at..].split_at(rest[at..].find(';').unwrap() + 1);
+        assert_eq!(&after[..1], "f", "the old name is freed after the warning");
+        let after = &after[2..];
+        // The unlock, its mutex and the table's size.
+        let (unlock, after) = after.split_at(after.find('U').unwrap() + 3);
+        out += unlock;
+        out.push('X');
+        out += warning;
+        if !sources {
+            out.push('T');
+        }
+        rest = after;
+    }
+    out + rest
+}
+
 fn assert_parity(ops: &[Op]) -> String {
     let c = run(ops, false, false);
     let rust = run(ops, true, false);
-    assert_eq!(rust, c, "ops {ops:?}");
+    assert_eq!(rust, warned_unlocked(&c, false), "ops {ops:?}");
     // The same on the core's own table of sources, which is a registry.
     let registry = run(ops, true, true);
-    assert_eq!(registry, run(ops, false, true), "sources, ops {ops:?}");
+    let sources = run(ops, false, true);
+    assert_eq!(
+        registry,
+        warned_unlocked(&sources, true),
+        "sources, ops {ops:?}"
+    );
     // The fixture ends a trace with '!' for a mutex left held.
     assert!(!c.ends_with('!'), "a mutex left held: {c}");
     c

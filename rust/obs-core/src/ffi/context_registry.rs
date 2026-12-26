@@ -107,6 +107,7 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// A registry whose C mutex this thread holds. The shims of the sources lock it
 /// themselves, so that they make the C's lock calls.
+#[derive(Clone, Copy)]
 pub struct Held {
     state: *mut *mut c_void,
 }
@@ -142,8 +143,17 @@ impl Held {
         }
     }
 
+    /// The registry whose state is at `state`.
+    ///
+    /// # Safety
+    /// `state` is the slot of a registry, whose mutex this thread holds for as
+    /// long as it uses the result.
+    pub(super) unsafe fn from_state(state: *mut *mut c_void) -> Self {
+        Self { state }
+    }
+
     /// The registry that replaces the hash table whose head is at `table`; `None`
-    /// for a table that is still in C (a canvas's sources, the canvases).
+    /// for a table that is still in C (the canvases).
     ///
     /// # Safety
     /// As [`Held::new`], for a table that has a registry.

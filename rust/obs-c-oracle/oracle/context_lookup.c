@@ -11,8 +11,9 @@
  * scene on the main canvas, an input, a private input, a dying transition and
  * a second input that shares the scene's name) and two canvases (main and
  * second), each in the uuid table and - where a real one would be - in a name
- * table. A candidate finds the sources in the registry (source_registry.h),
- * which has a hash table's answers, so its cases by source name need one.
+ * table. A candidate finds the sources, also those of the main canvas, in
+ * registries (source_registry.h), which have a hash table's answers, so its cases
+ * by public source name need one.
  *
  * Traced: every lock/unlock with its mutex, every obs_source_get_ref /
  * obs_canvas_get_ref with the pool entry and its answer ('+' live, '-' dying),
@@ -438,6 +439,7 @@ obs_source_t *oracle_obs_get_transition_by_name(const char *name);
 #define obs_context_lookup_unlock cl_inner_unlock
 #define obs_context_lookup_find_uuid cl_inner_find_uuid
 #define obs_context_lookup_first cl_inner_first
+#define obs_context_lookup_main_canvas cl_inner_main_canvas
 #define obs_context_lookup_has_hash_table cl_inner_has_hash_table
 #define obs_context_lookup_hash_find cl_inner_hash_find
 #define obs_context_lookup_is_private cl_inner_is_private
@@ -455,6 +457,7 @@ obs_source_t *oracle_obs_get_transition_by_name(const char *name);
 #undef obs_context_lookup_is_private
 #undef obs_context_lookup_hash_find
 #undef obs_context_lookup_has_hash_table
+#undef obs_context_lookup_main_canvas
 #undef obs_context_lookup_first
 #undef obs_context_lookup_find_uuid
 #undef obs_context_lookup_unlock
@@ -487,11 +490,18 @@ struct obs_context_data *obs_context_lookup_find_uuid(uint32_t kind, const char 
 	return cl_inner_find_uuid(kind, uuid);
 }
 
-struct obs_context_data *obs_context_lookup_first(uint32_t kind, obs_canvas_t *canvas);
-struct obs_context_data *obs_context_lookup_first(uint32_t kind, obs_canvas_t *canvas)
+struct obs_context_data *obs_context_lookup_first(uint32_t kind);
+struct obs_context_data *obs_context_lookup_first(uint32_t kind)
 {
 	cl_check_locked();
-	return cl_inner_first(kind, canvas);
+	return cl_inner_first(kind);
+}
+
+obs_canvas_t *obs_context_lookup_main_canvas(void);
+obs_canvas_t *obs_context_lookup_main_canvas(void)
+{
+	cl_check_locked();
+	return cl_inner_main_canvas();
 }
 
 bool obs_context_lookup_has_hash_table(const struct obs_context_data *first);
@@ -582,6 +592,7 @@ static void cl_run(cl_candidate candidate, const struct oracle_cl_case *c, struc
 	if (candidate != cl_original_call) {
 		oracle_source_registry_use(&cl_core);
 		oracle_source_registry_sync();
+		oracle_canvas_sources_sync(&cl_canvas_pool[0]);
 	}
 	void *res = candidate(c->kind % 6, cl_core.data.main_canvas, c->query);
 
@@ -594,8 +605,10 @@ static void cl_run(cl_candidate candidate, const struct oracle_cl_case *c, struc
 	out->refs = cl_refs;
 	memcpy(out->trace, cl_trace, sizeof(out->trace));
 
-	if (candidate != cl_original_call)
+	if (candidate != cl_original_call) {
+		oracle_canvas_sources_end(&cl_canvas_pool[0]);
 		oracle_source_registry_end();
+	}
 	cl_disarm(c);
 }
 
@@ -705,15 +718,15 @@ unsigned oracle_context_lookup_adapters(void)
 	obs_context_lookup_unlock(2, NULL);
 
 	obs_context_lookup_lock(3, NULL);
-	cl_expect(23, obs_context_lookup_first(3, NULL) == &pool[1].context);
+	cl_expect(23, obs_context_lookup_main_canvas() == &cl_canvas_pool[0]);
 	obs_context_lookup_unlock(3, NULL);
 
 	obs_context_lookup_lock(4, NULL);
-	cl_expect(24, obs_context_lookup_first(4, NULL) == &cl_canvas_pool[0].context);
+	cl_expect(24, obs_context_lookup_first(4) == &cl_canvas_pool[0].context);
 	obs_context_lookup_unlock(4, NULL);
 
 	obs_context_lookup_lock(5, cl_core.data.main_canvas);
-	cl_expect(25, obs_context_lookup_first(5, cl_core.data.main_canvas) == &pool[1].context);
+	cl_expect(25, cl_depth == 1);
 	obs_context_lookup_unlock(5, cl_core.data.main_canvas);
 
 	cl_disarm(&c);

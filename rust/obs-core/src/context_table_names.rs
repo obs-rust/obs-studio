@@ -5,10 +5,15 @@
 //! name through a uthash table keyed on `struct obs_context_data`'s `name`
 //! (link `hh`), each table guarded by its own mutex. Insertion remembers that
 //! mutex in the context, then under it adds the context; a name already in
-//! the table is warned about and replaced by a unique one first. Removal
+//! the table is replaced by a unique one first, and warned about. Removal
 //! takes the context out under the mutex it is given, and does nothing for a
 //! NULL context or one that was never added (an object that failed to
 //! initialize).
+//!
+//! Intentional difference: the C warns with the table's mutex held. The log
+//! handler is code of another module, which may ask for the same table on
+//! another thread and wait for it, so here the warning comes after the unlock
+//! (#7702).
 //!
 //! The table stays C-owned, as do the allocator, the unique-name rule and
 //! the log: [`NameHost`] wraps the uthash operations, the mutex calls and
@@ -31,10 +36,10 @@ pub trait NameHost {
     /// `obs_context_deduplicate_name(*table, context->name)`: `None` when the
     /// name is free.
     fn deduplicate(&mut self, table: Self::Table, context: Self::Context) -> Option<Self::Name>;
-    /// The duplicate-name warning, naming `context->name` and `new_name`.
-    fn warn_duplicate(&mut self, context: Self::Context, new_name: Self::Name);
-    /// `bfree(context->name)`, then `context->name = new_name`.
-    fn replace(&mut self, context: Self::Context, new_name: Self::Name);
+    /// The duplicate-name warning, then `bfree()` of the name that was taken.
+    fn warn_duplicate(&mut self, duplicate: Duplicate<Self::Name>);
+    /// `context->name = new_name`, returning the old one.
+    fn replace(&mut self, context: Self::Context, new_name: Self::Name) -> Self::Name;
     /// `HASH_ADD_STR` of `context`.
     fn add(&mut self, table: Self::Table, context: Self::Context);
     /// `context->hh.tbl != NULL`.
@@ -43,20 +48,43 @@ pub trait NameHost {
     fn delete(&mut self, table: Self::Table, context: Self::Context);
 }
 
+/// A name that was taken, and the one the context got instead. A later rename
+/// keeps that one until the context is freed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use = "warn about it after the unlock"]
+pub struct Duplicate<N> {
+    pub taken: N,
+    pub unique: N,
+}
+
 /// `obs_context_data_insert_name`: remember `mutex`, then under it add
 /// `context` to `table`, renamed when its name is taken.
 pub fn insert<H: NameHost>(host: &mut H, context: H::Context, mutex: H::Mutex, table: H::Table) {
     host.set_mutex(context, mutex);
 
     host.lock(mutex);
-    if let Some(new_name) = host.deduplicate(table, context) {
-        // The context is not created yet, so the old name does not go to
-        // the rename cache.
-        host.warn_duplicate(context, new_name);
-        host.replace(context, new_name);
-    }
-    host.add(table, context);
+    let duplicate = insert_in_locked_table(host, context, table);
     host.unlock(mutex);
+    if let Some(duplicate) = duplicate {
+        host.warn_duplicate(duplicate);
+    }
+}
+
+/// The insert inside [`insert`], for a caller that holds the lock of `table`
+/// itself.
+pub fn insert_in_locked_table<H: NameHost>(
+    host: &mut H,
+    context: H::Context,
+    table: H::Table,
+) -> Option<Duplicate<H::Name>> {
+    // The context is not created yet, so the old name does not go to the rename
+    // cache.
+    let duplicate = host.deduplicate(table, context).map(|unique| Duplicate {
+        taken: host.replace(context, unique),
+        unique,
+    });
+    host.add(table, context);
+    duplicate
 }
 
 /// What [`remove`] did.

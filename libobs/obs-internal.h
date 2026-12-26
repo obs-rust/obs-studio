@@ -1186,6 +1186,21 @@ extern void obs_context_registry_links(struct obs_context_data *context, struct 
 extern void obs_context_registry_lock(pthread_mutex_t *mutex);
 extern void obs_context_registry_unlock(pthread_mutex_t *mutex);
 
+/* The same for the sources of one canvas: the addresses of what their list
+ * needs in the canvas and in a source. */
+struct obs_canvas_sources_slot {
+	void **state;
+	pthread_mutex_t *mutex;
+	uint32_t *leavers;
+};
+struct obs_canvas_sources_entry {
+	obs_canvas_t **listed_in;
+	obs_weak_canvas_t *const *canvas;
+	pthread_mutex_t *link_mutex;
+};
+extern void obs_canvas_sources_slot(obs_canvas_t *canvas, struct obs_canvas_sources_slot *slot);
+extern void obs_canvas_sources_entry(obs_source_t *source, struct obs_canvas_sources_entry *entry);
+
 /* The newest object of an enum obs_obj_type, and the next older one; NULL at
  * the end. The caller holds the type's mutex, which is recursive. */
 extern struct obs_context_data *obs_context_registry_first(int type);
@@ -1438,9 +1453,15 @@ struct obs_canvas {
 	/* Video info for this canvas, FPS ignored */
 	struct obs_video_info ovi;
 
-	/* Hash table containing scenes (and groups) associated with this canvas */
+	/* Hash table containing scenes (and groups) associated with this canvas.
+	 * Only the C reference uses it: the hybrid has a registry of obs-core
+	 * instead (#7702), under the same mutex. */
 	struct obs_source *sources;
+	void *sources_registry;
 	pthread_mutex_t sources_mutex;
+	/* Atomic: the sources that are leaving without a reference on the canvas
+	 * (source->listed_in). obs_canvas_destroy() waits for them. */
+	uint32_t source_leavers;
 
 	/* For now, canvas objects mainly act as a proxy for the existing view and video mix objects,
 	 * though this may change in the future. */
@@ -1804,22 +1825,36 @@ struct obs_source {
 	/* canvas this source belongs to (only used for scenes);
 	 * guarded by obs_source_canvas_link_mutex() */
 	obs_weak_canvas_t *canvas;
+
+	/* The canvas whose list this source is in, or NULL. Only obs-core uses it
+	 * (canvas_sources.rs, #7702; the C reference has hh.tbl).
+	 *
+	 * The rule: while this is set, that canvas is not freed. Its destroy first
+	 * takes every source out of the list, and frees the canvas only after
+	 * every thread it finds in source_leavers is done.
+	 *
+	 * It is written with both the canvas's sources_mutex and this source's
+	 * link mutex held. So a reader holds one of the two, and may use the
+	 * canvas until it unlocks:
+	 * - insert, remove, rename and the canvas's destroy hold sources_mutex, on
+	 *   a canvas they have a reference on (or are destroying);
+	 * - a source that leaves a canvas without references left holds the link
+	 *   mutex. It cannot wait for sources_mutex then, because the others take
+	 *   the two in the other order. It counts itself in source_leavers, which
+	 *   keeps the canvas, unlocks, and then takes sources_mutex.
+	 *
+	 * No code of another module runs while the link mutex is held, the log
+	 * handler included. The same goes for a thread in source_leavers. */
+	obs_canvas_t *listed_in;
 };
 
-/* The lock on source->canvas: the source's rename mutex, which is taken last
- * (after a canvas's sources_mutex). While it is held no callback runs and no
- * other lock is waited for, except the leaf lock of the name hints. */
+/* The lock on source->canvas and listed_in: the source's rename mutex, which is
+ * taken last (after a canvas's sources_mutex). While it is held no callback
+ * runs and no other lock is waited for, except the leaf lock of the name
+ * hints. */
 static inline pthread_mutex_t *obs_source_canvas_link_mutex(const obs_source_t *source)
 {
 	return (pthread_mutex_t *)(uintptr_t)&source->context.rename_cache_mutex;
-}
-
-/* Whether the source is in the canvas's name table. The caller holds
- * canvas->sources_mutex. In the hybrid a source that leaves a canvas's table
- * gets hh.tbl = NULL, so a table freed and allocated again cannot match. */
-static inline bool obs_canvas_lists_source(const obs_canvas_t *canvas, const obs_source_t *source)
-{
-	return canvas->sources && source->context.hh.tbl == canvas->sources->context.hh.tbl;
 }
 
 /* Borrowed field addresses only; no locking, type validation or references.

@@ -41,12 +41,8 @@ enum Event {
     LogCreated(bool),
     Destroy,
     ClearMix,
-    Head,
-    HashClear,
-    Next(usize),
-    WaitCanvas(usize),
-    WaitGlobal(usize),
-    Unlisted(usize),
+    First(Option<usize>),
+    Unlist(usize),
     Lock,
     Unlock,
     IsScene(usize),
@@ -56,6 +52,7 @@ enum Event {
     RemoveName,
     LogDestroyed,
     WaitForSizeReads,
+    WaitForLeavers,
     DestroyMutex,
     ViewFree,
     Free,
@@ -97,8 +94,6 @@ struct Fixture {
     next_mix: usize,
     next_uuid: u32,
     unnamed: u32,
-    next_link: Vec<Option<usize>>,
-    waits_on_canvas: Vec<usize>,
     scene: Vec<bool>,
     refs: Vec<i32>,
     /// A source freed by the release of the scene whose item owned it.
@@ -137,8 +132,6 @@ impl Fixture {
             next_mix: 0,
             next_uuid: 0,
             unnamed: 0,
-            next_link: Vec::new(),
-            waits_on_canvas: Vec::new(),
             scene: Vec::new(),
             refs: Vec::new(),
             freed: Vec::new(),
@@ -178,12 +171,6 @@ impl Fixture {
         self.refs.push(1);
         self.freed.push(false);
         self.owns.push(None);
-        self.next_link.push(None);
-        self.waits_on_canvas.push(canvas);
-        let previous = self.canvases[canvas].sources.last().copied();
-        if let Some(previous) = previous {
-            self.next_link[previous] = Some(source);
-        }
         self.canvases[canvas].sources.push(source);
     }
 
@@ -343,9 +330,13 @@ impl Host for Fixture {
     }
     /// A source being destroyed on another thread is freed as soon as it sees
     /// that it is out of the list.
-    fn source_unlisted(&mut self, source: usize) {
+    fn unlist_source(&mut self, source: usize) {
         self.live(source);
-        self.events.push(Event::Unlisted(source));
+        self.events.push(Event::Unlist(source));
+        let canvas = self.locked.expect("a source taken out unlocked");
+        self.canvases[canvas]
+            .sources
+            .retain(|entry| *entry != source);
         if self.released_in_signal == Some(source) {
             self.freed[source] = true;
         }
@@ -356,31 +347,11 @@ impl Host for Fixture {
             self.mixes.retain(|entry| *entry != mix);
         }
     }
-    fn source_head(&mut self, canvas: usize) -> Option<usize> {
-        self.events.push(Event::Head);
-        assert_eq!(self.locked, Some(canvas), "the list is read unlocked");
-        self.canvases[canvas].sources.first().copied()
-    }
-    fn hash_clear_sources(&mut self, canvas: usize) {
-        self.events.push(Event::HashClear);
-        self.canvases[canvas].sources.clear();
-    }
-    fn source_next(&mut self, source: usize) -> Option<usize> {
-        self.live(source);
-        let next = self.next_link[source];
-        self.events.push(Event::Next(next.unwrap_or(usize::MAX)));
-        next
-    }
-    fn source_waits_on_canvas(&mut self, source: usize, canvas: usize) -> bool {
-        self.live(source);
-        let waits = self.waits_on_canvas[source] == canvas;
-        self.events.push(Event::WaitCanvas(source));
-        waits
-    }
-    fn source_wait_on_global(&mut self, source: usize) {
-        self.live(source);
-        self.events.push(Event::WaitGlobal(source));
-        self.waits_on_canvas[source] = usize::MAX;
+    fn first_source(&mut self) -> Option<usize> {
+        let canvas = self.locked.expect("the list is read unlocked");
+        let first = self.canvases[canvas].sources.first().copied();
+        self.events.push(Event::First(first));
+        first
     }
     fn source_is_scene(&mut self, source: usize) -> bool {
         self.live(source);
@@ -424,6 +395,11 @@ impl Host for Fixture {
     }
     fn wait_for_size_reads(&mut self) {
         self.events.push(Event::WaitForSizeReads);
+    }
+    fn wait_for_leavers(&mut self, canvas: usize) {
+        assert_eq!(self.locked, None, "a leaver needs the list's lock");
+        assert!(self.canvases[canvas].sources.is_empty());
+        self.events.push(Event::WaitForLeavers);
     }
     fn on_media_thread(&mut self) -> bool {
         self.media_thread
@@ -832,12 +808,13 @@ fn destroy_clears_mix_and_tables() {
             .windows(2)
             .any(|pair| pair == [Event::Destroy, Event::ClearMix])
     );
-    let tail = &events[events.len() - 6..];
+    let tail = &events[events.len() - 7..];
     assert_eq!(
         tail,
         [
             Event::LogDestroyed,
             Event::WaitForSizeReads,
+            Event::WaitForLeavers,
             Event::DestroyMutex,
             Event::ContextFree,
             Event::ViewFree,
@@ -865,48 +842,38 @@ fn destroy_releases_scene_refs_only_for_scene_ref() {
 }
 
 #[test]
-fn destroy_empties_the_list_first_and_hands_the_mutex_over() {
+fn destroy_empties_the_list_before_it_releases_a_scene() {
     let mut f = Fixture::new();
-    let canvas =
-        canvas_lifecycle::create(&mut f, Some("destroy handoff"), None, SCENE_REF).unwrap();
+    let canvas = canvas_lifecycle::create(&mut f, Some("destroy order"), None, SCENE_REF).unwrap();
     f.add_source(canvas, true);
     f.add_source(canvas, true);
     f.add_source(canvas, true);
     canvas_lifecycle::destroy(&mut f, canvas);
-    let events = f.take_events();
-    let head = events
-        .iter()
-        .position(|event| *event == Event::Head)
-        .unwrap();
-    let clear = events
-        .iter()
-        .position(|event| *event == Event::HashClear)
-        .unwrap();
-    assert!(head < clear, "the list head is read before it is emptied");
-    assert_eq!(
-        events
-            .iter()
-            .filter(|event| matches!(event, Event::WaitGlobal(_)))
-            .count(),
-        3,
-        "each source waiting on the canvas is handed to the core mutex"
-    );
-    // Every next link is read before the first release (#6439), and both
-    // the walk and the releases are in list order.
-    let walk: Vec<&Event> = events
-        .iter()
-        .skip(clear)
-        .filter(|event| matches!(event, Event::Next(_) | Event::Release(_)))
+    // Every source is out before the first release (#6439), and both go in list
+    // order.
+    let walk: Vec<Event> = f
+        .take_events()
+        .into_iter()
+        .filter(|event| {
+            matches!(
+                event,
+                Event::First(_) | Event::Unlist(_) | Event::Release(_)
+            )
+        })
         .collect();
     assert_eq!(
         walk,
         [
-            &Event::Next(1),
-            &Event::Next(2),
-            &Event::Next(usize::MAX),
-            &Event::Release(0),
-            &Event::Release(1),
-            &Event::Release(2)
+            Event::First(Some(0)),
+            Event::Unlist(0),
+            Event::First(Some(1)),
+            Event::Unlist(1),
+            Event::First(Some(2)),
+            Event::Unlist(2),
+            Event::First(None),
+            Event::Release(0),
+            Event::Release(1),
+            Event::Release(2)
         ]
     );
     assert!(f.canvases[canvas].sources.is_empty());
@@ -927,18 +894,13 @@ fn destroy_never_reads_a_source_a_scene_release_freed() {
     f.owns[0] = Some(1);
     canvas_lifecycle::destroy(&mut f, canvas);
     assert!(f.freed[0] && f.freed[1] && f.freed[2]);
-    assert_eq!(
-        f.waits_on_canvas,
-        [usize::MAX; 3],
-        "every listed source, the group included, was handed to the core mutex"
-    );
     assert!(!f.canvas(canvas).alive);
 }
 
 /// #7744: a source whose last reference goes while the canvas is destroyed is
-/// freed as soon as the walk has marked it, so the walk must be done with it.
+/// freed as soon as the destroy took it out, so the destroy must be done with it.
 #[test]
-fn destroy_reads_nothing_of_a_source_it_marked_unlisted() {
+fn destroy_reads_nothing_of_a_source_it_took_out() {
     let mut f = Fixture::new();
     let canvas = canvas_lifecycle::create(&mut f, Some("destroy race"), None, SCENE_REF).unwrap();
     f.add_source(canvas, false);
@@ -949,9 +911,9 @@ fn destroy_reads_nothing_of_a_source_it_marked_unlisted() {
     let events = f.take_events();
     let at = |event: Event| events.iter().position(|e| *e == event).unwrap();
     for source in 0..3 {
-        assert!(at(Event::Lock) < at(Event::Unlisted(source)));
-        assert!(at(Event::Unlisted(source)) < at(Event::Unlock));
-        assert!(at(Event::WaitGlobal(source)) < at(Event::Unlisted(source)));
+        assert!(at(Event::Lock) < at(Event::Unlist(source)));
+        assert!(at(Event::Unlist(source)) < at(Event::Unlock));
+        assert!(at(Event::IsScene(source)) < at(Event::Unlist(source)));
     }
     assert!(at(Event::Unlock) < at(Event::Release(2)));
 }
