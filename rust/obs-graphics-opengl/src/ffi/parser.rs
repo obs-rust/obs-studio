@@ -6,9 +6,16 @@
 //! `libobs/util/cf-parser.h`, `cf-lexer.h`, `lexer.h` and `darray.h`.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::ptr;
 
+use super::buffers::{Attrib, AttribType};
+use super::host::{self, LOG_ERROR, LOG_WARNING};
+use super::params::{Declaration, ParamType};
 use super::samplers::gs_sampler_info;
-use super::shaders::{ShaderSource, Stage};
+use super::shader_parser::{
+    self as glsl, Attribute, Func, Qualifier, Shader, Struct, Token, TokenKind, Var,
+};
+use super::shaders::{Input, ShaderSource, Stage};
 
 /// `DARRAY(...)`
 #[repr(C)]
@@ -149,12 +156,302 @@ pub struct Functions {
     pub cf_preprocessor_free: unsafe extern "C" fn(*mut cf_preprocessor),
 }
 
+/// # Safety
+/// `text` is null or a C string that lives as long as the result is used.
+unsafe fn optional_bytes<'a>(text: *const c_char) -> Option<&'a [u8]> {
+    // SAFETY: as the caller promises.
+    (!text.is_null()).then(|| unsafe { CStr::from_ptr(text) }.to_bytes())
+}
+
+/// # Safety
+/// See [`optional_bytes`].
+unsafe fn bytes<'a>(text: *const c_char) -> &'a [u8] {
+    // SAFETY: as the caller promises.
+    unsafe { optional_bytes(text) }.unwrap_or_default()
+}
+
+/// The result of `shader_parse`.
+struct Parsed {
+    parser: Box<shader_parser>,
+    functions: &'static Functions,
+}
+
+impl Parsed {
+    /// `None`, which is logged, if the text has an error.
+    ///
+    /// # Safety
+    /// `file` is null or a C string.
+    unsafe fn new(functions: &'static Functions, text: &CStr, file: *const c_char) -> Option<Self> {
+        let mut parsed = Self {
+            // SAFETY: all fields may be zero, which is what
+            // `shader_parser_init` writes.
+            parser: Box::new(unsafe { std::mem::zeroed() }),
+            functions,
+        };
+        // SAFETY: a new parser, and C strings. The parser does not move.
+        let (success, errors) = unsafe {
+            let parser = &raw mut *parsed.parser;
+            let success = (functions.shader_parse)(parser, text.as_ptr(), file);
+            let errors = (functions.error_data_buildstring)(&raw mut (*parser).error_list);
+            (success, errors)
+        };
+        if !errors.is_null() {
+            // SAFETY: a C string from `bmalloc`.
+            unsafe {
+                host::log(
+                    LOG_WARNING,
+                    &format!(
+                        "Shader parser errors/warnings:\n{}\n",
+                        CStr::from_ptr(errors).to_string_lossy()
+                    ),
+                );
+                host::bfree(errors.cast());
+            }
+        }
+        success.then_some(parsed)
+    }
+
+    fn params(&self) -> &[shader_var] {
+        // SAFETY: filled by `shader_parse`.
+        unsafe { self.parser.params.items() }
+    }
+
+    fn samplers(&self) -> &[shader_sampler] {
+        // SAFETY: filled by `shader_parse`.
+        unsafe { self.parser.samplers.items() }
+    }
+
+    /// What the translation reads.
+    fn shader(&self) -> Shader<'_> {
+        // SAFETY: `shader_parse` filled the arrays with these types. Their
+        // strings are C strings and live as long as the parser.
+        unsafe {
+            let tokens = self.parser.pp.tokens.items::<cf_token>();
+            Shader {
+                tokens: tokens.iter().map(|it| token(it)).collect(),
+                params: vars(&self.parser.params),
+                structs: self
+                    .parser
+                    .structs
+                    .items::<shader_struct>()
+                    .iter()
+                    .map(|it| Struct {
+                        name: bytes(it.name),
+                        vars: vars(&it.vars),
+                    })
+                    .collect(),
+                samplers: self.samplers().iter().map(|it| bytes(it.name)).collect(),
+                funcs: self
+                    .parser
+                    .funcs
+                    .items::<shader_func>()
+                    .iter()
+                    .map(|it| Func {
+                        name: bytes(it.name),
+                        return_type: bytes(it.return_type),
+                        mapping: optional_bytes(it.mapping),
+                        params: vars(&it.params),
+                        // It points into the tokens.
+                        start: (it.start.addr() - tokens.as_ptr().addr()) / size_of::<cf_token>(),
+                    })
+                    .collect(),
+            }
+        }
+    }
+}
+
+/// # Safety
+/// A token of a parser that lives as long as the result is used.
+unsafe fn token<'a>(token: &cf_token) -> Token<'a> {
+    Token {
+        kind: match token.ty {
+            0 => TokenKind::End,
+            1 => TokenKind::Name,
+            3 | 4 => TokenKind::Space,
+            6 => TokenKind::Punctuation,
+            // `CFTOKEN_NUM` and `CFTOKEN_STRING`
+            _ => TokenKind::Literal,
+        },
+        text: if token.str.array.is_null() {
+            &[]
+        } else {
+            // SAFETY: the text of the token, in the text of the lexer.
+            unsafe { std::slice::from_raw_parts(token.str.array.cast(), token.str.len) }
+        },
+    }
+}
+
+/// # Safety
+/// An array of `struct shader_var` of a parser that lives as long as the
+/// result is used.
+unsafe fn vars<'a>(array: &darray) -> Vec<Var<'a>> {
+    // SAFETY: as the caller promises.
+    unsafe { array.items::<shader_var>() }
+        .iter()
+        // SAFETY: C strings of the parser.
+        .map(|var| unsafe {
+            Var {
+                type_name: bytes(var.ty),
+                name: bytes(var.name),
+                mapping: optional_bytes(var.mapping),
+                qualifier: match var.var_type {
+                    1 => Qualifier::InOut,
+                    2 => Qualifier::Out,
+                    3 => Qualifier::Uniform,
+                    4 => Qualifier::Const,
+                    _ => Qualifier::None,
+                },
+                array_count: usize::try_from(var.array_count).unwrap_or(0),
+            }
+        })
+        .collect()
+}
+
+impl Drop for Parsed {
+    /// `shader_parser_free`
+    fn drop(&mut self) {
+        // SAFETY: all of it is from `bmalloc`, and freed once.
+        unsafe {
+            let free = |text: *mut c_char| host::bfree(text.cast());
+            let free_vars = |vars: &darray| {
+                for var in vars.items::<shader_var>() {
+                    free(var.ty);
+                    free(var.name);
+                    free(var.mapping);
+                    host::bfree(var.default_val.array);
+                }
+                host::bfree(vars.array);
+            };
+            let parser = &mut *self.parser;
+            free_vars(&parser.params);
+            for it in parser.structs.items::<shader_struct>() {
+                free_vars(&it.vars);
+                free(it.name);
+            }
+            for it in parser.samplers.items::<shader_sampler>() {
+                for strings in [&it.states, &it.values] {
+                    for &text in strings.items::<*mut c_char>() {
+                        free(text);
+                    }
+                    host::bfree(strings.array);
+                }
+                free(it.name);
+            }
+            for it in parser.funcs.items::<shader_func>() {
+                free_vars(&it.params);
+                free(it.name);
+                free(it.return_type);
+                free(it.mapping);
+            }
+            (self.functions.cf_lexer_free)(&raw mut parser.lex);
+            (self.functions.cf_preprocessor_free)(&raw mut parser.pp);
+            for it in parser.error_list.errors.items::<error_item>() {
+                free(it.error);
+            }
+            for array in [
+                &parser.error_list.errors,
+                &parser.structs,
+                &parser.samplers,
+                &parser.funcs,
+            ] {
+                host::bfree(array.array);
+            }
+        }
+    }
+}
+
+/// `get_attrib_type`. An unknown semantic counts as a position, as in C.
+fn attrib(mapping: &[u8]) -> Attrib {
+    let (ty, index) = match mapping {
+        b"NORMAL" => (AttribType::Normal, 0),
+        b"TANGENT" => (AttribType::Tangent, 0),
+        b"COLOR" => (AttribType::Color, 0),
+        b"TARGET" => (AttribType::Target, 0),
+        _ => match mapping.strip_prefix(b"TEXCOORD") {
+            // Without a digit the number is huge, and matches no coordinates.
+            Some(number) => (
+                AttribType::Texcoord,
+                usize::from(number.first().copied().unwrap_or(0)).wrapping_sub(b'0'.into()),
+            ),
+            None => (AttribType::Position, 0),
+        },
+    };
+    Attrib {
+        ty,
+        index,
+        location: -1,
+    }
+}
+
 /// `gl_shader_parse`. `None`, which is logged, if the shader has an error.
 ///
 /// # Safety
 /// `file` is null or a C string.
 pub unsafe fn parse(stage: Stage, text: &CStr, file: *const c_char) -> Option<ShaderSource> {
-    todo!()
+    let Some(functions) = host::parser_functions() else {
+        host::log(LOG_ERROR, "OpenGL: libobs has no shader parser");
+        return None;
+    };
+    // SAFETY: as the caller promises.
+    let parsed = unsafe { Parsed::new(functions, text, file) }?;
+    let mut samplers = Vec::with_capacity(parsed.samplers().len());
+    for sampler in 0..parsed.samplers().len() {
+        // SAFETY: one of the samplers, and all fields may be zero.
+        unsafe {
+            let mut info = std::mem::zeroed();
+            let array = parsed.parser.samplers.array.cast::<shader_sampler>();
+            (functions.shader_sampler_convert)(array.add(sampler), &raw mut info);
+            samplers.push(info);
+        }
+    }
+    let shader = parsed.shader();
+    let translation = match glsl::translate(
+        &shader,
+        match stage {
+            Stage::Vertex => glsl::Stage::Vertex,
+            Stage::Pixel => glsl::Stage::Pixel,
+        },
+    ) {
+        Ok(translation) => translation,
+        Err(error) => {
+            host::log(LOG_ERROR, &error.to_string());
+            return None;
+        }
+    };
+    let params = parsed
+        .params()
+        .iter()
+        .zip(&translation.sampler_ids)
+        // SAFETY: C strings and bytes of the parser.
+        .map(|(var, &sampler)| unsafe {
+            Declaration {
+                ty: ParamType::from_raw((functions.get_shader_param_type)(var.ty)),
+                name: CString::from_vec_unchecked(bytes(var.name).to_vec()),
+                array_count: var.array_count,
+                default: var.default_val.items::<u8>().to_vec(),
+                sampler,
+            }
+        })
+        .collect();
+    let inputs = translation
+        .attributes
+        .into_iter()
+        // Only a vertex shader reads from buffers.
+        .filter(|attribute: &Attribute<'_>| attribute.input && stage == Stage::Vertex)
+        .filter_map(|attribute| {
+            Some(Input {
+                attrib: attrib(attribute.mapping),
+                name: CString::new(attribute.name).ok()?,
+            })
+        })
+        .collect();
+    let glsl = CString::new(translation.glsl).ok()?;
+    Some(ShaderSource {
+        glsl,
+        params,
+        inputs,
+        samplers,
+    })
 }
 
 /// For the message of an error, `device_*shader_create` give the caller memory
@@ -163,5 +460,16 @@ pub unsafe fn parse(stage: Stage, text: &CStr, file: *const c_char) -> Option<Sh
 /// # Safety
 /// `out` is null or valid to write.
 pub unsafe fn give_message(message: Option<CString>, out: *mut *mut c_char) {
-    todo!()
+    let Some(message) = message.filter(|_| !out.is_null()) else {
+        return;
+    };
+    let bytes = message.as_bytes_with_nul();
+    // SAFETY: room for the bytes, and an out parameter.
+    unsafe {
+        let copy = host::bmalloc(bytes.len()).cast::<c_char>();
+        if !copy.is_null() {
+            ptr::copy_nonoverlapping(bytes.as_ptr().cast(), copy, bytes.len());
+        }
+        out.write(copy);
+    }
 }
