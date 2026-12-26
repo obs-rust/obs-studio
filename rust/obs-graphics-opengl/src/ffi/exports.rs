@@ -20,7 +20,7 @@ use super::samplers::Decode;
 pub use super::samplers::gs_sampler_info;
 use super::shaders::Stage;
 use super::textures::{Region, Shape};
-use super::{buffers, params, samplers, shaders, stagesurf, textures, timers};
+use super::{buffers, samplers, shaders, stagesurf, textures, timers};
 
 /// `GS_DEVICE_OPENGL` of `libobs/graphics/graphics.h`.
 pub const GS_DEVICE_OPENGL: c_int = 1;
@@ -1188,13 +1188,13 @@ pub unsafe extern "C" fn gs_shader_get_world_matrix(
 }
 
 /// # Safety
-/// The contract of [`params`], and out parameters are live.
+/// The contract of [`Param`], and out parameters are live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gs_shader_get_param_info(
     param: *const gs_sparam_t,
     info: *mut gs_shader_param_info,
 ) {
-    // SAFETY: the caller keeps the contract of `params`.
+    // SAFETY: the caller keeps the contract of `Param`.
     unsafe {
         let param = &*param.cast::<Param>();
         info.write(gs_shader_param_info {
@@ -1205,10 +1205,10 @@ pub unsafe extern "C" fn gs_shader_get_param_info(
 }
 
 /// # Safety
-/// The contract of [`params`], and out parameters are live.
+/// The contract of [`Param`], and out parameters are live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gs_shader_set_bool(param: *mut gs_sparam_t, val: bool) {
-    // SAFETY: the caller keeps the contract of `params`.
+    // SAFETY: the caller keeps the contract of `Param`.
     unsafe {
         let val = c_int::from(val);
         (*param.cast::<Param>()).set_value(&raw const val);
@@ -1216,117 +1216,117 @@ pub unsafe extern "C" fn gs_shader_set_bool(param: *mut gs_sparam_t, val: bool) 
 }
 
 /// # Safety
-/// The contract of [`params`], and out parameters are live.
+/// The contract of [`Param`], and out parameters are live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gs_shader_set_float(param: *mut gs_sparam_t, val: f32) {
-    // SAFETY: the caller keeps the contract of `params`.
+    // SAFETY: the caller keeps the contract of `Param`.
     unsafe {
         (*param.cast::<Param>()).set_value(&raw const val);
     }
 }
 
 /// # Safety
-/// The contract of [`params`], and out parameters are live.
+/// The contract of [`Param`], and out parameters are live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gs_shader_set_int(param: *mut gs_sparam_t, val: c_int) {
-    // SAFETY: the caller keeps the contract of `params`.
+    // SAFETY: the caller keeps the contract of `Param`.
     unsafe {
         (*param.cast::<Param>()).set_value(&raw const val);
     }
 }
 
 /// # Safety
-/// The contract of [`params`], and out parameters are live.
+/// The contract of [`Param`], and out parameters are live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gs_shader_set_matrix3(param: *mut gs_sparam_t, val: *const matrix3) {
-    // SAFETY: the caller keeps the contract of `params`.
+    // SAFETY: the caller keeps the contract of `Param`.
     unsafe {
         (*param.cast::<Param>()).set_matrix3(val.cast());
     }
 }
 
 /// # Safety
-/// The contract of [`params`], and out parameters are live.
+/// The contract of [`Param`], and out parameters are live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gs_shader_set_matrix4(param: *mut gs_sparam_t, val: *const matrix4) {
-    // SAFETY: the caller keeps the contract of `params`.
+    // SAFETY: the caller keeps the contract of `Param`.
     unsafe {
         (*param.cast::<Param>()).set_value(val.cast::<[f32; 16]>());
     }
 }
 
 /// # Safety
-/// The contract of [`params`], and out parameters are live.
+/// The contract of [`Param`], and out parameters are live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gs_shader_set_vec2(param: *mut gs_sparam_t, val: *const vec2) {
-    // SAFETY: the caller keeps the contract of `params`.
+    // SAFETY: the caller keeps the contract of `Param`.
     unsafe {
         (*param.cast::<Param>()).set_value(val.cast::<[f32; 2]>());
     }
 }
 
 /// # Safety
-/// The contract of [`params`], and out parameters are live.
+/// The contract of [`Param`], and out parameters are live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gs_shader_set_vec3(param: *mut gs_sparam_t, val: *const vec3) {
-    // SAFETY: the caller keeps the contract of `params`.
+    // SAFETY: the caller keeps the contract of `Param`.
     unsafe {
         (*param.cast::<Param>()).set_value(val.cast::<[f32; 3]>());
     }
 }
 
 /// # Safety
-/// The contract of [`params`], and out parameters are live.
+/// The contract of [`Param`], and out parameters are live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gs_shader_set_vec4(param: *mut gs_sparam_t, val: *const vec4) {
-    // SAFETY: the caller keeps the contract of `params`.
+    // SAFETY: the caller keeps the contract of `Param`.
     unsafe {
         (*param.cast::<Param>()).set_value(val.cast::<[f32; 4]>());
     }
 }
 
 /// # Safety
-/// The contract of [`params`], and out parameters are live.
+/// The contract of [`Param`], and out parameters are live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gs_shader_set_texture(param: *mut gs_sparam_t, val: *mut gs_texture_t) {
-    // SAFETY: the caller keeps the contract of `params`.
+    // SAFETY: the caller keeps the contract of `Param`.
     unsafe {
         (*param.cast::<Param>()).texture.set(val.cast());
     }
 }
 
 /// # Safety
-/// The contract of [`params`], and out parameters are live.
+/// The contract of [`Param`], and out parameters are live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gs_shader_set_val(
     param: *mut gs_sparam_t,
     val: *const c_void,
     size: usize,
 ) {
-    // SAFETY: the caller keeps the contract of `params`.
+    // SAFETY: the caller keeps the contract of `Param`.
     unsafe {
         (*param.cast::<Param>()).set_checked(std::slice::from_raw_parts(val.cast(), size));
     }
 }
 
 /// # Safety
-/// The contract of [`params`], and out parameters are live.
+/// The contract of [`Param`], and out parameters are live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gs_shader_set_default(param: *mut gs_sparam_t) {
-    // SAFETY: the caller keeps the contract of `params`.
+    // SAFETY: the caller keeps the contract of `Param`.
     unsafe {
         (*param.cast::<Param>()).set_default();
     }
 }
 
 /// # Safety
-/// The contract of [`params`], and out parameters are live.
+/// The contract of [`Param`], and out parameters are live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gs_shader_set_next_sampler(
     param: *mut gs_sparam_t,
     sampler: *mut gs_samplerstate_t,
 ) {
-    // SAFETY: the caller keeps the contract of `params`.
+    // SAFETY: the caller keeps the contract of `Param`.
     unsafe {
         (*param.cast::<Param>()).next_sampler.set(sampler.cast());
     }

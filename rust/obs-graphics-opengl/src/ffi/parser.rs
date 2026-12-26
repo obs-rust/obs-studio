@@ -393,7 +393,7 @@ pub unsafe fn parse(stage: Stage, text: &CStr, file: *const c_char) -> Option<Sh
         return None;
     };
     // SAFETY: as the caller promises.
-    let mut parsed = unsafe { Parsed::new(functions, text, file) }?;
+    let parsed = unsafe { Parsed::new(functions, text, file) }?;
     let mut samplers = Vec::with_capacity(parsed.samplers().len());
     for sampler in 0..parsed.samplers().len() {
         // SAFETY: one of the samplers, and all fields may be zero.

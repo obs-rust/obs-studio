@@ -3595,6 +3595,11 @@ area.
   textures or samplers it logs one error when it is created. *Linux, macOS*,
   pending merge. Issue
   [#7977](https://github.com/obs-rust/obs-studio/issues/7977).
+- **`gs_shader_set_vec3()` on OpenGL.** A plugin that sets a float3 parameter
+  of a shader directly now has the value reach the shader on Linux and macOS.
+  The OpenGL backend rejected it and logged an error for every draw. Effects
+  were not affected. *Linux, macOS*, pending merge. Issue
+  [#8018](https://github.com/obs-rust/obs-studio/issues/8018).
 - **Cube textures on OpenGL.** A cube texture a plugin creates with initial
   data now shows that data on Linux and macOS: the OpenGL backend bound it
   the wrong way, so every face stayed black, and it would have given faces
