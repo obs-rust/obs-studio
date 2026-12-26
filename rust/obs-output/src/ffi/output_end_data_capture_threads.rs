@@ -1,20 +1,16 @@
-//! `end_data_capture_thread()`, `shutdown_unstarted_encoders()` and
-//! `shutdown_unstarted_encoders_thread()` (hidden, #6862) over the real
-//! private C steps: the flags and the delay, the callbacks' addresses, the
-//! encoder and raw stops, the service, the delay cleanup, the atomics, the
-//! "deactivate" signal, the stopping event and the slot shutdowns, each
-//! behind a private adapter of the live
-//! `libobs/obs-output-end-data-capture-threads-fields.c.h`. libobs reaches
-//! them as `obs_output_end_data_capture_thread()`,
-//! `obs_output_shutdown_unstarted_encoders()` and
-//! `obs_output_shutdown_unstarted_encoders_thread()`, through that file's
-//! forwarders, which `obs_output_end_data_capture_internal()` starts on the
-//! end-capture thread or runs inline. The order is the safe core's
-//! ([`crate::output_end_data_capture_threads`]).
+//! `end_data_capture_thread()` and `shutdown_unstarted_encoders_thread()`
+//! (#6862) over the real private C steps: the flags and the delay, the
+//! callbacks' addresses, the encoder and raw stops, the service, the delay
+//! cleanup, `active`, the "deactivate" signal, the stopping event and the slot
+//! shutdowns, each behind a private adapter of the live
+//! `libobs/obs-output-end-data-capture-threads-fields.c.h`. The last step, and
+//! the thread itself, are [`super::output_threads`]'s (#7705), which runs them
+//! on the end-capture thread or on the thread that ends the capture. The order
+//! is the safe core's ([`crate::output_end_data_capture_threads`]).
 pub use super::output_start_stop_encoders::EncodedCallback;
+use super::output_threads;
 use crate::output_end_data_capture_threads::{
-    EndCaptureThreadsFields, Track, end_data_capture_thread, shutdown_unstarted_encoders,
-    shutdown_unstarted_encoders_thread,
+    EndCaptureThreadsFields, Track, end_data_capture_thread, shutdown_unstarted_encoders_thread,
 };
 use core::ffi::c_void;
 
@@ -50,7 +46,6 @@ unsafe extern "C" {
     fn obs_output_end_capture_threads_clear_active(output: *mut Output);
     fn obs_output_end_capture_threads_signal_deactivate(output: *mut Output);
     fn obs_output_end_capture_threads_signal_stopping(output: *mut Output);
-    fn obs_output_end_capture_threads_clear_end_thread_active(output: *mut Output);
     fn obs_output_end_capture_threads_has_encoder(
         output: *const Output,
         video: bool,
@@ -63,15 +58,16 @@ unsafe extern "C" {
     );
 }
 
-/// The caller's output, live and non-NULL.
-struct Live(*mut Output);
+/// The caller's output, live and non-NULL, and what
+/// [`EndCaptureThreadsFields::clear_end_thread_active`] does.
+struct Live<D>(*mut Output, D);
 
 // SAFETY (every method): `obs_output_end_data_capture_internal()`, the only
 // caller, passes a live output, which it keeps alive until the end-capture
 // thread is joined; the callbacks are the adapter's own addresses, passed
 // back unchanged; the safe core keeps `idx` below the track's array length
 // and shuts down only a slot that holds an encoder.
-impl EndCaptureThreadsFields for Live {
+impl<D: FnMut()> EndCaptureThreadsFields for Live<D> {
     type EncodedCallback = EncodedCallback;
     type RawVideoCallback = RawVideoCallback;
     fn flags(&mut self) -> u32 {
@@ -139,8 +135,7 @@ impl EndCaptureThreadsFields for Live {
         unsafe { obs_output_end_capture_threads_signal_stopping(self.0) }
     }
     fn clear_end_thread_active(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_output_end_capture_threads_clear_end_thread_active(self.0) }
+        (self.1)();
     }
     fn has_encoder(&mut self, track: Track, idx: usize) -> bool {
         // SAFETY: see the impl.
@@ -154,35 +149,49 @@ impl EndCaptureThreadsFields for Live {
     }
 }
 
-/// `static void *end_data_capture_thread(void *data)`.
+/// Which of the functions runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Work {
+    /// `end_data_capture_thread()`.
+    End,
+    /// `shutdown_unstarted_encoders_thread()`.
+    Shutdown,
+}
+
+/// The work of an end-capture thread. `finished` is its last step, which clears
+/// `end_data_capture_thread_active` in the C.
 ///
 /// # Safety
-/// As for the C function: `data` is a live output.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn obs_output_end_data_capture_thread(data: *mut c_void) -> *mut c_void {
+/// `output` is live.
+pub unsafe fn work_with(output: *mut Output, work: Work, finished: impl FnMut()) {
+    let output = &mut Live(output, finished);
+    match work {
+        Work::End => end_data_capture_thread(output),
+        Work::Shutdown => shutdown_unstarted_encoders_thread(output),
+    }
+}
+
+/// `end_data_capture_thread(output)`, on the end-capture thread or on its
+/// caller's.
+///
+/// # Safety
+/// `output` is live.
+pub(crate) unsafe fn run_end_thread(output: *mut Output) {
     // SAFETY: the caller's.
-    let _using = unsafe { super::output_threads::end_thread(data) };
-    end_data_capture_thread(&mut Live(data));
-    core::ptr::null_mut()
+    let _using = unsafe { output_threads::end_thread(output) };
+    // SAFETY: the caller's.
+    unsafe { work_with(output, Work::End, || output_threads::end_finished(output)) };
 }
 
-/// `static void shutdown_unstarted_encoders(obs_output_t *output)`.
+/// `shutdown_unstarted_encoders_thread(output)`, on the end-capture thread.
 ///
 /// # Safety
-/// As for the C function: `output` is a live output.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn obs_output_shutdown_unstarted_encoders(output: *mut Output) {
-    shutdown_unstarted_encoders(&mut Live(output));
-}
-
-/// `static void *shutdown_unstarted_encoders_thread(void *data)`.
-///
-/// # Safety
-/// As for the C function: `data` is a live output.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn obs_output_shutdown_unstarted_encoders_thread(
-    data: *mut c_void,
-) -> *mut c_void {
-    shutdown_unstarted_encoders_thread(&mut Live(data));
-    core::ptr::null_mut()
+/// `output` is live.
+pub(crate) unsafe fn run_shutdown_thread(output: *mut Output) {
+    // SAFETY: the caller's.
+    unsafe {
+        work_with(output, Work::Shutdown, || {
+            output_threads::end_finished(output);
+        });
+    };
 }

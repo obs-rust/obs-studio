@@ -20,8 +20,9 @@
 //!   the table under it. The destroy waits until every thread is joined
 //!   ([`Reconnects::wait_all`]) before it frees the output.
 //!
-//! [`EndThreads`] does the same for the end-capture threads, whose handle is
-//! still a C field: one caller starts each (#7903), and none is lost.
+//! [`EndThreads`] does the same for the end-capture threads: one caller starts
+//! each (#7903), and none is lost. A thread's handle is in the table before the
+//! thread can finish.
 //!
 //! [`StopWord`] is the one-stop-at-a-time guard (#6491) on one word (#7032).
 //! [`Users`] keeps a destroy away from an output that a call is still inside
@@ -35,8 +36,8 @@ use std::thread::{self, JoinHandle, ThreadId};
 use obs_util::ffi::tsan;
 use obs_util::platform::{CLong, CLongAtomic};
 
-/// The stack of a reconnect thread: glibc's default for `pthread_create()`,
-/// and at least the default of every other host. It runs the plugin's start.
+/// The stack of an output's threads: glibc's default for `pthread_create()`,
+/// and at least the default of every other host. They run plugin code.
 const STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// `OBS_OUTPUT_STOP_RUNNING` of `obs-internal.h`.
@@ -106,64 +107,63 @@ impl<'a> StopWord<'a> {
     }
 }
 
-/// Who starts an output's end-capture thread, and the handles that the C
-/// field has no room for (#7903). `T` is a handle.
+/// The C fields of the output that copy [`EndThreads`]. Each call runs under
+/// the table's lock, on a live output.
+pub trait EndMirror: Send + Sync {
+    /// `output->end_data_capture_thread_joinable`: there is a thread that
+    /// nobody joined, and `output->end_data_capture_thread_active`: an end
+    /// thread still works. Nothing in the hybrid reads either.
+    ///
+    /// `joinable` is written first. A C test waits until `active` is false and
+    /// may then look for the thread, so a thread that finished must already be
+    /// visible as joinable.
+    fn copy(&self, joinable: bool, active: bool);
+}
+
+/// The end-capture threads of one output: who starts one (#7903), which run,
+/// and the handles until somebody joins them.
 ///
-/// The lock is held for a look and a store, never while a thread is started
-/// or joined or a handler runs: a "deactivate" handler on the thread that one
-/// caller joins may wait for another caller here. Only a destroy waits, in
-/// [`Self::wait_published`].
-pub struct EndThreads<T> {
-    table: Mutex<EndTable<T>>,
+/// The lock is held for a look and a store, and while a thread is created, so
+/// that a thread cannot finish before its handle is in the table. It is never
+/// held while a thread is joined or a handler runs: a "deactivate" handler on
+/// the thread that one caller joins may wait for another caller here. Only a
+/// destroy waits, in [`Self::wait_published`].
+pub struct EndThreads<M> {
+    mirror: M,
+    table: Mutex<EndTable>,
     published: Condvar,
 }
 
-struct EndTable<T> {
+#[derive(Default)]
+struct EndTable {
     /// The destroy is past its stop, and joins only what is counted or
     /// published by now.
     closed: bool,
-    /// The [`EndStart`]s that exist: threads that may be about to start, or
-    /// that started and are in nobody's list yet.
+    /// The [`EndStart`]s that exist: threads that may be about to start.
     starting: usize,
-    /// One of them starts the shutdown thread of an inactive output, and has
-    /// not marked it active yet.
+    /// One of them starts the shutdown thread of an inactive output.
     shutdown_claimed: bool,
-    /// Handles that a later one took the field from before anyone joined them.
-    displaced: Vec<T>,
+    /// Ends that still work, on a thread or on their caller's.
+    working: usize,
+    /// The threads that nobody joins yet, running or finished. More than one
+    /// when a capture began and ended while a shutdown thread was started.
+    threads: Vec<JoinHandle<()>>,
 }
 
-impl<T> Default for EndThreads<T> {
-    fn default() -> Self {
+impl<M: EndMirror + 'static> EndThreads<M> {
+    /// No thread yet.
+    pub fn new(mirror: M) -> Self {
         Self {
-            table: Mutex::new(EndTable {
-                closed: false,
-                starting: 0,
-                shutdown_claimed: false,
-                displaced: Vec::new(),
-            }),
+            mirror,
+            table: Mutex::default(),
             published: Condvar::new(),
         }
-    }
-}
-
-impl<T> EndThreads<T> {
-    fn lock(&self) -> MutexGuard<'_, EndTable<T>> {
-        self.table.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// As [`Reconnects::with_table`].
-    fn with_table<R>(&self, f: impl FnOnce(&mut EndTable<T>) -> R) -> R {
-        let mut table = self.lock();
-        tsan::acquire(&self.table);
-        let result = f(&mut table);
-        tsan::release(&self.table);
-        result
     }
 
     /// The caller may be about to start an end thread. It asks for this before
     /// the step that decides it, so that a destroy never misses the thread.
     /// None after [`Self::close`]: the caller does the thread's work itself.
-    pub fn start(self: &Arc<Self>) -> Option<EndStart<T>> {
+    pub fn start(self: &Arc<Self>) -> Option<EndStart<M>> {
         self.with_table(|table| {
             if !table.closed {
                 table.starting += 1;
@@ -173,20 +173,12 @@ impl<T> EndThreads<T> {
         .then(|| EndStart(Arc::clone(self)))
     }
 
-    /// For a destroy, after its stop and before [`Self::wait_published`]: no
-    /// thread starts any more. One that was about to start may still be
-    /// published.
-    pub fn close(&self) {
-        self.with_table(|table| table.closed = true);
-    }
-
     /// The caller is the one that starts the shutdown thread of an inactive
-    /// output. None while an end thread runs, which `ending` tells, while
-    /// another caller is about to start that shutdown thread, or after
-    /// [`Self::close`].
-    pub fn claim_shutdown(self: &Arc<Self>, ending: impl FnOnce() -> bool) -> Option<EndStart<T>> {
+    /// output. None while an end works, while another caller is about to start
+    /// that shutdown thread, or after [`Self::close`].
+    pub fn claim_shutdown(self: &Arc<Self>) -> Option<EndStart<M>> {
         self.with_table(|table| {
-            if table.closed || table.shutdown_claimed || ending() {
+            if table.closed || table.shutdown_claimed || table.working != 0 {
                 return false;
             }
             table.shutdown_claimed = true;
@@ -196,18 +188,22 @@ impl<T> EndThreads<T> {
         .then(|| EndStart(Arc::clone(self)))
     }
 
-    /// Every published handle, for the caller alone to join. `field` takes the
-    /// one in the C field.
-    pub fn take(&self, field: impl FnOnce() -> Option<T>) -> Vec<T> {
+    /// An end began on the calling thread, which calls [`Self::finish`].
+    pub fn work_here(&self) {
         self.with_table(|table| {
-            let mut handles = core::mem::take(&mut table.displaced);
-            handles.extend(field());
-            handles
-        })
+            table.working += 1;
+            self.copy(table);
+        });
     }
 
-    /// For a destroy: waits until every thread that was about to start is
-    /// published, or did not start.
+    /// For a destroy, after its stop and before [`Self::wait_published`]: no
+    /// thread starts any more. One that was about to start still does.
+    pub fn close(&self) {
+        self.with_table(|table| table.closed = true);
+    }
+
+    /// For a destroy: waits until every thread that was about to start did, or
+    /// will not.
     pub fn wait_published(&self) {
         let table = self
             .published
@@ -218,33 +214,87 @@ impl<T> EndThreads<T> {
     }
 }
 
-/// An end thread between the decision to start it and its publication. It
-/// holds the table, which a destroy may free the output's reference to as soon
-/// as this is dropped.
-pub struct EndStart<T>(Arc<EndThreads<T>>);
+impl<M: EndMirror> EndThreads<M> {
+    fn lock(&self) -> MutexGuard<'_, EndTable> {
+        self.table.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
-impl<T> EndStart<T> {
-    /// `mark` tells that an end thread runs, which ends the claim: the next
-    /// caller sees the mark.
-    pub fn mark_active(&self, mark: impl FnOnce()) {
-        self.0.with_table(|table| {
-            mark();
-            table.shutdown_claimed = false;
+    /// As [`Reconnects::with_table`].
+    fn with_table<R>(&self, f: impl FnOnce(&mut EndTable) -> R) -> R {
+        let mut table = self.lock();
+        tsan::acquire(&self.table);
+        let result = f(&mut table);
+        tsan::release(&self.table);
+        result
+    }
+
+    fn copy(&self, table: &EndTable) {
+        self.mirror
+            .copy(!table.threads.is_empty(), table.working != 0);
+    }
+
+    /// An end still works.
+    pub fn ending(&self) -> bool {
+        self.with_table(|table| table.working != 0)
+    }
+
+    /// The last step of an end. Its thread is joinable by now, and does not
+    /// take the lock again.
+    pub fn finish(&self) {
+        self.with_table(|table| {
+            table.working = table.working.saturating_sub(1);
+            self.copy(table);
         });
     }
 
-    /// `store` puts the new handle into the C field. A capture that began and
-    /// ended while a shutdown thread was started has a thread of its own:
-    /// `field` takes the handle that is in the field, which is kept here.
-    pub fn publish(self, field: impl FnOnce() -> Option<T>, store: impl FnOnce()) {
-        self.0.with_table(|table| {
-            table.displaced.extend(field());
-            store();
+    /// Joins every thread, running or finished, that nobody joins yet. One
+    /// that another caller joins, or is about to start, is not waited for. A
+    /// handler on an end thread can come here: that thread stays in the table
+    /// for the next caller, as it cannot join itself.
+    pub fn join(&self) {
+        let own = thread::current().id();
+        let taken: Vec<_> = self.with_table(|table| {
+            let taken = table
+                .threads
+                .extract_if(.., |thread| thread.thread().id() != own)
+                .collect();
+            self.copy(table);
+            taken
         });
+        for thread in taken {
+            // An `Err` is a panic of the thread, which was already reported.
+            let _ = thread.join();
+        }
     }
 }
 
-impl<T> Drop for EndStart<T> {
+/// An end thread that its caller is about to start. It holds the table, which
+/// a destroy may free the output's reference to as soon as this is dropped.
+pub struct EndStart<M: EndMirror>(Arc<EndThreads<M>>);
+
+impl<M: EndMirror> EndStart<M> {
+    /// Runs `work`, which ends with [`EndThreads::finish`], on a thread. False
+    /// when none could be created. The end counts as working from before the
+    /// thread exists, which also ends the claim.
+    pub fn spawn(self, work: impl FnOnce() + Send + 'static) -> bool {
+        let threads = &self.0;
+        threads.with_table(|table| {
+            table.shutdown_claimed = false;
+            table.working += 1;
+            threads.copy(table);
+            let spawned = thread::Builder::new().stack_size(STACK_BYTES).spawn(work);
+            let started = spawned.is_ok();
+            match spawned {
+                Ok(thread) => table.threads.push(thread),
+                Err(_) => table.working -= 1,
+            }
+            threads.copy(table);
+            started
+        })
+    }
+}
+
+impl<M: EndMirror> Drop for EndStart<M> {
     fn drop(&mut self) {
         self.0.with_table(|table| {
             table.starting = table.starting.saturating_sub(1);

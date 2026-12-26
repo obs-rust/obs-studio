@@ -1,0 +1,14 @@
+{
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": -81
+      },
+      "other": {
+        "files": 0,
+        "lines": -4
+      }
+    }
+  }
+}
