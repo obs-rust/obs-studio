@@ -9,7 +9,7 @@ use core::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use core::fmt::Debug;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::Once;
+use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 
 use obs_c_oracle::{gl_buffers, gl_shaders, gl_textures};
 
@@ -196,6 +196,18 @@ fn delete(function: &str, kind: &'static str, count: c_int, names: *const c_uint
             }
         }
     });
+}
+
+/// If the fake GL has anisotropic filtering. That is one variable for all
+/// threads, so a test that makes samplers holds the guard meanwhile.
+pub fn set_anisotropy(extension: bool) -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    // Loads the fake GL.
+    record(false, None, || {});
+    // SAFETY: only this function writes it, with the lock held.
+    unsafe { GLAD_GL_EXT_texture_filter_anisotropic = extension.into() };
+    guard
 }
 
 /// Takes the objects that the C forgets to delete out of the port's trace.

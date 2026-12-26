@@ -15,7 +15,9 @@ use super::gl_port::params::gs_shader_param_info;
 use super::gl_port::samplers::gs_sampler_info;
 use super::gl_port_shaders::PORT;
 use super::glsl::port::Stage;
-use super::recorder::{Failure, Recording, TOO_MANY_ERRORS, assert_same, note, record};
+use super::recorder::{
+    Failure, Recording, TOO_MANY_ERRORS, assert_same, note, record, set_anisotropy,
+};
 use super::textures::GS_RGBA;
 
 type Handle = *mut c_void;
@@ -25,6 +27,7 @@ const GS_A8: c_int = 1;
 const UNITS: usize = 8;
 
 fn run(api: &GlShaders, checked: bool, failure: Option<Failure>, steps: Steps<'_>) -> Recording {
+    let _anisotropy = set_anisotropy(true);
     record(checked, failure, || {
         // SAFETY: a new device, freed after its last use.
         unsafe {
@@ -632,6 +635,7 @@ fn a_texture_destroyed_while_a_shader_has_it() {
 /// Setting values and drawing, once the program exists.
 #[test]
 fn drawing_does_not_allocate() {
+    let _anisotropy = set_anisotropy(true);
     record(false, None, || {
         let api = &PORT;
         // SAFETY: live handles.
