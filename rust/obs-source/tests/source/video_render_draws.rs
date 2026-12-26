@@ -273,6 +273,7 @@ fn the_first_filter_is_referenced_under_the_lock_and_drawn() {
         m.log(),
         [
             Lock(SOURCE),
+            HasFilters(SOURCE),
             FirstFilter(SOURCE),
             GetRef(Some(1)),
             Unlock(SOURCE),
@@ -319,6 +320,7 @@ fn a_filter_being_destroyed_draws_null() {
         m.log(),
         [
             Lock(SOURCE),
+            HasFilters(SOURCE),
             FirstFilter(SOURCE),
             GetRef(Some(1)),
             Unlock(SOURCE),
@@ -332,7 +334,10 @@ fn a_filter_being_destroyed_draws_null() {
 }
 
 #[test]
-fn a_null_first_filter_is_passed_on_as_null() {
+fn no_filter_left_under_the_lock_draws_the_source_itself() {
+    // The draw route saw a filter, but the only one was removed before the
+    // lock (#7746): the count is read again under it, the lock is given
+    // back, and the source draws itself instead of drawing nothing.
     let m = Model::new(plain(), 0);
     m.filters();
     use Event::*;
@@ -340,15 +345,18 @@ fn a_null_first_filter_is_passed_on_as_null() {
         m.log(),
         [
             Lock(SOURCE),
-            FirstFilter(SOURCE),
-            GetRef(None),
+            HasFilters(SOURCE),
             Unlock(SOURCE),
-            SetRendering(SOURCE, true),
-            VideoRender(None),
-            SetRendering(SOURCE, false),
-            Release(None),
+            Flags(SOURCE),
+            HasFilterParent(SOURCE),
+            HasFilters(SOURCE),
+            LinearSrgb,
+            SetLinearSrgb(false),
+            DefaultRender(SOURCE),
+            SetLinearSrgb(true),
         ]
     );
+    assert!(!m.fields(SOURCE).rendering_filter);
 }
 
 #[test]
@@ -388,7 +396,6 @@ fn render_filters_reads_no_other_field() {
                 e,
                 Event::Flags(_)
                     | Event::HasFilterParent(_)
-                    | Event::HasFilters(_)
                     | Event::HasData(_)
                     | Event::LinearSrgb
                     | Event::SetLinearSrgb(_)
