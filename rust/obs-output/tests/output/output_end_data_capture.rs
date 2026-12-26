@@ -15,7 +15,7 @@ use obs_output::output_end_data_capture::{END_DATA_CAPTURE, Output, end_data_cap
 use obs_output::output_reconnect::{OBS_OUTPUT_DISCONNECTED, OBS_OUTPUT_SUCCESS};
 use obs_output::output_stop::{OBS_OUTPUT_ENCODED, OBS_OUTPUT_VIDEO};
 use obs_output::output_threads::{EndStart, EndThreads};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -797,6 +797,10 @@ struct Shared {
     inline: AtomicUsize,
     joined: Mutex<Vec<usize>>,
     stops: AtomicUsize,
+    stop_code: AtomicI32,
+    /// The codes that the "stop" signals reported.
+    signalled: Mutex<Vec<i32>>,
+    stopping_set: AtomicBool,
     /// The callers that took the look which decides who starts the thread.
     looked: Mutex<usize>,
     both_looked: Condvar,
@@ -911,7 +915,7 @@ impl Caller {
 }
 
 impl Output for Caller {
-    type Params = ();
+    type Params = i32;
 
     fn valid(&mut self, _: &'static CStr) -> bool {
         true
@@ -937,7 +941,9 @@ impl Output for Caller {
     fn claim_answer(&mut self) -> bool {
         true
     }
-    fn stop_params(&mut self) {}
+    fn stop_params(&mut self) -> i32 {
+        self.output.stop_code.load(SeqCst)
+    }
     fn join_end_thread(&mut self) {
         self.output.join_published();
     }
@@ -958,11 +964,16 @@ impl Output for Caller {
             || *field.lock().unwrap() = Some(self.handle),
         );
     }
-    fn signal_stop(&mut self, (): ()) {
+    fn signal_stop(&mut self, code: i32) {
         self.output.stops.fetch_add(1, SeqCst);
+        self.output.signalled.lock().unwrap().push(code);
     }
-    fn reset_stop_code(&mut self) {}
-    fn signal_stopping(&mut self) {}
+    fn reset_stop_code(&mut self) {
+        self.output.stop_code.store(OBS_OUTPUT_SUCCESS, SeqCst);
+    }
+    fn signal_stopping(&mut self) {
+        self.output.stopping_set.store(true, SeqCst);
+    }
     fn delay_active(&mut self) -> bool {
         false
     }
@@ -1024,6 +1035,31 @@ fn two_ends_of_an_inactive_output_start_one_thread() {
     }
     assert_eq!(output.created.load(SeqCst), 1);
     assert_eq!(output.stops.load(SeqCst), 2);
+    output.destroy();
+}
+
+/// An end thread that still runs: no second one, and nobody waits for it. The
+/// "stop" is still signalled with the output's code, which is then reset, and
+/// the stopping event is set.
+#[test]
+fn an_end_while_a_thread_runs_starts_none_and_still_signals() {
+    let output = Arc::new(Shared::default());
+    output.end();
+    assert_eq!(output.created.load(SeqCst), 1);
+    assert!(output.ending.load(SeqCst), "the thread runs");
+    output.stop_code.store(ERROR, SeqCst);
+    output.stopping_set.store(false, SeqCst);
+
+    output.end();
+    assert_eq!(output.created.load(SeqCst), 1);
+    assert!(output.joined.lock().unwrap().is_empty());
+    assert!(output.ending.load(SeqCst));
+    assert_eq!(
+        *output.signalled.lock().unwrap(),
+        [OBS_OUTPUT_SUCCESS, ERROR]
+    );
+    assert_eq!(output.stop_code.load(SeqCst), OBS_OUTPUT_SUCCESS);
+    assert!(output.stopping_set.load(SeqCst));
     output.destroy();
 }
 

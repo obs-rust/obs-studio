@@ -5,7 +5,12 @@ use core::ffi::CStr;
 use obs_output::output_can_begin_data_capture::{
     CAN_BEGIN_DATA_CAPTURE, Output, can_begin_data_capture,
 };
+use obs_output::output_threads::EndThreads;
 use obs_output::video_checks::{Presence, capture_ready};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 /// `OBS_OUTPUT_VIDEO`, `OBS_OUTPUT_AUDIO`, `OBS_OUTPUT_ENCODED`,
 /// `OBS_OUTPUT_SERVICE`.
@@ -292,6 +297,68 @@ fn joins_end_thread_before_check() {
     // Nothing left to join: it answers again without one.
     assert!(can_begin_data_capture(&mut m, 0));
     assert_eq!(m.take(), checked(false));
+}
+
+/// An output with a real end-capture thread and the production owner of it.
+#[derive(Default)]
+struct Slow {
+    threads: Arc<EndThreads<JoinHandle<()>>>,
+    field: Option<JoinHandle<()>>,
+    done: Arc<AtomicBool>,
+    complete: bool,
+    /// What the check saw: the thread had finished.
+    checked_after_the_end: Option<bool>,
+}
+
+impl Slow {
+    /// The cmocka test's `slow_end_thread()`: a caller that returns after it
+    /// set `done` must have joined it.
+    fn start_end_thread(&mut self) {
+        self.done.store(false, SeqCst);
+        let done = Arc::clone(&self.done);
+        self.field = Some(thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            done.store(true, SeqCst);
+        }));
+        self.checked_after_the_end = None;
+    }
+}
+
+impl Output for Slow {
+    fn valid(&mut self, _: &'static CStr) -> bool {
+        true
+    }
+    fn delay_active(&mut self) -> bool {
+        false
+    }
+    fn active(&mut self) -> bool {
+        false
+    }
+    fn join_end_data_capture_thread(&mut self) {
+        for thread in self.threads.take(|| self.field.take()) {
+            thread.join().unwrap();
+        }
+    }
+    fn ready(&mut self) -> bool {
+        self.checked_after_the_end = Some(self.done.load(SeqCst));
+        self.complete
+    }
+}
+
+/// `joins_end_thread_before_check` with a thread that really runs: the check
+/// comes after it finished, whether the answer is then true or false.
+#[test]
+fn joins_a_running_end_thread_before_check() {
+    let mut output = Slow::default();
+    for complete in [false, true] {
+        output.complete = complete;
+        output.start_end_thread();
+        assert_eq!(can_begin_data_capture(&mut output, 0), complete);
+        assert_eq!(output.checked_after_the_end, Some(true));
+        assert!(output.field.is_none());
+    }
+    // Nothing left to join: it answers again without one.
+    assert!(can_begin_data_capture(&mut output, 0));
 }
 
 /// The flags argument never changes the calls either.
