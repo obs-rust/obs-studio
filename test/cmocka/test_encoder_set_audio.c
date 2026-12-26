@@ -16,6 +16,10 @@ static void *saved_param;
 static unsigned log_count;
 static int log_level;
 static char log_message[256];
+/* The count covers only the lines of the thread that runs the test. Others log
+ * when they like: the audio thread's helper reports its real-time priority some
+ * time after audio_output_open() (#7958). */
+static THREAD_LOCAL bool on_test_thread;
 
 #if defined(__GNUC__) || defined(__clang__)
 static void capture_log(int level, const char *format, va_list args, void *param) __attribute__((format(printf, 2, 0)));
@@ -23,6 +27,8 @@ static void capture_log(int level, const char *format, va_list args, void *param
 static void capture_log(int level, const char *format, va_list args, void *param)
 {
 	(void)param;
+	if (!on_test_thread)
+		return;
 	log_count++;
 	log_level = level;
 	vsnprintf(log_message, sizeof(log_message), format, args);
@@ -54,6 +60,7 @@ static int setup(void **state)
 		assert_int_equal(audio_output_open(&media[i + 1], &info), AUDIO_OUTPUT_SUCCESS);
 	}
 	base_get_log_handler(&saved_handler, &saved_param);
+	on_test_thread = true;
 	base_set_log_handler(capture_log, NULL);
 	return 0;
 }

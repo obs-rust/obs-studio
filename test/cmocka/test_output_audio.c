@@ -18,12 +18,19 @@ struct captured_log {
 	char message[192];
 };
 
+/* The count covers only the lines of the thread that runs the test. Others log
+ * when they like: the audio thread's helper reports its real-time priority some
+ * time after audio_output_open() (#7958). */
+static THREAD_LOCAL bool on_test_thread;
+
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((format(printf, 2, 0)))
 #endif
 static void capture_log(int level, const char *format, va_list args, void *param)
 {
 	struct captured_log *log = param;
+	if (!on_test_thread)
+		return;
 	log->calls++;
 	log->level = level;
 	vsnprintf(log->message, sizeof(log->message), format, args);
@@ -36,6 +43,7 @@ static void null_output(void **state)
 	void *param;
 	struct captured_log log = {0};
 	base_get_log_handler(&handler, &param);
+	on_test_thread = true;
 	base_set_log_handler(capture_log, &log);
 	audio_t *result = obs_output_audio(NULL);
 	base_set_log_handler(handler, param);

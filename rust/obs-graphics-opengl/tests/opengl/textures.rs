@@ -460,7 +460,9 @@ fn staging_surfaces_make_the_same_calls() {
             }
         }
     }
-    assert!(runs > 1000, "{runs}");
+    // On macOS both rounds are the macOS variant, which makes fewer calls: 1000
+    // runs there, 1048 elsewhere.
+    assert!(runs >= 1000, "{runs}");
 }
 
 #[test]
