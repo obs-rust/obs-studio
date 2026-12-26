@@ -1830,6 +1830,11 @@ area.
   back to the title, as for Chrome and SDL windows. *Windows*, pending merge.
   PR [#7507](https://github.com/obs-rust/obs-studio/pull/7507), upstream
   [obsproject/obs-studio@2054086](https://github.com/obsproject/obs-studio/commit/2054086e1).
+- Game capture keeps the graphics hook's log after a long line. A hook log
+  message longer than 1024 bytes made OBS stop reading the hook's log for the
+  rest of the capture, so later hook errors never reached the OBS log. The
+  pipe server is now Rust and reads such a message whole. *Windows*, pending
+  merge. Issue [#7695](https://github.com/obs-rust/obs-studio/issues/7695).
 
 ### Audio
 

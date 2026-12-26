@@ -93,7 +93,7 @@ exclude = [
   "additional_install_files/**", "tools/**", "ci/**", ".github/**", ".claude/**", "rust/*/tests/**",
   "rust/*/benches/**", "rust/*/examples/**", "rust/obs-c-oracle/**", "rust/obs-camera-busy/**", "rust/obs-dock-layout/**", "rust/obs-exit-watchdog/**",
   "rust/obs-fallback-warning/**", "rust/obs-gpu-status/**", "rust/obs-frontend/**",
-  "rust/obs-graphics-d3d11/**", "rust/obs-graphics-opengl/**",
+  "rust/obs-graphics-d3d11/**", "rust/obs-graphics-opengl/**", "rust/obs-ipc-util/**", "rust/obs-ipc-util-plugin/**",
 ]
 keep = ["rust/*/Cargo.toml", "rust/obs-c-oracle/legacy/**", "rust/obs-mcp/tests/**", "rust/obs-studio-rust/tests/**", "rust/obs-sys/tests/**"]
 

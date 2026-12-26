@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.28...3.30)
 find_package(Detours REQUIRED)
 find_package(Vulkan REQUIRED)
 
-if(NOT TARGET OBS::ipc-util)
+if(NOT TARGET OBS::ipc-util-client)
   add_subdirectory("${CMAKE_SOURCE_DIR}/shared/ipc-util" ipc-util)
 endif()
 
@@ -54,7 +54,7 @@ target_compile_definitions(graphics-hook PRIVATE COMPILE_D3D12_HOOK)
 
 target_link_libraries(
   graphics-hook
-  PRIVATE OBS::d3d8-api OBS::hook-config OBS::ipc-util OBS::obfuscate Detours::Detours dxguid
+  PRIVATE OBS::d3d8-api OBS::hook-config OBS::ipc-util-client OBS::obfuscate Detours::Detours dxguid
 )
 
 target_link_options(graphics-hook PRIVATE /IGNORE:4099)
