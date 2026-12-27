@@ -736,6 +736,17 @@ void device_forget_texture(gs_device_t *device, const gs_texture_t *tex)
 				shader->params.array[i].texture = NULL;
 		}
 	}
+
+	/* The current render target: its framebuffer goes with it, and GL
+	 * binds the default one in its place, without the depth buffer the
+	 * caller still owns (#8040). */
+	if (device->cur_render_target == tex) {
+		device->cur_render_target = NULL;
+		device->cur_render_side = 0;
+		device->cur_zstencil_buffer = NULL;
+	}
+	if (tex->fbo && device->cur_fbo == tex->fbo)
+		device->cur_fbo = NULL;
 }
 
 static bool load_sampler_on_textures(gs_device_t *device, gs_samplerstate_t *ss, int sampler_unit)
@@ -956,10 +967,12 @@ static bool set_current_fbo(gs_device_t *device, struct fbo_info *fbo)
 
 static bool attach_rendertarget(struct fbo_info *fbo, gs_texture_t *tex, int side)
 {
-	if (fbo->cur_render_target == tex)
+	/* All sides of a cube share its framebuffer (#8040). */
+	if (fbo->cur_render_target == tex && fbo->cur_render_side == side)
 		return true;
 
 	fbo->cur_render_target = tex;
+	fbo->cur_render_side = side;
 
 	if (tex->type == GS_TEXTURE_2D) {
 		glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex->texture, 0);
@@ -980,7 +993,10 @@ static bool attach_zstencil(struct fbo_info *fbo, gs_zstencil_t *zs)
 	GLuint zsbuffer = 0;
 	GLenum zs_attachment = GL_DEPTH_STENCIL_ATTACHMENT;
 
-	if (fbo->cur_zstencil_buffer == zs)
+	/* A framebuffer forgets its depth buffer when the device leaves it,
+	 * but GL keeps it attached: without one, take off what may be there
+	 * (#8040). */
+	if (zs && fbo->cur_zstencil_buffer == zs)
 		return true;
 
 	fbo->cur_zstencil_buffer = zs;

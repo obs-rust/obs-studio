@@ -3679,6 +3679,14 @@ area.
   partial 4x4 blocks out of a cube face, so GL refused them and the create
   returned null. *Linux, macOS*, pending merge. Issue
   [#7908](https://github.com/obs-rust/obs-studio/issues/7908).
+- **Cube render targets and destroyed targets on OpenGL.** A plugin that
+  draws to the sides of a cube texture one after another now draws to each
+  side on Linux and macOS; the OpenGL backend sent every draw to the first
+  side. A target set again without its depth buffer no longer keeps drawing
+  with it, and destroying the current render target or depth buffer no
+  longer leaves the backend with a pointer to freed memory, which could
+  crash OBS or skip drawing to a new target. *Linux, macOS*, pending merge.
+  Issue [#8040](https://github.com/obs-rust/obs-studio/issues/8040).
 - **Signal handlers restart interrupted calls.** The frontend's POSIX
   signal handlers install with `SA_RESTART`, so a handled signal (for
   example a child exiting) no longer makes an in-progress file or socket
