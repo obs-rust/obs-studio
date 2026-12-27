@@ -3138,11 +3138,11 @@ pub unsafe extern "C" fn gs_shader_set_vec4(param: *mut gs_sparam_t, val: *const
     }
 }
 
-/// C's `gs_shader_set_texture` (`d3d11-shader.cpp.hpp:577-580`): stores only
-/// the pointer value (`sizeof(gs_texture_t *)`, 8 bytes on 64-bit targets),
-/// not a 16-byte `gs_shader_texture`. Because upload decodes only 16-byte
-/// values, this setter alone binds nothing; a 16-byte `gs_shader_texture`
-/// passed to `gs_shader_set_val` carries the texture and the sRGB flag.
+/// C's `gs_shader_set_texture` (`d3d11-shader.cpp.hpp`): stores a 16-byte
+/// `gs_shader_texture` without the sRGB flag, so the next draw loads the
+/// texture, or unloads it for NULL. `gs_shader_set_val` with a
+/// `gs_shader_texture` can also set the flag. The original OBS stores the
+/// pointer alone, which no draw loads (#8023).
 ///
 /// # Safety
 /// `param` is NULL or a live parameter pointer from this module; `val` is
