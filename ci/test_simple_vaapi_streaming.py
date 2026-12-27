@@ -63,6 +63,23 @@ int main() {
             result = subprocess.run([str(exe)], check=False)
             self.assertEqual(result.returncode, 0)
 
+    def test_preset_is_kept_across_encoder_switches(self):
+        source = (ROOT / "frontend/settings/OBSBasicSettings.cpp.hpp").read_text()
+        start = source.index("void OBSBasicSettings::SimpleStreamingEncoderChanged()")
+        stop = source.index("\n#define ESTIMATE_STR", start)
+        body = source[start:stop]
+        self.assertIn("QSignalBlocker", body)
+        self.assertIn("simpleOutPreset->activated", source)
+        self.assertIn("curPreset = preset", source)
+
+    def test_vaapi_service_settings_strip_x264_options_after_recommendations(self):
+        runtime = (ROOT / "frontend/utility/SimpleOutput.cpp.hpp").read_text()
+        start = runtime.index("void SimpleOutput::Update()")
+        stop = runtime.index("void SimpleOutput::UpdateRecordingAudioSettings", start)
+        body = runtime[start:stop]
+        self.assertGreater(body.index('obs_data_erase(videoSettings, "x264opts")'),
+                           body.index("obs_service_apply_encoder_settings("))
+
     def test_vaapi_does_not_use_x264_preset_controls(self):
         source = (ROOT / "frontend/settings/OBSBasicSettings.cpp.hpp").read_text()
         start = source.index("void OBSBasicSettings::SimpleStreamingEncoderChanged()")
