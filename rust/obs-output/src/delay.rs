@@ -191,6 +191,23 @@ pub trait DelayOutput {
     fn release(&mut self, packet: Self::Packet);
 }
 
+/// The additional output state the composed `obs_output_start()` checks
+/// around a delayed start (#8092).
+pub trait DelayCheckedOutput: DelayOutput {
+    /// The loaded `starting` atomic.
+    fn starting(&mut self) -> bool;
+    /// The loaded `active` atomic.
+    fn active(&mut self) -> bool;
+    /// `can_begin_data_capture(output)` without joining an end thread.
+    fn ready(&mut self) -> bool;
+    /// `obs_video_reset_unlock()`.
+    fn reset_unlock(&mut self);
+    /// `obs_video_reset_lock()`.
+    fn reset_lock(&mut self);
+    /// The "Output '%s' is already starting" warning.
+    fn warn_already_starting(&self);
+}
+
 /// Where a call on a null output is logged (`obs_output_valid`).
 pub trait NullLog {
     fn null_output(&self, func: &'static CStr);
@@ -359,6 +376,13 @@ pub fn start<O: DelayOutput>(output: &mut O, now: u64) -> bool {
     }
 
     true
+}
+
+/// `obs_output_delay_start_checked`: the delayed start from the composed
+/// `obs_output_start()`, which joins a previous end-capture thread outside
+/// the video reset lock before revalidating the output under it (#8092).
+pub fn start_checked<O: DelayCheckedOutput>(output: &mut O, now: u64) -> bool {
+    start(output, now)
 }
 
 /// `obs_output_delay_stop`: queues the real stop at `now` and signals

@@ -21,8 +21,8 @@ use std::collections::VecDeque;
 use std::ffi::CStr;
 
 use obs_output::delay::{
-    self, Decision, DelayOutput, Entry, NullLog, OBS_OUTPUT_DELAY_PRESERVE, OBS_OUTPUT_ENCODED,
-    SET_DELAY, Signal, active_delay_secs, pop_decision,
+    self, Decision, DelayCheckedOutput, DelayOutput, Entry, NullLog, OBS_OUTPUT_DELAY_PRESERVE,
+    OBS_OUTPUT_ENCODED, SET_DELAY, Signal, active_delay_secs, pop_decision,
 };
 use obs_output::output_reconnect::hold_first;
 
@@ -34,7 +34,12 @@ const LOG_DEBUG: i32 = 400;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
+    ResetUnlock,
+    ResetLock,
     CanBegin,
+    StartingLoad,
+    Active,
+    Ready,
     InitializeEncoders,
     BeginCapture,
     ActualStart,
@@ -76,7 +81,9 @@ struct Event {
     kind: Kind,
     /// The delay lock was held when the call was made.
     locked: bool,
-    /// `InitializeEncoders`: `starting` at the call.
+    /// The video reset lock was held when the call was made.
+    reset_locked: bool,
+    /// `InitializeEncoders`.
     starting: bool,
     /// `ActualStop`.
     force: bool,
@@ -93,6 +100,7 @@ impl Event {
         Self {
             kind,
             locked,
+            reset_locked: false,
             starting: false,
             force: false,
             ts: 0,
@@ -134,6 +142,9 @@ struct Out {
     lock_calls: usize,
     events: Vec<Event>,
     clock_ns: u64,
+    output_active: bool,
+    ready_result: bool,
+    reset_locked: bool,
     can_begin_result: bool,
     initialize_result: bool,
     begin_result: bool,
@@ -168,6 +179,9 @@ impl Out {
             initialize_result: true,
             begin_result: true,
             actual_start_result: true,
+            output_active: false,
+            ready_result: true,
+            reset_locked: false,
             live: 0,
             copies: 0,
             log: RefCell::new(Log {
@@ -188,7 +202,8 @@ impl Out {
 
     fn record(&mut self, kind: Kind) -> &mut Event {
         assert!(self.events.len() < 64);
-        let ev = Event::new(kind, self.locked);
+        let mut ev = Event::new(kind, self.locked);
+        ev.reset_locked = self.reset_locked;
         self.events.push(ev);
         self.events.last_mut().unwrap()
     }
@@ -223,6 +238,11 @@ impl Out {
     fn delay_start(&mut self) -> bool {
         let now = self.clock_ns;
         delay::start(self, now)
+    }
+
+    fn delay_start_checked(&mut self) -> bool {
+        let now = self.clock_ns;
+        delay::start_checked(self, now)
     }
 
     fn delay_stop(&mut self) {
@@ -443,6 +463,42 @@ impl DelayOutput for Out {
     fn release(&mut self, packet: Held) {
         drop(packet);
         self.live -= 1;
+    }
+}
+
+impl DelayCheckedOutput for Out {
+    fn starting(&mut self) -> bool {
+        self.record(Kind::StartingLoad);
+        self.starting
+    }
+
+    fn active(&mut self) -> bool {
+        self.record(Kind::Active);
+        self.output_active
+    }
+
+    fn ready(&mut self) -> bool {
+        self.record(Kind::Ready);
+        self.ready_result
+    }
+
+    fn reset_unlock(&mut self) {
+        assert!(self.reset_locked, "released a reset lock it did not hold");
+        self.reset_locked = false;
+        self.record(Kind::ResetUnlock);
+    }
+
+    fn reset_lock(&mut self) {
+        assert!(!self.reset_locked, "took the reset lock twice");
+        self.reset_locked = true;
+        self.record(Kind::ResetLock);
+    }
+
+    fn warn_already_starting(&self) {
+        self.write_log(
+            LOG_WARNING,
+            format!("Output '{}' is already starting", self.name),
+        );
     }
 }
 
@@ -757,6 +813,133 @@ fn delay_start_first_start() {
     assert_eq!(out.queued(), 1);
     assert!(is_start(out.queued_at(0)));
     assert_eq!(msg_ts(out.queued_at(0)), 50 * SEC);
+    out.teardown();
+}
+
+/// The composed start holds the reset lock on entry. A delayed start
+/// releases it for the join in `can_begin_data_capture`, takes it again,
+/// and only then changes the output or uses its video (#8092).
+#[test]
+fn checked_delay_start_unlocks_for_join_then_revalidates() {
+    let mut out = Out::setup();
+    out.reset_locked = true;
+    out.clock_ns = 50 * SEC;
+
+    assert!(out.delay_start_checked());
+    assert_eq!(
+        out.events.iter().map(|e| e.kind).collect::<Vec<_>>(),
+        vec![
+            Kind::ResetUnlock,
+            Kind::CanBegin,
+            Kind::ResetLock,
+            Kind::StartingLoad,
+            Kind::Active,
+            Kind::Ready,
+            Kind::InitializeEncoders,
+            Kind::BeginCapture,
+        ]
+    );
+    assert!(
+        !out.events[1].reset_locked,
+        "the join ran under the reset lock"
+    );
+    for ev in &out.events[2..] {
+        assert!(ev.reset_locked, "{:?} ran without the reset lock", ev.kind);
+    }
+    assert!(out.reset_locked, "the checked start returned it unlocked");
+    assert!(out.starting);
+    assert_eq!(out.restart_refs, 1);
+    assert!(is_start(out.queued_at(0)));
+    out.reset_unlock();
+    out.teardown();
+}
+
+#[test]
+fn checked_delay_start_refuses_if_another_start_raced_the_join() {
+    let mut out = Out::setup();
+    out.reset_locked = true;
+    out.starting = true;
+
+    assert!(!out.delay_start_checked());
+    assert_eq!(
+        out.events.iter().map(|e| e.kind).collect::<Vec<_>>(),
+        vec![
+            Kind::ResetUnlock,
+            Kind::CanBegin,
+            Kind::ResetLock,
+            Kind::StartingLoad,
+        ]
+    );
+    assert!(out.reset_locked);
+    assert_eq!(
+        out.last_log(),
+        (
+            LOG_WARNING,
+            "Output 'delayed output' is already starting".into()
+        )
+    );
+    assert_eq!(out.queued(), 0);
+    assert_eq!(out.restart_refs, 0);
+    out.reset_unlock();
+    out.teardown();
+}
+
+#[test]
+fn checked_delay_start_refuses_when_active_or_not_ready_after_the_join() {
+    let mut out = Out::setup();
+    out.reset_locked = true;
+    out.output_active = true;
+
+    assert!(!out.delay_start_checked());
+    assert_eq!(
+        out.events.iter().map(|e| e.kind).collect::<Vec<_>>(),
+        vec![
+            Kind::ResetUnlock,
+            Kind::CanBegin,
+            Kind::ResetLock,
+            Kind::StartingLoad,
+            Kind::Active,
+        ]
+    );
+    assert!(out.reset_locked);
+    assert_eq!(out.queued(), 0);
+
+    out.events.clear();
+    out.output_active = false;
+    out.ready_result = false;
+    assert!(!out.delay_start_checked());
+    assert_eq!(
+        out.events.iter().map(|e| e.kind).collect::<Vec<_>>(),
+        vec![
+            Kind::ResetUnlock,
+            Kind::CanBegin,
+            Kind::ResetLock,
+            Kind::StartingLoad,
+            Kind::Active,
+            Kind::Ready,
+        ]
+    );
+    assert!(out.reset_locked);
+    assert!(!out.starting);
+    assert_eq!(out.queued(), 0);
+    assert_eq!(out.restart_refs, 0);
+    out.reset_unlock();
+    out.teardown();
+}
+
+#[test]
+fn checked_delay_start_with_active_delay_keeps_the_direct_order() {
+    let mut out = Out::setup();
+    out.start_capturing(SEC);
+    out.reset_locked = true;
+
+    assert!(out.delay_start_checked());
+    assert_eq!(
+        out.events.iter().map(|e| e.kind).collect::<Vec<_>>(),
+        vec![Kind::SignalStarting]
+    );
+    assert!(out.reset_locked);
+    out.reset_unlock();
     out.teardown();
 }
 

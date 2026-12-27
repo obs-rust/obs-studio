@@ -2,10 +2,11 @@
  * for a stop in progress. This pauses the old stop in the "deactivate"
  * callback, starts that output again on another thread, and lets the
  * callback start a second output once the restart reaches its service
- * hook. With the wait under the reset lock the callback waits for the lock,
- * the old stop waits for the callback, and the restart waits for the signal
- * the stop can no longer send. Timeouts fail the process without hanging
- * the test. */
+ * hook. The delayed case configures a delay, clears its active state with a
+ * forced stop, and restarts through the delayed branch. With the wait under
+ * the reset lock the callback waits for the lock, the old stop waits for the
+ * callback, and the restart waits for the signal the stop can no longer send.
+ * Timeouts fail the process without hanging the test. */
 #include <stdarg.h>
 #include <stddef.h>
 #include <setjmp.h>
@@ -284,10 +285,49 @@ static void restart_waits_outside_the_reset_lock(void **state)
 	assert_true(obs_output_active(fx->first));
 }
 
+static void delayed_restart_waits_outside_the_reset_lock(void **state)
+{
+	(void)state;
+	struct fixture *fx = &fixture;
+	fx->first = obs_output_create(FIRST_OUTPUT_ID, "first", NULL, NULL);
+	assert_non_null(fx->first);
+	fx->service = obs_service_create(SERVICE_ID, "service", NULL, NULL);
+	assert_non_null(fx->service);
+	obs_output_set_service(fx->first, fx->service);
+	obs_output_set_delay(fx->first, 1, 0);
+	fx->second = obs_output_create(SECOND_OUTPUT_ID, "second", NULL, NULL);
+	assert_non_null(fx->second);
+	signal_handler_connect(obs_output_get_signal_handler(fx->first), "deactivate", on_deactivate, fx);
+
+	assert_true(obs_output_start(fx->first));
+	assert_true(obs_output_active(fx->first));
+
+	/* The forced stop clears the delay's active state, so the restart takes
+	 * the delayed branch with no delay active and joins this end thread. */
+	obs_output_force_stop(fx->first);
+	wait_or_fail(fx->parked, "the old delayed stop's deactivate callback");
+
+	os_atomic_set_bool(&fx->arm_hook, true);
+	pthread_t restart;
+	assert_int_equal(pthread_create(&restart, NULL, restart_output, fx), 0);
+	wait_or_fail(fx->service_entered, "the delayed restart's service initialize");
+
+	os_event_signal(fx->release);
+	wait_or_fail(fx->second_done, "the callback's start of the second output");
+	wait_or_fail(fx->restart_done, "the delayed restart of the first output");
+	assert_int_equal(pthread_join(restart, NULL), 0);
+
+	assert_true(os_atomic_load_bool(&fx->second_started));
+	assert_true(obs_output_active(fx->second));
+	assert_true(os_atomic_load_bool(&fx->first_restarted));
+	assert_true(obs_output_active(fx->first));
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(restart_waits_outside_the_reset_lock),
+		cmocka_unit_test(delayed_restart_waits_outside_the_reset_lock),
 	};
 	return cmocka_run_group_tests(tests, setup, teardown);
 }
