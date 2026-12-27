@@ -201,6 +201,43 @@ static void submit(struct mp4_mux *mux, struct stub_encoder *enc, int n)
 	obs_encoder_packet_release(&pkt);
 }
 
+/* A frame without audio, as an encoder with two B-frames sends it: the packets
+ * of frames 0, 3, 1, 2, 6, 4, 5, ... with decoding times from -2. */
+static int b_frame_pts(int n)
+{
+	if (n == 0)
+		return 0;
+	return n % 3 == 1 ? n + 2 : n - 1;
+}
+
+static void submit_frame(struct mp4_mux *mux, int n, bool b_frames)
+{
+	uint8_t data[13] = {0, 0, 0, 1, n == 0 ? 0x65 : 0x41};
+
+	marker(data + 5, video.tag, n);
+
+	long *refs = bmalloc(sizeof(long) + sizeof(data));
+	*refs = 1;
+	memcpy(refs + 1, data, sizeof(data));
+
+	struct encoder_packet pkt = {
+		.data = (uint8_t *)(refs + 1),
+		.size = sizeof(data),
+		.pts = b_frames ? b_frame_pts(n) : n,
+		.dts = b_frames ? n - 2 : n,
+		.timebase_num = 1,
+		.timebase_den = FPS,
+		.type = OBS_ENCODER_VIDEO,
+		.keyframe = n == 0,
+		.encoder = (obs_encoder_t *)&video,
+	};
+	pkt.dts_usec = pkt.dts * 1000000 / FPS;
+	pkt.sys_dts_usec = pkt.dts_usec;
+
+	assert_true(mp4_mux_submit_packet(mux, &pkt));
+	obs_encoder_packet_release(&pkt);
+}
+
 /* Submits in the order of the packets' times, video first. */
 static void submit_all(struct mp4_mux *mux, int frames, int audio_packets)
 {
@@ -383,11 +420,120 @@ static void the_chapters_stay_the_same(void **state)
 	assert_int_equal(bnum_allocs(), 0);
 }
 
+static uint32_t read_u32(const uint8_t *p)
+{
+	return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+/* The sample durations in the last stts box, which is that of the chapters. */
+static size_t read_chapter_lengths(const struct sink *file, uint32_t *lengths, size_t max)
+{
+	size_t pos = file->num - 16;
+
+	while (pos > 0 && memcmp(file->buf + pos, "stts", 4) != 0)
+		pos--;
+	assert_true(pos > 0);
+
+	const uint8_t *p = file->buf + pos + 8;
+	size_t num = 0;
+	for (uint32_t entries = read_u32(p); entries; entries--) {
+		p += 8;
+		for (uint32_t count = read_u32(p - 4); count; count--) {
+			assert_true(num < max);
+			lengths[num++] = read_u32(p);
+		}
+	}
+	return num;
+}
+
+/* Where the sample of a chapter's name is: its length in 2 bytes, then the text. */
+static size_t chapter_name_pos(const struct sink *file, const char *name)
+{
+	const size_t len = strlen(name);
+
+	for (size_t pos = 0; pos + 2 + len <= file->num; pos++) {
+		const uint8_t *p = file->buf + pos;
+		if (p[0] == 0 && p[1] == len && memcmp(p + 2, name, len) == 0)
+			return pos;
+	}
+	return 0;
+}
+
+/* A chapter has the presentation time of its frame. That is past the end of the
+ * chapter track, which was the sum of the frame durations, for a frame that is
+ * shown after the last one decoded, and for the frame that ends the recording
+ * and is not written (#7887). */
+struct late_chapter {
+	const char *name;
+	bool b_frames;
+	int frame; /* that "Late" is at; 37 frames are written */
+};
+
+static const struct late_chapter late_chapters[] = {
+	{"third-last frame", false, 34},
+	{"second-last frame", false, 35},
+	{"last frame", false, 36},
+	{"frame after the last", false, 37},
+	{"fourth-last frame, B-frames", true, 33},
+	{"third-last frame, B-frames", true, 34},
+	{"second-last frame, B-frames", true, 35},
+	{"last frame, B-frames", true, 36},
+	{"frame after the last, B-frames", true, 39},
+};
+
+static void a_late_chapter_has_a_length(void **state)
+{
+	(void)state;
+	const int frames = 37;
+	int wrong = 0;
+
+	for (int mov = 0; mov < 2; mov++) {
+		for (size_t i = 0; i < sizeof(late_chapters) / sizeof(late_chapters[0]); i++) {
+			const struct late_chapter *c = &late_chapters[i];
+			/* From the decoding time of the first packet, as mp4_pkt_callback() */
+			const int first = c->b_frames ? -2 : 0;
+			const int64_t early = (int64_t)(10 - first) * 1000000 / FPS;
+			const int64_t late = (int64_t)(c->frame - first) * 1000000 / FPS;
+			const int64_t video_end = (int64_t)frames * 1000 / FPS;
+			/* The last chapter lasts 1 ms at least: ffprobe does not list one of 0 ms. */
+			const int64_t end = late / 1000 >= video_end ? late / 1000 + 1 : video_end;
+			struct sink file = {0};
+			struct serializer s = sink_serializer(&file);
+			struct mp4_mux *mux = mp4_mux_create(NULL, &s, 0, mov ? FLAVOR_MOV : FLAVOR_MP4);
+
+			for (int n = 0; n < frames; n++)
+				submit_frame(mux, n, c->b_frames);
+			assert_true(mp4_mux_add_chapter(mux, early, "Early"));
+			assert_true(mp4_mux_add_chapter(mux, late, "Late"));
+			assert_true(mp4_mux_finalise(mux));
+
+			const size_t early_pos = chapter_name_pos(&file, "Early");
+			assert_true(early_pos > 0);
+			assert_true(chapter_name_pos(&file, "Late") > early_pos);
+
+			/* Start, Early, Late and the marker at the end */
+			uint32_t d[4];
+			assert_int_equal(read_chapter_lengths(&file, d, 4), 4);
+			if (d[0] != early / 1000 || d[1] != late / 1000 - early / 1000 || d[2] != end - late / 1000) {
+				print_error("  %s, %s: lengths %u, %u, %u\n", mov ? "mov" : "mp4", c->name, d[0], d[1],
+					    d[2]);
+				wrong++;
+			}
+
+			mp4_mux_destroy(mux);
+			bfree(file.buf);
+		}
+	}
+	assert_int_equal(wrong, 0);
+	assert_int_equal(bnum_allocs(), 0);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(every_packet_is_in_the_file),
 		cmocka_unit_test(the_chapters_stay_the_same),
+		cmocka_unit_test(a_late_chapter_has_a_length),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }
