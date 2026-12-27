@@ -132,7 +132,7 @@ class ReleasePlatformsTest(unittest.TestCase):
     def test_release_appimage_call_explicitly_enables_rust(self):
         call = re.search(r"^  appimage:\n(.*?)^  gate:", self.text, re.M | re.S)
         self.assertIsNotNone(call)
-        self.assertTrue("rust_libobs: true" in call.group(1), "manual release calls can build a C-only AppImage")
+        self.assertTrue("rust_libobs: true" in call.group(1), "manual release calls can build an AppImage without the Rust identity")
 
     def test_called_appimage_accepts_the_rust_build_option(self):
         text = (ROOT / ".github/workflows/appimage.yaml").read_text()
