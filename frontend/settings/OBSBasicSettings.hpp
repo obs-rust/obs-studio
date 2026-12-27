@@ -452,6 +452,7 @@ private slots:
 	void AdvReplayBufferChanged();
 
 	void SimpleStreamingEncoderChanged();
+	void RememberSimpleStreamingPreset(int index);
 
 	OBSService SpawnTempService();
 

@@ -69,8 +69,9 @@ int main() {
         stop = source.index("\n#define ESTIMATE_STR", start)
         body = source[start:stop]
         self.assertIn("QSignalBlocker", body)
-        start = source.index("connect(ui->simpleOutPreset, &QComboBox::activated")
-        stop = source.index("\n\t});", start)
+        self.assertIn("connect(ui->simpleOutPreset, &QComboBox::activated, this, &OBSBasicSettings::RememberSimpleStreamingPreset)", source)
+        start = source.index("void OBSBasicSettings::RememberSimpleStreamingPreset(int index)")
+        stop = source.index("void OBSBasicSettings::SimpleStreamingEncoderChanged()", start)
         callback = source[start:stop]
         self.assertIn("curPreset = preset", callback)
         self.assertIn("if (loading || index < 0)", callback)
