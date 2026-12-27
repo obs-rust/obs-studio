@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       build_run:
-        description: Run ID whose OBS packages to test (default the newest successful scheduled master run)
+        description: Run ID whose OBS packages to test (default the newest scheduled master run that has them)
         type: string
         default: ''
   schedule:
@@ -126,8 +126,13 @@ jobs:
           gh run download "$run" --repo "$GITHUB_REPOSITORY" -n "$name" -D pkg
           ls -la pkg
           mkdir -p obs
+          # The Linux-built app is a tarball with its checksum (#7159, #8105).
+          for sum in pkg/*.sha256; do
+            if [ -e "$sum" ]; then (cd pkg && shasum -a 256 -c "$(basename "$sum")"); fi
+          done
           for f in pkg/*; do
             case "$f" in
+              *.sha256|*.json) ;;
               *.dmg) hdiutil attach -nobrowse -readonly -mountpoint /Volumes/obs-pkg "$f"
                      cp -R /Volumes/obs-pkg/*.app obs/ ;;
               *.tar*|*.tgz) tar -xf "$f" -C obs ;;
