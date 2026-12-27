@@ -350,8 +350,12 @@ fn copy_through_framebuffer(
     size: (u32, u32),
 ) -> bool {
     let (target, name) = destination;
+    // The framebuffer for the whole source, whatever the region, as the C.
+    let Some((width, height)) = source.flat_size() else {
+        return false;
+    };
     source
-        .read_through_framebuffer(size.0, size.1, |gl, attach| {
+        .read_through_framebuffer(width, height, |gl, attach| {
             let copied = gl.bind_texture(target, name)
                 && attach()
                 && gl.read_first_attachment()

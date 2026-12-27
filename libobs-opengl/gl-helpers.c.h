@@ -62,7 +62,11 @@ bool gl_init_face(GLenum target, GLenum type, uint32_t num_levels, GLenum format
 static bool gl_copy_fbo(struct gs_texture *dst, uint32_t dst_x, uint32_t dst_y, struct gs_texture *src, uint32_t src_x,
 			uint32_t src_y, uint32_t width, uint32_t height)
 {
-	struct fbo_info *fbo = get_fbo(src, width, height);
+	/* The source's framebuffer for its whole size, whatever the region: one
+	 * for another size would replace it, and it may be the draw framebuffer
+	 * while the source is the render target. */
+	const struct gs_texture_2d *src2d = (const struct gs_texture_2d *)src;
+	struct fbo_info *fbo = get_fbo(src, src2d->width, src2d->height);
 	GLint last_fbo;
 	bool success = false;
 
