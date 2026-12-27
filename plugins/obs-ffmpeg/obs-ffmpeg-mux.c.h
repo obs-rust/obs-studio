@@ -1223,20 +1223,33 @@ static inline void purge(struct ffmpeg_muxer *stream)
 	}
 }
 
+/* Whether another group may go. A packet that is not a keyframe needs the
+ * group it belongs to, the newest one, so that one stays even when the buffer
+ * is over its limit until the next keyframes arrive. A keyframe starts a new
+ * group, so everything before it may go. Without this the loops below never
+ * ended for a packet past the limit on its own (#8028): with the buffer
+ * empty, cur_size and cur_time are 0 and nothing is left to drop. */
+static inline bool replay_buffer_can_purge(struct ffmpeg_muxer *stream, struct encoder_packet *pkt)
+{
+	bool keyframe = pkt->type == OBS_ENCODER_VIDEO && pkt->keyframe;
+	return stream->packets.size && stream->keyframes > (keyframe ? 0 : 1);
+}
+
 static inline void replay_buffer_purge(struct ffmpeg_muxer *stream, struct encoder_packet *pkt)
 {
 	if (stream->max_size) {
 		if (!stream->packets.size || stream->keyframes <= 2)
 			return;
 
-		while ((stream->cur_size + (int64_t)pkt->size) > stream->max_size)
+		while ((stream->cur_size + (int64_t)pkt->size) > stream->max_size &&
+		       replay_buffer_can_purge(stream, pkt))
 			purge(stream);
 	}
 
 	if (!stream->packets.size || stream->keyframes <= 2)
 		return;
 
-	while ((pkt->dts_usec - stream->cur_time) > stream->max_time)
+	while ((pkt->dts_usec - stream->cur_time) > stream->max_time && replay_buffer_can_purge(stream, pkt))
 		purge(stream);
 }
 
