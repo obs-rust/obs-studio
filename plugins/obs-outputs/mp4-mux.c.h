@@ -130,6 +130,15 @@ static uint8_t *describe_config(struct obs_outputs_mp4_track *out, const struct 
 		out->config_size = size;
 		return NULL;
 	}
+	/* No configuration record could be built from the encoder's data: write
+	 * no box, as for an encoder without data, rather than one whose size
+	 * counts bytes it does not hold (#7862). */
+	if (!header) {
+		blog(LOG_ERROR, "[mp4 muxer] encoder '%s' gave header data no codec configuration can be built from",
+		     obs_encoder_get_name(track->encoder));
+		out->has_config = false;
+		return NULL;
+	}
 	out->config = header;
 	out->config_size = size;
 	return header;

@@ -782,25 +782,32 @@ static bool send_video_header(struct rtmp_stream *stream, size_t idx)
 
 	case CODEC_H264:
 		packet.size = obs_parse_avc_header(&packet.data, header, size);
-		// Always send H.264 on track 0 as old style for compatibility.
-		if (idx == 0) {
-			return send_packet(stream, &packet, true) >= 0;
-		} else {
-			return send_packet_ex(stream, &packet, true, false, idx) >= 0;
-		}
+		break;
 	case CODEC_HEVC:
 #ifdef ENABLE_HEVC
 		packet.size = obs_parse_hevc_header(&packet.data, header, size);
-		return send_packet_ex(stream, &packet, true, false, idx) >= 0;
+		break;
 #else
 		return false;
 #endif
 	case CODEC_AV1:
 		packet.size = obs_parse_av1_header(&packet.data, header, size);
-		return send_packet_ex(stream, &packet, true, false, idx) >= 0;
+		break;
+	default:
+		return false;
 	}
 
-	return false;
+	/* No header could be built from the encoder's data: send no tag, rather
+	 * than one whose size counts bytes it does not hold (#7862). */
+	if (!packet.data) {
+		do_log(LOG_ERROR, "No video header could be built from the encoder's data for track %zu", idx);
+		return false;
+	}
+
+	// Always send H.264 on track 0 as old style for compatibility.
+	if (stream->video_codec[idx] == CODEC_H264 && idx == 0)
+		return send_packet(stream, &packet, true) >= 0;
+	return send_packet_ex(stream, &packet, true, false, idx) >= 0;
 }
 
 // only returns false if there's an error, not if no metadata needs to be sent
