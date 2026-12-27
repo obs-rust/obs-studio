@@ -64,6 +64,7 @@ obs.obs_register_source({\n\
 	get_width = function(data) return 16 end,\n\
 	get_height = function(data) return 16 end,\n\
 	video_render = function(data, effect) end,\n\
+	save = function(data, settings) end,\n\
 })\n\
 function script_update(settings)\n\
 	if obs.obs_data_get_bool(settings, \"enter\") then\n\
@@ -74,7 +75,7 @@ function script_update(settings)\n\
 end\n";
 
 static volatile bool armed, gate_failed;
-static bool with_query;
+static bool with_query, with_backup;
 /* One waiter each: os_event_signal() wakes only one. */
 static os_event_t *in_frame, *script_runs, *script_done, *ask_size, *query_starts, *query_done;
 static obs_source_t *parent;
@@ -150,7 +151,13 @@ static void *query_thread(void *unused)
 	UNUSED_PARAMETER(unused);
 	os_event_wait(ask_size);
 	os_event_signal(query_starts);
-	queried_width = obs_source_get_width(parent);
+	if (with_backup) {
+		obs_data_array_t *saved = obs_source_backup_filters(parent);
+		queried_width = obs_data_array_count(saved) == 1 ? SIZE : 0;
+		obs_data_array_release(saved);
+	} else {
+		queried_width = obs_source_get_width(parent);
+	}
 	os_event_signal(query_done);
 	return NULL;
 }
@@ -279,11 +286,19 @@ static void a_script_enters_graphics_during_a_size_query(void **state)
 	run_in_child(true);
 }
 
+static void a_script_enters_graphics_during_a_backup(void **state)
+{
+	UNUSED_PARAMETER(state);
+	with_backup = true;
+	run_in_child(true);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(a_script_enters_graphics),
 		cmocka_unit_test(a_script_enters_graphics_during_a_size_query),
+		cmocka_unit_test(a_script_enters_graphics_during_a_backup),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }

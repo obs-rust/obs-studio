@@ -1,6 +1,7 @@
 //! Translate opaque handles to the safe backup sequence.
 use crate::filter_backup::{self, Backend};
 use core::ffi::{c_char, c_int, c_void};
+use core::ptr::NonNull;
 
 use obs_util::lock_order::{self, Lock};
 
@@ -8,8 +9,9 @@ unsafe extern "C" {
     fn obs_source_filter_backup_lock(source: *mut c_void);
     fn obs_source_filter_backup_unlock(source: *mut c_void);
     fn obs_source_filter_backup_count(source: *const c_void) -> usize;
-    fn obs_source_filter_backup_at(source: *mut c_void, index: usize) -> *mut c_void;
-    fn obs_source_filter_backup_save(source: *mut c_void) -> *mut c_void;
+    fn obs_source_filter_backup_get_ref(source: *mut c_void, index: usize) -> *mut c_void;
+    fn obs_source_filter_backup_save(filter: *mut c_void) -> *mut c_void;
+    fn obs_source_filter_backup_release(filter: *mut c_void);
     fn obs_data_array_create() -> *mut c_void;
     fn obs_data_array_push_back(array: *mut c_void, data: *mut c_void) -> usize;
     fn obs_data_release(data: *mut c_void);
@@ -22,6 +24,7 @@ struct Source(*mut c_void);
 
 impl Backend for Source {
     type Array = *mut c_void;
+    type Filter = NonNull<c_void>;
     type Saved = *mut c_void;
 
     fn create_array(&mut self) -> Self::Array {
@@ -37,10 +40,15 @@ impl Backend for Source {
         // SAFETY: the core reads the live list only while its mutex is held.
         unsafe { obs_source_filter_backup_count(self.0) }
     }
-    fn save(&mut self, index: usize) -> Self::Saved {
-        // SAFETY: the core just checked index against the current locked list.
-        // No Rust slice or reference spans the reentrant save callback.
-        unsafe { obs_source_filter_backup_save(obs_source_filter_backup_at(self.0, index)) }
+    fn get_ref(&mut self, index: usize) -> Option<Self::Filter> {
+        // SAFETY: the core holds the mutex and checked index against the list,
+        // whose filters are live. NULL means that no reference can be taken.
+        NonNull::new(unsafe { obs_source_filter_backup_get_ref(self.0, index) })
+    }
+    fn save(&mut self, filter: &Self::Filter) -> Self::Saved {
+        // SAFETY: get_ref's strong reference keeps the filter live, also when
+        // the callback or another thread removes it from the list.
+        unsafe { obs_source_filter_backup_save(filter.as_ptr()) }
     }
     fn push(&mut self, array: &mut Self::Array, saved: &Self::Saved) {
         // SAFETY: both handles came from the libobs create/save APIs and are live.
@@ -49,6 +57,10 @@ impl Backend for Source {
     fn release(&mut self, saved: Self::Saved) {
         // SAFETY: save returned an owned reference; push retained its own reference.
         unsafe { obs_data_release(saved) }
+    }
+    fn release_filter(&mut self, filter: Self::Filter) {
+        // SAFETY: gives back the one reference that get_ref took.
+        unsafe { obs_source_filter_backup_release(filter.as_ptr()) }
     }
     fn unlock(&mut self) {
         // SAFETY: matches the core's earlier lock of this same live source.

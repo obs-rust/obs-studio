@@ -1,0 +1,124 @@
+{
+  "rows": [
+    {
+      "file": "test/cmocka/test_source_filter_backup.c",
+      "case": "singleton_backup",
+      "kind": "private-field",
+      "checks": [
+        {
+          "check": "every filter is saved once, in forward list order, also a disabled one, and the array has one entry for each",
+          "rust_tests": [
+            "rust/obs-source/tests/source/filter_backup.rs::test_source_filter_backup_singleton_backup",
+            "rust/obs-source/tests/source/filter_backup_parity.rs::empty_singleton_disabled_order_duplicates_null_saves_and_list_changes"
+          ]
+        },
+        {
+          "check": "filter_mutex was held during each save. It is a private lock, and holding it there is the deadlock of #7921. The rule is now the opposite: each filter is referenced under the lock, the saves run without it, and the result is the list as it was when the backup started",
+          "rust_tests": [
+            "rust/obs-source/tests/source/filter_backup.rs::test_source_filter_backup_singleton_backup",
+            "rust/obs-source/tests/source/filter_backup_parity.rs::arbitrary_filter_lists_match_c",
+            "rust/obs-source/tests/source/filter_backup.rs::a_filter_added_during_a_save_is_not_in_the_backup",
+            "rust/obs-source/tests/source/filter_backup.rs::a_reorder_during_a_save_does_not_change_the_backup",
+            "rust/obs-source/tests/source/filter_backup.rs::filters_removed_during_a_save_are_saved_and_then_released"
+          ]
+        },
+        {
+          "check": "filter_mutex is free after the call and the list is unchanged",
+          "rust_tests": [
+            "rust/obs-source/tests/source/filter_backup.rs::test_source_filter_backup_singleton_backup",
+            "rust/obs-source/tests/source/filter_backup_parity.rs::empty_singleton_disabled_order_duplicates_null_saves_and_list_changes"
+          ]
+        },
+        {
+          "check": "each entry has the filter's name, id, versioned_id, uuid, enabled state and settings",
+          "rust_tests": [
+            "rust/obs-source/tests/source/filter_backup.rs::test_source_filter_backup_singleton_backup",
+            "rust/obs-core/tests/obs_core/source_save.rs::plain_source_writes_every_key_in_order_with_its_value",
+            "rust/obs-core/tests/obs_core/source_save_parity.rs::any_source_tree_matches_original_c"
+          ]
+        },
+        {
+          "check": "the array keeps the saved objects after the sources are gone, and an item outlives the array",
+          "rust_tests": [
+            "rust/obs-source/tests/source/filter_backup.rs::test_source_filter_backup_singleton_backup",
+            "rust/obs-source/tests/source/filter_backup_parity.rs::arbitrary_filter_lists_match_c"
+          ]
+        }
+      ]
+    },
+    {
+      "file": "test/cmocka/test_source_filter_backup.c",
+      "case": "forward_order_and_ownership",
+      "kind": "private-field",
+      "checks": [
+        {
+          "check": "every filter is saved once, in forward list order, also a disabled one, and the array has one entry for each",
+          "rust_tests": [
+            "rust/obs-source/tests/source/filter_backup.rs::test_source_filter_backup_forward_order_and_ownership",
+            "rust/obs-source/tests/source/filter_backup_parity.rs::empty_singleton_disabled_order_duplicates_null_saves_and_list_changes"
+          ]
+        },
+        {
+          "check": "filter_mutex was held during each save. It is a private lock, and holding it there is the deadlock of #7921. The rule is now the opposite: each filter is referenced under the lock, the saves run without it, and the result is the list as it was when the backup started",
+          "rust_tests": [
+            "rust/obs-source/tests/source/filter_backup.rs::test_source_filter_backup_forward_order_and_ownership",
+            "rust/obs-source/tests/source/filter_backup_parity.rs::arbitrary_filter_lists_match_c",
+            "rust/obs-source/tests/source/filter_backup.rs::a_filter_added_during_a_save_is_not_in_the_backup",
+            "rust/obs-source/tests/source/filter_backup.rs::a_reorder_during_a_save_does_not_change_the_backup",
+            "rust/obs-source/tests/source/filter_backup.rs::filters_removed_during_a_save_are_saved_and_then_released"
+          ]
+        },
+        {
+          "check": "filter_mutex is free after the call and the list is unchanged",
+          "rust_tests": [
+            "rust/obs-source/tests/source/filter_backup.rs::test_source_filter_backup_forward_order_and_ownership",
+            "rust/obs-source/tests/source/filter_backup_parity.rs::empty_singleton_disabled_order_duplicates_null_saves_and_list_changes"
+          ]
+        },
+        {
+          "check": "each entry has the filter's name, id, versioned_id, uuid, enabled state and settings",
+          "rust_tests": [
+            "rust/obs-source/tests/source/filter_backup.rs::test_source_filter_backup_forward_order_and_ownership",
+            "rust/obs-core/tests/obs_core/source_save.rs::plain_source_writes_every_key_in_order_with_its_value",
+            "rust/obs-core/tests/obs_core/source_save_parity.rs::any_source_tree_matches_original_c"
+          ]
+        },
+        {
+          "check": "the array keeps the saved objects after the sources are gone, and an item outlives the array",
+          "rust_tests": [
+            "rust/obs-source/tests/source/filter_backup.rs::test_source_filter_backup_forward_order_and_ownership",
+            "rust/obs-source/tests/source/filter_backup_parity.rs::arbitrary_filter_lists_match_c"
+          ]
+        }
+      ]
+    },
+    {
+      "file": "test/cmocka/test_source_filter_backup.c",
+      "case": "backup_releases_temporary_references",
+      "kind": "private-field",
+      "checks": [
+        {
+          "check": "a backup leaves no allocation behind once its array is released",
+          "rust_tests": [
+            "rust/obs-source/tests/source/filter_backup_parity.rs::repeated_backups_release_temporary_references",
+            "rust/obs-source/tests/source/filter_backup.rs::test_source_filter_backup_releases_temporary_references"
+          ]
+        },
+        {
+          "check": "the backup's own reference to each saved object is released, so the array holds the only one. On hybrid libobs the C case could not see this: bnum_allocs() does not count the Rust obs_data objects",
+          "rust_tests": [
+            "rust/obs-source/tests/source/filter_backup_parity.rs::empty_singleton_disabled_order_duplicates_null_saves_and_list_changes",
+            "rust/obs-source/tests/source/filter_backup_parity.rs::arbitrary_filter_lists_match_c"
+          ]
+        },
+        {
+          "check": "filter_mutex was held during the save (private, see the other two cases) and is free after the call",
+          "rust_tests": [
+            "rust/obs-source/tests/source/filter_backup.rs::test_source_filter_backup_releases_temporary_references",
+            "rust/obs-source/tests/source/filter_backup_parity.rs::empty_singleton_disabled_order_duplicates_null_saves_and_list_changes"
+          ]
+        }
+      ]
+    }
+  ]
+}
