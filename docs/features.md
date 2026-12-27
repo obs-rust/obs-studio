@@ -4257,6 +4257,11 @@ area.
   Before, OBS could reconnect a few seconds later and go on streaming after
   the stop. *All*, pending merge. Issue
   [#7880](https://github.com/obs-rust/obs-studio/issues/7880).
+- Stopping a stream in the instant after its connection dropped, before OBS
+  begins to reconnect, or in the instant a reconnect succeeds, now stops it.
+  Before, the stop was ignored and the stream reconnected or went on.
+  *All*, pending merge. Issue
+  [#8048](https://github.com/obs-rust/obs-studio/issues/8048).
 
 ### Security hardening
 

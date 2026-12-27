@@ -10,7 +10,8 @@
 //!   the callback). The reconnecting state from before is kept for the
 //!   reconnect; an active delay gets one more restart reference; while the
 //!   delay is active ([`hold_first`], #5722) the output is marked
-//!   reconnecting before the capture ends; the capture then ends without the
+//!   reconnecting before the capture ends; a first reconnect is announced
+//!   to the stop record (#8048); the capture then ends without the
 //!   "stop" signal and the reconnect starts.
 //! - Otherwise both delay flags are cleared while the delay is active,
 //!   reconnecting is cleared while set, and the capture ends with the
@@ -45,6 +46,9 @@ pub trait Output {
     fn add_delay_restart_ref(&mut self);
     /// `os_atomic_set_bool(&output->reconnecting, value)`.
     fn set_reconnecting(&mut self, value: bool);
+    /// A first reconnect is coming: a stop from here until
+    /// [`Self::reconnect`] looks is that reconnect's to see (#8048).
+    fn reconnect_coming(&mut self);
     /// `obs_output_end_data_capture_internal(output, false)`: the capture
     /// ends without the "stop" signal.
     fn end_capture_for_reconnect(&mut self);
@@ -83,6 +87,11 @@ pub fn signal_stop<O: Output>(output: &mut O, code: i32) {
         // comes due in between is released instead of held (#5722).
         if hold_first(output.delay_active()) {
             output.set_reconnecting(true);
+        }
+        // A stop between the capture end and the reconnect finds the output
+        // neither active nor reconnecting: the reconnect is to see it (#8048).
+        if !was_reconnecting {
+            output.reconnect_coming();
         }
         output.end_capture_for_reconnect();
         output.reconnect(was_reconnecting);

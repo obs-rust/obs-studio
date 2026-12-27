@@ -755,3 +755,66 @@ fn a_start_before_the_event_is_reset_is_stopped_too() {
     assert!(answers.take_owed());
     assert!(!answers.by_plugin());
 }
+
+/// A stop between the end of a capture and its first reconnect (#8048): the
+/// reconnect sees it and does not start, and the "stop" is sent once, by the
+/// reconnect or by the end thread, whichever finds the capture ended.
+#[test]
+fn a_stop_before_a_first_reconnect_is_the_reconnect_s() {
+    for ending in [false, true] {
+        let answers = Answers::default();
+        answers.reconnect_coming();
+        assert!(answers.stop_before_reconnect());
+        let mut begun = false;
+        let result = answers.reconnect(|| begun = true, || ending);
+        assert_eq!(result, Reconnect::Refused { finish: !ending });
+        assert!(!begun);
+        assert_eq!(answers.take_owed(), ending);
+        assert!(!answers.take_owed());
+    }
+}
+
+/// Without a coming reconnect the stop of an idle output records nothing,
+/// and one that comes after the reconnect looked is too late: the output is
+/// then reconnecting, and the stop stops that (#8048).
+#[test]
+fn only_a_coming_reconnect_takes_an_idle_stop() {
+    let answers = Answers::default();
+    assert!(!answers.stop_before_reconnect());
+    let mut begun = false;
+    assert_eq!(
+        answers.reconnect(|| begun = true, || false),
+        Reconnect::Begun
+    );
+    assert!(begun);
+
+    let answers = Answers::default();
+    answers.reconnect_coming();
+    assert_eq!(answers.reconnect(|| {}, || false), Reconnect::Begun);
+    assert!(!answers.stop_before_reconnect());
+
+    // A start forgets a reconnect that never looked.
+    let answers = Answers::default();
+    answers.reconnect_coming();
+    answers.started();
+    assert!(!answers.stop_before_reconnect());
+}
+
+/// The stop and the reconnect race (#8048): either the reconnect begins and
+/// the stop then sees it marked, or it is refused, never neither.
+#[test]
+fn a_racing_idle_stop_and_reconnect_never_both_miss() {
+    for _ in 0..2000 {
+        let answers = Arc::new(Answers::default());
+        let reconnecting = Arc::new(AtomicBool::new(false));
+        answers.reconnect_coming();
+        let reconnect = {
+            let (answers, reconnecting) = (Arc::clone(&answers), Arc::clone(&reconnecting));
+            thread::spawn(move || answers.reconnect(|| reconnecting.store(true, SeqCst), || false))
+        };
+        let taken = answers.stop_before_reconnect() || reconnecting.load(SeqCst);
+        let result = reconnect.join().unwrap();
+        assert!(taken, "{result:?}");
+        assert_eq!(result == Reconnect::Begun, reconnecting.load(SeqCst));
+    }
+}

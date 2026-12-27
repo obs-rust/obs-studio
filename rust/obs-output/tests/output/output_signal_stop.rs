@@ -19,6 +19,7 @@ enum Call {
     DelayActive,
     AddRestartRef,
     SetReconnecting(bool),
+    ReconnectComing,
     EndForReconnect,
     Reconnect(bool),
     ClearDelay,
@@ -100,6 +101,9 @@ impl Output for Model {
         self.calls.push(Call::SetReconnecting(value));
         self.reconnecting = value;
     }
+    fn reconnect_coming(&mut self) {
+        self.calls.push(Call::ReconnectComing);
+    }
     fn end_capture_for_reconnect(&mut self) {
         self.calls.push(Call::EndForReconnect);
         self.delay_capturing = false;
@@ -133,13 +137,13 @@ fn plain_stop(code: i32) -> Vec<Call> {
 /// The calls of the reconnect route after the reconnect decision, with no
 /// delay.
 fn plain_reconnect(was: bool) -> Vec<Call> {
-    vec![
-        Call::Reconnecting,
-        Call::DelayActive,
-        Call::DelayActive,
-        Call::EndForReconnect,
-        Call::Reconnect(was),
-    ]
+    let mut calls = vec![Call::Reconnecting, Call::DelayActive, Call::DelayActive];
+    if !was {
+        // A first reconnect is announced before the capture ends (#8048).
+        calls.push(Call::ReconnectComing);
+    }
+    calls.extend([Call::EndForReconnect, Call::Reconnect(was)]);
+    calls
 }
 
 fn with(prefix: &[Call], rest: Vec<Call>) -> Vec<Call> {
@@ -381,6 +385,7 @@ fn reconnect_holds_active_delay() {
         Call::AddRestartRef,
         Call::DelayActive,
         Call::SetReconnecting(true),
+        Call::ReconnectComing,
         Call::EndForReconnect,
         Call::Reconnect(false),
     ]));
@@ -457,4 +462,36 @@ fn the_route_follows_the_policy() {
             }
         }
     }
+}
+
+/// A first reconnect is announced before the capture ends, so a stop that
+/// finds the output neither active nor reconnecting yet is still seen by the
+/// reconnect (#8048), with and without an active delay.
+#[test]
+fn a_first_reconnect_is_announced_before_the_capture_ends() {
+    for delay_active in [false, true] {
+        let mut m = Model::new();
+        m.delay_active = delay_active;
+        signal_stop(&mut m, OBS_OUTPUT_DISCONNECTED);
+        let calls = m.take();
+        let coming = calls.iter().position(|c| *c == Call::ReconnectComing);
+        let end = calls.iter().position(|c| *c == Call::EndForReconnect);
+        assert!(coming.is_some() && coming < end, "{calls:?}");
+    }
+}
+
+/// A retry is already reconnecting, and a stop route reconnects nothing:
+/// neither announces a reconnect.
+#[test]
+fn only_a_first_reconnect_is_announced() {
+    let mut m = Model::new();
+    m.reconnecting = true;
+    signal_stop(&mut m, ERROR);
+    assert!(m.calls.contains(&Call::Reconnect(true)));
+    assert!(!m.take().contains(&Call::ReconnectComing));
+
+    let mut m = Model::new();
+    m.retry_max = 0;
+    signal_stop(&mut m, OBS_OUTPUT_DISCONNECTED);
+    assert!(!m.take().contains(&Call::ReconnectComing));
 }
