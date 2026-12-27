@@ -16,6 +16,7 @@
 //! `fill_buffer_enqueue_failure_recovers`.
 use core::ffi::c_char;
 use std::ffi::CStr;
+use std::sync::Mutex;
 
 use obs_audio_monitoring::coreaudio_output::{
     Log, buffer_audio, create, destroy, on_audio_pause, on_audio_playback, reset,
@@ -109,7 +110,16 @@ fn strings(count: usize, at: unsafe extern "C" fn(usize) -> *const c_char) -> Ve
         .collect()
 }
 
+/// The C oracle (`oracle/coreaudio_output.c`) stores its fake objects, trace
+/// buffer, and captured state in file-scope statics. Serialize all calls into
+/// `oracle_coreaudio_out_run()` and its state getters so parallel test threads
+/// cannot race on `fake_obs` / `fake_source`.
+static ORACLE_LOCK: Mutex<()> = Mutex::new(());
+
 fn oracle_outcome(scenario: i32) -> Outcome {
+    let _guard = ORACLE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     unsafe { oracle::oracle_coreaudio_out_run(scenario) };
     Outcome {
         trace: strings(
