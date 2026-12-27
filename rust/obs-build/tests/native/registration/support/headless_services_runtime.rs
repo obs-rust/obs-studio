@@ -28,21 +28,7 @@ fn assert_cases(output: &std::process::Output, name: &str) {
             && line.to_ascii_lowercase().contains("skipped")),
         "{text}"
     );
-    let count = match name {
-        "test_inhibit_sleep" => 8,
-        "test_file_updater_failure"
-        | "test_frontend_warn_fallback"
-        | "test_text_freetype2_face_index" => 2,
-        "test_file_updater_timeout" => 1,
-        "test_text_freetype2_bundled_font" | "test_text_freetype2_bundled_font_host_font" => 3,
-        _ => panic!("unknown fixture"),
-    };
-    assert_eq!(
-        text.matches(&format!("[  PASSED  ] {count} test(s)."))
-            .count(),
-        1,
-        "{text}"
-    );
+    crate::native_build::replay_output::assert_all_passed(name, &text);
     eprintln!("{name}: {text}");
 }
 #[test]

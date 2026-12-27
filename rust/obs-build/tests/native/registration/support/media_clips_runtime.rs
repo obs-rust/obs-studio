@@ -28,20 +28,7 @@ fn assert_cases(output: &std::process::Output, name: &str) {
             && line.to_ascii_lowercase().contains("skipped")),
         "{text}"
     );
-    let count = match name {
-        "test_media_format_change" => 5,
-        "test_media_loop_start_time" | "test_media_network_timeout" => 4,
-        "test_media_ts_start_time" => 8,
-        "test_media_seek_keyframe" => 7,
-        "test_media_alpha_network" => 6,
-        _ => panic!("unknown fixture"),
-    };
-    assert_eq!(
-        text.matches(&format!("[  PASSED  ] {count} test(s)."))
-            .count(),
-        1,
-        "{text}"
-    );
+    crate::native_build::replay_output::assert_all_passed(name, &text);
     eprintln!("{name}: {text}");
 }
 #[test]

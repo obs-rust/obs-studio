@@ -22,38 +22,7 @@ fn assert_cases(output: &Output, name: &str) {
         String::from_utf8_lossy(&output.stderr)
     )
     .replace("\r\n", "\n");
-    let cases = match name {
-        "test_effect_param_types_steps_rust" | "test_graphics_ffmpeg_route_steps_rust" => 10,
-        "test_effect_parser_lifecycle_rust" => 8,
-        "test_scene_item_crop_rust" => 11,
-        "test_windows_keys_steps_rust" => 9,
-        "test_effect_parser_blocks_rust" | "test_effect_parser_params_rust" => 7,
-        "test_effect_parser_passes_rust" => 5,
-        "test_effect_parser_funcs_rust" => 6,
-        "test_effect_parser_compile_rust" | "test_effect_parser_shader_call_rust" => 3,
-        "test_graphics_ffmpeg_pq_steps_rust" => 9,
-        "test_graphics_ffmpeg_wic_checks_rust" => 4,
-        "test_graphics_ffmpeg_wic_sizes_rust" => 5,
-        "test_nsgif_decode_rust" => 39,
-        "test_graphics_immediate_steps_rust" => 11,
-        "test_graphics_state_stacks_rust" => 5,
-        "test_scene_bounds_place_rust" | "test_scene_item_order_steps_rust" => 16,
-        "test_scene_item_names_steps_rust" => 14,
-        "test_scene_item_transform_steps_rust" => 13,
-        "test_scene_transform_update_steps_rust" => 9,
-        "test_pulse_monitor_steps_rust" | "test_sprite_geometry_steps_rust" => 20,
-        "test_source_init_context_rust" => 1,
-        "test_source_duplicate_steps_rust" => 13,
-        "test_source_filter_chain_steps_rust" => 12,
-        "test_transition_clock_steps_rust" => 20,
-        "test_transition_sample_time_steps_rust" => 9,
-        "test_video_stop_requested_rust" | "test_video_unmap_last_surface_rust" => 1,
-        _ => panic!("unknown fixture {name}"),
-    };
-    assert!(
-        text.contains(&format!("[  PASSED  ] {cases} test(s).")),
-        "{name}: {text}"
-    );
+    crate::native_build::replay_output::assert_all_passed(name, &text);
     assert!(!text.contains("[  SKIPPED ]"), "{name}: {text}");
     assert!(!text.contains("[  FAILED  ]"), "{name}: {text}");
 }

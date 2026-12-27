@@ -22,17 +22,7 @@ fn assert_cases(output: &std::process::Output, name: &str) {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(!text.to_ascii_lowercase().contains("skipped"), "{text}");
-    let count = match name {
-        "test_module_failure_info" | "test_ffmpeg_output_connecting" => 2,
-        "test_pulse_timing" => 9,
-        _ => 1,
-    };
-    assert_eq!(
-        text.matches(&format!("[  PASSED  ] {count} test(s)."))
-            .count(),
-        1,
-        "{text}"
-    );
+    crate::native_build::replay_output::assert_all_passed(name, &text);
     eprintln!("{text}");
 }
 

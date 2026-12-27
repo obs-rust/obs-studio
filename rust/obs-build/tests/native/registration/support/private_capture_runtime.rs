@@ -224,10 +224,6 @@ fn replay_cmake(directory: &Path, runtime: &Path, core: &Path) {
                         .env("CMOCKA_MESSAGE_OUTPUT", "STDOUT"),
                 );
                 assert_cases(&result, name);
-                assert!(
-                    String::from_utf8_lossy(&result.stdout)
-                        .contains("100% tests passed, 0 tests failed out of 1")
-                );
                 eprintln!("CMake {name}: {}", String::from_utf8_lossy(&result.stdout));
             }
         }
@@ -246,20 +242,7 @@ fn assert_cases(output: &Output, name: &str) {
         !super::super::canonical_display_startup_is_registered::has_skipped_cases(&text),
         "{text}"
     );
-    let expected = match name {
-        "test_pipewire_camera_unplug" => 2,
-        "test_pipewire_cursor_hdr" => 4,
-        "test_v4l2_vmic_server" => 3,
-        _ => panic!("unexpected fixture {name}"),
-    };
-    let actual: Vec<usize> = text
-        .lines()
-        .filter_map(|line| {
-            line.split_once("[  PASSED  ] ")
-                .map(|(_, summary)| summary.split_whitespace().next().unwrap().parse().unwrap())
-        })
-        .collect();
-    assert_eq!(actual, [expected], "{text}");
+    crate::native_build::replay_output::assert_all_passed(name, &text);
 }
 
 fn assert_binding(executable: &Path, core: &Path) {

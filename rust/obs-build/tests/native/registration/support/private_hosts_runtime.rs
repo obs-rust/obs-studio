@@ -20,15 +20,7 @@ fn assert_cases(output: &Output, name: &str) {
         String::from_utf8_lossy(&output.stderr)
     )
     .replace("\r\n", "\n");
-    let cases = match name {
-        "test_graphics_ffmpeg_host" => 1,
-        "test_nix_wayland_keys_steps" => 11,
-        _ => panic!("unknown fixture {name}"),
-    };
-    assert!(
-        text.contains(&format!("[  PASSED  ] {cases} test(s).")),
-        "{name}: {text}"
-    );
+    crate::native_build::replay_output::assert_all_passed(name, &text);
     assert!(!text.contains("[  SKIPPED ]"), "{name}: {text}");
     assert!(!text.contains("[  FAILED  ]"), "{name}: {text}");
 }
