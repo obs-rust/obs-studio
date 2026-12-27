@@ -240,7 +240,7 @@ endif()
 # (obs-rust/obs-studio#11); its definitions take precedence over libobs's.
 # test_avc is defined in build/test-graph.d.
 
-# AVC helpers through libobs only, so ENABLE_RUST_LIBOBS=ON tests the port
+# AVC helpers through libobs only, so the Tier 2 mode ON tests the port
 # (test_avc above compiles its own obs-avc.c where UBSan is available).
 # test_avc_parse is defined in build/test-graph.d.
 
