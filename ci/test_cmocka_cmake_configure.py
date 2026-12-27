@@ -17,10 +17,11 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+
+import bounded_command
 
 ROOT = Path(__file__).resolve().parents[1]
 CMOCKA = ROOT / "test" / "cmocka"
@@ -112,7 +113,7 @@ class CmockaCmakeConfigureTest(unittest.TestCase):
                 [str(build / "overrides")],
                 [str(build / "unused")],
             ):
-                res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+                res = bounded_command.run(cmd, timeout=60, text=True)
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
     @unittest.skipUnless(shutil.which("cmake") and shutil.which("cc"), "requires CMake and C compiler")
@@ -172,7 +173,7 @@ class CmockaCmakeConfigureTest(unittest.TestCase):
                 ["cmake", "--build", str(build), "--target", "cmocka-tests"],
                 ["ctest", "--test-dir", str(build), "--output-on-failure"],
             ):
-                res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+                res = bounded_command.run(cmd, timeout=60, text=True)
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
             # Duplicate test name across fragments must still fail configure.
@@ -185,11 +186,10 @@ class CmockaCmakeConfigureTest(unittest.TestCase):
                     }
                 )
             )
-            dup = subprocess.run(
+            dup = bounded_command.run(
                 ["cmake", "-S", str(root), "-B", str(root / "build_dup")],
-                capture_output=True,
-                text=True,
                 timeout=60,
+                text=True,
             )
             self.assertNotEqual(dup.returncode, 0, "duplicate test name across fragments must fail configure")
 
