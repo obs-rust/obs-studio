@@ -376,8 +376,8 @@ fn a_copy_needs_the_same_format() {
     }
 }
 
-/// `device_copy_texture` through a framebuffer keeps one per texture, for the
-/// size of the last copy, and deletes the one before (#7909).
+/// `device_copy_texture` through a framebuffer keeps one per texture, and
+/// deletes it with the texture (#7909).
 #[test]
 fn a_framebuffer_per_size_is_not_leaked() {
     let steps: Steps<'_> = &|api, device| {
@@ -396,10 +396,13 @@ fn a_framebuffer_per_size_is_not_leaked() {
     compare(COPY_FRAMEBUFFER, steps);
 }
 
-/// A framebuffer replaced for a new size while it is the device's current one
-/// is no longer the device's (#7909): the device must not use it once freed.
+/// A region copy reads through the source's one framebuffer, made for the
+/// whole texture, whatever the size of the region. When the source is the
+/// texture being drawn to, that framebuffer is the draw framebuffer, and a
+/// copy must not delete it: GL would draw to the default framebuffer then,
+/// and the device would not bind it again for the same target (#7909).
 #[test]
-fn a_replaced_framebuffer_is_not_the_device_s() {
+fn a_region_copy_keeps_the_draw_framebuffer() {
     for (checked, api, hooks) in [
         (false, RELEASE, RELEASE_FRAMEBUFFER),
         (true, CHECKED, CHECKED_FRAMEBUFFER),
@@ -412,22 +415,37 @@ fn a_replaced_framebuffer_is_not_the_device_s() {
                 let to = (api.texture_create)(device, 7, 9, GS_RGBA, 1, ptr::null(), 0);
                 (api.copy_texture_region)(device, to, 0, 0, from, 0, 0, 3, 3);
                 (hooks.use_texture_fbo)(device, from);
-                states.borrow_mut().push((hooks.device_has_fbo)(device));
-                // The same size keeps it.
-                (api.copy_texture_region)(device, to, 0, 0, from, 0, 0, 3, 3);
-                states.borrow_mut().push((hooks.device_has_fbo)(device));
-                (api.copy_texture_region)(device, to, 0, 0, from, 0, 0, 4, 4);
-                states.borrow_mut().push((hooks.device_has_fbo)(device));
+                for size in [(3, 3), (4, 4), (0, 0), (2, 5)] {
+                    (api.copy_texture_region)(device, to, 0, 0, from, 0, 0, size.0, size.1);
+                    states.borrow_mut().push((hooks.device_has_fbo)(device));
+                }
                 (api.texture_destroy)(from);
                 (api.texture_destroy)(to);
             }
         });
-        assert_eq!(*states.borrow(), [true, true, false], "checked {checked}");
+        assert_eq!(*states.borrow(), [true; 4], "checked {checked}");
+        let made = recording
+            .trace
+            .iter()
+            .filter(|line| line.starts_with("glGenFramebuffers"))
+            .count();
+        let deleted_early = recording
+            .trace
+            .iter()
+            .take_while(|line| !line.starts_with("glDeleteTextures"))
+            .any(|line| line.starts_with("glDeleteFramebuffers"));
+        assert_eq!(made, 1, "checked {checked}: {recording:#?}");
+        assert!(!deleted_early, "checked {checked}: {recording:#?}");
         assert!(
             recording.leaked.is_empty(),
             "checked {checked}: {recording:#?}"
         );
     }
+    // The port reads through the same framebuffer.
+    compare(COPY_FRAMEBUFFER, &|api, device| {
+        let sizes = [(3, 3), (4, 4), (0, 0), (2, 5)].map(|size| [(0, 0), (0, 0), size]);
+        copy_steps(api, device, (GS_RGBA, GS_RGBA), &sizes);
+    });
 }
 
 #[test]
