@@ -216,6 +216,25 @@ int main()
 		assert(!macSettings["legacy_audioqueue"]);
 	}
 
+	// Legacy setting key lookup and EffectiveLegacySettingKey fallback for ResetAudioDevice (#8110).
+	{
+		assert(std::string(LegacySettingKeyForSource("wasapi_input_capture")) == "legacy_shared_mode");
+		assert(std::string(LegacySettingKeyForSource("alsa_input_capture")) == "legacy_rw");
+		assert(std::string(LegacySettingKeyForSource("coreaudio_input_capture")) == "legacy_audioqueue");
+		assert(std::string(LegacySettingKeyForSource("wasapi_output_capture")).empty());
+		assert(std::string(LegacySettingKeyForSource("pulse_input_capture")).empty());
+		assert(std::string(LegacySettingKeyForSource("pipewire_audio_capture")).empty());
+		assert(std::string(LegacySettingKeyForSource("asio_input")).empty());
+		assert(std::string(LegacySettingKeyForSource(nullptr)).empty());
+
+		assert(std::string(EffectiveLegacySettingKey("wasapi_input_capture", nullptr)) == "legacy_shared_mode");
+		assert(std::string(EffectiveLegacySettingKey("wasapi_input_capture", "")) == "legacy_shared_mode");
+		assert(std::string(EffectiveLegacySettingKey("alsa_input_capture", nullptr)) == "legacy_rw");
+		assert(std::string(EffectiveLegacySettingKey("coreaudio_input_capture", "")) == "legacy_audioqueue");
+		assert(std::string(EffectiveLegacySettingKey("wasapi_output_capture", nullptr)).empty());
+		assert(std::string(EffectiveLegacySettingKey("wasapi_input_capture", "custom_key")) == "custom_key");
+	}
+
 	// JSON telemetry contract includes configured, mode, resolved_backend, legacy_mode, and display.
 	{
 		AvailableSources linuxPw;

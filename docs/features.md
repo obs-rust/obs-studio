@@ -650,10 +650,16 @@ not get a line.
   reachable, `Auto (WASAPI Low-Latency)` on Windows, `Auto (CoreAudio HAL)` on
   macOS) while offering explicit `ASIO (Low-Latency)` and `Legacy` fallback
   overrides (`WASAPI (Legacy Shared)`, `ALSA (Legacy RW)`, `PulseAudio
-  (Legacy)`, `CoreAudio (Legacy AudioQueue)`) and reporting `configured`,
+  (Legacy)`, `CoreAudio (Legacy AudioQueue)`) that toggle cleanly in both
+  directions on existing global audio sources, and reporting `configured`,
   `mode`, `resolved_backend`, and `legacy_mode` in Stats, Performance, and
-  `get_audio_backend_info`. *Windows, Linux, macOS*, 2026-12-10. Issue
-  [#6438](https://github.com/obs-rust/obs-studio/issues/6438), PR
+  `get_audio_backend_info`. Shared-mode Windows WASAPI microphone capture
+  defaults to the standard 5-second `IAudioClient::Initialize` buffer (with
+  `IAudioClient3` low-latency shared mode explicitly opt-in per source) and
+  logs buffer discontinuities with rate limiting. *Windows, Linux, macOS*,
+  2026-12-10. Issues
+  [#6438](https://github.com/obs-rust/obs-studio/issues/6438),
+  [#8110](https://github.com/obs-rust/obs-studio/issues/8110), PR
   [#6458](https://github.com/obs-rust/obs-studio/pull/6458).
 
 - **ALSA capture comes back after a buffer overrun, and Legacy RW survives a

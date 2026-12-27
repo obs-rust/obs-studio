@@ -5,6 +5,7 @@ using namespace std;
 #define OPT_DEVICE_ID "device_id"
 #define OPT_USE_DEVICE_TIMING "use_device_timing"
 #define OPT_USE_EXCLUSIVE_MODE "use_exclusive_mode"
+#define OPT_USE_LOW_LATENCY "use_low_latency"
 #define OPT_LEGACY_SHARED_MODE "legacy_shared_mode"
 #define OPT_WINDOW "window"
 #define OPT_PRIORITY "priority"
@@ -148,9 +149,13 @@ class WASAPISource {
 	const SourceType sourceType;
 	std::atomic<bool> useDeviceTiming = false;
 	std::atomic<bool> useExclusiveMode = false;
+	std::atomic<bool> useLowLatency = false;
 	std::atomic<bool> legacySharedMode = false;
 	std::atomic<bool> isDefaultDevice = false;
 	std::atomic<bool> sawBadTimestamp = false;
+	uint64_t discontinuityCount = 0;
+	uint64_t discontinuitySuppressed = 0;
+	uint64_t lastDiscontinuityLogNs = 0;
 	bool hooked = false;
 
 	bool previouslyFailed = false;
@@ -224,7 +229,7 @@ class WASAPISource {
 	static ComPtr<IMMDevice> InitDevice(IMMDeviceEnumerator *enumerator, bool isDefaultDevice, SourceType type,
 					    const string device_id);
 	static ComPtr<IAudioClient> InitClient(IMMDevice *device, SourceType type, DWORD process_id,
-					       bool useExclusiveMode, bool legacySharedMode,
+					       bool useExclusiveMode, bool useLowLatency, bool legacySharedMode,
 					       PFN_ActivateAudioInterfaceAsync activate_audio_interface_async,
 					       speaker_layout &speakers, audio_format &format, uint32_t &sampleRate);
 	static void InitFormat(const WAVEFORMATEX *wfex, enum speaker_layout &speakers, enum audio_format &format,
@@ -239,6 +244,7 @@ class WASAPISource {
 		string device_id;
 		bool useDeviceTiming;
 		bool useExclusiveMode;
+		bool useLowLatency;
 		bool legacySharedMode;
 		bool isDefaultDevice;
 		window_priority priority;
@@ -477,6 +483,7 @@ WASAPISource::UpdateParams WASAPISource::BuildUpdateParams(obs_data_t *settings)
 	params.useDeviceTiming = obs_data_get_bool(settings, OPT_USE_DEVICE_TIMING);
 	params.useExclusiveMode = (sourceType == SourceType::Input) &&
 				  obs_data_get_bool(settings, OPT_USE_EXCLUSIVE_MODE);
+	params.useLowLatency = (sourceType == SourceType::Input) && obs_data_get_bool(settings, OPT_USE_LOW_LATENCY);
 	params.legacySharedMode = (sourceType == SourceType::Input) &&
 				  obs_data_get_bool(settings, OPT_LEGACY_SHARED_MODE);
 	params.isDefaultDevice = _strcmpi(params.device_id.c_str(), "default") == 0;
@@ -517,6 +524,7 @@ void WASAPISource::UpdateSettings(UpdateParams &&params)
 	device_id = std::move(params.device_id);
 	useDeviceTiming = params.useDeviceTiming;
 	useExclusiveMode = params.useExclusiveMode;
+	useLowLatency = params.useLowLatency;
 	legacySharedMode = params.legacySharedMode;
 	isDefaultDevice = params.isDefaultDevice;
 	priority = params.priority;
@@ -542,9 +550,10 @@ void WASAPISource::LogSettings()
 		     "\tdevice id: %s\n"
 		     "\tuse device timing: %d\n"
 		     "\tuse exclusive mode: %d\n"
+		     "\tuse low latency: %d\n"
 		     "\tlegacy shared mode: %d",
 		     obs_source_get_name(source), device_id.c_str(), (int)useDeviceTiming, (int)useExclusiveMode,
-		     (int)legacySharedMode);
+		     (int)useLowLatency, (int)legacySharedMode);
 	}
 }
 
@@ -557,6 +566,7 @@ void WASAPISource::Update(obs_data_t *settings)
 					       (title != params.title) || (executable != params.executable))
 					    : ((device_id.compare(params.device_id) != 0) ||
 					       (useExclusiveMode != params.useExclusiveMode) ||
+					       (useLowLatency != params.useLowLatency) ||
 					       (legacySharedMode != params.legacySharedMode));
 
 	UpdateSettings(std::move(params));
@@ -576,6 +586,7 @@ void WASAPISource::OnWindowChanged(obs_data_t *settings)
 					       (title != params.title) || (executable != params.executable))
 					    : ((device_id.compare(params.device_id) != 0) ||
 					       (useExclusiveMode != params.useExclusiveMode) ||
+					       (useLowLatency != params.useLowLatency) ||
 					       (legacySharedMode != params.legacySharedMode));
 
 	UpdateSettings(std::move(params));
@@ -634,6 +645,7 @@ ComPtr<IMMDevice> WASAPISource::InitDevice(IMMDeviceEnumerator *enumerator, bool
 }
 
 #define BUFFER_TIME_100NS (5 * 10000000)
+#define DISCONTINUITY_LOG_INTERVAL_NS (UINT64_C(10) * UINT64_C(1000000000))
 
 static DWORD GetSpeakerChannelMask(speaker_layout layout)
 {
@@ -659,7 +671,7 @@ static DWORD GetSpeakerChannelMask(speaker_layout layout)
 }
 
 ComPtr<IAudioClient> WASAPISource::InitClient(IMMDevice *device, SourceType type, DWORD process_id,
-					      bool useExclusiveMode, bool legacySharedMode,
+					      bool useExclusiveMode, bool useLowLatency, bool legacySharedMode,
 					      PFN_ActivateAudioInterfaceAsync activate_audio_interface_async,
 					      speaker_layout &speakers, audio_format &format, uint32_t &samples_per_sec)
 {
@@ -788,7 +800,7 @@ ComPtr<IAudioClient> WASAPISource::InitClient(IMMDevice *device, SourceType type
 		}
 	}
 
-	if (!initialized && type == SourceType::Input && !legacySharedMode) {
+	if (!initialized && type == SourceType::Input && useLowLatency && !legacySharedMode) {
 		ComPtr<IAudioClient3> client3;
 		if (SUCCEEDED(client->QueryInterface(__uuidof(IAudioClient3), (void **)client3.Assign())) && client3) {
 			UINT32 defaultPeriod = 0;
@@ -949,7 +961,7 @@ void WASAPISource::Initialize()
 
 	ResetEvent(receiveSignal);
 
-	ComPtr<IAudioClient> temp_client = InitClient(device, sourceType, process_id, useExclusiveMode,
+	ComPtr<IAudioClient> temp_client = InitClient(device, sourceType, process_id, useExclusiveMode, useLowLatency,
 						      legacySharedMode, activate_audio_interface_async, speakers,
 						      format, sampleRate);
 	if (sourceType == SourceType::DeviceOutput) {
@@ -959,6 +971,9 @@ void WASAPISource::Initialize()
 
 	client = std::move(temp_client);
 	capture = std::move(temp_capture);
+	discontinuityCount = 0;
+	discontinuitySuppressed = 0;
+	lastDiscontinuityLogNs = 0;
 
 	if (rtwq_supported) {
 		HRESULT hr = rtwq_put_waiting_work_item(receiveSignal, 0, sampleReadyAsyncResult, nullptr);
@@ -1111,6 +1126,29 @@ bool WASAPISource::ProcessCaptureData()
 			blog(LOG_WARNING, "[WASAPISource::ProcessCaptureData]"
 					  " Timestamp error!");
 			sawBadTimestamp = true;
+		}
+
+		if (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) {
+			discontinuityCount++;
+			const uint64_t nowNs = os_gettime_ns();
+			if (discontinuityCount == 1) {
+				blog(LOG_WARNING,
+				     "[WASAPISource::ProcessCaptureData] Data discontinuity detected on '%s' (source: %s); audio packets may have been dropped",
+				     device_name.c_str(), obs_source_get_name(source));
+				lastDiscontinuityLogNs = nowNs;
+			} else if (nowNs >= lastDiscontinuityLogNs &&
+				   (nowNs - lastDiscontinuityLogNs) >= DISCONTINUITY_LOG_INTERVAL_NS) {
+				const uint64_t recentCount = discontinuitySuppressed + 1;
+				blog(LOG_WARNING,
+				     "[WASAPISource::ProcessCaptureData] Data discontinuity on '%s' (source: %s): %" PRIu64
+				     " occurrences in last %.1f s (%" PRIu64 " total)",
+				     device_name.c_str(), obs_source_get_name(source), recentCount,
+				     (double)(nowNs - lastDiscontinuityLogNs) / 1e9, discontinuityCount);
+				discontinuitySuppressed = 0;
+				lastDiscontinuityLogNs = nowNs;
+			} else {
+				discontinuitySuppressed++;
+			}
 		}
 
 		if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
@@ -1459,6 +1497,7 @@ static void GetWASAPIDefaultsInput(obs_data_t *settings)
 	obs_data_set_default_string(settings, OPT_DEVICE_ID, "default");
 	obs_data_set_default_bool(settings, OPT_USE_DEVICE_TIMING, false);
 	obs_data_set_default_bool(settings, OPT_USE_EXCLUSIVE_MODE, false);
+	obs_data_set_default_bool(settings, OPT_USE_LOW_LATENCY, false);
 }
 
 static void GetWASAPIDefaultsDeviceOutput(obs_data_t *settings)
@@ -1613,6 +1652,7 @@ static obs_properties_t *GetWASAPIPropertiesInput(void *)
 
 	obs_properties_add_bool(props, OPT_USE_DEVICE_TIMING, obs_module_text("UseDeviceTiming"));
 	obs_properties_add_bool(props, OPT_USE_EXCLUSIVE_MODE, obs_module_text("UseExclusiveMode"));
+	obs_properties_add_bool(props, OPT_USE_LOW_LATENCY, obs_module_text("UseLowLatency"));
 
 	return props;
 }
@@ -1731,9 +1771,11 @@ void RegisterWASAPIProcessOutput()
 #undef OPT_DEVICE_ID
 #undef OPT_USE_DEVICE_TIMING
 #undef OPT_USE_EXCLUSIVE_MODE
+#undef OPT_USE_LOW_LATENCY
 #undef OPT_LEGACY_SHARED_MODE
 #undef OPT_WINDOW
 #undef OPT_PRIORITY
 #undef OBS_KSAUDIO_SPEAKER_4POINT1
 #undef BUFFER_TIME_100NS
+#undef DISCONTINUITY_LOG_INTERVAL_NS
 #undef RECONNECT_INTERVAL
