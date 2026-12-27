@@ -5583,18 +5583,18 @@ void OBSBasicSettings::RememberSimpleStreamingPreset(int index)
 		return;
 	}
 	const QString encoder = ui->simpleOutStrEncoder->currentData().toString();
-	const QString preset = ui->simpleOutPreset->itemData(index).toString();
+	const QString selectedPreset = ui->simpleOutPreset->itemData(index).toString();
 	if (encoder == SIMPLE_ENCODER_QSV || encoder == SIMPLE_ENCODER_QSV_AV1) {
-		curQSVPreset = preset;
+		curQSVPreset = selectedPreset;
 	} else if (encoder == SIMPLE_ENCODER_NVENC || encoder == SIMPLE_ENCODER_NVENC_HEVC ||
 		   encoder == SIMPLE_ENCODER_NVENC_AV1) {
-		curNVENCPreset = preset;
+		curNVENCPreset = selectedPreset;
 	} else if (encoder == SIMPLE_ENCODER_AMD || encoder == SIMPLE_ENCODER_AMD_HEVC) {
-		curAMDPreset = preset;
+		curAMDPreset = selectedPreset;
 	} else if (encoder == SIMPLE_ENCODER_AMD_AV1) {
-		curAMDAV1Preset = preset;
+		curAMDAV1Preset = selectedPreset;
 	} else if (encoder == SIMPLE_ENCODER_X264) {
-		curPreset = preset;
+		curPreset = selectedPreset;
 	}
 }
 

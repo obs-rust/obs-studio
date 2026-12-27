@@ -73,7 +73,7 @@ int main() {
         start = source.index("void OBSBasicSettings::RememberSimpleStreamingPreset(int index)")
         stop = source.index("void OBSBasicSettings::SimpleStreamingEncoderChanged()", start)
         callback = source[start:stop]
-        self.assertIn("curPreset = preset", callback)
+        self.assertIn("curPreset = selectedPreset", callback)
         self.assertIn("if (loading || index < 0)", callback)
 
     def test_vaapi_service_settings_strip_x264_options_after_recommendations(self):
