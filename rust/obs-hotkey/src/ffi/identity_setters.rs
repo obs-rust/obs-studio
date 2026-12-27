@@ -4,6 +4,8 @@ use obs_util::ffi::bmem::{bfree, bmemdup};
 use std::ffi::{CStr, c_char};
 
 unsafe extern "C" {
+    fn obs_hotkey_seam_lock() -> bool;
+    fn obs_hotkey_seam_unlock();
     fn obs_hotkey_identity_slot(id: usize, description: bool) -> *mut *mut c_char;
 }
 
@@ -13,8 +15,16 @@ impl Registry for LiveRegistry {
     type Slot = *mut *mut c_char;
     type Owned = *mut c_char;
 
+    fn lock(&mut self) -> bool {
+        // SAFETY: the seam locks the registry, or returns false with no core.
+        unsafe { obs_hotkey_seam_lock() }
+    }
+    fn unlock(&mut self) {
+        // SAFETY: balances the one successful lock above.
+        unsafe { obs_hotkey_seam_unlock() }
+    }
     fn find(&mut self, id: usize, field: Field) -> Option<Self::Slot> {
-        // SAFETY: the caller supplies libobs's live registry, as required by C.
+        // SAFETY: the registry lock is held, so the entry stays registered.
         let slot = unsafe { obs_hotkey_identity_slot(id, field == Field::Description) };
         (!slot.is_null()).then_some(slot)
     }

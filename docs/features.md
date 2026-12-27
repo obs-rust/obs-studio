@@ -4285,6 +4285,12 @@ area.
   Before, the stop was ignored and the stream reconnected or went on.
   *All*, pending merge. Issue
   [#8048](https://github.com/obs-rust/obs-studio/issues/8048).
+- Renaming a hotkey or a scene item's show/hide hotkeys (ungrouping a
+  group duplicates its items and renames theirs) while another thread
+  removes hotkeys, for example while a source is destroyed, no longer risks
+  reading or writing a freed hotkey: the name and description setters hold
+  the hotkey lock. *All*, pending merge. Issue
+  [#7945](https://github.com/obs-rust/obs-studio/issues/7945).
 
 ### Security hardening
 

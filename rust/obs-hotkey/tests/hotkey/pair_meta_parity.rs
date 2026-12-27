@@ -25,11 +25,39 @@ unsafe extern "C" {
     fn oracle_pair_meta_id(pair: *const obs_hotkey_pair, half: usize) -> usize;
     fn oracle_pair_meta_finish(out: *mut usize) -> usize;
 }
-thread_local! { static ACTIVE: Cell<bool> = const { Cell::new(false) }; }
+thread_local! {
+    static ACTIVE: Cell<bool> = const { Cell::new(false) };
+    /// The registry lock depth while a run is active (#7945).
+    static DEPTH: Cell<usize> = const { Cell::new(0) };
+}
+
+/// `obs_hotkey_seam_lock()` for an active run: the lock is taken.
+pub(super) fn lock() -> Option<bool> {
+    ACTIVE.with(Cell::get).then(|| {
+        DEPTH.with(|depth| depth.set(depth.get() + 1));
+        true
+    })
+}
+
+/// `obs_hotkey_seam_unlock()` for an active run.
+pub(super) fn unlock() -> bool {
+    let active = ACTIVE.with(Cell::get);
+    if active {
+        DEPTH.with(|depth| {
+            assert!(depth.get() > 0, "unlock without a lock");
+            depth.set(depth.get() - 1);
+        });
+    }
+    active
+}
 
 pub(super) fn find(id: usize) -> Option<*mut obs_hotkey_pair> {
     ACTIVE.with(|active| {
         active.get().then(|| {
+            assert!(
+                DEPTH.with(Cell::get) > 0,
+                "pair lookup without the registry lock"
+            );
             // SAFETY: this thread installed the initialized oracle registry.
             unsafe { oracle_pair_meta_find(id) }
         })
@@ -61,6 +89,7 @@ fn run(
         oracle_pair_meta_finish(trace.as_mut_ptr())
     };
     ACTIVE.with(|active| active.set(false));
+    assert_eq!(DEPTH.with(Cell::get), 0, "lock left held");
     trace[..count].to_vec()
 }
 fn compare(
