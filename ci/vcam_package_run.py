@@ -2,6 +2,7 @@
 """Pick the nightly whose package the hardware qualification tests (#7320).
 
     uv run --no-project --script ci/vcam_package_run.py windows-x64 [--build-run N]
+    uv run --no-project --script ci/vcam_package_run.py unpack-app PKG DEST
 
 Prints `<run id> <artifact name>`. With `--build-run`, that run must carry
 the package. Otherwise this walks back over the newest successful
@@ -15,17 +16,23 @@ has been built on Linux since #7159 and is `obs-studio-macos-arm64-<sha>-app`
 (the old native DMG had no suffix). Runs are taken whatever their conclusion:
 the app is kept one day, and a nightly that built it but failed an unrelated
 test still carries it (#8105).
+
+`unpack-app` takes a downloaded `-app` artifact: it requires
+`OBS-Studio-Rust-arm64.app.tar.gz` and its `.sha256`, verifies that exact
+file, extracts only it into DEST and prints the app's path.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
 from collections.abc import Callable, Iterable
+from pathlib import Path
 
 PLATFORMS = ("windows-x64", "macos-arm64")
 
@@ -61,11 +68,51 @@ def scheduled_runs(gh: Callable[..., list[dict]], repo: str, limit: int) -> list
         "--status", "completed", "--limit", str(limit), "--json", "databaseId")]
 
 
+APP_TARBALL = "OBS-Studio-Rust-{arch}.app.tar.gz"
+APP_NAME = "OBS-Studio-Rust.app"
+
+
+def unpack_app(pkg: Path, dest: Path, arch: str = "arm64",
+               run: Callable[..., object] = subprocess.run) -> Path:
+    """Verify the Linux-built app tarball against its checksum, extract only it."""
+    tarball = pkg / APP_TARBALL.format(arch=arch)
+    checksum = pkg / f"{tarball.name}.sha256"
+    for required in (tarball, checksum):
+        if not required.is_file():
+            raise ValueError(f"the package has no {required.name}")
+    fields = checksum.read_text().split()
+    if len(fields) != 2 or fields[1].lstrip("*") != tarball.name:
+        raise ValueError(f"{checksum.name} does not name {tarball.name}")
+    digest = hashlib.sha256()
+    with tarball.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    if digest.hexdigest() != fields[0].lower():
+        raise ValueError(f"{tarball.name}: sha256 {digest.hexdigest()}, expected {fields[0]}")
+    dest.mkdir(parents=True, exist_ok=True)
+    run(["tar", "-xzf", str(tarball), "-C", str(dest)], check=True)
+    app = dest / APP_NAME
+    if not app.is_dir():
+        raise ValueError(f"{tarball.name} has no {APP_NAME}")
+    return app
+
+
 def _gh(*args: str):
     return json.loads(subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout)
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["unpack-app"]:
+        unpack = argparse.ArgumentParser(prog="vcam_package_run.py unpack-app")
+        unpack.add_argument("pkg", type=Path)
+        unpack.add_argument("dest", type=Path)
+        paths = unpack.parse_args(sys.argv[2:])
+        try:
+            print(unpack_app(paths.pkg, paths.dest).resolve())
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 1
+        return 0
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("platform", choices=PLATFORMS)
     parser.add_argument("--build-run", default="", help="test this run's package (workflow_dispatch input)")

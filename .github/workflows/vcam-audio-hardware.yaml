@@ -126,22 +126,24 @@ jobs:
           gh run download "$run" --repo "$GITHUB_REPOSITORY" -n "$name" -D pkg
           ls -la pkg
           mkdir -p obs
-          # The Linux-built app is a tarball with its checksum (#7159, #8105).
-          for sum in pkg/*.sha256; do
-            if [ -e "$sum" ]; then (cd pkg && shasum -a 256 -c "$(basename "$sum")"); fi
-          done
-          for f in pkg/*; do
-            case "$f" in
-              *.sha256|*.json) ;;
-              *.dmg) hdiutil attach -nobrowse -readonly -mountpoint /Volumes/obs-pkg "$f"
-                     cp -R /Volumes/obs-pkg/*.app obs/ ;;
-              *.tar*|*.tgz) tar -xf "$f" -C obs ;;
-              *.zip) ditto -x -k "$f" obs ;;
-            esac
-          done
-          app=$(find obs -maxdepth 2 -name '*.app' | head -1)
-          [ -n "$app" ] || { echo "no app in the package"; exit 1; }
-          echo "APP=$PWD/$app" >> "$GITHUB_ENV"
+          case "$name" in
+            *-app)
+              # The Linux-built app: its tarball must match its checksum (#7159, #8105).
+              app=$(uv run --no-project --script ci/vcam_package_run.py unpack-app pkg obs) ;;
+            *)
+              for f in pkg/*; do
+                case "$f" in
+                  *.dmg) hdiutil attach -nobrowse -readonly -mountpoint /Volumes/obs-pkg "$f"
+                         cp -R /Volumes/obs-pkg/*.app obs/ ;;
+                  *.tar*|*.tgz) tar -xf "$f" -C obs ;;
+                  *.zip) ditto -x -k "$f" obs ;;
+                esac
+              done
+              app=$(find obs -maxdepth 2 -name '*.app' | head -1)
+              [ -n "$app" ] || { echo "no app in the package"; exit 1; }
+              app="$PWD/$app" ;;
+          esac
+          echo "APP=$app" >> "$GITHUB_ENV"
       - name: Install the OBS Virtual Microphone driver
         run: |
           set -euo pipefail
