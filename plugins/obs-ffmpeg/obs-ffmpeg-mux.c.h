@@ -49,7 +49,7 @@ static inline void replay_buffer_clear(struct ffmpeg_muxer *stream)
 	stream->cur_time = 0;
 	stream->max_size = 0;
 	stream->max_time = 0;
-	stream->save_ts = 0;
+	os_atomic_store_int64(&stream->save_ts, 0);
 	stream->keyframes = 0;
 }
 
@@ -1118,7 +1118,7 @@ static void save_replay_proc(void *data, calldata_t *cd)
 			return;
 		}
 
-		stream->save_ts = (int64_t)(os_gettime_ns() / 1000LL);
+		os_atomic_store_int64(&stream->save_ts, (int64_t)(os_gettime_ns() / 1000LL));
 	}
 }
 
@@ -1537,16 +1537,20 @@ static void replay_buffer_data(void *data, struct encoder_packet *packet)
 	if (packet->type == OBS_ENCODER_VIDEO && packet->keyframe)
 		stream->keyframes++;
 
-	if (stream->save_ts && packet->sys_dts_usec >= stream->save_ts) {
-		if (os_atomic_load_bool(&stream->muxing))
+	int64_t save_ts = os_atomic_load_int64(&stream->save_ts);
+	if (save_ts && packet->sys_dts_usec >= save_ts) {
+		if (os_atomic_load_bool(&stream->muxing)) {
 			return;
+		}
 
 		if (stream->mux_thread_joinable) {
 			pthread_join(stream->mux_thread, NULL);
 			stream->mux_thread_joinable = false;
 		}
 
-		stream->save_ts = 0;
+		/* Clear only the request this packet matched. A newer request
+		 * stored while the previous mux was joined stays pending. */
+		os_atomic_compare_swap_int64(&stream->save_ts, save_ts, 0);
 		replay_buffer_save(stream);
 	}
 }

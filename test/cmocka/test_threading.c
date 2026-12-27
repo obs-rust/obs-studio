@@ -281,6 +281,29 @@ static void test_atomic_long(void **state)
 	assert_int_equal(os_atomic_load_long(&v), 20);
 }
 
+static void test_atomic_int64(void **state)
+{
+	UNUSED_PARAMETER(state);
+
+	const int64_t high = INT64_C(0x123456789ABCDEF0);
+	const int64_t other = -INT64_C(0x123456789ABCDEF0);
+	volatile int64_t v = 0;
+
+	assert_true(os_atomic_load_int64(&v) == 0);
+
+	os_atomic_store_int64(&v, high);
+	assert_true(os_atomic_load_int64(&v) == high);
+
+	assert_true(os_atomic_compare_swap_int64(&v, high, other));
+	assert_true(os_atomic_load_int64(&v) == other);
+
+	assert_false(os_atomic_compare_swap_int64(&v, high, 42));
+	assert_true(os_atomic_load_int64(&v) == other);
+
+	os_atomic_store_int64(&v, 0);
+	assert_true(os_atomic_load_int64(&v) == 0);
+}
+
 static void test_atomic_bool(void **state)
 {
 	UNUSED_PARAMETER(state);
@@ -330,6 +353,38 @@ static void test_atomic_concurrent_inc(void **state)
 	assert_int_equal(os_atomic_load_long(&concurrent_counter), (long)ATOMIC_THREADS * ATOMIC_ITERATIONS);
 }
 
+static volatile int64_t concurrent_int64;
+
+static void *atomic_int64_incrementer(void *param)
+{
+	UNUSED_PARAMETER(param);
+
+	for (int i = 0; i < ATOMIC_ITERATIONS; i++) {
+		int64_t expected = os_atomic_load_int64(&concurrent_int64);
+		while (!os_atomic_compare_swap_int64(&concurrent_int64, expected, expected + 1))
+			expected = os_atomic_load_int64(&concurrent_int64);
+	}
+
+	return NULL;
+}
+
+static void test_atomic_concurrent_int64(void **state)
+{
+	UNUSED_PARAMETER(state);
+
+	pthread_t threads[ATOMIC_THREADS];
+
+	concurrent_int64 = 0;
+
+	for (int i = 0; i < ATOMIC_THREADS; i++)
+		assert_int_equal(pthread_create(&threads[i], NULL, atomic_int64_incrementer, NULL), 0);
+
+	for (int i = 0; i < ATOMIC_THREADS; i++)
+		assert_int_equal(pthread_join(threads[i], NULL), 0);
+
+	assert_true(os_atomic_load_int64(&concurrent_int64) == (int64_t)ATOMIC_THREADS * ATOMIC_ITERATIONS);
+}
+
 static void *thread_name_worker(void *param)
 {
 	UNUSED_PARAMETER(param);
@@ -364,8 +419,10 @@ int main(void)
 		cmocka_unit_test(test_sem_null),
 		cmocka_unit_test(test_sem_producer_consumer),
 		cmocka_unit_test(test_atomic_long),
+		cmocka_unit_test(test_atomic_int64),
 		cmocka_unit_test(test_atomic_bool),
 		cmocka_unit_test(test_atomic_concurrent_inc),
+		cmocka_unit_test(test_atomic_concurrent_int64),
 		cmocka_unit_test(test_set_thread_name),
 	};
 

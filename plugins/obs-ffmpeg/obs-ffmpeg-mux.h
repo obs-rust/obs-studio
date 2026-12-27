@@ -35,7 +35,7 @@ struct ffmpeg_muxer {
 	int64_t max_time;
 
 	/* replay buffer */
-	int64_t save_ts;
+	volatile int64_t save_ts;
 	int keyframes;
 	obs_hotkey_id hotkey;
 	volatile bool muxing;

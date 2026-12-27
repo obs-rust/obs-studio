@@ -17,6 +17,7 @@
 #pragma once
 
 #include <intrin.h>
+#include <stdint.h>
 #include <string.h>
 
 #if !defined(_M_IX86) && !defined(_M_X64) && !defined(_M_ARM) && !defined(_M_ARM64)
@@ -86,6 +87,52 @@ static inline bool os_atomic_compare_exchange_long(volatile long *val, long *old
 	const long previous = _InterlockedCompareExchange(val, new_val, old_val);
 	*old_ptr = previous;
 	return previous == old_val;
+}
+
+static inline void os_atomic_store_int64(volatile int64_t *ptr, int64_t val)
+{
+#if defined(_M_ARM64)
+	_ReadWriteBarrier();
+	__stlr64((volatile unsigned __int64 *)ptr, (unsigned __int64)val);
+	_ReadWriteBarrier();
+#elif defined(_M_X64)
+	_InterlockedExchange64((__int64 volatile *)ptr, (__int64)val);
+#else
+	__int64 volatile *p = (__int64 volatile *)ptr;
+	__int64 previous = _InterlockedCompareExchange64(p, 0, 0);
+	for (;;) {
+		const __int64 observed = _InterlockedCompareExchange64(p, (__int64)val, previous);
+		if (observed == previous) {
+			break;
+		}
+		previous = observed;
+	}
+#endif
+}
+
+static inline int64_t os_atomic_load_int64(const volatile int64_t *ptr)
+{
+#if defined(_M_ARM64)
+	const int64_t val = (int64_t)__ldar64((const volatile unsigned __int64 *)ptr);
+#elif defined(_M_X64)
+	const int64_t val = (int64_t)__iso_volatile_load64((const volatile __int64 *)ptr);
+#else
+	const int64_t val = (int64_t)_InterlockedCompareExchange64((__int64 volatile *)ptr, 0, 0);
+#endif
+
+#if defined(_M_ARM)
+	__dmb(_ARM_BARRIER_ISH);
+#else
+	_ReadWriteBarrier();
+#endif
+
+	return val;
+}
+
+static inline bool os_atomic_compare_swap_int64(volatile int64_t *val, int64_t old_val, int64_t new_val)
+{
+	return _InterlockedCompareExchange64((__int64 volatile *)val, (__int64)new_val, (__int64)old_val) ==
+	       (__int64)old_val;
 }
 
 static inline void os_atomic_store_bool(volatile bool *ptr, bool val)
