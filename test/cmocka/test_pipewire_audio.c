@@ -562,7 +562,8 @@ static void test_pipewire_capture_clamps_negotiated_channels_to_initialized_ring
 	struct spa_chunk chunks[6];
 	struct spa_data datas[6];
 	for (int i = 0; i < 6; i++) {
-		chunks[i] = (struct spa_chunk){.offset = 0, .size = sizeof(planes[i]), .stride = (int32_t)sizeof(float)};
+		chunks[i] =
+			(struct spa_chunk){.offset = 0, .size = sizeof(planes[i]), .stride = (int32_t)sizeof(float)};
 		datas[i] = (struct spa_data){.type = SPA_DATA_MemFd,
 					     .maxsize = sizeof(planes[i]),
 					     .data = planes[i],

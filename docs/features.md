@@ -629,9 +629,15 @@ not get a line.
   device with a short period could stay silent. If a device refuses the audio,
   the log now says why, once. OBS then tries again after 1 to 30 seconds instead
   of about 100 times a second, and at once when the chosen device is back.
+  PipeWire, CoreAudio HAL, and JACK capture now advance timestamps across split
+  512-frame chunks instead of reusing one timestamp per callback (fixing fake
+  async clock-drift warping on larger quanta), PipeWire capture clamps
+  negotiated channels to its initialized ring count, and PipeWire audio output
+  sizes its buffers for server quanta up to 8192 frames.
   *Windows, Linux, macOS*, 2026-12-09. Issues
   [#6353](https://github.com/obs-rust/obs-studio/issues/6353),
-  [#8000](https://github.com/obs-rust/obs-studio/issues/8000), PRs
+  [#8000](https://github.com/obs-rust/obs-studio/issues/8000),
+  [#8111](https://github.com/obs-rust/obs-studio/issues/8111), PRs
   [#6360](https://github.com/obs-rust/obs-studio/pull/6360),
   [#6377](https://github.com/obs-rust/obs-studio/pull/6377),
   [#8009](https://github.com/obs-rust/obs-studio/pull/8009),
