@@ -99,6 +99,7 @@ struct screencast_portal_capture {
 	struct {
 		uint32_t attempts;
 		guint retry_id;
+		gint owner_changes; /* portal_owner_changes when it asked */
 	} portal_wait;
 
 	/* Main loop source that frees the capture after destroy(). */
@@ -157,12 +158,16 @@ static GDBusProxy *screencast_proxy = NULL;
 /* Whether screencast_proxy has the properties of the portal that runs now. */
 static gint portal_answered = FALSE;
 
+/* How often the portal's name got another owner, or lost it. */
+static gint portal_owner_changes = 0;
+
 static void on_portal_owner_changed(GObject *proxy, GParamSpec *property, void *user_data)
 {
 	UNUSED_PARAMETER(proxy);
 	UNUSED_PARAMETER(property);
 	UNUSED_PARAMETER(user_data);
 
+	g_atomic_int_inc(&portal_owner_changes);
 	g_atomic_int_set(&portal_answered, FALSE);
 }
 
@@ -781,7 +786,11 @@ static void on_portal_answered_cb(GObject *source, GAsyncResult *res, void *user
 		return;
 
 	if (reply) {
-		use_portal_properties(reply);
+		/* A portal that lost its name can still answer. What it offers
+		 * says nothing about the one that runs now: create_session()
+		 * asks that one. */
+		if (capture->portal_wait.owner_changes == g_atomic_int_get(&portal_owner_changes))
+			use_portal_properties(reply);
 		capture->portal_wait.attempts = 0;
 		create_session(capture);
 	} else {
@@ -794,6 +803,7 @@ static void on_portal_answered_cb(GObject *source, GAsyncResult *res, void *user
  * that takes. Cancelled with the capture's other requests. */
 static void wait_for_portal(struct screencast_portal_capture *capture)
 {
+	capture->portal_wait.owner_changes = g_atomic_int_get(&portal_owner_changes);
 	g_dbus_connection_call(portal_get_dbus_connection(), PORTAL_NAME, PORTAL_PATH,
 			       "org.freedesktop.DBus.Properties", "GetAll", g_variant_new("(s)", SCREENCAST_INTERFACE),
 			       G_VARIANT_TYPE("(a{sv})"), G_DBUS_CALL_FLAGS_NONE, G_MAXINT, capture->cancellable,
