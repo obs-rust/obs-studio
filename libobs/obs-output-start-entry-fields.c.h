@@ -92,7 +92,7 @@ bool obs_output_start_entry_delay_start(obs_output_t *output)
 
 bool obs_output_start_entry_actual(obs_output_t *output)
 {
-	return obs_output_actual_start(output);
+	return obs_output_actual_start_checked(output);
 }
 
 void obs_output_start_entry_signal(obs_output_t *output)

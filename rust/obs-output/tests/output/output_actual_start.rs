@@ -1,7 +1,7 @@
-//! Tier 1 for `obs_output::output_actual_start` (#6252): the cases of
+//! Tier 1 for `obs_output::output_actual_start` (#6252, #8092): the cases of
 //! `test/cmocka/test_output_actual_start.c` on a model output, plus the
-//! order of every read and write.
-use obs_output::output_actual_start::{Output, actual_start};
+//! order of every read and write and the checked start's gate.
+use obs_output::output_actual_start::{Output, actual_start, actual_start_checked};
 use obs_output::output_slots::MAX_OUTPUT_VIDEO_ENCODERS;
 
 /// `OBS_OUTPUT_ERROR`.
@@ -28,6 +28,9 @@ enum Call {
     DropRestartRef,
     HasCaptionTrack(usize),
     ResetCaptionTrack(usize),
+    Starting,
+    DelayActive,
+    WarnAlreadyStarting,
     ResetUnlock,
 }
 
@@ -46,6 +49,7 @@ struct Model {
     stop_code: i32,
     last_error: bool,
     starting: bool,
+    delay_active: bool,
     data: bool,
     start_succeeds: bool,
     drawn: u32,
@@ -53,6 +57,7 @@ struct Model {
     refs: i64,
     tracks: [Option<Track>; MAX_OUTPUT_VIDEO_ENCODERS],
     /// The stop before the start is over (#7927).
+    waited: bool,
     forgot: bool,
     calls: Vec<Call>,
 }
@@ -64,12 +69,14 @@ impl Model {
             stop_code: ERROR,
             last_error: true,
             starting: false,
+            delay_active: false,
             data: true,
             start_succeeds: true,
             drawn: 3,
             lagged: 1,
             refs: 0,
             tracks: [None; MAX_OUTPUT_VIDEO_ENCODERS],
+            waited: false,
             forgot: false,
             calls: Vec::new(),
         }
@@ -90,13 +97,10 @@ impl Model {
 impl Output for Model {
     fn wait_stopping(&mut self) {
         self.calls.push(Call::WaitStopping);
+        self.waited = true;
     }
     fn forget_stop(&mut self) {
-        assert_eq!(
-            self.calls,
-            [Call::WaitStopping],
-            "forgot a stop that has not ended"
-        );
+        assert!(self.waited, "forgot a stop that has not ended");
         self.forgot = true;
     }
     fn clear_stop_code(&mut self) {
@@ -117,6 +121,17 @@ impl Output for Model {
     }
     fn reset_unlock(&mut self) {
         self.calls.push(Call::ResetUnlock);
+    }
+    fn starting(&mut self) -> bool {
+        self.calls.push(Call::Starting);
+        self.starting
+    }
+    fn delay_active(&mut self) -> bool {
+        self.calls.push(Call::DelayActive);
+        self.delay_active
+    }
+    fn warn_already_starting(&mut self) {
+        self.calls.push(Call::WarnAlreadyStarting);
     }
     fn set_starting(&mut self, starting: bool) {
         self.calls.push(Call::SetStarting(starting));
@@ -333,4 +348,97 @@ fn a_start_forgets_the_stop_before_it() {
     let mut o = Model::new();
     actual_start(&mut o);
     assert!(o.forgot);
+}
+
+#[test]
+fn checked_start_refuses_under_lock_without_changing_the_output() {
+    let mut output = Model::new().with_tracks();
+    output.starting = true;
+    output.refs = 2;
+    assert!(!actual_start_checked(&mut output));
+    assert_eq!(
+        output.calls,
+        [
+            Call::WaitStopping,
+            Call::ResetLock,
+            Call::Starting,
+            Call::DelayActive,
+            Call::WarnAlreadyStarting,
+            Call::ResetUnlock,
+        ]
+    );
+    assert_eq!(output.stop_code, ERROR);
+    assert!(output.last_error);
+    assert!(output.starting);
+    assert_eq!(output.refs, 2);
+    assert_eq!((output.drawn, output.lagged), (3, 1));
+    assert!(!output.forgot);
+    assert!(!output.calls.contains(&Call::FreeLastError));
+    assert!(!output.calls.contains(&Call::PluginStart(0, false, true)));
+    assert!(
+        !output
+            .calls
+            .iter()
+            .any(|call| matches!(call, Call::ResetCaptionTrack(_)))
+    );
+}
+
+#[test]
+fn checked_start_holds_the_lock_again_for_the_start() {
+    for success in [true, false] {
+        let mut output = Model::new();
+        output.last_error = false;
+        output.start_succeeds = success;
+        assert_eq!(actual_start_checked(&mut output), success);
+        let mut expected = vec![
+            Call::WaitStopping,
+            Call::ResetLock,
+            Call::Starting,
+            Call::ClearStopCode,
+            Call::HasLastError,
+            Call::SetStarting(true),
+            Call::HasData,
+            Call::PluginStart(0, false, true),
+        ];
+        if success {
+            expected.push(Call::TakeFrameBaseline);
+        } else {
+            expected.push(Call::SetStarting(false));
+        }
+        expected.push(Call::DelayRestartRefs);
+        expected.extend((0..MAX_OUTPUT_VIDEO_ENCODERS).map(Call::HasCaptionTrack));
+        expected.push(Call::ResetUnlock);
+        assert_eq!(output.calls, expected);
+        assert!(output.forgot);
+    }
+}
+
+#[test]
+fn checked_start_allows_a_starting_delayed_output() {
+    let mut output = Model::new();
+    output.starting = true;
+    output.delay_active = true;
+    assert!(actual_start_checked(&mut output));
+    assert_eq!(
+        output.calls[..7],
+        [
+            Call::WaitStopping,
+            Call::ResetLock,
+            Call::Starting,
+            Call::DelayActive,
+            Call::ClearStopCode,
+            Call::HasLastError,
+            Call::FreeLastError,
+        ]
+    );
+    assert_eq!(
+        &output.calls[7..12],
+        [
+            Call::SetStarting(true),
+            Call::HasData,
+            Call::PluginStart(0, false, true),
+            Call::TakeFrameBaseline,
+            Call::DelayRestartRefs,
+        ]
+    );
 }

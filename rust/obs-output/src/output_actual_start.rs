@@ -1,5 +1,6 @@
 //! `obs_output_actual_start()` (`libobs/obs-output-actual-start.c.h`,
-//! #6252).
+//! #6252) and `obs_output_actual_start_checked()`, the start the composed
+//! public start reaches once it is past the reset lock (#8092).
 //!
 //! The start waits for a stop still in progress (the stopping event), then
 //! clears the stop code and the last error and marks the output starting
@@ -11,6 +12,12 @@
 //! every caption track the output has is emptied under its mutex. The
 //! plugin's answer is returned. A recursive video reset lock is held from
 //! before `starting` is set through the caption resets.
+//!
+//! The checked start waits before taking the reset lock, then revalidates
+//! the already-starting gate under it before clearing or changing anything
+//! (#8092). The public start releases its reset lock before this wait, so a
+//! stop's "deactivate" callback can start another output; a concurrent
+//! start that won meanwhile is refused without touching its state.
 //!
 //! Every read and write of the output goes through [`Output`], in the
 //! original's order, so the private layout, the event, the plugin call, the
@@ -38,6 +45,12 @@ pub trait Output {
     fn reset_lock(&mut self);
     /// `obs_video_reset_unlock()`.
     fn reset_unlock(&mut self);
+    /// The loaded `starting` atomic.
+    fn starting(&mut self) -> bool;
+    /// `delay_active(output)`: the loaded `delay_active` atomic.
+    fn delay_active(&mut self) -> bool;
+    /// The "Output '%s' is already starting" warning.
+    fn warn_already_starting(&mut self);
     /// `os_atomic_set_bool(&output->starting, starting)`.
     fn set_starting(&mut self, starting: bool);
     /// `output->context.data` is not NULL.
@@ -58,17 +71,9 @@ pub trait Output {
     fn reset_caption_track(&mut self, idx: usize);
 }
 
-/// `obs_output_actual_start(output)`.
-pub fn actual_start<O: Output>(output: &mut O) -> bool {
-    output.wait_stopping();
-    output.forget_stop();
-    output.clear_stop_code();
-    if output.has_last_error() {
-        output.free_last_error();
-    }
-
-    output.reset_lock();
-
+/// The steps from `starting` set through the caption resets, with the reset
+/// lock held and the stop state already cleared.
+fn start_locked<O: Output>(output: &mut O) -> bool {
     output.set_starting(true);
     let success = output.has_data() && output.plugin_start();
 
@@ -87,6 +92,42 @@ pub fn actual_start<O: Output>(output: &mut O) -> bool {
             output.reset_caption_track(idx);
         }
     }
+    success
+}
+
+/// `obs_output_actual_start(output)`.
+pub fn actual_start<O: Output>(output: &mut O) -> bool {
+    output.wait_stopping();
+    output.forget_stop();
+    output.clear_stop_code();
+    if output.has_last_error() {
+        output.free_last_error();
+    }
+
+    output.reset_lock();
+    let success = start_locked(output);
+    output.reset_unlock();
+
+    success
+}
+
+/// The public start's actual start: the stopping wait is outside the reset
+/// lock, and the start gate is checked again under it before any change.
+pub fn actual_start_checked<O: Output>(output: &mut O) -> bool {
+    output.wait_stopping();
+
+    output.reset_lock();
+    if output.starting() && !output.delay_active() {
+        output.warn_already_starting();
+        output.reset_unlock();
+        return false;
+    }
+    output.forget_stop();
+    output.clear_stop_code();
+    if output.has_last_error() {
+        output.free_last_error();
+    }
+    let success = start_locked(output);
     output.reset_unlock();
 
     success

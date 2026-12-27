@@ -35,10 +35,13 @@ bool obs_output_start(obs_output_t *output)
 		obs_video_reset_unlock();
 		return started;
 	} else {
-		bool started = obs_output_actual_start(output);
+		/* The stopping wait must stay outside the reset lock: an end
+		 * thread runs "deactivate" callbacks before signalling it, and
+		 * one may start another output (#8092). */
+		obs_video_reset_unlock();
+		bool started = obs_output_actual_start_checked(output);
 		if (started)
 			do_output_signal(output, "starting");
-		obs_video_reset_unlock();
 		return started;
 	}
 }

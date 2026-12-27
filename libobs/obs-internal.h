@@ -3051,6 +3051,7 @@ extern void obs_output_cleanup_delay(obs_output_t *output);
 extern bool obs_output_delay_start(obs_output_t *output);
 extern void obs_output_delay_stop(obs_output_t *output);
 extern bool obs_output_actual_start(obs_output_t *output);
+extern bool obs_output_actual_start_checked(obs_output_t *output);
 extern void obs_output_actual_stop(obs_output_t *output, bool force, uint64_t ts);
 /* The forced stop obs_shutdown() gives an output still alive before video
  * and audio stop (#7577). */

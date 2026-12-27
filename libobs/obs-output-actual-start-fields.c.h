@@ -12,12 +12,18 @@
 void obs_video_reset_lock(void);
 void obs_video_reset_unlock(void);
 
+/* Defined by obs-output.c.h in the same core-output unity group. */
+static inline bool delay_active(const struct obs_output *output);
+
 void obs_output_actual_start_entry_wait_stopping(obs_output_t *output);
 void obs_output_actual_start_entry_clear_stop_code(obs_output_t *output);
 bool obs_output_actual_start_entry_has_last_error(const obs_output_t *output);
 void obs_output_actual_start_entry_free_last_error(obs_output_t *output);
 void obs_output_actual_start_entry_reset_lock(void);
 void obs_output_actual_start_entry_reset_unlock(void);
+bool obs_output_actual_start_entry_starting(const obs_output_t *output);
+bool obs_output_actual_start_entry_delay_active(const obs_output_t *output);
+void obs_output_actual_start_entry_warn_already_starting(const obs_output_t *output);
 void obs_output_actual_start_entry_set_starting(obs_output_t *output, bool starting);
 bool obs_output_actual_start_entry_has_data(const obs_output_t *output);
 bool obs_output_actual_start_entry_plugin_start(obs_output_t *output);
@@ -56,6 +62,21 @@ void obs_output_actual_start_entry_reset_lock(void)
 void obs_output_actual_start_entry_reset_unlock(void)
 {
 	obs_video_reset_unlock();
+}
+
+bool obs_output_actual_start_entry_starting(const obs_output_t *output)
+{
+	return os_atomic_load_bool(&output->starting);
+}
+
+bool obs_output_actual_start_entry_delay_active(const obs_output_t *output)
+{
+	return delay_active(output);
+}
+
+void obs_output_actual_start_entry_warn_already_starting(const obs_output_t *output)
+{
+	blog(LOG_WARNING, "Output '%s' is already starting", output->context.name);
 }
 
 void obs_output_actual_start_entry_set_starting(obs_output_t *output, bool starting)

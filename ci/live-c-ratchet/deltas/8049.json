@@ -1,10 +1,10 @@
 {
-  "reason": "video reset lock adapters around output start and actual start; closes the reset/start race without mirroring output layout",
+  "reason": "video reset lock and checked public-start gate adapters around output start and actual start; closes reset/start and deactivate/restart races without mirroring output layout",
   "areas": {
     "core": {
       "accessor": {
         "files": 0,
-        "lines": 24
+        "lines": 40
       }
     }
   }
