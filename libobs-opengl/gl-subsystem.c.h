@@ -1748,6 +1748,15 @@ void gs_samplerstate_destroy(gs_samplerstate_t *samplerstate)
 				device->cur_bound_samplers[i] = 0;
 			}
 		}
+
+		/* A sampler set for a shader's next draw waits in its parameter,
+		 * also while another shader is loaded (#8037). */
+		for (struct gs_shader *shader = device->first_shader; shader; shader = shader->next) {
+			for (size_t i = 0; i < shader->params.num; i++) {
+				if (shader->params.array[i].next_sampler == samplerstate)
+					shader->params.array[i].next_sampler = NULL;
+			}
+		}
 	}
 
 	samplerstate_release(samplerstate);
