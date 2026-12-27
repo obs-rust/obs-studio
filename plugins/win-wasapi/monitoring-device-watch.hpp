@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -85,8 +86,18 @@ public:
 	 * the check. */
 	bool DefaultDeviceChanged(bool render)
 	{
-		(void)render;
-		return false;
+		if (!render) {
+			return false;
+		}
+
+		std::lock_guard<std::mutex> l(mutex);
+		if (stopped) {
+			return false;
+		}
+
+		const bool queue = !pending;
+		pending = true;
+		return queue;
 	}
 
 	/* The queued check, on the UI thread: given the monitoring device ID
@@ -94,14 +105,38 @@ public:
 	 * need a reset. */
 	bool TakeDefault(const char *monitoring_id)
 	{
-		(void)monitoring_id;
-		return false;
+		{
+			std::lock_guard<std::mutex> l(mutex);
+			if (!pending) {
+				return false;
+			}
+			pending = false;
+		}
+
+		return monitoring_id && std::strcmp(monitoring_id, "default") == 0;
 	}
 
 	/* The plugin loads again: leave any check queued before unload with
 	 * nothing to do. */
-	void Start() {}
+	void Start()
+	{
+		std::lock_guard<std::mutex> l(mutex);
+		stopped = false;
+		pending = false;
+	}
 
 	/* The plugin unloads: a check that is still queued does nothing. */
-	void Stop() {}
+	void Stop()
+	{
+		std::lock_guard<std::mutex> l(mutex);
+		stopped = true;
+		pending = false;
+	}
+
+private:
+	std::mutex mutex;
+	/* A default device change was noted since the last check; true exactly
+	 * while a check is queued. */
+	bool pending = false;
+	bool stopped = false;
 };
