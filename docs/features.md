@@ -2656,6 +2656,11 @@ area.
   requests with the same timestamp can still coalesce; this is not a
   separate-save guarantee for every keypress. *All*, pending merge. Issue
   [#8046](https://github.com/obs-rust/obs-studio/issues/8046).
+- A chapter set just before a Hybrid MP4 or MOV recording stopped could be
+  missing from the chapter list, and the chapter before it could end too
+  early. This happened mostly when the encoder used B-frames.
+  *All*, pending merge. Issue
+  [#7887](https://github.com/obs-rust/obs-studio/issues/7887).
 
 ### Sources and filters
 
