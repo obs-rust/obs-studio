@@ -3625,6 +3625,15 @@ area.
   smaller mip images: the texture is cut to one level as before, and the
   data laid out for the other levels is dropped. *All*, pending merge. Issue
   [#6498](https://github.com/obs-rust/obs-studio/issues/6498).
+- **Static vertex buffers and texture copies on OpenGL.** A plugin that
+  flushes a vertex buffer it created without `GS_DYNAMIC` gets the error
+  "vertex buffer is not dynamic" instead of crashing OBS. Copying regions of
+  different sizes from one texture without `GL_ARB_copy_image` (macOS) no
+  longer leaks a framebuffer per size, staging a texture on macOS no longer
+  crashes when GL cannot make a framebuffer, and a texture coordinate buffer
+  is no longer leaked when GL fails to fill it. *Linux, macOS*, pending
+  merge. Issues [#7890](https://github.com/obs-rust/obs-studio/issues/7890),
+  [#7909](https://github.com/obs-rust/obs-studio/issues/7909).
 - **Shaders and textures destroyed while in use on OpenGL.** A plugin that
   destroys the shader or texture it last loaded, or a texture still set on
   another shader, no longer leaves the OpenGL backend with a pointer to freed

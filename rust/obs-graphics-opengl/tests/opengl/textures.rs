@@ -5,7 +5,9 @@
 use core::ffi::{c_int, c_uint, c_void};
 use core::ptr;
 
-use obs_c_oracle::gl_textures::{CHECKED, GlTextures, RELEASE};
+use obs_c_oracle::gl_textures::{
+    CHECKED, CHECKED_FRAMEBUFFER, GlTextures, RELEASE, RELEASE_FRAMEBUFFER,
+};
 
 use super::gl_port::gl::glad::GLAD_GL_EXT_texture_filter_anisotropic;
 use super::gl_port::samplers::gs_sampler_info;
@@ -52,21 +54,15 @@ fn run(
     })
 }
 
-/// Returns the number of calls. `c_crashes`: from what the port logged, if the
-/// C cannot do this run.
+/// Returns the number of calls.
 fn compare_run(
     checked: bool,
     copy_type: c_int,
     failure: Option<Failure>,
-    c_crashes: impl Fn(&[String]) -> bool,
     steps: Steps<'_>,
 ) -> usize {
     let context = format!("checked {checked}, copy type {copy_type}, {failure:?}");
     let port = run(&PORT, checked, copy_type, failure, steps);
-    if c_crashes(&port.trace) {
-        assert!(port.leaked.is_empty(), "{context}: {port:#?}");
-        return port.calls;
-    }
     let api = if checked { CHECKED } else { RELEASE };
     let c = run(&api, checked, copy_type, failure, steps);
     assert_same(&context, port, &c);
@@ -76,24 +72,20 @@ fn compare_run(
 /// Compares the steps without a failure, in both builds.
 fn compare(copy_type: c_int, steps: Steps<'_>) {
     for checked in [false, true] {
-        compare_run(checked, copy_type, None, |_| false, steps);
+        compare_run(checked, copy_type, None, steps);
     }
 }
 
 /// Compares the steps without a failure, and with each call failing. Returns
 /// the number of runs.
-fn compare_failures(
-    copy_type: c_int,
-    c_crashes: impl Fn(&[String]) -> bool,
-    steps: Steps<'_>,
-) -> usize {
+fn compare_failures(copy_type: c_int, steps: Steps<'_>) -> usize {
     let mut runs = 0;
     for checked in [false, true] {
-        let calls = compare_run(checked, copy_type, None, &c_crashes, steps);
+        let calls = compare_run(checked, copy_type, None, steps);
         for call in 0..calls {
             for errors in [1, TOO_MANY_ERRORS] {
                 let failure = Some(Failure { call, errors });
-                compare_run(checked, copy_type, failure, &c_crashes, steps);
+                compare_run(checked, copy_type, failure, steps);
             }
         }
         runs += 1 + 2 * calls;
@@ -186,7 +178,7 @@ fn flat_textures_make_the_same_calls() {
                         };
                         compare(COPY_ARB, steps);
                         if [GS_A8, GS_DXT1].contains(&format) && width == 5 {
-                            runs += compare_failures(COPY_ARB, |_| false, steps);
+                            runs += compare_failures(COPY_ARB, steps);
                         }
                     }
                 }
@@ -237,7 +229,7 @@ fn volume_and_cube_textures_make_the_same_calls() {
                         };
                         compare(COPY_ARB, steps);
                         if format == GS_RGBA && size == 5 {
-                            runs += compare_failures(COPY_ARB, |_| false, steps);
+                            runs += compare_failures(COPY_ARB, steps);
                         }
                     }
                 }
@@ -341,12 +333,12 @@ fn copies_make_the_same_calls() {
             (GS_BGRA, GS_RGBA),
             (GS_A8, GS_A8),
         ] {
-            // Different sizes of one texture make the C leak framebuffers.
+            // Different sizes of one texture replace its framebuffer.
             compare(copy_type, &|api, device| {
                 copy_steps(api, device, formats, &regions);
             });
             let same_size = [[(1, 1), (0, 0), (3, 3)], [(2, 2), (1, 0), (3, 3)]];
-            let runs = compare_failures(copy_type, |_| false, &|api, device| {
+            let runs = compare_failures(copy_type, &|api, device| {
                 copy_steps(api, device, formats, &same_size);
             });
             assert!(runs >= 50, "{runs}");
@@ -384,21 +376,76 @@ fn a_copy_needs_the_same_format() {
     }
 }
 
-/// `device_copy_texture` through a framebuffer keeps one per texture.
+/// `device_copy_texture` through a framebuffer keeps one per texture, and
+/// deletes it with the texture (#7909).
 #[test]
-fn only_the_c_leaks_a_framebuffer_per_size() {
+fn a_framebuffer_per_size_is_not_leaked() {
     let steps: Steps<'_> = &|api, device| {
         let sizes = [(3, 3), (4, 4), (3, 3)].map(|size| [(0, 0), (0, 0), size]);
         copy_steps(api, device, (GS_RGBA, GS_RGBA), &sizes);
     };
-    let c = run(&RELEASE, false, COPY_FRAMEBUFFER, None, steps);
-    let kinds: Vec<_> = c.leaked.iter().map(|(kind, _)| *kind).collect();
-    assert_eq!(kinds, ["framebuffer"; 2]);
-    assert!(
-        run(&PORT, false, COPY_FRAMEBUFFER, None, steps)
-            .leaked
-            .is_empty()
-    );
+    for (name, api) in [
+        ("C release", RELEASE),
+        ("C checked", CHECKED),
+        ("port", PORT),
+    ] {
+        let checked = name == "C checked";
+        let recording = run(&api, checked, COPY_FRAMEBUFFER, None, steps);
+        assert!(recording.leaked.is_empty(), "{name}: {recording:#?}");
+    }
+    compare(COPY_FRAMEBUFFER, steps);
+}
+
+/// A region copy reads through the source's one framebuffer, made for the
+/// whole texture, whatever the size of the region. When the source is the
+/// texture being drawn to, that framebuffer is the draw framebuffer, and a
+/// copy must not delete it: GL would draw to the default framebuffer then,
+/// and the device would not bind it again for the same target (#7909).
+#[test]
+fn a_region_copy_keeps_the_draw_framebuffer() {
+    for (checked, api, hooks) in [
+        (false, RELEASE, RELEASE_FRAMEBUFFER),
+        (true, CHECKED, CHECKED_FRAMEBUFFER),
+    ] {
+        let states = core::cell::RefCell::new(Vec::new());
+        let recording = run(&api, checked, COPY_FRAMEBUFFER, None, &|api, device| {
+            // SAFETY: live handles.
+            unsafe {
+                let from = (api.texture_create)(device, 8, 6, GS_RGBA, 1, ptr::null(), 0);
+                let to = (api.texture_create)(device, 7, 9, GS_RGBA, 1, ptr::null(), 0);
+                (api.copy_texture_region)(device, to, 0, 0, from, 0, 0, 3, 3);
+                (hooks.use_texture_fbo)(device, from);
+                for size in [(3, 3), (4, 4), (0, 0), (2, 5)] {
+                    (api.copy_texture_region)(device, to, 0, 0, from, 0, 0, size.0, size.1);
+                    states.borrow_mut().push((hooks.device_has_fbo)(device));
+                }
+                (api.texture_destroy)(from);
+                (api.texture_destroy)(to);
+            }
+        });
+        assert_eq!(*states.borrow(), [true; 4], "checked {checked}");
+        let made = recording
+            .trace
+            .iter()
+            .filter(|line| line.starts_with("glGenFramebuffers"))
+            .count();
+        let deleted_early = recording
+            .trace
+            .iter()
+            .take_while(|line| !line.starts_with("glDeleteTextures"))
+            .any(|line| line.starts_with("glDeleteFramebuffers"));
+        assert_eq!(made, 1, "checked {checked}: {recording:#?}");
+        assert!(!deleted_early, "checked {checked}: {recording:#?}");
+        assert!(
+            recording.leaked.is_empty(),
+            "checked {checked}: {recording:#?}"
+        );
+    }
+    // The port reads through the same framebuffer.
+    compare(COPY_FRAMEBUFFER, &|api, device| {
+        let sizes = [(3, 3), (4, 4), (0, 0), (2, 5)].map(|size| [(0, 0), (0, 0), size]);
+        copy_steps(api, device, (GS_RGBA, GS_RGBA), &sizes);
+    });
 }
 
 #[test]
@@ -451,13 +498,8 @@ fn staging_surfaces_make_the_same_calls() {
             };
             compare(COPY_ARB, steps);
             if [GS_A8, GS_RGBA].contains(&format) {
-                // The macOS variant reads the framebuffer without a check.
-                let c_crashes = |trace: &[String]| {
-                    trace
-                        .iter()
-                        .any(|line| line.contains("glGenFramebuffers failed"))
-                };
-                runs += compare_failures(COPY_ARB, c_crashes, steps);
+                // The macOS variant too, when it gets no framebuffer (#7909).
+                runs += compare_failures(COPY_ARB, steps);
             }
         }
     }
@@ -496,7 +538,7 @@ fn samplers_make_the_same_calls() {
                     };
                     compare(COPY_ARB, steps);
                     if filter == address {
-                        runs += compare_failures(COPY_ARB, |_| false, steps);
+                        runs += compare_failures(COPY_ARB, steps);
                     }
                 }
             }

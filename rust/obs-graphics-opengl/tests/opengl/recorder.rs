@@ -161,16 +161,12 @@ fn delete(function: &str, kind: &'static str, count: c_int, names: *const c_uint
 }
 
 /// Takes the objects that the C forgets to delete out of the port's trace.
-/// `create_buffers()` loses the name of a texture coordinate buffer when GL
-/// has no memory for its content. `timer_chain_next()` loses a query when a
-/// checked build finds an error of the `glEndQuery` before it. `get_fbo()`
-/// loses the framebuffer for the size before.
+/// `timer_chain_next()` loses a query when a checked build finds an error of
+/// the `glEndQuery` before it.
 fn without(mut trace: Vec<String>, leaked: &BTreeSet<(&'static str, u32)>) -> Vec<String> {
     for (kind, name) in leaked {
         let function = match *kind {
-            "buffer" => "glDeleteBuffers",
             "query" => "glDeleteQueries",
-            "framebuffer" => "glDeleteFramebuffers",
             _ => panic!("the C leaks a {kind}"),
         };
         let last = format!("{name}])");

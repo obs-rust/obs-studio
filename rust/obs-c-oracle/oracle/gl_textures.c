@@ -111,3 +111,18 @@ void GLN(device_free)(struct gs_device *device)
 {
 	bfree(device);
 }
+
+/* What drawing to a texture does to the device: its framebuffer becomes the
+ * device's (set_current_fbo), which the port's tests have no use for. */
+void GLN(use_texture_fbo)(struct gs_device *device, gs_texture_t *tex);
+bool GLN(device_has_fbo)(const struct gs_device *device);
+
+void GLN(use_texture_fbo)(struct gs_device *device, gs_texture_t *tex)
+{
+	device->cur_fbo = tex->fbo;
+}
+
+bool GLN(device_has_fbo)(const struct gs_device *device)
+{
+	return device->cur_fbo != NULL;
+}

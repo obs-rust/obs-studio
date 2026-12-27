@@ -23,21 +23,10 @@
 //!
 //! Differences from the C, all in cases where the C crashes or leaks:
 //!
-//! - A flush of a vertex buffer that is not dynamic logs the C's error. The C
-//!   reads through a null pointer first.
-//! - When GL has no memory for texture coordinates, the buffer that was made
-//!   for them is deleted with the others. The C loses its name. It also loses
-//!   a query, in debug builds, after an error of `glEndQuery`.
+//! - After an error of `glEndQuery`, a debug build deletes the next timer's
+//!   query. The C loses it.
 //! - A flush skips texture coordinates without an array, as it does the other
 //!   arrays. The C copies from null.
-//! - Compressed volume textures, and compressed cube textures with a side that
-//!   is not a multiple of 4, have the right size in bytes. The C passes 0 for
-//!   the one and leaves out the partial blocks of the other, and GL rejects
-//!   both.
-//! - A copy through a framebuffer deletes the framebuffer for the size before.
-//!   The C loses it.
-//! - Staging on macOS fails when GL has no framebuffer. The C reads through a
-//!   null pointer.
 //! - A failed map leaves the caller's address and pitch alone, and a null
 //!   address is a failure.
 //! - A null handle does nothing. libobs checks for one before every call.

@@ -125,6 +125,8 @@ void device_stage_texture(gs_device_t *device, gs_stagesurf_t *dst, gs_texture_t
 		goto failed;
 
 	fbo = get_fbo(src, dst->width, dst->height);
+	if (!fbo)
+		goto failed_unbind_buffer;
 
 	if (!gl_get_integer_v(GL_READ_FRAMEBUFFER_BINDING, &last_fbo))
 		goto failed_unbind_buffer;

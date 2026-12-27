@@ -219,8 +219,7 @@ impl Texture {
     }
 
     /// `get_fbo`: the framebuffer to read this texture through, made for the
-    /// size. The C keeps the one for the last size only, but does not delete
-    /// the one before; this does.
+    /// size. Only the one for the last size is kept.
     fn framebuffer(&mut self, width: u32, height: u32) -> Option<&Framebuffer> {
         let fits = |sized: &SizedFramebuffer| (sized.width, sized.height) == (width, height);
         if !self.framebuffer.as_ref().is_some_and(fits) {
@@ -351,8 +350,12 @@ fn copy_through_framebuffer(
     size: (u32, u32),
 ) -> bool {
     let (target, name) = destination;
+    // The framebuffer for the whole source, whatever the region, as the C.
+    let Some((width, height)) = source.flat_size() else {
+        return false;
+    };
     source
-        .read_through_framebuffer(size.0, size.1, |gl, attach| {
+        .read_through_framebuffer(width, height, |gl, attach| {
             let copied = gl.bind_texture(target, name)
                 && attach()
                 && gl.read_first_attachment()
