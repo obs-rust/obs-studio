@@ -1287,6 +1287,43 @@ fn a_shutdown_thread_that_cannot_start_leaves_no_end_working() {
     output.destroy();
 }
 
+/// Dropping an unused shutdown claim releases it for a later end.
+#[test]
+fn a_dropped_shutdown_claim_can_be_taken_again() {
+    let output = Arc::new(Shared::default());
+    let claim = output.threads.claim_shutdown();
+    assert!(claim.is_some());
+    drop(claim);
+    let next = output.threads.claim_shutdown();
+    assert!(next.is_some());
+    drop(next);
+    output.destroy();
+}
+
+/// A plain start token never clears another token's shutdown claim.
+#[test]
+fn a_plain_start_does_not_clear_a_shutdown_claim() {
+    let output = Arc::new(Shared::default());
+    let shutdown = output.threads.claim_shutdown().unwrap();
+    let plain = output.threads.start().unwrap();
+    let threads = Arc::clone(&output.threads);
+    assert!(matches!(
+        output.threads.start_end(Some(plain), move |builder| builder
+            .spawn(move || threads.finish())),
+        EndThreadStart::Started
+    ));
+    output.wait_until_no_end_works();
+    assert!(
+        output.threads.claim_shutdown().is_none(),
+        "a plain start token cleared another token's shutdown claim"
+    );
+    drop(shutdown);
+    let next = output.threads.claim_shutdown();
+    assert!(next.is_some());
+    drop(next);
+    output.destroy();
+}
+
 /// #7705: a "deactivate" handler on the end thread asks whether the output can
 /// begin, which joins the end thread. It cannot join itself, and is kept for
 /// the next caller.
