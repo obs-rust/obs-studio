@@ -43,6 +43,7 @@ test_canvas_readonly_getters
 test_canvas_release
 test_canvas_remove_lifecycle
 test_canvas_remove_threads
+test_canvas_rename_threads
 test_canvas_render
 test_canvas_rules_steps
 test_canvas_save_load

@@ -9,6 +9,8 @@ struct canvas_rename_fixture {
 	struct obs_canvas canvas;
 	struct obs_core core;
 	char *taken;
+	/* The name before the last rename, kept as rename_cache keeps it. */
+	char *replaced;
 	char *local_prev;
 	char *local_new;
 	char *global_prev;
@@ -23,6 +25,11 @@ static void canvas_rename_update(struct obs_context_data *context, const char *n
 static void canvas_rename_update_ht(struct obs_context_data *context, const char *name, void *head,
 				    struct obs_context_names *names);
 static void canvas_rename_signal(signal_handler_t *handler, const char *signal, calldata_t *data);
+/* The locked getter: these fixtures have no rename_cache_mutex. */
+static const char *canvas_rename_current(struct obs_context_data *context)
+{
+	return context->name;
+}
 
 void oracle_obs_canvas_set_name(obs_canvas_t *canvas, const char *name);
 #define obs_canvas_rules_name_empty oracle_obs_canvas_rules_name_empty
@@ -30,6 +37,7 @@ void oracle_obs_canvas_set_name(obs_canvas_t *canvas, const char *name);
 #define obs_canvas_rules_public oracle_obs_canvas_rules_public
 #include "obs-canvas-rules.h"
 #define obs canvas_rename_obs
+#define obs_context_data_name canvas_rename_current
 #define obs_context_data_setname canvas_rename_update
 #define obs_context_data_setname_ht canvas_rename_update_ht
 #define signal_handler_signal canvas_rename_signal
@@ -40,15 +48,18 @@ void oracle_obs_canvas_set_name(obs_canvas_t *canvas, const char *name);
 #undef signal_handler_signal
 #undef obs_context_data_setname_ht
 #undef obs_context_data_setname
+#undef obs_context_data_name
 #undef obs
 
 static void canvas_rename_update(struct obs_context_data *context, const char *name, struct obs_context_names *names)
 {
 	struct canvas_rename_fixture *f = (void *)context;
-	(void)names;
 	char *copy = bstrdup(name);
-	bfree(context->name);
+	bfree(f->replaced);
+	f->replaced = context->name;
 	context->name = copy;
+	names->prev_name = f->replaced;
+	names->new_name = copy;
 	f->updates++;
 }
 
@@ -155,6 +166,7 @@ void oracle_canvas_rename_free(void *handle)
 {
 	struct canvas_rename_fixture *f = handle;
 	bfree(f->canvas.context.name);
+	bfree(f->replaced);
 	bfree(f->taken);
 	bfree(f->local_prev);
 	bfree(f->local_new);

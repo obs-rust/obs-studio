@@ -4292,9 +4292,10 @@ area.
   data lookups if the working directory changes later. *Windows*, pending
   merge. Issue [#7603](https://github.com/obs-rust/obs-studio/issues/7603).
 - When two obs-websocket clients, plugins or scripts rename the same source
-  at the same time, each rename event now carries its own old and new name;
+  or canvas at the same time, each rename event now carries its own old and new name;
   before, an event could carry a name of the other rename. *All*, pending
-  merge. Issue [#7748](https://github.com/obs-rust/obs-studio/issues/7748).
+  merge. Issues [#7748](https://github.com/obs-rust/obs-studio/issues/7748),
+  [#7768](https://github.com/obs-rust/obs-studio/issues/7768).
 - A plugin that releases the last reference to an output from the output's
   own "reconnect" handler, or while that output is stopping, no longer hangs
   OBS or leaves the output running for good. *All*, pending merge. Issue
