@@ -23,7 +23,9 @@ you last read them (`git log -1 --format=%cs -- <file>`).
 2. [docs/rust-port/coordination.md](../../../docs/rust-port/coordination.md):
    claims, PRs, merge queue, collisions.
 3. [docs/rust-port/testing-policy.md](../../../docs/rust-port/testing-policy.md):
-   the four tiers and the per-unit workflow.
+   the four tiers and the per-unit workflow. For an ownership port, read
+   [the field classes per struct](../../../docs/rust-port/ownership-field-classes.md)
+   before classifying its fields.
 4. [docs/ci-tooling.md](../../../docs/ci-tooling.md): soldr, bosn, local gate,
    attestation, what to do when CI fails.
 5. [docs/rust-port/troubleshooting.md](../../../docs/rust-port/troubleshooting.md):
