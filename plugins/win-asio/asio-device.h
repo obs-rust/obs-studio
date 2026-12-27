@@ -28,6 +28,7 @@
 #include "plugins/win-asio/obs-asio-rust.h"
 
 #include <util/darray.h>
+#include <util/threading.h>
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -109,6 +110,16 @@ struct asio_device {
 	struct obs_asio_bank *rust_bank;
 	struct obs_asio_pll *clock_pll;
 	volatile bool latencies_dirty;
+
+	/* Decoupled lock-free input capture ring and non-RT consumer thread (#8112). */
+	struct obs_asio_input_ring *input_ring;
+	float *input_consumer_space;
+	float *input_consumer_buffers[MAX_DEVICE_CHANNELS];
+	float *input_consumer_silence;
+	os_event_t *input_event;
+	pthread_t input_thread;
+	bool input_thread_started;
+	volatile bool input_thread_running;
 
 	/* Hardware-clock monitoring_mix_pull bridge (#6434). */
 	uint32_t (*hw_pull_fn)(void *ctx, uint32_t frames);

@@ -432,7 +432,13 @@ fn asio_input_ring_push_drain_dynamic_mask_and_dma_isolation() {
     let ch2_b2: Vec<f32> = (0..64).map(|i| -0.25 - (i as f32) * 0.001).collect();
     let ch3_b2: Vec<f32> = (0..64).map(|i| -0.5 - (i as f32) * 0.001).collect();
     let t1 = t0 + frames_to_ns(64, 48_000);
-    assert!(ring.push_planar(&[&ch0_b2, &ch1_b2, &ch2_b2, &ch3_b2], 64, 0b1111, t1, 48_000));
+    assert!(ring.push_planar(
+        &[&ch0_b2, &ch1_b2, &ch2_b2, &ch3_b2],
+        64,
+        0b1111,
+        t1,
+        48_000
+    ));
 
     // Block 3: all channels muted (active_mask == 0) still delivers timing/silence block.
     let t2 = t1 + frames_to_ns(64, 48_000);

@@ -34,6 +34,13 @@ struct asio_device *current_asio_devices[MAX_NUM_ASIO_DEVICES] = {0};
 void asio_device_destroy_all(void);
 void OBSEvent(enum obs_frontend_event event, void *none);
 
+enum {
+	ASIO_INPUT_DRAIN_CHUNK_FRAMES = 512,
+};
+
+static bool asio_device_start_input_thread(struct asio_device *dev);
+static void asio_device_stop_input_thread(struct asio_device *dev);
+
 void OBSEvent(enum obs_frontend_event event, void *none)
 {
 	UNUSED_PARAMETER(none);
@@ -126,11 +133,21 @@ void asio_device_refresh_active_input_mask(struct asio_device *dev)
 
 void asio_device_poll_deferred_warnings(struct asio_device *dev)
 {
-	if (!dev || !dev->rust_bank) {
+	if (!dev) {
 		return;
 	}
-	if (obs_asio_bank_take_time_info_warning(dev->rust_bank)) {
+	if (dev->rust_bank && obs_asio_bank_take_time_info_warning(dev->rust_bank)) {
 		warn("Driver called bufferSwitchTimeInfo despite unsupported time info; using compatibility processing.");
+	}
+	if (dev->input_ring) {
+		uint64_t overrun_events = 0;
+		uint64_t overrun_frames = 0;
+		obs_asio_input_ring_take_overruns(dev->input_ring, &overrun_events, &overrun_frames);
+		if (overrun_events > 0) {
+			warn("ASIO input capture ring overrun: dropped %llu block(s) (%llu frames); "
+			     "consumer thread fell behind RT callback",
+			     (unsigned long long)overrun_events, (unsigned long long)overrun_frames);
+		}
 	}
 	if (os_atomic_exchange_bool(&dev->latencies_dirty, false) && dev->asio) {
 		asio_device_read_latencies(dev);
@@ -161,7 +178,14 @@ static void asio_device_free_output_fifos(struct asio_device *dev)
 	if (!dev) {
 		return;
 	}
+	asio_device_stop_input_thread(dev);
 	asio_device_poll_deferred_warnings(dev);
+	obs_asio_input_ring_destroy(dev->input_ring);
+	dev->input_ring = NULL;
+	bfree(dev->input_consumer_space);
+	dev->input_consumer_space = NULL;
+	dev->input_consumer_silence = NULL;
+	memset(dev->input_consumer_buffers, 0, sizeof(dev->input_consumer_buffers));
 	obs_asio_bank_destroy(dev->rust_bank);
 	dev->rust_bank = NULL;
 	obs_asio_pll_destroy(dev->clock_pll);
@@ -180,6 +204,30 @@ static bool asio_device_init_output_fifos(struct asio_device *dev)
 	dev->rust_bank = obs_asio_bank_create((uint32_t)dev->total_num_output_chans, (uint32_t)block_frames);
 	if (!dev->rust_bank) {
 		return false;
+	}
+	if (dev->total_num_input_chans > 0) {
+		uint32_t input_cap = (uint32_t)block_frames * 16U;
+		if (input_cap < 4096U) {
+			input_cap = 4096U;
+		}
+		dev->input_ring = obs_asio_input_ring_create((uint32_t)dev->total_num_input_chans, input_cap);
+		if (!dev->input_ring) {
+			asio_device_free_output_fifos(dev);
+			return false;
+		}
+		const size_t consumer_planes = (size_t)dev->total_num_input_chans + 1U;
+		dev->input_consumer_space =
+			(float *)bzalloc(consumer_planes * (size_t)ASIO_INPUT_DRAIN_CHUNK_FRAMES * sizeof(float));
+		if (!dev->input_consumer_space) {
+			asio_device_free_output_fifos(dev);
+			return false;
+		}
+		for (int n = 0; n < dev->total_num_input_chans; ++n) {
+			dev->input_consumer_buffers[n] =
+				dev->input_consumer_space + ((size_t)n * (size_t)ASIO_INPUT_DRAIN_CHUNK_FRAMES);
+		}
+		dev->input_consumer_silence = dev->input_consumer_space + ((size_t)dev->total_num_input_chans *
+									   (size_t)ASIO_INPUT_DRAIN_CHUNK_FRAMES);
 	}
 	dev->clock_pll = obs_asio_pll_create(dev->current_sample_rate);
 	asio_device_refresh_audio_info(dev);
@@ -1250,6 +1298,11 @@ void asio_device_open(struct asio_device *dev, double sample_rate, long buffer_s
 		}
 		dev->is_open = true;
 
+		if (dev->input_ring && !asio_device_start_input_thread(dev)) {
+			error("Failed to start ASIO input consumer thread");
+			goto fail;
+		}
+
 		info("starting");
 		os_atomic_set_bool(&dev->called_back, false);
 		os_atomic_set_bool(&dev->is_started, false);
@@ -1317,6 +1370,7 @@ void asio_device_close(struct asio_device *dev)
 	}
 
 	if (!dev->asio) {
+		asio_device_stop_input_thread(dev);
 		return;
 	}
 	if (dev->is_open) {
@@ -1329,6 +1383,7 @@ void asio_device_close(struct asio_device *dev)
 		asio_device_dispose_buffers(dev);
 		Sleep(10);
 	}
+	asio_device_stop_input_thread(dev);
 }
 
 long asio_device_asio_message_callback(struct asio_device *dev, long selector, long value, void *message, double *opt)
@@ -1378,6 +1433,140 @@ long asio_device_asio_message_callback(struct asio_device *dev, long selector, l
 	return 0;
 }
 
+static void asio_device_drain_input_ring(struct asio_device *dev)
+{
+	if (!dev || !dev->input_ring || !dev->rust_bank || !dev->input_consumer_space) {
+		return;
+	}
+
+	const uint32_t input_chans = (uint32_t)dev->total_num_input_chans;
+	if (input_chans == 0 || input_chans > MAX_DEVICE_CHANNELS) {
+		return;
+	}
+
+	struct obs_asio_input_chunk chunk = {0};
+	while (os_atomic_load_bool(&dev->input_thread_running) && !os_atomic_load_bool(&shutting_down_atomic) &&
+	       obs_asio_input_ring_drain_chunk(dev->input_ring, dev->input_consumer_buffers, input_chans,
+					       (uint32_t)ASIO_INPUT_DRAIN_CHUNK_FRAMES, &chunk)) {
+		if (chunk.frames == 0 || chunk.sample_rate == 0) {
+			continue;
+		}
+
+		uint32_t cached_speakers = 0;
+		uint32_t cached_channels = 0;
+		obs_asio_bank_audio_info(dev->rust_bank, &cached_speakers, &cached_channels);
+		const int output_channels =
+			(int)(cached_channels <= MAX_AUDIO_CHANNELS ? cached_channels : MAX_AUDIO_CHANNELS);
+		if (output_channels <= 0) {
+			continue;
+		}
+
+		struct obs_source_audio out = {
+			.speakers = (enum speaker_layout)cached_speakers,
+			.format = AUDIO_FORMAT_FLOAT_PLANAR,
+			.samples_per_sec = chunk.sample_rate,
+			.frames = chunk.frames,
+			.timestamp = chunk.timestamp_ns,
+		};
+
+		for (int idx = 0; idx < MAX_ASIO_CLIENTS; ++idx) {
+			struct asio_data *client = dev->obs_clients[idx];
+			if (!client || !client->device_name || !os_atomic_load_bool(&client->active) ||
+			    os_atomic_load_bool(&client->stopping)) {
+				continue;
+			}
+
+			for (int j = 0; j < output_channels; ++j) {
+				const int mix_idx = client->mix_channels[j];
+				if (mix_idx >= 0 && mix_idx < dev->total_num_input_chans &&
+				    (((chunk.active_mask >> (uint32_t)mix_idx) & 1ULL) != 0) &&
+				    !os_atomic_load_bool(&client->stopping)) {
+					out.data[j] = (uint8_t *)dev->input_consumer_buffers[mix_idx];
+				} else {
+					out.data[j] = (uint8_t *)dev->input_consumer_silence;
+				}
+			}
+
+			if (!os_atomic_load_bool(&client->stopping) && client->source &&
+			    os_atomic_load_bool(&client->active)) {
+				obs_source_output_audio(client->source, &out);
+			}
+		}
+	}
+
+	uint64_t overrun_events = 0;
+	uint64_t overrun_frames = 0;
+	obs_asio_input_ring_take_overruns(dev->input_ring, &overrun_events, &overrun_frames);
+	if (overrun_events > 0) {
+		warn("ASIO input capture ring overrun: dropped %llu block(s) (%llu frames); "
+		     "consumer thread fell behind RT callback",
+		     (unsigned long long)overrun_events, (unsigned long long)overrun_frames);
+	}
+}
+
+static void *asio_device_input_consumer_thread(void *arg)
+{
+	struct asio_device *dev = (struct asio_device *)arg;
+
+	os_set_thread_name("win-asio: input consumer");
+
+	while (os_atomic_load_bool(&dev->input_thread_running)) {
+		if (dev->input_event) {
+			os_event_wait(dev->input_event);
+		}
+		if (!os_atomic_load_bool(&dev->input_thread_running)) {
+			break;
+		}
+		asio_device_drain_input_ring(dev);
+	}
+
+	return NULL;
+}
+
+static bool asio_device_start_input_thread(struct asio_device *dev)
+{
+	if (!dev || !dev->input_ring) {
+		return true;
+	}
+	if (dev->input_thread_started) {
+		return true;
+	}
+	if (os_event_init(&dev->input_event, OS_EVENT_TYPE_AUTO) != 0) {
+		error("Failed to create ASIO input consumer event");
+		dev->input_event = NULL;
+		return false;
+	}
+	os_atomic_set_bool(&dev->input_thread_running, true);
+	if (pthread_create(&dev->input_thread, NULL, asio_device_input_consumer_thread, dev) != 0) {
+		os_atomic_set_bool(&dev->input_thread_running, false);
+		os_event_destroy(dev->input_event);
+		dev->input_event = NULL;
+		error("Failed to create ASIO input consumer thread");
+		return false;
+	}
+	dev->input_thread_started = true;
+	return true;
+}
+
+static void asio_device_stop_input_thread(struct asio_device *dev)
+{
+	if (!dev) {
+		return;
+	}
+	if (dev->input_thread_started) {
+		os_atomic_set_bool(&dev->input_thread_running, false);
+		if (dev->input_event) {
+			os_event_signal(dev->input_event);
+		}
+		pthread_join(dev->input_thread, NULL);
+		dev->input_thread_started = false;
+	}
+	if (dev->input_event) {
+		os_event_destroy(dev->input_event);
+		dev->input_event = NULL;
+	}
+}
+
 static void asio_device_process_buffer_with_ts(struct asio_device *dev, long buffer_index, uint64_t timestamp_ns)
 {
 	if (!dev || buffer_index < 0 || !dev->rust_bank) {
@@ -1390,65 +1579,40 @@ static void asio_device_process_buffer_with_ts(struct asio_device *dev, long buf
 
 	ASIOBufferInfo *infos = dev->buffer_infos;
 	const int samps = (int)dev->current_block_size_samples;
+	if (samps <= 0) {
+		return;
+	}
 	const uint64_t active_mask = obs_asio_bank_active_input_mask(dev->rust_bank);
 
-	/* Convert only hardware input channels actually routed by active OBS sources.
-	 * ASIOSTFloat32LSB channels are passed zero-copy straight from hardware buffers. */
-	if (active_mask != 0) {
-		for (int i = 0; i < dev->total_num_input_chans; ++i) {
-			if (((active_mask >> (uint32_t)i) & 1ULL) == 0) {
-				continue;
-			}
-			if (dev->input_format[i].asio_type == ASIOSTFloat32LSB) {
-				continue;
-			}
-			const void *src = infos[i].buffers[buffer_index];
-			if (dev->in_buffers[i] && src) {
-				asio_format_convert_to_float(&dev->input_format[i], src, dev->in_buffers[i], samps);
-			}
-		}
-	}
+	/* RT-safe input capture (#8112): convert active hardware input channels
+	 * (including ASIOSTFloat32LSB so driver DMA pointers never escape
+	 * bufferSwitch) into planar f32, enqueue into the lock-free SPSC input
+	 * ring with the buffer-start timestamp, and wake the non-RT consumer
+	 * thread. Never invoke obs_source_output_audio() on the RT thread. */
+	if (dev->input_ring && dev->total_num_input_chans > 0 && dev->current_nb_clients > 0) {
+		const float *plane_ptrs[MAX_DEVICE_CHANNELS] = {0};
+		uint64_t push_mask = 0;
 
-	if (dev->current_nb_clients > 0) {
-		uint32_t cached_speakers = 0;
-		uint32_t cached_channels = 0;
-		obs_asio_bank_audio_info(dev->rust_bank, &cached_speakers, &cached_channels);
-		const int output_channels =
-			(int)(cached_channels <= MAX_AUDIO_CHANNELS ? cached_channels : MAX_AUDIO_CHANNELS);
-
-		if (output_channels > 0) {
-			struct obs_source_audio out = {
-				.speakers = (enum speaker_layout)cached_speakers,
-				.format = AUDIO_FORMAT_FLOAT_PLANAR,
-				.samples_per_sec = (uint32_t)dev->current_sample_rate,
-				.frames = (uint32_t)samps,
-				.timestamp = timestamp_ns,
-			};
-
-			for (int idx = 0; idx < MAX_ASIO_CLIENTS; ++idx) {
-				struct asio_data *client = dev->obs_clients[idx];
-				if (!client || !client->device_name || !os_atomic_load_bool(&client->active)) {
+		if (active_mask != 0) {
+			for (int i = 0; i < dev->total_num_input_chans; ++i) {
+				if (((active_mask >> (uint32_t)i) & 1ULL) == 0) {
 					continue;
 				}
-
-				for (int j = 0; j < output_channels; ++j) {
-					int mix_idx = client->mix_channels[j];
-					if (mix_idx >= 0 && !os_atomic_load_bool(&client->stopping)) {
-						if (dev->input_format[mix_idx].asio_type == ASIOSTFloat32LSB &&
-						    infos[mix_idx].buffers[buffer_index]) {
-							out.data[j] = (uint8_t *)infos[mix_idx].buffers[buffer_index];
-						} else {
-							out.data[j] = (uint8_t *)dev->in_buffers[mix_idx];
-						}
-					} else {
-						out.data[j] = (uint8_t *)dev->silent_buffers;
-					}
-				}
-				if (!os_atomic_load_bool(&client->stopping) && client->source &&
-				    os_atomic_load_bool(&client->active)) {
-					obs_source_output_audio(client->source, &out);
+				const void *src = infos[i].buffers[buffer_index];
+				if (dev->in_buffers[i] && src) {
+					asio_format_convert_to_float(&dev->input_format[i], src, dev->in_buffers[i],
+								     samps);
+					plane_ptrs[i] = dev->in_buffers[i];
+					push_mask |= (1ULL << (uint32_t)i);
 				}
 			}
+		}
+
+		const uint32_t sample_rate = dev->current_sample_rate > 0.0 ? (uint32_t)dev->current_sample_rate : 0U;
+		obs_asio_input_ring_push_planar(dev->input_ring, plane_ptrs, (uint32_t)dev->total_num_input_chans,
+						(uint32_t)samps, push_mask, timestamp_ns, sample_rate);
+		if (dev->input_event) {
+			os_event_signal(dev->input_event);
 		}
 	}
 
@@ -1503,6 +1667,11 @@ static void asio_device_callback_internal(struct asio_device *dev, const ASIOTim
 							   (uint64_t)time_info->timeInfo.systemTime.lo)
 							: 0ULL;
 					ts = obs_asio_pll_update(dev->clock_pll, sample_pos, ts, has_sys, sys_ns);
+				}
+				if (dev->current_block_size_samples > 0 && dev->current_sample_rate > 0.0) {
+					ts = obs_asio_buffer_start_timestamp_ns(
+						ts, (uint32_t)dev->current_block_size_samples,
+						(uint32_t)dev->current_sample_rate);
 				}
 				if (dev->hw_pull_fn && dev->hw_pull_ctx && dev->current_block_size_samples > 0) {
 					dev->hw_pull_fn(dev->hw_pull_ctx, (uint32_t)dev->current_block_size_samples);

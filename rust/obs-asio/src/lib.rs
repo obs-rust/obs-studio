@@ -18,9 +18,7 @@ pub mod platform;
 #[allow(unsafe_code)]
 pub mod ffi;
 
-pub use input_ring::{
-    AsioInputRing, DrainedInputChunk, buffer_start_timestamp_ns, frames_to_ns,
-};
+pub use input_ring::{AsioInputRing, DrainedInputChunk, buffer_start_timestamp_ns, frames_to_ns};
 
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
