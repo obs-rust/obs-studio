@@ -11,7 +11,12 @@ newest one that has the platform's package.
 
 from __future__ import annotations
 
+import hashlib
+import io
+import tarfile
+import tempfile
 import unittest
+from pathlib import Path
 
 import vcam_package_run
 
@@ -95,6 +100,71 @@ class PickRunTest(unittest.TestCase):
     def test_unknown_platform_is_refused(self):
         with self.assertRaises(ValueError):
             self.pick([NIGHTLY], "linux-x64")
+
+
+def app_tarball(path: Path, app: str = "OBS-Studio-Rust.app") -> None:
+    with tarfile.open(path, "w:gz") as archive:
+        data = b"<plist/>"
+        info = tarfile.TarInfo(f"{app}/Contents/Info.plist")
+        info.size = len(data)
+        archive.addfile(info, io.BytesIO(data))
+
+
+def checksum(path: Path, name: str | None = None) -> None:
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    Path(f"{path}.sha256").write_text(f"{digest}  {name or path.name}\n")
+
+
+class UnpackAppTest(unittest.TestCase):
+    """The Linux-built `-app` artifact is verified before it is unpacked (#8105)."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.pkg = self.root / "pkg"
+        self.pkg.mkdir()
+        self.dest = self.root / "obs"
+        self.tarball = self.pkg / "OBS-Studio-Rust-arm64.app.tar.gz"
+        app_tarball(self.tarball)
+
+    def unpack(self):
+        return vcam_package_run.unpack_app(self.pkg, self.dest)
+
+    def assert_refused(self, message):
+        with self.assertRaisesRegex(ValueError, message):
+            self.unpack()
+        self.assertFalse((self.dest / "OBS-Studio-Rust.app").exists())
+
+    def test_valid_tarball_with_json_sidecar_is_unpacked(self):
+        checksum(self.tarball)
+        (self.pkg / "sign-manifest.json").write_text("{}")
+        # Only the verified tarball is extracted, never another archive beside it.
+        app_tarball(self.pkg / "other.tar.gz", app="Other.app")
+        app = self.unpack()
+        self.assertEqual(app, self.dest / "OBS-Studio-Rust.app")
+        self.assertTrue((app / "Contents" / "Info.plist").is_file())
+        self.assertEqual(sorted(path.name for path in self.dest.iterdir()), ["OBS-Studio-Rust.app"])
+
+    def test_missing_checksum_is_refused(self):
+        self.assert_refused("no OBS-Studio-Rust-arm64.app.tar.gz.sha256")
+
+    def test_missing_tarball_is_refused(self):
+        checksum(self.tarball)
+        self.tarball.unlink()
+        self.assert_refused("no OBS-Studio-Rust-arm64.app.tar.gz$")
+
+    def test_mismatched_checksum_is_refused(self):
+        checksum(self.tarball)
+        app_tarball(self.tarball, app="Changed.app")
+        self.assert_refused("sha256 .*, expected")
+
+    def test_checksum_of_another_file_is_refused(self):
+        checksum(self.tarball, name="other.tar.gz")
+        self.assert_refused("does not name OBS-Studio-Rust-arm64.app.tar.gz")
+
+    def test_tarball_without_the_app_is_refused(self):
+        app_tarball(self.tarball, app="Other.app")
+        checksum(self.tarball)
+        self.assert_refused("has no OBS-Studio-Rust.app")
 
 
 if __name__ == "__main__":
