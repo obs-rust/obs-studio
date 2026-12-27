@@ -1,16 +1,16 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 93348,
-      "libobs": 140142,
-      "plugins": 161534,
+      "frontend": 93358,
+      "libobs": 140364,
+      "plugins": 161544,
       "shared": 17390
     },
-    "percent": 22.58,
-    "ported_lines": 93126,
-    "total_lines": 412414
+    "percent": 22.6,
+    "ported_lines": 93273,
+    "total_lines": 412656
   },
-  "commit": "d28ccbc2",
+  "commit": "90482e85",
   "date": "2026-12-27",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 59.21,
-          "ported_lines": 61513,
-          "total_lines": 103890
+          "percent": 59.22,
+          "ported_lines": 61660,
+          "total_lines": 104112
         },
         "graphics": {
           "percent": 77.6,
@@ -49,19 +49,19 @@
           "total_lines": 16203
         }
       },
-      "files": 1622,
-      "hybrid_lines": 47016,
+      "files": 1624,
+      "hybrid_lines": 47091,
       "percent": 66.45,
-      "ported_lines": 93126,
-      "total_lines": 140142
+      "ported_lines": 93273,
+      "total_lines": 140364
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 60.13,
-            "ported_lines": 58206,
-            "total_lines": 96795
+            "percent": 60.14,
+            "ported_lines": 58334,
+            "total_lines": 96998
           },
           "graphics": {
             "percent": 78.15,
@@ -79,9 +79,9 @@
             "total_lines": 12699
           }
         },
-        "files": 1573,
-        "hybrid_lines": 42917,
-        "percent": 66.82,
+        "files": 1575,
+        "hybrid_lines": 42992,
+        "percent": 66.81,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-outputs.c.h",
@@ -493,6 +493,7 @@
           "obs-object-ref.c.h",
           "obs-object-validity-query.c.h",
           "obs-output-active.c.h",
+          "obs-output-actual-start-support.c.h",
           "obs-output-actual-start.c.h",
           "obs-output-actual-stop-support.c.h",
           "obs-output-actual-stop.c.h",
@@ -521,6 +522,7 @@
           "obs-output-conversion-setters.c.h",
           "obs-output-create-support.c.h",
           "obs-output-create.c.h",
+          "obs-output-delay-checked.c.h",
           "obs-output-delay.c.h",
           "obs-output-destroy-support.c.h",
           "obs-output-destroy.c.h",
@@ -1092,15 +1094,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 86416,
-        "total_lines": 129333
+        "ported_lines": 86544,
+        "total_lines": 129536
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 58.34,
-            "ported_lines": 52811,
-            "total_lines": 90530
+            "percent": 58.35,
+            "ported_lines": 52939,
+            "total_lines": 90733
           },
           "graphics": {
             "percent": 78.15,
@@ -1118,9 +1120,9 @@
             "total_lines": 12642
           }
         },
-        "files": 1549,
-        "hybrid_lines": 42047,
-        "percent": 65.82,
+        "files": 1551,
+        "hybrid_lines": 42122,
+        "percent": 65.81,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-outputs.c.h",
@@ -1513,6 +1515,7 @@
           "obs-object-ref.c.h",
           "obs-object-validity-query.c.h",
           "obs-output-active.c.h",
+          "obs-output-actual-start-support.c.h",
           "obs-output-actual-start.c.h",
           "obs-output-actual-stop-support.c.h",
           "obs-output-actual-stop.c.h",
@@ -1541,6 +1544,7 @@
           "obs-output-conversion-setters.c.h",
           "obs-output-create-support.c.h",
           "obs-output-create.c.h",
+          "obs-output-delay-checked.c.h",
           "obs-output-delay.c.h",
           "obs-output-destroy-support.c.h",
           "obs-output-destroy.c.h",
@@ -2110,15 +2114,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 80964,
-        "total_lines": 123011
+        "ported_lines": 81092,
+        "total_lines": 123214
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 59.04,
-            "ported_lines": 54436,
-            "total_lines": 92203
+            "percent": 59.06,
+            "ported_lines": 54583,
+            "total_lines": 92425
           },
           "graphics": {
             "percent": 77.67,
@@ -2136,8 +2140,8 @@
             "total_lines": 13497
           }
         },
-        "files": 1570,
-        "hybrid_lines": 42391,
+        "files": 1572,
+        "hybrid_lines": 42466,
         "percent": 66.29,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
@@ -2535,6 +2539,7 @@
           "obs-object-ref.c.h",
           "obs-object-validity-query.c.h",
           "obs-output-active.c.h",
+          "obs-output-actual-start-support.c.h",
           "obs-output-actual-start.c.h",
           "obs-output-actual-stop-support.c.h",
           "obs-output-actual-stop.c.h",
@@ -2563,6 +2568,7 @@
           "obs-output-conversion-setters.c.h",
           "obs-output-create-support.c.h",
           "obs-output-create.c.h",
+          "obs-output-delay-checked.c.h",
           "obs-output-delay.c.h",
           "obs-output-destroy-support.c.h",
           "obs-output-destroy.c.h",
@@ -3144,12 +3150,12 @@
           "util/windows/window-helpers.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 83343,
-        "total_lines": 125734
+        "ported_lines": 83490,
+        "total_lines": 125956
       }
     }
   },
   "rust": {
-    "lines": 421518
+    "lines": 422036
   }
 }

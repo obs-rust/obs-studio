@@ -1,24 +1,24 @@
 {
   "repo": "obs-rust/obs-studio",
-  "generated_at": "2026-12-27T15:25:03Z",
-  "generated_pacific": "Dec 27, 2026 07:25 AM PST",
+  "generated_at": "2026-12-27T20:44:35Z",
+  "generated_pacific": "Dec 27, 2026 12:44 PM PST",
   "since": "2026-12-27T08:00:00Z",
   "since_caption": "new since 12:00 AM Pacific (America/Los_Angeles)",
-  "today_total": 10,
+  "today_total": 20,
   "ranked_by": "merged_prs",
-  "merged_pr_total": 4329,
+  "merged_pr_total": 4339,
   "unattributed_prs": [],
   "contributors": [
     {
       "login": "zackees",
       "avatar_url": "https://github.com/zackees.png?size=200",
-      "merged_prs": 2488,
-      "issues_filed": 2003,
-      "today_prs": 0,
-      "today_badge": "<span class=\"delta delta-none\" title=\"none since midnight Pacific\">&ndash;</span>",
-      "score": 2488,
+      "merged_prs": 2489,
+      "issues_filed": 2004,
+      "today_prs": 1,
+      "today_badge": "<span class=\"delta delta-up\" title=\"+1 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+1</span>",
+      "score": 2489,
       "first_contribution": "2026-10-08T20:57:49Z",
-      "last_contribution": "2026-12-26T06:56:20Z",
+      "last_contribution": "2026-12-27T16:33:23Z",
       "pr_numbers": [
         2,
         3,
@@ -2507,9 +2507,11 @@
         8024,
         8025,
         8031,
-        8043
+        8043,
+        8094
       ],
       "issue_numbers": [
+        8103,
         8049,
         8048,
         8046,
@@ -4519,13 +4521,13 @@
     {
       "login": "rdoupe",
       "avatar_url": "https://github.com/rdoupe.png?size=200",
-      "merged_prs": 1169,
-      "issues_filed": 924,
-      "today_prs": 4,
-      "today_badge": "<span class=\"delta delta-up\" title=\"+4 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+4</span>",
-      "score": 1169,
+      "merged_prs": 1172,
+      "issues_filed": 926,
+      "today_prs": 7,
+      "today_badge": "<span class=\"delta delta-up\" title=\"+7 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+7</span>",
+      "score": 1172,
       "first_contribution": "2026-10-10T22:17:15Z",
-      "last_contribution": "2026-12-27T14:17:20Z",
+      "last_contribution": "2026-12-27T20:33:03Z",
       "pr_numbers": [
         109,
         193,
@@ -5695,9 +5697,14 @@
         8089,
         8090,
         8091,
-        8093
+        8093,
+        8095,
+        8097,
+        8101
       ],
       "issue_numbers": [
+        8105,
+        8096,
         8087,
         8080,
         8072,
@@ -7306,13 +7313,13 @@
     {
       "login": "Garuda2703",
       "avatar_url": "https://github.com/Garuda2703.png?size=200",
-      "merged_prs": 67,
+      "merged_prs": 73,
       "issues_filed": 53,
-      "today_prs": 5,
-      "today_badge": "<span class=\"delta delta-up\" title=\"+5 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+5</span>",
-      "score": 67,
+      "today_prs": 11,
+      "today_badge": "<span class=\"delta delta-up\" title=\"+11 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+11</span>",
+      "score": 73,
       "first_contribution": "2026-12-08T12:19:49Z",
-      "last_contribution": "2026-12-27T14:47:55Z",
+      "last_contribution": "2026-12-27T20:33:03Z",
       "pr_numbers": [
         6287,
         6375,
@@ -7380,7 +7387,13 @@
         8056,
         8057,
         8058,
-        8059
+        8059,
+        8060,
+        8061,
+        8092,
+        8098,
+        8099,
+        8100
       ],
       "issue_numbers": [
         7648,
@@ -8262,7 +8275,7 @@
     {
       "login": "Garuda2703",
       "avatar_url": "https://github.com/Garuda2703.png?size=200",
-      "recent_prs": 8,
+      "recent_prs": 13,
       "rank": 1
     },
     {
