@@ -38,6 +38,7 @@ use obs_util::ffi::tsan;
 use obs_util::platform::{CLong, CLongAtomic};
 
 use crate::output_end_data_capture::EndThreadStart;
+use crate::output_reconnect::OBS_OUTPUT_SUCCESS;
 
 /// The stack of an output's threads: glibc's default for `pthread_create()`,
 /// and at least the default of every other host. They run plugin code.
@@ -571,6 +572,119 @@ impl Answers {
                 stop.answer = Answer::ByLibobs;
             }
             owed
+        })
+    }
+}
+
+/// `output->stop_code`, the reason the next "stop" of an output carries. Its
+/// value stays in the C field, which the C tests and the plugins' code paths
+/// read; [`StopCode`] reads and writes it only under its lock.
+pub trait StopCodeField {
+    /// Read `output->stop_code`.
+    fn get(&mut self) -> i32;
+    /// `output->stop_code = value`.
+    fn set(&mut self, value: i32);
+}
+
+/// The lock and the rules around `output->stop_code` (#7884).
+///
+/// The C wrote the field from the stop, the forced stop, the plugin's threads
+/// and the reconnect thread without a lock, and the "stop" read it back some
+/// steps later. Another thread's write in between replaced the reason: a
+/// forced stop after the plugin's error made the "stop" say success, and a
+/// reconnect attempt made a stop of a waiting output say "disconnected".
+///
+/// Here every write and the read are one step each under one lock, and the
+/// read takes the reason, so each "stop" carries one. The rules, where the C
+/// had the last write win:
+///
+/// - An error waits for its "stop": a success (the plugin's answer, or a
+///   forced stop clearing the code) does not replace it. A later error does,
+///   as in the C.
+/// - An error that a reconnect took on does not wait for a "stop": the
+///   reconnect's own code and a later success replace it, as in the C.
+/// - A stop that finishes on its own, of an output that waited to reconnect
+///   or had a delay to end, sets success for its "stop", and nothing replaces
+///   it until that "stop" takes it.
+/// - A start begins with no reason.
+#[derive(Default)]
+pub struct StopCode {
+    flags: Mutex<Flags>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Flags {
+    /// The field holds an error that waits for its "stop".
+    error: bool,
+    /// The field holds a stop's own success, until its "stop" takes it.
+    fixed: bool,
+}
+
+impl StopCode {
+    fn with_flags<R>(&self, f: impl FnOnce(&mut Flags) -> R) -> R {
+        let mut flags = self.flags.lock().unwrap_or_else(PoisonError::into_inner);
+        tsan::acquire(&self.flags);
+        let result = f(&mut flags);
+        tsan::release(&self.flags);
+        result
+    }
+
+    /// The output starts (`obs_output_actual_start()`): no reason yet.
+    pub fn start(&self, field: &mut impl StopCodeField) {
+        self.with_flags(|flags| {
+            *flags = Flags::default();
+            field.set(OBS_OUTPUT_SUCCESS);
+        });
+    }
+
+    /// The plugin stores `value` (`obs_output_signal_stop()`), or a
+    /// reconnect that gave up stores its "disconnected".
+    pub fn store(&self, field: &mut impl StopCodeField, value: i32) {
+        self.with_flags(|flags| {
+            if flags.fixed || (value == OBS_OUTPUT_SUCCESS && flags.error) {
+                return;
+            }
+            field.set(value);
+            flags.error = value != OBS_OUTPUT_SUCCESS;
+        });
+    }
+
+    /// A reconnect starts and stores `value` (`output_reconnect()`): the
+    /// error it took on goes to the reconnect, not to a "stop".
+    pub fn reconnect(&self, field: &mut impl StopCodeField, value: i32) {
+        self.with_flags(|flags| {
+            if flags.fixed {
+                return;
+            }
+            field.set(value);
+            flags.error = false;
+        });
+    }
+
+    /// A forced stop clears the code (`obs_output_force_stop()`).
+    pub fn clear(&self, field: &mut impl StopCodeField) {
+        self.store(field, OBS_OUTPUT_SUCCESS);
+    }
+
+    /// A stop that sends its own "stop" sets success for it.
+    pub fn succeed(&self, field: &mut impl StopCodeField) {
+        self.with_flags(|flags| {
+            *flags = Flags {
+                error: false,
+                fixed: true,
+            };
+            field.set(OBS_OUTPUT_SUCCESS);
+        });
+    }
+
+    /// The "stop" is built: its reason, and the field is reset to success,
+    /// as the C did after the "stop", in the same step.
+    pub fn take(&self, field: &mut impl StopCodeField) -> i32 {
+        self.with_flags(|flags| {
+            *flags = Flags::default();
+            let value = field.get();
+            field.set(OBS_OUTPUT_SUCCESS);
+            value
         })
     }
 }

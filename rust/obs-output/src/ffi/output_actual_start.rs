@@ -55,8 +55,13 @@ impl Output for Live {
         unsafe { super::output_threads::started(self.0) }
     }
     fn clear_stop_code(&mut self) {
-        // SAFETY: as in wait_stopping().
-        unsafe { obs_output_actual_start_entry_clear_stop_code(self.0) }
+        // SAFETY: as in wait_stopping(); the reason lives as long as the
+        // output (#7884).
+        match unsafe { crate::ffi::output_threads::stop_code(self.0) } {
+            Some((code, mut field)) => code.start(&mut field),
+            // SAFETY: as in wait_stopping().
+            None => unsafe { obs_output_actual_start_entry_clear_stop_code(self.0) },
+        }
     }
     fn has_last_error(&mut self) -> bool {
         // SAFETY: as in wait_stopping().

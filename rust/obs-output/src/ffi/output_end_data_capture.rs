@@ -135,8 +135,13 @@ impl<T: EndCaptureThreads> Output for Live<T> {
         unsafe { obs_output_end_data_capture_entry_signal_stop(self.output, &raw mut params) }
     }
     fn reset_stop_code(&mut self) {
-        // SAFETY: as in clear_starting().
-        unsafe { obs_output_end_data_capture_entry_reset_stop_code(self.output) }
+        // SAFETY: as in clear_starting(). The "stop" took its reason and reset
+        // the field with the parameters (#7884): a reset here would drop an
+        // error stored since.
+        if unsafe { output_threads::stop_code(self.output) }.is_none() {
+            // SAFETY: as in clear_starting().
+            unsafe { obs_output_end_data_capture_entry_reset_stop_code(self.output) }
+        }
     }
     fn signal_stopping(&mut self) {
         // SAFETY: as in clear_starting(); the event is the output's own.

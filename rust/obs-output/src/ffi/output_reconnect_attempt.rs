@@ -78,8 +78,22 @@ impl<S: FnMut() -> bool> ReconnectAttemptFields for Live<S> {
         unsafe { obs_output_reconnect_attempt_set_retry_cur_msec(self.0, msec) }
     }
     fn set_stop_code(&mut self, code: i32) {
-        // SAFETY: see the impl.
-        unsafe { obs_output_reconnect_attempt_set_stop_code(self.0, code) }
+        // SAFETY: see the impl; the reason lives as long as the output
+        // (#7884).
+        match unsafe { crate::ffi::output_threads::stop_code(self.0.cast()) } {
+            Some((reason, mut field)) => reason.store(&mut field, code),
+            // SAFETY: see the impl.
+            None => unsafe { obs_output_reconnect_attempt_set_stop_code(self.0, code) },
+        }
+    }
+    fn set_reconnect_stop_code(&mut self, code: i32) {
+        // SAFETY: see the impl; the reason lives as long as the output
+        // (#7884).
+        match unsafe { crate::ffi::output_threads::stop_code(self.0.cast()) } {
+            Some((reason, mut field)) => reason.reconnect(&mut field, code),
+            // SAFETY: see the impl.
+            None => unsafe { obs_output_reconnect_attempt_set_stop_code(self.0, code) },
+        }
     }
     fn delay_active(&mut self) -> bool {
         // SAFETY: see the impl.

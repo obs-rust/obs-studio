@@ -7,11 +7,12 @@
 //! stop, by the reaper or by the destroy, once; the destroy waits for all.
 //! The mirror records what the C fields would hold.
 use obs_output::output_threads::{
-    Answers, HandOver, Mirror, Reconnect, Reconnects, StopWord, Users, inside_any,
+    Answers, HandOver, Mirror, Reconnect, Reconnects, StopCode, StopCodeField, StopWord, Users,
+    inside_any,
 };
 use obs_output::output_threads::{STOP_FORCED_PENDING, STOP_RUNNING};
 use obs_util::platform::CLongAtomic;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle, ThreadId};
@@ -816,5 +817,147 @@ fn a_racing_idle_stop_and_reconnect_never_both_miss() {
         let result = reconnect.join().unwrap();
         assert!(taken, "{result:?}");
         assert_eq!(result == Reconnect::Begun, reconnecting.load(SeqCst));
+    }
+}
+
+// The reason a "stop" carries (#7884).
+
+const SUCCESS: i32 = 0;
+const ERROR: i32 = -4;
+const DISCONNECTED: i32 = -5;
+const NO_SPACE: i32 = -7;
+
+/// `output->stop_code`, shared by the threads of a test.
+#[derive(Default)]
+struct Field(AtomicI32);
+
+impl StopCodeField for &Field {
+    fn get(&mut self) -> i32 {
+        self.0.load(SeqCst)
+    }
+    fn set(&mut self, value: i32) {
+        self.0.store(value, SeqCst);
+    }
+}
+
+#[test]
+fn a_stop_takes_the_last_stored_reason_once() {
+    let code = StopCode::default();
+    let mut field = &Field::default();
+    assert_eq!(code.take(&mut field), SUCCESS);
+    code.store(&mut field, NO_SPACE);
+    assert_eq!(field.0.load(SeqCst), NO_SPACE);
+    assert_eq!(code.take(&mut field), NO_SPACE);
+    // taken, and the field reset: the next "stop" has none
+    assert_eq!(field.0.load(SeqCst), SUCCESS);
+    assert_eq!(code.take(&mut field), SUCCESS);
+    // a later error replaces an earlier one, as in the C
+    code.store(&mut field, DISCONNECTED);
+    code.store(&mut field, ERROR);
+    assert_eq!(code.take(&mut field), ERROR);
+}
+
+#[test]
+fn a_waiting_error_outlives_a_forced_stop_and_a_success_answer() {
+    let code = StopCode::default();
+    let mut field = &Field::default();
+    code.store(&mut field, ERROR);
+    code.clear(&mut field);
+    code.store(&mut field, SUCCESS);
+    assert_eq!(code.take(&mut field), ERROR);
+}
+
+#[test]
+fn an_error_after_a_forced_stop_is_the_reason() {
+    let code = StopCode::default();
+    let mut field = &Field::default();
+    code.clear(&mut field);
+    code.store(&mut field, ERROR);
+    assert_eq!(code.take(&mut field), ERROR);
+}
+
+/// The plugin's "disconnected" went to a reconnect: the user's stop that the
+/// plugin answers with success says success, as in the C.
+#[test]
+fn an_error_a_reconnect_took_on_does_not_wait_for_a_stop() {
+    let code = StopCode::default();
+    let mut field = &Field::default();
+    code.store(&mut field, DISCONNECTED);
+    code.reconnect(&mut field, DISCONNECTED);
+    assert_eq!(field.0.load(SeqCst), DISCONNECTED);
+    code.store(&mut field, SUCCESS);
+    assert_eq!(code.take(&mut field), SUCCESS);
+    // a forced stop clears it the same way
+    code.store(&mut field, DISCONNECTED);
+    code.reconnect(&mut field, DISCONNECTED);
+    code.clear(&mut field);
+    assert_eq!(code.take(&mut field), SUCCESS);
+}
+
+#[test]
+fn a_stop_s_own_success_outlives_a_reconnect_attempt() {
+    let code = StopCode::default();
+    let mut field = &Field::default();
+    code.store(&mut field, DISCONNECTED);
+    code.succeed(&mut field);
+    // the reconnect thread's next attempt, between the store and the read
+    code.reconnect(&mut field, DISCONNECTED);
+    code.store(&mut field, DISCONNECTED);
+    code.store(&mut field, ERROR);
+    code.clear(&mut field);
+    assert_eq!(field.0.load(SeqCst), SUCCESS);
+    assert_eq!(code.take(&mut field), SUCCESS);
+    // taken: the next stop's reason is stored again
+    code.store(&mut field, DISCONNECTED);
+    assert_eq!(code.take(&mut field), DISCONNECTED);
+}
+
+/// A second error stored right after a "stop" took the first is the next
+/// "stop"'s reason: nothing resets the field after the take.
+#[test]
+fn an_error_right_after_a_take_is_the_next_reason() {
+    let code = StopCode::default();
+    let mut field = &Field::default();
+    code.store(&mut field, ERROR);
+    assert_eq!(code.take(&mut field), ERROR);
+    code.store(&mut field, NO_SPACE);
+    code.clear(&mut field);
+    assert_eq!(code.take(&mut field), NO_SPACE);
+}
+
+#[test]
+fn a_start_leaves_no_reason() {
+    let code = StopCode::default();
+    let mut field = &Field::default();
+    code.store(&mut field, ERROR);
+    code.start(&mut field);
+    assert_eq!(field.0.load(SeqCst), SUCCESS);
+    assert_eq!(code.take(&mut field), SUCCESS);
+    code.succeed(&mut field);
+    code.start(&mut field);
+    code.store(&mut field, NO_SPACE);
+    assert_eq!(code.take(&mut field), NO_SPACE);
+}
+
+/// A stop's success and a reconnect attempt's "disconnected" on two threads:
+/// whatever the order, the "stop" read after the success carries it.
+#[test]
+fn a_racing_reconnect_attempt_never_replaces_a_stop_s_success() {
+    for _ in 0..200 {
+        let code = Arc::new(StopCode::default());
+        let field = Arc::new(Field::default());
+        code.store(&mut &*field, DISCONNECTED);
+        let attempt = {
+            let code = Arc::clone(&code);
+            let field = Arc::clone(&field);
+            thread::spawn(move || {
+                for _ in 0..50 {
+                    code.reconnect(&mut &*field, DISCONNECTED);
+                }
+            })
+        };
+        code.succeed(&mut &*field);
+        assert_eq!(code.take(&mut &*field), SUCCESS);
+        attempt.join().unwrap();
     }
 }

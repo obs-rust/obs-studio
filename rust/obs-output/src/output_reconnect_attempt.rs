@@ -67,6 +67,11 @@ pub trait ReconnectAttemptFields {
     fn set_retry_cur_msec(&mut self, msec: u32);
     /// `output->stop_code = code`.
     fn set_stop_code(&mut self, code: i32);
+    /// `output->stop_code = code` as a reconnect starts: the code the plugin
+    /// stored went to the reconnect, not to a "stop" (#7884).
+    fn set_reconnect_stop_code(&mut self, code: i32) {
+        self.set_stop_code(code);
+    }
     /// `delay_active(output)`.
     fn delay_active(&mut self) -> bool;
     /// `os_atomic_set_bool(&output->delay_active, false)`.
@@ -131,7 +136,7 @@ pub fn output_reconnect<F: ReconnectAttemptFields + ?Sized>(
     // `give_up()` stopped at `retry_max`, so `retries` is below `i32::MAX`.
     output.set_retries(retries.wrapping_add(1));
 
-    output.set_stop_code(OBS_OUTPUT_DISCONNECTED);
+    output.set_reconnect_stop_code(OBS_OUTPUT_DISCONNECTED);
     // Read before the thread exists: its next attempt can grow the delay
     // before the line and the signal go out (#7014).
     let msec = output.retry_cur_msec();
