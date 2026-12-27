@@ -1993,6 +1993,55 @@ static bool settings_combo_has_encoder(const char *id, void *param)
 	return static_cast<QComboBox *>(param)->findData(QT_UTF8(id)) != -1;
 }
 
+struct SettingsRecordingAudio {
+	QComboBox *combo;
+	QString format;
+	QString streamEncoder;
+};
+
+static bool settings_recording_audio_has_encoder(const char *id, void *param)
+{
+	auto *recording = static_cast<SettingsRecordingAudio *>(param);
+	if (!settings_combo_has_encoder(id, recording->combo)) {
+		return false;
+	}
+	const string encoder = strcmp(id, "none") == 0 ? recording->streamEncoder.toStdString() : id;
+	if (encoder.empty()) {
+		return false;
+	}
+	const char *codec = obs_get_encoder_codec(encoder.c_str());
+	if (!codec) {
+		return false;
+	}
+	return ContainerSupportsCodec(recording->format.toStdString(), codec) ||
+	       (!IsBuiltinCodec(codec) &&
+		FFCodecAndFormatCompatible(codec, GetFormatExt(QT_TO_UTF8(recording->format)).c_str()));
+}
+
+/* Preserve all offered IDs; compensate only for a missing one,
+ * without modifying the profile until the user saves. */
+static bool settings_select_adv_audio_encoder(QComboBox *combo, const char *type,
+					      SettingsRecordingAudio *recording = nullptr)
+{
+	// Preserve explicit selections, including "none". Existing format
+	// validation handles an offered but incompatible choice.
+	if (type && SetComboByValue(combo, type)) {
+		return false;
+	}
+	const char *selected = recording
+				       ? adv_audio_encoder_select(type, settings_recording_audio_has_encoder, recording)
+				       : adv_audio_encoder_select(type, settings_combo_has_encoder, combo);
+	if (!selected) {
+		combo->setCurrentIndex(-1);
+		return false;
+	}
+	SetComboByValue(combo, selected);
+	combo->setProperty("changed", QVariant(true));
+	blog(LOG_WARNING, "Settings: audio encoder '%s' is not available, showing '%s' instead", type ? type : "",
+	     selected);
+	return true;
+}
+
 /* Selects the profile's encoder `type` in an Advanced output encoder list.
  * A profile can name an encoder the list does not offer (made on another
  * machine, or its plugin is gone; obsproject/obs-studio#3531). The list then
@@ -2311,15 +2360,17 @@ void OBSBasicSettings::LoadOutputSettings()
 	LoadAdvOutputStreamingEncoderProperties();
 
 	const char *type = config_get_string(main->Config(), "AdvOut", "AudioEncoder");
-	if (!SetComboByValue(ui->advOutAEncoder, type)) {
-		ui->advOutAEncoder->setCurrentIndex(-1);
-	}
+	bool audioFallback = settings_select_adv_audio_encoder(ui->advOutAEncoder, type);
 
 	LoadAdvOutputRecordingSettings();
 	LoadAdvOutputRecordingEncoderProperties();
 	type = config_get_string(main->Config(), "AdvOut", "RecAudioEncoder");
-	if (!SetComboByValue(ui->advOutRecAEncoder, type)) {
-		ui->advOutRecAEncoder->setCurrentIndex(-1);
+	SettingsRecordingAudio recording{ui->advOutRecAEncoder, ui->advOutRecFormat->currentData().toString(),
+					 ui->advOutAEncoder->currentData().toString()};
+	audioFallback |= settings_select_adv_audio_encoder(ui->advOutRecAEncoder, type, &recording);
+	if (audioFallback && modeIdx == 1 && !obs_video_active()) {
+		outputsChanged = true;
+		EnableApplyButton(true);
 	}
 	LoadAdvOutputFFmpegSettings();
 	LoadAdvOutputAudioSettings();

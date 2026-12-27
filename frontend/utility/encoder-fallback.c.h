@@ -35,3 +35,12 @@ const char *encoder_list_select(const char *configured, const char *const *fallb
 	}
 	return NULL;
 }
+
+const char *adv_audio_encoder_select(const char *configured, encoder_list_has_fn has, void *param)
+{
+	const char *fallbacks[] = {"ffmpeg_aac", "CoreAudio_AAC", "libfdk_aac", "ffmpeg_opus", "none", NULL};
+	const char *opus_fallbacks[] = {"ffmpeg_opus", "ffmpeg_aac", "CoreAudio_AAC", "libfdk_aac", "none", NULL};
+	return encoder_list_select(configured,
+				   configured && strcmp(configured, "ffmpeg_opus") == 0 ? opus_fallbacks : fallbacks,
+				   has, param);
+}
