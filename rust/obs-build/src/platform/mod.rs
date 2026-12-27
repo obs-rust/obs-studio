@@ -607,11 +607,25 @@ pub fn configure_outputs(
             "native outputs graph for {target} is not implemented yet"
         ));
     }
-    library
-        .include_dirs
-        .push(root.join("shared/happy-eyeballs/hosts/posix"));
+    for directory in LINUX_OUTPUTS_INCLUDE_DIRS {
+        library.include_dirs.push(root.join(directory));
+    }
+    for group in LINUX_OUTPUTS_GROUPS {
+        library.sources.push(root.join(format!(
+            "plugins/obs-outputs/build/obs-outputs.{group}+.h.c"
+        )));
+    }
     Ok(())
 }
+
+/// The obs-outputs unity groups that `plugins/obs-outputs/CMakeLists.txt`
+/// adds on Linux only (behind a platform condition); the native graph must
+/// compile the same set.
+pub const LINUX_OUTPUTS_GROUPS: &[&str] = &[];
+
+/// The host include directories `plugins/obs-outputs/CMakeLists.txt` picks
+/// for a non-Windows platform.
+pub const LINUX_OUTPUTS_INCLUDE_DIRS: &[&str] = &["shared/happy-eyeballs/hosts/posix"];
 
 /// The obs-ffmpeg unity groups that `plugins/obs-ffmpeg/CMakeLists.txt` adds
 /// only on Linux; the headless native graph must compile the same set.
@@ -623,6 +637,10 @@ pub const LINUX_FFMPEG_GROUPS: &[&str] = &[
     "vaapi-probe-policy",
     "vaapi-tex-cache",
 ];
+
+/// The host include directories `plugins/obs-ffmpeg/CMakeLists.txt` picks
+/// for a non-Windows platform.
+pub const LINUX_FFMPEG_INCLUDE_DIRS: &[&str] = &[];
 
 pub fn configure_ffmpeg(
     target: &str,
@@ -638,6 +656,9 @@ pub fn configure_ffmpeg(
         library
             .sources
             .push(root.join(format!("plugins/obs-ffmpeg/build/obs-ffmpeg.{group}+.h.c")));
+    }
+    for directory in LINUX_FFMPEG_INCLUDE_DIRS {
+        library.include_dirs.push(root.join(directory));
     }
     for package in ["libva", "libva-drm", "libpci", "libdrm"] {
         crate::libobs::add_package(library, target, package)?;
@@ -1121,6 +1142,56 @@ pub fn configure_scripting(target: &str, library: &mut crate::SharedLibrary) -> 
     configure_cpp_module(target, library)?;
     library.file_name = None;
     library.c_compile_options.push("-Wno-cast-qual".into());
+    Ok(())
+}
+
+/// The Lua unity groups that `shared/obs-scripting/cmake/lua.cmake` adds on
+/// Linux only, and the definitions it gives them.
+pub const LINUX_SCRIPTING_LUA_GROUPS: &[&str] = &[];
+pub const LINUX_SCRIPTING_LUA_DEFINITIONS: &[(&str, &str)] = &[];
+
+/// The Python unity groups, definitions and host include directories that
+/// `shared/obs-scripting/cmake/python.cmake` selects on Linux only.
+pub const LINUX_SCRIPTING_PYTHON_GROUPS: &[&str] = &[];
+pub const LINUX_SCRIPTING_PYTHON_DEFINITIONS: &[(&str, &str)] = &[];
+pub const LINUX_SCRIPTING_PYTHON_INCLUDE_DIRS: &[&str] = &[];
+
+/// Adds the Linux host parts of one scripting language (`lua` or `python`).
+pub fn configure_scripting_language(
+    target: &str,
+    root: &Path,
+    language: &str,
+    library: &mut crate::SharedLibrary,
+) -> Result<(), String> {
+    if !target.contains("linux") {
+        return Err("scripting native graph is currently Linux-only".into());
+    }
+    let (groups, definitions, include_dirs) = match language {
+        "lua" => (
+            LINUX_SCRIPTING_LUA_GROUPS,
+            LINUX_SCRIPTING_LUA_DEFINITIONS,
+            &[][..],
+        ),
+        "python" => (
+            LINUX_SCRIPTING_PYTHON_GROUPS,
+            LINUX_SCRIPTING_PYTHON_DEFINITIONS,
+            LINUX_SCRIPTING_PYTHON_INCLUDE_DIRS,
+        ),
+        _ => return Err(format!("unknown scripting language {language}")),
+    };
+    for group in groups {
+        library.sources.push(root.join(format!(
+            "shared/obs-scripting/build/obs-scripting.{group}+.h.c"
+        )));
+    }
+    for (name, value) in definitions {
+        library
+            .definitions
+            .push(((*name).into(), Some((*value).into())));
+    }
+    for directory in include_dirs {
+        library.include_dirs.push(root.join(directory));
+    }
     Ok(())
 }
 

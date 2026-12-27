@@ -1,5 +1,8 @@
 //! Native OBS module builds using the same engine as bundled libobs.
-pub use crate::platform::LINUX_FFMPEG_GROUPS;
+pub use crate::platform::{
+    LINUX_FFMPEG_GROUPS, LINUX_FFMPEG_INCLUDE_DIRS, LINUX_OUTPUTS_GROUPS,
+    LINUX_OUTPUTS_INCLUDE_DIRS,
+};
 use crate::{NativeBuild, SharedLibrary, deps::shared_archive, libobs::add_package};
 use std::path::{Path, PathBuf};
 mod browser;
@@ -549,6 +552,10 @@ pub fn outputs_mux_c_reference(
     build.static_library(&library)
 }
 
+/// The obs-outputs unity groups that `plugins/obs-outputs/CMakeLists.txt`
+/// adds on every platform, besides `core` (see `module`).
+pub const OUTPUTS_GROUPS: &[&str] = &["av1", "mp4-mux", "rtmp", "net-if"];
+
 /// `rust_archive` is `obs-outputs-plugin`'s staticlib, the hybrid packet
 /// writers and happy-eyeballs. `None` links their C references in its place.
 pub fn build_outputs(
@@ -560,7 +567,7 @@ pub fn build_outputs(
 ) -> Result<Module, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let mut library = module(build, &root, core, "obs-outputs")?;
-    for group in ["av1", "mp4-mux", "rtmp", "net-if"] {
+    for group in OUTPUTS_GROUPS {
         library.sources.push(root.join(format!(
             "plugins/obs-outputs/build/obs-outputs.{group}+.h.c"
         )));
