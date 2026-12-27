@@ -47,6 +47,10 @@ unsafe extern "C" {
     pub fn oracle_coreaudio_out_buffer_count() -> c_int;
     /// Whether the monitor's `resampler` is set.
     pub fn oracle_coreaudio_out_resampler() -> c_int;
+    /// The `to.speakers` configured on the monitor's active resampler (or 0).
+    pub fn oracle_coreaudio_out_resampler_to_speakers() -> i32;
+    /// The `from.speakers` configured on the monitor's active resampler (or 0).
+    pub fn oracle_coreaudio_out_resampler_from_speakers() -> i32;
     /// The free-buffer deque's size in bytes.
     pub fn oracle_coreaudio_out_empty_buffers() -> usize;
     /// The queued-audio deque's size in bytes.
@@ -100,3 +104,8 @@ pub const QUEUE_PLAYBACK_AND_BUFFERS: i32 = 16;
 // pacing's answers true (coreaudio_pacing::recover_failed_enqueue), so the
 // failed enqueue's buffer and the fill loop after it differ by design.
 pub const QUEUE_ENQUEUE_FAILS: i32 = 17;
+
+// HAL device channel-layout mapping & AudioQueue fallback scenarios (#8114).
+pub const HAL_MONO_FROM_STEREO_MIX: i32 = 18;
+pub const HAL_UNSUPPORTED_7CH_FALLS_BACK: i32 = 19;
+pub const HAL_MONO_IO_PROC_FAILS_FALLBACK: i32 = 20;

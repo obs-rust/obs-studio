@@ -169,6 +169,9 @@ enum oracle_coreaudio_out_scenario {
 	ORACLE_COREAUDIO_OUT_HAL_PAUSE = 15,
 	ORACLE_COREAUDIO_OUT_QUEUE_PLAYBACK_AND_BUFFERS = 16,
 	ORACLE_COREAUDIO_OUT_QUEUE_ENQUEUE_FAILS = 17,
+	ORACLE_COREAUDIO_OUT_HAL_MONO_FROM_STEREO_MIX = 18,
+	ORACLE_COREAUDIO_OUT_HAL_UNSUPPORTED_7CH_FALLS_BACK = 19,
+	ORACLE_COREAUDIO_OUT_HAL_MONO_IO_PROC_FAILS_FALLBACK = 20,
 };
 
 void oracle_coreaudio_out_run(int scenario);
@@ -189,6 +192,8 @@ int oracle_coreaudio_out_io_proc(void);
 int oracle_coreaudio_out_queue(void);
 int oracle_coreaudio_out_buffer_count(void);
 int oracle_coreaudio_out_resampler(void);
+int32_t oracle_coreaudio_out_resampler_to_speakers(void);
+int32_t oracle_coreaudio_out_resampler_from_speakers(void);
 size_t oracle_coreaudio_out_empty_buffers(void);
 size_t oracle_coreaudio_out_new_data(void);
 size_t oracle_coreaudio_out_buffer_size(void);
