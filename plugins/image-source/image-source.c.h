@@ -31,6 +31,14 @@ struct image_source {
 	bool decoding;
 
 	gs_image_file_ex_t image;
+
+	/* What the size and color space callbacks report, on any thread. They
+	 * do not read image: another thread may be decoding or freeing it
+	 * (#7957). The size is 0 until the picture is decoded, the color space
+	 * sRGB until it has a texture. */
+	volatile long cx;
+	volatile long cy;
+	volatile long space;
 };
 
 static const char *image_source_get_name(void *unused)
@@ -49,6 +57,8 @@ void image_source_preload_image(void *data)
 	image_file_version_get(context->file, &context->file_version);
 	gs_image_file_ex_init(&context->image, context->file,
 			      context->linear_alpha ? GS_IMAGE_ALPHA_PREMULTIPLY_SRGB : GS_IMAGE_ALPHA_PREMULTIPLY);
+	os_atomic_set_long(&context->cx, (long)context->image.cx);
+	os_atomic_set_long(&context->cy, (long)context->image.cy);
 	os_atomic_set_bool(&context->file_decoded, true);
 }
 
@@ -66,6 +76,8 @@ static void image_source_load_texture(void *data)
 
 	if (!context->image.loaded)
 		warn("failed to load texture '%s'", context->file);
+	if (context->image.texture)
+		os_atomic_set_long(&context->space, (long)context->image.space);
 
 	context->update_time_elapsed = 0;
 	os_atomic_set_bool(&context->texture_loaded, true);
@@ -121,6 +133,9 @@ static void image_source_unload(void *data)
 	image_source_join_decode(context);
 	os_atomic_set_bool(&context->file_decoded, false);
 	os_atomic_set_bool(&context->texture_loaded, false);
+	os_atomic_set_long(&context->cx, 0);
+	os_atomic_set_long(&context->cy, 0);
+	os_atomic_set_long(&context->space, GS_CS_SRGB);
 
 	obs_enter_graphics();
 	gs_image_file_ex_free(&context->image);
@@ -260,17 +275,16 @@ static void image_source_destroy(void *data)
 	bfree(context);
 }
 
-/* 0 until the picture is decoded: the decode thread is still writing it. */
 static uint32_t image_source_getwidth(void *data)
 {
 	struct image_source *context = data;
-	return os_atomic_load_bool(&context->file_decoded) ? context->image.cx : 0;
+	return (uint32_t)os_atomic_load_long(&context->cx);
 }
 
 static uint32_t image_source_getheight(void *data)
 {
 	struct image_source *context = data;
-	return os_atomic_load_bool(&context->file_decoded) ? context->image.cy : 0;
+	return (uint32_t)os_atomic_load_long(&context->cy);
 }
 
 static void image_source_render(void *data, gs_effect_t *effect)
@@ -420,8 +434,7 @@ static enum gs_color_space image_source_get_color_space(void *data, size_t count
 	UNUSED_PARAMETER(preferred_spaces);
 
 	struct image_source *const s = data;
-	gs_image_file_ex_t *const image = &s->image;
-	return image->texture ? image->space : GS_CS_SRGB;
+	return (enum gs_color_space)os_atomic_load_long(&s->space);
 }
 
 static struct obs_source_info image_source_info = {
