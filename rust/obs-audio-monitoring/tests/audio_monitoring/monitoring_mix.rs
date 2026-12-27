@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
+use obs_audio_monitoring::contiguous_ring::ContiguousSpscFifo;
 use obs_audio_monitoring::monitoring_mix::{
     ClockSourceMode, HardwareClockCoordinator, MonitoringMixEngine, MonitoringMixSource,
     SourceAudioTiming, is_valid_mix_period,
@@ -310,4 +311,80 @@ fn monitoring_mix_video_delay_backpressure_preserves_lr_lockstep() {
         total_mixed += n;
     }
     assert!(total_mixed > 0);
+}
+
+#[test]
+fn monitoring_mix_asymmetric_fifo_free_space_writes_equal_frames() {
+    // Bip-buffer of min_frames=64 rounds capacity to 128 -> usable capacity 127.
+    let fifo_l = ContiguousSpscFifo::new_bip_buffer(64).expect("valid fifo");
+    let fifo_r = ContiguousSpscFifo::new_bip_buffer(64).expect("valid fifo");
+    let cap = fifo_r.capacity();
+    let prefill = cap - 24;
+    let prefill_samples = vec![0.1f32; prefill];
+    assert_eq!(fifo_r.write(&prefill_samples), prefill);
+    assert_eq!(fifo_l.writable_frames(), cap);
+    assert_eq!(fifo_r.writable_frames(), 24);
+
+    let source =
+        MonitoringMixSource::from_fifos(48_000, vec![fifo_l, fifo_r], false).expect("valid source");
+    let l = [0.5f32; 48];
+    let r = [-0.5f32; 48];
+    source.push_audio(&[&l[..], &r[..]], SourceAudioTiming::default());
+
+    // Both channels must advance by exactly 24 frames (min writable across channels).
+    assert_eq!(source.channel_readable_frames(0), 24);
+    assert_eq!(source.channel_readable_frames(1), prefill + 24);
+}
+
+#[test]
+fn monitoring_mix_asymmetric_fifo_video_delay_writes_equal_frames() {
+    let fifo_l = ContiguousSpscFifo::new_bip_buffer(64).expect("valid fifo");
+    let fifo_r = ContiguousSpscFifo::new_bip_buffer(64).expect("valid fifo");
+    let cap = fifo_r.capacity();
+    let prefill = cap - 24;
+    let prefill_samples = vec![0.1f32; prefill];
+    assert_eq!(fifo_r.write(&prefill_samples), prefill);
+
+    let source =
+        MonitoringMixSource::from_fifos(48_000, vec![fifo_l, fifo_r], true).expect("valid source");
+    let l = [0.5f32; 48];
+    let r = [-0.5f32; 48];
+    let ts = 1_000_000_000u64;
+    source.push_audio(
+        &[&l[..], &r[..]],
+        SourceAudioTiming {
+            timestamp: ts,
+            now_ns: ts,
+            last_frame_ts: ts,
+            sync_offset: 0,
+            decouple_audio: false,
+        },
+    );
+
+    // `write_flat_packet_to_fifos` must also bound by min writable across channels.
+    assert_eq!(source.channel_readable_frames(0), 24);
+    assert_eq!(source.channel_readable_frames(1), prefill + 24);
+}
+
+#[test]
+fn monitoring_mix_asymmetric_fifo_readable_bounds_mix_into_by_min_channel() {
+    let fifo_l = ContiguousSpscFifo::new_bip_buffer(64).expect("valid fifo");
+    let fifo_r = ContiguousSpscFifo::new_bip_buffer(64).expect("valid fifo");
+    let l_data: Vec<f32> = (0..40).map(|i| (i as f32 + 1.0) * 0.01).collect();
+    let r_data: Vec<f32> = (0..16).map(|i| -(i as f32 + 1.0) * 0.01).collect();
+    assert_eq!(fifo_l.write(&l_data), 40);
+    assert_eq!(fifo_r.write(&r_data), 16);
+
+    let source =
+        MonitoringMixSource::from_fifos(48_000, vec![fifo_l, fifo_r], false).expect("valid source");
+    let mut out_l = [0.0f32; 32];
+    let mut out_r = [0.0f32; 32];
+    let mixed = source.mix_into(32, 1.0, &mut [&mut out_l[..], &mut out_r[..]]);
+    assert_eq!(mixed, 16);
+    for i in 0..16 {
+        assert!((out_l[i] - l_data[i]).abs() < 1e-6);
+        assert!((out_r[i] - r_data[i]).abs() < 1e-6);
+    }
+    assert_eq!(source.channel_readable_frames(0), 24);
+    assert_eq!(source.channel_readable_frames(1), 0);
 }

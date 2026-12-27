@@ -691,8 +691,13 @@ not get a line.
   hardware quantum, exposes `clock_mode` (`hardware_pull` vs `timer`) in
   `get_monitoring_mix_info` and `AudioBackendInfo`, and upgrades macOS CoreAudio
   HAL monitoring rings to OS mirrored virtual memory (`ContiguousSpscFifo`).
-  *Windows, Linux, macOS*, 2026-12-10. Issue
-  [#6434](https://github.com/obs-rust/obs-studio/issues/6434), PR
+  Per-channel monitoring-mix FIFO writes and reads are bounded by the minimum
+  available frames across all channels so stereo L/R rings stay in lockstep,
+  shared `mix_buffer` writes/dispatch are serialized with a non-blocking atomic
+  guard, and source volume updates are read atomically without racing RT pulls.
+  *Windows, Linux, macOS*, 2026-12-10. Issues
+  [#6434](https://github.com/obs-rust/obs-studio/issues/6434),
+  [#8115](https://github.com/obs-rust/obs-studio/issues/8115), PR
   [#6458](https://github.com/obs-rust/obs-studio/pull/6458).
 
 - **Virtual Camera & Virtual Microphone hardening, per-stage latency telemetry, and low-latency sync hold.**
