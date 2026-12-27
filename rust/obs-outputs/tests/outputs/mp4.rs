@@ -415,6 +415,40 @@ fn movie_structure() {
     }
 }
 
+/// The version 1 `mdhd` box keeps all 64 duration bits (#7875).
+#[test]
+fn mdhd_duration_is_not_truncated() {
+    fn mdhd(moov: &[u8]) -> (u8, &[u8]) {
+        let contents = find(moov, &[(b"trak", 0), (b"mdia", 0), (b"mdhd", 0)]);
+        (contents[0], &contents[4..])
+    }
+
+    let moov = Description::new([audio(AAC, 2)]).moov(false);
+    let (version, body) = mdhd(&moov);
+    assert_eq!(version, 0);
+    assert_eq!(u32::from_be_bytes(body[12..16].try_into().unwrap()), 3000);
+
+    let long = (1_u64 << 32) + 5;
+    let moov = Description::new([Item {
+        duration: long,
+        ..audio(AAC, 2)
+    }])
+    .moov(false);
+    let (version, body) = mdhd(&moov);
+    assert_eq!(version, 1);
+    assert_eq!(
+        u64::from_be_bytes(body[20..28].try_into().unwrap()),
+        4_294_967_301
+    );
+
+    let mut by_creation = Description::new([audio(AAC, 2)]);
+    by_creation.creation_time = 1 << 32;
+    let moov = by_creation.moov(false);
+    let (version, body) = mdhd(&moov);
+    assert_eq!(version, 1);
+    assert_eq!(u64::from_be_bytes(body[20..28].try_into().unwrap()), 3000);
+}
+
 /// The tables of `item()`: three frames of a second, two of them in the first
 /// chunk.
 #[test]
