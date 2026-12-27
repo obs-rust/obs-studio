@@ -1,4 +1,9 @@
 //! Native scripting library and generated language bindings.
+pub use crate::platform::{
+    LINUX_SCRIPTING_LUA_DEFINITIONS, LINUX_SCRIPTING_LUA_GROUPS,
+    LINUX_SCRIPTING_PYTHON_DEFINITIONS, LINUX_SCRIPTING_PYTHON_GROUPS,
+    LINUX_SCRIPTING_PYTHON_INCLUDE_DIRS,
+};
 use crate::{NativeBuild, SharedLibrary, libobs::add_package};
 use std::path::{Path, PathBuf};
 
@@ -101,6 +106,7 @@ pub fn build(
         library
             .sources
             .push(directory.join("build/obs-scripting.lua+.h.c"));
+        crate::platform::configure_scripting_language(&build.target, &root, "lua", &mut library)?;
         runtime(&swig, "lua", &generated.join("swig/swigluarun.h"))?;
         if frontend.is_some() {
             library
@@ -128,6 +134,12 @@ pub fn build(
         library
             .sources
             .push(directory.join("build/obs-scripting.python+.h.c"));
+        crate::platform::configure_scripting_language(
+            &build.target,
+            &root,
+            "python",
+            &mut library,
+        )?;
         runtime(&swig, "python", &generated.join("swig/swigpyrun.h"))?;
         if frontend.is_some() {
             library

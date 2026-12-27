@@ -5202,6 +5202,284 @@ mod mcp_runtime;
 #[path = "native/core_module_manifest.rs"]
 pub(crate) mod core_module_manifest;
 
+/// The native graph compiles every obs-outputs unity group and host include
+/// directory that CMake selects on Linux. #2076 and later host splits added
+/// `net-if-host-posix`, `rtmp-host-posix`, `host-posix` and `hosts/posix`
+/// only to CMake, so `ci/native_build.py build` stopped at `net-if-os.h`
+/// (#7974).
+#[test]
+fn native_outputs_graph_matches_cmake_linux_groups() {
+    let cmake = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/obs-outputs/CMakeLists.txt"),
+    )
+    .unwrap();
+    // The sources of `target_sources()` calls on `obs-outputs` itself, not
+    // on its C reference libraries.
+    let plugin_sources: Vec<&str> = cmake
+        .split("target_sources(")
+        .skip(1)
+        .filter_map(|call| {
+            let call = call.split_once(')').map_or(call, |(call, _)| call);
+            let call = call.trim_start().strip_prefix("obs-outputs")?;
+            call.starts_with(char::is_whitespace).then_some(call)
+        })
+        .flat_map(str::split_whitespace)
+        .collect();
+    let windows = "$<$<PLATFORM_ID:Windows>:";
+    let not_windows = "$<$<NOT:$<PLATFORM_ID:Windows>>:";
+    let mut cmake_linux: Vec<&str> = plugin_sources
+        .into_iter()
+        .filter_map(|source| {
+            if source.starts_with(windows) {
+                return None;
+            }
+            let source = source
+                .strip_prefix(not_windows)
+                .and_then(|source| source.strip_suffix('>'))
+                .unwrap_or(source);
+            source
+                .strip_prefix("build/obs-outputs.")?
+                .strip_suffix("+.h.c")
+        })
+        // `core` comes from `module`; `windows` and `hevc` sit behind
+        // `if(OS_WINDOWS)` and `if(ENABLE_HEVC)`.
+        .filter(|group| !matches!(*group, "core" | "windows" | "hevc"))
+        .collect();
+    cmake_linux.sort_unstable();
+    let mut native: Vec<&str> = obs_build::plugins::OUTPUTS_GROUPS
+        .iter()
+        .chain(obs_build::plugins::LINUX_OUTPUTS_GROUPS)
+        .copied()
+        .collect();
+    native.sort_unstable();
+    assert!(
+        cmake_linux.contains(&"rtmp"),
+        "parser found {cmake_linux:?}"
+    );
+    assert_eq!(native, cmake_linux);
+
+    let cmake_includes = cmake_posix_host_includes(&cmake, "plugins/obs-outputs");
+    assert!(
+        cmake_includes.contains(&"shared/happy-eyeballs/hosts/posix".to_string()),
+        "parser found {cmake_includes:?}"
+    );
+    assert_eq!(
+        sorted(obs_build::plugins::LINUX_OUTPUTS_INCLUDE_DIRS),
+        cmake_includes
+    );
+}
+
+/// The Cargo application compiles every frontend source set that the CMake
+/// Linux build adds with the Rust frontend (`obs_frontend-static`) linked.
+/// The camera-busy, dock-layout, fallback-warning and Linux update sets
+/// were added only to CMake, so the last link of `ci/native_build.py build`
+/// failed with undefined `CameraBusy`, `DockLayout`, `FallbackWarning` and
+/// `LinuxUpdateThread` (#7974).
+#[test]
+fn native_frontend_graph_matches_cmake_linux_source_sets() {
+    let frontend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend");
+    let top = fs::read_to_string(frontend.join("CMakeLists.txt")).unwrap();
+    let mut files: Vec<String> = top
+        .lines()
+        .filter_map(|line| {
+            let name = line
+                .trim()
+                .strip_prefix("include(cmake/")?
+                .strip_suffix(".cmake)")?;
+            (!name.starts_with("os-") && name != "sources").then(|| format!("cmake/{name}.cmake"))
+        })
+        .collect();
+    files.extend(
+        [
+            "CMakeLists.txt",
+            "cmake/os-linux.cmake",
+            "cmake/feature-linux-update.cmake",
+        ]
+        .map(String::from),
+    );
+
+    // A set is required when every enclosing `if` holds for the Linux
+    // build with the Rust frontend: `TARGET obs_frontend-static`, the GPU
+    // status light (on by default), and not Flatpak. Other features
+    // (Twitch, YouTube, ...) are options the native build leaves off.
+    let holds = |condition: &str, in_else: bool| {
+        matches!(
+            (condition, in_else),
+            ("TARGET obs_frontend-static", false)
+                | ("ENABLE_GPU_STATUS AND TARGET obs_frontend-static", false)
+                | ("OS_FLATPAK", true)
+        )
+    };
+    let mut required = std::collections::BTreeSet::new();
+    for file in &files {
+        let text = fs::read_to_string(frontend.join(file)).unwrap();
+        let mut conditions: Vec<(String, bool)> = Vec::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if let Some(condition) = line.strip_prefix("if(") {
+                let condition = condition.rsplit_once(')').map_or("", |(c, _)| c);
+                conditions.push((condition.to_string(), false));
+            } else if line.starts_with("elseif(") {
+                // Neither branch is known to hold any more.
+                if let Some(last) = conditions.last_mut() {
+                    last.0 = String::new();
+                }
+            } else if line.starts_with("else()") {
+                let last = conditions.last_mut();
+                last.unwrap_or_else(|| panic!("{file}: else() outside an if"))
+                    .1 = true;
+            } else if line.starts_with("endif()") {
+                conditions.pop();
+            } else if let Some(set) = line
+                .strip_prefix("obs_frontend_add_sources(")
+                .and_then(|set| set.strip_suffix(')'))
+                && conditions.iter().all(|(c, in_else)| holds(c, *in_else))
+            {
+                required.insert(set.to_string());
+            }
+        }
+    }
+    for set in [
+        "APP",
+        "GPU_STATUS_RUST_HEADER",
+        "LINUX",
+        "LINUX_PLUGIN_MANAGER",
+    ] {
+        assert!(required.contains(set), "parser found {required:?}");
+    }
+    assert!(!required.contains("OUTPUT_FILENAME_REFERENCE"));
+
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(frontend.join("build/cargo-sources.json")).unwrap())
+            .unwrap();
+    let native: std::collections::BTreeSet<String> = ["common_sets", "linux_sets", "linux_qt_sets"]
+        .iter()
+        .flat_map(|key| manifest[key].as_array().into_iter().flatten())
+        .map(|set| set.as_str().unwrap().to_string())
+        .collect();
+    let missing: Vec<&String> = required.difference(&native).collect();
+    assert!(missing.is_empty(), "cargo-sources.json lacks {missing:?}");
+}
+
+/// The include directories a `CMakeLists.txt` in `directory` picks with
+/// `hosts/$<IF:$<PLATFORM_ID:Windows>,windows,posix>` on a non-Windows host.
+fn cmake_posix_host_includes(cmake: &str, directory: &str) -> Vec<String> {
+    let mut includes: Vec<String> = cmake
+        .lines()
+        .filter_map(|line| {
+            let (prefix, _) = line
+                .trim()
+                .trim_start_matches("PRIVATE ")
+                .trim_matches('"')
+                .split_once("$<IF:$<PLATFORM_ID:Windows>,windows,posix>")?;
+            Some(
+                prefix
+                    .replace("${CMAKE_SOURCE_DIR}/", "")
+                    .replace("${CMAKE_CURRENT_SOURCE_DIR}", directory)
+                    + "posix",
+            )
+        })
+        .collect();
+    includes.sort_unstable();
+    includes
+}
+
+fn sorted(values: &[&str]) -> Vec<String> {
+    let mut values: Vec<String> = values.iter().map(|value| value.to_string()).collect();
+    values.sort_unstable();
+    values
+}
+
+/// The native scripting graph compiles the Linux host groups, definitions
+/// and include directories that `shared/obs-scripting/cmake/lua.cmake` and
+/// `python.cmake` select. Without them `ci/native_build.py build` stopped at
+/// `obs-scripting-python-include.h` and an undefined `OBS_LUA_SO_EXT`
+/// (#7974).
+#[test]
+fn native_scripting_graph_matches_cmake_linux_hosts() {
+    use obs_build::scripting as native;
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared/obs-scripting/cmake");
+    for (language, groups, definitions, include_dirs) in [
+        (
+            "lua",
+            native::LINUX_SCRIPTING_LUA_GROUPS,
+            native::LINUX_SCRIPTING_LUA_DEFINITIONS,
+            &[][..],
+        ),
+        (
+            "python",
+            native::LINUX_SCRIPTING_PYTHON_GROUPS,
+            native::LINUX_SCRIPTING_PYTHON_DEFINITIONS,
+            native::LINUX_SCRIPTING_PYTHON_INCLUDE_DIRS,
+        ),
+    ] {
+        let cmake = fs::read_to_string(directory.join(format!("{language}.cmake"))).unwrap();
+        // `$<$<PLATFORM_ID:...>:X>` entries whose platforms include Linux but
+        // not every platform.
+        let linux_only = |line: &str| -> Option<String> {
+            let line = line.trim().trim_matches('"');
+            let (platforms, value) = line.strip_prefix("$<$<PLATFORM_ID:")?.split_once(">:")?;
+            let platforms: Vec<&str> = platforms.split(',').collect();
+            (platforms.contains(&"Linux") && !platforms.contains(&"Windows"))
+                .then(|| value.strip_suffix('>').unwrap_or(value).to_string())
+        };
+        let mut cmake_groups: Vec<String> = cmake
+            .lines()
+            .filter_map(linux_only)
+            .filter_map(|source| {
+                Some(
+                    source
+                        .strip_prefix("build/obs-scripting.")?
+                        .strip_suffix("+.h.c")?
+                        .to_string(),
+                )
+            })
+            .collect();
+        cmake_groups.sort_unstable();
+        let mut native_groups: Vec<String> = groups.iter().map(|g| g.to_string()).collect();
+        native_groups.sort_unstable();
+        assert!(
+            cmake_groups.contains(&format!("{language}-host-posix")),
+            "{language}: parser found {cmake_groups:?}"
+        );
+        assert_eq!(native_groups, cmake_groups, "{language} groups");
+
+        let mut cmake_includes: Vec<String> = cmake
+            .lines()
+            .filter_map(linux_only)
+            .filter_map(|value| {
+                value
+                    .strip_prefix("${CMAKE_CURRENT_SOURCE_DIR}/")
+                    .map(|directory| format!("shared/obs-scripting/{directory}"))
+            })
+            .collect();
+        cmake_includes.sort_unstable();
+        let mut native_includes: Vec<String> = include_dirs.iter().map(|d| d.to_string()).collect();
+        native_includes.sort_unstable();
+        assert_eq!(
+            native_includes, cmake_includes,
+            "{language} include directories"
+        );
+
+        // Definitions whose value CMake picks per platform: `NAME=$<IF:...>`.
+        for line in cmake.lines() {
+            let line = line.replace('"', "");
+            let Some((before, _)) = line.split_once("=$<IF:$<PLATFORM_ID:") else {
+                continue;
+            };
+            let name = before.rsplit([' ', '(']).next().unwrap();
+            assert!(
+                definitions.iter().any(|(native, _)| *native == name),
+                "{language}: native graph lacks {name} from {line:?}"
+            );
+        }
+    }
+    let so_ext = native::LINUX_SCRIPTING_LUA_DEFINITIONS
+        .iter()
+        .find(|(name, _)| *name == "OBS_LUA_SO_EXT");
+    assert_eq!(so_ext, Some(&("OBS_LUA_SO_EXT", "\"so\"")));
+}
+
 /// The headless native graph (`./mcp --build`, `obs-sys` bundled) compiles
 /// every obs-ffmpeg unity group CMake adds on Linux. #6643 added
 /// `vaapi-tex-cache` only to CMake, so the headless link failed with
@@ -5233,4 +5511,12 @@ fn headless_ffmpeg_graph_matches_cmake_linux_groups() {
         "parser found {cmake_linux:?}"
     );
     assert_eq!(headless, cmake_linux);
+
+    // #7974: obs-ffmpeg-url.h includes the host's obs-ffmpeg-net-host.h.
+    let includes = cmake_posix_host_includes(&cmake, "plugins/obs-ffmpeg");
+    assert_eq!(includes, ["plugins/obs-ffmpeg/hosts/posix"]);
+    assert_eq!(
+        sorted(obs_build::plugins::LINUX_FFMPEG_INCLUDE_DIRS),
+        includes
+    );
 }

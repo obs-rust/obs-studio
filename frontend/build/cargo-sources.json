@@ -15,12 +15,23 @@
     "UI_UTILITY",
     "UI_WIDGETS",
     "UI_WIZARDS",
+    "CAMERA_BUSY_RUST_HEADER",
+    "CAMERA_BUSY",
+    "DOCK_LAYOUT_RUST_HEADER",
+    "DOCK_LAYOUT",
+    "EXIT_WATCHDOG_RUST_HEADER",
+    "FALLBACK_WARNING_RUST_HEADER",
+    "FALLBACK_WARNING",
+    "OUTPUT_FILENAME_RUST_HEADER",
     "AUTOGEN_INPUTS"
   ],
   "linux_sets": [
     "LINUX_PLUGIN_MANAGER",
     "POSIX_SIGNALS",
     "LINUX"
+  ],
+  "linux_qt_sets": [
+    "LINUX_UPDATE"
   ],
   "browser_sets": [
     "BROWSERPANELS"

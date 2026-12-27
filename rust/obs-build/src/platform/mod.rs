@@ -607,11 +607,28 @@ pub fn configure_outputs(
             "native outputs graph for {target} is not implemented yet"
         ));
     }
-    library
-        .include_dirs
-        .push(root.join("shared/happy-eyeballs/hosts/posix"));
+    for directory in LINUX_OUTPUTS_INCLUDE_DIRS {
+        library.include_dirs.push(root.join(directory));
+    }
+    for group in LINUX_OUTPUTS_GROUPS {
+        library.sources.push(root.join(format!(
+            "plugins/obs-outputs/build/obs-outputs.{group}+.h.c"
+        )));
+    }
     Ok(())
 }
+
+/// The obs-outputs unity groups that `plugins/obs-outputs/CMakeLists.txt`
+/// adds on Linux only (behind a platform condition); the native graph must
+/// compile the same set.
+pub const LINUX_OUTPUTS_GROUPS: &[&str] = &["host-posix", "net-if-host-posix", "rtmp-host-posix"];
+
+/// The host include directories `plugins/obs-outputs/CMakeLists.txt` picks
+/// for a non-Windows platform.
+pub const LINUX_OUTPUTS_INCLUDE_DIRS: &[&str] = &[
+    "shared/happy-eyeballs/hosts/posix",
+    "plugins/obs-outputs/hosts/posix",
+];
 
 /// The obs-ffmpeg unity groups that `plugins/obs-ffmpeg/CMakeLists.txt` adds
 /// only on Linux; the headless native graph must compile the same set.
@@ -623,6 +640,10 @@ pub const LINUX_FFMPEG_GROUPS: &[&str] = &[
     "vaapi-probe-policy",
     "vaapi-tex-cache",
 ];
+
+/// The host include directories `plugins/obs-ffmpeg/CMakeLists.txt` picks
+/// for a non-Windows platform.
+pub const LINUX_FFMPEG_INCLUDE_DIRS: &[&str] = &["plugins/obs-ffmpeg/hosts/posix"];
 
 pub fn configure_ffmpeg(
     target: &str,
@@ -638,6 +659,9 @@ pub fn configure_ffmpeg(
         library
             .sources
             .push(root.join(format!("plugins/obs-ffmpeg/build/obs-ffmpeg.{group}+.h.c")));
+    }
+    for directory in LINUX_FFMPEG_INCLUDE_DIRS {
+        library.include_dirs.push(root.join(directory));
     }
     for package in ["libva", "libva-drm", "libpci", "libdrm"] {
         crate::libobs::add_package(library, target, package)?;
@@ -1124,6 +1148,56 @@ pub fn configure_scripting(target: &str, library: &mut crate::SharedLibrary) -> 
     Ok(())
 }
 
+/// The Lua unity groups that `shared/obs-scripting/cmake/lua.cmake` adds on
+/// Linux only, and the definitions it gives them.
+pub const LINUX_SCRIPTING_LUA_GROUPS: &[&str] = &["lua-host-posix"];
+pub const LINUX_SCRIPTING_LUA_DEFINITIONS: &[(&str, &str)] = &[("OBS_LUA_SO_EXT", "\"so\"")];
+
+/// The Python unity groups, definitions and host include directories that
+/// `shared/obs-scripting/cmake/python.cmake` selects on Linux only.
+pub const LINUX_SCRIPTING_PYTHON_GROUPS: &[&str] = &["python-host-posix"];
+pub const LINUX_SCRIPTING_PYTHON_DEFINITIONS: &[(&str, &str)] = &[("RUNTIME_LINK", "0")];
+pub const LINUX_SCRIPTING_PYTHON_INCLUDE_DIRS: &[&str] = &["shared/obs-scripting/hosts/posix"];
+
+/// Adds the Linux host parts of one scripting language (`lua` or `python`).
+pub fn configure_scripting_language(
+    target: &str,
+    root: &Path,
+    language: &str,
+    library: &mut crate::SharedLibrary,
+) -> Result<(), String> {
+    if !target.contains("linux") {
+        return Err("scripting native graph is currently Linux-only".into());
+    }
+    let (groups, definitions, include_dirs) = match language {
+        "lua" => (
+            LINUX_SCRIPTING_LUA_GROUPS,
+            LINUX_SCRIPTING_LUA_DEFINITIONS,
+            &[][..],
+        ),
+        "python" => (
+            LINUX_SCRIPTING_PYTHON_GROUPS,
+            LINUX_SCRIPTING_PYTHON_DEFINITIONS,
+            LINUX_SCRIPTING_PYTHON_INCLUDE_DIRS,
+        ),
+        _ => return Err(format!("unknown scripting language {language}")),
+    };
+    for group in groups {
+        library.sources.push(root.join(format!(
+            "shared/obs-scripting/build/obs-scripting.{group}+.h.c"
+        )));
+    }
+    for (name, value) in definitions {
+        library
+            .definitions
+            .push(((*name).into(), Some((*value).into())));
+    }
+    for directory in include_dirs {
+        library.include_dirs.push(root.join(directory));
+    }
+    Ok(())
+}
+
 pub fn configure_frontend_tools(
     target: &str,
     root: &Path,
@@ -1291,11 +1365,24 @@ pub fn configure_application(
     manifest: &serde_json::Value,
     config: &Path,
     library: &mut crate::SharedLibrary,
+    qt_inputs: &mut Vec<String>,
 ) -> Result<(), String> {
     if !target.contains("linux") {
         return Err(format!(
             "frontend application graph for {target} is not implemented yet"
         ));
+    }
+    // Sets with Qt objects go through moc with the common inputs:
+    // the Linux updater and What's New threads (feature-linux-update.cmake).
+    let qt_sets: Vec<String> =
+        serde_json::from_value(manifest["linux_qt_sets"].clone()).map_err(|e| e.to_string())?;
+    qt_inputs.extend(crate::frontend::source_set_inputs(root, &qt_sets)?);
+    library
+        .sources
+        .push(root.join("deps/blake2/src/blake2b-ref.c"));
+    library.include_dirs.push(root.join("deps/blake2/src"));
+    for package in ["mbedtls", "mbedx509", "mbedcrypto"] {
+        crate::libobs::add_package(library, target, package)?;
     }
     configure_cpp_module(target, library)?;
     library.file_name = None;

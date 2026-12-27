@@ -124,7 +124,14 @@ pub fn build_application_with_options(
         ],
         ..SharedLibrary::default()
     };
-    crate::platform::configure_application(&build.target, &root, &manifest, &config, &mut library)?;
+    crate::platform::configure_application(
+        &build.target,
+        &root,
+        &manifest,
+        &config,
+        &mut library,
+        &mut common,
+    )?;
     if options.browser_panels {
         library.definitions.push(("BROWSER_AVAILABLE".into(), None));
         library
@@ -146,6 +153,8 @@ pub fn build_application_with_options(
         "libavutil",
         "libavformat",
         "nlohmann_json",
+        // frontend/CMakeLists.txt links jansson::jansson.
+        "jansson",
     ] {
         add_package(&mut library, &build.target, package)?;
     }
