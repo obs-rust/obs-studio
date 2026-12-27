@@ -1,6 +1,7 @@
 #!/usr/bin/env -S uv run --script
 """Exercise the actual Simple streaming eligibility branch without a GPU."""
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -14,7 +15,7 @@ class SimpleVaapiStreamingTest(unittest.TestCase):
         source = (ROOT / "frontend/settings/OBSBasicSettings_Stream.cpp.hpp").read_text()
         # Compile the actual Simple encoder-list population against a tiny
         # stand-in UI and service. Never infer availability from GPU vendor.
-        start = source.index('ui->simpleOutStrEncoder->addItem(ENCODER_STR("Software")')
+        start = source.index('outputUi->simpleOutStrEncoder->addItem(ENCODER_STR("Software")')
         stop = source.index('if (service_supports_encoder(acodecs,', start)
         body = source[start:stop]
         names = (ROOT / "frontend/widgets/OBSBasic.hpp").read_text()
@@ -42,14 +43,14 @@ bool service_supports_encoder(const char **, const char *id) {
 }
 bool PlatformSupportsSimpleQsvEncoders() { return false; }
 bool PlatformSupportsSimpleAppleEncoders() { return false; }
-void fill(UI *ui) {
+void fill(UI *outputUi) {
 """ + body + r"""
 }
 int main() {
     for (bool present : {false, true}) {
         for (bool accepts : {false, true}) {
             registered = present; compatible = accepts;
-            Combo combo; UI ui{&combo}; fill(&ui);
+            Combo combo; UI outputUi{&combo}; fill(&outputUi);
             if (!combo.has("x264") || combo.has("vaapi") != (present && accepts)) return 1;
         }
     }
@@ -69,7 +70,7 @@ int main() {
         stop = source.index("\n#define ESTIMATE_STR", start)
         body = source[start:stop]
         self.assertIn("QSignalBlocker", body)
-        self.assertIn("connect(ui->simpleOutPreset, &QComboBox::activated, this, &OBSBasicSettings::RememberSimpleStreamingPreset)", source)
+        self.assertIn("connect(outputUi->simpleOutPreset, &QComboBox::activated, this, &OBSBasicSettings::RememberSimpleStreamingPreset)", re.sub(r"\s+", " ", source))
         start = source.index("void OBSBasicSettings::RememberSimpleStreamingPreset(int index)")
         stop = source.index("void OBSBasicSettings::SimpleStreamingEncoderChanged()", start)
         callback = source[start:stop]

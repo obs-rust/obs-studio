@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent.parent
 FORM = ROOT / "frontend/forms/OBSBasicSettings.ui"
+OUTPUT_FORM = ROOT / "frontend/forms/OBSBasicSettingsOutput.ui"
 SETTINGS = ROOT / "frontend/settings"
 
 # The change slots a widget is hooked to (GENERAL_CHANGED, ADV_RESTART, ...).
@@ -58,6 +59,8 @@ def widget_pages():
     for page in ET.parse(FORM).getroot().find(".//widget[@name='settingsPages']").findall("widget"):
         for widget in page.iter("widget"):
             pages[widget.get("name")] = page.get("name")
+    for widget in ET.parse(OUTPUT_FORM).getroot().find("widget").iter("widget"):
+        pages[widget.get("name")] = "outputPage"
     return pages
 
 
@@ -81,7 +84,7 @@ class SettingsPageOwnershipTest(unittest.TestCase):
         self.assertEqual(set(self.pages.values()) - {"hotkeyPage"}, set(HOOK_PAGES.values()))
 
     def test_change_hooks_belong_to_the_widgets_page(self):
-        hooks = re.findall(r"HookWidget\(ui->(\w+),\s*\w+,\s*([A-Z0-9]+)_\w+\)", self.source)
+        hooks = re.findall(r"HookWidget\((?:ui|outputUi)->(\w+),\s*\w+,\s*([A-Z0-9]+)_\w+\)", self.source)
         self.assertGreater(len(hooks), 100)
         wrong = [f"{widget} is on {self.pages[widget]}, hooked as {group}"
                  for widget, group in hooks
@@ -93,7 +96,7 @@ class SettingsPageOwnershipTest(unittest.TestCase):
         for name, page in FUNCTION_PAGES.items():
             text = body(self.source, name)
             self.assertIsNotNone(text, f"{name} not found")
-            for widget in sorted(set(re.findall(r"\bui->(\w+)", text))):
+            for widget in sorted(set(re.findall(r"\b(?:ui|outputUi)->(\w+)", text))):
                 if self.pages.get(widget, page) != page:
                     wrong.append(f"{name} uses {widget}, which is on {self.pages[widget]}")
         self.assertEqual(wrong, [])
