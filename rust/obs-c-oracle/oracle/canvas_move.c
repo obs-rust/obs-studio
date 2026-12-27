@@ -8,12 +8,19 @@ void oracle_obs_canvas_move_scene(obs_scene_t *scene, obs_canvas_t *dst);
  * which the Rust side reaches through the adapters of canvas_move_fields. */
 static void canvas_move_remove_source(obs_source_t *source);
 static void canvas_move_insert_source(obs_canvas_t *canvas, obs_source_t *source);
+/* The reference each group keeps while it moves (#8021), traced too. */
+static obs_source_t *canvas_move_get_ref(obs_source_t *source);
+static void canvas_move_release(obs_source_t *source);
 #define obs_canvas_remove_source canvas_move_remove_source
 #define obs_canvas_insert_source canvas_move_insert_source
+#define obs_source_get_ref canvas_move_get_ref
+#define obs_source_release canvas_move_release
 #define obs_canvas_move_scene oracle_obs_canvas_move_scene
 #include "libobs/obs-canvas-move.c.h"
 #undef obs_canvas_move_scene
 #include "canvas_move_fields.inc"
+#undef obs_source_release
+#undef obs_source_get_ref
 #undef obs_canvas_insert_source
 #undef obs_canvas_remove_source
 #include "scene_enum_items.h"
@@ -82,6 +89,20 @@ static void canvas_move_insert_source(obs_canvas_t *canvas, obs_source_t *source
 		f->valid = false;
 	source->canvas = &f->weak[index];
 	canvas_move_event(2, source, index);
+}
+
+static obs_source_t *canvas_move_get_ref(obs_source_t *source)
+{
+	struct canvas_move_fixture *f = canvas_move_current;
+	if (!source)
+		f->valid = false;
+	canvas_move_event(4, source, 0);
+	return source;
+}
+
+static void canvas_move_release(obs_source_t *source)
+{
+	canvas_move_event(5, source, 0);
 }
 
 /* The scene enumeration's steps (oracle/scene_enum_items.h), for both
