@@ -25,6 +25,8 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
 
 #include <obs.h>
 #include <util/bmem.h>
@@ -124,6 +126,49 @@ static void raw_output_video(void *data, struct video_data *frame)
 
 /* ------------------------------------------------------------------------- */
 
+/* The hybrid graphics thread asks the Realtime portal and rtkit for high
+ * priority over D-Bus (#7802) while the cycles run. GLib's first bus
+ * connection, even a failed one, starts GLib's own worker threads, which live
+ * until the process exits and are never joined, so they counted as left
+ * unjoined wherever a bus is reachable (#8096). Make that first connection
+ * here, before any count, through the GIO libobs already loaded; the C
+ * reference loads none and asks for nothing. */
+static bool bus_present(int type)
+{
+	if (type == 1)
+		return getenv("DBUS_SYSTEM_BUS_ADDRESS") || access("/run/dbus/system_bus_socket", F_OK) == 0 ||
+		       access("/var/run/dbus/system_bus_socket", F_OK) == 0;
+	if (getenv("DBUS_SESSION_BUS_ADDRESS"))
+		return true;
+	const char *runtime = getenv("XDG_RUNTIME_DIR");
+	char path[4096];
+	return runtime && snprintf(path, sizeof(path), "%s/bus", runtime) < (int)sizeof(path) &&
+	       access(path, F_OK) == 0;
+}
+
+/* Connects only to a bus libobs would ask (bus_present() in
+ * dbus_realtime.rs), so no session bus is autolaunched. */
+static void connect_buses_first(void)
+{
+	void *(*bus_get_sync)(int, void *, void **) =
+		(void *(*)(int, void *, void **))dlsym(RTLD_DEFAULT, "g_bus_get_sync");
+	void (*object_unref)(void *) = (void (*)(void *))dlsym(RTLD_DEFAULT, "g_object_unref");
+	void (*error_free)(void *) = (void (*)(void *))dlsym(RTLD_DEFAULT, "g_error_free");
+	if (!bus_get_sync || !object_unref || !error_free)
+		return;
+	/* G_BUS_TYPE_SYSTEM, G_BUS_TYPE_SESSION */
+	for (int type = 1; type <= 2; type++) {
+		if (!bus_present(type))
+			continue;
+		void *error = NULL;
+		void *connection = bus_get_sync(type, NULL, &error);
+		if (connection)
+			object_unref(connection);
+		if (error)
+			error_free(error);
+	}
+}
+
 static bool obs_up;
 
 static int group_setup(void **state)
@@ -132,6 +177,7 @@ static int group_setup(void **state)
 	obs_up = obs_startup("en-US", NULL, NULL);
 	if (!obs_up)
 		return 0;
+	connect_buses_first();
 	struct obs_video_info ovi = {
 		.graphics_module = GRAPHICS_MODULE_PATH,
 		.fps_num = 30,
