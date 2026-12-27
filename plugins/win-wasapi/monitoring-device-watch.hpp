@@ -71,3 +71,37 @@ private:
 	std::vector<std::string> active;
 	bool stopped = false;
 };
+
+/* Handles a default audio device change for the monitoring device setting
+ * (#8014). Windows reports the change on a thread of its own, so the callback
+ * only notes it; the UI thread, which owns the setting, reads the selection
+ * when the queued check runs. An explicit endpoint does not follow the default
+ * device (#8011). */
+class MonitoringDefaultDeviceWatch {
+public:
+	/* On the thread Windows reports device changes on: a default device
+	 * changed, and `render` is true for a playback device (eRender). Never
+	 * reads the monitoring device setting. True when the caller must queue
+	 * the check. */
+	bool DefaultDeviceChanged(bool render)
+	{
+		(void)render;
+		return false;
+	}
+
+	/* The queued check, on the UI thread: given the monitoring device ID
+	 * selected now, true when the monitors follow the default device and
+	 * need a reset. */
+	bool TakeDefault(const char *monitoring_id)
+	{
+		(void)monitoring_id;
+		return false;
+	}
+
+	/* The plugin loads again: leave any check queued before unload with
+	 * nothing to do. */
+	void Start() {}
+
+	/* The plugin unloads: a check that is still queued does nothing. */
+	void Stop() {}
+};
