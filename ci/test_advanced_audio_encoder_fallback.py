@@ -64,5 +64,19 @@ int main(void) {
         self.assertNotIn("config_set_string(", body)
 
 
+    def test_missing_advanced_audio_navigates_to_affected_control(self):
+        source = (ROOT / "frontend/settings/OBSBasicSettings.cpp.hpp").read_text()
+        start = source.index("bool OBSBasicSettings::QueryAllowedToClose()")
+        end = source.index("void OBSBasicSettings::closeEvent", start)
+        body = source[start:end]
+        self.assertIn("SetPage(Pages::OUTPUT)", body)
+        self.assertIn("ui->advOutTabs->setCurrentWidget", body)
+        self.assertIn("ui->advOutputStreamTab", body)
+        self.assertIn("ui->advOutputRecordTab", body)
+        self.assertIn("CodecCompat.StreamAudioMissingOnExit.Text", body)
+        self.assertIn("CodecCompat.RecordAudioMissingOnExit.Text", body)
+        self.assertIn("setFocus(", body)
+
+
 if __name__ == "__main__":
     unittest.main()
