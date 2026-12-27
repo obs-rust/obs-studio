@@ -2464,6 +2464,14 @@ async def test_source_profiler_vendor(server):
             check(f"profiler:{req}", resp_status(r).get("code") == STATUS_SUCCESS,
                   json.dumps(r)[:300])
 
+        code, data = await profiler_vendor(c, "GetVirtualCamAudioStatus")
+        check("virtualcam:idle A/V status",
+              code == STATUS_SUCCESS and isinstance(data.get("configured"), bool)
+              and data.get("videoActive") is False
+              and isinstance(data.get("audioStatusSupported"), bool)
+              and not data.get("audioActive", False),
+              f"code={code} data={data}")
+
         code, data = await profiler_vendor(c, "GetSourceProfilerRunStatus")
         check("profiler:status before a run",
               code == STATUS_SUCCESS and data.get("active") is False

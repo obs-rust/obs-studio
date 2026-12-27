@@ -85,6 +85,35 @@ static void handle_start(obs_data_t *request, obs_data_t *response)
 	json_proc("source_profiler_run_status", response, "status");
 }
 
+/* The virtual camera output is created by BasicOutputHandler under this
+ * name. Hold its reference across the proc query; never start a device.
+ * Missing or unsupported state is distinct from a stopped microphone. */
+static void handle_virtualcam_audio_status(obs_data_t *response)
+{
+	obs_output_t *output = obs_get_output_by_name("virtualcam_output");
+	const char *id = output ? obs_output_get_id(output) : NULL;
+	const bool configured = id && strcmp(id, "virtualcam_output") == 0;
+	obs_data_set_bool(response, "configured", configured);
+	obs_data_set_bool(response, "videoActive", configured && obs_output_active(output));
+	obs_data_set_bool(response, "audioStatusSupported", false);
+	if (configured) {
+		calldata_t cd = {0};
+		bool active;
+		const char *backend = NULL;
+		proc_handler_t *handler = obs_output_get_proc_handler(output);
+		if (handler && proc_handler_call(handler, "virtualcam_audio", &cd) &&
+		    calldata_get_bool(&cd, "active", &active)) {
+			obs_data_set_bool(response, "audioStatusSupported", true);
+			obs_data_set_bool(response, "audioActive", active);
+			if (calldata_get_string(&cd, "backend", &backend) && backend && *backend) {
+				obs_data_set_string(response, "audioBackend", backend);
+			}
+		}
+		calldata_free(&cd);
+	}
+	obs_output_release(output);
+}
+
 bool source_profiler_vendor_handle(const char *request_type, obs_data_t *request, obs_data_t *response)
 {
 	if (!request_type || !response) {
@@ -99,6 +128,8 @@ bool source_profiler_vendor_handle(const char *request_type, obs_data_t *request
 		json_proc("source_profiler_run_status", response, "status");
 	} else if (strcmp(request_type, SOURCE_PROFILER_VENDOR_STATUS) == 0) {
 		json_proc("source_profiler_run_status", response, NULL);
+	} else if (strcmp(request_type, "GetVirtualCamAudioStatus") == 0) {
+		handle_virtualcam_audio_status(response);
 	} else if (strcmp(request_type, SOURCE_PROFILER_VENDOR_RESULTS) == 0) {
 		json_proc("source_profiler_run_results", response, NULL);
 	} else {
@@ -108,10 +139,8 @@ bool source_profiler_vendor_handle(const char *request_type, obs_data_t *request
 }
 
 static const char *const vendor_requests[] = {
-	SOURCE_PROFILER_VENDOR_START,
-	SOURCE_PROFILER_VENDOR_STOP,
-	SOURCE_PROFILER_VENDOR_STATUS,
-	SOURCE_PROFILER_VENDOR_RESULTS,
+	SOURCE_PROFILER_VENDOR_START,   SOURCE_PROFILER_VENDOR_STOP, SOURCE_PROFILER_VENDOR_STATUS,
+	SOURCE_PROFILER_VENDOR_RESULTS, "GetVirtualCamAudioStatus",
 };
 #define VENDOR_REQUEST_COUNT (sizeof(vendor_requests) / sizeof(vendor_requests[0]))
 

@@ -42,6 +42,13 @@ not get a line.
 
 ## Features
 
+
+- **Virtual Camera audio status over WebSocket.** A remote controller can
+  distinguish a stopped microphone, video-only fallback, and unavailable
+  microphone status using the `obs-studio-rust` vendor's
+  `GetVirtualCamAudioStatus` request. *All*, pending merge.
+  Issue [#8066](https://github.com/obs-rust/obs-studio/issues/8066).
+
 - **Plugin load failure details.** Plugin Manager shows the operating-system loader's failure reason for a third-party plugin when one is available, instead of only a generic error status. *All*, 2026-12-23. Issue [#7270](https://github.com/obs-rust/obs-studio/issues/7270), PR [#7571](https://github.com/obs-rust/obs-studio/pull/7571).
 
 - **[Backdrop sampling](backdrop-sampling.md).** Plugin authors can add background blur or refraction behind an SDR overlay while keeping text and logos sharp. Each sampling overlay costs one copy of the canvas, not a full-canvas render pass. *All*, 2026-12-20. Issues [#7398](https://github.com/obs-rust/obs-studio/issues/7398), [#7451](https://github.com/obs-rust/obs-studio/issues/7451), PR [#7401](https://github.com/obs-rust/obs-studio/pull/7401).

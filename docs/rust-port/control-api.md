@@ -45,6 +45,24 @@ A run longer than `wait_for`'s limit is a start, `wait_for
 {"condition":{"type":"profiler_run_ended"}}` until it is satisfied, then the
 results (#5944).
 
+## WebSocket virtual camera status
+
+The existing `obs-studio-rust` WebSocket vendor exposes a read-only request
+alongside the standard v5 virtual camera operations:
+
+```json
+{"vendorName":"obs-studio-rust","requestType":"GetVirtualCamAudioStatus","requestData":{}}
+```
+
+The nested vendor response contains `configured` (the named virtual camera
+output exists), `videoActive`, and `audioStatusSupported`. When the output
+answers its private microphone status procedure, `audioActive` contains the
+reported state and `audioBackend` the reported backend when available. Missing
+or unsupported fields are omitted, not reported as false. This is a snapshot,
+not a measurement of end-to-end capture or latency. It does not open devices,
+start an output or change settings. The normal `StartVirtualCam` and
+`StopVirtualCam` requests continue to control the configured output.
+
 ## Attachment
 
 A loadable in-app module (`obs-mcp`, backed by `obs-mcp-module`) ships with
