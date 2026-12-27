@@ -26,6 +26,11 @@ typedef bool (*encoder_list_has_fn)(const char *id, void *param);
 const char *encoder_list_select(const char *configured, const char *const *fallbacks, encoder_list_has_fn has,
 				void *param);
 
+/* Keep an offered audio ID, otherwise prefer AAC implementations (or Opus
+ * first for a missing Opus encoder). "none" is only offered for recording.
+ * The callback may also filter by container compatibility. */
+const char *adv_audio_encoder_select(const char *configured, encoder_list_has_fn has, void *param);
+
 #ifdef __cplusplus
 }
 #endif
