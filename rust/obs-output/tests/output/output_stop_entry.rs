@@ -68,6 +68,10 @@ struct Model {
     /// The reconnect begins right after a stop found the output idle: it
     /// marks the output as reconnecting (#8048).
     reconnect_begins_after_idle_read: bool,
+    /// The coming reconnect looks, begins and succeeds right after a stop
+    /// found the output idle: it sets `active`, then clears `reconnecting`
+    /// (#8048).
+    reconnect_succeeds_after_idle_read: bool,
     calls: Vec<Call>,
     events: Vec<Event>,
 }
@@ -89,6 +93,7 @@ impl Model {
             reconnect_refused: false,
             reconnects_after_first_read: false,
             reconnect_begins_after_idle_read: false,
+            reconnect_succeeds_after_idle_read: false,
             calls: Vec::new(),
             events: Vec::new(),
         }
@@ -142,6 +147,11 @@ impl Output for Model {
         self.calls.push(Call::StopBeforeReconnect);
         if core::mem::take(&mut self.reconnect_begins_after_idle_read) {
             self.reconnecting = true;
+        }
+        if core::mem::take(&mut self.reconnect_succeeds_after_idle_read) {
+            self.reconnect_coming = false;
+            self.active = true;
+            self.reconnecting = false;
         }
         if self.reconnect_coming {
             self.reconnect_refused = true;
@@ -202,11 +212,16 @@ fn gates() -> Vec<Call> {
 }
 
 /// The calls that find an output idle: `active` read again (#8048), then
-/// the stop record asked about a coming reconnect, and `reconnecting` read
-/// again.
+/// the stop record asked about a coming reconnect, and `reconnecting` and
+/// `active` read again.
 fn idle_gates() -> Vec<Call> {
     let mut calls = gates();
-    calls.extend([Call::Active, Call::StopBeforeReconnect, Call::Reconnecting]);
+    calls.extend([
+        Call::Active,
+        Call::StopBeforeReconnect,
+        Call::Reconnecting,
+        Call::Active,
+    ]);
     calls
 }
 
@@ -316,6 +331,34 @@ fn a_stop_that_the_reconnect_beat_force_stops_it() {
     assert_eq!(calls.last(), Some(&Call::ForceStop), "{calls:?}");
     assert_eq!(events.first(), Some(&Event::Stopping(SUCCESS)));
     assert!(!m.reconnecting);
+}
+
+/// The coming reconnect looked, began and succeeded after the stop found
+/// the output idle, before the stop decided (#8048): the record no longer
+/// takes the stop and `reconnecting` is clear again, but `active` read last
+/// is true, and the output stops once.
+#[test]
+fn a_stop_that_a_succeeding_reconnect_beat_stops_the_output() {
+    let mut m = Model::new();
+    m.reconnect_coming = true;
+    m.reconnect_succeeds_after_idle_read = true;
+    stop(&mut m);
+    let (calls, events) = m.take();
+    let mut expected = idle_gates();
+    expected.push(Call::Reconnecting);
+    expected.push(Call::Flags);
+    expected.extend(plain_tail());
+    assert_eq!(calls, expected);
+    assert_eq!(
+        events,
+        vec![
+            Event::Stopping(SUCCESS),
+            Event::PluginStop(NOW),
+            Event::Stop(SUCCESS)
+        ]
+    );
+    assert!(!m.reconnect_refused);
+    assert!(!m.active);
 }
 
 #[test]
