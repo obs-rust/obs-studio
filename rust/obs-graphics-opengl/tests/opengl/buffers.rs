@@ -149,6 +149,11 @@ fn compare_run(checked: bool, chained: bool, failure: Option<Failure>, steps: St
     let c = run(&api, checked, chained, failure, steps);
     let port = run(&PORT, checked, chained, failure, steps);
     let context = format!("checked {checked}, chained {chained}, {failure:?}");
+    // Also when GL fails a call: a texture coordinate buffer leaked (#7890).
+    assert!(
+        !c.leaked.iter().any(|(kind, _)| *kind == "buffer"),
+        "{context}: {c:#?}"
+    );
     assert_same(&context, port, &c);
     c.calls
 }
@@ -228,10 +233,8 @@ fn vertex_buffers_make_the_same_calls() {
                     }
                     let data = (api.vertexbuffer_get_data)(buffer);
                     note(format!("data = {}", !data.is_null()));
-                    // The C crashes on the flush of a static one.
-                    if flags & GS_DYNAMIC != 0 {
-                        (api.vertexbuffer_flush)(buffer);
-                    }
+                    // A static one logs an error (#7890).
+                    (api.vertexbuffer_flush)(buffer);
                     (api.load_vertexbuffer)(device, buffer);
                     note(format!(
                         "loaded = {}",
@@ -389,35 +392,57 @@ fn destroying_nothing_is_allowed() {
     });
 }
 
-/// The C reads the freed data's pointer, which is null, before it checks that
-/// the buffer is dynamic.
+/// A static buffer has no data any more. The C used to read through its null
+/// pointer before it checked that the buffer is dynamic (#7890); now both
+/// flushes log an error and upload nothing. A dynamic buffer flushes.
 #[test]
 fn flushing_a_static_vertex_buffer_is_an_error() {
     let vertices = &all_vertices()[0];
-    let recording = run(&PORT, false, false, None, &|api, device| {
-        // SAFETY: live handles, and data that the buffer takes over or that
-        // lives for the call.
-        unsafe {
-            let buffer = (api.vertexbuffer_create)(device, vertices.data(), 0);
-            note("flush".into());
-            (api.vertexbuffer_flush)(buffer);
-            let data = vertices.data();
-            (api.vertexbuffer_flush_direct)(buffer, data);
-            free_data(data);
-            note("done".into());
-            (api.vertexbuffer_destroy)(buffer);
-        }
-    });
-    let from = recording.trace.iter().position(|line| line == "flush");
-    let to = recording.trace.iter().position(|line| line == "done");
     let error = [
         "log 100: vertex buffer is not dynamic",
         "log 100: gs_vertexbuffer_flush (GL) failed",
     ];
-    assert_eq!(
-        recording.trace[from.unwrap() + 1..to.unwrap()],
-        [error, error].concat()
-    );
+    for (name, api) in [
+        ("C release", RELEASE),
+        ("C checked", CHECKED),
+        ("port", PORT),
+    ] {
+        let checked = name == "C checked";
+        for flags in [0, GS_DYNAMIC] {
+            let recording = run(&api, checked, false, None, &|api, device| {
+                // SAFETY: live handles, and data that the buffer takes over or
+                // that lives for the call.
+                unsafe {
+                    let buffer = (api.vertexbuffer_create)(device, vertices.data(), flags);
+                    note("flush".into());
+                    (api.vertexbuffer_flush)(buffer);
+                    let data = vertices.data();
+                    (api.vertexbuffer_flush_direct)(buffer, data);
+                    free_data(data);
+                    note("done".into());
+                    (api.vertexbuffer_destroy)(buffer);
+                }
+            });
+            let from = recording.trace.iter().position(|line| line == "flush");
+            let to = recording.trace.iter().position(|line| line == "done");
+            let flushes = &recording.trace[from.unwrap() + 1..to.unwrap()];
+            if flags == 0 {
+                assert_eq!(flushes, [error, error].concat(), "{name}");
+            } else {
+                assert!(
+                    flushes
+                        .iter()
+                        .any(|line| line.starts_with("glMapBufferRange")),
+                    "{name}: {flushes:#?}"
+                );
+                assert!(
+                    !flushes.iter().any(|line| line.starts_with("log")),
+                    "{name}: {flushes:#?}"
+                );
+            }
+            assert!(recording.leaked.is_empty(), "{name}: {recording:#?}");
+        }
+    }
 }
 
 fn ticks(api: &GlBuffers, timer: *mut c_void) {

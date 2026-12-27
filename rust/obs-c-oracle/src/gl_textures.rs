@@ -144,3 +144,28 @@ build! {
     samplerstate_create = oracle_gltc_samplerstate_create(*mut c_void, *const c_void) -> *mut c_void;
     samplerstate_destroy = oracle_gltc_samplerstate_destroy(*mut c_void);
 }
+
+/// Oracle-only hooks for the device's current framebuffer.
+#[derive(Clone, Copy)]
+pub struct GlFramebufferHooks {
+    /// The texture's framebuffer becomes the device's, as drawing to it does.
+    pub use_texture_fbo: unsafe extern "C" fn(*mut c_void, *mut c_void),
+    pub device_has_fbo: unsafe extern "C" fn(*const c_void) -> bool,
+}
+
+unsafe extern "C" {
+    fn oracle_glt_use_texture_fbo(device: *mut c_void, texture: *mut c_void);
+    fn oracle_glt_device_has_fbo(device: *const c_void) -> bool;
+    fn oracle_gltc_use_texture_fbo(device: *mut c_void, texture: *mut c_void);
+    fn oracle_gltc_device_has_fbo(device: *const c_void) -> bool;
+}
+
+pub const RELEASE_FRAMEBUFFER: GlFramebufferHooks = GlFramebufferHooks {
+    use_texture_fbo: oracle_glt_use_texture_fbo,
+    device_has_fbo: oracle_glt_device_has_fbo,
+};
+
+pub const CHECKED_FRAMEBUFFER: GlFramebufferHooks = GlFramebufferHooks {
+    use_texture_fbo: oracle_gltc_use_texture_fbo,
+    device_has_fbo: oracle_gltc_device_has_fbo,
+};
