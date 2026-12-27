@@ -5,9 +5,9 @@
  * event wait, the stop code and last error writes, the starting atomic, the
  * plugin data read and the plugin's start, the frame baseline, the restart
  * reference load and drop, and each caption track's reset under its mutex,
- * so no layout is mirrored. The reset lock entries cover the start from
- * before `starting` is set through the caption resets. Hidden in libobs:
- * not EXPORT. */
+ * so no layout is mirrored. The reset lock entries cover admission and
+ * publication only, never the plugin start or caption resets. Hidden in
+ * libobs: not EXPORT. */
 
 void obs_video_reset_lock(void);
 void obs_video_reset_unlock(void);

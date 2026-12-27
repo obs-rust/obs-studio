@@ -932,7 +932,6 @@ enum Op {
     SetOutputActive(bool),
     SetReady(bool),
     SetStarting(bool),
-    SetResetLocked(bool),
     Results {
         can_begin: bool,
         initialize: bool,
@@ -1002,9 +1001,10 @@ fn run_op(side: Side, f: &mut Fixture, op: &Op, now: u64) -> Ret {
                 Side::Rust => obs_output_delay_start_at(o, now),
             }),
             Op::StartChecked { .. } => {
-                // The composed obs_output_start() holds the reset lock on
-                // entry to the checked delayed start.
-                f.reset_locked = true;
+                // The checked start takes the reset lock locally for
+                // admission and publication. It must enter and return
+                // unlocked.
+                assert!(!f.reset_locked, "caller held the reset lock");
                 Ret::Bool(match side {
                     Side::C => oracle_obs_output_delay_start_checked(o),
                     Side::Rust => obs_output_delay_start_checked_at(o, now),
@@ -1078,10 +1078,6 @@ fn run_op(side: Side, f: &mut Fixture, op: &Op, now: u64) -> Ret {
             }
             Op::SetStarting(v) => {
                 f.starting = *v;
-                Ret::None
-            }
-            Op::SetResetLocked(v) => {
-                f.reset_locked = *v;
                 Ret::None
             }
             Op::Results {
@@ -1468,7 +1464,6 @@ fn op() -> impl Strategy<Value = Op> {
         1 => any::<bool>().prop_map(Op::SetOutputActive),
         1 => any::<bool>().prop_map(Op::SetReady),
         1 => any::<bool>().prop_map(Op::SetStarting),
-        1 => any::<bool>().prop_map(Op::SetResetLocked),
         1 => (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>()).prop_map(
             |(can_begin, initialize, begin, actual_start)| Op::Results {
                 can_begin,

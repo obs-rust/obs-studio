@@ -172,8 +172,8 @@ unsafe extern "C" {
     // obs_output_can_begin_data_capture(output, 0), hidden in libobs
     // (obs-internal.h): the tests stand in for it without the export.
     fn obs_output_delay_can_begin_data_capture(output: *const c_void) -> bool;
-    // The output state and reset lock around the checked delayed start,
-    // hidden in libobs (obs-internal.h).
+    // The output state reads and reset lock entries of the checked delayed
+    // start, hidden in libobs (obs-internal.h).
     fn obs_output_delay_active(output: *const c_void) -> bool;
     fn obs_output_delay_ready(output: *const c_void) -> bool;
     fn obs_output_delay_reset_lock();
@@ -477,12 +477,12 @@ impl DelayCheckedOutput for COutput {
     }
 
     fn reset_unlock(&mut self) {
-        // SAFETY: the composed start holds the reset lock on entry.
+        // SAFETY: balances the admission or failure reset_lock.
         unsafe { obs_output_delay_reset_unlock() }
     }
 
     fn reset_lock(&mut self) {
-        // SAFETY: balances `reset_unlock` before returning to the caller.
+        // SAFETY: taken only for admission and publication; balanced before returning.
         unsafe { obs_output_delay_reset_lock() }
     }
 
@@ -613,12 +613,13 @@ pub unsafe fn obs_output_delay_start_at(output: *mut c_void, now: u64) -> bool {
     delay::start(&mut o, now)
 }
 
-/// Same contract as C `obs_output_delay_start_checked`.
+/// Same contract as C `obs_output_delay_start_checked`. The reset lock is
+/// taken and released locally for admission and publication; callers need
+/// not hold it (#8092).
 ///
 /// # Safety
 ///
-/// `output` is a live `obs_output_t` and the caller holds the video reset
-/// lock; it is held again when this returns.
+/// `output` is a live `obs_output_t`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_output_delay_start_checked(output: *mut c_void) -> bool {
     // SAFETY: the caller's.

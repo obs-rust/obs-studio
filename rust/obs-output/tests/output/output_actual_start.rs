@@ -44,7 +44,6 @@ struct Track {
     last_timestamp: u32,
 }
 
-#[derive(Debug)]
 struct Model {
     stop_code: i32,
     last_error: bool,
@@ -59,6 +58,7 @@ struct Model {
     /// The stop before the start is over (#7927).
     waited: bool,
     forgot: bool,
+    reset_locked: bool,
     calls: Vec<Call>,
 }
 
@@ -78,6 +78,7 @@ impl Model {
             tracks: [None; MAX_OUTPUT_VIDEO_ENCODERS],
             waited: false,
             forgot: false,
+            reset_locked: false,
             calls: Vec::new(),
         }
     }
@@ -117,16 +118,22 @@ impl Output for Model {
         self.last_error = false;
     }
     fn reset_lock(&mut self) {
+        assert!(!self.reset_locked, "nested reset lock");
+        self.reset_locked = true;
         self.calls.push(Call::ResetLock);
     }
     fn reset_unlock(&mut self) {
+        assert!(self.reset_locked, "reset unlock without the lock");
+        self.reset_locked = false;
         self.calls.push(Call::ResetUnlock);
     }
     fn starting(&mut self) -> bool {
+        assert!(self.reset_locked, "starting gate read outside admission");
         self.calls.push(Call::Starting);
         self.starting
     }
     fn delay_active(&mut self) -> bool {
+        assert!(self.reset_locked, "delay_active read outside admission");
         self.calls.push(Call::DelayActive);
         self.delay_active
     }
@@ -134,6 +141,7 @@ impl Output for Model {
         self.calls.push(Call::WarnAlreadyStarting);
     }
     fn set_starting(&mut self, starting: bool) {
+        assert!(self.reset_locked, "starting published outside the lock");
         self.calls.push(Call::SetStarting(starting));
         self.starting = starting;
     }
@@ -143,6 +151,7 @@ impl Output for Model {
     }
     fn plugin_start(&mut self) -> bool {
         assert!(self.data, "started without plugin data");
+        assert!(!self.reset_locked, "plugin start ran under the reset lock");
         self.calls.push(Call::PluginStart(
             self.stop_code,
             self.last_error,
@@ -151,23 +160,28 @@ impl Output for Model {
         self.start_succeeds
     }
     fn take_frame_baseline(&mut self) {
+        assert!(self.reset_locked, "baseline taken outside publication");
         self.calls.push(Call::TakeFrameBaseline);
         self.drawn = DRAWN;
         self.lagged = LAGGED;
     }
     fn delay_restart_refs(&mut self) -> i64 {
+        assert!(!self.reset_locked, "restart refs read under reset lock");
         self.calls.push(Call::DelayRestartRefs);
         self.refs
     }
     fn drop_restart_ref(&mut self) {
+        assert!(!self.reset_locked, "restart ref dropped under reset lock");
         self.calls.push(Call::DropRestartRef);
         self.refs -= 1;
     }
     fn has_caption_track(&mut self, idx: usize) -> bool {
+        assert!(!self.reset_locked, "caption read under reset lock");
         self.calls.push(Call::HasCaptionTrack(idx));
         self.tracks[idx].is_some()
     }
     fn reset_caption_track(&mut self, idx: usize) {
+        assert!(!self.reset_locked, "caption reset under reset lock");
         self.calls.push(Call::ResetCaptionTrack(idx));
         let track = self.tracks[idx].as_mut().expect("reset a missing track");
         track.timestamp = 0;
@@ -184,17 +198,19 @@ fn plain_calls(success: bool) -> Vec<Call> {
         Call::HasLastError,
         Call::ResetLock,
         Call::SetStarting(true),
+        Call::ResetUnlock,
         Call::HasData,
         Call::PluginStart(0, false, true),
+        Call::ResetLock,
     ];
     if success {
         calls.push(Call::TakeFrameBaseline);
     } else {
         calls.push(Call::SetStarting(false));
     }
+    calls.push(Call::ResetUnlock);
     calls.push(Call::DelayRestartRefs);
     calls.extend((0..MAX_OUTPUT_VIDEO_ENCODERS).map(Call::HasCaptionTrack));
-    calls.push(Call::ResetUnlock);
     calls
 }
 
@@ -203,7 +219,7 @@ fn clears_then_marks_starting_before_plugin() {
     let mut output = Model::new();
     assert!(actual_start(&mut output));
     assert_eq!(
-        output.calls[..8],
+        output.calls[..9],
         [
             Call::WaitStopping,
             Call::ClearStopCode,
@@ -211,6 +227,7 @@ fn clears_then_marks_starting_before_plugin() {
             Call::FreeLastError,
             Call::ResetLock,
             Call::SetStarting(true),
+            Call::ResetUnlock,
             Call::HasData,
             Call::PluginStart(0, false, true),
         ]
@@ -325,9 +342,12 @@ fn full_start_order() {
         Call::FreeLastError,
         Call::ResetLock,
         Call::SetStarting(true),
+        Call::ResetUnlock,
         Call::HasData,
         Call::PluginStart(0, false, true),
+        Call::ResetLock,
         Call::TakeFrameBaseline,
+        Call::ResetUnlock,
         Call::DelayRestartRefs,
         Call::DropRestartRef,
     ];
@@ -337,7 +357,6 @@ fn full_start_order() {
             expected.push(Call::ResetCaptionTrack(idx));
         }
     }
-    expected.push(Call::ResetUnlock);
     assert_eq!(output.calls, expected);
 }
 
@@ -384,7 +403,7 @@ fn checked_start_refuses_under_lock_without_changing_the_output() {
 }
 
 #[test]
-fn checked_start_holds_the_lock_again_for_the_start() {
+fn checked_start_holds_the_lock_for_admission_and_outcome() {
     for success in [true, false] {
         let mut output = Model::new();
         output.last_error = false;
@@ -397,17 +416,19 @@ fn checked_start_holds_the_lock_again_for_the_start() {
             Call::ClearStopCode,
             Call::HasLastError,
             Call::SetStarting(true),
+            Call::ResetUnlock,
             Call::HasData,
             Call::PluginStart(0, false, true),
+            Call::ResetLock,
         ];
         if success {
             expected.push(Call::TakeFrameBaseline);
         } else {
             expected.push(Call::SetStarting(false));
         }
+        expected.push(Call::ResetUnlock);
         expected.push(Call::DelayRestartRefs);
         expected.extend((0..MAX_OUTPUT_VIDEO_ENCODERS).map(Call::HasCaptionTrack));
-        expected.push(Call::ResetUnlock);
         assert_eq!(output.calls, expected);
         assert!(output.forgot);
     }
@@ -432,12 +453,15 @@ fn checked_start_allows_a_starting_delayed_output() {
         ]
     );
     assert_eq!(
-        &output.calls[7..12],
+        &output.calls[7..15],
         [
             Call::SetStarting(true),
+            Call::ResetUnlock,
             Call::HasData,
             Call::PluginStart(0, false, true),
+            Call::ResetLock,
             Call::TakeFrameBaseline,
+            Call::ResetUnlock,
             Call::DelayRestartRefs,
         ]
     );

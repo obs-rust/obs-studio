@@ -5,19 +5,14 @@
  * diagnostic, the plugin data, flags and delay reads, the starting and
  * delay_active loads, the "already starting" warning, the service checks,
  * the delayed and actual starts and the "starting" signal, so no layout is
- * mirrored. The reset lock entries hold off a video reset while the start
- * runs. The C reference's original (libobs.ported-output-start-entry)
+ * mirrored. The C reference's original (libobs.ported-output-start-entry)
  * reaches the unity-local helper of obs-output.c.h through these entries. */
 
 /* Defined by obs-output.c.h in the same core-output unity group. */
 static inline bool delay_active(const struct obs_output *output);
 
-void obs_video_reset_lock(void);
-void obs_video_reset_unlock(void);
 bool obs_output_start_entry_valid(const obs_output_t *output, const char *func);
 bool obs_output_start_entry_has_data(const obs_output_t *output);
-void obs_output_start_entry_reset_lock(void);
-void obs_output_start_entry_reset_unlock(void);
 bool obs_output_start_entry_starting(const obs_output_t *output);
 bool obs_output_start_entry_delay_active(const obs_output_t *output);
 void obs_output_start_entry_warn_already_starting(const obs_output_t *output);
@@ -38,16 +33,6 @@ bool obs_output_start_entry_valid(const obs_output_t *output, const char *func)
 bool obs_output_start_entry_has_data(const obs_output_t *output)
 {
 	return output->context.data != NULL;
-}
-
-void obs_output_start_entry_reset_lock(void)
-{
-	obs_video_reset_lock();
-}
-
-void obs_output_start_entry_reset_unlock(void)
-{
-	obs_video_reset_unlock();
 }
 
 bool obs_output_start_entry_starting(const obs_output_t *output)

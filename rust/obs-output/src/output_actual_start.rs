@@ -1,6 +1,6 @@
 //! `obs_output_actual_start()` (`libobs/obs-output-actual-start.c.h`,
 //! #6252) and `obs_output_actual_start_checked()`, the start the composed
-//! public start reaches once it is past the reset lock (#8092).
+//! public start reaches (#8092).
 //!
 //! The start waits for a stop still in progress (the stopping event), then
 //! clears the stop code and the last error and marks the output starting
@@ -10,14 +10,18 @@
 //! restart's reference is dropped when the count is not 0
 //! ([`drop_restart_ref`](crate::output_start::drop_restart_ref)), and then
 //! every caption track the output has is emptied under its mutex. The
-//! plugin's answer is returned. A recursive video reset lock is held from
-//! before `starting` is set through the caption resets.
+//! plugin's answer is returned. The recursive video reset lock is held only
+//! for admission (revalidating the already-starting gate and publishing
+//! `starting = true`) and for publication (the frame baseline or clearing
+//! `starting` on failure), never through the stopping wait, the plugin's
+//! start, joins or graphics acquisition (#8092). `starting` stays true while
+//! the plugin uses the video and until `active` is published by
+//! `obs_output_begin_data_capture()`, so `outputs_starting()` refuses a
+//! concurrent reset without holding the global lock across the plugin work.
 //!
-//! The checked start waits before taking the reset lock, then revalidates
-//! the already-starting gate under it before clearing or changing anything
-//! (#8092). The public start releases its reset lock before this wait, so a
-//! stop's "deactivate" callback can start another output; a concurrent
-//! start that won meanwhile is refused without touching its state.
+//! The checked start waits before admission, so the public start holds no
+//! reset lock before this wait, while a concurrent start that won meanwhile
+//! is refused under admission without touching its state.
 //!
 //! Every read and write of the output goes through [`Output`], in the
 //! original's order, so the private layout, the event, the plugin call, the
@@ -39,9 +43,8 @@ pub trait Output {
     fn has_last_error(&mut self) -> bool;
     /// `bfree(output->last_error_message)`, then NULL.
     fn free_last_error(&mut self);
-    /// `obs_video_reset_lock()`: held from before `starting` is set through
-    /// the plugin start and caption resets, so a video reset cannot free the
-    /// video a delayed or reconnect start is about to use.
+    /// `obs_video_reset_lock()`: held only for admission and publication,
+    /// publishing `starting` before the plugin uses the video (#8092).
     fn reset_lock(&mut self);
     /// `obs_video_reset_unlock()`.
     fn reset_unlock(&mut self);
@@ -71,17 +74,20 @@ pub trait Output {
     fn reset_caption_track(&mut self, idx: usize);
 }
 
-/// The steps from `starting` set through the caption resets, with the reset
-/// lock held and the stop state already cleared.
-fn start_locked<O: Output>(output: &mut O) -> bool {
-    output.set_starting(true);
+/// The plugin start and the rest of the start, with `starting` already
+/// published and the reset lock released. The lock is taken again only to
+/// publish the outcome, before the restart reference and caption tracks are
+/// updated.
+fn start_after_admission<O: Output>(output: &mut O) -> bool {
     let success = output.has_data() && output.plugin_start();
 
+    output.reset_lock();
     if success {
         output.take_frame_baseline();
     } else {
         output.set_starting(false);
     }
+    output.reset_unlock();
 
     if drop_restart_ref(output.delay_restart_refs()) {
         output.drop_restart_ref();
@@ -105,14 +111,15 @@ pub fn actual_start<O: Output>(output: &mut O) -> bool {
     }
 
     output.reset_lock();
-    let success = start_locked(output);
+    output.set_starting(true);
     output.reset_unlock();
 
-    success
+    start_after_admission(output)
 }
 
 /// The public start's actual start: the stopping wait is outside the reset
-/// lock, and the start gate is checked again under it before any change.
+/// lock, and the start gate is revalidated under the admission lock before
+/// `starting` is published.
 pub fn actual_start_checked<O: Output>(output: &mut O) -> bool {
     output.wait_stopping();
 
@@ -127,8 +134,8 @@ pub fn actual_start_checked<O: Output>(output: &mut O) -> bool {
     if output.has_last_error() {
         output.free_last_error();
     }
-    let success = start_locked(output);
+    output.set_starting(true);
     output.reset_unlock();
 
-    success
+    start_after_admission(output)
 }

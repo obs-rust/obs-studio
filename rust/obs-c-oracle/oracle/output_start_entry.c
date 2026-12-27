@@ -41,8 +41,6 @@ enum ss_op {
 	OP_ACTUAL_START,
 	OP_SIGNAL,
 	OP_STATE,
-	OP_RESET_LOCK,
-	OP_RESET_UNLOCK,
 };
 
 /* The call as the Rust test passes it. */
@@ -172,25 +170,7 @@ static void ss_signal(struct obs_output *output, const char *signal)
 	record(OP_SIGNAL, output == current_run->output, text_hash(signal));
 }
 
-void ss_reset_lock(void);
-void ss_reset_unlock(void);
-
-/* obs_video_reset_lock/unlock(), recorded for both sides. */
-void ss_reset_lock(void)
-{
-	if (current_run)
-		record(OP_RESET_LOCK, 0, 0);
-}
-
-void ss_reset_unlock(void)
-{
-	if (current_run)
-		record(OP_RESET_UNLOCK, 0, 0);
-}
-
 /* The production adapter the Rust export calls, under its real names. */
-#define obs_video_reset_lock ss_reset_lock
-#define obs_video_reset_unlock ss_reset_unlock
 #define obs_service_can_try_to_connect ss_can_connect
 #define obs_service_initialize ss_initialize
 #define obs_output_delay_start ss_delay_start
@@ -250,43 +230,31 @@ static bool mutant_start(obs_output_t *output)
 	if (!m->no_data_check && !output->context.data)
 		return false;
 
-	obs_video_reset_lock();
-
-	if (m->service_first && mutant_service_refuses(output)) {
-		obs_video_reset_unlock();
+	if (m->service_first && mutant_service_refuses(output))
 		return false;
-	}
 
 	if (!m->no_starting_check && os_atomic_load_bool(&output->starting) &&
 	    (m->ignores_delay_active || !delay_active(output))) {
 		if (!m->no_warning)
 			blog(LOG_WARNING, "Output '%s' is already starting", output->context.name);
-		obs_video_reset_unlock();
 		return false;
 	}
 
-	if (!m->service_first && mutant_service_refuses(output)) {
-		obs_video_reset_unlock();
+	if (!m->service_first && mutant_service_refuses(output))
 		return false;
-	}
 
 	if (!m->ignores_delay && oracle_obs_output_raw_audio_delay_on(output->delay_sec)) {
 		bool started = obs_output_delay_start(output);
 		if (m->delay_start_signals)
 			do_output_signal(output, "starting");
-		obs_video_reset_unlock();
 		return m->delay_start_succeeds || started;
 	}
 
 	bool started = obs_output_actual_start(output);
 	if ((started || m->signals_on_failure) && !m->no_signal)
 		do_output_signal(output, "starting");
-	obs_video_reset_unlock();
 	return started;
 }
-
-#undef obs_video_reset_unlock
-#undef obs_video_reset_lock
 
 #undef do_output_signal
 #undef obs_output_actual_start_checked

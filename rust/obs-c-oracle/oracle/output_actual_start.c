@@ -448,24 +448,26 @@ static bool mutant_actual_start(obs_output_t *output)
 		output->last_error_message = NULL;
 	}
 
-	obs_video_reset_lock();
-
 	if (m->captions_before_plugin)
 		mutant_captions(output);
 
+	obs_video_reset_lock();
 	if (!m->no_starting && !m->starting_after_plugin)
 		os_atomic_set_bool(&output->starting, true);
+	obs_video_reset_unlock();
+
 	if (m->start_without_data || output->context.data)
 		success = output->info.start(output->context.data);
-	if (m->starting_after_plugin)
-		os_atomic_set_bool(&output->starting, true);
 
+	obs_video_reset_lock();
+	if (!m->no_starting && m->starting_after_plugin)
+		os_atomic_set_bool(&output->starting, true);
 	if (success || m->baseline_always)
 		obs_video_stats_frame_counts(&obs->video.stats, &output->starting_drawn_count,
 					     &output->starting_lagged_count);
-
 	if (!success && !m->failed_keeps_starting)
 		os_atomic_set_bool(&output->starting, false);
+	obs_video_reset_unlock();
 
 	if (!m->no_ref_drop && (!m->ref_drop_on_success || success) &&
 	    oracle_obs_output_start_drop_restart_ref(os_atomic_load_long(&output->delay_restart_refs)))
@@ -474,7 +476,6 @@ static bool mutant_actual_start(obs_output_t *output)
 	if (!m->captions_before_plugin)
 		mutant_captions(output);
 
-	obs_video_reset_unlock();
 	return success;
 }
 

@@ -18,8 +18,9 @@
 //! `os_gettime_ns()` once per call, and so does the shim.
 //!
 //! The delayed start from the composed `obs_output_start()` uses
-//! [`start_checked`]: it releases the reset lock for the prior end thread
-//! join and revalidates the output under it (#8092).
+//! [`start_checked`]: the prior end thread join and encoder initialization
+//! run outside the reset lock, which is taken only for admission and
+//! publishing `starting`, and again to clear it on encoder failure (#8092).
 //!
 //! Six behaviours are characterized, not endorsed (`test_output_delay`),
 //! and kept: the getters log a null output under the setter's name; the
@@ -390,27 +391,31 @@ pub fn start<O: DelayOutput>(output: &mut O, now: u64) -> bool {
 
 /// `obs_output_delay_start_checked`: the delayed start from the composed
 /// `obs_output_start()`. The join in `can_begin_data_capture()` runs outside
-/// the video reset lock; the output is revalidated under it before anything
-/// changes (#8092).
+/// the video reset lock; the output is admitted under the lock, publishing
+/// `starting` before the unlocked encoder initialization, and a failure
+/// clears `starting` again under the lock (#8092).
 pub fn start_checked<O: DelayCheckedOutput>(output: &mut O, now: u64) -> bool {
     if !output.delay_active() {
-        output.reset_unlock();
-        let can_begin = output.can_begin_data_capture();
-        output.reset_lock();
-        if !can_begin {
+        if !output.can_begin_data_capture() {
             return false;
         }
-        if !output.delay_active() {
-            if output.starting() {
-                output.warn_already_starting();
-                return false;
-            }
-            if output.active() || !output.ready() {
-                return false;
-            }
+        output.reset_lock();
+        if output.delay_active() {
+            output.reset_unlock();
+        } else if output.starting() {
+            output.reset_unlock();
+            output.warn_already_starting();
+            return false;
+        } else if output.active() || !output.ready() {
+            output.reset_unlock();
+            return false;
+        } else {
             output.set_starting(true);
+            output.reset_unlock();
             if !output.initialize_encoders() {
+                output.reset_lock();
                 output.set_starting(false);
+                output.reset_unlock();
                 return false;
             }
         }

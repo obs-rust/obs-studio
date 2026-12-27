@@ -43,8 +43,8 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpedantic"
 #endif
-#include "obs-output-delay.c.h"
 #include "obs-output-delay-checked.c.h"
+#include "obs-output-delay.c.h"
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
