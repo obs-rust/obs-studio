@@ -73,19 +73,25 @@ fn wasapi_mode_respects_exclusive_loopback_and_fallbacks() {
         WasapiMode::Exclusive { period_hns: 30_000 }
     );
 
-    // Loopback capture cannot use exclusive mode: degrades to IAudioClient3 low-latency shared.
+    // Loopback capture cannot use exclusive mode and must use standard shared
+    // buffering rather than forcing IAudioClient3 minPeriod (#8110).
     assert_eq!(
         negotiate_wasapi_mode(true, true, 30_000, Some(range)),
-        WasapiMode::SharedLowLatency { period_frames: 128 }
+        WasapiMode::SharedLegacy {
+            buffer_hns: LEGACY_SHARED_BUFFER_HNS
+        }
     );
 
-    // Shared mode with IAudioClient3 selects minimum shared engine period.
+    // Default shared mode (without explicit low-latency opt-in) must use standard
+    // IAudioClient::Initialize buffering instead of forcing IAudioClient3 minPeriod (#8110).
     assert_eq!(
         negotiate_wasapi_mode(false, false, 0, Some(range)),
-        WasapiMode::SharedLowLatency { period_frames: 128 }
+        WasapiMode::SharedLegacy {
+            buffer_hns: LEGACY_SHARED_BUFFER_HNS
+        }
     );
 
-    // Without IAudioClient3, falls back cleanly to legacy IAudioClient.
+    // Without IAudioClient3, falls back cleanly to standard shared IAudioClient.
     assert_eq!(
         negotiate_wasapi_mode(false, false, 0, None),
         WasapiMode::SharedLegacy {

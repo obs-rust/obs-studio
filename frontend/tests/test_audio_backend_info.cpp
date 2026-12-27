@@ -1,6 +1,7 @@
 #include "../utility/AudioBackendPolicy.hpp"
 
 #include <cassert>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -10,6 +11,22 @@ static bool HasEntryId(const std::vector<AudioBackendPolicy::Entry> &entries, co
 		if (entry.id == id) {
 			return true;
 		}
+	}
+	return false;
+}
+
+/* Mirrors OBSBasic_SceneItems' UpdateExistingAudioOutputSource() boolean update rule:
+ * only writes the legacy boolean when legacySettingKey is non-empty. */
+static bool ApplyResolvedLegacySetting(std::map<std::string, bool> &settings,
+				       const AudioBackendPolicy::ResolvedBackend &resolved)
+{
+	if (resolved.legacySettingKey.empty()) {
+		return false;
+	}
+	const bool prev = settings[resolved.legacySettingKey];
+	if (prev != resolved.legacyMode) {
+		settings[resolved.legacySettingKey] = resolved.legacyMode;
+		return true;
 	}
 	return false;
 }
@@ -67,6 +84,29 @@ int main()
 		assert(alsaLegacy.legacyMode);
 		assert(alsaLegacy.legacySettingKey == "legacy_rw");
 
+		// Switching back from ALSA Legacy RW to ALSA mmap must still carry legacy_rw so
+		// existing sources clear legacy_rw back to false (#8110).
+		const ResolvedBackend alsaMmap = ResolveBackend("alsa", linuxAll, "pulse_input_capture");
+		assert(alsaMmap.mode == "override");
+		assert(alsaMmap.resolvedId == "alsa");
+		assert(alsaMmap.inputSourceId == "alsa_input_capture");
+		assert(!alsaMmap.legacyMode);
+		assert(alsaMmap.legacySettingKey == "legacy_rw");
+
+		std::map<std::string, bool> alsaSettings;
+		assert(ApplyResolvedLegacySetting(alsaSettings, alsaLegacy));
+		assert(alsaSettings["legacy_rw"]);
+		assert(ApplyResolvedLegacySetting(alsaSettings, alsaMmap));
+		assert(!alsaSettings["legacy_rw"]);
+
+		// When Auto resolves to ALSA, it also carries legacy_rw = false (#8110).
+		AvailableSources alsaOnly;
+		alsaOnly.alsa = true;
+		const ResolvedBackend autoAlsa = ResolveBackend("auto", alsaOnly, "alsa_input_capture");
+		assert(autoAlsa.resolvedId == "alsa");
+		assert(!autoAlsa.legacyMode);
+		assert(autoAlsa.legacySettingKey == "legacy_rw");
+
 		// When PipeWire daemon is not reachable and JACK is inactive, auto falls back to PulseAudio.
 		linuxAll.pipewireDaemonReachable = false;
 		linuxAll.jackActive = false;
@@ -89,6 +129,8 @@ int main()
 		assert(entries[0].id == "auto");
 		assert(entries[0].label == "Auto (WASAPI Low-Latency)");
 		assert(entries[0].inputSourceId == "wasapi_input_capture");
+		assert(!entries[0].legacyMode);
+		assert(entries[0].legacySettingKey == "legacy_shared_mode");
 		assert(HasEntryId(entries, "asio"));
 		assert(HasEntryId(entries, "wasapi"));
 		assert(HasEntryId(entries, "wasapi_legacy"));
@@ -106,6 +148,30 @@ int main()
 		assert(wasapiLegacy.inputSourceId == "wasapi_input_capture");
 		assert(wasapiLegacy.legacyMode);
 		assert(wasapiLegacy.legacySettingKey == "legacy_shared_mode");
+
+		// Switching back from WASAPI Legacy Shared to Auto or WASAPI must carry
+		// legacy_shared_mode = false so existing global mic sources clear it (#8110).
+		const ResolvedBackend wasapiAuto = ResolveBackend("auto", winAll, "wasapi_input_capture");
+		assert(wasapiAuto.mode == "auto");
+		assert(wasapiAuto.resolvedId == "wasapi");
+		assert(!wasapiAuto.legacyMode);
+		assert(wasapiAuto.legacySettingKey == "legacy_shared_mode");
+
+		const ResolvedBackend wasapiOverride = ResolveBackend("wasapi", winAll, "wasapi_input_capture");
+		assert(wasapiOverride.mode == "override");
+		assert(wasapiOverride.resolvedId == "wasapi");
+		assert(!wasapiOverride.legacyMode);
+		assert(wasapiOverride.legacySettingKey == "legacy_shared_mode");
+
+		std::map<std::string, bool> wasapiSettings;
+		assert(ApplyResolvedLegacySetting(wasapiSettings, wasapiLegacy));
+		assert(wasapiSettings["legacy_shared_mode"]);
+		assert(ApplyResolvedLegacySetting(wasapiSettings, wasapiAuto));
+		assert(!wasapiSettings["legacy_shared_mode"]);
+		assert(ApplyResolvedLegacySetting(wasapiSettings, wasapiLegacy));
+		assert(wasapiSettings["legacy_shared_mode"]);
+		assert(ApplyResolvedLegacySetting(wasapiSettings, wasapiOverride));
+		assert(!wasapiSettings["legacy_shared_mode"]);
 	}
 
 	// macOS ranking: Auto resolves to CoreAudio HAL, with explicit Legacy AudioQueue override.
@@ -117,6 +183,8 @@ int main()
 		assert(!entries.empty());
 		assert(entries[0].id == "auto");
 		assert(entries[0].label == "Auto (CoreAudio HAL)");
+		assert(!entries[0].legacyMode);
+		assert(entries[0].legacySettingKey == "legacy_audioqueue");
 		assert(HasEntryId(entries, "coreaudio"));
 		assert(HasEntryId(entries, "coreaudio_legacy"));
 
@@ -124,6 +192,28 @@ int main()
 		assert(macLegacy.mode == "override");
 		assert(macLegacy.legacyMode);
 		assert(macLegacy.legacySettingKey == "legacy_audioqueue");
+
+		// Switching back from CoreAudio Legacy AudioQueue to Auto or CoreAudio HAL must
+		// clear legacy_audioqueue back to false (#8110).
+		const ResolvedBackend macAuto = ResolveBackend("auto", macAll, "coreaudio_input_capture");
+		assert(macAuto.mode == "auto");
+		assert(!macAuto.legacyMode);
+		assert(macAuto.legacySettingKey == "legacy_audioqueue");
+
+		const ResolvedBackend macHal = ResolveBackend("coreaudio", macAll, "coreaudio_input_capture");
+		assert(macHal.mode == "override");
+		assert(!macHal.legacyMode);
+		assert(macHal.legacySettingKey == "legacy_audioqueue");
+
+		std::map<std::string, bool> macSettings;
+		assert(ApplyResolvedLegacySetting(macSettings, macLegacy));
+		assert(macSettings["legacy_audioqueue"]);
+		assert(ApplyResolvedLegacySetting(macSettings, macAuto));
+		assert(!macSettings["legacy_audioqueue"]);
+		assert(ApplyResolvedLegacySetting(macSettings, macLegacy));
+		assert(macSettings["legacy_audioqueue"]);
+		assert(ApplyResolvedLegacySetting(macSettings, macHal));
+		assert(!macSettings["legacy_audioqueue"]);
 	}
 
 	// JSON telemetry contract includes configured, mode, resolved_backend, legacy_mode, and display.
