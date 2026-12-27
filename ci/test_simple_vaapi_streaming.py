@@ -69,8 +69,11 @@ int main() {
         stop = source.index("\n#define ESTIMATE_STR", start)
         body = source[start:stop]
         self.assertIn("QSignalBlocker", body)
-        self.assertIn("simpleOutPreset->activated", source)
-        self.assertIn("curPreset = preset", source)
+        start = source.index("connect(ui->simpleOutPreset, &QComboBox::activated")
+        stop = source.index("\n\t});", start)
+        callback = source[start:stop]
+        self.assertIn("curPreset = preset", callback)
+        self.assertIn("if (loading || index < 0)", callback)
 
     def test_vaapi_service_settings_strip_x264_options_after_recommendations(self):
         runtime = (ROOT / "frontend/utility/SimpleOutput.cpp.hpp").read_text()
@@ -79,6 +82,51 @@ int main() {
         body = runtime[start:stop]
         self.assertGreater(body.index('obs_data_erase(videoSettings, "x264opts")'),
                            body.index("obs_service_apply_encoder_settings("))
+
+    def test_actual_vaapi_settings_follow_service_recommendations(self):
+        runtime = (ROOT / "frontend/utility/SimpleOutput.cpp.hpp").read_text()
+        start = runtime.index("/* Only use preset2 for legacy/FFmpeg NVENC Encoder. */")
+        end = runtime.index("if (!enforceBitrate)", start)
+        body = runtime[start:end]
+        program = r"""
+#include <map>
+#include <string>
+#include <cstring>
+using Data = std::map<std::string, std::string>;
+using namespace std;
+void obs_data_set_string(Data &d, const char *k, const char *v) { d[k] = v; }
+void obs_data_set_int(Data &d, const char *k, int v) { d[k] = to_string(v); }
+void obs_data_erase(Data &d, const char *k) { d.erase(k); }
+struct Main { int GetService() { return 1; } };
+void obs_service_apply_encoder_settings(int service, Data &video, Data &) {
+    if (service != 1) return;
+    obs_data_set_int(video, "keyint_sec", 2);
+    obs_data_set_int(video, "bitrate", 6000);
+    obs_data_set_string(video, "x264opts", "scenecut=0");
+}
+int main() {
+    Main m;
+    Main *main = &m;
+    Data videoSettings, audioSettings;
+    const char *encoder_id = "ffmpeg_vaapi_tex", *presetType = "Preset", *preset = "fast", *custom = "tune=film";
+    int videoBitrate = 9000, audioBitrate = 160;
+    bool advanced = true;
+""" + body + r"""
+    if (videoSettings["rate_control"] != "CBR" || videoSettings["bitrate"] != "6000") return 1;
+    if (videoSettings["keyint_sec"] != "2") return 2;
+    if (videoSettings.count("preset") || videoSettings.count("preset2") || videoSettings.count("x264opts")) return 3;
+    if (audioSettings["bitrate"] != "160") return 4;
+}
+"""
+        compiler = shutil.which("c++")
+        if not compiler:
+            self.skipTest("C++ compiler unavailable")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "test.cpp"
+            path.write_text(program)
+            exe = path.with_suffix("")
+            subprocess.run([compiler, "-std=c++17", str(path), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
 
     def test_vaapi_does_not_use_x264_preset_controls(self):
         source = (ROOT / "frontend/settings/OBSBasicSettings.cpp.hpp").read_text()

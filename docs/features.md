@@ -458,6 +458,12 @@ not get a line.
 
 ### Encoding, streaming and recording
 
+- Simple streaming offers hardware VAAPI H.264 when registered and supported
+  by the streaming service. Switching encoder choices preserves an unsaved
+  x264 preset, and unavailable VAAPI falls back to software encoding.
+  *Linux*, pending merge. Issue [#8082](https://github.com/obs-rust/obs-studio/issues/8082),
+  PR [#8084](https://github.com/obs-rust/obs-studio/pull/8084).
+
 - **No "Connect Account" in Settings > Stream (yet).** OBS Studio Rust
   builds don't offer the **Connect Account (recommended)** button for
   Twitch, YouTube or Restream, because upstream's account-linking apps

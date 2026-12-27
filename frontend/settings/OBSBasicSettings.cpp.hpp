@@ -771,6 +771,28 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 		&OBSBasicSettings::SimpleRecordingEncoderChanged);
 	connect(ui->simpleOutStrEncoder, &QComboBox::currentIndexChanged, this,
 		&OBSBasicSettings::SimpleStreamingEncoderChanged);
+	// Only a user selection updates the cached preset; clearing or rebuilding
+	// the list for a different encoder must not replace an unsaved choice.
+	connect(ui->simpleOutPreset, &QComboBox::activated, this, [this](int index) {
+		if (loading || index < 0) {
+			return;
+		}
+		const QString encoder = ui->simpleOutStrEncoder->currentData().toString();
+		const QString preset = ui->simpleOutPreset->itemData(index).toString();
+		if (encoder == SIMPLE_ENCODER_QSV || encoder == SIMPLE_ENCODER_QSV_AV1) {
+			curQSVPreset = preset;
+		} else if (encoder == SIMPLE_ENCODER_NVENC || encoder == SIMPLE_ENCODER_NVENC_HEVC ||
+			   encoder == SIMPLE_ENCODER_NVENC_AV1) {
+			curNVENCPreset = preset;
+		} else if (encoder == SIMPLE_ENCODER_AMD || encoder == SIMPLE_ENCODER_AMD_HEVC) {
+			curAMDPreset = preset;
+		} else if (encoder == SIMPLE_ENCODER_AMD_AV1) {
+			curAMDAV1Preset = preset;
+		} else if (encoder == SIMPLE_ENCODER_X264) {
+			curPreset = preset;
+		}
+	});
+
 	connect(ui->simpleOutStrEncoder, &QComboBox::currentIndexChanged, this,
 		&OBSBasicSettings::SimpleRecordingEncoderChanged);
 	connect(ui->simpleOutRecEncoder, &QComboBox::currentIndexChanged, this,
@@ -5578,6 +5600,7 @@ void OBSBasicSettings::SimpleStreamingEncoderChanged()
 	QString encoder = ui->simpleOutStrEncoder->currentData().toString();
 	QString selected_preset;
 	const char *defaultPreset = nullptr;
+	const QSignalBlocker presetSignals(ui->simpleOutPreset);
 
 	ui->simpleOutAdvanced->setVisible(true);
 	ui->simpleOutPresetLabel->setVisible(true);

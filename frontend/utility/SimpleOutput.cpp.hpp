@@ -379,6 +379,13 @@ void SimpleOutput::Update()
 	obs_data_set_int(audioSettings, "bitrate", audioBitrate);
 
 	obs_service_apply_encoder_settings(main->GetService(), videoSettings, audioSettings);
+	// Some services supply x264 options even if a hardware encoder is chosen.
+	// Keep their bitrate/keyframe recommendations, not their x264-only keys.
+	if (strcmp(encoder_id, "ffmpeg_vaapi_tex") == 0) {
+		obs_data_erase(videoSettings, "x264opts");
+		obs_data_erase(videoSettings, "preset");
+		obs_data_erase(videoSettings, "preset2");
+	}
 
 	if (!enforceBitrate) {
 		int maxVideoBitrate;
