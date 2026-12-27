@@ -45,6 +45,7 @@ struct coreaudio_data {
 	enum audio_format format;
 	enum speaker_layout speakers;
 	bool enable_downmix;
+	bool legacy_audioqueue;
 
 	/* Lock-free RT decoupling (#6353): zero locks/allocs/logs on CoreAudio RT thread. */
 	bool use_rt_ring;
@@ -559,7 +560,7 @@ static void *coreaudio_consumer_thread(void *arg)
 					audio.data[i] = (uint8_t *)planes[i];
 				}
 				audio.frames = (uint32_t)chunk_frames;
-				audio.speakers = ch;
+				audio.speakers = convert_ca_speaker_layout(ch);
 				audio.format = AUDIO_FORMAT_FLOAT_PLANAR;
 				audio.samples_per_sec = rate;
 				audio.timestamp = chunk_ts;
@@ -594,7 +595,8 @@ static void *coreaudio_consumer_thread(void *arg)
 
 static bool coreaudio_rt_ring_start(struct coreaudio_data *ca)
 {
-	if (ca->format != AUDIO_FORMAT_FLOAT_PLANAR || !ca->buf_list || ca->buf_list->mNumberBuffers == 0) {
+	if (ca->legacy_audioqueue || ca->format != AUDIO_FORMAT_FLOAT_PLANAR || !ca->buf_list ||
+	    ca->buf_list->mNumberBuffers == 0) {
 		ca->use_rt_ring = false;
 		return true;
 	}
@@ -948,7 +950,11 @@ static bool coreaudio_start(struct coreaudio_data *ca)
 	}
 
 	stat = AudioOutputUnitStart(ca->unit);
-	return ca_success(stat, ca, "coreaudio_start", "start audio");
+	if (ca_success(stat, ca, "coreaudio_start", "start audio")) {
+		ca->active = true;
+		return true;
+	}
+	return false;
 }
 
 static void coreaudio_stop(struct coreaudio_data *ca)
@@ -1197,6 +1203,7 @@ static void coreaudio_update(void *data, obs_data_t *settings)
 	ca->device_uid = bstrdup(new_id);
 
 	ca->enable_downmix = obs_data_get_bool(settings, "enable_downmix");
+	ca->legacy_audioqueue = obs_data_get_bool(settings, "legacy_audioqueue");
 	ca->buffer_frame_size = (uint32_t)obs_data_get_int(settings, "buffer_frame_size");
 	ca->channel_offset = (uint32_t)obs_data_get_int(settings, "channel_offset");
 
@@ -1211,6 +1218,7 @@ static void coreaudio_defaults(obs_data_t *settings)
 {
 	obs_data_set_default_string(settings, "device_id", "default");
 	obs_data_set_default_bool(settings, "enable_downmix", true);
+	obs_data_set_default_bool(settings, "legacy_audioqueue", false);
 	obs_data_set_default_int(settings, "buffer_frame_size", 0);
 	obs_data_set_default_int(settings, "channel_offset", 0);
 }
@@ -1240,6 +1248,7 @@ static void *coreaudio_create(obs_data_t *settings, obs_source_t *source, bool i
 	ca->source = source;
 	ca->input = input;
 	ca->enable_downmix = obs_data_get_bool(settings, "enable_downmix");
+	ca->legacy_audioqueue = obs_data_get_bool(settings, "legacy_audioqueue");
 	ca->buffer_frame_size = (uint32_t)obs_data_get_int(settings, "buffer_frame_size");
 	ca->channel_offset = (uint32_t)obs_data_get_int(settings, "channel_offset");
 

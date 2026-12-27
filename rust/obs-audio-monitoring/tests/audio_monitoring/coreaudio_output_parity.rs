@@ -397,14 +397,20 @@ fn hal_channel_mapping_scenarios_match_expected_layout_and_oracle() {
     assert_eq!(mono.state.resampler_to_speakers, 1);
 
     let fallback = oracle_outcome(oracle::HAL_UNSUPPORTED_7CH_FALLS_BACK);
-    assert_eq!(rust_outcome(oracle::HAL_UNSUPPORTED_7CH_FALLS_BACK), fallback);
+    assert_eq!(
+        rust_outcome(oracle::HAL_UNSUPPORTED_7CH_FALLS_BACK),
+        fallback
+    );
     assert!(!fallback.state.use_hal);
     assert!(fallback.state.queue);
     assert_eq!(fallback.state.channels, 2);
     assert_eq!(fallback.state.resampler_to_speakers, 2);
 
     let io_fail = oracle_outcome(oracle::HAL_MONO_IO_PROC_FAILS_FALLBACK);
-    assert_eq!(rust_outcome(oracle::HAL_MONO_IO_PROC_FAILS_FALLBACK), io_fail);
+    assert_eq!(
+        rust_outcome(oracle::HAL_MONO_IO_PROC_FAILS_FALLBACK),
+        io_fail
+    );
     assert!(!io_fail.state.use_hal);
     assert!(io_fail.state.queue);
     assert_eq!(io_fail.state.channels, 2);

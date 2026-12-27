@@ -39,6 +39,28 @@ static bool resolve_hal_output_device(const char *uid, uint32_t *out_id)
 	return stat == noErr && !coreaudio_out_device_is_unknown(*out_id);
 }
 
+static enum speaker_layout hal_speaker_layout(uint32_t channels)
+{
+	switch (channels) {
+	case 1:
+		return SPEAKERS_MONO;
+	case 2:
+		return SPEAKERS_STEREO;
+	case 3:
+		return SPEAKERS_2POINT1;
+	case 4:
+		return SPEAKERS_4POINT0;
+	case 5:
+		return SPEAKERS_4POINT1;
+	case 6:
+		return SPEAKERS_5POINT1;
+	case 8:
+		return SPEAKERS_7POINT1;
+	default:
+		return SPEAKERS_UNKNOWN;
+	}
+}
+
 static bool audio_monitor_init_hal(struct audio_monitor *monitor, struct coreaudio_out_output_info info,
 				   const char *uid)
 {
@@ -56,8 +78,12 @@ static bool audio_monitor_init_hal(struct audio_monitor *monitor, struct coreaud
 		return false;
 	}
 
-	const uint32_t channels = coreaudio_out_channels(monitor);
-	const uint32_t ch = channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : channels;
+	const enum speaker_layout hal_speakers = hal_speaker_layout(hal_desc.channels);
+	if (hal_speakers == SPEAKERS_UNKNOWN)
+		return false;
+
+	const uint32_t prev_channels = coreaudio_out_channels(monitor);
+	const uint32_t ch = hal_desc.channels;
 	for (uint32_t i = 0; i < ch; ++i) {
 		if (!coreaudio_out_create_ring(monitor, i))
 			goto fail;
@@ -67,13 +93,14 @@ static bool audio_monitor_init_hal(struct audio_monitor *monitor, struct coreaud
 						     .speakers = info.speakers,
 						     .planar = true};
 	struct coreaudio_out_resample_format to = {.sample_rate = (uint32_t)hal_desc.sample_rate,
-						   .speakers = info.speakers,
+						   .speakers = (int32_t)hal_speakers,
 						   .planar = true};
 
 	coreaudio_out_create_resampler(monitor, to, from);
 	if (!coreaudio_out_has_resampler(monitor))
 		goto fail;
 
+	coreaudio_out_set_channels(monitor, ch);
 	coreaudio_out_set_hal_device(monitor, dev_id, hal_desc.channels);
 	coreaudio_out_set_active(monitor, true);
 
@@ -99,6 +126,7 @@ fail:
 		coreaudio_out_destroy_ring(monitor, i);
 	}
 	coreaudio_out_clear_hal_device(monitor);
+	coreaudio_out_set_channels(monitor, prev_channels);
 	return false;
 }
 

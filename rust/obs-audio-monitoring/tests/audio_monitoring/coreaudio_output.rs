@@ -7,8 +7,8 @@
 //! against the unchanged C.
 
 use obs_audio_monitoring::coreaudio_output::{
-    Log, OutputInfo, ResampleFormat, buffer_audio, create, destroy, fill_buffer, free, init,
-    init_final, init_hal, on_audio_pause, on_audio_playback, reset,
+    Log, OutputInfo, ResampleFormat, buffer_audio, create, destroy, fill_buffer, free,
+    hal_speaker_layout, init, init_final, init_hal, on_audio_pause, on_audio_playback, reset,
 };
 use obs_audio_monitoring::pulse_monitor::DO_NOT_SELF_MONITOR;
 
@@ -555,4 +555,20 @@ fn init_hal_mono_failure_restores_obs_channels_for_audioqueue_fallback() {
             planar: false,
         })
     );
+}
+
+#[test]
+fn hal_speaker_layout_maps_supported_counts_and_rejects_others() {
+    assert_eq!(hal_speaker_layout(0), None);
+    assert_eq!(hal_speaker_layout(1), Some(1));
+    assert_eq!(hal_speaker_layout(2), Some(2));
+    assert_eq!(hal_speaker_layout(3), Some(3));
+    assert_eq!(hal_speaker_layout(4), Some(4));
+    assert_eq!(hal_speaker_layout(5), Some(5));
+    assert_eq!(hal_speaker_layout(6), Some(6));
+    assert_eq!(hal_speaker_layout(7), None);
+    assert_eq!(hal_speaker_layout(8), Some(8));
+    for channels in 9..=16 {
+        assert_eq!(hal_speaker_layout(channels), None);
+    }
 }
