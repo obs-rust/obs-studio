@@ -771,6 +771,8 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 		&OBSBasicSettings::SimpleRecordingEncoderChanged);
 	connect(ui->simpleOutStrEncoder, &QComboBox::currentIndexChanged, this,
 		&OBSBasicSettings::SimpleStreamingEncoderChanged);
+	connect(ui->simpleOutPreset, &QComboBox::activated, this, &OBSBasicSettings::RememberSimpleStreamingPreset);
+
 	connect(ui->simpleOutStrEncoder, &QComboBox::currentIndexChanged, this,
 		&OBSBasicSettings::SimpleRecordingEncoderChanged);
 	connect(ui->simpleOutRecEncoder, &QComboBox::currentIndexChanged, this,
@@ -3963,7 +3965,9 @@ void OBSBasicSettings::SaveOutputSettings()
 	SaveComboData(ui->simpleOutRecFormat, "SimpleOutput", "RecFormat2");
 	SaveCheckBox(ui->simpleOutAdvanced, "SimpleOutput", "UseAdvanced");
 	SaveCheckBox(ui->simpleStreamLowLatency, "SimpleOutput", "StreamLowLatency");
-	SaveComboData(ui->simpleOutPreset, "SimpleOutput", presetType);
+	if (encoder != "vaapi") {
+		SaveComboData(ui->simpleOutPreset, "SimpleOutput", presetType);
+	}
 	SaveEdit(ui->simpleOutCustom, "SimpleOutput", "x264Settings");
 	SaveComboData(ui->simpleOutRecQuality, "SimpleOutput", "RecQuality");
 	SaveComboData(ui->simpleOutRecEncoder, "SimpleOutput", "RecEncoder");
@@ -5571,16 +5575,53 @@ void OBSBasicSettings::SimpleRecordingQualityChanged()
 
 extern const char *get_simple_output_encoder(const char *encoder);
 
+// Only a user selection updates the cached preset. Rebuilding the list
+// for a different encoder must not replace an unsaved choice.
+void OBSBasicSettings::RememberSimpleStreamingPreset(int index)
+{
+	if (loading || index < 0) {
+		return;
+	}
+	const QString encoder = ui->simpleOutStrEncoder->currentData().toString();
+	const QString selectedPreset = ui->simpleOutPreset->itemData(index).toString();
+	if (encoder == SIMPLE_ENCODER_QSV || encoder == SIMPLE_ENCODER_QSV_AV1) {
+		curQSVPreset = selectedPreset;
+	} else if (encoder == SIMPLE_ENCODER_NVENC || encoder == SIMPLE_ENCODER_NVENC_HEVC ||
+		   encoder == SIMPLE_ENCODER_NVENC_AV1) {
+		curNVENCPreset = selectedPreset;
+	} else if (encoder == SIMPLE_ENCODER_AMD || encoder == SIMPLE_ENCODER_AMD_HEVC) {
+		curAMDPreset = selectedPreset;
+	} else if (encoder == SIMPLE_ENCODER_AMD_AV1) {
+		curAMDAV1Preset = selectedPreset;
+	} else if (encoder == SIMPLE_ENCODER_X264) {
+		curPreset = selectedPreset;
+	}
+}
+
 void OBSBasicSettings::SimpleStreamingEncoderChanged()
 {
 	QString encoder = ui->simpleOutStrEncoder->currentData().toString();
 	QString selected_preset;
 	const char *defaultPreset = nullptr;
+	const QSignalBlocker presetSignals(ui->simpleOutPreset);
 
 	ui->simpleOutAdvanced->setVisible(true);
 	ui->simpleOutPresetLabel->setVisible(true);
 	ui->simpleOutPreset->setVisible(true);
 	ui->simpleOutPreset->clear();
+
+	// VAAPI has no x264-style preset or custom x264 options.
+	if (encoder == "vaapi") {
+		ui->simpleOutAdvanced->setVisible(false);
+		ui->simpleOutPreset->setVisible(false);
+		ui->simpleOutPresetLabel->setVisible(false);
+		ui->simpleOutCustom->setVisible(false);
+		ui->simpleOutCustomLabel->setVisible(false);
+		return;
+	}
+
+	ui->simpleOutCustom->setVisible(ui->simpleOutAdvanced->isChecked());
+	ui->simpleOutCustomLabel->setVisible(ui->simpleOutAdvanced->isChecked());
 
 	if (encoder == SIMPLE_ENCODER_QSV || encoder == SIMPLE_ENCODER_QSV_AV1) {
 		ui->simpleOutPreset->addItem("speed", "speed");
