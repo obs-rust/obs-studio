@@ -2982,19 +2982,13 @@ pub(crate) unsafe fn gs_shader_set_vec4(param: *mut gs_sparam_t, val: *const vec
     }
 }
 
-/// `gs_shader_set_texture`: the oracle stores only the 8-byte texture
-/// pointer (`sizeof(gs_texture_t *)`), not a 16-byte `gs_shader_texture`
-/// (the documented quirk; only `gs_shader_set_val` can set the srgb flag).
+/// `gs_shader_set_texture`: stores a `gs_shader_texture` with `srgb` false,
+/// the value that `update_texture_param` reads. The original OBS stores the
+/// pointer alone, which no draw loads (#8023).
 pub(crate) unsafe fn gs_shader_set_texture(param: *mut gs_sparam_t, val: *mut gs_texture_t) {
-    // SAFETY: valid stack value for the duration of the call.
-    unsafe {
-        let raw = val as usize;
-        let bytes = std::slice::from_raw_parts(
-            (&raw as *const usize).cast::<u8>(),
-            std::mem::size_of::<usize>(),
-        );
-        set_val_inline_ptr(param, Some(bytes), std::mem::size_of::<usize>());
-    }
+    let value = pure::encode_texture_param(val as usize);
+    // SAFETY: per the export's contract; `value` lives through the call.
+    unsafe { set_val_inline_ptr(param, Some(&value), value.len()) }
 }
 
 /// `gs_shader_set_val`: copies `size` bytes from `val`.
