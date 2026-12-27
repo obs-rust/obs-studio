@@ -8,7 +8,7 @@ use ::core::ffi::{CStr, c_char, c_int, c_void};
 
 unsafe extern "C" {
     fn obs_output_signal_stop_entry_valid(output: *const c_void, func: *const c_char) -> bool;
-    fn obs_output_signal_stop_entry_set_stop_code(output: *mut c_void, code: c_int);
+    pub(super) fn obs_output_signal_stop_entry_set_stop_code(output: *mut c_void, code: c_int);
     fn obs_output_signal_stop_entry_retry_max(output: *const c_void) -> c_int;
     fn obs_output_signal_stop_entry_check_reconnect_cb(output: *mut c_void, code: c_int) -> bool;
     fn obs_output_signal_stop_entry_reconnecting(output: *const c_void) -> bool;
@@ -30,9 +30,14 @@ impl Output for Live {
         unsafe { obs_output_signal_stop_entry_valid(self.0, func.as_ptr()) }
     }
     fn set_stop_code(&mut self, code: i32) {
-        // SAFETY: valid() passed, so the output is the caller's live one;
-        // the adapter stores its stop code, as the C did.
-        unsafe { obs_output_signal_stop_entry_set_stop_code(self.0, code) }
+        // SAFETY: valid() passed, so the output is the caller's live one, and
+        // its reason lives as long as it (#7884).
+        match unsafe { crate::ffi::output_threads::stop_code(self.0) } {
+            Some((reason, mut field)) => reason.store(&mut field, code),
+            // SAFETY: as above; the adapter stores its stop code, as the C
+            // did.
+            None => unsafe { obs_output_signal_stop_entry_set_stop_code(self.0, code) },
+        }
     }
     fn reconnect_retry_max(&mut self) -> i32 {
         // SAFETY: as in set_stop_code(); the adapter reads the setting.

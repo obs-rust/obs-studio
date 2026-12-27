@@ -43,7 +43,10 @@
  *   marked as reconnecting, or whose plugin answers with a dropped connection
  *   (#7880). The output reconnected and started again after the stop;
  * - an obs_shutdown() from the plugin's stop or from a "stop" handler inside
- *   it (#7878). It waited for the stop it ran in, forever.
+ *   it (#7878). It waited for the stop it ran in, forever;
+ * - a forced stop after the plugin stored its error and before the "stop" is
+ *   built, with the plugin's stop silent or answering success (#7884). The
+ *   "stop" said success.
  *
  * libobs is a shared library here, so this executable can define
  * pthread_create, pthread_detach and pthread_join itself, which the dynamic
@@ -222,6 +225,8 @@ static struct {
 	bool silent_stop;
 	/* the plugin answers a stop with a dropped connection */
 	bool dropping_stop;
+	/* the plugin answers a stop with an error (#7884) */
+	bool error_stop;
 	/* the plugin's stop returns only once the output is started again, and
 	 * that start only once the stop is over */
 	bool start_in_stop;
@@ -398,6 +403,8 @@ static void owner_stop(void *data, uint64_t ts)
 		shutdown_inside();
 	if (rec.dropping_stop)
 		obs_output_signal_stop(data, OBS_OUTPUT_DISCONNECTED);
+	else if (rec.error_stop)
+		obs_output_signal_stop(data, OBS_OUTPUT_ERROR);
 	else if (!rec.silent_stop)
 		obs_output_signal_stop(data, OBS_OUTPUT_SUCCESS);
 	if (rec.start_in_stop) {
@@ -1372,6 +1379,133 @@ static void a_stop_answered_with_a_dropped_connection_stops(void **state)
 }
 
 /* ------------------------------------------------------------------------- */
+/* The reason a "stop" carries (#7884) */
+
+static volatile long first_stop_code;
+
+static void record_stop_code(void *param, calldata_t *cd)
+{
+	UNUSED_PARAMETER(param);
+	if (os_atomic_inc_long(&stop_signals) == 1)
+		os_atomic_set_long(&first_stop_code, (long)calldata_int(cd, "code"));
+	os_event_signal(stopped);
+}
+
+static void *error_thread(void *param)
+{
+	role = ROLE_NETWORK;
+	obs_output_signal_stop(param, OBS_OUTPUT_ERROR);
+	return NULL;
+}
+
+/* The network thread has stored its error and waits, before its "stop" is
+ * built, until the test lets it go. It does not reconnect. */
+static bool hold_then_refuse(void *data, obs_output_t *output, int code)
+{
+	UNUSED_PARAMETER(data);
+	UNUSED_PARAMETER(output);
+	UNUSED_PARAMETER(code);
+	if (role == ROLE_NETWORK) {
+		os_event_signal(asked);
+		os_event_wait(let_run);
+	}
+	return false;
+}
+
+static obs_output_t *watch_stop_codes(void)
+{
+	obs_output_t *out = create(ATTEMPT_CONNECTS, 0);
+	stop_signals = 0;
+	first_stop_code = 1;
+	signal_handler_connect(obs_output_get_signal_handler(out), "stop", record_stop_code, NULL);
+	return out;
+}
+
+/* The first "stop" carries `code`, and the output is over. `stops` "stop"s
+ * came in all. */
+static void assert_stops_with(obs_output_t *out, long stops, long code)
+{
+	assert_int_equal(os_event_timedwait(stopped, WAIT_MS), 0);
+	wait_inactive(out);
+	os_sleep_ms(200);
+	assert_int_equal(os_atomic_load_long(&stop_signals), stops);
+	assert_int_equal(os_atomic_load_long(&first_stop_code), code);
+	obs_output_release(out);
+	assert_int_equal(os_event_timedwait(destroyed, WAIT_MS), 0);
+	assert_int_equal(rec.destroys, 1);
+}
+
+/* The control: nothing else stops the output, and its "stop" carries the
+ * plugin's error. */
+static void a_plugin_error_is_the_reason_of_its_stop(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up)
+		skip();
+	obs_output_t *out = watch_stop_codes();
+	assert_true(obs_output_start(out));
+	pthread_t thread;
+	assert_int_equal(pthread_create(&thread, NULL, error_thread, out), 0);
+	assert_int_equal(pthread_join(thread, NULL), 0);
+	assert_stops_with(out, 1, OBS_OUTPUT_ERROR);
+}
+
+/* The plugin stores its error, and the user's forced stop comes before the
+ * "stop" is built. The forced stop cleared the code, and the "stop" said
+ * success: the frontend showed no error for an output that failed. */
+static void plugin_error_then_forced_stop(bool silent)
+{
+	obs_output_t *out = watch_stop_codes();
+	rec.silent_stop = silent;
+	obs_output_set_reconnect_callback(out, hold_then_refuse, NULL);
+	assert_true(obs_output_start(out));
+	assert_int_equal(os_event_init(&asked, OS_EVENT_TYPE_MANUAL), 0);
+	pthread_t thread;
+	assert_int_equal(pthread_create(&thread, NULL, error_thread, out), 0);
+	assert_int_equal(os_event_timedwait(asked, WAIT_MS), 0);
+	obs_output_force_stop(out);
+	os_event_signal(let_run);
+	assert_int_equal(pthread_join(thread, NULL), 0);
+	os_event_destroy(asked);
+	obs_output_set_reconnect_callback(out, NULL, NULL);
+	/* An answering plugin ends the capture first, and the network thread's
+	 * end that comes after sends a second "stop", as in the C. */
+	assert_stops_with(out, silent ? 1 : 2, OBS_OUTPUT_ERROR);
+}
+
+static void a_plugin_error_before_a_forced_stop_is_its_reason(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	plugin_error_then_forced_stop(true);
+}
+
+/* The plugin's stop answers with success after its error: an error that waits
+ * for its "stop" is not replaced by a success, and the first "stop" carries it. */
+static void a_success_answer_does_not_replace_a_waiting_error(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	plugin_error_then_forced_stop(false);
+}
+
+/* The forced stop comes first and the plugin answers it with an error: the
+ * plugin's error is the reason, as in the C. */
+static void an_error_answer_to_a_forced_stop_is_its_reason(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up)
+		skip();
+	obs_output_t *out = watch_stop_codes();
+	rec.error_stop = true;
+	assert_true(obs_output_start(out));
+	obs_output_force_stop(out);
+	assert_stops_with(out, 1, OBS_OUTPUT_ERROR);
+}
+
+/* ------------------------------------------------------------------------- */
 
 /* A handler that stays in its call until the test lets it go. */
 static os_event_t *in_handler;
@@ -1556,6 +1690,10 @@ int main(void)
 		cmocka_unit_test_setup_teardown(a_stop_before_the_reconnect_is_not_undone, setup, teardown),
 		cmocka_unit_test_setup_teardown(a_silent_stop_before_the_reconnect_is_not_undone, setup, teardown),
 		cmocka_unit_test_setup_teardown(a_stop_answered_with_a_dropped_connection_stops, setup, teardown),
+		cmocka_unit_test_setup_teardown(a_plugin_error_is_the_reason_of_its_stop, setup, teardown),
+		cmocka_unit_test_setup_teardown(a_plugin_error_before_a_forced_stop_is_its_reason, setup, teardown),
+		cmocka_unit_test_setup_teardown(a_success_answer_does_not_replace_a_waiting_error, setup, teardown),
+		cmocka_unit_test_setup_teardown(an_error_answer_to_a_forced_stop_is_its_reason, setup, teardown),
 		cmocka_unit_test_setup_teardown(a_shutdown_in_the_plugin_s_stop_is_refused, setup, teardown),
 		cmocka_unit_test_setup_teardown(a_shutdown_in_a_stop_handler_is_refused, setup, teardown),
 		cmocka_unit_test_setup_teardown(a_shutdown_waits_for_an_output_that_was_left_to_a_call, setup,

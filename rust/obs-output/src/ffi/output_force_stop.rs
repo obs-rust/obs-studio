@@ -27,8 +27,13 @@ impl Output for Live {
         unsafe { obs_output_force_stop_stopping(self.0) }
     }
     fn clear_stop_code(&mut self) {
-        // SAFETY: as in stopping().
-        unsafe { obs_output_force_stop_clear_code(self.0) }
+        // SAFETY: as in stopping(); the reason lives as long as the output.
+        // An error that waits for its "stop" stays (#7884).
+        match unsafe { crate::ffi::output_threads::stop_code(self.0) } {
+            Some((code, mut field)) => code.clear(&mut field),
+            // SAFETY: as in stopping().
+            None => unsafe { obs_output_force_stop_clear_code(self.0) },
+        }
     }
     fn signal_stopping(&mut self) {
         // SAFETY: as in stopping(); the adapter signals the output's own

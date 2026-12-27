@@ -21,7 +21,7 @@ unsafe extern "C" {
     fn obs_output_stop_signal_init(params: *mut Calldata);
     fn obs_output_stop_signal_set_last_error(params: *mut Calldata, last_error: *const c_char);
     fn obs_output_stop_signal_free_last_error(last_error: *mut c_char);
-    fn obs_output_stop_signal_stop_code(output: *const Output) -> c_int;
+    pub(super) fn obs_output_stop_signal_stop_code(output: *const Output) -> c_int;
     fn obs_output_stop_signal_set_code(params: *mut Calldata, code: c_longlong);
     fn obs_output_stop_signal_set_output(output: *mut Output, params: *mut Calldata);
     fn obs_output_stop_signal_send(output: *mut Output, params: *mut Calldata);
@@ -57,8 +57,13 @@ impl StopSignalFields for Live {
         unsafe { obs_output_stop_signal_free_last_error(last_error) }
     }
     fn stop_code(&mut self) -> i32 {
-        // SAFETY: see the impl.
-        unsafe { obs_output_stop_signal_stop_code(self.0) }
+        // SAFETY: see the impl; the reason lives as long as the output. The
+        // "stop" takes it (#7884).
+        match unsafe { crate::ffi::output_threads::stop_code(self.0.cast()) } {
+            Some((code, mut field)) => code.take(&mut field),
+            // SAFETY: see the impl.
+            None => unsafe { obs_output_stop_signal_stop_code(self.0) },
+        }
     }
     fn set_code(&mut self, params: &mut *mut Calldata, code: i64) {
         // SAFETY: see the impl.

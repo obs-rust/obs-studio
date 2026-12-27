@@ -27,8 +27,8 @@ use super::output_end_data_capture::EndCaptureThreads;
 use super::output_end_data_capture_threads::{run_end_thread, run_shutdown_thread};
 use crate::output_end_data_capture::EndThreadStart;
 use crate::output_threads::{
-    Answers, EndMirror, EndStart, EndThreads, HandOver, Mirror, Reconnects, StopWord, User, Users,
-    inside_any,
+    Answers, EndMirror, EndStart, EndThreads, HandOver, Mirror, Reconnects, StopCode,
+    StopCodeField, StopWord, User, Users, inside_any,
 };
 
 /// `struct obs_output_threads_fields` of
@@ -119,6 +119,7 @@ struct State {
     reconnects: Arc<Reconnects<FieldMirror>>,
     users: Arc<Users<Left>>,
     answers: Answers,
+    code: StopCode,
 }
 
 /// # Safety
@@ -159,6 +160,7 @@ pub(crate) unsafe fn create(output: *mut c_void) {
         reconnects: Arc::new(Reconnects::new(FieldMirror(fields))),
         users: Arc::default(),
         answers: Answers::default(),
+        code: StopCode::default(),
     });
     // SAFETY: as above; the slot is this module's.
     unsafe { *fields.state = Box::into_raw(state).cast() };
@@ -201,6 +203,32 @@ pub(crate) unsafe fn stop_word<'a>(output: *mut c_void) -> StopWord<'a> {
 pub(crate) unsafe fn answers<'a>(output: *mut c_void) -> Option<&'a Answers> {
     // SAFETY: the caller keeps the output live.
     unsafe { state(output) }.map(|state| &state.answers)
+}
+
+/// `output->stop_code` through the private adapters of the live C.
+pub(crate) struct StopCodeOf(*mut c_void);
+
+impl StopCodeField for StopCodeOf {
+    fn get(&mut self) -> i32 {
+        // SAFETY: stop_code() handed out a live output.
+        unsafe { super::output_stop_signal::obs_output_stop_signal_stop_code(self.0) }
+    }
+    fn set(&mut self, value: i32) {
+        // SAFETY: as in get().
+        unsafe {
+            super::output_signal_stop::obs_output_signal_stop_entry_set_stop_code(self.0, value)
+        }
+    }
+}
+
+/// The lock and rules of the output's `stop_code` (#7884), and the field. None
+/// for an output without a state, which writes the field as the C did.
+///
+/// # Safety
+/// `output` is live while the result is used.
+pub(crate) unsafe fn stop_code<'a>(output: *mut c_void) -> Option<(&'a StopCode, StopCodeOf)> {
+    // SAFETY: the caller keeps the output live.
+    unsafe { state(output) }.map(|state| (&state.code, StopCodeOf(output)))
 }
 
 /// The output is about to be started. A reconnect attempt belongs to the start

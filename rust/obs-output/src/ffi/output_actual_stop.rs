@@ -123,8 +123,13 @@ impl Output for Live {
         unsafe { obs_output_actual_stop_entry_clear_delay_capturing(self.0) }
     }
     fn set_stop_success(&mut self) {
-        // SAFETY: as in stopping().
-        unsafe { obs_output_actual_stop_entry_set_stop_success(self.0) }
+        // SAFETY: as in stopping(); the reason lives as long as the output
+        // (#7884).
+        match unsafe { output_threads::stop_code(self.0) } {
+            Some((code, mut field)) => code.succeed(&mut field),
+            // SAFETY: as in stopping().
+            None => unsafe { obs_output_actual_stop_entry_set_stop_success(self.0) },
+        }
     }
     fn ask(&mut self, in_progress: bool) {
         // SAFETY: as in stopping().

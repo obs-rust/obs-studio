@@ -2611,6 +2611,13 @@ area.
   in the log, and OBS keeps running. Before, the shutdown waited for that
   stop forever. *All*, pending merge. Issue
   [#7878](https://github.com/obs-rust/obs-studio/issues/7878).
+- When a stream or recording failed (a dropped connection, a full disk) just
+  as it was being stopped, or while a stop was forcing it to end, OBS could
+  report a normal stop and show no error, or show "disconnected" for a stream
+  the user stopped while it waited to reconnect. The reason of each stop is
+  now kept in one place under a lock: an error is not replaced by the stop
+  that comes after it. *All*, pending merge. Issue
+  [#7884](https://github.com/obs-rust/obs-studio/issues/7884).
 - A Hybrid MP4 or MOV recording could lose its last video frame or last
   audio packet, for example when it was stopped right after a keyframe. *All*,
   pending merge. Issue [#7883](https://github.com/obs-rust/obs-studio/issues/7883).
