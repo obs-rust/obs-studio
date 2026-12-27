@@ -11,3 +11,5 @@ mod hevc;
 mod hevc_parity;
 mod mp4;
 mod mp4_parity;
+mod mp4_queues;
+mod mp4_queues_parity;

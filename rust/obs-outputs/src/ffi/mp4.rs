@@ -108,31 +108,41 @@ unsafe fn string<'a>(text: *const c_char) -> Option<&'a [u8]> {
     (!text.is_null()).then(|| unsafe { CStr::from_ptr(text) }.to_bytes())
 }
 
+/// `enum mp4_track_type`
+pub(super) fn kind(kind: i32) -> Kind {
+    match kind {
+        1 => Kind::Video,
+        3 => Kind::Chapters,
+        _ => Kind::Audio,
+    }
+}
+
+/// `enum mp4_codec`
+pub(super) fn codec(codec: i32) -> Codec {
+    match codec {
+        1 => Codec::H264,
+        2 => Codec::Hevc,
+        3 => Codec::Av1,
+        4 => Codec::ProRes,
+        5 => Codec::Aac,
+        6 => Codec::Opus,
+        7 => Codec::Flac,
+        8 => Codec::Alac,
+        9 => Codec::PcmI16,
+        10 => Codec::PcmI24,
+        11 => Codec::PcmF32,
+        12 => Codec::Text,
+        _ => Codec::Unknown,
+    }
+}
+
 /// # Safety
 ///
 /// Every pointer in `raw` is as `outputs-mux.h` says, during `'a`.
 unsafe fn track<'a>(raw: &Mp4Track) -> Track<'a> {
     Track {
-        kind: match raw.kind {
-            1 => Kind::Video,
-            3 => Kind::Chapters,
-            _ => Kind::Audio,
-        },
-        codec: match raw.codec {
-            1 => Codec::H264,
-            2 => Codec::Hevc,
-            3 => Codec::Av1,
-            4 => Codec::ProRes,
-            5 => Codec::Aac,
-            6 => Codec::Opus,
-            7 => Codec::Flac,
-            8 => Codec::Alac,
-            9 => Codec::PcmI16,
-            10 => Codec::PcmI24,
-            11 => Codec::PcmF32,
-            12 => Codec::Text,
-            _ => Codec::Unknown,
-        },
+        kind: kind(raw.kind),
+        codec: codec(raw.codec),
         id: raw.id,
         samples: raw.samples,
         duration: raw.duration,

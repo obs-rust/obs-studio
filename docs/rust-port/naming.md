@@ -70,7 +70,7 @@ One name per thing, so releases, crates and tags can't be confused (#320).
 | `plugins/obs-nvenc/` (CUDA/NVENC loader) | `rust/obs-nvenc`, linked through `rust/obs-nvenc-plugin` |
 | `plugins/win-asio/` (Windows ASIO SIMD DSP, ring bank, routing) | `rust/obs-asio`, linked through `rust/obs-asio-native` |
 | `plugins/obs-filters/` (device-independent DSP, Phase 7 pilot) | `rust/obs-filters`, linked through `rust/obs-filters-plugin` |
-| `plugins/obs-outputs/` (packet writers: `flv-mux.c.h`, `rtmp-hevc.c.h`, `rtmp-av1.c.h`, the boxes of `mp4-mux.c.h`) | `rust/obs-outputs`, linked through `rust/obs-outputs-plugin` |
+| `plugins/obs-outputs/` (packet writers: `flv-mux.c.h`, `rtmp-hevc.c.h`, `rtmp-av1.c.h`, the boxes and sample tables of `mp4-mux.c.h`) | `rust/obs-outputs`, linked through `rust/obs-outputs-plugin` |
 | `plugins/obs-ffmpeg/ffmpeg-mux/` (the pipe protocol, #7693) | `rust/obs-mux-protocol`, linked through `rust/obs-mux-helper-plugin` |
 | `plugins/obs-ffmpeg/ffmpeg-mux/` (the helper process, #7693) | `rust/obs-mux-helper`, linked through `rust/obs-mux-helper-plugin` |
 | `plugins/linux-pipewire/` (frame layout, frame pacer, reconnect policy) | `rust/obs-linux-pipewire`, linked through `rust/obs-linux-pipewire-plugin` |
