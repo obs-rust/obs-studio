@@ -122,6 +122,20 @@ impl MonitoringMixSource {
         for _ in 0..channels {
             fifos.push(ContiguousSpscFifo::new(MONITORING_FIFO_CAPACITY)?);
         }
+        Self::from_fifos(sample_rate, fifos, source_has_video)
+    }
+
+    /// Creates a monitored source from pre-constructed per-channel SPSC FIFOs.
+    #[must_use]
+    pub fn from_fifos(
+        sample_rate: u32,
+        fifos: Vec<ContiguousSpscFifo>,
+        source_has_video: bool,
+    ) -> Option<Self> {
+        let channels = fifos.len();
+        if sample_rate == 0 || channels == 0 || channels > MAX_AUDIO_CHANNELS {
+            return None;
+        }
         Some(Self {
             sample_rate,
             channels,
@@ -129,6 +143,14 @@ impl MonitoringMixSource {
             fifos,
             delay: Mutex::new(DelayState::new()),
         })
+    }
+
+    /// Returns the readable frame count for `channel`, or `0` if out of range.
+    #[must_use]
+    pub fn channel_readable_frames(&self, channel: usize) -> usize {
+        self.fifos
+            .get(channel)
+            .map_or(0, ContiguousSpscFifo::readable_frames)
     }
 
     /// Returns the ring-buffer backing strategy used by this source's channels.
@@ -158,16 +180,29 @@ impl MonitoringMixSource {
     }
 
     fn write_planes_to_fifos(&self, planes: &[&[f32]], frames: usize) {
-        let writable = self.fifos[0].writable_frames();
-        let to_write = frames.min(writable);
+        let min_plane_len = planes
+            .iter()
+            .take(self.channels)
+            .map(|p| p.len())
+            .min()
+            .unwrap_or(0);
+        let writable = self
+            .fifos
+            .iter()
+            .take(self.channels)
+            .map(ContiguousSpscFifo::writable_frames)
+            .min()
+            .unwrap_or(0);
+        let to_write = frames.min(min_plane_len).min(writable);
         if to_write == 0 {
             return;
         }
         // Write channel `channels - 1` down to `0` so channel 0 acts as the
         // publication barrier for readable frame counts on the consumer side.
+        // Because `to_write` is bounded by the minimum writable space and plane
+        // length across all channels, every channel advances identically (#8115).
         for ch in (0..self.channels).rev() {
-            let src = planes[ch];
-            let slice = &src[..to_write.min(src.len())];
+            let slice = &planes[ch][..to_write];
             let _ = self.fifos[ch].write(slice);
         }
     }
@@ -208,7 +243,13 @@ impl MonitoringMixSource {
             packet_ns,
         );
 
-        let padding_frames = self.fifos[0].readable_frames() as u64;
+        let padding_frames = self
+            .fifos
+            .iter()
+            .take(self.channels)
+            .map(ContiguousSpscFifo::readable_frames)
+            .min()
+            .unwrap_or(0) as u64;
         let padding_ns = audio_frames_to_ns(self.sample_rate, padding_frames);
 
         while let Some(front) = state.queue.front() {
@@ -236,17 +277,28 @@ impl MonitoringMixSource {
     }
 
     fn write_flat_packet_to_fifos(&self, samples: &[f32], frames: usize) {
-        let writable = self.fifos[0].writable_frames();
-        let to_write = frames.min(writable);
+        if frames == 0 {
+            return;
+        }
+        let max_packet_frames = (0..self.channels)
+            .map(|ch| samples.len().saturating_sub(ch.saturating_mul(frames)))
+            .min()
+            .unwrap_or(0);
+        let writable = self
+            .fifos
+            .iter()
+            .take(self.channels)
+            .map(ContiguousSpscFifo::writable_frames)
+            .min()
+            .unwrap_or(0);
+        let to_write = frames.min(max_packet_frames).min(writable);
         if to_write == 0 {
             return;
         }
         for ch in (0..self.channels).rev() {
             let start = ch * frames;
             let end = start + to_write;
-            if end <= samples.len() {
-                let _ = self.fifos[ch].write(&samples[start..end]);
-            }
+            let _ = self.fifos[ch].write(&samples[start..end]);
         }
     }
 
@@ -256,11 +308,26 @@ impl MonitoringMixSource {
         if mix_planes.len() < self.channels || max_frames == 0 {
             return 0;
         }
-        let readable = self.fifos[0].readable_frames();
+        let readable = self
+            .fifos
+            .iter()
+            .take(self.channels)
+            .map(ContiguousSpscFifo::readable_frames)
+            .min()
+            .unwrap_or(0);
         if readable == 0 {
             return 0;
         }
-        let frames = readable.min(max_frames);
+        let min_dst_len = mix_planes
+            .iter()
+            .take(self.channels)
+            .map(|p| p.len())
+            .min()
+            .unwrap_or(0);
+        let frames = readable.min(max_frames).min(min_dst_len);
+        if frames == 0 {
+            return 0;
+        }
         for ch in (0..self.channels).rev() {
             let dst = &mut mix_planes[ch][..frames];
             let mut offset = 0usize;

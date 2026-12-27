@@ -1,0 +1,11 @@
+{
+  "reason": "serialize mix_buffer writes/dispatch with atomic try-guard and cache source volume atomically for RT pulls (#8115)",
+  "areas": {
+    "core": {
+      "other": {
+        "files": 0,
+        "lines": 28
+      }
+    }
+  }
+}

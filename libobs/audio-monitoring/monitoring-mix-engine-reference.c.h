@@ -120,7 +120,13 @@ static bool mmix_ref_process_delay(struct obs_monitoring_mix_source_handle *h, c
 		h->time_since_prev = 0;
 	}
 
-	const long readable = spsc_fifo_readable_frames(&h->fifo[0]);
+	long readable = spsc_fifo_readable_frames(&h->fifo[0]);
+	for (uint32_t ch = 1; ch < h->channels; ch++) {
+		const long ch_readable = spsc_fifo_readable_frames(&h->fifo[ch]);
+		if (ch_readable < readable) {
+			readable = ch_readable;
+		}
+	}
 	const uint64_t pad_ns = audio_frames_to_ns(h->sample_rate, readable > 0 ? (uint64_t)readable : 0);
 
 	while (h->delay_buffer.size != 0) {
@@ -175,9 +181,18 @@ void obs_monitoring_mix_source_push(const struct obs_monitoring_mix_source_handl
 	}
 
 	long to_write = (long)src_frames;
-	const long writable = spsc_fifo_writable_frames(&h->fifo[0]);
+	long writable = spsc_fifo_writable_frames(&h->fifo[0]);
+	for (uint32_t ch = 1; ch < h->channels; ch++) {
+		const long ch_writable = spsc_fifo_writable_frames(&h->fifo[ch]);
+		if (ch_writable < writable) {
+			writable = ch_writable;
+		}
+	}
 	if (to_write > writable) {
 		to_write = writable;
+	}
+	if (to_write <= 0) {
+		return;
 	}
 	for (int32_t ch = (int32_t)h->channels - 1; ch >= 0; ch--) {
 		spsc_fifo_write(&h->fifo[ch], src_planes[ch], to_write);
@@ -192,8 +207,15 @@ uint32_t obs_monitoring_mix_source_mix(const struct obs_monitoring_mix_source_ha
 	}
 
 	struct obs_monitoring_mix_source_handle *h = (struct obs_monitoring_mix_source_handle *)(uintptr_t)handle;
+	const uint32_t ch_count = channels < h->channels ? channels : h->channels;
 	float source_buffer[mmix_ref_period_frames];
 	long frames = spsc_fifo_readable_frames(&h->fifo[0]);
+	for (uint32_t ch = 1; ch < ch_count; ch++) {
+		const long ch_readable = spsc_fifo_readable_frames(&h->fifo[ch]);
+		if (ch_readable < frames) {
+			frames = ch_readable;
+		}
+	}
 	if (frames <= 0) {
 		return 0;
 	}
@@ -204,7 +226,7 @@ uint32_t obs_monitoring_mix_source_mix(const struct obs_monitoring_mix_source_ha
 		frames = mmix_ref_period_frames;
 	}
 
-	for (int32_t ch = (int32_t)channels - 1; ch >= 0; ch--) {
+	for (int32_t ch = (int32_t)ch_count - 1; ch >= 0; ch--) {
 		if (!spsc_fifo_read(&h->fifo[ch], source_buffer, frames)) {
 			return 0;
 		}
