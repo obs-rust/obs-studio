@@ -2309,6 +2309,12 @@ area.
   [#1490](https://github.com/obs-rust/obs-studio/issues/1490), PR
   [#1491](https://github.com/obs-rust/obs-studio/pull/1491), upstream
   [obsproject/obs-studio#3531](https://github.com/obsproject/obs-studio/issues/3531).
+- Settings > Output (Advanced) recovers missing streaming and recording
+  audio encoders when a compatible replacement is available, and only saves
+  it on Apply or OK. If no compatible encoder can be selected, OBS takes
+  the user to the affected audio control with a specific explanation.
+  *All*, pending merge. Issue [#8083](https://github.com/obs-rust/obs-studio/issues/8083),
+  PR [#8085](https://github.com/obs-rust/obs-studio/pull/8085).
 - With Enhanced Broadcasting (multitrack video), the Broadcast Performance
   Metrics of a frame whose time falls on a whole second carry that time.
   Before, the time read 900 ms early (`…:32.1000Z` for `…:33.000Z`).

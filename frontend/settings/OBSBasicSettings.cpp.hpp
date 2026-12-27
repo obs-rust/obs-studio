@@ -4423,8 +4423,27 @@ bool OBSBasicSettings::QueryAllowedToClose()
 			invalidTracks = true;
 		}
 	} else {
-		if (ui->advOutRecEncoder->currentIndex() == -1 || ui->advOutEncoder->currentIndex() == -1 ||
-		    ui->advOutRecAEncoder->currentIndex() == -1 || ui->advOutAEncoder->currentIndex() == -1) {
+		// Report missing audio selections separately: recording and streaming
+		// live on different tabs, and a stale profile may leave either empty.
+		if (ui->advOutAEncoder->currentIndex() == -1) {
+			SetPage(Pages::OUTPUT);
+			ui->advOutTabs->setCurrentWidget(ui->advOutputStreamTab);
+			ui->scrollArea_3->ensureWidgetVisible(ui->advOutAEncoder);
+			OBSMessageBox::warning(this, QTStr("CodecCompat.StreamAudioMissingOnExit.Title"),
+					       QTStr("CodecCompat.StreamAudioMissingOnExit.Text"));
+			ui->advOutAEncoder->setFocus();
+			return false;
+		}
+		if (ui->advOutRecType->currentIndex() == 0 && ui->advOutRecAEncoder->currentIndex() == -1) {
+			SetPage(Pages::OUTPUT);
+			ui->advOutTabs->setCurrentWidget(ui->advOutputRecordTab);
+			ui->scrollArea_4->ensureWidgetVisible(ui->advOutRecAEncoder);
+			OBSMessageBox::warning(this, QTStr("CodecCompat.RecordAudioMissingOnExit.Title"),
+					       QTStr("CodecCompat.RecordAudioMissingOnExit.Text"));
+			ui->advOutRecAEncoder->setFocus();
+			return false;
+		}
+		if (ui->advOutRecEncoder->currentIndex() == -1 || ui->advOutEncoder->currentIndex() == -1) {
 			invalidEncoder = true;
 		}
 
