@@ -442,6 +442,95 @@ static void a_refused_packet_is_not_kept(void **state)
 	assert_int_equal(bnum_allocs(), allocations);
 }
 
+#ifdef ENABLE_HEVC
+/* An HEVC encoder header that has a start code but no PPS: no hvcC can be
+ * built from it (#7862). */
+static const uint8_t hevc_no_pps[] = {
+	0,    0,    0,    1,    0x40, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00,
+	0x90, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00, 0x1e, 0x95, 0x90, 0x09, /* VPS */
+	0,    0,    0,    1,    0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00,
+	0x03, 0x00, 0x00, 0x03, 0x00, 0x1e, 0xa0, 0x10, 0x20, 0x20, 0x59, 0x65, 0x64, 0x92, 0x4c, 0xaf,
+	0x01, 0x68, 0x08, 0x00, 0x00, 0x03, 0x00, 0x08, 0x00, 0x00, 0x03, 0x00, 0xf0, 0x40, /* SPS */
+};
+
+/* Boxes whose content is more boxes, and how many bytes come before them. */
+static bool box_children(const uint8_t type[4], size_t *skip)
+{
+	static const struct {
+		char type[5];
+		size_t skip;
+	} containers[] = {
+		{"moov", 0}, {"trak", 0}, {"mdia", 0}, {"minf", 0}, {"stbl", 0},  {"dinf", 0},  {"edts", 0},
+		{"mvex", 0}, {"moof", 0}, {"traf", 0}, {"stsd", 8}, {"hvc1", 78}, {"avc1", 78},
+	};
+	for (size_t i = 0; i < sizeof(containers) / sizeof(containers[0]); i++) {
+		if (memcmp(type, containers[i].type, 4) == 0) {
+			*skip = containers[i].skip;
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Every box from `pos` to `end` fits exactly: no box claims bytes past its
+ * parent, and the children of a container add up to it. Counts the boxes of
+ * `type`. */
+static void check_boxes(const uint8_t *buf, size_t pos, size_t end, const char *type, size_t *found)
+{
+	while (pos < end) {
+		assert_true(end - pos >= 8);
+		const uint8_t *b = buf + pos;
+		uint64_t size = ((uint64_t)b[0] << 24) | ((uint64_t)b[1] << 16) | ((uint64_t)b[2] << 8) | b[3];
+		size_t header = 8;
+		if (size == 1) {
+			assert_true(end - pos >= 16);
+			size = 0;
+			for (size_t i = 8; i < 16; i++)
+				size = (size << 8) | b[i];
+			header = 16;
+		}
+		if (size < header || size > end - pos) {
+			fprintf(stderr, "box %.4s at %zu has size %llu, %zu bytes are left\n", (const char *)b + 4, pos,
+				(unsigned long long)size, end - pos);
+			fail();
+		}
+		if (memcmp(b + 4, type, 4) == 0)
+			(*found)++;
+		size_t skip;
+		if (box_children(b + 4, &skip)) {
+			assert_true(header + skip <= size);
+			check_boxes(buf, pos + header + skip, pos + (size_t)size, type, found);
+		}
+		pos += (size_t)size;
+	}
+}
+
+/* An HEVC track whose encoder header cannot be turned into an hvcC gets no
+ * hvcC box. Before, it got a box that announced the size of the parameter
+ * sets but held none of them, so the boxes after it were read as its content
+ * and the moov came out wrong (#7862). */
+static void an_unusable_hevc_header_writes_no_box(void **state)
+{
+	(void)state;
+	const struct stub_encoder h264 = video_encoder;
+	video_encoder = (struct stub_encoder){OBS_ENCODER_VIDEO, "hevc", hevc_no_pps, sizeof(hevc_no_pps)};
+
+	for (size_t i = 0; i < RECORDINGS; i++) {
+		const long allocations = bnum_allocs();
+		struct session r;
+		size_t hvcc = 0;
+
+		record(&r, &recordings[i], NEVER, NEVER);
+		assert_true(mp4_mux_finalise(r.mux));
+		check_boxes(r.file.buf, 0, r.file.num, "hvcC", &hvcc);
+		assert_int_equal(hvcc, 0);
+		end(&r);
+		assert_int_equal(bnum_allocs(), allocations);
+	}
+	video_encoder = h264;
+}
+#endif
+
 static void quiet(int level, const char *format, va_list args, void *param)
 {
 	(void)level;
@@ -457,6 +546,9 @@ int main(void)
 		cmocka_unit_test(a_failed_write_leaves_the_file_before_it),
 		cmocka_unit_test(destroying_the_muxer_lets_go_of_queued_packets),
 		cmocka_unit_test(a_refused_packet_is_not_kept),
+#ifdef ENABLE_HEVC
+		cmocka_unit_test(an_unusable_hevc_header_writes_no_box),
+#endif
 	};
 	base_set_log_handler(quiet, NULL);
 	return cmocka_run_group_tests(tests, NULL, NULL);
