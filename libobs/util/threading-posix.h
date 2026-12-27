@@ -16,8 +16,6 @@
 
 #pragma once
 
-#include <stdint.h>
-
 static inline long os_atomic_inc_long(volatile long *val)
 {
 	return __atomic_add_fetch(val, 1, __ATOMIC_SEQ_CST);
