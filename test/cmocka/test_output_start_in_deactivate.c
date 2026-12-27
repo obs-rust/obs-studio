@@ -37,7 +37,6 @@ struct fixture {
 	volatile bool callback_ran;
 	volatile bool second_started;
 	volatile bool first_restarted;
-	bool started;
 };
 
 static struct fixture fixture;
@@ -157,14 +156,12 @@ static void *restart_output(void *data)
 	return NULL;
 }
 
-static int setup(void **state)
+static int core_setup(void **state)
 {
 	(void)state;
-	memset(&fixture, 0, sizeof(fixture));
 	base_set_log_handler(quiet_log, NULL);
 	if (!obs_startup("en-US", NULL, NULL))
 		return -1;
-	fixture.started = true;
 
 	const struct obs_output_info first = {
 		.id = FIRST_OUTPUT_ID,
@@ -200,17 +197,33 @@ static int setup(void **state)
 		.get_protocol = service_protocol,
 	};
 	obs_register_service(&service);
-	if (os_event_init(&fixture.parked, OS_EVENT_TYPE_MANUAL) != 0)
-		return -1;
-	if (os_event_init(&fixture.release, OS_EVENT_TYPE_MANUAL) != 0)
-		return -1;
-	if (os_event_init(&fixture.service_entered, OS_EVENT_TYPE_MANUAL) != 0)
-		return -1;
-	if (os_event_init(&fixture.second_done, OS_EVENT_TYPE_MANUAL) != 0)
-		return -1;
-	if (os_event_init(&fixture.restart_done, OS_EVENT_TYPE_MANUAL) != 0)
-		return -1;
+	return 0;
+}
+
+static int core_teardown(void **state)
+{
+	(void)state;
+	active_fixture = NULL;
+	if (obs_initialized())
+		obs_shutdown();
+	return 0;
+}
+
+static int teardown(void **state);
+
+static int setup(void **state)
+{
+	(void)state;
+	memset(&fixture, 0, sizeof(fixture));
 	active_fixture = &fixture;
+	if (os_event_init(&fixture.parked, OS_EVENT_TYPE_MANUAL) != 0 ||
+	    os_event_init(&fixture.release, OS_EVENT_TYPE_MANUAL) != 0 ||
+	    os_event_init(&fixture.service_entered, OS_EVENT_TYPE_MANUAL) != 0 ||
+	    os_event_init(&fixture.second_done, OS_EVENT_TYPE_MANUAL) != 0 ||
+	    os_event_init(&fixture.restart_done, OS_EVENT_TYPE_MANUAL) != 0) {
+		teardown(state);
+		return -1;
+	}
 	return 0;
 }
 
@@ -243,8 +256,6 @@ static int teardown(void **state)
 		os_event_destroy(fx->second_done);
 	if (fx->restart_done)
 		os_event_destroy(fx->restart_done);
-	if (fx->started)
-		obs_shutdown();
 	return 0;
 }
 
@@ -326,8 +337,8 @@ static void delayed_restart_waits_outside_the_reset_lock(void **state)
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
-		cmocka_unit_test(restart_waits_outside_the_reset_lock),
-		cmocka_unit_test(delayed_restart_waits_outside_the_reset_lock),
+		cmocka_unit_test_setup_teardown(restart_waits_outside_the_reset_lock, setup, teardown),
+		cmocka_unit_test_setup_teardown(delayed_restart_waits_outside_the_reset_lock, setup, teardown),
 	};
-	return cmocka_run_group_tests(tests, setup, teardown);
+	return cmocka_run_group_tests(tests, core_setup, core_teardown);
 }
