@@ -17,6 +17,7 @@ enum Call {
     ClearStopCode,
     HasLastError,
     FreeLastError,
+    ResetLock,
     SetStarting(bool),
     HasData,
     /// The plugin's start, with what it saw: the stop code, whether a last
@@ -27,6 +28,7 @@ enum Call {
     DropRestartRef,
     HasCaptionTrack(usize),
     ResetCaptionTrack(usize),
+    ResetUnlock,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +112,12 @@ impl Output for Model {
         assert!(self.last_error, "freed a NULL last error");
         self.last_error = false;
     }
+    fn reset_lock(&mut self) {
+        self.calls.push(Call::ResetLock);
+    }
+    fn reset_unlock(&mut self) {
+        self.calls.push(Call::ResetUnlock);
+    }
     fn set_starting(&mut self, starting: bool) {
         self.calls.push(Call::SetStarting(starting));
         self.starting = starting;
@@ -159,6 +167,7 @@ fn plain_calls(success: bool) -> Vec<Call> {
         Call::WaitStopping,
         Call::ClearStopCode,
         Call::HasLastError,
+        Call::ResetLock,
         Call::SetStarting(true),
         Call::HasData,
         Call::PluginStart(0, false, true),
@@ -170,6 +179,7 @@ fn plain_calls(success: bool) -> Vec<Call> {
     }
     calls.push(Call::DelayRestartRefs);
     calls.extend((0..MAX_OUTPUT_VIDEO_ENCODERS).map(Call::HasCaptionTrack));
+    calls.push(Call::ResetUnlock);
     calls
 }
 
@@ -178,12 +188,13 @@ fn clears_then_marks_starting_before_plugin() {
     let mut output = Model::new();
     assert!(actual_start(&mut output));
     assert_eq!(
-        output.calls[..7],
+        output.calls[..8],
         [
             Call::WaitStopping,
             Call::ClearStopCode,
             Call::HasLastError,
             Call::FreeLastError,
+            Call::ResetLock,
             Call::SetStarting(true),
             Call::HasData,
             Call::PluginStart(0, false, true),
@@ -297,6 +308,7 @@ fn full_start_order() {
         Call::ClearStopCode,
         Call::HasLastError,
         Call::FreeLastError,
+        Call::ResetLock,
         Call::SetStarting(true),
         Call::HasData,
         Call::PluginStart(0, false, true),
@@ -310,6 +322,7 @@ fn full_start_order() {
             expected.push(Call::ResetCaptionTrack(idx));
         }
     }
+    expected.push(Call::ResetUnlock);
     assert_eq!(output.calls, expected);
 }
 

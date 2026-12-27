@@ -9,6 +9,7 @@ use obs_output::output_start_entry::{Output, START, start};
 enum Call {
     Valid(&'static CStr),
     HasData,
+    ResetLock,
     Starting,
     DelayActive,
     WarnAlreadyStarting,
@@ -19,6 +20,7 @@ enum Call {
     DelayStart,
     ActualStart,
     SignalStarting,
+    ResetUnlock,
 }
 
 #[derive(Debug)]
@@ -76,6 +78,12 @@ impl Output for Model {
         self.calls.push(Call::HasData);
         self.data
     }
+    fn reset_lock(&mut self) {
+        self.calls.push(Call::ResetLock);
+    }
+    fn reset_unlock(&mut self) {
+        self.calls.push(Call::ResetUnlock);
+    }
     fn starting(&mut self) -> bool {
         self.calls.push(Call::Starting);
         self.starting
@@ -125,6 +133,7 @@ fn gates() -> Vec<Call> {
     vec![
         Call::Valid(START),
         Call::HasData,
+        Call::ResetLock,
         Call::Starting,
         Call::Flags,
     ]
@@ -157,7 +166,12 @@ fn start_runs_plugin_then_signals() {
     let mut m = Model::new();
     assert!(start(&mut m));
     let mut calls = gates();
-    calls.extend([Call::DelaySec, Call::ActualStart, Call::SignalStarting]);
+    calls.extend([
+        Call::DelaySec,
+        Call::ActualStart,
+        Call::SignalStarting,
+        Call::ResetUnlock,
+    ]);
     assert_eq!(m.take(), calls);
     assert!(m.starting);
 }
@@ -168,7 +182,7 @@ fn failed_start_sends_no_signal() {
     m.actual_starts = false;
     assert!(!start(&mut m));
     let mut calls = gates();
-    calls.extend([Call::DelaySec, Call::ActualStart]);
+    calls.extend([Call::DelaySec, Call::ActualStart, Call::ResetUnlock]);
     assert_eq!(m.take(), calls);
 }
 
@@ -184,9 +198,11 @@ fn second_start_is_refused() {
         vec![
             Call::Valid(START),
             Call::HasData,
+            Call::ResetLock,
             Call::Starting,
             Call::DelayActive,
-            Call::WarnAlreadyStarting
+            Call::WarnAlreadyStarting,
+            Call::ResetUnlock
         ]
     );
 }
@@ -203,11 +219,13 @@ fn active_delay_restarts_while_starting() {
         vec![
             Call::Valid(START),
             Call::HasData,
+            Call::ResetLock,
             Call::Starting,
             Call::DelayActive,
             Call::Flags,
             Call::DelaySec,
-            Call::DelayStart
+            Call::DelayStart,
+            Call::ResetUnlock
         ]
     );
 }
@@ -223,12 +241,14 @@ fn active_delay_without_raw_delay_starts_again() {
         vec![
             Call::Valid(START),
             Call::HasData,
+            Call::ResetLock,
             Call::Starting,
             Call::DelayActive,
             Call::Flags,
             Call::DelaySec,
             Call::ActualStart,
-            Call::SignalStarting
+            Call::SignalStarting,
+            Call::ResetUnlock
         ]
     );
 }
@@ -242,7 +262,7 @@ fn raw_delay_hands_off_to_delayed_start() {
         m.delay_starts = answer;
         assert_eq!(start(&mut m), answer);
         let mut calls = gates();
-        calls.extend([Call::DelaySec, Call::DelayStart]);
+        calls.extend([Call::DelaySec, Call::DelayStart, Call::ResetUnlock]);
         assert_eq!(m.take(), calls);
     }
 }
@@ -258,6 +278,7 @@ fn service_gate_then_start() {
         Call::DelaySec,
         Call::ActualStart,
         Call::SignalStarting,
+        Call::ResetUnlock,
     ]);
     assert_eq!(m.take(), calls);
 }
@@ -270,7 +291,7 @@ fn service_cannot_connect_refuses() {
     m.can_connect = false;
     assert!(!start(&mut m));
     let mut calls = gates();
-    calls.push(Call::CanTryToConnect);
+    calls.extend([Call::CanTryToConnect, Call::ResetUnlock]);
     assert_eq!(m.take(), calls);
 }
 
@@ -280,7 +301,7 @@ fn service_initialize_failure_refuses() {
     m.initializes = false;
     assert!(!start(&mut m));
     let mut calls = gates();
-    calls.extend([Call::CanTryToConnect, Call::Initialize]);
+    calls.extend([Call::CanTryToConnect, Call::Initialize, Call::ResetUnlock]);
     assert_eq!(m.take(), calls);
 }
 
@@ -291,7 +312,7 @@ fn service_gate_before_delayed_start() {
     m.can_connect = false;
     assert!(!start(&mut m));
     let mut calls = gates();
-    calls.push(Call::CanTryToConnect);
+    calls.extend([Call::CanTryToConnect, Call::ResetUnlock]);
     assert_eq!(m.take(), calls);
 }
 
@@ -305,9 +326,11 @@ fn starting_refusal_before_service_gate() {
         vec![
             Call::Valid(START),
             Call::HasData,
+            Call::ResetLock,
             Call::Starting,
             Call::DelayActive,
-            Call::WarnAlreadyStarting
+            Call::WarnAlreadyStarting,
+            Call::ResetUnlock
         ]
     );
 }
@@ -320,6 +343,11 @@ fn raw_output_skips_the_service() {
     m.initializes = false;
     assert!(start(&mut m));
     let mut calls = gates();
-    calls.extend([Call::DelaySec, Call::ActualStart, Call::SignalStarting]);
+    calls.extend([
+        Call::DelaySec,
+        Call::ActualStart,
+        Call::SignalStarting,
+        Call::ResetUnlock,
+    ]);
     assert_eq!(m.take(), calls);
 }
