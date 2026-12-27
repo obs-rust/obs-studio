@@ -335,6 +335,42 @@ static void destroyed_cube_target_is_not_current(void **state)
 	destroyed_target_is_not_current(true);
 }
 
+/* A target destroyed while set with a live depth buffer: GL binds the
+ * default framebuffer, so the device has neither, as texture-render.c.h
+ * saves and restores them as a pair. The caller's depth buffer still
+ * works with a new target. */
+static void destroyed_target_drops_its_depth_buffer(void **state)
+{
+	(void)state;
+	need_device();
+
+	gs_texture_t *tex = render_target();
+	gs_zstencil_t *zs = gs_zstencil_create(SIZE, SIZE, GS_Z24_S8);
+	assert_non_null(zs);
+	gs_set_render_target(tex, zs);
+	clear_to(GREEN);
+	gs_texture_destroy(tex);
+	gs_texture_t *const current = gs_get_render_target();
+	gs_zstencil_t *const current_zs = gs_get_zstencil_target();
+
+	gs_texture_t *again = render_target();
+	gs_set_render_target(again, zs);
+	clear_to(GREEN);
+	draw_white(true);
+	gs_zstencil_t *const rebound = gs_get_zstencil_target();
+	gs_set_render_target(NULL, NULL);
+	const uint32_t hidden = read_middle(again);
+
+	gs_texture_destroy(again);
+	gs_zstencil_destroy(zs);
+
+	assert_null(current);
+	assert_null(current_zs);
+	assert_ptr_equal(rebound, zs);
+	assert_int_equal(hidden, GREEN);
+	assert_int_equal(errors_logged, 0);
+}
+
 /* Destroyed while set: the device has no depth buffer, and the target draws
  * without one. A new depth buffer at the same address is attached. */
 static void destroyed_depth_buffer_is_not_current(void **state)
@@ -383,6 +419,7 @@ int main(void)
 		cmocka_unit_test_setup(destroyed_2d_target_is_not_current, begin_test),
 		cmocka_unit_test_setup(destroyed_cube_target_is_not_current, begin_test),
 		cmocka_unit_test_setup(destroyed_depth_buffer_is_not_current, begin_test),
+		cmocka_unit_test_setup(destroyed_target_drops_its_depth_buffer, begin_test),
 	};
 	return cmocka_run_group_tests(tests, create_device, destroy_device);
 }
