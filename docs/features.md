@@ -2085,6 +2085,13 @@ area.
   missed all at once, which put the sound up to the length of the stall
   out of step with the picture. *All*, 2026-12-24. Issue
   [#7602](https://github.com/obs-rust/obs-studio/issues/7602).
+- Changing the monitoring device on Windows at the same moment the default
+  playback device changes no longer risks using freed memory and crashing
+  OBS: the default-device change reads the monitoring device selection on the
+  UI thread when it handles the change. An explicitly chosen endpoint still
+  does not follow the default device. *Windows*, pending merge. Issue
+  [#8014](https://github.com/obs-rust/obs-studio/issues/8014), PR
+  [#8098](https://github.com/obs-rust/obs-studio/pull/8098).
 
 ### Encoding, streaming and recording
 
