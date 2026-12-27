@@ -110,6 +110,7 @@ enum oracle_wasapi_scenario {
 	ORACLE_WASAPI_INIT_FAILS_AT_BUFFER_SIZE = 1,
 	ORACLE_WASAPI_IGNORED_SELF_MONITOR = 2,
 	ORACLE_WASAPI_NO_DEVICE_ID = 3,
+	ORACLE_WASAPI_EXPLICIT_ENDPOINT_FAILS = 4,
 };
 
 void oracle_wasapi_run(int scenario);
@@ -125,6 +126,9 @@ int oracle_wasapi_source_has_video(void);
 int oracle_wasapi_callback_added(void);
 int oracle_wasapi_registered(void);
 int oracle_wasapi_created(void);
+int oracle_wasapi_stream_lost(void);
+int64_t oracle_wasapi_retry_wait(void);
+int64_t oracle_wasapi_retry_at(void);
 
 /* ---- the IAudioClient3 probe's driver ------------------------------- */
 

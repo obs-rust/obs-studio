@@ -98,6 +98,7 @@ struct obs_core *oracle_wasapi_obs;
 
 /* `monitoring_device_id` is a `char *`; the C compares it with strcmp. */
 static char default_id[] = "default";
+static char speaker_id[] = "speaker-id";
 
 enum fail_step {
 	STEP_NONE = 0,
@@ -942,6 +943,9 @@ static int field_source_has_video;
 static int field_callback;
 static int field_registered;
 static int field_created;
+static int field_stream_lost;
+static int64_t field_retry_wait;
+static int64_t field_retry_at;
 
 static void record(void)
 {
@@ -956,6 +960,9 @@ static void record(void)
 		field_callback = 0;
 		field_registered = 0;
 		field_created = 0;
+		field_stream_lost = 0;
+		field_retry_wait = 0;
+		field_retry_at = 0;
 		return;
 	}
 	field_created = 1;
@@ -968,6 +975,9 @@ static void record(void)
 	field_source_has_video = fake_monitor->source_has_video;
 	field_callback = fake_callback;
 	field_registered = (int)obs->audio.monitors.num;
+	field_stream_lost = fake_monitor->stream_lost;
+	field_retry_wait = (int64_t)fake_monitor->retry_wait;
+	field_retry_at = (int64_t)fake_monitor->retry_at;
 }
 
 /* The host every scenario starts from: one core, one source without video, a
@@ -976,6 +986,7 @@ static void record(void)
 static void setup_host(void)
 {
 	trace_len = 0;
+	playback_now_ns = 1000000000;
 	fake_monitor = NULL;
 	fake_callback = 0;
 	fail_step = STEP_NONE;
@@ -1027,6 +1038,10 @@ void oracle_wasapi_run(int scenario)
 		break;
 	case ORACLE_WASAPI_NO_DEVICE_ID:
 		obs->audio.monitoring_device_id = NULL;
+		break;
+	case ORACLE_WASAPI_EXPLICIT_ENDPOINT_FAILS:
+		obs->audio.monitoring_device_id = speaker_id;
+		fail_step = STEP_DEVICE;
 		break;
 	default:
 		obs->audio.monitoring_device_id = default_id;
@@ -1390,4 +1405,19 @@ int oracle_wasapi_registered(void)
 int oracle_wasapi_created(void)
 {
 	return field_created;
+}
+
+int oracle_wasapi_stream_lost(void)
+{
+	return field_stream_lost;
+}
+
+int64_t oracle_wasapi_retry_wait(void)
+{
+	return field_retry_wait;
+}
+
+int64_t oracle_wasapi_retry_at(void)
+{
+	return field_retry_at;
 }

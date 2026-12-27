@@ -16,6 +16,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use obs_audio_monitoring::pulse_monitor::DO_NOT_SELF_MONITOR;
 use obs_audio_monitoring::wasapi_monitor;
+use obs_audio_monitoring::wasapi_retry::Retry;
 use obs_c_oracle::wasapi_output as oracle;
 
 use super::wasapi_fake::{Fake, MonitorId, Source, SourceId};
@@ -25,6 +26,7 @@ const CREATE_AND_DESTROY: i32 = 0;
 const INIT_FAILS_AT_BUFFER_SIZE: i32 = 1;
 const IGNORED_SELF_MONITOR: i32 = 2;
 const NO_DEVICE_ID: i32 = 3;
+const EXPLICIT_ENDPOINT_FAILS: i32 = 4;
 
 /// The oracle's trace, its knobs and its fake objects are file-scope statics in
 /// `oracle/wasapi_output_windows.c`, shared by every gate that drives it. The
@@ -58,6 +60,8 @@ struct State {
     source_has_video: bool,
     callback: bool,
     registered: usize,
+    stream_lost: bool,
+    retry: Retry,
 }
 
 impl State {
@@ -73,6 +77,8 @@ impl State {
         source_has_video: false,
         callback: false,
         registered: 0,
+        stream_lost: false,
+        retry: Retry::NONE,
     };
 }
 
@@ -104,6 +110,11 @@ fn c_state() -> State {
         source_has_video: flag(unsafe { oracle::oracle_wasapi_source_has_video() }),
         callback: flag(unsafe { oracle::oracle_wasapi_callback_added() }),
         registered: usize::try_from(unsafe { oracle::oracle_wasapi_registered() }).unwrap_or(0),
+        stream_lost: flag(unsafe { oracle::oracle_wasapi_stream_lost() }),
+        retry: Retry {
+            wait_ns: u64::try_from(unsafe { oracle::oracle_wasapi_retry_wait() }).unwrap_or(0),
+            at_ns: u64::try_from(unsafe { oracle::oracle_wasapi_retry_at() }).unwrap_or(0),
+        },
     }
 }
 
@@ -121,6 +132,8 @@ fn fake_state(fake: &Fake, monitor: MonitorId, source: SourceId) -> State {
         source_has_video: m.source_has_video,
         callback: fake.source(source).callback,
         registered: fake.registered.len(),
+        stream_lost: m.stream_lost,
+        retry: m.retry,
     }
 }
 
@@ -148,14 +161,16 @@ fn the_c_and_the_core_agree_on_every_lifecycle_scenario() {
     let trace: Vec<&str> = fake.trace.clone();
     agree(CREATE_AND_DESTROY, &trace, state);
 
-    // 1: the resampler is built and `GetBufferSize()` fails; the C frees the
-    // half-built monitor and returns NULL.
+    // 1: the resampler is built and `GetBufferSize()` fails; the monitor is
+    // kept without a client, waiting one second for the playback path.
     let mut fake = Fake::new();
     fake.buffer_size = E_FAIL;
     let source = fake.add_source(Source::default());
-    assert_eq!(wasapi_monitor::create(&mut fake, source), None);
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the monitor waits");
+    let state = fake_state(&fake, monitor, source);
+    wasapi_monitor::destroy(&mut fake, Some(monitor));
     let trace: Vec<&str> = fake.trace.clone();
-    agree(INIT_FAILS_AT_BUFFER_SIZE, &trace, State::NONE);
+    agree(INIT_FAILS_AT_BUFFER_SIZE, &trace, state);
 
     // 2: a self-monitoring source on the monitored device: the monitor is
     // registered and ignored, and nothing opens WASAPI.
@@ -179,4 +194,16 @@ fn the_c_and_the_core_agree_on_every_lifecycle_scenario() {
     assert_eq!(wasapi_monitor::create(&mut fake, source), None);
     let trace: Vec<&str> = fake.trace.clone();
     agree(NO_DEVICE_ID, &trace, State::NONE);
+
+    // 4: an explicit endpoint cannot be opened at create: the monitor waits
+    // for that endpoint, with no fallback to the default, and is registered.
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"speaker-id");
+    fake.device = E_FAIL;
+    let source = fake.add_source(Source::default());
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the monitor waits");
+    let state = fake_state(&fake, monitor, source);
+    wasapi_monitor::destroy(&mut fake, Some(monitor));
+    let trace: Vec<&str> = fake.trace.clone();
+    agree(EXPLICIT_ENDPOINT_FAILS, &trace, state);
 }

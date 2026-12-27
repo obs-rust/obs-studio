@@ -201,22 +201,31 @@ static inline void audio_monitor_free(struct audio_monitor *monitor)
 		monitor->client->lpVtbl->Stop(monitor->client);
 
 	safe_release(monitor->client);
+	monitor->client = NULL;
 	safe_release(monitor->render);
+	monitor->render = NULL;
 	audio_resampler_destroy(monitor->resampler);
+	monitor->resampler = NULL;
 	deque_free(&monitor->delay_buffer);
 	da_free(monitor->buf);
 }
 
 extern bool devices_match(const char *id1, const char *id2);
+enum audio_monitor_init_result {
+	AUDIO_MONITOR_INIT_REFUSED,
+	AUDIO_MONITOR_INIT_IGNORED,
+	AUDIO_MONITOR_INIT_STARTED,
+	AUDIO_MONITOR_INIT_OPEN_FAILED,
+};
 
-static bool audio_monitor_init(struct audio_monitor *monitor, obs_source_t *source)
+static enum audio_monitor_init_result audio_monitor_init(struct audio_monitor *monitor, obs_source_t *source)
 {
 	monitor->source = source;
 
 	const char *id = obs->audio.monitoring_device_id;
 	if (!id) {
 		warn("%s: No device ID set", __FUNCTION__);
-		return false;
+		return AUDIO_MONITOR_INIT_REFUSED;
 	}
 
 	if (source->info.output_flags & OBS_SOURCE_DO_NOT_SELF_MONITOR) {
@@ -227,13 +236,13 @@ static bool audio_monitor_init(struct audio_monitor *monitor, obs_source_t *sour
 
 		if (match) {
 			monitor->ignore = true;
-			return true;
+			return AUDIO_MONITOR_INIT_IGNORED;
 		}
 	}
 
 	InitializeSRWLock(&monitor->playback_mutex);
 
-	return audio_monitor_init_wasapi(monitor);
+	return audio_monitor_init_wasapi(monitor) ? AUDIO_MONITOR_INIT_STARTED : AUDIO_MONITOR_INIT_OPEN_FAILED;
 }
 
 static void audio_monitor_init_final(struct audio_monitor *monitor)
@@ -249,9 +258,21 @@ struct audio_monitor *audio_monitor_create(obs_source_t *source)
 {
 	struct audio_monitor monitor = {0};
 	struct audio_monitor *out;
+	enum audio_monitor_init_result result;
 
-	if (!audio_monitor_init(&monitor, source)) {
-		goto fail;
+	result = audio_monitor_init(&monitor, source);
+	if (result == AUDIO_MONITOR_INIT_REFUSED) {
+		audio_monitor_free(&monitor);
+		return NULL;
+	}
+
+	if (result == AUDIO_MONITOR_INIT_OPEN_FAILED) {
+		/* Keep the monitor so the playback path tries the device again and
+		 * a reset reaches it (#8012). */
+		audio_monitor_free(&monitor);
+		monitor.stream_lost = true;
+		monitor.retry_wait = AUDIO_MONITOR_FIRST_WAIT_NS;
+		monitor.retry_at = os_gettime_ns() + AUDIO_MONITOR_FIRST_WAIT_NS;
 	}
 
 	out = bmemdup(&monitor, sizeof(monitor));
@@ -262,19 +283,17 @@ struct audio_monitor *audio_monitor_create(obs_source_t *source)
 
 	audio_monitor_init_final(out);
 	return out;
-
-fail:
-	audio_monitor_free(&monitor);
-	return NULL;
 }
 
 void audio_monitor_reset(struct audio_monitor *monitor)
 {
 	struct audio_monitor new_monitor = {0};
+	enum audio_monitor_init_result result;
 	bool success;
 
 	AcquireSRWLockExclusive(&monitor->playback_mutex);
-	success = audio_monitor_init(&new_monitor, monitor->source);
+	result = audio_monitor_init(&new_monitor, monitor->source);
+	success = result == AUDIO_MONITOR_INIT_STARTED || result == AUDIO_MONITOR_INIT_IGNORED;
 	if (!success && !monitor->client) {
 		/* This was a try as well, so the monitor's wait starts again. */
 		monitor->retry_wait = AUDIO_MONITOR_FIRST_WAIT_NS;

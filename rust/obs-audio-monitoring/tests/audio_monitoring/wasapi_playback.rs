@@ -730,6 +730,88 @@ fn a_failed_reset_leaves_a_playing_monitor_without_a_wait() {
     assert_eq!(fake.count("release_buffer"), 1);
 }
 
+/// A monitor whose device could not be opened at create time (#8012) waits
+/// like one that lost its device, and plays once the device is back.
+#[test]
+fn a_monitor_created_without_its_device_plays_after_the_wait() {
+    let mut fake = Fake::new();
+    let source = fake.add_source(Source::default());
+    fake.default_endpoint = E_FAIL;
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the monitor waits");
+    fake.clear_trace();
+    assert!(fake.monitor(monitor).stream_lost);
+    assert_eq!(fake.monitor(monitor).retry.wait_ns, SECOND);
+
+    // Before the wait is over, a packet only reads the clock.
+    call(&mut fake, monitor, source);
+    assert_eq!(fake.trace, vec!["now_ns"]);
+    assert!(!fake.monitor(monitor).locked);
+
+    // At one second the first try fails again: it is not logged a second
+    // time and the next wait is twice as long.
+    fake.playback_now_ns += SECOND;
+    fake.clear_trace();
+    call(&mut fake, monitor, source);
+    assert_eq!(fake.count("create_enumerator"), 1);
+    assert_eq!(fake.count("get_default_endpoint"), 1);
+    assert_eq!(fake.count("add_callback"), 0);
+    assert!(fake.logs.is_empty(), "logged once: {:?}", fake.logs);
+    assert_eq!(fake.monitor(monitor).retry.wait_ns, 2 * SECOND);
+    assert!(!fake.monitor(monitor).client);
+
+    // The wait is over and the device is back: the packet opens it and
+    // plays, and the recovery is logged once.
+    fake.default_endpoint = 0;
+    fake.playback_now_ns += 2 * SECOND;
+    call(&mut fake, monitor, source);
+    let m = fake.monitor(monitor);
+    assert!(m.client);
+    assert!(m.render);
+    assert!(!m.stream_lost);
+    assert_eq!(m.retry, Retry::NONE);
+    assert_eq!(fake.playback_output_frames, 64);
+    assert_eq!(fake.plays_again_logs, 1);
+}
+
+/// The chosen endpoint stays the chosen one: when it is unavailable at
+/// create, the monitor waits for it and never falls back to the default
+/// endpoint (#8011, #8012).
+#[test]
+fn an_explicit_endpoint_that_fails_at_create_is_the_only_one_tried() {
+    let mut fake = Fake::new();
+    let source = fake.add_source(Source::default());
+    fake.device_id = Some(b"speaker-id");
+    fake.device = E_FAIL;
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the monitor waits");
+    assert_eq!(fake.count("get_device"), 1);
+    assert_eq!(fake.count("get_default_endpoint"), 0);
+    fake.clear_trace();
+
+    // The default endpoint works all along, but the first try after the wait
+    // still asks only for the chosen endpoint, and fails quietly.
+    fake.default_endpoint = 0;
+    fake.playback_now_ns += SECOND;
+    call(&mut fake, monitor, source);
+    assert_eq!(fake.count("get_device"), 1);
+    assert_eq!(fake.count("get_default_endpoint"), 0);
+    assert!(!fake.monitor(monitor).client);
+    assert!(fake.logs.is_empty(), "logged once: {:?}", fake.logs);
+    assert_eq!(fake.monitor(monitor).retry.wait_ns, 2 * SECOND);
+
+    // The chosen endpoint is back: the next wait is over and the packet plays.
+    fake.device = 0;
+    fake.playback_now_ns += 2 * SECOND;
+    call(&mut fake, monitor, source);
+    let m = fake.monitor(monitor);
+    assert!(m.client);
+    assert!(!m.stream_lost);
+    assert_eq!(m.retry, Retry::NONE);
+    assert_eq!(fake.count("get_device"), 2);
+    assert_eq!(fake.count("get_default_endpoint"), 0);
+    assert_eq!(fake.playback_output_frames, 64);
+    assert_eq!(fake.plays_again_logs, 1);
+}
+
 #[test]
 fn a_decoupled_source_skips_the_delay_queue() {
     let (mut fake, source, monitor) = setup(Scenario::Decoupled);

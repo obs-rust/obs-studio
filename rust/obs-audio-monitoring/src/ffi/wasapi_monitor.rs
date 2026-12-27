@@ -196,6 +196,7 @@ unsafe extern "C" {
 
     fn wasapi_monitor_retry_wait(monitor: *const c_void) -> u64;
     fn wasapi_monitor_set_retry(monitor: *mut c_void, wait: u64, at: u64);
+    fn wasapi_playback_set_stream_lost(monitor: *mut c_void, lost: bool);
     fn wasapi_playback_now_ns() -> u64;
 }
 
@@ -351,6 +352,11 @@ impl Host for Adapter {
     fn set_retry(&mut self, monitor: Self::Monitor, retry: Retry) {
         // SAFETY: a monitor the adapter returned.
         unsafe { wasapi_monitor_set_retry(monitor, retry.wait_ns, retry.at_ns) };
+    }
+
+    fn set_stream_lost(&mut self, monitor: Self::Monitor, lost: bool) {
+        // SAFETY: a monitor the adapter returned.
+        unsafe { wasapi_playback_set_stream_lost(monitor, lost) };
     }
 
     fn is_retrying(&mut self, monitor: Self::Monitor) -> bool {

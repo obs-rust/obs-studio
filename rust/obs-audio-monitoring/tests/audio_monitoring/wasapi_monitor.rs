@@ -8,6 +8,7 @@
 
 use obs_audio_monitoring::pulse_monitor::DO_NOT_SELF_MONITOR;
 use obs_audio_monitoring::wasapi_monitor::{self, Log, MixFormat, SOURCE_VIDEO};
+use obs_audio_monitoring::wasapi_retry::Retry;
 
 use super::wasapi_fake::{Fake, Source};
 
@@ -17,6 +18,22 @@ const E_FAIL: i32 = -1;
 /// A source that is not self-monitoring and has no video.
 fn plain_source(fake: &mut Fake) -> usize {
     fake.add_source(Source::default())
+}
+
+/// A monitor whose device could not be opened at create time is kept: it is
+/// registered with its callback, has no WASAPI objects, and waits one second
+/// before its next try (#8012).
+fn assert_waiting(fake: &Fake, monitor: usize, source: usize) {
+    let m = fake.monitor(monitor);
+    assert!(!m.ignore);
+    assert!(!m.client);
+    assert!(!m.render);
+    assert!(!m.resampler);
+    assert!(m.stream_lost);
+    assert_eq!(m.retry, Retry::first(fake.playback_now_ns));
+    assert_eq!(fake.registered, vec![monitor]);
+    assert_eq!(fake.monitors.len(), 1);
+    assert!(fake.source(source).callback);
 }
 
 #[test]
@@ -188,7 +205,7 @@ fn init_failure_after_the_resampler_tears_down_in_c_order() {
     fake.buffer_size = E_FAIL;
     let source = plain_source(&mut fake);
 
-    assert_eq!(wasapi_monitor::create(&mut fake, source), None);
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the monitor waits");
 
     let tail = fake.trace_from("buffer_size");
     assert_eq!(
@@ -203,16 +220,16 @@ fn init_failure_after_the_resampler_tears_down_in_c_order() {
             "resampler_destroy",
             "deque_free",
             "buffer_free",
+            "now_ns",
+            "add_callback",
         ]
     );
     assert_eq!(fake.logs.len(), 1);
     assert_eq!(fake.logs[0].1, Log::GetBufferSize { hr: E_FAIL });
     // The resampler existed, so the client was stopped and released, and the
-    // shell create() took is given back.
+    // monitor is kept without any of it.
     assert_eq!(fake.count("release_render"), 0);
-    assert!(fake.monitors.is_empty());
-    assert!(fake.registered.is_empty());
-    assert!(!fake.source(source).callback);
+    assert_waiting(&fake, monitor, source);
 }
 
 #[test]
@@ -221,7 +238,7 @@ fn a_failed_stream_initialization_stops_before_the_resampler() {
     fake.initialize_stream = false;
     let source = plain_source(&mut fake);
 
-    assert_eq!(wasapi_monitor::create(&mut fake, source), None);
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the monitor waits");
 
     // The C's `if (!low_latency_initialized)` block fails before the
     // resampler and the render client exist; only the client is left to free.
@@ -236,12 +253,14 @@ fn a_failed_stream_initialization_stops_before_the_resampler() {
             "resampler_destroy",
             "deque_free",
             "buffer_free",
+            "now_ns",
+            "add_callback",
         ]
     );
     assert_eq!(fake.count("output_info"), 0);
     assert_eq!(fake.count("resampler_create"), 0);
     assert!(fake.logs.is_empty());
-    assert!(fake.monitors.is_empty());
+    assert_waiting(&fake, monitor, source);
 }
 
 #[test]
@@ -250,7 +269,7 @@ fn a_failed_resampler_tears_down_before_the_buffer_size() {
     fake.resampler = false;
     let source = plain_source(&mut fake);
 
-    assert_eq!(wasapi_monitor::create(&mut fake, source), None);
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the monitor waits");
 
     // audio_resampler_create() returning NULL is the C's silent `goto fail`.
     assert_eq!(
@@ -264,11 +283,13 @@ fn a_failed_resampler_tears_down_before_the_buffer_size() {
             "resampler_destroy",
             "deque_free",
             "buffer_free",
+            "now_ns",
+            "add_callback",
         ]
     );
     assert_eq!(fake.count("buffer_size"), 0);
     assert!(fake.logs.is_empty());
-    assert!(fake.monitors.is_empty());
+    assert_waiting(&fake, monitor, source);
 }
 
 #[test]
@@ -277,7 +298,7 @@ fn a_failed_render_client_leaves_nothing_to_release() {
     fake.render_client = E_FAIL;
     let source = plain_source(&mut fake);
 
-    assert_eq!(wasapi_monitor::create(&mut fake, source), None);
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the monitor waits");
 
     assert_eq!(
         fake.trace_from("get_render_client"),
@@ -291,11 +312,14 @@ fn a_failed_render_client_leaves_nothing_to_release() {
             "resampler_destroy",
             "deque_free",
             "buffer_free",
+            "now_ns",
+            "add_callback",
         ]
     );
     assert_eq!(fake.logs[0].1, Log::GetRenderClient { hr: E_FAIL });
     assert_eq!(fake.count("release_render"), 0);
     assert_eq!(fake.count("start"), 0);
+    assert_waiting(&fake, monitor, source);
 }
 
 #[test]
@@ -304,7 +328,7 @@ fn a_failed_start_releases_the_render_client_it_got() {
     fake.start = E_FAIL;
     let source = plain_source(&mut fake);
 
-    assert_eq!(wasapi_monitor::create(&mut fake, source), None);
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the monitor waits");
 
     assert_eq!(
         fake.trace_from("start"),
@@ -319,9 +343,12 @@ fn a_failed_start_releases_the_render_client_it_got() {
             "resampler_destroy",
             "deque_free",
             "buffer_free",
+            "now_ns",
+            "add_callback",
         ]
     );
     assert_eq!(fake.logs[0].1, Log::Start { hr: E_FAIL });
+    assert_waiting(&fake, monitor, source);
 }
 
 #[test]
@@ -330,7 +357,7 @@ fn a_failed_activate_leaves_no_client_to_stop() {
     fake.activate = E_FAIL;
     let source = plain_source(&mut fake);
 
-    assert_eq!(wasapi_monitor::create(&mut fake, source), None);
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the monitor waits");
 
     assert_eq!(
         fake.trace_from("activate"),
@@ -343,11 +370,14 @@ fn a_failed_activate_leaves_no_client_to_stop() {
             "resampler_destroy",
             "deque_free",
             "buffer_free",
+            "now_ns",
+            "add_callback",
         ]
     );
     assert_eq!(fake.logs[0].1, Log::Activate { hr: E_FAIL });
     assert_eq!(fake.count("stop"), 0);
     assert_eq!(fake.count("release_client"), 0);
+    assert_waiting(&fake, monitor, source);
 }
 
 #[test]
@@ -356,7 +386,7 @@ fn a_failed_mix_format_logs_after_the_device_is_released() {
     fake.mix_format_hr = E_FAIL;
     let source = plain_source(&mut fake);
 
-    assert_eq!(wasapi_monitor::create(&mut fake, source), None);
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the monitor waits");
 
     assert_eq!(
         fake.trace_from("activate"),
@@ -372,9 +402,12 @@ fn a_failed_mix_format_logs_after_the_device_is_released() {
             "resampler_destroy",
             "deque_free",
             "buffer_free",
+            "now_ns",
+            "add_callback",
         ]
     );
     assert_eq!(fake.logs[0].1, Log::GetMixFormat { hr: E_FAIL });
+    assert_waiting(&fake, monitor, source);
 }
 
 #[test]
@@ -561,4 +594,174 @@ fn free_for_reconnect_drops_the_render_client_before_the_client() {
     assert!(!m.resampler);
     // The reconnect path does not touch the callback.
     assert!(fake.source(source).callback);
+}
+
+#[test]
+fn a_create_whose_endpoint_cannot_be_opened_keeps_the_monitor_waiting() {
+    let mut fake = Fake::new();
+    fake.default_endpoint = E_FAIL;
+    let source = plain_source(&mut fake);
+
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the monitor waits");
+
+    assert_eq!(
+        fake.trace_from("get_default_endpoint"),
+        &[
+            "get_default_endpoint",
+            "log",
+            "finish_init",
+            "remove_callback",
+            "resampler_destroy",
+            "deque_free",
+            "buffer_free",
+            "now_ns",
+            "add_callback",
+        ]
+    );
+    assert_eq!(fake.logs.len(), 1);
+    assert_eq!(fake.logs[0].1, Log::GetDevice { hr: E_FAIL });
+    assert_eq!(
+        fake.monitor(monitor).retry,
+        Retry {
+            wait_ns: 1_000_000_000,
+            at_ns: fake.playback_now_ns + 1_000_000_000,
+        }
+    );
+    assert_waiting(&fake, monitor, source);
+}
+
+#[test]
+fn a_failed_create_for_an_explicit_endpoint_keeps_that_endpoint() {
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"speaker-id");
+    fake.device = E_FAIL;
+    let source = plain_source(&mut fake);
+
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the monitor waits");
+
+    // The chosen endpoint is the only one tried: no fallback to the default
+    // endpoint (#8011).
+    assert_eq!(fake.count("get_device"), 1);
+    assert_eq!(fake.count("get_default_endpoint"), 0);
+    assert_eq!(fake.logs.len(), 1);
+    assert_eq!(fake.logs[0].1, Log::GetDevice { hr: E_FAIL });
+    assert_waiting(&fake, monitor, source);
+
+    // It comes back: a reset opens it at once, still the chosen one.
+    fake.device = 0;
+    fake.playback_now_ns += 2_000_000_000;
+    fake.clear_trace();
+    wasapi_monitor::reset(&mut fake, monitor);
+
+    assert!(fake.trace.starts_with(&["create_enumerator", "get_device"]));
+    assert_eq!(fake.count("get_device"), 1);
+    assert_eq!(fake.count("get_default_endpoint"), 0);
+    let m = fake.monitor(monitor);
+    assert!(m.client);
+    assert!(m.render);
+    assert!(m.resampler);
+    assert!(!m.stream_lost);
+    assert_eq!(m.retry, Retry::NONE);
+}
+
+#[test]
+fn a_reset_opens_a_waiting_monitor_and_clears_its_wait() {
+    let mut fake = Fake::new();
+    fake.default_endpoint = E_FAIL;
+    let source = plain_source(&mut fake);
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the monitor waits");
+    fake.clear_trace();
+    fake.default_endpoint = 0;
+    fake.playback_now_ns += 2_000_000_000;
+
+    wasapi_monitor::reset(&mut fake, monitor);
+
+    assert_eq!(
+        fake.trace,
+        vec![
+            "create_enumerator",
+            "get_default_endpoint",
+            "activate",
+            "release_device",
+            "get_mix_format",
+            "initialize_stream",
+            "output_info",
+            "resampler_create",
+            "buffer_size",
+            "get_render_client",
+            "start",
+            "finish_init",
+            "remove_callback",
+            "resampler_destroy",
+            "deque_free",
+            "buffer_free",
+            "add_callback",
+        ]
+    );
+    assert!(fake.logs.is_empty());
+    assert_eq!(fake.registered, vec![monitor]);
+    assert_eq!(fake.monitors.len(), 1);
+    assert!(fake.source(source).callback);
+    let m = fake.monitor(monitor);
+    assert!(m.client);
+    assert!(m.render);
+    assert!(m.resampler);
+    assert!(!m.stream_lost);
+    assert_eq!(m.retry, Retry::NONE);
+}
+
+#[test]
+fn a_failed_reset_while_waiting_restarts_the_wait() {
+    let mut fake = Fake::new();
+    fake.default_endpoint = E_FAIL;
+    let source = plain_source(&mut fake);
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the monitor waits");
+    fake.clear_trace();
+    fake.playback_now_ns += 5_000_000_000;
+
+    wasapi_monitor::reset(&mut fake, monitor);
+
+    // The second monitor is a fresh init, so its failure is logged; the wait
+    // of the kept monitor starts again at one second from now.
+    assert_eq!(
+        fake.trace,
+        vec![
+            "create_enumerator",
+            "get_default_endpoint",
+            "log",
+            "finish_init",
+            "now_ns",
+            "remove_callback",
+            "resampler_destroy",
+            "deque_free",
+            "buffer_free",
+        ]
+    );
+    assert_eq!(fake.logs.len(), 1);
+    assert_eq!(fake.logs[0].1, Log::GetDevice { hr: E_FAIL });
+    assert_waiting(&fake, monitor, source);
+}
+
+#[test]
+fn destroying_a_waiting_monitor_removes_its_callback_and_frees_it() {
+    let mut fake = Fake::new();
+    fake.default_endpoint = E_FAIL;
+    let source = plain_source(&mut fake);
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the monitor waits");
+    fake.clear_trace();
+
+    wasapi_monitor::destroy(&mut fake, Some(monitor));
+
+    assert_eq!(
+        fake.trace,
+        vec![
+            "remove_callback",
+            "resampler_destroy",
+            "deque_free",
+            "buffer_free",
+        ]
+    );
+    assert!(fake.registered.is_empty());
+    assert!(fake.monitors.is_empty());
+    assert!(!fake.source(source).callback);
 }

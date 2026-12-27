@@ -43,6 +43,12 @@ unsafe extern "C" {
     pub fn oracle_wasapi_registered() -> c_int;
     /// `audio_monitor_create()` gave a monitor.
     pub fn oracle_wasapi_created() -> c_int;
+    /// `monitor->stream_lost`.
+    pub fn oracle_wasapi_stream_lost() -> c_int;
+    /// `monitor->retry_wait`, or 0 without a monitor.
+    pub fn oracle_wasapi_retry_wait() -> c_longlong;
+    /// `monitor->retry_at`, or 0 without a monitor.
+    pub fn oracle_wasapi_retry_at() -> c_longlong;
 }
 
 /// `enum oracle_wasapi_probe_scenario` in oracle/wasapi_output_host.h.
