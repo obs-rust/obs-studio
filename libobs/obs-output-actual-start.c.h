@@ -1,5 +1,7 @@
 #include "libobs/build/libobs.pch.h"
 
+void obs_video_reset_lock(void);
+void obs_video_reset_unlock(void);
 bool obs_output_actual_start(obs_output_t *output)
 {
 	bool success = false;
@@ -10,6 +12,7 @@ bool obs_output_actual_start(obs_output_t *output)
 		bfree(output->last_error_message);
 		output->last_error_message = NULL;
 	}
+	obs_video_reset_lock();
 
 	os_atomic_set_bool(&output->starting, true);
 	if (output->context.data)
@@ -37,6 +40,7 @@ bool obs_output_actual_start(obs_output_t *output)
 		deque_init(&ctrack->caption_data);
 		pthread_mutex_unlock(&ctrack->caption_mutex);
 	}
+	obs_video_reset_unlock();
 
 	return success;
 }

@@ -9,7 +9,8 @@
 //! restart's reference is dropped when the count is not 0
 //! ([`drop_restart_ref`](crate::output_start::drop_restart_ref)), and then
 //! every caption track the output has is emptied under its mutex. The
-//! plugin's answer is returned.
+//! plugin's answer is returned. A recursive video reset lock is held from
+//! before `starting` is set through the caption resets.
 //!
 //! Every read and write of the output goes through [`Output`], in the
 //! original's order, so the private layout, the event, the plugin call, the
@@ -31,6 +32,12 @@ pub trait Output {
     fn has_last_error(&mut self) -> bool;
     /// `bfree(output->last_error_message)`, then NULL.
     fn free_last_error(&mut self);
+    /// `obs_video_reset_lock()`: held from before `starting` is set through
+    /// the plugin start and caption resets, so a video reset cannot free the
+    /// video a delayed or reconnect start is about to use.
+    fn reset_lock(&mut self);
+    /// `obs_video_reset_unlock()`.
+    fn reset_unlock(&mut self);
     /// `os_atomic_set_bool(&output->starting, starting)`.
     fn set_starting(&mut self, starting: bool);
     /// `output->context.data` is not NULL.
@@ -60,6 +67,8 @@ pub fn actual_start<O: Output>(output: &mut O) -> bool {
         output.free_last_error();
     }
 
+    output.reset_lock();
+
     output.set_starting(true);
     let success = output.has_data() && output.plugin_start();
 
@@ -78,6 +87,7 @@ pub fn actual_start<O: Output>(output: &mut O) -> bool {
             output.reset_caption_track(idx);
         }
     }
+    output.reset_unlock();
 
     success
 }

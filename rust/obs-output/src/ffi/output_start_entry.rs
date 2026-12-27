@@ -2,13 +2,16 @@
 //! `libobs/obs-output-start-entry-fields.c.h`, which keeps the NULL check
 //! and its diagnostic, the plugin data, flags and delay reads, the
 //! `starting` and `delay_active` loads, the "already starting" warning, the
-//! service, the delayed and actual starts and the "starting" signal in C.
+//! service, the delayed and actual starts, the reset lock entries and the
+//! "starting" signal in C.
 use crate::output_start_entry::{Output, start};
 use ::core::ffi::{CStr, c_char, c_void};
 
 unsafe extern "C" {
     fn obs_output_start_entry_valid(output: *const c_void, func: *const c_char) -> bool;
     fn obs_output_start_entry_has_data(output: *const c_void) -> bool;
+    fn obs_output_start_entry_reset_lock();
+    fn obs_output_start_entry_reset_unlock();
     fn obs_output_start_entry_starting(output: *const c_void) -> bool;
     fn obs_output_start_entry_delay_active(output: *const c_void) -> bool;
     fn obs_output_start_entry_warn_already_starting(output: *const c_void);
@@ -33,6 +36,15 @@ impl Output for Live {
         // SAFETY: valid() passed, so the output is the caller's live one;
         // the adapter reads its plugin data pointer.
         unsafe { obs_output_start_entry_has_data(self.0) }
+    }
+    fn reset_lock(&mut self) {
+        // SAFETY: the adapter takes libobs's recursive video reset lock;
+        // it holds no output-specific state.
+        unsafe { obs_output_start_entry_reset_lock() }
+    }
+    fn reset_unlock(&mut self) {
+        // SAFETY: balances reset_lock() on every path after it is taken.
+        unsafe { obs_output_start_entry_reset_unlock() }
     }
     fn starting(&mut self) -> bool {
         // SAFETY: as in has_data(); the adapter loads the atomic.

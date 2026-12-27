@@ -5,12 +5,19 @@
  * event wait, the stop code and last error writes, the starting atomic, the
  * plugin data read and the plugin's start, the frame baseline, the restart
  * reference load and drop, and each caption track's reset under its mutex,
- * so no layout is mirrored. Hidden in libobs: not EXPORT. */
+ * so no layout is mirrored. The reset lock entries cover the start from
+ * before `starting` is set through the caption resets. Hidden in libobs:
+ * not EXPORT. */
+
+void obs_video_reset_lock(void);
+void obs_video_reset_unlock(void);
 
 void obs_output_actual_start_entry_wait_stopping(obs_output_t *output);
 void obs_output_actual_start_entry_clear_stop_code(obs_output_t *output);
 bool obs_output_actual_start_entry_has_last_error(const obs_output_t *output);
 void obs_output_actual_start_entry_free_last_error(obs_output_t *output);
+void obs_output_actual_start_entry_reset_lock(void);
+void obs_output_actual_start_entry_reset_unlock(void);
 void obs_output_actual_start_entry_set_starting(obs_output_t *output, bool starting);
 bool obs_output_actual_start_entry_has_data(const obs_output_t *output);
 bool obs_output_actual_start_entry_plugin_start(obs_output_t *output);
@@ -39,6 +46,16 @@ void obs_output_actual_start_entry_free_last_error(obs_output_t *output)
 {
 	bfree(output->last_error_message);
 	output->last_error_message = NULL;
+}
+
+void obs_output_actual_start_entry_reset_lock(void)
+{
+	obs_video_reset_lock();
+}
+
+void obs_output_actual_start_entry_reset_unlock(void)
+{
+	obs_video_reset_unlock();
 }
 
 void obs_output_actual_start_entry_set_starting(obs_output_t *output, bool starting)

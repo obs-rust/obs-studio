@@ -2,8 +2,8 @@
 //! live adapter `libobs/obs-output-actual-start-fields.c.h`, which keeps the
 //! stopping event wait, the stop code and last error writes, the `starting`
 //! atomic, the plugin data read and the plugin's start, the frame baseline,
-//! the restart reference load and drop, and each caption track's reset
-//! under its mutex in C.
+//! the restart reference load and drop, each caption track's reset under its
+//! mutex and the reset lock entries in C.
 use crate::output_actual_start::{Output, actual_start};
 use ::core::ffi::{c_long, c_void};
 
@@ -12,6 +12,8 @@ unsafe extern "C" {
     fn obs_output_actual_start_entry_clear_stop_code(output: *mut c_void);
     fn obs_output_actual_start_entry_has_last_error(output: *const c_void) -> bool;
     fn obs_output_actual_start_entry_free_last_error(output: *mut c_void);
+    fn obs_output_actual_start_entry_reset_lock();
+    fn obs_output_actual_start_entry_reset_unlock();
     fn obs_output_actual_start_entry_set_starting(output: *mut c_void, starting: bool);
     fn obs_output_actual_start_entry_has_data(output: *const c_void) -> bool;
     fn obs_output_actual_start_entry_plugin_start(output: *mut c_void) -> bool;
@@ -59,6 +61,15 @@ impl Output for Live {
         // SAFETY: as in wait_stopping(); the message is set, and the
         // adapter frees it and clears the field.
         unsafe { obs_output_actual_start_entry_free_last_error(self.0) }
+    }
+    fn reset_lock(&mut self) {
+        // SAFETY: the adapter takes libobs's recursive video reset lock;
+        // it holds no output-specific state.
+        unsafe { obs_output_actual_start_entry_reset_lock() }
+    }
+    fn reset_unlock(&mut self) {
+        // SAFETY: balances reset_lock() on every path after it is taken.
+        unsafe { obs_output_actual_start_entry_reset_unlock() }
     }
     fn set_starting(&mut self, starting: bool) {
         // SAFETY: as in wait_stopping(); the adapter stores the atomic.

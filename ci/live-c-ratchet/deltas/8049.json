@@ -1,0 +1,11 @@
+{
+  "reason": "video reset lock adapters around output start and actual start; closes the reset/start race without mirroring output layout",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 24
+      }
+    }
+  }
+}
