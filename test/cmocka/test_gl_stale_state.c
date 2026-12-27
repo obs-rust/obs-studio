@@ -561,6 +561,83 @@ static void unloaded_shader_forgets_a_destroyed_texture(void **state)
 	assert_int_equal(errors_logged, 0);
 }
 
+/* #8037: a sampler set with gs_shader_set_next_sampler() for the next draw,
+ * then destroyed before that draw. The draw must use the shader's own
+ * sampler, not the destroyed one or the new sampler that the allocator puts
+ * at its address. `loaded` says whether the shader is loaded when the
+ * sampler is set and destroyed, or only later. */
+static void draw_after_the_next_sampler_is_gone(bool loaded)
+{
+	const struct gs_sampler_info info = {.filter = GS_FILTER_LINEAR};
+	gs_shader_t *ps = pixel_shader("texture2d", "Point", SAMPLE_2D);
+	gs_shader_t *other = pixel_shader("texture2d", "Point", SAMPLE_2D);
+	gs_texture_t *image = texture_2d(GREEN, RED);
+	gs_sparam_t *param = gs_shader_get_param_by_name(ps, "image");
+
+	/* a live override applies, to that draw only */
+	gs_samplerstate_t *live = gs_samplerstate_create(&info);
+	assert_non_null(live);
+	gs_load_pixelshader(ps);
+	gs_shader_set_texture(param, image);
+	const uint32_t own = draw();
+	gs_shader_set_next_sampler(param, live);
+	const uint32_t overridden = draw();
+	gs_samplerstate_destroy(live);
+
+	/* the shader's own sampler again, and another shader when not loaded */
+	gs_load_pixelshader(other);
+	if (loaded)
+		gs_load_pixelshader(ps);
+	gs_samplerstate_t *gone = gs_samplerstate_create(&info);
+	assert_non_null(gone);
+	gs_shader_set_texture(param, image);
+	gs_shader_set_next_sampler(param, gone);
+	const uintptr_t address = (uintptr_t)gone;
+	gs_samplerstate_destroy(gone);
+	gs_samplerstate_t *unrelated = gs_samplerstate_create(&info);
+	assert_non_null(unrelated);
+	print_message("the new sampler has %s address\n", (uintptr_t)unrelated == address ? "the same" : "another");
+	gs_load_pixelshader(ps);
+	gs_shader_set_texture(param, image);
+	const uint32_t after = draw();
+
+	gs_load_pixelshader(NULL);
+	gs_samplerstate_destroy(unrelated);
+	gs_texture_destroy(image);
+	gs_shader_destroy(other);
+	gs_shader_destroy(ps);
+
+	assert_int_equal(own, RGB(GREEN));
+	assert_int_not_equal(overridden, RGB(GREEN));
+	assert_int_equal(after, RGB(GREEN));
+}
+
+static void destroyed_next_sampler_of_the_loaded_shader(void **state)
+{
+	(void)state;
+	need_device();
+
+	gs_shader_t *vs = vertex_shader();
+	gs_load_vertexshader(vs);
+	draw_after_the_next_sampler_is_gone(true);
+	gs_load_vertexshader(NULL);
+	gs_shader_destroy(vs);
+	assert_int_equal(errors_logged, 0);
+}
+
+static void destroyed_next_sampler_of_an_unloaded_shader(void **state)
+{
+	(void)state;
+	need_device();
+
+	gs_shader_t *vs = vertex_shader();
+	gs_load_vertexshader(vs);
+	draw_after_the_next_sampler_is_gone(false);
+	gs_load_vertexshader(NULL);
+	gs_shader_destroy(vs);
+	assert_int_equal(errors_logged, 0);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -574,6 +651,8 @@ int main(void)
 		cmocka_unit_test_setup(new_texture_after_a_loaded_one, begin_test),
 		cmocka_unit_test_setup(device_forgets_a_destroyed_texture, begin_test),
 		cmocka_unit_test_setup(unloaded_shader_forgets_a_destroyed_texture, begin_test),
+		cmocka_unit_test_setup(destroyed_next_sampler_of_the_loaded_shader, begin_test),
+		cmocka_unit_test_setup(destroyed_next_sampler_of_an_unloaded_shader, begin_test),
 	};
 	return cmocka_run_group_tests(tests, create_device, destroy_device);
 }
