@@ -1,12 +1,13 @@
-/* Tier 3 (#6252): the unchanged obs_output_actual_start() of
- * libobs/obs-output-actual-start.c.h, renamed oracle_*, against the Rust
- * shim.
+/* Tier 3 (#6252, #8092): the unchanged obs_output_actual_start() and
+ * obs_output_actual_start_checked() of libobs/obs-output-actual-start.c.h,
+ * renamed oracle_*, against the Rust shim.
  *
  * Both run on the same real-layout output: with or without plugin data, a
  * plugin start that succeeds or fails, with or without an old last error,
- * any stop code and restart reference count, and caption tracks (each with
- * queued data, a timestamp and a last timestamp) in any of the video slots.
- * The shim reaches it through the production adapter
+ * any stop code and restart reference count, initial `starting` and
+ * `delay_active` bits, and caption tracks (each with queued data, a
+ * timestamp and a last timestamp) in any of the video slots. The shim
+ * reaches it through the production adapter
  * (libobs/obs-output-actual-start-fields.c.h, compiled here under its own
  * names, the one definition of each step in the oracle library). The
  * original's restart gate is the C oracle_obs_output_start_drop_restart_ref()
@@ -15,13 +16,14 @@
  * Recording stand-ins shared by both: the stopping event wait, the plugin's
  * start (with the stop code, last error, starting flag, plugin data and
  * restart count it sees), the frame counts (whose stats argument is dropped,
- * so the core global is never read; they write a fixed baseline), and each
+ * so the core global is never read; they write a fixed baseline), each
  * caption mutex lock and unlock (with the slot, the restart count and the
- * starting flag at the lock). After the call the log gets the result, the
- * stop code, starting, the last error, the restart count, the frame
- * baseline and each track's timestamps and queued bytes. Planted mutants of
- * the original run through the same probe. No intentional differences. */
-#define _NO_CRT_STDIO_INLINE
+ * starting flag at the lock), the video reset lock and unlock, and every log
+ * line (the checked start's already-starting warning). After the call the
+ * log gets the result, the stop code, starting, the last error, the restart
+ * count, the frame baseline and each track's timestamps and queued bytes.
+ * Planted mutants of the original run through the same probe. No intentional
+ * differences. */
 #include "libobs/build/libobs.pch.h"
 #include <stdlib.h>
 #include <string.h>
@@ -44,6 +46,9 @@ enum as_op {
 	OP_STATE,
 	OP_BASELINE,
 	OP_TRACK,
+	OP_RESET_LOCK,
+	OP_RESET_UNLOCK,
+	OP_LOG,
 };
 
 /* The call as the Rust test passes it. */
@@ -51,6 +56,7 @@ struct as_script {
 	uint8_t data;
 	uint8_t success;
 	uint8_t last_error;
+	/* Bit 0: initially starting; bit 1: initially delay active. */
 	uint8_t spare;
 	/* Bit i: video slot i has a caption track. */
 	uint32_t tracks;
@@ -140,14 +146,64 @@ static int as_lock(pthread_mutex_t *mutex)
 	return pthread_mutex_lock(mutex);
 }
 
+static int64_t as_text_hash(const char *text)
+{
+	uint64_t hash = UINT64_C(1469598103934665603);
+	for (; *text; text++) {
+		hash ^= (unsigned char)*text;
+		hash *= UINT64_C(1099511628211);
+	}
+	return (int64_t)(hash >> 1);
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+static void as_log_handler(int level, const char *format, va_list args, void *param)
+	__attribute__((format(printf, 2, 0)));
+#endif
+static void as_log_handler(int level, const char *format, va_list args, void *param)
+{
+	(void)param;
+	char text[512];
+	vsnprintf(text, sizeof(text), format, args);
+	if (current_run)
+		record(OP_LOG, level, as_text_hash(text));
+}
+
+/* obs_output_actual_start_entry_delay_active() and the starting gate are
+ * adapter steps now; the oracle's unity-local delay_active() is the same
+ * load the production unity group uses. */
+static inline bool delay_active(const struct obs_output *output)
+{
+	return os_atomic_load_bool(&output->delay_active);
+}
 static int as_unlock(pthread_mutex_t *mutex)
 {
 	record(OP_UNLOCK, track_slot(mutex), 0);
 	return pthread_mutex_unlock(mutex);
 }
 
+void oracle_output_actual_start_reset_lock(void);
+void oracle_output_actual_start_reset_unlock(void);
+
+/* obs_video_reset_lock/unlock(), recorded for both sides. The delay parity
+ * calls the exported wrappers with no oracle run; nothing is recorded. */
+void oracle_output_actual_start_reset_lock(void)
+{
+	if (current_run)
+		record(OP_RESET_LOCK, 0, 0);
+}
+
+void oracle_output_actual_start_reset_unlock(void)
+{
+	if (current_run)
+		record(OP_RESET_UNLOCK, 0, 0);
+}
+
 /* The build renames os_event_wait to the oracle's own; wrap that. */
 #undef os_event_wait
+#define obs_output_actual_start_entry_starting as_real_starting
+#define obs_output_actual_start_entry_delay_active as_real_delay_active
+#define obs_output_actual_start_entry_warn_already_starting as_real_warn_already_starting
 #define os_event_wait(event) as_event_wait(event)
 #define obs_video_stats_frame_counts(stats, drawn, lagged) as_frame_counts(drawn, lagged)
 #pragma push_macro("pthread_mutex_lock")
@@ -156,6 +212,8 @@ static int as_unlock(pthread_mutex_t *mutex)
 #undef pthread_mutex_unlock
 #define pthread_mutex_lock(mutex) as_lock(mutex)
 #define pthread_mutex_unlock(mutex) as_unlock(mutex)
+#define obs_video_reset_lock oracle_output_actual_start_reset_lock
+#define obs_video_reset_unlock oracle_output_actual_start_reset_unlock
 
 /* The production adapter, renamed as_real_*: the real names below run it
  * for this oracle's output. */
@@ -171,7 +229,14 @@ static int as_unlock(pthread_mutex_t *mutex)
 #define obs_output_actual_start_entry_drop_restart_ref as_real_drop_restart_ref
 #define obs_output_actual_start_entry_has_caption_track as_real_has_caption_track
 #define obs_output_actual_start_entry_reset_caption_track as_real_reset_caption_track
+#define obs_output_actual_start_entry_reset_lock as_real_reset_lock
+#define obs_output_actual_start_entry_reset_unlock as_real_reset_unlock
 #include "libobs/obs-output-actual-start-fields.c.h"
+#undef obs_output_actual_start_entry_warn_already_starting
+#undef obs_output_actual_start_entry_delay_active
+#undef obs_output_actual_start_entry_starting
+#undef obs_output_actual_start_entry_reset_unlock
+#undef obs_output_actual_start_entry_reset_lock
 #undef obs_output_actual_start_entry_reset_caption_track
 #undef obs_output_actual_start_entry_has_caption_track
 #undef obs_output_actual_start_entry_drop_restart_ref
@@ -213,6 +278,11 @@ long obs_output_actual_start_entry_restart_refs(obs_output_t *output);
 void obs_output_actual_start_entry_drop_restart_ref(obs_output_t *output);
 bool obs_output_actual_start_entry_has_caption_track(const obs_output_t *output, size_t idx);
 void obs_output_actual_start_entry_reset_caption_track(obs_output_t *output, size_t idx);
+void obs_output_actual_start_entry_reset_lock(void);
+bool obs_output_actual_start_entry_starting(const obs_output_t *output);
+bool obs_output_actual_start_entry_delay_active(const obs_output_t *output);
+void obs_output_actual_start_entry_warn_already_starting(const obs_output_t *output);
+void obs_output_actual_start_entry_reset_unlock(void);
 
 static bool own(const obs_output_t *output)
 {
@@ -291,13 +361,41 @@ void obs_output_actual_start_entry_reset_caption_track(obs_output_t *output, siz
 		as_real_reset_caption_track(output, idx);
 }
 
+void obs_output_actual_start_entry_reset_lock(void)
+{
+	oracle_output_actual_start_reset_lock();
+}
+
+void obs_output_actual_start_entry_reset_unlock(void)
+{
+	oracle_output_actual_start_reset_unlock();
+}
+bool obs_output_actual_start_entry_starting(const obs_output_t *output)
+{
+	return own(output) && as_real_starting(output);
+}
+
+bool obs_output_actual_start_entry_delay_active(const obs_output_t *output)
+{
+	return own(output) && as_real_delay_active(output);
+}
+
+void obs_output_actual_start_entry_warn_already_starting(const obs_output_t *output)
+{
+	if (own(output))
+		as_real_warn_already_starting(output);
+}
+
 /* The original, with the C gate of oracle/output_start.c. */
 bool oracle_obs_output_start_drop_restart_ref(long delay_restart_refs);
 bool oracle_obs_output_actual_start(obs_output_t *output);
+bool oracle_obs_output_actual_start_checked(obs_output_t *output);
 #define obs_output_actual_start oracle_obs_output_actual_start
+#define obs_output_actual_start_checked oracle_obs_output_actual_start_checked
 #define obs_output_start_drop_restart_ref oracle_obs_output_start_drop_restart_ref
 #include "libobs/obs-output-actual-start.c.h"
 #undef obs_output_start_drop_restart_ref
+#undef obs_output_actual_start_checked
 #undef obs_output_actual_start
 
 /* Planted mutants of the original, each one change. */
@@ -353,19 +451,23 @@ static bool mutant_actual_start(obs_output_t *output)
 	if (m->captions_before_plugin)
 		mutant_captions(output);
 
+	obs_video_reset_lock();
 	if (!m->no_starting && !m->starting_after_plugin)
 		os_atomic_set_bool(&output->starting, true);
+	obs_video_reset_unlock();
+
 	if (m->start_without_data || output->context.data)
 		success = output->info.start(output->context.data);
-	if (m->starting_after_plugin)
-		os_atomic_set_bool(&output->starting, true);
 
+	obs_video_reset_lock();
+	if (!m->no_starting && m->starting_after_plugin)
+		os_atomic_set_bool(&output->starting, true);
 	if (success || m->baseline_always)
 		obs_video_stats_frame_counts(&obs->video.stats, &output->starting_drawn_count,
 					     &output->starting_lagged_count);
-
 	if (!success && !m->failed_keeps_starting)
 		os_atomic_set_bool(&output->starting, false);
+	obs_video_reset_unlock();
 
 	if (!m->no_ref_drop && (!m->ref_drop_on_success || success) &&
 	    oracle_obs_output_start_drop_restart_ref(os_atomic_load_long(&output->delay_restart_refs)))
@@ -376,6 +478,9 @@ static bool mutant_actual_start(obs_output_t *output)
 
 	return success;
 }
+
+#undef obs_video_reset_unlock
+#undef obs_video_reset_lock
 
 #undef pthread_mutex_unlock
 #undef pthread_mutex_lock
@@ -419,6 +524,9 @@ static void run(struct as_log *log, start_fn fn, const struct as_script *s)
 
 	struct obs_output *output = state->output;
 	output->context.data = s->data ? (void *)state : NULL;
+	output->context.name = "as-out";
+	os_atomic_set_bool(&output->starting, (s->spare & 1) != 0);
+	os_atomic_set_bool(&output->delay_active, (s->spare & 2) != 0);
 	output->info.start = as_plugin_start;
 	output->stop_code = s->stop_code;
 	output->last_error_message = s->last_error ? bstrdup("old error") : NULL;
@@ -442,7 +550,12 @@ static void run(struct as_log *log, start_fn fn, const struct as_script *s)
 		output->caption_tracks[i] = track;
 	}
 
+	log_handler_t saved_handler;
+	void *saved_param;
+	base_get_log_handler(&saved_handler, &saved_param);
+	base_set_log_handler(as_log_handler, NULL);
 	bool result = fn(output);
+	base_set_log_handler(saved_handler, saved_param);
 
 	record(OP_RESULT, result, output->stop_code);
 	record(OP_STATE, starting_now(output) + (output->last_error_message ? 2 : 0),
@@ -502,6 +615,7 @@ static unsigned compare(start_fn expected, start_fn actual, const struct as_scri
 }
 
 unsigned oracle_output_actual_start_probe(start_fn actual, const struct as_script *script);
+unsigned oracle_output_actual_start_checked_probe(start_fn actual, const struct as_script *script);
 unsigned oracle_output_actual_start_mutants(void);
 unsigned oracle_output_actual_start_mutant_probe(unsigned index, const struct as_script *script);
 size_t oracle_output_actual_start_script_size(void);
@@ -523,6 +637,12 @@ unsigned oracle_output_actual_start_slots(void)
 unsigned oracle_output_actual_start_probe(start_fn actual, const struct as_script *script)
 {
 	return compare(oracle_obs_output_actual_start, actual, script);
+}
+
+/* The original checked start against the Rust shim. */
+unsigned oracle_output_actual_start_checked_probe(start_fn actual, const struct as_script *script)
+{
+	return compare(oracle_obs_output_actual_start_checked, actual, script);
 }
 
 unsigned oracle_output_actual_start_mutants(void)

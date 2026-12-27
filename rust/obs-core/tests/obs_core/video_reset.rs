@@ -45,8 +45,10 @@ enum Step {
 #[derive(Debug, Clone)]
 struct Answers {
     core: bool,
-    active: bool,
-    starting: bool,
+    /// Answers of `video_active()` in order; the last answer repeats.
+    active: Vec<bool>,
+    /// Answers of `outputs_starting()` in order; the last answer repeats.
+    starting: Vec<bool>,
     output_size_ok: bool,
     base_size_ok: bool,
     graphics_present: bool,
@@ -58,14 +60,23 @@ impl Default for Answers {
     fn default() -> Self {
         Self {
             core: true,
-            active: false,
-            starting: false,
+            active: vec![false],
+            starting: vec![false],
             output_size_ok: true,
             base_size_ok: true,
             graphics_present: true,
             init_graphics: video_reset::SUCCESS,
             init_video: video_reset::SUCCESS,
         }
+    }
+}
+
+/// The next scripted answer; when one is left it repeats.
+fn scripted(answers: &mut Vec<bool>) -> bool {
+    if answers.len() > 1 {
+        answers.remove(0)
+    } else {
+        answers.first().copied().unwrap_or(false)
     }
 }
 
@@ -91,12 +102,12 @@ impl Host for Fake {
 
     fn video_active(&mut self) -> bool {
         self.steps.push(Step::VideoActive);
-        self.answers.active
+        scripted(&mut self.answers.active)
     }
 
     fn outputs_starting(&mut self) -> bool {
         self.steps.push(Step::OutputsStarting);
-        self.answers.starting
+        scripted(&mut self.answers.starting)
     }
 
     fn output_size_valid(&mut self, width: u32, height: u32) -> bool {
@@ -198,6 +209,7 @@ fn gates() -> Vec<Step> {
         Step::Lock,
         Step::VideoActive,
         Step::OutputsStarting,
+        Step::VideoActive,
         Step::OutputSize(1920, 1080),
         Step::BaseSize(1920, 1080),
     ]
@@ -253,14 +265,14 @@ fn every_gate_before_the_output_size_leaves_the_callers_info_unread() {
         ),
         (
             Answers {
-                active: true,
+                active: vec![true],
                 ..Answers::default()
             },
             video_reset::CURRENTLY_ACTIVE,
         ),
         (
             Answers {
-                starting: true,
+                starting: vec![true],
                 ..Answers::default()
             },
             video_reset::CURRENTLY_ACTIVE,
@@ -280,7 +292,7 @@ fn every_gate_before_the_output_size_leaves_the_callers_info_unread() {
 fn active_video_refuses_before_the_starting_query() {
     let mut fake = Fake {
         answers: Answers {
-            active: true,
+            active: vec![true],
             ..Answers::default()
         },
         ..Fake::default()
@@ -291,10 +303,10 @@ fn active_video_refuses_before_the_starting_query() {
 }
 
 #[test]
-fn a_starting_output_refuses_before_any_size() {
+fn a_starting_output_refuses_before_the_third_active_query() {
     let mut fake = Fake {
         answers: Answers {
-            starting: true,
+            starting: vec![true],
             ..Answers::default()
         },
         ..Fake::default()
@@ -302,6 +314,37 @@ fn a_starting_output_refuses_before_any_size() {
 
     assert_eq!(reset_video(&mut fake, info), video_reset::CURRENTLY_ACTIVE);
     assert_eq!(fake.steps, refused_after(3));
+}
+
+#[test]
+fn a_starting_to_active_transition_refuses_at_the_last_active_query() {
+    let mut fake = Fake {
+        answers: Answers {
+            // Idle at the first gate, then the output starts and connects
+            // before the starting query, which no longer sees it starting.
+            active: vec![false, true],
+            ..Answers::default()
+        },
+        ..Fake::default()
+    };
+
+    assert_eq!(reset_video(&mut fake, info), video_reset::CURRENTLY_ACTIVE);
+    assert_eq!(fake.steps, refused_after(4));
+}
+
+#[test]
+fn an_active_to_starting_transition_refuses_at_the_first_active_query() {
+    let mut fake = Fake {
+        answers: Answers {
+            active: vec![true, false],
+            starting: vec![true],
+            ..Answers::default()
+        },
+        ..Fake::default()
+    };
+
+    assert_eq!(reset_video(&mut fake, info), video_reset::CURRENTLY_ACTIVE);
+    assert_eq!(fake.steps, refused_after(2));
 }
 
 #[test]
@@ -315,7 +358,7 @@ fn an_invalid_output_size_refuses_before_the_base_size() {
     };
 
     assert_eq!(reset_video(&mut fake, info), video_reset::INVALID_PARAM);
-    assert_eq!(fake.steps, refused_after(4));
+    assert_eq!(fake.steps, refused_after(5));
 }
 
 #[test]
@@ -329,7 +372,7 @@ fn an_invalid_base_size_refuses_before_any_video_step() {
     };
 
     assert_eq!(reset_video(&mut fake, info), video_reset::INVALID_PARAM);
-    assert_eq!(fake.steps, refused_after(5));
+    assert_eq!(fake.steps, refused_after(6));
 }
 
 #[test]
@@ -339,7 +382,7 @@ fn a_zero_frame_interval_refuses_without_touching_the_mixes() {
     info.fps_den = 0;
 
     assert_eq!(reset_video(&mut fake, || info), video_reset::INVALID_PARAM);
-    assert_eq!(fake.steps, refused_after(5));
+    assert_eq!(fake.steps, refused_after(6));
 }
 
 #[test]

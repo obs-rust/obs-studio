@@ -1,13 +1,19 @@
 //! `obs_output_start()` (`libobs/obs-output-start-entry.c.h`, #6242).
 //!
 //! A NULL output stops at the `obs_output_valid()` diagnostic, and an output
-//! without plugin data is refused. A start still in progress is refused
-//! with a warning, unless a delay is active (`delay_active` is read only
-//! while starting). A service output ([`service`](crate::output_start::service))
+//! without plugin data is refused. A start still in progress is refused with
+//! a warning, unless a delay is active (`delay_active` is read only while
+//! starting). A service output ([`service`](crate::output_start::service))
 //! needs its service to be able to try to connect and then to initialize.
 //! Then an output with a raw delay ([`delay_on`](crate::raw_audio::delay_on))
-//! hands off to the delayed start; any other runs its start and, only when
-//! that succeeds, sends the "starting" signal.
+//! hands off to the checked delayed start; any other runs the checked actual
+//! start and, only when that succeeds, sends the "starting" signal.
+//!
+//! This entry holds no video reset lock: each checked start takes the lock
+//! only for admission, publishing `starting` before plugin work, joins and
+//! graphics acquisition, and revalidates the gates under it (#8092). A
+//! video reset that runs after the gates here sees `starting` once the
+//! checked start has published it, and refuses.
 //!
 //! Every read and write of the output goes through [`Output`], in the
 //! original's order, so the private layout, the warning, the service, the
@@ -40,9 +46,12 @@ pub trait Output {
     fn service_initialize(&mut self) -> bool;
     /// `output->delay_sec`.
     fn delay_sec(&mut self) -> u32;
-    /// `obs_output_delay_start(output)`.
+    /// `obs_output_delay_start_checked(output)`: acquires the reset lock only
+    /// for admission and publishes `starting` before plugin work (#8092).
     fn delay_start(&mut self) -> bool;
-    /// `obs_output_actual_start(output)`.
+    /// `obs_output_actual_start_checked(output)`: waits for a prior stop
+    /// outside the reset lock, then revalidates the starting gate under it
+    /// and publishes `starting` before plugin work (#8092).
     fn actual_start(&mut self) -> bool;
     /// `do_output_signal(output, "starting")`.
     fn signal_starting(&mut self);
@@ -70,10 +79,11 @@ pub fn start<O: Output>(output: &mut O) -> bool {
         return false;
     }
 
-    let delay_sec = output.delay_sec();
-    if delay_on(delay_sec) {
-        output.delay_start()
-    } else if output.actual_start() {
+    if delay_on(output.delay_sec()) {
+        return output.delay_start();
+    }
+
+    if output.actual_start() {
         output.signal_starting();
         true
     } else {

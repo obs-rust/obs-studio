@@ -1995,6 +1995,7 @@ fn native_test_graph_replaces_legacy_utility_definitions() {
         "test_studio_mode_swap",
         "test_profile_activate",
         "test_output_deactivate_state",
+        "test_output_start_in_deactivate",
         "test_cf_preprocessor",
         "test_output_null_id",
         "test_output_failed_start_encoders",

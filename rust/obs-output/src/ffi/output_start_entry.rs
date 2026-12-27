@@ -2,7 +2,8 @@
 //! `libobs/obs-output-start-entry-fields.c.h`, which keeps the NULL check
 //! and its diagnostic, the plugin data, flags and delay reads, the
 //! `starting` and `delay_active` loads, the "already starting" warning, the
-//! service, the delayed and actual starts and the "starting" signal in C.
+//! service, the checked delayed and actual starts and the "starting" signal
+//! in C.
 use crate::output_start_entry::{Output, start};
 use ::core::ffi::{CStr, c_char, c_void};
 
@@ -65,8 +66,8 @@ impl Output for Live {
         unsafe { obs_output_start_entry_delay_sec(self.0) }
     }
     fn delay_start(&mut self) -> bool {
-        // SAFETY: as in has_data(); the delayed start is libobs's own, with
-        // its locks.
+        // SAFETY: as in has_data(); the checked delayed start handles the
+        // reset lock locally.
         unsafe { obs_output_start_entry_delay_start(self.0) }
     }
     fn actual_start(&mut self) -> bool {

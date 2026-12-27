@@ -444,6 +444,7 @@ test_output_service_getter
 test_output_set_media
 test_output_size_getters
 test_output_slots_steps
+test_output_start_in_deactivate
 test_output_starting_queries
 test_output_starting_queries_rust
 test_output_start_log

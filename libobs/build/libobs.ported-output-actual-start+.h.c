@@ -3,4 +3,5 @@
 
 #include "libobs/build/libobs.pch.h"
 
+#include "libobs/obs-output-actual-start-support.c.h"
 #include "libobs/obs-output-actual-start.c.h"
