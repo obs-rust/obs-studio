@@ -14,6 +14,7 @@ use obs_output::ffi::output_actual_start::obs_output_actual_start_checked;
 use obs_output::output_slots::MAX_OUTPUT_VIDEO_ENCODERS;
 use proptest::prelude::*;
 
+use super::isolated;
 type StartFn = unsafe extern "C" fn(*mut c_void) -> bool;
 
 /// `struct as_script` of `oracle/output_actual_start.c`.
@@ -36,8 +37,14 @@ unsafe extern "C" {
     fn oracle_output_actual_start_mutant_probe(index: u32, script: *const Script) -> u32;
     fn oracle_output_actual_start_script_size() -> usize;
     fn oracle_output_actual_start_slots() -> u32;
+    // RED diagnostic for #8103: arm the one-shot handler clobber.
+    fn oracle_output_actual_start_clobber_next_handler();
+    // RED diagnostic for #8103: the first differing operations.
+    fn oracle_output_actual_start_first_diff_expected_op() -> u32;
+    fn oracle_output_actual_start_first_diff_actual_op() -> u32;
+    // RED diagnostic for #8103: OP_LOG is the log operation.
+    fn oracle_output_actual_start_op_log() -> u32;
 }
-
 fn probe(script: &Script) -> u32 {
     // SAFETY: the oracle owns the real-layout output it passes.
     unsafe { oracle_output_actual_start_probe(obs_output_actual_start, script) }
@@ -105,6 +112,46 @@ fn checked_every_call_matches_c() {
             assert_eq!(checked_probe(&script), 0, "{script:?}");
         }
     }
+}
+
+/// RED diagnostic for #8103: the exact script from the Wine failure. Running
+/// it alone matches C; running it with another probe's process-wide log
+/// handler swap in the middle of the call differs in the log operation.
+const WINE_FAILING_SCRIPT: Script = Script {
+    data: 0,
+    success: 0,
+    last_error: 0,
+    spare: 1,
+    tracks: 42,
+    stop_code: -5,
+    restart_refs: 2,
+};
+
+#[test]
+fn checked_case_matches_with_other_handler_swaps_mid_probe() {
+    if !isolated(concat!(
+        module_path!(),
+        "::checked_case_matches_with_other_handler_swaps_mid_probe"
+    )) {
+        return;
+    }
+    assert_eq!(checked_probe(&WINE_FAILING_SCRIPT), 0, "run alone");
+    // SAFETY: isolated child process; the oracle consumes this once on the
+    // expected side and restores the previous handler after the call.
+    unsafe { oracle_output_actual_start_clobber_next_handler() };
+    let overlapped = checked_probe(&WINE_FAILING_SCRIPT);
+    // SAFETY: read-only diagnostic getters.
+    let (expected_op, actual_op, op_log) = unsafe {
+        (
+            oracle_output_actual_start_first_diff_expected_op(),
+            oracle_output_actual_start_first_diff_actual_op(),
+            oracle_output_actual_start_op_log(),
+        )
+    };
+    eprintln!(
+        "controlled overlap: result={overlapped}, first diff expected_op={expected_op}, actual_op={actual_op}, OP_LOG={op_log}"
+    );
+    assert_eq!(overlapped, 0, "controlled overlap differs at OP_LOG");
 }
 
 /// Each planted mutant of the original differs from it on some call of the
