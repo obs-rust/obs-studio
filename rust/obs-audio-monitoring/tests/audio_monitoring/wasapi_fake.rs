@@ -92,6 +92,9 @@ pub struct Source {
     pub settings_device_id: Option<&'static [u8]>,
     /// Whether the monitor's capture callback is on the source.
     pub callback: bool,
+    /// The monitor whose callback is registered: libobs matches the callback
+    /// parameter, so removing another monitor's callback leaves it in place.
+    pub callback_monitor: Option<MonitorId>,
     /// `source->activate_refs`.
     pub activate_refs: i64,
     /// `source->user_volume`.
@@ -113,6 +116,7 @@ impl Default for Source {
             output_flags: 0,
             settings_device_id: None,
             callback: false,
+            callback_monitor: None,
             activate_refs: 1,
             user_volume: 1.0,
             last_frame_ts: 0,
@@ -478,14 +482,20 @@ impl Host for Fake {
     fn add_capture_callback(&mut self, monitor: Self::Monitor) {
         self.trace.push("add_callback");
         if let Some(source) = self.monitor(monitor).source {
-            self.source_mut(source).callback = true;
+            let source = self.source_mut(source);
+            source.callback = true;
+            source.callback_monitor = Some(monitor);
         }
     }
 
     fn remove_capture_callback(&mut self, monitor: Self::Monitor) {
         self.trace.push("remove_callback");
         if let Some(source) = self.monitor(monitor).source {
-            self.source_mut(source).callback = false;
+            let source = self.source_mut(source);
+            if source.callback_monitor == Some(monitor) {
+                source.callback = false;
+                source.callback_monitor = None;
+            }
         }
     }
 
@@ -514,6 +524,9 @@ impl Host for Fake {
 
     fn set_retry(&mut self, monitor: Self::Monitor, retry: Retry) {
         self.monitor_mut(monitor).retry = retry;
+    }
+    fn set_stream_lost(&mut self, monitor: Self::Monitor, lost: bool) {
+        self.monitor_mut(monitor).stream_lost = lost;
     }
 
     fn is_retrying(&mut self, monitor: Self::Monitor) -> bool {
