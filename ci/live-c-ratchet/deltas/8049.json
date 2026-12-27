@@ -1,10 +1,14 @@
 {
-  "reason": "video reset lock and checked public-start gate adapters around output start and actual start; closes reset/start and deactivate/restart races without mirroring output layout",
+  "reason": "checked delayed start bridge and actual-start support (#8092)",
   "areas": {
     "core": {
       "accessor": {
         "files": 0,
         "lines": 40
+      },
+      "other": {
+        "files": 0,
+        "lines": 18
       }
     }
   }

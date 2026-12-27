@@ -2976,6 +2976,12 @@ extern bool obs_output_delay_initialize_encoders(obs_output_t *output);
  * (#6231), so its tests stand in for the step without the export. Not
  * EXPORT. */
 extern bool obs_output_delay_can_begin_data_capture(const obs_output_t *output);
+/* The output state and reset lock around a delayed start from the composed
+ * obs_output_start() (#8092). Not EXPORT. */
+extern bool obs_output_delay_active(const obs_output_t *output);
+extern bool obs_output_delay_ready(const obs_output_t *output);
+extern void obs_output_delay_reset_lock(void);
+extern void obs_output_delay_reset_unlock(void);
 
 extern void process_delay(void *data, struct encoder_packet *packet, struct encoder_packet_time *packet_time);
 
@@ -3049,6 +3055,7 @@ extern size_t get_encoder_index(const obs_output_t *output, struct encoder_packe
 extern void free_packets(obs_output_t *output);
 extern void obs_output_cleanup_delay(obs_output_t *output);
 extern bool obs_output_delay_start(obs_output_t *output);
+extern bool obs_output_delay_start_checked(obs_output_t *output);
 extern void obs_output_delay_stop(obs_output_t *output);
 extern bool obs_output_actual_start(obs_output_t *output);
 extern bool obs_output_actual_start_checked(obs_output_t *output);

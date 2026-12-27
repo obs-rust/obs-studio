@@ -156,6 +156,10 @@ static int64_t as_text_hash(const char *text)
 	return (int64_t)(hash >> 1);
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+static void as_log_handler(int level, const char *format, va_list args, void *param)
+	__attribute__((format(printf, 2, 0)));
+#endif
 static void as_log_handler(int level, const char *format, va_list args, void *param)
 {
 	(void)param;

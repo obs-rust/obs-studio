@@ -45,7 +45,7 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 
 use obs_util::ffi::deque::{deque, deque_peek_front, deque_pop_front, deque_push_back};
 
-use crate::delay::{self, DelayOutput, Entry, NullLog, Signal};
+use crate::delay::{self, DelayCheckedOutput, DelayOutput, Entry, NullLog, Signal};
 
 /// `LOG_WARNING` (`util/base.h`).
 pub const LOG_WARNING: c_int = 200;
@@ -172,6 +172,12 @@ unsafe extern "C" {
     // obs_output_can_begin_data_capture(output, 0), hidden in libobs
     // (obs-internal.h): the tests stand in for it without the export.
     fn obs_output_delay_can_begin_data_capture(output: *const c_void) -> bool;
+    // The output state and reset lock around the checked delayed start,
+    // hidden in libobs (obs-internal.h).
+    fn obs_output_delay_active(output: *const c_void) -> bool;
+    fn obs_output_delay_ready(output: *const c_void) -> bool;
+    fn obs_output_delay_reset_lock();
+    fn obs_output_delay_reset_unlock();
     // obs-output.c, EXPORT.
     fn obs_output_begin_data_capture(output: *mut c_void, flags: u32) -> bool;
     // obs-encoder.c: release is EXPORT.
@@ -454,6 +460,44 @@ impl DelayOutput for COutput {
     }
 }
 
+impl DelayCheckedOutput for COutput {
+    fn starting(&mut self) -> bool {
+        // SAFETY: a live `bool` C accesses atomically.
+        unsafe { AtomicBool::from_ptr(self.f.starting) }.load(Ordering::SeqCst)
+    }
+
+    fn active(&mut self) -> bool {
+        // SAFETY: a live output.
+        unsafe { obs_output_delay_active(self.output) }
+    }
+
+    fn ready(&mut self) -> bool {
+        // SAFETY: a live output.
+        unsafe { obs_output_delay_ready(self.output) }
+    }
+
+    fn reset_unlock(&mut self) {
+        // SAFETY: the composed start holds the reset lock on entry.
+        unsafe { obs_output_delay_reset_unlock() }
+    }
+
+    fn reset_lock(&mut self) {
+        // SAFETY: balances `reset_unlock` before returning to the caller.
+        unsafe { obs_output_delay_reset_lock() }
+    }
+
+    fn warn_already_starting(&self) {
+        // SAFETY: the format and its string argument; `name` is the output's.
+        unsafe {
+            blog(
+                LOG_WARNING,
+                c"Output '%s' is already starting".as_ptr(),
+                *self.f.name,
+            );
+        }
+    }
+}
+
 /// `obs_output_valid`'s debug line.
 struct CLog;
 
@@ -567,6 +611,31 @@ pub unsafe fn obs_output_delay_start_at(output: *mut c_void, now: u64) -> bool {
     // SAFETY: forwarded caller contract.
     let mut o = unsafe { COutput::new(output) };
     delay::start(&mut o, now)
+}
+
+/// Same contract as C `obs_output_delay_start_checked`.
+///
+/// # Safety
+///
+/// `output` is a live `obs_output_t` and the caller holds the video reset
+/// lock; it is held again when this returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_output_delay_start_checked(output: *mut c_void) -> bool {
+    // SAFETY: the caller's.
+    let _using = unsafe { super::output_threads::call(output) };
+    // SAFETY: forwarded caller contract.
+    unsafe { obs_output_delay_start_checked_at(output, os_gettime_ns()) }
+}
+
+/// [`obs_output_delay_start_checked`] at time `now`.
+///
+/// # Safety
+///
+/// As [`obs_output_delay_start_checked`].
+pub unsafe fn obs_output_delay_start_checked_at(output: *mut c_void, now: u64) -> bool {
+    // SAFETY: forwarded caller contract.
+    let mut o = unsafe { COutput::new(output) };
+    delay::start_checked(&mut o, now)
 }
 
 /// Same contract as C `obs_output_delay_stop`.

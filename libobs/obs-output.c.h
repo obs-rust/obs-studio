@@ -351,6 +351,29 @@ static bool can_begin_data_capture(const struct obs_output *output)
 	return obs_output_capture_ready(&presence);
 }
 
+bool obs_output_delay_active(const obs_output_t *output)
+{
+	return active(output);
+}
+
+bool obs_output_delay_ready(const obs_output_t *output)
+{
+	return can_begin_data_capture(output);
+}
+
+void obs_video_reset_lock(void);
+void obs_video_reset_unlock(void);
+
+void obs_output_delay_reset_lock(void)
+{
+	obs_video_reset_lock();
+}
+
+void obs_output_delay_reset_unlock(void)
+{
+	obs_video_reset_unlock();
+}
+
 static inline struct audio_convert_info *get_audio_conversion(struct obs_output *output)
 {
 	return output->audio_conversion_set ? &output->audio_conversion : NULL;

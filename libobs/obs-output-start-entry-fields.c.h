@@ -87,7 +87,7 @@ uint32_t obs_output_start_entry_delay_sec(const obs_output_t *output)
 
 bool obs_output_start_entry_delay_start(obs_output_t *output)
 {
-	return obs_output_delay_start(output);
+	return obs_output_delay_start_checked(output);
 }
 
 bool obs_output_start_entry_actual(obs_output_t *output)

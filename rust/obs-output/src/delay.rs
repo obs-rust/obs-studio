@@ -17,6 +17,10 @@
 //! them on a model. The clock is a parameter: the C reads
 //! `os_gettime_ns()` once per call, and so does the shim.
 //!
+//! The delayed start from the composed `obs_output_start()` uses
+//! [`start_checked`]: it releases the reset lock for the prior end thread
+//! join and revalidates the output under it (#8092).
+//!
 //! Six behaviours are characterized, not endorsed (`test_output_delay`),
 //! and kept: the getters log a null output under the setter's name; the
 //! whole-seconds getter wraps past `u32::MAX` seconds; an entry is held
@@ -342,22 +346,9 @@ pub fn cleanup<O: DelayOutput>(output: &mut O) {
     output.clear_restart_refs();
 }
 
-/// `obs_output_delay_start`: queues the real start at `now`. A first start
-/// checks the output, sets `starting`, initializes the encoders and begins
-/// data capture; a restart while the delay is active only queues and
-/// signals `"starting"`.
-pub fn start<O: DelayOutput>(output: &mut O, now: u64) -> bool {
-    if !output.delay_active() {
-        if !output.can_begin_data_capture() {
-            return false;
-        }
-        output.set_starting(true);
-        if !output.initialize_encoders() {
-            output.set_starting(false);
-            return false;
-        }
-    }
-
+/// Queues the real start at `now` and either signals `"starting"` while the
+/// delay is active or begins data capture.
+fn queue_start<O: DelayOutput>(output: &mut O, now: u64) -> bool {
     output.lock();
     output.push_back(Entry::Start { ts: now });
     output.unlock();
@@ -378,11 +369,54 @@ pub fn start<O: DelayOutput>(output: &mut O, now: u64) -> bool {
     true
 }
 
+/// `obs_output_delay_start`: queues the real start at `now`. A first start
+/// checks the output, sets `starting`, initializes the encoders and begins
+/// data capture; a restart while the delay is active only queues and
+/// signals `"starting"`.
+pub fn start<O: DelayOutput>(output: &mut O, now: u64) -> bool {
+    if !output.delay_active() {
+        if !output.can_begin_data_capture() {
+            return false;
+        }
+        output.set_starting(true);
+        if !output.initialize_encoders() {
+            output.set_starting(false);
+            return false;
+        }
+    }
+
+    queue_start(output, now)
+}
+
 /// `obs_output_delay_start_checked`: the delayed start from the composed
-/// `obs_output_start()`, which joins a previous end-capture thread outside
-/// the video reset lock before revalidating the output under it (#8092).
+/// `obs_output_start()`. The join in `can_begin_data_capture()` runs outside
+/// the video reset lock; the output is revalidated under it before anything
+/// changes (#8092).
 pub fn start_checked<O: DelayCheckedOutput>(output: &mut O, now: u64) -> bool {
-    start(output, now)
+    if !output.delay_active() {
+        output.reset_unlock();
+        let can_begin = output.can_begin_data_capture();
+        output.reset_lock();
+        if !can_begin {
+            return false;
+        }
+        if !output.delay_active() {
+            if output.starting() {
+                output.warn_already_starting();
+                return false;
+            }
+            if output.active() || !output.ready() {
+                return false;
+            }
+            output.set_starting(true);
+            if !output.initialize_encoders() {
+                output.set_starting(false);
+                return false;
+            }
+        }
+    }
+
+    queue_start(output, now)
 }
 
 /// `obs_output_delay_stop`: queues the real stop at `now` and signals

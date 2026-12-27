@@ -31,7 +31,7 @@ bool obs_output_start(obs_output_t *output)
 	}
 
 	if (obs_output_raw_audio_delay_on(output->delay_sec)) {
-		bool started = obs_output_delay_start(output);
+		bool started = obs_output_delay_start_checked(output);
 		obs_video_reset_unlock();
 		return started;
 	} else {

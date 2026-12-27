@@ -1,6 +1,7 @@
 /* Test-only oracle: the original libobs/obs-output-delay.c.h, unmodified,
  * with its seven functions renamed oracle_* so they can link next to the
- * Rust shims, and os_gettime_ns() renamed to a clock the test sets, as
+ * Rust shims, plus the checked start of obs-output-delay-checked.c.h renamed
+ * the same way, and os_gettime_ns() renamed to a clock the test sets, as
  * test_output_delay renames it.
  *
  * Everything else the file calls keeps its libobs name: the accessors
@@ -24,6 +25,7 @@
 #define obs_output_get_active_delay oracle_obs_output_get_active_delay
 #define process_delay oracle_process_delay
 #define obs_output_delay_start oracle_obs_output_delay_start
+#define obs_output_delay_start_checked oracle_obs_output_delay_start_checked
 #define obs_output_delay_stop oracle_obs_output_delay_stop
 #define obs_output_cleanup_delay oracle_obs_output_cleanup_delay
 #define os_gettime_ns oracle_output_delay_clock_ns
@@ -42,6 +44,7 @@
 #pragma GCC diagnostic ignored "-Wpedantic"
 #endif
 #include "obs-output-delay.c.h"
+#include "obs-output-delay-checked.c.h"
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
 #endif

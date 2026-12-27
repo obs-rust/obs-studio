@@ -6,14 +6,15 @@
 //! so a video reset cannot free the video meanwhile (#8049). An ordinary
 //! start releases it before the actual start: that waits for a previous stop
 //! outside the reset lock, then takes the lock and revalidates the
-//! already-starting gate before changing the output (#8092). A start still
-//! in progress is refused with a warning, unless a delay is active
-//! (`delay_active` is read only while starting). A service output
-//! ([`service`](crate::output_start::service)) needs its service to be able
-//! to try to connect and then to initialize. Then an output with a raw delay
-//! ([`delay_on`](crate::raw_audio::delay_on)) hands off to the delayed start;
-//! any other runs its actual start and, only when that succeeds, sends the
-//! "starting" signal.
+//! already-starting gate before changing the output (#8092). A delayed start
+//! releases it only for that wait and revalidates the output under it before
+//! initializing encoders (#8092). A start still in progress is refused with
+//! a warning, unless a delay is active (`delay_active` is read only while
+//! starting). A service output ([`service`](crate::output_start::service))
+//! needs its service to be able to try to connect and then to initialize.
+//! Then an output with a raw delay ([`delay_on`](crate::raw_audio::delay_on))
+//! hands off to the checked delayed start; any other runs its actual start
+//! and, only when that succeeds, sends the "starting" signal.
 //!
 //! Every read and write of the output goes through [`Output`], in the
 //! original's order, so the private layout, the warning, the service, the
@@ -32,9 +33,9 @@ pub trait Output {
     fn valid(&mut self, func: &'static CStr) -> bool;
     /// `output->context.data` is not NULL.
     fn has_data(&mut self) -> bool;
-    /// `obs_video_reset_lock()`: held across the gates and the delayed start,
-    /// and released before an ordinary start waits for a prior stop (#8092),
-    /// so a video reset cannot pass its checks and free the video meanwhile.
+    /// `obs_video_reset_lock()`: held across the gates and starts, released
+    /// before a wait for a prior stop (#8092), so a video reset cannot pass
+    /// its checks and free the video meanwhile.
     fn reset_lock(&mut self);
     /// `obs_video_reset_unlock()`.
     fn reset_unlock(&mut self);
@@ -52,7 +53,9 @@ pub trait Output {
     fn service_initialize(&mut self) -> bool;
     /// `output->delay_sec`.
     fn delay_sec(&mut self) -> u32;
-    /// `obs_output_delay_start(output)`.
+    /// `obs_output_delay_start_checked(output)`: the delayed start keeps the
+    /// reset lock except for the wait and revalidates the output under it
+    /// (#8092).
     fn delay_start(&mut self) -> bool;
     /// `obs_output_actual_start_checked(output)`: waits for a prior stop
     /// outside the reset lock, then revalidates the starting gate under it.
@@ -89,8 +92,8 @@ pub fn start<O: Output>(output: &mut O) -> bool {
         return false;
     }
 
-    // The delayed start uses the outputs and encoders itself, so it stays
-    // inside the reset critical section.
+    // The delayed start borrows the reset lock, releasing it only for a
+    // prior end thread join and revalidating under it (#8092).
     if delay_on(output.delay_sec()) {
         let started = output.delay_start();
         output.reset_unlock();
