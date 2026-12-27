@@ -41,6 +41,9 @@ const GS_RGBA: c_int = 3;
 /// `GS_DYNAMIC` / `GS_RENDER_TARGET` (`libobs/graphics/graphics.h:462-470`).
 const GS_DYNAMIC: u32 = 1 << 1;
 const GS_RENDER_TARGET: u32 = 1 << 2;
+/// `GS_FILTER_POINT` / `GS_ADDRESS_WRAP` (`libobs/graphics/graphics.h`).
+const GS_FILTER_POINT: c_int = 0;
+const GS_ADDRESS_WRAP: c_int = 1;
 /// `GS_CLEAR_COLOR` (`libobs/graphics/graphics.h:687-689`).
 const GS_CLEAR_COLOR: u32 = 1;
 /// `GS_NEITHER` (`libobs/graphics/graphics.h:102-106`).
@@ -103,6 +106,24 @@ struct GsShaderParamInfo {
     name: *const c_char,
 }
 
+/// `struct gs_shader_texture` (`libobs/graphics/graphics.h:325-328`).
+#[repr(C)]
+struct GsShaderTexture {
+    tex: *mut c_void,
+    srgb: bool,
+}
+
+/// `struct gs_sampler_info` (`libobs/graphics/graphics.h:242-249`).
+#[repr(C)]
+struct GsSamplerInfo {
+    filter: c_int,
+    address_u: c_int,
+    address_v: c_int,
+    address_w: c_int,
+    max_anisotropy: c_int,
+    border_color: u32,
+}
+
 /// `struct gs_vb_data` (`libobs/graphics/graphics.h:210-219`).
 #[repr(C)]
 struct VbData {
@@ -127,6 +148,9 @@ const _: () = {
     assert!(offset_of!(Matrix4, t) == 48);
     assert!(size_of::<GsShaderParamInfo>() == 16);
     assert!(offset_of!(GsShaderParamInfo, name) == 8);
+    assert!(size_of::<GsShaderTexture>() == 16);
+    assert!(offset_of!(GsShaderTexture, srgb) == 8);
+    assert!(size_of::<GsSamplerInfo>() == 24);
     assert!(size_of::<VbData>() == 56);
 };
 
@@ -190,6 +214,8 @@ struct Exports {
         u32,
     ) -> *mut c_void,
     stagesurface_create: unsafe extern "C" fn(*mut c_void, u32, u32, c_int) -> *mut c_void,
+    samplerstate_create: unsafe extern "C" fn(*mut c_void, *const GsSamplerInfo) -> *mut c_void,
+    samplerstate_destroy: unsafe extern "C" fn(*mut c_void),
     set_render_target: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void),
     set_viewport: unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_int),
     set_cull_mode: unsafe extern "C" fn(*mut c_void, c_int),
@@ -246,6 +272,8 @@ impl Exports {
             draw: resolve(module, "device_draw"),
             texture_create: resolve(module, "device_texture_create"),
             stagesurface_create: resolve(module, "device_stagesurface_create"),
+            samplerstate_create: resolve(module, "device_samplerstate_create"),
+            samplerstate_destroy: resolve(module, "gs_samplerstate_destroy"),
             set_render_target: resolve(module, "device_set_render_target"),
             set_viewport: resolve(module, "device_set_viewport"),
             set_cull_mode: resolve(module, "device_set_cull_mode"),
@@ -646,6 +674,161 @@ unsafe fn draw_and_read_back(
     }
 }
 
+/// Samples `image` outside of [0, 1]: the shader's own sampler clamps to the
+/// right texel, and one that wraps reads the left texel.
+const TEXTURE_PS_SOURCE: &CStr = c"uniform texture2d image;\n\
+sampler_state clamped {\n\
+    Filter = Point;\n\
+    AddressU = Clamp;\n\
+    AddressV = Clamp;\n\
+};\n\
+float4 main(float4 pos : SV_Position) : SV_Target\n\
+{\n\
+    return image.Sample(clamped, float2(1.25, 0.5));\n\
+}\n";
+
+/// A device with the pair of shaders that draws [`TEXTURE_PS_SOURCE`].
+struct TextureDraw<'a> {
+    exports: &'a Exports,
+    device: *mut c_void,
+    target: *mut c_void,
+    surface: *mut c_void,
+}
+
+impl TextureDraw<'_> {
+    /// Draws the triangle over magenta and returns the center pixel.
+    ///
+    /// # Safety
+    /// The handles are live, and the shaders and the vertex buffer are loaded.
+    unsafe fn center(&self) -> [u8; 4] {
+        let (exports, device) = (self.exports, self.device);
+        // SAFETY: per the contract above; the mapped surface has 4x4 pixels.
+        unsafe {
+            (exports.set_render_target)(device, self.target, ptr::null_mut());
+            (exports.clear)(device, GS_CLEAR_COLOR, &color(1.0, 0.0, 1.0, 1.0), 1.0, 0);
+            (exports.draw)(device, GS_TRIS, 0, 0);
+            (exports.set_render_target)(device, ptr::null_mut(), ptr::null_mut());
+            (exports.stage_texture)(device, self.surface, self.target);
+            let mut data: *mut u8 = ptr::null_mut();
+            let mut linesize = 0u32;
+            assert!((exports.stage_map)(self.surface, &mut data, &mut linesize));
+            let pixel = data
+                .add(2 * linesize as usize + 2 * 4)
+                .cast::<[u8; 4]>()
+                .read();
+            (exports.stage_unmap)(self.surface);
+            pixel
+        }
+    }
+}
+
+/// Sets `image` in each way a caller can and checks what the draw samples.
+///
+/// # Safety
+/// `device` is a live handle from `device_create`.
+unsafe fn set_texture_and_read_back(exports: &Exports, device: *mut c_void) {
+    const LEFT: [u8; 4] = [128, 0, 0, 255];
+    const RIGHT: [u8; 4] = [0, 128, 0, 255];
+    // SAFETY: per the contract above; every created object is destroyed
+    // before returning.
+    unsafe {
+        let (vs, unused_ps) = compile_pair(exports, device);
+        (exports.shader_destroy)(unused_ps);
+        let ps = (exports.pixelshader_create)(
+            device,
+            TEXTURE_PS_SOURCE.as_ptr(),
+            c"texture_test.hlsl".as_ptr(),
+            ptr::null_mut(),
+        );
+        assert!(!ps.is_null(), "the texture pixel shader must compile");
+        let transform = (exports.shader_get_param_by_name)(vs, c"Transform".as_ptr());
+        (exports.shader_set_matrix4)(transform, &identity4());
+        let image = (exports.shader_get_param_by_name)(ps, c"image".as_ptr());
+        assert!(!image.is_null());
+
+        let texels = [LEFT, RIGHT];
+        let level = texels.as_ptr().cast::<u8>();
+        let texture = (exports.texture_create)(device, 2, 1, GS_RGBA, 1, &level, 0);
+        assert!(!texture.is_null());
+        let wrap = (exports.samplerstate_create)(
+            device,
+            &GsSamplerInfo {
+                filter: GS_FILTER_POINT,
+                address_u: GS_ADDRESS_WRAP,
+                address_v: GS_ADDRESS_WRAP,
+                address_w: GS_ADDRESS_WRAP,
+                max_anisotropy: 1,
+                border_color: 0,
+            },
+        );
+        assert!(!wrap.is_null());
+
+        let vb = (exports.vertexbuffer_create)(device, alloc_triangle_vb(), 0);
+        let draw = TextureDraw {
+            exports,
+            device,
+            target: (exports.texture_create)(
+                device,
+                4,
+                4,
+                GS_RGBA,
+                1,
+                ptr::null(),
+                GS_RENDER_TARGET,
+            ),
+            surface: (exports.stagesurface_create)(device, 4, 4, GS_RGBA),
+        };
+        assert!(!vb.is_null() && !draw.target.is_null() && !draw.surface.is_null());
+        (exports.set_cull_mode)(device, GS_NEITHER);
+        (exports.set_viewport)(device, 0, 0, 4, 4);
+        (exports.load_vertexshader)(device, vs);
+        (exports.load_pixelshader)(device, ps);
+        (exports.load_vertexbuffer)(device, vb);
+
+        (exports.shader_set_texture)(image, texture);
+        assert_eq!(draw.center(), RIGHT, "gs_shader_set_texture");
+
+        (exports.shader_set_texture)(image, ptr::null_mut());
+        assert_eq!(draw.center(), [0; 4], "NULL unloads the texture");
+
+        (exports.shader_set_texture)(image, texture);
+        (exports.shader_set_next_sampler)(image, wrap);
+        assert_eq!(draw.center(), LEFT, "the next sampler is applied too");
+
+        // The control: the same texture as sRGB, with gs_shader_set_val().
+        let mut value = GsShaderTexture {
+            tex: texture,
+            srgb: true,
+        };
+        let size = size_of::<GsShaderTexture>();
+        (exports.shader_set_val)(image, (&raw const value).cast(), size);
+        let srgb = draw.center();
+        assert!(
+            srgb[0].abs_diff(55) <= 1 && srgb[1..] == LEFT[1..],
+            "128 as sRGB is 55 in linear light: {srgb:?}"
+        );
+        (exports.shader_set_texture)(image, texture);
+        assert_eq!(draw.center(), LEFT, "gs_shader_set_texture is not sRGB");
+
+        value.srgb = false;
+        (exports.shader_set_val)(image, (&raw const value).cast(), size);
+        assert_eq!(draw.center(), LEFT, "gs_shader_set_val without sRGB");
+        (exports.shader_set_texture)(image, ptr::null_mut());
+        assert_eq!(draw.center(), [0; 4], "NULL after gs_shader_set_val");
+
+        (exports.load_vertexbuffer)(device, ptr::null_mut());
+        (exports.load_vertexshader)(device, ptr::null_mut());
+        (exports.load_pixelshader)(device, ptr::null_mut());
+        (exports.vertexbuffer_destroy)(vb);
+        (exports.shader_destroy)(vs);
+        (exports.shader_destroy)(ps);
+        (exports.samplerstate_destroy)(wrap);
+        (exports.texture_destroy)(texture);
+        (exports.stage_destroy)(draw.surface);
+        (exports.texture_destroy)(draw.target);
+    }
+}
+
 fn color(r: f32, g: f32, b: f32, a: f32) -> Vec4 {
     Vec4 {
         x: r,
@@ -883,6 +1066,28 @@ fn hardware_shader_params_index_buffer_and_draw() {
                 before,
                 "shader, index-buffer and draw teardown balances allocations"
             );
+        },
+    );
+}
+
+/// `gs_shader_set_texture()` stored a value that the draw ignored (#8023).
+#[test]
+fn hardware_set_texture_is_loaded_by_a_draw() {
+    isolated(
+        module_path!(),
+        "hardware_set_texture_is_loaded_by_a_draw",
+        || {
+            let exports = Exports::load(dll::load());
+            let before = live_allocs();
+            let Some(device) = create_device(&exports) else {
+                return;
+            };
+            // SAFETY: `device` is live, and destroyed after its objects.
+            unsafe {
+                set_texture_and_read_back(&exports, device);
+                (exports.destroy)(device);
+            }
+            assert_eq!(live_allocs(), before, "the teardown balances allocations");
         },
     );
 }
