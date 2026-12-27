@@ -4229,9 +4229,8 @@ fn param_set_default_and_bind_params_to_shader_match_cpp() {
 /// The typed setters' value layouts (`d3d11-shader.cpp.hpp:534-585`): bool
 /// as a 4-byte `int`, `vec3` as `sizeof(float) * 3` = 12 bytes, `matrix3`
 /// widened to a 64-byte `matrix4` with `t.w = 1.0`, a 64-byte `matrix4`, and
-/// the texture parameter's 8-byte pointer (`gs_shader_set_texture`) versus
 /// the 16-byte `gs_shader_texture` (`tex` + `srgb`) that
-/// `UpdateTextureParam` decodes.
+/// `gs_shader_set_texture` stores and `UpdateTextureParam` decodes.
 #[test]
 fn param_value_setter_sizes_match_the_oracle() {
     use sp::*;
@@ -4272,8 +4271,8 @@ fn param_value_setter_sizes_match_the_oracle() {
     set_val_inline(&mut matrix4_param, Some(&source_bytes), 64, &mut pack);
     assert_eq!(matrix4_param.cur_value, source_bytes);
 
-    // Texture: the pointer setter stores `sizeof(ptr)` = 8 bytes, which
-    // `decode_texture_param` ignores; a 16-byte `gs_shader_texture` decodes.
+    // Texture: a bare pointer is 8 bytes, which `decode_texture_param`
+    // ignores; the setter's 16-byte `gs_shader_texture` decodes (#8023).
     let mut tpack = ShaderConstantPack::default();
     tpack.mark_uploaded();
     let mut texture = sp_bound_param(b"tex", param::TEXTURE, 0);
@@ -4286,6 +4285,15 @@ fn param_value_setter_sizes_match_the_oracle() {
     );
     assert_eq!(texture.cur_value.len(), 8);
     assert_eq!(decode_texture_param(&texture.cur_value), None);
+    let set = encode_texture_param(0x1234_5678);
+    set_val_inline(&mut texture, Some(&set), set.len(), &mut tpack);
+    assert_eq!(
+        decode_texture_param(&texture.cur_value),
+        Some(TextureParamValue {
+            tex: 0x1234_5678,
+            srgb: false,
+        })
+    );
     let mut full = [0u8; 16];
     full[..8].copy_from_slice(&0xdead_beef_cafe_1234usize.to_ne_bytes());
     full[8] = 1;
@@ -4513,8 +4521,8 @@ fn upload_plan_reports_oracle_error_strings() {
 
 /// `gs_shader::UpdateTextureParam`'s decode (`d3d11-shader.cpp.hpp:321-336`)
 /// and the `gs_shader_texture` layout (`graphics.h:325-328`): only a
-/// 16-byte value (`tex` pointer + `bool srgb` + padding) is read; the
-/// 8-byte pointer stored by `gs_shader_set_texture` is ignored.
+/// 16-byte value (`tex` pointer + `bool srgb` + padding) is read; a bare
+/// 8-byte pointer is ignored.
 #[test]
 fn decode_texture_param_reads_only_16_byte_values() {
     use sp::*;
@@ -4522,7 +4530,7 @@ fn decode_texture_param_reads_only_16_byte_values() {
     assert_eq!(decode_texture_param(&[0u8; 8]), None);
     assert_eq!(decode_texture_param(&[0u8; 15]), None);
     assert_eq!(decode_texture_param(&[0u8; 17]), None);
-    // 8-byte pointer: the `gs_shader_set_texture` quirk, never decoded.
+    // 8-byte pointer: what `gs_shader_set_texture` stored before #8023.
     let pointer = 0x1234_5678usize.to_ne_bytes();
     assert_eq!(decode_texture_param(&pointer), None);
 
