@@ -83,28 +83,6 @@ struct as_run {
 
 static AS_TLS struct as_run *current_run;
 
-/* RED diagnostic for #8103: simulate another parity probe swapping the
- * process-wide log handler while this probe's handler is installed. */
-static bool as_clobber_next_handler;
-static unsigned as_first_diff_expected_op;
-static unsigned as_first_diff_actual_op;
-
-static void as_diagnostic_other_handler(int level, const char *format, va_list args, void *param)
-{
-	(void)level;
-	(void)format;
-	(void)args;
-	(void)param;
-}
-
-static void as_maybe_clobber_handler(void)
-{
-	if (as_clobber_next_handler) {
-		as_clobber_next_handler = false;
-		base_set_log_handler(as_diagnostic_other_handler, NULL);
-	}
-}
-
 static void record(unsigned op, int64_t a, int64_t b)
 {
 	struct as_log *log = current_run->log;
@@ -127,7 +105,6 @@ static int as_event_wait(os_event_t *event)
 {
 	const struct obs_output *output = current_run->output;
 	record(OP_WAIT, output->stop_code, starting_now(output));
-	as_maybe_clobber_handler();
 	return os_event_wait(event);
 }
 
@@ -577,7 +554,6 @@ static void run(struct as_log *log, start_fn fn, const struct as_script *s)
 	void *saved_param;
 	base_get_log_handler(&saved_handler, &saved_param);
 	base_set_log_handler(as_log_handler, NULL);
-	as_maybe_clobber_handler();
 	bool result = fn(output);
 	base_set_log_handler(saved_handler, saved_param);
 
@@ -609,27 +585,14 @@ static void run(struct as_log *log, start_fn fn, const struct as_script *s)
 /* Field by field: an entry has padding (#6035). */
 static bool logs_equal(const struct as_log *x, const struct as_log *y)
 {
-	unsigned min_count = x->count < y->count ? x->count : y->count;
-	if (min_count > AS_LOG_MAX)
-		min_count = AS_LOG_MAX;
-	for (unsigned i = 0; i < min_count; i++) {
+	if (x->count != y->count)
+		return false;
+	unsigned count = x->count < AS_LOG_MAX ? x->count : AS_LOG_MAX;
+	for (unsigned i = 0; i < count; i++) {
 		const struct as_entry *a = &x->entries[i];
 		const struct as_entry *b = &y->entries[i];
-		if (a->op != b->op || a->a != b->a || a->b != b->b) {
-			as_first_diff_expected_op = a->op;
-			as_first_diff_actual_op = b->op;
+		if (a->op != b->op || a->a != b->a || a->b != b->b)
 			return false;
-		}
-	}
-	if (x->count != y->count) {
-		unsigned i = min_count;
-		if (i < AS_LOG_MAX) {
-			if (x->count > y->count)
-				as_first_diff_expected_op = x->entries[i].op;
-			else
-				as_first_diff_actual_op = y->entries[i].op;
-		}
-		return false;
 	}
 	return true;
 }
@@ -640,8 +603,6 @@ static unsigned compare(start_fn expected, start_fn actual, const struct as_scri
 	struct as_log *logs = calloc(2, sizeof(*logs));
 	if (!logs)
 		abort();
-	as_first_diff_expected_op = 0;
-	as_first_diff_actual_op = 0;
 	run(&logs[0], expected, s);
 	run(&logs[1], actual, s);
 	unsigned result = 0;
@@ -698,29 +659,4 @@ unsigned oracle_output_actual_start_mutant_probe(unsigned index, const struct as
 	unsigned result = compare(oracle_obs_output_actual_start, mutant_actual_start, script);
 	current_shape = NULL;
 	return result;
-}
-
-/* RED diagnostic for #8103: first differing operation and OP_LOG value. */
-unsigned oracle_output_actual_start_first_diff_expected_op(void);
-unsigned oracle_output_actual_start_first_diff_expected_op(void)
-{
-	return as_first_diff_expected_op;
-}
-
-unsigned oracle_output_actual_start_first_diff_actual_op(void);
-unsigned oracle_output_actual_start_first_diff_actual_op(void)
-{
-	return as_first_diff_actual_op;
-}
-
-unsigned oracle_output_actual_start_op_log(void);
-unsigned oracle_output_actual_start_op_log(void)
-{
-	return OP_LOG;
-}
-
-void oracle_output_actual_start_clobber_next_handler(void);
-void oracle_output_actual_start_clobber_next_handler(void)
-{
-	as_clobber_next_handler = true;
 }
