@@ -6,7 +6,8 @@
 //! while the source still points at it (#7743), the wait
 //! mutex restored only when it is the canvas's (#2547), the flags read after
 //! `source_remove`, a group taken out of every scene of the old canvas, and
-//! the canvas pointer always cleared.
+//! the canvas pointer always cleared. No scene is locked while the canvas's
+//! list is (#7980).
 use obs_core::canvas_source_list::{Host, Leave, Signal, insert_source, remove_source};
 
 const SCENE_REF: u32 = 1 << 3;
@@ -30,6 +31,8 @@ struct World {
     canvas_mutex: Vec<bool>,
     scenes: Vec<(usize, Vec<usize>)>,
     flip_flags_on_signal: bool,
+    /// The canvas's source mutex is held, as during `enum_scenes`.
+    list_locked: bool,
     calls: Vec<String>,
 }
 
@@ -48,6 +51,7 @@ impl World {
             canvas_mutex: vec![false; sources],
             scenes: Vec::new(),
             flip_flags_on_signal: false,
+            list_locked: false,
             calls: Vec::new(),
         }
     }
@@ -128,6 +132,7 @@ impl Host for World {
         self.canvas_mutex[source] = false;
     }
     fn release_source(&mut self, source: usize) {
+        assert!(!self.list_locked, "a source released under the list's lock");
         self.log(format!("release_source s{source}"));
     }
     fn is_group(&mut self, source: usize) -> bool {
@@ -137,15 +142,18 @@ impl Host for World {
     fn enum_scenes<F: FnMut(&mut Self, usize)>(&mut self, canvas: usize, mut visit: F) {
         self.log(format!("enum_scenes c{canvas}"));
         let scenes: Vec<usize> = self.scenes.iter().map(|s| s.0).collect();
+        self.list_locked = true;
         for scene in scenes {
             visit(self, scene);
         }
+        self.list_locked = false;
     }
     fn scene(&mut self, source: usize) -> usize {
         self.log(format!("scene s{source}"));
         self.scenes.iter().position(|s| s.0 == source).unwrap()
     }
     fn enum_items<F: FnMut(&mut Self, (usize, usize))>(&mut self, scene: usize, mut visit: F) {
+        assert!(!self.list_locked, "a scene locked under the list's lock");
         self.log(format!("enum_items {scene}"));
         for index in 0..self.scenes[scene].1.len() {
             visit(self, (scene, index));
@@ -332,6 +340,8 @@ fn remove_reads_the_flags_after_the_signal() {
     assert!(!w.calls.iter().any(|c| c.starts_with("release_source")));
 }
 
+/// #7980: the canvas's scenes are referenced under its lock and walked after
+/// it, so a scene's lock is never taken inside the canvas's.
 #[test]
 fn remove_takes_a_group_out_of_every_scene_of_the_canvas() {
     // Sources: 0 the group, 1, 2 and 4 scenes, 3 another source.
@@ -348,15 +358,21 @@ fn remove_takes_a_group_out_of_every_scene_of_the_canvas() {
             "signal Remove c1 s0",
             "is_group s0",
             "enum_scenes c1",
+            "get_ref s1",
+            "get_ref s2",
+            "get_ref s4",
             "scene s1",
             "enum_items 0",
             "remove_item 0/1",
             "remove_item 0/2",
+            "release_source s1",
             "scene s2",
             "enum_items 1",
+            "release_source s2",
             "scene s4",
             "enum_items 2",
             "remove_item 2/0",
+            "release_source s4",
             "release_canvas c1",
             "clear s0"
         ]
