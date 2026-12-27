@@ -756,16 +756,19 @@ struct gs_shader_param {
     GLint texture_id;
     size_t sampler_id;
     struct gs_texture *texture;
+    gs_samplerstate_t *next_sampler;
     bool srgb;
 };
 struct gs_shader {
     enum gs_shader_type type;
     struct { struct gs_shader_param *array; size_t num; } params;
     struct { gs_samplerstate_t **array; size_t num; } samplers;
+    struct gs_shader *next;
 };
 typedef struct gs_shader gs_shader_t;
 struct gs_device {
     gs_samplerstate_t *raw_load_sampler;
+    struct gs_shader *first_shader;
     gs_texture_t *cur_textures[GS_MAX_TEXTURES];
     gs_samplerstate_t *cur_samplers[GS_MAX_TEXTURES];
     GLuint cur_bound_samplers[GS_MAX_TEXTURES];
