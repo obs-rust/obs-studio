@@ -1,11 +1,20 @@
 //! Tier 1 & Tier 3 tests for `obs-asio`, part of `obs-tests-core`.
 
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+
 use obs_asio::clock_pll::AsioClockPll;
+use obs_asio::ffi::{
+    ObsAsioInputChunk, obs_asio_buffer_start_timestamp_ns, obs_asio_frames_to_ns,
+    obs_asio_input_ring_clear, obs_asio_input_ring_create, obs_asio_input_ring_destroy,
+    obs_asio_input_ring_drain_chunk, obs_asio_input_ring_push_planar,
+    obs_asio_input_ring_take_overruns,
+};
 use obs_asio::{
-    AsioDeviceBank, AsioSampleFormat, MONITORING_MIX_INDEX, OutputRoute, clear_hardware_buffer,
-    compute_active_input_mask, convert_from_float, convert_to_float, decode_output_route,
-    deinterleave_to_planar_f32, encode_output_route, interleave_from_planar_f32,
-    is_blacklisted_driver,
+    AsioDeviceBank, AsioInputRing, AsioSampleFormat, MONITORING_MIX_INDEX, OutputRoute,
+    buffer_start_timestamp_ns, clear_hardware_buffer, compute_active_input_mask,
+    convert_from_float, convert_to_float, decode_output_route, deinterleave_to_planar_f32,
+    encode_output_route, frames_to_ns, interleave_from_planar_f32, is_blacklisted_driver,
 };
 use proptest::prelude::*;
 
@@ -348,5 +357,376 @@ fn fused_deinterleave_and_interleave_roundtrip() {
                 ch1[i]
             );
         }
+    }
+}
+
+#[test]
+fn asio_buffer_start_timestamp_subtracts_block_duration_and_saturates() {
+    // 48 frames @ 48 kHz = exactly 1 ms (1_000_000 ns).
+    assert_eq!(frames_to_ns(48, 48_000), 1_000_000);
+    // 128 frames @ 48 kHz = 2_666_666 ns.
+    assert_eq!(frames_to_ns(128, 48_000), 2_666_666);
+    // 512 frames @ 44.1 kHz = 11_609_977 ns.
+    assert_eq!(frames_to_ns(512, 44_100), 11_609_977);
+    assert_eq!(frames_to_ns(128, 0), 0);
+    assert_eq!(frames_to_ns(0, 48_000), 0);
+
+    let arrival_ns = 10_000_000_000u64;
+    assert_eq!(
+        buffer_start_timestamp_ns(arrival_ns, 128, 48_000),
+        arrival_ns - 2_666_666
+    );
+    // Saturates at 0 instead of wrapping on small timestamps.
+    assert_eq!(buffer_start_timestamp_ns(500_000, 48, 48_000), 0);
+    // Zero sample rate returns arrival timestamp unchanged.
+    assert_eq!(buffer_start_timestamp_ns(arrival_ns, 128, 0), arrival_ns);
+
+    // PLL-smoothed callback-end timestamp converted to buffer-start stays strictly monotonic.
+    let mut pll = AsioClockPll::new(48_000.0);
+    let mut prev_start = 0u64;
+    for step in 0u64..128 {
+        let block = 64u32;
+        let sample_pos = step * u64::from(block);
+        let host_end_ns = 5_000_000_000 + frames_to_ns(sample_pos + u64::from(block), 48_000);
+        let pll_end = pll.update(sample_pos, host_end_ns, None);
+        let start = buffer_start_timestamp_ns(pll_end, block, 48_000);
+        assert!(start < pll_end, "buffer start must precede callback end");
+        if step > 0 {
+            assert!(
+                start > prev_start,
+                "buffer-start timestamps must advance monotonically"
+            );
+        }
+        prev_start = start;
+    }
+}
+
+#[test]
+fn asio_input_ring_push_drain_dynamic_mask_and_dma_isolation() {
+    let ring = AsioInputRing::new(4, 256).expect("valid input ring");
+    assert_eq!(ring.input_channels(), 4);
+    assert!(ring.capacity_frames() >= 256);
+
+    // Block 1: only channels 0 and 2 active. Mutate source buffers immediately after
+    // push to verify ASIOSTFloat32LSB DMA buffers are copied inside bufferSwitch.
+    let mut ch0_b1: Vec<f32> = (0..64).map(|i| (i as f32) * 0.01).collect();
+    let mut ch2_b1: Vec<f32> = (0..64).map(|i| -(i as f32) * 0.01).collect();
+    let expected_ch0_b1 = ch0_b1.clone();
+    let expected_ch2_b1 = ch2_b1.clone();
+    let empty: [f32; 0] = [];
+    let t0 = buffer_start_timestamp_ns(1_000_000_000, 64, 48_000);
+    assert!(ring.push_planar(
+        &[&ch0_b1, &empty, &ch2_b1, &empty],
+        64,
+        (1u64 << 0) | (1u64 << 2),
+        t0,
+        48_000
+    ));
+    // Simulate driver reusing DMA buffer right after bufferSwitch returns.
+    ch0_b1.fill(99.0);
+    ch2_b1.fill(-99.0);
+
+    // Block 2: all 4 channels active — channels 1 & 3 join dynamically without desync.
+    let ch0_b2: Vec<f32> = (0..64).map(|i| 0.5 + (i as f32) * 0.001).collect();
+    let ch1_b2: Vec<f32> = (0..64).map(|i| 0.25 + (i as f32) * 0.001).collect();
+    let ch2_b2: Vec<f32> = (0..64).map(|i| -0.25 - (i as f32) * 0.001).collect();
+    let ch3_b2: Vec<f32> = (0..64).map(|i| -0.5 - (i as f32) * 0.001).collect();
+    let t1 = t0 + frames_to_ns(64, 48_000);
+    assert!(ring.push_planar(&[&ch0_b2, &ch1_b2, &ch2_b2, &ch3_b2], 64, 0b1111, t1, 48_000));
+
+    // Block 3: all channels muted (active_mask == 0) still delivers timing/silence block.
+    let t2 = t1 + frames_to_ns(64, 48_000);
+    assert!(ring.push_planar(&[&empty, &empty, &empty, &empty], 64, 0, t2, 48_000));
+
+    let mut out0 = vec![0.0f32; 64];
+    let mut out1 = vec![0.0f32; 64];
+    let mut out2 = vec![0.0f32; 64];
+    let mut out3 = vec![0.0f32; 64];
+
+    let c1 = ring
+        .drain_chunk(&mut [&mut out0, &mut out1, &mut out2, &mut out3], 64)
+        .expect("block 1");
+    assert_eq!(c1.frames, 64);
+    assert_eq!(c1.active_mask, (1u64 << 0) | (1u64 << 2));
+    assert_eq!(c1.timestamp_ns, t0);
+    assert_eq!(c1.sample_rate, 48_000);
+    assert_eq!(out0, expected_ch0_b1);
+    assert_eq!(out2, expected_ch2_b1);
+
+    let c2 = ring
+        .drain_chunk(&mut [&mut out0, &mut out1, &mut out2, &mut out3], 64)
+        .expect("block 2");
+    assert_eq!(c2.frames, 64);
+    assert_eq!(c2.active_mask, 0b1111);
+    assert_eq!(c2.timestamp_ns, t1);
+    assert_eq!(out0, ch0_b2);
+    assert_eq!(out1, ch1_b2);
+    assert_eq!(out2, ch2_b2);
+    assert_eq!(out3, ch3_b2);
+
+    let c3 = ring
+        .drain_chunk(&mut [&mut out0, &mut out1, &mut out2, &mut out3], 64)
+        .expect("block 3");
+    assert_eq!(c3.frames, 64);
+    assert_eq!(c3.active_mask, 0);
+    assert_eq!(c3.timestamp_ns, t2);
+
+    assert!(
+        ring.drain_chunk(&mut [&mut out0, &mut out1, &mut out2, &mut out3], 64)
+            .is_none()
+    );
+}
+
+#[test]
+fn asio_input_ring_multi_chunk_drain_advances_timestamps_monotonically() {
+    let ring = AsioInputRing::new(2, 2048).expect("valid input ring");
+    let ch0: Vec<f32> = (0..1024).map(|i| i as f32).collect();
+    let ch1: Vec<f32> = (0..1024).map(|i| -(i as f32)).collect();
+    let t0 = 10_000_000_000u64;
+
+    assert!(ring.push_planar(&[&ch0, &ch1], 1024, 0b11, t0, 48_000));
+    // Push a second block with a regressed timestamp to verify monotonicity clamping.
+    let small0 = vec![42.0f32; 64];
+    let small1 = vec![-42.0f32; 64];
+    assert!(ring.push_planar(&[&small0, &small1], 64, 0b11, t0, 48_000));
+
+    let mut out0 = vec![0.0f32; 256];
+    let mut out1 = vec![0.0f32; 256];
+    let mut collected0 = Vec::with_capacity(1024);
+    let mut collected1 = Vec::with_capacity(1024);
+    let mut timestamps = Vec::new();
+
+    for idx in 0..4 {
+        let chunk = ring
+            .drain_chunk(&mut [&mut out0, &mut out1], 256)
+            .expect("sub-chunk");
+        assert_eq!(chunk.frames, 256);
+        assert_eq!(chunk.timestamp_ns, t0 + frames_to_ns(idx * 256, 48_000));
+        collected0.extend_from_slice(&out0);
+        collected1.extend_from_slice(&out1);
+        timestamps.push(chunk.timestamp_ns);
+    }
+    assert_eq!(collected0, ch0);
+    assert_eq!(collected1, ch1);
+
+    let next = ring
+        .drain_chunk(&mut [&mut out0, &mut out1], 256)
+        .expect("regressed-ts block");
+    assert_eq!(next.frames, 64);
+    assert!(
+        next.timestamp_ns > *timestamps.last().expect("prev ts"),
+        "timestamps must never regress across chunks"
+    );
+    assert!(out0[..64].iter().all(|&v| v == 42.0));
+    assert!(out1[..64].iter().all(|&v| v == -42.0));
+}
+
+#[test]
+fn asio_input_ring_overrun_counting_and_atomic_take() {
+    let ring = AsioInputRing::new(2, 128).expect("valid input ring");
+    assert_eq!(ring.capacity_frames(), 128);
+
+    let b0 = vec![1.0f32; 64];
+    let b1 = vec![2.0f32; 64];
+    let b2 = vec![3.0f32; 64];
+
+    assert!(ring.push_planar(&[&b0, &b0], 64, 0b11, 1_000_000, 48_000));
+    assert!(ring.push_planar(&[&b1, &b1], 64, 0b11, 2_333_333, 48_000));
+    assert_eq!(ring.take_overruns(), (0, 0));
+
+    // Ring is full: 3rd and 4th pushes must fail without blocking or corrupting queued data.
+    assert!(!ring.push_planar(&[&b2, &b2], 64, 0b11, 3_666_666, 48_000));
+    assert!(!ring.push_planar(&[&b2, &b2], 64, 0b11, 5_000_000, 48_000));
+    assert_eq!(ring.take_overruns(), (2, 128));
+    // Taking resets counters atomically.
+    assert_eq!(ring.take_overruns(), (0, 0));
+
+    // Previously queued blocks remain intact.
+    let mut out0 = vec![0.0f32; 64];
+    let mut out1 = vec![0.0f32; 64];
+    let c0 = ring
+        .drain_chunk(&mut [&mut out0, &mut out1], 64)
+        .expect("block 0");
+    assert_eq!(c0.frames, 64);
+    assert!(out0.iter().all(|&v| v == 1.0));
+    assert!(out1.iter().all(|&v| v == 1.0));
+
+    // Space freed: a new push now succeeds.
+    assert!(ring.push_planar(&[&b2, &b2], 64, 0b11, 6_333_333, 48_000));
+
+    let c1 = ring
+        .drain_chunk(&mut [&mut out0, &mut out1], 64)
+        .expect("block 1");
+    assert_eq!(c1.frames, 64);
+    assert!(out0.iter().all(|&v| v == 2.0));
+
+    let c2 = ring
+        .drain_chunk(&mut [&mut out0, &mut out1], 64)
+        .expect("block 2");
+    assert_eq!(c2.frames, 64);
+    assert!(out0.iter().all(|&v| v == 3.0));
+}
+
+#[test]
+fn asio_input_ring_non_blocking_producer_under_stalled_consumer() {
+    let ring = Arc::new(AsioInputRing::new(2, 256).expect("valid input ring"));
+    let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+    let producer_tid = thread::current().id();
+
+    let ring_c = Arc::clone(&ring);
+    let gate_c = Arc::clone(&gate);
+    let consumer = thread::spawn(move || {
+        let consumer_tid = thread::current().id();
+        assert_ne!(
+            consumer_tid, producer_tid,
+            "consumer must execute off the RT producer thread"
+        );
+        // Signal ready, then stall until producer finishes pushing all blocks
+        // (simulating an RNNoise/VST filter or audio mutex stall on the consumer).
+        let (lock, cv) = &*gate_c;
+        {
+            let mut state = lock.lock().expect("gate lock");
+            state.0 = true;
+            cv.notify_all();
+            while !state.1 {
+                state = cv.wait(state).expect("gate wait");
+            }
+        }
+
+        let mut out0 = vec![0.0f32; 64];
+        let mut out1 = vec![0.0f32; 64];
+        let mut drained = Vec::new();
+        while let Some(chunk) = ring_c.drain_chunk(&mut [&mut out0, &mut out1], 64) {
+            drained.push((chunk, out0[0], out1[0]));
+        }
+        let overruns = ring_c.take_overruns();
+        (drained, overruns)
+    });
+
+    // Wait until consumer thread is parked in its simulated stall.
+    let (lock, cv) = &*gate;
+    {
+        let mut state = lock.lock().expect("gate lock");
+        while !state.0 {
+            state = cv.wait(state).expect("ready wait");
+        }
+    }
+
+    // Producer pushes 8 blocks of 64 frames into a 256-frame ring while consumer is
+    // completely stalled: first 4 enqueue immediately, next 4 drop without blocking.
+    let mut accepted = 0usize;
+    let mut dropped = 0usize;
+    for blk in 0u64..8 {
+        let s0 = vec![(blk + 1) as f32; 64];
+        let s1 = vec![-((blk + 1) as f32); 64];
+        let ts = buffer_start_timestamp_ns(
+            1_000_000_000 + frames_to_ns((blk + 1) * 64, 48_000),
+            64,
+            48_000,
+        );
+        if ring.push_planar(&[&s0, &s1], 64, 0b11, ts, 48_000) {
+            accepted += 1;
+        } else {
+            dropped += 1;
+        }
+    }
+    assert_eq!(accepted, 4);
+    assert_eq!(dropped, 4);
+
+    // Release stalled consumer and verify drained audio + overruns.
+    {
+        let mut state = lock.lock().expect("gate lock");
+        state.1 = true;
+        cv.notify_all();
+    }
+
+    let (drained, overruns) = consumer.join().expect("consumer thread");
+    assert_eq!(drained.len(), 4);
+    assert_eq!(overruns, (4, 256));
+    for (idx, (chunk, v0, v1)) in drained.iter().enumerate() {
+        assert_eq!(chunk.frames, 64);
+        assert_eq!(*v0, (idx + 1) as f32);
+        assert_eq!(*v1, -((idx + 1) as f32));
+        if idx > 0 {
+            assert!(chunk.timestamp_ns > drained[idx - 1].0.timestamp_ns);
+        }
+    }
+}
+
+#[test]
+fn asio_input_ring_ffi_roundtrip_and_clear() {
+    assert_eq!(obs_asio_frames_to_ns(96, 48_000), 2_000_000);
+    assert_eq!(
+        obs_asio_buffer_start_timestamp_ns(10_000_000, 96, 48_000),
+        8_000_000
+    );
+
+    let ring = obs_asio_input_ring_create(2, 128);
+    assert!(!ring.is_null());
+
+    let ch0 = vec![0.25f32; 64];
+    let ch1 = vec![-0.75f32; 64];
+    let in_ptrs = [ch0.as_ptr(), ch1.as_ptr()];
+
+    let mut out0 = vec![0.0f32; 64];
+    let mut out1 = vec![0.0f32; 64];
+    let out_ptrs = [out0.as_mut_ptr(), out1.as_mut_ptr()];
+    let mut chunk = ObsAsioInputChunk {
+        frames: 0,
+        sample_rate: 0,
+        active_mask: 0,
+        timestamp_ns: 0,
+    };
+
+    // SAFETY: pointers and lengths match the allocated vectors above.
+    unsafe {
+        assert!(obs_asio_input_ring_push_planar(
+            ring,
+            in_ptrs.as_ptr(),
+            2,
+            64,
+            0b11,
+            8_000_000,
+            48_000,
+        ));
+        assert!(obs_asio_input_ring_drain_chunk(
+            ring,
+            out_ptrs.as_ptr(),
+            2,
+            64,
+            &mut chunk,
+        ));
+        assert_eq!(chunk.frames, 64);
+        assert_eq!(chunk.sample_rate, 48_000);
+        assert_eq!(chunk.active_mask, 0b11);
+        assert_eq!(chunk.timestamp_ns, 8_000_000);
+        assert_eq!(out0, ch0);
+        assert_eq!(out1, ch1);
+
+        // Push then clear: ring becomes empty.
+        assert!(obs_asio_input_ring_push_planar(
+            ring,
+            in_ptrs.as_ptr(),
+            2,
+            64,
+            0b11,
+            9_333_333,
+            48_000,
+        ));
+        obs_asio_input_ring_clear(ring);
+        assert!(!obs_asio_input_ring_drain_chunk(
+            ring,
+            out_ptrs.as_ptr(),
+            2,
+            64,
+            &mut chunk,
+        ));
+
+        let mut events = 99u64;
+        let mut frames = 99u64;
+        obs_asio_input_ring_take_overruns(ring, &mut events, &mut frames);
+        assert_eq!((events, frames), (0, 0));
+
+        obs_asio_input_ring_destroy(ring);
     }
 }
