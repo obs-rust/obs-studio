@@ -31,7 +31,7 @@ struct obs_pw_video_format {
 	enum gs_color_format gs_format;
 	enum video_format video_format;
 	bool swap_red_blue;
-	uint32_t bpp;
+	uint32_t bpp; /* bytes per pixel, of the first plane */
 	const char *pretty_name;
 };
 

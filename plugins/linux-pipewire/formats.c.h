@@ -103,7 +103,7 @@ static const struct obs_pw_video_format supported_formats[] = {
 		GS_R10G10B10A2,
 		VIDEO_FORMAT_NONE,
 		false,
-		10,
+		4,
 		"ABGR2101010",
 
 	},
@@ -113,7 +113,7 @@ static const struct obs_pw_video_format supported_formats[] = {
 		GS_R10G10B10A2,
 		VIDEO_FORMAT_NONE,
 		false,
-		10,
+		4,
 		"XBGR2101010",
 
 	},
