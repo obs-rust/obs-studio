@@ -5,6 +5,8 @@ use super::pair::obs_hotkey_pair;
 use crate::pair_meta::{self, Field};
 
 unsafe extern "C" {
+    fn obs_hotkey_seam_lock() -> bool;
+    fn obs_hotkey_seam_unlock();
     fn obs_hotkey_seam_find_pair(id: usize) -> *mut obs_hotkey_pair;
     fn obs_hotkey_seam_pair_id(pair: *const obs_hotkey_pair, half: usize) -> usize;
     fn obs_hotkey_pair_meta_set_name(id: usize, value: *const c_char);
@@ -15,8 +17,16 @@ struct Registry;
 impl pair_meta::Registry for Registry {
     type Pair = *mut obs_hotkey_pair;
     type Value = *const c_char;
+    fn lock(&mut self) -> bool {
+        // SAFETY: the seam locks the registry, or returns false with no core.
+        unsafe { obs_hotkey_seam_lock() }
+    }
+    fn unlock(&mut self) {
+        // SAFETY: balances the one successful lock above.
+        unsafe { obs_hotkey_seam_unlock() }
+    }
     fn find(&mut self, id: usize) -> Option<Self::Pair> {
-        // SAFETY: the caller maintains the initialized registry, as in C.
+        // SAFETY: the registry lock is held, so the pair stays registered.
         let pair = unsafe { obs_hotkey_seam_find_pair(id) };
         (!pair.is_null()).then_some(pair)
     }
@@ -26,7 +36,7 @@ impl pair_meta::Registry for Registry {
     }
     fn set(&mut self, id: usize, value: Self::Value, field: Field) {
         // SAFETY: forward the original nullable string unchanged, synchronously,
-        // under the same registry lifetime requirements as the C entry point.
+        // with the (recursive) registry lock held, as the C entry point does.
         unsafe {
             match field {
                 Field::Name => obs_hotkey_pair_meta_set_name(id, value),
@@ -36,7 +46,7 @@ impl pair_meta::Registry for Registry {
     }
 }
 
-/// Set both names in the initialized registry without adding a lock.
+/// Set both names in the initialized registry, under the registry lock.
 ///
 /// # Safety
 /// Each non-null input must be NUL-terminated, readable through its setter,

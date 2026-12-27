@@ -123,6 +123,12 @@ fn object(which: usize) -> *mut c_void {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn obs_hotkey_seam_lock() -> bool {
+    if let Some(locked) = super::identity_setters_parity::lock() {
+        return locked;
+    }
+    if let Some(locked) = super::pair_meta_parity::lock() {
+        return locked;
+    }
     if let Some(locked) = super::enumeration_parity::lock() {
         return locked;
     }
@@ -135,6 +141,12 @@ pub extern "C" fn obs_hotkey_seam_lock() -> bool {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn obs_hotkey_seam_unlock() {
+    if super::identity_setters_parity::unlock() {
+        return;
+    }
+    if super::pair_meta_parity::unlock() {
+        return;
+    }
     if super::enumeration_parity::unlock() {
         return;
     }
