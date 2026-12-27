@@ -412,3 +412,6 @@ void obs_filters_noise_gate_apply(uint8_t *const *data, size_t channels, uint32_
 	state->level = level;
 	state->held_time = held_time;
 }
+
+#undef NOISE_GATE_CHUNK_FRAMES
+#undef NOISE_GATE_MAX_FINITE
