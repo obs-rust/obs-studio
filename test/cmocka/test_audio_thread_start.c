@@ -382,9 +382,29 @@ static void shutdown_ends_a_request_without_an_answer(void **state)
 	assert_true(!answered || took_ms < CALL_LIMIT_MS);
 }
 
+/* GLib forks a watcher process at the first g_test_dbus_up(), and the watcher
+ * ends with exit() after this process. Forked once libobs runs, it holds the
+ * memory of libobs's threads without the threads, and LeakSanitizer reports
+ * their blocks as leaks there (#8080). Fork it before obs_startup(). The bus
+ * unsets DISPLAY, which obs_startup() needs. */
+static void start_bus_watcher(void)
+{
+	const char *display = getenv("DISPLAY");
+	char *saved = display ? strdup(display) : NULL;
+	GTestDBus *bus = g_test_dbus_new(G_TEST_DBUS_NONE);
+	g_test_dbus_up(bus);
+	g_test_dbus_down(bus);
+	g_object_unref(bus);
+	if (saved) {
+		setenv("DISPLAY", saved, 1);
+		free(saved);
+	}
+}
+
 static int group_setup(void **state)
 {
 	(void)state;
+	start_bus_watcher();
 	setenv("DBUS_SESSION_BUS_ADDRESS", NO_BUS, 1);
 	setenv("DBUS_SYSTEM_BUS_ADDRESS", NO_BUS, 1);
 	obs_up = obs_startup("en-US", NULL, NULL);
