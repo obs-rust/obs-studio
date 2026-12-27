@@ -98,6 +98,16 @@ class SettingsPageOwnershipTest(unittest.TestCase):
                     wrong.append(f"{name} uses {widget}, which is on {self.pages[widget]}")
         self.assertEqual(wrong, [])
 
+    def test_opening_settings_does_not_build_the_output_page(self):
+        """Its widgets took half of the time to open Settings (#7797)."""
+        page = ET.parse(FORM).getroot().find(".//widget[@name='outputPage']")
+        self.assertEqual([child.get("name") for child in page.iter("widget")], ["outputPage"])
+        # The parentheses of the constructor's initializer list hide it from body().
+        start = self.source.index("OBSBasicSettings::OBSBasicSettings(QWidget *parent)")
+        self.assertNotIn("outputUi", self.source[start:self.source.index("\n}\n", start)])
+        self.assertEqual(self.source.count("BuildOutputPage();"), 1)
+        self.assertTrue(body(self.source, "InitOutputPage").startswith("\tBuildOutputPage();\n"))
+
     def test_the_audio_page_fills_the_monitoring_devices(self):
         self.assertIn("FillAudioMonitoringDevices();", body(self.source, "InitAudioPage"))
         self.assertNotIn("FillAudioMonitoringDevices();", body(self.source, "InitAdvancedPage"))
