@@ -18,6 +18,7 @@ import vcam_package_run
 HEALTH = 50485033135
 NIGHTLY = 50447739784
 OLDER = 50232088116
+LINUX_BUILT = 52064712473
 
 
 def artifacts(*names, expired=False):
@@ -57,6 +58,35 @@ class PickRunTest(unittest.TestCase):
                                        "obs-studio-windows-x64-3191d23fc9-debug")}
         self.assertIsNone(self.pick([NIGHTLY], "macos-arm64", packages))
         self.assertIsNone(self.pick([NIGHTLY], "windows-x64", packages))
+
+    def test_linux_built_macos_app_is_taken(self):
+        # Since #7159 the arm64 app is built on Linux and uploaded as
+        # obs-studio-macos-arm64-<sha>-app (#8105); its dSYMs are not a package.
+        packages = {LINUX_BUILT: artifacts("obs-studio-macos-arm64-05f09b32a-dSYMs",
+                                           "obs-studio-macos-arm64-05f09b32a-app",
+                                           "obs-studio-macos-x86_64-05f09b32a")}
+        self.assertEqual(self.pick([LINUX_BUILT], "macos-arm64", packages),
+                         (LINUX_BUILT, "obs-studio-macos-arm64-05f09b32a-app"))
+        self.assertIsNone(self.pick([LINUX_BUILT], "windows-x64", packages))
+
+    def test_windows_app_suffix_is_not_a_package(self):
+        packages = {NIGHTLY: artifacts("obs-studio-windows-x64-3191d23fc9-app")}
+        self.assertIsNone(self.pick([NIGHTLY], "windows-x64", packages))
+
+    def test_red_nightly_with_a_package_is_listed(self):
+        # A nightly that built the app but failed an unrelated test still
+        # carries the package, and with a one-day retention it is the only one (#8105).
+        seen = []
+
+        def gh(*args):
+            seen.append(args)
+            return [{"databaseId": LINUX_BUILT}, {"databaseId": HEALTH}]
+
+        self.assertEqual(vcam_package_run.scheduled_runs(gh, "obs-rust/obs-studio", 20), [LINUX_BUILT, HEALTH])
+        args = seen[0]
+        self.assertEqual(args[args.index("--status") + 1], "completed")
+        self.assertEqual(args[args.index("--branch") + 1], "master")
+        self.assertEqual(args[args.index("--workflow") + 1], "scheduled.yaml")
 
     def test_none_when_no_run_has_it(self):
         self.assertIsNone(self.pick([HEALTH], "windows-x64"))
