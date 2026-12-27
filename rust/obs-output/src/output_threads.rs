@@ -173,7 +173,7 @@ impl<M: EndMirror + 'static> EndThreads<M> {
             }
             !table.closed
         })
-        .then(|| EndStart(Arc::clone(self)))
+        .then(|| EndStart(Arc::clone(self), false))
     }
 
     /// The caller is the one that starts the shutdown thread of an inactive
@@ -188,7 +188,7 @@ impl<M: EndMirror + 'static> EndThreads<M> {
             table.starting += 1;
             true
         })
-        .then(|| EndStart(Arc::clone(self)))
+        .then(|| EndStart(Arc::clone(self), true))
     }
 
     /// For a destroy, after its stop and before [`Self::wait_published`]: no
@@ -288,7 +288,12 @@ impl<M: EndMirror> EndThreads<M> {
 
 /// An end thread that its caller is about to start. It holds the table, which
 /// a destroy may free the output's reference to as soon as this is dropped.
-pub struct EndStart<M: EndMirror>(Arc<EndThreads<M>>);
+///
+/// A token from [`EndThreads::claim_shutdown`] owns the shutdown claim:
+/// consuming it in [`Self::spawn`] or [`EndThreads::start_end`] clears the
+/// claim, and dropping it unused cancels the claim so a later end can take it.
+/// A token from [`EndThreads::start`] never clears a shutdown claim.
+pub struct EndStart<M: EndMirror>(Arc<EndThreads<M>>, bool);
 
 impl<M: EndMirror> EndStart<M> {
     /// Spawns the thread that `create` makes of the builder. Its work ends with
@@ -302,13 +307,17 @@ impl<M: EndMirror> EndStart<M> {
     /// the claim. Without a thread it still does when the caller does the work
     /// (`or_here`): it must not look finished in between.
     fn create(
-        self,
+        mut self,
         create: impl FnOnce(thread::Builder) -> io::Result<JoinHandle<()>>,
         or_here: bool,
     ) -> bool {
+        let shutdown = self.1;
+        self.1 = false;
         let threads = &self.0;
         threads.with_table(|table| {
-            table.shutdown_claimed = false;
+            if shutdown {
+                table.shutdown_claimed = false;
+            }
             table.working += 1;
             threads.copy(table);
             let spawned = create(thread::Builder::new().stack_size(STACK_BYTES));
@@ -327,6 +336,9 @@ impl<M: EndMirror> EndStart<M> {
 impl<M: EndMirror> Drop for EndStart<M> {
     fn drop(&mut self) {
         self.0.with_table(|table| {
+            if self.1 {
+                table.shutdown_claimed = false;
+            }
             table.starting = table.starting.saturating_sub(1);
             self.0.published.notify_all();
         });
