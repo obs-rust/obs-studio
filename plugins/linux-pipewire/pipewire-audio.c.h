@@ -88,6 +88,7 @@ struct pw_audio_capture {
 	volatile bool negotiated_planar;
 	volatile long negotiated_rate;
 	volatile long negotiated_channels;
+	volatile long negotiated_src_channels;
 
 	struct spsc_fifo rt_rings[MAX_AUDIO_CHANNELS];
 	uint64_t rt_last_timestamp;
@@ -97,6 +98,14 @@ struct pw_audio_capture {
 	pthread_t consumer_thread;
 	bool consumer_started;
 };
+
+static uint64_t pw_audio_chunk_timestamp_ns(uint64_t end_ts, uint64_t remaining_frames, uint32_t sample_rate)
+{
+	if (sample_rate == 0)
+		return end_ts;
+	const uint64_t remaining_ns = util_mul_div64(remaining_frames, 1000000000ULL, (uint64_t)sample_rate);
+	return end_ts >= remaining_ns ? end_ts - remaining_ns : 0ULL;
+}
 
 static void pw_capture_on_param_changed(void *userdata, uint32_t id, const struct spa_pod *param)
 {
@@ -110,16 +119,21 @@ static void pw_capture_on_param_changed(void *userdata, uint32_t id, const struc
 		return;
 
 	cap->negotiated = info;
-	const uint32_t ch = info.channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : info.channels;
+	const uint32_t max_ch = (cap->channels > 0 && cap->channels <= MAX_AUDIO_CHANNELS) ? cap->channels
+											   : MAX_AUDIO_CHANNELS;
+	const uint32_t ch = info.channels > max_ch ? max_ch : info.channels;
+	const uint32_t src_ch = info.channels;
 	os_atomic_set_bool(&cap->negotiated_planar, info.format == SPA_AUDIO_FORMAT_F32P);
 	os_atomic_set_long(&cap->negotiated_channels, (long)ch);
+	os_atomic_set_long(&cap->negotiated_src_channels, (long)src_ch);
 	os_atomic_set_long(&cap->negotiated_rate, (long)info.rate);
 
 	uint8_t pod_buf[512];
 	struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod_buf, (uint32_t)sizeof(pod_buf));
-	const int32_t blocks = (info.format == SPA_AUDIO_FORMAT_F32P && ch > 0) ? (int32_t)ch : 1;
+	const uint32_t wire_ch = src_ch > 0 ? src_ch : 1u;
+	const int32_t blocks = (info.format == SPA_AUDIO_FORMAT_F32P && src_ch > 0) ? (int32_t)src_ch : 1;
 	const int32_t stride = (info.format == SPA_AUDIO_FORMAT_F32P) ? (int32_t)sizeof(float)
-								      : (int32_t)(sizeof(float) * (ch > 0 ? ch : 1u));
+								      : (int32_t)(sizeof(float) * wire_ch);
 	/* The server decides how many frames it hands over at once, not
 	 * cap->quantum. PipeWire 1.6 crashes in its data thread when a capture's
 	 * buffers are smaller than that (#7669). The latency depends on
@@ -156,7 +170,13 @@ static void pw_capture_on_process(void *userdata)
 	}
 
 	struct spa_buffer *buf = b->buffer;
-	const uint32_t ch = (uint32_t)os_atomic_load_long(&cap->negotiated_channels);
+	const uint32_t max_ch = (cap->channels > 0 && cap->channels <= MAX_AUDIO_CHANNELS) ? cap->channels
+											   : MAX_AUDIO_CHANNELS;
+	uint32_t ch = (uint32_t)os_atomic_load_long(&cap->negotiated_channels);
+	if (ch > max_ch)
+		ch = max_ch;
+	const uint32_t raw_src_ch = (uint32_t)os_atomic_load_long(&cap->negotiated_src_channels);
+	const uint32_t src_ch = raw_src_ch >= ch ? raw_src_ch : ch;
 	const uint32_t rate = (uint32_t)os_atomic_load_long(&cap->negotiated_rate);
 	const bool planar = os_atomic_load_bool(&cap->negotiated_planar);
 
@@ -172,7 +192,7 @@ static void pw_capture_on_process(void *userdata)
 	if (planar && buf->n_datas >= ch) {
 		frames = buf->datas[0].chunk->size / (uint32_t)sizeof(float);
 	} else {
-		frames = buf->datas[0].chunk->size / ((uint32_t)sizeof(float) * ch);
+		frames = buf->datas[0].chunk->size / ((uint32_t)sizeof(float) * src_ch);
 	}
 
 	if (frames > 0) {
@@ -192,8 +212,7 @@ static void pw_capture_on_process(void *userdata)
 				if (base)
 					spsc_fifo_write(&cap->rt_rings[i], (const float *)(base + off), (long)frames);
 			}
-			const uint64_t delta = util_mul_div64((uint64_t)frames, 1000000000ULL, (uint64_t)rate);
-			__atomic_store_n(&cap->rt_last_timestamp, now >= delta ? now - delta : 0ULL, __ATOMIC_RELEASE);
+			__atomic_store_n(&cap->rt_last_timestamp, now, __ATOMIC_RELEASE);
 			if (cap->rt_sem)
 				os_sem_post(cap->rt_sem);
 		} else {
@@ -207,14 +226,13 @@ static void pw_capture_on_process(void *userdata)
 							      : (frames - offset_frames);
 				for (uint32_t i = 0; i < ch; ++i) {
 					for (uint32_t f = 0; f < step; ++f) {
-						scratch[f] = interleaved[(size_t)(offset_frames + f) * ch + i];
+						scratch[f] = interleaved[(size_t)(offset_frames + f) * src_ch + i];
 					}
 					spsc_fifo_write(&cap->rt_rings[i], scratch, (long)step);
 				}
 				offset_frames += step;
 			}
-			const uint64_t delta = util_mul_div64((uint64_t)frames, 1000000000ULL, (uint64_t)rate);
-			__atomic_store_n(&cap->rt_last_timestamp, now >= delta ? now - delta : 0ULL, __ATOMIC_RELEASE);
+			__atomic_store_n(&cap->rt_last_timestamp, now, __ATOMIC_RELEASE);
 			if (cap->rt_sem)
 				os_sem_post(cap->rt_sem);
 		}
@@ -233,6 +251,10 @@ static void *pw_capture_consumer_thread(void *arg)
 {
 	struct pw_audio_capture *cap = arg;
 	float planes[MAX_AUDIO_CHANNELS][PW_AUDIO_CHUNK_FRAMES];
+	uint64_t prev_anchor_end_ts = 0;
+	uint64_t last_chunk_ts = 0;
+	uint64_t next_expected_ts = 0;
+	bool has_emitted = false;
 
 	os_set_thread_name("linux-pipewire: audio consumer");
 
@@ -242,35 +264,68 @@ static void *pw_capture_consumer_thread(void *arg)
 		if (!os_atomic_load_bool(&cap->rt_running))
 			break;
 
-		const uint32_t ch = (uint32_t)os_atomic_load_long(&cap->negotiated_channels);
+		const uint32_t max_ch = (cap->channels > 0 && cap->channels <= MAX_AUDIO_CHANNELS) ? cap->channels
+												   : MAX_AUDIO_CHANNELS;
+		uint32_t ch = (uint32_t)os_atomic_load_long(&cap->negotiated_channels);
+		if (ch > max_ch)
+			ch = max_ch;
 		const uint32_t rate = (uint32_t)os_atomic_load_long(&cap->negotiated_rate);
 		if (ch == 0 || ch > MAX_AUDIO_CHANNELS || rate == 0)
 			continue;
 
 		for (;;) {
-			long min_readable = PW_AUDIO_CHUNK_FRAMES;
-			for (uint32_t i = 0; i < ch; ++i) {
-				const long r = spsc_fifo_readable_frames(&cap->rt_rings[i]);
-				if (r < min_readable)
-					min_readable = r;
+			uint64_t end_ts = 0;
+			long batch_avail = 0;
+			for (int attempt = 0; attempt < 4; ++attempt) {
+				end_ts = __atomic_load_n(&cap->rt_last_timestamp, __ATOMIC_ACQUIRE);
+				long avail = LONG_MAX;
+				for (uint32_t i = 0; i < ch; ++i) {
+					const long r = spsc_fifo_readable_frames(&cap->rt_rings[i]);
+					if (r < avail)
+						avail = r;
+				}
+				batch_avail = avail == LONG_MAX ? 0 : avail;
+				if (batch_avail <= 0)
+					break;
+				if (__atomic_load_n(&cap->rt_last_timestamp, __ATOMIC_ACQUIRE) == end_ts)
+					break;
 			}
-			if (min_readable <= 0)
+			if (batch_avail <= 0)
 				break;
 
-			struct obs_source_audio out;
-			memset(&out, 0, sizeof(out));
-			out.speakers = pw_audio_channels_to_speakers(ch);
-			out.samples_per_sec = rate;
-			out.format = AUDIO_FORMAT_FLOAT_PLANAR;
-			out.frames = (uint32_t)min_readable;
-			out.timestamp = __atomic_load_n(&cap->rt_last_timestamp, __ATOMIC_ACQUIRE);
+			const bool stale_anchor = has_emitted && end_ts == prev_anchor_end_ts;
+			long remaining = batch_avail;
+			while (remaining > 0) {
+				const long chunk_frames = remaining > PW_AUDIO_CHUNK_FRAMES ? PW_AUDIO_CHUNK_FRAMES
+											    : remaining;
+				uint64_t chunk_ts =
+					stale_anchor ? next_expected_ts
+						     : pw_audio_chunk_timestamp_ns(end_ts, (uint64_t)remaining, rate);
+				if (has_emitted && chunk_ts <= last_chunk_ts)
+					chunk_ts = next_expected_ts;
 
-			for (uint32_t i = 0; i < ch; ++i) {
-				spsc_fifo_read(&cap->rt_rings[i], planes[i], min_readable);
-				out.data[i] = (uint8_t *)planes[i];
+				struct obs_source_audio out;
+				memset(&out, 0, sizeof(out));
+				out.speakers = pw_audio_channels_to_speakers(ch);
+				out.samples_per_sec = rate;
+				out.format = AUDIO_FORMAT_FLOAT_PLANAR;
+				out.frames = (uint32_t)chunk_frames;
+				out.timestamp = chunk_ts;
+
+				for (uint32_t i = 0; i < ch; ++i) {
+					spsc_fifo_read(&cap->rt_rings[i], planes[i], chunk_frames);
+					out.data[i] = (uint8_t *)planes[i];
+				}
+
+				obs_source_output_audio(cap->source, &out);
+
+				last_chunk_ts = chunk_ts;
+				next_expected_ts = chunk_ts + util_mul_div64((uint64_t)chunk_frames, 1000000000ULL,
+									     (uint64_t)rate);
+				has_emitted = true;
+				remaining -= chunk_frames;
 			}
-
-			obs_source_output_audio(cap->source, &out);
+			prev_anchor_end_ts = end_ts;
 		}
 
 		const long overruns = os_atomic_load_long(&cap->rt_overruns);
@@ -333,6 +388,7 @@ static bool pw_capture_start_stream(struct pw_audio_capture *cap)
 
 	os_atomic_set_long(&cap->rt_overruns, 0);
 	os_atomic_set_long(&cap->negotiated_channels, (long)cap->channels);
+	os_atomic_set_long(&cap->negotiated_src_channels, (long)cap->channels);
 	os_atomic_set_long(&cap->negotiated_rate, (long)cap->sample_rate);
 	os_atomic_set_bool(&cap->negotiated_planar, true);
 	__atomic_store_n(&cap->rt_last_timestamp, 0ULL, __ATOMIC_RELAXED);
@@ -609,16 +665,18 @@ static void pw_output_on_param_changed(void *userdata, uint32_t id, const struct
 	struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod_buf, (uint32_t)sizeof(pod_buf));
 	const int32_t blocks = (int32_t)out->channels;
 	const int32_t stride = (int32_t)sizeof(float);
-	const int32_t pref_size = (int32_t)out->quantum * stride;
+	/* The server decides how many frames it hands over at once, not
+	 * out->quantum. Size output buffers to PW_AUDIO_MAX_SERVER_QUANTUM
+	 * (8192) to match capture (#7669, #8111). */
 	const int32_t min_size = 32 * stride;
-	const int32_t max_size = 4096 * stride;
+	const int32_t max_size = PW_AUDIO_MAX_SERVER_QUANTUM * stride;
 	const int32_t data_types = (int32_t)((1u << SPA_DATA_MemFd) | (1u << SPA_DATA_MemPtr));
 
 	const struct spa_pod *params[1];
 	params[0] = spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
 					       SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(4, 2, 16),
 					       SPA_PARAM_BUFFERS_blocks, SPA_POD_Int(blocks), SPA_PARAM_BUFFERS_size,
-					       SPA_POD_CHOICE_RANGE_Int(pref_size, min_size, max_size),
+					       SPA_POD_CHOICE_RANGE_Int(max_size, min_size, max_size),
 					       SPA_PARAM_BUFFERS_stride, SPA_POD_Int(stride),
 					       SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(data_types));
 	pw_stream_update_params(out->stream, params, 1);

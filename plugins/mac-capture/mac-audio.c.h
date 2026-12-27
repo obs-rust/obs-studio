@@ -481,11 +481,24 @@ static void buf_list_free(AudioBufferList *buf_list)
 	}
 }
 
+static uint64_t coreaudio_rt_chunk_timestamp_ns(uint64_t end_ts, uint64_t remaining_frames, uint32_t sample_rate)
+{
+	if (sample_rate == 0) {
+		return end_ts;
+	}
+	const uint64_t remaining_ns = util_mul_div64(remaining_frames, 1000000000ULL, (uint64_t)sample_rate);
+	return end_ts >= remaining_ns ? end_ts - remaining_ns : 0ULL;
+}
+
 static void *coreaudio_consumer_thread(void *arg)
 {
 	struct coreaudio_data *ca = arg;
 	float planes[MAX_AUDIO_CHANNELS][COREAUDIO_RT_CHUNK_FRAMES];
 	const uint32_t ch = ca->rt_channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : ca->rt_channels;
+	uint64_t prev_anchor_end_ts = 0;
+	uint64_t last_chunk_ts = 0;
+	uint64_t next_expected_ts = 0;
+	bool has_emitted = false;
 
 	os_set_thread_name("mac-capture: coreaudio consumer");
 
@@ -497,31 +510,70 @@ static void *coreaudio_consumer_thread(void *arg)
 			break;
 		}
 
+		if (ch == 0) {
+			continue;
+		}
+
 		for (;;) {
-			long min_readable = COREAUDIO_RT_CHUNK_FRAMES;
-			for (uint32_t i = 0; i < ch; ++i) {
-				const long r = spsc_fifo_readable_frames(&ca->rt_rings[i]);
-				if (r < min_readable) {
-					min_readable = r;
+			uint64_t end_ts = 0;
+			long batch_avail = 0;
+			for (int attempt = 0; attempt < 4; ++attempt) {
+				end_ts = __atomic_load_n(&ca->rt_last_timestamp, __ATOMIC_ACQUIRE);
+				long avail = LONG_MAX;
+				for (uint32_t i = 0; i < ch; ++i) {
+					const long r = spsc_fifo_readable_frames(&ca->rt_rings[i]);
+					if (r < avail) {
+						avail = r;
+					}
+				}
+				batch_avail = avail == LONG_MAX ? 0 : avail;
+				if (batch_avail <= 0) {
+					break;
+				}
+				if (__atomic_load_n(&ca->rt_last_timestamp, __ATOMIC_ACQUIRE) == end_ts) {
+					break;
 				}
 			}
-			if (min_readable <= 0) {
+			if (batch_avail <= 0) {
 				break;
 			}
 
-			struct obs_source_audio audio;
-			memset(&audio, 0, sizeof(audio));
-			for (uint32_t i = 0; i < ch; ++i) {
-				spsc_fifo_read(&ca->rt_rings[i], planes[i], min_readable);
-				audio.data[i] = (uint8_t *)planes[i];
-			}
-			audio.frames = (uint32_t)min_readable;
-			audio.speakers = ch;
-			audio.format = AUDIO_FORMAT_FLOAT_PLANAR;
-			audio.samples_per_sec = ca->sample_rate;
-			audio.timestamp = __atomic_load_n(&ca->rt_last_timestamp, __ATOMIC_ACQUIRE);
+			const uint32_t rate = ca->sample_rate;
+			const bool stale_anchor = has_emitted && end_ts == prev_anchor_end_ts;
+			long remaining = batch_avail;
+			while (remaining > 0) {
+				const long chunk_frames =
+					remaining > COREAUDIO_RT_CHUNK_FRAMES ? COREAUDIO_RT_CHUNK_FRAMES : remaining;
+				uint64_t chunk_ts =
+					stale_anchor
+						? next_expected_ts
+						: coreaudio_rt_chunk_timestamp_ns(end_ts, (uint64_t)remaining, rate);
+				if (has_emitted && chunk_ts <= last_chunk_ts) {
+					chunk_ts = next_expected_ts;
+				}
 
-			obs_source_output_audio(ca->source, &audio);
+				struct obs_source_audio audio;
+				memset(&audio, 0, sizeof(audio));
+				for (uint32_t i = 0; i < ch; ++i) {
+					spsc_fifo_read(&ca->rt_rings[i], planes[i], chunk_frames);
+					audio.data[i] = (uint8_t *)planes[i];
+				}
+				audio.frames = (uint32_t)chunk_frames;
+				audio.speakers = ch;
+				audio.format = AUDIO_FORMAT_FLOAT_PLANAR;
+				audio.samples_per_sec = rate;
+				audio.timestamp = chunk_ts;
+
+				obs_source_output_audio(ca->source, &audio);
+
+				last_chunk_ts = chunk_ts;
+				next_expected_ts = rate > 0 ? chunk_ts + util_mul_div64((uint64_t)chunk_frames,
+											1000000000ULL, (uint64_t)rate)
+							    : chunk_ts;
+				has_emitted = true;
+				remaining -= chunk_frames;
+			}
+			prev_anchor_end_ts = end_ts;
 		}
 
 		const long render_errs = os_atomic_load_long(&ca->rt_render_errors);
@@ -630,7 +682,10 @@ static OSStatus input_callback(void *data, AudioUnitRenderActionFlags *action_fl
 					spsc_fifo_write(&ca->rt_rings[i], src, (long)frames);
 				}
 			}
-			__atomic_store_n(&ca->rt_last_timestamp, ts_ns, __ATOMIC_RELEASE);
+			const uint64_t batch_ns = ca->sample_rate > 0 ? util_mul_div64((uint64_t)frames, 1000000000ULL,
+										       (uint64_t)ca->sample_rate)
+								      : 0ULL;
+			__atomic_store_n(&ca->rt_last_timestamp, ts_ns + batch_ns, __ATOMIC_RELEASE);
 			if (ca->rt_sem) {
 				os_sem_post(ca->rt_sem);
 			}

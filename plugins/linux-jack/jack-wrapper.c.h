@@ -58,37 +58,92 @@ static enum speaker_layout jack_channels_to_obs_speakers(uint_fast32_t channels)
 	return SPEAKERS_UNKNOWN;
 }
 
-static void jack_drain_rt_rings(struct jack_data *data)
+struct jack_rt_ts_state {
+	uint64_t prev_anchor_end_ts;
+	uint64_t last_chunk_ts;
+	uint64_t next_expected_ts;
+	bool has_emitted;
+};
+
+static uint64_t jack_rt_chunk_timestamp_ns(uint64_t end_ts, uint64_t remaining_frames, uint32_t sample_rate)
+{
+	if (sample_rate == 0)
+		return end_ts;
+	const uint64_t remaining_ns = util_mul_div64(remaining_frames, 1000000000ULL, (uint64_t)sample_rate);
+	return end_ts >= remaining_ns ? end_ts - remaining_ns : 0ULL;
+}
+
+static void jack_drain_rt_rings_with_state(struct jack_data *data, struct jack_rt_ts_state *ts_state)
 {
 	float planes[MAX_AUDIO_CHANNELS][JACK_RT_CHUNK_FRAMES];
 	const unsigned int ch_count = (unsigned int)data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS
 											: (unsigned int)data->channels;
 
-	for (;;) {
-		long min_readable = JACK_RT_CHUNK_FRAMES;
-		for (unsigned int i = 0; i < ch_count; ++i) {
-			const long readable = spsc_fifo_readable_frames(&data->rt_rings[i]);
-			if (readable < min_readable)
-				min_readable = readable;
+	if (ch_count > 0) {
+		for (;;) {
+			uint64_t end_ts = 0;
+			long batch_avail = 0;
+			for (int attempt = 0; attempt < 4; ++attempt) {
+				end_ts = __atomic_load_n(&data->rt_last_timestamp, __ATOMIC_ACQUIRE);
+				long avail = LONG_MAX;
+				for (unsigned int i = 0; i < ch_count; ++i) {
+					const long readable = spsc_fifo_readable_frames(&data->rt_rings[i]);
+					if (readable < avail)
+						avail = readable;
+				}
+				batch_avail = avail == LONG_MAX ? 0 : avail;
+				if (batch_avail <= 0)
+					break;
+				if (__atomic_load_n(&data->rt_last_timestamp, __ATOMIC_ACQUIRE) == end_ts)
+					break;
+			}
+			if (batch_avail <= 0)
+				break;
+
+			const uint32_t sample_rate = (uint32_t)os_atomic_load_long(&data->rt_sample_rate);
+			const bool stale_anchor = ts_state && ts_state->has_emitted &&
+						  end_ts == ts_state->prev_anchor_end_ts;
+			long remaining = batch_avail;
+
+			while (remaining > 0) {
+				const long chunk_frames = remaining > JACK_RT_CHUNK_FRAMES ? JACK_RT_CHUNK_FRAMES
+											   : remaining;
+				uint64_t chunk_ts =
+					stale_anchor
+						? ts_state->next_expected_ts
+						: jack_rt_chunk_timestamp_ns(end_ts, (uint64_t)remaining, sample_rate);
+				if (ts_state && ts_state->has_emitted && chunk_ts <= ts_state->last_chunk_ts)
+					chunk_ts = ts_state->next_expected_ts;
+
+				struct obs_source_audio out;
+				memset(&out, 0, sizeof(out));
+				out.speakers = jack_channels_to_obs_speakers(ch_count);
+				out.samples_per_sec = sample_rate;
+				out.format = AUDIO_FORMAT_FLOAT_PLANAR;
+				out.frames = (uint32_t)chunk_frames;
+				out.timestamp = chunk_ts;
+
+				for (unsigned int i = 0; i < ch_count; ++i) {
+					spsc_fifo_read(&data->rt_rings[i], planes[i], chunk_frames);
+					out.data[i] = (uint8_t *)planes[i];
+				}
+
+				if (sample_rate > 0) {
+					obs_source_output_audio(data->source, &out);
+					if (ts_state) {
+						ts_state->last_chunk_ts = chunk_ts;
+						ts_state->next_expected_ts =
+							chunk_ts + util_mul_div64((uint64_t)chunk_frames, 1000000000ULL,
+										  (uint64_t)sample_rate);
+						ts_state->has_emitted = true;
+					}
+				}
+				remaining -= chunk_frames;
+			}
+
+			if (ts_state && sample_rate > 0)
+				ts_state->prev_anchor_end_ts = end_ts;
 		}
-		if (min_readable <= 0)
-			break;
-
-		struct obs_source_audio out;
-		memset(&out, 0, sizeof(out));
-		out.speakers = jack_channels_to_obs_speakers(ch_count);
-		out.samples_per_sec = (uint32_t)os_atomic_load_long(&data->rt_sample_rate);
-		out.format = AUDIO_FORMAT_FLOAT_PLANAR;
-		out.frames = (uint32_t)min_readable;
-		out.timestamp = __atomic_load_n(&data->rt_last_timestamp, __ATOMIC_ACQUIRE);
-
-		for (unsigned int i = 0; i < ch_count; ++i) {
-			spsc_fifo_read(&data->rt_rings[i], planes[i], min_readable);
-			out.data[i] = (uint8_t *)planes[i];
-		}
-
-		if (out.samples_per_sec > 0)
-			obs_source_output_audio(data->source, &out);
 	}
 
 	const long cycle_errs = os_atomic_load_long(&data->rt_cycle_time_errors);
@@ -101,6 +156,12 @@ static void jack_drain_rt_rings(struct jack_data *data)
 		os_atomic_set_long(&data->rt_overruns, 0);
 		blog(LOG_WARNING, "JACK RT ring buffer overrun (%ldx)", overruns);
 	}
+}
+
+static void jack_drain_rt_rings(struct jack_data *data)
+{
+	struct jack_rt_ts_state local_state = {0};
+	jack_drain_rt_rings_with_state(data, &local_state);
 }
 
 /* Strictly RT-safe JACK input callback (#6353):
@@ -121,13 +182,13 @@ static int jack_process_callback(jack_nframes_t nframes, void *arg)
 	if (sample_rate == 0)
 		return 0;
 
-	uint64_t timestamp = now;
+	uint64_t end_ts = now;
 	if (!jack_get_cycle_times(data->jack_client, &current_frames, &current_usecs, &next_usecs, &period_usecs)) {
 		const uint64_t delta_ns = period_usecs > 0.0f ? (uint64_t)((double)period_usecs * 1000.0) : 0ULL;
-		timestamp = now >= delta_ns ? now - delta_ns : 0ULL;
+		const uint64_t start_ts = now >= delta_ns ? now - delta_ns : 0ULL;
+		const uint64_t batch_ns = util_mul_div64((uint64_t)nframes, 1000000000ULL, (uint64_t)sample_rate);
+		end_ts = start_ts + batch_ns;
 	} else {
-		const uint64_t delta_ns = util_mul_div64((uint64_t)nframes, 1000000000ULL, (uint64_t)sample_rate);
-		timestamp = now >= delta_ns ? now - delta_ns : 0ULL;
 		os_atomic_inc_long(&data->rt_cycle_time_errors);
 	}
 
@@ -152,7 +213,7 @@ static int jack_process_callback(jack_nframes_t nframes, void *arg)
 	}
 
 	os_atomic_set_long(&data->rt_sample_rate, (long)sample_rate);
-	__atomic_store_n(&data->rt_last_timestamp, timestamp, __ATOMIC_RELEASE);
+	__atomic_store_n(&data->rt_last_timestamp, end_ts, __ATOMIC_RELEASE);
 
 	if (pthread_equal(pthread_self(), data->init_thread)) {
 		/* Direct synchronous invocation on the non-RT init thread (e.g. unit test harness). */
@@ -166,6 +227,7 @@ static int jack_process_callback(jack_nframes_t nframes, void *arg)
 static void *jack_consumer_thread(void *arg)
 {
 	struct jack_data *data = (struct jack_data *)arg;
+	struct jack_rt_ts_state ts_state = {0};
 
 	os_set_thread_name("linux-jack: consumer");
 
@@ -175,7 +237,7 @@ static void *jack_consumer_thread(void *arg)
 		if (!os_atomic_load_bool(&data->rt_running))
 			break;
 
-		jack_drain_rt_rings(data);
+		jack_drain_rt_rings_with_state(data, &ts_state);
 	}
 
 	return NULL;
