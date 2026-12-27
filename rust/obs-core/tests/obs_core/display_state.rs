@@ -1,4 +1,5 @@
 //! Tier 1 mirrors `test/cmocka/test_display_state.c` without FFI.
+use core::sync::atomic::{AtomicBool, Ordering};
 use obs_core::display_state::{enabled, set_background_color, set_enabled};
 
 #[test]
@@ -11,10 +12,11 @@ fn test_null() {
 
 #[test]
 fn test_enabled() {
-    let mut flag = false;
+    let flag = AtomicBool::new(false);
     for value in [false, true, true, false, false, true] {
-        set_enabled(Some(&mut flag), value);
-        assert_eq!(enabled(Some(flag)), value);
+        set_enabled(Some(&flag), value);
+        assert_eq!(enabled(Some(&flag)), value);
+        assert_eq!(flag.load(Ordering::Relaxed), value);
     }
 }
 

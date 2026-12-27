@@ -11,7 +11,7 @@ static inline struct obs_source_size_node size_node(const obs_source_t *source, 
 		.has_filter_parent = obs_filter_link_load(&source->filter_parent) != NULL,
 		.enabled = source->enabled,
 		.async_active = os_atomic_load_bool(&source->async_active),
-		.async_rotation = source->async_rotation,
+		.async_rotation = os_atomic_load_long(&source->async_rotation),
 	};
 	return node;
 }

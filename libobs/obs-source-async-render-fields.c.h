@@ -126,7 +126,7 @@ void obs_source_async_render_begin_pass(gs_technique_t *tech, size_t pass)
 long obs_source_async_render_rotation(const obs_source_t *source);
 long obs_source_async_render_rotation(const obs_source_t *source)
 {
-	return source->async_rotation;
+	return os_atomic_load_long(&source->async_rotation);
 }
 
 void obs_source_async_render_matrix_push(void);

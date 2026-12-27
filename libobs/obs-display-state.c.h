@@ -3,12 +3,12 @@
 void obs_display_set_enabled(obs_display_t *display, bool enable)
 {
 	if (display)
-		display->enabled = enable;
+		os_atomic_set_bool(&display->enabled, enable);
 }
 
 bool obs_display_enabled(obs_display_t *display)
 {
-	return display ? display->enabled : false;
+	return display ? os_atomic_load_bool(&display->enabled) : false;
 }
 
 void obs_display_set_background_color(obs_display_t *display, uint32_t color)
