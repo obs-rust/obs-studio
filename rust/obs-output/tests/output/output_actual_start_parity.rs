@@ -38,6 +38,8 @@ unsafe extern "C" {
     fn oracle_output_actual_start_slots() -> u32;
 }
 
+/// The oracle installs its own process-wide log handler around each run, so
+/// every test that invokes these probes runs in its own child process.
 fn probe(script: &Script) -> u32 {
     // SAFETY: the oracle owns the real-layout output it passes.
     unsafe { oracle_output_actual_start_probe(obs_output_actual_start, script) }
@@ -92,6 +94,9 @@ fn script_layout_matches_c() {
 
 #[test]
 fn every_call_matches_c() {
+    if !super::isolated(concat!(module_path!(), "::every_call_matches_c")) {
+        return;
+    }
     for script in grid() {
         assert_eq!(probe(&script), 0, "{script:?}");
     }
@@ -99,6 +104,9 @@ fn every_call_matches_c() {
 
 #[test]
 fn checked_every_call_matches_c() {
+    if !super::isolated(concat!(module_path!(), "::checked_every_call_matches_c")) {
+        return;
+    }
     for base in grid() {
         for spare in 0..=3u8 {
             let script = Script { spare, ..base };
@@ -111,6 +119,9 @@ fn checked_every_call_matches_c() {
 /// grid.
 #[test]
 fn planted_mutants_are_caught() {
+    if !super::isolated(concat!(module_path!(), "::planted_mutants_are_caught")) {
+        return;
+    }
     // SAFETY: reads a constant.
     let count = unsafe { oracle_output_actual_start_mutants() };
     assert_eq!(count, 13);
@@ -128,6 +139,9 @@ fn planted_mutants_are_caught() {
 
 #[test]
 fn random_calls_match_c() {
+    if !super::isolated(concat!(module_path!(), "::random_calls_match_c")) {
+        return;
+    }
     proptest!(ProptestConfig {
         cases: cases(256), failure_persistence: None,
         ..ProptestConfig::default()
