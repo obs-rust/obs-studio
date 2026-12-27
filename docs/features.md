@@ -665,6 +665,14 @@ not get a line.
   [#6718](https://github.com/obs-rust/obs-studio/issues/6718),
   [#6719](https://github.com/obs-rust/obs-studio/issues/6719).
 
+- **ALSA `mmap` handles padded/strided PCM layouts and spaces drained backlog
+  timestamps.** ALSA `mmap` capture now validates channel area alignment and
+  stride before zero-copy handoff—repacking strided, padded, or non-contiguous
+  plugin/hardware PCM layouts (including `S24_3LE`) cleanly instead of emitting
+  garbled audio—and accounts for queued frames when draining multi-period
+  backlogs so timestamps remain monotonically spaced. *Linux*, 2026-12-27.
+  Issue [#8113](https://github.com/obs-rust/obs-studio/issues/8113).
+
 - **Ultra-low-latency Virtual Microphone backends with `Auto (<resolved>)` and Legacy overrides.**
   Virtual Camera Configuration exposes an `"audio_backend"` selector defaulting
   to `"auto"` (`Auto (WASAPI Low-Latency)` on Windows, `Auto (PipeWire Native)`

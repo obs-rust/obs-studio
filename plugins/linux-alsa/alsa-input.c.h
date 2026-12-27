@@ -57,6 +57,9 @@ struct alsa_data {
 	uint8_t *buffer;
 	/* S24_3LE only: the samples of buffer widened to S32, what OBS gets */
 	int32_t *buffer32;
+	/* Lazily allocated scratch buffer for strided/non-contiguous mmap areas. */
+	uint8_t *mmap_scratch;
+	size_t mmap_scratch_size;
 	uint64_t first_ts;
 };
 
@@ -438,6 +441,12 @@ void _alsa_close(struct alsa_data *data)
 		bfree(data->buffer32);
 		data->buffer32 = NULL;
 	}
+
+	if (data->mmap_scratch) {
+		bfree(data->mmap_scratch);
+		data->mmap_scratch = NULL;
+		data->mmap_scratch_size = 0;
+	}
 }
 
 bool _alsa_configure(struct alsa_data *data)
@@ -547,6 +556,12 @@ bool _alsa_configure(struct alsa_data *data)
 	if (data->format == SND_PCM_FORMAT_S24_3LE)
 		data->buffer32 = bzalloc(data->period_size * data->channels * sizeof(int32_t));
 
+	if (data->mmap_scratch) {
+		bfree(data->mmap_scratch);
+		data->mmap_scratch = NULL;
+		data->mmap_scratch_size = 0;
+	}
+
 	return true;
 }
 
@@ -609,6 +624,63 @@ static bool _alsa_mmap_recover(struct alsa_data *data, struct obs_source_audio *
 	return true;
 }
 
+static inline int32_t _alsa_s24_3le_sample_to_s32(const uint8_t *src)
+{
+	return (int32_t)(((uint32_t)src[0] << 8) | ((uint32_t)src[1] << 16) | ((uint32_t)src[2] << 24));
+}
+
+static bool _alsa_ensure_mmap_scratch(struct alsa_data *data, size_t needed)
+{
+	if (needed <= data->mmap_scratch_size)
+		return true;
+	uint8_t *buf = data->mmap_scratch ? brealloc(data->mmap_scratch, needed) : bmalloc(needed);
+	if (!buf)
+		return false;
+	data->mmap_scratch = buf;
+	data->mmap_scratch_size = needed;
+	return true;
+}
+
+static bool _alsa_mmap_areas_valid(const snd_pcm_channel_area_t *areas, unsigned int ch_count,
+				   unsigned int physical_width)
+{
+	if (!areas || ch_count == 0 || physical_width == 0 || (physical_width % 8) != 0)
+		return false;
+	for (unsigned int ch = 0; ch < ch_count; ++ch) {
+		if (!areas[ch].addr || (areas[ch].first % 8) != 0 || (areas[ch].step % 8) != 0 ||
+		    areas[ch].step < physical_width)
+			return false;
+	}
+	return true;
+}
+
+static bool _alsa_mmap_interleaved_is_packed(const snd_pcm_channel_area_t *areas, unsigned int channels,
+					     unsigned int physical_width)
+{
+	const size_t expected_step = (size_t)channels * (size_t)physical_width;
+	if ((size_t)areas[0].step != expected_step)
+		return false;
+	for (unsigned int ch = 0; ch < channels; ++ch) {
+		if (areas[ch].addr != areas[0].addr)
+			return false;
+		if (areas[ch].step != areas[0].step)
+			return false;
+		if ((size_t)areas[ch].first != (size_t)areas[0].first + (size_t)ch * (size_t)physical_width)
+			return false;
+	}
+	return true;
+}
+
+static bool _alsa_mmap_noninterleaved_is_packed(const snd_pcm_channel_area_t *areas, unsigned int ch_count,
+						unsigned int physical_width)
+{
+	for (unsigned int ch = 0; ch < ch_count; ++ch) {
+		if (areas[ch].step != physical_width)
+			return false;
+	}
+	return true;
+}
+
 static bool _alsa_listen_mmap_step(struct alsa_data *data, struct obs_source_audio *out)
 {
 	/* After an overrun snd_pcm_recover() leaves the device prepared. Only
@@ -639,40 +711,141 @@ static bool _alsa_listen_mmap_step(struct alsa_data *data, struct obs_source_aud
 	if (err < 0)
 		return _alsa_mmap_recover(data, out, err);
 
+	if (frames > data->period_size)
+		frames = data->period_size;
+
 	if (frames > 0) {
+		const int phys_bits = snd_pcm_format_physical_width(data->format);
+		const unsigned int physical_width = phys_bits > 0 ? (unsigned int)phys_bits : 0;
+		const size_t sample_bytes = (size_t)physical_width / 8;
+		bool ready = false;
+
 		if (data->access == SND_PCM_ACCESS_MMAP_INTERLEAVED) {
-			const size_t byte_off = (areas[0].first + offset * areas[0].step) / 8;
-			uint8_t *src = (uint8_t *)areas[0].addr + byte_off;
-			if (data->buffer32) {
-				_alsa_s24_3le_to_s32(src, data->buffer32, (size_t)frames * data->channels);
-				out->data[0] = (uint8_t *)data->buffer32;
-			} else {
-				out->data[0] = src;
+			if (_alsa_mmap_areas_valid(areas, data->channels, physical_width)) {
+				if (_alsa_mmap_interleaved_is_packed(areas, data->channels, physical_width)) {
+					const size_t byte_off = (size_t)areas[0].first / 8 +
+								(size_t)offset * ((size_t)areas[0].step / 8);
+					uint8_t *src = (uint8_t *)areas[0].addr + byte_off;
+					if (data->buffer32) {
+						_alsa_s24_3le_to_s32(src, data->buffer32,
+								     (size_t)frames * data->channels);
+						out->data[0] = (uint8_t *)data->buffer32;
+					} else {
+						out->data[0] = src;
+					}
+					ready = true;
+				} else if (data->buffer32) {
+					int32_t *dst = data->buffer32;
+					for (snd_pcm_uframes_t f = 0; f < frames; ++f) {
+						for (unsigned int ch = 0; ch < data->channels; ++ch) {
+							const size_t first_bytes = (size_t)areas[ch].first / 8;
+							const size_t step_bytes = (size_t)areas[ch].step / 8;
+							const uint8_t *src = (const uint8_t *)areas[ch].addr +
+									     first_bytes +
+									     ((size_t)offset + (size_t)f) * step_bytes;
+							*dst++ = _alsa_s24_3le_sample_to_s32(src);
+						}
+					}
+					out->data[0] = (uint8_t *)data->buffer32;
+					ready = true;
+				} else {
+					const size_t needed = (size_t)frames * (size_t)data->channels * sample_bytes;
+					if (_alsa_ensure_mmap_scratch(data, needed)) {
+						uint8_t *dst = data->mmap_scratch;
+						for (snd_pcm_uframes_t f = 0; f < frames; ++f) {
+							for (unsigned int ch = 0; ch < data->channels; ++ch) {
+								const size_t first_bytes = (size_t)areas[ch].first / 8;
+								const size_t step_bytes = (size_t)areas[ch].step / 8;
+								const uint8_t *src =
+									(const uint8_t *)areas[ch].addr + first_bytes +
+									((size_t)offset + (size_t)f) * step_bytes;
+								memcpy(dst, src, sample_bytes);
+								dst += sample_bytes;
+							}
+						}
+						out->data[0] = data->mmap_scratch;
+						ready = true;
+					}
+				}
 			}
 		} else {
 			const unsigned int ch_count = data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS
 											  : data->channels;
-			for (unsigned int ch = 0; ch < ch_count; ++ch) {
-				const size_t byte_off = (areas[ch].first + offset * areas[ch].step) / 8;
-				uint8_t *src = (uint8_t *)areas[ch].addr + byte_off;
-				if (data->buffer32) {
-					int32_t *plane_dst = data->buffer32 + (size_t)ch * (size_t)data->period_size;
-					_alsa_s24_3le_to_s32(src, plane_dst, (size_t)frames);
-					out->data[ch] = (uint8_t *)plane_dst;
+			if (_alsa_mmap_areas_valid(areas, ch_count, physical_width)) {
+				if (_alsa_mmap_noninterleaved_is_packed(areas, ch_count, physical_width)) {
+					for (unsigned int ch = 0; ch < ch_count; ++ch) {
+						const size_t byte_off = (size_t)areas[ch].first / 8 +
+									(size_t)offset * ((size_t)areas[ch].step / 8);
+						uint8_t *src = (uint8_t *)areas[ch].addr + byte_off;
+						if (data->buffer32) {
+							int32_t *plane_dst =
+								data->buffer32 + (size_t)ch * (size_t)data->period_size;
+							_alsa_s24_3le_to_s32(src, plane_dst, (size_t)frames);
+							out->data[ch] = (uint8_t *)plane_dst;
+						} else {
+							out->data[ch] = src;
+						}
+					}
+					ready = true;
+				} else if (data->buffer32) {
+					for (unsigned int ch = 0; ch < ch_count; ++ch) {
+						const size_t first_bytes = (size_t)areas[ch].first / 8;
+						const size_t step_bytes = (size_t)areas[ch].step / 8;
+						const uint8_t *ch_base = (const uint8_t *)areas[ch].addr + first_bytes +
+									 (size_t)offset * step_bytes;
+						int32_t *plane_dst =
+							data->buffer32 + (size_t)ch * (size_t)data->period_size;
+						for (snd_pcm_uframes_t f = 0; f < frames; ++f) {
+							plane_dst[f] = _alsa_s24_3le_sample_to_s32(
+								ch_base + (size_t)f * step_bytes);
+						}
+						out->data[ch] = (uint8_t *)plane_dst;
+					}
+					ready = true;
 				} else {
-					out->data[ch] = src;
+					const size_t plane_bytes = (size_t)frames * sample_bytes;
+					const size_t needed = (size_t)ch_count * plane_bytes;
+					if (_alsa_ensure_mmap_scratch(data, needed)) {
+						for (unsigned int ch = 0; ch < ch_count; ++ch) {
+							const size_t first_bytes = (size_t)areas[ch].first / 8;
+							const size_t step_bytes = (size_t)areas[ch].step / 8;
+							const uint8_t *ch_base = (const uint8_t *)areas[ch].addr +
+										 first_bytes +
+										 (size_t)offset * step_bytes;
+							uint8_t *plane_dst =
+								data->mmap_scratch + (size_t)ch * plane_bytes;
+							if (step_bytes == sample_bytes) {
+								memcpy(plane_dst, ch_base, plane_bytes);
+							} else {
+								uint8_t *dst = plane_dst;
+								for (snd_pcm_uframes_t f = 0; f < frames; ++f) {
+									memcpy(dst, ch_base + (size_t)f * step_bytes,
+									       sample_bytes);
+									dst += sample_bytes;
+								}
+							}
+							out->data[ch] = plane_dst;
+						}
+						ready = true;
+					}
 				}
 			}
 		}
 
-		out->frames = (uint32_t)frames;
-		out->timestamp = os_gettime_ns() - util_mul_div64((uint64_t)frames, NSEC_PER_SEC, data->rate);
+		if (ready) {
+			/* Account for the full queued backlog before committing frames so
+			 * back-to-back drained periods receive spaced timestamps (#8113). */
+			const uint64_t queued_frames = (uint64_t)avail > (uint64_t)frames ? (uint64_t)avail
+											  : (uint64_t)frames;
+			out->frames = (uint32_t)frames;
+			out->timestamp = os_gettime_ns() - util_mul_div64(queued_frames, NSEC_PER_SEC, data->rate);
 
-		if (!data->first_ts)
-			data->first_ts = out->timestamp + STARTUP_TIMEOUT_NS;
+			if (!data->first_ts)
+				data->first_ts = out->timestamp + STARTUP_TIMEOUT_NS;
 
-		if (out->timestamp > data->first_ts)
-			obs_source_output_audio(data->source, out);
+			if (out->timestamp > data->first_ts)
+				obs_source_output_audio(data->source, out);
+		}
 	}
 
 	snd_pcm_sframes_t committed = snd_pcm_mmap_commit(data->handle, offset, frames);
@@ -833,7 +1006,7 @@ void *_alsa_reopen(void *attr)
 void _alsa_s24_3le_to_s32(const uint8_t *src, int32_t *dst, size_t samples)
 {
 	for (size_t i = 0; i < samples; i++, src += 3)
-		dst[i] = (int32_t)(((uint32_t)src[0] << 8) | ((uint32_t)src[1] << 16) | ((uint32_t)src[2] << 24));
+		dst[i] = _alsa_s24_3le_sample_to_s32(src);
 }
 
 enum audio_format _alsa_to_obs_audio_format(snd_pcm_format_t format, snd_pcm_access_t access)
