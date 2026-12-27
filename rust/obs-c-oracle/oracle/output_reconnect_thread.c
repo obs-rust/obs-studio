@@ -213,7 +213,9 @@ static int ora_pthread_detach(pthread_t thread)
 #define pthread_detach ora_pthread_detach
 
 /* The production adapter the Rust calls, under its real names. */
+#define obs_output_data_capture_ending data_capture_ending
 #include "libobs/obs-output-reconnect-thread-fields.c.h"
+#undef obs_output_data_capture_ending
 
 /* The original. */
 #define reconnect_wait_capture_end oracle_reconnect_wait_capture_end

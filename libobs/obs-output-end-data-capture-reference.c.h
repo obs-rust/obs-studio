@@ -1,9 +1,15 @@
 #include "libobs/build/libobs.pch.h"
 
-/* The C reference's join_end_data_capture_thread(), moved out of
- * obs-output.c.h. The hybrid's is Rust (#7903, rust/obs-output/src/ffi/
- * output_threads.rs), which also keeps the handles of threads that were
- * started at the same time. */
+/* The C reference's data_capture_ending() and join_end_data_capture_thread(),
+ * moved out of obs-output.c.h. The hybrid's are Rust (#7903, #7705,
+ * rust/obs-output/src/ffi/output_threads.rs), which also keeps the handles of
+ * threads that were started at the same time. */
+bool obs_output_data_capture_ending(const struct obs_output *output);
+bool obs_output_data_capture_ending(const struct obs_output *output)
+{
+	return os_atomic_load_bool(&output->end_data_capture_thread_active);
+}
+
 void obs_output_join_end_threads(struct obs_output *output);
 void obs_output_join_end_threads(struct obs_output *output)
 {

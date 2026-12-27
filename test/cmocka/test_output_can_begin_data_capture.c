@@ -4,10 +4,10 @@
  * swap.
  *
  * It pins what the public entry itself decides: the NULL diagnostic, that
- * the flags argument is ignored, that an active delay answers true and an
- * active output false without joining the end-capture thread, that
- * otherwise a running end-capture thread is joined before the check, and
- * which video, audio, encoders and service the output's own flags need.
+ * the flags argument is ignored, and which video, audio, encoders and service
+ * the output's own flags need. The active delay, the active output and the join
+ * of the end-capture thread are in the Rust tests (#7705,
+ * ci/retired-c-tests/7705.json).
  *
  * The check only asks whether each pointer is set, so the cases plant
  * stand-in pointers in the output and put the originals back before the
@@ -183,25 +183,6 @@ static bool can_begin(obs_output_t *output)
 	return result;
 }
 
-/* A stand-in end-capture thread that finishes only after a delay, so a
- * caller that returns after it set `done` must have joined it. */
-static volatile bool end_thread_done;
-
-static void *slow_end_thread(void *data)
-{
-	(void)data;
-	os_sleep_ms(100);
-	os_atomic_set_bool(&end_thread_done, true);
-	return NULL;
-}
-
-static void start_end_thread(obs_output_t *output)
-{
-	os_atomic_set_bool(&end_thread_done, false);
-	assert_int_equal(pthread_create(&output->end_data_capture_thread, NULL, slow_end_thread, NULL), 0);
-	os_atomic_set_bool(&output->end_data_capture_thread_joinable, true);
-}
-
 static void null_output_diagnostic(void **state)
 {
 	(void)state;
@@ -305,63 +286,6 @@ static void raw_needs_video_and_audio(void **state)
 	assert_true(can_begin(output));
 }
 
-/* An active delay answers true whatever the output has or is, and joins
- * nothing. */
-static void active_delay_is_ready_without_join(void **state)
-{
-	if (!obs_up)
-		skip();
-	obs_output_t *output = *state;
-	os_atomic_set_bool(&output->delay_active, true);
-	assert_true(can_begin(output));
-
-	os_atomic_set_bool(&output->active, true);
-	start_end_thread(output);
-	assert_true(can_begin(output));
-	assert_true(os_atomic_load_bool(&output->end_data_capture_thread_joinable));
-}
-
-/* An active output answers false even when it has everything, and joins
- * nothing. */
-static void active_output_refuses_without_join(void **state)
-{
-	if (!obs_up)
-		skip();
-	obs_output_t *output = *state;
-	output->video_encoders[0] = FAKE_VIDEO_ENCODER;
-	output->audio_encoders[0] = FAKE_AUDIO_ENCODER;
-	assert_true(can_begin(output));
-
-	os_atomic_set_bool(&output->active, true);
-	start_end_thread(output);
-	assert_false(can_begin(output));
-	assert_true(os_atomic_load_bool(&output->end_data_capture_thread_joinable));
-}
-
-/* Otherwise an end-capture thread still running is joined first, whether
- * the answer is then true or false. */
-static void joins_end_thread_before_check(void **state)
-{
-	if (!obs_up)
-		skip();
-	obs_output_t *output = *state;
-
-	start_end_thread(output);
-	assert_false(obs_output_can_begin_data_capture(output, 0));
-	assert_true(os_atomic_load_bool(&end_thread_done));
-	assert_false(os_atomic_load_bool(&output->end_data_capture_thread_joinable));
-
-	output->video_encoders[0] = FAKE_VIDEO_ENCODER;
-	output->audio_encoders[0] = FAKE_AUDIO_ENCODER;
-	start_end_thread(output);
-	assert_true(obs_output_can_begin_data_capture(output, 0));
-	assert_true(os_atomic_load_bool(&end_thread_done));
-	assert_false(os_atomic_load_bool(&output->end_data_capture_thread_joinable));
-
-	/* Nothing left to join: it answers again without one. */
-	assert_true(obs_output_can_begin_data_capture(output, 0));
-}
-
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -369,9 +293,6 @@ int main(void)
 		cmocka_unit_test_setup_teardown(encoded_needs_both_encoders, setup, teardown),
 		cmocka_unit_test_setup_teardown(flags_choose_what_is_needed, setup, teardown),
 		cmocka_unit_test_setup_teardown(raw_needs_video_and_audio, setup, teardown),
-		cmocka_unit_test_setup_teardown(active_delay_is_ready_without_join, setup, teardown),
-		cmocka_unit_test_setup_teardown(active_output_refuses_without_join, setup, teardown),
-		cmocka_unit_test_setup_teardown(joins_end_thread_before_check, setup, teardown),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }

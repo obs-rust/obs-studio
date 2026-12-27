@@ -1,10 +1,9 @@
 //! Tier 3 (#6862): the verbatim C `end_data_capture_thread()`,
 //! `shutdown_unstarted_encoders()` and `shutdown_unstarted_encoders_thread()`
-//! against the Rust exports `obs_output_end_data_capture_thread()`,
-//! `obs_output_shutdown_unstarted_encoders()` and
-//! `obs_output_shutdown_unstarted_encoders_thread()`, over the same
-//! real-layout output with scripted flags, delay and encoder slots. The
-//! exports run the production adapter; recording stand-ins for the encoder
+//! against the Rust `work_with()`, over the same real-layout output with
+//! scripted flags, delay and encoder slots. It runs the production adapter; the
+//! last step, which is the thread owner's in libobs (#7705), is the oracle's
+//! store of the C's flag. Recording stand-ins for the encoder
 //! and raw stops, the service, the delay cleanup, the two atomics, the
 //! "deactivate" signal, the stopping event and the slot shutdowns log each
 //! step with its arguments (which callback, which slot, whether the rest are
@@ -18,10 +17,7 @@
 //! "stop" that a stop waits for, before the stopping event. The outputs here
 //! have none, and end as in the C.
 use core::ffi::c_void;
-use obs_output::ffi::output_end_data_capture_threads::{
-    obs_output_end_data_capture_thread, obs_output_shutdown_unstarted_encoders,
-    obs_output_shutdown_unstarted_encoders_thread,
-};
+use obs_output::ffi::output_end_data_capture_threads::{Work, work_with};
 use proptest::prelude::*;
 
 type ThreadFn = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
@@ -112,6 +108,7 @@ unsafe extern "C" {
         input: *const Input,
         run: *mut Run,
     );
+    fn oracle_output_end_data_capture_threads_finished(output: *mut c_void);
     fn oracle_output_end_data_capture_threads_mutants() -> u32;
     fn oracle_output_end_data_capture_threads_mutant_run(
         index: u32,
@@ -120,10 +117,36 @@ unsafe extern "C" {
     );
 }
 
+unsafe extern "C" fn end_thread(output: *mut c_void) -> *mut c_void {
+    // SAFETY: the oracle's output.
+    unsafe {
+        work_with(output, Work::End, || {
+            oracle_output_end_data_capture_threads_finished(output);
+        });
+    }
+    core::ptr::null_mut()
+}
+
+/// The thread without its last step.
+unsafe extern "C" fn shutdown(output: *mut c_void) {
+    // SAFETY: as in `end_thread`.
+    unsafe { work_with(output, Work::Shutdown, || ()) };
+}
+
+unsafe extern "C" fn shutdown_thread(output: *mut c_void) -> *mut c_void {
+    // SAFETY: as in `end_thread`.
+    unsafe {
+        work_with(output, Work::Shutdown, || {
+            oracle_output_end_data_capture_threads_finished(output);
+        });
+    }
+    core::ptr::null_mut()
+}
+
 static RUST: Fns = Fns {
-    end_thread: obs_output_end_data_capture_thread,
-    shutdown: obs_output_shutdown_unstarted_encoders,
-    shutdown_thread: obs_output_shutdown_unstarted_encoders_thread,
+    end_thread,
+    shutdown,
+    shutdown_thread,
 };
 
 fn input(flags: u32, mode: u32, active_delay_ns: u64, video_mask: u32, audio_mask: u32) -> Input {
