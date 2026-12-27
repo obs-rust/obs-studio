@@ -3963,7 +3963,9 @@ void OBSBasicSettings::SaveOutputSettings()
 	SaveComboData(ui->simpleOutRecFormat, "SimpleOutput", "RecFormat2");
 	SaveCheckBox(ui->simpleOutAdvanced, "SimpleOutput", "UseAdvanced");
 	SaveCheckBox(ui->simpleStreamLowLatency, "SimpleOutput", "StreamLowLatency");
-	SaveComboData(ui->simpleOutPreset, "SimpleOutput", presetType);
+	if (encoder != "vaapi") {
+		SaveComboData(ui->simpleOutPreset, "SimpleOutput", presetType);
+	}
 	SaveEdit(ui->simpleOutCustom, "SimpleOutput", "x264Settings");
 	SaveComboData(ui->simpleOutRecQuality, "SimpleOutput", "RecQuality");
 	SaveComboData(ui->simpleOutRecEncoder, "SimpleOutput", "RecEncoder");
@@ -5581,6 +5583,19 @@ void OBSBasicSettings::SimpleStreamingEncoderChanged()
 	ui->simpleOutPresetLabel->setVisible(true);
 	ui->simpleOutPreset->setVisible(true);
 	ui->simpleOutPreset->clear();
+
+	// VAAPI has no x264-style preset or custom x264 options.
+	if (encoder == "vaapi") {
+		ui->simpleOutAdvanced->setVisible(false);
+		ui->simpleOutPreset->setVisible(false);
+		ui->simpleOutPresetLabel->setVisible(false);
+		ui->simpleOutCustom->setVisible(false);
+		ui->simpleOutCustomLabel->setVisible(false);
+		return;
+	}
+
+	ui->simpleOutCustom->setVisible(ui->simpleOutAdvanced->isChecked());
+	ui->simpleOutCustomLabel->setVisible(ui->simpleOutAdvanced->isChecked());
 
 	if (encoder == SIMPLE_ENCODER_QSV || encoder == SIMPLE_ENCODER_QSV_AV1) {
 		ui->simpleOutPreset->addItem("speed", "speed");

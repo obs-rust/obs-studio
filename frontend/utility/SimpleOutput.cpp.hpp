@@ -360,16 +360,18 @@ void SimpleOutput::Update()
 	preset = config_get_string(main->Config(), "SimpleOutput", presetType);
 
 	/* Only use preset2 for legacy/FFmpeg NVENC Encoder. */
-	if (strncmp(encoder_id, "ffmpeg_", 7) == 0 && strcmp(presetType, "NVENCPreset2") == 0) {
-		obs_data_set_string(videoSettings, "preset2", preset);
-	} else {
-		obs_data_set_string(videoSettings, "preset", preset);
+	if (strcmp(encoder_id, "ffmpeg_vaapi_tex") != 0) {
+		if (strncmp(encoder_id, "ffmpeg_", 7) == 0 && strcmp(presetType, "NVENCPreset2") == 0) {
+			obs_data_set_string(videoSettings, "preset2", preset);
+		} else {
+			obs_data_set_string(videoSettings, "preset", preset);
+		}
 	}
 
 	obs_data_set_string(videoSettings, "rate_control", "CBR");
 	obs_data_set_int(videoSettings, "bitrate", videoBitrate);
 
-	if (advanced) {
+	if (advanced && strcmp(encoder_id, "ffmpeg_vaapi_tex") != 0) {
 		obs_data_set_string(videoSettings, "x264opts", custom);
 	}
 

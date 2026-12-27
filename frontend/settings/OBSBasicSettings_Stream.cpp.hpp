@@ -1869,6 +1869,9 @@ void OBSBasicSettings::ResetEncoders(bool streamOnly)
 	if (service_supports_encoder(vcodecs, "av1_texture_amf")) {
 		ui->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.AMD.AV1"), QString(SIMPLE_ENCODER_AMD_AV1));
 	}
+	if (service_supports_encoder(vcodecs, "ffmpeg_vaapi_tex")) {
+		ui->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.VAAPI.H264"), QString("vaapi"));
+	}
 	if (PlatformSupportsSimpleAppleEncoders()) {
 		if (service_supports_encoder(vcodecs, "com.apple.videotoolbox.videoencoder.ave.avc")) {
 			ui->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.Apple.H264"),
