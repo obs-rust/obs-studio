@@ -2092,6 +2092,13 @@ area.
   does not follow the default device. *Windows*, pending merge. Issue
   [#8014](https://github.com/obs-rust/obs-studio/issues/8014), PR
   [#8098](https://github.com/obs-rust/obs-studio/pull/8098).
+- A source already set to monitor a playback device no longer stays silent
+  until monitoring is switched off and on again when that device cannot be
+  opened as monitoring starts (for example starting OBS before a USB headset
+  is plugged in): the monitor stays on the source and tries the device again
+  after one second, waiting longer after each further failure, and plays once
+  the device is back or another device is chosen. *Windows*, pending merge.
+  Issue [#8012](https://github.com/obs-rust/obs-studio/issues/8012).
 
 ### Encoding, streaming and recording
 
