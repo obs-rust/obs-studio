@@ -105,6 +105,10 @@ It defines the four required test tiers (Rust unit tests, unchanged C tests
 against the Rust implementation, differential tests against the original C,
 and black-box protocol tests) and the per-unit workflow.
 
+For an ownership port, read the field classes for that struct in
+[docs/rust-port/ownership-field-classes.md](docs/rust-port/ownership-field-classes.md)
+before classifying its fields.
+
 Before writing a test, touching CI or the sanitizers, or chasing a failure
 that only shows on one host, read
 [docs/knowledge/index.md](docs/knowledge/index.md): what earlier workers
