@@ -8,6 +8,8 @@ unsafe extern "C" {
     fn obs_source_is_group(source: *mut c_void) -> bool;
     fn obs_canvas_move_remove(source: *mut c_void);
     fn obs_canvas_move_insert(canvas: *mut c_void, source: *mut c_void);
+    fn obs_canvas_move_get_ref(source: *mut c_void) -> *mut c_void;
+    fn obs_canvas_move_release(source: *mut c_void);
     fn obs_scene_enum_items(
         scene: *mut c_void,
         callback: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> bool,
@@ -36,12 +38,21 @@ impl Host for LibobsHost {
         // SAFETY: the scene/item retains its source; the predicate accepts null.
         unsafe { obs_source_is_group(source) }
     }
+    fn get_ref(&mut self, source: Self::Handle) -> Option<Self::Handle> {
+        // SAFETY: the current enumeration item retains its source.
+        let source = unsafe { obs_canvas_move_get_ref(source) };
+        (!source.is_null()).then_some(source)
+    }
+    fn release(&mut self, source: Self::Handle) {
+        // SAFETY: releases the reference `get_ref` took for the move.
+        unsafe { obs_canvas_move_release(source) }
+    }
     fn remove_source(&mut self, source: Self::Handle) {
-        // SAFETY: the caller or current enumeration item retains this source.
+        // SAFETY: the caller or the reference `get_ref` took retains this source.
         unsafe { obs_canvas_move_remove(source) }
     }
     fn insert_source(&mut self, canvas: Self::Handle, source: Self::Handle) {
-        // SAFETY: both objects are retained by the caller/current item.
+        // SAFETY: both objects are retained by the caller or `get_ref`'s reference.
         unsafe { obs_canvas_move_insert(canvas, source) }
     }
     fn enumerate_items<F: FnMut(&mut Self, Self::Handle)>(

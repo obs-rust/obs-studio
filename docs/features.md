@@ -4311,6 +4311,12 @@ area.
   reading or writing a freed hotkey: the name and description setters hold
   the hotkey lock. *All*, pending merge. Issue
   [#7945](https://github.com/obs-rust/obs-studio/issues/7945).
+- A plugin that moves a scene with groups to another canvas
+  (`obs_canvas_move_scene()`) no longer risks a deadlock with the renderer or
+  with a move the other way: the groups move after the scene is unlocked, so
+  the scene's lock is never held while the old canvas's other scenes are
+  locked. *All*, pending merge. Issue
+  [#8021](https://github.com/obs-rust/obs-studio/issues/8021).
 
 ### Security hardening
 

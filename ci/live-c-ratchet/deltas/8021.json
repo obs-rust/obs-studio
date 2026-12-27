@@ -1,0 +1,11 @@
+{
+  "reason": "two one-line C adapters (obs_source_get_ref/release) so the Tier 3 oracle can trace the reference each group keeps while it moves after the scene is unlocked",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 10
+      }
+    }
+  }
+}

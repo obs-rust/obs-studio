@@ -10,6 +10,13 @@ struct Model {
     group_items: Vec<usize>,
     events: Vec<Event>,
     scene_refs: [bool; 2],
+    /// Set while `enumerate_items` runs: the moved scene is locked.
+    locked: bool,
+    /// Membership changes made while the scene was locked (#8021).
+    changed_while_locked: usize,
+    refs: [usize; 5],
+    /// Sources whose reference cannot be taken (being destroyed).
+    dying: Vec<usize>,
 }
 
 impl Model {
@@ -20,6 +27,10 @@ impl Model {
             group_items: vec![],
             events: vec![],
             scene_refs,
+            locked: false,
+            changed_while_locked: 0,
+            refs: [0; 5],
+            dying: vec![],
         }
     }
     fn find(&self, canvas: usize, source: usize) -> Option<usize> {
@@ -38,7 +49,22 @@ impl Host for Model {
     fn is_group(&self, source: usize) -> bool {
         source >= 3
     }
+    fn get_ref(&mut self, source: usize) -> Option<usize> {
+        if self.dying.contains(&source) {
+            return None;
+        }
+        self.refs[source] += 1;
+        Some(source)
+    }
+    fn release(&mut self, source: usize) {
+        assert!(
+            self.refs[source] > 0,
+            "released a reference it did not take"
+        );
+        self.refs[source] -= 1;
+    }
     fn remove_source(&mut self, source: usize) {
+        self.changed_while_locked += usize::from(self.locked);
         if let Some(owner) = self.owners[source].take() {
             self.events.push(Event(source, owner, false));
             // Existing remove_source detaches shared group items from scenes
@@ -51,17 +77,20 @@ impl Host for Model {
         }
     }
     fn insert_source(&mut self, canvas: usize, source: usize) {
+        self.changed_while_locked += usize::from(self.locked);
         self.owners[source] = Some(canvas);
         self.events.push(Event(source, canvas, true));
     }
     fn enumerate_items<F: FnMut(&mut Self, usize)>(&mut self, scene: usize, mut visit: F) {
         // The existing enumerator retains each item, so removing its source
         // during the callback must not invalidate this visit.
+        self.locked = true;
         for item in self.items[scene].clone() {
             if self.items[scene].contains(&item) {
                 visit(self, item);
             }
         }
+        self.locked = false;
     }
 }
 
@@ -118,4 +147,40 @@ fn group_migration_order() {
 #[test]
 fn same_canvas_migration() {
     migrate_groups(true);
+}
+
+#[test]
+fn groups_move_after_the_scene_is_unlocked() {
+    // #8021: leaving a canvas locks that canvas's scenes, so no group may
+    // leave while the moved scene is locked by its enumeration.
+    for same_canvas in [false, true] {
+        let mut host = Model::new([false; 2]);
+        host.items = [vec![4, 2, 3], vec![3, 4]];
+        move_scene(&mut host, 0, usize::from(!same_canvas));
+        assert_eq!(host.changed_while_locked, 0);
+        assert_eq!(host.events.len(), 6);
+        assert_eq!(
+            host.refs, [0; 5],
+            "every reference taken for the move is released"
+        );
+    }
+}
+
+#[test]
+fn a_group_being_destroyed_is_not_moved() {
+    let mut host = Model::new([false; 2]);
+    host.items = [vec![4, 2, 3], vec![]];
+    host.dying = vec![4];
+    move_scene(&mut host, 0, 1);
+    assert_eq!(
+        host.events,
+        [
+            Event(0, 0, false),
+            Event(0, 1, true),
+            Event(3, 0, false),
+            Event(3, 1, true)
+        ]
+    );
+    assert_eq!(host.owners[4], Some(0));
+    assert_eq!(host.refs, [0; 5]);
 }
