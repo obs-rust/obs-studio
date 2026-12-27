@@ -1,8 +1,12 @@
 //! Tier 1 tests for `obs_audio_monitoring::monitoring_mix`.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+
 use obs_audio_monitoring::monitoring_mix::{
-    ClockSourceMode, HardwareClockCoordinator, MonitoringMixEngine, SourceAudioTiming,
-    is_valid_mix_period,
+    ClockSourceMode, HardwareClockCoordinator, MonitoringMixEngine, MonitoringMixSource,
+    SourceAudioTiming, is_valid_mix_period,
 };
 
 #[test]
@@ -121,4 +125,189 @@ fn monitoring_mix_mirrored_ring_ffi_round_trip() {
 
         obs_monitoring_mix_ring_destroy(ring);
     }
+}
+
+#[test]
+fn monitoring_mix_unequal_plane_lengths_preserve_lr_lockstep() {
+    let source = MonitoringMixSource::new(48_000, 2, false).expect("valid source");
+
+    // Packet 1 has 8 frames on L and only 4 frames on R. Both channel rings
+    // must advance by the same count (min across all channels) so L/R never
+    // become permanently offset in sample time (#8115).
+    let pkt1_l = [0.25f32; 8];
+    let pkt1_r = [-0.25f32; 4];
+    source.push_audio(&[&pkt1_l, &pkt1_r], SourceAudioTiming::default());
+
+    let pkt2_l = [0.5f32, 0.6, 0.7, 0.8];
+    let pkt2_r = [-0.5f32, -0.6, -0.7, -0.8];
+    source.push_audio(&[&pkt2_l, &pkt2_r], SourceAudioTiming::default());
+
+    let mut out_l = [0.0f32; 4];
+    let mut out_r = [0.0f32; 4];
+    let n1 = source.mix_into(4, 1.0, &mut [&mut out_l[..], &mut out_r[..]]);
+    assert_eq!(n1, 4);
+    for i in 0..4 {
+        assert!((out_l[i] - 0.25).abs() < 1e-6);
+        assert!((out_r[i] + 0.25).abs() < 1e-6);
+    }
+
+    out_l.fill(0.0);
+    out_r.fill(0.0);
+    let n2 = source.mix_into(4, 1.0, &mut [&mut out_l[..], &mut out_r[..]]);
+    assert_eq!(n2, 4);
+    for i in 0..4 {
+        assert!(
+            (out_l[i] - pkt2_l[i]).abs() < 1e-6,
+            "L/R channel desync at frame {i}: out_l={}, out_r={}",
+            out_l[i],
+            out_r[i]
+        );
+        assert!(
+            (out_r[i] - pkt2_r[i]).abs() < 1e-6,
+            "L/R channel desync at frame {i}: out_l={}, out_r={}",
+            out_l[i],
+            out_r[i]
+        );
+    }
+
+    // Both channel rings must now be drained with no orphaned frames on L.
+    out_l.fill(0.0);
+    out_r.fill(0.0);
+    assert_eq!(
+        source.mix_into(4, 1.0, &mut [&mut out_l[..], &mut out_r[..]]),
+        0
+    );
+}
+
+#[test]
+fn monitoring_mix_short_output_plane_preserves_lr_lockstep() {
+    let source = MonitoringMixSource::new(48_000, 2, false).expect("valid source");
+
+    let in_l = [0.1f32, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8];
+    let in_r = [-0.1f32, -0.2, -0.3, -0.4, -0.5, -0.6, -0.7, -0.8];
+    source.push_audio(&[&in_l, &in_r], SourceAudioTiming::default());
+
+    let mut out_l = [0.0f32; 8];
+    let mut out_r = [0.0f32; 4];
+    let n1 = source.mix_into(8, 1.0, &mut [&mut out_l[..], &mut out_r[..]]);
+    assert_eq!(n1, 4);
+    for i in 0..4 {
+        assert!((out_l[i] - in_l[i]).abs() < 1e-6);
+        assert!((out_r[i] - in_r[i]).abs() < 1e-6);
+    }
+
+    out_l.fill(0.0);
+    out_r.fill(0.0);
+    let n2 = source.mix_into(4, 1.0, &mut [&mut out_l[..4], &mut out_r[..]]);
+    assert_eq!(n2, 4);
+    for i in 0..4 {
+        assert!((out_l[i] - in_l[4 + i]).abs() < 1e-6);
+        assert!((out_r[i] - in_r[4 + i]).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn monitoring_mix_concurrent_backpressure_preserves_lr_lockstep() {
+    let source = Arc::new(MonitoringMixSource::new(48_000, 2, false).expect("valid source"));
+    let done = Arc::new(AtomicBool::new(false));
+
+    let producer_source = Arc::clone(&source);
+    let producer_done = Arc::clone(&done);
+    let producer = thread::spawn(move || {
+        let mut l = [0.0f32; 256];
+        let mut r = [0.0f32; 256];
+        for block in 0..256u32 {
+            for i in 0..256usize {
+                let sample = (((block as usize * 256 + i) % 997) as f32 + 1.0) * 0.0009;
+                l[i] = sample;
+                r[i] = -sample;
+            }
+            producer_source.push_audio(&[&l[..], &r[..]], SourceAudioTiming::default());
+        }
+        producer_done.store(true, Ordering::Release);
+    });
+
+    let mut out_l = [0.0f32; 256];
+    let mut out_r = [0.0f32; 256];
+    let quanta = [32usize, 64, 128, 256];
+    let mut quantum_idx = 0usize;
+    let mut total_mixed = 0usize;
+
+    loop {
+        let q = quanta[quantum_idx % quanta.len()];
+        quantum_idx += 1;
+        out_l[..q].fill(0.0);
+        out_r[..q].fill(0.0);
+        let n = source.mix_into(q, 1.0, &mut [&mut out_l[..q], &mut out_r[..q]]);
+        for i in 0..n {
+            assert!(
+                (out_l[i] + out_r[i]).abs() < 1e-6,
+                "concurrent L/R desync at frame {}: L={}, R={}",
+                total_mixed + i,
+                out_l[i],
+                out_r[i]
+            );
+        }
+        total_mixed += n;
+        if n == 0 {
+            if done.load(Ordering::Acquire) {
+                break;
+            }
+            thread::yield_now();
+        }
+    }
+
+    producer.join().expect("producer thread panicked");
+    assert!(total_mixed > 0);
+}
+
+#[test]
+fn monitoring_mix_video_delay_backpressure_preserves_lr_lockstep() {
+    let source = MonitoringMixSource::new(48_000, 2, true).expect("valid source");
+
+    // Push past the 16384-frame ring capacity through the video-delay flat
+    // packet path so `write_flat_packet_to_fifos` hits backpressure.
+    let mut l = [0.0f32; 256];
+    let mut r = [0.0f32; 256];
+    for block in 0..80u64 {
+        for i in 0..256usize {
+            let sample = (((block as usize * 256 + i) % 509) as f32 + 1.0) * 0.0015;
+            l[i] = sample;
+            r[i] = -sample;
+        }
+        let ts = 1_000_000_000u64 + block * 5_333_333;
+        source.push_audio(
+            &[&l[..], &r[..]],
+            SourceAudioTiming {
+                timestamp: ts,
+                now_ns: ts,
+                last_frame_ts: ts,
+                sync_offset: 0,
+                decouple_audio: false,
+            },
+        );
+    }
+
+    let mut out_l = [0.0f32; 256];
+    let mut out_r = [0.0f32; 256];
+    let mut total_mixed = 0usize;
+    loop {
+        out_l.fill(0.0);
+        out_r.fill(0.0);
+        let n = source.mix_into(256, 1.0, &mut [&mut out_l[..], &mut out_r[..]]);
+        if n == 0 {
+            break;
+        }
+        for i in 0..n {
+            assert!(
+                (out_l[i] + out_r[i]).abs() < 1e-6,
+                "video-delay L/R desync at frame {}: L={}, R={}",
+                total_mixed + i,
+                out_l[i],
+                out_r[i]
+            );
+        }
+        total_mixed += n;
+    }
+    assert!(total_mixed > 0);
 }
