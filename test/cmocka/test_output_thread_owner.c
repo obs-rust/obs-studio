@@ -38,7 +38,9 @@
  *   it has answered: the stop sends no second "stop" (#7927);
  * - a stop that comes after the connection dropped and before the output is
  *   marked as reconnecting, or whose plugin answers with a dropped connection
- *   (#7880). The output reconnected and started again after the stop.
+ *   (#7880). The output reconnected and started again after the stop;
+ * - an obs_shutdown() from the plugin's stop or from a "stop" handler inside
+ *   it (#7878). It waited for the stop it ran in, forever.
  *
  * libobs is a shared library here, so this executable can define
  * pthread_create, pthread_detach and pthread_join itself, which the dynamic
@@ -242,7 +244,16 @@ static struct {
 	volatile long destroys;
 	volatile bool destroyed_inside;
 	volatile bool start_after_destroy;
+	/* obs_shutdown() is called from inside the stop: the plugin's or a
+	 * "stop" handler's (#7878) */
+	enum shutdown_in { SHUTDOWN_NOWHERE, SHUTDOWN_IN_STOP, SHUTDOWN_IN_HANDLER } shutdown_in;
+	volatile bool shutdown_returned;
 } rec;
+
+/* obs_shutdown() came back from inside a stop. */
+static os_event_t *shutdown_back;
+/* libobs logged that it refused that shutdown. */
+static volatile bool shutdown_refusal_logged;
 
 static bool obs_up;
 static obs_service_t *service;
@@ -370,9 +381,18 @@ static bool owner_start(void *data)
 	return started;
 }
 
+static void shutdown_inside(void)
+{
+	obs_shutdown();
+	os_atomic_set_bool(&rec.shutdown_returned, true);
+	os_event_signal(shutdown_back);
+}
+
 static void owner_stop(void *data, uint64_t ts)
 {
 	UNUSED_PARAMETER(ts);
+	if (rec.shutdown_in == SHUTDOWN_IN_STOP)
+		shutdown_inside();
 	if (rec.dropping_stop)
 		obs_output_signal_stop(data, OBS_OUTPUT_DISCONNECTED);
 	else if (!rec.silent_stop)
@@ -462,6 +482,8 @@ static void log_handler(int lvl, const char *msg, va_list args, void *p)
 	UNUSED_PARAMETER(p);
 	if (lvl > LOG_ERROR)
 		return;
+	if (strstr(msg, "obs_shutdown"))
+		os_atomic_set_bool(&shutdown_refusal_logged, true);
 	vfprintf(stderr, msg, args);
 	fprintf(stderr, "\n");
 }
@@ -474,7 +496,8 @@ static int group_setup(void **state)
 	    os_event_init(&attempted, OS_EVENT_TYPE_MANUAL) != 0 ||
 	    os_event_init(&announced, OS_EVENT_TYPE_MANUAL) != 0 || os_event_init(&held, OS_EVENT_TYPE_MANUAL) != 0 ||
 	    os_event_init(&let_run, OS_EVENT_TYPE_MANUAL) != 0 || os_event_init(&stopped, OS_EVENT_TYPE_MANUAL) != 0 ||
-	    os_event_init(&other_ended, OS_EVENT_TYPE_MANUAL) != 0)
+	    os_event_init(&other_ended, OS_EVENT_TYPE_MANUAL) != 0 ||
+	    os_event_init(&shutdown_back, OS_EVENT_TYPE_MANUAL) != 0)
 		return -1;
 	if (!obs_startup("en-US", NULL, NULL)) {
 		fprintf(stderr, "obs_startup failed (no display?): cases skip\n");
@@ -539,6 +562,7 @@ static int group_teardown(void **state)
 	os_event_destroy(let_run);
 	os_event_destroy(stopped);
 	os_event_destroy(other_ended);
+	os_event_destroy(shutdown_back);
 	return 0;
 }
 
@@ -553,6 +577,8 @@ static int setup(void **state)
 	os_event_reset(announced);
 	os_event_reset(let_run);
 	os_event_reset(stopped);
+	os_event_reset(shutdown_back);
+	os_atomic_set_bool(&shutdown_refusal_logged, false);
 	alarm(WATCHDOG_SEC);
 	return 0;
 }
@@ -1370,6 +1396,72 @@ static void *let_go_later(void *param)
 	return NULL;
 }
 
+static void shutdown_in_handler(void *param, calldata_t *cd)
+{
+	UNUSED_PARAMETER(param);
+	UNUSED_PARAMETER(cd);
+	if (rec.shutdown_in == SHUTDOWN_IN_HANDLER)
+		shutdown_inside();
+}
+
+static void *stop_output(void *param)
+{
+	obs_output_stop(param);
+	return NULL;
+}
+
+/* obs_shutdown() from inside a stop of an output (#7878) would wait for that
+ * stop to end, which it never does, and would then free the core under the
+ * stop. libobs refuses it with an error, and the core stays as it was: the
+ * output starts and stops again, and the last case shuts down normally. */
+static void a_shutdown_inside_a_stop_is_refused(enum shutdown_in where)
+{
+	obs_output_t *out = create(ATTEMPT_CONNECTS, 0);
+	signal_handler_connect(obs_output_get_signal_handler(out), "stop", shutdown_in_handler, NULL);
+	assert_true(obs_output_start(out));
+	rec.shutdown_in = where;
+
+	pthread_t thread;
+	assert_int_equal(pthread_create(&thread, NULL, stop_output, out), 0);
+	if (os_event_timedwait(shutdown_back, WAIT_MS) != 0) {
+		/* The stop waits for itself: nothing after this can run. */
+		fprintf(stderr, "obs_shutdown() inside the stop did not return\n");
+		_exit(1);
+	}
+	assert_int_equal(pthread_join(thread, NULL), 0);
+	rec.shutdown_in = SHUTDOWN_NOWHERE;
+	assert_true(os_atomic_load_bool(&rec.shutdown_returned));
+	assert_true(os_atomic_load_bool(&shutdown_refusal_logged));
+	assert_true(obs_initialized());
+	wait_inactive(out);
+
+	/* a first start again, not a reconnect */
+	os_atomic_set_long(&rec.starts, 0);
+	assert_true(obs_output_start(out));
+	assert_true(obs_output_active(out));
+	obs_output_stop(out);
+	wait_inactive(out);
+	obs_output_release(out);
+	assert_int_equal(os_event_timedwait(destroyed, WAIT_MS), 0);
+	assert_int_equal(rec.destroys, 1);
+}
+
+static void a_shutdown_in_the_plugin_s_stop_is_refused(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	a_shutdown_inside_a_stop_is_refused(SHUTDOWN_IN_STOP);
+}
+
+static void a_shutdown_in_a_stop_handler_is_refused(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up || c_reference())
+		skip();
+	a_shutdown_inside_a_stop_is_refused(SHUTDOWN_IN_HANDLER);
+}
+
 /* The last case: it shuts libobs down. */
 static void a_shutdown_waits_for_an_output_that_was_left_to_a_call(void **state)
 {
@@ -1427,6 +1519,8 @@ int main(void)
 		cmocka_unit_test_setup_teardown(a_stop_before_the_reconnect_is_not_undone, setup, teardown),
 		cmocka_unit_test_setup_teardown(a_silent_stop_before_the_reconnect_is_not_undone, setup, teardown),
 		cmocka_unit_test_setup_teardown(a_stop_answered_with_a_dropped_connection_stops, setup, teardown),
+		cmocka_unit_test_setup_teardown(a_shutdown_in_the_plugin_s_stop_is_refused, setup, teardown),
+		cmocka_unit_test_setup_teardown(a_shutdown_in_a_stop_handler_is_refused, setup, teardown),
 		cmocka_unit_test_setup_teardown(a_shutdown_waits_for_an_output_that_was_left_to_a_call, setup,
 						teardown),
 	};
