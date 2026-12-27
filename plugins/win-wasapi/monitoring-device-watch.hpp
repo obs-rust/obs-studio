@@ -47,6 +47,15 @@ public:
 		return false;
 	}
 
+	/* The plugin loads again: watch activations again, and leave any check
+	 * queued before unload with nothing to match. */
+	void Start()
+	{
+		std::lock_guard<std::mutex> l(mutex);
+		stopped = false;
+		active.clear();
+	}
+
 	/* The plugin unloads: a check that is still queued does nothing. */
 	void Stop()
 	{

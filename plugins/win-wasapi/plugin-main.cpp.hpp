@@ -87,6 +87,7 @@ bool obs_module_load(void)
 		RegisterWASAPIProcessOutput();
 	}
 
+	monitoring_device_watch.Start();
 	notify = new WASAPINotify(device_active_callback);
 	notify->AddDefaultDeviceChangedCallback(obs_current_module(), default_device_changed_callback);
 
