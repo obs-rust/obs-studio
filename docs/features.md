@@ -2603,6 +2603,11 @@ area.
   reference to an active output, such as the replay buffer: outputs still
   running at exit stop while video and audio still run. *All*, pending
   merge. Issue [#7577](https://github.com/obs-rust/obs-studio/issues/7577).
+- A plugin or host that calls `obs_shutdown()` from inside an output's stop
+  (the output plugin's `stop`, or a "stop" signal handler) now gets an error
+  in the log, and OBS keeps running. Before, the shutdown waited for that
+  stop forever. *All*, pending merge. Issue
+  [#7878](https://github.com/obs-rust/obs-studio/issues/7878).
 - A Hybrid MP4 or MOV recording could lose its last video frame or last
   audio packet, for example when it was stopped right after a keyframe. *All*,
   pending merge. Issue [#7883](https://github.com/obs-rust/obs-studio/issues/7883).

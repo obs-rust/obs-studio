@@ -522,6 +522,10 @@ void obs_output_destroy_entry_wait_stopping(obs_output_t *output);
 void obs_output_destroy_entry_join_end_data_capture(obs_output_t *output);
 /* Until no destroy waits for a caller to leave its output (#7919). */
 void obs_output_wait_left_to_users(void);
+/* True, with an error logged, when the calling thread is inside an output:
+ * its start, stop or a handler of its signals, or its end or reconnect thread
+ * (#7878). */
+bool obs_output_refuse_shutdown_inside(void);
 
 /* An output still alive here was kept past its owner's release (a script
  * that never released obs_frontend_get_replay_buffer_output(), #7577).
@@ -585,6 +589,13 @@ void obs_shutdown(void)
 	 * shut down itself, while the caller's error path shuts down too
 	 * (#1032). */
 	if (!obs)
+		return;
+
+	/* From inside an output, for example its plugin's stop or a "stop"
+	 * handler, the shutdown would wait for the stop it runs in, forever, and
+	 * free the core under it after that. Refuse it before anything is torn
+	 * down (#7878). */
+	if (obs_output_refuse_shutdown_inside())
 		return;
 
 	/* A failed reset leaves no graphics thread. The destruction thread may

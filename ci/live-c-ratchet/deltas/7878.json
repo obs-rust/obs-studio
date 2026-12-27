@@ -1,0 +1,11 @@
+{
+  "reason": "obs_shutdown() refuses a call from inside an output (prototype and an early return); the check and its error are Rust",
+  "areas": {
+    "core": {
+      "other": {
+        "files": 0,
+        "lines": 3
+      }
+    }
+  }
+}

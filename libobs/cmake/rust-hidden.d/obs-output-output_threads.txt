@@ -7,3 +7,6 @@ obs_output_join_end_threads
 # obs_shutdown()'s wait for outputs that a last release left to a caller that
 # still used them (#7919). Hidden as well.
 obs_output_wait_left_to_users
+# obs_shutdown() refuses to run from inside an output, which it would wait
+# for (#7878). Hidden as well.
+obs_output_refuse_shutdown_inside
