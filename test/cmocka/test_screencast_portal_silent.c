@@ -181,6 +181,42 @@ static int portal_replaced(const char *address)
 	return 0;
 }
 
+/* The old portal loses its name but stays on the bus, and answers when the new
+ * one has taken over. What it offers says nothing about the new one. */
+static int late_answer_of_replaced_portal(const char *address)
+{
+	struct fake_portal old = {.source_types = MONITOR | WINDOW, .cursor_modes = 1, .version = 1};
+	struct fake_portal next = {.source_types = MONITOR | WINDOW};
+	obs_source_t *source;
+
+	fake_portal_start(&old, address);
+	load_ms();
+	CHECK(registered(UNIFIED_ID));
+	source = create_saved_capture();
+	CHECK(source);
+	run_main_loop(100);
+
+	fake_portal_release_name(&old);
+	fake_portal_start(&next, address);
+	run_main_loop(100);
+
+	/* Two calls wait in its queue: the load's and the capture's. */
+	fake_portal_wake(&old);
+	CHECK(wait_for_calls(&old.property_reads, 6));
+	run_main_loop(100);
+
+	fake_portal_wake(&next);
+	CHECK(wait_for_calls(&next.select_sources_calls, 1));
+	CHECK(g_atomic_int_get(&old.create_session_calls) == 0);
+	CHECK(next.cursor_mode == 4);
+	CHECK(next.restore_token && strcmp(next.restore_token, "saved-token") == 0);
+
+	release_capture(source);
+	fake_portal_stop(&old);
+	fake_portal_stop(&next);
+	return 0;
+}
+
 /* The capture goes away while it still waits. */
 static int destroyed_while_waiting(const char *address)
 {
@@ -313,6 +349,12 @@ static void a_replaced_portal_starts_the_capture(void **state)
 	in_child(portal_replaced);
 }
 
+static void a_replaced_portal_answers_too_late(void **state)
+{
+	UNUSED_PARAMETER(state);
+	in_child(late_answer_of_replaced_portal);
+}
+
 static void a_waiting_capture_can_be_destroyed(void **state)
 {
 	UNUSED_PARAMETER(state);
@@ -350,6 +392,7 @@ int main(void)
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(silent_portal_keeps_the_captures),
 		cmocka_unit_test(a_replaced_portal_starts_the_capture),
+		cmocka_unit_test(a_replaced_portal_answers_too_late),
 		cmocka_unit_test(a_waiting_capture_can_be_destroyed),
 		cmocka_unit_test(an_answer_decides_the_types),
 		cmocka_unit_test(no_portal_no_captures),

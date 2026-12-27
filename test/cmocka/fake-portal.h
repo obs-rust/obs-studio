@@ -17,6 +17,8 @@
 struct fake_portal {
 	/* Set before fake_portal_start(). */
 	uint32_t source_types;
+	uint32_t cursor_modes; /* 0: all of them */
+	uint32_t version;      /* 0: 4, which has restore tokens */
 
 	GMainContext *context;
 	GMainLoop *loop;
@@ -28,6 +30,7 @@ struct fake_portal {
 	pthread_t thread;
 
 	/* Read after fake_portal_stop(), or with atomics. */
+	volatile gint property_reads;
 	volatile gint create_session_calls;
 	volatile gint select_sources_calls;
 	uint32_t cursor_mode;
@@ -99,13 +102,14 @@ static GVariant *fake_portal_get_property(GDBusConnection *connection, const cha
 	(void)interface_name;
 	(void)error;
 
+	g_atomic_int_inc(&portal->property_reads);
 	if (strcmp(property_name, "AvailableSourceTypes") == 0) {
 		return g_variant_new_uint32(portal->source_types);
 	}
 	if (strcmp(property_name, "AvailableCursorModes") == 0) {
-		return g_variant_new_uint32(7);
+		return g_variant_new_uint32(portal->cursor_modes ? portal->cursor_modes : 7);
 	}
-	return g_variant_new_uint32(4);
+	return g_variant_new_uint32(portal->version ? portal->version : 4);
 }
 
 static const GDBusInterfaceVTable fake_portal_vtable = {
@@ -161,6 +165,17 @@ static void fake_portal_start(struct fake_portal *portal, const char *bus_addres
 static void fake_portal_wake(struct fake_portal *portal)
 {
 	os_event_signal(portal->wake);
+}
+
+/* It gives up its name but stays on the bus, where it can still answer the
+ * calls that it got before. */
+static void fake_portal_release_name(struct fake_portal *portal)
+{
+	g_autoptr(GVariant)
+		reply = g_dbus_connection_call_sync(portal->connection, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+						    "org.freedesktop.DBus", "ReleaseName",
+						    g_variant_new("(s)", "org.freedesktop.portal.Desktop"), NULL,
+						    G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
 }
 
 static gboolean fake_portal_quit(gpointer data)
