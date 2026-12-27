@@ -21,6 +21,10 @@
 #include <stdarg.h>
 #include <stddef.h>
 #include <setjmp.h>
+/* Before cmocka.h: without it cmocka.h typedefs uintptr_t as 32 bits on
+ * macOS arm64, and the encoder stub's pointer cast loses its top half
+ * (#8087). */
+#include <stdint.h>
 #include <cmocka.h>
 
 #include <stdio.h>
