@@ -738,10 +738,12 @@ void device_forget_texture(gs_device_t *device, const gs_texture_t *tex)
 	}
 
 	/* The current render target: its framebuffer goes with it, and GL
-	 * binds the default one in its place (#8040). */
+	 * binds the default one in its place, without the depth buffer the
+	 * caller still owns (#8040). */
 	if (device->cur_render_target == tex) {
 		device->cur_render_target = NULL;
 		device->cur_render_side = 0;
+		device->cur_zstencil_buffer = NULL;
 	}
 	if (tex->fbo && device->cur_fbo == tex->fbo)
 		device->cur_fbo = NULL;
