@@ -14,3 +14,11 @@ void obs_output_join_end_threads(struct obs_output *output)
 /* The original destroys every output in its last release (#7919). */
 void obs_output_wait_left_to_users(void);
 void obs_output_wait_left_to_users(void) {}
+
+/* The original does not know which outputs a thread is inside of, and its
+ * obs_shutdown() runs from anywhere (#7878). */
+bool obs_output_refuse_shutdown_inside(void);
+bool obs_output_refuse_shutdown_inside(void)
+{
+	return false;
+}

@@ -11,7 +11,7 @@
 //! this module writes them, and nothing here reads them.
 //! `ci/test_output_thread_access.py` lists who may name these fields. The
 //! copies go when Rust tests replace the C cases that read them (#7705).
-use core::ffi::c_void;
+use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
 use core::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -38,7 +38,11 @@ struct Fields {
     reconnect_thread: *mut c_void,
 }
 
+/// `LOG_ERROR` of `util/base.h`.
+const LOG_ERROR: c_int = 100;
+
 unsafe extern "C" {
+    fn blog(level: c_int, format: *const c_char, ...);
     fn obs_output_threads_fields(output: *mut c_void, fields: *mut Fields);
     fn obs_task_queue_destruction() -> *mut c_void;
     fn obs_output_end_data_capture_entry_store_end_thread(
@@ -422,6 +426,25 @@ pub extern "C" fn obs_output_wait_left_to_users() {
         .unwrap_or_else(PoisonError::into_inner);
     tsan::acquire(&LEFT);
     drop(left);
+}
+
+/// For `obs_shutdown()`: true, with an error logged, on a thread that is
+/// inside an output. The shutdown's wait for the output's stops and users
+/// would wait for this thread, forever, and free the core under it after
+/// that (#7878).
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_output_refuse_shutdown_inside() -> bool {
+    if !inside_any() {
+        return false;
+    }
+    // SAFETY: a literal format without arguments.
+    unsafe {
+        blog(
+            LOG_ERROR,
+            c"obs_shutdown: called from inside an output (its stop or one of its signal handlers); refused, the core keeps running".as_ptr(),
+        );
+    }
+    true
 }
 
 /// For a stop, which signalled the stop event: waits for the current attempt.
