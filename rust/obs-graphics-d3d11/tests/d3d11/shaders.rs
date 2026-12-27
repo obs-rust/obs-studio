@@ -111,6 +111,9 @@ struct GsShaderParamInfo {
 struct GsShaderTexture {
     tex: *mut c_void,
     srgb: bool,
+    /// The trailing padding of the C struct. It is a field so that every byte is
+    /// initialized: `gs_shader_set_val()` reads the value as bytes.
+    padding: [u8; 7],
 }
 
 /// `struct gs_sampler_info` (`libobs/graphics/graphics.h:242-249`).
@@ -799,6 +802,7 @@ unsafe fn set_texture_and_read_back(exports: &Exports, device: *mut c_void) {
         let mut value = GsShaderTexture {
             tex: texture,
             srgb: true,
+            padding: [0; 7],
         };
         let size = size_of::<GsShaderTexture>();
         (exports.shader_set_val)(image, (&raw const value).cast(), size);
