@@ -27,6 +27,7 @@
 use core::ffi::{c_int, c_void};
 
 use crate::wasapi_monitor::{self, Host, Log, MixFormat, OutputInfo, ResampleFormat};
+use crate::wasapi_retry::Retry;
 
 /// `WAVEFORMATEX`'s three fields `init_wasapi()` reads, as the adapter
 /// reports them; `C`'s `struct wasapi_mix_format`.
@@ -192,6 +193,10 @@ unsafe extern "C" {
     fn wasapi_monitor_finish_wasapi_init(host: *mut c_void);
     fn wasapi_monitor_deque_clear(monitor: *mut c_void);
     fn wasapi_monitor_free_buffer(monitor: *mut c_void);
+
+    fn wasapi_monitor_retry_wait(monitor: *const c_void) -> u64;
+    fn wasapi_monitor_set_retry(monitor: *mut c_void, wait: u64, at: u64);
+    fn wasapi_playback_now_ns() -> u64;
 }
 
 /// The state of one `audio_monitor_init_wasapi()` call: the enumerator, the
@@ -336,6 +341,21 @@ impl Host for Adapter {
         let (kind, hr, channels, channel_mask) = log_kind(log);
         // SAFETY: a monitor the adapter returned.
         unsafe { wasapi_monitor_log(monitor, kind, hr, channels, channel_mask) };
+    }
+
+    fn clock_ns(&mut self) -> u64 {
+        // SAFETY: no argument.
+        unsafe { wasapi_playback_now_ns() }
+    }
+
+    fn set_retry(&mut self, monitor: Self::Monitor, retry: Retry) {
+        // SAFETY: a monitor the adapter returned.
+        unsafe { wasapi_monitor_set_retry(monitor, retry.wait_ns, retry.at_ns) };
+    }
+
+    fn is_retrying(&mut self, monitor: Self::Monitor) -> bool {
+        // SAFETY: a monitor the adapter returned.
+        unsafe { wasapi_monitor_retry_wait(monitor) != 0 }
     }
 
     fn create_enumerator(&mut self) -> i32 {

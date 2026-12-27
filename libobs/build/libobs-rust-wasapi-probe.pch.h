@@ -1,5 +1,5 @@
 /* Precompiled header (BUILD.md) for the libobs.rust-wasapi-probe unity group:
- * the C half of the Windows WASAPI audio monitor's IAudioClient3 probe
+ * the C half of how the Windows WASAPI audio monitor initialises its stream
  * (#6800, unit B), which the hybrid keeps next to the safe core in
  * rust/obs-audio-monitoring. Its one file includes this header and nothing
  * else.

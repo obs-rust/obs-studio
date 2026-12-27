@@ -11,6 +11,9 @@
 //! lock and the call's `struct wasapi_playback` back. The first loss is logged
 //! with its HRESULT; the next ones are not until a packet has played (#8000).
 //!
+//! After the first loss the next packet opens the stream again. If that fails
+//! too, packets are dropped until [`Retry`]'s wait is over.
+//!
 //! `process_audio_delay()` is the delay queue's decision for one packet: the
 //! stale cut, the packet's timestamp with the source's sync offset, the video
 //! stall tracker, and then the front packet's verdict — hold the packet while
@@ -39,6 +42,7 @@
 )]
 
 use crate::monitor_delay::{self, Verdict};
+use crate::wasapi_retry::Retry;
 
 /// `EPSILON` of `graphics/math-defs.h`: the volume is 1 within this.
 pub const EPSILON: f32 = 1e-4;
@@ -131,6 +135,12 @@ pub trait Host {
     fn set_stream_lost(&mut self, monitor: Self::Monitor, lost: bool);
     /// The warning that names the failed call and its HRESULT.
     fn log_stream_lost(&mut self, monitor: Self::Monitor, call: StreamCall, hr: i32);
+    /// The line for the first packet that plays after a logged loss.
+    fn log_plays_again(&mut self, monitor: Self::Monitor);
+    /// When the monitor may open its device again.
+    fn retry(&mut self, monitor: Self::Monitor) -> Retry;
+    /// Stores [`retry()`](Host::retry).
+    fn set_retry(&mut self, monitor: Self::Monitor, retry: Retry);
 
     /// `monitor->source->last_frame_ts`.
     fn last_frame_ts(&mut self, monitor: Self::Monitor) -> u64;
@@ -211,6 +221,12 @@ pub fn process_audio_delay<H: Host>(
     false
 }
 
+/// One more failure since a packet last played: the next try has to wait.
+fn wait_longer<H: Host>(host: &mut H, monitor: H::Monitor) {
+    let retry = host.retry(monitor).after_failure(host.now_ns());
+    host.set_retry(monitor, retry);
+}
+
 /// `on_audio_playback()`: the capture callback for one packet.
 ///
 /// `muted` is not read: the C marks it `UNUSED_PARAMETER`, because the
@@ -234,9 +250,17 @@ pub fn on_audio_playback<H: Host>(
             break 'call;
         }
 
-        if !host.has_client(monitor) && !host.init_wasapi(monitor) {
-            drop_stream = true;
-            break 'call;
+        if !host.has_client(monitor) {
+            let retry = host.retry(monitor);
+            if retry != Retry::NONE && retry.too_early(host.now_ns()) {
+                break 'call;
+            }
+            if !host.init_wasapi(monitor) {
+                host.set_stream_lost(monitor, true);
+                wait_longer(host, monitor);
+                drop_stream = true;
+                break 'call;
+            }
         }
 
         let locals = host.create_playback(monitor);
@@ -278,14 +302,20 @@ pub fn on_audio_playback<H: Host>(
             lost = Some((StreamCall::ReleaseBuffer, hr));
             break 'call;
         }
-        host.set_stream_lost(monitor, false);
+        if host.stream_lost(monitor) {
+            host.set_stream_lost(monitor, false);
+            host.set_retry(monitor, Retry::NONE);
+            host.log_plays_again(monitor);
+        }
     }
 
-    if let Some((call, hr)) = lost
-        && !host.stream_lost(monitor)
-    {
-        host.set_stream_lost(monitor, true);
-        host.log_stream_lost(monitor, call, hr);
+    if let Some((call, hr)) = lost {
+        if host.stream_lost(monitor) {
+            wait_longer(host, monitor);
+        } else {
+            host.set_stream_lost(monitor, true);
+            host.log_stream_lost(monitor, call, hr);
+        }
     }
     if drop_stream || lost.is_some() {
         host.free_for_reconnect(monitor);

@@ -38,6 +38,8 @@ struct State {
     output_frames: i64,
     output_checksum: i64,
     stream_lost: bool,
+    retry_wait: i64,
+    retry_at: i64,
 }
 
 /// The fields of the monitor and of the call the oracle recorded.
@@ -57,6 +59,8 @@ fn c_state() -> State {
         output_frames: field(oracle::PLAYBACK_OUTPUT_FRAMES),
         output_checksum: field(oracle::PLAYBACK_OUTPUT_CHECKSUM),
         stream_lost: field(oracle::PLAYBACK_STREAM_LOST) != 0,
+        retry_wait: field(oracle::PLAYBACK_RETRY_WAIT),
+        retry_at: field(oracle::PLAYBACK_RETRY_AT),
     }
 }
 
@@ -80,6 +84,8 @@ fn fake_state(fake: &Fake, monitor: MonitorId) -> State {
         output_frames: i64::from(fake.playback_output_frames),
         output_checksum: fake.playback_output_checksum as i64,
         stream_lost: m.stream_lost,
+        retry_wait: m.retry.wait_ns as i64,
+        retry_at: m.retry.at_ns as i64,
     }
 }
 

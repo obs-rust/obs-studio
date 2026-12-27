@@ -1,0 +1,11 @@
+{
+  "reason": "back-off and device-change reset add lines, the removed IAudioClient3 steps take away more (#8000 part 2)",
+  "areas": {
+    "windows": {
+      "other": {
+        "files": 0,
+        "lines": -41
+      }
+    }
+  }
+}

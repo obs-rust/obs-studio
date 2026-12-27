@@ -3,9 +3,15 @@
 class NotificationClient final : public IMMNotificationClient {
 	volatile long refs = 1;
 	WASAPINotifyDefaultDeviceChangedCallback cb;
+	WASAPINotifyDeviceActiveCallback deviceActive;
 
 public:
-	NotificationClient(WASAPINotifyDefaultDeviceChangedCallback cb) : cb(cb) { assert(cb); }
+	NotificationClient(WASAPINotifyDefaultDeviceChangedCallback cb, WASAPINotifyDeviceActiveCallback deviceActive)
+		: cb(cb),
+		  deviceActive(deviceActive)
+	{
+		assert(cb);
+	}
 
 	STDMETHODIMP_(ULONG) AddRef() { return (ULONG)os_atomic_inc_long(&refs); }
 
@@ -37,7 +43,14 @@ public:
 
 	STDMETHODIMP OnDeviceRemoved(LPCWSTR) { return S_OK; }
 
-	STDMETHODIMP OnDeviceStateChanged(LPCWSTR, DWORD) { return S_OK; }
+	STDMETHODIMP OnDeviceStateChanged(LPCWSTR id, DWORD state)
+	{
+		if (deviceActive && id && state == DEVICE_STATE_ACTIVE) {
+			deviceActive(id);
+		}
+
+		return S_OK;
+	}
 
 	STDMETHODIMP OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) { return S_OK; }
 
@@ -51,14 +64,15 @@ public:
 	}
 };
 
-WASAPINotify::WASAPINotify()
+WASAPINotify::WASAPINotify(WASAPINotifyDeviceActiveCallback deviceActive)
 {
 	HRESULT res = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
 				       (LPVOID *)enumerator.Assign());
 	if (SUCCEEDED(res)) {
 		notificationClient = new NotificationClient(std::bind(&WASAPINotify::OnDefaultDeviceChanged, this,
 								      std::placeholders::_1, std::placeholders::_2,
-								      std::placeholders::_3));
+								      std::placeholders::_3),
+							    deviceActive);
 		enumerator->RegisterEndpointNotificationCallback(notificationClient);
 	} else {
 		enumerator.Clear();

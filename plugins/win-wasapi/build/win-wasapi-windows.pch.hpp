@@ -15,6 +15,7 @@
 #include <util/windows/CoTaskMemPtr.hpp>
 
 /* plugin-main.cpp */
+#include "monitoring-device-watch.hpp"
 #include "wasapi-notify.hpp"
 
 #include <obs-module.h>

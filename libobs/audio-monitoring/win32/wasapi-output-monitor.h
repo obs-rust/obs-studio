@@ -16,6 +16,11 @@
  * (audio_monitor_create()) and copies it with bmemdup(), so the struct must
  * stay trivially copyable and the lock's copy must stay usable, as before. */
 
+/* The wait between two tries to open the device (#8000): one second, twice as
+ * long after each failure, up to 30 seconds. */
+#define AUDIO_MONITOR_FIRST_WAIT_NS 1000000000ULL
+#define AUDIO_MONITOR_LONGEST_WAIT_NS 30000000000ULL
+
 struct audio_monitor {
 	obs_source_t *source;
 	IAudioClient *client;
@@ -31,6 +36,10 @@ struct audio_monitor {
 	bool ignore;
 	/* The loss of the stream is logged; false again once a packet plays. */
 	bool stream_lost;
+	/* The wait between two tries to open the device, 0 while none is needed,
+	 * and the os_gettime_ns() before which there is no next try. */
+	uint64_t retry_wait;
+	uint64_t retry_at;
 
 	int64_t lowest_audio_offset;
 	struct deque delay_buffer;

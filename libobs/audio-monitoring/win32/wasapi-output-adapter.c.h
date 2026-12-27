@@ -19,8 +19,8 @@
  * the core calls wasapi_monitor_finish_wasapi_init() for the C's `fail:`
  * label, which is reached on success too.
  *
- * The IAudioClient3 low-latency probe that init_wasapi() runs between the mix
- * format and the resampler is wasapi-output-probe.c.h, a unit of its own
+ * The stream's initialisation, between the mix format and the resampler, is
+ * wasapi-output-probe.c.h, a unit of its own
  * (#6800, unit B). It reads the same host's wfex, so struct
  * wasapi_monitor_host is in wasapi-output-adapter.h together with the probe's
  * declaration. */
@@ -583,6 +583,27 @@ void wasapi_playback_log_stream_lost(const struct audio_monitor *monitor, int ca
 		name = "ReleaseBuffer";
 
 	warn("%s: Lost the stream, reopening it: %s failed: %08lX", "on_audio_playback", name, (unsigned long)hr);
+}
+
+void wasapi_playback_log_plays_again(const struct audio_monitor *monitor)
+{
+	info("%s: Audio plays again", "on_audio_playback");
+}
+
+uint64_t wasapi_monitor_retry_wait(const struct audio_monitor *monitor)
+{
+	return monitor->retry_wait;
+}
+
+uint64_t wasapi_monitor_retry_at(const struct audio_monitor *monitor)
+{
+	return monitor->retry_at;
+}
+
+void wasapi_monitor_set_retry(struct audio_monitor *monitor, uint64_t wait, uint64_t at)
+{
+	monitor->retry_wait = wait;
+	monitor->retry_at = at;
 }
 
 /* ---- process_audio_delay -------------------------------------------- */

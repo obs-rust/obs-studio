@@ -5,13 +5,10 @@
 //! `audio_monitor_free_for_reconnect()` and `audio_monitor_init_wasapi()` from
 //! `CoCreateInstance()` through `Start()`.
 //!
-//! The unit stops at the low-latency `IAudioClient3` probe. That probe
-//! (`QueryInterface(IID_IAudioClient3)` -> `GetSharedModeEnginePeriod()` ->
-//! min-period `InitializeSharedAudioStream()` -> the legacy one-second
-//! `Initialize()` fallback, `wasapi-output.c:158-187`) stays C in the
-//! `IAudioClient3` port of its own; the core here asks for it as the single
-//! step [`Host::initialize_stream()`], which logs its own two lines and
-//! reports whether the stream is initialized. The playback half of the file
+//! The stream's initialisation is a unit of its own, [`crate::wasapi_probe`].
+//! The core here asks for it as the single step [`Host::initialize_stream()`],
+//! which logs its own failure and reports whether the stream is initialized.
+//! The playback half of the file
 //! (`on_audio_playback()` and `process_audio_delay()`) is
 //! [`crate::wasapi_playback`]'s.
 //!
@@ -77,6 +74,7 @@
 
 use crate::pulse_monitor::DO_NOT_SELF_MONITOR;
 use crate::speaker_layout::{UNKNOWN, speaker_layout};
+use crate::wasapi_retry::Retry;
 
 /// `OBS_SOURCE_VIDEO` (`obs-source.h`): the source has video, so the monitor
 /// records it for the C playback path.
@@ -213,6 +211,14 @@ pub trait Host {
     /// `blog()` through the file's `warn()` macro.
     fn log(&mut self, monitor: Self::Monitor, log: Log);
 
+    /// `os_gettime_ns()`.
+    fn clock_ns(&mut self) -> u64;
+    /// Stores when the monitor may open its device again.
+    fn set_retry(&mut self, monitor: Self::Monitor, retry: Retry);
+    /// `monitor->retry_wait != 0`: a failure to open the device is logged, and
+    /// nothing has played since.
+    fn is_retrying(&mut self, monitor: Self::Monitor) -> bool;
+
     /// `CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL,
     /// &IID_IMMDeviceEnumerator, (void **)&immde)`.
     fn create_enumerator(&mut self) -> i32;
@@ -229,11 +235,8 @@ pub trait Host {
     fn activate_client(&mut self, monitor: Self::Monitor) -> i32;
     /// `monitor->client->lpVtbl->GetMixFormat(monitor->client, &wfex)`.
     fn get_mix_format(&mut self, monitor: Self::Monitor) -> i32;
-    /// The `IAudioClient3` probe and its legacy fallback,
-    /// `wasapi-output.c:158-187`, still C: it logs its own
-    /// `"initialized low-latency WASAPI shared stream"` and
-    /// `"Failed to initialize: %08lX"` lines and reports whether the stream is
-    /// initialized.
+    /// [`crate::wasapi_probe`]: `Initialize()` with one second of buffer. It
+    /// logs its own failure and reports whether the stream is initialized.
     fn initialize_stream(&mut self, monitor: Self::Monitor) -> bool;
     /// `audio_output_get_info(obs->audio.audio)`.
     fn output_info(&mut self) -> OutputInfo;
@@ -313,6 +316,14 @@ pub fn init_final<H: Host>(host: &mut H, monitor: H::Monitor) {
     host.add_capture_callback(monitor);
 }
 
+/// Logs why the device could not be opened, unless this is a further try after
+/// a logged one (#8000).
+fn log_failure<H: Host>(host: &mut H, monitor: H::Monitor, log: Log) {
+    if !host.is_retrying(monitor) {
+        host.log(monitor, log);
+    }
+}
+
 /// `audio_monitor_init_wasapi()`: the device, the client, its mix format, the
 /// stream initialisation, the resampler, the render client and `Start()`. On
 /// failure the enumerator and the mix format are released through
@@ -321,7 +332,7 @@ pub fn init_wasapi<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
     let hr = host.create_enumerator();
     if hr < 0 {
         // The enumerator was never created, so the C returns before `fail:`.
-        host.log(monitor, Log::CreateEnumerator { hr });
+        log_failure(host, monitor, Log::CreateEnumerator { hr });
         return false;
     }
 
@@ -331,21 +342,21 @@ pub fn init_wasapi<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
         host.get_device()
     };
     if hr < 0 {
-        host.log(monitor, Log::GetDevice { hr });
+        log_failure(host, monitor, Log::GetDevice { hr });
         host.finish_wasapi_init();
         return false;
     }
 
     let hr = host.activate_client(monitor);
     if hr < 0 {
-        host.log(monitor, Log::Activate { hr });
+        log_failure(host, monitor, Log::Activate { hr });
         host.finish_wasapi_init();
         return false;
     }
 
     let hr = host.get_mix_format(monitor);
     if hr < 0 {
-        host.log(monitor, Log::GetMixFormat { hr });
+        log_failure(host, monitor, Log::GetMixFormat { hr });
         host.finish_wasapi_init();
         return false;
     }
@@ -373,7 +384,8 @@ pub fn init_wasapi<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
     host.set_device_format(monitor, format.sample_rate, format.channels);
 
     if to.speakers == UNKNOWN {
-        host.log(
+        log_failure(
+            host,
             monitor,
             Log::NoSpeakerLayout {
                 channels: format.channels,
@@ -391,21 +403,21 @@ pub fn init_wasapi<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
 
     let hr = host.buffer_size(monitor);
     if hr < 0 {
-        host.log(monitor, Log::GetBufferSize { hr });
+        log_failure(host, monitor, Log::GetBufferSize { hr });
         host.finish_wasapi_init();
         return false;
     }
 
     let hr = host.get_render_client(monitor);
     if hr < 0 {
-        host.log(monitor, Log::GetRenderClient { hr });
+        log_failure(host, monitor, Log::GetRenderClient { hr });
         host.finish_wasapi_init();
         return false;
     }
 
     let hr = host.start_client(monitor);
     if hr < 0 {
-        host.log(monitor, Log::Start { hr });
+        log_failure(host, monitor, Log::Start { hr });
         host.finish_wasapi_init();
         return false;
     }
@@ -491,6 +503,11 @@ pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
     host.lock_playback(monitor);
     let source = host.source(monitor);
     let success = init(host, new_monitor, source);
+    if !success && !host.has_client(monitor) {
+        // This was a try as well, so the monitor's wait starts again.
+        let retry = Retry::first(host.clock_ns());
+        host.set_retry(monitor, retry);
+    }
     host.unlock_playback(monitor);
 
     if success {

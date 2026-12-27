@@ -22,6 +22,7 @@ use core::ffi::c_void;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::wasapi_playback::{self, Audio, Host, StreamCall};
+use crate::wasapi_retry::Retry;
 
 /// `MAX_AV_PLANES` of `media-io/media-io-defs.h`.
 const MAX_AV_PLANES: usize = 8;
@@ -85,6 +86,10 @@ unsafe extern "C" {
     fn wasapi_playback_stream_lost(monitor: *const c_void) -> bool;
     fn wasapi_playback_set_stream_lost(monitor: *mut c_void, lost: bool);
     fn wasapi_playback_log_stream_lost(monitor: *const c_void, call: i32, hr: i32);
+    fn wasapi_playback_log_plays_again(monitor: *const c_void);
+    fn wasapi_monitor_retry_wait(monitor: *const c_void) -> u64;
+    fn wasapi_monitor_retry_at(monitor: *const c_void) -> u64;
+    fn wasapi_monitor_set_retry(monitor: *mut c_void, wait: u64, at: u64);
 
     fn wasapi_playback_last_frame_ts(monitor: *const c_void) -> *const u64;
     fn wasapi_playback_now_ns() -> u64;
@@ -226,6 +231,26 @@ impl Host for Adapter {
         };
         // SAFETY: a monitor the adapter returned, with its source set.
         unsafe { wasapi_playback_log_stream_lost(monitor, call, hr) };
+    }
+
+    fn log_plays_again(&mut self, monitor: Self::Monitor) {
+        // SAFETY: a monitor the adapter returned, with its source set.
+        unsafe { wasapi_playback_log_plays_again(monitor) };
+    }
+
+    fn retry(&mut self, monitor: Self::Monitor) -> Retry {
+        // SAFETY: a monitor the adapter returned; this call holds its lock.
+        unsafe {
+            Retry {
+                wait_ns: wasapi_monitor_retry_wait(monitor),
+                at_ns: wasapi_monitor_retry_at(monitor),
+            }
+        }
+    }
+
+    fn set_retry(&mut self, monitor: Self::Monitor, retry: Retry) {
+        // SAFETY: a monitor the adapter returned; this call holds its lock.
+        unsafe { wasapi_monitor_set_retry(monitor, retry.wait_ns, retry.at_ns) };
     }
 
     fn last_frame_ts(&mut self, monitor: Self::Monitor) -> u64 {

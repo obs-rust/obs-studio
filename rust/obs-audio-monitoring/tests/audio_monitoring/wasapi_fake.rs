@@ -23,6 +23,7 @@ use obs_audio_monitoring::wasapi_monitor::{
 };
 use obs_audio_monitoring::wasapi_playback::{self, Audio, StreamCall};
 use obs_audio_monitoring::wasapi_probe;
+use obs_audio_monitoring::wasapi_retry::Retry;
 use obs_util::util_uint64::mul_div64;
 
 use super::wasapi_probe_fake;
@@ -51,9 +52,9 @@ impl Packet {
 /// frames than the buffer has free.
 pub const AUDCLNT_E_BUFFER_TOO_LARGE: i32 = -2_004_287_482;
 
-/// An endpoint whose buffer depends on how the stream was initialised, which
-/// the plain knobs of [`Fake`] cannot say.
-#[derive(Debug)]
+/// A 48 kHz endpoint with the buffer its initialisation asked for, which the
+/// plain knobs of [`Fake`] cannot say.
+#[derive(Debug, Default)]
 pub struct Endpoint {
     /// The endpoint, as the stream's initialisation sees it.
     pub probe: wasapi_probe_fake::Fake,
@@ -62,33 +63,13 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
-    /// A 48 kHz endpoint that offers `IAudioClient3` with this minimum period.
-    #[must_use]
-    pub fn with_min_period(frames: u32) -> Self {
-        let mut probe = wasapi_probe_fake::Fake::new();
-        probe.engine_min_period(frames);
-        probe.shared_hr = 0;
-        Self {
-            probe,
-            buffer_frames: 0,
-        }
-    }
-
-    /// Runs the shipped initialisation and sizes the buffer from it. Windows
-    /// computes the buffer of a low-latency stream from its period and gives no
-    /// formula: two periods stand for "small". `Initialize()` gives at least
-    /// the duration it was asked for.
+    /// Runs the shipped initialisation and sizes the buffer from it:
+    /// `Initialize()` gives at least the duration it was asked for.
     fn initialize(&mut self) -> bool {
-        self.probe.shared_period = 0;
-        self.probe.legacy_duration = 0;
         let initialized = wasapi_probe::initialize_stream(&mut self.probe);
-        self.buffer_frames = if self.probe.shared_period > 0 {
-            self.probe.shared_period * 2
-        } else {
-            let duration = u64::try_from(self.probe.legacy_duration).expect("a duration");
-            let rate = u64::from(self.probe.sample_rate);
-            u32::try_from(mul_div64(duration, rate, 10_000_000)).expect("a buffer size")
-        };
+        let duration = u64::try_from(self.probe.legacy_duration).expect("a duration");
+        self.buffer_frames =
+            u32::try_from(mul_div64(duration, 48_000, 10_000_000)).expect("a buffer size");
         initialized
     }
 }
@@ -163,6 +144,8 @@ pub struct FakeMonitor {
     pub ignore: bool,
     /// `monitor->stream_lost`.
     pub stream_lost: bool,
+    /// `monitor->retry_wait` and `monitor->retry_at`.
+    pub retry: Retry,
     /// Whether the playback lock is held.
     pub locked: bool,
     /// `monitor->last_recv_time`.
@@ -227,8 +210,7 @@ pub struct Fake {
     pub activate: i32,
     /// `GetMixFormat()`.
     pub mix_format_hr: i32,
-    /// `initialize_stream()`, the C's `IAudioClient3` block: whether it
-    /// initialised the stream.
+    /// `initialize_stream()`: whether it initialised the stream.
     pub initialize_stream: bool,
     /// The endpoint whose buffer the stream writes to; `None` never runs full.
     pub endpoint: Option<Endpoint>,
@@ -267,6 +249,8 @@ pub struct Fake {
     pub playback_output_checksum: f64,
     /// The losses of the stream the core logged.
     pub playback_logs: Vec<(StreamCall, i32)>,
+    /// The "plays again" lines the core logged.
+    pub plays_again_logs: usize,
     next_monitor: MonitorId,
     next_playback: PlaybackId,
 }
@@ -314,6 +298,7 @@ impl Default for Fake {
             playback_output_frames: 0,
             playback_output_checksum: 0.0,
             playback_logs: Vec::new(),
+            plays_again_logs: 0,
             next_monitor: 1,
             next_playback: 1,
         }
@@ -522,6 +507,19 @@ impl Host for Fake {
         self.logs.push((name, log));
     }
 
+    fn clock_ns(&mut self) -> u64 {
+        self.trace.push("now_ns");
+        self.playback_now_ns
+    }
+
+    fn set_retry(&mut self, monitor: Self::Monitor, retry: Retry) {
+        self.monitor_mut(monitor).retry = retry;
+    }
+
+    fn is_retrying(&mut self, monitor: Self::Monitor) -> bool {
+        self.monitor(monitor).retry.wait_ns != 0
+    }
+
     fn create_enumerator(&mut self) -> i32 {
         self.trace.push("create_enumerator");
         self.enumerator
@@ -551,10 +549,14 @@ impl Host for Fake {
         self.mix_format_hr
     }
 
-    fn initialize_stream(&mut self, _monitor: Self::Monitor) -> bool {
+    fn initialize_stream(&mut self, monitor: Self::Monitor) -> bool {
         self.trace.push("initialize_stream");
+        let retrying = self.monitor(monitor).retry.wait_ns != 0;
         match &mut self.endpoint {
-            Some(endpoint) => endpoint.initialize(),
+            Some(endpoint) => {
+                endpoint.probe.retrying = retrying;
+                endpoint.initialize()
+            }
             None => self.initialize_stream,
         }
     }
@@ -828,6 +830,19 @@ impl wasapi_playback::Host for Fake {
     fn log_stream_lost(&mut self, _monitor: Self::Monitor, call: StreamCall, hr: i32) {
         self.trace.push("log");
         self.playback_logs.push((call, hr));
+    }
+
+    fn log_plays_again(&mut self, _monitor: Self::Monitor) {
+        self.trace.push("log");
+        self.plays_again_logs += 1;
+    }
+
+    fn retry(&mut self, monitor: Self::Monitor) -> Retry {
+        self.monitor(monitor).retry
+    }
+
+    fn set_retry(&mut self, monitor: Self::Monitor, retry: Retry) {
+        self.monitor_mut(monitor).retry = retry;
     }
 
     fn last_frame_ts(&mut self, monitor: Self::Monitor) -> u64 {
