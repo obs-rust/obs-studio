@@ -435,6 +435,16 @@ impl Answers {
         })
     }
 
+    /// The connection dropped, and the capture is about to end for a first
+    /// reconnect that [`Self::reconnect`] has not looked at yet (#8048).
+    pub fn reconnect_coming(&self) {}
+
+    /// `obs_output_stop()` found the output neither active nor reconnecting:
+    /// true when a reconnect is coming, whose stop this then is (#8048).
+    pub fn stop_before_reconnect(&self) -> bool {
+        false
+    }
+
     /// The end thread ended the capture: true when it sends the "stop".
     pub fn take_owed(&self) -> bool {
         self.with_stop(|stop| {

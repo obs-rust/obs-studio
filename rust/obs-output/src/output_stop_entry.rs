@@ -30,6 +30,10 @@ pub trait Output {
     fn active(&mut self) -> bool;
     /// `reconnecting(output)`: the loaded `reconnecting` atomic.
     fn reconnecting(&mut self) -> bool;
+    /// The output is neither active nor reconnecting: true when that is
+    /// because its capture is ending for a first reconnect, which then sees
+    /// this stop and does not start (#8048).
+    fn stop_before_reconnect(&mut self) -> bool;
     /// `obs_output_force_stop(output)`.
     fn force_stop(&mut self);
     /// `output->info.flags`.

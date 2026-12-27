@@ -42,6 +42,11 @@ impl Output for Live {
         // SAFETY: as in active().
         unsafe { obs_output_stop_entry_reconnecting(self.0) }
     }
+    fn stop_before_reconnect(&mut self) -> bool {
+        // SAFETY: as in has_data().
+        unsafe { crate::ffi::output_threads::answers(self.0) }
+            .is_some_and(crate::output_threads::Answers::stop_before_reconnect)
+    }
     fn force_stop(&mut self) {
         // SAFETY: as in has_data(); the forced stop is libobs's own.
         unsafe { obs_output_stop_entry_force_stop(self.0) }

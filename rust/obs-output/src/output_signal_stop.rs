@@ -45,6 +45,9 @@ pub trait Output {
     fn add_delay_restart_ref(&mut self);
     /// `os_atomic_set_bool(&output->reconnecting, value)`.
     fn set_reconnecting(&mut self, value: bool);
+    /// A first reconnect is coming: a stop from here until
+    /// [`Self::reconnect`] looks is that reconnect's to see (#8048).
+    fn reconnect_coming(&mut self);
     /// `obs_output_end_data_capture_internal(output, false)`: the capture
     /// ends without the "stop" signal.
     fn end_capture_for_reconnect(&mut self);

@@ -59,6 +59,13 @@ impl Output for Live {
         // SAFETY: as in set_stop_code(); the adapter stores the atomic.
         unsafe { obs_output_signal_stop_entry_set_reconnecting(self.0, value) }
     }
+    fn reconnect_coming(&mut self) {
+        // SAFETY: as in set_reconnecting(); the record lives as long as the
+        // output.
+        if let Some(answers) = unsafe { crate::ffi::output_threads::answers(self.0) } {
+            answers.reconnect_coming();
+        }
+    }
     fn end_capture_for_reconnect(&mut self) {
         // SAFETY: as in set_stop_code(); the capture end is libobs's own.
         unsafe { obs_output_signal_stop_entry_end_for_reconnect(self.0) }
