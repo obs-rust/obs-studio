@@ -45,6 +45,10 @@
  * The capture is the only source on the output, which is read back as the
  * luma plane of NV12 frames through a raw video callback.
  *
+ * The cases run once with BGRx and once with a 10-bit format, whose pixels
+ * have 4 bytes too (obs-rust/obs-studio#7811). All bits clear is black and
+ * all bits set is white in both.
+ *
  * Needs dbus-daemon and an X display for obs_startup() (xvfb-run is enough);
  * the wrapper skips (77) without PipeWire, and the cases skip when
  * obs_startup() fails. */
@@ -275,6 +279,9 @@ struct producer {
 
 static struct producer producer;
 
+/* What the producer offers; set before the group's setup. */
+static uint32_t producer_format = SPA_VIDEO_FORMAT_BGRx;
+
 static void on_producer_process(void *data)
 {
 	const struct layout *l = &producer.layout;
@@ -425,7 +432,7 @@ static bool producer_start(void)
 	params[0] = spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat, SPA_FORMAT_mediaType,
 					       SPA_POD_Id(SPA_MEDIA_TYPE_video), SPA_FORMAT_mediaSubtype,
 					       SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw), SPA_FORMAT_VIDEO_format,
-					       SPA_POD_Id(SPA_VIDEO_FORMAT_BGRx), SPA_FORMAT_VIDEO_size,
+					       SPA_POD_Id(producer_format), SPA_FORMAT_VIDEO_size,
 					       SPA_POD_Rectangle(&SPA_RECTANGLE(FRAME_SIZE, FRAME_SIZE)),
 					       SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&SPA_FRACTION(30, 1)));
 
@@ -816,5 +823,17 @@ int main(void)
 		return SKIP_EXIT;
 	}
 
-	return cmocka_run_group_tests(tests, setup, teardown);
+	int failed = cmocka_run_group_tests(tests, setup, teardown);
+
+#if PW_CHECK_VERSION(0, 3, 41)
+	const struct CMUnitTest ten_bit_tests[] = {
+		cmocka_unit_test(packed_rows),
+		cmocka_unit_test(padded_rows_at_offset),
+		cmocka_unit_test(short_stride_dropped),
+	};
+
+	producer_format = SPA_VIDEO_FORMAT_xBGR_210LE;
+	failed += cmocka_run_group_tests(ten_bit_tests, setup, teardown);
+#endif
+	return failed;
 }

@@ -7,6 +7,7 @@
 #include <string.h>
 #include <cmocka.h>
 
+#include <pipewire/version.h>
 #include <spa/buffer/buffer.h>
 #include <spa/param/video/raw.h>
 #include <spa/param/video/type-info.h>
@@ -535,6 +536,36 @@ static void i420_odd_width_guards(void **state)
 	free_blocks(&short_chroma_block);
 }
 
+/* obs-rust/obs-studio#7811: the format table had 10 bytes per pixel for the
+ * 10-bit formats, so every whole frame of them was dropped. A pixel has 32
+ * bits: 10 for each colour, and 2 of alpha. */
+static void ten_bit_formats_have_four_bytes_per_pixel(void **state)
+{
+	UNUSED_PARAMETER(state);
+#if PW_CHECK_VERSION(0, 3, 41)
+	const uint32_t formats[] = {SPA_VIDEO_FORMAT_ABGR_210LE, SPA_VIDEO_FORMAT_xBGR_210LE};
+	const uint32_t w = 1920, h = 1080, stride = 7680, size = stride * h;
+
+	for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); i++) {
+		struct test_buffer whole = {0};
+		struct test_buffer narrow = {0};
+		struct obs_source_frame frame;
+
+		add_block(&whole, size, 0, size, (int32_t)stride);
+		expect_used("10-bit", layout(&frame, &whole, formats[i], w, h));
+		expect_plane("10-bit", &frame, &whole, 0, 0, 0, stride, h);
+		free_blocks(&whole);
+
+		/* One pixel less than a row. */
+		add_block(&narrow, size, 0, size, (int32_t)stride - 4);
+		expect_dropped("10-bit, short stride", layout(&frame, &narrow, formats[i], w, h));
+		free_blocks(&narrow);
+	}
+#else
+	skip();
+#endif
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -557,6 +588,7 @@ int main(void)
 		cmocka_unit_test(i420_odd_width_odd_stride),
 		cmocka_unit_test(i420_odd_width_three_blocks),
 		cmocka_unit_test(i420_odd_width_guards),
+		cmocka_unit_test(ten_bit_formats_have_four_bytes_per_pixel),
 	};
 
 	return cmocka_run_group_tests(tests, NULL, NULL);
