@@ -409,20 +409,13 @@ static void test_set_thread_name(void **state)
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
-		cmocka_unit_test(test_event_init_auto_manual),
-		cmocka_unit_test(test_event_try_unsignaled),
-		cmocka_unit_test(test_event_auto_semantics),
-		cmocka_unit_test(test_event_manual_semantics),
-		cmocka_unit_test(test_event_timedwait),
-		cmocka_unit_test(test_event_ping_pong),
-		cmocka_unit_test(test_sem_initial_value),
-		cmocka_unit_test(test_sem_null),
-		cmocka_unit_test(test_sem_producer_consumer),
-		cmocka_unit_test(test_atomic_long),
-		cmocka_unit_test(test_atomic_int64),
-		cmocka_unit_test(test_atomic_bool),
-		cmocka_unit_test(test_atomic_concurrent_inc),
-		cmocka_unit_test(test_atomic_concurrent_int64),
+		cmocka_unit_test(test_event_init_auto_manual), cmocka_unit_test(test_event_try_unsignaled),
+		cmocka_unit_test(test_event_auto_semantics),   cmocka_unit_test(test_event_manual_semantics),
+		cmocka_unit_test(test_event_timedwait),        cmocka_unit_test(test_event_ping_pong),
+		cmocka_unit_test(test_sem_initial_value),      cmocka_unit_test(test_sem_null),
+		cmocka_unit_test(test_sem_producer_consumer),  cmocka_unit_test(test_atomic_long),
+		cmocka_unit_test(test_atomic_int64),           cmocka_unit_test(test_atomic_bool),
+		cmocka_unit_test(test_atomic_concurrent_inc),  cmocka_unit_test(test_atomic_concurrent_int64),
 		cmocka_unit_test(test_set_thread_name),
 	};
 
