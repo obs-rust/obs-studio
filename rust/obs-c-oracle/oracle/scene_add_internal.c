@@ -11,7 +11,8 @@
  * pos_from_absolute(), get_scene_dimensions(), source_has_audio(),
  * init_hotkeys() and the rename handler). Each call is logged with its
  * arguments as indices into the world; the lock calls also log the scene's
- * list as it stands, so a link made outside the lock shows. The logs, the
+ * list and id counter as they stand, so a link made or an id taken outside
+ * the lock shows. The logs, the
  * answer, every field of the new item (the mutex as its bytes, floats as
  * bit patterns), the scene's list and id counter are compared field by
  * field. Planted mutants of the original run through the same probe. The
@@ -297,12 +298,12 @@ static void obs_sceneitem_hotkey_renamed(void *param, calldata_t *data)
 
 static inline void full_lock(struct obs_scene *scene)
 {
-	record(OP_LOCK, scene_index(scene), list_code(scene), 0);
+	record(OP_LOCK, scene_index(scene), list_code(scene), scene->id_counter);
 }
 
 static inline void full_unlock(struct obs_scene *scene)
 {
-	record(OP_UNLOCK, scene_index(scene), list_code(scene), 0);
+	record(OP_UNLOCK, scene_index(scene), list_code(scene), scene->id_counter);
 }
 
 static inline void get_scene_dimensions(const obs_sceneitem_t *item, float *x, float *y)
@@ -385,6 +386,7 @@ enum mutant {
 	M_ID_IGNORED,
 	M_ID_POST_INCREMENT,
 	M_NO_ID_FOR_NEGATIVE,
+	M_ID_BEFORE_LOCK,
 	M_KIND_SWAPPED,
 	M_ABSOLUTE_ALWAYS,
 	M_NO_POS,
@@ -488,14 +490,9 @@ static obs_sceneitem_t *mutant_add_internal(obs_scene_t *scene, obs_source_t *so
 
 	item = bzalloc(sizeof(struct obs_scene_item));
 	item->source = source;
-	if (MUT(M_ID_IGNORED))
+	item->id = id;
+	if (!id && MUT(M_ID_BEFORE_LOCK))
 		item->id = ++scene->id_counter;
-	else if (MUT(M_ID_POST_INCREMENT))
-		item->id = id ? id : scene->id_counter++;
-	else if (MUT(M_NO_ID_FOR_NEGATIVE))
-		item->id = id > 0 ? id : ++scene->id_counter;
-	else
-		item->id = id ? id : ++scene->id_counter;
 	item->parent = scene;
 	item->ref = 1;
 	item->align = OBS_ALIGN_TOP | OBS_ALIGN_LEFT;
@@ -533,6 +530,12 @@ static obs_sceneitem_t *mutant_add_internal(obs_scene_t *scene, obs_source_t *so
 	}
 
 	full_lock(scene);
+	if (MUT(M_ID_IGNORED) || (MUT(M_NO_ID_FOR_NEGATIVE) && id < 0))
+		item->id = ++scene->id_counter;
+	else if (!id && MUT(M_ID_POST_INCREMENT))
+		item->id = scene->id_counter++;
+	else if (!id && !MUT(M_ID_BEFORE_LOCK))
+		item->id = ++scene->id_counter;
 	if (!MUT(M_LINK_AFTER_UNLOCK))
 		mutant_link(scene, item, insert_after);
 	full_unlock(scene);

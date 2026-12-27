@@ -111,7 +111,7 @@ fn grid_matches_the_original() {
 fn grid_catches_every_mutant() {
     // SAFETY: no arguments.
     let mutants = unsafe { oracle_scene_add_internal_mutants() };
-    assert!(mutants >= 20);
+    assert!(mutants >= 21);
     let scripts = grid();
     for index in 0..mutants {
         assert!(

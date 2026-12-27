@@ -21,7 +21,7 @@ unsafe extern "C" {
     fn obs_scene_add_internal_log_recursion();
     fn obs_scene_add_internal_mutex_destroy(ctx: *mut c_void);
     fn obs_scene_add_internal_source_release(source: *mut c_void);
-    fn obs_scene_add_internal_next_id(scene: *mut c_void) -> i64;
+    fn obs_scene_add_internal_assign_next_id(scene: *mut c_void, item: *mut c_void);
     fn obs_scene_add_internal_item_alloc(
         ctx: *mut c_void,
         scene: *mut c_void,
@@ -156,9 +156,9 @@ impl AddInternal for Live {
         unsafe { obs_scene_add_internal_source_release(source.0) }
     }
 
-    fn next_id(&mut self, scene: Scene) -> i64 {
-        // SAFETY: see the impl.
-        unsafe { obs_scene_add_internal_next_id(scene.0) }
+    fn assign_next_id(&mut self, scene: Scene, of: Item) {
+        // SAFETY: see the impl; the lock is held.
+        unsafe { obs_scene_add_internal_assign_next_id(scene.0, of.0) }
     }
 
     fn item_alloc(&mut self, scene: Scene, source: Source, id: i64) -> Item {

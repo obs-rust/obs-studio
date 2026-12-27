@@ -291,7 +291,7 @@ fn every_call_matches_c() {
 fn planted_mutants_are_caught() {
     // SAFETY: reads a constant.
     let count = unsafe { oracle_scene_load_mutants() };
-    assert_eq!(count, 16);
+    assert_eq!(count, 17);
     for index in 0..count {
         assert!(
             grid().any(|script| {
