@@ -137,13 +137,13 @@ fn plain_stop(code: i32) -> Vec<Call> {
 /// The calls of the reconnect route after the reconnect decision, with no
 /// delay.
 fn plain_reconnect(was: bool) -> Vec<Call> {
-    vec![
-        Call::Reconnecting,
-        Call::DelayActive,
-        Call::DelayActive,
-        Call::EndForReconnect,
-        Call::Reconnect(was),
-    ]
+    let mut calls = vec![Call::Reconnecting, Call::DelayActive, Call::DelayActive];
+    if !was {
+        // A first reconnect is announced before the capture ends (#8048).
+        calls.push(Call::ReconnectComing);
+    }
+    calls.extend([Call::EndForReconnect, Call::Reconnect(was)]);
+    calls
 }
 
 fn with(prefix: &[Call], rest: Vec<Call>) -> Vec<Call> {
@@ -385,6 +385,7 @@ fn reconnect_holds_active_delay() {
         Call::AddRestartRef,
         Call::DelayActive,
         Call::SetReconnecting(true),
+        Call::ReconnectComing,
         Call::EndForReconnect,
         Call::Reconnect(false),
     ]));

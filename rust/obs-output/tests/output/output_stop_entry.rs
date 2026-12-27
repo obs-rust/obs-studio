@@ -201,6 +201,15 @@ fn gates() -> Vec<Call> {
     ]
 }
 
+/// The calls that find an output idle: `active` read again (#8048), then
+/// the stop record asked about a coming reconnect, and `reconnecting` read
+/// again.
+fn idle_gates() -> Vec<Call> {
+    let mut calls = gates();
+    calls.extend([Call::Active, Call::StopBeforeReconnect, Call::Reconnecting]);
+    calls
+}
+
 /// The calls of a plain stop with no stop in progress, after the flags.
 fn plain_tail() -> Vec<Call> {
     vec![
@@ -242,7 +251,7 @@ fn idle_output_is_a_no_op() {
     let mut m = Model::new();
     m.stop_code = DISCONNECTED;
     stop(&mut m);
-    assert_eq!(m.take(), (gates(), vec![]));
+    assert_eq!(m.take(), (idle_gates(), vec![]));
     assert_eq!(m.stop_code, DISCONNECTED);
     assert!(!m.in_progress);
 }
@@ -254,7 +263,7 @@ fn starting_output_is_left_alone() {
     m.flags |= OBS_OUTPUT_ENCODED;
     m.active_delay_ns = 5;
     stop(&mut m);
-    assert_eq!(m.take(), (gates(), vec![]));
+    assert_eq!(m.take(), (idle_gates(), vec![]));
     assert!(!m.in_progress);
 }
 

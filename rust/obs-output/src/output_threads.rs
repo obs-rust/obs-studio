@@ -290,6 +290,9 @@ struct LastStop {
     handed_on: bool,
     /// A reconnect was given up for it while it ran.
     dropped: bool,
+    /// The capture is ending for a first reconnect that has not looked for a
+    /// stop yet (#8048).
+    coming: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -351,6 +354,7 @@ impl Answers {
     /// only to settle.
     pub fn started(&self) {
         self.with_stop(|stop| {
+            stop.coming = false;
             if stop.running.is_none() {
                 stop.answer = Answer::None;
                 return;
@@ -422,6 +426,7 @@ impl Answers {
     /// `ending` is as for [`Self::settle`].
     pub fn reconnect(&self, begin: impl FnOnce(), ending: impl FnOnce() -> bool) -> Reconnect {
         self.with_stop(|stop| {
+            stop.coming = false;
             if stop.over() {
                 begin();
                 return Reconnect::Begun;
@@ -437,12 +442,33 @@ impl Answers {
 
     /// The connection dropped, and the capture is about to end for a first
     /// reconnect that [`Self::reconnect`] has not looked at yet (#8048).
-    pub fn reconnect_coming(&self) {}
+    /// Until it looks, the output is neither active nor reconnecting.
+    pub fn reconnect_coming(&self) {
+        self.with_stop(|stop| stop.coming = true);
+    }
 
     /// `obs_output_stop()` found the output neither active nor reconnecting:
-    /// true when a reconnect is coming, whose stop this then is (#8048).
+    /// true when a reconnect is coming, whose stop this then is (#8048). The
+    /// stop is recorded as asked for, so [`Self::reconnect`] refuses to start
+    /// and sees to the "stop": the capture has ended already, and nothing
+    /// else is left to stop. False when the reconnect looked first: it marked
+    /// the output as reconnecting in the same step, and the caller sees that.
+    ///
+    /// A stop that is still in the plugin from before the last start keeps
+    /// the record; this one then finds nothing, as before.
     pub fn stop_before_reconnect(&self) -> bool {
-        false
+        self.with_stop(|stop| {
+            if !stop.coming || stop.running.is_some() {
+                return false;
+            }
+            if stop.over() {
+                stop.answer = Answer::Asked;
+                stop.restarted = false;
+                stop.handed_on = false;
+                stop.dropped = false;
+            }
+            true
+        })
     }
 
     /// The end thread ended the capture: true when it sends the "stop".

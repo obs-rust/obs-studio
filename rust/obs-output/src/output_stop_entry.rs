@@ -2,7 +2,10 @@
 //!
 //! A NULL output stops at the `obs_output_valid()` diagnostic, and an output
 //! without plugin data is refused. An output that is neither active nor
-//! reconnecting is left alone. A reconnecting output goes to
+//! reconnecting is left alone, unless the reconnect that its dropped
+//! connection starts is still to come, or a reconnect succeeded between the
+//! reads (#8048, an intentional difference from the C, which loses the stop
+//! in both cases). A reconnecting output goes to
 //! `obs_output_force_stop()`. Otherwise an encoded output
 //! ([`encoded`](crate::output_stop::encoded)) with a running delay
 //! ([`delay_on`](crate::output_stop::delay_on)) starts the delayed stop,
@@ -61,7 +64,13 @@ pub fn stop<O: Output>(output: &mut O) {
     if !output.has_data() {
         return;
     }
-    if !output.active() && !output.reconnecting() {
+    // A reconnect that succeeds sets `active` before it clears
+    // `reconnecting`: `active` read again after both is true then (#8048).
+    let idle = !output.active() && !output.reconnecting() && !output.active();
+    // A dropped connection ends the capture before its first reconnect marks
+    // the output as reconnecting: that reconnect takes the stop, or it
+    // looked first and the output is reconnecting now (#8048).
+    if idle && (output.stop_before_reconnect() || !output.reconnecting()) {
         return;
     }
     if output.reconnecting() {
