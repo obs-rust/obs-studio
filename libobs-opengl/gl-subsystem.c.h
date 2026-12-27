@@ -897,11 +897,24 @@ struct fbo_info *get_fbo(gs_texture_t *tex, uint32_t width, uint32_t height)
 	if (tex->fbo && tex->fbo->width == width && tex->fbo->height == height && tex->fbo->format == tex->format)
 		return tex->fbo;
 
-	GLuint fbo;
+	GLuint fbo = 0;
 	gl_clear_errors();
 	glGenFramebuffers(1, &fbo);
-	if (!gl_success("glGenFramebuffers"))
+	if (!gl_success("glGenFramebuffers")) {
+		/* a name it gave all the same is not kept */
+		if (fbo) {
+			glDeleteFramebuffers(1, &fbo);
+			gl_success("glDeleteFramebuffers");
+		}
 		return NULL;
+	}
+
+	/* The one for the last size goes, also while it is the device's. */
+	if (tex->fbo) {
+		if (tex->device && tex->device->cur_fbo == tex->fbo)
+			tex->device->cur_fbo = NULL;
+		fbo_info_destroy(tex->fbo);
+	}
 
 	tex->fbo = bmalloc(sizeof(struct fbo_info));
 	tex->fbo->fbo = fbo;

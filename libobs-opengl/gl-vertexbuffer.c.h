@@ -48,14 +48,17 @@ static bool create_buffers(struct gs_vertex_buffer *vb)
 	da_reserve(vb->uv_sizes, vb->data->num_tex);
 
 	for (i = 0; i < vb->data->num_tex; i++) {
-		GLuint tex_buffer;
+		GLuint tex_buffer = 0;
 		struct gs_tvertarray *tv = vb->data->tvarray + i;
 		size_t size = vb->data->num * sizeof(float) * tv->width;
+		bool created = gl_create_buffer(GL_ARRAY_BUFFER, &tex_buffer, (GLsizeiptr)size, tv->array, usage);
 
-		if (!gl_create_buffer(GL_ARRAY_BUFFER, &tex_buffer, (GLsizeiptr)size, tv->array, usage))
+		/* deleted with the others, also when its content failed */
+		if (tex_buffer)
+			da_push_back(vb->uv_buffers, &tex_buffer);
+		if (!created)
 			return false;
 
-		da_push_back(vb->uv_buffers, &tex_buffer);
 		da_push_back(vb->uv_sizes, &tv->width);
 	}
 
@@ -115,12 +118,15 @@ void gs_vertexbuffer_destroy(gs_vertbuffer_t *vb)
 static inline void gs_vertexbuffer_flush_internal(gs_vertbuffer_t *vb, const struct gs_vb_data *data)
 {
 	size_t i;
-	size_t num_tex = data->num_tex < vb->data->num_tex ? data->num_tex : vb->data->num_tex;
+	size_t num_tex;
 
+	/* a static buffer has no data any more */
 	if (!vb->dynamic) {
 		blog(LOG_ERROR, "vertex buffer is not dynamic");
 		goto failed;
 	}
+
+	num_tex = data->num_tex < vb->data->num_tex ? data->num_tex : vb->data->num_tex;
 
 	if (data->points) {
 		if (!update_buffer(GL_ARRAY_BUFFER, vb->vertex_buffer, data->points, data->num * sizeof(struct vec3)))

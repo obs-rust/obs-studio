@@ -219,8 +219,7 @@ impl Texture {
     }
 
     /// `get_fbo`: the framebuffer to read this texture through, made for the
-    /// size. The C keeps the one for the last size only, but does not delete
-    /// the one before; this does.
+    /// size. Only the one for the last size is kept.
     fn framebuffer(&mut self, width: u32, height: u32) -> Option<&Framebuffer> {
         let fits = |sized: &SizedFramebuffer| (sized.width, sized.height) == (width, height);
         if !self.framebuffer.as_ref().is_some_and(fits) {
