@@ -1,12 +1,12 @@
 {
   "repo": "obs-rust/obs-studio",
-  "generated_at": "2026-12-27T05:54:32Z",
-  "generated_pacific": "Dec 26, 2026 09:54 PM PST",
-  "since": "2026-12-26T08:00:00Z",
+  "generated_at": "2026-12-27T15:25:03Z",
+  "generated_pacific": "Dec 27, 2026 07:25 AM PST",
+  "since": "2026-12-27T08:00:00Z",
   "since_caption": "new since 12:00 AM Pacific (America/Los_Angeles)",
-  "today_total": 19,
+  "today_total": 10,
   "ranked_by": "merged_prs",
-  "merged_pr_total": 4315,
+  "merged_pr_total": 4329,
   "unattributed_prs": [],
   "contributors": [
     {
@@ -4519,13 +4519,13 @@
     {
       "login": "rdoupe",
       "avatar_url": "https://github.com/rdoupe.png?size=200",
-      "merged_prs": 1163,
-      "issues_filed": 923,
-      "today_prs": 17,
-      "today_badge": "<span class=\"delta delta-up\" title=\"+17 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+17</span>",
-      "score": 1163,
+      "merged_prs": 1169,
+      "issues_filed": 924,
+      "today_prs": 4,
+      "today_badge": "<span class=\"delta delta-up\" title=\"+4 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+4</span>",
+      "score": 1169,
       "first_contribution": "2026-10-10T22:17:15Z",
-      "last_contribution": "2026-12-27T04:07:04Z",
+      "last_contribution": "2026-12-27T14:17:20Z",
       "pr_numbers": [
         109,
         193,
@@ -5689,9 +5689,16 @@
         8077,
         8078,
         8079,
-        8081
+        8081,
+        8086,
+        8088,
+        8089,
+        8090,
+        8091,
+        8093
       ],
       "issue_numbers": [
+        8087,
         8080,
         8072,
         8069,
@@ -7299,13 +7306,13 @@
     {
       "login": "Garuda2703",
       "avatar_url": "https://github.com/Garuda2703.png?size=200",
-      "merged_prs": 62,
+      "merged_prs": 67,
       "issues_filed": 53,
-      "today_prs": 2,
-      "today_badge": "<span class=\"delta delta-up\" title=\"+2 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+2</span>",
-      "score": 62,
+      "today_prs": 5,
+      "today_badge": "<span class=\"delta delta-up\" title=\"+5 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+5</span>",
+      "score": 67,
       "first_contribution": "2026-12-08T12:19:49Z",
-      "last_contribution": "2026-12-26T10:17:12Z",
+      "last_contribution": "2026-12-27T14:47:55Z",
       "pr_numbers": [
         6287,
         6375,
@@ -7368,7 +7375,12 @@
         7882,
         7891,
         7894,
-        8052
+        8052,
+        8055,
+        8056,
+        8057,
+        8058,
+        8059
       ],
       "issue_numbers": [
         7648,
@@ -7909,6 +7921,34 @@
       "rank": 14
     },
     {
+      "login": "nglmercer",
+      "avatar_url": "https://github.com/nglmercer.png?size=200",
+      "merged_prs": 6,
+      "issues_filed": 6,
+      "today_prs": 1,
+      "today_badge": "<span class=\"delta delta-up\" title=\"+1 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+1</span>",
+      "score": 6,
+      "first_contribution": "2026-12-19T04:46:35Z",
+      "last_contribution": "2026-12-27T09:39:14Z",
+      "pr_numbers": [
+        7233,
+        7246,
+        7571,
+        8068,
+        8084,
+        8085
+      ],
+      "issue_numbers": [
+        8083,
+        8082,
+        8067,
+        8066,
+        7270,
+        7237
+      ],
+      "rank": 15
+    },
+    {
       "login": "wesleyhawes",
       "avatar_url": "https://github.com/wesleyhawes.png?size=200",
       "merged_prs": 4,
@@ -7927,7 +7967,7 @@
       "issue_numbers": [
         4850
       ],
-      "rank": 15
+      "rank": 16
     },
     {
       "login": "icp4u",
@@ -7950,7 +7990,7 @@
         24,
         21
       ],
-      "rank": 16
+      "rank": 17
     },
     {
       "login": "Mquarmoc",
@@ -7968,7 +8008,7 @@
         72
       ],
       "issue_numbers": [],
-      "rank": 17
+      "rank": 18
     },
     {
       "login": "cmdr-chara",
@@ -7986,7 +8026,7 @@
         278
       ],
       "issue_numbers": [],
-      "rank": 18
+      "rank": 19
     },
     {
       "login": "amsterdamboomer",
@@ -8006,7 +8046,7 @@
       "issue_numbers": [
         2482
       ],
-      "rank": 19
+      "rank": 20
     },
     {
       "login": "aj47",
@@ -8028,31 +8068,6 @@
         6157,
         6155,
         6154
-      ],
-      "rank": 20
-    },
-    {
-      "login": "nglmercer",
-      "avatar_url": "https://github.com/nglmercer.png?size=200",
-      "merged_prs": 3,
-      "issues_filed": 6,
-      "today_prs": 0,
-      "today_badge": "<span class=\"delta delta-none\" title=\"none since midnight Pacific\">&ndash;</span>",
-      "score": 3,
-      "first_contribution": "2026-12-19T04:46:35Z",
-      "last_contribution": "2026-12-23T14:53:44Z",
-      "pr_numbers": [
-        7233,
-        7246,
-        7571
-      ],
-      "issue_numbers": [
-        8083,
-        8082,
-        8067,
-        8066,
-        7270,
-        7237
       ],
       "rank": 21
     },
@@ -8247,13 +8262,13 @@
     {
       "login": "Garuda2703",
       "avatar_url": "https://github.com/Garuda2703.png?size=200",
-      "recent_prs": 7,
+      "recent_prs": 8,
       "rank": 1
     },
     {
-      "login": "diamondjirapat",
-      "avatar_url": "https://github.com/diamondjirapat.png?size=200",
-      "recent_prs": 5,
+      "login": "nglmercer",
+      "avatar_url": "https://github.com/nglmercer.png?size=200",
+      "recent_prs": 3,
       "rank": 2
     }
   ],
@@ -8281,12 +8296,6 @@
       "avatar_url": "https://github.com/thiccguy21.png?size=200",
       "first_pr": 7425,
       "first_merge": "2026-12-22T03:10:32+00:00"
-    },
-    {
-      "login": "madhasoeki",
-      "avatar_url": "https://github.com/madhasoeki.png?size=200",
-      "first_pr": 7371,
-      "first_merge": "2026-12-20T14:22:28+00:00"
     }
   ]
 }
