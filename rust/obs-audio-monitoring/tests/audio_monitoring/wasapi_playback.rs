@@ -545,6 +545,57 @@ fn a_missing_device_is_tried_after_one_second_and_then_less_often() {
 }
 
 #[test]
+fn an_explicit_endpoint_that_fails_to_activate_keeps_trying_and_recovers() {
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"speaker-id");
+    let source = fake.add_source(Source::default());
+    let monitor =
+        wasapi_monitor::create(&mut fake, source).expect("the explicit endpoint is there");
+    call(&mut fake, monitor, source);
+    assert_eq!(fake.playback_output_frames, 64);
+    assert!(fake.monitor(monitor).client);
+    assert_eq!(fake.count("get_default_endpoint"), 0);
+    assert_eq!(fake.count("get_device"), 1);
+    fake.clear_trace();
+    fake.playback_output_frames = 0;
+
+    // The stream is lost, and from then on the explicit endpoint is found by
+    // GetDevice() but Activate() fails on every try.
+    fake.playback_padding = E_FAIL;
+    fake.activate = E_FAIL;
+    let opens = opens_in(&mut fake, monitor, source, 40);
+
+    // The loss, one try at the next packet, then after 1, 2, 4, 8, 16 s.
+    assert_eq!(opens, vec![0.01, 1.01, 3.01, 7.01, 15.01, 31.01]);
+    // Every try asked for the explicit endpoint, never the default one.
+    assert_eq!(fake.count("get_device"), 6);
+    assert_eq!(fake.count("get_default_endpoint"), 0);
+    assert_eq!(fake.count("activate"), 6);
+    // The loss and the first failed Activate, each once; no other endpoint is
+    // tried in between.
+    assert_eq!(
+        fake.playback_logs,
+        vec![(StreamCall::GetCurrentPadding, E_FAIL)]
+    );
+    assert_eq!(fake.logs.len(), 1, "{:?}", fake.logs);
+    assert_eq!(fake.logs[0].1, Log::Activate { hr: E_FAIL });
+    assert!(!fake.monitor(monitor).client);
+    assert_eq!(fake.playback_output_frames, 0);
+
+    // Activate() works again: after the last wait the explicit endpoint opens
+    // by itself, plays, and ends the wait.
+    fake.activate = 0;
+    fake.playback_padding = 0;
+    assert_eq!(opens_in(&mut fake, monitor, source, 30).len(), 1);
+    assert_eq!(fake.count("get_default_endpoint"), 0);
+    assert_eq!(fake.count("get_device"), 7);
+    assert_eq!(fake.plays_again_logs, 1);
+    assert_eq!(fake.monitor(monitor).retry, Retry::NONE);
+    assert!(fake.monitor(monitor).client);
+    assert_eq!(fake.playback_output_frames, 64);
+}
+
+#[test]
 fn a_device_that_opens_but_refuses_every_packet_is_left_alone_too() {
     let (mut fake, source, monitor) = lost_monitor();
     fake.playback_padding = 0;
