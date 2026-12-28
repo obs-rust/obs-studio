@@ -3113,7 +3113,8 @@ area.
   the source is painted on the CPU instead, and the log says so. *Linux*,
   pending merge. Issue
   [#7208](https://github.com/obs-rust/obs-studio/issues/7208), PR
-  [obs-rust/obs-browser#24](https://github.com/obs-rust/obs-browser/pull/24).
+  [obs-rust/obs-browser#24](https://github.com/obs-rust/obs-browser/pull/24),
+  [obs-rust/obs-browser#25](https://github.com/obs-rust/obs-browser/pull/25).
 - Plugins that upload DXT-compressed textures (for example HAP video) show
   their image with the OpenGL renderer instead of black, including textures
   whose width or height is not a multiple of 4. *Linux, macOS*, pending
