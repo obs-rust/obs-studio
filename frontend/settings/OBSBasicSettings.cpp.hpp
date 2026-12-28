@@ -670,6 +670,7 @@ void OBSBasicSettings::BuildOutputPage()
 	outputUi->advOutFFABitrate->setSuffix(" Kbps");
 	connect(outputUi->outputMode, &QComboBox::currentIndexChanged, this,
 		&OBSBasicSettings::UpdateStreamDelayEstimate);
+	connect(outputUi->outputMode, &QComboBox::currentIndexChanged, this, &OBSBasicSettings::UpdateAutoRemuxText);
 	connect(outputUi->simpleOutputVBitrate, &QSpinBox::valueChanged, this,
 		&OBSBasicSettings::UpdateStreamDelayEstimate);
 	connect(outputUi->simpleOutputABitrate, &QComboBox::currentIndexChanged, this,
@@ -3548,15 +3549,27 @@ void OBSBasicSettings::InitVideoPage()
 	}
 }
 
-/* The Output page decides the text, also while the Advanced page is not built. */
+/* The text depends on the recording format of the selected output mode: the one
+ * on the Output page, or the saved one before that page was opened. */
 void OBSBasicSettings::UpdateAutoRemuxText()
 {
 	if (!advancedUi) {
 		return;
 	}
 
+	const bool simple = CurrentIsSimpleOutputMode();
+	QString format;
+	QString quality;
+	if (tabInitState.IsInitialized(SettingsTabPolicy::Tab::Output)) {
+		format = GetComboData(simple ? outputUi->simpleOutRecFormat : outputUi->advOutRecFormat);
+		quality = GetComboData(outputUi->simpleOutRecQuality);
+	} else {
+		format = config_get_string(main->Config(), simple ? "SimpleOutput" : "AdvOut", "RecFormat2");
+		quality = config_get_string(main->Config(), "SimpleOutput", "RecQuality");
+	}
+
 	QString text = QTStr("Basic.Settings.Advanced.AutoRemux").arg("mp4");
-	if (recordsMp4OrMov) {
+	if ((format == "mp4" || format == "mov") && !(simple && quality == "Lossless")) {
 		text += " " + QTStr("Basic.Settings.Advanced.AutoRemux.MP4");
 	}
 	advancedUi->autoRemux->setText(text);
@@ -3604,20 +3617,6 @@ void OBSBasicSettings::InitAdvancedPage()
 	LoadAdvancedSettings();
 	loading = true;
 
-	if (!tabInitState.IsInitialized(SettingsTabPolicy::Tab::Output)) {
-		bool mp4OrMov = false;
-		if (CurrentIsSimpleOutputMode()) {
-			const char *qual = config_get_string(main->Config(), "SimpleOutput", "RecQuality");
-			const char *fmt = config_get_string(main->Config(), "SimpleOutput", "RecFormat2");
-			mp4OrMov = (!qual || strcmp(qual, "Lossless") != 0) && fmt &&
-				   (strcmp(fmt, "mp4") == 0 || strcmp(fmt, "mov") == 0);
-		} else {
-			const char *fmt = config_get_string(main->Config(), "AdvOut", "RecFormat2");
-			mp4OrMov = fmt && (strcmp(fmt, "mp4") == 0 || strcmp(fmt, "mov") == 0);
-		}
-
-		recordsMp4OrMov = mp4OrMov;
-	}
 	UpdateAutoRemuxText();
 
 	UpdateAdvNetworkGroup();
@@ -5526,9 +5525,6 @@ void OBSBasicSettings::AdvOutRecCheckWarnings()
 		}
 
 		warningMsg += QTStr("OutputWarnings.MP4Recording");
-		recordsMp4OrMov = true;
-	} else {
-		recordsMp4OrMov = false;
 	}
 	UpdateAutoRemuxText();
 
@@ -6334,9 +6330,6 @@ void OBSBasicSettings::SimpleRecordingEncoderChanged()
 			warning += "\n\n";
 		}
 		warning += QTStr("OutputWarnings.MP4Recording");
-		recordsMp4OrMov = true;
-	} else {
-		recordsMp4OrMov = false;
 	}
 	UpdateAutoRemuxText();
 
