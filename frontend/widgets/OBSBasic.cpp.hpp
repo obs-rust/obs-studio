@@ -198,6 +198,7 @@ OBSBasic::OBSBasic(QWidget *parent) : OBSMainWindow(parent), ui(new Ui::OBSBasic
 	/* Docks keep the sizes the user gave them when the window changes
 	 * (obs-rust/obs-studio#2225, #3740, #5230). Reset Docks restores this
 	 * default layout and sizes it (#5462). */
+	LayoutAtMinimum(this);
 	dockLayout = new DockLayout(this);
 	dockLayout->SetDefault({ui->scenesDock, ui->sourcesDock, ui->mixerDock, ui->transitionsDock, controlsDock});
 

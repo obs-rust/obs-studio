@@ -7,6 +7,7 @@
 
 /* utility/DockLayout.cpp */
 #include "frontend/utility/DockLayout.hpp"
+#include "frontend/utility/LayoutAtMinimum.hpp"
 
 #ifdef OBS_FRONTEND_RUST
 #include "frontend/utility/obs-dock-layout.h"

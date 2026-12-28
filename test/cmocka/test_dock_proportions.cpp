@@ -12,11 +12,14 @@
 
 #include <QApplication>
 #include <QDockWidget>
+#include <QEvent>
 #include <QLabel>
+#include <QLayout>
 #include <QMainWindow>
 #include <QTest>
 
 #include "frontend/utility/DockLayout.hpp"
+#include "frontend/utility/LayoutAtMinimum.hpp"
 
 #include <string>
 
@@ -204,6 +207,47 @@ static void dragged_separator_is_kept(void **state)
 	settle();
 	f->window->resize(1600, 900);
 	settle();
+	assert_same_shares(before, widths(f));
+}
+
+/* Counts how often the window lays itself out again. */
+class LayoutCounter : public QObject {
+public:
+	int count = 0;
+
+	bool eventFilter(QObject *, QEvent *event) override
+	{
+		count += event->type() == QEvent::LayoutRequest;
+		return false;
+	}
+};
+
+/* A window manager makes the window smaller than its minimum size (#7799). */
+static void below_the_minimum_size_keeps_shares(void **state)
+{
+	auto *f = static_cast<Fixture *>(*state);
+	LayoutAtMinimum(f->window);
+	const QList<int> before = widths(f);
+
+	f->window->layout()->setSizeConstraint(QLayout::SetNoConstraint);
+	f->window->setMinimumSize(1, 1);
+	f->window->resize(300, 120);
+	settle();
+	print_widths("below the minimum", widths(f));
+	assert_int_equal(f->window->width(), 300);
+	for (int width : widths(f)) {
+		assert_true(width >= dock_min_width);
+	}
+
+	LayoutCounter counter;
+	f->window->installEventFilter(&counter);
+	QTest::qWait(200);
+	printf("%d layouts at rest\n", counter.count);
+	assert_int_equal(counter.count, 0);
+
+	f->window->resize(1600, 900);
+	settle();
+	print_widths("large again", widths(f));
 	assert_same_shares(before, widths(f));
 }
 
@@ -516,6 +560,7 @@ int main(int argc, char **argv)
 		cmocka_unit_test_setup_teardown(narrow_then_wide_keeps_shares, setup, teardown),
 		cmocka_unit_test_setup_teardown(narrow_in_steps_then_wide_keeps_shares, setup, teardown),
 		cmocka_unit_test_setup_teardown(dragged_separator_is_kept, setup, teardown),
+		cmocka_unit_test_setup_teardown(below_the_minimum_size_keeps_shares, setup, teardown),
 		cmocka_unit_test_setup_teardown(unclamped_resize_is_untouched, setup, teardown),
 		cmocka_unit_test_setup_teardown(a_tab_click_keeps_the_dragged_width, setup, teardown),
 		cmocka_unit_test_setup_teardown(side_column_comes_back_after_narrow_then_wide, setup_column,

@@ -46,6 +46,7 @@ fn canonical_dock_proportions_is_registered() {
             "frontend/utility/DockLayout.hpp",
             "frontend/utility/ExtraDocks.cpp.hpp",
             "frontend/utility/ExtraDocks.hpp",
+            "frontend/utility/LayoutAtMinimum.hpp",
             "frontend/utility/obs-dock-layout.h"
         ]
     );
