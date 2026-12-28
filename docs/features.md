@@ -3430,6 +3430,11 @@ area.
   [#5245](https://github.com/obs-rust/obs-studio/pull/5245),
   [#5362](https://github.com/obs-rust/obs-studio/pull/5362),
   [#5411](https://github.com/obs-rust/obs-studio/pull/5411).
+- Docks that share a tab group keep their sizes too. A click on a tab
+  resized the docks beside it after a separator had been dragged, and a
+  dock area with a tab group stayed small after the window had been narrow,
+  for example in a tiling window manager. *All*, pending merge. Issue
+  [#7665](https://github.com/obs-rust/obs-studio/issues/7665).
 
 - A layout saved before the dock sizes existed (a `BasicWindow/DockState`
   with no `BasicWindow/DockSizes` next to it) that hides every dock is what
