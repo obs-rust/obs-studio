@@ -3280,6 +3280,7 @@ area.
   [#757](https://github.com/obs-rust/obs-studio/issues/757), PR
   [#758](https://github.com/obs-rust/obs-studio/pull/758), upstream
   [obsproject/obs-studio#10448](https://github.com/obsproject/obs-studio/issues/10448).
+- **Long source names end in an ellipsis.** A name that is too long for the Sources list was cut in the middle of a letter. *All platforms*, pending merge. Issue [#7798](https://github.com/obs-rust/obs-studio/issues/7798).
 - The Replay Buffer memory estimate in Settings > Output goes back to the
   normal colour when it is under the limit again. *All*, 2026-10-14. Issue
   [#759](https://github.com/obs-rust/obs-studio/issues/759), PR
@@ -3537,7 +3538,6 @@ area.
   longer crashes OBS. *All*, pending merge. Issue
   [#7893](https://github.com/obs-rust/obs-studio/issues/7893)
   (obsproject/obs-studio#14379).
-- **Long source names end in an ellipsis.** A name that is too long for the Sources list was cut in the middle of a letter. *All platforms*, pending merge. Issue [#7798](https://github.com/obs-rust/obs-studio/issues/7798).
 - A spin box no longer cuts off its own text when its window is made small:
   at the main window's minimum size, Scene Transitions showed `300 r`
   instead of `300 ms`. A spin box is now never narrower than Qt's own
