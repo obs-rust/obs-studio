@@ -572,3 +572,177 @@ fn hal_speaker_layout_maps_supported_counts_and_rejects_others() {
         assert_eq!(hal_speaker_layout(channels), None);
     }
 }
+
+#[test]
+fn create_retries_when_selection_changes_during_open() {
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"dev-1");
+    fake.change_device_on("cfstring_create", Some(b"dev-2"));
+    let s = plain(&mut fake);
+
+    let m = create(&mut fake, s).expect("monitor opened on new device");
+    assert_eq!(
+        fake.copied_device_ids,
+        vec![Some(b"dev-1".to_vec()), Some(b"dev-2".to_vec())]
+    );
+    assert_eq!(
+        fake.cf_uids,
+        vec![Some(b"dev-1".to_vec()), Some(b"dev-2".to_vec())]
+    );
+    assert_eq!(fake.registered, vec![m]);
+    assert_eq!(fake.releases, vec![0]);
+    assert_eq!(fake.sources[s].callbacks, 1);
+    assert!(fake.monitor(m).use_hal);
+    assert_eq!(fake.trace.iter().filter(|&&t| t == "add_callback").count(), 1);
+    assert!(fake.locked_server_calls.is_empty());
+}
+
+#[test]
+fn create_retries_when_selection_changes_during_audioqueue_start() {
+    let mut fake = Fake::new();
+    fake.default_output_device_ok = false;
+    fake.change_device_on("queue_start", Some(b"dev-2"));
+    let s = plain(&mut fake);
+
+    let m = create(&mut fake, s).expect("monitor opened on new device");
+    assert_eq!(
+        fake.copied_device_ids,
+        vec![Some(b"default".to_vec()), Some(b"dev-2".to_vec())]
+    );
+    assert_eq!(fake.registered, vec![m]);
+    assert_eq!(fake.releases, vec![0]);
+    assert_eq!(fake.sources[s].callbacks, 1);
+    assert!(fake.monitor(m).use_hal);
+    assert!(!fake.trace.contains(&"remove_callback"));
+    assert_eq!(fake.trace.iter().filter(|&&t| t == "queue_stop").count(), 1);
+    assert_eq!(fake.trace.iter().filter(|&&t| t == "queue_dispose").count(), 1);
+    assert_eq!(fake.trace.iter().filter(|&&t| t == "add_callback").count(), 1);
+    assert!(fake.locked_server_calls.is_empty());
+}
+
+#[test]
+fn create_rejects_monitor_when_selection_changes_before_registration() {
+    let mut fake = Fake::new();
+    fake.change_device_on("register", Some(b"dev-2"));
+    let s = plain(&mut fake);
+
+    let m = create(&mut fake, s).expect("monitor opened on new device");
+    assert_eq!(m, 1);
+    assert_eq!(
+        fake.copied_device_ids,
+        vec![Some(b"default".to_vec()), Some(b"dev-2".to_vec())]
+    );
+    assert_eq!(fake.registered, vec![m]);
+    assert_eq!(fake.releases, vec![0]);
+    assert!(!fake.trace.contains(&"remove_callback"));
+    assert_eq!(fake.trace.iter().filter(|&&t| t == "add_callback").count(), 1);
+    assert!(fake.monitor(m).use_hal);
+    assert_eq!(fake.sources[s].callbacks, 1);
+    assert!(fake.locked_server_calls.is_empty());
+}
+
+#[test]
+fn create_retries_after_failed_open_when_selection_changed() {
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"dev-1");
+    fake.translate_ok = false;
+    fake.queue_new_status = -1;
+    fake.change_device_on("cfstring_create", Some(b"dev-2"));
+    let s = plain(&mut fake);
+
+    assert!(create(&mut fake, s).is_none());
+    assert_eq!(
+        fake.copied_device_ids,
+        vec![Some(b"dev-1".to_vec()), Some(b"dev-2".to_vec())]
+    );
+    assert_eq!(fake.releases, vec![0, 1]);
+    assert!(fake.registered.is_empty());
+    assert_eq!(
+        fake.logs
+            .iter()
+            .filter(|log| matches!(log, Log::QueueCreateFailed { status: -1 }))
+            .count(),
+        2
+    );
+    assert!(fake.locked_server_calls.is_empty());
+}
+
+#[test]
+fn create_gives_up_after_bounded_attempts_when_selection_keeps_changing() {
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"dev-0");
+    for id in [
+        b"dev-1".as_slice(),
+        b"dev-2".as_slice(),
+        b"dev-3".as_slice(),
+        b"dev-4".as_slice(),
+        b"dev-5".as_slice(),
+        b"dev-6".as_slice(),
+        b"dev-7".as_slice(),
+        b"dev-8".as_slice(),
+    ] {
+        fake.change_device_on("cfstring_create", Some(id));
+    }
+    let s = plain(&mut fake);
+
+    assert!(create(&mut fake, s).is_none());
+    assert_eq!(fake.copied_device_ids.len(), 8);
+    assert_eq!(fake.releases.len(), 8);
+    assert!(fake.registered.is_empty());
+    assert_eq!(fake.sources[s].callbacks, 0);
+    assert!(!fake.trace.contains(&"add_callback"));
+    assert!(!fake.trace.contains(&"remove_callback"));
+    assert_eq!(fake.trace.iter().filter(|&&t| t == "io_proc_destroy").count(), 8);
+    assert_eq!(fake.trace.iter().filter(|&&t| t == "device_stop").count(), 8);
+    assert!(fake.locked_server_calls.is_empty());
+}
+
+#[test]
+fn reset_retries_when_selection_changes_during_reopen() {
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"dev-1");
+    let s = plain(&mut fake);
+    let m = create(&mut fake, s).expect("monitor");
+    assert_eq!(fake.copied_device_ids, vec![Some(b"dev-1".to_vec())]);
+
+    fake.change_device_on("cfstring_create", Some(b"dev-2"));
+    reset(&mut fake, m);
+
+    assert_eq!(
+        fake.copied_device_ids,
+        vec![
+            Some(b"dev-1".to_vec()),
+            Some(b"dev-1".to_vec()),
+            Some(b"dev-2".to_vec())
+        ]
+    );
+    assert_eq!(
+        fake.cf_uids,
+        vec![
+            Some(b"dev-1".to_vec()),
+            Some(b"dev-1".to_vec()),
+            Some(b"dev-2".to_vec())
+        ]
+    );
+    assert!(fake.monitor(m).use_hal);
+    assert!(fake.monitor(m).active);
+    assert_eq!(fake.registered, vec![m]);
+    assert_eq!(fake.releases.len(), 0);
+    assert_eq!(fake.sources[s].callbacks, 1);
+    assert_eq!(fake.trace.iter().filter(|&&t| t == "remove_callback").count(), 1);
+    assert_eq!(fake.trace.iter().filter(|&&t| t == "add_callback").count(), 2);
+    assert!(fake.locked_server_calls.is_empty());
+}
+
+#[test]
+fn device_id_snapshot_preserves_null_and_empty_distinction() {
+    for id in [None, Some(b"".as_slice())] {
+        let mut fake = Fake::new();
+        fake.device_id = id;
+        let s = plain(&mut fake);
+        assert!(create(&mut fake, s).is_none());
+        assert_eq!(fake.copied_device_ids, vec![id.map(<[u8]>::to_vec)]);
+        assert_eq!(fake.releases, vec![0]);
+        assert!(fake.locked_server_calls.is_empty());
+    }
+}

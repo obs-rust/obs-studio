@@ -614,9 +614,27 @@ void pulse_out_init_mutex(struct audio_monitor *monitor)
 	pthread_mutex_init_value(&monitor->playback_mutex);
 }
 
-const char *pulse_out_monitoring_device_id(void)
+static bool pulse_out_same_device_id(const char *a, const char *b)
 {
-	return obs->audio.monitoring_device_id;
+	if (!a || !b)
+		return a == b;
+	return strcmp(a, b) == 0;
+}
+
+char *pulse_out_copy_monitoring_device_id(void)
+{
+	pthread_mutex_lock(&obs->audio.monitoring_mutex);
+	char *copy = bstrdup(obs->audio.monitoring_device_id);
+	pthread_mutex_unlock(&obs->audio.monitoring_mutex);
+	return copy;
+}
+
+bool pulse_out_device_id_is_current(const char *id)
+{
+	pthread_mutex_lock(&obs->audio.monitoring_mutex);
+	bool current = pulse_out_same_device_id(id, obs->audio.monitoring_device_id);
+	pthread_mutex_unlock(&obs->audio.monitoring_mutex);
+	return current;
 }
 
 uint32_t pulse_out_source_output_flags(const obs_source_t *source)
@@ -957,9 +975,14 @@ struct audio_monitor *pulse_out_monitor_at(size_t index)
 	return obs->audio.monitors.array[index];
 }
 
-void pulse_out_register_monitor(struct audio_monitor *monitor)
+bool pulse_out_register_monitor_if_current(struct audio_monitor *monitor, const char *id)
 {
-	da_push_back(obs->audio.monitors, &monitor);
+	pthread_mutex_lock(&obs->audio.monitoring_mutex);
+	bool current = pulse_out_same_device_id(id, obs->audio.monitoring_device_id);
+	if (current)
+		da_push_back(obs->audio.monitors, &monitor);
+	pthread_mutex_unlock(&obs->audio.monitoring_mutex);
+	return current;
 }
 
 void pulse_out_unregister_monitor(struct audio_monitor *monitor)

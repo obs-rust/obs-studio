@@ -200,7 +200,7 @@ long pulse_out_opening(const struct audio_monitor *monitor);
 /* Gives the monitor a number no other opening has: a reopen noted with the
  * old one no longer finds it listed (obs-rust/obs-studio#7981). */
 void pulse_out_renumber(struct audio_monitor *monitor);
-/* Frees what pulse_out_strdup() returned. */
+/* Frees what pulse_out_strdup() or pulse_out_copy_monitoring_device_id() returned. */
 void pulse_out_free_string(char *string);
 /* The index of the sink of this name, or PA_INVALID_INDEX if there is none.
  * Returns false when the server did not answer. */
@@ -217,7 +217,8 @@ const char *pulse_out_sample_format_name(int32_t format);
 /* ---- Stream creation, init and teardown ---- */
 
 void pulse_out_init_mutex(struct audio_monitor *monitor);
-const char *pulse_out_monitoring_device_id(void);
+char *pulse_out_copy_monitoring_device_id(void);
+bool pulse_out_device_id_is_current(const char *id);
 uint32_t pulse_out_source_output_flags(const obs_source_t *source);
 obs_data_t *pulse_out_source_settings(obs_source_t *source);
 const char *pulse_out_settings_device_id(obs_data_t *settings);
@@ -275,7 +276,7 @@ void pulse_out_monitors_lock(void);
 void pulse_out_monitors_unlock(void);
 size_t pulse_out_monitor_count(void);
 struct audio_monitor *pulse_out_monitor_at(size_t index);
-void pulse_out_register_monitor(struct audio_monitor *monitor);
+bool pulse_out_register_monitor_if_current(struct audio_monitor *monitor, const char *id);
 void pulse_out_unregister_monitor(struct audio_monitor *monitor);
 void pulse_out_add_capture_callback(struct audio_monitor *monitor, pulse_out_capture_cb cb);
 void pulse_out_remove_capture_callback(struct audio_monitor *monitor, pulse_out_capture_cb cb);

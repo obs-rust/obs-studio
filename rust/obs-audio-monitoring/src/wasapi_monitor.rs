@@ -83,6 +83,10 @@ use crate::wasapi_retry::Retry;
 /// records it for the C playback path.
 pub const SOURCE_VIDEO: u32 = 1;
 
+/// Attempts allowed when the monitoring device changes while a monitor is
+/// being created or reset (#8045).
+pub const MAX_MONITOR_CREATE_ATTEMPTS: usize = 8;
+
 /// `WAVEFORMATEX`'s fields `init_wasapi()` reads: the device's mix format.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MixFormat {
@@ -182,9 +186,16 @@ pub trait Host {
     fn lock_playback(&mut self, monitor: Self::Monitor);
     /// `ReleaseSRWLockExclusive(&monitor->playback_mutex)`.
     fn unlock_playback(&mut self, monitor: Self::Monitor);
-    /// `pthread_mutex_lock()`, `da_push_back()`, `pthread_mutex_unlock()` on
-    /// `obs->audio.monitors` under `obs->audio.monitoring_mutex`.
-    fn register_monitor(&mut self, monitor: Self::Monitor);
+    /// Copies `obs->audio.monitoring_device_id` with `monitoring_mutex` held.
+    /// `None` is NULL and `Some(vec![])` is the empty string (#8045).
+    fn monitoring_device_id(&mut self) -> Option<Vec<u8>>;
+    /// Whether the monitoring device id is still `id`, compared under
+    /// `monitoring_mutex` without logging.
+    fn device_id_is_current(&mut self, id: Option<&[u8]>) -> bool;
+    /// `pthread_mutex_lock()`, compare the monitoring device id with `id` and
+    /// `da_push_back()` only on an exact match, then unlock. Returns whether
+    /// the monitor was pushed.
+    fn register_monitor_if_current(&mut self, monitor: Self::Monitor, id: Option<&[u8]>) -> bool;
     /// `pthread_mutex_lock()`, `da_erase_item()`, `pthread_mutex_unlock()` on
     /// `obs->audio.monitors` under `obs->audio.monitoring_mutex`.
     fn unregister_monitor(&mut self, monitor: Self::Monitor);
@@ -198,18 +209,15 @@ pub trait Host {
     /// `obs_source_get_settings()`, `obs_data_get_string(s, "device_id")`,
     /// `devices_match(s_dev_id, id)` and `obs_data_release()`, in that order:
     /// whether the source's own device is the one being monitored.
-    fn self_monitor_matches(&mut self, source: Self::Source) -> bool;
+    fn self_monitor_matches(&mut self, source: Self::Source, id: Option<&[u8]>) -> bool;
     /// `obs_source_add_audio_capture_callback(monitor->source,
     /// on_audio_playback, monitor)`.
     fn add_capture_callback(&mut self, monitor: Self::Monitor);
     /// `obs_source_remove_audio_capture_callback(monitor->source,
     /// on_audio_playback, monitor)`.
     fn remove_capture_callback(&mut self, monitor: Self::Monitor);
-    /// `obs->audio.monitoring_device_id` is not NULL. The id itself never
-    /// leaves the host: the core only asks the two questions the C asks of it.
-    fn has_device_id(&mut self) -> bool;
-    /// `strcmp(obs->audio.monitoring_device_id, "default") == 0`.
-    fn device_is_default(&mut self) -> bool;
+    /// `strcmp(id, "default") == 0`.
+    fn device_is_default(&mut self, id: Option<&[u8]>) -> bool;
 
     /// `blog()` through the file's `warn()` macro.
     fn log(&mut self, monitor: Self::Monitor, log: Log);
@@ -233,7 +241,7 @@ pub trait Host {
     fn get_default_endpoint(&mut self) -> i32;
     /// `os_utf8_to_wcs(id, 0, w_id, 512)` then
     /// `immde->lpVtbl->GetDevice(immde, w_id, &device)`.
-    fn get_device(&mut self) -> i32;
+    fn get_device(&mut self, id: Option<&[u8]>) -> i32;
     /// `device->lpVtbl->Activate(device, &IID_IAudioClient, CLSCTX_ALL, NULL,
     /// (void **)&monitor->client)` and the `device->lpVtbl->Release(device)`
     /// that follows it before the HRESULT is checked.
@@ -301,23 +309,31 @@ enum InitResult {
 }
 
 /// `audio_monitor_init()`'s branches, with the outcome [`create()`] needs to
-/// tell a missing device id from a device that could not be opened.
-fn init_result<H: Host>(host: &mut H, monitor: H::Monitor, source: H::Source) -> InitResult {
+/// tell a missing device id from a device that could not be opened. The
+/// device id is the owned snapshot the caller took under `monitoring_mutex`.
+fn init_result<H: Host>(
+    host: &mut H,
+    monitor: H::Monitor,
+    source: H::Source,
+    id: Option<&[u8]>,
+) -> InitResult {
     host.set_source(monitor, source);
 
-    if !host.has_device_id() {
+    let Some(id) = id else {
         host.log(monitor, Log::NoDeviceId);
         return InitResult::Refused;
-    }
+    };
 
-    if host.output_flags(source) & DO_NOT_SELF_MONITOR != 0 && host.self_monitor_matches(source) {
+    if host.output_flags(source) & DO_NOT_SELF_MONITOR != 0
+        && host.self_monitor_matches(source, Some(id))
+    {
         host.set_ignored(monitor);
         return InitResult::Ignored;
     }
 
     host.init_playback_mutex(monitor);
 
-    if init_wasapi(host, monitor) {
+    if init_wasapi_with_id(host, monitor, Some(id)) {
         InitResult::Started
     } else {
         InitResult::OpenFailed
@@ -329,8 +345,9 @@ fn init_result<H: Host>(host: &mut H, monitor: H::Monitor, source: H::Source) ->
 /// sets `ignore` instead of opening WASAPI. Otherwise initialises the playback
 /// lock and the WASAPI client, and reports whether that succeeded.
 pub fn init<H: Host>(host: &mut H, monitor: H::Monitor, source: H::Source) -> bool {
+    let id = host.monitoring_device_id();
     !matches!(
-        init_result(host, monitor, source),
+        init_result(host, monitor, source, id.as_deref()),
         InitResult::Refused | InitResult::OpenFailed
     )
 }
@@ -356,11 +373,19 @@ fn log_failure<H: Host>(host: &mut H, monitor: H::Monitor, log: Log) {
     }
 }
 
-/// `audio_monitor_init_wasapi()`: the device, the client, its mix format, the
-/// stream initialisation, the resampler, the render client and `Start()`. On
-/// failure the enumerator and the mix format are released through
-/// [`Host::finish_wasapi_init()`] and the client stays behind.
+/// `audio_monitor_init_wasapi()`: snapshots the monitoring device id once
+/// under `monitoring_mutex`, then opens that copy.
 pub fn init_wasapi<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
+    let id = host.monitoring_device_id();
+    init_wasapi_with_id(host, monitor, id.as_deref())
+}
+
+/// `audio_monitor_init_wasapi()` over the owned snapshot: the device, the
+/// client, its mix format, the stream initialisation, the resampler, the
+/// render client and `Start()`. On failure the enumerator and the mix format
+/// are released through [`Host::finish_wasapi_init()`] and the client stays
+/// behind.
+fn init_wasapi_with_id<H: Host>(host: &mut H, monitor: H::Monitor, id: Option<&[u8]>) -> bool {
     let hr = host.create_enumerator();
     if hr < 0 {
         // The enumerator was never created, so the C returns before `fail:`.
@@ -368,10 +393,10 @@ pub fn init_wasapi<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
         return false;
     }
 
-    let hr = if host.device_is_default() {
+    let hr = if host.device_is_default(id) {
         host.get_default_endpoint()
     } else {
-        host.get_device()
+        host.get_device(id)
     };
     if hr < 0 {
         log_failure(host, monitor, Log::GetDevice { hr });
@@ -511,58 +536,98 @@ pub fn free_for_reconnect<H: Host>(host: &mut H, monitor: H::Monitor) {
 /// client, marked lost and waiting one second before the playback path tries
 /// the device again (#8012). It is registered either way, so a reset reaches
 /// it too.
+///
+/// The monitoring device id is snapshotted once per attempt (#8045). A
+/// monitor whose snapshot is no longer current is discarded and retried, at
+/// most [`MAX_MONITOR_CREATE_ATTEMPTS`] times.
 #[must_use]
 pub fn create<H: Host>(host: &mut H, source: H::Source) -> Option<H::Monitor> {
-    let monitor = host.new_monitor();
+    for _ in 0..MAX_MONITOR_CREATE_ATTEMPTS {
+        let id = host.monitoring_device_id();
+        let monitor = host.new_monitor();
 
-    match init_result(host, monitor, source) {
-        InitResult::Refused => {
-            free(host, monitor);
-            host.release_monitor(monitor);
-            return None;
+        match init_result(host, monitor, source, id.as_deref()) {
+            InitResult::Refused => {
+                free(host, monitor);
+                host.release_monitor(monitor);
+                if host.device_id_is_current(id.as_deref()) {
+                    return None;
+                }
+                continue;
+            }
+            InitResult::OpenFailed => {
+                free(host, monitor);
+                if !host.device_id_is_current(id.as_deref()) {
+                    host.release_monitor(monitor);
+                    continue;
+                }
+                host.set_stream_lost(monitor, true);
+                let retry = Retry::first(host.clock_ns());
+                host.set_retry(monitor, retry);
+            }
+            InitResult::Ignored | InitResult::Started => {}
         }
-        InitResult::OpenFailed => {
-            free(host, monitor);
-            host.set_stream_lost(monitor, true);
-            let retry = Retry::first(host.clock_ns());
-            host.set_retry(monitor, retry);
+
+        let out = host.duplicate(monitor);
+        host.release_monitor(monitor);
+
+        if !host.register_monitor_if_current(out, id.as_deref()) {
+            free(host, out);
+            host.release_monitor(out);
+            continue;
         }
-        InitResult::Ignored | InitResult::Started => {}
+        init_final(host, out);
+        return Some(out);
     }
-
-    let out = host.duplicate(monitor);
-    host.release_monitor(monitor);
-
-    host.register_monitor(out);
-    init_final(host, out);
-
-    Some(out)
+    None
 }
 
 /// `audio_monitor_reset()`: re-inits the monitor on a second one under the
 /// playback lock and, when that succeeds, frees the old state and installs the
 /// new. On failure the second monitor is freed and the monitor keeps playing.
+/// If the monitoring device changes while the new monitor opens, the stale
+/// candidate is freed after the lock is released and a fresh attempt is made,
+/// at most [`MAX_MONITOR_CREATE_ATTEMPTS`] times (#8045).
 pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
-    let new_monitor = host.new_monitor();
-
     host.lock_playback(monitor);
     let source = host.source(monitor);
-    let success = init(host, new_monitor, source);
-    if !success && !host.has_client(monitor) {
-        // This was a try as well, so the monitor's wait starts again.
-        let retry = Retry::first(host.clock_ns());
-        host.set_retry(monitor, retry);
+    let mut cleanup: Vec<H::Monitor> = Vec::new();
+    let mut chosen: Option<H::Monitor> = None;
+
+    for _ in 0..MAX_MONITOR_CREATE_ATTEMPTS {
+        let id = host.monitoring_device_id();
+        let candidate = host.new_monitor();
+        let result = init_result(host, candidate, source, id.as_deref());
+        let opened = matches!(result, InitResult::Ignored | InitResult::Started);
+        let current = host.device_id_is_current(id.as_deref());
+
+        if !current {
+            cleanup.push(candidate);
+            continue;
+        }
+        if opened {
+            chosen = Some(candidate);
+            break;
+        }
+        if !host.has_client(monitor) {
+            // This was a try as well, so the monitor's wait starts again.
+            let retry = Retry::first(host.clock_ns());
+            host.set_retry(monitor, retry);
+        }
+        cleanup.push(candidate);
+        break;
     }
     host.unlock_playback(monitor);
 
-    if success {
+    for stale in cleanup {
+        free(host, stale);
+        host.release_monitor(stale);
+    }
+    if let Some(new_monitor) = chosen {
         free(host, monitor);
         host.install(monitor, new_monitor);
         host.release_monitor(new_monitor);
         init_final(host, monitor);
-    } else {
-        free(host, new_monitor);
-        host.release_monitor(new_monitor);
     }
 }
 

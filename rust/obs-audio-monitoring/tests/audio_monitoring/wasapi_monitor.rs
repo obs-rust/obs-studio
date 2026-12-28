@@ -7,7 +7,9 @@
 //! the unchanged C original.
 
 use obs_audio_monitoring::pulse_monitor::DO_NOT_SELF_MONITOR;
-use obs_audio_monitoring::wasapi_monitor::{self, Log, MixFormat, SOURCE_VIDEO};
+use obs_audio_monitoring::wasapi_monitor::{
+    self, Host, Log, MAX_MONITOR_CREATE_ATTEMPTS, MixFormat, SOURCE_VIDEO,
+};
 use obs_audio_monitoring::wasapi_retry::Retry;
 
 use super::wasapi_fake::{Fake, Source};
@@ -764,4 +766,296 @@ fn destroying_a_waiting_monitor_removes_its_callback_and_frees_it() {
     assert!(fake.registered.is_empty());
     assert!(fake.monitors.is_empty());
     assert!(!fake.source(source).callback);
+}
+
+const FULL_INIT: &[&str] = &[
+    "create_enumerator",
+    "get_device",
+    "activate",
+    "release_device",
+    "get_mix_format",
+    "initialize_stream",
+    "output_info",
+    "resampler_create",
+    "buffer_size",
+    "get_render_client",
+    "start",
+    "finish_init",
+];
+
+const FREE_OPENED: &[&str] = &[
+    "remove_callback",
+    "stop",
+    "release_client",
+    "release_render",
+    "resampler_destroy",
+    "deque_free",
+    "buffer_free",
+];
+
+const FREE_UNOPENED: &[&str] = &[
+    "remove_callback",
+    "resampler_destroy",
+    "deque_free",
+    "buffer_free",
+];
+
+#[test]
+fn monitoring_device_id_preserves_null_and_empty() {
+    let mut fake = Fake::new();
+    fake.device_id = None;
+    assert_eq!(Host::monitoring_device_id(&mut fake), None);
+
+    fake.device_id = Some(b"");
+    assert_eq!(
+        Host::monitoring_device_id(&mut fake),
+        Some(Vec::new())
+    );
+}
+
+#[test]
+fn an_empty_device_id_is_opened_as_an_explicit_device() {
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"");
+    let source = plain_source(&mut fake);
+
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("init succeeds");
+
+    let mut expected = FULL_INIT.to_vec();
+    expected.push("add_callback");
+    assert_eq!(fake.trace, expected);
+    assert_eq!(fake.opened_ids, vec![Some(Vec::new())]);
+    assert!(fake.monitor(monitor).client);
+    assert_eq!(fake.registered, vec![monitor]);
+}
+
+#[test]
+fn self_monitor_matches_the_owned_snapshot_not_the_changed_global() {
+    let mut fake = Fake::new();
+    let source = fake.add_source(Source {
+        output_flags: DO_NOT_SELF_MONITOR,
+        settings_device_id: Some(b"default"),
+        ..Source::default()
+    });
+    let monitor = Host::new_monitor(&mut fake);
+    fake.change_device_at("self_monitor", Some(b"another-device"));
+
+    assert!(wasapi_monitor::init(&mut fake, monitor, source));
+
+    assert!(fake.monitor(monitor).ignore);
+    assert_eq!(fake.trace, vec!["self_monitor_matches"]);
+    assert_eq!(fake.count("create_enumerator"), 0);
+    assert_eq!(fake.device_id, Some(&b"another-device"[..]));
+}
+
+#[test]
+fn init_wasapi_opens_the_snapshot_taken_before_the_device_changes() {
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"speaker-id");
+    let source = plain_source(&mut fake);
+    let monitor = Host::new_monitor(&mut fake);
+    Host::set_source(&mut fake, monitor, source);
+    fake.change_device_at("get_device", Some(b"new-device"));
+
+    assert!(wasapi_monitor::init_wasapi(&mut fake, monitor));
+
+    assert_eq!(fake.opened_ids, vec![Some(b"speaker-id".to_vec())]);
+    assert_eq!(fake.count("get_device"), 1);
+    assert!(fake.monitor(monitor).client);
+    assert_eq!(fake.device_id, Some(&b"new-device"[..]));
+}
+
+#[test]
+fn create_retries_and_plays_on_the_new_device_after_a_change_during_start() {
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"speaker-id");
+    let source = plain_source(&mut fake);
+    fake.change_device_at("start", Some(b"new-device"));
+
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the retry succeeds");
+
+    let mut expected = FULL_INIT.to_vec();
+    expected.extend_from_slice(FREE_OPENED);
+    expected.extend_from_slice(FULL_INIT);
+    expected.push("add_callback");
+    assert_eq!(fake.trace, expected);
+    assert_eq!(
+        fake.opened_ids,
+        vec![
+            Some(b"speaker-id".to_vec()),
+            Some(b"new-device".to_vec()),
+        ]
+    );
+    assert_eq!(fake.count("create_enumerator"), 2);
+    assert_eq!(fake.registered, vec![monitor]);
+    assert_eq!(fake.monitors.len(), 1);
+    assert!(fake.monitor(monitor).client);
+    assert!(fake.source(source).callback);
+    assert!(fake.logs.is_empty());
+}
+
+#[test]
+fn create_retries_after_a_stale_open_failure_without_setting_a_retry_wait() {
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"speaker-id");
+    fake.endpoint_results.push_back(E_FAIL);
+    let source = plain_source(&mut fake);
+    fake.change_device_at("get_device", Some(b"new-device"));
+
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the retry succeeds");
+
+    let mut expected = vec!["create_enumerator", "get_device", "log", "finish_init"];
+    expected.extend_from_slice(FREE_UNOPENED);
+    expected.extend_from_slice(FULL_INIT);
+    expected.push("add_callback");
+    assert_eq!(fake.trace, expected);
+    assert_eq!(fake.logs.len(), 1);
+    assert_eq!(fake.logs[0].1, Log::GetDevice { hr: E_FAIL });
+    assert_eq!(fake.opened_ids, vec![Some(b"new-device".to_vec())]);
+    assert_eq!(fake.count("now_ns"), 0);
+    let m = fake.monitor(monitor);
+    assert!(m.client);
+    assert!(!m.stream_lost);
+    assert_eq!(m.retry, Retry::NONE);
+    assert_eq!(fake.registered, vec![monitor]);
+}
+
+#[test]
+fn create_is_bounded_when_registration_keeps_going_stale() {
+    const IDS: [&[u8]; 9] = [
+        b"device-00",
+        b"device-01",
+        b"device-02",
+        b"device-03",
+        b"device-04",
+        b"device-05",
+        b"device-06",
+        b"device-07",
+        b"device-08",
+    ];
+    let mut fake = Fake::new();
+    fake.device_id = Some(IDS[0]);
+    let source = plain_source(&mut fake);
+    for id in &IDS[1..] {
+        fake.change_device_at("get_device", Some(id));
+    }
+
+    assert_eq!(wasapi_monitor::create(&mut fake, source), None);
+
+    assert_eq!(fake.count("create_enumerator"), MAX_MONITOR_CREATE_ATTEMPTS);
+    assert_eq!(fake.count("get_device"), MAX_MONITOR_CREATE_ATTEMPTS);
+    assert_eq!(fake.count("remove_callback"), MAX_MONITOR_CREATE_ATTEMPTS);
+    assert_eq!(fake.count("add_callback"), 0);
+    assert!(fake.registered.is_empty());
+    assert!(fake.monitors.is_empty());
+    assert!(!fake.source(source).callback);
+    assert_eq!(fake.device_id, Some(IDS[MAX_MONITOR_CREATE_ATTEMPTS]));
+}
+
+#[test]
+fn reset_retries_and_installs_the_new_device_after_a_change_during_open() {
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"speaker-id");
+    let source = plain_source(&mut fake);
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("init succeeds");
+    fake.clear_trace();
+    fake.opened_ids.clear();
+    fake.change_device_at("get_device", Some(b"new-device"));
+
+    wasapi_monitor::reset(&mut fake, monitor);
+
+    let mut expected = FULL_INIT.to_vec();
+    expected.extend_from_slice(FULL_INIT);
+    expected.extend_from_slice(FREE_OPENED);
+    expected.extend_from_slice(FREE_OPENED);
+    expected.push("add_callback");
+    assert_eq!(fake.trace, expected);
+    assert_eq!(
+        fake.opened_ids,
+        vec![
+            Some(b"speaker-id".to_vec()),
+            Some(b"new-device".to_vec()),
+        ]
+    );
+    assert_eq!(fake.count("create_enumerator"), 2);
+    assert_eq!(fake.registered, vec![monitor]);
+    assert_eq!(fake.monitors.len(), 1);
+    let m = fake.monitor(monitor);
+    assert!(m.client);
+    assert!(m.render);
+    assert!(m.resampler);
+    assert!(!m.locked);
+    assert!(fake.source(source).callback);
+}
+
+#[test]
+fn reset_retries_after_a_stale_failure_and_keeps_only_the_new_monitor() {
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"speaker-id");
+    let source = plain_source(&mut fake);
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("init succeeds");
+    fake.clear_trace();
+    fake.opened_ids.clear();
+    fake.endpoint_results.push_back(E_FAIL);
+    fake.change_device_at("get_device", Some(b"new-device"));
+
+    wasapi_monitor::reset(&mut fake, monitor);
+
+    // The stale failed candidate is freed after the retry and the unlock.
+    let mut expected = vec!["create_enumerator", "get_device", "log", "finish_init"];
+    expected.extend_from_slice(FULL_INIT);
+    expected.extend_from_slice(FREE_UNOPENED);
+    expected.extend_from_slice(FREE_OPENED);
+    expected.push("add_callback");
+    assert_eq!(fake.trace, expected);
+    assert_eq!(fake.logs.len(), 1);
+    assert_eq!(fake.logs[0].1, Log::GetDevice { hr: E_FAIL });
+    assert_eq!(fake.opened_ids, vec![Some(b"new-device".to_vec())]);
+    assert_eq!(fake.count("now_ns"), 0);
+    assert_eq!(fake.registered, vec![monitor]);
+    assert_eq!(fake.monitors.len(), 1);
+    assert!(fake.monitor(monitor).client);
+    assert!(fake.source(source).callback);
+}
+
+#[test]
+fn reset_is_bounded_and_keeps_the_old_monitor_when_every_attempt_goes_stale() {
+    const IDS: [&[u8]; 9] = [
+        b"device-00",
+        b"device-01",
+        b"device-02",
+        b"device-03",
+        b"device-04",
+        b"device-05",
+        b"device-06",
+        b"device-07",
+        b"device-08",
+    ];
+    let mut fake = Fake::new();
+    fake.device_id = Some(IDS[0]);
+    let source = plain_source(&mut fake);
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("init succeeds");
+    fake.clear_trace();
+    fake.opened_ids.clear();
+    for id in &IDS[1..] {
+        fake.change_device_at("get_device", Some(id));
+    }
+
+    wasapi_monitor::reset(&mut fake, monitor);
+
+    assert_eq!(fake.count("create_enumerator"), MAX_MONITOR_CREATE_ATTEMPTS);
+    assert_eq!(fake.count("get_device"), MAX_MONITOR_CREATE_ATTEMPTS);
+    assert_eq!(fake.count("remove_callback"), MAX_MONITOR_CREATE_ATTEMPTS);
+    assert_eq!(fake.count("add_callback"), 0);
+    assert_eq!(fake.count("now_ns"), 0);
+    assert_eq!(fake.opened_ids.len(), MAX_MONITOR_CREATE_ATTEMPTS);
+    assert_eq!(fake.registered, vec![monitor]);
+    assert_eq!(fake.monitors.len(), 1);
+    let m = fake.monitor(monitor);
+    assert!(m.client);
+    assert!(m.render);
+    assert!(m.resampler);
+    assert!(!m.stream_lost);
+    assert_eq!(m.retry, Retry::NONE);
+    assert!(fake.source(source).callback);
 }

@@ -49,6 +49,8 @@ unsafe extern "C" {
     pub fn oracle_wasapi_retry_wait() -> c_longlong;
     /// `monitor->retry_at`, or 0 without a monitor.
     pub fn oracle_wasapi_retry_at() -> c_longlong;
+    /// The monitoring device id the last endpoint open was given, or "".
+    pub fn oracle_wasapi_opened_device_id() -> *const c_char;
 }
 
 /// `enum oracle_wasapi_probe_scenario` in oracle/wasapi_output_host.h.
@@ -157,3 +159,11 @@ unsafe extern "C" {
     /// One field of `enum oracle_wasapi_playback_field`, or -1 past the end.
     pub fn oracle_wasapi_playback_field(which: usize) -> c_longlong;
 }
+
+/// `CREATE_RETRIES_ON_DEVICE_CHANGE`: the device changes at `GetDevice()`.
+pub const CREATE_RETRIES_ON_DEVICE_CHANGE: c_int = 5;
+/// `RESET_RETRIES_ON_DEVICE_CHANGE`: the device changes during reset.
+pub const RESET_RETRIES_ON_DEVICE_CHANGE: c_int = 6;
+/// `CREATE_OPEN_FAILS_THEN_DEVICE_CHANGES`: first open fails while the
+/// device changes, and the retry opens the new one.
+pub const CREATE_OPEN_FAILS_THEN_DEVICE_CHANGES: c_int = 7;

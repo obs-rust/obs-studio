@@ -385,21 +385,49 @@ void coreaudio_out_log_hal_initialized(struct audio_monitor *monitor, uint32_t c
 
 /* ---- device resolution ------------------------------------------------ */
 
-const char *coreaudio_out_device_id(void)
+static bool coreaudio_out_same_device_id(const char *left, const char *right)
 {
-	return obs->audio.monitoring_device_id;
+	if (!left || !right)
+		return left == right;
+	return strcmp(left, right) == 0;
 }
 
-bool coreaudio_out_has_device_id(void)
+char *coreaudio_out_copy_device_id(void)
 {
+	pthread_mutex_lock(&obs->audio.monitoring_mutex);
 	const char *uid = obs->audio.monitoring_device_id;
+	char *copy = NULL;
 
+	if (uid) {
+		size_t size = strlen(uid) + 1;
+		copy = bmalloc(size);
+		memcpy(copy, uid, size);
+	}
+	pthread_mutex_unlock(&obs->audio.monitoring_mutex);
+	return copy;
+}
+
+void coreaudio_out_free_device_id(char *uid)
+{
+	bfree(uid);
+}
+
+bool coreaudio_out_has_device_id(const char *uid)
+{
 	return uid && *uid;
 }
 
 bool coreaudio_out_device_id_is_default(const char *uid)
 {
-	return strcmp(uid, "default") == 0;
+	return uid && strcmp(uid, "default") == 0;
+}
+
+bool coreaudio_out_device_id_is_current(const char *uid)
+{
+	pthread_mutex_lock(&obs->audio.monitoring_mutex);
+	bool current = coreaudio_out_same_device_id(uid, obs->audio.monitoring_device_id);
+	pthread_mutex_unlock(&obs->audio.monitoring_mutex);
+	return current;
 }
 
 uint32_t coreaudio_out_unknown_device(void)
@@ -716,11 +744,14 @@ void coreaudio_out_ring_write(struct audio_monitor *monitor, uint32_t index, str
 
 /* ---- registration ----------------------------------------------------- */
 
-void coreaudio_out_register_monitor(struct audio_monitor *monitor)
+bool coreaudio_out_register_monitor_if_current(struct audio_monitor *monitor, const char *uid)
 {
 	pthread_mutex_lock(&obs->audio.monitoring_mutex);
-	da_push_back(obs->audio.monitors, &monitor);
+	bool current = coreaudio_out_same_device_id(uid, obs->audio.monitoring_device_id);
+	if (current)
+		da_push_back(obs->audio.monitors, &monitor);
 	pthread_mutex_unlock(&obs->audio.monitoring_mutex);
+	return current;
 }
 
 void coreaudio_out_unregister_monitor(struct audio_monitor *monitor)

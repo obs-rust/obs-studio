@@ -199,8 +199,10 @@ unsafe extern "C" {
     fn coreaudio_out_log_start_failed(monitor: *mut c_void, status: i32);
     fn coreaudio_out_log_hal_initialized(monitor: *mut c_void, channels: u32, sample_rate: f64);
 
-    fn coreaudio_out_device_id() -> *const c_char;
-    fn coreaudio_out_has_device_id() -> bool;
+    fn coreaudio_out_copy_device_id() -> *mut c_char;
+    fn coreaudio_out_free_device_id(uid: *mut c_char);
+    fn coreaudio_out_device_id_is_current(uid: *const c_char) -> bool;
+    fn coreaudio_out_has_device_id(uid: *const c_char) -> bool;
     fn coreaudio_out_device_id_is_default(uid: *const c_char) -> bool;
     fn coreaudio_out_unknown_device() -> u32;
     fn coreaudio_out_device_is_unknown(device: u32) -> bool;
@@ -254,7 +256,7 @@ unsafe extern "C" {
     fn coreaudio_out_apply_volume(call: *mut c_void, vol: f32);
     fn coreaudio_out_ring_write(monitor: *mut c_void, index: u32, call: *mut c_void);
 
-    fn coreaudio_out_register_monitor(monitor: *mut c_void);
+    fn coreaudio_out_register_monitor_if_current(monitor: *mut c_void, uid: *const c_char) -> bool;
     fn coreaudio_out_unregister_monitor(monitor: *mut c_void);
 }
 
@@ -267,7 +269,7 @@ impl Host for Adapter {
     type Monitor = *mut c_void;
     type Source = *mut c_void;
     type Device = u32;
-    type DeviceId = *const c_char;
+    type DeviceId = *mut c_char;
     type CfString = *mut c_void;
     type Call = *mut c_void;
     type Buffer = *mut c_void;
@@ -468,9 +470,9 @@ impl Host for Adapter {
         unsafe { coreaudio_out_activate_refs(source) }
     }
 
-    fn self_monitor_matches(&mut self, source: Self::Source, uid: Self::DeviceId) -> bool {
-        // SAFETY: the source being monitored and the device id just read.
-        unsafe { coreaudio_out_self_monitor_matches(source, uid) }
+    fn self_monitor_matches(&mut self, source: Self::Source, uid: &Self::DeviceId) -> bool {
+        // SAFETY: the source being monitored and the copied device id.
+        unsafe { coreaudio_out_self_monitor_matches(source, uid.cast_const()) }
     }
 
     fn add_callbacks(&mut self, monitor: Self::Monitor) {
@@ -514,19 +516,29 @@ impl Host for Adapter {
         }
     }
 
-    fn device_id(&mut self) -> Self::DeviceId {
-        // SAFETY: no argument; the adapter returns libobs's monitoring device id.
-        unsafe { coreaudio_out_device_id() }
+    fn copy_device_id(&mut self) -> Self::DeviceId {
+        // SAFETY: no argument; the adapter locks, copies and unlocks.
+        unsafe { coreaudio_out_copy_device_id() }
     }
 
-    fn has_device_id(&mut self) -> bool {
-        // SAFETY: no argument; the adapter reads libobs's monitoring device id.
-        unsafe { coreaudio_out_has_device_id() }
+    fn free_device_id(&mut self, uid: Self::DeviceId) {
+        // SAFETY: a copy from `copy_device_id`, freed once.
+        unsafe { coreaudio_out_free_device_id(uid) };
     }
 
-    fn device_id_is_default(&mut self, uid: Self::DeviceId) -> bool {
-        // SAFETY: the device id just read from the adapter.
-        unsafe { coreaudio_out_device_id_is_default(uid) }
+    fn device_id_is_current(&mut self, uid: &Self::DeviceId) -> bool {
+        // SAFETY: a live copy from `copy_device_id`.
+        unsafe { coreaudio_out_device_id_is_current(uid.cast_const()) }
+    }
+
+    fn has_device_id(&mut self, uid: &Self::DeviceId) -> bool {
+        // SAFETY: a live copy from `copy_device_id`.
+        unsafe { coreaudio_out_has_device_id(uid.cast_const()) }
+    }
+
+    fn device_id_is_default(&mut self, uid: &Self::DeviceId) -> bool {
+        // SAFETY: a live copy from `copy_device_id`.
+        unsafe { coreaudio_out_device_id_is_default(uid.cast_const()) }
     }
 
     fn unknown_device(&mut self) -> Self::Device {
@@ -546,9 +558,9 @@ impl Host for Adapter {
         status
     }
 
-    fn cfstring_from_uid(&mut self, uid: Self::DeviceId) -> Self::CfString {
-        // SAFETY: the device id just read from the adapter.
-        unsafe { coreaudio_out_cfstring_from_uid(uid) }
+    fn cfstring_from_uid(&mut self, uid: &Self::DeviceId) -> Self::CfString {
+        // SAFETY: a live copy from `copy_device_id`.
+        unsafe { coreaudio_out_cfstring_from_uid(uid.cast_const()) }
     }
 
     fn cfstring_is_null(&mut self, cf_uid: Self::CfString) -> bool {
@@ -766,9 +778,13 @@ impl Host for Adapter {
         unsafe { coreaudio_out_ring_write(monitor, index, call) };
     }
 
-    fn register_monitor(&mut self, monitor: Self::Monitor) {
-        // SAFETY: a monitor the adapter returned.
-        unsafe { coreaudio_out_register_monitor(monitor) };
+    fn register_monitor_if_current(
+        &mut self,
+        monitor: Self::Monitor,
+        uid: &Self::DeviceId,
+    ) -> bool {
+        // SAFETY: a monitor the adapter returned and its copied device id.
+        unsafe { coreaudio_out_register_monitor_if_current(monitor, uid.cast_const()) }
     }
 
     fn unregister_monitor(&mut self, monitor: Self::Monitor) {

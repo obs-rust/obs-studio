@@ -385,6 +385,16 @@ struct __oracle_cfstring {
 	char text[128];
 };
 
+static const char *pending_device_id;
+
+static void maybe_change_device_id(void)
+{
+	if (pending_device_id) {
+		fake_obs->audio.monitoring_device_id = (char *)pending_device_id;
+		pending_device_id = NULL;
+	}
+}
+
 CFStringRef oracle_coreaudio_out_cfstring_create_with_bytes(const void *alloc, const UInt8 *bytes, CFIndex num_bytes,
 							    CFStringEncoding encoding,
 							    Boolean is_external_representation)
@@ -395,6 +405,7 @@ CFStringRef oracle_coreaudio_out_cfstring_create_with_bytes(const void *alloc, c
 	UNUSED_PARAMETER(encoding);
 	UNUSED_PARAMETER(is_external_representation);
 	trace_event("cfstring_create");
+	maybe_change_device_id();
 	if (!cfstring_ok)
 		return NULL;
 	cf = calloc(1, sizeof(*cf));
@@ -683,7 +694,8 @@ static void setup_world(void)
 	oracle_coreaudio_out_obs = fake_obs;
 	fake_obs->audio.audio = (audio_t *)fake_obs;
 	fake_obs->audio.monitoring_device_id = (char *)"default";
-	pthread_mutex_init(&fake_obs->audio.monitoring_mutex, NULL);
+	pthread_mutex_init_recursive(&fake_obs->audio.monitoring_mutex);
+	pending_device_id = NULL;
 
 	fake_source = calloc(1, sizeof(*fake_source));
 	fake_source->user_volume = 1.0f;
@@ -917,6 +929,15 @@ void oracle_coreaudio_out_run(int scenario)
 	case ORACLE_COREAUDIO_OUT_HAL_MONO_IO_PROC_FAILS_FALLBACK:
 		fake_stream_desc.mChannelsPerFrame = 1;
 		io_proc_status = -1;
+		monitor = oracle_coreaudio_out_audio_monitor_create(fake_source);
+		created_flag = monitor != NULL;
+		capture_state(monitor);
+		oracle_coreaudio_out_audio_monitor_destroy(monitor);
+		break;
+
+	case ORACLE_COREAUDIO_OUT_CREATE_RETRIES_ON_DEVICE_CHANGE:
+		fake_obs->audio.monitoring_device_id = (char *)"dev-1";
+		pending_device_id = "dev-2";
 		monitor = oracle_coreaudio_out_audio_monitor_create(fake_source);
 		created_flag = monitor != NULL;
 		capture_state(monitor);

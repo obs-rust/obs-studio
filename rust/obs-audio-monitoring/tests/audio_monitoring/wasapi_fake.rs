@@ -227,7 +227,14 @@ pub struct Fake {
     pub render_client: i32,
     /// `Start()`.
     pub start: i32,
-
+    /// Scripted `(operation, new id)` changes applied during that operation.
+    pub device_changes: VecDeque<(&'static str, Option<&'static [u8]>)>,
+    /// Scripted results for `GetDefaultAudioEndpoint()`/`GetDevice()` calls;
+    /// when empty the plain knob is used.
+    pub endpoint_results: VecDeque<i32>,
+    /// The monitoring device id each endpoint open was given.
+    pub opened_ids: Vec<Option<Vec<u8>>>,
+    default_open_id: Option<Vec<u8>>,
     /// Every playback call's locals, by id.
     pub playbacks: BTreeMap<PlaybackId, FakePlayback>,
     /// `TryAcquireSRWLockExclusive()`: whether it succeeds.
@@ -290,6 +297,10 @@ impl Default for Fake {
             buffer_size: 0,
             render_client: 0,
             start: 0,
+            device_changes: VecDeque::new(),
+            endpoint_results: VecDeque::new(),
+            opened_ids: Vec::new(),
+            default_open_id: None,
 
             playbacks: BTreeMap::new(),
             playback_try_lock: true,
@@ -403,6 +414,19 @@ impl Fake {
             None => &[],
         }
     }
+
+    /// Changes the monitoring device id when `operation` runs.
+    pub fn change_device_at(&mut self, operation: &'static str, id: Option<&'static [u8]>) {
+        self.device_changes.push_back((operation, id));
+    }
+
+    fn apply_device_change(&mut self, operation: &'static str) {
+        if matches!(self.device_changes.front(), Some((at, _)) if *at == operation) {
+            if let Some((_, id)) = self.device_changes.pop_front() {
+                self.device_id = id;
+            }
+        }
+    }
 }
 
 impl Host for Fake {
@@ -469,8 +493,21 @@ impl Host for Fake {
         self.monitor_mut(monitor).locked = false;
     }
 
-    fn register_monitor(&mut self, monitor: Self::Monitor) {
-        self.registered.push(monitor);
+    fn monitoring_device_id(&mut self) -> Option<Vec<u8>> {
+        self.device_id.map(|id| id.to_vec())
+    }
+
+    fn device_id_is_current(&mut self, id: Option<&[u8]>) -> bool {
+        self.device_id.as_deref() == id
+    }
+
+    fn register_monitor_if_current(&mut self, monitor: Self::Monitor, id: Option<&[u8]>) -> bool {
+        self.apply_device_change("register");
+        let current = self.device_id.as_deref() == id;
+        if current {
+            self.registered.push(monitor);
+        }
+        current
     }
 
     fn unregister_monitor(&mut self, monitor: Self::Monitor) {
@@ -487,9 +524,10 @@ impl Host for Fake {
         Fake::source(self, source).output_flags
     }
 
-    fn self_monitor_matches(&mut self, source: Self::Source) -> bool {
+    fn self_monitor_matches(&mut self, source: Self::Source, id: Option<&[u8]>) -> bool {
         self.trace.push("self_monitor_matches");
-        Fake::source(self, source).settings_device_id == self.device_id
+        self.apply_device_change("self_monitor");
+        Fake::source(self, source).settings_device_id.as_deref() == id
     }
 
     fn add_capture_callback(&mut self, monitor: Self::Monitor) {
@@ -512,12 +550,9 @@ impl Host for Fake {
         }
     }
 
-    fn has_device_id(&mut self) -> bool {
-        self.device_id.is_some()
-    }
-
-    fn device_is_default(&mut self) -> bool {
-        self.device_id.is_some_and(|id| id == &b"default"[..])
+    fn device_is_default(&mut self, id: Option<&[u8]>) -> bool {
+        self.default_open_id = id.map(<[u8]>::to_vec);
+        id.is_some_and(|id| id == &b"default"[..])
     }
 
     fn log(&mut self, monitor: Self::Monitor, log: Log) {
@@ -553,12 +588,23 @@ impl Host for Fake {
 
     fn get_default_endpoint(&mut self) -> i32 {
         self.trace.push("get_default_endpoint");
-        self.default_endpoint
+        let result = self.endpoint_results.pop_front().unwrap_or(self.default_endpoint);
+        let opened = self.default_open_id.take();
+        if result >= 0 {
+            self.opened_ids.push(opened);
+        }
+        self.apply_device_change("get_default_endpoint");
+        result
     }
 
-    fn get_device(&mut self) -> i32 {
+    fn get_device(&mut self, id: Option<&[u8]>) -> i32 {
         self.trace.push("get_device");
-        self.device
+        let result = self.endpoint_results.pop_front().unwrap_or(self.device);
+        if result >= 0 {
+            self.opened_ids.push(id.map(<[u8]>::to_vec));
+        }
+        self.apply_device_change("get_device");
+        result
     }
 
     fn activate_client(&mut self, monitor: Self::Monitor) -> i32 {
@@ -567,11 +613,13 @@ impl Host for Fake {
         if self.activate >= 0 {
             self.monitor_mut(monitor).client = true;
         }
+        self.apply_device_change("activate");
         self.activate
     }
 
     fn get_mix_format(&mut self, _monitor: Self::Monitor) -> i32 {
         self.trace.push("get_mix_format");
+        self.apply_device_change("get_mix_format");
         self.mix_format_hr
     }
 
@@ -641,6 +689,7 @@ impl Host for Fake {
 
     fn start_client(&mut self, _monitor: Self::Monitor) -> i32 {
         self.trace.push("start");
+        self.apply_device_change("start");
         self.start
     }
 

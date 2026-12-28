@@ -27,6 +27,9 @@ const INIT_FAILS_AT_BUFFER_SIZE: i32 = 1;
 const IGNORED_SELF_MONITOR: i32 = 2;
 const NO_DEVICE_ID: i32 = 3;
 const EXPLICIT_ENDPOINT_FAILS: i32 = 4;
+const CREATE_RETRIES_ON_DEVICE_CHANGE: i32 = 5;
+const RESET_RETRIES_ON_DEVICE_CHANGE: i32 = 6;
+const CREATE_OPEN_FAILS_THEN_DEVICE_CHANGES: i32 = 7;
 
 /// The oracle's trace, its knobs and its fake objects are file-scope statics in
 /// `oracle/wasapi_output_windows.c`, shared by every gate that drives it. The
@@ -146,6 +149,14 @@ fn agree(scenario: i32, trace: &[&str], state: State) {
     assert_eq!(c_state(), state, "scenario {scenario}: the state differs");
 }
 
+/// The monitoring device id the oracle's last endpoint open was given.
+fn c_opened_device_id() -> Vec<u8> {
+    // SAFETY: the oracle returns its static, NUL-terminated record.
+    unsafe { CStr::from_ptr(oracle::oracle_wasapi_opened_device_id()) }
+        .to_bytes()
+        .to_vec()
+}
+
 #[test]
 fn the_c_and_the_core_agree_on_every_lifecycle_scenario() {
     let _oracle = lock_oracle();
@@ -206,4 +217,64 @@ fn the_c_and_the_core_agree_on_every_lifecycle_scenario() {
     wasapi_monitor::destroy(&mut fake, Some(monitor));
     let trace: Vec<&str> = fake.trace.clone();
     agree(EXPLICIT_ENDPOINT_FAILS, &trace, state);
+
+    // 5: Start() changes the monitoring device while the first monitor is
+    // opening; its stale registration is rejected, the candidate is freed and
+    // the retry opens and registers the new device.
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"speaker-id");
+    fake.change_device_at("start", Some(b"new-device"));
+    let source = fake.add_source(Source::default());
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the retry succeeds");
+    let state = fake_state(&fake, monitor, source);
+    wasapi_monitor::destroy(&mut fake, Some(monitor));
+    let trace: Vec<&str> = fake.trace.clone();
+    agree(CREATE_RETRIES_ON_DEVICE_CHANGE, &trace, state);
+    assert_eq!(c_opened_device_id(), b"new-device");
+    assert_eq!(
+        fake.opened_ids,
+        vec![
+            Some(b"speaker-id".to_vec()),
+            Some(b"new-device".to_vec()),
+        ]
+    );
+
+    // 6: the device changes while reset's Start() opens its replacement; the
+    // stale candidate is freed after the lock is released, then the new monitor
+    // is installed for the new device.
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"speaker-id");
+    let source = fake.add_source(Source::default());
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("init succeeds");
+    fake.clear_trace();
+    fake.opened_ids.clear();
+    fake.change_device_at("start", Some(b"new-device"));
+    wasapi_monitor::reset(&mut fake, monitor);
+    let state = fake_state(&fake, monitor, source);
+    wasapi_monitor::destroy(&mut fake, Some(monitor));
+    let trace: Vec<&str> = fake.trace.clone();
+    agree(RESET_RETRIES_ON_DEVICE_CHANGE, &trace, state);
+    assert_eq!(c_opened_device_id(), b"new-device");
+    assert_eq!(
+        fake.opened_ids,
+        vec![
+            Some(b"speaker-id".to_vec()),
+            Some(b"new-device".to_vec()),
+        ]
+    );
+
+    // 7: the first device open fails while the device changes; the stale
+    // failure is discarded without a retry wait and the new device succeeds.
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"speaker-id");
+    fake.endpoint_results.push_back(E_FAIL);
+    fake.change_device_at("get_device", Some(b"new-device"));
+    let source = fake.add_source(Source::default());
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the retry succeeds");
+    let state = fake_state(&fake, monitor, source);
+    wasapi_monitor::destroy(&mut fake, Some(monitor));
+    let trace: Vec<&str> = fake.trace.clone();
+    agree(CREATE_OPEN_FAILS_THEN_DEVICE_CHANGES, &trace, state);
+    assert_eq!(c_opened_device_id(), b"new-device");
+    assert_eq!(fake.opened_ids, vec![Some(b"new-device".to_vec())]);
 }

@@ -357,6 +357,12 @@ fn rust_outcome(scenario: i32) -> Outcome {
             let s = plain(&mut fake);
             created(&mut fake, s, |_, _| {})
         }
+        oracle::CREATE_RETRIES_ON_DEVICE_CHANGE => {
+            fake.device_id = Some(b"dev-1");
+            fake.change_device_on("cfstring_create", Some(b"dev-2"));
+            let s = plain(&mut fake);
+            created(&mut fake, s, |_, _| {})
+        }
 
         other => panic!("unknown scenario {other}"),
     }
@@ -385,6 +391,7 @@ fn every_scenario_matches_the_c_oracle() {
         oracle::HAL_MONO_FROM_STEREO_MIX,
         oracle::HAL_UNSUPPORTED_7CH_FALLS_BACK,
         oracle::HAL_MONO_IO_PROC_FAILS_FALLBACK,
+        oracle::CREATE_RETRIES_ON_DEVICE_CHANGE,
         // oracle::QUEUE_ENQUEUE_FAILS is left out on purpose: see the module
         // docs, the C's and the Rust pacing's recovery answers differ.
     ];

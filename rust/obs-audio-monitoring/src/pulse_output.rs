@@ -28,6 +28,9 @@ pub const SERVER_LOST_SLEEP_MS: u32 = 50;
 /// `STREAM_LOST_RETRY_NS`: the shortest time between two passes that open
 /// failed streams again (#4753).
 pub const STREAM_LOST_RETRY_NS: u64 = 1_000_000_000;
+/// Attempts allowed when the monitoring device changes while a monitor is
+/// being created (#8045).
+const MAX_MONITOR_CREATE_ATTEMPTS: usize = 8;
 
 /// `PULSE_OUT_TASK_SINK_EVENT`: the sink-event task's kind.
 pub const TASK_SINK_EVENT: i32 = 0;
@@ -314,8 +317,11 @@ pub trait Host {
 
     /// `pthread_mutex_init_value(&monitor->playback_mutex)`.
     fn init_mutex(&mut self, monitor: Self::Monitor);
-    /// `obs->audio.monitoring_device_id`.
+    /// Copies `obs->audio.monitoring_device_id` under `monitoring_mutex`.
     fn monitoring_device_id(&mut self) -> Option<Vec<u8>>;
+    /// Under `monitoring_mutex`, whether the current monitoring device id is
+    /// exactly `id` (NULL only matches NULL; bytes are compared verbatim).
+    fn device_id_is_current(&mut self, id: Option<&[u8]>) -> bool;
     /// `source->info.output_flags`.
     fn source_output_flags(&mut self, source: Self::Source) -> u32;
     /// `obs_source_get_settings()`.
@@ -433,8 +439,9 @@ pub trait Host {
     fn monitor_count(&mut self) -> usize;
     /// `obs->audio.monitors.array[index]`.
     fn monitor_at(&mut self, index: usize) -> Self::Monitor;
-    /// `da_push_back(obs->audio.monitors, &monitor)`.
-    fn register_monitor(&mut self, monitor: Self::Monitor);
+    /// Under `monitoring_mutex`, pushes `monitor` only while the current
+    /// monitoring device id is exactly `id`.
+    fn register_monitor_if_current(&mut self, monitor: Self::Monitor, id: Option<&[u8]>) -> bool;
     /// `da_erase_item(obs->audio.monitors, &monitor)`.
     fn unregister_monitor(&mut self, monitor: Self::Monitor);
     /// `obs_source_add_audio_capture_callback()`.
@@ -716,15 +723,27 @@ pub fn stop_playback<H: Host>(host: &mut H, monitor: H::Monitor) {
     host.clear_counts(monitor);
 }
 
-/// `audio_monitor_init()`: opens the context, stream and sink subscription.
+/// `audio_monitor_init()`: snapshots the monitoring device id under the
+/// monitoring lock, then opens with that copy.
 pub fn init<H: Host>(host: &mut H, monitor: H::Monitor, source: H::Source) -> bool {
+    let id = host.monitoring_device_id();
+    init_with_id(host, monitor, source, id.as_deref())
+}
+
+/// `audio_monitor_init()` with the monitoring device id already copied.
+fn init_with_id<H: Host>(
+    host: &mut H,
+    monitor: H::Monitor,
+    source: H::Source,
+    id: Option<&[u8]>,
+) -> bool {
     host.init_mutex(monitor);
     host.set_source(monitor, source);
 
-    let Some(id) = host.monitoring_device_id() else {
+    let Some(id) = id else {
         return false;
     };
-    if !host.has_device(Some(&id)) {
+    if !host.has_device(Some(id)) {
         return false;
     }
 
@@ -732,7 +751,7 @@ pub fn init<H: Host>(host: &mut H, monitor: H::Monitor, source: H::Source) -> bo
     if host.self_monitor_check(output_flags) {
         let settings = host.source_settings(source);
         let s_dev_id = host.settings_device_id(settings);
-        let matched = host.devices_match(s_dev_id.as_deref(), Some(&id));
+        let matched = host.devices_match(s_dev_id.as_deref(), Some(id));
         host.release_settings(settings);
 
         if matched {
@@ -744,10 +763,10 @@ pub fn init<H: Host>(host: &mut H, monitor: H::Monitor, source: H::Source) -> bo
 
     host.init_context();
 
-    if host.is_default(Some(&id)) {
+    if host.is_default(Some(id)) {
         host.set_default_device(monitor);
     } else {
-        host.set_device(monitor, &id);
+        host.set_device(monitor, id);
     }
 
     if host.device(monitor).is_none() {
@@ -766,7 +785,7 @@ pub fn init<H: Host>(host: &mut H, monitor: H::Monitor, source: H::Source) -> bo
     }
 
     let format = host.format(monitor);
-    if host.fallback_sink(format, Some(&id)) {
+    if host.fallback_sink(format, Some(id)) {
         let device = host.device(monitor);
         host.log_fallback(device.as_deref());
         host.free_device(monitor);
@@ -809,7 +828,7 @@ pub fn init<H: Host>(host: &mut H, monitor: H::Monitor, source: H::Source) -> bo
 
     let device = host.device(monitor);
     let fallback = host.fallback(monitor);
-    if host.connect_playback(monitor, device.as_deref(), fallback, Some(&id)) < 0 {
+    if host.connect_playback(monitor, device.as_deref(), fallback, Some(id)) < 0 {
         stop_playback(host, monitor);
         host.log_no_connect();
         return false;
@@ -1027,41 +1046,60 @@ pub fn free<H: Host>(host: &mut H, monitor: H::Monitor) {
     host.free_device(monitor);
 }
 
-/// `audio_monitor_create()`: opens a monitor and registers it.
+/// `audio_monitor_create()`: opens a monitor on the monitoring device current
+/// when it is registered, or `None` when the device keeps changing.
 pub fn create<H: Host>(host: &mut H, source: H::Source) -> Option<H::Monitor> {
-    let monitor = host.new_monitor();
+    for _ in 0..MAX_MONITOR_CREATE_ATTEMPTS {
+        let monitor = host.new_monitor();
+        let id = host.monitoring_device_id();
 
-    if !init(host, monitor, source) {
-        free(host, monitor);
+        if !init_with_id(host, monitor, source, id.as_deref()) {
+            let changed = !host.device_id_is_current(id.as_deref());
+            free(host, monitor);
+            host.release_monitor(monitor);
+            if changed {
+                continue;
+            }
+            return None;
+        }
+
+        let out = host.duplicate_monitor(monitor);
         host.release_monitor(monitor);
-        return None;
-    }
 
-    let out = host.duplicate_monitor(monitor);
-    host.release_monitor(monitor);
-
-    host.monitors_lock();
-    host.register_monitor(out);
-    // The last monitor may have left with the queue since the stream was
-    // opened (#7905).
-    let mut lookup = None;
-    if !host.ignore(out) {
-        sink_events_create_queue(host);
-        // Before the lock is released: a reset adds the callback too.
-        init_final(host, out);
-        lookup = Some(if host.fallback(out) {
-            (host.monitoring_device_id(), INVALID_INDEX)
+        host.monitors_lock();
+        let registered = host.register_monitor_if_current(out, id.as_deref());
+        let mut lookup = None;
+        let opening = if registered {
+            // The last monitor may have left with the queue since the stream
+            // was opened (#7905).
+            if !host.ignore(out) {
+                sink_events_create_queue(host);
+                // Before the lock is released: a reset adds the callback too.
+                init_final(host, out);
+                lookup = Some(if host.fallback(out) {
+                    (id.clone(), INVALID_INDEX)
+                } else {
+                    (host.device(out), host.sink_idx(out))
+                });
+            }
+            host.opening(out)
         } else {
-            (host.device(out), host.sink_idx(out))
-        });
-    }
-    let opening = host.opening(out);
-    host.monitors_unlock();
+            0
+        };
+        host.monitors_unlock();
 
-    if let Some((device, opened_for)) = lookup {
-        reopen_if_sink_changed(host, out, opening, device.as_deref(), opened_for);
+        if !registered {
+            free(host, out);
+            host.release_monitor(out);
+            continue;
+        }
+
+        if let Some((device, opened_for)) = lookup {
+            reopen_if_sink_changed(host, out, opening, device.as_deref(), opened_for);
+        }
+        return Some(out);
     }
-    Some(out)
+    None
 }
 
 /// `reopen_if_sink_changed()`: no sink event reaches a monitor that is not

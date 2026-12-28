@@ -97,6 +97,11 @@ void oracle_pulse_shim_sinks(const struct oracle_pulse_sink *sinks, size_t count
  * it and returns the byte count stored (not counting the NUL). */
 size_t oracle_pulse_shim_take_trace(char *out, size_t capacity);
 
+/* Runs once, just after pa_stream_connect_playback() records its trace and
+ * before it returns, so a scenario can change the host's monitoring device at
+ * a deterministic point in an open. The reset clears it. */
+void oracle_pulse_shim_set_connect_hook(void (*hook)(void));
+
 /* Invokes the callback pa_context_set_state_callback() stored, as a context
  * that changed its state; the script says to which. */
 void oracle_pulse_shim_fire_context_state(void);
