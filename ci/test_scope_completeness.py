@@ -12,13 +12,14 @@ workflow, cosmetic dotfiles).
 
 from __future__ import annotations
 
+import functools
 import subprocess
 import unittest
 from fnmatch import fnmatch
 from pathlib import Path
 
 import ci_scope
-from ci_scope import scope
+from ci_scope import ScopeContext, scope
 
 ROOT = Path(__file__).resolve().parent.parent
 EXEMPTIONS_PATH = ROOT / "ci" / "scope_exemptions.txt"
@@ -51,10 +52,32 @@ LANE_FIELDS = (
 )
 
 
+@functools.cache
+def _tracked_tuple() -> tuple[str, ...]:
+    return tuple(
+        subprocess.run(
+            ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
+        ).stdout.splitlines()
+    )
+
+
 def tracked() -> list[str]:
-    return subprocess.run(
-        ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
-    ).stdout.splitlines()
+    return list(_tracked_tuple())
+
+
+@functools.cache
+def _exists(path: str) -> bool:
+    return (ROOT / path).exists()
+
+
+@functools.cache
+def _read(path: str) -> str:
+    return (ROOT / path).read_text(encoding="utf-8", errors="ignore") if _exists(path) else ""
+
+
+@functools.cache
+def _scope_context() -> ScopeContext:
+    return ScopeContext.from_read(_read)
 
 
 def patterns() -> list[str]:
@@ -69,13 +92,12 @@ def patterns() -> list[str]:
 def lanes_for(path: str) -> set[str]:
     result = scope(
         [path],
-        exists=lambda p: (ROOT / p).exists(),
-        read=lambda p: (ROOT / p).read_text(encoding="utf-8", errors="ignore")
-        if (ROOT / p).exists()
-        else "",
+        exists=_exists,
+        read=_read,
         cmocka_paths=(),
         event="pull_request",
         ref="refs/pull/1/head",
+        context=_scope_context(),
     )
     hit = set()
     for field in LANE_FIELDS:
