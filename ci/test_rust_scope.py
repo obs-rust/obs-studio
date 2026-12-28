@@ -5,11 +5,20 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
+import json
+import os
 import re
+import subprocess
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
+import local_gate
+import rust_scope
 from rust_scope import affected, compiles_nothing, touches_gnu_oracle
 
 CRATES = {
@@ -171,6 +180,89 @@ class CompilesNothingTest(unittest.TestCase):
             with self.subTest(path=path):
                 if affected([path], crates)[0] != "skip" or touches_gnu_oracle([path]):
                     self.assertFalse(compiles_nothing([path]))
+
+
+class StackedMergeGroupTest(unittest.TestCase):
+    """The merge queue merges a group when its last entry is green. In that
+    entry, merge_group.base_sha is the entry before it, so a diff from there
+    leaves out what the earlier entries change, and a test they break reaches
+    master (#8174, as #4964 for the lanes)."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        origin = Path(directory.name) / "origin"
+        origin.mkdir()
+
+        def git(*args, cwd=origin):
+            return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+        def commit(path, message):
+            (origin / path).parent.mkdir(parents=True, exist_ok=True)
+            (origin / path).write_text(message)
+            git("add", ".")
+            git("commit", "-m", message)
+            return git("rev-parse", "HEAD")
+
+        git("init", "-b", "master")
+        git("config", "user.email", "scope@example.invalid")
+        git("config", "user.name", "Scope regression")
+        git("config", "uploadpack.allowAnySHA1InWant", "true")
+        commit("README.md", "master")
+        git("switch", "-c", "queue")
+        self.base = commit("rust/obs-util/src/lib.rs", "entry A: a crate")
+        head = commit("docs/a.md", "entry B: docs only")
+        git("switch", "master")
+        commit("rust/obs-gpu-status/src/lib.rs", "master moves on")
+
+        self.checkout = Path(directory.name) / "checkout"
+        git("clone", "--branch", "queue", origin.as_uri(), str(self.checkout))
+        # As the workflow does before both steps. It makes the clone shallow.
+        git("fetch", "-q", "--depth=1", "origin", self.base, cwd=self.checkout)
+
+        event = Path(directory.name) / "event.json"
+        event.write_text(json.dumps({"merge_group": {
+            "base_sha": self.base, "head_sha": head, "base_ref": "refs/heads/master",
+        }}))
+        self.output = Path(directory.name) / "output"
+        self.event = {"GITHUB_EVENT_PATH": str(event), "GITHUB_OUTPUT": str(self.output)}
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.checkout)
+
+    def compiles(self, event_name):
+        self.output.unlink(missing_ok=True)
+        with (
+            mock.patch.dict(os.environ, {**self.event, "GITHUB_EVENT_NAME": event_name}),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(rust_scope.main([self.base]), 0)
+        return self.output.read_text()
+
+    def selected(self, event_name):
+        packages = [
+            {"name": name, "manifest_path": str(self.checkout / path / "Cargo.toml"),
+             "dependencies": [{"name": dep} for dep in deps]}
+            for name, (path, deps) in CRATES.items()
+        ]
+        with (
+            mock.patch.dict(os.environ, {**self.event, "GITHUB_EVENT_NAME": event_name}),
+            mock.patch.object(local_gate, "ROOT", self.checkout),
+            mock.patch.object(local_gate, "cargo_metadata", return_value={"packages": packages}),
+            mock.patch.object(local_gate, "rust_tests") as rust_tests,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            local_gate.test_diff(self.base)
+        return [name for call in rust_tests.call_args_list for name in call.args[0] if name != "-p"]
+
+    def test_the_tests_cover_every_entry(self):
+        self.assertEqual(self.selected("merge_group"), ["obs-data", "obs-hotkey", "obs-util"])
+
+    def test_the_compile_scope_covers_every_entry(self):
+        self.assertEqual(self.compiles("merge_group"), "compiles=true\n")
+
+    def test_a_pull_request_keeps_its_own_base(self):
+        self.assertEqual(self.selected("pull_request"), [])
+        self.assertEqual(self.compiles("pull_request"), "compiles=false\n")
 
 
 class FastGateWorkflowTest(unittest.TestCase):
