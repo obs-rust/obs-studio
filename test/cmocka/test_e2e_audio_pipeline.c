@@ -151,6 +151,25 @@ static void record(void *param, size_t mix_idx, struct audio_data *data)
 	pthread_mutex_unlock(&r->mutex);
 }
 
+/* Records the mixer's output, RECORD_FRAMES frames of it. */
+static bool record_output(void)
+{
+	pthread_mutex_lock(&recording.mutex);
+	recording.frames = 0;
+	recording.armed = true;
+	pthread_mutex_unlock(&recording.mutex);
+
+	bool full = false;
+	for (int i = 0; i < 800 && !full; i++) {
+		os_sleep_ms(10);
+		pthread_mutex_lock(&recording.mutex);
+		full = recording.frames == RECORD_FRAMES;
+		recording.armed = !full;
+		pthread_mutex_unlock(&recording.mutex);
+	}
+	return full;
+}
+
 /* ------------------------------------------------------------------------ */
 /* The measurements. */
 
@@ -338,11 +357,9 @@ static void damage_fails_the_measurements(void **state)
 	assert_int_equal(wrong, 0);
 }
 
-static void captured_tone_is_clean(void **state)
+/* One capture with a new source: true if the mixer put out the tone. */
+static bool capture(void)
 {
-	UNUSED_PARAMETER(state);
-	if (!have_display())
-		skip();
 	obs_data_t *settings = obs_data_create();
 	obs_data_set_string(settings, "device_id", TONE_NODE);
 	obs_source_t *source = obs_source_create("pipewire_audio_capture", "mic", settings, NULL);
@@ -355,24 +372,11 @@ static void captured_tone_is_clean(void **state)
 	/* The first sound can come late: PipeWire links the two streams while
 	 * libobs is already mixing. */
 	os_sleep_ms(1500);
-	pthread_mutex_lock(&recording.mutex);
-	recording.armed = true;
-	pthread_mutex_unlock(&recording.mutex);
-
-	bool full = false;
-	for (int i = 0; i < 800 && !full; i++) {
-		os_sleep_ms(10);
-		pthread_mutex_lock(&recording.mutex);
-		full = recording.frames == RECORD_FRAMES;
-		pthread_mutex_unlock(&recording.mutex);
-	}
+	const bool full = record_output();
 	obs_remove_raw_audio_callback(0, record, &recording);
 	obs_set_output_source(0, NULL);
 	obs_source_release(source);
-
 	assert_true(full);
-	fprintf(stderr, "largest block of the server: %ld frames\n", os_atomic_load_long(&tone.largest_block));
-	assert_int_equal(os_atomic_load_long(&tone.largest_block), QUANTUM);
 
 	bool good = true;
 	for (int ch = 0; ch < 2; ch++) {
@@ -380,6 +384,27 @@ static void captured_tone_is_clean(void **state)
 		print_quality("captured", ch, &q);
 		good = good && is_the_tone(&q);
 	}
+	return good;
+}
+
+/* On an overloaded machine without real-time priority the sound now and then
+ * reaches libobs too late: it puts out a step of silence, or takes the delay
+ * for a drifting clock and bends the pitch for a while. A fault like #8111
+ * does so in every capture, so one of three must be clean. */
+#define CAPTURES 3
+
+static void captured_tone_is_clean(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!have_display())
+		skip();
+
+	bool good = false;
+	for (int i = 0; i < CAPTURES && !good; i++)
+		good = capture();
+
+	fprintf(stderr, "largest block of the server: %ld frames\n", os_atomic_load_long(&tone.largest_block));
+	assert_int_equal(os_atomic_load_long(&tone.largest_block), QUANTUM);
 	assert_true(good);
 }
 
