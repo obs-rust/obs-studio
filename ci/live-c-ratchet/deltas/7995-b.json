@@ -1,0 +1,11 @@
+{
+  "reason": "bug fix: thread_initialized is written under the graphics task mutex, because obs_queue_task() reads it there",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 2
+      }
+    }
+  }
+}

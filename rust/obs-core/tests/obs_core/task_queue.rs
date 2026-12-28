@@ -537,6 +537,7 @@ fn queue_wait_order() {
             "event_init 1",
             "graphics_thread",
             "lock Graphics",
+            "video_thread_initialized",
             "push Graphics",
             "unlock Graphics",
             "wait 0",
@@ -583,6 +584,34 @@ fn a_closed_graphics_queue_refuses_only_a_task_that_waits() {
         tq::queue_task(&mut m, t, Job::Record(i + 1), true);
         expect_on_own_thread(&m, i + 1, t);
     }
+}
+
+/// #7995: without a graphics thread a caller still waits, and the log says so
+/// once, after the lock is released. A task nobody waits for, and one of
+/// another queue, does not warn.
+#[test]
+fn a_wait_without_a_graphics_thread_warns_and_waits() {
+    let mut m = Model::new();
+    m.current = Thread::Other;
+    m.video_initialized = false;
+    tq::queue_task(&mut m, TASK_GRAPHICS, Job::Record(0), true);
+    expect_on_own_thread(&m, 0, TASK_GRAPHICS);
+    assert_eq!(
+        m.logs,
+        [(
+            LOG_WARNING,
+            "obs_queue_task: waiting for a graphics task, but there is no graphics thread: it runs after the next obs_reset_video(), or at shutdown"
+                .to_string()
+        )]
+    );
+
+    let mut m = Model::new();
+    m.current = Thread::Other;
+    m.video_initialized = false;
+    tq::queue_task(&mut m, TASK_GRAPHICS, Job::Record(0), false);
+    tq::queue_task(&mut m, TASK_AUDIO, Job::Record(1), true);
+    tq::queue_task(&mut m, TASK_DESTROY, Job::Record(2), true);
+    assert_eq!(m.logs, []);
 }
 
 #[test]

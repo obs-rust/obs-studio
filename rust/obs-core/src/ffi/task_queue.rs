@@ -343,9 +343,11 @@ impl<C: Calls> Host for Seam<C> {
     fn log(&mut self, log: Log) {
         let value = match log {
             Log::Unknown(task_type) => Some(task_type),
-            Log::UiNone | Log::QueueEventFailed | Log::GraphicsClosed | Log::DestroyEventFailed => {
-                None
-            }
+            Log::UiNone
+            | Log::QueueEventFailed
+            | Log::GraphicsClosed
+            | Log::NoGraphicsThread
+            | Log::DestroyEventFailed => None,
         };
         // SAFETY: the static format takes one int exactly for Unknown.
         unsafe { C::log(log.level(), log.format().as_ptr(), value) }

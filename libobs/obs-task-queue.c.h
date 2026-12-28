@@ -118,8 +118,13 @@ static bool queue_task(enum obs_task_type type, obs_task_t task, void *param, bo
 			pthread_mutex_unlock(&video->task_mutex);
 			return false;
 		}
+		/* The wait goes on: another thread may still start the video. */
+		const bool no_thread = waited_for && !video->thread_initialized;
 		deque_push_back(&video->tasks, &info, sizeof(info));
 		pthread_mutex_unlock(&video->task_mutex);
+		if (no_thread)
+			blog(LOG_WARNING, "obs_queue_task: waiting for a graphics task, but there is no graphics "
+					  "thread: it runs after the next obs_reset_video(), or at shutdown");
 		break;
 	}
 
