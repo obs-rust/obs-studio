@@ -5,8 +5,8 @@
 //! threading build.
 //!
 //! The C test's crash-only pins (NULL-handle getter faults, thread running
-//! without an obs core) are exercised through cmocka under ENABLE_RUST_LIBOBS
-//! ON/OFF; they are not reproducible inside a Rust test binary.
+//! without an obs core) are exercised through cmocka in the Tier 2 modes
+//! ON (hybrid libobs) and OFF (C reference); they are not reproducible inside a Rust test binary.
 //!
 use std::ffi::{c_char, c_void};
 use std::ptr;

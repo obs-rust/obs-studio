@@ -33,7 +33,7 @@ USAGE = "usage: {name} QT_PREFIX FFMPEG_PREFIX BUILD_DIR"
 # Test execution reads the build tree; keep it short and explicit.
 ENABLE_FLAGS = [
     "-DENABLE_UNIT_TESTS=ON",
-    "-DENABLE_RUST_LIBOBS=OFF",
+    "-DOBS_BRAND_RUST=OFF",
     "-DENABLE_FRONTEND=ON",
     "-DENABLE_SCRIPTING=OFF",
     "-DENABLE_BROWSER=OFF",

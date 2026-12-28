@@ -1,6 +1,6 @@
 #include "plugins/obs-nvenc/build/obs-nvenc.pch.h"
 
-/* ENABLE_RUST_LIBOBS replacement for cuda-load.c: the library search and
+/* OBS_LIBOBS_BACKEND=HYBRID replacement for cuda-load.c: the library search and
  * symbol lookup live in rust/obs-nvenc (src/ffi). This file keeps what
  * belongs to the plugin: the CudaFunctions offsets, the logging and the
  * encoder error strings. cuda_functions[] must stay identical to the one in

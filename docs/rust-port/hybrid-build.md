@@ -8,8 +8,8 @@ pinned toolchain are required. There is no automatic C fallback.
 Use the normal platform preset and build commands. `OBS_LIBOBS_BACKEND=HYBRID`
 is the default. `OBS_BRAND_RUST=ON` selects OBS-Studio-Rust identity independently
 of implementation; the deprecated `ENABLE_RUST_LIBOBS` input supplies the initial
-branding default for existing callers. For an existing build cache, set branding
-explicitly when changing it.
+branding default for existing callers, with a deprecation warning. For an existing
+build cache, set branding explicitly when changing it.
 
 ## Compatibility tests and temporary rollback
 

@@ -10,7 +10,7 @@
 //! ([`SystemLoader`]) and the host's candidate lists are chosen in
 //! `platform`, the crate's only host-specific module.
 //!
-//! [`ffi`] is the C shim behind `ENABLE_RUST_LIBOBS` that fills the plugin's
+//! [`ffi`] is the C shim behind `OBS_LIBOBS_BACKEND=HYBRID` that fills the plugin's
 //! `CudaFunctions` from the loaded driver.
 
 #![deny(unsafe_code)]

@@ -1,7 +1,7 @@
 #pragma once
 
 /* C ABI of rust/obs-gpu-status (src/ffi/mod.rs), linked into the frontend
- * only when ENABLE_RUST_LIBOBS is on (obs-rust/obs-studio#846). */
+ * with ENABLE_GPU_STATUS when cargo is found (obs-rust/obs-studio#846). */
 
 #include <stdbool.h>
 #include <stdint.h>

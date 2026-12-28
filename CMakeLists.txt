@@ -26,7 +26,15 @@ if(OS_WINDOWS)
 endif()
 
 # Product identity is independent of libobs implementation/rollback selection.
-# Keep the historical option as a branding-only compatibility input.
+# Keep the historical option as a branding-only compatibility input. Both are in
+# the cache after the first configure, so only a caller that uses it is warned.
+if(DEFINED ENABLE_RUST_LIBOBS AND NOT DEFINED OBS_BRAND_RUST)
+  message(
+    DEPRECATION
+    "ENABLE_RUST_LIBOBS selects only the product identity, not the libobs implementation. "
+    "Use OBS_BRAND_RUST=${ENABLE_RUST_LIBOBS} instead."
+  )
+endif()
 option(ENABLE_RUST_LIBOBS "Use OBS-Studio-Rust product identity (deprecated; use OBS_BRAND_RUST)" ON)
 option(OBS_BRAND_RUST "Use OBS-Studio-Rust product identity" "${ENABLE_RUST_LIBOBS}")
 

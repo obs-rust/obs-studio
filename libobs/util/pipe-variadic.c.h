@@ -1,5 +1,6 @@
 /*
- * Variadic half of util/pipe.c, compiled only when ENABLE_RUST_LIBOBS=ON.
+ * Variadic half of util/pipe.c, compiled only with its Rust port
+ * (OBS_LIBOBS_BACKEND=HYBRID).
  *
  * Stable Rust cannot define `os_process_args_add_argf` (c_variadic is
  * unstable), so this file formats the arguments with `dstr_vprintf` and

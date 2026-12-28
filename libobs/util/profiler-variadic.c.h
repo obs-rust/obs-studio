@@ -1,5 +1,6 @@
 /*
- * Variadic half of util/profiler.c, compiled only when ENABLE_RUST_LIBOBS=ON.
+ * Variadic half of util/profiler.c, compiled only with its Rust port
+ * (OBS_LIBOBS_BACKEND=HYBRID).
  *
  * Stable Rust cannot define profile_store_name. This file formats the name
  * the way profiler.c did and hands the buffer to the Rust name store.
