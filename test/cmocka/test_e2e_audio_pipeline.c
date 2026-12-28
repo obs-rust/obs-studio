@@ -1,0 +1,393 @@
+/* A microphone's sound from a real PipeWire server to the OBS mixer
+ * (obs-rust/obs-studio#8119).
+ *
+ * A stereo tone (997 Hz left, 1493 Hz right) plays into a private PipeWire
+ * server, which hands it over in blocks of 1024 frames, the usual size on a
+ * Linux desktop. The real pipewire_audio_capture source captures it, and
+ * libobs mixes it. What the mixer puts out must still be the two tones:
+ * test_pipewire_audio feeds the source small blocks by hand, and did not see
+ * that blocks of more than 512 frames got wrong time stamps, which bent the
+ * pitch (#8111).
+ *
+ * Run through test_pulse_monitor_device.py, which starts the server. */
+
+#include <stdarg.h>
+#include <stddef.h>
+#include <setjmp.h>
+#include <stdint.h>
+#include <cmocka.h>
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "plugins/linux-pipewire/pipewire-audio.c.h"
+
+const char *obs_module_text(const char *val)
+{
+	return val;
+}
+
+#define RATE 48000
+#define QUANTUM 1024
+#define TONE_NODE "obs-e2e-tone"
+#define AMPLITUDE 0.5
+
+static const double tone_hz[2] = {997.0, 1493.0};
+
+/* ------------------------------------------------------------------------ */
+/* The microphone: a PipeWire node that plays the two tones. */
+
+static struct {
+	struct pw_thread_loop *loop;
+	struct pw_stream *stream;
+	uint64_t position;
+	volatile long largest_block;
+} tone;
+
+static void tone_process(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	struct pw_buffer *b = pw_stream_dequeue_buffer(tone.stream);
+	if (!b)
+		return;
+
+	struct spa_data *data = &b->buffer->datas[0];
+	const uint32_t stride = 2 * sizeof(float);
+	uint32_t frames = data->maxsize / stride;
+	if (b->requested && b->requested < frames)
+		frames = (uint32_t)b->requested;
+
+	float *out = data->data;
+	if (out) {
+		for (uint32_t i = 0; i < frames; i++) {
+			for (int ch = 0; ch < 2; ch++) {
+				const double turns = tone_hz[ch] * (double)tone.position / RATE;
+				*out++ = (float)(AMPLITUDE * sin(2.0 * M_PI * (turns - floor(turns))));
+			}
+			tone.position++;
+		}
+		data->chunk->offset = 0;
+		data->chunk->stride = (int32_t)stride;
+		data->chunk->size = frames * stride;
+		if ((long)frames > os_atomic_load_long(&tone.largest_block))
+			os_atomic_set_long(&tone.largest_block, (long)frames);
+	}
+	pw_stream_queue_buffer(tone.stream, b);
+}
+
+static const struct pw_stream_events tone_events = {
+	PW_VERSION_STREAM_EVENTS,
+	.process = tone_process,
+};
+
+static bool tone_start(void)
+{
+	tone.loop = pw_thread_loop_new("tone", NULL);
+	if (!tone.loop)
+		return false;
+
+	struct pw_properties *props = pw_properties_new(PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CLASS, "Audio/Source",
+							PW_KEY_NODE_NAME, TONE_NODE, PW_KEY_NODE_FORCE_QUANTUM, "1024",
+							PW_KEY_NODE_FORCE_RATE, "48000", NULL);
+	tone.stream = pw_stream_new_simple(pw_thread_loop_get_loop(tone.loop), TONE_NODE, props, &tone_events, NULL);
+	if (!tone.stream)
+		return false;
+
+	uint8_t pod[512];
+	struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod, sizeof(pod));
+	struct spa_audio_info_raw info =
+		SPA_AUDIO_INFO_RAW_INIT(.format = SPA_AUDIO_FORMAT_F32, .rate = RATE, .channels = 2,
+					.position = {SPA_AUDIO_CHANNEL_FL, SPA_AUDIO_CHANNEL_FR});
+	const struct spa_pod *params[1] = {spa_format_audio_raw_build(&b, SPA_PARAM_EnumFormat, &info)};
+	if (pw_stream_connect(tone.stream, PW_DIRECTION_OUTPUT, PW_ID_ANY,
+			      PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS, params, 1) < 0)
+		return false;
+	return pw_thread_loop_start(tone.loop) >= 0;
+}
+
+static void tone_stop(void)
+{
+	if (!tone.loop)
+		return;
+	pw_thread_loop_lock(tone.loop);
+	if (tone.stream)
+		pw_stream_destroy(tone.stream);
+	pw_thread_loop_unlock(tone.loop);
+	pw_thread_loop_stop(tone.loop);
+	pw_thread_loop_destroy(tone.loop);
+	memset(&tone, 0, sizeof(tone));
+}
+
+/* ------------------------------------------------------------------------ */
+/* What the mixer puts out. */
+
+#define RECORD_FRAMES (RATE * 3)
+
+struct recording {
+	pthread_mutex_t mutex;
+	bool armed;
+	uint32_t frames;
+	float data[2][RECORD_FRAMES];
+};
+
+static struct recording recording = {.mutex = PTHREAD_MUTEX_INITIALIZER};
+
+static void record(void *param, size_t mix_idx, struct audio_data *data)
+{
+	UNUSED_PARAMETER(mix_idx);
+	struct recording *r = param;
+
+	pthread_mutex_lock(&r->mutex);
+	if (r->armed) {
+		uint32_t n = RECORD_FRAMES - r->frames;
+		if (n > data->frames)
+			n = data->frames;
+		for (int ch = 0; ch < 2; ch++)
+			memcpy(&r->data[ch][r->frames], data->data[ch], n * sizeof(float));
+		r->frames += n;
+	}
+	pthread_mutex_unlock(&r->mutex);
+}
+
+/* ------------------------------------------------------------------------ */
+/* The measurements. */
+
+struct quality {
+	double level;         /* amplitude of the channel's own tone */
+	double snr_db;        /* the tone against everything else, distortion included */
+	double pitch_hz;      /* how far the tone is off */
+	double separation_db; /* the tone against the other channel's tone */
+	double worst;         /* the largest single error, a click */
+};
+
+/* The part of the signal at a frequency, as sine and cosine amplitude. Whole
+ * windows of 1 s hold whole periods of both tones, so they do not mix. */
+static void component(const float *x, uint32_t start, uint32_t frames, double hz, double *s, double *c)
+{
+	*s = *c = 0.0;
+	for (uint32_t i = 0; i < frames; i++) {
+		const double angle = 2.0 * M_PI * fmod(hz * (double)(start + i) / RATE, 1.0);
+		*s += x[start + i] * sin(angle);
+		*c += x[start + i] * cos(angle);
+	}
+	*s *= 2.0 / frames;
+	*c *= 2.0 / frames;
+}
+
+static double ratio_db(double a, double b)
+{
+	return b > 0.0 ? 20.0 * log10(a / b) : 200.0;
+}
+
+static struct quality measure(const float *x, int ch)
+{
+	struct quality q;
+	double s, c, s0, c0, s1, c1;
+
+	component(x, 0, RECORD_FRAMES, tone_hz[ch], &s, &c);
+	q.level = hypot(s, c);
+
+	/* A tone that is off by d Hz turns by d periods per second. */
+	component(x, 0, RATE, tone_hz[ch], &s0, &c0);
+	component(x, RECORD_FRAMES - RATE, RATE, tone_hz[ch], &s1, &c1);
+	const double turn = atan2(c1 * s0 - s1 * c0, s1 * s0 + c1 * c0);
+	q.pitch_hz = fabs(turn / (2.0 * M_PI) / ((double)(RECORD_FRAMES - RATE) / RATE));
+
+	double noise = 0.0;
+	q.worst = 0.0;
+	for (uint32_t i = 0; i < RECORD_FRAMES; i++) {
+		const double angle = 2.0 * M_PI * fmod(tone_hz[ch] * i / RATE, 1.0);
+		const double error = x[i] - s * sin(angle) - c * cos(angle);
+		noise += error * error;
+		if (fabs(error) > q.worst)
+			q.worst = fabs(error);
+	}
+	q.snr_db = ratio_db(q.level / M_SQRT2, sqrt(noise / RECORD_FRAMES));
+
+	component(x, 0, RECORD_FRAMES, tone_hz[!ch], &s1, &c1);
+	q.separation_db = ratio_db(q.level, hypot(s1, c1));
+	return q;
+}
+
+static bool is_the_tone(const struct quality *q)
+{
+	return fabs(q->level - AMPLITUDE) < 0.01 && q->snr_db >= 70.0 && q->pitch_hz < 0.05 &&
+	       q->separation_db >= 60.0 && q->worst < 0.01;
+}
+
+static void print_quality(const char *what, int ch, const struct quality *q)
+{
+	fprintf(stderr, "%s, %s: level %.4f, SNR %.1f dB, pitch off by %.4f Hz, separation %.1f dB, worst error %.5f\n",
+		what, ch ? "right" : "left", q->level, q->snr_db, q->pitch_hz, q->separation_db, q->worst);
+}
+
+/* ------------------------------------------------------------------------ */
+
+static bool have_display(void)
+{
+	const char *display = getenv("DISPLAY");
+	return display && *display;
+}
+
+/* libobs mixes the sources of its video outputs, so it needs one. */
+static bool start_video(void)
+{
+	struct obs_video_info ovi = {
+		.graphics_module = GRAPHICS_MODULE_PATH,
+		.fps_num = 30,
+		.fps_den = 1,
+		.base_width = 64,
+		.base_height = 64,
+		.output_width = 64,
+		.output_height = 64,
+		.output_format = VIDEO_FORMAT_NV12,
+		.colorspace = VIDEO_CS_709,
+		.range = VIDEO_RANGE_PARTIAL,
+		.scale_type = OBS_SCALE_BICUBIC,
+	};
+	return obs_reset_video(&ovi) == OBS_VIDEO_SUCCESS;
+}
+
+static int group_setup(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!have_display())
+		return 0;
+	pw_init(NULL, NULL);
+	if (!obs_startup("en-US", NULL, NULL))
+		return -1;
+	struct obs_audio_info oai = {.samples_per_sec = RATE, .speakers = SPEAKERS_STEREO};
+	if (!start_video() || !obs_reset_audio(&oai))
+		return -1;
+	obs_register_source(&pipewire_audio_capture_info);
+	return tone_start() ? 0 : -1;
+}
+
+static int group_teardown(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!have_display())
+		return 0;
+	tone_stop();
+	obs_shutdown();
+	pw_deinit();
+	return 0;
+}
+
+/* The measurements on their own, without a server: each kind of damage must
+ * fail them, and a clean tone pass. */
+enum damage {
+	NOTHING,
+	CLICK,    /* one wrong sample */
+	GAP,      /* 5 ms of silence */
+	REPEAT,   /* 64 samples twice, 64 lost */
+	CLIPPING, /* cut off at 90 % */
+	SWAPPED,  /* left and right */
+	MERGED,   /* both channels the same */
+	PITCH,    /* a tenth of a percent too fast */
+	DAMAGES,
+};
+
+static const char *const damage_names[DAMAGES] = {"nothing",  "click",   "gap",    "repeat",
+						  "clipping", "swapped", "merged", "pitch"};
+
+static void play(float data[2][RECORD_FRAMES], enum damage damage)
+{
+	const uint32_t at = RATE + 1234;
+	const double speed = damage == PITCH ? 1.001 : 1.0;
+
+	for (uint32_t i = 0; i < RECORD_FRAMES; i++) {
+		const uint32_t from = damage == REPEAT && i >= at && i < at + 64 ? i - 64 : i;
+		double x[2];
+		for (int ch = 0; ch < 2; ch++)
+			x[ch] = AMPLITUDE * sin(2.0 * M_PI * fmod(tone_hz[ch] * speed * from / RATE, 1.0) + 0.3);
+		if (damage == CLICK && i == at)
+			x[0] += 0.05;
+		if (damage == GAP && i >= at && i < at + RATE / 200)
+			x[0] = x[1] = 0.0;
+		if (damage == CLIPPING)
+			x[0] = fmax(-0.9 * AMPLITUDE, fmin(0.9 * AMPLITUDE, x[0]));
+		if (damage == MERGED)
+			x[0] = x[1] = (x[0] + x[1]) / 2.0;
+		data[damage == SWAPPED][i] = (float)x[0];
+		data[damage != SWAPPED][i] = (float)x[1];
+	}
+}
+
+static void damage_fails_the_measurements(void **state)
+{
+	UNUSED_PARAMETER(state);
+	static float data[2][RECORD_FRAMES];
+
+	int wrong = 0;
+	for (enum damage damage = NOTHING; damage < DAMAGES; damage++) {
+		play(data, damage);
+		bool good = true;
+		for (int ch = 0; ch < 2; ch++) {
+			const struct quality q = measure(data[ch], ch);
+			print_quality(damage_names[damage], ch, &q);
+			good = good && is_the_tone(&q);
+		}
+		if (good != (damage == NOTHING)) {
+			fprintf(stderr, "%s: the measurements %s\n", damage_names[damage], good ? "pass" : "fail");
+			wrong++;
+		}
+	}
+	assert_int_equal(wrong, 0);
+}
+
+static void captured_tone_is_clean(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!have_display())
+		skip();
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_string(settings, "device_id", TONE_NODE);
+	obs_source_t *source = obs_source_create("pipewire_audio_capture", "mic", settings, NULL);
+	obs_data_release(settings);
+	assert_non_null(source);
+
+	obs_add_raw_audio_callback(0, NULL, record, &recording);
+	obs_set_output_source(0, source);
+
+	/* The first sound can come late: PipeWire links the two streams while
+	 * libobs is already mixing. */
+	os_sleep_ms(1500);
+	pthread_mutex_lock(&recording.mutex);
+	recording.armed = true;
+	pthread_mutex_unlock(&recording.mutex);
+
+	bool full = false;
+	for (int i = 0; i < 800 && !full; i++) {
+		os_sleep_ms(10);
+		pthread_mutex_lock(&recording.mutex);
+		full = recording.frames == RECORD_FRAMES;
+		pthread_mutex_unlock(&recording.mutex);
+	}
+	obs_remove_raw_audio_callback(0, record, &recording);
+	obs_set_output_source(0, NULL);
+	obs_source_release(source);
+
+	assert_true(full);
+	fprintf(stderr, "largest block of the server: %ld frames\n", os_atomic_load_long(&tone.largest_block));
+	assert_int_equal(os_atomic_load_long(&tone.largest_block), QUANTUM);
+
+	bool good = true;
+	for (int ch = 0; ch < 2; ch++) {
+		const struct quality q = measure(recording.data[ch], ch);
+		print_quality("captured", ch, &q);
+		good = good && is_the_tone(&q);
+	}
+	assert_true(good);
+}
+
+int main(void)
+{
+	const struct CMUnitTest tests[] = {
+		cmocka_unit_test(damage_fails_the_measurements),
+		cmocka_unit_test(captured_tone_is_clean),
+	};
+	return cmocka_run_group_tests(tests, group_setup, group_teardown);
+}
