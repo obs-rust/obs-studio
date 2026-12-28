@@ -154,6 +154,11 @@ pub trait Source {
     /// `source->resample_offset = value`, under `audio_buf_mutex`, which this
     /// takes and releases.
     fn set_resample_offset(&self, value: u64);
+    /// `source->audio_output_generation`: the generation of the core's audio
+    /// output the resampler and the storage were made for (#8195).
+    fn audio_output_generation(&self) -> i32;
+    /// `source->audio_output_generation = value`.
+    fn set_audio_output_generation(&self, value: i32);
     /// `source->audio_storage_size`.
     fn audio_storage_size(&self) -> usize;
     /// `source->audio_storage_size = value`.
@@ -183,6 +188,9 @@ pub trait Source {
 
     /// `bfree(source->audio_data.data[plane])`.
     fn free_storage(&self, plane: usize);
+    /// `bfree(source->audio_data.data[i]); source->audio_data.data[i] = NULL`
+    /// for every plane of `MAX_AV_PLANES` (#8195).
+    fn clear_storage(&self);
     /// `source->audio_data.data[plane] = bmalloc(size)`.
     fn alloc_storage(&self, plane: usize, size: usize);
     /// `memcpy(source->audio_data.data[plane], data, size)`.
@@ -269,8 +277,19 @@ fn copy_audio_data<S: Source>(source: &S, data: &Planes<S::Plane>, frames: u32, 
 }
 
 /// `process_audio()`: resamples or remixes new audio to the output's format.
-fn process_audio<S: Source>(source: &S, audio: &Audio<S::Plane>) {
+/// `generation` is the core's audio output's (#8195).
+fn process_audio<S: Source>(source: &S, audio: &Audio<S::Plane>, generation: i32) {
     let mut frames = audio.frames;
+
+    // The audio was reset since the resampler and the storage were made: the
+    // output's format and planes may differ, so both are made again (#8195).
+    let output_changed = source.audio_output_generation() != generation;
+    if output_changed {
+        source.set_audio_output_generation(generation);
+        // every plane: a filter takes a plane that is set as one with audio
+        source.clear_storage();
+        source.set_audio_storage_size(0);
+    }
 
     // A packet that does not continue the previous one restarts the resampler
     // (#546).
@@ -286,7 +305,8 @@ fn process_audio<S: Source>(source: &S, audio: &Audio<S::Plane>) {
         source.last_async_compensation(),
         source.async_compensation(),
         discontinuous,
-    ) {
+    ) || output_changed
+    {
         reset_resampler(source, audio);
     }
 
@@ -331,23 +351,24 @@ fn process_audio<S: Source>(source: &S, audio: &Audio<S::Plane>) {
     }
 }
 
-/// `obs_source_output_audio()`, the path alone.
+/// `obs_source_output_audio()`, the path alone, on an output of generation 0.
 pub fn output_audio<S: Source>(source: &S, input: S::Input) {
-    output_audio_entered(source, input, || Some(()));
+    output_audio_entered(source, input, || Some(((), 0)));
 }
 
 /// `obs_source_output_audio()`: after the checks, `enter` lets the packet
 /// read the core's audio output, or `None` drops it (#7877). What `enter`
-/// returns is held until the packet is done.
+/// returns is held until the packet is done, with the output's generation
+/// (#8195).
 pub fn output_audio_entered<S: Source, G>(
     source: &S,
     input: S::Input,
-    enter: impl FnOnce() -> Option<G>,
+    enter: impl FnOnce() -> Option<(G, i32)>,
 ) {
     if !source.valid() || source.destroying() || !source.input_valid(input) {
         return;
     }
-    let Some(_entered) = enter() else {
+    let Some((_entered, generation)) = enter() else {
         return;
     };
 
@@ -360,7 +381,7 @@ pub fn output_audio_entered<S: Source, G>(
         *plane = None;
     }
 
-    process_audio(source, &audio);
+    process_audio(source, &audio, generation);
 
     source.lock_filter();
 

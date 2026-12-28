@@ -20,7 +20,12 @@
 //! The enter and the close are each a sequentially consistent store then a
 //! load (a Dekker pair): either the packet sees the gate closed, or the
 //! closing thread sees the packet.
-use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+//!
+//! Each open starts a new generation of the output (#8195). A packet inside
+//! reads one generation, since it changes only while the gate is closed; a
+//! source whose resampler and storage were made for another generation makes
+//! them again for the output it now reads.
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use core::time::Duration;
 use obs_util::ffi::tsan;
 
@@ -31,6 +36,7 @@ const POLL: Duration = Duration::from_millis(1);
 pub struct OutputGate {
     users: AtomicUsize,
     open: AtomicBool,
+    generation: AtomicI32,
 }
 
 /// The core's one gate.
@@ -47,6 +53,15 @@ impl Drop for Entered<'_> {
     }
 }
 
+impl Entered<'_> {
+    /// The generation of the output this packet reads: it cannot change while
+    /// the packet is inside.
+    #[must_use]
+    pub fn generation(&self) -> i32 {
+        self.0.generation()
+    }
+}
+
 impl OutputGate {
     /// A closed gate: there is no output before the first `obs_init_audio()`.
     #[must_use]
@@ -54,6 +69,7 @@ impl OutputGate {
         Self {
             users: AtomicUsize::new(0),
             open: AtomicBool::new(false),
+            generation: AtomicI32::new(0),
         }
     }
 
@@ -68,8 +84,14 @@ impl OutputGate {
         None
     }
 
-    /// The output is open: packets may enter.
+    /// The output is open: packets may enter. Opening a closed gate starts a
+    /// new generation, before any packet can see the gate open; opening an
+    /// open one changes nothing.
     pub fn open(&self) {
+        if !self.open.load(Ordering::SeqCst) {
+            // wraps, as the C's long: only a change matters
+            self.generation.fetch_add(1, Ordering::SeqCst);
+        }
         tsan::release(&self.open);
         self.open.store(true, Ordering::SeqCst);
     }
@@ -81,6 +103,13 @@ impl OutputGate {
             std::thread::sleep(POLL);
         }
         tsan::acquire(&self.users);
+    }
+
+    /// The generation of the output, one more for each time a closed gate
+    /// opened.
+    #[must_use]
+    pub fn generation(&self) -> i32 {
+        self.generation.load(Ordering::SeqCst)
     }
 
     /// Whether packets may enter now.

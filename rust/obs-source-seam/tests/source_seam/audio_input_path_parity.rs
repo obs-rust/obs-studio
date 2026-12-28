@@ -62,6 +62,10 @@ impl Pair {
         // is the path alone, with a gate that is always open. Nothing in this
         // binary closes it.
         obs_core::source_output_gate::SOURCE_OUTPUT.open();
+        // And the C path reads the same generation of the output (#8195).
+        let generation = obs_core::source_output_gate::SOURCE_OUTPUT.generation();
+        // SAFETY: plain values.
+        unsafe { c::oracle_audio_input_path_set_generation(generation.into()) };
         // SAFETY: plain values.
         unsafe {
             Self {

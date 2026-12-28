@@ -830,6 +830,10 @@ void set_audio_thread(void *unused);
  * The audio thread never blocks on it. */
 bool obs_audio_source_output_enter(void);
 void obs_audio_source_output_leave(void);
+/* Counts the outputs obs_init_audio() has opened. It changes only while the
+ * gate is closed, so a packet inside reads one value: a source whose
+ * resampler was made for another one makes it again (#8195). */
+long obs_audio_output_generation(void);
 /* obs.c: obs_reset_audio2() calls it before obs_free_audio(). A source
  * destroy queued on the destruction thread reads the monitoring mix and
  * destroys the source's audio monitor; it finishes before the audio it uses
@@ -1670,6 +1674,9 @@ struct obs_source {
 	float *audio_mix_buf[MAX_AUDIO_CHANNELS];
 	struct resample_info sample_info;
 	audio_resampler_t *resampler;
+	/* the obs_audio_output_generation() the resampler and the audio storage
+	 * were made for, read and written by the input path only (#8195) */
+	long audio_output_generation;
 	pthread_mutex_t audio_actions_mutex;
 	pthread_mutex_t audio_buf_mutex;
 	pthread_mutex_t audio_mutex;

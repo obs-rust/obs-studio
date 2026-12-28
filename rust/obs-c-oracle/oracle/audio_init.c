@@ -289,6 +289,8 @@ void oracle_obs_free_audio(void);
 #define obs_audio_source_output_leave oracle_ain_gate_leave
 bool oracle_ain_gate_enter(void);
 void oracle_ain_gate_leave(void);
+#define obs_audio_output_generation oracle_ain_generation
+long oracle_ain_generation(void);
 #include "libobs/obs-audio-init.c.h"
 #undef obs_free_audio
 #undef stop_audio

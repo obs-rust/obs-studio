@@ -6,6 +6,7 @@
  * that failed to enter may still be leaving. */
 static volatile long source_output_users;
 static volatile bool source_output_open;
+static volatile long output_generation;
 
 bool obs_audio_source_output_enter(void)
 {
@@ -19,6 +20,11 @@ bool obs_audio_source_output_enter(void)
 void obs_audio_source_output_leave(void)
 {
 	os_atomic_dec_long(&source_output_users);
+}
+
+long obs_audio_output_generation(void)
+{
+	return os_atomic_load_long(&output_generation);
 }
 
 static void close_source_output(void)
@@ -66,6 +72,7 @@ bool obs_init_audio(struct audio_output_info *ai)
 
 	errorcode = audio_output_open(&audio->audio, ai);
 	if (errorcode == AUDIO_OUTPUT_SUCCESS) {
+		os_atomic_inc_long(&output_generation);
 		os_atomic_set_bool(&source_output_open, true);
 		return true;
 	} else if (errorcode == AUDIO_OUTPUT_INVALIDPARAM)
