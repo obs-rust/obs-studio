@@ -537,6 +537,102 @@ static void a_fragment_writes_its_moof_once_without_allocating(void **state)
 	workload_end(&w);
 }
 
+/* ------------------------------------------------------------------------ */
+/* #8032: a fragment header is a free box until it is complete              */
+
+/* A recording that ends inside a fragment header must leave a box players skip,
+ * not one they refuse. The header therefore reaches the file as a free box and
+ * only becomes a moof once the whole header is on disk. This records what the
+ * muxer writes to the file to see that order; the file is the same memory sink. */
+struct box_log {
+	struct sink file;
+	struct serializer s;
+	struct {
+		uint8_t head[8]; /* the first eight bytes: a box's size, then its type */
+		size_t offset;
+		size_t size;
+	} wrote[512];
+	size_t num;
+};
+
+static size_t box_log_write(void *param, const void *data, size_t size)
+{
+	struct box_log *r = param;
+	if (r->num < 512) {
+		const size_t head = size < 8 ? size : 8;
+		memcpy(r->wrote[r->num].head, data, head);
+		memset(r->wrote[r->num].head + head, 0, 8 - head);
+		r->wrote[r->num].offset = r->file.pos;
+		r->wrote[r->num].size = size;
+		r->num++;
+	}
+	return sink_write(&r->file, data, size);
+}
+
+static int64_t box_log_seek(void *param, int64_t offset, enum serialize_seek_type type)
+{
+	return sink_seek(&((struct box_log *)param)->file, offset, type);
+}
+
+static int64_t box_log_get_pos(void *param)
+{
+	return sink_get_pos(&((struct box_log *)param)->file);
+}
+
+static void a_fragment_header_is_a_free_box_until_it_is_complete(void **state)
+{
+	(void)state;
+	struct box_log log;
+	memset(&log, 0, sizeof(log));
+	log.s = (struct serializer){
+		.data = &log,
+		.write = box_log_write,
+		.seek = box_log_seek,
+		.get_pos = box_log_get_pos,
+	};
+
+	struct mp4_mux *mux = mp4_mux_create(NULL, &log.s, MP4_SKIP_FINALISATION, FLAVOR_MP4);
+	assert_non_null(mux);
+	mux->creation_time = 0xe0000000;
+
+	/* Drive frames until the first fragment header is on disk. */
+	int64_t frame = 0, audio = 0;
+	while (mux->fragments_written < 1) {
+		assert_true(frame < 10000); /* the fragment must flush */
+		const int64_t in_gop = frame % 30;
+		const int64_t offset = in_gop == 0 || in_gop == 29 ? 1 : in_gop % 2 ? 2 : 0;
+		const bool key = in_gop == 0;
+		uint8_t data[48] = {0, 0, 0, 1, key ? 0x65 : 0x41};
+		memset(data + 5, 0x33, sizeof(data) - 5);
+		submit(mux, &video_encoder, data, 16 + (size_t)(frame % 7), frame - 1 + offset, frame - 1, 60, key);
+		frame++;
+		for (; audio * 1024 * 60 <= frame * 48000; audio++) {
+			memset(data, AAC_BYTE, sizeof(data));
+			submit(mux, &aac_encoder, data, 8 + (size_t)(audio % 5), audio * 1024, audio * 1024, 48000, true);
+			memset(data, PCM_BYTE, sizeof(data));
+			submit(mux, &pcm_encoder, data, 32, audio * 1024, audio * 1024, 48000, true);
+		}
+	}
+
+	/* The header reached the file as a free box (bigger than the 16-byte
+	 * placeholder) and was patched to a moof by a four-byte write. A box's type
+	 * is the four bytes after its size; the patch is a bare four-byte write. */
+	bool free_header = false, moof_patch = false;
+	for (size_t i = 0; i < log.num; i++) {
+		if (log.wrote[i].size > 16 && memcmp(log.wrote[i].head + 4, "free", 4) == 0)
+			free_header = true;
+		if (log.wrote[i].size == 4 && memcmp(log.wrote[i].head, "moof", 4) == 0)
+			moof_patch = true;
+	}
+	print_message("%zu file writes; free fragment header: %s, moof patch: %s\n", log.num,
+		      free_header ? "yes" : "no", moof_patch ? "yes" : "no");
+	assert_true(free_header);
+	assert_true(moof_patch);
+
+	mp4_mux_destroy(mux);
+	bfree(log.file.buf);
+}
+
 static void the_final_moov_is_reserved_once(void **state)
 {
 	(void)state;
@@ -598,6 +694,7 @@ int main(void)
 		cmocka_unit_test(data_offsets_reach_the_samples),
 		cmocka_unit_test(fragments_keep_the_time_of_every_frame),
 		cmocka_unit_test(a_fragment_writes_its_moof_once_without_allocating),
+		cmocka_unit_test(a_fragment_header_is_a_free_box_until_it_is_complete),
 		cmocka_unit_test(the_final_moov_is_reserved_once),
 	};
 	return cmocka_run_group_tests(tests, setup, NULL);
