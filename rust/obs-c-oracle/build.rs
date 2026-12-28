@@ -260,6 +260,13 @@ const STRICT_FLAGS: &[&str] = &[
 /// Wine and a debugger heap sit in the low 4GB, so the truncated pointer still
 /// works there. Renaming the oracle's copies leaves the unprefixed symbols for
 /// libwinpthread. MSVC has no libgcc, so it keeps the original names.
+///
+/// The `pthread_mutex_*` operations keep their names: Rust shims lock C-made
+/// mutexes through the plain `pthread_mutex_lock`/`unlock`, as they do in
+/// libobs, so those must be the w32-pthreads functions that made the mutex.
+/// libwinpthread's take another mutex type, and a Rust waiter on a mutex C
+/// held then never woke (obs-rust/obs-studio#7897). Its static initializer
+/// (-1) means the same to both libraries, so libgcc's emutls mutex works too.
 macro_rules! gnu_oracle_renames {
     ($($name:ident),* $(,)?) => {
         &[$((stringify!($name), concat!("oracle_", stringify!($name)))),*]
@@ -316,13 +323,6 @@ const GNU_ORACLE_RENAMES: &[(&str, &str)] = gnu_oracle_renames!(
     pthread_key_create,
     pthread_key_delete,
     pthread_kill,
-    pthread_mutex_consistent,
-    pthread_mutex_destroy,
-    pthread_mutex_init,
-    pthread_mutex_lock,
-    pthread_mutex_timedlock,
-    pthread_mutex_trylock,
-    pthread_mutex_unlock,
     pthread_mutexattr_destroy,
     pthread_mutexattr_getkind_np,
     pthread_mutexattr_getpshared,
