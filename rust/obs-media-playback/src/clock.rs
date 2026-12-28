@@ -44,12 +44,10 @@ pub const fn can_play(
     frame_pts: i64,
     next_pts_ns: i64,
 ) -> bool {
-    let _ = full_decode;
-    let _ = frame_ready;
-    let _ = frame_pts;
-    let _ = next_pts_ns;
-    // RED stub: not ported yet.
-    false
+    if full_decode {
+        return frame_ready;
+    }
+    frame_ready && (frame_pts <= next_pts_ns || frame_pts.wrapping_sub(next_pts_ns) > MAX_TS_VAR)
 }
 
 /// Where the timestamps of one playback start.
@@ -69,29 +67,27 @@ pub struct Anchor {
 /// one when every frame is decoded, else its place in the playback.
 #[must_use]
 pub const fn frame_ts(full_decode: bool, frame_pts: i64, anchor: Anchor) -> u64 {
-    let _ = full_decode;
-    let _ = frame_pts;
-    let _ = anchor;
-    // RED stub: not ported yet.
-    0
+    if full_decode {
+        return frame_pts as u64;
+    }
+    anchor
+        .base_ts
+        .wrapping_add(frame_pts)
+        .wrapping_sub(anchor.start_ts)
+        .wrapping_add(anchor.play_sys_ts)
+        .wrapping_sub(anchor.base_sys_ts) as u64
 }
 
 /// The earliest timestamp of the ready frames, [`NO_FRAME`] when none is.
 #[must_use]
 pub fn min_pts(video: Option<i64>, audio: Option<i64>) -> i64 {
-    let _ = video;
-    let _ = audio;
-    // RED stub: not ported yet.
-    0
+    video.into_iter().chain(audio).fold(NO_FRAME, i64::min)
 }
 
 /// The latest next timestamp of the streams the media has, 0 at the least.
 #[must_use]
 pub fn base_pts(video: Option<i64>, audio: Option<i64>) -> i64 {
-    let _ = video;
-    let _ = audio;
-    // RED stub: not ported yet.
-    0
+    video.into_iter().chain(audio).fold(0, i64::max)
 }
 
 /// How far the thread's clock moves on when the next frames are due at
@@ -100,11 +96,12 @@ pub fn base_pts(video: Option<i64>, audio: Option<i64>) -> i64 {
 /// are timestamp jumps.
 #[must_use]
 pub const fn advance(min_next_ns: i64, next_pts_ns: i64, after_seek: bool) -> u64 {
-    let _ = min_next_ns;
-    let _ = next_pts_ns;
-    let _ = after_seek;
-    // RED stub: not ported yet.
-    0
+    let delta = min_next_ns.wrapping_sub(next_pts_ns);
+    if after_seek || delta < 0 || delta > MAX_ADVANCE_NS {
+        0
+    } else {
+        delta as u64
+    }
 }
 
 /// What the thread does before it sends the frames due at `next_ns`.
@@ -132,15 +129,28 @@ pub struct Wait {
 ///   most [`MAX_WAIT_MS`] at a time.
 #[must_use]
 pub const fn wait(local_file: bool, now: u64, next_ns: u64, play_sys_ts: i64) -> Wait {
-    let _ = local_file;
-    let _ = now;
-    // RED stub: not ported yet.
-    Wait {
+    let mut wait = Wait {
         next_ns,
         play_sys_ts,
         wait_ms: 0,
         timeout: false,
+    };
+    if next_ns == 0 {
+        wait.next_ns = now;
+    } else if local_file && now > next_ns.wrapping_add(MAX_LAG_NS as u64) {
+        let lag = now.wrapping_sub(next_ns) as i64;
+        wait.play_sys_ts = play_sys_ts.wrapping_add(lag.wrapping_add(MAX_TS_VAR + MAX_LAG_NS));
+        wait.next_ns = now;
+    } else if next_ns > now {
+        // Truncated to 32 bits, as the C's cast: a wait of more than about
+        // 49 days ends early.
+        let ms = ((next_ns - now).wrapping_add(500_000) / 1_000_000) as u32;
+        if ms > 0 {
+            wait.timeout = ms > MAX_WAIT_MS;
+            wait.wait_ms = if wait.timeout { MAX_WAIT_MS } else { ms };
+        }
     }
+    wait
 }
 
 /// How long the last frame is held when playback ends: until the next
@@ -156,12 +166,19 @@ pub const fn hold(
     video_interval: Option<i64>,
     frame_interval_ns: u64,
 ) -> i64 {
-    let _ = base_pts;
-    let _ = next_pts_ns;
-    let _ = video_interval;
-    let _ = frame_interval_ns;
-    // RED stub: not ported yet.
-    0
+    let mut hold = base_pts.wrapping_sub(next_pts_ns);
+    if hold < 0 || hold > MAX_HOLD_NS {
+        hold = 0;
+    }
+    if let Some(interval) = video_interval {
+        let interval = if interval < 0 || interval > MAX_HOLD_NS {
+            0
+        } else {
+            interval
+        };
+        hold = hold.wrapping_add(interval.wrapping_add((frame_interval_ns as i64).wrapping_mul(2)));
+    }
+    hold
 }
 
 /// `base_ts` after a restart once the streams reached `next_ts`: the
@@ -172,20 +189,18 @@ pub const fn hold(
 /// no frame was ready, and then counts as 0.
 #[must_use]
 pub const fn loop_base(base_ts: i64, next_ts: i64, start_ts: i64) -> i64 {
-    let _ = base_ts;
-    let _ = next_ts;
-    let _ = start_ts;
-    // RED stub: not ported yet.
-    0
+    let played_from = if start_ts <= next_ts { start_ts } else { 0 };
+    base_ts.wrapping_add(next_ts.wrapping_sub(played_from))
 }
 
 /// `next_ns` moved by `offset`, or 0 while the clock has not started.
 #[must_use]
 pub const fn shift(next_ns: u64, offset: i64) -> u64 {
-    let _ = next_ns;
-    let _ = offset;
-    // RED stub: not ported yet.
-    0
+    if next_ns == 0 {
+        0
+    } else {
+        next_ns.wrapping_add(offset as u64)
+    }
 }
 
 /// The position in milliseconds of the media at `base_pts`, at `speed`
@@ -194,9 +209,6 @@ pub const fn shift(next_ns: u64, offset: i64) -> u64 {
 /// file can start anywhere. 0 at the least.
 #[must_use]
 pub const fn position_ms(base_pts: i64, speed: i32, start_time: i64) -> i64 {
-    let _ = base_pts;
-    let _ = speed;
-    let _ = start_time;
-    // RED stub: not ported yet.
-    0
+    let t = base_pts.wrapping_mul(speed as i64) / 100_000_000 - start_time / 1000;
+    if t > 0 { t } else { 0 }
 }
