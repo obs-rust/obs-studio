@@ -1816,6 +1816,11 @@ struct obs_source {
 	/* written and read under audio_buf_mutex once the source runs */
 	enum obs_monitoring_type monitoring_type;
 	volatile bool monitoring_enabled;
+	/* changes of monitoring_enabled that the monitor does not follow yet; the
+	 * thread that makes it 1 starts and stops the monitor (#7982), and only
+	 * that thread uses monitoring_running */
+	volatile long monitoring_changes;
+	bool monitoring_running;
 	/* obs_source_set_monitoring_type(MONITOR_ONLY) set the mute, and nothing
 	 * has set it since (#2447) */
 	volatile bool monitor_only_muted;

@@ -1,0 +1,11 @@
+{
+  "reason": "bug fix: seam accessors for the counter that orders the starts and stops of a source's monitor",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 12
+      }
+    }
+  }
+}

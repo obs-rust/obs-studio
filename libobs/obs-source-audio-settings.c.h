@@ -137,13 +137,49 @@ void obs_source_set_muted(obs_source_t *source, bool muted)
 	pthread_mutex_unlock(&source->audio_actions_mutex);
 }
 
+/* Starts or stops the monitor until it is as monitoring_enabled says (#7982).
+ * That takes requests to the sound server, so no lock is held: one thread at a
+ * time does it, and one that comes meanwhile only leaves its change. */
+static void obs_source_monitoring_follow(obs_source_t *source)
+{
+	long changes;
+
+	if (os_atomic_inc_long(&source->monitoring_changes) > 1)
+		return;
+
+	do {
+		changes = os_atomic_load_long(&source->monitoring_changes);
+		const bool enabled = os_atomic_load_bool(&source->monitoring_enabled);
+
+		pthread_mutex_lock(&source->audio_buf_mutex);
+		source->monitoring_type = (enum obs_monitoring_type)obs_source_monitoring_stored_type(enabled);
+		pthread_mutex_unlock(&source->audio_buf_mutex);
+
+		switch (obs_source_monitoring_monitor(source->monitoring_running, enabled)) {
+		case OBS_SOURCE_MONITORING_MONITOR_CREATE:
+			source->monitor = audio_monitor_create(source);
+			if (obs->audio.monitoring_mix)
+				monitoring_mix_add_source(source);
+			break;
+		case OBS_SOURCE_MONITORING_MONITOR_DESTROY:
+			audio_monitor_destroy(source->monitor);
+			source->monitor = NULL;
+			if (obs->audio.monitoring_mix && source->monitoring_mix_source)
+				monitoring_mix_remove_source(obs->audio.monitoring_mix, source->monitoring_mix_source);
+			break;
+		case OBS_SOURCE_MONITORING_MONITOR_KEEP:
+			break;
+		}
+		source->monitoring_running = enabled;
+	} while (!os_atomic_compare_swap_long(&source->monitoring_changes, changes, 0));
+}
+
 void obs_source_set_monitoring_enabled(obs_source_t *source, bool enabled)
 {
 	struct calldata data;
 	struct calldata compat_data;
 	uint8_t stack[128];
 	enum obs_monitoring_type compat_type;
-	bool was_on;
 
 	if (!obs_source_valid(source, "obs_source_set_monitoring_enabled"))
 		return;
@@ -170,27 +206,8 @@ void obs_source_set_monitoring_enabled(obs_source_t *source, bool enabled)
 
 	signal_handler_signal(source->context.signals, "audio_monitoring", &compat_data);
 
-	was_on = os_atomic_load_bool(&source->monitoring_enabled);
 	os_atomic_set_bool(&source->monitoring_enabled, enabled);
-	pthread_mutex_lock(&source->audio_buf_mutex);
-	source->monitoring_type = (enum obs_monitoring_type)obs_source_monitoring_stored_type(enabled);
-	pthread_mutex_unlock(&source->audio_buf_mutex);
-
-	switch (obs_source_monitoring_monitor(was_on, enabled)) {
-	case OBS_SOURCE_MONITORING_MONITOR_CREATE:
-		source->monitor = audio_monitor_create(source);
-		if (obs->audio.monitoring_mix)
-			monitoring_mix_add_source(source);
-		break;
-	case OBS_SOURCE_MONITORING_MONITOR_DESTROY:
-		audio_monitor_destroy(source->monitor);
-		source->monitor = NULL;
-		if (obs->audio.monitoring_mix && source->monitoring_mix_source)
-			monitoring_mix_remove_source(obs->audio.monitoring_mix, source->monitoring_mix_source);
-		break;
-	case OBS_SOURCE_MONITORING_MONITOR_KEEP:
-		break;
-	}
+	obs_source_monitoring_follow(source);
 }
 
 bool obs_source_get_monitoring_enabled(const obs_source_t *source)
