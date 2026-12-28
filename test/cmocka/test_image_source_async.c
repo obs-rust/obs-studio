@@ -376,6 +376,7 @@ static void metadata_while_the_picture_changes(void **state)
 	pthread_join(thread, NULL);
 	printf("%lu reads during %d changes\n", reader.reads, SWAPS);
 	assert_int_equal(changed, SWAPS);
+	assert_true(reader.reads > 0);
 	assert_int_equal(reader.wrong, 0);
 
 	/* Not showing, and told to unload then: no picture. */
