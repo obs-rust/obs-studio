@@ -1,8 +1,8 @@
 //! Rust port of the device-independent DSP in `plugins/obs-filters/`
 //! (Phase 7 of the testing policy, the pilot decided on #444).
 //!
-//! [`gain`], [`polarity`] and [`limiter`] are the sample loops of these
-//! filters' `filter_audio` callbacks. Every `obs_source_info` callback stays
+//! [`gain`], [`polarity`], [`limiter`] and [`noise_gate`] are the sample loops
+//! of these filters' `filter_audio` callbacks. Every `obs_source_info` callback stays
 //! C: the plugin's entry points are unchanged, and the callbacks call [`ffi`]
 //! for the loops.
 
@@ -12,6 +12,7 @@
 pub mod ffi;
 pub mod gain;
 pub mod limiter;
+pub mod noise_gate;
 pub mod polarity;
 
 /// `MAX_AV_PLANES` in `libobs/media-io/media-io-defs.h`: the length of

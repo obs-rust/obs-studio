@@ -1,7 +1,9 @@
 //! The limiter's two steps (`limiter_analyze_envelope` and
 //! `limiter_process_compression` in `plugins/obs-filters/limiter-filter.c.h`):
 //! [`analyze`] follows the loudest channel, [`compress`] turns the envelope
-//! into a gain and applies it.
+//! into a gain and applies it. The compressor
+//! (`compressor_analyze_channels` and `process_compression` in
+//! `compressor-filter.c.h`) runs the same two steps with a lower slope.
 //!
 //! The envelope buffer belongs to the C, which grows it before the call. The
 //! arithmetic is the C's, operation for operation and in the same order.
@@ -145,7 +147,8 @@ pub fn analyze(
 ///
 /// Below the threshold the gain is exactly the output gain; the margin
 /// leaves values near it on the exact path (#3190). A chunk whose gains are
-/// all 1 is not touched.
+/// all 1 is not touched. With a slope of 0 (a compressor ratio of 1) every gain
+/// is the output gain.
 pub fn compress(
     planes: &mut [Option<&mut [f32]>],
     envelope_buf: &[f32],
@@ -153,7 +156,11 @@ pub fn compress(
     slope: f32,
     output_gain: f32,
 ) {
-    let below_threshold = db_to_mul(threshold) * 0.9999;
+    let below_threshold = if slope == 0.0 {
+        f32::INFINITY
+    } else {
+        db_to_mul(threshold) * 0.9999
+    };
     let mut gains = [0.0f32; CHUNK_FRAMES];
 
     for (chunk, envelopes) in envelope_buf.chunks(CHUNK_FRAMES).enumerate() {

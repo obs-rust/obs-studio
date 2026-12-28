@@ -5,6 +5,7 @@
 //! planes with plane 3 missing), plus the edges that test leaves out.
 
 mod limiter;
+mod noise_gate;
 mod parity;
 mod polarity;
 
