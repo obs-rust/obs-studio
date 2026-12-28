@@ -154,9 +154,11 @@ static void draw_render(void *data, gs_effect_t *effect)
 
 static void draw_tick(void *data, float seconds)
 {
+	(void)data;
 	(void)seconds;
-	if (data == draw_source)
-		os_event_signal(tick_event);
+	/* Only the draw type installs this callback, so signal the event without
+	 * reading the global draw_source (which may not be assigned yet). */
+	os_event_signal(tick_event);
 }
 
 /* ------------------------------------------------------------------------- */

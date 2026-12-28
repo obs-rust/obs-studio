@@ -63,8 +63,15 @@ impl Source for Borrowed {
             Kind::Talk => c"source '%s' %s push-to-talk",
         };
         let action = if enabled { c"enabled" } else { c"disabled" };
-        // SAFETY: source name is the original C string, borrowed under audio_mutex; other strings are static.
-        unsafe { blog(300, format.as_ptr(), *self.fields.name, action.as_ptr()) };
+        // SAFETY: source name is loaded atomically (#8027); other strings are static.
+        let name = unsafe {
+            (*self
+                .fields
+                .name
+                .cast::<core::sync::atomic::AtomicPtr<c_char>>())
+            .load(core::sync::atomic::Ordering::Acquire)
+        };
+        unsafe { blog(300, format.as_ptr(), name, action.as_ptr()) };
     }
     fn store(&mut self, kind: Kind, enabled: bool) {
         // SAFETY: the core writes the live field only while holding audio_mutex.

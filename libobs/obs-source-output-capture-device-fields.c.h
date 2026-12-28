@@ -70,7 +70,7 @@ void obs_source_output_capture_device_disconnect(obs_source_t *source, signal_ca
 const char *obs_source_output_capture_device_name(const obs_source_t *source);
 const char *obs_source_output_capture_device_name(const obs_source_t *source)
 {
-	return source->context.name;
+	return obs_context_name_load(&source->context);
 }
 
 obs_source_t *obs_source_output_capture_device_duplicating(void);
