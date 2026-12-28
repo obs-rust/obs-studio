@@ -3,13 +3,14 @@
 # requires-python = ">=3.11"
 # dependencies = ["numpy==2.3.4", "av==16.0.1"]
 # ///
-"""Shared audio, video, and A/V sync signal verifier and fixture generator (#8118).
+"""Shared audio, video, A/V sync, and container packet verifier and fixture generator (#8118, #8159).
 
 Usage:
     uv run --no-project --script ci/media_signal_verify.py audio <input> [options]
     uv run --no-project --script ci/media_signal_verify.py video <input> [options]
     uv run --no-project --script ci/media_signal_verify.py av-sync <input> [options]
-    uv run --no-project --script ci/media_signal_verify.py generate audio|video|av-sync <out> [options]
+    uv run --no-project --script ci/media_signal_verify.py container <input> [options]
+    uv run --no-project --script ci/media_signal_verify.py generate audio|video|av-sync|container <out> [options]
     uv run --no-project --script ci/media_signal_verify.py batch <manifest.json | ->
 
 Prints a JSON report to stdout and exits 0 when every check passes or 1 when
@@ -591,12 +592,13 @@ def _measure_color_bars(
     v: np.ndarray,
     space: str,
     color_range: str,
-) -> tuple[float, float, list[dict]]:
+) -> tuple[float, float, float, list[dict]]:
     h, w = y.shape
     n_bars = len(COLOR_BARS_RGB)
     y0 = BARCODE_HEIGHT + (h - BARCODE_HEIGHT) // 4
     y1 = BARCODE_HEIGHT + (3 * (h - BARCODE_HEIGHT)) // 4
     max_yuv_err = 0.0
+    max_uv_err = 0.0
     max_rgb_err = 0.0
     bars_out: list[dict] = []
     for i, (name, exp_rgb) in enumerate(COLOR_BARS_RGB):
@@ -608,17 +610,45 @@ def _measure_color_bars(
         mu = float(np.mean(u[y0 // 2 : y1 // 2, rx0 // 2 : rx1 // 2]))
         mv = float(np.mean(v[y0 // 2 : y1 // 2, rx0 // 2 : rx1 // 2]))
         exp_yuv = rgb_to_yuv_scalar(*exp_rgb, space, color_range)
-        yuv_err = max(abs(my - exp_yuv[0]), abs(mu - exp_yuv[1]), abs(mv - exp_yuv[2]))
+        uv_err = max(abs(mu - exp_yuv[1]), abs(mv - exp_yuv[2]))
+        yuv_err = max(abs(my - exp_yuv[0]), uv_err)
         meas_rgb = yuv_to_rgb_scalar(my, mu, mv, space, color_range)
         rgb_err = max(abs(meas_rgb[c] - exp_rgb[c]) for c in range(3))
         max_yuv_err = max(max_yuv_err, yuv_err)
+        max_uv_err = max(max_uv_err, uv_err)
         max_rgb_err = max(max_rgb_err, rgb_err)
         bars_out.append({
             "name": name,
             "yuv_err_lsb": round(yuv_err, 2),
+            "uv_err_lsb": round(uv_err, 2),
             "rgb_err_lsb": round(rgb_err, 2),
         })
-    return round(max_yuv_err, 2), round(max_rgb_err, 2), bars_out
+    return round(max_yuv_err, 2), round(max_uv_err, 2), round(max_rgb_err, 2), bars_out
+
+
+def _update_bar_report(
+    bar_report: dict,
+    frame_pos: int,
+    y: np.ndarray,
+    u: np.ndarray,
+    v: np.ndarray,
+    space: str,
+    color_range: str,
+) -> None:
+    max_yuv, max_uv, max_rgb, bars = _measure_color_bars(y, u, v, space, color_range)
+    bar_report["checked_frames"] += 1
+    if (
+        bar_report["checked_frames"] == 1
+        or max_yuv > bar_report["max_yuv_lsb_error"]
+        or max_uv > bar_report["max_uv_lsb_error"]
+    ):
+        bar_report["max_yuv_lsb_error"] = max(bar_report["max_yuv_lsb_error"], max_yuv)
+        bar_report["max_uv_lsb_error"] = max(bar_report["max_uv_lsb_error"], max_uv)
+        bar_report["max_rgb_lsb_error"] = max(bar_report["max_rgb_lsb_error"], max_rgb)
+        bar_report["worst_frame_index"] = frame_pos
+        bar_report["bars"] = bars
+    elif max_rgb > bar_report["max_rgb_lsb_error"]:
+        bar_report["max_rgb_lsb_error"] = max_rgb
 
 
 def _box_mean(img: np.ndarray, k: int = 8) -> np.ndarray:
@@ -781,7 +811,14 @@ def _decode_video_frames(
     pts_list: list[float] = []
     psnrs: list[float] = []
     ssims: list[float] = []
-    bar_report: dict = {"max_yuv_lsb_error": 0.0, "max_rgb_lsb_error": 0.0, "bars": []}
+    bar_report: dict = {
+        "max_yuv_lsb_error": 0.0,
+        "max_uv_lsb_error": 0.0,
+        "max_rgb_lsb_error": 0.0,
+        "checked_frames": 0,
+        "worst_frame_index": 0,
+        "bars": [],
+    }
     ref_base_y: np.ndarray | None = None
     width = height = 0
 
@@ -790,13 +827,13 @@ def _decode_video_frames(
         vui = _check_vui(vstream.codec_context, args, failures)
         fps = args.fps or (float(vstream.average_rate) if vstream.average_rate else 30.0)
         tb = float(vstream.time_base) if vstream.time_base else (1.0 / fps)
-        for frame in container.decode(vstream):
+        for frame_pos, frame in enumerate(container.decode(vstream)):
             y, u, v = _extract_yuv_planes(frame, space, color_range)
             if ref_base_y is None:
                 height, width = y.shape
                 ref_base_y, _, _ = _build_color_bars_yuv(width, height, space, color_range)
-                max_yuv, max_rgb, bars = _measure_color_bars(y, u, v, space, color_range)
-                bar_report = {"max_yuv_lsb_error": max_yuv, "max_rgb_lsb_error": max_rgb, "bars": bars}
+            if args.expect_color_bars:
+                _update_bar_report(bar_report, frame_pos, y, u, v, space, color_range)
             if frame.pts is not None:
                 pts_list.append(float(frame.pts * tb))
             idx, crc_ok = decode_barcode(y)
@@ -818,15 +855,16 @@ def verify_video(args: argparse.Namespace) -> dict:
     vui, width, height, fps, indices, crc_errors, pts_list, psnrs, ssims, bar_report = _decode_video_frames(
         args.path, args, failures
     )
-    if bar_report["max_yuv_lsb_error"] > args.max_lsb_error:
+    if args.expect_color_bars and bar_report["max_yuv_lsb_error"] > args.max_lsb_error:
         failures.append(
-            f"color-bar YUV ROI error {bar_report['max_yuv_lsb_error']:.2f} LSB exceeds max "
-            f"{args.max_lsb_error:.1f} LSB (possible color matrix or range mismatch)"
+            f"color-bar YUV/chroma ROI error {bar_report['max_yuv_lsb_error']:.2f} LSB "
+            f"(UV={bar_report['max_uv_lsb_error']:.2f} LSB) at frame {bar_report['worst_frame_index']} "
+            f"exceeds max {args.max_lsb_error:.1f} LSB (possible color matrix, chroma, or range mismatch)"
         )
-    if bar_report["max_rgb_lsb_error"] > args.max_lsb_error:
+    if args.expect_color_bars and bar_report["max_rgb_lsb_error"] > args.max_lsb_error:
         failures.append(
-            f"color-bar RGB ROI error {bar_report['max_rgb_lsb_error']:.2f} LSB exceeds max "
-            f"{args.max_lsb_error:.1f} LSB"
+            f"color-bar RGB ROI error {bar_report['max_rgb_lsb_error']:.2f} LSB "
+            f"at frame {bar_report['worst_frame_index']} exceeds max {args.max_lsb_error:.1f} LSB"
         )
     barcode = _check_barcode_sequence(indices, crc_errors, args.max_drop_dup_ratio, failures)
     pts = _check_pts_pacing(pts_list, fps, args.max_pts_drift_ratio, args.max_jitter_ratio, failures)
@@ -1022,6 +1060,412 @@ def verify_av_sync(args: argparse.Namespace) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Container / packet-level verification (#8159)
+# ---------------------------------------------------------------------------
+
+
+def _is_flush_packet(pkt: av.Packet) -> bool:
+    return pkt.dts is None and pkt.pts is None and pkt.size == 0
+
+
+def _packet_to_record(pkt: av.Packet) -> dict:
+    tb_obj = pkt.time_base or pkt.stream.time_base
+    tb = float(tb_obj) if tb_obj else 0.0
+    dts_s = float(pkt.dts * tb) if pkt.dts is not None and tb else None
+    pts_s = float(pkt.pts * tb) if pkt.pts is not None and tb else None
+    dur_s = float(pkt.duration * tb) if pkt.duration is not None and pkt.duration > 0 and tb else 0.0
+    return {
+        "stream": pkt.stream.type,
+        "dts": pkt.dts,
+        "pts": pkt.pts,
+        "dts_s": dts_s,
+        "pts_s": pts_s,
+        "duration_s": dur_s,
+        "size": int(pkt.size),
+        "is_keyframe": bool(pkt.is_keyframe),
+    }
+
+
+def _collect_audio_frame_stats(frame: av.AudioFrame, stream_tb: float, state: dict) -> None:
+    arr = frame.to_ndarray()
+    if np.issubdtype(arr.dtype, np.floating):
+        non_fin = int(np.sum(~np.isfinite(arr)))
+        state["non_finite_samples"] += non_fin
+    if frame.pts is not None:
+        tb = float(frame.time_base) if frame.time_base else stream_tb
+        pts_s = float(frame.pts * tb)
+        rate = int(frame.sample_rate or state["default_rate"])
+        if state["prev"] is not None:
+            prev_pts_s, prev_samples, prev_rate = state["prev"]
+            expected_ms = (prev_samples / max(prev_rate, 1)) * 1000.0
+            actual_ms = (pts_s - prev_pts_s) * 1000.0
+            gap_ms = abs(actual_ms - expected_ms)
+            if gap_ms > state["max_gap_ms"]:
+                state["max_gap_ms"] = gap_ms
+            if gap_ms > state["max_allowed_gap_ms"]:
+                state["gap_count"] += 1
+                if state["first_gap"] is None:
+                    state["first_gap"] = {
+                        "frame": state["frames"],
+                        "actual_ms": round(actual_ms, 3),
+                        "expected_ms": round(expected_ms, 3),
+                        "gap_ms": round(gap_ms, 3),
+                    }
+        state["prev"] = (pts_s, int(frame.samples), rate)
+    state["frames"] += 1
+
+
+def _decode_audio_packet_safe(pkt: av.Packet, stream_tb: float, state: dict) -> None:
+    try:
+        for frame in pkt.decode():
+            _collect_audio_frame_stats(frame, stream_tb, state)
+    except av.FFmpegError:
+        state["decode_errors"] += 1
+
+
+def _demux_container_records(
+    path: Path,
+    decode_audio: bool,
+    max_audio_pts_gap_ms: float,
+) -> tuple[list[dict], dict | None]:
+    records: list[dict] = []
+    audio_state: dict | None = None
+    audio_tb = 0.0
+    with av.open(str(path)) as container:
+        if decode_audio and container.streams.audio:
+            astream = container.streams.audio[0]
+            audio_tb = float(astream.time_base) if astream.time_base else 0.0
+            audio_state = {
+                "frames": 0,
+                "default_rate": int(astream.sample_rate or 48000),
+                "prev": None,
+                "max_gap_ms": 0.0,
+                "gap_count": 0,
+                "first_gap": None,
+                "max_allowed_gap_ms": max_audio_pts_gap_ms,
+                "non_finite_samples": 0,
+                "decode_errors": 0,
+            }
+        for pkt in container.demux():
+            if _is_flush_packet(pkt):
+                if audio_state is not None and pkt.stream.type == "audio":
+                    _decode_audio_packet_safe(pkt, audio_tb, audio_state)
+                continue
+            if pkt.stream.type not in ("video", "audio"):
+                continue
+            records.append(_packet_to_record(pkt))
+            if audio_state is not None and pkt.stream.type == "audio":
+                _decode_audio_packet_safe(pkt, audio_tb, audio_state)
+    return records, audio_state
+
+
+def _load_packet_json(path: Path) -> tuple[list[dict], dict | None]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return list(data.get("packets", [])), data.get("audio_stats")
+
+
+def _pkt_time_s(pkt: dict) -> float | None:
+    return pkt["dts_s"] if pkt.get("dts_s") is not None else pkt.get("pts_s")
+
+
+def _check_dts_monotonic(packets: list[dict], stream_type: str, strict: bool) -> tuple[str, dict, str | None]:
+    name = "video_dts_monotonic" if stream_type == "video" else "audio_dts_monotonic"
+    dts_vals = [(idx, p["dts"]) for idx, p in enumerate(packets) if p["stream"] == stream_type and p["dts"] is not None]
+    violations = 0
+    first_viol: dict | None = None
+    for k in range(1, len(dts_vals)):
+        _, prev_dts = dts_vals[k - 1]
+        pkt_idx, curr_dts = dts_vals[k]
+        bad = (curr_dts <= prev_dts) if strict else (curr_dts < prev_dts)
+        if bad:
+            violations += 1
+            if first_viol is None:
+                first_viol = {"packet_index": pkt_idx, "prev_dts": prev_dts, "curr_dts": curr_dts}
+    details = {"passed": violations == 0, "checked_packets": len(dts_vals), "violations": violations, "first_violation": first_viol}
+    msg = (
+        f"[{name}] {stream_type} DTS non-monotonic: {violations} violation(s) (first: {first_viol})"
+        if violations > 0
+        else None
+    )
+    return name, details, msg
+
+
+def _check_pts_ge_dts(packets: list[dict]) -> tuple[str, dict, str | None]:
+    name = "pts_ge_dts"
+    violations = 0
+    checked = 0
+    first_viol: dict | None = None
+    for idx, p in enumerate(packets):
+        if p.get("pts") is None or p.get("dts") is None:
+            continue
+        checked += 1
+        if p["pts"] < p["dts"]:
+            violations += 1
+            if first_viol is None:
+                first_viol = {"packet_index": idx, "stream": p["stream"], "pts": p["pts"], "dts": p["dts"]}
+    details = {"passed": violations == 0, "checked_packets": checked, "violations": violations, "first_violation": first_viol}
+    msg = f"[{name}] {violations} packet(s) with PTS < DTS (first: {first_viol})" if violations > 0 else None
+    return name, details, msg
+
+
+def _check_zero_byte_packets(packets: list[dict]) -> tuple[str, dict, str | None]:
+    name = "no_zero_byte_packets"
+    zeros = [idx for idx, p in enumerate(packets) if int(p["size"]) <= 0]
+    details = {"passed": len(zeros) == 0, "zero_byte_count": len(zeros), "first_index": zeros[0] if zeros else None}
+    msg = f"[{name}] found {len(zeros)} zero-byte packet(s) (first index: {zeros[0]})" if zeros else None
+    return name, details, msg
+
+
+def _check_initial_keyframe(video_packets: list[dict], require_initial: bool) -> tuple[str, dict, str | None]:
+    name = "initial_keyframe"
+    if not video_packets or not require_initial:
+        return name, {"passed": True, "skipped": not video_packets or not require_initial}, None
+    first_kf = bool(video_packets[0]["is_keyframe"])
+    details = {"passed": first_kf, "first_video_is_keyframe": first_kf}
+    msg = f"[{name}] first video packet is not a keyframe" if not first_kf else None
+    return name, details, msg
+
+
+def _check_gop_cadence(
+    video_packets: list[dict],
+    max_gop_frames: int | None,
+    max_gop_s: float | None,
+) -> tuple[str, dict, str | None]:
+    name = "gop_cadence"
+    if not video_packets:
+        return name, {"passed": True, "skipped": True}, None
+    kf_idx = [i for i, p in enumerate(video_packets) if p["is_keyframe"]]
+    times = [_pkt_time_s(p) for p in video_packets]
+    valid_t = [t for t in times if t is not None]
+    last_end_s = (valid_t[-1] + max(0.0, float(video_packets[-1].get("duration_s") or 0.0))) if valid_t else 0.0
+    if not kf_idx:
+        worst_frames = len(video_packets)
+        worst_s = (last_end_s - valid_t[0]) if valid_t else 0.0
+    else:
+        frame_spans = [kf_idx[j] - kf_idx[j - 1] for j in range(1, len(kf_idx))]
+        frame_spans.append(len(video_packets) - kf_idx[-1])
+        worst_frames = max(frame_spans)
+        kf_times = [times[i] for i in kf_idx if times[i] is not None]
+        time_spans = [kf_times[j] - kf_times[j - 1] for j in range(1, len(kf_times))]
+        if kf_times:
+            time_spans.append(max(0.0, last_end_s - kf_times[-1]))
+        worst_s = max(time_spans) if time_spans else 0.0
+    bad_frames = max_gop_frames is not None and worst_frames > max_gop_frames
+    bad_s = max_gop_s is not None and worst_s > max_gop_s + 1e-3
+    passed = not (bad_frames or bad_s)
+    details = {
+        "passed": passed,
+        "keyframe_count": len(kf_idx),
+        "max_gop_frames": worst_frames,
+        "max_gop_s": round(worst_s, 4),
+    }
+    msg = (
+        f"[{name}] GOP exceeded bounds: max_gop_frames={worst_frames} (limit {max_gop_frames}), "
+        f"max_gop_s={worst_s:.3f}s (limit {max_gop_s}s)"
+        if not passed
+        else None
+    )
+    return name, details, msg
+
+
+def _stream_duration_s(packets: list[dict]) -> float:
+    starts: list[float] = []
+    ends: list[float] = []
+    for p in packets:
+        t = _pkt_time_s(p)
+        if t is None:
+            continue
+        starts.append(t)
+        ends.append(t + max(0.0, float(p.get("duration_s") or 0.0)))
+    if not starts:
+        return 0.0
+    dur = max(ends) - min(starts)
+    return dur if dur > 0.0 else (max(starts) - min(starts))
+
+
+def _sliding_peak_kbps(packets: list[dict]) -> float:
+    timed = sorted(
+        ((_pkt_time_s(p), int(p["size"])) for p in packets if _pkt_time_s(p) is not None),
+        key=lambda item: item[0],
+    )
+    if not timed:
+        return 0.0
+    lo = 0
+    win_bytes = 0
+    max_bytes = 0
+    for hi, (t_hi, sz_hi) in enumerate(timed):
+        win_bytes += sz_hi
+        while lo < hi and (t_hi - timed[lo][0]) >= 1.0:
+            win_bytes -= timed[lo][1]
+            lo += 1
+        if win_bytes > max_bytes:
+            max_bytes = win_bytes
+    return (max_bytes * 8.0) / 1000.0
+
+
+def _check_bitrate_metrics(
+    packets: list[dict],
+    video_packets: list[dict],
+    args: argparse.Namespace,
+) -> list[tuple[str, dict, str | None]]:
+    total_dur = _stream_duration_s(packets)
+    video_dur = _stream_duration_s(video_packets)
+    total_kbps = (sum(int(p["size"]) for p in packets) * 8.0 / (total_dur * 1000.0)) if total_dur > 0.0 else 0.0
+    video_kbps = (sum(int(p["size"]) for p in video_packets) * 8.0 / (video_dur * 1000.0)) if video_dur > 0.0 else 0.0
+    scoped_pkts = video_packets if (args.bitrate_scope == "video" and video_packets) else packets
+    scoped_kbps = video_kbps if (args.bitrate_scope == "video" and video_packets) else total_kbps
+
+    below = args.min_bitrate_kbps is not None and scoped_kbps < args.min_bitrate_kbps
+    above = args.max_bitrate_kbps is not None and scoped_kbps > args.max_bitrate_kbps
+    env_passed = not (below or above)
+    env_details = {
+        "passed": env_passed,
+        "scope": "video" if (args.bitrate_scope == "video" and video_packets) else "total",
+        "mean_bitrate_kbps": round(scoped_kbps, 2),
+        "video_bitrate_kbps": round(video_kbps, 2),
+        "total_bitrate_kbps": round(total_kbps, 2),
+    }
+    env_msg = (
+        f"[bitrate_envelope] {env_details['scope']} bitrate {scoped_kbps:.2f} kbps outside "
+        f"[{args.min_bitrate_kbps}, {args.max_bitrate_kbps}] kbps"
+        if not env_passed
+        else None
+    )
+
+    peak_kbps = _sliding_peak_kbps(scoped_pkts)
+    peak_ratio = (peak_kbps / scoped_kbps) if scoped_kbps > 0.0 else 0.0
+    ratio_bad = args.max_peak_bitrate_ratio is not None and peak_ratio > args.max_peak_bitrate_ratio
+    ratio_details = {
+        "passed": not ratio_bad,
+        "peak_1s_bitrate_kbps": round(peak_kbps, 2),
+        "mean_bitrate_kbps": round(scoped_kbps, 2),
+        "peak_bitrate_ratio": round(peak_ratio, 3),
+    }
+    ratio_msg = (
+        f"[peak_bitrate_ratio] 1s sliding peak/mean ratio {peak_ratio:.3f}x "
+        f"({peak_kbps:.1f}/{scoped_kbps:.1f} kbps) exceeds max {args.max_peak_bitrate_ratio:.2f}x"
+        if ratio_bad
+        else None
+    )
+    return [("bitrate_envelope", env_details, env_msg), ("peak_bitrate_ratio", ratio_details, ratio_msg)]
+
+
+def _check_av_interleave(packets: list[dict], max_skew_s: float) -> tuple[str, dict, str | None]:
+    name = "av_interleave_skew"
+    last_v: float | None = None
+    last_a: float | None = None
+    max_skew = 0.0
+    for p in packets:
+        t = _pkt_time_s(p)
+        if t is None:
+            continue
+        if p["stream"] == "video":
+            last_v = t
+        elif p["stream"] == "audio":
+            last_a = t
+        if last_v is not None and last_a is not None:
+            skew = abs(last_v - last_a)
+            if skew > max_skew:
+                max_skew = skew
+    passed = max_skew <= max_skew_s
+    details = {"passed": passed, "max_interleave_skew_s": round(max_skew, 4)}
+    msg = f"[{name}] file-order A/V interleave skew {max_skew:.4f}s exceeds max {max_skew_s:.3f}s" if not passed else None
+    return name, details, msg
+
+
+def _check_av_duration_alignment(
+    video_packets: list[dict],
+    audio_packets: list[dict],
+    max_delta_s: float,
+) -> tuple[str, dict, str | None]:
+    name = "av_duration_alignment"
+    v_dur = _stream_duration_s(video_packets)
+    a_dur = _stream_duration_s(audio_packets)
+    delta = abs(v_dur - a_dur)
+    passed = delta <= max_delta_s
+    details = {
+        "passed": passed,
+        "video_duration_s": round(v_dur, 4),
+        "audio_duration_s": round(a_dur, 4),
+        "duration_delta_s": round(delta, 4),
+    }
+    msg = (
+        f"[{name}] A/V duration delta {delta:.4f}s (video={v_dur:.3f}s, audio={a_dur:.3f}s) "
+        f"exceeds max {max_delta_s:.3f}s"
+        if not passed
+        else None
+    )
+    return name, details, msg
+
+
+def _check_audio_frames(audio_stats: dict, max_gap_ms: float) -> list[tuple[str, dict, str | None]]:
+    gap_ok = float(audio_stats["max_gap_ms"]) <= max_gap_ms
+    gap_details = {
+        "passed": gap_ok,
+        "decoded_frames": int(audio_stats["frames"]),
+        "max_audio_pts_gap_ms": round(float(audio_stats["max_gap_ms"]), 3),
+        "gap_count": int(audio_stats["gap_count"]),
+        "first_gap": audio_stats.get("first_gap"),
+    }
+    gap_msg = (
+        f"[audio_pts_continuity] audio frame PTS gap {audio_stats['max_gap_ms']:.3f} ms "
+        f"exceeds max {max_gap_ms:.2f} ms (count={audio_stats['gap_count']}, first={audio_stats.get('first_gap')})"
+        if not gap_ok
+        else None
+    )
+    non_fin = int(audio_stats["non_finite_samples"])
+    fin_details = {"passed": non_fin == 0, "non_finite_samples": non_fin}
+    fin_msg = f"[audio_finite_samples] detected {non_fin} NaN/Inf decoded audio sample(s)" if non_fin > 0 else None
+    return [("audio_pts_continuity", gap_details, gap_msg), ("audio_finite_samples", fin_details, fin_msg)]
+
+
+def verify_container(args: argparse.Namespace) -> dict:
+    if args.packet_json:
+        packets, audio_stats = _load_packet_json(args.path)
+    else:
+        packets, audio_stats = _demux_container_records(
+            args.path,
+            decode_audio=not args.no_decode_audio,
+            max_audio_pts_gap_ms=args.max_audio_pts_gap_ms,
+        )
+    video_packets = [p for p in packets if p["stream"] == "video"]
+    audio_packets = [p for p in packets if p["stream"] == "audio"]
+
+    check_results: list[tuple[str, dict, str | None]] = [
+        _check_dts_monotonic(packets, "video", strict=True),
+        _check_dts_monotonic(packets, "audio", strict=False),
+        _check_pts_ge_dts(packets),
+        _check_zero_byte_packets(packets),
+        _check_initial_keyframe(video_packets, args.require_initial_keyframe),
+        _check_gop_cadence(video_packets, args.max_gop_frames, args.max_gop_s),
+        *_check_bitrate_metrics(packets, video_packets, args),
+    ]
+    if video_packets and audio_packets:
+        check_results.append(_check_av_interleave(packets, args.max_interleave_skew_s))
+        check_results.append(_check_av_duration_alignment(video_packets, audio_packets, args.max_duration_delta_s))
+    if audio_stats is not None:
+        check_results.extend(_check_audio_frames(audio_stats, args.max_audio_pts_gap_ms))
+
+    checks: dict[str, dict] = {}
+    failed_checks: list[str] = []
+    failures: list[str] = []
+    for name, details, msg in check_results:
+        checks[name] = details
+        if not details["passed"]:
+            failed_checks.append(name)
+            if msg:
+                failures.append(msg)
+    return {
+        "kind": "container",
+        "passed": len(failed_checks) == 0,
+        "failed_checks": failed_checks,
+        "failures": failures,
+        "packet_counts": {"total": len(packets), "video": len(video_packets), "audio": len(audio_packets)},
+        "checks": checks,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Reference fixture generators
 # ---------------------------------------------------------------------------
 
@@ -1158,7 +1602,8 @@ def generate_video(args: argparse.Namespace) -> dict:
         for pts_idx, frame_idx in enumerate(order):
             y = base_y.copy()
             _stamp_barcode_y(y, frame_idx, pix_range)
-            vf = _pack_yuv420_frame(y, base_u, base_v, pts_idx)
+            u_plane, v_plane = (base_v, base_u) if pts_idx == args.corrupt_chroma_frame else (base_u, base_v)
+            vf = _pack_yuv420_frame(y, u_plane, v_plane, pts_idx)
             for pkt in stream.encode(vf):
                 container.mux(pkt)
         for pkt in stream.encode():
@@ -1171,6 +1616,37 @@ def generate_video(args: argparse.Namespace) -> dict:
         "color_space": pix_space,
         "color_range": pix_range,
     }
+
+
+def _encode_av_sync_video_frame(
+    vstream: av.VideoStream,
+    v_idx: int,
+    fps: int,
+    events: list[float],
+    pulse_s: float,
+    white_y: np.ndarray,
+    black_y: np.ndarray,
+    neutral_uv: np.ndarray,
+) -> list[av.Packet]:
+    t_frame = v_idx / fps
+    is_flash = any(ev - 1e-6 <= t_frame < ev + pulse_s - 1e-6 for ev in events)
+    vf = _pack_yuv420_frame(white_y if is_flash else black_y, neutral_uv, neutral_uv, v_idx)
+    return list(vstream.encode(vf))
+
+
+def _encode_av_sync_audio_chunk(
+    astream: av.AudioStream,
+    pcm: np.ndarray,
+    s0: int,
+    chunk_n: int,
+    sample_rate: int,
+) -> list[av.Packet]:
+    block = np.ascontiguousarray(pcm[s0 : s0 + chunk_n].reshape(1, -1))
+    af = av.AudioFrame.from_ndarray(block, format="s16", layout="stereo")
+    af.sample_rate = sample_rate
+    af.time_base = Fraction(1, sample_rate)
+    af.pts = s0
+    return list(astream.encode(af))
 
 
 def generate_av_sync(args: argparse.Namespace) -> dict:
@@ -1200,28 +1676,179 @@ def generate_av_sync(args: argparse.Namespace) -> dict:
         astream.layout = "stereo"
         astream.time_base = Fraction(1, args.sample_rate)
 
-        for i in range(total_frames):
-            t_frame = i / args.fps
-            is_flash = any(ev - 1e-6 <= t_frame < ev + pulse_s - 1e-6 for ev in events)
-            vf = _pack_yuv420_frame(white_y if is_flash else black_y, neutral_uv, neutral_uv, i)
-            for pkt in vstream.encode(vf):
-                container.mux(pkt)
+        chunk_n = 1024
+        v_idx = 0
+        s0 = 0
+        while v_idx < total_frames or s0 < total_samples:
+            t_v = v_idx / args.fps if v_idx < total_frames else float("inf")
+            t_a = s0 / args.sample_rate if s0 < total_samples else float("inf")
+            if t_v <= t_a:
+                for pkt in _encode_av_sync_video_frame(
+                    vstream, v_idx, args.fps, events, pulse_s, white_y, black_y, neutral_uv
+                ):
+                    container.mux(pkt)
+                v_idx += 1
+            else:
+                for pkt in _encode_av_sync_audio_chunk(astream, pcm, s0, chunk_n, args.sample_rate):
+                    container.mux(pkt)
+                s0 += chunk_n
         for pkt in vstream.encode():
             container.mux(pkt)
-
-        chunk_n = 1024
-        for s0 in range(0, total_samples, chunk_n):
-            block = np.ascontiguousarray(pcm[s0 : s0 + chunk_n].reshape(1, -1))
-            af = av.AudioFrame.from_ndarray(block, format="s16", layout="stereo")
-            af.sample_rate = args.sample_rate
-            af.time_base = Fraction(1, args.sample_rate)
-            af.pts = s0
-            for pkt in astream.encode(af):
-                container.mux(pkt)
         for pkt in astream.encode():
             container.mux(pkt)
 
     return {"kind": "generate-av-sync", "out": str(args.out), "events": events}
+
+
+def _patch_flv_fault(path: Path, mode: str) -> None:
+    data = bytearray(path.read_bytes())
+    pos = 13  # 9-byte FLV header + 4-byte PreviousTagSize0
+    out = bytearray(data[:pos])
+    v_nalu_idx = 0
+    a_idx = 0
+    while pos + 11 <= len(data):
+        tag_type = data[pos]
+        data_size = (data[pos + 1] << 16) | (data[pos + 2] << 8) | data[pos + 3]
+        ts = (data[pos + 7] << 24) | (data[pos + 4] << 16) | (data[pos + 5] << 8) | data[pos + 6]
+        end = pos + 11 + data_size + 4
+        tag = bytearray(data[pos:end])
+        if mode == "pts_lt_dts" and tag_type == 9 and data_size >= 5 and (tag[11] & 0x0F) == 7 and tag[12] == 1:
+            if v_nalu_idx == 3:
+                tag[13], tag[14], tag[15] = 0xFF, 0xFF, 0xCE  # -50 ms signed 24-bit CTS
+            v_nalu_idx += 1
+        elif mode == "audio_nonmono" and tag_type == 8 and data_size >= 2 and tag[12] == 1:
+            if a_idx == 5:
+                new_ts = max(0, ts - 40)
+                tag[4], tag[5], tag[6], tag[7] = (
+                    (new_ts >> 16) & 0xFF,
+                    (new_ts >> 8) & 0xFF,
+                    new_ts & 0xFF,
+                    (new_ts >> 24) & 0xFF,
+                )
+            a_idx += 1
+        out.extend(tag)
+        pos = end
+    path.write_bytes(bytes(out))
+
+
+def _encode_container_video_packets(vstream: av.VideoStream, args: argparse.Namespace) -> list[av.Packet]:
+    total_frames = max(2, int(round(args.duration * args.fps)))
+    base_y, base_u, base_v = _build_color_bars_yuv(args.width, args.height, "bt709", "limited")
+    burst_lo = total_frames // 3
+    burst_hi = (2 * total_frames) // 3
+    pkts: list[av.Packet] = []
+    for i in range(total_frames):
+        if args.inject_bitrate_burst and burst_lo <= i < burst_hi:
+            rng = np.random.default_rng(1000 + i)
+            y = rng.integers(16, 236, size=(args.height, args.width), dtype=np.uint8)
+            u = rng.integers(16, 241, size=(args.height // 2, args.width // 2), dtype=np.uint8)
+            v = rng.integers(16, 241, size=(args.height // 2, args.width // 2), dtype=np.uint8)
+        else:
+            y = base_y.copy()
+            _stamp_barcode_y(y, i, "limited")
+            u, v = base_u, base_v
+        vf = _pack_yuv420_frame(y, u, v, i)
+        pkts.extend(vstream.encode(vf))
+    pkts.extend(vstream.encode())
+    if args.drop_initial_keyframe and len(pkts) > 1:
+        pkts = pkts[1:]
+    if args.inject_nonmono_video_dts and len(pkts) >= 5:
+        pkts[4].dts = pkts[3].dts
+        pkts[4].pts = pkts[3].pts
+    return pkts
+
+
+def _make_audio_frame(
+    codec: str,
+    stereo: np.ndarray,
+    pts: int,
+    sample_rate: int,
+    inject_nan: bool,
+) -> av.AudioFrame:
+    if codec == "aac":
+        planar = np.ascontiguousarray(stereo.T.astype(np.float32))
+        af = av.AudioFrame.from_ndarray(planar, format="fltp", layout="stereo")
+    elif codec == "pcm_f32le":
+        flt = np.ascontiguousarray(stereo.astype(np.float32).reshape(1, -1))
+        if inject_nan and flt.shape[1] > 10:
+            flt[0, 10] = np.float32(np.nan)
+        af = av.AudioFrame.from_ndarray(flt, format="flt", layout="stereo")
+    else:
+        pcm = np.clip(np.rint(stereo * 32767.0), -32768, 32767).astype("<i2")
+        af = av.AudioFrame.from_ndarray(np.ascontiguousarray(pcm.reshape(1, -1)), format="s16", layout="stereo")
+    af.sample_rate = sample_rate
+    af.time_base = Fraction(1, sample_rate)
+    af.pts = pts
+    return af
+
+
+def _encode_container_audio_packets(
+    astream: av.AudioStream,
+    audio_codec: str,
+    args: argparse.Namespace,
+) -> list[av.Packet]:
+    audio_dur = max(0.1, args.duration + args.audio_duration_delta_s)
+    total_samples = int(round(audio_dur * args.sample_rate))
+    t = np.arange(total_samples, dtype=np.float64) / args.sample_rate
+    wave_sig = 0.5 * np.sin(2.0 * np.pi * 997.0 * t)
+    stereo = np.stack([wave_sig, wave_sig], axis=1)
+    chunk_n = 1024
+    n_chunks = max(1, (total_samples + chunk_n - 1) // chunk_n)
+    gap_samples = int(round(args.audio_pts_gap_ms * args.sample_rate / 1000.0))
+    gap_chunk = n_chunks // 2
+    pkts: list[av.Packet] = []
+    for idx, s0 in enumerate(range(0, total_samples, chunk_n)):
+        seg = stereo[s0 : s0 + chunk_n]
+        if len(seg) == 0:
+            continue
+        pts = s0 + (gap_samples if gap_samples and idx >= gap_chunk else 0)
+        af = _make_audio_frame(audio_codec, seg, pts, args.sample_rate, args.inject_audio_nan and idx == 2)
+        pkts.extend(astream.encode(af))
+    pkts.extend(astream.encode())
+    return pkts
+
+
+def _pkt_sort_time(pkt: av.Packet, bias_s: float = 0.0) -> float:
+    tb = float(pkt.time_base or pkt.stream.time_base or Fraction(1, 1000))
+    ts = pkt.dts if pkt.dts is not None else (pkt.pts if pkt.pts is not None else 0)
+    return float(ts * tb) + bias_s
+
+
+def generate_container(args: argparse.Namespace) -> dict:
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    audio_codec = "pcm_f32le" if args.inject_audio_nan else args.audio_codec
+    mux_opts = {"max_interleave_delta": "1"} if args.interleave_skew_s > 0.0 else {}
+    with av.open(str(args.out), "w", options=mux_opts) as container:
+        vstream = container.add_stream(args.video_codec, rate=args.fps)
+        vstream.width, vstream.height, vstream.pix_fmt = args.width, args.height, "yuv420p"
+        if args.video_codec == "libx264":
+            vstream.options = {
+                "preset": "ultrafast",
+                "crf": "20",
+                "g": str(args.gop_size),
+                "keyint_min": str(args.gop_size),
+                "sc_threshold": "0",
+                "bf": "0",
+            }
+        astream = container.add_stream(audio_codec, rate=args.sample_rate)
+        astream.layout = "stereo"
+        astream.time_base = Fraction(1, args.sample_rate)
+        if audio_codec == "aac":
+            astream.bit_rate = 128000
+
+        vpkts = _encode_container_video_packets(vstream, args)
+        apkts = _encode_container_audio_packets(astream, audio_codec, args)
+        scheduled = [(_pkt_sort_time(p, -args.interleave_skew_s), 0, idx, p) for idx, p in enumerate(vpkts)]
+        scheduled.extend((_pkt_sort_time(p, 0.0), 1, idx, p) for idx, p in enumerate(apkts))
+        scheduled.sort(key=lambda item: (item[0], item[1], item[2]))
+        for _, _, _, pkt in scheduled:
+            container.mux_one(pkt)
+
+    if args.inject_pts_lt_dts:
+        _patch_flv_fault(args.out, "pts_lt_dts")
+    if args.inject_nonmono_audio_dts:
+        _patch_flv_fault(args.out, "audio_nonmono")
+    return {"kind": "generate-container", "out": str(args.out), "video_packets": len(vpkts), "audio_packets": len(apkts)}
 
 
 # ---------------------------------------------------------------------------
@@ -1262,6 +1889,7 @@ def _add_video_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--expect-color-primaries", default="bt709")
     p.add_argument("--expect-color-trc", default="bt709")
     p.add_argument("--no-check-vui", action="store_true")
+    p.add_argument("--expect-color-bars", action=argparse.BooleanOptionalAction, default=True)
     p.add_argument("--max-lsb-error", type=float, default=4.0)
     p.add_argument("--max-drop-dup-ratio", type=float, default=0.01)
     p.add_argument("--max-pts-drift-ratio", type=float, default=0.02)
@@ -1277,6 +1905,23 @@ def _add_av_sync_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--max-offset-ms", type=float, default=35.0)
     p.add_argument("--max-drift-ms-per-10s", type=float, default=2.0)
     p.add_argument("--min-events", type=int, default=3)
+
+
+def _add_container_parser(sub: argparse._SubParsersAction) -> None:
+    p = sub.add_parser("container", help="verify file-order packet DTS/PTS, keyframes, GOP, bitrate, interleave, and audio PTS")
+    p.add_argument("path", type=Path)
+    p.add_argument("--packet-json", action="store_true")
+    p.add_argument("--require-initial-keyframe", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--max-gop-frames", type=int, default=300)
+    p.add_argument("--max-gop-s", type=float, default=10.0)
+    p.add_argument("--min-bitrate-kbps", type=float, default=None)
+    p.add_argument("--max-bitrate-kbps", type=float, default=None)
+    p.add_argument("--bitrate-scope", choices=("video", "total"), default="video")
+    p.add_argument("--max-peak-bitrate-ratio", type=float, default=None)
+    p.add_argument("--max-interleave-skew-s", type=float, default=0.5)
+    p.add_argument("--max-duration-delta-s", type=float, default=0.5)
+    p.add_argument("--max-audio-pts-gap-ms", type=float, default=5.0)
+    p.add_argument("--no-decode-audio", action="store_true")
 
 
 def _add_generate_parser(sub: argparse._SubParsersAction) -> None:
@@ -1307,6 +1952,7 @@ def _add_generate_parser(sub: argparse._SubParsersAction) -> None:
     gv.add_argument("--frame-index", type=int, default=0)
     gv.add_argument("--drop-frame", type=int, default=None)
     gv.add_argument("--swap-frames", default=None)
+    gv.add_argument("--corrupt-chroma-frame", type=int, default=None)
 
     gs = gsub.add_parser("av-sync")
     gs.add_argument("out", type=Path)
@@ -1319,6 +1965,26 @@ def _add_generate_parser(sub: argparse._SubParsersAction) -> None:
     gs.add_argument("--audio-offset-ms", type=float, default=0.0)
     gs.add_argument("--drift-ms-per-10s", type=float, default=0.0)
 
+    gc = gsub.add_parser("container")
+    gc.add_argument("out", type=Path)
+    gc.add_argument("--width", type=int, default=160)
+    gc.add_argument("--height", type=int, default=120)
+    gc.add_argument("--fps", type=int, default=30)
+    gc.add_argument("--duration", type=float, default=2.0)
+    gc.add_argument("--sample-rate", type=int, default=48000)
+    gc.add_argument("--video-codec", choices=("libx264", "ffv1"), default="libx264")
+    gc.add_argument("--audio-codec", choices=("pcm_s16le", "pcm_f32le", "aac"), default="pcm_s16le")
+    gc.add_argument("--gop-size", type=int, default=15)
+    gc.add_argument("--drop-initial-keyframe", action="store_true")
+    gc.add_argument("--interleave-skew-s", type=float, default=0.0)
+    gc.add_argument("--audio-duration-delta-s", type=float, default=0.0)
+    gc.add_argument("--audio-pts-gap-ms", type=float, default=0.0)
+    gc.add_argument("--inject-audio-nan", action="store_true")
+    gc.add_argument("--inject-pts-lt-dts", action="store_true")
+    gc.add_argument("--inject-nonmono-video-dts", action="store_true")
+    gc.add_argument("--inject-nonmono-audio-dts", action="store_true")
+    gc.add_argument("--inject-bitrate-burst", action="store_true")
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1326,6 +1992,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_audio_parser(sub)
     _add_video_parser(sub)
     _add_av_sync_parser(sub)
+    _add_container_parser(sub)
     _add_generate_parser(sub)
     b = sub.add_parser("batch", help="run a JSON list of CLI commands in one process")
     b.add_argument("manifest", help="path to JSON manifest or '-' for stdin")
@@ -1343,8 +2010,16 @@ def dispatch(argv: list[str]) -> tuple[int, dict]:
     if args.cmd == "av-sync":
         res = verify_av_sync(args)
         return (0 if res["passed"] else 1), res
+    if args.cmd == "container":
+        res = verify_container(args)
+        return (0 if res["passed"] else 1), res
     if args.cmd == "generate":
-        handlers = {"audio": generate_audio, "video": generate_video, "av-sync": generate_av_sync}
+        handlers = {
+            "audio": generate_audio,
+            "video": generate_video,
+            "av-sync": generate_av_sync,
+            "container": generate_container,
+        }
         return 0, handlers[args.gen_cmd](args)
     raise ValueError(f"unsupported command: {args.cmd}")
 
