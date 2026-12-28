@@ -785,6 +785,107 @@ static void a_monitor_reset_during_its_lookup_stays(void **state)
 	wait_for_stream_on(SINK_A);
 }
 
+/* The number of streams that are neither ended nor released. */
+static size_t live_streams(void)
+{
+	size_t count = 0;
+	pthread_mutex_lock(&mainloop_mutex);
+	long created = os_atomic_load_long(&streams_created);
+	for (long i = 0; i < created; i++)
+		count += !streams[i].unrefs;
+	pthread_mutex_unlock(&mainloop_mutex);
+	return count;
+}
+
+/* The server says now that it has the sink, so the reopen opens a stream. */
+static void answer_hung_lookup_found(void)
+{
+	pthread_mutex_lock(&mainloop_mutex);
+	pa_sink_info info = {.name = SINK_A,
+			     .index = next_sink_index++,
+			     .sample_spec = {PA_SAMPLE_FLOAT32LE, 48000, 2}};
+	hung_cb((pa_context *)&fake_context, &info, 0, hung_userdata);
+	hung_cb((pa_context *)&fake_context, NULL, 1, hung_userdata);
+	os_atomic_set_bool(&lookup_hangs, false);
+	pthread_cond_broadcast(&lookup_answered);
+	pthread_mutex_unlock(&mainloop_mutex);
+}
+
+/* A listed monitor loses its sink, and the event queue opens it again. The
+ * server does not answer that reopen's lookup. `other`, if any, monitors too,
+ * listed after it. */
+static void reopen_with_a_hung_lookup(obs_source_t *other)
+{
+	obs_source_set_monitoring_enabled(source, true);
+	wait_for_stream_on(SINK_A);
+	if (other)
+		obs_source_set_monitoring_enabled(other, true);
+	hang_next_lookup = true;
+	unplug(&sinks[0]);
+	if (!wait_until(&lookup_hangs))
+		fail_msg("the reopen did not look for its sink");
+}
+
+/* obs-rust/obs-studio#7981: the reopen waits for the server without the
+ * monitors' lock, so another source still starts and stops monitoring. */
+static void a_hung_reopen_blocks_no_other_monitor(void **state)
+{
+	UNUSED_PARAMETER(state);
+	obs_source_t *other = obs_source_create_private(SOURCE_ID, "other", NULL);
+	assert_non_null(other);
+	reopen_with_a_hung_lookup(NULL);
+
+	pthread_t toggler;
+	os_atomic_set_bool(&other_done, false);
+	assert_int_equal(pthread_create(&toggler, NULL, start_and_stop_monitoring, other), 0);
+	bool done = wait_until(&other_done);
+	bool still_hung = os_atomic_load_bool(&lookup_hangs);
+	answer_hung_lookup();
+	pthread_join(toggler, NULL);
+	obs_source_release(other);
+	assert_true(done);
+	assert_true(still_hung);
+	/* The reopen still ends on the default sink. */
+	wait_for_stream_on(SINK_B);
+
+	plug(&sinks[0]);
+	wait_for_stream_on(SINK_A);
+}
+
+/* A monitor stopped while its reopen waits for the server stops at once, and
+ * the late answer installs no stream for it. Another monitor keeps the sink
+ * event queue: stopping the last one waits for the queue's task. */
+static void a_monitor_stopped_during_its_reopen_stays_stopped(void **state)
+{
+	UNUSED_PARAMETER(state);
+	obs_source_t *other = obs_source_create_private(SOURCE_ID, "other", NULL);
+	assert_non_null(other);
+	obs_source_inc_active(other);
+	reopen_with_a_hung_lookup(other);
+
+	pthread_t stopper;
+	os_atomic_set_bool(&monitoring_stopped, false);
+	assert_int_equal(pthread_create(&stopper, NULL, stop_monitoring, source), 0);
+	bool stopped = wait_until(&monitoring_stopped);
+	bool still_hung = os_atomic_load_bool(&lookup_hangs);
+	answer_hung_lookup_found();
+	pthread_join(stopper, NULL);
+
+	/* Only the other monitor plays, and it returns to its sink. */
+	wait_for_stream_on(SINK_B);
+	plug(&sinks[0]);
+	wait_for_stream_on(SINK_A);
+	/* And no later audio reaches a stopped stream: use() would end the test. */
+	send_audio(source);
+
+	obs_source_set_monitoring_enabled(other, false);
+	obs_source_dec_active(other);
+	obs_source_release(other);
+	assert_int_equal(live_streams(), 0);
+	assert_true(stopped);
+	assert_true(still_hung);
+}
+
 static void the_device_changes_while_audio_plays(void **state)
 {
 	UNUSED_PARAMETER(state);
@@ -823,16 +924,6 @@ static void the_device_changes_while_audio_plays(void **state)
 
 static os_event_t *changed;
 static pthread_t changer;
-
-static size_t live_streams(void)
-{
-	size_t count = 0;
-	pthread_mutex_lock(&mainloop_mutex);
-	for (long i = 0; i < os_atomic_load_long(&streams_created); i++)
-		count += !streams[i].unrefs;
-	pthread_mutex_unlock(&mainloop_mutex);
-	return count;
-}
 
 static void *turn_off(void *unused)
 {
@@ -1001,6 +1092,9 @@ int main(void)
 						close_source),
 		cmocka_unit_test_setup_teardown(a_hung_lookup_blocks_no_other_monitor, open_source, close_source),
 		cmocka_unit_test_setup_teardown(a_monitor_reset_during_its_lookup_stays, open_source, close_source),
+		cmocka_unit_test_setup_teardown(a_hung_reopen_blocks_no_other_monitor, open_source, close_source),
+		cmocka_unit_test_setup_teardown(a_monitor_stopped_during_its_reopen_stays_stopped, open_source,
+						close_source),
 		cmocka_unit_test_setup_teardown(the_device_changes_while_audio_plays, open_source, close_source),
 		cmocka_unit_test_setup_teardown(monitoring_turned_off_while_it_starts_is_off, open_source,
 						close_source),
