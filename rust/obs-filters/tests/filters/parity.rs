@@ -13,7 +13,8 @@ use obs_filters::expander::{self, PEAK_DETECT, RMS_DETECT};
 use obs_filters::ffi::{
     obs_filters_expander_apply, obs_filters_expander_sample, obs_filters_gain_apply,
     obs_filters_invert_polarity, obs_filters_limiter_analyze, obs_filters_limiter_compress,
-    obs_filters_noise_gate_apply,
+    obs_filters_noise_gate_apply, obs_filters_noise_suppress_copy_last,
+    obs_filters_noise_suppress_from_i16, obs_filters_noise_suppress_to_i16,
 };
 use obs_filters::noise_gate::{Params, State};
 use proptest::prelude::*;
@@ -81,6 +82,21 @@ unsafe extern "C" {
         params: *const expander::Params,
     ) -> f32;
     fn oracle_expander_layout(layout: *mut usize);
+    fn oracle_noise_suppress_to_i16(src: *mut f32, dst: *mut i16, frames: usize);
+    fn oracle_noise_suppress_from_i16(src: *mut i16, dst: *mut f32, frames: usize);
+    fn oracle_noise_suppress_rnnoise_input(
+        src: *mut f32,
+        src_frames: u32,
+        dst: *mut f32,
+        resampled: i32,
+    );
+    fn oracle_noise_suppress_rnnoise_output(
+        src: *mut f32,
+        src_frames: u32,
+        dst: *mut f32,
+        frames: usize,
+        resampled: i32,
+    );
 }
 
 /// Longer than two of the limiter's chunks of 256 frames.
@@ -728,5 +744,94 @@ proptest! {
         };
         prop_assert_eq!(state_bits(&[rust_gain]), state_bits(&[original_gain]));
         prop_assert_eq!(canonical_bits(rust), canonical_bits(original));
+    }
+}
+
+/// The conversion rounds down to a whole number by hand: every sample whose
+/// result changes, and the floats next to it.
+#[test]
+fn noise_suppress_to_i16_matches_oracle_at_every_step() {
+    let mut src: Vec<f32> = (-32_768i16..=32_767)
+        .map(|whole| f32::from(whole) / f32::from(i16::MAX))
+        .flat_map(|step| [step.next_down(), step, step.next_up()])
+        .chain([0.0, -0.0, f32::MIN_POSITIVE, f32::NAN, f32::INFINITY])
+        .chain([f32::NEG_INFINITY, f32::MAX, f32::MIN])
+        .collect();
+    let (mut rust, mut original) = (vec![9i16; src.len()], vec![9i16; src.len()]);
+    // SAFETY: all three have the same length.
+    unsafe {
+        obs_filters_noise_suppress_to_i16(src.as_ptr(), rust.as_mut_ptr(), src.len());
+        oracle_noise_suppress_to_i16(src.as_mut_ptr(), original.as_mut_ptr(), src.len());
+    }
+    for ((sample, rust), original) in src.iter().zip(rust).zip(original) {
+        assert_eq!(rust, original, "{sample:e}");
+    }
+}
+
+/// Every 16 bit sample, once.
+#[test]
+fn noise_suppress_from_i16_matches_oracle() {
+    let mut src: Vec<i16> = (i16::MIN..=i16::MAX).collect();
+    let (mut rust, mut original) = (vec![9.0f32; src.len()], vec![9.0f32; src.len()]);
+    // SAFETY: the three buffers have the same length.
+    unsafe {
+        obs_filters_noise_suppress_from_i16(src.as_ptr(), rust.as_mut_ptr(), src.len());
+        oracle_noise_suppress_from_i16(src.as_mut_ptr(), original.as_mut_ptr(), src.len());
+    }
+    assert_eq!(bits(&rust), bits(&original));
+}
+
+/// `RNNOISE_FRAME_SIZE`.
+const RNNOISE_FRAMES: usize = 480;
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(obs_c_oracle::parity::cases(256)))]
+
+    /// No NaN: the C converts it to an integer, which is undefined.
+    #[test]
+    fn noise_suppress_to_i16_matches_oracle(
+        mut src in prop::collection::vec(
+            prop_oneof![4 => -1.1f32..1.1, 1 => sample().prop_map(|s| if s.is_nan() { 0.0 } else { s })],
+            0..600,
+        ),
+    ) {
+        let (mut rust, mut original) = (vec![9i16; src.len()], vec![9i16; src.len()]);
+        // SAFETY: the three buffers have the same length.
+        unsafe {
+            obs_filters_noise_suppress_to_i16(src.as_ptr(), rust.as_mut_ptr(), src.len());
+            oracle_noise_suppress_to_i16(src.as_mut_ptr(), original.as_mut_ptr(), src.len());
+        }
+        prop_assert_eq!(rust, original);
+    }
+
+    /// Into RNNoise and out of it, with a resampler that gives fewer or more
+    /// samples than needed, and without one.
+    #[test]
+    fn noise_suppress_copies_match_oracle(
+        mut src in prop::collection::vec(sample(), 960),
+        resampled_frames in 0usize..=960,
+        frames in 0usize..=1920,
+        resampled in any::<bool>(),
+        input in any::<bool>(),
+    ) {
+        let src_frames = if resampled { resampled_frames } else { RNNOISE_FRAMES };
+        let dst_frames = if resampled && !input { frames } else { RNNOISE_FRAMES };
+        let count = u32::try_from(src_frames).expect("small frame count");
+        let (mut rust, mut original) = (vec![9.0f32; dst_frames], vec![9.0f32; dst_frames]);
+        let scale = if input { 32768.0 } else { 1.0 / 32768.0 };
+        // SAFETY: `src` has at least `src_frames` floats and each target
+        // `dst_frames`, which is RNNOISE_FRAMES where the C assumes that.
+        unsafe {
+            obs_filters_noise_suppress_copy_last(
+                src.as_ptr(), src_frames, rust.as_mut_ptr(), dst_frames, scale,
+            );
+            let (src, dst) = (src.as_mut_ptr(), original.as_mut_ptr());
+            if input {
+                oracle_noise_suppress_rnnoise_input(src, count, dst, resampled.into());
+            } else {
+                oracle_noise_suppress_rnnoise_output(src, count, dst, dst_frames, resampled.into());
+            }
+        }
+        prop_assert_eq!(bits(&rust), bits(&original));
     }
 }

@@ -7,6 +7,7 @@
 mod expander;
 mod limiter;
 mod noise_gate;
+mod noise_suppress;
 mod parity;
 mod polarity;
 

@@ -91,6 +91,17 @@ void obs_filters_expander_apply(uint8_t *const *data, size_t channels, uint32_t 
 float obs_filters_expander_sample(float *sample, float envelope, float prev_gain,
 				  const struct obs_filters_expander_params *params);
 
+/* The noise suppression's conversions for Speex: `frames` samples to 16 bit,
+ * limited to -1..1, and back. */
+void obs_filters_noise_suppress_to_i16(const float *src, int16_t *dst, size_t frames);
+void obs_filters_noise_suppress_from_i16(const int16_t *src, float *dst, size_t frames);
+
+/* The noise suppression's copy to and from RNNoise: the last `dst_frames` of
+ * the `src_frames` samples of `src`, times `scale`. If `src` has fewer, `dst`
+ * starts with zeros. */
+void obs_filters_noise_suppress_copy_last(const float *src, size_t src_frames, float *dst, size_t dst_frames,
+					  float scale);
+
 #ifdef __cplusplus
 }
 #endif
