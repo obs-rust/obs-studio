@@ -52,6 +52,9 @@ struct AutoEvent {
     cv: Condvar,
     #[cfg(test)]
     waiters: std::sync::atomic::AtomicUsize,
+    /// How often a signal went to the condition variable.
+    #[cfg(test)]
+    wakes: std::sync::atomic::AtomicUsize,
 }
 
 impl AutoEvent {
@@ -61,6 +64,8 @@ impl AutoEvent {
             cv: Condvar::new(),
             #[cfg(test)]
             waiters: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            wakes: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
@@ -79,6 +84,8 @@ impl AutoEvent {
     fn signal(&self) {
         let mut flag = self.flag.lock().unwrap();
         *flag = true;
+        #[cfg(test)]
+        self.wakes.fetch_add(1, Ordering::SeqCst);
         self.cv.notify_one();
     }
 
@@ -90,6 +97,17 @@ impl AutoEvent {
 
     fn reset(&self) {
         *self.flag.lock().unwrap() = false;
+    }
+
+    #[cfg(test)]
+    fn is_set(&self) -> bool {
+        *self.flag.lock().unwrap()
+    }
+
+    /// The state between a signal's wake and the woken thread's return.
+    #[cfg(test)]
+    fn set_as_if_woken(&self) {
+        *self.flag.lock().unwrap() = true;
     }
 }
 
@@ -413,6 +431,60 @@ fn io_thread<W: Write + Seek>(inner: Arc<Inner>, mut file: W) {
         }
         if shutting_down {
             break 'outer;
+        }
+    }
+}
+
+#[cfg(test)]
+mod event_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_signal_without_a_waiter_stays_set_and_wakes_nobody() {
+        let event = AutoEvent::new();
+        for _ in 0..3 {
+            event.signal();
+        }
+        assert_eq!(event.wakes.load(Ordering::SeqCst), 0);
+        // Must return at once: the signal is kept for the next wait.
+        event.wait(None);
+        assert!(!event.is_set(), "the wait consumes the signal");
+    }
+
+    #[test]
+    fn a_second_signal_does_not_wake_a_thread_that_is_already_waking() {
+        let event = Arc::new(AutoEvent::new());
+        let waiter = Arc::clone(&event);
+        let thread = std::thread::spawn(move || waiter.wait(None));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while event.waiters.load(Ordering::SeqCst) == 0 {
+            assert!(Instant::now() < deadline, "the thread did not wait");
+            std::thread::yield_now();
+        }
+        event.set_as_if_woken();
+        event.signal();
+        let wakes = event.wakes.load(Ordering::SeqCst);
+        // Release the thread before the check, so that a failure cannot hang.
+        event.cv.notify_all();
+        thread.join().unwrap();
+        assert_eq!(wakes, 0);
+    }
+
+    #[test]
+    fn a_signal_wakes_a_waiting_thread() {
+        let event = Arc::new(AutoEvent::new());
+        for round in 1..=20 {
+            let waiter = Arc::clone(&event);
+            let thread = std::thread::spawn(move || waiter.wait(None));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while event.waiters.load(Ordering::SeqCst) == 0 {
+                assert!(Instant::now() < deadline, "the thread did not wait");
+                std::thread::yield_now();
+            }
+            event.signal();
+            thread.join().unwrap();
+            assert_eq!(event.wakes.load(Ordering::SeqCst), round);
         }
     }
 }
