@@ -24,7 +24,8 @@ _Static_assert(PULSEAUDIO_MONITOR_DO_NOT_SELF_MONITOR == OBS_SOURCE_DO_NOT_SELF_
 
 static void sink_events_start(void);
 static void on_stream_lost(void);
-static bool audio_monitor_replace(struct audio_monitor *monitor);
+static void reopen_note(struct pulse_out_reopen **list, size_t *count, struct audio_monitor *monitor);
+static void reopen_noted(struct pulse_out_reopen *list, size_t count, bool reset);
 
 static uint64_t bytes_per_sec(const struct audio_monitor *data)
 {
@@ -319,6 +320,8 @@ static bool audio_monitor_init(struct audio_monitor *monitor, obs_source_t *sour
 static void handle_sink_event(void *param)
 {
 	struct sink_event *ev = param;
+	struct pulse_out_reopen *reopens = NULL;
+	size_t count = 0;
 
 	pulse_out_monitors_lock();
 	for (size_t i = 0; i < pulse_out_monitor_count(); i++) {
@@ -332,10 +335,11 @@ static void handle_sink_event(void *param)
 		uint32_t sink_idx = pulse_out_stream(monitor) ? pulse_out_sink_idx(monitor) : PA_INVALID_INDEX;
 		if (pulse_out_reset_on_sink_event(pulse_out_event_type(ev), pulse_out_event_index(ev), sink_idx,
 						  pulse_out_fallback(monitor)))
-			audio_monitor_reset(monitor);
+			reopen_note(&reopens, &count, monitor);
 	}
 	pulse_out_monitors_unlock();
 
+	reopen_noted(reopens, count, true);
 	pulse_out_free_event(ev);
 }
 
@@ -413,6 +417,8 @@ static void handle_stream_lost(void *param)
 	if (!pulse_out_context_good())
 		return;
 
+	struct pulse_out_reopen *reopens = NULL;
+	size_t count = 0;
 	pulse_out_monitors_lock();
 	for (size_t i = 0; i < pulse_out_monitor_count(); i++) {
 		struct audio_monitor *monitor = pulse_out_monitor_at(i);
@@ -428,9 +434,11 @@ static void handle_stream_lost(void *param)
 		/* Without a replacement the monitor stays as it is, and its
 		 * next audio asks for another pass. */
 		pulse_out_log_stream_lost(pulse_out_device(monitor));
-		audio_monitor_replace(monitor);
+		reopen_note(&reopens, &count, monitor);
 	}
 	pulse_out_monitors_unlock();
+
+	reopen_noted(reopens, count, false);
 }
 
 /* Called with the context locked. */
@@ -500,6 +508,81 @@ static inline void audio_monitor_free(struct audio_monitor *monitor)
 	pulse_out_free_device(monitor);
 }
 
+/* Whether this opening of the monitor is still on the list. With the
+ * monitors' lock held. */
+static bool monitor_listed(const struct audio_monitor *monitor, long opening)
+{
+	for (size_t i = 0; i < pulse_out_monitor_count(); i++) {
+		if (pulse_out_monitor_at(i) == monitor)
+			return pulse_out_opening(monitor) == opening;
+	}
+	return false;
+}
+
+/* With the monitors' lock held: notes a listed monitor, to open it again once
+ * the lock is released. A source on its way out is not noted: its monitor goes
+ * with it. */
+static void reopen_note(struct pulse_out_reopen **list, size_t *count, struct audio_monitor *monitor)
+{
+	obs_source_t *source = pulse_out_source_get_ref(pulse_out_source(monitor));
+	if (!source)
+		return;
+	*list = pulse_out_reopens_resize(*list, *count + 1);
+	(*list)[(*count)++] = (struct pulse_out_reopen){monitor, pulse_out_opening(monitor), source};
+}
+
+/* A failed replacement must not leave a terminal stream's capture callback
+ * active. The empty monitor owns no ref. */
+static void stop_if_terminal(struct audio_monitor *monitor)
+{
+	if (!pulse_out_stream(monitor))
+		return;
+
+	uint32_t state = 0;
+	pulse_out_context_lock();
+	bool context_good = pulse_out_stream_context_state(monitor, &state) && pulse_out_context_state_good(state);
+	pulse_out_context_unlock();
+
+	if (!context_good) {
+		obs_source_t *source = pulse_out_source(monitor);
+		audio_monitor_free(monitor);
+		pulse_out_mark_ignored(monitor, source);
+	}
+}
+
+/* Opens the noted monitors again without the monitors' lock: the server may
+ * not answer, and no other source could start or stop monitoring meanwhile
+ * (obs-rust/obs-studio#7981). The new stream is installed only if the same
+ * opening is still listed; otherwise the monitor was reset, stopped or freed
+ * in between, and the new stream is closed. With `reset`, a failure is handled
+ * as audio_monitor_reset() does; without, the monitor stays as it was. */
+static void reopen_noted(struct pulse_out_reopen *list, size_t count, bool reset)
+{
+	for (size_t i = 0; i < count; i++) {
+		struct audio_monitor *new_monitor = pulse_out_zero_monitor();
+		bool opened = audio_monitor_init(new_monitor, list[i].source);
+
+		pulse_out_monitors_lock();
+		struct audio_monitor *monitor = list[i].monitor;
+		bool listed = monitor_listed(monitor, list[i].opening);
+		if (opened && listed) {
+			audio_monitor_free(monitor);
+			pulse_out_install_monitor(monitor, new_monitor);
+			pulse_out_free_monitor(new_monitor);
+			audio_monitor_init_final(monitor);
+		} else {
+			audio_monitor_free(new_monitor);
+			pulse_out_free_monitor(new_monitor);
+			if (listed && reset)
+				stop_if_terminal(monitor);
+		}
+		pulse_out_monitors_unlock();
+
+		pulse_out_source_release(list[i].source);
+	}
+	pulse_out_reopens_free(list);
+}
+
 /* No sink event reaches a monitor that is not listed yet, and the server opens
  * a stream for a missing sink on the default one without a word. So a monitor
  * that is listed now looks once whether the sink still has the index it was
@@ -517,14 +600,14 @@ static void reopen_if_sink_changed(struct audio_monitor *monitor, long opening, 
 	if (!changed)
 		return;
 
+	struct pulse_out_reopen *reopens = NULL;
+	size_t count = 0;
 	pulse_out_monitors_lock();
-	for (size_t i = 0; i < pulse_out_monitor_count(); i++) {
-		if (pulse_out_monitor_at(i) == monitor && pulse_out_opening(monitor) == opening) {
-			audio_monitor_reset(monitor);
-			break;
-		}
-	}
+	if (monitor_listed(monitor, opening))
+		reopen_note(&reopens, &count, monitor);
 	pulse_out_monitors_unlock();
+
+	reopen_noted(reopens, count, true);
 }
 
 struct audio_monitor *audio_monitor_create(obs_source_t *source)
@@ -589,23 +672,8 @@ static bool audio_monitor_replace(struct audio_monitor *monitor)
 
 void audio_monitor_reset(struct audio_monitor *monitor)
 {
-	if (!audio_monitor_replace(monitor)) {
-		if (pulse_out_stream(monitor)) {
-			uint32_t state = 0;
-			pulse_out_context_lock();
-			bool context_good = pulse_out_stream_context_state(monitor, &state) &&
-					    pulse_out_context_state_good(state);
-			pulse_out_context_unlock();
-
-			if (!context_good) {
-				/* A failed replacement must not leave a terminal stream's
-				 * capture callback active. The empty monitor owns no ref. */
-				obs_source_t *source = pulse_out_source(monitor);
-				audio_monitor_free(monitor);
-				pulse_out_mark_ignored(monitor, source);
-			}
-		}
-	}
+	if (!audio_monitor_replace(monitor))
+		stop_if_terminal(monitor);
 }
 
 void audio_monitor_destroy(struct audio_monitor *monitor)

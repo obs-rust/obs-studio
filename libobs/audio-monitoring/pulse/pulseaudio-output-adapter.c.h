@@ -195,6 +195,16 @@ void pulse_out_free_monitor(struct audio_monitor *monitor)
 	bfree(monitor);
 }
 
+struct pulse_out_reopen *pulse_out_reopens_resize(struct pulse_out_reopen *list, size_t count)
+{
+	return brealloc(list, count * sizeof(*list));
+}
+
+void pulse_out_reopens_free(struct pulse_out_reopen *list)
+{
+	bfree(list);
+}
+
 void pulse_out_mark_ignored(struct audio_monitor *monitor, obs_source_t *source)
 {
 	*monitor = (struct audio_monitor){.source = source, .ignore = true};
@@ -612,6 +622,16 @@ const char *pulse_out_settings_device_id(obs_data_t *settings)
 void pulse_out_release_settings(obs_data_t *settings)
 {
 	obs_data_release(settings);
+}
+
+obs_source_t *pulse_out_source_get_ref(obs_source_t *source)
+{
+	return obs_source_get_ref(source);
+}
+
+void pulse_out_source_release(obs_source_t *source)
+{
+	obs_source_release(source);
 }
 
 bool pulse_out_devices_match(const char *id1, const char *id2)
