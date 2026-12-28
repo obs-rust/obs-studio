@@ -22,6 +22,10 @@ and paths outside the repository fail the build rather than omit an oracle.
 The Utilities test category checks entry discovery, editing, removal and invalid
 registrations; the Python lint checks reject new shared extraction blocks.
 
+Features-ledger entries are one file each, `docs/features.d/<issue>.md`, since
+#7825. `ci/features_ledger.py` (in `./lint`) checks their form and refuses new
+entries in `docs/features.md`, where every PR added its line at the same place.
+
 Two native registration snapshots are mechanical slices of the canonical graph:
 `headless_characterizations_expected.json` and `portal_output_expected.json` in
 `rust/obs-build/tests/native/registration/`. After editing their graph entries,
