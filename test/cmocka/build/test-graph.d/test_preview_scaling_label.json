@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_preview_scaling_label": {
+      "sources": [
+        "frontend/tests/test_preview_scaling_label.cpp"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_QT6_WIDGETS"
+        ]
+      },
+      "cpp_standard": "17",
+      "qt": {
+        "moc": [
+          "frontend/components/OBSPreviewScalingComboBox.hpp",
+          "frontend/components/OBSPreviewScalingLabel.hpp"
+        ]
+      },
+      "includes_before": [
+        "test/cmocka/preview-scaling-stubs"
+      ],
+      "definitions": [
+        "FRONTEND_LOCALE=\"${source}/frontend/data/locale/en-US.ini\""
+      ],
+      "libraries": [
+        "Qt6::Widgets"
+      ],
+      "watch_inputs": [
+        "frontend/data/locale/en-US.ini",
+        "frontend/components/OBSPreviewScalingComboBox.cpp.hpp",
+        "frontend/components/OBSPreviewScalingComboBox.hpp",
+        "frontend/components/OBSPreviewScalingLabel.cpp.hpp",
+        "frontend/components/OBSPreviewScalingLabel.hpp",
+        "test/cmocka/preview-scaling-stubs/frontend/build/frontend-components.pch.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_preview_scaling_label": {
+      "target": "test_preview_scaling_label",
+      "suite": "qt",
+      "timeout_seconds": 120,
+      "qt_runtime": "Qt6::Core"
+    }
+  }
+}
