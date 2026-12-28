@@ -21,6 +21,7 @@ use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr;
 
 use obs_source::audio_settings::{self as core, Source};
+use obs_util::platform::CLongAtomic;
 
 unsafe extern "C" {
     fn os_gettime_ns() -> u64;
@@ -70,6 +71,10 @@ unsafe extern "C" {
         monitoring_type: c_int,
     );
 
+    fn obs_source_audio_settings_seam_monitoring_changes(source: *mut c_void)
+    -> *const CLongAtomic;
+    fn obs_source_audio_settings_seam_get_monitoring_running(source: *const c_void) -> bool;
+    fn obs_source_audio_settings_seam_set_monitoring_running(source: *mut c_void, value: bool);
     fn obs_source_audio_settings_seam_monitor_create(source: *mut c_void);
     fn obs_source_audio_settings_seam_monitor_destroy(source: *mut c_void);
 }
@@ -162,6 +167,19 @@ impl Source for Seam {
     fn set_monitoring_enabled(&self, value: bool) {
         // SAFETY: see the impl.
         unsafe { obs_source_audio_settings_seam_set_monitoring_enabled(self.0, value) }
+    }
+    fn monitoring_changes(&self) -> &CLongAtomic {
+        // SAFETY: see the impl; the live source's aligned native long, which C
+        // accesses atomically too.
+        unsafe { &*obs_source_audio_settings_seam_monitoring_changes(self.0) }
+    }
+    fn monitoring_running(&self) -> bool {
+        // SAFETY: see the impl; only the thread that follows the changes.
+        unsafe { obs_source_audio_settings_seam_get_monitoring_running(self.0) }
+    }
+    fn set_monitoring_running(&self, value: bool) {
+        // SAFETY: see the impl; only the thread that follows the changes.
+        unsafe { obs_source_audio_settings_seam_set_monitoring_running(self.0, value) }
     }
     fn push_volume_action(&self, timestamp: u64, volume: f32) {
         // SAFETY: see the impl; the core holds audio_actions_mutex.

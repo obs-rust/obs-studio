@@ -54,6 +54,9 @@ bool obs_source_audio_settings_seam_get_monitor_only_muted(const obs_source_t *s
 void obs_source_audio_settings_seam_set_monitor_only_muted(obs_source_t *source, bool value);
 bool obs_source_audio_settings_seam_get_monitoring_enabled(const obs_source_t *source);
 void obs_source_audio_settings_seam_set_monitoring_enabled(obs_source_t *source, bool value);
+volatile long *obs_source_audio_settings_seam_monitoring_changes(obs_source_t *source);
+bool obs_source_audio_settings_seam_get_monitoring_running(const obs_source_t *source);
+void obs_source_audio_settings_seam_set_monitoring_running(obs_source_t *source, bool value);
 
 void obs_source_audio_settings_seam_push_volume_action(obs_source_t *source, uint64_t timestamp, float volume);
 void obs_source_audio_settings_seam_push_mute_action(obs_source_t *source, uint64_t timestamp, bool muted);

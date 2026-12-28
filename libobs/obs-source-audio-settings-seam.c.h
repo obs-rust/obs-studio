@@ -102,6 +102,21 @@ void obs_source_audio_settings_seam_set_monitoring_enabled(obs_source_t *source,
 	os_atomic_set_bool(&source->monitoring_enabled, value);
 }
 
+volatile long *obs_source_audio_settings_seam_monitoring_changes(obs_source_t *source)
+{
+	return &source->monitoring_changes;
+}
+
+bool obs_source_audio_settings_seam_get_monitoring_running(const obs_source_t *source)
+{
+	return source->monitoring_running;
+}
+
+void obs_source_audio_settings_seam_set_monitoring_running(obs_source_t *source, bool value)
+{
+	source->monitoring_running = value;
+}
+
 void obs_source_audio_settings_seam_push_volume_action(obs_source_t *source, uint64_t timestamp, float volume)
 {
 	struct audio_action action = {.timestamp = timestamp, .type = AUDIO_ACTION_VOL, .vol = volume};

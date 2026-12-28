@@ -934,6 +934,30 @@ static void monitoring_turned_on_while_it_stops_is_on(void **state)
 	assert_int_equal(live_streams(), 0);
 }
 
+static void *switch_monitoring(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	for (int i = 0; i < 40; i++) {
+		obs_source_set_monitoring_enabled(source, true);
+		obs_source_set_monitoring_enabled(source, false);
+	}
+	return NULL;
+}
+
+/* Whatever they did, the source has the monitor it says it has. */
+static void two_threads_switch_monitoring(void **state)
+{
+	UNUSED_PARAMETER(state);
+	pthread_t threads[2];
+	for (size_t i = 0; i < 2; i++)
+		assert_int_equal(pthread_create(&threads[i], NULL, switch_monitoring, NULL), 0);
+	for (size_t i = 0; i < 2; i++)
+		pthread_join(threads[i], NULL);
+	assert_int_equal(live_streams(), obs_source_get_monitoring_enabled(source) ? 1 : 0);
+	obs_source_set_monitoring_enabled(source, true);
+	assert_int_equal(live_streams(), 1);
+}
+
 int main(void)
 {
 	long before = bnum_allocs();
@@ -985,6 +1009,7 @@ int main(void)
 		cmocka_unit_test_setup_teardown(monitoring_turned_off_and_on_while_it_starts_plays_once, open_source,
 						close_source),
 		cmocka_unit_test_setup_teardown(monitoring_turned_on_while_it_stops_is_on, open_source, close_source),
+		cmocka_unit_test_setup_teardown(two_threads_switch_monitoring, open_source, close_source),
 	};
 	int result = cmocka_run_group_tests(tests, NULL, NULL);
 	if (result)
