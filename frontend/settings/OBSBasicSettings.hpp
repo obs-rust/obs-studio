@@ -20,6 +20,7 @@
 
 #include "SettingsTabState.hpp"
 #include "ui_OBSBasicSettings.h"
+#include "ui_OBSBasicSettingsAudio.h"
 #include "ui_OBSBasicSettingsOutput.h"
 
 #include <utility/FFmpegShared.hpp>
@@ -60,6 +61,8 @@ private:
 	std::unique_ptr<Ui::OBSBasicSettings> ui;
 	/* The Output page; null until BuildOutputPage(). */
 	std::unique_ptr<Ui::OBSBasicSettingsOutput> outputUi;
+	/* The Audio page; null until BuildAudioPage(). */
+	std::unique_ptr<Ui::OBSBasicSettingsAudio> audioUi;
 
 	std::shared_ptr<Auth> auth;
 
@@ -210,7 +213,8 @@ private:
 	void EnsurePageInitialized(int page);
 	void InitOutputPage();
 	void BuildOutputPage();
-	void RestoreOutputTabOrder();
+	void BuildAudioPage();
+	void RestoreTabOrder(QWidget *page, QWidget *previous);
 	void SimpleOutputBrowseClicked();
 	void AdvOutRecPathBrowseClicked();
 	void AdvOutFFPathBrowseClicked();

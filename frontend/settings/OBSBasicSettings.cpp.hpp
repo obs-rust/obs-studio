@@ -424,17 +424,6 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	HookWidget(ui->multitrackVideoDisableLookahead,            CHECK_CHANGED,  STREAM1_CHANGED);
 	HookWidget(ui->multitrackVideoPreset,                      COMBO_CHANGED,  STREAM1_CHANGED);
 	HookWidget(ui->multitrackVideoTune,                        COMBO_CHANGED,  STREAM1_CHANGED);
-	HookWidget(ui->channelSetup,         COMBO_CHANGED,  AUDIO_RESTART);
-	HookWidget(ui->sampleRate,           COMBO_CHANGED,  AUDIO_RESTART);
-	HookWidget(ui->audioBackend,         COMBO_CHANGED,  AUDIO_CHANGED);
-	HookWidget(ui->meterDecayRate,       COMBO_CHANGED,  AUDIO_CHANGED);
-	HookWidget(ui->peakMeterType,        COMBO_CHANGED,  AUDIO_CHANGED);
-	HookWidget(ui->desktopAudioDevice1,  COMBO_CHANGED,  AUDIO_CHANGED);
-	HookWidget(ui->desktopAudioDevice2,  COMBO_CHANGED,  AUDIO_CHANGED);
-	HookWidget(ui->auxAudioDevice1,      COMBO_CHANGED,  AUDIO_CHANGED);
-	HookWidget(ui->auxAudioDevice2,      COMBO_CHANGED,  AUDIO_CHANGED);
-	HookWidget(ui->auxAudioDevice3,      COMBO_CHANGED,  AUDIO_CHANGED);
-	HookWidget(ui->auxAudioDevice4,      COMBO_CHANGED,  AUDIO_CHANGED);
 	HookWidget(ui->baseResolution,       CBEDIT_CHANGED, VIDEO_RES);
 	HookWidget(ui->outputResolution,     CBEDIT_CHANGED, VIDEO_RES);
 	HookWidget(ui->downscaleFilter,      COMBO_CHANGED,  VIDEO_CHANGED);
@@ -454,11 +443,6 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	HookWidget(ui->hdrNominalPeakLevel,  SCROLL_CHANGED, ADV_CHANGED);
 	HookWidget(ui->disableOSXVSync,      CHECK_CHANGED,  ADV_CHANGED);
 	HookWidget(ui->resetOSXVSync,        CHECK_CHANGED,  ADV_CHANGED);
-	if (obs_audio_monitoring_available())
-		HookWidget(ui->monitoringDevice,     COMBO_CHANGED,  AUDIO_CHANGED);
-#ifdef OBS_SETTINGS_WINDOWS
-	HookWidget(ui->disableAudioDucking,  CHECK_CHANGED,  AUDIO_CHANGED);
-#endif
 #ifdef OBS_SETTINGS_BROWSER_HWACCEL
 	HookWidget(ui->browserHWAccel,       CHECK_CHANGED,  ADV_RESTART);
 #endif
@@ -514,14 +498,6 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	});
 #endif
 
-	// Remove the Advanced Audio section if monitoring is not supported, as the monitoring device selection is the only item in the group box.
-	if (!obs_audio_monitoring_available()) {
-		delete ui->monitoringDeviceLabel;
-		ui->monitoringDeviceLabel = nullptr;
-		delete ui->monitoringDevice;
-		ui->monitoringDevice = nullptr;
-	}
-
 #ifdef OBS_SETTINGS_WINDOWS
 	if (!SetDisplayAffinitySupported()) {
 		delete ui->hideOBSFromCapture;
@@ -570,7 +546,6 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	delete ui->browserHWAccel;
 	delete ui->sourcesGroup;
 #endif
-	delete ui->disableAudioDucking;
 
 	ui->processPriorityLabel = nullptr;
 	ui->processPriority = nullptr;
@@ -581,7 +556,6 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	ui->browserHWAccel = nullptr;
 	ui->sourcesGroup = nullptr;
 #endif
-	ui->disableAudioDucking = nullptr;
 #endif
 
 #ifndef OBS_SETTINGS_MACOS_VSYNC
@@ -630,15 +604,6 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	};
 	hotkeyUnregistered.Connect(obs_get_signal_handler(), "hotkey_unregister", ReloadHotkeysIgnore, this);
 
-	connect(ui->channelSetup, &QComboBox::currentIndexChanged, this, &OBSBasicSettings::SurroundWarning);
-	connect(ui->channelSetup, &QComboBox::currentIndexChanged, this, &OBSBasicSettings::SpeakerLayoutChanged);
-	connect(ui->lowLatencyBuffering, &QCheckBox::clicked, this, &OBSBasicSettings::LowLatencyBufferingChanged);
-	connect(ui->audioBackend, &QComboBox::currentIndexChanged, this, [this]() {
-		if (!loading) {
-			LoadAudioDevices();
-		}
-	});
-
 	connect(ui->ignoreRecommended, &QCheckBox::toggled, this, &OBSBasicSettings::SimpleRecordingEncoderChanged);
 
 	ui->snappingEnabled->setAccessibleName(QTStr("Basic.Settings.General.Snapping"));
@@ -655,7 +620,6 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 
 	connect(ui->useStreamKeyAdv, &QCheckBox::clicked, this, &OBSBasicSettings::UseStreamKeyAdvClicked);
 
-	ui->audioMsg->setVisible(false);
 	ui->advancedMsg->setVisible(false);
 	ui->advancedMsg2->setVisible(false);
 
@@ -674,7 +638,7 @@ void OBSBasicSettings::BuildOutputPage()
 {
 	outputUi = std::make_unique<Ui::OBSBasicSettingsOutput>();
 	outputUi->setupUi(ui->outputPage);
-	RestoreOutputTabOrder();
+	RestoreTabOrder(ui->outputPage, ui->authPwShow);
 
 	connect(outputUi->simpleOutputBrowse, &QPushButton::clicked, this,
 		&OBSBasicSettings::SimpleOutputBrowseClicked);
@@ -960,20 +924,84 @@ void OBSBasicSettings::BuildOutputPage()
 		&OBSBasicSettings::AdvAudioEncodersChanged);
 }
 
+/* Builds the widgets of the Audio page, on the page's first use (#7797).
+ * audioUi is null until then, like outputUi. */
+void OBSBasicSettings::BuildAudioPage()
+{
+	audioUi = std::make_unique<Ui::OBSBasicSettingsAudio>();
+
+	/* Without a parent first: a scroll area that is created inside the styled
+	 * window gets the style of its scroll bars before it is a QScrollArea, so
+	 * the theme's rules for one do not match them. */
+	auto *content = new QWidget;
+	audioUi->setupUi(content);
+	auto *layout = new QVBoxLayout(ui->audioPage);
+	layout->setContentsMargins(0, 0, 0, 0);
+	layout->addWidget(content);
+
+	/* Between the Stream or Output page and the Video page. */
+	QWidget *previous = ui->baseResolution->previousInFocusChain();
+	while (previous->focusPolicy() == Qt::NoFocus) {
+		previous = previous->previousInFocusChain();
+	}
+	RestoreTabOrder(ui->audioPage, previous);
+
+	// Remove the Advanced Audio section if monitoring is not supported, as the monitoring device selection is the only item in the group box.
+	if (!obs_audio_monitoring_available()) {
+		delete audioUi->monitoringDeviceLabel;
+		audioUi->monitoringDeviceLabel = nullptr;
+		delete audioUi->monitoringDevice;
+		audioUi->monitoringDevice = nullptr;
+	}
+
+#ifndef OBS_SETTINGS_WINDOWS
+	delete audioUi->disableAudioDucking;
+	audioUi->disableAudioDucking = nullptr;
+#endif
+
+	/* clang-format off */
+	HookWidget(audioUi->channelSetup,         COMBO_CHANGED,  AUDIO_RESTART);
+	HookWidget(audioUi->sampleRate,           COMBO_CHANGED,  AUDIO_RESTART);
+	HookWidget(audioUi->audioBackend,         COMBO_CHANGED,  AUDIO_CHANGED);
+	HookWidget(audioUi->meterDecayRate,       COMBO_CHANGED,  AUDIO_CHANGED);
+	HookWidget(audioUi->peakMeterType,        COMBO_CHANGED,  AUDIO_CHANGED);
+	HookWidget(audioUi->desktopAudioDevice1,  COMBO_CHANGED,  AUDIO_CHANGED);
+	HookWidget(audioUi->desktopAudioDevice2,  COMBO_CHANGED,  AUDIO_CHANGED);
+	HookWidget(audioUi->auxAudioDevice1,      COMBO_CHANGED,  AUDIO_CHANGED);
+	HookWidget(audioUi->auxAudioDevice2,      COMBO_CHANGED,  AUDIO_CHANGED);
+	HookWidget(audioUi->auxAudioDevice3,      COMBO_CHANGED,  AUDIO_CHANGED);
+	HookWidget(audioUi->auxAudioDevice4,      COMBO_CHANGED,  AUDIO_CHANGED);
+	if (obs_audio_monitoring_available())
+		HookWidget(audioUi->monitoringDevice,     COMBO_CHANGED,  AUDIO_CHANGED);
+#ifdef OBS_SETTINGS_WINDOWS
+	HookWidget(audioUi->disableAudioDucking,  CHECK_CHANGED,  AUDIO_CHANGED);
+#endif
+	/* clang-format on */
+
+	connect(audioUi->channelSetup, &QComboBox::currentIndexChanged, this, &OBSBasicSettings::SurroundWarning);
+	connect(audioUi->channelSetup, &QComboBox::currentIndexChanged, this, &OBSBasicSettings::SpeakerLayoutChanged);
+	connect(audioUi->lowLatencyBuffering, &QCheckBox::clicked, this, &OBSBasicSettings::LowLatencyBufferingChanged);
+	connect(audioUi->audioBackend, &QComboBox::currentIndexChanged, this, [this]() {
+		if (!loading) {
+			LoadAudioDevices();
+		}
+	});
+
+	audioUi->audioMsg->setVisible(false);
+}
+
 /* The page's widgets exist only now, so they are at the end of the window's tab
- * order. Puts them back between the Stream and the Audio page. */
-void OBSBasicSettings::RestoreOutputTabOrder()
+ * order. Puts them back after `previous`. */
+void OBSBasicSettings::RestoreTabOrder(QWidget *page, QWidget *previous)
 {
 	QList<QWidget *> widgets;
-	for (QWidget *widget = ui->outputPage->nextInFocusChain(); widget != ui->outputPage;
-	     widget = widget->nextInFocusChain()) {
+	for (QWidget *widget = page->nextInFocusChain(); widget != page; widget = widget->nextInFocusChain()) {
 		/* setTabOrder() ignores a widget that takes no focus. */
-		if (widget->focusPolicy() != Qt::NoFocus && ui->outputPage->isAncestorOf(widget)) {
+		if (widget->focusPolicy() != Qt::NoFocus && page->isAncestorOf(widget)) {
 			widgets.append(widget);
 		}
 	}
 
-	QWidget *previous = ui->authPwShow;
 	for (QWidget *widget : widgets) {
 		setTabOrder(previous, widget);
 		previous = widget;
@@ -2540,14 +2568,15 @@ void OBSBasicSettings::LoadListValues(QComboBox *widget, obs_property_t *prop, i
 						 "UnknownAudioDevice"),
 					   var);
 			widget->setCurrentIndex(0);
-			HighlightGroupBoxLabel(ui->audioDevicesGroupBox, widget, "errorLabel");
+			HighlightGroupBoxLabel(audioUi->audioDevicesGroupBox, widget, "errorLabel");
 		}
 	}
 }
 
 void OBSBasicSettings::LoadAudioDevices()
 {
-	const QString selectedBackend = ui->audioBackend ? ui->audioBackend->currentData().toString() : QString();
+	const QString selectedBackend = audioUi->audioBackend ? audioUi->audioBackend->currentData().toString()
+							      : QString();
 	std::string inputPropName;
 	const std::string resolvedInputId =
 		AudioBackendInfo::ResolveInputSource(selectedBackend.isEmpty() ? nullptr : QT_TO_UTF8(selectedBackend),
@@ -2561,23 +2590,23 @@ void OBSBasicSettings::LoadAudioDevices()
 	if (input_props) {
 		obs_property_t *inputs = inputPropName.empty() ? nullptr
 							       : obs_properties_get(input_props, inputPropName.c_str());
-		LoadListValues(ui->auxAudioDevice1, inputs, 3);
-		LoadListValues(ui->auxAudioDevice2, inputs, 4);
-		LoadListValues(ui->auxAudioDevice3, inputs, 5);
-		LoadListValues(ui->auxAudioDevice4, inputs, 6);
+		LoadListValues(audioUi->auxAudioDevice1, inputs, 3);
+		LoadListValues(audioUi->auxAudioDevice2, inputs, 4);
+		LoadListValues(audioUi->auxAudioDevice3, inputs, 5);
+		LoadListValues(audioUi->auxAudioDevice4, inputs, 6);
 	}
 
 	if (output_props) {
 		obs_property_t *outputs = obs_properties_get(output_props, "device_id");
-		LoadListValues(ui->desktopAudioDevice1, outputs, 1);
-		LoadListValues(ui->desktopAudioDevice2, outputs, 2);
+		LoadListValues(audioUi->desktopAudioDevice1, outputs, 1);
+		LoadListValues(audioUi->desktopAudioDevice2, outputs, 2);
 	}
 
 	if (obs_video_active()) {
-		ui->sampleRate->setEnabled(false);
-		ui->channelSetup->setEnabled(false);
-		if (ui->audioBackend) {
-			ui->audioBackend->setEnabled(false);
+		audioUi->sampleRate->setEnabled(false);
+		audioUi->channelSetup->setEnabled(false);
+		if (audioUi->audioBackend) {
+			audioUi->audioBackend->setEnabled(false);
 		}
 	}
 }
@@ -2586,8 +2615,8 @@ void OBSBasicSettings::LoadAudioDevices()
 
 void OBSBasicSettings::LoadAudioSources()
 {
-	if (ui->audioSourceLayout->rowCount() > 0) {
-		QLayoutItem *forDeletion = ui->audioSourceLayout->takeAt(0);
+	if (audioUi->audioSourceLayout->rowCount() > 0) {
+		QLayoutItem *forDeletion = audioUi->audioSourceLayout->takeAt(0);
 		forDeletion->widget()->deleteLater();
 		delete forDeletion;
 	}
@@ -2600,7 +2629,7 @@ void OBSBasicSettings::LoadAudioSources()
 
 	auto widget = new QWidget();
 	widget->setLayout(layout);
-	ui->audioSourceLayout->addRow(widget);
+	audioUi->audioSourceLayout->addRow(widget);
 
 	const char *enablePtm = Str("Basic.Settings.Audio.EnablePushToMute");
 	const char *ptmDelay = Str("Basic.Settings.Audio.PushToMuteDelay");
@@ -2706,9 +2735,9 @@ void OBSBasicSettings::LoadAudioSources()
 		static_cast<void *>(&AddSource));
 
 	if (layout->rowCount() == 0) {
-		ui->audioHotkeysGroupBox->hide();
+		audioUi->audioHotkeysGroupBox->hide();
 	} else {
-		ui->audioHotkeysGroupBox->show();
+		audioUi->audioHotkeysGroupBox->show();
 	}
 }
 
@@ -2747,13 +2776,13 @@ void OBSBasicSettings::LoadAudioAdvancedSettings()
 	if (obs_audio_monitoring_available()) {
 		QString monDevName = config_get_string(main->Config(), "Audio", "MonitoringDeviceName");
 		QString monDevId = config_get_string(main->Config(), "Audio", "MonitoringDeviceId");
-		if (!SetComboByValue(ui->monitoringDevice, monDevId)) {
-			SetInvalidValue(ui->monitoringDevice, monDevName, monDevId);
+		if (!SetComboByValue(audioUi->monitoringDevice, monDevId)) {
+			SetInvalidValue(audioUi->monitoringDevice, monDevName, monDevId);
 		}
 	}
 #ifdef OBS_SETTINGS_WINDOWS
 	bool disableAudioDucking = config_get_bool(App()->GetAppConfig(), "Audio", "DisableAudioDucking");
-	ui->disableAudioDucking->setChecked(disableAudioDucking);
+	audioUi->disableAudioDucking->setChecked(disableAudioDucking);
 #endif
 }
 
@@ -2774,39 +2803,39 @@ void OBSBasicSettings::LoadAudioSettings()
 		str = "44.1 kHz";
 	}
 
-	int sampleRateIdx = ui->sampleRate->findText(str);
+	int sampleRateIdx = audioUi->sampleRate->findText(str);
 	if (sampleRateIdx != -1) {
-		ui->sampleRate->setCurrentIndex(sampleRateIdx);
+		audioUi->sampleRate->setCurrentIndex(sampleRateIdx);
 	}
 
 	if (strcmp(speakers, "Mono") == 0) {
-		ui->channelSetup->setCurrentIndex(0);
+		audioUi->channelSetup->setCurrentIndex(0);
 	} else if (strcmp(speakers, "2.1") == 0) {
-		ui->channelSetup->setCurrentIndex(2);
+		audioUi->channelSetup->setCurrentIndex(2);
 	} else if (strcmp(speakers, "4.0") == 0) {
-		ui->channelSetup->setCurrentIndex(3);
+		audioUi->channelSetup->setCurrentIndex(3);
 	} else if (strcmp(speakers, "4.1") == 0) {
-		ui->channelSetup->setCurrentIndex(4);
+		audioUi->channelSetup->setCurrentIndex(4);
 	} else if (strcmp(speakers, "5.1") == 0) {
-		ui->channelSetup->setCurrentIndex(5);
+		audioUi->channelSetup->setCurrentIndex(5);
 	} else if (strcmp(speakers, "7.1") == 0) {
-		ui->channelSetup->setCurrentIndex(6);
+		audioUi->channelSetup->setCurrentIndex(6);
 	} else {
-		ui->channelSetup->setCurrentIndex(1);
+		audioUi->channelSetup->setCurrentIndex(1);
 	}
 
 	if (meterDecayRate == VOLUME_METER_DECAY_MEDIUM) {
-		ui->meterDecayRate->setCurrentIndex(1);
+		audioUi->meterDecayRate->setCurrentIndex(1);
 	} else if (meterDecayRate == VOLUME_METER_DECAY_SLOW) {
-		ui->meterDecayRate->setCurrentIndex(2);
+		audioUi->meterDecayRate->setCurrentIndex(2);
 	} else {
-		ui->meterDecayRate->setCurrentIndex(0);
+		audioUi->meterDecayRate->setCurrentIndex(0);
 	}
 
-	ui->peakMeterType->setCurrentIndex(peakMeterTypeIdx);
-	ui->lowLatencyBuffering->setChecked(enableLLAudioBuffering);
+	audioUi->peakMeterType->setCurrentIndex(peakMeterTypeIdx);
+	audioUi->lowLatencyBuffering->setChecked(enableLLAudioBuffering);
 
-	PopulateAudioBackendCombo(ui->audioBackend, main->Config(), App()->InputAudioSource());
+	PopulateAudioBackendCombo(audioUi->audioBackend, main->Config(), App()->InputAudioSource());
 
 	LoadAudioDevices();
 	LoadAudioSources();
@@ -3399,7 +3428,7 @@ bool OBSBasicSettings::CurrentIsSimpleOutputMode() const
 QString OBSBasicSettings::CurrentSpeakerLayout() const
 {
 	if (tabInitState.IsInitialized(SettingsTabPolicy::Tab::Audio)) {
-		return ui->channelSetup->currentText();
+		return audioUi->channelSetup->currentText();
 	}
 	const char *speakers = config_get_string(main->Config(), "Audio", "ChannelSetup");
 	return speakers ? QT_UTF8(speakers) : QString();
@@ -3432,15 +3461,17 @@ void OBSBasicSettings::InitOutputPage()
 
 void OBSBasicSettings::InitAudioPage()
 {
+	BuildAudioPage();
+
 	if (obs_audio_monitoring_available()) {
 		FillAudioMonitoringDevices();
 	}
 
 	LoadAudioSettings();
 	loading = true;
-	channelIndex = ui->channelSetup->currentIndex();
-	sampleRateIndex = ui->sampleRate->currentIndex();
-	llBufferingEnabled = ui->lowLatencyBuffering->isChecked();
+	channelIndex = audioUi->channelSetup->currentIndex();
+	sampleRateIndex = audioUi->sampleRate->currentIndex();
+	llBufferingEnabled = audioUi->lowLatencyBuffering->isChecked();
 	UpdateAudioWarnings();
 }
 
@@ -4216,8 +4247,8 @@ void ResetGlobalAudioDevice(OBSBasic *main, const AudioBackendInfo::ResolvedBack
 void OBSBasicSettings::SaveAudioAdvancedSettings()
 {
 #ifdef OBS_SETTINGS_WINDOWS
-	if (WidgetChanged(ui->disableAudioDucking)) {
-		bool disable = ui->disableAudioDucking->isChecked();
+	if (WidgetChanged(audioUi->disableAudioDucking)) {
+		bool disable = audioUi->disableAudioDucking->isChecked();
 		config_set_bool(App()->GetAppConfig(), "Audio", "DisableAudioDucking", disable);
 		DisableAudioDucking(disable);
 	}
@@ -4225,51 +4256,51 @@ void OBSBasicSettings::SaveAudioAdvancedSettings()
 
 	if (obs_audio_monitoring_available()) {
 		QString lastMonitoringDevice = config_get_string(main->Config(), "Audio", "MonitoringDeviceId");
-		SaveCombo(ui->monitoringDevice, "Audio", "MonitoringDeviceName");
-		SaveComboData(ui->monitoringDevice, "Audio", "MonitoringDeviceId");
+		SaveCombo(audioUi->monitoringDevice, "Audio", "MonitoringDeviceName");
+		SaveComboData(audioUi->monitoringDevice, "Audio", "MonitoringDeviceId");
 
-		QString newDevice = ui->monitoringDevice->currentData().toString();
+		QString newDevice = audioUi->monitoringDevice->currentData().toString();
 
 		if (lastMonitoringDevice != newDevice) {
-			obs_set_audio_monitoring_device(QT_TO_UTF8(ui->monitoringDevice->currentText()),
+			obs_set_audio_monitoring_device(QT_TO_UTF8(audioUi->monitoringDevice->currentText()),
 							QT_TO_UTF8(newDevice));
 
 			blog(LOG_INFO, "Audio monitoring device:\n\tname: %s\n\tid: %s",
-			     QT_TO_UTF8(ui->monitoringDevice->currentText()), QT_TO_UTF8(newDevice));
+			     QT_TO_UTF8(audioUi->monitoringDevice->currentText()), QT_TO_UTF8(newDevice));
 		}
 	}
 }
 
 void OBSBasicSettings::SaveAudioSettings()
 {
-	QString sampleRateStr = ui->sampleRate->currentText();
-	const char *channelSetup = ChannelSetupFromIndex(ui->channelSetup->currentIndex());
+	QString sampleRateStr = audioUi->sampleRate->currentText();
+	const char *channelSetup = ChannelSetupFromIndex(audioUi->channelSetup->currentIndex());
 	int sampleRate = (sampleRateStr == "48 kHz") ? 48000 : 44100;
 
-	if (WidgetChanged(ui->sampleRate)) {
+	if (WidgetChanged(audioUi->sampleRate)) {
 		config_set_uint(main->Config(), "Audio", "SampleRate", static_cast<uint64_t>(sampleRate));
 	}
 
-	if (WidgetChanged(ui->channelSetup)) {
+	if (WidgetChanged(audioUi->channelSetup)) {
 		config_set_string(main->Config(), "Audio", "ChannelSetup", channelSetup);
 	}
 
-	if (WidgetChanged(ui->meterDecayRate)) {
+	if (WidgetChanged(audioUi->meterDecayRate)) {
 		config_set_double(main->Config(), "Audio", "MeterDecayRate",
-				  MeterDecayRateFromIndex(ui->meterDecayRate->currentIndex()));
+				  MeterDecayRateFromIndex(audioUi->meterDecayRate->currentIndex()));
 
 		emit main->profileSettingChanged("Audio", "MeterDecayRate");
 	}
 
-	if (WidgetChanged(ui->peakMeterType)) {
-		uint32_t peakMeterTypeIdx = static_cast<uint32_t>(ui->peakMeterType->currentIndex());
+	if (WidgetChanged(audioUi->peakMeterType)) {
+		uint32_t peakMeterTypeIdx = static_cast<uint32_t>(audioUi->peakMeterType->currentIndex());
 		config_set_uint(main->Config(), "Audio", "PeakMeterType", peakMeterTypeIdx);
 
 		emit main->profileSettingChanged("Audio", "PeakMeterType");
 	}
 
-	if (WidgetChanged(ui->lowLatencyBuffering)) {
-		bool enableLLAudioBuffering = ui->lowLatencyBuffering->isChecked();
+	if (WidgetChanged(audioUi->lowLatencyBuffering)) {
+		bool enableLLAudioBuffering = audioUi->lowLatencyBuffering->isChecked();
 		config_set_bool(App()->GetUserConfig(), "Audio", "LowLatencyAudioBuffering", enableLLAudioBuffering);
 	}
 
@@ -4292,14 +4323,14 @@ void OBSBasicSettings::SaveAudioSettings()
 	}
 
 	const AudioBackendInfo::ResolvedBackend resolvedInput = PersistAndResolveAudioBackend(
-		ui->audioBackend, main->Config(), App()->InputAudioSource(), WidgetChanged(ui->audioBackend));
+		audioUi->audioBackend, main->Config(), App()->InputAudioSource(), WidgetChanged(audioUi->audioBackend));
 
-	ResetGlobalAudioDevice(main, resolvedInput, false, ui->desktopAudioDevice1, "Basic.DesktopDevice1", 1);
-	ResetGlobalAudioDevice(main, resolvedInput, false, ui->desktopAudioDevice2, "Basic.DesktopDevice2", 2);
-	ResetGlobalAudioDevice(main, resolvedInput, true, ui->auxAudioDevice1, "Basic.AuxDevice1", 3);
-	ResetGlobalAudioDevice(main, resolvedInput, true, ui->auxAudioDevice2, "Basic.AuxDevice2", 4);
-	ResetGlobalAudioDevice(main, resolvedInput, true, ui->auxAudioDevice3, "Basic.AuxDevice3", 5);
-	ResetGlobalAudioDevice(main, resolvedInput, true, ui->auxAudioDevice4, "Basic.AuxDevice4", 6);
+	ResetGlobalAudioDevice(main, resolvedInput, false, audioUi->desktopAudioDevice1, "Basic.DesktopDevice1", 1);
+	ResetGlobalAudioDevice(main, resolvedInput, false, audioUi->desktopAudioDevice2, "Basic.DesktopDevice2", 2);
+	ResetGlobalAudioDevice(main, resolvedInput, true, audioUi->auxAudioDevice1, "Basic.AuxDevice1", 3);
+	ResetGlobalAudioDevice(main, resolvedInput, true, audioUi->auxAudioDevice2, "Basic.AuxDevice2", 4);
+	ResetGlobalAudioDevice(main, resolvedInput, true, audioUi->auxAudioDevice3, "Basic.AuxDevice3", 5);
+	ResetGlobalAudioDevice(main, resolvedInput, true, audioUi->auxAudioDevice4, "Basic.AuxDevice4", 6);
 
 	SaveAudioAdvancedSettings();
 
@@ -4427,9 +4458,9 @@ void OBSBasicSettings::SaveSettings()
 	}
 
 	bool langChanged = tabInitState.ShouldCheckLangRestart() && (ui->language->currentIndex() != prevLangIndex);
-	bool audioRestart =
-		tabInitState.ShouldCheckAudioRestart() &&
-		(ui->channelSetup->currentIndex() != channelIndex || ui->sampleRate->currentIndex() != sampleRateIndex);
+	bool audioRestart = tabInitState.ShouldCheckAudioRestart() &&
+			    (audioUi->channelSetup->currentIndex() != channelIndex ||
+			     audioUi->sampleRate->currentIndex() != sampleRateIndex);
 	bool browserHWAccelChanged = tabInitState.ShouldCheckBrowserHWAccelRestart() &&
 				     (ui->browserHWAccel && ui->browserHWAccel->isChecked() != prevBrowserAccel);
 
@@ -4951,19 +4982,19 @@ void OBSBasicSettings::AudioChanged()
 
 void OBSBasicSettings::AudioChangedRestart()
 {
-	ui->audioMsg->setVisible(false);
+	audioUi->audioMsg->setVisible(false);
 
 	if (!loading) {
-		int currentChannelIndex = ui->channelSetup->currentIndex();
-		int currentSampleRateIndex = ui->sampleRate->currentIndex();
-		bool currentLLAudioBufVal = ui->lowLatencyBuffering->isChecked();
+		int currentChannelIndex = audioUi->channelSetup->currentIndex();
+		int currentSampleRateIndex = audioUi->sampleRate->currentIndex();
+		bool currentLLAudioBufVal = audioUi->lowLatencyBuffering->isChecked();
 
 		if (currentChannelIndex != channelIndex || currentSampleRateIndex != sampleRateIndex ||
 		    currentLLAudioBufVal != llBufferingEnabled) {
-			ui->audioMsg->setText(QTStr("Basic.Settings.ProgramRestart"));
-			ui->audioMsg->setVisible(true);
+			audioUi->audioMsg->setText(QTStr("Basic.Settings.ProgramRestart"));
+			audioUi->audioMsg->setVisible(true);
 		} else {
-			ui->audioMsg->setText("");
+			audioUi->audioMsg->setText("");
 		}
 
 		audioChanged = true;
@@ -4992,7 +5023,7 @@ void OBSBasicSettings::SpeakerLayoutChanged(int idx)
 		EnsurePageInitialized(Pages::OUTPUT);
 	}
 
-	QByteArray speakerLayout = ui->channelSetup->itemText(idx).toUtf8();
+	QByteArray speakerLayout = audioUi->channelSetup->itemText(idx).toUtf8();
 	bool surround = IsSurround(speakerLayout.constData());
 	bool isOpus = outputUi->simpleOutStrAEncoder->currentData().toString() == "opus";
 
@@ -5687,7 +5718,7 @@ void OBSBasicSettings::FillSimpleRecordingValues()
 
 void OBSBasicSettings::FillAudioMonitoringDevices()
 {
-	QComboBox *cb = ui->monitoringDevice;
+	QComboBox *cb = audioUi->monitoringDevice;
 
 	auto enum_devices = [](void *param, const char *name, const char *id) {
 		QComboBox *cb = (QComboBox *)param;
@@ -6283,10 +6314,10 @@ void OBSBasicSettings::SurroundWarning(int idx)
 		return;
 	}
 
-	QString speakerLayoutQstr = ui->channelSetup->itemText(idx);
+	QString speakerLayoutQstr = audioUi->channelSetup->itemText(idx);
 	bool surround = IsSurround(QT_TO_UTF8(speakerLayoutQstr));
 
-	QString lastQstr = ui->channelSetup->itemText(lastChannelSetupIdx);
+	QString lastQstr = audioUi->channelSetup->itemText(lastChannelSetupIdx);
 	bool wasSurround = IsSurround(QT_TO_UTF8(lastQstr));
 
 	if (surround && !wasSurround) {
@@ -6299,8 +6330,8 @@ void OBSBasicSettings::SurroundWarning(int idx)
 		button = OBSMessageBox::question(this, QTStr(MULTI_CHANNEL_WARNING ".Title"), warningString);
 
 		if (button == QMessageBox::No) {
-			QMetaObject::invokeMethod(ui->channelSetup, &QComboBox::setCurrentIndex, Qt::QueuedConnection,
-						  lastChannelSetupIdx);
+			QMetaObject::invokeMethod(audioUi->channelSetup, &QComboBox::setCurrentIndex,
+						  Qt::QueuedConnection, lastChannelSetupIdx);
 			return;
 		}
 	}
@@ -6312,9 +6343,9 @@ void OBSBasicSettings::SurroundWarning(int idx)
 
 void OBSBasicSettings::UpdateAudioWarnings()
 {
-	QString speakerLayoutQstr = ui->channelSetup->currentText();
+	QString speakerLayoutQstr = audioUi->channelSetup->currentText();
 	bool surround = IsSurround(QT_TO_UTF8(speakerLayoutQstr));
-	bool lowBufferingActive = ui->lowLatencyBuffering->isChecked();
+	bool lowBufferingActive = audioUi->lowLatencyBuffering->isChecked();
 
 	QString text;
 
@@ -6330,8 +6361,8 @@ void OBSBasicSettings::UpdateAudioWarnings()
 		text += QTStr(LL_BUFFERING_WARNING ".Enabled") + QStringLiteral("\n\n") + QTStr(LL_BUFFERING_WARNING);
 	}
 
-	ui->audioMsg_2->setText(text);
-	ui->audioMsg_2->setVisible(!text.isEmpty());
+	audioUi->audioMsg_2->setText(text);
+	audioUi->audioMsg_2->setVisible(!text.isEmpty());
 }
 
 void OBSBasicSettings::LowLatencyBufferingChanged(bool checked)
@@ -6343,8 +6374,8 @@ void OBSBasicSettings::LowLatencyBufferingChanged(bool checked)
 		auto button = OBSMessageBox::question(this, QTStr(LL_BUFFERING_WARNING ".Title"), warningStr);
 
 		if (button == QMessageBox::No) {
-			QMetaObject::invokeMethod(ui->lowLatencyBuffering, &QCheckBox::setChecked, Qt::QueuedConnection,
-						  false);
+			QMetaObject::invokeMethod(audioUi->lowLatencyBuffering, &QCheckBox::setChecked,
+						  Qt::QueuedConnection, false);
 			return;
 		}
 	}
