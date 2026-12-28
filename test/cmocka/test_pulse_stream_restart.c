@@ -65,7 +65,12 @@ struct test_source {
 	void *data;
 	volatile bool destroyed;
 	volatile uint64_t frames;
+	struct test_source *next_dead;
 };
+
+/* Destroyed sources, freed once the UI thread and the pulse mainloop are
+ * gone: queued tasks may hold weak refs to them until then. */
+static struct test_source *dead_sources;
 
 /* ------------------------------------------------------------------------ */
 /* libobs stubs                                                             */
@@ -171,15 +176,19 @@ static void unref_stream(void *userdata)
 }
 
 /* On the pulse mainloop: end the stream once it is ready, unless OBS
- * already did. */
+ * already did. A deferred call owns its userdata once it runs, so this
+ * drops the reference, or hands it to the next try. */
 static void end_stream(void *userdata)
 {
 	pa_stream *s = userdata;
 	pa_stream_state_t state = pa_stream_get_state(s);
-	if (state == PA_STREAM_CREATING)
-		pulse_call_later(end_stream, pa_stream_ref(s), unref_stream, 2000);
-	else if (state == PA_STREAM_READY)
+	if (state == PA_STREAM_CREATING) {
+		pulse_call_later(end_stream, s, unref_stream, 2000);
+		return;
+	}
+	if (state == PA_STREAM_READY)
 		pa_stream_disconnect(s);
+	pa_stream_unref(s);
 }
 
 /* Called with the mainloop locked. */
@@ -596,7 +605,7 @@ static struct test_source *create_capture(const char *name, const char *device)
 	return source;
 }
 
-/* Sources are leaked on purpose: queued tasks may still hold weak refs. */
+/* Freed in teardown: queued tasks may still hold weak refs. */
 static void destroy_capture(struct test_source *source)
 {
 	drain_ui_tasks();
@@ -607,6 +616,8 @@ static void destroy_capture(struct test_source *source)
 		if (live_sources[i] == source)
 			live_sources[i] = NULL;
 	}
+	source->next_dead = dead_sources;
+	dead_sources = source;
 }
 
 static uint64_t frames(struct test_source *source)
@@ -1222,6 +1233,11 @@ static int teardown(void **state)
 	if (refs != 0) {
 		fprintf(stderr, "%ld weak source references leaked\n", refs);
 		return -1;
+	}
+	while (dead_sources) {
+		struct test_source *next = dead_sources->next_dead;
+		free(dead_sources);
+		dead_sources = next;
 	}
 	return 0;
 }
