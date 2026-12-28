@@ -302,6 +302,168 @@ static void a_save_filter_renames_and_creates(void **state)
 	clear(&s);
 }
 
+/* obs_enum_sources() calls back with the list unlocked (#8020): while the
+ * callback of the first source runs, another thread does `work`. */
+struct meanwhile {
+	obs_source_t *sources[SOURCES + 1];
+	obs_source_t *seen[SOURCES + 2];
+	size_t visits;
+	size_t stop_after;
+	bool release;
+	bool rename;
+	void (*work)(struct meanwhile *m);
+	pthread_t thread;
+	os_event_t *done;
+	bool finished;
+	char uuid[UUID_STR_LENGTH + 1];
+	bool uuid_kept;
+	bool uuid_new;
+};
+
+static void *run_work(void *param)
+{
+	struct meanwhile *m = param;
+	m->work(m);
+	os_event_signal(m->done);
+	return NULL;
+}
+
+static bool visit_meanwhile(void *param, obs_source_t *source)
+{
+	struct meanwhile *m = param;
+
+	if (m->visits < SOURCES + 2)
+		m->seen[m->visits] = source;
+	m->visits++;
+
+	if (m->work && m->visits == 1) {
+		const char *uuid = obs_source_get_uuid(source);
+		snprintf(m->uuid, sizeof(m->uuid), "%s", uuid);
+		if (pthread_create(&m->thread, NULL, run_work, m) == 0) {
+			/* The bound only turns a deadlock into a failure. */
+			m->finished = os_event_timedwait(m->done, 5000) == 0;
+			m->uuid_kept = m->finished && strcmp(uuid, m->uuid) == 0;
+		}
+	}
+	if (m->release) {
+		/* The walk has the last reference now. */
+		m->sources[m->visits - 1] = NULL;
+		obs_source_release(source);
+	}
+	if (m->rename && m->visits == 2) {
+		obs_source_set_name(m->sources[0], "renamed before");
+		obs_source_set_name(m->sources[1], "renamed");
+		obs_source_set_name(m->sources[2], "renamed after");
+	}
+	return m->visits != m->stop_after;
+}
+
+/* Cleans up before the caller checks, so that a failure stays in its case. */
+static void walk_meanwhile(struct meanwhile *m)
+{
+	struct script s = {0};
+
+	populate(&s);
+	memcpy(m->sources, s.sources, sizeof(m->sources));
+	assert_int_equal(os_event_init(&m->done, OS_EVENT_TYPE_MANUAL), 0);
+	obs_enum_sources(visit_meanwhile, m);
+	if (m->work) {
+		pthread_join(m->thread, NULL);
+		m->uuid_new = strcmp(obs_source_get_uuid(m->sources[0]), m->uuid) != 0;
+	}
+	os_event_destroy(m->done);
+
+	for (size_t i = 0; i <= SOURCES; i++)
+		obs_source_release(m->sources[i]);
+	obs_wait_for_destroy_queue();
+	/* The walk gave every reference back. */
+	obs_enum_all_sources(never, NULL);
+	assert_true(!m->work || m->finished);
+}
+
+static void find_and_add(struct meanwhile *m)
+{
+	obs_source_t *found = obs_get_source_by_name("source 3");
+	if (found == m->sources[3])
+		m->sources[SOURCES] = obs_source_create(SOURCE_ID, "new", NULL, NULL);
+	obs_source_release(found);
+}
+
+static void another_thread_adds_a_source_during_a_callback(void **state)
+{
+	(void)state;
+	struct meanwhile m = {.work = find_and_add};
+
+	walk_meanwhile(&m);
+	assert_non_null(m.sources[SOURCES]);
+	assert_int_equal(m.visits, SOURCES + 1);
+	assert_memory_equal(m.seen, m.sources, sizeof(m.sources));
+}
+
+static void remove_the_third(struct meanwhile *m)
+{
+	obs_source_release(m->sources[2]);
+	m->sources[2] = NULL;
+}
+
+static void another_thread_removes_a_source_before_its_turn(void **state)
+{
+	(void)state;
+	struct meanwhile m = {.work = remove_the_third};
+
+	walk_meanwhile(&m);
+	assert_int_equal(m.visits, SOURCES - 1);
+	assert_ptr_equal(m.seen[0], m.sources[0]);
+	assert_ptr_equal(m.seen[1], m.sources[1]);
+	assert_ptr_equal(m.seen[2], m.sources[3]);
+}
+
+static void reset_uuids(struct meanwhile *m)
+{
+	(void)m;
+	obs_reset_source_uuids();
+}
+
+static void a_uuid_stays_readable_during_a_reset(void **state)
+{
+	(void)state;
+	struct meanwhile m = {.work = reset_uuids};
+
+	walk_meanwhile(&m);
+	assert_true(m.uuid_kept);
+	assert_true(m.uuid_new);
+	assert_int_equal(m.visits, SOURCES);
+	assert_memory_equal(m.seen, m.sources, SOURCES * sizeof(m.seen[0]));
+}
+
+static void a_false_answer_ends_the_walk(void **state)
+{
+	(void)state;
+	struct meanwhile m = {.stop_after = 2};
+
+	walk_meanwhile(&m);
+	assert_int_equal(m.visits, 2);
+}
+
+static void a_callback_renames_sources(void **state)
+{
+	(void)state;
+	struct meanwhile m = {.rename = true};
+
+	walk_meanwhile(&m);
+	assert_int_equal(m.visits, SOURCES);
+	assert_memory_equal(m.seen, m.sources, SOURCES * sizeof(m.seen[0]));
+}
+
+static void a_callback_gives_up_the_source_it_gets(void **state)
+{
+	(void)state;
+	struct meanwhile m = {.release = true};
+
+	walk_meanwhile(&m);
+	assert_int_equal(m.visits, SOURCES);
+}
+
 static int setup(void **state)
 {
 	(void)state;
@@ -326,6 +488,12 @@ int main(void)
 		cmocka_unit_test(a_callback_destroys_the_source_it_gets),
 		cmocka_unit_test(a_callback_creates_a_source),
 		cmocka_unit_test(a_save_filter_renames_and_creates),
+		cmocka_unit_test(another_thread_adds_a_source_during_a_callback),
+		cmocka_unit_test(another_thread_removes_a_source_before_its_turn),
+		cmocka_unit_test(a_uuid_stays_readable_during_a_reset),
+		cmocka_unit_test(a_false_answer_ends_the_walk),
+		cmocka_unit_test(a_callback_renames_sources),
+		cmocka_unit_test(a_callback_gives_up_the_source_it_gets),
 	};
 
 	return cmocka_run_group_tests(tests, setup, teardown);
