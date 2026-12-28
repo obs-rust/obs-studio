@@ -6,7 +6,7 @@
 )]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 const TU_STATE_HEADER: &str = "v1";
 
@@ -130,14 +130,48 @@ pub fn hash_tree_files(roots: &[PathBuf], extensions: &[&str]) -> String {
     hasher.finish_hex()
 }
 
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut stack: Vec<Component<'_>> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(stack.last(), Some(Component::Normal(_))) {
+                    stack.pop();
+                } else if matches!(stack.last(), None | Some(Component::ParentDir)) {
+                    stack.push(Component::ParentDir);
+                }
+            }
+            other => stack.push(other),
+        }
+    }
+    stack.into_iter().collect()
+}
+
+pub fn normalize_repo_relative_path(repo_root: &Path, path: &Path) -> String {
+    let norm_root = normalize_lexical(repo_root);
+    let norm_path = normalize_lexical(path);
+    let rel = norm_path.strip_prefix(&norm_root).unwrap_or_else(|_| {
+        panic!(
+            "oracle input {} is outside repo root {}",
+            norm_path.display(),
+            norm_root.display()
+        )
+    });
+    rel.components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 pub fn compute_oracle_input_hash(
-    _repo_root: &Path,
+    repo_root: &Path,
     explicit_files: &[PathBuf],
     roots: &[PathBuf],
     flags: &[&str],
 ) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut mix = |bytes: &[u8]| {
+    let mut mix_raw = |bytes: &[u8]| {
         let (chunks, remainder) = bytes.as_chunks::<8>();
         for chunk in chunks {
             let word = u64::from_le_bytes(*chunk);
@@ -149,24 +183,31 @@ pub fn compute_oracle_input_hash(
             h = h.wrapping_mul(0x100_0000_01b3);
         }
     };
-    let hash_file = |path: &Path, mix: &mut dyn FnMut(&[u8])| {
-        mix(path.to_string_lossy().as_bytes());
-        mix(&std::fs::read(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display())));
+    let mut mix = |bytes: &[u8]| {
+        mix_raw(&(bytes.len() as u64).to_le_bytes());
+        mix_raw(bytes);
     };
-    for path in explicit_files {
-        hash_file(path, &mut mix);
-    }
-    let mut hash_inputs: Vec<PathBuf> = Vec::new();
+
+    let mut raw_paths: Vec<PathBuf> = explicit_files.to_vec();
     for root in roots {
         if root.is_file() {
-            hash_inputs.push(root.clone());
+            raw_paths.push(root.clone());
         } else {
-            collect_by_ext(root, &["c", "h", "m"], &mut hash_inputs);
+            collect_by_ext(root, &["c", "h", "m"], &mut raw_paths);
         }
     }
-    hash_inputs.sort();
-    for path in &hash_inputs {
-        hash_file(path, &mut mix);
+
+    let mut normalized: Vec<(String, PathBuf)> = raw_paths
+        .into_iter()
+        .map(|path| (normalize_repo_relative_path(repo_root, &path), path))
+        .collect();
+    normalized.sort_by(|a, b| a.0.cmp(&b.0));
+    normalized.dedup_by(|a, b| a.0 == b.0);
+
+    for (rel_posix, path) in &normalized {
+        mix(rel_posix.as_bytes());
+        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        mix(&bytes);
     }
     for flag in flags {
         mix(flag.as_bytes());

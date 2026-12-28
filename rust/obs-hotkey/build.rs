@@ -2,12 +2,20 @@
 //! expands with `OBS_HOTKEY(x)` (and `OBS_MOUSE_BUTTON(x)`), so the Rust names cannot drift from it.
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+fn write_if_changed(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    if std::fs::read(path).ok().as_deref() == Some(content) {
+        return Ok(());
+    }
+    std::fs::write(path, content)
+}
 
 fn main() {
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let header = manifest.join("../../libobs/obs-hotkeys.h");
-    println!("cargo:rerun-if-changed={}", header.display());
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../../libobs/obs-hotkeys.h");
     let text = std::fs::read_to_string(&header).expect("read obs-hotkeys.h");
     let mut out = String::from(
         "/// `obs-hotkeys.h` in enum order.\npub(crate) static KEY_NAMES: &[&std::ffi::CStr] = &[\n",
@@ -49,5 +57,5 @@ fn main() {
     .unwrap();
     out.push_str(&consts);
     let dest = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("keys.rs");
-    std::fs::write(dest, out).expect("write keys.rs");
+    write_if_changed(&dest, out.as_bytes()).expect("write keys.rs");
 }

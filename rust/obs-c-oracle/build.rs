@@ -14,68 +14,22 @@ use std::time::UNIX_EPOCH;
 /// bundles, so without this an oracle-affecting change can be served a stale
 /// cached rlib (zackees/zccache#1945). `env!()` in src/lib.rs turns the value
 /// into a rustc `env-dep`, which zccache does fold into the artifact key.
-/// No new dependency: a simple stable hash is enough for change detection.
-fn oracle_input_hash(roots: &[PathBuf], flags: &[&str]) -> u64 {
-    let mut h: u64 = 0xcbf29ce484222325;
-    let mut mix = |bytes: &[u8]| {
-        let (chunks, remainder) = bytes.as_chunks::<8>();
-        for chunk in chunks {
-            let word = u64::from_le_bytes(*chunk);
-            h ^= word;
-            h = h.wrapping_mul(0x100000001b3);
-        }
-        for &b in remainder {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x100000001b3);
-        }
-    };
-    let hash_file = |path: &Path, mix: &mut dyn FnMut(&[u8])| {
-        mix(path.to_string_lossy().as_bytes());
-        mix(&std::fs::read(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display())));
-    };
-    hash_file(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("build.rs")
-            .as_path(),
-        &mut mix,
+/// Paths are normalized to repo-relative POSIX paths so checkouts at different
+/// absolute directories produce the same digest and share zccache entries (#8223).
+fn oracle_input_hash(repo_root: &Path, manifest: &Path, roots: &[PathBuf], flags: &[&str]) -> u64 {
+    let mut explicit_files = vec![
+        manifest.join("build.rs"),
+        manifest.join("legacy/obs-video-render-size.inc"),
+        manifest.join("oracle_fragments.rs"),
+        manifest.join("oracle_incremental.rs"),
+    ];
+    explicit_files.extend(oracle_fragments::paths(&manifest.join("oracle.d")));
+    explicit_files.extend(
+        oracle_fragments::load(&manifest.join("oracle.d"))
+            .into_iter()
+            .map(|entry| repo_root.join(entry.source)),
     );
-    hash_file(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("legacy/obs-video-render-size.inc"),
-        &mut mix,
-    );
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    hash_file(&manifest.join("oracle_fragments.rs"), &mut mix);
-    hash_file(&manifest.join("oracle_incremental.rs"), &mut mix);
-    for fragment in oracle_fragments::paths(&manifest.join("oracle.d")) {
-        hash_file(&fragment, &mut mix);
-    }
-    for entry in oracle_fragments::load(&manifest.join("oracle.d")) {
-        hash_file(
-            &manifest
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .join(entry.source),
-            &mut mix,
-        );
-    }
-    let mut hash_inputs: Vec<PathBuf> = Vec::new();
-    for root in roots {
-        if root.is_file() {
-            hash_inputs.push(root.clone());
-        } else {
-            collect_c_sources(root, &mut hash_inputs);
-        }
-    }
-    hash_inputs.sort();
-    for path in &hash_inputs {
-        hash_file(path, &mut mix);
-    }
-    for flag in flags {
-        mix(flag.as_bytes());
-    }
-    h
+    oracle_incremental::compute_oracle_input_hash(repo_root, &explicit_files, roots, flags)
 }
 
 fn collect_c_sources(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -441,7 +395,7 @@ fn write_port_comparison_units(out_dir: &Path, manifest: &Path) {
     )
     .expect("write port_comparison_units.rs");
 
-    println!("cargo:rerun-if-changed={}", dir.display());
+    println!("cargo:rerun-if-changed=benches/port_comparison");
 }
 
 #[expect(clippy::cognitive_complexity, reason = "one block per ported module")]
@@ -450,7 +404,12 @@ fn main() {
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let out_dir =
         PathBuf::from(std::env::var_os("OUT_DIR").expect("build script runs with OUT_DIR"));
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=oracle_fragments.rs");
+    println!("cargo:rerun-if-changed=oracle_incremental.rs");
     println!("cargo:rerun-if-env-changed=OBS_ORACLE_NO_INCREMENTAL");
+    println!("cargo:rerun-if-env-changed=SDKROOT");
+    println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     let incremental_enabled = std::env::var_os("OBS_ORACLE_NO_INCREMENTAL")
         .is_none_or(|value| value.is_empty() || value == "0");
     let is_msvc_env = std::env::var("CARGO_CFG_TARGET_ENV").ok().as_deref() == Some("msvc");
@@ -695,10 +654,10 @@ fn main() {
     // The parts of libobs-opengl that need no GL headers (#7697), for
     // oracle/opengl_module.c.
     let opengl_dir = libobs.with_file_name("libobs-opengl");
-    for (name, src, starts) in [
+    for (name, file, starts) in [
         (
             "opengl-identity.inc",
-            opengl_dir.join("gl-subsystem.c.h"),
+            "gl-subsystem.c.h",
             &[
                 "const char *device_get_name(void)",
                 "int device_get_type(void)",
@@ -707,11 +666,12 @@ fn main() {
         ),
         (
             "opengl-init-winsys.inc",
-            opengl_dir.join("gl-nix.c.h"),
+            "gl-nix.c.h",
             &["static void init_winsys(void)"][..],
         ),
     ] {
-        println!("cargo:rerun-if-changed={}", src.display());
+        let src = opengl_dir.join(file);
+        println!("cargo:rerun-if-changed=../../libobs-opengl/{file}");
         let text: String = starts
             .iter()
             .map(|start| extract_c(&src, start, "}"))
@@ -800,7 +760,7 @@ fn main() {
         stage.as_bytes(),
     )
     .expect("write staging extract");
-    println!("cargo:rerun-if-changed={}", opengl_dir.display());
+    println!("cargo:rerun-if-changed=../../libobs-opengl");
     // The precompiled header finds its own headers by name.
     oracle.include(&opengl_dir);
     // glad.h declares functions with empty parameter lists.
@@ -855,7 +815,7 @@ fn main() {
     )
     .expect("write image orientation extract");
     let render_test = libobs.join("../test/cmocka/test_video_render_passes.c");
-    println!("cargo:rerun-if-changed={}", render_test.display());
+    println!("cargo:rerun-if-changed=../../test/cmocka/test_video_render_passes.c");
     let render_mock = std::fs::read_to_string(&render_test).expect("read render characterization");
     let render_mock = render_mock
         .split("#include \"video-render-passes-under-test.h\"")
@@ -931,8 +891,8 @@ fn main() {
         let src = libobs
             .parent()
             .expect("libobs has a repo root")
-            .join(entry.source);
-        println!("cargo:rerun-if-changed={}", src.display());
+            .join(&entry.source);
+        println!("cargo:rerun-if-changed=../../{}", entry.source.display());
         let text = if entry.pch == "auto" {
             extract_after_libobs_pch(&src)
         } else {
@@ -1067,6 +1027,8 @@ fn main() {
     let keysyms_source = manifest.join("../obs-hotkey/src/nix_wayland_keys/keysyms.rs");
     // The decoder oracle includes its headers (oracle/media_decode_env.h).
     let media_playback = libobs.with_file_name("shared").join("media-playback");
+    let w32_pthreads = libobs.with_file_name("deps").join("w32-pthreads");
+    let libcaption = libobs.with_file_name("deps").join("libcaption");
     let roots = [
         manifest.join("oracle"),
         manifest.join("link-support"),
@@ -1075,7 +1037,8 @@ fn main() {
         libobs.clone(),
         libobs.with_file_name("shared").join("happy-eyeballs"),
         media_playback.clone(),
-        libobs.with_file_name("deps").join("w32-pthreads"),
+        w32_pthreads.clone(),
+        libcaption.clone(),
         nvenc_dir.clone(),
         opengl_dir.clone(),
         glad.clone(),
@@ -1124,7 +1087,8 @@ fn main() {
     }
     let mut hash_flags: Vec<&str> = flags.clone();
     hash_flags.extend(owned_flags.iter().map(String::as_str));
-    let oracle_hash = oracle_input_hash(&roots, &hash_flags);
+    let repo_root = libobs.parent().expect("libobs has a repo root");
+    let oracle_hash = oracle_input_hash(repo_root, &manifest, &roots, &hash_flags);
     println!("cargo:rustc-env=OBS_ORACLE_INPUT_HASH={oracle_hash:016x}");
     // platform-nix.c calls uuid_generate. macOS has it in libSystem.
     // Linux needs libuuid, which the OBS build already links.
@@ -1214,7 +1178,7 @@ fn main() {
         // Carry its directive/weak definition into every consumer; a real
         // Rust definition still takes precedence over the fallback.
         let source = manifest.join("link-support/video-info-query-fallback.c");
-        println!("cargo:rerun-if-changed={}", source.display());
+        println!("cargo:rerun-if-changed=link-support/video-info-query-fallback.c");
         let mut fallback = cc::Build::new();
         fallback.file(&source).cargo_metadata(false);
         let fallback_key = format!(
@@ -1332,16 +1296,23 @@ fn main() {
         }
     }
 
-    println!("cargo:rerun-if-changed={}", scale_effect_caller.display());
+    println!("cargo:rerun-if-changed=../../test/cmocka/video-scale-effects-caller.c");
     println!("cargo:rerun-if-changed=oracle");
     println!("cargo:rerun-if-changed=oracle.d");
     println!("cargo:rerun-if-changed=vendor");
     // Cargo scans a watched directory recursively, so any libobs source or
     // header an oracle includes reruns this script.
-    println!("cargo:rerun-if-changed={}", libobs.display());
-    println!("cargo:rerun-if-changed={}", media_playback.display());
-    println!("cargo:rerun-if-changed={}", cuda_load.display());
-    println!("cargo:rerun-if-changed={}", nvenc_load.display());
+    println!("cargo:rerun-if-changed=../../libobs");
+    println!("cargo:rerun-if-changed=../../shared/happy-eyeballs");
+    println!("cargo:rerun-if-changed=../../shared/media-playback");
+    println!("cargo:rerun-if-changed=../../deps/glad/src");
+    println!("cargo:rerun-if-changed=../../deps/glad/include");
+    println!("cargo:rerun-if-changed=../../deps/libcaption");
+    if w32_pthreads.exists() {
+        println!("cargo:rerun-if-changed=../../deps/w32-pthreads");
+    }
+    println!("cargo:rerun-if-changed=../../plugins/obs-nvenc/cuda-load.c.h");
+    println!("cargo:rerun-if-changed=../../plugins/obs-nvenc/nvenc-load.c.h");
 }
 
 /// Writes `<dir>/xkbcommon/xkbcommon-keysyms.h`, a stand-in for xkbcommon's
@@ -1349,7 +1320,7 @@ fn main() {
 /// (`pub const XKB_KEY_<name>: u32 = <value>;` lines).
 fn write_xkb_keysyms_standin(dir: &Path, manifest: &Path) {
     let source = manifest.join("../obs-hotkey/src/nix_wayland_keys/keysyms.rs");
-    println!("cargo:rerun-if-changed={}", source.display());
+    println!("cargo:rerun-if-changed=../obs-hotkey/src/nix_wayland_keys/keysyms.rs");
     let text = std::fs::read_to_string(&source).expect("read nix_wayland_keys/keysyms.rs");
     let mut header = String::from(
         "/* Generated by rust/obs-c-oracle/build.rs: a stand-in for\n * <xkbcommon/xkbcommon-keysyms.h>. */\n#pragma once\n#define OBS_ORACLE_XKB_KEYSYMS_STANDIN 1\n",
