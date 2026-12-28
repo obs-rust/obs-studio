@@ -20,8 +20,22 @@
 
 use core::ffi::{c_int, c_void};
 use core::ptr::{self, NonNull};
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use crate::async_texture_size::{self, Host};
+
+/// Stores a new async frame size. `obs_source_get_width()` and
+/// `obs_source_get_height()` load it on other threads
+/// (`source_base_size::async_size()`) while the graphics thread stores it
+/// here, so both sides are atomic at the field's address (#8140).
+///
+/// # Safety
+/// `field` is the `async_width` or `async_height` of a live source.
+unsafe fn store_size(field: *mut u32, value: u32) {
+    // SAFETY: the caller's contract; a uint32_t field has the size and
+    // alignment of an AtomicU32.
+    unsafe { AtomicU32::from_ptr(field).store(value, Ordering::SeqCst) }
+}
 
 unsafe extern "C" {
     fn obs_source_async_texture_size_frame_width(frame: *const c_void) -> u32;
@@ -34,8 +48,8 @@ unsafe extern "C" {
     fn obs_source_async_texture_size_format(source: *const c_void) -> c_int;
     fn obs_source_async_texture_size_full_range(source: *const c_void) -> bool;
     fn obs_source_async_texture_size_trc(source: *const c_void) -> u8;
-    fn obs_source_async_texture_size_set_width(source: *mut c_void, width: u32);
-    fn obs_source_async_texture_size_set_height(source: *mut c_void, height: u32);
+    fn obs_source_async_texture_size_width_field(source: *mut c_void) -> *mut u32;
+    fn obs_source_async_texture_size_height_field(source: *mut c_void) -> *mut u32;
     fn obs_source_async_texture_size_set_format(source: *mut c_void, format: c_int);
     fn obs_source_async_texture_size_set_full_range(source: *mut c_void, full_range: bool);
     fn obs_source_async_texture_size_set_trc(source: *mut c_void, trc: u8);
@@ -179,12 +193,12 @@ impl Host for Libobs {
         unsafe { obs_source_async_texture_size_trc(source.0) }
     }
     fn set_async_width(&self, source: Source, width: u32) {
-        // SAFETY: a live source.
-        unsafe { obs_source_async_texture_size_set_width(source.0, width) }
+        // SAFETY: a live source; its async_width field.
+        unsafe { store_size(obs_source_async_texture_size_width_field(source.0), width) }
     }
     fn set_async_height(&self, source: Source, height: u32) {
-        // SAFETY: a live source.
-        unsafe { obs_source_async_texture_size_set_height(source.0, height) }
+        // SAFETY: a live source; its async_height field.
+        unsafe { store_size(obs_source_async_texture_size_height_field(source.0), height) }
     }
     fn set_async_format(&self, source: Source, format: i32) {
         // SAFETY: a live source; the frame's own format.

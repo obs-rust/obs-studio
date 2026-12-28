@@ -2,7 +2,7 @@
 use crate::base_size::{self, Axis, Source};
 use crate::size_route::Node;
 use core::ffi::{c_char, c_int, c_long, c_void};
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr, AtomicU32, Ordering};
 
 type SizeCallback = Option<unsafe extern "C" fn(*mut c_void) -> u32>;
 #[repr(C)]
@@ -107,13 +107,18 @@ impl Source for Native {
     }
     fn async_size(self, axis: Axis) -> u32 {
         let f = self.fields();
-        // SAFETY: the selected dimension is readable under the C caller contract.
+        // SAFETY: the selected dimension is a live uint32_t field, which has
+        // the size and alignment of an AtomicU32. The graphics thread stores
+        // a new frame size while this thread reads it, atomically
+        // (`source_async_texture_size::store_size()`, #8140).
         unsafe {
-            *if axis == Axis::Width {
+            (*if axis == Axis::Width {
                 f.async_width
             } else {
                 f.async_height
             }
+            .cast::<AtomicU32>())
+            .load(Ordering::SeqCst)
         }
     }
 }
