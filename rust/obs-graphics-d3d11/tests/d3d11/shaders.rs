@@ -222,6 +222,7 @@ struct Exports {
     set_render_target: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void),
     set_viewport: unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_int),
     set_cull_mode: unsafe extern "C" fn(*mut c_void, c_int),
+    enable_blending: unsafe extern "C" fn(*mut c_void, bool),
     clear: unsafe extern "C" fn(*mut c_void, u32, *const Vec4, f32, u8),
     stage_texture: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void),
     stage_map: unsafe extern "C" fn(*mut c_void, *mut *mut u8, *mut u32) -> bool,
@@ -280,6 +281,7 @@ impl Exports {
             set_render_target: resolve(module, "device_set_render_target"),
             set_viewport: resolve(module, "device_set_viewport"),
             set_cull_mode: resolve(module, "device_set_cull_mode"),
+            enable_blending: resolve(module, "device_enable_blending"),
             clear: resolve(module, "device_clear"),
             stage_texture: resolve(module, "device_stage_texture"),
             stage_map: resolve(module, "gs_stagesurface_map"),
@@ -783,6 +785,9 @@ unsafe fn set_texture_and_read_back(exports: &Exports, device: *mut c_void) {
         };
         assert!(!vb.is_null() && !draw.target.is_null() && !draw.surface.is_null());
         (exports.set_cull_mode)(device, GS_NEITHER);
+        // The default blend (SRCALPHA, INVSRCALPHA) would turn the transparent
+        // black that an unloaded texture samples into the magenta clear color.
+        (exports.enable_blending)(device, false);
         (exports.set_viewport)(device, 0, 0, 4, 4);
         (exports.load_vertexshader)(device, vs);
         (exports.load_pixelshader)(device, ps);
