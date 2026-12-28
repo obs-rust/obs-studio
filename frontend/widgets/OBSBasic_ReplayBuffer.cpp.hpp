@@ -190,6 +190,12 @@ void OBSBasic::ReplayBufferSaved()
 	AutoRemux(QT_UTF8(path.c_str()));
 }
 
+/* Also when the replay buffer was stopped since: the user asked for this replay. */
+void OBSBasic::ReplayBufferSaveFailed()
+{
+	ShowStatusBarMessage(QTStr("Basic.StatusBar.ReplayBufferSaveFailed"));
+}
+
 void OBSBasic::ReplayBufferStop(int code)
 {
 	if (!outputHandler || !outputHandler->replayBuffer) {

@@ -92,6 +92,7 @@ struct BasicOutputHandler {
 	OBSSignal recordFileChanged;
 	OBSSignal replayBufferStopping;
 	OBSSignal replayBufferSaved;
+	OBSSignal replayBufferSaveFailed;
 
 	BasicOutputHandler(OBSBasic *main_);
 
@@ -198,6 +199,7 @@ void OBSStartReplayBuffer(void *data, calldata_t *params);
 void OBSStopReplayBuffer(void *data, calldata_t *params);
 void OBSReplayBufferStopping(void *data, calldata_t *params);
 void OBSReplayBufferSaved(void *data, calldata_t *params);
+void OBSReplayBufferSaveFailed(void *data, calldata_t *params);
 
 inline bool can_use_output(const char *prot, const char *output, const char *prot_test1,
 			   const char *prot_test2 = nullptr)

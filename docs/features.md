@@ -2686,6 +2686,9 @@ area.
 - A replay whose file could not be completed, for example because the disk was
   full, was reported as saved. *All*, pending merge. Issue
   [#7979](https://github.com/obs-rust/obs-studio/issues/7979).
+- When a replay could not be saved, the status bar says so. Before, only the log
+  did. The replay buffer keeps running. *All*, pending merge. Issue
+  [#8015](https://github.com/obs-rust/obs-studio/issues/8015).
 - Recordings that put the index at the start of the file, through the custom
   muxer settings `movflags=faststart` (MP4, MOV), `cues_to_front=1` (MKV) or
   `flvflags=add_keyframe_index` (FLV), no longer lose or damage the end of

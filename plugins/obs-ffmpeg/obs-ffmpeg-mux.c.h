@@ -1142,6 +1142,7 @@ static void *replay_buffer_create(obs_data_t *settings, obs_output_t *output)
 	signal_handler_t *sh = obs_output_get_signal_handler(output);
 	signal_handler_add(sh, "void saved()");
 	signal_handler_add(sh, "void saving(ptr output)");
+	signal_handler_add(sh, "void save_failed(string path)");
 
 	return stream;
 }
@@ -1347,6 +1348,22 @@ void replay_buffer_sort_packets(mux_packets_t *packets)
 	bfree(buf);
 }
 
+static void replay_buffer_release_mux_packets(struct ffmpeg_muxer *stream)
+{
+	for (size_t i = 0; i < stream->mux_packets.num; i++)
+		obs_encoder_packet_release(&stream->mux_packets.array[i]);
+	da_free(stream->mux_packets);
+}
+
+/* The frontend tells the user (#8015). The replay buffer keeps running. */
+static void replay_buffer_signal_save_failed(struct ffmpeg_muxer *stream, const char *path)
+{
+	calldata_t cd = {0};
+	calldata_set_string(&cd, "path", path);
+	signal_handler_signal(obs_output_get_signal_handler(stream->output), "save_failed", &cd);
+	calldata_free(&cd);
+}
+
 static void *replay_buffer_mux_thread(void *data)
 {
 	struct ffmpeg_muxer *stream = data;
@@ -1393,17 +1410,16 @@ error:
 	}
 	if (!error)
 		info("Wrote replay buffer to '%s'", stream->path.array);
-	if (error) {
-		for (size_t i = 0; i < stream->mux_packets.num; i++)
-			obs_encoder_packet_release(&stream->mux_packets.array[i]);
-	}
-	da_free(stream->mux_packets);
+	/* Packets that were written are released already; that is a no-op here. */
+	replay_buffer_release_mux_packets(stream);
 	os_atomic_set_bool(&stream->muxing, false);
 
 	if (!error) {
 		calldata_t cd = {0};
 		signal_handler_t *sh = obs_output_get_signal_handler(stream->output);
 		signal_handler_signal(sh, "saved", &cd);
+	} else {
+		replay_buffer_signal_save_failed(stream, stream->path.array);
 	}
 
 	return NULL;
@@ -1458,7 +1474,10 @@ static void replay_buffer_save(struct ffmpeg_muxer *stream)
 	stream->mux_thread_joinable = pthread_create(&stream->mux_thread, NULL, replay_buffer_mux_thread, stream) == 0;
 	if (!stream->mux_thread_joinable) {
 		warn("Failed to create muxer thread");
+		replay_buffer_release_mux_packets(stream);
 		os_atomic_set_bool(&stream->muxing, false);
+		/* The thread makes the file name, so there is none. */
+		replay_buffer_signal_save_failed(stream, "");
 	}
 }
 

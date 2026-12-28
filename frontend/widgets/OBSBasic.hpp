@@ -1119,6 +1119,7 @@ public slots:
 	void ReplayBufferStart();
 	void ReplayBufferSave();
 	void ReplayBufferSaved();
+	void ReplayBufferSaveFailed();
 	void ReplayBufferStopping();
 	void ReplayBufferStop(int code);
 
