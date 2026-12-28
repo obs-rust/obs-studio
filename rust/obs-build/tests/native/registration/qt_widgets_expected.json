@@ -260,6 +260,7 @@
         "-Wl,--wrap=signal_handler_disconnect"
       ],
       "watch_inputs": [
+        "frontend/utility/PaintElidedLabel.hpp",
         "test/cmocka/source-label-stubs/frontend/build/frontend-components.pch.hpp"
       ]
     }
