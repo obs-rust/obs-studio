@@ -59,8 +59,8 @@ int main(void) {
         start = source.index("void OBSBasicSettings::LoadOutputSettings()")
         end = source.index("\nvoid OBSBasicSettings::SetAdvOutputFFmpegEnablement", start)
         body = source[start:end]
-        self.assertIn("settings_select_adv_audio_encoder(ui->advOutAEncoder", body)
-        self.assertIn("settings_select_adv_audio_encoder(ui->advOutRecAEncoder", body)
+        self.assertIn("settings_select_adv_audio_encoder(outputUi->advOutAEncoder", body)
+        self.assertIn("settings_select_adv_audio_encoder(outputUi->advOutRecAEncoder", body)
         self.assertNotIn("config_set_string(", body)
 
 
@@ -70,9 +70,9 @@ int main(void) {
         end = source.index("void OBSBasicSettings::closeEvent", start)
         body = source[start:end]
         self.assertIn("SetPage(Pages::OUTPUT)", body)
-        self.assertIn("ui->advOutTabs->setCurrentWidget", body)
-        self.assertIn("ui->advOutputStreamTab", body)
-        self.assertIn("ui->advOutputRecordTab", body)
+        self.assertIn("outputUi->advOutTabs->setCurrentWidget", body)
+        self.assertIn("outputUi->advOutputStreamTab", body)
+        self.assertIn("outputUi->advOutputRecordTab", body)
         self.assertIn("CodecCompat.StreamAudioMissingOnExit.Text", body)
         self.assertIn("CodecCompat.RecordAudioMissingOnExit.Text", body)
         self.assertIn("setFocus(", body)

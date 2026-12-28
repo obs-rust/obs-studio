@@ -9,7 +9,8 @@
  * 190 px apart on Advanced > Streaming, 269 px on Advanced > Recording and
  * 163 px for the Simple mode recording tracks.
  *
- * This builds the real frontend/forms/OBSBasicSettings.ui (uic) with
+ * This builds the real frontend/forms/OBSBasicSettings.ui and its Output page,
+ * OBSBasicSettingsOutput.ui (uic), with
  * stand-ins for its custom widgets (settings-ui-stubs/), shows the Output
  * page at the default height and at a tall one, and checks that the first
  * track button stays level with its label. Qt's offscreen platform, no
@@ -34,6 +35,7 @@ extern "C" {
 }
 
 #include "ui_OBSBasicSettings.h"
+#include "ui_OBSBasicSettingsOutput.h"
 
 /* Output page row in the settings list (OBSBasicSettings::Pages::OUTPUT). */
 static const int output_page_row = 3;
@@ -41,20 +43,22 @@ static const int output_page_row = 3;
 struct Row {
 	int mode_page; /* outputModePages: 0 Simple, 1 Advanced */
 	int adv_tab;   /* advOutTabs: 0 Streaming, 1 Recording */
-	QLabel *Ui::OBSBasicSettings::*label;
-	QStackedWidget *Ui::OBSBasicSettings::*stack;
-	QWidget *(*first)(Ui::OBSBasicSettings &ui);
+	QLabel *Ui::OBSBasicSettingsOutput::*label;
+	QStackedWidget *Ui::OBSBasicSettingsOutput::*stack;
+	QWidget *(*first)(Ui::OBSBasicSettingsOutput &output);
 };
 
 struct Fixture {
 	QDialog dialog;
 	Ui::OBSBasicSettings ui;
+	Ui::OBSBasicSettingsOutput output;
 };
 
 static int setup(void **state)
 {
 	auto *f = new Fixture;
 	f->ui.setupUi(&f->dialog);
+	f->output.setupUi(f->ui.outputPage);
 	*state = f;
 	return 0;
 }
@@ -82,14 +86,15 @@ static int center_y(QDialog &dialog, QWidget *w)
 static int worst_drift(Fixture *f, const Row &row)
 {
 	Ui::OBSBasicSettings &ui = f->ui;
+	Ui::OBSBasicSettingsOutput &output = f->output;
 	ui.listWidget->setCurrentRow(output_page_row);
 	ui.settingsPages->setCurrentWidget(ui.outputPage);
-	ui.outputModePages->setCurrentIndex(row.mode_page);
-	ui.advOutTabs->setCurrentIndex(row.adv_tab);
-	(ui.*row.stack)->setCurrentIndex(0);
+	output.outputModePages->setCurrentIndex(row.mode_page);
+	output.advOutTabs->setCurrentIndex(row.adv_tab);
+	(output.*row.stack)->setCurrentIndex(0);
 
-	QLabel *label = ui.*row.label;
-	QWidget *button = row.first(ui);
+	QLabel *label = output.*row.label;
+	QWidget *button = row.first(output);
 	f->dialog.show();
 
 	int worst = 0;
@@ -100,7 +105,8 @@ static int worst_drift(Fixture *f, const Row &row)
 		assert_true(label->isVisible());
 		int drift = center_y(f->dialog, button) - center_y(f->dialog, label);
 		printf("  window height %d: button centre %d px from the label's (stack %d px tall, wants %d)\n",
-		       f->dialog.height(), drift, (ui.*row.stack)->height(), (ui.*row.stack)->sizeHint().height());
+		       f->dialog.height(), drift, (output.*row.stack)->height(),
+		       (output.*row.stack)->sizeHint().height());
 		worst = qMax(worst, qAbs(drift));
 	}
 	return worst;
@@ -116,8 +122,9 @@ static const int max_drift = 3;
 
 static void advanced_streaming_track_stays_by_label(void **state)
 {
-	Row row{1, 0, &Ui::OBSBasicSettings::advStreamTrackWidgetLabel, &Ui::OBSBasicSettings::advStreamTrackWidget,
-		[](Ui::OBSBasicSettings &ui) -> QWidget * { return ui.advOutTrack1; }};
+	Row row{1, 0, &Ui::OBSBasicSettingsOutput::advStreamTrackWidgetLabel,
+		&Ui::OBSBasicSettingsOutput::advStreamTrackWidget,
+		[](Ui::OBSBasicSettingsOutput &output) -> QWidget * { return output.advOutTrack1; }};
 	const int drift = worst_drift(static_cast<Fixture *>(*state), row);
 	if (drift < 0 || drift > max_drift) {
 		fprintf(stderr, "first button is %d px from its label (allowed: %d)\n", drift, max_drift);
@@ -127,8 +134,8 @@ static void advanced_streaming_track_stays_by_label(void **state)
 
 static void advanced_recording_tracks_stay_by_label(void **state)
 {
-	Row row{1, 1, &Ui::OBSBasicSettings::label_29, &Ui::OBSBasicSettings::advRecTrackWidget,
-		[](Ui::OBSBasicSettings &ui) -> QWidget * { return ui.advOutRecTrack1; }};
+	Row row{1, 1, &Ui::OBSBasicSettingsOutput::label_29, &Ui::OBSBasicSettingsOutput::advRecTrackWidget,
+		[](Ui::OBSBasicSettingsOutput &output) -> QWidget * { return output.advOutRecTrack1; }};
 	const int drift = worst_drift(static_cast<Fixture *>(*state), row);
 	if (drift < 0 || drift > max_drift) {
 		fprintf(stderr, "first button is %d px from its label (allowed: %d)\n", drift, max_drift);
@@ -138,8 +145,9 @@ static void advanced_recording_tracks_stay_by_label(void **state)
 
 static void simple_recording_tracks_stay_by_label(void **state)
 {
-	Row row{0, 0, &Ui::OBSBasicSettings::simplerectrack_label, &Ui::OBSBasicSettings::simpleRecTrackWidget,
-		[](Ui::OBSBasicSettings &ui) -> QWidget * { return ui.simpleOutRecTrack1; }};
+	Row row{0, 0, &Ui::OBSBasicSettingsOutput::simplerectrack_label,
+		&Ui::OBSBasicSettingsOutput::simpleRecTrackWidget,
+		[](Ui::OBSBasicSettingsOutput &output) -> QWidget * { return output.simpleOutRecTrack1; }};
 	const int drift = worst_drift(static_cast<Fixture *>(*state), row);
 	if (drift < 0 || drift > max_drift) {
 		fprintf(stderr, "first button is %d px from its label (allowed: %d)\n", drift, max_drift);

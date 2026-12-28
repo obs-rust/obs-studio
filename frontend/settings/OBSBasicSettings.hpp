@@ -20,6 +20,7 @@
 
 #include "SettingsTabState.hpp"
 #include "ui_OBSBasicSettings.h"
+#include "ui_OBSBasicSettingsOutput.h"
 
 #include <utility/FFmpegShared.hpp>
 
@@ -57,6 +58,8 @@ private:
 	OBSBasic *main;
 
 	std::unique_ptr<Ui::OBSBasicSettings> ui;
+	/* The Output page; null until BuildOutputPage(). */
+	std::unique_ptr<Ui::OBSBasicSettingsOutput> outputUi;
 
 	std::shared_ptr<Auth> auth;
 
@@ -206,6 +209,18 @@ private:
 
 	void EnsurePageInitialized(int page);
 	void InitOutputPage();
+	void BuildOutputPage();
+	void RestoreOutputTabOrder();
+	void SimpleOutputBrowseClicked();
+	void AdvOutRecPathBrowseClicked();
+	void AdvOutFFPathBrowseClicked();
+	void AdvOutEncoderChanged();
+	void AdvOutRecEncoderChanged(int idx);
+	void AdvOutFFIgnoreCompatChanged();
+	void AdvOutFFFormatChanged(int idx);
+	void AdvOutFFAEncoderChanged(int idx);
+	void AdvOutFFVEncoderChanged(int idx);
+	void AdvOutFFTypeChanged(int idx);
 	void InitAudioPage();
 	void InitVideoPage();
 	void InitAdvancedPage();
@@ -242,6 +257,8 @@ private:
 	QString FindProtocol();
 	void UpdateServerList();
 	void UpdateKeyLink();
+	bool VodTrackAvailable() const;
+	bool VodTrackEnabled() const;
 	void UpdateVodTrackSetting();
 	void UpdateServiceRecommendations();
 	void UpdateMoreInfoLink();
@@ -383,16 +400,6 @@ private slots:
 
 	void on_service_currentIndexChanged(int idx);
 	void on_customServer_textChanged(const QString &text);
-	void on_simpleOutputBrowse_clicked();
-	void on_advOutRecPathBrowse_clicked();
-	void on_advOutFFPathBrowse_clicked();
-	void on_advOutEncoder_currentIndexChanged();
-	void on_advOutRecEncoder_currentIndexChanged(int idx);
-	void on_advOutFFIgnoreCompat_stateChanged(int state);
-	void on_advOutFFFormat_currentIndexChanged(int idx);
-	void on_advOutFFAEncoder_currentIndexChanged(int idx);
-	void on_advOutFFVEncoder_currentIndexChanged(int idx);
-	void on_advOutFFType_currentIndexChanged(int idx);
 
 	void on_colorFormat_currentIndexChanged(int idx);
 	void on_colorSpace_currentIndexChanged(int idx);

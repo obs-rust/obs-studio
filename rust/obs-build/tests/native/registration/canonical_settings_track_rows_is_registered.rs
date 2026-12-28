@@ -12,7 +12,13 @@ fn canonical_settings_track_rows_is_registered() {
         .get("test_settings_track_rows")
         .expect("canonical graph omits test_settings_track_rows");
     assert_eq!(target.sources.len(), 1);
-    assert_eq!(target.qt.uic, ["frontend/forms/OBSBasicSettings.ui"]);
+    assert_eq!(
+        target.qt.uic,
+        [
+            "frontend/forms/OBSBasicSettings.ui",
+            "frontend/forms/OBSBasicSettingsOutput.ui"
+        ]
+    );
     assert_eq!(target.includes_before, ["test/cmocka/settings-ui-stubs"]);
     assert_eq!(target.watch_inputs, ["test/cmocka/settings-ui-stubs"]);
     let test = &graph.tests["test_settings_track_rows"];

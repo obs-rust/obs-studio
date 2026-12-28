@@ -303,11 +303,12 @@ bool OBSBasicSettings::AllowsMultiTrack(const char *protocol_name)
 
 void OBSBasicSettings::SwapMultiTrack(const char *protocol_name)
 {
-	if (protocol_name) {
+	/* The Output page picks its tracks itself when it is built. */
+	if (protocol_name && tabInitState.IsInitialized(SettingsTabPolicy::Tab::Output)) {
 		if (AllowsMultiTrack(protocol_name)) {
-			ui->advStreamTrackWidget->setCurrentWidget(ui->streamMultiTracks);
+			outputUi->advStreamTrackWidget->setCurrentWidget(outputUi->streamMultiTracks);
 		} else {
-			ui->advStreamTrackWidget->setCurrentWidget(ui->streamSingleTracks);
+			outputUi->advStreamTrackWidget->setCurrentWidget(outputUi->streamSingleTracks);
 		}
 	}
 }
@@ -683,7 +684,9 @@ void OBSBasicSettings::UpdateServiceFields(int idx)
 	}
 
 	if (!IsCustomService()) {
-		ui->advStreamTrackWidget->setCurrentWidget(ui->streamSingleTracks);
+		if (tabInitState.IsInitialized(SettingsTabPolicy::Tab::Output)) {
+			outputUi->advStreamTrackWidget->setCurrentWidget(outputUi->streamSingleTracks);
+		}
 	} else {
 		SwapMultiTrack(QT_TO_UTF8(protocol));
 	}
@@ -1045,15 +1048,35 @@ void OBSBasicSettings::on_server_currentIndexChanged(int /*index*/)
 	ui->serviceCustomServer->setVisible(server_is_custom);
 }
 
+bool OBSBasicSettings::VodTrackAvailable() const
+{
+	return CurrentServiceName() == "Twitch" ||
+	       (CurrentIsCustomService() &&
+		config_get_bool(App()->GetUserConfig(), "General", "EnableCustomServerVodTrack"));
+}
+
+/* The VOD track's checkbox of the current output mode, or its saved value
+ * while the Output page is not built. */
+bool OBSBasicSettings::VodTrackEnabled() const
+{
+	const bool simple = CurrentIsSimpleOutputMode();
+	if (!tabInitState.IsInitialized(SettingsTabPolicy::Tab::Output)) {
+		return VodTrackAvailable() &&
+		       config_get_bool(main->Config(), simple ? "SimpleOutput" : "AdvOut", "VodTrackEnabled");
+	}
+	const QCheckBox *checkbox = simple ? simpleVodTrack : vodTrackCheckbox;
+	return checkbox && checkbox->isChecked();
+}
+
 void OBSBasicSettings::UpdateVodTrackSetting()
 {
-	bool enableForCustomServer = config_get_bool(App()->GetUserConfig(), "General", "EnableCustomServerVodTrack");
-	bool enableVodTrack = CurrentServiceName() == "Twitch";
-	bool wasEnabled = !!vodTrackCheckbox;
-
-	if (enableForCustomServer && CurrentIsCustomService()) {
-		enableVodTrack = true;
+	/* Its widgets are on the Output page, which calls this when it is built. */
+	if (!tabInitState.IsInitialized(SettingsTabPolicy::Tab::Output)) {
+		return;
 	}
+
+	const bool enableVodTrack = VodTrackAvailable();
+	const bool wasEnabled = !!vodTrackCheckbox;
 
 	if (enableVodTrack == wasEnabled) {
 		return;
@@ -1069,9 +1092,7 @@ void OBSBasicSettings::UpdateVodTrackSetting()
 	/* -------------------------------------- */
 	/* simple output mode vod track widgets   */
 
-	bool simpleAdv = tabInitState.IsInitialized(SettingsTabPolicy::Tab::Output)
-				 ? ui->simpleOutAdvanced->isChecked()
-				 : config_get_bool(main->Config(), "SimpleOutput", "UseAdvanced");
+	bool simpleAdv = outputUi->simpleOutAdvanced->isChecked();
 	bool vodTrackEnabled = config_get_bool(main->Config(), "SimpleOutput", "VodTrackEnabled");
 
 	simpleVodTrack = new QCheckBox(this);
@@ -1080,11 +1101,11 @@ void OBSBasicSettings::UpdateVodTrackSetting()
 	simpleVodTrack->setChecked(vodTrackEnabled);
 
 	int pos;
-	ui->simpleStreamingLayout->getWidgetPosition(ui->simpleOutAdvanced, &pos, nullptr);
-	ui->simpleStreamingLayout->insertRow(pos + 1, nullptr, simpleVodTrack);
+	outputUi->simpleStreamingLayout->getWidgetPosition(outputUi->simpleOutAdvanced, &pos, nullptr);
+	outputUi->simpleStreamingLayout->insertRow(pos + 1, nullptr, simpleVodTrack);
 
 	HookWidget(simpleVodTrack.data(), &QCheckBox::clicked, &OBSBasicSettings::OutputsChanged);
-	connect(ui->simpleOutAdvanced, &QCheckBox::toggled, simpleVodTrack.data(), &QCheckBox::setVisible);
+	connect(outputUi->simpleOutAdvanced, &QCheckBox::toggled, simpleVodTrack.data(), &QCheckBox::setVisible);
 	connect(simpleVodTrack.data(), &QCheckBox::toggled, this, &OBSBasicSettings::UpdateMultitrackVideoLadderStale);
 
 	/* -------------------------------------- */
@@ -1112,7 +1133,7 @@ void OBSBasicSettings::UpdateVodTrackSetting()
 
 	vodTrackContainer->setLayout(vodTrackLayout);
 
-	ui->advOutTopLayout->insertRow(2, vodTrackCheckbox, vodTrackContainer);
+	outputUi->advOutTopLayout->insertRow(2, vodTrackCheckbox, vodTrackContainer);
 
 	vodTrackEnabled = config_get_bool(main->Config(), "AdvOut", "VodTrackEnabled");
 	vodTrackCheckbox->setChecked(vodTrackEnabled);
@@ -1542,17 +1563,17 @@ static bool settings_return_first_id(void *data, const char *id)
 
 bool OBSBasicSettings::ServiceAndVCodecCompatible()
 {
-	bool simple = (ui->outputMode->currentIndex() == 0);
+	bool simple = (outputUi->outputMode->currentIndex() == 0);
 	bool ret;
 
 	const char *codec;
 
 	if (simple) {
-		QString encoder = ui->simpleOutStrEncoder->currentData().toString();
+		QString encoder = outputUi->simpleOutStrEncoder->currentData().toString();
 		const char *id = get_simple_output_encoder(QT_TO_UTF8(encoder));
 		codec = obs_get_encoder_codec(id);
 	} else {
-		QString encoder = ui->advOutEncoder->currentData().toString();
+		QString encoder = outputUi->advOutEncoder->currentData().toString();
 		codec = obs_get_encoder_codec(QT_TO_UTF8(encoder));
 	}
 
@@ -1579,15 +1600,15 @@ bool OBSBasicSettings::ServiceAndVCodecCompatible()
 
 bool OBSBasicSettings::ServiceAndACodecCompatible()
 {
-	bool simple = (ui->outputMode->currentIndex() == 0);
+	bool simple = (outputUi->outputMode->currentIndex() == 0);
 	bool ret;
 
 	QString codec;
 
 	if (simple) {
-		codec = ui->simpleOutStrAEncoder->currentData().toString();
+		codec = outputUi->simpleOutStrAEncoder->currentData().toString();
 	} else {
-		QString encoder = ui->advOutAEncoder->currentData().toString();
+		QString encoder = outputUi->advOutAEncoder->currentData().toString();
 		codec = obs_get_encoder_codec(QT_TO_UTF8(encoder));
 	}
 
@@ -1675,35 +1696,36 @@ bool OBSBasicSettings::ServiceSupportsCodecCheck()
 	QString fb_video_name;
 	QString cur_audio_name;
 	QString fb_audio_name;
-	bool simple = (ui->outputMode->currentIndex() == 0);
+	bool simple = (outputUi->outputMode->currentIndex() == 0);
 
 	/* ------------------------------------------------- */
 	/* get current codec                                 */
 
 	if (simple) {
-		QString cur_enc = ui->simpleOutStrEncoder->currentData().toString();
+		QString cur_enc = outputUi->simpleOutStrEncoder->currentData().toString();
 		QString fb_enc = get_simple_fallback(cur_enc);
 
-		int cur_idx = ui->simpleOutStrEncoder->findData(cur_enc);
-		int fb_idx = ui->simpleOutStrEncoder->findData(fb_enc);
+		int cur_idx = outputUi->simpleOutStrEncoder->findData(cur_enc);
+		int fb_idx = outputUi->simpleOutStrEncoder->findData(fb_enc);
 
-		cur_video_name = ui->simpleOutStrEncoder->itemText(cur_idx);
-		fb_video_name = ui->simpleOutStrEncoder->itemText(fb_idx);
+		cur_video_name = outputUi->simpleOutStrEncoder->itemText(cur_idx);
+		fb_video_name = outputUi->simpleOutStrEncoder->itemText(fb_idx);
 
-		cur_enc = ui->simpleOutStrAEncoder->currentData().toString();
+		cur_enc = outputUi->simpleOutStrAEncoder->currentData().toString();
 		fb_enc = (cur_enc == "opus") ? "aac" : "opus";
 
-		cur_audio_name = ui->simpleOutStrAEncoder->itemText(ui->simpleOutStrAEncoder->findData(cur_enc));
+		cur_audio_name =
+			outputUi->simpleOutStrAEncoder->itemText(outputUi->simpleOutStrAEncoder->findData(cur_enc));
 		fb_audio_name = (cur_enc == "opus") ? QTStr("Basic.Settings.Output.Simple.Codec.AAC")
 						    : QTStr("Basic.Settings.Output.Simple.Codec.Opus");
 	} else {
-		QString cur_enc = ui->advOutEncoder->currentData().toString();
+		QString cur_enc = outputUi->advOutEncoder->currentData().toString();
 		QString fb_enc = get_adv_fallback(cur_enc);
 
 		cur_video_name = obs_encoder_get_display_name(QT_TO_UTF8(cur_enc));
 		fb_video_name = obs_encoder_get_display_name(QT_TO_UTF8(fb_enc));
 
-		cur_enc = ui->advOutAEncoder->currentData().toString();
+		cur_enc = outputUi->advOutAEncoder->currentData().toString();
 		fb_enc = get_adv_audio_fallback(cur_enc);
 
 		cur_audio_name = obs_encoder_get_display_name(QT_TO_UTF8(cur_enc));
@@ -1740,10 +1762,10 @@ bool OBSBasicSettings::ServiceSupportsCodecCheck()
 
 void OBSBasicSettings::ResetEncoders(bool streamOnly)
 {
-	QString lastAdvVideoEnc = ui->advOutEncoder->currentData().toString();
-	QString lastVideoEnc = ui->simpleOutStrEncoder->currentData().toString();
-	QString lastAdvAudioEnc = ui->advOutAEncoder->currentData().toString();
-	QString lastAudioEnc = ui->simpleOutStrAEncoder->currentData().toString();
+	QString lastAdvVideoEnc = outputUi->advOutEncoder->currentData().toString();
+	QString lastVideoEnc = outputUi->simpleOutStrEncoder->currentData().toString();
+	QString lastAdvAudioEnc = outputUi->advOutAEncoder->currentData().toString();
+	QString lastAudioEnc = outputUi->simpleOutStrAEncoder->currentData().toString();
 	const bool streamInitialized = tabInitState.IsInitialized(SettingsTabPolicy::Tab::Stream);
 	OBSService service = streamInitialized ? SpawnTempService() : OBSService(main->GetService());
 	const bool customService = CurrentIsCustomService();
@@ -1771,22 +1793,22 @@ void OBSBasicSettings::ResetEncoders(bool streamOnly)
 		acodecs = (const char **)output_acodecs.Get();
 	}
 
-	QSignalBlocker s1(ui->simpleOutStrEncoder);
-	QSignalBlocker s2(ui->advOutEncoder);
-	QSignalBlocker s3(ui->simpleOutStrAEncoder);
-	QSignalBlocker s4(ui->advOutAEncoder);
+	QSignalBlocker s1(outputUi->simpleOutStrEncoder);
+	QSignalBlocker s2(outputUi->advOutEncoder);
+	QSignalBlocker s3(outputUi->simpleOutStrAEncoder);
+	QSignalBlocker s4(outputUi->advOutAEncoder);
 
 	/* ------------------------------------------------- */
 	/* clear encoder lists                               */
 
-	ui->simpleOutStrEncoder->clear();
-	ui->advOutEncoder->clear();
-	ui->simpleOutStrAEncoder->clear();
-	ui->advOutAEncoder->clear();
+	outputUi->simpleOutStrEncoder->clear();
+	outputUi->advOutEncoder->clear();
+	outputUi->simpleOutStrAEncoder->clear();
+	outputUi->advOutAEncoder->clear();
 
 	if (!streamOnly) {
-		ui->advOutRecEncoder->clear();
-		ui->advOutRecAEncoder->clear();
+		outputUi->advOutRecEncoder->clear();
+		outputUi->advOutRecAEncoder->clear();
 	}
 
 	/* ------------------------------------------------- */
@@ -1806,31 +1828,31 @@ void OBSBasicSettings::ResetEncoders(bool streamOnly)
 			}
 
 			if (service_supports_codec(vcodecs, codec)) {
-				ui->advOutEncoder->addItem(qName, qType);
+				outputUi->advOutEncoder->addItem(qName, qType);
 			}
 			if (!streamOnly) {
-				ui->advOutRecEncoder->addItem(qName, qType);
+				outputUi->advOutRecEncoder->addItem(qName, qType);
 			}
 		}
 
 		if (obs_get_encoder_type(type) == OBS_ENCODER_AUDIO) {
 			if (service_supports_codec(acodecs, codec)) {
-				ui->advOutAEncoder->addItem(qName, qType);
+				outputUi->advOutAEncoder->addItem(qName, qType);
 			}
 			if (!streamOnly) {
-				ui->advOutRecAEncoder->addItem(qName, qType);
+				outputUi->advOutRecAEncoder->addItem(qName, qType);
 			}
 		}
 	}
 
-	ui->advOutEncoder->model()->sort(0);
-	ui->advOutAEncoder->model()->sort(0);
+	outputUi->advOutEncoder->model()->sort(0);
+	outputUi->advOutAEncoder->model()->sort(0);
 
 	if (!streamOnly) {
-		ui->advOutRecEncoder->model()->sort(0);
-		ui->advOutRecEncoder->insertItem(0, TEXT_USE_STREAM_ENC, "none");
-		ui->advOutRecAEncoder->model()->sort(0);
-		ui->advOutRecAEncoder->insertItem(0, TEXT_USE_STREAM_ENC, "none");
+		outputUi->advOutRecEncoder->model()->sort(0);
+		outputUi->advOutRecEncoder->insertItem(0, TEXT_USE_STREAM_ENC, "none");
+		outputUi->advOutRecAEncoder->model()->sort(0);
+		outputUi->advOutRecAEncoder->insertItem(0, TEXT_USE_STREAM_ENC, "none");
 	}
 
 	/* ------------------------------------------------- */
@@ -1838,58 +1860,63 @@ void OBSBasicSettings::ResetEncoders(bool streamOnly)
 
 #define ENCODER_STR(str) QTStr("Basic.Settings.Output.Simple.Encoder." str)
 
-	ui->simpleOutStrEncoder->addItem(ENCODER_STR("Software"), QString(SIMPLE_ENCODER_X264));
+	outputUi->simpleOutStrEncoder->addItem(ENCODER_STR("Software"), QString(SIMPLE_ENCODER_X264));
 	if (PlatformSupportsSimpleQsvEncoders()) {
 		if (service_supports_encoder(vcodecs, "obs_qsv11")) {
-			ui->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.QSV.H264"), QString(SIMPLE_ENCODER_QSV));
+			outputUi->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.QSV.H264"),
+							       QString(SIMPLE_ENCODER_QSV));
 		}
 		if (service_supports_encoder(vcodecs, "obs_qsv11_av1")) {
-			ui->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.QSV.AV1"),
-							 QString(SIMPLE_ENCODER_QSV_AV1));
+			outputUi->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.QSV.AV1"),
+							       QString(SIMPLE_ENCODER_QSV_AV1));
 		}
 	}
 	if (service_supports_encoder(vcodecs, "ffmpeg_nvenc")) {
-		ui->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.NVENC.H264"), QString(SIMPLE_ENCODER_NVENC));
+		outputUi->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.NVENC.H264"),
+						       QString(SIMPLE_ENCODER_NVENC));
 	}
 	if (service_supports_encoder(vcodecs, "obs_nvenc_av1_tex")) {
-		ui->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.NVENC.AV1"), QString(SIMPLE_ENCODER_NVENC_AV1));
+		outputUi->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.NVENC.AV1"),
+						       QString(SIMPLE_ENCODER_NVENC_AV1));
 	}
 #ifdef ENABLE_HEVC
 	if (service_supports_encoder(vcodecs, "h265_texture_amf")) {
-		ui->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.AMD.HEVC"), QString(SIMPLE_ENCODER_AMD_HEVC));
+		outputUi->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.AMD.HEVC"),
+						       QString(SIMPLE_ENCODER_AMD_HEVC));
 	}
 	if (service_supports_encoder(vcodecs, "ffmpeg_hevc_nvenc")) {
-		ui->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.NVENC.HEVC"),
-						 QString(SIMPLE_ENCODER_NVENC_HEVC));
+		outputUi->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.NVENC.HEVC"),
+						       QString(SIMPLE_ENCODER_NVENC_HEVC));
 	}
 #endif
 	if (service_supports_encoder(vcodecs, "h264_texture_amf")) {
-		ui->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.AMD.H264"), QString(SIMPLE_ENCODER_AMD));
+		outputUi->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.AMD.H264"), QString(SIMPLE_ENCODER_AMD));
 	}
 	if (service_supports_encoder(vcodecs, "av1_texture_amf")) {
-		ui->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.AMD.AV1"), QString(SIMPLE_ENCODER_AMD_AV1));
+		outputUi->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.AMD.AV1"),
+						       QString(SIMPLE_ENCODER_AMD_AV1));
 	}
 	if (service_supports_encoder(vcodecs, "ffmpeg_vaapi_tex")) {
-		ui->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.VAAPI.H264"), QString("vaapi"));
+		outputUi->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.VAAPI.H264"), QString("vaapi"));
 	}
 	if (PlatformSupportsSimpleAppleEncoders()) {
 		if (service_supports_encoder(vcodecs, "com.apple.videotoolbox.videoencoder.ave.avc")) {
-			ui->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.Apple.H264"),
-							 QString(SIMPLE_ENCODER_APPLE_H264));
+			outputUi->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.Apple.H264"),
+							       QString(SIMPLE_ENCODER_APPLE_H264));
 		}
 #ifdef ENABLE_HEVC
 		if (service_supports_encoder(vcodecs, "com.apple.videotoolbox.videoencoder.ave.hevc")) {
-			ui->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.Apple.HEVC"),
-							 QString(SIMPLE_ENCODER_APPLE_HEVC));
+			outputUi->simpleOutStrEncoder->addItem(ENCODER_STR("Hardware.Apple.HEVC"),
+							       QString(SIMPLE_ENCODER_APPLE_HEVC));
 		}
 #endif
 	}
 	if (service_supports_encoder(acodecs, "CoreAudio_AAC") || service_supports_encoder(acodecs, "libfdk_aac") ||
 	    service_supports_encoder(acodecs, "ffmpeg_aac")) {
-		ui->simpleOutStrAEncoder->addItem(QTStr("Basic.Settings.Output.Simple.Codec.AAC.Default"), "aac");
+		outputUi->simpleOutStrAEncoder->addItem(QTStr("Basic.Settings.Output.Simple.Codec.AAC.Default"), "aac");
 	}
 	if (service_supports_encoder(acodecs, "ffmpeg_opus")) {
-		ui->simpleOutStrAEncoder->addItem(QTStr("Basic.Settings.Output.Simple.Codec.Opus"), "opus");
+		outputUi->simpleOutStrAEncoder->addItem(QTStr("Basic.Settings.Output.Simple.Codec.Opus"), "opus");
 	}
 #undef ENCODER_STR
 
@@ -1897,55 +1924,55 @@ void OBSBasicSettings::ResetEncoders(bool streamOnly)
 	/* Find fallback encoders                            */
 
 	if (!lastAdvVideoEnc.isEmpty()) {
-		int encoder_idx = ui->advOutEncoder->findData(lastAdvVideoEnc);
+		int encoder_idx = outputUi->advOutEncoder->findData(lastAdvVideoEnc);
 		if (encoder_idx == -1) {
 			lastAdvVideoEnc = get_adv_fallback(lastAdvVideoEnc);
-			ui->advOutEncoder->setProperty("changed", QVariant(true));
+			outputUi->advOutEncoder->setProperty("changed", QVariant(true));
 			OutputsChanged();
 		}
 
-		encoder_idx = ui->advOutEncoder->findData(lastAdvVideoEnc);
+		encoder_idx = outputUi->advOutEncoder->findData(lastAdvVideoEnc);
 		s2.unblock();
-		ui->advOutEncoder->setCurrentIndex(encoder_idx);
+		outputUi->advOutEncoder->setCurrentIndex(encoder_idx);
 	}
 
 	if (!lastAdvAudioEnc.isEmpty()) {
-		int encoder_idx = ui->advOutAEncoder->findData(lastAdvAudioEnc);
+		int encoder_idx = outputUi->advOutAEncoder->findData(lastAdvAudioEnc);
 		if (encoder_idx == -1) {
 			lastAdvAudioEnc = get_adv_audio_fallback(lastAdvAudioEnc);
-			ui->advOutAEncoder->setProperty("changed", QVariant(true));
+			outputUi->advOutAEncoder->setProperty("changed", QVariant(true));
 			OutputsChanged();
 		}
 
-		encoder_idx = ui->advOutAEncoder->findData(lastAdvAudioEnc);
+		encoder_idx = outputUi->advOutAEncoder->findData(lastAdvAudioEnc);
 		s4.unblock();
-		ui->advOutAEncoder->setCurrentIndex(encoder_idx);
+		outputUi->advOutAEncoder->setCurrentIndex(encoder_idx);
 	}
 
 	if (!lastVideoEnc.isEmpty()) {
-		int encoder_idx = ui->simpleOutStrEncoder->findData(lastVideoEnc);
+		int encoder_idx = outputUi->simpleOutStrEncoder->findData(lastVideoEnc);
 		if (encoder_idx == -1) {
 			lastVideoEnc = get_simple_fallback(lastVideoEnc);
-			ui->simpleOutStrEncoder->setProperty("changed", QVariant(true));
+			outputUi->simpleOutStrEncoder->setProperty("changed", QVariant(true));
 			OutputsChanged();
 		}
 
-		encoder_idx = ui->simpleOutStrEncoder->findData(lastVideoEnc);
+		encoder_idx = outputUi->simpleOutStrEncoder->findData(lastVideoEnc);
 		s1.unblock();
-		ui->simpleOutStrEncoder->setCurrentIndex(encoder_idx);
+		outputUi->simpleOutStrEncoder->setCurrentIndex(encoder_idx);
 	}
 
 	if (!lastAudioEnc.isEmpty()) {
-		int encoder_idx = ui->simpleOutStrAEncoder->findData(lastAudioEnc);
+		int encoder_idx = outputUi->simpleOutStrAEncoder->findData(lastAudioEnc);
 		if (encoder_idx == -1) {
 			lastAudioEnc = (lastAudioEnc == "opus") ? "aac" : "opus";
-			ui->simpleOutStrAEncoder->setProperty("changed", QVariant(true));
+			outputUi->simpleOutStrAEncoder->setProperty("changed", QVariant(true));
 			OutputsChanged();
 		}
 
-		encoder_idx = ui->simpleOutStrAEncoder->findData(lastAudioEnc);
+		encoder_idx = outputUi->simpleOutStrAEncoder->findData(lastAudioEnc);
 		s3.unblock();
-		ui->simpleOutStrAEncoder->setCurrentIndex(encoder_idx);
+		outputUi->simpleOutStrAEncoder->setCurrentIndex(encoder_idx);
 	}
 }
 
@@ -2155,12 +2182,7 @@ void OBSBasicSettings::UpdateMultitrackVideoLadderStale()
 
 QString OBSBasicSettings::MultitrackVideoLadderRequestKey() const
 {
-	QString vod = QStringLiteral("0");
-	if (CurrentIsSimpleOutputMode()) {
-		vod = (simpleVodTrack && simpleVodTrack->isChecked()) ? QStringLiteral("1") : QStringLiteral("0");
-	} else if (vodTrackCheckbox && vodTrackCheckbox->isChecked()) {
-		vod = QStringLiteral("1");
-	}
+	const QString vod = QString::number(VodTrackEnabled());
 
 	return ui->service->currentText() + '\n' + ui->key->text() + '\n' + ui->customServer->text() + '\n' +
 	       QString::number(ui->multitrackVideoMaximumAggregateBitrateAuto->isChecked()) + '\n' +
@@ -2248,12 +2270,7 @@ void OBSBasicSettings::PreviewMultitrackVideoLadder()
 		maximum_video_tracks = (uint32_t)ui->multitrackVideoMaximumVideoTracks->value();
 	}
 
-	bool vod_track = false;
-	if (CurrentIsSimpleOutputMode()) {
-		vod_track = simpleVodTrack && simpleVodTrack->isChecked();
-	} else {
-		vod_track = vodTrackCheckbox && vodTrackCheckbox->isChecked();
-	}
+	const bool vod_track = VodTrackEnabled();
 
 	auto multitrack_video_name = QTStr("Basic.Settings.Stream.MultitrackVideoLabel");
 	OBSDataAutoRelease created_settings = obs_service_get_settings(service);
