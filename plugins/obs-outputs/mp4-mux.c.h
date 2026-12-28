@@ -456,9 +456,15 @@ static void mp4_flush_fragment(struct mp4_mux *mux)
 
 	if (!mux->next_frag_pts && mux->has_chapters) {
 		// Create dummy chapter marker at the end so duration is correct
-		uint64_t duration = obs_outputs_mp4_queues_duration(mux->queues);
+		int64_t end_usec = (int64_t)obs_outputs_mp4_queues_duration(mux->queues) * 1000;
+		/* A chapter has the presentation time of its frame, which can be past the summed durations.
+		 * A marker before the last chapter would give it a negative duration, and players leave out
+		 * one without a duration, so it lasts 1 ms at least (#7887). */
+		if (end_usec < mux->last_chapter_usec + 1000)
+			end_usec = mux->last_chapter_usec + 1000;
+
 		struct encoder_packet pkt = {0};
-		mp4_create_chapter_pkt(&pkt, (int64_t)duration * 1000, "Dummy");
+		mp4_create_chapter_pkt(&pkt, end_usec, "Dummy");
 		queue_packet(mux, OBS_OUTPUTS_MP4_CHAPTERS, &pkt);
 
 		mdat_size += obs_outputs_mp4_queues_collect(mux->queues, OBS_OUTPUTS_MP4_CHAPTERS, 0);
@@ -714,6 +720,9 @@ bool mp4_mux_add_chapter(struct mp4_mux *mux, int64_t dts_usec, const char *name
 	struct encoder_packet pkt = {0};
 	mp4_create_chapter_pkt(&pkt, dts_usec, name);
 	queue_packet(mux, OBS_OUTPUTS_MP4_CHAPTERS, &pkt);
+
+	if (dts_usec > mux->last_chapter_usec)
+		mux->last_chapter_usec = dts_usec;
 
 	return true;
 }

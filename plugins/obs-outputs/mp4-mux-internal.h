@@ -85,6 +85,8 @@ struct mp4_mux {
 	DARRAY(struct mp4_track) tracks;
 	/* Whether `queues` also has a track of chapters */
 	bool has_chapters;
+	/* The time of the latest chapter, which can be after the last frame */
+	int64_t last_chapter_usec;
 
 	/* The packets that wait for their fragment, and the tables of the samples in the file */
 	struct obs_outputs_mp4_queues *queues;
