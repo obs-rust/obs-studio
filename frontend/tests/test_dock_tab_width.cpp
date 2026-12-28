@@ -6,6 +6,8 @@
 #include <QDockWidget>
 #include <QEventLoop>
 #include <QFile>
+#include <QFont>
+#include <QFontDatabase>
 #include <QMainWindow>
 #include <QRegularExpression>
 #include <QTabBar>
@@ -33,9 +35,10 @@ void settle()
 	loop.exec();
 }
 
-/* The theme's rules for QTabBar, in their order. `padding` is the space at
- * the left and right of a tab's name, which grows with the theme's density
- * from 16 to 24 px. The other variables do not change a width. */
+/* The theme's rules for the tabs of a QTabBar, in their order. `padding` is the
+ * space at the left and right of a tab's name: 18 px at the widest of the four
+ * densities, 16 px at the others. The other variables do not change a width.
+ * The size of the names is the theme's --font_small at the default font. */
 QString tabRules(int padding)
 {
 	QFile file(QStringLiteral(YAMI_THEME));
@@ -45,7 +48,7 @@ QString tabRules(int padding)
 	const QString theme = QString::fromUtf8(file.readAll());
 	static const QRegularExpression rule(QStringLiteral("^[^\\n{}]*QTabBar::tab[^{}]*\\{[^}]*\\}"),
 					     QRegularExpression::MultilineOption);
-	QString rules;
+	QString rules = QStringLiteral("QTabBar { font-size: 8pt; }\n");
 	for (auto it = rule.globalMatch(theme); it.hasNext();) {
 		rules += it.next().captured() + QLatin1Char('\n');
 	}
@@ -103,7 +106,7 @@ struct Window {
 
 void test_two_tabs(QApplication &app)
 {
-	for (const int padding : {16, 20, 24}) {
+	for (const int padding : {16, 18}) {
 		const QString rules = tabRules(padding);
 		check(rules.contains(QStringLiteral("min-width")), "the theme has rules for tabs");
 		app.setStyleSheet(rules);
@@ -140,6 +143,10 @@ int main(int argc, char **argv)
 {
 	qputenv("QT_QPA_PLATFORM", "offscreen");
 	QApplication app(argc, argv);
+	/* The font that OBS brings, so the width of a name is the same on every
+	 * machine. */
+	check(QFontDatabase::addApplicationFont(QStringLiteral(OBS_FONT)) >= 0, "the font of OBS loads");
+	app.setFont(QFont(QStringLiteral("Open Sans"), 10));
 
 	test_two_tabs(app);
 	test_many_tabs(app);

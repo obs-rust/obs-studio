@@ -13,13 +13,15 @@
       },
       "cpp_standard": "17",
       "definitions": [
+        "OBS_FONT=\"${source}/frontend/forms/fonts/OpenSans-Regular.ttf\"",
         "YAMI_THEME=\"${source}/frontend/data/themes/Yami.obt\""
       ],
       "libraries": [
         "Qt6::Widgets"
       ],
       "watch_inputs": [
-        "frontend/data/themes/Yami.obt"
+        "frontend/data/themes/Yami.obt",
+        "frontend/forms/fonts/OpenSans-Regular.ttf"
       ]
     }
   },
