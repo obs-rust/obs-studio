@@ -40,6 +40,10 @@ static int reads;
 static size_t bytes_read[READS];
 static int outputs;
 static struct obs_source_audio got[READS];
+/* Whether each packet carried data, taken while its buffer was live: the
+ * capture thread frees the buffer after sio_close(), so got[i].data[0] is
+ * not read after the capture ends. */
+static bool has_data[READS];
 static bool closed;
 static int wake_pipe[2] = {-1, -1};
 
@@ -53,6 +57,7 @@ static void reset(void)
 	closed = false;
 	memset(bytes_read, 0, sizeof(bytes_read));
 	memset(got, 0, sizeof(got));
+	memset(has_data, 0, sizeof(has_data));
 	pthread_mutex_unlock(&lock);
 }
 
@@ -60,8 +65,11 @@ void __wrap_obs_source_output_audio(obs_source_t *source, const struct obs_sourc
 {
 	(void)source;
 	pthread_mutex_lock(&lock);
-	if (outputs < READS)
+	if (outputs < READS) {
 		got[outputs] = *audio;
+		has_data[outputs] = audio->data[0] != NULL;
+		memset(got[outputs].data, 0, sizeof(got[outputs].data));
+	}
 	outputs++;
 	pthread_mutex_unlock(&lock);
 }
@@ -214,7 +222,7 @@ static void check_packets(unsigned int channels)
 		assert_true((size_t)got[i].frames * frame_size <= bytes_read[i]);
 		assert_int_equal(got[i].format, AUDIO_FORMAT_16BIT);
 		assert_int_equal(got[i].samples_per_sec, RATE);
-		assert_ptr_not_equal(got[i].data[0], NULL);
+		assert_true(has_data[i]);
 	}
 	uint64_t frames_read = bytes_read[0] / ((size_t)set_bps * channels);
 	uint64_t expected_step = util_mul_div64(frames_read, NSEC_PER_SEC_TEST, RATE);
