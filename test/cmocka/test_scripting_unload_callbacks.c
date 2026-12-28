@@ -6,7 +6,8 @@
  * since is freed while it is still in libobs' list, and the next frame calls
  * freed memory.
  *
- * Each scenario loads a real Lua or Python script that adds a tick callback,
+ * Each scenario loads a real Lua or Python script that adds a tick callback
+ * (or, for Lua, a main render callback, which Lua removes on its own path),
  * waits until libobs calls it, and then parks the graphics thread in a source's
  * video_tick (after the tick callbacks, with no libobs lock held). While it is
  * parked, the script is destroyed and scripting unloaded, so no tick runs in
@@ -56,6 +57,17 @@ static const char *lua_text = "obs = obslua\n"
 			      "    obs.obs_add_tick_callback(on_tick)\n"
 			      "end\n";
 
+/* The same with a main render callback, which Lua removes on its own path. */
+static const char *lua_render_text = "obs = obslua\n"
+				     "\n"
+				     "function on_render(cx, cy)\n"
+				     "    obs.script_log(obs.LOG_INFO, 'ticked')\n"
+				     "end\n"
+				     "\n"
+				     "function script_load(settings)\n"
+				     "    obs.obs_add_main_render_callback(on_render)\n"
+				     "end\n";
+
 static const char *python_text = "import obspython as obs\n"
 				 "\n"
 				 "def on_tick(seconds):\n"
@@ -77,6 +89,7 @@ static char *script_path;
 
 static volatile long script_ticks;
 static volatile long source_ticks;
+static volatile long renders;
 static volatile bool park_armed;
 static os_event_t *parked;
 static os_event_t *release;
@@ -143,6 +156,15 @@ static struct obs_source_info park_source = {
 	.video_tick = park_video_tick,
 };
 
+/* Counts the frames whose main texture libobs renders. */
+static void count_render(void *param, uint32_t cx, uint32_t cy)
+{
+	UNUSED_PARAMETER(param);
+	UNUSED_PARAMETER(cx);
+	UNUSED_PARAMETER(cy);
+	os_atomic_inc_long(&renders);
+}
+
 /* ---- helpers ---- */
 
 static bool wait_count(volatile long *count, long target)
@@ -205,7 +227,8 @@ static enum result run_scenario(void)
 	obs_source_t *park = obs_source_create_private(park_source.id, "park", NULL);
 	if (!park)
 		return RESULT_SETUP_FAILED;
-	if (!wait_count(&source_ticks, 2))
+	obs_add_main_render_callback(count_render, NULL);
+	if (!wait_count(&source_ticks, 2) || !wait_count(&renders, 2))
 		return RESULT_NO_FRAMES;
 
 	obs_scripting_set_log_callback(script_log, NULL);
@@ -217,7 +240,7 @@ static enum result run_scenario(void)
 		return RESULT_SCRIPT_FAILED;
 	}
 	if (!wait_count(&script_ticks, 1)) {
-		fprintf(stderr, "the script's tick callback was never called\n");
+		fprintf(stderr, "the script's callback was never called\n");
 		return RESULT_NOT_CALLED;
 	}
 
@@ -231,11 +254,15 @@ static enum result run_scenario(void)
 	reuse_freed_blocks();
 
 	const long frames = os_atomic_load_long(&source_ticks);
+	const long rendered = os_atomic_load_long(&renders);
 	os_event_signal(release);
-	if (!wait_count(&source_ticks, frames + FRAMES_AFTER_UNLOAD)) {
+	if (!wait_count(&source_ticks, frames + FRAMES_AFTER_UNLOAD) ||
+	    !wait_count(&renders, rendered + FRAMES_AFTER_UNLOAD)) {
 		fprintf(stderr, "video stopped after the unload\n");
 		return RESULT_NO_FRAMES;
 	}
+
+	obs_remove_main_render_callback(count_render, NULL);
 
 	obs_source_release(park);
 	obs_shutdown();
@@ -317,6 +344,14 @@ static void lua_unload_takes_tick_callbacks_out_of_libobs(void **state)
 	UNUSED_PARAMETER(state);
 	expect_ok("lua", lua_text);
 }
+
+/* A destroyed Lua script's main render callback leaves libobs before it is
+ * freed, and rendering goes on after the unload. */
+static void lua_unload_takes_render_callbacks_out_of_libobs(void **state)
+{
+	UNUSED_PARAMETER(state);
+	expect_ok("lua", lua_render_text);
+}
 #endif
 
 #ifdef TEST_PYTHON
@@ -333,6 +368,7 @@ int main(void)
 	const struct CMUnitTest tests[] = {
 #ifdef TEST_LUA
 		cmocka_unit_test(lua_unload_takes_tick_callbacks_out_of_libobs),
+		cmocka_unit_test(lua_unload_takes_render_callbacks_out_of_libobs),
 #endif
 #ifdef TEST_PYTHON
 		cmocka_unit_test(python_unload_takes_tick_callbacks_out_of_libobs),
