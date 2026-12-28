@@ -7,7 +7,8 @@
         "plugins/linux-pulseaudio/pulse-input.c.h",
         "plugins/linux-pulseaudio/pulse-reconnect.c.h",
         "plugins/linux-pulseaudio/pulse-timing.c.h",
-        "plugins/linux-pulseaudio/pulse-wrapper.c.h"
+        "plugins/linux-pulseaudio/pulse-wrapper.c.h",
+        "plugins/obs-ffmpeg/obs-ffmpeg-audio-encoders.c.h"
       ],
       "requires": {
         "all": [
@@ -24,12 +25,16 @@
         "OBS::native-test-cmocka",
         "PipeWire::PipeWire",
         "PulseAudio::PulseAudio",
+        "FFmpeg::avcodec",
+        "FFmpeg::avformat",
+        "FFmpeg::avutil",
         "m"
       ],
       "includes": [
         ".",
         "plugins/linux-pipewire",
-        "plugins/linux-pulseaudio"
+        "plugins/linux-pulseaudio",
+        "plugins/obs-ffmpeg"
       ],
       "header_libraries": [
         "Libdrm::Libdrm",
@@ -73,7 +78,7 @@
         "${source}/test/cmocka/test_pulse_monitor_device.py",
         "${target}"
       ],
-      "timeout_seconds": 90,
+      "timeout_seconds": 150,
       "skip_return_code": 77,
       "working_directory": "${runtime}",
       "resource_locks": [

@@ -22,9 +22,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <libavcodec/avcodec.h>
+
 #include "plugins/linux-pipewire/pipewire-audio.c.h"
 
 extern struct obs_source_info pulse_input_capture;
+extern struct obs_encoder_info aac_encoder_info;
+extern struct obs_encoder_info pcm_encoder_info;
 
 const char *obs_module_text(const char *val)
 {
@@ -136,21 +140,160 @@ struct recording {
 
 static struct recording recording = {.mutex = PTHREAD_MUTEX_INITIALIZER};
 
-static void record(void *param, size_t mix_idx, struct audio_data *data)
+static void keep(struct recording *r, const float *left, const float *right, uint32_t frames)
 {
-	UNUSED_PARAMETER(mix_idx);
-	struct recording *r = param;
-
 	pthread_mutex_lock(&r->mutex);
 	if (r->armed) {
 		uint32_t n = RECORD_FRAMES - r->frames;
-		if (n > data->frames)
-			n = data->frames;
-		for (int ch = 0; ch < 2; ch++)
-			memcpy(&r->data[ch][r->frames], data->data[ch], n * sizeof(float));
+		if (n > frames)
+			n = frames;
+		memcpy(&r->data[0][r->frames], left, n * sizeof(float));
+		memcpy(&r->data[1][r->frames], right, n * sizeof(float));
 		r->frames += n;
 	}
 	pthread_mutex_unlock(&r->mutex);
+}
+
+static void record(void *param, size_t mix_idx, struct audio_data *data)
+{
+	UNUSED_PARAMETER(mix_idx);
+	keep(param, (const float *)data->data[0], (const float *)data->data[1], data->frames);
+}
+
+/* An output that decodes the packets of its audio encoder at once, and keeps
+ * the sound in the recording. */
+struct decoder {
+	obs_output_t *output;
+	AVCodecContext *context;
+	AVFrame *frame;
+	AVPacket *packet;
+	int errors;
+};
+
+static const char *decoder_name(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	return "decoder";
+}
+
+static void *decoder_create(obs_data_t *settings, obs_output_t *output)
+{
+	UNUSED_PARAMETER(settings);
+	struct decoder *d = bzalloc(sizeof(*d));
+	d->output = output;
+	return d;
+}
+
+static void decoder_destroy(void *data)
+{
+	struct decoder *d = data;
+	avcodec_free_context(&d->context);
+	av_frame_free(&d->frame);
+	av_packet_free(&d->packet);
+	bfree(d);
+}
+
+static bool decoder_open(struct decoder *d)
+{
+	obs_encoder_t *encoder = obs_output_get_audio_encoder(d->output, 0);
+	const bool aac = strcmp(obs_encoder_get_codec(encoder), "aac") == 0;
+	const AVCodec *codec = avcodec_find_decoder(aac ? AV_CODEC_ID_AAC : AV_CODEC_ID_PCM_S16LE);
+	d->context = codec ? avcodec_alloc_context3(codec) : NULL;
+	d->frame = av_frame_alloc();
+	d->packet = av_packet_alloc();
+	if (!d->context || !d->frame || !d->packet)
+		return false;
+
+	d->context->sample_rate = RATE;
+	av_channel_layout_default(&d->context->ch_layout, 2);
+	uint8_t *extra = NULL;
+	size_t size = 0;
+	if (obs_encoder_get_extra_data(encoder, &extra, &size) && size) {
+		d->context->extradata = av_mallocz(size + AV_INPUT_BUFFER_PADDING_SIZE);
+		memcpy(d->context->extradata, extra, size);
+		d->context->extradata_size = (int)size;
+	}
+	return avcodec_open2(d->context, codec, NULL) >= 0;
+}
+
+static bool decoder_start(void *data)
+{
+	struct decoder *d = data;
+	if (!obs_output_can_begin_data_capture(d->output, 0) || !obs_output_initialize_encoders(d->output, 0) ||
+	    !decoder_open(d))
+		return false;
+	return obs_output_begin_data_capture(d->output, 0);
+}
+
+static void decoder_stop(void *data, uint64_t ts)
+{
+	UNUSED_PARAMETER(ts);
+	struct decoder *d = data;
+	obs_output_end_data_capture(d->output);
+}
+
+static void decoder_packet(void *data, struct encoder_packet *packet)
+{
+	struct decoder *d = data;
+	if (!packet || av_new_packet(d->packet, (int)packet->size) < 0)
+		return;
+	memcpy(d->packet->data, packet->data, packet->size);
+	if (avcodec_send_packet(d->context, d->packet) < 0)
+		d->errors++;
+	av_packet_unref(d->packet);
+
+	while (avcodec_receive_frame(d->context, d->frame) >= 0) {
+		const uint32_t frames = (uint32_t)d->frame->nb_samples;
+		if (d->frame->format == AV_SAMPLE_FMT_FLTP) {
+			keep(&recording, (const float *)d->frame->data[0], (const float *)d->frame->data[1], frames);
+			continue;
+		}
+		/* AV_SAMPLE_FMT_S16, the only other one here */
+		const int16_t *in = (const int16_t *)d->frame->data[0];
+		for (uint32_t i = 0; i < frames; i++) {
+			const float x[2] = {in[2 * i] / 32768.0f, in[2 * i + 1] / 32768.0f};
+			keep(&recording, &x[0], &x[1], 1);
+		}
+	}
+}
+
+static struct obs_output_info decoder_info = {
+	.id = "test_decoder",
+	.flags = OBS_OUTPUT_AUDIO | OBS_OUTPUT_ENCODED,
+	.get_name = decoder_name,
+	.create = decoder_create,
+	.destroy = decoder_destroy,
+	.start = decoder_start,
+	.stop = decoder_stop,
+	.encoded_packet = decoder_packet,
+	.encoded_audio_codecs = "aac;pcm_s16le",
+};
+
+static obs_output_t *start_decoder(const char *encoder_id)
+{
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_int(settings, "bitrate", 192);
+	obs_encoder_t *encoder = obs_audio_encoder_create(encoder_id, "encoder", settings, 0, NULL);
+	obs_data_release(settings);
+	assert_non_null(encoder);
+	obs_encoder_set_audio(encoder, obs_get_audio());
+
+	obs_output_t *output = obs_output_create("test_decoder", "decoder", NULL, NULL);
+	assert_non_null(output);
+	obs_output_set_audio_encoder(output, encoder, 0);
+	obs_encoder_release(encoder); /* the output keeps it */
+	assert_true(obs_output_start(output));
+	return output;
+}
+
+static void stop_decoder(obs_output_t *output)
+{
+	obs_output_stop(output);
+	for (int i = 0; i < 500 && obs_output_active(output); i++)
+		os_sleep_ms(10);
+	assert_false(obs_output_active(output));
+	assert_int_equal(((struct decoder *)obs_obj_get_data(output))->errors, 0);
+	obs_output_release(output);
 }
 
 /* Records the mixer's output, RECORD_FRAMES frames of it. */
@@ -232,10 +375,17 @@ static struct quality measure(const float *x, int ch)
 	return q;
 }
 
-static bool is_the_tone(const struct quality *q, double level)
+/* How clean the tone must be. `worst` is relative to the level. */
+struct limits {
+	double snr_db;
+	double worst;
+};
+static const struct limits UNCHANGED = {.snr_db = 70.0, .worst = 0.02};
+
+static bool is_the_tone(const struct quality *q, double level, const struct limits *limits)
 {
-	return fabs(q->level / level - 1.0) < 0.02 && q->snr_db >= 70.0 && q->pitch_hz < 0.05 &&
-	       q->separation_db >= 60.0 && q->worst < 0.02 * level;
+	return fabs(q->level / level - 1.0) < 0.02 && q->snr_db >= limits->snr_db && q->pitch_hz < 0.05 &&
+	       q->separation_db >= 60.0 && q->worst < limits->worst * level;
 }
 
 static void print_quality(const char *what, int ch, const struct quality *q)
@@ -284,6 +434,9 @@ static int group_setup(void **state)
 		return -1;
 	obs_register_source(&pipewire_audio_capture_info);
 	obs_register_source(&pulse_input_capture);
+	obs_register_encoder(&aac_encoder_info);
+	obs_register_encoder(&pcm_encoder_info);
+	obs_register_output(&decoder_info);
 	obs_module_t *filters;
 	if (obs_open_module(&filters, FILTERS_MODULE_PATH, FILTERS_DATA_PATH) != MODULE_SUCCESS ||
 	    !obs_init_module(filters))
@@ -354,7 +507,7 @@ static void damage_fails_the_measurements(void **state)
 		for (int ch = 0; ch < 2; ch++) {
 			const struct quality q = measure(data[ch], ch);
 			print_quality(damage_names[damage], ch, &q);
-			good = good && is_the_tone(&q, AMPLITUDE);
+			good = good && is_the_tone(&q, AMPLITUDE, &UNCHANGED);
 		}
 		if (good != (damage == NOTHING)) {
 			fprintf(stderr, "%s: the measurements %s\n", damage_names[damage], good ? "pass" : "fail");
@@ -380,17 +533,26 @@ static void add_filter(obs_source_t *source, const char *id, const char *setting
 	obs_source_release(filter);
 }
 
-/* One capture with a new source: true if the mixer put out the tone. */
-static bool capture(const char *id, bool filters)
+/* The way of the sound from the server to the recording. */
+struct path {
+	const char *name;
+	const char *source;
+	bool filters;
+	const char *encoder; /* NULL: right from the mixer */
+	struct limits limits;
+};
+
+/* One capture with a new source: true if the tone comes out. */
+static bool capture(const struct path *path)
 {
 	obs_data_t *settings = obs_data_create();
 	obs_data_set_string(settings, "device_id", TONE_NODE);
-	obs_source_t *source = obs_source_create(id, "mic", settings, NULL);
+	obs_source_t *source = obs_source_create(path->source, "mic", settings, NULL);
 	obs_data_release(settings);
 	assert_non_null(source);
 
 	double level = AMPLITUDE;
-	if (filters) {
+	if (path->filters) {
 		/* Quieter than the thresholds of the compressor (-18 dB) and
 		 * the limiter (-6 dB), so neither may change the shape. */
 		add_filter(source, "gain_filter", "db", GAIN_DB);
@@ -399,14 +561,21 @@ static bool capture(const char *id, bool filters)
 		level *= pow(10.0, (GAIN_DB + MAKEUP_DB) / 20.0);
 	}
 
-	obs_add_raw_audio_callback(0, NULL, record, &recording);
+	obs_output_t *output = NULL;
+	if (path->encoder)
+		output = start_decoder(path->encoder);
+	else
+		obs_add_raw_audio_callback(0, NULL, record, &recording);
 	obs_set_output_source(0, source);
 
 	/* The first sound can come late: PipeWire links the two streams while
 	 * libobs is already mixing. */
 	os_sleep_ms(1500);
 	const bool full = record_output();
-	obs_remove_raw_audio_callback(0, record, &recording);
+	if (output)
+		stop_decoder(output);
+	else
+		obs_remove_raw_audio_callback(0, record, &recording);
 	obs_set_output_source(0, NULL);
 	obs_source_release(source);
 	assert_true(full);
@@ -414,8 +583,8 @@ static bool capture(const char *id, bool filters)
 	bool good = true;
 	for (int ch = 0; ch < 2; ch++) {
 		const struct quality q = measure(recording.data[ch], ch);
-		print_quality(filters ? "filters" : id, ch, &q);
-		good = good && is_the_tone(&q, level);
+		print_quality(path->name, ch, &q);
+		good = good && is_the_tone(&q, level, &path->limits);
 	}
 	return good;
 }
@@ -426,14 +595,14 @@ static bool capture(const char *id, bool filters)
  * does so in every capture, so one of three must be clean. */
 #define CAPTURES 3
 
-static void capture_and_check(const char *id, bool filters)
+static void capture_and_check(const struct path *path)
 {
 	if (!have_display())
 		skip();
 
 	bool good = false;
 	for (int i = 0; i < CAPTURES && !good; i++)
-		good = capture(id, filters);
+		good = capture(path);
 
 	fprintf(stderr, "largest block of the server: %ld frames\n", os_atomic_load_long(&tone.largest_block));
 	assert_int_equal(os_atomic_load_long(&tone.largest_block), QUANTUM);
@@ -443,7 +612,7 @@ static void capture_and_check(const char *id, bool filters)
 static void pipewire_capture_is_clean(void **state)
 {
 	UNUSED_PARAMETER(state);
-	capture_and_check("pipewire_audio_capture", false);
+	capture_and_check(&(struct path){.name = "PipeWire", .source = "pipewire_audio_capture", .limits = UNCHANGED});
 }
 
 /* The same through pipewire-pulse, as in a scene collection from before the
@@ -451,14 +620,36 @@ static void pipewire_capture_is_clean(void **state)
 static void pulse_capture_is_clean(void **state)
 {
 	UNUSED_PARAMETER(state);
-	capture_and_check("pulse_input_capture", false);
+	capture_and_check(&(struct path){.name = "PulseAudio", .source = "pulse_input_capture", .limits = UNCHANGED});
 }
 
 /* A microphone with the usual filters: gain, compressor and limiter. */
 static void filters_below_the_threshold_only_change_the_level(void **state)
 {
 	UNUSED_PARAMETER(state);
-	capture_and_check("pipewire_audio_capture", true);
+	capture_and_check(&(struct path){.name = "filters",
+					 .source = "pipewire_audio_capture",
+					 .filters = true,
+					 .limits = UNCHANGED});
+}
+
+/* As in a recording: encoded by OBS and decoded again. */
+static void pcm_keeps_the_tone(void **state)
+{
+	UNUSED_PARAMETER(state);
+	capture_and_check(&(struct path){.name = "PCM",
+					 .source = "pipewire_audio_capture",
+					 .encoder = "ffmpeg_pcm_s16le",
+					 .limits = UNCHANGED});
+}
+
+static void aac_keeps_the_tone(void **state)
+{
+	UNUSED_PARAMETER(state);
+	capture_and_check(&(struct path){.name = "AAC",
+					 .source = "pipewire_audio_capture",
+					 .encoder = "ffmpeg_aac",
+					 .limits = {.snr_db = 50.0, .worst = 0.05}});
 }
 
 int main(void)
@@ -468,6 +659,8 @@ int main(void)
 		cmocka_unit_test(pipewire_capture_is_clean),
 		cmocka_unit_test(pulse_capture_is_clean),
 		cmocka_unit_test(filters_below_the_threshold_only_change_the_level),
+		cmocka_unit_test(pcm_keeps_the_tone),
+		cmocka_unit_test(aac_keeps_the_tone),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }
