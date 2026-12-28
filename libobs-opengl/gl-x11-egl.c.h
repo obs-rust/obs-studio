@@ -730,13 +730,18 @@ static void gl_x11_egl_device_present(gs_device_t *device)
 	/* Only a caller that drew without asking can find a swap in progress. */
 	gl_x11_egl_presenter_wait(presenter);
 
+	/* Let the surface go, so that the present thread can take it. If it
+	 * stays here, present it here: the next frame hands over again. */
+	if (!gl_x11_egl_make_current(plat, plat->pbuffer)) {
+		if (!eglSwapBuffers(plat->edisplay, wi->surface))
+			blog(LOG_ERROR, "Cannot swap EGL buffers: %s", get_egl_error_string());
+		return;
+	}
+
 	if (presenter->drawn)
 		glDeleteSync(presenter->drawn);
 	presenter->drawn = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
 	glFlush();
-
-	/* Let the surface go, so that the present thread can take it. */
-	gl_x11_egl_make_current(plat, plat->pbuffer);
 
 	pthread_mutex_lock(&presenter->mutex);
 	presenter->busy = true;
@@ -758,7 +763,7 @@ static bool gl_x11_egl_device_is_present_ready(gs_device_t *device)
 	/* The swap chain was loaded before, or its present just returned. */
 	if (device->plat->draw_surface != wi->surface)
 		device_enter_context(device);
-	return true;
+	return device->plat->draw_surface == wi->surface;
 }
 
 static struct gs_texture *gl_x11_egl_device_texture_create_from_dmabuf(gs_device_t *device, unsigned int width,
