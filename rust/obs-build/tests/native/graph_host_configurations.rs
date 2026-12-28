@@ -314,6 +314,113 @@ fn native_graph_fragments_preserve_cross_target_references() {
     );
 }
 
+#[test]
+fn graph_load_avoids_read_value_to_string_double_parse_and_validates_duplicates() {
+    use obs_build::validation::graph::Graph;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = fs::read_to_string(root.join("rust/obs-build/src/validation/graph.rs")).unwrap();
+    assert!(
+        !source.contains("Self::parse(&Self::read_value(path)?.to_string())"),
+        "Graph::load must deserialize directly without read_value()?.to_string() double-parse"
+    );
+
+    let fixture = tempfile::tempdir().unwrap();
+    for (owner, test_name) in [("a", "shared_test"), ("b", "shared_test")] {
+        fs::write(
+            fixture.path().join(format!("{owner}.json")),
+            serde_json::json!({
+                "schema": 1,
+                "targets": {owner: {"sources": [format!("{owner}.c")]}},
+                "tests": {test_name: {"target": owner}}
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+    let error = Graph::load(fixture.path()).unwrap_err();
+    assert!(
+        error.contains("duplicate native test tests: shared_test"),
+        "Graph::load must reject duplicate tests across fragments: {error}"
+    );
+}
+
+#[test]
+fn graph_load_fragment_and_read_fragment_value_load_only_requested_owners() {
+    use obs_build::validation::graph::Graph;
+    let fixture = tempfile::tempdir().unwrap();
+    for owner in ["alpha", "beta"] {
+        fs::write(
+            fixture.path().join(format!("{owner}.json")),
+            serde_json::json!({
+                "schema": 1,
+                "targets": {owner: {"sources": [format!("{owner}.c")]}},
+                "tests": {owner: {"target": owner}}
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+    // Unrelated malformed fragment proves O(k) fragment loading does not scan the directory.
+    fs::write(fixture.path().join("broken.json"), "{not-valid-json").unwrap();
+    // Fragment with wrong test target proves single-fragment owner validation stays enforced.
+    fs::write(
+        fixture.path().join("bad_owner.json"),
+        serde_json::json!({
+            "schema": 1,
+            "targets": {"bad_owner": {"sources": ["bad_owner.c"]}},
+            "tests": {"bad_owner": {"target": "other_target"}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    // Fragment with unsupported schema proves schema validation stays enforced.
+    fs::write(
+        fixture.path().join("bad_schema.json"),
+        serde_json::json!({
+            "schema": 2,
+            "targets": {"bad_schema": {"sources": ["bad_schema.c"]}},
+            "tests": {"bad_schema": {"target": "bad_schema"}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let single = Graph::load_fragment(fixture.path(), "alpha").unwrap();
+    assert_eq!(
+        single
+            .targets
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["alpha"]
+    );
+    assert_eq!(
+        single.tests.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["alpha"]
+    );
+
+    let pair = Graph::load_fragments(fixture.path(), &["beta", "alpha"]).unwrap();
+    assert_eq!(
+        pair.targets.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["alpha", "beta"]
+    );
+
+    let raw_single = Graph::read_fragment_value(fixture.path(), "alpha").unwrap();
+    assert_eq!(
+        raw_single["targets"]["alpha"]["sources"],
+        serde_json::json!(["alpha.c"])
+    );
+    assert_eq!(raw_single["tests"]["alpha"]["target"], "alpha");
+
+    let raw_pair = Graph::read_fragments_value(fixture.path(), &["alpha", "beta"]).unwrap();
+    assert_eq!(raw_pair["targets"].as_object().unwrap().len(), 2);
+
+    assert!(Graph::load_fragment(fixture.path(), "bad_owner").is_err());
+    assert!(Graph::load_fragment(fixture.path(), "bad_schema").is_err());
+    assert!(Graph::load_fragments(fixture.path(), &["alpha", "alpha"]).is_err());
+    assert!(Graph::load(fixture.path()).is_err());
+}
+
 /// The optional baseline is a migration audit input, never a checked-in second graph.
 #[test]
 fn canonical_graph_fragments_match_documents_across_hosts() {

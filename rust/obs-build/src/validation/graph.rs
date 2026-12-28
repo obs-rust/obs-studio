@@ -707,6 +707,25 @@ impl Graph {
         Self::parse(&Self::read_value(path)?.to_string())
     }
 
+    pub fn load_fragment(_dir: &Path, _owner: &str) -> Result<Self, String> {
+        Err("Graph::load_fragment not yet implemented".into())
+    }
+
+    pub fn load_fragments(_dir: &Path, _owners: &[&str]) -> Result<Self, String> {
+        Err("Graph::load_fragments not yet implemented".into())
+    }
+
+    pub fn read_fragment_value(_dir: &Path, _owner: &str) -> Result<serde_json::Value, String> {
+        Err("Graph::read_fragment_value not yet implemented".into())
+    }
+
+    pub fn read_fragments_value(
+        _dir: &Path,
+        _owners: &[&str],
+    ) -> Result<serde_json::Value, String> {
+        Err("Graph::read_fragments_value not yet implemented".into())
+    }
+
     /// Assemble the canonical directory, retaining every raw field for tooling.
     /// A single document is accepted for isolated fixtures.
     pub fn read_value(path: &Path) -> Result<serde_json::Value, String> {

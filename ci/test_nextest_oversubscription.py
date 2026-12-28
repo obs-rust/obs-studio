@@ -13,6 +13,7 @@ two concurrent tests while the rest of the run oversubscribes.
 from __future__ import annotations
 
 import importlib.util
+import re
 import tomllib
 import unittest
 from pathlib import Path
@@ -20,6 +21,23 @@ from unittest import mock
 
 CI = Path(__file__).resolve().parent
 CONFIG = CI / "nextest.toml"
+
+
+def _matches_native_build_filter(expr: str, test_name: str) -> bool:
+    """Evaluate conjunctions of `test(/regex/)` and `!test(/regex/)` terms."""
+    terms = [part.strip() for part in expr.split("&")]
+    assert terms, f"empty filter expression: {expr}"
+    for term in terms:
+        negated = term.startswith("!")
+        body = term[1:].strip() if negated else term
+        match = re.fullmatch(r"test\(/(.+)/\)", body)
+        assert match is not None, f"unsupported filter term {term!r} in {expr!r}"
+        matched = re.search(match.group(1), test_name) is not None
+        if negated:
+            matched = not matched
+        if not matched:
+            return False
+    return True
 
 spec = importlib.util.spec_from_file_location("oversubscription_gate", CI / "local_gate.py")
 assert spec is not None and spec.loader is not None
@@ -139,6 +157,42 @@ class FastGateOversubscriptionTest(unittest.TestCase):
                                   if "priority" in rule and f"test(/{pattern}/)" in rule.get("filter", "")]
                     self.assertTrue(priorities and priorities[0] > 0,
                                     f"{profile}: {pattern} must start before ordinary tests")
+
+    def test_pure_json_registration_tests_bypass_native_build_cap(self):
+        # #8229: pure-JSON registration and guard tests do not invoke cmake or
+        # compilers, so they run at full nextest concurrency while compiler and
+        # cmake tests stay capped at max-threads = 2.
+        unthrottled = (
+            "native_build::canonical_canvas_release_is_registered::canonical_canvas_release_is_registered",
+            "native_build::canonical_audio_filter_scalars_are_registered::canonical_audio_filter_scalars_are_registered",
+            "native_build::canonical_qsv_host_is_registered",
+            "native_build::canonical_qt_widgets_is_registered::canonical_qt_widgets_guards",
+        )
+        throttled = (
+            "native_build::mixed_objective_languages_compile_load_and_rebuild_with_unity_and_pch_unity_false_pch_false",
+            "native_build::pch_preserves_mixed_languages_unity_and_header_flag_invalidation_unity_false",
+            "native_build::arc_and_manual_groups_keep_source_flags_through_expansion_and_pch_separate_false_pch_false",
+            "native_build::canonical_qt_core_filename_is_registered::qt_core_filename_other_hosts_configure_without_optional_sdks",
+            "native_build::canonical_portal_output_is_registered::portal_output_other_hosts_configure_without_daemon_sdks",
+            "native_build::canonical_qt_widgets_is_registered::canonical_qt_widgets_cmake_without_qt",
+        )
+        for profile in ("default", "full"):
+            overrides = self.cfg["profile"][profile].get("overrides", [])
+            grouped = [o for o in overrides if o.get("test-group") == "native-build"]
+            self.assertEqual(len(grouped), 1, f"{profile}: expected one native-build override")
+            expr = grouped[0]["filter"]
+            for name in unthrottled:
+                with self.subTest(profile=profile, unthrottled=name):
+                    self.assertFalse(
+                        _matches_native_build_filter(expr, name),
+                        f"{profile}: pure-JSON test {name} must not be throttled by {expr!r}",
+                    )
+            for name in throttled:
+                with self.subTest(profile=profile, throttled=name):
+                    self.assertTrue(
+                        _matches_native_build_filter(expr, name),
+                        f"{profile}: compiler/CMake test {name} must stay in native-build ({expr!r})",
+                    )
 
 
 if __name__ == "__main__":
