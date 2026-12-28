@@ -58,7 +58,7 @@ if(OBS_LIBOBS_BACKEND STREQUAL HYBRID)
     MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"
     CRATES obs-nvenc-plugin
     CRATE_TYPES staticlib
-    PROFILE release
+    PROFILE "${OBS_RUST_PROFILE}"
   )
   obs_serialize_cargo_build(obs-nvenc-plugin)
   target_link_libraries(obs-nvenc PRIVATE obs_nvenc_plugin-static)

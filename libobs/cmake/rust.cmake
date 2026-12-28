@@ -15,15 +15,7 @@ endif()
 FetchContent_Declare(Corrosion GIT_REPOSITORY https://github.com/corrosion-rs/corrosion.git GIT_TAG v0.5.2)
 FetchContent_MakeAvailable(Corrosion)
 
-# Pin a panic=abort Cargo profile for the staticlib (#80, #6580): default
-# `release` keeps shipping ThinLTO; Tier 2 may opt into `tier2` (inherits
-# release's panic=abort, lto=off). Reject any other profile so a dev/unwind
-# archive can never be linked across the C ABI.
-set(OBS_RUST_PROFILE "release" CACHE STRING "Cargo profile for libobs-rust (release or tier2)")
-mark_as_advanced(OBS_RUST_PROFILE)
-if(NOT OBS_RUST_PROFILE STREQUAL "release" AND NOT OBS_RUST_PROFILE STREQUAL "tier2")
-  message(FATAL_ERROR "OBS_RUST_PROFILE must be 'release' or 'tier2', got '${OBS_RUST_PROFILE}'")
-endif()
+obs_rust_profile()
 
 corrosion_import_crate(
   MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"

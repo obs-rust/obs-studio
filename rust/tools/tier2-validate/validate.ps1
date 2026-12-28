@@ -98,9 +98,15 @@ function Get-Exports($dll) {
   return $names
 }
 
+$tier2RustProfile = if ($env:OBS_RUST_PROFILE) { $env:OBS_RUST_PROFILE } else { 'tier2' }
+if ($tier2RustProfile -notin @('tier2', 'release')) {
+  throw "OBS_RUST_PROFILE must be tier2 or release, got '$tier2RustProfile'"
+}
+
 $build = 'build_rust'
 Write-Host '== configure (libobs and libobs-c-reference)'
 cmake --preset windows-ci-x64 -B $build -DOBS_RELWITHDEBINFO_IPO=OFF `
+  "-DOBS_RUST_PROFILE=$tier2RustProfile" `
   -DENABLE_UNIT_TESTS=ON -DOBS_BUILD_C_REFERENCE=ON -DOBS_LIBOBS_BACKEND=HYBRID `
   -DOBS_BUILD_NATIVE_TIER2=ON `
   -DENABLE_FRONTEND=OFF -DENABLE_SCRIPTING=OFF -DENABLE_BROWSER=OFF `
@@ -181,9 +187,15 @@ $nativeOutput = Join-Path $RepoRoot "$build/cargo-native-core"
 $nativeRust = Join-Path $RepoRoot "$build/cargo-native-rust"
 $nativeTests = Join-Path $RepoRoot "$build/cargo-native-tests"
 $nativeDependencies = Split-Path $avcodec.DirectoryName
-soldr cargo build -p libobs-rust --release --target $nativeTarget --target-dir $nativeRust
-if ($LASTEXITCODE -ne 0) { throw "Cargo Rust archive failed ($LASTEXITCODE)" }
-$nativeArchive = Join-Path $nativeRust "$nativeTarget/release/libobs_rust.lib"
+$nativeArchive = @(
+  (Join-Path $RepoRoot "$build/cargo/build/$nativeTarget/$tier2RustProfile/libobs_rust.lib"),
+  (Join-Path $RepoRoot "$build/cargo/build/$tier2RustProfile/libobs_rust.lib")
+) | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $nativeArchive) {
+  soldr cargo build -p libobs-rust --profile $tier2RustProfile --target $nativeTarget --target-dir $nativeRust
+  if ($LASTEXITCODE -ne 0) { throw "Cargo Rust archive failed ($LASTEXITCODE)" }
+  $nativeArchive = Join-Path $nativeRust "$nativeTarget/$tier2RustProfile/libobs_rust.lib"
+}
 $env:OBS_BUILD_WINDOWS_DEPENDENCIES = $nativeDependencies
 $env:OBS_BUILD_WINDOWS_TARGET = $nativeTarget
 $env:OBS_BUILD_WINDOWS_OUTPUT = $nativeOutput

@@ -28,7 +28,7 @@ if(OBS_LIBOBS_BACKEND STREQUAL HYBRID)
     MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"
     CRATES obs-filters-plugin
     CRATE_TYPES staticlib
-    PROFILE release
+    PROFILE "${OBS_RUST_PROFILE}"
   )
   obs_serialize_cargo_build(obs-filters-plugin)
   target_link_libraries(obs-filters-dsp INTERFACE obs_filters_plugin-static)

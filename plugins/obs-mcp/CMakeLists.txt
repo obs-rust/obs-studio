@@ -35,7 +35,7 @@ corrosion_import_crate(
   CRATES obs-mcp-module
   CRATE_TYPES staticlib
   FEATURES embedded-host
-  PROFILE release
+  PROFILE "${OBS_RUST_PROFILE}"
 )
 obs_serialize_cargo_build(obs-mcp-module)
 
