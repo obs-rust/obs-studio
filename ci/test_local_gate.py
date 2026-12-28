@@ -303,11 +303,174 @@ class SelfTestTest(unittest.TestCase):
         self.assertTrue(any("output of test_local_gate.py" in line for line in printed), printed)
 
     def test_workers_follow_usable_cpus_capped(self):
-        # 164 s of serial self-tests made ./lint slow (#949); a CPU-limited
-        # container must not start every file at once.
-        for usable, want in ((None, 1), (1, 1), (4, 4), (64, local_gate.SELF_TEST_MAX_WORKERS)):
-            with mock.patch.object(local_gate.os, "process_cpu_count", create=True, return_value=usable):
-                self.assertEqual(local_gate.self_test_workers(), want, usable)
+        # 164 s of serial self-tests made ./lint slow (#949); scale with cgroup
+        # cpu_limit() up to SELF_TEST_MAX_WORKERS (32) and honour
+        # OBS_GATE_SELF_TEST_WORKERS override (#8230).
+        self.assertEqual(local_gate.SELF_TEST_MAX_WORKERS, 32)
+        clean_env = {k: v for k, v in os.environ.items() if k != "OBS_GATE_SELF_TEST_WORKERS"}
+        with tempfile.TemporaryDirectory() as directory:
+            quota = Path(directory) / "cpu.max"
+            quota.write_text("max 100000\n", encoding="utf-8")
+            with (
+                mock.patch.dict(os.environ, clean_env, clear=True),
+                mock.patch.object(local_gate, "CGROUP_CPU_MAX", quota),
+            ):
+                for usable, want in ((None, 1), (1, 1), (4, 4), (16, 16), (32, 32), (64, 32)):
+                    with (
+                        self.subTest(usable=usable),
+                        mock.patch.object(local_gate.os, "process_cpu_count", create=True, return_value=usable),
+                    ):
+                        self.assertEqual(local_gate.self_test_workers(), want, usable)
+
+                # Cgroup quota clamps host process_cpu_count.
+                for text, want in (("400000 100000\n", 4), ("1600000 100000\n", 16)):
+                    quota.write_text(text, encoding="utf-8")
+                    with (
+                        self.subTest(cgroup=text.strip()),
+                        mock.patch.object(local_gate.os, "process_cpu_count", create=True, return_value=64),
+                    ):
+                        self.assertEqual(local_gate.self_test_workers(), want)
+
+            # OBS_GATE_SELF_TEST_WORKERS explicitly overrides cpu_limit().
+            for raw, want in (("6", 6), ("48", 48)):
+                with (
+                    self.subTest(override=raw),
+                    mock.patch.dict(os.environ, {**clean_env, "OBS_GATE_SELF_TEST_WORKERS": raw}, clear=True),
+                ):
+                    self.assertEqual(local_gate.self_test_workers(), want)
+            for bad in ("0", "-2", "not-a-number"):
+                with (
+                    self.subTest(bad_override=bad),
+                    mock.patch.dict(os.environ, {**clean_env, "OBS_GATE_SELF_TEST_WORKERS": bad}, clear=True),
+                    self.assertRaises(SystemExit),
+                ):
+                    local_gate.self_test_workers()
+
+    def test_compact_ci_output_suppresses_ok_lines_and_writes_summary(self):
+        # Under GITHUB_ACTIONS=true, suppress per-file ok lines and emit a pass
+        # summary + Top-10 slowest breakdown + $GITHUB_STEP_SUMMARY table (#8230).
+        files = [Path(f"test_mod_{i:02d}.py") for i in range(12)]
+        durations = {f"test_mod_{i:02d}.py": float(i + 1) for i in range(12)}
+        clock = [0.0]
+
+        def fake_monotonic():
+            return clock[0]
+
+        def fake_run(cmd, **kw):
+            name = cmd[cmd.index("-p") + 1]
+            clock[0] += durations[name]
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            summary_file = Path(directory) / "step_summary.md"
+            env = {
+                k: v
+                for k, v in os.environ.items()
+                if k not in ("OBS_GATE_SKIP_SELF_TEST", "OBS_GATE_VERBOSE_SELF_TEST")
+            }
+            env["GITHUB_ACTIONS"] = "true"
+            env["GITHUB_STEP_SUMMARY"] = str(summary_file)
+            with (
+                mock.patch.dict(os.environ, env, clear=True),
+                mock.patch.object(Path, "glob", return_value=files),
+                mock.patch.object(local_gate, "self_test_workers", return_value=1),
+                mock.patch.object(local_gate.time, "monotonic", side_effect=fake_monotonic),
+                mock.patch.object(local_gate.subprocess, "run", side_effect=fake_run),
+                contextlib.redirect_stdout(output),
+            ):
+                local_gate.self_test()
+            summary_md = summary_file.read_text(encoding="utf-8")
+
+        text = output.getvalue()
+        self.assertNotIn("  ok  ", text)
+        self.assertIn("+ unittest: 12/12 passed in ", text)
+        self.assertIn("(1 workers)", text)
+        self.assertIn("test_mod_11.py", text)
+        self.assertIn("test_mod_02.py", text)
+        self.assertNotIn("test_mod_00.py", text)
+        self.assertNotIn("test_mod_01.py", text)
+        self.assertIn("| Module | Duration | Status |", summary_md)
+        self.assertIn("`test_mod_11.py`", summary_md)
+        self.assertNotIn("`test_mod_00.py`", summary_md)
+
+    def test_compact_ci_output_preserves_fail_lines_for_push_regex(self):
+        # Failing runs in CI still print `  FAIL <secs>s <name>` matching
+        # ./push's _FAILED_SELF_TEST regex plus full captured failure output (#8230).
+        import re
+
+        push_regex = re.compile(r"^\s*FAIL\s+[0-9.]+s\s+(\S+)\s*$")
+        files = [Path("test_pass_a.py"), Path("test_fail_b.py"), Path("test_pass_c.py")]
+
+        def fake_run(cmd, **kw):
+            name = cmd[cmd.index("-p") + 1]
+            code = 1 if name == "test_fail_b.py" else 0
+            return subprocess.CompletedProcess(cmd, code, f"captured output of {name}\n", "")
+
+        output = io.StringIO()
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("OBS_GATE_SKIP_SELF_TEST", "OBS_GATE_VERBOSE_SELF_TEST", "GITHUB_STEP_SUMMARY")
+        }
+        env["GITHUB_ACTIONS"] = "true"
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(Path, "glob", return_value=files),
+            mock.patch.object(local_gate, "self_test_workers", return_value=1),
+            mock.patch.object(local_gate.subprocess, "run", side_effect=fake_run),
+            contextlib.redirect_stdout(output),
+            self.assertRaises(subprocess.CalledProcessError),
+        ):
+            local_gate.self_test()
+
+        text = output.getvalue()
+        self.assertNotIn("  ok  ", text)
+        matched = [m.group(1) for line in text.splitlines() if (m := push_regex.match(line))]
+        self.assertEqual(matched, ["test_fail_b.py"], text)
+        self.assertIn("captured output of test_fail_b.py", text)
+
+    def test_verbose_opt_out_and_local_default_print_ok_lines_while_quiet_compacts(self):
+        files = [Path("test_alpha.py"), Path("test_beta.py")]
+
+        def fake_run(cmd, **kw):
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        base_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in (
+                "OBS_GATE_SKIP_SELF_TEST",
+                "OBS_GATE_VERBOSE_SELF_TEST",
+                "GITHUB_ACTIONS",
+                "GITHUB_STEP_SUMMARY",
+            )
+        }
+        cases = (
+            ("ci-verbose-opt-out", {**base_env, "GITHUB_ACTIONS": "true", "OBS_GATE_VERBOSE_SELF_TEST": "1"}, False, True),
+            ("local-default", base_env, False, True),
+            ("local-quiet", base_env, True, False),
+        )
+        for label, env, quiet, expect_ok in cases:
+            with self.subTest(case=label):
+                output = io.StringIO()
+                with (
+                    mock.patch.dict(os.environ, env, clear=True),
+                    mock.patch.object(Path, "glob", return_value=files),
+                    mock.patch.object(local_gate, "self_test_workers", return_value=1),
+                    mock.patch.object(local_gate.subprocess, "run", side_effect=fake_run),
+                    contextlib.redirect_stdout(output),
+                ):
+                    if quiet:
+                        local_gate.self_test(quiet=True)
+                    else:
+                        local_gate.self_test()
+                text = output.getvalue()
+                if expect_ok:
+                    self.assertIn("  ok  ", text)
+                else:
+                    self.assertNotIn("  ok  ", text)
+                    self.assertIn("+ unittest: 2/2 passed in ", text)
 
     def test_timeout_output_is_readable_and_other_failures_are_aggregated(self):
         for stdout, stderr, expected in (
