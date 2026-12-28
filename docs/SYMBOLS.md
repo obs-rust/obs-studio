@@ -155,7 +155,7 @@ scanning `modules` for that `guid` and `age`.
 hosted on GitHub Pages:
 
 ```text
-https://obs-rust.github.io/obs-studio-symbols/pdb/<name>/<GUID><age>/<name>.pdb   # PE (SymStore)
+https://obs-rust.github.io/obs-studio-symbols/pdb/<name>.pdb/<GUID><age>/<name>.pdb   # PE (SymStore)
 https://obs-rust.github.io/obs-studio-symbols/elf/<build-id>/debug              # ELF/DWARF
 https://obs-rust.github.io/obs-studio-symbols/macho/<uuid>/<name>.dSYM/...      # Mach-O
 ```
@@ -164,7 +164,7 @@ Because the CodeView record in our Windows binaries is a bare file name,
 WinDbg and Visual Studio would resolve PDBs by GUID with no custom code:
 
 ```text
-set _NT_SYMBOL_PATH=srv*C:\symcache*https://obs-rust.github.io/obs-studio-symbols
+set _NT_SYMBOL_PATH=srv*C:\symcache*https://obs-rust.github.io/obs-studio-symbols/pdb
 ```
 
 That one line would turn a client-supplied dump into a symbolized stack on a
