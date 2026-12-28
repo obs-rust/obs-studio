@@ -263,6 +263,47 @@ class SanitizeHarnessTest(unittest.TestCase):
         # The binary the test names never appears in the command line.
         self.assertEqual(self.module.test_command(self.module.Test("test_other", "", (str(binary),))), [])
 
+    def test_only_the_display_wrapper_is_dropped(self):
+        """The private sound server wrapper stays in front of the binary, or
+        the pulse tests exit 77 under every tool (#7889)."""
+        binary = self.executable("test_pulse_monitor_device")
+        wrapper = ("/usr/bin/uv", "run", "--script", "/src/test/cmocka/test_pulse_monitor_device.py")
+        cases = {
+            # ctest's own forms of the display wrappers (ctest --show-only).
+            "no display wrapper": (),
+            "xvfb-run -a": ("/usr/bin/xvfb-run", "-a"),
+            "xvfb-run -s <screen>": ("/usr/bin/xvfb-run", "-a", "-s", "-screen 0 1280x1024x24 -noreset"),
+            "xvfb-run --server-args=": ("/usr/bin/xvfb-run", "-a", "--server-args=-screen 0 1280x1024x24 -noreset"),
+            "xvfb-run-or-display.sh": ("/src/test/cmocka/xvfb-run-or-display.sh", "-a"),
+        }
+        for label, display in cases.items():
+            with self.subTest(label):
+                test = self.module.Test(
+                    name="test_pulse_monitor_device", workdir="", command=(*display, *wrapper, str(binary), "--verbose")
+                )
+                self.assertEqual(self.module.test_command(test), [*wrapper, str(binary), "--verbose"])
+
+    def test_valgrind_runs_the_binary_without_its_wrappers(self):
+        """valgrind in front of uv would check uv and python, not the test, and
+        the pipewire wrappers take the binary as their only argument (#7889).
+        ASan and TSan keep the wrapper."""
+        binary = self.executable("test_pulse_monitor_device")
+        wrapper = ["/usr/bin/uv", "run", "--script", "/src/test/cmocka/test_pulse_monitor_device.py"]
+        test = self.module.Test(name="test_pulse_monitor_device", workdir=str(self.out), command=())
+        layout = self.module.Layout(root=self.out, out=self.out, build=self.out, inst=self.out, bin_dir=self.out)
+        (self.out / "tests").mkdir()
+        for tool in ("valgrind", "asan", "tsan"):
+            with self.subTest(tool), patch.object(self.module.subprocess, "Popen") as popen:
+                popen.return_value.wait.return_value = 0
+                popen.return_value.returncode = 0
+                self.assertEqual(self.module.run_one_test(tool, test, [*wrapper, str(binary), "-v"], layout), 0)
+                command = popen.call_args.args[0]
+                if tool == "valgrind":
+                    self.assertEqual(command[: len(self.module.VALGRIND)], list(self.module.VALGRIND))
+                    self.assertEqual(command[len(self.module.VALGRIND) + 1 :], [str(binary), "-v"])
+                else:
+                    self.assertEqual(command, [*wrapper, str(binary), "-v"])
+
     def test_a_non_executable_binary_is_not_run(self):
         missing = self.out / "test_missing"
         self.assertEqual(self.module.test_command(self.module.Test("test_missing", "", (str(missing),))), [])

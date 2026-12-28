@@ -521,17 +521,36 @@ class DisplayNumbers:
             return number
 
 
+# The display wrappers ctest puts in front of a test (`ctest --show-only`),
+# and those of xvfb-run's options that take the next argument.
+DISPLAY_WRAPPERS = frozenset({"xvfb-run", "xvfb-run-or-display.sh"})
+DISPLAY_VALUE_OPTIONS = frozenset({"-e", "-f", "-n", "-p", "-s", "-w"})
+
+
+def binary_index(name: str, command: list[str]) -> int | None:
+    """Where the test's own binary is in its command line."""
+    return next((i for i, arg in enumerate(command) if Path(arg).name == name), None)
+
+
 def test_command(test: Test) -> list[str]:
     """The test's own command line, or [] when the command cannot run it.
 
-    `ctest --show-only` reports a wrapper (xvfb-run) in front of the binary;
-    the display is ours, so the wrapper is dropped: the command starts at the
-    first argument whose basename is the test's name.
+    `ctest --show-only` reports a display wrapper (xvfb-run) in front of the
+    test; the display is ours, so that wrapper and its options are dropped.
+    Any other wrapper stays: one in front of the pulse tests starts their
+    private sound server, and without it they exit 77 (skip) (#7889).
     """
     command = list(test.command)
-    while command and Path(command[0]).name != test.name:
+    if command and Path(command[0]).name in DISPLAY_WRAPPERS:
         command = command[1:]
-    if not command or not os.access(command[0], os.X_OK):
+        while command and command[0].startswith("-"):
+            option = command.pop(0)
+            if option == "--":
+                break
+            if option in DISPLAY_VALUE_OPTIONS and command:
+                command.pop(0)
+    index = binary_index(test.name, command)
+    if index is None or not os.access(command[index], os.X_OK):
         return []
     return command
 
@@ -830,7 +849,11 @@ def run_one_test(tool: str, test: Test, command: list[str], layout: Layout, disp
     workdir = Path(test.workdir) if test.workdir else layout.build / "test" / "cmocka"
     env = None
     if tool == "valgrind":
-        command = [*VALGRIND, f"--log-file={tests_dir / f'{test.name}.vg.log'}", *command]
+        # valgrind in front of a wrapper would check uv and python, not the
+        # test, and some wrappers take the binary as their only argument, so
+        # valgrind runs the binary itself, without its wrappers (#7889).
+        index = binary_index(test.name, command) or 0
+        command = [*VALGRIND, f"--log-file={tests_dir / f'{test.name}.vg.log'}", *command[index:]]
     else:
         fast = unwind_policy().fast_unwind(tool, test.name)
         env = dict(os.environ, **sanitizer_options(tests_dir, f"{test.name}.", fast_unwind=fast))
