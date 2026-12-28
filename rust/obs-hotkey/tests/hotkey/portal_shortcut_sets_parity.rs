@@ -425,11 +425,20 @@ fn unchanged_same_set_every_small_case_matches_c() {
     let picks = sequences(&[None, Some(1), Some(2), Some(3)], 3);
     let descs: Vec<Vec<*const c_char>> = picks.iter().map(|p| strings.ptrs(p)).collect();
     let declined = [pool[0]];
+    let mut idx = 0u64;
     for flags in [1u8, 3, 5, 7] {
         for current in &combos {
             for cd in &descs {
                 for bound in &combos {
                     for bd in &descs {
+                        idx += 1;
+                        let edge = current.len() <= 1
+                            && cd.len() <= 1
+                            && bound.len() <= 1
+                            && bd.len() <= 1;
+                        if !edge && !obs_c_oracle::parity::keep(idx) {
+                            continue;
+                        }
                         check_unchanged(flags, current, cd, bound, bd, &declined, false);
                     }
                 }

@@ -154,7 +154,10 @@ fn base() -> Input {
 /// Answers, sizes, starts, offsets and buffer fills around the block edges.
 fn grid() -> Vec<Input> {
     let mut out = Vec::new();
-    for (active, prepare_ok, paused) in [(0, 1, 0), (1, 0, 0), (1, 1, 1), (1, 1, 0)] {
+    // Place the active, prepared, unpaused delivery path first so mutant checks
+    // find delivery-path counterexamples immediately while keeping the exact
+    // same 1,152-case grid (#8228).
+    for (active, prepare_ok, paused) in [(1, 1, 0), (0, 1, 0), (1, 0, 0), (1, 1, 1)] {
         for raw2 in [0, 1] {
             for (planes, audio_size) in [(1, 4), (2, 4), (8, 2), (6, 1)] {
                 for frames in [0, 480, 1024, 2048] {
@@ -257,11 +260,13 @@ fn every_planted_mutant_is_caught() {
     let count = unsafe { oracle_output_raw_audio_callback_mutants() };
     assert_eq!(count, 12);
     let cases = grid();
+    let mut originals: Vec<Option<Run>> = vec![None; cases.len()];
     for index in 0..count {
         assert!(
-            cases
-                .iter()
-                .any(|case| mutant(index, case) != original(case)),
+            cases.iter().enumerate().any(|(i, case)| {
+                let expected = *originals[i].get_or_insert_with(|| original(case));
+                mutant(index, case) != expected
+            }),
             "mutant {index} not caught"
         );
     }
