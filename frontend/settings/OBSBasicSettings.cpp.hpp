@@ -900,7 +900,7 @@ void OBSBasicSettings::BuildAdvancedPage()
 	layout->setContentsMargins(0, 0, 0, 0);
 	layout->addWidget(content);
 
-	/* Between the Video page and the General page's ignoreRecommended. */
+	/* Between the Video page and ignoreRecommended, the next tab stop after this page. */
 	QWidget *previous = ui->ignoreRecommended->previousInFocusChain();
 	while (previous->focusPolicy() == Qt::NoFocus) {
 		previous = previous->previousInFocusChain();
@@ -3121,10 +3121,7 @@ void OBSBasicSettings::LoadHotkeyBackgroundBanner()
 		return combos;
 	};
 	auto offBySetting = [this]() {
-		const QString type =
-			advancedUi ? GetComboData(advancedUi->hotkeyFocusType)
-				   : QString(config_get_string(App()->GetUserConfig(), "General", "HotkeyFocusType"));
-		return type == "DisableHotkeysOutOfFocus";
+		return CurrentHotkeyFocusType() == "DisableHotkeysOutOfFocus";
 	};
 
 	hotkeyBackgroundBanner = new OBSHotkeyBackgroundBanner(ui->hotkeyPage, combos, offBySetting);
@@ -3470,6 +3467,14 @@ bool OBSBasicSettings::CurrentIsSimpleOutputMode() const
 	}
 	const char *mode = config_get_string(main->Config(), "Output", "Mode");
 	return astrcmpi(mode, "Advanced") != 0;
+}
+
+QString OBSBasicSettings::CurrentHotkeyFocusType() const
+{
+	if (advancedUi) {
+		return GetComboData(advancedUi->hotkeyFocusType);
+	}
+	return config_get_string(App()->GetUserConfig(), "General", "HotkeyFocusType");
 }
 
 QString OBSBasicSettings::CurrentSpeakerLayout() const

@@ -243,6 +243,7 @@ private:
 	QString CurrentServiceName() const;
 	bool CurrentIgnoreRecommended() const;
 	bool CurrentIsSimpleOutputMode() const;
+	QString CurrentHotkeyFocusType() const;
 	QString CurrentSpeakerLayout() const;
 
 	OBSPropertiesView *CreateEncoderPropertyView(const char *encoder, const char *path, bool changed = false);
