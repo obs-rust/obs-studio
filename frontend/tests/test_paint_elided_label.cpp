@@ -57,7 +57,9 @@ void test_narrow()
 	for (const QString &style : STYLES) {
 		ElidedLabel label(NAME);
 		const QImage image = drawn(label, 80, style);
-		const int room = label.contentsRect().width();
+		/* QLabel's own indent of a label with a frame. */
+		const int indent = label.frameWidth() ? label.fontMetrics().horizontalAdvance('x') / 2 : 0;
+		const int room = label.contentsRect().width() - indent;
 
 		QLabel expected(shortened(label, room));
 		check(expected.text() != NAME && expected.text().endsWith(QChar(0x2026)), "the name does not fit");
