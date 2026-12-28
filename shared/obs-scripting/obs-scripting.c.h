@@ -36,6 +36,7 @@ extern void obs_lua_script_unload(obs_script_t *s);
 extern void obs_lua_script_destroy(obs_script_t *s);
 extern void obs_lua_load(void);
 extern void obs_lua_unload(void);
+extern void obs_lua_remove_detached_callbacks(void);
 
 extern obs_properties_t *obs_lua_script_get_properties(obs_script_t *script);
 extern void obs_lua_script_update(obs_script_t *script, obs_data_t *settings);
@@ -49,6 +50,7 @@ extern void obs_python_script_unload(obs_script_t *s);
 extern void obs_python_script_destroy(obs_script_t *s);
 extern void obs_python_load(void);
 extern void obs_python_unload(void);
+extern void obs_python_remove_detached_callbacks(void);
 
 extern obs_properties_t *obs_python_script_get_properties(obs_script_t *script);
 extern void obs_python_script_update(obs_script_t *script, obs_data_t *settings);
@@ -194,6 +196,15 @@ void obs_scripting_unload(void)
 
 	pthread_mutex_destroy(&defer_call_mutex);
 	os_sem_destroy(defer_call_semaphore);
+
+	/* libobs can still call a removed callback (#7947). No deferred call can
+	 * add one any more. */
+#if defined(LUAJIT_FOUND)
+	obs_lua_remove_detached_callbacks();
+#endif
+#if defined(Python_FOUND)
+	obs_python_remove_detached_callbacks();
+#endif
 
 	/* ---------------------- */
 

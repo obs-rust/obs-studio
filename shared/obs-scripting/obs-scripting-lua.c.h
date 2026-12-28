@@ -344,9 +344,18 @@ static int obs_lua_remove_main_render_callback(lua_State *script)
 	return 0;
 }
 
-static void defer_add_render(void *cb)
+/* #7947: as in Python, a callback removed before this runs is not added, and
+ * one removed during the add is taken out, so none is left for the unload. */
+static void defer_add_render(void *p_cb)
 {
+	struct lua_obs_callback *cb = p_cb;
+
+	if (script_callback_removed(&cb->base))
+		return;
+
 	obs_add_main_render_callback(obs_lua_main_render_callback, cb);
+	if (script_callback_removed(&cb->base))
+		obs_remove_main_render_callback(obs_lua_main_render_callback, cb);
 }
 
 static int obs_lua_add_main_render_callback(lua_State *script)
@@ -390,9 +399,16 @@ static int obs_lua_remove_tick_callback(lua_State *script)
 	return 0;
 }
 
-static void defer_add_tick(void *cb)
+static void defer_add_tick(void *p_cb)
 {
+	struct lua_obs_callback *cb = p_cb;
+
+	if (script_callback_removed(&cb->base))
+		return;
+
 	obs_add_tick_callback(obs_lua_tick_callback, cb);
+	if (script_callback_removed(&cb->base))
+		obs_remove_tick_callback(obs_lua_tick_callback, cb);
 }
 
 static int obs_lua_add_tick_callback(lua_State *script)
@@ -1354,6 +1370,20 @@ void obs_lua_load(void)
 	startup_script = tmp.array;
 
 	obs_add_tick_callback(lua_tick, NULL);
+}
+
+static void remove_from_libobs(struct script_callback *cb)
+{
+	obs_remove_tick_callback(obs_lua_tick_callback, cb);
+	obs_remove_main_render_callback(obs_lua_main_render_callback, cb);
+}
+
+/* #7947: obs_scripting_unload() calls this before it frees the detached
+ * callbacks. */
+void obs_lua_remove_detached_callbacks(void);
+void obs_lua_remove_detached_callbacks(void)
+{
+	remove_detached_script_callbacks(remove_from_libobs);
 }
 
 void obs_lua_unload(void)
