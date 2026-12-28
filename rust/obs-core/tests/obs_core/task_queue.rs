@@ -108,6 +108,7 @@ struct Model {
     inits: u32,
     video_initialized: bool,
     audio: bool,
+    closed: bool,
     locked: Option<Locked>,
     seen: Vec<Seen>,
     nested: Vec<NestedOut>,
@@ -128,6 +129,7 @@ impl Model {
             inits: 0,
             video_initialized: true,
             audio: true,
+            closed: false,
             locked: None,
             seen: vec![Seen::default(); 8],
             nested: vec![NestedOut::default(); 4],
@@ -296,6 +298,10 @@ impl Host for Model {
     fn lock(&mut self, queue: Locked) {
         self.call(format!("lock {queue:?}"));
         assert_eq!(self.locked.replace(queue), None);
+    }
+    fn graphics_closed(&mut self) -> bool {
+        assert_eq!(self.locked, Some(Locked::Graphics), "read without its lock");
+        self.closed
     }
     fn push(&mut self, queue: Locked, task: Job) {
         self.call(format!("push {queue:?}"));
@@ -544,6 +550,39 @@ fn queue_wait_order() {
             "event_destroy Some(0)",
         ]
     );
+}
+
+/// #7995: after the last graphics drain a task that is waited for is refused,
+/// with or without an event. Only the graphics queue closes, and only for a
+/// caller that waits.
+#[test]
+fn a_closed_graphics_queue_refuses_only_a_task_that_waits() {
+    for fail_inits in [0, 1] {
+        let mut m = Model::new();
+        m.closed = true;
+        m.fail_inits = fail_inits;
+        tq::queue_task(&mut m, TASK_GRAPHICS, Job::Record(0), true);
+        assert_eq!(m.seen[0].runs, 0);
+        assert_eq!((m.pending(), m.live_events()), (0, 0));
+        assert_eq!((m.reads("wait"), m.reads("sleep")), (0, 0));
+        assert_eq!(
+            m.logs.last().unwrap(),
+            &(
+                LOG_WARNING,
+                "obs_queue_task: refused a graphics task that waits: the video has shut down, nothing would run it"
+                    .to_string()
+            )
+        );
+    }
+
+    let mut m = Model::new();
+    m.closed = true;
+    tq::queue_task(&mut m, TASK_GRAPHICS, Job::Record(0), false);
+    assert_eq!((m.pending(), m.logs.len()), (1, 0));
+    for (i, t) in [TASK_AUDIO, TASK_DESTROY].into_iter().enumerate() {
+        tq::queue_task(&mut m, t, Job::Record(i + 1), true);
+        expect_on_own_thread(&m, i + 1, t);
+    }
 }
 
 #[test]

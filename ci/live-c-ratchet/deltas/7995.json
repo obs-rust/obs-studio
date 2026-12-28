@@ -1,0 +1,15 @@
+{
+  "reason": "bug fix: closes the graphics task queue at the last drain, so a late task that waits is refused",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 5
+      },
+      "other": {
+        "files": 0,
+        "lines": 12
+      }
+    }
+  }
+}

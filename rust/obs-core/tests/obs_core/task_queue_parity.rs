@@ -31,7 +31,7 @@ use obs_core::task_queue::{LOG_ERROR, LOG_WARNING, OS_EVENT_TYPE_AUTO, OS_EVENT_
 use proptest::prelude::*;
 
 const LOG: usize = 8192;
-const STATE: usize = 18;
+const STATE: usize = 19;
 
 type InFn = unsafe extern "C" fn(c_int) -> bool;
 type QueueFn = unsafe extern "C" fn(c_int, ObsTask, *mut c_void, bool);
@@ -128,6 +128,9 @@ unsafe impl Calls for Rec {
     fn lock_graphics() {
         Libobs::lock_graphics();
     }
+    fn graphics_closed() -> bool {
+        Libobs::graphics_closed()
+    }
     unsafe fn push_graphics(task: ObsTask, param: *mut c_void) {
         // SAFETY: the stand-in deque push behind the real adapter.
         unsafe { Libobs::push_graphics(task, param) }
@@ -188,7 +191,7 @@ fn run(original: bool, state: &[c_int; STATE]) -> (String, [c_int; 4]) {
     } else {
         (rust_in, rust_queue, rust_destroy)
     };
-    // SAFETY: an 18-int state in the fixture's ranges, a LOG-byte buffer and
+    // SAFETY: a 19-int state in the fixture's ranges, a LOG-byte buffer and
     // a 4-int report. The fixture is this thread's and resets after the run.
     unsafe {
         oracle_task_queue_run(
@@ -279,12 +282,13 @@ fn queue_task_grid() {
     let mut i = 0u64;
     let mut waited = 0usize;
     let mut failed = 0usize;
+    let mut refused = 0usize;
     for task_type in [-1, 0, 1, 2, 3, 4, 99] {
         for task in 0..3 {
             for waits in 0..4 {
                 for flags in 0..8 {
                     for handler in 0..3 {
-                        for rest in 0..8 {
+                        for rest in 0..16 {
                             i += 1;
                             if !obs_c_oracle::parity::keep(i) {
                                 continue;
@@ -303,7 +307,8 @@ fn queue_task_grid() {
                             state[9] = handler;
                             state[13] = rest & 1;
                             state[16] = if rest & 2 != 0 { 7 } else { 0 };
-                            state[15] = rest >> 2;
+                            state[15] = rest >> 2 & 1;
+                            state[18] = rest >> 3;
                             state[12] = (rest % 3) as c_int;
                             if excluded(&state) {
                                 continue;
@@ -311,6 +316,7 @@ fn queue_task_grid() {
                             let log = compare(&state);
                             waited += usize::from(log.contains("wait_end"));
                             failed += usize::from(log.contains("Failed to create"));
+                            refused += usize::from(log.contains("refused a graphics task"));
                         }
                     }
                 }
@@ -319,6 +325,7 @@ fn queue_task_grid() {
     }
     assert!(waited > 0, "no grid case waited");
     assert!(failed > 0, "no grid case failed its event");
+    assert!(refused > 0, "no grid case was refused");
 }
 
 /// `obs_wait_for_destroy_queue()` over the video and audio threads, a
@@ -355,7 +362,7 @@ type Random = (
     (c_int, c_int, c_int, c_int),
     (c_int, [c_int; 4]),
     (c_int, c_int, c_int, c_int),
-    (c_int, c_int, c_int, c_int, c_int),
+    (c_int, c_int, c_int, c_int, c_int, c_int),
 );
 
 /// Every field at random.
@@ -371,13 +378,13 @@ fn random_states_match() {
                 (0..3, prop_oneof![-2..6, Just(99), any::<i32>()], 0..3, 0..2),
                 (-1..4, prop::array::uniform4(0..2)),
                 (0..3, 0..2, 0..2, 0..3),
-                (0..4, 0..2, 0..2, 0..8, 0..2),
+                (0..4, 0..2, 0..2, 0..8, 0..2, 0..2),
             ),
             |(
                 (op, task_type, task, wait),
                 (param, flags),
                 (handler, video, audio, queue),
-                (fail, result, clobber, pending, nested_wait),
+                (fail, result, clobber, pending, nested_wait, closed),
             ): Random| {
                 let task_type = if op == 0 {
                     task_type.rem_euclid(4)
@@ -403,6 +410,7 @@ fn random_states_match() {
                     clobber,
                     pending,
                     nested_wait,
+                    closed,
                 ];
                 if !excluded(&state) {
                     compare(&state);

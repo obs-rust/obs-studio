@@ -932,6 +932,23 @@ void obs_run_remaining_graphics_tasks(void)
 	is_graphics_thread = false;
 }
 
+/* Runs the last tasks. From then on one that waits is refused, in the same
+ * lock that finds the queue empty, so no caller waits for a task that nothing
+ * runs (#7995). */
+void obs_close_graphics_tasks(void)
+{
+	struct obs_core_video *video = &obs->video;
+	bool closed;
+
+	do {
+		obs_run_remaining_graphics_tasks();
+		pthread_mutex_lock(&video->task_mutex);
+		closed = video->tasks.size == 0;
+		video->tasks_closed = closed;
+		pthread_mutex_unlock(&video->task_mutex);
+	} while (!closed);
+}
+
 void *obs_graphics_thread(void *param)
 {
 	obs_host_graphics_thread_begin();

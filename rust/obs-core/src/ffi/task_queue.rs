@@ -88,6 +88,9 @@ pub unsafe trait Calls {
     fn sleep_ms(ms: u32);
     /// `obs_task_queue_lock_graphics()`.
     fn lock_graphics();
+    /// `obs_task_queue_graphics_closed()`: `obs->video.tasks_closed`, under
+    /// the graphics task lock.
+    fn graphics_closed() -> bool;
     /// `obs_task_queue_push_graphics(task, param)`.
     ///
     /// # Safety
@@ -131,6 +134,7 @@ unsafe extern "C" {
     fn obs_task_queue_has_ui_handler() -> bool;
     fn obs_task_queue_call_ui_handler(task: ObsTask, param: *mut c_void, wait: bool);
     fn obs_task_queue_lock_graphics();
+    fn obs_task_queue_graphics_closed() -> bool;
     fn obs_task_queue_push_graphics(task: ObsTask, param: *mut c_void);
     fn obs_task_queue_unlock_graphics();
     fn obs_task_queue_lock_audio();
@@ -211,6 +215,10 @@ unsafe impl Calls for Libobs {
     fn lock_graphics() {
         // SAFETY: the initialized core's mutex.
         unsafe { obs_task_queue_lock_graphics() }
+    }
+    fn graphics_closed() -> bool {
+        // SAFETY: reads the initialized core's field; the core holds the lock.
+        unsafe { obs_task_queue_graphics_closed() }
     }
     unsafe fn push_graphics(task: ObsTask, param: *mut c_void) {
         // SAFETY: see the trait.
@@ -335,7 +343,9 @@ impl<C: Calls> Host for Seam<C> {
     fn log(&mut self, log: Log) {
         let value = match log {
             Log::Unknown(task_type) => Some(task_type),
-            Log::UiNone | Log::QueueEventFailed | Log::DestroyEventFailed => None,
+            Log::UiNone | Log::QueueEventFailed | Log::GraphicsClosed | Log::DestroyEventFailed => {
+                None
+            }
         };
         // SAFETY: the static format takes one int exactly for Unknown.
         unsafe { C::log(log.level(), log.format().as_ptr(), value) }
@@ -367,6 +377,9 @@ impl<C: Calls> Host for Seam<C> {
             Locked::Graphics => C::lock_graphics(),
             Locked::Audio => C::lock_audio(),
         }
+    }
+    fn graphics_closed(&mut self) -> bool {
+        C::graphics_closed()
     }
     fn push(&mut self, queue: Locked, task: Task) {
         // SAFETY: the core took the lock of this queue just before; the

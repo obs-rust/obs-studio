@@ -55,6 +55,13 @@ void obs_task_queue_lock_graphics(void)
 	pthread_mutex_lock(&obs->video.task_mutex);
 }
 
+/* Under the lock above. */
+bool obs_task_queue_graphics_closed(void);
+bool obs_task_queue_graphics_closed(void)
+{
+	return obs->video.tasks_closed;
+}
+
 void obs_task_queue_push_graphics(obs_task_t task, void *param);
 void obs_task_queue_push_graphics(obs_task_t task, void *param)
 {
