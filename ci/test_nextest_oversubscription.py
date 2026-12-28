@@ -37,8 +37,11 @@ class FastGateOversubscriptionTest(unittest.TestCase):
         self.assertEqual(groups["native-build"].get("max-threads"), 2)
 
     def test_both_profiles_put_native_build_in_the_group(self):
-        for profile in ("default", "full"):
-            overrides = self.cfg["profile"][profile].get("overrides", [])
+        for profile in ("default", "full", "ci", "ci-full"):
+            self.assertIn(profile, self.cfg["profile"], f"missing profile {profile}")
+            overrides = list(self.cfg["profile"][profile].get("overrides", []))
+            if profile == "ci":
+                overrides += self.cfg["profile"]["default"].get("overrides", [])
             grouped = [o for o in overrides if o.get("test-group") == "native-build"]
             self.assertTrue(grouped, f"profile {profile} has no native-build group override")
             self.assertTrue(
@@ -59,9 +62,10 @@ class FastGateOversubscriptionTest(unittest.TestCase):
 
     def test_slow_groups_start_before_the_bulk_queue(self):
         # #4896: the native compiler group and pipe spawn stress tests formed
-        # a long tail after most tests finished. Full inherits default's
-        # per-setting overrides; neither profile should leave them at priority 0.
-        for profile in ("default", "full"):
+        # a long tail after most tests finished. Non-default profiles inherit
+        # default's per-setting overrides; none should leave them at priority 0.
+        for profile in ("default", "full", "ci", "ci-full"):
+            self.assertIn(profile, self.cfg["profile"], f"missing profile {profile}")
             rules = list(self.cfg["profile"][profile].get("overrides", []))
             if profile != "default":
                 rules += self.cfg["profile"]["default"].get("overrides", [])

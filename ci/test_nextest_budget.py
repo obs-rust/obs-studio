@@ -44,6 +44,38 @@ class NextestBudgetTest(unittest.TestCase):
             issue = "#2888" in comment if "slow-timeout" in override else re.search(r"#\d+", comment)
             self.assertTrue(comment.startswith("#") and issue, comment)
 
+    def test_ci_profiles_use_compact_output_and_junit_while_preserving_budgets(self):
+        # #8220: CI profiles suppress per-test PASS spam and emit JUnit XML
+        # while keeping [profile.default]'s #2888 budgets (for `ci`) and
+        # [profile.full]'s non-terminating 60s slow-timeout (for `ci-full`).
+        profiles = self.cfg["profile"]
+        for name, expected_report in (("ci", "obs-studio-ci"), ("ci-full", "obs-studio-ci-full")):
+            with self.subTest(profile=name):
+                self.assertIn(name, profiles)
+                profile = profiles[name]
+                self.assertIs(profile.get("fail-fast"), False)
+                self.assertEqual(profile.get("status-level"), "fail")
+                self.assertEqual(profile.get("final-status-level"), "slow")
+                self.assertEqual(profile.get("failure-output"), "immediate-final")
+                self.assertEqual(profile.get("success-output"), "never")
+                self.assertIs(profile.get("hide-progress-bar"), True)
+                junit = profile.get("junit", {})
+                self.assertEqual(junit.get("path"), "junit-ci.xml")
+                self.assertEqual(junit.get("report-name"), expected_report)
+                self.assertIs(junit.get("store-success-output"), False)
+                self.assertIs(junit.get("store-failure-output"), True)
+
+        # `ci` inherits [profile.default]'s #2888 slow-timeout and retries = 0.
+        self.assertNotIn("slow-timeout", profiles["ci"])
+        self.assertNotIn("retries", profiles["ci"])
+        # `ci-full` mirrors [profile.full]'s non-terminating 60s slow-timeout.
+        self.assertEqual(profiles["ci-full"].get("slow-timeout"), {"period": "60s"})
+        full_overrides = profiles["ci-full"].get("overrides", [])
+        self.assertTrue(
+            any(o.get("filter") == "all()" and o.get("slow-timeout") == {"period": "60s"} for o in full_overrides),
+            full_overrides,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
