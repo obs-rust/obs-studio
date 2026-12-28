@@ -1543,6 +1543,8 @@ The merge queue is the heavy gate (#4747, maintainer direction in #4743).
 fetched from origin, recovering full history for shallow checkouts. This includes
 earlier queue entries even when `base_sha` names the preceding entry's head
 (#4964). Unknown scope selects all work; CI Gate still rejects unresolved scope.
+Fast Gate selects its crates (`--test-diff`, `ci/rust_scope.py`) from the same
+files, so a group also tests the crates of its earlier entries (#8174).
 It runs Fast Gate merge-result Rust tests,
 host formatting/clippy/Dylint and touched Linux targets, selected C/C++ cross
 compilation, complete Linux Tier 2 OFF and ON suites, Qt, and selected native

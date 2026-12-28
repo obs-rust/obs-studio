@@ -100,12 +100,24 @@ def compiles_nothing(files: list[str]) -> bool:
     )
 
 
+def changed_files(base: str) -> list[str]:
+    """The files the tests must cover: what differs from `base`, but in a merge
+    group the changes of all its entries. `base` is the entry before the last
+    one there, and the queue merges them all when the last one is green (#8174).
+    An error in that lookup is raised: it must not select fewer tests."""
+    if os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
+        from ci_scope import queue_changed_files
+
+        return queue_changed_files()
+    diff = subprocess.run(["git", "diff", "--name-only", base, "HEAD"], check=True, capture_output=True, text=True)
+    return diff.stdout.split()
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print("usage: rust_scope.py <base-sha>", file=sys.stderr)
         return 2
-    diff = subprocess.run(["git", "diff", "--name-only", argv[0], "HEAD"], check=True, capture_output=True, text=True)
-    line = f"compiles={str(not compiles_nothing(diff.stdout.split())).lower()}"
+    line = f"compiles={str(not compiles_nothing(changed_files(argv[0]))).lower()}"
     print(line)
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
