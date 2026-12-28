@@ -2013,8 +2013,25 @@ out:
 	return python_loaded;
 }
 
+static void remove_from_libobs(struct script_callback *cb)
+{
+	obs_remove_tick_callback(obs_python_tick_callback, cb);
+}
+
+/* #7947: obs_scripting_unload() calls this before it frees the detached
+ * callbacks. */
+void obs_python_remove_detached_callbacks(void);
+void obs_python_remove_detached_callbacks(void)
+{
+	remove_detached_script_callbacks(remove_from_libobs);
+}
+
 void obs_python_unload(void)
 {
+	/* Out of libobs first: python_tick uses the mutexes and the interpreter. */
+	if (python_loaded_at_all)
+		obs_remove_tick_callback(python_tick, NULL);
+
 	if (mutexes_loaded) {
 		pthread_mutex_destroy(&tick_mutex);
 		pthread_mutex_destroy(&timer_mutex);
@@ -2035,8 +2052,6 @@ void obs_python_unload(void)
 	python_swig_cache_num = 0;
 
 	/* ---------------------- */
-
-	obs_remove_tick_callback(python_tick, NULL);
 
 	for (size_t i = 0; i < python_paths.num; i++)
 		bfree(python_paths.array[i]);
