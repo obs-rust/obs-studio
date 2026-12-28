@@ -3430,10 +3430,6 @@ area.
   [#5245](https://github.com/obs-rust/obs-studio/pull/5245),
   [#5362](https://github.com/obs-rust/obs-studio/pull/5362),
   [#5411](https://github.com/obs-rust/obs-studio/pull/5411).
-- In a window that is smaller than its minimum size, which a tiling window
-  manager can cause, the docks no longer cover each other and the status bar.
-  What does not fit is cut off at the right and the bottom. *All*, pending
-  merge. Issue [#7799](https://github.com/obs-rust/obs-studio/issues/7799).
 
 - A layout saved before the dock sizes existed (a `BasicWindow/DockState`
   with no `BasicWindow/DockSizes` next to it) that hides every dock is what
@@ -3537,6 +3533,10 @@ area.
   frees the scene item while the audio mix is still reading it, which could
   crash OBS. *All*, pending merge. Issue
   [#7764](https://github.com/obs-rust/obs-studio/issues/7764).
+- In a window that is smaller than its minimum size, which a tiling window
+  manager can cause, the docks no longer cover each other and the status bar.
+  What does not fit is cut off at the right and the bottom. *All*, pending
+  merge. Issue [#7799](https://github.com/obs-rust/obs-studio/issues/7799).
 - Pressing F2 in a source's Filters window while its filter list is empty no
   longer crashes OBS. *All*, pending merge. Issue
   [#7893](https://github.com/obs-rust/obs-studio/issues/7893)
