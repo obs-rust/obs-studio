@@ -1192,6 +1192,12 @@ QTabBar::tab {
     margin-right: 2px;
 }
 
+/* Two tabs fit next to each other in a dock at its minimum width. Qt shortens
+ * their names with an ellipsis (obs-rust/obs-studio#7798). */
+QMainWindow > QTabBar::tab {
+    min-width: 20px;
+}
+
 QTabBar::tab:pressed {
     background: var(--tab_bg_down);
 }

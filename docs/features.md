@@ -3574,6 +3574,10 @@ area.
   765 px at the default density, and a narrower saved window opens at
   765 px. *All*, pending merge. Issue
   [#7798](https://github.com/obs-rust/obs-studio/issues/7798).
+- The tabs of two docks in one tab group both fit in a narrow dock. Before,
+  the second name was cut off and Qt added scroll arrows. *All platforms*,
+  pending merge. Issue
+  [#7798](https://github.com/obs-rust/obs-studio/issues/7798).
 
 ### Scripting
 
