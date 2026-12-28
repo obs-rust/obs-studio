@@ -107,6 +107,11 @@ static inline void wrap_blog(int log_level, const char *message)
 	(void)varargs;
 }
 
+/* Waits for the graphics mutex without the GIL: the thread that holds it may
+ * wait for the GIL. SWIG only applies this to a declaration that it reads
+ * later, so it comes before the headers (#8201). */
+%thread obs_enter_graphics;
+
 %include "graphics/graphics.h"
 %include "graphics/vec4.h"
 %include "graphics/vec3.h"
@@ -134,9 +139,3 @@ static inline void wrap_blog(int log_level, const char *message)
 #if defined(ENABLE_FRONTEND)
 %include "obs-frontend-api.h"
 #endif
-
-/* declare these manually because mutex + GIL = deadlocks */
-%thread;
-void obs_enter_graphics(void); //Should only block on entering mutex
-%nothread;
-%include "obs.h"
