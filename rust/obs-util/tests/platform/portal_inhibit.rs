@@ -10,8 +10,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use obs_util::platform::unix::portal_inhibit::{
-    CALL_FLAGS_NONE, CALL_TIMEOUT_INFINITE, CallResult, Host, INHIBIT_FLAGS, INHIBIT_IFACE,
-    PORTAL_NAME, PORTAL_PATH, Portal, REQUEST_IFACE, SESSION_BUS, SIGNAL_FLAGS_NO_MATCH_RULE,
+    CALL_FLAGS_NONE, CALL_TIMEOUT_INFINITE, CallResult, DISCOVERY_TIMEOUT_MS, Host, INHIBIT_FLAGS,
+    INHIBIT_IFACE, PORTAL_NAME, PORTAL_PATH, Portal, Property, REQUEST_IFACE, SESSION_BUS,
+    SIGNAL_FLAGS_NO_MATCH_RULE,
 };
 
 // `dyn Fn(u32)` desugars past clippy's type-complexity limit.
@@ -35,6 +36,9 @@ struct Pending {
 struct Inner {
     bus_missing: Cell<bool>,
     portal_missing: Cell<bool>,
+    portal_silent: Cell<bool>,
+    in_flatpak: Cell<bool>,
+    discovery_timeout: Cell<Option<i32>>,
     next_id: Cell<u32>,
     inhibits: Cell<u32>,
     closes: Cell<u32>,
@@ -59,6 +63,9 @@ impl Transport {
         Self(Rc::new(Inner {
             bus_missing: Cell::new(false),
             portal_missing: Cell::new(false),
+            portal_silent: Cell::new(false),
+            in_flatpak: Cell::new(false),
+            discovery_timeout: Cell::new(None),
             next_id: Cell::new(7),
             inhibits: Cell::new(0),
             closes: Cell::new(0),
@@ -119,10 +126,21 @@ impl Host for Transport {
         ":1.42".into()
     }
 
-    fn properties_get(&self, _: &Conn, interface: &str, property: &str) -> bool {
+    fn properties_get(&self, _: &Conn, interface: &str, property: &str, timeout: i32) -> Property {
         assert_eq!(interface, INHIBIT_IFACE);
         assert_eq!(property, "version");
-        !self.0.portal_missing.get()
+        self.0.discovery_timeout.set(Some(timeout));
+        if self.0.portal_silent.get() {
+            Property::NoAnswer
+        } else if self.0.portal_missing.get() {
+            Property::Missing
+        } else {
+            Property::Found
+        }
+    }
+
+    fn in_flatpak(&self) -> bool {
+        self.0.in_flatpak.get()
     }
 
     fn request_id(&self) -> u32 {
@@ -442,4 +460,72 @@ fn test_discovery_logs_the_c_messages() {
         &[(400, "Found portal inhibitor".into())]
     );
     Portal::destroy(Some(info));
+}
+
+/// #7791: discovery runs on the UI thread before the main window exists.
+/// It waits a bounded time, never GDBus's 25 s default, and a portal that
+/// does not answer counts as none, with a warning that names the call.
+#[test]
+fn test_discovery_bounds_the_wait_for_a_silent_portal() {
+    let transport = Transport::new();
+    let info = Portal::create(transport.clone()).expect("portal");
+    let timeout = transport
+        .0
+        .discovery_timeout
+        .get()
+        .expect("discovery asked");
+    assert!(
+        (1..=1000).contains(&timeout),
+        "discovery waits {timeout} ms (CALL_TIMEOUT_INFINITE is GDBus's 25 s default)"
+    );
+    assert_eq!(timeout, DISCOVERY_TIMEOUT_MS);
+    Portal::destroy(Some(info));
+
+    transport.0.logs.borrow_mut().clear();
+    transport.0.portal_silent.set(true);
+    assert!(Portal::create(transport.clone()).is_none());
+    assert_eq!(
+        transport.0.logs.borrow().as_slice(),
+        &[(
+            200,
+            format!(
+                "Portal inhibitor: {PORTAL_NAME} did not answer Get({INHIBIT_IFACE}, version) \
+                 within {DISCOVERY_TIMEOUT_MS} ms, using no portal"
+            )
+        )]
+    );
+    assert_eq!(transport.0.live.get(), 0);
+}
+
+/// #7791 review: inside a Flatpak nothing but the portal may inhibit, so a
+/// portal that is only slow to start (first D-Bus activation after login, a
+/// busy host) must not leave the session without sleep prevention. A silent
+/// portal there is kept, with a warning; the `Inhibit` call is asynchronous,
+/// so keeping it blocks nothing. Outside a Flatpak it still counts as none.
+#[test]
+fn test_silent_portal_is_kept_only_in_a_flatpak() {
+    let transport = Transport::new();
+    transport.0.portal_silent.set(true);
+
+    transport.0.in_flatpak.set(false);
+    assert!(Portal::create(transport.clone()).is_none());
+
+    transport.0.logs.borrow_mut().clear();
+    transport.0.in_flatpak.set(true);
+    let info = Portal::create(transport.clone()).expect("a Flatpak keeps a silent portal");
+    assert_eq!(
+        transport.0.logs.borrow().as_slice(),
+        &[
+            (
+                200,
+                format!(
+                    "Portal inhibitor: {PORTAL_NAME} did not answer Get({INHIBIT_IFACE}, version) \
+                 within {DISCOVERY_TIMEOUT_MS} ms, keeping it (in a Flatpak only the portal may inhibit)"
+                ),
+            ),
+            (400, "Found portal inhibitor".into()),
+        ]
+    );
+    Portal::destroy(Some(info));
+    assert_eq!(transport.0.live.get(), 0);
 }

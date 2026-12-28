@@ -15,7 +15,8 @@
  */
 
 /*
- * Variadic half of util/base.c, compiled only when ENABLE_RUST_LIBOBS=ON.
+ * Variadic half of util/base.c, compiled only with its Rust port
+ * (OBS_LIBOBS_BACKEND=HYBRID).
  *
  * Stable Rust cannot define `blog` or `bcrash` (c_variadic is unstable) and
  * cannot name a C `va_list`. The handler pointers and the crash-once /

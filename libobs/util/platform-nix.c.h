@@ -603,7 +603,7 @@ int os_chdir(const char *path)
 }
 
 /* os_inhibit_sleep_* for Linux and FreeBSD live in platform-nix-inhibit.c,
- * which is also built with ENABLE_RUST_LIBOBS. */
+ * which is also built with OBS_LIBOBS_BACKEND=HYBRID. */
 
 void os_breakpoint(void)
 {

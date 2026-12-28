@@ -1,5 +1,5 @@
 //! Tier 1 mirrors test_source_async_decoupled.c, using owned safe audio state.
-use obs_source::async_decoupled::{self, Source};
+use obs_source::async_decoupled::{self, Buffers, Source};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Audio {
@@ -41,35 +41,48 @@ impl Audio {
     }
 }
 impl Source for Audio {
+    type Buffers<'a> = Locked<'a>;
     fn set_decoupled(&mut self, value: bool) {
         assert!(!self.locked);
         self.decoupled = value;
         self.calls.push("store");
     }
-    fn lock_audio(&mut self) {
+    fn lock_audio(&mut self) -> Locked<'_> {
         assert!(self.decoupled && !self.locked);
         self.locked = true;
         self.calls.push("lock");
+        Locked(self)
     }
+}
+
+/// The audio mutex, held.
+struct Locked<'a>(&'a mut Audio);
+
+impl Buffers for Locked<'_> {
     fn invalidate_timing(&mut self) {
-        assert!(self.locked);
-        self.timing_set = false;
-        self.calls.push("invalidate");
+        assert!(self.0.locked);
+        self.0.timing_set = false;
+        self.0.calls.push("invalidate");
     }
     fn reset_audio(&mut self, timestamp: u64) {
-        assert!(self.locked && !self.timing_set);
-        for buffer in &mut self.buffers {
+        assert!(self.0.locked && !self.0.timing_set);
+        for buffer in &mut self.0.buffers {
             buffer.clear();
         }
-        self.last_size = 0;
-        self.audio_ts = timestamp;
-        self.next_ts = timestamp;
-        self.calls.push("reset");
+        self.0.last_size = 0;
+        self.0.audio_ts = timestamp;
+        self.0.next_ts = timestamp;
+        self.0.calls.push("reset");
     }
-    fn unlock_audio(&mut self) {
-        assert!(self.locked);
-        self.locked = false;
-        self.calls.push("unlock");
+}
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert!(self.0.locked);
+            self.0.locked = false;
+            self.0.calls.push("unlock");
+        }
     }
 }
 

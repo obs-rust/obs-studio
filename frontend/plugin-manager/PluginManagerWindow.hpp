@@ -36,6 +36,7 @@ public:
 	struct Entry {
 		OBS::ModuleInfo module;
 		QString name{};
+		QString error{};
 		Category category{Category::Invalid};
 		bool isLegacy{false};
 		bool hasLoadedBefore{true};
@@ -44,7 +45,7 @@ public:
 	enum class Page { Installed };
 
 	explicit PluginManagerWindow(std::vector<ModuleInfo> const &modules,
-				     std::vector<std::string> const &failedModules, QWidget *parent = nullptr);
+				     OBS::ModuleFailureList const &failedModules, QWidget *parent = nullptr);
 
 	std::vector<ModuleInfo> const getModules() { return modules_; }
 	bool isEnabledPluginsChanged();
@@ -60,7 +61,7 @@ private:
 	std::vector<ModuleInfo> modules_;
 	std::vector<Entry> installedPluginEntries;
 
-	void setupInstalledPage(std::vector<std::string> failedModules);
+	void setupInstalledPage(OBS::ModuleFailureList failedModules);
 
 	void sectionSelectionChanged();
 	QPersistentModelIndex activeSectionIndex;

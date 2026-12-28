@@ -5,8 +5,10 @@ import re
 import unittest
 from pathlib import Path
 
-POOL_SELECT = 'forge-ci/ci.yml/actions/pool-select'
-POOL_SELECT_SHA = '82945f807590d469a2833f2a421a0a7861bc37d1'  # ci.yml#564: dispatcher room (gh-runner#67)
+FORGE_QUICK_ALLOWLIST = {
+    'actions/checkout': '3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'astral-sh/setup-uv': '1db35dd8eee11c5894872e0b383ae6c406cf738d',
+}
 
 
 class HostedRunnerRoutingTest(unittest.TestCase):
@@ -53,14 +55,15 @@ class HostedRunnerRoutingTest(unittest.TestCase):
         # merge_group and same-repo PRs with FORGE_POOL_LABELS set ask the pool;
         # fork PRs never run the job, nor does anything while the pool is unset.
         self.assertIn("    if: vars.FORGE_POOL_LABELS != '' && ", job)
-        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository))\n", job)
+        self.assertIn("vars.FORGE_POOL_ALLOW_PR == 'true' && github.event_name == 'pull_request' && "
+                      "github.event.pull_request.head.repo.full_name == github.repository))\n", job)
         self.assertIn("        if: (github.event_name == 'merge_group' || github.event_name == 'pull_request') "
                       "&& vars.FORGE_POOL_LABELS != ''\n", step)
         self.assertIn('        continue-on-error: true\n', step)
-        self.assertIn('          source: signal\n', step)
-        self.assertIn('          labels: ${{ vars.FORGE_POOL_LABELS }}\n', step)
-        # Tokenless: no App token, no secret and no write scope in the selector.
-        self.assertIn('    permissions: {}\n', job)
+        self.assertIn('          FORGE_POOL_LABELS: ${{ vars.FORGE_POOL_LABELS }}\n', step)
+        self.assertIn('        run: uv run --no-project ci/select_forge_pool.py\n', step)
+        # Tokenless: read-only contents checkout, no App token, no secret, no write scope.
+        self.assertIn('    permissions:\n      contents: read\n', job)
         self.assertNotIn('secrets.', job)
         self.assertNotIn('token:', job)
 
@@ -73,7 +76,7 @@ class HostedRunnerRoutingTest(unittest.TestCase):
         job = self.job('ci.yml', 'select-mq-runner')
         self.assertIn(
             "    if: vars.FORGE_POOL_LABELS != '' && (github.event_name == 'merge_group' || "
-            "(github.event_name == 'pull_request' && "
+            "(vars.FORGE_POOL_ALLOW_PR == 'true' && github.event_name == 'pull_request' && "
             "github.event.pull_request.head.repo.full_name == github.repository))\n", job)
 
     def test_selector_dependents_survive_a_skipped_selector(self):
@@ -94,7 +97,7 @@ class HostedRunnerRoutingTest(unittest.TestCase):
                     self.assertIn("needs.select-mq-runner.outputs.heavy-labels != ''", cond)
                 else:
                     self.assertTrue('!cancelled()' in cond or 'always()' in cond, cond)
-        self.assertGreaterEqual(dependents, 8)
+        self.assertGreaterEqual(dependents, 7)
 
     def test_queue_selector_uses_forge_quick_with_kill_switch(self):
         # merge_group and PR selection leave the hosted queue (#5376); an empty
@@ -108,16 +111,15 @@ class HostedRunnerRoutingTest(unittest.TestCase):
         self.assertIn('    timeout-minutes: 2\n', job)
         self.assertNotIn('container:', job)
         self.assertNotIn('services:', job)
-        # No checkout: pool-select needs no repository files.
-        self.assertNotIn('actions/checkout', job)
+        self.assertIn('filter: tree:0', job)
+        self.assertIn('sparse-checkout: ci', job)
+        self.assertIn('version: "0.13.7"', job)
+        self.assertIn('enable-cache: false', job)
 
     # forge-quick pre-seeds these actions at these SHAs; anything else is
     # downloaded inside the job's 256 MiB / 120 s (forge-ci/ci.yml RUN-004,
-    # ci_lint/data/forge_quick_allowlist.toml) (#5388). pool-select's own
-    # composite step pins the allowlisted setup-uv 1db35dd.
-    FORGE_QUICK_ALLOWLIST = {
-        POOL_SELECT: POOL_SELECT_SHA,
-    }
+    # ci_lint/data/forge_quick_allowlist.toml) (#5388).
+    FORGE_QUICK_ALLOWLIST = FORGE_QUICK_ALLOWLIST
 
     def test_queue_selector_uses_only_forge_quick_allowlisted_actions(self):
         job = self.job('ci.yml', 'select-mq-runner')
@@ -212,16 +214,19 @@ class HostedRunnerRoutingTest(unittest.TestCase):
             "${{ github.ref == 'refs/heads/master' && github.repository == 'obs-rust/obs-studio' "
             "&& vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}")
         self.assertIn('    timeout-minutes: 2\n', job)
-        self.assertIn('    permissions: {}\n', job)
+        self.assertIn('    permissions:\n      contents: read\n', job)
         self.assertNotIn('secrets.', job)
         self.assertNotIn('token:', job)
-        self.assertNotIn('actions/checkout', job)
+        self.assertIn('filter: tree:0', job)
+        self.assertIn('sparse-checkout: ci', job)
         step = job.split('      - name: Select Pool or Hosted\n', 1)[1]
         self.assertIn('        continue-on-error: true\n', step)
-        self.assertIn('          source: signal\n', step)
-        self.assertIn('          labels: ${{ vars.FORGE_POOL_LABELS }}\n', step)
+        self.assertIn('          FORGE_POOL_LABELS: ${{ vars.FORGE_POOL_LABELS }}\n', step)
+        self.assertIn('        run: uv run --no-project ci/select_forge_pool.py\n', step)
         uses = re.findall(r'^\s+(?:- )?uses: ([^@\s]+)@(\S+)', job, re.M)
-        self.assertEqual(uses, [(POOL_SELECT, POOL_SELECT_SHA)])
+        self.assertEqual(sorted(action for action, _ in uses), sorted(FORGE_QUICK_ALLOWLIST))
+        for action, sha in uses:
+            self.assertEqual(sha, FORGE_QUICK_ALLOWLIST[action])
         caller = self.job('push.yaml', 'build-project')
         self.assertIn('    needs: select-push-runner\n', caller)
         self.assertIn('    if: ${{ !cancelled() }}\n', caller)
@@ -236,14 +241,15 @@ class HostedRunnerRoutingTest(unittest.TestCase):
             'actions/checkout': '3d3c42e5aac5ba805825da76410c181273ba90b1',
             'astral-sh/setup-uv': '1db35dd8eee11c5894872e0b383ae6c406cf738d',
         }
-        # CI Gate also leaves the hosted queue on same-repo PRs; a fork PR's
-        # gate (still required) routes to ubuntu-latest, never self-hosted.
-        pr_gate_runner = (
-            "${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && "
-            "github.event.pull_request.head.repo.full_name == github.repository)) && "
-            "vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}"
-        )
-        for name, runner in (('cancel-superseded', expected_runner), ('ci-gate', pr_gate_runner)):
+        # CI Gate stays on hosted ubuntu-latest (#7220): forge-quick's 256 MiB
+        # memory guard (85% pre-kill) kills fetch-depth: 0 + uv/gh with exit 143.
+        self.assert_runner('ci.yml', 'ci-gate', 'ubuntu-latest')
+        qt = self.job('build-project.yaml', 'linux-qt-frontend')
+        # runner.* context is only valid inside steps, never in job-level env:.
+        qt_header, qt_steps = qt.split('    steps:\n', 1)
+        self.assertNotIn('runner.temp', qt_header)
+        self.assertIn('          TMPDIR: ${{ runner.temp }}\n', qt_steps)
+        for name, runner in (('cancel-superseded', expected_runner),):
             with self.subTest(job=name):
                 self.assert_runner('ci.yml', name, runner)
                 job = self.job('ci.yml', name)

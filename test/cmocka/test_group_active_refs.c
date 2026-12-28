@@ -44,6 +44,38 @@
 #define AUDIO_INPUT_ID "test_group_refs_audio_input"
 
 static int obs_up;
+static volatile long video_ticks;
+static volatile long audio_ticks;
+
+static void count_video_tick(void *param, float seconds)
+{
+	(void)param;
+	(void)seconds;
+	os_atomic_inc_long(&video_ticks);
+}
+
+static void count_audio_tick(void *param, size_t mix_idx, struct audio_data *data)
+{
+	(void)param;
+	(void)mix_idx;
+	(void)data;
+	os_atomic_inc_long(&audio_ticks);
+}
+
+/* Returns when the video and audio ticks that run now have ended. */
+static void finish_running_ticks(void)
+{
+	const long video = os_atomic_load_long(&video_ticks);
+	const long audio = os_atomic_load_long(&audio_ticks);
+	for (int i = 0; i < 1000; i++) {
+		if (os_atomic_load_long(&video_ticks) - video >= 2 && os_atomic_load_long(&audio_ticks) - audio >= 2)
+			return;
+		os_sleep_ms(10);
+	}
+	fprintf(stderr, "only %ld video and %ld audio ticks in 10 s\n", os_atomic_load_long(&video_ticks) - video,
+		os_atomic_load_long(&audio_ticks) - audio);
+	fail();
+}
 
 static const char *audio_input_name(void *unused)
 {
@@ -145,7 +177,9 @@ static void check_counts(struct fixture *fx, bool want_active, const char *when)
 }
 
 /* Hiding an item whose source has audio is queued as an audio action; wait
- * for the audio thread to apply it. */
+ * for the thread that applies it. It lowers active_refs first and deactivates
+ * the item's source after that, with no lock, so wait for the end of its tick
+ * too. */
 static void hide_and_wait(obs_sceneitem_t *item)
 {
 	obs_source_t *source = obs_sceneitem_get_source(item);
@@ -156,6 +190,7 @@ static void hide_and_wait(obs_sceneitem_t *item)
 		fprintf(stderr, "'%s' is still active 2 s after hiding it\n", obs_source_get_name(source));
 		fail();
 	}
+	finish_running_ticks();
 }
 
 static void hide_group(struct fixture *fx)
@@ -496,6 +531,8 @@ static int group_setup(void **state)
 			return -1;
 		}
 		register_audio_input();
+		obs_add_tick_callback(count_video_tick, NULL);
+		obs_add_raw_audio_callback(0, NULL, count_audio_tick, NULL);
 	}
 	return 0;
 }
@@ -503,8 +540,11 @@ static int group_setup(void **state)
 static int group_teardown(void **state)
 {
 	(void)state;
-	if (obs_up)
+	if (obs_up) {
+		obs_remove_raw_audio_callback(0, count_audio_tick, NULL);
+		obs_remove_tick_callback(count_video_tick, NULL);
 		obs_shutdown();
+	}
 	return 0;
 }
 

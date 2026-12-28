@@ -18,14 +18,26 @@ mod filters;
 mod happy_eyeballs;
 #[path = "../../obs-hotkey/tests/hotkey/main.rs"]
 mod hotkey;
+#[path = "../../obs-ipc-util/tests/ipc_util/main.rs"]
+mod ipc_util;
+#[path = "../../obs-linux-pipewire/tests/linux_pipewire/main.rs"]
+mod linux_pipewire;
 #[path = "../../obs-mcp/tests/mcp/main.rs"]
 mod mcp;
+#[path = "../../obs-media-playback/tests/media_playback/main.rs"]
+mod media_playback;
 #[path = "../../obs-missing-files/tests/missing_files/main.rs"]
 mod missing_files;
+#[path = "../../obs-mux-helper/tests/mux_helper/main.rs"]
+mod mux_helper;
+#[path = "../../obs-mux-protocol/tests/mux_protocol/main.rs"]
+mod mux_protocol;
 #[path = "../../obs-core/tests/obs_core/main.rs"]
 mod obs_core;
 #[path = "../../obs-output/tests/output/main.rs"]
 mod output;
+#[path = "../../obs-outputs/tests/outputs/main.rs"]
+mod outputs;
 #[path = "../../obs-properties/tests/properties/main.rs"]
 mod properties;
 #[path = "../../obs-scene/tests/scene/main.rs"]

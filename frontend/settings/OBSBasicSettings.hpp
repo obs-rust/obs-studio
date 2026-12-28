@@ -20,6 +20,10 @@
 
 #include "SettingsTabState.hpp"
 #include "ui_OBSBasicSettings.h"
+#include "ui_OBSBasicSettingsAdvanced.h"
+#include "ui_OBSBasicSettingsAudio.h"
+#include "ui_OBSBasicSettingsOutput.h"
+#include "ui_OBSBasicSettingsStream.h"
 
 #include <utility/FFmpegShared.hpp>
 
@@ -57,6 +61,14 @@ private:
 	OBSBasic *main;
 
 	std::unique_ptr<Ui::OBSBasicSettings> ui;
+	/* The Stream page; null until BuildStreamPage(). */
+	std::unique_ptr<Ui::OBSBasicSettingsStream> streamUi;
+	/* The Output page; null until BuildOutputPage(). */
+	std::unique_ptr<Ui::OBSBasicSettingsOutput> outputUi;
+	/* The Audio page; null until BuildAudioPage(). */
+	std::unique_ptr<Ui::OBSBasicSettingsAudio> audioUi;
+	/* The Advanced page; null until BuildAdvancedPage(). */
+	std::unique_ptr<Ui::OBSBasicSettingsAdvanced> advancedUi;
 
 	std::shared_ptr<Auth> auth;
 
@@ -194,6 +206,7 @@ private:
 	void LoadStream1Settings();
 	void LoadOutputSettings();
 	void LoadAudioSettings();
+	void LoadAudioAdvancedSettings();
 	void LoadVideoSettings();
 	void LoadHotkeySettings(obs_hotkey_id ignoreKey = OBS_INVALID_HOTKEY_ID);
 	void LoadHotkeyBackgroundBanner();
@@ -205,6 +218,24 @@ private:
 
 	void EnsurePageInitialized(int page);
 	void InitOutputPage();
+	void BuildStreamPage();
+	void BuildOutputPage();
+	void BuildAudioPage();
+	void BuildAdvancedPage();
+	void UpdateAutoRemuxText();
+	void FilenameFormattingEdited(const QString &text);
+	void DisableOSXVSyncClicked();
+	void RestoreTabOrder(QWidget *page, QWidget *previous);
+	void SimpleOutputBrowseClicked();
+	void AdvOutRecPathBrowseClicked();
+	void AdvOutFFPathBrowseClicked();
+	void AdvOutEncoderChanged();
+	void AdvOutRecEncoderChanged(int idx);
+	void AdvOutFFIgnoreCompatChanged();
+	void AdvOutFFFormatChanged(int idx);
+	void AdvOutFFAEncoderChanged(int idx);
+	void AdvOutFFVEncoderChanged(int idx);
+	void AdvOutFFTypeChanged(int idx);
 	void InitAudioPage();
 	void InitVideoPage();
 	void InitAdvancedPage();
@@ -214,6 +245,7 @@ private:
 	QString CurrentServiceName() const;
 	bool CurrentIgnoreRecommended() const;
 	bool CurrentIsSimpleOutputMode() const;
+	QString CurrentHotkeyFocusType() const;
 	QString CurrentSpeakerLayout() const;
 
 	OBSPropertiesView *CreateEncoderPropertyView(const char *encoder, const char *path, bool changed = false);
@@ -241,6 +273,8 @@ private:
 	QString FindProtocol();
 	void UpdateServerList();
 	void UpdateKeyLink();
+	bool VodTrackAvailable() const;
+	bool VodTrackEnabled() const;
 	void UpdateVodTrackSetting();
 	void UpdateServiceRecommendations();
 	void UpdateMoreInfoLink();
@@ -261,13 +295,13 @@ private slots:
 	void RecreateOutputResolutionWidget();
 	bool UpdateResFPSLimits();
 	void DisplayEnforceWarning(bool checked);
-	void on_show_clicked();
-	void on_authPwShow_clicked();
-	void on_connectAccount_clicked();
-	void on_disconnectAccount_clicked();
-	void on_useStreamKey_clicked();
-	void on_useAuth_toggled();
-	void on_server_currentIndexChanged(int index);
+	void ShowKeyClicked();
+	void AuthPwShowClicked();
+	void ConnectAccountClicked();
+	void DisconnectAccountClicked();
+	void UseStreamKeyClicked();
+	void UseAuthToggled();
+	void ServerSelected(int index);
 
 	void on_hotkeyFilterReset_clicked();
 	void on_hotkeyFilterSearch_textChanged(const QString text);
@@ -316,6 +350,7 @@ private:
 	void SaveStream1Settings();
 	void SaveOutputSettings();
 	void SaveAudioSettings();
+	void SaveAudioAdvancedSettings();
 	void SaveVideoSettings();
 	void SaveHotkeySettings();
 	void SaveA11ySettings();
@@ -379,27 +414,11 @@ private slots:
 	void on_listWidget_itemSelectionChanged();
 	void on_buttonBox_clicked(QAbstractButton *button);
 
-	void on_service_currentIndexChanged(int idx);
-	void on_customServer_textChanged(const QString &text);
-	void on_simpleOutputBrowse_clicked();
-	void on_advOutRecPathBrowse_clicked();
-	void on_advOutFFPathBrowse_clicked();
-	void on_advOutEncoder_currentIndexChanged();
-	void on_advOutRecEncoder_currentIndexChanged(int idx);
-	void on_advOutFFIgnoreCompat_stateChanged(int state);
-	void on_advOutFFFormat_currentIndexChanged(int idx);
-	void on_advOutFFAEncoder_currentIndexChanged(int idx);
-	void on_advOutFFVEncoder_currentIndexChanged(int idx);
-	void on_advOutFFType_currentIndexChanged(int idx);
+	void ServiceSelected(int idx);
+	void CustomServerChanged(const QString &text);
 
-	void on_colorFormat_currentIndexChanged(int idx);
-	void on_colorSpace_currentIndexChanged(int idx);
-
-	void on_filenameFormatting_textEdited(const QString &text);
 	void on_outputResolution_editTextChanged(const QString &text);
 	void on_baseResolution_editTextChanged(const QString &text);
-
-	void on_disableOSXVSync_clicked();
 
 	void on_choose1_clicked();
 	void on_choose2_clicked();
@@ -450,6 +469,7 @@ private slots:
 	void AdvReplayBufferChanged();
 
 	void SimpleStreamingEncoderChanged();
+	void RememberSimpleStreamingPreset(int index);
 
 	OBSService SpawnTempService();
 

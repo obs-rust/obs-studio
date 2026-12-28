@@ -102,19 +102,32 @@ enum EngineCategory {
     Other,
 }
 
+fn starts_with_ignore_ascii_case(s: &str, prefix: &str) -> bool {
+    s.as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
 fn classify_pdh_engtype(engtype: &str) -> EngineCategory {
-    let lower = engtype.to_ascii_lowercase();
-    if lower == "3d" {
+    if engtype.eq_ignore_ascii_case("3d") {
         EngineCategory::Render3d
-    } else if lower.starts_with("videoencode") || lower.starts_with("video_encode") {
+    } else if starts_with_ignore_ascii_case(engtype, "videoencode")
+        || starts_with_ignore_ascii_case(engtype, "video_encode")
+    {
         EngineCategory::VideoEncode
-    } else if lower.starts_with("videodecode") || lower.starts_with("video_decode") {
+    } else if starts_with_ignore_ascii_case(engtype, "videodecode")
+        || starts_with_ignore_ascii_case(engtype, "video_decode")
+    {
         EngineCategory::VideoDecode
-    } else if lower.starts_with("videoprocessing") || lower.starts_with("videocodec") {
+    } else if starts_with_ignore_ascii_case(engtype, "videoprocessing")
+        || starts_with_ignore_ascii_case(engtype, "videocodec")
+    {
         EngineCategory::VideoUnified
-    } else if lower.starts_with("copy") {
+    } else if starts_with_ignore_ascii_case(engtype, "copy") {
         EngineCategory::Copy
-    } else if lower.starts_with("compute") || lower.starts_with("cuda") {
+    } else if starts_with_ignore_ascii_case(engtype, "compute")
+        || starts_with_ignore_ascii_case(engtype, "cuda")
+    {
         EngineCategory::Compute
     } else {
         EngineCategory::Other
@@ -199,7 +212,7 @@ pub fn aggregate_pdh_samples(
     let mut pid_engines: PidEngineMap = BTreeMap::new();
 
     for (name, value) in engine_samples {
-        let Some(inst) = parse_pdh_instance(name) else {
+        let Some((pid, luid, phys, eng, engtype)) = parse_pdh_instance_ref(name) else {
             continue;
         };
         let v = if value.is_finite() {
@@ -207,22 +220,22 @@ pub fn aggregate_pdh_samples(
         } else {
             0.0
         };
-        let cat = classify_pdh_engtype(&inst.engtype);
+        let cat = classify_pdh_engtype(engtype);
         let entry = phys_engines
-            .entry(inst.luid)
+            .entry(luid)
             .or_default()
-            .entry((inst.phys, inst.eng))
+            .entry((phys, eng))
             .or_insert((0.0, cat));
         entry.0 += v;
         if entry.1 == EngineCategory::Other && cat != EngineCategory::Other {
             entry.1 = cat;
         }
         *pid_engines
-            .entry(inst.luid)
+            .entry(luid)
             .or_default()
-            .entry(inst.pid)
+            .entry(pid)
             .or_default()
-            .entry((inst.phys, inst.eng))
+            .entry((phys, eng))
             .or_insert(0.0) += v;
     }
 
@@ -252,34 +265,39 @@ pub fn aggregate_pdh_samples(
         }
 
         if let Some(pids_map) = pid_engines.get(&luid) {
-            let mut procs = Vec::with_capacity(pids_map.len());
+            let mut candidates: Vec<(u32, Option<u8>, Option<u64>, bool)> =
+                Vec::with_capacity(pids_map.len());
             for (&pid, per_eng) in pids_map {
                 let pct = per_eng
                     .values()
                     .copied()
                     .reduce(f64::max)
                     .map(clamp_percent);
-                if pid == self_pid {
+                let is_self = pid == self_pid;
+                if is_self {
                     summary.obs_percent = pct;
                 }
+                candidates.push((pid, pct, proc_mem.get(&(luid, pid)).copied(), is_self));
+            }
+            candidates.sort_by(|a, b| {
+                b.1.unwrap_or(0)
+                    .cmp(&a.1.unwrap_or(0))
+                    .then_with(|| b.2.unwrap_or(0).cmp(&a.2.unwrap_or(0)))
+                    .then_with(|| b.3.cmp(&a.3))
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+            candidates.truncate(max_top_processes);
+            let mut procs = Vec::with_capacity(candidates.len());
+            for (pid, percent, vram_bytes, is_self) in candidates {
                 let name = resolve_name(pid).unwrap_or_else(|| format!("PID {pid}"));
                 procs.push(ProcessGpuUsage {
                     pid,
                     name,
-                    percent: pct,
-                    vram_bytes: proc_mem.get(&(luid, pid)).copied(),
-                    is_self: pid == self_pid,
+                    percent,
+                    vram_bytes,
+                    is_self,
                 });
             }
-            procs.sort_by(|a, b| {
-                b.percent
-                    .unwrap_or(0)
-                    .cmp(&a.percent.unwrap_or(0))
-                    .then_with(|| b.vram_bytes.unwrap_or(0).cmp(&a.vram_bytes.unwrap_or(0)))
-                    .then_with(|| b.is_self.cmp(&a.is_self))
-                    .then_with(|| a.pid.cmp(&b.pid))
-            });
-            procs.truncate(max_top_processes);
             summary.top_processes = procs;
         }
 
@@ -628,21 +646,7 @@ pub struct PdhInstance {
     pub engtype: String,
 }
 
-/// Parses an instance name; `None` when it does not have the expected shape.
-pub fn parse_pdh_instance(name: &str) -> Option<PdhInstance> {
-    fn dec(s: &str) -> Option<u32> {
-        if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        s.parse().ok()
-    }
-    fn hex(s: &str) -> Option<u32> {
-        let s = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X"))?;
-        if s.is_empty() || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return None;
-        }
-        u32::from_str_radix(s, 16).ok()
-    }
+fn parse_pdh_instance_ref(name: &str) -> Option<(u32, u64, u32, u32, &str)> {
     let rest = name.strip_prefix("pid_")?;
     let (pid, rest) = rest.split_once("_luid_")?;
     let (high, rest) = rest.split_once('_')?;
@@ -652,11 +656,24 @@ pub fn parse_pdh_instance(name: &str) -> Option<PdhInstance> {
     if engtype.is_empty() {
         return None;
     }
+    let luid = (u64::from(parse_hex_u32(high)?) << 32) | u64::from(parse_hex_u32(low)?);
+    Some((
+        parse_dec_u32(pid)?,
+        luid,
+        parse_dec_u32(phys)?,
+        parse_dec_u32(eng)?,
+        engtype,
+    ))
+}
+
+/// Parses an instance name; `None` when it does not have the expected shape.
+pub fn parse_pdh_instance(name: &str) -> Option<PdhInstance> {
+    let (pid, luid, phys, eng, engtype) = parse_pdh_instance_ref(name)?;
     Some(PdhInstance {
-        pid: dec(pid)?,
-        luid: (u64::from(hex(high)?) << 32) | u64::from(hex(low)?),
-        phys: dec(phys)?,
-        eng: dec(eng)?,
+        pid,
+        luid,
+        phys,
+        eng,
         engtype: engtype.to_owned(),
     })
 }
@@ -668,10 +685,10 @@ pub fn parse_pdh_instance(name: &str) -> Option<PdhInstance> {
 pub fn pdh_utilization(samples: &[(String, f64)], luid: u64, pid: Option<u32>) -> Utilization {
     let mut engines: std::collections::BTreeMap<(u32, u32), f64> = Default::default();
     for (name, value) in samples {
-        let Some(inst) = parse_pdh_instance(name) else {
+        let Some((inst_pid, inst_luid, phys, eng, _)) = parse_pdh_instance_ref(name) else {
             continue;
         };
-        if inst.luid != luid || pid.is_some_and(|p| p != inst.pid) {
+        if inst_luid != luid || pid.is_some_and(|p| p != inst_pid) {
             continue;
         }
         let v = if value.is_finite() {
@@ -679,7 +696,7 @@ pub fn pdh_utilization(samples: &[(String, f64)], luid: u64, pid: Option<u32>) -
         } else {
             0.0
         };
-        *engines.entry((inst.phys, inst.eng)).or_insert(0.0) += v;
+        *engines.entry((phys, eng)).or_insert(0.0) += v;
     }
     match engines.values().copied().reduce(f64::max) {
         // Clamped to 0..=100 first, so the cast cannot truncate.

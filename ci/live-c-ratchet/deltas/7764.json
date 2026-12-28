@@ -1,0 +1,11 @@
+{
+  "reason": "the prune's unlink takes the scene's audio lock (use-after-free fix); the adapter is shared with the C reference so both libraries get the fix",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 3
+      }
+    }
+  }
+}

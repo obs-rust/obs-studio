@@ -16,13 +16,15 @@ pub enum Step {
     Texrender = 0,
     /// `obs_data_release(item->private_settings)`.
     PrivateSettings = 1,
-    /// `obs_hotkey_pair_unregister(item->toggle_visibility)`.
-    Hotkeys = 2,
-    /// `pthread_mutex_destroy(&item->actions_mutex)`.
-    ActionsMutex = 3,
     /// The source's `"rename"` handler (`obs_sceneitem_hotkey_renamed`, item)
-    /// disconnected.
-    RenameHandler = 4,
+    /// disconnected. It goes before [`Hotkeys`](Self::Hotkeys): the
+    /// disconnect waits for a running `"rename"` emission, whose handler sets
+    /// the descriptions of the pair that step frees (#7741).
+    RenameHandler = 2,
+    /// `obs_hotkey_pair_unregister(item->toggle_visibility)`.
+    Hotkeys = 3,
+    /// `pthread_mutex_destroy(&item->actions_mutex)`.
+    ActionsMutex = 4,
     /// `obs_source_release(item->show_transition)`, only when set.
     ShowTransition = 5,
     /// `obs_source_release(item->hide_transition)`, only when set.
@@ -40,9 +42,9 @@ impl Step {
     pub const ORDER: [Self; 10] = [
         Self::Texrender,
         Self::PrivateSettings,
+        Self::RenameHandler,
         Self::Hotkeys,
         Self::ActionsMutex,
-        Self::RenameHandler,
         Self::ShowTransition,
         Self::HideTransition,
         Self::Source,

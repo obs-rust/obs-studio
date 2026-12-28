@@ -1,5 +1,8 @@
 //! Native OBS module builds using the same engine as bundled libobs.
-pub use crate::platform::LINUX_FFMPEG_GROUPS;
+pub use crate::platform::{
+    LINUX_FFMPEG_GROUPS, LINUX_FFMPEG_INCLUDE_DIRS, LINUX_OUTPUTS_GROUPS,
+    LINUX_OUTPUTS_INCLUDE_DIRS,
+};
 use crate::{NativeBuild, SharedLibrary, deps::shared_archive, libobs::add_package};
 use std::path::{Path, PathBuf};
 mod browser;
@@ -326,6 +329,13 @@ pub struct FfmpegOptions {
     pub mpegts: bool,
     pub nvenc: bool,
     pub mux_debug: bool,
+    /// `obs-media-playback-plugin`'s staticlib, the hybrid media decoder
+    /// (`shared/media-playback/media-playback/decode.h`, #7691). `None`
+    /// compiles the original C in its place.
+    pub rust_archive: Option<PathBuf>,
+    /// `obs-mux-helper-plugin`'s staticlib, the core of the helper process
+    /// (#7693). `None` compiles the original C in its place.
+    pub mux_rust_archive: Option<PathBuf>,
 }
 
 impl Default for FfmpegOptions {
@@ -335,6 +345,8 @@ impl Default for FfmpegOptions {
             mpegts: true,
             nvenc: false,
             mux_debug: false,
+            rust_archive: None,
+            mux_rust_archive: None,
         }
     }
 }
@@ -516,15 +528,46 @@ pub fn build_x264(build: &NativeBuild, root: &Path, core: &Path) -> Result<Modul
     finish(build, &root, library)
 }
 
+/// The C reference of the packet writers (`outputs-mux.h`, #7692), for a
+/// build without the Rust archive.
+pub fn outputs_mux_c_reference(
+    build: &NativeBuild,
+    root: &Path,
+    hevc: bool,
+) -> Result<PathBuf, String> {
+    let mut library = SharedLibrary {
+        name: "obs-outputs-mux-c-reference".into(),
+        sources: vec![
+            root.join("plugins/obs-outputs/build/obs-outputs.codec-c-reference+.h.c"),
+            root.join("plugins/obs-outputs/build/obs-outputs.mp4-c-reference+.h.c"),
+            root.join("plugins/obs-outputs/build/obs-outputs.mux-c-reference+.h.c"),
+        ],
+        include_dirs: vec![root.to_path_buf(), root.join("libobs")],
+        definitions: vec![("NO_CRYPTO".into(), None)],
+        ..SharedLibrary::default()
+    };
+    if hevc {
+        library.definitions.push(("ENABLE_HEVC".into(), None));
+    }
+    build.static_library(&library)
+}
+
+/// The obs-outputs unity groups that `plugins/obs-outputs/CMakeLists.txt`
+/// adds on every platform, besides `core` (see `module`).
+pub const OUTPUTS_GROUPS: &[&str] = &["av1", "mp4-mux", "rtmp", "net-if"];
+
+/// `rust_archive` is `obs-outputs-plugin`'s staticlib, the hybrid packet
+/// writers and happy-eyeballs. `None` links their C references in its place.
 pub fn build_outputs(
     build: &NativeBuild,
     root: &Path,
     core: &Path,
     options: &crate::libobs::Options,
+    rust_archive: Option<&Path>,
 ) -> Result<Module, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let mut library = module(build, &root, core, "obs-outputs")?;
-    for group in ["av1", "mp4-mux", "rtmp", "net-if"] {
+    for group in OUTPUTS_GROUPS {
         library.sources.push(root.join(format!(
             "plugins/obs-outputs/build/obs-outputs.{group}+.h.c"
         )));
@@ -544,6 +587,9 @@ pub fn build_outputs(
     }
     for name in ["opts-parser", "happy-eyeballs", "bpm"] {
         library.include_dirs.push(root.join("shared").join(name));
+        if name == "happy-eyeballs" && rust_archive.is_some() {
+            continue; // obs-outputs-plugin has it
+        }
         library
             .dependencies
             .push(shared_archive(build, &root, name)?);
@@ -558,8 +604,23 @@ pub fn build_outputs(
         add_package(&mut library, &build.target, package)?;
     }
     crate::platform::configure_outputs(&build.target, &root, &mut library)?;
+    match rust_archive {
+        Some(archive) => {
+            library
+                .dependencies
+                .push(archive.canonicalize().map_err(|e| e.to_string())?);
+            crate::platform::configure_rust_module_archive(&build.target, &mut library)?;
+        }
+        None => library
+            .dependencies
+            .push(outputs_mux_c_reference(build, &root, options.hevc)?),
+    }
     finish(build, &root, library)
 }
+
+/// The original helper's pipe reads.
+const MUX_PROTOCOL_C_REFERENCE: &str =
+    "plugins/obs-ffmpeg/ffmpeg-mux/build/ffmpeg-mux.protocol-c-reference+.h.c";
 
 pub fn build_ffmpeg(
     build: &NativeBuild,
@@ -590,7 +651,17 @@ pub fn build_ffmpeg(
     if options.hevc {
         library.definitions.push(("ENABLE_HEVC".into(), None));
     }
-    for group in ["cache", "core"] {
+    let decoder = match &features.rust_archive {
+        Some(archive) => {
+            library
+                .dependencies
+                .push(archive.canonicalize().map_err(|e| e.to_string())?);
+            crate::platform::configure_rust_module_archive(&build.target, &mut library)?;
+            "decode-ffmpeg"
+        }
+        None => "decode",
+    };
+    for group in ["cache", "core", decoder] {
         library.sources.push(root.join(format!(
             "shared/media-playback/build/media-playback.{group}+.h.c"
         )));
@@ -622,7 +693,6 @@ pub fn build_ffmpeg(
     let module = finish(build, &root, library)?;
     let mut mux = SharedLibrary {
         name: "obs-ffmpeg-mux".into(),
-        sources: vec![root.join("plugins/obs-ffmpeg/ffmpeg-mux/build/ffmpeg-mux.core+.h.c")],
         include_dirs: vec![
             root.clone(),
             root.join("libobs"),
@@ -633,6 +703,19 @@ pub fn build_ffmpeg(
         ..SharedLibrary::default()
     };
     crate::platform::configure_ffmpeg_mux(&build.target, &root, &mut mux)?;
+    match &features.mux_rust_archive {
+        Some(archive) => {
+            mux.sources
+                .push(root.join("plugins/obs-ffmpeg/ffmpeg-mux/build/ffmpeg-mux.adapter+.h.c"));
+            mux.dependencies
+                .push(archive.canonicalize().map_err(|e| e.to_string())?);
+            crate::platform::configure_rust_module_archive(&build.target, &mut mux)?;
+        }
+        None => mux.sources.extend([
+            root.join("plugins/obs-ffmpeg/ffmpeg-mux/build/ffmpeg-mux.core+.h.c"),
+            root.join(MUX_PROTOCOL_C_REFERENCE),
+        ]),
+    }
     // Executable naming, not the MODULE filename selected by configure_module.
     mux.file_name = None;
     if features.mux_debug {
@@ -682,11 +765,29 @@ impl SourceModule {
     }
 }
 
+/// The C reference of the pure part of linux-pipewire (`pipewire-helpers.h`,
+/// #7694), for a build without the Rust archive.
+pub fn pipewire_helpers_c_reference(build: &NativeBuild, root: &Path) -> Result<PathBuf, String> {
+    let mut library = SharedLibrary {
+        name: "linux-pipewire-helpers-c-reference".into(),
+        sources: vec![
+            root.join("plugins/linux-pipewire/build/linux-pipewire.helpers-c-reference+.h.c"),
+        ],
+        include_dirs: vec![root.to_path_buf(), root.join("libobs")],
+        ..SharedLibrary::default()
+    };
+    add_package(&mut library, &build.target, "libpipewire-0.3")?;
+    build.static_library(&library)
+}
+
+/// `rust_archive` is the staticlib with the ported part of the module. `None`
+/// links its C reference in its place. Only PipeWire has one.
 pub fn build_source(
     build: &NativeBuild,
     root: &Path,
     core: &Path,
     source: SourceModule,
+    rust_archive: Option<&Path>,
 ) -> Result<Module, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let mut library = module(build, &root, core, source.name())?;
@@ -706,6 +807,19 @@ pub fn build_source(
         library
             .dependencies
             .push(crate::graphics::build_glad(build, &root)?);
+    }
+    if matches!(source, SourceModule::PipeWire) {
+        match rust_archive {
+            Some(archive) => {
+                library
+                    .dependencies
+                    .push(archive.canonicalize().map_err(|e| e.to_string())?);
+                crate::platform::configure_rust_module_archive(&build.target, &mut library)?;
+            }
+            None => library
+                .dependencies
+                .push(pipewire_helpers_c_reference(build, &root)?),
+        }
     }
     finish(build, &root, library)
 }

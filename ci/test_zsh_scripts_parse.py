@@ -45,7 +45,7 @@ class ZshScriptsParseTest(unittest.TestCase):
         if not zsh:
             self.skipTest("zsh not installed")
         scripts = zsh_scripts()
-        self.assertIn(SCRIPTS / "utils.zsh/setup_ubuntu", scripts)
+        self.assertIn(SCRIPTS / "utils.zsh/check_macos", scripts)
         for script in scripts:
             with self.subTest(script=script.relative_to(ROOT).as_posix()):
                 result = subprocess.run([zsh, "-n", str(script)], capture_output=True, text=True)

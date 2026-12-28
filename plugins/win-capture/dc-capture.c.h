@@ -207,6 +207,9 @@ void dc_capture_render(struct dc_capture *capture, bool texcoords_centered)
 			else
 				tech_name = "DrawSrgbDecompressMultiply";
 			multiplier = obs_get_video_sdr_white_level() / 80.f;
+			break;
+		case GS_CS_SRGB:
+			break;
 		}
 
 		gs_effect_t *effect = obs_get_base_effect(OBS_EFFECT_OPAQUE);

@@ -18,6 +18,8 @@
 //! No intentional differences from C.
 
 use core::ffi::{c_int, c_void};
+use core::ptr::NonNull;
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
 
 use super::{source_muted_volume, source_volume_mul};
 use crate::audio_volume_apply::{self, Action, ActionKind, FRAMES, Host};
@@ -31,7 +33,6 @@ unsafe extern "C" {
     fn obs_source_audio_volume_apply_action_vol(source: *const c_void, index: usize) -> f32;
     fn obs_source_audio_volume_apply_action_set(source: *const c_void, index: usize) -> bool;
     fn obs_source_audio_volume_apply_erase_action(source: *mut c_void, index: usize);
-    fn obs_source_audio_volume_apply_audio_ts(source: *const c_void) -> u64;
     fn obs_source_audio_volume_apply_audio_mixers(source: *const c_void) -> u32;
     fn obs_source_audio_volume_apply_set_volume(source: *mut c_void, volume: f32);
     fn obs_source_audio_volume_apply_set_muted(source: *mut c_void, muted: bool);
@@ -103,8 +104,8 @@ impl Host for Libobs {
         unsafe { obs_source_audio_volume_apply_erase_action(source.0, index) }
     }
     fn audio_ts(&self, source: Source) -> u64 {
-        // SAFETY: a live source; the caller holds audio_buf_mutex.
-        unsafe { obs_source_audio_volume_apply_audio_ts(source.0) }
+        // SAFETY: a live, non-null source; the caller holds audio_buf_mutex.
+        unsafe { AudioBuffers::held(NonNull::new_unchecked(source.0)) }.audio_ts()
     }
     fn audio_mixers(&self, source: Source) -> u32 {
         // SAFETY: a live source; read without a lock, as in the C.

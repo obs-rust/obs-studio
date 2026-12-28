@@ -10,6 +10,7 @@
 
 #include "plugins/obs-nvenc/nvenc-internal.h"
 #include "plugins/obs-nvenc/cuda-helpers.h"
+#include "plugins/obs-nvenc/nvenc-cuda-offload-select.h"
 
 #include <util/platform.h>
 #include <util/threading.h>

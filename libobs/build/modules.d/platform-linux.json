@@ -1,9 +1,8 @@
 {
-  "description": "Linux/FreeBSD host code: X11, Wayland, D-Bus portal shortcuts, PulseAudio.",
+  "description": "Linux/FreeBSD host code: X11, Wayland, D-Bus portal shortcuts.",
   "groups": [
     "nix",
-    "nix-*",
-    "pulse-*"
+    "nix-*"
   ],
   "depends": [
     "core"

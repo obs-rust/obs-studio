@@ -6,18 +6,24 @@
 //! (`rust-hidden.d`).
 //!
 //! Runs the safe core ([`crate::async_update`]) over the C-owned source:
-//! the fields, `audio_buf_mutex`, the first texture, the frame's fields,
+//! `audio_buf_mutex` and the timing it guards are the Rust owner's
+//! (`obs-core`, `ffi::source_audio_buffers`); the other fields, the first texture, the frame's fields,
 //! the canvas frame time and the calls (`obs_source_get_frame()`,
-//! `obs_source_release_frame()`, `update_async_textures()`) are one access
+//! `obs_source_release_frame()`, `set_async_texture_size()`,
+//! `update_async_textures()`) are one access
 //! each through the adapters of `obs-source-async-update-fields.c.h`. Like
 //! the C, nothing checks the source: `source_render_video()` passes a live
 //! one, inside the graphics context. Frame pointers cross as they are.
 //!
-//! No intentional differences from C.
+//! No intentional differences from C but the one of
+//! [`crate::async_update`], which both builds have (#7690).
 
 use core::ffi::{c_int, c_void};
 use core::ptr::NonNull;
 
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
+
+use super::async_frames::{self, AsyncFrames};
 use crate::async_update::{self, Host};
 
 unsafe extern "C" {
@@ -34,13 +40,10 @@ unsafe extern "C" {
     fn obs_source_async_update_timestamp(frame: *const c_void) -> u64;
     fn obs_source_async_update_decoupled(source: *const c_void) -> bool;
     fn obs_source_async_update_unbuffered(source: *const c_void) -> bool;
-    fn obs_source_async_update_lock_audio(source: *mut c_void);
-    fn obs_source_async_update_unlock_audio(source: *mut c_void);
     fn obs_source_async_update_frame_time() -> u64;
-    fn obs_source_async_update_set_timing_adjust(source: *mut c_void, adjust: u64);
-    fn obs_source_async_update_set_timing_set(source: *mut c_void, set: bool);
     fn obs_source_async_update_update_texture(source: *const c_void) -> bool;
     fn obs_source_async_update_set_update_texture(source: *mut c_void, update: bool);
+    fn obs_source_async_update_fit_textures(source: *mut c_void, frame: *const c_void) -> bool;
     fn obs_source_async_update_upload(source: *mut c_void, frame: *const c_void);
     fn obs_source_async_update_set_stale(source: *mut c_void, stale: bool);
     fn obs_source_async_update_set_last_rendered_ts(source: *mut c_void, ts: u64);
@@ -63,6 +66,12 @@ struct Libobs;
 impl Host for Libobs {
     type Source = Source;
     type Frame = Frame;
+    type Guard<'a> = Option<AsyncFrames>;
+    fn lock_async(&self, source: Source) -> Option<AsyncFrames> {
+        // SAFETY: a live source, never NULL.
+        unsafe { async_frames::Source::new(source.0) }.map(AsyncFrames::lock)
+    }
+    type Buffers<'a> = AudioBuffers;
     fn async_rendered(&self, source: Source) -> bool {
         // SAFETY: a live source.
         unsafe { obs_source_async_update_rendered(source.0) }
@@ -116,25 +125,20 @@ impl Host for Libobs {
         // SAFETY: a live source.
         unsafe { obs_source_async_update_unbuffered(source.0) }
     }
-    fn lock_audio(&self, source: Source) {
-        // SAFETY: a live source.
-        unsafe { obs_source_async_update_lock_audio(source.0) }
-    }
-    fn unlock_audio(&self, source: Source) {
-        // SAFETY: a live source whose audio_buf_mutex this thread holds.
-        unsafe { obs_source_async_update_unlock_audio(source.0) }
+    fn lock_audio(&self, source: Source) -> AudioBuffers {
+        // SAFETY: a live, non-null source that outlives the value; no caller
+        // holds its audio_buf_mutex.
+        unsafe { AudioBuffers::lock(NonNull::new_unchecked(source.0)) }
     }
     fn frame_time(&self) -> u64 {
         // SAFETY: libobs is up while a source renders.
         unsafe { obs_source_async_update_frame_time() }
     }
-    fn set_timing_adjust(&self, source: Source, adjust: u64) {
-        // SAFETY: a live source whose audio_buf_mutex this thread holds.
-        unsafe { obs_source_async_update_set_timing_adjust(source.0, adjust) }
+    fn set_timing_adjust(&self, buffers: &AudioBuffers, adjust: u64) {
+        buffers.set_timing_adjust(adjust);
     }
-    fn set_timing_set(&self, source: Source, set: bool) {
-        // SAFETY: a live source whose audio_buf_mutex this thread holds.
-        unsafe { obs_source_async_update_set_timing_set(source.0, set) }
+    fn set_timing_set(&self, buffers: &AudioBuffers, set: bool) {
+        buffers.set_timing_set(set);
     }
     fn async_update_texture(&self, source: Source) -> bool {
         // SAFETY: a live source.
@@ -143,6 +147,10 @@ impl Host for Libobs {
     fn set_async_update_texture(&self, source: Source, update: bool) {
         // SAFETY: a live source.
         unsafe { obs_source_async_update_set_update_texture(source.0, update) }
+    }
+    fn fit_textures(&self, source: Source, frame: Frame) -> bool {
+        // SAFETY: a live source, in the graphics context, and its frame.
+        unsafe { obs_source_async_update_fit_textures(source.0, frame.0.as_ptr()) }
     }
     fn update_async_textures(&self, source: Source, frame: Frame) {
         // SAFETY: a live source, in the graphics context, and its frame.

@@ -1,0 +1,5 @@
+# `obs-output::output_encoder_getters`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-output-encoder-getters.c.h` | `obs-output::output_encoder_getters` | Swapped in hybrid `libobs` (group `libobs.ported-output-encoder-getters`). `obs_output_get_video_encoder()` reads every video slot into the occupancy mask `get_first_video_encoder_index()` builds and asks the `output_slots` rule for the first occupied one, then returns it through `obs_output_get_video_encoder2()`; `obs_output_get_audio_encoder()` checks the audio slot bounds, then reads the slot. Neither checks the flags, as in C. The live adapter `obs-output-encoder-getters-fields.c.h` gives the video slot count and one slot read per call. In its own group the original file reaches `obs-output.c`'s static `get_first_video_encoder_index()` through its existing non-static wrapper. NULL diagnostics, pointer identity and unchanged output state preserved. Tier 1 mirrors of the unchanged Tier 2 characterization and original-C differential coverage over any occupancy, flags and index. No intentional differences; Tier 4 does not apply. |

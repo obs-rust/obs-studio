@@ -17,8 +17,10 @@
  * as the real one does. obs_scene_item_order_in_group_run() is the real
  * (Rust) one on both sides. After the call the log gets every item's parent
  * and links, each scene's first item and lock depth, and the result.
- * Planted mutants of the original run through the same probe. No
- * intentional differences. */
+ * Planted mutants of the original run through the same probe.
+ *
+ * Intentional difference (#7954): the links an item has when its hotkeys move
+ * into a group; see drop_hotkey_links(). */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include <stdarg.h>
@@ -569,7 +571,9 @@ static void link_last(struct obs_scene *scene, struct obs_scene_item *item)
 		scene->first_item = item;
 }
 
-static void run(struct ri_log *log, reorder_fn fn, const struct ri_script *s)
+/* `untracked` is set when an item left a scene whose list generation stayed the
+ * same (#7448). */
+static void run(struct ri_log *log, reorder_fn fn, const struct ri_script *s, bool *untracked)
 {
 	/* Large, so on the heap; each run has its own (tests run in parallel). */
 	struct obs_scene *scenes = calloc(RI_SCENES, sizeof(*scenes));
@@ -596,6 +600,9 @@ static void run(struct ri_log *log, reorder_fn fn, const struct ri_script *s)
 	link_last(&scenes[0], &items[ITEM_GROUP1]);
 	link_last(&scenes[1], &items[4]);
 	link_last(&scenes[2], &items[5]);
+	struct obs_scene *parents[RI_ITEMS];
+	for (unsigned i = 0; i < RI_ITEMS; i++)
+		parents[i] = items[i].parent;
 
 	uint32_t length = s->length < RI_ORDER_MAX ? s->length : RI_ORDER_MAX;
 	for (uint32_t i = 0; i < length; i++) {
@@ -615,6 +622,11 @@ static void run(struct ri_log *log, reorder_fn fn, const struct ri_script *s)
 		record(OP_FIRST, &scenes[i], scenes[i].first_item, NULL, state.depth[i]);
 	record(OP_RESULT, NULL, NULL, NULL, result);
 
+	for (unsigned i = 0; i < RI_ITEMS; i++) {
+		if (items[i].parent != parents[i] && parents[i]->list_generation == 0)
+			*untracked = true;
+	}
+
 	current_run = NULL;
 	free(order);
 	free(items);
@@ -623,6 +635,18 @@ static void run(struct ri_log *log, reorder_fn fn, const struct ri_script *s)
 }
 
 /* Field by field: an entry has padding (#6035). */
+/* The export has given an item its new links when its hotkeys move into a
+ * group, so that no walk from a hotkey handler finds the group in itself
+ * (#7954); the original gives them after. Drops the links that OP_MOVE_HOTKEYS saw. */
+static void drop_hotkey_links(struct ri_log *log)
+{
+	unsigned count = log->count < RI_LOG_MAX ? log->count : RI_LOG_MAX;
+	for (unsigned i = 0; i < count; i++) {
+		if (log->entries[i].op == OP_MOVE_HOTKEYS)
+			log->entries[i].d /= 10000;
+	}
+}
+
 static bool logs_equal(const struct ri_log *x, const struct ri_log *y)
 {
 	if (x->count != y->count)
@@ -639,26 +663,34 @@ static bool logs_equal(const struct ri_log *x, const struct ri_log *y)
 }
 
 /* Bit 0: the logs differ; bit 1: a log overflowed. */
-static unsigned compare(reorder_fn expected, reorder_fn actual, const struct ri_script *s)
+static unsigned compare(reorder_fn expected, reorder_fn actual, const struct ri_script *s, bool *untracked, bool export)
 {
 	struct ri_log *logs = calloc(2, sizeof(*logs));
 	if (!logs)
 		abort();
-	run(&logs[0], expected, s);
-	run(&logs[1], actual, s);
+	bool ignored = false;
+	run(&logs[0], expected, s, &ignored);
+	run(&logs[1], actual, s, untracked);
 	unsigned result = 0;
 	if (logs[0].count > RI_LOG_MAX || logs[1].count > RI_LOG_MAX)
 		result |= 2;
+	if (export) {
+		drop_hotkey_links(&logs[0]);
+		drop_hotkey_links(&logs[1]);
+	}
 	if (!logs_equal(&logs[0], &logs[1]))
 		result |= 1;
 	free(logs);
 	return result;
 }
 
-/* The original against `actual`, the Rust export. */
+/* The original against `actual`, the Rust export; bit 2 when the export took an
+ * item out of a scene without a new list generation. */
 unsigned oracle_scene_reorder_items2_probe(reorder_fn actual, const struct ri_script *script)
 {
-	return compare(oracle_obs_scene_reorder_items2, actual, script);
+	bool untracked = false;
+	unsigned result = compare(oracle_obs_scene_reorder_items2, actual, script, &untracked, true);
+	return result | (untracked ? 4 : 0);
 }
 
 unsigned oracle_scene_reorder_items2_mutants(void)
@@ -672,7 +704,8 @@ unsigned oracle_scene_reorder_items2_mutant_probe(unsigned index, const struct r
 	if (index >= RI_MUTANTS)
 		return 0;
 	current_shape = &shapes[index];
-	unsigned result = compare(oracle_obs_scene_reorder_items2, mutant, script);
+	bool ignored = false;
+	unsigned result = compare(oracle_obs_scene_reorder_items2, mutant, script, &ignored, false);
 	current_shape = NULL;
 	return result;
 }

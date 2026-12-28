@@ -459,19 +459,18 @@ void ApplyOffloadEncoderSettings(obs_data_t *settings)
 	if (!settings) {
 		return;
 	}
-	const auto cfg = LoadOffloadConfig();
-	if (!cfg.enabled) {
-		return;
+	const auto patch = GpuStatusViewModel::BuildOffloadEncoderSettingsPatch(LoadOffloadConfig());
+	if (patch.enabled.has_value()) {
+		obs_data_set_bool(settings, "gpu_offload_enabled", *patch.enabled);
 	}
-	obs_data_set_bool(settings, "gpu_offload_enabled", true);
-	obs_data_set_string(settings, "gpu_offload_policy", cfg.policy.c_str());
-	if (cfg.targetAdapterId.empty()) {
-		return;
+	if (patch.policy.has_value()) {
+		obs_data_set_string(settings, "gpu_offload_policy", patch.policy->c_str());
 	}
-	if (const auto luid = GpuStatusViewModel::ParseHexLuid(cfg.targetAdapterId); luid.has_value()) {
-		obs_data_set_int(settings, "gpu_offload_luid", static_cast<long long>(*luid));
-	} else {
-		obs_data_set_string(settings, "gpu_offload_device", cfg.targetAdapterId.c_str());
+	if (patch.luid.has_value()) {
+		obs_data_set_int(settings, "gpu_offload_luid", static_cast<long long>(*patch.luid));
+	}
+	if (patch.device.has_value()) {
+		obs_data_set_string(settings, "gpu_offload_device", patch.device->c_str());
 	}
 }
 

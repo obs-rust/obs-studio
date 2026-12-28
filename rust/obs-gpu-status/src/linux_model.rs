@@ -121,31 +121,41 @@ impl<P: LinuxPlatformProbe> LinuxTelemetryBackend<P> {
         let mut top_procs = Vec::new();
         if !sandboxed && !nv.running_processes.is_empty() {
             caps.top_external_processes = true;
+            let mut candidates: Vec<(u32, Option<u8>, Option<u64>, bool)> =
+                Vec::with_capacity(nv.running_processes.len());
             for rp in &nv.running_processes {
                 let is_self = rp.pid == self_pid;
                 if is_self {
                     obs_vram = rp.used_gpu_memory;
                 }
+                candidates.push((
+                    rp.pid,
+                    if is_self { obs_pct } else { None },
+                    rp.used_gpu_memory,
+                    is_self,
+                ));
+            }
+            candidates.sort_by(|a, b| {
+                b.1.unwrap_or(0)
+                    .cmp(&a.1.unwrap_or(0))
+                    .then_with(|| b.2.unwrap_or(0).cmp(&a.2.unwrap_or(0)))
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+            candidates.truncate(MAX_TOP_PROCESSES);
+            top_procs.reserve(candidates.len());
+            for (pid, percent, vram_bytes, is_self) in candidates {
                 let name = self
                     .probe
-                    .process_name(rp.pid)
-                    .unwrap_or_else(|| format!("PID {}", rp.pid));
+                    .process_name(pid)
+                    .unwrap_or_else(|| format!("PID {pid}"));
                 top_procs.push(ProcessGpuUsage {
-                    pid: rp.pid,
+                    pid,
                     name,
-                    percent: if is_self { obs_pct } else { None },
-                    vram_bytes: rp.used_gpu_memory,
+                    percent,
+                    vram_bytes,
                     is_self,
                 });
             }
-            top_procs.sort_by(|a, b| {
-                b.percent
-                    .unwrap_or(0)
-                    .cmp(&a.percent.unwrap_or(0))
-                    .then_with(|| b.vram_bytes.unwrap_or(0).cmp(&a.vram_bytes.unwrap_or(0)))
-                    .then_with(|| a.pid.cmp(&b.pid))
-            });
-            top_procs.truncate(MAX_TOP_PROCESSES);
         }
         let vram = nv.memory.map(|m| {
             caps.vram_usage = true;
@@ -283,6 +293,41 @@ impl<P: LinuxPlatformProbe> LinuxTelemetryBackend<P> {
             backend_tag,
         )
     }
+
+    fn read_fdinfo_if_needed(
+        &mut self,
+        cards: &[DrmCardInfo],
+    ) -> (
+        bool,
+        u64,
+        Vec<FdinfoProcessSnapshot>,
+        Vec<FdinfoProcessSnapshot>,
+        u64,
+        bool,
+    ) {
+        let needs_fdinfo = cards.iter().any(|c| {
+            !c.is_runtime_suspended
+                && c.pci.is_some()
+                && matches!(c.vendor, Vendor::Amd | Vendor::Intel)
+        });
+        if !needs_fdinfo {
+            self.prev_fdinfo = None;
+            return (false, 0, Vec::new(), Vec::new(), 0, false);
+        }
+        let (now_ns, after_fd, scanned_external) = self.probe.read_fdinfo_processes();
+        let (before_fd, elapsed_ns) = match self.prev_fdinfo.take() {
+            Some((prev_ns, prev)) => (prev, now_ns.saturating_sub(prev_ns)),
+            None => (Vec::new(), 0),
+        };
+        (
+            true,
+            now_ns,
+            before_fd,
+            after_fd,
+            elapsed_ns,
+            scanned_external,
+        )
+    }
 }
 
 fn merge_engine_caps(dst: &mut EngineCapabilities, e: EngineUtilization) {
@@ -326,12 +371,8 @@ impl<P: LinuxPlatformProbe> GpuTelemetryBackend for LinuxTelemetryBackend<P> {
         let sandboxed = self.probe.is_pid_namespaced();
         let self_pid = self.probe.self_pid();
 
-        let (now_ns, after_fd, scanned_external) = self.probe.read_fdinfo_processes();
-        let (before_fd, elapsed_ns) = match &self.prev_fdinfo {
-            Some((prev_ns, prev)) => (prev.clone(), now_ns.saturating_sub(*prev_ns)),
-            None => (Vec::new(), 0),
-        };
-        self.prev_fdinfo = Some((now_ns, after_fd.clone()));
+        let (needs_fdinfo, now_ns, before_fd, after_fd, elapsed_ns, scanned_external) =
+            self.read_fdinfo_if_needed(&cards);
 
         let mut caps = GpuCapabilities {
             multi_gpu_enumeration: !cards.is_empty(),
@@ -406,6 +447,10 @@ impl<P: LinuxPlatformProbe> GpuTelemetryBackend for LinuxTelemetryBackend<P> {
                 top_processes,
                 backend_tag,
             });
+        }
+
+        if needs_fdinfo {
+            self.prev_fdinfo = Some((now_ns, after_fd));
         }
 
         caps.scope = if sandboxed {

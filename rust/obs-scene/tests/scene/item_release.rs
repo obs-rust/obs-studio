@@ -123,9 +123,9 @@ fn destroy_calls(texrender: bool, show: bool, hide: bool, source: bool) -> Vec<C
     }
     calls.extend([
         Call::Run(Step::PrivateSettings),
+        Call::Run(Step::RenameHandler),
         Call::Run(Step::Hotkeys),
         Call::Run(Step::ActionsMutex),
-        Call::Run(Step::RenameHandler),
     ]);
     for (step, set) in [
         (Step::ShowTransition, show),

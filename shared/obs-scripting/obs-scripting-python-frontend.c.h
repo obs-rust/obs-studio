@@ -280,33 +280,33 @@ static void frontend_save_callback(obs_data_t *save_data, bool saving, void *pri
 	}
 
 	lock_python();
+	if (script_callback_removed(&cb->base)) {
+		unlock_python();
+		return;
+	}
+
+	struct python_call call;
+	enter_python_call(&call, python_obs_callback_script(cb), cb);
 
 	PyObject *py_save_data;
 
 	if (libobs_to_py(obs_data_t, save_data, false, &py_save_data)) {
 		PyObject *args = Py_BuildValue("(ON)", py_save_data, PyBool_FromLong(saving));
 
-		struct python_obs_callback *last_cb = cur_python_cb;
-		cur_python_cb = cb;
-		cur_python_script = (struct obs_python_script *)cb->base.script;
-
 		PyObject *py_ret = PyObject_CallObject(cb->func, args);
 		Py_XDECREF(py_ret);
 		py_error();
-
-		cur_python_script = NULL;
-		cur_python_cb = last_cb;
 
 		Py_XDECREF(args);
 		Py_XDECREF(py_save_data);
 	}
 
+	leave_python_call(&call);
 	unlock_python();
 }
 
 static PyObject *remove_save_callback(PyObject *self, PyObject *args)
 {
-	struct obs_python_script *script = cur_python_script;
 	PyObject *py_cb = NULL;
 
 	UNUSED_PARAMETER(self);
@@ -315,6 +315,10 @@ static PyObject *remove_save_callback(PyObject *self, PyObject *args)
 		return python_none();
 	if (!py_cb || !PyFunction_Check(py_cb))
 		return python_none();
+
+	struct obs_python_script *script = active_python_script("obs_frontend_remove_save_callback");
+	if (!script)
+		return NULL;
 
 	struct python_obs_callback *cb = find_python_obs_callback(script, py_cb);
 	if (cb)
@@ -329,7 +333,6 @@ static void add_save_callback_defer(void *cb)
 
 static PyObject *add_save_callback(PyObject *self, PyObject *args)
 {
-	struct obs_python_script *script = cur_python_script;
 	PyObject *py_cb = NULL;
 
 	UNUSED_PARAMETER(self);
@@ -338,6 +341,10 @@ static PyObject *add_save_callback(PyObject *self, PyObject *args)
 		return python_none();
 	if (!py_cb || !PyFunction_Check(py_cb))
 		return python_none();
+
+	struct obs_python_script *script = active_python_script("obs_frontend_add_save_callback");
+	if (!script)
+		return NULL;
 
 	struct python_obs_callback *cb = add_python_obs_callback(script, py_cb);
 	defer_call_post(add_save_callback_defer, cb);
@@ -354,28 +361,28 @@ static void frontend_event_callback(enum obs_frontend_event event, void *priv)
 	}
 
 	lock_python();
+	if (script_callback_removed(&cb->base)) {
+		unlock_python();
+		return;
+	}
+
+	struct python_call call;
+	enter_python_call(&call, python_obs_callback_script(cb), cb);
 
 	PyObject *args = Py_BuildValue("(i)", event);
-
-	struct python_obs_callback *last_cb = cur_python_cb;
-	cur_python_cb = cb;
-	cur_python_script = (struct obs_python_script *)cb->base.script;
 
 	PyObject *py_ret = PyObject_CallObject(cb->func, args);
 	Py_XDECREF(py_ret);
 	py_error();
 
-	cur_python_script = NULL;
-	cur_python_cb = last_cb;
-
 	Py_XDECREF(args);
 
+	leave_python_call(&call);
 	unlock_python();
 }
 
 static PyObject *remove_event_callback(PyObject *self, PyObject *args)
 {
-	struct obs_python_script *script = cur_python_script;
 	PyObject *py_cb = NULL;
 
 	UNUSED_PARAMETER(self);
@@ -384,6 +391,10 @@ static PyObject *remove_event_callback(PyObject *self, PyObject *args)
 		return python_none();
 	if (!py_cb || !PyFunction_Check(py_cb))
 		return python_none();
+
+	struct obs_python_script *script = active_python_script("obs_frontend_remove_event_callback");
+	if (!script)
+		return NULL;
 
 	struct python_obs_callback *cb = find_python_obs_callback(script, py_cb);
 	if (cb)
@@ -398,7 +409,6 @@ static void add_event_callback_defer(void *cb)
 
 static PyObject *add_event_callback(PyObject *self, PyObject *args)
 {
-	struct obs_python_script *script = cur_python_script;
 	PyObject *py_cb = NULL;
 
 	UNUSED_PARAMETER(self);
@@ -407,6 +417,10 @@ static PyObject *add_event_callback(PyObject *self, PyObject *args)
 		return python_none();
 	if (!py_cb || !PyFunction_Check(py_cb))
 		return python_none();
+
+	struct obs_python_script *script = active_python_script("obs_frontend_add_event_callback");
+	if (!script)
+		return NULL;
 
 	struct python_obs_callback *cb = add_python_obs_callback(script, py_cb);
 	defer_call_post(add_event_callback_defer, cb);

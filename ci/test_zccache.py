@@ -47,6 +47,7 @@ LINUX_BUILD_FILES = [
     ROOT / "build-aux" / "appimage" / "build.py",
     ROOT / "bosn.toml",
     ROOT / ".github" / "scripts" / ".build.zsh",
+    ROOT / "ci" / "build_ubuntu.py",
     WORKFLOWS / "sanitizers.yaml",
     WORKFLOWS / "appimage.yaml",
 ]
@@ -365,14 +366,13 @@ class WiringTest(unittest.TestCase):
         self.assertIn("!rust/tools/linux-validate/install_zccache.py", text)
 
     def test_setup_zccache_runs_the_python_through_uv(self):
-        text = (
-            ROOT / ".github" / "scripts" / "utils.zsh" / "setup_zccache"
-        ).read_text()
+        self.assertFalse((ROOT / ".github" / "scripts" / "utils.zsh" / "setup_zccache").exists())
+        text = (ROOT / "ci" / "build_ubuntu.py").read_text()
         self.assertTrue(
-            "uv run --no-project" in text
+            '"uv", "run", "--no-project"' in text
             and "rust/tools/linux-validate/install_zccache.py" in text
             and "install-zccache.sh" not in text,
-            "setup_zccache does not run the installer through uv",
+            "ci/build_ubuntu.py does not run the installer through uv",
         )
 
     def test_the_build_workflow_runs_the_python_through_uv(self):

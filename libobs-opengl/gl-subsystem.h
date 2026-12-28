@@ -518,6 +518,10 @@ struct gs_shader {
 	DARRAY(struct shader_attrib) attribs;
 	DARRAY(struct gs_shader_param) params;
 	DARRAY(gs_samplerstate_t *) samplers;
+
+	/* all shaders of the device, in a program or not */
+	struct gs_shader **prev_next;
+	struct gs_shader *next;
 };
 
 struct program_param {
@@ -545,8 +549,15 @@ extern struct gs_program *gs_program_create(struct gs_device *device);
 extern void gs_program_destroy(struct gs_program *program);
 extern void program_update_params(struct gs_program *shader);
 
+/* Every GL has at least this many vertex attribute locations. */
+#define GL_TRACKED_ATTRIBS 16
+
 struct gs_vertex_buffer {
 	GLuint vao;
+	/* The buffer that each attribute location of the VAO reads, or 0 if it
+	 * is not known. The width and type of a buffer never change, so the same
+	 * buffer means the same attribute. */
+	GLuint attrib_buffers[GL_TRACKED_ATTRIBS];
 	GLuint vertex_buffer;
 	GLuint normal_buffer;
 	GLuint tangent_buffer;
@@ -592,7 +603,6 @@ struct gs_texture {
 	GLint srgb_decode;
 	bool swizzle_applied;
 
-	gs_samplerstate_t *cur_sampler;
 	struct fbo_info *fbo;
 };
 
@@ -695,6 +705,7 @@ struct gs_device {
 	bool cur_framebuffer_srgb;
 
 	struct gs_program *first_program;
+	struct gs_shader *first_shader;
 
 	enum gs_cull_mode cur_cull_mode;
 	struct gs_rect cur_viewport;
@@ -716,6 +727,9 @@ struct gs_device {
 };
 
 typedef void *gs_sync;
+
+/* The device must not use a texture that is being destroyed. */
+extern void device_forget_texture(gs_device_t *device, const gs_texture_t *tex);
 
 extern struct fbo_info *get_fbo(gs_texture_t *tex, uint32_t width, uint32_t height);
 

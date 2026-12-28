@@ -47,6 +47,17 @@ class OracleIncrementalBuildTest(unittest.TestCase):
                     f"{archive} must reuse its static archive when inputs and compiler config are unchanged",
                 )
 
+    def test_audio_math_oracles_compile_at_shipped_opt_level_in_dev_profile(self):
+        source = BUILD.read_text(encoding="utf-8")
+        self.assertIn("SHIPPED_OPT_ORACLE_FILES", source)
+        for name in ("audio_math.c", "audio_controls.c"):
+            self.assertIn(f'"{name}"', source)
+        self.assertRegex(
+            source,
+            r'compile_cached_archive\([^)]*"obs_c_oracle_shipped_opt"',
+            "audio_math.c and audio_controls.c must build in a cached shipped-opt archive (#7630)",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

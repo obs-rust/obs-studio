@@ -1,4 +1,5 @@
-/* Unity group (BUILD.md): named pipes (Windows). */
+/* Unity group (BUILD.md): the named-pipe client (Windows). Every backend
+ * builds it; the graphics hook, loaded into games, links only this group. */
 
 #include "shared/ipc-util/build/ipc-util-windows.pch.h"
 

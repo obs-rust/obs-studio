@@ -23,6 +23,7 @@
 #include <OBSApp.hpp>
 #include <obs.h>
 
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -47,3 +48,4 @@
 #include <algorithm>
 #include <cstring>
 #include <mutex>
+#include <vector>

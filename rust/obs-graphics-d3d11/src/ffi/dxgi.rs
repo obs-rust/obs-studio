@@ -8,15 +8,15 @@
 //! `DXGI_ADAPTER_DESC` - the description C reads here - not `GetDesc1` /
 //! `DXGI_ADAPTER_DESC1`.
 
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{CStr, c_char, c_int, c_void};
 use std::sync::OnceLock;
 
 #[repr(C)]
 pub(crate) struct Guid {
-    data1: u32,
-    data2: u16,
-    data3: u16,
-    data4: [u8; 8],
+    pub(crate) data1: u32,
+    pub(crate) data2: u16,
+    pub(crate) data3: u16,
+    pub(crate) data4: [u8; 8],
 }
 
 /// `IID_IDXGIFactory1`: 770aae78-f26f-4dba-a829-253c83d1b387.
@@ -27,19 +27,27 @@ pub(crate) const IID_IDXGI_FACTORY1: Guid = Guid {
     data4: [0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87],
 };
 
+/// `IID_IDXGIDevice`: 54ec77fa-1377-44e6-8c32-88fd5f44c84c (`dxgi.h`).
+pub(crate) const IID_IDXGI_DEVICE: Guid = Guid {
+    data1: 0x54ec_77fa,
+    data2: 0x1377,
+    data3: 0x44e6,
+    data4: [0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c],
+};
+
 /// `DXGI_ADAPTER_DESC` (dxgi.h): what `IDXGIAdapter::GetDesc` writes.
 #[repr(C)]
-struct AdapterDesc {
-    description: [u16; 128],
-    vendor_id: u32,
-    device_id: u32,
-    sub_sys_id: u32,
-    revision: u32,
-    dedicated_video_memory: usize,
-    dedicated_system_memory: usize,
-    shared_system_memory: usize,
-    adapter_luid_low: u32,
-    adapter_luid_high: i32,
+pub(crate) struct AdapterDesc {
+    pub(crate) description: [u16; 128],
+    pub(crate) vendor_id: u32,
+    pub(crate) device_id: u32,
+    pub(crate) sub_sys_id: u32,
+    pub(crate) revision: u32,
+    pub(crate) dedicated_video_memory: usize,
+    pub(crate) dedicated_system_memory: usize,
+    pub(crate) shared_system_memory: usize,
+    pub(crate) adapter_luid_low: u32,
+    pub(crate) adapter_luid_high: i32,
 }
 
 // `sizeof(DXGI_ADAPTER_DESC)` from dxgi.h: 256 + 4 * 4 + 3 * SIZE_T + 8.
@@ -52,7 +60,7 @@ const _: () = assert!(std::mem::size_of::<AdapterDesc>() == 292);
 // IDXGIFactory1 12-13; IDXGIAdapter 7-9 (`EnumOutputs` 7, `GetDesc` 8).
 const SLOT_RELEASE: usize = 2;
 pub(crate) const SLOT_ENUM_ADAPTERS1: usize = 12;
-const SLOT_GET_DESC: usize = 8;
+pub(crate) const SLOT_GET_DESC: usize = 8;
 
 /// `S_OK`: C's loop condition is strict equality, so anything else -
 /// `DXGI_ERROR_NOT_FOUND` past the last adapter included - ends the walk.
@@ -71,7 +79,7 @@ const NAME_BUF: usize = 512;
 const CP_UTF8: u32 = 65001;
 
 /// `LOG_WARNING` (`libobs/util/base.h:57`).
-const LOG_WARNING: c_int = 200;
+pub(crate) const LOG_WARNING: c_int = 200;
 
 #[link(name = "dxgi")]
 unsafe extern "system" {
@@ -94,6 +102,19 @@ unsafe extern "system" {
     ) -> i32;
 }
 
+/// "obs.dll\0" in UTF-16: the production core's name
+/// (`cmake/cross/CMakeLists.txt:279`, `OUTPUT_NAME obs`).
+const OBS_DLL: [u16; 8] = [
+    b'o' as u16,
+    b'b' as u16,
+    b's' as u16,
+    b'.' as u16,
+    b'd' as u16,
+    b'l' as u16,
+    b'l' as u16,
+    0,
+];
+
 /// `blog`'s type, as obs-core declares it (`rust/obs-core/src/ffi/
 /// module_load_core.rs:79`). cdecl: `EXPORT` is `__declspec(dllexport)` with
 /// no calling convention (`libobs/util/c99defs.h:49`).
@@ -109,33 +130,33 @@ pub(crate) fn blog() -> Option<Blog> {
 }
 
 fn resolve_blog() -> Option<Blog> {
-    // "obs.dll\0" in UTF-16: the production core's name
-    // (`cmake/cross/CMakeLists.txt:279`, `OUTPUT_NAME obs`).
-    const OBS_DLL: [u16; 8] = [
-        b'o' as u16,
-        b'b' as u16,
-        b's' as u16,
-        b'.' as u16,
-        b'd' as u16,
-        b'l' as u16,
-        b'l' as u16,
-        0,
-    ];
-    // SAFETY: NUL-terminated UTF-16 module name; null when the core is not
-    // loaded, the standalone-test case.
-    let module = unsafe { GetModuleHandleW(OBS_DLL.as_ptr()) };
-    if module.is_null() {
-        return None;
-    }
-    // SAFETY: `module` is a live module handle; "blog" is NUL-terminated ASCII.
-    let proc = unsafe { GetProcAddress(module, c"blog".as_ptr().cast()) };
-    if proc.is_null() {
-        return None;
-    }
+    let proc = core_symbol(c"blog")?;
     // SAFETY: `blog` is `void blog(int, const char *, ...)` as exported
     // (libobs/util/base.h:91), and a function pointer and this raw pointer
     // have the same representation.
     Some(unsafe { std::mem::transmute::<*const c_void, Blog>(proc) })
+}
+
+/// Resolves an export of the core: `obs.dll` when it is loaded (production),
+/// otherwise the main executable (`GetModuleHandleW(NULL)`), which is where
+/// the test binary exports `bfree` (`/EXPORT:bfree` on `obs-tests-graphics`).
+/// `None` when neither module exports `name`.
+pub(crate) fn core_symbol(name: &CStr) -> Option<*const c_void> {
+    // SAFETY: NUL-terminated UTF-16 module name; NULL when the core is not
+    // loaded, the standalone-test case.
+    let core = unsafe { GetModuleHandleW(OBS_DLL.as_ptr()) };
+    let module = if core.is_null() {
+        // SAFETY: NULL asks for the main executable's module handle.
+        unsafe { GetModuleHandleW(std::ptr::null()) }
+    } else {
+        core
+    };
+    if module.is_null() {
+        return None;
+    }
+    // SAFETY: `module` is a live module handle; `name` is NUL-terminated.
+    let proc = unsafe { GetProcAddress(module, name.as_ptr().cast()) };
+    if proc.is_null() { None } else { Some(proc) }
 }
 
 /// The vtable entry at `slot` of COM object `object`.

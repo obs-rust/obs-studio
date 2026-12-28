@@ -1,0 +1,11 @@
+{
+  "reason": "log why a WASAPI stream was lost (#8000); part 2 removes the unused IAudioClient3 steps, which is more C than this adds",
+  "areas": {
+    "windows": {
+      "other": {
+        "files": 0,
+        "lines": 17
+      }
+    }
+  }
+}

@@ -26,13 +26,13 @@ void obs_view_detach_outputs_outputs_unlock(void)
 struct obs_output *obs_view_detach_outputs_output_first(void);
 struct obs_output *obs_view_detach_outputs_output_first(void)
 {
-	return obs->data.first_output;
+	return (struct obs_output *)obs_context_registry_first(OBS_OBJ_TYPE_OUTPUT);
 }
 
 struct obs_output *obs_view_detach_outputs_output_next(struct obs_output *output);
 struct obs_output *obs_view_detach_outputs_output_next(struct obs_output *output)
 {
-	return (struct obs_output *)output->context.next;
+	return (struct obs_output *)obs_context_registry_next(&output->context);
 }
 
 video_t *obs_view_detach_outputs_output_video(const struct obs_output *output);

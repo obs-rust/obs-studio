@@ -27,4 +27,5 @@ void OBSPreviewScalingLabel::UpdateScaleLabel()
 {
 	float previewScalePercent = floor(100.0f * previewScale);
 	setText(QString::number(previewScalePercent) + "%");
+	setToolTip(QTStr("Basic.MainMenu.Edit.Scale.ToolTip"));
 }

@@ -9,8 +9,9 @@
 //! active, any main draw or rendered callback registered, or any pending GPU
 //! encode frame post forces rendering. An encoder-only mix may otherwise skip
 //! even without a display lifecycle. Headless callers (no `obs_display` ever
-//! created) always render; an active display lifecycle skips only when no
-//! display is enabled.
+//! created) always render; an active display lifecycle skips when no display
+//! is enabled, and a canvas mix (#7455) also when no draw asked for its
+//! texture since its last frame.
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -42,6 +43,12 @@ pub struct IdleSkipInput {
     pub pending_frames: usize,
     /// The mix is encoder-only (no canvas or display readers).
     pub encoder_only_mix: bool,
+    /// The mix is not the main canvas's: only `obs_render_canvas_texture*()`
+    /// and its own outputs read its texture (#7455).
+    pub canvas_mix: bool,
+    /// `obs_render_canvas_texture*()` asked for this mix's texture since its
+    /// last frame. Read only for a canvas mix.
+    pub texture_requested: bool,
 }
 
 /// `bool obs_video_can_skip_idle_render(const struct obs_video_idle_skip_input *in)`.
@@ -65,5 +72,8 @@ pub fn can_skip_idle_render(input: &IdleSkipInput) -> bool {
     if !input.display_managed {
         return false;
     }
-    input.enabled_displays == 0
+    if input.enabled_displays == 0 {
+        return true;
+    }
+    input.canvas_mix && !input.texture_requested
 }

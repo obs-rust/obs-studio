@@ -10,14 +10,14 @@
 //! old uuid (none). Cases: the C test's five sources, every table size up to
 //! the pool, reordered tables, one and two resets, and proptest tables.
 //!
-//! The working and new table heads are the walk's locals and the stored
-//! head is the old head's pointer (the first entry stays first), so the
-//! order of the head store is checked by the Tier 1 mirrors, not here.
+//! The shim finds the sources in the registry (#7702), and its final table is
+//! the registry; the probe leaves out the frees of the hash tables' own blocks.
 //! Excluded: an uninitialized core and another thread's table change,
 //! outside the original's contract. No intentional differences. Mutants
 //! show the probe catches each broken step.
+use super::source_registry_ops;
 use core::ffi::{CStr, c_char, c_void};
-use core::ptr;
+use obs_core::context_registry::Place;
 use obs_core::ffi::reset_source_uuids::obs_reset_source_uuids;
 use proptest::prelude::*;
 
@@ -51,6 +51,7 @@ fn case(order: &[u8], resets: u8) -> Case {
 }
 
 fn probe_with(candidate: Reset, order: &[u8], resets: u8) -> u32 {
+    source_registry_ops::install();
     let case = case(order, resets);
     // SAFETY: the oracle owns the fixture core every adapter reaches; the
     // order outlives the call.
@@ -127,23 +128,18 @@ fn characterized_edges() {
 unsafe extern "C" {
     fn obs_reset_source_uuids_lock();
     fn obs_reset_source_uuids_unlock();
-    fn obs_reset_source_uuids_head() -> *mut c_void;
-    fn obs_reset_source_uuids_next(ctx: *const c_void) -> *mut c_void;
-    fn obs_reset_source_uuids_delete(table: *mut *mut c_void, ctx: *mut c_void);
     fn obs_reset_source_uuids_free_uuid(ctx: *mut c_void);
-    fn obs_reset_source_uuids_new_uuid(ctx: *mut c_void);
-    fn obs_reset_source_uuids_add(table: *mut *mut c_void, ctx: *mut c_void);
-    fn obs_reset_source_uuids_store(table: *mut c_void);
+    fn obs_reset_source_uuids_new_uuid(ctx: *mut c_void) -> *const c_char;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mutant {
-    /// Each next link read after the entry is re-added (it is then none).
-    NextAfterAdd,
+    /// Only the oldest source reset.
+    OnlyFirst,
     /// The mutex released and taken again around each entry.
     LockPerEntry,
-    /// The old uuid freed before the entry is unlinked.
-    FreeBeforeDelete,
+    /// The registry still finds the source by its old uuid.
+    OldUuidListed,
     /// No lock at all.
     Unlocked,
 }
@@ -159,40 +155,31 @@ unsafe fn walk(mutant: Mutant) {
         if locked {
             obs_reset_source_uuids_lock();
         }
-        let mut ht = obs_reset_source_uuids_head();
-        let mut new_ht: *mut c_void = ptr::null_mut();
-        let mut ctx = ht;
-        while !ctx.is_null() {
-            let next = obs_reset_source_uuids_next(ctx);
-            if mutant == Mutant::FreeBeforeDelete {
-                obs_reset_source_uuids_free_uuid(ctx);
-                obs_reset_source_uuids_delete(&mut ht, ctx);
-            } else {
-                obs_reset_source_uuids_delete(&mut ht, ctx);
-                obs_reset_source_uuids_free_uuid(ctx);
+        let mut entry = source_registry_ops::at(Place::default());
+        while let Some((place, ctx)) = entry {
+            obs_reset_source_uuids_free_uuid(ctx);
+            let uuid = obs_reset_source_uuids_new_uuid(ctx);
+            if mutant != Mutant::OldUuidListed {
+                source_registry_ops::list_uuid(ctx, uuid);
             }
-            obs_reset_source_uuids_new_uuid(ctx);
-            obs_reset_source_uuids_add(&mut new_ht, ctx);
             if mutant == Mutant::LockPerEntry {
                 obs_reset_source_uuids_unlock();
                 obs_reset_source_uuids_lock();
             }
-            ctx = if mutant == Mutant::NextAfterAdd {
-                obs_reset_source_uuids_next(ctx)
-            } else {
-                next
-            };
+            if mutant == Mutant::OnlyFirst {
+                break;
+            }
+            entry = source_registry_ops::at(place.past());
         }
-        obs_reset_source_uuids_store(new_ht);
         if locked {
             obs_reset_source_uuids_unlock();
         }
     }
 }
 
-unsafe extern "C" fn next_after_add() {
+unsafe extern "C" fn only_first() {
     // SAFETY: on the fixture.
-    unsafe { walk(Mutant::NextAfterAdd) }
+    unsafe { walk(Mutant::OnlyFirst) }
 }
 
 unsafe extern "C" fn lock_per_entry() {
@@ -200,9 +187,9 @@ unsafe extern "C" fn lock_per_entry() {
     unsafe { walk(Mutant::LockPerEntry) }
 }
 
-unsafe extern "C" fn free_before_delete() {
+unsafe extern "C" fn old_uuid_listed() {
     // SAFETY: on the fixture.
-    unsafe { walk(Mutant::FreeBeforeDelete) }
+    unsafe { walk(Mutant::OldUuidListed) }
 }
 
 unsafe extern "C" fn unlocked() {
@@ -212,7 +199,7 @@ unsafe extern "C" fn unlocked() {
 
 #[test]
 fn mutants_are_caught() {
-    for mutant in [next_after_add, lock_per_entry, free_before_delete, unlocked] {
+    for mutant in [only_first, lock_per_entry, old_uuid_listed, unlocked] {
         assert_ne!(probe_with(mutant, &POPULATED, 1), 0);
     }
     // The shim itself matches on the same case.

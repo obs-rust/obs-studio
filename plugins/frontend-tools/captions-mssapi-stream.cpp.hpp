@@ -8,9 +8,8 @@ using namespace std;
 #define debugfunc(format, ...)
 #endif
 
-CaptionStream::CaptionStream(DWORD samplerate_, mssapi_captions *handler_)
+CaptionStream::CaptionStream(mssapi_captions *handler_)
 	: handler(handler_),
-	  samplerate(samplerate_),
 	  event(CreateEvent(nullptr, false, false, nullptr))
 {
 	buf_info.ulMsMinNotification = 50;

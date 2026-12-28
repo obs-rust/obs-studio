@@ -133,7 +133,13 @@ pub fn restore<L: RestoreList>(
             (Restore::Load, _) => source.load(item),
             (Restore::LoadPrivate | Restore::Reuse, _) => source.load_private(item),
         };
-        if let Some(prev) = prev {
+        // A filter listed twice ends the chain before another one targets it
+        // again: a size query follows the targets without the lock, and must
+        // not meet a circle (#7921).
+        if restored.contains(&filter) {
+            source.set_target(filter, source.this());
+        }
+        if let Some(prev) = prev.filter(|&prev| prev != filter) {
             source.set_target(prev, filter);
         }
         prev = Some(filter);

@@ -26,7 +26,30 @@ enum {
 struct monitoring_mix_source {
 	obs_source_t *source;
 	struct obs_monitoring_mix_source_handle *engine;
+	volatile long volume_bits;
 };
+
+static void mmix_store_volume(struct monitoring_mix_source *mix_source, float vol)
+{
+	uint32_t bits = 0;
+	memcpy(&bits, &vol, sizeof(bits));
+	os_atomic_store_long(&mix_source->volume_bits, (long)bits);
+}
+
+static float mmix_load_volume(const struct monitoring_mix_source *mix_source)
+{
+	const uint32_t bits = (uint32_t)os_atomic_load_long(&mix_source->volume_bits);
+	float vol = 1.0f;
+	memcpy(&vol, &bits, sizeof(vol));
+	return vol;
+}
+
+static void mmix_on_source_volume(void *param, calldata_t *cd)
+{
+	struct monitoring_mix_source *mix_source = param;
+	const float vol = (float)calldata_float(cd, "volume");
+	mmix_store_volume(mix_source, isnan(vol) ? 1.0f : (vol < 0.0f ? 0.0f : (isinf(vol) ? 20.0f : vol)));
+}
 
 struct mmix_sources_snapshot {
 	struct monitoring_mix_source *entries[mmix_max_snapshot_entries];
@@ -92,19 +115,16 @@ static uint32_t mmix_do_mixing_frames(struct monitoring_mix_data *mix_data, uint
 		mix_planes[channel] = mix_data->mix_buffer[channel];
 	}
 
-	os_atomic_inc_long(&mix_data->pull_in_flight);
 	const long idx = os_atomic_load_long(&mix_data->active_sources_snap);
 	const struct mmix_sources_snapshot *snap = &mix_data->sources_snap[idx];
 	for (size_t i = 0; i < snap->count; i++) {
 		struct monitoring_mix_source *mix_source = snap->entries[i];
-		const uint32_t source_frames = obs_monitoring_mix_source_mix(mix_source->engine, mix_planes,
-									     mix_data->channels, max_frames,
-									     mix_source->source->user_volume);
+		const uint32_t source_frames = obs_monitoring_mix_source_mix(
+			mix_source->engine, mix_planes, mix_data->channels, max_frames, mmix_load_volume(mix_source));
 		if (source_frames > mixed_frames) {
 			mixed_frames = source_frames;
 		}
 	}
-	os_atomic_dec_long(&mix_data->pull_in_flight);
 
 	if (mixed_frames > 0) {
 		obs_monitoring_mix_clamp(mix_planes, mix_data->channels, mixed_frames);
@@ -131,6 +151,21 @@ static void mmix_dispatch_outputs(struct monitoring_mix_data *mix_data, uint32_t
 	obs_monitoring_mix_outputs_dispatch(mix_data->outputs, &audio);
 }
 
+/* Non-blocking try-guard serializing mix_buffer writes and dispatch across
+ * mmix_sources_thread() and concurrent monitoring_mix_pull() calls (#8115). */
+static uint32_t mmix_mix_and_dispatch(struct monitoring_mix_data *mix_data, uint32_t max_frames)
+{
+	if (!os_atomic_compare_swap_long(&mix_data->pull_in_flight, 0, 1)) {
+		return 0;
+	}
+	const uint32_t mixed_frames = mmix_do_mixing_frames(mix_data, max_frames);
+	if (mixed_frames > 0) {
+		mmix_dispatch_outputs(mix_data, mixed_frames);
+	}
+	os_atomic_store_long(&mix_data->pull_in_flight, 0);
+	return mixed_frames;
+}
+
 static void *mmix_sources_thread(void *param)
 {
 	struct monitoring_mix_data *mix_data = param;
@@ -153,10 +188,7 @@ static void *mmix_sources_thread(void *param)
 		if (obs_monitoring_mix_period_hw_clocks(mix_data->period) > 0) {
 			continue;
 		}
-		const uint32_t mixed_frames = mmix_do_mixing_frames(mix_data, block);
-		if (mixed_frames > 0) {
-			mmix_dispatch_outputs(mix_data, mixed_frames);
-		}
+		mmix_mix_and_dispatch(mix_data, block);
 	}
 
 	obs_host_monitoring_mix_timer_destroy(high_res_timer);
@@ -245,11 +277,7 @@ uint32_t monitoring_mix_pull(struct monitoring_mix_data *mix_data, uint32_t requ
 		return 0;
 	}
 	const uint32_t frames = requested_frames > mmix_max_period_frames ? mmix_max_period_frames : requested_frames;
-	const uint32_t mixed_frames = mmix_do_mixing_frames(mix_data, frames);
-	if (mixed_frames > 0) {
-		mmix_dispatch_outputs(mix_data, mixed_frames);
-	}
-	return mixed_frames;
+	return mmix_mix_and_dispatch(mix_data, frames);
 }
 
 struct monitoring_mix_data *monitoring_mix_create(uint32_t sample_rate, uint32_t channels)
@@ -357,6 +385,7 @@ struct monitoring_mix_source *monitoring_mix_add_source(obs_source_t *source)
 	}
 
 	mix_source->source = source;
+	mmix_store_volume(mix_source, obs_source_get_volume(source));
 	const bool source_has_video = (source->info.output_flags & OBS_SOURCE_VIDEO) != 0;
 	mix_source->engine =
 		obs_monitoring_mix_source_create(mix_data->sample_rate, mix_data->channels, source_has_video);
@@ -383,6 +412,8 @@ struct monitoring_mix_source *monitoring_mix_add_source(obs_source_t *source)
 	da_push_back(mix_data->sources, &mix_source);
 	source->monitoring_mix_source = mix_source;
 	obs_source_add_audio_capture_callback(source, mmix_on_source_play, mix_source);
+	signal_handler_connect(obs_source_get_signal_handler(source), "volume", mmix_on_source_volume, mix_source);
+	mmix_store_volume(mix_source, obs_source_get_volume(source));
 	mmix_publish_sources_snapshot(mix_data);
 	pthread_mutex_unlock(&mix_data->sources_mutex);
 
@@ -418,6 +449,8 @@ void monitoring_mix_remove_source(struct monitoring_mix_data *mix_data, struct m
 	}
 
 	if (mix_source->source) {
+		signal_handler_disconnect(obs_source_get_signal_handler(mix_source->source), "volume",
+					  mmix_on_source_volume, mix_source);
 		obs_source_remove_audio_capture_callback(mix_source->source, mmix_on_source_play, mix_source);
 	}
 

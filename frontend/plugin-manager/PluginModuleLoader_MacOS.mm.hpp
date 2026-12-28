@@ -54,7 +54,7 @@ constexpr bool kIsAppleSilicon = false;
 #endif
 
 namespace {
-State loadPluginsFromPath(const std::string &pathString, ModuleType type, ModuleList &failedModules)
+State loadPluginsFromPath(const std::string &pathString, ModuleType type, ModuleFailureList &failedModules)
 {
 	std::string binaryPath{pathString};
 	std::string dataPath{pathString};
@@ -84,7 +84,7 @@ State loadPluginsFromPath(const std::string &pathString, ModuleType type, Module
 }
 
 State loadPluginsFromLegacyPaths(const std::string &binaryPathString, const std::string &dataPathString,
-				 ModuleList &failedModules)
+				 ModuleFailureList &failedModules)
 {
 	std::string binaryPath{binaryPathString};
 	std::string dataPath{dataPathString};

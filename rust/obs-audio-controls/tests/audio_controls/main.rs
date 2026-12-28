@@ -15,6 +15,7 @@
 //! still counts it.
 
 mod parity;
+mod true_peak_tests;
 
 use obs_audio_controls::{
     AudioPacket, FADER_CUBIC, FADER_IEC, FADER_LOG, Fader, MAX_AUDIO_CHANNELS, MeterCb,

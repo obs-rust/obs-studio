@@ -27,7 +27,11 @@
 //! The safe core decides the order and the keys; C keeps the items' and
 //! scenes' fields, the atomics, the locks, the lookups, the coordinate
 //! conversions, the signal, the warnings and every `obs_data_*` call behind
-//! [`Load`]. No intentional differences.
+//! [`Load`].
+//!
+//! Intentional difference (#7740): the new item comes with a reference, which
+//! is released last, so another thread that removes the item meanwhile does
+//! not free it under the reader.
 
 use core::ffi::CStr;
 
@@ -142,6 +146,7 @@ pub trait Load {
     fn warn_not_added(&mut self, name: Self::Str, scene_name: Self::Str);
 
     /// `obs_scene_add_internal(scene, source, NULL, id)`, `None` for NULL.
+    /// The item comes with a reference.
     fn add_internal(
         &mut self,
         scene: Self::Scene,
@@ -186,6 +191,8 @@ pub trait Load {
     fn transition_load(&mut self, item: Self::Item, data: Self::Data, show: bool);
     /// `update_item_transform(item, false)`.
     fn update_transform(&mut self, item: Self::Item);
+    /// `obs_sceneitem_release(item)`: the reference the add gave.
+    fn item_release(&mut self, item: Self::Item);
 }
 
 /// `scene_load_item(scene, item_data)`.
@@ -269,6 +276,8 @@ pub fn load_item<T: Load>(t: &mut T, scene: T::Scene, item_data: T::Data) {
     t.source_release(source);
 
     t.update_transform(item);
+
+    t.item_release(item);
 }
 
 /// "pos", "scale" and "scale_ref", relative or in pixels.

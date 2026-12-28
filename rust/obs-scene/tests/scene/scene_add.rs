@@ -13,6 +13,7 @@ const NULL: u32 = 0;
 enum Call {
     AddInternal { scene: u32, source: u32 },
     Signal { scene: u32, item: u32 },
+    Release { item: u32 },
 }
 
 /// What one `"item_add"` saw: the scene, the item, whether the item was
@@ -133,6 +134,10 @@ impl Add for Request<'_> {
             last: items.last().map(|&(id, _)| id) == Some(item),
         });
     }
+
+    fn release(&self, item: u32) {
+        self.world.calls.borrow_mut().push(Call::Release { item });
+    }
 }
 
 #[test]
@@ -248,6 +253,7 @@ fn call_order() {
         [
             Call::AddInternal { scene, source: 7 },
             Call::Signal { scene, item },
+            Call::Release { item },
             Call::AddInternal {
                 scene,
                 source: NULL

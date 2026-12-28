@@ -1,0 +1,15 @@
+{
+  "reason": "keep the graphics task queue over a video reset and run what is left at shutdown: calls in obs_shutdown() and a six-line helper beside the graphics thread; both stay C until obs_shutdown() and the thread are ported",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": -5
+      },
+      "other": {
+        "files": 0,
+        "lines": 10
+      }
+    }
+  }
+}

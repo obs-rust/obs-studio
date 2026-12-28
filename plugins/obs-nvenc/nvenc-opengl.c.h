@@ -180,8 +180,15 @@ bool cuda_opengl_encode(void *data, struct encoder_texture *tex, int64_t pts, ui
 	uint64_t offload_fence = 0ULL;
 	bool offload_ring_ok = false;
 	if (enc->offload.active) {
+		const uint64_t now_ns = os_gettime_ns();
+		video_t *video = obs_encoder_video(enc->encoder);
+		if (video) {
+			obs_gpu_offload_encoder_sync_skipped_frames(&enc->offload,
+								    video_output_get_skipped_frames(video),
+								    &enc->offload_last_skipped, now_ns);
+		}
 		offload_ring_ok = obs_gpu_offload_encoder_begin_transfer(
-			&enc->offload, pts, (uint64_t)(uintptr_t)tex->tex[0], os_gettime_ns(), NULL, &offload_fence);
+			&enc->offload, pts, (uint64_t)(uintptr_t)tex->tex[0], now_ns, NULL, &offload_fence);
 	}
 
 	struct cuda_gl_copy_ctx gctx = {.enc = enc, .tex = tex};
@@ -198,21 +205,27 @@ bool cuda_opengl_encode(void *data, struct encoder_texture *tex, int64_t pts, ui
 		.ctx = &gctx,
 	};
 
-	CU_FAILED(cu->cuCtxPushCurrent(enc->cu_ctx))
-
-	int rc = nvenc_cuda_gl_copy_surface(enc->cx, enc->cy, p010, surf->tex, enc->cu_stream, &ops, NULL);
-
-	CU_FAILED(cu->cuCtxPopCurrent(NULL))
-
-	if (rc != 0) {
+	if (!cuda_error_check(enc, cu->cuCtxPushCurrent(enc->cu_ctx), __func__, "cu->cuCtxPushCurrent(enc->cu_ctx)")) {
 		if (enc->offload.active) {
 			obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
 		}
 		return false;
 	}
 
-	if (offload_ring_ok) {
-		obs_gpu_offload_encoder_complete_transfer(&enc->offload, offload_fence, os_gettime_ns());
+	int rc = nvenc_cuda_gl_copy_surface(enc->cx, enc->cy, p010, surf->tex, enc->cu_stream, &ops, NULL);
+
+	if (!cuda_error_check(enc, cu->cuCtxPopCurrent(NULL), __func__, "cu->cuCtxPopCurrent(NULL)")) {
+		if (enc->offload.active) {
+			obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
+		}
+		return false;
+	}
+
+	if (rc != 0) {
+		if (enc->offload.active) {
+			obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
+		}
+		return false;
 	}
 
 	/* ------------------------------------ */
@@ -222,13 +235,25 @@ bool cuda_opengl_encode(void *data, struct encoder_texture *tex, int64_t pts, ui
 	map.registeredResource = surf->res;
 	map.mappedBufferFmt = p010 ? NV_ENC_BUFFER_FORMAT_YUV420_10BIT : NV_ENC_BUFFER_FORMAT_NV12;
 
-	if (NV_FAILED(nv.nvEncMapInputResource(enc->session, &map)))
+	if (NV_FAILED(nv.nvEncMapInputResource(enc->session, &map))) {
+		if (enc->offload.active) {
+			obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
+		}
 		return false;
+	}
 
 	surf->mapped_res = map.mappedResource;
 
 	/* ------------------------------------ */
 	/* do actual encode call                */
 
-	return nvenc_encode_base(enc, bs, surf->mapped_res, pts, packet, received_packet);
+	const bool ok = nvenc_encode_base(enc, bs, surf->mapped_res, pts, packet, received_packet);
+	if (ok) {
+		if (offload_ring_ok) {
+			obs_gpu_offload_encoder_complete_transfer(&enc->offload, offload_fence, os_gettime_ns());
+		}
+	} else if (enc->offload.active) {
+		obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
+	}
+	return ok;
 }

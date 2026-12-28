@@ -245,10 +245,12 @@ fn duplicate_copies_the_state_in_order() {
             Duplicate(1),
             SetTransition(0, true, Some(101)),
             Release(Some(101)),
+            Release(Some(1)),
             Transition(1, false),
             Duplicate(2),
             SetTransition(0, false, Some(102)),
             Release(Some(102)),
+            Release(Some(2)),
             CopyDurations(0, 1),
             CopyCrop(0, 1),
             CopyLocked(0, 1),
@@ -285,7 +287,7 @@ fn ungroup_copies_hotkeys_and_defers_the_update() {
     duplicate_item_data(&mut m, 0, 1, true, true);
     let (show, hide) = names(7);
     assert_eq!(
-        m.calls[11..],
+        m.calls[13..],
         [
             CopyDurations(0, 1),
             ScenePrivate(0),
@@ -341,13 +343,14 @@ fn missing_transitions_are_skipped_and_refused_copies_set_null() {
     m.items[1].show = None;
     duplicate_item_data(&mut m, 0, 1, false, false);
     assert_eq!(
-        m.calls[3..8],
+        m.calls[3..9],
         [
             Transition(1, true),
             Transition(1, false),
             Duplicate(2),
             SetTransition(0, false, Some(101)),
             Release(Some(101)),
+            Release(Some(2)),
         ]
     );
     assert_eq!(m.items[0].show, None);
@@ -428,10 +431,20 @@ proptest! {
         prop_assert_eq!(dst.bindings, if copied { (Some(11), Some(12)) } else { (None, None) });
         prop_assert_eq!(dst.names.clone(), copied.then(|| names(id)));
         prop_assert_eq!(m.calls.contains(&ScenePrivate(0)), hotkeys);
-        // Every transition copy is released once, right after it is set.
+        // Every transition copy is released once, right after it is set,
+        // and then the reference to the source item's transition (#7783).
         let sets = m.calls.iter().filter(|c| matches!(c, SetTransition(..))).count();
         let releases = m.calls.iter().filter(|c| matches!(c, Release(_))).count();
-        prop_assert_eq!(sets, releases);
+        prop_assert_eq!(2 * sets, releases);
+        for (i, call) in m.calls.iter().enumerate() {
+            if let Transition(1, show) = *call {
+                let from = if show { m.items[1].show } else { m.items[1].hide };
+                if from.is_some() {
+                    prop_assert_eq!(&m.calls[i + 1], &Duplicate(from.unwrap()));
+                    prop_assert_eq!(&m.calls[i + 4], &Release(from));
+                }
+            }
+        }
         prop_assert_eq!(sets, usize::from(show) + usize::from(hide));
     }
 }

@@ -15,7 +15,8 @@
  * compiled here). Each call is logged in order with the video locks held at
  * it; after the walk each scene's list and the release list are logged.
  * Planted mutants of the original run through the same probe. No
- * intentional differences. */
+ * intentional differences; the adapter's audio lock around the unlink
+ * (#7764) is not logged. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include <stdlib.h>
@@ -119,8 +120,22 @@ static unsigned mutex_bit(const pthread_mutex_t *mutex)
 	return 1u << SUT_SCENES;
 }
 
+/* The adapter takes the item's scene's audio lock around the unlink
+ * (#7764); the original calls the unlink stand-in directly. That lock is the
+ * adapter's, not the walk's (test_scene_prune_audio_lock covers it), so a
+ * scene's audio mutex is not logged. */
+static bool is_audio_mutex(const pthread_mutex_t *mutex)
+{
+	for (unsigned k = 0; k < SUT_SCENES; k++)
+		if (mutex == &current->scenes[k].audio_mutex)
+			return true;
+	return false;
+}
+
 static int rec_lock(pthread_mutex_t *mutex)
 {
+	if (is_audio_mutex(mutex))
+		return 0;
 	const unsigned bit = mutex_bit(mutex);
 	record(OP_LOCK, bit, 0);
 	current->locked |= bit;
@@ -129,6 +144,8 @@ static int rec_lock(pthread_mutex_t *mutex)
 
 static int rec_unlock(pthread_mutex_t *mutex)
 {
+	if (is_audio_mutex(mutex))
+		return 0;
 	const unsigned bit = mutex_bit(mutex);
 	current->locked &= ~bit;
 	record(OP_UNLOCK, bit, 0);

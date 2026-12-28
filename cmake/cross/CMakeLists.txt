@@ -9,7 +9,8 @@
 #
 # or, from a configured OBS build: cmake --build <build> --target cross-win-x64
 # (cross-all for every alias). Aliases: win-x64, mac-arm64, mac-x64.
-# Warnings are reported; -DOBS_CROSS_WERROR=ON makes them errors. PR CI runs
+# Warnings are errors for win-x64 (not for its Tier 2 tests) and only reported for macOS;
+# -DOBS_CROSS_WERROR=ON|OFF overrides that. PR CI runs
 # it (build-project.yaml, Cross Compile) when a change touches Windows or
 # macOS host code in a component listed here (ci/ci_scope.py, #1294).
 
@@ -36,7 +37,15 @@ if(NOT OBS_CROSS_TARGET)
   string(REPLACE ";" ", " _aliases "${OBS_CROSS_ALIASES}")
   message(FATAL_ERROR "Set -DOBS_CROSS_TARGET=<alias> (${_aliases})")
 endif()
-option(OBS_CROSS_WERROR "Treat warnings as errors in the cross-compile check" OFF)
+# The Windows app builds with clang-cl on Linux, where warnings are errors
+# (#7840), so the check that PR CI runs has to stop on them as well. Not the
+# Tier 2 build: it compiles C tests that must not change, without the app's options.
+if(OBS_CROSS_TARGET STREQUAL "win-x64" AND NOT OBS_CROSS_TIER2)
+  set(_werror_default ON)
+else()
+  set(_werror_default OFF)
+endif()
+option(OBS_CROSS_WERROR "Treat warnings as errors in the cross-compile check" ${_werror_default})
 # Opt-in link step: produce a real shared libobs (DLL/dylib) for the alias from
 # the same objects the compile check builds, against the prebuilt dependencies'
 # import libraries. The default stays compile-only: the link needs the deps'
@@ -94,7 +103,7 @@ function(_obs_cross_dependencies)
   set(prebuilt_destination "obs-deps-VERSION-ARCH")
   set(qt6_filename "${_qt_file}")
   set(qt6_destination "obs-deps-qt6-VERSION-ARCH")
-  if(OBS_CROSS_TIER2 AND NOT OBS_CROSS_TARGET STREQUAL "mac-arm64")
+  if(OBS_CROSS_TIER2 AND NOT OBS_CROSS_TARGET MATCHES "^mac-")
     _check_dependencies(prebuilt)
   else()
     _check_dependencies(prebuilt qt6)
@@ -184,6 +193,12 @@ function(_obs_cross_c_conversion_ratchet target)
   get_target_property(_sources ${target} SOURCES)
   foreach(_source IN LISTS _sources)
     if(_source MATCHES "libobs\\.ported-nsgif-")
+      # Vendored: it compares its enums with array sizes.
+      set_property(
+        SOURCE "${_source}" TARGET_DIRECTORY ${target}
+        APPEND
+        PROPERTY COMPILE_OPTIONS "$<$<COMPILE_LANG_AND_ID:C,Clang,AppleClang>:-Wno-sign-compare>"
+      )
       continue()
     endif()
     set_property(
@@ -202,9 +217,18 @@ endfunction()
 set(HAS_INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
 set(CMAKE_COMPILE_WARNING_AS_ERROR ${OBS_CROSS_WERROR})
 include(compiler_common)
+if(_host STREQUAL WINDOWS)
+  # The two extensions cmake/windows/compilerconfig.cmake allows, and why.
+  list(APPEND _obs_clang_c_options -Wno-gnu-zero-variadic-macro-arguments -Wno-language-extension-token)
+  list(APPEND _obs_clang_cxx_options -Wno-gnu-zero-variadic-macro-arguments -Wno-language-extension-token)
+endif()
 if(_host STREQUAL MACOS)
   # cmake/macos/compilerconfig.cmake: arm64 clang fuses multiply-add by default.
   add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-ffp-contract=off>")
+  # A PCH holds its headers' times and clang refuses it when they differ. ccache
+  # can return one from another checkout (#7823), so leave the times out. Clang
+  # then does not check them: Ninja and ccache rebuild a PCH when a header changes.
+  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:SHELL:-Xclang -fno-pch-timestamp>")
   # cmake/macos/xcode.cmake hides every symbol by default (Xcode's GCC_SYMBOLS_PRIVATE_EXTERN);
   # CMake's C/C++ presets above do not reach the Objective-C sources, which then leak
   # obs_host_* and friends into the exports the Cargo-native core is compared against.
@@ -403,6 +427,18 @@ if(OBS_CROSS_LINK)
   endif()
   _obs_cross_shared_libobs(libobs-cross-shared)
   target_link_libraries(libobs-cross-shared PRIVATE OBS::caption libobs-cross-generated)
+  if(OBS_CROSS_TARGET STREQUAL "mac-x64" AND NOT CMAKE_EXE_LINKER_FLAGS MATCHES "libclang_rt\\.osx\\.a")
+    # soldr ships compiler-rt (libclang_rt.osx.a) for darwin-arm64 only; provide
+    # __isPlatformVersionAtLeast in a tiny static archive so consumers such as
+    # the 6 VideoToolbox test_vt_* executables link cleanly without altering
+    # libobs.framework's own export surface.
+    add_library(obs-cross-darwin-x64-compat STATIC "${CMAKE_CURRENT_LIST_DIR}/darwin-x64-platform-version-shim.c")
+    set_target_properties(
+      obs-cross-darwin-x64-compat
+      PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED TRUE OBS_DISABLE_PCH TRUE OBS_DISABLE_UNITY_BUILD TRUE
+    )
+    target_link_libraries(libobs-cross-shared INTERFACE obs-cross-darwin-x64-compat)
+  endif()
   if(_host STREQUAL WINDOWS)
     target_link_libraries(libobs-cross-shared PRIVATE libobs-cross-obfuscate)
   endif()
@@ -672,6 +708,11 @@ if(_host STREQUAL WINDOWS)
   _obs_cross_conversion_ratchet(obs-ffmpeg-mux-host-cross)
   _obs_cross_plugin(obs-ffmpeg-mux-helper-host-cross DIR plugins/obs-ffmpeg/ffmpeg-mux SOURCES build/ffmpeg-mux.windows+.h.c)
   _obs_cross_conversion_ratchet(obs-ffmpeg-mux-helper-host-cross)
+  # Its header asserts the pipe protocol's struct layout (#7693).
+  _obs_cross_plugin(obs-ffmpeg-mux-protocol-cross DIR plugins/obs-ffmpeg/ffmpeg-mux SOURCES build/ffmpeg-mux.protocol-c-reference+.h.c)
+  _obs_cross_conversion_ratchet(obs-ffmpeg-mux-protocol-cross)
+  _obs_cross_plugin(obs-ffmpeg-mux-adapter-cross DIR plugins/obs-ffmpeg/ffmpeg-mux SOURCES build/ffmpeg-mux.adapter+.h.c)
+  _obs_cross_conversion_ratchet(obs-ffmpeg-mux-adapter-cross)
   _obs_cross_plugin(obs-ffmpeg-host-cross DIR plugins/obs-ffmpeg SOURCES build/obs-ffmpeg.host-windows+.h.c)
   _obs_cross_conversion_ratchet(obs-ffmpeg-host-cross)
   _obs_cross_plugin(
@@ -748,6 +789,28 @@ if(_host STREQUAL WINDOWS)
     DEFINES PSAPI_VERSION=2
   )
   _obs_cross_conversion_ratchet(frontend-windows-cross)
+  # The frontend's C group: the DLL blocklist, with Detours from the prebuilt.
+  _obs_cross_plugin(frontend-windows-c-cross DIR frontend SOURCES build/frontend.windows-c+.h.c INCLUDES .)
+  _obs_cross_conversion_ratchet(frontend-windows-c-cross)
+  # libobs-winrt's unity group (BUILD.md).
+  _obs_cross_plugin(
+    libobs-winrt-cross
+    DIR libobs-winrt
+    SOURCES build/winrt.core+.hpp.cpp
+    INCLUDES libobs/util/windows
+    DEFINES _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+  )
+  # As in its CMakeLists.txt: the WinRT headers need C++20 with Clang.
+  set_target_properties(libobs-winrt-cross PROPERTIES CXX_STANDARD 20 CXX_SCAN_FOR_MODULES OFF)
+  _obs_cross_conversion_ratchet(libobs-winrt-cross)
+  # obs-filters' noise suppression, with both prebuilt libraries' headers.
+  _obs_cross_plugin(
+    obs-filters-noise-suppress-cross
+    DIR plugins/obs-filters
+    SOURCES build/obs-filters.noise-suppress+.h.c
+    DEFINES LIBSPEEXDSP_ENABLED LIBRNNOISE_ENABLED HAS_NOISEREDUCTION ssize_t=intptr_t
+  )
+  _obs_cross_conversion_ratchet(obs-filters-noise-suppress-cross)
   # obs-text's unity group (BUILD.md).
   _obs_cross_plugin(obs-text-cross DIR plugins/obs-text SOURCES build/obs-text.windows+.hpp.cpp)
   _obs_cross_conversion_ratchet(obs-text-cross)
@@ -932,6 +995,11 @@ elseif(_host STREQUAL MACOS)
   _obs_cross_conversion_ratchet(obs-ffmpeg-mux-host-cross)
   _obs_cross_plugin(obs-ffmpeg-mux-helper-host-cross DIR plugins/obs-ffmpeg/ffmpeg-mux SOURCES build/ffmpeg-mux.posix+.h.c)
   _obs_cross_conversion_ratchet(obs-ffmpeg-mux-helper-host-cross)
+  # Its header asserts the pipe protocol's struct layout (#7693).
+  _obs_cross_plugin(obs-ffmpeg-mux-protocol-cross DIR plugins/obs-ffmpeg/ffmpeg-mux SOURCES build/ffmpeg-mux.protocol-c-reference+.h.c)
+  _obs_cross_conversion_ratchet(obs-ffmpeg-mux-protocol-cross)
+  _obs_cross_plugin(obs-ffmpeg-mux-adapter-cross DIR plugins/obs-ffmpeg/ffmpeg-mux SOURCES build/ffmpeg-mux.adapter+.h.c)
+  _obs_cross_conversion_ratchet(obs-ffmpeg-mux-adapter-cross)
   _obs_cross_plugin(obs-ffmpeg-host-cross DIR plugins/obs-ffmpeg SOURCES build/obs-ffmpeg.host-posix+.h.c)
   _obs_cross_conversion_ratchet(obs-ffmpeg-host-cross)
   _obs_cross_plugin(

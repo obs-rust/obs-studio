@@ -5,10 +5,11 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import tempfile
 import time
 import unittest
+
+import bounded_command
 
 ROOT = Path(__file__).resolve().parent.parent
 FRAGMENTS = ROOT / "test/cmocka/tests.d"
@@ -74,7 +75,7 @@ cmake_language(DEFER CALL observe_generated_inputs)
             )
 
             def run(*args):
-                result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+                result = bounded_command.run(args, timeout=30, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 return result.stdout + result.stderr
 

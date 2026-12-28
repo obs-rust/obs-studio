@@ -73,12 +73,23 @@ set(
   -Wvla
 )
 
+# The Qt lane reads these warnings to find names MSVC rejects (C4456-C4459,
+# ci/linux_qt_frontend_shadow.py, #7804). GCC reports more than MSVC, so they
+# stay warnings.
+option(OBS_SHADOW_WARNINGS "Print GCC's -Wshadow warnings for C++" OFF)
+mark_as_advanced(OBS_SHADOW_WARNINGS)
+if(OBS_SHADOW_WARNINGS)
+  set(_obs_gcc_cxx_shadow -Wshadow -Wno-error=shadow)
+else()
+  set(_obs_gcc_cxx_shadow -Wno-shadow)
+endif()
+
 add_compile_options(
   -fopenmp-simd
   "$<$<COMPILE_LANG_AND_ID:C,GNU>:${_obs_gcc_c_options}>"
   "$<$<COMPILE_LANG_AND_ID:C,GNU>:-Wint-conversion;-Wundef;-Wdouble-promotion;-Wcast-qual;-Wformat=2;-Wpedantic;-Wshadow;-Wmissing-prototypes;-Wstrict-prototypes;-Wpointer-sign>"
   "$<$<COMPILE_LANG_AND_ID:CXX,GNU>:${_obs_gcc_c_options}>"
-  "$<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Wno-shadow;-Winvalid-offsetof;-Wno-overloaded-virtual>"
+  "$<$<COMPILE_LANG_AND_ID:CXX,GNU>:${_obs_gcc_cxx_shadow};-Winvalid-offsetof;-Wno-overloaded-virtual>"
   "$<$<COMPILE_LANG_AND_ID:C,Clang>:${_obs_clang_c_options}>"
   "$<$<COMPILE_LANG_AND_ID:CXX,Clang>:${_obs_clang_cxx_options}>"
   # The Linux C uses two GNU extensions on purpose: `, ##__VA_ARGS__` in the

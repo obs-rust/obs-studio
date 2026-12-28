@@ -39,9 +39,11 @@ class AmfAndAudioFiltersTest(unittest.TestCase):
         self.assertIn("max_env < cd->below_threshold && cd->output_gain == 1.0f", text)
 
     def test_noise_gate_hoists_state_and_skips_duplicate_channel_zero_scan(self):
-        text = (ROOT / "plugins/obs-filters/noise-gate-filter.c.h").read_text(encoding="utf-8")
+        # The C reference; the hybrid build runs rust/obs-filters/src/noise_gate.rs (#7696).
+        text = (ROOT / "plugins/obs-filters/filters-dsp-c-reference.c.h").read_text(encoding="utf-8")
+        text = text[text.index("void obs_filters_noise_gate_apply(") :]
         self.assertIn("for (size_t j = 1; j < channels; j++)", text)
-        self.assertIn("bool is_open = ng->is_open;", text)
+        self.assertIn("bool is_open = state->is_open;", text)
         self.assertIn("if (attenuation != 1.0f)", text)
 
 

@@ -1,0 +1,2 @@
+# The original plugins/obs-outputs/flv-mux.c.h (#7692), without the plugin PCH.
+obs-outputs-flv-mux.inc|rust/obs-c-oracle/legacy/obs-outputs-flv-mux.c|#include "plugins/obs-outputs/build/obs-outputs.pch.h"

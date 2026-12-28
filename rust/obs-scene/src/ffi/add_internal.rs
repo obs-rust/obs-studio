@@ -3,6 +3,7 @@
 //! the item's defaults, the scene's and source's fields, the actions mutex,
 //! the logs, the list fields and the libobs calls in C. No layout is
 //! mirrored: the scenes, items, sources and the mutex context stay opaque.
+use super::item_parent_getter::peek;
 use crate::add_internal::{self, AddInternal};
 use crate::kind;
 use core::ffi::{CStr, c_char, c_void};
@@ -20,7 +21,7 @@ unsafe extern "C" {
     fn obs_scene_add_internal_log_recursion();
     fn obs_scene_add_internal_mutex_destroy(ctx: *mut c_void);
     fn obs_scene_add_internal_source_release(source: *mut c_void);
-    fn obs_scene_add_internal_next_id(scene: *mut c_void) -> i64;
+    fn obs_scene_add_internal_assign_next_id(scene: *mut c_void, item: *mut c_void);
     fn obs_scene_add_internal_item_alloc(
         ctx: *mut c_void,
         scene: *mut c_void,
@@ -55,7 +56,7 @@ unsafe extern "C" {
 }
 
 /// The scene the item is added to.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Scene(*mut c_void);
 
 /// A source (the one passed may be NULL).
@@ -155,9 +156,9 @@ impl AddInternal for Live {
         unsafe { obs_scene_add_internal_source_release(source.0) }
     }
 
-    fn next_id(&mut self, scene: Scene) -> i64 {
-        // SAFETY: see the impl.
-        unsafe { obs_scene_add_internal_next_id(scene.0) }
+    fn assign_next_id(&mut self, scene: Scene, of: Item) {
+        // SAFETY: see the impl; the lock is held.
+        unsafe { obs_scene_add_internal_assign_next_id(scene.0, of.0) }
     }
 
     fn item_alloc(&mut self, scene: Scene, source: Source, id: i64) -> Item {
@@ -229,6 +230,12 @@ impl AddInternal for Live {
     fn full_unlock(&mut self, scene: Scene) {
         // SAFETY: see the impl; the lock is held.
         unsafe { obs_scene_add_internal_full_unlock(scene.0) }
+    }
+
+    fn parent(&mut self, item: Item) -> Option<Scene> {
+        // SAFETY: see the impl; the scene's full lock is held.
+        let scene = unsafe { peek(item.0) };
+        (!scene.is_null()).then_some(Scene(scene))
     }
 
     fn first_item(&mut self, scene: Scene) -> Option<Item> {

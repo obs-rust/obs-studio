@@ -21,8 +21,12 @@ use obs_audio_monitoring::speaker_layout::speaker_layout;
 use obs_audio_monitoring::wasapi_monitor::{
     self, Host, Log, MixFormat, OutputInfo, ResampleFormat,
 };
-use obs_audio_monitoring::wasapi_playback::{self, Audio};
+use obs_audio_monitoring::wasapi_playback::{self, Audio, StreamCall};
+use obs_audio_monitoring::wasapi_probe;
+use obs_audio_monitoring::wasapi_retry::Retry;
 use obs_util::util_uint64::mul_div64;
+
+use super::wasapi_probe_fake;
 
 /// One packet of the delay queue, in the three `deque_push_back()` calls the
 /// C makes for it: the timestamp, the frame count and the resampled floats.
@@ -44,6 +48,32 @@ impl Packet {
     }
 }
 
+/// `AUDCLNT_E_BUFFER_TOO_LARGE` (`0x88890006`): `GetBuffer()` was asked for more
+/// frames than the buffer has free.
+pub const AUDCLNT_E_BUFFER_TOO_LARGE: i32 = -2_004_287_482;
+
+/// A 48 kHz endpoint with the buffer its initialisation asked for, which the
+/// plain knobs of [`Fake`] cannot say.
+#[derive(Debug, Default)]
+pub struct Endpoint {
+    /// The endpoint, as the stream's initialisation sees it.
+    pub probe: wasapi_probe_fake::Fake,
+    /// The buffer the last initialisation gave, in frames.
+    pub buffer_frames: u32,
+}
+
+impl Endpoint {
+    /// Runs the shipped initialisation and sizes the buffer from it:
+    /// `Initialize()` gives at least the duration it was asked for.
+    fn initialize(&mut self) -> bool {
+        let initialized = wasapi_probe::initialize_stream(&mut self.probe);
+        let duration = u64::try_from(self.probe.legacy_duration).expect("a duration");
+        self.buffer_frames =
+            u32::try_from(mul_div64(duration, 48_000, 10_000_000)).expect("a buffer size");
+        initialized
+    }
+}
+
 /// An entry in [`Fake::monitors`]: a `struct audio_monitor *`.
 pub type MonitorId = usize;
 /// An entry in [`Fake::sources`]: an `obs_source_t *`.
@@ -62,6 +92,9 @@ pub struct Source {
     pub settings_device_id: Option<&'static [u8]>,
     /// Whether the monitor's capture callback is on the source.
     pub callback: bool,
+    /// The monitor whose callback is registered: libobs matches the callback
+    /// parameter, so removing another monitor's callback leaves it in place.
+    pub callback_monitor: Option<MonitorId>,
     /// `source->activate_refs`.
     pub activate_refs: i64,
     /// `source->user_volume`.
@@ -83,6 +116,7 @@ impl Default for Source {
             output_flags: 0,
             settings_device_id: None,
             callback: false,
+            callback_monitor: None,
             activate_refs: 1,
             user_volume: 1.0,
             last_frame_ts: 0,
@@ -112,6 +146,10 @@ pub struct FakeMonitor {
     pub source_has_video: bool,
     /// `monitor->ignore`.
     pub ignore: bool,
+    /// `monitor->stream_lost`.
+    pub stream_lost: bool,
+    /// `monitor->retry_wait` and `monitor->retry_at`.
+    pub retry: Retry,
     /// Whether the playback lock is held.
     pub locked: bool,
     /// `monitor->last_recv_time`.
@@ -176,9 +214,10 @@ pub struct Fake {
     pub activate: i32,
     /// `GetMixFormat()`.
     pub mix_format_hr: i32,
-    /// `initialize_stream()`, the C's `IAudioClient3` block: whether it
-    /// initialised the stream.
+    /// `initialize_stream()`: whether it initialised the stream.
     pub initialize_stream: bool,
+    /// The endpoint whose buffer the stream writes to; `None` never runs full.
+    pub endpoint: Option<Endpoint>,
     /// `audio_resampler_create()` gave a resampler.
     pub resampler: bool,
     /// `GetBufferSize()`.
@@ -212,6 +251,10 @@ pub struct Fake {
     pub playback_output_frames: u32,
     /// The sum of the floats it wrote.
     pub playback_output_checksum: f64,
+    /// The losses of the stream the core logged.
+    pub playback_logs: Vec<(StreamCall, i32)>,
+    /// The "plays again" lines the core logged.
+    pub plays_again_logs: usize,
     next_monitor: MonitorId,
     next_playback: PlaybackId,
 }
@@ -240,6 +283,7 @@ impl Default for Fake {
             activate: 0,
             mix_format_hr: 0,
             initialize_stream: true,
+            endpoint: None,
             resampler: true,
             buffer_size: 0,
             render_client: 0,
@@ -257,6 +301,8 @@ impl Default for Fake {
             playback_now_ns: 1_000_000_000,
             playback_output_frames: 0,
             playback_output_checksum: 0.0,
+            playback_logs: Vec::new(),
+            plays_again_logs: 0,
             next_monitor: 1,
             next_playback: 1,
         }
@@ -436,14 +482,20 @@ impl Host for Fake {
     fn add_capture_callback(&mut self, monitor: Self::Monitor) {
         self.trace.push("add_callback");
         if let Some(source) = self.monitor(monitor).source {
-            self.source_mut(source).callback = true;
+            let source = self.source_mut(source);
+            source.callback = true;
+            source.callback_monitor = Some(monitor);
         }
     }
 
     fn remove_capture_callback(&mut self, monitor: Self::Monitor) {
         self.trace.push("remove_callback");
         if let Some(source) = self.monitor(monitor).source {
-            self.source_mut(source).callback = false;
+            let source = self.source_mut(source);
+            if source.callback_monitor == Some(monitor) {
+                source.callback = false;
+                source.callback_monitor = None;
+            }
         }
     }
 
@@ -463,6 +515,22 @@ impl Host for Fake {
             .and_then(|source| self.sources.get(&source))
             .map_or_else(String::new, |source| source.name.clone());
         self.logs.push((name, log));
+    }
+
+    fn clock_ns(&mut self) -> u64 {
+        self.trace.push("now_ns");
+        self.playback_now_ns
+    }
+
+    fn set_retry(&mut self, monitor: Self::Monitor, retry: Retry) {
+        self.monitor_mut(monitor).retry = retry;
+    }
+    fn set_stream_lost(&mut self, monitor: Self::Monitor, lost: bool) {
+        self.monitor_mut(monitor).stream_lost = lost;
+    }
+
+    fn is_retrying(&mut self, monitor: Self::Monitor) -> bool {
+        self.monitor(monitor).retry.wait_ns != 0
     }
 
     fn create_enumerator(&mut self) -> i32 {
@@ -494,9 +562,16 @@ impl Host for Fake {
         self.mix_format_hr
     }
 
-    fn initialize_stream(&mut self, _monitor: Self::Monitor) -> bool {
+    fn initialize_stream(&mut self, monitor: Self::Monitor) -> bool {
         self.trace.push("initialize_stream");
-        self.initialize_stream
+        let retrying = self.monitor(monitor).retry.wait_ns != 0;
+        match &mut self.endpoint {
+            Some(endpoint) => {
+                endpoint.probe.retrying = retrying;
+                endpoint.initialize()
+            }
+            None => self.initialize_stream,
+        }
     }
 
     fn output_info(&mut self) -> OutputInfo {
@@ -715,7 +790,16 @@ impl wasapi_playback::Host for Fake {
 
     fn get_buffer(&mut self, playback: Self::Playback) -> i32 {
         self.trace.push("get_buffer");
-        let hr = self.playback_get_buffer;
+        let locals = self.playback(playback);
+        let full = self
+            .endpoint
+            .as_ref()
+            .is_some_and(|e| locals.resample_frames > e.buffer_frames.saturating_sub(locals.pad));
+        let hr = if full {
+            AUDCLNT_E_BUFFER_TOO_LARGE
+        } else {
+            self.playback_get_buffer
+        };
         if hr >= 0 {
             let samples = self.playback_samples(playback);
             self.playback_mut(playback).output = vec![0.0; samples];
@@ -746,6 +830,32 @@ impl wasapi_playback::Host for Fake {
         self.playback_output_frames = locals.resample_frames;
         self.playback_output_checksum = checksum;
         self.playback_release_buffer
+    }
+
+    fn stream_lost(&mut self, monitor: Self::Monitor) -> bool {
+        self.monitor(monitor).stream_lost
+    }
+
+    fn set_stream_lost(&mut self, monitor: Self::Monitor, lost: bool) {
+        self.monitor_mut(monitor).stream_lost = lost;
+    }
+
+    fn log_stream_lost(&mut self, _monitor: Self::Monitor, call: StreamCall, hr: i32) {
+        self.trace.push("log");
+        self.playback_logs.push((call, hr));
+    }
+
+    fn log_plays_again(&mut self, _monitor: Self::Monitor) {
+        self.trace.push("log");
+        self.plays_again_logs += 1;
+    }
+
+    fn retry(&mut self, monitor: Self::Monitor) -> Retry {
+        self.monitor(monitor).retry
+    }
+
+    fn set_retry(&mut self, monitor: Self::Monitor, retry: Retry) {
+        self.monitor_mut(monitor).retry = retry;
     }
 
     fn last_frame_ts(&mut self, monitor: Self::Monitor) -> u64 {

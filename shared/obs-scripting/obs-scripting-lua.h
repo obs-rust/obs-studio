@@ -53,6 +53,19 @@ extern THREAD_LOCAL struct obs_lua_script *current_lua_script;
 
 struct lua_obs_callback;
 
+/* SWIG_TypeQuery is an O(n) string scan over the generated type table, and the
+ * typed helpers run it on every object wrap/unwrap. Resolve each type once per
+ * interpreter and reuse the swig_type_info pointer. Fixed capacity: the bindings
+ * query a small bounded set of types; if it ever fills, further lookups simply
+ * fall back to an uncached query. The interpreter mutex serializes access, so no
+ * extra lock is needed. */
+#define SWIG_TYPE_CACHE_SIZE 64
+
+struct swig_type_cache_entry {
+	const char *type;
+	swig_type_info *info;
+};
+
 struct obs_lua_script {
 	obs_script_t base;
 
@@ -73,6 +86,9 @@ struct obs_lua_script {
 	struct obs_lua_script **p_prev_next_tick;
 
 	bool defined_sources;
+
+	struct swig_type_cache_entry swig_cache[SWIG_TYPE_CACHE_SIZE];
+	size_t swig_cache_num;
 };
 
 #define lock_callback()                                                \

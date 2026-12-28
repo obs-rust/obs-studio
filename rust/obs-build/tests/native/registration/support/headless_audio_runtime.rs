@@ -22,19 +22,7 @@ fn assert_cases(output: &std::process::Output, name: &str) {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(!text.to_ascii_lowercase().contains("skipped"), "{text}");
-    let count = match name {
-        "test_alsa_device_lost" => 5,
-        "test_alsa_reopen_destroy" => 2,
-        "test_jack_input" => 3,
-        "test_ffmpeg_mux_helper" => 6,
-        _ => 1,
-    };
-    assert_eq!(
-        text.matches(&format!("[  PASSED  ] {count} test(s)."))
-            .count(),
-        1,
-        "{text}"
-    );
+    crate::native_build::replay_output::assert_all_passed(name, &text);
     eprintln!("{text}");
 }
 
@@ -173,7 +161,7 @@ fn replay_cmake(directory: &Path) {
             vec!["-DOS_MACOS=ON", "-DOS_LINUX=OFF", "-DHAVE_OBS_ALSA=OFF"],
             0,
         ),
-        ("no-owner", vec!["-DHAVE_OBS_ALSA=OFF"], 2),
+        ("no-owner", vec!["-DHAVE_OBS_ALSA=OFF"], 1),
     ] {
         let output = directory.join(mode);
         checked(

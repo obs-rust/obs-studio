@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_nvenc_cuda_offload_select": {
+      "sources": [
+        "test/cmocka/test_nvenc_cuda_offload_select.c"
+      ],
+      "includes": [
+        "."
+      ],
+      "watch_inputs": [
+        "plugins/obs-nvenc/nvenc-cuda-offload-select.h"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_nvenc_cuda_offload_select": {
+      "target": "test_nvenc_cuda_offload_select",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 30
+    }
+  }
+}

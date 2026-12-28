@@ -286,7 +286,7 @@ secrets = [
 # contents: write the release action needs, `compatibility-validation` and
 # `services-validation` hold checks: write, and `sign-windows-build` holds the
 # attestations scope plus the id-token it hands to the upstream signing workflow.
-permissions = { "actions: write" = ["cache-janitor", "cancel-superseded", "ci-pre"], "attestations: write" = ["sign-windows-build"], "checks: write" = ["validate-data", "services-validation", "compatibility-validation", "services-availability"], "contents: write" = ["appimage", "build-project", "certify", "gate", "native-cache-transport", "nightly_feed", "release", "update", "services-validation", "create-release", "services-availability"], "id-token: write" = ["sign-windows-build", "build", "build-project", "gate", "reserve-event-data", "reserve-tier2-linux-build"], "issues: write" = ["welcome", "claim", "report-nightly-failure"], "packages: read" = ["codeql"], "packages: write" = ["tier2-image"], "pull-requests: write" = ["welcome", "services-validation", "services-availability", "claim"], "security-events: write" = ["windows", "macos", "analyze-project", "codeql"] }
+permissions = { "actions: write" = ["cache-janitor", "cancel-superseded", "ci-pre"], "attestations: write" = ["sign-windows-build"], "checks: write" = ["validate-data", "services-validation", "compatibility-validation", "services-availability"], "contents: write" = ["appimage", "build-project", "certify", "gate", "native-cache-transport", "nightly_feed", "release", "update", "services-validation", "create-release", "services-availability"], "id-token: write" = ["sign-windows-build", "build", "build-project", "gate", "reserve-event-data", "reserve-tier2-linux-build", "select-macos-darling", "select-macos-kvm"], "issues: write" = ["welcome", "claim", "report-nightly-failure"], "packages: read" = ["codeql"], "packages: write" = ["tier2-image"], "pull-requests: write" = ["welcome", "services-validation", "services-availability", "claim"], "security-events: write" = ["windows", "macos", "analyze-project", "codeql"] }
 # setup-soldr is called from the workflows directly; there is no wrapper.
 setup-soldr = { only-in = ".github/workflows", require = {} }
 # Host-specific Rust code lives in each crate's src/platform/ (one cfg_select!
@@ -392,7 +392,7 @@ expires = "2027-04-15"
 [[exceptions]]
 rule = "GEN-002"
 path = ".github/workflows/release-rust.yaml"
-reason = "No plan to scope to: the workflow is schedule/workflow_dispatch only and has no precheck job, so its two macOS jobs (nightly_feed, certify) are gated by the event plus skip/verify_only, and both need macOS itself (Sparkle's sign_update EdDSA binary; the DMG codesign/notary state)."
+reason = "No plan to scope to: the workflow is schedule/workflow_dispatch only and has no precheck job, so its macOS job (macos_sign) is gated by the event plus skip/verify_only, and it needs macOS itself (codesign, the DMG and its notary state)."
 issue = "https://github.com/obs-rust/obs-studio/issues/2768"
 expires = "2027-04-15"
 [[exceptions]]
@@ -478,12 +478,6 @@ expires = "2027-04-15"
 [[exceptions]]
 rule = "GEN-005"
 path = ".github/scripts/build-macos"
-reason = "Upstream OBS build/packaging scripts (zsh, PowerShell, shell); porting CI logic to Python is tracked in #962."
-issue = "https://github.com/obs-rust/obs-studio/issues/962"
-expires = "2027-04-15"
-[[exceptions]]
-rule = "GEN-005"
-path = ".github/scripts/build-ubuntu"
 reason = "Upstream OBS build/packaging scripts (zsh, PowerShell, shell); porting CI logic to Python is tracked in #962."
 issue = "https://github.com/obs-rust/obs-studio/issues/962"
 expires = "2027-04-15"

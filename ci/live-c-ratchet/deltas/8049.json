@@ -1,0 +1,15 @@
+{
+  "reason": "checked delayed start bridge and actual-start support (#8092)",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 28
+      },
+      "other": {
+        "files": 0,
+        "lines": 18
+      }
+    }
+  }
+}

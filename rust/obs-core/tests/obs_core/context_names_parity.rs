@@ -455,16 +455,18 @@ proptest! {
 // ---------------------------------------------------------------------------
 // obs_context_name_deduplicate_table: the C's names with hints (#6515)
 
-/// Hints are process-wide and keyed by a table's address: tests that use
-/// them run one at a time and start with none, so a table of an earlier
-/// test at the same address leaves nothing behind.
+/// Hints are process-wide and keyed by a table's address. Each name table
+/// here is its own heap allocation, and a removal forgets its own table
+/// only (#7778); `hinted()` and the tests' final cleanup forget every
+/// table's hints, one test at a time, so a table of an earlier test at the
+/// same address leaves nothing behind.
 static HINTED: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn hinted() -> std::sync::MutexGuard<'static, ()> {
     let guard = HINTED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    obs_context_name_hints_forget();
+    obs_context_name_hints_forget(ptr::null_mut());
     guard
 }
 
@@ -509,10 +511,11 @@ fn insert(table: &mut NameTable, name: &[u8]) -> Vec<u8> {
 }
 
 /// A name leaves the table, as `obs_context_table_name_delete` takes it
-/// out and forgets.
+/// out and forgets that table's hints.
 fn remove(table: &mut NameTable, name: &[u8]) {
     assert!(table.names.remove(name));
-    obs_context_name_hints_forget();
+    let param: *mut c_void = (&raw mut *table).cast();
+    obs_context_name_hints_forget(param);
 }
 
 #[test]
@@ -532,12 +535,37 @@ fn table_dedup_keeps_many_copies_linear() {
         };
         assert_eq!(name, expected);
     }
-    obs_context_name_hints_forget();
+    obs_context_name_hints_forget(ptr::null_mut());
     // The C asks about N²/2 times (2 million here).
     assert!(
         rust_lookups <= 3 * N,
         "{rust_lookups} lookups for {N} copies of one name"
     );
+}
+
+/// A removal from one table drops that table's hints only: another table's
+/// hint still applies, so its copies stay linear while another table
+/// churns (#7778).
+#[test]
+fn table_dedup_hint_survives_a_removal_from_another_table() {
+    const N: usize = 200;
+    let _hinted = hinted();
+    let mut kept = Box::<NameTable>::default();
+    let mut other = Box::<NameTable>::default();
+    for _ in 0..N {
+        insert(&mut kept, b"Source");
+    }
+    insert(&mut other, b"Source");
+    remove(&mut other, b"Source");
+    let before = kept.lookups;
+    let name = insert(&mut kept, b"Source");
+    assert_eq!(name, format!("Source {}", N + 1).into_bytes());
+    let lookups = kept.lookups - before;
+    assert!(
+        lookups <= 3,
+        "{lookups} lookups after another table's removal"
+    );
+    obs_context_name_hints_forget(ptr::null_mut());
 }
 
 #[test]
@@ -552,7 +580,7 @@ fn table_dedup_reuses_a_freed_suffix() {
     remove(&mut table, b"Source");
     assert_eq!(insert(&mut table, b"Source"), b"Source");
     assert_eq!(insert(&mut table, b"Source"), b"Source 11");
-    obs_context_name_hints_forget();
+    obs_context_name_hints_forget(ptr::null_mut());
 }
 
 proptest! {
@@ -578,6 +606,6 @@ proptest! {
                 insert(table, NAMES[name]);
             }
         }
-        obs_context_name_hints_forget();
+        obs_context_name_hints_forget(ptr::null_mut());
     }
 }

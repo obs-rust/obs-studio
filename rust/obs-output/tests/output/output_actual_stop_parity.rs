@@ -1,16 +1,29 @@
 //! Tier 3 (#6256): the verbatim C `obs_output_actual_stop()` against the
 //! Rust shim, on the same real-layout output with real stopping and
 //! reconnect stop events and real caption tracks, through the production
-//! adapter. The unpause, the reconnect join, each capture end, the plugin's
+//! adapter. The unpause, the wait for the reconnect thread, each capture end, the plugin's
 //! stop with its timestamp, the "stop" signal, every caption mutex lock and
 //! unlock (each with the output's state as it sees it), and the output,
-//! tracks and keyframe tracking afterwards are compared. No intentional
-//! differences. The one-stop-at-a-time guard (#6491) runs on calls made
+//! tracks and keyframe tracking afterwards are compared. The one-stop-at-a-time guard (#6491) runs on calls made
 //! while a stop already runs, and on a plugin stop that stops the output
-//! again from inside it, forced or not.
+//! again from inside it, forced or not. `obs_output_shutdown_stop()`
+//! (#7577) runs on the same grid, against the C and against a forced stop
+//! that does not look under the guard.
+//!
+//! Intentional difference (#7705): the wait for the reconnect thread and the
+//! shutdown stop's wait for a running stop are the Rust thread owner's and
+//! call nothing the oracle can record, so its log of the original leaves them
+//! out. Tier 1 has their order (`output_actual_stop.rs`) and what they wait
+//! for (`output_threads.rs`).
+//!
+//! Intentional difference (#7927): who sends the "stop" of a stop that found
+//! the output waiting to reconnect is kept in the output's state, which the
+//! outputs here do not have, so both sides decide as the C does. Tier 1
+//! (`output_actual_stop.rs`, `output_threads.rs`) and
+//! `test/cmocka/test_output_thread_owner.c` cover the difference.
 use core::ffi::c_void;
 use obs_c_oracle::parity::cases;
-use obs_output::ffi::output_actual_stop::obs_output_actual_stop;
+use obs_output::ffi::output_actual_stop::{obs_output_actual_stop, obs_output_shutdown_stop};
 use obs_output::output_slots::MAX_OUTPUT_VIDEO_ENCODERS;
 use proptest::prelude::*;
 
@@ -46,6 +59,14 @@ unsafe extern "C" {
     fn oracle_output_actual_stop_mutant_probe(index: u32, script: *const Script) -> u32;
     fn oracle_output_actual_stop_script_size() -> usize;
     fn oracle_output_actual_stop_slots() -> u32;
+    fn oracle_output_shutdown_stop_probe(actual: StopFn, script: *const Script) -> u32;
+    fn oracle_output_shutdown_stop_unchecked_probe(script: *const Script) -> u32;
+}
+
+/// The Rust shutdown stop on the probe's call shape.
+unsafe extern "C" fn shutdown_as_stop(output: *mut c_void, _force: bool, _ts: u64) {
+    // SAFETY: the oracle passes its live real-layout output.
+    unsafe { obs_output_shutdown_stop(output) }
 }
 
 fn probe(script: &Script) -> u32 {
@@ -135,7 +156,7 @@ fn every_call_matches_c() {
 fn planted_mutants_are_caught() {
     // SAFETY: reads a constant.
     let count = unsafe { oracle_output_actual_stop_mutants() };
-    assert_eq!(count, 20);
+    assert_eq!(count, 21);
     for index in 0..count {
         assert!(
             grid().any(|script| {
@@ -185,4 +206,30 @@ fn random_calls_match_c() {
         };
         prop_assert_eq!(probe(&script), 0, "{:?}", script);
     });
+}
+
+/// #7577: the shutdown stop matches the C on every call of the grid. Not with
+/// a plugin that calls it again from inside its own stop: that call waits for
+/// the stop it runs in, forever, in the C as well. Only the oracle's sleep,
+/// which ends the running stop, got the original out of it.
+#[test]
+fn every_shutdown_stop_matches_c() {
+    let nested = NESTED_FORCE | NESTED_STOP;
+    for script in grid().filter(|s| s.force != 0 && s.plugin_does & nested == 0) {
+        // SAFETY: the oracle owns the real-layout output it passes.
+        let result = unsafe { oracle_output_shutdown_stop_probe(shutdown_as_stop, &script) };
+        assert_eq!(result, 0, "{script:?}");
+    }
+}
+
+/// #7577: a forced stop that does not look under the guard differs from the
+/// shutdown stop on some call of the grid (an output with nothing left to
+/// end), so the grid sees the look.
+#[test]
+fn shutdown_stop_look_is_caught() {
+    assert!(grid().filter(|s| s.force != 0).any(|script| {
+        // SAFETY: as in `every_shutdown_stop_matches_c`.
+        let result = unsafe { oracle_output_shutdown_stop_unchecked_probe(&script) };
+        result & 1 != 0
+    }));
 }

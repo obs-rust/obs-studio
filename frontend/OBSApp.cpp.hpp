@@ -1006,11 +1006,15 @@ std::vector<UpdateBranch> OBSApp::GetBranches()
 
 OBSApp::OBSApp(int &argc, char **argv, profiler_name_store_t *store)
 	: QApplication(argc, argv),
-	  profilerNameStore(store),
-	  appLaunchUUID_(QUuid::createUuid())
+	  appLaunchUUID_(QUuid::createUuid()),
+	  profilerNameStore(store)
 {
 	nativeEventFilter_ = std::make_unique<OBS::NativeEventFilter>();
 	installNativeEventFilter(nativeEventFilter_.get());
+
+	/* A theme's spin box min-width must not cut a spin box's own text,
+	 * such as "300 ms" in Scene Transitions (obs-rust/obs-studio#7798). */
+	installEventFilter(new SpinBoxTextWidth(this));
 
 	/* fix float handling */
 #if defined(Q_OS_UNIX)
@@ -1135,8 +1139,6 @@ void OBSApp::AppInit()
 {
 	ProfileScope("OBSApp::AppInit");
 
-	GpuStatus::Prefetch();
-
 	QAccessible::installFactory(alignmentSelectorFactory);
 
 	if (!InitializeAppIdentity()) {
@@ -1223,6 +1225,36 @@ const char *OBSApp::GetRenderModule() const
 	return GetPlatformRenderModule(renderer);
 }
 
+/* main()'s command line, kept until libobs starts. libobs frees its copy only
+ * in obs_shutdown(), so main() hands it over here, right before obs_startup():
+ * a launch that ends before libobs starts (a second instance that passes
+ * itself to the running one, Cancel in the "already running" dialog) leaves
+ * no allocation behind (#7803). The copy is taken before QApplication strips
+ * its own options from argv, so libobs still gets the whole command line. */
+static vector<string> &LaunchArguments()
+{
+	static vector<string> arguments;
+	return arguments;
+}
+
+void SaveLaunchArguments(int argc, const char *const *argv)
+{
+	LaunchArguments().assign(argv, argv + argc);
+}
+
+static void SetLaunchArguments()
+{
+	const vector<string> &launch_arguments = LaunchArguments();
+	vector<const char *> argv;
+	argv.reserve(launch_arguments.size() + 1);
+	for (const string &arg : launch_arguments) {
+		argv.push_back(arg.c_str());
+	}
+	argv.push_back(nullptr);
+
+	obs_set_cmdline_args(static_cast<int>(launch_arguments.size()), argv.data());
+}
+
 static bool StartupOBS(const char *locale, profiler_name_store_t *store)
 {
 	char path[512];
@@ -1231,6 +1263,7 @@ static bool StartupOBS(const char *locale, profiler_name_store_t *store)
 		return false;
 	}
 
+	SetLaunchArguments();
 	return obs_startup(locale, path, store);
 }
 
@@ -1281,6 +1314,10 @@ static void ui_task_handler(obs_task_t task, void *param, bool wait)
 bool OBSApp::OBSInit()
 {
 	ProfileScope("OBSApp::OBSInit");
+
+	/* Start background GPU probe after create_log_file() and launch checks
+	 * so no DXGI/GPU probe thread runs pre-log or on cancelled launches (#7545). */
+	GpuStatus::Prefetch();
 
 	qRegisterMetaType<VoidFunc>("VoidFunc");
 

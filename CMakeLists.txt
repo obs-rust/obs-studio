@@ -18,7 +18,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/third-party-headers.cmake")
 # architecture builds below, which configure only a few subdirectories.
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}")
 
-if(CMAKE_HOST_SYSTEM_NAME MATCHES "Windows")
+if(OS_WINDOWS)
   include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/windows/architecture.cmake")
   if(NOT OBS_PARENT_ARCHITECTURE STREQUAL CMAKE_VS_PLATFORM_NAME)
     return()
@@ -26,7 +26,15 @@ if(CMAKE_HOST_SYSTEM_NAME MATCHES "Windows")
 endif()
 
 # Product identity is independent of libobs implementation/rollback selection.
-# Keep the historical option as a branding-only compatibility input.
+# Keep the historical option as a branding-only compatibility input. Both are in
+# the cache after the first configure, so only a caller that uses it is warned.
+if(DEFINED ENABLE_RUST_LIBOBS AND NOT DEFINED OBS_BRAND_RUST)
+  message(
+    DEPRECATION
+    "ENABLE_RUST_LIBOBS selects only the product identity, not the libobs implementation. "
+    "Use OBS_BRAND_RUST=${ENABLE_RUST_LIBOBS} instead."
+  )
+endif()
 option(ENABLE_RUST_LIBOBS "Use OBS-Studio-Rust product identity (deprecated; use OBS_BRAND_RUST)" ON)
 option(OBS_BRAND_RUST "Use OBS-Studio-Rust product identity" "${ENABLE_RUST_LIBOBS}")
 

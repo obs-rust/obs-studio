@@ -26,7 +26,7 @@ unsafe extern "C" {
         count: usize,
     );
     fn obs_source_restore_filters_release_item(item: *mut c_void);
-    fn obs_source_restore_filters_release(filter: *mut c_void);
+    fn obs_source_restore_filters_release(source: *mut c_void, filter: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
@@ -140,7 +140,7 @@ impl RestoreList for Live {
     }
     fn release(&self, filter: *mut c_void) {
         // SAFETY: the old list's reference, released once.
-        unsafe { obs_source_restore_filters_release(filter) }
+        unsafe { obs_source_restore_filters_release(self.source.as_ptr(), filter) }
     }
 }
 

@@ -34,6 +34,7 @@ target_compile_options(
   caption
   PRIVATE
     $<$<COMPILE_LANG_AND_ID:C,Clang,AppleClang,GNU>:-Wno-unused-but-set-parameter>
+    $<$<COMPILE_LANG_AND_ID:C,Clang,AppleClang,GNU>:-Wno-unused-but-set-variable>
     $<$<COMPILE_LANG_AND_ID:C,Clang,AppleClang,GNU>:-Wno-strict-prototypes>
     $<$<COMPILE_LANG_AND_ID:C,Clang,AppleClang,GNU>:-Wno-missing-prototypes>
     $<$<COMPILE_LANG_AND_ID:C,Clang,AppleClang,GNU>:-Wno-cast-qual>

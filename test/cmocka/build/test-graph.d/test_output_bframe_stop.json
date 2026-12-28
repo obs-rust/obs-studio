@@ -24,6 +24,7 @@
       ],
       "libraries": [
         "OBS::libobs",
+        "OBS::outputs-helpers",
         "OBS::native-test-cmocka",
         {
           "name": "ws2_32",

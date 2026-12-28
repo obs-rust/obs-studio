@@ -91,12 +91,6 @@ int64_t obs_source_duplicate_entry_sync_offset(const obs_source_t *source)
 	return obs_source_get_sync_offset(source);
 }
 
-void obs_source_duplicate_entry_set_sync_offset(obs_source_t *dst, int64_t value);
-void obs_source_duplicate_entry_set_sync_offset(obs_source_t *dst, int64_t value)
-{
-	dst->sync_offset = value;
-}
-
 float obs_source_duplicate_entry_user_volume(const obs_source_t *source);
 float obs_source_duplicate_entry_user_volume(const obs_source_t *source)
 {

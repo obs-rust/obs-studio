@@ -217,6 +217,9 @@ static int group_teardown(void **state)
 {
 	(void)state;
 	if (obs_up) {
+		/* Its thread reads the core for the profiler's name store: it
+		 * ends before the core goes (#7654). */
+		video_output_stop(video);
 		obs_shutdown();
 		video_output_close(video);
 	}

@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_d3d11_direct_draw": {
+      "sources": [
+        "test/cmocka/test_d3d11_direct_draw.cpp"
+      ],
+      "cpp_standard": "17",
+      "includes": [
+        "libobs-d3d11"
+      ],
+      "watch_inputs": [
+        "libobs-d3d11/d3d11-direct-draw.hpp",
+        "libobs-d3d11/d3d11-pipeline-state.hpp"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_d3d11_direct_draw": {
+      "target": "test_d3d11_direct_draw",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

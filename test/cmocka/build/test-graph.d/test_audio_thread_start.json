@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_audio_thread_start": {
+      "sources": [
+        "test/cmocka/test_audio_thread_start.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "gio::gio",
+        "PkgConfig::INHIBIT_TEST_GLIB",
+        "OBS::native-test-cmocka"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_X11_DISPLAY",
+          "HAVE_PORTAL_TEST_GIO"
+        ]
+      }
+    }
+  },
+  "tests": {
+    "test_audio_thread_start": {
+      "target": "test_audio_thread_start",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 60,
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_X11_DISPLAY",
+          "HAVE_PORTAL_TEST_GIO"
+        ]
+      },
+      "suite": "core"
+    }
+  }
+}

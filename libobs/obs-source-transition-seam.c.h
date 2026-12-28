@@ -369,6 +369,11 @@ float *obs_source_transition_seam_get_child_audio_output_buf(const obs_source_t 
 	return child->audio_output_buf[0][0];
 }
 
+void obs_source_transition_seam_read_child_audio_mix(const obs_source_t *child, struct obs_source_audio_mix *audio)
+{
+	obs_source_read_audio_mix(child, audio);
+}
+
 void obs_source_transition_seam_init_mutex_values(obs_source_t *transition)
 {
 	pthread_mutex_init_value(&transition->transition_mutex);

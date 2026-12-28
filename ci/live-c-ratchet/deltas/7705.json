@@ -1,0 +1,15 @@
+{
+  "reason": "One new accessor file holds the C reads and writes that the Rust owner of the reconnect threads needs (obs-output-threads-fields.c.h); obs_shutdown_stop_outputs() also waits for destroys that an output's own thread handed to the destruction queue. The end-capture thread steps gained the four that keep a created handle out of the C fields until it is published (#7903). Accessor lines go down.",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 1,
+        "lines": -64
+      },
+      "other": {
+        "files": 0,
+        "lines": 2
+      }
+    }
+  }
+}

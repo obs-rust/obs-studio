@@ -336,3 +336,123 @@ fn aggregates_multi_process_fdinfo_with_dedup_and_top_consumers() {
     assert_eq!(summary.top_processes[1].pid, 200);
     assert_eq!(summary.top_processes[1].percent, Some(20));
 }
+
+#[test]
+fn parse_proc_stat_starttime_handles_spaces_and_parens_in_comm() {
+    use obs_gpu_status::fdinfo::parse_proc_stat_starttime;
+
+    let stat = "1234 (Web Content (1)) S 100 100 100 0 -1 4194304 10 0 0 0 1 2 0 0 20 0 4 0 98765432 1000 50";
+    assert_eq!(parse_proc_stat_starttime(stat), Some(98_765_432));
+    assert_eq!(parse_proc_stat_starttime("malformed"), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn proc_fdinfo_scanner_prefilters_and_caches_across_200_pids_100_fds() {
+    use std::os::unix::fs::symlink;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use obs_gpu_status::fdinfo::ProcFdinfoScanner;
+
+    static NEXT_TMP: AtomicUsize = AtomicUsize::new(0);
+    let root: PathBuf = std::env::temp_dir().join(format!(
+        "obs_gpu_status_proc_fixture_{}_{}",
+        std::process::id(),
+        NEXT_TMP.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+
+    let make_stat = |pid: u32, comm: &str, start: u64| {
+        format!("{pid} ({comm}) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 {start} 0 0")
+    };
+    let drm_fdinfo = |cid: u64, busy_ns: u64| {
+        format!(
+            "pos:\t0\ndrm-driver:\tamdgpu\ndrm-pdev:\t{AMD_PDEV}\ndrm-client-id:\t{cid}\ndrm-engine-gfx:\t{busy_ns} ns\n"
+        )
+    };
+
+    // Populate 200 PIDs x 100 non-DRM fds (20,000 non-DRM fds), plus 2 DRM fds
+    // (PID 100 = self, PID 200 = external compositor).
+    for pid in 100u32..300 {
+        let pdir = root.join(pid.to_string());
+        let fd_dir = pdir.join("fd");
+        let fdinfo_dir = pdir.join("fdinfo");
+        std::fs::create_dir_all(&fd_dir).unwrap();
+        std::fs::create_dir_all(&fdinfo_dir).unwrap();
+        std::fs::write(pdir.join("comm"), format!("proc-{pid}\n")).unwrap();
+        std::fs::write(
+            pdir.join("stat"),
+            make_stat(pid, "proc", u64::from(pid) * 10),
+        )
+        .unwrap();
+        for fd in 0u32..100 {
+            symlink(format!("socket:[{pid}{fd}]"), fd_dir.join(fd.to_string())).unwrap();
+        }
+        if pid == 100 || pid == 200 {
+            symlink("/dev/dri/renderD128", fd_dir.join("100")).unwrap();
+            std::fs::write(fdinfo_dir.join("100"), drm_fdinfo(u64::from(pid), 100_000)).unwrap();
+        }
+    }
+
+    let mut scanner = ProcFdinfoScanner::new(8);
+    let mut uid_checks = 0usize;
+    let mut stat_checks = 0usize;
+
+    // Tick 0 (discovery): 20,000 non-DRM fds are rejected by readlink prefix
+    // without calling stat (is_drm_fd); only the 2 DRM fds reach is_drm_fd.
+    let (snaps0, scanned0) = scanner.scan(
+        &root,
+        100,
+        true,
+        |_| {
+            uid_checks += 1;
+            true
+        },
+        |_| {
+            stat_checks += 1;
+            true
+        },
+    );
+    assert!(scanned0);
+    assert_eq!(snaps0.len(), 2);
+    assert_eq!(scanner.cached_pid_count(), 2);
+    assert_eq!(
+        stat_checks, 2,
+        "readlink /dev/dri/ pre-filter must skip stat() on all 20,000 non-DRM fds"
+    );
+
+    // Steady-state ticks 1..7: zero /proc enumeration, zero uid checks, zero fd stat()s!
+    uid_checks = 0;
+    stat_checks = 0;
+    std::fs::write(root.join("200/fdinfo/100"), drm_fdinfo(200, 600_000_000)).unwrap();
+    let (snaps1, scanned1) = scanner.scan(
+        &root,
+        100,
+        true,
+        |_| {
+            uid_checks += 1;
+            true
+        },
+        |_| {
+            stat_checks += 1;
+            true
+        },
+    );
+    assert!(scanned1);
+    assert_eq!(snaps1.len(), 2);
+    assert_eq!(uid_checks, 0, "steady tick must not walk /proc");
+    assert_eq!(stat_checks, 0, "steady tick must not stat() any fd");
+    let pid200 = snaps1.iter().find(|s| s.pid == 200).unwrap();
+    assert_eq!(pid200.clients[0].engines["gfx"].busy, 600_000_000);
+
+    // PID reuse: changing starttime on PID 200 invalidates its cached entry immediately.
+    std::fs::write(root.join("200/stat"), make_stat(200, "reused", 999_999)).unwrap();
+    let (snaps2, _) = scanner.scan(&root, 100, true, |_| true, |_| true);
+    assert_eq!(snaps2.len(), 1);
+    assert_eq!(snaps2[0].pid, 100);
+    assert_eq!(scanner.cached_pid_count(), 1);
+
+    let _ = std::fs::remove_dir_all(&root);
+}

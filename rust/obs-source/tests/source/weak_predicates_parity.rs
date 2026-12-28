@@ -1,7 +1,6 @@
 //! Tier 3: exact predicate and no-ownership-change parity, with no exclusions.
 //! Even expired fixtures retain their source allocations until after probing.
 use core::ffi::{c_long, c_void};
-use core::mem::{align_of, size_of};
 use obs_source::ffi::weak_predicates::{
     obs_weak_source_expired as expired, obs_weak_source_references_source as references,
 };
@@ -15,8 +14,6 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn oracle_source_weak_predicates_target(handle: *mut c_void, target: u32) -> *mut c_void;
     fn oracle_source_weak_predicates_unchanged(handle: *const c_void) -> bool;
-    fn oracle_source_weak_predicates_addresses(weak: *const c_void) -> bool;
-    fn oracle_source_weak_predicates_long_layout(layout: *mut usize);
     fn oracle_source_weak_predicates_free(handle: *mut c_void);
     fn oracle_obs_weak_source_expired(weak: *mut c_void) -> bool;
     fn oracle_obs_weak_source_references_source(weak: *mut c_void, source: *mut c_void) -> bool;
@@ -45,7 +42,6 @@ fn check(owners: c_long, weak_owners: c_long, stored: u32, target: u32, present:
     // SAFETY: the first fixture member is the real weak-source control block;
     // neither implementation dereferences source, and every allocation is live.
     unsafe {
-        assert!(oracle_source_weak_predicates_addresses(fixture.0));
         for _ in 0..3 {
             assert_eq!(expired(weak), oracle_obs_weak_source_expired(weak));
             assert_eq!(
@@ -60,14 +56,6 @@ fn check(owners: c_long, weak_owners: c_long, stored: u32, target: u32, present:
             assert!(oracle_source_weak_predicates_unchanged(fixture.0));
         }
     }
-}
-
-#[test]
-fn native_long_matches_c_header() {
-    let mut layout = [0; 2];
-    // SAFETY: the oracle writes exactly two size/alignment entries.
-    unsafe { oracle_source_weak_predicates_long_layout(layout.as_mut_ptr()) };
-    assert_eq!(layout, [size_of::<c_long>(), align_of::<c_long>()]);
 }
 
 #[test]

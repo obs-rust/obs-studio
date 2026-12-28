@@ -13,13 +13,9 @@
 
 /* frame-layout.c */
 #include "frame-layout.h"
+#include "pipewire-helpers.h"
 
 #include <spa/utils/defs.h>
-
-/* frame-pacing.c */
-#include "frame-pacing.h"
-
-#include <string.h>
 
 /* linux-pipewire.c */
 #include <obs-module.h>
@@ -40,6 +36,7 @@
 #include <util/util_uint64.h>
 
 /* pipewire.c */
+#include "frame-pacing.h"
 #include "pipewire.h"
 #include "pipewire-offload.h"
 
@@ -51,8 +48,11 @@
 #include <gio/gunixfdlist.h>
 #include <glib/gstdio.h>
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#include <string.h>
+#include <pipewire/core.h>
 #include <spa/param/video/format-utils.h>
 #include <spa/buffer/meta.h>
 #include <spa/debug/format.h>
@@ -64,12 +64,6 @@
 #include "portal.h"
 
 #include <util/dstr.h>
-
-/* reconnect-policy.c */
-
-#include <errno.h>
-
-#include <pipewire/core.h>
 
 /* screencast-portal.c */
 

@@ -23,6 +23,7 @@ unsafe extern "C" {
     fn oracle_obs_source_release_frame(source: *mut c_void, frame: *mut c_void);
     fn oracle_grf_events(kinds: *mut c_int, args: *mut *const c_void, max: usize) -> usize;
     fn oracle_grf_source_new() -> *mut c_void;
+    fn oracle_grf_record(on: bool);
     fn oracle_grf_source_free(source: *mut c_void);
     fn oracle_grf_mutex(source: *const c_void) -> *const c_void;
     fn oracle_grf_set_current(source: *mut c_void, frame: *mut c_void);
@@ -102,6 +103,7 @@ impl World {
         // them as the scenario says; every index is below the frame count.
         unsafe {
             let source = oracle_grf_source_new();
+            oracle_grf_record(true);
             assert!(!source.is_null());
             let frames: Vec<*mut c_void> = scenario
                 .frames
@@ -231,6 +233,7 @@ impl Drop for World {
                     oracle_grf_frame_free(frame);
                 }
             }
+            oracle_grf_record(false);
             oracle_grf_source_free(self.source);
         }
     }

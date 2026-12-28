@@ -41,6 +41,7 @@
 
 #include "frontend/utility/AutoUpdateThread.hpp"
 #include "frontend/utility/OBSProxyStyle.hpp"
+#include "frontend/utility/TaskbarOverlay.hpp"
 
 #include "frontend/widgets/OBSQTDisplay.hpp"
 

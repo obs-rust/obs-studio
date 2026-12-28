@@ -49,11 +49,11 @@ fn stress_event_ping_pong_pairs() {
 }
 
 /// One manual event, many waiters: liveness only. Every waiter must be
-/// released eventually — no deadlock, no lost signal. The exact
-/// one-wake-per-signal property is asserted where it is exact, in the
-/// `signal_dispatches_notify_one` unit test via `Event`'s notify seam;
-/// under real concurrency it cannot be, since a manual event's flag
-/// stays set and a POSIX-legal spurious wakeup also releases a waiter.
+/// released eventually — no deadlock, no lost signal. Which wake each
+/// signal dispatches (every waiter of a manual event, #7860) is asserted
+/// where it is exact, in the
+/// `signal_wakes_all_waiters_of_a_manual_event_and_one_of_an_auto_event`
+/// unit test via `Event`'s notify seam.
 ///
 /// Debug-builds only: `Event::waiting_count` is `#[cfg(debug_assertions)]`
 /// in the library, so this test cannot link against a release build.

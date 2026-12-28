@@ -111,9 +111,9 @@ class StubCase(unittest.TestCase):
 
 
 class GenerateTest(StubCase):
-    """`Generate`: the site overlay, `.nojekyll`, and one generate.py run."""
+    """`Generate`: the site overlay, `.nojekyll`, generate.py, then the issue card."""
 
-    def test_copies_the_site_and_runs_generate_once(self):
+    def test_copies_the_site_and_runs_generate_then_the_issue_card(self):
         done = self.run_module(
             "generate", "--repo", "obs-rust/obs-studio", "--data", str(self.data), "--site", str(SITE)
         )
@@ -138,7 +138,21 @@ class GenerateTest(StubCase):
                     # are fetched once (#7410).
                     "--commit-cache",
                     str(self.data / "pr-commits.json"),
-                ]
+                ],
+                # The README's "pick one now" card, published with the rest (#7819).
+                [
+                    "run",
+                    "--no-project",
+                    "--python",
+                    "3.12",
+                    "tools/leaderboard/top_issues.py",
+                    "--repo",
+                    "obs-rust/obs-studio",
+                    "--svg",
+                    str(self.data / "top-issues.svg"),
+                    "--json",
+                    str(self.data / "top-issues.json"),
+                ],
             ],
         )
 
@@ -154,6 +168,26 @@ class GenerateTest(StubCase):
             FAIL_ON_CALL="1",
         )
         self.assertEqual(done.returncode, 3)
+
+    def test_a_failing_issue_card_warns_and_keeps_the_previous_card(self):
+        """The card matters less than the leaderboard: a failed issue query must
+        not stop the rest from being published (#7837 review)."""
+        previous = self.data / "top-issues.svg"
+        previous.write_text("<svg>previous</svg>", encoding="utf-8")
+        done = self.run_module(
+            "generate",
+            "--repo",
+            "obs-rust/obs-studio",
+            "--data",
+            str(self.data),
+            "--site",
+            str(SITE),
+            FAIL_ON_CALL="2",
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("::warning::", done.stdout + done.stderr)
+        self.assertIn("top-issues", done.stdout + done.stderr)
+        self.assertEqual(previous.read_text(encoding="utf-8"), "<svg>previous</svg>")
 
 
 class RenderTest(StubCase):

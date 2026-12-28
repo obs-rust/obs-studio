@@ -173,16 +173,22 @@ fn case(call: u8, refs: c_long) -> Case {
 
 unsafe extern "C" {
     fn obs_source_refs_control(source: *mut c_void) -> *mut c_void;
-    fn obs_weak_source_refs_field(weak: *mut c_void) -> *const CLongAtomic;
-    fn obs_weak_source_source_field(weak: *const c_void) -> *mut c_void;
     fn obs_source_refs_core_alive() -> bool;
     fn obs_source_refs_destroy(source: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
+/// `struct obs_weak_source`, for the mutants; control_block_parity checks it.
+#[repr(C)]
+struct Control {
+    refs: CLongAtomic,
+    weak_refs: CLongAtomic,
+    source: *mut c_void,
+}
+
 fn refs<'a>(control: *mut c_void) -> &'a CLongAtomic {
     // SAFETY: the fixture's control, alive for the run.
-    unsafe { &*obs_weak_source_refs_field(control) }
+    unsafe { &(*control.cast::<Control>()).refs }
 }
 
 fn warn(level: c_int) {
@@ -275,7 +281,7 @@ fn mutant_promote(change: Promote, weak: *mut c_void) -> *mut c_void {
         weak
     } else {
         // SAFETY: the fixture's control.
-        unsafe { obs_weak_source_source_field(weak) }
+        unsafe { (*weak.cast::<Control>()).source }
     }
 }
 

@@ -17,8 +17,8 @@
  * table mutex held is marked 'X', any of them without a rename-cache mutex
  * held 'Y'.
  *
- * Each step runs one rename (plain, or in the table) with a chosen name,
- * or puts a context in the table or takes it out directly (as the name
+ * Each step runs one rename (plain, or in the table) with a chosen name and
+ * records the old and new name it hands out, or puts a context in the table or takes it out directly (as the name
  * pair, already ported, does), then appends the table: each entry in
  * next-link order with its name, the count, each context's stored mutex,
  * name and rename cache and, for a context in the table, whether its name
@@ -32,6 +32,7 @@
  * and marked, the same way for both runs. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
+#include "source_registry.h"
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -66,12 +67,19 @@ struct oracle_cs_op {
 	uint8_t arg;
 };
 
-typedef void (*cs_setname_fn)(struct obs_context_data *, const char *);
-typedef void (*cs_setname_ht_fn)(struct obs_context_data *, const char *, void *);
+typedef void (*cs_setname_fn)(struct obs_context_data *, const char *, struct obs_context_names *);
+typedef void (*cs_setname_ht_fn)(struct obs_context_data *, const char *, void *, struct obs_context_names *);
 
 struct cs_fixture {
 	pthread_mutex_t mutexes[CS_MUTEXES];
+	/* The original's table; the registry's name is the address of the core's
+	 * own table head (source_registry.h). */
 	struct obs_context_data *table;
+	struct obs_core core;
+	bool registry;
+	/* Leave out what only a hash table has: the frees of its own blocks and
+	 * the deduplication with its head. */
+	bool quiet;
 	struct obs_context_data contexts[CS_POOL];
 	bool listed[CS_POOL];
 	unsigned table_depth[CS_MUTEXES];
@@ -116,6 +124,26 @@ static char cs_label(size_t index)
 static char cs_digit(size_t value)
 {
 	return (char)('0' + (int)(value % 10));
+}
+
+static size_t cs_count(const struct cs_fixture *f)
+{
+	return f->registry ? oracle_source_registry_count(true) : HASH_CNT(hh, f->table);
+}
+
+/* What the code under test gets as its table. */
+static void *cs_table(struct cs_fixture *f)
+{
+	return f->registry ? (void *)&f->core.data.public_sources : (void *)&f->table;
+}
+
+static struct obs_context_data *cs_find(const struct cs_fixture *f, const char *key)
+{
+	struct obs_context_data *found = NULL;
+	if (f->registry)
+		return oracle_source_registry_ops()->find(true, key);
+	HASH_FIND_STR(f->table, key, found);
+	return found;
 }
 
 /* A table mutex is '0'/'1', context i's rename-cache mutex is 'a' + i. */
@@ -168,7 +196,7 @@ static int cs_mutex_event(pthread_mutex_t *mutex, char what, int delta)
 	cs_event(what);
 	cs_event(name);
 	*depth = delta < 0 ? *depth - 1 : *depth + 1;
-	cs_event(cs_digit(HASH_CNT(hh, f->table)));
+	cs_event(cs_digit(cs_count(f)));
 	if (context < CS_POOL)
 		cs_event(cs_digit(f->contexts[context].rename_cache.num));
 	return 0;
@@ -215,13 +243,16 @@ static char *cs_deduplicate(void *phash, const char *name)
 	struct obs_context_data *item = NULL;
 
 	cs_check_locked(true);
-	cs_event('d');
-	cs_event(head == f->table ? 't' : '?');
-	cs_text(name);
+	if (!f->quiet) {
+		cs_event('d');
+		cs_event(head == f->table ? 't' : '?');
+		cs_text(name);
+	}
 
 	HASH_FIND_STR(head, name, item);
 	if (!item) {
-		cs_event('0');
+		if (!f->quiet)
+			cs_event('0');
 		return NULL;
 	}
 	for (int n = 2;; n++) {
@@ -230,7 +261,8 @@ static char *cs_deduplicate(void *phash, const char *name)
 		item = NULL;
 		HASH_FIND_STR(head, candidate, item);
 		if (!item) {
-			cs_text(candidate);
+			if (!f->quiet)
+				cs_text(candidate);
 			return bstrdup(candidate);
 		}
 	}
@@ -255,8 +287,10 @@ static void cs_blog(int level, const char *format, ...)
 	cs_event(';');
 }
 
-void oracle_obs_context_data_setname(struct obs_context_data *context, const char *name);
-void oracle_obs_context_data_setname_ht(struct obs_context_data *context, const char *name, void *phead);
+void oracle_obs_context_data_setname(struct obs_context_data *context, const char *name,
+				     struct obs_context_names *names);
+void oracle_obs_context_data_setname_ht(struct obs_context_data *context, const char *name, void *phead,
+					struct obs_context_names *names);
 
 /* The mingw build renames every pthread function on the command line
  * (w32-pthreads): keep that name for the rest of the file and use the
@@ -293,10 +327,14 @@ void oracle_obs_context_data_setname_ht(struct obs_context_data *context, const 
 #pragma pop_macro("pthread_mutex_unlock")
 #pragma pop_macro("pthread_mutex_lock")
 
-static void cs_arm(struct cs_fixture *f)
+static void cs_arm(struct cs_fixture *f, bool registry, bool quiet)
 {
 	memset(f, 0, sizeof(*f));
 	cs_current = f;
+	f->registry = registry;
+	f->quiet = quiet;
+	if (registry)
+		oracle_source_registry_use(&f->core);
 	for (size_t i = 0; i < CS_POOL; i++) {
 		f->contexts[i].private = i >= CS_PRIVATE_FROM;
 		f->contexts[i].name = cs_initial[i] ? bstrdup(cs_initial[i]) : NULL;
@@ -317,9 +355,12 @@ static size_t cs_index(const struct cs_fixture *f, const struct obs_context_data
  * when listed, 'y' when its name finds it; '.' ends the step. */
 static void cs_summary(struct cs_fixture *f)
 {
-	struct obs_context_data *head = f->table;
+	const struct obs_context_data *context;
+	const struct obs_context_data *next = f->table;
+	uint64_t place = 0;
 	cs_event('|');
-	for (struct obs_context_data *context = head; context; context = context->hh.next) {
+	while ((context = f->registry ? oracle_source_registry_ops()->walk(true, &place) : next) != NULL) {
+		next = context->hh.next;
 		size_t i = cs_index(f, context);
 		if (i == CS_POOL) {
 			cs_event('?');
@@ -329,9 +370,9 @@ static void cs_summary(struct cs_fixture *f)
 		cs_text(context->name);
 	}
 	cs_event('#');
-	cs_event(cs_digit(HASH_CNT(hh, head)));
+	cs_event(cs_digit(cs_count(f)));
 	for (size_t i = 0; i < CS_POOL; i++) {
-		struct obs_context_data *context = &f->contexts[i];
+		context = &f->contexts[i];
 		cs_event(cs_mutex_name(f, context->mutex));
 		cs_text(context->name);
 		cs_event('[');
@@ -339,9 +380,7 @@ static void cs_summary(struct cs_fixture *f)
 			cs_text(context->rename_cache.array[n]);
 		cs_event(']');
 		if (f->listed[i] && context->name) {
-			struct obs_context_data *found = NULL;
-			HASH_FIND_STR(head, context->name, found);
-			cs_event(found == context ? 'y' : 'n');
+			cs_event(cs_find(f, context->name) == context ? 'y' : 'n');
 		}
 	}
 	cs_event('.');
@@ -349,6 +388,8 @@ static void cs_summary(struct cs_fixture *f)
 
 static void cs_disarm(struct cs_fixture *f)
 {
+	if (f->registry)
+		oracle_source_registry_end();
 	HASH_CLEAR(hh, f->table);
 	for (size_t i = 0; i < CS_POOL; i++) {
 		struct obs_context_data *context = &f->contexts[i];
@@ -365,12 +406,25 @@ static const char *cs_requested(const struct obs_context_data *context, unsigned
 	return choice == CS_OWN ? context->name : cs_choices[choice];
 }
 
+/* 'N', the old and the new name the rename handed out. */
+static void cs_names(const struct obs_context_names *names)
+{
+	if (!names)
+		return;
+	cs_event('N');
+	cs_text(names->prev_name);
+	cs_text(names->new_name);
+}
+
 static void cs_step(struct cs_fixture *f, cs_setname_fn setname, cs_setname_ht_fn setname_ht,
 		    const struct oracle_cs_op *op)
 {
 	size_t i = op->context % CS_POOL;
 	struct obs_context_data *context = &f->contexts[i];
 	unsigned choice = op->arg % CS_CHOICES;
+	struct obs_context_names names = {0};
+	/* A context with an odd index does not ask for the names. */
+	struct obs_context_names *wanted = i % 2 ? NULL : &names;
 
 	cs_event('>');
 	cs_event((char)('0' + op->kind));
@@ -378,7 +432,8 @@ static void cs_step(struct cs_fixture *f, cs_setname_fn setname, cs_setname_ht_f
 	switch (op->kind) {
 	case CS_SETNAME:
 		cs_event(cs_digit(choice));
-		setname(context, cs_requested(context, choice));
+		setname(context, cs_requested(context, choice), wanted);
+		cs_names(wanted);
 		break;
 	case CS_SETNAME_HT: {
 		const char *name = cs_requested(context, choice);
@@ -387,7 +442,8 @@ static void cs_step(struct cs_fixture *f, cs_setname_fn setname, cs_setname_ht_f
 			cs_event('-');
 			return;
 		}
-		setname_ht(context, name, &f->table);
+		setname_ht(context, name, cs_table(f), wanted);
+		cs_names(wanted);
 		break;
 	}
 	case CS_INSERT:
@@ -396,7 +452,10 @@ static void cs_step(struct cs_fixture *f, cs_setname_fn setname, cs_setname_ht_f
 			return;
 		}
 		context->mutex = &f->mutexes[op->arg & 1];
-		HASH_ADD_STR(f->table, name, context);
+		if (f->registry)
+			oracle_source_registry_ops()->insert(true, context, context->name);
+		else
+			HASH_ADD_STR(f->table, name, context);
 		f->listed[i] = true;
 		break;
 	case CS_REMOVE:
@@ -404,7 +463,10 @@ static void cs_step(struct cs_fixture *f, cs_setname_fn setname, cs_setname_ht_f
 			cs_event('-');
 			return;
 		}
-		HASH_DEL(f->table, context);
+		if (f->registry)
+			oracle_source_registry_ops()->remove(true, context);
+		else
+			HASH_DEL(f->table, context);
 		f->listed[i] = false;
 		break;
 	default:
@@ -416,16 +478,19 @@ static void cs_step(struct cs_fixture *f, cs_setname_fn setname, cs_setname_ht_f
 
 /* Runs `count` steps with the original (NULL candidates) or the candidates
  * and copies the trace, NUL-terminated, into `out`; returns its length, or
- * SIZE_MAX when out of memory. A mutex left held ends the trace with '!'. */
+ * SIZE_MAX when out of memory. A mutex left held ends the trace with '!'.
+ * With `sources`, the candidates get the table of the core's public sources, so
+ * they use the registry; both traces are then without what only a hash table
+ * has. */
 size_t oracle_context_setname_run(cs_setname_fn setname, cs_setname_ht_fn setname_ht, const struct oracle_cs_op *ops,
-				  size_t count, char *out, size_t cap);
+				  size_t count, bool sources, char *out, size_t cap);
 size_t oracle_context_setname_run(cs_setname_fn setname, cs_setname_ht_fn setname_ht, const struct oracle_cs_op *ops,
-				  size_t count, char *out, size_t cap)
+				  size_t count, bool sources, char *out, size_t cap)
 {
 	struct cs_fixture *f = malloc(sizeof(*f));
 	if (!f)
 		return SIZE_MAX;
-	cs_arm(f);
+	cs_arm(f, sources && setname_ht, sources);
 	for (size_t i = 0; i < count; i++)
 		cs_step(f, setname ? setname : oracle_obs_context_data_setname,
 			setname_ht ? setname_ht : oracle_obs_context_data_setname_ht, &ops[i]);
@@ -445,4 +510,14 @@ size_t oracle_context_setname_run(cs_setname_fn setname, cs_setname_ht_fn setnam
 	cs_disarm(f);
 	free(f);
 	return len;
+}
+
+/* The size, alignment and field offsets of struct obs_context_names. */
+void oracle_context_names_layout(size_t *layout);
+void oracle_context_names_layout(size_t *layout)
+{
+	layout[0] = sizeof(struct obs_context_names);
+	layout[1] = _Alignof(struct obs_context_names);
+	layout[2] = offsetof(struct obs_context_names, prev_name);
+	layout[3] = offsetof(struct obs_context_names, new_name);
 }

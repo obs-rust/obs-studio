@@ -19,10 +19,12 @@
 
 static inline bool upload_texture_cube(struct gs_texture_cube *tex, const uint8_t **data)
 {
-	uint32_t row_size = tex->size * gs_get_format_bpp(tex->base.format);
-	uint32_t tex_size = tex->size * row_size / 8;
 	uint32_t num_levels = tex->base.levels;
 	bool compressed = gs_is_compressed_format(tex->base.format);
+	/* A compressed face counts its 4x4 blocks, partial ones included:
+	 * 32 bytes, not 12, for a 5x5 DXT1 face (#7908). */
+	uint32_t tex_size = compressed ? gl_compressed_size(tex->base.format, tex->size, tex->size)
+				       : tex->size * tex->size * gs_get_format_bpp(tex->base.format) / 8;
 	GLenum gl_type = get_gl_format_type(tex->base.format);
 	bool success = true;
 	uint32_t i;
@@ -87,10 +89,7 @@ void gs_cubetexture_destroy(gs_texture_t *tex)
 	if (!tex)
 		return;
 
-	/* The texture holds a reference on the sampler it was last drawn with
-	 * (load_texture_sampler()), as 2D and 3D textures do (#6733). */
-	if (tex->cur_sampler)
-		gs_samplerstate_destroy(tex->cur_sampler);
+	device_forget_texture(tex->device, tex);
 
 	if (tex->texture)
 		gl_delete_textures(1, &tex->texture);

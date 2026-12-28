@@ -12,7 +12,8 @@ bool obs_output_start(obs_output_t *output)
 
 	/* A start is still in progress (a stream still connecting): starting
 	 * again would run start() on the output data the first start is still
-	 * using. A delayed output handles its own restarts. */
+	 * using. A delayed output handles its own restarts. The checked starts
+	 * revalidate this under the reset lock's admission section (#8092). */
 	if (os_atomic_load_bool(&output->starting) && !delay_active(output)) {
 		blog(LOG_WARNING, "Output '%s' is already starting", output->context.name);
 		return false;
@@ -22,14 +23,11 @@ bool obs_output_start(obs_output_t *output)
 	    !(obs_service_can_try_to_connect(output->service) && obs_service_initialize(output->service, output)))
 		return false;
 
-	if (obs_output_raw_audio_delay_on(output->delay_sec)) {
-		return obs_output_delay_start(output);
-	} else {
-		if (obs_output_actual_start(output)) {
-			do_output_signal(output, "starting");
-			return true;
-		}
+	if (obs_output_raw_audio_delay_on(output->delay_sec))
+		return obs_output_delay_start_checked(output);
 
-		return false;
-	}
+	bool started = obs_output_actual_start_checked(output);
+	if (started)
+		do_output_signal(output, "starting");
+	return started;
 }

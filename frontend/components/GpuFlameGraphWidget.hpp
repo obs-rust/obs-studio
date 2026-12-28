@@ -63,6 +63,7 @@ private slots:
 
 private:
 	class FlameCanvas;
+	class TextPanel;
 
 	void ReconcileLiveState();
 	void RefreshNotice();
@@ -82,6 +83,9 @@ private:
 	bool consumerAcquired = false;
 
 	std::optional<double> externalGpuPercent;
+	/* A new percentage waits for the next RebuildLayout(). */
+	bool externalGpuPercentPending = false;
+	std::string lastJson;
 	GpuFlameGraphLayout::FlameSnapshot snapshot;
 	GpuFlameGraphLayout::LayoutResult layout;
 	std::vector<int> zoomPath;
@@ -93,7 +97,7 @@ private:
 	QPushButton *resetZoomButton = nullptr;
 	QLabel *noticeLabel = nullptr;
 	QLabel *hoverReadoutLabel = nullptr;
-	QLabel *headlineLabel = nullptr;
-	QLabel *topPassesLabel = nullptr;
+	TextPanel *headline = nullptr;
+	TextPanel *topPasses = nullptr;
 	FlameCanvas *canvas = nullptr;
 };

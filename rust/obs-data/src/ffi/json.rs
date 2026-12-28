@@ -1,12 +1,15 @@
-//! Jansson 2.14 calls. Compact and pretty dumps go through `json_dumps` so
-//! the text matches the C file. The crate does not link libjansson; libobs
+//! Jansson 2.14 calls, and the JSON text of a [`Data`], which matches what
+//! `json_dumps` gives. Jansson still writes its reals: how depends on the
+//! version and the build of the library. The crate does not link libjansson; libobs
 //! already does, and `cargo test` gets the symbols from the vendored copy
 //! in `obs-c-oracle`.
 
 use core::ffi::{c_char, c_int, c_void};
 use std::ffi::{CStr, CString};
+use std::io::Write as _;
+use std::ptr;
 
-use crate::data::{Array, Data, Rendered};
+use crate::data::{Array, Data, DumpItem, DumpValue};
 
 const JSON_OBJECT: i32 = 0;
 const JSON_ARRAY: i32 = 1;
@@ -20,6 +23,7 @@ const JSON_NULL: i32 = 7;
 const JSON_REJECT_DUPLICATES: usize = 0x1;
 const JSON_COMPACT: usize = 0x20;
 const JSON_PRESERVE_ORDER: usize = 0x100;
+const JSON_ENCODE_ANY: usize = 0x200;
 const JSON_INDENT_4: usize = 4;
 
 const LOG_ERROR: c_int = 100;
@@ -40,11 +44,13 @@ unsafe extern "C" {
     fn blog(level: c_int, fmt: *const c_char, ...);
     fn json_loads(input: *const c_char, flags: usize, error: *mut JsonError) -> *mut c_void;
     fn json_dumps(json: *mut c_void, flags: usize) -> *mut c_char;
+    fn json_dumpb(json: *const c_void, buffer: *mut c_char, size: usize, flags: usize) -> usize;
     fn json_object() -> *mut c_void;
     fn json_array() -> *mut c_void;
     fn json_string(value: *const c_char) -> *mut c_void;
     fn json_integer(value: i64) -> *mut c_void;
     fn json_real(value: f64) -> *mut c_void;
+    fn json_real_set(real: *mut c_void, value: f64) -> c_int;
     fn json_true() -> *mut c_void;
     fn json_false() -> *mut c_void;
     fn json_null() -> *mut c_void;
@@ -267,105 +273,214 @@ fn fill_value(data: &Data, key: &str, value: *mut c_void) {
     }
 }
 
-/// Serializes `data` into the text jansson writes.
+/// Serializes `data` into the text jansson writes. `None` when a string has a
+/// NUL inside. `len_hint` is the expected length.
 ///
-/// The C json tree is built straight from the object, so the document does not
-/// pass through an intermediate Rust tree on the way out.
-pub fn dump_data(data: &Data, pretty: bool, with_defaults: bool) -> Option<CString> {
-    let root = build_object(data, with_defaults)?;
-    let flags = JSON_PRESERVE_ORDER | if pretty { JSON_INDENT_4 } else { JSON_COMPACT };
-    // SAFETY: the tree was built here and is not used after the dump.
-    let ptr = unsafe { json_dumps(root, flags) };
-    unsafe { obs_data_json_decref(root) };
-    if ptr.is_null() {
-        return None;
-    }
-    // SAFETY: jansson wrote the buffer with malloc; the copy owns its memory.
-    let text = unsafe { CStr::from_ptr(ptr) }.to_owned();
-    unsafe { libc::free(ptr as *mut c_void) };
-    Some(text)
+/// The text is written straight from the object. A second tree for
+/// `json_dumps`, with a copy of each name and text, took most of the time of a
+/// project save (#7457).
+pub(crate) fn dump_data(
+    data: &Data,
+    pretty: bool,
+    with_defaults: bool,
+    len_hint: usize,
+) -> Option<CString> {
+    dump_data_with(data, pretty, with_defaults, len_hint, || {})
 }
 
-/// Builds the C json object for `data`.
-fn build_object(data: &Data, with_defaults: bool) -> Option<*mut c_void> {
-    // SAFETY: the object is freed on every path that leaves this function.
-    let object = unsafe { json_object() };
-    if object.is_null() {
-        return None;
-    }
-    for (name, rendered) in data.rendered_items(with_defaults) {
-        // C omits a real that Jansson cannot represent, keeping other settings.
-        if matches!(&rendered, Rendered::Real(value) if !value.is_finite()) {
-            continue;
-        }
-        let Some(child) = build_value(&rendered, with_defaults) else {
-            unsafe { obs_data_json_decref(object) };
-            return None;
-        };
-        let Ok(key) = CString::new(name) else {
-            unsafe { obs_data_json_decref(child) };
-            unsafe { obs_data_json_decref(object) };
-            return None;
-        };
-        // SAFETY: the object and the child are both live json values.
-        if unsafe { json_object_set_new(object, key.as_ptr(), child) } != 0 {
-            unsafe { obs_data_json_decref(child) };
-            unsafe { obs_data_json_decref(object) };
-            return None;
-        }
-    }
-    Some(object)
+/// [`dump_data`], which calls `after_snapshot` each time it has read the
+/// members of an object and holds no lock: another thread can change the
+/// object from there on.
+pub(super) fn dump_data_with(
+    data: &Data,
+    pretty: bool,
+    with_defaults: bool,
+    len_hint: usize,
+    after_snapshot: impl FnMut(),
+) -> Option<CString> {
+    let mut writer = Writer {
+        out: Vec::with_capacity(len_hint),
+        items: Vec::new(),
+        names: Vec::new(),
+        elements: Vec::new(),
+        real: Real(ptr::null_mut()),
+        pretty,
+        with_defaults,
+        after_snapshot,
+    };
+    writer.object(data, 0)?;
+    CString::new(writer.out).ok()
 }
 
-/// Builds the C json value for one rendered item.
-fn build_value(rendered: &Rendered, with_defaults: bool) -> Option<*mut c_void> {
-    match rendered {
-        Rendered::String(text) => {
-            let text = CString::new(text.as_str()).ok()?;
-            // SAFETY: the string is copied into the tree.
-            Some(unsafe { json_string(text.as_ptr()) })
+struct Writer<F> {
+    out: Vec<u8>,
+    /// The members of the open objects, outermost first.
+    items: Vec<DumpItem>,
+    /// The names of `items`, one after the other.
+    names: Vec<u8>,
+    /// The elements of the open arrays, outermost first.
+    elements: Vec<Data>,
+    real: Real,
+    pretty: bool,
+    with_defaults: bool,
+    after_snapshot: F,
+}
+
+impl<F: FnMut()> Writer<F> {
+    fn object(&mut self, data: &Data, depth: usize) -> Option<()> {
+        let start = self.items.len();
+        let names_start = self.names.len();
+        data.push_dump_items(self.with_defaults, &mut self.items, &mut self.names);
+        let end = self.items.len();
+        (self.after_snapshot)();
+        self.out.push(b'{');
+        for i in start..end {
+            self.before_child(i == start, depth);
+            let item = self.items.get_mut(i)?;
+            write_string(&mut self.out, self.names.get(item.name.clone())?)?;
+            // Taken, so the item list is free for the members of a child.
+            let value = std::mem::replace(&mut item.value, DumpValue::Bool(false));
+            self.out
+                .extend_from_slice(if self.pretty { b": " } else { b":" });
+            self.value(&value, depth + 1)?;
         }
-        Rendered::Int(value) => {
-            // SAFETY: the value is an integer.
-            Some(unsafe { json_integer(*value) })
-        }
-        Rendered::Real(value) => {
-            // SAFETY: the value is a real.
-            Some(unsafe { json_real(*value) })
-        }
-        Rendered::Bool(value) => {
-            // SAFETY: the value is a boolean.
-            Some(unsafe { if *value { json_true() } else { json_false() } })
-        }
-        Rendered::Object(obj) => match obj {
-            Some(data) => build_object(data, with_defaults),
-            None => {
-                // SAFETY: the value is a null.
-                Some(unsafe { json_null() })
+        self.items.truncate(start);
+        self.names.truncate(names_start);
+        self.close(b'}', start == end, depth);
+        Some(())
+    }
+
+    fn value(&mut self, value: &DumpValue, depth: usize) -> Option<()> {
+        match value {
+            DumpValue::String(text) => {
+                let text = text.as_ref().map_or("", |text| text.as_str());
+                write_string(&mut self.out, text.as_bytes())
             }
-        },
-        Rendered::Array(array) => {
-            // SAFETY: the array is freed on every path that leaves here.
-            let json = unsafe { json_array() };
-            if json.is_null() {
+            DumpValue::Int(value) => write!(self.out, "{value}").ok(),
+            DumpValue::Real(value) => self.real.write(*value, &mut self.out),
+            DumpValue::Bool(value) => {
+                self.out
+                    .extend_from_slice(if *value { b"true" } else { b"false" });
+                Some(())
+            }
+            DumpValue::Object(Some(data)) => self.object(data, depth),
+            DumpValue::Object(None) => {
+                self.out.extend_from_slice(b"null");
+                Some(())
+            }
+            DumpValue::Array(array) => self.array(array.as_ref(), depth),
+        }
+    }
+
+    /// An absent array is `[]`.
+    fn array(&mut self, array: Option<&Array>, depth: usize) -> Option<()> {
+        let start = self.elements.len();
+        if let Some(array) = array {
+            array.push_elements(&mut self.elements);
+        }
+        let end = self.elements.len();
+        self.out.push(b'[');
+        for i in start..end {
+            self.before_child(i == start, depth);
+            let element = self.elements.get(i)?.clone();
+            self.object(&element, depth + 1)?;
+        }
+        self.elements.truncate(start);
+        self.close(b']', start == end, depth);
+        Some(())
+    }
+
+    fn before_child(&mut self, first: bool, depth: usize) {
+        if !first {
+            self.out.push(b',');
+        }
+        self.new_line(depth + 1);
+    }
+
+    fn close(&mut self, bracket: u8, empty: bool, depth: usize) {
+        if !empty {
+            self.new_line(depth);
+        }
+        self.out.push(bracket);
+    }
+
+    fn new_line(&mut self, depth: usize) {
+        if self.pretty {
+            self.out.push(b'\n');
+            let len = self.out.len() + depth * JSON_INDENT_4;
+            self.out.resize(len, b' ');
+        }
+    }
+}
+
+/// Writes the UTF-8 `text` in quotes, with the escapes of Jansson's
+/// `dump_string`. `None` when it has a NUL inside.
+fn write_string(out: &mut Vec<u8>, text: &[u8]) -> Option<()> {
+    out.push(b'"');
+    let mut rest = text;
+    while let Some(len) = rest
+        .iter()
+        .position(|&byte| byte < 0x20 || byte == b'"' || byte == b'\\')
+    {
+        let (plain, special) = rest.split_at(len);
+        let (&byte, after) = special.split_first()?;
+        out.extend_from_slice(plain);
+        rest = after;
+        match byte {
+            0 => return None,
+            b'"' => out.extend_from_slice(b"\\\""),
+            b'\\' => out.extend_from_slice(b"\\\\"),
+            0x08 => out.extend_from_slice(b"\\b"),
+            0x0c => out.extend_from_slice(b"\\f"),
+            b'\n' => out.extend_from_slice(b"\\n"),
+            b'\r' => out.extend_from_slice(b"\\r"),
+            b'\t' => out.extend_from_slice(b"\\t"),
+            _ => write!(out, "\\u{byte:04X}").ok()?,
+        }
+    }
+    out.extend_from_slice(rest);
+    out.push(b'"');
+    Some(())
+}
+
+/// The one Jansson real of a dump, made for its first real. Jansson writes the
+/// digits, because their number depends on its version and build.
+struct Real(*mut c_void);
+
+impl Real {
+    fn write(&mut self, value: f64, out: &mut Vec<u8>) -> Option<()> {
+        // Jansson's own limit, `MAX_REAL_STR_LENGTH`.
+        let mut buffer = [0u8; 100];
+        // SAFETY: a new real, or the live one of an earlier call, that only
+        // this object uses, and a buffer with its size. The value is finite,
+        // which `json_real` and `json_real_set` ask for.
+        let len = unsafe {
+            if self.0.is_null() {
+                self.0 = json_real(value);
+                if self.0.is_null() {
+                    return None;
+                }
+            } else if json_real_set(self.0, value) != 0 {
                 return None;
             }
-            // An absent array serializes as `[]`, like `into_j` did.
-            if let Some(array) = array {
-                for element in array.elements() {
-                    let Some(child) = build_object(&element, with_defaults) else {
-                        unsafe { obs_data_json_decref(json) };
-                        return None;
-                    };
-                    // SAFETY: the array and the child are both live json values.
-                    if unsafe { json_array_append_new(json, child) } != 0 {
-                        unsafe { obs_data_json_decref(child) };
-                        unsafe { obs_data_json_decref(json) };
-                        return None;
-                    }
-                }
-            }
-            Some(json)
+            json_dumpb(
+                self.0,
+                buffer.as_mut_ptr().cast(),
+                buffer.len(),
+                JSON_ENCODE_ANY,
+            )
+        };
+        // 0 is a failure.
+        out.extend_from_slice(buffer.get(..len).filter(|text| !text.is_empty())?);
+        Some(())
+    }
+}
+
+impl Drop for Real {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: the one reference, from `json_real`.
+            unsafe { obs_data_json_decref(self.0) };
         }
     }
 }

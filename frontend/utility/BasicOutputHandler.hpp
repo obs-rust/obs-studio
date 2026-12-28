@@ -1,6 +1,7 @@
 #pragma once
 
 #include <utility/MultitrackVideoOutput.hpp>
+#include <utility/PortraitCanvas.hpp>
 #include <utility/WHIPSimulcastEncoders.hpp>
 #include <utility/output-filename-reserve.h>
 
@@ -20,15 +21,23 @@ using SetupStreamingContinuation_t = std::function<void(bool)>;
 
 struct BasicOutputHandler {
 	OBSOutputAutoRelease fileOutput;
-	OBSOutputAutoRelease companionFileOutput;
 	OBSEncoderAutoRelease companionVideoEncoder;
 	OBSEncoderAutoRelease companionAudioEncoder;
+	OBSOutputAutoRelease companionFileOutput;
+	OBSServiceAutoRelease companionStreamService;
+	OBSEncoderAutoRelease companionStreamVideoEncoder;
+	OBSEncoderAutoRelease companionStreamAudioEncoder;
+	OBSOutputAutoRelease companionStreamOutput;
 	OBSOutputAutoRelease streamOutput;
 	OBSOutputAutoRelease replayBuffer;
 	OBSOutputAutoRelease virtualCam;
 	bool streamingActive = false;
 	bool recordingActive = false;
 	bool companionRecordingActive = false;
+	bool companionRecordingPaused = false;
+	CompanionRecordState companionRecordState;
+	bool companionStreamingActive = false;
+	CompanionStreamState companionStreamState;
 	bool delayActive = false;
 	bool replayBufferActive = false;
 	bool virtualCamActive = false;
@@ -56,6 +65,7 @@ struct BasicOutputHandler {
 
 	std::string lastRecordingPath;
 	std::string companionRecordingPath;
+	std::string reservedCompanionRecordingPath;
 	/* The empty file GetOutputFilename() created for the recording, until
 	 * the recording stops; see ReleaseRecordingReservation(). */
 	std::string reservedRecordingPath;
@@ -67,6 +77,8 @@ struct BasicOutputHandler {
 	OBSSignal startRecording;
 	OBSSignal stopRecording;
 	OBSSignal stopCompanionRecording;
+	OBSSignal startCompanionStreaming;
+	OBSSignal stopCompanionStreaming;
 	OBSSignal startReplayBuffer;
 	OBSSignal stopReplayBuffer;
 	OBSSignal startStreaming;
@@ -80,12 +92,23 @@ struct BasicOutputHandler {
 	OBSSignal recordFileChanged;
 	OBSSignal replayBufferStopping;
 	OBSSignal replayBufferSaved;
+	OBSSignal replayBufferSaveFailed;
 
 	BasicOutputHandler(OBSBasic *main_);
 
 	virtual ~BasicOutputHandler()
 	{
+		stopCompanionRecording.Disconnect();
 		StopCompanionRecording(true);
+		ResetCompanionRecordObjects();
+		startCompanionStreaming.Disconnect();
+		stopCompanionStreaming.Disconnect();
+		StopCompanionStreaming(true);
+		ResetCompanionStreamObjects();
+		if (!reservedCompanionRecordingPath.empty()) {
+			output_filename_release(reservedCompanionRecordingPath.c_str());
+			reservedCompanionRecordingPath.clear();
+		}
 		output_filename_reservation_cancel(&streamDumpReservation);
 	};
 
@@ -113,14 +136,30 @@ struct BasicOutputHandler {
 	virtual void DestroyVirtualCamView();
 	virtual void DestroyVirtualCameraScene();
 
-	bool StartCompanionRecording(const std::string &mainPath);
+	bool StartCompanionRecording(const std::string &mainPath = {},
+				     CompanionRecordTrigger trigger = CompanionRecordTrigger::Manual);
+	bool StartCompanionFileOutput(const std::string &targetPath, video_t *companionVideo, CanvasOrientation orient,
+				      CompanionRecordTrigger trigger);
 	void StopCompanionRecording(bool force = false);
+	void StopCompanionRecordingForTrigger(CompanionRecordTrigger trigger, bool force = false);
 	void PauseCompanionRecording(bool pause);
+	bool FinalizeCompanionRecordingStop(obs_output_t *stoppingOutput, int code, std::string &savedPath);
 	bool CompanionRecordingActive() const;
+	bool CompanionRecordingLinked() const noexcept { return companionRecordState.IsLinked(); }
+	bool CompanionRecordingPaused() const noexcept { return companionRecordingPaused; }
+
+	void ResetCompanionRecordObjects();
+	void ResetCompanionStreamObjects();
+	bool StartCompanionStreaming(bool manual = true);
+	void StopCompanionStreaming(bool force = false);
+	void StopCompanionStreamingForMainStop(bool force = false);
+	bool FinalizeCompanionStreamingStop(obs_output_t *stoppingOutput, int code);
+	bool CompanionStreamingActive() const;
+	bool CompanionStreamingLinked() const noexcept { return companionStreamState.IsLinked(); }
 
 	inline bool Active() const
 	{
-		return streamingActive || recordingActive || companionRecordingActive || CompanionRecordingActive() ||
+		return streamingActive || recordingActive || companionRecordingActive || companionStreamingActive ||
 		       delayActive || replayBufferActive || virtualCamActive || multitrackVideoActive;
 	}
 
@@ -160,6 +199,7 @@ void OBSStartReplayBuffer(void *data, calldata_t *params);
 void OBSStopReplayBuffer(void *data, calldata_t *params);
 void OBSReplayBufferStopping(void *data, calldata_t *params);
 void OBSReplayBufferSaved(void *data, calldata_t *params);
+void OBSReplayBufferSaveFailed(void *data, calldata_t *params);
 
 inline bool can_use_output(const char *prot, const char *output, const char *prot_test1,
 			   const char *prot_test2 = nullptr)

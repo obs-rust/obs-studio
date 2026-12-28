@@ -13,6 +13,7 @@
 #include <utility/GpuStatus.hpp>
 #include <utility/InstanceActivation.hpp>
 #include <utility/log-repeat.hpp>
+#include <utility/ModuleLoadLogCapture.hpp>
 #include <utility/OBSTranslator.hpp>
 #include <utility/platform.hpp>
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import re
 import unittest
 from collections.abc import Collection
@@ -430,6 +431,38 @@ class WorkflowTest(unittest.TestCase):
 
     def test_it_does_not_run_in_forks(self):
         self.assertIn("github.repository == 'obs-rust/obs-studio'", self.text)
+
+    def job_runs(self, event: str, association: str | None = None, repository: str = "obs-rust/obs-studio") -> bool:
+        """Evaluate the job's `if:`, which GitHub does before it asks for a runner."""
+        match = re.search(r"(?m)^    if: >-\n((?:      .+\n)+)", self.text)
+        assert match is not None
+        expression = " ".join(match.group(1).split())
+        for name, value in (
+            ("github.event.issue.author_association", association or ""),
+            ("github.event_name", event),
+            ("github.repository", repository),
+        ):
+            expression = expression.replace(name, repr(value))
+        expression = expression.replace("&&", " and ").replace("||", " or ").replace("!contains", "not contains")
+        # The workflow is this repository's own file, and only these two names resolve.
+        names = {"__builtins__": {}, "contains": lambda items, item: item in items, "fromJSON": json.loads}
+        return bool(eval(expression, names))
+
+    def test_a_members_issue_asks_for_no_runner(self):
+        # #7838: on 2026-12-25 the issues of members put 11 jobs in the hosted
+        # line that CI Gate waits in, and each one ended without a comment.
+        for association in sorted(welcome.STAFF):
+            with self.subTest(association=association):
+                self.assertFalse(self.job_runs("issues", association))
+
+    def test_everyone_else_and_the_sweep_still_get_a_runner(self):
+        for association in ("FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "CONTRIBUTOR", "NONE"):
+            with self.subTest(association=association):
+                self.assertTrue(self.job_runs("issues", association))
+        self.assertTrue(self.job_runs("schedule"))
+        self.assertTrue(self.job_runs("workflow_dispatch"))
+        for event in ("issues", "schedule", "workflow_dispatch"):
+            self.assertFalse(self.job_runs(event, "NONE", repository="someone/obs-studio"))
 
 
 if __name__ == "__main__":

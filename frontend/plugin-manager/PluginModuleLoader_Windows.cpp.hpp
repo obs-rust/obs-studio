@@ -60,7 +60,7 @@ constexpr std::string_view kLegacyPortableBinaryPath{"../../obs-plugins/64bit/"}
 constexpr std::string_view kLegacyPortableDataPath{"../../data/obs-plugins/%module%"};
 
 namespace {
-State loadPluginsFromPath(const std::string &pathString, ModuleType type, ModuleList &failedModules)
+State loadPluginsFromPath(const std::string &pathString, ModuleType type, ModuleFailureList &failedModules)
 {
 	std::string binaryPath{pathString};
 	std::string dataPath{pathString};

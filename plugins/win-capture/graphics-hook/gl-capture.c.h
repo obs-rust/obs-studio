@@ -124,6 +124,8 @@ static void gl_free(void)
 	hlog("------------------ gl capture freed ------------------");
 }
 
+/* C has no conversion from void * to a function pointer, so the callers below
+ * store the address through a void ** instead. */
 static inline void *base_get_proc(const char *name)
 {
 	return (void *)GetProcAddress(gl, name);
@@ -145,14 +147,14 @@ static inline void *get_proc(const char *name)
 
 static void init_nv_functions(void)
 {
-	obsglDXSetResourceShareHandleNV = get_proc("wglDXSetResourceShareHandleNV");
-	obsglDXOpenDeviceNV = get_proc("wglDXOpenDeviceNV");
-	obsglDXCloseDeviceNV = get_proc("wglDXCloseDeviceNV");
-	obsglDXRegisterObjectNV = get_proc("wglDXRegisterObjectNV");
-	obsglDXUnregisterObjectNV = get_proc("wglDXUnregisterObjectNV");
-	obsglDXObjectAccessNV = get_proc("wglDXObjectAccessNV");
-	obsglDXLockObjectsNV = get_proc("wglDXLockObjectsNV");
-	obsglDXUnlockObjectsNV = get_proc("wglDXUnlockObjectsNV");
+	*(void **)&obsglDXSetResourceShareHandleNV = get_proc("wglDXSetResourceShareHandleNV");
+	*(void **)&obsglDXOpenDeviceNV = get_proc("wglDXOpenDeviceNV");
+	*(void **)&obsglDXCloseDeviceNV = get_proc("wglDXCloseDeviceNV");
+	*(void **)&obsglDXRegisterObjectNV = get_proc("wglDXRegisterObjectNV");
+	*(void **)&obsglDXUnregisterObjectNV = get_proc("wglDXUnregisterObjectNV");
+	*(void **)&obsglDXObjectAccessNV = get_proc("wglDXObjectAccessNV");
+	*(void **)&obsglDXLockObjectsNV = get_proc("wglDXLockObjectsNV");
+	*(void **)&obsglDXUnlockObjectsNV = get_proc("wglDXUnlockObjectsNV");
 
 	nv_capture_available = !!obsglDXSetResourceShareHandleNV && !!obsglDXOpenDeviceNV && !!obsglDXCloseDeviceNV &&
 			       !!obsglDXRegisterObjectNV && !!obsglDXUnregisterObjectNV && !!obsglDXObjectAccessNV &&
@@ -164,7 +166,7 @@ static void init_nv_functions(void)
 
 #define GET_PROC(cur_func, ptr, func)                                              \
 	do {                                                                       \
-		ptr = get_proc(#func);                                             \
+		*(void **)&ptr = get_proc(#func);                                             \
 		if (!ptr) {                                                        \
 			hlog("%s: failed to get function '%s'", #cur_func, #func); \
 			success = false;                                           \
@@ -175,7 +177,7 @@ static bool init_gl_functions(void)
 {
 	bool success = true;
 
-	obsglGetProcAddress = base_get_proc("wglGetProcAddress");
+	*(void **)&obsglGetProcAddress = base_get_proc("wglGetProcAddress");
 	if (!obsglGetProcAddress) {
 		hlog("init_gl_functions: failed to get wglGetProcAddress");
 		return false;
@@ -274,7 +276,7 @@ static inline bool gl_shtex_init_d3d11(void)
 	desc.Windowed = true;
 	desc.OutputWindow = data.hwnd;
 
-	create_dxgi_factory1_t create_factory = (void *)GetProcAddress(dxgi, "CreateDXGIFactory1");
+	create_dxgi_factory1_t create_factory = (create_dxgi_factory1_t)GetProcAddress(dxgi, "CreateDXGIFactory1");
 	if (!create_factory) {
 		hlog("gl_shtex_init_d3d11: failed to load CreateDXGIFactory1 "
 		     "procedure: %d",
@@ -282,7 +284,8 @@ static inline bool gl_shtex_init_d3d11(void)
 		return false;
 	}
 
-	PFN_D3D11_CREATE_DEVICE_AND_SWAP_CHAIN create = (void *)GetProcAddress(d3d11, "D3D11CreateDeviceAndSwapChain");
+	PFN_D3D11_CREATE_DEVICE_AND_SWAP_CHAIN create =
+		(PFN_D3D11_CREATE_DEVICE_AND_SWAP_CHAIN)GetProcAddress(d3d11, "D3D11CreateDeviceAndSwapChain");
 	if (!create) {
 		hlog("gl_shtex_init_d3d11: failed to load "
 		     "D3D11CreateDeviceAndSwapChain procedure: %d",
@@ -832,18 +835,18 @@ bool hook_gl(void)
 	DetourTransactionBegin();
 
 	RealSwapBuffers = SwapBuffers;
-	DetourAttach((PVOID *)&RealSwapBuffers, hook_swap_buffers);
+	DetourAttach((PVOID *)&RealSwapBuffers, (PVOID)hook_swap_buffers);
 	if (wgl_dc_proc) {
 		RealWglDeleteContext = (PFN_WglDeleteContext)wgl_dc_proc;
-		DetourAttach((PVOID *)&RealWglDeleteContext, hook_wgl_delete_context);
+		DetourAttach((PVOID *)&RealWglDeleteContext, (PVOID)hook_wgl_delete_context);
 	}
 	if (wgl_slb_proc) {
 		RealWglSwapLayerBuffers = (PFN_WglSwapLayerBuffers)wgl_slb_proc;
-		DetourAttach((PVOID *)&RealWglSwapLayerBuffers, hook_wgl_swap_layer_buffers);
+		DetourAttach((PVOID *)&RealWglSwapLayerBuffers, (PVOID)hook_wgl_swap_layer_buffers);
 	}
 	if (wgl_sb_proc) {
 		RealWglSwapBuffers = (PFN_WglSwapBuffers)wgl_sb_proc;
-		DetourAttach((PVOID *)&RealWglSwapBuffers, hook_wgl_swap_buffers);
+		DetourAttach((PVOID *)&RealWglSwapBuffers, (PVOID)hook_wgl_swap_buffers);
 	}
 
 	const LONG error = DetourTransactionCommit();

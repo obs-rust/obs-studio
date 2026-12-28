@@ -1,3 +1,8 @@
+#ifdef __clang__
+/* These declarations are Apple's, down to the four-character constants. */
+#pragma clang system_header
+#endif
+
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <ShlObj.h>

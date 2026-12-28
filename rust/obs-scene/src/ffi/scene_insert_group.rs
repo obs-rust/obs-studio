@@ -4,12 +4,14 @@
 //! locks, the group scene's creation, the item add, the detach, the group
 //! transforms, the active-child move, the group resize, the releases and the
 //! signal in C. No layout is mirrored.
+use super::item_addref::obs_sceneitem_addref;
+use super::item_link::store_parent;
+use super::item_parent_getter::peek;
 use crate::scene_insert_group::{self, GroupInsert};
 use core::ffi::{c_char, c_void};
 use core::ptr::{self, NonNull};
 
 unsafe extern "C" {
-    fn obs_scene_insert_group_parent(item: *mut c_void) -> *mut c_void;
     fn obs_scene_insert_group_is_group(item: *mut c_void) -> bool;
     fn obs_scene_insert_group_canvas(scene: *mut c_void) -> *mut c_void;
     fn obs_scene_insert_group_id() -> *const c_char;
@@ -27,14 +29,16 @@ unsafe extern "C" {
         id: i64,
     ) -> *mut c_void;
     fn obs_scene_insert_group_release(scene: *mut c_void);
+    fn obs_scene_insert_group_discard(group: *mut c_void);
+    fn obs_scene_insert_group_item_release(item: *mut c_void);
     fn obs_scene_insert_group_lock(scene: *mut c_void);
     fn obs_scene_insert_group_unlock(scene: *mut c_void);
     fn obs_scene_insert_group_set_first(scene: *mut c_void, item: *mut c_void);
-    fn obs_scene_insert_group_remove_transform(group: *mut c_void, item: *mut c_void);
+    fn obs_scene_insert_group_update_transform(item: *mut c_void);
     fn obs_scene_insert_group_detach(item: *mut c_void);
     fn obs_scene_insert_group_set_next(item: *mut c_void, next: *mut c_void);
     fn obs_scene_insert_group_set_prev(item: *mut c_void, prev: *mut c_void);
-    fn obs_scene_insert_group_set_parent(item: *mut c_void, scene: *mut c_void);
+    fn obs_scene_item_order_position_first(scene: *const c_void) -> *mut c_void;
     fn obs_scene_insert_group_move_active_child(
         from: *mut c_void,
         to: *mut c_void,
@@ -47,7 +51,7 @@ unsafe extern "C" {
 
 /// A scene item as the caller's array or the adapter gave it; NULL only
 /// where the original passes it on unchecked.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Item(*mut c_void);
 
 /// A non-NULL scene: the caller's, or the group's new one.
@@ -90,7 +94,7 @@ impl GroupInsert for Live {
 
     fn parent(&self, item: Item) -> Scene {
         // SAFETY: see the impl.
-        Scene(unsafe { obs_scene_insert_group_parent(item.0) })
+        Scene(unsafe { peek(item.0) })
     }
 
     fn is_group(&self, item: Item) -> bool {
@@ -115,13 +119,36 @@ impl GroupInsert for Live {
         unsafe { obs_scene_insert_group_canvas_release(canvas.0) }
     }
 
-    fn add_internal(&self, scene: Scene, group_scene: Scene, insert_after: Option<Item>) -> Item {
+    fn add_internal(
+        &self,
+        scene: Scene,
+        group_scene: Scene,
+        insert_after: Option<Item>,
+    ) -> Option<Item> {
         // SAFETY: see the impl; the group scene's source, read right before
         // the add as the original's argument, and id 0, as it passes.
-        Item(unsafe {
+        let item = unsafe {
             let source = obs_scene_insert_group_source(group_scene.0);
             obs_scene_insert_group_add_internal(scene.0, source, raw(insert_after), 0)
-        })
+        };
+        (!item.is_null()).then_some(Item(item))
+    }
+
+    fn first_item(&self, scene: Scene) -> Option<Item> {
+        // SAFETY: see the impl; the scene is locked.
+        let item = unsafe { obs_scene_item_order_position_first(scene.0) };
+        (!item.is_null()).then_some(Item(item))
+    }
+
+    fn discard(&self, group: Item) {
+        // SAFETY: see the impl; the scene is locked and the group is in it.
+        unsafe { obs_scene_insert_group_discard(group.0) }
+    }
+
+    fn item_release(&self, item: Item) {
+        // SAFETY: see the impl; the reference the add gave, the call's to an
+        // item of the array, or the scene's after a discard.
+        unsafe { obs_scene_insert_group_item_release(item.0) }
     }
 
     fn scene_release(&self, scene: Scene) {
@@ -144,9 +171,14 @@ impl GroupInsert for Live {
         unsafe { obs_scene_insert_group_set_first(scene.0, item.0) }
     }
 
-    fn remove_group_transform(&self, group: Item, item: Item) {
-        // SAFETY: see the impl.
-        unsafe { obs_scene_insert_group_remove_transform(group.0, item.0) }
+    fn item_addref(&self, item: Item) {
+        // SAFETY: see the impl; the scene holds the item, under its lock.
+        unsafe { obs_sceneitem_addref(item.0) }
+    }
+
+    fn update_transform(&self, item: Item) {
+        // SAFETY: see the impl; the call holds the item.
+        unsafe { obs_scene_insert_group_update_transform(item.0) }
     }
 
     fn detach(&self, item: Item) {
@@ -165,8 +197,10 @@ impl GroupInsert for Live {
     }
 
     fn set_parent(&self, item: Item, scene: Scene) {
-        // SAFETY: see the impl; both scenes are locked.
-        unsafe { obs_scene_insert_group_set_parent(item.0, scene.0) }
+        if let Some(item) = core::ptr::NonNull::new(item.0) {
+            // SAFETY: see the impl; both scenes are locked.
+            unsafe { store_parent(item, scene.0) }
+        }
     }
 
     fn move_active_child(&self, from: Scene, to: Scene, item: Item) {
@@ -197,7 +231,9 @@ impl GroupInsert for Live {
 /// # Safety
 /// As the original: `scene` is NULL or live; `name` is NULL or a live C
 /// string; `items` holds `count` live items whenever `scene` is
-/// non-NULL and `count` is not 0 (it is read without a NULL check then).
+/// non-NULL and `count` is not 0 (it is read without a NULL check then). An
+/// item that another thread can remove needs a reference of the caller's own
+/// (`obs_sceneitem_addref()`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_scene_insert_group(
     scene: *mut c_void,

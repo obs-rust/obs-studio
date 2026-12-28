@@ -113,7 +113,28 @@ struct obs_hotkeys_platform {
 	bool update[XINPUT_MOUSE_LEN];
 	bool button_pressed[XINPUT_MOUSE_LEN];
 #endif
+
+	/* One QueryKeymap reply for the whole hotkey poll (poll_begin to
+	 * poll_end, under obs->hotkeys.mutex): the reply holds every keycode,
+	 * so the poll's keys are all read from it. */
+	bool polling;
+	bool keymap_valid;
+	uint8_t keymap[32];
 };
+
+/* obs_core_hotkeys.poll_begin and poll_end: the hotkey thread's poll reads
+ * every key from the first QueryKeymap reply it gets (key_pressed()). */
+static void obs_nix_x11_hotkeys_poll_begin(obs_hotkeys_platform_t *context)
+{
+	context->polling = true;
+	context->keymap_valid = false;
+}
+
+static void obs_nix_x11_hotkeys_poll_end(obs_hotkeys_platform_t *context)
+{
+	context->polling = false;
+	context->keymap_valid = false;
+}
 
 static inline void fill_base_keysyms(struct obs_core_hotkeys *hotkeys)
 {
@@ -256,6 +277,8 @@ static bool obs_nix_x11_hotkeys_platform_init(struct obs_core_hotkeys *hotkeys)
 #endif
 	fill_base_keysyms(hotkeys);
 	fill_keycodes(hotkeys);
+	hotkeys->poll_begin = obs_nix_x11_hotkeys_poll_begin;
+	hotkeys->poll_end = obs_nix_x11_hotkeys_poll_end;
 	return true;
 }
 
@@ -265,6 +288,8 @@ static void obs_nix_x11_hotkeys_platform_free(struct obs_core_hotkeys *hotkeys)
 	if (!context)
 		return;
 
+	hotkeys->poll_begin = NULL;
+	hotkeys->poll_end = NULL;
 	for (size_t i = 0; i < OBS_KEY_LAST_VALUE; i++)
 		da_free(context->keycodes[i].list);
 
@@ -335,6 +360,10 @@ static bool key_pressed(xcb_connection_t *connection, obs_hotkeys_platform_t *co
 	xcb_query_keymap_reply_t *reply;
 	bool pressed = false;
 
+	if (context->polling && context->keymap_valid)
+		return obs_nix_x11_keys_pressed(context->keymap, key, codes, &context->super_l_code,
+						&context->super_r_code);
+
 	reply = xcb_query_keymap_reply(connection, xcb_query_keymap(connection), &error);
 	if (error) {
 		blog(LOG_WARNING, "xcb_query_keymap failed");
@@ -342,6 +371,12 @@ static bool key_pressed(xcb_connection_t *connection, obs_hotkeys_platform_t *co
 	} else {
 		pressed = obs_nix_x11_keys_pressed(reply ? reply->keys : NULL, key, codes, &context->super_l_code,
 						   &context->super_r_code);
+		/* A NULL reply (connection closing, #126) is not kept: the next
+		 * key asks again. */
+		if (context->polling && reply) {
+			memcpy(context->keymap, reply->keys, sizeof(context->keymap));
+			context->keymap_valid = true;
+		}
 	}
 
 	free(reply);

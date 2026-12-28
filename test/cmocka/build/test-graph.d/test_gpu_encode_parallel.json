@@ -9,6 +9,10 @@
         "OBS::libobs",
         "OBS::native-test-cmocka"
       ],
+      "header_libraries": [
+        "OBS::caption",
+        "Uthash::Uthash"
+      ],
       "requires": {
         "all": [
           "OS_LINUX",

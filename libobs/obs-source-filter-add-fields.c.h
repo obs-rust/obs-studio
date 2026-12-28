@@ -58,19 +58,20 @@ obs_source_t *obs_source_filter_add_get_ref(obs_source_t *filter)
 void obs_source_filter_add_set_parent(obs_source_t *filter, obs_source_t *source);
 void obs_source_filter_add_set_parent(obs_source_t *filter, obs_source_t *source)
 {
-	filter->filter_parent = source;
+	obs_filter_link_store(&filter->filter_parent, source);
 }
 
 void obs_source_filter_add_set_target(obs_source_t *filter, obs_source_t *target);
 void obs_source_filter_add_set_target(obs_source_t *filter, obs_source_t *target)
 {
-	filter->filter_target = target;
+	obs_filter_link_store(&filter->filter_target, target);
 }
 
 void obs_source_filter_add_insert_front(obs_source_t *source, obs_source_t *filter);
 void obs_source_filter_add_insert_front(obs_source_t *source, obs_source_t *filter)
 {
 	da_insert(source->filters, 0, &filter);
+	obs_source_filters_publish(source);
 }
 
 void obs_source_filter_add_unlock(obs_source_t *source);
@@ -96,8 +97,8 @@ void obs_source_filter_add_signal(obs_source_t *source, obs_source_t *filter)
 void obs_source_filter_add_log(obs_source_t *source, obs_source_t *filter);
 void obs_source_filter_add_log(obs_source_t *source, obs_source_t *filter)
 {
-	blog(LOG_DEBUG, "- filter '%s' (%s) added to source '%s'", filter->context.name, filter->info.id,
-	     source->context.name);
+	blog(LOG_DEBUG, "- filter '%s' (%s) added to source '%s'", obs_context_data_name(&filter->context),
+	     filter->info.id, obs_context_data_name(&source->context));
 }
 
 bool obs_source_filter_add_has_callback(const obs_source_t *filter);

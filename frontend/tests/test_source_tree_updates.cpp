@@ -23,6 +23,7 @@ int main(int argc, char **argv)
 		return client;
 	}
 	testInstanceActivation();
+	testActivationSocketPlace();
 	for (int count : {50, 200}) {
 		SourceTreeRoutes<int, int, int> routes;
 		int subscriptions = 0;

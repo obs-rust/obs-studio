@@ -2,6 +2,7 @@
 import importlib
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import subprocess
@@ -18,7 +19,7 @@ class DellCompressionTest(unittest.TestCase):
     def test_dell_reachable_pack_has_no_explicit_zstd_level(self):
         text = (ROOT / 'ci/tier2_pack.py').read_text()
         self.assertNotRegex(text, r"zstd\s+-(?:\d|I)|['\"]-\d+['\"]|--zstd-level|--fast=")
-        self.assertIn("'--zstd'", text)
+        self.assertIn("'zstd --long=27'", text)
         self.assertNotIn('OBS_TIER2_PERSISTENT', text)
 
     def test_workflows_and_cache_wrapper_do_not_select_runner_levels(self):
@@ -84,6 +85,38 @@ class DellCompressionTest(unittest.TestCase):
         self.assertNotIn("'--zstd'", prepared)
 
     @unittest.skipUnless(is_linux() and shutil.which('zstd'), 'Linux pack requires GNU tar and zstd')
+    def test_pack_is_small_and_a_plain_reader_unpacks_it(self):
+        """Each merge-queue test job downloads the pack at about 0.5 MB/s (#7733)."""
+        pack = importlib.import_module('tier2_pack')
+        # Two test programs that share their code, further apart than the
+        # 2 MB that zstd looks back by default.
+        shared, between = random.Random(1).randbytes(1 << 20), random.Random(2).randbytes(8 << 20)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / 'tree/libobs/CMakeFiles/libobs.dir'
+            target.mkdir(parents=True)
+            for name in ('cmake_pch.h.gch', 'cmake_pch.hxx.gch'):
+                (target / name).write_bytes(random.Random(name).randbytes(1 << 20))
+            (target / 'cmake_pch.h').write_text('#include <stdio.h>\n')
+            (root / 'tree/programs').write_bytes(shared + between + shared)
+            env = {k: v for k, v in os.environ.items() if k not in ('ZSTD_CLEVEL', 'ZSTD_NBTHREADS')}
+            with patch.dict(os.environ, env, clear=True):
+                pack.pack(root, root / 'out')
+            archive = root / 'out/tier2-tree.tar.zst'
+            (root / 'extract').mkdir()
+            subprocess.run(['tar', '-xf', str(archive), '-C', str(root / 'extract')], check=True)
+            unpacked = root / 'extract/tree'
+            self.assertEqual((unpacked / 'programs').read_bytes(), shared + between + shared)
+            self.assertTrue((unpacked / 'libobs/CMakeFiles/libobs.dir/cmake_pch.h').is_file())
+            with self.subTest('no precompiled headers'):
+                self.assertEqual([p.name for p in unpacked.rglob('*.gch')], [])
+            with self.subTest('shared code is stored once'):
+                (root / 'tree/libobs').rename(root / 'libobs')
+                with patch.dict(os.environ, env, clear=True):
+                    pack.pack(root, root / 'out')
+                self.assertLess(archive.stat().st_size, len(between) + len(shared) * 1.1)
+
+    @unittest.skipUnless(is_linux() and shutil.which('zstd'), 'Linux pack requires GNU tar and zstd')
     def test_actual_pack_inherits_default_and_overridden_cli_levels(self):
         pack = importlib.import_module('tier2_pack')
         with tempfile.TemporaryDirectory() as tmp:
@@ -102,7 +135,7 @@ class DellCompressionTest(unittest.TestCase):
                     with patch.object(pack.subprocess, 'run', wraps=subprocess.run) as run:
                         pack.pack(root, output)
                     argv = run.call_args.args[0]
-                    self.assertEqual(argv[:2], ['tar', '--zstd'])
+                    self.assertEqual(argv[:3], ['tar', '-I', 'zstd --long=27'])
                     self.assertFalse(any(re.fullmatch(r'-\d+|--zstd-level|--fast=.*', arg) for arg in argv))
                     actual = output / 'tier2-tree.tar.zst'
                     expected = output / 'expected.tar.zst'
@@ -111,7 +144,7 @@ class DellCompressionTest(unittest.TestCase):
                     # the caller's ZSTD_CLEVEL, even if roundtrip still succeeds.
                     reference_env = {k: v for k, v in env.items() if k != 'ZSTD_CLEVEL'}
                     reference = [arg if arg != str(actual) else str(expected) for arg in argv]
-                    reference[1:2] = ['-I', f'zstd -{level or "3"}']
+                    reference[2] = f'zstd --long=27 -{level or "3"}'
                     subprocess.run(reference, check=True, env=reference_env)
                     self.assertEqual(actual.read_bytes(), expected.read_bytes())
                     dest = output / 'extract'

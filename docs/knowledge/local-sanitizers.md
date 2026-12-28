@@ -1,8 +1,8 @@
 ---
 type: concept
 title: Running sanitizers locally
-description: Asan or valgrind on a few tests through the harness on a local machine, and what valgrind costs per test.
-sources: ["#3290", "#3238", "#962", "#3485", "#3366", "#3489", "#3701"]
+description: Asan, tsan or valgrind on a few tests through the harness on a local machine, what tsan and tsan-rust each see, and what valgrind costs per test.
+sources: ["#3290", "#3238", "#962", "#3485", "#3366", "#3489", "#3701", "#7940"]
 status: active
 stale_after: 2027-05-01
 ---
@@ -15,7 +15,7 @@ stale_after: 2027-05-01
 
 ```sh
 uv run --no-project rust/tools/sanitize/install_ubuntu_deps.py      # Ubuntu, once
-uv run --no-project rust/tools/sanitize/sanitize.py asan      # or tsan / valgrind
+uv run --no-project rust/tools/sanitize/sanitize.py asan      # or tsan / tsan-rust / valgrind
 uv run --no-project rust/tools/sanitize/triage.py rust/tools/sanitize/out/asan
 ```
 
@@ -79,9 +79,41 @@ asan runs with `LSAN_OPTIONS=suppressions=rust/tools/sanitize/lsan.supp`, for le
 wholly inside a library (today one: FFmpeg 8.0.1's VP9-alpha probe, #3365). A local
 FFmpeg past 8.0 does not have that leak, so the line matches nothing there.
 
-tsan does not instrument Rust, so `-DOBS_RUST_TSAN=ON` (set by the harness) makes
+## Races in Rust code: tsan-rust
+
+There are two ThreadSanitizer passes (#7940):
+
+| | `tsan` | `tsan-rust` |
+|---|---|---|
+| A race between two C accesses | reported | reported |
+| A race with a Rust access through a raw pointer | **missed** | reported |
+| `Mutex`, `Condvar`, atomics in Rust | only where the code calls `obs_util::ffi::tsan` (#3507) | seen |
+| A hand-off through `fence()` | missed | missed |
+
+`tsan` does not instrument Rust, so the harness sets `-DOBS_RUST_TSAN=ON` and
 the Rust primitives call `__tsan_acquire` and `__tsan_release`. A primitive
-without them shows its hand-offs as data races in the C code (#3507).
+without them shows its hand-offs as data races in the C code. `tsan-rust` builds
+Rust and its standard library with TSan and needs no such calls.
+
+TSan does not model `fence()` in either pass. A plain access that only a fence
+orders is reported although it is correct; atomic accesses around a fence are not.
+
+The nightly runs both and gates on neither.
+
+To check a port, build once and run the tests of its unit:
+
+```sh
+SANITIZE_BUILD_ONLY=1 uv run --no-project rust/tools/sanitize/sanitize.py tsan-rust
+TSAN_OPTIONS="exitcode=66 suppressions=$PWD/rust/tools/sanitize/tsan.supp" \
+  ctest --test-dir rust/tools/sanitize/out/build-tsan-rust -R '^test_source_audio_output$' --output-on-failure
+```
+
+Before the tests, the pass checks that it can see a race: every Rust archive and
+the linked libobs must call `__tsan_*`, and `rust_race_check.c` must have its race
+reported without the lock and nothing with it. If you build by hand, check that
+too. soldr's default Forge backend ignores `-Zsanitizer=thread` with only a
+warning, and then every test looks clean. `rust_environment` in `sanitize.py`
+has the variables that the build needs.
 
 ## What valgrind costs
 

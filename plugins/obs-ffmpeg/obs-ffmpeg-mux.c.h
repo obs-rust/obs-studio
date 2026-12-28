@@ -49,7 +49,7 @@ static inline void replay_buffer_clear(struct ffmpeg_muxer *stream)
 	stream->cur_time = 0;
 	stream->max_size = 0;
 	stream->max_time = 0;
-	stream->save_ts = 0;
+	os_atomic_store_int64(&stream->save_ts, 0);
 	stream->keyframes = 0;
 }
 
@@ -182,7 +182,8 @@ static void add_video_encoder_params(struct ffmpeg_muxer *stream, os_process_arg
 	const struct video_output_info *info = video_output_get_info(video);
 
 	uint32_t codec_tag = (uint32_t)obs_data_get_int(settings, "codec_type");
-#if __BYTE_ORDER == __LITTLE_ENDIAN
+/* MSVC does not define __BYTE_ORDER__; its targets are little-endian. */
+#if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 	codec_tag = ((codec_tag >> 24) & 0x000000FF) | ((codec_tag << 8) & 0x00FF0000) |
 		    ((codec_tag >> 8) & 0x0000FF00) | ((codec_tag << 24) & 0xFF000000);
 #endif
@@ -1117,7 +1118,7 @@ static void save_replay_proc(void *data, calldata_t *cd)
 			return;
 		}
 
-		stream->save_ts = (int64_t)(os_gettime_ns() / 1000LL);
+		os_atomic_store_int64(&stream->save_ts, (int64_t)(os_gettime_ns() / 1000LL));
 	}
 }
 
@@ -1141,6 +1142,7 @@ static void *replay_buffer_create(obs_data_t *settings, obs_output_t *output)
 	signal_handler_t *sh = obs_output_get_signal_handler(output);
 	signal_handler_add(sh, "void saved()");
 	signal_handler_add(sh, "void saving(ptr output)");
+	signal_handler_add(sh, "void save_failed(string path)");
 
 	return stream;
 }
@@ -1222,20 +1224,33 @@ static inline void purge(struct ffmpeg_muxer *stream)
 	}
 }
 
+/* Whether another group may go. A packet that is not a keyframe needs the
+ * group it belongs to, the newest one, so that one stays even when the buffer
+ * is over its limit until the next keyframes arrive. A keyframe starts a new
+ * group, so everything before it may go. Without this the loops below never
+ * ended for a packet past the limit on its own (#8028): with the buffer
+ * empty, cur_size and cur_time are 0 and nothing is left to drop. */
+static inline bool replay_buffer_can_purge(struct ffmpeg_muxer *stream, struct encoder_packet *pkt)
+{
+	bool keyframe = pkt->type == OBS_ENCODER_VIDEO && pkt->keyframe;
+	return stream->packets.size && stream->keyframes > (keyframe ? 0 : 1);
+}
+
 static inline void replay_buffer_purge(struct ffmpeg_muxer *stream, struct encoder_packet *pkt)
 {
 	if (stream->max_size) {
 		if (!stream->packets.size || stream->keyframes <= 2)
 			return;
 
-		while ((stream->cur_size + (int64_t)pkt->size) > stream->max_size)
+		while ((stream->cur_size + (int64_t)pkt->size) > stream->max_size &&
+		       replay_buffer_can_purge(stream, pkt))
 			purge(stream);
 	}
 
 	if (!stream->packets.size || stream->keyframes <= 2)
 		return;
 
-	while ((pkt->dts_usec - stream->cur_time) > stream->max_time)
+	while ((pkt->dts_usec - stream->cur_time) > stream->max_time && replay_buffer_can_purge(stream, pkt))
 		purge(stream);
 }
 
@@ -1333,10 +1348,27 @@ void replay_buffer_sort_packets(mux_packets_t *packets)
 	bfree(buf);
 }
 
+static void replay_buffer_release_mux_packets(struct ffmpeg_muxer *stream)
+{
+	for (size_t i = 0; i < stream->mux_packets.num; i++)
+		obs_encoder_packet_release(&stream->mux_packets.array[i]);
+	da_free(stream->mux_packets);
+}
+
+/* The frontend tells the user (#8015). The replay buffer keeps running. */
+static void replay_buffer_signal_save_failed(struct ffmpeg_muxer *stream, const char *path)
+{
+	calldata_t cd = {0};
+	calldata_set_string(&cd, "path", path);
+	signal_handler_signal(obs_output_get_signal_handler(stream->output), "save_failed", &cd);
+	calldata_free(&cd);
+}
+
 static void *replay_buffer_mux_thread(void *data)
 {
 	struct ffmpeg_muxer *stream = data;
 	bool error = false;
+	int exit_code;
 
 	/* Sorting and the filesystem work of generate_filename() run here, not
 	 * on the encoder thread that called replay_buffer_save() (#6574). */
@@ -1367,22 +1399,27 @@ static void *replay_buffer_mux_thread(void *data)
 		obs_encoder_packet_release(pkt);
 	}
 
-	info("Wrote replay buffer to '%s'", stream->path.array);
-
 error:
-	os_process_pipe_destroy(stream->pipe);
+	/* The helper completes the file only now; its exit code tells whether
+	 * that worked (#7979). */
+	exit_code = os_process_pipe_destroy(stream->pipe);
 	stream->pipe = NULL;
-	if (error) {
-		for (size_t i = 0; i < stream->mux_packets.num; i++)
-			obs_encoder_packet_release(&stream->mux_packets.array[i]);
+	if (!error && exit_code != FFM_SUCCESS) {
+		warn("Could not complete file '%s' (ffmpeg-mux ended with %d)", stream->path.array, exit_code);
+		error = true;
 	}
-	da_free(stream->mux_packets);
+	if (!error)
+		info("Wrote replay buffer to '%s'", stream->path.array);
+	/* Packets that were written are released already; that is a no-op here. */
+	replay_buffer_release_mux_packets(stream);
 	os_atomic_set_bool(&stream->muxing, false);
 
 	if (!error) {
 		calldata_t cd = {0};
 		signal_handler_t *sh = obs_output_get_signal_handler(stream->output);
 		signal_handler_signal(sh, "saved", &cd);
+	} else {
+		replay_buffer_signal_save_failed(stream, stream->path.array);
 	}
 
 	return NULL;
@@ -1437,7 +1474,10 @@ static void replay_buffer_save(struct ffmpeg_muxer *stream)
 	stream->mux_thread_joinable = pthread_create(&stream->mux_thread, NULL, replay_buffer_mux_thread, stream) == 0;
 	if (!stream->mux_thread_joinable) {
 		warn("Failed to create muxer thread");
+		replay_buffer_release_mux_packets(stream);
 		os_atomic_set_bool(&stream->muxing, false);
+		/* The thread makes the file name, so there is none. */
+		replay_buffer_signal_save_failed(stream, "");
 	}
 }
 
@@ -1516,16 +1556,20 @@ static void replay_buffer_data(void *data, struct encoder_packet *packet)
 	if (packet->type == OBS_ENCODER_VIDEO && packet->keyframe)
 		stream->keyframes++;
 
-	if (stream->save_ts && packet->sys_dts_usec >= stream->save_ts) {
-		if (os_atomic_load_bool(&stream->muxing))
+	int64_t save_ts = os_atomic_load_int64(&stream->save_ts);
+	if (save_ts && packet->sys_dts_usec >= save_ts) {
+		if (os_atomic_load_bool(&stream->muxing)) {
 			return;
+		}
 
 		if (stream->mux_thread_joinable) {
 			pthread_join(stream->mux_thread, NULL);
 			stream->mux_thread_joinable = false;
 		}
 
-		stream->save_ts = 0;
+		/* Clear only the request this packet matched. A newer request
+		 * stored while the previous mux was joined stays pending. */
+		os_atomic_compare_swap_int64(&stream->save_ts, save_ts, 0);
 		replay_buffer_save(stream);
 	}
 }

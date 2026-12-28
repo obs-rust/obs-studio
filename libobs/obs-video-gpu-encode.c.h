@@ -71,6 +71,15 @@ struct gpu_encode_pool {
 	DARRAY(struct gpu_encode_worker *) workers;
 };
 
+/* The key an encoder hands on, never its own lock key: an encoder that leaves
+ * the lock key in place has discarded its input. The two would both be 0 for
+ * the only encoder of a repeated frame. */
+static uint64_t gpu_encode_next_key(size_t lock_count, size_t num_encoders, uint64_t lock_key)
+{
+	const uint64_t next_key = obs_encoder_gpu_gates_next_key(lock_count, num_encoders, lock_key);
+	return next_key != lock_key ? next_key : lock_key + 1;
+}
+
 static void gpu_encode_run_job(struct gpu_encode_job *job, struct gpu_encode_frame_sync *sync, size_t job_index)
 {
 	obs_encoder_t *encoder = job->encoder;
@@ -100,6 +109,10 @@ static void gpu_encode_run_job(struct gpu_encode_job *job, struct gpu_encode_fra
 	}
 	obs_encoder_profiler_end(encoder, profiler_start);
 	profile_end(gpu_encode_frame_name);
+
+	/* Read before the key is advanced below. A packet received by the same
+	 * call is an older frame's. */
+	const bool discarded = success && next_key == job->lock_key;
 
 	/* On keyed-mutex hosts (shared handle valid), if an encoder returns
 	 * without advancing the keyed mutex while a downstream encoder waits on
@@ -138,8 +151,9 @@ static void gpu_encode_run_job(struct gpu_encode_job *job, struct gpu_encode_fra
 	/* Generate and enqueue the frame timing metrics, namely
 	 * the CTS (composition time), FER (frame encode request), FERC
 	 * (frame encode request complete) and current PTS. PTS is used to
-	 * associate the frame timing data with the encode packet. */
-	if (obs_encoder_gpu_gates_record_timing(job->tf.timestamp)) {
+	 * associate the frame timing data with the encode packet. A discarded
+	 * input never gets a packet, so its entry would never be removed. */
+	if (!discarded && obs_encoder_gpu_gates_record_timing(job->tf.timestamp)) {
 		struct encoder_packet_time *ept = da_push_back_new(encoder->encoder_packet_times);
 		// Get the frame encode request complete timestamp
 		if (success) {
@@ -412,7 +426,7 @@ static void *gpu_encode_thread(void *data)
 				os_atomic_set_bool(&encoder->start_ts_set, true);
 			}
 
-			next_key = obs_encoder_gpu_gates_next_key(++lock_count, encoders.num, next_key);
+			next_key = gpu_encode_next_key(++lock_count, encoders.num, next_key);
 
 			struct obs_encoder_packet_timebase timebase = obs_encoder_packet_ts_timebase(
 				encoder->timebase_num, encoder->timebase_den, encoder->frame_rate_divisor);
@@ -486,8 +500,7 @@ static void *gpu_encode_thread(void *data)
 				uint64_t seq_next_key = tf.lock_key;
 				for (size_t j = 0; j < jobs.num; j++) {
 					struct gpu_encode_job *job = &jobs.array[j];
-					seq_next_key =
-						obs_encoder_gpu_gates_next_key(j + 1, encoders.num, seq_next_key);
+					seq_next_key = gpu_encode_next_key(j + 1, encoders.num, seq_next_key);
 					job->lock_key = seq_lock_key;
 					job->expected_next_key = seq_next_key;
 					job->actual_next_key = seq_next_key;

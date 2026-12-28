@@ -85,6 +85,8 @@ static void amazon_ivs_refresh_callback(void *unused, calldata_t *cd)
 bool obs_module_load(void)
 {
 	init_twitch_data();
+	init_nimotv_data();
+	init_showroom_data();
 	init_dacast_data();
 	init_amazon_ivs_data();
 
@@ -124,6 +126,7 @@ void obs_module_unload(void)
 {
 	update_info_destroy(update_info);
 	unload_twitch_data();
+	unload_nimotv_data();
 	free_showroom_data();
 	unload_dacast_data();
 	unload_amazon_ivs_data();

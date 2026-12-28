@@ -27,6 +27,7 @@
 // a stale cached rlib whose bundled objects predate the change.
 const _: &str = env!("OBS_ORACLE_INPUT_HASH");
 
+pub mod add_ready_encoder_group;
 pub mod array_serializer;
 pub mod audio_callback;
 pub mod audio_controls;
@@ -105,6 +106,9 @@ pub mod frame_rate;
 pub mod gif;
 pub mod gif_blocks;
 pub mod gif_frame;
+pub mod gl_buffers;
+pub mod gl_shaderparser;
+pub mod gl_textures;
 pub mod graphics_immediate;
 pub mod graphics_math;
 pub mod graphics_sprite;
@@ -125,9 +129,12 @@ pub mod image_pq_scrgb;
 pub mod image_rgba64;
 pub mod image_route;
 pub mod image_wic_checks;
+#[cfg(windows)]
+pub mod ipc_pipe_server;
 pub mod key_combination_host_posix;
 pub mod lexer;
 pub mod lzw;
+pub mod media_decode;
 pub mod media_remux;
 pub mod missing_files;
 pub mod module_lists;
@@ -148,6 +155,8 @@ pub mod nix_hotkey_state;
 pub mod nix_inhibit;
 pub mod nix_log_rules;
 pub mod nix_system_info;
+#[cfg(target_os = "linux")]
+pub mod nix_system_log;
 pub mod nix_wayland_key_names;
 pub mod nix_wayland_keys;
 pub mod nix_wayland_seats;
@@ -296,9 +305,11 @@ pub mod video_mix_reuse;
 pub mod video_output_step;
 pub mod video_pacing;
 pub mod video_plan;
+pub mod video_query_idle_frame_state;
 pub mod video_render_passes;
 pub mod video_render_size;
 pub mod video_scaler_plan;
+pub mod video_start_ready_encoder_groups;
 pub mod video_stop_requested;
 pub mod video_unmap_last_surface;
 pub mod view;

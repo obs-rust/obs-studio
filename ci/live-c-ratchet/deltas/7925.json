@@ -1,0 +1,11 @@
+{
+  "reason": "obs_scene_insert_group() updates the items' transforms through an accessor for update_item_transform(), and no longer uses the one for remove_group_transform(), which the C reference still calls",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 5
+      }
+    }
+  }
+}

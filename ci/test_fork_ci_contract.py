@@ -23,7 +23,10 @@ def runner(job: str) -> str:
 class ForkCiContractTest(unittest.TestCase):
     def test_fork_selector_outputs_are_empty_and_the_gate_runs_hosted(self):
         ci = workflow_jobs("ci.yml")
-        self.assertIn(f"    if: vars.FORGE_POOL_LABELS != '' && ({QUEUE} || ({PR} && {SAME_REPO}))\n", ci["select-mq-runner"])
+        self.assertIn(
+            f"    if: vars.FORGE_POOL_LABELS != '' && ({QUEUE} || (vars.FORGE_POOL_ALLOW_PR == 'true' && {PR} && {SAME_REPO}))\n",
+            ci["select-mq-runner"],
+        )
         self.assertIn(f"    if: ${{{{ {QUEUE} &&", ci["reserve-event-data"])
         build = ci["build-project"]
         self.assertIn("    if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch'", build)
@@ -32,13 +35,32 @@ class ForkCiContractTest(unittest.TestCase):
 
         gate = ci["ci-gate"]
         self.assertIn("    name: CI Gate ✅\n    if: always()\n", gate)
-        self.assertEqual(
-            runner(gate),
-            f"${{{{ ({QUEUE} || ({PR} && {SAME_REPO})) && vars.FORGE_QUICK_LABELS != '' "
-            "&& fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}",
-        )
+        self.assertEqual(runner(gate), "ubuntu-latest")
         self.assertIn("contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')", gate)
         self.assertNotIn("vars.FORGE_", gate.split("    steps:", 1)[1])
+
+    def _assert_special_runner(self, key: str, host: str, job: str) -> bool:
+        if key == "reserve-tier2-linux-build":
+            self.assertIn(f"    if: ${{{{ {QUEUE} &&", job)
+            return True
+        trusted_push = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
+        quick_any = "${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}"
+        if key in {"select-macos-darling", "select-macos-kvm"}:
+            self.assertIn(trusted_push, job)
+            self.assertEqual(host, quick_any)
+            self.assertIn("source: route", job)
+            self.assertIn("fallback: macos-26-intel\n", job)
+            self.assertIn("id-token: write", job)
+            return True
+        expected = {
+            "rust-tests-macos-darling": "${{ fromJSON(needs.select-macos-darling.outputs.runs-on) }}",
+            "rust-tier2-macos-kvm": "${{ fromJSON(needs.select-macos-kvm.outputs.runs-on) }}",
+        }.get(key)
+        if expected is not None:
+            self.assertIn(trusted_push, job)
+            self.assertEqual(host, expected)
+            return True
+        return False
 
     def test_required_ci_graph_has_hosted_runner_paths(self):
         workflows = ("ci.yml", "build-project.yaml", "check-format.yaml", "ci-pre.yml")
@@ -70,9 +92,9 @@ class ForkCiContractTest(unittest.TestCase):
                         continue
                     if name == "ci.yml" and key in {"select-mq-runner", "reserve-event-data", "ci-gate"}:
                         continue  # Guards and outputs are checked above.
-                    if key == "reserve-tier2-linux-build":
-                        self.assertIn(f"    if: ${{{{ {QUEUE} &&", job)
-                    elif host == "${{ matrix.os }}":
+                    if self._assert_special_runner(key, host, job):
+                        continue
+                    if host == "${{ matrix.os }}":
                         self.assertEqual(re.findall(r"(?m)^\s+os: (.+)$", job), ["[ubuntu-26.04]"])
                     elif host == "${{ matrix.runner }}":
                         self.assertRegex(job, r"(?m)^    if: [^\n]*&& github.event_name == 'workflow_dispatch' &&")

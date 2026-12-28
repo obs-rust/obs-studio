@@ -220,6 +220,14 @@ fn write_field_adapter_extracts(libobs: &Path, extract_dir: &Path, oracle_dir: &
 /// level because its shipped profile is `release` (opt-level 3).
 const SHIPPED_C_OPT_LEVEL: u32 = 2;
 
+/// Oracle wrappers whose Rust counterparts (`obs-media-io`, via
+/// `[profile.dev.package.obs-media-io] opt-level = 3`) always compile
+/// optimized even in `cargo test`. Compiling these header-math wrappers at
+/// `-O0` leaves `powf(10.0f, x)` as `_powf` while optimized Rust and shipped
+/// `-O2` `libobs` both lower it to Apple libSystem's `___exp10f` on macOS,
+/// which differs from `_powf` by 1 ULP on `x86_64-apple-darwin` (#7630).
+const SHIPPED_OPT_ORACLE_FILES: &[&str] = &["audio_math.c", "audio_controls.c"];
+
 /// [`SHIPPED_C_OPT_LEVEL`] when the Cargo profile is optimized; a debug or
 /// test profile keeps cc's default `-O0`.
 fn shipped_c_opt_level() -> Option<u32> {
@@ -684,6 +692,124 @@ fn main() {
         )
         .expect("write extract");
     }
+    // The parts of libobs-opengl that need no GL headers (#7697), for
+    // oracle/opengl_module.c.
+    let opengl_dir = libobs.with_file_name("libobs-opengl");
+    for (name, src, starts) in [
+        (
+            "opengl-identity.inc",
+            opengl_dir.join("gl-subsystem.c.h"),
+            &[
+                "const char *device_get_name(void)",
+                "int device_get_type(void)",
+                "const char *device_preprocessor_name(void)",
+            ][..],
+        ),
+        (
+            "opengl-init-winsys.inc",
+            opengl_dir.join("gl-nix.c.h"),
+            &["static void init_winsys(void)"][..],
+        ),
+    ] {
+        println!("cargo:rerun-if-changed={}", src.display());
+        let text: String = starts
+            .iter()
+            .map(|start| extract_c(&src, start, "}"))
+            .collect();
+        oracle_incremental::write_if_changed(&extract_dir.join(name), text.as_bytes())
+            .expect("write libobs-opengl extract");
+    }
+    // The whole shader translator (#7710), for oracle/gl_shaderparser.c.
+    let gl_shaderparser = opengl_dir.join("gl-shaderparser.c.h");
+    oracle_incremental::write_if_changed(
+        &extract_dir.join("gl-shaderparser.inc"),
+        extract_after_pch(
+            &gl_shaderparser,
+            "#include \"libobs-opengl/build/opengl.pch.h\"",
+        )
+        .as_bytes(),
+    )
+    .expect("write gl-shaderparser extract");
+    // Buffers, textures and GPU timers (#7710), for oracle/gl_buffers.c and
+    // oracle/gl_textures.c.
+    for (name, file) in [
+        ("opengl-helpers.inc", "gl-helpers.c.h"),
+        ("opengl-vertexbuffer.inc", "gl-vertexbuffer.c.h"),
+        ("opengl-indexbuffer.inc", "gl-indexbuffer.c.h"),
+        ("opengl-texture2d.inc", "gl-texture2d.c.h"),
+        ("opengl-texture3d.inc", "gl-texture3d.c.h"),
+        ("opengl-texturecube.inc", "gl-texturecube.c.h"),
+        ("opengl-stagesurf.inc", "gl-stagesurf.c.h"),
+    ] {
+        let text = extract_after_pch(
+            &opengl_dir.join(file),
+            "#include \"libobs-opengl/build/opengl.pch.h\"",
+        );
+        oracle_incremental::write_if_changed(&extract_dir.join(name), text.as_bytes())
+            .expect("write libobs-opengl extract");
+    }
+    let timers: String = [
+        "gs_timer_t *device_timer_create(",
+        "gs_timer_range_t *device_timer_range_create(",
+        "static void timer_chain_next(",
+        "void gs_timer_destroy(",
+        "void gs_timer_begin(",
+        "void gs_timer_end(",
+        "static int gl_timer_query_available(",
+        "static uint64_t gl_timer_query_result(",
+        "bool gs_timer_get_data(",
+        "void gs_timer_range_destroy(",
+        "void gs_timer_range_begin(",
+        "void gs_timer_range_end(",
+        "bool gs_timer_range_get_data(",
+    ]
+    .iter()
+    .map(|start| extract_c(&opengl_dir.join("gl-subsystem.c.h"), start, "}"))
+    .collect();
+    oracle_incremental::write_if_changed(&extract_dir.join("opengl-timers.inc"), timers.as_bytes())
+        .expect("write GPU timer extract");
+    let textures: String = [
+        "void convert_sampler_info(",
+        "static GLuint create_gl_sampler(",
+        "gs_samplerstate_t *device_samplerstate_create(",
+        "static inline bool samplerstate_owns_obj(",
+        "void gs_samplerstate_destroy(",
+        "void device_forget_texture(",
+        "enum gs_texture_type device_get_texture_type(",
+        "struct fbo_info *get_fbo(",
+        "void device_copy_texture_region(",
+        "void device_copy_texture(",
+    ]
+    .iter()
+    .map(|start| extract_c(&opengl_dir.join("gl-subsystem.c.h"), start, "}"))
+    .collect();
+    oracle_incremental::write_if_changed(
+        &extract_dir.join("opengl-textures.inc"),
+        textures.as_bytes(),
+    )
+    .expect("write texture extract");
+    // The first of the two is the one for macOS.
+    let stage = extract_c(
+        &opengl_dir.join("gl-stagesurf.c.h"),
+        "void device_stage_texture(",
+        "}",
+    );
+    assert!(stage.contains("glReadPixels"));
+    oracle_incremental::write_if_changed(
+        &extract_dir.join("opengl-stage-macos.inc"),
+        stage.as_bytes(),
+    )
+    .expect("write staging extract");
+    println!("cargo:rerun-if-changed={}", opengl_dir.display());
+    // The precompiled header finds its own headers by name.
+    oracle.include(&opengl_dir);
+    // glad.h declares functions with empty parameter lists.
+    let glad = libobs.with_file_name("deps").join("glad");
+    if oracle.get_compiler().is_like_msvc() {
+        oracle.include(glad.join("include"));
+    } else {
+        oracle.flag("-isystem").flag(glad.join("include"));
+    }
     println!("cargo:rerun-if-changed=legacy/obs-video-render-size.inc");
     oracle_incremental::write_if_changed(
         &extract_dir.join("scene-ref-source.inc"),
@@ -939,6 +1065,8 @@ fn main() {
         .with_file_name("test")
         .join("cmocka/video-scale-effects-caller.c");
     let keysyms_source = manifest.join("../obs-hotkey/src/nix_wayland_keys/keysyms.rs");
+    // The decoder oracle includes its headers (oracle/media_decode_env.h).
+    let media_playback = libobs.with_file_name("shared").join("media-playback");
     let roots = [
         manifest.join("oracle"),
         manifest.join("link-support"),
@@ -946,8 +1074,11 @@ fn main() {
         manifest.join("vendor"),
         libobs.clone(),
         libobs.with_file_name("shared").join("happy-eyeballs"),
+        media_playback.clone(),
         libobs.with_file_name("deps").join("w32-pthreads"),
         nvenc_dir.clone(),
+        opengl_dir.clone(),
+        glad.clone(),
         scale_effect_caller.clone(),
         render_test,
         keysyms_source,
@@ -1009,12 +1140,52 @@ fn main() {
         }
         _ => {}
     }
+    let mut shipped_opt_sources = Vec::new();
+    if c_opt_level.is_none() {
+        sources.retain(|src| {
+            let is_shipped_opt = src
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| SHIPPED_OPT_ORACLE_FILES.contains(&name));
+            if is_shipped_opt {
+                shipped_opt_sources.push(src.clone());
+                false
+            } else {
+                true
+            }
+        });
+    }
+    if !shipped_opt_sources.is_empty() {
+        let mut shipped_opt_oracle = oracle.clone();
+        shipped_opt_oracle
+            .opt_level(SHIPPED_C_OPT_LEVEL)
+            .files(&shipped_opt_sources);
+        let shipped_opt_key = format!(
+            "{}:inputs={oracle_hash:016x}:srcs={}",
+            build_config_fingerprint(
+                &shipped_opt_oracle,
+                "obs_c_oracle_shipped_opt",
+                &script_files
+            ),
+            oracle_incremental::hash_sources_list(&shipped_opt_sources)
+        );
+        compile_cached_archive(
+            &shipped_opt_oracle,
+            "obs_c_oracle_shipped_opt",
+            &out_dir,
+            &shipped_opt_key,
+            is_msvc_env,
+            incremental_enabled,
+            true,
+        );
+    }
     let oracle_cfg = build_config_fingerprint(&oracle, "obs_c_oracle", &script_files);
     let include_layout_roots = [
         manifest.join("oracle"),
         manifest.join("vendor"),
         libobs.clone(),
         libobs.with_file_name("shared").join("happy-eyeballs"),
+        media_playback.clone(),
         libobs.with_file_name("deps").join("libcaption"),
         libobs.with_file_name("deps").join("w32-pthreads"),
         extract_dir.clone(),
@@ -1062,6 +1233,28 @@ fn main() {
         );
         println!("cargo:rustc-link-lib=static:+whole-archive=obs_video_info_query_fallback");
     }
+
+    // The GL loader of libobs-opengl, for oracle/gl_buffers.c and for the port
+    // that the tests build into the same program. Generated third-party code.
+    let mut glad_loader = cc::Build::new();
+    glad_loader
+        .include(glad.join("include"))
+        .file(glad.join("src/glad.c"))
+        .warnings(false);
+    let glad_key = format!(
+        "{}:tree={}",
+        build_config_fingerprint(&glad_loader, "obs_c_oracle_glad", &script_files),
+        oracle_incremental::hash_tree_files(std::slice::from_ref(&glad), &["c", "h"])
+    );
+    compile_cached_archive(
+        &glad_loader,
+        "obs_c_oracle_glad",
+        &out_dir,
+        &glad_key,
+        is_msvc_env,
+        incremental_enabled,
+        true,
+    );
 
     // Jansson 2.14.1 for cargo test. libobs links its own copy, so this
     // staticlib stays on the oracle and is not a rustc-link-lib of obs-data.
@@ -1146,6 +1339,7 @@ fn main() {
     // Cargo scans a watched directory recursively, so any libobs source or
     // header an oracle includes reruns this script.
     println!("cargo:rerun-if-changed={}", libobs.display());
+    println!("cargo:rerun-if-changed={}", media_playback.display());
     println!("cargo:rerun-if-changed={}", cuda_load.display());
     println!("cargo:rerun-if-changed={}", nvenc_load.display());
 }

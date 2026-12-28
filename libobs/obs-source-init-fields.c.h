@@ -13,6 +13,7 @@ enum obs_source_init_mutex {
 	OBS_SOURCE_INIT_AUDIO_CB_MUTEX = 5,
 	OBS_SOURCE_INIT_CAPTION_CB_MUTEX = 6,
 	OBS_SOURCE_INIT_MEDIA_ACTIONS_MUTEX = 7,
+	OBS_SOURCE_INIT_SETTINGS_MUTEX = 8,
 };
 
 static pthread_mutex_t *obs_source_init_mutex(obs_source_t *source, int mutex)
@@ -34,6 +35,8 @@ static pthread_mutex_t *obs_source_init_mutex(obs_source_t *source, int mutex)
 		return &source->caption_cb_mutex;
 	case OBS_SOURCE_INIT_MEDIA_ACTIONS_MUTEX:
 		return &source->media_actions_mutex;
+	case OBS_SOURCE_INIT_SETTINGS_MUTEX:
+		return &source->settings_mutex;
 	}
 	return NULL;
 }
@@ -48,12 +51,6 @@ void obs_source_init_set_volume(obs_source_t *source, float volume);
 void obs_source_init_set_volume(obs_source_t *source, float volume)
 {
 	source->volume = volume;
-}
-
-void obs_source_init_set_sync_offset(obs_source_t *source, int64_t offset);
-void obs_source_init_set_sync_offset(obs_source_t *source, int64_t offset)
-{
-	source->sync_offset = offset;
 }
 
 void obs_source_init_set_balance(obs_source_t *source, float balance);

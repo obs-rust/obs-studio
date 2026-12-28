@@ -79,6 +79,41 @@ static bool process_audio_delay(struct wasapi_playback *playback, uint64_t ts, u
 	return false;
 }
 
+/* Whether it is too early for the next try to open the device (#8000). */
+static bool too_early(struct audio_monitor *monitor)
+{
+	return wasapi_monitor_retry_wait(monitor) != 0 && wasapi_playback_now_ns() < wasapi_monitor_retry_at(monitor);
+}
+
+/* One more failure since a packet last played: the next try has to wait. */
+static void wait_longer(struct audio_monitor *monitor)
+{
+	uint64_t wait = wasapi_monitor_retry_wait(monitor);
+
+	if (wait == 0)
+		wait = AUDIO_MONITOR_FIRST_WAIT_NS;
+	else if (wait > AUDIO_MONITOR_LONGEST_WAIT_NS / 2)
+		wait = AUDIO_MONITOR_LONGEST_WAIT_NS;
+	else
+		wait *= 2;
+
+	wasapi_monitor_set_retry(monitor, wait, wasapi_playback_now_ns() + wait);
+}
+
+/* Logs the first loss of the stream, after which the next packet opens it
+ * again. The next losses are not news until a packet has played, and have to
+ * wait. */
+static void stream_lost(struct audio_monitor *monitor, enum wasapi_playback_call call, int32_t hr)
+{
+	if (wasapi_playback_stream_lost(monitor)) {
+		wait_longer(monitor);
+		return;
+	}
+
+	wasapi_playback_set_stream_lost(monitor, true);
+	wasapi_playback_log_stream_lost(monitor, call, hr);
+}
+
 void on_audio_playback(void *param, obs_source_t *source, const struct audio_data *audio_data, bool muted)
 {
 	UNUSED_PARAMETER(muted);
@@ -86,6 +121,7 @@ void on_audio_playback(void *param, obs_source_t *source, const struct audio_dat
 	struct audio_monitor *monitor = param;
 	struct wasapi_playback *playback = NULL;
 	float vol;
+	int32_t hr;
 
 	if (!wasapi_playback_try_lock(monitor)) {
 		return;
@@ -94,8 +130,15 @@ void on_audio_playback(void *param, obs_source_t *source, const struct audio_dat
 		goto unlock;
 	}
 
-	if (!wasapi_playback_has_client(monitor) && !audio_monitor_init_wasapi(monitor)) {
-		goto free_for_reconnect;
+	if (!wasapi_playback_has_client(monitor)) {
+		if (too_early(monitor)) {
+			goto unlock;
+		}
+		if (!audio_monitor_init_wasapi(monitor)) {
+			wasapi_playback_set_stream_lost(monitor, true);
+			wait_longer(monitor);
+			goto free_for_reconnect;
+		}
 	}
 
 	playback = wasapi_playback_create(monitor);
@@ -104,7 +147,9 @@ void on_audio_playback(void *param, obs_source_t *source, const struct audio_dat
 		goto unlock;
 	}
 
-	if (FAILED(wasapi_playback_get_current_padding(playback))) {
+	hr = wasapi_playback_get_current_padding(playback);
+	if (FAILED(hr)) {
+		stream_lost(monitor, WASAPI_PLAYBACK_GET_CURRENT_PADDING, hr);
 		goto free_for_reconnect;
 	}
 
@@ -115,7 +160,9 @@ void on_audio_playback(void *param, obs_source_t *source, const struct audio_dat
 		}
 	}
 
-	if (FAILED(wasapi_playback_get_buffer(playback))) {
+	hr = wasapi_playback_get_buffer(playback);
+	if (FAILED(hr)) {
+		stream_lost(monitor, WASAPI_PLAYBACK_GET_BUFFER, hr);
 		goto free_for_reconnect;
 	}
 
@@ -126,8 +173,15 @@ void on_audio_playback(void *param, obs_source_t *source, const struct audio_dat
 	}
 	wasapi_playback_copy_to_output(playback);
 
-	if (FAILED(wasapi_playback_release_buffer(playback))) {
+	hr = wasapi_playback_release_buffer(playback);
+	if (FAILED(hr)) {
+		stream_lost(monitor, WASAPI_PLAYBACK_RELEASE_BUFFER, hr);
 		goto free_for_reconnect;
+	}
+	if (wasapi_playback_stream_lost(monitor)) {
+		wasapi_playback_set_stream_lost(monitor, false);
+		wasapi_monitor_set_retry(monitor, 0, 0);
+		wasapi_playback_log_plays_again(monitor);
 	}
 
 	goto unlock;

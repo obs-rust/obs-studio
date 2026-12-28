@@ -32,6 +32,64 @@ if(NOT TARGET OBS::bpm)
   add_subdirectory("${CMAKE_SOURCE_DIR}/shared/bpm" bpm)
 endif()
 
+# The packet writers the Rust port owns (outputs-mux.h, #7692). The original C
+# stays the explicit reference and the OBS_LIBOBS_BACKEND=C implementation. Its
+# FLV writer calls librtmp's AMF encoders, which its consumer compiles
+# (librtmp/amf.c).
+add_library(obs-outputs-mux-c-reference STATIC)
+add_library(OBS::outputs-mux-c-reference ALIAS obs-outputs-mux-c-reference)
+target_sources(
+  obs-outputs-mux-c-reference
+  PRIVATE
+    build/obs-outputs.codec-c-reference+.h.c
+    build/obs-outputs.mp4-c-reference+.h.c
+    build/obs-outputs.mux-c-reference+.h.c
+  PUBLIC outputs-mux.h
+)
+target_include_directories(obs-outputs-mux-c-reference PUBLIC "${CMAKE_SOURCE_DIR}")
+# The HEVC half follows the build option here: the cross-built libobs of
+# cmake/cross does not pass ENABLE_HEVC on, as the real one does.
+target_compile_definitions(obs-outputs-mux-c-reference PRIVATE NO_CRYPTO $<$<BOOL:${ENABLE_HEVC}>:ENABLE_HEVC>)
+target_link_libraries(obs-outputs-mux-c-reference PUBLIC OBS::libobs)
+set_target_properties(obs-outputs-mux-c-reference PROPERTIES FOLDER plugins/obs-outputs POSITION_INDEPENDENT_CODE TRUE)
+target_compile_options(
+  obs-outputs-mux-c-reference
+  PRIVATE "$<$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>:-Wconversion;-Wsign-conversion;-Wfloat-conversion>"
+)
+
+# What obs-outputs and the tests that compile its sources link: the packet
+# writers and happy-eyeballs, from the C references or from Rust. Two Rust
+# staticlibs cannot share a link (each has its own copy of std, whose symbols
+# clash), so the hybrid backend takes both from obs-outputs-plugin, and a
+# target that links this must not link OBS::happy-eyeballs too.
+add_library(obs-outputs-helpers INTERFACE)
+add_library(OBS::outputs-helpers ALIAS obs-outputs-helpers)
+if(OBS_LIBOBS_BACKEND STREQUAL HYBRID)
+  corrosion_import_crate(
+    MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"
+    CRATES obs-outputs-plugin
+    CRATE_TYPES staticlib
+    PROFILE release
+  )
+  obs_serialize_cargo_build(obs-outputs-plugin)
+  target_include_directories(
+    obs-outputs-helpers
+    INTERFACE
+      "${CMAKE_SOURCE_DIR}"
+      "${CMAKE_SOURCE_DIR}/shared/happy-eyeballs"
+      "${CMAKE_SOURCE_DIR}/shared/happy-eyeballs/hosts/$<IF:$<PLATFORM_ID:Windows>,windows,posix>"
+  )
+  target_link_libraries(obs-outputs-helpers INTERFACE obs_outputs_plugin-static OBS::libobs)
+  if(OS_WINDOWS)
+    target_link_libraries(obs-outputs-helpers INTERFACE ws2_32)
+  endif()
+  if(OS_LINUX)
+    target_link_options(obs-outputs-helpers INTERFACE "LINKER:--exclude-libs,ALL")
+  endif()
+else()
+  target_link_libraries(obs-outputs-helpers INTERFACE obs-outputs-mux-c-reference OBS::happy-eyeballs-c-reference)
+endif()
+
 add_library(obs-outputs MODULE)
 add_library(OBS::outputs ALIAS obs-outputs)
 
@@ -73,6 +131,7 @@ target_sources(
     net-if-host.h
     net-if.h
     obs-output-ver.h
+    outputs-mux.h
     rtmp-av1.h
     rtmp-helpers.h
     rtmp-stream.h
@@ -119,7 +178,7 @@ set_source_files_properties(
   librtmp/rtmp.c
   PROPERTIES
     COMPILE_OPTIONS
-      "$<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang,GNU>:-Wno-cast-qual;-Wno-shadow;-Wno-pedantic;-Wno-missing-prototypes;-Wno-strict-prototypes;-Wno-conversion;-Wno-sign-conversion>;$<$<COMPILE_LANG_AND_ID:C,MSVC>:/wd4244;/wd4245;/wd4456;/wd4702;/wd4706>"
+      "$<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang,GNU>:-Wno-cast-qual;-Wno-shadow;-Wno-pedantic;-Wno-missing-prototypes;-Wno-strict-prototypes;-Wno-conversion;-Wno-sign-conversion>;$<$<COMPILE_LANG_AND_ID:C,Clang>:-Wno-parentheses;-Wno-sign-compare>;$<$<COMPILE_LANG_AND_ID:C,MSVC>:/wd4244;/wd4245;/wd4456;/wd4702;/wd4706>"
 )
 
 target_compile_options(
@@ -138,7 +197,7 @@ target_link_libraries(
   obs-outputs
   PRIVATE
     OBS::libobs
-    OBS::happy-eyeballs
+    OBS::outputs-helpers
     OBS::opts-parser
     OBS::bpm
     MbedTLS::mbedtls

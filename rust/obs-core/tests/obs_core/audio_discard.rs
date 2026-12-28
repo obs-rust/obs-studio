@@ -23,6 +23,8 @@ use proptest::prelude::*;
 const START: u64 = 1_000_000_000;
 const FRAMES: u64 = AUDIO_OUTPUT_FRAMES as u64;
 const F32: usize = 4;
+/// One sample at 48 kHz, rounded up: the first start that is behind.
+const SAMPLE: u64 = 20_834;
 
 /// The source's input: the deques and the fields the core reads.
 #[derive(Debug, Clone)]
@@ -297,22 +299,22 @@ fn discard_early_returns() {
     }
 
     // Behind, not pending: no stop check.
-    let mut c = Input::new(2, 10, START - 2);
+    let mut c = Input::new(2, 10, START - SAMPLE);
     let step = c.discard(false, 48000, ts);
     assert_eq!(step.path, DiscardPath::Behind);
     assert_eq!(step.stop, StopCheck::None);
     assert_eq!(c.state.last_size, 0);
-    assert_eq!(c.state.audio_ts, START - 2);
+    assert_eq!(c.state.audio_ts, START - SAMPLE);
 
     // Behind, pending, with a full tick buffered: no stop check either.
-    let mut c = Input::new(2, AUDIO_OUTPUT_FRAMES, START - 2);
+    let mut c = Input::new(2, AUDIO_OUTPUT_FRAMES, START - SAMPLE);
     c.state.pending = true;
     let step = c.discard(false, 48000, ts);
     assert_eq!(step.path, DiscardPath::Behind);
     assert_eq!(c.state.last_size, 0);
 
     // Behind, pending, less than a tick: the stop check runs.
-    let mut c = Input::new(2, 10, START - 2);
+    let mut c = Input::new(2, 10, START - SAMPLE);
     c.state.pending = true;
     assert_eq!(c.discard(false, 48000, ts).stop, StopCheck::None);
     assert_eq!(c.discard(false, 48000, ts).stop, StopCheck::Pending);
@@ -341,9 +343,10 @@ fn discard_early_returns() {
 fn discard_pops_the_tick() {
     let ts = tick(48000);
 
-    // On ts.start and on ts.start - 1: the whole tick.
+    // On ts.start and less than one sample before it (#7896; the C takes only
+    // 1 ns): the whole tick.
     for channels in [1, 2, 8] {
-        for off in 0..2 {
+        for off in [0, 1, 2, 10_000, SAMPLE - 1] {
             let mut c = Input::new(channels, 1500, START - off);
             c.state.last_size = 40;
             c.state.pending_stop = true;

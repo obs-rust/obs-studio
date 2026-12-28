@@ -22,6 +22,7 @@
 #include <utility/ConfigMigration.hpp>
 #include <utility/OBSEventFilter.hpp>
 #include <utility/OBSProxyStyle.hpp>
+#include <utility/SpinBoxTextWidth.hpp>
 #include <utility/product-name.h>
 #include <utility/platform.hpp>
 #include <utility/scene-collection-migration.hpp>

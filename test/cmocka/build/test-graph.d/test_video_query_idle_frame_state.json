@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_video_query_idle_frame_state": {
+      "sources": [
+        "test/cmocka/test_video_query_idle_frame_state.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ],
+      "header_libraries": [
+        "SIMDe::SIMDe"
+      ]
+    }
+  },
+  "tests": {
+    "test_video_query_idle_frame_state": {
+      "target": "test_video_query_idle_frame_state",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

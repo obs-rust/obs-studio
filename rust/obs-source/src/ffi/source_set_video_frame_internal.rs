@@ -27,6 +27,8 @@ use crate::ffi::source_frame_copy::obs_source_frame_copy_shape;
 use crate::frame_copy::Shape;
 use crate::set_video_frame_internal::{self, Host};
 
+use obs_util::lock_order::{self, Lock};
+
 unsafe extern "C" {
     fn obs_source_preload_internal_preload_shape(
         source: *const c_void,
@@ -124,7 +126,8 @@ impl Host for Libobs {
     }
     fn lock_async(&self, source: *mut c_void) {
         // SAFETY: a live, non-null source.
-        unsafe { obs_source_preload_internal_lock_async(source) }
+        unsafe { obs_source_preload_internal_lock_async(source) };
+        lock_order::locked(Lock::Async);
     }
     fn set_last_frame_ts(&self, source: *mut c_void, frame: *const c_void) {
         // SAFETY: a live source with its async_mutex held, and a live frame;
@@ -139,7 +142,8 @@ impl Host for Libobs {
     }
     fn unlock_async(&self, source: *mut c_void) {
         // SAFETY: a live source whose async_mutex this call locked.
-        unsafe { obs_source_preload_internal_unlock_async(source) }
+        unsafe { obs_source_preload_internal_unlock_async(source) };
+        lock_order::unlocked(Lock::Async);
     }
     fn leave_graphics(&self) {
         // SAFETY: pairs with the enter this call made.

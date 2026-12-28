@@ -101,17 +101,13 @@ class JobTimeoutTest(unittest.TestCase):
             self.assertEqual(unset.stdout, "")
 
     def test_rust_tests_time_out_per_os(self):
-        """`rust-tests` runs 9-14.3 min; macos-26 25, windows 30 (#2593 A)."""
-        self.assertEqual(timeout_line(job_block(self.text, "rust-tests-macos")), "25")
+        """Consolidated prebuilt macOS job (Rust tests + Tier 2 CTest + Cargo-native) runs ~7-9 min; 30m bound (#6073); windows 30 (#2593 A)."""
+        self.assertEqual(timeout_line(job_block(self.text, "rust-tests-macos")), "30")
         self.assertEqual(timeout_line(job_block(self.text, "rust-tests-windows")), "30")
 
     def test_rust_tier2_windows_times_out_at_40(self):
         """`rust-tier2-windows` runs 15-24.5 min and was cancelled at 25 in merge groups; 2x is 40 (#5608)."""
         self.assertEqual(timeout_line(job_block(self.text, "rust-tier2-windows")), "40")
-
-    def test_rust_tier2_macos_is_run_only_with_a_short_timeout(self):
-        """`rust-tier2-macos` only executes the Linux bundle: measured 2.8 min, 30 is 10x (#5848)."""
-        self.assertEqual(timeout_line(job_block(self.text, "rust-tier2-macos")), "30")
 
     def test_rust_tier2_macos_asan_keeps_the_native_build_timeout_of_45(self):
         """The nightly ASan job still builds libobs natively: the old lane ran 17-24 min, 2x is 45 (#5415)."""

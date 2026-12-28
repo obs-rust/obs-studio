@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_audio_buffering_sub_sample_start": {
+      "sources": [
+        "test/cmocka/test_audio_buffering_sub_sample_start.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "OBS::native-test-cmocka",
+        "m"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_OPENGL"
+        ]
+      },
+      "artifact_definitions": {
+        "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl"
+      },
+      "watch_inputs": [
+        "libobs/data"
+      ]
+    }
+  },
+  "tests": {
+    "test_audio_buffering_sub_sample_start": {
+      "target": "test_audio_buffering_sub_sample_start",
+      "command": [
+        "${target}"
+      ],
+      "suite": "graphics",
+      "working_directory": "${runtime}",
+      "timeout_seconds": 120
+    }
+  }
+}

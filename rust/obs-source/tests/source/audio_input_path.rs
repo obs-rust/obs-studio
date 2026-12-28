@@ -197,14 +197,6 @@ impl Source for Fake {
         self.rec("channels");
         self.channels.get()
     }
-    fn lock_audio_buf(&self) {
-        assert!(!self.audio_buf.replace(true), "audio_buf_mutex twice");
-        self.rec("lock buf");
-    }
-    fn unlock_audio_buf(&self) {
-        assert!(self.audio_buf.replace(false), "audio_buf_mutex not locked");
-        self.rec("unlock buf");
-    }
     fn lock_filter(&self) {
         assert!(!self.filter.replace(true), "filter_mutex twice");
         self.rec("lock filter");
@@ -265,14 +257,18 @@ impl Source for Fake {
         self.failed.set(value);
     }
     fn resample_offset(&self) -> u64 {
-        assert!(self.audio_buf.get(), "resample_offset without the mutex");
+        assert!(!self.audio_buf.get(), "audio_buf_mutex locked twice");
+        self.rec("lock buf");
         self.rec("read offset");
+        self.rec("unlock buf");
         self.resample_offset.get()
     }
     fn set_resample_offset(&self, value: u64) {
-        assert!(self.audio_buf.get(), "resample_offset without the mutex");
+        assert!(!self.audio_buf.get(), "audio_buf_mutex locked twice");
+        self.rec("lock buf");
         self.rec(format!("offset={value}"));
         self.resample_offset.set(value);
+        self.rec("unlock buf");
     }
     fn audio_storage_size(&self) -> usize {
         self.storage.get()
@@ -440,6 +436,22 @@ fn the_storage_only_grows() {
     );
     assert_eq!(fake.storage.get(), 4096);
     assert_eq!(fake.copied.borrow().last(), Some(&(1, Some(101), 2048)));
+}
+
+/// A first packet with no frames needs no storage, and `memcpy()` must not get
+/// the storage's NULL planes even for 0 bytes (UBSan, #8177).
+#[test]
+fn a_packet_without_frames_copies_nothing() {
+    let fake = Fake::default();
+    let mut empty = packet();
+    empty.frames = 0;
+    fake.input.set(empty);
+    let log = fake.run();
+    assert!(!log.iter().any(|line| line.starts_with("alloc")), "{log:?}");
+    assert!(!log.iter().any(|line| line.starts_with("copy")), "{log:?}");
+    assert!(fake.copied.borrow().is_empty());
+    assert_eq!(fake.storage.get(), 0);
+    assert!(log.iter().any(|line| line == "output"), "{log:?}");
 }
 
 #[test]

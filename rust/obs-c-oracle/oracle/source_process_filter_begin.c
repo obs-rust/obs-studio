@@ -148,6 +148,13 @@ obs_source_t *spfb_get_target(const obs_source_t *filter)
 	return spfb_node(spfb_current->c->target);
 }
 
+/* The reference the lookup takes is dropped after the draw (#7736). */
+void spfb_release(obs_source_t *source);
+void spfb_release(obs_source_t *source)
+{
+	spfb_event('R', spfb_node_index(source), 0, 0, 0);
+}
+
 obs_source_t *spfb_get_parent(const obs_source_t *filter);
 obs_source_t *spfb_get_parent(const obs_source_t *filter)
 {
@@ -268,6 +275,8 @@ void spfb_video_render(obs_source_t *source)
 /* the original and the production adapters, over the stand-ins */
 
 #define obs_filter_get_target spfb_get_target
+#define obs_filter_get_target_ref spfb_get_target
+#define obs_source_release spfb_release
 #define obs_filter_get_parent spfb_get_parent
 #define obs_source_base_width spfb_base_width
 #define obs_source_base_height spfb_base_height
@@ -313,6 +322,8 @@ bool oracle_obs_source_process_filter_begin_with_color_space(obs_source_t *filte
 #undef obs_source_base_height
 #undef obs_source_base_width
 #undef obs_filter_get_parent
+#undef obs_source_release
+#undef obs_filter_get_target_ref
 #undef obs_filter_get_target
 
 /* ------------------------------------------------------------------------- */

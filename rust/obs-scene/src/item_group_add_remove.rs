@@ -7,6 +7,12 @@
 //! items' and scenes' fields, the scenes' locks, the recursion check and its
 //! warning, the group transforms, the detach and attach, the active-child
 //! move, the group resize and the signal behind [`GroupMove`].
+//!
+//! Intentional difference (#7738): the C reads the parents of the item and of
+//! the group before the locks only, and moved an item that another thread had
+//! removed by then. Here they are read again under the locks, and the call
+//! does nothing when the item or the group has left. A group in no scene is
+//! left alone; the C locked a NULL scene.
 
 use crate::item_order::{add_item_allowed, remove_item_allowed};
 
@@ -21,6 +27,10 @@ pub trait GroupMove {
 
     /// `item->is_group`.
     fn is_group(&self, item: Self::Item) -> bool;
+    /// `scene != NULL`, for a parent that [`parent`](Self::parent) returned.
+    /// Another thread can detach the item between two reads of its parent
+    /// (#7738), so the parent is read once and that value is checked.
+    fn exists(&self, scene: Self::Scene) -> bool;
     /// `item->parent`.
     fn parent(&self, item: Self::Item) -> Self::Scene;
     /// `group->source->context.data`: the group's own scene.
@@ -71,6 +81,9 @@ pub fn add_item<T: GroupMove>(t: &T, group: Option<T::Item>, item: Option<T::Ite
     };
 
     let scene = t.parent(group);
+    if !t.exists(scene) {
+        return;
+    }
     let group_scene = t.group_scene(group);
 
     if !add_item_allowed(&t.parent(item), &scene, &group_scene) {
@@ -84,6 +97,12 @@ pub fn add_item<T: GroupMove>(t: &T, group: Option<T::Item>, item: Option<T::Ite
 
     t.lock(scene);
     t.lock(group_scene);
+
+    if t.parent(group) != scene || t.parent(item) != scene {
+        t.unlock(group_scene);
+        t.unlock(scene);
+        return;
+    }
 
     t.remove_group_transform(group, item);
 
@@ -119,13 +138,22 @@ pub fn remove_item<T: GroupMove>(t: &T, group: Option<T::Item>, item: Option<T::
 
     let group_scene = t.parent(item);
     let scene = t.parent(group);
+    if !t.exists(scene) {
+        return;
+    }
 
-    if !remove_item_allowed(t.parent(item) == t.group_scene(group)) {
+    if !remove_item_allowed(group_scene == t.group_scene(group)) {
         return;
     }
 
     t.lock(scene);
     t.lock(group_scene);
+
+    if t.parent(group) != scene || t.parent(item) != group_scene {
+        t.unlock(group_scene);
+        t.unlock(scene);
+        return;
+    }
 
     t.remove_group_transform(group, item);
 

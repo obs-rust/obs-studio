@@ -8,6 +8,15 @@
 //! the walk), the releases and the unlock. C keeps the lock, the item links,
 //! the `removed` flag and the references behind [`Walk`], so no layout is
 //! mirrored.
+//!
+//! The original walks the scene's list before every visit to learn whether
+//! the item is still in it. Here the scene's list generation answers that
+//! while no item has left the scene, and only then is the list walked
+//! (#7448). `item->parent` cannot answer it: once an item is in another
+//! scene, that scene's lock protects its fields, not this one's.
+
+/// Snapshots of up to this many items stay on the stack.
+const INLINE_ITEMS: usize = 64;
 
 /// The steps of `obs_scene_enum_items()` for one non-NULL scene and callback.
 pub trait Walk {
@@ -27,6 +36,9 @@ pub trait Walk {
     fn release(&mut self, item: Self::Item);
     /// `item->removed`, for an item in the scene's list.
     fn removed(&mut self, item: Self::Item) -> bool;
+    /// The scene's list generation, which changes whenever an item leaves
+    /// the scene's list.
+    fn generation(&mut self) -> i64;
     /// `callback(scene, item, param)`; false stops the walk.
     fn visit(&mut self, item: Self::Item) -> bool;
 }
@@ -45,6 +57,38 @@ pub fn scene_has_item<T: Walk>(walk: &mut T, item: T::Item) -> bool {
     false
 }
 
+/// The items a walk holds, in list order: the first [`INLINE_ITEMS`] on the
+/// stack, the rest on the heap.
+struct Snapshot<I> {
+    inline: [Option<I>; INLINE_ITEMS],
+    len: usize,
+    spill: Vec<I>,
+}
+
+impl<I: Copy> Snapshot<I> {
+    fn new() -> Self {
+        Self {
+            inline: [None; INLINE_ITEMS],
+            len: 0,
+            spill: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, item: I) {
+        if let Some(slot) = self.inline.get_mut(self.len) {
+            *slot = Some(item);
+            self.len += 1;
+        } else {
+            self.spill.push(item);
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = I> + '_ {
+        let inline = self.inline.iter().take(self.len).copied().flatten();
+        inline.chain(self.spill.iter().copied())
+    }
+}
+
 /// `obs_scene_enum_items(scene, callback, param)`; `None` is a NULL scene or
 /// callback, which calls nothing.
 pub fn enum_items<T: Walk>(walk: Option<&mut T>) {
@@ -59,7 +103,7 @@ pub fn enum_items<T: Walk>(walk: Option<&mut T>) {
     // to every item and skip the ones no longer in this scene, deciding
     // membership by the scene's own list before reading anything else of the
     // item.
-    let mut items = Vec::new();
+    let mut items = Snapshot::new();
     let mut item = walk.first();
     while let Some(listed) = item {
         walk.addref(listed);
@@ -67,16 +111,21 @@ pub fn enum_items<T: Walk>(walk: Option<&mut T>) {
         item = walk.next(listed);
     }
 
-    for &item in &items {
-        if !scene_has_item(walk, item) || walk.removed(item) {
+    // Only a callback can change the list while the lock is held, so the
+    // generation is read again after each one.
+    let taken = walk.generation();
+    let mut unchanged = true;
+    for item in items.iter() {
+        if !(unchanged || scene_has_item(walk, item)) || walk.removed(item) {
             continue;
         }
         if !walk.visit(item) {
             break;
         }
+        unchanged = unchanged && walk.generation() == taken;
     }
 
-    for &item in &items {
+    for item in items.iter() {
         walk.release(item);
     }
     drop(items);

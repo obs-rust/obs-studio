@@ -1144,7 +1144,7 @@ QMenu *OBSBasic::CreateVisibilityTransitionMenu(bool visible)
 				visible ? &OBSBasic::ShowTransitionProperties : &OBSBasic::HideTransitionProperties);
 	}
 
-	auto copyTransition = [this](QAction *, bool visible) {
+	auto copyTransition = [](QAction *, bool visible) {
 		OBSBasic *main = OBSBasic::Get();
 		OBSSceneItem item = main->GetCurrentSceneItem();
 		obs_source_t *tr = obs_sceneitem_get_transition(item, visible);

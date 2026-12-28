@@ -142,7 +142,7 @@ wchar_t *ft2_read_text_file_end(const char *filename, uint32_t log_lines)
 			cur_pos--;
 		else
 			cur_pos -= 2;
-		fseek(tmp_file, cur_pos, SEEK_SET);
+		fseek(tmp_file, (long)cur_pos, SEEK_SET);
 
 		if (!utf16) {
 			bytes_read = fread(&bvalue, 1, 1, tmp_file);
@@ -158,7 +158,7 @@ wchar_t *ft2_read_text_file_end(const char *filename, uint32_t log_lines)
 	if (cur_pos != start)
 		cur_pos += (utf16) ? 2 : 1;
 
-	fseek(tmp_file, cur_pos, SEEK_SET);
+	fseek(tmp_file, (long)cur_pos, SEEK_SET);
 
 	if (utf16) {
 		text = read_utf16(tmp_file, filesize - cur_pos);

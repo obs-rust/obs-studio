@@ -36,15 +36,23 @@ bool obs_init_textures(struct obs_core_video_mix *video);
 bool restore_canvases(void)
 {
 	bool success = true;
+	/* Released after the unlock: the last one destroys the canvas. */
+	DARRAY(obs_canvas_t *) canvases;
+	da_init(canvases);
 
 	pthread_mutex_lock(&obs->data.canvases_mutex);
 	struct obs_context_data *ctx, *tmp;
-	HASH_ITER (hh, (struct obs_context_data *)obs->data.canvases, ctx, tmp) {
+	HASH_ITER (hh_uuid, (struct obs_context_data *)obs->data.canvases, ctx, tmp) {
 		obs_canvas_t *canvas = (obs_canvas_t *)ctx;
-		if (canvas->flags & MAIN)
+		if (obs_canvas_get_flags(canvas) & MAIN)
 			continue;
 		if (!obs_canvas_has_valid_video_info(canvas))
 			continue;
+		/* A canvas that is being destroyed must not get a new mix: it
+		 * may have dropped its mix for good already (#7847). */
+		if (!obs_canvas_get_ref(canvas))
+			continue;
+		da_push_back(canvases, &canvas);
 
 		if (!obs_canvas_reset_video_internal(canvas, &canvas->ovi)) {
 			blog(LOG_ERROR, "Failed restoring video mix for canvas '%s'", canvas->context.name);
@@ -52,6 +60,10 @@ bool restore_canvases(void)
 		}
 	}
 	pthread_mutex_unlock(&obs->data.canvases_mutex);
+
+	for (size_t i = 0; i < canvases.num; i++)
+		obs_canvas_release(canvases.array[i]);
+	da_free(canvases);
 
 	return success;
 }
@@ -85,7 +97,7 @@ static void obs_free_render_textures(struct obs_core_video_mix *video)
 		}
 	}
 
-	gs_texrender_destroy(video->backdrop_texture);
+	gs_texture_destroy(video->backdrop_texture);
 	video->backdrop_texture = NULL;
 	gs_texture_destroy(video->render_texture);
 
@@ -142,16 +154,57 @@ void obs_main_view_free(struct obs_view *view)
 			blog(LOG_INFO, "\t%d " #type "(s) were remaining", unfreed); \
 	} while (false)
 
-#define FREE_OBS_LINKED_LIST(type)                                                   \
+/* Destroy the objects that are left: first() is the next one, and a destroy
+ * takes its object out of the list or registry that first() reads. */
+#define FREE_OBS_REMAINING(type, first)                                              \
 	do {                                                                         \
+		obs_##type##_t *left;                                                \
 		int unfreed = 0;                                                     \
-		while (data->first_##type) {                                         \
-			obs_##type##_destroy(data->first_##type);                    \
-			unfreed++;                                                   \
+		for (; (left = (obs_##type##_t *)(first)) != NULL; unfreed++)        \
+			obs_##type##_destroy(left);                                  \
+		if (unfreed)                                                         \
+			blog(LOG_INFO, "\t%d " #type "(s) were remaining", unfreed); \
+	} while (false)
+
+/* As FREE_OBS_REMAINING, for an object with a control block. The destroy
+ * frees the object but not its block: obs_##type##_release() gives back the
+ * object's own reference on the block after the destroy, and the host never
+ * released it. Hold the block over the destroy and give back both, as
+ * obs_free_data() does for the sources the host left alive (#3364), so that
+ * the block is freed unless the host still holds a weak reference.
+ *
+ * No destroy gives back the object's own reference: only a release does,
+ * after the destroy. A service whose destroy defers (output still active)
+ * left the table in that destroy, so the loop never meets it again. The own
+ * reference is given back only while the block is not expired, as for the
+ * sources below, in case a destroy drops the object's last strong
+ * reference from inside it. */
+#define FREE_OBS_REMAINING_CONTROLLED(type, first)                                   \
+	do {                                                                         \
+		obs_##type##_t *left;                                                \
+		int unfreed = 0;                                                     \
+		for (; (left = (obs_##type##_t *)(first)) != NULL; unfreed++) {      \
+			obs_weak_##type##_t *control = obs_##type##_get_weak_##type(left); \
+			obs_##type##_destroy(left);                                  \
+			if (!obs_weak_object_expired((obs_weak_object_t *)control)) \
+				obs_weak_##type##_release(control);                  \
+			obs_weak_##type##_release(control);                          \
 		}                                                                    \
 		if (unfreed)                                                         \
 			blog(LOG_INFO, "\t%d " #type "(s) were remaining", unfreed); \
 	} while (false)
+
+static void obs_free_sources(bool public_only)
+{
+	struct obs_context_data *left;
+	uint64_t place = 0;
+	int unfreed = 0;
+
+	for (; (left = obs_source_registry_walk(public_only, &place)) != NULL; unfreed++)
+		obs_source_destroy((obs_source_t *)left);
+	if (unfreed)
+		blog(LOG_INFO, "\t%d source(s) were remaining", unfreed);
+}
 
 static void obs_free_data(void)
 {
@@ -164,10 +217,10 @@ static void obs_free_data(void)
 	/* Free main canvas */
 	obs_canvas_release(data->main_canvas);
 
-	FREE_OBS_LINKED_LIST(output);
-	FREE_OBS_LINKED_LIST(encoder);
-	FREE_OBS_LINKED_LIST(display);
-	FREE_OBS_LINKED_LIST(service);
+	FREE_OBS_REMAINING_CONTROLLED(output, obs_context_registry_first(OBS_OBJ_TYPE_OUTPUT));
+	FREE_OBS_REMAINING_CONTROLLED(encoder, obs_context_registry_first(OBS_OBJ_TYPE_ENCODER));
+	FREE_OBS_REMAINING(display, data->first_display);
+	FREE_OBS_REMAINING_CONTROLLED(service, obs_context_registry_first(OBS_OBJ_TYPE_SERVICE));
 
 	/* Releasing the main canvas queued the destroy of the scenes it held,
 	 * and their teardown releases the sources in their items. Let it run
@@ -183,15 +236,15 @@ static void obs_free_data(void)
 	 * drop a source's last strong reference and free the block. */
 	DARRAY(obs_weak_source_t *) controls;
 	da_init(controls);
-	struct obs_context_data *alive, *next_alive;
-	HASH_ITER (hh_uuid, *(struct obs_context_data **)&data->sources, alive, next_alive) {
-		obs_weak_source_t *control = (obs_weak_source_t *)alive->control;
-		obs_weak_source_addref(control);
+	struct obs_context_data *alive;
+	uint64_t place = 0;
+	while ((alive = obs_source_registry_walk(false, &place)) != NULL) {
+		obs_weak_source_t *control = obs_source_get_weak_source((obs_source_t *)alive);
 		da_push_back(controls, &control);
 	}
 
-	FREE_OBS_HASH_TABLE(hh, &data->public_sources, source);
-	FREE_OBS_HASH_TABLE(hh_uuid, &data->sources, source);
+	obs_free_sources(true);
+	obs_free_sources(false);
 	FREE_OBS_HASH_TABLE(hh, &data->named_canvases, canvas);
 	FREE_OBS_HASH_TABLE(hh_uuid, &data->canvases, canvas);
 
@@ -205,7 +258,7 @@ static void obs_free_data(void)
 	 * the host releases it (#3364). */
 	for (size_t i = 0; i < controls.num; i++) {
 		obs_weak_source_t *control = controls.array[i];
-		if (!obs_weak_ref_expired(&control->ref))
+		if (!obs_weak_source_expired(control))
 			obs_weak_source_release(control);
 		obs_weak_source_release(control);
 	}
@@ -462,6 +515,72 @@ bool obs_startup(const char *locale, const char *module_config_path, profiler_na
 	return success;
 }
 
+/* Defined by obs-output-destroy-fields.c.h in core-output: the waits
+ * obs_output_destroy() runs after its stop. */
+void obs_output_destroy_entry_wait_stop_done(obs_output_t *output);
+void obs_output_destroy_entry_wait_stopping(obs_output_t *output);
+void obs_output_destroy_entry_join_end_data_capture(obs_output_t *output);
+/* Until no destroy waits for a caller to leave its output (#7919). */
+void obs_output_wait_left_to_users(void);
+/* True, with an error logged, when the calling thread is inside an output:
+ * its start, stop or a handler of its signals, or its end or reconnect thread
+ * (#7878). */
+bool obs_output_refuse_shutdown_inside(void);
+
+/* An output still alive here was kept past its owner's release (a script
+ * that never released obs_frontend_get_replay_buffer_output(), #7577).
+ * obs_free_data() would force-stop it in its destroy, after stop_video() and
+ * stop_audio(): a stop that ends on the next packet (the replay buffer's)
+ * then waits forever, and a stop that ends disconnects its encoders from the
+ * freed core audio. Stop it here instead, while the core still runs, and wait
+ * as its destroy would: for every stop of it to end (an in-flight one
+ * included), for the stopping event, and for the end-capture thread, which a
+ * delayed output's stop signals the stopping event before it ends.
+ * obs_output_shutdown_stop() decides under the output's stop ownership
+ * whether anything is left to stop. A failed startup can shut down before
+ * obs_init_data() made the output list. */
+static void obs_shutdown_stop_outputs(void)
+{
+	struct obs_core_data *data = &obs->data;
+	DARRAY(obs_output_t *) outputs;
+
+	if (!data->valid)
+		return;
+
+	da_init(outputs);
+
+	pthread_mutex_lock(&data->outputs_mutex);
+	for (struct obs_context_data *output = obs_context_registry_first(OBS_OBJ_TYPE_OUTPUT); output;
+	     output = obs_context_registry_next(output)) {
+		obs_output_t *ref = obs_output_get_ref((obs_output_t *)output);
+		if (ref)
+			da_push_back(outputs, &ref);
+	}
+	pthread_mutex_unlock(&data->outputs_mutex);
+
+	for (size_t i = 0; i < outputs.num; i++) {
+		obs_output_t *output = outputs.array[i];
+		if (output->valid)
+			obs_output_shutdown_stop(output);
+	}
+
+	for (size_t i = 0; i < outputs.num; i++) {
+		obs_output_t *output = outputs.array[i];
+		obs_output_destroy_entry_wait_stop_done(output);
+		obs_output_destroy_entry_wait_stopping(output);
+		obs_output_destroy_entry_join_end_data_capture(output);
+		obs_output_release(output);
+	}
+
+	/* An output whose last reference a handler released is destroyed on
+	 * that queue (#7705, #7919), and needs video and audio too. */
+	do
+		obs_output_wait_left_to_users();
+	while (os_task_queue_wait(obs->destruction_task_thread));
+
+	da_free(outputs);
+}
+
 void obs_shutdown(void)
 {
 	struct obs_module *module;
@@ -472,6 +591,18 @@ void obs_shutdown(void)
 	if (!obs)
 		return;
 
+	/* From inside an output, for example its plugin's stop or a "stop"
+	 * handler, the shutdown would wait for the stop it runs in, forever, and
+	 * free the core under it after that. Refuse it before anything is torn
+	 * down (#7878). */
+	if (obs_output_refuse_shutdown_inside())
+		return;
+
+	/* A failed reset leaves no graphics thread. The destruction thread may
+	 * wait for a graphics task, and is waited for next (#7953). */
+	if (!obs->video.thread_initialized)
+		obs_run_remaining_graphics_tasks();
+
 	/* Destroying a scene queues the destruction of its items' sources
 	 * behind the wait marker, so a single wait returns while nested scenes,
 	 * groups and sources are still being destroyed. Wait until a pass
@@ -479,7 +610,11 @@ void obs_shutdown(void)
 	while (obs_wait_for_destroy_queue())
 		;
 
+	obs_shutdown_stop_outputs();
+
 	stop_video();
+	/* While the modules that queued them are still loaded. */
+	obs_run_remaining_graphics_tasks();
 	stop_audio();
 	stop_hotkeys();
 
@@ -535,6 +670,7 @@ void obs_shutdown(void)
 
 	obs_free_audio();
 	obs_free_video();
+	deque_free(&obs->video.tasks);
 	obs_video_stats_destroy(&obs->video.stats);
 	os_task_queue_destroy(obs->destruction_task_thread);
 	obs_free_hotkeys();
@@ -614,7 +750,8 @@ void set_audio_thread(void *unused)
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef FREE_OBS_HASH_TABLE
-#undef FREE_OBS_LINKED_LIST
+#undef FREE_OBS_REMAINING
+#undef FREE_OBS_REMAINING_CONTROLLED
 #undef OBS_SIZE_MIN
 #undef OBS_SIZE_MAX
 #undef SEC_TO_MSEC

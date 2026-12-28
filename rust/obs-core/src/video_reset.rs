@@ -151,6 +151,13 @@ fn reset_video_locked<H: Host>(host: &mut H, info: impl FnOnce() -> Info) -> i32
     if let Some(code) = refusal(VideoStep::Starting, starting) {
         return code;
     }
+    // Neither check above is a snapshot: an output already connecting can
+    // finish between them. The reset lock holds off new starts; ask again
+    // before anything is torn down.
+    let active = host.video_active();
+    if let Some(code) = refusal(VideoStep::Active, active) {
+        return code;
+    }
 
     // The caller's struct is read here, as the original's output-size gate
     // did, and by then no gate can turn the reset around.

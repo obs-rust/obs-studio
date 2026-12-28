@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_obs_data_refcounts": {
+      "sources": [
+        "test/cmocka/test_obs_data_refcounts.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_obs_data_refcounts": {
+      "target": "test_obs_data_refcounts",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

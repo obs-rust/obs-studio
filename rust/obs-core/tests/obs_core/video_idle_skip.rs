@@ -4,7 +4,8 @@
 //!
 //! Compared: NULL is false; an idle display-managed state skips; every guard
 //! forces rendering; an encoder-only mix skips without a display lifecycle
-//! unless a guard holds; a headless caller always renders; and the full
+//! unless a guard holds; a headless caller always renders; a canvas mix
+//! (#7455) under an enabled display skips until a draw asks for it; and the full
 //! boolean product over both booleans and `0`/`1`/`usize::MAX` counts matches
 //! the C rule. No intentional differences.
 
@@ -23,6 +24,8 @@ fn idle_input() -> IdleSkipInput {
         rendered_callbacks: 0,
         pending_frames: 0,
         encoder_only_mix: false,
+        canvas_mix: false,
+        texture_requested: false,
     }
 }
 
@@ -43,7 +46,10 @@ fn expected(input: &IdleSkipInput) -> bool {
     if !input.display_managed {
         return false;
     }
-    input.enabled_displays == 0
+    if input.enabled_displays == 0 {
+        return true;
+    }
+    input.canvas_mix && !input.texture_requested
 }
 
 #[test]
@@ -107,6 +113,52 @@ fn headless_and_encoder_only() {
     }
 }
 
+/// #7455: a companion canvas whose dock is hidden. The main preview stays
+/// enabled, nothing draws the canvas's texture and no output is attached,
+/// so its mix skips; a draw, an output or a main callback brings it back.
+#[test]
+fn canvas_mix_renders_only_while_something_draws_it() {
+    let hidden_dock = IdleSkipInput {
+        enabled_displays: 1,
+        canvas_mix: true,
+        texture_requested: false,
+        ..idle_input()
+    };
+    assert!(can_skip_idle_render(&hidden_dock), "hidden companion dock");
+
+    let mut main = hidden_dock;
+    main.canvas_mix = false;
+    assert!(
+        !can_skip_idle_render(&main),
+        "main mix under an enabled display"
+    );
+
+    let mut headless = hidden_dock;
+    headless.display_managed = false;
+    assert!(!can_skip_idle_render(&headless), "headless canvas mix");
+
+    type Change = fn(&mut IdleSkipInput);
+    let guards: [(&str, Change); 6] = [
+        ("texture_requested", |i| i.texture_requested = true),
+        ("raw_active", |i| i.raw_active = true),
+        ("gpu_active", |i| i.gpu_active = true),
+        ("draw_callbacks", |i| i.draw_callbacks = 1),
+        ("rendered_callbacks", |i| i.rendered_callbacks = 1),
+        ("pending_frames", |i| i.pending_frames = 1),
+    ];
+    for (name, change) in guards {
+        let mut input = hidden_dock;
+        change(&mut input);
+        assert!(!can_skip_idle_render(&input), "hidden dock with {name}");
+    }
+
+    // No display enabled at all: every mix skips, asked for or not.
+    let mut minimized = hidden_dock;
+    minimized.enabled_displays = 0;
+    minimized.texture_requested = true;
+    assert!(can_skip_idle_render(&minimized), "all displays disabled");
+}
+
 #[test]
 fn full_boolean_and_counter_product_matches_the_rule() {
     const COUNTS: [usize; 3] = [0, 1, usize::MAX];
@@ -118,21 +170,25 @@ fn full_boolean_and_counter_product_matches_the_rule() {
                         for draw_callbacks in COUNTS {
                             for rendered_callbacks in COUNTS {
                                 for pending_frames in COUNTS {
-                                    let input = IdleSkipInput {
-                                        raw_active,
-                                        gpu_active,
-                                        display_managed,
-                                        enabled_displays,
-                                        draw_callbacks,
-                                        rendered_callbacks,
-                                        pending_frames,
-                                        encoder_only_mix,
-                                    };
-                                    assert_eq!(
-                                        can_skip_idle_render(&input),
-                                        expected(&input),
-                                        "{input:?}"
-                                    );
+                                    for canvas in 0..4_u8 {
+                                        let input = IdleSkipInput {
+                                            raw_active,
+                                            gpu_active,
+                                            display_managed,
+                                            enabled_displays,
+                                            draw_callbacks,
+                                            rendered_callbacks,
+                                            pending_frames,
+                                            encoder_only_mix,
+                                            canvas_mix: canvas & 1 != 0,
+                                            texture_requested: canvas & 2 != 0,
+                                        };
+                                        assert_eq!(
+                                            can_skip_idle_render(&input),
+                                            expected(&input),
+                                            "{input:?}"
+                                        );
+                                    }
                                 }
                             }
                         }

@@ -23,7 +23,7 @@ enum Call {
     LogRecursion,
     MutexDestroy,
     Release(usize),
-    NextId(usize),
+    NextId(usize, usize),
     Alloc(usize, usize, i64),
     Kind(usize),
     SetKind(usize, bool, bool),
@@ -38,6 +38,7 @@ enum Call {
     Lock(usize),
     Unlock(usize),
     First(usize),
+    Parent(usize),
     SetFirst(usize, usize),
     Next(usize),
     SetNext(usize, Option<usize>),
@@ -72,6 +73,9 @@ struct SourceM {
     parents: Vec<usize>,
 }
 
+/// The scene of an item in no scene.
+const GONE: usize = usize::MAX;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 struct ItemM {
     scene: usize,
@@ -88,6 +92,7 @@ struct ItemM {
     prev: Option<usize>,
     hotkeys: Option<usize>,
     renames: bool,
+    refs: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -251,10 +256,11 @@ impl AddInternal for Model {
         self.sources[s].refs -= 1;
     }
 
-    fn next_id(&mut self, scene: usize) -> i64 {
-        self.calls.push(NextId(scene));
+    fn assign_next_id(&mut self, scene: usize, item: usize) {
+        self.calls.push(NextId(scene, item));
+        assert!(self.scenes[scene].locked, "the id is taken unlocked");
         self.scenes[scene].id_counter += 1;
-        self.scenes[scene].id_counter
+        self.items[item].id = self.scenes[scene].id_counter;
     }
 
     fn item_alloc(&mut self, scene: usize, source: Option<usize>, id: i64) -> usize {
@@ -264,6 +270,8 @@ impl AddInternal for Model {
             scene,
             source: s,
             id,
+            // The scene's, and the caller's.
+            refs: 2,
             ..ItemM::default()
         });
         self.items.len() - 1
@@ -339,6 +347,13 @@ impl AddInternal for Model {
         self.scenes[scene].locked = false;
     }
 
+    fn parent(&mut self, item: usize) -> Option<usize> {
+        self.calls.push(Parent(item));
+        let scene = self.items[item].scene;
+        assert!(self.scenes.iter().any(|s| s.locked), "read unlocked");
+        (scene != GONE).then_some(scene)
+    }
+
     fn first_item(&mut self, scene: usize) -> Option<usize> {
         self.calls.push(First(scene));
         self.list(scene);
@@ -392,25 +407,17 @@ impl AddInternal for Model {
     }
 }
 
-/// The calls of a successful add of `source` (item `item`, id `id`) into an
-/// empty, public, relative scene 0 without audio: the exact order.
-fn success_head(item: usize, source: usize, id_given: Option<i64>) -> Vec<Call> {
-    let mut calls = vec![
+/// The calls of a successful add of `source` (item `item`, id `id`, 0 for the
+/// next one) into an empty, public, relative scene 0 without audio, up to the
+/// lock: the exact order.
+fn success_head(item: usize, source: usize, id: i64) -> Vec<Call> {
+    vec![
         Now,
         GetRef(Some(source)),
         Removed(source),
         MutexInit,
         SceneSource(0),
         AddChild(100, source),
-    ];
-    let id = match id_given {
-        Some(id) => id,
-        None => {
-            calls.push(NextId(0));
-            1
-        }
-    };
-    calls.extend([
         Alloc(0, source, id),
         Kind(source),
         SetKind(item, false, false),
@@ -421,8 +428,7 @@ fn success_head(item: usize, source: usize, id_given: Option<i64>) -> Vec<Call> 
         PosFromAbsolute(item),
         HasAudio(source),
         SetVisible(item, true),
-    ]);
-    calls
+    ]
 }
 
 #[test]
@@ -509,9 +515,10 @@ fn a_recursive_add_destroys_the_mutex_and_releases() {
 fn first_item_of_an_empty_scene_in_exact_order() {
     let mut m = Model::new(1, 1);
     assert_eq!(add_internal(&mut m, Some(0), Some(0), None, 0), Some(0));
-    let mut want = success_head(0, 0, None);
+    let mut want = success_head(0, 0, 0);
     want.extend([
         Lock(0),
+        NextId(0, 0),
         First(0),
         SetFirst(0, 0),
         Unlock(0),
@@ -552,6 +559,7 @@ fn appends_after_the_last_item() {
         tail,
         vec![
             Lock(0),
+            NextId(0, 3),
             First(0),
             Next(0),
             Next(1),
@@ -588,6 +596,8 @@ fn inserts_right_after_an_item_in_the_middle() {
         tail,
         vec![
             Lock(0),
+            NextId(0, 3),
+            Parent(0),
             Next(0),
             SetPrev(1, Some(3)),
             Next(0),
@@ -617,6 +627,8 @@ fn inserts_after_the_last_item() {
         tail,
         vec![
             Lock(0),
+            NextId(0, 2),
+            Parent(1),
             Next(1),
             Next(1),
             SetNext(2, None),
@@ -633,10 +645,10 @@ fn a_given_id_is_kept_and_the_counter_untouched() {
     let mut m = Model::new(1, 1);
     m.scenes[0].id_counter = 5;
     assert_eq!(add_internal(&mut m, Some(0), Some(0), None, 42), Some(0));
-    assert!(!m.calls.contains(&NextId(0)));
+    assert!(!m.calls.iter().any(|c| matches!(c, NextId(..))));
     assert_eq!(m.items[0].id, 42);
     assert_eq!(m.scenes[0].id_counter, 5);
-    assert_eq!(m.calls[..16], success_head(0, 0, Some(42))[..]);
+    assert_eq!(m.calls[..16], success_head(0, 0, 42)[..]);
 }
 
 #[test]
@@ -775,5 +787,25 @@ proptest! {
             prop_assert_eq!(m.items.len(), seeded);
             prop_assert_eq!(m.scenes[0].id_counter, seeded as i64);
         }
+    }
+}
+
+/// #7739: `insert_after` left the scene, or went to another one, before the
+/// lock was free. The new item goes to the end of its own scene.
+#[test]
+fn an_insert_point_that_left_the_scene_is_not_used() {
+    for scene in [GONE, 1] {
+        let mut m = Model::new(2, 3);
+        m.seed(0, 0);
+        m.seed(0, 1);
+        m.items.push(ItemM {
+            scene,
+            source: 1,
+            ..ItemM::default()
+        });
+        assert_eq!(add_internal(&mut m, Some(0), Some(2), Some(2), 0), Some(3));
+        assert_eq!(m.order(0), vec![0, 1, 3]);
+        assert_eq!((m.items[2].next, m.items[2].prev), (None, None));
+        m.assert_links(0);
     }
 }

@@ -65,7 +65,8 @@
 //! [`video_graphics_tasks`],
 //! [`video_frame_timing`],
 //! [`shutdown_detach`],
-//! [`nix_system_info`], [`win_crash_report`], [`win_symbol_paths`] and
+//! [`nix_system_info`], [`nix_system_log`], [`win_crash_report`],
+//! [`win_symbol_paths`] and
 //! [`win_system_info`].
 //! [`video_plan`] sizes the conversion textures; [`video_output_step`]
 //! decides, each frame, what is rendered, converted, staged, queued for the
@@ -86,7 +87,8 @@
 //! their tick time and sums the frame statistics; [`nix_system_info`] parses
 //! the `/proc/cpuinfo` and `dmesg.boot` lines and the memory sizes the
 //! startup log prints, and reads the `/etc/os-release` keys and values, the
-//! Flatpak extension names and the desktop line form it logs; [`win_crash_report`] decides which module holds the
+//! Flatpak extension names and the desktop line form it logs;
+//! [`nix_system_log`] logs those lines, in order, on Linux and the BSDs; [`win_crash_report`] decides which module holds the
 //! crash address, which threads the report traces and in what order, how
 //! each frame is written and when the crash handler passes on;
 //! [`win_symbol_paths`] cuts each module's directory, checks it against the
@@ -114,6 +116,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod add_ready_encoder_group;
 pub mod audio_callback;
 pub mod audio_discard;
 pub mod audio_info_queries;
@@ -133,8 +136,6 @@ pub mod canvas_get_scene_by_name;
 pub mod canvas_lifecycle;
 pub mod canvas_move;
 pub mod canvas_readonly_getters;
-pub mod canvas_ref;
-pub mod canvas_release;
 pub mod canvas_remove;
 pub mod canvas_rename_source;
 pub mod canvas_render;
@@ -143,18 +144,20 @@ pub mod canvas_rules;
 pub mod canvas_scene;
 pub mod canvas_set_name;
 pub mod canvas_signals;
+pub mod canvas_size_gate;
 pub mod canvas_source_list;
 pub mod canvas_valid_video_info;
 pub mod canvas_video_getter;
 pub mod canvas_video_info_getter;
-pub mod context_list;
 pub mod context_lookup;
 pub mod context_names;
+pub mod context_registry;
 pub mod context_runtime;
 pub mod context_setname;
 pub mod context_setup;
 pub mod context_table_names;
 pub mod context_uuid;
+pub mod control_block;
 pub mod core_cmdline_getter;
 pub mod core_frame_interval;
 pub mod core_initialized;
@@ -223,10 +226,10 @@ pub mod module_type_queries;
 pub mod module_type_rules;
 pub mod monitoring_device_getter;
 pub mod nix_system_info;
+pub mod nix_system_log;
 pub mod object_data;
 pub mod object_id;
 pub mod object_queries;
-pub mod object_ref;
 pub mod object_validity_query;
 pub mod output_protocol_registry;
 pub mod platform;
@@ -253,6 +256,8 @@ pub mod source_profiler_live;
 pub mod source_profiler_procs;
 pub mod source_save;
 pub mod source_type_enum;
+pub mod source_walk;
+pub mod start_ready_encoder_groups;
 pub mod task_queue;
 pub mod tick_callbacks;
 pub mod tick_sources;
@@ -278,6 +283,7 @@ pub mod video_mix_reuse;
 pub mod video_output_step;
 pub mod video_pacing;
 pub mod video_plan;
+pub mod video_query_idle_frame_state;
 pub mod video_render_passes;
 pub mod video_render_size;
 pub mod video_reset;
@@ -288,9 +294,6 @@ pub mod video_stop_requested;
 pub mod video_unmap_last_surface;
 pub mod view;
 pub mod wait_for_queued_destroys;
-pub mod weak_object_expired;
-pub mod weak_object_identity;
-pub mod weak_object_refs;
 pub mod win_crash_handler;
 pub mod win_crash_report;
 pub mod win_symbol_paths;

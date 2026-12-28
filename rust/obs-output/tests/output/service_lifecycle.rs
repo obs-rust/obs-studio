@@ -1,7 +1,7 @@
-//! Tier 1 for obs_output::service, lifecycle, references, module lookup and
+//! Tier 1 for obs_output::service, lifecycle, module lookup and
 //! activation (#1920): the cases of test/cmocka/test_service_lifecycle.c
 //! plus the output-side activate/deactivate/initialize, against services,
-//! weak refs and modules in Rust. Every libobs call is traced, so the cases
+//! and modules in Rust. Every libobs call is traced, so the cases
 //! pin the C's order of calls, not only the results.
 
 use core::cell::RefCell;
@@ -28,10 +28,7 @@ struct Svc {
     active: bool,
     destroy: bool,
     output: bool,
-    strong: i32,
-    weak: i32,
     freed: bool,
-    weak_freed: bool,
 }
 
 /// Services are indices; `create_returns` is what the next `create()` gives.
@@ -69,13 +66,11 @@ impl Fake {
     fn with(&self, s: usize, f: impl FnOnce(&mut Svc)) {
         f(&mut self.services.borrow_mut()[s]);
     }
-    /// A live service as `create` leaves it: one strong and one weak ref.
+    /// A live service as `create` leaves it.
     fn live(&self, data: Option<u32>) -> usize {
         let mut v = self.services.borrow_mut();
         v.push(Svc {
             data,
-            strong: 1,
-            weak: 1,
             ..Svc::default()
         });
         v.len() - 1
@@ -84,7 +79,6 @@ impl Fake {
 
 impl Lifecycle for Fake {
     type Svc = usize;
-    type Weak = usize;
     type Output = &'static str;
     type Info = &'static str;
     type Str = &'static str;
@@ -181,48 +175,6 @@ impl Lifecycle for Fake {
             self.ev(format!("initialize_cb {service} {output}"));
         }
         self.initialize
-    }
-    fn control(&self, service: usize) -> usize {
-        service
-    }
-    fn ref_release(&self, weak: usize) -> bool {
-        self.ev(format!("ref_release {weak}"));
-        let mut last = false;
-        self.with(weak, |s| {
-            s.strong -= 1;
-            last = s.strong == 0;
-        });
-        last
-    }
-    fn weak_addref(&self, weak: usize) {
-        self.ev(format!("weak_addref {weak}"));
-        self.with(weak, |s| s.weak += 1);
-    }
-    fn weak_release(&self, weak: usize) -> bool {
-        self.ev(format!("weak_release {weak}"));
-        let mut last = false;
-        self.with(weak, |s| {
-            s.weak -= 1;
-            last = s.weak == 0;
-        });
-        last
-    }
-    fn weak_get_ref(&self, weak: usize) -> bool {
-        let mut got = false;
-        self.with(weak, |s| {
-            if s.strong > 0 {
-                s.strong += 1;
-                got = true;
-            }
-        });
-        got
-    }
-    fn weak_target(&self, weak: usize) -> usize {
-        weak
-    }
-    fn weak_free(&self, weak: usize) {
-        self.ev(format!("weak_free {weak}"));
-        self.with(weak, |s| s.weak_freed = true);
     }
     fn log_not_found(&self, id: &'static str) {
         self.ev(format!("log not_found {id}"));
@@ -454,66 +406,6 @@ fn initialize_checks_both_and_defaults_to_success() {
     let s = f.live(Some(1));
     assert!(!service::initialize(&f, &log, Some(s), Some("out")));
     assert_eq!(f.take(), ["initialize_cb 0 out"]);
-}
-
-#[test]
-fn release_destroys_on_the_last_ref_then_drops_the_weak_ref() {
-    let f = Fake::new();
-    service::release(&f, None);
-    let s = f.live(Some(2));
-    let r = service::get_ref(&f, Some(s));
-    assert_eq!(r, Some(s));
-    service::release(&f, Some(s));
-    assert_eq!(f.take(), ["ref_release 0"]);
-
-    service::release(&f, Some(s));
-    assert_eq!(
-        f.take(),
-        [
-            "ref_release 0",
-            "remove 0",
-            "set_destroy 0",
-            "destroy_cb 0 2",
-            "log destroyed 0",
-            "free 0",
-            "weak_release 0",
-            "weak_free 0",
-        ]
-    );
-}
-
-#[test]
-fn weak_refs_outlive_the_service() {
-    let f = Fake::new();
-    let s = f.live(Some(2));
-    let w = service::get_weak_service(&f, Some(s)).unwrap();
-    assert_eq!(f.take(), ["weak_addref 0"]);
-    assert!(service::weak_references(&f, Some(w), Some(s)));
-    assert!(!service::weak_references(&f, Some(w), Some(9)));
-    assert!(!service::weak_references(&f, None, Some(s)));
-    assert!(!service::weak_references(&f, Some(w), None));
-
-    let strong = service::weak_get_service(&f, Some(w));
-    assert_eq!(strong, Some(s));
-    assert_eq!(f.svc(s).strong, 2);
-    service::release(&f, strong);
-
-    service::release(&f, Some(s));
-    f.take();
-    assert!(f.svc(s).freed);
-    assert!(!f.svc(s).weak_freed, "the caller's weak ref is still held");
-    assert_eq!(service::weak_get_service(&f, Some(w)), None);
-    assert_eq!(service::get_ref(&f, Some(s)), None);
-
-    service::weak_release(&f, Some(w));
-    assert_eq!(f.take(), ["weak_release 0", "weak_free 0"]);
-
-    service::weak_addref(&f, None);
-    service::weak_release(&f, None);
-    assert_eq!(service::weak_get_service(&f, None), None);
-    assert_eq!(service::get_weak_service(&f, None), None);
-    assert_eq!(service::get_ref(&f, None), None);
-    assert!(f.take().is_empty());
 }
 
 /// Two lists of modules, each with the service ids it registered.

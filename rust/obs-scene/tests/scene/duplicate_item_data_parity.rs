@@ -9,7 +9,9 @@
 //! flag, both privacies, a move of the destination to the other scene
 //! during the copy, refused transition copies, NULL hotkey arrays, extreme
 //! ids and values among them negative zero, infinities and NaN) and a
-//! proptest. No intentional differences.
+//! proptest. One intentional difference (#7783): the adapter's reference to
+//! the source item's transition, taken under the lock, is checked apart
+//! from the trace (bit 2 of a probe).
 use core::ffi::c_void;
 use obs_scene::ffi::duplicate_item_data::obs_scene_item_data_copy_run;
 use proptest::prelude::*;

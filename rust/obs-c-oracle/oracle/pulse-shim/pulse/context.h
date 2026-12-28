@@ -38,6 +38,7 @@ void pa_context_unref(pa_context *c);
 int pa_context_connect(pa_context *c, const char *server, pa_context_flags_t flags, const pa_spawn_api *api);
 void pa_context_disconnect(pa_context *c);
 pa_context_state_t pa_context_get_state(const pa_context *c);
+int pa_context_errno(const pa_context *c);
 void pa_context_set_state_callback(pa_context *c, pa_context_notify_cb_t cb, void *userdata);
 void pa_context_set_subscribe_callback(pa_context *c, pa_context_subscribe_cb_t cb, void *userdata);
 pa_operation *pa_context_subscribe(pa_context *c, pa_subscription_mask_t m, pa_context_success_cb_t cb, void *userdata);

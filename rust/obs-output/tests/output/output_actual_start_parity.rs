@@ -1,14 +1,16 @@
-//! Tier 3 (#6252): the verbatim C `obs_output_actual_start()` against the
-//! Rust shim, on the same real-layout output with a real stopping event and
-//! real caption tracks, through the production adapter. The stopping event
-//! wait, the plugin's start with what it sees (stop code, last error,
-//! `starting`, plugin data, restart count), the frame baseline, every
-//! caption mutex lock (with the restart count and `starting` at the lock)
-//! and unlock, the result, and the output and tracks afterwards are
-//! compared. No intentional differences.
+//! Tier 3 (#6252, #8092): the verbatim C `obs_output_actual_start()` and
+//! `obs_output_actual_start_checked()` against the Rust shim, on the same
+//! real-layout output with a real stopping event and real caption tracks,
+//! through the production adapter. The stopping event wait, the plugin's
+//! start with what it sees (stop code, last error, `starting`, plugin data,
+//! restart count), the frame baseline, every caption mutex lock (with the
+//! restart count and `starting` at the lock) and unlock, the result, the
+//! checked start's already-starting warning, and the output and tracks
+//! afterwards are compared. No intentional differences.
 use core::ffi::c_void;
 use obs_c_oracle::parity::cases;
 use obs_output::ffi::output_actual_start::obs_output_actual_start;
+use obs_output::ffi::output_actual_start::obs_output_actual_start_checked;
 use obs_output::output_slots::MAX_OUTPUT_VIDEO_ENCODERS;
 use proptest::prelude::*;
 
@@ -29,15 +31,23 @@ struct Script {
 
 unsafe extern "C" {
     fn oracle_output_actual_start_probe(actual: StartFn, script: *const Script) -> u32;
+    fn oracle_output_actual_start_checked_probe(actual: StartFn, script: *const Script) -> u32;
     fn oracle_output_actual_start_mutants() -> u32;
     fn oracle_output_actual_start_mutant_probe(index: u32, script: *const Script) -> u32;
     fn oracle_output_actual_start_script_size() -> usize;
     fn oracle_output_actual_start_slots() -> u32;
 }
 
+/// The oracle installs its own process-wide log handler around each run, so
+/// every test that invokes these probes runs in its own child process.
 fn probe(script: &Script) -> u32 {
     // SAFETY: the oracle owns the real-layout output it passes.
     unsafe { oracle_output_actual_start_probe(obs_output_actual_start, script) }
+}
+
+fn checked_probe(script: &Script) -> u32 {
+    // SAFETY: the oracle owns the real-layout output it passes.
+    unsafe { oracle_output_actual_start_checked_probe(obs_output_actual_start_checked, script) }
 }
 
 /// Every slot set.
@@ -84,8 +94,24 @@ fn script_layout_matches_c() {
 
 #[test]
 fn every_call_matches_c() {
+    if !super::isolated(concat!(module_path!(), "::every_call_matches_c")) {
+        return;
+    }
     for script in grid() {
         assert_eq!(probe(&script), 0, "{script:?}");
+    }
+}
+
+#[test]
+fn checked_every_call_matches_c() {
+    if !super::isolated(concat!(module_path!(), "::checked_every_call_matches_c")) {
+        return;
+    }
+    for base in grid() {
+        for spare in 0..=3u8 {
+            let script = Script { spare, ..base };
+            assert_eq!(checked_probe(&script), 0, "{script:?}");
+        }
     }
 }
 
@@ -93,6 +119,9 @@ fn every_call_matches_c() {
 /// grid.
 #[test]
 fn planted_mutants_are_caught() {
+    if !super::isolated(concat!(module_path!(), "::planted_mutants_are_caught")) {
+        return;
+    }
     // SAFETY: reads a constant.
     let count = unsafe { oracle_output_actual_start_mutants() };
     assert_eq!(count, 13);
@@ -110,6 +139,9 @@ fn planted_mutants_are_caught() {
 
 #[test]
 fn random_calls_match_c() {
+    if !super::isolated(concat!(module_path!(), "::random_calls_match_c")) {
+        return;
+    }
     proptest!(ProptestConfig {
         cases: cases(256), failure_persistence: None,
         ..ProptestConfig::default()

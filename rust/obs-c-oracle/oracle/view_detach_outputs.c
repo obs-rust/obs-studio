@@ -161,7 +161,19 @@ void oracle_obs_view_detach_outputs(struct obs_view *view);
 #define obs_view_detach_outputs oracle_obs_view_detach_outputs
 #include "libobs/obs-view-detach-outputs.c.h"
 #undef obs_view_detach_outputs
+/* The live walks go through the registry (#7702). Here they walk the fixture's
+ * list, as the C reference does. */
+struct obs_context_data *vd_registry_first(int type);
+struct obs_context_data *vd_registry_next(struct obs_context_data *context);
+struct obs_context_data *vd_source_registry_walk(bool public_only, uint64_t *place);
+#define obs_context_registry_first vd_registry_first
+#define obs_context_registry_next vd_registry_next
+#define obs_source_registry_walk vd_source_registry_walk
+#include "libobs/obs-context-registry-reference.c.h"
 #include "view_detach_outputs_fields.inc"
+#undef obs_source_registry_walk
+#undef obs_context_registry_next
+#undef obs_context_registry_first
 #undef obs
 #undef pthread_mutex_unlock
 #pragma pop_macro("pthread_mutex_unlock")

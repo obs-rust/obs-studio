@@ -33,7 +33,6 @@ enum Step {
     ReadyGroupCount,
     ReleaseReadyGroup(usize),
     FreeReadyGroups,
-    FreeTasks,
     GraphicsPresent,
     EnterGraphics,
     DestroyGraphicsTexture,
@@ -212,10 +211,6 @@ impl Host for Fake {
         self.steps.push(Step::FreeReadyGroups);
     }
 
-    fn free_tasks(&mut self) {
-        self.steps.push(Step::FreeTasks);
-    }
-
     fn graphics_present(&mut self) -> bool {
         self.steps.push(Step::GraphicsPresent);
         self.answers.graphics
@@ -302,7 +297,6 @@ fn free_video_walks_the_mixes_inside_the_lock_and_clears_every_slot() {
             Step::UnlockMixes,
             Step::ReadyGroupCount,
             Step::FreeReadyGroups,
-            Step::FreeTasks,
         ]
     );
 }
@@ -363,14 +357,13 @@ fn the_warning_is_logged_inside_the_lock() {
 }
 
 #[test]
-fn the_encoder_groups_and_the_tasks_are_freed_after_the_unlock() {
+fn the_encoder_groups_are_freed_after_the_unlock() {
     let mut fake = Fake::default().mixes(vec![Some(1)]).ready_groups(2);
 
     free_video(&mut fake);
     assert_eq!(
-        fake.steps.iter().rev().take(6).cloned().collect::<Vec<_>>(),
+        fake.steps.iter().rev().take(5).cloned().collect::<Vec<_>>(),
         [
-            Step::FreeTasks,
             Step::FreeReadyGroups,
             Step::ReadyGroupCount,
             Step::ReleaseReadyGroup(1),
@@ -382,7 +375,7 @@ fn the_encoder_groups_and_the_tasks_are_freed_after_the_unlock() {
 }
 
 #[test]
-fn an_empty_list_still_takes_the_lock_and_frees_the_list_and_tasks() {
+fn an_empty_list_still_takes_the_lock_and_frees_the_list() {
     let mut fake = Fake::default();
 
     free_video(&mut fake);
@@ -395,7 +388,6 @@ fn an_empty_list_still_takes_the_lock_and_frees_the_list_and_tasks() {
             Step::UnlockMixes,
             Step::ReadyGroupCount,
             Step::FreeReadyGroups,
-            Step::FreeTasks,
         ]
     );
 }
@@ -423,7 +415,6 @@ fn a_null_slot_is_skipped_but_its_slot_is_still_cleared() {
             Step::UnlockMixes,
             Step::ReadyGroupCount,
             Step::FreeReadyGroups,
-            Step::FreeTasks,
         ]
     );
 }

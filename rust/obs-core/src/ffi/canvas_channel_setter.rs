@@ -12,7 +12,6 @@ use crate::canvas_channel_setter::{self, Host};
 
 unsafe extern "C" {
     fn obs_canvas_channel_setter_view(canvas: *mut c_void) -> *mut c_void;
-    fn obs_canvas_channel_setter_flags(canvas: *const c_void) -> u32;
     fn obs_canvas_channel_setter_lock(view: *mut c_void);
     fn obs_canvas_channel_setter_unlock(view: *mut c_void);
     fn obs_canvas_channel_setter_get_ref(source: *mut c_void) -> *mut c_void;
@@ -121,7 +120,7 @@ impl Host for Setter {
     }
     fn flags(&mut self, canvas: Canvas) -> u32 {
         // SAFETY: the caller holds the live canvas, also across callbacks.
-        unsafe { obs_canvas_channel_setter_flags(canvas.0.cast_const()) }
+        unsafe { super::canvas_flags_getter::obs_canvas_get_flags(canvas.0) }
     }
     fn signal_global(&mut self, data: &mut Self::Data) {
         // SAFETY: the core handler and the payload survive the callbacks.

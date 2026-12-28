@@ -83,6 +83,7 @@
 #include "pulse_output_host.h"
 
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -108,6 +109,10 @@ struct fake_queue {
 };
 
 static struct fake_queue *active_queue;
+static uint64_t fake_now_ns;
+static obs_source_audio_capture_t capture_callback;
+static void *capture_param;
+static size_t log_length;
 
 struct obs_core oracle_pulse_output_core;
 struct obs_core *oracle_pulse_output_obs = &oracle_pulse_output_core;
@@ -134,6 +139,10 @@ void oracle_pulse_output_host_reset(void)
 	da_free(oracle_pulse_output_obs->audio.monitors);
 	oracle_pulse_output_obs->audio.monitoring_device_id = (char *)"default";
 	oracle_pulse_output_obs->audio.audio = NULL;
+	fake_now_ns = 0;
+	capture_callback = NULL;
+	capture_param = NULL;
+	log_length = 0;
 }
 
 void oracle_pulse_output_set_monitoring_device(const char *id)
@@ -161,6 +170,12 @@ obs_source_t *oracle_pulse_output_source_new(uint32_t output_flags, const char *
 	return source;
 }
 
+void oracle_pulse_output_source_set(obs_source_t *source, float volume, long activate_refs)
+{
+	source->user_volume = volume;
+	source->activate_refs = activate_refs;
+}
+
 void oracle_pulse_output_source_free(obs_source_t *source)
 {
 	if (!source)
@@ -179,6 +194,7 @@ void oracle_pulse_output_adapter_reset(void)
 	active_queue = NULL;
 	server_lost_queued = false;
 	server_lost_delay_ms = 250;
+	stream_lost_retry_ns = 0;
 }
 
 void oracle_pulse_output_run_queue(void)
@@ -192,10 +208,30 @@ void oracle_pulse_output_run_queue(void)
 	}
 }
 
+/* Every line the monitor logged: its level, its format and its text. A log
+ * handler gets the format too, so it has to be the same on both sides. */
+static char log_lines[65536];
+
 void oracle_pulse_output_blog(int level, const char *format, ...)
 {
-	(void)level;
-	(void)format;
+	char text[1024];
+	va_list args;
+	va_start(args, format);
+	vsnprintf(text, sizeof(text), format, args);
+	va_end(args);
+
+	size_t room = sizeof(log_lines) - log_length;
+	int length = snprintf(log_lines + log_length, room, "%d | %s | %s\n", level, format, text);
+	if (length > 0 && (size_t)length < room)
+		log_length += (size_t)length;
+}
+
+size_t oracle_pulse_output_take_log(char *out, size_t capacity)
+{
+	size_t length = log_length < capacity ? log_length : capacity;
+	memcpy(out, log_lines, length);
+	log_length = 0;
+	return length;
 }
 
 /* The adapter's bmem calls and the wrapper's have to reach one allocator, as
@@ -278,16 +314,34 @@ void oracle_pulse_output_obs_source_add_audio_capture_callback(obs_source_t *sou
 							       obs_source_audio_capture_t callback, void *param)
 {
 	(void)source;
-	(void)callback;
-	(void)param;
+	capture_callback = callback;
+	capture_param = param;
 }
 
 void oracle_pulse_output_obs_source_remove_audio_capture_callback(obs_source_t *source,
 								  obs_source_audio_capture_t callback, void *param)
 {
 	(void)source;
-	(void)callback;
-	(void)param;
+	if (capture_callback == callback && capture_param == param)
+		capture_callback = NULL;
+}
+
+bool oracle_pulse_output_fire_audio(obs_source_t *source, uint32_t frames)
+{
+	/* The fake resampler hands out these planes and the volume changes them,
+	 * so each packet fills them again: S16LE samples, as the sink takes them. */
+	static float planes[2][1024];
+	if (!capture_callback || frames > 1024)
+		return false;
+	for (size_t plane = 0; plane < 2; plane++) {
+		for (size_t i = 0; i < 2048; i++) {
+			int16_t sample = (int16_t)((int)((i * 37 + plane * 11) % 40000) - 20000);
+			memcpy((uint8_t *)planes[plane] + i * sizeof(sample), &sample, sizeof(sample));
+		}
+	}
+	struct audio_data audio = {.data = {(uint8_t *)planes[0], (uint8_t *)planes[1]}, .frames = frames};
+	capture_callback(capture_param, source, &audio, false);
+	return true;
 }
 
 void oracle_pulse_output_obs_reset_audio_monitoring(void) {}
@@ -335,7 +389,12 @@ bool oracle_pulse_output_audio_resampler_resample(audio_resampler_t *resampler, 
 
 uint64_t oracle_pulse_output_os_gettime_ns(void)
 {
-	return 0;
+	return fake_now_ns;
+}
+
+void oracle_pulse_output_set_time(uint64_t now_ns)
+{
+	fake_now_ns = now_ns;
 }
 
 void oracle_pulse_output_os_sleep_ms(uint32_t ms)

@@ -7,7 +7,7 @@
 //! Every call runs the safe core, the shim and the C and compares the three
 //! answers exactly. Runs: the layout of `struct obs_video_idle_skip_input` and
 //! the field-by-field conversion into [`IdleSkipInput`]; the NULL answer; the
-//! full boolean product over every counter at `0`, `1`, `2`, `usize::MAX - 1`
+//! full boolean product (canvas mix and texture request included) over every counter at `0`, `1`, `2`, `usize::MAX - 1`
 //! and `usize::MAX`; and a proptest over full-range booleans and counters.
 //! No intentional differences.
 
@@ -77,7 +77,15 @@ fn parity_layout() {
         offset_of!(obs_video_idle_skip_input, encoder_only_mix),
         layout("offsetof(struct obs_video_idle_skip_input, encoder_only_mix)")
     );
-    assert_eq!(LAYOUT_NAMES.len(), 10);
+    assert_eq!(
+        offset_of!(obs_video_idle_skip_input, canvas_mix),
+        layout("offsetof(struct obs_video_idle_skip_input, canvas_mix)")
+    );
+    assert_eq!(
+        offset_of!(obs_video_idle_skip_input, texture_requested),
+        layout("offsetof(struct obs_video_idle_skip_input, texture_requested)")
+    );
+    assert_eq!(LAYOUT_NAMES.len(), 12);
     // SAFETY: out-of-range index, explicitly defined by the oracle.
     assert_eq!(
         unsafe { oracle_video_idle_skip_layout(LAYOUT_NAMES.len()) },
@@ -96,6 +104,8 @@ fn fields_convert_in_declaration_order() {
         rendered_callbacks: 33,
         pending_frames: 44,
         encoder_only_mix: true,
+        canvas_mix: false,
+        texture_requested: true,
     };
     assert_eq!(
         IdleSkipInput::from(raw),
@@ -108,6 +118,8 @@ fn fields_convert_in_declaration_order() {
             rendered_callbacks: 33,
             pending_frames: 44,
             encoder_only_mix: true,
+            canvas_mix: false,
+            texture_requested: true,
         }
     );
 }
@@ -141,7 +153,7 @@ fn parity_null_is_false() {
 #[test]
 fn parity_full_boolean_and_counter_product() {
     const COUNTS: [usize; 5] = [0, 1, 2, usize::MAX - 1, usize::MAX];
-    for bits in 0..16_u8 {
+    for bits in 0..64_u8 {
         for enabled_displays in COUNTS {
             for draw_callbacks in COUNTS {
                 for rendered_callbacks in COUNTS {
@@ -151,6 +163,8 @@ fn parity_full_boolean_and_counter_product() {
                             gpu_active: bits & 2 != 0,
                             display_managed: bits & 4 != 0,
                             encoder_only_mix: bits & 8 != 0,
+                            canvas_mix: bits & 16 != 0,
+                            texture_requested: bits & 32 != 0,
                             enabled_displays,
                             draw_callbacks,
                             rendered_callbacks,
@@ -176,6 +190,8 @@ proptest! {
         rendered_callbacks in any::<usize>(),
         pending_frames in prop_oneof![Just(0usize), Just(1), any::<usize>()],
         encoder_only_mix in any::<bool>(),
+        canvas_mix in any::<bool>(),
+        texture_requested in any::<bool>(),
     ) {
         check(obs_video_idle_skip_input {
             raw_active,
@@ -186,6 +202,8 @@ proptest! {
             rendered_callbacks,
             pending_frames,
             encoder_only_mix,
+            canvas_mix,
+            texture_requested,
         });
     }
 }

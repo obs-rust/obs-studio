@@ -33,7 +33,8 @@ void oracle_compile_device_stop(void);
 const char *oracle_compile_device_events(size_t *len);
 log_handler_t oracle_compile_log_handler_ptr(void);
 
-#define COMPILE_EVENTS_MAX (1 << 18)
+/* All shaders of format_conversion.effect, the largest effect file, fit. */
+#define COMPILE_EVENTS_MAX (1 << 21)
 static char compile_events[COMPILE_EVENTS_MAX];
 static size_t compile_events_len;
 static size_t compile_creates;

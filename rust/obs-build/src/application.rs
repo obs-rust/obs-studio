@@ -83,7 +83,11 @@ pub struct RustArchives {
     pub core: PathBuf,
     pub gpu_status: PathBuf,
     pub filters: PathBuf,
+    pub media_playback: PathBuf,
+    pub mux_helper: PathBuf,
     pub nvenc: PathBuf,
+    pub outputs: PathBuf,
+    pub pipewire: PathBuf,
     pub vst3_host: PathBuf,
     pub vst3_scanner: PathBuf,
 }
@@ -154,10 +158,22 @@ pub fn build(
     if options.vst3_sdk.is_some() {
         crate::platform::validate_vst3_target(&build.target)?;
     }
-    for archive in [&archives.core, &archives.gpu_status, &archives.filters]
-        .into_iter()
-        .chain(options.nvenc.as_ref().map(|_| &archives.nvenc))
-    {
+    for archive in [
+        &archives.core,
+        &archives.gpu_status,
+        &archives.filters,
+        &archives.mux_helper,
+        &archives.outputs,
+    ]
+    .into_iter()
+    .chain(options.nvenc.as_ref().map(|_| &archives.nvenc))
+    .chain(
+        options
+            .sources
+            .iter()
+            .any(|source| matches!(source, plugins::SourceModule::PipeWire))
+            .then_some(&archives.pipewire),
+    ) {
         if !archive.is_file() {
             return Err(format!(
                 "Rust archive does not exist: {}",
@@ -192,7 +208,9 @@ pub fn build(
         )?,
     ];
     for source in &options.sources {
-        modules.push(plugins::build_source(build, root, &core, *source)?);
+        let archive =
+            matches!(source, plugins::SourceModule::PipeWire).then_some(&*archives.pipewire);
+        modules.push(plugins::build_source(build, root, &core, *source, archive)?);
     }
     modules.push(plugins::build_vst(build, root, &core)?);
     let vst3 = options
@@ -211,13 +229,23 @@ pub fn build(
         })
         .transpose()?;
     modules.push(plugins::build_x264(build, root, &core)?);
-    modules.push(plugins::build_outputs(build, root, &core, &core_options)?);
+    modules.push(plugins::build_outputs(
+        build,
+        root,
+        &core,
+        &core_options,
+        Some(&archives.outputs),
+    )?);
     let ffmpeg = plugins::build_ffmpeg(
         build,
         root,
         &core,
         &core_options,
-        &plugins::FfmpegOptions::default(),
+        &plugins::FfmpegOptions {
+            rust_archive: Some(archives.media_playback.clone()),
+            mux_rust_archive: Some(archives.mux_helper.clone()),
+            ..Default::default()
+        },
     )?;
     if options.fdk {
         modules.push(plugins::build_fdk(build, root, &core)?);

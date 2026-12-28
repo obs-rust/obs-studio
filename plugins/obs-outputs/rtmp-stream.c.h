@@ -168,8 +168,8 @@ static void rtmp_stream_destroy(void *data)
 	os_event_destroy(stream->send_thread_signaled_exit);
 	pthread_mutex_destroy(&stream->write_buf_mutex);
 
-	if (stream->write_buf)
-		bfree(stream->write_buf);
+	if (stream->write_ring.buf)
+		bfree(stream->write_ring.buf);
 	bfree(stream);
 }
 
@@ -782,25 +782,32 @@ static bool send_video_header(struct rtmp_stream *stream, size_t idx)
 
 	case CODEC_H264:
 		packet.size = obs_parse_avc_header(&packet.data, header, size);
-		// Always send H.264 on track 0 as old style for compatibility.
-		if (idx == 0) {
-			return send_packet(stream, &packet, true) >= 0;
-		} else {
-			return send_packet_ex(stream, &packet, true, false, idx) >= 0;
-		}
+		break;
 	case CODEC_HEVC:
 #ifdef ENABLE_HEVC
 		packet.size = obs_parse_hevc_header(&packet.data, header, size);
-		return send_packet_ex(stream, &packet, true, false, idx) >= 0;
+		break;
 #else
 		return false;
 #endif
 	case CODEC_AV1:
 		packet.size = obs_parse_av1_header(&packet.data, header, size);
-		return send_packet_ex(stream, &packet, true, false, idx) >= 0;
+		break;
+	default:
+		return false;
 	}
 
-	return false;
+	/* No header could be built from the encoder's data: send no tag, rather
+	 * than one whose size counts bytes it does not hold (#7862). */
+	if (!packet.data) {
+		do_log(LOG_ERROR, "No video header could be built from the encoder's data for track %zu", idx);
+		return false;
+	}
+
+	// Always send H.264 on track 0 as old style for compatibility.
+	if (stream->video_codec[idx] == CODEC_H264 && idx == 0)
+		return send_packet(stream, &packet, true) >= 0;
+	return send_packet_ex(stream, &packet, true, false, idx) >= 0;
 }
 
 // only returns false if there's an error, not if no metadata needs to be sent
@@ -980,8 +987,8 @@ static int init_send(struct rtmp_stream *stream)
 		if (stream->low_latency_mode)
 			info("Low latency mode enabled by user");
 
-		if (stream->write_buf)
-			bfree(stream->write_buf);
+		if (stream->write_ring.buf)
+			bfree(stream->write_ring.buf);
 
 		int total_bitrate = 0;
 
@@ -1007,7 +1014,7 @@ static int init_send(struct rtmp_stream *stream)
 		}
 
 		for (size_t i = 0; i < MAX_OUTPUT_AUDIO_ENCODERS; i++) {
-			obs_encoder_t *aencoder = obs_output_get_audio_encoder(context, 0);
+			obs_encoder_t *aencoder = obs_output_get_audio_encoder(context, i);
 			if (!aencoder)
 				continue;
 
@@ -1027,8 +1034,9 @@ static int init_send(struct rtmp_stream *stream)
 		if (ideal_buffer_size < 131072)
 			ideal_buffer_size = 131072;
 
-		stream->write_buf_size = (size_t)ideal_buffer_size;
-		stream->write_buf = bmalloc((size_t)ideal_buffer_size);
+		stream->write_ring.capacity = (size_t)ideal_buffer_size;
+		stream->write_ring.buf = bmalloc((size_t)ideal_buffer_size);
+		rtmp_write_ring_reset(&stream->write_ring);
 
 		if (!rtmp_host_start_socket_loop(stream))
 			return OBS_OUTPUT_ERROR;
@@ -1903,9 +1911,14 @@ static float rtmp_stream_congestion(void *data)
 {
 	struct rtmp_stream *stream = data;
 
-	if (stream->new_socket_loop)
-		return (float)stream->write_buf_len / (float)stream->write_buf_size;
-	else
+	if (stream->new_socket_loop) {
+		/* The socket thread mutates the ring under write_buf_mutex (#7453);
+		 * read the backlog under the same mutex. */
+		pthread_mutex_lock(&stream->write_buf_mutex);
+		float congestion = (float)stream->write_ring.len / (float)stream->write_ring.capacity;
+		pthread_mutex_unlock(&stream->write_buf_mutex);
+		return congestion;
+	} else
 		return stream->min_priority > 0 ? 1.0f : stream->congestion;
 }
 

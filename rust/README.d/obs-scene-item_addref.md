@@ -1,0 +1,5 @@
+# `obs-scene::item_addref`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-sceneitem-addref.c.h` | `obs-scene::item_addref` | Swapped in hybrid `libobs` (group `libobs.ported-sceneitem-addref`). Safe Rust makes NULL a silent no-op and otherwise calls the private adapter `obs-sceneitem-addref-fields.c.h` once, which does the original `os_atomic_inc_long(&item->ref)`, so C keeps the counter's layout, its platform `long` width (32-bit on Windows) and the atomic ordering; no item layout is mirrored. Its pair `obs_sceneitem_release` is `obs-scene::item_release` (#6029). Kept, characterized, not endorsed: zero and negative counts also increment, and the native limit wraps. Tier 1 mirrors both cases of the unchanged `test_sceneitem_addref`; Tier 2 runs it against both libobs builds; Tier 3 compares the original C on a real-header item with the shim on a byte copy over fill patterns, native long edges and a proptest, and checks the counter's width in the real header, a silent NULL, and concurrent calls adding exactly one each. No intentional differences; no network protocol (Tier 4 inapplicable). |

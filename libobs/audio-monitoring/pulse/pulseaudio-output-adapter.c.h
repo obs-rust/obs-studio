@@ -1,12 +1,14 @@
 #include "build/libobs-ported-pulse-output.pch.h"
 
-/* The four file-scope statics of pulseaudio-output.c.h, moved into the
- * adapter's own translation unit (#7072). The reference reaches them only
- * through the pulse_out_sink_* and pulse_out_server_lost_* steps. */
+/* The file-scope statics of pulseaudio-output.c.h, moved into the adapter's
+ * own translation unit (#7072). The reference reaches them only through the
+ * pulse_out_sink_*, pulse_out_server_lost_* and pulse_out_stream_lost_*
+ * steps. */
 static pthread_mutex_t sink_event_mutex = PTHREAD_MUTEX_INITIALIZER;
 static os_task_queue_t *sink_event_queue = NULL;
 static bool server_lost_queued = false;
 static uint32_t server_lost_delay_ms = 250;
+static uint64_t stream_lost_retry_ns = 0;
 
 /* ---- Monitor fields ---- */
 
@@ -162,7 +164,20 @@ void pulse_out_set_fallback(struct audio_monitor *monitor, bool fallback)
 
 struct audio_monitor *pulse_out_zero_monitor(void)
 {
-	return bzalloc(sizeof(struct audio_monitor));
+	static volatile long openings;
+	struct audio_monitor *monitor = bzalloc(sizeof(struct audio_monitor));
+	monitor->opening = os_atomic_inc_long(&openings);
+	return monitor;
+}
+
+long pulse_out_opening(const struct audio_monitor *monitor)
+{
+	return monitor->opening;
+}
+
+void pulse_out_free_string(char *string)
+{
+	bfree(string);
 }
 
 struct audio_monitor *pulse_out_duplicate_monitor(const struct audio_monitor *monitor)
@@ -405,19 +420,32 @@ void pulse_out_grow_buffer_attr(struct audio_monitor *monitor)
 	monitor->attr.tlength = pulseaudio_monitor_grown_tlength(monitor->new_data.size);
 }
 
-void pulse_out_set_buffer_attr(struct audio_monitor *monitor)
+/* Nothing waits for the operation, so it is released at once (#7888). */
+static void pulse_out_release_operation(pa_operation *op)
 {
-	pa_stream_set_buffer_attr(monitor->stream, &monitor->attr, NULL, NULL);
+	if (op)
+		pa_operation_unref(op);
 }
 
-bool pulse_out_stream_is_corked(struct audio_monitor *monitor)
+void pulse_out_set_buffer_attr(struct audio_monitor *monitor)
 {
-	return pa_stream_is_corked(monitor->stream) != 0;
+	pulse_out_release_operation(pa_stream_set_buffer_attr(monitor->stream, &monitor->attr, NULL, NULL));
+}
+
+int32_t pulse_out_stream_is_corked(struct audio_monitor *monitor)
+{
+	return (int32_t)pa_stream_is_corked(monitor->stream);
+}
+
+bool pulse_out_stream_failed(struct audio_monitor *monitor)
+{
+	pa_stream_state_t state = pa_stream_get_state(monitor->stream);
+	return state == PA_STREAM_FAILED || state == PA_STREAM_TERMINATED;
 }
 
 void pulse_out_stream_cork(struct audio_monitor *monitor, int cork)
 {
-	pa_stream_cork(monitor->stream, cork, NULL, NULL);
+	pulse_out_release_operation(pa_stream_cork(monitor->stream, cork, NULL, NULL));
 }
 
 struct pulse_out_write *pulse_out_begin_write(struct audio_monitor *monitor, size_t queued)
@@ -486,6 +514,32 @@ uint64_t pulse_out_backlog_excess(struct audio_monitor *monitor, uint64_t now_ns
 int32_t pulse_out_get_server_info(struct audio_monitor *monitor, pulse_out_server_info_cb cb)
 {
 	return (int32_t)pulseaudio_get_server_info(cb, monitor);
+}
+
+struct found_sink {
+	uint32_t index;
+	bool answered;
+};
+
+static void found_sink(pa_context *c, const pa_sink_info *info, int eol, void *param)
+{
+	struct found_sink *found = param;
+	if (eol == 0 && info) {
+		found->index = info->index;
+		found->answered = true;
+	} else if (eol < 0) {
+		/* Any other error, a timeout for one, says nothing about the sink. */
+		found->answered = pa_context_errno(c) == PA_ERR_NOENTITY;
+	}
+	pulseaudio_signal(0);
+}
+
+bool pulse_out_find_sink(const char *device, uint32_t *index)
+{
+	struct found_sink found = {.index = PA_INVALID_INDEX};
+	bool asked = pulseaudio_get_sink_info(found_sink, device, &found) >= 0;
+	*index = found.index;
+	return asked && found.answered;
 }
 
 int32_t pulse_out_get_sink_info(struct audio_monitor *monitor, const char *device, pulse_out_sink_info_cb cb)
@@ -667,9 +721,21 @@ void pulse_out_subscribe_sinks(pulse_out_sink_event_cb cb)
 	pulseaudio_subscribe_sinks(cb, NULL);
 }
 
-void pulse_out_stream_disconnect(struct audio_monitor *monitor)
+bool pulse_out_stream_disconnect(struct audio_monitor *monitor)
 {
-	pa_stream_disconnect(monitor->stream);
+	return pa_stream_disconnect(monitor->stream) == 0;
+}
+
+static void disconnect_ready_stream(pa_stream *stream, void *param)
+{
+	UNUSED_PARAMETER(param);
+	if (pa_stream_get_state(stream) == PA_STREAM_READY)
+		pa_stream_disconnect(stream);
+}
+
+void pulse_out_stream_disconnect_when_ready(struct audio_monitor *monitor)
+{
+	pa_stream_set_state_callback(monitor->stream, disconnect_ready_stream, NULL);
 }
 
 void pulse_out_stream_clear_write_callback(struct audio_monitor *monitor)
@@ -778,6 +844,16 @@ uint32_t pulse_out_server_lost_delay(void)
 void pulse_out_set_server_lost_delay(uint32_t delay_ms)
 {
 	server_lost_delay_ms = delay_ms;
+}
+
+uint64_t pulse_out_stream_lost_retry(void)
+{
+	return stream_lost_retry_ns;
+}
+
+void pulse_out_set_stream_lost_retry(uint64_t retry_ns)
+{
+	stream_lost_retry_ns = retry_ns;
 }
 
 void pulse_out_sleep_ms(uint32_t ms)
@@ -927,4 +1003,9 @@ void pulse_out_log_started(const char *device, bool fallback)
 void pulse_out_log_server_lost(void)
 {
 	blog(LOG_INFO, "pulse-am: Lost the connection to the sound server, reconnecting monitoring");
+}
+
+void pulse_out_log_stream_lost(const char *device)
+{
+	blog(LOG_INFO, "pulse-am: The monitoring stream on '%s' failed, opening it again", device);
 }

@@ -34,7 +34,7 @@ struct asio_data {
 	/* common */
 	struct asio_device *asio_device;
 	int asio_client_index[MAX_NUM_ASIO_DEVICES];
-	const char *device_name;
+	char *device_name;
 	int device_index;
 	bool update_channels;
 	uint8_t out_channels;

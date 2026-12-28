@@ -7,8 +7,8 @@
 //! against the unchanged C.
 
 use obs_audio_monitoring::coreaudio_output::{
-    Log, buffer_audio, create, destroy, fill_buffer, free, init, init_final, init_hal,
-    on_audio_pause, on_audio_playback, reset,
+    Log, OutputInfo, ResampleFormat, buffer_audio, create, destroy, fill_buffer, free,
+    hal_speaker_layout, init, init_final, init_hal, on_audio_pause, on_audio_playback, reset,
 };
 use obs_audio_monitoring::pulse_monitor::DO_NOT_SELF_MONITOR;
 
@@ -428,4 +428,147 @@ fn reset_reinits_in_place_and_destroy_unregisters() {
     let m2 = fake.add_monitor();
     assert!(init(&mut fake, m2, s));
     assert!(fake.monitor(m2).use_hal);
+}
+
+#[test]
+fn init_hal_stereo_mix_to_mono_device_downmixes_and_sizes_single_ring() {
+    let mut fake = Fake::new();
+    fake.output_info = OutputInfo {
+        sample_rate: 48000,
+        speakers: 2, // SPEAKERS_STEREO
+    };
+    fake.stream_format.channels = 1; // Mono HAL output (e.g. Bluetooth HFP headset)
+    let s = plain(&mut fake);
+
+    let m = create(&mut fake, s).expect("monitor");
+    assert!(fake.monitor(m).use_hal);
+    assert_eq!(fake.monitor(m).channels, 1);
+    assert_eq!(fake.monitor(m).hal_device_channels, 1);
+    assert_eq!(fake.monitor(m).hal_rings.iter().filter(|&&r| r).count(), 1);
+    assert_eq!(
+        fake.monitor(m).resampler_from,
+        Some(ResampleFormat {
+            sample_rate: 48000,
+            speakers: 2,
+            planar: true,
+        })
+    );
+    assert_eq!(
+        fake.monitor(m).resampler_to,
+        Some(ResampleFormat {
+            sample_rate: 48000,
+            speakers: 1, // SPEAKERS_MONO
+            planar: true,
+        })
+    );
+    assert_eq!(
+        fake.logs,
+        vec![Log::HalInitialized {
+            channels: 1,
+            sample_rate: 48000.0,
+        }]
+    );
+
+    // Playback writes only the single mono ring and pause clears only that ring.
+    on_audio_playback(&mut fake, m, s, ());
+    assert_eq!(fake.trace.iter().filter(|&&t| t == "ring_write").count(), 1);
+    on_audio_pause(&mut fake, m);
+    assert_eq!(fake.trace.iter().filter(|&&t| t == "ring_clear").count(), 1);
+}
+
+#[test]
+fn init_hal_mono_mix_to_stereo_device_upmixes_and_sizes_two_rings() {
+    let mut fake = Fake::new();
+    fake.output_info = OutputInfo {
+        sample_rate: 48000,
+        speakers: 1, // SPEAKERS_MONO
+    };
+    fake.stream_format.channels = 2; // Stereo HAL output
+    let s = plain(&mut fake);
+
+    let m = create(&mut fake, s).expect("monitor");
+    assert!(fake.monitor(m).use_hal);
+    assert_eq!(fake.monitor(m).channels, 2);
+    assert_eq!(fake.monitor(m).hal_device_channels, 2);
+    assert_eq!(fake.monitor(m).hal_rings.iter().filter(|&&r| r).count(), 2);
+    assert_eq!(
+        fake.monitor(m).resampler_to,
+        Some(ResampleFormat {
+            sample_rate: 48000,
+            speakers: 2, // SPEAKERS_STEREO
+            planar: true,
+        })
+    );
+}
+
+#[test]
+fn init_hal_unsupported_channel_counts_fall_back_to_audioqueue() {
+    for unsupported in [0u32, 7, 9, 16] {
+        let mut fake = Fake::new();
+        fake.output_info = OutputInfo {
+            sample_rate: 48000,
+            speakers: 2, // SPEAKERS_STEREO
+        };
+        fake.stream_format.channels = unsupported;
+        let s = plain(&mut fake);
+
+        let m = create(&mut fake, s).expect("fallback to AudioQueue");
+        assert!(
+            !fake.monitor(m).use_hal,
+            "HAL must fall back to AudioQueue for unsupported channel count {unsupported}"
+        );
+        assert!(fake.monitor(m).queue);
+        assert_eq!(fake.monitor(m).channels, 2);
+        assert!(!fake.trace.contains(&"ring_create"));
+        assert_eq!(
+            fake.monitor(m).resampler_to,
+            Some(ResampleFormat {
+                sample_rate: 48000,
+                speakers: 2,
+                planar: false,
+            })
+        );
+    }
+}
+
+#[test]
+fn init_hal_mono_failure_restores_obs_channels_for_audioqueue_fallback() {
+    let mut fake = Fake::new();
+    fake.output_info = OutputInfo {
+        sample_rate: 48000,
+        speakers: 2, // SPEAKERS_STEREO
+    };
+    fake.stream_format.channels = 1;
+    fake.io_proc_create_status = -1;
+    let s = plain(&mut fake);
+
+    let m = create(&mut fake, s).expect("fallback to AudioQueue");
+    assert!(!fake.monitor(m).use_hal);
+    assert!(fake.monitor(m).queue);
+    // AudioQueue fallback must keep the OBS stereo channel count (2), not the failed HAL's 1.
+    assert_eq!(fake.monitor(m).channels, 2);
+    assert_eq!(
+        fake.monitor(m).resampler_to,
+        Some(ResampleFormat {
+            sample_rate: 48000,
+            speakers: 2,
+            planar: false,
+        })
+    );
+}
+
+#[test]
+fn hal_speaker_layout_maps_supported_counts_and_rejects_others() {
+    assert_eq!(hal_speaker_layout(0), None);
+    assert_eq!(hal_speaker_layout(1), Some(1));
+    assert_eq!(hal_speaker_layout(2), Some(2));
+    assert_eq!(hal_speaker_layout(3), Some(3));
+    assert_eq!(hal_speaker_layout(4), Some(4));
+    assert_eq!(hal_speaker_layout(5), Some(5));
+    assert_eq!(hal_speaker_layout(6), Some(6));
+    assert_eq!(hal_speaker_layout(7), None);
+    assert_eq!(hal_speaker_layout(8), Some(8));
+    for channels in 9..=16 {
+        assert_eq!(hal_speaker_layout(channels), None);
+    }
 }

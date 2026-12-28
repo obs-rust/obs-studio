@@ -193,13 +193,7 @@ static bool write_video_header(struct flv_output *stream, size_t idx)
 
 	case CODEC_H264:
 		packet.size = obs_parse_avc_header(&packet.data, header, size);
-		// Always send H.264 on track 0 as old style for compatibility.
-		if (idx == 0) {
-			write_packet(stream, &packet, true);
-		} else {
-			write_packet_ex(stream, &packet, true, false, idx);
-		}
-		return true;
+		break;
 	case CODEC_HEVC:
 #ifdef ENABLE_HEVC
 		packet.size = obs_parse_hevc_header(&packet.data, header, size);
@@ -211,7 +205,23 @@ static bool write_video_header(struct flv_output *stream, size_t idx)
 		packet.size = obs_parse_av1_header(&packet.data, header, size);
 		break;
 	}
-	write_packet_ex(stream, &packet, true, false, idx);
+
+	/* No header could be built from the encoder's data: write no tag, rather
+	 * than one whose size counts bytes it does not hold (#7862). */
+	if (!packet.data) {
+		do_log(LOG_ERROR, "No video header could be built from the encoder's data for track %zu", idx);
+		return false;
+	}
+
+	// Always send H.264 on track 0 as old style for compatibility.
+	if (stream->video_codec[idx] == CODEC_H264 && idx == 0) {
+		write_packet(stream, &packet, true);
+		/* obs_parse_avc_header() allocated it; write_packet_ex()
+		 * frees it for the other tracks */
+		bfree(packet.data);
+	} else {
+		write_packet_ex(stream, &packet, true, false, idx);
+	}
 
 	return true;
 }

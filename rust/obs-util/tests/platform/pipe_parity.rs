@@ -429,11 +429,178 @@ mod process {
         }
     }
 
-    /// obs-rust/obs-studio#192: other threads keep spawning while the
+    /// A FIFO that a dead child reports through, removed on drop.
+    struct Fifo {
+        path: std::path::PathBuf,
+        /// Kept open, so that the child's open never blocks.
+        reader: std::fs::File,
+    }
+
+    impl Fifo {
+        fn new(name: &str) -> Self {
+            use std::os::unix::fs::OpenOptionsExt;
+            let path = std::env::temp_dir().join(format!("obs-{name}-{}", std::process::id()));
+            let c_path = cstring(path.to_str().expect("UTF-8 path").as_bytes());
+            // SAFETY: a live C string.
+            let made = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
+            assert_eq!(made, 0, "mkfifo: {}", std::io::Error::last_os_error());
+            let reader = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&path);
+            match reader {
+                Ok(reader) => Self { path, reader },
+                Err(e) => {
+                    let _ = std::fs::remove_file(&path);
+                    panic!("open the FIFO: {e}");
+                }
+            }
+        }
+
+        /// Waits for a child's `closed` line.
+        fn wait_closed(&self, deadline: std::time::Instant) -> Result<(), String> {
+            use std::io::{ErrorKind, Read};
+            const LINE: &[u8] = b"closed\n";
+            let mut got = Vec::new();
+            while got.len() < LINE.len() {
+                let mut chunk = [0u8; LINE.len()];
+                let left = LINE.len() - got.len();
+                match (&self.reader).read(&mut chunk[..left]) {
+                    Ok(n) if n > 0 => {
+                        got.extend_from_slice(&chunk[..n]);
+                        continue;
+                    }
+                    // No writer yet, or one that has not written.
+                    Ok(_) => {}
+                    Err(e)
+                        if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
+                    Err(e) => return Err(format!("read the FIFO: {e}")),
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err(format!("the child did not report in time, only {got:?}"));
+                }
+                std::thread::sleep(std::time::Duration::from_micros(100));
+            }
+            if got == LINE {
+                Ok(())
+            } else {
+                Err(format!("the child reported {got:?}"))
+            }
+        }
+    }
+
+    impl Drop for Fifo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+
+    /// A live oracle pipe, destroyed on drop.
+    struct OracleHandle(*mut OraclePipe);
+
+    impl Drop for OracleHandle {
+        fn drop(&mut self) {
+            // SAFETY: live pipe, destroyed only here.
+            unsafe { oracle::oracle_os_process_pipe_destroy(self.0) };
+        }
+    }
+
+    /// Starts a child that closes its stdin, waits until it has, and writes
+    /// to it. Returns how many bytes the write took. `before` is shell code
+    /// that runs first.
+    ///
+    /// The child reports through a FIFO, not its stderr: a process that got a
+    /// copy of its stdin has one of its stderr too, so waiting for EOF there
+    /// waits until the leak is gone (#7608).
+    ///
+    /// If the report does not come, the child may be stuck, and destroying
+    /// the pipe would wait for it. The pipe is leaked then, for the caller to
+    /// fail with the message. The child gives up its copy of stdout first,
+    /// because [`crate::common::isolated`] reads that to its end.
+    fn write_to_dead_child(
+        fifo: &Fifo,
+        before: &str,
+        deadline: std::time::Instant,
+    ) -> Result<usize, String> {
+        let cmd = format!(
+            "exec >/dev/null; {before} exec 0<&-; echo closed >'{}'",
+            fifo.path.display()
+        );
+        let big = vec![0xABu8; 1 << 20];
+        let pipe = OracleHandle(spawn_oracle(&cstring(cmd.as_bytes()), &cstring(b"w")));
+        if pipe.0.is_null() {
+            return Err("the child did not start".into());
+        }
+        if let Err(e) = fifo.wait_closed(deadline) {
+            std::mem::forget(pipe);
+            return Err(e);
+        }
+        // SAFETY: live pipe; `big` covers its length.
+        Ok(unsafe { oracle::oracle_os_process_pipe_write(pipe.0, big.as_ptr(), big.len()) })
+    }
+
+    /// Forks a child that stays 5 ms between fork and exit, with a copy of
+    /// every descriptor, and waits for it. `Ok(false)`: the fork failed.
+    fn competing_fork() -> Result<bool, String> {
+        // SAFETY: the child calls only async-signal-safe functions.
+        let pid = unsafe { libc::fork() };
+        if pid == 0 {
+            // SAFETY: as above.
+            unsafe {
+                libc::poll(std::ptr::null_mut(), 0, 5);
+                libc::_exit(0);
+            }
+        }
+        if pid < 0 {
+            return Ok(false);
+        }
+        let mut status = 0;
+        loop {
+            // SAFETY: our own child, and a live status.
+            if unsafe { libc::waitpid(pid, &mut status, 0) } == pid {
+                break;
+            }
+            let e = std::io::Error::last_os_error();
+            if e.kind() != std::io::ErrorKind::Interrupted {
+                return Err(format!("waitpid: {e}"));
+            }
+        }
+        if status == 0 {
+            Ok(true)
+        } else {
+            Err(format!("a competing child ended with status {status:#x}"))
+        }
+    }
+
+    /// What the competing threads did.
+    #[derive(Debug, Default)]
+    struct Competition {
+        forks: usize,
+        /// Forks that failed; the thread tries again.
+        failed_forks: usize,
+        /// Ends the test.
+        error: Option<String>,
+    }
+
+    /// Stops the competing threads when the rounds end, by a panic too: the
+    /// scope would wait for them for ever.
+    struct StopOnDrop<'a>(&'a std::sync::atomic::AtomicBool);
+
+    impl Drop for StopOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// obs-rust/obs-studio#192: other threads keep forking while the
     /// dead-pipe scenario runs, as the other tests in this binary do. Every
-    /// spawn holds [`serial`], so none can land between creating the dead
-    /// child's pipe and writing to it. Without the lock, 2 to 6 of 3000
-    /// writes went through on Linux (see `serial` for why).
+    /// fork holds [`serial`], so none can land between creating the dead
+    /// child's pipe and writing to it. A child forked in between would keep
+    /// the dead child's stdin open, and the write would go through.
+    ///
+    /// The time limit covers the waits for a competing fork and for the dead
+    /// child's report, and is below nextest's own. Each fork and the end of a
+    /// child that has reported have only nextest's.
     #[test]
     fn dead_pipe_write_survives_concurrent_spawns() {
         if !crate::common::isolated(concat!(
@@ -442,55 +609,107 @@ mod process {
         )) {
             return;
         }
-        use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
-        let stop = Arc::new(AtomicBool::new(false));
-        let spawners: Vec<_> = (0..16)
-            .map(|_| {
-                let stop = Arc::clone(&stop);
-                std::thread::spawn(move || {
-                    let cmd = cstring(b"sleep 0.05");
-                    let r = cstring(b"r");
+        use std::sync::{Condvar, Mutex, PoisonError};
+        use std::time::{Duration, Instant};
+        const ROUNDS: usize = 100;
+
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let fifo = Fifo::new("dead-pipe-spawns");
+        let stop = AtomicBool::new(false);
+        let competition = Mutex::new(Competition::default());
+        let progress = Condvar::new();
+        let lock = || competition.lock().unwrap_or_else(PoisonError::into_inner);
+        std::thread::scope(|scope| {
+            let _stop = StopOnDrop(&stop);
+            for _ in 0..4 {
+                scope.spawn(|| {
                     while !stop.load(Ordering::Relaxed) {
-                        let p = {
+                        let result = {
                             let _serial = serial();
-                            spawn_oracle(&cmd, &r)
+                            competing_fork()
                         };
-                        if !p.is_null() {
-                            // SAFETY: live pipe from spawn_oracle.
-                            unsafe { oracle::oracle_os_process_pipe_destroy(p) };
+                        {
+                            let mut c = lock();
+                            match result {
+                                Ok(true) => c.forks += 1,
+                                Ok(false) => c.failed_forks += 1,
+                                Err(e) => c.error = Some(e),
+                            }
                         }
+                        progress.notify_one();
+                        // Let another thread have the lock.
+                        std::thread::sleep(Duration::from_millis(1));
                     }
-                })
-            })
-            .collect();
-        let cmd = cstring(b"echo closed 1>&2; exec 0<&-");
-        let w = cstring(b"w");
-        let big = vec![0xABu8; 1 << 20];
-        let mut leaked = 0;
-        for _ in 0..3000 {
-            let _serial = serial();
-            let opp = spawn_oracle(&cmd, &w);
-            assert!(!opp.is_null());
-            let err = drain_oracle(opp, oracle::oracle_os_process_pipe_read_err);
-            assert_eq!(err, b"closed\n");
-            // SAFETY: live pipe; `big` covers its length.
-            let wrote =
-                unsafe { oracle::oracle_os_process_pipe_write(opp, big.as_ptr(), big.len()) };
-            if wrote != 0 {
-                leaked += 1;
+                });
             }
-            // SAFETY: live pipe.
-            unsafe { oracle::oracle_os_process_pipe_destroy(opp) };
+            let mut seen = 0;
+            for round in 0..ROUNDS {
+                // The lock is not fair: without this wait the rounds keep it,
+                // and nothing competes.
+                {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    let (c, _) = progress
+                        .wait_timeout_while(lock(), left, |c| c.forks == seen && c.error.is_none())
+                        .unwrap_or_else(PoisonError::into_inner);
+                    assert!(c.error.is_none(), "round {round} of {ROUNDS}: {c:?}");
+                    assert!(
+                        c.forks > seen,
+                        "no competing fork in time, round {round} of {ROUNDS}: {c:?}"
+                    );
+                    seen = c.forks;
+                }
+                let wrote = {
+                    let _serial = serial();
+                    write_to_dead_child(&fifo, "", deadline)
+                };
+                assert_eq!(wrote, Ok(0), "round {round} of {ROUNDS}: {:?}", lock());
+            }
+        });
+        let c = lock();
+        eprintln!("{ROUNDS} rounds, {c:?}");
+        assert!(c.error.is_none(), "{c:?}");
+        assert!(c.forks >= ROUNDS, "too few competing forks: {c:?}");
+    }
+
+    /// The control for the test above: its probe must see a process that has
+    /// a copy of the dead child's stdin. `cat` gets one before the child
+    /// closes its own, and keeps it until the pipe is destroyed.
+    #[test]
+    fn dead_pipe_write_sees_a_held_stdin() {
+        if !crate::common::isolated(concat!(
+            module_path!(),
+            "::dead_pipe_write_sees_a_held_stdin"
+        )) {
+            return;
         }
-        stop.store(true, Ordering::Relaxed);
-        for t in spawners {
-            t.join().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let fifo = Fifo::new("dead-pipe-held");
+        let _serial = serial();
+        // Through descriptor 3: a background job's own stdin is /dev/null.
+        let hold = "exec 3<&0; cat <&3 >/dev/null & exec 3<&-;";
+        assert_eq!(write_to_dead_child(&fifo, hold, deadline), Ok(1 << 20));
+    }
+
+    /// A child that never reports fails the wait at its deadline. The helper
+    /// must not wait for that child to end: nextest would kill the test, and
+    /// the message would be lost with it.
+    #[test]
+    fn a_child_that_does_not_report_is_not_waited_for() {
+        if !crate::common::isolated(concat!(
+            module_path!(),
+            "::a_child_that_does_not_report_is_not_waited_for"
+        )) {
+            return;
         }
-        assert_eq!(
-            leaked, 0,
-            "{leaked} of 3000 writes reached a dead child through a leaked fd"
-        );
+        let start = std::time::Instant::now();
+        let fifo = Fifo::new("dead-pipe-stuck");
+        let _serial = serial();
+        let deadline = start + std::time::Duration::from_millis(200);
+        let wrote = write_to_dead_child(&fifo, "sleep 8;", deadline);
+        let took = start.elapsed();
+        assert!(wrote.is_err(), "{wrote:?}");
+        assert!(took.as_secs() < 4, "waited {took:?} for the child");
     }
 
     /// A write to a dead pipe reports a short count on both sides (this

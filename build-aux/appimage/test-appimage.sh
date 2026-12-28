@@ -22,7 +22,9 @@
 #      (obs-rust/obs-studio#7189) binds its owner-only control socket, the
 #      packaged `--mcp-attach` bridge completes initialize, tools/list and a
 #      scenes_list call against it, and loopback HTTP (turned on in the saved
-#      obs-mcp settings) refuses requests without the Bearer token.
+#      obs-mcp settings) refuses requests without the Bearer token. A second
+#      start hands itself to the running OBS and exits with status 0 and no
+#      leaked allocation (obs-rust/obs-studio#7803).
 #   2b. first-start-no-libva: the same first start on a host without libva
 #      (libva.so.2, libva-drm.so.2, libva-x11.so.2 deleted). libva is optional:
 #      OBS must start, render and map no libva; the hostlib/ shim reports it
@@ -921,6 +923,26 @@ if [ "$SCENARIO" = first-start ] || [ "$SCENARIO" = first-start-no-libva ]; then
         if [ -n "$MCP_CHECK" ]; then
             echo "-- The built-in MCP server: control socket, --mcp-attach, loopback HTTP"
             check_mcp
+        fi
+        # The same user starting OBS again: the second instance hands itself
+        # to the running one and exits before libobs starts. It must exit
+        # with status 0 and leave no allocation behind (the copy of its
+        # command line leaked, obs-rust/obs-studio#7803). With no log file
+        # yet, it prints its log, leak count included, to stdout.
+        echo "-- A second instance hands itself to the running one"
+        set +e
+        LD_LIBRARY_PATH="$HOSTILE_LD" timeout 60 dbus-run-session -- "$APPDIR/AppRun" --disable-shutdown-check \
+            >"$OUT/obs-second-stdout.log" 2>&1
+        SECOND_RC=$?
+        set -e
+        LEAKS="$(sed -n 's/.*Number of memory leaks: \(-\{0,1\}[0-9]*\).*/\1/p' "$OUT/obs-second-stdout.log" | tail -1)"
+        echo "second instance: exit status $SECOND_RC, memory leaks: ${LEAKS:-not reported}"
+        if [ "$SECOND_RC" -ne 0 ] || [ "$LEAKS" != 0 ]; then
+            echo "::group::OBS stdout/stderr (second instance)"
+            cat "$OUT/obs-second-stdout.log"
+            echo "::endgroup::"
+            [ "$SECOND_RC" -eq 0 ] || fail "the second instance $(describe_exit "$SECOND_RC") instead of handing off to the running OBS"
+            [ "$LEAKS" = 0 ] || fail "the second instance reported ${LEAKS:-no count of} memory leaks at exit"
         fi
     else
         fail "OBS exited during its first start"

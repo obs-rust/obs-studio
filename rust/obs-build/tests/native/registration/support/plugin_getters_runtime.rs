@@ -23,11 +23,7 @@ fn assert_cases(output: &std::process::Output, name: &str) {
     );
     assert!(!text.to_ascii_lowercase().contains("skipped"), "{text}");
     if name == "test_obs_outputs_rtmp_host" {
-        assert_eq!(
-            text.matches("[  PASSED  ] 12 test(s).").count(),
-            1,
-            "{text}"
-        );
+        crate::native_build::replay_output::assert_all_passed(name, &text);
     }
     eprintln!("{text}");
 }

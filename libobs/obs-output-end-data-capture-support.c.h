@@ -5,17 +5,16 @@
  * group libobs.ported-output-end-data-capture (#6248). Each forwards to the
  * live adapter obs-output-end-data-capture-fields.c.h in libobs.core-output,
  * which calls the helper itself, so the original runs the same code as
- * before. The two thread bodies run on the thread the original starts. */
+ * before. The thread helpers and the two thread bodies are the reference's own
+ * (obs-output-end-data-capture-reference.c.h and -threads-entry.c.h). */
 bool obs_output_end_data_capture_entry_active(const obs_output_t *output);
 bool obs_output_end_data_capture_entry_data_active(obs_output_t *output);
 bool obs_output_end_data_capture_entry_delay_active(const obs_output_t *output);
-bool obs_output_end_data_capture_entry_data_capture_ending(const obs_output_t *output);
-void obs_output_end_data_capture_entry_join_end_thread(obs_output_t *output);
 void obs_output_end_data_capture_entry_stop_params(obs_output_t *output, struct calldata *params);
 void obs_output_end_data_capture_entry_signal_stop(obs_output_t *output, struct calldata *params);
 void obs_output_end_data_capture_entry_log_frame_info(obs_output_t *output);
-void obs_output_end_data_capture_entry_run_end_thread(obs_output_t *output);
-void obs_output_end_data_capture_entry_run_shutdown_thread(obs_output_t *output);
+void *obs_output_end_data_capture_thread(void *data);
+void *obs_output_shutdown_unstarted_encoders_thread(void *data);
 
 static inline bool active(const struct obs_output *output)
 {
@@ -34,12 +33,12 @@ static inline bool data_active(struct obs_output *output)
 
 static inline bool data_capture_ending(const struct obs_output *output)
 {
-	return obs_output_end_data_capture_entry_data_capture_ending(output);
+	return obs_output_data_capture_ending(output);
 }
 
 static inline void join_end_data_capture_thread(struct obs_output *output)
 {
-	obs_output_end_data_capture_entry_join_end_thread(output);
+	obs_output_join_end_threads(output);
 }
 
 static inline void stop_params_init(struct obs_output *output, struct calldata *params)
@@ -59,12 +58,10 @@ static void log_frame_info(struct obs_output *output)
 
 static void *end_data_capture_thread(void *data)
 {
-	obs_output_end_data_capture_entry_run_end_thread(data);
-	return NULL;
+	return obs_output_end_data_capture_thread(data);
 }
 
 static void *shutdown_unstarted_encoders_thread(void *data)
 {
-	obs_output_end_data_capture_entry_run_shutdown_thread(data);
-	return NULL;
+	return obs_output_shutdown_unstarted_encoders_thread(data);
 }

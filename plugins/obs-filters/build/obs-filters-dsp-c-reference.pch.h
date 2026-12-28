@@ -6,4 +6,9 @@
 #pragma once
 
 /* filters-dsp-c-reference.c */
+#include <math.h>
+#include <stdbool.h>
+#include <string.h>
+#include "libobs/media-io/audio-math.h"
+#include "libobs/media-io/media-io-defs.h"
 #include "plugins/obs-filters/filters-dsp.h"

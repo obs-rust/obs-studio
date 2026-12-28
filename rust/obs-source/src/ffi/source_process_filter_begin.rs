@@ -11,6 +11,7 @@ use core::ptr::NonNull;
 unsafe extern "C" {
     fn obs_source_process_filter_begin_clear_bypass(filter: *mut c_void);
     fn obs_source_process_filter_begin_get_target(filter: *mut c_void) -> *mut c_void;
+    fn obs_source_process_filter_begin_release_target(target: *mut c_void);
     fn obs_source_process_filter_begin_get_parent(filter: *mut c_void) -> *mut c_void;
     fn obs_source_process_filter_begin_name(filter: *const c_void) -> *const c_char;
     fn obs_source_process_filter_begin_flags(source: *const c_void) -> u32;
@@ -61,9 +62,24 @@ impl Source {
     }
 }
 
-/// libobs.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Libobs;
+/// libobs. The target it looks up comes with a strong reference, read under
+/// the parent's `filter_mutex`, and is held until it is dropped, so a target
+/// that another thread removes and releases meanwhile is not destroyed under
+/// the draw (#7736).
+#[derive(Debug, Default)]
+pub struct Libobs {
+    /// The looked-up target (NULL without one), once looked up.
+    target: Option<*mut c_void>,
+}
+
+impl Drop for Libobs {
+    fn drop(&mut self) {
+        if let Some(target) = self.target.take() {
+            // SAFETY: the reference the lookup took (NULL is ignored).
+            unsafe { obs_source_process_filter_begin_release_target(target) }
+        }
+    }
+}
 
 impl FilterBegin for Libobs {
     type Source = Source;
@@ -85,7 +101,12 @@ impl FilterBegin for Libobs {
     }
     fn target(&mut self, filter: Source) -> Option<Source> {
         // SAFETY: the caller's live filter.
-        Source::new(unsafe { obs_source_process_filter_begin_get_target(filter.ptr()) })
+        let target = unsafe { obs_source_process_filter_begin_get_target(filter.ptr()) };
+        if let Some(previous) = self.target.replace(target) {
+            // SAFETY: the reference an earlier lookup took (NULL is ignored).
+            unsafe { obs_source_process_filter_begin_release_target(previous) }
+        }
+        Source::new(target)
     }
     fn parent(&mut self, filter: Source) -> Option<Source> {
         // SAFETY: the caller's live filter.
@@ -191,7 +212,7 @@ pub unsafe extern "C" fn obs_source_process_filter_begin_with_color_space(
     allow_direct: c_int,
 ) -> bool {
     process_filter_begin_with_color_space(
-        &mut Libobs,
+        &mut Libobs::default(),
         Source::new(filter),
         format,
         space,
@@ -209,5 +230,10 @@ pub unsafe extern "C" fn obs_source_process_filter_begin(
     format: c_int,
     allow_direct: c_int,
 ) -> bool {
-    process_filter_begin(&mut Libobs, Source::new(filter), format, allow_direct)
+    process_filter_begin(
+        &mut Libobs::default(),
+        Source::new(filter),
+        format,
+        allow_direct,
+    )
 }

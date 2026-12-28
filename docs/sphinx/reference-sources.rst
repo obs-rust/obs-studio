@@ -206,6 +206,12 @@ Source Definition Structure (obs_source_info)
    Returns the width/height of the source.  These callbacks are required
    if this is a video source and is synchronous.
 
+   For a filter, these can be called from any thread, also while
+   :c:member:`obs_source_info.filter_remove` runs for the same filter or
+   shortly after it, but never after
+   :c:member:`obs_source_info.destroy`.  :c:func:`obs_filter_get_target()`
+   and :c:func:`obs_filter_get_parent()` can then return *NULL*.
+
    (Author's note: These should really be consolidated in to one
    function, not two)
 
@@ -317,6 +323,16 @@ Source Definition Structure (obs_source_info)
    :return:       New video frame data.  This can defer video data to
                   be drawn later if time is needed for processing
 
+   .. warning::
+
+      Do not enter graphics in this callback (:c:func:`obs_enter_graphics()`),
+      and do not wait for a thread that does.  libobs holds locks of the
+      source here that drawing the source needs too, so OBS can freeze.
+      Set a flag here, and do the GPU work in
+      :c:member:`obs_source_info.video_tick` or
+      :c:member:`obs_source_info.video_render`.  OBS logs a warning, once
+      per filter id, when a filter enters graphics in this callback.
+
 .. member:: struct obs_audio_data *(*obs_source_info.filter_audio)(void *data, struct obs_audio_data *audio)
 
    Called to filter raw audio data.  This function is only used with
@@ -330,6 +346,16 @@ Source Definition Structure (obs_source_info)
                   the next call to the
                   :c:member:`obs_source_info.filter_audio` callback or
                   until the filter is removed/destroyed
+
+   .. warning::
+
+      Do not enter graphics in this callback (:c:func:`obs_enter_graphics()`),
+      and do not wait for a thread that does.  libobs holds locks of the
+      source here that drawing the source needs too, so OBS can freeze.
+      Set a flag here, and do the GPU work in
+      :c:member:`obs_source_info.video_tick` or
+      :c:member:`obs_source_info.video_render`.  OBS logs a warning, once
+      per filter id, when a filter enters graphics in this callback.
 
 .. member:: void (*obs_source_info.enum_active_sources)(void *data, obs_source_enum_proc_t enum_callback, void *param)
 

@@ -235,6 +235,7 @@ SimpleOutput::SimpleOutput(OBSBasic *main_) : BasicOutputHandler(main_)
 			stopReplayBuffer.Connect(signal, "stop", OBSStopReplayBuffer, this);
 			replayBufferStopping.Connect(signal, "stopping", OBSReplayBufferStopping, this);
 			replayBufferSaved.Connect(signal, "saved", OBSReplayBufferSaved, this);
+			replayBufferSaveFailed.Connect(signal, "save_failed", OBSReplayBufferSaveFailed, this);
 		}
 
 		const char *mux = "ffmpeg_muxer";
@@ -360,16 +361,18 @@ void SimpleOutput::Update()
 	preset = config_get_string(main->Config(), "SimpleOutput", presetType);
 
 	/* Only use preset2 for legacy/FFmpeg NVENC Encoder. */
-	if (strncmp(encoder_id, "ffmpeg_", 7) == 0 && strcmp(presetType, "NVENCPreset2") == 0) {
-		obs_data_set_string(videoSettings, "preset2", preset);
-	} else {
-		obs_data_set_string(videoSettings, "preset", preset);
+	if (strcmp(encoder_id, "ffmpeg_vaapi_tex") != 0) {
+		if (strncmp(encoder_id, "ffmpeg_", 7) == 0 && strcmp(presetType, "NVENCPreset2") == 0) {
+			obs_data_set_string(videoSettings, "preset2", preset);
+		} else {
+			obs_data_set_string(videoSettings, "preset", preset);
+		}
 	}
 
 	obs_data_set_string(videoSettings, "rate_control", "CBR");
 	obs_data_set_int(videoSettings, "bitrate", videoBitrate);
 
-	if (advanced) {
+	if (advanced && strcmp(encoder_id, "ffmpeg_vaapi_tex") != 0) {
 		obs_data_set_string(videoSettings, "x264opts", custom);
 	}
 
@@ -377,6 +380,13 @@ void SimpleOutput::Update()
 	obs_data_set_int(audioSettings, "bitrate", audioBitrate);
 
 	obs_service_apply_encoder_settings(main->GetService(), videoSettings, audioSettings);
+	// Some services supply x264 options even if a hardware encoder is chosen.
+	// Keep their bitrate/keyframe recommendations, not their x264-only keys.
+	if (strcmp(encoder_id, "ffmpeg_vaapi_tex") == 0) {
+		obs_data_erase(videoSettings, "x264opts");
+		obs_data_erase(videoSettings, "preset");
+		obs_data_erase(videoSettings, "preset2");
+	}
 
 	if (!enforceBitrate) {
 		int maxVideoBitrate;
@@ -1010,7 +1020,7 @@ bool SimpleOutput::StartRecording()
 		return false;
 	}
 
-	StartCompanionRecording(lastRecordingPath);
+	StartCompanionRecording(lastRecordingPath, CompanionRecordTrigger::LinkedMainRecord);
 	return true;
 }
 
@@ -1042,7 +1052,7 @@ void SimpleOutput::StopStreaming(bool force)
 
 void SimpleOutput::StopRecording(bool force)
 {
-	StopCompanionRecording(force);
+	StopCompanionRecordingForTrigger(CompanionRecordTrigger::LinkedMainRecord, force);
 	if (force) {
 		obs_output_force_stop(fileOutput);
 	} else {
@@ -1066,7 +1076,7 @@ bool SimpleOutput::StreamingActive() const
 
 bool SimpleOutput::RecordingActive() const
 {
-	return obs_output_active(fileOutput) || CompanionRecordingActive();
+	return obs_output_active(fileOutput);
 }
 
 bool SimpleOutput::ReplayBufferActive() const

@@ -15,4 +15,4 @@ Fixes #  <!-- or Refs # when this does not complete the issue -->
 - [ ] User-visible change: its line in `docs/features.md` is added or updated (not applicable: no user-visible change)
 - [ ] (Optional) Local gate passed and the pushed head is stamped; otherwise PR CI runs the full suite
 - [ ] Warning or flag changes (`-W...`, ratchets): built with scripting ON (PR CI builds no OBS app: run `gh workflow run ci.yml --ref <branch>` for the full builds) and cross-checked with clang and MSVC
-- [ ] Intentional differences from C listed in the parity test header and rust/README.md (ports)
+- [ ] Intentional differences from C listed in the parity test header and the port's record in rust/README.d/ (ports)

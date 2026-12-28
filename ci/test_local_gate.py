@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -535,6 +536,51 @@ class CrossTargetsTest(unittest.TestCase):
         self.assertIn("cross-release", local_gate.LANES)
 
 
+class SysrootQueryTest(unittest.TestCase):
+    """`soldr rustc --print sysroot` took up to 876 s with nothing in the log (#7823)."""
+
+    def query(self, script: str) -> tuple[bool, str]:
+        with tempfile.TemporaryDirectory() as directory:
+            soldr = Path(directory) / "soldr"
+            soldr.write_text(f"#!/bin/sh\n{script}\necho {directory}\n")
+            soldr.chmod(0o755)
+            library = Path(directory) / "lib/rustlib/some-target/lib"
+            library.mkdir(parents=True)
+            (library / "libcore-1.rlib").touch()
+            code = "import local_gate; print('installed', local_gate.target_std_installed('some-target'))"
+            started = time.monotonic()
+            done = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parent, text=True, timeout=20,
+                                  env={**os.environ, "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}"},
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=True)
+            return time.monotonic() - started < 15, done.stdout
+
+    def test_the_command_its_messages_and_its_time_reach_the_log(self):
+        _, output = self.query("echo waiting for a lock >&2")
+        self.assertIn("+ soldr rustc --print sysroot", output)
+        self.assertIn("waiting for a lock", output)
+        self.assertRegex(output, r"soldr rustc --print sysroot: \d+\.\d\d s")
+        self.assertIn("installed True", output)
+
+    def test_a_child_that_keeps_the_output_open_does_not_hold_the_query(self):
+        quick, output = self.query("sleep 16 2>/dev/null &")
+        self.assertTrue(quick)
+        self.assertIn("installed True", output)
+
+
+class CpuLimitTest(unittest.TestCase):
+    def test_the_cgroup_quota_lowers_the_cpu_count(self):
+        with tempfile.TemporaryDirectory() as directory:
+            quota = Path(directory) / "cpu.max"
+            for text, expected in (("max 100000\n", 80), ("400000 100000\n", 4), ("1600000 100000\n", 16),
+                                   ("50000 100000\n", 1), ("junk\n", 80), (None, 80)):
+                quota.unlink(missing_ok=True)
+                if text is not None:
+                    quota.write_text(text)
+                with self.subTest(text=text), mock.patch.object(local_gate, "CGROUP_CPU_MAX", quota), \
+                        mock.patch.object(local_gate.os, "process_cpu_count", create=True, return_value=80):
+                    self.assertEqual(local_gate.cpu_limit(), expected)
+
+
 class ClientLanesTest(unittest.TestCase):
     TARGETS = (
         "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
@@ -551,8 +597,8 @@ class ClientLanesTest(unittest.TestCase):
                 for name in ("tracked_files", "changed_since_master"):
                     stack.enter_context(mock.patch.object(local_gate, name, return_value=[]))
                 for name in ("clang_format", "gersemi", "ruff_ratchet", "self_test",
-                             "check_test_binary_inventory", "check_feature_sets", "platform_ifdef_ratchet",
-                             "perf_guard_lint", "knowledge_lint", "add_target"):
+                             "check_test_binary_inventory", "check_feature_sets", "platform_ifdef_ratchet", "live_c_ratchet",
+                             "retired_c_tests", "perf_guard_lint", "knowledge_lint", "add_target"):
                     stack.enter_context(mock.patch.object(local_gate, name))
                 stack.enter_context(mock.patch.object(local_gate, "host_target", return_value=host, create=True))
                 stack.enter_context(mock.patch.object(local_gate, "run", side_effect=capture))
@@ -856,6 +902,9 @@ class TestDiffGnuOracleTest(unittest.TestCase):
             raise AssertionError(cmd)
 
         with (
+            # The merge queue runs this file too, and there the files come
+            # from the event (ci/test_rust_scope.py).
+            mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}),
             mock.patch.object(local_gate.subprocess, "run", side_effect=fake_subprocess),
             mock.patch.object(local_gate, "rust_tests"),
             mock.patch.object(local_gate, "run", side_effect=lambda cmd, *a, **k: cargo.append(cmd)),
@@ -906,7 +955,7 @@ class CargoMetadataPorcelainTest(unittest.TestCase):
             raise AssertionError(cmd)
 
         with (
-            mock.patch.dict(os.environ, {"SOLDR_PORCELAIN": "1"}),
+            mock.patch.dict(os.environ, {"SOLDR_PORCELAIN": "1", "GITHUB_EVENT_NAME": "pull_request"}),
             mock.patch.object(local_gate.subprocess, "run", side_effect=fake_subprocess),
             self.assertRaises(self.Stop),
         ):

@@ -20,9 +20,13 @@
 //! No intentional differences or exclusions.
 
 use core::ffi::c_void;
+use core::mem::ManuallyDrop;
+use core::ptr::NonNull;
 
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
 use obs_source::audio_render_steps::{self, Host, MAX_AUDIO_MIXES};
 use obs_source::ffi::source_audio_render_steps::{self as rust, AudioMix, AudioOutputData};
+use obs_util::ffi::deque::deque;
 use proptest::prelude::*;
 
 #[repr(C)]
@@ -91,13 +95,8 @@ unsafe extern "C" {
     fn obs_source_audio_render_steps_has_context_data(source: *const c_void) -> bool;
     fn obs_source_audio_render_steps_has_audio_mix(source: *const c_void) -> bool;
     fn obs_source_audio_render_steps_is_submix(source: *const c_void) -> bool;
-    fn obs_source_audio_render_steps_lock(source: *mut c_void);
-    fn obs_source_audio_render_steps_unlock(source: *mut c_void);
     fn obs_source_audio_render_steps_set_audio_pending(source: *mut c_void, pending: bool);
-    fn obs_source_audio_render_steps_audio_ts(source: *const c_void) -> u64;
-    fn obs_source_audio_render_steps_set_audio_ts(source: *mut c_void, ts: u64);
     fn obs_source_audio_render_steps_audio_mixers(source: *const c_void) -> u32;
-    fn obs_source_audio_render_steps_input_size(source: *const c_void) -> usize;
     fn obs_source_audio_render_steps_snapshot(
         source: *const c_void,
         mix: usize,
@@ -107,7 +106,12 @@ unsafe extern "C" {
     fn obs_source_audio_render_steps_mix_buf(source: *mut c_void, channel: usize) -> *mut f32;
     fn obs_source_audio_render_steps_clear_output(source: *mut c_void, mix: usize, bytes: usize);
     fn obs_source_audio_render_steps_clear_mix_buf(source: *mut c_void, bytes: usize);
-    fn obs_source_audio_render_steps_peek_input(source: *mut c_void, channel: usize, size: usize);
+    fn obs_source_audio_render_steps_peek_input(
+        source: *mut c_void,
+        input: *mut deque,
+        channel: usize,
+        size: usize,
+    );
     fn obs_source_audio_render_steps_copy_output(
         source: *mut c_void,
         mix: usize,
@@ -195,12 +199,46 @@ struct MutantHost {
     ts: core::cell::Cell<Option<u64>>,
 }
 
+/// `audio_buf_mutex`, taken unless the mutant leaves it out.
+struct MaybeLocked {
+    buffers: ManuallyDrop<AudioBuffers>,
+    locked: bool,
+}
+
+impl MaybeLocked {
+    /// # Safety
+    /// A live, non-null source whose mutex this thread does not hold.
+    unsafe fn new(source: *mut c_void, locked: bool) -> Self {
+        let source = NonNull::new(source).unwrap();
+        // SAFETY: the caller's; without the lock, only this thread uses the
+        // oracle's source.
+        let buffers = unsafe {
+            if locked {
+                ManuallyDrop::new(AudioBuffers::lock(source))
+            } else {
+                AudioBuffers::held(source)
+            }
+        };
+        Self { buffers, locked }
+    }
+}
+
+impl Drop for MaybeLocked {
+    fn drop(&mut self) {
+        if self.locked {
+            // SAFETY: locked in `new`, and dropped only here.
+            unsafe { ManuallyDrop::drop(&mut self.buffers) }
+        }
+    }
+}
+
 // SAFETY (every call): the oracle's live source with the buffers its route
 // needs, called as the core calls the production host.
 impl Host for MutantHost {
     type Source = Src;
     type Mix = AudioMix;
     type Planes = AudioOutputData;
+    type Buffers<'a> = MaybeLocked;
 
     fn has_output_buffer(&self, s: Src) -> bool {
         unsafe { obs_source_audio_render_steps_has_output_buffer(s.0) }
@@ -216,32 +254,26 @@ impl Host for MutantHost {
     }
     fn is_submix(&self, s: Src) -> bool {
         if self.mutant == Mutant::TsBeforeLock {
-            self.ts
-                .set(Some(unsafe { obs_source_audio_render_steps_audio_ts(s.0) }));
+            self.ts.set(Some(
+                unsafe { MaybeLocked::new(s.0, false) }.buffers.audio_ts(),
+            ));
         }
         self.mutant != Mutant::NoSubmix && unsafe { obs_source_audio_render_steps_is_submix(s.0) }
     }
-    fn lock(&self, s: Src) {
-        if self.mutant != Mutant::NoLock {
-            unsafe { obs_source_audio_render_steps_lock(s.0) }
-        }
-    }
-    fn unlock(&self, s: Src) {
-        if self.mutant != Mutant::NoLock {
-            unsafe { obs_source_audio_render_steps_unlock(s.0) }
-        }
+    fn lock(&self, s: Src) -> MaybeLocked {
+        unsafe { MaybeLocked::new(s.0, self.mutant != Mutant::NoLock) }
     }
     fn set_audio_pending(&self, s: Src, pending: bool) {
         unsafe { obs_source_audio_render_steps_set_audio_pending(s.0, pending) }
     }
-    fn audio_ts(&self, s: Src) -> u64 {
+    fn audio_ts(&self, held: &MaybeLocked) -> u64 {
         if let (Mutant::TsBeforeLock, Some(ts)) = (self.mutant, self.ts.get()) {
             return ts;
         }
-        unsafe { obs_source_audio_render_steps_audio_ts(s.0) }
+        held.buffers.audio_ts()
     }
-    fn set_audio_ts(&self, s: Src, ts: u64) {
-        unsafe { obs_source_audio_render_steps_set_audio_ts(s.0, ts) }
+    fn set_audio_ts(&self, held: &MaybeLocked, ts: u64) {
+        held.buffers.set_audio_ts(ts);
     }
     fn audio_mixers(&self, s: Src) -> u32 {
         if self.mutant == Mutant::MixersOnce
@@ -253,8 +285,8 @@ impl Host for MutantHost {
         self.mixers.set(Some(m));
         m
     }
-    fn input_size(&self, s: Src) -> usize {
-        unsafe { obs_source_audio_render_steps_input_size(s.0) }
+    fn input_size(&self, held: &MaybeLocked) -> usize {
+        held.buffers.input_size(0)
     }
     fn new_mix(&self) -> AudioMix {
         AudioMix {
@@ -356,8 +388,15 @@ impl Host for MutantHost {
         };
         unsafe { obs_source_audio_render_steps_output_audio(s.0, data, channels, sample_rate, ts) }
     }
-    fn peek_input(&self, s: Src, channel: usize, size: usize) {
-        unsafe { obs_source_audio_render_steps_peek_input(s.0, channel, size) }
+    fn peek_input(&self, s: Src, held: &MaybeLocked, channel: usize, size: usize) {
+        unsafe {
+            obs_source_audio_render_steps_peek_input(
+                s.0,
+                held.buffers.input(channel),
+                channel,
+                size,
+            );
+        }
     }
     fn copy_output(&self, s: Src, mix: usize, channel: usize, size: usize) {
         unsafe { obs_source_audio_render_steps_copy_output(s.0, mix, channel, size) }

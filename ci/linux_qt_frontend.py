@@ -9,6 +9,9 @@ runs the Qt-linked cmocka tests (tests.d fragments that find Qt6).
 
 Env: CCACHE_DIR (optional), CTEST_JOBS (default 4).
 
+The build's -Wshadow warnings show the names MSVC rejects in the Windows app
+(C4458, #7804); ci/linux_qt_frontend_shadow.py picks them out and fails the job.
+
 After the tests it runs the C++ lint report (ci/cpp_lint.py, #5453) on the
 build's compile DB. The report never fails the job.
 """
@@ -22,13 +25,15 @@ import sys
 import time
 from pathlib import Path
 
+import linux_qt_frontend_shadow
+
 SRC = Path(__file__).resolve().parent.parent
 FRAGMENTS = SRC / "test" / "cmocka" / "tests.d"
 USAGE = "usage: {name} QT_PREFIX FFMPEG_PREFIX BUILD_DIR"
 # Test execution reads the build tree; keep it short and explicit.
 ENABLE_FLAGS = [
     "-DENABLE_UNIT_TESTS=ON",
-    "-DENABLE_RUST_LIBOBS=OFF",
+    "-DOBS_BRAND_RUST=OFF",
     "-DENABLE_FRONTEND=ON",
     "-DENABLE_SCRIPTING=OFF",
     "-DENABLE_BROWSER=OFF",
@@ -43,7 +48,10 @@ ENABLE_FLAGS = [
     "-DENABLE_VLC=OFF",
     "-DENABLE_NEW_MPEGTS_OUTPUT=OFF",
     "-DENABLE_NATIVE_NVENC=OFF",
+    "-DOBS_SHADOW_WARNINGS=ON",
 ]
+# The app, and the Qt plugin whose changes start this lane.
+APP_TARGETS = ["obs-studio", "frontend-tools"]
 # The shared Qt facade, exercised against the same real prefix, offscreen.
 # Supplying the prefix makes missing Qt a failure rather than a local skip.
 # The command the real-Qt facade tests run with (ci/ on PYTHONPATH, #2311).
@@ -93,6 +101,21 @@ def qt_fragments() -> list[str]:
     return sorted(
         path.stem for path in FRAGMENTS.glob("*.cmake") if "Qt6" in path.read_text(encoding="utf-8")
     )
+
+
+# A test a fragment names in add_test(). A fragment can register several, e.g.
+# test_vst3_host.cmake's C++/Rust comparisons (#5539).
+REGISTERED = re.compile(r"\bNAME\s+(test_\w+)")
+
+
+def registered_tests(built: list[str]) -> list[str]:
+    """The built fragments' own names, then the other tests they register."""
+    extra = {
+        name
+        for fragment in built
+        for name in REGISTERED.findall((FRAGMENTS / f"{fragment}.cmake").read_text(encoding="utf-8"))
+    }
+    return [*built, *sorted(extra - set(built))]
 
 
 # Qt fragments that may have no target, with the reason. Any other fragment
@@ -192,8 +215,9 @@ def run(qt: Path, ff: Path, build: Path) -> None:
     print(f"== Qt-linked tests: {' '.join(built)}")
 
     start = time.monotonic()
-    checked(["ninja", "-C", str(build), "obs-studio", *built])
+    output = checked(["ninja", "-C", str(build), *APP_TARGETS, *built]).stdout
     phase("build", start)
+    shadow_check(output, build)
 
     os.environ["LD_LIBRARY_PATH"] = f"{qt}/lib:{os.environ['LD_LIBRARY_PATH']}"
     os.environ["QT_PLUGIN_PATH"] = f"{qt}/plugins"
@@ -204,13 +228,23 @@ def run(qt: Path, ff: Path, build: Path) -> None:
     start = time.monotonic()
     checked([
         "xvfb-run", "-a", "ctest", "--test-dir", str(build), "--output-on-failure",
-        "-j", os.environ.get("CTEST_JOBS") or "4", "-R", ctest_regex(built),
+        "-j", os.environ.get("CTEST_JOBS") or "4", "-R", ctest_regex(registered_tests(built)),
     ])
     phase("test", start)
 
     start = time.monotonic()
     cpp_lint(build)
     phase("lint", start)
+
+
+def shadow_check(output: str, build: Path) -> None:
+    """Exit 1 on a name the Windows app build rejects (#7804)."""
+    start = time.monotonic()
+    problems = linux_qt_frontend_shadow.problems(output, build, SRC)
+    phase("shadow", start)
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
+        sys.exit(1)
 
 
 def cpp_lint(build: Path) -> None:

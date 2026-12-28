@@ -3,7 +3,7 @@
 /* ------------------------------------------------------------------------- */
 /* helper funcs                                                              */
 
-static bool has_elevation_internal()
+static bool has_elevation_internal(void)
 {
 	SID_IDENTIFIER_AUTHORITY sia = SECURITY_NT_AUTHORITY;
 	PSID sid = NULL;
@@ -20,7 +20,7 @@ static bool has_elevation_internal()
 	return elevated;
 }
 
-static bool has_elevation()
+static bool has_elevation(void)
 {
 	static bool elevated = false;
 	static bool initialized = false;
@@ -32,11 +32,11 @@ static bool has_elevation()
 	return elevated;
 }
 
-static bool add_aap_perms(const wchar_t *dir)
+static bool add_aap_perms(wchar_t *dir)
 {
 	PSECURITY_DESCRIPTOR sd = NULL;
-	SID *aap_sid = NULL;
-	SID *bu_sid = NULL;
+	PSID aap_sid = NULL;
+	PSID bu_sid = NULL;
 	PACL new_dacl1 = NULL;
 	PACL new_dacl2 = NULL;
 	bool success = false;
@@ -72,8 +72,8 @@ static bool add_aap_perms(const wchar_t *dir)
 		goto fail;
 	}
 
-	if (SetNamedSecurityInfoW((wchar_t *)dir, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, new_dacl2,
-				  NULL) != ERROR_SUCCESS) {
+	if (SetNamedSecurityInfoW(dir, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, new_dacl2, NULL) !=
+	    ERROR_SUCCESS) {
 		goto fail;
 	}
 
@@ -137,6 +137,8 @@ static LSTATUS get_reg(HKEY hkey, LPCWSTR sub_key, LPCWSTR value_name, bool b64)
 
 static bool programdata64_hook_exists = false;
 static bool programdata32_hook_exists = false;
+
+char *get_hook_path(bool b64);
 
 char *get_hook_path(bool b64)
 {
@@ -326,7 +328,9 @@ finish:
 		RegCloseKey(key);
 }
 
-void init_hook_files()
+void init_hook_files(void);
+
+void init_hook_files(void)
 {
 	if (update_hook_file(true)) {
 		programdata64_hook_exists = true;

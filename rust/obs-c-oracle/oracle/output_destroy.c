@@ -592,8 +592,21 @@ static bool logs_equal(const struct od_log *x, const struct od_log *y)
 	return true;
 }
 
-/* Bit 0: the logs differ; bit 1: a log overflowed. */
-static unsigned compare(destroy_fn expected, destroy_fn actual, const struct od_script *s)
+/* Leaves out the sleeps of the wait for a running stop. */
+static void drop_sleeps(struct od_log *log)
+{
+	unsigned kept = 0;
+	unsigned count = log->count < OD_LOG_MAX ? log->count : OD_LOG_MAX;
+	for (unsigned i = 0; i < count; i++)
+		if (log->entries[i].op != OP_SLEEP)
+			log->entries[kept++] = log->entries[i];
+	log->count -= count - kept;
+}
+
+/* Bit 0: the logs differ; bit 1: a log overflowed. `rust`: the wait for a
+ * running stop is the Rust thread owner's (#7705), which sees no stop of this
+ * oracle's output and calls no stand-in. */
+static unsigned compare(destroy_fn expected, destroy_fn actual, const struct od_script *s, bool rust)
 {
 	struct od_log *logs = calloc(2, sizeof(*logs));
 	if (!logs)
@@ -603,6 +616,8 @@ static unsigned compare(destroy_fn expected, destroy_fn actual, const struct od_
 	unsigned result = 0;
 	if (logs[0].count > OD_LOG_MAX || logs[1].count > OD_LOG_MAX)
 		result |= 2;
+	if (rust)
+		drop_sleeps(&logs[0]);
 	if (!logs_equal(&logs[0], &logs[1]))
 		result |= 1;
 	free(logs);
@@ -623,7 +638,7 @@ size_t oracle_output_destroy_script_size(void)
 /* The original against the Rust export `actual`. */
 unsigned oracle_output_destroy_probe(destroy_fn actual, const struct od_script *script)
 {
-	return compare(oracle_obs_output_destroy, actual, script);
+	return compare(oracle_obs_output_destroy, actual, script, true);
 }
 
 unsigned oracle_output_destroy_mutants(void)
@@ -637,7 +652,7 @@ unsigned oracle_output_destroy_mutant_probe(unsigned index, const struct od_scri
 	if (index >= OD_MUTANTS)
 		return 0;
 	current_shape = &shapes[index];
-	unsigned result = compare(oracle_obs_output_destroy, mutant_destroy, script);
+	unsigned result = compare(oracle_obs_output_destroy, mutant_destroy, script, false);
 	current_shape = NULL;
 	return result;
 }

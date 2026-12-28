@@ -32,7 +32,7 @@ fn canonical_source_audio_buffer_getters_swap_is_registered() {
     assert!(group.contains("#include \"libobs/obs-source-audio-buffer-getters.c.h\""));
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-source+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-source-audio-buffer-getters.c.h\""));
-    assert!(hybrid.contains("#include \"libobs/obs-source-audio-buffer-getters-fields.c.h\""));
+    assert!(hybrid.contains("#include \"libobs/obs-source-audio-buffers-fields.c.h\""));
     let exports = fs::read_to_string(
         root.join("libobs/cmake/rust-exports.d/obs-source-source_audio_buffer_getters.txt"),
     )

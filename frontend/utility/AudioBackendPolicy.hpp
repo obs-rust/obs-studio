@@ -109,6 +109,31 @@ inline const char *DevicePropertyForSource(const char *sourceId)
 	return "device_id";
 }
 
+inline const char *LegacySettingKeyForSource(const char *sourceId)
+{
+	if (!sourceId || !*sourceId) {
+		return "";
+	}
+	if (std::strcmp(sourceId, "wasapi_input_capture") == 0) {
+		return "legacy_shared_mode";
+	}
+	if (std::strcmp(sourceId, "alsa_input_capture") == 0) {
+		return "legacy_rw";
+	}
+	if (std::strcmp(sourceId, "coreaudio_input_capture") == 0) {
+		return "legacy_audioqueue";
+	}
+	return "";
+}
+
+inline const char *EffectiveLegacySettingKey(const char *sourceId, const char *legacySettingKey)
+{
+	if (legacySettingKey && *legacySettingKey) {
+		return legacySettingKey;
+	}
+	return LegacySettingKeyForSource(sourceId);
+}
+
 inline std::string NormalizeConfiguredId(const char *configuredBackend)
 {
 	if (!configuredBackend || !*configuredBackend || std::strcmp(configuredBackend, "default") == 0 ||
@@ -137,16 +162,13 @@ inline Entry ResolveAutoEntry(const AvailableSources &avail, const char *default
 			     "wasapi_input_capture",
 			     "device_id",
 			     false,
-			     ""};
+			     "legacy_shared_mode"};
 	}
 	if (avail.coreaudio) {
-		return Entry{"coreaudio",
-			     "CoreAudio HAL (Low-Latency)",
-			     "CoreAudio HAL",
-			     "coreaudio_input_capture",
-			     "device_id",
-			     false,
-			     ""};
+		return Entry{"coreaudio",        "CoreAudio HAL (Low-Latency)",
+			     "CoreAudio HAL",    "coreaudio_input_capture",
+			     "device_id",        false,
+			     "legacy_audioqueue"};
 	}
 	if (avail.pulseaudio) {
 		return Entry{"pulseaudio",
@@ -158,7 +180,7 @@ inline Entry ResolveAutoEntry(const AvailableSources &avail, const char *default
 			     ""};
 	}
 	if (avail.alsa) {
-		return Entry{"alsa", "ALSA (mmap)", "ALSA mmap", "alsa_input_capture", "device_id", false, ""};
+		return Entry{"alsa", "ALSA (mmap)", "ALSA mmap", "alsa_input_capture", "device_id", false, "legacy_rw"};
 	}
 	if (avail.asio) {
 		return Entry{"asio", "ASIO (Low-Latency)", "ASIO", "asio_input", "device_name", false, ""};
@@ -175,7 +197,13 @@ inline Entry ResolveAutoEntry(const AvailableSources &avail, const char *default
 
 	const std::string defId = (defaultInputId && *defaultInputId) ? defaultInputId : "";
 	const std::string shortName = SourceBackendName(defId.c_str());
-	return Entry{"default", shortName, shortName, defId, DevicePropertyForSource(defId.c_str()), false, ""};
+	return Entry{"default",
+		     shortName,
+		     shortName,
+		     defId,
+		     DevicePropertyForSource(defId.c_str()),
+		     false,
+		     LegacySettingKeyForSource(defId.c_str())};
 }
 
 inline std::vector<Entry> AvailableBackends(const AvailableSources &avail, const char *defaultInputId)
@@ -189,7 +217,7 @@ inline std::vector<Entry> AvailableBackends(const AvailableSources &avail, const
 		autoEntry.inputSourceId,
 		autoEntry.devicePropName,
 		false,
-		"",
+		autoEntry.legacySettingKey,
 	});
 
 	if (avail.asio) {
@@ -197,7 +225,7 @@ inline std::vector<Entry> AvailableBackends(const AvailableSources &avail, const
 	}
 	if (avail.wasapi) {
 		entries.push_back(Entry{"wasapi", "WASAPI (Low-Latency / Exclusive)", "WASAPI Low-Latency",
-					"wasapi_input_capture", "device_id", false, ""});
+					"wasapi_input_capture", "device_id", false, "legacy_shared_mode"});
 		entries.push_back(Entry{"wasapi_legacy", "WASAPI (Legacy Shared)", "WASAPI Legacy",
 					"wasapi_input_capture", "device_id", true, "legacy_shared_mode"});
 	}
@@ -209,8 +237,8 @@ inline std::vector<Entry> AvailableBackends(const AvailableSources &avail, const
 		entries.push_back(Entry{"jack", "JACK (RT Lock-Free)", "JACK", "jack_output_capture", "", false, ""});
 	}
 	if (avail.alsa) {
-		entries.push_back(
-			Entry{"alsa", "ALSA (mmap)", "ALSA mmap", "alsa_input_capture", "device_id", false, ""});
+		entries.push_back(Entry{"alsa", "ALSA (mmap)", "ALSA mmap", "alsa_input_capture", "device_id", false,
+					"legacy_rw"});
 	}
 	if (avail.pulseaudio) {
 		entries.push_back(Entry{"pulseaudio", "PulseAudio (Legacy)", "PulseAudio", "pulse_input_capture",
@@ -222,7 +250,7 @@ inline std::vector<Entry> AvailableBackends(const AvailableSources &avail, const
 	}
 	if (avail.coreaudio) {
 		entries.push_back(Entry{"coreaudio", "CoreAudio HAL (Low-Latency)", "CoreAudio HAL",
-					"coreaudio_input_capture", "device_id", false, ""});
+					"coreaudio_input_capture", "device_id", false, "legacy_audioqueue"});
 		entries.push_back(Entry{"coreaudio_legacy", "CoreAudio (Legacy AudioQueue)", "CoreAudio Legacy",
 					"coreaudio_input_capture", "device_id", true, "legacy_audioqueue"});
 	}
@@ -257,7 +285,7 @@ inline ResolvedBackend ResolveBackend(const char *configuredBackend, const Avail
 		autoEntry.inputSourceId,
 		autoEntry.devicePropName,
 		false,
-		"",
+		autoEntry.legacySettingKey,
 	};
 }
 

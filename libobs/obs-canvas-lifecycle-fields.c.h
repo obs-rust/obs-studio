@@ -46,12 +46,6 @@ void obs_canvas_lifecycle_set_flags(obs_canvas_t *canvas, uint32_t flags)
 	canvas->flags = flags;
 }
 
-uint32_t obs_canvas_lifecycle_flags(const obs_canvas_t *canvas);
-uint32_t obs_canvas_lifecycle_flags(const obs_canvas_t *canvas)
-{
-	return canvas->flags;
-}
-
 bool obs_canvas_lifecycle_context_init(obs_canvas_t *canvas, const char *name, const char *uuid, bool private);
 bool obs_canvas_lifecycle_context_init(obs_canvas_t *canvas, const char *name, const char *uuid, bool private)
 {
@@ -100,7 +94,7 @@ void obs_canvas_lifecycle_create_mix(obs_canvas_t *canvas)
 	canvas->mix = obs_create_video_mix(&canvas->ovi);
 	if (canvas->mix) {
 		canvas->mix->view = &canvas->view;
-		canvas->mix->mix_audio = obs_canvas_rules_mix_audio(canvas->flags);
+		canvas->mix->mix_audio = obs_canvas_rules_mix_audio(obs_canvas_get_flags(canvas));
 
 		pthread_mutex_lock(&obs->video.mixes_mutex);
 		da_push_back(obs->video.mixes, &canvas->mix);
@@ -145,6 +139,45 @@ void obs_canvas_lifecycle_clear_mix(obs_canvas_t *canvas)
 	obs_canvas_clear_mix(canvas);
 }
 
+/* Defined in obs.c.h; as in obs-task-queue-fields.c.h. */
+extern THREAD_LOCAL bool is_graphics_thread;
+extern THREAD_LOCAL bool is_audio_thread;
+
+/* The two threads that call sources while they hold mixes_mutex. */
+bool obs_canvas_lifecycle_on_media_thread(void);
+bool obs_canvas_lifecycle_on_media_thread(void)
+{
+	return is_graphics_thread || is_audio_thread;
+}
+
+/* Whether any thread holds mixes_mutex, the caller included. */
+bool obs_canvas_lifecycle_mixes_held(void);
+bool obs_canvas_lifecycle_mixes_held(void)
+{
+	if (pthread_mutex_trylock(&obs->video.mixes_mutex) != 0)
+		return true;
+	pthread_mutex_unlock(&obs->video.mixes_mutex);
+	return false;
+}
+
+bool obs_canvas_lifecycle_queue_destroy(obs_canvas_t *canvas);
+bool obs_canvas_lifecycle_queue_destroy(obs_canvas_t *canvas)
+{
+	return os_task_queue_queue_task(obs->destruction_task_thread, (os_task_t)obs_canvas_destroy, canvas);
+}
+
+void obs_canvas_lifecycle_lock_sources(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_lock_sources(obs_canvas_t *canvas)
+{
+	pthread_mutex_lock(&canvas->sources_mutex);
+}
+
+void obs_canvas_lifecycle_unlock_sources(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_unlock_sources(obs_canvas_t *canvas)
+{
+	pthread_mutex_unlock(&canvas->sources_mutex);
+}
+
 void *obs_canvas_lifecycle_source_head(obs_canvas_t *canvas);
 void *obs_canvas_lifecycle_source_head(obs_canvas_t *canvas)
 {
@@ -154,10 +187,15 @@ void *obs_canvas_lifecycle_source_head(obs_canvas_t *canvas)
 void obs_canvas_lifecycle_hash_clear_sources(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_hash_clear_sources(obs_canvas_t *canvas)
 {
+	struct obs_context_data *head = (struct obs_context_data *)canvas->sources;
+
 	HASH_CLEAR(hh, *(struct obs_context_data **)&canvas->sources);
 	/* The table's names are gone and its head may be freed and reused:
-	 * drop the unique-name hints (#6515). */
-	obs_context_name_hints_forget();
+	 * drop that table's unique-name hints (#6515, #7778). A NULL head is
+	 * an empty table, which has no hints to drop. */
+	if (head) {
+		obs_context_name_hints_forget(head);
+	}
 }
 
 void *obs_canvas_lifecycle_source_next(void *source);
@@ -176,6 +214,19 @@ void obs_canvas_lifecycle_source_wait_on_global(void *source);
 void obs_canvas_lifecycle_source_wait_on_global(void *source)
 {
 	((obs_source_t *)source)->context.mutex = &obs->data.sources_mutex;
+}
+
+/* The source is out of the canvas's list. A source being destroyed on another
+ * thread stops looking for the canvas once it sees this
+ * (obs_canvas_source_list_leave_dying(), #7744), and can then be freed. */
+void obs_canvas_lifecycle_source_unlisted(void *source);
+void obs_canvas_lifecycle_source_unlisted(void *source)
+{
+	pthread_mutex_t *link = obs_source_canvas_link_mutex(source);
+
+	pthread_mutex_lock(link);
+	((obs_source_t *)source)->context.hh.tbl = NULL;
+	pthread_mutex_unlock(link);
 }
 
 bool obs_canvas_lifecycle_source_is_scene(void *source);
@@ -266,7 +317,7 @@ void obs_canvas_lifecycle_save_private(obs_canvas_t *canvas, obs_data_t *data)
 void obs_canvas_lifecycle_save_flags(obs_canvas_t *canvas, obs_data_t *data);
 void obs_canvas_lifecycle_save_flags(obs_canvas_t *canvas, obs_data_t *data)
 {
-	obs_data_set_int(data, "flags", canvas->flags);
+	obs_data_set_int(data, "flags", obs_canvas_get_flags(canvas));
 }
 
 const char *obs_canvas_lifecycle_load_name(obs_data_t *data);

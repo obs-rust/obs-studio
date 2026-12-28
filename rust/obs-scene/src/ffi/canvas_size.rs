@@ -1,26 +1,26 @@
 //! The weak canvas size reads over the private adapter
-//! `libobs/obs-scenes-canvas-size-fields.c.h`, which keeps
-//! `obs_weak_canvas_get_canvas()`, `obs_canvas_release()` and the canvas's
-//! `ovi` base size in C. No layout is mirrored: the canvas and its weak
-//! reference stay opaque. A NULL reference is passed through, as in the
-//! original (`obs_weak_canvas_get_canvas()` answers NULL for it).
+//! `libobs/obs-scenes-canvas-size-fields.c.h`, which keeps the weak
+//! reference's count and the canvas's `ovi` base size in C. No layout is
+//! mirrored: the canvas and its weak reference stay opaque. A NULL reference
+//! is passed through and answers NULL.
 use core::ffi::c_void;
 use core::ptr::NonNull;
+
+use obs_core::canvas_size_gate::{CANVAS_SIZES, Reading};
 
 use crate::canvas_size::{self, CanvasSize};
 
 unsafe extern "C" {
-    fn obs_scene_canvas_size_upgrade(weak: *mut c_void) -> *mut c_void;
+    fn obs_scene_canvas_size_live(weak: *mut c_void) -> *const c_void;
     fn obs_scene_canvas_size_base_width(canvas: *const c_void) -> u32;
     fn obs_scene_canvas_size_base_height(canvas: *const c_void) -> u32;
-    fn obs_scene_canvas_size_release(canvas: *mut c_void);
 }
 
 /// The weak canvas reference the caller passed.
 #[derive(Clone, Copy)]
 struct Weak(*mut c_void);
 
-/// A strong canvas reference [`Live::upgrade`] took.
+/// A canvas [`Live::live`] found with an owner.
 #[derive(Clone, Copy)]
 struct Canvas(NonNull<c_void>);
 
@@ -28,15 +28,20 @@ struct Canvas(NonNull<c_void>);
 struct Live;
 
 // SAFETY (every call below): the weak reference is the one the caller
-// passed, of a started libobs, and the canvas is the live one its upgrade
-// answered, held until the release, as in the original.
+// passed, alive for the call. The canvas had an owner inside the gate, and
+// its destroy waits for the gate before it frees the canvas.
 impl CanvasSize for Live {
     type Weak = Weak;
     type Canvas = Canvas;
+    type Reading = Reading<'static>;
 
-    fn upgrade(&mut self, weak: Weak) -> Option<Canvas> {
+    fn enter(&mut self) -> Reading<'static> {
+        CANVAS_SIZES.read()
+    }
+
+    fn live(&mut self, weak: Weak) -> Option<Canvas> {
         // SAFETY: see the impl.
-        NonNull::new(unsafe { obs_scene_canvas_size_upgrade(weak.0) }).map(Canvas)
+        NonNull::new(unsafe { obs_scene_canvas_size_live(weak.0) }.cast_mut()).map(Canvas)
     }
 
     fn base_width(&mut self, canvas: Canvas) -> u32 {
@@ -47,11 +52,6 @@ impl CanvasSize for Live {
     fn base_height(&mut self, canvas: Canvas) -> u32 {
         // SAFETY: see the impl.
         unsafe { obs_scene_canvas_size_base_height(canvas.0.as_ptr()) }
-    }
-
-    fn release(&mut self, canvas: Canvas) {
-        // SAFETY: see the impl; the reference is released once.
-        unsafe { obs_scene_canvas_size_release(canvas.0.as_ptr()) }
     }
 }
 

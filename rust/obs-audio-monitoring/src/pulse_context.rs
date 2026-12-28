@@ -5,9 +5,8 @@
 //! The file keeps five statics - the reference count, the mainloop mutex, the
 //! mainloop, the context and the failed-context callback - and every step of
 //! every one of its functions is one method of [`Host`], in the order the C
-//! takes it. The statics and every `pa_*` value stay C: the adapter
-//! (`pulseaudio-wrapper-fields.c.h`) owns them, lends the pointers and takes
-//! them back.
+//! takes it. The statics and every `pa_*` value are the host's
+//! (`ffi::pulse_context`), which lends the pointers and takes them back.
 //!
 //! The decisions are Rust's: when a good context is kept and when a terminal
 //! one is retired and replaced ([`init`]), when a context is good enough to

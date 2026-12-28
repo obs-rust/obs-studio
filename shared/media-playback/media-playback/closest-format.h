@@ -16,7 +16,7 @@
 
 #pragma once
 
-static enum AVPixelFormat closest_format(enum AVPixelFormat fmt)
+static inline enum AVPixelFormat closest_format(enum AVPixelFormat fmt)
 {
 	switch (fmt) {
 	case AV_PIX_FMT_YUYV422:

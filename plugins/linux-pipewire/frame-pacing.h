@@ -16,10 +16,17 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
+/* rust/obs-linux-pipewire has this in the hybrid build, and
+ * pipewire-helpers-c-reference.c.h in the C backend. */
+
 #pragma once
 
 #include <stddef.h>
 #include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /* Which captured frame a synchronous PipeWire source (screen capture) draws
  * on each OBS video tick, kept free of PipeWire and graphics calls so it can
@@ -58,3 +65,7 @@ uint64_t obs_pw_frame_pacer_tick(struct obs_pw_frame_pacer *pacer, uint64_t *rel
 /* The stream stops. Writes every held frame to released[] (room for
  * OBS_PW_FRAME_PACER_MAX_FRAMES + 1) and returns how many. */
 size_t obs_pw_frame_pacer_flush(struct obs_pw_frame_pacer *pacer, uint64_t *released);
+
+#ifdef __cplusplus
+}
+#endif

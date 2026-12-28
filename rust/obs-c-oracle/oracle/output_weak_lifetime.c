@@ -21,21 +21,6 @@ bool oracle_obs_weak_output_references_output(obs_weak_output_t *weak, obs_outpu
 #undef obs_weak_output_get_output
 #undef obs_weak_output_references_output
 
-#include "output-weak-lifetime-fields.inc"
-
-void oracle_output_weak_lifetime_layout(size_t *layout);
-void oracle_output_weak_lifetime_layout(size_t *layout)
-{
-	layout[0] = sizeof(struct obs_weak_ref);
-	layout[1] = _Alignof(struct obs_weak_ref);
-	layout[2] = offsetof(struct obs_weak_ref, refs);
-	layout[3] = offsetof(struct obs_weak_ref, weak_refs);
-	layout[4] = sizeof(struct obs_weak_output);
-	layout[5] = _Alignof(struct obs_weak_output);
-	layout[6] = offsetof(struct obs_weak_output, ref);
-	layout[7] = offsetof(struct obs_weak_output, output);
-}
-
 /* Flags independently select null weak, null output argument, null stored
  * target, alias argument and null output control. Avoid C signed overflow
  * and releasing a stack control's final weak owner. */

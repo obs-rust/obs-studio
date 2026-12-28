@@ -20,6 +20,12 @@
  * and check that the time stamps of the audio and the video run on across
  * the loops without a jump. Guard: a file that starts at 0 loops without a
  * gap before and after the fix. No display or graphics are needed.
+ *
+ * A stall of the machine is not a gap between the loops: a media thread more
+ * than 250 ms behind its clock goes on with a deliberate forward jump, a
+ * marker for libobs (mp_media_resume_after_lag(), obs-rust/obs-studio#7602).
+ * The cases accept two of those, print them, and fail on any other jump
+ * (obs-rust/obs-studio#7915).
  */
 
 #include <stdarg.h>
@@ -62,6 +68,11 @@
 #define MAX_GAP_MS 10
 /* tolerated distance between two video frames: one frame and the slack */
 #define MAX_FRAME_STEP_MS (1000 / FPS + MAX_GAP_MS)
+/* the least a stalled media thread moves its time stamps forward: MAX_TS_VAR
+ * and MAX_LAG_NS of media.c.h */
+#define STALL_JUMP_MS 2250
+/* stalls accepted in one case, in the audio and in the video each */
+#define MAX_STALLS 2
 
 static bool files_ok;
 static char audio_offset_path[512];
@@ -424,12 +435,23 @@ static void player_free(struct player *p)
 	pthread_mutex_destroy(&p->mutex);
 }
 
+/* Whether this jump is the player's marker for a stall. Only a forward one,
+ * and only MAX_STALLS of them, so a jump on every loop still fails. */
+static bool stall_jump(int64_t jump_ms, int *stalls)
+{
+	if (jump_ms < STALL_JUMP_MS || *stalls >= MAX_STALLS)
+		return false;
+	(*stalls)++;
+	return true;
+}
+
 /* Largest jump between the end of one audio chunk and the start of the
- * next; also returns how much audio was played. */
+ * next, without the stalls; also returns how much audio was played. */
 static int64_t max_audio_gap_ms(struct player *p, int64_t *played_ms)
 {
 	int64_t max_gap = 0;
 	uint64_t samples = 0;
+	int stalls = 0;
 
 	for (size_t i = 0; i < p->audio.num; i++) {
 		const struct chunk *c = &p->audio.array[i];
@@ -438,7 +460,13 @@ static int64_t max_audio_gap_ms(struct player *p, int64_t *played_ms)
 			continue;
 		const struct chunk *prev = &p->audio.array[i - 1];
 		const int64_t end = (int64_t)prev->ts + (int64_t)prev->frames * 1000000000LL / prev->rate;
-		const int64_t gap = llabs((int64_t)c->ts - end) / 1000000;
+		const int64_t jump = ((int64_t)c->ts - end) / 1000000;
+		if (stall_jump(jump, &stalls)) {
+			fprintf(stderr, "  audio: accepted a stall, %lld ms forward at %.3f s of audio\n",
+				(long long)jump, (double)samples / RATE);
+			continue;
+		}
+		const int64_t gap = llabs(jump);
 		if (gap > max_gap) {
 			max_gap = gap;
 			fprintf(stderr, "  audio: %lld ms jump at %.3f s of audio\n", (long long)gap,
@@ -450,13 +478,20 @@ static int64_t max_audio_gap_ms(struct player *p, int64_t *played_ms)
 	return max_gap;
 }
 
-/* Largest step from one video frame to the next. */
+/* Largest step from one video frame to the next, without the stalls. */
 static int64_t max_video_step_ms(struct player *p)
 {
 	int64_t max_step = 0;
+	int stalls = 0;
 
 	for (size_t i = 1; i < p->video.num; i++) {
-		const int64_t step = llabs((int64_t)p->video.array[i] - (int64_t)p->video.array[i - 1]) / 1000000;
+		const int64_t jump = ((int64_t)p->video.array[i] - (int64_t)p->video.array[i - 1]) / 1000000;
+		if (stall_jump(jump, &stalls)) {
+			fprintf(stderr, "  video: accepted a stall, %lld ms forward after frame %zu\n", (long long)jump,
+				i - 1);
+			continue;
+		}
+		const int64_t step = llabs(jump);
 		if (step > max_step) {
 			max_step = step;
 			fprintf(stderr, "  video: %lld ms step after frame %zu\n", (long long)step, i - 1);

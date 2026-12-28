@@ -4,10 +4,11 @@ use super::pulse_output_fake::*;
 use obs_audio_monitoring::pulse_format::{SAMPLE_FLOAT32LE, SAMPLE_INVALID, SAMPLE_S16LE};
 use obs_audio_monitoring::pulse_monitor::{CONTEXT_FAILED, DO_NOT_SELF_MONITOR};
 use obs_audio_monitoring::pulse_output::{
-    self, Audio, Host, SERVER_LOST_FIRST_DELAY_MS, SERVER_LOST_MAX_DELAY_MS, Timing,
+    self, Audio, Host, SERVER_LOST_FIRST_DELAY_MS, SERVER_LOST_MAX_DELAY_MS, STREAM_LOST_RETRY_NS,
+    Timing,
 };
 use obs_audio_monitoring::pulse_stream_flags::{
-    SUBSCRIPTION_EVENT_CHANGE, SUBSCRIPTION_EVENT_NEW, SUBSCRIPTION_EVENT_REMOVE,
+    INVALID_INDEX, SUBSCRIPTION_EVENT_CHANGE, SUBSCRIPTION_EVENT_NEW, SUBSCRIPTION_EVENT_REMOVE,
 };
 
 fn monitor_with_audio(f: &mut Fake) -> M {
@@ -234,6 +235,41 @@ fn stop_playback_disconnects_and_clears_counts() {
     assert!(f.trace.contains(&"stream_disconnect".to_string()));
     assert!(f.logs.iter().any(|l| l.starts_with("stopped:")));
     assert!(f.logs.contains(&"counts:4:100".to_string()));
+    assert!(
+        !f.trace
+            .contains(&"stream_disconnect_when_ready".to_string())
+    );
+}
+
+/// libpulse refuses to disconnect a stream the server is still creating. It
+/// must end once it exists, or it stays on the server (#7639). The callback
+/// goes in under the same lock as the refused call, so the stream cannot
+/// become ready in between.
+#[test]
+fn stop_playback_ends_a_stream_that_is_still_connecting() {
+    let mut f = Fake::new();
+    let m = f.add_monitor(Monitor {
+        stream: true,
+        ..Monitor::default()
+    });
+    f.stream_connecting.push(m);
+
+    pulse_output::stop_playback(&mut f, m);
+
+    assert!(!f.m(m).stream);
+    assert_eq!(
+        f.trace,
+        [
+            "context_lock",
+            "stream_disconnect",
+            "stream_disconnect_when_ready",
+            "context_unlock",
+            "stream_clear_write_callback",
+            "context_lock",
+            "stream_unref",
+            "context_unlock",
+        ]
+    );
 }
 
 #[test]
@@ -383,6 +419,142 @@ fn on_context_failed_queues_reconnect_once() {
     assert_eq!(before, after);
 }
 
+/// A registered monitor that plays, over a fake with a sink event queue.
+fn playing_monitor(f: &mut Fake) -> M {
+    if f.queue.is_none() {
+        f.create_queue();
+    }
+    let source = f.add_source(SourceData::default());
+    let m = f.add_monitor(Monitor {
+        source: Some(source),
+        stream: true,
+        device: Some(b"dev".to_vec()),
+        bytes_per_frame: 4,
+        samples_per_sec: 48_000,
+        format: SAMPLE_S16LE,
+        queued_size: 1024,
+        ..Monitor::default()
+    });
+    f.register_monitor(m);
+    m
+}
+
+fn steps(f: &Fake, name: &str) -> usize {
+    f.trace.iter().filter(|step| *step == name).count()
+}
+
+#[test]
+fn a_failed_stream_drops_its_audio_and_queues_one_pass_per_interval() {
+    let mut f = Fake::new();
+    let m = playing_monitor(&mut f);
+    f.uncork = true;
+    f.write_more = true;
+    f.stream_failed.push(m);
+
+    pulse_output::do_stream_write(&mut f, m);
+    assert_eq!(steps(&f, "queue_stream_lost"), 1);
+    assert_eq!(f.m(m).queued_size, 0, "audio nothing will play");
+    assert_eq!(steps(&f, "stream_cork"), 0);
+    assert_eq!(steps(&f, "write_data"), 0);
+    assert!(!f.context_locked && !f.playback_locked && !f.sink_locked);
+
+    // Audio arrives every few milliseconds; the server is not asked as often.
+    f.now += STREAM_LOST_RETRY_NS - 1;
+    pulse_output::do_stream_write(&mut f, m);
+    assert_eq!(steps(&f, "queue_stream_lost"), 1);
+    f.now += 1;
+    pulse_output::do_stream_write(&mut f, m);
+    assert_eq!(steps(&f, "queue_stream_lost"), 2);
+}
+
+#[test]
+fn a_connecting_stream_keeps_its_audio_and_queues_nothing() {
+    let mut f = Fake::new();
+    let m = playing_monitor(&mut f);
+    f.stream_connecting.push(m);
+
+    pulse_output::do_stream_write(&mut f, m);
+
+    assert_eq!(steps(&f, "queue_stream_lost"), 0);
+    assert_eq!(f.m(m).queued_size, 1024);
+    assert!(!f.context_locked && !f.playback_locked);
+}
+
+#[test]
+fn a_failed_stream_after_the_queue_stopped_queues_nothing() {
+    let mut f = Fake::new();
+    let m = playing_monitor(&mut f);
+    f.stream_failed.push(m);
+    pulse_output::do_stream_write(&mut f, m);
+    assert_ne!(f.stream_lost_retry, 0);
+
+    pulse_output::sink_events_stop(&mut f);
+    assert_eq!(f.stream_lost_retry, 0, "the next queue starts afresh");
+    pulse_output::do_stream_write(&mut f, m);
+    assert_eq!(steps(&f, "queue_stream_lost"), 1);
+}
+
+#[test]
+fn the_pass_opens_only_failed_streams_again() {
+    let mut f = Fake::new();
+    let failed = playing_monitor(&mut f);
+    let playing = playing_monitor(&mut f);
+    let ignored = f.add_monitor(Monitor {
+        ignore: true,
+        ..Monitor::default()
+    });
+    f.register_monitor(ignored);
+    f.stream_failed.push(failed);
+    f.mm(playing).packets = 7;
+
+    pulse_output::handle_stream_lost(&mut f);
+
+    assert_eq!(steps(&f, "install_monitor"), 1);
+    assert_eq!(f.logs[0], format!("stream_lost:{:?}", Some(b"dev")));
+    assert!(f.stream_failed.is_empty());
+    assert_eq!(f.m(playing).packets, 7, "the other monitor is untouched");
+    assert!(f.m(ignored).ignore);
+    assert!(!f.context_locked && !f.monitors_locked);
+
+    // Another audio packet asked too: nothing is left to do.
+    pulse_output::handle_stream_lost(&mut f);
+    assert_eq!(steps(&f, "install_monitor"), 1);
+}
+
+#[test]
+fn a_failed_stream_without_a_replacement_is_tried_again() {
+    let mut f = Fake::new();
+    let m = playing_monitor(&mut f);
+    f.stream_failed.push(m);
+    // libpulse takes the context away from a failed stream.
+    f.stream_state = None;
+    f.sink_ok = false;
+
+    pulse_output::handle_stream_lost(&mut f);
+    assert_eq!(steps(&f, "install_monitor"), 0);
+    assert!(!f.m(m).ignore, "an ignored monitor would stay silent");
+    assert!(f.m(m).stream);
+
+    pulse_output::do_stream_write(&mut f, m);
+    assert_eq!(steps(&f, "queue_stream_lost"), 1);
+    f.sink_ok = true;
+    pulse_output::handle_stream_lost(&mut f);
+    assert_eq!(steps(&f, "install_monitor"), 1);
+}
+
+#[test]
+fn a_lost_server_is_left_to_the_reconnect_pass() {
+    let mut f = Fake::new();
+    let m = playing_monitor(&mut f);
+    f.stream_failed.push(m);
+    f.context_good = false;
+
+    pulse_output::handle_stream_lost(&mut f);
+
+    assert_eq!(steps(&f, "new_monitor"), 0);
+    assert!(f.logs.is_empty());
+}
+
 #[test]
 fn sink_events_start_and_stop_manage_queue() {
     let mut f = Fake::new();
@@ -456,6 +628,95 @@ fn create_registers_and_destroy_stops_last_queue() {
     assert!(f.trace.contains(&"destroy_queue".to_string()));
     assert!(f.trace.contains(&"release_monitor".to_string()));
     assert_eq!(f.m(m).device, None);
+}
+
+/// #7905: the last monitor and its queue can leave while a new one opens.
+#[test]
+fn a_monitor_that_replaces_the_last_one_has_a_queue() {
+    let mut f = Fake::new();
+    let s = f.add_source(SourceData::default());
+    f.last_one_leaves_before_register = true;
+    let m = pulse_output::create(&mut f, s).expect("create");
+    assert!(!pulse_output::sink_events_stopped(&mut f));
+
+    // A monitor registered after this one has left finds no queue, and one
+    // registered before it keeps the queue: both decided under one lock.
+    pulse_output::destroy(&mut f, Some(m));
+    assert_eq!(steps(&f, "take_queue under the monitors lock"), 1);
+    assert_eq!(steps(&f, "take_queue"), 0);
+    assert_eq!(steps(&f, "destroy_queue"), 1);
+}
+
+/// #7931: no sink event reaches a monitor before it is listed, so it looks
+/// once whether its sink (index 0 here) changed since it opened.
+#[test]
+fn a_listed_monitor_looks_for_a_missed_sink_event() {
+    for (found, reopened) in [
+        (None, 0),                // the server did not answer
+        (Some(0), 0),             // the same sink
+        (Some(5), 1),             // unplugged and plugged again
+        (Some(INVALID_INDEX), 1), // gone
+    ] {
+        let mut f = Fake::new();
+        let s = f.add_source(SourceData::default());
+        f.found_sink = found;
+        let m = pulse_output::create(&mut f, s).expect("create");
+        assert_eq!(f.looked_up, Some(b"dev".to_vec()));
+        assert_eq!(steps(&f, "install_monitor"), reopened, "{found:?}");
+        // One capture callback is left, whatever was opened again.
+        assert_eq!(steps(&f, "add_capture_callback"), 1 + reopened);
+        assert_eq!(steps(&f, "remove_capture_callback"), reopened);
+        assert_eq!(f.registered, vec![m]);
+        assert!(!f.monitors_locked);
+    }
+}
+
+/// #7931: the lookup holds no lock, so its answer may come too late.
+#[test]
+fn a_late_answer_reopens_nothing_else() {
+    type Meanwhile = fn(&mut Fake, M);
+
+    fn destroyed(f: &mut Fake, m: M) {
+        pulse_output::destroy(f, Some(m));
+    }
+    fn replaced_at_the_same_address(f: &mut Fake, m: M) {
+        destroyed(f, m);
+        let other = f.new_monitor();
+        f.monitors[m.0 as usize] = f.m(other).clone();
+        f.register_monitor(m);
+    }
+    fn reset(f: &mut Fake, m: M) {
+        pulse_output::reset(f, m);
+    }
+    let cases: [(Meanwhile, usize, usize); 3] = [
+        (destroyed, 0, 0),
+        (replaced_at_the_same_address, 0, 1),
+        (reset, 1, 1),
+    ];
+    for (case, (meanwhile, reopened, listed)) in cases.into_iter().enumerate() {
+        let mut f = Fake::new();
+        let s = f.add_source(SourceData::default());
+        f.found_sink = Some(5);
+        f.during_find_sink = Some(meanwhile);
+        pulse_output::create(&mut f, s);
+        assert!(f.during_find_sink.is_none());
+        assert_eq!(steps(&f, "install_monitor"), reopened, "case {case}");
+        assert_eq!(f.registered.len(), listed, "case {case}");
+        assert!(!f.monitors_locked);
+    }
+}
+
+#[test]
+fn an_ignored_monitor_starts_no_queue() {
+    let mut f = Fake::new();
+    let settings = f.add_settings(b"dev.monitor");
+    let s = f.add_source(SourceData {
+        output_flags: DO_NOT_SELF_MONITOR,
+        settings: Some(settings),
+        ..SourceData::default()
+    });
+    pulse_output::create(&mut f, s).expect("create");
+    assert!(pulse_output::sink_events_stopped(&mut f));
 }
 
 #[test]

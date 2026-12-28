@@ -4,13 +4,14 @@
 //! call, allocation and libobs call stays behind the adapters of
 //! `obs-source-init-fields.c.h`.
 use core::ffi::{c_int, c_void};
+use core::ptr::NonNull;
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
 
 use crate::source_init::{self, Mutex, SourceInit};
 
 unsafe extern "C" {
     fn obs_source_init_set_user_volume(source: *mut c_void, volume: f32);
     fn obs_source_init_set_volume(source: *mut c_void, volume: f32);
-    fn obs_source_init_set_sync_offset(source: *mut c_void, offset: i64);
     fn obs_source_init_set_balance(source: *mut c_void, balance: f32);
     fn obs_source_init_set_audio_active(source: *mut c_void, active: bool);
     fn obs_source_init_mutex_init_value(source: *mut c_void, mutex: c_int);
@@ -55,8 +56,8 @@ impl SourceInit for Live {
         unsafe { obs_source_init_set_volume(self.0, volume) }
     }
     fn set_sync_offset(&mut self, offset: i64) {
-        // SAFETY: the live source, through its adapter.
-        unsafe { obs_source_init_set_sync_offset(self.0, offset) }
+        // SAFETY: the live source, which nothing else can reach yet.
+        unsafe { AudioBuffers::held(NonNull::new_unchecked(self.0)) }.set_sync_offset(offset);
     }
     fn set_balance(&mut self, balance: f32) {
         // SAFETY: the live source, through its adapter.

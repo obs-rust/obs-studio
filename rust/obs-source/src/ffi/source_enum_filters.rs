@@ -7,6 +7,8 @@ use core::ptr::NonNull;
 /// `obs_source_enum_proc_t`.
 pub type EnumProc = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
 
+use obs_util::lock_order::{self, Lock};
+
 unsafe extern "C" {
     fn obs_source_enum_filters_lock(source: *mut c_void);
     fn obs_source_enum_filters_count(source: *const c_void) -> usize;
@@ -24,7 +26,8 @@ impl FilterList for Live {
     type Filter = *mut c_void;
     fn lock(&self) {
         // SAFETY: a live source owns an initialized filter_mutex.
-        unsafe { obs_source_enum_filters_lock(self.source.as_ptr()) }
+        unsafe { obs_source_enum_filters_lock(self.source.as_ptr()) };
+        lock_order::locked(Lock::Filter);
     }
     fn count(&self) -> usize {
         // SAFETY: a live source, read under its filter_mutex.
@@ -37,7 +40,8 @@ impl FilterList for Live {
     }
     fn unlock(&self) {
         // SAFETY: matches the lock the core took on this live source.
-        unsafe { obs_source_enum_filters_unlock(self.source.as_ptr()) }
+        unsafe { obs_source_enum_filters_unlock(self.source.as_ptr()) };
+        lock_order::unlocked(Lock::Filter);
     }
 }
 

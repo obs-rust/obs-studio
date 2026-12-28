@@ -16,6 +16,8 @@ void obs_sceneitem_bounds_size_from_absolute(struct vec2 *dst, const struct vec2
 obs_sceneitem_t *obs_scene_load_add_internal(obs_scene_t *scene, obs_source_t *source, obs_sceneitem_t *insert_after,
 					     int64_t id);
 enum obs_bounds_type obs_scene_bounds_valid_type(int64_t type);
+void obs_scene_atomic_full_lock(obs_scene_t *scene);
+void obs_scene_atomic_full_unlock(obs_scene_t *scene);
 extern const struct obs_source_info group_info;
 
 /* Private immediate reconciliation; supplied by the C reference or Rust. */
@@ -180,8 +182,12 @@ static void scene_load(void *data, obs_data_t *settings)
 		os_atomic_store_bool(&scene->custom_size, true);
 	}
 
-	if (obs_data_has_user_value(settings, "id_counter"))
-		scene->id_counter = obs_data_get_int(settings, "id_counter");
+	if (obs_data_has_user_value(settings, "id_counter")) {
+		int64_t id_counter = obs_data_get_int(settings, "id_counter");
+		obs_scene_atomic_full_lock(scene);
+		scene->id_counter = id_counter;
+		obs_scene_atomic_full_unlock(scene);
+	}
 
 	scene->absolute_coordinates = obs_data_get_bool(obs->data.private_data, "AbsoluteCoordinates");
 

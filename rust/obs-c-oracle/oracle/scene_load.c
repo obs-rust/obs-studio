@@ -16,8 +16,9 @@
  * item's and the scene's fields and every data object's, array's and
  * source's reference count are logged. The obs_data_* calls stay stand-ins:
  * MSVC may pull this member into a harness that does not link Rust
- * obs-data. Planted mutants of the original run through the same probe. No
- * intentional differences. */
+ * obs-data. Planted mutants of the original run through the same probe. One
+ * intentional difference (#7740): the exports get a reference with each new
+ * item, whose release is counted, not logged. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include <ctype.h>
@@ -64,6 +65,8 @@ enum sl_op {
 	OP_CROP,
 	OP_TRANSITION,
 	OP_UPDATE,
+	OP_SCENE_LOCK,
+	OP_SCENE_UNLOCK,
 	OP_ITEM_A,
 	OP_ITEM_B,
 	OP_ITEM_C,
@@ -170,6 +173,9 @@ struct sl_entry {
 struct sl_log {
 	unsigned count;
 	struct sl_entry entries[SL_LOG_MAX];
+	/* Items the add gave, and releases of them; only the exports release. */
+	unsigned added;
+	unsigned released;
 };
 
 enum sl_type { T_NONE, T_STRING, T_BOOL, T_INT, T_DOUBLE, T_VEC2, T_OBJ, T_ARRAY };
@@ -643,7 +649,18 @@ static obs_sceneitem_t *rec_add_internal(obs_scene_t *scene, obs_source_t *sourc
 		item->private_settings = handle_ptr(new_handle_index());
 	}
 	record(OP_ADD, scene, ((uint64_t)which(source) << 32) | which(insert_after), (uint64_t)id);
+	if (item)
+		current_run->log->added++;
 	return item;
+}
+
+static void rec_item_release(obs_sceneitem_t *item)
+{
+	struct sl_world *w = current_run->world;
+	/* The item added last: each is released before the next add. */
+	if (!w->next_item || item != &w->items[w->next_item - 1])
+		abort();
+	current_run->log->released++;
 }
 
 static inline void rec_pos_from_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item)
@@ -689,6 +706,17 @@ static void rec_update_transform(struct obs_scene_item *item, bool update_tex)
 	record(OP_UPDATE, item, update_tex, 0);
 }
 
+/* The scene's full lock, with the id counter as it stands. */
+static void rec_full_lock(obs_scene_t *scene)
+{
+	record(OP_SCENE_LOCK, scene, (uint64_t)scene->id_counter, 0);
+}
+
+static void rec_full_unlock(obs_scene_t *scene)
+{
+	record(OP_SCENE_UNLOCK, scene, (uint64_t)scene->id_counter, 0);
+}
+
 extern const struct obs_source_info sld_group_info;
 const struct obs_source_info sld_group_info = {.id = "group"};
 static const struct obs_source_info sld_box_info = {.id = "scene_load_box"};
@@ -727,21 +755,27 @@ static const struct obs_source_info sld_box_info = {.id = "scene_load_box"};
 
 /* The adapter, over the stand-ins for the statics it hands over; its own
  * static wrappers are renamed so the original's keep their names. */
+#define full_lock rec_full_lock
+#define full_unlock rec_full_unlock
 #define remove_all_items rec_remove_all_items
 #define scene_store_size rec_store_size
 #define pos_from_absolute rec_pos_from_absolute
 #define size_from_absolute rec_size_from_absolute
 #define obs_scene_add_internal rec_add_internal
+#define obs_sceneitem_release rec_item_release
 #define scene_load fields_scene_load
 #define scene_load_item fields_scene_load_item
 #include "libobs/obs-scene-load-fields.c.h"
 #undef scene_load_item
 #undef scene_load
+#undef obs_sceneitem_release
 #undef obs_scene_add_internal
 #undef size_from_absolute
 #undef pos_from_absolute
 #undef scene_store_size
 #undef remove_all_items
+#undef full_unlock
+#undef full_lock
 
 /* The original, which reaches the static helpers through the adapter, as in
  * the C reference (its bounds conversion through the bounds setters'
@@ -752,6 +786,8 @@ void sld_bounds_size_from_absolute(struct vec2 *dst, const struct vec2 *v, const
 {
 	rec_size_from_absolute(dst, v, item);
 }
+#define obs_scene_atomic_full_lock rec_full_lock
+#define obs_scene_atomic_full_unlock rec_full_unlock
 #include "libobs/obs-scene-load.c.h"
 
 void oracle_scene_load(void *data, obs_data_t *settings);
@@ -784,6 +820,7 @@ enum mutant {
 	M_UNCLAMPED_CROP,
 	M_NO_SHOW_RELEASE,
 	M_ID_COUNTER_ALWAYS,
+	M_ID_COUNTER_UNLOCKED,
 	M_NO_CUSTOM_SIZE,
 	M_NO_BOUNDS_FROM_ABS,
 	M_NO_IS_GROUP,
@@ -956,8 +993,14 @@ static void mutant_scene(void *data, obs_data_t *settings)
 			os_atomic_store_bool(&scene->custom_size, true);
 	}
 
-	if (obs_data_has_user_value(settings, "id_counter") || MUT(M_ID_COUNTER_ALWAYS))
-		scene->id_counter = obs_data_get_int(settings, "id_counter");
+	if (obs_data_has_user_value(settings, "id_counter") || MUT(M_ID_COUNTER_ALWAYS)) {
+		int64_t id_counter = obs_data_get_int(settings, "id_counter");
+		if (MUT(M_ID_COUNTER_UNLOCKED))
+			scene->id_counter = id_counter;
+		rec_full_lock(scene);
+		scene->id_counter = id_counter;
+		rec_full_unlock(scene);
+	}
 
 	scene->absolute_coordinates = obs_data_get_bool(obs->data.private_data, "AbsoluteCoordinates");
 
@@ -1182,9 +1225,10 @@ static bool logs_equal(const struct sl_log *x, const struct sl_log *y)
 	return true;
 }
 
-/* Bit 0: the logs differ; bit 1: a log overflowed. */
+/* Bit 0: the logs differ; bit 1: a log overflowed; bit 2: an export kept or
+ * over-released a new item's reference. */
 static unsigned compare(scene_fn scene_expected, item_fn item_expected, scene_fn scene_actual, item_fn item_actual,
-			const struct sl_script *s)
+			const struct sl_script *s, bool exports)
 {
 	struct sl_log *logs = calloc(2, sizeof(*logs));
 	if (!logs)
@@ -1196,6 +1240,10 @@ static unsigned compare(scene_fn scene_expected, item_fn item_expected, scene_fn
 		result |= 2;
 	if (!logs_equal(&logs[0], &logs[1]))
 		result |= 1;
+	/* The caller's reference to an added item (#7740), which the C does not
+	 * give or release. */
+	if (exports && logs[1].added != logs[1].released)
+		result |= 4;
 	free(logs);
 	return result;
 }
@@ -1203,7 +1251,7 @@ static unsigned compare(scene_fn scene_expected, item_fn item_expected, scene_fn
 /* The original against the Rust exports. */
 unsigned oracle_scene_load_probe(scene_fn scene_actual, item_fn item_actual, const struct sl_script *script)
 {
-	return compare(oracle_scene_load, oracle_scene_load_item, scene_actual, item_actual, script);
+	return compare(oracle_scene_load, oracle_scene_load_item, scene_actual, item_actual, script, true);
 }
 
 unsigned oracle_scene_load_mutants(void)
@@ -1217,7 +1265,7 @@ unsigned oracle_scene_load_mutant_probe(unsigned index, const struct sl_script *
 	if (index >= M_COUNT)
 		return 0;
 	current_mutant = (int)index;
-	unsigned result = compare(oracle_scene_load, oracle_scene_load_item, mutant_scene, mutant_item, script);
+	unsigned result = compare(oracle_scene_load, oracle_scene_load_item, mutant_scene, mutant_item, script, false);
 	current_mutant = -1;
 	return result;
 }

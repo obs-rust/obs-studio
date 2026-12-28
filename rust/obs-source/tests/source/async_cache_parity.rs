@@ -5,7 +5,7 @@
 //! own real-layout source and frames set up the same way. Both go through
 //! the oracle's stand-ins for `async_mutex`, `obs_source_frame_create()`,
 //! `obs_source_frame_destroy()` and `obs_source_frame_copy()` (the Rust
-//! side through the production adapters), so one log holds every lock,
+//! side through the owner of the async frames, #7690), so one log holds every lock,
 //! unlock and call in order with what it got and how deep the thread held
 //! `async_mutex`; with the clobber bits each destroy also rewrites the
 //! cache's key or the output frame's size, format, range and trc, so a
@@ -17,14 +17,15 @@
 //! a YUV range change), queues of 0 to 40 frames around
 //! `MAX_ASYNC_FRAMES`, cache layouts with used, unused and ageing entries,
 //! held frames, slots and clobbers, for both exports, and a proptest. Ten
-//! mutants, built on the same adapters and the same safe core, must not
+//! mutants, built on the same owner and the same safe core, must not
 //! match. No intentional differences or exclusions.
-use core::ffi::{c_int, c_long, c_void};
+use core::ffi::{c_long, c_void};
 use obs_source::async_cache::{self, Host};
 use obs_source::conversion_plan::{video_format as vf, video_trc};
+use obs_source::ffi::async_frames::{AsyncFrames, Frame, Source};
 use obs_source::ffi::source_async_cache as rust;
 use proptest::prelude::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 const FRAMES: usize = 64;
 const MADE: usize = 48;
@@ -114,50 +115,6 @@ unsafe extern "C" {
     fn oracle_ac_input(side: i32) -> *const c_void;
     fn oracle_ac_run_cache() -> *mut c_void;
     fn oracle_ac_run_free();
-
-    // The production adapters, for the mutants.
-    fn obs_source_async_cache_lock(source: *mut c_void);
-    fn obs_source_async_cache_unlock(source: *mut c_void);
-    fn obs_source_async_cache_queued(source: *const c_void) -> usize;
-    fn obs_source_async_cache_width(source: *const c_void) -> u32;
-    fn obs_source_async_cache_height(source: *const c_void) -> u32;
-    fn obs_source_async_cache_format(source: *const c_void) -> c_int;
-    fn obs_source_async_cache_full_range(source: *const c_void) -> bool;
-    fn obs_source_async_cache_trc(source: *const c_void) -> u8;
-    fn obs_source_async_cache_set_width(source: *mut c_void, width: u32);
-    fn obs_source_async_cache_set_height(source: *mut c_void, height: u32);
-    fn obs_source_async_cache_set_format(source: *mut c_void, format: c_int);
-    fn obs_source_async_cache_set_full_range(source: *mut c_void, full_range: bool);
-    fn obs_source_async_cache_set_trc(source: *mut c_void, trc: u8);
-    fn obs_source_async_cache_frame_width(frame: *const c_void) -> u32;
-    fn obs_source_async_cache_frame_height(frame: *const c_void) -> u32;
-    fn obs_source_async_cache_frame_format(frame: *const c_void) -> c_int;
-    fn obs_source_async_cache_frame_full_range(frame: *const c_void) -> bool;
-    fn obs_source_async_cache_frame_trc(frame: *const c_void) -> u8;
-    fn obs_source_async_cache_frame_set_format(frame: *mut c_void, format: c_int);
-    fn obs_source_async_cache_frame_clear_prev(frame: *mut c_void);
-    fn obs_source_async_cache_frame_set_refs(frame: *mut c_void, refs: c_long);
-    fn obs_source_async_cache_frame_add_ref(frame: *mut c_void);
-    fn obs_source_async_cache_frame_drop_ref(frame: *mut c_void) -> c_long;
-    fn obs_source_async_cache_len(source: *const c_void) -> usize;
-    fn obs_source_async_cache_entry_frame(source: *const c_void, index: usize) -> *mut c_void;
-    fn obs_source_async_cache_entry_used(source: *const c_void, index: usize) -> bool;
-    fn obs_source_async_cache_entry_set_used(source: *mut c_void, index: usize, used: bool);
-    fn obs_source_async_cache_entry_unused_count(source: *const c_void, index: usize) -> c_long;
-    fn obs_source_async_cache_entry_set_unused_count(
-        source: *mut c_void,
-        index: usize,
-        count: c_long,
-    );
-    fn obs_source_async_cache_erase(source: *mut c_void, index: usize);
-    fn obs_source_async_cache_push(source: *mut c_void, frame: *mut c_void);
-    fn obs_source_async_cache_clear(source: *mut c_void);
-    fn obs_source_async_cache_clear_queue(source: *mut c_void);
-    fn obs_source_async_cache_clear_cur(source: *mut c_void);
-    fn obs_source_async_cache_clear_prev(source: *mut c_void);
-    fn obs_source_async_cache_create(format: c_int, width: u32, height: u32) -> *mut c_void;
-    fn obs_source_async_cache_destroy(frame: *mut c_void);
-    fn obs_source_async_cache_copy(dst: *mut c_void, src: *const c_void);
 }
 
 /// The exports' core on the adapters, with one change each.
@@ -211,16 +168,10 @@ enum Side {
     Mutant(Mutant),
 }
 
-#[derive(Clone, Copy)]
-struct Src(*mut c_void);
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Frm(*mut c_void);
-
 struct MutantHost {
     mutant: Mutant,
     width: Cell<Option<u32>>,
-    unlock_after_copy: Cell<Option<Src>>,
+    unlock_after_copy: RefCell<Option<AsyncFrames>>,
 }
 
 impl MutantHost {
@@ -229,161 +180,177 @@ impl MutantHost {
     }
 }
 
-// SAFETY (every call): the oracle's live source and its frames, called as
-// the core calls the production host.
-impl Host for MutantHost {
-    type Source = Src;
-    type Frame = Frm;
-    fn lock(&self, s: Src) {
-        unsafe { obs_source_async_cache_lock(s.0) }
+/// The production guard. A `CopyUnderLock` mutant keeps it until the copy.
+struct MutantGuard<'a> {
+    host: &'a MutantHost,
+    frames: Option<AsyncFrames>,
+}
+
+impl MutantGuard<'_> {
+    fn frames(&self) -> &AsyncFrames {
+        self.frames.as_ref().unwrap()
     }
-    fn unlock(&self, s: Src) {
-        if self.is(Mutant::CopyUnderLock) {
-            self.unlock_after_copy.set(Some(s));
-        } else {
-            unsafe { obs_source_async_cache_unlock(s.0) }
+}
+
+impl Drop for MutantGuard<'_> {
+    fn drop(&mut self) {
+        if self.host.is(Mutant::CopyUnderLock) {
+            *self.host.unlock_after_copy.borrow_mut() = self.frames.take();
         }
     }
-    fn queued(&self, s: Src) -> usize {
-        unsafe { obs_source_async_cache_queued(s.0) }
+}
+
+/// The host of the exports, which the mutants change.
+const REAL: rust::Libobs = rust::Libobs;
+
+impl Host for MutantHost {
+    type Source = Source;
+    type Frame = Frame;
+    type Guard<'a> = MutantGuard<'a>;
+    fn lock(&self, s: Source) -> MutantGuard<'_> {
+        MutantGuard {
+            host: self,
+            frames: Some(REAL.lock(s)),
+        }
     }
-    fn cache_width(&self, s: Src) -> u32 {
-        unsafe { obs_source_async_cache_width(s.0) }
+    fn queued(&self, g: &MutantGuard<'_>) -> usize {
+        REAL.queued(g.frames())
     }
-    fn cache_height(&self, s: Src) -> u32 {
-        unsafe { obs_source_async_cache_height(s.0) }
+    fn cache_width(&self, g: &MutantGuard<'_>) -> u32 {
+        REAL.cache_width(g.frames())
     }
-    fn cache_format(&self, s: Src) -> i32 {
-        unsafe { obs_source_async_cache_format(s.0) }
+    fn cache_height(&self, g: &MutantGuard<'_>) -> u32 {
+        REAL.cache_height(g.frames())
     }
-    fn cache_full_range(&self, s: Src) -> bool {
-        unsafe { obs_source_async_cache_full_range(s.0) }
+    fn cache_format(&self, g: &MutantGuard<'_>) -> i32 {
+        REAL.cache_format(g.frames())
     }
-    fn cache_trc(&self, s: Src) -> u8 {
+    fn cache_full_range(&self, g: &MutantGuard<'_>) -> bool {
+        REAL.cache_full_range(g.frames())
+    }
+    fn cache_trc(&self, g: &MutantGuard<'_>) -> u8 {
         if self.is(Mutant::KeyIgnoresTrc) {
             return 0;
         }
-        unsafe { obs_source_async_cache_trc(s.0) }
+        REAL.cache_trc(g.frames())
     }
-    fn set_cache_width(&self, s: Src, width: u32) {
-        unsafe { obs_source_async_cache_set_width(s.0, width) }
+    fn set_cache_width(&self, g: &MutantGuard<'_>, width: u32) {
+        REAL.set_cache_width(g.frames(), width);
     }
-    fn set_cache_height(&self, s: Src, height: u32) {
-        unsafe { obs_source_async_cache_set_height(s.0, height) }
+    fn set_cache_height(&self, g: &MutantGuard<'_>, height: u32) {
+        REAL.set_cache_height(g.frames(), height);
     }
-    fn set_cache_format(&self, s: Src, format: i32) {
-        unsafe { obs_source_async_cache_set_format(s.0, format) }
+    fn set_cache_format(&self, g: &MutantGuard<'_>, format: i32) {
+        REAL.set_cache_format(g.frames(), format);
     }
-    fn set_cache_full_range(&self, s: Src, full_range: bool) {
-        unsafe { obs_source_async_cache_set_full_range(s.0, full_range) }
+    fn set_cache_full_range(&self, g: &MutantGuard<'_>, full_range: bool) {
+        REAL.set_cache_full_range(g.frames(), full_range);
     }
-    fn set_cache_trc(&self, s: Src, trc: u8) {
-        unsafe { obs_source_async_cache_set_trc(s.0, trc) }
+    fn set_cache_trc(&self, g: &MutantGuard<'_>, trc: u8) {
+        REAL.set_cache_trc(g.frames(), trc);
     }
-    fn width(&self, f: Frm) -> u32 {
+    fn width(&self, f: Frame) -> u32 {
         if self.is(Mutant::WidthReadOnce)
             && let Some(width) = self.width.get()
         {
             return width;
         }
-        let width = unsafe { obs_source_async_cache_frame_width(f.0) };
+        let width = REAL.width(f);
         self.width.set(Some(width));
         width
     }
-    fn height(&self, f: Frm) -> u32 {
-        unsafe { obs_source_async_cache_frame_height(f.0) }
+    fn height(&self, f: Frame) -> u32 {
+        REAL.height(f)
     }
-    fn format(&self, f: Frm) -> i32 {
-        unsafe { obs_source_async_cache_frame_format(f.0) }
+    fn format(&self, f: Frame) -> i32 {
+        REAL.format(f)
     }
-    fn full_range(&self, f: Frm) -> bool {
-        unsafe { obs_source_async_cache_frame_full_range(f.0) }
+    fn full_range(&self, f: Frame) -> bool {
+        REAL.full_range(f)
     }
-    fn trc(&self, f: Frm) -> u8 {
-        unsafe { obs_source_async_cache_frame_trc(f.0) }
+    fn trc(&self, f: Frame) -> u8 {
+        REAL.trc(f)
     }
-    fn set_format(&self, f: Frm, format: i32) {
+    fn set_format(&self, f: Frame, format: i32) {
         if !self.is(Mutant::KeepOldFormat) {
-            unsafe { obs_source_async_cache_frame_set_format(f.0, format) }
+            REAL.set_format(f, format);
         }
     }
-    fn clear_prev_frame(&self, f: Frm) {
+    fn clear_prev_frame(&self, f: Frame) {
         if !self.is(Mutant::KeepPrevFrame) {
-            unsafe { obs_source_async_cache_frame_clear_prev(f.0) }
+            REAL.clear_prev_frame(f);
         }
     }
-    fn set_refs(&self, f: Frm, refs: c_long) {
+    fn set_refs(&self, f: Frame, refs: c_long) {
         if !self.is(Mutant::NoRefsOne) {
-            unsafe { obs_source_async_cache_frame_set_refs(f.0, refs) }
+            REAL.set_refs(f, refs);
         }
     }
-    fn add_ref(&self, f: Frm) {
-        unsafe { obs_source_async_cache_frame_add_ref(f.0) }
+    fn add_ref(&self, f: Frame) {
+        REAL.add_ref(f);
     }
-    fn drop_ref(&self, f: Frm) -> c_long {
-        let left = unsafe { obs_source_async_cache_frame_drop_ref(f.0) };
+    fn drop_ref(&self, f: Frame) -> c_long {
+        let left = REAL.drop_ref(f);
         if self.is(Mutant::NeverDestroyOnFree) {
             left.wrapping_add(1)
         } else {
             left
         }
     }
-    fn cache_len(&self, s: Src) -> usize {
-        unsafe { obs_source_async_cache_len(s.0) }
+    fn cache_len(&self, g: &MutantGuard<'_>) -> usize {
+        REAL.cache_len(g.frames())
     }
-    fn entry_frame(&self, s: Src, index: usize) -> Frm {
-        Frm(unsafe { obs_source_async_cache_entry_frame(s.0, index) })
+    fn entry_frame(&self, g: &MutantGuard<'_>, index: usize) -> Option<Frame> {
+        REAL.entry_frame(g.frames(), index)
     }
-    fn entry_used(&self, s: Src, index: usize) -> bool {
-        unsafe { obs_source_async_cache_entry_used(s.0, index) }
+    fn entry_used(&self, g: &MutantGuard<'_>, index: usize) -> bool {
+        REAL.entry_used(g.frames(), index)
     }
-    fn set_entry_used(&self, s: Src, index: usize, used: bool) {
-        unsafe { obs_source_async_cache_entry_set_used(s.0, index, used) }
+    fn set_entry_used(&self, g: &MutantGuard<'_>, index: usize, used: bool) {
+        REAL.set_entry_used(g.frames(), index, used);
     }
-    fn entry_unused_count(&self, s: Src, index: usize) -> c_long {
-        unsafe { obs_source_async_cache_entry_unused_count(s.0, index) }
+    fn entry_unused_count(&self, g: &MutantGuard<'_>, index: usize) -> c_long {
+        REAL.entry_unused_count(g.frames(), index)
     }
-    fn set_entry_unused_count(&self, s: Src, index: usize, count: c_long) {
+    fn set_entry_unused_count(&self, g: &MutantGuard<'_>, index: usize, count: c_long) {
         if !(self.is(Mutant::CountNotStored) && count != 0) {
-            unsafe { obs_source_async_cache_entry_set_unused_count(s.0, index, count) }
+            REAL.set_entry_unused_count(g.frames(), index, count);
         }
     }
-    fn erase_entry(&self, s: Src, index: usize) {
+    fn erase_entry(&self, g: &MutantGuard<'_>, index: usize) {
         let index = if self.is(Mutant::EraseFirst) {
             0
         } else {
             index
         };
-        unsafe { obs_source_async_cache_erase(s.0, index) }
+        REAL.erase_entry(g.frames(), index);
     }
-    fn push_entry(&self, s: Src, f: Frm) {
-        unsafe { obs_source_async_cache_push(s.0, f.0) }
+    fn push_entry(&self, g: &MutantGuard<'_>, f: Frame) {
+        REAL.push_entry(g.frames(), f);
     }
-    fn clear_cache(&self, s: Src) {
-        unsafe { obs_source_async_cache_clear(s.0) }
+    fn clear_cache(&self, g: &MutantGuard<'_>) {
+        REAL.clear_cache(g.frames());
     }
-    fn clear_queue(&self, s: Src) {
-        unsafe { obs_source_async_cache_clear_queue(s.0) }
+    fn clear_queue(&self, g: &MutantGuard<'_>) {
+        REAL.clear_queue(g.frames());
     }
-    fn clear_cur_async_frame(&self, s: Src) {
+    fn clear_cur_async_frame(&self, g: &MutantGuard<'_>) {
         if !self.is(Mutant::KeepCur) {
-            unsafe { obs_source_async_cache_clear_cur(s.0) }
+            REAL.clear_cur_async_frame(g.frames());
         }
     }
-    fn clear_prev_async_frame(&self, s: Src) {
-        unsafe { obs_source_async_cache_clear_prev(s.0) }
+    fn clear_prev_async_frame(&self, g: &MutantGuard<'_>) {
+        REAL.clear_prev_async_frame(g.frames());
     }
-    fn create(&self, format: i32, width: u32, height: u32) -> Frm {
-        Frm(unsafe { obs_source_async_cache_create(format, width, height) })
+    fn create(&self, format: i32, width: u32, height: u32) -> Option<Frame> {
+        REAL.create(format, width, height)
     }
-    fn destroy(&self, f: Frm) {
-        unsafe { obs_source_async_cache_destroy(f.0) }
+    fn destroy(&self, f: Frame) {
+        REAL.destroy(f);
     }
-    fn copy(&self, dst: Frm, src: Frm) {
-        unsafe { obs_source_async_cache_copy(dst.0, src.0) }
-        if let Some(s) = self.unlock_after_copy.take() {
-            unsafe { obs_source_async_cache_unlock(s.0) }
-        }
+    fn copy(&self, dst: Frame, src: Frame) {
+        REAL.copy(dst, src);
+        self.unlock_after_copy.borrow_mut().take();
     }
 }
 
@@ -462,13 +429,26 @@ fn call(spec: &Spec, run: Run, side: Side) -> Call {
             let host = MutantHost {
                 mutant,
                 width: Cell::new(None),
-                unlock_after_copy: Cell::new(None),
+                unlock_after_copy: RefCell::new(None),
             };
             match run {
-                Run::Cache => async_cache::cache_video(&host, Src(source), Frm(input.cast_mut()))
-                    .map_or(core::ptr::null_mut(), |f| f.0),
+                // SAFETY: the oracle's live source and frame.
+                Run::Cache => unsafe {
+                    async_cache::cache_video(
+                        &host,
+                        Source::new(source).unwrap(),
+                        Frame::new(input.cast_mut()).unwrap(),
+                    )
+                }
+                .map_or(core::ptr::null_mut(), Frame::as_ptr),
                 Run::Free => {
-                    async_cache::free_async_cache(&host, Src(source));
+                    // SAFETY: the oracle's live source, on this thread only.
+                    let frames = unsafe { AsyncFrames::held(Source::new(source).unwrap()) };
+                    let guard = MutantGuard {
+                        host: &host,
+                        frames: Some(frames),
+                    };
+                    async_cache::free_async_cache(&host, &guard);
                     core::ptr::null_mut()
                 }
             }

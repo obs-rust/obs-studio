@@ -5,8 +5,11 @@ void OBSBasicSettings::InitAppearancePage()
 	savedTheme = App()->GetTheme();
 	const QString currentBaseTheme = savedTheme->isBaseTheme ? savedTheme->id : savedTheme->parent;
 
+	/* Asks the desktop portal on Linux: once, not for each theme. */
+	const bool highContrast = HighContrastEnabled();
+
 	for (const OBSTheme &theme : App()->GetThemes()) {
-		if (theme.isBaseTheme && (HighContrastEnabled() || theme.isVisible || theme.id == currentBaseTheme)) {
+		if (theme.isBaseTheme && (highContrast || theme.isVisible || theme.id == currentBaseTheme)) {
 			ui->theme->addItem(theme.name, theme.id);
 		}
 	}

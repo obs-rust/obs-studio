@@ -47,7 +47,7 @@ constexpr std::string_view kLegacyConfigDataPath{"/obs-studio/plugins/%module%/d
 constexpr std::string_view kFlatpakBasePath{"/app/plugins/"};
 
 namespace {
-State pluginLoadHelper(const ModuleLoadInfo &info, ModuleList &failedModules)
+State pluginLoadHelper(const ModuleLoadInfo &info, ModuleFailureList &failedModules)
 {
 	int failedModuleCount = loadPluginsByInfo(info, failedModules);
 

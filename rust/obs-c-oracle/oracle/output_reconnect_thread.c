@@ -1,7 +1,7 @@
 /* Tier 3 (#6944): the unchanged reconnect_thread() and
  * reconnect_wait_capture_end() of libobs/obs-output-reconnect-thread.c.h,
  * renamed oracle_reconnect_thread and oracle_reconnect_wait_capture_end,
- * against the Rust export obs_output_reconnect_thread_run().
+ * against the Rust run_attempt().
  *
  * Both run on the calling thread over the same real-layout struct
  * obs_output with a scripted stop event, capture end, thread identity and
@@ -212,11 +212,10 @@ static int ora_pthread_detach(pthread_t thread)
 #undef pthread_detach
 #define pthread_detach ora_pthread_detach
 
-/* The production adapter the Rust export calls, under its real names. Its
- * start routine names the export and is never used here. */
-#define reconnect_thread(param) ora_fields_reconnect_thread(param)
+/* The production adapter the Rust calls, under its real names. */
+#define obs_output_data_capture_ending data_capture_ending
 #include "libobs/obs-output-reconnect-thread-fields.c.h"
-#undef reconnect_thread
+#undef obs_output_data_capture_ending
 
 /* The original. */
 #define reconnect_wait_capture_end oracle_reconnect_wait_capture_end
@@ -235,7 +234,7 @@ struct ora_shape {
 	bool stop_keeps;           /* a stop leaves reconnecting set */
 	bool clear_always;         /* clears the flag for another thread too (#6503) */
 	bool never_clear;          /* never clears the flag */
-	bool detach_always;        /* detaches after a stop too */
+	bool detach_unless_stop;   /* leaves itself to a stop's join (#7653) */
 	bool detach_first;         /* detaches before the flag is cleared */
 	bool stop_checked_first;   /* reads the stop before the start */
 };
@@ -274,7 +273,7 @@ static void ora_mutant(struct obs_output *output)
 	if (stopped && !m->stop_keeps)
 		os_atomic_set_bool(&output->reconnecting, false);
 
-	if (m->detach_first && !stopped)
+	if (m->detach_first)
 		pthread_detach(pthread_self());
 
 	if (m->clear_always)
@@ -282,7 +281,7 @@ static void ora_mutant(struct obs_output *output)
 	else if (!m->never_clear && pthread_equal(output->reconnect_thread, pthread_self()))
 		output->reconnect_thread_active = false;
 
-	if (!m->detach_first && (!stopped || m->detach_always))
+	if (!m->detach_first && (!stopped || !m->detach_unless_stop))
 		pthread_detach(pthread_self());
 }
 
@@ -297,7 +296,7 @@ static void ora_mutant(struct obs_output *output)
 static const struct ora_shape shapes[] = {
 	{.start_on_stop = true},    {.no_capture_wait = true},    {.capture_ignores_stop = true},
 	{.capture_step_100 = true}, {.start_after_stop = true},   {.stop_keeps = true},
-	{.clear_always = true},     {.never_clear = true},        {.detach_always = true},
+	{.clear_always = true},     {.never_clear = true},        {.detach_unless_stop = true},
 	{.detach_first = true},     {.stop_checked_first = true},
 };
 

@@ -76,7 +76,7 @@ macro(qrcodegencpp_find_dll)
 
   string(REGEX REPLACE "[0-9]+\\.([0-9]+)\\.[0-9]+" "\\1" _dll_version "${qrcodegencpp_VERSION}")
 
-  find_program(
+  find_file(
     qrcodegencpp_LIBRARY
     NAMES qrcodegencpp.dll
     HINTS ${_implib_path} ${_bin_path}

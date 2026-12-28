@@ -485,6 +485,30 @@ def publish_branch(branch: str, before: str, replace_remote_head: str | None = N
     return run(args, check=False).returncode
 
 
+def report_final_head() -> None:
+    """Describe the post-stamp object without granting admission or changing it."""
+    descriptions = {
+        "G": "locally verified signature",
+        "U": "good signature with unknown local trust",
+        "B": "bad signature",
+        "E": "signature verification unavailable",
+        "N": "unsigned",
+        "X": "good signature, expired signature",
+        "Y": "good signature, expired key",
+        "R": "good signature, revoked key",
+    }
+    try:
+        result = run(["git", "show", "--no-patch", "--format=%H%n%G?", "HEAD"], capture=True, check=False)
+        lines = result.stdout.strip().splitlines()
+        if result.returncode or len(lines) != 2 or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", lines[0]):
+            raise ValueError("unavailable status")
+        description = descriptions.get(lines[1], "signature status unknown")
+        print(f"./push: final HEAD {lines[0]}: {description}. GitHub admission remains base-owned.")
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        print("./push: final HEAD signature status unavailable; GitHub admission remains base-owned.",
+              file=sys.stderr)
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--replace-remote-head", metavar="OLD_SHA",
@@ -531,6 +555,7 @@ def main(argv: list[str]) -> int:
         )
         return 3
 
+    report_final_head()
     result = publish_branch(branch, before, options.replace_remote_head)
     if result:
         return result

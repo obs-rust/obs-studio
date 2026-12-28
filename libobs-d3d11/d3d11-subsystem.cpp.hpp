@@ -79,6 +79,10 @@ static enum gs_color_format get_swap_format_from_space(gs_color_space space, gs_
 	case GS_CS_SRGB_16F:
 	case GS_CS_709_SCRGB:
 		format = GS_RGBA16F;
+		break;
+	case GS_CS_SRGB:
+	case GS_CS_709_EXTENDED:
+		break;
 	}
 
 	return format;
@@ -341,6 +345,42 @@ try {
 
 	gs_vertex_buffer buf(this, vbd, 0);
 
+	/* The probe's shaders, vertex buffer, and textures are stack objects
+	 * freed without gs_*_destroy(), so unbind every stage (VS/PS, IA VB +
+	 * cached lastVertexBuffer/lastVertexShader, and OM RTV + pipelineState
+	 * boundRenderTargetResource) before staging or stack unwind (#7424,
+	 * #7545). Declared after all stack GPU objects so unwinding runs it
+	 * before any of them die. */
+	obs_d3d11::UnbindOnce unbind_probe([this] {
+		obs_d3d11::CleanupDirectDrawProbe(
+			[this] {
+				device_load_pixelshader(this, nullptr);
+				device_load_vertexshader(this, nullptr);
+				FlushVertexShader();
+				FlushPixelShader();
+			},
+			[this] {
+				device_load_vertexbuffer(this, nullptr);
+				lastVertexBuffer = nullptr;
+				lastVertexShader = nullptr;
+				ID3D11Buffer *nullVB = nullptr;
+				UINT zero = 0;
+				context->IASetVertexBuffers(0, 1, &nullVB, &zero, &zero);
+				curToplogy = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+			},
+			[this] {
+				device_set_render_target(this, nullptr, nullptr);
+				FlushOutputViews();
+			});
+	});
+
+	/* This test draws with context->Draw, not device_draw, so it must bind
+	 * the shaders device_load_*shader recorded itself (#7424). */
+	auto draw_plane = [this] {
+		obs_d3d11::FlushThenDraw([this] { FlushVertexShader(); }, [this] { FlushPixelShader(); },
+					 [this] { FlushSamplers(); }, [this] { context->Draw(4, 0); });
+	};
+
 	device_load_vertexbuffer(this, &buf);
 	device_load_vertexshader(this, &nv12_vs);
 
@@ -358,7 +398,7 @@ try {
 	UpdateRasterState();
 	UpdateZStencilState();
 	FlushOutputViews();
-	context->Draw(4, 0);
+	draw_plane();
 
 	device_set_viewport(this, 0, 0, NV12_CX / 2, NV12_CY / 2);
 	device_set_render_target(this, &nv12_uv, nullptr);
@@ -367,12 +407,9 @@ try {
 	UpdateRasterState();
 	UpdateZStencilState();
 	FlushOutputViews();
-	context->Draw(4, 0);
+	draw_plane();
 
-	device_load_pixelshader(this, nullptr);
-	device_load_vertexbuffer(this, nullptr);
-	device_load_vertexshader(this, nullptr);
-	device_set_render_target(this, nullptr, nullptr);
+	unbind_probe.Run();
 
 	device_stage_texture(this, &nv12_stage, &nv12_y);
 
@@ -394,10 +431,21 @@ try {
 	return bad_driver;
 
 } catch (const HRError &error) {
-	blog(LOG_WARNING, "HasBadNV12Output failed: %s (%08lX)", error.str, error.hr);
+	const HRESULT removed = device ? device->GetDeviceRemovedReason() : S_OK;
+	if (obs_d3d11::IsDeviceRemovedReason(static_cast<long>(removed))) {
+		blog(LOG_WARNING, "HasBadNV12Output failed: %s (%08lX, Device Removed Reason: %08lX)", error.str,
+		     error.hr, removed);
+	} else {
+		blog(LOG_WARNING, "HasBadNV12Output failed: %s (%08lX)", error.str, error.hr);
+	}
 	return false;
 } catch (const char *error) {
-	blog(LOG_WARNING, "HasBadNV12Output failed: %s", error);
+	const HRESULT removed = device ? device->GetDeviceRemovedReason() : S_OK;
+	if (obs_d3d11::IsDeviceRemovedReason(static_cast<long>(removed))) {
+		blog(LOG_WARNING, "HasBadNV12Output failed: %s (Device Removed Reason: %08lX)", error, removed);
+	} else {
+		blog(LOG_WARNING, "HasBadNV12Output failed: %s", error);
+	}
 	return false;
 }
 
@@ -1942,9 +1990,9 @@ void gs_device::LoadVertexBufferData()
 	uint32_t offsets[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
 	UINT numBuffers{};
 
-	assert(curVertexShader->NumBuffersExpected() <= _countof(buffers));
-	assert(curVertexShader->NumBuffersExpected() <= _countof(strides));
-	assert(curVertexShader->NumBuffersExpected() <= _countof(offsets));
+	assert(!curVertexShader || curVertexShader->NumBuffersExpected() <= _countof(buffers));
+	assert(!curVertexShader || curVertexShader->NumBuffersExpected() <= _countof(strides));
+	assert(!curVertexShader || curVertexShader->NumBuffersExpected() <= _countof(offsets));
 
 	if (curVertexBuffer && curVertexShader) {
 		numBuffers = curVertexBuffer->MakeBufferList(curVertexShader, buffers, strides);
@@ -2008,8 +2056,10 @@ static void device_load_texture_internal(gs_device_t *device, gs_texture_t *tex,
 	}
 
 	ID3D11Resource *srvRes = get_texture_resource(tex);
-	if (srvRes && device->pipelineState.IsResourceBoundAsRenderTarget(srvRes) && device->curFramebufferInvalidate) {
-		device->FlushOutputViews();
+	if (srvRes && device->pipelineState.IsResourceBoundAsRenderTarget(srvRes)) {
+		device->context->OMSetRenderTargets(0, nullptr, nullptr);
+		device->pipelineState.ClearBoundRenderTarget();
+		device->curFramebufferInvalidate = true;
 	}
 
 	if (!device->pipelineState.BindTexture(static_cast<size_t>(unit), tex, view, srvRes)) {
@@ -2097,10 +2147,6 @@ static inline void clear_textures(gs_device_t *device)
 
 void device_load_pixelshader(gs_device_t *device, gs_shader_t *pixelshader)
 {
-	if (device->curPixelShader == pixelshader) {
-		return;
-	}
-
 	gs_pixel_shader *ps = static_cast<gs_pixel_shader *>(pixelshader);
 
 	if (pixelshader) {
@@ -2111,6 +2157,10 @@ void device_load_pixelshader(gs_device_t *device, gs_shader_t *pixelshader)
 			return;
 		}
 
+		/* Restore the shader's default samplers even when it is already
+		 * current: an immediate sampler override (nextSampler) replaced
+		 * them since the last load. FlushPixelShader still skips the
+		 * unchanged shader bind at draw time. */
 		ID3D11SamplerState *states[GS_MAX_TEXTURES];
 		ps->GetSamplerStates(states);
 
@@ -2125,6 +2175,10 @@ void device_load_pixelshader(gs_device_t *device, gs_shader_t *pixelshader)
 		device->curPixelShader = ps;
 		device->pipelineState.SetPixelShader(ps, statePtrs);
 	} else {
+		if (!device->curPixelShader) {
+			return;
+		}
+
 		device->curPixelShader = nullptr;
 		device->pipelineState.SetPixelShader(nullptr, nullptr);
 	}

@@ -3,8 +3,7 @@
   "targets": {
     "test_pipewire_reconnect": {
       "sources": [
-        "test/cmocka/test_pipewire_reconnect.c",
-        "plugins/linux-pipewire/reconnect-policy.c.h"
+        "test/cmocka/test_pipewire_reconnect.c"
       ],
       "includes": [
         "plugins/linux-pipewire",
@@ -16,6 +15,7 @@
       ],
       "libraries": [
         "OBS::libobs",
+        "OBS::pipewire-helpers",
         "PipeWire::PipeWire",
         "OBS::native-test-cmocka"
       ],

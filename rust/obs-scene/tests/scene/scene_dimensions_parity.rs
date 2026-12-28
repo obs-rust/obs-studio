@@ -5,8 +5,11 @@
 //! adapter and the same recording stand-ins for the canvas and scene size
 //! reads (the canvas width read can move the scene's source to another
 //! reference). The call logs (each stand-in call with its argument and
-//! answer, then both outputs as bit patterns) are compared. No intentional
-//! differences.
+//! answer, then both outputs as bit patterns) are compared.
+//!
+//! One intentional difference (#7743): the Rust reads the canvas through a weak
+//! reference it takes for the read, not through the source's own. The oracle
+//! aborts when a run does not give every one back.
 use obs_c_oracle::parity::cases;
 use obs_scene::ffi::scene_dimensions::obs_scene_dimensions_run;
 use proptest::prelude::*;

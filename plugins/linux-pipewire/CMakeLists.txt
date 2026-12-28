@@ -10,6 +10,46 @@ find_package(Gio 2.76 REQUIRED)
 find_package(Libdrm REQUIRED)
 get_target_property(libdrm_include_directories Libdrm::Libdrm INTERFACE_INCLUDE_DIRECTORIES)
 
+# The pure part the Rust port owns (pipewire-helpers.h, #7694). The original C
+# stays the explicit reference and the OBS_LIBOBS_BACKEND=C implementation.
+add_library(linux-pipewire-helpers-c-reference STATIC)
+add_library(OBS::pipewire-helpers-c-reference ALIAS linux-pipewire-helpers-c-reference)
+target_sources(
+  linux-pipewire-helpers-c-reference
+  PRIVATE build/linux-pipewire.helpers-c-reference+.h.c
+  PUBLIC pipewire-helpers.h
+)
+target_include_directories(linux-pipewire-helpers-c-reference PUBLIC "${CMAKE_SOURCE_DIR}")
+target_link_libraries(linux-pipewire-helpers-c-reference PRIVATE OBS::libobs PipeWire::PipeWire)
+set_target_properties(
+  linux-pipewire-helpers-c-reference
+  PROPERTIES FOLDER plugins/linux-pipewire POSITION_INDEPENDENT_CODE TRUE
+)
+target_compile_options(
+  linux-pipewire-helpers-c-reference
+  PRIVATE "$<$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>:-Wconversion;-Wsign-conversion;-Wfloat-conversion>"
+)
+
+# What linux-pipewire and the tests that compile its sources link.
+add_library(linux-pipewire-helpers INTERFACE)
+add_library(OBS::pipewire-helpers ALIAS linux-pipewire-helpers)
+if(OBS_LIBOBS_BACKEND STREQUAL HYBRID)
+  corrosion_import_crate(
+    MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"
+    CRATES obs-linux-pipewire-plugin
+    CRATE_TYPES staticlib
+    PROFILE release
+  )
+  obs_serialize_cargo_build(obs-linux-pipewire-plugin)
+  target_include_directories(linux-pipewire-helpers INTERFACE "${CMAKE_SOURCE_DIR}")
+  target_link_libraries(linux-pipewire-helpers INTERFACE obs_linux_pipewire_plugin-static)
+  if(OS_LINUX)
+    target_link_options(linux-pipewire-helpers INTERFACE "LINKER:--exclude-libs,ALL")
+  endif()
+else()
+  target_link_libraries(linux-pipewire-helpers INTERFACE linux-pipewire-helpers-c-reference)
+endif()
+
 add_library(linux-pipewire MODULE)
 add_library(OBS::pipewire ALIAS linux-pipewire)
 
@@ -29,6 +69,7 @@ target_sources(
     frame-layout.h
     frame-pacing.h
     pipewire-audio.h
+    pipewire-helpers.h
     pipewire.h
     portal.h
     reconnect-policy.h
@@ -50,6 +91,9 @@ target_compile_options(
   PRIVATE "$<$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>:-Wconversion;-Wsign-conversion;-Wfloat-conversion>"
 )
 
-target_link_libraries(linux-pipewire PRIVATE OBS::libobs OBS::glad PipeWire::PipeWire gio::gio)
+target_link_libraries(
+  linux-pipewire
+  PRIVATE OBS::libobs OBS::glad OBS::pipewire-helpers PipeWire::PipeWire gio::gio
+)
 
 set_target_properties_obs(linux-pipewire PROPERTIES FOLDER plugins PREFIX "")

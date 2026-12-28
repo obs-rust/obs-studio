@@ -11,6 +11,7 @@ defines (ci/platform_ifdef_ratchet.py).
 
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
@@ -326,7 +327,7 @@ class CiScopeTest(unittest.TestCase):
         light = {
             "ci.yml": {
                 "cancel-superseded": "${{ github.event_name == 'merge_group' && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}",
-                "ci-gate": "${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}",
+                "ci-gate": "ubuntu-latest",
                 "cache-janitor": "ubuntu-latest",
                 "tier2-lane-proof": "ubuntu-latest",
             },
@@ -386,14 +387,14 @@ class CiScopeTest(unittest.TestCase):
         probe = blocks["select-mq-runner"]
         # Hosted except merge_group with FORGE_QUICK_LABELS set (#5376).
         self.assertIn("runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}", probe)
-        self.assertIn("if: vars.FORGE_POOL_LABELS != '' && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && ", probe)
+        self.assertIn("if: vars.FORGE_POOL_LABELS != '' && (github.event_name == 'merge_group' || (vars.FORGE_POOL_ALLOW_PR == 'true' && github.event_name == 'pull_request' && ", probe)
         self.assertIn("!cancelled()", blocks["build-project"].split("    uses:", 1)[0])
-        # pool-select (tokenless signal source) asks only on merge_group with
-        # FORGE_POOL_LABELS set; anything else publishes empty heavy-labels.
-        self.assertIn("permissions: {}", probe)
+        # select_forge_pool.py (tokenless Signal health check) asks only on
+        # merge_group and same-repo PRs with FORGE_POOL_LABELS set; anything
+        # else publishes empty heavy-labels.
+        self.assertIn("permissions:\n      contents: read", probe)
         self.assertIn("if: (github.event_name == 'merge_group' || github.event_name == 'pull_request') && vars.FORGE_POOL_LABELS != ''", probe)
-        self.assertRegex(probe, r"uses: forge-ci/ci\.yml/actions/pool-select@[0-9a-f]{40} ")
-        self.assertIn("source: signal", probe)
+        self.assertIn("run: uv run --no-project ci/select_forge_pool.py", probe)
         self.assertIn(
             "heavy-labels: ${{ steps.select.outputs.pool == 'true' && steps.select.outputs.runs-on || '' }}", probe)
         for legacy in ("MQ_RUNNER_LABELS", "MQ_PROBE_APP_ID", "DELL_PR_ROUTING", "run_base_runner_selector"):
@@ -416,6 +417,16 @@ class CiScopeTest(unittest.TestCase):
         self.assertIn('echo "windows_link=${windows_link:-true}"', text)
         self.assertIn("(github.event_name == 'merge_group' || needs.ci-mode.outputs.rust-test_hit != 'true')", text)
 
+    def test_cmocka_link_tools_live_in_job_storage(self):
+        from test_windows_link_check import job_block
+
+        for job in ("cmocka-link", "rust-tier2-windows-wine", "rust-tier2-macos-build"):
+            with self.subTest(job=job):
+                steps = job_block(job).split("\n      - ")
+                link, = (step for step in steps if "ci/cmocka_link_check.py --alias" in step)
+                self.assertIn("\n          UV_CACHE_DIR: ${{ runner.temp }}/uv-cmocka-tools\n", link)
+                self.assertIn("\n          UV_LINK_MODE: copy\n", link)
+
     def test_both_cmocka_aliases_are_independent_selected_jobs(self):
         from test_windows_link_check import job_block
 
@@ -431,9 +442,19 @@ class CiScopeTest(unittest.TestCase):
         gate = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertIn("build-project", gate.split("  ci-gate:", 1)[1].split("    steps:", 1)[0])
         for event in ("pull_request", "merge_group"):
-            for path in ("libobs/obs.c.h", "ci/cmocka_link_check.py", "ci/tier2_front_cache.py"):
+            for path in ("libobs/obs.c.h", "ci/cmocka_link_check.py", "ci/tier2_front_cache.py", "ci/ccache_store.py"):
                 with self.subTest(event=event, path=path):
                     self.assertTrue(scope([path], event=event).cmocka_link)
+
+    def test_the_cmocka_link_limit_leaves_room_on_a_slow_host(self):
+        """Three merge groups lost the mac-arm64 link to a 30 minute limit,
+        with no link error (#7755)."""
+        from test_windows_link_check import job_block
+
+        slowest_pass = 27  # of the 18 passing mac-arm64 runs of 2026-12-24
+        limit = re.search(r"^    timeout-minutes: (\d+)$", job_block("cmocka-link"), re.M)
+        assert limit is not None
+        self.assertGreaterEqual(int(limit.group(1)), slowest_pass * 1.5)
 
     def test_core_file_content_is_not_read(self):
         # Core files carry no platform defines (the ratchet lint enforces
@@ -764,6 +785,14 @@ class LaneTableTest(unittest.TestCase):
             "rust/obs-sys/src/ffi/mod.rs",
         ):
             self.assertTrue(self.sc(f).tier2, f)
+
+    def test_tier2_runs_for_its_own_scripts(self):
+        """A smaller Tier 2 pack got green PR checks without one Tier 2 job (#7733)."""
+        for f in ("ci/tier2_pack.py", "ci/tier2_configure.py", "ci/tier2_kept_tree.py", "ci/tier2_matrix.py"):
+            with self.subTest(path=f):
+                self.assertTrue((ROOT / f).is_file())
+                self.assertTrue(self.sc(f).tier2)
+        self.assertFalse(self.sc("ci/test_dell_compression.py").tier2)
 
     def test_tier2_skips_unrelated_paths(self):
         for f in (
@@ -1105,6 +1134,137 @@ class CrossTargetsTest(unittest.TestCase):
         for path in ("plugins/obs-qsv11/obs-qsv11.cpp", "libobs-winrt/winrt-capture.cpp.hpp"):
             with self.subTest(path=path):
                 self.assertEqual(cross_targets([path], read), "win-x64")
+
+
+class TestGraphAndPluginScopeTest(unittest.TestCase):
+    """test-graph.d targets and Phase 11 plugin staticlib crates route to Tier 2 (#8158)."""
+
+    @staticmethod
+    def _read_repo(path: str) -> str:
+        source = ROOT / path
+        return source.read_text(encoding="utf-8") if source.is_file() else ""
+
+    def test_test_graph_d_media_plugins_trigger_tier2(self):
+        from ci_scope import repo_cmocka_source_paths
+
+        refs = repo_cmocka_source_paths(ROOT)
+        for path in (
+            "plugins/obs-outputs/flv-mux.c.h",
+            "plugins/obs-outputs/mp4-mux.c.h",
+            "plugins/obs-outputs/rtmp-av1.c.h",
+            "plugins/obs-outputs/rtmp-write-ring.h",
+            "plugins/obs-outputs/librtmp/rtmp.c",
+            "plugins/obs-x264/build/obs-x264-test.core+.h.c",
+            "plugins/obs-x264/obs-x264-test.c.h",
+            "plugins/obs-filters/gain-filter.c.h",
+            "plugins/obs-filters/compressor-filter.c.h",
+            "plugins/obs-filters/noise-suppress-filter.c.h",
+            "plugins/linux-alsa/alsa-input.c.h",
+            "plugins/linux-jack/jack-wrapper.c.h",
+        ):
+            with self.subTest(path=path):
+                got = scope(
+                    [path],
+                    exists=lambda p: (ROOT / p).is_file(),
+                    read=self._read_repo,
+                    cmocka_paths=refs,
+                    event="pull_request",
+                )
+                self.assertTrue(got.tier2, path)
+
+    def test_test_graph_d_portable_mac_units_trigger_tier2_on_linux(self):
+        from ci_scope import repo_cmocka_source_paths
+
+        refs = repo_cmocka_source_paths(ROOT)
+        for path in (
+            "plugins/mac-capture/mac-sck-stall.c.h",
+            "plugins/mac-capture/mac-coreaudio-retry.c.h",
+            "plugins/mac-capture/coreaudio-retry.h",
+        ):
+            with self.subTest(path=path):
+                got = scope(
+                    [path],
+                    exists=lambda p: (ROOT / p).is_file(),
+                    read=self._read_repo,
+                    cmocka_paths=refs,
+                    event="pull_request",
+                )
+                self.assertTrue(got.tier2, path)
+                self.assertTrue(got.macos, path)
+
+    def test_test_graph_d_respects_os_requires_for_non_linux_only_targets(self):
+        from ci_scope import repo_cmocka_source_paths
+
+        refs = repo_cmocka_source_paths(ROOT)
+        for path in (
+            "libobs/obs-win-crash-handler-rules.c.h",
+            "plugins/win-capture/game-capture.c",
+            "plugins/image-source/image-file-version-win32.c.h",
+        ):
+            with self.subTest(path=path):
+                got = scope(
+                    [path],
+                    exists=lambda p: (ROOT / p).is_file(),
+                    read=self._read_repo,
+                    cmocka_paths=refs,
+                    event="pull_request",
+                )
+                self.assertFalse(got.tier2, path)
+                self.assertTrue(got.windows, path)
+
+    def test_plugin_staticlib_and_core_crates_route_to_tier2_cmocka_link_and_linux_targets(self):
+        cases = (
+            ("rust/obs-outputs-plugin/src/lib.rs", True, True, "obs-outputs"),
+            ("rust/obs-outputs/src/lib.rs", True, True, "obs-outputs"),
+            ("rust/obs-mux-helper-plugin/src/lib.rs", True, True, "obs-ffmpeg,obs-ffmpeg-mux"),
+            ("rust/obs-mux-helper/src/lib.rs", True, True, "obs-ffmpeg,obs-ffmpeg-mux"),
+            ("rust/obs-mux-protocol/src/lib.rs", True, True, "obs-ffmpeg,obs-ffmpeg-mux"),
+            ("rust/obs-linux-pipewire-plugin/src/lib.rs", True, False, "linux-pipewire"),
+            ("rust/obs-linux-pipewire/src/lib.rs", True, False, "linux-pipewire"),
+            ("rust/obs-media-playback-plugin/src/lib.rs", True, True, "obs-ffmpeg"),
+            ("rust/obs-media-playback/src/lib.rs", True, True, "obs-ffmpeg"),
+            ("rust/obs-filters-plugin/src/lib.rs", True, True, "obs-filters"),
+            ("rust/obs-filters/src/lib.rs", True, True, "obs-filters"),
+            ("rust/obs-happy-eyeballs-plugin/src/lib.rs", True, True, "obs-outputs"),
+            ("rust/obs-happy-eyeballs/src/lib.rs", True, True, "obs-outputs"),
+            ("rust/obs-ipc-util-plugin/src/lib.rs", True, True, ""),
+            ("rust/obs-ipc-util/src/lib.rs", True, True, ""),
+            ("rust/obs-nvenc-plugin/src/lib.rs", True, True, "obs-nvenc"),
+            ("rust/obs-nvenc/src/lib.rs", True, True, "obs-nvenc"),
+        )
+        for path, want_tier2, want_cmocka_link, want_targets in cases:
+            with self.subTest(path=path):
+                got = scope(
+                    [path],
+                    exists=lambda p: (ROOT / p).is_file(),
+                    read=self._read_repo,
+                    event="pull_request",
+                )
+                self.assertEqual(got.tier2, want_tier2, path)
+                self.assertEqual(got.cmocka_link, want_cmocka_link, path)
+                self.assertEqual(got.linux_targets, want_targets, path)
+
+        # obs-linux-pipewire* is Linux-only on merge_group (no macOS/Windows lanes).
+        pw_queue = scope(
+            ["rust/obs-linux-pipewire-plugin/src/lib.rs"],
+            exists=lambda p: (ROOT / p).is_file(),
+            read=self._read_repo,
+            event="merge_group",
+        )
+        self.assertTrue(pw_queue.tier2)
+        self.assertFalse(pw_queue.macos or pw_queue.windows or pw_queue.cmocka_link)
+        self.assertEqual(pw_queue.linux_targets, "linux-pipewire")
+
+        # Windows-only file inside a plugin crate skips Linux Tier 2 but keeps cmocka_link.
+        win_ipc = scope(
+            ["rust/obs-ipc-util/src/platform/windows/pipe.rs"],
+            exists=lambda p: (ROOT / p).is_file(),
+            read=self._read_repo,
+            event="pull_request",
+        )
+        self.assertFalse(win_ipc.tier2)
+        self.assertTrue(win_ipc.windows and win_ipc.cmocka_link)
+        self.assertEqual(win_ipc.linux_targets, "")
 
 
 if __name__ == "__main__":

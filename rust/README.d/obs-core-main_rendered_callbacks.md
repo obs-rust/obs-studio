@@ -1,0 +1,5 @@
+# `obs-core::main_rendered_callbacks`, shims in `obs-core::ffi::main_rendered_callbacks`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-main-rendered-callbacks.c.h` | `obs-core::main_rendered_callbacks`, shims in `obs-core::ffi::main_rendered_callbacks` | #6327: swapped in hybrid `libobs` (group `libobs.ported-core-main-rendered-callbacks`). `obs_add_main_rendered_callback` prepends the function/parameter pair without deduplicating; `obs_remove_main_rendered_callback` erases the first matching pair (newest duplicate), NULL function and parameter included as data. Same storage policy as tick registration, over the C-owned darray and the recursive draw_callbacks_mutex shared with the unchanged forward dispatch in render_main_texture; a private adapter (`obs-core-main-rendered-callbacks-fields.c.h`) lends the array and lock. Tier 1 mirrors the cases of unchanged `test_main_rendered_callbacks_api` over a lock-checking model; Tier 2 runs that test and `test_main_rendered_callbacks` unchanged; Tier 3 compares the original C over the real private row layout, dispatch order, self-removal from dispatch and random add/remove sequences. |

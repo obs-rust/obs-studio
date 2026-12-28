@@ -71,6 +71,53 @@ Encoder Definition Structure (obs_encoder_info)
                            *false* otherwise
    :return:                true if successful, false on critical failure
 
+.. member:: bool (*encode_texture)(void *data, uint32_t handle, int64_t pts, uint64_t lock_key, uint64_t *next_key, struct encoder_packet *packet, bool *received_packet)
+            bool (*encode_texture2)(void *data, struct encoder_texture *texture, int64_t pts, uint64_t lock_key, uint64_t *next_key, struct encoder_packet *packet, bool *received_packet)
+
+   Called instead of *encode* for video encoders with the
+   **OBS_ENCODER_CAP_PASS_TEXTURE** capability, to encode a texture that
+   stays on the GPU.  If both are set, *encode_texture2* is used.
+
+   :param handle:          Shared texture handle (Windows only)
+   :param texture:         Textures to encode, and their shared handle
+                           (the handle is only set on Windows)
+   :param pts:             Presentation timestamp of this input
+   :param lock_key:        Key to acquire the shared texture's keyed mutex
+                           with
+   :param next_key:        Key to release the keyed mutex with.  Set by
+                           libobs before the call, and never equal to
+                           *lock_key* at that point
+   :param packet:          Encoder packet output, if any
+   :param received_packet: Set to *true* if a packet was received,
+                           *false* otherwise
+   :return:                true if successful, false on critical failure
+
+   An encoder that accepts the input must leave *\*next_key* different from
+   *lock_key*, normally by not changing it.  libobs then keeps the timing of
+   this input until a packet with the same PTS is returned, by this call or
+   a later one.
+
+   An encoder that cannot take the input, for example because its queue is
+   full, can discard it without failing: set *\*next_key* to *lock_key* and
+   return *true*.  Never return a packet for a discarded input, as libobs
+   keeps no timing for it.  If the keyed mutex was acquired, release it with
+   *lock_key*.  This applies on every platform, also where there is no keyed
+   mutex.
+
+   Discarding the input says nothing about *packet*.  The same call can still
+   return a packet for an older input that was accepted: set
+   *\*received_packet* to *true* and give the packet the PTS of that older
+   input, not *pts*.
+
+   .. code:: cpp
+
+      if (!queue_input(enc, texture, pts, lock_key, *next_key))
+              *next_key = lock_key; /* discarded */
+
+      /* may be an older input's packet, with that input's PTS */
+      *received_packet = get_finished_packet(enc, packet);
+      return true;
+
 .. member:: size_t (*get_frame_size)(void *data)
 
    :return: An audio encoder's frame size.  For example, for AAC this

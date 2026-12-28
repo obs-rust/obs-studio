@@ -1,9 +1,25 @@
 #include "frontend/build/frontend-components.pch.hpp"
 
-static inline OBSScene GetCurrentScene()
+void SourceTree::SetPreview(OBSBasicPreview *previewWidget)
 {
+	targetPreview = previewWidget;
+}
+
+OBSScene SourceTree::GetScene() const
+{
+	if (sceneProvider) {
+		return sceneProvider();
+	}
 	OBSBasic *main = OBSBasic::Get();
-	return main->GetCurrentScene();
+	return main ? main->GetCurrentScene() : nullptr;
+}
+
+OBSBasicPreview *SourceTree::GetPreview() const
+{
+	if (HasCustomSceneProvider()) {
+		return targetPreview.data();
+	}
+	return targetPreview ? targetPreview.data() : OBSBasicPreview::Get();
 }
 
 /* moves a scene item index (blame linux distros for using older Qt builds) */
@@ -50,7 +66,8 @@ void SourceTree::SetIconsVisible(bool visible)
 
 void SourceTree::ResetWidgets()
 {
-	OBSScene scene = GetCurrentScene();
+	OBSScene scene = GetScene();
+	(void)scene;
 
 	SourceTreeModel *stm = GetStm();
 	stm->UpdateGroupState(false);
@@ -116,7 +133,11 @@ void SourceTree::dropEvent(QDropEvent *event)
 
 	OBSBasic *main = OBSBasic::Get();
 
-	OBSScene scene = GetCurrentScene();
+	OBSScene scene = GetScene();
+	if (!scene) {
+		QListView::dropEvent(event);
+		return;
+	}
 	obs_source_t *scenesource = obs_scene_get_source(scene);
 	SourceTreeModel *stm = GetStm();
 	auto &items = stm->items;
@@ -441,8 +462,10 @@ void SourceTree::selectionChanged(const QItemSelection &selected, const QItemSel
 			obs_sceneitem_select(stm->items[idx], false);
 		}
 
-		OBSBasic::Get()->UpdateContextBarDeferred();
-		OBSBasic::Get()->UpdateEditMenu();
+		if (!HasCustomSceneProvider()) {
+			OBSBasic::Get()->UpdateContextBarDeferred();
+			OBSBasic::Get()->UpdateEditMenu();
+		}
 	}
 
 	QListView::selectionChanged(selected, deselected);
@@ -472,7 +495,7 @@ void SourceTree::NewGroupEdit(int row)
 				  "not be exactly. But again, yea. This "
 				  "really\nshould not be possible.");
 
-		OBSData redoSceneData = main->BackupScene(GetCurrentScene());
+		OBSData redoSceneData = main->BackupScene(GetScene());
 
 		QString text = QTStr("Undo.GroupItems").arg("Unknown");
 		main->CreateSceneUndoRedoAction(text, undoSceneData, redoSceneData);
@@ -508,7 +531,7 @@ bool SourceTree::MultipleBaseSelected() const
 	SourceTreeModel *stm = GetStm();
 	QModelIndexList selectedIndices = selectedIndexes();
 
-	OBSScene scene = GetCurrentScene();
+	OBSScene scene = GetScene();
 
 	if (selectedIndices.size() < 1) {
 		return false;
@@ -534,7 +557,7 @@ bool SourceTree::GroupsSelected() const
 	SourceTreeModel *stm = GetStm();
 	QModelIndexList selectedIndices = selectedIndexes();
 
-	OBSScene scene = GetCurrentScene();
+	OBSScene scene = GetScene();
 
 	if (selectedIndices.size() < 1) {
 		return false;
@@ -554,7 +577,7 @@ bool SourceTree::GroupedItemsSelected() const
 {
 	SourceTreeModel *stm = GetStm();
 	QModelIndexList selectedIndices = selectedIndexes();
-	OBSScene scene = GetCurrentScene();
+	OBSScene scene = GetScene();
 
 	if (!selectedIndices.size()) {
 		return false;

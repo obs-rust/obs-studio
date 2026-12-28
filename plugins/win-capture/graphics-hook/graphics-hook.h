@@ -38,7 +38,15 @@ static inline HMODULE load_system_library(const char *module);
 extern uint64_t os_gettime_ns(void);
 
 #define flog(format, ...) hlog("%s: " format, __FUNCTION__, ##__VA_ARGS__)
-#define flog_hr(text, hr) hlog_hr(__FUNCTION__ ": " text, hr)
+#define flog_hr(text, hr) hlog_hr_func(__FUNCTION__, text, hr)
+
+static inline void hlog_hr_func(const char *func, const char *text, HRESULT hr)
+{
+	char msg[256];
+
+	snprintf(msg, sizeof(msg), "%s: %s", func, text);
+	hlog_hr(msg, hr);
+}
 
 static inline bool capture_active(void);
 static inline bool capture_ready(void);
@@ -249,7 +257,7 @@ static inline bool capture_should_init(void)
 extern __declspec(thread) int vk_presenting;
 #endif
 
-static inline bool should_passthrough()
+static inline bool should_passthrough(void)
 {
 #if COMPILE_VULKAN_HOOK
 	return vk_presenting > 0;

@@ -68,8 +68,7 @@ try : captions_handler(callback, AUDIO_FORMAT_16BIT, 16000) {
 		throw HRError("GetNotifyEventHandle failed", E_NOINTERFACE);
 	}
 
-	size_t sample_rate = audio_output_get_sample_rate(obs_get_audio());
-	audio = new CaptionStream((DWORD)sample_rate, this);
+	audio = new CaptionStream(this);
 	audio->Release();
 
 	hr = recognizer->SetInput(audio, false);

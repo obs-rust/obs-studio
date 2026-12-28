@@ -17,6 +17,7 @@
 //! state at random and equal to the buffer).
 //!
 //! Excluded, the intentional differences, tested on the shim alone below: a
+//! source less than one sample before the tick, which is on time (#7896); a
 //! sample rate of 0 in `obs_audio_discard_ignore` (the C divides by 0); a
 //! channel holding less than channel 0's count (the C underflows the
 //! deque's size); null pointers. `test_audio_buffering_subsample` compiles
@@ -359,7 +360,22 @@ fn c_defined(case: &Case) -> bool {
     rate_ok && even
 }
 
+/// Less than one sample before the tick (#7896): on time here, behind in the
+/// C, so the cases against the C leave it out.
+fn sub_sample_early(audio_ts: u64, start: u64, rate: usize) -> bool {
+    audio_ts != 0
+        && rate != 0
+        && audio_ts < start
+        && u128::from(start - audio_ts) * (rate as u128) < 1_000_000_000
+}
+
+fn in_window(case: &Case) -> bool {
+    matches!(case.op, Op::Tick { ts, .. } if sub_sample_early(case.audio_ts, ts.start, case.rate))
+        && case.audio_ts != START - 1
+}
+
 fn compare(case: &Case) {
+    assert!(!in_window(case), "{case:?}");
     assert!(c_defined(case), "{case:?}");
     assert_eq!(run_shim(case), run_oracle(case), "{case:?}");
 }
@@ -413,7 +429,7 @@ fn chosen_cases() {
             ..case(Op::IfStopped, 2, 2000, START)
         },
         case(at(tick(48000)), 2, 2000, tick(48000).end),
-        case(at(tick(48000)), 2, 10, START - 2),
+        case(at(tick(48000)), 2, 10, START - sample - 1),
         case(at(tick(48000)), 8, 1500, START),
         case(at(tick(48000)), 8, 1500, START - 1),
         case(
@@ -450,7 +466,7 @@ fn chosen_cases() {
             last_size: 10 * F32,
             pending: true,
             pending_stop,
-            ..case(op, 2, 10, START - 2)
+            ..case(op, 2, 10, START - sample - 1)
         });
     }
     // A start point on 1024, and past it, in wide windows at 8 kHz.
@@ -492,6 +508,24 @@ fn chosen_cases() {
 
     for c in &cases {
         compare(c);
+    }
+}
+
+/// #7896: less than one sample before the tick, the shim discards the tick as
+/// if the source were 1 ns early, which the C does too.
+#[test]
+fn less_than_a_sample_early_is_on_time() {
+    let op = Op::Tick {
+        audio_render: false,
+        ts: tick(48000),
+    };
+    for frames in [10, 1500] {
+        let on_time = run_oracle(&case(op, 2, frames, START - 1));
+        for early in [2, 10_000, 20_833] {
+            assert_eq!(run_shim(&case(op, 2, frames, START - early)), on_time);
+        }
+        let behind = case(op, 2, frames, START - 20_834);
+        assert_eq!(run_shim(&behind), run_oracle(&behind));
     }
 }
 
@@ -644,7 +678,7 @@ proptest! {
 
     #[test]
     fn random_cases_match(c in case_strategy()) {
-        prop_assume!(c_defined(&c));
+        prop_assume!(c_defined(&c) && !in_window(&c));
         prop_assert_eq!(run_shim(&c), run_oracle(&c), "{:?}", c);
     }
 }

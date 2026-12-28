@@ -7,6 +7,7 @@
 //! group enumeration, the atomic `active_refs` increment and decrement, the
 //! active-child insert, the `item_visible` signal (its calldata stays in C),
 //! the audio check, the queued audio action and the immediate visibility.
+use super::item_parent_getter::peek;
 use super::item_state_getters::SceneItemPrefix;
 use crate::item_set_visible::{self, GroupChild, VisibleItem};
 use core::ffi::{c_long, c_void};
@@ -28,8 +29,15 @@ unsafe extern "C" {
     fn obs_sceneitem_set_visible_child_visible(item: *mut SceneItemPrefix) -> bool;
     fn obs_sceneitem_set_visible_inc_refs(item: *mut SceneItemPrefix) -> c_long;
     fn obs_sceneitem_set_visible_dec_refs(item: *mut SceneItemPrefix);
-    fn obs_sceneitem_set_visible_add_active_child(item: *mut SceneItemPrefix) -> bool;
-    fn obs_sceneitem_set_visible_signal(item: *mut SceneItemPrefix, visible: bool);
+    fn obs_sceneitem_set_visible_add_active_child(
+        scene: *mut c_void,
+        item: *mut SceneItemPrefix,
+    ) -> bool;
+    fn obs_sceneitem_set_visible_signal(
+        scene: *mut c_void,
+        item: *mut SceneItemPrefix,
+        visible: bool,
+    );
     fn obs_sceneitem_set_visible_source_has_audio(source: *mut c_void) -> bool;
     fn obs_sceneitem_set_visible_push_action(
         item: *mut SceneItemPrefix,
@@ -83,8 +91,8 @@ impl VisibleItem for Item {
         unsafe { obs_sceneitem_set_visible_user_visible(self.ptr()) }
     }
     fn has_parent(&self) -> bool {
-        // SAFETY: a live item; one plain read of parent, as the C makes.
-        !unsafe { ptr::addr_of!((*self.ptr()).parent).read() }.is_null()
+        // SAFETY: a live item; one read of parent.
+        !unsafe { peek(self.ptr().cast()) }.is_null()
     }
     fn do_transition(&mut self, visible: bool) {
         // SAFETY: a live item with a parent.
@@ -120,12 +128,23 @@ impl VisibleItem for Item {
     }
     fn add_active_child(&mut self) -> bool {
         // SAFETY: a live item whose parent scene and source the caller keeps.
-        unsafe { obs_sceneitem_set_visible_add_active_child(self.ptr()) }
+        // It has no parent when another thread, or a handler of the
+        // transition, removed it since the check (#7738).
+        unsafe {
+            let scene = peek(self.ptr().cast());
+            !scene.is_null() && obs_sceneitem_set_visible_add_active_child(scene, self.ptr())
+        }
     }
     fn signal_visible(&mut self, visible: bool) {
-        // SAFETY: a live item with a parent; no Rust reference crosses the
+        // SAFETY: a live item, and its parent unless it was removed
+        // meanwhile (#7738); no Rust reference crosses the
         // signal, whose handlers may touch the item.
-        unsafe { obs_sceneitem_set_visible_signal(self.ptr(), visible) }
+        unsafe {
+            let scene = peek(self.ptr().cast());
+            if !scene.is_null() {
+                obs_sceneitem_set_visible_signal(scene, self.ptr(), visible);
+            }
+        }
     }
     fn has_audio(&self) -> bool {
         // SAFETY: a live item; one plain read of source, as the C makes, and

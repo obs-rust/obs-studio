@@ -118,21 +118,41 @@ pub fn half_from_f32(f: f32) -> u16 {
     u16::try_from(result | sign).unwrap_or(u16::MAX)
 }
 
-/// One 10-bit channel of a texel as the C reads it: `(float)c / 1023.f`.
-fn channel(rgb10: u32, shift: u32) -> f32 {
-    let code = u16::try_from((rgb10 >> shift) & 0x3ff).unwrap_or(0);
-    f32::from(code) / 1023.0
+/// One 10-bit channel code (bits 30 and 31 are ignored).
+fn channel_code(rgb10: u32, shift: u32) -> u16 {
+    u16::try_from((rgb10 >> shift) & 0x3ff).unwrap_or(0)
 }
 
-/// The four halves of one texel, in native byte order.
+/// One channel as the C reads it: `(float)c / 1023.f`.
+fn channel(rgb10: u32, shift: u32) -> f32 {
+    f32::from(channel_code(rgb10, shift)) / 1023.0
+}
+
+/// All possible linear-light values in the 10-bit input format. Build
+/// locally so values use the current platform libm and no shared state.
+fn pq10_table() -> [f32; 1024] {
+    let mut table = [0.0; 1024];
+    for (entry, code) in table.iter_mut().zip(0..1024_u16) {
+        *entry = pq_to_linear(f32::from(code) / 1023.0);
+    }
+    table
+}
+
+fn channel_linear(table: &[f32; 1024], rgb10: u32, shift: u32) -> f32 {
+    // channel_code is masked to ten bits; the index is always in range.
+    table
+        .get(usize::from(channel_code(rgb10, shift)))
+        .copied()
+        .unwrap_or(0.0)
+}
+
+/// The four halves after the PQ curve, in native byte order.
 #[allow(
     clippy::excessive_precision,
     reason = "the C's literals, spelled as the C spells them; each rounds to the same f32"
 )]
-fn convert_texel(rgb10: u32) -> [u8; DST_TEXEL_BYTES] {
-    let red2020 = pq_to_linear(channel(rgb10, 20));
-    let green2020 = pq_to_linear(channel(rgb10, 10));
-    let blue2020 = pq_to_linear(channel(rgb10, 0));
+#[inline(always)]
+fn convert_linear_texel(red2020: f32, green2020: f32, blue2020: f32) -> [u8; DST_TEXEL_BYTES] {
     // The BT.2020-to-709 matrix, each row evaluated left to right as the
     // C does (Rust never fuses a multiply and an add).
     let red709 = 1.660_491_002_108_434_5_f32 * red2020
@@ -157,6 +177,28 @@ fn convert_texel(rgb10: u32) -> [u8; DST_TEXEL_BYTES] {
     out
 }
 
+fn convert_texel(rgb10: u32) -> [u8; DST_TEXEL_BYTES] {
+    convert_linear_texel(
+        pq_to_linear(channel(rgb10, 20)),
+        pq_to_linear(channel(rgb10, 10)),
+        pq_to_linear(channel(rgb10, 0)),
+    )
+}
+
+// Keep the 4 KiB table and its stack allocation off the short-input path.
+#[inline(never)]
+fn convert_bulk(dst: &mut [[u8; DST_TEXEL_BYTES]], src: &[[u8; SRC_TEXEL_BYTES]]) {
+    let table = pq10_table();
+    for (out, input) in dst.iter_mut().zip(src) {
+        let rgb10 = u32::from_ne_bytes(*input);
+        *out = convert_linear_texel(
+            channel_linear(&table, rgb10, 20),
+            channel_linear(&table, rgb10, 10),
+            channel_linear(&table, rgb10, 0),
+        );
+    }
+}
+
 /// `convert_pq_to_cccs()`: converts each 4-byte texel of `src` into one
 /// 8-byte texel of `dst`, in order, in native byte order. Stops at the end
 /// of whichever runs out first, and leaves the rest of `dst` and a short
@@ -164,6 +206,13 @@ fn convert_texel(rgb10: u32) -> [u8; DST_TEXEL_BYTES] {
 pub fn pq10_to_scrgb(dst: &mut [u8], src: &[u8]) {
     let (dst_texels, _) = dst.as_chunks_mut::<DST_TEXEL_BYTES>();
     let (src_texels, _) = src.as_chunks::<SRC_TEXEL_BYTES>();
+    // A small buffer does not amortize constructing all 1024 entries.
+    // For a whole image, reuse the exact same local curve values for each
+    // of its three channels, avoiding six powf calls per texel.
+    if dst_texels.len().min(src_texels.len()) >= 1024 {
+        convert_bulk(dst_texels, src_texels);
+        return;
+    }
     for (out, input) in dst_texels.iter_mut().zip(src_texels) {
         *out = convert_texel(u32::from_ne_bytes(*input));
     }

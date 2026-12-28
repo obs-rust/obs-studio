@@ -4,7 +4,7 @@
 //! and view type for a source, and the same single `LOG_DEBUG` line for
 //! NULL. No intentional differences or excluded inputs.
 use core::ffi::{CStr, c_char, c_int, c_void};
-use obs_c_oracle::view::OracleViewSource;
+use obs_c_oracle::view::{OracleViewSource, oracle_view_flush};
 use obs_source::ffi::source_show_active_counters::{
     obs_source_dec_active, obs_source_dec_showing, obs_source_inc_active, obs_source_inc_showing,
 };
@@ -92,8 +92,12 @@ unsafe extern "C" fn forwards_null(_source: *mut c_void) {
         removed: false,
         dying: false,
     };
-    // SAFETY: a live oracle source.
-    unsafe { obs_source_inc_showing(core::ptr::from_mut(&mut stand_in).cast()) }
+    // SAFETY: a live oracle source. The view oracle keeps it until the next
+    // traced step or a flush, so flush while it is alive (#7586).
+    unsafe {
+        obs_source_inc_showing(core::ptr::from_mut(&mut stand_in).cast());
+        oracle_view_flush();
+    }
 }
 
 #[test]

@@ -181,8 +181,10 @@ WINE_LANE_FILES = frozenset({"ci/windows_wine_tests.py", "ci/wine-runner.sh"})
 LANES: dict[str, tuple[str, ...]] = {
     "cmocka_link": (
         "libobs/**", "rust/libobs-rust/**", "rust/obs-build/**", "test/cmocka/**", "deps/**",
+        # win-x64 builds obs-scripting and its Python and Lua modules (#8026).
+        "shared/obs-scripting/**", "frontend/api/**",
         "cmake/cross/**", "cmake/common/soldr.cmake", "ci/cmocka_link_check.py",
-        "ci/windows_link_check.py", "ci/tier2_front_cache.py", "ci/ci_scope.py", ".github/workflows/build-project.yaml",
+        "ci/windows_link_check.py", "ci/tier2_front_cache.py", "ci/ccache_store.py", "ci/ci_scope.py", ".github/workflows/build-project.yaml",
         "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "CMakeLists.txt",
     ),
     "tier2": (
@@ -190,6 +192,11 @@ LANES: dict[str, tuple[str, ...]] = {
         "test/cmocka/**",
         "deps/**",
         "rust/tools/linux-validate/**",
+        # The lane's own scripts: only the lane itself proves an edit (#7733).
+        "ci/tier2_pack.py",
+        "ci/tier2_configure.py",
+        "ci/tier2_kept_tree.py",
+        "ci/tier2_matrix.py",
         "rust/obs-mcp/**",
         "rust/obs-studio-rust/**",
         "rust/obs-sys/**",
@@ -224,14 +231,111 @@ def lane_hit(lane: str, path: str, extra: tuple[str, ...] = ()) -> bool:
 # ${CMAKE_SOURCE_DIR}/<path>; a change under <path> runs Tier 2 too.
 _SOURCE_REF = re.compile(r"\$\{CMAKE_SOURCE_DIR\}/([^\s\"')$;]+)")
 CMOCKA_BUILD_FILES = ("test/cmocka/CMakeLists.txt", "test/cmocka/tests.d")
+CMOCKA_TEST_GRAPH_DIR = "test/cmocka/build/test-graph.d"
+_UNITY_INCLUDE = re.compile(r'^#include\s+"([^"]+)"', re.MULTILINE)
+_LINUX_REQUIRES_CONSTANTS: dict[str, bool] = {
+    "OS_LINUX": True,
+    "OS_WINDOWS": False,
+    "OS_MACOS": False,
+    "OS_FREEBSD": False,
+    "OS_OPENBSD": False,
+    "MSVC": False,
+}
+
+
+def _requires_allows_linux(req: object, want: bool = True) -> bool:
+    """Whether a test-graph.d `requires` expression can hold on Linux."""
+    if req is None:
+        return want
+    if isinstance(req, bool):
+        return req is want
+    if isinstance(req, str):
+        if req in _LINUX_REQUIRES_CONSTANTS:
+            return _LINUX_REQUIRES_CONSTANTS[req] is want
+        return True
+    if isinstance(req, dict):
+        if "not" in req:
+            return _requires_allows_linux(req["not"], not want)
+        if "all" in req:
+            items = req["all"]
+            return (
+                all(_requires_allows_linux(item, True) for item in items)
+                if want
+                else any(_requires_allows_linux(item, False) for item in items)
+            )
+        if "any" in req:
+            items = req["any"]
+            return (
+                any(_requires_allows_linux(item, True) for item in items)
+                if want
+                else all(_requires_allows_linux(item, False) for item in items)
+            )
+    return True
+
+
+def _graph_entry_path(entry: object) -> tuple[str, object]:
+    if isinstance(entry, str):
+        return entry.rstrip("/"), None
+    if isinstance(entry, dict):
+        return str(entry.get("path", "")).rstrip("/"), entry.get("requires")
+    return "", None
 
 
 def cmocka_source_paths(texts: list[str]) -> tuple[str, ...]:
-    """Source paths (files or directories) the cmocka build files compile."""
+    """Source paths (files or directories) the legacy cmocka CMake files compile."""
     found = {m.rstrip("/") for text in texts for m in _SOURCE_REF.findall(text)}
     # A top-level directory (frontend, libobs-opengl) is only an include
-    # root; matching it would send every change under it to Tier 2.
-    return tuple(sorted(p for p in found if "/" in p))
+    # root; matching it would send every change under it to Tier 2. Drop
+    # non-Linux-only paths because regex scanning ignores `if(MSVC)` guards.
+    return tuple(
+        sorted(
+            p
+            for p in found
+            if "/" in p and ((plat := path_platforms(p)) is None or LINUX in plat)
+        )
+    )
+
+
+def _graph_target_paths(
+    target: dict, read: Callable[[str], str]
+) -> set[str]:
+    if target.get("qt") or not _requires_allows_linux(target.get("requires")):
+        return set()
+    found: set[str] = set()
+    for field in ("sources", "watch_inputs"):
+        for entry in target.get(field, ()):
+            path, entry_req = _graph_entry_path(entry)
+            if (
+                not path
+                or "/" not in path
+                or path == "test/cmocka"
+                or path.startswith("test/cmocka/")
+                or not _requires_allows_linux(entry_req)
+            ):
+                continue
+            found.add(path)
+            # Follow unity groups (BUILD.md `foo+.h.c`) compiled by the
+            # test target so edits to their included units also run Tier 2.
+            if "+." in path:
+                found.update(
+                    inc.rstrip("/")
+                    for inc in _UNITY_INCLUDE.findall(read(path))
+                    if "/" in inc and not inc.startswith("test/cmocka/")
+                )
+    return found
+
+
+def cmocka_graph_source_paths(
+    graphs: list[dict],
+    read: Callable[[str], str] = lambda path: "",
+) -> tuple[str, ...]:
+    """Linux-runnable source and watch_input paths from test-graph.d JSONs."""
+    found: set[str] = set()
+    for graph in graphs:
+        for target in graph.get("targets", {}).values():
+            if isinstance(target, dict):
+                found.update(_graph_target_paths(target, read))
+    return tuple(sorted(found))
 
 
 def repo_cmocka_source_paths(
@@ -241,7 +345,20 @@ def repo_cmocka_source_paths(
         root / CMOCKA_BUILD_FILES[0],
         *sorted((root / CMOCKA_BUILD_FILES[1]).glob("*.cmake")),
     ]
-    return cmocka_source_paths([read_text(str(f)) for f in files])
+    paths = set(cmocka_source_paths([read_text(str(f)) for f in files]))
+    graph_dir = root / CMOCKA_TEST_GRAPH_DIR
+    if graph_dir.is_dir():
+        graphs = []
+        for graph_file in sorted(graph_dir.glob("*.json")):
+            text = read_text(str(graph_file))
+            if text:
+                graphs.append(json.loads(text))
+        paths.update(
+            cmocka_graph_source_paths(
+                graphs, read=lambda p: read_text(str(root / p))
+            )
+        )
+    return tuple(sorted(paths))
 
 
 def cmocka_compiles(path: str, refs: tuple[str, ...]) -> bool:
@@ -249,6 +366,21 @@ def cmocka_compiles(path: str, refs: tuple[str, ...]) -> bool:
     return any(
         path == r or path.startswith(r + "/") or r.startswith(path + "/") for r in refs
     )
+
+
+# Phase 11 plugin staticlib crates (rust/*-plugin/Cargo.toml) and the Linux
+# CMake target(s) that link them. Empty tuple means the staticlib is not built
+# on Linux (obs-ipc-util-plugin is Windows-only in shared/ipc-util/CMakeLists.txt).
+PLUGIN_STATICLIB_LINUX_TARGETS: dict[str, tuple[str, ...]] = {
+    "obs-filters-plugin": ("obs-filters",),
+    "obs-happy-eyeballs-plugin": ("obs-outputs",),
+    "obs-ipc-util-plugin": (),
+    "obs-linux-pipewire-plugin": ("linux-pipewire",),
+    "obs-media-playback-plugin": ("obs-ffmpeg",),
+    "obs-mux-helper-plugin": ("obs-ffmpeg", "obs-ffmpeg-mux"),
+    "obs-nvenc-plugin": ("obs-nvenc",),
+    "obs-outputs-plugin": ("obs-outputs",),
+}
 
 
 def linked_crates(read: Callable[[str], str], root: str = "libobs-rust") -> set[str]:
@@ -271,6 +403,62 @@ def linked_crates(read: Callable[[str], str], root: str = "libobs-rust") -> set[
                 if m:
                     todo.append(m.group(1))
     return seen
+
+
+def _plugin_staticlib_roots(read: Callable[[str], str]) -> tuple[str, ...]:
+    candidates = set(PLUGIN_STATICLIB_LINUX_TARGETS)
+    rust_dir = REPO / "rust"
+    if rust_dir.is_dir():
+        candidates.update(p.parent.name for p in rust_dir.glob("*-plugin/Cargo.toml"))
+    return tuple(sorted(name for name in candidates if read(f"rust/{name}/Cargo.toml")))
+
+
+def plugin_linked_crates(read: Callable[[str], str]) -> set[str]:
+    """All rust/*-plugin staticlibs and their transitive non-dev workspace deps."""
+    found: set[str] = set()
+    for root in _plugin_staticlib_roots(read):
+        found |= linked_crates(read, root)
+    return found
+
+
+def plugin_crate_linux_targets(
+    read: Callable[[str], str], libobs_crates: set[str]
+) -> dict[str, tuple[str, ...]]:
+    """Map each plugin staticlib and wrapped core crate to its Linux CMake targets."""
+    mapping: dict[str, set[str]] = {}
+    for root in _plugin_staticlib_roots(read):
+        linux_targets = PLUGIN_STATICLIB_LINUX_TARGETS.get(root, ())
+        if not linux_targets:
+            continue
+        for crate in linked_crates(read, root) - libobs_crates:
+            mapping.setdefault(crate, set()).update(linux_targets)
+    return {crate: tuple(sorted(ts)) for crate, ts in mapping.items()}
+
+
+def _plugin_crate_targets_for_path(
+    path: str,
+    plat: frozenset[str] | None,
+    crate_targets: dict[str, tuple[str, ...]],
+) -> tuple[str, ...]:
+    if not path.startswith("rust/") or (plat is not None and LINUX not in plat):
+        return ()
+    parts = path.split("/")
+    return crate_targets.get(parts[1], ()) if len(parts) >= 2 else ()
+
+
+def _cmocka_link_hit(
+    files: list[str],
+    linked: tuple[str, ...],
+    plugin_linked: tuple[str, ...],
+) -> bool:
+    for path in files:
+        if lane_hit("cmocka_link", path, linked):
+            return True
+        if lane_hit("cmocka_link", path, plugin_linked):
+            plat = path_platforms(path)
+            if plat is None or bool(plat & {WINDOWS, MACOS}):
+                return True
+    return False
 
 
 # The OS lanes (#992), transposed: each lists the areas that can start it. A
@@ -596,7 +784,12 @@ def scope(
     workflow's, and add native core validation on PRs and master pushes."""
     core = macos = windows = qt = tier2 = qt_sdk = False
     targets: set[str] = set()
-    linked = tuple(f"rust/{c}/**" for c in sorted(linked_crates(read)))
+    libobs_crates = linked_crates(read)
+    plugin_crates = plugin_linked_crates(read)
+    linked = tuple(f"rust/{c}/**" for c in sorted(libobs_crates))
+    plugin_linked = tuple(f"rust/{c}/**" for c in sorted(plugin_crates))
+    all_linked = tuple(f"rust/{c}/**" for c in sorted(libobs_crates | plugin_crates))
+    crate_targets = plugin_crate_linux_targets(read, libobs_crates)
     for path in files:
         qt |= is_qt(path, read)
         plat = path_platforms(path)
@@ -605,14 +798,16 @@ def scope(
         macos |= tree_macos
         windows |= tree_windows
         tier2 |= tree_tier2
-        # A platform-only file (libobs/**/platform-windows.c) never starts the
-        # Linux Tier 2.
+        # A platform-only file (libobs/**/platform-windows.c) never starts
+        # Linux Tier 2 via generic lane globs, unless a Linux-runnable cmocka
+        # target in test-graph.d explicitly compiles or watches it.
         if (
-            lane_hit("tier2", path, linked) or cmocka_compiles(path, cmocka_paths)
-        ) and (plat is None or LINUX in plat):
+            lane_hit("tier2", path, all_linked) and (plat is None or LINUX in plat)
+        ) or cmocka_compiles(path, cmocka_paths):
             tier2 = True
         if target := linux_target(path):
             targets.add(target)
+        targets.update(_plugin_crate_targets_for_path(path, plat, crate_targets))
         if path.startswith(CORE_PREFIXES) or path in CORE_FILES:
             core = True
         if is_qt_sdk(path):
@@ -658,7 +853,7 @@ def scope(
         docs_only,
         cross_targets(files, read),
         windows_link=bool(files) and not docs_only,
-        cmocka_link=not docs_only and any(lane_hit("cmocka_link", p, linked) for p in files),
+        cmocka_link=not docs_only and _cmocka_link_hit(files, linked, plugin_linked),
         # Exercise the cross lane when its own implementation/orchestration changes.
         cross_lint=workflow_full or (event == "merge_group" and bool(files) and not docs_only) or bool(set(files) & {
             "ci/local_gate.py", "ci/test_local_gate.py", "ci/ci_scope.py",

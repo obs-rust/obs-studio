@@ -19,6 +19,7 @@
 //! [`Calls`], so the parity test hands both sides the same recording
 //! stand-ins. [`Libobs`] is libobs's own.
 
+use std::cell::Cell;
 use std::ffi::{c_char, c_int, c_void};
 use std::marker::PhantomData;
 use std::ptr;
@@ -147,6 +148,23 @@ pub unsafe trait Calls {
     /// # Safety
     /// `source` is a live `obs_source_t` the caller holds a reference on.
     unsafe fn release(source: *mut c_void);
+    /// [`Tick::hold`]: [`Calls::get_ref`], on its own so that a recording
+    /// stand-in can tell the call the C does not make.
+    ///
+    /// # Safety
+    /// As [`Calls::get_ref`].
+    unsafe fn hold(source: *mut c_void) -> *mut c_void {
+        // SAFETY: the caller's.
+        unsafe { Self::get_ref(source) }
+    }
+    /// [`Tick::unhold`]: [`Calls::release`].
+    ///
+    /// # Safety
+    /// As [`Calls::release`].
+    unsafe fn unhold(source: *mut c_void) {
+        // SAFETY: the caller's.
+        unsafe { Self::release(source) }
+    }
     /// `obs_source_get_name(source)`.
     ///
     /// # Safety
@@ -674,6 +692,15 @@ impl<L: Calls> Tick for Seam<L> {
         // SAFETY: see the impl; the reference the render order took.
         unsafe { L::release(source.0) }
     }
+    fn hold(&mut self, source: Source) -> Option<Source> {
+        // SAFETY: see the impl; still in the list, whose mutex is held, so
+        // its destroy has not got past the unlink.
+        self::source(unsafe { L::hold(source.0) })
+    }
+    fn unhold(&mut self, source: Source) {
+        // SAFETY: see the impl; the reference `hold` took.
+        unsafe { L::unhold(source.0) }
+    }
     fn name(&mut self, source: Source) -> Name {
         // SAFETY: see the impl.
         Name(unsafe { L::get_name(source.0) })
@@ -791,15 +818,27 @@ pub unsafe fn audio_callback_with<L: Calls>(
     mixers: u32,
     mixes: *mut audio_output_data,
 ) -> bool {
+    // The thread's index from its last tick (#7447): taken, so a nested
+    // call starts from an empty one, and given back trimmed.
+    let order = ORDER.with(Cell::take);
     let mut seam = Seam::<L> {
         mixes,
         out_ts,
-        order: core::RenderOrderIndex::default(),
+        order,
         calls: PhantomData,
     };
     // The core writes `*out_ts` through the seam where the C does.
     let (result, _) = core::audio_callback(&mut seam, start_ts_in, end_ts_in, mixers);
+    let mut order = seam.order;
+    order.trim();
+    ORDER.with(|cell| cell.set(order));
     result
+}
+
+thread_local! {
+    /// The render order index the audio thread keeps between ticks, so a
+    /// warm tick allocates nothing for it (#7447).
+    static ORDER: Cell<core::RenderOrderIndex<Source>> = Cell::new(core::RenderOrderIndex::default());
 }
 
 /// `audio_callback()`: one audio tick, which the audio output's thread

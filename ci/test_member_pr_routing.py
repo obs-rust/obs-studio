@@ -42,7 +42,7 @@ class MemberPrWorkflowTest(unittest.TestCase):
         text = (ROOT / ".github/workflows/build-project.yaml").read_text()
         for job, nxt in (("rust-tests-linux", "cross-compile"),
                          ("cross-compile", "rust-cross-lint"),
-                         ("linux-qt-frontend", "rust-tier2-macos")):
+                         ("linux-qt-frontend", "rust-tier2-macos-build")):
             block = text.split(f"  {job}:\n", 1)[1].split(f"\n  {nxt}:", 1)[0]
             runner = re.search(r"^    runs-on: (.*)$", block, re.M)[1]
             self.assertEqual(

@@ -65,5 +65,8 @@ set_target_properties_obs(
 # flag lists once every target is ratcheted.
 target_compile_options(
   obs-vst
-  PRIVATE "$<$<COMPILE_LANG_AND_ID:CXX,AppleClang,Clang,GNU>:-Wconversion;-Wsign-conversion;-Wfloat-conversion>"
+  PRIVATE
+    "$<$<COMPILE_LANG_AND_ID:CXX,AppleClang,Clang,GNU>:-Wconversion;-Wsign-conversion;-Wfloat-conversion>"
+    # The VeSTige header (vst_header/aeffectx.h) pads a struct with a field nobody reads.
+    "$<$<COMPILE_LANG_AND_ID:CXX,AppleClang,Clang>:-Wno-unused-private-field>"
 )

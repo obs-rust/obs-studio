@@ -136,7 +136,6 @@ static int cl_source_index(const void *pointer)
 void *obs_canvas_lifecycle_alloc(void);
 void obs_canvas_lifecycle_free(void *canvas);
 void obs_canvas_lifecycle_set_flags(obs_canvas_t *canvas, uint32_t flags);
-uint32_t obs_canvas_lifecycle_flags(const obs_canvas_t *canvas);
 bool obs_canvas_lifecycle_context_init(obs_canvas_t *canvas, const char *name, const char *uuid, bool private);
 void obs_canvas_lifecycle_context_free(obs_canvas_t *canvas);
 bool obs_canvas_lifecycle_add_signals(obs_canvas_t *canvas);
@@ -151,6 +150,9 @@ void obs_canvas_lifecycle_signal_create(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_log_created(obs_canvas_t *canvas, bool private);
 void obs_canvas_lifecycle_signal_destroy(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_clear_mix(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_lock_sources(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_unlock_sources(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_source_unlisted(void *source);
 void *obs_canvas_lifecycle_source_head(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_hash_clear_sources(obs_canvas_t *canvas);
 void *obs_canvas_lifecycle_source_next(void *source);
@@ -214,11 +216,6 @@ void obs_canvas_lifecycle_free(void *canvas)
 void obs_canvas_lifecycle_set_flags(obs_canvas_t *canvas, uint32_t flags)
 {
 	canvas->flags = flags;
-}
-
-uint32_t obs_canvas_lifecycle_flags(const obs_canvas_t *canvas)
-{
-	return canvas->flags;
 }
 
 bool obs_canvas_lifecycle_context_init(obs_canvas_t *canvas, const char *name, const char *uuid, bool private)
@@ -366,12 +363,51 @@ void obs_canvas_lifecycle_signal_destroy(obs_canvas_t *canvas)
 	cl_signal("canvas_destroy", "destroy");
 }
 
+/* The destroy probes run on a thread that never renders. The deferral is Rust
+ * only (#7763); Tier 1 and test_canvas_render_release cover it. */
+bool obs_canvas_lifecycle_on_media_thread(void);
+bool obs_canvas_lifecycle_on_media_thread(void)
+{
+	return false;
+}
+
+bool obs_canvas_lifecycle_mixes_held(void);
+bool obs_canvas_lifecycle_mixes_held(void)
+{
+	return false;
+}
+
+bool obs_canvas_lifecycle_queue_destroy(obs_canvas_t *canvas);
+bool obs_canvas_lifecycle_queue_destroy(obs_canvas_t *canvas)
+{
+	(void)canvas;
+	return false;
+}
+
 void obs_canvas_lifecycle_clear_mix(obs_canvas_t *canvas)
 {
 	cl_put("Q(");
 	cl_put_u(canvas->mix ? 1 : 0);
 	cl_put(");");
 	canvas->mix = NULL;
+}
+
+/* The Rust walks the list under the canvas's mutex and marks each source it
+ * took out (#7744); the C has neither, so they are not recorded. Tier 1 checks
+ * where they are. */
+void obs_canvas_lifecycle_lock_sources(obs_canvas_t *canvas)
+{
+	(void)canvas;
+}
+
+void obs_canvas_lifecycle_unlock_sources(obs_canvas_t *canvas)
+{
+	(void)canvas;
+}
+
+void obs_canvas_lifecycle_source_unlisted(void *source)
+{
+	(void)source;
 }
 
 void *obs_canvas_lifecycle_source_head(obs_canvas_t *canvas)
@@ -1067,7 +1103,7 @@ bool oracle_cl_mutant_reset_signal_first(obs_canvas_t *canvas, struct obs_video_
 void *oracle_cl_mutant_save_key_order(obs_canvas_t *canvas);
 void *oracle_cl_mutant_save_key_order(obs_canvas_t *canvas)
 {
-	if (!obs_canvas_rules_saves(obs_canvas_lifecycle_flags(canvas)))
+	if (!obs_canvas_rules_saves(canvas->flags))
 		return NULL;
 	obs_data_t *data = obs_canvas_lifecycle_data_create();
 	if (!data)

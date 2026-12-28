@@ -1,0 +1,11 @@
+{
+  "reason": "three prototypes in obs-windows.c.h, as obs-nix.c.h has: clang-cl builds with -Wmissing-prototypes as an error",
+  "areas": {
+    "windows": {
+      "other": {
+        "files": 0,
+        "lines": 3
+      }
+    }
+  }
+}

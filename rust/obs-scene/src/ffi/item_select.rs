@@ -32,7 +32,11 @@ impl Item for BorrowedItem {
         // item after callbacks, which may remove it or recursively select it.
         unsafe {
             let parent = core::ptr::addr_of!((*self.0.as_ptr()).parent).read();
-            obs_sceneitem_select_signal(self.0.as_ptr(), parent, value);
+            // Another thread can have removed the item since the check
+            // (#7738).
+            if !parent.is_null() {
+                obs_sceneitem_select_signal(self.0.as_ptr(), parent, value);
+            }
         }
     }
 }

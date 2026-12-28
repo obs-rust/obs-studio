@@ -9,6 +9,7 @@
 use core::ffi::{c_char, c_int, c_void};
 use core::pin::Pin;
 use core::ptr;
+#[cfg(debug_assertions)]
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::platform::EventType;

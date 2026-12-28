@@ -228,7 +228,7 @@ void ShaderProcessor::BuildString(string &outputString)
 		token++;
 	}
 
-	outputString = move(output.str());
+	outputString = output.str();
 }
 
 void ShaderProcessor::Process(const char *shader_string, const char *file)

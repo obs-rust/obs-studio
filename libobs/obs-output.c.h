@@ -42,17 +42,13 @@ static inline bool delay_capturing(const struct obs_output *output)
 	return os_atomic_load_bool(&output->delay_capturing);
 }
 
-static inline bool data_capture_ending(const struct obs_output *output)
-{
-	return os_atomic_load_bool(&output->end_data_capture_thread_active);
-}
-
-/* Joins the last end-capture thread, running or finished: it clears
- * end_data_capture_thread_active itself when it returns (#2063). */
+/* Joins the last end-capture thread, running or finished (#2063). In Rust,
+ * which owns these threads (#7705, rust/obs-output/src/ffi/output_threads.rs);
+ * the C reference's is in obs-output-end-data-capture-reference.c.h. */
+void obs_output_join_end_threads(struct obs_output *output);
 static inline void join_end_data_capture_thread(struct obs_output *output)
 {
-	if (os_atomic_exchange_bool(&output->end_data_capture_thread_joinable, false))
-		pthread_join(output->end_data_capture_thread, NULL);
+	obs_output_join_end_threads(output);
 }
 
 static inline bool flag_encoded(const struct obs_output *output)
@@ -211,6 +207,7 @@ struct obs_output_interleave_fields obs_output_interleave_fields(const obs_outpu
 		/* Only while the source profiler times the data calls (#6057): the
 		 * interleaver then needs only the clock */
 		.profiler = source_profiler_measures_filters() ? &o->profiler : NULL,
+		.queue_order = &o->queue_order,
 	};
 
 	return f;
@@ -346,6 +343,29 @@ static bool can_begin_data_capture(const struct obs_output *output)
 	}
 
 	return obs_output_capture_ready(&presence);
+}
+
+bool obs_output_delay_active(const obs_output_t *output)
+{
+	return active(output);
+}
+
+bool obs_output_delay_ready(const obs_output_t *output)
+{
+	return can_begin_data_capture(output);
+}
+
+void obs_video_reset_lock(void);
+void obs_video_reset_unlock(void);
+
+void obs_output_delay_reset_lock(void)
+{
+	obs_video_reset_lock();
+}
+
+void obs_output_delay_reset_unlock(void)
+{
+	obs_video_reset_unlock();
 }
 
 static inline struct audio_convert_info *get_audio_conversion(struct obs_output *output)

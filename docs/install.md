@@ -90,7 +90,7 @@ The AppImage loads plug-ins from the same per-user folders as OBS Studio on Linu
 
 Restart OBS-Studio-Rust and check **Tools → Plugin Manager**.
 
-Plug-ins installed system-wide by a distribution package (`/usr/lib/obs-plugins` or `/usr/lib/<arch>/obs-plugins`) are **not** loaded because they were built against your distribution's OBS and Qt libraries rather than the ones inside the AppImage. Use the plug-in's own Linux download instead. A plug-in with custom Qt windows must target a Qt 6 release no newer than the one bundled in the AppImage. If a plug-in does not load, run the AppImage from a terminal to see the log reason and [file an issue](https://github.com/obs-rust/obs-studio/issues/new/choose).
+Plug-ins installed system-wide by a distribution package (`/usr/lib/obs-plugins` or `/usr/lib/<arch>/obs-plugins`) are **not** loaded because they were built against your distribution's OBS and Qt libraries rather than the ones inside the AppImage. Use the plug-in's own Linux download instead. A plug-in with custom Qt windows must target a Qt 6 release no newer than the one bundled in the AppImage; the bundled Qt does not include Qt WebEngine. If a plug-in does not load, **Tools → Plugin Manager** shows the loader's failure reason when one is available. Running the AppImage from a terminal shows the complete log; include that reason when you [file an issue](https://github.com/obs-rust/obs-studio/issues/new/choose).
 
 ---
 

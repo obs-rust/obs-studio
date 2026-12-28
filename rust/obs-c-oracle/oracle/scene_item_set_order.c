@@ -209,11 +209,20 @@ static inline void attach_sceneitem(struct obs_scene *parent, struct obs_scene_i
 }
 
 /* signal_reorder() signals "reorder" on item->parent: recorded with the
- * parent it reads and the lock depth. */
+ * parent it reads and the lock depth. The shim signals on the scene it moved
+ * the item in (#7738), here the same one. */
 static inline void signal_reorder(struct obs_scene_item *item)
 {
 	struct sso_fixture *f = sso_fixture();
-	sso_record(f, SSO_EV_SIGNAL, sso_item_id(f, item), sso_scene_id(f, item->parent));
+	sso_record(f, SSO_EV_SIGNAL, 0, sso_scene_id(f, item->parent));
+}
+
+static void signal_parent(obs_scene_t *parent, const char *command, calldata_t *params)
+{
+	struct sso_fixture *f = sso_fixture();
+	if (strcmp(command, "reorder") != 0 || !params->fixed)
+		abort();
+	sso_record(f, SSO_EV_SIGNAL, 0, sso_scene_id(f, parent));
 }
 
 void oracle_obs_sceneitem_set_order(obs_sceneitem_t *item, enum obs_order_movement movement);

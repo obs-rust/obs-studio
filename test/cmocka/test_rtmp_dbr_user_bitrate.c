@@ -36,6 +36,10 @@
 #define obs_encoder_get_settings fake_encoder_get_settings
 #define obs_encoder_get_caps fake_encoder_get_caps
 #define obs_service_get_connect_info fake_service_get_connect_info
+/* For the header case: what the encoder reports, and what reaches the
+ * server. */
+#define obs_encoder_get_extra_data fake_encoder_get_extra_data
+#define RTMP_Write fake_RTMP_Write
 
 #include "rtmp-stream.c"
 
@@ -134,6 +138,29 @@ obs_data_t *fake_encoder_get_settings(const obs_encoder_t *encoder)
 	const struct fake_encoder *enc = (const struct fake_encoder *)encoder;
 	obs_data_addref(enc->settings);
 	return enc->settings;
+}
+
+static const uint8_t *fake_extra_data;
+static size_t fake_extra_size;
+
+bool fake_encoder_get_extra_data(const obs_encoder_t *encoder, uint8_t **data, size_t *size)
+{
+	(void)encoder;
+	*data = (uint8_t *)(uintptr_t)fake_extra_data;
+	*size = fake_extra_size;
+	return fake_extra_data != NULL;
+}
+
+/* The tags the output sends, one after the other */
+static size_t rtmp_writes;
+
+int fake_RTMP_Write(RTMP *r, const char *buf, int size, int stream_idx)
+{
+	(void)r;
+	(void)buf;
+	(void)stream_idx;
+	rtmp_writes++;
+	return size;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -304,6 +331,45 @@ static void unchanged_bitrate_recovers_to_start(void **state)
 	end_stream(stream);
 }
 
+#ifdef ENABLE_HEVC
+/* HEVC header data with a start code but no PPS: no decoder configuration
+ * record can be built from it (#7862). */
+static const uint8_t hevc_no_pps[] = {
+	0,    0,    0,    1,    0x40, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00,
+	0x90, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00, 0x1e, 0x95, 0x90, 0x09, /* VPS */
+	0,    0,    0,    1,    0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00,
+	0x03, 0x00, 0x00, 0x03, 0x00, 0x1e, 0xa0, 0x10, 0x20, 0x20, 0x59, 0x65, 0x64, 0x92, 0x4c, 0xaf,
+	0x01, 0x68, 0x08, 0x00, 0x00, 0x03, 0x00, 0x08, 0x00, 0x00, 0x03, 0x00, 0xf0, 0x40, /* SPS */
+};
+
+/* Not about the bitrate: send_video_header() sends no sequence start tag
+ * when no HEVC header can be built from the encoder's data, and says it
+ * failed. Before, it sent a tag whose size counted the parameter sets it did
+ * not hold, and the server lost its place in the stream (#7862). */
+static void unusable_hevc_header_sends_no_tag(void **state)
+{
+	(void)state;
+	const long before = bnum_allocs();
+	struct rtmp_stream *stream = bzalloc(sizeof(*stream));
+	stream->output = FAKE_OUTPUT;
+	stream->new_socket_loop = true; /* no socket to read */
+	stream->video_codec[0] = CODEC_HEVC;
+	fake_extra_data = hevc_no_pps;
+	fake_extra_size = sizeof(hevc_no_pps);
+	rtmp_writes = 0;
+
+	const bool sent = send_video_header(stream, 0);
+
+	fake_extra_data = NULL;
+	fake_extra_size = 0;
+	bfree(stream);
+
+	assert_int_equal(rtmp_writes, 0);
+	assert_false(sent);
+	assert_int_equal(bnum_allocs(), before);
+}
+#endif
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -311,6 +377,9 @@ int main(void)
 		cmocka_unit_test(raised_bitrate_is_reached_again),
 		cmocka_unit_test(congestion_never_raises_above_the_new_bitrate),
 		cmocka_unit_test(unchanged_bitrate_recovers_to_start),
+#ifdef ENABLE_HEVC
+		cmocka_unit_test(unusable_hevc_header_sends_no_tag),
+#endif
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }

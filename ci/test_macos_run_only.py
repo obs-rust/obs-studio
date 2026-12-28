@@ -25,11 +25,14 @@ def jobs():
 class WorkflowTest(unittest.TestCase):
     def test_consumer_has_no_compilation_or_toolchain_setup(self):
         consumer = jobs()["rust-tests-macos"]
-        self.assertIn("needs: [check-event, ci-mode, rust-tests-macos-build]", consumer)
+        self.assertIn("needs: [check-event, ci-mode, rust-tests-macos-build, rust-tier2-macos-build]", consumer)
         self.assertIn("needs.rust-tests-macos-build.result == 'success'", consumer)
-        self.assertIn("name: Rust Tests 🦀 (macos-26)", consumer)
+        self.assertIn("needs.rust-tier2-macos-build.result == 'success'", consumer)
+        self.assertIn("name: Rust Tests & Tier 2 🦀 (macos-26)", consumer)
         self.assertIn("actions/download-artifact@", consumer)
         self.assertIn("ci/macos_test_artifact.py run", consumer)
+        self.assertIn("ci/macos_tier2_bundle.py run", consumer)
+        self.assertIn("OBS_TIER2_PREBUILT: 1", consumer)
         for command in ("setup-soldr@", "soldr cargo", "local_gate.py", "brew install", "cmake --build",
                         "rustc", "rustfmt", "clippy", "clang", "swiftc", "moc", "uic", "rcc"):
             with self.subTest(command=command):
@@ -53,7 +56,9 @@ class WorkflowTest(unittest.TestCase):
         producer = workflow["rust-tests-macos-build"]
         steps = dict(re.findall(r"^      - name: (.+?)\n(.*?)(?=^      - |\Z)", producer, re.M | re.S))
         events = "github.event_name != 'merge_group' && github.event_name != 'pull_request'"
-        self.assertIn(events, workflow["rust-tests-macos"])
+        self.assertIn("github.event_name == 'schedule'", workflow["rust-tests-macos"])
+        self.assertIn("github.event_name == 'push' || github.event_name == 'workflow_dispatch'",
+                      workflow["rust-tests-macos-darling"])
         for name in ("Pack complete Darwin bundle", "Upload Darwin bundle"):
             with self.subTest(step=name):
                 self.assertIn(f"        if: {events}\n", steps[name])
@@ -64,7 +69,8 @@ class WorkflowTest(unittest.TestCase):
     def test_darwin_build_and_manifest_check_still_run_without_upload(self):
         producer = jobs()["rust-tests-macos-build"]
         self.assertIn("if: github.event_name == 'merge_group' || needs.check-event.outputs.deferred != 'true'\n"
-                      "        run: uv run --no-project ci/macos_test_artifact.py build", producer)
+                      '        run: uv run --no-project ci/macos_test_artifact.py build --target "${MACOS_TEST_TARGET}"',
+                      producer)
         self.assertIn('Verify Darwin bundle manifest\n        run: test -f "${RUNNER_TEMP}/macos-bundle/manifest.json"',
                       producer)
 
@@ -80,12 +86,20 @@ class WorkflowTest(unittest.TestCase):
 
     def test_consumer_rerun_uses_original_producer_receipts(self):
         workflow = jobs()
-        producer, consumer = (workflow[name] for name in ("rust-tests-macos-build", "rust-tests-macos"))
-        self.assertIn("/opt/obs-ci-${{ github.run_id }}-${{ github.run_attempt }}", producer)
-        self.assertIn("common-parent: ${{ steps.workspace.outputs.common-parent }}", producer)
-        self.assertIn("artifact-id: ${{ steps.bundle.outputs.artifact-id }}", producer)
+        producer, tier2_producer, consumer = (
+            workflow[name] for name in ("rust-tests-macos-build", "rust-tier2-macos-build", "rust-tests-macos")
+        )
+        for build in (producer, tier2_producer):
+            self.assertIn(
+                "COMMON_PARENT: ${{ inputs.mq-heavy-labels != '' && '/opt/soldrix/work' || '/opt' }}/obs-ci-${{ github.run_id }}-${{ github.run_attempt }}",
+                build,
+            )
+            self.assertIn("common-parent: ${{ steps.workspace.outputs.common-parent }}", build)
+            self.assertIn("artifact-id: ${{ steps.bundle.outputs.artifact-id }}", build)
         self.assertIn("COMMON_PARENT: ${{ needs.rust-tests-macos-build.outputs.common-parent }}", consumer)
         self.assertIn("artifact-ids: ${{ needs.rust-tests-macos-build.outputs.artifact-id }}", consumer)
+        self.assertIn("COMMON_PARENT: ${{ needs.rust-tier2-macos-build.outputs.common-parent }}", consumer)
+        self.assertIn("artifact-ids: ${{ needs.rust-tier2-macos-build.outputs.artifact-id }}", consumer)
         # A consumer attempt 2 still uses producer attempt 1's root and artifact.
         self.assertNotIn("github.run_attempt", consumer)
 

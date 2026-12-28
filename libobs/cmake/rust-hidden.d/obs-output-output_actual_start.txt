@@ -1,4 +1,6 @@
-# obs-output-actual-start.c.h (obs-output): the start that obs_output_start()
+# obs-output-actual-start.c.h (obs-output): the starts that obs_output_start()
 # and a delayed start end in. Declared in obs-internal.h without EXPORT, so
-# the shim stays hidden.
+# the shims stay hidden. The checked variant keeps the stopping wait outside
+# the reset critical section (#8092).
 obs_output_actual_start
+obs_output_actual_start_checked

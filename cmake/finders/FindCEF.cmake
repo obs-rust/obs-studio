@@ -95,7 +95,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL Windows)
     DOC "Chromium Embedded Framework import library location"
   )
 
-  find_program(
+  find_file(
     CEF_LIBRARY_RELEASE
     NAMES cef.dll libcef.dll
     NO_DEFAULT_PATH

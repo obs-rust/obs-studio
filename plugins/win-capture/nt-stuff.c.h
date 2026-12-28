@@ -57,7 +57,7 @@ typedef NTSTATUS(WINAPI *NTCREATEMUTANT)(PHANDLE phandle, ACCESS_MASK access, PO
 typedef ULONG(WINAPI *RTLNTSTATUSTODOSERRORFUNC)(NTSTATUS status);
 typedef NTSTATUS(WINAPI *NTQUERYSYSTEMINFORMATIONFUNC)(SYSTEM_INFORMATION_CLASS, PVOID, ULONG, PULONG);
 
-FARPROC get_nt_func(const char *name)
+static FARPROC get_nt_func(const char *name)
 {
 	static bool initialized = false;
 	static HANDLE ntdll = NULL;
@@ -69,7 +69,7 @@ FARPROC get_nt_func(const char *name)
 	return GetProcAddress(ntdll, name);
 }
 
-void nt_set_last_error(NTSTATUS status)
+static void nt_set_last_error(NTSTATUS status)
 {
 	static bool initialized = false;
 	static RTLNTSTATUSTODOSERRORFUNC func = NULL;
@@ -83,7 +83,7 @@ void nt_set_last_error(NTSTATUS status)
 		SetLastError(func(status));
 }
 
-void rtl_init_str(UNICODE_STRING *unistr, const wchar_t *str)
+static void rtl_init_str(UNICODE_STRING *unistr, const wchar_t *str)
 {
 	static bool initialized = false;
 	static RTLINITUNICODESTRINGFUNC func = NULL;
@@ -129,7 +129,7 @@ MAKE_NT_OPEN_FUNC(nt_open_mutex, NtOpenMutant, SYNCHRONIZE)
 MAKE_NT_OPEN_FUNC(nt_open_event, NtOpenEvent, EVENT_MODIFY_STATE | SYNCHRONIZE)
 MAKE_NT_OPEN_FUNC(nt_open_map, NtOpenSection, FILE_MAP_READ | FILE_MAP_WRITE)
 
-NTSTATUS nt_query_information(SYSTEM_INFORMATION_CLASS info_class, PVOID info, ULONG info_len, PULONG ret_len)
+static NTSTATUS nt_query_information(SYSTEM_INFORMATION_CLASS info_class, PVOID info, ULONG info_len, PULONG ret_len)
 {
 	static bool initialized = false;
 	static NTQUERYSYSTEMINFORMATIONFUNC func = NULL;

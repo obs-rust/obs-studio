@@ -49,6 +49,9 @@ int main(void)
         compare(w, 6, w, 6);
         compare(w, 8, w, 14);
         compare(w * 2, 12, w, 6);
+        compare(w, 6, w * 2, 6);
+        compare(w, 6, w * 2, 14);
+        compare(w, 14, w * 2, 6);
         for (int d = 2; d <= 70; d += 2)
             compare(w, 10, d, 14);
     }
@@ -56,6 +59,13 @@ int main(void)
     compare(1280, 720, 1920, 1080);
     compare(3840, 2160, 1920, 1080);
     compare(4102, 8, 4126, 6);
+    compare(1920, 1080, 3840, 2160);
+    compare(2050, 8, 4100, 6);
+    compare(17, 8, 34, 6);
+    compare(1280, 720, 1920, 2160);
+    compare(1822, 6, 4126, 16);
+    compare(4102, 6, 4126, 16);
+    compare(14, 8, 9, 13);
     compare(8204, 12, 4102, 6);
     compare(3, 6, 3, 6);
     compare(35, 8, 35, 6);

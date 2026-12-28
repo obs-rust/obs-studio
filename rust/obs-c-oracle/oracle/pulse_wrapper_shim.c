@@ -1,9 +1,7 @@
 /* Test-only stand-in for libpulse, for the pulseaudio-wrapper oracle
  * (oracle/pulse_wrapper.c, the original C with its functions renamed to
- * oracle_*) and for the Rust port's adapter (oracle/pulse_wrapper_adapter.c,
- * the live pulseaudio-wrapper-fields.c.h over the same stand-in): the calls
- * of both go through this one fake server, so Tier 3 compares what they ask
- * it to do.
+ * oracle_*) and for the Rust port: the calls of both go through this one fake
+ * server, so Tier 3 compares what they ask it to do.
  *
  * Every call appends a line to the trace (oracle/pulse_wrapper_shim.h), the
  * knobs decide the failures, and a script decides the states
@@ -37,16 +35,23 @@
 #define SHIM_MAX_STATES 32
 #define SHIM_MAX_SINKS 8
 #define SHIM_SINK_TEXT_MAX 64
+#define SHIM_ERR_BADSTATE 15 /* PA_ERR_BADSTATE */
 
 static char shim_trace[SHIM_TRACE_SIZE];
 static size_t shim_trace_len;
 static int shim_knobs[ORACLE_PULSE_KNOB_COUNT];
 static pa_context *shim_context;
+static pa_context_notify_cb_t shim_context_state_cb;
+static void *shim_context_state_userdata;
 static pa_context_subscribe_cb_t shim_subscribe_cb;
 static void *shim_subscribe_userdata;
+static pa_stream *shim_state_stream;
+static pa_stream_notify_cb_t shim_state_cb;
+static void *shim_state_userdata;
 static pa_buffer_attr shim_buffer_attr;
 static pa_timing_info shim_timing_info;
 static unsigned char shim_write_buffer[1 << 20];
+static size_t shim_write_limit = sizeof(shim_write_buffer);
 
 static int shim_context_states[SHIM_MAX_STATES];
 static size_t shim_context_state_count;
@@ -122,6 +127,7 @@ void oracle_pulse_shim_reset(void)
 	shim_knobs[ORACLE_PULSE_SUBSCRIBE_OK] = 1;
 	shim_knobs[ORACLE_PULSE_DEFAULT_SINK] = 1;
 	shim_knobs[ORACLE_PULSE_PLAYBACK_RET] = 0;
+	shim_knobs[ORACLE_PULSE_STREAM_STATE] = PA_STREAM_READY;
 	shim_context_state_count = 0;
 	shim_context_state_index = 0;
 	shim_operation_state_count = 0;
@@ -130,10 +136,31 @@ void oracle_pulse_shim_reset(void)
 	shim_sink_scripted = 0;
 	shim_sink_count = 0;
 	shim_context = NULL;
+	shim_context_state_cb = NULL;
+	shim_context_state_userdata = NULL;
 	shim_subscribe_cb = NULL;
 	shim_subscribe_userdata = NULL;
+	shim_state_stream = NULL;
+	shim_state_cb = NULL;
+	shim_state_userdata = NULL;
 	memset(&shim_buffer_attr, 0, sizeof(shim_buffer_attr));
 	memset(&shim_timing_info, 0, sizeof(shim_timing_info));
+	shim_write_limit = sizeof(shim_write_buffer);
+}
+
+void oracle_pulse_shim_set_timing(int64_t write_index, int64_t read_index, int playing, int corrupt, uint32_t tlength)
+{
+	shim_timing_info.write_index = write_index;
+	shim_timing_info.read_index = read_index;
+	shim_timing_info.playing = playing;
+	shim_timing_info.write_index_corrupt = corrupt & 1;
+	shim_timing_info.read_index_corrupt = (corrupt >> 1) & 1;
+	shim_buffer_attr.tlength = tlength;
+}
+
+void oracle_pulse_shim_set_write_limit(size_t bytes)
+{
+	shim_write_limit = bytes < sizeof(shim_write_buffer) ? bytes : sizeof(shim_write_buffer);
 }
 
 void oracle_pulse_shim_set(int knob, int value)
@@ -309,6 +336,12 @@ void pa_context_disconnect(pa_context *c)
 	shim_append("context.disconnect:%d\n", c != NULL);
 }
 
+int pa_context_errno(const pa_context *c)
+{
+	(void)c;
+	return PA_ERR_NOENTITY;
+}
+
 pa_context_state_t pa_context_get_state(const pa_context *c)
 {
 	int state = shim_next_state(shim_context_states, shim_context_state_count, &shim_context_state_index,
@@ -320,7 +353,15 @@ pa_context_state_t pa_context_get_state(const pa_context *c)
 void pa_context_set_state_callback(pa_context *c, pa_context_notify_cb_t cb, void *userdata)
 {
 	shim_append("context.state_callback:%d:%d\n", c != NULL, cb != NULL);
-	(void)userdata;
+	shim_context_state_cb = cb;
+	shim_context_state_userdata = userdata;
+}
+
+void oracle_pulse_shim_fire_context_state(void)
+{
+	shim_append("shim.fire_context_state\n");
+	if (shim_context_state_cb)
+		shim_context_state_cb(shim_context, shim_context_state_userdata);
 }
 
 void pa_context_set_subscribe_callback(pa_context *c, pa_context_subscribe_cb_t cb, void *userdata)
@@ -452,8 +493,13 @@ pa_stream *pa_stream_new_with_proplist(pa_context *c, const char *name, const pa
 int pa_stream_connect_playback(pa_stream *s, const char *dev, const pa_buffer_attr *attr, pa_stream_flags_t flags,
 			       const pa_cvolume *volume, pa_stream *sync_stream)
 {
-	shim_append("stream.connect_playback:%d:%s:%" PRIu32 ":%d:%d\n", s != NULL, dev ? dev : "(null)",
-		    (uint32_t)flags, attr != NULL, shim_knobs[ORACLE_PULSE_PLAYBACK_RET]);
+	pa_buffer_attr zero;
+	memset(&zero, 0, sizeof(zero));
+	const pa_buffer_attr *a = attr ? attr : &zero;
+	shim_append("stream.connect_playback:%d:%s:%" PRIu32 ":%d:%" PRIu32 ":%" PRIu32 ":%" PRIu32 ":%" PRIu32
+		    ":%" PRIu32 ":%d\n",
+		    s != NULL, dev ? dev : "(null)", (uint32_t)flags, attr != NULL, a->maxlength, a->tlength, a->prebuf,
+		    a->minreq, a->fragsize, shim_knobs[ORACLE_PULSE_PLAYBACK_RET]);
 	(void)volume;
 	(void)sync_stream;
 	return shim_knobs[ORACLE_PULSE_PLAYBACK_RET];
@@ -474,7 +520,25 @@ void pa_stream_set_underflow_callback(pa_stream *p, pa_stream_notify_cb_t cb, vo
 int pa_stream_disconnect(pa_stream *s)
 {
 	shim_append("stream.disconnect:%d\n", s != NULL);
-	return 0;
+	return shim_knobs[ORACLE_PULSE_STREAM_STATE] == PA_STREAM_READY ? 0 : -SHIM_ERR_BADSTATE;
+}
+
+void pa_stream_set_state_callback(pa_stream *s, pa_stream_notify_cb_t cb, void *userdata)
+{
+	shim_append("stream.state_callback:%d:%d\n", s != NULL, cb != NULL);
+	shim_state_stream = s;
+	shim_state_cb = cb;
+	shim_state_userdata = userdata;
+}
+
+bool oracle_pulse_shim_fire_stream_state(int state)
+{
+	shim_append("shim.fire_stream_state:%d\n", state);
+	shim_knobs[ORACLE_PULSE_STREAM_STATE] = state;
+	if (!shim_state_cb)
+		return false;
+	shim_state_cb(shim_state_stream, shim_state_userdata);
+	return true;
 }
 
 void pa_stream_unref(pa_stream *p)
@@ -518,7 +582,13 @@ const pa_timing_info *pa_stream_get_timing_info(pa_stream *s)
 int pa_stream_is_corked(const pa_stream *s)
 {
 	shim_append("stream.is_corked:%d\n", s != NULL);
-	return 0;
+	return shim_knobs[ORACLE_PULSE_STREAM_STATE] == PA_STREAM_READY ? 0 : -SHIM_ERR_BADSTATE;
+}
+
+pa_stream_state_t pa_stream_get_state(const pa_stream *s)
+{
+	shim_append("stream.get_state:%d\n", s != NULL);
+	return (pa_stream_state_t)shim_knobs[ORACLE_PULSE_STREAM_STATE];
 }
 
 pa_operation *pa_stream_cork(pa_stream *s, int b, pa_stream_success_cb_t cb, void *userdata)
@@ -532,8 +602,8 @@ pa_operation *pa_stream_cork(pa_stream *s, int b, pa_stream_success_cb_t cb, voi
 int pa_stream_begin_write(pa_stream *p, void **data, size_t *nbytes)
 {
 	size_t requested = nbytes ? *nbytes : 0;
-	int ok = p && data && nbytes;
-	size_t granted = requested > sizeof(shim_write_buffer) ? sizeof(shim_write_buffer) : requested;
+	int ok = p && data && nbytes && shim_write_limit;
+	size_t granted = requested > shim_write_limit ? shim_write_limit : requested;
 	if (ok) {
 		*data = shim_write_buffer;
 		*nbytes = granted;
@@ -551,7 +621,12 @@ int pa_stream_cancel_write(pa_stream *p)
 int pa_stream_write(pa_stream *p, const void *data, size_t nbytes, pa_free_cb_t free_cb, int64_t offset,
 		    pa_seek_mode_t seek)
 {
-	shim_append("stream.write:%d:%d:%zu:%" PRId64 ":%d\n", p != NULL, data != NULL, nbytes, offset, (int)seek);
+	/* The audio itself, as an FNV-1a hash. */
+	uint32_t hash = 2166136261U;
+	for (size_t i = 0; data && i < nbytes; i++)
+		hash = (hash ^ ((const uint8_t *)data)[i]) * 16777619U;
+	shim_append("stream.write:%d:%d:%zu:%" PRId64 ":%d:%08" PRIx32 "\n", p != NULL, data != NULL, nbytes, offset,
+		    (int)seek, hash);
 	(void)free_cb;
 	return 0;
 }

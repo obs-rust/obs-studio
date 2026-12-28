@@ -8,15 +8,22 @@
 //! contexts and either of two table mutexes, runs once through the original
 //! C and once through the Rust shims; the traces (every lock and unlock with
 //! the table and rename-cache sizes, every `dup_name`, deduplication and
-//! warning, then the table, the stored mutexes, names and rename caches and
+//! warning, the old and new name each rename hands out, then the table, the stored mutexes, names and rename caches and
 //! the lookups after each step) must match.
+//!
+//! Each sequence runs a second time with the table of the core's sources, which
+//! is a registry for the Rust (#7702). The traces must match without the frees
+//! of the hash table's own blocks and the calls to the deduplication, which
+//! gets the registry and not a head.
 
 use core::ffi::{c_char, c_void};
 
 use obs_core::ffi::context_setname::{
-    obs_context_data, obs_context_data_setname, obs_context_data_setname_ht,
+    obs_context_data, obs_context_data_setname, obs_context_data_setname_ht, obs_context_names,
 };
 use proptest::prelude::*;
+
+use super::source_registry_ops;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -41,8 +48,9 @@ const B: u8 = 4;
 const OWN: u8 = 5;
 const CHOICES: u8 = 6;
 
-type SetnameFn = unsafe extern "C" fn(*mut obs_context_data, *const c_char);
-type SetnameHtFn = unsafe extern "C" fn(*mut obs_context_data, *const c_char, *mut c_void);
+type SetnameFn = unsafe extern "C" fn(*mut obs_context_data, *const c_char, *mut obs_context_names);
+type SetnameHtFn =
+    unsafe extern "C" fn(*mut obs_context_data, *const c_char, *mut c_void, *mut obs_context_names);
 
 unsafe extern "C" {
     fn oracle_context_setname_run(
@@ -50,16 +58,19 @@ unsafe extern "C" {
         setname_ht: Option<SetnameHtFn>,
         ops: *const Op,
         count: usize,
+        sources: bool,
         out: *mut u8,
         cap: usize,
     ) -> usize;
+    fn oracle_context_names_layout(layout: *mut usize);
 }
 
 fn op(kind: u8, context: u8, arg: u8) -> Op {
     Op { kind, context, arg }
 }
 
-fn run(ops: &[Op], rust: bool) -> String {
+fn run(ops: &[Op], rust: bool, sources: bool) -> String {
+    source_registry_ops::install();
     let mut out = vec![0u8; 65536];
     let (set, set_ht): (Option<SetnameFn>, Option<SetnameHtFn>) = if rust {
         (
@@ -77,6 +88,7 @@ fn run(ops: &[Op], rust: bool) -> String {
             set_ht,
             ops.as_ptr(),
             ops.len(),
+            sources,
             out.as_mut_ptr(),
             out.len(),
         )
@@ -87,12 +99,31 @@ fn run(ops: &[Op], rust: bool) -> String {
 }
 
 fn assert_parity(ops: &[Op]) -> String {
-    let c = run(ops, false);
-    let rust = run(ops, true);
+    let c = run(ops, false, false);
+    let rust = run(ops, true, false);
     assert_eq!(rust, c, "ops {ops:?}");
+    // The same on the core's own table of sources, which is a registry.
+    let registry = run(ops, true, true);
+    assert_eq!(registry, run(ops, false, true), "sources, ops {ops:?}");
     // The fixture ends a trace with '!' for a mutex left held.
     assert!(!c.ends_with('!'), "a mutex left held: {c}");
     c
+}
+
+#[test]
+fn names_layout_matches_the_c() {
+    let mut c = [0usize; 4];
+    // SAFETY: the probe writes four values.
+    unsafe { oracle_context_names_layout(c.as_mut_ptr()) };
+    assert_eq!(
+        c,
+        [
+            size_of::<obs_context_names>(),
+            align_of::<obs_context_names>(),
+            core::mem::offset_of!(obs_context_names, prev_name),
+            core::mem::offset_of!(obs_context_names, new_name),
+        ]
+    );
 }
 
 #[test]
@@ -113,6 +144,10 @@ fn plain_renames_match_the_c() {
         op(SETNAME, 3, B),
     ]);
     assert!(trace.contains("La"), "{trace}");
+    assert!(
+        trace.contains("N\"A\"\"B\""),
+        "no names handed out: {trace}"
+    );
     assert!(!trace.contains("L0") && !trace.contains("L1"), "{trace}");
     assert!(!trace.contains('W'), "{trace}");
     assert!(!trace.contains('Y'), "outside the rename lock: {trace}");

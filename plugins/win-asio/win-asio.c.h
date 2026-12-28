@@ -52,7 +52,7 @@ void free_device_list(void)
 #define errordata(fmt, ...) ASIODATA_LOG(LOG_ERROR, fmt, ##__VA_ARGS__)
 #define warndata(fmt, ...)  ASIODATA_LOG(LOG_WARNING, fmt, ##__VA_ARGS__)
 
-bool attach_device(struct asio_data *data, const char *name)
+static bool attach_device(struct asio_data *data, const char *name)
 {
 	if (!name || !*name) {
 		return false;
@@ -68,7 +68,7 @@ bool attach_device(struct asio_data *data, const char *name)
 
 	/* We set the name even if the driver fails to load in order to be able to deal with disconnected devices. */
 	if (data->device_name) {
-		bfree((void *)data->device_name);
+		bfree(data->device_name);
 	}
 	data->device_name = bstrdup(name);
 
@@ -237,7 +237,7 @@ static void asio_update(void *vptr, obs_data_t *settings, bool is_output)
 		detach_device(data, settings);
 		/* we might actually be swapping from a 'device' to "" */
 		if (data->device_name && *data->device_name) {
-			bfree((void *)data->device_name);
+			bfree(data->device_name);
 			data->device_name = NULL;
 		}
 		data->driver_loaded = false;
@@ -295,7 +295,7 @@ static void asio_update(void *vptr, obs_data_t *settings, bool is_output)
 				 "\n\tcurrent buffer: %ld,"
 				 "\n\tinput latency: %f ms\n",
 				 data->device_name, dev->current_sample_rate, dev->current_buffer_size,
-				 1000.0f * (float)dev->input_latency / dev->current_sample_rate);
+				 1000.0 * (double)dev->input_latency / dev->current_sample_rate);
 		}
 	}
 	data->initial_update = false;
@@ -410,7 +410,7 @@ static void asio_destroy(void *vptr)
 	}
 
 	if (data->device_name) {
-		bfree((void *)data->device_name);
+		bfree(data->device_name);
 	}
 
 	data->asio_device = NULL;

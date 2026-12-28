@@ -18,5 +18,7 @@ bool obs_video_can_skip_idle_render(const struct obs_video_idle_skip_input *in)
 		return true;
 	if (!in->display_managed)
 		return false;
-	return in->enabled_displays == 0;
+	if (in->enabled_displays == 0)
+		return true;
+	return in->canvas_mix && !in->texture_requested;
 }

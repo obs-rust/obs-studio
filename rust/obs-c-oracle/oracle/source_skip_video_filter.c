@@ -101,6 +101,13 @@ obs_source_t *sskf_get_target(const obs_source_t *filter)
 	return sskf_node(sskf_current->c->target);
 }
 
+/* The reference the lookup takes is dropped after the draw (#7736). */
+void sskf_release(obs_source_t *source);
+void sskf_release(obs_source_t *source)
+{
+	sskf_event('R', source);
+}
+
 obs_source_t *sskf_get_parent(const obs_source_t *filter);
 obs_source_t *sskf_get_parent(const obs_source_t *filter)
 {
@@ -142,6 +149,8 @@ void sskf_video_render(obs_source_t *source)
 /* the original and the production adapters, over the stand-ins */
 
 #define obs_filter_get_target sskf_get_target
+#define obs_filter_get_target_ref sskf_get_target
+#define obs_source_release sskf_release
 #define obs_filter_get_parent sskf_get_parent
 #define obs_source_default_render sskf_default
 #define obs_source_skip_video_filter_main_render sskf_main
@@ -159,6 +168,8 @@ void oracle_obs_source_skip_video_filter(obs_source_t *filter);
 #undef obs_source_skip_video_filter_main_render
 #undef obs_source_default_render
 #undef obs_filter_get_parent
+#undef obs_source_release
+#undef obs_filter_get_target_ref
 #undef obs_filter_get_target
 
 /* ------------------------------------------------------------------------- */

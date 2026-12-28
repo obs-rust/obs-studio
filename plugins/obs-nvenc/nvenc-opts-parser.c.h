@@ -205,6 +205,11 @@ bool apply_user_args(struct nvenc_data *enc)
 		success = false;
 	}
 
+	/* Set here because the options above can change the number of B-frames. */
+	const NV_ENC_CONFIG *config = &enc->config;
+	const bool reorders = enc->codec != CODEC_AV1 && config->gopLength != 1 && config->frameIntervalP > 1;
+	enc->dts_lead = reorders ? config->frameIntervalP - 1 : 0;
+
 	return success;
 }
 

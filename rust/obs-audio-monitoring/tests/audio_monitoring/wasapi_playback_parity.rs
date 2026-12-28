@@ -11,6 +11,9 @@
 
 #![cfg(windows)]
 
+use std::ffi::CStr;
+
+use obs_audio_monitoring::wasapi_playback::StreamCall;
 use obs_c_oracle::wasapi_output as oracle;
 
 use super::wasapi_fake::{Fake, MonitorId};
@@ -34,6 +37,9 @@ struct State {
     buf_size: i64,
     output_frames: i64,
     output_checksum: i64,
+    stream_lost: bool,
+    retry_wait: i64,
+    retry_at: i64,
 }
 
 /// The fields of the monitor and of the call the oracle recorded.
@@ -52,6 +58,9 @@ fn c_state() -> State {
         buf_size: field(oracle::PLAYBACK_BUF_SIZE),
         output_frames: field(oracle::PLAYBACK_OUTPUT_FRAMES),
         output_checksum: field(oracle::PLAYBACK_OUTPUT_CHECKSUM),
+        stream_lost: field(oracle::PLAYBACK_STREAM_LOST) != 0,
+        retry_wait: field(oracle::PLAYBACK_RETRY_WAIT),
+        retry_at: field(oracle::PLAYBACK_RETRY_AT),
     }
 }
 
@@ -74,7 +83,23 @@ fn fake_state(fake: &Fake, monitor: MonitorId) -> State {
         buf_size: m.buf.len() as i64,
         output_frames: i64::from(fake.playback_output_frames),
         output_checksum: fake.playback_output_checksum as i64,
+        stream_lost: m.stream_lost,
+        retry_wait: m.retry.wait_ns as i64,
+        retry_at: m.retry.at_ns as i64,
     }
+}
+
+/// The warning the shipped C logs for a lost stream.
+fn line((call, hr): (StreamCall, i32)) -> String {
+    let name = match call {
+        StreamCall::GetCurrentPadding => "GetCurrentPadding",
+        StreamCall::GetBuffer => "GetBuffer",
+        StreamCall::ReleaseBuffer => "ReleaseBuffer",
+    };
+    format!(
+        "[audio monitoring: 'source'] on_audio_playback: Lost the stream, reopening it: \
+         {name} failed: {hr:08X}"
+    )
 }
 
 /// Runs a scenario on the core and on the C and asserts they agree.
@@ -94,6 +119,15 @@ fn agree(scenario: Scenario) {
         "scenario {scenario:?}: the call order differs"
     );
     assert_eq!(c_state(), state, "scenario {scenario:?}: the state differs");
+    if let Some(log) = fake.playback_logs.last() {
+        // SAFETY: the oracle's log buffer is NUL-terminated.
+        let c_log = unsafe { CStr::from_ptr(oracle::oracle_wasapi_probe_log()) };
+        assert_eq!(
+            c_log.to_string_lossy(),
+            line(*log),
+            "scenario {scenario:?}: the log differs"
+        );
+    }
 }
 
 #[test]

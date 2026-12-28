@@ -1,11 +1,5 @@
 #include "frontend/build/frontend-components-sourcetreeitem.pch.hpp"
 
-static inline OBSScene SourceTreeItemCurrentScene()
-{
-	OBSBasic *main = OBSBasic::Get();
-	return main->GetCurrentScene();
-}
-
 SourceTreeItem::SourceTreeItem(SourceTree *tree_, OBSSceneItem sceneitem_) : tree(tree_), sceneitem(sceneitem_)
 {
 	setAttribute(Qt::WA_TranslucentBackground);
@@ -238,7 +232,10 @@ void SourceTreeItem::enterEvent(QEnterEvent *event)
 {
 	QWidget::enterEvent(event);
 
-	OBSBasicPreview *preview = OBSBasicPreview::Get();
+	OBSBasicPreview *preview = tree ? tree->GetPreview() : OBSBasicPreview::Get();
+	if (!preview) {
+		return;
+	}
 
 	std::lock_guard<std::mutex> select_lock(preview->selectMutex);
 	preview->hoveredPreviewItems.clear();
@@ -249,7 +246,10 @@ void SourceTreeItem::leaveEvent(QEvent *event)
 {
 	QWidget::leaveEvent(event);
 
-	OBSBasicPreview *preview = OBSBasicPreview::Get();
+	OBSBasicPreview *preview = tree ? tree->GetPreview() : OBSBasicPreview::Get();
+	if (!preview) {
+		return;
+	}
 
 	std::lock_guard<std::mutex> select_lock(preview->selectMutex);
 	preview->hoveredPreviewItems.clear();
@@ -281,12 +281,28 @@ void SourceTreeItem::ExitEditMode(bool save)
 		OBSBasic *main = OBSBasic::Get();
 		main->undo_s.pop_disabled();
 
-		OBSData redoSceneData = main->BackupScene(SourceTreeItemCurrentScene());
+		OBSData redoSceneData = main->BackupScene(tree->GetScene());
 
 		QString text = QTStr("Undo.GroupItems").arg(newName.c_str());
 		main->CreateSceneUndoRedoAction(text, tree->undoSceneData, redoSceneData);
 
 		tree->undoSceneData = nullptr;
+	}
+}
+
+static void ApplyRenamedSourceUndoRedo(OBSBasic *main, const std::string &uuid, const std::string &targetName,
+				       const std::string &sceneUuid, bool isCustomScene)
+{
+	OBSSourceAutoRelease source = obs_get_source_by_uuid(uuid.c_str());
+	obs_source_set_name(source, targetName.c_str());
+
+	OBSSourceAutoRelease sceneSource = obs_get_source_by_uuid(sceneUuid.c_str());
+	if (!isCustomScene) {
+		main->SetCurrentScene(sceneSource.Get(), true);
+		return;
+	}
+	if (sceneSource) {
+		main->SetCurrentPortraitScene(obs_scene_from_source(sceneSource.Get()));
 	}
 }
 
@@ -297,7 +313,7 @@ void SourceTreeItem::ExitEditModeInternal(bool save)
 	}
 
 	OBSBasic *main = OBSBasic::Get();
-	OBSScene scene = main->GetCurrentScene();
+	OBSScene scene = tree->GetScene();
 
 	newName = editor->text().toStdString();
 
@@ -346,23 +362,17 @@ void SourceTreeItem::ExitEditModeInternal(bool save)
 
 	QSignalBlocker sourcesSignalBlocker(this);
 	std::string prevName(obs_source_get_name(source));
-	std::string scene_uuid = obs_source_get_uuid(main->GetCurrentSceneSource());
-	auto undo = [scene_uuid, prevName, main](const std::string &uuid) {
-		OBSSourceAutoRelease source = obs_get_source_by_uuid(uuid.c_str());
-		obs_source_set_name(source, prevName.c_str());
-
-		OBSSourceAutoRelease scene_source = obs_get_source_by_uuid(scene_uuid.c_str());
-		main->SetCurrentScene(scene_source.Get(), true);
+	OBSSource sceneSrc = scene ? OBSSource(obs_scene_get_source(scene)) : main->GetCurrentSceneSource();
+	std::string scene_uuid = sceneSrc ? obs_source_get_uuid(sceneSrc) : "";
+	const bool isCustomScene = tree && tree->HasCustomSceneProvider();
+	auto undo = [scene_uuid, prevName, main, isCustomScene](const std::string &uuid) {
+		ApplyRenamedSourceUndoRedo(main, uuid, prevName, scene_uuid, isCustomScene);
 	};
 
 	std::string editedName = newName;
 
-	auto redo = [scene_uuid, main, editedName](const std::string &uuid) {
-		OBSSourceAutoRelease source = obs_get_source_by_uuid(uuid.c_str());
-		obs_source_set_name(source, editedName.c_str());
-
-		OBSSourceAutoRelease scene_source = obs_get_source_by_uuid(scene_uuid.c_str());
-		main->SetCurrentScene(scene_source.Get(), true);
+	auto redo = [scene_uuid, main, editedName, isCustomScene](const std::string &uuid) {
+		ApplyRenamedSourceUndoRedo(main, uuid, editedName, scene_uuid, isCustomScene);
 	};
 
 	const char *uuid = obs_source_get_uuid(source);
@@ -403,12 +413,14 @@ void SourceTreeItem::VisibilityChanged(bool visible)
 void SourceTreeItem::LockedChanged(bool locked)
 {
 	lock->setChecked(locked);
-	OBSBasic::Get()->UpdateEditMenu();
+	if (!tree || !tree->HasCustomSceneProvider()) {
+		OBSBasic::Get()->UpdateEditMenu();
+	}
 }
 
 void SourceTreeItem::Update(bool force)
 {
-	OBSScene scene = SourceTreeItemCurrentScene();
+	OBSScene scene = tree->GetScene();
 	obs_scene_t *itemScene = obs_sceneitem_get_scene(sceneitem);
 
 	Type newType;

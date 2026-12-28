@@ -117,6 +117,7 @@ pub mod output_stop;
 pub mod output_stop_signal;
 pub mod output_stop_stats;
 pub mod output_supported_codecs;
+pub mod output_threads;
 pub mod output_type_info;
 mod output_type_lookup;
 pub mod output_video_checks;
@@ -128,8 +129,6 @@ pub mod service_context_getters;
 pub mod service_find;
 pub mod service_module_lookup;
 pub mod service_state;
-pub mod service_weak_acquire;
-pub mod service_weak_release;
 
 pub mod weak_encoder_identity;
 

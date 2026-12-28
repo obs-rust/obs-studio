@@ -60,6 +60,41 @@ win.
    running, wait and retry; don't kill other people's gates.
 6. **Expensive work belongs to the release gate**, not to every PR: full OBS
    app builds, Flatpak, and macOS/Windows packaging run nightly and on release.
+7. **Build on Linux, for every platform.** macOS and Windows machines only run,
+   verify and sign what Linux built. See [Build hosts](#build-hosts).
+
+## Build hosts
+
+The rule is "Build host directive" in [AGENTS.md](../AGENTS.md#build-host-directive-everything-is-built-on-linux).
+`ci/test_build_hosts.py` enforces it in the self-tests. It reads every workflow
+and composite action and finds each job that can run on a macOS or Windows
+machine, also through a matrix, an expression, a job output or an input of a
+reusable workflow. [`ci/build-hosts.toml`](../ci/build-hosts.toml) must list each one:
+
+| Kind | Meaning | The check fails when |
+| --- | --- | --- |
+| `run-only` | runs or checks what Linux built | a step compiles, links, packages or signs |
+| `signing` | signs Linux-built files with the platform's own tools; on macOS also makes, notarizes and staples the release DMG | a step compiles, links or packages, except `ci/macos_sign.py` |
+| `native-build` | a leftover that `issue` removes | one is added, gains a build step, or stays after its job is gone |
+
+`uv run --no-project ci/build_hosts.py` prints the jobs and their build steps.
+
+- **A new job on macOS or Windows:** build on Linux, upload the result, and list
+  the job as `run-only`. Do not raise `CEILING` in `ci/build_hosts.py`.
+- **A leftover that moved to Linux:** remove it from the list and from `CEILING`.
+- **A new action or repository script in such a job** counts as a build until
+  it is under `[known]`. Read what it does first.
+
+The check reads names, not behaviour. It cannot see:
+
+- a build inside a script or action that is under `[known]`, or that such a
+  script starts, or that a later version of it adds;
+- a build tool started through a variable or an alias, by a downloaded script,
+  by inline Python, or by CTest or a package manager (a Python wheel built from source);
+- where the labels under `linux-labels` really lead, because those values
+  are repository variables and pool answers;
+- what a workflow in another repository does, or whether an `issue` is still open;
+- an edit that raises `CEILING` together with the list. Reviewers refuse that.
 
 ## The tools
 
@@ -320,7 +355,7 @@ cmake --build build --target cross-win-x64      # cross-mac-arm64, cross-mac-x64
   - The checkout is a copy-on-write overlay at `/src`.
   - Writable caches are named volumes the next run reattaches: `/build` per checkout; soldr's LLVM and SDKs and the prebuilt deps shared.
   - `--clean` starts the build volume over.
-- **Warnings** are reported; `-DOBS_CROSS_WERROR=ON` makes them errors.
+- **Warnings** are errors for `win-x64` (#7840), except in the Tier 2 test build, and only reported for macOS; `-DOBS_CROSS_WERROR=ON|OFF` overrides that.
   The [dependency warning boundary](../BUILD.md#dependency-warning-boundary-decision-of-2026-11-06-2625)
   exempts third-party headers through SYSTEM includes while keeping OBS headers
   and source strict. `ci/test_cross_conversion_ratchet.py` enforces it in
@@ -363,11 +398,18 @@ that native MSVC LINK would reject (#5246). The check builds
 against real target cmocka and SDK libraries, never executes target programs,
 and saves `link-targets.json` in its build tree. It always refreshes the Rust
 archive through soldr so source-only edits cannot reuse the cross project's
-manifest-only custom-command result. Ninja uses the process CPU budget, capped at
-four workers. Each alias uses a fresh 512M ccache from the checksum-pinned
-`ci/tier2_front_cache.py` installer to share identical support-file compiles
-within that pass. No cache is uploaded, no relaxed policy is inherited, and
-the cache never stores link results. The matrix disables fail-fast so one failing alias cannot
+manifest-only custom-command result. Ninja uses the CPU and memory limits
+of the job's container, at most 16 workers. ccache comes from the checksum-pinned
+`ci/tier2_front_cache.py` installer. On a pool host that mounts
+`/opt/forge-cache/ccache` (forge-ci/gh-runner#1862), the mac-arm64 job keeps its
+objects there for later jobs of that host (`ci/ccache_store.py`, #7823): merge
+queue and master runs write, PR runs only read, and the limit is 20 GB. Each
+compiler has its own namespace, a digest of soldr's driver script and the clang
+behind it, because ccache sees only the script. Everywhere else a pass uses a
+fresh 512M cache, which only shares identical compiles within it. No cache is
+uploaded, no relaxed policy is inherited, and the cache never stores link
+results. The log ends with the compile time, the link time, the slowest steps
+and this run's cache hits. The matrix disables fail-fast so one failing alias cannot
 cancel the other. `ci/gate_jobs.py` requires each selected alias on fallback
 PRs and merge groups. Fully attested PRs defer both aliases to the merge queue.
 The jobs retain the 30-minute deadline and existing Linux heavy-pool routing.
@@ -750,7 +792,8 @@ the paths that select them, so a change only triggers the tests it can affect.
     validation, `rust/tools/tier2-validate/validate.sh|ps1`). Each is
     `optional` and exits 75 (`EX_TEMPFAIL`) on any other host, which `ci-lint`
     reports as "not applicable on this host": a Linux gate passes without
-    attesting them, and only a Mac or Windows host can. Windows needs
+    attesting them, and only a Mac or Windows host can. They compile natively, so
+    they are leftovers to remove (#7104, #7846): nobody has to run them. Windows needs
     `vcpkg install cmocka:x64-windows` and `CMOCKA_PREFIX` (or
     `VCPKG_INSTALLATION_ROOT`), macOS needs `brew install cmocka`.
 - **`ci/ci_scope.py`** maps changed paths to jobs, by path alone (#897). The
@@ -765,7 +808,7 @@ the paths that select them, so a change only triggers the tests it can affect.
   fails a platform file that names another OS), so a core PR runs on
   Linux and Windows (#3637 step 2); file contents are never read. Windows runs
   the existing native Rust tests and Tier 2, including both C reference and
-  hybrid libobs. macOS core PR coverage remains a separate rollout. A module
+  hybrid libobs, and still compiles them there (to be removed, #7846). macOS core PR coverage remains a separate rollout. A module
   whose name doesn't say its OSes
   (`coreaudio-encoder`, `obs-text`, ...) is listed in `ci/platform_paths.py`
   with its `PLATFORMS` from `plugins/CMakeLists.txt`; upstream paths are
@@ -1111,6 +1154,23 @@ symbolic refs are rejected. No unconditional force option is supported.
 7. There is no label to force CI. A `build-aux/` or submodule change is
    compiled on Linux only; the full builds run on schedule,
    workflow_dispatch, tags and the release gate.
+
+## Names the Windows app rejects (frontend)
+
+MSVC makes a name that hides a class member (C4458), a local (C4456), a
+parameter (C4457) or a global (C4459) an error, and PR CI does not build the
+Windows app. The Qt lane catches them instead (#7804): it configures with
+`-DOBS_SHADOW_WARNINGS=ON`, which turns on GCC's `-Wshadow` as a plain
+warning, and `ci/linux_qt_frontend_shadow.py` fails the job on the warnings
+MSVC would also give. To fix one, rename the new name.
+
+GCC reports more than MSVC. `ci/fixtures/shadow_msvc.cpp` lists the shapes
+with MSVC's answers, and the check's self-test compares the two. Add a line
+there, with the answer of a real MSVC, before you change a rule.
+
+Not covered: Windows-only sources (Clang compiles those in the cross check,
+and its `-Wshadow` misses `QWidget::data`), plugins other than
+`frontend-tools`, and a name in a lambda that hides another of the same lambda.
 
 ## C++ lint report (frontend)
 
@@ -1483,6 +1543,8 @@ The merge queue is the heavy gate (#4747, maintainer direction in #4743).
 fetched from origin, recovering full history for shallow checkouts. This includes
 earlier queue entries even when `base_sha` names the preceding entry's head
 (#4964). Unknown scope selects all work; CI Gate still rejects unresolved scope.
+Fast Gate selects its crates (`--test-diff`, `ci/rust_scope.py`) from the same
+files, so a group also tests the crates of its earlier entries (#8174).
 It runs Fast Gate merge-result Rust tests,
 host formatting/clippy/Dylint and touched Linux targets, selected C/C++ cross
 compilation, complete Linux Tier 2 OFF and ON suites, Qt, and selected native
@@ -1991,6 +2053,12 @@ loaded image IDs retain their integrity checks. Image and asset cache hits/misse
 appear in the setup log. The host owner reports all six Dell runners restarted
 with the HDD-backed mount deployed on 2026-11-18.
 
+The Darwin fixtures (`fetch_archive` in `ci/macos_native_fixtures.py`) keep the
+pinned Swift and LLVM-tools archives in the same directory, under the same
+marker, because a Dell job starts with an empty `RUNNER_TOOL_CACHE` (#7755). A
+lock file lets jobs that run at once share one download, and a damaged entry is
+replaced when its owner allows it.
+
 ### Host Ubuntu package acquisition (#1269)
 
 The existing Fast Gate, Qt frontend, full Ubuntu app and both Flatpak
@@ -2014,6 +2082,9 @@ measured; this observation is not a controlled speedup estimate or proof of
 the underlying network fault.
 
 ### Windows compiler cache migration hold
+
+These builds move to Linux (#7839), so do not spend work on a compiler cache for
+them on Windows. This section describes them until then.
 
 The Windows app, Tier 2 and release packaging still use the Visual Studio
 generator and ccache. zccache 1.15.17 supports MSVC's `/Fd` with embedded
@@ -2229,7 +2300,7 @@ test plan. Wine is headless (no `DISPLAY`/`WAYLAND_DISPLAY`; `winedbg.exe`,
 `winemenubuilder.exe`, Mono and Gecko disabled; crash dialog and AeDebug off) and
 the script creates its prefix itself; run Wine locally only through it.
 
-What stays native (schedule, dispatch, release, master): the C-reference
+What stays native until #7846 (schedule, dispatch, release, master): the C-reference
 baseline run, the Cargo core/loader/renderer probes, and tests quarantined for a genuine Wine or cross-toolchain gap
 (`QUARANTINE`, each with its reason). Every other CTest executable must
 cross-build: the script fails on one that did not. A test that fails under load gets two

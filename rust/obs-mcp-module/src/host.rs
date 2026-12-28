@@ -18,7 +18,7 @@ use obs_mcp::{
         opencode_local_config, opencode_remote_config, vscode_config,
     },
     http::{HttpConfig, HttpServer, generate_token},
-    platform::{EndpointOptions, SocketServer, endpoint},
+    platform::{EndpointOptions, SocketServer, StopSignal, endpoint},
 };
 use serde_json::json;
 #[cfg(feature = "libobs")]
@@ -27,8 +27,8 @@ use std::{
     ffi::{CStr, c_char, c_void},
     path::PathBuf,
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
     },
     thread::JoinHandle,
     time::Duration,
@@ -73,13 +73,13 @@ pub struct HostSymbols {
 }
 
 struct Worker {
-    stop: Arc<AtomicBool>,
+    stop: StopSignal,
     thread: JoinHandle<()>,
 }
 
 impl Worker {
     fn shutdown(self) {
-        self.stop.store(true, Ordering::Release);
+        self.stop.stop();
         let _ = self.thread.join();
     }
 }
@@ -147,47 +147,37 @@ fn resolve_settings_path(symbols: &HostSymbols) -> Option<PathBuf> {
 }
 
 #[cfg(feature = "libobs")]
-fn serve_ipc(
-    server: SocketServer,
-    symbols: HostSymbols,
-    stop: &Arc<AtomicBool>,
-) -> std::io::Result<()> {
-    let backend =
-        Rc::new(ObsBackend::attached(Rc::new(Frontend(symbols))).with_cancellation(stop.clone()));
-    server.run(stop, || ObsBackend::server(&backend))
+fn serve_ipc(server: SocketServer, symbols: HostSymbols, stop: &StopSignal) -> std::io::Result<()> {
+    let backend = Rc::new(
+        ObsBackend::attached(Rc::new(Frontend(symbols))).with_cancellation(stop.flag().clone()),
+    );
+    server.run_until(stop, || ObsBackend::server(&backend))
 }
 
 #[cfg(not(feature = "libobs"))]
 fn serve_ipc(
     server: SocketServer,
     _symbols: HostSymbols,
-    stop: &Arc<AtomicBool>,
+    stop: &StopSignal,
 ) -> std::io::Result<()> {
-    server.run(stop, Server::new)
+    server.run_until(stop, Server::new)
 }
 
 #[cfg(feature = "libobs")]
-fn serve_http(
-    server: HttpServer,
-    symbols: HostSymbols,
-    stop: &Arc<AtomicBool>,
-) -> std::io::Result<()> {
-    let backend =
-        Rc::new(ObsBackend::attached(Rc::new(Frontend(symbols))).with_cancellation(stop.clone()));
-    server.run(stop, || ObsBackend::server(&backend))
+fn serve_http(server: HttpServer, symbols: HostSymbols, stop: &StopSignal) -> std::io::Result<()> {
+    let backend = Rc::new(
+        ObsBackend::attached(Rc::new(Frontend(symbols))).with_cancellation(stop.flag().clone()),
+    );
+    server.run_until(stop, || ObsBackend::server(&backend))
 }
 
 #[cfg(not(feature = "libobs"))]
-fn serve_http(
-    server: HttpServer,
-    _symbols: HostSymbols,
-    stop: &Arc<AtomicBool>,
-) -> std::io::Result<()> {
-    server.run(stop, Server::new)
+fn serve_http(server: HttpServer, _symbols: HostSymbols, stop: &StopSignal) -> std::io::Result<()> {
+    server.run_until(stop, Server::new)
 }
 
 fn spawn_ipc(symbols: HostSymbols) -> Result<(Worker, String), String> {
-    let stop_flag = Arc::new(AtomicBool::new(false));
+    let stop_flag = StopSignal::new().map_err(|e| format!("control socket stop signal: {e}"))?;
     let thread_stop = stop_flag.clone();
     let (tx, rx) = std::sync::mpsc::sync_channel::<Result<String, String>>(1);
     let thread = std::thread::spawn(move || {
@@ -216,7 +206,7 @@ fn spawn_ipc(symbols: HostSymbols) -> Result<(Worker, String), String> {
             ep,
         )),
         other => {
-            stop_flag.store(true, Ordering::Release);
+            stop_flag.stop();
             let _ = thread.join();
             Err(format!("control socket startup: {other:?}"))
         }
@@ -224,7 +214,7 @@ fn spawn_ipc(symbols: HostSymbols) -> Result<(Worker, String), String> {
 }
 
 fn spawn_http(symbols: HostSymbols, config: HttpConfig) -> Result<(Worker, String), String> {
-    let stop_flag = Arc::new(AtomicBool::new(false));
+    let stop_flag = StopSignal::new().map_err(|e| format!("control HTTP stop signal: {e}"))?;
     let thread_stop = stop_flag.clone();
     let (tx, rx) = std::sync::mpsc::sync_channel::<Result<String, String>>(1);
     let thread = std::thread::spawn(move || {
@@ -251,7 +241,7 @@ fn spawn_http(symbols: HostSymbols, config: HttpConfig) -> Result<(Worker, Strin
             url,
         )),
         other => {
-            stop_flag.store(true, Ordering::Release);
+            stop_flag.stop();
             let _ = thread.join();
             Err(format!("control HTTP startup: {other:?}"))
         }

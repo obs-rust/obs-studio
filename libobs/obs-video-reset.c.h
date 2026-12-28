@@ -52,6 +52,12 @@ static int obs_reset_video_locked(struct obs_video_info *ovi)
 	gate = obs_core_setup_rules_video_gate(OBS_CORE_SETUP_RULES_VIDEO_STARTING, outputs_starting());
 	if (gate != OBS_CORE_SETUP_RULES_VIDEO_GO)
 		return gate;
+	/* Neither check above is a snapshot: an output already connecting can
+	 * finish between them. The reset lock holds off new starts; ask again
+	 * before anything is torn down. */
+	gate = obs_core_setup_rules_video_gate(OBS_CORE_SETUP_RULES_VIDEO_ACTIVE, obs_video_active());
+	if (gate != OBS_CORE_SETUP_RULES_VIDEO_GO)
+		return gate;
 
 	gate = obs_core_setup_rules_video_gate(OBS_CORE_SETUP_RULES_VIDEO_OUTPUT_SIZE,
 					       obs_video_output_size_valid(ovi->output_width, ovi->output_height));

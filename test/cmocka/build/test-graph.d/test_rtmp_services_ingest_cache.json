@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_rtmp_services_ingest_cache": {
+      "sources": [
+        "test/cmocka/test_rtmp_services_ingest_cache.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::file-updater",
+        "jansson::jansson",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ],
+      "requires": "HAVE_RTMPS_TEST_SDK",
+      "includes": [
+        "."
+      ],
+      "sanitizers": "address,undefined",
+      "watch_inputs": [
+        "plugins/rtmp-services/build/rtmp-services.pch.h",
+        "plugins/rtmp-services/service-specific/nimotv.c.h",
+        "plugins/rtmp-services/service-specific/nimotv.h",
+        "plugins/rtmp-services/service-specific/showroom.c.h",
+        "plugins/rtmp-services/service-specific/showroom.h"
+      ]
+    }
+  },
+  "tests": {
+    "test_rtmp_services_ingest_cache": {
+      "target": "test_rtmp_services_ingest_cache",
+      "requires": "HAVE_RTMPS_TEST_SDK",
+      "timeout_seconds": 30
+    }
+  }
+}

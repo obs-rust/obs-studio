@@ -213,7 +213,7 @@ fn c_and_rust_twins_preserve_public_data_lifecycle_and_module_apis() {
                 .count();
         assert_eq!(
             executables.len(),
-            387 + rust_static_tests + 5 * usize::from(options.pulseaudio)
+            388 + rust_static_tests + 5 * usize::from(options.pulseaudio)
                 - usize::from(!options.hevc)
         );
         for name in ["test_scene_group_transform", "test_shader_sampler_convert"] {
@@ -313,8 +313,9 @@ fn c_and_rust_twins_preserve_public_data_lifecycle_and_module_apis() {
         ("OBS_BUILD_SNDIO", plugins::SourceModule::Sndio),
     ] {
         if std::env::var_os(flag).is_some() {
-            modules
-                .push(plugins::build_source(&build, &root, &libraries.with_rust, source).unwrap());
+            modules.push(
+                plugins::build_source(&build, &root, &libraries.with_rust, source, None).unwrap(),
+            );
         }
     }
     if std::env::var_os("OBS_BUILD_FDK").is_some() {
@@ -381,6 +382,7 @@ fn c_and_rust_twins_preserve_public_data_lifecycle_and_module_apis() {
             &root,
             &libraries.with_rust,
             plugins::SourceModule::Vlc,
+            None,
         )
         .unwrap();
         let dynamic = std::process::Command::new("readelf")
@@ -405,8 +407,9 @@ fn c_and_rust_twins_preserve_public_data_lifecycle_and_module_apis() {
         .into_iter()
         .filter(|source| !matches!(source, plugins::SourceModule::PipeWire))
         {
-            modules
-                .push(plugins::build_source(&build, &root, &libraries.with_rust, source).unwrap());
+            modules.push(
+                plugins::build_source(&build, &root, &libraries.with_rust, source, None).unwrap(),
+            );
         }
     }
     if enabled("OBS_BUILD_PIPEWIRE") {
@@ -416,6 +419,7 @@ fn c_and_rust_twins_preserve_public_data_lifecycle_and_module_apis() {
                 &root,
                 &libraries.with_rust,
                 plugins::SourceModule::PipeWire,
+                None,
             )
             .unwrap(),
         );
@@ -558,8 +562,9 @@ fn c_and_rust_twins_preserve_public_data_lifecycle_and_module_apis() {
     let mut ffmpeg = None;
     if enabled("OBS_BUILD_RECORD") {
         modules.push(plugins::build_x264(&build, &root, &libraries.with_rust).unwrap());
-        modules
-            .push(plugins::build_outputs(&build, &root, &libraries.with_rust, &options).unwrap());
+        modules.push(
+            plugins::build_outputs(&build, &root, &libraries.with_rust, &options, None).unwrap(),
+        );
         let artifacts = plugins::build_ffmpeg(
             &build,
             &root,

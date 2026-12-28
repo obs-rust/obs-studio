@@ -3,11 +3,14 @@
 //! takes, the first texture (its format and size, destroyed and created),
 //! the frame's format and timestamp, `async_decoupled`, `async_unbuffered`,
 //! `audio_buf_mutex` with `timing_adjust` and `timing_set`, the canvas
-//! frame time, `async_update_texture`, `update_async_textures()`,
+//! frame time, `async_update_texture`, taken with the frame under
+//! `async_mutex` (#7690), `set_async_texture_size()`,
+//! `update_async_textures()`,
 //! `async_textures_stale`, `async_last_rendered_ts` and
 //! `obs_source_release_frame()`, one access at a time, mirroring the
 //! `test_source_async_update_video` cases: the frame uploaded and given
 //! back, no upload, already rendered, no frame, the re-anchor routes, and
+//! the textures fitted to the frame before the upload (#7435), and
 //! the BGRX/BGRA swaps around every other format pair. The model fails a
 //! test on a field or call touched with `audio_buf_mutex` in the wrong
 //! state (only the frame time, the timestamp and the timing fields under
@@ -27,6 +30,8 @@ const FRAME: u32 = 1;
 enum Event {
     Rendered,
     SetRendered(bool),
+    LockAsync,
+    UnlockAsync,
     GetFrame,
     Release(u32),
     TexFormat,
@@ -45,6 +50,7 @@ enum Event {
     SetTimingSet(bool),
     UpdateTexture,
     SetUpdateTexture(bool),
+    Fit(u32),
     Upload(u32),
     SetStale(bool),
     SetLastTs(u64),
@@ -61,7 +67,10 @@ struct State {
     decoupled: bool,
     unbuffered: bool,
     update_texture: bool,
+    /// what `set_async_texture_size()` returns
+    fit: bool,
     audio_locked: bool,
+    async_locked: bool,
     events: Vec<Event>,
 }
 
@@ -85,7 +94,9 @@ impl Model {
                 decoupled: false,
                 unbuffered: false,
                 update_texture: true,
+                fit: true,
                 audio_locked: false,
+                async_locked: false,
                 events: Vec::new(),
             }),
         }
@@ -106,6 +117,13 @@ impl Model {
             !self.s.borrow().audio_locked,
             "{what} under audio_buf_mutex"
         );
+        assert!(!self.s.borrow().async_locked, "{what} under async_mutex");
+    }
+    #[track_caller]
+    fn async_held(&self, what: &str) {
+        let s = self.s.borrow();
+        assert!(!s.audio_locked, "{what} under audio_buf_mutex");
+        assert!(s.async_locked, "{what} without async_mutex");
     }
     #[track_caller]
     fn held(&self, what: &str) {
@@ -116,9 +134,40 @@ impl Model {
     }
 }
 
+/// `async_mutex`, held.
+struct AsyncLocked<'a>(&'a Model);
+
+impl Drop for AsyncLocked<'_> {
+    fn drop(&mut self) {
+        self.0.s.borrow_mut().async_locked = false;
+        self.0.push(Event::UnlockAsync);
+    }
+}
+
+/// `audio_buf_mutex`, held.
+struct Locked<'a>(&'a Model);
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            self.0.held("unlock");
+            self.0.s.borrow_mut().audio_locked = false;
+            self.0.push(Event::UnlockAudio);
+        }
+    }
+}
+
 impl Host for Model {
     type Source = ();
+    type Buffers<'a> = Locked<'a>;
     type Frame = u32;
+    type Guard<'a> = AsyncLocked<'a>;
+    fn lock_async(&self, (): ()) -> AsyncLocked<'_> {
+        self.unlocked("async_mutex");
+        self.s.borrow_mut().async_locked = true;
+        self.push(Event::LockAsync);
+        AsyncLocked(self)
+    }
     fn async_rendered(&self, (): ()) -> bool {
         self.unlocked("async_rendered");
         self.push(Event::Rendered);
@@ -130,7 +179,7 @@ impl Host for Model {
         self.s.borrow_mut().rendered = rendered;
     }
     fn get_frame(&self, (): ()) -> Option<u32> {
-        self.unlocked("obs_source_get_frame()");
+        self.async_held("obs_source_get_frame()");
         self.push(Event::GetFrame);
         self.s.borrow_mut().cur.take()
     }
@@ -189,38 +238,39 @@ impl Host for Model {
         self.push(Event::Unbuffered);
         self.s.borrow().unbuffered
     }
-    fn lock_audio(&self, (): ()) {
+    fn lock_audio(&self, (): ()) -> Locked<'_> {
         self.unlocked("lock");
         self.s.borrow_mut().audio_locked = true;
         self.push(Event::LockAudio);
-    }
-    fn unlock_audio(&self, (): ()) {
-        self.held("unlock");
-        self.s.borrow_mut().audio_locked = false;
-        self.push(Event::UnlockAudio);
+        Locked(self)
     }
     fn frame_time(&self) -> u64 {
         self.held("the frame time");
         self.push(Event::FrameTime);
         NOW
     }
-    fn set_timing_adjust(&self, (): (), adjust: u64) {
+    fn set_timing_adjust(&self, _: &Locked<'_>, adjust: u64) {
         self.held("timing_adjust");
         self.push(Event::SetAdjust(adjust));
     }
-    fn set_timing_set(&self, (): (), set: bool) {
+    fn set_timing_set(&self, _: &Locked<'_>, set: bool) {
         self.held("timing_set");
         self.push(Event::SetTimingSet(set));
     }
     fn async_update_texture(&self, (): ()) -> bool {
-        self.unlocked("async_update_texture");
+        self.async_held("async_update_texture");
         self.push(Event::UpdateTexture);
         self.s.borrow().update_texture
     }
     fn set_async_update_texture(&self, (): (), update: bool) {
-        self.unlocked("async_update_texture");
+        self.async_held("async_update_texture");
         self.push(Event::SetUpdateTexture(update));
         self.s.borrow_mut().update_texture = update;
+    }
+    fn fit_textures(&self, (): (), frame: u32) -> bool {
+        self.unlocked("set_async_texture_size()");
+        self.push(Event::Fit(frame));
+        self.s.borrow().fit
     }
     fn update_async_textures(&self, (): (), frame: u32) {
         self.unlocked("update_async_textures()");
@@ -248,13 +298,8 @@ const REANCHOR: [Event; 6] = [
     UnlockAudio,
 ];
 
-/// The upload and the flags it clears.
-const UPLOAD: [Event; 4] = [
-    UpdateTexture,
-    Upload(FRAME),
-    SetUpdateTexture(false),
-    SetStale(false),
-];
+/// The textures fitted to the frame, the upload and the flag it clears.
+const UPLOAD: [Event; 3] = [Fit(FRAME), Upload(FRAME), SetStale(false)];
 
 /// The swap check with no swap.
 const NO_SWAP: [Event; 2] = [TexFormat, FrameFormat(FRAME)];
@@ -266,7 +311,25 @@ fn seq(parts: &[&[Event]]) -> Vec<Event> {
     parts.iter().flat_map(|p| p.iter().copied()).collect()
 }
 
-const START: [Event; 3] = [Rendered, SetRendered(true), GetFrame];
+/// The frame taken with its `async_update_texture`, which was set.
+const START: [Event; 7] = [
+    Rendered,
+    SetRendered(true),
+    LockAsync,
+    GetFrame,
+    UpdateTexture,
+    SetUpdateTexture(false),
+    UnlockAsync,
+];
+/// The same with the flag not set.
+const START_NO_UPDATE: [Event; 6] = [
+    Rendered,
+    SetRendered(true),
+    LockAsync,
+    GetFrame,
+    UpdateTexture,
+    UnlockAsync,
+];
 
 // --- obs_source_update_async_video() ---------------------------------------
 
@@ -289,15 +352,29 @@ fn update_without_upload_still_reanchors_and_releases() {
     update_async_video(&m, ());
     assert_eq!(
         m.events(),
+        seq(&[&START_NO_UPDATE, &NO_SWAP, &[Decoupled], &REANCHOR, &DONE])
+    );
+}
+
+/// `obs_source_show_preloaded_video()` remade the textures for another
+/// frame and they could not be fitted back to this one (no texture): no
+/// upload, the flags cleared as after one (#7435).
+#[test]
+fn update_skips_the_upload_when_the_textures_do_not_fit() {
+    let m = Model::new().with(|s| s.fit = false);
+    update_async_video(&m, ());
+    assert_eq!(
+        m.events(),
         seq(&[
             &START,
             &NO_SWAP,
             &[Decoupled],
             &REANCHOR,
-            &[UpdateTexture],
+            &[Fit(FRAME), SetStale(false)],
             &DONE
         ])
     );
+    assert!(!m.s.borrow().update_texture);
 }
 
 #[test]
@@ -321,8 +398,19 @@ fn update_twice_takes_the_frame_once() {
 fn update_without_a_frame_sets_only_rendered() {
     let m = Model::new().with(|s| s.cur = None);
     update_async_video(&m, ());
-    assert_eq!(m.events(), START.to_vec());
+    assert_eq!(
+        m.events(),
+        [
+            Rendered,
+            SetRendered(true),
+            LockAsync,
+            GetFrame,
+            UnlockAsync
+        ]
+    );
     assert!(m.s.borrow().rendered);
+    // The flag belongs to the next frame.
+    assert!(m.s.borrow().update_texture);
 }
 
 #[test]

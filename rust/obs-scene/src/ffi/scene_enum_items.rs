@@ -1,7 +1,7 @@
 //! `obs_scene_enum_items` over the private adapter
 //! `libobs/obs-scene-enum-items-fields.c.h`, which keeps the scene's full
-//! lock, the item links, the `removed` flag and the item references in C. No
-//! layout is mirrored.
+//! lock, the item links, the `removed` flag, the list generation and the item
+//! references in C. No layout is mirrored.
 use super::group_enum::SceneCallback;
 use crate::scene_enum_items::{self, Walk};
 use core::ffi::c_void;
@@ -15,6 +15,7 @@ unsafe extern "C" {
     fn obs_scene_enum_items_addref(item: *mut c_void);
     fn obs_scene_enum_items_release(item: *mut c_void);
     fn obs_scene_enum_items_removed(item: *mut c_void) -> bool;
+    fn obs_scene_enum_items_generation(scene: *mut c_void) -> i64;
 }
 
 /// A non-NULL scene item.
@@ -67,6 +68,11 @@ impl Walk for Libobs {
         // SAFETY: the core reads the flag only of an item in the scene's
         // list, under its lock.
         unsafe { obs_scene_enum_items_removed(item.0.as_ptr()) }
+    }
+
+    fn generation(&mut self) -> i64 {
+        // SAFETY: a live scene, read under its lock.
+        unsafe { obs_scene_enum_items_generation(self.scene.as_ptr()) }
     }
 
     fn visit(&mut self, item: Item) -> bool {

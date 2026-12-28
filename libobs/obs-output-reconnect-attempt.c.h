@@ -54,16 +54,16 @@ static void output_reconnect(struct obs_output *output, bool was_reconnecting)
 	/* Read before the thread exists: its next attempt can grow the delay
 	 * before the line and the signal below go out (#7014). */
 	msec = output->reconnect_retry_cur_msec;
-	/* Before the thread exists, so a stop from now on joins it (#6503). */
-	os_atomic_set_bool(&output->reconnect_thread_active, true);
-	/* Counted running before it exists, so a destroy from now on waits for
-	 * it (#7015). */
+	/* Counted running and flagged before the thread exists, so a destroy
+	 * (#7015) and a stop (#6503) from now on wait for it. Counted first: a
+	 * stop waits while the flag is set and the thread counts (#7653). */
 	os_atomic_inc_long(&output->reconnect_threads_running);
+	os_atomic_set_bool(&output->reconnect_thread_active, true);
 	ret = pthread_create(&output->reconnect_thread, NULL, &reconnect_thread, output);
 	if (ret != 0) {
-		os_atomic_dec_long(&output->reconnect_threads_running);
 		blog(LOG_WARNING, "Failed to create reconnect thread");
 		os_atomic_set_bool(&output->reconnect_thread_active, false);
+		os_atomic_dec_long(&output->reconnect_threads_running);
 		os_atomic_set_bool(&output->reconnecting, false);
 	} else {
 		blog(LOG_INFO, "Output '%s': Reconnecting in %.02f seconds..", output->context.name,

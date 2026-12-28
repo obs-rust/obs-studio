@@ -10,12 +10,16 @@
 //! keeps, replaces or drops the frame and the references around it, the
 //! deinterlace route with the previous frame filtered first, the mode read
 //! twice, the texture size only with a frame left, and the heap copy of
-//! the timestamps past `MAX_ASYNC_FRAMES`. The model fails a test on any
-//! field, frame or call touched with `async_mutex` in the wrong state (the
-//! frame time only before the lock, everything else under it).
+//! the timestamps past `MAX_ASYNC_FRAMES`. The textures are remade inside
+//! the graphics context, entered only after the unlock (#7690), and not at
+//! all when they fit or when a draw took the frame meanwhile. The model
+//! fails a test on any field, frame or call touched with `async_mutex` in
+//! the wrong state (the frame time only before the lock, graphics and the
+//! texture size only without it, everything else under it).
 use obs_source::async_tick::{
-    Host, MAX_ASYNC_FRAMES, Slot, async_tick, filter_frame, get_closest_frame,
+    Host, MAX_ASYNC_FRAMES, Released, Slot, async_tick, filter_frame, get_closest_frame,
 };
+use obs_source::async_upload::Format;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -48,6 +52,10 @@ enum Event {
     AddRef(u32),
     DropRef(u32),
     Filter(u32),
+    FrameFormat(u32),
+    TextureFormat,
+    EnterContext,
+    LeaveContext,
     TextureSize(u32),
     SetUpdate(bool),
 }
@@ -86,6 +94,12 @@ struct State {
     events: Vec<Event>,
     chain: BTreeMap<u32, Chain>,
     texture_size: bool,
+    /// The frame whose format the textures have.
+    textures_fit: Option<u32>,
+    in_graphics: bool,
+    /// A draw on another thread takes the current frame just before the tick
+    /// gets the graphics context.
+    draw_first: bool,
     deinterlace: Deinterlace,
     /// remove_async_frame() switches the mode to this.
     remove_sets_mode: Option<bool>,
@@ -135,7 +149,7 @@ impl Model {
         std::mem::take(&mut self.s.borrow_mut().events)
     }
     #[track_caller]
-    fn held(&self, what: &str) {
+    fn in_mutex(&self, what: &str) {
         assert!(self.s.borrow().locked, "{what} without async_mutex");
     }
     fn refs(&self, id: u32) -> i64 {
@@ -143,31 +157,62 @@ impl Model {
     }
 }
 
+/// `async_mutex`, held. The guard of a lock unlocks it when it is dropped;
+/// the one of a test that starts inside the mutex does not.
+struct Locked<'a> {
+    model: &'a Model,
+    unlock: bool,
+}
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        if self.unlock && !std::thread::panicking() {
+            self.model.unlock();
+        }
+    }
+}
+
+impl Model {
+    fn unlock(&self) {
+        self.in_mutex("unlock");
+        self.s.borrow_mut().locked = false;
+        self.push(Event::Unlock);
+    }
+    /// Inside the mutex, for a step that runs there.
+    #[allow(dead_code, reason = "not every model starts inside the mutex")]
+    fn held(&self) -> Locked<'_> {
+        Locked {
+            model: self,
+            unlock: false,
+        }
+    }
+}
+
 impl Host for Model {
     type Source = ();
     type Frame = u32;
+    type Guard<'a> = Locked<'a>;
     fn frame_time(&self) -> u64 {
         assert!(!self.s.borrow().locked, "the frame time under async_mutex");
         self.push(Event::FrameTime);
         self.now
     }
-    fn lock(&self, (): ()) {
+    fn lock(&self, (): ()) -> Locked<'_> {
         assert!(!self.s.borrow().locked, "locked twice");
         self.s.borrow_mut().locked = true;
         self.push(Event::Lock);
-    }
-    fn unlock(&self, (): ()) {
-        self.held("unlock");
-        self.s.borrow_mut().locked = false;
-        self.push(Event::Unlock);
+        Locked {
+            model: self,
+            unlock: true,
+        }
     }
     fn deinterlacing_enabled(&self, (): ()) -> bool {
-        self.held("deinterlace_mode");
+        self.in_mutex("deinterlace_mode");
         self.push(Event::Deinterlacing);
         self.s.borrow().deinterlacing
     }
     fn deinterlace_process_last_frame(&self, (): (), sys_time: u64) {
-        self.held("deinterlace_process_last_frame()");
+        self.in_mutex("deinterlace_process_last_frame()");
         self.push(Event::ProcessLast(sys_time));
         let mut s = self.s.borrow_mut();
         let d = s.deinterlace;
@@ -177,8 +222,8 @@ impl Host for Model {
             s.deinterlacing = mode;
         }
     }
-    fn frame(&self, (): (), slot: Slot) -> Option<u32> {
-        self.held("a frame slot");
+    fn frame(&self, _: &Locked<'_>, slot: Slot) -> Option<u32> {
+        self.in_mutex("a frame slot");
         self.push(Event::Frame(slot));
         let s = self.s.borrow();
         match slot {
@@ -186,8 +231,8 @@ impl Host for Model {
             Slot::Prev => s.prev,
         }
     }
-    fn set_frame(&self, (): (), slot: Slot, frame: Option<u32>) {
-        self.held("a frame slot");
+    fn set_frame(&self, _: &Locked<'_>, slot: Slot, frame: Option<u32>) {
+        self.in_mutex("a frame slot");
         self.push(Event::SetFrame(slot, frame));
         let mut s = self.s.borrow_mut();
         match slot {
@@ -196,7 +241,7 @@ impl Host for Model {
         }
     }
     fn remove_async_frame(&self, (): (), frame: u32) {
-        self.held("remove_async_frame()");
+        self.in_mutex("remove_async_frame()");
         self.push(Event::Remove(frame));
         let mut s = self.s.borrow_mut();
         if let Some(mode) = s.remove_sets_mode {
@@ -204,66 +249,66 @@ impl Host for Model {
         }
     }
     fn last_sys_timestamp(&self, (): ()) -> u64 {
-        self.held("last_sys_timestamp");
+        self.in_mutex("last_sys_timestamp");
         self.push(Event::LastSys);
         self.s.borrow().last_sys_timestamp
     }
     fn set_last_sys_timestamp(&self, (): (), ts: u64) {
-        self.held("last_sys_timestamp");
+        self.in_mutex("last_sys_timestamp");
         self.push(Event::SetLastSys(ts));
         self.s.borrow_mut().last_sys_timestamp = ts;
     }
     fn last_frame_ts(&self, (): ()) -> u64 {
-        self.held("last_frame_ts");
+        self.in_mutex("last_frame_ts");
         self.push(Event::LastFrameTs);
         self.s.borrow().last_frame_ts
     }
     fn set_last_frame_ts(&self, (): (), ts: u64) {
-        self.held("last_frame_ts");
+        self.in_mutex("last_frame_ts");
         self.push(Event::SetLastFrameTs(ts));
         self.s.borrow_mut().last_frame_ts = ts;
     }
     fn async_unbuffered(&self, (): ()) -> bool {
-        self.held("async_unbuffered");
+        self.in_mutex("async_unbuffered");
         self.push(Event::Unbuffered);
         self.s.borrow().unbuffered
     }
-    fn queued(&self, (): ()) -> usize {
-        self.held("async_frames");
+    fn queued(&self, _: &Locked<'_>) -> usize {
+        self.in_mutex("async_frames");
         self.push(Event::Queued);
         self.s.borrow().queue.len()
     }
-    fn queued_frame(&self, (): (), index: usize) -> u32 {
-        self.held("async_frames");
+    fn queued_frame(&self, _: &Locked<'_>, index: usize) -> Option<u32> {
+        self.in_mutex("async_frames");
         self.push(Event::QueuedFrame(index));
-        self.s.borrow().queue[index]
+        self.s.borrow().queue.get(index).copied()
     }
-    fn erase_front(&self, (): ()) {
-        self.held("async_frames");
+    fn erase_front(&self, _: &Locked<'_>) {
+        self.in_mutex("async_frames");
         self.push(Event::EraseFront);
         self.s.borrow_mut().queue.remove(0);
     }
     fn count_queue(&self, (): (), queued: usize, dropped: usize) {
-        self.held("the queue counters");
+        self.in_mutex("the queue counters");
         self.s.borrow_mut().counted.push((queued, dropped));
     }
     fn timestamp(&self, frame: u32) -> u64 {
-        self.held("a frame's timestamp");
+        self.in_mutex("a frame's timestamp");
         self.push(Event::Timestamp(frame));
         self.s.borrow().frames[&frame].0
     }
     fn add_ref(&self, frame: u32) {
-        self.held("a frame's refs");
+        self.in_mutex("a frame's refs");
         self.push(Event::AddRef(frame));
         self.s.borrow_mut().frames.get_mut(&frame).unwrap().1 += 1;
     }
     fn drop_ref(&self, frame: u32) {
-        self.held("a frame's refs");
+        self.in_mutex("a frame's refs");
         self.push(Event::DropRef(frame));
         self.s.borrow_mut().frames.get_mut(&frame).unwrap().1 -= 1;
     }
     fn filter_async_video(&self, (): (), frame: u32) -> Option<u32> {
-        self.held("filter_async_video()");
+        self.in_mutex("filter_async_video()");
         self.push(Event::Filter(frame));
         match self
             .s
@@ -278,13 +323,44 @@ impl Host for Model {
             Chain::Other(other) => Some(other),
         }
     }
-    fn set_async_texture_size(&self, (): (), frame: u32) -> bool {
-        self.held("set_async_texture_size()");
-        self.push(Event::TextureSize(frame));
+    fn frame_format(&self, frame: u32) -> Format {
+        self.in_mutex("a frame's format");
+        self.push(Event::FrameFormat(frame));
+        format_of(frame)
+    }
+    fn texture_format(&self, (): ()) -> Format {
+        self.in_mutex("the textures' format");
+        self.push(Event::TextureFormat);
+        self.s
+            .borrow()
+            .textures_fit
+            .map(format_of)
+            .unwrap_or_default()
+    }
+    fn enter_context(&self, _: &Released) {
+        assert!(!self.s.borrow().locked, "graphics under async_mutex");
+        self.push(Event::EnterContext);
+        let mut s = self.s.borrow_mut();
+        s.in_graphics = true;
+        if s.draw_first {
+            s.cur = None;
+            s.update_texture = Some(false);
+        }
+    }
+    fn leave_context(&self) {
+        assert!(!self.s.borrow().locked, "graphics left under async_mutex");
+        self.push(Event::LeaveContext);
+        assert!(std::mem::take(&mut self.s.borrow_mut().in_graphics));
+    }
+    fn set_async_texture_size(&self, (): (), frame: Format) -> bool {
+        assert!(!self.s.borrow().locked, "the textures under async_mutex");
+        assert!(self.s.borrow().in_graphics, "the textures out of graphics");
+        assert_eq!(frame, format_of(frame.width));
+        self.push(Event::TextureSize(frame.width));
         self.s.borrow().texture_size
     }
     fn set_async_update_texture(&self, (): (), update: bool) {
-        self.held("async_update_texture");
+        self.in_mutex("async_update_texture");
         self.push(Event::SetUpdate(update));
         self.s.borrow_mut().update_texture = Some(update);
     }
@@ -294,7 +370,35 @@ fn seq(parts: &[&[Event]]) -> Vec<Event> {
     parts.concat()
 }
 
+/// The format of frame `id`, its own in every field.
+fn format_of(id: u32) -> Format {
+    Format {
+        width: id,
+        height: id + 100,
+        format: 7,
+        full_range: true,
+        trc: 2,
+    }
+}
+
 use Event::*;
+
+/// The end of a tick with `frame` current and textures of another format.
+fn refit(frame: u32) -> [Event; 11] {
+    [
+        Frame(Slot::Cur),
+        FrameFormat(frame),
+        TextureFormat,
+        SetUpdate(true),
+        Unlock,
+        EnterContext,
+        Lock,
+        Frame(Slot::Cur),
+        Unlock,
+        TextureSize(frame),
+        LeaveContext,
+    ]
+}
 
 /// The accesses of `get_closest_frame()` up to the pacing, for `ids`
 /// queued.
@@ -371,8 +475,7 @@ fn unbuffered_takes_the_newest() {
             &[SetLastFrameTs(T + 3), QueuedFrame(0), EraseFront],
             &[SetFrame(Slot::Cur, Some(3)), SetLastSys(NOW)],
             &filter_kept(Slot::Cur, 3),
-            &[Frame(Slot::Cur), Frame(Slot::Cur), TextureSize(3)],
-            &[SetUpdate(true), Unlock],
+            &refit(3),
         ])
     );
     let s = m.s.borrow();
@@ -388,7 +491,7 @@ fn unbuffered_takes_the_newest() {
 fn first_frame_is_the_oldest() {
     let m = Model::new().queue(&[(1, T + 1), (2, T + 2), (3, T + 3)]);
     m.s.borrow_mut().locked = true;
-    assert_eq!(get_closest_frame(&m, (), NOW), Some(1));
+    assert_eq!(get_closest_frame(&m, (), &m.held(), NOW), Some(1));
     assert_eq!(
         m.events(),
         seq(&[
@@ -410,7 +513,7 @@ fn frames_not_due_wait() {
             s.last_frame_ts = T;
             s.locked = true;
         });
-    assert_eq!(get_closest_frame(&m, (), NOW), None);
+    assert_eq!(get_closest_frame(&m, (), &m.held(), NOW), None);
     assert_eq!(
         m.events(),
         seq(&[&closest_reads(&[1, 2]), &[SetLastFrameTs(T + 33 * MS)]])
@@ -428,7 +531,7 @@ fn passed_frames_are_dropped() {
             s.last_frame_ts = T;
             s.locked = true;
         });
-    assert_eq!(get_closest_frame(&m, (), NOW), Some(2));
+    assert_eq!(get_closest_frame(&m, (), &m.held(), NOW), Some(2));
     assert_eq!(
         m.events(),
         seq(&[
@@ -449,7 +552,7 @@ fn a_jump_takes_the_front() {
             s.last_frame_ts = T;
             s.locked = true;
         });
-    assert_eq!(get_closest_frame(&m, (), NOW), Some(1));
+    assert_eq!(get_closest_frame(&m, (), &m.held(), NOW), Some(1));
     assert_eq!(m.s.borrow().last_frame_ts, T + 10 * SEC);
     assert_eq!(m.s.borrow().queue, [2]);
 }
@@ -501,7 +604,7 @@ fn every_queued_timestamp_is_read_past_the_stack_array() {
             s.locked = true;
         });
         let last = *ids.last().unwrap();
-        assert_eq!(get_closest_frame(&m, (), NOW), Some(last), "{n}");
+        assert_eq!(get_closest_frame(&m, (), &m.held(), NOW), Some(last), "{n}");
         let events = m.events();
         assert_eq!(
             events[..closest_reads(&ids).len()],
@@ -551,7 +654,7 @@ fn a_replacement_loses_the_reference() {
         s.chain.insert(1, Chain::Other(50));
         s.locked = true;
     });
-    filter_frame(&m, (), Slot::Cur);
+    filter_frame(&m, (), &m.held(), Slot::Cur);
     assert_eq!(
         m.events(),
         [
@@ -575,7 +678,7 @@ fn a_null_keeps_the_reference() {
         s.chain.insert(1, Chain::Null);
         s.locked = true;
     });
-    filter_frame(&m, (), Slot::Prev);
+    filter_frame(&m, (), &m.held(), Slot::Prev);
     assert_eq!(
         m.events(),
         [
@@ -593,7 +696,7 @@ fn a_null_keeps_the_reference() {
 #[test]
 fn an_empty_slot_is_stored_again() {
     let m = Model::new().with(|s| s.locked = true);
-    filter_frame(&m, (), Slot::Cur);
+    filter_frame(&m, (), &m.held(), Slot::Cur);
     assert_eq!(m.events(), [Frame(Slot::Cur), SetFrame(Slot::Cur, None)]);
 }
 
@@ -606,15 +709,20 @@ fn no_texture_size_without_a_frame_left() {
     });
     async_tick(&m, ());
     let events = m.events();
-    assert!(!events.iter().any(|e| matches!(e, TextureSize(_))));
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, TextureSize(_) | EnterContext))
+    );
     assert_eq!(m.s.borrow().update_texture, None);
     assert_eq!(events[events.len() - 2..], [Frame(Slot::Cur), Unlock]);
 }
 
 /// `set_async_texture_size()` gets the frame left after the filters, and
-/// a false result is stored too.
+/// a false result takes `async_update_texture` back, under the lock and
+/// before graphics is left.
 #[test]
-fn the_texture_size_result_is_stored() {
+fn a_failed_texture_size_takes_the_update_back() {
     let m = Model::new()
         .frame(50, T + 50)
         .queue(&[(1, T + 1)])
@@ -625,14 +733,40 @@ fn the_texture_size_result_is_stored() {
     async_tick(&m, ());
     let events = m.events();
     assert_eq!(
-        events[events.len() - 5..],
-        [
-            Frame(Slot::Cur),
-            Frame(Slot::Cur),
-            TextureSize(50),
-            SetUpdate(false),
-            Unlock,
-        ]
+        events[events.len() - 14..],
+        seq(&[
+            &refit(50)[..10],
+            &[Lock, SetUpdate(false), Unlock, LeaveContext],
+        ])
+    );
+    assert_eq!(m.s.borrow().update_texture, Some(false));
+}
+
+/// Textures of the frame's format: graphics is not entered.
+#[test]
+fn textures_that_fit_need_no_graphics() {
+    let m = Model::new()
+        .queue(&[(1, T + 1)])
+        .with(|s| s.textures_fit = Some(1));
+    async_tick(&m, ());
+    let events = m.events();
+    assert_eq!(events[events.len() - 5..], refit(1)[..5]);
+    assert_eq!(m.s.borrow().update_texture, Some(true));
+}
+
+/// A draw on another thread gets graphics first: it has taken the frame and
+/// fitted the textures, which the tick then leaves alone (#7690).
+#[test]
+fn a_draw_that_came_first_keeps_its_textures() {
+    let m = Model::new().queue(&[(1, T + 1)]).with(|s| {
+        s.draw_first = true;
+        s.texture_size = false;
+    });
+    async_tick(&m, ());
+    let events = m.events();
+    assert_eq!(
+        events[events.len() - 10..],
+        seq(&[&refit(1)[..9], &[LeaveContext]])
     );
     assert_eq!(m.s.borrow().update_texture, Some(false));
 }
@@ -661,8 +795,7 @@ fn deinterlacing_filters_prev_then_cur() {
             &[SetLastSys(NOW)],
             &filter_kept(Slot::Prev, 1),
             &filter_kept(Slot::Cur, 2),
-            &[Frame(Slot::Cur), Frame(Slot::Cur), TextureSize(2)],
-            &[SetUpdate(true), Unlock],
+            &refit(2),
         ])
     );
 }
@@ -728,10 +861,10 @@ fn pacing_counts_the_queue_and_its_drops_for_the_profiler() {
             s.last_frame_ts = T;
             s.locked = true;
         });
-    assert_eq!(get_closest_frame(&m, (), NOW), Some(2));
+    assert_eq!(get_closest_frame(&m, (), &m.held(), NOW), Some(2));
     assert_eq!(m.s.borrow().counted, [(3, 1)]);
 
     let m = Model::new().with(|s| s.locked = true);
-    assert_eq!(get_closest_frame(&m, (), NOW), None);
+    assert_eq!(get_closest_frame(&m, (), &m.held(), NOW), None);
     assert_eq!(m.s.borrow().counted, [(0, 0)]);
 }

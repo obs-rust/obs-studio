@@ -13,6 +13,7 @@ unsafe extern "C" {
         id: i64,
     ) -> *mut c_void;
     fn obs_scene_add_signal(scene: *mut c_void, item: *mut c_void);
+    fn obs_scene_add_release(item: *mut c_void);
 }
 
 /// A new, non-NULL scene item.
@@ -39,13 +40,20 @@ impl Add for Request {
 
     fn signal_item_add(&self, item: Item) {
         // SAFETY: obs_scene_add_internal() returned an item, so the scene is
-        // non-NULL and live, and the item is in it.
+        // non-NULL and live, and the reference it gave keeps the item alive.
         unsafe { obs_scene_add_signal(self.scene, item.0.as_ptr()) }
+    }
+
+    fn release(&self, item: Item) {
+        // SAFETY: the reference obs_scene_add_internal() gave; the core does
+        // not touch the item after it.
+        unsafe { obs_scene_add_release(item.0.as_ptr()) }
     }
 }
 
 /// `obs_scene_add(scene, source)`: the new item, or NULL. `EXPORT` in
-/// `obs.h` (`rust-exports.d`).
+/// `obs.h` (`rust-exports.d`). As in C, the answer comes without a reference:
+/// another thread that removes the item can free it before the caller looks.
 ///
 /// # Safety
 /// As the original: `scene` and `source` are each NULL or live.

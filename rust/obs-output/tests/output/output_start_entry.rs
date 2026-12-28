@@ -1,6 +1,7 @@
-//! Tier 1 for `obs_output::output_start_entry` (#6242): the cases of
+//! Tier 1 for `obs_output::output_start_entry` (#6242, #8092): the cases of
 //! `test/cmocka/test_output_start.c` on a model output, plus the order of
-//! every read and write.
+//! every read and write. The entry holds no reset lock itself; the checked
+//! starts take and release it locally.
 use core::ffi::CStr;
 use obs_output::output_start::{OBS_OUTPUT_AUDIO, OBS_OUTPUT_SERVICE, OBS_OUTPUT_VIDEO};
 use obs_output::output_start_entry::{Output, START, start};
@@ -31,9 +32,9 @@ struct Model {
     can_connect: bool,
     initializes: bool,
     delay_sec: u32,
-    /// What `obs_output_delay_start()` answers.
+    /// What `obs_output_delay_start_checked()` answers.
     delay_starts: bool,
-    /// What `obs_output_actual_start()` answers.
+    /// What `obs_output_actual_start_checked()` answers.
     actual_starts: bool,
     calls: Vec<Call>,
 }
@@ -107,7 +108,7 @@ impl Output for Model {
         self.calls.push(Call::DelayStart);
         self.delay_starts
     }
-    /// The plugin's start: a successful one leaves the output starting.
+    /// A successful checked actual start leaves the output starting.
     fn actual_start(&mut self) -> bool {
         self.calls.push(Call::ActualStart);
         if self.actual_starts {
@@ -186,7 +187,7 @@ fn second_start_is_refused() {
             Call::HasData,
             Call::Starting,
             Call::DelayActive,
-            Call::WarnAlreadyStarting
+            Call::WarnAlreadyStarting,
         ]
     );
 }
@@ -207,7 +208,7 @@ fn active_delay_restarts_while_starting() {
             Call::DelayActive,
             Call::Flags,
             Call::DelaySec,
-            Call::DelayStart
+            Call::DelayStart,
         ]
     );
 }
@@ -228,7 +229,7 @@ fn active_delay_without_raw_delay_starts_again() {
             Call::Flags,
             Call::DelaySec,
             Call::ActualStart,
-            Call::SignalStarting
+            Call::SignalStarting,
         ]
     );
 }
@@ -270,7 +271,7 @@ fn service_cannot_connect_refuses() {
     m.can_connect = false;
     assert!(!start(&mut m));
     let mut calls = gates();
-    calls.push(Call::CanTryToConnect);
+    calls.extend([Call::CanTryToConnect]);
     assert_eq!(m.take(), calls);
 }
 
@@ -291,7 +292,7 @@ fn service_gate_before_delayed_start() {
     m.can_connect = false;
     assert!(!start(&mut m));
     let mut calls = gates();
-    calls.push(Call::CanTryToConnect);
+    calls.extend([Call::CanTryToConnect]);
     assert_eq!(m.take(), calls);
 }
 
@@ -307,7 +308,7 @@ fn starting_refusal_before_service_gate() {
             Call::HasData,
             Call::Starting,
             Call::DelayActive,
-            Call::WarnAlreadyStarting
+            Call::WarnAlreadyStarting,
         ]
     );
 }

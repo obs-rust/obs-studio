@@ -2,7 +2,8 @@
 //! - RT producer returns immediately without blocking on a slow encoder consumer;
 //! - 4 multi-track workers overlap concurrently in parallel rather than serially;
 //! - Bounded SPSC ring drops cleanly on overflow with zero unbounded growth and
-//!   recovers as soon as the consumer drains;
+//!   recovers as soon as the consumer drains; the consumer gets silence for
+//!   what was dropped, so that later audio keeps its position (#8173);
 //! - Exact FIFO planar payload, timestamp, frame count, and null-plane parity;
 //! - Graceful `StopMode::Drain` encodes every already-enqueued packet before join;
 //! - `StopMode::Abort` skips remaining queued packets and handles self-stop
@@ -210,10 +211,161 @@ fn ring_overflow_drops_without_blocking_and_recovers() {
     release.signal();
     assert!(worker.stop_and_join(StopMode::Drain).is_none());
 
+    // 5 to 8 are the silence for the dropped packets.
     let seen = received_ts.lock().expect("ts lock").clone();
-    assert_eq!(seen, vec![0, 1, 2, 3, 4]);
+    assert_eq!(seen, vec![0, 1, 2, 3, 4, 5, 6, 7, 8]);
     assert_eq!(worker.enqueued_packets(), 5);
     assert_eq!(worker.processed_packets(), 5);
+}
+
+const FRAMES: u32 = 1024;
+const PLANE_BYTES: usize = FRAMES as usize * 4;
+
+/// What a consumer saw of one packet: its time, frames, and the first byte of
+/// both planes when all bytes of a plane are the same.
+type Seen = (u64, u32, [Option<u8>; 2]);
+
+/// A worker with 4 slots whose consumer waits inside packet 0 until `release`.
+fn stalled_worker(
+    on_packet: impl Fn(&Seen) + Send + 'static,
+) -> (Arc<AudioEncoderWorker>, Arc<Gate>, Arc<Mutex<Vec<Seen>>>) {
+    let entered = Arc::new(Gate::new());
+    let release = Arc::new(Gate::new());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (entered_c, release_c, seen_c) = (
+        Arc::clone(&entered),
+        Arc::clone(&release),
+        Arc::clone(&seen),
+    );
+    let worker = AudioEncoderWorker::spawn(4, move |pkt| {
+        let plane = |index| {
+            let bytes = pkt.plane_bytes(index)?;
+            let first = *bytes.first()?;
+            bytes.iter().all(|&byte| byte == first).then_some(first)
+        };
+        let packet: Seen = (pkt.timestamp, pkt.frames, [plane(0), plane(1)]);
+        seen_c.lock().expect("seen lock").push(packet);
+        if packet.0 == 0 {
+            entered_c.signal();
+            let _ = release_c.wait_timeout(Duration::from_secs(5));
+        }
+        on_packet(&packet);
+    })
+    .expect("spawn stalled worker");
+    let worker = Arc::new(worker);
+    send(&worker, 0);
+    assert!(entered.wait_timeout(Duration::from_secs(5)));
+    (worker, release, seen)
+}
+
+/// Packet `index`: 1024 stereo frames of the byte `index + 1`, at a time that
+/// is rounded as libobs does at 48 kHz.
+fn send(worker: &AudioEncoderWorker, index: u64) -> EnqueueResult {
+    let byte = u8::try_from(index + 1).expect("small index");
+    let plane = vec![byte; PLANE_BYTES];
+    worker.enqueue(
+        2,
+        PLANE_BYTES,
+        FRAMES,
+        time_of(index),
+        &[Some(&plane), Some(&plane)],
+    )
+}
+
+fn time_of(index: u64) -> u64 {
+    index * u64::from(FRAMES) * 1_000_000_000 / 48_000
+}
+
+fn sound(index: u64) -> Seen {
+    let byte = Some(u8::try_from(index + 1).expect("small index"));
+    (time_of(index), FRAMES, [byte; 2])
+}
+
+/// The times of silence are computed, so they may be 1 ns off.
+fn assert_silence(got: &Seen, index: u64) {
+    assert!(got.0.abs_diff(time_of(index)) <= 1, "{got:?} for {index}");
+    assert_eq!((got.1, got.2), (FRAMES, [Some(0); 2]), "packet {index}");
+}
+
+#[test]
+fn audio_after_an_overflow_keeps_its_position() {
+    let (worker, release, seen) = stalled_worker(|_| ());
+    for index in 1..=4 {
+        assert_eq!(send(&worker, index), EnqueueResult::Enqueued);
+    }
+    for index in 5..=11 {
+        assert_eq!(send(&worker, index), EnqueueResult::Full);
+    }
+    release.signal();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while worker.processed_packets() < 5 {
+        assert!(Instant::now() < deadline, "the worker did not catch up");
+        thread::sleep(Duration::from_millis(1));
+    }
+    for index in 12..=14 {
+        assert_eq!(send(&worker, index), EnqueueResult::Enqueued);
+    }
+    assert!(worker.stop_and_join(StopMode::Drain).is_none());
+
+    let seen = seen.lock().expect("seen lock");
+    assert_eq!(seen.len(), 15, "{seen:?}");
+    for (index, got) in (0u64..).zip(seen.iter()) {
+        if (5..=11).contains(&index) {
+            assert_silence(got, index);
+        } else {
+            assert_eq!(*got, sound(index));
+        }
+    }
+    assert_eq!(worker.dropped_packets(), 7);
+    assert_eq!(worker.processed_packets(), 8);
+}
+
+/// Two overflows are two gaps, each at its own place.
+#[test]
+fn every_overflow_gets_its_own_silence() {
+    let (worker, release, seen) = stalled_worker(|_| ());
+    for index in 1..=5 {
+        send(&worker, index);
+    }
+    release.signal();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while worker.processed_packets() < 5 {
+        assert!(Instant::now() < deadline, "the worker did not catch up");
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(send(&worker, 6), EnqueueResult::Enqueued);
+    assert!(worker.stop_and_join(StopMode::Drain).is_none());
+
+    let seen = seen.lock().expect("seen lock");
+    assert_eq!(seen.len(), 7, "{seen:?}");
+    assert_silence(&seen[5], 5);
+    assert_eq!(seen[6], sound(6));
+}
+
+/// An encoder that fails in the silence stops the worker from inside: nothing
+/// after that may reach it.
+#[test]
+fn a_stop_in_the_silence_ends_it() {
+    let slot: Arc<Mutex<Option<Arc<AudioEncoderWorker>>>> = Arc::new(Mutex::new(None));
+    let slot_c = Arc::clone(&slot);
+    let (worker, release, seen) = stalled_worker(move |packet| {
+        if packet.2 == [Some(0); 2]
+            && let Some(worker) = slot_c.lock().expect("slot lock").as_ref()
+        {
+            worker.signal_stop(StopMode::Abort);
+        }
+    });
+    *slot.lock().expect("slot lock") = Some(Arc::clone(&worker));
+    for index in 1..=8 {
+        send(&worker, index);
+    }
+    release.signal();
+    assert!(worker.stop_and_join(StopMode::Drain).is_none());
+    slot.lock().expect("slot lock").take();
+
+    let seen = seen.lock().expect("seen lock");
+    assert_eq!(seen.len(), 6, "{seen:?}");
+    assert_silence(&seen[5], 5);
 }
 
 #[test]

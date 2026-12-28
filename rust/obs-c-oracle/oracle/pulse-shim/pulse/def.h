@@ -27,6 +27,7 @@
 #include <stdint.h>
 
 #define PA_INVALID_INDEX ((uint32_t)-1)
+#define PA_ERR_NOENTITY 5
 
 typedef enum pa_stream_flags {
 	PA_STREAM_NOFLAGS = 0x0000U,
@@ -57,8 +58,15 @@ typedef enum pa_context_state {
 	PA_CONTEXT_TERMINATED,
 } pa_context_state_t;
 
-/* For the pulseaudio-wrapper oracle (oracle/pulse_wrapper.c) and its adapter
- * (oracle/pulse_wrapper_adapter.c). */
+/* For the pulseaudio-wrapper oracle (oracle/pulse_wrapper.c). */
+typedef enum pa_stream_state {
+	PA_STREAM_UNCONNECTED,
+	PA_STREAM_CREATING,
+	PA_STREAM_READY,
+	PA_STREAM_FAILED,
+	PA_STREAM_TERMINATED
+} pa_stream_state_t;
+
 typedef enum pa_context_flags {
 	PA_CONTEXT_NOFLAGS = 0x0000U,
 	PA_CONTEXT_NOAUTOSPAWN = 0x0001U,

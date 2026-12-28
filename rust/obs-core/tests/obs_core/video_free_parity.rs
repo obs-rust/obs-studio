@@ -267,6 +267,7 @@ fn every_list_matches_c() {
     let _guard = lock();
     for (name, case) in list_cases() {
         let c = c_whole(&case);
+        assert_eq!(c.core.tasks_is_null, 0, "{name}: a reset keeps the tasks");
         assert_eq!(c, shim_whole(&case), "{name}");
     }
     // SAFETY: the fixture is this thread's and the runs are over.

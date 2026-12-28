@@ -1,0 +1,2 @@
+# The AMF0 encoders the FLV writer calls, without librtmp's socket headers (#7692).
+obs-outputs-amf.inc|plugins/obs-outputs/librtmp/amf.c|#include "bytes.h"

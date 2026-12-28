@@ -5,7 +5,8 @@
 //! each side on its own real-layout source, frames and textures set up the
 //! same way. Both go through the oracle's stand-ins for `audio_buf_mutex`,
 //! the canvas frame time, `obs_source_get_frame()`,
-//! `obs_source_release_frame()`, `update_async_textures()` and the texture
+//! `obs_source_release_frame()`, `set_async_texture_size()`,
+//! `update_async_textures()` and the texture
 //! calls (the Rust side through the production adapters), so one log holds
 //! every lock, unlock and call in order with what it got and how deep the
 //! thread held `audio_buf_mutex`; with the clobber bits the stand-ins also
@@ -15,12 +16,17 @@
 //! log, the fields, the frames' timestamps and refs, the texture table and
 //! every other byte of the source and the frames must match over a grid of
 //! render states, frames, texture and frame format pairs, sizes, decoupled
-//! and unbuffered flags, upload results and clobbers, and a proptest. Ten
-//! mutants, built on the same adapters and the same safe core, must not
+//! and unbuffered flags, fit and upload results and clobbers, and a
+//! proptest. Thirteen mutants, built on the same adapters and the same safe core, must not
 //! match. No intentional differences or exclusions.
 use core::ffi::c_void;
+use core::mem::ManuallyDrop;
+use core::ptr::NonNull;
+
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
 use obs_source::async_update::{self, Host};
 use obs_source::conversion_plan::{gs_color_format as gs, video_format as vf};
+use obs_source::ffi::async_frames::{AsyncFrames, Source};
 use obs_source::ffi::source_async_update as rust;
 use proptest::prelude::*;
 
@@ -54,6 +60,7 @@ struct Spec {
     stale: bool,
     timing_set: bool,
     upload_result: bool,
+    fit_result: bool,
 }
 
 #[repr(C)]
@@ -117,13 +124,10 @@ unsafe extern "C" {
     fn obs_source_async_update_timestamp(frame: *const c_void) -> u64;
     fn obs_source_async_update_decoupled(source: *const c_void) -> bool;
     fn obs_source_async_update_unbuffered(source: *const c_void) -> bool;
-    fn obs_source_async_update_lock_audio(source: *mut c_void);
-    fn obs_source_async_update_unlock_audio(source: *mut c_void);
     fn obs_source_async_update_frame_time() -> u64;
-    fn obs_source_async_update_set_timing_adjust(source: *mut c_void, adjust: u64);
-    fn obs_source_async_update_set_timing_set(source: *mut c_void, set: bool);
     fn obs_source_async_update_update_texture(source: *const c_void) -> bool;
     fn obs_source_async_update_set_update_texture(source: *mut c_void, update: bool);
+    fn obs_source_async_update_fit_textures(source: *mut c_void, frame: *const c_void) -> bool;
     fn obs_source_async_update_upload(source: *mut c_void, frame: *const c_void);
     fn obs_source_async_update_set_stale(source: *mut c_void, stale: bool);
     fn obs_source_async_update_set_last_rendered_ts(source: *mut c_void, ts: u64);
@@ -152,9 +156,15 @@ enum Mutant {
     NoRelease,
     /// The decoupled flag is read before the frame is taken.
     DecoupledFirst,
+    /// The textures are not fitted to the frame before the upload.
+    NoFit,
+    /// `async_update_texture` is cleared after the upload, as before #7690.
+    ClearedLate,
+    /// The frame is taken outside `async_mutex`.
+    TakenUnlocked,
 }
 
-const MUTANTS: [Mutant; 10] = [
+const MUTANTS: [Mutant; 13] = [
     Mutant::NoRenderedSet,
     Mutant::ReanchorUnlocked,
     Mutant::AlwaysReanchor,
@@ -165,6 +175,9 @@ const MUTANTS: [Mutant; 10] = [
     Mutant::NoSwap,
     Mutant::NoRelease,
     Mutant::DecoupledFirst,
+    Mutant::NoFit,
+    Mutant::ClearedLate,
+    Mutant::TakenUnlocked,
 ];
 
 #[derive(Debug, Clone, Copy)]
@@ -192,11 +205,52 @@ impl MutantHost {
     }
 }
 
+/// `audio_buf_mutex`, taken unless the mutant leaves it out.
+struct MaybeLocked {
+    buffers: ManuallyDrop<AudioBuffers>,
+    locked: bool,
+}
+
+impl MaybeLocked {
+    /// # Safety
+    /// A live, non-null source whose mutex this thread does not hold.
+    unsafe fn new(source: *mut c_void, locked: bool) -> Self {
+        let source = NonNull::new(source).unwrap();
+        // SAFETY: the caller's; without the lock, only this thread uses the
+        // oracle's source.
+        let buffers = unsafe {
+            if locked {
+                ManuallyDrop::new(AudioBuffers::lock(source))
+            } else {
+                AudioBuffers::held(source)
+            }
+        };
+        Self { buffers, locked }
+    }
+}
+
+impl Drop for MaybeLocked {
+    fn drop(&mut self) {
+        if self.locked {
+            // SAFETY: locked in `new`, and dropped only here.
+            unsafe { ManuallyDrop::drop(&mut self.buffers) }
+        }
+    }
+}
+
 // SAFETY (every call): the oracle's live source, its frames and textures,
 // called as the core calls the production host.
 impl Host for MutantHost {
     type Source = Src;
     type Frame = Frm;
+    type Guard<'a> = Option<AsyncFrames>;
+    fn lock_async(&self, s: Src) -> Option<AsyncFrames> {
+        if self.is(Mutant::TakenUnlocked) {
+            return None;
+        }
+        unsafe { Source::new(s.0) }.map(AsyncFrames::lock)
+    }
+    type Buffers<'a> = MaybeLocked;
     fn async_rendered(&self, s: Src) -> bool {
         if self.is(Mutant::DecoupledFirst) {
             self.decoupled
@@ -265,37 +319,39 @@ impl Host for MutantHost {
         }
         unsafe { obs_source_async_update_unbuffered(s.0) }
     }
-    fn lock_audio(&self, s: Src) {
-        if !self.is(Mutant::ReanchorUnlocked) {
-            unsafe { obs_source_async_update_lock_audio(s.0) }
-        }
-    }
-    fn unlock_audio(&self, s: Src) {
-        if !self.is(Mutant::ReanchorUnlocked) {
-            unsafe { obs_source_async_update_unlock_audio(s.0) }
-        }
+    fn lock_audio(&self, s: Src) -> MaybeLocked {
+        unsafe { MaybeLocked::new(s.0, !self.is(Mutant::ReanchorUnlocked)) }
     }
     fn frame_time(&self) -> u64 {
         unsafe { obs_source_async_update_frame_time() }
     }
-    fn set_timing_adjust(&self, s: Src, adjust: u64) {
-        unsafe { obs_source_async_update_set_timing_adjust(s.0, adjust) }
+    fn set_timing_adjust(&self, held: &MaybeLocked, adjust: u64) {
+        held.buffers.set_timing_adjust(adjust);
     }
-    fn set_timing_set(&self, s: Src, set: bool) {
-        unsafe { obs_source_async_update_set_timing_set(s.0, set) }
+    fn set_timing_set(&self, held: &MaybeLocked, set: bool) {
+        held.buffers.set_timing_set(set);
     }
     fn async_update_texture(&self, s: Src) -> bool {
         unsafe { obs_source_async_update_update_texture(s.0) }
     }
     fn set_async_update_texture(&self, s: Src, update: bool) {
-        if !self.is(Mutant::UpdateKept) {
+        if !self.is(Mutant::UpdateKept) && !self.is(Mutant::ClearedLate) {
             unsafe { obs_source_async_update_set_update_texture(s.0, update) }
         }
+    }
+    fn fit_textures(&self, s: Src, frame: Frm) -> bool {
+        if self.is(Mutant::NoFit) {
+            return true;
+        }
+        unsafe { obs_source_async_update_fit_textures(s.0, frame.0) }
     }
     fn update_async_textures(&self, s: Src, frame: Frm) {
         unsafe { obs_source_async_update_upload(s.0, frame.0) }
     }
     fn set_async_textures_stale(&self, s: Src, stale: bool) {
+        if self.is(Mutant::ClearedLate) {
+            unsafe { obs_source_async_update_set_update_texture(s.0, false) }
+        }
         if !self.is(Mutant::StaleKept) {
             unsafe { obs_source_async_update_set_stale(s.0, stale) }
         }
@@ -426,12 +482,13 @@ fn spec() -> Spec {
         stale: true,
         timing_set: false,
         upload_result: true,
+        fit_result: true,
     }
 }
 
 const TEXTURE_FORMATS: [i32; 5] = [gs::UNKNOWN, gs::RGBA, gs::BGRX, gs::BGRA, gs::R10G10B10A2];
 const FRAME_FORMATS: [i32; 6] = [0, vf::I420, vf::NV12, vf::RGBA, vf::BGRA, vf::BGRX];
-const CLOBBERS: [u32; 6] = [0, 1, 2, 4, 8, 15];
+const CLOBBERS: [u32; 7] = [0, 1, 2, 4, 8, 15, 16];
 
 /// Visits every case of the grid with its index, built one at a time;
 /// `visit` returns false to stop.
@@ -454,6 +511,7 @@ fn for_each_case(mut visit: impl FnMut(u64, &Spec) -> bool) {
                                 s.unbuffered = flags & 2 != 0;
                                 s.update_texture = flags & 4 != 0;
                                 s.upload_result = flags & 8 != 0;
+                                s.fit_result = flags & 6 != 6;
                                 s.stale = flags & 3 != 0;
                                 s.timing_set = flags & 5 == 5;
                                 s.clobber = clobber;
@@ -498,7 +556,7 @@ fn matches_c_over_the_grid() {
 }
 
 /// The logs see the frame taken, the swap, the re-anchor under the lock,
-/// the upload with the source's own textures and texrender, and the frame
+/// the textures fitted to the frame, the upload with the source's own textures and texrender, and the frame
 /// given back.
 #[test]
 fn the_logs_see_the_lock_and_the_calls() {
@@ -516,7 +574,9 @@ fn the_logs_see_the_lock_and_the_calls() {
     assert_eq!(
         events,
         [
-            (5, 0, i64::from(FRAME), 2, 0),
+            (14, 0, 1, 1, 0),
+            (5, 0, i64::from(FRAME), 2, 1),
+            (15, 0, 0, 0, 0),
             (7, 0, 0, 0, 0),
             (8, 0, 0, 0, 0),
             (9, 0, 0, 0, 0),
@@ -525,6 +585,7 @@ fn the_logs_see_the_lock_and_the_calls() {
             (1, 1, 0, 0, 0),
             (4, 1, 0, 0, 0),
             (2, 0, 0, 0, 0),
+            (13, 0, i64::from(FRAME), 0, 0),
             (12, 0, i64::from(FRAME), 7, 3),
             (6, 0, i64::from(FRAME), 1, 0),
         ]
@@ -561,13 +622,13 @@ fn any_spec() -> impl Strategy<Value = Spec> {
         (
             any::<[u64; 3]>(),
             any::<[u64; FRAMES]>(),
-            any::<[bool; 7]>(),
+            any::<[bool; 8]>(),
         ),
         (
             any_token(FRAMES),
             any_token(TEXTURES),
             any_token(TEXTURES),
-            0..16_u32,
+            0..32_u32,
         ),
         (
             prop::collection::vec(-1..12_i32, FRAMES),
@@ -597,6 +658,7 @@ fn any_spec() -> impl Strategy<Value = Spec> {
                 s.stale = flags[4];
                 s.timing_set = flags[5];
                 s.upload_result = flags[6];
+                s.fit_result = flags[7];
                 s.format.copy_from_slice(&formats);
                 s.tex_format.copy_from_slice(&tex_formats);
                 s.tex_cx.copy_from_slice(&sizes[..TEXTURES]);

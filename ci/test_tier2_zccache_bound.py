@@ -228,6 +228,25 @@ class MainTest(unittest.TestCase):
         self.assertEqual(fake.calls, [])
         self.assertIn("MiB", text)
 
+    def test_clears_ephemeral_daemon_runtime_files_before_cache_save(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "cache"
+            store = root / "v1.15.5"
+            kept = fill(store / "artifacts", "kept", 1)
+            stale = [
+                store / "daemon.running-process.json",
+                store / "daemon-v1.15.5.sock",
+                store / "daemon-v1.15.5.pid",
+                store / "daemon-v1.15.5.lock",
+                store / "daemon-v1.15.5.lock.spawn-failed",
+            ]
+            for path in stale:
+                path.write_text("21", encoding="utf-8")
+            self.run_main("--dir", str(root), "--cap-mib", "10", "--prune")
+            for path in stale:
+                self.assertFalse(path.exists(), f"{path.name} must not be persisted into saved zccache (#7635)")
+            self.assertTrue(kept.exists(), "cached artifacts must remain intact")
+
 
 class ReportTest(unittest.TestCase):
     # The daemon's line from merge-group run 50482658607 (job 155768074389).

@@ -181,20 +181,26 @@ static bool resample_ok = true;
 static uint32_t resample_frames = 512;
 static float resample_planes[MAX_AV_PLANES][65536];
 static int resampler_marker;
+static int32_t resampler_to_speakers;
+static int32_t resampler_from_speakers;
 
 audio_resampler_t *oracle_coreaudio_out_audio_resampler_create(const struct resample_info *dst,
 							       const struct resample_info *src)
 {
-	UNUSED_PARAMETER(dst);
-	UNUSED_PARAMETER(src);
 	trace_event("resampler_create");
-	return resampler_ok ? (audio_resampler_t *)&resampler_marker : NULL;
+	if (!resampler_ok)
+		return NULL;
+	resampler_to_speakers = dst ? (int32_t)dst->speakers : 0;
+	resampler_from_speakers = src ? (int32_t)src->speakers : 0;
+	return (audio_resampler_t *)&resampler_marker;
 }
 
 void oracle_coreaudio_out_audio_resampler_destroy(audio_resampler_t *resampler)
 {
 	UNUSED_PARAMETER(resampler);
 	trace_event("resampler_destroy");
+	resampler_to_speakers = 0;
+	resampler_from_speakers = 0;
 }
 
 bool oracle_coreaudio_out_audio_resampler_resample(audio_resampler_t *resampler, uint8_t *output[],
@@ -272,7 +278,7 @@ static int32_t io_proc_status;
 static int32_t device_start_status;
 static bool cfstring_ok = true;
 
-static const struct AudioStreamBasicDescription fake_stream_desc = {
+static struct AudioStreamBasicDescription fake_stream_desc = {
 	.mSampleRate = 48000.0,
 	.mFormatID = kAudioFormatLinearPCM,
 	.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
@@ -589,15 +595,21 @@ void oracle_coreaudio_out_remove_pause_callback(obs_source_t *source, signal_cal
 static bool created_flag;
 static bool captured_valid;
 static struct audio_monitor captured;
+static int32_t captured_resampler_to_speakers;
+static int32_t captured_resampler_from_speakers;
 
 static void capture_state(struct audio_monitor *monitor)
 {
 	if (!monitor) {
 		captured_valid = false;
+		captured_resampler_to_speakers = 0;
+		captured_resampler_from_speakers = 0;
 		return;
 	}
 	captured = *monitor;
 	captured_valid = true;
+	captured_resampler_to_speakers = monitor->resampler ? resampler_to_speakers : 0;
+	captured_resampler_from_speakers = monitor->resampler ? resampler_from_speakers : 0;
 }
 
 static void setup_world(void)
@@ -629,6 +641,22 @@ static void setup_world(void)
 	resampler_ok = true;
 	resample_ok = true;
 	resample_frames = 512;
+	resampler_to_speakers = 0;
+	resampler_from_speakers = 0;
+	fake_output_info = (struct audio_output_info){
+		.samples_per_sec = 48000,
+		.speakers = SPEAKERS_STEREO,
+	};
+	fake_stream_desc = (struct AudioStreamBasicDescription){
+		.mSampleRate = 48000.0,
+		.mFormatID = kAudioFormatLinearPCM,
+		.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+		.mBytesPerPacket = 8,
+		.mFramesPerPacket = 1,
+		.mBytesPerFrame = 8,
+		.mChannelsPerFrame = 2,
+		.mBitsPerChannel = 32,
+	};
 	default_device = 1;
 	default_status = 0;
 	translated_device = 2;
@@ -647,6 +675,8 @@ static void setup_world(void)
 	created_flag = false;
 	captured_valid = false;
 	captured = (struct audio_monitor){0};
+	captured_resampler_to_speakers = 0;
+	captured_resampler_from_speakers = 0;
 	settings_device_id[0] = '\0';
 
 	fake_obs = calloc(1, sizeof(*fake_obs));
@@ -863,6 +893,36 @@ void oracle_coreaudio_out_run(int scenario)
 		oracle_coreaudio_out_audio_monitor_destroy(monitor);
 		break;
 
+	case ORACLE_COREAUDIO_OUT_HAL_MONO_FROM_STEREO_MIX:
+		fake_stream_desc.mChannelsPerFrame = 1;
+		monitor = oracle_coreaudio_out_audio_monitor_create(fake_source);
+		created_flag = monitor != NULL;
+		if (monitor) {
+			make_audio_data(&audio, plane0, plane1, 512);
+			oracle_coreaudio_out_on_audio_playback(monitor, fake_source, &audio, false);
+			oracle_coreaudio_out_on_audio_pause(monitor, NULL);
+		}
+		capture_state(monitor);
+		oracle_coreaudio_out_audio_monitor_destroy(monitor);
+		break;
+
+	case ORACLE_COREAUDIO_OUT_HAL_UNSUPPORTED_7CH_FALLS_BACK:
+		fake_stream_desc.mChannelsPerFrame = 7;
+		monitor = oracle_coreaudio_out_audio_monitor_create(fake_source);
+		created_flag = monitor != NULL;
+		capture_state(monitor);
+		oracle_coreaudio_out_audio_monitor_destroy(monitor);
+		break;
+
+	case ORACLE_COREAUDIO_OUT_HAL_MONO_IO_PROC_FAILS_FALLBACK:
+		fake_stream_desc.mChannelsPerFrame = 1;
+		io_proc_status = -1;
+		monitor = oracle_coreaudio_out_audio_monitor_create(fake_source);
+		created_flag = monitor != NULL;
+		capture_state(monitor);
+		oracle_coreaudio_out_audio_monitor_destroy(monitor);
+		break;
+
 	default:
 		abort();
 	}
@@ -934,6 +994,16 @@ int oracle_coreaudio_out_buffer_count(void)
 int oracle_coreaudio_out_resampler(void)
 {
 	return captured_valid && captured.resampler != NULL;
+}
+
+int32_t oracle_coreaudio_out_resampler_to_speakers(void)
+{
+	return captured_valid ? captured_resampler_to_speakers : 0;
+}
+
+int32_t oracle_coreaudio_out_resampler_from_speakers(void)
+{
+	return captured_valid ? captured_resampler_from_speakers : 0;
 }
 
 size_t oracle_coreaudio_out_empty_buffers(void)

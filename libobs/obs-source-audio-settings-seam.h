@@ -32,22 +32,18 @@
  * - One function per signal, which builds the calldata, sends the signal and
  *   returns what a handler can change. The caller holds no lock.
  *
- * The fields stay in C so that ThreadSanitizer keeps seeing their reads and
- * writes. Hidden in libobs: not EXPORT. */
+ * The fields here are read and written in C, so ThreadSanitizer sees that.
+ * Hidden in libobs: not EXPORT. */
 
 bool obs_source_audio_settings_seam_valid(const obs_source_t *source, const char *func);
 void obs_source_audio_settings_seam_warn(const char *message);
 bool obs_source_audio_settings_seam_is_private(const obs_source_t *source);
 
-void obs_source_audio_settings_seam_lock_audio_buf(const obs_source_t *source);
-void obs_source_audio_settings_seam_unlock_audio_buf(const obs_source_t *source);
 void obs_source_audio_settings_seam_lock_actions(const obs_source_t *source);
 void obs_source_audio_settings_seam_unlock_actions(const obs_source_t *source);
 
 float obs_source_audio_settings_seam_get_user_volume(const obs_source_t *source);
 void obs_source_audio_settings_seam_set_user_volume(obs_source_t *source, float value);
-int64_t obs_source_audio_settings_seam_get_sync_offset(const obs_source_t *source);
-void obs_source_audio_settings_seam_set_sync_offset(obs_source_t *source, int64_t value);
 float obs_source_audio_settings_seam_get_balance(const obs_source_t *source);
 void obs_source_audio_settings_seam_set_balance(obs_source_t *source, float value);
 void obs_source_audio_settings_seam_set_monitoring_type(obs_source_t *source, int value);

@@ -1,38 +1,26 @@
 //! Safe mirrors of test_reset_source_uuids.c over a recording host: the
-//! core's uuid table as uthash keeps it (each entry's next and previous link
-//! in its table, insertion order, the head moving on when its entry is
-//! unlinked, an unlinked entry keeping its own next link and an added one
-//! appended at the tail with no next link), a sources mutex, each entry's
-//! name and uuid, and a uuid generator that hands out well formed, never
-//! repeated uuids. Every case of the C test is mirrored on the C test's five
-//! sources (an input, a private input, a scene, an input and a private
-//! scene, in creation order).
+//! core's registry of sources, a sources mutex, each source's name and uuid,
+//! and a uuid generator that hands out well formed, never repeated uuids.
+//! Every case of the C test is mirrored on the C test's five sources (an
+//! input, a private input, a scene, an input and a private scene, in creation
+//! order).
 //!
-//! Plus what the C test cannot see: the exact order of every read and call
-//! (the head read once under the lock, each next link read before its entry
-//! is unlinked, then the free, the generation and the add, the head stored
-//! once after the walk, the mutex held throughout), the empty table storing
-//! no head, a free of each old uuid exactly once and the working table
-//! emptied by the walk.
-use obs_core::reset_source_uuids::{Sources, reset_source_uuids};
+//! Plus what the C test cannot see: the exact order of every call (each free,
+//! then the generation, then the change in the registry, the mutex held
+//! throughout), and a free of each old uuid exactly once.
+use obs_core::context_registry::{Place, Registry};
+use obs_core::reset_source_uuids::{Uuids, reset_source_uuids};
+use obs_core::source_walk::Listed;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Event {
     Lock,
     Unlock,
-    Head,
-    Next(usize),
-    Delete(usize),
     Free(usize),
     Generate(usize),
-    Add(usize),
-    Store(Option<usize>),
+    List(usize),
     /// A step other than the lock taken without the mutex held.
     Unlocked,
-    /// A delete from a table the entry is not in.
-    WrongTable(usize),
-    /// An add of an entry still in a table, or without a uuid.
-    BadAdd(usize),
     /// A free of an already freed uuid.
     DoubleFree(usize),
 }
@@ -49,14 +37,8 @@ const NAMES: [&str; 5] = [
 struct Host {
     names: Vec<&'static str>,
     uuids: Vec<Option<String>>,
-    next: Vec<Option<usize>>,
-    prev: Vec<Option<usize>>,
-    /// The table each entry is listed in.
-    table_of: Vec<Option<usize>>,
-    /// Each table's entries in insertion order.
-    tables: Vec<Vec<usize>>,
-    /// The core's head.
-    core: Option<usize>,
+    /// The core's registry, by uuid.
+    listed: Registry<usize>,
     depth: u32,
     generated: u64,
     events: Vec<Event>,
@@ -65,27 +47,20 @@ struct Host {
 
 impl Host {
     fn new(names: &[&'static str]) -> Self {
-        let count = names.len();
         let mut host = Host {
             names: names.to_vec(),
-            uuids: vec![None; count],
-            next: vec![None; count],
-            prev: vec![None; count],
-            table_of: vec![None; count],
-            tables: Vec::new(),
-            core: None,
+            uuids: Vec::new(),
+            listed: Registry::default(),
             depth: 0,
             generated: 0,
             events: Vec::new(),
             freed: Vec::new(),
         };
-        // obs_context_data_init_wrap: a uuid, then the add to the table.
-        let mut core = None;
-        for i in 0..count {
-            host.uuids[i] = Some(host.fresh());
-            host.link(&mut core, i);
+        for i in 0..names.len() {
+            let uuid = host.fresh();
+            host.listed.insert(i, Some(uuid.as_bytes()));
+            host.uuids.push(Some(uuid));
         }
-        host.core = core;
         host
     }
 
@@ -106,26 +81,6 @@ impl Host {
         )
     }
 
-    fn link(&mut self, table: &mut Option<usize>, entry: usize) {
-        self.next[entry] = None;
-        match *table {
-            None => {
-                self.prev[entry] = None;
-                self.table_of[entry] = Some(self.tables.len());
-                self.tables.push(vec![entry]);
-                *table = Some(entry);
-            }
-            Some(head) => {
-                let id = self.table_of[head].unwrap();
-                let tail = *self.tables[id].last().unwrap();
-                self.next[tail] = Some(entry);
-                self.prev[entry] = Some(tail);
-                self.table_of[entry] = Some(id);
-                self.tables[id].push(entry);
-            }
-        }
-    }
-
     fn check_locked(&mut self) {
         if self.depth == 0 {
             self.events.push(Event::Unlocked);
@@ -142,22 +97,18 @@ impl Host {
             .collect()
     }
 
-    /// obs_get_source_by_uuid's table lookup.
+    /// obs_get_source_by_uuid's lookup.
     fn find(&self, uuid: &str) -> Option<usize> {
-        let id = self.table_of[self.core?]?;
-        self.tables[id]
-            .iter()
-            .copied()
-            .find(|&e| self.uuids[e].as_deref() == Some(uuid))
+        self.listed.named(uuid.as_bytes()).next()
     }
 
-    /// obs_enum_all_sources: the core's table by its next links.
+    /// obs_enum_all_sources.
     fn walk(&self) -> Vec<usize> {
         let mut seen = Vec::new();
-        let mut entry = self.core;
-        while let Some(e) = entry {
-            seen.push(e);
-            entry = self.next[e];
+        let mut entry = self.listed.at(Place::default());
+        while let Some((place, source)) = entry {
+            seen.push(source);
+            entry = self.listed.at(place.past());
         }
         seen
     }
@@ -169,8 +120,8 @@ impl Host {
     }
 }
 
-impl Sources for Host {
-    type Entry = usize;
+impl Listed for Host {
+    type Source = usize;
     fn lock(&mut self) {
         self.depth += 1;
         self.events.push(Event::Lock);
@@ -180,36 +131,13 @@ impl Sources for Host {
         self.depth = self.depth.saturating_sub(1);
         self.events.push(Event::Unlock);
     }
-    fn head(&mut self) -> Option<usize> {
+    fn at(&mut self, place: Place) -> Option<(Place, usize)> {
         self.check_locked();
-        self.events.push(Event::Head);
-        self.core
+        self.listed.at(place)
     }
-    fn next(&mut self, entry: usize) -> Option<usize> {
-        self.check_locked();
-        self.events.push(Event::Next(entry));
-        self.next[entry]
-    }
-    fn delete(&mut self, table: &mut Option<usize>, entry: usize) {
-        self.check_locked();
-        self.events.push(Event::Delete(entry));
-        let id = self.table_of[entry];
-        if id.is_none() || table.and_then(|h| self.table_of[h]) != id {
-            self.events.push(Event::WrongTable(entry));
-            return;
-        }
-        let id = id.unwrap();
-        if let Some(p) = self.prev[entry] {
-            self.next[p] = self.next[entry];
-        }
-        if let Some(n) = self.next[entry] {
-            self.prev[n] = self.prev[entry];
-        }
-        self.tables[id].retain(|&e| e != entry);
-        self.table_of[entry] = None;
-        // uthash leaves the unlinked entry's own next link as it was.
-        *table = self.tables[id].first().copied();
-    }
+}
+
+impl Uuids for Host {
     fn free_uuid(&mut self, entry: usize) {
         self.check_locked();
         self.events.push(Event::Free(entry));
@@ -224,19 +152,11 @@ impl Sources for Host {
         let uuid = self.fresh();
         self.uuids[entry] = Some(uuid);
     }
-    fn add(&mut self, table: &mut Option<usize>, entry: usize) {
+    fn list_uuid(&mut self, entry: usize) {
         self.check_locked();
-        self.events.push(Event::Add(entry));
-        if self.table_of[entry].is_some() || self.uuids[entry].is_none() {
-            self.events.push(Event::BadAdd(entry));
-            return;
-        }
-        self.link(table, entry);
-    }
-    fn store(&mut self, table: Option<usize>) {
-        self.check_locked();
-        self.events.push(Event::Store(table));
-        self.core = table;
+        self.events.push(Event::List(entry));
+        let uuid = self.uuid(entry).to_owned();
+        self.listed.rename(entry, Some(uuid.as_bytes()));
     }
 }
 
@@ -313,10 +233,7 @@ fn no_sources_is_a_no_op() {
     host.reset();
 
     assert!(host.walk().is_empty());
-    assert_eq!(
-        host.events,
-        [Event::Lock, Event::Head, Event::Store(None), Event::Unlock]
-    );
+    assert_eq!(host.events, [Event::Lock, Event::Unlock]);
     assert_eq!(host.generated, 0);
 }
 
@@ -338,82 +255,18 @@ fn second_reset_changes_uuids_again() {
     assert_eq!(host.walk(), (0..NAMES.len()).collect::<Vec<_>>());
 }
 
-/// The original's order: the head once under the lock; per entry, its next
-/// link before the unlink, the free, the generation and the add; the head
-/// stored once after the walk, then the unlock.
+/// The original's order: per source, the free, the generation and then the
+/// change of what finds it, all under one hold of the mutex.
 #[test]
-fn every_read_and_call_in_the_original_order() {
+fn every_call_in_the_original_order() {
     let mut host = Host::new(&NAMES[..3]);
 
     host.reset();
 
-    let mut expected = vec![Event::Lock, Event::Head];
+    let mut expected = vec![Event::Lock];
     for e in 0..3 {
-        expected.extend([
-            Event::Next(e),
-            Event::Delete(e),
-            Event::Free(e),
-            Event::Generate(e),
-            Event::Add(e),
-        ]);
+        expected.extend([Event::Free(e), Event::Generate(e), Event::List(e)]);
     }
-    expected.extend([Event::Store(Some(0)), Event::Unlock]);
+    expected.push(Event::Unlock);
     assert_eq!(host.events, expected);
-}
-
-#[test]
-fn one_source_moves_to_a_new_table() {
-    let mut host = Host::new(&NAMES[..1]);
-    let old = host.all_uuids();
-    let old_table = host.table_of[0];
-
-    host.reset();
-
-    assert_eq!(
-        host.events,
-        [
-            Event::Lock,
-            Event::Head,
-            Event::Next(0),
-            Event::Delete(0),
-            Event::Free(0),
-            Event::Generate(0),
-            Event::Add(0),
-            Event::Store(Some(0)),
-            Event::Unlock,
-        ]
-    );
-    assert_ne!(host.table_of[0], old_table);
-    assert!(host.tables[old_table.unwrap()].is_empty());
-    assert_eq!(host.freed, old);
-    assert_eq!(host.walk(), [0]);
-}
-
-/// The working table is emptied entry by entry from its head, the new one
-/// filled in the same order, and the core keeps the old head until the
-/// single store.
-#[test]
-fn the_old_table_empties_and_the_head_is_stored_once() {
-    let mut host = Host::populated();
-    let old_table = host.table_of[0].unwrap();
-
-    host.reset();
-
-    assert!(host.tables[old_table].is_empty());
-    let stores: Vec<&Event> = host
-        .events
-        .iter()
-        .filter(|e| matches!(e, Event::Store(_)))
-        .collect();
-    assert_eq!(stores, [&Event::Store(Some(0))]);
-    assert_eq!(
-        host.events[host.events.len() - 2..],
-        [Event::Store(Some(0)), Event::Unlock]
-    );
-    assert!(!host.events.iter().any(|e| matches!(
-        e,
-        Event::Unlocked | Event::WrongTable(_) | Event::BadAdd(_) | Event::DoubleFree(_)
-    )));
-    let new_table = host.table_of[0].unwrap();
-    assert_eq!(host.tables[new_table], (0..NAMES.len()).collect::<Vec<_>>());
 }

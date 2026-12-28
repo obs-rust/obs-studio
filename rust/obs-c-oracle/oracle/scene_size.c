@@ -11,10 +11,12 @@
  * the production adapter (libobs/obs-scene-size-fields.c.h, compiled here
  * under its own names, the one definition of each step in the oracle
  * library). Each stand-in call is logged with its argument, then the answer.
- * Planted mutants of the original run through the same probe. No
- * intentional differences. */
+ * Planted mutants of the original run through the same probe. Intentional
+ * difference (#7743): the exports hold a weak canvas reference of their own
+ * for the read. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -69,6 +71,9 @@ struct ssz_log {
 };
 
 struct ssz_run {
+	/* The weak references the Rust side holds (#7743); the C reads the
+	 * source's own. */
+	int own_weak;
 	struct ssz_log *log;
 	const struct ssz_script *script;
 	struct obs_scene *scene;
@@ -121,6 +126,19 @@ static inline uint32_t ssz_rec_load_cy(const struct obs_scene *scene)
 	return cy;
 }
 
+static obs_weak_canvas_t *ssz_own_weak(const obs_source_t *source)
+{
+	if (source->canvas)
+		current_run->own_weak++;
+	return source->canvas;
+}
+
+static void ssz_release_weak(obs_weak_canvas_t *weak)
+{
+	if (weak)
+		current_run->own_weak--;
+}
+
 static uint32_t ssz_rec_canvas_width(obs_weak_canvas_t *weak)
 {
 	uint32_t cx = current_run->script->canvas_cx;
@@ -142,7 +160,11 @@ static uint32_t ssz_rec_canvas_height(obs_weak_canvas_t *weak)
 #define canvas_getheight ssz_rec_canvas_height
 
 /* The production adapter the Rust exports call, under its real names. */
+#define obs_source_canvas_getter_weak ssz_own_weak
+#define obs_weak_canvas_release ssz_release_weak
 #include "libobs/obs-scene-size-fields.c.h"
+#undef obs_weak_canvas_release
+#undef obs_source_canvas_getter_weak
 
 /* The original. */
 #define scene_getwidth oracle_scene_getwidth
@@ -263,6 +285,11 @@ static void run_one(size_fn fn, const struct ssz_script *script, struct ssz_log 
 	ssz_obs = core;
 	uint32_t answer = fn(scene);
 	record(OP_ANSWER, NULL, answer);
+	if (run.own_weak != 0) {
+		fprintf(stderr, "%d weak canvas references left\n", run.own_weak);
+		abort();
+	}
+
 	ssz_obs = prev_obs;
 	current_run = prev_run;
 

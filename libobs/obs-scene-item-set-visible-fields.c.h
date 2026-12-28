@@ -20,8 +20,8 @@ void obs_sceneitem_set_visible_enum_group(obs_sceneitem_t *item, obs_sceneitem_s
 bool obs_sceneitem_set_visible_child_visible(obs_sceneitem_t *item);
 long obs_sceneitem_set_visible_inc_refs(obs_sceneitem_t *item);
 void obs_sceneitem_set_visible_dec_refs(obs_sceneitem_t *item);
-bool obs_sceneitem_set_visible_add_active_child(obs_sceneitem_t *item);
-void obs_sceneitem_set_visible_signal(obs_sceneitem_t *item, bool visible);
+bool obs_sceneitem_set_visible_add_active_child(obs_scene_t *scene, obs_sceneitem_t *item);
+void obs_sceneitem_set_visible_signal(obs_scene_t *scene, obs_sceneitem_t *item, bool visible);
 bool obs_sceneitem_set_visible_source_has_audio(obs_source_t *source);
 void obs_sceneitem_set_visible_push_action(obs_sceneitem_t *item, bool visible, uint64_t timestamp);
 void obs_sceneitem_set_visible_apply(obs_sceneitem_t *item, bool visible);
@@ -72,12 +72,12 @@ void obs_sceneitem_set_visible_dec_refs(obs_sceneitem_t *item)
 	os_atomic_dec_long(&item->active_refs);
 }
 
-bool obs_sceneitem_set_visible_add_active_child(obs_sceneitem_t *item)
+bool obs_sceneitem_set_visible_add_active_child(obs_scene_t *scene, obs_sceneitem_t *item)
 {
-	return obs_source_add_active_child(item->parent->source, item->source);
+	return obs_source_add_active_child(scene->source, item->source);
 }
 
-void obs_sceneitem_set_visible_signal(obs_sceneitem_t *item, bool visible)
+void obs_sceneitem_set_visible_signal(obs_scene_t *scene, obs_sceneitem_t *item, bool visible)
 {
 	struct calldata cd;
 	uint8_t stack[256];
@@ -86,7 +86,7 @@ void obs_sceneitem_set_visible_signal(obs_sceneitem_t *item, bool visible)
 	calldata_set_ptr(&cd, "item", item);
 	calldata_set_bool(&cd, "visible", visible);
 
-	signal_parent(item->parent, "item_visible", &cd);
+	signal_parent(scene, "item_visible", &cd);
 }
 
 bool obs_sceneitem_set_visible_source_has_audio(obs_source_t *source)

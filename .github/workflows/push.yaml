@@ -104,22 +104,33 @@ jobs:
 
   select-push-runner:
     name: Select Push Runner
-    permissions: {}
+    permissions:
+      contents: read
     runs-on: ${{ github.ref == 'refs/heads/master' && github.repository == 'obs-rust/obs-studio' && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 2
     outputs:
       heavy-labels: ${{ steps.select.outputs.pool == 'true' && steps.select.outputs.runs-on || '' }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: tree:0
+          sparse-checkout: ci
+          persist-credentials: false
+      - name: Set Up uv 🐍
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.7"
+          save-cache: ${{ github.ref == 'refs/heads/master' }}
+          enable-cache: false
       - name: Select Pool or Hosted
         id: select
         continue-on-error: true
         if: github.ref == 'refs/heads/master' && github.repository == 'obs-rust/obs-studio' && vars.FORGE_POOL_LABELS != ''
-        uses: forge-ci/ci.yml/actions/pool-select@82945f807590d469a2833f2a421a0a7861bc37d1 # ci.yml#564: signal source, counts Dell dispatcher room (gh-runner#67)
-        with:
-          source: signal
-          labels: ${{ vars.FORGE_POOL_LABELS }}
-          fallback: ubuntu-26.04
-          min-idle: ${{ vars.FORGE_POOL_MIN_IDLE || '1' }}
+        env:
+          FORGE_POOL_LABELS: ${{ vars.FORGE_POOL_LABELS }}
+          FORGE_ORG: ${{ github.repository_owner }}
+          FORGE_FALLBACK: ubuntu-26.04
+        run: uv run --no-project ci/select_forge_pool.py
 
   # Publish the Tier 2 caches the merge queue built for this exact commit
   # (#7242). A merge_group run cannot save them where anyone reads them (its

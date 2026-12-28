@@ -5,8 +5,7 @@
  * private layout.
  *
  * This file holds the one definition, for the test binaries, of each
- * adapter. obs_weak_source_refs_field() and obs_weak_source_source_field()
- * are always the real ones. The other three dispatch: with a fixture of this
+ * adapter. All three dispatch: with a fixture of this
  * file installed on the calling thread, the control and the core check are
  * the real ones (the core check reads the fixture's core, as the original
  * reads `obs`), and the destroy is recorded instead of run. Without one, they
@@ -247,9 +246,7 @@ bool oracle_source_refs_run(const struct srf_calls *calls, srf_get_log get, srf_
 	f->source.context.control = c->no_control ? NULL : (struct obs_weak_object *)&f->control;
 
 	/* The real adapters reach what they name. */
-	bool valid = srf_real_control(&f->source) == (c->no_control ? NULL : &f->control) &&
-		     obs_weak_source_refs_field(&f->control) == &f->control.ref.refs &&
-		     obs_weak_source_source_field(&f->control) == f->control.source;
+	bool valid = srf_real_control(&f->source) == (c->no_control ? NULL : &f->control);
 	memcpy(before, f, sizeof(*f));
 
 	log_handler_t old_handler;

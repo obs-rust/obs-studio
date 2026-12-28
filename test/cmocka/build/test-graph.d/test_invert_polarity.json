@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_invert_polarity": {
+      "sources": [
+        "test/cmocka/test_invert_polarity.c"
+      ],
+      "requires": "HAVE_OBS_FILTERS",
+      "watch_inputs": [
+        "plugins/obs-filters"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::filters-dsp",
+        "OBS::native-test-cmocka",
+        {
+          "name": "m",
+          "requires": {
+            "not": "MSVC"
+          }
+        },
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ],
+      "compile_options": [
+        {
+          "name": "/fp:strict",
+          "requires": "MSVC"
+        },
+        {
+          "name": "-fno-fast-math",
+          "requires": {
+            "not": "MSVC"
+          }
+        },
+        {
+          "name": "-ffp-contract=off",
+          "requires": {
+            "not": "MSVC"
+          }
+        }
+      ]
+    }
+  },
+  "tests": {
+    "test_invert_polarity": {
+      "target": "test_invert_polarity",
+      "requires": "HAVE_OBS_FILTERS"
+    }
+  }
+}

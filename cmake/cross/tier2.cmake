@@ -12,6 +12,12 @@ if(OS_WINDOWS AND NOT MSVC)
 endif()
 list(APPEND CMAKE_MODULE_PATH "${OBS_SOURCE_ROOT}/cmake/finders")
 include(helpers_common)
+
+# The cross Tier 2 registry tests the shipped hybrid owners (#7781). Their own
+# recipes take the Rust staticlibs only when OBS_LIBOBS_BACKEND is HYBRID,
+# otherwise they compile the C references. Same serialization helper as native.
+set(OBS_LIBOBS_BACKEND HYBRID)
+include("${OBS_SOURCE_ROOT}/libobs/cmake/rust-target.cmake")
 enable_testing()
 
 include(FetchContent)
@@ -327,3 +333,23 @@ if(OS_MACOS)
   add_custom_target(libobs-metal DEPENDS "${_metal_output}")
 endif()
 add_subdirectory("${OBS_SOURCE_ROOT}/test/cmocka" "${CMAKE_BINARY_DIR}/test/cmocka")
+if(OS_WINDOWS AND SWIG_EXECUTABLE)
+  # obs-scripting.dll and its Python and Lua modules, compiled and linked only (#8026). After test/cmocka, so that
+  # no scripting test is registered: they need a Python for Windows at run time. As in the app, with the frontend API.
+  set(ENABLE_SCRIPTING ON)
+  set(ENABLE_FRONTEND ON)
+  list(PREPEND CMAKE_MODULE_PATH "${OBS_SOURCE_ROOT}/cmake/windows") # FindPython for the Python of obs-deps
+  # Nothing is installed from this check, and its libobs is in no export set.
+  function(target_export)
+  endfunction()
+  # For the version resources.
+  set(OBS_VERSION_MAJOR 0)
+  set(OBS_VERSION_MINOR 0)
+  set(OBS_VERSION_PATCH 0)
+  add_subdirectory("${OBS_SOURCE_ROOT}/frontend/api" "${CMAKE_BINARY_DIR}/frontend/api" EXCLUDE_FROM_ALL)
+  add_subdirectory(
+    "${OBS_SOURCE_ROOT}/shared/obs-scripting"
+    "${CMAKE_BINARY_DIR}/shared/obs-scripting"
+    EXCLUDE_FROM_ALL
+  )
+endif()

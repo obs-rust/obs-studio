@@ -12,9 +12,16 @@
 //! The DLL is the shipped artifact anyway.
 
 mod adapters;
+mod boot_path;
 mod device_lifecycle;
+mod extras;
+mod final_slice;
 mod identity;
+mod pure;
+mod shaders;
 mod surface;
+mod swapchain;
+mod textures;
 
 /// Runs `body` in a child test process: a `todo!()` or panic inside an
 /// `extern "C"` export aborts the process instead of failing one test, which

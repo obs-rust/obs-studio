@@ -24,8 +24,8 @@ pub enum Axis {
 
 /// The reads of `scene_getwidth()` / `scene_getheight()` for one scene.
 pub trait Size {
-    /// A non-NULL weak canvas reference.
-    type Canvas: Copy;
+    /// A non-NULL weak canvas reference, held until it is dropped.
+    type Canvas;
     /// `os_atomic_load_bool(&scene->custom_size)`.
     fn custom_size(&mut self) -> bool;
     /// `scene_load_cx(scene)` or `scene_load_cy(scene)`: the stored size.

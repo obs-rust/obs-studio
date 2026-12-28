@@ -1,0 +1,62 @@
+{
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 498,
+        "lines": 23905
+      },
+      "other": {
+        "files": 36,
+        "lines": 3684
+      }
+    },
+    "graphics": {
+      "accessor": {
+        "files": 26,
+        "lines": 1224
+      },
+      "other": {
+        "files": 8,
+        "lines": 1370
+      }
+    },
+    "linux": {
+      "accessor": {
+        "files": 1,
+        "lines": 272
+      },
+      "other": {
+        "files": 9,
+        "lines": 3082
+      }
+    },
+    "macos": {
+      "other": {
+        "files": 4,
+        "lines": 1461
+      }
+    },
+    "media": {
+      "accessor": {
+        "files": 1,
+        "lines": 26
+      },
+      "other": {
+        "files": 8,
+        "lines": 959
+      }
+    },
+    "posix": {
+      "other": {
+        "files": 1,
+        "lines": 11
+      }
+    },
+    "windows": {
+      "other": {
+        "files": 12,
+        "lines": 1773
+      }
+    }
+  }
+}

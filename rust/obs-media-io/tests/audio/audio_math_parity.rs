@@ -68,6 +68,11 @@ fn special() -> Vec<f32> {
         f32::EPSILON,
         1.0 - f32::EPSILON / 2.0,
         1.0 + f32::EPSILON,
+        // x86_64-apple-darwin libSystem ___exp10f vs _powf 1-ULP divergence
+        // regression inputs (#7630).
+        f32::from_bits(0x38cf_6000),
+        f32::from_bits(0x41eb_8120),
+        f32::from_bits(0xc3fd_bbed),
         f32::INFINITY,
         f32::NAN,
         f32::from_bits(0x7f80_0001),

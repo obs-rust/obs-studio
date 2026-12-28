@@ -35,7 +35,7 @@ bool obs_scene_add_internal_add_active_child(obs_source_t *parent, obs_source_t 
 void obs_scene_add_internal_log_recursion(void);
 void obs_scene_add_internal_mutex_destroy(struct obs_scene_add_internal_ctx *ctx);
 void obs_scene_add_internal_source_release(obs_source_t *source);
-int64_t obs_scene_add_internal_next_id(obs_scene_t *scene);
+void obs_scene_add_internal_assign_next_id(obs_scene_t *scene, obs_sceneitem_t *item);
 obs_sceneitem_t *obs_scene_add_internal_item_alloc(struct obs_scene_add_internal_ctx *ctx, obs_scene_t *scene,
 						   obs_source_t *source, int64_t id);
 const char *obs_scene_add_internal_source_id(const obs_source_t *source);
@@ -130,9 +130,9 @@ void obs_scene_add_internal_source_release(obs_source_t *source)
 	obs_source_release(source);
 }
 
-int64_t obs_scene_add_internal_next_id(obs_scene_t *scene)
+void obs_scene_add_internal_assign_next_id(obs_scene_t *scene, obs_sceneitem_t *item)
 {
-	return ++scene->id_counter;
+	item->id = ++scene->id_counter;
 }
 
 /* The original's plain defaults, in its order; is_group, is_scene, the
@@ -145,7 +145,9 @@ obs_sceneitem_t *obs_scene_add_internal_item_alloc(struct obs_scene_add_internal
 	item->source = source;
 	item->id = id;
 	item->parent = scene;
-	item->ref = 1;
+	/* The scene's, and one for the caller of obs_scene_add_internal(), who
+	 * releases it (#7740). */
+	item->ref = 2;
 	item->align = OBS_ALIGN_TOP | OBS_ALIGN_LEFT;
 	item->actions_mutex = ctx->mutex;
 	os_atomic_set_bool(&item->user_visible, true);

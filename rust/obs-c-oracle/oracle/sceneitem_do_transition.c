@@ -8,7 +8,16 @@
  * compiled here), so each call is logged with its arguments, in order. A
  * connect logs whether it names obs_sceneitem_transition_stop and the
  * "transition_stop" signal. Planted mutants of the original run through the
- * same probe. No intentional differences. */
+ * same probe.
+ *
+ * Intentional difference (#7783): the adapter reads the slots and the
+ * transition under the parent's video lock and gives references, which the
+ * Rust core releases; the original borrows them with no lock. Those calls
+ * (obs_sceneitem_fields_lock(), obs_sceneitem_fields_unlock(),
+ * obs_source_get_ref(), obs_source_release()) are not logged: they are
+ * checked apart, so the logs still compare call for call. Bit 2 of a probe
+ * says a reference was taken outside the lock, a released transition was
+ * used again, or a reference was not given back. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include <string.h>
@@ -70,10 +79,22 @@ struct do_script {
 	bool null_item;
 };
 
+#define DO_REFS_MAX 8
+
+/* The references the adapter took, by transition. */
+struct do_ref {
+	uintptr_t transition;
+	unsigned held;
+};
+
 struct do_log {
 	const struct do_script *script;
 	unsigned count;
 	struct do_entry entries[DO_LOG_MAX];
+	unsigned locked;
+	unsigned nrefs;
+	struct do_ref refs[DO_REFS_MAX];
+	bool bad_ref;
 };
 
 static DO_TLS struct do_log *current_log;
@@ -88,6 +109,69 @@ static void record(unsigned op, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t
 	log->count++;
 }
 
+static struct do_ref *find_ref(uintptr_t transition)
+{
+	struct do_log *log = current_log;
+	for (unsigned i = 0; log && i < log->nrefs; i++)
+		if (log->refs[i].transition == transition)
+			return &log->refs[i];
+	return NULL;
+}
+
+/* A call on `transition`: once its reference is given back it must not be
+ * used again. The original takes none, so nothing is checked for it. */
+static void note_use(const obs_source_t *transition)
+{
+	struct do_ref *ref = find_ref((uintptr_t)transition);
+	if (ref && ref->held == 0)
+		current_log->bad_ref = true;
+}
+
+static obs_scene_t *rec_fields_lock(const obs_sceneitem_t *item)
+{
+	if (current_log)
+		current_log->locked++;
+	return item->parent;
+}
+
+static void rec_fields_unlock(obs_scene_t *scene)
+{
+	(void)scene;
+	if (current_log && current_log->locked-- == 0)
+		current_log->bad_ref = true;
+}
+
+static obs_source_t *rec_get_ref(obs_source_t *source)
+{
+	struct do_log *log = current_log;
+	if (!log || !source)
+		return source;
+	if (!log->locked)
+		log->bad_ref = true;
+	struct do_ref *ref = find_ref((uintptr_t)source);
+	if (!ref) {
+		if (log->nrefs == DO_REFS_MAX) {
+			log->bad_ref = true;
+			return source;
+		}
+		ref = &log->refs[log->nrefs++];
+		ref->transition = (uintptr_t)source;
+	}
+	ref->held++;
+	return source;
+}
+
+static void rec_release(obs_source_t *source)
+{
+	if (!current_log || !source)
+		return;
+	struct do_ref *ref = find_ref((uintptr_t)source);
+	if (!ref || ref->held == 0)
+		current_log->bad_ref = true;
+	else
+		ref->held--;
+}
+
 static const struct do_script *script(void)
 {
 	static const struct do_script none = {0};
@@ -96,6 +180,7 @@ static const struct do_script *script(void)
 
 static bool rec_running(obs_source_t *transition)
 {
+	note_use(transition);
 	record(OP_RUNNING, (uintptr_t)transition, 0, 0, 0);
 	const struct do_script *s = script();
 	return transition && ((uintptr_t)transition == s->running[0] || (uintptr_t)transition == s->running[1]);
@@ -103,11 +188,13 @@ static bool rec_running(obs_source_t *transition)
 
 static void rec_force_stop(obs_source_t *transition)
 {
+	note_use(transition);
 	record(OP_FORCE_STOP, (uintptr_t)transition, 0, 0, 0);
 }
 
 static void rec_clear(obs_source_t *transition)
 {
+	note_use(transition);
 	record(OP_CLEAR, (uintptr_t)transition, 0, 0, 0);
 }
 
@@ -137,16 +224,19 @@ static uint32_t rec_height(obs_source_t *source)
 
 static void rec_set_size(obs_source_t *transition, uint32_t cx, uint32_t cy)
 {
+	note_use(transition);
 	record(OP_SET_SIZE, (uintptr_t)transition, cx, cy, 0);
 }
 
 static void rec_alignment(obs_source_t *transition, uint32_t alignment)
 {
+	note_use(transition);
 	record(OP_ALIGNMENT, (uintptr_t)transition, alignment, 0, 0);
 }
 
 static void rec_scale_type(obs_source_t *transition, enum obs_transition_scale_type type)
 {
+	note_use(transition);
 	record(OP_SCALE_TYPE, (uintptr_t)transition, (uintptr_t)type, 0, 0);
 }
 
@@ -164,12 +254,14 @@ static obs_source_t *rec_scene_source(const obs_scene_t *scene)
 
 static bool rec_add_child(obs_source_t *parent, obs_source_t *child)
 {
+	note_use(child);
 	record(OP_ADD_CHILD, (uintptr_t)parent, (uintptr_t)child, 0, 0);
 	return true;
 }
 
 static signal_handler_t *rec_handler(const obs_source_t *source)
 {
+	note_use(source);
 	record(OP_HANDLER, (uintptr_t)source, 0, 0, 0);
 	uint32_t handlers = script()->handlers;
 	if (handlers == 0 || (handlers == 1 && !source))
@@ -189,11 +281,13 @@ static void rec_connect(signal_handler_t *handler, const char *signal, signal_ca
 
 static void rec_set(obs_source_t *transition, obs_source_t *source)
 {
+	note_use(transition);
 	record(OP_SET, (uintptr_t)transition, (uintptr_t)source, 0, 0);
 }
 
 static bool rec_start(obs_source_t *transition, enum obs_transition_mode mode, uint32_t duration_ms, obs_source_t *dest)
 {
+	note_use(transition);
 	record(OP_START, (uintptr_t)transition, (uintptr_t)mode, duration_ms, (uintptr_t)dest);
 	return true;
 }
@@ -218,7 +312,15 @@ static bool rec_start(obs_source_t *transition, enum obs_transition_mode mode, u
 /* The production adapter the Rust export calls; scene_transition_active() is
  * static in obs-scene.c.h, so it reaches the stand-in here. */
 #define scene_transition_active rec_running
+#define obs_sceneitem_fields_lock rec_fields_lock
+#define obs_sceneitem_fields_unlock rec_fields_unlock
+#define obs_source_get_ref rec_get_ref
+#define obs_source_release rec_release
 #include "libobs/obs-sceneitem-do-transition-fields.c.h"
+#undef obs_source_release
+#undef obs_source_get_ref
+#undef obs_sceneitem_fields_unlock
+#undef obs_sceneitem_fields_lock
 #undef scene_transition_active
 
 /* The original, which reaches scene_transition_active() through the
@@ -408,7 +510,9 @@ static bool logs_equal(const struct do_log *a, const struct do_log *b)
 	return true;
 }
 
-/* Bit 0: the logs differ; bit 1: a log overflowed. */
+/* Bit 0: the logs differ; bit 1: a log overflowed; bit 2: `actual` took a
+ * reference outside the lock, used a transition after giving it back, or
+ * kept one. */
 static unsigned compare(do_transition_fn expected, do_transition_fn actual, const struct do_script *s)
 {
 	struct do_log logs[2];
@@ -420,6 +524,11 @@ static unsigned compare(do_transition_fn expected, do_transition_fn actual, cons
 		result |= 2;
 	if (!logs_equal(&logs[0], &logs[1]))
 		result |= 1;
+	bool kept = logs[1].locked != 0;
+	for (unsigned i = 0; i < logs[1].nrefs; i++)
+		kept |= logs[1].refs[i].held != 0;
+	if (logs[1].bad_ref || kept)
+		result |= 4;
 	return result;
 }
 

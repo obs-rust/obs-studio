@@ -14,11 +14,16 @@ import macos_tier2_bundle as bundle
 import test_macos_test_artifact
 
 
-def build_tree(root: Path) -> Path:
-    work = root / "build_cmocka_link_mac-arm64"
+def qcow2_header(virtual_size: int) -> bytes:
+    """The first 32 bytes of a qcow2 v3 header: magic, version, no backing file, cluster bits, size."""
+    return b"QFI\xfb" + struct.pack(">IQIIQ", 3, 0, 0, 16, virtual_size)
+
+
+def build_tree(root: Path, *, arch: str = "arm64") -> Path:
+    work = root / f"build_cmocka_link_mac-{arch if arch == 'arm64' else 'x64'}"
     (work / "test/cmocka").mkdir(parents=True)
     (work / "libobs-c-reference").mkdir()
-    image = bytes(test_macos_test_artifact.SignatureTest.signed_image())
+    image = bytes(test_macos_test_artifact.SignatureTest.signed_image(arch))
     (work / "test/cmocka/test_a").write_bytes(image)
     (work / "test/cmocka/test_a").chmod(0o755)
     (work / "obs.dylib").write_bytes(image)
@@ -236,7 +241,7 @@ class WorkflowTest(unittest.TestCase):
         return re.search(rf"^  {name}:\n(.*?)(?=^  [a-z0-9-]+:)", workflow, re.S | re.M).group(1)
 
     def test_consumer_only_downloads_verifies_and_runs(self):
-        job = self.job("rust-tier2-macos-ctest")
+        job = self.job("rust-tests-macos")
         self.assertIn("rust-tier2-macos-build", job)
         self.assertIn("runs-on: macos-26", job)
         self.assertIn("actions/download-artifact@", job)
@@ -248,7 +253,12 @@ class WorkflowTest(unittest.TestCase):
     def test_producer_builds_on_linux_from_the_common_root_and_uploads_the_bundle(self):
         job = self.job("rust-tier2-macos-build")
         self.assertNotIn("macos-", job.split("runs-on:")[1].split("\n")[0])
-        for needle in ("macos_test_workspace.py place", "ci/cmocka_link_check.py --alias mac-arm64",
+        self.assertIn(
+            "COMMON_PARENT: ${{ inputs.mq-heavy-labels != '' && '/opt/soldrix/work' || '/opt' }}/obs-ci-${{ github.run_id }}-${{ github.run_attempt }}",
+            job,
+        )
+        for needle in ("macos_test_workspace.py place", 'ci/cmocka_link_check.py --alias "${MACOS_TIER2_ALIAS}"',
+                       "'mac-x64' || 'mac-arm64'",
                        "ci/macos_tier2_bundle.py stage", "macos_test_workspace.py pack",
                        "actions/upload-artifact@", "macos_test_workspace.py restore"):
             self.assertIn(needle, job)
@@ -278,7 +288,7 @@ class ResidueTest(unittest.TestCase):
         self.assertIn("asan-tests.txt", script)
 
     def test_native_job_executes_the_bundle_and_never_compiles(self):
-        job = WorkflowTest.job("rust-tier2-macos")
+        job = WorkflowTest.job("rust-tests-macos")
         self.assertIn("rust-tier2-macos-build", job)
         self.assertIn("OBS_TIER2_PREBUILT: 1", job)
         self.assertIn("actions/download-artifact@", job)
@@ -295,6 +305,247 @@ class ResidueTest(unittest.TestCase):
     def test_producer_prepares_the_cargo_native_contract_before_sealing(self):
         job = WorkflowTest.job("rust-tier2-macos-build")
         self.assertLess(job.index("macos_tier2_prepare.py prepare"), job.index("macos_tier2_bundle.py stage"))
+
+
+class DarlingAndKvmTest(unittest.TestCase):
+    def test_stage_supports_x86_64_and_records_arch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "src"
+            root.mkdir()
+            work = build_tree(root, arch="x86_64")
+            out = Path(temporary) / "bundle"
+            manifest = bundle.stage(root, work, out, source_sha="def", arch="x86_64")
+            self.assertEqual(manifest["arch"], "x86_64")
+            self.assertEqual(manifest["work"], "build_cmocka_link_mac-x64")
+            with self.assertRaisesRegex(ValueError, "not an arm64"):
+                bundle.stage(root, work, Path(temporary) / "bundle-arm", source_sha="def", arch="arm64")
+
+    def test_darling_mode_loads_shim_sets_offscreen_and_excludes_tier2_tier3(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            root = base / "src"
+            root.mkdir()
+            work = build_tree(root, arch="x86_64")
+            shim = work / "libdarling_obs_shim.dylib"
+            dylib = bytearray(test_macos_test_artifact.SignatureTest.signed_image("x86_64"))
+            struct.pack_into("<I", dylib, 12, 6)
+            import hashlib
+            dylib[4096 + 64:4096 + 96] = hashlib.sha256(bytes(dylib[:4096])).digest()
+            shim.write_bytes(bytes(dylib))
+            prefix = base / "darling-prefix"
+            plan_json = json.dumps({"tests": [{
+                "name": "test_a",
+                "command": [str(work / "test/cmocka/test_a")],
+                "properties": [{"name": "WORKING_DIRECTORY", "value": str(work / "test/cmocka")}],
+            }]})
+            calls = []
+
+            def fake_run(cmd, **kwargs):
+                calls.append((cmd, kwargs))
+                if cmd[0] == "ctest":
+                    return mock.Mock(returncode=0, stdout=plan_json, stderr="")
+                return mock.Mock(returncode=0, stdout="ok\n", stderr="")
+
+            with mock.patch.object(bundle.subprocess, "run", side_effect=fake_run):
+                bundle.run_darling_suites(root, work.name, jobs=8, shim_path=shim, darling_prefix=prefix)
+
+            ctest_cmd = calls[0][0]
+            self.assertEqual(ctest_cmd[:3], ["ctest", "--test-dir", str(work)])
+            self.assertIn("--show-only=json-v1", ctest_cmd)
+            exclude_re = ctest_cmd[ctest_cmd.index("-E") + 1]
+            self.assertIn("test_source_audio_input_steps", exclude_re)
+            self.assertIn("test_rtmps_cert_no_fallback", exclude_re)
+            self.assertIn("test_core_module_manifest_source", exclude_re)
+
+            darling_calls = [cmd for cmd, _ in calls[1:]]
+            self.assertEqual(len(darling_calls), 2)  # OFF + ON
+            for cmd in darling_calls:
+                self.assertEqual(cmd[:4], ["darling", "shell", "sh", "-c"])
+                self.assertIn("DYLD_FORCE_FLAT_NAMESPACE=1", cmd[4])
+                self.assertIn(f"DYLD_INSERT_LIBRARIES={shim}", cmd[4])
+                self.assertIn("QT_QPA_PLATFORM=offscreen", cmd[4])
+
+    def test_kvm_overlay_and_docker_command_use_cow_and_readonly_recovery(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            recovery = base / "recovery"
+            scratch = base / "scratch"
+            recovery.mkdir()
+            scratch.mkdir()
+            backing = recovery / "mac_hdd_ng.qcow2"
+            backing.write_bytes(qcow2_header(256 << 30))
+            (recovery / "Launch-penryn-avx2.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+            (recovery / "vm.state.zst").write_bytes(b"snap")
+            with mock.patch.object(bundle.shutil, "which", return_value="/usr/bin/qemu-img"), \
+                 mock.patch.object(bundle.subprocess, "run") as run:
+                scratch_dir, overlay = bundle.kvm_prepare_overlay(recovery, scratch, run_id="unit1")
+            self.assertEqual(scratch_dir, scratch / "obs-kvm-unit1")
+            self.assertEqual(overlay, scratch_dir / "overlay.qcow2")
+            self.assertEqual(
+                run.call_args.args[0],
+                ["qemu-img", "create", "-f", "qcow2", "-u", "-b", "/opt/macos-recovery/mac_hdd_ng.qcow2",
+                 "-F", "qcow2", str(overlay), str(256 << 30)],
+            )
+            docker_cmd = bundle.kvm_docker_run_command("obs-macos-kvm-unit1", overlay, recovery, scratch_dir)
+            self.assertIn("--device=/dev/kvm:/dev/kvm", docker_cmd)
+            self.assertIn("CORES=2", docker_cmd)
+            self.assertIn("THREADS=4", docker_cmd)
+            self.assertIn(f"{recovery}:/opt/macos-recovery:ro", docker_cmd)
+            self.assertIn(f"{recovery / 'Launch-penryn-avx2.sh'}:/home/user/OSX-KVM/Launch.sh:ro", docker_cmd)
+            self.assertIn("INCOMING=exec:zstd -dc /opt/macos-recovery/vm.state.zst", docker_cmd)
+            self.assertIn(f"EXTRA=-qmp tcp:0.0.0.0:{bundle.DEFAULT_KVM_QMP_PORT},server,nowait", docker_cmd)
+            self.assertIn(f"127.0.0.1:0:{bundle.DEFAULT_KVM_QMP_PORT}", docker_cmd)
+            self.assertIn(f"{overlay}:/home/user/OSX-KVM/mac_hdd_ng.img", docker_cmd)
+            self.assertEqual(docker_cmd[-1], bundle.DEFAULT_KVM_IMAGE)
+
+    def test_kvm_resume_snapshot_qmp_waits_for_inmigrate_then_continues(self):
+        import socketserver
+        import threading
+
+        seen: list[str] = []
+        state = {"queries": 0, "running": False}
+
+        class QmpHandler(socketserver.StreamRequestHandler):
+            def handle(self):
+                self.wfile.write(b'{"QMP":{"version":{"qemu":{"major":6}}}}\n')
+                self.wfile.flush()
+                for raw in self.rfile:
+                    cmd = json.loads(raw.decode("utf-8"))["execute"]
+                    seen.append(cmd)
+                    if cmd == "qmp_capabilities":
+                        self.wfile.write(b'{"return":{}}\n')
+                    elif cmd == "query-status":
+                        state["queries"] += 1
+                        if state["running"]:
+                            self.wfile.write(b'{"return":{"running":true,"status":"running"}}\n')
+                        elif state["queries"] == 1:
+                            self.wfile.write(b'{"return":{"running":false,"status":"inmigrate"}}\n')
+                        else:
+                            self.wfile.write(b'{"return":{"running":false,"status":"paused"}}\n')
+                    elif cmd == "cont":
+                        state["running"] = True
+                        self.wfile.write(b'{"return":{}}\n')
+                    self.wfile.flush()
+
+        server = socketserver.TCPServer(("127.0.0.1", 0), QmpHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            bundle.kvm_resume_snapshot_qmp("127.0.0.1", port, timeout_s=10.0)
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(seen, ["qmp_capabilities", "query-status", "query-status", "cont", "query-status"])
+
+    def test_kvm_overlay_in_docker_gives_the_backing_size(self):
+        # `qemu-img create -u` does not open the backing image, so without a
+        # size it fails: "Image creation needs a size parameter" (#7675).
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            recovery = base / "recovery"
+            scratch = base / "scratch"
+            recovery.mkdir()
+            scratch.mkdir()
+            (recovery / "mac_hdd_ng.img").write_bytes(qcow2_header(64 << 30))
+            with mock.patch.object(bundle.shutil, "which", return_value=None), \
+                 mock.patch.object(bundle.subprocess, "run") as run:
+                _, _ = bundle.kvm_prepare_overlay(recovery, scratch, image="img:1", run_id="unit2")
+            cmd = run.call_args.args[0]
+            self.assertEqual(cmd[:2], ["docker", "run"])
+            self.assertEqual(
+                cmd[-10:],
+                ["create", "-f", "qcow2", "-u", "-b", "/opt/macos-recovery/mac_hdd_ng.img", "-F", "qcow2",
+                 "/scratch/overlay.qcow2", str(64 << 30)],
+            )
+
+    def test_kvm_overlay_refuses_a_backing_image_that_is_not_qcow2(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            recovery = base / "recovery"
+            scratch = base / "scratch"
+            recovery.mkdir()
+            scratch.mkdir()
+            (recovery / "mac_hdd_ng.img").write_bytes(b"\0" * 64)
+            with mock.patch.object(bundle.shutil, "which", return_value="/usr/bin/qemu-img"), \
+                 mock.patch.object(bundle.subprocess, "run") as run, \
+                 self.assertRaisesRegex(ValueError, "not a qcow2 image"):
+                bundle.kvm_prepare_overlay(recovery, scratch, run_id="unit3")
+            run.assert_not_called()
+
+    def test_kvm_execd_http_put_post_protocol_runs_only_tier2_fallout(self):
+        import http.server
+        import threading
+
+        recorded = {"put": [], "exec": []}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                return
+
+            def do_GET(self):
+                if self.path == "/health":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"ok")
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+            def do_PUT(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
+                recorded["put"].append((self.path, len(body)))
+                self.send_response(204)
+                self.end_headers()
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                script = self.rfile.read(length).decode("utf-8")
+                recorded["exec"].append(script)
+                self.send_response(200)
+                self.send_header("X-Exit-Code", "0")
+                self.end_headers()
+                self.wfile.write(b"PASS\n")
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary) / "src"
+                root.mkdir()
+                work = build_tree(root, arch="x86_64")
+                tiers = bundle.load_execution_tiers()
+                fallout = [entry["name"] for entry in tiers["tier2_kvm"]["ctest"]]
+                plan_entries = []
+                for name in fallout:
+                    binary = work / "test/cmocka" / name
+                    binary.write_bytes(b"bin")
+                    plan_entries.append({
+                        "name": name,
+                        "command": [str(binary)],
+                        "properties": [{"name": "WORKING_DIRECTORY", "value": str(work / "test/cmocka")}],
+                    })
+                with mock.patch.object(bundle, "ctest_plan", return_value=plan_entries) as plan:
+                    bundle.run_kvm_suites(root, work.name, execd_url=f"http://127.0.0.1:{port}")
+                include_re = plan.call_args.kwargs["include_regex"]
+                for name in fallout:
+                    self.assertIn(name, include_re)
+                self.assertEqual(len(recorded["put"]), 1)
+                self.assertEqual(recorded["put"][0][0], "/file/obs-kvm-payload.tar.gz")
+                self.assertGreater(recorded["put"][0][1], 0)
+                # 1 unpack + len(fallout) * 2 (OFF + ON)
+                self.assertEqual(len(recorded["exec"]), 1 + 2 * len(fallout))
+                self.assertIn("tar -xzf /tmp/obs-kvm-payload.tar.gz", recorded["exec"][0])
+                test_execs = recorded["exec"][1:]
+                self.assertTrue(any("libobs-c-reference" in script for script in test_execs))
+                self.assertTrue(any("/libobs:" in script for script in test_execs))
+                self.assertTrue(any("QT_PLUGIN_PATH=" in script for script in test_execs))
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 

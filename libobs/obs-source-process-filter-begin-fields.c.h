@@ -14,10 +14,18 @@ void obs_source_process_filter_begin_clear_bypass(obs_source_t *filter)
 	filter->filter_bypass_active = false;
 }
 
+/* With a reference the caller drops through obs_source_process_filter_begin_release_target()
+ * after the draw (#7736). */
 obs_source_t *obs_source_process_filter_begin_get_target(obs_source_t *filter);
 obs_source_t *obs_source_process_filter_begin_get_target(obs_source_t *filter)
 {
-	return obs_filter_get_target(filter);
+	return obs_filter_get_target_ref(filter);
+}
+
+void obs_source_process_filter_begin_release_target(obs_source_t *target);
+void obs_source_process_filter_begin_release_target(obs_source_t *target)
+{
+	obs_source_release(target);
 }
 
 obs_source_t *obs_source_process_filter_begin_get_parent(obs_source_t *filter);

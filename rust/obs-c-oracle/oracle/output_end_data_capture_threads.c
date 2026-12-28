@@ -1,13 +1,11 @@
 /* Tier 3 (#6862): the unchanged end_data_capture_thread(),
  * shutdown_unstarted_encoders() and shutdown_unstarted_encoders_thread() of
  * libobs/obs-output-end-data-capture-threads.c.h, renamed oracle_*, against
- * the Rust exports obs_output_end_data_capture_thread(),
- * obs_output_shutdown_unstarted_encoders() and
- * obs_output_shutdown_unstarted_encoders_thread().
+ * the Rust work_with().
  *
  * Both run over the same real-layout struct obs_output with scripted flags,
  * delay and encoder slots (each set slot a distinct marker encoder). The
- * exports reach it through the production adapter
+ * Rust reaches it through the production adapter
  * (libobs/obs-output-end-data-capture-threads-fields.c.h, compiled here under
  * its own names, the one definition of each adapter in the oracle library);
  * the original runs the C decisions of oracle/output_stop.c and
@@ -256,9 +254,16 @@ static void oect_shutdown_unstarted(obs_encoder_t *encoder)
 #define os_event_signal oect_event_signal
 #define obs_encoder_shutdown_unstarted oect_shutdown_unstarted
 
-/* The production adapter the Rust exports call, under its real names. Its
- * forwarders name the exports and are never used here. */
+/* The production adapter the Rust calls, under its real names. */
 #include "libobs/obs-output-end-data-capture-threads-fields.c.h"
+
+/* The last step of the two threads, which is the Rust owner's in libobs
+ * (#7705): here it is recorded as the C's. */
+void oracle_output_end_data_capture_threads_finished(obs_output_t *output);
+void oracle_output_end_data_capture_threads_finished(obs_output_t *output)
+{
+	os_atomic_set_bool(&output->end_data_capture_thread_active, false);
+}
 
 /* The originals, with the C decisions of oracle/output_stop.c and
  * oracle/output_raw_audio.c. */

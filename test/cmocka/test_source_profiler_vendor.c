@@ -130,6 +130,96 @@ static void unknown_requests_and_no_websocket(void **state)
 	source_profiler_vendor_unregister();
 }
 
+static const char *vcam_name(void *data)
+{
+	(void)data;
+	return "Synthetic camera";
+}
+
+static void *vcam_create(obs_data_t *settings, obs_output_t *output)
+{
+	(void)settings;
+	return output;
+}
+
+static void vcam_destroy(void *data)
+{
+	(void)data;
+}
+static bool vcam_start(void *data)
+{
+	(void)data;
+	return false;
+}
+static void vcam_stop(void *data, uint64_t ts)
+{
+	(void)data;
+	(void)ts;
+}
+static void vcam_audio(void *data, struct audio_data *frames)
+{
+	(void)data;
+	(void)frames;
+}
+static void vcam_video(void *data, struct video_data *frames)
+{
+	(void)data;
+	(void)frames;
+}
+
+static void mock_microphone(void *data, calldata_t *cd)
+{
+	calldata_set_bool(cd, "active", *(bool *)data);
+	calldata_set_string(cd, "backend", "fixture");
+}
+
+static void camera_audio_status(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+	obs_data_t *res = call("GetVirtualCamAudioStatus", "{}");
+	assert_false(obs_data_get_bool(res, "configured"));
+	assert_false(obs_data_has_user_value(res, "audioActive"));
+	obs_data_release(res);
+
+	struct obs_output_info info = {
+		.id = "virtualcam_output",
+		.flags = OBS_OUTPUT_AV,
+		.get_name = vcam_name,
+		.create = vcam_create,
+		.destroy = vcam_destroy,
+		.start = vcam_start,
+		.stop = vcam_stop,
+		.raw_audio = vcam_audio,
+		.raw_video = vcam_video,
+	};
+	obs_register_output(&info);
+	obs_output_t *output = obs_output_create(info.id, "virtualcam_output", NULL, NULL);
+	assert_non_null(output);
+	res = call("GetVirtualCamAudioStatus", "{}");
+	assert_true(obs_data_get_bool(res, "configured"));
+	assert_false(obs_data_get_bool(res, "videoActive"));
+	assert_false(obs_data_get_bool(res, "audioStatusSupported"));
+	assert_false(obs_data_has_user_value(res, "audioActive"));
+	obs_data_release(res);
+
+	bool active = false;
+	proc_handler_add(obs_output_get_proc_handler(output),
+			 "void virtualcam_audio(out bool active, out string backend)", mock_microphone, &active);
+	res = call("GetVirtualCamAudioStatus", "{}");
+	assert_true(obs_data_get_bool(res, "audioStatusSupported"));
+	assert_true(obs_data_has_user_value(res, "audioActive"));
+	assert_false(obs_data_get_bool(res, "audioActive"));
+	obs_data_release(res);
+	active = true;
+	res = call("GetVirtualCamAudioStatus", "{}");
+	assert_true(obs_data_get_bool(res, "audioActive"));
+	assert_string_equal(obs_data_get_string(res, "audioBackend"), "fixture");
+	obs_data_release(res);
+	obs_output_release(output);
+}
+
 static int setup(void **state)
 {
 	(void)state;
@@ -152,6 +242,7 @@ int main(void)
 		cmocka_unit_test(start_status_stop_and_results),
 		cmocka_unit_test(invalid_data_and_no_frame_rate_do_not_start),
 		cmocka_unit_test(unknown_requests_and_no_websocket),
+		cmocka_unit_test(camera_audio_status),
 	};
 	return cmocka_run_group_tests(tests, setup, teardown);
 }

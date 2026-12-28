@@ -339,7 +339,7 @@ else
     ${OBS_EXTRA_CFLAGS:+"-DCMAKE_C_FLAGS=$OBS_EXTRA_CFLAGS" "-DCMAKE_CXX_FLAGS=$OBS_EXTRA_CFLAGS"} \
     "${tier2_linker_flags[@]}" \
     ${OBS_EXTRA_CMAKE_ARGS:-} \
-    -DENABLE_FRONTEND=OFF -DENABLE_SCRIPTING=OFF -DENABLE_BROWSER=OFF \
+    -DENABLE_FRONTEND=OFF -DENABLE_SCRIPTING=ON -DENABLE_BROWSER=OFF \
     -DENABLE_WEBSOCKET=OFF -DENABLE_AJA=OFF -DENABLE_WEBRTC=OFF \
     -DENABLE_NVENC=ON -DENABLE_QSV11=OFF -DENABLE_VST=OFF -DENABLE_WAYLAND=ON \
     ${OBS_VERSION_OVERRIDE:+"-DOBS_VERSION_OVERRIDE=$OBS_VERSION_OVERRIDE"} "${build_number[@]}" \
@@ -498,8 +498,8 @@ else
 
   if [ -n "${OBS_TIER2_PACK:-}" ]; then
     # What ctest needs at the same path on a test runner: binaries, libs,
-    # plugins, CTestTestfile.cmake. Objects, archives and cargo's target dir
-    # are build inputs only.
+    # plugins, CTestTestfile.cmake. Objects, archives, precompiled headers and
+    # cargo's target dir are build inputs only.
     uv run --no-project "$SRC/ci/tier2_pack.py" "$BUILD" "$OBS_TIER2_PACK"
   fi
 fi
@@ -606,8 +606,9 @@ if [ "$stage" != build ]; then
       wait "$suite_pid" || ctest_status=$?
       wait "$serial_pid" || serial_status=$?
       if [ -n "$isolated_schedule" ]; then
-        cat "$build.ctest-$mode.log" "$build.serial-$mode.log"
+        cat "$build.ctest-$mode.log"
       fi
+      cat "$build.serial-$mode.log"
       [ "$serial_status" -eq 0 ] || echo "FAIL: [$mode] the RUN_SERIAL part failed, see $build.serial-$mode.log"
     else
       "${known_flaky[@]}" "${mode_env[@]}" xvfb-run "${xvfb_args[@]}" ctest --test-dir "$build" --output-on-failure -j "${OBS_CTEST_JOBS:-1}" "${mode_shard_args[@]}" 2>&1 | tee "$build.ctest-$mode.log" ||

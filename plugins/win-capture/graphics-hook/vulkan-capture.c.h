@@ -571,19 +571,19 @@ static inline bool vk_shtex_init_d3d11(struct vk_data *data)
 	}
 
 	HRESULT(WINAPI * create_factory)
-	(REFIID, void **) = (void *)GetProcAddress(dxgi, "CreateDXGIFactory1");
+	(REFIID, void **) = (HRESULT(WINAPI *)(REFIID, void **))GetProcAddress(dxgi, "CreateDXGIFactory1");
 	if (!create_factory) {
 		flog("failed to get CreateDXGIFactory1 address: %d", GetLastError());
 		return false;
 	}
 
-	PFN_D3D11_CREATE_DEVICE create = (void *)GetProcAddress(d3d11, "D3D11CreateDevice");
+	PFN_D3D11_CREATE_DEVICE create = (PFN_D3D11_CREATE_DEVICE)GetProcAddress(d3d11, "D3D11CreateDevice");
 	if (!create) {
 		flog("failed to get D3D11CreateDevice address: %d", GetLastError());
 		return false;
 	}
 
-	hr = create_factory(&IID_IDXGIFactory1, &factory);
+	hr = create_factory(&IID_IDXGIFactory1, (void **)&factory);
 	if (FAILED(hr)) {
 		flog_hr("failed to create factory", hr);
 		return false;
@@ -652,7 +652,7 @@ static inline bool vk_shtex_init_d3d11_tex(struct vk_data *data, struct vk_swap_
 		return false;
 	}
 
-	hr = ID3D11Texture2D_QueryInterface(swap->d3d11_tex, &IID_IDXGIResource, &dxgi_res);
+	hr = ID3D11Texture2D_QueryInterface(swap->d3d11_tex, &IID_IDXGIResource, (void **)&dxgi_res);
 	if (FAILED(hr)) {
 		flog_hr("failed to get IDXGIResource", hr);
 		return false;
@@ -1203,6 +1203,17 @@ static VkResult VKAPI_CALL OBS_QueuePresentKHR(VkQueue queue, const VkPresentInf
 /* ======================================================================== */
 /* setup hooks                                                              */
 
+/* Vulkan passes some structures as const that a layer has to change: the
+ * loader's own chain link, and the image usage flags. */
+static inline void *vk_mutable(const void *ptr)
+{
+	union {
+		const void *in;
+		void *out;
+	} u = {ptr};
+	return u.out;
+}
+
 static inline bool is_inst_link_info(VkLayerInstanceCreateInfo *lici)
 {
 	return lici->sType == VK_STRUCTURE_TYPE_LOADER_INSTANCE_CREATE_INFO && lici->function == VK_LAYER_LINK_INFO;
@@ -1216,9 +1227,9 @@ static VkResult VKAPI_CALL OBS_CreateInstance(const VkInstanceCreateInfo *cinfo,
 	/* -------------------------------------------------------- */
 	/* step through chain until we get to the link info         */
 
-	VkLayerInstanceCreateInfo *lici = (void *)info.pNext;
+	VkLayerInstanceCreateInfo *lici = vk_mutable(info.pNext);
 	while (lici && !is_inst_link_info(lici)) {
-		lici = (VkLayerInstanceCreateInfo *)lici->pNext;
+		lici = vk_mutable(lici->pNext);
 	}
 
 	if (lici == NULL) {
@@ -1263,7 +1274,7 @@ static VkResult VKAPI_CALL OBS_CreateInstance(const VkInstanceCreateInfo *cinfo,
 	/* -------------------------------------------------------- */
 	/* create instance                                          */
 
-	PFN_vkCreateInstance create = (void *)gpa(NULL, "vkCreateInstance");
+	PFN_vkCreateInstance create = (PFN_vkCreateInstance)gpa(NULL, "vkCreateInstance");
 
 	VkResult res = create(&info, ac, p_inst);
 	bool valid = res == VK_SUCCESS;
@@ -1286,7 +1297,7 @@ static VkResult VKAPI_CALL OBS_CreateInstance(const VkInstanceCreateInfo *cinfo,
 
 #define GETADDR(x)                                      \
 	do {                                            \
-		ifuncs->x = (void *)gpa(inst, "vk" #x); \
+		ifuncs->x = (PFN_vk##x)gpa(inst, "vk" #x); \
 		if (!ifuncs->x) {                       \
 			flog("could not get instance "  \
 			     "address for vk" #x);      \
@@ -1373,13 +1384,13 @@ static VkResult VKAPI_CALL OBS_CreateDevice(VkPhysicalDevice phy_device, const V
 
 	VkResult ret = VK_ERROR_INITIALIZATION_FAILED;
 
-	VkLayerDeviceCreateInfo *ldci = (void *)info->pNext;
+	VkLayerDeviceCreateInfo *ldci = vk_mutable(info->pNext);
 
 	/* -------------------------------------------------------- */
 	/* step through chain until we get to the link info         */
 
 	while (ldci && !is_device_link_info(ldci)) {
-		ldci = (VkLayerDeviceCreateInfo *)ldci->pNext;
+		ldci = vk_mutable(ldci->pNext);
 	}
 
 	if (!ldci) {
@@ -1433,7 +1444,7 @@ static VkResult VKAPI_CALL OBS_CreateDevice(VkPhysicalDevice phy_device, const V
 
 #define GETADDR(x)                                         \
 	do {                                               \
-		dfuncs->x = (void *)gdpa(device, "vk" #x); \
+		dfuncs->x = (PFN_vk##x)gdpa(device, "vk" #x); \
 		if (!dfuncs->x) {                          \
 			flog("could not get device "       \
 			     "address for vk" #x);         \
@@ -1442,7 +1453,7 @@ static VkResult VKAPI_CALL OBS_CreateDevice(VkPhysicalDevice phy_device, const V
 	} while (false)
 #define GETADDR_OPTIONAL(x)                                \
 	do {                                               \
-		dfuncs->x = (void *)gdpa(device, "vk" #x); \
+		dfuncs->x = (PFN_vk##x)gdpa(device, "vk" #x); \
 	} while (false)
 
 	GETADDR(GetDeviceProcAddr);
@@ -1684,7 +1695,8 @@ static VkResult VKAPI_CALL OBS_CreateImageView(VkDevice device, const VkImageVie
 			VkBaseInStructure baseIn;
 			memcpy(&baseIn, pCurrent, sizeof(baseIn));
 			if (baseIn.sType == VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO) {
-				((VkImageViewUsageCreateInfo *)pCurrent)->usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+				((VkImageViewUsageCreateInfo *)vk_mutable(pCurrent))->usage |=
+					VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 				break;
 			}
 
@@ -1730,7 +1742,7 @@ generate_framebuffer_variants(PFN_vkCreateFramebuffer func, VkDevice device, con
 			if (usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) {
 				pPreviousUsage[colorIndex] = usage;
 				if (colorMask & (1 << colorIndex)) {
-					((VkFramebufferAttachmentImageInfo *)pInfo)->usage |=
+					((VkFramebufferAttachmentImageInfo *)vk_mutable(pInfo))->usage |=
 						VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 				}
 
@@ -1752,7 +1764,8 @@ generate_framebuffer_variants(PFN_vkCreateFramebuffer func, VkDevice device, con
 				&pAttachmentsCreateInfo->pAttachmentImageInfos[infoIndex];
 			if (pInfo->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) {
 				if (colorMask & (1 << colorIndex)) {
-					((VkFramebufferAttachmentImageInfo *)pInfo)->usage = pPreviousUsage[colorIndex];
+					((VkFramebufferAttachmentImageInfo *)vk_mutable(pInfo))->usage =
+						pPreviousUsage[colorIndex];
 				}
 
 				++colorIndex;
@@ -2048,6 +2061,8 @@ static PFN_vkVoidFunction VKAPI_CALL OBS_GetInstanceProcAddr(VkInstance instance
 #ifndef _WIN64
 #pragma comment(linker, "/EXPORT:OBS_Negotiate=_OBS_Negotiate@4")
 #endif
+
+__declspec(dllexport) VkResult VKAPI_CALL OBS_Negotiate(VkNegotiateLayerInterface *nli);
 
 __declspec(dllexport) VkResult VKAPI_CALL OBS_Negotiate(VkNegotiateLayerInterface *nli)
 {

@@ -63,6 +63,23 @@ DEFAULT_TIMEOUT = 300.0
 # when this marker in the store is missing or a day old.
 FULL_MARKER = ".disk-maintenance-last-full-v1"
 PASSES = 2
+DAEMON_RUNTIME_PATTERNS = (
+    "v*/daemon.running-process.json",
+    "v*/daemon-*.sock",
+    "v*/daemon-*.pid",
+    "v*/daemon-*.lock",
+    "v*/daemon-*.lock.spawn-failed",
+)
+
+
+def clear_daemon_runtime_files(root: Path) -> None:
+    """Strip container/host-local zccache daemon PID/socket/cooldown files before cache save (#7635)."""
+    for pattern in DAEMON_RUNTIME_PATTERNS:
+        for path in root.glob(pattern):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                continue
 
 Runner = Callable[[list[str], dict], int]
 
@@ -159,6 +176,7 @@ def prune(root: Path, cap_bytes: int, zccache: str, *, timeout: float = DEFAULT_
                 sleep(1.0)
     finally:
         run([zccache, "stop"], env)
+        clear_daemon_runtime_files(root)
     if seen:
         print(f"zccache pass: {pass_report(root, started) or 'finished'}", flush=True)
     return seen
@@ -190,6 +208,8 @@ def main(argv: list[str] | None = None, *, run: Runner = run_zccache,
     before = dir_bytes(args.dir)
     print(f"zccache dir is {before // MIB} MiB (cap {args.cap_mib} MiB)", flush=True)
     if before <= cap or not args.prune:
+        if args.prune:
+            clear_daemon_runtime_files(args.dir)
         return 0
     # Evicting artifacts also drops their index and depgraph entries, so a
     # second pass, budgeted on what is left, can finish what the first began.

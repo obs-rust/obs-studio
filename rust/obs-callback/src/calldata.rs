@@ -182,8 +182,9 @@ impl<'a> Calldata<'a> {
         self.set_bytes(c_name(name), data);
     }
 
+    /// `name` is already cut at its first NUL: [`Self::set_data`] passes
+    /// `c_name`, and the FFI shim passes `name_bytes`.
     pub(crate) fn set_bytes(&mut self, name: &[u8], data: &[u8]) {
-        let name = c_name_bytes(name);
         if name.is_empty() {
             return;
         }
@@ -205,6 +206,7 @@ impl<'a> Calldata<'a> {
         self.get_bytes(c_name(name), size)
     }
 
+    /// `name` is already cut at its first NUL (`c_name`).
     pub(crate) fn get_bytes(&self, name: &[u8], size: usize) -> Option<&[u8]> {
         get_in(self.bytes(), self.size, name, size)
     }
@@ -213,6 +215,7 @@ impl<'a> Calldata<'a> {
         self.string_at(c_name(name))
     }
 
+    /// `name` is already cut at its first NUL (`c_name`).
     pub(crate) fn string_at(&self, name: &[u8]) -> StringGet<'_> {
         string_in(self.bytes(), self.size, name)
     }
@@ -439,13 +442,14 @@ pub(crate) fn write_first(buf: &mut [u8], name: &[u8], data: &[u8]) {
 
 /// `calldata_get_data` on a stack's bytes (the whole allocation) and its
 /// used size. The shim reads the C buffer with it in place (#1749).
+/// `name` is already cut at its first NUL: [`Calldata::get_bytes`] passes
+/// `c_name`, and the FFI shim passes `name_bytes`.
 pub(crate) fn get_in<'b>(
     bytes: &'b [u8],
     size: usize,
     name: &[u8],
     data_size: usize,
 ) -> Option<&'b [u8]> {
-    let name = c_name_bytes(name);
     if name.is_empty() {
         return None;
     }
@@ -465,9 +469,8 @@ pub(crate) fn get_in<'b>(
 }
 
 /// `calldata_get_string` on a stack's bytes and its used size, as
-/// [`get_in`].
+/// [`get_in`]. `name` is already cut at its first NUL.
 pub(crate) fn string_in<'b>(bytes: &'b [u8], size: usize, name: &[u8]) -> StringGet<'b> {
-    let name = c_name_bytes(name);
     if name.is_empty() {
         return StringGet::Missing;
     }
@@ -493,12 +496,35 @@ pub(crate) fn string_in<'b>(bytes: &'b [u8], size: usize, name: &[u8]) -> String
     }
 }
 
+#[cfg(debug_assertions)]
+thread_local! {
+    static NAME_SCANS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one NUL scan of a calldata name, for the `#6576` tests.
+#[inline]
+pub(crate) fn record_name_scan() {
+    #[cfg(debug_assertions)]
+    NAME_SCANS.with(|n| n.set(n.get() + 1));
+}
+
+/// How many calldata names this thread scanned for a NUL terminator in
+/// debug builds (`#6576` regression counter; 0 in release builds).
+#[doc(hidden)]
+pub fn name_scan_count() -> u64 {
+    #[cfg(debug_assertions)]
+    return NAME_SCANS.with(std::cell::Cell::get);
+    #[cfg(not(debug_assertions))]
+    0
+}
+
 /// Bytes of `name` up to the first NUL. C measures the name with `strlen`.
 fn c_name(name: &str) -> &[u8] {
     c_name_bytes(name.as_bytes())
 }
 
 fn c_name_bytes(name: &[u8]) -> &[u8] {
+    record_name_scan();
     match name.iter().position(|b| *b == 0) {
         Some(i) => &name[..i],
         None => name,

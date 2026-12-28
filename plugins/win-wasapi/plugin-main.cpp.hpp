@@ -14,24 +14,67 @@ void RegisterWASAPIProcessOutput();
 
 WASAPINotify *notify = nullptr;
 
-static void default_device_changed_callback(EDataFlow flow, ERole, LPCWSTR)
+static MonitoringDeviceWatch monitoring_device_watch;
+static MonitoringDefaultDeviceWatch monitoring_default_device_watch;
+
+/* On the UI thread, which owns the monitoring device setting: the selection
+ * is read when the queued check runs (#8014). */
+static void check_default_device(void *)
 {
-	const char *id;
+	/* libobs may be gone by now: only ask it while the plugin is loaded. */
+	if (!notify) {
+		return;
+	}
+
+	const char *id = nullptr;
 	obs_get_audio_monitoring_device(nullptr, &id);
 
-	if (!id || strcmp(id, "default") != 0) {
-		return;
-	}
-
-	if (flow != eRender) {
-		return;
-	}
-
-	auto task = [](void *) {
+	if (monitoring_default_device_watch.TakeDefault(id)) {
 		obs_reset_audio_monitoring();
-	};
+	}
+}
 
-	obs_queue_task(OBS_TASK_UI, task, nullptr, false);
+/* On a Windows thread: only note a playback default device change and queue
+ * the check. The selection belongs to the UI thread, which can free it
+ * (#8014). */
+static void default_device_changed_callback(EDataFlow flow, ERole, LPCWSTR)
+{
+	if (monitoring_default_device_watch.DefaultDeviceChanged(flow == eRender)) {
+		obs_queue_task(OBS_TASK_UI, check_default_device, nullptr, false);
+	}
+}
+
+/* On the UI thread, which owns the monitoring device setting. */
+static void check_monitoring_device(void *)
+{
+	/* libobs may be gone by now: only ask it while the plugin is loaded. */
+	if (!notify) {
+		return;
+	}
+
+	const char *id = nullptr;
+	obs_get_audio_monitoring_device(nullptr, &id);
+
+	if (monitoring_device_watch.TakeMatch(id)) {
+		obs_reset_audio_monitoring();
+	}
+}
+
+/* On a Windows thread: only remember the device and queue the check. */
+static void device_active_callback(LPCWSTR wide_id)
+{
+	char *id = nullptr;
+	os_wcs_to_utf8_ptr(wide_id, 0, &id);
+	if (!id) {
+		return;
+	}
+
+	const bool queue = monitoring_device_watch.DeviceActive(id);
+	bfree(id);
+
+	if (queue) {
+		obs_queue_task(OBS_TASK_UI, check_monitoring_device, nullptr, false);
+	}
 }
 
 bool obs_module_load(void)
@@ -52,7 +95,9 @@ bool obs_module_load(void)
 		RegisterWASAPIProcessOutput();
 	}
 
-	notify = new WASAPINotify();
+	monitoring_device_watch.Start();
+	monitoring_default_device_watch.Start();
+	notify = new WASAPINotify(device_active_callback);
 	notify->AddDefaultDeviceChangedCallback(obs_current_module(), default_device_changed_callback);
 
 	return true;
@@ -60,6 +105,8 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+	monitoring_device_watch.Stop();
+	monitoring_default_device_watch.Stop();
 	if (notify) {
 		delete notify;
 		notify = nullptr;

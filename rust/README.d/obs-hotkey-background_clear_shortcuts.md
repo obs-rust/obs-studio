@@ -1,0 +1,5 @@
+# `obs-hotkey::background_clear_shortcuts`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-hotkey-background-clear-shortcuts.c.h` | `obs-hotkey::background_clear_shortcuts` | Swapped in hybrid `libobs` (group `libobs.ported-hotkey-background-clear-shortcuts`). `obs_hotkeys_background_clear_shortcuts()` (`obs-internal.h`, not exported), called by the hotkey init/free and the Linux portal shortcuts with the hotkey mutex held: every shortcut's trigger is `bfree`d once (a missing one is a no-op), then the array is emptied with its storage kept for the next fill. The live adapter `obs-hotkey-background-clear-shortcuts-fields.c.h` (core group) keeps the shortcuts darray in C, reached by index. Tier 1 runs the clear on a model array; Tier 2 is the unchanged `test_hotkey_background_clear_shortcuts` on the original and its `_rust` twin on the port through the real adapter, plus the isolated hotkey fixtures; Tier 3 runs the original and the port on the same real background struct over the characterized arrays and random ones, cleared once or twice. No intentional differences. |

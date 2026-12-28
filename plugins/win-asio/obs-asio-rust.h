@@ -27,10 +27,18 @@ extern "C" {
 
 struct obs_asio_bank;
 struct obs_asio_pll;
+struct obs_asio_input_ring;
 
 struct obs_asio_output_route {
 	int32_t mix_index;
 	int32_t channel_index;
+};
+
+struct obs_asio_input_chunk {
+	uint32_t frames;
+	uint32_t sample_rate;
+	uint64_t active_mask;
+	uint64_t timestamp_ns;
 };
 
 bool obs_asio_format_init(int32_t asio_type, int32_t *out_bit_depth, int32_t *out_byte_stride, bool *out_is_float);
@@ -68,6 +76,21 @@ void obs_asio_pll_destroy(struct obs_asio_pll *pll);
 void obs_asio_pll_reset(struct obs_asio_pll *pll, double sample_rate);
 uint64_t obs_asio_pll_update(struct obs_asio_pll *pll, uint64_t sample_pos, uint64_t host_now_ns,
 			     bool has_driver_sys_ns, uint64_t driver_sys_ns);
+
+uint64_t obs_asio_frames_to_ns(uint64_t frames, uint32_t sample_rate);
+uint64_t obs_asio_buffer_start_timestamp_ns(uint64_t callback_end_ts_ns, uint32_t frames, uint32_t sample_rate);
+
+struct obs_asio_input_ring *obs_asio_input_ring_create(uint32_t input_channels, uint32_t capacity_frames);
+void obs_asio_input_ring_destroy(struct obs_asio_input_ring *ring);
+bool obs_asio_input_ring_push_planar(const struct obs_asio_input_ring *ring, const float *const *planes,
+				     uint32_t channel_count, uint32_t frames, uint64_t active_mask,
+				     uint64_t timestamp_ns, uint32_t sample_rate);
+bool obs_asio_input_ring_drain_chunk(const struct obs_asio_input_ring *ring, float *const *out_planes,
+				     uint32_t channel_count, uint32_t max_frames,
+				     struct obs_asio_input_chunk *out_chunk);
+void obs_asio_input_ring_take_overruns(const struct obs_asio_input_ring *ring, uint64_t *out_events,
+				       uint64_t *out_frames);
+void obs_asio_input_ring_clear(const struct obs_asio_input_ring *ring);
 
 #ifdef __cplusplus
 }

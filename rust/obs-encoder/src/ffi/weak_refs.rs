@@ -1,57 +1,28 @@
-//! Opaque encoder/control projections; reference-count decisions live in the safe core.
+//! Weak encoder references (`libobs/obs-encoder-weak-refs.c.h`), over the
+//! shared control block.
 use core::ffi::c_void;
-use obs_util::ffi::darray::bfree;
-use obs_util::platform::CLongAtomic;
-
-unsafe extern "C" {
-    fn obs_encoder_weak_refs_count(weak: *mut c_void) -> *const CLongAtomic;
-    fn obs_encoder_weak_refs_control(encoder: *mut c_void) -> *mut c_void;
-}
+use obs_core::ffi::control_block;
 
 /// # Safety
-/// A non-null control must remain live and retained throughout the call.
+/// The caller holds a reference that keeps a non-NULL `weak` alive.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_weak_encoder_addref(weak: *mut c_void) {
-    let count = if weak.is_null() {
-        None
-    } else {
-        // SAFETY: caller retains the non-null allocation; C returns its aligned atomic.
-        Some(unsafe { &*obs_encoder_weak_refs_count(weak) })
-    };
-    crate::weak_refs::addref(count);
+    // SAFETY: inherited contract.
+    unsafe { control_block::weak_addref(weak.cast()) }
 }
 
 /// # Safety
-/// Transfers one retained weak reference; the final release invalidates the control.
+/// The caller gives up one weak reference to a non-NULL `weak`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_weak_encoder_release(weak: *mut c_void) {
-    let count = if weak.is_null() {
-        None
-    } else {
-        // SAFETY: caller owns the reference being released, so the count is live.
-        Some(unsafe { &*obs_encoder_weak_refs_count(weak) })
-    };
-    if crate::weak_refs::release(count) {
-        // SAFETY: the safe core identified the final owner of this bmalloc allocation.
-        unsafe { bfree(weak) };
-    }
+    // SAFETY: inherited contract.
+    unsafe { control_block::weak_release(weak.cast()) }
 }
 
 /// # Safety
-/// A non-null encoder and its stored control must be live throughout the call.
+/// A non-NULL encoder is alive throughout the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_encoder_get_weak_encoder(encoder: *mut c_void) -> *mut c_void {
-    let control = if encoder.is_null() {
-        None
-    } else {
-        // SAFETY: the caller retains the non-null encoder during the projection.
-        let weak = unsafe { obs_encoder_weak_refs_control(encoder) };
-        if weak.is_null() {
-            None
-        } else {
-            // SAFETY: the live encoder retains the control and its aligned native-long count.
-            Some((weak, unsafe { &*obs_encoder_weak_refs_count(weak) }))
-        }
-    };
-    crate::weak_refs::get_weak(control).unwrap_or(core::ptr::null_mut())
+    // SAFETY: inherited contract.
+    unsafe { control_block::get_weak(encoder) }.cast()
 }

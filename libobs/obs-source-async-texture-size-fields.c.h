@@ -81,16 +81,20 @@ uint8_t obs_source_async_texture_size_trc(const obs_source_t *source)
 	return source->async_trc;
 }
 
-void obs_source_async_texture_size_set_width(obs_source_t *source, uint32_t width);
-void obs_source_async_texture_size_set_width(obs_source_t *source, uint32_t width)
+/* The addresses of async_width and async_height. obs_source_get_width()
+ * and obs_source_get_height() read them on other threads while the graphics
+ * thread stores a new frame size (#8140), so Rust stores and loads them
+ * atomically at these addresses: util/threading.h has no 32-bit atomics. */
+uint32_t *obs_source_async_texture_size_width_field(obs_source_t *source);
+uint32_t *obs_source_async_texture_size_width_field(obs_source_t *source)
 {
-	source->async_width = width;
+	return &source->async_width;
 }
 
-void obs_source_async_texture_size_set_height(obs_source_t *source, uint32_t height);
-void obs_source_async_texture_size_set_height(obs_source_t *source, uint32_t height)
+uint32_t *obs_source_async_texture_size_height_field(obs_source_t *source);
+uint32_t *obs_source_async_texture_size_height_field(obs_source_t *source)
 {
-	source->async_height = height;
+	return &source->async_height;
 }
 
 void obs_source_async_texture_size_set_format(obs_source_t *source, int format);

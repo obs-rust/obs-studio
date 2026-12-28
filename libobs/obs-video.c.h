@@ -50,32 +50,23 @@ static inline void render_displays(void)
 	gs_leave_context();
 }
 
-/* The parent must be unbound while sampled. A texrender saves the
- * target, projection, viewport and matrix, and restores them on end.
- * Keep one surface per mix, never a result per source or per frame. */
+/* A copy of the canvas, made while it stays the bound target: no shader
+ * pass and no render target switch (#7451). Keep one texture per mix,
+ * never a result per source or per frame, and make it again only when the
+ * canvas size changes. */
 static gs_texture_t *snapshot_backdrop(struct obs_core_video_mix *mix, uint32_t width, uint32_t height)
 {
-	if (!mix->backdrop_texture)
-		mix->backdrop_texture = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
-	gs_texrender_t *scratch = mix->backdrop_texture;
-	if (!scratch)
-		return NULL;
-	gs_texrender_reset(scratch);
-	if (!gs_texrender_begin(scratch, width, height))
-		return NULL;
-
-	gs_ortho(0, (float)width, 0, (float)height, -100, 100);
-	gs_enable_blending(false);
-	gs_enable_framebuffer_srgb(false);
-	gs_effect_t *effect = obs->video.default_effect;
-	gs_effect_set_texture(gs_effect_get_param_by_name(effect, "image"), mix->render_texture);
-	bool drawn = false;
-	while (gs_effect_loop(effect, "Draw")) {
-		gs_draw_sprite(mix->render_texture, 0, width, height);
-		drawn = true;
+	gs_texture_t *copy = mix->backdrop_texture;
+	if (copy && (gs_texture_get_width(copy) != width || gs_texture_get_height(copy) != height)) {
+		gs_texture_destroy(copy);
+		copy = NULL;
 	}
-	gs_texrender_end(scratch);
-	return drawn ? gs_texrender_get_texture(scratch) : NULL;
+	if (!copy)
+		copy = gs_texture_create(width, height, GS_BGRA, 1, NULL, 0);
+	mix->backdrop_texture = copy;
+	if (copy)
+		gs_copy_texture(copy, mix->render_texture);
+	return copy;
 }
 
 static void draw_backdrop(struct obs_core_video_mix *mix, obs_sceneitem_t *item, float crop_x, float crop_y)
@@ -99,10 +90,7 @@ static void draw_backdrop(struct obs_core_video_mix *mix, obs_sceneitem_t *item,
 		return;
 
 	const bool srgb = gs_framebuffer_srgb_enabled();
-	gs_blend_state_push();
 	gs_texture_t *texture = snapshot_backdrop(mix, width, height);
-	gs_blend_state_pop();
-	gs_enable_framebuffer_srgb(srgb);
 	if (!texture)
 		return;
 
@@ -113,8 +101,8 @@ static void draw_backdrop(struct obs_core_video_mix *mix, obs_sceneitem_t *item,
 	calldata_init_fixed(&args, stack, sizeof(stack));
 	calldata_set_ptr(&args, "texture", texture);
 	calldata_set_ptr(&args, "transform", &transform);
-	calldata_set_float(&args, "crop_x", crop_x);
-	calldata_set_float(&args, "crop_y", crop_y);
+	calldata_set_float(&args, "crop_x", (double)crop_x);
+	calldata_set_float(&args, "crop_y", (double)crop_y);
 	calldata_set_int(&args, "width", width);
 	calldata_set_int(&args, "height", height);
 	calldata_set_int(&args, "item_width", cx);
@@ -241,6 +229,52 @@ static inline gs_effect_t *get_scale_effect(struct obs_core_video_mix *mix, uint
 	return obs_video_scale_effect_pointer(video, obs_video_scale_effect_choice(&input));
 }
 
+static inline struct obs_video_scale_cache *obs_video_scale_effect_cache(struct obs_core_video_mix *mix,
+									 gs_effect_t *effect)
+{
+	struct obs_video_scale_cache *cache = &mix->scale_effect_cache;
+
+	if (cache->ready && cache->effect == effect)
+		return cache;
+
+	memset(cache, 0, sizeof(*cache));
+	cache->effect = effect;
+	cache->ready = true;
+	if (effect) {
+		cache->image = gs_effect_get_param_by_name(effect, "image");
+		cache->base_dimension = gs_effect_get_param_by_name(effect, "base_dimension");
+		cache->base_dimension_i = gs_effect_get_param_by_name(effect, "base_dimension_i");
+		cache->draw = gs_effect_get_technique(effect, "Draw");
+		cache->draw_horizontal = gs_effect_get_technique(effect, "DrawHorizontal");
+		cache->draw_vertical = gs_effect_get_technique(effect, "DrawVertical");
+	}
+	return cache;
+}
+
+static inline struct obs_video_conversion_cache *obs_video_conversion_effect_cache(struct obs_core_video *video,
+										   gs_effect_t *effect)
+{
+	struct obs_video_conversion_cache *cache = &video->conversion_effect_cache;
+
+	if (cache->ready && cache->effect == effect)
+		return cache;
+
+	memset(cache, 0, sizeof(*cache));
+	cache->effect = effect;
+	cache->ready = true;
+	if (effect) {
+		cache->color_vec0 = gs_effect_get_param_by_name(effect, "color_vec0");
+		cache->color_vec1 = gs_effect_get_param_by_name(effect, "color_vec1");
+		cache->color_vec2 = gs_effect_get_param_by_name(effect, "color_vec2");
+		cache->image = gs_effect_get_param_by_name(effect, "image");
+		cache->width_i = gs_effect_get_param_by_name(effect, "width_i");
+		cache->height_i = gs_effect_get_param_by_name(effect, "height_i");
+		cache->sdr_white_nits_over_maximum = gs_effect_get_param_by_name(effect, "sdr_white_nits_over_maximum");
+		cache->hdr_lw = gs_effect_get_param_by_name(effect, "hdr_lw");
+	}
+	return cache;
+}
+
 static inline void obs_video_draw_scale_pass(gs_technique_t *tech, gs_eparam_t *image, gs_eparam_t *bres,
 					     gs_eparam_t *bres_i, gs_texture_t *src, gs_texture_t *dst,
 					     uint32_t src_width, uint32_t src_height, uint32_t dst_width,
@@ -284,34 +318,32 @@ static inline bool render_output_texture_lanczos(struct obs_core_video_mix *mix,
 {
 	const uint32_t base_width = mix->ovi.base_width;
 	const uint32_t base_height = mix->ovi.base_height;
-	gs_eparam_t *image = gs_effect_get_param_by_name(effect, "image");
-	gs_eparam_t *bres = gs_effect_get_param_by_name(effect, "base_dimension");
-	gs_eparam_t *bres_i = gs_effect_get_param_by_name(effect, "base_dimension_i");
+	struct obs_video_scale_cache *cache = obs_video_scale_effect_cache(mix, effect);
 
 	if (height == base_height) {
-		gs_technique_t *tech_h = gs_effect_get_technique(effect, "DrawHorizontal");
+		gs_technique_t *tech_h = cache->draw_horizontal;
 		if (!tech_h)
 			return false;
-		obs_video_draw_scale_pass(tech_h, image, bres, bres_i, texture, target, base_width, base_height, width,
-					  height, true, true);
+		obs_video_draw_scale_pass(tech_h, cache->image, cache->base_dimension, cache->base_dimension_i, texture,
+					  target, base_width, base_height, width, height, true, true);
 		gs_enable_blending(true);
 		gs_enable_framebuffer_srgb(false);
 		return true;
 	}
 
 	if (width == base_width) {
-		gs_technique_t *tech_v = gs_effect_get_technique(effect, "DrawVertical");
+		gs_technique_t *tech_v = cache->draw_vertical;
 		if (!tech_v)
 			return false;
-		obs_video_draw_scale_pass(tech_v, image, bres, bres_i, texture, target, base_width, base_height, width,
-					  height, true, true);
+		obs_video_draw_scale_pass(tech_v, cache->image, cache->base_dimension, cache->base_dimension_i, texture,
+					  target, base_width, base_height, width, height, true, true);
 		gs_enable_blending(true);
 		gs_enable_framebuffer_srgb(false);
 		return true;
 	}
 
-	gs_technique_t *tech_h = gs_effect_get_technique(effect, "DrawHorizontal");
-	gs_technique_t *tech_v = gs_effect_get_technique(effect, "DrawVertical");
+	gs_technique_t *tech_h = cache->draw_horizontal;
+	gs_technique_t *tech_v = cache->draw_vertical;
 	if (!tech_h || !tech_v)
 		return false;
 
@@ -335,10 +367,10 @@ static inline bool render_output_texture_lanczos(struct obs_core_video_mix *mix,
 
 	/* Pass 1 outputs linear signed RGBA16F so negative Lanczos lobes and
 	 * overshoot are preserved without 8-bit UNORM clamping or quantization. */
-	obs_video_draw_scale_pass(pass1_tech, image, bres, bres_i, texture, temp, base_width, base_height, mid_width,
-				  mid_height, true, false);
-	obs_video_draw_scale_pass(pass2_tech, image, bres, bres_i, temp, target, mid_width, mid_height, width, height,
-				  false, true);
+	obs_video_draw_scale_pass(pass1_tech, cache->image, cache->base_dimension, cache->base_dimension_i, texture,
+				  temp, base_width, base_height, mid_width, mid_height, true, false);
+	obs_video_draw_scale_pass(pass2_tech, cache->image, cache->base_dimension, cache->base_dimension_i, temp,
+				  target, mid_width, mid_height, width, height, false, true);
 
 	gs_enable_blending(true);
 	gs_enable_framebuffer_srgb(false);
@@ -366,11 +398,11 @@ static inline gs_texture_t *render_output_texture(struct obs_core_video_mix *mix
 		return target;
 	}
 
-	gs_technique_t *tech = gs_effect_get_technique(effect, "Draw");
-
-	gs_eparam_t *image = gs_effect_get_param_by_name(effect, "image");
-	gs_eparam_t *bres = gs_effect_get_param_by_name(effect, "base_dimension");
-	gs_eparam_t *bres_i = gs_effect_get_param_by_name(effect, "base_dimension_i");
+	struct obs_video_scale_cache *cache = obs_video_scale_effect_cache(mix, effect);
+	gs_technique_t *tech = cache->draw;
+	gs_eparam_t *image = cache->image;
+	gs_eparam_t *bres = cache->base_dimension;
+	gs_eparam_t *bres_i = cache->base_dimension_i;
 	size_t passes, i;
 
 	gs_set_render_target(target, NULL);
@@ -416,14 +448,15 @@ static void render_convert_texture(struct obs_core_video_mix *video, gs_texture_
 	source_profiler_stage_begin(SOURCE_PROFILER_STAGE_COLOR_CONVERT);
 
 	gs_effect_t *effect = obs->video.conversion_effect;
-	gs_eparam_t *color_vec0 = gs_effect_get_param_by_name(effect, "color_vec0");
-	gs_eparam_t *color_vec1 = gs_effect_get_param_by_name(effect, "color_vec1");
-	gs_eparam_t *color_vec2 = gs_effect_get_param_by_name(effect, "color_vec2");
-	gs_eparam_t *image = gs_effect_get_param_by_name(effect, "image");
-	gs_eparam_t *width_i = gs_effect_get_param_by_name(effect, "width_i");
-	gs_eparam_t *height_i = gs_effect_get_param_by_name(effect, "height_i");
-	gs_eparam_t *sdr_white_nits_over_maximum = gs_effect_get_param_by_name(effect, "sdr_white_nits_over_maximum");
-	gs_eparam_t *hdr_lw = gs_effect_get_param_by_name(effect, "hdr_lw");
+	struct obs_video_conversion_cache *cache = obs_video_conversion_effect_cache(&obs->video, effect);
+	gs_eparam_t *color_vec0 = cache->color_vec0;
+	gs_eparam_t *color_vec1 = cache->color_vec1;
+	gs_eparam_t *color_vec2 = cache->color_vec2;
+	gs_eparam_t *image = cache->image;
+	gs_eparam_t *width_i = cache->width_i;
+	gs_eparam_t *height_i = cache->height_i;
+	gs_eparam_t *sdr_white_nits_over_maximum = cache->sdr_white_nits_over_maximum;
+	gs_eparam_t *hdr_lw = cache->hdr_lw;
 
 	struct vec4 vec0, vec1, vec2;
 	vec4_set(&vec0, video->color_matrix[4], video->color_matrix[5], video->color_matrix[6], video->color_matrix[7]);
@@ -682,14 +715,6 @@ static inline void output_video_data(struct obs_core_video_mix *video, struct vi
 	}
 }
 
-void add_ready_encoder_group(obs_encoder_t *encoder)
-{
-	obs_weak_encoder_t *weak = obs_encoder_get_weak_encoder(encoder);
-	pthread_mutex_lock(&obs->video.encoder_group_mutex);
-	da_push_back(obs->video.ready_encoder_groups, &weak);
-	pthread_mutex_unlock(&obs->video.encoder_group_mutex);
-}
-
 static inline void video_sleep(struct obs_core_video *video, uint64_t interval_ns)
 {
 	struct obs_vframe_info vframe_info;
@@ -707,47 +732,7 @@ static inline void video_sleep(struct obs_core_video *video, uint64_t interval_n
 	vframe_info.timestamp = cur_time;
 	vframe_info.count = count;
 
-	pthread_mutex_lock(&video->encoder_group_mutex);
-	for (size_t i = 0; i < video->ready_encoder_groups.num; i++) {
-		obs_encoder_t *encoder = obs_weak_encoder_get_encoder(video->ready_encoder_groups.array[i]);
-		obs_weak_encoder_release(video->ready_encoder_groups.array[i]);
-		if (!encoder)
-			continue;
-
-		if (encoder->encoder_group) {
-			struct obs_encoder_group *group = encoder->encoder_group;
-			DARRAY(obs_encoder_t *) align = {0};
-			uint64_t start_timestamp = 0;
-
-			pthread_mutex_lock(&group->mutex);
-			if (obs_video_pacing_group_starts(group->num_encoders_started, group->encoders.num,
-							  group->start_timestamp)) {
-				group->start_timestamp = step.frame_time;
-				start_timestamp = group->start_timestamp;
-
-				/* The start frame is the next one video-io renders. Align
-				 * every member's divisor phase with it, but take the
-				 * references here and do the work below: aligning takes
-				 * video-io's input mutex, and the video thread holds that
-				 * mutex while receive_video() takes this group mutex. */
-				for (size_t j = 0; j < group->encoders.num; j++) {
-					obs_encoder_t *member = group->encoders.array[j];
-					obs_encoder_get_ref(member);
-					da_push_back(align, &member);
-				}
-			}
-			pthread_mutex_unlock(&group->mutex);
-
-			for (size_t j = 0; j < align.num; j++) {
-				obs_encoder_align_frame_rate_divisor(align.array[j], start_timestamp);
-				obs_encoder_release(align.array[j]);
-			}
-			da_free(align);
-		}
-		obs_encoder_release(encoder);
-	}
-	da_clear(video->ready_encoder_groups);
-	pthread_mutex_unlock(&video->encoder_group_mutex);
+	obs_video_start_ready_encoder_groups(video, step.frame_time);
 
 	pthread_mutex_lock(&obs->video.mixes_mutex);
 	for (size_t i = 0, num = obs->video.mixes.num; i < num; i++) {
@@ -763,40 +748,6 @@ static inline void video_sleep(struct obs_core_video *video, uint64_t interval_n
 	pthread_mutex_unlock(&obs->video.mixes_mutex);
 }
 
-struct obs_video_idle_frame_state {
-	bool display_managed;
-	size_t enabled_displays;
-	size_t draw_callbacks;
-	size_t rendered_callbacks;
-};
-
-static inline struct obs_video_idle_frame_state query_idle_frame_state(bool *saw_display)
-{
-	struct obs_video_idle_frame_state state = {0};
-
-	if (obs->data.valid) {
-		pthread_mutex_lock(&obs->data.displays_mutex);
-		struct obs_display *display = obs->data.first_display;
-		if (display && saw_display)
-			*saw_display = true;
-		while (display) {
-			if (obs_display_enabled(display))
-				state.enabled_displays++;
-			display = display->next;
-		}
-		pthread_mutex_unlock(&obs->data.displays_mutex);
-
-		state.display_managed = saw_display ? *saw_display : false;
-	}
-
-	pthread_mutex_lock(&obs->data.draw_callbacks_mutex);
-	state.draw_callbacks = obs->data.draw_callbacks.num;
-	state.rendered_callbacks = obs->data.rendered_callbacks.num;
-	pthread_mutex_unlock(&obs->data.draw_callbacks_mutex);
-
-	return state;
-}
-
 static const char *output_frame_gs_context_name = "gs_context(video->graphics)";
 static const char *output_frame_render_video_name = "render_video";
 static const char *output_frame_download_frame_name = "download_frame";
@@ -806,6 +757,11 @@ static inline void output_frame(struct obs_core_video_mix *video, const struct o
 {
 	const bool raw_active = video->raw_was_active;
 	const bool gpu_active = video->gpu_was_active;
+	/* Any mix but the main canvas's is read only through
+	 * obs_render_canvas_texture*() and its outputs; take the ask the draws
+	 * left since the last frame (#7455). */
+	const bool canvas_mix = !obs->data.main_canvas || obs->data.main_canvas->mix != video;
+	const bool texture_requested = os_atomic_exchange_bool(&video->texture_requested, false);
 
 	const struct obs_video_idle_skip_input idle_input = {
 		.raw_active = raw_active,
@@ -816,6 +772,8 @@ static inline void output_frame(struct obs_core_video_mix *video, const struct o
 		.rendered_callbacks = idle_state ? idle_state->rendered_callbacks : 0,
 		.pending_frames = video->gpu_encode_pending_posts > 0 ? (size_t)video->gpu_encode_pending_posts : 0,
 		.encoder_only_mix = video->encoder_only_mix,
+		.canvas_mix = canvas_mix,
+		.texture_requested = texture_requested,
 	};
 	if (obs_video_can_skip_idle_render(&idle_input)) {
 		os_atomic_store_bool(&video->texture_rendered, false);
@@ -876,7 +834,7 @@ static inline void output_frames(bool *saw_display)
 
 	/* Snapshot display and callback state before taking mixes_mutex so
 	 * displays_mutex is never nested inside mixes_mutex. */
-	const struct obs_video_idle_frame_state idle_state = query_idle_frame_state(saw_display);
+	const struct obs_video_idle_frame_state idle_state = obs_video_query_idle_frame_state(saw_display);
 
 	pthread_mutex_lock(&obs->video.mixes_mutex);
 	for (size_t i = 0, num = obs->video.mixes.num; i < num; i++) {
@@ -965,6 +923,13 @@ bool obs_graphics_thread_loop(struct obs_graphics_context *context)
 	context->fps_total_frames = stats.sums.fps_total_frames;
 
 	return !stop_requested();
+}
+
+void obs_run_remaining_graphics_tasks(void)
+{
+	is_graphics_thread = true;
+	execute_graphics_tasks();
+	is_graphics_thread = false;
 }
 
 void *obs_graphics_thread(void *param)

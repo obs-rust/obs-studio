@@ -15,7 +15,16 @@ _Static_assert(PULSEAUDIO_MONITOR_DO_NOT_SELF_MONITOR == OBS_SOURCE_DO_NOT_SELF_
 #define SERVER_LOST_MAX_DELAY_MS 8000
 #define SERVER_LOST_SLEEP_MS 50
 
+/* The server ended one monitoring stream, or never let it start, while the
+ * connection stayed up (obs-rust/obs-studio#4753). Connecting a stream only
+ * sends the request, so this shows up later, when audio is written. The
+ * failure queues one pass, which opens the failed streams again; a server that
+ * refuses them is asked at most once per interval. */
+#define STREAM_LOST_RETRY_NS 1000000000ULL
+
 static void sink_events_start(void);
+static void on_stream_lost(void);
+static bool audio_monitor_replace(struct audio_monitor *monitor);
 
 static uint64_t bytes_per_sec(const struct audio_monitor *data)
 {
@@ -71,7 +80,15 @@ static void do_stream_write(void *param)
 		pulse_out_set_buffer_attr(data);
 	}
 
-	if (pulse_out_stream_is_corked(data)) {
+	int32_t corked = pulse_out_stream_is_corked(data);
+	if (corked < 0 && pulse_out_stream_failed(data)) {
+		/* Nothing plays this audio any more. */
+		pulse_out_deque_pop(data, NULL, pulse_out_queued_size(data));
+		on_stream_lost();
+		goto finish;
+	}
+
+	if (corked) {
 		if (pulse_out_uncork(pulse_out_queued_size(data), pulse_out_attr_tlength(data))) {
 			pulse_out_stream_cork(data, 0);
 		} else {
@@ -186,9 +203,11 @@ skip:
 static void pulseaudio_stop_playback(struct audio_monitor *monitor)
 {
 	if (pulse_out_stream(monitor)) {
-		/* Stop the stream */
+		/* Stop the stream. One the server is still creating cannot be
+		 * stopped yet: it would stay on the server with no owner. */
 		pulse_out_context_lock();
-		pulse_out_stream_disconnect(monitor);
+		if (!pulse_out_stream_disconnect(monitor))
+			pulse_out_stream_disconnect_when_ready(monitor);
 		pulse_out_context_unlock();
 
 		/* Remove the callbacks, to ensure we no longer try to do anything
@@ -385,30 +404,74 @@ static void on_context_failed(void)
 	pulse_out_sink_unlock();
 }
 
-static void sink_events_start(void)
+/* Runs on the sink event queue. */
+static void handle_stream_lost(void *param)
+{
+	UNUSED_PARAMETER(param);
+
+	/* A lost server takes every stream with it: handle_server_lost()'s. */
+	if (!pulse_out_context_good())
+		return;
+
+	pulse_out_monitors_lock();
+	for (size_t i = 0; i < pulse_out_monitor_count(); i++) {
+		struct audio_monitor *monitor = pulse_out_monitor_at(i);
+		if (pulse_out_ignore(monitor) || !pulse_out_stream(monitor))
+			continue;
+
+		pulse_out_context_lock();
+		bool failed = pulse_out_stream_failed(monitor);
+		pulse_out_context_unlock();
+		if (!failed)
+			continue;
+
+		/* Without a replacement the monitor stays as it is, and its
+		 * next audio asks for another pass. */
+		pulse_out_log_stream_lost(pulse_out_device(monitor));
+		audio_monitor_replace(monitor);
+	}
+	pulse_out_monitors_unlock();
+}
+
+/* Called with the context locked. */
+static void on_stream_lost(void)
+{
+	pulse_out_sink_lock();
+	uint64_t now = pulse_out_now_ns();
+	if (pulse_out_has_queue() && now >= pulse_out_stream_lost_retry()) {
+		pulse_out_set_stream_lost_retry(now + STREAM_LOST_RETRY_NS);
+		pulse_out_queue_task(PULSE_OUT_TASK_STREAM_LOST, NULL, handle_stream_lost);
+	}
+	pulse_out_sink_unlock();
+}
+
+static void sink_events_create_queue(void)
 {
 	pulse_out_sink_lock();
 	if (!pulse_out_has_queue())
 		pulse_out_create_queue();
 	pulse_out_sink_unlock();
+}
+
+static void sink_events_start(void)
+{
+	sink_events_create_queue();
 
 	pulse_out_set_failed_callback(on_context_failed);
 	pulse_out_subscribe_sinks(on_sink_event);
 }
 
-static void sink_events_stop(void)
+/* The caller destroys the queue, without the monitors lock: its tasks take it. */
+static os_task_queue_t *sink_events_take_queue(void)
 {
 	pulse_out_sink_lock();
 	os_task_queue_t *queue = pulse_out_take_queue();
-	pulse_out_sink_unlock();
-
-	pulse_out_destroy_queue(queue);
-
 	/* A pass that never ran must not keep the next queue from getting one. */
-	pulse_out_sink_lock();
 	pulse_out_set_server_lost_queued(false);
 	pulse_out_set_server_lost_delay(SERVER_LOST_FIRST_DELAY_MS);
+	pulse_out_set_stream_lost_retry(0);
 	pulse_out_sink_unlock();
+	return queue;
 }
 
 static void audio_monitor_init_final(struct audio_monitor *monitor)
@@ -437,10 +500,40 @@ static inline void audio_monitor_free(struct audio_monitor *monitor)
 	pulse_out_free_device(monitor);
 }
 
+/* No sink event reaches a monitor that is not listed yet, and the server opens
+ * a stream for a missing sink on the default one without a word. So a monitor
+ * that is listed now looks once whether the sink still has the index it was
+ * opened for, and a fallback whether the chosen sink is back
+ * (obs-rust/obs-studio#7931).
+ *
+ * Without the monitors' lock, since the server may not answer: until the lock
+ * is taken again and the opening is found on the list, the monitor may be
+ * reset or gone. */
+static void reopen_if_sink_changed(struct audio_monitor *monitor, long opening, char *device, uint32_t opened_for)
+{
+	uint32_t index;
+	bool changed = pulse_out_find_sink(device, &index) && index != opened_for;
+	pulse_out_free_string(device);
+	if (!changed)
+		return;
+
+	pulse_out_monitors_lock();
+	for (size_t i = 0; i < pulse_out_monitor_count(); i++) {
+		if (pulse_out_monitor_at(i) == monitor && pulse_out_opening(monitor) == opening) {
+			audio_monitor_reset(monitor);
+			break;
+		}
+	}
+	pulse_out_monitors_unlock();
+}
+
 struct audio_monitor *audio_monitor_create(obs_source_t *source)
 {
 	struct audio_monitor *monitor = pulse_out_zero_monitor();
 	struct audio_monitor *out;
+	char *device = NULL;
+	uint32_t opened_for = PA_INVALID_INDEX;
+	long opening;
 
 	if (!audio_monitor_init(monitor, source))
 		goto fail;
@@ -450,9 +543,24 @@ struct audio_monitor *audio_monitor_create(obs_source_t *source)
 
 	pulse_out_monitors_lock();
 	pulse_out_register_monitor(out);
+	/* The last monitor may have left with the queue since the stream was
+	 * opened (obs-rust/obs-studio#7905). */
+	if (!pulse_out_ignore(out)) {
+		sink_events_create_queue();
+		/* Before the lock is released: a reset adds the callback too. */
+		audio_monitor_init_final(out);
+		if (pulse_out_fallback(out)) {
+			device = pulse_out_strdup(pulse_out_monitoring_device_id());
+		} else {
+			device = pulse_out_strdup(pulse_out_device(out));
+			opened_for = pulse_out_sink_idx(out);
+		}
+	}
+	opening = pulse_out_opening(out);
 	pulse_out_monitors_unlock();
 
-	audio_monitor_init_final(out);
+	if (device)
+		reopen_if_sink_changed(out, opening, device, opened_for);
 	return out;
 
 fail:
@@ -461,11 +569,13 @@ fail:
 	return NULL;
 }
 
-void audio_monitor_reset(struct audio_monitor *monitor)
+/* Opens the monitor again in place. When that fails, it stays as it was. */
+static bool audio_monitor_replace(struct audio_monitor *monitor)
 {
 	struct audio_monitor *new_monitor = pulse_out_zero_monitor();
+	bool opened = audio_monitor_init(new_monitor, pulse_out_source(monitor));
 
-	if (audio_monitor_init(new_monitor, pulse_out_source(monitor))) {
+	if (opened) {
 		audio_monitor_free(monitor);
 		pulse_out_install_monitor(monitor, new_monitor);
 		pulse_out_free_monitor(new_monitor);
@@ -473,6 +583,13 @@ void audio_monitor_reset(struct audio_monitor *monitor)
 	} else {
 		audio_monitor_free(new_monitor);
 		pulse_out_free_monitor(new_monitor);
+	}
+	return opened;
+}
+
+void audio_monitor_reset(struct audio_monitor *monitor)
+{
+	if (!audio_monitor_replace(monitor)) {
 		if (pulse_out_stream(monitor)) {
 			uint32_t state = 0;
 			pulse_out_context_lock();
@@ -494,15 +611,21 @@ void audio_monitor_reset(struct audio_monitor *monitor)
 void audio_monitor_destroy(struct audio_monitor *monitor)
 {
 	if (monitor) {
-		audio_monitor_free(monitor);
-
+		/* Off the list first: the sink event queue and
+		 * obs_reset_audio_monitoring() reset every monitor on it, and
+		 * would open this one again while it is being freed (#7711). */
 		pulse_out_monitors_lock();
 		pulse_out_unregister_monitor(monitor);
 		bool last = pulse_out_last_monitor(pulse_out_monitor_count());
+		/* Under the same lock as the count: a monitor registered after
+		 * this must not lose its queue. */
+		os_task_queue_t *queue = last ? sink_events_take_queue() : NULL;
 		pulse_out_monitors_unlock();
 
+		audio_monitor_free(monitor);
+
 		if (last)
-			sink_events_stop();
+			pulse_out_destroy_queue(queue);
 
 		pulse_out_free_monitor(monitor);
 	}
@@ -513,6 +636,7 @@ void audio_monitor_destroy(struct audio_monitor *monitor)
 #undef SERVER_LOST_FIRST_DELAY_MS
 #undef SERVER_LOST_MAX_DELAY_MS
 #undef SERVER_LOST_SLEEP_MS
+#undef STREAM_LOST_RETRY_NS
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef PULSE_DATA

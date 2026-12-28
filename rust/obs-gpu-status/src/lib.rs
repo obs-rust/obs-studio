@@ -346,9 +346,61 @@ fn parse_card_index(name: &str) -> Option<usize> {
     digits.parse().ok()
 }
 
-/// Detect DRM cards under `<root>/sys/class/drm/card*`, sorted deterministically
-/// by numeric `card<N>` index and honoring `power/runtime_status` (#6897).
-pub fn detect_drm_cards(root: &Path) -> Vec<DrmCardInfo> {
+/// Static DRM card descriptor cached across 1 Hz telemetry ticks (#7445) so
+/// steady-state ticks read only dynamic sysfs files (`power/runtime_status` and
+/// VRAM usage) directly by cached path without re-walking `/sys/class/drm`.
+#[derive(Debug, Clone)]
+pub struct CachedDrmCard {
+    card_index: usize,
+    dev_dir: std::path::PathBuf,
+    pci: Option<String>,
+    vendor: Vendor,
+    device_id: Option<String>,
+    render_node: bool,
+    role: backend::GpuRole,
+}
+
+impl CachedDrmCard {
+    /// Read only dynamic sysfs fields for this cached card. Returns `None` if
+    /// the sysfs device directory disappeared (e.g., eGPU hot-unplug).
+    pub fn refresh(&mut self) -> Option<DrmCardInfo> {
+        if !self.dev_dir.exists() {
+            return None;
+        }
+        let suspended = is_runtime_suspended(&self.dev_dir);
+        let (vram_total_bytes, vram_used_bytes) = if suspended {
+            (None, None)
+        } else {
+            (
+                read_sysfs_u64(&self.dev_dir.join("mem_info_vram_total")),
+                read_sysfs_u64(&self.dev_dir.join("mem_info_vram_used")),
+            )
+        };
+        if !suspended && self.role == backend::GpuRole::Unknown {
+            self.role = classify_linux_gpu_role(
+                self.vendor,
+                self.pci.as_deref(),
+                vram_total_bytes,
+                &self.dev_dir,
+            );
+        }
+        Some(DrmCardInfo {
+            card_index: self.card_index,
+            pci: self.pci.clone(),
+            vendor: self.vendor,
+            device_id: self.device_id.clone(),
+            render_node: self.render_node,
+            role: self.role,
+            vram_total_bytes,
+            vram_used_bytes,
+            is_runtime_suspended: suspended,
+        })
+    }
+}
+
+/// Discover static DRM card topology under `<root>/sys/class/drm/card*` for
+/// reuse across 1 Hz telemetry ticks (#7445).
+pub fn detect_drm_cards_cached(root: &Path) -> Vec<CachedDrmCard> {
     let drm = root.join("sys/class/drm");
     let Ok(entries) = std::fs::read_dir(&drm) else {
         return Vec::new();
@@ -380,28 +432,31 @@ pub fn detect_drm_cards(root: &Path) -> Vec<DrmCardInfo> {
             let pci = pci_address_of(&dir);
             let dev_dir = dir.join("device");
             let suspended = is_runtime_suspended(&dev_dir);
-            // Never read VRAM or activity sysfs files when runtime-suspended (D3cold).
-            let (vram_total_bytes, vram_used_bytes) = if suspended {
-                (None, None)
+            let vram_total_bytes = if suspended {
+                None
             } else {
-                (
-                    read_sysfs_u64(&dev_dir.join("mem_info_vram_total")),
-                    read_sysfs_u64(&dev_dir.join("mem_info_vram_used")),
-                )
+                read_sysfs_u64(&dev_dir.join("mem_info_vram_total"))
             };
             let role = classify_linux_gpu_role(vendor, pci.as_deref(), vram_total_bytes, &dev_dir);
-            Some(DrmCardInfo {
+            Some(CachedDrmCard {
                 card_index,
+                dev_dir,
                 pci,
                 vendor,
                 device_id,
                 render_node,
                 role,
-                vram_total_bytes,
-                vram_used_bytes,
-                is_runtime_suspended: suspended,
             })
         })
+        .collect()
+}
+
+/// Detect DRM cards under `<root>/sys/class/drm/card*`, sorted deterministically
+/// by numeric `card<N>` index and honoring `power/runtime_status` (#6897).
+pub fn detect_drm_cards(root: &Path) -> Vec<DrmCardInfo> {
+    detect_drm_cards_cached(root)
+        .into_iter()
+        .filter_map(|mut card| card.refresh())
         .collect()
 }
 

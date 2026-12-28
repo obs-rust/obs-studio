@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_vaapi_offload_telemetry": {
+      "sources": [
+        "test/cmocka/test_vaapi_offload_telemetry.c"
+      ],
+      "watch_inputs": [
+        "libobs/obs-gpu-offload-encoder.h",
+        "libobs/obs-gpu-offload-session.h"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "Uthash::Uthash",
+        "SIMDe::SIMDe",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_vaapi_offload_telemetry": {
+      "target": "test_vaapi_offload_telemetry",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 30
+    }
+  }
+}

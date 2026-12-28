@@ -23,7 +23,7 @@ MenuCheckBox::MenuCheckBox(const QString &text, QWidget *parent) : QCheckBox(tex
 	setContentsMargins(0, 0, 0, 0);
 
 	if (auto menu = qobject_cast<QMenu *>(parent)) {
-		connect(menu, &QMenu::hovered, this, [this, menu](QAction *action) {
+		connect(menu, &QMenu::hovered, this, [this](QAction *action) {
 			if (action != menuAction) {
 				setHovered(false);
 				update();

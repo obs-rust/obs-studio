@@ -74,6 +74,10 @@ pub trait PassModel {
     /// `graphics->cur_effect` of the effect's graphics subsystem: this
     /// effect or none.
     fn set_current_effect(&mut self, current: bool);
+    /// Whether technique end leaves the bound shaders alone (D3D11).
+    fn retains_shaders_on_technique_end(&self) -> bool {
+        false
+    }
 
     // Lookups.
     /// `gs_effect_get_technique`.
@@ -165,8 +169,10 @@ pub fn technique_end<M: PassModel>(m: &mut M, tech: Option<M::Technique>) {
     if tech.is_none() {
         return;
     }
-    m.load_shaders(None, Stage::Vertex);
-    m.load_shaders(None, Stage::Pixel);
+    if !m.retains_shaders_on_technique_end() {
+        m.load_shaders(None, Stage::Vertex);
+        m.load_shaders(None, Stage::Pixel);
+    }
     m.set_cur_technique(None);
     m.set_current_effect(false);
     for i in 0..m.num_params() {

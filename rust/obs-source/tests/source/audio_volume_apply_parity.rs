@@ -20,6 +20,8 @@
 //! which takes a rate above 1e9 Hz; a random case that would reach one runs
 //! at 1e9 Hz there instead (`audio_place_parity` has the same exclusion).
 use core::ffi::{c_int, c_void};
+use core::ptr::NonNull;
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
 use obs_source::audio_volume_apply::{self, Action, ActionKind, FRAMES, Host};
 use obs_source::ffi::{source_audio_volume_apply as rust, source_muted_volume, source_volume_mul};
 use proptest::prelude::*;
@@ -118,7 +120,6 @@ unsafe extern "C" {
     fn obs_source_audio_volume_apply_action_vol(source: *const c_void, index: usize) -> f32;
     fn obs_source_audio_volume_apply_action_set(source: *const c_void, index: usize) -> bool;
     fn obs_source_audio_volume_apply_erase_action(source: *mut c_void, index: usize);
-    fn obs_source_audio_volume_apply_audio_ts(source: *const c_void) -> u64;
     fn obs_source_audio_volume_apply_audio_mixers(source: *const c_void) -> u32;
     fn obs_source_audio_volume_apply_set_volume(source: *mut c_void, volume: f32);
     fn obs_source_audio_volume_apply_set_muted(source: *mut c_void, muted: bool);
@@ -216,7 +217,7 @@ impl Host for MutantHost {
         unsafe { obs_source_audio_volume_apply_erase_action(s.0, index) }
     }
     fn audio_ts(&self, s: Src) -> u64 {
-        unsafe { obs_source_audio_volume_apply_audio_ts(s.0) }
+        unsafe { AudioBuffers::held(NonNull::new_unchecked(s.0)) }.audio_ts()
     }
     fn audio_mixers(&self, s: Src) -> u32 {
         if self.0 == Mutant::AllMixers {

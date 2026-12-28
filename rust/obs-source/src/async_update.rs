@@ -4,15 +4,22 @@
 //! `obs-source.c.h` without `EXPORT`), and its two steps.
 //!
 //! - [`update_async_video`]: only when `async_rendered` is false; it is set,
-//!   then `obs_source_get_frame()`. With a frame: [`check_to_swap_bgrx_bgra`];
+//!   then, under `async_mutex`, `obs_source_get_frame()` and, with a frame,
+//!   its `async_update_texture`, read and cleared: `async_tick()` sets both
+//!   under the same lock, so a frame it brings during the draw keeps its own
+//!   flag (#7690). With a frame: [`check_to_swap_bgrx_bgra`];
 //!   `async_decoupled`, and `async_unbuffered` only where
 //!   [`crate::async_upload::reanchor_reads_unbuffered`] reads it (it is set
 //!   without a lock); on [`crate::async_upload::reanchor`], under
 //!   `audio_buf_mutex`, the frame time, the frame's timestamp,
 //!   `timing_adjust` (their wrapping difference) and `timing_set`. When
-//!   `async_update_texture` is set, `update_async_textures()`, then
-//!   `async_update_texture` cleared and `async_textures_stale` cleared
-//!   atomically. Then the frame's timestamp again into
+//!   `async_update_texture` was set, `set_async_texture_size()` for the
+//!   frame and, when it returns true, `update_async_textures()`, then
+//!   `async_textures_stale` cleared
+//!   atomically. `obs_source_show_preloaded_video()` can remake the
+//!   textures for another frame between `async_tick()` and the render, so
+//!   the textures are fitted to the frame before the upload reads it
+//!   (obs-rust/obs-studio#7435); the C original does the same. Then the frame's timestamp again into
 //!   `async_last_rendered_ts`, and `obs_source_release_frame()`.
 //! - [`check_to_swap_bgrx_bgra`]: the first texture's color format and the
 //!   frame's format into [`crate::async_upload::bgr_swap`]; on a swap,
@@ -26,7 +33,9 @@
 //! textures, the frame and every call stay C, reached through the [`Host`]
 //! trait one access at a time.
 //!
-//! No intentional differences from C.
+//! Intentional difference from the original C, made in both builds
+//! (`obs-source-async-update.c.h` has it too): `async_update_texture` is
+//! taken with the frame, not cleared after the upload (#7690).
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -48,7 +57,19 @@ pub trait Host {
     type Source: Copy;
     /// A non-null `struct obs_source_frame *`.
     type Frame: Copy;
+    /// `async_mutex`, held; dropping it unlocks.
+    type Guard<'a>
+    where
+        Self: 'a;
+    /// `audio_buf_mutex`, held: the fields it guards are read and written
+    /// through it, and dropping it is
+    /// `pthread_mutex_unlock(&source->audio_buf_mutex)`.
+    type Buffers<'a>
+    where
+        Self: 'a;
 
+    /// `pthread_mutex_lock(&source->async_mutex)`.
+    fn lock_async(&self, source: Self::Source) -> Self::Guard<'_>;
     /// `source->async_rendered`.
     fn async_rendered(&self, source: Self::Source) -> bool;
     /// `source->async_rendered = rendered`.
@@ -77,19 +98,21 @@ pub trait Host {
     /// `source->async_unbuffered`.
     fn async_unbuffered(&self, source: Self::Source) -> bool;
     /// `pthread_mutex_lock(&source->audio_buf_mutex)`.
-    fn lock_audio(&self, source: Self::Source);
-    /// `pthread_mutex_unlock(&source->audio_buf_mutex)`.
-    fn unlock_audio(&self, source: Self::Source);
+    fn lock_audio(&self, source: Self::Source) -> Self::Buffers<'_>;
     /// `obs_video_stats_frame_time(&obs->video.stats)`.
     fn frame_time(&self) -> u64;
     /// `source->timing_adjust = adjust`.
-    fn set_timing_adjust(&self, source: Self::Source, adjust: u64);
+    fn set_timing_adjust(&self, buffers: &Self::Buffers<'_>, adjust: u64);
     /// `source->timing_set = set`.
-    fn set_timing_set(&self, source: Self::Source, set: bool);
+    fn set_timing_set(&self, buffers: &Self::Buffers<'_>, set: bool);
     /// `source->async_update_texture`.
     fn async_update_texture(&self, source: Self::Source) -> bool;
     /// `source->async_update_texture = update`.
     fn set_async_update_texture(&self, source: Self::Source, update: bool);
+    /// `set_async_texture_size(source, frame)`: the textures fitted to the
+    /// frame (nothing happens when they already fit); whether the first
+    /// texture exists.
+    fn fit_textures(&self, source: Self::Source, frame: Self::Frame) -> bool;
     /// `update_async_textures(source, frame, source->async_textures,
     /// source->async_texrender)` (the result is not looked at).
     fn update_async_textures(&self, source: Self::Source, frame: Self::Frame);
@@ -106,7 +129,17 @@ pub fn update_async_video<H: Host>(host: &H, source: H::Source) {
     }
     host.set_async_rendered(source, true);
 
-    let Some(frame) = host.get_frame(source) else {
+    let taken = {
+        let _async_mutex = host.lock_async(source);
+        host.get_frame(source).map(|frame| {
+            let update_texture = host.async_update_texture(source);
+            if update_texture {
+                host.set_async_update_texture(source, false);
+            }
+            (frame, update_texture)
+        })
+    };
+    let Some((frame, update_texture)) = taken else {
         return;
     };
     check_to_swap_bgrx_bgra(host, source, frame);
@@ -117,16 +150,16 @@ pub fn update_async_video<H: Host>(host: &H, source: H::Source) {
     let unbuffered =
         async_upload::reanchor_reads_unbuffered(decoupled) && host.async_unbuffered(source);
     if async_upload::reanchor(decoupled, unbuffered) {
-        host.lock_audio(source);
+        let buffers = host.lock_audio(source);
         let adjust = host.frame_time().wrapping_sub(host.timestamp(frame));
-        host.set_timing_adjust(source, adjust);
-        host.set_timing_set(source, true);
-        host.unlock_audio(source);
+        host.set_timing_adjust(&buffers, adjust);
+        host.set_timing_set(&buffers, true);
     }
 
-    if host.async_update_texture(source) {
-        host.update_async_textures(source, frame);
-        host.set_async_update_texture(source, false);
+    if update_texture {
+        if host.fit_textures(source, frame) {
+            host.update_async_textures(source, frame);
+        }
         host.set_async_textures_stale(source, false);
     }
 

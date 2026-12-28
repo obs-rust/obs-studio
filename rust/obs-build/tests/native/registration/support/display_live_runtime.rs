@@ -205,6 +205,7 @@ add_library(obsglad STATIC "{source}/deps/glad/src/glad.c")
 set_property(TARGET obsglad PROPERTY POSITION_INDEPENDENT_CODE ON)
 target_include_directories(obsglad SYSTEM PUBLIC "{source}/deps/glad/include")
 add_library(OBS::glad ALIAS obsglad)
+include("{source}/rust/obs-build/tests/native/pipewire-helpers.cmake")
 foreach(pair IN ITEMS "X11::X11=x11" "X11::XCB=x11-xcb" "XCB::XCB=xcb" "XCB::XFIXES=xcb-xfixes" "XCB::RANDR=xcb-randr" "XCB::SHM=xcb-shm" "XCB::XINERAMA=xcb-xinerama" "XCB::COMPOSITE=xcb-composite" "PipeWire::PipeWire=libpipewire-0.3" "gio::gio=gio-2.0" "PkgConfig::_portal_test_glib=gobject-2.0")
   string(REPLACE "=" ";" fields "${{pair}}")
   list(GET fields 0 name)
@@ -311,10 +312,6 @@ fn replay_cmake(directory: &Path, core: &Path) {
                     .unwrap()
                     .to_owned();
                 assert_cases(&result, &fixture);
-                assert!(
-                    String::from_utf8_lossy(&result.stdout)
-                        .contains("100% tests passed, 0 tests failed out of 1")
-                );
                 eprintln!("CMake {name}: {}", String::from_utf8_lossy(&result.stdout));
             }
         }
@@ -420,21 +417,7 @@ fn assert_cases(output: &std::process::Output, name: &str) {
         );
         return;
     }
-    let expected = match name {
-        "test_media_cover_art_monitor" => vec![2],
-        "test_media_sync_offset_restart" => vec![6],
-        "test_screencast_portal_teardown" | "test_xshm_capture_live" => vec![1],
-        "test_stinger_media_duration" => vec![5],
-        _ => panic!("unexpected fixture {name}"),
-    };
-    let actual: Vec<usize> = text
-        .lines()
-        .filter_map(|line| {
-            line.split_once("[  PASSED  ] ")
-                .map(|(_, summary)| summary.split_whitespace().next().unwrap().parse().unwrap())
-        })
-        .collect();
-    assert_eq!(actual, expected, "{text}");
+    crate::native_build::replay_output::assert_all_passed(name, &text);
 }
 
 fn assert_core_binding(executable: &Path, core: &Path) {
@@ -455,7 +438,7 @@ fn add_media(
 ) {
     let mut library = SharedLibrary {
         name: "headless-media-playback".into(),
-        sources: ["cache", "core"]
+        sources: ["cache", "core", "decode"]
             .iter()
             .map(|group| {
                 root.join(format!(
@@ -476,6 +459,7 @@ fn add_media(
     for (group, header) in [
         ("cache", "media-playback-cache.pch.h"),
         ("core", "media-playback.pch.h"),
+        ("decode", "media-playback.pch.h"),
     ] {
         library
             .precompiled_headers
@@ -534,6 +518,7 @@ fn add_capture(
             ..Default::default()
         },
     );
+    interfaces.extend([crate::native_build::pipewire_helpers(build, root)]);
     for (name, package) in [
         ("X11::X11", "x11"),
         ("X11::XCB", "x11-xcb"),

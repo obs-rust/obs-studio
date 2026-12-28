@@ -15,5 +15,6 @@ workspace = true
 test = false
 
 [dependencies]
+obs-core = { path = "../obs-core" }
 obs-graphics = { path = "../obs-graphics" }
 obs-source = { path = "../obs-source" }

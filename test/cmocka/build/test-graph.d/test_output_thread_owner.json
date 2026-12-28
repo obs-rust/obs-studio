@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_output_thread_owner": {
+      "sources": [
+        "test/cmocka/test_output_thread_owner.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "OBS::native-test-cmocka"
+      ],
+      "link_options": [
+        "-Wl,--export-dynamic-symbol=pthread_join",
+        "-Wl,--export-dynamic-symbol=pthread_detach"
+      ],
+      "requires": "OS_LINUX"
+    }
+  },
+  "tests": {
+    "test_output_thread_owner": {
+      "target": "test_output_thread_owner",
+      "command": [
+        "${target}"
+      ],
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ],
+      "timeout_seconds": 120
+    }
+  }
+}

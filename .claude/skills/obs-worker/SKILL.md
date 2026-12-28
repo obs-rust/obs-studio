@@ -23,7 +23,9 @@ you last read them (`git log -1 --format=%cs -- <file>`).
 2. [docs/rust-port/coordination.md](../../../docs/rust-port/coordination.md):
    claims, PRs, merge queue, collisions.
 3. [docs/rust-port/testing-policy.md](../../../docs/rust-port/testing-policy.md):
-   the four tiers and the per-unit workflow.
+   the four tiers and the per-unit workflow. For an ownership port, read
+   [the field classes per struct](../../../docs/rust-port/ownership-field-classes.md)
+   before classifying its fields.
 4. [docs/ci-tooling.md](../../../docs/ci-tooling.md): soldr, bosn, local gate,
    attestation, what to do when CI fails.
 5. [docs/rust-port/troubleshooting.md](../../../docs/rust-port/troubleshooting.md):
@@ -204,7 +206,7 @@ when needed.
    unclaimed issue in Triage or `needs-investigation`, then `/ready` it when
    it meets the [definition of Ready](https://github.com/obs-rust/.github/blob/master/WORKFLOW.md#definition-of-ready).
    For port work, follow the port order in testing-policy.md and the
-   trackers on #4.
+   phases of #7676.
    A claim, assignment or authored issue under the account you act as
    (`gh api user --jq .login`) is already yours, fresh or stale: resume it
    without asking anyone, and comment that you are continuing it.
@@ -257,13 +259,22 @@ when needed.
 - Ports need every applicable tier: Tier 1 Rust unit, Tier 2 unchanged C
   tests against `libobs` and `libobs-c-reference`, Tier 3 differential, Tier 4 for
   protocol code.
-- Never edit an existing C test or public C header to make a port pass.
+- Never edit an existing C test or public C header to make a port pass. A C
+  test case that uses private fields or unexported C functions may be retired
+  once Rust tests cover the same checks: follow
+  [the retirement rules](../../../docs/rust-port/testing-policy.md#retiring-c-tests-of-private-code).
 - Before a test that waits for frames or audio, read
   [docs/knowledge/timing-tests.md](../../../docs/knowledge/timing-tests.md);
   before a test that touches something OBS's destroy path frees, read
-  [docs/knowledge/test-leaks.md](../../../docs/knowledge/test-leaks.md). The
+  [docs/knowledge/test-leaks.md](../../../docs/knowledge/test-leaks.md). For
+  audio/video/encoder/muxer/output changes, follow
+  [Media Pipeline Verification](../../../docs/rust-port/testing-policy.md#media-pipeline-verification)
+  (`uv run --no-project --script ci/media_signal_verify.py` `audio`/`video`/`av-sync`/`container`; no tiny-packet `<512f`, exit-code-only, frame-0/luma-only, unverified-baseline, or one-way-toggle tests). The
   rest of the bundle: [docs/knowledge/index.md](../../../docs/knowledge/index.md).
 - Host-specific code goes only in `src/platform/` or `src/ffi/`.
+- Build everything on Linux with soldr, for every platform. Never add a compile,
+  link or package step to a job on a macOS or Windows machine, also not as a
+  fallback ([Build hosts](../../../docs/ci-tooling.md#build-hosts)).
 - Rust only through `soldr cargo …` from the repo root; Python only through
   `uv run` / `uvx`.
 
@@ -437,8 +448,9 @@ each unit isolated, reviewable and attested:
 3. **Combine and chaperone the stack PR of 5:**
    - Branch fresh from `origin/master` (e.g. `batch/<area>-<topic>`) and apply
      the 5 similar draft PRs in distinct per-issue commits, resolving any
-     shared-file merges (unity group include sorting, `rust/README.md`, module
-     registrations) and running the combined unit/parity/registration tests.
+     shared-file merges (unity group include sorting, module registrations;
+     each port's record is its own file in `rust/README.d/`) and running the
+     combined unit/parity/registration tests.
    - Reference every issue (`Fixes #N` for completed ports, `Refs #N` otherwise)
      and list every superseded draft PR in the stack PR body.
    - Attest and push the stack PR via `./push` (complete signed `prooft`

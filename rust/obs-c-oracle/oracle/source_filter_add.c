@@ -149,13 +149,21 @@ static bool sfa_compatible(obs_source_t *source, obs_source_t *filter)
 	return obs_source_filter_chain_compatible(source->info.output_flags, filter->info.output_flags);
 }
 
+/* The locked getter: these fixtures have no rename_cache_mutex. */
+static const char *sfa_name(struct obs_context_data *context)
+{
+	return context->name;
+}
+
 #define obs sfa_obs
+#define obs_context_data_name sfa_name
 static _Thread_local struct obs_core *sfa_obs;
 #define obs_source_get_ref sfa_get_ref
 #define filter_compatible sfa_compatible
 #include "source-filter-add.inc"
 #undef obs_source_filter_add
 #include "source_filter_add_fields.inc"
+#undef obs_context_data_name
 #undef filter_compatible
 #undef obs_source_get_ref
 #undef obs
@@ -227,6 +235,7 @@ static struct sfa_fixture *sfa_new(uint8_t noise, size_t count, unsigned parente
 	f->event_count = 0;
 	f->overflow = false;
 	f->message[0] = '\0';
+	f->parent.filters_published = (long)f->parent.filters.num;
 	memcpy(&f->parent_before, &f->parent, sizeof(f->parent));
 	memcpy(f->filters_before, f->filters, sizeof(f->filters));
 	return f;
@@ -345,6 +354,8 @@ bool oracle_sfa_run(sfa_add add, sfa_get_log get_log, sfa_set_log set_log, bool 
 
 	/* The list may only change its length and, when it grew, its entries
 	 * (compared above); the array and capacity stay. */
+	/* the render's count follows the list (#7746) */
+	f->parent_before.filters_published = (long)f->parent.filters.num;
 	bool unchanged = sfa_equal_except(&f->parent_before, &f->parent, sizeof(f->parent),
 					  offsetof(struct obs_source, filter_mutex), sizeof(f->parent.filter_mutex),
 					  offsetof(struct obs_source, filters.num), sizeof(f->parent.filters.num));

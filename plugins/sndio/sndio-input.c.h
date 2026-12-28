@@ -183,7 +183,9 @@ static void *sndio_thread(void *attr)
 				}
 				continue;
 			}
-			nframes = (unsigned int)nread / thrdata->par.bps;
+			/* sio_read() returns bytes of interleaved frames: one sample of
+			 * bps bytes for each of the rchan channels. */
+			nframes = (unsigned int)((size_t)nread / (thrdata->par.bps * thrdata->par.rchan));
 			//blog(LOG_INFO, "sio_read returned %u, nframes = %u", nread, nframes);
 
 			memset(&out, 0, sizeof(struct obs_source_audio));

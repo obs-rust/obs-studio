@@ -83,8 +83,10 @@ void gs_technique_end(gs_technique_t *tech)
 	struct gs_effect_param *params = effect->params.array;
 	size_t i;
 
-	gs_load_vertexshader(NULL);
-	gs_load_pixelshader(NULL);
+	if (!gs_effect_retains_shaders(effect)) {
+		gs_load_vertexshader(NULL);
+		gs_load_pixelshader(NULL);
+	}
 
 	tech->effect->cur_technique = NULL;
 	tech->effect->graphics->cur_effect = NULL;

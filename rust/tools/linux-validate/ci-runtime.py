@@ -54,6 +54,44 @@ def command(*args: str, capture_stderr: bool = False) -> str:
                                    stderr=subprocess.STDOUT if capture_stderr else None).strip()
 
 
+DIGEST_IMAGE = re.compile(r'@sha256:[0-9a-f]{64}$')
+IMAGE_PULL_ATTEMPTS = 3
+IMAGE_PULL_BACKOFF_SECONDS = 5
+
+
+def image_present(image: str) -> bool:
+    """Return True if Docker already has the image locally."""
+    try:
+        return bool(re.fullmatch(
+            r'sha256:[0-9a-f]{64}',
+            command('docker', 'image', 'inspect', '--format', '{{.Id}}', image, capture_stderr=True),
+        ))
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
+def ensure_image(image: str, attempts: int = IMAGE_PULL_ATTEMPTS,
+                 backoff_seconds: float = IMAGE_PULL_BACKOFF_SECONDS) -> None:
+    """Ensure `image` is present locally; skip pull on digest cache hit and retry transient pull failures (#7609, #7612)."""
+    if DIGEST_IMAGE.search(image) and image_present(image):
+        print(f'Runtime image cache: hit ({image})', flush=True)
+        return
+    for attempt in range(1, attempts + 1):
+        try:
+            command('docker', 'pull', image, capture_stderr=True)
+            return
+        except subprocess.CalledProcessError as error:
+            detail = (error.output or '').strip()
+            if attempt >= attempts:
+                print(f'docker pull {image} failed after {attempts} attempts (exit {error.returncode}): '
+                      f'{detail}', flush=True)
+                raise
+            delay = backoff_seconds * attempt
+            print(f'docker pull {image} failed (attempt {attempt}/{attempts}, exit {error.returncode}); '
+                  f'retrying in {delay:g}s: {detail}', flush=True)
+            time.sleep(delay)
+
+
 def verify_archive(path: Path, descriptor: dict) -> None:
     with path.open('rb') as stream:
         digest = hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -498,9 +536,9 @@ def execute(args: argparse.Namespace) -> None:
     variant = 'prebaked' if prebaked else ('prepared' if image else 'stock')
     changed = selection.delta(requirements, descriptor['inventory']) if variant == 'prepared' else []
     if prebaked:
-        command('docker', 'pull', prebaked)
+        ensure_image(prebaked)
     if image is None:
-        command('docker', 'pull', BASE)
+        ensure_image(BASE)
     summary_args = []
     if summary := os.environ.get('GITHUB_STEP_SUMMARY'):
         summary_path = Path(summary).resolve()
@@ -549,8 +587,15 @@ def supports_cpu_plan(socket_path: Path) -> bool:
         return False
 
 
+# The broker answers only when the artifact is on the host and the CPUs are
+# free. The last 42 waits that worked (#7717) took 244 to 737 s, 16 of them more
+# than 500 s, so a shorter limit would give up on waits that work.
+SHARED_ARTIFACT_WAIT_SECONDS = 780
+
+
 def execute_shared(args: argparse.Namespace) -> int:
     """Run under a host lease, or return EX_TEMPFAIL before starting tests."""
+    started = time.monotonic()
     token = os.environ.pop('OBS_TIER2_ARTIFACT_TOKEN', '')
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as lease, tempfile.TemporaryDirectory() as temp:
         try:
@@ -561,7 +606,7 @@ def execute_shared(args: argparse.Namespace) -> int:
             lease.settimeout(5)
             lease.connect(address)
             # A cold fill can also be followed by a bounded same-run CPU wait.
-            lease.settimeout(780 if wants_cpu else 600)
+            lease.settimeout(SHARED_ARTIFACT_WAIT_SECONDS if wants_cpu else 600)
             request = dict(run=os.environ.get('GITHUB_RUN_ID', ''), head=os.environ.get('GITHUB_SHA', ''), token=token)
             if wants_cpu:
                 request['cpu'] = True
@@ -581,8 +626,9 @@ def execute_shared(args: argparse.Namespace) -> int:
             args.packages.write_text(packages)
             if reply.get('cpu_plan') is not None and hasattr(args, 'part'):
                 use_cpu_grant(args, reply['cpu_plan'])
-        except (OSError, ValueError):
-            print('Tier 2 shared artifact unavailable. Using normal artifact delivery.', flush=True)
+        except (OSError, ValueError) as error:
+            print(f'Tier 2 shared artifact unavailable after {time.monotonic() - started:.0f} s '
+                  f'({type(error).__name__}: {error}). Using normal artifact delivery.', flush=True)
             return 75
         execute(args)
     return 0

@@ -1,0 +1,5 @@
+# `obs-graphics::image_file`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/graphics/image-file.c.h` | `obs-graphics::image_file` | No intentional differences. The safe core drives libnsgif, the file read, the allocator, `gs_create_texture_file_data3` and the `gs_texture_*` calls through a `Host` trait in the C order; the shim implements it with the real functions, which stay C (cargo tests link the oracle crate's libnsgif build and recording `gs_*` stand-in). `struct gs_image_file_ex` keeps its layout; the private internal block, the file data, frame cache, frame data and nsgif bitmaps are `bmalloc` blocks, so `bnum_allocs` counts them as before. Characterized, not endorsed: a `.gif` that fails to open or read, or is larger than 4096, fails without trying FFmpeg and its nsgif object is not destroyed; init does not fill `mem_usage`, `alpha_mode` or `space`; only frame 0 gets the init alpha mode; a GIF looping forever never counts `cur_loop`; a tick back to the same frame returns false; a 0 delay plays 100 ms. Ticking and updating a null image is not checked, as in the C. |

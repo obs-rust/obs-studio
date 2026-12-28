@@ -44,6 +44,15 @@ UNSUCCESSFUL = {
 }
 # Maintenance outside the gate (ci/test_merge_queue.py), and the gate itself.
 EXEMPT_PREFIXES = ("CI Pre 🧹", "Cache Janitor 🧹", "CI Gate ✅")
+# Queue helpers that validate nothing (#7776): two pick where jobs run (without
+# an answer they run hosted), one stops outdated runs. They run on forge-quick
+# with a 2 minute limit, which a slow runner exceeds after the work is done.
+# Exact names, and never a job of the execution manifest.
+ADVISORY_JOBS = frozenset({
+    "Select Merge Queue Runner",
+    "Cancel Superseded Queue Runs 🧹",
+    "Reserve Event Data Runner",
+})
 # The jobs listing is one API call; three attempts cover a 5xx blip or a
 # momentary rate-limit without holding the gate's 30 s budget.
 ATTEMPTS = 3
@@ -123,6 +132,10 @@ def _job_needs_settle(name: str, passed: set[str], by_name: dict[str, dict]) -> 
     return _is_settling(record)
 
 
+def _exempt(name: str) -> bool:
+    return name in ADVISORY_JOBS or name.startswith(EXEMPT_PREFIXES)
+
+
 def blocking(
     jobs: list[dict], *, require_scope: bool = False, expected: set[str] | None = None
 ) -> list[str]:
@@ -132,7 +145,7 @@ def blocking(
         for j in jobs
         if j.get("status") == "completed"
         and j.get("conclusion") in UNSUCCESSFUL
-        and not j["name"].startswith(EXEMPT_PREFIXES)
+        and not _exempt(j["name"])
     ]
     required = set(expected or ())
     if require_scope:
@@ -189,7 +202,7 @@ def _needs_settle(jobs: list[dict], required: set[str]) -> bool:
     if any(
         j.get("status") == "completed"
         and j.get("conclusion") in UNSUCCESSFUL
-        and not j["name"].startswith(EXEMPT_PREFIXES)
+        and not _exempt(j["name"])
         for j in jobs
     ):
         return False
@@ -443,6 +456,9 @@ def main() -> int:
         print(f"::error::CI Gate could not read this run's jobs: {error}")
         return 1
     bad = blocking(jobs, require_scope=queue or pr, expected=expected)
+    for j in jobs:
+        if j["name"] in ADVISORY_JOBS and j["name"] not in bad and j.get("conclusion") in UNSUCCESSFUL:
+            print(f"::warning::{j['name']} ended {j['conclusion']}; it validates nothing, so the gate ignores it")
     for name in bad:
         record = next((j for j in jobs if j["name"] == name), {})
         if runnerless(record):

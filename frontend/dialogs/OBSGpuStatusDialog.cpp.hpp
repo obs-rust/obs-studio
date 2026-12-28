@@ -60,6 +60,49 @@ QLabel *MakeBadgeLabel(const QString &text, bool accent, QWidget *parent)
 	return badge;
 }
 
+struct ComboItem {
+	QString label;
+	QString data;
+};
+
+/* Shows `items` with `index` selected. Items that are already there stay, and a
+ * list that the user has open is left alone until the next refresh. */
+void SyncCombo(QComboBox *combo, const std::vector<ComboItem> &items, int index)
+{
+	if (combo->view()->isVisible()) {
+		return;
+	}
+	bool same = combo->count() == static_cast<int>(items.size());
+	for (int i = 0; same && i < combo->count(); i++) {
+		const auto &item = items[static_cast<std::size_t>(i)];
+		same = combo->itemText(i) == item.label && combo->itemData(i).toString() == item.data;
+	}
+	if (!same) {
+		combo->clear();
+		for (const auto &item : items) {
+			combo->addItem(item.label, item.data);
+		}
+	}
+	combo->setCurrentIndex(index);
+}
+
+/* The GPU to save for `chosen`. An open list can still offer a GPU that has
+ * gone: then the saved one stays if it is there, else auto (empty). */
+std::string PresentTarget(const GpuStatusViewModel::ReportModel &model, const std::string &chosen)
+{
+	const auto candidates = GpuStatusViewModel::SecondaryGpuCandidates(model);
+	const auto present = [&candidates](const std::string &id) {
+		return std::any_of(candidates.begin(), candidates.end(), [&id](const auto *gpu) {
+			return GpuStatusViewModel::EqualsAsciiCaseInsensitive(gpu->id, id);
+		});
+	};
+	if (chosen.empty() || present(chosen)) {
+		return chosen;
+	}
+	const std::string saved = GpuStatus::LoadOffloadConfig().targetAdapterId;
+	return present(saved) ? saved : std::string();
+}
+
 } // namespace
 
 OBSGpuStatusDialog::OBSGpuStatusDialog(QWidget *parent, QueryFn queryFnIn)
@@ -443,16 +486,7 @@ void OBSGpuStatusDialog::Refresh(const GpuStatus::Info &info)
 {
 	lastInfo = info;
 
-	// Status dot
-	QPixmap dot(14, 14);
-	dot.fill(Qt::transparent);
-	QPainter p(&dot);
-	p.setRenderHint(QPainter::Antialiasing);
-	p.setPen(Qt::NoPen);
-	p.setBrush(InspectorStateColor(info.state));
-	p.drawEllipse(1, 1, 12, 12);
-	p.end();
-	statusDotLabel->setPixmap(dot);
+	SyncStatusDot(info.state);
 
 	summaryLabel->setText(info.summary.isEmpty() ? info.label : info.summary);
 	const QString adapterText = info.adapter.isEmpty() ? QString("-") : info.adapter;
@@ -466,22 +500,22 @@ void OBSGpuStatusDialog::Refresh(const GpuStatus::Info &info)
 
 	systemGpusCard->setVisible(plan.showSystemGpusCard);
 	if (plan.showSystemGpusCard) {
-		RebuildSystemGpus(info.model, strings);
+		SyncSystemGpus(info.model, strings);
 	}
 
 	splitGpuCard->setVisible(plan.showSplitGpuCard);
 	if (plan.showSplitGpuCard) {
-		RebuildSplitGpu(info.model, strings, plan);
+		SyncSplitGpu(info.model, strings, plan);
 	}
 
 	enginesCard->setVisible(plan.showEnginesCard);
 	if (plan.showEnginesCard) {
-		RebuildEngines(info.model, strings);
+		SyncEngines(info.model, strings);
 	}
 
 	consumersCard->setVisible(plan.showTopConsumersCard);
 	if (plan.showTopConsumersCard) {
-		RebuildTopConsumers(info.model, strings, plan);
+		SyncTopConsumers(info.model, strings, plan);
 	}
 
 	causesCard->setVisible(plan.showCausesSection);
@@ -494,10 +528,7 @@ void OBSGpuStatusDialog::Refresh(const GpuStatus::Info &info)
 		causesBodyLabel->setText(html);
 	}
 
-	logCard->setVisible(plan.showLogSection);
-	if (plan.showLogSection) {
-		logTextEdit->setPlainText(info.logLines.join("\n"));
-	}
+	SyncLog(info.logLines, plan.showLogSection);
 
 	if (flameGraph) {
 		flameGraph->SetGpuPassTimersSupported(info.model.capabilities.gpuPassTimers);
@@ -512,89 +543,195 @@ void OBSGpuStatusDialog::Refresh(const GpuStatus::Info &info)
 	}
 }
 
-void OBSGpuStatusDialog::ClearLayout(QVBoxLayout *layout)
+void OBSGpuStatusDialog::SyncStatusDot(GpuStatus::State state)
 {
-	if (!layout) {
+	if (shownState == state) {
 		return;
 	}
-	while (QLayoutItem *item = layout->takeAt(0)) {
-		if (QWidget *w = item->widget()) {
-			w->hide();
-			w->setParent(nullptr);
-			w->deleteLater();
-		}
-		delete item;
+	shownState = state;
+	QPixmap dot(14, 14);
+	dot.fill(Qt::transparent);
+	QPainter p(&dot);
+	p.setRenderHint(QPainter::Antialiasing);
+	p.setPen(Qt::NoPen);
+	p.setBrush(InspectorStateColor(state));
+	p.drawEllipse(1, 1, 12, 12);
+	p.end();
+	statusDotLabel->setPixmap(dot);
+}
+
+void OBSGpuStatusDialog::SyncLog(const QStringList &lines, bool visible)
+{
+	logCard->setVisible(visible);
+	if (!visible) {
+		return;
+	}
+	/* Setting the text drops the user's selection and scroll position. */
+	const QString log = lines.join("\n");
+	if (log != shownLog) {
+		shownLog = log;
+		logTextEdit->setPlainText(log);
 	}
 }
 
-static QWidget *BuildSystemGpuRow(const GpuStatusViewModel::AdapterSnapshot &gpu,
-				  const GpuStatusViewModel::Capabilities &caps, bool splitRoles, bool compactMode,
-				  const GpuStatusViewModel::Strings &strings, QWidget *parent)
+static void RemoveCardRow(QVBoxLayout *layout, QWidget *widget)
 {
-	auto *rowWidget = new QWidget(parent);
-	auto *rowLayout = new QVBoxLayout(rowWidget);
-	rowLayout->setContentsMargins(0, compactMode ? 1 : 3, 0, compactMode ? 1 : 3);
-	rowLayout->setSpacing(compactMode ? 2 : 4);
+	layout->removeWidget(widget);
+	widget->hide();
+	widget->setParent(nullptr);
+	widget->deleteLater();
+}
+
+/* Makes the rows of a card show `plans`. A row with an equal key keeps its
+ * widgets: this runs once a second (#7456). Where the keys differ, a row is
+ * removed or added first, so the rows below it stay. */
+static void SyncCardRows(QVBoxLayout *layout, std::vector<GpuStatusCardRow> &rows,
+			 const std::vector<GpuStatusCardRowPlan> &plans, QWidget *parent)
+{
+	const auto remove = [&](size_t i) {
+		RemoveCardRow(layout, rows[i].widget);
+		rows.erase(rows.begin() + static_cast<std::ptrdiff_t>(i));
+	};
+	for (size_t i = 0; i < plans.size(); i++) {
+		const auto &plan = plans[i];
+		const auto differs = [&]() {
+			return i < rows.size() && rows[i].key != plan.key;
+		};
+		while (differs() && rows.size() >= plans.size()) {
+			remove(i);
+		}
+		if (differs() || i == rows.size()) {
+			GpuStatusCardRow row = plan.build(parent);
+			row.key = plan.key;
+			layout->insertWidget(static_cast<int>(i), row.widget);
+			rows.insert(rows.begin() + static_cast<std::ptrdiff_t>(i), std::move(row));
+		}
+		for (size_t n = 0; n < rows[i].labels.size(); n++) {
+			rows[i].labels[n]->setText(plan.texts.value(static_cast<qsizetype>(n)));
+		}
+		if (rows[i].bar) {
+			rows[i].bar->setValue(plan.barValue);
+		}
+	}
+	while (rows.size() > plans.size()) {
+		remove(rows.size() - 1);
+	}
+}
+
+static void SetBold(QLabel *label, bool bold)
+{
+	QFont font = label->font();
+	font.setBold(bold);
+	label->setFont(font);
+}
+
+static QProgressBar *MakePercentBar(QWidget *parent)
+{
+	auto *bar = new QProgressBar(parent);
+	bar->setRange(0, 100);
+	bar->setTextVisible(false);
+	bar->setFixedHeight(8);
+	return bar;
+}
+
+static QLabel *MakePercentLabel(QWidget *parent)
+{
+	auto *pct = new QLabel(parent);
+	pct->setMinimumWidth(40);
+	pct->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+	return pct;
+}
+
+/* What a GPU row shows besides its texts and its bar. */
+struct SystemGpuRowShape {
+	bool compactMode = false;
+	bool bold = false;
+	bool hasVram = false;
+	QString pill;
+	QStringList badges;
+};
+
+static GpuStatusCardRow BuildSystemGpuRow(const SystemGpuRowShape &shape, QWidget *parent)
+{
+	GpuStatusCardRow row;
+	row.widget = new QWidget(parent);
+	auto *rowLayout = new QVBoxLayout(row.widget);
+	rowLayout->setContentsMargins(0, shape.compactMode ? 1 : 3, 0, shape.compactMode ? 1 : 3);
+	rowLayout->setSpacing(shape.compactMode ? 2 : 4);
 
 	auto *topLine = new QHBoxLayout();
 	topLine->setSpacing(6);
-
-	auto *nameLabel = new QLabel(QString::fromStdString(gpu.name), rowWidget);
-	QFont nf = nameLabel->font();
-	nf.setBold(gpu.roles.Any());
-	nameLabel->setFont(nf);
+	auto *nameLabel = new QLabel(row.widget);
+	SetBold(nameLabel, shape.bold);
 	topLine->addWidget(nameLabel);
-
-	if (const std::string pill = GpuStatusViewModel::RolePill(gpu.role, strings); !pill.empty()) {
-		topLine->addWidget(MakeBadgeLabel(QString::fromStdString(pill), false, rowWidget));
+	if (!shape.pill.isEmpty()) {
+		topLine->addWidget(MakeBadgeLabel(shape.pill, false, row.widget));
 	}
-	for (const auto &badge : GpuStatusViewModel::FormatRoleBadges(gpu.roles, splitRoles, true, strings)) {
-		topLine->addWidget(MakeBadgeLabel(QString::fromStdString(badge), true, rowWidget));
+	for (const QString &badge : shape.badges) {
+		topLine->addWidget(MakeBadgeLabel(badge, true, row.widget));
 	}
 	topLine->addStretch(1);
-
-	const std::optional<int> util = gpu.utilization;
-	const int clampedUtil = util.has_value() ? std::clamp(*util, 0, 100) : 0;
-	const QString pctText = util.has_value() ? QString::number(clampedUtil) + "%" : QString("n/a");
-	auto *pctLabel = new QLabel(pctText, rowWidget);
-	QFont pf = pctLabel->font();
-	pf.setBold(true);
-	pctLabel->setFont(pf);
+	auto *pctLabel = new QLabel(row.widget);
+	SetBold(pctLabel, true);
 	topLine->addWidget(pctLabel);
 	rowLayout->addLayout(topLine);
+	row.labels = {nameLabel, pctLabel};
 
-	if (compactMode) {
-		return rowWidget;
+	if (!shape.compactMode) {
+		row.bar = MakePercentBar(row.widget);
+		rowLayout->addWidget(row.bar);
+	}
+	if (shape.hasVram) {
+		row.labels.push_back(new QLabel(row.widget));
+		rowLayout->addWidget(row.labels.back());
+	}
+	return row;
+}
+
+static GpuStatusCardRowPlan PlanSystemGpuRow(const GpuStatusViewModel::AdapterSnapshot &gpu,
+					     const GpuStatusViewModel::Capabilities &caps, bool splitRoles,
+					     bool compactMode, const GpuStatusViewModel::Strings &strings)
+{
+	SystemGpuRowShape shape;
+	shape.compactMode = compactMode;
+	shape.bold = gpu.roles.Any();
+	shape.pill = QString::fromStdString(GpuStatusViewModel::RolePill(gpu.role, strings));
+	for (const auto &badge : GpuStatusViewModel::FormatRoleBadges(gpu.roles, splitRoles, true, strings)) {
+		shape.badges << QString::fromStdString(badge);
 	}
 
-	auto *bar = new QProgressBar(rowWidget);
-	bar->setRange(0, 100);
-	bar->setValue(clampedUtil);
-	bar->setTextVisible(false);
-	bar->setFixedHeight(8);
-	rowLayout->addWidget(bar);
-
-	if (const auto &vram = gpu.vram; vram.has_value()) {
-		if (const auto vramLine = GpuStatusViewModel::FormatVramSummaryLine(*vram, caps, strings, false);
-		    vramLine.has_value()) {
-			rowLayout->addWidget(new QLabel(QString::fromStdString(*vramLine), rowWidget));
+	GpuStatusCardRowPlan plan;
+	plan.barValue = std::clamp(gpu.utilization.value_or(0), 0, 100);
+	plan.texts << QString::fromStdString(gpu.name)
+		   << (gpu.utilization.has_value() ? QString::number(plan.barValue) + "%" : QString("n/a"));
+	if (const auto &vram = gpu.vram; vram.has_value() && !compactMode) {
+		if (const auto line = GpuStatusViewModel::FormatVramSummaryLine(*vram, caps, strings, false)) {
+			shape.hasVram = true;
+			plan.texts << QString::fromStdString(*line);
 		}
 	}
-	return rowWidget;
+	plan.key << (compactMode ? "compact" : "full") << (shape.bold ? "bold" : "plain")
+		 << (shape.hasVram ? "vram" : "no vram") << shape.pill << shape.badges;
+	plan.build = [shape](QWidget *parent) {
+		return BuildSystemGpuRow(shape, parent);
+	};
+	return plan;
 }
 
-void OBSGpuStatusDialog::RebuildSystemGpus(const GpuStatusViewModel::ReportModel &model,
-					   const GpuStatusViewModel::Strings &strings)
+void OBSGpuStatusDialog::SyncSystemGpus(const GpuStatusViewModel::ReportModel &model,
+					const GpuStatusViewModel::Strings &strings)
 {
-	ClearLayout(systemGpusLayout);
 	const bool splitRoles = model.HasSplitPipelineRoles();
+	std::vector<GpuStatusCardRowPlan> plans;
+	plans.reserve(model.gpus.size());
 	for (const auto &gpu : model.gpus) {
-		systemGpusLayout->addWidget(
-			BuildSystemGpuRow(gpu, model.capabilities, splitRoles, compactMode, strings, systemGpusCard));
+		plans.push_back(PlanSystemGpuRow(gpu, model.capabilities, splitRoles, compactMode, strings));
 	}
+	SyncCardRows(systemGpusLayout, systemGpuRows, plans, systemGpusCard);
 }
 
-static QFrame *MakeMetricTile(const QString &title, const QString &value, bool warn, QWidget *parent)
+/* Returns the label of the tile's value. */
+static QLabel *AddMetricTile(QHBoxLayout *layout, const QString &title, bool warn, QWidget *parent)
 {
 	auto *tile = new QFrame(parent);
 	tile->setObjectName("offloadMetricTile");
@@ -612,66 +749,99 @@ static QFrame *MakeMetricTile(const QString &title, const QString &value, bool w
 	lbl->setStyleSheet("QLabel { color: palette(placeholder-text); border: none; background: transparent; }");
 	vl->addWidget(lbl);
 
-	auto *val = new QLabel(value, tile);
-	QFont vf = val->font();
-	vf.setBold(true);
-	val->setFont(vf);
+	auto *val = new QLabel(tile);
+	SetBold(val, true);
 	val->setStyleSheet("QLabel { border: none; background: transparent; }");
 	vl->addWidget(val);
-	return tile;
+	layout->addWidget(tile);
+	return val;
 }
 
-void OBSGpuStatusDialog::RebuildSplitGpu(const GpuStatusViewModel::ReportModel &model,
-					 const GpuStatusViewModel::Strings &strings,
-					 const GpuStatusViewModel::DialogVisibilityPlan &plan)
+static GpuStatusCardRowPlan PlanOffloadHeader(const GpuStatusViewModel::CrossAdapterTransferSummary &xfer,
+					      const GpuStatusViewModel::Strings &strings)
 {
-	ClearLayout(splitGpuTelemetryLayout);
-
-	if (const auto &xfer = model.crossAdapterTransfer; xfer.has_value()) {
-		auto *headerWidget = new QWidget(splitGpuCard);
-		auto *hl = new QHBoxLayout(headerWidget);
+	GpuStatusCardRowPlan plan;
+	plan.key << "header";
+	plan.texts << QString::fromStdString(strings.offloadActiveBadge)
+		   << (xfer.transport.empty() ? QString("Async PCIe") : QString::fromStdString(xfer.transport));
+	plan.build = [](QWidget *parent) {
+		GpuStatusCardRow row;
+		row.widget = new QWidget(parent);
+		auto *hl = new QHBoxLayout(row.widget);
 		hl->setContentsMargins(0, 0, 0, 0);
 		hl->setSpacing(6);
 
-		auto *activeBadge = new QLabel(QString::fromStdString(strings.offloadActiveBadge), headerWidget);
+		auto *activeBadge = new QLabel(row.widget);
 		activeBadge->setStyleSheet("QLabel { padding: 1px 6px; border-radius: 3px; "
 					   "background-color: #2ea043; color: #ffffff; font-weight: bold; }");
 		hl->addWidget(activeBadge);
-
-		const QString transportText = xfer->transport.empty() ? QString("Async PCIe")
-								      : QString::fromStdString(xfer->transport);
-		hl->addWidget(MakeBadgeLabel(transportText, false, headerWidget));
+		auto *transportBadge = MakeBadgeLabel(QString(), false, row.widget);
+		hl->addWidget(transportBadge);
 		hl->addStretch(1);
-		splitGpuTelemetryLayout->addWidget(headerWidget);
+		row.labels = {activeBadge, transportBadge};
+		return row;
+	};
+	return plan;
+}
 
-		auto *routeLabel = new QLabel(
-			QString::fromStdString(GpuStatusViewModel::FormatOffloadRouteLabel(model, *xfer, strings)),
-			splitGpuCard);
-		routeLabel->setWordWrap(true);
-		QFont rf = routeLabel->font();
-		rf.setBold(true);
-		routeLabel->setFont(rf);
-		splitGpuTelemetryLayout->addWidget(routeLabel);
+static GpuStatusCardRowPlan PlanOffloadRoute(const QString &route)
+{
+	GpuStatusCardRowPlan plan;
+	plan.key << "route";
+	plan.texts << route;
+	plan.build = [](QWidget *parent) {
+		auto *label = new QLabel(parent);
+		label->setWordWrap(true);
+		SetBold(label, true);
+		GpuStatusCardRow row;
+		row.widget = label;
+		row.labels = {label};
+		return row;
+	};
+	return plan;
+}
 
+static GpuStatusCardRowPlan PlanOffloadMetrics(const GpuStatusViewModel::CrossAdapterTransferSummary &xfer,
+					       const GpuStatusViewModel::Strings &strings, double fontSize)
+{
+	const bool warn = xfer.droppedFrames > 0;
+	const QStringList titles{QString::fromStdString(strings.offloadLatencyLabel),
+				 QString::fromStdString(strings.offloadThroughputLabel),
+				 QString::fromStdString(strings.offloadDroppedLabel)};
+	GpuStatusCardRowPlan plan;
+	/* The titles have a size of their own, from the font at the time. */
+	plan.key << "metrics" << (warn ? "warn" : "ok") << QString::number(fontSize) << titles;
+	plan.texts << QString::fromStdString(GpuStatusViewModel::FormatLatencyMs(xfer.copyLatencyNs))
+		   << QString::fromStdString(GpuStatusViewModel::FormatThroughputMbS(xfer.throughputMbS))
+		   << QString::number(xfer.droppedFrames);
+	plan.build = [warn, titles](QWidget *parent) {
+		GpuStatusCardRow row;
+		row.widget = new QWidget(parent);
+		auto *ml = new QHBoxLayout(row.widget);
+		ml->setContentsMargins(0, 0, 0, 0);
+		ml->setSpacing(8);
+		row.labels = {AddMetricTile(ml, titles[0], false, row.widget),
+			      AddMetricTile(ml, titles[1], false, row.widget),
+			      AddMetricTile(ml, titles[2], warn, row.widget)};
+		return row;
+	};
+	return plan;
+}
+
+void OBSGpuStatusDialog::SyncSplitGpu(const GpuStatusViewModel::ReportModel &model,
+				      const GpuStatusViewModel::Strings &strings,
+				      const GpuStatusViewModel::DialogVisibilityPlan &plan)
+{
+	std::vector<GpuStatusCardRowPlan> plans;
+	if (const auto &xfer = model.crossAdapterTransfer; xfer.has_value()) {
+		plans.push_back(PlanOffloadHeader(*xfer, strings));
+		plans.push_back(PlanOffloadRoute(
+			QString::fromStdString(GpuStatusViewModel::FormatOffloadRouteLabel(model, *xfer, strings))));
 		if (!compactMode) {
-			auto *metricsWidget = new QWidget(splitGpuCard);
-			auto *ml = new QHBoxLayout(metricsWidget);
-			ml->setContentsMargins(0, 0, 0, 0);
-			ml->setSpacing(8);
-			ml->addWidget(MakeMetricTile(
-				QString::fromStdString(strings.offloadLatencyLabel),
-				QString::fromStdString(GpuStatusViewModel::FormatLatencyMs(xfer->copyLatencyNs)), false,
-				metricsWidget));
-			ml->addWidget(MakeMetricTile(
-				QString::fromStdString(strings.offloadThroughputLabel),
-				QString::fromStdString(GpuStatusViewModel::FormatThroughputMbS(xfer->throughputMbS)),
-				false, metricsWidget));
-			ml->addWidget(MakeMetricTile(QString::fromStdString(strings.offloadDroppedLabel),
-						     QString::number(xfer->droppedFrames), xfer->droppedFrames > 0,
-						     metricsWidget));
-			splitGpuTelemetryLayout->addWidget(metricsWidget);
+			plans.push_back(PlanOffloadMetrics(*xfer, strings, splitGpuCard->font().pointSizeF()));
 		}
 	}
+	SyncCardRows(splitGpuTelemetryLayout, splitGpuRows, plans, splitGpuCard);
 
 	SyncOffloadControls(model, strings, plan.showSplitGpuControls && !compactMode);
 }
@@ -688,28 +858,34 @@ void OBSGpuStatusDialog::SyncOffloadControls(const GpuStatusViewModel::ReportMod
 	const auto cfg = GpuStatus::LoadOffloadConfig();
 	offloadEnableCheck->setChecked(cfg.enabled || model.crossAdapterTransfer.has_value());
 
-	offloadTargetCombo->clear();
-	offloadTargetCombo->addItem(QString::fromStdString(strings.offloadAutoTarget), QString());
+	std::vector<ComboItem> targets{{QString::fromStdString(strings.offloadAutoTarget), QString()}};
 	int targetIdx = 0;
 	for (const auto *gpu : GpuStatusViewModel::SecondaryGpuCandidates(model)) {
 		QString label = QString::fromStdString(gpu->name);
 		if (const std::string pill = GpuStatusViewModel::RolePill(gpu->role, strings); !pill.empty()) {
 			label += " [" + QString::fromStdString(pill) + "]";
 		}
-		offloadTargetCombo->addItem(label, QString::fromStdString(gpu->id));
+		targets.push_back({label, QString::fromStdString(gpu->id)});
 		if (!cfg.targetAdapterId.empty() &&
 		    GpuStatusViewModel::EqualsAsciiCaseInsensitive(gpu->id, cfg.targetAdapterId)) {
-			targetIdx = offloadTargetCombo->count() - 1;
+			targetIdx = static_cast<int>(targets.size()) - 1;
 		}
 	}
-	offloadTargetCombo->setCurrentIndex(targetIdx);
+	SyncCombo(offloadTargetCombo, targets, targetIdx);
 
-	offloadPolicyCombo->clear();
-	offloadPolicyCombo->addItem(QString::fromStdString(strings.offloadPolicyAuto), QString("auto"));
-	offloadPolicyCombo->addItem(QString::fromStdString(strings.offloadPolicyRaw), QString("copy_engine_raw"));
-	offloadPolicyCombo->addItem(QString::fromStdString(strings.offloadPolicyYuv), QString("pre_convert_yuv"));
-	int policyIdx = offloadPolicyCombo->findData(QString::fromStdString(cfg.policy));
-	offloadPolicyCombo->setCurrentIndex(policyIdx >= 0 ? policyIdx : 0);
+	const std::vector<ComboItem> policies{
+		{QString::fromStdString(strings.offloadPolicyAuto), "auto"},
+		{QString::fromStdString(strings.offloadPolicyRaw), "copy_engine_raw"},
+		{QString::fromStdString(strings.offloadPolicyYuv), "pre_convert_yuv"},
+	};
+	const QString savedPolicy = QString::fromStdString(cfg.policy);
+	int policyIdx = 0;
+	for (size_t i = 0; i < policies.size(); i++) {
+		if (policies[i].data == savedPolicy) {
+			policyIdx = static_cast<int>(i);
+		}
+	}
+	SyncCombo(offloadPolicyCombo, policies, policyIdx);
 
 	const bool controlsEnabled = offloadEnableCheck->isChecked();
 	offloadTargetCombo->setEnabled(controlsEnabled);
@@ -724,7 +900,7 @@ void OBSGpuStatusDialog::OnOffloadConfigChanged()
 	}
 	GpuStatusViewModel::OffloadConfig cfg;
 	cfg.enabled = offloadEnableCheck->isChecked();
-	cfg.targetAdapterId = offloadTargetCombo->currentData().toString().toStdString();
+	cfg.targetAdapterId = PresentTarget(lastInfo.model, offloadTargetCombo->currentData().toString().toStdString());
 	cfg.policy = offloadPolicyCombo->currentData().toString().toStdString();
 	if (cfg.policy.empty()) {
 		cfg.policy = "auto";
@@ -734,92 +910,122 @@ void OBSGpuStatusDialog::OnOffloadConfigChanged()
 	GpuStatus::SaveOffloadConfig(cfg);
 }
 
-void OBSGpuStatusDialog::RebuildEngines(const GpuStatusViewModel::ReportModel &model,
-					const GpuStatusViewModel::Strings &strings)
+static GpuStatusCardRowPlan PlanEngineRow(const GpuStatusViewModel::EngineDisplayItem &item)
 {
-	ClearLayout(enginesLayout);
-	const auto *active = model.ActiveGpu();
-	if (!active) {
-		return;
-	}
-	const auto items = GpuStatusViewModel::BuildEngineItems(*active, model.capabilities, strings);
-	for (const auto &item : items) {
-		auto *row = new QWidget(enginesCard);
-		auto *hl = new QHBoxLayout(row);
+	GpuStatusCardRowPlan plan;
+	plan.texts << QString::fromStdString(item.label) << QString::number(item.percent) + "%";
+	plan.barValue = item.percent;
+	plan.build = [](QWidget *parent) {
+		GpuStatusCardRow row;
+		row.widget = new QWidget(parent);
+		auto *hl = new QHBoxLayout(row.widget);
 		hl->setContentsMargins(0, 1, 0, 1);
 		hl->setSpacing(8);
 
-		auto *label = new QLabel(QString::fromStdString(item.label), row);
+		auto *label = new QLabel(row.widget);
 		label->setMinimumWidth(120);
 		hl->addWidget(label);
-
-		auto *bar = new QProgressBar(row);
-		bar->setRange(0, 100);
-		bar->setValue(item.percent);
-		bar->setTextVisible(false);
-		bar->setFixedHeight(8);
-		hl->addWidget(bar, 1);
-
-		auto *pct = new QLabel(QString::number(item.percent) + "%", row);
-		pct->setMinimumWidth(40);
-		pct->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+		row.bar = MakePercentBar(row.widget);
+		hl->addWidget(row.bar, 1);
+		auto *pct = MakePercentLabel(row.widget);
 		hl->addWidget(pct);
-
-		enginesLayout->addWidget(row);
-	}
+		row.labels = {label, pct};
+		return row;
+	};
+	return plan;
 }
 
-static QWidget *BuildTopConsumerRow(const GpuStatusViewModel::ProcessUsage &proc,
-				    const GpuStatusViewModel::Strings &strings, QWidget *parent)
+void OBSGpuStatusDialog::SyncEngines(const GpuStatusViewModel::ReportModel &model,
+				     const GpuStatusViewModel::Strings &strings)
 {
-	auto *row = new QWidget(parent);
-	auto *hl = new QHBoxLayout(row);
-	hl->setContentsMargins(0, 1, 0, 1);
-	hl->setSpacing(8);
-
-	QString name = QString::fromStdString(proc.name);
-	if (proc.isSelf) {
-		name += " [" + QString::fromStdString(strings.badgeObs) + "]";
-	}
-	auto *nameLabel = new QLabel(name, row);
-	if (proc.isSelf) {
-		QFont f = nameLabel->font();
-		f.setBold(true);
-		nameLabel->setFont(f);
-	}
-	hl->addWidget(nameLabel, 1);
-
-	if (const auto vram = proc.vramBytes; vram.has_value()) {
-		hl->addWidget(new QLabel(QString::fromStdString(GpuStatusViewModel::FormatBytes(*vram)), row));
-	}
-	if (const auto pctVal = proc.percent; pctVal.has_value()) {
-		auto *pct = new QLabel(QString::number(std::clamp(*pctVal, 0, 100)) + "%", row);
-		pct->setMinimumWidth(40);
-		pct->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-		hl->addWidget(pct);
-	}
-	return row;
-}
-
-void OBSGpuStatusDialog::RebuildTopConsumers(const GpuStatusViewModel::ReportModel &model,
-					     const GpuStatusViewModel::Strings &strings,
-					     const GpuStatusViewModel::DialogVisibilityPlan &plan)
-{
-	ClearLayout(consumersLayout);
-	const auto *active = model.ActiveGpu();
-
-	if (plan.showTopProcessRows && active != nullptr) {
-		for (const auto &proc : active->topProcesses) {
-			consumersLayout->addWidget(BuildTopConsumerRow(proc, strings, consumersCard));
+	std::vector<GpuStatusCardRowPlan> plans;
+	if (const auto *active = model.ActiveGpu()) {
+		for (const auto &item : GpuStatusViewModel::BuildEngineItems(*active, model.capabilities, strings)) {
+			plans.push_back(PlanEngineRow(item));
 		}
 	}
+	SyncCardRows(enginesLayout, engineRows, plans, enginesCard);
+}
 
-	if (plan.showScopeNotice) {
-		const std::string notice = GpuStatusViewModel::ScopeNotice(model.capabilities.scope, strings);
-		auto *noteLabel = new QLabel(QString::fromStdString(notice), consumersCard);
-		noteLabel->setWordWrap(true);
-		consumersLayout->addWidget(noteLabel);
+static GpuStatusCardRowPlan PlanTopConsumerRow(const GpuStatusViewModel::ProcessUsage &proc,
+					       const GpuStatusViewModel::Strings &strings)
+{
+	const bool isSelf = proc.isSelf;
+	const bool hasVram = proc.vramBytes.has_value();
+	const bool hasPercent = proc.percent.has_value();
+
+	GpuStatusCardRowPlan plan;
+	plan.key << "process" << (isSelf ? "self" : "other") << (hasVram ? "vram" : "no vram")
+		 << (hasPercent ? "percent" : "no percent");
+	QString name = QString::fromStdString(proc.name);
+	if (isSelf) {
+		name += " [" + QString::fromStdString(strings.badgeObs) + "]";
 	}
+	plan.texts << name;
+	if (hasVram) {
+		plan.texts << QString::fromStdString(GpuStatusViewModel::FormatBytes(*proc.vramBytes));
+	}
+	if (hasPercent) {
+		plan.texts << QString::number(std::clamp(*proc.percent, 0, 100)) + "%";
+	}
+	plan.build = [isSelf, hasVram, hasPercent](QWidget *parent) {
+		GpuStatusCardRow row;
+		row.widget = new QWidget(parent);
+		auto *hl = new QHBoxLayout(row.widget);
+		hl->setContentsMargins(0, 1, 0, 1);
+		hl->setSpacing(8);
+
+		auto *nameLabel = new QLabel(row.widget);
+		if (isSelf) {
+			SetBold(nameLabel, true);
+		}
+		hl->addWidget(nameLabel, 1);
+		row.labels.push_back(nameLabel);
+		if (hasVram) {
+			row.labels.push_back(new QLabel(row.widget));
+			hl->addWidget(row.labels.back());
+		}
+		if (hasPercent) {
+			row.labels.push_back(MakePercentLabel(row.widget));
+			hl->addWidget(row.labels.back());
+		}
+		return row;
+	};
+	return plan;
+}
+
+static GpuStatusCardRowPlan PlanScopeNotice(const QString &notice)
+{
+	GpuStatusCardRowPlan plan;
+	plan.key << "notice";
+	plan.texts << notice;
+	plan.build = [](QWidget *parent) {
+		auto *label = new QLabel(parent);
+		label->setWordWrap(true);
+		GpuStatusCardRow row;
+		row.widget = label;
+		row.labels = {label};
+		return row;
+	};
+	return plan;
+}
+
+void OBSGpuStatusDialog::SyncTopConsumers(const GpuStatusViewModel::ReportModel &model,
+					  const GpuStatusViewModel::Strings &strings,
+					  const GpuStatusViewModel::DialogVisibilityPlan &plan)
+{
+	std::vector<GpuStatusCardRowPlan> plans;
+	const auto *active = model.ActiveGpu();
+	if (plan.showTopProcessRows && active != nullptr) {
+		for (const auto &proc : active->topProcesses) {
+			plans.push_back(PlanTopConsumerRow(proc, strings));
+		}
+	}
+	if (plan.showScopeNotice) {
+		plans.push_back(PlanScopeNotice(
+			QString::fromStdString(GpuStatusViewModel::ScopeNotice(model.capabilities.scope, strings))));
+	}
+	SyncCardRows(consumersLayout, consumerRows, plans, consumersCard);
 }
 
 void OBSGpuStatusDialog::OnSwitchHelpToggled(bool checked)

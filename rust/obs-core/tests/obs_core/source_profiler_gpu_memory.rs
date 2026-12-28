@@ -8,11 +8,17 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
+use std::ffi::c_void;
 
+use obs_core::ffi::source_profiler::{
+    source_profiler_gpu_create, source_profiler_gpu_destroy, source_profiler_gpu_owner_gone,
+};
 use obs_core::source_profiler::{
     GpuMemorySource, GpuMemoryTotal, GpuOwner, Handle, Host, PluginTotal, RangeData, RunResults,
     SourceLabel, SourceProfiler, results_json, texture_bytes, totals_lines,
 };
+
+use super::alloc_count::allocs_during;
 
 const CAM: Handle = 0x3000;
 const OVERLAY: Handle = 0x4000;
@@ -455,4 +461,83 @@ fn the_totals_block_names_the_peak_and_what_was_not_freed() {
         line("core").ends_with(", gpu memory: peak 9.00 MB"),
         "core's resources are freed later in shutdown: {lines:?}"
     );
+}
+
+/// `count` textures of the camera and of libobs, made and destroyed again.
+fn churn(p: &SourceProfiler, count: u64) {
+    for _ in 0..count {
+        p.gpu_create(TEX_B, Some(cam()), MB);
+        p.gpu_create(TEX_C, None, MB);
+        p.gpu_destroy(TEX_B);
+        p.gpu_destroy(TEX_C);
+    }
+}
+
+#[test]
+fn a_known_owners_resources_allocate_nothing() {
+    let host = Sim::new();
+    let p = profiler(&host);
+    // The owners and their plugins become known here (#7446).
+    p.gpu_create(TEX_A, Some(cam()), MB);
+    churn(&p, 1);
+    assert_eq!(allocs_during(|| churn(&p, 1_000)), 0, "without a run");
+
+    assert!(p.run_start(false, 0, &host));
+    churn(&p, 1);
+    assert_eq!(allocs_during(|| churn(&p, 1_000)), 0, "in a run");
+    let results = p.run_results();
+    assert_eq!(
+        results.gpu_memory,
+        [row("Cam", memory(MB, 2 * MB, 1, 1_001, 1_001), false)]
+    );
+    assert_eq!(
+        plugin(&results.plugins, "core").gpu_memory,
+        Some(memory(0, MB, 0, 1_001, 1_001))
+    );
+}
+
+#[test]
+fn a_second_run_starts_from_what_is_live() {
+    let host = Sim::new();
+    let p = run(&host);
+    p.gpu_create(TEX_A, Some(cam()), MB);
+    p.gpu_create(TEX_C, None, MB);
+    p.gpu_destroy(TEX_C);
+    p.run_stop(&host);
+    assert!(p.run_start(false, 0, &host));
+    let results = p.run_results();
+    assert_eq!(
+        plugin(&results.plugins, "obs-avip").gpu_memory,
+        Some(memory(MB, MB, 1, 0, 0))
+    );
+    assert!(
+        results.plugins.iter().all(|t| t.plugin != "core"),
+        "core has nothing live and made nothing in the second run"
+    );
+}
+
+/// The C entry points use the process-wide profiler, so the keys are this
+/// test's own, and it leaves nothing live.
+#[test]
+fn the_c_entry_point_copies_no_known_name() {
+    let key = std::ptr::without_provenance::<c_void>;
+    let (kept, made, owner) = (key(0x7446_0010), key(0x7446_0020), key(0x7446_0030));
+    let create = |resource| {
+        // SAFETY: keys only, and the names are NUL-terminated literals.
+        unsafe {
+            source_profiler_gpu_create(resource, owner, c"Cam".as_ptr(), c"obs-avip".as_ptr(), MB);
+        }
+    };
+    create(kept);
+    create(made);
+    source_profiler_gpu_destroy(made);
+    let allocs = allocs_during(|| {
+        for _ in 0..1_000 {
+            create(made);
+            source_profiler_gpu_destroy(made);
+        }
+    });
+    source_profiler_gpu_destroy(kept);
+    source_profiler_gpu_owner_gone(owner);
+    assert_eq!(allocs, 0);
 }

@@ -20,6 +20,7 @@
 #include <callback/calldata.h>
 #include <util/threading.h>
 #include <util/bmem.h>
+#include <util/darray.h>
 #include "obs-scripting-internal.h"
 
 extern pthread_mutex_t detach_mutex;
@@ -94,4 +95,25 @@ static inline void free_script_callback(struct script_callback *cb)
 	pthread_mutex_unlock(&detach_mutex);
 
 	just_free_script_callback(cb);
+}
+
+/* #7947: a removed callback leaves libobs' lists only when libobs calls it
+ * next, and obs_scripting_unload() frees it. So before that, each language
+ * takes its detached callbacks out of libobs with `remove`, which also waits
+ * for a call in progress. The pointers are copied first because `remove`
+ * waits for libobs' lock, which a running callback holds while it may detach
+ * another one. `remove` only compares them. */
+static inline void remove_detached_script_callbacks(void (*remove)(struct script_callback *cb))
+{
+	DARRAY(struct script_callback *) cbs;
+	da_init(cbs);
+
+	pthread_mutex_lock(&detach_mutex);
+	for (struct script_callback *cur = detached_callbacks; cur; cur = cur->next)
+		da_push_back(cbs, &cur);
+	pthread_mutex_unlock(&detach_mutex);
+
+	for (size_t i = 0; i < cbs.num; i++)
+		remove(cbs.array[i]);
+	da_free(cbs);
 }

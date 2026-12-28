@@ -37,6 +37,32 @@ endif()
 # obs64.exe so the zip starts on machines without the redistributable (#626).
 set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION "${OBS_EXECUTABLE_DESTINATION}")
 set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT Runtime)
-include(InstallRequiredSystemLibraries)
+if(CMAKE_CROSSCOMPILING)
+  # The files InstallRequiredSystemLibraries takes from a Visual Studio installation, which a Linux host lacks.
+  foreach(
+    _dll
+    IN
+    ITEMS
+      concrt140.dll
+      msvcp140.dll
+      msvcp140_1.dll
+      msvcp140_2.dll
+      msvcp140_atomic_wait.dll
+      msvcp140_codecvt_ids.dll
+      vcruntime140.dll
+      vcruntime140_1.dll
+  )
+    if(NOT EXISTS "${OBS_VC_RUNTIME_DIR}/${_dll}")
+      message(FATAL_ERROR "Visual C++ runtime file not found: ${OBS_VC_RUNTIME_DIR}/${_dll}")
+    endif()
+    install(
+      FILES "${OBS_VC_RUNTIME_DIR}/${_dll}"
+      DESTINATION "${CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION}"
+      COMPONENT "${CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT}"
+    )
+  endforeach()
+else()
+  include(InstallRequiredSystemLibraries)
+endif()
 
 include(CPack)

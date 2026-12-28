@@ -290,12 +290,12 @@ gs_texture_2d::gs_texture_2d(gs_device_t *device, uint32_t width, uint32_t heigh
 
 gs_texture_2d::gs_texture_2d(gs_device_t *device, ID3D11Texture2D *nv12tex, uint32_t flags_)
 	: gs_texture(device, gs_type::gs_texture_2d, GS_TEXTURE_2D),
+	  texture(nv12tex),
 	  isRenderTarget((flags_ & GS_RENDER_TARGET) != 0),
 	  isDynamic((flags_ & GS_DYNAMIC) != 0),
 	  isShared((flags_ & SHARED_FLAGS) != 0),
 	  genMipmaps((flags_ & GS_BUILD_MIPMAPS) != 0),
-	  twoPlane(true),
-	  texture(nv12tex)
+	  twoPlane(true)
 {
 	texture->GetDesc(&td);
 

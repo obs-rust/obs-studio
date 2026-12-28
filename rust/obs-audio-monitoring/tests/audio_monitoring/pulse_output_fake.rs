@@ -46,6 +46,7 @@ pub struct Monitor {
     pub channels: u8,
     pub ignore: bool,
     pub fallback: bool,
+    pub opening: u64,
     pub timing: Option<Timing>,
 }
 
@@ -67,6 +68,7 @@ impl Default for Monitor {
             channels: 2,
             ignore: false,
             fallback: false,
+            opening: 0,
             timing: None,
         }
     }
@@ -116,12 +118,22 @@ pub struct Fake {
     pub default_device: Option<Vec<u8>>,
     pub server_ok: bool,
     pub sink_ok: bool,
+    /// What `find_sink()` answers, and the name it was asked for.
+    pub found_sink: Option<u32>,
+    pub looked_up: Option<Vec<u8>>,
+    /// What another thread does to the new monitor during that lookup.
+    pub during_find_sink: Option<fn(&mut Fake, M)>,
+    pub openings: u64,
     pub sink_named: bool,
     pub create_resampler: bool,
     pub create_stream: bool,
     pub connect: i32,
     pub sample_spec_valid: bool,
     pub stream_corked: bool,
+    /// Monitors whose stream is not ready yet, and those whose stream failed.
+    pub stream_connecting: Vec<M>,
+    pub stream_failed: Vec<M>,
+    pub stream_lost_retry: u64,
     pub grow: bool,
     pub uncork: bool,
     pub write_more: bool,
@@ -136,6 +148,9 @@ pub struct Fake {
     pub reset_on_sink_event: bool,
     pub event_queued: bool,
     pub has_queue: bool,
+    /// Another thread destroys the last registered monitor, and with it the
+    /// queue, after a new monitor opened and before it is registered.
+    pub last_one_leaves_before_register: bool,
     pub sink_format_override: Option<i32>,
     pub sink_channels_override: Option<u8>,
     pub sink_result_override: Option<i32>,
@@ -173,12 +188,19 @@ impl Fake {
             default_device: Some(b"dev".to_vec()),
             server_ok: true,
             sink_ok: true,
+            found_sink: None,
+            looked_up: None,
+            during_find_sink: None,
+            openings: 0,
             sink_named: true,
             create_resampler: true,
             create_stream: true,
             connect: 0,
             sample_spec_valid: true,
             stream_corked: false,
+            stream_connecting: Vec::new(),
+            stream_failed: Vec::new(),
+            stream_lost_retry: 0,
             grow: false,
             uncork: false,
             write_more: false,
@@ -193,6 +215,7 @@ impl Fake {
             reset_on_sink_event: false,
             event_queued: false,
             has_queue: true,
+            last_one_leaves_before_register: false,
             sink_format_override: None,
             sink_channels_override: None,
             sink_result_override: None,
@@ -251,11 +274,18 @@ impl Host for Fake {
 
     fn new_monitor(&mut self) -> M {
         self.step("new_monitor");
-        self.add_monitor(Monitor::default())
+        self.openings += 1;
+        self.add_monitor(Monitor {
+            opening: self.openings,
+            ..Monitor::default()
+        })
     }
 
     fn duplicate_monitor(&mut self, monitor: M) -> M {
         self.step("duplicate_monitor");
+        if self.last_one_leaves_before_register {
+            self.queue = None;
+        }
         let copy = self.monitors[monitor.0 as usize].clone();
         self.add_monitor(copy)
     }
@@ -263,6 +293,7 @@ impl Host for Fake {
     fn install_monitor(&mut self, monitor: M, new_monitor: M) {
         self.step("install_monitor");
         self.monitors[monitor.0 as usize] = self.monitors[new_monitor.0 as usize].clone();
+        self.stream_failed.retain(|m| *m != monitor);
     }
 
     fn release_monitor(&mut self, _monitor: M) {
@@ -399,6 +430,10 @@ impl Host for Fake {
         self.mm(monitor).ignore = ignore;
     }
 
+    fn opening(&mut self, monitor: M) -> u64 {
+        self.m(monitor).opening
+    }
+
     fn fallback(&mut self, monitor: M) -> bool {
         self.m(monitor).fallback
     }
@@ -515,8 +550,15 @@ impl Host for Fake {
             .unwrap_or_else(|| pulse_format::sink_channels(channels))
     }
 
-    fn stream_is_corked(&mut self, _monitor: M) -> bool {
-        self.stream_corked
+    fn stream_is_corked(&mut self, monitor: M) -> i32 {
+        if self.stream_connecting.contains(&monitor) || self.stream_failed.contains(&monitor) {
+            return -15; // -PA_ERR_BADSTATE
+        }
+        i32::from(self.stream_corked)
+    }
+    fn stream_failed(&mut self, monitor: M) -> bool {
+        assert!(self.context_locked, "the stream state needs the lock");
+        self.stream_failed.contains(&monitor)
     }
     fn stream_cork(&mut self, _monitor: M, cork: bool) {
         self.stream_corked = cork;
@@ -608,6 +650,17 @@ impl Host for Fake {
     fn get_sink_info(&mut self, _monitor: M, _device: Option<&[u8]>) -> i32 {
         self.step("get_sink_info");
         if self.sink_ok { 0 } else { -1 }
+    }
+    fn find_sink(&mut self, device: Option<&[u8]>) -> Option<u32> {
+        self.step("find_sink");
+        // The server may not answer, and must not keep other monitors waiting.
+        assert!(!self.monitors_locked);
+        self.looked_up = device.map(<[u8]>::to_vec);
+        if let Some(meanwhile) = self.during_find_sink.take() {
+            let monitor = *self.registered.last().expect("a listed monitor");
+            meanwhile(self, monitor);
+        }
+        self.found_sink
     }
     fn server_name(&mut self, info: Info) -> Option<Vec<u8>> {
         self.infos.get(&info.0).and_then(|i| i.name.clone())
@@ -706,8 +759,12 @@ impl Host for Fake {
     fn subscribe_sinks(&mut self) {
         self.step("subscribe_sinks");
     }
-    fn stream_disconnect(&mut self, _monitor: M) {
+    fn stream_disconnect(&mut self, monitor: M) -> bool {
         self.step("stream_disconnect");
+        !self.stream_connecting.contains(&monitor) && !self.stream_failed.contains(&monitor)
+    }
+    fn stream_disconnect_when_ready(&mut self, _monitor: M) {
+        self.step("stream_disconnect_when_ready");
     }
     fn stream_clear_write_callback(&mut self, _monitor: M) {
         self.step("stream_clear_write_callback");
@@ -745,6 +802,11 @@ impl Host for Fake {
         self.queue = Some(Queue(1));
     }
     fn take_queue(&mut self) -> Option<Queue> {
+        self.step(if self.monitors_locked {
+            "take_queue under the monitors lock"
+        } else {
+            "take_queue"
+        });
         self.queue.take()
     }
     fn destroy_queue(&mut self, _queue: Option<Queue>) {
@@ -783,6 +845,16 @@ impl Host for Fake {
     }
     fn set_server_lost_delay(&mut self, delay: u32) {
         self.delay = delay;
+    }
+    fn queue_stream_lost(&mut self) {
+        assert!(self.sink_locked, "the queue needs its lock");
+        self.step("queue_stream_lost");
+    }
+    fn stream_lost_retry(&mut self) -> u64 {
+        self.stream_lost_retry
+    }
+    fn set_stream_lost_retry(&mut self, retry_ns: u64) {
+        self.stream_lost_retry = retry_ns;
     }
     fn sleep_ms(&mut self, _ms: u32) {
         self.step("sleep_ms");
@@ -870,5 +942,8 @@ impl Host for Fake {
     }
     fn log_server_lost(&mut self) {
         self.logs.push("server_lost".to_string());
+    }
+    fn log_stream_lost(&mut self, device: Option<&[u8]>) {
+        self.logs.push(format!("stream_lost:{:?}", device));
     }
 }

@@ -111,6 +111,13 @@ struct OffloadConfig {
 	std::string policy = "auto"; // "auto", "copy_engine_raw", "pre_convert_yuv"
 };
 
+struct OffloadEncoderSettingsPatch {
+	std::optional<bool> enabled;
+	std::optional<std::string> policy;
+	std::optional<uint64_t> luid;
+	std::optional<std::string> device;
+};
+
 struct ReportModel {
 	std::string adapter;
 	std::string summary;
@@ -520,6 +527,24 @@ inline std::optional<uint64_t> ParseHexLuid(const std::string &adapterId)
 		val = (val << 4U) | *digit;
 	}
 	return val;
+}
+
+inline OffloadEncoderSettingsPatch BuildOffloadEncoderSettingsPatch(const OffloadConfig &cfg)
+{
+	OffloadEncoderSettingsPatch patch;
+	patch.enabled = cfg.enabled;
+	patch.policy = cfg.enabled ? cfg.policy : std::string();
+	patch.luid = 0ULL;
+	patch.device = std::string();
+	if (!cfg.enabled || cfg.targetAdapterId.empty()) {
+		return patch;
+	}
+	if (const auto luid = ParseHexLuid(cfg.targetAdapterId); luid.has_value()) {
+		patch.luid = luid;
+	} else {
+		patch.device = cfg.targetAdapterId;
+	}
+	return patch;
 }
 
 inline void AppendCrossAdapterSummaryLine(const ReportModel &model, const Strings &s, std::vector<std::string> &lines)

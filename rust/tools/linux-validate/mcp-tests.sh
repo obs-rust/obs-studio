@@ -15,7 +15,7 @@ build=$(realpath "$1")
 src=$(realpath "$2")
 
 echo "== MCP: build the graphics module and plugins the video cases load"
-cmake --build "$build" --target libobs-opengl image-source obs-ffmpeg obs-x264 obs-ffmpeg-mux
+cmake --build "$build" --target libobs-opengl image-source obs-ffmpeg obs-x264 obs-ffmpeg-mux obs-ffmpeg-mux-c-reference
 
 # Everything below is located in the tree rather than assumed, so a CMake
 # layout change fails here by name.
@@ -74,3 +74,13 @@ OBS_BUILD_RUST_ARCHIVE="$archive" \
   xvfb-run -a '--server-args=-screen 0 1280x1024x24 -noreset' \
   env -u ZCCACHE_DISABLE soldr cargo test -p obs-studio-rust --features bundled-native \
     --target-dir "$build.mcp-tests" --test obs-tests-app -- mcp
+
+# The obs-ffmpeg-mux process against the original C one (#7693).
+echo "== obs-ffmpeg-mux: obs-tests-app helper cases"
+OBS_BUILD_RUST_ARCHIVE="$archive" \
+  OBS_FFMPEG_MUX_REQUIRE_HELPER=1 \
+  OBS_FFMPEG_MUX_HELPER="$mux" \
+  OBS_FFMPEG_MUX_HELPER_C="$(find_one obs-ffmpeg-mux-c-reference)" \
+  LD_LIBRARY_PATH="$build/libobs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+  env -u ZCCACHE_DISABLE soldr cargo test -p obs-studio-rust --features bundled-native \
+    --target-dir "$build.mcp-tests" --test obs-tests-app -- ffmpeg_mux_helper

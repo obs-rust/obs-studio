@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_nvenc_dts": {
+      "sources": [
+        "test/cmocka/test_nvenc_dts.c"
+      ],
+      "includes": [
+        "plugins/obs-nvenc"
+      ],
+      "watch_inputs": [
+        "plugins/obs-nvenc/nvenc-dts.h"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_nvenc_dts": {
+      "target": "test_nvenc_dts"
+    }
+  }
+}

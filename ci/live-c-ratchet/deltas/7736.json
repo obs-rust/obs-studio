@@ -1,0 +1,11 @@
+{
+  "reason": "bug fix: the filter-begin and skip adapters release the target reference they now take (use-after-free, #7736)",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 10
+      }
+    }
+  }
+}

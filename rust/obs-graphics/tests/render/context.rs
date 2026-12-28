@@ -44,6 +44,7 @@ enum Call {
     FreeBlendStateStack(usize),
     CloseModule(usize),
     Free(usize),
+    CheckLockOrder,
     Lock(usize),
     Unlock(usize),
     RefInc(usize),
@@ -312,6 +313,10 @@ impl Host for Fixture {
         self.calls.push(Call::FreeBlendStateStack(graphics));
     }
 
+    fn check_lock_order(&mut self) {
+        self.calls.push(Call::CheckLockOrder);
+    }
+
     fn lock(&mut self, graphics: usize) {
         self.calls.push(Call::Lock(graphics));
     }
@@ -548,11 +553,12 @@ fn test_gs_enter_and_leave_refcount() {
     assert_eq!(
         host.drained(),
         [
+            Call::CheckLockOrder,
             Call::Lock(graphics),
             Call::Enter(graphics),
             Call::RefInc(graphics),
         ],
-        "the first entry locks the mutex and enters the device"
+        "the first entry checks the lock order before it can wait for the mutex"
     );
     assert_eq!(context::get_context(&host), Some(graphics));
 
@@ -560,7 +566,7 @@ fn test_gs_enter_and_leave_refcount() {
     assert_eq!(
         host.drained(),
         [Call::RefInc(graphics)],
-        "a repeated entry only takes a reference"
+        "a repeated entry waits for nothing, so it checks nothing"
     );
 
     context::leave_context(&mut host);
@@ -578,6 +584,7 @@ fn test_gs_enter_and_leave_refcount() {
             Call::RefDec(graphics),
             Call::Leave(graphics),
             Call::Unlock(graphics),
+            Call::CheckLockOrder,
             Call::Lock(other),
             Call::Enter(other),
             Call::RefInc(other),
@@ -613,6 +620,7 @@ fn test_gs_get_context_reports_the_threads_context() {
     assert_eq!(
         host.drained(),
         [
+            Call::CheckLockOrder,
             Call::Lock(graphics),
             Call::Enter(graphics),
             Call::RefInc(graphics),

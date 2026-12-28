@@ -40,6 +40,7 @@ enum Call {
     ByUuid(&'static str),
     ByName(&'static str),
     SourceRelease(usize),
+    ItemRelease(usize),
     NotFound(&'static str),
     NotAdded(&'static str, &'static str),
     Add(usize, usize, i64),
@@ -567,6 +568,10 @@ impl Load for Model {
     fn update_transform(&mut self, item: usize) {
         self.log.push(Call::Update(item));
     }
+
+    fn item_release(&mut self, item: usize) {
+        self.log.push(Call::ItemRelease(item));
+    }
 }
 
 fn vec2(m: &mut Model, obj: usize, k: &'static str, x: f32, y: f32) {
@@ -739,6 +744,7 @@ fn call_order() {
             Call::DataRelease(hide),
             Call::SourceRelease(0),
             Call::Update(0),
+            Call::ItemRelease(0),
             Call::DataRelease(entry),
             Call::ArrayRelease(0),
         ]

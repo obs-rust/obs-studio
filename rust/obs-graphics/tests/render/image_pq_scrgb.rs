@@ -287,6 +287,34 @@ fn edge_buffer_matches_each_texel() {
     }
 }
 
+/// Mixed channels, high bits and partial input/output at and around the
+/// 1024-texel table threshold must agree with the scalar one-pixel path.
+#[test]
+fn edge_table_bulk_matches_scalar() {
+    let texels: Vec<u32> = (0..1030_u32)
+        .map(|i| i.wrapping_mul(0x9e37_79b9).rotate_left(i % 32))
+        .collect();
+    let src: Vec<u8> = texels.iter().flat_map(|t| t.to_ne_bytes()).collect();
+    for len in [1023, 1024, 1025, 1030] {
+        for (src_len, dst_len) in [(len * 4, len * 8 + 7), (len * 4 + 3, len * 8)] {
+            let src_len = src_len.min(src.len());
+            let mut dst = vec![0xa5; dst_len + 8];
+            pq10_to_scrgb(&mut dst[..dst_len], &src[..src_len]);
+            let count = (src_len / 4).min(dst_len / 8);
+            for (value, out) in texels
+                .iter()
+                .zip(dst.as_chunks::<DST_TEXEL_BYTES>().0)
+                .take(count)
+            {
+                let mut one = [0_u8; DST_TEXEL_BYTES];
+                pq10_to_scrgb(&mut one, &value.to_ne_bytes());
+                assert_eq!(*out, one, "texel {value:#010x}");
+            }
+            assert!(dst[count * 8..].iter().all(|&b| b == 0xa5));
+        }
+    }
+}
+
 /// A `dst` shorter than its texels: only the whole texels it holds are
 /// written, and the rest of it stays as it was.
 #[test]

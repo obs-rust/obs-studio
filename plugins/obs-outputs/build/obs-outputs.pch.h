@@ -12,6 +12,7 @@
 #include <util/array-serializer.h>
 #include "plugins/obs-outputs/flv-mux.h"
 #include "plugins/obs-outputs/obs-output-ver.h"
+#include "plugins/obs-outputs/outputs-mux.h"
 #include "plugins/obs-outputs/rtmp-helpers.h"
 
 /* flv-output.c */

@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_nix_system_log": {
+      "sources": [
+        "test/cmocka/test_nix_system_log.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX"
+        ]
+      }
+    }
+  },
+  "tests": {
+    "test_nix_system_log": {
+      "target": "test_nix_system_log",
+      "suite": "core",
+      "command": [
+        "${target}"
+      ],
+      "working_directory": "${runtime}",
+      "timeout_seconds": 60
+    }
+  }
+}

@@ -2,7 +2,7 @@
 """Builds OBS for one sanitizer tool, runs the cmocka tests under it, then
 launches OBS headless (Xvfb) and closes it with SIGINT after a timeout.
 
-    uv run --no-project rust/tools/sanitize/sanitize.py asan|tsan|valgrind [launch-seconds]
+    uv run --no-project rust/tools/sanitize/sanitize.py asan|tsan|valgrind|tsan-rust [launch-seconds]
     uv run --no-project rust/tools/sanitize/sanitize.py --list-unwind [tool]
 
 Ubuntu: install deps with rust/tools/sanitize/install_ubuntu_deps.py first.
@@ -27,6 +27,7 @@ import json
 import os
 import random
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -63,9 +64,13 @@ BACKTRACE_KILL_AFTER = 10
 # fuses a multiply and an add into one FMA when nothing forbids it, the Tier 2
 # image's gcc does not, and Rust never does, so float results would depend on
 # the host (#3362).
+TSAN_FLAGS = "-fsanitize=thread -fno-omit-frame-pointer -ffp-contract=off"
 TOOL_FLAGS = {
     "asan": ("-fsanitize=address,undefined -fno-omit-frame-pointer -ffp-contract=off", "RelWithDebInfo"),
-    "tsan": ("-fsanitize=thread -fno-omit-frame-pointer -ffp-contract=off", "RelWithDebInfo"),
+    "tsan": (TSAN_FLAGS, "RelWithDebInfo"),
+    # Also builds Rust and its standard library with TSan, which the tsan pass
+    # does not see (#7940).
+    "tsan-rust": (TSAN_FLAGS, "RelWithDebInfo"),
     "valgrind": ("-fno-omit-frame-pointer -ffp-contract=off", "Debug"),
 }
 # CMAKE_<LANG>_FLAGS_<CONFIG> for each build type: CMake's own, with -g1 in
@@ -99,8 +104,9 @@ FFMPEG_LIBRARY = re.compile(r"FFmpeg::\w+|OBS::media-playback")
 # dlopens every plugin module (OBS::libobs-core-modules) and reaches
 # obs-ffmpeg that way, and it was also the one test unstable under the fast
 # unwinder, 24 of 30 runs failing in XOpenDisplay during hotkey
-# initialization (#3249).
-SLOW_UNWIND_TESTS = frozenset({"test_core_module_load"})
+# initialization (#3249). test_ffmpeg_mux_process starts obs-ffmpeg-mux, which
+# links FFmpeg.
+SLOW_UNWIND_TESTS = frozenset({"test_core_module_load", "test_ffmpeg_mux_process"})
 # valgrind suppressions for leaks wholly inside a library OBS uses (#6012).
 # --keep-debuginfo=yes keeps the names of unloaded objects (Mesa,
 # libobs-opengl, the plugins) for the leak check at exit: a suppression
@@ -128,6 +134,9 @@ VALGRIND = (
 # test_video_output_formats 18 s -> 4 s, test_dock_proportions 17 s -> 4 s).
 # So only the tests that can reach FFmpeg keep it; see UnwindPolicy.
 TSAN_SUPPRESSIONS = Path(__file__).resolve().parent / "tsan.supp"
+TSAN_CLOCKJOIN = Path(__file__).resolve().parent / "tsan_clockjoin.c"
+RUST_RACE_CHECK = Path(__file__).resolve().parent / "rust_race_check.c"
+RACE_CHECK_RUNS = 5
 # LeakSanitizer suppressions for leaks wholly inside a library OBS uses
 # (#3365). LSAN_OPTIONS carries no log_path: the reports keep going to the
 # ASan log that ASAN_OPTIONS names.
@@ -290,12 +299,105 @@ def tool_cmake_args(tool: str) -> list[str]:
     #159) skip it when the build flags already have -fsanitize=, as asan's
     and tsan's do; valgrind's don't, and valgrind can't run an ASan binary,
     so 101 of its tests never ran (#3238). tsan does not see a Rust lock, so
-    its build tells it about the hand-offs (#3507)."""
+    its build tells it about the hand-offs (#3507); tsan-rust sees the lock
+    itself, and an annotation could only hide a race (#7940)."""
     return {"valgrind": ["-DOBS_TEST_SANITIZE_PER_TARGET=OFF"], "tsan": ["-DOBS_RUST_TSAN=ON"]}.get(tool, [])
 
 
-def configure_command(*, src: Path, build: Path, build_type: str, flags: str, backend: str, version: str) -> list[str]:
-    """The `cmake` configure line for one tool's build."""
+def rust_environment(tool: str) -> dict[str, str]:
+    """What Cargo needs to build Rust with TSan, for the tsan-rust pass (#7940).
+    The environment, not CMake: it reaches every crate that the tree builds."""
+    if tool != "tsan-rust":
+        return {}
+    return {
+        "RUSTFLAGS": f"{os.environ.get('RUSTFLAGS', '')} -Zsanitizer=thread".strip(),
+        # With the precompiled standard library, TSan does not see Mutex and
+        # Condvar, and rustc refuses the mix.
+        "CARGO_UNSTABLE_BUILD_STD": "std,panic_abort",
+        # soldr's Forge backend ignores -Zsanitizer with a warning and exit 0.
+        "SOLDR_CODEGEN_BACKEND": "llvm",
+        # File and line of the Rust frames in a report.
+        "CARGO_PROFILE_RELEASE_DEBUG": "line-tables-only",
+    }
+
+
+def tool_output(command: list[str]) -> str:
+    """A binary tool's output. nm warns about members that it cannot read."""
+    return subprocess.run(command, capture_output=True, text=True, errors="replace").stdout
+
+
+def rust_race_failures(build: Path, libobs: Path) -> list[str]:
+    """Run rust_race_check.c against the built libobs: TSan has to report the
+    race in each case, in one of a few runs, and nothing under the lock."""
+    program = build / "rust_race_check"
+    compiler = shlex.split(os.environ.get("CC") or "cc")
+    command = [*compiler, "-O1", "-g1", "-fsanitize=thread", f"-I{SRC / 'libobs'}", str(RUST_RACE_CHECK), "-o", str(program)]
+    # libobs's own libraries are found when it runs, not here.
+    command += [str(libobs), f"-Wl,-rpath,{libobs.parent}", "-Wl,--allow-shlib-undefined", "-pthread"]
+    built = subprocess.run(command, capture_output=True, text=True, errors="replace")
+    if built.returncode != 0:
+        return [f"{RUST_RACE_CHECK.name} does not build: {built.stderr.strip()[-2000:]}"]
+    env = dict(os.environ, TSAN_OPTIONS="halt_on_error=0:exitcode=0:atexit_sleep_ms=0")
+    failures = []
+    for second in ("rust", "c"):
+        for kind, runs in (("race", RACE_CHECK_RUNS), ("locked", 1)):
+            for _ in range(runs):
+                ran = subprocess.run([str(program), second, kind], capture_output=True, text=True, errors="replace", env=env)
+                reported = "WARNING: ThreadSanitizer: data race" in ran.stderr
+                if reported:
+                    break
+            if ran.stdout != "done\n":
+                failures.append(f"{second} {kind}: exit {ran.returncode}: {ran.stderr.strip()[-2000:]}")
+            elif reported != (kind == "race"):
+                failures.append(f"{second} {kind}: {'reported' if reported else 'not reported'} by ThreadSanitizer")
+    return failures
+
+
+def rust_check_failures(build: Path, libobs: Path) -> list[str]:
+    """Why the tsan-rust pass would not see Rust's reads and writes; empty when
+    it does (#7940). A build without the instrumentation runs every test and
+    reports nothing, which looks like a clean pass."""
+    archives = sorted((build / "cargo" / "build").glob("*/release/lib*.a"))
+    failures = [
+        f"{archive.name}: no __tsan_ call, its Rust code is not instrumented"
+        for archive in archives
+        if " U __tsan_" not in tool_output(["nm", str(archive)])
+    ]
+    if "liblibobs_rust.a" not in [archive.name for archive in archives]:
+        failures.append(f"no liblibobs_rust.a below {build / 'cargo' / 'build'}")
+    # A Rust function that libobs exports: the C code there calls TSan anyway.
+    name = "bitstream_reader_read_bits"
+    if "__tsan_" not in tool_output(["objdump", "-d", f"--disassemble={name}", str(libobs)]):
+        failures.append(f"{libobs.name}: {name} has no __tsan_ call")
+    return failures + rust_race_failures(build, libobs)
+
+
+def tsan_clockjoin_flags(build: Path, libtsan: Path | None = None) -> list[str]:
+    """Linker flags that let TSan see pthread_clockjoin_np() (#7906): the
+    object of tsan_clockjoin.c, exported so that Qt calls it too. Nothing when
+    libtsan knows the function itself, or is not there."""
+    compiler = os.environ.get("CC") or "cc"
+    if libtsan is None:
+        query = [*shlex.split(compiler), "-print-file-name=libtsan.so"]
+        libtsan = Path(subprocess.run(query, capture_output=True, text=True, check=True).stdout.strip())
+    # The compiler prints the bare name back when it has no such file.
+    if not libtsan.is_file():
+        return []
+    if b"\0pthread_clockjoin_np\0" in libtsan.read_bytes():
+        print("== [tsan] libtsan intercepts pthread_clockjoin_np now: tsan_clockjoin.c can go (#7906)", flush=True)
+        return []
+    build.mkdir(parents=True, exist_ok=True)
+    obj = build / "tsan_clockjoin.o"
+    compile_command = [*shlex.split(compiler), "-O2", "-g1", "-fPIC", "-c", str(TSAN_CLOCKJOIN), "-o", str(obj)]
+    subprocess.run(compile_command, check=True)
+    return [str(obj), "-Wl,--export-dynamic-symbol=pthread_clockjoin_np"]
+
+
+def configure_command(
+    *, src: Path, build: Path, build_type: str, flags: str, backend: str, version: str, exe_flags: str = ""
+) -> list[str]:
+    """The `cmake` configure line for one tool's build. `exe_flags` go to the
+    linker for executables only."""
     command = [
         "cmake",
         "-S",
@@ -321,7 +423,7 @@ def configure_command(*, src: Path, build: Path, build_type: str, flags: str, ba
         "-DCMAKE_CXX_ARCHIVE_CREATE=<CMAKE_AR> qcs <TARGET> <LINK_FLAGS> <OBJECTS>",
         "-DCMAKE_C_ARCHIVE_FINISH=",
         "-DCMAKE_CXX_ARCHIVE_FINISH=",
-        f"-DCMAKE_EXE_LINKER_FLAGS={flags} -Wl,--enable-new-dtags",
+        f"-DCMAKE_EXE_LINKER_FLAGS={flags} -Wl,--enable-new-dtags{f' {exe_flags}' if exe_flags else ''}",
         f"-DCMAKE_SHARED_LINKER_FLAGS={flags} -Wl,--enable-new-dtags",
         f"-DCMAKE_MODULE_LINKER_FLAGS={flags} -Wl,--enable-new-dtags",
         "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
@@ -378,7 +480,7 @@ def ctest_tests(payload: str) -> list[Test]:
 # unit tests 20.3 -> 8.2 min (41275822723). valgrind with 4 jobs broke 9 tests
 # on timing (41275824985); with 2 jobs on 4 cores its pool part ran 1.78x
 # faster and broke none, and serial no longer fits the job's 150 minutes.
-POOLED = {"asan", "tsan"}
+POOLED = {"asan", "tsan", "tsan-rust"}
 VALGRIND_JOBS = 2
 
 
@@ -419,17 +521,36 @@ class DisplayNumbers:
             return number
 
 
+# The display wrappers ctest puts in front of a test (`ctest --show-only`),
+# and those of xvfb-run's options that take the next argument.
+DISPLAY_WRAPPERS = frozenset({"xvfb-run", "xvfb-run-or-display.sh"})
+DISPLAY_VALUE_OPTIONS = frozenset({"-e", "-f", "-n", "-p", "-s", "-w"})
+
+
+def binary_index(name: str, command: list[str]) -> int | None:
+    """Where the test's own binary is in its command line."""
+    return next((i for i, arg in enumerate(command) if Path(arg).name == name), None)
+
+
 def test_command(test: Test) -> list[str]:
     """The test's own command line, or [] when the command cannot run it.
 
-    `ctest --show-only` reports a wrapper (xvfb-run) in front of the binary;
-    the display is ours, so the wrapper is dropped: the command starts at the
-    first argument whose basename is the test's name.
+    `ctest --show-only` reports a display wrapper (xvfb-run) in front of the
+    test; the display is ours, so that wrapper and its options are dropped.
+    Any other wrapper stays: one in front of the pulse tests starts their
+    private sound server, and without it they exit 77 (skip) (#7889).
     """
     command = list(test.command)
-    while command and Path(command[0]).name != test.name:
+    if command and Path(command[0]).name in DISPLAY_WRAPPERS:
         command = command[1:]
-    if not command or not os.access(command[0], os.X_OK):
+        while command and command[0].startswith("-"):
+            option = command.pop(0)
+            if option == "--":
+                break
+            if option in DISPLAY_VALUE_OPTIONS and command:
+                command.pop(0)
+    index = binary_index(test.name, command)
+    if index is None or not os.access(command[index], os.X_OK):
         return []
     return command
 
@@ -587,10 +708,15 @@ def build_obs(tool: str, flags: str, build_type: str, layout: Layout) -> Path | 
     if not run_logged(["rustup", "toolchain", "install"], log=rustup_log, cwd=SRC):
         print(tail(rustup_log, 20), flush=True)
         return None
+    os.environ.update(rust_environment(tool))
+    if tool == "tsan-rust" and not run_logged(["rustup", "component", "add", "rust-src"], log=rustup_log, cwd=SRC):
+        print(tail(rustup_log, 20), flush=True)
+        return None
     version = os.environ.get("OBS_VERSION_OVERRIDE") or git_describe()
     configure_log = layout.out / "configure.log"
+    exe_flags = shlex.join(tsan_clockjoin_flags(layout.build)) if tool in ("tsan", "tsan-rust") else ""
     configure = configure_command(
-        src=SRC, build=layout.build, build_type=build_type, flags=flags, backend=backend, version=version
+        src=SRC, build=layout.build, build_type=build_type, flags=flags, backend=backend, version=version, exe_flags=exe_flags
     ) + tool_cmake_args(tool)
     if not run_logged(configure, log=configure_log):
         print(tail(configure_log, 40), flush=True)
@@ -617,6 +743,12 @@ def build_obs(tool: str, flags: str, build_type: str, layout: Layout) -> Path | 
     if not os.access(obs, os.X_OK) or not libraries:
         print(error_lines(build_log), flush=True)
         return None
+    if tool == "tsan-rust":
+        failures = rust_check_failures(layout.build, libraries[0])
+        if failures:
+            print("\n".join(["== [tsan-rust] this build cannot see races in Rust code:", *failures]), flush=True)
+            return None
+        print("== [tsan-rust] the deliberate race in Rust code is reported", flush=True)
     return libraries[0].parent
 
 
@@ -717,7 +849,11 @@ def run_one_test(tool: str, test: Test, command: list[str], layout: Layout, disp
     workdir = Path(test.workdir) if test.workdir else layout.build / "test" / "cmocka"
     env = None
     if tool == "valgrind":
-        command = [*VALGRIND, f"--log-file={tests_dir / f'{test.name}.vg.log'}", *command]
+        # valgrind in front of a wrapper would check uv and python, not the
+        # test, and some wrappers take the binary as their only argument, so
+        # valgrind runs the binary itself, without its wrappers (#7889).
+        index = binary_index(test.name, command) or 0
+        command = [*VALGRIND, f"--log-file={tests_dir / f'{test.name}.vg.log'}", *command[index:]]
     else:
         fast = unwind_policy().fast_unwind(tool, test.name)
         env = dict(os.environ, **sanitizer_options(tests_dir, f"{test.name}.", fast_unwind=fast))
@@ -843,7 +979,7 @@ def capture_hang(layout: Layout, app: int, session: int) -> None:
     signal_pid(session, signal.SIGKILL)
 
 
-USAGE = "usage: {name} asan|tsan|valgrind [launch-seconds] | {name} --list-unwind [tool]\n"
+USAGE = "usage: {name} asan|tsan|valgrind|tsan-rust [launch-seconds] | {name} --list-unwind [tool]\n"
 
 
 def parse_args(argv: list[str]) -> tuple[str, int] | None:
@@ -869,6 +1005,9 @@ def main(argv: list[str]) -> int:
     if parsed is None:
         return 2
     tool, secs = parsed
+    if tool == "tsan-rust" and os.environ.get("RUST_LIBOBS", "ON") == "OFF":
+        sys.stderr.write("tsan-rust checks the Rust code: RUST_LIBOBS=OFF builds none\n")
+        return 2
     flags, build_type = TOOL_FLAGS[tool]
     layout = Layout.for_tool(tool, build_type)
     try:

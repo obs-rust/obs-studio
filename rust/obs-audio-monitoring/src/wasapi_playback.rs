@@ -8,7 +8,11 @@
 //! the packet, holds it back while it runs ahead of the source's video, and
 //! otherwise writes it to the device with the source's volume. Every branch
 //! that loses the stream frees it for a reconnect, and every path gives the
-//! lock and the call's `struct wasapi_playback` back.
+//! lock and the call's `struct wasapi_playback` back. The first loss is logged
+//! with its HRESULT; the next ones are not until a packet has played (#8000).
+//!
+//! After the first loss the next packet opens the stream again. If that fails
+//! too, packets are dropped until [`Retry`]'s wait is over.
 //!
 //! `process_audio_delay()` is the delay queue's decision for one packet: the
 //! stale cut, the packet's timestamp with the source's sync offset, the video
@@ -38,6 +42,7 @@
 )]
 
 use crate::monitor_delay::{self, Verdict};
+use crate::wasapi_retry::Retry;
 
 /// `EPSILON` of `graphics/math-defs.h`: the volume is 1 within this.
 pub const EPSILON: f32 = 1e-4;
@@ -58,6 +63,18 @@ pub struct Audio<'a> {
     pub frames: u32,
     /// `audio_data->timestamp`.
     pub timestamp: u64,
+}
+
+/// The COM call whose failure lost the stream, in the order of the C's
+/// `enum wasapi_playback_call`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamCall {
+    /// `IAudioClient::GetCurrentPadding()`.
+    GetCurrentPadding,
+    /// `IAudioRenderClient::GetBuffer()`.
+    GetBuffer,
+    /// `IAudioRenderClient::ReleaseBuffer()`.
+    ReleaseBuffer,
 }
 
 /// The C state the playback rules run on. Each method is one call of
@@ -112,6 +129,18 @@ pub trait Host {
     fn copy_to_output(&mut self, playback: Self::Playback);
     /// `monitor->render->lpVtbl->ReleaseBuffer()`.
     fn release_buffer(&mut self, playback: Self::Playback) -> i32;
+    /// `monitor->stream_lost`: the loss is logged and nothing has played since.
+    fn stream_lost(&mut self, monitor: Self::Monitor) -> bool;
+    /// Stores `monitor->stream_lost`.
+    fn set_stream_lost(&mut self, monitor: Self::Monitor, lost: bool);
+    /// The warning that names the failed call and its HRESULT.
+    fn log_stream_lost(&mut self, monitor: Self::Monitor, call: StreamCall, hr: i32);
+    /// The line for the first packet that plays after a logged loss.
+    fn log_plays_again(&mut self, monitor: Self::Monitor);
+    /// When the monitor may open its device again.
+    fn retry(&mut self, monitor: Self::Monitor) -> Retry;
+    /// Stores [`retry()`](Host::retry).
+    fn set_retry(&mut self, monitor: Self::Monitor, retry: Retry);
 
     /// `monitor->source->last_frame_ts`.
     fn last_frame_ts(&mut self, monitor: Self::Monitor) -> u64;
@@ -192,6 +221,12 @@ pub fn process_audio_delay<H: Host>(
     false
 }
 
+/// One more failure since a packet last played: the next try has to wait.
+fn wait_longer<H: Host>(host: &mut H, monitor: H::Monitor) {
+    let retry = host.retry(monitor).after_failure(host.now_ns());
+    host.set_retry(monitor, retry);
+}
+
 /// `on_audio_playback()`: the capture callback for one packet.
 ///
 /// `muted` is not read: the C marks it `UNUSED_PARAMETER`, because the
@@ -208,15 +243,24 @@ pub fn on_audio_playback<H: Host>(
 
     let mut playback = None;
     let mut drop_stream = false;
+    let mut lost = None;
 
     'call: {
         if host.activate_refs(source) == 0 {
             break 'call;
         }
 
-        if !host.has_client(monitor) && !host.init_wasapi(monitor) {
-            drop_stream = true;
-            break 'call;
+        if !host.has_client(monitor) {
+            let retry = host.retry(monitor);
+            if retry != Retry::NONE && retry.too_early(host.now_ns()) {
+                break 'call;
+            }
+            if !host.init_wasapi(monitor) {
+                host.set_stream_lost(monitor, true);
+                wait_longer(host, monitor);
+                drop_stream = true;
+                break 'call;
+            }
         }
 
         let locals = host.create_playback(monitor);
@@ -226,8 +270,9 @@ pub fn on_audio_playback<H: Host>(
             break 'call;
         }
 
-        if host.get_current_padding(locals) < 0 {
-            drop_stream = true;
+        let hr = host.get_current_padding(locals);
+        if hr < 0 {
+            lost = Some((StreamCall::GetCurrentPadding, hr));
             break 'call;
         }
 
@@ -239,8 +284,9 @@ pub fn on_audio_playback<H: Host>(
             }
         }
 
-        if host.get_buffer(locals) < 0 {
-            drop_stream = true;
+        let hr = host.get_buffer(locals);
+        if hr < 0 {
+            lost = Some((StreamCall::GetBuffer, hr));
             break 'call;
         }
 
@@ -251,13 +297,27 @@ pub fn on_audio_playback<H: Host>(
         }
         host.copy_to_output(locals);
 
-        if host.release_buffer(locals) < 0 {
-            drop_stream = true;
+        let hr = host.release_buffer(locals);
+        if hr < 0 {
+            lost = Some((StreamCall::ReleaseBuffer, hr));
             break 'call;
+        }
+        if host.stream_lost(monitor) {
+            host.set_stream_lost(monitor, false);
+            host.set_retry(monitor, Retry::NONE);
+            host.log_plays_again(monitor);
         }
     }
 
-    if drop_stream {
+    if let Some((call, hr)) = lost {
+        if host.stream_lost(monitor) {
+            wait_longer(host, monitor);
+        } else {
+            host.set_stream_lost(monitor, true);
+            host.log_stream_lost(monitor, call, hr);
+        }
+    }
+    if drop_stream || lost.is_some() {
         host.free_for_reconnect(monitor);
     }
     if let Some(locals) = playback {

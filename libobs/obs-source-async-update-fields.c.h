@@ -5,9 +5,10 @@
  * each one access of obs-source-async-update.c.h: async_rendered, the calls
  * of obs_source_get_frame() and obs_source_release_frame(), the first
  * texture's format and size, its destroy and create, a frame's format and
- * timestamp, async_decoupled, async_unbuffered, audio_buf_mutex, the canvas
- * frame time, timing_adjust, timing_set, async_update_texture, the call of
- * update_async_textures(), async_textures_stale and async_last_rendered_ts.
+ * timestamp, async_decoupled, async_unbuffered, the canvas
+ * frame time, timing_adjust, timing_set, async_update_texture, the calls of
+ * set_async_texture_size() and update_async_textures(), async_textures_stale
+ * and async_last_rendered_ts.
  * The callers pass a live source and the frame obs_source_get_frame()
  * returned; the texture calls run in the graphics context the render holds. */
 
@@ -77,34 +78,10 @@ bool obs_source_async_update_unbuffered(const obs_source_t *source)
 	return source->async_unbuffered;
 }
 
-void obs_source_async_update_lock_audio(obs_source_t *source);
-void obs_source_async_update_lock_audio(obs_source_t *source)
-{
-	pthread_mutex_lock(&source->audio_buf_mutex);
-}
-
-void obs_source_async_update_unlock_audio(obs_source_t *source);
-void obs_source_async_update_unlock_audio(obs_source_t *source)
-{
-	pthread_mutex_unlock(&source->audio_buf_mutex);
-}
-
 uint64_t obs_source_async_update_frame_time(void);
 uint64_t obs_source_async_update_frame_time(void)
 {
 	return obs_video_stats_frame_time(&obs->video.stats);
-}
-
-void obs_source_async_update_set_timing_adjust(obs_source_t *source, uint64_t adjust);
-void obs_source_async_update_set_timing_adjust(obs_source_t *source, uint64_t adjust)
-{
-	source->timing_adjust = adjust;
-}
-
-void obs_source_async_update_set_timing_set(obs_source_t *source, bool set);
-void obs_source_async_update_set_timing_set(obs_source_t *source, bool set)
-{
-	source->timing_set = set;
 }
 
 bool obs_source_async_update_update_texture(const obs_source_t *source);
@@ -117,6 +94,12 @@ void obs_source_async_update_set_update_texture(obs_source_t *source, bool updat
 void obs_source_async_update_set_update_texture(obs_source_t *source, bool update)
 {
 	source->async_update_texture = update;
+}
+
+bool obs_source_async_update_fit_textures(obs_source_t *source, const struct obs_source_frame *frame);
+bool obs_source_async_update_fit_textures(obs_source_t *source, const struct obs_source_frame *frame)
+{
+	return set_async_texture_size(source, frame);
 }
 
 void obs_source_async_update_upload(obs_source_t *source, const struct obs_source_frame *frame);

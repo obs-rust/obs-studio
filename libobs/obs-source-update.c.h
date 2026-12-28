@@ -6,7 +6,7 @@ void obs_source_update(obs_source_t *source, obs_data_t *settings)
 		return;
 
 	if (settings) {
-		obs_data_apply(source->context.settings, settings);
+		obs_source_settings_apply(source, settings);
 	}
 
 	if (source->info.output_flags & OBS_SOURCE_VIDEO) {

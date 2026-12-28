@@ -1,0 +1,4 @@
+# obs-video-query-idle-frame-state.c.h (#7439): output_frames() calls it once
+# per graphics tick inside libobs. Declared in obs-video-idle-skip.h without
+# EXPORT, so the shim stays hidden the same way.
+obs_video_query_idle_frame_state

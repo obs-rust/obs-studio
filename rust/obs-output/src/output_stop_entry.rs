@@ -2,7 +2,10 @@
 //!
 //! A NULL output stops at the `obs_output_valid()` diagnostic, and an output
 //! without plugin data is refused. An output that is neither active nor
-//! reconnecting is left alone. A reconnecting output goes to
+//! reconnecting is left alone, unless the reconnect that its dropped
+//! connection starts is still to come, or a reconnect began or succeeded
+//! between the reads (#8048, an intentional difference from the C, which loses the stop
+//! in both cases). A reconnecting output goes to
 //! `obs_output_force_stop()`. Otherwise an encoded output
 //! ([`encoded`](crate::output_stop::encoded)) with a running delay
 //! ([`delay_on`](crate::output_stop::delay_on)) starts the delayed stop,
@@ -30,6 +33,10 @@ pub trait Output {
     fn active(&mut self) -> bool;
     /// `reconnecting(output)`: the loaded `reconnecting` atomic.
     fn reconnecting(&mut self) -> bool;
+    /// The output is neither active nor reconnecting: true when that is
+    /// because its capture is ending for a first reconnect, which then sees
+    /// this stop and does not start (#8048).
+    fn stop_before_reconnect(&mut self) -> bool;
     /// `obs_output_force_stop(output)`.
     fn force_stop(&mut self);
     /// `output->info.flags`.
@@ -57,7 +64,17 @@ pub fn stop<O: Output>(output: &mut O) {
     if !output.has_data() {
         return;
     }
-    if !output.active() && !output.reconnecting() {
+    // A reconnect that succeeds sets `active` before it clears
+    // `reconnecting`: `active` read again after both is true then (#8048).
+    let idle = !output.active() && !output.reconnecting() && !output.active();
+    // A dropped connection ends the capture before its first reconnect marks
+    // the output as reconnecting: that reconnect takes the stop, or it
+    // looked first and the output is reconnecting now, or it has succeeded
+    // since and the output is active again (#8048). The reconnect is marked
+    // in the same step that it looks, and a success sets `active` before it
+    // clears `reconnecting`, so `reconnecting` read before `active` misses
+    // neither.
+    if idle && (output.stop_before_reconnect() || (!output.reconnecting() && !output.active())) {
         return;
     }
     if output.reconnecting() {

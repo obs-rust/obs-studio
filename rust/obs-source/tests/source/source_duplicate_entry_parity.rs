@@ -10,6 +10,7 @@
 use core::cell::Cell;
 use core::ffi::{CStr, c_char, c_int, c_long, c_uint, c_void};
 use core::ptr::{self, NonNull};
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
 use obs_source::ffi::source_duplicate_entry::obs_source_duplicate;
 use obs_source::source_duplicate::{DO_NOT_DUPLICATE, DUP_COPY, DUP_PRIVATE_COPY};
 use obs_source::source_duplicate_entry::{Source, duplicate};
@@ -62,7 +63,6 @@ unsafe extern "C" {
     fn obs_source_duplicate_entry_audio_mixers(source: *const c_void) -> u32;
     fn obs_source_duplicate_entry_set_audio_mixers(dst: *mut c_void, value: u32);
     fn obs_source_duplicate_entry_sync_offset(source: *const c_void) -> i64;
-    fn obs_source_duplicate_entry_set_sync_offset(dst: *mut c_void, value: i64);
     fn obs_source_duplicate_entry_user_volume(source: *const c_void) -> f32;
     fn obs_source_duplicate_entry_set_user_volume(dst: *mut c_void, value: f32);
     fn obs_source_duplicate_entry_user_muted(source: *const c_void) -> bool;
@@ -425,7 +425,7 @@ impl Source for Mutant {
     }
     fn set_sync_offset(&self, s: NonNull<c_void>, value: i64) {
         // SAFETY: as the export's.
-        unsafe { obs_source_duplicate_entry_set_sync_offset(s.as_ptr(), value) }
+        unsafe { AudioBuffers::lock(s) }.set_sync_offset(value);
     }
     fn user_volume(&self) -> f32 {
         // SAFETY: as the export's.

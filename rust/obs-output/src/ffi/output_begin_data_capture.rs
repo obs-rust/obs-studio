@@ -141,5 +141,7 @@ impl Output for Live {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_output_begin_data_capture(output: *mut c_void, flags: u32) -> bool {
     let _ = flags;
+    // SAFETY: the caller's.
+    let _using = unsafe { super::output_threads::call(output) };
     begin_data_capture(&mut Live(output))
 }

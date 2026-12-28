@@ -49,7 +49,7 @@ bool obs_display_init(struct obs_display *display, const struct gs_init_data *gr
 		return false;
 	}
 
-	display->enabled = true;
+	os_atomic_set_bool(&display->enabled, true);
 	return true;
 }
 
@@ -230,7 +230,7 @@ void render_display(struct obs_display *display)
 	uint32_t cx, cy;
 	bool update_color_space;
 
-	if (!display || !display->enabled)
+	if (!display || !os_atomic_load_bool(&display->enabled))
 		return;
 
 	/* -------------------------------------------- */

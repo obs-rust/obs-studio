@@ -17,6 +17,9 @@ struct oracle_scene_enum_ops {
 	void (*addref)(obs_sceneitem_t *item);
 	void (*release)(obs_sceneitem_t *item);
 	bool (*removed)(obs_sceneitem_t *item);
+	/* NULL: the probe's scenes have no generation, so the enumeration gets
+	 * a new one each time and always walks the list. */
+	int64_t (*generation)(obs_scene_t *scene);
 };
 
 const struct oracle_scene_enum_ops *oracle_canvas_move_enum_ops(void);

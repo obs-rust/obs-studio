@@ -13,17 +13,53 @@
  * The test builds flv-output.c into the binary, feeds it an H.264 stream
  * with two B-frames between P-frames, stops it, and reads back the
  * presentation times of the video tags it wrote: they must have no gap.
- * Further cases check the shared stop rule (shared/output-stop) on its own.
- * No libobs start-up. */
+ * Further cases check the shared stop rule (shared/output-stop) on its own,
+ * and that writing the H.264 header of track 0 frees the header it builds
+ * (#8039), and that HEVC header data no header can be built from writes no
+ * tag (#7862). No libobs start-up: the header case sends the output's encoder
+ * queries to the stubs below. */
 
 #include <stdarg.h>
 #include <stddef.h>
 #include <setjmp.h>
+/* Before cmocka.h: without it cmocka.h typedefs uintptr_t as 32 bits on
+ * macOS arm64, and the encoder stub's pointer cast loses its top half
+ * (#8087). */
+#include <stdint.h>
 #include <cmocka.h>
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "plugins/obs-outputs/build/obs-outputs.pch.h"
+
+/* The H.264 encoder of track 0, for write_video_header(). A case can give it
+ * other header data. */
+static const uint8_t avc_extra[] = {
+	0, 0, 0, 1, 0x67, 0x64, 0x00, 0x1f, 0xac, 0xd9, 0x40, 0x50, /* SPS */
+	0, 0, 0, 1, 0x68, 0xeb, 0xe3, 0xcb,                         /* PPS */
+};
+static const uint8_t *stub_extra = avc_extra;
+static size_t stub_extra_size = sizeof(avc_extra);
+static int stub_encoder;
+
+static obs_encoder_t *stub_output_video(const obs_output_t *output, size_t idx)
+{
+	(void)output;
+	return idx == 0 ? (obs_encoder_t *)&stub_encoder : NULL;
+}
+
+static bool stub_extra_data(const obs_encoder_t *enc, uint8_t **data, size_t *size)
+{
+	(void)enc;
+	*data = (uint8_t *)(uintptr_t)stub_extra;
+	*size = stub_extra_size;
+	return true;
+}
+
+#define obs_output_get_video_encoder2 stub_output_video
+#define obs_encoder_get_extra_data stub_extra_data
 
 #include "flv-output.c.h"
 
@@ -310,6 +346,77 @@ static void rule_reset_forgets_written_frames(void **state)
 	assert_int_equal(output_stop_check(&stop, &v, 1000), OUTPUT_STOP_END);
 }
 
+/* write_video_header() builds the H.264 header of track 0 with
+ * obs_parse_avc_header(), which allocates it, and write_packet() does not
+ * free it: every FLV recording leaked it once (#8039). */
+static void track0_h264_header_is_freed(void **state)
+{
+	(void)state;
+	const char *path = "test_output_bframe_stop_header.flv";
+
+	struct flv_output *stream = flv_output_create(NULL, NULL);
+	stream->file = fopen(path, "w+b");
+	assert_non_null(stream->file);
+	stream->video_codec[0] = CODEC_H264;
+
+	for (int i = 0; i < 3; i++) {
+		const long before = bnum_allocs();
+		assert_true(write_video_header(stream, 0));
+		assert_int_equal(bnum_allocs(), before);
+	}
+
+	/* the tag holds the AVC decoder configuration record */
+	assert_true(ftell(stream->file) > 0);
+	fclose(stream->file);
+	stream->file = NULL;
+	flv_output_destroy(stream);
+	remove(path);
+}
+
+#ifdef ENABLE_HEVC
+/* HEVC header data with a start code but no PPS: no decoder configuration
+ * record can be built from it (#7862). */
+static const uint8_t hevc_no_pps[] = {
+	0,    0,    0,    1,    0x40, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00,
+	0x90, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00, 0x1e, 0x95, 0x90, 0x09, /* VPS */
+	0,    0,    0,    1,    0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00,
+	0x03, 0x00, 0x00, 0x03, 0x00, 0x1e, 0xa0, 0x10, 0x20, 0x20, 0x59, 0x65, 0x64, 0x92, 0x4c, 0xaf,
+	0x01, 0x68, 0x08, 0x00, 0x00, 0x03, 0x00, 0x08, 0x00, 0x00, 0x03, 0x00, 0xf0, 0x40, /* SPS */
+};
+
+/* write_video_header() writes no sequence start tag when no HEVC header can be
+ * built from the encoder's data, and says it failed. Before, it wrote a tag
+ * whose size counted the parameter sets it did not hold, and an FLV reader
+ * lost its place in the file (#7862). */
+static void unusable_hevc_header_writes_no_tag(void **state)
+{
+	(void)state;
+	const char *path = "test_output_bframe_stop_hevc.flv";
+
+	const long before = bnum_allocs();
+	struct flv_output *stream = flv_output_create(NULL, NULL);
+	stream->file = fopen(path, "w+b");
+	assert_non_null(stream->file);
+	stream->video_codec[0] = CODEC_HEVC;
+	stub_extra = hevc_no_pps;
+	stub_extra_size = sizeof(hevc_no_pps);
+
+	const bool written = write_video_header(stream, 0);
+	const long written_bytes = ftell(stream->file);
+
+	stub_extra = avc_extra;
+	stub_extra_size = sizeof(avc_extra);
+	fclose(stream->file);
+	stream->file = NULL;
+	flv_output_destroy(stream);
+	remove(path);
+
+	assert_int_equal(written_bytes, 0);
+	assert_false(written);
+	assert_int_equal(bnum_allocs(), before);
+}
+#endif
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -320,6 +427,10 @@ int main(void)
 		cmocka_unit_test(rule_follows_each_video_track),
 		cmocka_unit_test(rule_forced_stop_ends_at_once),
 		cmocka_unit_test(rule_reset_forgets_written_frames),
+		cmocka_unit_test(track0_h264_header_is_freed),
+#ifdef ENABLE_HEVC
+		cmocka_unit_test(unusable_hevc_header_writes_no_tag),
+#endif
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }

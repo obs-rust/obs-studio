@@ -57,7 +57,10 @@ struct noise_suppress_data {
 	struct deque input_buffers[MAX_PREPROC_CHANNELS];
 	struct deque output_buffers[MAX_PREPROC_CHANNELS];
 
-	bool use_rnnoise;
+	/* Written by the update once the backend it selects is complete, read by
+	 * the audio thread. A backend that was created stays until the filter
+	 * is destroyed (#6571). */
+	volatile bool use_rnnoise;
 	bool has_mono_src;
 	volatile bool reinit_done;
 #ifdef LIBSPEEXDSP_ENABLED
@@ -96,11 +99,6 @@ struct noise_suppress_data {
 #define SUP_MIN -60
 #define SUP_MAX 0
 
-#ifdef LIBSPEEXDSP_ENABLED
-static const float c_32_to_16 = (float)INT16_MAX;
-static const float c_16_to_32 = ((float)INT16_MAX + 1.0f);
-#endif
-
 /* -------------------------------------------------------- */
 
 static const char *noise_suppress_name(void *unused)
@@ -115,10 +113,12 @@ static void noise_suppress_destroy(void *data)
 
 	for (size_t i = 0; i < ng->channels; i++) {
 #ifdef LIBSPEEXDSP_ENABLED
-		speex_preprocess_state_destroy(ng->spx_states[i]);
+		if (ng->spx_states[i])
+			speex_preprocess_state_destroy(ng->spx_states[i]);
 #endif
 #ifdef LIBRNNOISE_ENABLED
-		rnnoise_destroy(ng->rnn_states[i]);
+		if (ng->rnn_states[i])
+			rnnoise_destroy(ng->rnn_states[i]);
 #endif
 		deque_free(&ng->input_buffers[i]);
 		deque_free(&ng->output_buffers[i]);
@@ -139,20 +139,6 @@ static void noise_suppress_destroy(void *data)
 	deque_free(&ng->info_buffer);
 	da_free(ng->output_data);
 	bfree(ng);
-}
-
-static inline void alloc_channel(struct noise_suppress_data *ng, uint32_t sample_rate, size_t channel, size_t frames)
-{
-#ifdef LIBSPEEXDSP_ENABLED
-	ng->spx_states[channel] = speex_preprocess_state_init((int)frames, (int)sample_rate);
-#else
-	UNUSED_PARAMETER(sample_rate);
-#endif
-#ifdef LIBRNNOISE_ENABLED
-	ng->rnn_states[channel] = rnnoise_create(NULL);
-#endif
-	deque_reserve(&ng->input_buffers[channel], frames * sizeof(float));
-	deque_reserve(&ng->output_buffers[channel], frames * sizeof(float));
 }
 
 static inline enum speaker_layout convert_speaker_layout(uint8_t channels)
@@ -179,6 +165,76 @@ static inline enum speaker_layout convert_speaker_layout(uint8_t channels)
 	}
 }
 
+/* The buffers both backends use. */
+static void create_buffers(struct noise_suppress_data *ng)
+{
+	if (ng->copy_buffers[0])
+		return;
+
+	ng->copy_buffers[0] = bmalloc(ng->frames * ng->channels * sizeof(float));
+	for (size_t c = 1; c < ng->channels; ++c)
+		ng->copy_buffers[c] = ng->copy_buffers[c - 1] + ng->frames;
+
+	for (size_t c = 0; c < ng->channels; c++) {
+		deque_reserve(&ng->input_buffers[c], ng->frames * sizeof(float));
+		deque_reserve(&ng->output_buffers[c], ng->frames * sizeof(float));
+	}
+}
+
+/* One state for each channel */
+static void create_speexdsp(struct noise_suppress_data *ng, uint32_t sample_rate)
+{
+#ifdef LIBSPEEXDSP_ENABLED
+	if (ng->spx_states[0])
+		return;
+
+	if (!ng->spx_segment_buffers[0])
+		ng->spx_segment_buffers[0] = bmalloc(ng->frames * ng->channels * sizeof(spx_int16_t));
+	for (size_t c = 1; c < ng->channels; ++c)
+		ng->spx_segment_buffers[c] = ng->spx_segment_buffers[c - 1] + ng->frames;
+
+	for (size_t c = 0; c < ng->channels; c++)
+		ng->spx_states[c] = speex_preprocess_state_init((int)ng->frames, (int)sample_rate);
+#else
+	UNUSED_PARAMETER(ng);
+	UNUSED_PARAMETER(sample_rate);
+#endif
+}
+
+/* One state for each channel */
+static void create_rnnoise(struct noise_suppress_data *ng, uint32_t sample_rate)
+{
+#ifdef LIBRNNOISE_ENABLED
+	if (ng->rnn_states[0])
+		return;
+
+	if (!ng->rnn_segment_buffers[0])
+		ng->rnn_segment_buffers[0] = bmalloc(RNNOISE_FRAME_SIZE * ng->channels * sizeof(float));
+	for (size_t c = 1; c < ng->channels; ++c)
+		ng->rnn_segment_buffers[c] = ng->rnn_segment_buffers[c - 1] + RNNOISE_FRAME_SIZE;
+
+	if (sample_rate != RNNOISE_SAMPLE_RATE && !ng->rnn_resampler) {
+		struct resample_info src, dst;
+		src.samples_per_sec = sample_rate;
+		src.format = AUDIO_FORMAT_FLOAT_PLANAR;
+		src.speakers = convert_speaker_layout((uint8_t)ng->channels);
+
+		dst.samples_per_sec = RNNOISE_SAMPLE_RATE;
+		dst.format = AUDIO_FORMAT_FLOAT_PLANAR;
+		dst.speakers = convert_speaker_layout((uint8_t)ng->channels);
+
+		ng->rnn_resampler = audio_resampler_create(&dst, &src);
+		ng->rnn_resampler_back = audio_resampler_create(&src, &dst);
+	}
+
+	for (size_t c = 0; c < ng->channels; c++)
+		ng->rnn_states[c] = rnnoise_create(NULL);
+#else
+	UNUSED_PARAMETER(ng);
+	UNUSED_PARAMETER(sample_rate);
+#endif
+}
+
 static void noise_suppress_update(void *data, obs_data_t *s)
 {
 	struct noise_suppress_data *ng = data;
@@ -187,63 +243,24 @@ static void noise_suppress_update(void *data, obs_data_t *s)
 	size_t channels = audio_output_get_channels(obs_get_audio());
 	size_t frames = (size_t)sample_rate / (1000 / BUFFER_SIZE_MSEC);
 	const char *method = obs_data_get_string(s, S_METHOD);
+	const bool use_rnnoise = strcmp(method, S_METHOD_RNN) == 0;
 
 	ng->suppress_level = (int)obs_data_get_int(s, S_SUPPRESS_LEVEL);
 	ng->latency = 1000000000LL / (1000 / BUFFER_SIZE_MSEC);
-	ng->use_rnnoise = strcmp(method, S_METHOD_RNN) == 0;
 
 	/* Process 10 millisecond segments to keep latency low. */
 	/* Also RNNoise only supports buffers of this exact size. */
 	ng->frames = frames;
 	ng->channels = channels;
 
-	/* Ignore if already allocated */
-#if defined(LIBSPEEXDSP_ENABLED)
-	if (!ng->use_rnnoise && ng->spx_states[0])
-		return;
-#endif
-#ifdef LIBRNNOISE_ENABLED
-	if (ng->use_rnnoise && ng->rnn_states[0])
-		return;
-#endif
-	/* One speex/rnnoise state for each channel (limit 2) */
-	ng->copy_buffers[0] = bmalloc(frames * channels * sizeof(float));
-#ifdef LIBSPEEXDSP_ENABLED
-	ng->spx_segment_buffers[0] = bmalloc(frames * channels * sizeof(spx_int16_t));
-#endif
-#ifdef LIBRNNOISE_ENABLED
-	ng->rnn_segment_buffers[0] = bmalloc(RNNOISE_FRAME_SIZE * channels * sizeof(float));
-#endif
-	for (size_t c = 1; c < channels; ++c) {
-		ng->copy_buffers[c] = ng->copy_buffers[c - 1] + frames;
-#ifdef LIBSPEEXDSP_ENABLED
-		ng->spx_segment_buffers[c] = ng->spx_segment_buffers[c - 1] + frames;
-#endif
-#ifdef LIBRNNOISE_ENABLED
-		ng->rnn_segment_buffers[c] = ng->rnn_segment_buffers[c - 1] + RNNOISE_FRAME_SIZE;
-#endif
-	}
-	for (size_t i = 0; i < channels; i++)
-		alloc_channel(ng, sample_rate, i, frames);
+	create_buffers(ng);
+	if (use_rnnoise)
+		create_rnnoise(ng, sample_rate);
+	else
+		create_speexdsp(ng, sample_rate);
 
-#ifdef LIBRNNOISE_ENABLED
-	if (sample_rate == RNNOISE_SAMPLE_RATE) {
-		ng->rnn_resampler = NULL;
-		ng->rnn_resampler_back = NULL;
-	} else {
-		struct resample_info src, dst;
-		src.samples_per_sec = sample_rate;
-		src.format = AUDIO_FORMAT_FLOAT_PLANAR;
-		src.speakers = convert_speaker_layout((uint8_t)channels);
-
-		dst.samples_per_sec = RNNOISE_SAMPLE_RATE;
-		dst.format = AUDIO_FORMAT_FLOAT_PLANAR;
-		dst.speakers = convert_speaker_layout((uint8_t)channels);
-
-		ng->rnn_resampler = audio_resampler_create(&dst, &src);
-		ng->rnn_resampler_back = audio_resampler_create(&src, &dst);
-	}
-#endif
+	/* The audio thread may be filtering: it sees the change only now. */
+	os_atomic_set_bool(&ng->use_rnnoise, use_rnnoise);
 }
 
 static void *noise_suppress_create(obs_data_t *settings, obs_source_t *filter)
@@ -271,14 +288,7 @@ static inline void process_speexdsp(struct noise_suppress_data *ng)
 
 	/* Convert to 16bit */
 	for (size_t i = 0; i < ng->channels; i++)
-		for (size_t j = 0; j < ng->frames; j++) {
-			float s = ng->copy_buffers[i][j];
-			if (s > 1.0f)
-				s = 1.0f;
-			else if (s < -1.0f)
-				s = -1.0f;
-			ng->spx_segment_buffers[i][j] = (spx_int16_t)(s * c_32_to_16);
-		}
+		obs_filters_noise_suppress_to_i16(ng->copy_buffers[i], ng->spx_segment_buffers[i], ng->frames);
 
 	/* Execute */
 	for (size_t i = 0; i < ng->channels; i++)
@@ -286,8 +296,7 @@ static inline void process_speexdsp(struct noise_suppress_data *ng)
 
 	/* Convert back to 32bit */
 	for (size_t i = 0; i < ng->channels; i++)
-		for (size_t j = 0; j < ng->frames; j++)
-			ng->copy_buffers[i][j] = (float)ng->spx_segment_buffers[i][j] / c_16_to_32;
+		obs_filters_noise_suppress_from_i16(ng->spx_segment_buffers[i], ng->copy_buffers[i], ng->frames);
 #else
 	UNUSED_PARAMETER(ng);
 #endif
@@ -298,28 +307,20 @@ static inline void process_rnnoise(struct noise_suppress_data *ng)
 #ifdef LIBRNNOISE_ENABLED
 	/* Adjust signal level to what RNNoise expects, resample if necessary */
 	if (ng->rnn_resampler) {
-		float *output[MAX_PREPROC_CHANNELS];
-		uint32_t out_frames;
+		/* Silence if the resampler fails. */
+		float *output[MAX_PREPROC_CHANNELS] = {NULL};
+		uint32_t out_frames = 0;
 		uint64_t ts_offset;
 		audio_resampler_resample(ng->rnn_resampler, (uint8_t **)output, &out_frames, &ts_offset,
 					 (const uint8_t **)(void *)ng->copy_buffers, (uint32_t)ng->frames);
 
-		for (size_t i = 0; i < ng->channels; i++) {
-			for (ssize_t j = 0, k = (ssize_t)out_frames - RNNOISE_FRAME_SIZE; j < RNNOISE_FRAME_SIZE;
-			     ++j, ++k) {
-				if (k >= 0) {
-					ng->rnn_segment_buffers[i][j] = output[i][k] * 32768.0f;
-				} else {
-					ng->rnn_segment_buffers[i][j] = 0;
-				}
-			}
-		}
+		for (size_t i = 0; i < ng->channels; i++)
+			obs_filters_noise_suppress_copy_last(output[i], out_frames, ng->rnn_segment_buffers[i],
+							     RNNOISE_FRAME_SIZE, 32768.0f);
 	} else {
-		for (size_t i = 0; i < ng->channels; i++) {
-			for (size_t j = 0; j < RNNOISE_FRAME_SIZE; ++j) {
-				ng->rnn_segment_buffers[i][j] = ng->copy_buffers[i][j] * 32768.0f;
-			}
-		}
+		for (size_t i = 0; i < ng->channels; i++)
+			obs_filters_noise_suppress_copy_last(ng->copy_buffers[i], RNNOISE_FRAME_SIZE,
+							     ng->rnn_segment_buffers[i], RNNOISE_FRAME_SIZE, 32768.0f);
 	}
 
 	/* Compare the actual segment after buffering and resampling. A later
@@ -347,41 +348,33 @@ static inline void process_rnnoise(struct noise_suppress_data *ng)
 
 	/* Revert signal level adjustment, resample back if necessary */
 	if (ng->rnn_resampler) {
-		float *output[MAX_PREPROC_CHANNELS];
-		uint32_t out_frames;
+		/* Silence if the resampler fails. */
+		float *output[MAX_PREPROC_CHANNELS] = {NULL};
+		uint32_t out_frames = 0;
 		uint64_t ts_offset;
 		audio_resampler_resample(ng->rnn_resampler_back, (uint8_t **)output, &out_frames, &ts_offset,
 					 (const uint8_t **)(void *)ng->rnn_segment_buffers, RNNOISE_FRAME_SIZE);
 
-		for (size_t i = 0; i < ng->channels; i++) {
-			for (ssize_t j = 0, k = (ssize_t)out_frames - (ssize_t)ng->frames; j < (ssize_t)ng->frames;
-			     ++j, ++k) {
-				if (k >= 0) {
-					ng->copy_buffers[i][j] = output[i][k] / 32768.0f;
-				} else {
-					ng->copy_buffers[i][j] = 0;
-				}
-			}
-		}
+		for (size_t i = 0; i < ng->channels; i++)
+			obs_filters_noise_suppress_copy_last(output[i], out_frames, ng->copy_buffers[i], ng->frames,
+							     1.0f / 32768.0f);
 	} else {
-		for (size_t i = 0; i < ng->channels; i++) {
-			for (size_t j = 0; j < RNNOISE_FRAME_SIZE; ++j) {
-				ng->copy_buffers[i][j] = ng->rnn_segment_buffers[i][j] / 32768.0f;
-			}
-		}
+		for (size_t i = 0; i < ng->channels; i++)
+			obs_filters_noise_suppress_copy_last(ng->rnn_segment_buffers[i], RNNOISE_FRAME_SIZE,
+							     ng->copy_buffers[i], RNNOISE_FRAME_SIZE, 1.0f / 32768.0f);
 	}
 #else
 	UNUSED_PARAMETER(ng);
 #endif
 }
 
-static inline void process(struct noise_suppress_data *ng)
+static inline void process(struct noise_suppress_data *ng, bool use_rnnoise)
 {
 	/* Pop from input deque */
 	for (size_t i = 0; i < ng->channels; i++)
 		deque_pop_front(&ng->input_buffers[i], ng->copy_buffers[i], ng->frames * sizeof(float));
 
-	if (ng->use_rnnoise) {
+	if (use_rnnoise) {
 		process_rnnoise(ng);
 	} else {
 		process_speexdsp(ng);
@@ -412,24 +405,35 @@ static void reset_data(struct noise_suppress_data *ng)
 	clear_deque(&ng->info_buffer);
 }
 
+/* A method whose library is not compiled in passes the audio through. */
+static inline bool backend_ready(const struct noise_suppress_data *ng, bool use_rnnoise)
+{
+#ifdef LIBSPEEXDSP_ENABLED
+	if (!use_rnnoise)
+		return ng->spx_states[0] != NULL;
+#endif
+#ifdef LIBRNNOISE_ENABLED
+	if (use_rnnoise)
+		return ng->rnn_states[0] != NULL;
+#endif
+	UNUSED_PARAMETER(use_rnnoise);
+	return ng->copy_buffers[0] != NULL;
+}
+
 static struct obs_audio_data *noise_suppress_filter_audio(void *data, struct obs_audio_data *audio)
 {
 	struct noise_suppress_data *ng = data;
 	struct ng_audio_info info;
 	size_t segment_size = ng->frames * sizeof(float);
 	size_t out_size;
+	/* one method for the whole packet */
+	const bool use_rnnoise = os_atomic_load_bool(&ng->use_rnnoise);
 #ifdef OBS_BUNDLED_RNNOISE
-	ng->has_mono_src = ng->use_rnnoise && !ng->rnn_independent && ng->channels == 2 &&
+	ng->has_mono_src = use_rnnoise && !ng->rnn_independent && ng->channels == 2 &&
 			   obs_source_get_speaker_layout(obs_filter_get_parent(ng->context)) == SPEAKERS_MONO;
 #endif
-#ifdef LIBSPEEXDSP_ENABLED
-	if (!ng->spx_states[0])
+	if (!backend_ready(ng, use_rnnoise))
 		return audio;
-#endif
-#ifdef LIBRNNOISE_ENABLED
-	if (!ng->rnn_states[0])
-		return audio;
-#endif
 
 	/* -----------------------------------------------
 	 * if timestamp has dramatically changed, consider it a new stream of
@@ -458,7 +462,7 @@ static struct obs_audio_data *noise_suppress_filter_audio(void *data, struct obs
 	/* -----------------------------------------------
 	 * pop/process each 10ms segments, push back to output deque */
 	while (ng->input_buffers[0].size >= segment_size)
-		process(ng);
+		process(ng, use_rnnoise);
 
 	/* -----------------------------------------------
 	 * peek front of info deque, check to see if we have enough to
@@ -474,12 +478,15 @@ static struct obs_audio_data *noise_suppress_filter_audio(void *data, struct obs
 	 * if there's enough audio data buffered in the output deque,
 	 * pop and return a packet */
 	deque_pop_front(&ng->info_buffer, NULL, sizeof(info));
-	/* out_size is in bytes; output_data holds floats (#6571). */
-	const size_t out_floats = out_size / sizeof(float);
-	da_resize(ng->output_data, out_floats * ng->channels);
+	/* out_size is in bytes; output_data holds floats (#6571). Each channel
+	 * starts at a multiple of 8 floats, 32 bytes, like a buffer of its own:
+	 * the volume meter shows 0 dB for a channel that is not at a 16-byte
+	 * boundary (#7663). */
+	const size_t channel_floats = (out_size / sizeof(float) + 7) & ~(size_t)7;
+	da_resize(ng->output_data, channel_floats * ng->channels);
 
 	for (size_t i = 0; i < ng->channels; i++) {
-		ng->output_audio.data[i] = (uint8_t *)&ng->output_data.array[i * out_floats];
+		ng->output_audio.data[i] = (uint8_t *)&ng->output_data.array[i * channel_floats];
 
 		deque_pop_front(&ng->output_buffers[i], ng->output_audio.data[i], out_size);
 	}

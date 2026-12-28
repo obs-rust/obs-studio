@@ -176,7 +176,7 @@ void compat_result_free(struct compat_result *res)
 	bfree(res);
 }
 
-void compat_json_free()
+void compat_json_free(void)
 {
 	json_decref(compat_entries);
 }

@@ -209,6 +209,7 @@ static void do_log(int log_level, const char *msg, va_list args, void *param)
 	va_copy(args2, args);
 
 	vsnprintf(str, sizeof(str), msg, args);
+	moduleLoadLogCaptureObserve(str);
 
 	obs_main_host_log_debugger(str);
 
@@ -651,7 +652,8 @@ static int run_program(fstream &logFile, int argc, char *argv[])
 					    return true;
 				    },
 				    display)) {
-				blog(LOG_WARNING, "Could not listen for instance activation requests");
+				blog(LOG_WARNING, "Could not listen for instance activation requests: %s",
+				     QT_TO_UTF8(activationServer.error()));
 			}
 		}
 
@@ -721,7 +723,8 @@ int main(int argc, char *argv[])
 
 	base_get_log_handler(&def_log_handler, nullptr);
 
-	obs_set_cmdline_args(argc, argv);
+	/* libobs gets it right before obs_startup() (#7803). */
+	SaveLaunchArguments(argc, argv);
 
 	for (int i = 1; i < argc; i++) {
 		if (arg_is(argv[i], "--multi", "-m")) {

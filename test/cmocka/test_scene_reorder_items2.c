@@ -19,7 +19,10 @@
  *     new order), none on a group's scene;
  *   - on a showing scene a visible item's source stays shown once and a
  *     hidden one's stays hidden, into and out of a group, and both end at 0
- *     when the scene stops showing.
+ *     when the scene stops showing;
+ *   - no group is ever in its own list when the hotkeys move, whose signals
+ *     run handlers that can walk the scene (#7954). The C reference fails this case
+ *     (an intentional difference in rust/README.md), so it is skipped there.
  *
  * The recursion crash itself is test_group_recursion; the hidden-group drift
  * of the active-child link is test_group_active_refs.
@@ -30,6 +33,7 @@
 #include <stddef.h>
 #include <setjmp.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include <cmocka.h>
@@ -647,6 +651,76 @@ static void active_children_follow_the_items(void **state)
 	drain();
 }
 
+static bool running_c_reference(void)
+{
+	const char *names[] = {"LD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH", "PATH"};
+	for (size_t i = 0; i < 3; i++) {
+		const char *value = getenv(names[i]);
+		if (value && strstr(value, "obs-c-reference"))
+			return true;
+	}
+	return false;
+}
+
+struct self_walk {
+	obs_sceneitem_t *group;
+	int calls;
+	int wrong;
+	int left;
+};
+
+static bool find_self(obs_scene_t *scene, obs_sceneitem_t *item, void *param)
+{
+	(void)scene;
+	struct self_walk *w = param;
+	if (item == w->group)
+		w->wrong++;
+	return item != w->group && --w->left > 0;
+}
+
+static void on_hotkey(void *data, calldata_t *cd)
+{
+	(void)cd;
+	struct self_walk *w = data;
+	w->calls++;
+	w->left = MAX_ITEMS;
+	obs_scene_enum_items(obs_sceneitem_group_get_scene(w->group), find_self, w);
+}
+
+/* The item before the group moves into it, the frontend's most common move. */
+static void a_group_is_never_in_itself(void **state)
+{
+	(void)state;
+	if (running_c_reference()) {
+		fprintf(stderr, "skipped: libobs-c-reference fails this case\n");
+		return;
+	}
+	obs_scene_t *scene = obs_scene_create("reorder2-self");
+	assert_non_null(scene);
+	obs_source_t *input = new_input("reorder2-self-input");
+	obs_sceneitem_t *a = obs_scene_add(scene, input);
+	obs_sceneitem_t *g = obs_scene_add_group(scene, "reorder2-self-group");
+	assert_non_null(a);
+	assert_non_null(g);
+
+	struct self_walk w = {.group = g};
+	signal_handler_t *core = obs_get_signal_handler();
+	signal_handler_connect(core, "hotkey_register", on_hotkey, &w);
+	signal_handler_connect(core, "hotkey_unregister", on_hotkey, &w);
+	struct obs_sceneitem_order_info into[] = {{NULL, g}, {g, a}};
+	assert_true(obs_scene_reorder_items2(scene, into, 2));
+	signal_handler_disconnect(core, "hotkey_unregister", on_hotkey, &w);
+	signal_handler_disconnect(core, "hotkey_register", on_hotkey, &w);
+
+	assert_true(w.calls >= 2);
+	assert_int_equal(w.wrong, 0);
+	assert_list(obs_sceneitem_group_get_scene(g), 1, a);
+
+	obs_source_release(input);
+	obs_scene_release(scene);
+	drain();
+}
+
 static int setup(void **state)
 {
 	(void)state;
@@ -688,6 +762,7 @@ int main(void)
 		cmocka_unit_test(reorders_the_scene),
 		cmocka_unit_test(moves_items_between_groups),
 		cmocka_unit_test(active_children_follow_the_items),
+		cmocka_unit_test(a_group_is_never_in_itself),
 	};
 	return cmocka_run_group_tests(tests, setup, teardown);
 }

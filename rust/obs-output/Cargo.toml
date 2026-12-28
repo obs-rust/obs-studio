@@ -18,4 +18,5 @@ test = false
 # delay_data is a C struct deque, pushed and popped in place (obs-util ffi);
 # obs-util also provides os_gettime_ns and the bmem allocator.
 obs-util = { path = "../obs-util" }
+obs-core = { path = "../obs-core" }
 obs-media-io = { path = "../obs-media-io" }

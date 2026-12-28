@@ -1,6 +1,7 @@
 //! Linux host [`LinuxPlatformProbe`] implementation (#6897):
-//! - Fast-path DRM fdinfo scanning filtered by char device major `226`
-//!   (`/proc/self/fd` always, plus same-UID `/proc/<pid>/fd` outside PID sandboxes)
+//! - Cached DRM card topology with direct dynamic sysfs reads (#7445)
+//! - Fast-path DRM fdinfo scanning filtered by `/dev/dri/` symlink prefix +
+//!   char device major `226`, with per-PID fd caching across 1 Hz ticks (#7445)
 //! - AMD sysfs `gpu_metrics` / `gpu_busy_percent` (with D3cold `runtime_status` guard)
 //! - NVIDIA `dlopen("libnvidia-ml.so.1")` NVENC/NVDEC/VRAM/RunningProcesses
 //! - Intel PMU availability probe with silent fallback to `fdinfo`.
@@ -11,13 +12,18 @@ use std::path::Path;
 use std::time::Instant;
 
 use crate::backend::GpuTelemetryBackend;
-use crate::fdinfo::{FdinfoClient, FdinfoProcessSnapshot, parse_fdinfo};
+use crate::fdinfo::{FdinfoProcessSnapshot, ProcFdinfoScanner};
 use crate::linux_model::{LinuxNvmlSample, LinuxPlatformProbe, LinuxTelemetryBackend};
-use crate::{AmdGpuMetrics, DrmCardInfo, GpuDevice, RenderAdapter, RenderHint, Utilization};
+use crate::{
+    AmdGpuMetrics, CachedDrmCard, DrmCardInfo, GpuDevice, RenderAdapter, RenderHint, Utilization,
+};
 
 const S_IFMT: u32 = 0o170_000;
 const S_IFCHR: u32 = 0o020_000;
 const DRM_CHAR_MAJOR: u64 = 226;
+/// Re-scan `/sys/class/drm` every 30 ticks to detect GPU hotplug while keeping
+/// steady-state 1 Hz ticks to direct sysfs reads.
+const DRM_TOPOLOGY_RESCAN_TICKS: u64 = 30;
 
 fn linux_major(rdev: u64) -> u64 {
     ((rdev >> 8) & 0xfff) | ((rdev >> 32) & !0xfff)
@@ -28,30 +34,6 @@ fn is_drm_char_fd(fd_path: &Path) -> bool {
         return false;
     };
     (meta.mode() & S_IFMT) == S_IFCHR && linux_major(meta.rdev()) == DRM_CHAR_MAJOR
-}
-
-/// Fast-path scan of `/proc/<pid>/fd` -> `/proc/<pid>/fdinfo/<fd>`, opening
-/// fdinfo files ONLY for file descriptors whose target is char major 226 (DRM).
-fn read_pid_drm_fdinfo(proc_pid_dir: &Path) -> Vec<FdinfoClient> {
-    let fd_dir = proc_pid_dir.join("fd");
-    let fdinfo_dir = proc_pid_dir.join("fdinfo");
-    let Ok(entries) = std::fs::read_dir(&fd_dir) else {
-        return Vec::new();
-    };
-    let mut clients = Vec::new();
-    for entry in entries.flatten() {
-        let fd_path = entry.path();
-        if !is_drm_char_fd(&fd_path) {
-            continue;
-        }
-        let fd_name = entry.file_name();
-        if let Ok(text) = std::fs::read_to_string(fdinfo_dir.join(fd_name))
-            && let Some(client) = parse_fdinfo(&text)
-        {
-            clients.push(client);
-        }
-    }
-    clients
 }
 
 fn read_proc_comm(proc_pid_dir: &Path) -> Option<String> {
@@ -83,6 +65,9 @@ struct RealLinuxProbe {
     uid: Option<u32>,
     _intel_pmu_ok: bool,
     pid_names: BTreeMap<u32, Option<String>>,
+    drm_cards: Vec<CachedDrmCard>,
+    drm_ticks: u64,
+    fdinfo_scanner: ProcFdinfoScanner,
 }
 
 impl RealLinuxProbe {
@@ -94,13 +79,40 @@ impl RealLinuxProbe {
             uid: self_uid(),
             _intel_pmu_ok: probe_intel_pmu_available(),
             pid_names: BTreeMap::new(),
+            drm_cards: Vec::new(),
+            drm_ticks: 0,
+            fdinfo_scanner: ProcFdinfoScanner::default(),
         }
     }
 }
 
 impl LinuxPlatformProbe for RealLinuxProbe {
     fn detect_drm_cards(&mut self) -> Vec<DrmCardInfo> {
-        crate::detect_drm_cards(Path::new("/"))
+        let root = Path::new("/");
+        let rescan =
+            self.drm_cards.is_empty() || self.drm_ticks.is_multiple_of(DRM_TOPOLOGY_RESCAN_TICKS);
+        self.drm_ticks = self.drm_ticks.wrapping_add(1);
+        if rescan {
+            self.drm_cards = crate::detect_drm_cards_cached(root);
+        }
+        let mut refreshed = Vec::with_capacity(self.drm_cards.len());
+        let mut any_missing = false;
+        for card in &mut self.drm_cards {
+            if let Some(info) = card.refresh() {
+                refreshed.push(info);
+            } else {
+                any_missing = true;
+            }
+        }
+        if any_missing {
+            self.drm_cards = crate::detect_drm_cards_cached(root);
+            refreshed = self
+                .drm_cards
+                .iter_mut()
+                .filter_map(CachedDrmCard::refresh)
+                .collect();
+        }
+        refreshed
     }
 
     fn extra_nvidia_devices(&mut self) -> Vec<GpuDevice> {
@@ -165,53 +177,17 @@ impl LinuxPlatformProbe for RealLinuxProbe {
     fn read_fdinfo_processes(&mut self) -> (u64, Vec<FdinfoProcessSnapshot>, bool) {
         let ts_ns = self.started_at.elapsed().as_nanos() as u64;
         let self_pid = std::process::id();
-        let mut out = Vec::new();
-
-        // Always scan `/proc/self/fd` first (works inside strict Flatpak/Snap).
-        let self_dir = Path::new("/proc/self");
-        let self_clients = read_pid_drm_fdinfo(self_dir);
-        if !self_clients.is_empty() {
-            out.push(FdinfoProcessSnapshot {
-                pid: self_pid,
-                name: read_proc_comm(self_dir).unwrap_or_else(|| "obs".to_owned()),
-                clients: self_clients,
-            });
-        }
-
-        // Outside PID sandboxes, scan same-UID `/proc/<pid>/fd` for top consumers.
-        let mut scanned_external = false;
-        if !self.sandboxed
-            && let Some(my_uid) = self.uid
-            && let Ok(entries) = std::fs::read_dir("/proc")
-        {
-            scanned_external = true;
-            for entry in entries.flatten() {
-                let name_os = entry.file_name();
-                let Some(name_str) = name_os.to_str() else {
-                    continue;
-                };
-                let Ok(pid) = name_str.parse::<u32>() else {
-                    continue;
-                };
-                if pid == self_pid {
-                    continue;
-                }
-                let proc_dir = entry.path();
-                if std::fs::metadata(&proc_dir).map(|m| m.uid()).ok() != Some(my_uid) {
-                    continue;
-                }
-                let clients = read_pid_drm_fdinfo(&proc_dir);
-                if !clients.is_empty() {
-                    let proc_name =
-                        read_proc_comm(&proc_dir).unwrap_or_else(|| format!("PID {pid}"));
-                    out.push(FdinfoProcessSnapshot {
-                        pid,
-                        name: proc_name,
-                        clients,
-                    });
-                }
-            }
-        }
+        let scan_external = !self.sandboxed && self.uid.is_some();
+        let my_uid = self.uid;
+        let (out, scanned_external) = self.fdinfo_scanner.scan(
+            Path::new("/proc"),
+            self_pid,
+            scan_external,
+            |proc_dir| {
+                my_uid.is_some_and(|u| std::fs::metadata(proc_dir).map(|m| m.uid()).ok() == Some(u))
+            },
+            is_drm_char_fd,
+        );
         (ts_ns, out, scanned_external)
     }
 

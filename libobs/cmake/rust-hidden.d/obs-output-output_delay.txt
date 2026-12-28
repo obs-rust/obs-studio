@@ -1,7 +1,9 @@
 # obs-output-delay.c: obs-output.c calls them inside libobs and installs
 # process_delay as the encoded packet callback. Declared in obs-internal.h
-# without EXPORT, so the shims stay hidden the same way.
+# without EXPORT, so the shims stay hidden the same way. The checked start
+# keeps the join outside the video reset lock (#8092).
 process_delay
 obs_output_delay_start
+obs_output_delay_start_checked
 obs_output_delay_stop
 obs_output_cleanup_delay

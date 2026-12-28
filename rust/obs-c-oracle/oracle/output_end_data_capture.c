@@ -25,6 +25,10 @@
  * its level and formatted text; after the call the log gets the state.
  * Planted mutants of the original run through the same probe.
  *
+ * The threads are the Rust owner's in libobs (#7705). Here the Rust side takes
+ * the steps of the original instead, through the oracle_ed_* functions below;
+ * the state after the call says whether the output has the created handle.
+ *
  * Intentional difference (#7086): the Rust resets the stop code right after
  * the stop parameters copy it, before a thread starts or "stop" is sent; the
  * original resets it last, after the end thread can have woken a new start.
@@ -197,14 +201,17 @@ static int ed_pthread_join(pthread_t thread, void **value)
 static void *end_data_capture_thread(void *data);
 static void *shutdown_unstarted_encoders_thread(void *data);
 
+/* Every byte of the handle that a create answers. */
+#define CREATED_HANDLE 0x5C
+
 static int ed_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(void *), void *arg)
 {
 	struct obs_output *output = current_run->output;
 	int64_t which = start == end_data_capture_thread ? 1 : start == shutdown_unstarted_encoders_thread ? 2 : 3;
-	record(OP_CREATE,
-	       which | (int64_t)(arg == output) << 2 | (int64_t)(thread == &output->end_data_capture_thread) << 3 |
-		       (int64_t)(attr == NULL) << 4,
-	       state_of(output));
+	record(OP_CREATE, which | (int64_t)(arg == output) << 2 | (int64_t)(attr == NULL) << 4, state_of(output));
+	/* The last record tells whether the handle is there. */
+	if (current_run->script->create_ret == 0)
+		memset(thread, CREATED_HANDLE, sizeof(*thread));
 	return current_run->script->create_ret;
 }
 
@@ -252,6 +259,40 @@ static void *shutdown_unstarted_encoders_thread(void *data)
 {
 	record(OP_SHUTDOWN_BODY, data == current_run->output, state_of(current_run->output));
 	return NULL;
+}
+
+/* The steps of the original on the output's thread, for the Rust side. */
+bool oracle_ed_ending(const obs_output_t *output);
+void oracle_ed_join(obs_output_t *output);
+int oracle_ed_start(obs_output_t *output, bool shutdown);
+void oracle_ed_run_end(obs_output_t *output);
+
+bool oracle_ed_ending(const obs_output_t *output)
+{
+	return data_capture_ending(output);
+}
+
+void oracle_ed_join(obs_output_t *output)
+{
+	join_end_data_capture_thread(output);
+}
+
+/* Without a thread, only a failed shutdown is not active any more. */
+int oracle_ed_start(obs_output_t *output, bool shutdown)
+{
+	os_atomic_set_bool(&output->end_data_capture_thread_active, true);
+	int ret = pthread_create(&output->end_data_capture_thread, NULL,
+				 shutdown ? shutdown_unstarted_encoders_thread : end_data_capture_thread, output);
+	if (ret == 0)
+		os_atomic_set_bool(&output->end_data_capture_thread_joinable, true);
+	else if (shutdown)
+		os_atomic_set_bool(&output->end_data_capture_thread_active, false);
+	return ret;
+}
+
+void oracle_ed_run_end(obs_output_t *output)
+{
+	end_data_capture_thread(output);
 }
 
 /* The adapter's call into Rust goes to the export under test. */
@@ -489,7 +530,10 @@ static void run(struct ed_log *log, const struct ed_side *side, const struct ed_
 		side->internal(arg, s->mode == MODE_INTERNAL_SIGNAL);
 	base_set_log_handler(saved_handler, saved_param);
 
-	record(OP_STATE, (int64_t)state->tokens, state_of(output));
+	unsigned char handle[sizeof(pthread_t)];
+	memset(handle, CREATED_HANDLE, sizeof(handle));
+	bool stored = memcmp(&output->end_data_capture_thread, handle, sizeof(handle)) == 0;
+	record(OP_STATE, (int64_t)state->tokens | (int64_t)stored << 8, state_of(output));
 
 	current_run = NULL;
 	os_event_destroy(output->stopping_event);

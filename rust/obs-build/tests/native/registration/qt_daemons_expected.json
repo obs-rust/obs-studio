@@ -89,7 +89,9 @@
         "frontend/build/frontend-plugin-manager-installedpluginrow.pch.hpp",
         "frontend/build/frontend-plugin-manager-pluginmanager.pch.hpp",
         "frontend/build/frontend-plugin-manager-pluginmanagerwindow.pch.hpp",
-        "frontend/plugin-manager/PluginManager.hpp"
+        "frontend/plugin-manager/PluginManager.hpp",
+        "frontend/plugin-manager/PluginModuleLoader.hpp",
+        "frontend/utility/ModuleLoadLogCapture.hpp"
       ]
     },
     "test_vst_editor_close": {
@@ -123,9 +125,7 @@
         "test/cmocka/test_pipewire_context_fail.c",
         "plugins/linux-pipewire/formats.c.h",
         "plugins/linux-pipewire/frame-layout.c.h",
-        "plugins/linux-pipewire/frame-pacing.c.h",
-        "plugins/linux-pipewire/pipewire.c.h",
-        "plugins/linux-pipewire/reconnect-policy.c.h"
+        "plugins/linux-pipewire/pipewire.c.h"
       ],
       "requires": {
         "all": [
@@ -136,6 +136,7 @@
       },
       "libraries": [
         "OBS::libobs",
+        "OBS::pipewire-helpers",
         "OBS::native-test-cmocka",
         "OBS::glad",
         "PipeWire::PipeWire"

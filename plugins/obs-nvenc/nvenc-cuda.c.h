@@ -7,6 +7,48 @@
 /* ------------------------------------------------------------------------- */
 /* CUDA Context management                                                   */
 
+#ifndef _WIN32
+struct nvenc_cuda_adapter_query {
+	char *buf;
+	size_t buf_len;
+};
+
+static bool nvenc_cuda_first_adapter_cb(void *param, const char *name, uint32_t id)
+{
+	struct nvenc_cuda_adapter_query *q = param;
+	if (id != 0 || !name || !*name) {
+		return true;
+	}
+	(void)snprintf(q->buf, q->buf_len, "%s", name);
+	return false;
+}
+
+static bool nvenc_cuda_lookup_by_ordinal(int ordinal, int *out_device, void *param)
+{
+	(void)param;
+	CUdevice dev = 0;
+	if (cu->cuDeviceGet(&dev, ordinal) != CUDA_SUCCESS) {
+		return false;
+	}
+	*out_device = (int)dev;
+	return true;
+}
+
+static bool nvenc_cuda_lookup_by_pci(const char *pci_bus_id, int *out_device, void *param)
+{
+	(void)param;
+	if (!cu->cuDeviceGetByPCIBusId) {
+		return false;
+	}
+	CUdevice dev = 0;
+	if (cu->cuDeviceGetByPCIBusId(&dev, pci_bus_id) != CUDA_SUCCESS) {
+		return false;
+	}
+	*out_device = (int)dev;
+	return true;
+}
+#endif
+
 bool cuda_ctx_init(struct nvenc_data *enc, obs_data_t *settings, const bool texture)
 {
 #ifdef _WIN32
@@ -20,22 +62,28 @@ bool cuda_ctx_init(struct nvenc_data *enc, obs_data_t *settings, const bool text
 	int gpu = (int)obs_data_get_int(settings, "device");
 #ifndef _WIN32
 	/* CUDA can do fairly efficient cross-GPU OpenGL mappings, allow it as
-	 * a hidden option or when cross-GPU offload is explicitly enabled (#6979). */
+	 * a hidden option or when cross-GPU offload is explicitly enabled (#6979, #7517). */
+	const bool has_offload_gpu = obs_data_has_user_value(settings, "gpu_offload_cuda_device");
 	const int offload_gpu = (int)obs_data_get_int(settings, "gpu_offload_cuda_device");
 	const char *offload_dev = obs_data_get_string(settings, "gpu_offload_device");
-	const bool offload_enabled = obs_data_get_bool(settings, "gpu_offload_enabled") ||
-				     obs_data_has_user_value(settings, "gpu_offload_cuda_device") ||
+	const bool offload_enabled = obs_data_get_bool(settings, "gpu_offload_enabled") || has_offload_gpu ||
 				     (offload_dev && *offload_dev);
-	if (offload_enabled && obs_data_has_user_value(settings, "gpu_offload_cuda_device") && offload_gpu >= 0) {
-		gpu = offload_gpu;
-	}
+	struct nvenc_cuda_offload_target offload_target;
+	nvenc_cuda_parse_offload_target(offload_dev, has_offload_gpu, offload_gpu, &offload_target);
 	bool force_cuda_tex = obs_data_get_bool(settings, "force_cuda_tex") || offload_enabled;
 	if (offload_enabled) {
 		enc->offload_cross_adapter = true;
 		enc->offload_transport = texture ? OBS_GPU_OFFLOAD_TRANSPORT_DMABUF_PRIME_SYSMEM
 						 : OBS_GPU_OFFLOAD_TRANSPORT_VULKAN_HOST_STAGING;
+		obs_enter_graphics();
+		struct nvenc_cuda_adapter_query query = {enc->offload_source_id, sizeof(enc->offload_source_id)};
+		gs_enum_adapters(nvenc_cuda_first_adapter_cb, &query);
+		obs_leave_graphics();
 		if (offload_dev && *offload_dev) {
 			(void)snprintf(enc->offload_dest_id, sizeof(enc->offload_dest_id), "%s", offload_dev);
+		} else if (offload_target.kind == NVENC_CUDA_OFFLOAD_TARGET_ORDINAL) {
+			(void)snprintf(enc->offload_dest_id, sizeof(enc->offload_dest_id), "cuda:%d",
+				       offload_target.ordinal);
 		} else {
 			(void)snprintf(enc->offload_dest_id, sizeof(enc->offload_dest_id), "cuda:%d",
 				       gpu >= 0 ? gpu : 0);
@@ -56,7 +104,22 @@ bool cuda_ctx_init(struct nvenc_data *enc, obs_data_t *settings, const bool text
 	CU_FAILED(cu->cuDeviceGet(&device, gpu))
 #else
 	if (!texture || force_cuda_tex) {
-		CU_FAILED(cu->cuDeviceGet(&device, gpu))
+		if (offload_enabled && offload_target.kind != NVENC_CUDA_OFFLOAD_TARGET_NONE) {
+			int resolved_dev = 0;
+			if (!nvenc_cuda_select_offload_device(&offload_target, gpu, count, nvenc_cuda_lookup_by_ordinal,
+							      nvenc_cuda_lookup_by_pci, NULL, &resolved_dev)) {
+				error("Requested NVENC offload CUDA target '%s' is not usable",
+				      (offload_dev && *offload_dev) ? offload_dev : "cuda");
+				return false;
+			}
+			device = (CUdevice)resolved_dev;
+			if (offload_target.kind == NVENC_CUDA_OFFLOAD_TARGET_PCI) {
+				info("Bound NVENC CUDA encoder to explicit PCI GPU '%s' (CUDA device %d)",
+				     offload_target.pci_bus_id, (int)device);
+			}
+		} else {
+			CU_FAILED(cu->cuDeviceGet(&device, gpu))
+		}
 	} else {
 		unsigned int ctx_count = 0;
 		CUdevice devices[2];
@@ -380,9 +443,15 @@ bool cuda_encode(void *data, struct encoder_frame *frame, struct encoder_packet 
 	uint64_t offload_fence = 0ULL;
 	bool offload_ring_ok = false;
 	if (enc->offload.active) {
-		offload_ring_ok = obs_gpu_offload_encoder_begin_transfer(&enc->offload, frame->pts,
-									 (uint64_t)(uintptr_t)surf->tex,
-									 os_gettime_ns(), NULL, &offload_fence);
+		const uint64_t now_ns = os_gettime_ns();
+		video_t *video = obs_encoder_video(enc->encoder);
+		if (video) {
+			obs_gpu_offload_encoder_sync_skipped_frames(&enc->offload,
+								    video_output_get_skipped_frames(video),
+								    &enc->offload_last_skipped, now_ns);
+		}
+		offload_ring_ok = obs_gpu_offload_encoder_begin_transfer(
+			&enc->offload, frame->pts, (uint64_t)(uintptr_t)surf->tex, now_ns, NULL, &offload_fence);
 	}
 
 	if (!copy_frame(enc, frame, surf)) {
@@ -392,10 +461,6 @@ bool cuda_encode(void *data, struct encoder_frame *frame, struct encoder_packet 
 		return false;
 	}
 
-	if (offload_ring_ok) {
-		obs_gpu_offload_encoder_complete_transfer(&enc->offload, offload_fence, os_gettime_ns());
-	}
-
 	/* ------------------------------------ */
 	/* map output tex so nvenc can use it   */
 
@@ -403,13 +468,25 @@ bool cuda_encode(void *data, struct encoder_frame *frame, struct encoder_packet 
 	map.registeredResource = surf->res;
 	map.mappedBufferFmt = enc->surface_format;
 
-	if (NV_FAILED(nv.nvEncMapInputResource(enc->session, &map)))
+	if (NV_FAILED(nv.nvEncMapInputResource(enc->session, &map))) {
+		if (enc->offload.active) {
+			obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
+		}
 		return false;
+	}
 
 	surf->mapped_res = map.mappedResource;
 
 	/* ------------------------------------ */
 	/* do actual encode call                */
 
-	return nvenc_encode_base(enc, bs, surf->mapped_res, frame->pts, packet, received_packet);
+	const bool ok = nvenc_encode_base(enc, bs, surf->mapped_res, frame->pts, packet, received_packet);
+	if (ok) {
+		if (offload_ring_ok) {
+			obs_gpu_offload_encoder_complete_transfer(&enc->offload, offload_fence, os_gettime_ns());
+		}
+	} else if (enc->offload.active) {
+		obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
+	}
+	return ok;
 }

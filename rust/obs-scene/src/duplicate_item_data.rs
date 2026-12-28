@@ -22,7 +22,14 @@
 //!
 //! The safe core decides the order and builds the names. C keeps the items'
 //! fields, the setters, the transition duplicate, the hotkey calls and
-//! `obs_data_apply()` behind [`ItemData`]. No intentional differences.
+//! `obs_data_apply()` behind [`ItemData`].
+//!
+//! Intentional difference: the original reads the source item's transition
+//! with no lock and no reference, and `obs_scene_duplicate()` copies outside
+//! the scene's lock, so another thread that replaces the transition could
+//! release its last reference during the duplicate (#7783). Here
+//! [`ItemData::transition`] gives a reference, read under the lock the
+//! setter swaps the slot under, released after the copy is set.
 
 /// The fields and calls of the copy.
 pub trait ItemData {
@@ -44,7 +51,9 @@ pub trait ItemData {
     /// The plain field copies, `dst->selected = src->selected` to
     /// `dst->bounds_crop = src->bounds_crop`.
     fn copy_fields(&mut self, dst: Self::Item, src: Self::Item);
-    /// `item->show_transition` or `item->hide_transition`.
+    /// A reference to `item->show_transition` or `item->hide_transition`,
+    /// taken under the parent's video lock; [`ItemData::release_transition`]
+    /// gives it back.
     fn transition(&mut self, item: Self::Item, show: bool) -> Option<Self::Transition>;
     /// `obs_source_duplicate(t, obs_source_get_name(t), true)`.
     fn duplicate_transition(&mut self, t: Self::Transition) -> Option<Self::Transition>;
@@ -91,6 +100,7 @@ fn copy_transition<T: ItemData>(t: &mut T, dst: T::Item, src: T::Item, show: boo
         let copy = t.duplicate_transition(from);
         t.set_transition(dst, show, copy);
         t.release_transition(copy);
+        t.release_transition(Some(from));
     }
 }
 

@@ -563,10 +563,42 @@ fn hints_give_a_freed_suffix_out_again_after_forget() {
     }
 
     assert!(table.names.remove(b"Source 3".as_slice()));
-    hints.forget();
+    hints.forget_table(1);
 
     assert_eq!(table.insert(&mut hints, 1, b"Source"), b"Source 3");
     assert_eq!(table.insert(&mut hints, 1, b"Source"), b"Source 11");
+}
+
+#[test]
+fn hints_of_one_table_survive_forget_table_of_another() {
+    const N: usize = 200;
+    let mut hints = Hints::new();
+    let mut kept = Table::default();
+    let mut other = Table::default();
+    for _ in 0..N {
+        kept.insert(&mut hints, 1, b"Source");
+    }
+    other.insert(&mut hints, 2, b"Source");
+    other.insert(&mut hints, 2, b"Source");
+    hints.forget_table(2);
+
+    // Table 2 starts from suffix 2 again: "Source 3" is the first free one.
+    assert_eq!(other.insert(&mut hints, 2, b"Source"), b"Source 3");
+
+    // Table 1's hint is untouched: its next copy asks the name, the hinted
+    // candidate and the next one.
+    let before = kept.lookups;
+    assert_eq!(
+        kept.insert(&mut hints, 1, b"Source"),
+        format!("Source {}", N + 1).into_bytes()
+    );
+    assert_eq!(kept.lookups - before, 3);
+
+    // forget() drops every table's hints.
+    hints.forget();
+    let before = other.lookups;
+    assert_eq!(other.insert(&mut hints, 2, b"Source"), b"Source 4");
+    assert!(other.lookups - before > 3);
 }
 
 #[test]
@@ -600,7 +632,8 @@ fn hints_never_skip_a_free_name() {
     assert_eq!(table.insert(&mut hints, 1, b"Source"), b"Source 6");
 }
 
-/// One step on two tables: add a name, or take one out (and forget).
+/// One step on two tables: add a name, or take one out (and forget its
+/// hints).
 #[derive(Debug, Clone)]
 enum Step {
     Add { table: usize, name: usize },
@@ -634,7 +667,7 @@ proptest! {
                     if !names.is_empty() {
                         let name = names[pick % names.len()].clone();
                         tables[table].names.remove(&name);
-                        hints.forget();
+                        hints.forget_table(table);
                     }
                 }
             }

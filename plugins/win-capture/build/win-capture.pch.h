@@ -70,6 +70,7 @@
 #include "inject-library.h"
 #include "graphics-hook-info.h"
 #include "graphics-hook-ver.h"
+#include "plugins/win-capture/inject-process-cmdline.h"
 
 /* load-graphics-offsets.c */
 #include <util/config-file.h>

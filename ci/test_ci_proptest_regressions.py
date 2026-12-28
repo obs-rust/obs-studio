@@ -33,9 +33,9 @@ TEST_RUN = re.compile(
 )
 REGRESSIONS = "proptest-regressions"
 ARTIFACT_ACTION = "actions/upload-artifact@"
-# The three jobs that run the lane today. Pinned so a rename or a new lane is a
-# test failure rather than a silently uncovered job (#436 selects them per OS).
-EXPECTED_JOBS = {"rust-tests-linux", "rust-tests-macos", "rust-tests-windows"}
+# The four jobs that run the lane today (Linux, Windows, Tier 1 Darling, Tier 3 macOS).
+# Pinned so a rename or a new lane is a test failure rather than a silently uncovered job.
+EXPECTED_JOBS = {"rust-tests-linux", "rust-tests-macos", "rust-tests-macos-darling", "rust-tests-windows"}
 
 
 def jobs(text: str) -> dict[str, str]:

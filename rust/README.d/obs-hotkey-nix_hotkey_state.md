@@ -1,0 +1,5 @@
+# `obs-hotkey::nix_hotkey_state`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-nix-hotkey-state.c.h` | `obs-hotkey::nix_hotkey_state` | Swapped in hybrid `libobs` on Linux and FreeBSD with `ENABLE_WAYLAND` (group `libobs.ported-nix-hotkey-state`); `obs-nix-wayland.c` and `obs-nix-portal-shortcuts.c` call the seven functions inside libobs. The C file has no `EXPORT`, so the shims stay hidden. They are built on every host and unused where Wayland is not. The lock is `obs->hotkeys.mutex`, taken through libobs's hidden `obs_hotkeys_mutex_lock` / `obs_hotkeys_mutex_unlock` at the same points as the C (none for an out-of-range key or for `free`); the shim never reads `obs`. The shortcut list stays the caller's `bmalloc` darray, grown and erased as `da_push_back` and `da_erase` do. A null `state` returns (false) without locking (C dereferences it). Tier 3 compares return values, lock calls, keys, modifiers and the darray (count, capacity, items) after every step of random event sequences. `test_wayland_hotkeys`, `test_portal_shortcuts` and `test_wayland_multiseat` compile the C into themselves, so only Tier 3 compares the swap. |

@@ -12,12 +12,12 @@ static struct obs_core *canvas_release_core;
 void oracle_core_initialized_set(void *core);
 void oracle_obs_weak_canvas_release(obs_weak_canvas_t *weak);
 void oracle_obs_canvas_release(obs_canvas_t *canvas);
-void obs_canvas_release_destroy(obs_canvas_t *canvas);
+static void canvas_release_destroy(obs_canvas_t *canvas);
 
 #define obs canvas_release_core
 #define obs_weak_canvas_release oracle_obs_weak_canvas_release
 #define obs_canvas_release oracle_obs_canvas_release
-#define obs_canvas_destroy obs_canvas_release_destroy
+#define obs_canvas_destroy canvas_release_destroy
 #include "obs-canvas-release.c.h"
 #undef obs_canvas_destroy
 #undef obs_canvas_release
@@ -45,11 +45,10 @@ static __declspec(thread) struct canvas_release_fixture *canvas_release_current;
 static _Thread_local struct canvas_release_fixture *canvas_release_current;
 #endif
 
-/* The release's destroy seam, as obs-canvas-release-fields.c.h names it: the
- * Rust release shim reaches this double here, the original C release through
- * the macro above. Record the counts it sees, then clear the context's
+/* The destroy double: the original C release reaches it through the macro
+ * above, the Rust release as the context's stored destroy. Record the counts it sees, then clear the context's
  * control so any later read of the context is caught. */
-void obs_canvas_release_destroy(obs_canvas_t *canvas)
+static void canvas_release_destroy(obs_canvas_t *canvas)
 {
 	struct canvas_release_fixture *f = canvas_release_current;
 	if (!f)
@@ -60,6 +59,11 @@ void obs_canvas_release_destroy(obs_canvas_t *canvas)
 	o->refs_at_destroy = os_atomic_load_long(&f->control->ref.refs);
 	o->weak_at_destroy = os_atomic_load_long(&f->control->ref.weak_refs);
 	canvas->context.control = NULL;
+}
+
+static void canvas_release_stored_destroy(void *canvas)
+{
+	canvas_release_destroy(canvas);
 }
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -99,6 +103,7 @@ bool oracle_canvas_release_probe(unsigned flags, unsigned releases, long refs, l
 		control.ref.weak_refs = weak;
 		control.canvas = canvas;
 		canvas->context.control = (obs_weak_object_t *)&control;
+		canvas->context.destroy = canvas_release_stored_destroy;
 		memcpy(before, canvas, sizeof(*canvas));
 		struct canvas_release_fixture fixture = {canvas, &control, &observations[side]};
 		canvas_release_current = &fixture;
@@ -142,6 +147,7 @@ bool oracle_canvas_release_final_free(canvas_release_fn release)
 	obs_weak_canvas_t *control = bzalloc(sizeof(*control));
 	control->canvas = canvas;
 	canvas->context.control = (obs_weak_object_t *)control;
+	canvas->context.destroy = canvas_release_stored_destroy;
 	struct canvas_release_fixture fixture = {canvas, control, &o};
 	canvas_release_current = &fixture;
 	oracle_core_initialized_set((void *)(uintptr_t)1);

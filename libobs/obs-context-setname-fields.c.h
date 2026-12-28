@@ -41,21 +41,22 @@ void obs_context_setname_unlock(pthread_mutex_t *mutex)
 }
 
 /* HASH_DEL of context from the table whose head is *ptable. A name leaves
- * the table, so the unique-name hints are dropped (#6515). */
+ * the table, so its unique-name hints are dropped (#6515, #7778). */
 void obs_context_setname_delete(void *ptable, struct obs_context_data *context);
 void obs_context_setname_delete(void *ptable, struct obs_context_data *context)
 {
 	struct obs_context_data **table = ptable;
+	struct obs_context_data *head = *table;
 
 	HASH_DEL(*table, context);
-	obs_context_name_hints_forget();
+	obs_context_name_hints_forget(head);
 }
 
-/* context->name != NULL. */
-bool obs_context_setname_has_name(const struct obs_context_data *context);
-bool obs_context_setname_has_name(const struct obs_context_data *context)
+/* context->name. */
+char *obs_context_setname_name(const struct obs_context_data *context);
+char *obs_context_setname_name(const struct obs_context_data *context)
 {
-	return context->name != NULL;
+	return context->name;
 }
 
 /* da_push_back of context->name to context->rename_cache, which keeps the

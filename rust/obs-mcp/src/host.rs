@@ -155,19 +155,15 @@ pub fn serve_socket(
     options: &StartOptions,
     endpoint: &crate::platform::EndpointOptions,
 ) -> io::Result<()> {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
     let runtime = Runtime::start(options)?;
     let socket = crate::platform::SocketServer::bind(endpoint)?;
-    let stop = Arc::new(AtomicBool::new(false));
+    let stop = crate::platform::StopSignal::new()?;
     let stdin_stop = stop.clone();
     std::thread::spawn(move || {
         let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
-        stdin_stop.store(true, Ordering::Release);
+        stdin_stop.stop();
     });
-    let backend = Rc::new(runtime.backend().with_cancellation(stop.clone()));
+    let backend = Rc::new(runtime.backend().with_cancellation(stop.flag().clone()));
     eprintln!("OBS control socket ready");
-    socket.run(&stop, || ObsBackend::server(&backend))
+    socket.run_until(&stop, || ObsBackend::server(&backend))
 }

@@ -42,6 +42,26 @@ function(obs_msvc_exempt_c4505 target)
   target_compile_options(${target} PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/wd4505>)
 endfunction()
 
+# obs_clang_cl_relax_submodule: Fit a submodule target to clang-cl (#7840)
+#
+# The browser and WebSocket submodules keep their own warning policy (BUILD.md)
+# and are not edited for this build. Their -Wall means -Weverything to clang-cl;
+# /W4 already is clang's -Wall -Wextra, so that option is dropped here. The
+# warnings given after the target stay visible but do not stop the build.
+function(obs_clang_cl_relax_submodule target)
+  if(NOT TARGET ${target})
+    return()
+  endif()
+  get_target_property(_options ${target} COMPILE_OPTIONS)
+  if(_options)
+    list(REMOVE_ITEM _options "$<$<COMPILE_LANG_AND_ID:CXX,GNU,AppleClang,Clang>:-Wall>")
+    set_property(TARGET ${target} PROPERTY COMPILE_OPTIONS "${_options}")
+  endif()
+  foreach(_warning IN LISTS ARGN)
+    target_compile_options(${target} PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,Clang>:-Wno-error=${_warning}>)
+  endforeach()
+endfunction()
+
 # _obs_architecture_matches: ARCHITECTURES entries name a Visual Studio
 # platform on Windows (#3234).
 function(_obs_architecture_matches architecture result_var)
@@ -263,6 +283,11 @@ function(_target_install_obs target)
   cmake_parse_arguments(PARSE_ARGV 0 _TIO "${options}" "${oneValueArgs}" "${multiValueArgs}")
 
   if(_TIO_x86)
+    # A Linux cross build has no 32-bit helpers yet; architecture.cmake warns (#7841).
+    if(CMAKE_CROSSCOMPILING)
+      return()
+    endif()
+
     get_target_property(target_type ${target} TYPE)
     if(target_type STREQUAL EXECUTABLE)
       set(suffix exe)
@@ -623,9 +648,10 @@ macro(_check_library_location location)
       string(REPLACE ".lib" ".dll" _dll_name "${_dll_name}")
       string(REPLACE ".dll" ".pdb" _pdb_name "${_dll_name}")
 
-      find_program(_dll_path NAMES "${_dll_name}" HINTS ${_implib_path} ${_bin_path} NO_CACHE NO_DEFAULT_PATH)
+      # find_file: find_program skips a DLL without the execute bit on a Linux host.
+      find_file(_dll_path NAMES "${_dll_name}" HINTS ${_implib_path} ${_bin_path} NO_CACHE NO_DEFAULT_PATH)
 
-      find_program(_pdb_path NAMES "${_pdb_name}" HINTS ${_implib_path} ${_bin_path} NO_CACHE NO_DEFAULT_PATH)
+      find_file(_pdb_path NAMES "${_pdb_name}" HINTS ${_implib_path} ${_bin_path} NO_CACHE NO_DEFAULT_PATH)
 
       if(_dll_path)
         set(library_location "${_dll_path}")

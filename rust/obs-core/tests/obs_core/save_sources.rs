@@ -1,5 +1,5 @@
 //! Safe mirrors of test_save_sources.c over a recording host: the core's
-//! uuid table in creation order (each source's next link), a sources mutex,
+//! registry of sources in creation order, a sources mutex,
 //! each source's filter type and `removed`, `temp_removed` (hidden) and
 //! `private` fields, and data calls that hand out numbered arrays and saves
 //! and count each save's pushes and releases. Every case of the C test is
@@ -11,13 +11,20 @@
 //! passed, then the callback, then the save, push and release, the next link
 //! read after the source is handled, the mutex held throughout and released
 //! once), a source both removed and private, a callback whose answer for one
-//! source changes between calls, and edits made from the callback.
-use obs_core::save_sources::{Sources, save_sources, save_sources_filtered};
+//! source changes between calls, and edits made from the callback. And what
+//! the C did not do (#7702): each visited source is held until after the
+//! unlock, and one without a reference left is not visited.
+use obs_core::context_registry::{Place, Registry};
+use obs_core::save_sources::{Save, save_sources, save_sources_filtered};
+use obs_core::source_walk::{Listed, Sources};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 const FILTER: u8 = 1;
 const REMOVED: u8 = 2;
 const HIDDEN: u8 = 4;
 const PRIVATE: u8 = 8;
+const DYING: u8 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Event {
@@ -46,24 +53,47 @@ enum Event {
 #[derive(Debug, Clone)]
 struct Source {
     flags: u8,
-    next: Option<usize>,
+}
+
+/// The references a walk holds.
+#[derive(Debug, Default)]
+struct References {
+    locked: bool,
+    held: Vec<usize>,
+    /// Given back, with whether the mutex was held then.
+    given: Vec<(usize, bool)>,
+}
+
+struct Strong(usize, Rc<RefCell<References>>);
+
+impl Drop for Strong {
+    fn drop(&mut self) {
+        let mut references = self.1.borrow_mut();
+        let at = references.held.iter().position(|&id| id == self.0).unwrap();
+        references.held.swap_remove(at);
+        let locked = references.locked;
+        references.given.push((self.0, locked));
+    }
 }
 
 /// One save: its source, its pushes (array numbers) and its releases.
 #[derive(Debug, Clone, Default)]
-struct Save {
+struct Saved {
     source: usize,
     pushed: Vec<usize>,
     released: usize,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Host {
     sources: Vec<Source>,
-    head: Option<usize>,
+    listed: Registry<usize>,
+    /// The source of the last step of a walk.
+    at: Option<usize>,
+    references: Rc<RefCell<References>>,
     depth: usize,
     arrays: usize,
-    saves: Vec<Save>,
+    saves: Vec<Saved>,
     events: Vec<Event>,
 }
 
@@ -80,33 +110,14 @@ impl Host {
     /// Creates a source at the table's tail, as obs_source_create does.
     fn add(&mut self, flags: u8) -> usize {
         let id = self.sources.len();
-        self.sources.push(Source { flags, next: None });
-        match self.tail() {
-            Some(tail) => self.sources[tail].next = Some(id),
-            None => self.head = Some(id),
-        }
+        self.sources.push(Source { flags });
+        self.listed.insert(id, None);
         id
     }
 
-    fn tail(&self) -> Option<usize> {
-        let mut at = self.head?;
-        while let Some(next) = self.sources[at].next {
-            at = next;
-        }
-        Some(at)
-    }
-
-    /// Unlinks a source from the table, as its last release does.
+    /// Takes a source out, as its last release does.
     fn unlist(&mut self, id: usize) {
-        let next = self.sources[id].next;
-        if self.head == Some(id) {
-            self.head = next;
-        } else if let Some(prev) =
-            (0..self.sources.len()).find(|&i| self.sources[i].next == Some(id))
-        {
-            self.sources[prev].next = next;
-        }
-        self.sources[id].next = None;
+        self.listed.remove(id);
     }
 
     fn check(&mut self) {
@@ -159,11 +170,49 @@ impl Host {
             self.events
         );
         assert_eq!(self.depth, 0);
+        let references = self.references.borrow();
+        assert_eq!(references.held, [0; 0]);
+        assert!(
+            references.given.iter().all(|&(_, locked)| !locked),
+            "a reference given back under the mutex: {references:?}"
+        );
+    }
+}
+
+impl Listed for Host {
+    type Source = usize;
+    fn lock(&mut self) {
+        self.events.push(Event::Lock);
+        self.depth += 1;
+        self.at = None;
+        self.references.borrow_mut().locked = true;
+    }
+    fn unlock(&mut self) {
+        self.check();
+        self.events.push(Event::Unlock);
+        self.depth = self.depth.saturating_sub(1);
+        self.references.borrow_mut().locked = self.depth != 0;
+    }
+    fn at(&mut self, place: Place) -> Option<(Place, usize)> {
+        self.record(self.at.map_or(Event::First, Event::Next));
+        let found = self.listed.at(place);
+        self.at = found.map(|(_, source)| source);
+        found
     }
 }
 
 impl Sources for Host {
-    type Source = usize;
+    type Strong = Strong;
+    fn strong(&mut self, source: usize) -> Option<Strong> {
+        if self.sources[source].flags & DYING != 0 {
+            return None;
+        }
+        self.references.borrow_mut().held.push(source);
+        Some(Strong(source, self.references.clone()))
+    }
+}
+
+impl Save for Host {
     type Data = usize;
     type Array = usize;
     fn array_create(&mut self) -> usize {
@@ -174,23 +223,6 @@ impl Sources for Host {
         self.arrays += 1;
         self.events.push(Event::Create(n));
         n
-    }
-    fn lock(&mut self) {
-        self.events.push(Event::Lock);
-        self.depth += 1;
-    }
-    fn unlock(&mut self) {
-        self.check();
-        self.events.push(Event::Unlock);
-        self.depth = self.depth.saturating_sub(1);
-    }
-    fn first(&mut self) -> Option<usize> {
-        self.record(Event::First);
-        self.head
-    }
-    fn next(&mut self, source: usize) -> Option<usize> {
-        self.record(Event::Next(source));
-        self.sources[source].next
     }
     fn is_filter(&mut self, source: usize) -> bool {
         self.flag(source, FILTER, Event::IsFilter(source))
@@ -206,9 +238,9 @@ impl Sources for Host {
     }
     fn save(&mut self, source: usize) -> usize {
         self.record(Event::Save(source));
-        self.saves.push(Save {
+        self.saves.push(Saved {
             source,
-            ..Save::default()
+            ..Saved::default()
         });
         self.saves.len() - 1
     }
@@ -321,8 +353,8 @@ fn filtered_calls_back_per_candidate_and_keeps_true() {
 
 #[test]
 fn save_keeps_refcount() {
-    // The safe core has no reference calls at all: every save it makes is
-    // pushed and released exactly once, and nothing else touches a source.
+    // Every save is pushed and released exactly once, and each source's
+    // reference is given back once per walk.
     let mut host = Host::with(&[0, 0]);
     for _ in 0..3 {
         let array = save_sources(&mut host);
@@ -331,6 +363,27 @@ fn save_keeps_refcount() {
         assert_eq!(host.saved_in(array).len(), 2);
     }
     assert_eq!(host.saves.len(), 12);
+    host.assert_balanced();
+    let given = |id| {
+        let references = host.references.borrow();
+        references
+            .given
+            .iter()
+            .filter(|given| given.0 == id)
+            .count()
+    };
+    assert_eq!([given(0), given(1)], [6, 6]);
+}
+
+/// Not as the C (#7702), which saved it.
+#[test]
+fn a_source_being_destroyed_is_not_saved() {
+    let mut host = Host::with(&[0, DYING, 0]);
+    let array = save_sources(&mut host);
+    assert_eq!(host.saved_in(array), [0, 2]);
+    let (array, seen) = filtered(&mut host, u32::MAX);
+    assert_eq!(seen, [0, 2]);
+    assert_eq!(host.saved_in(array), [0, 2]);
     host.assert_balanced();
 }
 
@@ -415,27 +468,32 @@ fn a_callback_that_changes_its_answer() {
 #[test]
 fn edits_from_the_callback_are_seen_by_later_reads() {
     // The callback cannot borrow the host the walk holds, so the edit goes
-    // through the save of a: b marked removed, or a relinked past b.
+    // through the save of a: b marked removed, or taken out.
     let mut host = Host::with(&[0, 0, 0]);
     struct Editing<'a>(&'a mut Host, bool);
-    impl Sources for Editing<'_> {
+    impl Listed for Editing<'_> {
         type Source = usize;
-        type Data = usize;
-        type Array = usize;
-        fn array_create(&mut self) -> usize {
-            self.0.array_create()
-        }
         fn lock(&mut self) {
             self.0.lock();
         }
         fn unlock(&mut self) {
             self.0.unlock();
         }
-        fn first(&mut self) -> Option<usize> {
-            self.0.first()
+        fn at(&mut self, place: Place) -> Option<(Place, usize)> {
+            self.0.at(place)
         }
-        fn next(&mut self, s: usize) -> Option<usize> {
-            self.0.next(s)
+    }
+    impl Sources for Editing<'_> {
+        type Strong = Strong;
+        fn strong(&mut self, s: usize) -> Option<Strong> {
+            self.0.strong(s)
+        }
+    }
+    impl Save for Editing<'_> {
+        type Data = usize;
+        type Array = usize;
+        fn array_create(&mut self) -> usize {
+            self.0.array_create()
         }
         fn is_filter(&mut self, s: usize) -> bool {
             self.0.is_filter(s)
@@ -453,8 +511,7 @@ fn edits_from_the_callback_are_seen_by_later_reads() {
             let data = self.0.save(s);
             if s == 0 {
                 if self.1 {
-                    // relink a past b
-                    self.0.sources[0].next = Some(2);
+                    self.0.unlist(1);
                 } else {
                     self.0.sources[1].flags = REMOVED;
                 }

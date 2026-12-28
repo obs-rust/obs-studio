@@ -33,13 +33,14 @@ void obs_source_filter_add(obs_source_t *source, obs_source_t *filter)
 		return;
 	}
 
-	filter->filter_parent = source;
-	filter->filter_target = obs_source_filter_chain_add_target(source->filters.num) ==
-						OBS_SOURCE_FILTER_CHAIN_TARGET_SOURCE
-					? source
-					: source->filters.array[0];
+	obs_filter_link_store(&filter->filter_parent, source);
+	obs_filter_link_store(&filter->filter_target, obs_source_filter_chain_add_target(source->filters.num) ==
+								      OBS_SOURCE_FILTER_CHAIN_TARGET_SOURCE
+							      ? source
+							      : source->filters.array[0]);
 
 	da_insert(source->filters, 0, &filter);
+	obs_source_filters_publish(source);
 
 	pthread_mutex_unlock(&source->filter_mutex);
 
@@ -50,8 +51,8 @@ void obs_source_filter_add(obs_source_t *source, obs_source_t *filter)
 	signal_handler_signal(obs->signals, "source_filter_add", &cd);
 	signal_handler_signal(source->context.signals, "filter_add", &cd);
 
-	blog(LOG_DEBUG, "- filter '%s' (%s) added to source '%s'", filter->context.name, filter->info.id,
-	     source->context.name);
+	blog(LOG_DEBUG, "- filter '%s' (%s) added to source '%s'", obs_context_data_name(&filter->context),
+	     filter->info.id, obs_context_data_name(&source->context));
 
 	if (filter->info.filter_add)
 		filter->info.filter_add(filter->context.data, filter->filter_parent);

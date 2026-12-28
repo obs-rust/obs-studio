@@ -1,0 +1,5 @@
+# `obs-source::audio_pause_callbacks`, shims in `obs-source::ffi::source_audio_pause_callbacks`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-source-audio-pause-callbacks.c.h` | `obs-source::audio_pause_callbacks`, shims in `obs-source::ffi::source_audio_pause_callbacks` | Swapped in hybrid `libobs` (group `libobs.ported-source-audio-pause-callbacks`). `obs_source_add_audio_pause_callback` and `obs_source_remove_audio_pause_callback`: a NULL source logs `<name>: Null 'source' parameter` at `LOG_DEBUG` and touches nothing; otherwise the source's signal handler is fetched once and the (callback, param) pair is connected to, or disconnected from, `media_pause` then `media_stopped`. The signal handler (`obs-callback`), `obs_source_get_signal_handler()` and the macOS monitor that subscribes stay as they are. `test_source_audio_pause_callbacks` sees the swap through the hybrid libobs. Tier 3 compares the core's ordered call trace with the original C over every NULL source, NULL callback and NULL param combination and proptest sequences, with callback and param forwarding checked by the C recorder. | None. |

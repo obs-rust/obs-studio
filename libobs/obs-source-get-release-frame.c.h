@@ -1,5 +1,20 @@
 #include "libobs/build/libobs.pch.h"
 
+void remove_async_frame(obs_source_t *source, struct obs_source_frame *frame)
+{
+	if (frame)
+		frame->prev_frame = false;
+
+	for (size_t i = 0; i < source->async_cache.num; i++) {
+		struct async_frame *f = &source->async_cache.array[i];
+
+		if (f->frame == frame) {
+			f->used = false;
+			break;
+		}
+	}
+}
+
 /*
  * Ensures that cached frames are displayed on time.  If multiple frames
  * were cached between renders, then releases the unnecessary frames and uses

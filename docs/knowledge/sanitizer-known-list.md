@@ -2,7 +2,7 @@
 type: concept
 title: The sanitizer known list
 description: The `bug`/`third-party`/`tool` kinds in `rust/tools/sanitize/triage.py`, the LeakSanitizer suppressions in `lsan.supp`, how to add an entry, and why a `bug` entry that runs clean fails the job.
-sources: ["#3290", "#3238", "#3365", "#3368", "#3370"]
+sources: ["#3290", "#3238", "#3365", "#3368", "#3370", "#7940"]
 status: active
 ---
 
@@ -19,6 +19,14 @@ status: active
 - `third-party`: the failure is inside a library OBS uses, and no narrow
   suppression can match it. `why` names the issue that tracks the upstream fix.
 - `tool`: a limitation of the sanitizer itself, no OBS issue (two valgrind entries).
+
+## A race that an issue tracks
+
+`TRACKED_RACES` in the same file is for ThreadSanitizer (#7940). An entry names
+an open issue and, for each side of the race, the functions that make the access.
+Its reports go under "Races that an issue tracks (counted)", because one race
+shows up as many pairs of lines. This list hides nothing: the reports still
+count. Look there before you file a race, and take an entry out with the fix.
 
 ## Suppress a library's own leak, don't list the test
 

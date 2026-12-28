@@ -25,6 +25,7 @@
 
 #include "d3d11-constant-pack.hpp"
 #include "d3d11-cross-adapter.hpp"
+#include "d3d11-direct-draw.hpp"
 #include "d3d11-timer-readback.hpp"
 #include "d3d11-pipeline-state.hpp"
 

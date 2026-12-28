@@ -1820,8 +1820,8 @@ typedef void (*set_obj_t)(obs_data_t *, const char *, obs_data_t *);
 static inline void set_vec2(obs_data_t *data, const char *name, const struct vec2 *val, set_obj_t set_obj)
 {
 	obs_data_t *obj = obs_data_create();
-	obs_data_set_double(obj, "x", val->x);
-	obs_data_set_double(obj, "y", val->y);
+	obs_data_set_double(obj, "x", (double)val->x);
+	obs_data_set_double(obj, "y", (double)val->y);
 	set_obj(data, name, obj);
 	obs_data_release(obj);
 }
@@ -1829,9 +1829,9 @@ static inline void set_vec2(obs_data_t *data, const char *name, const struct vec
 static inline void set_vec3(obs_data_t *data, const char *name, const struct vec3 *val, set_obj_t set_obj)
 {
 	obs_data_t *obj = obs_data_create();
-	obs_data_set_double(obj, "x", val->x);
-	obs_data_set_double(obj, "y", val->y);
-	obs_data_set_double(obj, "z", val->z);
+	obs_data_set_double(obj, "x", (double)val->x);
+	obs_data_set_double(obj, "y", (double)val->y);
+	obs_data_set_double(obj, "z", (double)val->z);
 	set_obj(data, name, obj);
 	obs_data_release(obj);
 }
@@ -1839,10 +1839,10 @@ static inline void set_vec3(obs_data_t *data, const char *name, const struct vec
 static inline void set_vec4(obs_data_t *data, const char *name, const struct vec4 *val, set_obj_t set_obj)
 {
 	obs_data_t *obj = obs_data_create();
-	obs_data_set_double(obj, "x", val->x);
-	obs_data_set_double(obj, "y", val->y);
-	obs_data_set_double(obj, "z", val->z);
-	obs_data_set_double(obj, "w", val->w);
+	obs_data_set_double(obj, "x", (double)val->x);
+	obs_data_set_double(obj, "y", (double)val->y);
+	obs_data_set_double(obj, "z", (double)val->z);
+	obs_data_set_double(obj, "w", (double)val->w);
 	set_obj(data, name, obj);
 	obs_data_release(obj);
 }
@@ -1850,10 +1850,10 @@ static inline void set_vec4(obs_data_t *data, const char *name, const struct vec
 static inline void set_quat(obs_data_t *data, const char *name, const struct quat *val, set_obj_t set_obj)
 {
 	obs_data_t *obj = obs_data_create();
-	obs_data_set_double(obj, "x", val->x);
-	obs_data_set_double(obj, "y", val->y);
-	obs_data_set_double(obj, "z", val->z);
-	obs_data_set_double(obj, "w", val->w);
+	obs_data_set_double(obj, "x", (double)val->x);
+	obs_data_set_double(obj, "y", (double)val->y);
+	obs_data_set_double(obj, "z", (double)val->z);
+	obs_data_set_double(obj, "w", (double)val->w);
 	set_obj(data, name, obj);
 	obs_data_release(obj);
 }
@@ -2130,7 +2130,10 @@ bool obs_data_get_default_frames_per_second(obs_data_t *data, const char *name, 
 bool obs_data_get_autoselect_frames_per_second(obs_data_t *data, const char *name, struct media_frames_per_second *fps,
 					       const char **option)
 {
-	return get_frames_per_second(obs_data_get_autoselect_obj(data, name), fps, option);
+	/* obs_data_get_autoselect_obj() without its deprecation notice. */
+	obs_data_t *obj = data_item_get_obj(get_item(data, name), get_item_autoselect_obj);
+
+	return get_frames_per_second(obj, fps, option);
 }
 
 void obs_data_item_set_frames_per_second(obs_data_item_t **item, struct media_frames_per_second fps, const char *option)

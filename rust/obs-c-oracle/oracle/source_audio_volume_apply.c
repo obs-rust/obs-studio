@@ -209,6 +209,7 @@ void oracle_avap_set(struct obs_source *source, const struct oracle_avap_fields 
 	}
 
 	memcpy(source->audio_output_buf[0][0], samples, sizeof(float) * AVAP_SAMPLES);
+	obs_source_audio_zero_forget(source);
 }
 
 /* Reads the fields, up to `cap` queued actions (returns the count) and

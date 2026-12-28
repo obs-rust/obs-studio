@@ -9,6 +9,6 @@ void obs_source_set_async_rotation(obs_source_t *source, long rotation)
 	 * swap, as 360 is a multiple of 180. */
 	if (source) {
 		rotation %= 360;
-		source->async_rotation = rotation < 0 ? rotation + 360 : rotation;
+		os_atomic_set_long(&source->async_rotation, rotation < 0 ? rotation + 360 : rotation);
 	}
 }

@@ -12,6 +12,7 @@ bool obs_output_actual_stop_entry_delay_active(const obs_output_t *output);
 bool obs_output_actual_stop_entry_delay_capturing(const obs_output_t *output);
 bool obs_output_actual_stop_entry_data_active(obs_output_t *output);
 void obs_output_actual_stop_entry_signal_stop(obs_output_t *output);
+void obs_output_actual_stop_entry_join_end_data_capture(obs_output_t *output);
 
 static inline bool active(const struct obs_output *output)
 {
@@ -46,4 +47,9 @@ static inline bool data_active(struct obs_output *output)
 static inline void signal_stop(struct obs_output *output)
 {
 	obs_output_actual_stop_entry_signal_stop(output);
+}
+
+static inline void join_end_data_capture_thread(struct obs_output *output)
+{
+	obs_output_actual_stop_entry_join_end_data_capture(output);
 }

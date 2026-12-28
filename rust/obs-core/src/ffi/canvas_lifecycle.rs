@@ -24,7 +24,6 @@ unsafe extern "C" {
     fn obs_canvas_lifecycle_alloc() -> *mut c_void;
     fn obs_canvas_lifecycle_free(canvas: *mut c_void);
     fn obs_canvas_lifecycle_set_flags(canvas: *mut c_void, flags: u32);
-    fn obs_canvas_lifecycle_flags(canvas: *const c_void) -> u32;
     fn obs_canvas_lifecycle_context_init(
         canvas: *mut c_void,
         name: *const c_char,
@@ -44,6 +43,11 @@ unsafe extern "C" {
     fn obs_canvas_lifecycle_log_created(canvas: *mut c_void, private: bool);
     fn obs_canvas_lifecycle_signal_destroy(canvas: *mut c_void);
     fn obs_canvas_lifecycle_clear_mix(canvas: *mut c_void);
+    fn obs_canvas_lifecycle_on_media_thread() -> bool;
+    fn obs_canvas_lifecycle_mixes_held() -> bool;
+    fn obs_canvas_lifecycle_queue_destroy(canvas: *mut c_void) -> bool;
+    fn obs_canvas_lifecycle_lock_sources(canvas: *mut c_void);
+    fn obs_canvas_lifecycle_unlock_sources(canvas: *mut c_void);
     fn obs_canvas_lifecycle_source_head(canvas: *mut c_void) -> *mut c_void;
     fn obs_canvas_lifecycle_hash_clear_sources(canvas: *mut c_void);
     fn obs_canvas_lifecycle_source_next(source: *mut c_void) -> *mut c_void;
@@ -52,6 +56,7 @@ unsafe extern "C" {
         canvas: *const c_void,
     ) -> bool;
     fn obs_canvas_lifecycle_source_wait_on_global(source: *mut c_void);
+    fn obs_canvas_lifecycle_source_unlisted(source: *mut c_void);
     fn obs_canvas_lifecycle_source_is_scene(source: *mut c_void) -> bool;
     fn obs_canvas_lifecycle_source_release(source: *mut c_void);
     fn obs_canvas_lifecycle_remove_uuid(canvas: *mut c_void);
@@ -102,7 +107,7 @@ impl Host for Live {
     }
     fn flags(&mut self, canvas: *mut c_void) -> u32 {
         // SAFETY: the live canvas the caller passed.
-        unsafe { obs_canvas_lifecycle_flags(canvas) }
+        unsafe { super::canvas_flags_getter::obs_canvas_get_flags(canvas) }
     }
     fn context_init(
         &mut self,
@@ -170,6 +175,19 @@ impl Host for Live {
         // SAFETY: the live canvas and the core's mix list, as the original.
         unsafe { obs_canvas_lifecycle_clear_mix(canvas) }
     }
+    fn lock_sources(&mut self, canvas: *mut c_void) {
+        // SAFETY: the live canvas's initialized, recursive sources_mutex.
+        unsafe { obs_canvas_lifecycle_lock_sources(canvas) }
+    }
+    fn unlock_sources(&mut self, canvas: *mut c_void) {
+        // SAFETY: locked by `lock_sources` on this thread.
+        unsafe { obs_canvas_lifecycle_unlock_sources(canvas) }
+    }
+    fn source_unlisted(&mut self, source: *mut c_void) {
+        // SAFETY: a source this walk took from the locked list; it cannot be
+        // freed before it sees this.
+        unsafe { obs_canvas_lifecycle_source_unlisted(source) }
+    }
     fn source_head(&mut self, canvas: *mut c_void) -> Option<*mut c_void> {
         // SAFETY: the live canvas's source hash head.
         let head = unsafe { obs_canvas_lifecycle_source_head(canvas) };
@@ -193,7 +211,7 @@ impl Host for Live {
         unsafe { obs_canvas_lifecycle_source_wait_on_global(source) }
     }
     fn source_is_scene(&mut self, source: *mut c_void) -> bool {
-        // SAFETY: a live source still held by the canvas.
+        // SAFETY: a source from the locked list, not yet marked unlisted.
         unsafe { obs_canvas_lifecycle_source_is_scene(source) }
     }
     fn release_source(&mut self, source: *mut c_void) {
@@ -215,6 +233,22 @@ impl Host for Live {
     fn log_destroyed(&mut self, canvas: *mut c_void) {
         // SAFETY: the live canvas's context name and uuid.
         unsafe { obs_canvas_lifecycle_log_destroyed(canvas) }
+    }
+    fn wait_for_size_reads(&mut self) {
+        crate::canvas_size_gate::CANVAS_SIZES.wait_for_readers();
+    }
+    fn on_media_thread(&mut self) -> bool {
+        // SAFETY: reads this thread's flags.
+        unsafe { obs_canvas_lifecycle_on_media_thread() }
+    }
+    fn mixes_held(&mut self) -> bool {
+        // SAFETY: the initialized core's mutex, given back at once.
+        unsafe { obs_canvas_lifecycle_mixes_held() }
+    }
+    fn queue_destroy(&mut self, canvas: *mut c_void) -> bool {
+        // SAFETY: the canvas has no reference left, so only the queued
+        // destroy still owns it.
+        unsafe { obs_canvas_lifecycle_queue_destroy(canvas) }
     }
     fn destroy_mutex(&mut self, canvas: *mut c_void) {
         // SAFETY: the live canvas's initialized sources_mutex, destroyed once.

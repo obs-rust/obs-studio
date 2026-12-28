@@ -105,10 +105,12 @@ static size_t header_write(char *ptr, size_t size, size_t nmemb, vector<string> 
 		str.append(ptr, total);
 	}
 
-	if (str.back() == '\n') {
+	/* A zero-length chunk, or a bare "\n" line once its "\n" is gone, is
+	 * empty: back() on it is undefined (#7569). */
+	if (!str.empty() && str.back() == '\n') {
 		str.resize(str.size() - 1);
 	}
-	if (str.back() == '\r') {
+	if (!str.empty() && str.back() == '\r') {
 		str.resize(str.size() - 1);
 	}
 

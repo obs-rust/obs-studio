@@ -9,7 +9,6 @@
 #include "../legacy/obs-source-weak-predicates.h"
 #undef obs_weak_source_references_source
 #undef obs_weak_source_expired
-#include "source_weak_predicates_fields.inc"
 
 struct source_weak_predicates_fixture {
 	struct obs_weak_source weak;
@@ -42,20 +41,6 @@ bool oracle_source_weak_predicates_unchanged(const void *handle)
 {
 	const struct source_weak_predicates_fixture *fixture = handle;
 	return memcmp(&fixture->weak, &fixture->before, sizeof(fixture->weak)) == 0;
-}
-
-bool oracle_source_weak_predicates_addresses(const obs_weak_source_t *weak);
-bool oracle_source_weak_predicates_addresses(const obs_weak_source_t *weak)
-{
-	return obs_source_weak_predicates_refs_field(weak) == &weak->ref.refs &&
-	       obs_source_weak_predicates_source_field(weak) == weak->source;
-}
-
-void oracle_source_weak_predicates_long_layout(size_t *layout);
-void oracle_source_weak_predicates_long_layout(size_t *layout)
-{
-	layout[0] = sizeof(long);
-	layout[1] = _Alignof(long);
 }
 
 void oracle_source_weak_predicates_free(void *handle);

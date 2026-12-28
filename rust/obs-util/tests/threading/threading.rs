@@ -224,42 +224,63 @@ fn gnu_thread_name_truncates_at_15() {
     assert_eq!(gnu_thread_name(b""), b"");
 }
 
-/// Edge case beyond the C test: a manual event stays signalled for every
-/// waiter that reaches it, but `signal` wakes only one sleeper at a time
-/// (pthread_cond_signal / notify_one), so already-sleeping waiters each
-/// need their own signal. An auto event releases exactly one waiter per
-/// signal.
+/// Edge case beyond the C test: one signal of a manual event releases
+/// every thread already asleep in `wait`, as `SetEvent` does on Windows
+/// (#7860; the C reference wakes one with `pthread_cond_signal`). An auto
+/// event releases exactly one waiter per signal.
+///
+/// Debug builds only: the signal waits on `Event::waiting_count` until
+/// every waiter is inside the condvar wait, so none can pass on entry.
 #[cfg(unix)]
+#[cfg(debug_assertions)]
 #[test]
 fn event_manual_wakes_all_auto_wakes_one() {
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
     const WAITERS: usize = 4;
 
     let ev = Arc::new(Event::new(EventType::Manual));
-    let ready = Arc::new(Sem::new(0));
-    let done = Arc::new(Sem::new(0));
+    let (done_tx, done_rx) = mpsc::channel();
 
+    let mut threads = Vec::new();
     for _ in 0..WAITERS {
         let ev = Arc::clone(&ev);
-        let ready = Arc::clone(&ready);
-        let done = Arc::clone(&done);
-        std::thread::spawn(move || {
-            ready.post();
+        let done_tx = done_tx.clone();
+        threads.push(std::thread::spawn(move || {
             ev.wait();
-            done.post();
-        });
-    }
-    for _ in 0..WAITERS {
-        ready.wait();
+            done_tx.send(()).unwrap();
+        }));
     }
 
-    // The flag stays set, so waiters that have not slept yet pass on
-    // entry; one signal per waiter covers any already sleeping.
-    for _ in 0..WAITERS {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while ev.waiting_count() != WAITERS {
+        assert!(Instant::now() < deadline, "the waiters never all slept");
+        std::thread::yield_now();
+    }
+
+    // One signal, with every waiter asleep: all of them must return.
+    ev.signal();
+    let mut released = 0;
+    while released < WAITERS && done_rx.recv_timeout(Duration::from_secs(5)).is_ok() {
+        released += 1;
+    }
+    // Free any waiter left asleep so the threads can be joined.
+    while released < WAITERS && ev.waiting_count() > 0 {
         ev.signal();
+        std::thread::yield_now();
     }
-    for _ in 0..WAITERS {
-        done.wait();
+    for t in threads {
+        t.join().unwrap();
     }
+    assert_eq!(
+        released, WAITERS,
+        "one signal of a manual event released {released} of {WAITERS} sleeping waiters"
+    );
+    assert!(ev.try_wait(), "a manual event stays signalled until reset");
+    assert!(ev.try_wait(), "a manual event stays signalled until reset");
+    ev.reset();
+    assert!(!ev.try_wait());
 
     let ev = Arc::new(Event::new(EventType::Auto));
     let ready = Arc::new(Sem::new(0));

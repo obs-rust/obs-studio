@@ -150,6 +150,15 @@ fn pointers(planes: &mut Planes) -> [[*mut f32; MAX_AUDIO_CHANNELS]; MAX_AUDIO_M
     out
 }
 
+/// Less than one sample before the tick (#7896): on time here, behind in the
+/// C, so the cases against the C leave it out.
+fn sub_sample_early(audio_ts: u64, start: u64, rate: usize) -> bool {
+    audio_ts != 0
+        && rate != 0
+        && audio_ts < start
+        && u128::from(start - audio_ts) * (rate as u128) < 1_000_000_000
+}
+
 /// Runs `obs_audio_mix_add` (or, with `mixers`, `obs_audio_mix_add_mixers`)
 /// on both sides from the same start values and source audio and compares
 /// every sample bit for bit. When the C would make an out-of-range pointer
@@ -260,6 +269,9 @@ fn mix_on_sampled_start_frames() {
         for frame in sampled_start_frames() {
             let at = START + audio_frames_to_ns(rate, frame);
             for audio_ts in [at - 1, at, at + 1] {
+                if sub_sample_early(audio_ts, START, rate) {
+                    continue;
+                }
                 compare_mix(frame ^ (rate as u64) << 20, audio_ts, ts, 2, rate, None);
             }
         }
@@ -318,6 +330,7 @@ proptest! {
 
     #[test]
     fn mix_matches((audio_ts, ts, channels, rate, seed) in window_strategy()) {
+        prop_assume!(!sub_sample_early(audio_ts, ts.start, rate));
         compare_mix(seed, audio_ts, ts, channels, rate, None);
     }
 }

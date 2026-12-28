@@ -1,0 +1,11 @@
+{
+  "reason": "The async_mutex/graphics deadlock fix (#7690): the tick takes the graphics context and the textures' format through three more adapters until the async format and texture units are ported.",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 28
+      }
+    }
+  }
+}

@@ -93,6 +93,7 @@ unsafe extern "C" {
     pub fn oracle_obs_output_get_active_delay(output: *const c_void) -> u32;
     pub fn oracle_process_delay(data: *mut c_void, packet: *mut c_void, packet_time: *mut c_void);
     pub fn oracle_obs_output_delay_start(output: *mut c_void) -> bool;
+    pub fn oracle_obs_output_delay_start_checked(output: *mut c_void) -> bool;
     pub fn oracle_obs_output_delay_stop(output: *mut c_void);
     pub fn oracle_obs_output_cleanup_delay(output: *mut c_void);
     /// The value named `VALUE_NAMES[which]`; -1 out of range.

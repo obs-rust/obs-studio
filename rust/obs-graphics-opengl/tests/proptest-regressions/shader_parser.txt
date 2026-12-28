@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 20d9a0f308baf4dd3ede879e4a941b8bac4fee30e138d344b7e593fdbc8c9715 # shrinks to text = "uniform texture2d t0; uniform texture3d t1;\nfloat f()\n{}\nfloat main(float a : POSITION, float a : POSITION) : TEXCOORD0\n{(aoutputval)}\n", stage = Vertex

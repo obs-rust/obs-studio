@@ -18,6 +18,14 @@ const struct obs_core_video_mix *obs_render_canvas_texture_mix(const obs_canvas_
 	return canvas->mix;
 }
 
+/* The one write: the draw asks for the mix's next frame, so output_frame()
+ * keeps rendering a canvas mix that something draws (#7455). */
+void obs_render_canvas_texture_request(struct obs_core_video_mix *mix);
+void obs_render_canvas_texture_request(struct obs_core_video_mix *mix)
+{
+	os_atomic_store_bool(&mix->texture_requested, true);
+}
+
 bool obs_render_canvas_texture_rendered(const struct obs_core_video_mix *mix);
 bool obs_render_canvas_texture_rendered(const struct obs_core_video_mix *mix)
 {

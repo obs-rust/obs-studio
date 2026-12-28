@@ -68,6 +68,7 @@ pub const OPTIONAL_CUDA_SYMBOLS: &[&str] = &[
     "cuMemcpy2DAsync_v2",
     "cuMemHostAlloc",
     "cuMemFreeHost",
+    "cuDeviceGetByPCIBusId",
 ];
 
 /// The names in `cuda_functions[]` (`plugins/obs-nvenc/cuda-load.c`), in

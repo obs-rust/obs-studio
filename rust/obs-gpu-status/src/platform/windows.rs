@@ -84,6 +84,7 @@ const _: () = assert!(std::mem::size_of::<DxgiQueryVideoMemoryInfo>() == 32);
 const SLOT_QUERY_INTERFACE: usize = 0;
 const SLOT_RELEASE: usize = 2;
 const SLOT_ENUM_ADAPTERS1: usize = 12;
+const SLOT_IS_CURRENT: usize = 13;
 const SLOT_GET_DESC1: usize = 10;
 const SLOT_QUERY_VIDEO_MEMORY_INFO: usize = 14;
 
@@ -113,72 +114,13 @@ unsafe fn release(object: *mut c_void) {
     }
 }
 
-/// Every adapter DXGI lists, software ones included, plus optional
-/// `IDXGIAdapter3::QueryVideoMemoryInfo` budgets keyed by LUID.
-fn dxgi_adapters_and_memory() -> (Vec<AdapterDesc>, BTreeMap<u64, DxgiVideoMemoryInfo>) {
-    let mut adapters = Vec::new();
-    let mut mem_by_luid = BTreeMap::new();
-    let mut factory: *mut c_void = std::ptr::null_mut();
-    // SAFETY: a valid IID and out-pointer; on success we own `factory`.
-    if unsafe { CreateDXGIFactory1(&IID_IDXGI_FACTORY1, &mut factory) } < 0 || factory.is_null() {
-        return (adapters, mem_by_luid);
-    }
-    // SAFETY: `factory` is a live IDXGIFactory1 (slots checked above).
-    let enum_adapters1: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32 =
-        unsafe { std::mem::transmute(vtable_slot(factory, SLOT_ENUM_ADAPTERS1)) };
-    for index in 0u32.. {
-        let mut adapter: *mut c_void = std::ptr::null_mut();
-        // SAFETY: a live factory and an out-pointer; on success we own `adapter`.
-        let hr = unsafe { enum_adapters1(factory, index, &mut adapter) };
-        if hr == DXGI_ERROR_NOT_FOUND || hr < 0 || adapter.is_null() {
-            break;
-        }
-        // SAFETY: `adapter` is a live IDXGIAdapter1; `desc` is writable and
-        // fully initialised by a successful GetDesc1.
-        unsafe {
-            let get_desc1: unsafe extern "system" fn(*mut c_void, *mut AdapterDesc1) -> i32 =
-                std::mem::transmute(vtable_slot(adapter, SLOT_GET_DESC1));
-            let mut desc: AdapterDesc1 = std::mem::zeroed();
-            if get_desc1(adapter, &mut desc) >= 0 {
-                let len = desc.description.iter().position(|&c| c == 0).unwrap_or(128);
-                let luid = (u64::from(desc.adapter_luid_high as u32) << 32)
-                    | u64::from(desc.adapter_luid_low);
-                adapters.push(AdapterDesc {
-                    description: String::from_utf16_lossy(&desc.description[..len]),
-                    vendor_id: desc.vendor_id,
-                    device_id: desc.device_id,
-                    flags: desc.flags,
-                    luid,
-                    dedicated_video_memory: desc.dedicated_video_memory as u64,
-                    shared_system_memory: desc.shared_system_memory as u64,
-                });
-                if let Some(info) = query_adapter3_memory(adapter) {
-                    mem_by_luid.insert(luid, info);
-                }
-            }
-            release(adapter);
-        }
-    }
-    // SAFETY: we own one reference to `factory`.
-    unsafe { release(factory) };
-    (adapters, mem_by_luid)
-}
-
+/// Query `IDXGIAdapter3::QueryVideoMemoryInfo` on an already-queried `IDXGIAdapter3`.
+///
 /// # Safety
-/// `adapter` is a live `IDXGIAdapter1` COM interface pointer.
-unsafe fn query_adapter3_memory(adapter: *mut c_void) -> Option<DxgiVideoMemoryInfo> {
-    let mut adapter3: *mut c_void = std::ptr::null_mut();
-    // SAFETY: slot 0 is IUnknown::QueryInterface on the live `adapter`.
-    let hr = unsafe {
-        let qi: unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32 =
-            std::mem::transmute(vtable_slot(adapter, SLOT_QUERY_INTERFACE));
-        qi(adapter, &IID_IDXGI_ADAPTER3, &mut adapter3)
-    };
-    if hr < 0 || adapter3.is_null() {
-        return None;
-    }
+/// `adapter3` is a live `IDXGIAdapter3` COM interface pointer.
+unsafe fn query_adapter3_memory_from_iface(adapter3: *mut c_void) -> Option<DxgiVideoMemoryInfo> {
     // SAFETY: `adapter3` is a live IDXGIAdapter3; slot 14 is QueryVideoMemoryInfo.
-    let info = unsafe {
+    unsafe {
         let query_mem: unsafe extern "system" fn(
             *mut c_void,
             u32,
@@ -194,11 +136,10 @@ unsafe fn query_adapter3_memory(adapter: *mut c_void) -> Option<DxgiVideoMemoryI
             DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,
             &mut non_local,
         ) >= 0;
-        release(adapter3);
         if !ok_local && !ok_non_local {
             return None;
         }
-        DxgiVideoMemoryInfo {
+        Some(DxgiVideoMemoryInfo {
             local_usage: if ok_local { local.current_usage } else { 0 },
             local_budget: if ok_local { local.budget } else { 0 },
             non_local_usage: if ok_non_local {
@@ -207,14 +148,149 @@ unsafe fn query_adapter3_memory(adapter: *mut c_void) -> Option<DxgiVideoMemoryI
                 0
             },
             non_local_budget: if ok_non_local { non_local.budget } else { 0 },
-        }
+        })
+    }
+}
+
+/// # Safety
+/// `adapter` is a live `IDXGIAdapter1` COM interface pointer.
+unsafe fn query_interface_adapter3(adapter: *mut c_void) -> Option<*mut c_void> {
+    let mut adapter3: *mut c_void = std::ptr::null_mut();
+    // SAFETY: slot 0 is IUnknown::QueryInterface on the live `adapter`.
+    let hr = unsafe {
+        let qi: unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32 =
+            std::mem::transmute(vtable_slot(adapter, SLOT_QUERY_INTERFACE));
+        qi(adapter, &IID_IDXGI_ADAPTER3, &mut adapter3)
     };
-    Some(info)
+    if hr < 0 || adapter3.is_null() {
+        None
+    } else {
+        Some(adapter3)
+    }
+}
+
+/// Cached `IDXGIFactory1` + per-LUID `IDXGIAdapter3` handles (#7445) so 1 Hz
+/// telemetry ticks call `QueryVideoMemoryInfo` directly without recreating the
+/// factory or re-enumerating adapters unless `IDXGIFactory1::IsCurrent()` returns
+/// false (GPU hotplug / TDR).
+struct DxgiCache {
+    factory: *mut c_void,
+    adapters: Vec<AdapterDesc>,
+    adapter3s: Vec<(u64, *mut c_void)>,
+}
+
+// SAFETY: `DxgiCache` owns its COM references exclusively inside
+// `RealWindowsProbe` on the single telemetry worker thread and is never shared.
+unsafe impl Send for DxgiCache {}
+
+impl DxgiCache {
+    fn new() -> Self {
+        Self {
+            factory: std::ptr::null_mut(),
+            adapters: Vec::new(),
+            adapter3s: Vec::new(),
+        }
+    }
+
+    fn clear(&mut self) {
+        for (_, adapter3) in self.adapter3s.drain(..) {
+            if !adapter3.is_null() {
+                // SAFETY: we own one COM reference per cached `IDXGIAdapter3`.
+                unsafe { release(adapter3) };
+            }
+        }
+        if !self.factory.is_null() {
+            // SAFETY: we own one COM reference to `self.factory`.
+            unsafe { release(self.factory) };
+            self.factory = std::ptr::null_mut();
+        }
+        self.adapters.clear();
+    }
+
+    fn is_current(&self) -> bool {
+        if self.factory.is_null() {
+            return false;
+        }
+        // SAFETY: `self.factory` is a live `IDXGIFactory1`; slot 13 is `IsCurrent`.
+        unsafe {
+            let is_current: unsafe extern "system" fn(*mut c_void) -> i32 =
+                std::mem::transmute(vtable_slot(self.factory, SLOT_IS_CURRENT));
+            is_current(self.factory) != 0
+        }
+    }
+
+    fn rebuild(&mut self) {
+        self.clear();
+        let mut factory: *mut c_void = std::ptr::null_mut();
+        // SAFETY: a valid IID and out-pointer; on success we own `factory`.
+        if unsafe { CreateDXGIFactory1(&IID_IDXGI_FACTORY1, &mut factory) } < 0 || factory.is_null()
+        {
+            return;
+        }
+        self.factory = factory;
+        // SAFETY: `factory` is a live IDXGIFactory1 (slot 12 is EnumAdapters1).
+        let enum_adapters1: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32 =
+            unsafe { std::mem::transmute(vtable_slot(factory, SLOT_ENUM_ADAPTERS1)) };
+        for index in 0u32.. {
+            let mut adapter: *mut c_void = std::ptr::null_mut();
+            // SAFETY: live factory and valid out-pointer; on success we own `adapter`.
+            let hr = unsafe { enum_adapters1(factory, index, &mut adapter) };
+            if hr == DXGI_ERROR_NOT_FOUND || hr < 0 || adapter.is_null() {
+                break;
+            }
+            // SAFETY: `adapter` is a live IDXGIAdapter1; `desc` is initialized by GetDesc1.
+            unsafe {
+                let get_desc1: unsafe extern "system" fn(*mut c_void, *mut AdapterDesc1) -> i32 =
+                    std::mem::transmute(vtable_slot(adapter, SLOT_GET_DESC1));
+                let mut desc: AdapterDesc1 = std::mem::zeroed();
+                if get_desc1(adapter, &mut desc) >= 0 {
+                    let len = desc.description.iter().position(|&c| c == 0).unwrap_or(128);
+                    let luid = (u64::from(desc.adapter_luid_high as u32) << 32)
+                        | u64::from(desc.adapter_luid_low);
+                    self.adapters.push(AdapterDesc {
+                        description: String::from_utf16_lossy(&desc.description[..len]),
+                        vendor_id: desc.vendor_id,
+                        device_id: desc.device_id,
+                        flags: desc.flags,
+                        luid,
+                        dedicated_video_memory: desc.dedicated_video_memory as u64,
+                        shared_system_memory: desc.shared_system_memory as u64,
+                    });
+                    if let Some(adapter3) = query_interface_adapter3(adapter) {
+                        self.adapter3s.push((luid, adapter3));
+                    }
+                }
+                release(adapter);
+            }
+        }
+    }
+
+    fn refresh_and_sample(&mut self) -> (Vec<AdapterDesc>, BTreeMap<u64, DxgiVideoMemoryInfo>) {
+        if !self.is_current() {
+            self.rebuild();
+        }
+        let mut mem_by_luid = BTreeMap::new();
+        for &(luid, adapter3) in &self.adapter3s {
+            // SAFETY: `adapter3` is a live cached `IDXGIAdapter3`.
+            if let Some(info) = unsafe { query_adapter3_memory_from_iface(adapter3) } {
+                mem_by_luid.insert(luid, info);
+            }
+        }
+        (self.adapters.clone(), mem_by_luid)
+    }
+}
+
+impl Drop for DxgiCache {
+    fn drop(&mut self) {
+        self.clear();
+    }
 }
 
 /// Every adapter DXGI lists, software ones included; empty when DXGI fails.
 pub fn dxgi_adapters() -> Vec<AdapterDesc> {
-    dxgi_adapters_and_memory().0
+    let mut cache = DxgiCache::new();
+    cache.rebuild();
+    cache.adapters.clone()
 }
 
 // PDH: the `GPU Engine` counter set (obs-rust/obs-studio#1022). The parsing
@@ -705,6 +781,7 @@ impl D3dkmtReader {
 }
 
 struct RealWindowsProbe {
+    dxgi: DxgiCache,
     pdh: Option<MultiPdhQuery>,
     pdh_failed: bool,
     d3dkmt: Option<D3dkmtReader>,
@@ -715,6 +792,7 @@ struct RealWindowsProbe {
 impl RealWindowsProbe {
     fn new() -> Self {
         Self {
+            dxgi: DxgiCache::new(),
             pdh: None,
             pdh_failed: false,
             d3dkmt: None,
@@ -726,7 +804,7 @@ impl RealWindowsProbe {
 
 impl WindowsPlatformProbe for RealWindowsProbe {
     fn enumerate_dxgi(&mut self) -> Vec<AdapterDesc> {
-        let (adapters, mem) = dxgi_adapters_and_memory();
+        let (adapters, mem) = self.dxgi.refresh_and_sample();
         self.mem_cache = mem;
         adapters
     }

@@ -41,6 +41,7 @@ on:
           - asan
           - tsan
           - valgrind
+          - tsan-rust
       launch_seconds:
         description: Seconds before OBS is sent SIGINT (valgrind gets 4x)
         type: number

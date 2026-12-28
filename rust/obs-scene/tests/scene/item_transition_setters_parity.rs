@@ -1,6 +1,9 @@
 //! Real C-owned layout, complete item bytes and ordered reference traces.
-//! No intentional differences; generated allocation sizes are fixed in C.
+//! Generated allocation sizes are fixed in C.
 //! The parent lock is in the trace, so the swap must happen inside it (#6509).
+//! One intentional difference: the Rust side takes the parent's audio lock too
+//! (#7772). The C has no such call, so it is not in the trace; Tier 1 checks its
+//! order and `test_sceneitem_set_transition_audio_lock` the real one.
 use core::ffi::c_void;
 use obs_scene::ffi::item_transition_setters::{
     Calls, obs_sceneitem_set_transition_duration, set_transition_with,
@@ -41,6 +44,8 @@ impl Calls for Recorded {
         // SAFETY: the NULL parent the fixture's lock returned.
         unsafe { oracle_scene_setter_unlock(parent) }
     }
+    unsafe fn audio_lock(_parent: *mut c_void) {}
+    unsafe fn audio_unlock(_parent: *mut c_void) {}
 }
 unsafe extern "C" fn transition(item: *mut c_void, show: bool, source: *mut c_void) {
     // SAFETY: C owns the real-layout mutable item and source sentinels.

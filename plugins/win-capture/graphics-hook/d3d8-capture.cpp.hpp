@@ -37,6 +37,8 @@ static DXGI_FORMAT d3d8_to_dxgi_format(D3DFORMAT format)
 		return DXGI_FORMAT_B8G8R8A8_UNORM;
 	case D3DFMT_X8R8G8B8:
 		return DXGI_FORMAT_B8G8R8X8_UNORM;
+	default:
+		break;
 	}
 
 	return DXGI_FORMAT_UNKNOWN;
@@ -258,7 +260,7 @@ static void setup_reset_hooks(IDirect3DDevice8 *device)
 	DetourTransactionBegin();
 
 	RealReset = (reset_t)vtable[14];
-	DetourAttach((PVOID *)&RealReset, hook_reset);
+	DetourAttach((PVOID *)&RealReset, (PVOID)hook_reset);
 
 	const LONG error = DetourTransactionCommit();
 	const bool success = error == NO_ERROR;
@@ -372,7 +374,7 @@ bool hook_d3d8(void)
 	DetourTransactionBegin();
 
 	RealPresent = (present_t)present_addr;
-	DetourAttach((PVOID *)&RealPresent, hook_present);
+	DetourAttach((PVOID *)&RealPresent, (PVOID)hook_present);
 
 	const LONG error = DetourTransactionCommit();
 	const bool success = error == NO_ERROR;

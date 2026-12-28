@@ -76,12 +76,16 @@ def dedupe_key(row: dict) -> tuple:
     return tuple(json.dumps(row.get(k), sort_keys=True) for k in ("ts", "context_key", "latency_ns", "cwd", "session_id"))
 
 
-def journal_rows(path: Path) -> tuple[list[dict], int]:
+def journal_rows(path: Path, diagnostics: dict | None = None) -> tuple[list[dict], int]:
     """(parsed rows, malformed lines) of one journal; an unreadable file has neither."""
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
+        if diagnostics is not None:
+            diagnostics["files_unreadable"] += 1
         return [], 0
+    if diagnostics is not None:
+        diagnostics["files_read"] += 1
     rows, malformed = [], 0
     for line in lines:
         if not line.strip():
@@ -190,24 +194,33 @@ def verdict_served(record: dict) -> int:
     return hits
 
 
-def read_journals(cache_dir: Path | None, since: datetime | None = None) -> tuple[list[dict], int, int]:
+def read_journals(cache_dir: Path | None, since: datetime | None = None, *,
+                  diagnostics: dict | None = None) -> tuple[list[dict], int, int]:
     """Return (unique rows, raw row count, malformed lines). Unreadable files are skipped."""
+    diagnostics = diagnostics if diagnostics is not None else {}
+    diagnostics.update(files_discovered=0, files_read=0, files_unreadable=0, filtered_rows=0,
+                       discovery_failed=False, files_truncated=False)
     if cache_dir is None:
         return [], 0, 0
     unique: dict[tuple, dict] = {}
     raw = malformed = 0
     try:
-        paths = sorted(p for pattern in JOURNAL_GLOBS for p in cache_dir.glob(pattern))[:MAX_JOURNALS]
+        paths = sorted(p for pattern in JOURNAL_GLOBS for p in cache_dir.glob(pattern))
+        diagnostics["files_discovered"] = len(paths)
+        diagnostics["files_truncated"] = len(paths) > MAX_JOURNALS
+        paths = paths[:MAX_JOURNALS]
     except OSError:
+        diagnostics["discovery_failed"] = True
         return [], 0, 0
     for path in paths:
-        rows, bad = journal_rows(path)
+        rows, bad = journal_rows(path, diagnostics)
         malformed += bad
         for row in rows:
             if since is not None:
                 ts = parse_ts(row.get("ts"))
                 # Tier 2 restores earlier runs' history; undated rows cannot be claimed.
                 if ts is None or ts < since:
+                    diagnostics["filtered_rows"] += 1
                     continue
             raw += 1
             unique.setdefault(dedupe_key(row), row)
@@ -415,7 +428,8 @@ def summary_line(record: dict) -> str:
                    f"({native.get('hits')} hits / {native.get('misses')} misses)") if isinstance(native, dict) else ""
     return (
         f"- cache ledger `{record.get('lane')}`: **{record.get('eligible_hit_rate_display')}** "
-        f"({record.get('hits')} hits / {record.get('misses')} misses, source {record.get('counter_source')})"
+        f"({record.get('hits')} hits / {record.get('misses')} misses, source {record.get('counter_source')}, "
+        f"scope {record.get('counter_scope', 'unknown')})"
         f"{native_text}{layer_text}"
     )
 
@@ -460,18 +474,24 @@ def collect(args: argparse.Namespace) -> dict:
     report_counters, versions = counters_from_report(read_report())
     since = parse_ts(args.since)
     cache_dir = args.cache_dir or soldr_store(env)
-    rows, raw_rows, malformed = read_journals(cache_dir, since)
+    diagnostics = {}
+    rows, raw_rows, malformed = read_journals(cache_dir, since, diagnostics=diagnostics)
     notes = []
     if rows:
         counters, source = count_rows(rows, changed, root), "journal"
         notes.append(f"journal rows: {raw_rows} raw, {len(rows)} unique, {malformed} malformed")
-    elif report_counters is not None:
+    elif report_counters is not None and report_counters["compilations"]:
         counters, source = report_counters, "soldr-report"
     else:
         counters, source = None, "none"
+        notes.append("No usable journal rows for this window; an empty final session does not prove zero compilations.")
     layers, phase = layers_from_phase_summary(env.get("CACHE_LEDGER_SETUP_PHASE_SUMMARY"))
     record = build_record(meta=meta, wrapper=env.get("SOLDR_RUSTC_WRAPPER"), counters=counters, source=source,
                           versions=versions, layers=layers, changed_known=changed is not None, notes=notes)
+    record["last_session"] = report_counters
+    record["counter_scope"] = "journal-window" if rows else "last-session" if counters is not None else "unknown"
+    record["journal_diagnostics"] = diagnostics | {"in_window_rows": raw_rows, "unique_rows": len(rows),
+                                                    "malformed_rows": malformed}
     if phase is not None:
         record["setup_phase_summary"] = phase
     record["toolchain_changed"] = toolchain_changed(changed)

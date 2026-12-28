@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_monitoring_device_watch": {
+      "sources": [
+        "test/cmocka/test_monitoring_device_watch.cpp"
+      ],
+      "cpp_standard": "17",
+      "includes": [
+        "plugins/win-wasapi"
+      ],
+      "watch_inputs": [
+        "plugins/win-wasapi/monitoring-device-watch.hpp"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_monitoring_device_watch": {
+      "target": "test_monitoring_device_watch",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

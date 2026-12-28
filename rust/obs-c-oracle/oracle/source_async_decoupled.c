@@ -1,5 +1,6 @@
 /* Real-source state and lock-boundary parity; no intended differences. */
 #include "obs-internal.h"
+#include "source_audio_buffers.h"
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -70,6 +71,11 @@ void oracle_obs_source_set_async_decoupled(obs_source_t *source, bool value);
 
 typedef void (*decoupled_setter)(obs_source_t *, bool);
 
+static const struct oracle_audio_buffers_hooks decoupled_audio_hooks = {
+	.lock = decoupled_lock,
+	.unlock = decoupled_unlock,
+};
+
 bool oracle_source_async_decoupled_compare(decoupled_setter setter, bool previous, bool value, uint64_t seed);
 bool oracle_source_async_decoupled_compare(decoupled_setter setter, bool previous, bool value, uint64_t seed)
 {
@@ -110,7 +116,9 @@ bool oracle_source_async_decoupled_compare(decoupled_setter setter, bool previou
 	memcpy(source->audio_input_buf, initial.audio_input_buf, sizeof(source->audio_input_buf));
 	struct decoupled_trace rust_trace = {.source = source};
 	decoupled_current = &rust_trace;
+	oracle_audio_buffers_set_hooks(&decoupled_audio_hooks);
 	setter(source, value);
+	oracle_audio_buffers_set_hooks(NULL);
 	decoupled_current = NULL;
 	/* Compare the complete source apart from the opaque pthread mutex bytes. */
 	size_t mutex_offset = offsetof(struct obs_source, audio_buf_mutex);

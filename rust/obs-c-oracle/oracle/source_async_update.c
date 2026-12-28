@@ -23,6 +23,8 @@
 #include <stddef.h>
 #include <string.h>
 #include "libobs/build/libobs.pch.h"
+#include "source_async_frames.h"
+#include "source_audio_buffers.h"
 
 #define AU_FRAMES 4
 #define AU_TEXTURES 8
@@ -41,6 +43,9 @@ enum au_kind {
 	AU_TEX_DESTROY,
 	AU_TEX_CREATE,
 	AU_UPLOAD,
+	AU_FIT,
+	AU_ASYNC_LOCK,
+	AU_ASYNC_UNLOCK,
 };
 
 struct oracle_au_event {
@@ -77,7 +82,8 @@ struct oracle_au_spec {
 	 * async_rendered false; bit 2: gs_texture_get_width() points
 	 * async_textures[0] at texture clob_tex; bit 3: locking
 	 * audio_buf_mutex flips async_update_texture and moves the frame's
-	 * timestamp on by 3 */
+	 * timestamp on by 3; bit 4: unlocking async_mutex sets
+	 * async_update_texture */
 	uint32_t clobber;
 	int32_t clob_tex;
 	bool rendered;
@@ -87,6 +93,8 @@ struct oracle_au_spec {
 	bool stale;
 	bool timing_set;
 	bool upload_result;
+	/* what set_async_texture_size() returns */
+	bool fit_result;
 };
 
 struct au_texture {
@@ -108,6 +116,7 @@ static THREAD_LOCAL struct oracle_au_spec au_spec;
 static THREAD_LOCAL struct oracle_au_log au_log;
 static THREAD_LOCAL struct au_side *au_watched;
 static THREAD_LOCAL int32_t au_depth;
+static THREAD_LOCAL int32_t au_async_depth;
 
 static void au_record(uint32_t kind, int64_t a, int64_t b, int64_t c)
 {
@@ -167,10 +176,20 @@ static bool au_mine(pthread_mutex_t *mutex)
 	return au_watched && au_watched->source && mutex == &au_watched->source->audio_buf_mutex;
 }
 
+static bool au_async(pthread_mutex_t *mutex)
+{
+	return au_watched && au_watched->source && mutex == &au_watched->source->async_mutex;
+}
+
 static int au_mutex_lock(pthread_mutex_t *mutex)
 {
 	int ret = pthread_mutex_lock(mutex);
 	const bool mine = au_mine(mutex);
+	if (au_async(mutex)) {
+		au_async_depth++;
+		au_record(AU_ASYNC_LOCK, au_async_depth, au_watched->source->async_update_texture, 0);
+		return ret;
+	}
 	if (mine)
 		au_depth++;
 	au_record(mine ? AU_LOCK : AU_OTHER_MUTEX, 0, 0, 0);
@@ -186,6 +205,16 @@ static int au_mutex_lock(pthread_mutex_t *mutex)
 static int au_mutex_unlock(pthread_mutex_t *mutex)
 {
 	const bool mine = au_mine(mutex);
+	if (au_async(mutex)) {
+		au_async_depth--;
+		au_record(AU_ASYNC_UNLOCK, au_async_depth, au_watched->source->async_update_texture, 0);
+		int ret = pthread_mutex_unlock(mutex);
+		/* bit 4: async_tick() on another thread brings the next frame
+		 * as soon as the lock is free, with a flag of its own */
+		if (au_spec.clobber & 16)
+			au_watched->source->async_update_texture = true;
+		return ret;
+	}
 	if (mine)
 		au_depth--;
 	au_record(mine ? AU_UNLOCK : AU_OTHER_MUTEX, 0, 0, 0);
@@ -206,7 +235,7 @@ static struct obs_source_frame *au_get_frame(obs_source_t *source)
 	source->cur_async_frame = NULL;
 	if (frame)
 		os_atomic_inc_long(&frame->refs);
-	au_record(AU_GET_FRAME, au_frame_token(frame), frame ? (int64_t)frame->refs : -1, 0);
+	au_record(AU_GET_FRAME, au_frame_token(frame), frame ? (int64_t)frame->refs : -1, au_async_depth);
 	if (au_spec.clobber & 1) {
 		source->async_decoupled = !source->async_decoupled;
 		source->async_unbuffered = !source->async_unbuffered;
@@ -284,6 +313,15 @@ static bool au_upload(struct obs_source *source, const struct obs_source_frame *
 	return au_spec.upload_result;
 }
 
+/* set_async_texture_size() before the upload (#7435): the frame it fits
+ * the textures to. */
+static bool au_fit(struct obs_source *source, const struct obs_source_frame *frame)
+{
+	UNUSED_PARAMETER(source);
+	au_record(AU_FIT, au_frame_token(frame), 0, 0);
+	return au_spec.fit_result;
+}
+
 #pragma push_macro("pthread_mutex_lock")
 #pragma push_macro("pthread_mutex_unlock")
 #undef pthread_mutex_lock
@@ -299,6 +337,7 @@ static bool au_upload(struct obs_source *source, const struct obs_source_frame *
 #define gs_texture_destroy au_tex_destroy
 #define gs_texture_create au_tex_create
 #define update_async_textures au_upload
+#define set_async_texture_size au_fit
 
 #define obs_source_update_async_video oracle_obs_source_update_async_video
 #define obs_source_async_upload_bgr_swap oracle_obs_source_async_upload_bgr_swap
@@ -318,6 +357,7 @@ bool oracle_obs_source_async_upload_reanchor(bool decoupled, bool unbuffered);
 
 #include "source-async-update-fields.inc"
 
+#undef set_async_texture_size
 #undef update_async_textures
 #undef gs_texture_create
 #undef gs_texture_destroy
@@ -331,6 +371,12 @@ bool oracle_obs_source_async_upload_reanchor(bool decoupled, bool unbuffered);
 #undef pthread_mutex_lock
 #pragma pop_macro("pthread_mutex_unlock")
 #pragma pop_macro("pthread_mutex_lock")
+
+/* The same stand-ins behind the Rust export's owner of async_mutex. */
+static const struct oracle_async_frames_hooks au_hooks = {
+	.lock = au_mutex_lock,
+	.unlock = au_mutex_unlock,
+};
 
 /* ------------------------------------------------------------------------ */
 /* the fixtures */
@@ -362,6 +408,7 @@ struct obs_source *oracle_au_new(const struct oracle_au_spec *spec, int side)
 	}
 	s->source = source;
 	pthread_mutex_init(&source->audio_buf_mutex, NULL);
+	pthread_mutex_init_recursive(&source->async_mutex);
 	struct au_side *watched = au_watched;
 	au_watched = s;
 	source->cur_async_frame = spec->cur >= 0 && spec->cur < AU_FRAMES ? &s->frames[spec->cur] : NULL;
@@ -388,17 +435,28 @@ void oracle_au_free(int side)
 		return;
 	if (au_watched == s)
 		au_watched = NULL;
+	oracle_async_frames_set_hooks(NULL);
+	oracle_audio_buffers_set_hooks(NULL);
 	pthread_mutex_destroy(&s->source->audio_buf_mutex);
+	pthread_mutex_destroy(&s->source->async_mutex);
 	bfree(s->source);
 	s->source = NULL;
 }
+
+static const struct oracle_audio_buffers_hooks au_audio_hooks = {
+	.lock = au_mutex_lock,
+	.unlock = au_mutex_unlock,
+};
 
 /* Watch side `side` on this thread and clear the log. */
 void oracle_au_watch(int side);
 void oracle_au_watch(int side)
 {
+	oracle_audio_buffers_set_hooks(&au_audio_hooks);
 	au_watched = &au_sides[side ? 1 : 0];
+	oracle_async_frames_set_hooks(&au_hooks);
 	au_depth = 0;
+	au_async_depth = 0;
 	memset(&au_log, 0, sizeof(au_log));
 }
 
@@ -459,8 +517,9 @@ void oracle_au_result(int side, struct oracle_au_result *out)
 
 /* Whether the two sides' sources and frames are byte for byte the same
  * outside their own allocations: the frame and texture pointers, the
- * texrender and the mutex are taken from side 0 (the parity test compares
- * them by token). */
+ * texrender and the two mutexes are taken from side 0 (the parity test
+ * compares the pointers by token). A mutex is a pointer of its own on
+ * Windows. */
 bool oracle_au_same(void);
 bool oracle_au_same(void)
 {
@@ -470,6 +529,7 @@ bool oracle_au_same(void)
 	y->async_textures[0] = x->async_textures[0];
 	y->async_texrender = x->async_texrender;
 	memcpy(&y->audio_buf_mutex, &x->audio_buf_mutex, sizeof(x->audio_buf_mutex));
+	memcpy(&y->async_mutex, &x->async_mutex, sizeof(x->async_mutex));
 	bool same = memcmp(x, y, sizeof(*x)) == 0;
 	same = same && memcmp(au_sides[0].frames, au_sides[1].frames, sizeof(au_sides[0].frames)) == 0;
 	same = same && memcmp(au_sides[0].textures, au_sides[1].textures, sizeof(au_sides[0].textures)) == 0;

@@ -69,6 +69,8 @@ impl Create for Live {
     fn alloc(&mut self) {
         // SAFETY: allocates and initializes the mutex values only.
         self.output = unsafe { obs_output_create_entry_alloc() };
+        // SAFETY: the output is new and zeroed.
+        unsafe { super::output_threads::create(self.output) };
     }
     fn init_mutex(&mut self, mutex: Mutex) -> bool {
         // SAFETY: see the impl.

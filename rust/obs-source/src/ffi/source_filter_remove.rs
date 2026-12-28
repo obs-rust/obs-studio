@@ -20,7 +20,7 @@ unsafe extern "C" {
     fn obs_source_filter_remove_has_callback(filter: *const c_void) -> bool;
     fn obs_source_filter_remove_callback(filter: *mut c_void);
     fn obs_source_filter_remove_clear_links(filter: *mut c_void);
-    fn obs_source_filter_remove_release(filter: *mut c_void);
+    fn obs_source_filter_remove_release(source: *mut c_void, filter: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
@@ -84,7 +84,7 @@ impl FilterList for Live {
     }
     fn release(&self, filter: *mut c_void) {
         // SAFETY: the list's reference to the removed filter, released once.
-        unsafe { obs_source_filter_remove_release(filter) }
+        unsafe { obs_source_filter_remove_release(self.source.as_ptr(), filter) }
     }
 }
 

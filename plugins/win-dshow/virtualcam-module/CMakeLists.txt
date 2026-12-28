@@ -63,6 +63,7 @@ endif()
 if(NOT TARGET OBS::libdshowcapture)
   add_subdirectory("${CMAKE_SOURCE_DIR}/deps/libdshowcapture" libdshowcapture)
 endif()
+libdshowcapture_relax_clang_warnings()
 
 add_library(obs-virtualcam-guid INTERFACE)
 add_library(OBS::virtualcam-guid ALIAS obs-virtualcam-guid)
@@ -112,7 +113,7 @@ if(OBS_PARENT_ARCHITECTURE STREQUAL CMAKE_VS_PLATFORM_NAME)
     )
   endif()
 
-  if(CMAKE_VS_PLATFORM_NAME MATCHES "(ARM64|x64)")
+  if(CMAKE_VS_PLATFORM_NAME MATCHES "(ARM64|x64)" AND NOT CMAKE_CROSSCOMPILING)
     add_custom_command(
       TARGET obs-virtualcam-module
       POST_BUILD

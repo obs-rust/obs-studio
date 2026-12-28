@@ -19,14 +19,12 @@ enum Op {
     Flags,
     Private,
     Canvas(Name),
-    Save(Name),
     Public(Name),
     PrivateTable(Name),
     Data { new: Name, prev: Name },
     Global { new: Name, prev: Name },
     Local { new: Name, prev: Name },
     FreeData,
-    FreePrevious(Name),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,6 +57,8 @@ struct Model {
     public: Table,
     canvas_sources: Table,
     events: Vec<Event>,
+    /// Another thread renames the source to this right after the rename.
+    raced_to: Name,
     log: RefCell<Vec<Op>>,
 }
 
@@ -100,6 +100,7 @@ impl Model {
             public: listed(!private),
             canvas_sources: listed(!private && canvas != Canvas::None),
             events: Vec::new(),
+            raced_to: None,
             log: RefCell::new(Vec::new()),
         }
     }
@@ -124,13 +125,24 @@ impl Model {
         });
     }
 
+    /// Take the requested name; the names of this rename, new one first.
+    fn replace_name(&mut self) -> (Name, Name) {
+        let new = self.requested.clone();
+        let prev = std::mem::replace(&mut self.name, new.clone());
+        if self.raced_to.is_some() {
+            self.name = self.raced_to.take();
+        }
+        (new, prev)
+    }
+
     fn handlers(&self) -> String {
         self.events.iter().map(|event| event.handler).collect()
     }
 }
 
 impl Source for Model {
-    type Previous = Name;
+    /// (new, previous), as in the payload.
+    type Names = (Name, Name);
     type Data = (Name, Name);
 
     fn requested(&self) -> Option<&[u8]> {
@@ -162,22 +174,17 @@ impl Source for Model {
             self.signal('G', &new, &prev);
         }
     }
-    fn save_previous(&mut self) -> Name {
-        self.push(Op::Save(self.name.clone()));
-        self.name.clone()
-    }
-    fn rename_public(&mut self) {
+    fn rename_public(&mut self) -> (Name, Name) {
         self.push(Op::Public(self.requested.clone()));
-        self.name.clone_from(&self.requested);
-        let new = self.name.clone();
-        rename_in(&mut self.public, &new);
+        let names = self.replace_name();
+        rename_in(&mut self.public, &names.0);
+        names
     }
-    fn rename_private(&mut self) {
+    fn rename_private(&mut self) -> (Name, Name) {
         self.push(Op::PrivateTable(self.requested.clone()));
-        self.name.clone_from(&self.requested);
+        self.replace_name()
     }
-    fn data(&mut self, previous: &Name) -> (Name, Name) {
-        let data = (self.name.clone(), previous.clone());
+    fn data(&mut self, data: (Name, Name)) -> (Name, Name) {
         self.push(Op::Data {
             new: data.0.clone(),
             prev: data.1.clone(),
@@ -201,9 +208,6 @@ impl Source for Model {
     fn free_data(&mut self, _data: (Name, Name)) {
         self.push(Op::FreeData);
     }
-    fn free_previous(&mut self, previous: Name) {
-        self.push(Op::FreePrevious(previous));
-    }
 }
 
 fn table_path(private: bool, canvas: bool, new: &str, prev: &str) -> Vec<Op> {
@@ -212,7 +216,6 @@ fn table_path(private: bool, canvas: bool, new: &str, prev: &str) -> Vec<Op> {
     if canvas {
         ops.push(Op::Private);
     }
-    ops.push(Op::Save(prev.clone()));
     ops.push(Op::Private);
     ops.push(if private {
         Op::PrivateTable(new.clone())
@@ -230,12 +233,8 @@ fn table_path(private: bool, canvas: bool, new: &str, prev: &str) -> Vec<Op> {
             prev: prev.clone(),
         });
     }
-    ops.push(Op::Local {
-        new,
-        prev: prev.clone(),
-    });
+    ops.push(Op::Local { new, prev });
     ops.push(Op::FreeData);
-    ops.push(Op::FreePrevious(prev));
     ops
 }
 
@@ -343,7 +342,6 @@ fn an_unnamed_source_always_renames() {
     source.name = None;
     let ops = source.rename(name("after"));
     assert_eq!(ops[..3], [Op::Requested, Op::Current, Op::Flags]);
-    assert_eq!(ops[3], Op::Save(None));
     assert!(ops.contains(&Op::Global {
         new: name("after"),
         prev: None
@@ -355,6 +353,21 @@ fn an_unnamed_source_always_renames() {
         source.rename(None),
         [Op::Requested, Op::Flags, Op::Private, Op::Canvas(None)]
     );
+}
+
+#[test]
+fn a_rename_by_another_thread_does_not_reach_the_signals() {
+    for private in [false, true] {
+        let mut source = Model::new("before", Canvas::None, private);
+        source.raced_to = name("other");
+        source.rename(name("after"));
+        assert_eq!(source.handlers(), if private { "L" } else { "GL" });
+        for event in &source.events {
+            assert_eq!(event.prev, name("before"));
+            assert_eq!(event.new, name("after"));
+        }
+        assert_eq!(source.name, name("other"));
+    }
 }
 
 #[test]

@@ -10,7 +10,13 @@ adapters (`wasapi_monitor_*`, `wasapi_playback_*`, `wasapi_probe_*`,
 plugin's MSVC link with LNK2001 once COFF selection pulls the member in,
 which depends on how the codegen units fall. Only the release build links the
 plugin, so this probe reads the archive itself: no member may reference one
-of those names at all. `ci/windows_link_check.py` runs it on the Windows
+of those names at all.
+
+No member may define `DllMain` either (#7840). libobs exports its own from Rust, and
+lld-link takes the first definition it sees: as the plugin's entry point, it
+pulled most of obs-util into win-asio. link.exe takes the CRT's default instead.
+
+`ci/windows_link_check.py` runs it on the Windows
 build of obs-asio-native, with soldr's llvm-readobj (its LLVM bundle has no
 llvm-nm).
 """
@@ -50,6 +56,24 @@ def adapter_references(dump: str) -> list[str]:
     return references
 
 
+def entry_points(dump: str) -> list[str]:
+    """Return each member that defines `DllMain`, from the same dump."""
+    members = []
+    member = None
+    name = None
+    for raw in dump.splitlines():
+        line = raw.strip()
+        if line.startswith("File: "):
+            member = line.removeprefix("File: ")
+        elif line.startswith("Name: "):
+            name = line.removeprefix("Name: ")
+        elif line.startswith("Section: "):
+            if name == "DllMain" and not line.startswith("Section: IMAGE_SYM_UNDEFINED"):
+                members.append(f"{member}: DllMain")
+            name = None
+    return members
+
+
 def record(member: str, name: str, section: str) -> str:
     return f"File: {member}\nSymbols [\n  Symbol {{\n    Name: {name}\n    Value: 0\n    Section: {section}\n  }}\n]\n"
 
@@ -87,13 +111,21 @@ class PluginStaticlibAdapterTests(unittest.TestCase):
         )
         self.assertEqual(adapter_references(dump), [])
 
+    def test_a_dll_entry_point_is_rejected(self) -> None:
+        dump = record("obs_asio.lib(obs_util-abc.cgu.02.rcgu.o)", "DllMain", ".text$unlikely (5)")
+        self.assertEqual(entry_points(dump), ["obs_asio.lib(obs_util-abc.cgu.02.rcgu.o): DllMain"])
+
+    def test_a_dll_entry_point_reference_and_other_names_are_allowed(self) -> None:
+        dump = record("obs_asio.lib(a.o)", "DllMain", UNDEFINED) + record("obs_asio.lib(a.o)", "dllmain", ".text (3)")
+        self.assertEqual(entry_points(dump), [])
+
     def test_section_without_name_is_rejected(self) -> None:
         with self.assertRaisesRegex(ValueError, "without a name"):
             adapter_references("File: a.o\n  Section: IMAGE_SYM_UNDEFINED (0)\n")
 
 
 def check_archive(archive: Path, readobj: str) -> list[str]:
-    """Return the archive's adapter references; fail closed on an empty dump."""
+    """Return the archive's adapter references and entry points; fail closed on an empty dump."""
     result = subprocess.run(
         [readobj, "--symbols", str(archive)],
         check=True,
@@ -102,7 +134,7 @@ def check_archive(archive: Path, readobj: str) -> list[str]:
     )
     if "IMAGE_SYM_UNDEFINED" not in result.stdout:
         raise ValueError(f"{archive} lists no undefined COFF symbols; wrong tool or an empty archive")
-    return adapter_references(result.stdout)
+    return adapter_references(result.stdout) + entry_points(result.stdout)
 
 
 if __name__ == "__main__":
@@ -118,5 +150,5 @@ if __name__ == "__main__":
         except ValueError as error:
             parser.error(str(error))
         if references:
-            parser.exit(1, f"{args.archive} references libobs-internal adapters:\n" + "\n".join(references) + "\n")
-        print(f"{args.archive.name}: no libobs-internal adapter references")
+            parser.exit(1, f"{args.archive} references libobs-internal adapters or defines DllMain:\n" + "\n".join(references) + "\n")
+        print(f"{args.archive.name}: no libobs-internal adapter references, no DllMain")

@@ -35,7 +35,9 @@ struct ffmpeg_muxer {
 	int64_t max_time;
 
 	/* replay buffer */
-	int64_t save_ts;
+	/* Microsecond timestamp of the pending replay save request. Requests with
+	 * the same timestamp coalesce; this is not a per-keypress sequence. */
+	volatile int64_t save_ts;
 	int keyframes;
 	obs_hotkey_id hotkey;
 	volatile bool muxing;

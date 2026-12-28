@@ -523,6 +523,15 @@ pub fn build_c_tests(
         let mut dependency = SharedLibrary::default();
         add_package(&mut dependency, &build.target, "libpipewire-0.3")?;
         interfaces.insert("PipeWire::PipeWire".into(), dependency.into());
+        // As OBS::filters-dsp above: no obs-linux-pipewire-plugin archive here.
+        interfaces.insert(
+            "OBS::pipewire-helpers".into(),
+            graph::Dependency {
+                artifacts: vec![crate::plugins::pipewire_helpers_c_reference(build, &root)?],
+                include_dirs: vec![root.clone()],
+                ..Default::default()
+            },
+        );
     }
     if options.pulseaudio || options.pulseaudio_plugin {
         let mut dependency = SharedLibrary::default();
@@ -578,6 +587,20 @@ pub fn build_c_tests(
             ..Default::default()
         };
         happy.artifacts.push(core.into());
+        // As OBS::filters-dsp above: no obs-outputs-plugin archive here.
+        let mux = crate::plugins::outputs_mux_c_reference(build, &root, options.hevc)?;
+        let mut helpers = happy.clone();
+        helpers.artifacts.insert(0, mux.clone());
+        helpers.include_dirs.push(root.clone());
+        interfaces.insert("OBS::outputs-helpers".into(), helpers);
+        interfaces.insert(
+            "OBS::outputs-mux-c-reference".into(),
+            graph::Dependency {
+                artifacts: vec![mux, core.into()],
+                include_dirs: vec![root.clone()],
+                ..Default::default()
+            },
+        );
         interfaces.insert("OBS::happy-eyeballs".into(), happy);
         let mut tls = SharedLibrary::default();
         for package in ["mbedtls", "mbedx509", "mbedcrypto"] {
@@ -717,6 +740,29 @@ fn configure_transport_test_sdks(
             graph::Dependency::package(&build.target, package)?,
         );
     }
+    // This builder has no obs-media-playback-plugin archive, so the decoder
+    // comes from the original C here, as OBS::filters-dsp does. CMake's Tier 2
+    // links the Rust staticlib.
+    let mut decoder = SharedLibrary {
+        name: "media-decode-c-reference".into(),
+        sources: vec![root.join("shared/media-playback/build/media-playback.decode+.h.c")],
+        include_dirs: vec![root.into(), root.join("shared/media-playback")],
+        ..SharedLibrary::default()
+    };
+    decoder
+        .include_dirs
+        .extend(interfaces["OBS::libobs"].include_dirs.clone());
+    for package in ["libavcodec", "libavutil", "libavformat"] {
+        add_package(&mut decoder, &build.target, package)?;
+    }
+    interfaces.insert(
+        "OBS::media-decode".into(),
+        graph::Dependency {
+            artifacts: vec![build.static_library(&decoder)?],
+            include_dirs: vec![root.join("shared/media-playback")],
+            ..Default::default()
+        },
+    );
     facts.insert("HAVE_MEDIA_PACKET_TEST_SDK".into(), true);
     Ok(())
 }

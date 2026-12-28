@@ -43,8 +43,7 @@ def top_level_jobs(text: str) -> list[str]:
     return re.findall(r"^  ([A-Za-z0-9_-]+):\s*$", body, re.M)
 
 
-NATIVE_MACOS_EXECUTION = ("rust-tests-macos", "rust-tier2-macos", "rust-tier2-macos-build", "rust-tier2-macos-ctest",
-                          "rust-tier2-macos-asan")
+NATIVE_MACOS_EXECUTION = ("rust-tests-macos", "rust-tier2-macos-build", "rust-tier2-macos-asan")
 
 
 def evaluate(condition, values, event="merge_group", skip="true", measurement=None):
@@ -102,8 +101,8 @@ class MergeQueue(unittest.TestCase):
 
     def test_pr_does_not_allocate_queue_runner_probe(self):
         probe = job_block(PULL, "select-mq-runner").split("    steps:", 1)[0]
-        # Fork PRs never ask; same-repo PRs ask only with the pool set (#7257).
-        self.assertIn("(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)", probe)
+        # Fork PRs never ask; same-repo PRs only opt in via FORGE_POOL_ALLOW_PR.
+        self.assertIn("(vars.FORGE_POOL_ALLOW_PR == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)", probe)
         self.assertIn("if: vars.FORGE_POOL_LABELS != ''", probe)
         # A skipped queue-only dependency must not suppress the real PR jobs.
         self.assertIn("!cancelled()", job_block(PULL, "build-project").split("    uses:", 1)[0])
@@ -117,7 +116,7 @@ class MergeQueue(unittest.TestCase):
             self.assertNotIn("cross_hit", header)
         for name in ("cross-compile", "rust-windows-link", "cmocka-link", "linux-qt-frontend",
                      "rust-tests-windows", "rust-tests-windows-wine", "rust-tests-macos", "rust-tier2-windows",
-                     "rust-tier2-macos", "rust-linux-tier2-build"):
+                     "rust-linux-tier2-build"):
             header = job_block(BUILD, name).split("    steps:", 1)[0]
             self.assertIn("needs: ", header)
             self.assertIn("ci-mode", header)
@@ -143,6 +142,9 @@ class MergeQueue(unittest.TestCase):
         # The optional lease is consumed by Build, which can fall back to hosted.
         self.assertEqual(listed, set(top_level_jobs(PULL)) - {
             "ci-gate", "ci-pre", "cache-janitor", "tier2-lane-proof", "reserve-event-data",
+            # Queue helpers that validate nothing (#7776); gate_jobs.py's
+            # ADVISORY_JOBS lists the same ones.
+            "select-mq-runner", "cancel-superseded",
         })
         self.assertIn("contains(needs.*.result, 'failure')", gate)
         self.assertIn("contains(needs.*.result, 'cancelled')", gate)
@@ -182,14 +184,14 @@ class MergeQueue(unittest.TestCase):
         condition = re.search(r"if: (.+)", step)[1]
         for deferred in ("true", "false", ""):
             self.assertTrue(evaluate(condition, {"deferred": deferred}))
-        self.assertIn("ci/macos_test_artifact.py build --output", step)
+        self.assertRegex(step, r'ci/macos_test_artifact\.py build\b.*--output')
         self.assertNotIn("--base", step)
         self.assertNotIn("continue-on-error", producer)
 
     def test_queue_heavy_jobs_ignore_proofs_and_attestation(self):
         for name in ("rust-tests-linux", "rust-cross-lint", "rust-tests-macos", "rust-tests-macos-build",
-                     "rust-tests-windows-wine", "rust-tier2-macos", "rust-tier2-macos-build",
-                     "rust-tier2-macos-ctest", "rust-tier2-macos-asan", "rust-tier2-windows-wine",
+                     "rust-tests-windows-wine", "rust-tier2-macos-build",
+                     "rust-tier2-macos-asan", "rust-tier2-windows-wine",
                      "rust-linux-tier2-build"):
             with self.subTest(job=name):
                 header = job_block(BUILD, name).split("    steps:", 1)[0]

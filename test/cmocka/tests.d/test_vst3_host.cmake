@@ -37,6 +37,27 @@ if(OS_LINUX AND TARGET obs-vst3)
     set_tests_properties(test_vst3_host_cpp_reference PROPERTIES TIMEOUT 15)
     set_tests_properties(test_vst3_host test_vst3_host_cpp_reference PROPERTIES RESOURCE_LOCK vst3_host_cache)
 
+    # Open the native X11 editor of both fixture classes, the second of which
+    # reports a (0,0) size until it is attached (upstream obs-studio PR 14390).
+    find_program(XVFB_RUN xvfb-run)
+    if(XVFB_RUN)
+      foreach(module IN ITEMS obs-vst3 obs-vst3-c-reference)
+        set(_editor_test test_vst3_host_editor)
+        if(module STREQUAL obs-vst3-c-reference)
+          set(_editor_test test_vst3_host_editor_cpp_reference)
+        endif()
+        add_test(
+          NAME ${_editor_test}
+          COMMAND
+            "${CMAKE_COMMAND}" -E env "HOME=${_vst3_home}" QT_QPA_PLATFORM=xcb "${XVFB_RUN}" -a -s
+            "-screen 0 1280x1024x24 -noreset" "$<TARGET_FILE:test_vst3_host>" "$<TARGET_FILE:${module}>"
+            "${CMAKE_SOURCE_DIR}/plugins/obs-vst3/data" "${_vst3_home}" 57B71384C2EE4713B586F2FD7FDB08A1
+            6BD4700D163F4219A265882F52B373E8 --editor
+        )
+        set_tests_properties(${_editor_test} PROPERTIES TIMEOUT 30 RESOURCE_LOCK vst3_host_cache)
+      endforeach()
+    endif()
+
     foreach(probe IN ITEMS test-vst3-variable-cpp test-vst3-variable-rust)
       add_dependencies("${probe}" vst3-test-gain)
       add_dependencies(test_vst3_host "${probe}")
@@ -49,6 +70,23 @@ if(OS_LINUX AND TARGET obs-vst3)
         "${CMAKE_CURRENT_LIST_DIR}/../vst3-test-variable.cmake"
     )
     set_tests_properties(test_vst3_host_variable PROPERTIES TIMEOUT 15)
+
+    # The Linux run loop, driven by a real Qt event loop (#5538).
+    foreach(variant IN ITEMS cpp rust)
+      set(probe "test-vst3-run-loop-${variant}")
+      add_executable("${probe}" EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/../vst3-test-run-loop.cpp")
+      target_link_libraries("${probe}" PRIVATE OBS::libobs OBS::vst3-sdk Qt::Core)
+      add_dependencies(test_vst3_host "${probe}")
+    endforeach()
+    target_compile_definitions(test-vst3-run-loop-rust PRIVATE OBS_VST3_RUST_HOST)
+    target_link_libraries(test-vst3-run-loop-rust PRIVATE obs_vst3-static)
+    add_test(
+      NAME test_vst3_run_loop
+      COMMAND
+        "${CMAKE_COMMAND}" "-DCPP_LOOP=$<TARGET_FILE:test-vst3-run-loop-cpp>"
+        "-DRUST_LOOP=$<TARGET_FILE:test-vst3-run-loop-rust>" -P "${CMAKE_CURRENT_LIST_DIR}/../vst3-test-run-loop.cmake"
+    )
+    set_tests_properties(test_vst3_run_loop PROPERTIES TIMEOUT 60)
   endif()
 
   if(TARGET obs-vst3-scanner-c-reference)

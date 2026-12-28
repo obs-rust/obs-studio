@@ -12,6 +12,9 @@ struct World {
     keys: Vec<Key>,
     calls: Vec<(usize, Option<Vec<u8>>, Field)>,
     redirect: bool,
+    no_core: bool,
+    locks: Vec<bool>,
+    locked: bool,
 }
 impl World {
     fn new() -> Self {
@@ -29,6 +32,9 @@ impl World {
                 .collect(),
             calls: vec![],
             redirect: false,
+            no_core: false,
+            locks: vec![],
+            locked: false,
         }
     }
     fn check(&self, names: [Option<&[u8]>; 2], descriptions: [Option<&[u8]>; 2]) {
@@ -44,13 +50,26 @@ impl World {
 impl Registry for World {
     type Pair = usize;
     type Value = Option<&'static [u8]>;
+    fn lock(&mut self) -> bool {
+        self.locks.push(true);
+        self.locked = !self.no_core;
+        self.locked
+    }
+    fn unlock(&mut self) {
+        assert!(self.locked, "unlock without a lock");
+        self.locks.push(false);
+        self.locked = false;
+    }
     fn find(&mut self, id: usize) -> Option<usize> {
+        assert!(self.locked, "pair lookup without the registry lock");
         self.pairs.iter().position(|p| p.0 == id)
     }
     fn hotkey_id(&self, pair: &usize, half: usize) -> usize {
+        assert!(self.locked, "pair read without the registry lock");
         self.pairs[*pair].1[half]
     }
     fn set(&mut self, id: usize, value: Self::Value, field: Field) {
+        assert!(self.locked, "setter called without the registry lock");
         let value = value.map(|v| {
             v.iter()
                 .copied()
@@ -193,4 +212,22 @@ fn second_id_is_read_after_the_first_setter() {
     w.redirect = true;
     set(&mut w, 9, [Some(b"first"), Some(b"second")], Field::Name);
     assert_eq!(w.calls.iter().map(|c| c.0).collect::<Vec<_>>(), [0, 2]);
+}
+
+/// #7945: one lock around the lookup and both setters, for known and unknown
+/// pairs; with no core nothing is looked up or changed.
+#[test]
+fn the_registry_lock_covers_lookup_and_both_setters() {
+    let mut w = World::new();
+    set(&mut w, 9, [Some(b"a"), Some(b"b")], Field::Name);
+    set(&mut w, 11, [Some(b"a"), Some(b"b")], Field::Description);
+    assert_eq!(w.locks, [true, false, true, false]);
+    assert_eq!(w.calls.len(), 2);
+
+    let mut w = World::new();
+    w.no_core = true;
+    set(&mut w, 9, [Some(b"a"), Some(b"b")], Field::Name);
+    assert_eq!(w.locks, [true]);
+    assert!(w.calls.is_empty());
+    assert_eq!(w.keys, World::new().keys);
 }

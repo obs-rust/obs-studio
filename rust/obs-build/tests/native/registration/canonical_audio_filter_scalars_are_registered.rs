@@ -1,6 +1,8 @@
 use super::*;
 
 /// #1390: scalar audio filters need real libobs and strict floating-point math.
+/// The filters they include call the DSP helpers (#7696): the plugin's library,
+/// or their C reference in a build without it.
 #[test]
 fn canonical_audio_filter_scalars_are_registered() {
     use obs_build::validation::graph::Graph;
@@ -14,18 +16,22 @@ fn canonical_audio_filter_scalars_are_registered() {
         let target = raw["targets"]
             .get(name)
             .expect("missing scalar audio filter");
-        assert_eq!(
-            target["sources"],
-            serde_json::json!([format!("test/cmocka/{name}.c")])
-        );
+        let sources = serde_json::json!([
+            format!("test/cmocka/{name}.c"),
+            {
+                "path": "plugins/obs-filters/build/obs-filters.dsp-c-reference+.h.c",
+                "requires": {"not": "HAVE_OBS_FILTERS"}
+            }
+        ]);
+        let libraries = serde_json::json!([
+            "OBS::libobs",
+            {"name": "OBS::filters-dsp", "requires": "HAVE_OBS_FILTERS"},
+            {"name": "m", "requires": {"not": "MSVC"}},
+            {"name": "OBS::w32-pthreads", "requires": "OS_WINDOWS"}
+        ]);
+        assert_eq!(target["sources"], sources);
         assert_eq!(target["requires"], true);
-        assert_eq!(
-            target["libraries"],
-            serde_json::json!([
-                "OBS::libobs", {"name": "m", "requires": {"not": "MSVC"}},
-                {"name": "OBS::w32-pthreads", "requires": "OS_WINDOWS"}
-            ])
-        );
+        assert_eq!(target["libraries"], libraries);
         assert_eq!(
             target["compile_options"],
             serde_json::json!([

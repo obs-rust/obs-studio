@@ -144,11 +144,12 @@ where
 /// free suffix from 2 up.
 ///
 /// A hint stays true while names are only added to its table. The owner of
-/// the tables calls [`Hints::forget`] whenever a name leaves any of them (a
-/// removal, a rename, a table emptied), so a freed `"<name> 3"` is still
-/// given out again first. A table is any key that names one table while
-/// its names are only added (its head's address); forgetting on every
-/// removal also covers a table that is freed and its key reused.
+/// each table calls [`Hints::forget_table`] with its key whenever a name
+/// leaves it (a removal, a rename, a table emptied), so a freed `"<name> 3"`
+/// is still given out again first; every other table keeps its hints
+/// (#7778). A table is any key that names one table while its names are
+/// only added (its head's address); forgetting the table on every removal
+/// also covers a table that is freed and its key reused.
 #[derive(Debug, Default)]
 pub struct Hints {
     next: std::collections::HashMap<(usize, Vec<u8>), i32>,
@@ -184,7 +185,13 @@ impl Hints {
         Some(new_name)
     }
 
-    /// A name left a table: no hint can be trusted any more.
+    /// A name left `table`: no hint for that table can be trusted any more.
+    /// Every other table keeps its hints (#7778).
+    pub fn forget_table(&mut self, table: usize) {
+        self.next.retain(|(key, _), _| *key != table);
+    }
+
+    /// A name left any table: no hint can be trusted any more.
     pub fn forget(&mut self) {
         self.next.clear();
     }

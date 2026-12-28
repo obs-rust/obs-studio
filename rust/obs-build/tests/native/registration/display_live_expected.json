@@ -107,14 +107,13 @@
         "test/cmocka/test_screencast_portal_teardown.c",
         "plugins/linux-pipewire/formats.c.h",
         "plugins/linux-pipewire/frame-layout.c.h",
-        "plugins/linux-pipewire/frame-pacing.c.h",
         "plugins/linux-pipewire/pipewire.c.h",
         "plugins/linux-pipewire/portal.c.h",
-        "plugins/linux-pipewire/reconnect-policy.c.h",
         "plugins/linux-pipewire/screencast-portal.c.h"
       ],
       "libraries": [
         "OBS::libobs",
+        "OBS::pipewire-helpers",
         "OBS::native-test-cmocka",
         "OBS::glad",
         "PipeWire::PipeWire",

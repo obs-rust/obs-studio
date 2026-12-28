@@ -122,6 +122,9 @@ void OBSBasic::RenameSources(OBSSource source, QString newName, QString prevName
 	obs_scene_t *scene = obs_scene_from_source(source);
 	if (scene) {
 		OBSProjector::UpdateMultiviewProjectors();
+		RefreshPortraitScenesList();
+	} else {
+		RefreshPortraitSourcesList();
 	}
 
 	UpdateContextBar();
@@ -180,6 +183,11 @@ void OBSBasic::SourceCreated(void *data, calldata_t *params)
 	OBSSource source = (obs_source_t *)calldata_ptr(params, "source");
 
 	if (obs_scene_from_source(source) != NULL) {
+		OBSCanvasAutoRelease srcCanvas = obs_source_get_canvas(source);
+		OBSCanvasAutoRelease mainCanvas = obs_get_main_canvas();
+		if (!srcCanvas || !mainCanvas || srcCanvas != mainCanvas) {
+			return;
+		}
 		QMetaObject::invokeMethod(static_cast<OBSBasic *>(data), &OBSBasic::AddScene, WaitConnection(), source);
 	}
 }
@@ -189,6 +197,11 @@ void OBSBasic::SourceRemoved(void *data, calldata_t *params)
 	OBSSource source = (obs_source_t *)calldata_ptr(params, "source");
 
 	if (obs_scene_from_source(source) != NULL) {
+		OBSCanvasAutoRelease srcCanvas = obs_source_get_canvas(source);
+		OBSCanvasAutoRelease mainCanvas = obs_get_main_canvas();
+		if (!srcCanvas || !mainCanvas || srcCanvas != mainCanvas) {
+			return;
+		}
 		QMetaObject::invokeMethod(static_cast<OBSBasic *>(data), &OBSBasic::RemoveScene, source);
 	}
 }
@@ -248,11 +261,12 @@ void OBSBasic::ResetAudioDevice(const char *sourceId, const char *deviceId, cons
 {
 	const bool disable = deviceId && strcmp(deviceId, "disabled") == 0;
 	const char *propKey = AudioBackendInfo::DevicePropertyForSource(sourceId);
+	const char *effectiveLegacyKey = AudioBackendPolicy::EffectiveLegacySettingKey(sourceId, legacySettingKey);
 	OBSSourceAutoRelease source = obs_get_output_source(channel);
 
 	if (!source) {
 		if (!disable) {
-			CreateAudioOutputSource(channel, sourceId, deviceDesc, propKey, deviceId, legacySettingKey,
+			CreateAudioOutputSource(channel, sourceId, deviceDesc, propKey, deviceId, effectiveLegacyKey,
 						legacyMode);
 		}
 		return;
@@ -265,9 +279,10 @@ void OBSBasic::ResetAudioDevice(const char *sourceId, const char *deviceId, cons
 
 	const char *existingId = obs_source_get_id(source);
 	if (!existingId || !sourceId || strcmp(existingId, sourceId) != 0) {
-		CreateAudioOutputSource(channel, sourceId, deviceDesc, propKey, deviceId, legacySettingKey, legacyMode);
+		CreateAudioOutputSource(channel, sourceId, deviceDesc, propKey, deviceId, effectiveLegacyKey,
+					legacyMode);
 	} else {
-		UpdateExistingAudioOutputSource(source, propKey, deviceId, legacySettingKey, legacyMode);
+		UpdateExistingAudioOutputSource(source, propKey, deviceId, effectiveLegacyKey, legacyMode);
 	}
 }
 

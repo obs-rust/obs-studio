@@ -19,6 +19,8 @@ use crate::server::Server;
 use core::{ffi::c_void, ptr};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
+    net::TcpListener,
+    os::windows::io::AsRawSocket,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -66,6 +68,8 @@ const ERROR_PIPE_CONNECTED: u32 = 535;
 const ERROR_IO_PENDING: u32 = 997;
 const WAIT_OBJECT_0: u32 = 0;
 const WAIT_TIMEOUT: u32 = 258;
+const INFINITE: u32 = 0xFFFF_FFFF;
+const FD_ACCEPT: i32 = 0x0008;
 const INVALID_HANDLE_VALUE: isize = -1;
 
 type Handle = *mut c_void;
@@ -154,10 +158,24 @@ unsafe extern "system" {
         initial_state: Bool,
         name: *const u16,
     ) -> Handle;
+    fn SetEvent(event: Handle) -> Bool;
+    fn ResetEvent(event: Handle) -> Bool;
     fn WaitForSingleObject(object: Handle, milliseconds: u32) -> u32;
+    fn WaitForMultipleObjects(
+        count: u32,
+        handles: *const Handle,
+        wait_all: Bool,
+        milliseconds: u32,
+    ) -> u32;
     fn CloseHandle(object: Handle) -> Bool;
     fn GetLastError() -> u32;
     fn LocalFree(memory: *mut c_void) -> *mut c_void;
+}
+
+#[link(name = "ws2_32")]
+#[allow(non_snake_case)]
+unsafe extern "system" {
+    fn WSAEventSelect(socket: usize, event: Handle, network_events: i32) -> i32;
 }
 
 #[link(name = "advapi32")]
@@ -247,6 +265,11 @@ impl Drop for SharedHandle {
 
 struct Event(Handle);
 
+// SAFETY: Win32 event handles are thread-safe kernel objects.
+unsafe impl Send for Event {}
+// SAFETY: Win32 event handles are thread-safe kernel objects.
+unsafe impl Sync for Event {}
+
 impl Event {
     fn new() -> io::Result<Self> {
         // SAFETY: an anonymous, auto-reset, initially-unset event needs no
@@ -259,6 +282,31 @@ impl Event {
         }
     }
 
+    fn new_manual() -> io::Result<Self> {
+        // SAFETY: an anonymous, manual-reset, initially-unset event needs no
+        // attributes or name; every argument may be null.
+        let handle = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
+        if handle.is_null() {
+            Err(last_error())
+        } else {
+            Ok(Self(handle))
+        }
+    }
+
+    fn set(&self) {
+        // SAFETY: the event handle is open for this object's lifetime.
+        unsafe {
+            SetEvent(self.0);
+        }
+    }
+
+    fn reset(&self) {
+        // SAFETY: the event handle is open for this object's lifetime.
+        unsafe {
+            ResetEvent(self.0);
+        }
+    }
+
     /// Wait up to `milliseconds`; true if the event was signalled.
     fn wait(&self, milliseconds: u32) -> io::Result<bool> {
         // SAFETY: the event handle is open for this object's lifetime.
@@ -268,6 +316,89 @@ impl Event {
             _ => Err(last_error()),
         }
     }
+}
+
+struct StopInner {
+    flag: Arc<AtomicBool>,
+    event: Event,
+}
+
+/// Event-driven shutdown signal that wakes blocking Win32 waits immediately
+/// with zero idle timer wakeups (#7444).
+#[derive(Clone)]
+pub struct StopSignal(Arc<StopInner>);
+
+impl StopSignal {
+    /// Creates an unsignaled stop handle backed by a manual-reset Win32 event.
+    ///
+    /// # Errors
+    /// Returns `CreateEventW` failures.
+    pub fn new() -> io::Result<Self> {
+        Ok(Self(Arc::new(StopInner {
+            flag: Arc::new(AtomicBool::new(false)),
+            event: Event::new_manual()?,
+        })))
+    }
+
+    /// Marks the signal stopped and signals the manual-reset event.
+    pub fn stop(&self) {
+        self.0.flag.store(true, Ordering::Release);
+        self.0.event.set();
+    }
+
+    #[must_use]
+    pub fn is_stopped(&self) -> bool {
+        self.0.flag.load(Ordering::Acquire)
+    }
+
+    #[must_use]
+    pub fn flag(&self) -> &Arc<AtomicBool> {
+        &self.0.flag
+    }
+
+    fn handle(&self) -> Handle {
+        self.0.event.0
+    }
+}
+
+/// Waits indefinitely for either `io_event` or `stop`; returns `Ok(true)` if
+/// `io_event` fired first, `Ok(false)` if `stop` fired.
+fn wait_io_or_stop(io_event: &Event, stop: &StopSignal) -> io::Result<bool> {
+    if stop.is_stopped() {
+        return Ok(false);
+    }
+    let handles = [io_event.0, stop.handle()];
+    // SAFETY: both event handles stay open across the wait.
+    match unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) } {
+        WAIT_OBJECT_0 => Ok(true),
+        code if code == WAIT_OBJECT_0 + 1 => Ok(false),
+        _ => Err(last_error()),
+    }
+}
+
+/// Blocks until `listener` has a pending TCP connection or `stop` is signaled.
+/// Returns `Ok(false)` when stopped.
+///
+/// # Errors
+/// Returns Winsock or wait errors.
+pub fn wait_tcp_accept(listener: &TcpListener, stop: &StopSignal) -> io::Result<bool> {
+    if stop.is_stopped() {
+        return Ok(false);
+    }
+    let net_event = Event::new_manual()?;
+    let sock = listener.as_raw_socket() as usize;
+    // SAFETY: `sock` is an open Winsock listener and `net_event` is valid.
+    if unsafe { WSAEventSelect(sock, net_event.0, FD_ACCEPT) } != 0 {
+        return Err(last_error());
+    }
+    let ready = wait_io_or_stop(&net_event, stop);
+    // Disassociate before `net_event` drops.
+    // SAFETY: clearing `WSAEventSelect` with `0` detaches the event object.
+    unsafe {
+        WSAEventSelect(sock, ptr::null_mut(), 0);
+    }
+    net_event.reset();
+    ready
 }
 
 impl Drop for Event {
@@ -609,6 +740,33 @@ impl SocketServer {
         &self.path
     }
 
+    /// Serve clients one at a time on the owning backend thread until `stop` is
+    /// signaled, using event-driven overlapped waits with zero idle polling (#7444).
+    ///
+    /// # Errors
+    /// Returns pipe failures; a dropped client is not an error.
+    pub fn run_until(
+        self,
+        stop: &StopSignal,
+        mut factory: impl FnMut() -> Server,
+    ) -> io::Result<()> {
+        let event = Event::new()?;
+        loop {
+            if stop.is_stopped() {
+                return Ok(());
+            }
+            if !accept_until(self.handle.0, &event, stop)? {
+                return Ok(());
+            }
+            serve_client_until(self.handle.0, &event, stop, &mut factory)?;
+            // SAFETY: the instance is connected; disconnecting re-arms it for
+            // the next client.
+            unsafe {
+                DisconnectNamedPipe(self.handle.0);
+            }
+        }
+    }
+
     /// Serve clients one at a time on the owning backend thread, as the
     /// single-instance upstream pipe does. A second client waits for the
     /// first to disconnect.
@@ -637,6 +795,135 @@ impl SocketServer {
             }
         }
     }
+}
+
+/// Wait for a client with zero polling; false when `stop` was signaled instead.
+fn accept_until(handle: Handle, event: &Event, stop: &StopSignal) -> io::Result<bool> {
+    let overlapped = Overlapped::new(event.0);
+    // SAFETY: `handle` is an open pipe instance and `overlapped` outlives the
+    // pending operation, which is reaped before this function returns.
+    let connected = unsafe { ConnectNamedPipe(handle, &overlapped) };
+    if connected != 0 {
+        return Ok(true);
+    }
+    // SAFETY: reads the calling thread's last error.
+    let code = unsafe { GetLastError() };
+    if code == ERROR_PIPE_CONNECTED {
+        return Ok(true);
+    }
+    if code != ERROR_IO_PENDING {
+        return Err(error(code));
+    }
+    if wait_io_or_stop(event, stop)? {
+        let mut done = 0u32;
+        // SAFETY: the operation completed; `done` is a valid local.
+        if unsafe { GetOverlappedResult(handle, &overlapped, &mut done, 0) } == 0 {
+            // SAFETY: reads the calling thread's last error.
+            let code = unsafe { GetLastError() };
+            if code == ERROR_PIPE_CONNECTED {
+                return Ok(true);
+            }
+            return Err(error(code));
+        }
+        return Ok(true);
+    }
+    // SAFETY: cancel and reap the pending connect before `overlapped` drops.
+    unsafe {
+        CancelIoEx(handle, &overlapped);
+    }
+    let mut done = 0u32;
+    // SAFETY: waiting guarantees the kernel is done with `overlapped`.
+    unsafe {
+        GetOverlappedResult(handle, &overlapped, &mut done, 1);
+    }
+    Ok(false)
+}
+
+/// Performs one overlapped `ReadFile` waiting indefinitely for data or `stop`.
+/// Returns `Ok(None)` on disconnect or stop.
+fn read_pipe_until(
+    handle: Handle,
+    event: &Event,
+    stop: &StopSignal,
+    buffer: &mut [u8],
+) -> io::Result<Option<usize>> {
+    let overlapped = Overlapped::new(event.0);
+    // SAFETY: `buffer` stays alive until overlapped I/O completes or is reaped.
+    let result = unsafe {
+        ReadFile(
+            handle,
+            buffer.as_mut_ptr(),
+            buffer.len() as u32,
+            ptr::null_mut(),
+            &overlapped,
+        )
+    };
+    if result == 0 {
+        // SAFETY: reads the calling thread's last error.
+        let code = unsafe { GetLastError() };
+        if code != ERROR_IO_PENDING {
+            let err = error(code);
+            return if disconnected(&err) {
+                Ok(None)
+            } else {
+                Err(err)
+            };
+        }
+        if !wait_io_or_stop(event, stop)? {
+            // SAFETY: cancel and reap before `buffer`/`overlapped` drop.
+            unsafe {
+                CancelIoEx(handle, &overlapped);
+            }
+            let mut done = 0u32;
+            // SAFETY: waiting guarantees the kernel is done with `overlapped`.
+            unsafe {
+                GetOverlappedResult(handle, &overlapped, &mut done, 1);
+            }
+            return Ok(None);
+        }
+    }
+    let mut done = 0u32;
+    // SAFETY: operation completed; `done` is valid.
+    if unsafe { GetOverlappedResult(handle, &overlapped, &mut done, 0) } == 0 {
+        let err = last_error();
+        return if disconnected(&err) {
+            Ok(None)
+        } else {
+            Err(err)
+        };
+    }
+    Ok((done != 0).then_some(done as usize))
+}
+
+/// Serve lines from one client using event-driven overlapped reads (zero polling).
+fn serve_client_until(
+    handle: Handle,
+    event: &Event,
+    stop: &StopSignal,
+    factory: &mut impl FnMut() -> Server,
+) -> io::Result<()> {
+    let mut server = factory();
+    let mut pending: Vec<u8> = Vec::new();
+    let mut buffer = vec![0u8; IO_CHUNK];
+    while !stop.is_stopped() {
+        let Some(n) = read_pipe_until(handle, event, stop, &mut buffer)? else {
+            break;
+        };
+        pending.extend_from_slice(&buffer[..n]);
+        if pending.len() > MAX_FRAME {
+            return Ok(());
+        }
+        if !serve_lines(&mut server, handle, event, &mut pending, false)? {
+            return Ok(());
+        }
+    }
+    if !stop.is_stopped()
+        && !pending.is_empty()
+        && !serve_lines(&mut server, handle, event, &mut pending, true)?
+    {
+        return Ok(());
+    }
+    Ok(())
 }
 
 /// Wait for a client; false when `stop` was set instead.

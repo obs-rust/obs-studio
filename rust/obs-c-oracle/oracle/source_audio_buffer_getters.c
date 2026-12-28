@@ -1,7 +1,6 @@
 /* Original obs_source_get_audio_timestamp() and obs_source_get_audio_mix()
- * over the real private layout, and the production field adapters the Rust
- * shims read through (obs-source-audio-buffer-getters-fields.c.h, defined
- * once, here). */
+ * over the real private layout. The Rust shims read through the production
+ * adapters in source_audio_buffers.c. */
 #define _NO_CRT_STDIO_INLINE
 #include <stdlib.h>
 #include <stdio.h>
@@ -12,7 +11,6 @@
 #include "source-audio-buffer-getters.inc"
 #undef obs_source_get_audio_mix
 #undef obs_source_get_audio_timestamp
-#include "source_audio_buffer_getters_fields.inc"
 
 struct source_audio_buffer_log {
 	unsigned count;

@@ -55,11 +55,6 @@ void obs_source_preloaded_video_unlock_async(obs_source_t *source)
 	pthread_mutex_unlock(&source->async_mutex);
 }
 
-void obs_source_preloaded_video_lock_audio(obs_source_t *source)
-{
-	pthread_mutex_lock(&source->audio_buf_mutex);
-}
-
 bool obs_source_preloaded_video_monitor_only(const obs_source_t *source)
 {
 	return source->monitoring_type == OBS_MONITORING_TYPE_MONITOR_ONLY;
@@ -78,9 +73,4 @@ void obs_source_preloaded_video_reset_timing(obs_source_t *source, uint64_t time
 void obs_source_preloaded_video_reset_data(obs_source_t *source, uint64_t os_time)
 {
 	reset_audio_data_at_sys_time(source, os_time);
-}
-
-void obs_source_preloaded_video_unlock_audio(obs_source_t *source)
-{
-	pthread_mutex_unlock(&source->audio_buf_mutex);
 }

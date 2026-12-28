@@ -19,6 +19,7 @@
       ],
       "libraries": [
         "OBS::libobs",
+        "OBS::outputs-helpers",
         "OBS::opts-parser",
         "OBS::bpm",
         "MbedTLS::mbedtls",

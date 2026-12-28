@@ -13,6 +13,7 @@
 #include "obs-host/display-clear-workaround.h"
 #include "obs-host/graphics-thread-hooks.h"
 #include "obs-host/module-symbols.h"
+#include "obs-host/monitoring-mix.h"
 #include "obs-host/shared-texture.h"
 #include "obs-windows-keys.h"
 #include "obs-windows-symbol-paths.h"

@@ -180,7 +180,19 @@ static long pe_exchange_long(volatile long *ptr, long val)
 #define obs (pe_core())
 
 /* The production adapter the Rust exports call, under its real names. */
+/* The live walks go through the registry (#7702). Here they walk the fixture's
+ * list, as the C reference does. */
+struct obs_context_data *pe_registry_first(int type);
+struct obs_context_data *pe_registry_next(struct obs_context_data *context);
+struct obs_context_data *pe_source_registry_walk(bool public_only, uint64_t *place);
+#define obs_context_registry_first pe_registry_first
+#define obs_context_registry_next pe_registry_next
+#define obs_source_registry_walk pe_source_registry_walk
+#include "libobs/obs-context-registry-reference.c.h"
 #include "libobs/obs-profiler-enum-fields.c.h"
+#undef obs_source_registry_walk
+#undef obs_context_registry_next
+#undef obs_context_registry_first
 
 /* The originals. */
 #define obs_encoder_profiler_enum oracle_obs_encoder_profiler_enum

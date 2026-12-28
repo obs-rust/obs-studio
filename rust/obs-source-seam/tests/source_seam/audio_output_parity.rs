@@ -72,7 +72,7 @@ impl Pair {
         unsafe {
             let data = c::oracle_audio_output_packet_new(timestamp, frames, value);
             c::oracle_audio_output_begin(self.rust, self.now, self.rate, self.channels);
-            rs::source_output_audio_data(self.rust, data);
+            rs::source_output_audio_data(self.rust, data.cast());
             c::oracle_audio_output_begin(self.c, self.now, self.rate, self.channels);
             c::oracle_source_output_audio_data(self.c, data);
             c::oracle_audio_output_packet_free(data);

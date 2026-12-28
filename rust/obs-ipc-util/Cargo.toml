@@ -1,0 +1,15 @@
+[package]
+autotests = false
+name = "obs-ipc-util"
+version = "0.1.0"
+description = "Rust port of the shared/ipc-util named-pipe server; see rust/README.md"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+test = false

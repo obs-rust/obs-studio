@@ -85,6 +85,7 @@ void obs_scene_load_set_blend_method(obs_sceneitem_t *item, int value);
 void obs_scene_load_set_blend_type(obs_sceneitem_t *item, int value);
 void obs_scene_load_transition(obs_sceneitem_t *item, obs_data_t *data, bool show);
 void obs_scene_load_update_transform(obs_sceneitem_t *item);
+void obs_scene_load_item_release(obs_sceneitem_t *item);
 
 static inline void scene_load_item(struct obs_scene *scene, obs_data_t *item_data)
 {
@@ -195,7 +196,9 @@ void obs_scene_load_set_custom_size(obs_scene_t *scene)
 
 void obs_scene_load_set_id_counter(obs_scene_t *scene, int64_t value)
 {
+	full_lock(scene);
 	scene->id_counter = value;
+	full_unlock(scene);
 }
 
 bool obs_scene_load_private_absolute(void)
@@ -365,6 +368,12 @@ void obs_scene_load_set_blend_type(obs_sceneitem_t *item, int value)
 void obs_scene_load_transition(obs_sceneitem_t *item, obs_data_t *data, bool show)
 {
 	obs_sceneitem_transition_load(item, data, show);
+}
+
+/* The reference the Rust obs_scene_add_internal() gives its caller (#7740). */
+void obs_scene_load_item_release(obs_sceneitem_t *item)
+{
+	obs_sceneitem_release(item);
 }
 
 void obs_scene_load_update_transform(obs_sceneitem_t *item)

@@ -584,6 +584,30 @@ struct obs_task_info {
 	void *param;
 };
 
+struct obs_video_scale_cache {
+	gs_effect_t *effect;
+	bool ready;
+	gs_eparam_t *image;
+	gs_eparam_t *base_dimension;
+	gs_eparam_t *base_dimension_i;
+	gs_technique_t *draw;
+	gs_technique_t *draw_horizontal;
+	gs_technique_t *draw_vertical;
+};
+
+struct obs_video_conversion_cache {
+	gs_effect_t *effect;
+	bool ready;
+	gs_eparam_t *color_vec0;
+	gs_eparam_t *color_vec1;
+	gs_eparam_t *color_vec2;
+	gs_eparam_t *image;
+	gs_eparam_t *width_i;
+	gs_eparam_t *height_i;
+	gs_eparam_t *sdr_white_nits_over_maximum;
+	gs_eparam_t *hdr_lw;
+};
+
 struct obs_core_video_mix {
 	struct obs_view *view;
 
@@ -594,11 +618,14 @@ struct obs_core_video_mix {
 	/* Staging for GPU-encode frames; only Windows creates them (obs-host.h). */
 	gs_stagesurf_t *copy_surfaces_encode[NUM_TEXTURES];
 	gs_texture_t *render_texture;
-	gs_texrender_t *backdrop_texture;
+	gs_texture_t *backdrop_texture;
 	gs_texture_t *output_texture;
 	gs_texture_t *lanczos_temp_texture;
 	enum gs_color_space render_space;
 	bool texture_rendered;
+	/* Set by obs_render_canvas_texture*(), taken by output_frame(): a canvas
+	 * mix nobody draws renders only for its outputs (#7455). */
+	bool texture_requested;
 	bool textures_copied[NUM_TEXTURES];
 	bool texture_converted;
 	bool using_nv12_tex;
@@ -648,6 +675,7 @@ struct obs_core_video_mix {
 	long encoder_refs;
 
 	bool mix_audio;
+	struct obs_video_scale_cache scale_effect_cache;
 };
 
 extern struct obs_core_video_mix *obs_create_video_mix(struct obs_video_info *ovi);
@@ -742,9 +770,11 @@ struct obs_core_video {
 
 	pthread_mutex_t mixes_mutex;
 	DARRAY(struct obs_core_video_mix *) mixes;
+	struct obs_video_conversion_cache conversion_effect_cache;
 };
 
 extern void add_ready_encoder_group(obs_encoder_t *encoder);
+extern void obs_video_start_ready_encoder_groups(struct obs_core_video *video, uint64_t frame_time);
 
 struct audio_monitor;
 
@@ -798,7 +828,8 @@ void obs_wait_for_queued_destroys(void);
 
 /* user sources, output channels, and displays */
 struct obs_core_data {
-	/* Hash tables (uthash) */
+	/* Hash tables (uthash). The hybrid keeps the sources in obs-core: these two
+	 * stay NULL there, and their addresses name the registries (#7702). */
 	struct obs_source *sources;        /* Lookup by UUID (hh_uuid) */
 	struct obs_source *public_sources; /* Lookup by name (hh) */
 
@@ -835,6 +866,14 @@ struct obs_core_data {
 
 	DARRAY(char *) protocols;
 	DARRAY(obs_source_t *) sources_to_tick;
+
+	/* The registries of obs-core (#7702), one per type, and the public
+	 * sources. */
+	void *sources_registry;
+	void *public_sources_registry;
+	void *outputs_registry;
+	void *encoders_registry;
+	void *services_registry;
 };
 
 /* obs-core-data-init.c: obs_init() creates the core's data locks and
@@ -860,6 +899,12 @@ struct obs_core_hotkeys {
 	 * and Volume Down OBS_KEY_VK_VOLUME_UP until #2635 (Linux), so the
 	 * bindings it saved then name the other key. */
 	bool saved_volume_keys_swapped;
+	/* Set by a host that answers a whole hotkey poll from one snapshot of
+	 * the key state (X11: one QueryKeymap reply, #7450): the hotkey thread
+	 * calls them around each poll of the bindings, with mutex held. NULL
+	 * when every key is asked on its own. */
+	void (*poll_begin)(obs_hotkeys_platform_t *context);
+	void (*poll_end)(obs_hotkeys_platform_t *context);
 	DARRAY(obs_hotkey_binding_t) bindings;
 
 	obs_hotkey_callback_router_func router_func;
@@ -1005,6 +1050,9 @@ struct obs_graphics_context {
 };
 
 extern void *obs_graphics_thread(void *param);
+/* Runs the queued graphics tasks on the caller's thread, which counts as the
+ * graphics thread meanwhile. Only when there is no graphics thread. */
+extern void obs_run_remaining_graphics_tasks(void);
 extern bool obs_graphics_thread_loop(struct obs_graphics_context *context);
 
 extern gs_effect_t *obs_load_effect(gs_effect_t **effect, const char *file);
@@ -1112,6 +1160,44 @@ extern bool obs_context_data_init(struct obs_context_data *context, enum obs_obj
 extern void obs_context_init_control(struct obs_context_data *context, void *object, obs_destroy_cb destroy);
 extern void obs_context_data_free(struct obs_context_data *context);
 
+/* Outputs, encoders and services are in one registry per type, which obs-core
+ * owns (#7702). Its state is behind the *_registry slots of struct
+ * obs_core_data; NULL is a core without objects of that type. The hybrid keeps
+ * context->next and prev_next as a mirror for the C tests and does not write
+ * the first_output, first_encoder and first_service heads. */
+struct obs_context_registry_slot {
+	void **state;
+	pthread_mutex_t *mutex;
+};
+/* The addresses of what a registry reads or writes in one context. */
+struct obs_context_links {
+	pthread_mutex_t **mutex;
+	struct obs_context_data **next;
+	struct obs_context_data ***prev_next;
+	char *const *name;
+	const bool *private;
+	int type;
+};
+/* The registry of the public sources that are in no canvas, next to the
+ * values of enum obs_obj_type. */
+#define OBS_CONTEXT_REGISTRY_PUBLIC_SOURCES 100
+/* The registry that took the place of the table whose head is at this address,
+ * or 0. */
+extern int obs_context_registry_of_table(const void *table);
+extern void obs_context_registry_slot(int type, struct obs_context_registry_slot *slot);
+extern void obs_context_registry_links(struct obs_context_data *context, struct obs_context_links *links);
+extern void obs_context_registry_lock(pthread_mutex_t *mutex);
+extern void obs_context_registry_unlock(pthread_mutex_t *mutex);
+
+/* The newest object of an enum obs_obj_type, and the next older one; NULL at
+ * the end. The caller holds the type's mutex, which is recursive. */
+extern struct obs_context_data *obs_context_registry_first(int type);
+extern struct obs_context_data *obs_context_registry_next(struct obs_context_data *context);
+
+/* The walk over all sources or the public ones, oldest first: start with
+ * *place = 0; NULL is the end. A source may go between two calls. */
+extern struct obs_context_data *obs_source_registry_walk(bool public_only, uint64_t *place);
+
 extern void obs_context_data_insert(struct obs_context_data *context, pthread_mutex_t *mutex, void *first);
 extern void obs_context_data_insert_name(struct obs_context_data *context, pthread_mutex_t *mutex, void *first);
 extern void obs_context_data_insert_uuid(struct obs_context_data *context, pthread_mutex_t *mutex, void *first_uuid);
@@ -1122,8 +1208,30 @@ extern void obs_context_data_remove_uuid(struct obs_context_data *context, pthre
 
 extern void obs_context_wait(struct obs_context_data *context);
 
-extern void obs_context_data_setname(struct obs_context_data *context, const char *name);
-extern void obs_context_data_setname_ht(struct obs_context_data *context, const char *name, void *phead);
+/* The old and the new name of one rename, taken while it holds
+ * rename_cache_mutex. Both stay valid until the context is freed: a replaced
+ * name stays in rename_cache. */
+struct obs_context_names {
+	const char *prev_name;
+	const char *new_name;
+};
+
+/* names may be NULL. */
+extern void obs_context_data_setname(struct obs_context_data *context, const char *name,
+				     struct obs_context_names *names);
+extern void obs_context_data_setname_ht(struct obs_context_data *context, const char *name, void *phead,
+					struct obs_context_names *names);
+
+/* The current name, read under the lock that replaces it. It stays valid as
+ * the names above do. Not for a log handler: a rename can log while it holds
+ * the lock. */
+static inline const char *obs_context_data_name(struct obs_context_data *context)
+{
+	pthread_mutex_lock(&context->rename_cache_mutex);
+	const char *name = context->name;
+	pthread_mutex_unlock(&context->rename_cache_mutex);
+	return name;
+}
 
 /* Private shared loader context; not part of the public module API. */
 struct fail_info {
@@ -1204,11 +1312,12 @@ char *obs_context_name_deduplicate(const char *name, obs_context_name_exists_t e
  * which exists() is asked about with table as param. The same names, but
  * many copies of one name stay linear: it may start past suffixes it knew
  * were taken (#6515). Anything that takes a name out of a name table, or
- * empties one, calls obs_context_name_hints_forget() under that table's
- * mutex. In the C reference they are obs_context_name_deduplicate() and a
- * no-op. */
+ * empties one, calls obs_context_name_hints_forget() with the table's head
+ * under that table's mutex; only that table's hints are dropped (#7778).
+ * A NULL table drops every table's hints. In the C reference they are
+ * obs_context_name_deduplicate() and a no-op. */
 char *obs_context_name_deduplicate_table(const char *name, obs_context_name_exists_t exists, void *table);
-void obs_context_name_hints_forget(void);
+void obs_context_name_hints_forget(void *table);
 
 /* Source registration rules (obs-module-source-rules.c): pure, no libobs
  * state. obs_register_source_s() keeps the duplicate lookup, the module's
@@ -1363,6 +1472,7 @@ extern bool obs_canvas_has_valid_video_info(obs_canvas_t *canvas);
 extern bool obs_canvas_reset_video_internal(obs_canvas_t *canvas, struct obs_video_info *ovi);
 extern void obs_canvas_insert_source(obs_canvas_t *canvas, obs_source_t *source);
 extern void obs_canvas_remove_source(obs_source_t *source);
+extern obs_weak_canvas_t *obs_source_canvas_getter_weak(const obs_source_t *source);
 extern void obs_canvas_rename_source(obs_source_t *source, const char *name);
 
 /* ------------------------------------------------------------------------- */
@@ -1437,6 +1547,15 @@ struct obs_source {
 
 	/* signals to call the source update in the video thread */
 	long defer_update_count;
+
+	/* the settings while the deferred update callback runs
+	 * (obs-source-settings-overlap.h) */
+	pthread_mutex_t settings_mutex;
+	pthread_t settings_thread;
+	obs_data_t *settings_snapshot;
+	obs_data_t *settings_pending;
+	bool settings_pending_clear;
+	volatile bool settings_waiting;
 
 	/* ensures show/hide are only called once */
 	volatile long show_refs;
@@ -1524,6 +1643,8 @@ struct obs_source {
 	volatile long audio_filter_max_ns;
 	DARRAY(struct audio_action) audio_actions;
 	float *audio_output_buf[MAX_AUDIO_MIXES][MAX_AUDIO_CHANNELS];
+	/* See obs-source-audio-known-zero.h. */
+	uint8_t audio_output_zero_channels[MAX_AUDIO_MIXES];
 	float *audio_mix_buf[MAX_AUDIO_CHANNELS];
 	struct resample_info sample_info;
 	audio_resampler_t *resampler;
@@ -1614,6 +1735,18 @@ struct obs_source {
 	struct obs_source *filter_target;
 	DARRAY(struct obs_source *) filters;
 	pthread_mutex_t filter_mutex;
+	/* A size query calls the plugin without filter_mutex (#7921). Under it:
+	 * the queries in progress, a count that goes up when a filter leaves
+	 * the list, and the filters that left the list during a query, each
+	 * with the reference the list held. */
+	long filter_walks;
+	unsigned long filter_changes;
+	DARRAY(struct obs_source *) parked_filters;
+	/* filters.num, for the render, which reads it without filter_mutex.
+	 * Every change of the list stores it under the lock:
+	 * obs_source_filters_publish() and obs_source_has_filters() only
+	 * (#7746). */
+	volatile long filters_published;
 	gs_texrender_t *filter_texrender;
 	enum obs_allow_direct_render allow_direct;
 	bool rendering_filter;
@@ -1685,9 +1818,26 @@ struct obs_source {
 	/* private data */
 	obs_data_t *private_settings;
 
-	/* canvas this source belongs to (only used for scenes) */
+	/* canvas this source belongs to (only used for scenes);
+	 * guarded by obs_source_canvas_link_mutex() */
 	obs_weak_canvas_t *canvas;
 };
+
+/* The lock on source->canvas: the source's rename mutex, which is taken last
+ * (after a canvas's sources_mutex). While it is held no callback runs and no
+ * other lock is waited for, except the leaf lock of the name hints. */
+static inline pthread_mutex_t *obs_source_canvas_link_mutex(const obs_source_t *source)
+{
+	return (pthread_mutex_t *)(uintptr_t)&source->context.rename_cache_mutex;
+}
+
+/* Whether the source is in the canvas's name table. The caller holds
+ * canvas->sources_mutex. In the hybrid a source that leaves a canvas's table
+ * gets hh.tbl = NULL, so a table freed and allocated again cannot match. */
+static inline bool obs_canvas_lists_source(const obs_canvas_t *canvas, const obs_source_t *source)
+{
+	return canvas->sources && source->context.hh.tbl == canvas->sources->context.hh.tbl;
+}
 
 /* Borrowed field addresses only; no locking, type validation or references.
  * The caller keeps the filter live and synchronizes exactly as for the C getters. */
@@ -1699,6 +1849,8 @@ struct obs_source_filter_relationship_fields obs_source_filter_relationship_fiel
 /* Borrowed field addresses only: no Rust mirror of the private source layout,
  * ownership, synchronization, or getter decisions in the C adapter. */
 #include "libobs/obs-source-deinterlace-texture-fields.h"
+#include "libobs/obs-source-audio-known-zero.h"
+#include "libobs/obs-source-settings-overlap.h"
 
 struct obs_source_deinterlace_fields {
 	/* Atomic storage: os_atomic_load_long(). */
@@ -1726,9 +1878,6 @@ const uint64_t *obs_source_async_last_ts_field(const obs_source_t *source);
 
 /* Private operations for the Rust async-decoupling core; source is live and non-NULL. */
 void obs_source_async_decoupled_store(obs_source_t *source, bool value);
-void obs_source_async_decoupled_lock(obs_source_t *source);
-void obs_source_async_decoupled_invalidate(obs_source_t *source);
-void obs_source_async_decoupled_unlock(obs_source_t *source);
 
 /* Borrowed addresses only; source must be non-NULL and live. No ownership or
  * synchronization changes, and each getter reads only its requested field.
@@ -1745,11 +1894,8 @@ bool *obs_source_enabled_setter_field(obs_source_t *source);
 signal_handler_t *obs_source_enabled_setter_signals(obs_source_t *source);
 
 /* Borrowed procedure-handler address. Caller rejects NULL before access. */
-/* Read-only count address; source lifetime and synchronization stay with C. */
-struct obs_source_filter_count_fields {
-	const size_t *count;
-};
-extern struct obs_source_filter_count_fields obs_source_filter_count_fields(const obs_source_t *source);
+/* The filter count, read under filter_mutex; caller rejects NULL. */
+extern size_t obs_source_filter_count_read(const obs_source_t *source);
 
 /* Caller rejects NULL before taking the writable rotation address. */
 extern long *obs_source_async_rotation_fields(obs_source_t *source);
@@ -1761,6 +1907,100 @@ extern void obs_source_filter_index_unlock(obs_source_t *source);
 /* Retargets every filter of the list (obs-source.c.h), called with
  * filter_mutex held; obs-source-filter-set-order.c.h calls it after a move. */
 extern void reorder_filter_targets(obs_source_t *source);
+
+/* filter_parent and filter_target, read by a size query and by plugins without
+ * filter_mutex (#7921). */
+static inline obs_source_t *obs_filter_link_load(struct obs_source *const *link)
+{
+#if defined(__GNUC__) || defined(__clang__)
+	return __atomic_load_n(link, __ATOMIC_ACQUIRE);
+#else
+	/* MSVC: volatile alone gives no order on ARM64 */
+	return (obs_source_t *)_InterlockedCompareExchangePointer((void *volatile *)link, NULL, NULL);
+#endif
+}
+
+static inline void obs_filter_link_store(struct obs_source **link, obs_source_t *source)
+{
+#if defined(__GNUC__) || defined(__clang__)
+	__atomic_store_n(link, source, __ATOMIC_RELEASE);
+#else
+	_InterlockedExchangePointer((void *volatile *)link, source);
+#endif
+}
+
+/* Called with filter_mutex held, after each change of source->filters. */
+static inline void obs_source_filters_publish(struct obs_source *source)
+{
+	os_atomic_set_long(&source->filters_published, (long)source->filters.num);
+}
+
+/* Whether the source has a filter, without filter_mutex: the render's route
+ * (#7746). It may be out of date by the time the caller acts on it; the
+ * filter draw checks the list again under the lock. */
+static inline bool obs_source_has_filters(const struct obs_source *source)
+{
+	return os_atomic_load_long(&source->filters_published) != 0;
+}
+
+/* filters.num, read under filter_mutex: the list is changed under it while
+ * other threads render the source or count its filters (#7746). The mutex is
+ * recursive, so a caller that holds it can read too. */
+static inline size_t obs_source_filter_num(const struct obs_source *source)
+{
+	pthread_mutex_t *mutex = (pthread_mutex_t *)(uintptr_t)&source->filter_mutex;
+	pthread_mutex_lock(mutex);
+	const size_t num = source->filters.num;
+	pthread_mutex_unlock(mutex);
+	return num;
+}
+
+/* A call into the filters of a source without its filter_mutex
+ * (obs-source-filter-walk-fields.c.h). Every filter that is in the list at any
+ * time between begin and end stays alive until end: the list owns a reference
+ * on it. The one exception is a filter that a plugin released once too often:
+ * obs_source_destroy() takes it out of the list and no walk keeps it alive.
+ * Begin runs with
+ * filter_mutex held, end without it; end tells whether a filter left the list
+ * since begin or the list now starts with another one.
+ *
+ * No other move matters. A query starts at the first filter, enabled or not,
+ * and gets to the others through filter_target; a disabled filter passes the
+ * question on. A move never clears a target, and no single write of
+ * reorder_filter_targets() makes a circle, so the query always gets to the
+ * source and answers for the old order, the new one, or a step between them.
+ * Existing C tests require that a move writes nothing to the source, so it is
+ * not counted. */
+struct obs_source_filter_walk {
+	obs_source_t *ref;
+	const obs_source_t *first;
+	unsigned long changes;
+};
+extern struct obs_source_filter_walk obs_source_filter_walk_begin(obs_source_t *source);
+extern bool obs_source_filter_walk_end(obs_source_t *source, struct obs_source_filter_walk walk);
+/* Gives up the list's reference on a filter that has left the list, once no
+ * walk can still use it. Without filter_mutex. */
+extern void obs_source_filter_release(obs_source_t *source, obs_source_t *filter);
+
+/* A filter's target with a strong reference, read under its parent's
+ * filter_mutex, which obs_source_filter_remove() and the reorders hold while
+ * they relink the chain. A filter that draws its target holds it for the
+ * draw, so a target removed and released by another thread meanwhile is not
+ * destroyed under it (#7736). NULL without a target; release it with
+ * obs_source_release(). */
+static inline obs_source_t *obs_filter_get_target_ref(obs_source_t *filter)
+{
+	obs_source_t *parent = filter->filter_parent;
+	obs_source_t *target;
+
+	if (!parent)
+		return obs_source_get_ref(filter->filter_target);
+
+	pthread_mutex_lock(&parent->filter_mutex);
+	target = obs_source_get_ref(filter->filter_target);
+	pthread_mutex_unlock(&parent->filter_mutex);
+	return target;
+}
 
 /* obs-source.c.h's filter naming and compatibility check, called by the
  * filter copies of obs-source-copy-filters.c.h. */
@@ -2006,12 +2246,10 @@ extern void obs_source_preloaded_video_leave_graphics(void);
 extern void obs_source_preloaded_video_lock_async(obs_source_t *source);
 extern uint64_t obs_source_preloaded_video_last_frame_ts(const obs_source_t *source);
 extern void obs_source_preloaded_video_unlock_async(obs_source_t *source);
-extern void obs_source_preloaded_video_lock_audio(obs_source_t *source);
 extern bool obs_source_preloaded_video_monitor_only(const obs_source_t *source);
 extern uint64_t obs_source_preloaded_video_now(void);
 extern void obs_source_preloaded_video_reset_timing(obs_source_t *source, uint64_t timestamp, uint64_t os_time);
 extern void obs_source_preloaded_video_reset_data(obs_source_t *source, uint64_t os_time);
-extern void obs_source_preloaded_video_unlock_audio(obs_source_t *source);
 
 /* obs-source-async-filter.c.h (#5917), for obs_source_output_audio(), with
  * filter_mutex held */
@@ -2245,16 +2483,56 @@ extern bool obs_source_frame_wrappers_destroying(obs_source_t *source);
 extern void obs_source_frame_wrappers_output(obs_source_t *source, const struct obs_source_frame *frame);
 extern void obs_source_frame_wrappers_preload(obs_source_t *source, const struct obs_source_frame *frame);
 extern void obs_source_frame_wrappers_set(obs_source_t *source, const struct obs_source_frame *frame);
-/* Async frame adapters for the Rust obs_source_get_frame() and
- * obs_source_release_frame() (obs-source-get-release-frame-fields.c.h).
- * Non-NULL only. */
-extern void obs_source_async_frame_lock(obs_source_t *source);
-extern void obs_source_async_frame_unlock(obs_source_t *source);
-extern struct obs_source_frame *obs_source_async_frame_take_current(obs_source_t *source);
-extern void obs_source_async_frame_addref(struct obs_source_frame *frame);
-extern bool obs_source_async_frame_release_ref(struct obs_source_frame *frame);
-extern void obs_source_async_frame_destroy(struct obs_source_frame *frame);
-extern void obs_source_async_frame_return(obs_source_t *source, struct obs_source_frame *frame);
+/* Where the fields of a source's audio input buffers and their timing are in
+ * struct obs_source, for their Rust owner (obs-core,
+ * ffi/source_audio_buffers.rs, #7708; mirrored there). All of them are guarded
+ * by audio_buf_mutex; process_audio() also reads own_clock_compensation, which
+ * is atomic, without it. */
+struct obs_source_audio_buffers_offsets {
+	size_t input; /* audio_input_buf[MAX_AUDIO_CHANNELS] */
+	size_t last_input_size;
+	size_t audio_ts;
+	size_t timing_set;
+	size_t timing_adjust;
+	size_t next_audio_sys_ts_min;
+	size_t resample_offset;
+	size_t sync_offset;
+	size_t last_sync_offset;
+	size_t last_output_frame_ts;
+	size_t own_clock_timing_adjust;
+	size_t own_clock_timing_set;
+	size_t own_clock_compensation;
+	size_t own_clock_drift;
+};
+
+/* obs-source-audio-buffers-fields.c.h: used by the Rust owner only. */
+extern const struct obs_source_audio_buffers_offsets obs_source_audio_buffers_offsets;
+extern void obs_source_audio_buffers_lock(obs_source_t *source);
+extern void obs_source_audio_buffers_unlock(obs_source_t *source);
+
+/* The fields of a source's async frame queue and cache, by address, for their
+ * Rust owner (obs-source, ffi/async_frames.rs, #7690; mirrored there). All
+ * of them are guarded by async_mutex. */
+struct obs_source_async_frames_fields {
+	struct darray *frames; /* of struct obs_source_frame * */
+	struct darray *cache;  /* of struct async_frame */
+	struct obs_source_frame **cur;
+	struct obs_source_frame **prev;
+	enum video_format *cache_format;
+	bool *cache_full_range;
+	uint8_t *cache_trc;
+	uint32_t *cache_width;
+	uint32_t *cache_height;
+};
+
+/* obs-source-async-frames-fields.c.h: called by the Rust owner only. */
+extern void obs_source_async_frames_fields(obs_source_t *source, struct obs_source_async_frames_fields *out);
+extern void obs_source_async_frames_lock(obs_source_t *source, struct obs_source_async_frames_fields *out);
+extern void obs_source_async_frames_unlock(obs_source_t *source);
+extern struct obs_source_frame *obs_source_async_frames_create(int format, uint32_t width, uint32_t height);
+extern void obs_source_async_frames_destroy(struct obs_source_frame *frame);
+extern void obs_source_async_frames_free_array(struct darray *array);
+extern void obs_source_async_frames_copy(struct obs_source_frame *dst, const struct obs_source_frame *src);
 
 extern void set_deinterlace_texture_size(obs_source_t *source);
 extern void deinterlace_process_last_frame(obs_source_t *source, uint64_t sys_time);
@@ -2363,6 +2641,16 @@ struct obs_output_profiler_counters {
 #define OBS_OUTPUT_STOP_RUNNING 1L
 #define OBS_OUTPUT_STOP_FORCED_PENDING 2L
 
+/* What the Rust interleaver knows about the order of an output's
+ * interleaved_packets (#3209). It holds only while the queue has this buffer and
+ * length: after any other change the order is unknown again. All zero: unknown. */
+struct obs_output_queue_order {
+	const void *array;
+	size_t num;
+	bool known;
+	bool sorted;
+};
+
 struct obs_output {
 	struct obs_context_data context;
 	struct obs_output_info info;
@@ -2385,6 +2673,8 @@ struct obs_output {
 	os_event_t *stopping_event;
 	pthread_mutex_t interleaved_mutex;
 	obs_encoder_packet_array_t interleaved_packets;
+	/* Under interleaved_mutex, as the queue it describes */
+	struct obs_output_queue_order queue_order;
 	size_t interleaver_max_batch_size;
 	int stop_code;
 
@@ -2482,6 +2772,14 @@ struct obs_output {
 	 * obs_output_profiler_enum(). */
 	uint64_t profiler_serial;
 	struct obs_output_profiler_counters profiler;
+
+	/* Hybrid only: the Rust owner of the reconnect threads and of the
+	 * stop guard (#7705, obs-output-threads-fields.c.h). With it,
+	 * stop_state is unused, and reconnect_thread, reconnect_thread_active
+	 * and reconnect_threads_running are copies for the C tests, until
+	 * Rust tests replace the cases that read them. NULL in
+	 * the C reference and in an output that libobs did not create. */
+	void *state;
 };
 
 /* One output as the source profiler reads it (#6057), as
@@ -2688,6 +2986,12 @@ extern bool obs_output_delay_initialize_encoders(obs_output_t *output);
  * (#6231), so its tests stand in for the step without the export. Not
  * EXPORT. */
 extern bool obs_output_delay_can_begin_data_capture(const obs_output_t *output);
+/* The output state reads and reset lock entries of a checked delayed start
+ * from the composed obs_output_start() (#8092). Not EXPORT. */
+extern bool obs_output_delay_active(const obs_output_t *output);
+extern bool obs_output_delay_ready(const obs_output_t *output);
+extern void obs_output_delay_reset_lock(void);
+extern void obs_output_delay_reset_unlock(void);
 
 extern void process_delay(void *data, struct encoder_packet *packet, struct encoder_packet_time *packet_time);
 
@@ -2725,6 +3029,8 @@ struct obs_output_interleave_fields {
 	/* The output's data call counters while the source profiler times the
 	 * data calls (#6057); NULL: not timed */
 	struct obs_output_profiler_counters *profiler;
+	/* NULL: not tracked, so the order is always unknown */
+	struct obs_output_queue_order *queue_order;
 };
 
 /* The caption state of one video track of an output, as pointers into its
@@ -2759,9 +3065,14 @@ extern size_t get_encoder_index(const obs_output_t *output, struct encoder_packe
 extern void free_packets(obs_output_t *output);
 extern void obs_output_cleanup_delay(obs_output_t *output);
 extern bool obs_output_delay_start(obs_output_t *output);
+extern bool obs_output_delay_start_checked(obs_output_t *output);
 extern void obs_output_delay_stop(obs_output_t *output);
 extern bool obs_output_actual_start(obs_output_t *output);
+extern bool obs_output_actual_start_checked(obs_output_t *output);
 extern void obs_output_actual_stop(obs_output_t *output, bool force, uint64_t ts);
+/* The forced stop obs_shutdown() gives an output still alive before video
+ * and audio stop (#7577). */
+extern void obs_output_shutdown_stop(obs_output_t *output);
 
 extern const struct obs_output_info *find_output(const char *id);
 

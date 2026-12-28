@@ -2,6 +2,7 @@
 
 #include "cuda-helpers.h"
 #include "nvenc-cuda-pool.h"
+#include "nvenc-dts.h"
 #include "nvenc-helpers.h"
 
 #include <util/deque.h>
@@ -13,6 +14,7 @@
 #include <dxgi.h>
 #include <d3d11.h>
 #include <d3d11_1.h>
+#include "nvenc-d3d11-staging.h"
 #else
 #include <glad/glad.h>
 #endif
@@ -84,6 +86,7 @@ struct nvenc_data {
 	DARRAY(struct nv_cuda_surface) surfaces;
 	NV_ENC_BUFFER_FORMAT surface_format;
 	struct deque dts_list;
+	int dts_lead;
 
 	DARRAY(uint8_t) packet_data;
 	int64_t packet_pts;
@@ -94,6 +97,7 @@ struct nvenc_data {
 	DARRAY(struct nv_texture) textures;
 	ID3D11Device *device;
 	ID3D11DeviceContext *context;
+	struct nvenc_d3d11_staging offload_staging;
 #endif
 
 	uint32_t cx;
@@ -120,10 +124,12 @@ struct nvenc_data {
 	CUcontext cu_ctx;
 
 	struct obs_gpu_offload_encoder_state offload;
+	uint32_t offload_last_skipped;
 	uint64_t offload_source_luid;
 	uint64_t offload_target_luid;
 	uint32_t offload_transport;
 	bool offload_cross_adapter;
+	char offload_source_id[128];
 	char offload_dest_id[128];
 	CUstream cu_stream;
 	struct nvenc_cuda_staging_pool cu_staging;

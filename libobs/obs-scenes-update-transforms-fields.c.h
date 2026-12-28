@@ -59,9 +59,19 @@ bool obs_scene_update_transforms_source_removed(const obs_sceneitem_t *item)
 	return obs_source_removed(item->source);
 }
 
+/* The walk holds the scene's video lock; the unlink takes its audio lock
+ * too (video, then audio, the order of full_lock()), because
+ * scene_audio_render() walks the same list holding only the audio lock and
+ * the render frees the item after it drops the video lock (#7764). Only an
+ * item that goes takes it, so a frame with nothing to prune never waits on
+ * the audio thread. */
 void obs_scene_update_transforms_remove_internal(obs_sceneitem_t *item)
 {
+	obs_scene_t *scene = item->parent;
+
+	pthread_mutex_lock(&scene->audio_mutex);
 	obs_sceneitem_remove_internal(item);
+	pthread_mutex_unlock(&scene->audio_mutex);
 }
 
 /* The caller's release list: scene_video_render() releases each item after

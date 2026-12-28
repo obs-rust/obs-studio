@@ -27,7 +27,9 @@ have been ported or moved behind an internal accessor. Inventory those users
 before changing a field. Adapt remaining C callers in a separate,
 behavior-neutral commit or PR, with the existing C tests still passing;
 then port the isolated unit. Do not edit a public header or an existing C test
-to accommodate the Rust implementation.
+to accommodate the Rust implementation. The one exception is a test of private
+code: see
+[Retiring C tests of private code](#retiring-c-tests-of-private-code).
 
 This distinction matters for Phase 6. Core files share `obs-internal.h` by
 direct field access, while `obs-data.h` exposes opaque handles whose layouts
@@ -56,7 +58,9 @@ cannot prove both, so every ported unit carries the four tiers below.
 
 - The existing C tests (`test/cmocka/*.c`, and any other C/C++ test for the
   unit) are **kept and never rewritten or edited** to accommodate the port.
-  They are the compatibility check.
+  They are the compatibility check. Cases that test private code can be
+  retired, never edited to pass: see
+  [Retiring C tests of private code](#retiring-c-tests-of-private-code).
 - The Rust crate exports the original C symbols through a thin
   `#[no_mangle] pub extern "C"` shim with `#[repr(C)]` structs. The shim only
   converts types and delegates to the safe core; it contains no logic.
@@ -129,7 +133,9 @@ cannot prove both, so every ported unit carries the four tiers below.
   `rust/tools/linux-validate/run.py` (job `rust-linux-tier2`) and
   `rust/tools/tier2-validate/validate.sh` / `validate.ps1` on macOS and
   Windows (job `rust-tier2`). Each OFF/ON pair must export identical symbol
-  sets.
+  sets. Every new lane compiles on Linux with soldr, and macOS and Windows only
+  run the result ([Build hosts](../ci-tooling.md#build-hosts)). The lanes that
+  still compile on those machines are to be removed (#7127, #7846).
 
 ### Tier 3 — Differential tests against the original C (behavioral parity)
 
@@ -247,8 +253,7 @@ CURRENT C behavior, including odd or buggy behavior. Comment such cases as
 4. `text-lookup.c`
 5. `dstr.c`
 6. `base.c` (done: the variadic `blog`/`blogva`/`bcrash` stay in
-   `util/base-variadic.c`). `cf-lexer.c` / `cf-parser.c` from step 3 are
-   deferred to a follow-up.
+   `util/base-variadic.c`)
 7. `bmem.c` last: a wrong allocator breaks every other Tier 2 run.
 
 - The `utf8` and `dstr` Tier 3 parity tests MUST generate arbitrary byte
@@ -334,23 +339,35 @@ Tier 2 checks.
   events, the auth handshake and error codes. It MUST pass against the
   unchanged C++ plugin on both libobs builds; the plugin is never ported.
 
-### Port order and rules for Phase 7 (plugins, pilot)
+### Port order and rules for plugins (Phase 7 pilot, Phase 11)
 
-Phase 7 is a limited pilot, decided on #444: one device-independent
-`plugins/obs-filters` DSP helper, reviewed before any second unit. The next
-units (more `obs-filters` DSP, then `obs-transitions`) wait for that review
-and are added here when it approves them.
+Phase 7 was a limited pilot, decided on #444: the gain filter's sample loop
+(`gain_filter_audio` in `gain-filter.c.h`) in crate `obs-filters`, linked
+through `obs-filters-plugin` (#7368). Its review found nothing blocking.
+Plugin ports continue in Phase 11 (#7680), decided on #7687, in this order:
 
-1. The gain filter's sample loop (`gain_filter_audio` in
-   `gain-filter.c.h`) in crate `obs-filters`, linked through
-   `obs-filters-plugin` (#7368).
+1. Media playback: decoder threads and frame cache (#7691).
+2. Recording and streaming: the `obs-outputs` writers (#7692), the RTMP
+   threads and socket loop (#7709), and the `ffmpeg-mux` helper (#7693).
+3. Capture: PipeWire (#7694), and the game-capture pipe and process helpers
+   (#7695).
+4. The remaining `obs-filters` audio DSP (#7696).
 
-- A unit is pure computation over buffers the C owns: no device, GPU,
-  thread or libobs call. The plugin's C entry points do not change: every
-  `obs_source_info` callback, `obs_module_load` and the module's exports
-  stay C, and a callback calls the port through one declared helper per unit
-  in the plugin's `filters-dsp.h`-style header. One FFI call per buffer, never
-  per sample.
+The Rust VST3 host (#5534) was planned separately and does not wait for these.
+`obs-transitions` comes later: it calls the graphics API more than it computes.
+
+- **One thread-owning unit first.** The first unit that owns a thread gets a
+  review like the pilot's before a second one starts. Units that own no thread
+  do not wait for it.
+- A unit may own threads and buffers. It may not load a vendor SDK, or need a
+  device to be tested.
+- Rust may call the public libobs C API, only through one binding crate that
+  all plugin units share.
+- The plugin's C entry points do not change: every `obs_source_info` callback,
+  `obs_module_load` and the module's exports stay C, and a callback calls the
+  port through helpers declared in one header per plugin, like
+  `filters-dsp.h`. A pure DSP unit has one helper, called once per buffer,
+  never per sample.
 - The build links the helper the way `shared/happy-eyeballs` does: the
   plugin's `OBS::<plugin>-dsp` interface takes the Rust staticlib in the
   HYBRID backend and the C reference (an explicit unity group of the
@@ -375,6 +392,25 @@ and are added here when it approves them.
 - Out of scope: `plugins/obs-websocket` (AGENTS.md), and any plugin whose
   unit needs a device or SDK to run.
 
+### Port order for phases 8 to 13
+
+The plan is #7676. Each phase there is a sub-issue, and each unit is a sub-issue
+of its phase: claim a unit, not a phase. Phases 2 to 5 above are finished; their
+rules still apply. What was left of Phase 6 moved into phases 9 and 10.
+
+| Phase | Units, in order |
+|---|---|
+| 8, groundwork (#7677) | the ownership rules (#7683), then the live-C ratchet (#7684), the lifecycle stress test (#7685) and tracker cleanup (#7686) |
+| 9, object lifetime (#7678) | reference counts (#7689); registries (#7702) and filters (#7703); scenes (#7704), then canvases and views (#7713); shutdown (#7716) last |
+| 10, outputs, encoders and mixes (#7679) | output threads (#7705), then packet queues (#7714); encoders (#7706); video mixes (#7707), then video and audio reset (#7715). Async frames (#7690) and source audio (#7708) do not depend on the others |
+| 11, plugins (#7680) | [the order above](#port-order-and-rules-for-plugins-phase-7-pilot-phase-11) |
+| 12, graphics backends (#7681) | D3D11 (#6531), then its nightly build (#7688); OpenGL (#7648), slice 1 (#7697) before slice 2 (#7710) |
+| 13, host adapters (#7682) | audio monitoring (#7711), Linux and BSD (#7698), Windows and macOS (#7699), and FFmpeg and graphics core (#7712), in any order; C reference units (#7700); the next plan (#7701) last |
+
+- Phases 9 and 10 follow [Ownership ports](#ownership-ports).
+- Phases 11 and 12 touch other files, so they run beside 9 and 10.
+- If this table and a phase issue differ, the phase issue is right.
+
 ## Header-inline code (static inline functions and macros)
 
 Code that lives entirely in a public header as `static inline` functions or
@@ -393,6 +429,288 @@ macros is compiled into every caller, so no symbol swap is possible.
   (`struct serializer`), and the `static inline` helpers in `util/dstr.h`
   (the `struct dstr` layout is the contract).
   `util/dstr.c` itself is ported with the normal workflow.
+
+## Ownership ports
+
+An ownership port moves the **state** of a libobs object to Rust, not only the
+logic that decides about it. #6149 did this first, for `obs_view`. Phases 9
+and 10 (#7678, #7679) repeat it for sources, scenes, canvases, outputs,
+encoders, video mixes and the core state. These rules are on top of the four
+tiers and the workflow above.
+
+The point is one owner and one copy of each fact. Most of the rules below
+exist because the C tests reach into the same structs. When a unit is ready to
+let go of those fields, its tests can go too: see
+[Retiring C tests of private code](#retiring-c-tests-of-private-code).
+
+### Mechanism
+
+- Append `void *state` to the C struct, after its last field. Rust allocates
+  the state in the object's init function and frees it in the object's free
+  function. There is one free path. Do not copy the whole struct to a
+  `#[repr(C)]` Rust type.
+- Fields keep their order and their offsets inside their own struct. A struct
+  that embeds it does shift: `obs_view` is inside `obs_canvas`, so `mix` moved.
+  `obs_context_data` is the first member of every object, so a slot there
+  shifts all of them. Prefer a slot in the outer object. These headers are
+  private, so a shift is allowed, but update the layout tests.
+- **A NULL `state` is legal.** C tests build objects by hand (`struct obs_source
+  source = {0}`) and pass them to libobs, which never initialized them. The
+  owner's accessors then read and write the C field, and nothing else.
+- No Rust reference (`&` or `&mut`) covers the C struct. Reach a C field
+  through a raw pointer to that field, and a `volatile` field through an
+  atomic at its address.
+- **Free memory with the allocator that made it.** Use `Box` for memory that
+  only Rust allocates and frees, such as the state. A block that a C test
+  allocates with `bzalloc()` and libobs frees, or the other way round, must use
+  the Rust `bmem` port (`obs_util::ffi::bmem`). The control blocks of #7689 are
+  an example.
+- When memory runs out, `Box` aborts, while `bmalloc()` and `bzalloc()` call
+  `bcrash()`, which runs the crash handler. List this as an intentional
+  difference.
+
+### Field classes
+
+Choose the class of every field that the unit moves before the first commit,
+and write the classes in the claim comment. The
+[tables](#field-classes-per-struct) give the current answer.
+
+| Class | When | Where the value lives |
+|---|---|---|
+| **R**, Rust only | no C test and no live C outside the owner names the field | in the Rust state; the hybrid does not write the C field of an object that has a state |
+| **M**, mirrored | C tests read it, or write it only on an object they built by hand; or live C reads it | in the Rust state, plus a one-way copy in the C field |
+| **C**, C-stored | a C test writes it on an object that libobs created; or it is a list, a lock or a thread handle that a C test names | in the C field only |
+
+- **C-stored does not mean unowned.** The Rust module is the only production
+  code that reads or writes the field, through one accessor that returns its
+  address. A list there keeps its C layout (`DARRAY`, `struct deque`), and
+  Rust pushes to it, takes from it and releases what it holds. What is
+  forbidden is a second copy, because a test's write would not reach it. A
+  unit can fix its crash class this way without moving the bytes. This is the
+  common case, not the exception: C tests pin 74 of the 172 fields of
+  `obs_source`, 48 of 78 in `obs_output` and 27 of 58 in `obs_encoder`.
+- **Mirror in one direction.** The owner writes the state and the mirror in
+  the same critical section, or with the same atomic ordering if there is no
+  lock. While there is a state, the owner never reads the mirror. Only the
+  accessors touch it.
+- **Mirror only what fits in the object:** numbers, pointers, fixed arrays and
+  the links of an intrusive list. A `DARRAY`, `deque` or hash table is R or C,
+  never M, because its copy would need its own allocation.
+- **A derived snapshot is not a second copy** if only the owner builds it, in
+  the same critical section as the change, and no C test changes the list on a
+  live object. This is how readers of `filters` can avoid the live list (#7703).
+- **Fields that must agree share a class,** the strictest of the group: a list
+  and its order array, a value and its `_set` flag, both counts of a control
+  block.
+- **Live C that writes the field goes first.** Move those writes behind the
+  owner's accessors in a C-only, behavior-neutral commit, as #6149 did. The
+  field is C until then.
+- **Changing a class** in the tables is part of the port's PR. To move a field
+  from C to M, name each test write and show why no assertion depends on it. A
+  green run alone is not enough: the test may no longer test anything.
+
+### Locks
+
+- One lock guards a field: a Rust lock, or the existing C mutex. Never both.
+- Keep the C mutex if a C test names it or if live C still locks it. Tests
+  probe these mutexes with `pthread_mutex_trylock`. With a Rust lock in its
+  place, such a probe fails, or passes without testing anything. Today a test
+  names almost every mutex in these structs.
+- One guard type locks the C mutex and unlocks it on drop. The state that the
+  mutex guards is reachable only through that guard. `AsyncFrames::lock()` in
+  `rust/obs-source/src/ffi/async_frames.rs` (#7690) is an example.
+- Lock order does not change in an ownership port. One exception, a commit or
+  PR of its own: a source's `async_mutex` and the graphics context (#7690).
+  **The rule: never enter graphics while you hold a source's `async_mutex` or
+  `filter_mutex`.** A thread that needs both enters graphics first, as a draw
+  does: any thread may call `obs_source_video_render()` inside
+  `obs_enter_graphics()`, which takes `async_mutex` for the current frame and
+  `filter_mutex` for the first filter. So `async_tick()` decides under
+  `async_mutex`, releases it, and only then makes textures; in Rust the
+  texture step wants the `Released` token that giving up the guard makes, so
+  the wrong order does not compile there.
+  `test_source_async_tick_lock_order` deadlocks if the order is wrong.
+  The Rust `gs_enter_context` checks the rule on the outermost entry
+  (`obs_util::lock_order`): a build logs a violation once per filter id, and
+  `OBS_LOCK_ORDER_FATAL=1` makes it abort, which Tier 2 sets for every test.
+  An adapter that holds one of the two locks while other code runs calls
+  `lock_order::locked` and `unlocked`.
+- Do not hold a guard while a plugin callback, signal or `obs_enum_*` callback
+  runs, unless the C did and a test pins it.
+
+### Threads
+
+- A thread's handle has one owner, and the owner joins it. No detach. Dropping
+  a `std::thread::JoinHandle` detaches the thread, so the owner's `Drop` must
+  join.
+- A thread never joins itself. If it ends its own object, it passes its handle
+  to the destruction queue.
+- The thread holds a counted reference to the state it uses, so that a destroy
+  cannot free it first.
+- A handle that a C test names stays a `pthread_t` in its C field, until those
+  cases are retired. `test_output_can_begin_data_capture.c` started its own
+  thread in `end_data_capture_thread` and expected libobs to join it (#7705).
+- Join only a thread that marked itself finished, and wait for that mark on a
+  condition variable. A join on a thread that still runs can deadlock on a lock
+  that the joining thread's caller holds (`rust/obs-output/src/output_threads.rs`,
+  #7705).
+
+### Accessors
+
+- The PR that moves a field removes the accessors that the move makes
+  redundant from the hybrid build. An M or C field keeps one accessor per
+  group.
+- Removing a file from the hybrid build does not delete it. 99 test targets
+  compile 42 of the live accessor files themselves. Keep a file while the C
+  reference, an oracle wrapper or a test target compiles it.
+- `ci/test_build_groups.py` wants every implementation file in a unity group.
+  If only a `test/cmocka/*-link-support.c` wrapper still compiles the file, add
+  it to `TEST_ONLY` in that check. The check fails once nothing compiles the
+  file; then delete the file, its wrapper and its line together.
+- Add a check like `ci/test_view_field_access.py`: it lists the only files that
+  may touch the moved fields, and the C tests that do.
+
+### Tests
+
+- **Tier 2** covers the object with a state and the object without one.
+  `rust/obs-core/tests/obs_core/view_layout.rs` shows how.
+- **Tier 3 exception for a race.** If the C has the race that the unit
+  removes, parity covers the sequential behavior only. The race gets its own
+  test, which fails on the original C. If it cannot fail reliably there, make
+  it deterministic with a hook or a barrier, or show the ThreadSanitizer
+  report. List the difference as for any intentional difference (Tier 3).
+- **Run `tsan-rust` on the unit's tests** when a port moves field accesses to
+  Rust. The `tsan` pass does not see an access that Rust makes through a raw
+  pointer, so a race that it reported in C goes silent with the port. Put the
+  tests, the number of runs and each new report in the PR. How:
+  [local-sanitizers.md](../knowledge/local-sanitizers.md#races-in-rust-code-tsan-rust)
+  (#7940).
+- **Tier 3 needs hooks per unit.** One owner replaces accessors that several
+  oracles used to record. Compile the owner's production adapters once in
+  `obs-c-oracle`, with a table of hooks for the calling thread; a NULL hook makes
+  the real call. Each oracle installs its own recorder and removes it again.
+  A step that the owner now does itself is no longer a call to record, so
+  compare the state it leaves. `rust/obs-c-oracle/oracle/source_async_frames.h`
+  (#7690) is an example.
+- **Speed.** A field behind `state` costs one more pointer load. If the unit is
+  on a per-frame, per-packet or audio path, record the benchmark against C and
+  stay within the 10% hot-path bound of
+  [release-criteria.md](release-criteria.md). Load the state once per call,
+  not once per element (#6576). The first `obs_source` unit measures this.
+
+### After the C reference is gone
+
+The original libobs C is going away (#7700). `OBS_LIBOBS_BACKEND=C` is retired,
+and the original survives only as the test oracle in
+`rust/obs-c-oracle/legacy/`. White-box tests are the 439 cmocka targets that
+include a private libobs header or source. This is what they link with once a
+unit's original has moved there:
+
+1. **A target that links `OBS::libobs`** (399 of them) does not change. It
+   links hybrid `libobs`, which is the library it has to check. While the
+   `libobs-c-reference` target still exists, its unity group compiles the
+   original from `legacy/`, so mode `OFF` keeps working. Mode `OFF` ends when
+   that target is removed, and Tier 3 is then the only comparison with the
+   original.
+2. **A target that compiles the original itself** (81 of them; all but 3 also
+   link `OBS::libobs`) keeps compiling it, from `legacy/`. Its `sources` entry
+   in `test/cmocka/build/test-graph.d/` changes; the test does not. Such a test
+   checks the oracle.
+3. **A test that `#include`s the original by path** cannot be edited. Keep the
+   path below `legacy/`, for example `legacy/libobs/obs-audio.c.h`, and add
+   `rust/obs-c-oracle/legacy` to the include directories of its target. Two
+   tests use a `../../libobs/` path and need a one-line forwarding file at the
+   old place.
+
+The mirror does not end there. A field stays in the struct while a C test, live
+C, an oracle wrapper or a file in `legacy/` names it. Retiring a unit's C
+therefore frees only R fields, and only once the oracle does not use them.
+
+Such a test does not pin a field forever: see the next section.
+
+### Retiring C tests of private code
+
+Maintainer decision, 2026-12-24: C tests that pin private code may be retired
+once Rust tests cover the same checks, so that the legacy C behind them can go.
+This is standing permission. Do not ask for each unit. "Uses a private field"
+does not mean "tests only internals": in a sample of 12 such tests, 9 checked
+behavior that a user or plugin can see. That is why coverage comes first.
+
+1. **What may be retired,** once the hybrid build runs the Rust replacement:
+   - (a) a case that uses private struct fields, directly or through a helper
+     or setup function;
+   - (b) a case that calls a `static` or unexported C function, for example by
+     including a `.c.h` file.
+2. **Targets that compile replaced C:** first point the target at hybrid
+   `libobs` or the Rust library. Change only its entry in
+   `test/cmocka/build/test-graph.d/`. If a twin target already runs the same
+   source against Rust, remove only the C target. Otherwise rule 1 applies to
+   each case.
+3. **Never retire** a case that uses only public headers and exported
+   functions, a test of a public layout, a `plugins/obs-websocket` test, or a
+   Tier 3 test. If it compiles old C, point it at the Rust library.
+4. **Coverage first.** Every check of a retired case maps to a named Rust test
+   that passes before the C case goes. A check of a private layout alone may
+   map to `layout-only`, with a reason.
+5. **Same level.** Behavior visible through the C API, a process or a file is
+   tested there, not only on the Rust type. A test written for a bug names its
+   issue and fails without the fix.
+6. **One planted fault for each group of related checks.** Break the Rust code
+   on purpose: the Rust test must fail, and so must the C test if it runs that
+   code. If the C test runs only old C, plant the same fault in a scratch copy
+   of the C. Do this before the fields move.
+7. **Tests of threads, lifetime or memory** keep their repeat counts, failure
+   injection and sanitizer lanes. Other tests do not need them.
+8. **Ledger.** The PR adds `ci/retired-c-tests/<issue>.json` with one row for
+   each case: the case, its kind, its checks, the Rust tests and the bug it
+   guards. `./lint` fails if a case or target disappears without a row, or if a
+   named Rust test does not exist. **Retire nothing until that check is on
+   master.** The format, and what the check leaves to the reviewer:
+   [retired-c-tests.md](retired-c-tests.md).
+9. **Mixed files:** remove only the retired cases and the helpers that nothing
+   uses any more. Do not touch the other cases. When no case is left, delete
+   the file, its graph entry and its registry entries.
+10. **One unit at a time,** as a separate commit in the port's PR. If that is
+    too large to review, land the Rust coverage first.
+11. **Finish the job.** Remove the freed fields, mirrors and accessors in that
+    PR or in a named follow-up, update the
+    [tables](#field-classes-per-struct) and book the live-C ratchet. The oracle
+    uses the private header too. Where it needs the old layout, give it a
+    frozen copy under `rust/obs-c-oracle/legacy/`, and never pass it an object
+    of hybrid `libobs`.
+12. **A failing C test is a bug in the port** until the PR shows that the check
+    was about the private layout only. Never change an assertion to match the
+    Rust result.
+13. **Removed features.** A test whose feature the maintainer removed goes with
+    a ledger row of kind `feature-removed`. The row names the issue or PR with
+    that decision and says what was removed; it needs no Rust tests. The
+    reviewer confirms that the removal was really decided and that the code is
+    gone from both the C and the Rust side. A port never uses this kind.
+
+### Worked example: `obs_view`
+
+`rust/obs-core/src/view.rs` has the state, `rust/obs-core/src/ffi/view.rs` the
+accessors, and `libobs/obs-view-mirror.c.h` the mirror. `channels` and `type`
+are M: `test_canvas_render.c` and `test_canvas_channel_getter.c` write
+`channels` on canvases they built by hand, and the live `obs-audio-seam.c.h`
+reads it. So the mirror cannot go away in #7713. `channels_mutex` is C.
+
+It differs from the rules above in these points. Do not copy them:
+
+- The plan in #6149 kept the C fields for the C reference only. The merged code
+  mirrors every write, because the tests need it.
+- There is no guard type. `Host::lock` and `Host::unlock` are separate calls,
+  and "the channel lock is the caller's" is only a comment.
+- The state holds sources as plain addresses. Their references are counted by
+  hand.
+- There are two free paths: `obs_view_free()`, and `obs_main_view_free()` in
+  `obs.c.h`, which calls `obs_view_state_free()`.
+
+### Field classes per struct
+
+Before you classify fields for an ownership port, read
+[ownership-field-classes.md](ownership-field-classes.md#field-classes-per-struct)
+for the per-struct tables and the C tests that decide them.
 
 ## Python runs through uv
 
@@ -477,7 +795,7 @@ compilation of the entire build engine.
 | Category / selected binary | Existing suites and coverage to include |
 | --- | --- |
 | Utilities / `obs-util` library harness | All eight `obs-util` suites: config, containers, memory, platform, profiler, serializer, strings, threading; its inline platform tests; `obs-c-oracle/tests/oracle` oracle validation. |
-| Core state / `obs-tests-core` | `obs-data/tests/data`, `obs-properties/tests/properties`, `obs-hotkey/tests/hotkey`, `obs-callback/tests/callback`, `obs-mcp/tests/mcp`, `obs-missing-files/tests/missing_files`, `obs-output/tests/output`, `obs-encoder/tests/encoder`, `obs-filters/tests/filters`, `obs-happy-eyeballs/tests/happy_eyeballs`, `obs-scene/tests/scene`, `obs-audio-monitoring/tests/audio_monitoring`, `obs-audio-controls/tests/audio_controls`, `obs-core/tests/obs_core`, `obs-source/tests/source`, and `obs-source-seam/tests/source_seam`. |
+| Core state / `obs-tests-core` | `obs-data/tests/data`, `obs-properties/tests/properties`, `obs-hotkey/tests/hotkey`, `obs-callback/tests/callback`, `obs-mcp/tests/mcp`, `obs-linux-pipewire/tests/linux_pipewire`, `obs-missing-files/tests/missing_files`, `obs-output/tests/output`, `obs-outputs/tests/outputs`, `obs-encoder/tests/encoder`, `obs-filters/tests/filters`, `obs-happy-eyeballs/tests/happy_eyeballs`, `obs-media-playback/tests/media_playback`, `obs-scene/tests/scene`, `obs-audio-monitoring/tests/audio_monitoring`, `obs-audio-controls/tests/audio_controls`, `obs-core/tests/obs_core`, `obs-source/tests/source`, and `obs-source-seam/tests/source_seam`. |
 | Graphics / `obs-tests-graphics` | `obs-graphics/tests/linear`, `geometry`, and `shader`. |
 | Media I/O / `obs-media-io` library harness | `obs-media-io/tests/audio`, `video`, and inline `video_output` tests. |
 | Codecs and encoders / `obs-tests-codec` | `obs-codec/tests/codec` and `obs-nvenc/tests/nvenc`, including the NVENC plugin boundary coverage. |
@@ -577,9 +895,49 @@ uses the `full` profile, which reports SLOW but times nothing out.
   (`ci/test_nextest_budget.py`). The native build test (real compiles) is one.
 - The budget covers nextest only. Tier 2 ctest and the `obs-c-oracle` benches
   are not under it.
+- Test threads get 8 MB of stack from `RUST_MIN_STACK` in `.cargo/config.toml`
+  (#7585, `ci/test_rust_test_stack.py`), through Cargo and nextest. glibc takes
+  thread-local storage from the stack, and the `_Thread_local` oracle fixtures
+  use more than 1 MB of it. A value that the caller sets wins. A test
+  executable that is started directly does not read the workspace setting: it
+  uses the `RUST_MIN_STACK` it inherits, or else Rust's default of 2 MB.
 - Memory is reported, not capped: the PR's "Test cost" line (obs-worker §4)
   gives the longest run, the peak RSS over 20 to 50 runs and the test's own
   threads.
+
+## Media Pipeline Verification
+
+Changes to audio capture/filters/resampling/monitoring, video format conversion,
+scaling/deinterlacing/HDR shaders, encoders/decoders, muxers, outputs, or media
+buffering MUST verify real decoded signal and packet invariants — not only exit
+codes or mocked counters (#8157, #8158).
+
+- **Use `ci/media_signal_verify.py` for end-to-end and fixture checks:** run
+  `uv run --no-project --script ci/media_signal_verify.py` with the relevant
+  subcommand (`audio`, `video`, `av-sync`, `container`) whenever a change can
+  alter decoded waveform fidelity, color/chroma/HDR output, A/V lip-sync, or
+  muxed container structure.
+- **Forbidden test anti-patterns:**
+  - **Tiny-packet-only tests (`<512` frames)** on ring-buffer or chunked audio
+    consumers: exercise multi-chunk payloads, wrap-around boundaries, and
+    realistic 512–4096+ frame buffers.
+  - **Exit-code, byte-count, or frame-count-only assertions:** decode and verify
+    actual audio/video samples, metadata, and stream integrity.
+  - **Frame-0-only or luma-only video checks:** verify chroma planes, color
+    space/range/transfer metadata, and multi-frame progression.
+  - **Pinning unverified C or GPU output as a golden baseline:** validate
+    against an analytical oracle (mathematical waveform/color formula, known
+    calibration pattern, or verified decode round-trip) rather than freezing
+    unverified snapshots.
+  - **One-way settings toggles without round-trip:** any test that changes a
+    setting (channel layout, color space, encoder/backend mode, etc.) MUST also
+    verify round-tripping back to `Auto` / default state.
+  - **Ignoring packet and fault invariants:** verify DTS/PTS monotonicity,
+    keyframe/IDR cadence, A/V interleaving, timestamp-discontinuity recovery,
+    and fault-injection error paths (I/O error, dropped frames, missing headers).
+  - **Exceeding the 8-binary Rust test cap (`ci/test_binary_cap.py`):** add new
+    Rust media-pipeline tests as modules inside the existing category binaries
+    listed under [Test binary budget](#test-binary-budget).
 
 ## Rules that apply everywhere
 
@@ -637,4 +995,6 @@ uses the `full` profile, which reports SLOW but times nothing out.
   the maintainer. Hook tests into existing workflows instead.
 - Do not edit a public C header, an existing C test, or an exported function
   signature as part of a port. Changing the public API is a separate,
-  explicitly approved decision with its own issue.
+  explicitly approved decision with its own issue. The
+  [retirement of C tests of private code](#retiring-c-tests-of-private-code)
+  is already approved.

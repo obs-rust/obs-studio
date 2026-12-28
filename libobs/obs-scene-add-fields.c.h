@@ -13,6 +13,7 @@ static obs_sceneitem_t *obs_scene_add_internal(obs_scene_t *scene, obs_source_t 
 obs_sceneitem_t *obs_scene_add_attach(obs_scene_t *scene, obs_source_t *source, obs_sceneitem_t *insert_after,
 				      int64_t id);
 void obs_scene_add_signal(obs_scene_t *scene, obs_sceneitem_t *item);
+void obs_scene_add_release(obs_sceneitem_t *item);
 
 obs_sceneitem_t *obs_scene_add_attach(obs_scene_t *scene, obs_source_t *source, obs_sceneitem_t *insert_after,
 				      int64_t id)
@@ -29,4 +30,10 @@ void obs_scene_add_signal(obs_scene_t *scene, obs_sceneitem_t *item)
 	calldata_set_ptr(&params, "scene", scene);
 	calldata_set_ptr(&params, "item", item);
 	signal_handler_signal(scene->source->context.signals, "item_add", &params);
+}
+
+/* The reference the Rust obs_scene_add_internal() gives its caller (#7740). */
+void obs_scene_add_release(obs_sceneitem_t *item)
+{
+	obs_sceneitem_release(item);
 }

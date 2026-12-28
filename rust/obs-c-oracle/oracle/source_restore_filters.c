@@ -219,7 +219,7 @@ static obs_source_t *srf_load_private(obs_data_t *data)
 #define obs_data_get_string srf_get_string
 #define obs_data_release srf_data_release
 #define obs_source_get_ref srf_get_ref
-#define obs_source_release srf_release
+#define obs_source_filter_release(source, filter) ((void)(source), srf_release(filter))
 #define obs_load_source srf_load
 #define obs_load_private_source srf_load_private
 #include "source-restore-filters.inc"
@@ -227,7 +227,7 @@ static obs_source_t *srf_load_private(obs_data_t *data)
 #include "source_restore_filters_fields.inc"
 #undef obs_load_private_source
 #undef obs_load_source
-#undef obs_source_release
+#undef obs_source_filter_release
 #undef obs_source_get_ref
 #undef obs_data_release
 #undef obs_data_get_string
@@ -294,6 +294,7 @@ static struct srf_fixture *srf_new(uint8_t noise, size_t count, size_t item_coun
 	f->event_count = 0;
 	f->overflow = false;
 	f->message[0] = '\0';
+	f->parent.filters_published = (long)f->parent.filters.num;
 	memcpy(&f->parent_before, &f->parent, sizeof(f->parent));
 	memcpy(f->filters_before, f->filters, sizeof(f->filters));
 	memcpy(f->loaded_before, f->loaded, sizeof(f->loaded));
@@ -418,6 +419,10 @@ bool oracle_srf_run(srf_restore restore, srf_get_log get_log, srf_set_log set_lo
 	/* The list may change its array, length and capacity (compared above
 	 * by its entries); nothing else of the parent, and of each filter
 	 * only its target and parent. */
+	/* a new list is one more change for a size query (#7921) */
+	f->parent_before.filter_changes += (present && with_array) ? 1 : 0;
+	/* the render's count follows the list (#7746) */
+	f->parent_before.filters_published = (long)f->parent.filters.num;
 	bool unchanged = srf_equal_except(&f->parent_before, &f->parent, sizeof(f->parent),
 					  offsetof(struct obs_source, filter_mutex), sizeof(f->parent.filter_mutex),
 					  offsetof(struct obs_source, filters), sizeof(f->parent.filters));

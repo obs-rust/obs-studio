@@ -44,7 +44,7 @@ class MacosTailTest(unittest.TestCase):
                     for prior in setup:
                         condition = re.search(r"(?m)^        if: (.+)$", prior)
                         self.assertIn(condition.group(1) if condition else "", ("", "runner.os == 'macOS'"))
-        self.assertIn("rust-tier2-macos", consumers)
+        self.assertIn("rust-tests-macos", consumers)
 
     def test_phase_reentry_selects_cmake_framework_among_native_outputs(self):
         validator = Path(__file__).resolve().parent.parent / "rust/tools/tier2-validate/validate.sh"

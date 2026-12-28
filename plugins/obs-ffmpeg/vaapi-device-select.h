@@ -46,3 +46,28 @@ const char *vaapi_select_device(const char *configured, const char *const *candi
 const char *vaapi_select_offload_device(const char *configured, const char *offload_device,
 					const char *const *candidates, size_t num_candidates,
 					vaapi_device_usable_cb usable, void *param);
+
+/**
+ * Parse a Linux PCI bus address (e.g. "0000:01:00.0", "pci:0000:01:00.0",
+ * or "pci-0000:01:00.0-render") into a canonical lowercase BDF string.
+ */
+bool vaapi_parse_pci_address(const char *input, char *normalized, size_t normalized_len);
+
+/* Optional fallback that maps a normalized PCI BDF (e.g. "0000:01:00.0") to
+ * a DRM render node path (e.g. "/dev/dri/renderD128") when /dev/dri/by-path
+ * is unavailable. */
+typedef bool (*vaapi_pci_to_render_node_cb)(const char *pci_bdf, char *buf, size_t buf_len, void *param);
+
+/**
+ * Resolve an explicit secondary GPU offload identifier to a usable DRM render
+ * node path (#7464). Accepts absolute paths (/dev/dri/...), bare render node
+ * names (renderD129), and Linux PCI bus addresses (0000:01:00.0,
+ * pci:0000:01:00.0, pci-0000:01:00.0-render), preferring
+ * /dev/dri/by-path/pci-<bdf>-render with an optional sysfs fallback.
+ * Never silently falls back to GPU A when an explicit offload target is set
+ * but unusable.
+ */
+const char *vaapi_resolve_offload_device(const char *configured, const char *offload_device,
+					 const char *const *candidates, size_t num_candidates,
+					 vaapi_device_usable_cb usable, vaapi_pci_to_render_node_cb pci_fallback,
+					 void *param, char *resolved_buf, size_t resolved_buf_len);

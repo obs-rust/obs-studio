@@ -7,22 +7,30 @@ pub enum Field {
     Description,
 }
 
-/// Registry-owned pair tokens and values; no additional lock is taken.
+/// Registry-owned pair tokens and values, used under the registry lock.
 pub trait Registry {
     type Pair;
     type Value: Copy;
+    /// Take the registry lock (recursive); false when there is no core.
+    fn lock(&mut self) -> bool;
+    /// Give back the lock of a successful [`Registry::lock`].
+    fn unlock(&mut self);
     fn find(&mut self, id: usize) -> Option<Self::Pair>;
     fn hotkey_id(&self, pair: &Self::Pair, half: usize) -> usize;
     fn set(&mut self, id: usize, value: Self::Value, field: Field);
 }
 
 /// Update half zero before half one, reading each ID immediately before its setter.
+/// The registry lock is held from the lookup through both setters (#7945).
 pub fn set<R: Registry>(registry: &mut R, id: usize, values: [R::Value; 2], field: Field) {
-    let Some(pair) = registry.find(id) else {
+    if !registry.lock() {
         return;
-    };
-    for (half, value) in values.into_iter().enumerate() {
-        let hotkey = registry.hotkey_id(&pair, half);
-        registry.set(hotkey, value, field);
     }
+    if let Some(pair) = registry.find(id) {
+        for (half, value) in values.into_iter().enumerate() {
+            let hotkey = registry.hotkey_id(&pair, half);
+            registry.set(hotkey, value, field);
+        }
+    }
+    registry.unlock();
 }

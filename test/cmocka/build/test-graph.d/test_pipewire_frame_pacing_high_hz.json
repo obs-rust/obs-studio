@@ -3,11 +3,11 @@
   "targets": {
     "test_pipewire_frame_pacing_high_hz": {
       "sources": [
-        "test/cmocka/test_pipewire_frame_pacing_high_hz.c",
-        "plugins/linux-pipewire/frame-pacing.c.h"
+        "test/cmocka/test_pipewire_frame_pacing_high_hz.c"
       ],
       "libraries": [
         "OBS::libobs",
+        "OBS::pipewire-helpers",
         "OBS::native-test-cmocka"
       ],
       "includes": [

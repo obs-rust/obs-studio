@@ -15,6 +15,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -50,6 +51,8 @@ elif args and args[0] == "--modversion":
 NINJA_STUB = RECORD + """
 if "-t" in sys.argv[1:]:
     print(os.environ.get("NINJA_TARGETS", ""))
+else:
+    print(os.environ.get("NINJA_BUILD", ""))
 """
 
 RECORDER_STUB = RECORD
@@ -59,6 +62,10 @@ UV_STUB = RECORD + """
 if "ci/cpp_lint.py" in sys.argv:
     sys.exit(int(os.environ.get("CPP_LINT_EXIT", "0")))
 """
+
+
+# A constructor parameter in a tree of its own: a warning MSVC does not give.
+SHADOW_WARNING = "/elsewhere/a.hpp:1:1: warning: declaration of 'a' shadows a member of 'A' [-Wshadow]"
 
 
 def qt6_fragments() -> list[str]:
@@ -122,6 +129,7 @@ class LinuxQtFrontendTest(unittest.TestCase):
                 "RECORD": str(self.record),
                 "CACHE_LINE": f"Qt6Widgets_DIR:PATH={self.qt}/lib/cmake/Qt6",
                 "PC_PREFIX": str(self.ff),
+                "NINJA_BUILD": SHADOW_WARNING,
                 "NINJA_TARGETS": "\n".join(f"{name}: phony" for name in buildable()),
             }
         )
@@ -167,9 +175,9 @@ class LinuxQtFrontendTest(unittest.TestCase):
         self.assertIn(f"-DCMAKE_PREFIX_PATH={self.qt};{self.ff}", cmake["argv"])
         self.assertIn(f"-DQt6_DIR={self.qt}/lib/cmake/Qt6", cmake["argv"])
         for flag in ("-DCMAKE_C_COMPILER_LAUNCHER=ccache", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache",
-                     "-DENABLE_UNIT_TESTS=ON", "-DENABLE_RUST_LIBOBS=OFF", "-DENABLE_FRONTEND=ON",
+                     "-DENABLE_UNIT_TESTS=ON", "-DOBS_BRAND_RUST=OFF", "-DENABLE_FRONTEND=ON",
                      "-DENABLE_SCRIPTING=OFF", "-DENABLE_BROWSER=OFF", "-DENABLE_WEBSOCKET=OFF", "-DENABLE_VST3=ON",
-                     "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"):
+                     "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DOBS_SHADOW_WARNINGS=ON"):
             self.assertIn(flag, cmake["argv"])
         self.assertEqual(cmake["env"]["PKG_CONFIG_PATH"], f"{self.ff}/lib/pkgconfig")
         self.assertEqual(cmake["env"]["LD_LIBRARY_PATH"], f"{self.ff}/lib")
@@ -202,7 +210,7 @@ class LinuxQtFrontendTest(unittest.TestCase):
         for name, reason in skipped.items():
             self.assertIn(f"== skipped (known: {reason}): {name}", result.stdout)
         build = self.calls("ninja")[-1]
-        self.assertEqual(build["argv"], ["-C", str(self.build), "obs-studio", *built])
+        self.assertEqual(build["argv"], ["-C", str(self.build), "obs-studio", "frontend-tools", *built])
         self.assertIn(f"== Qt-linked tests: {' '.join(built)}", result.stdout)
         # The shared Qt facade runs against the same real prefix, offscreen.
         unittest_call = self.calls("uv")[0]
@@ -213,12 +221,43 @@ class LinuxQtFrontendTest(unittest.TestCase):
         self.assertEqual(
             ctest["argv"],
             ["-a", "ctest", "--test-dir", str(self.build), "--output-on-failure", "-j", "4",
-             "-R", f"^({'|'.join(built)})$"],
+             "-R", f"^({'|'.join(driver().registered_tests(built))})$"],
         )
         self.assertEqual(ctest["env"]["LD_LIBRARY_PATH"], f"{self.qt}/lib:{self.ff}/lib")
         self.assertEqual(ctest["env"]["QT_PLUGIN_PATH"], f"{self.qt}/plugins")
         self.assertIn("qt-phase phase=build seconds=", result.stdout)
         self.assertIn("qt-phase phase=test seconds=", result.stdout)
+
+    def test_a_name_the_windows_app_rejects_fails_the_job(self) -> None:
+        """#7804: a parameter that hides a member is C4458, an error there."""
+        path = ROOT / "frontend" / "utility" / "undo_stack.cpp.hpp"
+        output = f"{path}: In member function 'void A::f()':\n" + SHADOW_WARNING.replace("/elsewhere/a.hpp", str(path))
+        result = self.run_script(*self.prefixes(), NINJA_BUILD=output)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("frontend/utility/undo_stack.cpp.hpp:1:1: C4458: 'a' hides a member of A", result.stderr)
+        self.assertEqual(self.calls("xvfb-run"), [])
+
+    def test_a_build_without_shadow_warnings_fails_the_job(self) -> None:
+        """#7804: no warning at all means the option is lost, not that all is well."""
+        result = self.run_script(*self.prefixes(), NINJA_BUILD="")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("OBS_SHADOW_WARNINGS has no effect", result.stderr)
+
+    def test_every_test_a_qt_fragment_registers_is_run(self) -> None:
+        """#5539: one fragment can register several tests. ctest got the
+        fragment names only, so the VST3 C++/Rust comparisons never ran."""
+        self.assertEqual(self.run_script(*self.prefixes()).returncode, 0)
+        ctest = self.calls("xvfb-run")[0]["argv"]
+        selected = re.compile(ctest[ctest.index("-R") + 1])
+        for name in ("test_vst3_host", "test_vst3_host_cpp_reference", "test_vst3_host_variable",
+                     "test_vst3_run_loop", "test_vst3_scanner_parity"):
+            self.assertRegex(name, selected)
+        for fragment in buildable():
+            text = (FRAGMENTS / f"{fragment}.cmake").read_text(encoding="utf-8")
+            for name in re.findall(r"\bNAME\s+(test_\w+)", text):
+                with self.subTest(fragment=fragment, test=name):
+                    self.assertRegex(name, selected)
+        self.assertNotRegex("test_darray", selected)
 
     def test_a_qt_fragment_without_a_target_fails_the_job(self) -> None:
         """#4837: a missing Qt module hid 8 Qt tests while the job passed."""

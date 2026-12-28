@@ -39,6 +39,7 @@ enum Call {
     GetRef(u32),
     DuplicateSource(u32, Option<u32>, bool),
     Add(u32, u32),
+    InScene(u32, u32),
     CopyItemData(u32, u32),
     ReleaseSource(Option<u32>),
     Resize(u32),
@@ -106,6 +107,8 @@ struct Model {
     reuse_at_index: bool,
     /// Runs after each add, with the new item.
     hook: Option<Hook>,
+    /// Runs during each copy, with the new item.
+    copy_hook: Option<Hook>,
 }
 
 impl Model {
@@ -226,6 +229,11 @@ impl Model {
             .iter()
             .position(|&c| c == call)
             .unwrap_or_else(|| panic!("{call:?} not called"))
+    }
+
+    /// Whether the item is in some scene.
+    fn listed(&self, item: u32) -> bool {
+        self.scenes.values().any(|s| s.items.contains(&item))
     }
 
     /// obs_sceneitem_remove() of a new scene's item, as a signal handler.
@@ -407,6 +415,8 @@ impl Duplicate for Model {
             return None;
         }
         let item = self.put(scene, source, false);
+        // The caller's.
+        self.items.get_mut(&item).unwrap().refs += 1;
         if let Some(mut hook) = self.hook.take() {
             hook(self, item);
             self.hook = Some(hook);
@@ -414,8 +424,20 @@ impl Duplicate for Model {
         Some(item)
     }
 
+    fn in_scene(&mut self, item: u32, scene: u32) -> bool {
+        self.calls.push(Call::InScene(item, scene));
+        assert!(self.items[&item].refs > 0, "a freed item");
+        self.scenes[&scene].items.contains(&item)
+    }
+
     fn copy_item_data(&mut self, new_item: u32, item: u32) {
         self.calls.push(Call::CopyItemData(new_item, item));
+        assert!(self.listed(new_item), "a copy to an item in no scene");
+        if let Some(mut hook) = self.copy_hook.take() {
+            hook(self, new_item);
+            self.copy_hook = Some(hook);
+        }
+        assert!(self.items[&new_item].refs > 0, "a freed item");
         self.items.get_mut(&new_item).unwrap().data_of = Some(item);
     }
 
@@ -781,6 +803,51 @@ fn kept_copy_outlives_its_removed_item() {
     assert!(model.calls.contains(&Call::GetRef(copy_a)));
 }
 
+/// #7853: a handler removes a new item while it is added or while its data is
+/// copied. The item is alive for the copy, and nothing is copied to an item
+/// in no scene.
+#[test]
+fn a_new_item_can_be_removed_by_a_handler() {
+    for in_copy in [false, true] {
+        for gone in 0..2 {
+            let mut model = Model::new();
+            let inputs = [model.input(), model.input()];
+            for input in inputs {
+                model.put(OLD, input, false);
+            }
+            let mut calls = 0;
+            let hook: Hook = Box::new(move |model, item| {
+                if calls == gone {
+                    let scene = *model
+                        .scenes
+                        .iter()
+                        .find(|(_, s)| s.items.contains(&item))
+                        .unwrap()
+                        .0;
+                    model.remove(scene, item);
+                }
+                calls += 1;
+            });
+            if in_copy {
+                model.copy_hook = Some(hook);
+            } else {
+                model.hook = Some(hook);
+            }
+
+            let new = model.run(DUP_REFS).unwrap();
+
+            assert_eq!(model.sources_of(new), [inputs[1 - gone]]);
+            assert_eq!(model.item_refs(new), [1]);
+            assert_eq!(model.item_refs(OLD), [1, 1]);
+            // The old item's, the input's own, and the new item's if it is left.
+            assert_eq!(model.refs(inputs[gone]), 2);
+            assert_eq!(model.refs(inputs[1 - gone]), 3);
+            let freed = model.items.values().filter(|i| i.refs == 0).count();
+            assert_eq!(freed, 1);
+        }
+    }
+}
+
 /// The C's own obs_scene_duplicate_reuse() answer (the new scene's item at
 /// the earlier item's index), through get_child_at_idx(): with every item
 /// added it is the earlier copy; with an earlier add refused it names the
@@ -868,7 +935,9 @@ fn call_order() {
             Call::SourceName(a),
             Call::DuplicateSource(a, Some(a), false),
             Call::Add(new, ca),
+            Call::InScene(items[0], new),
             Call::CopyItemData(items[0], i0),
+            Call::ItemRelease(items[0]),
             Call::GetRef(ca),
             Call::ReleaseSource(Some(ca)),
             // B
@@ -878,7 +947,9 @@ fn call_order() {
             Call::SourceName(b),
             Call::DuplicateSource(b, Some(b), false),
             Call::Add(new, cb),
+            Call::InScene(items[1], new),
             Call::CopyItemData(items[1], i1),
+            Call::ItemRelease(items[1]),
             Call::GetRef(cb),
             Call::ReleaseSource(Some(cb)),
             // A again: the first item's copy
@@ -887,7 +958,9 @@ fn call_order() {
             Call::ItemSource(i0),
             Call::GetRef(ca),
             Call::Add(new, ca),
+            Call::InScene(items[2], new),
             Call::CopyItemData(items[2], i2),
+            Call::ItemRelease(items[2]),
             Call::GetRef(ca),
             Call::ReleaseSource(Some(ca)),
             Call::ItemRelease(i0),

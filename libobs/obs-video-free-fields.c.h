@@ -127,12 +127,6 @@ void obs_video_free_ready_groups_free(void)
 	da_free(obs->video.ready_encoder_groups);
 }
 
-void obs_video_free_tasks(void);
-void obs_video_free_tasks(void)
-{
-	deque_free(&obs->video.tasks);
-}
-
 /* The graphics device: the gate, the context and the handles it owns. */
 bool obs_video_free_graphics_present(void);
 bool obs_video_free_graphics_present(void)
@@ -162,6 +156,7 @@ void obs_video_free_graphics_destroy_effects(void);
 void obs_video_free_graphics_destroy_effects(void)
 {
 	struct obs_core_video *video = &obs->video;
+	memset(&video->conversion_effect_cache, 0, sizeof(video->conversion_effect_cache));
 
 	gs_effect_destroy(video->default_effect);
 	gs_effect_destroy(video->default_rect_effect);

@@ -26,14 +26,14 @@
  * never logs on the real-time thread: it flips an atomic flag on rust_bank
  * that control-thread code polls off the RT path. */
 #define DEFINE_CALLBACK_SET(N)                                                                            \
-	void buffer_switch_##N(long index, long directProcess)                                            \
+	static void buffer_switch_##N(long index, long directProcess)                                     \
 	{                                                                                                 \
 		UNUSED_PARAMETER(directProcess);                                                          \
 		if (current_asio_devices[N]) {                                                            \
 			asio_device_callback(current_asio_devices[N], index);                             \
 		}                                                                                         \
 	}                                                                                                 \
-	ASIOTime *buffer_switch_time_info_##N(ASIOTime *params, long index, long directProcess)           \
+	static ASIOTime *buffer_switch_time_info_##N(ASIOTime *params, long index, long directProcess)    \
 	{                                                                                                 \
 		UNUSED_PARAMETER(directProcess);                                                          \
 		if (current_asio_devices[N]) {                                                            \
@@ -41,7 +41,7 @@
 		}                                                                                         \
 		return params;                                                                            \
 	}                                                                                                 \
-	long asio_message_callback_##N(long selector, long value, void *message, double *opt)             \
+	static long asio_message_callback_##N(long selector, long value, void *message, double *opt)      \
 	{                                                                                                 \
 		if (current_asio_devices[N]) {                                                            \
 			return asio_device_asio_message_callback(current_asio_devices[N], selector,       \
@@ -49,7 +49,7 @@
 		}                                                                                         \
 		return 0;                                                                                 \
 	}                                                                                                 \
-	void sample_rate_changed_callback_##N(ASIOSampleRate rate)                                        \
+	static void sample_rate_changed_callback_##N(ASIOSampleRate rate)                                 \
 	{                                                                                                 \
 		struct asio_device *dev = current_asio_devices[N];                                        \
 		if (!dev) {                                                                               \

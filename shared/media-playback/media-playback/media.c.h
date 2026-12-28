@@ -738,6 +738,26 @@ static inline void mp_media_wake(mp_media_t *m)
 		os_event_signal(m->wake);
 }
 
+/* Further behind its clock than this, the thread of a local file does not
+ * catch up (obs-rust/obs-studio#7602). In nanoseconds. */
+#define MAX_LAG_NS 250000000LL
+
+/* The thread fell behind its clock: a frame callback or the decoder was
+ * slow, or the machine was busy. Catching up would send every frame it
+ * missed at once, with timestamps long past. libobs's clock for the source's
+ * video stops while no frame comes, so it showed them late, but it placed
+ * their audio by its timestamps: picture and sound came apart by about the
+ * stall. Instead, playback goes on from where it is with a timestamp jump of
+ * more than MAX_TS_VAR, on which libobs re-anchors the source's video and
+ * its audio, both at the time the jump arrives, as it does after a restart
+ * or a seek. */
+static inline void mp_media_resume_after_lag(mp_media_t *m, uint64_t t)
+{
+	const int64_t lag = (int64_t)(t - m->next_ns);
+	m->play_sys_ts += lag + MAX_TS_VAR + MAX_LAG_NS;
+	m->next_ns = t;
+}
+
 static inline bool mp_media_sleep(mp_media_t *m)
 {
 	bool timeout = false;
@@ -746,7 +766,9 @@ static inline bool mp_media_sleep(mp_media_t *m)
 		m->next_ns = os_gettime_ns();
 	} else {
 		const uint64_t t = os_gettime_ns();
-		if (m->next_ns > t) {
+		if (m->is_local_file && t > m->next_ns + (uint64_t)MAX_LAG_NS) {
+			mp_media_resume_after_lag(m, t);
+		} else if (m->next_ns > t) {
 			const uint32_t delta_ms = (uint32_t)((m->next_ns - t + 500000) / 1000000);
 			if (delta_ms > 0) {
 				static const uint32_t timeout_ms = 200;
@@ -1386,6 +1408,7 @@ void mp_media_seek(mp_media_t *m, int64_t pos)
 #undef FIXED_1_0
 #undef MAX_TS_VAR
 #undef MAX_HOLD_NS
+#undef MAX_LAG_NS
 #undef RIST_PROTO
 #undef MP_LIVE_PROBESIZE
 #undef MP_LIVE_ANALYZE_DURATION_US

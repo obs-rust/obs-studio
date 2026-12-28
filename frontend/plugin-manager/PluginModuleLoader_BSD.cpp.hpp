@@ -65,7 +65,7 @@ constexpr bool hasSystemPluginPath = !Constants::kPlatformPluginModulePath.empty
 				     !Constants::kPlatformPluginDataPath.empty();
 
 namespace {
-State pluginLoadHelper(const ModuleLoadInfo &info, ModuleList &failedModules)
+State pluginLoadHelper(const ModuleLoadInfo &info, ModuleFailureList &failedModules)
 {
 	int failedModuleCount = loadPluginsByInfo(info, failedModules);
 

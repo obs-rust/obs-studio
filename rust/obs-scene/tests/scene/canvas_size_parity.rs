@@ -1,11 +1,16 @@
 //! Tier 3: the verbatim C `canvas_getwidth` and `canvas_getheight` against
 //! the Rust exports `obs_scene_canvas_width_run` and
 //! `obs_scene_canvas_height_run`, called directly and through the static
-//! wrappers of the production adapter, on the same real-layout canvas through
-//! the same recording stand-ins for the weak upgrade and the release (the
-//! release overwrites the canvas's base size, so a read after it shows). The
-//! call logs (each stand-in call with its argument and answer, then the size
-//! and the strong count left) are compared. No intentional differences.
+//! wrappers of the production adapter, on the same real-layout canvas and weak
+//! reference. The answered size, the strong count left and the untouched weak
+//! reference are compared. The planted mutants are compared with the original
+//! on every stand-in call too (the weak upgrade and the release, which
+//! overwrites the canvas's base size, so a read after it shows).
+//!
+//! Intentional difference (#7763): the C takes a strong reference for the read
+//! and can so destroy the canvas on the reading thread. The Rust takes none; it
+//! reads inside a gate that the canvas's destroy waits for.
+//! `test_canvas_lifetimes` runs it on two threads.
 use core::ffi::c_void;
 
 use obs_c_oracle::parity::cases;

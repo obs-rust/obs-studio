@@ -213,8 +213,10 @@ static bool vrd_get_linear_srgb(void)
 			s->info.output_flags ^= OBS_SOURCE_SRGB | OBS_SOURCE_CUSTOM_DRAW;
 		if (c & 16)
 			s->filter_parent = s->filter_parent ? NULL : vrd_node(2);
-		if (c & 32)
+		if (c & 32) {
 			s->filters.num = s->filters.num ? 0 : 1;
+			s->filters_published = (long)s->filters.num;
+		}
 	}
 	return value;
 }
@@ -343,6 +345,7 @@ void oracle_vrd_new(const struct oracle_vrd_spec *spec, int side)
 		source->filter_parent = vrd_node(0);
 		source->filters.array = NULL;
 		source->filters.num = 0;
+		source->filters_published = (long)source->filters.num;
 		source->context.data = &vrd_data;
 		source->rendering_filter = false;
 	}
@@ -350,6 +353,7 @@ void oracle_vrd_new(const struct oracle_vrd_spec *spec, int side)
 	source->info.output_flags = spec->flags;
 	source->filter_parent = spec->filter_parent ? vrd_node(2) : NULL;
 	source->filters.num = spec->filters > 2 ? 2 : spec->filters;
+	source->filters_published = (long)source->filters.num;
 	source->filters.array = source->filters.num ? s->filters : NULL;
 	source->context.data = spec->has_data ? &vrd_data : NULL;
 	source->rendering_filter = spec->rendering_filter;

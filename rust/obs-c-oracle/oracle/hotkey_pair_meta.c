@@ -21,7 +21,12 @@ void obs_hotkey_pair_meta_set_description(obs_hotkey_id id, const char *value);
 #define obs_hotkey_pair_set_descriptions oracle_obs_hotkey_pair_set_descriptions
 #define obs_hotkey_set_name obs_hotkey_pair_meta_set_name
 #define obs_hotkey_set_description obs_hotkey_pair_meta_set_description
+/* The thread-local core is this thread's alone and has no mutex (#7945). */
+#define obs_hotkeys_mutex_lock() ((void)0)
+#define obs_hotkeys_mutex_unlock() ((void)0)
 #include "obs-hotkey-pair-meta.c.h"
+#undef obs_hotkeys_mutex_unlock
+#undef obs_hotkeys_mutex_lock
 #undef obs_hotkey_set_description
 #undef obs_hotkey_set_name
 #undef obs_hotkey_pair_set_descriptions

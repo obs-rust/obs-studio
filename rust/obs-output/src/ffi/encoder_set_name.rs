@@ -10,7 +10,7 @@ pub struct SetNameFields {
 
 unsafe extern "C" {
     fn obs_encoder_set_name_fields(encoder: *mut c_void) -> SetNameFields;
-    fn obs_context_data_setname(context: *mut c_void, name: *const c_char);
+    fn obs_context_data_setname(context: *mut c_void, name: *const c_char, names: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
@@ -29,8 +29,8 @@ pub struct Libobs;
 
 impl Rename for Libobs {
     unsafe fn setname(context: *mut c_void, name: *const c_char) {
-        // SAFETY: forwarded from the caller.
-        unsafe { obs_context_data_setname(context, name) }
+        // SAFETY: forwarded from the caller; NULL asks for no names.
+        unsafe { obs_context_data_setname(context, name, core::ptr::null_mut()) }
     }
 }
 

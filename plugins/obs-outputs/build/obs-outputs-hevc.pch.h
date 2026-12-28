@@ -6,6 +6,7 @@
 #pragma once
 
 /* rtmp-hevc.c */
+#include "plugins/obs-outputs/outputs-mux.h"
 #include "plugins/obs-outputs/rtmp-hevc.h"
 #include "plugins/obs-outputs/utils.h"
 

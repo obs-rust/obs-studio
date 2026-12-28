@@ -2,9 +2,14 @@
 //! lookups, the scene copy, the creates, the settings calls and the filter
 //! copies stay behind the adapters of
 //! `obs-source-duplicate-entry-fields.c.h`.
+//!
+//! Intentional difference from C (#7708): the new source's sync offset is
+//! written under `audio_buf_mutex`, as `obs_source_set_sync_offset()` does.
+
 use crate::source_duplicate_entry::{Source, duplicate};
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr::{self, NonNull};
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
 
 unsafe extern "C" {
     fn obs_source_duplicate_entry_type(source: *const c_void) -> c_int;
@@ -30,7 +35,6 @@ unsafe extern "C" {
     fn obs_source_duplicate_entry_audio_mixers(source: *const c_void) -> u32;
     fn obs_source_duplicate_entry_set_audio_mixers(dst: *mut c_void, value: u32);
     fn obs_source_duplicate_entry_sync_offset(source: *const c_void) -> i64;
-    fn obs_source_duplicate_entry_set_sync_offset(dst: *mut c_void, value: i64);
     fn obs_source_duplicate_entry_user_volume(source: *const c_void) -> f32;
     fn obs_source_duplicate_entry_set_user_volume(dst: *mut c_void, value: f32);
     fn obs_source_duplicate_entry_user_muted(source: *const c_void) -> bool;
@@ -128,8 +132,9 @@ impl Source for Live {
         unsafe { obs_source_duplicate_entry_sync_offset(self.source.as_ptr()) }
     }
     fn set_sync_offset(&self, s: NonNull<c_void>, value: i64) {
-        // SAFETY: the new source; one write.
-        unsafe { obs_source_duplicate_entry_set_sync_offset(s.as_ptr(), value) }
+        // SAFETY: the new source, which outlives the call; this thread holds
+        // none of its locks.
+        unsafe { AudioBuffers::lock(s) }.set_sync_offset(value);
     }
     fn user_volume(&self) -> f32 {
         // SAFETY: a live source; the getter locks and reads.

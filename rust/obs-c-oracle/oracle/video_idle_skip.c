@@ -11,7 +11,7 @@
 
 /* In the order of rust/obs-c-oracle/src/video_idle_skip.rs. */
 enum {
-	ORACLE_VIDEO_IDLE_SKIP_LAYOUT_COUNT = 10,
+	ORACLE_VIDEO_IDLE_SKIP_LAYOUT_COUNT = 12,
 };
 
 size_t oracle_video_idle_skip_layout(size_t which);
@@ -29,6 +29,8 @@ size_t oracle_video_idle_skip_layout(size_t which)
 		offsetof(struct obs_video_idle_skip_input, rendered_callbacks),
 		offsetof(struct obs_video_idle_skip_input, pending_frames),
 		offsetof(struct obs_video_idle_skip_input, encoder_only_mix),
+		offsetof(struct obs_video_idle_skip_input, canvas_mix),
+		offsetof(struct obs_video_idle_skip_input, texture_requested),
 	};
 	return which < ORACLE_VIDEO_IDLE_SKIP_LAYOUT_COUNT ? values[which] : (size_t)-1;
 }

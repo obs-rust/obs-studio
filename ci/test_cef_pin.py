@@ -99,9 +99,13 @@ class CefPinTest(unittest.TestCase):
         self.assertEqual(source["sha256"], spec["hashes"]["ubuntu-x86_64"])
 
     def test_setup_ubuntu_reads_the_override(self):
-        script = (ROOT / ".github/scripts/utils.zsh/setup_ubuntu").read_text()
-        self.assertIn(".versions[$target]", script)
-        self.assertIn(".releases[$target]", script)
+        import build_ubuntu
+
+        presets = json.loads((ROOT / "CMakePresets.json").read_text())
+        resolved = build_ubuntu.resolve_cef_spec(presets, "ubuntu-x86_64")
+        spec = cef_spec()
+        self.assertEqual(resolved["url"], ubuntu_url(spec, "ubuntu-x86_64"))
+        self.assertEqual(resolved["hash"], spec["hashes"]["ubuntu-x86_64"])
 
     def test_other_targets_keep_their_release(self):
         # Only targets with an obs-rust build move; the rest keep `version`.

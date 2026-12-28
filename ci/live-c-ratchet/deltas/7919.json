@@ -1,0 +1,11 @@
+{
+  "reason": "obs_shutdown() waits until every output that a last release left to a caller inside it is on the destruction queue, before it drains that queue (#7919).",
+  "areas": {
+    "core": {
+      "other": {
+        "files": 0,
+        "lines": 2
+      }
+    }
+  }
+}

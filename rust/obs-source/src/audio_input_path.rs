@@ -7,9 +7,9 @@
 //! generic over a [`Source`]: one method per field read or write, lock and call
 //! into the rest of libobs. The C shims live in the `obs-source-seam` crate, which
 //! implements [`Source`] over `libobs/obs-source-audio-input-path-seam.h`, so this
-//! crate calls nothing in libobs. The fields stay in `struct obs_source`, and each
-//! read and write is C, so ThreadSanitizer keeps seeing them. The samples stay in
-//! C: the resampler, the storage, the copy, the balance, the downmix and the
+//! crate calls nothing in libobs. The fields stay in `struct obs_source`. Except for
+//! the input buffers' (`obs_core::ffi::source_audio_buffers`), each read and write
+//! is C, so ThreadSanitizer sees them. The samples stay in C: the resampler, the storage, the copy, the balance, the downmix and the
 //! filters are one seam call each, and a plane is opaque here.
 //!
 //! What the C does and this keeps (characterized, not endorsed;
@@ -115,10 +115,6 @@ pub trait Source {
     /// `audio_output_get_channels(obs->audio.audio)`.
     fn channels(&self) -> usize;
 
-    /// `pthread_mutex_lock(&source->audio_buf_mutex)`.
-    fn lock_audio_buf(&self);
-    /// `pthread_mutex_unlock(&source->audio_buf_mutex)`.
-    fn unlock_audio_buf(&self);
     /// `pthread_mutex_lock(&source->filter_mutex)`.
     fn lock_filter(&self);
     /// `pthread_mutex_unlock(&source->filter_mutex)`.
@@ -152,9 +148,11 @@ pub trait Source {
     fn audio_failed(&self) -> bool;
     /// `source->audio_failed = value`.
     fn set_audio_failed(&self, value: bool);
-    /// `source->resample_offset`.
+    /// `source->resample_offset`, read under `audio_buf_mutex`, which this takes
+    /// and releases.
     fn resample_offset(&self) -> u64;
-    /// `source->resample_offset = value`.
+    /// `source->resample_offset = value`, under `audio_buf_mutex`, which this
+    /// takes and releases.
     fn set_resample_offset(&self, value: u64);
     /// `source->audio_storage_size`.
     fn audio_storage_size(&self) -> usize;
@@ -220,9 +218,7 @@ fn reset_resampler<S: Source>(source: &S, audio: &Audio<S::Plane>) {
     source.set_last_async_compensation(source.async_compensation());
 
     source.destroy_resampler();
-    source.lock_audio_buf();
     source.set_resample_offset(0);
-    source.unlock_audio_buf();
 
     if !audio_input::resampler_needed(
         source.sample_info(),
@@ -260,7 +256,11 @@ fn copy_audio_data<S: Source>(source: &S, data: &Planes<S::Plane>, frames: u32, 
             source.alloc_storage(plane, size);
         }
 
-        source.copy_to_storage(plane, data.get(plane).copied().flatten(), size);
+        // Nothing to copy, and the storage may still be unallocated: the C
+        // passed its NULL plane to memcpy() (#8177).
+        if size != 0 {
+            source.copy_to_storage(plane, data.get(plane).copied().flatten(), size);
+        }
     }
 
     if resize {
@@ -305,16 +305,12 @@ fn process_audio<S: Source>(source: &S, audio: &Audio<S::Plane>) {
     if source.has_resampler() {
         // The audio path reads the offset under audio_buf_mutex. The resampler
         // works on a copy, so it does not run with the mutex held.
-        source.lock_audio_buf();
         let offset = source.resample_offset();
-        source.unlock_audio_buf();
 
         let resampled = source.resample(&audio.data, audio.frames, offset);
         frames = resampled.frames;
 
-        source.lock_audio_buf();
         source.set_resample_offset(resampled.offset);
-        source.unlock_audio_buf();
 
         copy_audio_data(source, &resampled.planes, frames, audio.timestamp);
     } else {

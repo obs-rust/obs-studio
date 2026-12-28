@@ -17,10 +17,12 @@ bool obs_source_filter_remove_refless(obs_source_t *source, obs_source_t *filter
 
 	if (obs_source_filter_chain_remove_retarget(idx, &prev_idx)) {
 		obs_source_t *prev = source->filters.array[prev_idx];
-		prev->filter_target = filter->filter_target;
+		obs_filter_link_store(&prev->filter_target, filter->filter_target);
 	}
 
 	da_erase(source->filters, idx);
+	obs_source_filters_publish(source);
+	source->filter_changes++;
 
 	pthread_mutex_unlock(&source->filter_mutex);
 
@@ -31,14 +33,14 @@ bool obs_source_filter_remove_refless(obs_source_t *source, obs_source_t *filter
 	signal_handler_signal(obs->signals, "source_filter_remove", &cd);
 	signal_handler_signal(source->context.signals, "filter_remove", &cd);
 
-	blog(LOG_DEBUG, "- filter '%s' (%s) removed from source '%s'", filter->context.name, filter->info.id,
-	     source->context.name);
+	blog(LOG_DEBUG, "- filter '%s' (%s) removed from source '%s'", obs_context_data_name(&filter->context),
+	     filter->info.id, obs_context_data_name(&source->context));
 
 	if (filter->info.filter_remove)
 		filter->info.filter_remove(filter->context.data, filter->filter_parent);
 
-	filter->filter_parent = NULL;
-	filter->filter_target = NULL;
+	obs_filter_link_store(&filter->filter_parent, NULL);
+	obs_filter_link_store(&filter->filter_target, NULL);
 	return true;
 }
 
@@ -50,5 +52,5 @@ void obs_source_filter_remove(obs_source_t *source, obs_source_t *filter)
 		return;
 
 	if (obs_source_filter_remove_refless(source, filter))
-		obs_source_release(filter);
+		obs_source_filter_release(source, filter);
 }

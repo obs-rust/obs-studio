@@ -2,9 +2,10 @@
 //! #6256).
 //!
 //! An unforced stop that finds a stop already in progress returns before
-//! any side effect. Otherwise the output is unpaused and its stopping event
-//! reset; a reconnect wait is told to stop and its thread joined when it
-//! runs. The route is the [`plan`](crate::output_stop::plan) on the flags
+//! any side effect. Otherwise the output is unpaused, a reconnect wait is
+//! told to stop and its thread waited for (#7653), and then the
+//! stopping event is reset, unless the look found it already reset (#7577). The
+//! route is the [`plan`](crate::output_stop::plan) on the flags
 //! read there: a forced stop of a delayed output ends the delay and its
 //! capture first, and the plugin's stop runs only with plugin data and
 //! while the plan calls it. After the plugin's stop the plan is asked again
@@ -19,6 +20,12 @@
 //! original's order, so the private layout, the events, the reconnect
 //! thread, the plugin call, the capture end, the signal, the atomics and the
 //! caption mutexes stay in C.
+//!
+//! Intentional difference from the C (#7927): the C finishes a stop made while
+//! the output waited to reconnect only if the capture had ended when it looked,
+//! and otherwise nobody did. Here [`Output::settle`] leaves that finish to the
+//! end-capture thread, so "stop" is sent, and sent once: not after a plugin
+//! that answered, and a plugin that answers later sends no second one.
 //!
 //! One stop of an output runs at a time (#6491). An encoder error
 //! force-stops its outputs from the encode thread while a stop from the UI,
@@ -45,6 +52,9 @@ pub trait Output {
     /// Takes the output's `stop_state` (#6491): true when no stop was
     /// running, so this one runs.
     fn begin_stop(&mut self) -> bool;
+    /// Takes the output's `stop_state`, waiting for a running stop to end
+    /// first (`obs_output_shutdown_stop()`, #7577).
+    fn take_stop(&mut self);
     /// Marks a forced stop pending for the running stop, in one exchange
     /// that takes `stop_state` if that stop already ended: true when this
     /// caller runs it.
@@ -67,10 +77,9 @@ pub trait Output {
     fn delay_active(&mut self) -> bool;
     /// `os_event_signal(output->reconnect_stop_event)`.
     fn signal_reconnect_stop(&mut self);
-    /// `output->reconnect_thread_active`.
-    fn reconnect_thread_active(&mut self) -> bool;
-    /// `pthread_join(output->reconnect_thread, NULL)`.
-    fn join_reconnect_thread(&mut self);
+    /// `obs_output_reconnect_thread_wait_current(output)`: until the current
+    /// reconnect thread, if there is one, cleared its flag (#7653).
+    fn wait_reconnect_thread(&mut self);
     /// `active(output)`.
     fn active(&mut self) -> bool;
     /// `data_active(output)`.
@@ -89,6 +98,18 @@ pub trait Output {
     fn clear_delay_capturing(&mut self);
     /// `output->stop_code = OBS_OUTPUT_SUCCESS`.
     fn set_stop_success(&mut self);
+    /// No C counterpart: a stop begins, `in_progress` when another one has not
+    /// ended (#7927).
+    fn ask(&mut self, in_progress: bool);
+    /// The stop is over but for its "stop", which this one sends when true;
+    /// false when the plugin or the end-capture thread does, or none is
+    /// missing (#7927). `ending` is `active(output)` and `stopping` is
+    /// `stopping(output)`, as the plugin's stop left them; the C asks
+    /// `was_reconnecting && stopping && !ending`. An end thread that finished
+    /// before this stop looked signalled the event, so `stopping` alone cannot
+    /// tell that the stop was answered. True as well for a reconnect that was
+    /// given up while this stop ran (#7880).
+    fn settle(&mut self, was_reconnecting: bool, ending: bool, stopping: bool) -> bool;
     /// `obs_output_end_data_capture(output)`.
     fn end_data_capture(&mut self);
     /// `os_event_signal(output->stopping_event)`.
@@ -106,6 +127,9 @@ pub trait Output {
     fn free_captions(&mut self, idx: usize);
     /// `da_clear(output->keyframe_group_tracking)`.
     fn clear_keyframe_tracking(&mut self);
+    /// `join_end_data_capture_thread(output)`: the end-capture thread of a
+    /// stop before this one, joined when it is still joinable (#7577).
+    fn join_end_capture(&mut self);
 }
 
 /// The plan's four steps; a refusal (which the caller rules out first, as
@@ -124,7 +148,7 @@ fn steps(plan: StopPlan) -> (bool, bool, bool, bool) {
 
 /// Success, the "stop" signal and the stopping event: the finish of a stop
 /// made while the output waited to reconnect.
-fn finish_reconnect<O: Output>(output: &mut O) {
+pub fn finish_reconnect<O: Output>(output: &mut O) {
     output.set_stop_success();
     output.signal_stop();
     output.signal_stopping();
@@ -138,9 +162,45 @@ pub fn actual_stop<O: Output>(output: &mut O, force: bool, ts: u64) {
     } else if !force || !output.defer_forced_stop() {
         return;
     }
+    run_pending(output);
+}
+
+/// `obs_output_shutdown_stop(output)` (#7577): the forced stop
+/// `obs_shutdown()` gives an output still alive before it stops video and
+/// audio. Like [`actual_stop`] forced, except that it waits for a stop
+/// already running to end instead of leaving itself to that stop, and that
+/// before each look (its own stop's, then each forced stop that came in
+/// while it ran) it joins the end-capture thread of the stop before it. A
+/// delayed output's end signals the stopping event before its thread clears
+/// `active` and signals it again: after the join the look reads where that
+/// end left the output, so a stop never resets the event after its last
+/// signal. A stop runs only while the output still has something to end
+/// (stopping, active, or waiting to reconnect), asked once the stop is
+/// taken (#6678), and runs on the stopping event the look read, so an end
+/// that lands after the look is not undone.
+pub fn shutdown_stop<O: Output>(output: &mut O) {
+    output.take_stop();
+    loop {
+        output.join_end_capture();
+        let was_stopping = output.stopping();
+        if was_stopping || output.active() || output.reconnecting() {
+            stop_seen(output, true, 0, was_stopping);
+        }
+        if !output.end_stop() {
+            break;
+        }
+    }
+}
+
+/// Ends the stop this thread holds, running each forced stop that came in
+/// meanwhile while the output still has something to end. The stop runs on
+/// the stopping event this look read, so an end that lands after the look
+/// is not undone (#7577).
+fn run_pending<O: Output>(output: &mut O) {
     while output.end_stop() {
-        if output.stopping() || output.active() {
-            stop_once(output, true, 0);
+        let was_stopping = output.stopping();
+        if was_stopping || output.active() {
+            stop_seen(output, true, 0, was_stopping);
         }
     }
 }
@@ -148,19 +208,36 @@ pub fn actual_stop<O: Output>(output: &mut O, force: bool, ts: u64) {
 /// One stop, as the original ran it before #6491.
 fn stop_once<O: Output>(output: &mut O, force: bool, ts: u64) {
     let was_stopping = output.stopping();
+    stop_seen(output, force, ts, was_stopping);
+}
+
+/// One stop, on the stopping event as the caller read it. The event is
+/// reset only when that read found it signalled: a stop still in progress
+/// leaves it reset until its end signals it, so resetting it again does
+/// nothing, except when that end lands between the read and the reset (the
+/// end-capture thread does not take `stop_state`): the reset would undo the
+/// end's signal, and a wait on the event would block forever (#7577).
+fn stop_seen<O: Output>(output: &mut O, force: bool, ts: u64, was_stopping: bool) {
     if was_stopping && !force {
         return;
     }
+    output.ask(was_stopping);
 
     output.unpause();
-    output.reset_stopping();
 
+    // The reconnect wait is stopped and its thread waited for before the
+    // reset: a retry that already left its capture wait starts the output
+    // next, and that start first waits on the stopping event. Reset before
+    // the wait, nothing would signal it, and the wait would never return
+    // (#7577). A wait, not a join: the thread releases itself (#7653).
     let was_reconnecting = output.reconnecting() && !output.delay_active();
     if output.reconnecting() {
         output.signal_reconnect_stop();
-        if output.reconnect_thread_active() {
-            output.join_reconnect_thread();
-        }
+        output.wait_reconnect_thread();
+    }
+
+    if !was_stopping {
+        output.reset_stopping();
     }
 
     let active = output.active();
@@ -202,7 +279,7 @@ fn stop_once<O: Output>(output: &mut O, force: bool, ts: u64) {
         let delay_active = output.delay_active();
         let delivered_packet = output.delivered_packet();
         let stop_encoded = encoded(output.flags());
-        let (_, _, end_capture, reconnect_finish) = steps(plan(
+        let (_, _, end_capture, _) = steps(plan(
             stopping,
             true,
             active,
@@ -218,10 +295,11 @@ fn stop_once<O: Output>(output: &mut O, force: bool, ts: u64) {
         if end_capture {
             output.end_data_capture();
         }
-        if reconnect_finish {
+        // After that end, which is an answer.
+        if output.settle(was_reconnecting, active, stopping) {
             finish_reconnect(output);
         }
-    } else if reconnect_finish {
+    } else if output.settle(reconnect_finish, !reconnect_finish, true) {
         finish_reconnect(output);
     }
 

@@ -10,7 +10,7 @@ GEN-005 gives a workflow `run:` step a one-line shell budget. Two steps in
 - `jobs.matrix.steps[0]` (`id: pick`) turned `inputs.tools` into the `tools`
   matrix list with an `if … else` block that echoed into `$GITHUB_OUTPUT`.
   `select` does the same with the same literal JSON: `all` is the three passes,
-  anything else is that one pass.
+  anything else is that one pass. tsan-rust came later as the fourth (#7940).
 - `jobs.sanitize.steps[6]` (`Triage 🩺`) failed when the results directory was
   missing, with a line in the step summary, and otherwise ran `triage.py` with
   its output teed into the summary. `triage` keeps both behaviours, including
@@ -41,9 +41,9 @@ WORKFLOW = ROOT / ".github" / "workflows" / "sanitizers.yaml"
 CI_TOML = ROOT / "ci.toml"
 WORKFLOW_PATH = ".github/workflows/sanitizers.yaml"
 
-# The three passes sanitize.py builds; `all` is the default and the schedule's
+# The four passes sanitize.py builds; `all` is the default and the schedule's
 # value, so the matrix is the full list.
-ALL_PASSES = 'tools=["asan","tsan","valgrind"]'
+ALL_PASSES = 'tools=["asan","tsan","valgrind","tsan-rust"]'
 NO_RESULTS = "No results (build failed?)"
 
 
@@ -75,17 +75,27 @@ class SelectTest(unittest.TestCase):
             )
             return done, output.read_text()
 
-    def test_all_is_the_three_passes(self):
+    def test_all_is_every_pass(self):
         done, output = self.run_select("all")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(output, ALL_PASSES + "\n")
 
     def test_one_pass_is_that_pass(self):
-        for tool in ("asan", "tsan", "valgrind"):
+        for tool in ("asan", "tsan", "valgrind", "tsan-rust"):
             with self.subTest(tool=tool):
                 done, output = self.run_select(tool)
                 self.assertEqual(done.returncode, 0, done.stderr)
                 self.assertEqual(output, f'tools=["{tool}"]\n')
+
+    def test_a_dispatch_can_pick_each_pass(self):
+        choices = WORKFLOW.read_text(encoding="utf-8").split("        options:\n")[1].split("      launch_seconds:")[0]
+        self.assertEqual(
+            [line.strip().removeprefix("- ") for line in choices.splitlines()], ["all", *load_module().PASSES]
+        )
+
+    def test_only_asan_is_a_gate(self):
+        """tsan-rust reports only, like tsan and valgrind."""
+        self.assertEqual(load_module().GATED, {"asan"})
 
     def test_missing_output_file_is_an_error(self):
         env = dict(os.environ)

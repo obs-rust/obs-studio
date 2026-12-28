@@ -14,11 +14,13 @@
  * so multiply_output_audio() multiplies them as one block from channel 0. */
 static inline void multiply_output_audio(obs_source_t *source, size_t mix, size_t channels, float vol)
 {
+	obs_source_audio_zero_multiplied(source, mix);
 	obs_source_volume_mul_block(source->audio_output_buf[mix][0], AUDIO_OUTPUT_FRAMES * channels, vol);
 }
 
 static inline void multiply_vol_data(obs_source_t *source, size_t mix, size_t channels, float *vol_data)
 {
+	obs_source_audio_zero_multiplied(source, mix);
 	for (size_t ch = 0; ch < channels; ch++)
 		obs_source_volume_mul_data(source->audio_output_buf[mix][ch], vol_data, AUDIO_OUTPUT_FRAMES);
 }
@@ -129,8 +131,7 @@ void obs_source_apply_audio_volume(obs_source_t *source, uint32_t mixers, size_t
 	case OBS_SOURCE_VOLUME_SKIP:
 		return;
 	case OBS_SOURCE_VOLUME_CLEAR:
-		memset(source->audio_output_buf[0][0], 0,
-		       AUDIO_OUTPUT_FRAMES * sizeof(float) * MAX_AUDIO_CHANNELS * MAX_AUDIO_MIXES);
+		obs_source_audio_zero_clear_all(source);
 		return;
 	case OBS_SOURCE_VOLUME_MULTIPLY:
 	default:

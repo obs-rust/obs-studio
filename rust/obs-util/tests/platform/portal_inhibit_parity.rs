@@ -9,6 +9,9 @@
 //!   accept NULL. These cases pass a real string.
 //! - Fields other than `destroying` sit behind one mutex. C leaves them
 //!   unsynchronized. The calls below are on one thread.
+//! - Discovery waits `DISCOVERY_TIMEOUT_MS` for the portal's answer (#7791).
+//!   C waits GDBus's default 25 s. A portal that does not answer counts as
+//!   none, with a warning; the oracle's traced GIO always answers.
 //!
 //! Kept, characterized, not endorsed: destroying an active inhibit does not
 //! send `Request.Close`. Only `portal_inhibit(..., false)` does.
@@ -22,8 +25,9 @@ use std::sync::Mutex;
 
 use obs_c_oracle::portal_inhibit::Oracle;
 use obs_util::platform::unix::portal_inhibit::{
-    CALL_FLAGS_NONE, CALL_TIMEOUT_INFINITE, CallResult, Host, INHIBIT_IFACE, PORTAL_NAME,
-    PORTAL_PATH, PROPERTIES_IFACE, Portal, REQUEST_IFACE, SESSION_BUS, SIGNAL_FLAGS_NO_MATCH_RULE,
+    CALL_FLAGS_NONE, CALL_TIMEOUT_INFINITE, CallResult, DISCOVERY_TIMEOUT_MS, Host, INHIBIT_IFACE,
+    PORTAL_NAME, PORTAL_PATH, PROPERTIES_IFACE, Portal, Property, REQUEST_IFACE, SESSION_BUS,
+    SIGNAL_FLAGS_NO_MATCH_RULE,
 };
 use proptest::prelude::*;
 
@@ -115,11 +119,18 @@ impl Host for TraceHost {
         ":1.42".into()
     }
 
-    fn properties_get(&self, _: &(), interface: &str, property: &str) -> bool {
+    fn properties_get(&self, _: &(), interface: &str, property: &str, timeout: i32) -> Property {
+        // Intentional difference (#7791): Rust bounds discovery, C waits
+        // GDBus's default. The trace keeps the C value for the rest.
+        assert_eq!(timeout, DISCOVERY_TIMEOUT_MS);
         self.line(&format!(
             "get {PORTAL_NAME} {PORTAL_PATH} {PROPERTIES_IFACE} Get {interface} {property} {CALL_FLAGS_NONE} {CALL_TIMEOUT_INFINITE}\n"
         ));
-        !self.0.borrow().portal_missing
+        if self.0.borrow().portal_missing {
+            Property::Missing
+        } else {
+            Property::Found
+        }
     }
 
     fn request_id(&self) -> u32 {

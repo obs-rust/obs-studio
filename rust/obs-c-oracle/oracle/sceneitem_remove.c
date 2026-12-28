@@ -7,7 +7,8 @@
  * compiled here), so each call is logged with its argument and the scene's
  * lock depth, in order. The internal-removal stand-in marks the item removed
  * and clears its parent, as detach_sceneitem() does. Planted mutants of the
- * original run through the same probe. No intentional differences. */
+ * original run through the same probe. The intentional difference is in the
+ * header of item_remove_parity.rs. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include <string.h>

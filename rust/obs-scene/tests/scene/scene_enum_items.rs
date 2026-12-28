@@ -4,6 +4,7 @@
 //! the walked scene's lock depth and a callback script that can stop the
 //! walk or change the scenes. The real scenes, mutexes and references stay
 //! Tier 2 and Tier 3.
+use crate::obs_core::alloc_count::allocs_during;
 use obs_scene::scene_enum_items::{Walk, enum_items, scene_has_item};
 use std::collections::BTreeMap;
 
@@ -16,6 +17,7 @@ enum Call {
     Addref(u32),
     Release(u32),
     Removed(u32),
+    Generation,
     Visit(u32),
 }
 
@@ -36,6 +38,7 @@ struct State {
     other: Vec<u32>,
     refs: BTreeMap<u32, i32>,
     removed: Vec<u32>,
+    generation: i64,
     depth: i32,
     calls: Vec<Call>,
     seen: Vec<Seen>,
@@ -55,12 +58,14 @@ impl State {
     fn remove(&mut self, item: u32) {
         self.removed.push(item);
         self.list.retain(|&i| i != item);
+        self.generation += 1;
         *self.refs.entry(item).or_default() -= 1;
     }
 
     /// Into another scene (a group), keeping its reference.
     fn reparent(&mut self, item: u32) {
         self.list.retain(|&i| i != item);
+        self.generation += 1;
         self.other.push(item);
     }
 
@@ -137,6 +142,11 @@ impl Walk for Model {
         self.state.removed.contains(&item)
     }
 
+    fn generation(&mut self) -> i64 {
+        self.state.calls.push(Call::Generation);
+        self.state.generation
+    }
+
     fn visit(&mut self, item: u32) -> bool {
         self.state.calls.push(Call::Visit(item));
         let index = self.state.seen.len();
@@ -162,7 +172,10 @@ fn null_scene_or_callback_calls_nothing() {
 fn empty_scene_calls_nothing() {
     let state = walk(&[]);
     assert!(state.seen.is_empty());
-    assert_eq!(state.calls, [Call::Lock, Call::First, Call::Unlock]);
+    assert_eq!(
+        state.calls,
+        [Call::Lock, Call::First, Call::Generation, Call::Unlock]
+    );
     assert_eq!(state.depth, 0);
 }
 
@@ -278,8 +291,8 @@ fn has_item_walks_the_list() {
 }
 
 /// The original's steps in order: lock; the snapshot (first item, then each
-/// item's reference before its link is read); per item the membership walk,
-/// the removed flag and the visit; every release in snapshot order; unlock.
+/// item's reference before its link is read); per item the removed flag, the
+/// visit and the generation after it; every release in snapshot order; unlock.
 #[test]
 fn call_order() {
     let state = Model::new(&[1, 2], |state, index, _| {
@@ -298,15 +311,106 @@ fn call_order() {
             Call::Next(1),
             Call::Addref(2),
             Call::Next(2),
-            Call::First,
+            Call::Generation,
             Call::Removed(1),
             Call::Visit(1),
-            Call::First,
-            Call::Next(1),
+            Call::Generation,
             Call::Removed(2),
             Call::Release(1),
             Call::Release(2),
             Call::Unlock,
         ]
     );
+}
+
+/// Once an item left the scene, the list decides again for every later item,
+/// also after a callback that changes nothing, and an item that left and came
+/// back is visited.
+#[test]
+fn a_changed_scene_is_walked_again() {
+    let state = Model::new(&[1, 2, 3, 4], |state, index, _| {
+        if index == 0 {
+            state.reparent(2);
+            state.reparent(4);
+            state.other.retain(|&i| i != 4);
+            state.list.push(4);
+        }
+        true
+    })
+    .run();
+    assert_eq!(state.visits(), [1, 3, 4]);
+    let firsts = state.calls.iter().filter(|&&c| c == Call::First).count();
+    assert_eq!(firsts, 4, "the snapshot, then items 2, 3 and 4");
+}
+
+/// A scene of `len` items that only counts link reads, so that neither the
+/// model nor its script allocates while [`enum_items`] runs.
+struct Counting {
+    len: usize,
+    nexts: usize,
+    visits: usize,
+}
+
+impl Walk for Counting {
+    type Item = usize;
+
+    fn lock(&mut self) {}
+    fn unlock(&mut self) {}
+
+    fn first(&mut self) -> Option<usize> {
+        (self.len > 0).then_some(0)
+    }
+
+    fn next(&mut self, item: usize) -> Option<usize> {
+        self.nexts += 1;
+        let next = item + 1;
+        (next < self.len).then_some(next)
+    }
+
+    fn addref(&mut self, _: usize) {}
+    fn release(&mut self, _: usize) {}
+
+    fn removed(&mut self, _: usize) -> bool {
+        false
+    }
+
+    fn generation(&mut self) -> i64 {
+        0
+    }
+
+    fn visit(&mut self, item: usize) -> bool {
+        assert_eq!(item, self.visits);
+        self.visits += 1;
+        true
+    }
+}
+
+fn count(len: usize) -> Counting {
+    let mut walk = Counting {
+        len,
+        nexts: 0,
+        visits: 0,
+    };
+    enum_items(Some(&mut walk));
+    walk
+}
+
+/// A walk whose callback leaves the scene alone reads each link once (#7448).
+#[test]
+fn an_unchanged_scene_is_walked_once() {
+    for len in [0, 1, 16, 64, 65, 200] {
+        let walk = count(len);
+        assert_eq!(walk.visits, len, "{len} items");
+        assert_eq!(walk.nexts, len, "{len} items");
+    }
+}
+
+/// Up to 64 items need no heap allocation (#7448).
+#[test]
+fn a_small_scene_allocates_nothing() {
+    for len in [0, 1, 16, 64] {
+        let allocs = allocs_during(|| assert_eq!(count(len).visits, len));
+        assert_eq!(allocs, 0, "{len} items");
+    }
+    assert!(allocs_during(|| assert_eq!(count(65).visits, 65)) > 0);
 }

@@ -4,8 +4,11 @@
 //! stand-in main canvas and mix, through the production adapter and the same
 //! recording stand-ins for the stored-size loads and the canvas reads. The
 //! call logs (each stand-in call with its argument and answer, then the
-//! callback's answer) are compared for both callbacks. No intentional
-//! differences.
+//! callback's answer) are compared for both callbacks.
+//!
+//! One intentional difference (#7743): the Rust reads the canvas through a weak
+//! reference it takes for the read, not through the source's own. The oracle
+//! aborts when a run does not give every one back.
 use obs_c_oracle::parity::cases;
 use obs_scene::ffi::scene_size::{scene_getheight, scene_getwidth};
 use proptest::prelude::*;

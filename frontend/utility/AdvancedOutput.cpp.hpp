@@ -81,6 +81,7 @@ AdvancedOutput::AdvancedOutput(OBSBasic *main_) : BasicOutputHandler(main_)
 			stopReplayBuffer.Connect(signal, "stop", OBSStopReplayBuffer, this);
 			replayBufferStopping.Connect(signal, "stopping", OBSReplayBufferStopping, this);
 			replayBufferSaved.Connect(signal, "saved", OBSReplayBufferSaved, this);
+			replayBufferSaveFailed.Connect(signal, "save_failed", OBSReplayBufferSaveFailed, this);
 		}
 
 		const char *mux = "ffmpeg_muxer";
@@ -862,7 +863,7 @@ bool AdvancedOutput::StartRecording()
 		return false;
 	}
 
-	StartCompanionRecording(lastRecordingPath);
+	StartCompanionRecording(lastRecordingPath, CompanionRecordTrigger::LinkedMainRecord);
 	return true;
 }
 
@@ -892,7 +893,6 @@ bool AdvancedOutput::StartReplayBuffer()
 	const char *recFormat;
 	const char *filenameFormat;
 	bool noSpace = false;
-	bool overwriteIfExists = false;
 	const char *rbPrefix;
 	const char *rbSuffix;
 	int rbTime;
@@ -918,7 +918,6 @@ bool AdvancedOutput::StartReplayBuffer()
 			config_get_string(main->Config(), "AdvOut", ffmpegRecording ? "FFExtension" : "RecFormat2");
 		recFormat = RecordingContainer(replayBuffer, configuredFormat);
 		filenameFormat = config_get_string(main->Config(), "Output", "FilenameFormatting");
-		overwriteIfExists = config_get_bool(main->Config(), "Output", "OverwriteIfExists");
 		noSpace = config_get_bool(main->Config(), "AdvOut",
 					  ffmpegRecording ? "FFFileNameWithoutSpace" : "RecFileNameWithoutSpace");
 		rbPrefix = config_get_string(main->Config(), "SimpleOutput", "RecRBPrefix");
@@ -967,7 +966,7 @@ void AdvancedOutput::StopStreaming(bool force)
 
 void AdvancedOutput::StopRecording(bool force)
 {
-	StopCompanionRecording(force);
+	StopCompanionRecordingForTrigger(CompanionRecordTrigger::LinkedMainRecord, force);
 	if (force) {
 		obs_output_force_stop(fileOutput);
 	} else {
@@ -991,7 +990,7 @@ bool AdvancedOutput::StreamingActive() const
 
 bool AdvancedOutput::RecordingActive() const
 {
-	return obs_output_active(fileOutput) || CompanionRecordingActive();
+	return obs_output_active(fileOutput);
 }
 
 bool AdvancedOutput::ReplayBufferActive() const

@@ -16,7 +16,7 @@ unsafe extern "C" {
         name: *const c_char,
     ) -> bool;
     fn oracle_encoder_set_name_free(encoder: *mut c_void);
-    fn oracle_encoder_set_name_spy(context: *mut c_void, name: *const c_char);
+    fn oracle_encoder_set_name_spy(context: *mut c_void, name: *const c_char, names: *mut c_void);
     fn oracle_encoder_set_name_null_log(
         setter: unsafe extern "C" fn(*mut c_void, *const c_char),
     ) -> bool;
@@ -28,7 +28,7 @@ struct Spy;
 impl Rename for Spy {
     unsafe fn setname(context: *mut c_void, name: *const c_char) {
         // SAFETY: forwarded from the setter, which passes the fixture's context.
-        unsafe { oracle_encoder_set_name_spy(context, name) }
+        unsafe { oracle_encoder_set_name_spy(context, name, core::ptr::null_mut()) }
     }
 }
 

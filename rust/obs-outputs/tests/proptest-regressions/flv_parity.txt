@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 9358da1b3ae498653cf5628673e5d973b2d40626512d83925fb0abf437496dfd # shrinks to codec = 1, (bits_per_raw_sample, transfer, space) = (0, 0, 0), primaries = 0, min_luminance = 0, max_luminance = 0, track = 0
+cc e4504683e9517e32cb09810382b5ba5e5f14e8ec6e4fae5f271b415268619120 # shrinks to (width, height, sample_rate) = (0, 0, 0), codec = 0, (video_bitrate, audio_bitrate) = (0, 0), (fps_num, fps_den) = (0, 1), audio_channels = 0, version = [], write_header = false
+cc 0eef029681c8d27929e8bd29565458b97140eb55c006c58ec5b9ea3796667d55 # shrinks to payload = [0], null = false, dts = 0, ct_offset = 0, timebase_den = 1000, dts_offset = 0, (video, keyframe, is_header) = (false, false, false), (codec, kind) = (1, 0), track = 0

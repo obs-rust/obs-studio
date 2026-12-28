@@ -216,8 +216,8 @@ std::optional<OBSSource> setupNewSource(QWidget *parent, const char *id, const c
 OBSBasicSourceSelect::OBSBasicSourceSelect(OBSBasic *parent, undo_stack &undo_s)
 	: QDialog(parent),
 	  ui(new Ui::OBSBasicSourceSelect),
-	  undo_s(undo_s),
 	  selectedTypeId(kRecentTypeId.toString()),
+	  undo_s(undo_s),
 	  sourceButtons(new QButtonGroup(this))
 {
 	setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
@@ -734,33 +734,27 @@ void OBSBasicSourceSelect::createNew()
 	auto undo = [sceneUuid](const std::string &uuid) {
 		OBSBasic *main = OBSBasic::Get();
 
-		OBSSourceAutoRelease source = obs_get_source_by_uuid(uuid.c_str());
-		obs_source_remove(source);
+		SourceCreateUndo(uuid);
 
 		OBSSourceAutoRelease sceneSource = obs_get_source_by_uuid(sceneUuid.c_str());
 		main->SetCurrentScene(sceneSource.Get(), true);
 	};
-	OBSDataAutoRelease wrapper = obs_data_create();
-	obs_data_set_string(wrapper, "id", id);
-	obs_data_set_int(wrapper, "item_id", obs_sceneitem_get_id(item));
-	obs_data_set_string(wrapper, "name", newName.c_str());
-	obs_data_set_bool(wrapper, "visible", visible);
 
-	auto redo = [sceneUuid](const std::string &uuid) {
+	auto redo = [sceneUuid](const std::string &redoData) {
 		OBSBasic *main = OBSBasic::Get();
 
 		OBSSourceAutoRelease sceneSource = obs_get_source_by_uuid(sceneUuid.c_str());
 		main->SetCurrentScene(sceneSource.Get(), true);
-
-		OBSDataAutoRelease dat = obs_data_create_from_json(uuid.c_str());
-
-		std::optional<OBSSource> createResult =
-			setupNewSource(NULL, obs_data_get_string(dat, "id"), obs_data_get_string(dat, "name"));
-		if (!createResult.has_value()) {
+		if (!main->GetCurrentScene()) {
 			return;
 		}
 
-		OBSSource source = createResult.value();
+		OBSDataAutoRelease dat = obs_data_create_from_json(redoData.c_str());
+
+		OBSSource source = SourceCreateRedo(redoData);
+		if (!source) {
+			return;
+		}
 
 		std::optional<OBSSceneItem> addResult =
 			setupExistingSource(obs_source_get_uuid(source), obs_data_get_bool(dat, "visible"), false);
@@ -773,7 +767,8 @@ void OBSBasicSourceSelect::createNew()
 		obs_sceneitem_set_id(item, static_cast<int64_t>(obs_data_get_int(dat, "item_id")));
 	};
 	undo_s.add_action(QTStr("Undo.Add").arg(QString::fromStdString(newName)), undo, redo,
-			  std::string(obs_source_get_uuid(createdSource)), std::string(obs_data_get_json(wrapper)));
+			  std::string(obs_source_get_uuid(createdSource)),
+			  SourceCreateRedoData(createdSource, item, visible));
 
 	main->CreatePropertiesWindow(createdSource);
 

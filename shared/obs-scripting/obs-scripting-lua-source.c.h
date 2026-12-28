@@ -73,10 +73,37 @@ static inline void get_callback_from_table_(lua_State *script, int idx, const ch
 #define get_callback_from_table(script, idx, name, p_reg_idx) \
 	get_callback_from_table_(script, idx, name, p_reg_idx, __FUNCTION__)
 
+/* Resolve a SWIG type descriptor, caching the result per interpreter (#7458).
+ * The caller holds the interpreter mutex (lock_script/lock_callback) and
+ * current_lua_script is thread-local, so the cache needs no extra lock. When no
+ * script is current or it belongs to a different interpreter, fall back to an
+ * uncached query so correctness never depends on the cache. */
+static swig_type_info *ls_query_type(lua_State *script, const char *type)
+{
+	struct obs_lua_script *cache = current_lua_script;
+
+	if (cache != NULL && cache->script == script) {
+		for (size_t i = 0; i < cache->swig_cache_num; i++) {
+			if (strcmp(cache->swig_cache[i].type, type) == 0)
+				return cache->swig_cache[i].info;
+		}
+	}
+
+	swig_type_info *info = SWIG_TypeQuery(script, type);
+
+	if (info != NULL && cache != NULL && cache->script == script && cache->swig_cache_num < SWIG_TYPE_CACHE_SIZE) {
+		cache->swig_cache[cache->swig_cache_num].type = type;
+		cache->swig_cache[cache->swig_cache_num].info = info;
+		cache->swig_cache_num++;
+	}
+
+	return info;
+}
+
 bool ls_get_libobs_obj_(lua_State *script, const char *type, int lua_idx, void *libobs_out, const char *id,
 			const char *func, int line)
 {
-	swig_type_info *info = SWIG_TypeQuery(script, type);
+	swig_type_info *info = ls_query_type(script, type);
 	if (info == NULL) {
 		warn("%s:%d: SWIG could not find type: %s%s%s", func, line, id ? id : "", id ? "::" : "", type);
 		return false;
@@ -99,7 +126,7 @@ bool ls_get_libobs_obj_(lua_State *script, const char *type, int lua_idx, void *
 bool ls_push_libobs_obj_(lua_State *script, const char *type, void *libobs_in, bool ownership, const char *id,
 			 const char *func, int line)
 {
-	swig_type_info *info = SWIG_TypeQuery(script, type);
+	swig_type_info *info = ls_query_type(script, type);
 	if (info == NULL) {
 		warn("%s:%d: SWIG could not find type: %s%s%s", func, line, id ? id : "", id ? "::" : "", type);
 		return false;
@@ -115,6 +142,27 @@ bool ls_push_libobs_obj_(lua_State *script, const char *type, void *libobs_in, b
 /* ========================================================================= */
 
 struct obs_lua_data;
+
+/* #7458: bit positions of the obs_lua_source func_* refs, in struct order.
+ * defined_funcs_mask mirrors which callbacks a script defined so the hot
+ * video/graphics entry points can skip definition_mutex without locking. */
+enum lua_source_func_bit {
+	lua_func_bit_create = 0,
+	lua_func_bit_destroy = 1,
+	lua_func_bit_get_width = 2,
+	lua_func_bit_get_height = 3,
+	lua_func_bit_get_defaults = 4,
+	lua_func_bit_get_properties = 5,
+	lua_func_bit_update = 6,
+	lua_func_bit_activate = 7,
+	lua_func_bit_deactivate = 8,
+	lua_func_bit_show = 9,
+	lua_func_bit_hide = 10,
+	lua_func_bit_video_tick = 11,
+	lua_func_bit_video_render = 12,
+	lua_func_bit_save = 13,
+	lua_func_bit_load = 14,
+};
 
 struct obs_lua_source {
 	struct obs_lua_script *data;
@@ -138,6 +186,11 @@ struct obs_lua_source {
 	int func_save;
 	int func_load;
 
+	/* #7458: lock-free mirror of which func_* refs are defined. Updated under
+	 * definition_mutex on register/reload/unload; read lock-free at the entry
+	 * of video_tick/video_render/get_width/get_height. */
+	volatile long defined_funcs_mask;
+
 	pthread_mutex_t definition_mutex;
 	struct obs_scripting_source_registration registration;
 	struct obs_lua_data *first_source;
@@ -145,6 +198,44 @@ struct obs_lua_source {
 	struct obs_lua_source *next;
 	struct obs_lua_source **p_prev_next;
 };
+
+static long lua_source_defined_funcs_mask(const struct obs_lua_source *ls)
+{
+	long mask = 0;
+
+	if (ls->func_create != LUA_REFNIL)
+		mask |= 1L << lua_func_bit_create;
+	if (ls->func_destroy != LUA_REFNIL)
+		mask |= 1L << lua_func_bit_destroy;
+	if (ls->func_get_width != LUA_REFNIL)
+		mask |= 1L << lua_func_bit_get_width;
+	if (ls->func_get_height != LUA_REFNIL)
+		mask |= 1L << lua_func_bit_get_height;
+	if (ls->func_get_defaults != LUA_REFNIL)
+		mask |= 1L << lua_func_bit_get_defaults;
+	if (ls->func_get_properties != LUA_REFNIL)
+		mask |= 1L << lua_func_bit_get_properties;
+	if (ls->func_update != LUA_REFNIL)
+		mask |= 1L << lua_func_bit_update;
+	if (ls->func_activate != LUA_REFNIL)
+		mask |= 1L << lua_func_bit_activate;
+	if (ls->func_deactivate != LUA_REFNIL)
+		mask |= 1L << lua_func_bit_deactivate;
+	if (ls->func_show != LUA_REFNIL)
+		mask |= 1L << lua_func_bit_show;
+	if (ls->func_hide != LUA_REFNIL)
+		mask |= 1L << lua_func_bit_hide;
+	if (ls->func_video_tick != LUA_REFNIL)
+		mask |= 1L << lua_func_bit_video_tick;
+	if (ls->func_video_render != LUA_REFNIL)
+		mask |= 1L << lua_func_bit_video_render;
+	if (ls->func_save != LUA_REFNIL)
+		mask |= 1L << lua_func_bit_save;
+	if (ls->func_load != LUA_REFNIL)
+		mask |= 1L << lua_func_bit_load;
+
+	return mask;
+}
 
 extern pthread_mutex_t lua_source_def_mutex;
 struct obs_lua_source *first_source_def = NULL;
@@ -299,6 +390,14 @@ static uint32_t obs_lua_source_get_width(void *data)
 	struct obs_lua_source *ls = ld->ls;
 	uint32_t width = 0;
 
+	/* #7458: a script that never defined get_width skips the lock entirely.
+	 * Return the local zero, matching the old uncontended missing-function
+	 * path: instances keep dimensions from an earlier definition across a
+	 * reload (undef_source_type retains them), so the cached value is not
+	 * equivalent here. */
+	if (!(os_atomic_load_long(&ls->defined_funcs_mask) & (1L << lua_func_bit_get_width)))
+		return 0;
+
 	if (!lock_in_graphics(&ls->definition_mutex))
 		return ld->width;
 	if (!ls->script)
@@ -331,6 +430,14 @@ static uint32_t obs_lua_source_get_height(void *data)
 	struct obs_lua_data *ld = data;
 	struct obs_lua_source *ls = ld->ls;
 	uint32_t height = 0;
+
+	/* #7458: a script that never defined get_height skips the lock entirely.
+	 * Return the local zero, matching the old uncontended missing-function
+	 * path: instances keep dimensions from an earlier definition across a
+	 * reload (undef_source_type retains them), so the cached value is not
+	 * equivalent here. */
+	if (!(os_atomic_load_long(&ls->defined_funcs_mask) & (1L << lua_func_bit_get_height)))
+		return 0;
 
 	if (!lock_in_graphics(&ls->definition_mutex))
 		return ld->height;
@@ -453,6 +560,10 @@ static void obs_lua_source_video_tick(void *data, float seconds)
 	struct obs_lua_data *ld = data;
 	struct obs_lua_source *ls = ld->ls;
 
+	/* #7458: a script that never defined video_tick skips the lock entirely. */
+	if (!(os_atomic_load_long(&ls->defined_funcs_mask) & (1L << lua_func_bit_video_tick)))
+		return;
+
 	pthread_mutex_lock(&ls->definition_mutex);
 	if (!ls->script)
 		goto fail;
@@ -475,6 +586,10 @@ static void obs_lua_source_video_render(void *data, gs_effect_t *effect)
 {
 	struct obs_lua_data *ld = data;
 	struct obs_lua_source *ls = ld->ls;
+
+	/* #7458: a script that never defined video_render skips the lock entirely. */
+	if (!(os_atomic_load_long(&ls->defined_funcs_mask) & (1L << lua_func_bit_video_render)))
+		return;
 
 	if (!lock_in_graphics(&ls->definition_mutex))
 		return;
@@ -563,6 +678,10 @@ static void source_type_unload(struct obs_lua_source *ls)
 	unref(ls->func_save);
 	unref(ls->func_load);
 #undef unref
+
+	/* #7458: every callback is now undefined; clear the lock-free mask so the
+	 * hot entry points skip their locks (called under definition_mutex). */
+	os_atomic_store_long(&ls->defined_funcs_mask, 0);
 }
 
 static void obs_lua_source_free_type_data(void *type_data)
@@ -680,6 +799,10 @@ static int obs_lua_register_source(lua_State *script)
 #undef get_callback
 
 	get_callback_from_table(script, -1, "get_defaults", &v->func_get_defaults);
+
+	/* #7458: publish the presence mask under definition_mutex (held for the
+	 * redefinition path; the new path is still stack-local here). */
+	os_atomic_store_long(&v->defined_funcs_mask, lua_source_defined_funcs_mask(v));
 
 	if (!existing) {
 		new_def.data = current_lua_script;

@@ -53,3 +53,21 @@ target_compile_options(
   libdshowcapture
   INTERFACE /wd4005 /wd4018 $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/wd4244;/wd4456;/wd4458>
 )
+
+# The library is an INTERFACE target, so each consumer compiles these sources
+# with its own flags. Relax clang-cl for the vendored files only: source
+# properties belong to a directory, so a consumer calls this from its own
+# CMakeLists.txt (#7840).
+function(libdshowcapture_relax_clang_warnings)
+  get_target_property(_sources libdshowcapture INTERFACE_SOURCES)
+  list(FILTER _sources INCLUDE REGEX "\\.cpp$")
+  set_property(
+    SOURCE ${_sources}
+    APPEND
+    PROPERTY
+      COMPILE_OPTIONS
+        "$<$<CXX_COMPILER_ID:Clang>:-Wno-cast-function-type-mismatch;-Wno-inconsistent-missing-override>"
+        "$<$<CXX_COMPILER_ID:Clang>:-Wno-int-to-pointer-cast;-Wno-newline-eof;-Wno-reorder-ctor>"
+        "$<$<CXX_COMPILER_ID:Clang>:-Wno-unqualified-std-cast-call;-Wno-unused-local-typedef>"
+  )
+endfunction()

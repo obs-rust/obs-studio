@@ -48,6 +48,8 @@ mod platform_windows_parity;
 mod portal_inhibit;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod portal_inhibit_parity;
+#[cfg(all(feature = "gio", any(target_os = "linux", target_os = "freebsd")))]
+mod portal_inhibit_silent;
 mod scratch_cleanup;
 mod sleep_duration;
 mod window_helpers;

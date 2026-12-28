@@ -246,8 +246,10 @@ Keep the original C file while reference testing and temporary rollback need it.
 After one stable hybrid release, a separate PR may retire the
 C fallback for a unit only when the supported C rollback build remains linkable
 through another implementation or the C rollback option itself is retired. That PR
-must show the unchanged C tests, public symbol/layout checks, and Tier 3
-parity on the supported configurations. Move the original C source to
+must show the remaining C tests, public symbol/layout checks, and Tier 3
+parity on the supported configurations. C tests of private code retire under
+[the testing policy](testing-policy.md#retiring-c-tests-of-private-code).
+Move the original C source to
 `rust/obs-c-oracle/legacy/` in the same PR, update the oracle wrapper to use
 it, and keep differential tests running. Preserve the file's upstream
 copyright and license notices. Removing a production C file must not silently

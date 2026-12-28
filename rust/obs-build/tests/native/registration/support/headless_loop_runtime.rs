@@ -28,19 +28,7 @@ fn assert_cases(output: &std::process::Output, name: &str) {
             && line.to_ascii_lowercase().contains("skipped")),
         "{text}"
     );
-    let count = match name {
-        "test_python_stdio" | "test_pipewire_connect_start" | "test_pipewire_teardown_wait" => 2,
-        "test_pipewire_frame_pacing" => 7,
-        "test_xshm_capture_pipeline" => 3,
-        "test_mac_vmic_shm" => 4,
-        _ => panic!("unknown fixture"),
-    };
-    assert_eq!(
-        text.matches(&format!("[  PASSED  ] {count} test(s)."))
-            .count(),
-        1,
-        "{text}"
-    );
+    crate::native_build::replay_output::assert_all_passed(name, &text);
     eprintln!("{name}: {text}");
 }
 #[test]
@@ -88,6 +76,7 @@ fn canonical_headless_loop_run_unchanged() {
             Dependency::package(&build.target, package).unwrap(),
         );
     }
+    interfaces.extend([crate::native_build::pipewire_helpers(&build, &root)]);
     let glad = SharedLibrary {
         name: "native-headless-glad".into(),
         sources: vec![root.join("deps/glad/src/glad.c")],
@@ -152,6 +141,7 @@ list(APPEND CMAKE_MODULE_PATH "${{ECM_FIND_MODULE_DIR}}")
 add_library(native-glad STATIC "{source}/deps/glad/src/glad.c")
 target_include_directories(native-glad PUBLIC "{source}/deps/glad/include")
 add_library(OBS::glad ALIAS native-glad)
+include("{source}/rust/obs-build/tests/native/pipewire-helpers.cmake")
 if(WITH_OWNERS)
  add_library(OBS::pipewire INTERFACE IMPORTED)
  add_library(linux-capture INTERFACE IMPORTED)

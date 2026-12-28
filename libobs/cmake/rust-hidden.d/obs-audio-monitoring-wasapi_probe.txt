@@ -1,5 +1,5 @@
 # audio-monitoring/win32/wasapi-output-probe.c.h (#6800, unit B): the
-# IAudioClient3 low-latency probe is the safe core in
+# initialisation of the WASAPI monitor's stream is the safe core in
 # rust/obs-audio-monitoring/src/wasapi_probe.rs, reached through
 # src/ffi/wasapi_probe.rs. wasapi_monitor_initialize_stream() is declared in
 # wasapi-output-adapter.h without EXPORT and calls the Rust entry inside

@@ -1,38 +1,47 @@
-//! The source layout stays behind the address adapters of
-//! `obs-source-audio-buffer-getters-fields.c.h`; the shim takes and releases
-//! the source's `audio_buf_mutex` itself around the `audio_ts` read, as the
-//! push queries take `audio_mutex`.
+//! `audio_ts` is read through the owner of the input buffers
+//! (`obs_core::ffi::source_audio_buffers`, #7708), under `audio_buf_mutex`. The
+//! output buffers' address comes from
+//! `obs-source-audio-buffers-fields.c.h`.
 use crate::audio_buffer_getters::{
     MAX_AUDIO_CHANNELS, MAX_AUDIO_MIXES, Mix, OutputBuffers, Timestamp, mix, timestamp,
 };
 use core::ffi::{CStr, c_char, c_int, c_void};
+use core::ptr::NonNull;
+use obs_core::ffi::source_audio_buffers::AudioBuffers;
 
 unsafe extern "C" {
-    fn obs_source_audio_buf_mutex_field(source: *const c_void) -> *mut c_void;
-    fn obs_source_audio_ts_field(source: *const c_void) -> *const u64;
     fn obs_source_audio_output_buf_field(source: *const c_void) -> *const *mut f32;
-    fn pthread_mutex_lock(mutex: *mut c_void) -> c_int;
-    fn pthread_mutex_unlock(mutex: *mut c_void) -> c_int;
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
-/// Constructed only for a live, non-NULL source.
-struct BorrowedSource(*const c_void);
+/// Constructed only for a live source.
+struct BorrowedSource {
+    source: NonNull<c_void>,
+    /// The input buffers, between the core's `lock` and `unlock`.
+    buffers: Option<AudioBuffers>,
+}
+
+impl BorrowedSource {
+    /// `None` for NULL.
+    fn new(source: *const c_void) -> Option<Self> {
+        NonNull::new(source.cast_mut()).map(|source| Self {
+            source,
+            buffers: None,
+        })
+    }
+}
 
 impl Timestamp for BorrowedSource {
     fn lock(&mut self) {
-        // SAFETY: a live source's initialized audio_buf_mutex; the adapter
-        // casts away const exactly as the original C did.
-        unsafe { pthread_mutex_lock(obs_source_audio_buf_mutex_field(self.0)) };
+        // SAFETY: a live source for the whole call, and the core locks once.
+        self.buffers = Some(unsafe { AudioBuffers::lock(self.source) });
     }
     fn audio_ts(&self) -> u64 {
-        // SAFETY: the core reads only while holding the live source's
-        // audio_buf_mutex, which every writer of audio_ts holds.
-        unsafe { obs_source_audio_ts_field(self.0).read() }
+        // the core reads between `lock` and `unlock`
+        self.buffers.as_ref().map_or(0, AudioBuffers::audio_ts)
     }
     fn unlock(&mut self) {
-        // SAFETY: the core releases the mutex it just took on this thread.
-        unsafe { pthread_mutex_unlock(obs_source_audio_buf_mutex_field(self.0)) };
+        self.buffers = None;
     }
 }
 
@@ -44,7 +53,7 @@ impl OutputBuffers for BorrowedSource {
         // source, a contiguous float *[MAX_AUDIO_MIXES][MAX_AUDIO_CHANNELS];
         // the core asks only for slots inside it. Only the pointer is read.
         unsafe {
-            obs_source_audio_output_buf_field(self.0)
+            obs_source_audio_output_buf_field(self.source.as_ptr())
                 .add(mix * MAX_AUDIO_CHANNELS + channel)
                 .read()
         }
@@ -69,7 +78,7 @@ fn null_log(function: &'static CStr, parameter: &'static CStr) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_source_get_audio_timestamp(source: *const c_void) -> u64 {
     // No adapter runs until NULL has been rejected.
-    let mut source = (!source.is_null()).then_some(BorrowedSource(source));
+    let mut source = BorrowedSource::new(source);
     timestamp(source.as_mut(), null_log)
 }
 
@@ -80,7 +89,7 @@ pub unsafe extern "C" fn obs_source_get_audio_timestamp(source: *const c_void) -
 /// [MAX_AUDIO_CHANNELS]` in layout.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_source_get_audio_mix(source: *const c_void, audio: *mut c_void) {
-    let source = (!source.is_null()).then_some(BorrowedSource(source));
+    let source = BorrowedSource::new(source);
     // SAFETY: the caller's audio mix, NULL or writable; it is formed into a
     // reference only after the NULL check, and nothing else borrows it.
     let audio = unsafe { audio.cast::<Mix<*mut f32>>().as_mut() };

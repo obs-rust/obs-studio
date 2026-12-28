@@ -16,8 +16,9 @@ Lanes:
   lint         clang-format 22.1.3 and gersemi 0.25.0 over the C/C++ and
                CMake trees, plus rustfmt,
                clippy -D warnings and the repo Dylints (dylints/*). Formatters are pinned through uvx, so no
-               brew/zsh install is needed. Also ci/platform_ifdef_ratchet.py (#847)
-               and ci/perf_guard_lint.py (#1303), and the C++ lint report
+               brew/zsh install is needed. Also ci/platform_ifdef_ratchet.py (#847),
+               ci/live_c_ratchet.py (#7684), ci/retired_c_tests.py (#7813) and
+               ci/perf_guard_lint.py (#1303), and the C++ lint report
                ci/cpp_lint.py with OBS_CPP_LINT_BUILD (#5453, report only). Plus one clippy per Cargo
                feature set in FEATURE_SETS (#2056), and a check that every
                workspace feature is built on and off by some clippy run.
@@ -206,8 +207,19 @@ def soldr_cargo(args: list[str], extra_env: dict[str, str] | None = None) -> Non
     run(["soldr", "cargo", *args], env=soldr_env(extra_env))
 
 
+CGROUP_CPU_MAX = Path("/sys/fs/cgroup/cpu.max")
 LINUX_THP_MIN_RAM_BYTES = 32 * 1024 ** 3
 LINUX_THP_MALLOC_CONF = "thp:always,metadata_thp:always"
+
+
+def cpu_limit() -> int:
+    """CPUs this process may use: its affinity, lowered by a container's cgroup quota."""
+    usable = getattr(os, "process_cpu_count", os.cpu_count)() or 1
+    try:
+        quota, period = CGROUP_CPU_MAX.read_text(encoding="utf-8").split()
+        return min(usable, max(1, int(quota) // int(period)))
+    except (OSError, ValueError, ZeroDivisionError):
+        return usable  # no cgroup v2, or "max"
 
 
 def linux_memory_limit_bytes() -> int:
@@ -519,6 +531,16 @@ def platform_ifdef_ratchet() -> None:
     run([sys.executable, "ci/platform_ifdef_ratchet.py"])
 
 
+def live_c_ratchet() -> None:
+    """The C hybrid libobs compiles only goes down (#7684); see ci/live_c_ratchet.py."""
+    run([sys.executable, "ci/live_c_ratchet.py"])
+
+
+def retired_c_tests() -> None:
+    """No cmocka case disappears without a ledger row (#7813); see ci/retired_c_tests.py."""
+    run([sys.executable, "ci/retired_c_tests.py"])
+
+
 def perf_guard_lint() -> None:
     """Measured perf fixes keep their code shapes (#1303); see ci/perf-guards.toml."""
     run([sys.executable, "ci/perf_guard_lint.py"])
@@ -743,6 +765,8 @@ FEATURE_SETS: tuple[tuple[str, ...], ...] = (
     # The tsan pass's annotations (#3507). It calls libtsan, so a clippy run
     # builds it and only sanitize.py links it.
     ("-p", "libobs-rust", "--features", "tsan"),
+    # The same for the obs-ffmpeg-mux helper's staticlib (#7693).
+    ("-p", "obs-mux-helper-plugin", "--features", "tsan"),
 )
 FEATURE_TEST_SETS: tuple[tuple[str, ...], ...] = (
     ("-p", "obs-util"),
@@ -951,6 +975,8 @@ def lane_lint(fix: bool, *, self_tests: bool = True, clippy: bool = True) -> Non
     check_test_binary_inventory()
     check_feature_sets()
     platform_ifdef_ratchet()
+    live_c_ratchet()
+    retired_c_tests()
     perf_guard_lint()
     knowledge_lint(fix)
     cpp_lint()
@@ -1024,9 +1050,24 @@ def lane_client_test(fix: bool) -> None:
 
 def target_std_installed(target: str) -> bool:
     """Whether the toolchain has `target`'s core library on disk."""
-    sysroot = subprocess.run(
-        ["soldr", "rustc", "--print", "sysroot"], cwd=ROOT, capture_output=True, text=True, check=True
-    ).stdout.strip()
+    # In CI this query took up to 876 s with nothing in the log (#7823,
+    # forge-ci/soldr#5256). Show its messages, soldr's own phase times and
+    # samples while it runs. A file instead of a pipe: a background process
+    # that inherited a pipe would keep it open after soldr has exited.
+    command = ["soldr", "rustc", "--print", "sysroot"]
+    print("+ " + " ".join(command), flush=True)
+    started = time.monotonic()
+    done, sampler = sample_while(lambda text: print(text, end="", flush=True))
+    try:
+        with tempfile.TemporaryFile("w+") as output:
+            subprocess.run(command, cwd=ROOT, env={**os.environ, "SOLDR_PROFILE_STARTUP": "1"}, stdout=output, check=True)
+            output.seek(0)
+            sysroot = output.read().strip()
+    finally:
+        done.set()
+        if sampler is not None:
+            sampler.join()
+        print(f"{' '.join(command)}: {time.monotonic() - started:.2f} s", flush=True)
     return any((Path(sysroot) / "lib" / "rustlib" / target / "lib").glob("libcore-*.rlib"))
 
 
@@ -1173,9 +1214,9 @@ def windows_gnu_no_run(packages: list[str]) -> None:
 def test_diff(base: str) -> None:
     """Unit tests for the crates a PR touches (ci/rust_scope.py), the fast
     gate's PR-path test step (#992). The full lane runs on master."""
-    from rust_scope import affected, touches_gnu_oracle
+    from rust_scope import affected, changed_files, touches_gnu_oracle
 
-    files = subprocess.run(["git", "diff", "--name-only", base, "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.split()
+    files = changed_files(base)
     meta = cargo_metadata()
     crates = {
         p["name"]: (str(Path(p["manifest_path"]).parent.relative_to(ROOT)), {d["name"] for d in p["dependencies"]})

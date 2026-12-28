@@ -576,7 +576,10 @@ void gs_shader_set_vec4(gs_sparam_t *param, const struct vec4 *val)
 
 void gs_shader_set_texture(gs_sparam_t *param, gs_texture_t *val)
 {
-	shader_setval_inline(param, &val, sizeof(gs_texture_t *));
+	/* The value that UpdateTextureParam() reads (#8023) */
+	struct gs_shader_texture shader_tex = {};
+	shader_tex.tex = val;
+	shader_setval_inline(param, &shader_tex, sizeof(shader_tex));
 }
 
 void gs_shader_set_val(gs_sparam_t *param, const void *val, size_t size)

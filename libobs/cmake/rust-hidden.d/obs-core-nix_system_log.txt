@@ -1,0 +1,3 @@
+# obs-nix-system-log.c: the startup log's system information, called by
+# obs.c and declared there without EXPORT.
+log_system_info

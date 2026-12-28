@@ -64,18 +64,8 @@ static int matches(int fd)
 #define fault_fclose fclose
 #endif
 
-int fault_close(int fd)
+static int close_with(int (*real_close)(int), int fd)
 {
-#ifdef __APPLE__
-	/* dyld leaves calls from the interposing image bound to the original. */
-	static int (*real_close)(int) = close;
-#else
-	static int (*real_close)(int);
-	if (!real_close)
-		real_close = (int (*)(int))dlsym(RTLD_NEXT, "close");
-	if (!real_close)
-		abort();
-#endif
 	int inject = !inside_fclose && matches(fd);
 	if (!inside_fclose && (inject || fd == reused_fd))
 		++close_attempts;
@@ -88,6 +78,31 @@ int fault_close(int fd)
 	}
 	return ret;
 }
+
+int fault_close(int fd)
+{
+#ifdef __APPLE__
+	/* dyld leaves calls from the interposing image bound to the original. */
+	static int (*real_close)(int) = close;
+#else
+	static int (*real_close)(int);
+	if (!real_close)
+		real_close = (int (*)(int))dlsym(RTLD_NEXT, "close");
+	if (!real_close)
+		abort();
+#endif
+	return close_with(real_close, fd);
+}
+
+#if defined(__APPLE__) && defined(__x86_64__)
+/* The close() of Rust's libc crate on x86_64 macOS (#7643). */
+extern int close_nocancel(int fd) __asm__("_close$NOCANCEL");
+
+static int fault_close_nocancel(int fd)
+{
+	return close_with(close_nocancel, fd);
+}
+#endif
 
 int fault_fclose(FILE *f)
 {
@@ -122,5 +137,8 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
 	const void *replacement;
 	const void *original;
 } interposers[] = {{(const void *)fault_close, (const void *)close},
+#ifdef __x86_64__
+		   {(const void *)fault_close_nocancel, (const void *)close_nocancel},
+#endif
 		   {(const void *)fault_fclose, (const void *)fclose}};
 #endif

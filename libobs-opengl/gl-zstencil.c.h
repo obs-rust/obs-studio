@@ -76,6 +76,14 @@ gs_zstencil_t *device_zstencil_create(gs_device_t *device, uint32_t width, uint3
 void gs_zstencil_destroy(gs_zstencil_t *zs)
 {
 	if (zs) {
+		/* GL takes a deleted buffer off the bound framebuffer, which
+		 * then has none (#8040). */
+		gs_device_t *device = zs->device;
+		if (device && device->cur_zstencil_buffer == zs)
+			device->cur_zstencil_buffer = NULL;
+		if (device && device->cur_fbo && device->cur_fbo->cur_zstencil_buffer == zs)
+			device->cur_fbo->cur_zstencil_buffer = NULL;
+
 		if (zs->buffer) {
 			glDeleteRenderbuffers(1, &zs->buffer);
 			gl_success("glDeleteRenderbuffers");

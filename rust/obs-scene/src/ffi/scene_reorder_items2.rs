@@ -6,6 +6,7 @@
 //! active-child moves, the group resize and the signal in C. The order array
 //! is `struct obs_sceneitem_order_info` of `obs.h`, read as [`OrderInfo`];
 //! no private layout is mirrored.
+use super::item_link::store_parent;
 use crate::ffi::scene_item_order::{
     OBS_SCENE_ITEM_ORDER_APPLY, OrderInfo, obs_scene_item_order_in_group_run,
 };
@@ -37,7 +38,6 @@ unsafe extern "C" {
     fn obs_scene_reorder_items2_scene_is_group(scene: *mut c_void) -> bool;
     fn obs_scene_reorder_items2_set_prev(item: *mut c_void, prev: *mut c_void);
     fn obs_scene_reorder_items2_set_next(item: *mut c_void, next: *mut c_void);
-    fn obs_scene_reorder_items2_set_parent(item: *mut c_void, scene: *mut c_void);
     fn obs_scene_reorder_items2_move_active_child(
         from: *mut c_void,
         to: *mut c_void,
@@ -207,8 +207,10 @@ impl Reorder for Live {
     }
 
     fn set_parent(&self, item: Item, scene: Scene) {
-        // SAFETY: see the impl; the scenes are locked.
-        unsafe { obs_scene_reorder_items2_set_parent(item.0, scene.0) }
+        if let Some(item) = core::ptr::NonNull::new(item.0) {
+            // SAFETY: see the impl; both scenes are locked.
+            unsafe { store_parent(item, scene.0) }
+        }
     }
 
     fn move_active_child(&self, from: Option<Scene>, to: Scene, item: Item) {

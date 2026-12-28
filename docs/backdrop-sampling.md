@@ -71,7 +71,8 @@ item transitions, other blend modes and HDR fall back to the foreground.
 An ordinary filter attached to a source does not receive this callback.
 Filters on the foreground do not process the backdrop effect.
 
-A requesting placement costs one full-size GPU pass. Scratch storage is
+A requesting placement costs one copy of the canvas texture, with no
+shader pass or render target switch. Scratch storage is
 allocated lazily and reused across placements until the video mix is freed.
 Disable requests while the effect is inactive. Ordinary inputs request no
 copies or additional render passes.

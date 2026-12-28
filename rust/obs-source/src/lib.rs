@@ -7,9 +7,9 @@
 //! steps stay in a C fields adapter, the walk in
 //! `obs_source_enum_active_tree()`);
 //! `libobs/obs-source-async-cache.c.h`, the hidden `cache_video()` and
-//! `free_async_cache()` with `clean_cache()` (the fields, `async_mutex`, the
-//! cache array, the queue, the frames' refs and the frame calls stay in a C
-//! fields adapter);
+//! `free_async_cache()` with `clean_cache()` (the cache, its key, the
+//! queue, `async_mutex` and the frames' refs belong to
+//! `ffi::async_frames`, #7690);
 //! `libobs/obs-source-async-decoupled.c.h`, the async decoupled setter
 //! `obs_source_set_async_decoupled()` (generic over the source; its C shim
 //! is in `obs-source-seam`);
@@ -32,8 +32,9 @@
 //! fields adapter);
 //! `libobs/obs-source-async-tick.c.h`, the hidden
 //! `async_tick()` with `filter_frame()` and `get_closest_frame()` (the
-//! fields, `async_mutex`, the queue, the frames' refs and the calls stay in
-//! a C fields adapter); `libobs/obs-source-async-update.c.h`, the hidden
+//! slots, the queue and `async_mutex` belong to `ffi::async_frames`, #7690;
+//! the other fields and the calls stay in a C fields adapter);
+//! `libobs/obs-source-async-update.c.h`, the hidden
 //! `obs_source_update_async_video()` with `check_to_swap_bgrx_bgra()` and
 //! `recreate_async_texture()` (the fields, `audio_buf_mutex`, the first
 //! texture, the frame and the calls stay in a C fields adapter);
@@ -190,8 +191,8 @@
 //! signal handler stay C);
 //! `libobs/obs-source-refs.c.h`, the strong-reference entries
 //! `obs_source_addref()`, `obs_source_release()`, `obs_source_get_ref()` and
-//! `obs_weak_source_get_source()` (the control, the core check and the
-//! destroy stay in a C fields adapter);
+//! `obs_weak_source_get_source()` (thin exports over
+//! [`obs_core::control_block`]);
 //! `libobs/obs-source-remove.c.h`, `obs_source_remove()` (the removed
 //! flag, reference, signals, canvas removal and release stay in a C fields
 //! adapter);
@@ -420,7 +421,6 @@ pub mod frame_wrappers;
 pub mod get_color_space;
 pub mod get_release_frame;
 pub mod get_size;
-pub mod get_weak;
 pub mod handler_getters;
 pub mod hidden_setter;
 pub mod info_lookup;
@@ -481,7 +481,6 @@ pub mod source_owners;
 pub mod source_public_constructors;
 pub mod source_remove;
 pub mod state_getters;
-pub mod strong_refs;
 pub mod theme_icon;
 pub mod transition_access;
 pub mod transition_audio;
@@ -507,8 +506,6 @@ pub mod video_tick_callbacks;
 pub mod video_tick_entry;
 pub mod volume_apply;
 pub mod volume_mul;
-pub mod weak_predicates;
-pub mod weak_refs;
 
 mod platform;
 

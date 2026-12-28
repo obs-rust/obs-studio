@@ -3,7 +3,13 @@
 //! and the same recording stand-ins for `full_lock()`, `full_unlock()`,
 //! `obs_sceneitem_remove_internal()` and `obs_sceneitem_release()`. The call
 //! logs (each call with its argument and the scenes' lock depth, in order)
-//! are compared. No intentional differences.
+//! are compared.
+//!
+//! Intentional difference (#7738): the Rust checks the item again under the
+//! lock, and does nothing when it was removed meanwhile or is in no scene.
+//! The original removes and releases it twice. One thread cannot see it but
+//! for a parent of NULL, which the C asserts against: the race is in
+//! test/cmocka/test_scene_item_lifetimes.c.
 use core::ffi::c_void;
 use obs_scene::ffi::item_remove::obs_sceneitem_remove as export;
 

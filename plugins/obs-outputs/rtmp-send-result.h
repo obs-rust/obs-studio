@@ -76,9 +76,9 @@ static inline const char *rtmp_send_tls_error_text(int ret, char *buffer, size_t
 /* mbedtls_ssl_write() must be retried with the length of the call that
  * returned MBEDTLS_ERR_SSL_WANT_WRITE. It keeps the unflushed record in
  * out_left and, once that record is flushed, reports the *new* call's length,
- * so the caller's memmove would drop bytes the record never carried. The loop
- * recomputes its length from write_buf_len on every pass (and from
- * min(latency_packet_size, write_buf_len) in low latency mode), so the first
+ * so advancing past the record would drop bytes it never carried. The loop
+ * recomputes its length from the write ring's backlog on every pass (and from
+ * min(latency_packet_size, backlog) in low latency mode), so the first
  * length is remembered here until a send actually completes. */
 struct rtmp_send_retry {
 	size_t len; /* length of the call in flight; 0 when none */

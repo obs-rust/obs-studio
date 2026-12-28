@@ -42,6 +42,8 @@ test_canvas_public_constructors
 test_canvas_readonly_getters
 test_canvas_release
 test_canvas_remove_lifecycle
+test_canvas_remove_threads
+test_canvas_rename_threads
 test_canvas_render
 test_canvas_rules_steps
 test_canvas_save_load
@@ -195,6 +197,8 @@ test_filter_color_space
 test_filter_size_no_target
 test_float_contraction
 test_flv_mux
+test_flv_mux_bytes
+test_flv_mux_bytes_c_reference
 test_format_conversion
 test_formatted_filename
 test_frontend_api_call
@@ -312,6 +316,7 @@ test_mac_vmic_install
 test_mac_vmic_shm
 test_main_render_callbacks
 test_main_rendered_callbacks
+test_mask_filter_tick
 test_math_extra
 test_matrix3
 test_matrix4
@@ -347,7 +352,10 @@ test_module_type_rules_steps
 test_monitor_speaker_layout
 test_monitor_video_sync
 test_monitor_wasapi_steps
+test_mp4_last_packet
+test_mp4_mux_buffers
 test_mp4_mux_multichannel
+test_mp4_mux_writes
 test_mp4_split_time
 test_multitrack_encoder_override
 test_multitrack_ladder
@@ -362,6 +370,7 @@ test_nix_x11_keys_steps
 test_no_core_getters
 test_nsgif_decode
 test_nsgif_decode_rust
+test_nvenc_dts
 test_nvenc_output_delay
 test_nvenc_override
 test_object_id
@@ -381,6 +390,7 @@ test_obs_ffmpeg_net_host
 test_obs_outputs_host
 test_obs_outputs_net_if_host
 test_obs_outputs_rtmp_host
+test_obs_outputs_rtmp_write_ring
 test_obs_properties
 test_obs_properties_leaks
 test_obs_scripting_lua_host_macos
@@ -435,6 +445,7 @@ test_output_service_getter
 test_output_set_media
 test_output_size_getters
 test_output_slots_steps
+test_output_start_in_deactivate
 test_output_starting_queries
 test_output_starting_queries_rust
 test_output_start_log
@@ -474,6 +485,7 @@ test_profile_qsv
 test_profiler
 test_profile_remove
 test_profiler_io
+test_python_tick_callback_deferred_add
 test_qsv_probe
 test_quat
 test_raster_state_entrypoints
@@ -491,10 +503,14 @@ test_reset_audio2
 test_reset_source_uuids
 test_rist_open_cleanup
 test_rtmp_chunk_size
+test_rtmp_codec_bytes
+test_rtmp_codec_bytes_c_reference
 test_rtmp_dbr_user_bitrate
 test_rtmp_error
+test_rtmp_ring_audio_bitrate
 test_rtmps_cert_no_fallback
 test_rtmp_send_thread_leak
+test_rtmp_services_ingest_cache
 test_rtmps_fallback_warning
 test_rtmps_nanostream
 test_rtmps_restream
@@ -532,6 +548,7 @@ test_sceneitem_get_group
 test_scene_item_group_scene
 test_scene_item_hotkeys
 test_scene_item_id
+test_scene_item_ids_threads
 test_scene_item_info_getters
 test_scene_item_locked_setter
 test_sceneitem_matrix_getters
@@ -567,6 +584,10 @@ test_scene_transform_update_steps_rust
 test_sck_stall
 test_sck_stop_wait
 test_script_network_path
+test_scripting_idle_ticks
+test_scripting_lua_callback_mask
+test_scripting_python_tick_cleanup
+test_scripting_swig_type_cache
 test_serializer
 test_service_encoder_settings
 test_service_find
@@ -629,6 +650,7 @@ test_source_color_space_steps_rust
 test_source_configurable
 test_source_copy_filters
 test_source_create_state
+test_source_create_undo
 test_source_default_flags
 test_source_defaults
 test_source_deinterlace_getters
@@ -689,6 +711,7 @@ test_source_refs
 test_source_registration
 test_source_remove
 test_source_removed
+test_source_rename_threads
 test_source_render_route_steps
 test_source_render_route_steps_rust
 test_source_replace_missing_file
@@ -786,6 +809,7 @@ test_video_render_size
 test_video_render_size_rust
 test_video_scale_effect_pointers
 test_video_scaler_plan_steps
+test_video_shared_conversion
 test_video_stats_queries
 test_video_stats_race
 test_video_stop_requested

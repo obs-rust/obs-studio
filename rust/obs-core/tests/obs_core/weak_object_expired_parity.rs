@@ -1,6 +1,5 @@
 //! Exact original-C parity over native-long counters; no input exclusions.
 use core::ffi::{c_long, c_void};
-use core::mem::{align_of, size_of};
 use obs_core::ffi::weak_object_expired::obs_weak_object_expired as query;
 use proptest::prelude::*;
 
@@ -12,8 +11,6 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn oracle_weak_object_expired_unchanged(handle: *const c_void) -> bool;
     fn oracle_weak_object_expired_free(handle: *mut c_void);
-    fn oracle_weak_object_expired_address(handle: *const c_void) -> bool;
-    fn oracle_weak_object_expired_layout(layout: *mut usize);
     fn oracle_weak_object_expired_store(handle: *mut c_void, owners: c_long);
     fn oracle_obs_weak_object_expired(weak: *mut c_void) -> bool;
 }
@@ -26,33 +23,12 @@ impl Drop for Fixture {
     }
 }
 
-#[test]
-fn native_long_layout() {
-    let mut layout = [0; 2];
-    // SAFETY: oracle writes exactly two scalar layout values.
-    unsafe { oracle_weak_object_expired_layout(layout.as_mut_ptr()) };
-    assert_eq!(layout, [size_of::<c_long>(), align_of::<c_long>()]);
-    if size_of::<c_long>() == 8 {
-        assert_eq!(
-            align_of::<c_long>(),
-            align_of::<core::sync::atomic::AtomicI64>()
-        );
-    } else {
-        assert_eq!(size_of::<c_long>(), 4);
-        assert_eq!(
-            align_of::<c_long>(),
-            align_of::<core::sync::atomic::AtomicI32>()
-        );
-    }
-}
-
 fn check(owners: c_long, weak_refs: c_long, stored: bool, null: bool) {
     // SAFETY: oracle initializes the real C layout with arbitrary native-long counts.
     let fixture = Fixture(unsafe { oracle_weak_object_expired_new(owners, weak_refs, stored) });
     assert!(!fixture.0.is_null());
     // SAFETY: fixture stays live; only the public queries receive NULL.
     unsafe {
-        assert!(oracle_weak_object_expired_address(fixture.0));
         let weak = if null {
             core::ptr::null_mut()
         } else {

@@ -109,24 +109,71 @@ impl Model {
     }
 }
 
+/// `async_mutex`, held. The guard of a lock unlocks it when it is dropped;
+/// the one of a test that starts inside the mutex does not.
+struct Locked<'a> {
+    model: &'a Model,
+    unlock: bool,
+}
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        if self.unlock && !std::thread::panicking() {
+            self.model.unlock();
+        }
+    }
+}
+
+impl Model {
+    fn unlock(&self) {
+        assert!(self.async_locked());
+        self.0.borrow_mut().async_locked = false;
+        self.push(Event::UnlockAsync);
+    }
+    /// Inside the mutex, for a step that runs there.
+    #[allow(dead_code, reason = "not every model starts inside the mutex")]
+    fn held(&self) -> Locked<'_> {
+        Locked {
+            model: self,
+            unlock: false,
+        }
+    }
+}
+
+/// `audio_buf_mutex`, held.
+struct AudioLocked<'a>(&'a Model);
+
+impl Drop for AudioLocked<'_> {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert!(self.0.audio_locked());
+            self.0.0.borrow_mut().audio_buf_locked = false;
+            self.0.push(Event::UnlockAudioBuf);
+        }
+    }
+}
+
 impl Host for Model {
     type Source = ();
     type Frame = u64;
     type Cached = u32;
+    type Guard<'a> = Locked<'a>;
+    type Buffers<'a> = AudioLocked<'a>;
     fn null_source(&self, func: &'static CStr) {
         assert!(self.settled());
         self.push(Event::NullSource(func));
     }
-    fn lock_audio_buf(&self, (): ()) {
+    fn lock_audio_buf(&self, (): ()) -> AudioLocked<'_> {
         assert!(self.settled(), "audio_buf_mutex is taken alone (#3747)");
         self.0.borrow_mut().audio_buf_locked = true;
         self.push(Event::LockAudioBuf);
+        AudioLocked(self)
     }
     fn frame_timestamp(&self, frame: u64) -> u64 {
         self.push(Event::FrameTimestamp);
         frame
     }
-    fn set_last_output_frame_ts(&self, (): (), timestamp: u64) {
+    fn set_last_output_frame_ts(&self, _: &AudioLocked<'_>, timestamp: u64) {
         assert!(
             self.audio_locked(),
             "last_output_frame_ts under audio_buf_mutex"
@@ -135,15 +182,14 @@ impl Host for Model {
         self.0.borrow_mut().last_output_frame_ts = timestamp;
         self.push(Event::SetLastOutputFrameTs(timestamp));
     }
-    fn unlock_audio_buf(&self, (): ()) {
-        assert!(self.audio_locked());
-        self.0.borrow_mut().audio_buf_locked = false;
-        self.push(Event::UnlockAudioBuf);
-    }
-    fn lock_async(&self, (): ()) {
+    fn lock_async(&self, (): ()) -> Locked<'_> {
         assert!(self.settled());
         self.0.borrow_mut().async_locked = true;
         self.push(Event::LockAsync);
+        Locked {
+            model: self,
+            unlock: true,
+        }
     }
     fn set_async_active(&self, (): (), active: bool) {
         self.async_step();
@@ -166,11 +212,6 @@ impl Host for Model {
         s.cache.clear();
         s.queue.clear();
         s.events.push(Event::FreeAsyncCache);
-    }
-    fn unlock_async(&self, (): ()) {
-        assert!(self.async_locked());
-        self.0.borrow_mut().async_locked = false;
-        self.push(Event::UnlockAsync);
     }
     fn frame_received(&self, (): ()) {
         assert!(self.settled());
@@ -215,7 +256,7 @@ impl Host for Model {
         s.cache.retain(|&(id, _)| id != cached);
         s.events.push(Event::DestroyFrame(cached));
     }
-    fn push_frame(&self, (): (), cached: u32) {
+    fn push_frame(&self, _: &Locked<'_>, cached: u32) {
         self.async_step();
         let mut s = self.0.borrow_mut();
         s.queue.push(cached);

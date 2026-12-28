@@ -35,6 +35,10 @@ static char *startup_script = NULL;
 
 static pthread_mutex_t tick_mutex;
 static struct obs_lua_script *first_tick_script = NULL;
+/* #7458: live counts of tick scripts and timers, so an idle tick can return
+ * without taking tick_mutex/timer_mutex. Maintained under the same mutexes
+ * that guard the lists they count. */
+static volatile long tick_scripts = 0;
 
 pthread_mutex_t lua_source_def_mutex;
 
@@ -186,6 +190,7 @@ static bool load_lua_script(struct obs_lua_script *data)
 		if (next)
 			next->p_prev_next_tick = &data->next_tick;
 		first_tick_script = data;
+		os_atomic_inc_long(&tick_scripts);
 
 		data->tick = luaL_ref(script, LUA_REGISTRYINDEX);
 
@@ -197,6 +202,9 @@ static bool load_lua_script(struct obs_lua_script *data)
 fail:
 	if (script) {
 		lua_settop(script, 0);
+		/* A failed load must not leave descriptors from a state that is
+		 * about to close reusable (#7458 review). */
+		data->swig_cache_num = 0;
 		pthread_mutex_unlock(&data->mutex);
 	}
 
@@ -225,6 +233,7 @@ struct lua_obs_timer {
 
 static pthread_mutex_t timer_mutex;
 static struct lua_obs_timer *first_timer = NULL;
+static volatile long timers = 0;
 
 static inline void lua_obs_timer_init(struct lua_obs_timer *timer)
 {
@@ -236,6 +245,7 @@ static inline void lua_obs_timer_init(struct lua_obs_timer *timer)
 	if (next)
 		next->p_prev_next = &timer->next;
 	first_timer = timer;
+	os_atomic_inc_long(&timers);
 
 	pthread_mutex_unlock(&timer_mutex);
 }
@@ -246,6 +256,7 @@ static inline void lua_obs_timer_remove(struct lua_obs_timer *timer)
 	if (next)
 		next->p_prev_next = timer->p_prev_next;
 	*timer->p_prev_next = timer->next;
+	os_atomic_dec_long(&timers);
 }
 
 static inline struct lua_obs_callback *lua_obs_timer_cb(struct lua_obs_timer *timer)
@@ -333,9 +344,18 @@ static int obs_lua_remove_main_render_callback(lua_State *script)
 	return 0;
 }
 
-static void defer_add_render(void *cb)
+/* #7947: as in Python, a callback removed before this runs is not added, and
+ * one removed during the add is taken out, so none is left for the unload. */
+static void defer_add_render(void *p_cb)
 {
+	struct lua_obs_callback *cb = p_cb;
+
+	if (script_callback_removed(&cb->base))
+		return;
+
 	obs_add_main_render_callback(obs_lua_main_render_callback, cb);
+	if (script_callback_removed(&cb->base))
+		obs_remove_main_render_callback(obs_lua_main_render_callback, cb);
 }
 
 static int obs_lua_add_main_render_callback(lua_State *script)
@@ -379,9 +399,16 @@ static int obs_lua_remove_tick_callback(lua_State *script)
 	return 0;
 }
 
-static void defer_add_tick(void *cb)
+static void defer_add_tick(void *p_cb)
 {
+	struct lua_obs_callback *cb = p_cb;
+
+	if (script_callback_removed(&cb->base))
+		return;
+
 	obs_add_tick_callback(obs_lua_tick_callback, cb);
+	if (script_callback_removed(&cb->base))
+		obs_remove_tick_callback(obs_lua_tick_callback, cb);
 }
 
 static int obs_lua_add_tick_callback(lua_State *script)
@@ -542,22 +569,31 @@ static int obs_lua_signal_handler_connect_global(lua_State *script)
 
 /* -------------------------------------------- */
 
+/* Enumeration callbacks build a Lua table one item at a time. Track the next
+ * table index in a counter instead of calling lua_rawlen on every item (#7458). */
+struct lua_enum_param {
+	lua_State *script;
+	int idx;
+};
+
 static bool enum_sources_proc(void *param, obs_source_t *source)
 {
-	lua_State *script = param;
+	struct lua_enum_param *p = param;
+	lua_State *script = p->script;
 
 	obs_source_get_ref(source);
 	ls_push_libobs_obj(obs_source_t, source, false);
 
-	size_t idx = lua_rawlen(script, -2);
-	lua_rawseti(script, -2, (int)idx + 1);
+	lua_rawseti(script, -2, ++p->idx);
 	return true;
 }
 
 static int enum_sources(lua_State *script)
 {
+	struct lua_enum_param p = {script, 0};
+
 	lua_newtable(script);
-	obs_enum_sources(enum_sources_proc, script);
+	obs_enum_sources(enum_sources_proc, &p);
 	return 1;
 }
 
@@ -567,13 +603,13 @@ static void source_enum_filters_proc(obs_source_t *source, obs_source_t *filter,
 {
 	UNUSED_PARAMETER(source);
 
-	lua_State *script = param;
+	struct lua_enum_param *p = param;
+	lua_State *script = p->script;
 
 	obs_source_get_ref(filter);
 	ls_push_libobs_obj(obs_source_t, filter, false);
 
-	size_t idx = lua_rawlen(script, -2);
-	lua_rawseti(script, -2, (int)idx + 1);
+	lua_rawseti(script, -2, ++p->idx);
 }
 
 static int source_enum_filters(lua_State *script)
@@ -582,8 +618,10 @@ static int source_enum_filters(lua_State *script)
 	if (!ls_get_libobs_obj(obs_source_t, 1, &source))
 		return 0;
 
+	struct lua_enum_param p = {script, 0};
+
 	lua_newtable(script);
-	obs_source_enum_filters(source, source_enum_filters_proc, script);
+	obs_source_enum_filters(source, source_enum_filters_proc, &p);
 	return 1;
 }
 
@@ -591,13 +629,14 @@ static int source_enum_filters(lua_State *script)
 
 static bool enum_items_proc(obs_scene_t *scene, obs_sceneitem_t *item, void *param)
 {
-	lua_State *script = param;
+	struct lua_enum_param *p = param;
+	lua_State *script = p->script;
 
 	UNUSED_PARAMETER(scene);
 
 	obs_sceneitem_addref(item);
 	ls_push_libobs_obj(obs_sceneitem_t, item, false);
-	lua_rawseti(script, -2, (int)lua_rawlen(script, -2) + 1);
+	lua_rawseti(script, -2, ++p->idx);
 	return true;
 }
 
@@ -607,8 +646,10 @@ static int scene_enum_items(lua_State *script)
 	if (!ls_get_libobs_obj(obs_scene_t, 1, &scene))
 		return 0;
 
+	struct lua_enum_param p = {script, 0};
+
 	lua_newtable(script);
-	obs_scene_enum_items(scene, enum_items_proc, script);
+	obs_scene_enum_items(scene, enum_items_proc, &p);
 	return 1;
 }
 
@@ -618,8 +659,10 @@ static int sceneitem_group_enum_items(lua_State *script)
 	if (!ls_get_libobs_obj(obs_sceneitem_t, 1, &sceneitem))
 		return 0;
 
+	struct lua_enum_param p = {script, 0};
+
 	lua_newtable(script);
-	obs_sceneitem_group_enum_items(sceneitem, enum_items_proc, script);
+	obs_sceneitem_group_enum_items(sceneitem, enum_items_proc, &p);
 	return 1;
 }
 
@@ -1019,6 +1062,11 @@ static void add_hook_functions(lua_State *script)
 
 static void lua_tick(void *param, float seconds)
 {
+	/* #7458: nothing registered to tick, so skip the mutexes entirely. */
+	UNUSED_PARAMETER(param);
+	if (os_atomic_load_long(&tick_scripts) == 0 && os_atomic_load_long(&timers) == 0)
+		return;
+
 	struct obs_lua_script *data;
 	struct lua_obs_timer *timer;
 	uint64_t ts = obs_get_video_frame_time();
@@ -1067,8 +1115,6 @@ static void lua_tick(void *param, float seconds)
 		timer = next;
 	}
 	pthread_mutex_unlock(&timer_mutex);
-
-	UNUSED_PARAMETER(param);
 }
 
 /* -------------------------------------------- */
@@ -1166,6 +1212,7 @@ void obs_lua_script_unload(obs_script_t *s)
 		if (next)
 			next->p_prev_next_tick = data->p_prev_next_tick;
 		*data->p_prev_next_tick = next;
+		os_atomic_dec_long(&tick_scripts);
 
 		pthread_mutex_unlock(&tick_mutex);
 
@@ -1193,6 +1240,11 @@ void obs_lua_script_unload(obs_script_t *s)
 		remove_lua_obs_callback(cb);
 		cb = next;
 	}
+
+	/* The cached descriptors belong to the interpreter about to close: a
+	 * reload can hand this wrapper a new state at the same address, so the
+	 * cache must not survive the close (#7458 review). */
+	data->swig_cache_num = 0;
 
 	pthread_mutex_unlock(&data->mutex);
 
@@ -1318,6 +1370,20 @@ void obs_lua_load(void)
 	startup_script = tmp.array;
 
 	obs_add_tick_callback(lua_tick, NULL);
+}
+
+static void remove_from_libobs(struct script_callback *cb)
+{
+	obs_remove_tick_callback(obs_lua_tick_callback, cb);
+	obs_remove_main_render_callback(obs_lua_main_render_callback, cb);
+}
+
+/* #7947: obs_scripting_unload() calls this before it frees the detached
+ * callbacks. */
+void obs_lua_remove_detached_callbacks(void);
+void obs_lua_remove_detached_callbacks(void)
+{
+	remove_detached_script_callbacks(remove_from_libobs);
 }
 
 void obs_lua_unload(void)

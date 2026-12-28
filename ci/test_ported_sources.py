@@ -56,6 +56,7 @@ PORTED_ON_LINUX = (
     "obs-hevc.c.h.o",
     "obs-nix-log-rules.c.h.o",
     "obs-nix-system-info.c.h.o",
+    "obs-nix-system-log.c.h.o",
     "obs-nix-wayland-key-names.c.h.o",
     "obs-nix-x11-hotkeys.c.h.o",
     "obs-nix-x11-input.c.h.o",

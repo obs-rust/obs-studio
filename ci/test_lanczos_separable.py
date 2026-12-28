@@ -39,6 +39,7 @@ def _build_source() -> str:
     return "\n".join(
         (
             BACKEND,
+            function(video, "static inline struct obs_video_scale_cache *obs_video_scale_effect_cache("),
             function(video, "static inline void obs_video_draw_scale_pass("),
             function(video, "static inline bool render_output_texture_lanczos("),
             function(video, "static const char *render_output_texture_name"),
@@ -108,6 +109,17 @@ typedef struct fake_technique {
 typedef int gs_eparam_t;
 struct vec2 { float x; float y; };
 
+struct obs_video_scale_cache {
+    gs_effect_t *effect;
+    bool ready;
+    gs_eparam_t *image;
+    gs_eparam_t *base_dimension;
+    gs_eparam_t *base_dimension_i;
+    gs_technique_t *draw;
+    gs_technique_t *draw_horizontal;
+    gs_technique_t *draw_vertical;
+};
+
 struct obs_core_video_mix {
     struct obs_video_info {
         uint32_t base_width;
@@ -116,6 +128,7 @@ struct obs_core_video_mix {
     gs_texture_t *render_texture;
     gs_texture_t *output_texture;
     gs_texture_t *lanczos_temp_texture;
+    struct obs_video_scale_cache scale_effect_cache;
 };
 
 static gs_effect_t g_lanczos_effect = {"lanczos", true};
@@ -334,7 +347,7 @@ int main(void)
 {
     gs_texture_t src = {3840, 2160, GS_BGRA, false, 1};
     gs_texture_t dst = {1920, 1080, GS_BGRA, false, 2};
-    struct obs_core_video_mix mix = {{3840, 2160}, &src, &dst, NULL};
+    struct obs_core_video_mix mix = {{3840, 2160}, &src, &dst, NULL, {0}};
 
     /* 1. 4K -> 1080p: 2-pass H then V through RGBA16F (1920x2160) temp texture. */
     reset_log();
@@ -432,6 +445,7 @@ int main(void)
 
     /* 8. Missing separable techniques fallback: single-pass Draw. */
     g_lanczos_effect.has_separable = false;
+    memset(&mix.scale_effect_cache, 0, sizeof(mix.scale_effect_cache));
     reset_log();
     assert(render_output_texture(&mix, &src) == &dst);
     assert(profiler_stage_depth == 0);

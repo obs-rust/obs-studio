@@ -29,6 +29,7 @@ use core::ffi::{CStr, c_char, c_void};
 use core::ptr;
 use std::ffi::CString;
 
+use super::source_registry_ops;
 use obs_core::ffi::context_lookup::{
     obs_canvas_get_source_by_name, obs_get_canvas_by_name, obs_get_canvas_by_uuid,
     obs_get_source_by_name, obs_get_source_by_uuid, obs_get_transition_by_name,
@@ -133,6 +134,7 @@ fn with_case<R>(
 /// (bit 0 "fade", bit 1 "dying") stored as NULL: the C original's result tag
 /// and the probe's difference from the Rust shim.
 fn unnamed_transition(unnamed: u8, query: &str) -> (u32, u32) {
+    source_registry_ops::install();
     let query = CString::new(query).unwrap();
     let case = Case {
         kind: TRANSITION_NAME,
@@ -177,6 +179,14 @@ fn probe_with(
     empty: bool,
     query: Option<&str>,
 ) -> u32 {
+    source_registry_ops::install();
+    // The public sources are never a linear list in a real core, and their
+    // registry (#7702) answers as a hash table does.
+    let hash_tables = if kind == SOURCE_NAME {
+        hash_tables | 1
+    } else {
+        hash_tables
+    };
     with_case(kind, hash_tables, omit_public, empty, query, |case| {
         // SAFETY: the query outlives the call and the oracle owns its fixture.
         unsafe { oracle_context_lookup_probe(candidate, case) }
@@ -457,8 +467,7 @@ unsafe extern "C" fn mutant_no_lock(
         // SAFETY: forwards the oracle's caller contract.
         return unsafe { shim(kind, canvas, query) };
     }
-    // SAFETY: the fixture is armed and the adapters take the same pointers.
-    let found = unsafe { obs_context_lookup_find_uuid(0, query) };
+    let found = source_registry_ops::by_uuid(query);
     if found.is_null() {
         return found;
     }
@@ -479,7 +488,7 @@ unsafe extern "C" fn mutant_no_addref(
     // SAFETY: the fixture is armed and the adapters take the same pointers.
     unsafe {
         obs_context_lookup_lock(0, ptr::null_mut());
-        let found = obs_context_lookup_find_uuid(0, query);
+        let found = source_registry_ops::by_uuid(query);
         obs_context_lookup_unlock(0, ptr::null_mut());
         found
     }
@@ -498,7 +507,7 @@ unsafe extern "C" fn mutant_wrong_table(
     // SAFETY: the fixture is armed and the adapters take the same pointers.
     unsafe {
         obs_context_lookup_lock(1, ptr::null_mut());
-        let mut found = obs_context_lookup_find_uuid(0, query);
+        let mut found = source_registry_ops::by_uuid(query);
         if !found.is_null() {
             found = obs_context_lookup_addref_safe(0, found);
         }
@@ -535,10 +544,167 @@ unsafe extern "C" fn mutant_case_insensitive(
     unsafe { obs_get_source_by_name(text.as_ptr()) }
 }
 
+#[repr(C)]
+struct Shared {
+    _private: [u8; 0],
+}
+
+unsafe extern "C" {
+    fn oracle_context_lookup_shared_new(registry: bool) -> *mut Shared;
+    fn oracle_context_lookup_shared_select(shared: *mut Shared);
+    fn oracle_context_lookup_shared_release(shared: *mut Shared) -> bool;
+    fn oracle_context_lookup_shared_remove(shared: *mut Shared);
+    fn oracle_context_lookup_shared_free(shared: *mut Shared);
+    fn oracle_context_lookup_shared_find(by_name: bool, reverted: bool) -> bool;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Library {
+    C,
+    /// The C with the fix of #6486 reverted.
+    Reverted,
+    Rust,
+}
+
+/// Look the shared source up on this thread; whether one came back.
+fn shared_find(library: Library, by_name: bool) -> bool {
+    // SAFETY: this thread selected a live fixture.
+    unsafe {
+        match library {
+            Library::Rust if by_name => !obs_get_source_by_name(c"shared".as_ptr()).is_null(),
+            Library::Rust => {
+                !obs_get_source_by_uuid(c"00000000-0000-0000-0000-0000000000aa".as_ptr()).is_null()
+            }
+            _ => oracle_context_lookup_shared_find(by_name, library == Library::Reverted),
+        }
+    }
+}
+
+/// One thread gives the last reference back and waits in the destroy, before
+/// the source leaves its tables. What the other thread's lookup finds then.
+fn found_while_dying(library: Library, by_name: bool) -> bool {
+    use std::sync::Barrier;
+    source_registry_ops::install();
+    // SAFETY: freed below, after the threads.
+    let shared = unsafe { oracle_context_lookup_shared_new(library == Library::Rust) } as usize;
+    let as_shared = |shared: usize| shared as *mut Shared;
+    let dying = Barrier::new(2);
+    let looked_up = Barrier::new(2);
+    // SAFETY: the fixture outlives the scope, and its mutex guards its tables.
+    let found = std::thread::scope(|scope| unsafe {
+        scope.spawn(|| {
+            oracle_context_lookup_shared_select(as_shared(shared));
+            assert!(oracle_context_lookup_shared_release(as_shared(shared)));
+            dying.wait();
+            looked_up.wait();
+            oracle_context_lookup_shared_remove(as_shared(shared));
+        });
+        let lookup = scope.spawn(|| {
+            oracle_context_lookup_shared_select(as_shared(shared));
+            dying.wait();
+            let found = shared_find(library, by_name);
+            looked_up.wait();
+            found
+        });
+        lookup.join().unwrap()
+    });
+    // SAFETY: the last use.
+    unsafe { oracle_context_lookup_shared_free(as_shared(shared)) };
+    found
+}
+
+/// #6486: a lookup between the last release and the removal finds nothing.
+#[test]
+fn a_dying_source_is_not_found_by_another_thread() {
+    for by_name in [false, true] {
+        assert!(!found_while_dying(Library::C, by_name), "name {by_name}");
+        assert!(!found_while_dying(Library::Rust, by_name), "name {by_name}");
+        // The test sees the bug in the C without the fix.
+        assert!(found_while_dying(Library::Reverted, by_name));
+    }
+}
+
+/// The registry is freed with its last source. A walk that a callback emptied
+/// goes on to a source that the callback then created.
+#[test]
+fn a_place_outlives_an_emptied_registry() {
+    use obs_core::context_registry::Place;
+    source_registry_ops::install();
+    // SAFETY: this thread selects the fixture and frees it last.
+    unsafe {
+        let shared = oracle_context_lookup_shared_new(true);
+        for _ in 0..3 {
+            let (place, source) = source_registry_ops::at(Place::default()).unwrap();
+            source_registry_ops::take(source);
+            assert!(source_registry_ops::at(Place::default()).is_none());
+            source_registry_ops::add(source, c"new");
+            let (new, found) = source_registry_ops::at(place.past()).unwrap();
+            assert_eq!(found, source);
+            assert!(source_registry_ops::at(new.past()).is_none());
+        }
+        assert!(oracle_context_lookup_shared_release(shared));
+        oracle_context_lookup_shared_remove(shared);
+        oracle_context_lookup_shared_free(shared);
+    }
+}
+
+/// Lookups against the last release and the removal, at any time. Every
+/// reference a lookup gives is real, so the source is destroyed once: by the
+/// thread that gives the last one back.
+#[test]
+fn lookups_race_with_the_last_release() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    source_registry_ops::install();
+    for round in 0..200 {
+        for library in [Library::C, Library::Rust] {
+            // SAFETY: freed below, after the threads.
+            let shared =
+                unsafe { oracle_context_lookup_shared_new(library == Library::Rust) } as usize;
+            let destroyed = AtomicUsize::new(0);
+            let release = || {
+                let shared = shared as *mut Shared;
+                // SAFETY: the caller has a reference; the last one removes.
+                unsafe {
+                    if oracle_context_lookup_shared_release(shared) {
+                        destroyed.fetch_add(1, Ordering::Relaxed);
+                        oracle_context_lookup_shared_remove(shared);
+                    }
+                }
+            };
+            std::thread::scope(|scope| {
+                for by_name in [false, true] {
+                    let release = &release;
+                    scope.spawn(move || {
+                        // SAFETY: the fixture outlives the scope.
+                        unsafe {
+                            oracle_context_lookup_shared_select(shared as *mut Shared);
+                        }
+                        for _ in 0..20 {
+                            if shared_find(library, by_name) {
+                                release();
+                            }
+                        }
+                    });
+                }
+                scope.spawn(|| {
+                    // SAFETY: as above.
+                    unsafe { oracle_context_lookup_shared_select(shared as *mut Shared) };
+                    if round % 2 == 0 {
+                        std::thread::yield_now();
+                    }
+                    release();
+                });
+            });
+            assert_eq!(destroyed.into_inner(), 1, "{library:?}");
+            // SAFETY: the last use.
+            unsafe { oracle_context_lookup_shared_free(shared as *mut Shared) };
+        }
+    }
+}
+
 unsafe extern "C" {
     fn obs_context_lookup_lock(kind: u32, canvas: *mut c_void);
     fn obs_context_lookup_unlock(kind: u32, canvas: *mut c_void);
-    fn obs_context_lookup_find_uuid(kind: u32, uuid: *const c_char) -> *mut c_void;
     fn obs_context_lookup_addref_safe(kind: u32, context: *mut c_void) -> *mut c_void;
 }
 

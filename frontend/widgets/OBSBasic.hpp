@@ -34,6 +34,7 @@
 #include <utility/PreviewProgramSizeObserver.hpp>
 #include <utility/PortraitCanvas.hpp>
 #include <utility/VCamConfig.hpp>
+#include <utility/ProjectSaveSchedule.hpp>
 #include <utility/platform.hpp>
 #include <utility/disk-space-monitor.hpp>
 #include <utility/record-disk-space.h>
@@ -268,7 +269,14 @@ private:
 
 	QScopedPointer<QThread> logUploadThread;
 
-	ConfigFile activeConfiguration;
+	/* obs_frontend_get_profile_config() hands plugins the bare pointer, and
+	 * they run until obs_shutdown(), after this window is gone: a request
+	 * thread of obs-websocket then locked a freed config, and OBS hung or
+	 * crashed on quit (#7879). The application frees it after them. */
+	struct ProfileConfig : ConfigFile {
+		~ProfileConfig() { App()->ReplacedProfileConfigs().Keep(std::move(*this)); }
+	};
+	ProfileConfig activeConfiguration;
 
 	QScopedPointer<QThread> patronJsonThread;
 	std::string patronJson;
@@ -530,7 +538,9 @@ private:
 	obs_hotkey_pair_id streamingHotkeys = OBS_INVALID_HOTKEY_PAIR_ID, recordingHotkeys = OBS_INVALID_HOTKEY_PAIR_ID,
 			   pauseHotkeys = OBS_INVALID_HOTKEY_PAIR_ID, replayBufHotkeys = OBS_INVALID_HOTKEY_PAIR_ID,
 			   vcamHotkeys = OBS_INVALID_HOTKEY_PAIR_ID, togglePreviewHotkeys = OBS_INVALID_HOTKEY_PAIR_ID,
-			   contextBarHotkeys = OBS_INVALID_HOTKEY_PAIR_ID;
+			   contextBarHotkeys = OBS_INVALID_HOTKEY_PAIR_ID,
+			   companionRecordingHotkeys = OBS_INVALID_HOTKEY_PAIR_ID,
+			   companionStreamingHotkeys = OBS_INVALID_HOTKEY_PAIR_ID;
 	obs_hotkey_id forceStreamingStopHotkey = OBS_INVALID_HOTKEY_ID, splitFileHotkey = OBS_INVALID_HOTKEY_ID,
 		      addChapterHotkey = OBS_INVALID_HOTKEY_ID, saveReplayBufferHotkey = OBS_INVALID_HOTKEY_ID;
 
@@ -1109,6 +1119,7 @@ public slots:
 	void ReplayBufferStart();
 	void ReplayBufferSave();
 	void ReplayBufferSaved();
+	void ReplayBufferSaveFailed();
 	void ReplayBufferStopping();
 	void ReplayBufferStop(int code);
 
@@ -1132,7 +1143,8 @@ signals:
 private:
 	OBSDataAutoRelease collectionModuleData;
 	long disableSaving = 1;
-	bool projectChanged = false;
+	ProjectSaveSchedule projectSaveSchedule;
+	QPointer<QTimer> projectSaveTimer;
 	bool clearingFailed = false;
 
 	QPointer<OBSMissingFiles> missDialog;
@@ -1150,6 +1162,7 @@ private:
 	void ShutdownLowLatencyAudioOutputs();
 	void LogScenes();
 	void SaveProjectNow();
+	void SaveCurrentProject();
 	void ShowMissingFilesDialog(obs_missing_files_t *files);
 	void ShowMissingSourceTypes(const missing_source_types &types);
 
@@ -1206,19 +1219,51 @@ public:
 private:
 	std::vector<OBS::Canvas> canvases;
 	PortraitCanvasConfig portraitCanvasConfig;
+	mutable std::mutex portraitRenderMutex;
+	std::atomic<bool> portraitRenderEnabled{false};
+	std::atomic<bool> portraitPreviewInteractive{false};
 	OBSWeakCanvas portraitCanvas;
 	OBSSceneAutoRelease portraitMirrorScene;
 	obs_sceneitem_t *portraitMirrorItem = nullptr;
+	OBSWeakSource portraitActiveScene;
+	OBSSource portraitActiveSceneOwner;
+	std::string portraitSavedCanvasUuid;
+	std::string portraitActiveSceneUuid;
+	std::vector<std::string> portraitSceneOrder;
+	CompanionSceneLinkMap portraitSceneLinks;
+	std::unordered_set<std::string> portraitSceneHotkeyUuids;
+	std::vector<OBSSignal> portraitSceneSignals;
 	CanvasOrientation portraitCompanionOrientation = CanvasOrientation::Portrait;
-	QPointer<OBSQTDisplay> portraitPreview;
+	ConflictingVerticalPlugin portraitDeferredPlugin = ConflictingVerticalPlugin::None;
+	bool portraitPluginDetectionDone = false;
+	bool portraitSettingsDialogOpen = false;
+	void UpdatePortraitRenderFlags() noexcept;
+	QPointer<QLabel> portraitDeferredBanner;
+	QPointer<OBSBasicPreview> portraitPreview;
+	QPointer<QPushButton> portraitRecordButton;
+	QPointer<QPushButton> portraitStreamButton;
+	QPointer<QPushButton> portraitSettingsButton;
 	QPointer<QCheckBox> portraitEnableCheck;
-	QPointer<QCheckBox> portraitRecordCheck;
+	QPointer<QCheckBox> portraitRecordWithStreamCheck;
+	QPointer<QCheckBox> portraitRecordWithRecordCheck;
+	QPointer<QComboBox> portraitModeCombo;
+	QPointer<QWidget> portraitMirrorControls;
 	QPointer<QComboBox> portraitFitCombo;
+	QPointer<QWidget> portraitIndependentWorkspace;
+	QPointer<QCheckBox> portraitLinkScenesCheck;
+	QPointer<QListWidget> portraitScenesList;
+	QPointer<SourceTree> portraitSourcesTree;
+	QPointer<QPushButton> portraitRemoveSceneBtn;
+	QPointer<QPushButton> portraitLinkSceneBtn;
+	QPointer<QPushButton> portraitRemoveSourceBtn;
+	QPointer<QPushButton> portraitPropsSourceBtn;
 	QPointer<QLabel> portraitInfoLabel;
 
 	static void CanvasRemoved(void *data, calldata_t *params);
 	static void RenderPortraitPreview(void *data, uint32_t cx, uint32_t cy);
+	static void PortraitSceneItemsChanged(void *data, calldata_t *params);
 	void ClearCanvases();
+	void DetectPortraitConflictingPlugin();
 	void InitPortraitCanvasDock();
 	void ClearPortraitCanvasMirror();
 	void LoadPortraitCanvasConfig();
@@ -1226,18 +1271,73 @@ private:
 	void SyncPortraitCanvasFromProfile();
 	void SyncPortraitCanvasVideo();
 	void UpdatePortraitCanvasSource();
+	void EnsurePortraitIndependentScene();
+	void EnsurePortraitSceneHotkey(obs_source_t *sceneSource);
+	void UpdatePortraitSourceToolbarState();
+	void ShowPortraitSourceContextMenu(const QPoint &globalPos);
+	void OnMainSceneChangedForPortraitCanvas();
+	void OnMainSceneListChangedForPortraitCanvas();
+	void SavePortraitCanvasCollectionData(obs_data_t *saveData) const;
+	void LoadPortraitCanvasCollectionData(obs_data_t *collectionData);
+	void ClearPortraitCanvasCollectionData();
 
 public:
+	void RefreshPortraitScenesList();
+	void RefreshPortraitSourcesList();
+	void AddPortraitScene();
+	void RemoveSelectedPortraitScene();
+	void RenameSelectedPortraitScene();
+	void MoveSelectedPortraitScene(int delta);
+	void ShowPortraitSceneLinkMenu(const QPoint &globalPos);
+	void ShowAddPortraitSourceMenu(const QPoint &globalPos);
+	void RemoveSelectedPortraitSource();
+	void MoveSelectedPortraitSource(obs_order_movement movement);
+	void ToggleSelectedPortraitSourceVisible();
+	void ToggleSelectedPortraitSourceLocked();
+	void OpenSelectedPortraitSourceProperties();
+	void OpenSelectedPortraitSourceFilters();
+	void OpenSelectedPortraitSourceTransform();
+	void FitSelectedPortraitSourceToCanvas(bool centerOnly);
+	void ResetSelectedPortraitSourceTransform();
 	const std::vector<OBS::Canvas> &GetCanvases() const noexcept { return canvases; }
 
 	const OBS::Canvas &AddCanvas(const std::string &name, obs_video_info *ovi = nullptr, int flags = 0);
 
 	OBSCanvas GetPortraitCanvas() const;
+	OBSScene GetCurrentPortraitScene() const;
 	PortraitCanvasConfig GetPortraitCanvasConfig() const noexcept { return portraitCanvasConfig; }
+	bool IsPortraitCanvasDeferredByPlugin() const noexcept
+	{
+		return portraitDeferredPlugin != ConflictingVerticalPlugin::None;
+	}
+	PortraitCanvasConfig GetEffectivePortraitCanvasConfig() const noexcept
+	{
+		return EffectivePortraitCanvasConfig(portraitCanvasConfig, IsPortraitCanvasDeferredByPlugin());
+	}
 	CanvasOrientation GetPortraitCompanionOrientation() const noexcept { return portraitCompanionOrientation; }
 	void SetPortraitCanvasEnabled(bool enabled);
 	void SetPortraitFitMode(PortraitFitMode mode);
-	void SetPortraitSimultaneousRecording(bool enabled);
+	void SetPortraitCompositionMode(CompanionCompositionMode mode);
+	void SetPortraitLinkScenesToMain(bool enabled);
+	void SetCurrentPortraitScene(obs_scene_t *scene);
+	void SetPortraitRecordWithMainStream(bool enabled);
+	void SetPortraitRecordWithMainRecord(bool enabled);
+	void SetPortraitStreamWithMainStream(bool enabled);
+	void OpenPortraitCanvasSettingsDialog();
+	void ToggleCompanionRecording();
+	void StartCompanionRecordingFromHotkey();
+	void StopCompanionRecordingFromHotkey();
+	void ToggleCompanionStreaming();
+	void StartCompanionStreamingFromHotkey();
+	void StopCompanionStreamingFromHotkey();
+	void OnCompanionRecordingStarted(obs_output_t *output, bool linked);
+	void OnCompanionRecordingStopped(obs_output_t *stoppingOutput, int code, const QString &last_error);
+	void OnCompanionRecordingFailed(const QString &reason);
+	void OnCompanionRecordingPaused(bool paused);
+	void OnCompanionStreamingStarted(obs_output_t *output, bool linked);
+	void OnCompanionStreamingConnected(obs_output_t *output);
+	void OnCompanionStreamingStopped(obs_output_t *stoppingOutput, int code, const QString &last_error);
+	void OnCompanionStreamingFailed(const QString &reason);
 	void UpdatePortraitCanvasDockUI();
 
 public slots:

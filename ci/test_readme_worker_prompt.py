@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --script
-"""Keep the two copyable README prompts in sync with docs/worker-prompt.md."""
+"""Keep the three copyable README prompts in sync with docs/worker-prompt.md."""
 
 import re
 import unittest
@@ -27,8 +27,9 @@ class ReadmeWorkerPromptTest(unittest.TestCase):
         canonical = (ROOT / "docs/worker-prompt.md").read_text(encoding="utf-8")
         self.assertEqual(self.prompts, FENCE.findall(canonical))
 
-    def test_specific_bug_and_general_loop(self):
+    def test_issue_pick_specific_bug_and_general_loop(self):
         self.assertEqual(self.prompts, [
+            "Read the worker skill and work on issue #<NUMBER FROM THE CARD>\n",
             "Read the worker skill and fix bug <INSERT BUG DESCRIPTION HERE>\n",
             "/loop 10m Read the worker skill select the next thing to work on and do it\n",
         ])

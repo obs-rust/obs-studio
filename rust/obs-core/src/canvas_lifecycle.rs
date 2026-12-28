@@ -48,6 +48,11 @@
 //! reading the next entry, which read freed memory when a scene's release
 //! freed a listed group (#6439). The scenes released and their order are
 //! unchanged.
+//!
+//! Another one, which only a second thread can tell: before the canvas is
+//! freed, the destroy waits for the size reads that take no reference (#7763). A destroy that begins on
+//! the graphics or audio thread while the mix list is locked goes to the
+//! destruction queue, because that thread may hold the lock itself (#7763).
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -131,6 +136,10 @@ pub trait Host {
     fn signal_destroy(&mut self, canvas: Self::Canvas);
     /// `obs_canvas_clear_mix(canvas)`.
     fn clear_mix(&mut self, canvas: Self::Canvas);
+    /// `pthread_mutex_lock(&canvas->sources_mutex)`.
+    fn lock_sources(&mut self, canvas: Self::Canvas);
+    /// `pthread_mutex_unlock(&canvas->sources_mutex)`.
+    fn unlock_sources(&mut self, canvas: Self::Canvas);
     /// One read of `canvas->sources`.
     fn source_head(&mut self, canvas: Self::Canvas) -> Option<Self::Source>;
     /// `HASH_CLEAR(hh, *(struct obs_context_data **)&canvas->sources)`.
@@ -141,6 +150,8 @@ pub trait Host {
     fn source_waits_on_canvas(&mut self, source: Self::Source, canvas: Self::Canvas) -> bool;
     /// `source->context.mutex = &obs->data.sources_mutex`.
     fn source_wait_on_global(&mut self, source: Self::Source);
+    /// The source is out of the list: `hh.tbl = NULL` under its link lock.
+    fn source_unlisted(&mut self, source: Self::Source);
     /// `obs_source_is_scene(source)`.
     fn source_is_scene(&mut self, source: Self::Source) -> bool;
     /// `obs_source_release(source)`.
@@ -155,6 +166,16 @@ pub trait Host {
     fn remove_name(&mut self, canvas: Self::Canvas);
     /// The C's destruction log line.
     fn log_destroyed(&mut self, canvas: Self::Canvas);
+    /// Waits for the reads of the canvas's size that no reference covers
+    /// ([`crate::canvas_size_gate`]).
+    fn wait_for_size_reads(&mut self);
+    /// Whether this is the graphics or the audio thread, which call sources
+    /// with `mixes_mutex` held.
+    fn on_media_thread(&mut self) -> bool;
+    /// Whether some thread, this one included, holds `mixes_mutex`.
+    fn mixes_held(&mut self) -> bool;
+    /// Has the destruction queue call [`destroy`]; false when it cannot.
+    fn queue_destroy(&mut self, canvas: Self::Canvas) -> bool;
     /// `pthread_mutex_destroy(&canvas->sources_mutex)`.
     fn destroy_mutex(&mut self, canvas: Self::Canvas);
     /// `obs_view_free(&canvas->view)`.
@@ -285,6 +306,18 @@ pub fn create_private<H: Host>(
 
 /// `obs_canvas_destroy()`.
 pub fn destroy<H: Host>(host: &mut H, canvas: H::Canvas) {
+    // Inside a render, or while the audio thread collects its sources, this
+    // thread holds the mix list's mutex, which `clear_mix` needs, and the
+    // canvas's own view may be the one in use (#7763). Another thread may be
+    // the one that holds it; then the destroy only comes a little later.
+    if host.on_media_thread()
+        && host.has_mix(canvas)
+        && host.mixes_held()
+        && host.queue_destroy(canvas)
+    {
+        return;
+    }
+
     host.signal_destroy(canvas);
 
     host.clear_mix(canvas);
@@ -292,6 +325,13 @@ pub fn destroy<H: Host>(host: &mut H, canvas: H::Canvas) {
     // Empty the list before releasing anything: HASH_CLEAR reads the table
     // through the list head, and a release can free the head on the
     // destruction task thread (#2038, #2049).
+    //
+    // The list's mutex keeps the sources alive for the walk: one that is
+    // destroyed meanwhile has to leave the list first, which it can only do
+    // under this mutex, or see that the walk took it out (#7744). The C had
+    // no lock here and read sources freed since the last canvas reference
+    // went.
+    host.lock_sources(canvas);
     let mut source = host.source_head(canvas);
     host.hash_clear_sources(canvas);
 
@@ -314,7 +354,11 @@ pub fn destroy<H: Host>(host: &mut H, canvas: H::Canvas) {
         if holds_scenes && host.source_is_scene(current) {
             scenes.push(current);
         }
+
+        // Last: unless the canvas holds it, `current` can be freed from here on.
+        host.source_unlisted(current);
     }
+    host.unlock_sources(canvas);
 
     // Each collected scene still has this canvas's reference until its own
     // release, so no earlier release can have freed it.
@@ -329,6 +373,8 @@ pub fn destroy<H: Host>(host: &mut H, canvas: H::Canvas) {
 
     host.log_destroyed(canvas);
 
+    // Freed from here on. The last reference is gone, so no new read starts.
+    host.wait_for_size_reads();
     host.destroy_mutex(canvas);
     host.context_free(canvas);
     host.view_free(canvas);

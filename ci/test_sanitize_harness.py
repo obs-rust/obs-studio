@@ -22,16 +22,20 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from host_platform import is_linux
 from native_test_graph import load_graph
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -137,7 +141,7 @@ TIMING_TESTS_D = (
     "test_slideshow_mem_cap",
     "test_image_source_async",
 )
-TIMING_TESTS_GRAPH = ("test_media_cover_art_monitor", "test_media_sync_offset_restart", "test_async_delay_audio", "test_dock_proportions", "test_dock_state_restart", "test_deinterlace_mode_load", "test_source_deinterlace", "test_hotkey_capture_mnemonic", "test_volume_meter_ticker", "test_source_transition_video", "test_raw_output_resume_audio")
+TIMING_TESTS_GRAPH = ("test_media_cover_art_monitor", "test_media_sync_offset_restart", "test_async_delay_audio", "test_dock_proportions", "test_dock_state_restart", "test_deinterlace_mode_load", "test_source_deinterlace", "test_hotkey_capture_mnemonic", "test_volume_meter_ticker", "test_source_transition_video", "test_raw_output_resume_audio", "test_pulse_monitor_latency")
 TEST_GRAPH = ROOT / "test" / "cmocka" / "build" / "test-graph.d"
 
 
@@ -259,6 +263,47 @@ class SanitizeHarnessTest(unittest.TestCase):
         # The binary the test names never appears in the command line.
         self.assertEqual(self.module.test_command(self.module.Test("test_other", "", (str(binary),))), [])
 
+    def test_only_the_display_wrapper_is_dropped(self):
+        """The private sound server wrapper stays in front of the binary, or
+        the pulse tests exit 77 under every tool (#7889)."""
+        binary = self.executable("test_pulse_monitor_device")
+        wrapper = ("/usr/bin/uv", "run", "--script", "/src/test/cmocka/test_pulse_monitor_device.py")
+        cases = {
+            # ctest's own forms of the display wrappers (ctest --show-only).
+            "no display wrapper": (),
+            "xvfb-run -a": ("/usr/bin/xvfb-run", "-a"),
+            "xvfb-run -s <screen>": ("/usr/bin/xvfb-run", "-a", "-s", "-screen 0 1280x1024x24 -noreset"),
+            "xvfb-run --server-args=": ("/usr/bin/xvfb-run", "-a", "--server-args=-screen 0 1280x1024x24 -noreset"),
+            "xvfb-run-or-display.sh": ("/src/test/cmocka/xvfb-run-or-display.sh", "-a"),
+        }
+        for label, display in cases.items():
+            with self.subTest(label):
+                test = self.module.Test(
+                    name="test_pulse_monitor_device", workdir="", command=(*display, *wrapper, str(binary), "--verbose")
+                )
+                self.assertEqual(self.module.test_command(test), [*wrapper, str(binary), "--verbose"])
+
+    def test_valgrind_runs_the_binary_without_its_wrappers(self):
+        """valgrind in front of uv would check uv and python, not the test, and
+        the pipewire wrappers take the binary as their only argument (#7889).
+        ASan and TSan keep the wrapper."""
+        binary = self.executable("test_pulse_monitor_device")
+        wrapper = ["/usr/bin/uv", "run", "--script", "/src/test/cmocka/test_pulse_monitor_device.py"]
+        test = self.module.Test(name="test_pulse_monitor_device", workdir=str(self.out), command=())
+        layout = self.module.Layout(root=self.out, out=self.out, build=self.out, inst=self.out, bin_dir=self.out)
+        (self.out / "tests").mkdir()
+        for tool in ("valgrind", "asan", "tsan"):
+            with self.subTest(tool), patch.object(self.module.subprocess, "Popen") as popen:
+                popen.return_value.wait.return_value = 0
+                popen.return_value.returncode = 0
+                self.assertEqual(self.module.run_one_test(tool, test, [*wrapper, str(binary), "-v"], layout), 0)
+                command = popen.call_args.args[0]
+                if tool == "valgrind":
+                    self.assertEqual(command[: len(self.module.VALGRIND)], list(self.module.VALGRIND))
+                    self.assertEqual(command[len(self.module.VALGRIND) + 1 :], [str(binary), "-v"])
+                else:
+                    self.assertEqual(command, [*wrapper, str(binary), "-v"])
+
     def test_a_non_executable_binary_is_not_run(self):
         missing = self.out / "test_missing"
         self.assertEqual(self.module.test_command(self.module.Test("test_missing", "", (str(missing),))), [])
@@ -318,19 +363,26 @@ class SanitizeHarnessTest(unittest.TestCase):
             ],
         )
 
-    def test_lsan_suppressions_are_the_ffmpeg_probe_only(self):
+    def test_the_log_kinds_are_the_ones_the_triage_reads(self):
+        from test_sanitize_triage import SANITIZER_LOGS
+
+        self.assertEqual(set(self.module.SANITIZER_OPTIONS), set(SANITIZER_LOGS))
+
+    def test_lsan_suppressions_are_ffmpeg_and_fontconfig_only(self):
         """FFmpeg 8.0.1 leaks while probing a VP9-alpha WebM that starts
         between keyframes, with no OBS frame below avformat_find_stream_info
         (#3365). One entry point, never a module: libavcodec.so would also
         hide an AVPacket OBS forgets to free. LSAN_OPTIONS names no log_path,
-        so the reports stay in the log ASAN_OPTIONS names."""
+        so the reports stay in the log ASAN_OPTIONS names. fontconfig keeps
+        its own configuration until FcFini(), which Qt does not call (#7911);
+        OBS does not call FcConfigGetFonts()."""
         for options in (self.module.sanitizer_options(self.out),
                         self.module.sanitizer_options(self.out / "tests", "test_core.", fast_unwind=True)):
             lsan = options["LSAN_OPTIONS"]
             self.assertNotIn("log_path", lsan)
             path = Path(next(o.split("=", 1)[1] for o in lsan.split(":") if o.startswith("suppressions=")))
             lines = [line for line in path.read_text().splitlines() if line and not line.startswith("#")]
-            self.assertEqual(lines, ["leak:avformat_find_stream_info"])
+            self.assertEqual(lines, ["leak:avformat_find_stream_info", "leak:FcConfigGetFonts"])
 
     def test_valgrind_suppressions_are_the_mesa_draw_leak_only(self):
         """Mesa's llvmpipe keeps one block it allocates during the first draw
@@ -452,6 +504,35 @@ class SanitizeHarnessTest(unittest.TestCase):
         self.assertIn('tsan = ["obs-util/tsan"]', (ROOT / "rust/libobs-rust/Cargo.toml").read_text(encoding="utf-8"))
         default = (ROOT / "rust/libobs-rust/Cargo.toml").read_text(encoding="utf-8").split("default = ")[1].split("\n")[0]
         self.assertNotIn("tsan", default)
+
+    def test_the_tsan_rust_pass_instruments_rust_and_its_standard_library(self):
+        """tsan stays as it is; tsan-rust builds Rust with TSan (#7940). Without
+        an instrumented standard library every Rust lock gives false reports."""
+        self.assertEqual(self.module.TOOL_FLAGS["tsan-rust"], self.module.TOOL_FLAGS["tsan"])
+        with patch.dict(os.environ, {"RUSTFLAGS": "-Cforce-frame-pointers=yes"}):
+            env = self.module.rust_environment("tsan-rust")
+        self.assertEqual(env["RUSTFLAGS"], "-Cforce-frame-pointers=yes -Zsanitizer=thread")
+        self.assertEqual(env["CARGO_UNSTABLE_BUILD_STD"], "std,panic_abort")
+        # soldr's Forge backend ignores the sanitizer with a warning and exit 0.
+        self.assertEqual(env["SOLDR_CODEGEN_BACKEND"], "llvm")
+        # Else a Rust frame in a report has no file and line.
+        self.assertEqual(env["CARGO_PROFILE_RELEASE_DEBUG"], "line-tables-only")
+        for tool in ("asan", "tsan", "valgrind"):
+            self.assertEqual(self.module.rust_environment(tool), {}, tool)
+
+    def test_the_tsan_rust_pass_does_not_annotate(self):
+        """TSan sees the Rust locks itself there, so an annotation could only
+        hide a race (#7940)."""
+        self.assertNotIn("-DOBS_RUST_TSAN=ON", self.module.tool_cmake_args("tsan-rust"))
+
+    def test_the_tsan_rust_pass_runs_like_the_tsan_pass(self):
+        self.assertTrue(self.module.is_skipped("tsan-rust", "test_utf8"))
+        self.assertEqual(self.module.launch_timing("tsan-rust", 45), (45, 60))
+        self.assertEqual(self.module.test_timeout("tsan-rust", "test_core"), 600)
+        self.assertTrue(self.module.private_displays("tsan-rust"))
+        with patch.dict(os.environ, {}):
+            os.environ.pop("SANITIZE_JOBS", None)
+            self.assertEqual(self.module.unit_test_jobs("tsan-rust"), os.cpu_count() or 1)
 
     def test_valgrind_stretches_the_launch_window(self):
         self.assertEqual(self.module.launch_timing("asan", 45), (45, 60))
@@ -691,6 +772,248 @@ exit 0
 """
 
 
+class TsanTestCase(unittest.TestCase):
+    """Builds small programs with the compiler's own ThreadSanitizer."""
+
+    def setUp(self):
+        self.module = load_module()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+
+    def build(self, name: str, *arguments: str) -> subprocess.CompletedProcess[str]:
+        command = ["cc", "-O2", "-g1", *arguments, "-o", str(self.tmp / name), "-pthread"]
+        return subprocess.run(command, capture_output=True, text=True)
+
+    def run_program(self, name: str) -> subprocess.CompletedProcess[str]:
+        env = dict(os.environ, TSAN_OPTIONS="exitcode=66")
+        return subprocess.run([str(self.tmp / name)], capture_output=True, text=True, env=env, timeout=120)
+
+    def require_tsan(self) -> None:
+        source = self.tmp / "plain_join.c"
+        source.write_text(
+            "#include <pthread.h>\n"
+            "static void *run(void *p) { return p; }\n"
+            "int main(void)\n{\n\tpthread_t t;\n"
+            "\treturn pthread_create(&t, 0, run, 0) || pthread_join(t, 0);\n}\n",
+            encoding="utf-8",
+        )
+        built = self.build("plain_join", "-fsanitize=thread", str(source))
+        if built.returncode:
+            self.skipTest("cc has no libtsan")
+        ran = self.run_program("plain_join")
+        if ran.returncode:
+            self.skipTest(f"TSan does not run here: {ran.stderr.strip()[-200:]}")
+
+
+@unittest.skipUnless(is_linux() and shutil.which("cc"), "needs a Linux C compiler")
+class TsanClockjoinTest(TsanTestCase):
+    """Qt 6.9 joins its threads with pthread_clockjoin_np(), which GCC's
+    libtsan does not know: it stopped a test at its next thread (#7906)."""
+
+    def test_the_program_holds_for_glibc(self):
+        """The contract below is glibc's own, not only the forwarder's."""
+        built = self.build("glibc", str(SANITIZE / "clockjoin_check.c"))
+        self.assertEqual(built.returncode, 0, built.stderr)
+        ran = self.run_program("glibc")
+        self.assertEqual((ran.returncode, ran.stdout), (0, "ok\n"), ran.stderr)
+
+    def test_tsan_sees_a_clock_join(self):
+        self.require_tsan()
+        with redirect_stdout(io.StringIO()):
+            flags = self.module.tsan_clockjoin_flags(self.tmp)
+        built = self.build("tsan", "-fsanitize=thread", str(SANITIZE / "clockjoin_check.c"), *flags)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        ran = self.run_program("tsan")
+        self.assertEqual((ran.returncode, ran.stdout), (0, "ok\n"), ran.stderr)
+
+    def test_an_uninstrumented_library_calls_the_forwarder(self):
+        """Qt is such a library, and a test can load it with dlopen()."""
+        self.require_tsan()
+        library = self.tmp / "library.c"
+        library.write_text(
+            "#define _GNU_SOURCE\n#include <pthread.h>\n"
+            "int join(pthread_t t) { return pthread_clockjoin_np(t, 0, CLOCK_MONOTONIC, 0); }\n",
+            encoding="utf-8",
+        )
+        program = self.tmp / "program.c"
+        program.write_text(
+            "#include <dlfcn.h>\n#include <pthread.h>\n"
+            "static void *run(void *p) { return p; }\n"
+            "int main(int argc, char **argv)\n{\n"
+            "\tvoid *library = dlopen(argv[argc - 1], RTLD_NOW);\n"
+            "\tif (!library) return 2;\n"
+            '\tint (*join)(pthread_t) = (int (*)(pthread_t))dlsym(library, "join");\n'
+            "\tfor (int i = 0; i < 3; i++) {\n\t\tpthread_t t;\n"
+            "\t\tif (pthread_create(&t, 0, run, 0) || join(t)) return 1;\n\t}\n"
+            "\treturn 0;\n}\n",
+            encoding="utf-8",
+        )
+        built = self.build("library.so", "-shared", "-fPIC", str(library))
+        self.assertEqual(built.returncode, 0, built.stderr)
+        with redirect_stdout(io.StringIO()):
+            flags = self.module.tsan_clockjoin_flags(self.tmp)
+        built = self.build("program", "-fsanitize=thread", str(program), *flags, "-ldl")
+        self.assertEqual(built.returncode, 0, built.stderr)
+        ran = subprocess.run(
+            [str(self.tmp / "program"), str(self.tmp / "library.so")], capture_output=True, text=True, timeout=120
+        )
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+
+    def test_a_libtsan_that_knows_the_function_gets_no_forwarder(self):
+        """GCC may add it, as LLVM did; then tsan_clockjoin.c can go."""
+        libtsan = self.tmp / "libtsan.so.2"
+        libtsan.write_bytes(b"\0pthread_timedjoin_np\0pthread_clockjoin_np\0")
+        printed = io.StringIO()
+        with redirect_stdout(printed):
+            self.assertEqual(self.module.tsan_clockjoin_flags(self.tmp, libtsan), [])
+        self.assertIn("tsan_clockjoin.c can go", printed.getvalue())
+        self.assertFalse((self.tmp / "tsan_clockjoin.o").exists())
+
+    def test_only_executables_link_it(self):
+        def linker_flags(exe_flags: str) -> dict[str, str]:
+            command = self.module.configure_command(
+                src=Path("/src"), build=Path("/b"), build_type="RelWithDebInfo", flags="-fx", backend="HYBRID",
+                version="", exe_flags=exe_flags,
+            )
+            return dict(a[2:].split("=", 1) for a in command if "_LINKER_FLAGS=" in a)
+
+        plain, linked = linker_flags(""), linker_flags("/b/tsan_clockjoin.o")
+        self.assertEqual(linked.pop("CMAKE_EXE_LINKER_FLAGS"), plain.pop("CMAKE_EXE_LINKER_FLAGS") + " /b/tsan_clockjoin.o")
+        self.assertEqual(linked, plain)
+
+    def test_only_the_tsan_pass_links_it(self):
+        for tool, wanted in (("tsan", True), ("tsan-rust", True), ("asan", False), ("valgrind", False)):
+            with self.subTest(tool=tool):
+                layout = self.module.Layout.for_tool(tool, "RelWithDebInfo")
+                layout = replace(layout, out=self.tmp, build=self.tmp / tool)
+                with (
+                    patch.dict(os.environ),
+                    patch.object(self.module, "run_logged", side_effect=lambda command, **_: command[0] == "rustup") as logged,
+                    patch.object(self.module, "tail", return_value=""),
+                    patch.object(self.module, "tsan_clockjoin_flags", return_value=["/x/tsan_clockjoin.o"]),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.module.build_obs(tool, "-fx", "RelWithDebInfo", layout)
+                self.assertEqual("/x/tsan_clockjoin.o" in " ".join(logged.call_args.args[0]), wanted)
+
+
+# What bitstream_reader_init() and _read_bits() of libobs-rust do, in C: built
+# with TSan it stands for an instrumented archive, without for any other.
+FAKE_RUST = """
+#include <util/bitstream.h>
+void bitstream_reader_init(struct bitstream_reader *r, uint8_t *data, size_t len)
+{ r->pos = 0; r->subPos = 0x80; r->buf = data; r->len = len; }
+uint8_t bitstream_reader_read_bits(struct bitstream_reader *r, int bits)
+{ r->pos = (uint8_t)(r->pos + bits); return r->pos; }
+"""
+
+
+@unittest.skipUnless(is_linux() and all(map(shutil.which, ("cc", "ar", "nm", "objdump"))), "needs a Linux C toolchain")
+class RustIsInstrumentedTest(TsanTestCase):
+    """The tsan-rust pass stops when its Rust code is not instrumented: with
+    soldr's Forge backend it would build, run and report nothing (#7940)."""
+
+    def tree(self, archive: str, library: str) -> Path:
+        """A build tree with a Rust archive and a libobs, each instrumented or not."""
+        self.require_tsan()
+        build = self.tmp / "build"
+        archives = build / "cargo/build/x86_64-unknown-linux-gnu/release"
+        (build / "libobs").mkdir(parents=True)
+        archives.mkdir(parents=True)
+        source = self.tmp / "fake_rust.c"
+        source.write_text(FAKE_RUST, encoding="utf-8")
+        compile_command = ["cc", "-O2", "-fPIC", f"-I{ROOT / 'libobs'}", str(source)]
+        flags = {"instrumented": ["-fsanitize=thread"], "plain": []}
+        obj = self.tmp / "fake_rust.o"
+        subprocess.run([*compile_command, *flags[archive], "-c", "-o", str(obj)], check=True)
+        subprocess.run(["ar", "qcs", str(archives / "liblibobs_rust.a"), str(obj)], check=True)
+        output = build / "libobs/libobs.so.30"
+        subprocess.run([*compile_command, *flags[library], "-shared", "-Wl,-soname,libobs.so.30", "-o", str(output)], check=True)
+        return build
+
+    def failures(self, build: Path) -> list[str]:
+        return self.module.rust_check_failures(build, build / "libobs/libobs.so.30")
+
+    def test_an_instrumented_build_passes(self):
+        self.assertEqual(self.failures(self.tree("instrumented", "instrumented")), [])
+
+    def test_a_plain_archive_fails(self):
+        found = self.failures(self.tree("plain", "instrumented"))
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("liblibobs_rust.a", found[0])
+
+    def test_a_plain_library_fails_and_misses_the_race(self):
+        found = "\n".join(self.failures(self.tree("instrumented", "plain")))
+        self.assertIn("libobs.so.30: bitstream_reader_read_bits has no __tsan_ call", found)
+        self.assertIn("rust race: not reported", found)
+        self.assertIn("c race: not reported", found)
+        self.assertNotIn("locked", found)
+
+    def test_a_missing_archive_fails(self):
+        build = self.tree("instrumented", "instrumented")
+        (build / "cargo/build/x86_64-unknown-linux-gnu/release/liblibobs_rust.a").unlink()
+        self.assertIn("no liblibobs_rust.a", "\n".join(self.failures(build)))
+
+    def test_a_report_under_the_lock_fails(self):
+        """An uninstrumented lock would be reported in every correct program."""
+        build = self.tree("instrumented", "instrumented")
+        source = (SANITIZE / "rust_race_check.c").read_text(encoding="utf-8")
+        broken = self.tmp / "no_lock.c"
+        broken.write_text(source.replace("if (locked)", "if (0)"), encoding="utf-8")
+        with patch.object(self.module, "RUST_RACE_CHECK", broken):
+            found = "\n".join(self.failures(build))
+        self.assertIn("rust locked: reported", found)
+
+    def test_a_race_that_one_run_misses_is_tried_again(self):
+        """One unlucky schedule must not cost a nightly its pass."""
+        build = self.tree("instrumented", "instrumented")
+        source = (SANITIZE / "rust_race_check.c").read_text(encoding="utf-8")
+        locked = 'locked = strcmp(argv[2], "locked") == 0;'
+        self.assertIn(locked, source)
+        # Every run adds a byte; the first two of the unlocked case take the lock.
+        runs = self.tmp / "runs"
+        late = self.tmp / "late_race.c"
+        late.write_text(source.replace(locked, f"""{locked}
+	if (!locked) {{
+		FILE *runs = fopen("{runs}", "a+");
+		fputc('x', runs);
+		fseek(runs, 0, SEEK_END);
+		locked = ftell(runs) < 3;
+		fclose(runs);
+	}}"""), encoding="utf-8")
+        with patch.object(self.module, "RUST_RACE_CHECK", late):
+            self.assertEqual(self.failures(build), [])
+        self.assertGreaterEqual(runs.stat().st_size, 3)
+
+    def test_the_c_backend_has_no_tsan_rust_pass(self):
+        with patch.dict(os.environ, RUST_LIBOBS="OFF", SAN_OUT=str(self.tmp / "out")), patch.object(self.module, "build_obs") as build:
+            printed = io.StringIO()
+            with redirect_stderr(printed), redirect_stdout(io.StringIO()):
+                self.assertEqual(self.module.main(["sanitize.py", "tsan-rust"]), 2)
+        build.assert_not_called()
+        self.assertIn("RUST_LIBOBS=OFF", printed.getvalue())
+
+    def test_only_the_tsan_rust_pass_checks_and_a_failure_stops_it(self):
+        for tool, wanted in (("tsan-rust", True), ("tsan", False), ("asan", False)):
+            with self.subTest(tool=tool):
+                layout = replace(self.module.Layout.for_tool(tool, "RelWithDebInfo"), out=self.tmp, build=self.tmp / tool, inst=self.tmp / tool)
+                (layout.inst / "bin").mkdir(parents=True)
+                (layout.inst / "libobs.so.30").touch()
+                write_stub(layout.inst / "bin", "obs", "exit 0\n")
+                printed = io.StringIO()
+                with (
+                    patch.dict(os.environ),
+                    patch.object(self.module, "run_logged", return_value=True),
+                    patch.object(self.module, "tsan_clockjoin_flags", return_value=[]),
+                    patch.object(self.module, "rust_check_failures", return_value=["not instrumented"]) as check,
+                    redirect_stdout(printed),
+                ):
+                    built = self.module.build_obs(tool, "-fx", "RelWithDebInfo", layout)
+                self.assertEqual((check.called, built is None), (wanted, wanted))
+                self.assertEqual("not instrumented" in printed.getvalue(), wanted)
+
+
 class TestIsolationTest(unittest.TestCase):
     """What a pooled test shares (#3238, after #3251). On the one shared Xvfb
     display, tests side by side broke test_xshm_monitor_late in its setup
@@ -846,18 +1169,18 @@ class ParallelUnitTestsTest(unittest.TestCase):
         ]
 
     def test_independent_tests_overlap_and_keep_their_order(self):
+        # Each test waits until all four run. A time limit instead of this
+        # failed on a loaded machine.
+        all_running = threading.Barrier(4, timeout=60)
 
         def runner(tool, test, command, layout):
-            time.sleep(0.5)
+            all_running.wait()
             return 0
 
         with tempfile.TemporaryDirectory() as tmp:
             tests = self.stub_tests(Path(tmp), "test_", 4)
-            start = time.monotonic()
             summary = self.module.run_tests("asan", tests, self.layout(Path(tmp)), runner=runner, jobs=4)
-            elapsed = time.monotonic() - start
             durations = (Path(tmp) / "out" / "tests" / "durations.tsv").read_text(encoding="utf-8")
-        self.assertLess(elapsed, 1.5, "four 0.5 s tests ran one at a time")
         self.assertEqual(summary, [f"test_{i} exit=0" for i in range(4)])
         self.assertEqual([line.split("\t")[0] for line in durations.splitlines()], [f"test_{i}" for i in range(4)])
 
@@ -931,7 +1254,7 @@ class UnwindPolicyTest(unittest.TestCase):
         # Declared with FFmpeg:: or OBS::media-playback in tests.d/*.cmake and
         # build/test-graph.d: a leak inside FFmpeg must still name its OBS
         # caller, which the fast unwinder cannot (#2035).
-        for name in ("test_media_alpha_network", "test_media_remux", "test_svt_av1", "test_ffmpeg_mux_helper"):
+        for name in ("test_media_alpha_network", "test_media_remux", "test_svt_av1", "test_ffmpeg_mux_unwritable_path"):
             self.assertIn(name, policy.ffmpeg, name)
             self.assertFalse(policy.fast_unwind("asan", name), name)
         # The hand-kept exception: no FFmpeg library, but it dlopens every

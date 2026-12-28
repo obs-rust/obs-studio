@@ -584,6 +584,51 @@ class IdentityBuildSelectionTest(unittest.TestCase):
         self.assertLess(option, root.index("include(app-identity)"))
         self.assertLess(option, root.index("include(defaults)"))
 
+    def configure_options(self, *args, runs=1):
+        """The top-level brand options and the libobs backend, after `runs`
+        configures of one build tree. Only the first one gets `args`."""
+        root = (ROOT / "CMakeLists.txt").read_text()
+        options = root.split("# Product identity is independent", 1)[1]
+        options = "#" + options.split("include(compilerconfig)", 1)[0]
+        backend = (ROOT / "libobs/cmake/implementation.cmake").read_text()
+        backend = backend.split("if(NOT OBS_LIBOBS_BACKEND", 1)[0]
+        with tempfile.TemporaryDirectory(prefix="obs-brand-option-") as scratch:
+            directory = Path(scratch)
+            (directory / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.28)\nproject(brand LANGUAGES NONE)\n"
+                + options
+                + backend
+                + 'message(STATUS "brand=${OBS_BRAND_RUST} backend=${OBS_LIBOBS_BACKEND}")\n'
+            )
+            for run in range(runs):
+                result = subprocess.run(
+                    ["cmake", "-S", scratch, "-B", str(directory / "build")]
+                    + (list(args) if run == 0 else []),
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+        values = re.search(r"brand=(\w+) backend=(\w+)", result.stdout).groups()
+        return values, "ENABLE_RUST_LIBOBS" in result.stderr
+
+    def test_the_old_option_warns_and_selects_only_the_brand(self):
+        for args, brand, warns in (
+            ((), "ON", False),
+            (("-DENABLE_RUST_LIBOBS=OFF",), "OFF", True),
+            (("-DENABLE_RUST_LIBOBS=ON",), "ON", True),
+            (("-DOBS_BRAND_RUST=OFF",), "OFF", False),
+            (("-DENABLE_RUST_LIBOBS=OFF", "-DOBS_BRAND_RUST=ON"), "ON", False),
+            (("-DENABLE_RUST_LIBOBS=ON", "-DOBS_BRAND_RUST=OFF"), "OFF", False),
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(
+                    self.configure_options(*args), ((brand, "HYBRID"), warns)
+                )
+                # A later configure of the same tree keeps the brand.
+                self.assertEqual(
+                    self.configure_options(*args, runs=2), ((brand, "HYBRID"), False)
+                )
+
     def test_release_uses_explicit_rust_build_selection(self):
         workflow = (ROOT / ".github/workflows/release-rust.yaml").read_text()
         build = workflow.split("- name: Build OBS-Studio-Rust", 1)[1].split(

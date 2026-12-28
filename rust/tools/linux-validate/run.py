@@ -18,7 +18,7 @@
                      at the first failure (ctest --repeat until-fail:N)
       --tests REGEX  override the repeat filter (requires --repeat)
     Filters must be nonblank and match at least one test.
-    e.g. run.py --targets test_ffmpeg_mux_helper --only-tests '^test_ffmpeg_mux_helper$'
+    e.g. run.py --targets test_ffmpeg_mux_process --only-tests '^test_ffmpeg_mux_process$'
     e.g. run.py --repeat 100 --tests 'test_threading|test_task'
 
 Runs validate.sh through `uv run --script ci/docker_task.py`, the stand-in for

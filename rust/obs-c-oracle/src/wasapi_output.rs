@@ -43,6 +43,12 @@ unsafe extern "C" {
     pub fn oracle_wasapi_registered() -> c_int;
     /// `audio_monitor_create()` gave a monitor.
     pub fn oracle_wasapi_created() -> c_int;
+    /// `monitor->stream_lost`.
+    pub fn oracle_wasapi_stream_lost() -> c_int;
+    /// `monitor->retry_wait`, or 0 without a monitor.
+    pub fn oracle_wasapi_retry_wait() -> c_longlong;
+    /// `monitor->retry_at`, or 0 without a monitor.
+    pub fn oracle_wasapi_retry_at() -> c_longlong;
 }
 
 /// `enum oracle_wasapi_probe_scenario` in oracle/wasapi_output_host.h.
@@ -102,6 +108,16 @@ pub const PLAYBACK_DRAG: c_int = 11;
 pub const PLAYBACK_STALE: c_int = 12;
 /// The video stood still: the audio plays without being synced to it.
 pub const PLAYBACK_STALLED: c_int = 13;
+/// `GetBuffer()` fails again, and the loss is logged already.
+pub const PLAYBACK_GET_BUFFER_FAILS_AGAIN: c_int = 14;
+/// A packet plays after a logged loss.
+pub const PLAYBACK_PLAYS_AGAIN: c_int = 15;
+/// The device could not be opened, and the wait is not over.
+pub const PLAYBACK_WAITS: c_int = 16;
+/// The first try to open the device after a loss fails.
+pub const PLAYBACK_OPEN_FAILS: c_int = 17;
+/// The wait is over, and the next try fails too.
+pub const PLAYBACK_OPEN_FAILS_AGAIN: c_int = 18;
 
 /// `enum oracle_wasapi_playback_field` in oracle/wasapi_output_host.h: the
 /// monitor the scenario left behind, in order.
@@ -127,6 +143,12 @@ pub const PLAYBACK_BUF_SIZE: usize = 8;
 pub const PLAYBACK_OUTPUT_FRAMES: usize = 9;
 /// The sum of the floats the device was given, 0 when nothing was written.
 pub const PLAYBACK_OUTPUT_CHECKSUM: usize = 10;
+/// `monitor->stream_lost`.
+pub const PLAYBACK_STREAM_LOST: usize = 11;
+/// `monitor->retry_wait`.
+pub const PLAYBACK_RETRY_WAIT: usize = 12;
+/// `monitor->retry_at`.
+pub const PLAYBACK_RETRY_AT: usize = 13;
 
 unsafe extern "C" {
     /// Runs one `enum oracle_wasapi_playback_scenario` from a clean host and

@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_scripting_swig_type_cache": {
+      "sources": [
+        "test/cmocka/test_scripting_swig_type_cache.c"
+      ],
+      "header_libraries": [
+        "OBS::headless-characterization-headers"
+      ],
+      "watch_inputs": [
+        "shared/obs-scripting/obs-scripting-lua-source.c.h",
+        "shared/obs-scripting/obs-scripting-lua.c.h",
+        "shared/obs-scripting/obs-scripting-python.c.h"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        },
+        {
+          "name": "Threads::Threads",
+          "requires": {
+            "not": "OS_WINDOWS"
+          }
+        }
+      ],
+      "compile_options": [
+        {
+          "name": "-Wno-unused-parameter",
+          "requires": {
+            "not": "MSVC"
+          }
+        }
+      ]
+    }
+  },
+  "tests": {
+    "test_scripting_swig_type_cache": {
+      "target": "test_scripting_swig_type_cache",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 30
+    }
+  }
+}

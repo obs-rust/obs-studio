@@ -1,0 +1,5 @@
+# `obs-core::video_stop_requested`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-video-stop-requested.c.h` | `obs-core::video_stop_requested` | Swapped in hybrid `libobs` (group `libobs.ported-video-stop-requested`, the original C as the C reference). `stop_requested()`, the graphics thread's per-frame check that every mix's output has stopped, is a C bridge to `obs_video_stop_requested`, declared in `obs-video-stop-requested.h` without `EXPORT` and hidden. The bridge passes the core, accessors for `mixes_mutex`, `mixes.num` and mix `i`'s `video`, and `video_output_stopped()`, so the mix list stays C-owned and the Rust reads no private layout. The Rust takes the lock once around the walk, reads the count once under it and asks every mix in order, with no early exit. The unchanged `test_video_stop_requested` runs against the C reference and, as `test_video_stop_requested_rust`, against the Rust. Tier 3 runs the original C and the Rust over the same real core and compares the answer, every query (its video and whether the mutex was held) and the released mutex, over every vector up to six mixes and random lists. No intentional differences. |

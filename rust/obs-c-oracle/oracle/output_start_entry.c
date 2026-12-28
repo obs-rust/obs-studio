@@ -11,13 +11,14 @@
  * are the C oracle_obs_output_start_service() of oracle/output_start.c and
  * oracle_obs_output_raw_audio_delay_on() of oracle/output_raw_audio.c, so the
  * whole original is C. obs_service_can_try_to_connect(),
- * obs_service_initialize(), obs_output_delay_start(),
- * obs_output_actual_start() and do_output_signal() are recording stand-ins
- * shared by both: each records what it is called with and answers what the
- * script says. Every log line goes through a recording log handler, with its
- * level and formatted text; after the call the log gets the result and the
- * starting and delay_active state. Planted mutants of the original run
- * through the same probe. No intentional differences. */
+ * obs_service_initialize(), obs_output_delay_start_checked(),
+ * obs_output_actual_start_checked(), do_output_signal() and the video reset
+ * lock/unlock are recording stand-ins shared by both: each records what it
+ * is called with and answers what the script says. Every log line goes
+ * through a recording log handler, with its level and formatted text; after
+ * the call the log gets the result and the starting and delay_active state.
+ * Planted mutants of the original run through the same probe. No intentional
+ * differences. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include <stdio.h>
@@ -149,14 +150,14 @@ static bool ss_initialize(obs_service_t *service, obs_output_t *output)
 	return current_run->script->initializes != 0;
 }
 
-/* obs_output_delay_start(), recorded for both sides. */
+/* obs_output_delay_start() and its checked variant, recorded for both sides. */
 static bool ss_delay_start(obs_output_t *output)
 {
 	record(OP_DELAY_START, output == current_run->output, 0);
 	return current_run->script->delay_starts != 0;
 }
 
-/* obs_output_actual_start(), recorded for both sides. */
+/* obs_output_actual_start_checked(), recorded for both sides. */
 static bool ss_actual_start(obs_output_t *output)
 {
 	record(OP_ACTUAL_START, output == current_run->output, 0);
@@ -173,6 +174,8 @@ static void ss_signal(struct obs_output *output, const char *signal)
 #define obs_service_can_try_to_connect ss_can_connect
 #define obs_service_initialize ss_initialize
 #define obs_output_delay_start ss_delay_start
+#define obs_output_delay_start_checked ss_delay_start
+#define obs_output_actual_start_checked ss_actual_start
 #define obs_output_actual_start ss_actual_start
 #define do_output_signal ss_signal
 #include "libobs/obs-output-start-entry-fields.c.h"
@@ -254,6 +257,7 @@ static bool mutant_start(obs_output_t *output)
 }
 
 #undef do_output_signal
+#undef obs_output_actual_start_checked
 #undef obs_output_actual_start
 #undef obs_output_delay_start
 #undef obs_service_initialize

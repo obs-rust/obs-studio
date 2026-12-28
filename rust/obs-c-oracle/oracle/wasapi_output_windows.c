@@ -98,6 +98,7 @@ struct obs_core *oracle_wasapi_obs;
 
 /* `monitoring_device_id` is a `char *`; the C compares it with strcmp. */
 static char default_id[] = "default";
+static char speaker_id[] = "speaker-id";
 
 enum fail_step {
 	STEP_NONE = 0,
@@ -109,6 +110,13 @@ enum fail_step {
 };
 
 static int fail_step;
+
+/* No product code names this interface any more (#8000); the fake client still
+ * offers it, so the parity test sees it if the C ever asks. */
+static const GUID oracle_iid_audio_client3 = {0x7ED4EE07,
+					      0x8E67,
+					      0x4CD4,
+					      {0x8C, 0x1A, 0x2B, 0x7A, 0x59, 0x87, 0xAD, 0x42}};
 
 /* The IAudioClient3 probe's knobs (#6800, unit B): whether QueryInterface
  * hands the interface out, what the engine period says and what
@@ -532,7 +540,7 @@ static HRESULT STDMETHODCALLTYPE client_qi(IAudioClient3 *self, REFIID riid, voi
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
-	if (IsEqualIID(riid, &IID_IAudioClient3)) {
+	if (IsEqualIID(riid, &oracle_iid_audio_client3)) {
 		probe_trace("query_client3");
 		if (!probe_has_client3)
 			return E_NOINTERFACE;
@@ -935,6 +943,9 @@ static int field_source_has_video;
 static int field_callback;
 static int field_registered;
 static int field_created;
+static int field_stream_lost;
+static int64_t field_retry_wait;
+static int64_t field_retry_at;
 
 static void record(void)
 {
@@ -949,6 +960,9 @@ static void record(void)
 		field_callback = 0;
 		field_registered = 0;
 		field_created = 0;
+		field_stream_lost = 0;
+		field_retry_wait = 0;
+		field_retry_at = 0;
 		return;
 	}
 	field_created = 1;
@@ -961,6 +975,9 @@ static void record(void)
 	field_source_has_video = fake_monitor->source_has_video;
 	field_callback = fake_callback;
 	field_registered = (int)obs->audio.monitors.num;
+	field_stream_lost = fake_monitor->stream_lost;
+	field_retry_wait = (int64_t)fake_monitor->retry_wait;
+	field_retry_at = (int64_t)fake_monitor->retry_at;
 }
 
 /* The host every scenario starts from: one core, one source without video, a
@@ -969,6 +986,7 @@ static void record(void)
 static void setup_host(void)
 {
 	trace_len = 0;
+	playback_now_ns = 1000000000;
 	fake_monitor = NULL;
 	fake_callback = 0;
 	fail_step = STEP_NONE;
@@ -1020,6 +1038,10 @@ void oracle_wasapi_run(int scenario)
 		break;
 	case ORACLE_WASAPI_NO_DEVICE_ID:
 		obs->audio.monitoring_device_id = NULL;
+		break;
+	case ORACLE_WASAPI_EXPLICIT_ENDPOINT_FAILS:
+		obs->audio.monitoring_device_id = speaker_id;
+		fail_step = STEP_DEVICE;
 		break;
 	default:
 		obs->audio.monitoring_device_id = default_id;
@@ -1130,7 +1152,7 @@ int64_t oracle_wasapi_probe_legacy_duration(void)
 
 /* The monitor the last scenario left behind, in the order of
  * enum oracle_wasapi_playback_field. */
-enum { PLAYBACK_FIELD_COUNT = 11 };
+enum { PLAYBACK_FIELD_COUNT = 14 };
 
 static int64_t playback_fields[PLAYBACK_FIELD_COUNT];
 
@@ -1167,6 +1189,9 @@ static void record_playback(struct audio_monitor *monitor)
 	playback_fields[ORACLE_WASAPI_PLAYBACK_BUF_SIZE] = (int64_t)monitor->buf.num;
 	playback_fields[ORACLE_WASAPI_PLAYBACK_OUTPUT_FRAMES] = (int64_t)playback_output_frames;
 	playback_fields[ORACLE_WASAPI_PLAYBACK_OUTPUT_CHECKSUM] = (int64_t)playback_output_checksum;
+	playback_fields[ORACLE_WASAPI_PLAYBACK_STREAM_LOST] = monitor->stream_lost;
+	playback_fields[ORACLE_WASAPI_PLAYBACK_RETRY_WAIT] = (int64_t)monitor->retry_wait;
+	playback_fields[ORACLE_WASAPI_PLAYBACK_RETRY_AT] = (int64_t)monitor->retry_at;
 }
 
 /* One on_audio_playback() of the C reference on a monitor with a live client,
@@ -1282,6 +1307,28 @@ void oracle_wasapi_playback_run(int scenario)
 		monitor.prev_video_ts = 500000000;
 		monitor.time_since_prev = 100000001;
 		break;
+	case ORACLE_WASAPI_PLAYBACK_GET_BUFFER_FAILS_AGAIN:
+		playback_get_buffer_hr = E_FAIL;
+		monitor.stream_lost = true;
+		break;
+	case ORACLE_WASAPI_PLAYBACK_PLAYS_AGAIN:
+		monitor.stream_lost = true;
+		monitor.retry_wait = 4000000000;
+		monitor.retry_at = 1000000000;
+		break;
+	case ORACLE_WASAPI_PLAYBACK_WAITS:
+	case ORACLE_WASAPI_PLAYBACK_OPEN_FAILS:
+	case ORACLE_WASAPI_PLAYBACK_OPEN_FAILS_AGAIN:
+		fail_step = STEP_DEVICE;
+		monitor.client = NULL;
+		monitor.render = NULL;
+		monitor.resampler = NULL;
+		monitor.stream_lost = true;
+		if (scenario != ORACLE_WASAPI_PLAYBACK_OPEN_FAILS) {
+			monitor.retry_wait = 1000000000;
+			monitor.retry_at = scenario == ORACLE_WASAPI_PLAYBACK_WAITS ? 1000000001 : 1000000000;
+		}
+		break;
 	}
 
 	memset(&audio, 0, sizeof(audio));
@@ -1358,4 +1405,19 @@ int oracle_wasapi_registered(void)
 int oracle_wasapi_created(void)
 {
 	return field_created;
+}
+
+int oracle_wasapi_stream_lost(void)
+{
+	return field_stream_lost;
+}
+
+int64_t oracle_wasapi_retry_wait(void)
+{
+	return field_retry_wait;
+}
+
+int64_t oracle_wasapi_retry_at(void)
+{
+	return field_retry_at;
 }

@@ -1,0 +1,11 @@
+# obs-context-list.c: encoders, outputs, services and the deferred source
+# destroy call them inside libobs; declared in obs-internal.h without EXPORT,
+# so the shims stay hidden.
+obs_context_data_insert
+obs_context_data_remove
+obs_context_wait
+# The walks that live C still does over the registries (#7702).
+obs_context_registry_first
+obs_context_registry_next
+# The shutdown walks over the sources.
+obs_source_registry_walk

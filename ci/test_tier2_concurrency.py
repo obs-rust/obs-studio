@@ -62,7 +62,7 @@ function(add_executable target)
 endfunction()
 add_library(fixture INTERFACE)
 set_target_properties(fixture PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}")
-foreach(alias OBS::libobs OBS::caption Uthash::Uthash OBS::native-test-cmocka OBS::media-playback OBS::pipewire OBS::glad
+foreach(alias OBS::libobs OBS::caption Uthash::Uthash OBS::native-test-cmocka OBS::media-playback OBS::pipewire OBS::pipewire-helpers OBS::glad
     FFmpeg::avcodec FFmpeg::avformat FFmpeg::avutil FFmpeg::swscale FFmpeg::swresample
     gio::gio PkgConfig::INHIBIT_TEST_GLIB PkgConfig::_portal_test_glib
     PkgConfig::_screencast_shm_test_glib PkgConfig::_screencast_resume_test_glib

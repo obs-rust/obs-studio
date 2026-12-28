@@ -22,21 +22,7 @@ fn assert_cases(output: &std::process::Output, name: &str) {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(!text.to_ascii_lowercase().contains("skipped"), "{text}");
-    let count = match name {
-        "test_text_file" => 11,
-        "test_v4l2_vcam_write" => 3,
-        "test_v4l2_vcam_audio" => 21,
-        "test_v4l2_fd_cloexec" => 4,
-        "test_hotkey_background_ui" => 27,
-        "test_hotkey_background_use_key" => 5,
-        _ => panic!("unknown fixture"),
-    };
-    assert_eq!(
-        text.matches(&format!("[  PASSED  ] {count} test(s)."))
-            .count(),
-        1,
-        "{text}"
-    );
+    crate::native_build::replay_output::assert_all_passed(name, &text);
     eprintln!("{name}: {text}");
 }
 #[test]

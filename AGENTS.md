@@ -17,6 +17,27 @@ Fix compatibility failures in Rust OBS. This directive supersedes earlier
 plans to port OBS WebSocket, including `docs/rust-port/websocket-port.md`.
 Changing this policy requires an explicit user request.
 
+## Build host directive: everything is built on Linux
+
+Every build is made on Linux with soldr's cross compiler, for every platform:
+Linux, macOS and Windows, x86_64 and arm64, on PRs, the merge queue, nightlies
+and releases. That covers compiling, linking, packaging, sanitizer builds and
+analyzers, for Rust, C, C++, Objective-C and Swift.
+
+- **macOS and Windows machines only run and verify** what Linux built. The one
+  exception is one short signing job per platform, which uses the platform's
+  own tools on Linux-built files. On macOS that includes making, notarizing and
+  stapling the release DMG (#7104, decision 2). It compiles and links nothing.
+- **Never add or restore a build on a macOS or Windows machine**, also not as
+  a fallback, for one platform, or only at night. When the Linux build lacks a
+  tool, SDK part or runtime, add it to soldr-toolchain and use it through soldr.
+- **Jobs that still build natively are leftovers to remove**, not examples.
+  They are tracked in #7104 (macOS) and #7839 (Windows).
+- **`ci/test_build_hosts.py` checks this.** Every job that can run on macOS or
+  Windows is in `ci/build-hosts.toml`; its native builds can only become fewer.
+
+Changing this policy requires an explicit user request.
+
 ## Worker role
 
 Minimize Rust test executables: use one amalgamated binary for each category
@@ -53,7 +74,9 @@ When the maintainer runs you on a timer (`/loop 30m act as coordinator`,
 also called concierge or steward) to keep work moving while they are away,
 you are the coordinator, not a worker: invoke the `obs-coordinator` skill
 ([.claude/skills/obs-coordinator/SKILL.md](.claude/skills/obs-coordinator/SKILL.md)).
-Each tick, put every green PR into the merge queue; rebase PRs that were
+Each tick, put every green PR into the merge queue; when it falls behind,
+combine up to five similar PRs into one stack; deliver low-risk bug fixes
+together at the front of the queue, flaky-CI fixes first; rebase PRs that were
 ejected from the queue, stacked PRs and PRs about to go in; push fixups;
 review PRs; answer questions; and close stalled follow-ups. Never claim
 or port an issue yourself.
@@ -81,6 +104,10 @@ or `test/`, read and follow
 It defines the four required test tiers (Rust unit tests, unchanged C tests
 against the Rust implementation, differential tests against the original C,
 and black-box protocol tests) and the per-unit workflow.
+
+For an ownership port, read the field classes for that struct in
+[docs/rust-port/ownership-field-classes.md](docs/rust-port/ownership-field-classes.md)
+before classifying its fields.
 
 Before writing a test, touching CI or the sanitizers, or chasing a failure
 that only shows on one host, read
@@ -147,7 +174,7 @@ Environment failures: [troubleshooting](docs/rust-port/troubleshooting.md).
 - For legacy local-gate diagnostics, commit, then run
   `uvx --from git+https://github.com/zackees/ci.yml@a1917ce76598904ce515cd7eec83450c317ea6f2 ci-lint local-gate run`.
   This legacy path remains available for diagnostics; use complete client gates for fast admission and sign only after stamping.
-- Fallback PR execution runs the lanes its changed paths select (the `LANES` table in `ci/ci_scope.py`: Fast Gate always, plus a Linux-hosted Windows MSVC link of every test binary (`ci/windows_link_check.py`) on every non-docs PR and queue run, Tier 2 for libobs/linked crates/`test/cmocka/`, Qt for `frontend/`, a Linux build of only the touched `plugins/<x>`/`shared/<x>` targets; macOS/Windows only for their own platform files). The full OBS app builds never run from a PR path. No label changes what runs. A master push adds every lane a PR defers (Tier 2, Qt, the workspace tests) and runs the macOS/Windows Rust tests and Tier 2 only for paths that select them; it builds no OBS app. Schedule, workflow_dispatch, tags, release branches and the release gate run everything, including the macOS, Windows, Ubuntu and Flatpak app builds (#436).
+- Fallback PR execution runs the lanes its changed paths select (the `LANES` table in `ci/ci_scope.py`: Fast Gate always, plus a Linux-hosted Windows MSVC link of every test binary (`ci/windows_link_check.py`) on every non-docs PR and queue run, Tier 2 for libobs/linked crates/`test/cmocka/`, Qt for `frontend/`, a Linux build of only the touched `plugins/<x>`/`shared/<x>` targets; macOS/Windows only for their own platform files). The full OBS app builds never run from a PR path. No label changes what runs. A master push adds every lane a PR defers (Tier 2, Qt, the workspace tests) and runs the macOS/Windows Rust tests and Tier 2 only for paths that select them; it builds no OBS app. Schedule, workflow_dispatch, tags, release branches and the release gate run everything, including the macOS, Windows, Ubuntu and Flatpak app builds (#436). The macOS and Windows lanes that still compile on their own runners there are leftovers (see "Build host directive").
 
 ## Quick rules
 
@@ -161,7 +188,14 @@ Environment failures: [troubleshooting](docs/rust-port/troubleshooting.md).
   (`ci/check_release_version.py` refuses a version that does not sort after the newest stable), but
   the fix is always the same: bump the crate, e.g. to `1.0.1` after shipping `1.0.0`.
 - Pin `rust-toolchain.toml` (unified with `dylints/*/rust-toolchain.toml`) to the dated nightly supported by the CI soldr version's Forge + Dylint catalogue, and keep `[workspace.metadata.soldr] allow_features = []` in `Cargo.toml` so workspace crates stay stable-compatible; bump it only after a soldr bump (see the testing policy).
-- Never edit existing C tests or public C headers to make a port pass.
+- Never edit existing C tests or public C headers to make a port pass. C test
+  cases that use private fields or unexported C functions may be retired once
+  Rust tests cover the same checks; public-API C tests stay. Follow
+  [the retirement rules](docs/rust-port/testing-policy.md#retiring-c-tests-of-private-code).
+- A PR that changes how much C hybrid libobs compiles books it with
+  `uv run ci/live_c_ratchet.py --update <issue>`; `./lint` fails when the count
+  goes up without a reason. See
+  [docs/rust-port/live-c-ratchet.md](docs/rust-port/live-c-ratchet.md) (#7684).
 - Name crates, binaries and tags per
   [docs/rust-port/naming.md](docs/rust-port/naming.md) (`ci/test_naming.py`
   checks crates): `obs-<area>` ports, product slug `obs-studio-rust`.
@@ -196,6 +230,7 @@ Environment failures: [troubleshooting](docs/rust-port/troubleshooting.md).
   test and diff against current master. See
   [coordination.md](docs/rust-port/coordination.md).
 - Every port starts RED (failing test against stubs) and ends GREEN.
+- Media-pipeline changes (audio, video/HDR, encoders, muxers, outputs, buffering) must follow [Media Pipeline Verification](docs/rust-port/testing-policy.md#media-pipeline-verification) using `uv run --no-project --script ci/media_signal_verify.py` (`audio`, `video`, `av-sync`, `container`) and avoid tiny-packet-only, exit-code-only, luma-only, or unverified-baseline tests (#8158).
 - Do not add new GitHub Actions workflow files without explicit sign-off.
 - Packaging changes (`build-aux/appimage/`, the Flatpak manifest, anything that
   decides what ships in a release artifact) must be covered by a test that runs

@@ -116,6 +116,8 @@ fail:
 	wasapi_enum_free_id(w_id);
 }
 
+bool devices_match(const char *id1, const char *id2);
+
 bool devices_match(const char *id1, const char *id2)
 {
 	char *default_id = NULL;

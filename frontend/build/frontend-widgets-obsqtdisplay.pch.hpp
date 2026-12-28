@@ -8,6 +8,7 @@
 /* widgets/OBSQTDisplay.cpp */
 #include "frontend/widgets/OBSQTDisplay.hpp"
 
+#include <utility/NativeChildPosition.hpp>
 #include <utility/display-helpers.hpp>
 #include <utility/SurfaceEventFilter.hpp>
 

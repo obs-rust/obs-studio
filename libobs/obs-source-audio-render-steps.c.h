@@ -25,10 +25,12 @@ static void custom_audio_render(obs_source_t *source, uint32_t mixers, size_t ch
 
 		if (obs_source_audio_render_custom_clear_before(source->audio_mixers, mixers, mix)) {
 			memset(source->audio_output_buf[mix][0], 0, sizeof(float) * AUDIO_OUTPUT_FRAMES * channels);
+			obs_source_audio_zero_cleared(source, mix, sizeof(float) * AUDIO_OUTPUT_FRAMES * channels);
 		}
 	}
 
 	success = source->info.audio_render(source->context.data, &ts, &audio_data, mixers, channels, sample_rate);
+	obs_source_audio_zero_forget(source);
 	/* The callback may render other sources or submit capture audio. */
 	pthread_mutex_lock(&source->audio_buf_mutex);
 	/* ts is passed but not used when the callback failed. */
@@ -47,6 +49,7 @@ static void custom_audio_render(obs_source_t *source, uint32_t mixers, size_t ch
 
 		if (obs_source_audio_render_custom_clear_after(source->audio_mixers, mix)) {
 			memset(source->audio_output_buf[mix][0], 0, sizeof(float) * AUDIO_OUTPUT_FRAMES * channels);
+			obs_source_audio_zero_cleared(source, mix, sizeof(float) * AUDIO_OUTPUT_FRAMES * channels);
 		}
 	}
 
@@ -105,6 +108,7 @@ static inline void process_audio_source_tick(obs_source_t *source, uint32_t mixe
 
 	for (size_t ch = 0; ch < channels; ch++)
 		deque_peek_front(&source->audio_input_buf[ch], source->audio_output_buf[0][ch], size);
+	obs_source_audio_zero_written(source, 0, channels);
 
 	for (size_t mix = 1; mix < MAX_AUDIO_MIXES; mix++) {
 		if (obs_source_audio_render_tick_stop(audio_submix, mix))
@@ -112,11 +116,13 @@ static inline void process_audio_source_tick(obs_source_t *source, uint32_t mixe
 
 		if (!obs_source_audio_render_tick_copy(audio_submix, source->audio_mixers, mixers, mix)) {
 			memset(source->audio_output_buf[mix][0], 0, size * channels);
+			obs_source_audio_zero_cleared(source, mix, size * channels);
 			continue;
 		}
 
 		for (size_t ch = 0; ch < channels; ch++)
 			memcpy(source->audio_output_buf[mix][ch], source->audio_output_buf[0][ch], size);
+		obs_source_audio_zero_written(source, mix, channels);
 	}
 
 	if (!obs_source_audio_render_tick_volume(audio_submix)) {
@@ -125,8 +131,10 @@ static inline void process_audio_source_tick(obs_source_t *source, uint32_t mixe
 		return;
 	}
 
-	if (obs_source_audio_render_tick_clear_main(source->audio_mixers, mixers))
+	if (obs_source_audio_render_tick_clear_main(source->audio_mixers, mixers)) {
 		memset(source->audio_output_buf[0][0], 0, size * channels);
+		obs_source_audio_zero_cleared(source, 0, size * channels);
+	}
 
 	obs_source_apply_audio_volume(source, mixers, channels, sample_rate);
 	source->audio_pending = false;

@@ -139,13 +139,13 @@ void obs_display_seam_set_update_color_space(obs_display_t *display, bool value)
 /* render_display(): display->enabled */
 bool obs_display_seam_get_enabled(const obs_display_t *display)
 {
-	return display->enabled;
+	return os_atomic_load_bool(&display->enabled);
 }
 
 /* obs_display_init(): display->enabled = true */
 void obs_display_seam_set_enabled(obs_display_t *display, bool value)
 {
-	display->enabled = value;
+	os_atomic_set_bool(&display->enabled, value);
 }
 
 /* render_display_begin(): display->background_color */

@@ -25,7 +25,9 @@
 //! leaves it uninitialized otherwise). The runs that compare log lines swap
 //! the process-wide log handler, so they run in a child process.
 //!
-//! Intentional differences: none. Nothing is excluded. One oracle artifact
+//! Intentional difference (#7955): `reconnecting` is loaded atomically, where
+//! the C reads it plainly; the value is the same. Nothing is excluded.
+//! One oracle artifact
 //! is undone before comparing: `obs_output_set_delay` logs its own name
 //! through `__FUNCTION__`, which in the renamed oracle reads
 //! `oracle_obs_output_set_delay`.
@@ -40,8 +42,9 @@ use std::ptr;
 
 use obs_c_oracle::output_delay::{
     LAYOUT_NAMES, VALUE_NAMES, oracle_obs_output_cleanup_delay, oracle_obs_output_delay_start,
-    oracle_obs_output_delay_stop, oracle_obs_output_get_active_delay, oracle_obs_output_get_delay,
-    oracle_obs_output_set_delay, oracle_output_delay_layout, oracle_output_delay_mutex_create,
+    oracle_obs_output_delay_start_checked, oracle_obs_output_delay_stop,
+    oracle_obs_output_get_active_delay, oracle_obs_output_get_delay, oracle_obs_output_set_delay,
+    oracle_output_delay_layout, oracle_output_delay_mutex_create,
     oracle_output_delay_mutex_destroy, oracle_output_delay_mutex_held, oracle_output_delay_value,
     oracle_process_delay,
 };
@@ -49,8 +52,9 @@ use obs_output::ffi::output_delay::{
     DELAY_MSG_PACKET, DELAY_MSG_START, DELAY_MSG_STOP, LOG_DEBUG, LOG_WARNING, delay_data,
     encoded_callback_t, encoder_packet, encoder_packet_time, obs_output_cleanup_delay,
     obs_output_delay_fields, obs_output_delay_start, obs_output_delay_start_at,
-    obs_output_delay_stop, obs_output_delay_stop_at, obs_output_get_active_delay,
-    obs_output_get_delay, obs_output_set_delay, process_delay, process_delay_at,
+    obs_output_delay_start_checked_at, obs_output_delay_stop, obs_output_delay_stop_at,
+    obs_output_get_active_delay, obs_output_get_delay, obs_output_set_delay, process_delay,
+    process_delay_at,
 };
 use obs_output::{OBS_OUTPUT_DELAY_PRESERVE, OBS_OUTPUT_ENCODED};
 use obs_util::ffi::base::{base_get_log_handler, base_set_log_handler};
@@ -167,19 +171,31 @@ fn layout_matches_c() {
 // ---------------------------------------------------------------------------
 // the test output and the stand-ins both sides call
 
-/// What a stand-in recorded, with whether `delay_mutex` was held.
+/// What a stand-in recorded, with whether `delay_mutex` was held and the
+/// video reset lock state where it matters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Event {
     CanBegin {
         locked: bool,
+        reset_locked: bool,
     },
     InitializeEncoders {
         locked: bool,
         starting: bool,
+        reset_locked: bool,
     },
     BeginCapture {
         locked: bool,
+        reset_locked: bool,
     },
+    Active {
+        reset_locked: bool,
+    },
+    Ready {
+        reset_locked: bool,
+    },
+    ResetUnlock,
+    ResetLock,
     ActualStart {
         locked: bool,
     },
@@ -196,6 +212,7 @@ enum Event {
     Signal {
         locked: bool,
         name: String,
+        reset_locked: bool,
     },
 }
 
@@ -261,6 +278,9 @@ pub(super) struct Fixture {
     delay_capturing: bool,
     callback: encoded_callback_t,
     starting: bool,
+    output_active: bool,
+    ready: bool,
+    reset_locked: bool,
     reconnecting: bool,
     flags: u32,
     name: *mut c_char,
@@ -306,6 +326,9 @@ impl Fixture {
             delay_capturing: false,
             callback: Some(delayed_packet),
             starting: false,
+            output_active: false,
+            ready: true,
+            reset_locked: false,
             reconnecting: false,
             flags: OBS_OUTPUT_ENCODED | OBS_OUTPUT_VIDEO,
             name: NAME.as_ptr().cast_mut(),
@@ -395,6 +418,7 @@ impl Fixture {
                 delay_flags: self.delay_flags,
                 delay_cur_flags: self.delay_cur_flags,
                 restart_refs: self.restart_refs,
+                reset_locked: self.reset_locked,
                 delay_active: self.delay_active,
                 delay_capturing: self.delay_capturing,
                 starting: self.starting,
@@ -455,6 +479,7 @@ struct Fields {
     starting: bool,
     reconnecting: bool,
     flags: u32,
+    reset_locked: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -481,6 +506,9 @@ struct Snapshot {
 thread_local! {
     /// `oracle_output_delay_clock_ns`.
     static CLOCK: Cell<u64> = const { Cell::new(0) };
+    /// The fixture whose stand-ins run in the current step. The reset lock
+    /// helpers have no output argument, as in libobs.
+    static CURRENT: Cell<*mut Fixture> = const { Cell::new(ptr::null_mut()) };
     /// The caller's packet buffers of the running sequence, kept alive
     /// until it ends so no held copy can take one's address.
     static SOURCES: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
@@ -564,6 +592,59 @@ pub unsafe extern "C" fn obs_output_delay_fields(output: *const c_void) -> obs_o
         }
     }
 }
+/// The fixture of the step in progress, for the reset lock stand-ins.
+fn current_fixture<'a>() -> &'a mut Fixture {
+    let ptr = CURRENT.with(Cell::get);
+    assert!(!ptr.is_null(), "reset lock helper outside a fixture step");
+    // SAFETY: set to the live fixture for the duration of the step.
+    unsafe { &mut *ptr }
+}
+
+/// libobs's `obs_output_delay_active`, recorded.
+///
+/// # Safety
+///
+/// `output` is a live [`Fixture`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_output_delay_active(output: *const c_void) -> bool {
+    // SAFETY: caller contract.
+    let o = unsafe { fixture(output) };
+    let reset_locked = o.reset_locked;
+    o.events.push(Event::Active { reset_locked });
+    o.output_active
+}
+
+/// libobs's `obs_output_delay_ready`, recorded.
+///
+/// # Safety
+///
+/// `output` is a live [`Fixture`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_output_delay_ready(output: *const c_void) -> bool {
+    // SAFETY: caller contract.
+    let o = unsafe { fixture(output) };
+    let reset_locked = o.reset_locked;
+    o.events.push(Event::Ready { reset_locked });
+    o.ready
+}
+
+/// libobs's `obs_output_delay_reset_unlock`, recorded.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_output_delay_reset_unlock() {
+    let o = current_fixture();
+    assert!(o.reset_locked, "reset unlock without the reset lock");
+    o.reset_locked = false;
+    o.events.push(Event::ResetUnlock);
+}
+
+/// libobs's `obs_output_delay_reset_lock`, recorded.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_output_delay_reset_lock() {
+    let o = current_fixture();
+    assert!(!o.reset_locked, "nested reset lock");
+    o.reset_locked = true;
+    o.events.push(Event::ResetLock);
+}
 
 /// libobs's `obs_output_delay_signal`, recorded.
 ///
@@ -575,9 +656,11 @@ pub unsafe extern "C" fn obs_output_delay_signal(output: *mut c_void, signal: *c
     // SAFETY: caller contract.
     let (o, name) = unsafe { (fixture(output), CStr::from_ptr(signal)) };
     let locked = o.locked();
+    let reset_locked = o.reset_locked;
     o.events.push(Event::Signal {
         locked,
         name: name.to_string_lossy().into_owned(),
+        reset_locked,
     });
 }
 
@@ -589,7 +672,11 @@ pub unsafe extern "C" fn obs_output_delay_can_begin_data_capture(output: *const 
     // SAFETY: caller contract.
     let o = unsafe { fixture(output) };
     let locked = o.locked();
-    o.events.push(Event::CanBegin { locked });
+    let reset_locked = o.reset_locked;
+    o.events.push(Event::CanBegin {
+        locked,
+        reset_locked,
+    });
     o.can_begin
 }
 
@@ -602,8 +689,12 @@ pub unsafe extern "C" fn obs_output_delay_initialize_encoders(output: *mut c_voi
     let o = unsafe { fixture(output) };
     let locked = o.locked();
     let starting = o.starting;
-    o.events
-        .push(Event::InitializeEncoders { locked, starting });
+    let reset_locked = o.reset_locked;
+    o.events.push(Event::InitializeEncoders {
+        locked,
+        starting,
+        reset_locked,
+    });
     o.initialize
 }
 
@@ -619,7 +710,11 @@ unsafe extern "C" fn begin_data_capture(output: *mut c_void) -> bool {
     // SAFETY: caller contract.
     let o = unsafe { fixture(output) };
     let locked = o.locked();
-    o.events.push(Event::BeginCapture { locked });
+    let reset_locked = o.reset_locked;
+    o.events.push(Event::BeginCapture {
+        locked,
+        reset_locked,
+    });
     o.begin
 }
 
@@ -807,6 +902,9 @@ enum Op {
     Start {
         dt: u64,
     },
+    StartChecked {
+        dt: u64,
+    },
     Stop {
         dt: u64,
     },
@@ -831,6 +929,9 @@ enum Op {
     SetFlags(u32),
     SetActiveDelayNs(u64),
     SetRestartRefs(i32),
+    SetOutputActive(bool),
+    SetReady(bool),
+    SetStarting(bool),
     Results {
         can_begin: bool,
         initialize: bool,
@@ -853,6 +954,7 @@ enum Side {
 fn run_op(side: Side, f: &mut Fixture, op: &Op, now: u64) -> Ret {
     CLOCK.with(|c| c.set(now));
     let o = f.ptr();
+    CURRENT.with(|c| c.set(o.cast::<Fixture>()));
     let target = |null: bool| if null { ptr::null_mut() } else { o };
     // SAFETY: `o` is a live fixture (or null where the C allows it); the
     // packets and times are valid for the calls.
@@ -898,6 +1000,16 @@ fn run_op(side: Side, f: &mut Fixture, op: &Op, now: u64) -> Ret {
                 Side::C => oracle_obs_output_delay_start(o),
                 Side::Rust => obs_output_delay_start_at(o, now),
             }),
+            Op::StartChecked { .. } => {
+                // The checked start takes the reset lock locally for
+                // admission and publication. It must enter and return
+                // unlocked.
+                assert!(!f.reset_locked, "caller held the reset lock");
+                Ret::Bool(match side {
+                    Side::C => oracle_obs_output_delay_start_checked(o),
+                    Side::Rust => obs_output_delay_start_checked_at(o, now),
+                })
+            }
             Op::Stop { .. } => {
                 match side {
                     Side::C => oracle_obs_output_delay_stop(o),
@@ -956,6 +1068,18 @@ fn run_op(side: Side, f: &mut Fixture, op: &Op, now: u64) -> Ret {
                 f.restart_refs = c_long::from(*v);
                 Ret::None
             }
+            Op::SetOutputActive(v) => {
+                f.output_active = *v;
+                Ret::None
+            }
+            Op::SetReady(v) => {
+                f.ready = *v;
+                Ret::None
+            }
+            Op::SetStarting(v) => {
+                f.starting = *v;
+                Ret::None
+            }
             Op::Results {
                 can_begin,
                 initialize,
@@ -979,7 +1103,10 @@ fn run_sequence(ops: &[Op], mut log: Option<&mut Capture>) {
     let mut now: u64 = 1000 * SEC;
     for (i, op) in ops.iter().enumerate() {
         match op {
-            Op::Packet { dt, .. } | Op::Start { dt } | Op::Stop { dt } => {
+            Op::Packet { dt, .. }
+            | Op::Start { dt }
+            | Op::StartChecked { dt }
+            | Op::Stop { dt } => {
                 now = now.wrapping_add(*dt);
             }
             Op::Rewind(dt) => now = now.wrapping_sub(*dt),
@@ -1177,6 +1304,45 @@ fn fixed_sequences() -> Vec<Vec<Op>> {
             Op::SetReconnecting(true),
             packet(60 * SEC, 7),
         ],
+        // checked delayed start: join outside the reset lock, then revalidate
+        vec![
+            Op::SetDelay {
+                null: false,
+                sec: 1,
+                flags: 0,
+            },
+            Op::StartChecked { dt: 0 },
+            Op::Cleanup,
+            Op::SetStarting(false),
+            Op::Results {
+                can_begin: false,
+                initialize: true,
+                begin: true,
+                actual_start: true,
+            },
+            Op::StartChecked { dt: 1 },
+            Op::Results {
+                can_begin: true,
+                initialize: false,
+                begin: true,
+                actual_start: true,
+            },
+            Op::StartChecked { dt: 1 },
+            Op::SetStarting(true),
+            Op::StartChecked { dt: 1 },
+            Op::SetStarting(false),
+            Op::SetOutputActive(true),
+            Op::StartChecked { dt: 1 },
+            Op::SetOutputActive(false),
+            Op::SetReady(false),
+            Op::StartChecked { dt: 1 },
+            Op::SetReady(true),
+            Op::StartChecked { dt: 1 },
+            Op::SetActive(true),
+            Op::StartChecked { dt: 0 },
+            Op::SetActive(false),
+            Op::Cleanup,
+        ],
     ]
 }
 
@@ -1275,6 +1441,7 @@ fn op() -> impl Strategy<Value = Op> {
     prop_oneof![
         12 => (dt(), src(), packet_time()).prop_map(|(dt, src, time)| Op::Packet { dt, src, time }),
         2 => dt().prop_map(|dt| Op::Start { dt }),
+        2 => dt().prop_map(|dt| Op::StartChecked { dt }),
         2 => dt().prop_map(|dt| Op::Stop { dt }),
         1 => Just(Op::Cleanup),
         1 => prop_oneof![Just(1_u64), 0..10 * SEC].prop_map(Op::Rewind),
@@ -1294,6 +1461,9 @@ fn op() -> impl Strategy<Value = Op> {
         .prop_map(Op::SetFlags),
         2 => delay_ns().prop_map(Op::SetActiveDelayNs),
         1 => (-2..4_i32).prop_map(Op::SetRestartRefs),
+        1 => any::<bool>().prop_map(Op::SetOutputActive),
+        1 => any::<bool>().prop_map(Op::SetReady),
+        1 => any::<bool>().prop_map(Op::SetStarting),
         1 => (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>()).prop_map(
             |(can_begin, initialize, begin, actual_start)| Op::Results {
                 can_begin,
@@ -1386,15 +1556,23 @@ fn exported_entry_points_read_the_clock() {
     assert_eq!(
         events,
         [
-            Event::CanBegin { locked: false },
+            Event::CanBegin {
+                locked: false,
+                reset_locked: false,
+            },
             Event::InitializeEncoders {
                 locked: false,
-                starting: true
+                starting: true,
+                reset_locked: false,
             },
-            Event::BeginCapture { locked: false },
+            Event::BeginCapture {
+                locked: false,
+                reset_locked: false,
+            },
             Event::Signal {
                 locked: false,
-                name: "stopping".into()
+                name: "stopping".into(),
+                reset_locked: false,
             },
         ]
     );

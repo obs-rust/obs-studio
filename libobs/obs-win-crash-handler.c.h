@@ -311,6 +311,8 @@ static LONG CALLBACK exception_handler(PEXCEPTION_POINTERS exception)
 	bcrash("%s", data.str.array);
 }
 
+void initialize_crash_handler(void);
+
 void initialize_crash_handler(void)
 {
 	if (!initialized) {

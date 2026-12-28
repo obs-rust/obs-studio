@@ -10,6 +10,11 @@
 //! order check, the parent-group lookup, the group transforms, the hotkey
 //! moves, the active-child moves, the group resize and the signal behind
 //! [`Reorder`].
+//!
+//! Intentional difference (#7954): an item that moves into a group gets its
+//! new links before the group's list points at it. The C cleared its old link
+//! only after its hotkeys had moved, so the group could be in its own list
+//! while the hotkey signals ran.
 
 /// The steps of `obs_scene_reorder_items2()`, for a non-NULL scene and a
 /// non-empty order.
@@ -169,6 +174,9 @@ pub fn reorder_items2<T: Reorder>(
             index = index.saturating_add(1);
             while t.in_group_run(head, index) {
                 if let Some(sub_item) = t.entry_item(index) {
+                    t.set_prev(sub_item, sub_prev);
+                    t.set_next(sub_item, None);
+
                     if t.first_item(sub_scene).is_none() {
                         t.set_first_item(sub_scene, Some(sub_item));
                     }
@@ -176,8 +184,6 @@ pub fn reorder_items2<T: Reorder>(
                     // Move hotkeys into group
                     t.move_hotkeys(sub_scene, sub_item);
 
-                    t.set_prev(sub_item, sub_prev);
-                    t.set_next(sub_item, None);
                     t.move_active_child(t.parent(sub_item), sub_scene, sub_item);
                     t.set_parent(sub_item, sub_scene);
 

@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_gpu_status_dialog_refresh": {
+      "sources": [
+        "frontend/tests/test_gpu_status_dialog_refresh.cpp"
+      ],
+      "qt": {
+        "moc": [
+          "frontend/dialogs/OBSGpuStatusDialog.hpp",
+          "test/cmocka/gpu-status-dialog-stubs/frontend/components/gpu-status-dialog-parts.hpp"
+        ]
+      },
+      "cpp_standard": "17",
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_QT_WIDGETS_TEST_OWNER"
+        ]
+      },
+      "includes": [
+        "frontend"
+      ],
+      "includes_before": [
+        "test/cmocka/gpu-status-dialog-stubs"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "Qt6::Widgets"
+      ],
+      "watch_inputs": [
+        "frontend/dialogs/OBSGpuStatusDialog.cpp.hpp",
+        "frontend/utility/GpuStatus.hpp",
+        "frontend/utility/GpuStatusViewModel.hpp",
+        "test/cmocka/gpu-status-dialog-stubs/frontend/build/frontend-gpu-status.pch.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_gpu_status_dialog_refresh": {
+      "target": "test_gpu_status_dialog_refresh",
+      "suite": "qt",
+      "timeout_seconds": 120,
+      "qt_runtime": "Qt6::Widgets"
+    }
+  }
+}

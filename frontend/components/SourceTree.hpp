@@ -3,9 +3,14 @@
 #include "SourceTreeItem.hpp"
 #include "SourceTreeModel.hpp"
 
+#include <functional>
+
 #include <QListView>
+#include <QPointer>
 #include <QStaticText>
 #include <QSvgRenderer>
+
+class OBSBasicPreview;
 
 class SourceTree : public QListView {
 	Q_OBJECT
@@ -22,6 +27,8 @@ class SourceTree : public QListView {
 	OBSData undoSceneData;
 
 	bool iconsVisible = true;
+	std::function<OBSScene()> sceneProvider;
+	QPointer<OBSBasicPreview> targetPreview;
 
 	void UpdateNoSourcesMessage();
 
@@ -39,6 +46,12 @@ public:
 	}
 
 	explicit SourceTree(QWidget *parent = nullptr);
+
+	void SetSceneProvider(std::function<OBSScene()> provider) { sceneProvider = std::move(provider); }
+	bool HasCustomSceneProvider() const noexcept { return static_cast<bool>(sceneProvider); }
+	void SetPreview(OBSBasicPreview *previewWidget);
+	OBSScene GetScene() const;
+	OBSBasicPreview *GetPreview() const;
 
 	inline bool IgnoreReorder() const { return ignoreReorder; }
 	inline void Clear() { GetStm()->Clear(); }

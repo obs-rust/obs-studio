@@ -8,7 +8,8 @@
 //! and the warning. The call logs (each call with its arguments, the lock
 //! depths and the links of the item it gets, in order; then every item's
 //! parent and links, each scene's first item and lock depth, and the result)
-//! are compared field by field. No intentional differences.
+//! are compared field by field, except the links an item has when its hotkeys
+//! move into a group (#7954, an intentional difference).
 use core::ffi::c_void;
 use obs_scene::ffi::scene_item_order::OrderInfo;
 use obs_scene::ffi::scene_reorder_items2::obs_scene_reorder_items2 as export;

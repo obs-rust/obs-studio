@@ -31,7 +31,19 @@
 
 struct obs_core *obs;
 
+/* The live walks go through the registry (#7702). Here they walk the fixture's
+ * list, as the C reference does. */
+struct obs_context_data *rp_registry_first(int type);
+struct obs_context_data *rp_registry_next(struct obs_context_data *context);
+struct obs_context_data *rp_source_registry_walk(bool public_only, uint64_t *place);
+#define obs_context_registry_first rp_registry_first
+#define obs_context_registry_next rp_registry_next
+#define obs_source_registry_walk rp_source_registry_walk
+#include "libobs/obs-context-registry-reference.c.h"
 #include "libobs/obs-video-reset-repoint-fields.c.h"
+#undef obs_source_registry_walk
+#undef obs_context_registry_next
+#undef obs_context_registry_first
 
 struct rp_case {
 	uint32_t mixes;
@@ -261,10 +273,10 @@ void oracle_rp_arm(const struct rp_case *c)
 	for (uint32_t i = 0; i < canvases; i++) {
 		int32_t mix = c->canvas_mix[i];
 		f->canvas[i].mix = mix >= 0 && (uint32_t)mix < mixes ? &f->mix[mix] : NULL;
-		f->canvas[i].context.hh.next = NULL;
+		f->canvas[i].context.hh_uuid.next = NULL;
 		f->canvas_refs[i] = 1;
 		if (previous)
-			previous->hh.next = &f->canvas[i];
+			previous->hh_uuid.next = &f->canvas[i];
 		previous = &f->canvas[i].context;
 	}
 	f->core.data.canvases = canvases ? &f->canvas[0] : NULL;

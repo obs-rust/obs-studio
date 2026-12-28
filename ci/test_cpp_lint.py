@@ -310,6 +310,8 @@ class LintTest(unittest.TestCase):
         if argv[0] == "uvx":
             return completed(argv, f"/bin/{argv[2].split('==')[0]}\n")
         if argv[0] == "/bin/clang-tidy":
+            if "--version" in argv:
+                return completed(argv, TIDY_VERSION)
             return completed(argv, self.tidy_out)
         if argv[0] == "/bin/clazy-standalone":
             if "--version" in argv:
@@ -389,7 +391,7 @@ class LintTest(unittest.TestCase):
 
     def test_a_change_in_a_group_runs_clang_tidy_on_it_and_prints_the_findings(self):
         lines = self.lint("frontend/build/frontend.dock-layout+.hpp.cpp\0frontend/utility/DockLayout.cpp.hpp\0")
-        tidy = [argv for argv in self.calls if argv[0] == "/bin/clang-tidy"]
+        tidy = [argv for argv in self.calls if argv[0] == "/bin/clang-tidy" and "--version" not in argv]
         self.assertEqual(len(tidy), 1)
         self.assertEqual(tidy[0][-1], self.tu)
         self.assertIn("--quiet", tidy[0])
@@ -401,6 +403,32 @@ class LintTest(unittest.TestCase):
         self.assertIn("clang-tidy: 1 finding(s) in these groups, 1 in the changed files", lines)
         self.assertTrue(any(argv[:3] == ["uvx", "--from", c.CLANG_TIDY] for argv in self.calls))
         self.assertTrue(any(argv[:3] == ["uvx", "--from", c.LIZARD] for argv in self.calls))
+
+    def test_clang_tidy_is_judged_at_the_version_it_reports(self):
+        # #7572: a queue runner's clang-tidy printed an older release's
+        # wording (no "of type" clause) while the lane reported the pin, so
+        # every key in the changed files read as new against the baseline.
+        lines = self.lint(self.CHANGE)
+        self.assertIn(f"== gate: 1 new finding(s) against {c.BASELINE_PATH}", lines)
+
+        def older(argv: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+            if argv[0] == "/bin/clang-tidy" and "--version" in argv:
+                return completed(argv, TIDY_VERSION.replace("22.1.8", "21.1.8"))
+            return self.runner(argv, timeout)
+
+        lines = self.lint(self.CHANGE, runner=older)
+        self.assertIn(f"== gate: 0 new finding(s) against {c.BASELINE_PATH}", lines)
+        self.assertIn("  clang-tidy: not judged (21.1.8; the baseline has 22.1.8)", lines)
+        self.assertTrue(any(line.startswith("clang-tidy 21.1.8: 1 group(s)") for line in lines), lines)
+
+        def silent(argv: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+            if argv[0] == "/bin/clang-tidy" and "--version" in argv:
+                return completed(argv, "", 1)
+            return self.runner(argv, timeout)
+
+        lines = self.lint(self.CHANGE, runner=silent)
+        self.assertIn(f"== gate: 0 new finding(s) against {c.BASELINE_PATH}", lines)
+        self.assertIn("  clang-tidy: not judged (version unknown; the baseline has 22.1.8)", lines)
 
     def test_no_frontend_change_runs_no_tool(self):
         lines = self.lint("libobs/obs.c\0")
@@ -463,6 +491,7 @@ def finding(path, check, message, line=1):
     return c.Finding(path, line, 1, check, message)
 
 
+TIDY_VERSION = "LLVM (http://llvm.org/):\n  LLVM version 22.1.8\n  Optimized build.\n"
 VERSIONS = {"clang-tidy": "22.1.8", "clazy": "Ubuntu LLVM version 21.1.8"}
 
 

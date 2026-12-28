@@ -576,3 +576,45 @@ fn windows_backend_resolves_the_render_adapter_before_its_first_sample() {
         RenderAdapter::Luid(DGPU)
     );
 }
+
+#[test]
+fn aggregate_pdh_samples_resolves_names_only_for_top_n() {
+    let mut engine_samples = Vec::new();
+    let mut proc_mem_samples = Vec::new();
+    for i in 1u32..=100 {
+        // Higher PIDs get higher utilization so top-8 are PIDs 93..=100.
+        let pct = f64::from(i) * 0.5;
+        engine_samples.push((
+            format!("pid_{i}_luid_0x00000000_0x0000C6E1_phys_0_eng_0_engtype_3D"),
+            pct,
+        ));
+        proc_mem_samples.push((
+            format!("pid_{i}_luid_0x00000000_0x0000C6E1_phys_0"),
+            f64::from(i) * 1024.0 * 1024.0,
+        ));
+    }
+
+    let mut resolve_calls = 0usize;
+    let map = aggregate_pdh_samples(
+        &engine_samples,
+        &[],
+        &proc_mem_samples,
+        42, // self_pid outside top 8; obs_percent must still be computed
+        8,
+        |pid| {
+            resolve_calls += 1;
+            Some(format!("proc-{pid}"))
+        },
+    );
+    let summary = map.get(&DGPU).expect("DGPU summary");
+    assert_eq!(summary.obs_percent, Some(21));
+    assert_eq!(summary.top_processes.len(), 8);
+    assert_eq!(summary.top_processes[0].pid, 100);
+    assert_eq!(summary.top_processes[0].name, "proc-100");
+    assert_eq!(summary.top_processes[7].pid, 93);
+    assert_eq!(summary.top_processes[7].name, "proc-93");
+    assert!(
+        resolve_calls <= 8,
+        "resolve_name should be called only for surviving top-N processes (<= 8), got {resolve_calls}"
+    );
+}

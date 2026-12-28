@@ -10,11 +10,15 @@
 //! and never reads a name. A table is the address of its head, passed
 //! through as given.
 
-use core::ffi::{c_char, c_void};
+use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
 use core::ptr::NonNull;
 
-use crate::context_setname::{self, RenameHost, Renamed};
+use crate::context_setname::{self, Names, RenameHost, Renamed};
+use crate::ffi::context_names::{
+    obs_context_name_deduplicate_table, obs_context_name_hints_forget,
+};
+use crate::ffi::context_registry::{self, Held, name_is_taken};
 
 /// Opaque `struct obs_context_data`.
 #[repr(C)]
@@ -30,6 +34,24 @@ pub struct pthread_mutex_t {
     _private: [u8; 0],
 }
 
+/// `struct obs_context_names`: the old and the new name of one rename, valid
+/// until the context is freed.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+#[allow(non_camel_case_types)]
+pub struct obs_context_names {
+    pub prev_name: *const c_char,
+    pub new_name: *const c_char,
+}
+
+impl obs_context_names {
+    /// Both NULL, for a rename to fill in.
+    pub const EMPTY: Self = Self {
+        prev_name: core::ptr::null(),
+        new_name: core::ptr::null(),
+    };
+}
+
 type Context = *mut obs_context_data;
 type Mutex = *mut pthread_mutex_t;
 
@@ -39,7 +61,7 @@ unsafe extern "C" {
     fn obs_context_setname_lock(mutex: Mutex);
     fn obs_context_setname_unlock(mutex: Mutex);
     fn obs_context_setname_delete(table: *mut c_void, context: Context);
-    fn obs_context_setname_has_name(context: *const obs_context_data) -> bool;
+    fn obs_context_setname_name(context: *const obs_context_data) -> *mut c_char;
     fn obs_context_setname_cache_name(context: Context);
     fn obs_context_setname_deduplicate(table: *mut c_void, name: *const c_char) -> *mut c_char;
     fn obs_context_setname_warn_duplicate(name: *const c_char, new_name: *const c_char);
@@ -54,6 +76,9 @@ unsafe extern "C" {
 /// allocated.
 struct Live<'a> {
     tables: PhantomData<&'a mut c_void>,
+    /// The registry that the table of this call is now (#7702). It is only
+    /// used where the hash table is: under the table's mutex.
+    registry: Option<Held>,
 }
 
 // SAFETY (every call below): the shims' callers pass a live, initialized
@@ -84,16 +109,31 @@ impl RenameHost for Live<'_> {
         unsafe { obs_context_setname_unlock(mutex.as_ptr()) }
     }
     fn delete(&mut self, table: Self::Table, context: Self::Context) {
-        unsafe { obs_context_setname_delete(table.as_ptr(), context.as_ptr()) }
+        match &self.registry {
+            Some(sources) => {
+                sources.remove(context.cast());
+                obs_context_name_hints_forget(sources.as_table());
+            }
+            None => unsafe { obs_context_setname_delete(table.as_ptr(), context.as_ptr()) },
+        }
     }
-    fn has_name(&mut self, context: Self::Context) -> bool {
-        unsafe { obs_context_setname_has_name(context.as_ptr()) }
+    fn name(&mut self, context: Self::Context) -> Option<Self::Name> {
+        NonNull::new(unsafe { obs_context_setname_name(context.as_ptr()) })
     }
     fn cache_name(&mut self, context: Self::Context) {
         unsafe { obs_context_setname_cache_name(context.as_ptr()) }
     }
     fn deduplicate(&mut self, table: Self::Table, name: Self::Requested) -> Option<Self::Name> {
-        NonNull::new(unsafe { obs_context_setname_deduplicate(table.as_ptr(), name.as_ptr()) })
+        NonNull::new(match &self.registry {
+            Some(sources) => unsafe {
+                obs_context_name_deduplicate_table(
+                    name.as_ptr(),
+                    Some(name_is_taken),
+                    sources.as_table(),
+                )
+            },
+            None => unsafe { obs_context_setname_deduplicate(table.as_ptr(), name.as_ptr()) },
+        })
     }
     fn warn_duplicate(&mut self, name: Self::Requested, new_name: Self::Name) {
         unsafe { obs_context_setname_warn_duplicate(name.as_ptr(), new_name.as_ptr()) }
@@ -106,58 +146,137 @@ impl RenameHost for Live<'_> {
         unsafe { obs_context_setname_assign_dup(context.as_ptr(), name) }
     }
     fn add(&mut self, table: Self::Table, context: Self::Context) {
-        unsafe { obs_context_setname_add(table.as_ptr(), context.as_ptr()) }
+        let name = self.name(context).map_or(&b""[..], |name| {
+            unsafe { CStr::from_ptr(name.as_ptr()) }.to_bytes()
+        });
+        match &self.registry {
+            // A renamed source becomes the newest one, as in the C.
+            Some(sources) => sources.insert(context.cast(), name),
+            None => unsafe { obs_context_setname_add(table.as_ptr(), context.as_ptr()) },
+        }
     }
 }
 
-fn live() -> Live<'static> {
+/// # Safety
+/// `table` is NULL or the address of a table head; its mutex is held wherever
+/// the C uses the table.
+unsafe fn live(table: Option<NonNull<c_void>>) -> Live<'static> {
     Live {
         tables: PhantomData,
+        // SAFETY: by contract.
+        registry: table.and_then(|table| unsafe { Held::of_table(table) }),
+    }
+}
+
+/// Hand the names of a rename to a caller that asked for them.
+///
+/// # Safety
+///
+/// `out` is NULL or writable.
+unsafe fn hand_out(names: Names<NonNull<c_char>>, out: *mut obs_context_names) {
+    let raw = |name: Option<NonNull<c_char>>| {
+        name.map_or(core::ptr::null(), |name| name.as_ptr().cast_const())
+    };
+    if let Some(out) = NonNull::new(out) {
+        // SAFETY: the caller's contract.
+        unsafe {
+            out.write(obs_context_names {
+                prev_name: raw(names.previous),
+                new_name: raw(names.new),
+            })
+        };
     }
 }
 
 /// Same contract as C `obs_context_data_setname`: under the context's
 /// rename-cache mutex, keep its old name in the rename cache and give it a
-/// copy of `name` (the next unnamed name for a NULL or empty one).
+/// copy of `name` (the next unnamed name for a NULL or empty one). `names`,
+/// when not NULL, gets the old and the new name. A listed encoder is renamed
+/// under the lock of its registry, taken first (#7702).
 ///
 /// # Safety
 ///
 /// `context` is a live, initialized context; `name` is NULL or
-/// NUL-terminated.
+/// NUL-terminated; `names` is NULL or writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn obs_context_data_setname(context: Context, name: *const c_char) {
+pub unsafe extern "C" fn obs_context_data_setname(
+    context: Context,
+    name: *const c_char,
+    names: *mut obs_context_names,
+) {
     let Some(context) = NonNull::new(context) else {
         // The C dereferences it.
         panic!("obs_context_data_setname: NULL context");
     };
-    context_setname::setname(&mut live(), context, NonNull::new(name.cast_mut()));
+    // SAFETY: a live context, and the closure only changes its name.
+    let renamed = unsafe {
+        context_registry::rename(context.cast(), || {
+            context_setname::setname(&mut live(None), context, NonNull::new(name.cast_mut()))
+        })
+    };
+    // SAFETY: the caller's contract.
+    unsafe { hand_out(renamed, names) };
 }
 
 /// Same contract as C `obs_context_data_setname_ht`: under the context's
 /// table mutex, then its rename-cache mutex, take it out of the table at
 /// `phead`, rename it (made unique, with a warning, when `name` is taken
-/// there) and add it again.
+/// there) and add it again. `names`, when not NULL, gets the old and the new
+/// name.
 ///
 /// # Safety
 ///
 /// `context` is a live, initialized context in the table whose head
 /// `phead` points at (a `struct obs_context_data **`), guarded by the mutex
-/// stored in the context; `name` is NULL or NUL-terminated.
+/// stored in the context; `name` is NULL or NUL-terminated; `names` is NULL
+/// or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_context_data_setname_ht(
     context: Context,
     name: *const c_char,
     phead: *mut c_void,
+    names: *mut obs_context_names,
 ) {
     let (Some(context), Some(table)) = (NonNull::new(context), NonNull::new(phead)) else {
         // The C dereferences both.
         panic!("obs_context_data_setname_ht: NULL context or table");
     };
-    let renamed =
-        context_setname::setname_ht(&mut live(), context, NonNull::new(name.cast_mut()), table);
-    // The C locks a NULL table mutex (a context never put in a table; no
-    // caller renames one in a table).
-    if renamed == Renamed::Broken {
-        panic!("obs_context_data_setname_ht: context has no table mutex");
+    // SAFETY: by contract; `setname_ht` uses the table under its mutex.
+    let mut host = unsafe { live(Some(table)) };
+    match context_setname::setname_ht(&mut host, context, NonNull::new(name.cast_mut()), table) {
+        // SAFETY: the caller's contract.
+        Renamed::Renamed(renamed) => unsafe { hand_out(renamed, names) },
+        // The C locks a NULL table mutex (a context never put in a table; no
+        // caller renames one in a table).
+        Renamed::Broken => panic!("obs_context_data_setname_ht: context has no table mutex"),
     }
+}
+
+/// [`obs_context_data_setname_ht`] for a caller that holds the table's lock:
+/// the context's own table mutex is not taken. A canvas's scenes need this:
+/// their context mutex is the global sources mutex, not their canvas's
+/// (`obs_context_data_insert_uuid()` sets it last), see #7742. No C symbol.
+///
+/// # Safety
+///
+/// As [`obs_context_data_setname_ht`], with the table locked by this thread.
+pub(crate) unsafe extern "C" fn setname_in_locked_table(
+    context: Context,
+    name: *const c_char,
+    phead: *mut c_void,
+    names: *mut obs_context_names,
+) {
+    let (Some(context), Some(table)) = (NonNull::new(context), NonNull::new(phead)) else {
+        panic!("setname_in_locked_table: NULL context or table");
+    };
+    // SAFETY: by contract, this thread holds the table's lock.
+    let mut host = unsafe { live(Some(table)) };
+    let renamed = context_setname::setname_in_locked_table(
+        &mut host,
+        context,
+        NonNull::new(name.cast_mut()),
+        table,
+    );
+    // SAFETY: the caller's contract.
+    unsafe { hand_out(renamed, names) };
 }

@@ -28,19 +28,7 @@ fn assert_cases(output: &std::process::Output, name: &str) {
             && line.to_ascii_lowercase().contains("skipped")),
         "{text}"
     );
-    let count = match name {
-        "test_distribution_info" | "test_media_source_options_lifetime" => 4,
-        "test_egl_init_error" | "test_media_status_threading" => 2,
-        "test_media_cached_paused_seek" => 3,
-        "test_ffmpeg_restart_close" => 6,
-        _ => panic!("unknown fixture"),
-    };
-    assert_eq!(
-        text.matches(&format!("[  PASSED  ] {count} test(s)."))
-            .count(),
-        1,
-        "{text}"
-    );
+    crate::native_build::replay_output::assert_all_passed(name, &text);
     eprintln!("{name}: {text}");
 }
 #[test]
@@ -134,7 +122,7 @@ fn add_media(
 ) {
     let mut library = SharedLibrary {
         name: "headless-media-playback".into(),
-        sources: ["cache", "core"]
+        sources: ["cache", "core", "decode"]
             .iter()
             .map(|group| {
                 root.join(format!(
@@ -155,6 +143,7 @@ fn add_media(
     for (group, header) in [
         ("cache", "media-playback-cache.pch.h"),
         ("core", "media-playback.pch.h"),
+        ("decode", "media-playback.pch.h"),
     ] {
         library
             .precompiled_headers

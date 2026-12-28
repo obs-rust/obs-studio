@@ -2,6 +2,9 @@
 //!
 //! Intentional C differences: scaler creation rechecks duplicate inputs,
 //! and self-disconnection does not skip the following video subscriber.
+//! Inputs with an equal conversion share one scaler, so a frame is converted
+//! once and copied for the others. C converts it for each input. Each input
+//! still has its own buffers, because its callback may write into the frame.
 //!
 //! Safe core of `libobs/media-io/video-io.c`.
 //!
@@ -51,7 +54,7 @@ pub(crate) struct FrameView {
 }
 
 /// `struct video_scale_info` as plain integers. The shim copies the C struct.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RawScale {
     pub format: i32,
     pub width: u32,
@@ -157,7 +160,9 @@ struct Input {
     /// rendered before this timestamp are not delivered and do not move
     /// `counter`. 0 when the input has no pending phase.
     start_timestamp: u64,
-    scaler: Option<Box<dyn Scaler>>,
+    /// ID of the [`Converter`] this input takes its frames from. `None` gets
+    /// the output's own frame.
+    converter: Option<u64>,
     /// Pre-boxed convert frames allocated once in `connect()` so `prepare_input`
     /// moves a pointer out and back in O(1) with zero per-frame allocation.
     buffers: [Option<Box<VideoFrame>>; MAX_CONVERT_BUFFERS],
@@ -169,8 +174,24 @@ struct Input {
     last_visited_gen: u64,
 }
 
+/// A scaler shared by every input with this conversion. `disconnect()` drops it
+/// with its last input.
+struct Converter {
+    id: u64,
+    conversion: RawScale,
+    /// Out of the list only while `scale` runs.
+    scaler: Option<Box<dyn Scaler>>,
+    /// The converted frame for the inputs that still have to get it.
+    /// `connect()` allocates it for the second input.
+    shared: Option<Box<VideoFrame>>,
+    /// `frame_gen` of the frame that `shared` holds, or that failed. 0: none.
+    shared_gen: u64,
+    shared_ok: bool,
+}
+
 struct InputsState {
     inputs: Vec<Input>,
+    converters: Vec<Converter>,
     /// Monotonic registration ID; starts at 1 (0 is never assigned).
     next_id: u64,
     /// Bumped whenever `connect()` or `disconnect()` mutates `inputs`.
@@ -189,6 +210,7 @@ impl InputsState {
     fn new() -> Self {
         Self {
             inputs: Vec::new(),
+            converters: Vec::new(),
             next_id: 1,
             topology_version: 0,
             frame_gen: 0,
@@ -212,9 +234,65 @@ impl InputsState {
             for input in &mut self.inputs {
                 input.last_visited_gen = 0;
             }
+            for converter in &mut self.converters {
+                converter.shared_gen = 0;
+            }
             self.frame_gen = 1;
         }
         self.frame_gen
+    }
+
+    fn has_input(&self, callback: usize, param: usize) -> bool {
+        self.inputs
+            .iter()
+            .any(|input| input.callback == callback && input.param == param)
+    }
+
+    /// The converter for `conversion`, for one more input. It takes `created`
+    /// only when there is none yet: a reentrant `connect()` may have added it.
+    fn join_converter(
+        &mut self,
+        conversion: RawScale,
+        created: &mut Option<Box<dyn Scaler>>,
+        new_frame: impl FnOnce() -> Box<VideoFrame>,
+    ) -> u64 {
+        let existing = self
+            .converters
+            .iter_mut()
+            .find(|converter| converter.conversion == conversion);
+        if let Some(converter) = existing {
+            converter.shared.get_or_insert_with(new_frame);
+            return converter.id;
+        }
+        let scaler = created.take().expect("a new conversion has a scaler");
+        let id = self.alloc_id();
+        self.converters.push(Converter {
+            id,
+            conversion,
+            scaler: Some(scaler),
+            shared: None,
+            shared_gen: 0,
+            shared_ok: false,
+        });
+        id
+    }
+
+    /// Whether another input with this conversion still takes this frame.
+    fn others_take(&self, id: u64, converter: u64, timestamp: u64) -> bool {
+        self.inputs.iter().any(|input| {
+            input.id != id
+                && input.converter == Some(converter)
+                && input.last_visited_gen != self.frame_gen
+                && input.counter == 0
+                && input.start_timestamp <= timestamp
+        })
+    }
+
+    fn converter_for(&self, conversion: &RawScale) -> Option<u64> {
+        self.converters
+            .iter()
+            .find(|converter| converter.conversion == *conversion)
+            .map(|converter| converter.id)
     }
 }
 
@@ -245,9 +323,16 @@ enum Prep {
         callback: usize,
         param: usize,
     },
+    /// Another input's turn already converted this frame. `None`: it failed.
+    Converted {
+        callback: usize,
+        param: usize,
+        view: Option<FrameView>,
+    },
     Scale {
         id: u64,
         hint_idx: usize,
+        converter: u64,
         callback: usize,
         param: usize,
         cur: usize,
@@ -418,11 +503,7 @@ impl VideoOutput {
         // connect again. The guard stays held so other threads still wait,
         // matching the C input mutex around `video_input_init`.
         let prepared = guard.with_mut(|state| {
-            if state
-                .inputs
-                .iter()
-                .any(|input| input.callback == callback && input.param == param)
-            {
+            if state.has_input(callback, param) {
                 return None;
             }
             let mut conversion = conversion.unwrap_or(from);
@@ -432,12 +513,14 @@ impl VideoOutput {
             if conversion.height == 0 {
                 conversion.height = from.height;
             }
-            Some((conversion, needs_scaler(&conversion, &from)))
+            let scale = needs_scaler(&conversion, &from);
+            let create = scale && state.converter_for(&conversion).is_none();
+            Some((conversion, scale, create))
         });
-        let Some((conversion, scale)) = prepared else {
+        let Some((conversion, scale, create)) = prepared else {
             return false;
         };
-        let (scaler, buffers) = if scale {
+        let mut created = if create {
             let scaler = match self.shared.host.create_scaler(&conversion, &from) {
                 Ok(scaler) => scaler,
                 Err(ScalerFail::BadConversion) => {
@@ -449,28 +532,28 @@ impl VideoOutput {
                     return false;
                 }
             };
-            let format = video_format_from_c(conversion.format).unwrap_or(VideoFormat::None);
-            let buffers = std::array::from_fn(|_| {
-                Some(Box::new(VideoFrame::new(
-                    format,
-                    conversion.width,
-                    conversion.height,
-                )))
-            });
-            (Some(scaler), buffers)
+            Some(scaler)
         } else {
-            (None, [None, None, None])
+            None
         };
+        let new_frame = || {
+            let format = video_format_from_c(conversion.format).unwrap_or(VideoFormat::None);
+            Box::new(VideoFrame::new(format, conversion.width, conversion.height))
+        };
+        let buffers = std::array::from_fn(|_| scale.then(new_frame));
+        // Declared after `guard`, so a scaler this call does not need is
+        // dropped before the lock is released, but outside `with_mut`.
         guard.with_mut(|state| {
             // Scaler creation may reenter connect through a log callback.
             // Recheck after it returns so the same input is stored only once.
-            if state
-                .inputs
-                .iter()
-                .any(|input| input.callback == callback && input.param == param)
-            {
+            if state.has_input(callback, param) {
                 return false;
             }
+            let converter = if scale {
+                Some(state.join_converter(conversion, &mut created, new_frame))
+            } else {
+                None
+            };
             let first = state.inputs.is_empty();
             let id = state.alloc_id();
             let last_visited_gen =
@@ -486,7 +569,7 @@ impl VideoOutput {
                 divisor,
                 counter: 0,
                 start_timestamp: 0,
-                scaler,
+                converter,
                 buffers,
                 cur: 0,
                 last_visited_gen,
@@ -513,6 +596,11 @@ impl VideoOutput {
                 .iter()
                 .position(|input| input.callback == callback && input.param == param)?;
             let input = state.inputs.remove(idx);
+            if let Some(id) = input.converter
+                && !state.inputs.iter().any(|other| other.converter == Some(id))
+            {
+                state.converters.retain(|converter| converter.id != id);
+            }
             state.topology_version = state.topology_version.wrapping_add(1);
             if state.in_frame && input.last_visited_gen == state.frame_gen {
                 let key = (input.callback, input.param);
@@ -673,10 +761,9 @@ fn deliver_to_inputs(shared: &Shared, source: &FrameView) {
             while cursor < state.inputs.len() {
                 let idx = cursor;
                 cursor += 1;
-                let input = &mut state.inputs[idx];
-                if input.last_visited_gen != frame_gen {
-                    input.last_visited_gen = frame_gen;
-                    return Some(prepare_input(input, idx, source.timestamp));
+                if state.inputs[idx].last_visited_gen != frame_gen {
+                    state.inputs[idx].last_visited_gen = frame_gen;
+                    return Some(prepare_input(state, idx, source.timestamp));
                 }
             }
             state.in_frame = false;
@@ -696,9 +783,18 @@ fn deliver_to_inputs(shared: &Shared, source: &FrameView) {
                 // threads still wait. This thread's callback may connect.
                 shared.host.deliver(callback, param, source);
             }
+            Prep::Converted {
+                callback,
+                param,
+                view,
+            } => match view {
+                Some(view) => shared.host.deliver(callback, param, &view),
+                None => shared.host.warn_scale_failed(),
+            },
             Prep::Scale {
                 id,
                 hint_idx,
+                converter,
                 callback,
                 param,
                 cur,
@@ -709,6 +805,21 @@ fn deliver_to_inputs(shared: &Shared, source: &FrameView) {
                 // scaler and the buffer are not in the list for that call.
                 let ok = scaler.scale(source, &mut buffer);
                 let scaled = guard.with_mut(|state| {
+                    let others = state.others_take(id, converter, source.timestamp);
+                    let Some(converter) = state.converters.iter_mut().find(|c| c.id == converter)
+                    else {
+                        return Scaled::Gone;
+                    };
+                    converter.scaler = Some(scaler);
+                    converter.shared_gen = 0;
+                    converter.shared_ok = ok;
+                    if !ok {
+                        converter.shared_gen = frame_gen;
+                    } else if others && let Some(shared) = &mut converter.shared {
+                        // Before the callback, which may write into `buffer`.
+                        shared.copy_same(&buffer);
+                        converter.shared_gen = frame_gen;
+                    }
                     let input = match state.inputs.get_mut(hint_idx) {
                         Some(input) if input.id == id => input,
                         _ => match state.inputs.iter_mut().find(|input| input.id == id) {
@@ -716,7 +827,6 @@ fn deliver_to_inputs(shared: &Shared, source: &FrameView) {
                             None => return Scaled::Gone,
                         },
                     };
-                    input.scaler = Some(scaler);
                     let slot = input.buffers[cur].insert(buffer);
                     if ok {
                         Scaled::Ready(frame_view(slot, source.timestamp))
@@ -758,7 +868,8 @@ fn advance_frame_slot(shared: &Shared, frame_time: u64) -> bool {
     complete
 }
 
-fn prepare_input(input: &mut Input, hint_idx: usize, timestamp: u64) -> Prep {
+fn prepare_input(state: &mut InputsState, hint_idx: usize, timestamp: u64) -> Prep {
+    let input = &mut state.inputs[hint_idx];
     // A grouped encoder's phase starts at the group's start frame: the frames
     // rendered before it are dropped and leave the counter alone.
     if input.start_timestamp != 0 {
@@ -777,23 +888,51 @@ fn prepare_input(input: &mut Input, hint_idx: usize, timestamp: u64) -> Prep {
     }
     let callback = input.callback;
     let param = input.param;
-    let Some(scaler) = input.scaler.take() else {
+    let Some(converter_id) = input.converter else {
         return Prep::Direct { callback, param };
     };
     input.cur += 1;
     if input.cur == MAX_CONVERT_BUFFERS {
         input.cur = 0;
     }
+    let id = input.id;
     let cur = input.cur;
-    let buffer = input.buffers[cur].take().expect("convert buffer present");
+    let others = state.others_take(id, converter_id, timestamp);
+    let buffer = &mut state.inputs[hint_idx].buffers[cur];
+    let converter = state
+        .converters
+        .iter_mut()
+        .find(|converter| converter.id == converter_id)
+        .expect("a scaled input has its converter");
+    if converter.shared_gen == state.frame_gen {
+        let view = converter.shared_ok.then(|| {
+            let buffer = buffer.as_mut().expect("convert buffer present");
+            let shared = converter.shared.as_mut().expect("shared frame present");
+            if others {
+                buffer.copy_same(shared);
+            } else {
+                // The last one takes the frame itself. An input that connects
+                // in its callback converts the source again.
+                std::mem::swap(buffer, shared);
+                converter.shared_gen = 0;
+            }
+            frame_view(buffer, timestamp)
+        });
+        return Prep::Converted {
+            callback,
+            param,
+            view,
+        };
+    }
     Prep::Scale {
-        id: input.id,
+        id,
         hint_idx,
+        converter: converter_id,
         callback,
         param,
         cur,
-        scaler,
-        buffer,
+        scaler: converter.scaler.take().expect("scaler present"),
+        buffer: buffer.take().expect("convert buffer present"),
     }
 }
 
@@ -1185,8 +1324,9 @@ mod tests {
                 .iter()
                 .find(|input| input.callback == 1)
                 .unwrap();
-            assert!(replacement.scaler.is_none());
+            assert!(replacement.converter.is_none());
             assert!(replacement.buffers.iter().all(Option::is_none));
+            assert!(state.converters.is_empty());
         });
     }
 
@@ -1939,5 +2079,277 @@ mod tests {
                 bench_cur_frame_case(scaled, num_outputs);
             }
         }
+    }
+}
+
+/// Inputs that ask for the same conversion share its result (#6563).
+#[cfg(test)]
+#[allow(unsafe_code)] // reads the delivered frame, and reenters through the output pointer
+mod shared_conversion_tests {
+    use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::Duration;
+
+    use super::{FrameView, OpenInfo, RawScale, Scaler, ScalerFail, VideoHost, VideoOutput};
+    use crate::video_frame::VideoFrame;
+    use crate::video_io::VideoFormat;
+
+    #[derive(Default)]
+    struct State {
+        output: AtomicPtr<VideoOutput>,
+        /// Live scalers, all scalers ever created, and `scale` calls.
+        live: AtomicUsize,
+        created: AtomicUsize,
+        scales: AtomicUsize,
+        warnings: AtomicUsize,
+        fail: AtomicBool,
+        /// The input that disconnects itself in its callback. 0 is none.
+        leaver: AtomicUsize,
+        /// Every input writes into its frame after reading it.
+        writes: AtomicBool,
+        /// The input that connects input 9 with the same conversion in its
+        /// callback. 0 is none.
+        inviter: AtomicUsize,
+        /// `(param, first byte of the frame)` in delivery order.
+        got: Mutex<Vec<(usize, u8)>>,
+        frames: Mutex<usize>,
+        cv: Condvar,
+    }
+
+    struct Host(Arc<State>);
+
+    struct Stamp(Arc<State>);
+
+    impl Scaler for Stamp {
+        /// Writes the source timestamp, so a delivery shows its frame.
+        fn scale(&mut self, src: &FrameView, dst: &mut VideoFrame) -> bool {
+            self.0.scales.fetch_add(1, Ordering::SeqCst);
+            dst.plane_mut(0).expect("plane")[0] = src.timestamp as u8;
+            !self.0.fail.load(Ordering::SeqCst)
+        }
+    }
+
+    impl Drop for Stamp {
+        fn drop(&mut self) {
+            self.0.live.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    impl VideoHost for Host {
+        fn thread_start(&self) {}
+        fn profile_begin(&self) {}
+        fn profile_end(&self) {
+            *self.0.frames.lock().unwrap() += 1;
+            self.0.cv.notify_all();
+        }
+        fn reenable(&self) {}
+        fn deliver(&self, callback: usize, param: usize, frame: &FrameView) {
+            if self
+                .0
+                .leaver
+                .compare_exchange(param, 0, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                let ptr = self.0.output.load(Ordering::Acquire);
+                // SAFETY: the output outlives its video thread, which runs this.
+                assert!(unsafe { &*ptr }.disconnect(callback, param));
+                self.0.got.lock().unwrap().push((param, 0));
+                return;
+            }
+            // SAFETY: a delivered frame has a readable first plane.
+            let byte = unsafe { *frame.data[0] };
+            self.0.got.lock().unwrap().push((param, byte));
+            if self.0.writes.load(Ordering::SeqCst) {
+                // SAFETY: the C callback gets a mutable frame.
+                unsafe { *frame.data[0] = 0xee };
+            }
+            if self
+                .0
+                .inviter
+                .compare_exchange(param, 0, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                let ptr = self.0.output.load(Ordering::Acquire);
+                // SAFETY: the output outlives its video thread, which runs this.
+                assert!(unsafe { &*ptr }.connect(size(4), 1, callback, 9));
+            }
+        }
+        fn warn_scale_failed(&self) {
+            self.0.warnings.fetch_add(1, Ordering::SeqCst);
+        }
+        fn scaler_error(&self, _bad_conversion: bool) {}
+        fn log_skipped(&self, _skipped: i64, _total: i64) {}
+        fn create_scaler(
+            &self,
+            _dst: &RawScale,
+            _src: &RawScale,
+        ) -> Result<Box<dyn Scaler>, ScalerFail> {
+            self.0.live.fetch_add(1, Ordering::SeqCst);
+            self.0.created.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(Stamp(Arc::clone(&self.0))))
+        }
+    }
+
+    fn open() -> (Arc<State>, Box<VideoOutput>) {
+        let state = Arc::new(State::default());
+        let output = VideoOutput::open(
+            OpenInfo {
+                format: VideoFormat::Rgba as i32,
+                width: 8,
+                height: 8,
+                cache_size: 2,
+                range: 0,
+                colorspace: 0,
+            },
+            33_333_333,
+            Box::new(Host(Arc::clone(&state))),
+        )
+        .expect("open");
+        let output = Box::new(output);
+        state
+            .output
+            .store(std::ptr::from_ref(&*output).cast_mut(), Ordering::Release);
+        (state, output)
+    }
+
+    fn size(width: u32) -> Option<RawScale> {
+        Some(RawScale {
+            format: VideoFormat::Rgba as i32,
+            width,
+            height: 4,
+            range: 0,
+            colorspace: 0,
+        })
+    }
+
+    /// Sends one frame and returns who got it.
+    fn frame(state: &State, output: &VideoOutput, timestamp: u64) -> Vec<(usize, u8)> {
+        let before = *state.frames.lock().unwrap();
+        assert!(output.lock_frame(1, timestamp).is_some());
+        output.unlock_frame();
+        let frames = state.frames.lock().unwrap();
+        let (frames, wait) = state
+            .cv
+            .wait_timeout_while(frames, Duration::from_secs(5), |n| *n == before)
+            .unwrap();
+        drop(frames);
+        assert!(!wait.timed_out(), "the video thread did not run the frame");
+        std::mem::take(&mut *state.got.lock().unwrap())
+    }
+
+    #[test]
+    fn equal_conversions_run_once_per_frame() {
+        let (state, output) = open();
+        for param in 1..=4 {
+            assert!(output.connect(size(4), 1, 7, param));
+        }
+        for t in 1..=5u8 {
+            let want: Vec<_> = (1..=4).map(|param| (param, t)).collect();
+            assert_eq!(frame(&state, &output, u64::from(t)), want);
+        }
+        output.stop();
+        assert_eq!(
+            (
+                state.created.load(Ordering::SeqCst),
+                state.scales.load(Ordering::SeqCst)
+            ),
+            (1, 5),
+            "(scalers, conversions) for 4 equal inputs and 5 frames"
+        );
+    }
+
+    #[test]
+    fn different_conversions_stay_separate() {
+        let (state, output) = open();
+        let base = size(4).unwrap();
+        let others = [
+            RawScale { width: 6, ..base },
+            RawScale { height: 6, ..base },
+            RawScale {
+                format: VideoFormat::Bgra as i32,
+                ..base
+            },
+            RawScale { range: 2, ..base },
+            RawScale {
+                colorspace: 1,
+                ..base
+            },
+        ];
+        assert!(output.connect(Some(base), 1, 7, 1));
+        for (i, other) in others.into_iter().enumerate() {
+            assert!(output.connect(Some(other), 1, 7, i + 2));
+        }
+        assert_eq!(frame(&state, &output, 9).len(), 6);
+        output.stop();
+        assert_eq!(state.created.load(Ordering::SeqCst), 6);
+        assert_eq!(state.scales.load(Ordering::SeqCst), 6);
+    }
+
+    #[test]
+    fn a_divided_input_shares_the_frames_it_takes() {
+        let (state, output) = open();
+        assert!(output.connect(size(4), 2, 7, 1));
+        assert!(output.connect(size(4), 1, 7, 2));
+        assert_eq!(frame(&state, &output, 1), [(1, 1), (2, 1)]);
+        assert_eq!(frame(&state, &output, 2), [(2, 2)]);
+        assert_eq!(frame(&state, &output, 3), [(1, 3), (2, 3)]);
+        output.stop();
+        assert_eq!(state.scales.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn a_callback_that_writes_does_not_change_the_other_frames() {
+        let (state, output) = open();
+        state.writes.store(true, Ordering::SeqCst);
+        assert!(output.connect(size(4), 1, 7, 1));
+        assert!(output.connect(size(4), 2, 7, 2));
+        assert!(output.connect(size(4), 1, 7, 3));
+        for t in 1..=8u8 {
+            let mut want = vec![(1, t), (2, t), (3, t)];
+            want.retain(|(param, _)| *param != 2 || t % 2 == 1);
+            assert_eq!(frame(&state, &output, u64::from(t)), want);
+        }
+        assert_eq!(state.scales.load(Ordering::SeqCst), 8);
+        // The last input to take a frame wrote into it. One that connects in
+        // that callback still gets this frame.
+        state.inviter.store(3, Ordering::SeqCst);
+        assert_eq!(frame(&state, &output, 9), [(1, 9), (2, 9), (3, 9), (9, 9)]);
+        assert_eq!(frame(&state, &output, 10), [(1, 10), (3, 10), (9, 10)]);
+        output.stop();
+    }
+
+    #[test]
+    fn the_last_input_frees_the_scaler() {
+        let (state, output) = open();
+        assert!(output.connect(size(4), 1, 7, 1));
+        assert!(output.connect(size(4), 1, 7, 2));
+        // Input 1 converts the frame and leaves in its callback. Input 2
+        // still gets that frame and the next one.
+        state.leaver.store(1, Ordering::SeqCst);
+        assert_eq!(frame(&state, &output, 1), [(1, 0), (2, 1)]);
+        assert_eq!(frame(&state, &output, 2), [(2, 2)]);
+        assert_eq!(state.live.load(Ordering::SeqCst), 1);
+        assert_eq!(state.scales.load(Ordering::SeqCst), 2);
+        assert!(output.disconnect(7, 2));
+        assert_eq!(state.live.load(Ordering::SeqCst), 0);
+        // A later input starts with a scaler of its own.
+        assert!(output.connect(size(4), 1, 7, 3));
+        assert_eq!(frame(&state, &output, 3), [(3, 3)]);
+        output.stop();
+        assert_eq!(state.created.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_failed_conversion_warns_for_each_input() {
+        let (state, output) = open();
+        assert!(output.connect(size(4), 1, 7, 1));
+        assert!(output.connect(size(4), 1, 7, 2));
+        state.fail.store(true, Ordering::SeqCst);
+        assert_eq!(frame(&state, &output, 1), []);
+        assert_eq!(state.warnings.load(Ordering::SeqCst), 2);
+        assert_eq!(state.scales.load(Ordering::SeqCst), 1);
+        state.fail.store(false, Ordering::SeqCst);
+        assert_eq!(frame(&state, &output, 2), [(1, 2), (2, 2)]);
+        output.stop();
     }
 }

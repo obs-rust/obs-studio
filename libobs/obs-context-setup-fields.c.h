@@ -3,9 +3,9 @@
 /* Thin live adapters for the Rust port of the context setup trio (#6406):
  * the private struct obs_context_data fields, the zeroing, the mutex calls,
  * the signal and proc handlers, the UUID copy and generation, the obs_data
- * references, the hotkey release, the list removal, the frees and the
- * weak-reference control block stay in C while Rust decides which calls are
- * made, and in which order. dup_name() moved to
+ * references, the hotkey release, the list removal and the frees stay in C
+ * while Rust decides which calls are made, and in which order. Rust also
+ * allocates the control block; the context only stores it. dup_name() moved to
  * obs-context-runtime-fields.c.h. */
 
 /* The context runtime entry point (#7091) this file calls, defined by the
@@ -170,12 +170,11 @@ void obs_context_setup_clear(struct obs_context_data *context)
 	memset(context, 0, sizeof(*context));
 }
 
-/* context->control = bzalloc(sizeof(obs_weak_object_t)), its object set. */
-void obs_context_setup_create_control(struct obs_context_data *context, void *object);
-void obs_context_setup_create_control(struct obs_context_data *context, void *object)
+/* context->control = control: the block that obs-core allocated (#7689). */
+void obs_context_setup_set_control(struct obs_context_data *context, obs_weak_object_t *control);
+void obs_context_setup_set_control(struct obs_context_data *context, obs_weak_object_t *control)
 {
-	context->control = bzalloc(sizeof(obs_weak_object_t));
-	context->control->object = object;
+	context->control = control;
 }
 
 /* context->destroy = destroy. */

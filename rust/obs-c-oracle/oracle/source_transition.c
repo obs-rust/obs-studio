@@ -64,7 +64,7 @@ void oracle_audio_leave_context(void);
 #define obs_source_release oracle_slots_release
 #define obs_source_removed oracle_audio_removed
 #define obs_source_get_audio_timestamp oracle_audio_timestamp
-#define obs_source_get_audio_mix oracle_audio_get_mix
+#define obs_source_read_audio_mix oracle_audio_get_mix
 #define gs_texrender_create oracle_audio_texrender_create
 #define gs_texrender_destroy oracle_audio_texrender_destroy
 #define gs_enter_context oracle_audio_enter_context
@@ -76,7 +76,7 @@ void oracle_audio_leave_context(void);
 #undef gs_enter_context
 #undef gs_texrender_destroy
 #undef gs_texrender_create
-#undef obs_source_get_audio_mix
+#undef obs_source_read_audio_mix
 #undef obs_source_get_audio_timestamp
 #undef obs_source_removed
 #undef obs_source_release

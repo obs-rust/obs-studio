@@ -41,10 +41,13 @@ concurrency:
 jobs:
   welcome:
     # The schedule guard every scheduled workflow carries, and never in a fork
-    # for issues either.
+    # for issues either. A member's issue is never welcomed (STAFF in
+    # ci/welcome.py), so the job skips before it asks for a machine (#7838).
     if: >-
       (github.event_name != 'schedule' || github.repository == 'obs-rust/obs-studio') &&
-      github.repository == 'obs-rust/obs-studio'
+      github.repository == 'obs-rust/obs-studio' &&
+      (github.event_name != 'issues' ||
+      !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.issue.author_association))
     runs-on: ubuntu-24.04
     # The write scopes the welcome comment needs, on this job only (SEC-002);
     # listed in ci.toml's [allow].permissions.

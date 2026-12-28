@@ -364,8 +364,9 @@ pub fn apply_encoder_settings<H: Host, S: Service<H>>(
 // `obs_weak_service_get_service()`, `_addref()`, `_release()`,
 // `_references_service()`, `obs_service_get_module()`, `_load_state()` and
 // the output-side `obs_service_activate()`, `_deactivate()` and
-// `_initialize()`. `struct obs_service`, its context (`obs_context_data_*`)
-// and the reference counts (`obs_ref_*`, `obs_weak_ref_*`) stay C; these
+// `_initialize()`. `struct obs_service` and its context
+// (`obs_context_data_*`) stay C; the reference functions are thin exports over
+// `obs_core::ffi::control_block`. These
 // functions keep the C's order of those calls, its log lines and its
 // "destroy only once inactive" rule.
 
@@ -373,8 +374,6 @@ pub fn apply_encoder_settings<H: Host, S: Service<H>>(
 pub trait Lifecycle {
     /// `obs_service_t *`, never NULL.
     type Svc: Copy + PartialEq;
-    /// `obs_weak_service_t *`, never NULL.
-    type Weak: Copy;
     /// `obs_output_t *`, never NULL.
     type Output: Copy;
     /// A registered `struct obs_service_info *`.
@@ -430,18 +429,6 @@ pub trait Lifecycle {
     fn call_deactivate(&self, service: Self::Svc) -> bool;
     /// `initialize(data, output)`; None when it is NULL.
     fn call_initialize(&self, service: Self::Svc, output: Self::Output) -> Option<bool>;
-
-    /// The service's weak control object.
-    fn control(&self, service: Self::Svc) -> Self::Weak;
-    /// `obs_ref_release(&control->ref)`: true for the last strong ref.
-    fn ref_release(&self, weak: Self::Weak) -> bool;
-    fn weak_addref(&self, weak: Self::Weak);
-    /// `obs_weak_ref_release()`: true for the last weak ref.
-    fn weak_release(&self, weak: Self::Weak) -> bool;
-    /// `obs_weak_ref_get_ref()`: a new strong ref unless the service is gone.
-    fn weak_get_ref(&self, weak: Self::Weak) -> bool;
-    fn weak_target(&self, weak: Self::Weak) -> Self::Svc;
-    fn weak_free(&self, weak: Self::Weak);
 
     /// `"Service '%s' not found"`, LOG_ERROR.
     fn log_not_found(&self, id: Self::Str);
@@ -571,66 +558,6 @@ pub fn initialize<L: Lifecycle>(
         return false;
     };
     o.call_initialize(service, output).unwrap_or(true)
-}
-
-/// `obs_service_release`: the last strong ref destroys the service, then
-/// drops the control's own weak ref (in that order: the context list relies
-/// on the weak ref while the service is listed).
-pub fn release<L: Lifecycle>(o: &L, service: Option<L::Svc>) {
-    let Some(service) = service else {
-        return;
-    };
-    let control = o.control(service);
-    if o.ref_release(control) {
-        destroy(o, Some(service));
-        weak_release(o, Some(control));
-    }
-}
-
-/// `obs_weak_service_addref`.
-pub fn weak_addref<L: Lifecycle>(o: &L, weak: Option<L::Weak>) {
-    if let Some(weak) = weak {
-        o.weak_addref(weak);
-    }
-}
-
-/// `obs_weak_service_release`: the last weak ref frees the control.
-pub fn weak_release<L: Lifecycle>(o: &L, weak: Option<L::Weak>) {
-    if let Some(weak) = weak
-        && o.weak_release(weak)
-    {
-        o.weak_free(weak);
-    }
-}
-
-/// `obs_service_get_ref`.
-pub fn get_ref<L: Lifecycle>(o: &L, service: Option<L::Svc>) -> Option<L::Svc> {
-    weak_get_service(o, Some(o.control(service?)))
-}
-
-/// `obs_service_get_weak_service`: the control, with a new weak ref.
-pub fn get_weak_service<L: Lifecycle>(o: &L, service: Option<L::Svc>) -> Option<L::Weak> {
-    let weak = o.control(service?);
-    weak_addref(o, Some(weak));
-    Some(weak)
-}
-
-/// `obs_weak_service_get_service`: a new strong ref, or None once gone.
-pub fn weak_get_service<L: Lifecycle>(o: &L, weak: Option<L::Weak>) -> Option<L::Svc> {
-    let weak = weak?;
-    o.weak_get_ref(weak).then(|| o.weak_target(weak))
-}
-
-/// `obs_weak_service_references_service`.
-pub fn weak_references<L: Lifecycle>(
-    o: &L,
-    weak: Option<L::Weak>,
-    service: Option<L::Svc>,
-) -> bool {
-    match (weak, service) {
-        (Some(weak), Some(service)) => o.weak_target(weak) == service,
-        _ => false,
-    }
 }
 
 /// The loaded and the disabled module lists, for the by-id lookups.

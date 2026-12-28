@@ -6,5 +6,5 @@ void obs_encoder_set_name(obs_encoder_t *encoder, const char *name)
 		return;
 
 	if (name && *name && strcmp(name, encoder->context.name) != 0)
-		obs_context_data_setname(&encoder->context, name);
+		obs_context_data_setname(&encoder->context, name, NULL);
 }

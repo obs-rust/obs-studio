@@ -1,18 +1,14 @@
 #include "frontend/build/frontend-components.pch.hpp"
 
-static inline OBSScene ModelCurrentScene()
-{
-	OBSBasic *main = OBSBasic::Get();
-	return main->GetCurrentScene();
-}
-
 void SourceTreeModel::OBSFrontendEvent(enum obs_frontend_event event, void *ptr)
 {
 	SourceTreeModel *stm = static_cast<SourceTreeModel *>(ptr);
 
 	switch (event) {
 	case OBS_FRONTEND_EVENT_PREVIEW_SCENE_CHANGED:
-		stm->SceneChanged();
+		if (!stm->st->HasCustomSceneProvider()) {
+			stm->SceneChanged();
+		}
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
 		stm->Clear();
@@ -61,11 +57,13 @@ static bool enumItem(obs_scene_t *, obs_sceneitem_t *item, void *ptr)
 
 void SourceTreeModel::SceneChanged()
 {
-	OBSScene scene = ModelCurrentScene();
+	OBSScene scene = st->GetScene();
 
 	beginResetModel();
 	items.clear();
-	obs_scene_enum_items(scene, enumItem, &items);
+	if (scene) {
+		obs_scene_enum_items(scene, enumItem, &items);
+	}
 	endResetModel();
 
 	UpdateGroupState(false);
@@ -85,7 +83,10 @@ static inline void ModelMoveItem(QVector<OBSSceneItem> &items, int oldIdx, int n
 /* reorders list optimally with model reorder funcs */
 void SourceTreeModel::ReorderItems()
 {
-	OBSScene scene = ModelCurrentScene();
+	OBSScene scene = st->GetScene();
+	if (!scene) {
+		return;
+	}
 
 	QVector<OBSSceneItem> newitems;
 	obs_scene_enum_items(scene, enumItem, &newitems);
@@ -207,7 +208,9 @@ void SourceTreeModel::Remove(obs_sceneitem_t *item)
 		UpdateGroupState(true);
 	}
 
-	OBSBasic::Get()->UpdateContextBarDeferred();
+	if (!st->HasCustomSceneProvider()) {
+		OBSBasic::Get()->UpdateContextBarDeferred();
+	}
 }
 
 OBSSceneItem SourceTreeModel::Get(int idx)
@@ -307,6 +310,11 @@ SourceTreeModel::SourceTreeModel(SourceTree *st_) : QAbstractListModel(st_), st(
 	obs_frontend_add_event_callback(OBSFrontendEvent, this);
 }
 
+SourceTreeModel::~SourceTreeModel()
+{
+	obs_frontend_remove_event_callback(OBSFrontendEvent, this);
+}
+
 int SourceTreeModel::rowCount(const QModelIndex &parent) const
 {
 	return parent.isValid() ? 0 : static_cast<int>(items.count());
@@ -343,7 +351,8 @@ Qt::DropActions SourceTreeModel::supportedDropActions() const
 
 QString SourceTreeModel::GetNewGroupName()
 {
-	OBSScene scene = ModelCurrentScene();
+	OBSScene scene = st->GetScene();
+	(void)scene;
 	QString name = QTStr("Group");
 
 	int i = 2;
@@ -360,8 +369,12 @@ QString SourceTreeModel::GetNewGroupName()
 
 void SourceTreeModel::AddGroup()
 {
+	OBSScene scene = st->GetScene();
+	if (!scene) {
+		return;
+	}
 	QString name = GetNewGroupName();
-	obs_sceneitem_t *group = obs_scene_add_group(ModelCurrentScene(), QT_TO_UTF8(name));
+	obs_sceneitem_t *group = obs_scene_add_group(scene, QT_TO_UTF8(name));
 	if (!group) {
 		return;
 	}
@@ -383,7 +396,10 @@ void SourceTreeModel::GroupSelectedItems(QModelIndexList &indices)
 	}
 
 	OBSBasic *main = OBSBasic::Get();
-	OBSScene scene = ModelCurrentScene();
+	OBSScene scene = st->GetScene();
+	if (!scene) {
+		return;
+	}
 	QString name = GetNewGroupName();
 
 	QVector<obs_sceneitem_t *> item_order;
@@ -429,7 +445,10 @@ void SourceTreeModel::UngroupSelectedGroups(QModelIndexList &indices)
 		return;
 	}
 
-	OBSScene scene = main->GetCurrentScene();
+	OBSScene scene = st->GetScene();
+	if (!scene) {
+		return;
+	}
 	OBSData undoData = main->BackupScene(scene);
 
 	for (int i = static_cast<int>(indices.count()) - 1; i >= 0; i--) {

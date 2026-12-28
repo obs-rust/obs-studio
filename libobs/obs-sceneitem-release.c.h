@@ -18,10 +18,13 @@ static void obs_sceneitem_destroy(obs_sceneitem_t *item)
 			obs_leave_graphics();
 		}
 		obs_data_release(item->private_settings);
-		obs_hotkey_pair_unregister(item->toggle_visibility);
-		pthread_mutex_destroy(&item->actions_mutex);
+		/* Disconnect the rename handler first: the disconnect waits for a
+		 * running "rename" emission, whose handler sets the descriptions
+		 * of the pair unregistered next (#7741). */
 		signal_handler_disconnect(obs_source_get_signal_handler(item->source), "rename",
 					  obs_sceneitem_hotkey_renamed, item);
+		obs_hotkey_pair_unregister(item->toggle_visibility);
+		pthread_mutex_destroy(&item->actions_mutex);
 		if (item->show_transition)
 			obs_source_release(item->show_transition);
 		if (item->hide_transition)

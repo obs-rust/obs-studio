@@ -47,7 +47,7 @@ static const char *get_type_format(enum obs_source_type type)
  * old order, and only when the route asks for it. */
 static inline enum obs_source_render_route_draw source_draw_route(obs_source_t *source)
 {
-	enum obs_source_render_route_draw route = obs_source_render_route_draw(source->filters.num != 0);
+	enum obs_source_render_route_draw route = obs_source_render_route_draw(obs_source_has_filters(source));
 
 	if (route == OBS_SOURCE_RENDER_ROUTE_DRAW_READ_RENDERING_FILTER)
 		route = obs_source_render_route_draw_next(route, source->rendering_filter);

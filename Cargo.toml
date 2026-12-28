@@ -1,6 +1,6 @@
 [workspace]
 members = ["rust/*"]
-exclude = ["rust/tools"]
+exclude = ["rust/tools", "rust/README.d"]
 resolver = "3"
 
 [workspace.package]
@@ -63,6 +63,12 @@ panic = "abort"
 # (#3187). Thin, not fat + codegen-units = 1: that slowed audio_mix 1.8-2.7x.
 # The bench profile inherits this, so record.py measures it.
 lto = "thin"
+
+# The obs-ffmpeg-mux helper process (rust/obs-mux-helper-plugin, #7693). It
+# catches a panic to complete the recording, and shares no process with OBS.
+[profile.release-unwind]
+inherits = "release"
+panic = "unwind"
 
 # Build scripts (cc, obs-build, pkg-config) and proc-macros (serde_derive,
 # schemars_derive) run on every dev/test build; optimize them without debuginfo

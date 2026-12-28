@@ -110,6 +110,7 @@ enum oracle_wasapi_scenario {
 	ORACLE_WASAPI_INIT_FAILS_AT_BUFFER_SIZE = 1,
 	ORACLE_WASAPI_IGNORED_SELF_MONITOR = 2,
 	ORACLE_WASAPI_NO_DEVICE_ID = 3,
+	ORACLE_WASAPI_EXPLICIT_ENDPOINT_FAILS = 4,
 };
 
 void oracle_wasapi_run(int scenario);
@@ -125,6 +126,9 @@ int oracle_wasapi_source_has_video(void);
 int oracle_wasapi_callback_added(void);
 int oracle_wasapi_registered(void);
 int oracle_wasapi_created(void);
+int oracle_wasapi_stream_lost(void);
+int64_t oracle_wasapi_retry_wait(void);
+int64_t oracle_wasapi_retry_at(void);
 
 /* ---- the IAudioClient3 probe's driver ------------------------------- */
 
@@ -159,8 +163,9 @@ int64_t oracle_wasapi_probe_legacy_duration(void);
 /* One scenario per branch of on_audio_playback() and process_audio_delay():
  * the play itself with and without the volume, a lock that is held, a source
  * that is gone, a resample that fails, each of the three COM calls that can
- * fail, a decoupled source, and the delay queue's hold, drag, stale cut and
- * video stall. */
+ * fail, a decoupled source, the delay queue's hold, drag, stale cut and video
+ * stall, a stream whose loss is logged already failing and playing, and a
+ * device that cannot be opened during and after the wait. */
 enum oracle_wasapi_playback_scenario {
 	ORACLE_WASAPI_PLAYBACK_PLAY = 0,
 	ORACLE_WASAPI_PLAYBACK_VOLUME = 1,
@@ -176,6 +181,11 @@ enum oracle_wasapi_playback_scenario {
 	ORACLE_WASAPI_PLAYBACK_DRAG = 11,
 	ORACLE_WASAPI_PLAYBACK_STALE = 12,
 	ORACLE_WASAPI_PLAYBACK_STALLED = 13,
+	ORACLE_WASAPI_PLAYBACK_GET_BUFFER_FAILS_AGAIN = 14,
+	ORACLE_WASAPI_PLAYBACK_PLAYS_AGAIN = 15,
+	ORACLE_WASAPI_PLAYBACK_WAITS = 16,
+	ORACLE_WASAPI_PLAYBACK_OPEN_FAILS = 17,
+	ORACLE_WASAPI_PLAYBACK_OPEN_FAILS_AGAIN = 18,
 };
 
 /* The monitor the scenario left behind, in the order of
@@ -192,6 +202,9 @@ enum oracle_wasapi_playback_field {
 	ORACLE_WASAPI_PLAYBACK_BUF_SIZE = 8,
 	ORACLE_WASAPI_PLAYBACK_OUTPUT_FRAMES = 9,
 	ORACLE_WASAPI_PLAYBACK_OUTPUT_CHECKSUM = 10,
+	ORACLE_WASAPI_PLAYBACK_STREAM_LOST = 11,
+	ORACLE_WASAPI_PLAYBACK_RETRY_WAIT = 12,
+	ORACLE_WASAPI_PLAYBACK_RETRY_AT = 13,
 };
 
 /* Runs one playback scenario from a clean host and leaves its trace and the

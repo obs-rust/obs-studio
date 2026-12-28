@@ -27,11 +27,19 @@
 //! call is one [`Tick`] method, called where and under the condition the C
 //! has it.
 //!
-//! One intentional difference: the C checks a root source's
+//! An intentional difference: the C checks a root source's
 //! `audio_pending` before it takes that source's `audio_buf_mutex`, while
 //! every other read and write of the flag is under that lock. Here the mix
 //! takes the lock first and checks the flag under it, so another thread
 //! can't change it between the check and the mix.
+//!
+//! Another: the C logs the name of the source that added buffering, and
+//! counts the milliseconds on it, after it let `audio_sources_mutex` go. That
+//! source can be a removed one, which the render order does not hold, so its
+//! last release on another thread frees it under the tick. Here the tick takes
+//! a reference ([`Tick::hold`]) under the mutex and gives it back after the
+//! last use, with no lock held (#7708). A source that is already being
+//! destroyed still adds the buffering, but the log line names no source.
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -244,6 +252,16 @@ pub trait Tick {
     fn get_ref(&mut self, source: Self::Source) -> Option<Self::Source>;
     /// `obs_source_release(source)`.
     fn release(&mut self, source: Self::Source);
+    /// A reference on the source that adds buffering, so that it outlives
+    /// `audio_sources_mutex`; `None` for a source that is being destroyed.
+    /// The C has no such call.
+    fn hold(&mut self, source: Self::Source) -> Option<Self::Source> {
+        self.get_ref(source)
+    }
+    /// Gives the reference of [`Tick::hold`] back.
+    fn unhold(&mut self, source: Self::Source) {
+        self.release(source);
+    }
     /// `obs_source_get_name(source)`.
     fn name(&mut self, source: Self::Source) -> Self::Name;
     /// `obs_source_removed(source)`.
@@ -700,7 +718,7 @@ pub fn audio_callback<T: Tick>(t: &mut T, start_ts: u64, end_ts: u64, mixers: u3
 
     /* get minimum audio timestamp */
     t.lock_audio_sources();
-    let buffering_source = calc_min_ts(t, sample_rate, &mut min_ts);
+    let buffering_source = calc_min_ts(t, sample_rate, &mut min_ts).and_then(|s| t.hold(s));
     let buffering_name = buffering_source.map(|s| t.name(s));
     t.unlock_audio_sources();
 
@@ -718,6 +736,9 @@ pub fn audio_callback<T: Tick>(t: &mut T, start_ts: u64, end_ts: u64, mixers: u3
             }
         }
         BufferingChoice::None => {}
+    }
+    if let Some(source) = buffering_source {
+        t.unhold(source);
     }
 
     /* mix audio */
@@ -762,16 +783,51 @@ pub fn audio_callback<T: Tick>(t: &mut T, start_ts: u64, end_ts: u64, mixers: u3
 /// through it; [`RenderOrderIndex::find`] returns `None` for "unknown" when
 /// `len` (the render order's length) shows it fell out of step, and the
 /// caller falls back to the linear `da_find()`.
+///
+/// The audio thread keeps one between ticks (#7447), so a warm tick only
+/// clears it: [`clear`](Self::clear) keeps the table's capacity, and
+/// [`trim`](Self::trim) drops a table grown past [`RETAINED`] entries.
+/// The keys are libobs's own source pointers, so the table hashes them
+/// with [`PointerHasher`], not SipHash.
 #[derive(Debug)]
 pub struct RenderOrderIndex<S> {
-    first: std::collections::HashMap<S, usize>,
+    first: std::collections::HashMap<S, usize, BuildPointerHasher>,
     len: usize,
 }
+
+/// The most entries a kept [`RenderOrderIndex`] holds capacity for
+/// between ticks.
+pub const RETAINED: usize = 4096;
+
+/// A multiply-shift hash for the trusted pointer keys of
+/// [`RenderOrderIndex`]: no per-table keys to seed, one multiply per key.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PointerHasher(u64);
+
+impl core::hash::Hasher for PointerHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.write_u64(n as u64);
+    }
+}
+
+/// The [`PointerHasher`] builder of [`RenderOrderIndex`]'s table.
+pub type BuildPointerHasher = core::hash::BuildHasherDefault<PointerHasher>;
 
 impl<S: Copy + Eq + core::hash::Hash> Default for RenderOrderIndex<S> {
     fn default() -> Self {
         Self {
-            first: std::collections::HashMap::new(),
+            first: std::collections::HashMap::default(),
             len: 0,
         }
     }
@@ -782,6 +838,20 @@ impl<S: Copy + Eq + core::hash::Hash> RenderOrderIndex<S> {
     pub fn clear(&mut self) {
         self.first.clear();
         self.len = 0;
+    }
+
+    /// Empties the index and gives back a table grown past [`RETAINED`]
+    /// entries, before the thread keeps it for its next tick.
+    pub fn trim(&mut self) {
+        self.clear();
+        if self.first.capacity() > RETAINED {
+            self.first = std::collections::HashMap::default();
+        }
+    }
+
+    /// The entries the table holds room for.
+    pub fn capacity(&self) -> usize {
+        self.first.capacity()
     }
 
     /// `da_push_back(render_order, &source)`.

@@ -8,7 +8,8 @@
  * fixed flag, the capacity and the size). The add stand-in answers NULL for
  * a NULL scene or source, as the real one does, and otherwise what the
  * script says. Planted mutants of the original run through the same probe.
- * No intentional differences. */
+ * One intentional difference (#7740): the export's item comes with a
+ * reference, whose release is counted, not logged. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include <stdlib.h>
@@ -61,6 +62,9 @@ struct add_log {
 	unsigned count;
 	struct add_entry entries[ADD_LOG_MAX];
 	unsigned result;
+	/* Items the add gave, and releases of them; only the export releases. */
+	unsigned added;
+	unsigned released;
 };
 
 struct add_run {
@@ -120,7 +124,17 @@ static obs_sceneitem_t *rec_add_internal(obs_scene_t *scene, obs_source_t *sourc
 	}
 	if (!scene || !source || !run->script->answer)
 		return NULL;
+	run->log->added++;
 	return run->items[run->script->answer == 1 ? 0 : 1];
+}
+
+static void rec_item_release(obs_sceneitem_t *item)
+{
+	struct add_run *run = current_run;
+	/* The answered item, after its signal. */
+	if (item != run->items[run->script->answer == 1 ? 0 : 1] || run->log->count != 2)
+		abort();
+	run->log->released++;
 }
 
 static void rec_signal(signal_handler_t *handler, const char *signal, calldata_t *params)
@@ -140,10 +154,12 @@ static void rec_signal(signal_handler_t *handler, const char *signal, calldata_t
 
 #define obs_scene_add_internal rec_add_internal
 #define signal_handler_signal rec_signal
+#define obs_sceneitem_release rec_item_release
 
 /* The production adapter the Rust export calls; obs_scene_add_internal() is
  * static in obs-scene.c.h, so it reaches the stand-in here. */
 #include "libobs/obs-scene-add-fields.c.h"
+#undef obs_sceneitem_release
 #undef obs_scene_add_internal
 
 /* The original, which reaches it through the adapter. */
@@ -270,8 +286,9 @@ static bool logs_equal(const struct add_log *a, const struct add_log *b)
 	return true;
 }
 
-/* Bit 0: the logs or results differ; bit 1: a log overflowed. */
-static unsigned compare(add_fn expected, add_fn actual, const struct add_script *s)
+/* Bit 0: the logs or results differ; bit 1: a log overflowed; bit 2: the
+ * export kept or over-released the item's reference. */
+static unsigned compare(add_fn expected, add_fn actual, const struct add_script *s, bool export)
 {
 	struct add_log logs[2];
 	memset(logs, 0, sizeof(logs));
@@ -282,13 +299,17 @@ static unsigned compare(add_fn expected, add_fn actual, const struct add_script 
 		result |= 2;
 	if (!logs_equal(&logs[0], &logs[1]))
 		result |= 1;
+	/* The caller's reference to an added item (#7740), which the C does not
+	 * give or release. */
+	if (export && logs[1].added != logs[1].released)
+		result |= 4;
 	return result;
 }
 
 /* The original against `actual`, the Rust export. */
 unsigned oracle_scene_add_probe(add_fn actual, const struct add_script *script)
 {
-	return compare(oracle_obs_scene_add, actual, script);
+	return compare(oracle_obs_scene_add, actual, script, true);
 }
 
 unsigned oracle_scene_add_mutants(void)
@@ -302,7 +323,7 @@ unsigned oracle_scene_add_mutant_probe(unsigned index, const struct add_script *
 	if (index >= ADD_MUTANTS)
 		return 0;
 	current_shape = &shapes[index];
-	unsigned result = compare(oracle_obs_scene_add, mutant, script);
+	unsigned result = compare(oracle_obs_scene_add, mutant, script, false);
 	current_shape = NULL;
 	return result;
 }

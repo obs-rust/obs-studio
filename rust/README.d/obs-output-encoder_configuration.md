@@ -1,0 +1,5 @@
+# `obs-output::encoder_configuration`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `libobs/obs-encoder-configuration.c.h` | `obs-output::encoder_configuration` | Public scaled-size, GPU-scale-type and frame-rate-divisor setters. Preserves ordered validation, warnings, field updates and override lifecycle. Private C layout adapters, safe orchestration, unchanged direct C coverage and original-C state/log/effect differential checks. No intended behavior changes; Tier 4 inapplicable. |

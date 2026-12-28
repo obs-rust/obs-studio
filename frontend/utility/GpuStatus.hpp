@@ -58,10 +58,10 @@ void Init();
  * (nvidia-smi takes tens of milliseconds). */
 void Prefetch();
 
-/* Split-GPU / Cross-Adapter PCIe offload configuration (#6894).
+/* Split-GPU / Cross-Adapter PCIe offload configuration (#6894, #7464).
  * Stored in user config ([Video] GpuOffloadEnabled / GpuOffloadTargetAdapter /
- * GpuOffloadPolicy) and injected into hardware encoder settings when enabled
- * (zero-overhead no-op when disabled). */
+ * GpuOffloadPolicy) and synchronized into hardware encoder settings so disabling
+ * offload or switching back to Auto clears any previously applied keys. */
 GpuStatusViewModel::OffloadConfig LoadOffloadConfig();
 void SaveOffloadConfig(const GpuStatusViewModel::OffloadConfig &config);
 void ApplyOffloadEncoderSettings(struct obs_data *settings);
