@@ -23,8 +23,12 @@ unsafe extern "C" {
 pub unsafe extern "C" fn obs_canvas_get_name(canvas: *const c_void) -> *const c_char {
     // SAFETY: the caller retains the canvas; the adapter borrows its fields.
     let fields = unsafe { obs_canvas_readonly_fields(canvas) };
-    // SAFETY: name points to the readable pointer field, not its string.
-    borrowed(unsafe { &*fields.name }).cast_const()
+    // SAFETY: name is loaded atomically (#8027); the canvas stays live for this call.
+    unsafe {
+        (*fields.name.cast::<core::sync::atomic::AtomicPtr<c_char>>())
+            .load(core::sync::atomic::Ordering::Acquire)
+    }
+    .cast_const()
 }
 
 /// # Safety

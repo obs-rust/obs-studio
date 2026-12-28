@@ -26,12 +26,18 @@ impl GpuScalingFields {
     }
 
     fn log(&self, level: c_int, format: &'static CStr) {
-        // SAFETY: only the warning uses the name; the null diagnostic ignores the
-        // extra vararg. The borrowed char * remains valid for this synchronous log.
-        unsafe {
-            let name = self.name.as_ref().copied().unwrap_or(core::ptr::null_mut());
-            blog(level, format.as_ptr(), name);
-        }
+        // SAFETY: the name field is loaded atomically (#8027); a NULL encoder
+        // borrows a NULL field, and the null diagnostic ignores the extra vararg.
+        let name = unsafe {
+            if self.name.is_null() {
+                core::ptr::null_mut()
+            } else {
+                (*self.name.cast::<core::sync::atomic::AtomicPtr<c_char>>())
+                    .load(core::sync::atomic::Ordering::Acquire)
+            }
+        };
+        // SAFETY: blog runs synchronously; the rename cache keeps the loaded name alive.
+        unsafe { blog(level, format.as_ptr(), name) };
     }
 }
 

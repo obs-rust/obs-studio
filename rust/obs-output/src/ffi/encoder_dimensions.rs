@@ -29,14 +29,18 @@ impl DimensionFields {
         }
     }
     fn log(&self, level: c_int, format: &'static CStr) {
-        // SAFETY: the borrowed name stays live for this synchronous log; NULL diagnostics ignore the extra argument.
-        unsafe {
-            blog(
-                level,
-                format.as_ptr(),
-                self.name.as_ref().copied().unwrap_or(core::ptr::null_mut()),
-            );
-        }
+        // SAFETY: the name field is loaded atomically (#8027); a NULL encoder
+        // borrows a NULL field, and NULL diagnostics ignore the extra argument.
+        let name = unsafe {
+            if self.name.is_null() {
+                core::ptr::null_mut()
+            } else {
+                (*self.name.cast::<core::sync::atomic::AtomicPtr<c_char>>())
+                    .load(core::sync::atomic::Ordering::Acquire)
+            }
+        };
+        // SAFETY: blog runs synchronously; the rename cache keeps the loaded name alive.
+        unsafe { blog(level, format.as_ptr(), name) };
     }
 }
 /// # Safety
