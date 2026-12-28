@@ -214,6 +214,15 @@ class CMakeTest(unittest.TestCase):
         text = (ROOT / "plugins" / "mac-virtualcam" / "CMakeLists.txt").read_text()
         self.assertRegex(text, r"if\(XCODE OR OBS_PROVISIONING_PROFILE\)\s+add_subdirectory\(src/camera-extension\)")
 
+    def test_camera_extension_stops_each_timer_by_its_own_counter(self):
+        """Watching apps and senders are counted apart: with two watchers the sink's timer ran on (#8175)."""
+        text = (ROOT / "plugins/mac-virtualcam/src/camera-extension/OBSCameraDeviceSource.swift").read_text()
+        for name, counter in (("stopStreaming", "_streamingCounter"), ("stopStreamingSink", "_streamingSinkCounter")):
+            with self.subTest(name):
+                body = re.search(rf"\n    func {name}\(\) \{{\n(.*?)\n    \}}\n", text, re.S)
+                self.assertIsNotNone(body)
+                self.assertEqual(set(re.findall(r"_streaming\w*Counter", body[1])), {counter})
+
 
 class DriverTest(unittest.TestCase):
     def setUp(self):

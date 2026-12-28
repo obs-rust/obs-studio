@@ -295,7 +295,7 @@ class OBSCameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
     func stopStreamingSink() {
         self.sinkStarted = false
 
-        if _streamingCounter > 1 {
+        if _streamingSinkCounter > 1 {
             _streamingSinkCounter -= 1
         } else {
             _streamingSinkCounter = 0
