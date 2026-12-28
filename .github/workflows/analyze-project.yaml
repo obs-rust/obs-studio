@@ -72,11 +72,11 @@ jobs:
           cache-suffix: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # setup-soldr 0.9.69
+        uses: zackees/setup-soldr@4e8ca709287ad3cb2d95284f3f582596d8de2d06 # setup-soldr 0.9.70
         with:
           job-status: ${{ job.status }}
           verdict-scope: analyze-project
-          version: 0.9.69
+          version: 0.9.70
           build-cache: false
           save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
           shims: true

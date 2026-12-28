@@ -169,11 +169,11 @@ jobs:
         with:
           save-cache: ${{ github.ref == 'refs/heads/master' }}
       # rustfmt for resolved Rust files (the agent runs `soldr cargo fmt`).
-      - uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+      - uses: zackees/setup-soldr@4e8ca709287ad3cb2d95284f3f582596d8de2d06 # forge-ci/setup-soldr main (setup-soldr#860 soldr 0.9.70, setup-soldr#859 isolated SOLDR_VERDICT_DIR, setup-soldr#850 retire setup-cache lookup, setup-soldr#848 portable verdicts, setup-soldr#846 empty cargo-registry guard, setup-soldr#826 symlinked workspace + S3 bundles, setup-soldr#824/#825 per-lane S3 generations)
         if: env.HAS_TOKEN == 'true'
         with:
           job-status: ${{ job.status }}
-          version: 0.9.69
+          version: 0.9.70
           build-cache: false
           save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
       # The conflict resolver: the clud agent, unattended, on DeepSeek Flash
