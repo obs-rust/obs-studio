@@ -266,7 +266,10 @@ when needed.
 - Before a test that waits for frames or audio, read
   [docs/knowledge/timing-tests.md](../../../docs/knowledge/timing-tests.md);
   before a test that touches something OBS's destroy path frees, read
-  [docs/knowledge/test-leaks.md](../../../docs/knowledge/test-leaks.md). The
+  [docs/knowledge/test-leaks.md](../../../docs/knowledge/test-leaks.md). For
+  audio/video/encoder/muxer/output changes, follow
+  [Media Pipeline Verification](../../../docs/rust-port/testing-policy.md#media-pipeline-verification)
+  (`uv run --no-project --script ci/media_signal_verify.py` `audio`/`video`/`av-sync`/`container`; no tiny-packet `<512f`, exit-code-only, frame-0/luma-only, unverified-baseline, or one-way-toggle tests). The
   rest of the bundle: [docs/knowledge/index.md](../../../docs/knowledge/index.md).
 - Host-specific code goes only in `src/platform/` or `src/ffi/`.
 - Build everything on Linux with soldr, for every platform. Never add a compile,

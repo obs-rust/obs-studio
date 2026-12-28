@@ -230,6 +230,7 @@ Environment failures: [troubleshooting](docs/rust-port/troubleshooting.md).
   test and diff against current master. See
   [coordination.md](docs/rust-port/coordination.md).
 - Every port starts RED (failing test against stubs) and ends GREEN.
+- Media-pipeline changes (audio, video/HDR, encoders, muxers, outputs, buffering) must follow [Media Pipeline Verification](docs/rust-port/testing-policy.md#media-pipeline-verification) using `uv run --no-project --script ci/media_signal_verify.py` (`audio`, `video`, `av-sync`, `container`) and avoid tiny-packet-only, exit-code-only, luma-only, or unverified-baseline tests (#8158).
 - Do not add new GitHub Actions workflow files without explicit sign-off.
 - Packaging changes (`build-aux/appimage/`, the Flatpak manifest, anything that
   decides what ships in a release artifact) must be covered by a test that runs
