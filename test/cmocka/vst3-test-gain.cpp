@@ -28,6 +28,9 @@ bool same_id(const char *left, const char *right)
 
 class GainView final : public IPlugView {
 public:
+	// Some plug-ins (Yamaha's) report a (0,0) size until the view is attached.
+	explicit GainView(bool unsized_until_attached) : unsized_until_attached(unsized_until_attached) {}
+
 	tresult PLUGIN_API queryInterface(const TUID interfaceId, void **object) override
 	{
 		if (!same_id(interfaceId, FUnknown_iid) && !same_id(interfaceId, IPlugView_iid)) {
@@ -88,12 +91,16 @@ public:
 		if (!rect) {
 			return kInvalidArgument;
 		}
-		*rect = ViewRect(0, 0, 240, 160);
+		*rect = unsized_until_attached && !attached_to_parent ? ViewRect() : ViewRect(0, 0, 240, 160);
 		return kResultOk;
 	}
 
 	tresult PLUGIN_API onSize(ViewRect *) override { return kResultOk; }
-	tresult PLUGIN_API checkSizeConstraint(ViewRect *rect) override { return getSize(rect); }
+	tresult PLUGIN_API checkSizeConstraint(ViewRect *rect) override
+	{
+		// The unsized view keeps the host's proposal until it is attached.
+		return unsized_until_attached && !attached_to_parent && rect ? kResultOk : getSize(rect);
+	}
 
 	tresult PLUGIN_API setFrame(IPlugFrame *new_frame) override
 	{
@@ -105,11 +112,12 @@ private:
 	std::atomic<uint32> references{1};
 	IPlugFrame *frame = nullptr;
 	bool attached_to_parent = false;
+	bool unsized_until_attached;
 };
 
 class Gain final : public IComponent, public IAudioProcessor, public IEditController {
 public:
-	explicit Gain(float initial_gain) : gain(initial_gain) {}
+	Gain(float initial_gain, bool unsized_view) : gain(initial_gain), unsized_view(unsized_view) {}
 
 	tresult PLUGIN_API queryInterface(const TUID interfaceId, void **object) override
 	{
@@ -268,12 +276,14 @@ public:
 	tresult PLUGIN_API setComponentHandler(IComponentHandler *) override { return kResultOk; }
 	IPlugView *PLUGIN_API createView(FIDString name) override
 	{
-		return name && std::strcmp(name, ViewType::kEditor) == 0 ? new (std::nothrow) GainView : nullptr;
+		return name && std::strcmp(name, ViewType::kEditor) == 0 ? new (std::nothrow) GainView(unsized_view)
+									 : nullptr;
 	}
 
 private:
 	std::atomic<uint32> references{1};
 	std::atomic<float> gain;
+	bool unsized_view;
 	SpeakerArrangement arrangement = SpeakerArr::kStereo;
 };
 
@@ -331,7 +341,7 @@ public:
 		if (!first && !same_id(cid, second_gain_id)) {
 			return kNoInterface;
 		}
-		auto *instance = new (std::nothrow) Gain(first ? 1.0f : 0.25f);
+		auto *instance = new (std::nothrow) Gain(first ? 1.0f : 0.25f, !first);
 		if (!instance) {
 			return kOutOfMemory;
 		}
