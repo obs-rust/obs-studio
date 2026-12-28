@@ -62,7 +62,15 @@ struct mp4_track {
 
 struct mp4_mux {
 	obs_output_t *output;
+	/* The file serializer the muxer writes through. This is a wrapper around
+	 * `file_inner` that also tracks the file's physical position in
+	 * `physical_pos`: the serializer's own position is logical, and for co64 it
+	 * reports offsets past a hole, while the patch of a fragment header (#8032)
+	 * must seek to the physical one. */
 	struct serializer *serializer;
+	struct serializer *file_inner;
+	struct serializer file_wrapper;
+	int64_t physical_pos;
 
 	/* Target format compatibility */
 	enum mp4_flavor flavor;

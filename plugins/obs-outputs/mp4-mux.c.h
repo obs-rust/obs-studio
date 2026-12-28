@@ -472,7 +472,22 @@ static void mp4_flush_fragment(struct mp4_mux *mux)
 
 	mp4_write_moof(mux, &mux->fragment_serializer, aod, serializer_get_pos(s));
 
-	s_write(s, aod->bytes.array, aod->bytes.num);
+	/* Write the fragment header as a free box, then patch its type to moof once
+	 * the whole header is on disk (#8032). A recording that ends inside the
+	 * header then leaves an incomplete free box, which players skip, rather than
+	 * an incomplete moof that they refuse. The patch overwrites the four type
+	 * bytes in place, so the finalised file is byte-identical. The type goes
+	 * into the array directly, so the moof is still written to the file once. */
+	memcpy(aod->bytes.array + 4, "free", 4);
+
+	const int64_t moof_start = mux->physical_pos;
+	const size_t moof_size = aod->bytes.num;
+
+	s_write(s, aod->bytes.array, moof_size);
+
+	serializer_seek(s, moof_start + 4, SERIALIZE_SEEK_START);
+	s_write(s, "moof", 4);
+	serializer_seek(s, moof_start + (int64_t)moof_size, SERIALIZE_SEEK_START);
 
 	/* --------------------------------------------------------- */
 	/* Write audio and video samples (in chunks). Also update    */
@@ -602,6 +617,39 @@ static inline void add_chapter_track(struct mp4_mux *mux)
 }
 
 /* ===========================================================================*/
+/* The file serializer                                                       */
+
+/* The muxer is the file's only writer. `serializer` wraps the caller's
+ * serializer and keeps `physical_pos`, the file's true position. The wrapped
+ * serializer reports a logical position, which for co64 runs past a hole; the
+ * fragment-header patch (#8032) seeks to the physical one, so it reads this. */
+
+static size_t mp4_file_write(void *param, const void *data, size_t size)
+{
+	struct mp4_mux *mux = param;
+	const size_t n = mux->file_inner->write(mux->file_inner->data, data, size);
+	mux->physical_pos += (int64_t)n;
+	return n;
+}
+
+static int64_t mp4_file_seek(void *param, int64_t offset, enum serialize_seek_type type)
+{
+	struct mp4_mux *mux = param;
+	/* seek returns the new position, or -1 on failure. Track it only on success,
+	 * so a failed seek leaves physical_pos where the file still is. */
+	const int64_t r = mux->file_inner->seek(mux->file_inner->data, offset, type);
+	if (r >= 0)
+		mux->physical_pos = r;
+	return r;
+}
+
+static int64_t mp4_file_get_pos(void *param)
+{
+	struct mp4_mux *mux = param;
+	return mux->file_inner->get_pos(mux->file_inner->data);
+}
+
+/* ===========================================================================*/
 /* API */
 
 struct mp4_mux *mp4_mux_create(obs_output_t *output, struct serializer *serializer, enum mp4_mux_flags flags,
@@ -610,7 +658,14 @@ struct mp4_mux *mp4_mux_create(obs_output_t *output, struct serializer *serializ
 	struct mp4_mux *mux = bzalloc(sizeof(struct mp4_mux));
 
 	mux->output = output;
-	mux->serializer = serializer;
+	mux->file_inner = serializer;
+	mux->file_wrapper = (struct serializer){
+		.data = mux,
+		.write = mp4_file_write,
+		.seek = mp4_file_seek,
+		.get_pos = mp4_file_get_pos,
+	};
+	mux->serializer = &mux->file_wrapper;
 	mux->flags = flags;
 	mux->flavor = flavor;
 	mux->queues = obs_outputs_mp4_queues_create(flags & MP4_USE_NEGATIVE_CTS, release_packet, NULL);

@@ -242,17 +242,20 @@ struct recording {
 	enum mp4_flavor flavor;
 	bool chapters;
 	/* Recorded before the queues moved to Rust. The original C muxer goes
-	 * through the same states of the file, and more only within its ftyp. */
+	 * through the same states of the file, and more only within its ftyp.
+	 * #8032 writes each fragment header as a free box and patches its type to
+	 * moof once it is whole, adding two seeks and a four-byte write per
+	 * fragment. The finalised bytes are unchanged; only the order differs. */
 	size_t seeks;
 	size_t size;
 	uint64_t hash;
 };
 
 static const struct recording recordings[] = {
-	{"mp4", 0, FLAVOR_MP4, false, 2, 8853, 0x977cc22cfaf4a719ULL},
-	{"mp4, negative cts, chapters", MP4_USE_NEGATIVE_CTS, FLAVOR_MP4, true, 2, 9544, 0x92a9632908cf3097ULL},
-	{"mp4, fragmented", MP4_SKIP_FINALISATION, FLAVOR_MP4, false, 0, 6019, 0xcffea681ff6d4d55ULL},
-	{"mov, chapters", 0, FLAVOR_MOV, true, 2, 9921, 0xde4c64ed7bf19a32ULL},
+	{"mp4", 0, FLAVOR_MP4, false, 10, 8853, 0x5a1b6ebd24dbc670ULL},
+	{"mp4, negative cts, chapters", MP4_USE_NEGATIVE_CTS, FLAVOR_MP4, true, 10, 9544, 0xfe71811408002220ULL},
+	{"mp4, fragmented", MP4_SKIP_FINALISATION, FLAVOR_MP4, false, 8, 6019, 0x07a28ea68e4114c4ULL},
+	{"mov, chapters", 0, FLAVOR_MOV, true, 10, 9921, 0x5e2ddf47dbe13f99ULL},
 };
 #define RECORDINGS (sizeof(recordings) / sizeof(recordings[0]))
 
