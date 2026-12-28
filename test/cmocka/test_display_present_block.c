@@ -17,6 +17,12 @@
  * again. A display destroyed while its present is held is destroyed once
  * the present returns.
  *
+ * It defines eglMakeCurrent() too, to fail a bind on the graphics thread:
+ * - if it cannot let a surface go, it presents that frame itself, and hands
+ *   the next one over again;
+ * - if it cannot take a surface back, the display is not ready and is not
+ *   drawn until the bind works.
+ *
  * Without an X display, libobs-opengl on EGL or video, the cases skip.
  */
 #include <stdarg.h>
@@ -42,11 +48,17 @@
 /* EGLBoolean eglSwapBuffers(EGLDisplay, EGLSurface), without EGL's headers. */
 typedef unsigned int (*swap_fn)(void *, void *);
 __attribute__((visibility("default"))) unsigned int eglSwapBuffers(void *dpy, void *surface);
+typedef unsigned int (*make_current_fn)(void *, void *, void *, void *);
+__attribute__((visibility("default"))) unsigned int eglMakeCurrent(void *dpy, void *draw, void *read, void *ctx);
+typedef void *(*current_surface_fn)(int);
+#define EGL_DRAW_SURFACE 0x3059
 
 static bool obs_up;
 static Display *xdisplay;
 
 static swap_fn real_swap;
+static make_current_fn real_make_current;
+static current_surface_fn current_surface;
 
 static pthread_mutex_t swap_mutex = PTHREAD_MUTEX_INITIALIZER;
 static void *last_surface;
@@ -60,11 +72,23 @@ static volatile long ticks;
 static volatile long held_presents;
 static volatile long other_presents;
 
+/* Both under swap_mutex: the graphics thread cannot bind, or let go of, these. */
+static void *unbindable_surface;
+static void *stuck_surface;
+static pthread_t graphics_thread;
+/* The watched surface's swaps, by the thread that made them. */
+static void *watched_surface;
+static volatile long graphics_swaps;
+static volatile long present_thread_swaps;
+
 unsigned int eglSwapBuffers(void *dpy, void *surface)
 {
 	pthread_mutex_lock(&swap_mutex);
 	last_surface = surface;
 	const bool hold = surface == held_surface;
+	if (surface == watched_surface)
+		os_atomic_inc_long(pthread_equal(pthread_self(), graphics_thread) ? &graphics_swaps
+										  : &present_thread_swaps);
 	pthread_mutex_unlock(&swap_mutex);
 
 	if (hold) {
@@ -77,10 +101,28 @@ unsigned int eglSwapBuffers(void *dpy, void *surface)
 	return ret;
 }
 
+unsigned int eglMakeCurrent(void *dpy, void *draw, void *read, void *ctx)
+{
+	void *current = current_surface(EGL_DRAW_SURFACE);
+
+	pthread_mutex_lock(&swap_mutex);
+	const bool graphics = pthread_equal(pthread_self(), graphics_thread);
+	const bool fail_bind = graphics && draw && draw == unbindable_surface;
+	const bool fail_release = graphics && ctx && stuck_surface && current == stuck_surface && draw != current;
+	pthread_mutex_unlock(&swap_mutex);
+
+	if (fail_bind || fail_release)
+		return 0;
+	return real_make_current(dpy, draw, read, ctx);
+}
+
 static void count_tick(void *param, float seconds)
 {
 	(void)param;
 	(void)seconds;
+	pthread_mutex_lock(&swap_mutex);
+	graphics_thread = pthread_self();
+	pthread_mutex_unlock(&swap_mutex);
 	os_atomic_inc_long(&ticks);
 }
 
@@ -140,6 +182,9 @@ static void let_go(void)
 {
 	pthread_mutex_lock(&swap_mutex);
 	held_surface = NULL;
+	unbindable_surface = NULL;
+	stuck_surface = NULL;
+	watched_surface = NULL;
 	pthread_mutex_unlock(&swap_mutex);
 	os_event_signal(release);
 }
@@ -205,6 +250,77 @@ static void held_present_does_not_stall_the_graphics_thread(void **state)
 	obs_display_destroy(fast);
 }
 
+/* The surface of the only display there is, with its swaps watched. */
+static void *watch_current_surface(struct drawn *drawn)
+{
+	wait_at_least(&drawn->calls, 3, "the first presents");
+	wait_at_least(&other_presents, 3, "the swaps to go through the test");
+
+	pthread_mutex_lock(&swap_mutex);
+	void *surface = last_surface;
+	watched_surface = surface;
+	pthread_mutex_unlock(&swap_mutex);
+	return surface;
+}
+
+static void set_surface(void **which, void *surface)
+{
+	pthread_mutex_lock(&swap_mutex);
+	*which = surface;
+	pthread_mutex_unlock(&swap_mutex);
+}
+
+static void failed_release_presents_on_the_graphics_thread(void **state)
+{
+	(void)state;
+	REQUIRE_VIDEO();
+
+	static struct drawn drawn;
+	obs_display_t *display = create(320, 240);
+	assert_non_null(display);
+	obs_display_add_draw_callback(display, draw, &drawn);
+	void *surface = watch_current_surface(&drawn);
+	wait_at_least(&present_thread_swaps, 3, "presents off the graphics thread");
+
+	const long inline_before = os_atomic_load_long(&graphics_swaps);
+	set_surface(&stuck_surface, surface);
+	wait_at_least(&graphics_swaps, inline_before + 5, "presents by the graphics thread");
+
+	/* Once the surface can be let go, it is handed over again. */
+	set_surface(&stuck_surface, NULL);
+	const long handed_before = os_atomic_load_long(&present_thread_swaps);
+	wait_at_least(&present_thread_swaps, handed_before + 5, "presents off the graphics thread again");
+
+	obs_display_destroy(display);
+}
+
+static void failed_bind_leaves_the_display_not_ready(void **state)
+{
+	(void)state;
+	REQUIRE_VIDEO();
+
+	static struct drawn drawn;
+	obs_display_t *display = create(320, 240);
+	assert_non_null(display);
+	obs_display_add_draw_callback(display, draw, &drawn);
+	void *surface = watch_current_surface(&drawn);
+	wait_at_least(&present_thread_swaps, 3, "presents off the graphics thread");
+
+	set_surface(&unbindable_surface, surface);
+	/* Let a frame already past the bind finish. */
+	os_sleep_ms(200);
+	const long calls_before = os_atomic_load_long(&drawn.calls);
+	const long ticks_before = os_atomic_load_long(&ticks);
+	os_sleep_ms(500);
+	assert_int_equal(os_atomic_load_long(&drawn.calls), calls_before);
+	assert_true(os_atomic_load_long(&ticks) > ticks_before);
+
+	set_surface(&unbindable_surface, NULL);
+	wait_at_least(&drawn.calls, calls_before + 5, "draws once the bind works");
+
+	obs_display_destroy(display);
+}
+
 static void *let_go_later(void *unused)
 {
 	(void)unused;
@@ -237,15 +353,17 @@ static void destroy_waits_for_a_held_present(void **state)
 	wait_at_least(&ticks, ticks_before + 5, "ticks after the destroy");
 }
 
-/* libEGL's eglSwapBuffers(), which the one above passes every swap on to. */
-static bool find_real_swap(void)
+/* libEGL's own functions, which the ones above pass every call on to. */
+static bool find_real_egl(void)
 {
 	void *egl = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL);
 	if (!egl)
 		return false;
 	/* POSIX's way to take a function from dlsym(). */
 	*(void **)&real_swap = dlsym(egl, "eglSwapBuffers");
-	return real_swap != NULL;
+	*(void **)&real_make_current = dlsym(egl, "eglMakeCurrent");
+	*(void **)&current_surface = dlsym(egl, "eglGetCurrentSurface");
+	return real_swap && real_make_current && current_surface;
 }
 
 static int group_setup(void **state)
@@ -253,7 +371,7 @@ static int group_setup(void **state)
 	(void)state;
 	if (os_event_init(&held, OS_EVENT_TYPE_AUTO) != 0 || os_event_init(&release, OS_EVENT_TYPE_MANUAL) != 0)
 		return -1;
-	if (!find_real_swap()) {
+	if (!find_real_egl()) {
 		fprintf(stderr, "skipped: no libEGL\n");
 		return 0;
 	}
@@ -311,6 +429,8 @@ int main(void)
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test_teardown(held_present_does_not_stall_the_graphics_thread, case_teardown),
 		cmocka_unit_test_teardown(destroy_waits_for_a_held_present, case_teardown),
+		cmocka_unit_test_teardown(failed_release_presents_on_the_graphics_thread, case_teardown),
+		cmocka_unit_test_teardown(failed_bind_leaves_the_display_not_ready, case_teardown),
 	};
 
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);

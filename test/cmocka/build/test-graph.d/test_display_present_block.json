@@ -26,7 +26,8 @@
         ]
       },
       "link_options": [
-        "-Wl,--export-dynamic-symbol=eglSwapBuffers"
+        "-Wl,--export-dynamic-symbol=eglSwapBuffers",
+        "-Wl,--export-dynamic-symbol=eglMakeCurrent"
       ]
     }
   },
