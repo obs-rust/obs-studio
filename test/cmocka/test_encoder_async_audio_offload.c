@@ -11,7 +11,9 @@
  * 3. Audio encode error -> full_stop() -> remove_connection(encoder, false)
  *    running on the worker thread does not deadlock and allows clean restart.
  * 4. 100 consecutive start/encode/stop cycles complete cleanly with zero
- *    leaks or races under ASan/UBSan/LSan. */
+ *    leaks or races under ASan/UBSan/LSan.
+ * 5. An encode call that takes longer than the worker's queue holds does not
+ *    move the audio after it (#8173). */
 
 #include <stdarg.h>
 #include <stddef.h>
@@ -34,9 +36,12 @@
 #define FRAMESIZE 1024
 #define WAIT_MS 10000
 #define POLL_MS 2
-#define MAX_RECORDED 64
+#define MAX_RECORDED 256
 #define RAMP_SCALE 8388608.0f
 #define STRESS_CYCLES 100
+/* The worker queues 64 packets, 1365 ms at 48 kHz. */
+#define STALL_AT 3
+#define STALL_MS 1800
 
 static bool obs_up;
 
@@ -89,6 +94,7 @@ struct encoder_state {
 	size_t track_idx;
 	obs_encoder_t *encoder;
 	volatile long fail_at;
+	volatile long stall_at;
 	volatile long encode_count;
 };
 
@@ -192,6 +198,7 @@ static void *encoder_create(obs_data_t *settings, obs_encoder_t *encoder)
 	es->track_idx = settings ? (size_t)obs_data_get_int(settings, "track_idx") : 0;
 	long fail_at = settings ? (long)obs_data_get_int(settings, "fail_at") : 0;
 	os_atomic_set_long(&es->fail_at, fail_at);
+	os_atomic_set_long(&es->stall_at, settings ? (long)obs_data_get_int(settings, "stall_at") : 0);
 	return es;
 }
 
@@ -217,6 +224,9 @@ static bool encoder_encode(void *data, struct encoder_frame *frame, struct encod
 		*received = false;
 		return false;
 	}
+
+	if (call_num == os_atomic_load_long(&es->stall_at))
+		os_sleep_ms(STALL_MS);
 
 	/* Deterministic parallel overlap barrier: each track enters once while
 	 * probe_overlap is armed. Under serial synchronous encoding, in_flight
@@ -670,6 +680,68 @@ static void start_stop_restart_stress(void **state)
 	obs_encoder_release(enc1);
 }
 
+/* 5. One encode call takes 1.8 s. Every sample tells its own position, so each
+ *    frame after it must still be at its pts, or be silent where the queue was
+ *    full. The C encodes on the audio thread, which waits and catches up, so
+ *    it has no silent frame. */
+static void stalled_encoder_keeps_later_audio_in_place(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	reset_harness();
+
+	obs_output_t *output = obs_output_create(OUTPUT_ID, "stall-out", NULL, NULL);
+	assert_non_null(output);
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_int(settings, "stall_at", STALL_AT);
+	obs_encoder_t *enc = obs_audio_encoder_create(AENC_ID, "stall-aenc", settings, 0, NULL);
+	obs_data_release(settings);
+	assert_non_null(enc);
+	obs_encoder_set_audio(enc, h.audio);
+	obs_output_set_audio_encoder(output, enc, 0);
+
+	assert_true(obs_output_start(output));
+	bool got = wait_all_tracks_encodes(1, STALL_AT + STALL_MS * RATE / 1000 / FRAMESIZE + 16);
+	obs_output_stop(output);
+	assert_true(wait_output_inactive(output));
+	assert_true(got);
+
+	struct track_record snap;
+	pthread_mutex_lock(&h.mutex);
+	snap = h.tracks[0];
+	pthread_mutex_unlock(&h.mutex);
+
+	size_t count = snap.encodes < MAX_RECORDED ? snap.encodes : MAX_RECORDED;
+	size_t silent = 0;
+	size_t misplaced = 0;
+	int64_t shift = 0;
+	for (size_t k = 0; k < count; k++) {
+		assert_int_equal(snap.pts[k], (int64_t)(k * FRAMESIZE));
+		if (k > 0 && snap.first_sample[k][0] == 0 && snap.last_sample[k] == 0) {
+			silent++;
+			continue;
+		}
+		assert_true(snap.stereo_match[k]);
+		assert_true(snap.monotonic_ok[k]);
+		assert_int_equal(snap.ramp_jumps[k], 0);
+		shift = (int64_t)(snap.first_sample[k][0] - snap.first_sample[0][0]) - snap.pts[k];
+		if (shift != 0)
+			misplaced++;
+	}
+	fprintf(stderr, "%zu frames, %zu silent, %zu misplaced, the last one by %lld ms\n", count, silent, misplaced,
+		(long long)(shift * 1000 / RATE));
+	assert_int_equal(misplaced, 0);
+	/* The last frame has sound again. */
+	assert_true(snap.last_sample[count - 1] > 0);
+	if (running_c_reference())
+		assert_int_equal(silent, 0);
+
+	obs_output_release(output);
+	obs_encoder_release(enc);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -677,6 +749,7 @@ int main(void)
 		cmocka_unit_test(exact_ramp_pts_pause_and_drain_parity),
 		cmocka_unit_test(audio_encode_error_full_stop_no_deadlock),
 		cmocka_unit_test(start_stop_restart_stress),
+		cmocka_unit_test(stalled_encoder_keeps_later_audio_in_place),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }
