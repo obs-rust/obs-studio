@@ -438,6 +438,22 @@ fn the_storage_only_grows() {
     assert_eq!(fake.copied.borrow().last(), Some(&(1, Some(101), 2048)));
 }
 
+/// A first packet with no frames needs no storage, and `memcpy()` must not get
+/// the storage's NULL planes even for 0 bytes (UBSan, #8177).
+#[test]
+fn a_packet_without_frames_copies_nothing() {
+    let fake = Fake::default();
+    let mut empty = packet();
+    empty.frames = 0;
+    fake.input.set(empty);
+    let log = fake.run();
+    assert!(!log.iter().any(|line| line.starts_with("alloc")), "{log:?}");
+    assert!(!log.iter().any(|line| line.starts_with("copy")), "{log:?}");
+    assert!(fake.copied.borrow().is_empty());
+    assert_eq!(fake.storage.get(), 0);
+    assert!(log.iter().any(|line| line == "output"), "{log:?}");
+}
+
 #[test]
 fn unused_planes_are_cleared_for_the_resampler() {
     let fake = Fake::default();

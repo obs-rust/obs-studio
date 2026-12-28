@@ -256,7 +256,11 @@ fn copy_audio_data<S: Source>(source: &S, data: &Planes<S::Plane>, frames: u32, 
             source.alloc_storage(plane, size);
         }
 
-        source.copy_to_storage(plane, data.get(plane).copied().flatten(), size);
+        // Nothing to copy, and the storage may still be unallocated: the C
+        // passed its NULL plane to memcpy() (#8177).
+        if size != 0 {
+            source.copy_to_storage(plane, data.get(plane).copied().flatten(), size);
+        }
     }
 
     if resize {
