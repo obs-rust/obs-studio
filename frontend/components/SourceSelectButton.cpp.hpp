@@ -32,6 +32,8 @@ SourceSelectButton::SourceSelectButton(OBSWeakSource weak, QWidget *parent) : QA
 
 	setCheckable(true);
 	setAccessibleName(sourceName);
+	/* The label is cut to the button's width: the tooltip has the whole name. */
+	setToolTip(QString::fromUtf8(sourceName));
 
 	QVBoxLayout *layout = new QVBoxLayout();
 	layout->setContentsMargins(0, 0, 0, 0);
@@ -158,6 +160,8 @@ void SourceSelectButton::handleSourceRemoved()
 void SourceSelectButton::handleSourceRenamed(QString name)
 {
 	label->setText(name);
+	setToolTip(name);
+	setAccessibleName(name);
 }
 
 void SourceSelectButton::mouseMoveEvent(QMouseEvent *event)
