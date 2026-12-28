@@ -4379,7 +4379,7 @@ fn canonical_plugin_configuration_helpers_run_unchanged() {
 fn standalone_core_headers_unavailable_hosts_need_no_packages() {
     use obs_build::validation::graph::Graph;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load_fragment(
+    let graph = Graph::load_fragment(
         &root.join("test/cmocka/build/test-graph.d"),
         "test_glyph_atlas",
     )
