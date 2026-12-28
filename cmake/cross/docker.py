@@ -28,6 +28,7 @@ time, so nothing grows without bound.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -101,7 +102,8 @@ def main(argv: list[str]) -> int:
     task, aliases = parsed
     # The image only needs cmake, ninja, git and curl: the Tier 2 one has them.
     toolchain = pinned(repo / "rust-toolchain.toml", r'^channel *= *"(.*)"')
-    soldr = pinned(repo / "cmake" / "common" / "soldr.cmake", r"^set\(OBS_SOLDR_VERSION ([0-9.]+(?:\+[0-9A-Za-z.-]+)?)\)$")
+    # The shared bootstrap record is the single source of truth (#8148).
+    soldr = json.loads((repo / "ci" / "soldr-bootstrap.json").read_text(encoding="utf-8"))["version"]
     args = task_argv(repo, task, aliases, os.environ.get("OBS_CROSS_CMAKE_ARGS", ""), toolchain, soldr)
     os.execvp("uv", args)
     return 0  # Unreachable: exec replaces this process.

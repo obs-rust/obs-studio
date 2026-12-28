@@ -73,7 +73,7 @@ def workflow_pins() -> dict[str, set[str]]:
 class SoldrPinTest(unittest.TestCase):
     def test_soldr_0_9_70_is_pinned(self):
         self.assertGreaterEqual(
-            version_core_tuple(cmake_pin()), (0, 9, 70),
+            version_core_tuple(record_pin()), (0, 9, 70),
             "Issue #8225 requires soldr >= 0.9.70 (soldr#5239 dep-info escape fix, soldr#5278 Dylint Clippy dep sharing, Forge v0.2.3)",
         )
 
