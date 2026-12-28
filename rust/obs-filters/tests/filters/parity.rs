@@ -2,11 +2,18 @@
 //! (`obs-c-oracle/legacy/obs-filters-*.h`), through both C ABIs, over the same
 //! planes. Bit-exact, with every NaN compared as one: both sides do the same
 //! `f32` operations in the same order.
+//!
+//! One intentional difference: the expander's gain is never above 0 dB. In a
+//! chunk with the same gain throughout, the C skips that limit. A gain above
+//! 0 dB needs a state that the expander filter does not reach, so
+//! `expander_matches_oracle` does not start with one.
 
 use obs_filters::MAX_AV_PLANES;
+use obs_filters::expander::{self, PEAK_DETECT, RMS_DETECT};
 use obs_filters::ffi::{
-    obs_filters_gain_apply, obs_filters_invert_polarity, obs_filters_limiter_analyze,
-    obs_filters_limiter_compress, obs_filters_noise_gate_apply,
+    obs_filters_expander_apply, obs_filters_expander_sample, obs_filters_gain_apply,
+    obs_filters_invert_polarity, obs_filters_limiter_analyze, obs_filters_limiter_compress,
+    obs_filters_noise_gate_apply,
 };
 use obs_filters::noise_gate::{Params, State};
 use proptest::prelude::*;
@@ -58,6 +65,22 @@ unsafe extern "C" {
         state: *mut State,
     );
     fn oracle_noise_gate_layout(layout: *mut usize);
+    fn oracle_expander_filter_audio(
+        data: *mut *mut u8,
+        channels: usize,
+        frames: u32,
+        params: *const expander::Params,
+        runave: *mut f32,
+        envelope: *mut f32,
+        gain_db: *mut f32,
+    );
+    fn oracle_expander_sample(
+        sample: *mut f32,
+        envelope: f32,
+        prev_gain: f32,
+        params: *const expander::Params,
+    ) -> f32;
+    fn oracle_expander_layout(layout: *mut usize);
 }
 
 /// Longer than two of the limiter's chunks of 256 frames.
@@ -525,5 +548,185 @@ proptest! {
             prop_assert_eq!(gate_state_bits(&rust_state), gate_state_bits(&original_state));
             prop_assert_eq!(plane_bits(&rust), plane_bits(&original));
         }
+    }
+}
+
+#[test]
+fn expander_layout_matches_c() {
+    use core::mem::offset_of;
+    use expander::Params;
+    let mut c = [0usize; 15];
+    // SAFETY: the probe writes 15 values.
+    unsafe { oracle_expander_layout(c.as_mut_ptr()) };
+    assert_eq!(
+        c,
+        [
+            size_of::<Params>(),
+            align_of::<Params>(),
+            offset_of!(Params, threshold),
+            offset_of!(Params, slope),
+            offset_of!(Params, attack_gain),
+            offset_of!(Params, inv_attack_gain),
+            offset_of!(Params, release_gain),
+            offset_of!(Params, inv_release_gain),
+            offset_of!(Params, output_gain),
+            offset_of!(Params, knee),
+            offset_of!(Params, rmscoef),
+            offset_of!(Params, detector),
+            offset_of!(Params, is_upwcomp),
+            usize::try_from(RMS_DETECT).expect("not negative"),
+            usize::try_from(PEAK_DETECT).expect("not negative"),
+        ]
+    );
+}
+
+/// The settings the filter's properties allow, now and then with one that is
+/// not a number the filter would set. The knee stays small: the C converts
+/// the gain to an integer, which is undefined for a huge one.
+fn expander_params() -> impl Strategy<Value = expander::Params> {
+    let detector =
+        prop_oneof![5 => Just(RMS_DETECT), 5 => Just(PEAK_DETECT), 1 => Just(1), 1 => Just(3)];
+    let knee = prop_oneof![
+        3 => Just(0.0f32),
+        12 => 0.0f32..20.0,
+        1 => prop::sample::select(vec![-1.0, f32::NAN, f32::INFINITY]),
+    ];
+    let ballistics = || mostly(prop_oneof![1 => Just(0.0f32), 4 => 0.0f32..1.0, 4 => 0.98f32..1.0]);
+    (
+        mostly(-60.0f32..=0.0),
+        any::<bool>(),
+        prop_oneof![1 => Just(0.0f32), 6 => 0.0f32..=1.0],
+        mostly(Just(0.0f32)),
+        (ballistics(), ballistics(), mostly(0.9f32..1.0)),
+        mostly(prop_oneof![1 => Just(1.0f32), 1 => 0.02f32..40.0]),
+        knee,
+        detector,
+    )
+        .prop_map(
+            |(
+                threshold,
+                is_upwcomp,
+                slope,
+                broken,
+                (attack, release, rms),
+                output,
+                knee,
+                detector,
+            )| {
+                let slope = if is_upwcomp { slope } else { slope * -19.0 };
+                expander::Params {
+                    threshold,
+                    slope: slope + broken,
+                    attack_gain: attack,
+                    inv_attack_gain: 1.0 - attack,
+                    release_gain: release,
+                    inv_release_gain: 1.0 - release,
+                    output_gain: output,
+                    knee,
+                    rmscoef: rms,
+                    detector,
+                    is_upwcomp,
+                }
+            },
+        )
+}
+
+/// Bits of a state, where -0 is 0: which one `fmaxf()` gives is up to the
+/// host's libm, and it does not change a sample.
+fn state_bits(state: &[f32]) -> Vec<u32> {
+    state
+        .iter()
+        .map(|&value| canonical_bits(if value == 0.0 { 0.0 } else { value }))
+        .collect()
+}
+
+/// `runave`, `envelope` and `gain_db` of every channel.
+fn expander_state() -> impl Strategy<Value = [Vec<f32>; 3]> {
+    let each = |usual: BoxedStrategy<f32>| {
+        prop_oneof![
+            1 => Just(vec![0.0f32; MAX_AV_PLANES]),
+            2 => prop::collection::vec(mostly(usual), MAX_AV_PLANES),
+        ]
+    };
+    (
+        each((0.0f32..1.5).boxed()),
+        each((0.0f32..1.5).boxed()),
+        each((-60.0f32..60.0).boxed()),
+    )
+        .prop_map(|(runave, envelope, gain_db)| [runave, envelope, gain_db])
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(obs_c_oracle::parity::cases(512)))]
+
+    /// The state goes from one buffer to the next, as in the filter.
+    #[test]
+    fn expander_matches_oracle(
+        buffers in prop::collection::vec(
+            (
+                prop::collection::vec(prop::option::weighted(0.9, gated_plane()), MAX_AV_PLANES),
+                0..=GATE_FRAMES,
+                prop_oneof![2 => Just(1.0f32), 2 => Just(0.01), 1 => Just(0.0001), 1 => Just(1e18)],
+            ),
+            1..4,
+        ),
+        channels in 0usize..=MAX_AV_PLANES,
+        params in expander_params(),
+        mut initial in expander_state(),
+    ) {
+        if !params.is_upwcomp {
+            // An expander only lowers. Above 0 dB the C forgets its limit in
+            // one of its paths, and the Rust does not.
+            for gain in &mut initial[2] {
+                *gain = if *gain > 0.0 { 0.0 } else { *gain };
+            }
+        }
+        let (mut rust_state, mut original_state) = (initial.clone(), initial);
+        for (mut rust, frames, level) in buffers {
+            for sample in rust.iter_mut().flatten().flatten() {
+                *sample *= level;
+            }
+            let mut original = rust.clone();
+            let count = u32::try_from(frames).expect("small frame count");
+            {
+                let [a, b, c] = &mut rust_state;
+                let [x, y, z] = &mut original_state;
+                // SAFETY: every plane owns GATE_FRAMES floats, and the states
+                // have a value for each of MAX_AV_PLANES channels.
+                unsafe {
+                    obs_filters_expander_apply(
+                        pointers(&mut rust).as_ptr(), channels, count, &params,
+                        a.as_mut_ptr(), b.as_mut_ptr(), c.as_mut_ptr(),
+                    );
+                    oracle_expander_filter_audio(
+                        pointers(&mut original).as_mut_ptr(), channels, count, &params,
+                        x.as_mut_ptr(), y.as_mut_ptr(), z.as_mut_ptr(),
+                    );
+                }
+            }
+            for (rust, original) in rust_state.iter().zip(&original_state) {
+                prop_assert_eq!(state_bits(rust), state_bits(original));
+            }
+            prop_assert_eq!(plane_bits(&rust), plane_bits(&original));
+        }
+    }
+
+    #[test]
+    fn expander_sample_matches_oracle(
+        value in sample().prop_map(quiet),
+        envelope in prop_oneof![4 => 0.0f32..1.5, 4 => 0.0f32..0.01, 1 => sample().prop_map(quiet)],
+        prev_gain in mostly(-60.0f32..60.0),
+        params in expander_params(),
+    ) {
+        let (mut rust, mut original) = (value, value);
+        // SAFETY: every pointer is to a live local.
+        let (rust_gain, original_gain) = unsafe {
+            (
+                obs_filters_expander_sample(&mut rust, envelope, prev_gain, &params),
+                oracle_expander_sample(&mut original, envelope, prev_gain, &params),
+            )
+        };
+        prop_assert_eq!(state_bits(&[rust_gain]), state_bits(&[original_gain]));
+        prop_assert_eq!(canonical_bits(rust), canonical_bits(original));
     }
 }
