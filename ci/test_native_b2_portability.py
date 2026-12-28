@@ -728,7 +728,7 @@ int main(void) {
                     and enabled(graph["targets"][test["target"]].get("requires", True))}
 
         inventories = {}
-        sdk_tests = {"test_pipewire_frame_layout", "test_pulse_default_retry"}
+        sdk_tests = {"test_pipewire_frame_layout", "test_pulse_default_retry", "test_pulse_default_recheck"}
         for pulse in (False, True):
             for hevc in (False, True):
                 with self.subTest(pulse=pulse, hevc=hevc):
@@ -738,13 +738,13 @@ int main(void) {
                     selected = selected_tests()
                     inventories[pulse, hevc] = selected
                     self.assertTrue(sdk_tests.isdisjoint(selected))
-                    # Both SDK additions are independent of core PulseAudio/HEVC.
+                    # The SDK additions are independent of core PulseAudio/HEVC.
                     facts.update(HAVE_PIPEWIRE_FRAME_LAYOUT_SDK=True,
                                  HAVE_PULSE_DEFAULT_RETRY_SDK=True)
                     sdk_selected = selected_tests()
                     self.assertTrue(sdk_tests <= sdk_selected)
                     self.assertEqual(sdk_selected, selected | sdk_tests)
-                    self.assertEqual(len(sdk_selected), len(selected) + 2)
+                    self.assertEqual(len(sdk_selected), len(selected) + len(sdk_tests))
 
         for hevc in (False, True):
             self.assertEqual(inventories[False, hevc] - inventories[True, hevc],
