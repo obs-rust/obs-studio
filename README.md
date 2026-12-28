@@ -132,7 +132,7 @@ It installs and runs **beside** upstream OBS Studio with its own app identity an
 ## Windows (x64, arm64)
 
 - **Installer (BETA):** run `OBS-Studio-Rust-<version>-windows-x64.msi` (or `-arm64.msi`) from [releases](https://github.com/obs-rust/obs-studio/releases). Lets you pick the install folder, adds a Start menu entry, and uninstalls via **Settings → Apps** while keeping your settings.
-- **Portable:** unpack `OBS-Studio-Rust-<version>-windows-x64.zip` (or `-arm64.zip`) and start `bin\64bit\obs64.exe`. SmartScreen warns on the first start: choose **More info**, then **Run anyway** if you trust the download. (`-symbols.zip` files are for crash dumps only.)
+- **Portable:** unpack `OBS-Studio-Rust-<version>-windows-x64.zip` (or `-arm64.zip`) and start `bin\64bit\obs64.exe`. SmartScreen warns on the first start: choose **More info**, then **Run anyway** if you trust the download. (`-symbols.zip` files are for crash dumps only; see [docs/SYMBOLS.md](docs/SYMBOLS.md) for their URL, contents, verification and symbolization recipe.)
 
 ## macOS (arm64, x86_64)
 
