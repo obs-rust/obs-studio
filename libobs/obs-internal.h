@@ -1548,6 +1548,15 @@ struct obs_source {
 	/* signals to call the source update in the video thread */
 	long defer_update_count;
 
+	/* the settings while the deferred update callback runs
+	 * (obs-source-settings-overlap.h) */
+	pthread_mutex_t settings_mutex;
+	pthread_t settings_thread;
+	obs_data_t *settings_snapshot;
+	obs_data_t *settings_pending;
+	bool settings_pending_clear;
+	volatile bool settings_waiting;
+
 	/* ensures show/hide are only called once */
 	volatile long show_refs;
 
@@ -1841,6 +1850,7 @@ struct obs_source_filter_relationship_fields obs_source_filter_relationship_fiel
  * ownership, synchronization, or getter decisions in the C adapter. */
 #include "libobs/obs-source-deinterlace-texture-fields.h"
 #include "libobs/obs-source-audio-known-zero.h"
+#include "libobs/obs-source-settings-overlap.h"
 
 struct obs_source_deinterlace_fields {
 	/* Atomic storage: os_atomic_load_long(). */

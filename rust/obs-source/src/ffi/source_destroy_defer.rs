@@ -54,6 +54,7 @@ unsafe extern "C" {
     fn obs_source_destroy_defer_destroy_caption_cb_mutex(source: *mut c_void);
     fn obs_source_destroy_defer_destroy_async_mutex(source: *mut c_void);
     fn obs_source_destroy_defer_destroy_media_actions_mutex(source: *mut c_void);
+    fn obs_source_destroy_defer_destroy_settings_mutex(source: *mut c_void);
     fn obs_source_destroy_defer_release_private_settings(source: *mut c_void);
     fn obs_source_destroy_defer_context_data_free(source: *mut c_void);
     fn obs_source_destroy_defer_owns_info_id(source: *const c_void) -> bool;
@@ -277,6 +278,10 @@ impl SourceDestroyDefer for Live {
     fn destroy_media_actions_mutex(&mut self) {
         // SAFETY: the valid source's mutex, held by no one now.
         unsafe { obs_source_destroy_defer_destroy_media_actions_mutex(self.source) }
+    }
+    fn destroy_settings_mutex(&mut self) {
+        // SAFETY: the valid source's mutex, held by no one now.
+        unsafe { obs_source_destroy_defer_destroy_settings_mutex(self.source) }
     }
     fn release_private_settings(&mut self) {
         // SAFETY: the valid source's settings reference.

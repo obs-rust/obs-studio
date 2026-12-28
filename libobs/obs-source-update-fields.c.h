@@ -2,10 +2,10 @@
 
 /* Live adapter for obs_source_update() in rust/obs-source. Called only after
  * Rust checks the source; each function reads what the C read at that point. */
-obs_data_t *obs_source_update_settings(const obs_source_t *source);
-obs_data_t *obs_source_update_settings(const obs_source_t *source)
+void obs_source_update_apply(obs_source_t *source, obs_data_t *settings);
+void obs_source_update_apply(obs_source_t *source, obs_data_t *settings)
 {
-	return source->context.settings;
+	obs_source_settings_apply(source, settings);
 }
 
 uint32_t obs_source_update_output_flags(const obs_source_t *source);

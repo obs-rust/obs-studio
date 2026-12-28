@@ -5,13 +5,12 @@ use core::ffi::{c_char, c_int, c_void};
 use obs_util::platform::CLongAtomic;
 
 unsafe extern "C" {
-    fn obs_source_update_settings(source: *const c_void) -> *mut c_void;
+    fn obs_source_update_apply(source: *mut c_void, settings: *mut c_void);
     fn obs_source_update_output_flags(source: *const c_void) -> u32;
     fn obs_source_update_defer_count(source: *mut c_void) -> *const CLongAtomic;
     fn obs_source_update_can_update(source: *const c_void) -> bool;
     fn obs_source_update_call(source: *mut c_void);
     fn obs_source_update_signal(source: *mut c_void);
-    fn obs_data_apply(target: *mut c_void, apply_data: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
@@ -25,8 +24,8 @@ impl Source for Borrowed {
     fn apply_settings(&self) {
         // SAFETY: the core calls this only for a non-NULL source and
         // non-NULL incoming settings; the stored object may be NULL, which
-        // obs_data_apply() accepts.
-        unsafe { obs_data_apply(obs_source_update_settings(self.source), self.settings) }
+        // the adapter accepts.
+        unsafe { obs_source_update_apply(self.source, self.settings) }
     }
 
     fn output_flags(&self) -> u32 {

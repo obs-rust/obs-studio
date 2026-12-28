@@ -162,6 +162,7 @@ static const char *sdd_name(const void *pointer)
 		{&s->caption_cb_mutex, "caption_cb_mutex"},
 		{&s->async_mutex, "async_mutex"},
 		{&s->media_actions_mutex, "media_actions_mutex"},
+		{&s->settings_mutex, "settings_mutex"},
 	};
 	if (pointer == NULL)
 		return "null";

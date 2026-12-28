@@ -2,9 +2,10 @@
 //!
 //! The source, its settings object, its `defer_update_count` and the plugin's
 //! callback stay C-owned; the shim reaches them through the live adapter
-//! `obs-source-update-fields.c.h` and `obs_data_apply()`. No lock is taken,
-//! as in C, and the core holds nothing of the source while the callback or
-//! the signal handlers run.
+//! `obs-source-update-fields.c.h`. The core holds nothing of the source while
+//! the callback or the signal handlers run; the merge takes the source's
+//! settings lock and waits as a pending change while a deferred update
+//! callback runs on another thread (`obs-source-settings-overlap.h`, #8143).
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -28,7 +29,7 @@ pub const OBS_SOURCE_VIDEO: u32 = 1 << 0;
 /// What `obs_source_update()` reads and calls on a valid source, each at
 /// the point the C did.
 pub trait Source {
-    /// `obs_data_apply(context.settings, settings)`; called only for
+    /// `obs_source_settings_apply(source, settings)`; called only for
     /// non-NULL incoming settings.
     fn apply_settings(&self);
     /// `info.output_flags`.

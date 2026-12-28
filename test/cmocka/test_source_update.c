@@ -453,6 +453,246 @@ static void video_tick_runs_deferred(void **state)
 	trace.ticked = NULL;
 }
 
+/* The settings contract of a deferred update (#8143). The callback gets the
+ * source's settings on the graphics thread and may write a normalized value
+ * back, while another thread calls obs_source_update(). The gate holds the
+ * callback between its reads and its writes, so the overlap is certain. */
+#define CONTRACT_ID "test_source_update_contract"
+#define TEXT_SIZE 65
+
+struct contract {
+	os_event_t *entered;
+	os_event_t *leave;
+	os_event_t *applied;
+	volatile bool gate;
+	volatile bool text_changed;
+	volatile bool other_object;
+	volatile long seen_value;
+};
+
+static struct contract contract;
+
+static void contract_defaults(obs_data_t *settings)
+{
+	obs_data_set_default_int(settings, "preset", 42);
+	obs_data_set_default_string(settings, "style", "plain");
+}
+
+static void contract_update(void *data, obs_data_t *settings)
+{
+	char before[TEXT_SIZE];
+	snprintf(before, sizeof(before), "%s", obs_data_get_string(settings, "text"));
+	long long value = obs_data_get_int(settings, "value");
+	os_atomic_set_long(&contract.seen_value, (long)value);
+
+	if (os_atomic_set_bool(&contract.gate, false)) {
+		os_event_signal(contract.entered);
+		/* The bound only turns a hang into a failure. */
+		os_event_timedwait(contract.leave, 30000);
+		/* Settings that change here also free the text the callback holds. */
+		if (strcmp(before, obs_data_get_string(settings, "text")) != 0)
+			os_atomic_set_bool(&contract.text_changed, true);
+		/* In the callback the source still has its own object. */
+		obs_data_t *own = obs_source_get_settings(data);
+		if (own != settings)
+			os_atomic_set_bool(&contract.other_object, true);
+		obs_data_release(own);
+	}
+
+	if (value > 10) {
+		obs_data_set_int(settings, "value", 10);
+		obs_data_set_string(settings, "mode", "normalized");
+	}
+}
+
+static void contract_applied(void *param, calldata_t *data)
+{
+	(void)param;
+	(void)data;
+	os_event_signal(contract.applied);
+}
+
+static obs_source_t *contract_begin(void)
+{
+	assert_int_equal(os_event_init(&contract.entered, OS_EVENT_TYPE_AUTO), 0);
+	assert_int_equal(os_event_init(&contract.leave, OS_EVENT_TYPE_AUTO), 0);
+	assert_int_equal(os_event_init(&contract.applied, OS_EVENT_TYPE_AUTO), 0);
+	contract.gate = false;
+	contract.text_changed = false;
+	contract.other_object = false;
+	contract.seen_value = -1;
+
+	struct obs_source_info info = {
+		.id = CONTRACT_ID,
+		.type = OBS_SOURCE_TYPE_INPUT,
+		.output_flags = OBS_SOURCE_VIDEO,
+		.get_name = source_name,
+		.create = source_create,
+		.destroy = source_destroy,
+		.update = contract_update,
+		.get_defaults = contract_defaults,
+		.get_width = source_size,
+		.get_height = source_size,
+		.type_data = (void *)CONTRACT_ID,
+	};
+	if (!obs_source_get_display_name(CONTRACT_ID))
+		obs_register_source(&info);
+	obs_source_t *source = obs_source_create(CONTRACT_ID, CONTRACT_ID, NULL, NULL);
+	assert_non_null(source);
+	signal_handler_connect(obs_source_get_signal_handler(source), "update", contract_applied, NULL);
+	return source;
+}
+
+static void contract_end(obs_source_t *source)
+{
+	signal_handler_disconnect(obs_source_get_signal_handler(source), "update", contract_applied, NULL);
+	obs_source_release(source);
+	obs_wait_for_destroy_queue();
+	os_event_destroy(contract.entered);
+	os_event_destroy(contract.leave);
+	os_event_destroy(contract.applied);
+}
+
+static void contract_set(obs_source_t *source, const char *name, long long value)
+{
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_int(settings, name, value);
+	obs_source_update(source, settings);
+	obs_data_release(settings);
+}
+
+static void contract_set_text(obs_source_t *source, char letter, size_t size)
+{
+	char *text = bzalloc(size);
+	memset(text, letter, size - 1);
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_string(settings, "text", text);
+	obs_source_update(source, settings);
+	obs_data_release(settings);
+	bfree(text);
+}
+
+static long long contract_get(obs_source_t *source, const char *name)
+{
+	obs_data_t *settings = obs_source_get_settings(source);
+	long long value = obs_data_get_int(settings, name);
+	obs_data_release(settings);
+	return value;
+}
+
+static void contract_wait(os_event_t *event)
+{
+	assert_int_equal(os_event_timedwait(event, 30000), 0);
+}
+
+static void deferred_write_back_is_kept(void **state)
+{
+	(void)state;
+	obs_source_t *source = contract_begin();
+	contract_set(source, "value", 50);
+	contract_wait(contract.applied);
+	assert_int_equal(contract_get(source, "value"), 10);
+
+	obs_data_t *saved = obs_save_source(source);
+	obs_source_t *loaded = obs_load_source(saved);
+	assert_non_null(loaded);
+	obs_data_t *settings = obs_source_get_settings(loaded);
+	assert_int_equal(obs_data_get_int(settings, "value"), 10);
+	assert_string_equal(obs_data_get_string(settings, "mode"), "normalized");
+	obs_data_release(settings);
+	obs_source_release(loaded);
+	obs_data_release(saved);
+	contract_end(source);
+}
+
+static void deferred_write_back_merges_with_a_newer_change(void **state)
+{
+	(void)state;
+	obs_source_t *source = contract_begin();
+	contract.gate = true;
+	contract_set(source, "value", 50);
+	contract_wait(contract.entered);
+	contract_set(source, "other", 3);
+	assert_int_equal(contract_get(source, "other"), 3);
+	/* What is read meanwhile still has the defaults, as defaults. */
+	obs_data_t *settings = obs_source_get_settings(source);
+	assert_int_equal(obs_data_get_int(settings, "value"), 50);
+	assert_int_equal(obs_data_get_int(settings, "preset"), 42);
+	assert_false(obs_data_has_user_value(settings, "preset"));
+	assert_string_equal(obs_data_get_string(settings, "style"), "plain");
+	obs_data_release(settings);
+	os_event_signal(contract.leave);
+	contract_wait(contract.applied);
+	contract_wait(contract.applied);
+	assert_int_equal(contract_get(source, "value"), 10);
+	assert_int_equal(contract_get(source, "other"), 3);
+	contract_end(source);
+}
+
+static void deferred_write_back_keeps_a_newer_change(void **state)
+{
+	(void)state;
+	obs_source_t *source = contract_begin();
+	contract.gate = true;
+	contract_set(source, "value", 50);
+	contract_wait(contract.entered);
+	contract_set(source, "value", 7);
+	/* A change is visible at once, also while the callback runs. */
+	assert_int_equal(contract_get(source, "value"), 7);
+	os_event_signal(contract.leave);
+	contract_wait(contract.applied);
+	contract_wait(contract.applied);
+	assert_int_equal(contract_get(source, "value"), 7);
+	assert_int_equal(contract.seen_value, 7);
+	contract_end(source);
+}
+
+static void deferred_callback_settings_stay_unchanged(void **state)
+{
+	(void)state;
+	obs_source_t *source = contract_begin();
+	contract.gate = true;
+	contract_set_text(source, 'a', TEXT_SIZE);
+	contract_wait(contract.entered);
+	contract_set_text(source, 'b', TEXT_SIZE);
+	os_event_signal(contract.leave);
+	contract_wait(contract.applied);
+	contract_wait(contract.applied);
+	assert_false(contract.text_changed);
+	assert_false(contract.other_object);
+	contract_end(source);
+}
+
+static void deferred_write_back_does_not_undo_a_reset(void **state)
+{
+	(void)state;
+	obs_source_t *source = contract_begin();
+	contract_set(source, "other", 3);
+	contract_wait(contract.applied);
+	contract.gate = true;
+	contract_set(source, "value", 50);
+	contract_wait(contract.entered);
+
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_int(settings, "value", 7);
+	obs_source_reset_settings(source, settings);
+	obs_data_release(settings);
+	assert_int_equal(contract_get(source, "value"), 7);
+	assert_int_equal(contract_get(source, "other"), 0);
+	assert_int_equal(contract_get(source, "preset"), 42);
+
+	os_event_signal(contract.leave);
+	contract_wait(contract.applied);
+	contract_wait(contract.applied);
+	assert_int_equal(contract_get(source, "value"), 7);
+	assert_int_equal(contract_get(source, "other"), 0);
+	assert_int_equal(contract_get(source, "preset"), 42);
+	settings = obs_source_get_settings(source);
+	assert_false(obs_data_has_user_value(settings, "mode"));
+	obs_data_release(settings);
+	contract_end(source);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -465,6 +705,12 @@ int main(void)
 		cmocka_unit_test(video_defers),
 		/* Last: it starts video, which ticks every live source. */
 		cmocka_unit_test(video_tick_runs_deferred),
+		/* These need the running video. */
+		cmocka_unit_test(deferred_write_back_is_kept),
+		cmocka_unit_test(deferred_write_back_merges_with_a_newer_change),
+		cmocka_unit_test(deferred_write_back_keeps_a_newer_change),
+		cmocka_unit_test(deferred_callback_settings_stay_unchanged),
+		cmocka_unit_test(deferred_write_back_does_not_undo_a_reset),
 	};
 	return cmocka_run_group_tests(tests, setup, teardown);
 }

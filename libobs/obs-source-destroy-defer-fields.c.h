@@ -275,6 +275,12 @@ void obs_source_destroy_defer_destroy_media_actions_mutex(obs_source_t *source)
 	pthread_mutex_destroy(&source->media_actions_mutex);
 }
 
+void obs_source_destroy_defer_destroy_settings_mutex(obs_source_t *source);
+void obs_source_destroy_defer_destroy_settings_mutex(obs_source_t *source)
+{
+	pthread_mutex_destroy(&source->settings_mutex);
+}
+
 void obs_source_destroy_defer_release_private_settings(obs_source_t *source);
 void obs_source_destroy_defer_release_private_settings(obs_source_t *source)
 {

@@ -12,6 +12,7 @@ fn scene_settings_identity_and_one_owned_reference() {
                 |value| {
                     assert_eq!(value, settings);
                     references += 1;
+                    value
                 },
                 |_| panic!("valid source")
             ),
@@ -26,7 +27,7 @@ fn scene_settings_identity_and_one_owned_reference() {
 fn null_source_logs_without_adding_reference() {
     let mut logs = 0;
     assert_eq!(
-        get::<usize>(
+        get::<usize, usize>(
             None,
             |_| panic!("null source"),
             |name| {

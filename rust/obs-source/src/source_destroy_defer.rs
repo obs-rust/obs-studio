@@ -150,6 +150,8 @@ pub trait SourceDestroyDefer {
     fn destroy_async_mutex(&mut self);
     /// `pthread_mutex_destroy(&source->media_actions_mutex)`.
     fn destroy_media_actions_mutex(&mut self);
+    /// `pthread_mutex_destroy(&source->settings_mutex)`.
+    fn destroy_settings_mutex(&mut self);
     /// `obs_data_release(source->private_settings)`.
     fn release_private_settings(&mut self);
     /// `obs_context_data_free(&source->context)`.
@@ -242,6 +244,7 @@ pub fn destroy_defer<H: SourceDestroyDefer>(host: &mut H) {
     host.destroy_caption_cb_mutex();
     host.destroy_async_mutex();
     host.destroy_media_actions_mutex();
+    host.destroy_settings_mutex();
     host.release_private_settings();
     host.context_data_free();
 

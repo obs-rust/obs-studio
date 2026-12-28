@@ -1,0 +1,11 @@
+{
+  "reason": "bug fix: a source's settings wait for its running update callback; both backends share the code",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 10
+      }
+    }
+  }
+}
