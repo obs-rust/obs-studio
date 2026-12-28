@@ -99,6 +99,7 @@ void OBSPreviewScalingComboBox::UpdateScaledText()
 	text = text.arg(QString::number(floor(static_cast<float>(canvas_width) * previewScale)),
 			QString::number(floor(static_cast<float>(canvas_height) * previewScale)));
 	setPlaceholderText(text);
+	setToolTip(QTStr("Basic.MainMenu.Edit.Scale.ToolTip"));
 }
 
 void OBSPreviewScalingComboBox::UpdateSelection()
