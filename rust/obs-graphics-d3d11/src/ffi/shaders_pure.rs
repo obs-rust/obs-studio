@@ -1075,6 +1075,14 @@ pub fn decode_texture_param(cur_value: &[u8]) -> Option<TextureParamValue> {
     })
 }
 
+/// The `gs_shader_texture` that `gs_shader_set_texture` stores: `tex`, then
+/// `srgb` and its padding as zeros.
+pub fn encode_texture_param(tex: usize) -> [u8; 16] {
+    let mut value = [0u8; 16];
+    value[..8].copy_from_slice(&tex.to_ne_bytes());
+    value
+}
+
 // --- Compile cache helpers (d3d11-shader.cpp.hpp:19-27, 194-318) -----------
 
 /// `fnv1a_hash` with C's signed `char` sign-extended to `uint64_t`.

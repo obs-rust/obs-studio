@@ -3102,6 +3102,10 @@ area.
 - A Media Source no longer leaks a packet when a seek, or the loop back to
   the start, meets one that is only half decoded. *All*, pending merge.
   Issue [#7691](https://github.com/obs-rust/obs-studio/issues/7691).
+- A plugin that set a shader's texture itself with `gs_shader_set_texture()`
+  drew without that texture on Direct3D 11. Effects were not affected.
+  *Windows*, pending merge. Issue
+  [#8023](https://github.com/obs-rust/obs-studio/issues/8023).
 
 ### Scenes and UI
 
