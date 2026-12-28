@@ -31,7 +31,9 @@ type AddKernel = unsafe extern "C" fn(*mut f32, *const f32, usize, usize);
 fn with_buf(criterion: &mut Criterion, name: &str, pos: usize) {
     let input = tone(1);
     // A hide at frame 400 of the item's buffer.
-    let gain: Vec<f32> = (0..FRAMES).map(|f| if f < 400 { 1.0 } else { 0.0 }).collect();
+    let gain: Vec<f32> = (0..FRAMES)
+        .map(|f| if f < 400 { 1.0 } else { 0.0 })
+        .collect();
     let count = FRAMES - pos;
     let run = |f: Kernel, out: &mut Vec<f32>| {
         // SAFETY: `out` holds a tick, the window ends inside it, and the
@@ -85,7 +87,11 @@ fn add(criterion: &mut Criterion, name: &str, pos: usize) {
 
 pub fn benchmarks(criterion: &mut Criterion) {
     with_buf(criterion, "audio_mix/scene_mix_with_buf/whole_tick", 0);
-    with_buf(criterion, "audio_mix/scene_mix_with_buf/from_frame_300", 300);
+    with_buf(
+        criterion,
+        "audio_mix/scene_mix_with_buf/from_frame_300",
+        300,
+    );
     add(criterion, "audio_mix/scene_mix_add/whole_tick", 0);
     add(criterion, "audio_mix/scene_mix_add/from_frame_300", 300);
 }

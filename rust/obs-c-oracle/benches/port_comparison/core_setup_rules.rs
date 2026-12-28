@@ -7,13 +7,11 @@
 use criterion::Criterion;
 use obs_c_oracle::core_setup_rules::{
     oracle_obs_core_setup_rules_buffer_ms, oracle_obs_core_setup_rules_buffer_ticks,
-    oracle_obs_core_setup_rules_latest_newer,
-    oracle_obs_core_setup_rules_mix_step,
+    oracle_obs_core_setup_rules_latest_newer, oracle_obs_core_setup_rules_mix_step,
 };
 use obs_core::ffi::core_setup_rules::{
     obs_core_setup_rules_buffer_ms, obs_core_setup_rules_buffer_ticks,
-    obs_core_setup_rules_latest_newer,
-    obs_core_setup_rules_mix_step,
+    obs_core_setup_rules_latest_newer, obs_core_setup_rules_mix_step,
 };
 
 /// `OBS_CORE_SETUP_RULES_MIX_MAIN`.

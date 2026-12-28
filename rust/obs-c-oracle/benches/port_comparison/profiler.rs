@@ -55,7 +55,12 @@ pub fn benchmarks(criterion: &mut Criterion) {
     }
     for depth in [1, 4, 8] {
         let name = format!("profiler/nested/{depth}");
-        pair(criterion, &name, || nested(&rust, depth), || nested(&c, depth));
+        pair(
+            criterion,
+            &name,
+            || nested(&rust, depth),
+            || nested(&c, depth),
+        );
     }
     // SAFETY: as above. One call each lets the thread see the profiler off.
     unsafe {
@@ -66,7 +71,12 @@ pub fn benchmarks(criterion: &mut Criterion) {
     nested(&c, 1);
     for depth in [1, 8] {
         let name = format!("profiler/disabled/{depth}");
-        pair(criterion, &name, || nested(&rust, depth), || nested(&c, depth));
+        pair(
+            criterion,
+            &name,
+            || nested(&rust, depth),
+            || nested(&c, depth),
+        );
     }
     // SAFETY: as above; recorded roots are dropped. Reenable first: the
     // profiler's free destroys the mutex that re-enable locks, and on Windows

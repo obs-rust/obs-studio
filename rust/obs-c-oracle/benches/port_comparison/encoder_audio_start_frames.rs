@@ -76,5 +76,10 @@ fn c() -> u64 {
 }
 
 pub fn benchmarks(criterion: &mut Criterion) {
-    pair(criterion, "encoder_audio_start_frames/buffer_audio/1024", rust, c);
+    pair(
+        criterion,
+        "encoder_audio_start_frames/buffer_audio/1024",
+        rust,
+        c,
+    );
 }

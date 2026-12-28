@@ -50,7 +50,13 @@ pub fn benchmarks(criterion: &mut Criterion) {
                 // SAFETY: W * H * 4 writable bytes, linesize * H readable,
                 // not overlapping.
                 unsafe {
-                    gs_ffmpeg_image_copy_rows(out.as_mut_ptr(), black_box(src.as_ptr()), W, H, linesize);
+                    gs_ffmpeg_image_copy_rows(
+                        out.as_mut_ptr(),
+                        black_box(src.as_ptr()),
+                        W,
+                        H,
+                        linesize,
+                    );
                 }
                 sum(&out)
             },
@@ -58,7 +64,13 @@ pub fn benchmarks(criterion: &mut Criterion) {
                 let mut out = c_out.borrow_mut();
                 // SAFETY: as above; the C reads and writes exactly that much.
                 unsafe {
-                    oracle_gs_ffmpeg_image_copy_rows(out.as_mut_ptr(), black_box(src.as_ptr()), W, H, linesize);
+                    oracle_gs_ffmpeg_image_copy_rows(
+                        out.as_mut_ptr(),
+                        black_box(src.as_ptr()),
+                        W,
+                        H,
+                        linesize,
+                    );
                 }
                 sum(&out)
             },

@@ -48,7 +48,9 @@ import tempfile
 import threading
 import time
 import tomllib
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import contextlib
 from pathlib import Path
 
 import host_platform
@@ -161,12 +163,43 @@ def sample_while(emit, interval: float | None = None) -> tuple[threading.Event, 
     return done, sampler
 
 
+_PARALLEL_LOG = threading.local()
+_SUBPROCESS_SEM_LOCK = threading.Lock()
+_SUBPROCESS_SEM: threading.BoundedSemaphore | None = None
+
+
+def _emit(text: str, *, stream=None) -> None:
+    """Write `text` to the current parallel check's buffer, or directly to stdout/stream."""
+    buf: list[str] | None = getattr(_PARALLEL_LOG, "buffer", None)
+    if buf is not None:
+        buf.append(text)
+    elif stream is not None:
+        stream.write(text)
+        stream.flush()
+    else:
+        print(text, end="", flush=True)
+
+
+@contextlib.contextmanager
+def _subprocess_slot():
+    """Bound concurrent subprocesses across nested formatter pools during parallel lane_lint."""
+    sem = _SUBPROCESS_SEM
+    if sem is None:
+        yield
+        return
+    with sem:
+        yield
+
+
 def run(cmd: list[str], buffer: list[str] | None = None, **kw) -> None:
     """Run `cmd`, streaming its output, and print hints for known environment failures.
 
     With `buffer`, the output (command line and hints included) is collected
     there instead of printed, for a step that runs beside another one.
     """
+    if buffer is None:
+        buffer = getattr(_PARALLEL_LOG, "buffer", None)
+
     def emit(text: str) -> None:
         if buffer is None:
             print(text, end="", flush=True)
@@ -557,8 +590,18 @@ def cpp_lint() -> None:
     only: it never fails the lane."""
     build = os.environ.get("OBS_CPP_LINT_BUILD", "")
     if not build or not (Path(build) / "compile_commands.json").is_file():
-        print("+ cpp-lint: skipped (set OBS_CPP_LINT_BUILD to a build dir with compile_commands.json; #5453)",
-              flush=True)
+        _emit("+ cpp-lint: skipped (set OBS_CPP_LINT_BUILD to a build dir with compile_commands.json; #5453)\n")
+        return
+    if getattr(_PARALLEL_LOG, "buffer", None) is not None:
+        result = subprocess.run(
+            [sys.executable, "ci/cpp_lint.py", "--build", build],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+            errors="replace",
+        )
+        _emit((result.stdout or "") + (result.stderr or ""))
         return
     subprocess.run([sys.executable, "ci/cpp_lint.py", "--build", build], cwd=ROOT, check=False)
 
@@ -608,16 +651,22 @@ def clang_format(files: list[str], fix: bool) -> None:
     ]
     exe = uvx_tool(CLANG_FORMAT, "clang-format")
     args = ["-i"] if fix else ["--dry-run", "--Werror"]
-    print(f"+ clang-format {' '.join(args)} <{len(sources)} files>", flush=True)
+    _emit(f"+ clang-format {' '.join(args)} <{len(sources)} files>\n")
+    chunks = batches(sources, 50)
+    if not chunks:
+        return
 
     def one(chunk: list[str]) -> subprocess.CompletedProcess:
-        return subprocess.run([exe, "-style=file", "-fallback-style=none", *args, *chunk], cwd=ROOT, capture_output=True, text=True)
+        with _subprocess_slot():
+            return subprocess.run(
+                [exe, "-style=file", "-fallback-style=none", *args, *chunk], cwd=ROOT, capture_output=True, text=True
+            )
 
-    with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
-        results = list(pool.map(one, batches(sources, 50)))
+    with ThreadPoolExecutor(max_workers=min(len(chunks), max(1, cpu_limit()))) as pool:
+        results = list(pool.map(one, chunks))
     failed = [r for r in results if r.returncode != 0]
     for r in failed:
-        sys.stderr.write(r.stderr)
+        _emit(r.stderr, stream=sys.stderr)
     if failed:
         sys.exit("local_gate: clang-format check failed (fix with: uv run ci/local_gate.py --lane lint --fix)")
 
@@ -631,23 +680,27 @@ def gersemi(files: list[str], fix: bool) -> None:
         and not excluded(f, GERSEMI_EXCLUDE)
     ]
     exe = uvx_tool(GERSEMI, "gersemi")
-    print(f"+ gersemi {'-i' if fix else '-c'} <{len(sources)} files>", flush=True)
+    _emit(f"+ gersemi {'-i' if fix else '-c'} <{len(sources)} files>\n")
+    chunks = batches(sources, 50)
+    if not chunks:
+        return
 
     def one(chunk: list[str]) -> subprocess.CompletedProcess:
-        return subprocess.run(
-            [exe, "-i" if fix else "-c", "--no-cache", *chunk],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-        )
+        with _subprocess_slot():
+            return subprocess.run(
+                [exe, "-i" if fix else "-c", "--no-cache", *chunk],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
 
     # Batched like clang-format: a Windows command line stops near 32 KiB, and
     # the whole CMake tree is 1300+ paths when the gate itself changed (#5970).
-    with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
-        results = list(pool.map(one, batches(sources, 50)))
+    with ThreadPoolExecutor(max_workers=min(len(chunks), max(1, cpu_limit()))) as pool:
+        results = list(pool.map(one, chunks))
     failed = [r for r in results if r.returncode != 0]
     for r in failed:
-        sys.stderr.write(r.stderr)
+        _emit(r.stderr, stream=sys.stderr)
     if failed:
         sys.exit("local_gate: gersemi check failed (fix with: uv run ci/local_gate.py --lane lint --fix)")
 
@@ -658,8 +711,16 @@ def ruff_ratchet(files: list[str]) -> None:
     and a `# noqa: C901` that no longer suppresses anything fails too."""
     sources = [f for f in files if f.endswith(".py")]
     exe = uvx_tool(RUFF, "ruff")
-    print(f"+ ruff check (C901, RUF100) <{len(sources)} files>", flush=True)
-    subprocess.run([exe, "check", "--no-cache", "--quiet", *sources], cwd=ROOT, check=True)
+    _emit(f"+ ruff check (C901, RUF100) <{len(sources)} files>\n")
+    cmd = [exe, "check", "--no-cache", "--quiet", *sources]
+    with _subprocess_slot():
+        result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, errors="replace")
+    if result.stdout:
+        _emit(result.stdout)
+    if result.stderr:
+        _emit(result.stderr, stream=sys.stderr)
+    if result.returncode:
+        raise subprocess.CalledProcessError(result.returncode, cmd, result.stdout, result.stderr)
 
 
 # A change to these can reformat files the change did not touch.
@@ -735,7 +796,7 @@ def check_test_binary_inventory() -> None:
         errors.append("manifest test discovery differs from Cargo metadata")
     if errors:
         raise RuntimeError("\n".join(errors))
-    print(f"+ Cargo inventory: {len(targets)} category test executables", flush=True)
+    _emit(f"+ Cargo inventory: {len(targets)} category test executables\n")
 
 
 # Cargo feature sets that the --workspace runs do not build (#2056): Cargo
@@ -940,48 +1001,274 @@ def check_feature_sets() -> None:
     errors = feature_coverage(workspace_manifests(), FEATURE_SETS, FEATURE_SET_EXEMPT)
     if errors:
         raise RuntimeError("Cargo feature sets (#2056):\n" + "\n".join(errors))
-    print(f"+ Cargo feature sets: {len(FEATURE_SETS)} runs, every feature built on and off", flush=True)
+    _emit(f"+ Cargo feature sets: {len(FEATURE_SETS)} runs, every feature built on and off\n")
 
 
 # A Windows command line stops near 32 KiB (CreateProcess), and the
 # registration tree is 370 paths, 33 kB of them: batched like clang-format's
-# and gersemi's calls (#6378).
+# and gersemi's calls (#6378, #8227).
 NATIVE_REGISTRATION_BATCH = 50
+RUSTFMT_BATCH = 50
+WINDOWS_CMD_MAX_CHARS = 24_000
+_RUSTFMT_SKIP_OUT_OF_LINE_MOD = re.compile(
+    r"#\[\s*(?:rustfmt::skip|cfg_attr\s*\(\s*rustfmt\s*,\s*rustfmt(?:_skip|::skip)\s*\))\s*\]"
+    r"(?:\s*(?:#\[[^\]]*\]|//[^\n]*))*"
+    r"\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+[A-Za-z_][A-Za-z0-9_]*\s*;"
+)
+
+
+def _command_batches(prefix: list[str], items: list[str], max_items: int = RUSTFMT_BATCH) -> list[list[str]]:
+    """Split `items` into chunks bounded by both file count and Windows command-line length."""
+    base_len = sum(len(arg) + 1 for arg in prefix)
+    chunks: list[list[str]] = []
+    current: list[str] = []
+    current_len = base_len
+    for item in items:
+        item_len = len(item) + 1
+        if current and (len(current) >= max_items or current_len + item_len > WINDOWS_CMD_MAX_CHARS):
+            chunks.append(current)
+            current = []
+            current_len = base_len
+        current.append(item)
+        current_len += item_len
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def rustfmt_command() -> list[str]:
+    """Resolve the pinned toolchain's rustfmt once (avoiding N× soldr spawn overhead; #8227).
+
+    Respects SOLDR_RUSTFMT and falls back to `["soldr", "rustfmt"]` if the
+    sysroot cannot be queried (e.g. hosts without soldr installed).
+    """
+    override = os.environ.get("SOLDR_RUSTFMT", "").strip()
+    if override:
+        return [override]
+    try:
+        result = subprocess.run(
+            ["soldr", "rustc", "--print", "sysroot"],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+            env=soldr_env({"SOLDR_PORCELAIN": "0"}),
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return ["soldr", "rustfmt"]
+    lines = [line.strip() for line in (result.stdout or "").splitlines() if line.strip() and not line.startswith("#")]
+    if lines:
+        exe = Path(lines[-1]) / "bin" / ("rustfmt.exe" if os.name == "nt" else "rustfmt")
+        if exe.is_file():
+            return [str(exe)]
+    return ["soldr", "rustfmt"]
+
+
+def _workspace_member_info() -> list[tuple[str, str, str]]:
+    """Return `(rel_dir, package_name, edition)` for every workspace member, longest path first."""
+    workspace = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
+    excluded = {(ROOT / p).resolve() for p in workspace.get("exclude", [])}
+    ws_edition = str(workspace.get("package", {}).get("edition", "2015"))
+    members: list[tuple[str, str, str]] = []
+    for pattern in workspace["members"]:
+        for path in sorted(ROOT.glob(f"{pattern}/Cargo.toml")):
+            if path.parent.resolve() in excluded:
+                continue
+            pkg = tomllib.loads(path.read_text(encoding="utf-8"))["package"]
+            raw_ed = pkg.get("edition", "2015")
+            edition = ws_edition if isinstance(raw_ed, dict) and raw_ed.get("workspace") else str(raw_ed)
+            members.append((path.parent.relative_to(ROOT).as_posix(), pkg["name"], edition))
+    return sorted(members, key=lambda item: (-len(item[0]), item[0]))
+
+
+def _nested_non_workspace_dirs(member_dirs: set[str]) -> tuple[str, ...]:
+    """Subdirectories inside a workspace member that define their own non-workspace Cargo.toml."""
+    nested: list[str] = []
+    for rel_dir in member_dirs:
+        base = ROOT / rel_dir
+        for manifest in base.rglob("Cargo.toml"):
+            sub = manifest.parent.relative_to(ROOT).as_posix()
+            if sub != rel_dir and sub not in member_dirs:
+                nested.append(sub + "/")
+    return tuple(sorted(nested))
+
+
+def _crate_has_out_of_line_rustfmt_skip(paths: list[str]) -> bool:
+    """True when any file in the crate puts `#[rustfmt::skip]` on an out-of-line `mod foo;`."""
+    for rel in paths:
+        try:
+            text = (ROOT / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if "rustfmt" in text and _RUSTFMT_SKIP_OUT_OF_LINE_MOD.search(text):
+            return True
+    return False
+
+
+def _run_rustfmt_batches(prefix: list[str], chunks: list[list[str]], env: dict[str, str]) -> None:
+    """Run rustfmt command chunks in parallel, flushing output deterministically."""
+    if not chunks:
+        return
+
+    def one(chunk: list[str]) -> tuple[list[str], BaseException | None]:
+        buf: list[str] = []
+        try:
+            with _subprocess_slot():
+                run([*prefix, *chunk], buffer=buf, env=env)
+            return buf, None
+        except subprocess.CalledProcessError as err:
+            return buf, err
+
+    with ThreadPoolExecutor(max_workers=min(len(chunks), max(1, cpu_limit()))) as pool:
+        results = list(pool.map(one, chunks))
+    first_error: subprocess.CalledProcessError | None = None
+    for buf, err in results:
+        if err is not None:
+            _emit("".join(buf))
+            if first_error is None:
+                first_error = err
+    if first_error is not None:
+        raise first_error
+
+
+def _partition_workspace_rs_files(files: list[str]) -> tuple[dict[str, list[str]], list[str]]:
+    """Group workspace `.rs` files by edition and identify crates needing `cargo fmt -p`."""
+    rs_files = sorted(f.replace("\\", "/") for f in files if f.endswith(".rs"))
+    if not rs_files:
+        return {}, []
+    members = _workspace_member_info()
+    nested = _nested_non_workspace_dirs({d for d, _, _ in members})
+    by_crate: dict[tuple[str, str], list[str]] = {}
+    for rel in rs_files:
+        if any(rel.startswith(prefix) for prefix in nested):
+            continue
+        for rel_dir, pkg, edition in members:
+            if rel_dir == "." or rel.startswith(rel_dir + "/"):
+                by_crate.setdefault((pkg, edition), []).append(rel)
+                break
+    by_edition: dict[str, list[str]] = {}
+    fallback_crates: list[str] = []
+    for (pkg, edition), crate_files in sorted(by_crate.items()):
+        if _crate_has_out_of_line_rustfmt_skip(crate_files):
+            fallback_crates.append(pkg)
+        else:
+            by_edition.setdefault(edition, []).extend(crate_files)
+    return by_edition, fallback_crates
+
+
+def rust_workspace_fmt(files: list[str], fix: bool) -> None:
+    """Format or check every workspace `.rs` file in parallel batched rustfmt calls (#8227)."""
+    by_edition, fallback_crates = _partition_workspace_rs_files(files)
+    if not by_edition and not fallback_crates:
+        return
+    if by_edition:
+        exe_cmd = rustfmt_command()
+        env = soldr_env()
+        for edition, sources in sorted(by_edition.items()):
+            prefix = [*exe_cmd, "--edition", edition, "--config", "skip_children=true", *([] if fix else ["--check"])]
+            chunks = _command_batches(prefix, sorted(sources), RUSTFMT_BATCH)
+            _emit(f"+ rustfmt --edition {edition} {'fix' if fix else '--check'} <{len(sources)} files in {len(chunks)} commands>\n")
+            _run_rustfmt_batches(prefix, chunks, env)
+    for pkg in fallback_crates:
+        soldr_cargo(["fmt", "-p", pkg, *([] if fix else ["--check"])])
 
 
 def native_registration_fmt(fix: bool) -> None:
     """Cargo fmt cannot follow the OUT_DIR include used for module discovery."""
     directory = ROOT / "rust/obs-build/tests/native/registration"
     sources = sorted(str(path.relative_to(ROOT)) for path in directory.rglob("*.rs"))
-    chunks = batches(sources, NATIVE_REGISTRATION_BATCH)
-    print(f"+ rustfmt registration <{len(sources)} files in {len(chunks)} commands>", flush=True)
-    for chunk in chunks:
-        run(["soldr", "rustfmt", "--edition", "2024", "--config", "skip_children=true",
-             *([] if fix else ["--check"]), *chunk], env=soldr_env())
+    prefix = [*rustfmt_command(), "--edition", "2024", "--config", "skip_children=true", *([] if fix else ["--check"])]
+    chunks = _command_batches(prefix, sources, NATIVE_REGISTRATION_BATCH)
+    _emit(f"+ rustfmt registration <{len(sources)} files in {len(chunks)} commands>\n")
+    _run_rustfmt_batches(prefix, chunks, soldr_env())
+
+
+def _run_buffered_check(fn: Callable[[], None]) -> tuple[list[str], BaseException | None]:
+    """Run one read-only lint check with a thread-local output buffer."""
+    buf: list[str] = []
+    _PARALLEL_LOG.buffer = buf
+    try:
+        fn()
+        return buf, None
+    except SystemExit as exc:
+        return (buf, None) if exc.code in (None, 0) else (buf, exc)
+    except Exception as exc:
+        return buf, exc
+    finally:
+        _PARALLEL_LOG.buffer = None
+
+
+def _run_parallel_checks(checks: list[tuple[str, Callable[[], None]]]) -> None:
+    """Run independent read-only lint checks concurrently with deterministic buffered output (#8227)."""
+    global _SUBPROCESS_SEM
+    workers = min(len(checks), max(1, cpu_limit()))
+    with _SUBPROCESS_SEM_LOCK:
+        prev_sem = _SUBPROCESS_SEM
+        _SUBPROCESS_SEM = threading.BoundedSemaphore(max(1, cpu_limit()))
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [(name, pool.submit(_run_buffered_check, fn)) for name, fn in checks]
+            results = [(name, fut.result()) for name, fut in futures]
+    finally:
+        with _SUBPROCESS_SEM_LOCK:
+            _SUBPROCESS_SEM = prev_sem
+
+    failed: list[tuple[str, BaseException]] = []
+    for name, (buf, err) in results:
+        if buf:
+            print("".join(buf), end="", flush=True)
+        if err is not None:
+            failed.append((name, err))
+    if not failed:
+        return
+    if len(failed) == 1 and isinstance(failed[0][1], FileNotFoundError):
+        raise failed[0][1]
+    for name, err in failed:
+        print(f"==== {name}: {err}", flush=True)
+    raise subprocess.CalledProcessError(1, ["lint", *(name for name, _ in failed)])
 
 
 def lane_lint(fix: bool, *, self_tests: bool = True, clippy: bool = True) -> None:
     files = tracked_files()
     in_ci = bool(os.environ.get("GITHUB_ACTIONS"))
-    fmt_files = format_scope(files if in_ci else files + untracked_files(),
-                             None if in_ci else changed_since_master(), in_ci)
+    all_files = files if in_ci else files + untracked_files()
+    fmt_files = format_scope(all_files, None if in_ci else changed_since_master(), in_ci)
     if len(fmt_files) != len(files):
         print(f"+ formatting {len(fmt_files)} files changed since origin/master (CI checks all)", flush=True)
-    clang_format(fmt_files, fix)
-    gersemi(fmt_files, fix)
-    ruff_ratchet(files)
-    if self_tests:
-        self_test(evidence=False)
-    check_test_binary_inventory()
-    check_feature_sets()
-    platform_ifdef_ratchet()
-    live_c_ratchet()
-    retired_c_tests()
-    perf_guard_lint()
-    knowledge_lint(fix)
-    cpp_lint()
-    soldr_cargo(["fmt", "--all"] + ([] if fix else ["--check"]))
-    native_registration_fmt(fix)
+    if fix:
+        clang_format(fmt_files, fix)
+        gersemi(fmt_files, fix)
+        ruff_ratchet(files)
+        if self_tests:
+            self_test(evidence=False)
+        check_test_binary_inventory()
+        check_feature_sets()
+        platform_ifdef_ratchet()
+        live_c_ratchet()
+        retired_c_tests()
+        perf_guard_lint()
+        knowledge_lint(fix)
+        cpp_lint()
+        rust_workspace_fmt(all_files, fix)
+        native_registration_fmt(fix)
+    else:
+        checks: list[tuple[str, Callable[[], None]]] = [
+            ("clang-format", lambda: clang_format(fmt_files, False)),
+            ("gersemi", lambda: gersemi(fmt_files, False)),
+            ("ruff-ratchet", lambda: ruff_ratchet(files)),
+            *([] if not self_tests else [("self-test", lambda: self_test(evidence=False))]),
+            ("test-binary-inventory", check_test_binary_inventory),
+            ("feature-sets", check_feature_sets),
+            ("platform-ifdef-ratchet", platform_ifdef_ratchet),
+            ("live-c-ratchet", live_c_ratchet),
+            ("retired-c-tests", retired_c_tests),
+            ("perf-guard-lint", perf_guard_lint),
+            ("knowledge-lint", lambda: knowledge_lint(False)),
+            ("cpp-lint", cpp_lint),
+            ("rustfmt", lambda: rust_workspace_fmt(all_files, False)),
+            ("native-registration-fmt", lambda: native_registration_fmt(False)),
+        ]
+        _run_parallel_checks(checks)
     if clippy:
         soldr_cargo(["clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"])
         for args in FEATURE_SETS:
@@ -1262,7 +1549,7 @@ def native_rust_checks() -> None:
     """The Rust steps of both native jobs: tests, clippy, formatting."""
     soldr_cargo(["test", "--workspace", "--locked"], native_linker_env())
     soldr_cargo(["clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"])
-    soldr_cargo(["fmt", "--all", "--check"])
+    rust_workspace_fmt(tracked_files(), False)
     native_registration_fmt(False)
 
 
@@ -1314,7 +1601,12 @@ LANES = {"lint": lane_lint, "dylint": lane_dylint, "rust-test": lane_rust_test, 
 
 # The lint lane's formatter checks on their own, for CI's format jobs: the
 # same pinned tools and files as `./lint`, so the two cannot disagree (#427).
-CHECKS = {"clang-format": clang_format, "gersemi": gersemi, "self-test": lambda _files, _fix: self_test()}
+CHECKS = {
+    "clang-format": clang_format,
+    "gersemi": gersemi,
+    "rustfmt": rust_workspace_fmt,
+    "self-test": lambda _files, _fix: self_test(),
+}
 
 
 def parse_args() -> argparse.Namespace:

@@ -12,12 +12,12 @@ use super::pair;
 use criterion::Criterion;
 use obs_c_oracle::nix_wayland_seats::{
     Seat as OracleSeat, oracle_obs_nix_wayland_seats_bind_version,
-    oracle_obs_nix_wayland_seats_find_name, oracle_obs_nix_wayland_seats_pick,
-    oracle_obs_nix_wayland_seats_lacks_keyboard, oracle_obs_nix_wayland_seats_uses_release,
+    oracle_obs_nix_wayland_seats_find_name, oracle_obs_nix_wayland_seats_lacks_keyboard,
+    oracle_obs_nix_wayland_seats_pick, oracle_obs_nix_wayland_seats_uses_release,
 };
 use obs_hotkey::ffi::nix_wayland_seats::{
     obs_nix_wayland_seat, obs_nix_wayland_seats_bind_version, obs_nix_wayland_seats_find_name,
-    obs_nix_wayland_seats_pick, obs_nix_wayland_seats_lacks_keyboard,
+    obs_nix_wayland_seats_lacks_keyboard, obs_nix_wayland_seats_pick,
     obs_nix_wayland_seats_uses_release,
 };
 use std::hint::black_box;
@@ -56,7 +56,9 @@ fn rust_rounds(s: &[obs_nix_wayland_seat]) -> usize {
         };
         let uses = obs_nix_wayland_seats_uses_release(bind);
         acc = acc.wrapping_mul(31).wrapping_add(bind as usize);
-        acc = acc.wrapping_mul(31).wrapping_add(usize::from(release) + 2 * usize::from(uses));
+        acc = acc
+            .wrapping_mul(31)
+            .wrapping_add(usize::from(release) + 2 * usize::from(uses));
         acc = acc.wrapping_mul(31).wrapping_add(pick).wrapping_add(found);
     }
     acc
@@ -80,7 +82,9 @@ fn c_rounds(s: &[obs_nix_wayland_seat]) -> usize {
         // SAFETY: a plain value.
         let uses = unsafe { oracle_obs_nix_wayland_seats_uses_release(bind) };
         acc = acc.wrapping_mul(31).wrapping_add(bind as usize);
-        acc = acc.wrapping_mul(31).wrapping_add(usize::from(release) + 2 * usize::from(uses));
+        acc = acc
+            .wrapping_mul(31)
+            .wrapping_add(usize::from(release) + 2 * usize::from(uses));
         acc = acc.wrapping_mul(31).wrapping_add(pick).wrapping_add(found);
     }
     acc

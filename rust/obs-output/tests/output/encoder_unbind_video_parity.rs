@@ -63,6 +63,27 @@ fn probe(script: &Script) -> u32 {
     }
 }
 
+// Split in two so rustfmt does not hit exponential backtracking on 8 nested closures (#8227).
+fn grid_tail(rebind: u8, kind: i32, flags: u8, media: u8) -> impl Iterator<Item = Script> {
+    [0u8, 1, 4].into_iter().flat_map(move |original| {
+        (0..7u8).flat_map(move |list| {
+            [0u8, 2].into_iter().flat_map(move |next| {
+                [0u8, 4].into_iter().map(move |restores| Script {
+                    rebind,
+                    kind,
+                    active: flags & 1,
+                    initialized: flags >> 1,
+                    media,
+                    original,
+                    list,
+                    next,
+                    restores,
+                })
+            })
+        })
+    })
+}
+
 /// Both entries; audio, video and an unknown type; every active and
 /// initialized state; no media, a freed one, one outside the list; the
 /// original video unset, the same or another; each list shape; each rebind
@@ -71,25 +92,9 @@ fn grid() -> impl Iterator<Item = Script> {
     (0..2u8).flat_map(|rebind| {
         [0i32, 1, 5].into_iter().flat_map(move |kind| {
             (0..4u8).flat_map(move |flags| {
-                [0u8, 1, 2, 3].into_iter().flat_map(move |media| {
-                    [0u8, 1, 4].into_iter().flat_map(move |original| {
-                        (0..7u8).flat_map(move |list| {
-                            [0u8, 2].into_iter().flat_map(move |next| {
-                                [0u8, 4].into_iter().map(move |restores| Script {
-                                    rebind,
-                                    kind,
-                                    active: flags & 1,
-                                    initialized: flags >> 1,
-                                    media,
-                                    original,
-                                    list,
-                                    next,
-                                    restores,
-                                })
-                            })
-                        })
-                    })
-                })
+                [0u8, 1, 2, 3]
+                    .into_iter()
+                    .flat_map(move |media| grid_tail(rebind, kind, flags, media))
             })
         })
     })

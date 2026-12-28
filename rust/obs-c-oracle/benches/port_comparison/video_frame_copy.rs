@@ -62,14 +62,22 @@ fn fixtures() -> [Fixture; 3] {
         Fixture {
             format: NV12,
             // Y then UV at a padded stride, in one surface
-            input: vec![bytes(((W + 256) * (H + H / 2)) as usize, 4), Vec::new(), Vec::new()],
+            input: vec![
+                bytes(((W + 256) * (H + H / 2)) as usize, 4),
+                Vec::new(),
+                Vec::new(),
+            ],
             in_ls: [W + 256, 0, 0],
             out_ls: [W, W, 0],
             out_rows: [H, H / 2, 0],
         },
         Fixture {
             format: BGRA,
-            input: vec![bytes(((W * 4 + 64) * H) as usize, 5), Vec::new(), Vec::new()],
+            input: vec![
+                bytes(((W * 4 + 64) * H) as usize, 5),
+                Vec::new(),
+                Vec::new(),
+            ],
             in_ls: [W * 4 + 64, 0, 0],
             out_ls: [W * 4, 0, 0],
             out_rows: [H, 0, 0],
@@ -80,7 +88,11 @@ fn fixtures() -> [Fixture; 3] {
 type Copy = unsafe extern "C" fn(*mut video_frame, *const video_data, *const video_output_info);
 
 /// Copies `f` into `out` with `copy` and checksums the output.
-fn run(f: &Fixture, out: &mut [Vec<u8>; 3], copy: impl Fn(*mut video_frame, *const video_data, *const video_output_info)) -> u64 {
+fn run(
+    f: &Fixture,
+    out: &mut [Vec<u8>; 3],
+    copy: impl Fn(*mut video_frame, *const video_data, *const video_output_info),
+) -> u64 {
     let mut data = video_data {
         data: [ptr::null_mut(); 8],
         linesize: [0; 8],
@@ -113,10 +125,9 @@ fn run(f: &Fixture, out: &mut [Vec<u8>; 3], copy: impl Fn(*mut video_frame, *con
     };
     copy(black_box(&raw mut frame), &raw const data, &raw const info);
     out.iter().fold(0_u64, |acc, plane| {
-        plane
-            .iter()
-            .step_by(61)
-            .fold(acc, |acc, &b| acc.wrapping_mul(31).wrapping_add(u64::from(b)))
+        plane.iter().step_by(61).fold(acc, |acc, &b| {
+            acc.wrapping_mul(31).wrapping_add(u64::from(b))
+        })
     })
 }
 
@@ -158,7 +169,11 @@ pub fn benchmarks(criterion: &mut Criterion) {
             // SAFETY: the planes hold what the plan reads and writes.
             || run(f, &mut a, |o, i, n| unsafe { rust(o, i, n) }),
             // SAFETY: as above; the oracle reads them as the C structs.
-            || run(f, &mut b, |o, i, n| unsafe { c(o.cast(), i.cast(), n.cast()) }),
+            || {
+                run(f, &mut b, |o, i, n| unsafe {
+                    c(o.cast(), i.cast(), n.cast())
+                })
+            },
         );
     }
 }

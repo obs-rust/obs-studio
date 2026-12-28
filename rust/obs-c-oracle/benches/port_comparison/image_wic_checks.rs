@@ -15,7 +15,15 @@ use std::ffi::CString;
 use std::hint::black_box;
 
 fn names() -> Vec<CString> {
-    let stems = [".jxr", ".JXR", ".png", "a.jx", "a.jxr", "shot.png", "C:\\images\\hdr.jxr"];
+    let stems = [
+        ".jxr",
+        ".JXR",
+        ".png",
+        "a.jx",
+        "a.jxr",
+        "shot.png",
+        "C:\\images\\hdr.jxr",
+    ];
     (0..64)
         .map(|i| {
             let stem = stems[i % stems.len()];
@@ -41,7 +49,9 @@ pub fn benchmarks(criterion: &mut Criterion) {
             for name in &names {
                 let len = name.as_bytes().len();
                 // SAFETY: `len` bytes and a NUL at `name`, live for the call.
-                count += i64::from(unsafe { gs_image_host_fallback_refuses(black_box(name.as_ptr()), len) });
+                count += i64::from(unsafe {
+                    gs_image_host_fallback_refuses(black_box(name.as_ptr()), len)
+                });
             }
             for (scrgb, pq10) in flags {
                 count += i64::from(gs_image_wic_kind(black_box(scrgb), pq10));

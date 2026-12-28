@@ -260,8 +260,13 @@ class SelfTestTest(unittest.TestCase):
             local_gate.CHECKS["self-test"]([], False)
         self_test.assert_called_once_with()
 
-        steps = ("tracked_files", "untracked_files", "changed_since_master", "format_scope", "clang_format",
-                 "gersemi", "ruff_ratchet")
+        steps = (
+            "tracked_files", "untracked_files", "changed_since_master", "format_scope",
+            "clang_format", "gersemi", "ruff_ratchet",
+            "check_test_binary_inventory", "check_feature_sets", "platform_ifdef_ratchet",
+            "live_c_ratchet", "retired_c_tests", "perf_guard_lint", "knowledge_lint",
+            "cpp_lint", "rust_workspace_fmt", "native_registration_fmt",
+        )
         with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
             for step in steps:
                 stack.enter_context(mock.patch.object(local_gate, step, return_value=[]))
@@ -820,8 +825,21 @@ class LintFormatsNewFilesTest(unittest.TestCase):
                 mock.patch.dict(os.environ, env, clear=True),
                 mock.patch.object(local_gate.subprocess, "run", side_effect=fake),
                 mock.patch.object(local_gate, "clang_format", side_effect=stop),
+                mock.patch.object(local_gate, "gersemi"),
+                mock.patch.object(local_gate, "ruff_ratchet"),
+                mock.patch.object(local_gate, "self_test"),
+                mock.patch.object(local_gate, "check_test_binary_inventory"),
+                mock.patch.object(local_gate, "check_feature_sets"),
+                mock.patch.object(local_gate, "platform_ifdef_ratchet"),
+                mock.patch.object(local_gate, "live_c_ratchet"),
+                mock.patch.object(local_gate, "retired_c_tests"),
+                mock.patch.object(local_gate, "perf_guard_lint"),
+                mock.patch.object(local_gate, "knowledge_lint"),
+                mock.patch.object(local_gate, "cpp_lint"),
+                mock.patch.object(local_gate, "rust_workspace_fmt"),
+                mock.patch.object(local_gate, "native_registration_fmt"),
                 mock.patch.object(sys, "stdout", new=io.StringIO()),
-                self.assertRaises(self.Stop),
+                self.assertRaises(subprocess.CalledProcessError),
             ):
                 local_gate.lane_lint(False)
         return seen[0]
