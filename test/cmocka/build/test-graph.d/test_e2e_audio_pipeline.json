@@ -12,6 +12,7 @@
       "requires": {
         "all": [
           "OS_LINUX",
+          "HAVE_OBS_FILTERS",
           "HAVE_OBS_PULSEAUDIO",
           "HAVE_PIPEWIRE_CAMERA_TEST_OWNER",
           "HAVE_PRIVATE_DAEMON_TEST_OWNER",
@@ -37,10 +38,12 @@
         "OBS::native-test-glib"
       ],
       "definitions": [
-        "_GNU_SOURCE"
+        "_GNU_SOURCE",
+        "FILTERS_DATA_PATH=\"${source}/plugins/obs-filters/data\""
       ],
       "artifact_definitions": {
-        "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl"
+        "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl",
+        "FILTERS_MODULE_PATH": "obs-filters"
       },
       "watch_inputs": [
         "plugins/linux-pipewire/pipewire-audio.c.h",
@@ -56,6 +59,7 @@
       "requires": {
         "all": [
           "OS_LINUX",
+          "HAVE_OBS_FILTERS",
           "HAVE_OBS_PULSEAUDIO",
           "HAVE_PIPEWIRE_CAMERA_TEST_OWNER",
           "HAVE_PRIVATE_DAEMON_TEST_OWNER",
@@ -69,7 +73,7 @@
         "${source}/test/cmocka/test_pulse_monitor_device.py",
         "${target}"
       ],
-      "timeout_seconds": 60,
+      "timeout_seconds": 90,
       "skip_return_code": 77,
       "working_directory": "${runtime}",
       "resource_locks": [

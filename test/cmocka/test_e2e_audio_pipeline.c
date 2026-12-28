@@ -232,10 +232,10 @@ static struct quality measure(const float *x, int ch)
 	return q;
 }
 
-static bool is_the_tone(const struct quality *q)
+static bool is_the_tone(const struct quality *q, double level)
 {
-	return fabs(q->level - AMPLITUDE) < 0.01 && q->snr_db >= 70.0 && q->pitch_hz < 0.05 &&
-	       q->separation_db >= 60.0 && q->worst < 0.01;
+	return fabs(q->level / level - 1.0) < 0.02 && q->snr_db >= 70.0 && q->pitch_hz < 0.05 &&
+	       q->separation_db >= 60.0 && q->worst < 0.02 * level;
 }
 
 static void print_quality(const char *what, int ch, const struct quality *q)
@@ -284,6 +284,10 @@ static int group_setup(void **state)
 		return -1;
 	obs_register_source(&pipewire_audio_capture_info);
 	obs_register_source(&pulse_input_capture);
+	obs_module_t *filters;
+	if (obs_open_module(&filters, FILTERS_MODULE_PATH, FILTERS_DATA_PATH) != MODULE_SUCCESS ||
+	    !obs_init_module(filters))
+		return -1;
 	return tone_start() ? 0 : -1;
 }
 
@@ -350,7 +354,7 @@ static void damage_fails_the_measurements(void **state)
 		for (int ch = 0; ch < 2; ch++) {
 			const struct quality q = measure(data[ch], ch);
 			print_quality(damage_names[damage], ch, &q);
-			good = good && is_the_tone(&q);
+			good = good && is_the_tone(&q, AMPLITUDE);
 		}
 		if (good != (damage == NOTHING)) {
 			fprintf(stderr, "%s: the measurements %s\n", damage_names[damage], good ? "pass" : "fail");
@@ -360,14 +364,40 @@ static void damage_fails_the_measurements(void **state)
 	assert_int_equal(wrong, 0);
 }
 
+/* What the filters do to a tone below their thresholds. */
+#define GAIN_DB -20.0
+#define MAKEUP_DB 6.0
+
+static void add_filter(obs_source_t *source, const char *id, const char *setting, double value)
+{
+	obs_data_t *settings = obs_data_create();
+	if (setting)
+		obs_data_set_double(settings, setting, value);
+	obs_source_t *filter = obs_source_create(id, id, settings, NULL);
+	obs_data_release(settings);
+	assert_non_null(filter);
+	obs_source_filter_add(source, filter);
+	obs_source_release(filter);
+}
+
 /* One capture with a new source: true if the mixer put out the tone. */
-static bool capture(const char *id)
+static bool capture(const char *id, bool filters)
 {
 	obs_data_t *settings = obs_data_create();
 	obs_data_set_string(settings, "device_id", TONE_NODE);
 	obs_source_t *source = obs_source_create(id, "mic", settings, NULL);
 	obs_data_release(settings);
 	assert_non_null(source);
+
+	double level = AMPLITUDE;
+	if (filters) {
+		/* Quieter than the thresholds of the compressor (-18 dB) and
+		 * the limiter (-6 dB), so neither may change the shape. */
+		add_filter(source, "gain_filter", "db", GAIN_DB);
+		add_filter(source, "compressor_filter", "output_gain", MAKEUP_DB);
+		add_filter(source, "limiter_filter", NULL, 0.0);
+		level *= pow(10.0, (GAIN_DB + MAKEUP_DB) / 20.0);
+	}
 
 	obs_add_raw_audio_callback(0, NULL, record, &recording);
 	obs_set_output_source(0, source);
@@ -384,8 +414,8 @@ static bool capture(const char *id)
 	bool good = true;
 	for (int ch = 0; ch < 2; ch++) {
 		const struct quality q = measure(recording.data[ch], ch);
-		print_quality(id, ch, &q);
-		good = good && is_the_tone(&q);
+		print_quality(filters ? "filters" : id, ch, &q);
+		good = good && is_the_tone(&q, level);
 	}
 	return good;
 }
@@ -396,14 +426,14 @@ static bool capture(const char *id)
  * does so in every capture, so one of three must be clean. */
 #define CAPTURES 3
 
-static void capture_and_check(const char *id)
+static void capture_and_check(const char *id, bool filters)
 {
 	if (!have_display())
 		skip();
 
 	bool good = false;
 	for (int i = 0; i < CAPTURES && !good; i++)
-		good = capture(id);
+		good = capture(id, filters);
 
 	fprintf(stderr, "largest block of the server: %ld frames\n", os_atomic_load_long(&tone.largest_block));
 	assert_int_equal(os_atomic_load_long(&tone.largest_block), QUANTUM);
@@ -413,7 +443,7 @@ static void capture_and_check(const char *id)
 static void pipewire_capture_is_clean(void **state)
 {
 	UNUSED_PARAMETER(state);
-	capture_and_check("pipewire_audio_capture");
+	capture_and_check("pipewire_audio_capture", false);
 }
 
 /* The same through pipewire-pulse, as in a scene collection from before the
@@ -421,7 +451,14 @@ static void pipewire_capture_is_clean(void **state)
 static void pulse_capture_is_clean(void **state)
 {
 	UNUSED_PARAMETER(state);
-	capture_and_check("pulse_input_capture");
+	capture_and_check("pulse_input_capture", false);
+}
+
+/* A microphone with the usual filters: gain, compressor and limiter. */
+static void filters_below_the_threshold_only_change_the_level(void **state)
+{
+	UNUSED_PARAMETER(state);
+	capture_and_check("pipewire_audio_capture", true);
 }
 
 int main(void)
@@ -430,6 +467,7 @@ int main(void)
 		cmocka_unit_test(damage_fails_the_measurements),
 		cmocka_unit_test(pipewire_capture_is_clean),
 		cmocka_unit_test(pulse_capture_is_clean),
+		cmocka_unit_test(filters_below_the_threshold_only_change_the_level),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }
