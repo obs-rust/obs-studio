@@ -460,6 +460,7 @@
     "utility/OBSTheme.hpp",
     "utility/OBSThemeVariable.hpp",
     "utility/OBSTranslator.hpp",
+    "utility/PaintElidedLabel.hpp",
     "utility/PortraitCanvas.hpp",
     "utility/PreviewProgramSizeObserver.hpp",
     "utility/QuickTransition.hpp",
