@@ -3124,6 +3124,10 @@ area.
   drew without that texture on Direct3D 11. Effects were not affected.
   *Windows*, pending merge. Issue
   [#8023](https://github.com/obs-rust/obs-studio/issues/8023).
+- The editor of a VST3 effect that gives no size until its window exists,
+  such as Yamaha's BasicFX, opens at a default size instead of not opening
+  at all. *All*, pending merge. Issue
+  [#8186](https://github.com/obs-rust/obs-studio/issues/8186).
 
 ### Scenes and UI
 
