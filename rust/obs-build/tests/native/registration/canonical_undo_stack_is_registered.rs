@@ -4,7 +4,11 @@ use super::*;
 fn canonical_undo_stack_is_registered() {
     use obs_build::validation::graph::Graph;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragment(
+        &root.join("test/cmocka/build/test-graph.d"),
+        "test_undo_stack_enable",
+    )
+    .unwrap();
     graph.retain_suite("qt");
     let target = graph
         .targets

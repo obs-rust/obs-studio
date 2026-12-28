@@ -8,7 +8,11 @@ fn canonical_source_destroy_defer_swap_is_registered() {
     // C and reaches obs_source_destroy_defer() through obs_source_release()
     // and the destruction thread in the real libobs (Rust in hybrid, the
     // original C in the reference).
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragment(
+        &root.join("test/cmocka/build/test-graph.d"),
+        "test_source_destroy_defer_state",
+    )
+    .unwrap();
     let name = "test_source_destroy_defer_state";
     graph.targets.retain(|key, _| key == name);
     graph.tests.retain(|key, _| key == name);

@@ -5,7 +5,11 @@ use super::*;
 fn canonical_youtube_broadcast_settings_is_registered() {
     use obs_build::validation::graph::{ConditionalValue, Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragment(
+        &root.join("test/cmocka/build/test-graph.d"),
+        "test_youtube_broadcast_settings",
+    )
+    .unwrap();
     graph.retain_suite("core");
     let name = "test_youtube_broadcast_settings";
     let target = graph

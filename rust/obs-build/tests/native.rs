@@ -14,7 +14,32 @@ mod replay_output;
 
 use obs_build::{NativeBuild, SharedLibrary};
 use prebuilt::{FixtureBuild as _, FixtureGraph as _};
-use std::{fs, path::Path};
+use std::{fs, path::Path, sync::OnceLock};
+
+/// Process-local canonical graph cache for tests that genuinely inspect the
+/// whole directory, avoiding 408x reparsing under single-process libtest / Wine.
+pub(crate) fn canonical_graph() -> &'static obs_build::validation::graph::Graph {
+    static GRAPH: OnceLock<obs_build::validation::graph::Graph> = OnceLock::new();
+    GRAPH.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        obs_build::validation::graph::Graph::load(&root.join("test/cmocka/build/test-graph.d"))
+            .unwrap()
+    })
+}
+
+/// Process-local raw canonical graph JSON cache for tests that genuinely scan
+/// the whole directory as `serde_json::Value`.
+#[allow(dead_code)]
+pub(crate) fn canonical_raw_graph() -> &'static serde_json::Value {
+    static RAW: OnceLock<serde_json::Value> = OnceLock::new();
+    RAW.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        obs_build::validation::graph::Graph::read_value(
+            &root.join("test/cmocka/build/test-graph.d"),
+        )
+        .unwrap()
+    })
+}
 
 fn qt_replay_facts(target: &str, qt_test: bool) -> std::collections::BTreeMap<String, bool> {
     let mut facts = obs_build::validation::native_test_facts(target, false, false);
@@ -31,9 +56,10 @@ fn qt_replay_facts(target: &str, qt_test: bool) -> std::collections::BTreeMap<St
 fn canonical_qsv_host_is_registered() {
     use obs_build::validation::graph::{ConditionalValue, Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
-    graph.retain_suite("core");
     let name = "test_qsv_host";
+    let mut graph =
+        Graph::load_fragment(&root.join("test/cmocka/build/test-graph.d"), name).unwrap();
+    graph.retain_suite("core");
     let target = graph
         .targets
         .get(name)
@@ -1076,8 +1102,9 @@ fn assert_settings_track_rows_ctest_properties(tests: &[serde_json::Value]) {
 #[test]
 fn native_test_graph_preserves_remux_queue_requirements() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let graph: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let graph: serde_json::Value = obs_build::validation::graph::Graph::read_fragment_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        "test_remux_queue_model",
     )
     .unwrap();
     let target = &graph["targets"]["test_remux_queue_model"];
@@ -2194,9 +2221,7 @@ fn native_test_graph_replaces_legacy_utility_definitions() {
     // #1997). The partitions must instead cover the whole graph between them.
     let (mut covered_tests, mut covered_targets) = (0, 0);
     for suite in ["core", "graphics", "vlc", "webrtc", "qt"] {
-        let mut partition =
-            obs_build::validation::graph::Graph::load(&root.join("test/cmocka/build/test-graph.d"))
-                .unwrap();
+        let mut partition = canonical_graph().clone();
         partition.retain_suite(suite);
         assert!(!partition.tests.is_empty(), "{suite} has no tests");
         assert!(partition.tests.values().all(|test| test.suite == suite));
@@ -3514,9 +3539,7 @@ fn assert_windows_function(library: &Path, symbol: &str, expected: i32, target: 
     }
 }
 
-#[test]
-fn pch_preserves_mixed_languages_unity_and_header_flag_invalidation() {
-    let _fixtures = prebuilt::Scope::enter();
+fn assert_pch_preserves_mixed_languages(unity: bool) {
     if !prebuilt::target().contains("linux") && !prebuilt::target().contains("apple") {
         eprintln!("compiled PCH integration covers Linux GCC/Clang and Apple Clang");
         return;
@@ -3532,43 +3555,53 @@ fn pch_preserves_mixed_languages_unity_and_header_flag_invalidation() {
     let cpp = root.join("part.cpp");
     fs::write(&c, "#include \"common.h\"\n#ifdef FIXTURE_CPP\n#error C++ flags leaked into C\n#endif\nint fixture_c(void) { return HEADER_VALUE + FIXTURE_C + TRANSITIVE_VALUE; }\n").unwrap();
     fs::write(&cpp, "#include \"common.h\"\n#ifdef FIXTURE_C\n#error C flags leaked into C++\n#endif\nextern \"C\" int fixture_c(void);\nextern \"C\" int obs_fixture_pch(void) { std::vector<int> values{HEADER_VALUE + TRANSITIVE_VALUE, FIXTURE_CPP}; return fixture_c() + values[0] + values[1]; }\n").unwrap();
-    for unity in [false, true] {
-        write_header(17);
-        fs::write(&transitive, "#define TRANSITIVE_VALUE 0\n").unwrap();
-        let build = NativeBuild {
-            profile: Default::default(),
-            host: obs_build::BUILD_HOST.into(),
-            target: prebuilt::target().into(),
-            output: root.join(format!("output-{unity}")),
-        };
-        let mut library = target("fixture-pch", &c, vec![]);
-        library.sources.push(cpp.clone());
-        library.include_dirs.push(root.into());
-        library.unity = unity;
-        library.c_compile_options.push("-DFIXTURE_C=3".into());
-        library.cpp_compile_options.push("-DFIXTURE_CPP=5".into());
-        library
-            .precompiled_headers
-            .push(obs_build::PrecompiledHeader {
-                header: header.clone(),
-                sources: vec![c.clone(), cpp.clone()],
-            });
-        let artifact = build.fixture_shared_library(&library).unwrap();
-        // SAFETY: the fixture defines this no-argument C ABI function.
-        assert_fixture_answer(&artifact, b"obs_fixture_pch", &[], 42);
-        write_header(37);
-        let artifact = build.fixture_shared_library(&library).unwrap();
-        // SAFETY: the edited header preserves the function ABI.
-        assert_fixture_answer(&artifact, b"obs_fixture_pch", &[], 82);
-        fs::write(&transitive, "#define TRANSITIVE_VALUE 11\n").unwrap();
-        let artifact = build.fixture_shared_library(&library).unwrap();
-        // SAFETY: the edited transitive header preserves the function ABI.
-        assert_fixture_answer(&artifact, b"obs_fixture_pch", &[], 104);
-        library.c_compile_options = vec!["-DFIXTURE_C=7".into()];
-        let artifact = build.fixture_shared_library(&library).unwrap();
-        // SAFETY: changing the compiler macro preserves the function ABI.
-        assert_fixture_answer(&artifact, b"obs_fixture_pch", &[], 108);
-    }
+    write_header(17);
+    fs::write(&transitive, "#define TRANSITIVE_VALUE 0\n").unwrap();
+    let build = NativeBuild {
+        profile: Default::default(),
+        host: obs_build::BUILD_HOST.into(),
+        target: prebuilt::target().into(),
+        output: root.join(format!("output-{unity}")),
+    };
+    let mut library = target("fixture-pch", &c, vec![]);
+    library.sources.push(cpp.clone());
+    library.include_dirs.push(root.into());
+    library.unity = unity;
+    library.c_compile_options.push("-DFIXTURE_C=3".into());
+    library.cpp_compile_options.push("-DFIXTURE_CPP=5".into());
+    library
+        .precompiled_headers
+        .push(obs_build::PrecompiledHeader {
+            header: header.clone(),
+            sources: vec![c.clone(), cpp.clone()],
+        });
+    let artifact = build.fixture_shared_library(&library).unwrap();
+    // SAFETY: the fixture defines this no-argument C ABI function.
+    assert_fixture_answer(&artifact, b"obs_fixture_pch", &[], 42);
+    write_header(37);
+    let artifact = build.fixture_shared_library(&library).unwrap();
+    // SAFETY: the edited header preserves the function ABI.
+    assert_fixture_answer(&artifact, b"obs_fixture_pch", &[], 82);
+    fs::write(&transitive, "#define TRANSITIVE_VALUE 11\n").unwrap();
+    let artifact = build.fixture_shared_library(&library).unwrap();
+    // SAFETY: the edited transitive header preserves the function ABI.
+    assert_fixture_answer(&artifact, b"obs_fixture_pch", &[], 104);
+    library.c_compile_options = vec!["-DFIXTURE_C=7".into()];
+    let artifact = build.fixture_shared_library(&library).unwrap();
+    // SAFETY: changing the compiler macro preserves the function ABI.
+    assert_fixture_answer(&artifact, b"obs_fixture_pch", &[], 108);
+}
+
+#[test]
+fn pch_preserves_mixed_languages_unity_and_header_flag_invalidation_unity_false() {
+    let _fixtures = prebuilt::Scope::enter();
+    assert_pch_preserves_mixed_languages(false);
+}
+
+#[test]
+fn pch_preserves_mixed_languages_unity_and_header_flag_invalidation_unity_true() {
+    let _fixtures = prebuilt::Scope::enter();
+    assert_pch_preserves_mixed_languages(true);
 }
 
 #[test]
@@ -3781,22 +3814,15 @@ fn objective_groups_expand_to_individual_language_correct_sources() {
     }
 }
 
-#[test]
-fn mixed_objective_languages_compile_load_and_rebuild_with_unity_and_pch() {
-    if native_answer_probe() {
-        return;
-    }
-    if !prebuilt::target().contains("linux") && !prebuilt::target().contains("apple") {
-        return; // The fixture requires an Objective-C-capable Clang toolchain.
-    }
+fn spawn_clang_child(test_name: &str, child_env: &str) -> Option<String> {
     let selector = format!(
-        "{}::mixed_objective_languages_compile_load_and_rebuild_with_unity_and_pch",
+        "{}::{test_name}",
         module_path!().split_once("::").unwrap().1
     );
-    if std::env::var_os("OBS_BUILD_OBJC_CHILD").is_none() {
+    if std::env::var_os(child_env).is_none() {
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", &selector, "--nocapture"])
-            .env("OBS_BUILD_OBJC_CHILD", "1")
+            .env(child_env, "1")
             .env("CC", "clang")
             .env("CXX", "clang++")
             .output()
@@ -3808,9 +3834,12 @@ fn mixed_objective_languages_compile_load_and_rebuild_with_unity_and_pch() {
             String::from_utf8_lossy(&result.stderr)
         );
         assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
-        return;
+        return None;
     }
-    let _fixtures = prebuilt::Scope::enter();
+    Some(selector)
+}
+
+fn assert_mixed_objective_languages(selector: &str, unity: bool, pch: bool) {
     let directory = prebuilt::tempdir().unwrap();
     let root = directory.path();
     let header = root.join("fixture.pch.h");
@@ -3826,87 +3855,121 @@ fn mixed_objective_languages_compile_load_and_rebuild_with_unity_and_pch() {
     fs::write(&objc, "#include \"fixture.pch.h\"\n#if !defined(__OBJC__) || defined(__cplusplus)\n#error wrong Objective-C language\n#endif\nint fixture_objc(void) { return 4 * VALUE * OBJC_ONLY * (@encode(int)[0] == 'i'); }\n").unwrap();
     fs::write(&objcpp, "#include \"fixture.pch.h\"\n#if !defined(__OBJC__) || !defined(__cplusplus)\n#error wrong Objective-C++ language\n#endif\ntemplate<int N> constexpr int value() { return N; }\nextern \"C\" int fixture_objcpp(void) { return value<8>() * VALUE * OBJCPP_ONLY * (@encode(int)[0] == 'i'); }\n").unwrap();
     fs::write(&cpp, "#include \"fixture.pch.h\"\n#if defined(__OBJC__) || !defined(__cplusplus)\n#error wrong C++ language\n#endif\nextern \"C\" int fixture_c(void);\nextern \"C\" int fixture_objc(void);\nextern \"C\" int fixture_objcpp(void);\nextern \"C\" int obs_fixture_languages(void) { return fixture_c() + fixture_objc() + fixture_objcpp() + 2 * VALUE; }\n").unwrap();
-    for unity in [false, true] {
-        for pch in [false, true] {
-            write_header(1);
-            let build = NativeBuild {
-                profile: Default::default(),
-                host: obs_build::BUILD_HOST.into(),
-                target: prebuilt::target().into(),
-                output: root.join(format!("output-{unity}-{pch}")),
-            };
-            let mut library = target("fixture-languages", &c, vec![]);
-            library
-                .sources
-                .extend([objc.clone(), cpp.clone(), objcpp.clone()]);
-            library.include_dirs.push(root.into());
-            library.unity = unity;
-            library.cpp_compile_options.push("-fno-exceptions".into());
-            // Select a modern runtime for ARC parsing on Linux too. The fixture
-            // emits no Objective-C objects or runtime calls and needs no SDK.
-            library.objc_compile_options = vec![
-                "-fobjc-arc".into(),
-                "-fobjc-runtime=macosx-10.12".into(),
-                "-DOBJC_ONLY=1".into(),
-            ];
-            library.objcpp_compile_options = vec![
-                "-fobjc-arc".into(),
-                "-fobjc-runtime=macosx-10.12".into(),
-                "-DOBJCPP_ONLY=1".into(),
-            ];
-            if pch {
-                library
-                    .precompiled_headers
-                    .push(obs_build::PrecompiledHeader {
-                        header: header.clone(),
-                        sources: library.sources.clone(),
-                    });
-            }
-            let artifact = build.fixture_shared_library(&library).unwrap();
-            assert_native_answer_fresh(&artifact, "obs_fixture_languages", 15, &selector);
-            write_header(2);
-            let artifact = build.fixture_shared_library(&library).unwrap();
-            assert_native_answer_fresh(&artifact, "obs_fixture_languages", 30, &selector);
-            library.objc_compile_options[2] = "-DOBJC_ONLY=2".into();
-            let artifact = build.fixture_shared_library(&library).unwrap();
-            assert_native_answer_fresh(&artifact, "obs_fixture_languages", 38, &selector);
-            library.objcpp_compile_options[2] = "-DOBJCPP_ONLY=2".into();
-            let artifact = build.fixture_shared_library(&library).unwrap();
-            assert_native_answer_fresh(&artifact, "obs_fixture_languages", 54, &selector);
-        }
+    let build = NativeBuild {
+        profile: Default::default(),
+        host: obs_build::BUILD_HOST.into(),
+        target: prebuilt::target().into(),
+        output: root.join(format!("output-{unity}-{pch}")),
+    };
+    let mut library = target("fixture-languages", &c, vec![]);
+    library
+        .sources
+        .extend([objc.clone(), cpp.clone(), objcpp.clone()]);
+    library.include_dirs.push(root.into());
+    library.unity = unity;
+    library.cpp_compile_options.push("-fno-exceptions".into());
+    // Select a modern runtime for ARC parsing on Linux too. The fixture
+    // emits no Objective-C objects or runtime calls and needs no SDK.
+    library.objc_compile_options = vec![
+        "-fobjc-arc".into(),
+        "-fobjc-runtime=macosx-10.12".into(),
+        "-DOBJC_ONLY=1".into(),
+    ];
+    library.objcpp_compile_options = vec![
+        "-fobjc-arc".into(),
+        "-fobjc-runtime=macosx-10.12".into(),
+        "-DOBJCPP_ONLY=1".into(),
+    ];
+    if pch {
+        library
+            .precompiled_headers
+            .push(obs_build::PrecompiledHeader {
+                header: header.clone(),
+                sources: library.sources.clone(),
+            });
     }
+    let artifact = build.fixture_shared_library(&library).unwrap();
+    assert_native_answer_fresh(&artifact, "obs_fixture_languages", 15, selector);
+    write_header(2);
+    let artifact = build.fixture_shared_library(&library).unwrap();
+    assert_native_answer_fresh(&artifact, "obs_fixture_languages", 30, selector);
+    library.objc_compile_options[2] = "-DOBJC_ONLY=2".into();
+    let artifact = build.fixture_shared_library(&library).unwrap();
+    assert_native_answer_fresh(&artifact, "obs_fixture_languages", 38, selector);
+    library.objcpp_compile_options[2] = "-DOBJCPP_ONLY=2".into();
+    let artifact = build.fixture_shared_library(&library).unwrap();
+    assert_native_answer_fresh(&artifact, "obs_fixture_languages", 54, selector);
 }
 
 #[test]
-fn arc_and_manual_groups_keep_source_flags_through_expansion_and_pch() {
-    if native_answer_probe() {
-        return;
+fn mixed_objective_languages_compile_load_and_rebuild_unity_false_pch_false() {
+    if native_answer_probe()
+        || (!prebuilt::target().contains("linux") && !prebuilt::target().contains("apple"))
+    {
+        return; // The fixture requires an Objective-C-capable Clang toolchain.
     }
-    if !prebuilt::target().contains("linux") && !prebuilt::target().contains("apple") {
+    let Some(selector) = spawn_clang_child(
+        "mixed_objective_languages_compile_load_and_rebuild_unity_false_pch_false",
+        "OBS_BUILD_OBJC_CHILD",
+    ) else {
         return;
-    }
-    let selector = format!(
-        "{}::arc_and_manual_groups_keep_source_flags_through_expansion_and_pch",
-        module_path!().split_once("::").unwrap().1
-    );
-    if std::env::var_os("OBS_BUILD_SOURCE_FLAGS_CHILD").is_none() {
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &selector, "--nocapture"])
-            .env("OBS_BUILD_SOURCE_FLAGS_CHILD", "1")
-            .env("CC", "clang")
-            .env("CXX", "clang++")
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&result.stdout),
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
-        return;
-    }
+    };
     let _fixtures = prebuilt::Scope::enter();
+    assert_mixed_objective_languages(&selector, false, false);
+}
+
+#[test]
+fn mixed_objective_languages_compile_load_and_rebuild_unity_false_pch_true() {
+    if native_answer_probe()
+        || (!prebuilt::target().contains("linux") && !prebuilt::target().contains("apple"))
+    {
+        return;
+    }
+    let Some(selector) = spawn_clang_child(
+        "mixed_objective_languages_compile_load_and_rebuild_unity_false_pch_true",
+        "OBS_BUILD_OBJC_CHILD",
+    ) else {
+        return;
+    };
+    let _fixtures = prebuilt::Scope::enter();
+    assert_mixed_objective_languages(&selector, false, true);
+}
+
+#[test]
+fn mixed_objective_languages_compile_load_and_rebuild_unity_true_pch_false() {
+    if native_answer_probe()
+        || (!prebuilt::target().contains("linux") && !prebuilt::target().contains("apple"))
+    {
+        return;
+    }
+    let Some(selector) = spawn_clang_child(
+        "mixed_objective_languages_compile_load_and_rebuild_unity_true_pch_false",
+        "OBS_BUILD_OBJC_CHILD",
+    ) else {
+        return;
+    };
+    let _fixtures = prebuilt::Scope::enter();
+    assert_mixed_objective_languages(&selector, true, false);
+}
+
+#[test]
+fn mixed_objective_languages_compile_load_and_rebuild_unity_true_pch_true() {
+    if native_answer_probe()
+        || (!prebuilt::target().contains("linux") && !prebuilt::target().contains("apple"))
+    {
+        return;
+    }
+    let Some(selector) = spawn_clang_child(
+        "mixed_objective_languages_compile_load_and_rebuild_unity_true_pch_true",
+        "OBS_BUILD_OBJC_CHILD",
+    ) else {
+        return;
+    };
+    let _fixtures = prebuilt::Scope::enter();
+    assert_mixed_objective_languages(&selector, true, true);
+}
+
+fn assert_arc_and_manual_groups(selector: &str, separate: bool, pch: bool) {
     let directory = prebuilt::tempdir().unwrap();
     let root = directory.path();
     let header = root.join("fixture.pch.h");
@@ -3923,47 +3986,111 @@ fn arc_and_manual_groups_keep_source_flags_through_expansion_and_pch() {
         "#include \"fixture.pch.h\"\n#include \"manual.m.h\"\n",
     )
     .unwrap();
-    for separate in [false, true] {
-        for pch in [false, true] {
-            let build = NativeBuild {
-                profile: Default::default(),
-                host: obs_build::BUILD_HOST.into(),
-                target: prebuilt::target().into(),
-                output: root.join(format!("output-{separate}-{pch}")),
-            };
-            let mut library = target("fixture-source-flags", &arc, vec![]);
-            library.sources.push(manual.clone());
-            library.include_dirs.push(root.into());
-            library.objc_compile_options =
-                vec!["-fobjc-runtime=macosx-10.12".into(), "-fno-objc-arc".into()];
-            library.source_compile_options = vec![
-                obs_build::SourceCompileOptions {
-                    sources: vec![arc.clone()],
-                    options: vec!["-fobjc-arc".into(), "-DSOURCE_VALUE=17".into()],
-                },
-                obs_build::SourceCompileOptions {
-                    sources: vec![manual.clone()],
-                    options: vec!["-DSOURCE_VALUE=25".into()],
-                },
-            ];
-            if pch {
-                library
-                    .precompiled_headers
-                    .push(obs_build::PrecompiledHeader {
-                        header: header.clone(),
-                        sources: library.sources.clone(),
-                    });
-            }
-            if separate {
-                build.separate_target_sources(root, &mut library).unwrap();
-            }
-            let artifact = build.fixture_shared_library(&library).unwrap();
-            assert_native_answer_fresh(&artifact, "obs_fixture_source_flags", 42, &selector);
-            library.source_compile_options[0].options[1] = "-DSOURCE_VALUE=35".into();
-            let artifact = build.fixture_shared_library(&library).unwrap();
-            assert_native_answer_fresh(&artifact, "obs_fixture_source_flags", 60, &selector);
-        }
+    let build = NativeBuild {
+        profile: Default::default(),
+        host: obs_build::BUILD_HOST.into(),
+        target: prebuilt::target().into(),
+        output: root.join(format!("output-{separate}-{pch}")),
+    };
+    let mut library = target("fixture-source-flags", &arc, vec![]);
+    library.sources.push(manual.clone());
+    library.include_dirs.push(root.into());
+    library.objc_compile_options =
+        vec!["-fobjc-runtime=macosx-10.12".into(), "-fno-objc-arc".into()];
+    library.source_compile_options = vec![
+        obs_build::SourceCompileOptions {
+            sources: vec![arc.clone()],
+            options: vec!["-fobjc-arc".into(), "-DSOURCE_VALUE=17".into()],
+        },
+        obs_build::SourceCompileOptions {
+            sources: vec![manual.clone()],
+            options: vec!["-DSOURCE_VALUE=25".into()],
+        },
+    ];
+    if pch {
+        library
+            .precompiled_headers
+            .push(obs_build::PrecompiledHeader {
+                header: header.clone(),
+                sources: library.sources.clone(),
+            });
     }
+    if separate {
+        build.separate_target_sources(root, &mut library).unwrap();
+    }
+    let artifact = build.fixture_shared_library(&library).unwrap();
+    assert_native_answer_fresh(&artifact, "obs_fixture_source_flags", 42, selector);
+    library.source_compile_options[0].options[1] = "-DSOURCE_VALUE=35".into();
+    let artifact = build.fixture_shared_library(&library).unwrap();
+    assert_native_answer_fresh(&artifact, "obs_fixture_source_flags", 60, selector);
+}
+
+#[test]
+fn arc_and_manual_groups_keep_source_flags_separate_false_pch_false() {
+    if native_answer_probe()
+        || (!prebuilt::target().contains("linux") && !prebuilt::target().contains("apple"))
+    {
+        return;
+    }
+    let Some(selector) = spawn_clang_child(
+        "arc_and_manual_groups_keep_source_flags_separate_false_pch_false",
+        "OBS_BUILD_SOURCE_FLAGS_CHILD",
+    ) else {
+        return;
+    };
+    let _fixtures = prebuilt::Scope::enter();
+    assert_arc_and_manual_groups(&selector, false, false);
+}
+
+#[test]
+fn arc_and_manual_groups_keep_source_flags_separate_false_pch_true() {
+    if native_answer_probe()
+        || (!prebuilt::target().contains("linux") && !prebuilt::target().contains("apple"))
+    {
+        return;
+    }
+    let Some(selector) = spawn_clang_child(
+        "arc_and_manual_groups_keep_source_flags_separate_false_pch_true",
+        "OBS_BUILD_SOURCE_FLAGS_CHILD",
+    ) else {
+        return;
+    };
+    let _fixtures = prebuilt::Scope::enter();
+    assert_arc_and_manual_groups(&selector, false, true);
+}
+
+#[test]
+fn arc_and_manual_groups_keep_source_flags_separate_true_pch_false() {
+    if native_answer_probe()
+        || (!prebuilt::target().contains("linux") && !prebuilt::target().contains("apple"))
+    {
+        return;
+    }
+    let Some(selector) = spawn_clang_child(
+        "arc_and_manual_groups_keep_source_flags_separate_true_pch_false",
+        "OBS_BUILD_SOURCE_FLAGS_CHILD",
+    ) else {
+        return;
+    };
+    let _fixtures = prebuilt::Scope::enter();
+    assert_arc_and_manual_groups(&selector, true, false);
+}
+
+#[test]
+fn arc_and_manual_groups_keep_source_flags_separate_true_pch_true() {
+    if native_answer_probe()
+        || (!prebuilt::target().contains("linux") && !prebuilt::target().contains("apple"))
+    {
+        return;
+    }
+    let Some(selector) = spawn_clang_child(
+        "arc_and_manual_groups_keep_source_flags_separate_true_pch_true",
+        "OBS_BUILD_SOURCE_FLAGS_CHILD",
+    ) else {
+        return;
+    };
+    let _fixtures = prebuilt::Scope::enter();
+    assert_arc_and_manual_groups(&selector, true, true);
 }
 
 #[test]
@@ -4086,8 +4213,9 @@ fn bounded(mut command: std::process::Command) -> std::process::Output {
 #[test]
 fn canonical_glyph_atlas_unavailable_hosts_configure_without_packages() {
     let root = dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap();
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragment_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        "test_glyph_atlas",
     )
     .unwrap();
     let graph = serde_json::json!({
@@ -4179,7 +4307,8 @@ fn assert_plugin_configuration_test(
         .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
     assert!(!fragment.contains("add_test("));
-    let mut single = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut single =
+        Graph::load_fragment(&root.join("test/cmocka/build/test-graph.d"), name).unwrap();
     single.targets.retain(|key, _| key == name);
     single.tests.retain(|key, _| key == name);
     for os in ["OS_LINUX", "OS_MACOS", "OS_WINDOWS"] {
@@ -4250,9 +4379,11 @@ fn canonical_plugin_configuration_helpers_run_unchanged() {
 fn standalone_core_headers_unavailable_hosts_need_no_packages() {
     use obs_build::validation::graph::Graph;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
-    graph.targets.retain(|name, _| name == "test_glyph_atlas");
-    graph.tests.retain(|name, _| name == "test_glyph_atlas");
+    let mut graph = Graph::load_fragment(
+        &root.join("test/cmocka/build/test-graph.d"),
+        "test_glyph_atlas",
+    )
+    .unwrap();
     for os in ["OS_MACOS", "OS_WINDOWS"] {
         let directory = tempfile::tempdir().unwrap();
         let build = NativeBuild {
@@ -5136,8 +5267,9 @@ obs_native_test_graph("${{CMAKE_CURRENT_SOURCE_DIR}}/graph.json" "{source}")
 fn canonical_async_delay_pacing_is_registered() {
     use obs_build::validation::graph::{ConditionalValue, Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
     let name = "test_async_delay_pacing";
+    let mut graph =
+        Graph::load_fragment(&root.join("test/cmocka/build/test-graph.d"), name).unwrap();
     let target = graph
         .targets
         .get(name)

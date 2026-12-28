@@ -548,7 +548,7 @@ fn default_command() -> Vec<String> {
     vec!["${target}".into()]
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Graph {
     pub schema: u32,
@@ -703,37 +703,7 @@ fn native_dependency<'a>(
 }
 
 impl Graph {
-    pub fn load(path: &Path) -> Result<Self, String> {
-        Self::parse(&Self::read_value(path)?.to_string())
-    }
-
-    pub fn load_fragment(_dir: &Path, _owner: &str) -> Result<Self, String> {
-        Err("Graph::load_fragment not yet implemented".into())
-    }
-
-    pub fn load_fragments(_dir: &Path, _owners: &[&str]) -> Result<Self, String> {
-        Err("Graph::load_fragments not yet implemented".into())
-    }
-
-    pub fn read_fragment_value(_dir: &Path, _owner: &str) -> Result<serde_json::Value, String> {
-        Err("Graph::read_fragment_value not yet implemented".into())
-    }
-
-    pub fn read_fragments_value(
-        _dir: &Path,
-        _owners: &[&str],
-    ) -> Result<serde_json::Value, String> {
-        Err("Graph::read_fragments_value not yet implemented".into())
-    }
-
-    /// Assemble the canonical directory, retaining every raw field for tooling.
-    /// A single document is accepted for isolated fixtures.
-    pub fn read_value(path: &Path) -> Result<serde_json::Value, String> {
-        if !path.is_dir() {
-            let text = fs::read_to_string(path)
-                .map_err(|error| format!("native test graph {}: {error}", path.display()))?;
-            return serde_json::from_str(&text).map_err(|error| error.to_string());
-        }
+    fn sorted_fragments(path: &Path) -> Result<Vec<PathBuf>, String> {
         let mut fragments = fs::read_dir(path)
             .map_err(|error| error.to_string())?
             .map(|entry| entry.map(|entry| entry.path()))
@@ -750,48 +720,185 @@ impl Graph {
                 path.display()
             ));
         }
+        Ok(fragments)
+    }
+
+    fn merge_fragment_graph(
+        targets: &mut BTreeMap<String, Target>,
+        tests: &mut BTreeMap<String, Test>,
+        fragment: &Path,
+        owner: &str,
+    ) -> Result<(), String> {
+        validate_name(owner)?;
+        let text = fs::read_to_string(fragment)
+            .map_err(|error| format!("native test graph {}: {error}", fragment.display()))?;
+        let parsed: Self = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+        if parsed.schema != 1 || parsed.targets.len() != 1 || !parsed.targets.contains_key(owner) {
+            return Err(format!(
+                "invalid native test graph fragment: {}",
+                fragment.display()
+            ));
+        }
+        for (name, target) in parsed.targets {
+            if targets.insert(name.clone(), target).is_some() {
+                return Err(format!("duplicate native test targets: {name}"));
+            }
+        }
+        for (name, test) in parsed.tests {
+            if test.target != owner {
+                return Err(format!("test {name} must reference owning target {owner}"));
+            }
+            if tests.insert(name.clone(), test).is_some() {
+                return Err(format!("duplicate native test tests: {name}"));
+            }
+        }
+        Ok(())
+    }
+
+    fn merge_fragment_value(
+        graph: &mut serde_json::Value,
+        fragment: &Path,
+        owner: &str,
+    ) -> Result<(), String> {
+        validate_name(owner)?;
+        let text = fs::read_to_string(fragment)
+            .map_err(|error| format!("native test graph {}: {error}", fragment.display()))?;
+        let value: serde_json::Value =
+            serde_json::from_str(&text).map_err(|error| error.to_string())?;
+        if value.as_object().map(|object| object.len()) != Some(3)
+            || value["schema"] != 1
+            || value["targets"].as_object().map(|targets| targets.len()) != Some(1)
+            || value["targets"].get(owner).is_none()
+        {
+            return Err(format!(
+                "invalid native test graph fragment: {}",
+                fragment.display()
+            ));
+        }
+        for section in ["targets", "tests"] {
+            let entries = value[section]
+                .as_object()
+                .ok_or_else(|| format!("fragment {section} must be an object"))?;
+            for (name, entry) in entries {
+                if section == "tests" && entry["target"].as_str() != Some(owner) {
+                    return Err(format!("test {name} must reference owning target {owner}"));
+                }
+                let output = graph[section]
+                    .as_object_mut()
+                    .expect("graph section is an object");
+                if output.insert(name.clone(), entry.clone()).is_some() {
+                    return Err(format!("duplicate native test {section}: {name}"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn load(path: &Path) -> Result<Self, String> {
+        if !path.is_dir() {
+            let text = fs::read_to_string(path)
+                .map_err(|error| format!("native test graph {}: {error}", path.display()))?;
+            return Self::parse(&text);
+        }
+        let fragments = Self::sorted_fragments(path)?;
+        let mut targets = BTreeMap::new();
+        let mut tests = BTreeMap::new();
+        for fragment in fragments {
+            let owner = fragment
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .ok_or("invalid native test graph fragment name")?;
+            Self::merge_fragment_graph(&mut targets, &mut tests, &fragment, owner)?;
+        }
+        Self {
+            schema: 1,
+            targets,
+            tests,
+        }
+        .validate()
+    }
+
+    /// Load and validate a single `<owner>.json` fragment from `dir` without
+    /// scanning the entire directory.
+    pub fn load_fragment(dir: &Path, owner: &str) -> Result<Self, String> {
+        Self::load_fragments(dir, &[owner])
+    }
+
+    /// Load and validate a specific set of `<owner>.json` fragments from `dir`
+    /// in O(owners.len()) file reads.
+    pub fn load_fragments(dir: &Path, owners: &[&str]) -> Result<Self, String> {
+        if owners.is_empty() {
+            return Err(format!(
+                "empty native test graph selection: {}",
+                dir.display()
+            ));
+        }
+        let mut targets = BTreeMap::new();
+        let mut tests = BTreeMap::new();
+        for &owner in owners {
+            validate_name(owner)?;
+            let fragment = dir.join(format!("{owner}.json"));
+            Self::merge_fragment_graph(&mut targets, &mut tests, &fragment, owner)?;
+        }
+        Self {
+            schema: 1,
+            targets,
+            tests,
+        }
+        .validate()
+    }
+
+    /// Read a single `<owner>.json` raw fragment from `dir` with the same
+    /// schema and ownership checks as [`Self::read_value`].
+    pub fn read_fragment_value(dir: &Path, owner: &str) -> Result<serde_json::Value, String> {
+        Self::read_fragments_value(dir, &[owner])
+    }
+
+    /// Read a specific set of `<owner>.json` raw fragments from `dir` with the
+    /// same schema, ownership, and duplicate checks as [`Self::read_value`].
+    pub fn read_fragments_value(dir: &Path, owners: &[&str]) -> Result<serde_json::Value, String> {
+        if owners.is_empty() {
+            return Err(format!(
+                "empty native test graph selection: {}",
+                dir.display()
+            ));
+        }
+        let mut graph = serde_json::json!({"schema": 1, "targets": {}, "tests": {}});
+        for &owner in owners {
+            validate_name(owner)?;
+            let fragment = dir.join(format!("{owner}.json"));
+            Self::merge_fragment_value(&mut graph, &fragment, owner)?;
+        }
+        Ok(graph)
+    }
+
+    /// Assemble the canonical directory, retaining every raw field for tooling.
+    /// A single document is accepted for isolated fixtures.
+    pub fn read_value(path: &Path) -> Result<serde_json::Value, String> {
+        if !path.is_dir() {
+            let text = fs::read_to_string(path)
+                .map_err(|error| format!("native test graph {}: {error}", path.display()))?;
+            return serde_json::from_str(&text).map_err(|error| error.to_string());
+        }
+        let fragments = Self::sorted_fragments(path)?;
         let mut graph = serde_json::json!({"schema": 1, "targets": {}, "tests": {}});
         for fragment in fragments {
             let owner = fragment
                 .file_stem()
                 .and_then(|name| name.to_str())
                 .ok_or("invalid native test graph fragment name")?;
-            validate_name(owner)?;
-            let text = fs::read_to_string(&fragment).map_err(|error| error.to_string())?;
-            let value: serde_json::Value =
-                serde_json::from_str(&text).map_err(|error| error.to_string())?;
-            if value.as_object().map(|object| object.len()) != Some(3)
-                || value["schema"] != 1
-                || value["targets"].as_object().map(|targets| targets.len()) != Some(1)
-                || value["targets"].get(owner).is_none()
-            {
-                return Err(format!(
-                    "invalid native test graph fragment: {}",
-                    fragment.display()
-                ));
-            }
-            for section in ["targets", "tests"] {
-                let entries = value[section]
-                    .as_object()
-                    .ok_or_else(|| format!("fragment {section} must be an object"))?;
-                for (name, entry) in entries {
-                    if section == "tests" && entry["target"].as_str() != Some(owner) {
-                        return Err(format!("test {name} must reference owning target {owner}"));
-                    }
-                    let output = graph[section]
-                        .as_object_mut()
-                        .expect("graph section is an object");
-                    if output.insert(name.clone(), entry.clone()).is_some() {
-                        return Err(format!("duplicate native test {section}: {name}"));
-                    }
-                }
-            }
+            Self::merge_fragment_value(&mut graph, &fragment, owner)?;
         }
         Ok(graph)
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
         let graph: Self = serde_json::from_str(text).map_err(|error| error.to_string())?;
+        graph.validate()
+    }
+
+    fn validate(self) -> Result<Self, String> {
+        let graph = self;
         if graph.schema != 1 {
             return Err(format!(
                 "unsupported native test graph schema {}",

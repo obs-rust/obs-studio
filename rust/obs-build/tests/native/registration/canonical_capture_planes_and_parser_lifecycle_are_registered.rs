@@ -4,8 +4,12 @@ use super::*;
 #[test]
 fn canonical_capture_planes_and_parser_lifecycle_are_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_avcapture_audio_planes",
+            "test_effect_parser_lifecycle",
+        ],
     )
     .unwrap();
     for (name, source, includes, requires, libraries) in [

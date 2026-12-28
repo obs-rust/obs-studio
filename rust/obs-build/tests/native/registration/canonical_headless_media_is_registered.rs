@@ -17,8 +17,16 @@ fn expected() -> serde_json::Value {
 #[test]
 fn canonical_headless_media_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_distribution_info",
+            "test_egl_init_error",
+            "test_ffmpeg_restart_close",
+            "test_media_cached_paused_seek",
+            "test_media_source_options_lifetime",
+            "test_media_status_threading",
+        ],
     )
     .unwrap();
     let expected = expected();
@@ -49,7 +57,18 @@ fn canonical_headless_media_is_registered() {
 #[test]
 fn canonical_headless_media_guards() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_distribution_info",
+            "test_egl_init_error",
+            "test_ffmpeg_restart_close",
+            "test_media_cached_paused_seek",
+            "test_media_source_options_lifetime",
+            "test_media_status_threading",
+        ],
+    )
+    .unwrap();
     graph.targets.retain(|n, _| CASES.contains(&n.as_str()));
     graph.tests.retain(|n, _| CASES.contains(&n.as_str()));
     assert_eq!(graph.targets.len(), 6);

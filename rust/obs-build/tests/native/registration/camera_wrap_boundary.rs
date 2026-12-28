@@ -3,8 +3,9 @@ use super::*;
 #[test]
 fn camera_wrap_boundary() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragment_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        "test_pipewire_camera_registry_race",
     )
     .unwrap();
     let target = &raw["targets"]["test_pipewire_camera_registry_race"];

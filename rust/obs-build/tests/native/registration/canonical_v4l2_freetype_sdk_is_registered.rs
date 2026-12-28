@@ -5,8 +5,13 @@ use obs_build::validation::graph::Graph;
 fn canonical_v4l2_freetype_sdk_absent_configures() {
     let root = dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap();
     let directory = tempfile::tempdir().unwrap();
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_text_freetype2_platform",
+            "test_v4l2_busy",
+            "test_v4l2_udev_poll_error",
+        ],
     )
     .unwrap();
     let mut selected = serde_json::json!({"schema": 1, "targets": {}, "tests": {}});
@@ -132,8 +137,13 @@ fn expected_target(name: &str) -> serde_json::Value {
 #[test]
 fn canonical_v4l2_freetype_sdk_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_text_freetype2_platform",
+            "test_v4l2_busy",
+            "test_v4l2_udev_poll_error",
+        ],
     )
     .unwrap();
     for name in CASES {
@@ -153,7 +163,15 @@ fn canonical_v4l2_freetype_sdk_is_registered() {
 #[test]
 fn canonical_v4l2_freetype_sdk_guards() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_text_freetype2_platform",
+            "test_v4l2_busy",
+            "test_v4l2_udev_poll_error",
+        ],
+    )
+    .unwrap();
     graph
         .targets
         .retain(|name, _| CASES.contains(&name.as_str()));

@@ -94,11 +94,23 @@ name = "test_core_module_manifest_source"
 reason = "Configures and compiles a CMake fixture at test runtime (check_core_module_manifest_source.cmake); native-only residue (#5848)."
 
 # obs-studio-rust (obs-tests-app) native_build::* toolchain-invocation tests:
-# 17 OBS_NATIVE_FIXTURES compiler/Swift/linker replay contracts (ci/macos_native_fixtures.py)
-# plus 24 host-cmake configure contracts. All 41 also run natively on Linux in Fast Gate
+# 24 OBS_NATIVE_FIXTURES compiler/Swift/linker replay contracts (ci/macos_native_fixtures.py)
+# plus 24 host-cmake configure contracts. All 48 also run natively on Linux in Fast Gate
 # on every PR/MQ/push and on Apple Silicon macOS 26 in Tier 3 nightly.
 [[tier3_hosted_macos.rust]]
-name = "obs-studio-rust::native_build::arc_and_manual_groups_keep_source_flags_through_expansion_and_pch"
+name = "obs-studio-rust::native_build::arc_and_manual_groups_keep_source_flags_separate_false_pch_false"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::arc_and_manual_groups_keep_source_flags_separate_false_pch_true"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::arc_and_manual_groups_keep_source_flags_separate_true_pch_false"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::arc_and_manual_groups_keep_source_flags_separate_true_pch_true"
 reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
 
 [[tier3_hosted_macos.rust]]
@@ -206,7 +218,19 @@ name = "obs-studio-rust::native_build::mixed_c_and_cpp_use_independent_flags_and
 reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
 
 [[tier3_hosted_macos.rust]]
-name = "obs-studio-rust::native_build::mixed_objective_languages_compile_load_and_rebuild_with_unity_and_pch"
+name = "obs-studio-rust::native_build::mixed_objective_languages_compile_load_and_rebuild_unity_false_pch_false"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::mixed_objective_languages_compile_load_and_rebuild_unity_false_pch_true"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::mixed_objective_languages_compile_load_and_rebuild_unity_true_pch_false"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::mixed_objective_languages_compile_load_and_rebuild_unity_true_pch_true"
 reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
 
 [[tier3_hosted_macos.rust]]
@@ -250,7 +274,11 @@ name = "obs-studio-rust::native_build::native_test_graph_rejects_colliding_qt_ui
 reason = "Invokes host cmake binary at test runtime (unavailable inside Darling); runs on Linux Fast Gate and Tier 3 macos-26."
 
 [[tier3_hosted_macos.rust]]
-name = "obs-studio-rust::native_build::pch_preserves_mixed_languages_unity_and_header_flag_invalidation"
+name = "obs-studio-rust::native_build::pch_preserves_mixed_languages_unity_and_header_flag_invalidation_unity_false"
+reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
+
+[[tier3_hosted_macos.rust]]
+name = "obs-studio-rust::native_build::pch_preserves_mixed_languages_unity_and_header_flag_invalidation_unity_true"
 reason = "OBS_NATIVE_FIXTURES compiler replay contract (ci/macos_native_fixtures.py); runs on Linux Fast Gate and Tier 3 macos-26."
 
 [[tier3_hosted_macos.rust]]

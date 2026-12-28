@@ -17,8 +17,19 @@ fn expected() -> serde_json::Value {
 #[test]
 fn canonical_websocket_helpers_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_ws_batch_order",
+            "test_ws_current_scene_removed",
+            "test_ws_filter_settings_event",
+            "test_ws_image_mime",
+            "test_ws_list_property_items",
+            "test_ws_remove_input",
+            "test_ws_scene_count",
+            "test_ws_session_duration",
+            "test_ws_transform_bounds",
+        ],
     )
     .unwrap();
     let expected = expected();

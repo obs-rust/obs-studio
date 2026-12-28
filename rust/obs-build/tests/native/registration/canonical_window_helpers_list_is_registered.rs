@@ -6,7 +6,11 @@ use obs_build::validation::graph::{ConditionalValue, Graph, Requirement, Source}
 #[test]
 fn canonical_window_helpers_list_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragment(
+        &root.join("test/cmocka/build/test-graph.d"),
+        "test_window_helpers_list",
+    )
+    .unwrap();
     let name = "test_window_helpers_list";
     assert_target(&graph, name);
     assert_selection(&mut graph, name);

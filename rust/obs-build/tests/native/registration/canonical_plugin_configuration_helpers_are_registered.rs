@@ -5,7 +5,11 @@ use super::*;
 fn canonical_plugin_configuration_helpers_are_registered() {
     use obs_build::validation::graph::Graph;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &["test_slideshow_size", "test_stinger_monitoring_migration"],
+    )
+    .unwrap();
     for (name, include, headers) in [
         (
             "test_slideshow_size",

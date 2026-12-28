@@ -4,8 +4,9 @@ use super::*;
 #[test]
 fn canonical_ffmpeg_packet_write_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragment_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        "test_ffmpeg_mux_write_packet",
     )
     .unwrap();
     let name = "test_ffmpeg_mux_write_packet";

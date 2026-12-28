@@ -5,7 +5,11 @@ use super::*;
 fn canonical_x11_keymap_is_registered() {
     use obs_build::validation::graph::{ConditionalValue, Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragment(
+        &root.join("test/cmocka/build/test-graph.d"),
+        "test_x11_keymap",
+    )
+    .unwrap();
     let name = "test_x11_keymap";
     let target = graph
         .targets

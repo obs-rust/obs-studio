@@ -4,7 +4,14 @@ use super::*;
 fn canonical_canvas_valid_video_info_swap_is_registered() {
     use obs_build::validation::graph::{Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_canvas_valid_video_info",
+            "test_canvas_valid_video_info_rust",
+        ],
+    )
+    .unwrap();
     let c_test = "test_canvas_valid_video_info";
     let rust_test = "test_canvas_valid_video_info_rust";
     graph

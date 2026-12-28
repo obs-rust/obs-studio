@@ -22,8 +22,16 @@ fn expected() -> serde_json::Value {
 #[test]
 fn canonical_plugin_getters_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_obs_outputs_rtmp_host",
+            "test_plugin_getter_scroll",
+            "test_plugin_getter_slideshow",
+            "test_plugin_getter_slideshow_mk2",
+            "test_plugin_getter_stinger",
+            "test_plugin_getter_xshm",
+        ],
     )
     .unwrap();
     let expected = expected();
@@ -54,7 +62,18 @@ fn canonical_plugin_getters_is_registered() {
 #[test]
 fn canonical_plugin_getters_guards() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_obs_outputs_rtmp_host",
+            "test_plugin_getter_scroll",
+            "test_plugin_getter_slideshow",
+            "test_plugin_getter_slideshow_mk2",
+            "test_plugin_getter_stinger",
+            "test_plugin_getter_xshm",
+        ],
+    )
+    .unwrap();
     graph
         .targets
         .retain(|name, _| CASES.contains(&name.as_str()));

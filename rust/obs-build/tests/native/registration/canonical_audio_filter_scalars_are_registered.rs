@@ -7,8 +7,9 @@ use super::*;
 fn canonical_audio_filter_scalars_are_registered() {
     use obs_build::validation::graph::Graph;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &["test_dynamics_threshold", "test_expander_unity"],
     )
     .unwrap();
     let names = ["test_dynamics_threshold", "test_expander_unity"];

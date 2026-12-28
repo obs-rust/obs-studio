@@ -4,7 +4,11 @@ use super::*;
 fn canonical_encoder_defaults_swap_is_registered() {
     use obs_build::validation::graph::{Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragment(
+        &root.join("test/cmocka/build/test-graph.d"),
+        "test_encoder_defaults_dispatch",
+    )
+    .unwrap();
     let name = "test_encoder_defaults_dispatch";
     graph.targets.retain(|key, _| key == name);
     graph.tests.retain(|key, _| key == name);

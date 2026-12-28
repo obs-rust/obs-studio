@@ -5,7 +5,18 @@ use super::*;
 fn canonical_group_lifecycle_is_registered() {
     use obs_build::validation::graph::Graph;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_group_active_refs",
+            "test_group_child_drift",
+            "test_group_empty_bounds",
+            "test_group_insert_empty",
+            "test_group_recursion",
+            "test_group_teardown_uaf",
+        ],
+    )
+    .unwrap();
     let cases = [
         ("test_group_empty_bounds", true, Some(120)),
         ("test_group_active_refs", true, Some(120)),
