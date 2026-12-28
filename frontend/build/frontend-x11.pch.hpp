@@ -7,6 +7,7 @@
 
 /* utility/platform-x11.cpp */
 #include "frontend/utility/platform.hpp"
+#include "frontend/utility/hosts/posix/portal-contrast.hpp"
 
 #include <OBSApp.hpp>
 
