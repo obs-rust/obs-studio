@@ -47,67 +47,84 @@ pub fn seek_type_from_c(code: i32) -> Option<SeekType> {
 
 /// Auto-reset event. `os_event_signal` sticks until `os_event_wait` consumes
 /// it. `os_event_reset` clears a signal that has not been waited on.
+///
+/// `Condvar::notify_one` makes a system call even when no thread waits, and
+/// the producer signals on every write. So the event counts its waiting
+/// threads under its own lock and wakes only when there is one. A thread that
+/// was woken stays counted until it runs. Until then the event stays set, and
+/// a set event needs no second wake: only one wait can consume it (#7936).
 struct AutoEvent {
-    flag: Mutex<bool>,
+    state: Mutex<EventState>,
     cv: Condvar,
-    #[cfg(test)]
-    waiters: std::sync::atomic::AtomicUsize,
     /// How often a signal went to the condition variable.
     #[cfg(test)]
     wakes: std::sync::atomic::AtomicUsize,
 }
 
+struct EventState {
+    signaled: bool,
+    waiting: usize,
+}
+
 impl AutoEvent {
     fn new() -> Self {
         Self {
-            flag: Mutex::new(false),
+            state: Mutex::new(EventState {
+                signaled: false,
+                waiting: 0,
+            }),
             cv: Condvar::new(),
-            #[cfg(test)]
-            waiters: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             wakes: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
     fn wait(&self, error: Option<&AtomicBool>) {
-        let mut flag = self.flag.lock().unwrap();
-        while !*flag && !error.is_some_and(|error| error.load(Ordering::SeqCst)) {
-            #[cfg(test)]
-            self.waiters.fetch_add(1, Ordering::SeqCst);
-            flag = self.cv.wait(flag).unwrap();
-            #[cfg(test)]
-            self.waiters.fetch_sub(1, Ordering::SeqCst);
+        let mut state = self.state.lock().unwrap();
+        while !state.signaled && !error.is_some_and(|error| error.load(Ordering::SeqCst)) {
+            // The lock is held from here until the thread sleeps, so a signal
+            // either sees this thread counted or is seen by the loop.
+            state.waiting += 1;
+            state = self.cv.wait(state).unwrap();
+            state.waiting -= 1;
         }
-        *flag = false;
+        state.signaled = false;
     }
 
     fn signal(&self) {
-        let mut flag = self.flag.lock().unwrap();
-        *flag = true;
-        #[cfg(test)]
-        self.wakes.fetch_add(1, Ordering::SeqCst);
-        self.cv.notify_one();
+        let mut state = self.state.lock().unwrap();
+        let already_set = std::mem::replace(&mut state.signaled, true);
+        if !already_set && state.waiting > 0 {
+            #[cfg(test)]
+            self.wakes.fetch_add(1, Ordering::SeqCst);
+            self.cv.notify_one();
+        }
     }
 
     fn signal_all(&self) {
-        let mut flag = self.flag.lock().unwrap();
-        *flag = true;
+        let mut state = self.state.lock().unwrap();
+        state.signaled = true;
         self.cv.notify_all();
     }
 
     fn reset(&self) {
-        *self.flag.lock().unwrap() = false;
+        self.state.lock().unwrap().signaled = false;
     }
 
     #[cfg(test)]
     fn is_set(&self) -> bool {
-        *self.flag.lock().unwrap()
+        self.state.lock().unwrap().signaled
     }
 
     /// The state between a signal's wake and the woken thread's return.
     #[cfg(test)]
     fn set_as_if_woken(&self) {
-        *self.flag.lock().unwrap() = true;
+        self.state.lock().unwrap().signaled = true;
+    }
+
+    #[cfg(test)]
+    fn waiting(&self) -> usize {
+        self.state.lock().unwrap().waiting
     }
 }
 
@@ -458,7 +475,7 @@ mod event_tests {
         let waiter = Arc::clone(&event);
         let thread = std::thread::spawn(move || waiter.wait(None));
         let deadline = Instant::now() + Duration::from_secs(5);
-        while event.waiters.load(Ordering::SeqCst) == 0 {
+        while event.waiting() == 0 {
             assert!(Instant::now() < deadline, "the thread did not wait");
             std::thread::yield_now();
         }
@@ -478,7 +495,7 @@ mod event_tests {
             let waiter = Arc::clone(&event);
             let thread = std::thread::spawn(move || waiter.wait(None));
             let deadline = Instant::now() + Duration::from_secs(5);
-            while event.waiters.load(Ordering::SeqCst) == 0 {
+            while event.waiting() == 0 {
                 assert!(Instant::now() < deadline, "the thread did not wait");
                 std::thread::yield_now();
             }
@@ -550,9 +567,9 @@ mod failure_tests {
         }
         drop(done_tx);
         let deadline = Instant::now() + Duration::from_secs(5);
-        // The test-only waiter count proves every producer entered its
+        // The waiter count proves every producer entered its
         // condition-variable wait before the writer publishes the disk error.
-        while inner.space.waiters.load(Ordering::SeqCst) < producers {
+        while inner.space.waiting() < producers {
             assert!(
                 Instant::now() < deadline,
                 "producers did not reach backpressure"
