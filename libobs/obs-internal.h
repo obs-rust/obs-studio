@@ -1233,6 +1233,17 @@ static inline const char *obs_context_data_name(struct obs_context_data *context
 	return name;
 }
 
+/* Before the UUID is replaced: a reader on another thread may still have it,
+ * so it stays valid until the context is freed, as an old name does. */
+static inline void obs_context_keep_uuid(struct obs_context_data *context)
+{
+	char *uuid = (char *)(uintptr_t)context->uuid;
+
+	pthread_mutex_lock(&context->rename_cache_mutex);
+	da_push_back(context->rename_cache, &uuid);
+	pthread_mutex_unlock(&context->rename_cache_mutex);
+}
+
 /* Private shared loader context; not part of the public module API. */
 struct fail_info {
 	struct dstr fail_modules;

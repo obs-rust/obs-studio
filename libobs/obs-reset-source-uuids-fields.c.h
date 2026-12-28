@@ -1,7 +1,7 @@
 #include "libobs/build/libobs.pch.h"
 
 /* Private adapters for the Rust obs_reset_source_uuids() (#5520): the sources
- * mutex, and the free and replacement of one context's uuid. */
+ * mutex, and the replacement of one context's uuid, which keeps the old one. */
 
 void obs_reset_source_uuids_lock(void);
 void obs_reset_source_uuids_lock(void)
@@ -15,10 +15,10 @@ void obs_reset_source_uuids_unlock(void)
 	pthread_mutex_unlock(&obs->data.sources_mutex);
 }
 
-void obs_reset_source_uuids_free_uuid(struct obs_context_data *ctx);
-void obs_reset_source_uuids_free_uuid(struct obs_context_data *ctx)
+void obs_reset_source_uuids_keep_uuid(struct obs_context_data *ctx);
+void obs_reset_source_uuids_keep_uuid(struct obs_context_data *ctx)
 {
-	bfree((void *)(uintptr_t)ctx->uuid);
+	obs_context_keep_uuid(ctx);
 }
 
 const char *obs_reset_source_uuids_new_uuid(struct obs_context_data *ctx);

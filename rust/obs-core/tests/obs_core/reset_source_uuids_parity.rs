@@ -94,12 +94,12 @@ fn original_c_is_the_characterized_walk() {
     // order kept and every lookup by the new uuid.
     assert_eq!(
         original(&[2, 0, 1], 1),
-        "Lfcg1fag2TTfbg3U|c000001a000002b000003#3=yoyoyo"
+        "Lkcg1kag2TTkbg3U|c000001a000002b000003#3=yoyoyo"
     );
     // An empty table: the lock and nothing else.
     assert_eq!(original(&[], 1), "LU|#0");
-    // A second reset frees the uuids the first one generated.
-    assert_eq!(original(&[1], 2), "LTTfbg1U/LTTfbg2U|b000002#1=yo");
+    // A second reset keeps the uuids the first one generated.
+    assert_eq!(original(&[1], 2), "LTTkbg1U/LTTkbg2U|b000002#1=yo");
 }
 
 #[test]
@@ -128,7 +128,7 @@ fn characterized_edges() {
 unsafe extern "C" {
     fn obs_reset_source_uuids_lock();
     fn obs_reset_source_uuids_unlock();
-    fn obs_reset_source_uuids_free_uuid(ctx: *mut c_void);
+    fn obs_reset_source_uuids_keep_uuid(ctx: *mut c_void);
     fn obs_reset_source_uuids_new_uuid(ctx: *mut c_void) -> *const c_char;
 }
 
@@ -157,7 +157,7 @@ unsafe fn walk(mutant: Mutant) {
         }
         let mut entry = source_registry_ops::at(Place::default());
         while let Some((place, ctx)) = entry {
-            obs_reset_source_uuids_free_uuid(ctx);
+            obs_reset_source_uuids_keep_uuid(ctx);
             let uuid = obs_reset_source_uuids_new_uuid(ctx);
             if mutant != Mutant::OldUuidListed {
                 source_registry_ops::list_uuid(ctx, uuid);

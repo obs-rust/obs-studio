@@ -14,7 +14,7 @@ use crate::enum_sources::{
     Referenced, Scenes, Sources, Table, canvas_enum_scenes, enum_canvases, enum_sources,
 };
 use crate::ffi::context_registry::{Held, Kind};
-use crate::source_walk::{Listed, each};
+use crate::source_walk::{self, Listed, each};
 
 /// `obs_source_t`, opaque here.
 pub type Source = c_void;
@@ -79,52 +79,40 @@ impl Listed for CoreSources {
     }
 }
 
-impl Table for CoreSources {
-    /// A source and its place: the place finds the next one even when the
-    /// callback destroyed the source.
-    type Entry = (Place, NonNull<Source>);
-    fn lock(&mut self) {
-        Listed::lock(self);
-    }
-    fn unlock(&mut self) {
-        Listed::unlock(self);
-    }
-    fn first(&mut self) -> Option<Self::Entry> {
-        self.at(Place::default())
-    }
-    fn next(&mut self, (place, _): Self::Entry) -> Option<Self::Entry> {
-        self.at(place.past())
-    }
-    fn visit(&mut self, (_, entry): Self::Entry) -> bool {
-        self.0.call(entry)
+/// The walk's reference to a source, released when dropped.
+struct Strong(NonNull<Source>);
+
+impl Drop for Strong {
+    fn drop(&mut self) {
+        // SAFETY: a reference the walk took, released once.
+        unsafe { obs_enum_sources_release(self.0.as_ptr()) }
     }
 }
 
-impl Referenced for CoreSources {
-    fn get_ref(&mut self, (place, entry): Self::Entry) -> Option<Self::Entry> {
+impl source_walk::Sources for CoreSources {
+    type Strong = Strong;
+    fn strong(&mut self, source: NonNull<Source>) -> Option<Strong> {
         // SAFETY: a listed source under the sources mutex; one with no
         // reference left answers NULL.
-        NonNull::new(unsafe { obs_enum_sources_get_ref(entry.as_ptr()) })
-            .map(|source| (place, source))
-    }
-    fn release(&mut self, (_, entry): Self::Entry) {
-        // SAFETY: a reference this walk took with `get_ref`, released once.
-        unsafe { obs_enum_sources_release(entry.as_ptr()) }
+        NonNull::new(unsafe { obs_enum_sources_get_ref(source.as_ptr()) }).map(Strong)
     }
 }
 
 impl Sources for CoreSources {
-    fn private(&mut self, (_, source): Self::Entry) -> bool {
+    fn private(&mut self, source: NonNull<Source>) -> bool {
         // SAFETY: a referenced source.
         unsafe { obs_enum_sources_private(source.as_ptr()) }
     }
-    fn input(&mut self, (_, source): Self::Entry) -> bool {
+    fn input(&mut self, source: NonNull<Source>) -> bool {
         // SAFETY: a referenced source.
         unsafe { obs_enum_sources_input(source.as_ptr()) }
     }
-    fn group(&mut self, (_, source): Self::Entry) -> bool {
+    fn group(&mut self, source: NonNull<Source>) -> bool {
         // SAFETY: a referenced source; its id is a C string.
         unsafe { obs_enum_sources_group(source.as_ptr()) }
+    }
+    fn call(&mut self, source: NonNull<Source>) -> bool {
+        self.0.call(source)
     }
 }
 

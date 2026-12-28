@@ -26,11 +26,10 @@
  * callback (the Rust shims walk nothing for one; the original asserts it or
  * calls it) and a table change from another thread, outside the original's
  * contract; the real tables stay unchanged Tier 2 (test_enum_sources,
- * test_enum_scenes). One intentional difference (#7702), not probed: in
- * obs_enum_sources() the original reads the next link of a source after the
- * callback may have destroyed it, which ends the walk or reads freed memory
- * when the link is gone. The registry goes on from its place. So the unlink of
- * that walk leaves the link of the entry, as uthash does until the free. */
+ * test_enum_scenes). No intentional difference: both backends got the
+ * walk that calls back without the mutex (#8020). The walk's reference keeps a
+ * source listed, so the unlink of that walk leaves the link of the entry, as
+ * uthash does until the free. */
 /* The MSVC UCRT headers define snprintf and friends inline in every object
  * that includes them, which lets a COFF link pull this member into an
  * unrelated test; keep them declarations only. */
@@ -221,6 +220,14 @@ static void es_check_locked(void)
 		es_event('X');
 }
 
+/* obs_enum_sources() calls back and releases without the mutex (#8020): 'X'
+ * marks a step under it. The other walks do both under theirs. */
+static void es_check_callback(void)
+{
+	if ((es_current->c->walk == ES_SOURCES) == (es_walk_depth() != 0))
+		es_event('X');
+}
+
 static char es_source_name(size_t index)
 {
 	return (char)('a' + (int)index);
@@ -251,7 +258,7 @@ static obs_source_t *es_get_ref(obs_source_t *source)
 static void es_release(obs_source_t *source)
 {
 	size_t i = es_source_index(source);
-	es_check_locked();
+	es_check_callback();
 	if (i == ES_POOL) {
 		es_event('?');
 		return;
@@ -374,7 +381,7 @@ static bool es_visit(void *param, void *object)
 	struct es_fixture *f = es_current;
 	struct es_state *s = &f->state;
 	const struct oracle_es_case *c = f->c;
-	es_check_locked();
+	es_check_callback();
 	if (param != &f->params[0])
 		es_event('P');
 
@@ -611,6 +618,7 @@ bool oracle_enum_sources_adapters(void)
 	obs_enum_sources_lock();
 	ok = ok && s->depth_sources == 1 && obs_enum_sources_get_ref(&src[0]) == &src[0] &&
 	     obs_enum_sources_get_ref(&src[3]) == NULL && s->refs[0] == 1;
+	obs_enum_sources_unlock();
 	obs_enum_sources_release(&src[0]);
 	ok = ok && s->refs[0] == 0;
 	ok = ok && !obs_enum_sources_private(&src[0]) && obs_enum_sources_private(&src[1]);
@@ -620,7 +628,6 @@ bool oracle_enum_sources_adapters(void)
 	     obs_enum_sources_group(&src[2]);
 	ok = ok && !obs_enum_sources_scene(&src[0]) && obs_enum_sources_scene(&src[1]) &&
 	     obs_enum_sources_scene(&src[2]) && !obs_enum_sources_scene(&src[3]);
-	obs_enum_sources_unlock();
 	ok = ok && s->depth_sources == 0;
 
 	/* Each table's steps under the lock its walk takes. */
@@ -640,7 +647,7 @@ bool oracle_enum_sources_adapters(void)
 	obs_enum_sources_canvases_unlock();
 	ok = ok && s->depth_canvases == 0;
 
-	ok = ok && strcmp(f->trace, "Lsga+gd-raUsL1U1LnUn") == 0;
+	ok = ok && strcmp(f->trace, "Lsga+gd-UsraL1U1LnUn") == 0;
 	es_current = NULL;
 	free(f);
 	return ok;

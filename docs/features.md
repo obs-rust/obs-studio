@@ -4402,6 +4402,10 @@ area.
   the scene's lock is never held while the old canvas's other scenes are
   locked. *All*, pending merge. Issue
   [#8021](https://github.com/obs-rust/obs-studio/issues/8021).
+- One way for OBS to hang is gone: listing all sources, as the audio mixer,
+  scripts and obs-websocket do, no longer keeps other threads from using the
+  list until it is done. *All*, pending merge. Issue
+  [#8020](https://github.com/obs-rust/obs-studio/issues/8020).
 - When two obs-websocket clients, plugins or scripts add to the same scene at
   the same time, every item gets its own id; before, two items could get the
   same one, and a request with that id reached only one of them. *All*,

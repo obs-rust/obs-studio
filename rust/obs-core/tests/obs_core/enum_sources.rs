@@ -10,8 +10,8 @@
 //!
 //! Plus what the C test cannot see: the exact order of every read and call
 //! (the head and each next read under the lock, except the canvases' head,
-//! which the original reads before locking; a reference released before the
-//! next link is read; the private flag, input type and group id asked of a
+//! which the original reads before locking; the callback and the release of
+//! `obs_enum_sources()` without the lock; the private flag, input type and group id asked of a
 //! referenced source in that order), uthash's next read before each
 //! callback of the unreferenced walks, an input whose id is the group's
 //! called back twice, and the scene type asked of every referenced entry of
@@ -20,7 +20,7 @@ use obs_core::context_registry::{Place, Registry};
 use obs_core::enum_sources::{
     Referenced, Scenes, Sources, Table, canvas_enum_scenes, enum_canvases, enum_sources,
 };
-use obs_core::source_walk::{Listed, each};
+use obs_core::source_walk::{self, Listed, each};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -210,6 +210,13 @@ impl Table for Host {
     }
     fn visit(&mut self, entry: usize) -> bool {
         self.assert_locked("callback");
+        self.visited_entry(entry)
+    }
+}
+
+impl Host {
+    /// What the caller's callback does.
+    fn visited_entry(&mut self, entry: usize) -> bool {
         self.events.push(Event::Visit(entry));
         let visit = self.seen.len();
         self.seen.push((entry, self.entries[entry].refs));
@@ -217,6 +224,13 @@ impl Table for Host {
             self.unlink(entry);
         }
         self.stop_after.is_none_or(|stop| self.seen.len() < stop)
+    }
+
+    fn released_entry(&mut self, entry: usize) {
+        let e = &mut self.entries[entry];
+        assert!(e.refs > -1, "release of a source with no reference");
+        e.refs -= 1;
+        self.events.push(Event::Release(entry));
     }
 }
 
@@ -233,14 +247,26 @@ impl Referenced for Host {
     }
     fn release(&mut self, entry: usize) {
         self.assert_locked("release");
-        let e = &mut self.entries[entry];
-        assert!(e.refs > -1, "release of a source with no reference");
-        e.refs -= 1;
-        self.events.push(Event::Release(entry));
+        self.released_entry(entry);
+    }
+}
+
+impl source_walk::Sources for Host {
+    type Strong = usize;
+    fn strong(&mut self, source: usize) -> Option<usize> {
+        self.get_ref(source)
     }
 }
 
 impl Sources for Host {
+    fn call(&mut self, source: usize) -> bool {
+        assert_eq!(self.depth, 0, "a callback under the lock");
+        self.visited_entry(source)
+    }
+    fn give_back(&mut self, source: usize) {
+        assert_eq!(self.depth, 0, "a release under the lock");
+        self.released_entry(source);
+    }
     fn private(&mut self, source: usize) -> bool {
         self.events.push(Event::Private(source));
         self.entries[source].private
@@ -294,10 +320,7 @@ fn empty_core() {
     let mut sources = Host::new(&[]);
     sources.sources();
     assert!(sources.seen.is_empty());
-    assert_eq!(
-        sources.events,
-        [Event::Lock, Event::First(1), Event::Unlock]
-    );
+    assert_eq!(sources.events, [Event::Lock, Event::Unlock]);
 
     let mut all = Host::new(&[]);
     all.all();
@@ -336,11 +359,10 @@ fn enum_sources_stops_on_false() {
             assert_eq!(refs, before[id] + 1);
         }
         assert_eq!(host.refs(), before);
-        // A stop releases, then unlocks without reading on.
-        assert_eq!(
-            host.events[host.events.len() - 2..],
-            [Event::Release(expected[stop - 1]), Event::Unlock]
-        );
+        // A stop releases without looking for the next one.
+        let last = expected[stop - 1];
+        assert_eq!(host.events.last(), Some(&Event::Release(last)));
+        assert!(!host.events.contains(&Event::GetRef(last + 1, true)));
     }
 }
 
@@ -473,34 +495,36 @@ fn enum_sources_step_order() {
         host.events,
         [
             Lock,
-            First(1),
             GetRef(0, true),
+            Unlock,
             Private(0),
             Input(0),
             Visit(0),
             Group(0),
-            Release(0),
-            Next(0),
+            Lock,
             GetRef(1, true),
+            Unlock,
+            Release(0),
             Private(1),
-            Release(1),
-            Next(1),
+            Lock,
             GetRef(2, false),
-            Next(2),
             GetRef(3, true),
+            Unlock,
+            Release(1),
             Private(3),
             Input(3),
             Group(3),
-            Release(3),
-            Next(3),
+            Lock,
             GetRef(4, true),
+            Unlock,
+            Release(3),
             Private(4),
             Input(4),
             Group(4),
             Visit(4),
-            Release(4),
-            Next(4),
+            Lock,
             Unlock,
+            Release(4),
         ]
     );
 }

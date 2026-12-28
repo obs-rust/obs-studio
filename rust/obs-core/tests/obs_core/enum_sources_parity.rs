@@ -8,7 +8,8 @@
 //! wrong table shows. Compared: the trace of every lock and unlock with its
 //! mutex, every get_ref with its answer, every release and every callback
 //! with the entry's count at the call (with its checks that each step runs
-//! under the walk's lock, that the canvases' head is read before their lock
+//! under the walk's lock, or without it for the callback and the release of
+//! `obs_enum_sources()`, that the canvases' head is read before their lock
 //! is taken and that the callback gets the caller's param), and the final
 //! entries, links and counts, and every mutex released. Cases: the C test's
 //! tables, every flag of one entry, early stops, the callback unlinking the
@@ -18,10 +19,8 @@
 //! Excluded: an uninitialized core, a dead canvas or listed entry, a NULL
 //! callback and a table change from another thread, outside the original's
 //! contract. The core's sources are in the registry for the shims (#7702).
-//! One intentional difference, not probed: `obs_enum_sources()` goes on after
-//! a callback that destroyed the source, where the original reads the next
-//! link from the freed source (`source_walk.rs`, and Tier 2
-//! `test_source_registry_threads`). Mutants show the probe catches each broken
+//! No intentional differences: both call back without the mutex (#8020), and
+//! Tier 2 `test_source_registry_threads` has the other threads. Mutants show the probe catches each broken
 //! step.
 use super::source_registry_ops;
 use core::ffi::{CStr, c_char, c_void};
@@ -162,11 +161,11 @@ fn real_adapters_read_the_real_fields() {
 
 #[test]
 fn original_c_is_the_characterized_walk() {
-    // Public inputs and groups only, each referenced for its call and
-    // released before the next link is read.
+    // Public inputs and groups only, each referenced for its call, which runs
+    // without the mutex, and released once the next one is found.
     assert_eq!(
         original(&POPULATED, SOURCES, NONE),
-        "Lsga+ca2ragb+rbgc+rcgd+rdge+ce2regf+cf2rfgg+rggh+rhUs"
+        "Lsga+Usca2Lsgb+UsraLsgc+UsrbLsgd+UsrcLsge+Usrdce2Lsgf+Usrecf2Lsgg+UsrfLsgh+UsrgLsUsrh"
     );
     // Every source, no reference.
     assert_eq!(
@@ -238,26 +237,41 @@ unsafe extern "C" {
     fn obs_enum_sources_canvases_next(canvas: *const c_void) -> *mut c_void;
 }
 
+/// obs_enum_sources calling back under the mutex, as it did before #8020.
+unsafe extern "C" fn calls_under_the_lock(enum_proc: EnumProc, param: *mut c_void) {
+    // SAFETY: the fixture's adapters, on this thread's fixture.
+    unsafe {
+        obs_enum_sources_lock();
+        obs_enum_sources(enum_proc, param);
+        obs_enum_sources_unlock();
+    }
+}
+
 /// obs_enum_sources calling back every referenced source, private and
 /// non-input ones included.
 unsafe extern "C" fn every_source(enum_proc: EnumProc, param: *mut c_void) {
     let enum_proc = enum_proc.unwrap();
-    // SAFETY: the fixture's adapters, on this thread's fixture.
+    // SAFETY: as above.
     unsafe {
-        obs_enum_sources_lock();
-        let mut entry = source_registry_ops::at(Place::default());
-        while let Some((place, source)) = entry {
-            let s = obs_enum_sources_get_ref(source);
-            if !s.is_null() {
-                let more = enum_proc(param, s);
-                obs_enum_sources_release(s);
-                if !more {
+        let next = |mut place: Place| {
+            obs_enum_sources_lock();
+            let mut found = None;
+            while let Some((at, source)) = source_registry_ops::at(place) {
+                place = at.past();
+                if !obs_enum_sources_get_ref(source).is_null() {
+                    found = Some((place, source));
                     break;
                 }
             }
-            entry = source_registry_ops::at(place.past());
+            obs_enum_sources_unlock();
+            found
+        };
+        let mut entry = next(Place::default());
+        while let Some((past, source)) = entry {
+            let more = enum_proc(param, source);
+            entry = if more { next(past) } else { None };
+            obs_enum_sources_release(source);
         }
-        obs_enum_sources_unlock();
     }
 }
 
@@ -315,6 +329,10 @@ fn mutants_are_caught() {
     };
     let every = mutant(|c| c.sources = every_source);
     assert_ne!(probe_with(&every, &POPULATED, SOURCES, NONE), 0);
+    // Alone, that walk is right: a table of inputs has nothing to skip.
+    assert_eq!(probe_with(&every, &[0, DEAD, 0], SOURCES, NONE), 0);
+    let locked = mutant(|c| c.sources = calls_under_the_lock);
+    assert_ne!(probe_with(&locked, &[0], SOURCES, NONE), 0);
     let alive = mutant(|c| c.all = skips_dying);
     assert_ne!(probe_with(&alive, &[0, DEAD, 0], ALL, NONE), 0);
     let locked = mutant(|c| c.canvases = head_under_lock);
