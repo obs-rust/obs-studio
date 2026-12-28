@@ -2146,6 +2146,12 @@ area.
   AV1 headers with an extension byte and no size field get the correct size.
   *All*, 2026-10-10. PR
   [#103](https://github.com/obs-rust/obs-studio/pull/103).
+- An encoder header that no HEVC, H.264 or AV1 configuration can be built
+  from is logged as an error. Hybrid MP4/MOV, FLV and RTMP no longer write a
+  configuration box or sequence start tag whose size counts bytes it does
+  not hold, which made the rest of the file or stream unreadable. *All*,
+  pending merge. Issue
+  [#7862](https://github.com/obs-rust/obs-studio/issues/7862).
 - Streaming over RTMP or recording to FLV no longer crashes on an empty
   packet on a secondary audio track. *All*, 2026-10-10. Issue
   [#101](https://github.com/obs-rust/obs-studio/issues/101), PR
