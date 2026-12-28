@@ -112,7 +112,7 @@ fn multiple() -> impl Strategy<Value = f32> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(512))]
+    #![proptest_config(ProptestConfig::with_cases(obs_c_oracle::parity::cases(512)))]
 
     #[test]
     fn gain_matches_oracle(
@@ -185,7 +185,7 @@ fn coefficient() -> impl Strategy<Value = f32> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
+    #![proptest_config(ProptestConfig::with_cases(obs_c_oracle::parity::cases(256)))]
 
     #[test]
     fn invert_polarity_matches_oracle(planes in planes(64), frames in 0u32..=64) {
@@ -267,7 +267,7 @@ proptest! {
 // The compressor runs the limiter's two steps with a slope of its own, and 0
 // for a ratio of 1.
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
+    #![proptest_config(ProptestConfig::with_cases(obs_c_oracle::parity::cases(256)))]
 
     /// The state goes from one buffer to the next, as in the filter. The C
     /// reads before its buffer with no frames, and its callback returns
@@ -493,7 +493,7 @@ fn gate_state_bits(state: &State) -> (bool, [u32; 3]) {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(512))]
+    #![proptest_config(ProptestConfig::with_cases(obs_c_oracle::parity::cases(512)))]
 
     /// The state goes from one buffer to the next, as in the filter. Every
     /// channel has a plane, as the C callback assumes.

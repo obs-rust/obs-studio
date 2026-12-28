@@ -126,7 +126,15 @@ pub fn apply(planes: &mut [Option<&mut [f32]>], params: &Params, state: &mut Sta
                 *value = state.step(params, *value, max_or_second, min_or_second);
             }
         } else {
-            for plane in planes.iter().flatten() {
+            // From the first plane, not from 0: a frame that is NaN in every
+            // plane has a NaN peak, and `step` then ignores the peak.
+            let mut present = planes.iter().flatten();
+            if let Some(first) = present.next() {
+                for (peak, sample) in gain.iter_mut().zip(&first[base..end]) {
+                    *peak = sample.abs();
+                }
+            }
+            for plane in present {
                 for (peak, sample) in gain.iter_mut().zip(&plane[base..end]) {
                     *peak = peak.max(sample.abs());
                 }
