@@ -290,6 +290,106 @@ static void update_while_decoding(void **state)
 }
 
 /* ------------------------------------------------------------------------- */
+/* obs-rust/obs-studio#7957: the size and the color space were read from the
+ * picture while another thread decoded or freed it. */
+
+#define SWAPS 60
+
+struct size_reader {
+	obs_source_t *source;
+	volatile bool stop;
+	unsigned long reads;
+	unsigned long wrong;
+};
+
+static enum gs_color_space color_space_of(obs_source_t *source)
+{
+	const enum gs_color_space preferred = GS_CS_SRGB;
+	return obs_source_get_color_space(source, 1, &preferred);
+}
+
+/* Between two pictures there is no size. Any other value is wrong. */
+static void *read_sizes(void *arg)
+{
+	struct size_reader *reader = arg;
+
+	while (!os_atomic_load_bool(&reader->stop)) {
+		const uint32_t cx = obs_source_get_width(reader->source);
+		const uint32_t cy = obs_source_get_height(reader->source);
+		if ((cx != 0 && cx != 40 && cx != 24) || (cy != 0 && cy != 16 && cy != 56))
+			reader->wrong++;
+		if (color_space_of(reader->source) != GS_CS_SRGB)
+			reader->wrong++;
+		reader->reads++;
+	}
+	return NULL;
+}
+
+static void set_picture(obs_source_t *source, const char *path, bool unload)
+{
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_string(settings, "file", path);
+	obs_data_set_bool(settings, "unload", unload);
+	obs_source_update(source, settings);
+	obs_data_release(settings);
+}
+
+/* A video source applies an update on the next tick. */
+static bool wait_for(obs_source_t *source, uint32_t cx, uint32_t cy)
+{
+	for (int i = 0; i < 10000; i++) {
+		if (obs_source_get_width(source) == cx && obs_source_get_height(source) == cy)
+			return true;
+		os_sleep_ms(1);
+	}
+	return false;
+}
+
+static void metadata_while_the_picture_changes(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	char wide[600], tall[600];
+	snprintf(wide, sizeof(wide), "%s/wide.png", dir);
+	snprintf(tall, sizeof(tall), "%s/tall.png", dir);
+	assert_true(write_png(wide, 40, 16, 200));
+	assert_true(write_png(tall, 24, 56, 100));
+
+	obs_source_t *source = obs_source_create_private("image_source", NULL, NULL);
+	assert_non_null(source);
+	assert_int_equal(obs_source_get_width(source), 0);
+	assert_int_equal(obs_source_get_height(source), 0);
+	assert_int_equal(color_space_of(source), GS_CS_SRGB);
+
+	struct size_reader reader = {.source = source};
+	pthread_t thread;
+	assert_int_equal(pthread_create(&thread, NULL, read_sizes, &reader), 0);
+	int changed = 0;
+	for (int i = 0; i < SWAPS; i++) {
+		const bool first = i % 2 == 0;
+		set_picture(source, first ? wide : tall, false);
+		changed += wait_for(source, first ? 40 : 24, first ? 16 : 56);
+	}
+	os_atomic_set_bool(&reader.stop, true);
+	pthread_join(thread, NULL);
+	printf("%lu reads during %d changes\n", reader.reads, SWAPS);
+	assert_int_equal(changed, SWAPS);
+	assert_int_equal(reader.wrong, 0);
+
+	/* Not showing, and told to unload then: no picture. */
+	set_picture(source, wide, true);
+	assert_true(wait_for(source, 0, 0));
+	assert_int_equal(color_space_of(source), GS_CS_SRGB);
+
+	obs_source_release(source);
+	obs_wait_for_destroy_queue();
+	unlink(wide);
+	unlink(tall);
+}
+
+/* ------------------------------------------------------------------------- */
 /* A scene collection that is still loading on another thread: its one
  * source holds obs_load_sources() inside create until the test lets go. */
 
@@ -462,6 +562,7 @@ int main(void)
 		cmocka_unit_test(private_image_decodes_at_create),
 		cmocka_unit_test(release_while_decoding),
 		cmocka_unit_test(update_while_decoding),
+		cmocka_unit_test(metadata_while_the_picture_changes),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }
