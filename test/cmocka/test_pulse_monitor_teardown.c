@@ -75,6 +75,9 @@ static volatile bool nothing_may_open;
 static _Thread_local bool stream_ended;
 static void unplug_while_stopping(void);
 
+/* Runs once at the same point, for the cases that turn monitoring on again. */
+static void (*change_while_stopping)(void);
+
 /* What happens to the first sink while the next stream is opened, after its
  * lookup and before the monitor is listed. No queue takes the event then. */
 static void (*change_while_opening)(struct test_sink *sink);
@@ -126,6 +129,12 @@ void pa_threaded_mainloop_unlock(pa_threaded_mainloop *m)
 {
 	UNUSED_PARAMETER(m);
 	pthread_mutex_unlock(&mainloop_mutex);
+	if (stream_ended && change_while_stopping) {
+		void (*change)(void) = change_while_stopping;
+		stream_ended = false;
+		change_while_stopping = NULL;
+		change();
+	}
 	if (stream_ended && os_atomic_load_bool(&unplug_on_stop)) {
 		stream_ended = false;
 		os_atomic_set_bool(&unplug_on_stop, false);
@@ -536,6 +545,7 @@ static int open_source(void **state)
 	os_atomic_set_long(&streams_created, 0);
 	new_stream_state = PA_STREAM_READY;
 	change_while_opening = NULL;
+	change_while_stopping = NULL;
 	lookups_time_out = false;
 	hang_next_lookup = false;
 	sinks[0].present = sinks[1].present = true;
@@ -809,6 +819,121 @@ static void the_device_changes_while_audio_plays(void **state)
 	pthread_join(feeder, NULL);
 }
 
+/* ---- Two threads set the monitoring of one source (#7982) ---- */
+
+static os_event_t *changed;
+static pthread_t changer;
+
+static size_t live_streams(void)
+{
+	size_t count = 0;
+	pthread_mutex_lock(&mainloop_mutex);
+	for (long i = 0; i < os_atomic_load_long(&streams_created); i++)
+		count += !streams[i].unrefs;
+	pthread_mutex_unlock(&mainloop_mutex);
+	return count;
+}
+
+static void *turn_off(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	obs_source_set_monitoring_enabled(source, false);
+	os_event_signal(changed);
+	return NULL;
+}
+
+static void *turn_off_and_on(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	obs_source_set_monitoring_enabled(source, false);
+	obs_source_set_monitoring_enabled(source, true);
+	os_event_signal(changed);
+	return NULL;
+}
+
+static void *turn_on(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	obs_source_set_monitoring_enabled(source, true);
+	os_event_signal(changed);
+	return NULL;
+}
+
+/* The other thread gets the time to finish. One that waits for the thread it
+ * interrupts goes on when that one does. */
+static void change_on_another_thread(void *(*change)(void *))
+{
+	os_event_reset(changed);
+	if (pthread_create(&changer, NULL, change, NULL) != 0)
+		_exit(1);
+	os_event_timedwait(changed, 1000);
+}
+
+static void off_while_opening(struct test_sink *sink)
+{
+	UNUSED_PARAMETER(sink);
+	change_on_another_thread(turn_off);
+}
+
+static void off_and_on_while_opening(struct test_sink *sink)
+{
+	UNUSED_PARAMETER(sink);
+	change_on_another_thread(turn_off_and_on);
+}
+
+static void on_while_stopping(void)
+{
+	change_on_another_thread(turn_on);
+}
+
+static void monitoring_turned_off_while_it_starts_is_off(void **state)
+{
+	UNUSED_PARAMETER(state);
+	change_while_opening = off_while_opening;
+	obs_source_set_monitoring_enabled(source, true);
+	pthread_join(changer, NULL);
+	assert_false(obs_source_get_monitoring_enabled(source));
+	assert_int_equal(live_streams(), 0);
+}
+
+static void monitoring_turned_off_while_it_starts_can_start_again(void **state)
+{
+	UNUSED_PARAMETER(state);
+	change_while_opening = off_while_opening;
+	obs_source_set_monitoring_enabled(source, true);
+	pthread_join(changer, NULL);
+	obs_source_set_monitoring_enabled(source, true);
+	assert_int_equal(live_streams(), 1);
+	obs_source_set_monitoring_enabled(source, false);
+	assert_int_equal(live_streams(), 0);
+}
+
+static void monitoring_turned_off_and_on_while_it_starts_plays_once(void **state)
+{
+	UNUSED_PARAMETER(state);
+	change_while_opening = off_and_on_while_opening;
+	obs_source_set_monitoring_enabled(source, true);
+	pthread_join(changer, NULL);
+	assert_true(obs_source_get_monitoring_enabled(source));
+	assert_int_equal(live_streams(), 1);
+	obs_source_set_monitoring_enabled(source, false);
+	assert_int_equal(live_streams(), 0);
+}
+
+static void monitoring_turned_on_while_it_stops_is_on(void **state)
+{
+	UNUSED_PARAMETER(state);
+	obs_source_set_monitoring_enabled(source, true);
+	stream_ended = false;
+	change_while_stopping = on_while_stopping;
+	obs_source_set_monitoring_enabled(source, false);
+	pthread_join(changer, NULL);
+	assert_true(obs_source_get_monitoring_enabled(source));
+	assert_int_equal(live_streams(), 1);
+	obs_source_set_monitoring_enabled(source, false);
+	assert_int_equal(live_streams(), 0);
+}
+
 int main(void)
 {
 	long before = bnum_allocs();
@@ -824,7 +949,8 @@ int main(void)
 	if (!obs_reset_audio(&audio))
 		return 1;
 	if (os_event_init(&write_held, OS_EVENT_TYPE_MANUAL) != 0 ||
-	    os_event_init(&write_release, OS_EVENT_TYPE_MANUAL) != 0)
+	    os_event_init(&write_release, OS_EVENT_TYPE_MANUAL) != 0 ||
+	    os_event_init(&changed, OS_EVENT_TYPE_MANUAL) != 0)
 		return 1;
 	struct obs_source_info info = {
 		.id = SOURCE_ID,
@@ -852,6 +978,13 @@ int main(void)
 		cmocka_unit_test_setup_teardown(a_hung_lookup_blocks_no_other_monitor, open_source, close_source),
 		cmocka_unit_test_setup_teardown(a_monitor_reset_during_its_lookup_stays, open_source, close_source),
 		cmocka_unit_test_setup_teardown(the_device_changes_while_audio_plays, open_source, close_source),
+		cmocka_unit_test_setup_teardown(monitoring_turned_off_while_it_starts_is_off, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(monitoring_turned_off_while_it_starts_can_start_again, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(monitoring_turned_off_and_on_while_it_starts_plays_once, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(monitoring_turned_on_while_it_stops_is_on, open_source, close_source),
 	};
 	int result = cmocka_run_group_tests(tests, NULL, NULL);
 	if (result)
@@ -859,6 +992,7 @@ int main(void)
 	obs_shutdown();
 	os_event_destroy(write_held);
 	os_event_destroy(write_release);
+	os_event_destroy(changed);
 	pthread_mutex_destroy(&mainloop_mutex);
 	if (bnum_allocs() != before) {
 		fprintf(stderr, "Unbalanced libobs allocations: %ld (expected %ld)\n", bnum_allocs(), before);
