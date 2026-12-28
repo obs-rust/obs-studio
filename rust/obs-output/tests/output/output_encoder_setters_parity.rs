@@ -68,6 +68,40 @@ fn probe(script: &Script) -> u32 {
     }
 }
 
+// Split in two so rustfmt does not hit exponential backtracking on 10 nested closures (#8227).
+fn grid_tail(
+    entry: u8,
+    null: u8,
+    flags: u32,
+    active: u8,
+    idx: u64,
+) -> impl Iterator<Item = Script> {
+    (0..5u8).flat_map(move |next| {
+        (0..5u8).flat_map(move |old| {
+            [0u8, 0b0001, 0b0100].into_iter().flat_map(move |dying| {
+                (0..2u8).flat_map(move |caption| {
+                    [(0u32, 0u32), (1280, 0), (1280, 720)].into_iter().map(
+                        move |(scaled_width, scaled_height)| Script {
+                            entry,
+                            null,
+                            active,
+                            next,
+                            old,
+                            dying,
+                            caption,
+                            flags,
+                            kind4: 5,
+                            idx,
+                            scaled_width,
+                            scaled_height,
+                        },
+                    )
+                })
+            })
+        })
+    })
+}
+
 /// Every entry; a NULL output; raw, video-only, audio-only, both and
 /// multitrack flags; active or not; indexes in and out of range; every
 /// encoder passed and held (types video, video, audio, unknown), with and
@@ -86,32 +120,9 @@ fn grid() -> impl Iterator<Item = Script> {
             (0..2u8).flat_map(move |null| {
                 flags.into_iter().flat_map(move |flags| {
                     (0..2u8).flat_map(move |active| {
-                        [0u64, 1, 5, 9, 10].into_iter().flat_map(move |idx| {
-                            (0..5u8).flat_map(move |next| {
-                                (0..5u8).flat_map(move |old| {
-                                    [0u8, 0b0001, 0b0100].into_iter().flat_map(move |dying| {
-                                        (0..2u8).flat_map(move |caption| {
-                                            [(0u32, 0u32), (1280, 0), (1280, 720)].into_iter().map(
-                                                move |(scaled_width, scaled_height)| Script {
-                                                    entry,
-                                                    null,
-                                                    active,
-                                                    next,
-                                                    old,
-                                                    dying,
-                                                    caption,
-                                                    flags,
-                                                    kind4: 5,
-                                                    idx,
-                                                    scaled_width,
-                                                    scaled_height,
-                                                },
-                                            )
-                                        })
-                                    })
-                                })
-                            })
-                        })
+                        [0u64, 1, 5, 9, 10]
+                            .into_iter()
+                            .flat_map(move |idx| grid_tail(entry, null, flags, active, idx))
                     })
                 })
             })

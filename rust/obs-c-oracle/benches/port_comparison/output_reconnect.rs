@@ -92,5 +92,10 @@ fn c_disconnects() -> u64 {
 }
 
 pub fn benchmarks(criterion: &mut Criterion) {
-    pair(criterion, "output_reconnect/disconnect/256", rust_disconnects, c_disconnects);
+    pair(
+        criterion,
+        "output_reconnect/disconnect/256",
+        rust_disconnects,
+        c_disconnects,
+    );
 }

@@ -59,7 +59,9 @@ fn rust_keys(vk_codes: &mut [c_int]) -> u32 {
 fn c_keys(vk_codes: &mut [c_int]) -> u32 {
     for (key, vk) in vk_codes.iter_mut().enumerate() {
         // SAFETY: the oracle reads only its argument.
-        *vk = unsafe { oracle_obs_windows_keys_virtual_key(black_box(c_int::try_from(key).unwrap())) };
+        *vk = unsafe {
+            oracle_obs_windows_keys_virtual_key(black_box(c_int::try_from(key).unwrap()))
+        };
     }
     let mut acc = 0_u32;
     for i in 0..KEYS {

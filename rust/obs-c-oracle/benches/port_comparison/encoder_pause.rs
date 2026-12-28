@@ -21,10 +21,10 @@ use obs_c_oracle::encoder_pause::{
 use obs_output::ffi::encoder_pause::{
     OBS_ENCODER_PAUSE_AUDIO_PAUSED_RESUME, OBS_ENCODER_PAUSE_AUDIO_PAUSED_UNPAUSE,
     OBS_ENCODER_PAUSE_AUDIO_START_BEFORE, OBS_ENCODER_PAUSE_AUDIO_START_INSIDE,
-    obs_encoder_pause_audio_cut_ns,
-    obs_encoder_pause_audio_drop, obs_encoder_pause_audio_end, obs_encoder_pause_audio_kept,
-    obs_encoder_pause_audio_left, obs_encoder_pause_audio_paused, obs_encoder_pause_audio_start,
-    obs_encoder_pause_off, obs_encoder_pause_video_drop, obs_encoder_pause_video_end,
+    obs_encoder_pause_audio_cut_ns, obs_encoder_pause_audio_drop, obs_encoder_pause_audio_end,
+    obs_encoder_pause_audio_kept, obs_encoder_pause_audio_left, obs_encoder_pause_audio_paused,
+    obs_encoder_pause_audio_start, obs_encoder_pause_off, obs_encoder_pause_video_drop,
+    obs_encoder_pause_video_end,
 };
 use obs_output::output_begin::mul_div64;
 use std::hint::black_box;
@@ -105,7 +105,13 @@ macro_rules! recording {
             }
             // audio_pause_check() takes the offset off every buffer.
             timestamp = timestamp.wrapping_sub(ts_offset);
-            acc = fold(fold(fold(fold(acc, u64::from(drop)), u64::from(frames)), timestamp), advanced);
+            acc = fold(
+                fold(
+                    fold(fold(acc, u64::from(drop)), u64::from(frames)),
+                    timestamp,
+                ),
+                advanced,
+            );
         }
         fold(fold(acc, ts_start | ts_end), a_start | a_end)
     }};
@@ -145,5 +151,10 @@ fn c_recording() -> u64 {
 }
 
 pub fn benchmarks(criterion: &mut Criterion) {
-    pair(criterion, "encoder_pause/recording/10s", rust_recording, c_recording);
+    pair(
+        criterion,
+        "encoder_pause/recording/10s",
+        rust_recording,
+        c_recording,
+    );
 }

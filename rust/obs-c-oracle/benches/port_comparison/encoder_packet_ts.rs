@@ -78,7 +78,10 @@ fn c_packets() -> u64 {
     let (step, offset) = unsafe {
         let tb = oracle_obs_encoder_packet_ts_timebase(NUM, DEN, 1);
         let step = i64::from(tb.num);
-        (step, oracle_obs_encoder_packet_ts_dts_usec(-2 * step, tb.den))
+        (
+            step,
+            oracle_obs_encoder_packet_ts_dts_usec(-2 * step, tb.den),
+        )
     };
     (0..N).fold(0, |acc, i| {
         let i = black_box(i);

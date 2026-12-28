@@ -43,7 +43,9 @@ fn rust_starts() -> u64 {
         // SAFETY: an initialized local array, read only.
         let batch = unsafe { obs_output_begin_batch_size(intervals.as_ptr(), intervals.len()) };
         let video = obs_output_begin_pair_video(s % 2 == 0);
-        let paired = (0..TRACKS).filter(|&t| obs_output_begin_pair_audio(false, t % 2)).count();
+        let paired = (0..TRACKS)
+            .filter(|&t| obs_output_begin_pair_audio(false, t % 2))
+            .count();
         fold(
             acc,
             &[

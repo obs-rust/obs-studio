@@ -42,6 +42,27 @@ fn probe(script: &Script) -> u32 {
     unsafe { oracle_encoder_set_video_probe(obs_encoder_set_video, encoder_set_video, script) }
 }
 
+// Split in two so rustfmt does not hit exponential backtracking on 8 nested closures (#8227).
+fn grid_tail(bind: u8, null: u8, kind: i32, flags: u8) -> impl Iterator<Item = Script> {
+    (0..3u8).flat_map(move |old_media| {
+        (0..3u8).flat_map(move |next| {
+            (0..2u8).flat_map(move |has_override| {
+                [0u32, 1, 2, 7].into_iter().map(move |divisor| Script {
+                    bind,
+                    null,
+                    kind,
+                    active: flags & 1,
+                    initialized: flags >> 1,
+                    old_media,
+                    next,
+                    has_override,
+                    divisor,
+                })
+            })
+        })
+    })
+}
+
 /// Both entries; a NULL encoder; audio, video and an unknown type; every
 /// active and initialized state; each old and new video; with and without a
 /// divisor output; divisors 0, 1, 2 and 7.
@@ -49,25 +70,7 @@ fn grid() -> impl Iterator<Item = Script> {
     (0..2u8).flat_map(|bind| {
         (0..2u8).flat_map(move |null| {
             [0i32, 1, 5].into_iter().flat_map(move |kind| {
-                (0..4u8).flat_map(move |flags| {
-                    (0..3u8).flat_map(move |old_media| {
-                        (0..3u8).flat_map(move |next| {
-                            (0..2u8).flat_map(move |has_override| {
-                                [0u32, 1, 2, 7].into_iter().map(move |divisor| Script {
-                                    bind,
-                                    null,
-                                    kind,
-                                    active: flags & 1,
-                                    initialized: flags >> 1,
-                                    old_media,
-                                    next,
-                                    has_override,
-                                    divisor,
-                                })
-                            })
-                        })
-                    })
-                })
+                (0..4u8).flat_map(move |flags| grid_tail(bind, null, kind, flags))
             })
         })
     })

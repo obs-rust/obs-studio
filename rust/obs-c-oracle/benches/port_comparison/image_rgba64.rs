@@ -52,7 +52,14 @@ pub fn benchmarks(criterion: &mut Criterion) {
                 // SAFETY: W * H * 4 writable bytes, LINESIZE * H readable,
                 // not overlapping.
                 unsafe {
-                    gs_ffmpeg_image_rgba64be_rows(out.as_mut_ptr(), black_box(src.as_ptr()), cx, cy, LINESIZE, mode);
+                    gs_ffmpeg_image_rgba64be_rows(
+                        out.as_mut_ptr(),
+                        black_box(src.as_ptr()),
+                        cx,
+                        cy,
+                        LINESIZE,
+                        mode,
+                    );
                 }
                 sum(&out)
             },

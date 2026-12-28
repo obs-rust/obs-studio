@@ -94,7 +94,10 @@ impl Fixture {
             var_type: 0,
         };
         let mut vars = vec![
-            vec![var(c"float4", c"pos", Some(c"POSITION")), var(c"float2", c"uv", Some(c"TEXCOORD0"))],
+            vec![
+                var(c"float4", c"pos", Some(c"POSITION")),
+                var(c"float2", c"uv", Some(c"TEXCOORD0")),
+            ],
             vec![var(c"float2", c"uv", None)],
             vec![var(c"VertInOut", c"v", None)],
         ];
@@ -158,7 +161,13 @@ impl Fixture {
                 r#type: 1,
             }
         };
-        let mut tokens = vec![token(0, 6), token(6, 1), token(7, 1), token(8, 1), token(9, 1)];
+        let mut tokens = vec![
+            token(0, 6),
+            token(6, 1),
+            token(7, 1),
+            token(8, 1),
+            token(9, 1),
+        ];
         // SAFETY: cf_token_clear(): all zero.
         tokens.push(unsafe { core::mem::zeroed() });
 
@@ -217,12 +226,22 @@ fn run(f: &mut Fixture, write: Writer) -> u64 {
     acc
 }
 
-unsafe fn oracle_write(ep: *mut effect_parser, shader: *mut dstr, call: *mut darray, used: *mut darray) {
+unsafe fn oracle_write(
+    ep: *mut effect_parser,
+    shader: *mut dstr,
+    call: *mut darray,
+    used: *mut darray,
+) {
     // SAFETY: the caller's.
     unsafe { c::oracle_ep_makeshaderstring(ep.cast(), shader.cast(), call.cast(), used.cast()) };
 }
 
-unsafe fn rust_write(ep: *mut effect_parser, shader: *mut dstr, call: *mut darray, used: *mut darray) {
+unsafe fn rust_write(
+    ep: *mut effect_parser,
+    shader: *mut dstr,
+    call: *mut darray,
+    used: *mut darray,
+) {
     // SAFETY: the caller's.
     unsafe { rs::ep_makeshaderstring(ep, shader, call, used) };
 }

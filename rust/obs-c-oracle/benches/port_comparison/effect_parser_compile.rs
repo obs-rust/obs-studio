@@ -22,7 +22,9 @@ use obs_util::ffi::lexer::strref;
 use std::ffi::CStr;
 use std::hint::black_box;
 
-const COLOR: [u8; 16] = [0, 0, 0x80, 0x3f, 0, 0, 0, 0x3f, 0, 0, 0x80, 0x3e, 0, 0, 0x80, 0x3f];
+const COLOR: [u8; 16] = [
+    0, 0, 0x80, 0x3f, 0, 0, 0, 0x3f, 0, 0, 0x80, 0x3e, 0, 0, 0x80, 0x3f,
+];
 
 fn s(c: &'static CStr) -> *mut c_char {
     c.as_ptr().cast_mut()
@@ -76,12 +78,7 @@ fn token(text: &'static str, r#type: i32) -> cf_token {
 }
 
 fn call(name: &'static str, arg: &'static str) -> Vec<cf_token> {
-    let mut tokens = vec![
-        token(name, 1),
-        token("(", 6),
-        token(arg, 1),
-        token(")", 6),
-    ];
+    let mut tokens = vec![token(name, 1), token("(", 6), token(arg, 1), token(")", 6)];
     // SAFETY: cf_token_clear(): all zero.
     tokens.push(unsafe { core::mem::zeroed() });
     tokens

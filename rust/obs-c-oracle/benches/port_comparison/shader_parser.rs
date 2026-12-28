@@ -42,7 +42,9 @@ impl Fixture {
                     // SAFETY: i is below the token count.
                     let s = unsafe { &(*start.add(i)).str };
                     // SAFETY: a token's str is len bytes of the lexer's text.
-                    !s.array.is_null() && unsafe { core::slice::from_raw_parts(s.array.cast::<u8>(), s.len) } == keyword
+                    !s.array.is_null()
+                        && unsafe { core::slice::from_raw_parts(s.array.cast::<u8>(), s.len) }
+                            == keyword
                 })
                 .expect("keyword");
         }
@@ -82,7 +84,11 @@ impl Drop for Fixture {
     }
 }
 
-fn run(f: &mut Fixture, sampler: unsafe fn(*mut shader_parser), structs: unsafe fn(*mut shader_parser)) -> u64 {
+fn run(
+    f: &mut Fixture,
+    sampler: unsafe fn(*mut shader_parser),
+    structs: unsafe fn(*mut shader_parser),
+) -> u64 {
     let [st, ss] = f.blocks;
     // SAFETY: the fixture's parser, at a keyword token.
     unsafe {

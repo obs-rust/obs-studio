@@ -98,5 +98,10 @@ fn c_frame() -> u64 {
 }
 
 pub fn benchmarks(criterion: &mut Criterion) {
-    pair(criterion, "graphics_immediate/frame/100_quads", rust_frame, c_frame);
+    pair(
+        criterion,
+        "graphics_immediate/frame/100_quads",
+        rust_frame,
+        c_frame,
+    );
 }

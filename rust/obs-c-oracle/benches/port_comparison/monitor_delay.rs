@@ -31,7 +31,11 @@ fn packet(i: u64) -> (u64, u64, u64, u64, u64) {
     let clock = VIDEO + i * 20 * MS + (i % 7) * 400 * MS;
     let ts = VIDEO + (i * 37 % 400) * MS;
     let pad = (i % 5) * 10 * MS;
-    let video = if i.is_multiple_of(13) { 0 } else { VIDEO + 200 * MS };
+    let video = if i.is_multiple_of(13) {
+        0
+    } else {
+        VIDEO + 200 * MS
+    };
     let stall = (i % 3) * 60 * MS;
     (clock, ts, pad, video, stall)
 }
@@ -49,7 +53,8 @@ fn rust_packets() -> u64 {
         let (cut, verdict, diff) = unsafe {
             let cut = audio_monitor_delay_stale(&raw mut last, clock);
             let diff = audio_monitor_delay_diff(ts, pad, video, &raw mut front_ts);
-            let bad = audio_monitor_delay_unsynced(video, diff) || audio_monitor_delay_stalled(stall);
+            let bad =
+                audio_monitor_delay_unsynced(video, diff) || audio_monitor_delay_stalled(stall);
             (cut, audio_monitor_delay_judge_diff(bad, diff), diff)
         };
         acc = mix(acc, u64::from(cut) ^ u64::from(verdict));
@@ -68,8 +73,8 @@ fn c_packets() -> u64 {
         let (cut, verdict, diff) = unsafe {
             let cut = oracle_audio_monitor_delay_stale(&raw mut last, clock);
             let diff = oracle_audio_monitor_delay_diff(ts, pad, video, &raw mut front_ts);
-            let bad =
-                oracle_audio_monitor_delay_unsynced(video, diff) || oracle_audio_monitor_delay_stalled(stall);
+            let bad = oracle_audio_monitor_delay_unsynced(video, diff)
+                || oracle_audio_monitor_delay_stalled(stall);
             (cut, oracle_audio_monitor_delay_judge_diff(bad, diff), diff)
         };
         acc = mix(acc, u64::from(cut) ^ u64::from(verdict));
@@ -79,5 +84,10 @@ fn c_packets() -> u64 {
 }
 
 pub fn benchmarks(criterion: &mut Criterion) {
-    pair(criterion, "monitor_delay/packets/64", rust_packets, c_packets);
+    pair(
+        criterion,
+        "monitor_delay/packets/64",
+        rust_packets,
+        c_packets,
+    );
 }

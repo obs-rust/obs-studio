@@ -103,5 +103,10 @@ fn c_frames() -> u64 {
 }
 
 pub fn benchmarks(criterion: &mut Criterion) {
-    pair(criterion, "video_scaler_plan/frames/64", rust_frames, c_frames);
+    pair(
+        criterion,
+        "video_scaler_plan/frames/64",
+        rust_frames,
+        c_frames,
+    );
 }
