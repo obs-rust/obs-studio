@@ -1682,6 +1682,7 @@ public:
 
 	void SystemTrayInit();
 	void SystemTray(bool firstStarted);
+	void ShowSystemTrayLater();
 
 	/* -------------------------------------
 	 * MARK: - OBSBasic_Transitions

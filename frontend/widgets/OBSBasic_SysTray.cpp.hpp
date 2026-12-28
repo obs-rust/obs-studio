@@ -137,6 +137,8 @@ void OBSBasic::SystemTray(bool firstStarted)
 	}
 }
 
+void OBSBasic::ShowSystemTrayLater() {}
+
 bool OBSBasic::sysTrayMinimizeToTray()
 {
 	return config_get_bool(App()->GetUserConfig(), "BasicWindow", "SysTrayMinimizeToTray");
