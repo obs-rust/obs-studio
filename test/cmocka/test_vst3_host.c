@@ -223,8 +223,11 @@ static bool test_host(const char *module_path, const char *data_path, const char
 	passed = verify_gain(source, filter, 0.5f) && passed;
 	obs_source_release(filter);
 
+	/* The second class reports a (0,0) editor size until it is attached. */
 	filter = create_filter(second_id, NULL);
 	passed = verify_gain(source, filter, 0.25f) && passed;
+	if (editor)
+		passed = filter && verify_editor(filter) && passed;
 	obs_source_release(filter);
 
 	filter = create_filter("00000000000000000000000000000000", NULL);

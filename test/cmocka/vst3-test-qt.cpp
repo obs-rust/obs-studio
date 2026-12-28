@@ -21,14 +21,20 @@ extern "C" void vst3_test_qt_stop(void *app)
 	delete static_cast<QCoreApplication *>(app);
 }
 
+// A released filter's hidden editor waits for a deferred delete, so a later
+// filter's editor can have the same title: prefer the visible one.
 static QWidget *find_editor()
 {
+	QWidget *hidden = nullptr;
 	for (QWidget *widget : QApplication::topLevelWidgets()) {
 		if (widget->windowTitle().startsWith(QStringLiteral("Gain: VST3 Plugin - "))) {
-			return widget;
+			if (widget->isVisible()) {
+				return widget;
+			}
+			hidden = hidden ? hidden : widget;
 		}
 	}
-	return nullptr;
+	return hidden;
 }
 
 extern "C" bool vst3_test_qt_window_visible()
