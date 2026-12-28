@@ -330,6 +330,7 @@
     "forms/OBSBasicSettingsAdvanced.ui",
     "forms/OBSBasicSettingsAudio.ui",
     "forms/OBSBasicSettingsOutput.ui",
+    "forms/OBSBasicSettingsStream.ui",
     "forms/OBSBasicSourceSelect.ui",
     "forms/OBSBasicVCamConfig.ui",
     "forms/OBSExtraBrowsers.ui",

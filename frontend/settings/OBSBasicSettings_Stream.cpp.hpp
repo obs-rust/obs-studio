@@ -14,26 +14,38 @@ static void select_multitrack_override(QComboBox *box, const char *value)
 	box->setCurrentIndex(index >= 0 ? index : 0);
 }
 
-static void setup_multitrack_override_combos(Ui::OBSBasicSettings *ui)
+static void setup_multitrack_override_combos(Ui::OBSBasicSettingsStream *streamUi)
 {
-	if (ui->multitrackVideoPreset->count() == 0) {
-		add_override_choice(ui->multitrackVideoPreset, "Basic.Settings.Stream.MultitrackVideoPreset.Service",
-				    "");
-		add_override_choice(ui->multitrackVideoPreset, "Basic.Settings.Stream.MultitrackVideoPreset.p1", "p1");
-		add_override_choice(ui->multitrackVideoPreset, "Basic.Settings.Stream.MultitrackVideoPreset.p2", "p2");
-		add_override_choice(ui->multitrackVideoPreset, "Basic.Settings.Stream.MultitrackVideoPreset.p3", "p3");
-		add_override_choice(ui->multitrackVideoPreset, "Basic.Settings.Stream.MultitrackVideoPreset.p4", "p4");
-		add_override_choice(ui->multitrackVideoPreset, "Basic.Settings.Stream.MultitrackVideoPreset.p5", "p5");
-		add_override_choice(ui->multitrackVideoPreset, "Basic.Settings.Stream.MultitrackVideoPreset.p6", "p6");
-		add_override_choice(ui->multitrackVideoPreset, "Basic.Settings.Stream.MultitrackVideoPreset.p7", "p7");
+	if (streamUi->multitrackVideoPreset->count() == 0) {
+		add_override_choice(streamUi->multitrackVideoPreset,
+				    "Basic.Settings.Stream.MultitrackVideoPreset.Service", "");
+		add_override_choice(streamUi->multitrackVideoPreset, "Basic.Settings.Stream.MultitrackVideoPreset.p1",
+				    "p1");
+		add_override_choice(streamUi->multitrackVideoPreset, "Basic.Settings.Stream.MultitrackVideoPreset.p2",
+				    "p2");
+		add_override_choice(streamUi->multitrackVideoPreset, "Basic.Settings.Stream.MultitrackVideoPreset.p3",
+				    "p3");
+		add_override_choice(streamUi->multitrackVideoPreset, "Basic.Settings.Stream.MultitrackVideoPreset.p4",
+				    "p4");
+		add_override_choice(streamUi->multitrackVideoPreset, "Basic.Settings.Stream.MultitrackVideoPreset.p5",
+				    "p5");
+		add_override_choice(streamUi->multitrackVideoPreset, "Basic.Settings.Stream.MultitrackVideoPreset.p6",
+				    "p6");
+		add_override_choice(streamUi->multitrackVideoPreset, "Basic.Settings.Stream.MultitrackVideoPreset.p7",
+				    "p7");
 	}
 
-	if (ui->multitrackVideoTune->count() == 0) {
-		add_override_choice(ui->multitrackVideoTune, "Basic.Settings.Stream.MultitrackVideoTune.Service", "");
-		add_override_choice(ui->multitrackVideoTune, "Basic.Settings.Stream.MultitrackVideoTune.uhq", "uhq");
-		add_override_choice(ui->multitrackVideoTune, "Basic.Settings.Stream.MultitrackVideoTune.hq", "hq");
-		add_override_choice(ui->multitrackVideoTune, "Basic.Settings.Stream.MultitrackVideoTune.ll", "ll");
-		add_override_choice(ui->multitrackVideoTune, "Basic.Settings.Stream.MultitrackVideoTune.ull", "ull");
+	if (streamUi->multitrackVideoTune->count() == 0) {
+		add_override_choice(streamUi->multitrackVideoTune, "Basic.Settings.Stream.MultitrackVideoTune.Service",
+				    "");
+		add_override_choice(streamUi->multitrackVideoTune, "Basic.Settings.Stream.MultitrackVideoTune.uhq",
+				    "uhq");
+		add_override_choice(streamUi->multitrackVideoTune, "Basic.Settings.Stream.MultitrackVideoTune.hq",
+				    "hq");
+		add_override_choice(streamUi->multitrackVideoTune, "Basic.Settings.Stream.MultitrackVideoTune.ll",
+				    "ll");
+		add_override_choice(streamUi->multitrackVideoTune, "Basic.Settings.Stream.MultitrackVideoTune.ull",
+				    "ull");
 	}
 }
 
@@ -63,67 +75,69 @@ enum class Section : int {
 
 bool OBSBasicSettings::IsCustomService() const
 {
-	return ui->service->currentData().toInt() == (int)SettingsListOpt::Custom;
+	return streamUi->service->currentData().toInt() == (int)SettingsListOpt::Custom;
 }
 
 inline bool OBSBasicSettings::IsWHIP() const
 {
-	return ui->service->currentData().toInt() == (int)SettingsListOpt::WHIP;
+	return streamUi->service->currentData().toInt() == (int)SettingsListOpt::WHIP;
 }
 
 void OBSBasicSettings::InitStreamPage()
 {
-	ui->connectAccount2->setVisible(false);
-	ui->disconnectAccount->setVisible(false);
-	ui->bandwidthTestEnable->setVisible(false);
+	BuildStreamPage();
 
-	ui->twitchAddonDropdown->setVisible(false);
-	ui->twitchAddonLabel->setVisible(false);
+	streamUi->connectAccount2->setVisible(false);
+	streamUi->disconnectAccount->setVisible(false);
+	streamUi->bandwidthTestEnable->setVisible(false);
 
-	ui->connectedAccountLabel->setVisible(false);
-	ui->connectedAccountText->setVisible(false);
+	streamUi->twitchAddonDropdown->setVisible(false);
+	streamUi->twitchAddonLabel->setVisible(false);
 
-	int vertSpacing = ui->topStreamLayout->verticalSpacing();
+	streamUi->connectedAccountLabel->setVisible(false);
+	streamUi->connectedAccountText->setVisible(false);
 
-	QMargins m = ui->topStreamLayout->contentsMargins();
+	int vertSpacing = streamUi->topStreamLayout->verticalSpacing();
+
+	QMargins m = streamUi->topStreamLayout->contentsMargins();
 	m.setBottom(vertSpacing / 2);
-	ui->topStreamLayout->setContentsMargins(m);
+	streamUi->topStreamLayout->setContentsMargins(m);
 
-	m = ui->loginPageLayout->contentsMargins();
+	m = streamUi->loginPageLayout->contentsMargins();
 	m.setTop(vertSpacing / 2);
-	ui->loginPageLayout->setContentsMargins(m);
+	streamUi->loginPageLayout->setContentsMargins(m);
 
-	m = ui->streamkeyPageLayout->contentsMargins();
+	m = streamUi->streamkeyPageLayout->contentsMargins();
 	m.setTop(vertSpacing / 2);
-	ui->streamkeyPageLayout->setContentsMargins(m);
+	streamUi->streamkeyPageLayout->setContentsMargins(m);
 
 	LoadServices(false);
 
-	ui->twitchAddonDropdown->addItem(QTStr("Basic.Settings.Stream.TTVAddon.None"));
-	ui->twitchAddonDropdown->addItem(QTStr("Basic.Settings.Stream.TTVAddon.BTTV"));
-	ui->twitchAddonDropdown->addItem(QTStr("Basic.Settings.Stream.TTVAddon.FFZ"));
-	ui->twitchAddonDropdown->addItem(QTStr("Basic.Settings.Stream.TTVAddon.Both"));
+	streamUi->twitchAddonDropdown->addItem(QTStr("Basic.Settings.Stream.TTVAddon.None"));
+	streamUi->twitchAddonDropdown->addItem(QTStr("Basic.Settings.Stream.TTVAddon.BTTV"));
+	streamUi->twitchAddonDropdown->addItem(QTStr("Basic.Settings.Stream.TTVAddon.FFZ"));
+	streamUi->twitchAddonDropdown->addItem(QTStr("Basic.Settings.Stream.TTVAddon.Both"));
 
-	connect(ui->ignoreRecommended, &QCheckBox::clicked, this, &OBSBasicSettings::DisplayEnforceWarning);
-	connect(ui->ignoreRecommended, &QCheckBox::toggled, this, &OBSBasicSettings::UpdateResFPSLimits);
+	connect(streamUi->ignoreRecommended, &QCheckBox::clicked, this, &OBSBasicSettings::DisplayEnforceWarning);
+	connect(streamUi->ignoreRecommended, &QCheckBox::toggled, this, &OBSBasicSettings::UpdateResFPSLimits);
 
-	connect(ui->enableMultitrackVideo, &QCheckBox::toggled, this, &OBSBasicSettings::UpdateMultitrackVideo);
-	connect(ui->multitrackVideoMaximumAggregateBitrateAuto, &QCheckBox::toggled, this,
+	connect(streamUi->enableMultitrackVideo, &QCheckBox::toggled, this, &OBSBasicSettings::UpdateMultitrackVideo);
+	connect(streamUi->multitrackVideoMaximumAggregateBitrateAuto, &QCheckBox::toggled, this,
 		&OBSBasicSettings::UpdateMultitrackVideo);
-	connect(ui->multitrackVideoMaximumVideoTracksAuto, &QCheckBox::toggled, this,
+	connect(streamUi->multitrackVideoMaximumVideoTracksAuto, &QCheckBox::toggled, this,
 		&OBSBasicSettings::UpdateMultitrackVideo);
-	connect(ui->multitrackVideoConfigOverrideEnable, &QCheckBox::toggled, this,
+	connect(streamUi->multitrackVideoConfigOverrideEnable, &QCheckBox::toggled, this,
 		&OBSBasicSettings::UpdateMultitrackVideo);
-	connect(ui->multitrackVideoPreviewLadder, &QPushButton::clicked, this,
+	connect(streamUi->multitrackVideoPreviewLadder, &QPushButton::clicked, this,
 		&OBSBasicSettings::PreviewMultitrackVideoLadder);
-	connect(ui->multitrackVideoMaximumAggregateBitrate, qOverload<int>(&QSpinBox::valueChanged), this,
+	connect(streamUi->multitrackVideoMaximumAggregateBitrate, qOverload<int>(&QSpinBox::valueChanged), this,
 		&OBSBasicSettings::UpdateMultitrackVideoLadderStale);
-	connect(ui->multitrackVideoMaximumVideoTracks, qOverload<int>(&QSpinBox::valueChanged), this,
+	connect(streamUi->multitrackVideoMaximumVideoTracks, qOverload<int>(&QSpinBox::valueChanged), this,
 		&OBSBasicSettings::UpdateMultitrackVideoLadderStale);
-	connect(ui->multitrackVideoAdditionalCanvas, qOverload<int>(&QComboBox::currentIndexChanged), this,
+	connect(streamUi->multitrackVideoAdditionalCanvas, qOverload<int>(&QComboBox::currentIndexChanged), this,
 		&OBSBasicSettings::UpdateMultitrackVideoLadderStale);
-	connect(ui->key, &QLineEdit::textChanged, this, &OBSBasicSettings::UpdateMultitrackVideoLadderStale);
-	connect(ui->multitrackVideoConfigOverride, &QPlainTextEdit::textChanged, this,
+	connect(streamUi->key, &QLineEdit::textChanged, this, &OBSBasicSettings::UpdateMultitrackVideoLadderStale);
+	connect(streamUi->multitrackVideoConfigOverride, &QPlainTextEdit::textChanged, this,
 		&OBSBasicSettings::UpdateMultitrackVideoLadderStale);
 }
 
@@ -151,91 +165,93 @@ void OBSBasicSettings::LoadStream1Settings()
 	const char *bearer_token = obs_data_get_string(settings, "bearer_token");
 
 	if (is_rtmp_custom || is_whip) {
-		ui->customServer->setText(server);
+		streamUi->customServer->setText(server);
 	}
 
 	if (is_rtmp_custom) {
-		ui->service->setCurrentIndex(0);
+		streamUi->service->setCurrentIndex(0);
 		lastServiceIdx = 0;
-		lastCustomServer = ui->customServer->text();
+		lastCustomServer = streamUi->customServer->text();
 
 		bool use_auth = obs_data_get_bool(settings, "use_auth");
 		const char *username = obs_data_get_string(settings, "username");
 		const char *password = obs_data_get_string(settings, "password");
-		ui->authUsername->setText(QT_UTF8(username));
-		ui->authPw->setText(QT_UTF8(password));
-		ui->useAuth->setChecked(use_auth);
+		streamUi->authUsername->setText(QT_UTF8(username));
+		streamUi->authPw->setText(QT_UTF8(password));
+		streamUi->useAuth->setChecked(use_auth);
 	} else {
-		int idx = ui->service->findText(service);
+		int idx = streamUi->service->findText(service);
 		if (idx == -1) {
 			if (service && *service) {
-				ui->service->insertItem(1, service);
+				streamUi->service->insertItem(1, service);
 			}
 			idx = 1;
 		}
-		ui->service->setCurrentIndex(idx);
+		streamUi->service->setCurrentIndex(idx);
 		lastServiceIdx = idx;
 
 		bool bw_test = obs_data_get_bool(settings, "bwtest");
-		ui->bandwidthTestEnable->setChecked(bw_test);
+		streamUi->bandwidthTestEnable->setChecked(bw_test);
 
 		idx = static_cast<int>(config_get_int(main->Config(), "Twitch", "AddonChoice"));
-		ui->twitchAddonDropdown->setCurrentIndex(idx);
+		streamUi->twitchAddonDropdown->setCurrentIndex(idx);
 	}
 
-	ui->enableMultitrackVideo->setChecked(config_get_bool(main->Config(), "Stream1", "EnableMultitrackVideo"));
+	streamUi->enableMultitrackVideo->setChecked(
+		config_get_bool(main->Config(), "Stream1", "EnableMultitrackVideo"));
 
-	ui->multitrackVideoMaximumAggregateBitrateAuto->setChecked(
+	streamUi->multitrackVideoMaximumAggregateBitrateAuto->setChecked(
 		config_get_bool(main->Config(), "Stream1", "MultitrackVideoMaximumAggregateBitrateAuto"));
 	if (config_has_user_value(main->Config(), "Stream1", "MultitrackVideoMaximumAggregateBitrate")) {
-		ui->multitrackVideoMaximumAggregateBitrate->setValue(static_cast<int>(
+		streamUi->multitrackVideoMaximumAggregateBitrate->setValue(static_cast<int>(
 			config_get_int(main->Config(), "Stream1", "MultitrackVideoMaximumAggregateBitrate")));
 	}
 
-	ui->multitrackVideoMaximumVideoTracksAuto->setChecked(
+	streamUi->multitrackVideoMaximumVideoTracksAuto->setChecked(
 		config_get_bool(main->Config(), "Stream1", "MultitrackVideoMaximumVideoTracksAuto"));
 	if (config_has_user_value(main->Config(), "Stream1", "MultitrackVideoMaximumVideoTracks")) {
-		ui->multitrackVideoMaximumVideoTracks->setValue(static_cast<int>(
+		streamUi->multitrackVideoMaximumVideoTracks->setValue(static_cast<int>(
 			config_get_int(main->Config(), "Stream1", "MultitrackVideoMaximumVideoTracks")));
 	}
 
-	ui->multitrackVideoStreamDumpEnable->setChecked(
+	streamUi->multitrackVideoStreamDumpEnable->setChecked(
 		config_get_bool(main->Config(), "Stream1", "MultitrackVideoStreamDumpEnabled"));
-	ui->multitrackVideoDisableBFrames->setChecked(
+	streamUi->multitrackVideoDisableBFrames->setChecked(
 		config_get_bool(main->Config(), "Stream1", "MultitrackVideoDisableBFrames"));
-	ui->multitrackVideoDisableLookahead->setChecked(
+	streamUi->multitrackVideoDisableLookahead->setChecked(
 		config_get_bool(main->Config(), "Stream1", "MultitrackVideoDisableLookahead"));
-	setup_multitrack_override_combos(ui.get());
-	select_multitrack_override(ui->multitrackVideoPreset,
+	setup_multitrack_override_combos(streamUi.get());
+	select_multitrack_override(streamUi->multitrackVideoPreset,
 				   config_get_string(main->Config(), "Stream1", "MultitrackVideoPreset"));
-	select_multitrack_override(ui->multitrackVideoTune,
+	select_multitrack_override(streamUi->multitrackVideoTune,
 				   config_get_string(main->Config(), "Stream1", "MultitrackVideoTune"));
 
-	ui->multitrackVideoConfigOverrideEnable->setChecked(
+	streamUi->multitrackVideoConfigOverrideEnable->setChecked(
 		config_get_bool(main->Config(), "Stream1", "MultitrackVideoConfigOverrideEnabled"));
 	if (config_has_user_value(main->Config(), "Stream1", "MultitrackVideoConfigOverride")) {
-		ui->multitrackVideoConfigOverride->setPlainText(
+		streamUi->multitrackVideoConfigOverride->setPlainText(
 			DeserializeConfigText(
 				config_get_string(main->Config(), "Stream1", "MultitrackVideoConfigOverride"))
 				.c_str());
 	}
 
-	ui->multitrackVideoAdditionalCanvas->clear();
-	ui->multitrackVideoAdditionalCanvas->addItem(QTStr("None"));
+	streamUi->multitrackVideoAdditionalCanvas->clear();
+	streamUi->multitrackVideoAdditionalCanvas->addItem(QTStr("None"));
 	for (const auto &canvas : main->GetCanvases()) {
 		if (obs_canvas_get_flags(canvas) & EPHEMERAL) {
 			continue;
 		}
 
-		ui->multitrackVideoAdditionalCanvas->addItem(obs_canvas_get_name(canvas), obs_canvas_get_uuid(canvas));
+		streamUi->multitrackVideoAdditionalCanvas->addItem(obs_canvas_get_name(canvas),
+								   obs_canvas_get_uuid(canvas));
 	}
 
 	if (config_has_user_value(main->Config(), "Stream1", "MultitrackExtraCanvas")) {
 		/* Currently we only support one canvas, so the value will just be one UUID. */
 		const std::string_view uuid = config_get_string(main->Config(), "Stream1", "MultitrackExtraCanvas");
 		if (!uuid.empty()) {
-			int idx = ui->multitrackVideoAdditionalCanvas->findData(uuid.data());
-			ui->multitrackVideoAdditionalCanvas->setCurrentIndex(idx);
+			int idx = streamUi->multitrackVideoAdditionalCanvas->findData(uuid.data());
+			streamUi->multitrackVideoAdditionalCanvas->setCurrentIndex(idx);
 		}
 	}
 
@@ -244,30 +260,30 @@ void OBSBasicSettings::LoadStream1Settings()
 	if (is_rtmp_common) {
 		int idx = -1;
 		if (use_custom_server) {
-			idx = ui->server->findData(CustomServerUUID());
+			idx = streamUi->server->findData(CustomServerUUID());
 		} else {
-			idx = ui->server->findData(QString::fromUtf8(server));
+			idx = streamUi->server->findData(QString::fromUtf8(server));
 		}
 
 		if (idx == -1) {
 			if (server && *server) {
-				ui->server->insertItem(0, server, server);
+				streamUi->server->insertItem(0, server, server);
 			}
 			idx = 0;
 		}
-		ui->server->setCurrentIndex(idx);
+		streamUi->server->setCurrentIndex(idx);
 	}
 
 	if (use_custom_server) {
-		ui->serviceCustomServer->setText(server);
+		streamUi->serviceCustomServer->setText(server);
 	}
 
 	if (is_whip) {
-		ui->key->setText(bearer_token);
-		ui->whipSimulcastGroupBox->show();
+		streamUi->key->setText(bearer_token);
+		streamUi->whipSimulcastGroupBox->show();
 	} else {
-		ui->key->setText(key);
-		ui->whipSimulcastGroupBox->hide();
+		streamUi->key->setText(key);
+		streamUi->whipSimulcastGroupBox->hide();
 	}
 
 	ServiceChanged(true);
@@ -276,16 +292,14 @@ void OBSBasicSettings::LoadStream1Settings()
 	UpdateMoreInfoLink();
 	UpdateVodTrackSetting();
 	UpdateServiceRecommendations();
-	setup_ladder_table(ui->multitrackVideoLadder);
-	ui->multitrackVideoLadderStatus->setOpenExternalLinks(true);
-	ui->multitrackVideoLadderStatus->setTextInteractionFlags(Qt::TextBrowserInteraction);
+	setup_ladder_table(streamUi->multitrackVideoLadder);
 	UpdateMultitrackVideo();
 
 	bool streamActive = obs_frontend_streaming_active();
 	ui->streamPage->setEnabled(!streamActive);
 
-	ui->ignoreRecommended->setChecked(ignoreRecommended);
-	ui->whipSimulcastTotalLayers->setValue(whipSimulcastTotalLayers);
+	streamUi->ignoreRecommended->setChecked(ignoreRecommended);
+	streamUi->whipSimulcastTotalLayers->setValue(whipSimulcastTotalLayers);
 
 	loading = false;
 
@@ -331,28 +345,28 @@ void OBSBasicSettings::SaveStream1Settings()
 	OBSDataAutoRelease settings = obs_data_create();
 
 	if (!customServer && !whip) {
-		obs_data_set_string(settings, "service", QT_TO_UTF8(ui->service->currentText()));
+		obs_data_set_string(settings, "service", QT_TO_UTF8(streamUi->service->currentText()));
 		obs_data_set_string(settings, "protocol", QT_TO_UTF8(protocol));
-		if (ui->server->currentData() == CustomServerUUID()) {
+		if (streamUi->server->currentData() == CustomServerUUID()) {
 			obs_data_set_bool(settings, "using_custom_server", true);
 
-			obs_data_set_string(settings, "server", QT_TO_UTF8(ui->serviceCustomServer->text()));
+			obs_data_set_string(settings, "server", QT_TO_UTF8(streamUi->serviceCustomServer->text()));
 		} else {
-			obs_data_set_string(settings, "server", QT_TO_UTF8(ui->server->currentData().toString()));
+			obs_data_set_string(settings, "server", QT_TO_UTF8(streamUi->server->currentData().toString()));
 		}
 	} else {
-		obs_data_set_string(settings, "server", QT_TO_UTF8(ui->customServer->text().trimmed()));
-		obs_data_set_bool(settings, "use_auth", ui->useAuth->isChecked());
-		if (ui->useAuth->isChecked()) {
-			obs_data_set_string(settings, "username", QT_TO_UTF8(ui->authUsername->text()));
-			obs_data_set_string(settings, "password", QT_TO_UTF8(ui->authPw->text()));
+		obs_data_set_string(settings, "server", QT_TO_UTF8(streamUi->customServer->text().trimmed()));
+		obs_data_set_bool(settings, "use_auth", streamUi->useAuth->isChecked());
+		if (streamUi->useAuth->isChecked()) {
+			obs_data_set_string(settings, "username", QT_TO_UTF8(streamUi->authUsername->text()));
+			obs_data_set_string(settings, "password", QT_TO_UTF8(streamUi->authPw->text()));
 		}
 	}
 
 	if (!!auth && strcmp(auth->service(), "Twitch") == 0) {
 		bool choiceExists = config_has_user_value(main->Config(), "Twitch", "AddonChoice");
 		int currentChoice = static_cast<int>(config_get_int(main->Config(), "Twitch", "AddonChoice"));
-		int newChoice = ui->twitchAddonDropdown->currentIndex();
+		int newChoice = streamUi->twitchAddonDropdown->currentIndex();
 
 		config_set_int(main->Config(), "Twitch", "AddonChoice", newChoice);
 
@@ -360,16 +374,16 @@ void OBSBasicSettings::SaveStream1Settings()
 			forceAuthReload = true;
 		}
 
-		obs_data_set_bool(settings, "bwtest", ui->bandwidthTestEnable->isChecked());
+		obs_data_set_bool(settings, "bwtest", streamUi->bandwidthTestEnable->isChecked());
 	} else {
 		obs_data_set_bool(settings, "bwtest", false);
 	}
 
 	if (whip) {
 		obs_data_set_string(settings, "service", "WHIP");
-		obs_data_set_string(settings, "bearer_token", QT_TO_UTF8(ui->key->text()));
+		obs_data_set_string(settings, "bearer_token", QT_TO_UTF8(streamUi->key->text()));
 	} else {
-		obs_data_set_string(settings, "key", QT_TO_UTF8(ui->key->text()));
+		obs_data_set_string(settings, "key", QT_TO_UTF8(streamUi->key->text()));
 	}
 
 	OBSServiceAutoRelease newService = obs_service_create(service_id, "default_service", settings, hotkeyData);
@@ -388,45 +402,47 @@ void OBSBasicSettings::SaveStream1Settings()
 		main->SetBroadcastFlowEnabled(false);
 	}
 
-	SaveCheckBox(ui->ignoreRecommended, "Stream1", "IgnoreRecommended");
+	SaveCheckBox(streamUi->ignoreRecommended, "Stream1", "IgnoreRecommended");
 
 	auto oldWHIPSimulcastTotalLayers = config_get_int(main->Config(), "Stream1", "WHIPSimulcastTotalLayers");
-	SaveSpinBox(ui->whipSimulcastTotalLayers, "Stream1", "WHIPSimulcastTotalLayers");
+	SaveSpinBox(streamUi->whipSimulcastTotalLayers, "Stream1", "WHIPSimulcastTotalLayers");
 
 	auto oldMultitrackVideoSetting = config_get_bool(main->Config(), "Stream1", "EnableMultitrackVideo");
 
 	if (!IsCustomService()) {
 		OBSDataAutoRelease probe_settings = obs_data_create();
-		obs_data_set_string(probe_settings, "service", QT_TO_UTF8(ui->service->currentText()));
+		obs_data_set_string(probe_settings, "service", QT_TO_UTF8(streamUi->service->currentText()));
 		OBSServiceAutoRelease temp_service =
 			obs_service_create_private("rtmp_common", "auto config query service", probe_settings);
 		probe_settings = obs_service_get_settings(temp_service);
 		auto available = obs_data_has_user_value(probe_settings, "multitrack_video_configuration_url");
 
 		if (available) {
-			SaveCheckBox(ui->enableMultitrackVideo, "Stream1", "EnableMultitrackVideo");
+			SaveCheckBox(streamUi->enableMultitrackVideo, "Stream1", "EnableMultitrackVideo");
 		} else {
 			config_remove_value(main->Config(), "Stream1", "EnableMultitrackVideo");
 		}
 	} else {
-		SaveCheckBox(ui->enableMultitrackVideo, "Stream1", "EnableMultitrackVideo");
+		SaveCheckBox(streamUi->enableMultitrackVideo, "Stream1", "EnableMultitrackVideo");
 	}
-	SaveCheckBox(ui->multitrackVideoMaximumAggregateBitrateAuto, "Stream1",
+	SaveCheckBox(streamUi->multitrackVideoMaximumAggregateBitrateAuto, "Stream1",
 		     "MultitrackVideoMaximumAggregateBitrateAuto");
-	SaveSpinBox(ui->multitrackVideoMaximumAggregateBitrate, "Stream1", "MultitrackVideoMaximumAggregateBitrate");
-	SaveCheckBox(ui->multitrackVideoMaximumVideoTracksAuto, "Stream1", "MultitrackVideoMaximumVideoTracksAuto");
-	SaveSpinBox(ui->multitrackVideoMaximumVideoTracks, "Stream1", "MultitrackVideoMaximumVideoTracks");
-	SaveCheckBox(ui->multitrackVideoStreamDumpEnable, "Stream1", "MultitrackVideoStreamDumpEnabled");
-	SaveCheckBox(ui->multitrackVideoDisableBFrames, "Stream1", "MultitrackVideoDisableBFrames");
-	SaveCheckBox(ui->multitrackVideoDisableLookahead, "Stream1", "MultitrackVideoDisableLookahead");
-	SaveComboData(ui->multitrackVideoPreset, "Stream1", "MultitrackVideoPreset");
-	SaveComboData(ui->multitrackVideoTune, "Stream1", "MultitrackVideoTune");
-	SaveCheckBox(ui->multitrackVideoConfigOverrideEnable, "Stream1", "MultitrackVideoConfigOverrideEnabled");
-	SaveText(ui->multitrackVideoConfigOverride, "Stream1", "MultitrackVideoConfigOverride");
-	SaveComboData(ui->multitrackVideoAdditionalCanvas, "Stream1", "MultitrackExtraCanvas");
+	SaveSpinBox(streamUi->multitrackVideoMaximumAggregateBitrate, "Stream1",
+		    "MultitrackVideoMaximumAggregateBitrate");
+	SaveCheckBox(streamUi->multitrackVideoMaximumVideoTracksAuto, "Stream1",
+		     "MultitrackVideoMaximumVideoTracksAuto");
+	SaveSpinBox(streamUi->multitrackVideoMaximumVideoTracks, "Stream1", "MultitrackVideoMaximumVideoTracks");
+	SaveCheckBox(streamUi->multitrackVideoStreamDumpEnable, "Stream1", "MultitrackVideoStreamDumpEnabled");
+	SaveCheckBox(streamUi->multitrackVideoDisableBFrames, "Stream1", "MultitrackVideoDisableBFrames");
+	SaveCheckBox(streamUi->multitrackVideoDisableLookahead, "Stream1", "MultitrackVideoDisableLookahead");
+	SaveComboData(streamUi->multitrackVideoPreset, "Stream1", "MultitrackVideoPreset");
+	SaveComboData(streamUi->multitrackVideoTune, "Stream1", "MultitrackVideoTune");
+	SaveCheckBox(streamUi->multitrackVideoConfigOverrideEnable, "Stream1", "MultitrackVideoConfigOverrideEnabled");
+	SaveText(streamUi->multitrackVideoConfigOverride, "Stream1", "MultitrackVideoConfigOverride");
+	SaveComboData(streamUi->multitrackVideoAdditionalCanvas, "Stream1", "MultitrackExtraCanvas");
 
-	if (oldMultitrackVideoSetting != ui->enableMultitrackVideo->isChecked() ||
-	    oldWHIPSimulcastTotalLayers != ui->whipSimulcastTotalLayers->value()) {
+	if (oldMultitrackVideoSetting != streamUi->enableMultitrackVideo->isChecked() ||
+	    oldWHIPSimulcastTotalLayers != streamUi->whipSimulcastTotalLayers->value()) {
 		main->ResetOutputs();
 	}
 
@@ -436,11 +452,11 @@ void OBSBasicSettings::SaveStream1Settings()
 void OBSBasicSettings::UpdateMoreInfoLink()
 {
 	if (IsCustomService() || IsWHIP()) {
-		ui->moreInfoButton->hide();
+		streamUi->moreInfoButton->hide();
 		return;
 	}
 
-	QString serviceName = ui->service->currentText();
+	QString serviceName = streamUi->service->currentText();
 	OBSProperties props = obs_get_service_properties("rtmp_common");
 	obs_property_t *services = obs_properties_get(props, "service");
 
@@ -452,17 +468,17 @@ void OBSBasicSettings::UpdateMoreInfoLink()
 	const char *more_info_link = obs_data_get_string(settings, "more_info_link");
 
 	if (!more_info_link || (*more_info_link == '\0')) {
-		ui->moreInfoButton->hide();
+		streamUi->moreInfoButton->hide();
 	} else {
-		ui->moreInfoButton->setTargetUrl(QUrl(more_info_link));
-		ui->moreInfoButton->show();
+		streamUi->moreInfoButton->setTargetUrl(QUrl(more_info_link));
+		streamUi->moreInfoButton->show();
 	}
 }
 
 void OBSBasicSettings::UpdateKeyLink()
 {
-	QString serviceName = ui->service->currentText();
-	QString customServer = ui->customServer->text().trimmed();
+	QString serviceName = streamUi->service->currentText();
+	QString customServer = streamUi->customServer->text().trimmed();
 	QString streamKeyLink;
 
 	OBSProperties props = obs_get_service_properties("rtmp_common");
@@ -480,14 +496,14 @@ void OBSBasicSettings::UpdateKeyLink()
 	}
 
 	if (serviceName == "Dacast") {
-		ui->streamKeyLabel->setText(QTStr("Basic.AutoConfig.StreamPage.EncoderKey"));
-		ui->streamKeyLabel->setToolTip("");
+		streamUi->streamKeyLabel->setText(QTStr("Basic.AutoConfig.StreamPage.EncoderKey"));
+		streamUi->streamKeyLabel->setToolTip("");
 	} else if (IsWHIP()) {
-		ui->streamKeyLabel->setText(QTStr("Basic.AutoConfig.StreamPage.BearerToken"));
-		ui->streamKeyLabel->setToolTip("");
+		streamUi->streamKeyLabel->setText(QTStr("Basic.AutoConfig.StreamPage.BearerToken"));
+		streamUi->streamKeyLabel->setToolTip("");
 	} else if (!IsCustomService()) {
-		ui->streamKeyLabel->setText(QTStr("Basic.AutoConfig.StreamPage.StreamKey"));
-		ui->streamKeyLabel->setToolTip("");
+		streamUi->streamKeyLabel->setText(QTStr("Basic.AutoConfig.StreamPage.StreamKey"));
+		streamUi->streamKeyLabel->setToolTip("");
 	} else {
 		/* add tooltips for stream key, user, password fields */
 		QString file = !App()->IsThemeDark() ? ":/res/images/help.svg" : ":/res/images/help_light.svg";
@@ -495,21 +511,21 @@ void OBSBasicSettings::UpdateKeyLink()
 				vertical-align: bottom;  \
 				' /></html>";
 
-		ui->streamKeyLabel->setText(lStr.arg(QTStr("Basic.AutoConfig.StreamPage.StreamKey"), file));
-		ui->streamKeyLabel->setToolTip(QTStr("Basic.AutoConfig.StreamPage.StreamKey.ToolTip"));
+		streamUi->streamKeyLabel->setText(lStr.arg(QTStr("Basic.AutoConfig.StreamPage.StreamKey"), file));
+		streamUi->streamKeyLabel->setToolTip(QTStr("Basic.AutoConfig.StreamPage.StreamKey.ToolTip"));
 
-		ui->authUsernameLabel->setText(lStr.arg(QTStr("Basic.Settings.Stream.Custom.Username"), file));
-		ui->authUsernameLabel->setToolTip(QTStr("Basic.Settings.Stream.Custom.Username.ToolTip"));
+		streamUi->authUsernameLabel->setText(lStr.arg(QTStr("Basic.Settings.Stream.Custom.Username"), file));
+		streamUi->authUsernameLabel->setToolTip(QTStr("Basic.Settings.Stream.Custom.Username.ToolTip"));
 
-		ui->authPwLabel->setText(lStr.arg(QTStr("Basic.Settings.Stream.Custom.Password"), file));
-		ui->authPwLabel->setToolTip(QTStr("Basic.Settings.Stream.Custom.Password.ToolTip"));
+		streamUi->authPwLabel->setText(lStr.arg(QTStr("Basic.Settings.Stream.Custom.Password"), file));
+		streamUi->authPwLabel->setToolTip(QTStr("Basic.Settings.Stream.Custom.Password.ToolTip"));
 	}
 
 	if (QString(streamKeyLink).isNull() || QString(streamKeyLink).isEmpty()) {
-		ui->getStreamKeyButton->hide();
+		streamUi->getStreamKeyButton->hide();
 	} else {
-		ui->getStreamKeyButton->setTargetUrl(QUrl(streamKeyLink));
-		ui->getStreamKeyButton->show();
+		streamUi->getStreamKeyButton->setTargetUrl(QUrl(streamKeyLink));
+		streamUi->getStreamKeyButton->show();
 	}
 }
 
@@ -524,8 +540,8 @@ void OBSBasicSettings::LoadServices(bool showAll)
 	obs_property_t *prop = obs_properties_get(props, "show_all");
 	obs_property_modified(prop, settings);
 
-	ui->service->blockSignals(true);
-	ui->service->clear();
+	streamUi->service->blockSignals(true);
+	streamUi->service->clear();
 
 	QStringList names;
 
@@ -541,29 +557,29 @@ void OBSBasicSettings::LoadServices(bool showAll)
 	}
 
 	for (QString &name : names) {
-		ui->service->addItem(name);
+		streamUi->service->addItem(name);
 	}
 
 	if (obs_is_output_protocol_registered("WHIP")) {
-		ui->service->addItem(QTStr("WHIP"), QVariant((int)SettingsListOpt::WHIP));
+		streamUi->service->addItem(QTStr("WHIP"), QVariant((int)SettingsListOpt::WHIP));
 	}
 
 	if (!showAll) {
-		ui->service->addItem(QTStr("Basic.AutoConfig.StreamPage.Service.ShowAll"),
-				     QVariant((int)SettingsListOpt::ShowAll));
+		streamUi->service->addItem(QTStr("Basic.AutoConfig.StreamPage.Service.ShowAll"),
+					   QVariant((int)SettingsListOpt::ShowAll));
 	}
 
-	ui->service->insertItem(0, QTStr("Basic.AutoConfig.StreamPage.Service.Custom"),
-				QVariant((int)SettingsListOpt::Custom));
+	streamUi->service->insertItem(0, QTStr("Basic.AutoConfig.StreamPage.Service.Custom"),
+				      QVariant((int)SettingsListOpt::Custom));
 
 	if (!lastService.isEmpty()) {
-		int idx = ui->service->findText(lastService);
+		int idx = streamUi->service->findText(lastService);
 		if (idx != -1) {
-			ui->service->setCurrentIndex(idx);
+			streamUi->service->setCurrentIndex(idx);
 		}
 	}
 
-	ui->service->blockSignals(false);
+	streamUi->service->blockSignals(false);
 }
 
 static inline bool is_auth_service(const std::string &service)
@@ -576,46 +592,46 @@ static inline bool is_external_oauth(const std::string &service)
 	return Auth::External(service);
 }
 
-static void reset_service_ui_fields(Ui::OBSBasicSettings *ui, std::string &service, bool loading)
+static void reset_service_ui_fields(Ui::OBSBasicSettingsStream *streamUi, std::string &service, bool loading)
 {
 	bool external_oauth = is_external_oauth(service);
 	if (external_oauth) {
-		ui->streamKeyWidget->setVisible(false);
-		ui->streamKeyLabel->setVisible(false);
-		ui->connectAccount2->setVisible(true);
-		ui->useStreamKeyAdv->setVisible(true);
-		ui->streamStackWidget->setCurrentIndex((int)Section::StreamKey);
+		streamUi->streamKeyWidget->setVisible(false);
+		streamUi->streamKeyLabel->setVisible(false);
+		streamUi->connectAccount2->setVisible(true);
+		streamUi->useStreamKeyAdv->setVisible(true);
+		streamUi->streamStackWidget->setCurrentIndex((int)Section::StreamKey);
 	} else if (cef) {
-		QString key = ui->key->text();
+		QString key = streamUi->key->text();
 		bool can_auth = is_auth_service(service);
 		int page = can_auth && (!loading || key.isEmpty()) ? (int)Section::Connect : (int)Section::StreamKey;
 
-		ui->streamStackWidget->setCurrentIndex(page);
-		ui->streamKeyWidget->setVisible(true);
-		ui->streamKeyLabel->setVisible(true);
-		ui->connectAccount2->setVisible(can_auth);
-		ui->useStreamKeyAdv->setVisible(false);
+		streamUi->streamStackWidget->setCurrentIndex(page);
+		streamUi->streamKeyWidget->setVisible(true);
+		streamUi->streamKeyLabel->setVisible(true);
+		streamUi->connectAccount2->setVisible(can_auth);
+		streamUi->useStreamKeyAdv->setVisible(false);
 	} else {
-		ui->connectAccount2->setVisible(false);
-		ui->useStreamKeyAdv->setVisible(false);
-		ui->streamStackWidget->setCurrentIndex((int)Section::StreamKey);
+		streamUi->connectAccount2->setVisible(false);
+		streamUi->useStreamKeyAdv->setVisible(false);
+		streamUi->streamStackWidget->setCurrentIndex((int)Section::StreamKey);
 	}
 
-	ui->connectedAccountLabel->setVisible(false);
-	ui->connectedAccountText->setVisible(false);
-	ui->disconnectAccount->setVisible(false);
+	streamUi->connectedAccountLabel->setVisible(false);
+	streamUi->connectedAccountText->setVisible(false);
+	streamUi->disconnectAccount->setVisible(false);
 }
 
 #ifdef YOUTUBE_ENABLED
-static void get_yt_ch_title(Ui::OBSBasicSettings *ui)
+static void get_yt_ch_title(Ui::OBSBasicSettingsStream *streamUi)
 {
 	const char *name = config_get_string(OBSBasic::Get()->Config(), "YouTube", "ChannelName");
 	if (name) {
-		ui->connectedAccountText->setText(name);
+		streamUi->connectedAccountText->setText(name);
 	} else {
 		// if we still not changed the service page
-		if (IsYouTubeService(QT_TO_UTF8(ui->service->currentText()))) {
-			ui->connectedAccountText->setText(QTStr("Auth.LoadingChannel.Error"));
+		if (IsYouTubeService(QT_TO_UTF8(streamUi->service->currentText()))) {
+			streamUi->connectedAccountText->setText(QTStr("Auth.LoadingChannel.Error"));
 		}
 	}
 }
@@ -623,12 +639,12 @@ static void get_yt_ch_title(Ui::OBSBasicSettings *ui)
 
 void OBSBasicSettings::UseStreamKeyAdvClicked()
 {
-	ui->streamKeyWidget->setVisible(true);
-	ui->streamKeyLabel->setVisible(true);
-	ui->useStreamKeyAdv->setVisible(false);
+	streamUi->streamKeyWidget->setVisible(true);
+	streamUi->streamKeyLabel->setVisible(true);
+	streamUi->useStreamKeyAdv->setVisible(false);
 }
 
-void OBSBasicSettings::on_service_currentIndexChanged(int idx)
+void OBSBasicSettings::ServiceSelected(int idx)
 {
 	struct Selection {
 		OBSBasicSettings *settings;
@@ -639,12 +655,12 @@ void OBSBasicSettings::on_service_currentIndexChanged(int idx)
 	ops.param = &selection;
 	ops.is_show_all = [](void *param) {
 		auto *s = static_cast<Selection *>(param)->settings;
-		return s->ui->service->currentData().toInt() == (int)SettingsListOpt::ShowAll;
+		return s->streamUi->service->currentData().toInt() == (int)SettingsListOpt::ShowAll;
 	};
 	ops.show_all = [](void *param) {
 		auto *s = static_cast<Selection *>(param)->settings;
 		s->LoadServices(true);
-		s->ui->service->showPopup();
+		s->streamUi->service->showPopup();
 	};
 	ops.service_changed = [](void *param) {
 		auto *sel = static_cast<Selection *>(param);
@@ -654,7 +670,7 @@ void OBSBasicSettings::on_service_currentIndexChanged(int idx)
 		auto *s = static_cast<Selection *>(param)->settings;
 		if (!s->loading) {
 			s->stream1Changed = true;
-			s->ui->service->setProperty("changed", QVariant(true));
+			s->streamUi->service->setProperty("changed", QVariant(true));
 			s->EnableApplyButton(true);
 		}
 	};
@@ -679,7 +695,7 @@ void OBSBasicSettings::UpdateServiceFields(int idx)
 	if (ServiceSupportsCodecCheck() && UpdateResFPSLimits()) {
 		lastServiceIdx = idx;
 		if (idx == 0) {
-			lastCustomServer = ui->customServer->text();
+			lastCustomServer = streamUi->customServer->text();
 		}
 	}
 
@@ -692,13 +708,13 @@ void OBSBasicSettings::UpdateServiceFields(int idx)
 	}
 
 	if (IsWHIP()) {
-		ui->whipSimulcastGroupBox->show();
+		streamUi->whipSimulcastGroupBox->show();
 	} else {
-		ui->whipSimulcastGroupBox->hide();
+		streamUi->whipSimulcastGroupBox->hide();
 	}
 }
 
-void OBSBasicSettings::on_customServer_textChanged(const QString &)
+void OBSBasicSettings::CustomServerChanged(const QString &)
 {
 	UpdateKeyLink();
 
@@ -707,7 +723,7 @@ void OBSBasicSettings::on_customServer_textChanged(const QString &)
 	UpdateMultitrackVideo();
 
 	if (ServiceSupportsCodecCheck()) {
-		lastCustomServer = ui->customServer->text();
+		lastCustomServer = streamUi->customServer->text();
 	}
 
 	SwapMultiTrack(QT_TO_UTF8(protocol));
@@ -715,38 +731,38 @@ void OBSBasicSettings::on_customServer_textChanged(const QString &)
 
 void OBSBasicSettings::ServiceChanged(bool resetFields)
 {
-	std::string service = ui->service->currentText().toStdString();
+	std::string service = streamUi->service->currentText().toStdString();
 	bool custom = IsCustomService();
 	bool whip = IsWHIP();
 
-	ui->disconnectAccount->setVisible(false);
-	ui->bandwidthTestEnable->setVisible(false);
-	ui->twitchAddonDropdown->setVisible(false);
-	ui->twitchAddonLabel->setVisible(false);
+	streamUi->disconnectAccount->setVisible(false);
+	streamUi->bandwidthTestEnable->setVisible(false);
+	streamUi->twitchAddonDropdown->setVisible(false);
+	streamUi->twitchAddonLabel->setVisible(false);
 
 	if (resetFields || lastService != service.c_str()) {
-		reset_service_ui_fields(ui.get(), service, loading);
+		reset_service_ui_fields(streamUi.get(), service, loading);
 
-		ui->enableMultitrackVideo->setChecked(
+		streamUi->enableMultitrackVideo->setChecked(
 			config_get_bool(main->Config(), "Stream1", "EnableMultitrackVideo"));
 		UpdateMultitrackVideo();
 	}
 
-	ui->useAuth->setVisible(custom);
-	ui->authUsernameLabel->setVisible(custom);
-	ui->authUsername->setVisible(custom);
-	ui->authPwLabel->setVisible(custom);
-	ui->authPwWidget->setVisible(custom);
+	streamUi->useAuth->setVisible(custom);
+	streamUi->authUsernameLabel->setVisible(custom);
+	streamUi->authUsername->setVisible(custom);
+	streamUi->authPwLabel->setVisible(custom);
+	streamUi->authPwWidget->setVisible(custom);
 
 	if (custom || whip) {
-		ui->destinationLayout->insertRow(1, ui->serverLabel, ui->serverStackedWidget);
+		streamUi->destinationLayout->insertRow(1, streamUi->serverLabel, streamUi->serverStackedWidget);
 
-		ui->serverStackedWidget->setCurrentIndex(1);
-		ui->serverStackedWidget->setVisible(true);
-		ui->serverLabel->setVisible(true);
-		on_useAuth_toggled();
+		streamUi->serverStackedWidget->setCurrentIndex(1);
+		streamUi->serverStackedWidget->setVisible(true);
+		streamUi->serverLabel->setVisible(true);
+		UseAuthToggled();
 	} else {
-		ui->serverStackedWidget->setCurrentIndex(0);
+		streamUi->serverStackedWidget->setCurrentIndex(0);
 	}
 
 	auth.reset();
@@ -770,11 +786,11 @@ void OBSBasicSettings::ServiceChanged(bool resetFields)
 QString OBSBasicSettings::FindProtocol()
 {
 	if (IsCustomService()) {
-		if (ui->customServer->text().isEmpty()) {
+		if (streamUi->customServer->text().isEmpty()) {
 			return QString("RTMP");
 		}
 
-		QString server = ui->customServer->text();
+		QString server = streamUi->customServer->text();
 
 		if (obs_is_output_protocol_registered("RTMPS") && server.startsWith("rtmps://")) {
 			return QString("RTMPS");
@@ -794,7 +810,7 @@ QString OBSBasicSettings::FindProtocol()
 
 		OBSDataAutoRelease settings = obs_data_create();
 
-		obs_data_set_string(settings, "service", QT_TO_UTF8(ui->service->currentText()));
+		obs_data_set_string(settings, "service", QT_TO_UTF8(streamUi->service->currentText()));
 		obs_property_modified(services, settings);
 
 		const char *protocol_name = obs_data_get_string(settings, "protocol");
@@ -808,7 +824,7 @@ QString OBSBasicSettings::FindProtocol()
 
 void OBSBasicSettings::UpdateServerList()
 {
-	QString serviceName = ui->service->currentText();
+	QString serviceName = streamUi->service->currentText();
 
 	lastService = serviceName;
 
@@ -822,39 +838,39 @@ void OBSBasicSettings::UpdateServerList()
 
 	obs_property_t *servers = obs_properties_get(props, "server");
 
-	ui->server->clear();
+	streamUi->server->clear();
 
 	size_t servers_count = obs_property_list_item_count(servers);
 	for (size_t i = 0; i < servers_count; i++) {
 		const char *name = obs_property_list_item_name(servers, i);
 		const char *server = obs_property_list_item_string(servers, i);
-		ui->server->addItem(name, server);
+		streamUi->server->addItem(name, server);
 	}
 
 	if (serviceName == "Twitch" || serviceName == "Amazon IVS") {
-		ui->server->addItem(QTStr("Basic.Settings.Stream.SpecifyCustomServer"), CustomServerUUID());
+		streamUi->server->addItem(QTStr("Basic.Settings.Stream.SpecifyCustomServer"), CustomServerUUID());
 	}
 }
 
-void OBSBasicSettings::on_show_clicked()
+void OBSBasicSettings::ShowKeyClicked()
 {
-	if (ui->key->echoMode() == QLineEdit::Password) {
-		ui->key->setEchoMode(QLineEdit::Normal);
-		ui->show->setText(QTStr("Hide"));
+	if (streamUi->key->echoMode() == QLineEdit::Password) {
+		streamUi->key->setEchoMode(QLineEdit::Normal);
+		streamUi->show->setText(QTStr("Hide"));
 	} else {
-		ui->key->setEchoMode(QLineEdit::Password);
-		ui->show->setText(QTStr("Show"));
+		streamUi->key->setEchoMode(QLineEdit::Password);
+		streamUi->show->setText(QTStr("Show"));
 	}
 }
 
-void OBSBasicSettings::on_authPwShow_clicked()
+void OBSBasicSettings::AuthPwShowClicked()
 {
-	if (ui->authPw->echoMode() == QLineEdit::Password) {
-		ui->authPw->setEchoMode(QLineEdit::Normal);
-		ui->authPwShow->setText(QTStr("Hide"));
+	if (streamUi->authPw->echoMode() == QLineEdit::Password) {
+		streamUi->authPw->setEchoMode(QLineEdit::Normal);
+		streamUi->authPwShow->setText(QTStr("Hide"));
 	} else {
-		ui->authPw->setEchoMode(QLineEdit::Password);
-		ui->authPwShow->setText(QTStr("Show"));
+		streamUi->authPw->setEchoMode(QLineEdit::Password);
+		streamUi->authPwShow->setText(QTStr("Show"));
 	}
 }
 
@@ -873,16 +889,16 @@ OBSService OBSBasicSettings::SpawnTempService()
 	OBSDataAutoRelease settings = obs_data_create();
 
 	if (!custom && !whip) {
-		obs_data_set_string(settings, "service", QT_TO_UTF8(ui->service->currentText()));
-		obs_data_set_string(settings, "server", QT_TO_UTF8(ui->server->currentData().toString()));
+		obs_data_set_string(settings, "service", QT_TO_UTF8(streamUi->service->currentText()));
+		obs_data_set_string(settings, "server", QT_TO_UTF8(streamUi->server->currentData().toString()));
 	} else {
-		obs_data_set_string(settings, "server", QT_TO_UTF8(ui->customServer->text().trimmed()));
+		obs_data_set_string(settings, "server", QT_TO_UTF8(streamUi->customServer->text().trimmed()));
 	}
 
 	if (whip) {
-		obs_data_set_string(settings, "bearer_token", QT_TO_UTF8(ui->key->text()));
+		obs_data_set_string(settings, "bearer_token", QT_TO_UTF8(streamUi->key->text()));
 	} else {
-		obs_data_set_string(settings, "key", QT_TO_UTF8(ui->key->text()));
+		obs_data_set_string(settings, "key", QT_TO_UTF8(streamUi->key->text()));
 	}
 
 	OBSServiceAutoRelease newService = obs_service_create(service_id, "temp_service", settings, nullptr);
@@ -897,45 +913,45 @@ void OBSBasicSettings::OnOAuthStreamKeyConnected()
 		bool validKey = !a->key().empty();
 
 		if (validKey) {
-			ui->key->setText(QT_UTF8(a->key().c_str()));
+			streamUi->key->setText(QT_UTF8(a->key().c_str()));
 		}
 
-		ui->streamKeyWidget->setVisible(false);
-		ui->streamKeyLabel->setVisible(false);
-		ui->connectAccount2->setVisible(false);
-		ui->disconnectAccount->setVisible(true);
-		ui->useStreamKeyAdv->setVisible(false);
+		streamUi->streamKeyWidget->setVisible(false);
+		streamUi->streamKeyLabel->setVisible(false);
+		streamUi->connectAccount2->setVisible(false);
+		streamUi->disconnectAccount->setVisible(true);
+		streamUi->useStreamKeyAdv->setVisible(false);
 
-		ui->connectedAccountLabel->setVisible(false);
-		ui->connectedAccountText->setVisible(false);
+		streamUi->connectedAccountLabel->setVisible(false);
+		streamUi->connectedAccountText->setVisible(false);
 
 		if (strcmp(a->service(), "Twitch") == 0) {
-			ui->bandwidthTestEnable->setVisible(true);
-			ui->twitchAddonLabel->setVisible(true);
-			ui->twitchAddonDropdown->setVisible(true);
+			streamUi->bandwidthTestEnable->setVisible(true);
+			streamUi->twitchAddonLabel->setVisible(true);
+			streamUi->twitchAddonDropdown->setVisible(true);
 		} else {
-			ui->bandwidthTestEnable->setChecked(false);
+			streamUi->bandwidthTestEnable->setChecked(false);
 		}
 #ifdef YOUTUBE_ENABLED
 		if (IsYouTubeService(a->service())) {
-			ui->key->clear();
+			streamUi->key->clear();
 
-			ui->connectedAccountLabel->setVisible(true);
-			ui->connectedAccountText->setVisible(true);
+			streamUi->connectedAccountLabel->setVisible(true);
+			streamUi->connectedAccountText->setVisible(true);
 
-			ui->connectedAccountText->setText(QTStr("Auth.LoadingChannel.Title"));
+			streamUi->connectedAccountText->setText(QTStr("Auth.LoadingChannel.Title"));
 
-			get_yt_ch_title(ui.get());
+			get_yt_ch_title(streamUi.get());
 		}
 #endif
 	}
 
-	ui->streamStackWidget->setCurrentIndex((int)Section::StreamKey);
+	streamUi->streamStackWidget->setCurrentIndex((int)Section::StreamKey);
 }
 
 void OBSBasicSettings::OnAuthConnected()
 {
-	std::string service = ui->service->currentText().toStdString();
+	std::string service = streamUi->service->currentText().toStdString();
 	Auth::Type type = Auth::AuthType(service);
 
 	if (type == Auth::Type::OAuth_StreamKey || type == Auth::Type::OAuth_LinkedAccount) {
@@ -948,9 +964,9 @@ void OBSBasicSettings::OnAuthConnected()
 	}
 }
 
-void OBSBasicSettings::on_connectAccount_clicked()
+void OBSBasicSettings::ConnectAccountClicked()
 {
-	std::string service = ui->service->currentText().toStdString();
+	std::string service = streamUi->service->currentText().toStdString();
 
 	OAuth::DeleteCookies(service);
 
@@ -966,14 +982,14 @@ void OBSBasicSettings::on_connectAccount_clicked()
 		}
 #endif
 
-		ui->useStreamKeyAdv->setVisible(false);
+		streamUi->useStreamKeyAdv->setVisible(false);
 	}
 }
 
 #define DISCONNECT_COMFIRM_TITLE "Basic.AutoConfig.StreamPage.DisconnectAccount.Confirm.Title"
 #define DISCONNECT_COMFIRM_TEXT "Basic.AutoConfig.StreamPage.DisconnectAccount.Confirm.Text"
 
-void OBSBasicSettings::on_disconnectAccount_clicked()
+void OBSBasicSettings::DisconnectAccountClicked()
 {
 	QMessageBox::StandardButton button;
 
@@ -987,23 +1003,23 @@ void OBSBasicSettings::on_disconnectAccount_clicked()
 	auth.reset();
 	main->SetBroadcastFlowEnabled(false);
 
-	std::string service = ui->service->currentText().toStdString();
+	std::string service = streamUi->service->currentText().toStdString();
 
 #ifdef BROWSER_AVAILABLE
 	OAuth::DeleteCookies(service);
 #endif
 
-	ui->bandwidthTestEnable->setChecked(false);
+	streamUi->bandwidthTestEnable->setChecked(false);
 
-	reset_service_ui_fields(ui.get(), service, loading);
+	reset_service_ui_fields(streamUi.get(), service, loading);
 
-	ui->bandwidthTestEnable->setVisible(false);
-	ui->twitchAddonDropdown->setVisible(false);
-	ui->twitchAddonLabel->setVisible(false);
-	ui->key->setText("");
+	streamUi->bandwidthTestEnable->setVisible(false);
+	streamUi->twitchAddonDropdown->setVisible(false);
+	streamUi->twitchAddonLabel->setVisible(false);
+	streamUi->key->setText("");
 
-	ui->connectedAccountLabel->setVisible(false);
-	ui->connectedAccountText->setVisible(false);
+	streamUi->connectedAccountLabel->setVisible(false);
+	streamUi->connectedAccountText->setVisible(false);
 
 #ifdef YOUTUBE_ENABLED
 	if (cef_js_avail && IsYouTubeService(service)) {
@@ -1016,36 +1032,36 @@ void OBSBasicSettings::on_disconnectAccount_clicked()
 #endif
 }
 
-void OBSBasicSettings::on_useStreamKey_clicked()
+void OBSBasicSettings::UseStreamKeyClicked()
 {
-	ui->streamStackWidget->setCurrentIndex((int)Section::StreamKey);
+	streamUi->streamStackWidget->setCurrentIndex((int)Section::StreamKey);
 }
 
-void OBSBasicSettings::on_useAuth_toggled()
+void OBSBasicSettings::UseAuthToggled()
 {
 	if (!IsCustomService()) {
 		return;
 	}
 
-	bool use_auth = ui->useAuth->isChecked();
+	bool use_auth = streamUi->useAuth->isChecked();
 
-	ui->authUsernameLabel->setVisible(use_auth);
-	ui->authUsername->setVisible(use_auth);
-	ui->authPwLabel->setVisible(use_auth);
-	ui->authPwWidget->setVisible(use_auth);
+	streamUi->authUsernameLabel->setVisible(use_auth);
+	streamUi->authUsername->setVisible(use_auth);
+	streamUi->authPwLabel->setVisible(use_auth);
+	streamUi->authPwWidget->setVisible(use_auth);
 }
 
 bool OBSBasicSettings::IsCustomServer()
 {
-	return ui->server->currentData() == QVariant{CustomServerUUID()};
+	return streamUi->server->currentData() == QVariant{CustomServerUUID()};
 }
 
-void OBSBasicSettings::on_server_currentIndexChanged(int /*index*/)
+void OBSBasicSettings::ServerSelected(int /*index*/)
 {
 	auto server_is_custom = IsCustomServer();
 
-	ui->serviceCustomServerLabel->setVisible(server_is_custom);
-	ui->serviceCustomServer->setVisible(server_is_custom);
+	streamUi->serviceCustomServerLabel->setVisible(server_is_custom);
+	streamUi->serviceCustomServer->setVisible(server_is_custom);
 }
 
 bool OBSBasicSettings::VodTrackAvailable() const
@@ -1155,8 +1171,8 @@ OBSService OBSBasicSettings::GetStream1Service()
 void OBSBasicSettings::UpdateServiceRecommendations()
 {
 	bool customServer = IsCustomService();
-	ui->ignoreRecommended->setVisible(!customServer);
-	ui->enforceSettingsLabel->setVisible(!customServer);
+	streamUi->ignoreRecommended->setVisible(!customServer);
+	streamUi->enforceSettingsLabel->setVisible(!customServer);
 
 	OBSService service = GetStream1Service();
 
@@ -1211,7 +1227,7 @@ void OBSBasicSettings::UpdateServiceRecommendations()
 #undef ENFORCE_TEXT
 
 #ifdef YOUTUBE_ENABLED
-	if (IsYouTubeService(QT_TO_UTF8(ui->service->currentText()))) {
+	if (IsYouTubeService(QT_TO_UTF8(streamUi->service->currentText()))) {
 		if (!text.isEmpty()) {
 			text += "<br><br>";
 		}
@@ -1224,7 +1240,7 @@ void OBSBasicSettings::UpdateServiceRecommendations()
 			"Google Third-Party Permissions</a>";
 	}
 #endif
-	ui->enforceSettingsLabel->setText(text);
+	streamUi->enforceSettingsLabel->setText(text);
 }
 
 void OBSBasicSettings::DisplayEnforceWarning(bool checked)
@@ -1246,7 +1262,8 @@ void OBSBasicSettings::DisplayEnforceWarning(bool checked)
 #undef ENFORCE_WARNING
 
 	if (button == QMessageBox::No) {
-		QMetaObject::invokeMethod(ui->ignoreRecommended, &QCheckBox::setChecked, Qt::QueuedConnection, false);
+		QMetaObject::invokeMethod(streamUi->ignoreRecommended, &QCheckBox::setChecked, Qt::QueuedConnection,
+					  false);
 		return;
 	}
 
@@ -1323,7 +1340,7 @@ bool OBSBasicSettings::UpdateResFPSLimits()
 	}
 
 	const bool streamInitialized = tabInitState.IsInitialized(SettingsTabPolicy::Tab::Stream);
-	int idx = streamInitialized ? ui->service->currentIndex() : 0;
+	int idx = streamInitialized ? streamUi->service->currentIndex() : 0;
 	if (streamInitialized && idx == -1) {
 		return false;
 	}
@@ -1409,8 +1426,8 @@ bool OBSBasicSettings::UpdateResFPSLimits()
 		/* if the user was already on facebook with an incompatible
 		 * resolution, assume it's an upgrade */
 		if (lastServiceIdx == -1 && lastIgnoreRecommended == -1) {
-			ui->ignoreRecommended->setChecked(true);
-			ui->ignoreRecommended->setProperty("changed", true);
+			streamUi->ignoreRecommended->setChecked(true);
+			streamUi->ignoreRecommended->setProperty("changed", true);
 			stream1Changed = true;
 			EnableApplyButton(true);
 			return UpdateResFPSLimits();
@@ -1436,10 +1453,10 @@ bool OBSBasicSettings::UpdateResFPSLimits()
 
 		if (button == QMessageBox::No) {
 			if (idx != lastServiceIdx) {
-				QMetaObject::invokeMethod(ui->service, &QComboBox::setCurrentIndex,
+				QMetaObject::invokeMethod(streamUi->service, &QComboBox::setCurrentIndex,
 							  Qt::QueuedConnection, lastServiceIdx);
 			} else {
-				QMetaObject::invokeMethod(ui->ignoreRecommended, &QCheckBox::setChecked,
+				QMetaObject::invokeMethod(streamUi->ignoreRecommended, &QCheckBox::setChecked,
 							  Qt::QueuedConnection, true);
 			}
 			return false;
@@ -1685,13 +1702,13 @@ bool OBSBasicSettings::ServiceSupportsCodecCheck()
 	bool acodec_compat = ServiceAndACodecCompatible();
 
 	if (vcodec_compat && acodec_compat) {
-		if (lastServiceIdx != ui->service->currentIndex() || IsCustomService()) {
+		if (lastServiceIdx != streamUi->service->currentIndex() || IsCustomService()) {
 			ResetEncoders(true);
 		}
 		return true;
 	}
 
-	QString service = ui->service->currentText();
+	QString service = streamUi->service->currentText();
 	QString cur_video_name;
 	QString fb_video_name;
 	QString cur_audio_name;
@@ -1744,11 +1761,11 @@ bool OBSBasicSettings::ServiceSupportsCodecCheck()
 #undef WARNING_VAL
 
 	if (button == QMessageBox::No) {
-		if (lastServiceIdx == 0 && lastServiceIdx == ui->service->currentIndex()) {
-			QMetaObject::invokeMethod(ui->customServer, &QLineEdit::setText, Qt::QueuedConnection,
+		if (lastServiceIdx == 0 && lastServiceIdx == streamUi->service->currentIndex()) {
+			QMetaObject::invokeMethod(streamUi->customServer, &QLineEdit::setText, Qt::QueuedConnection,
 						  lastCustomServer);
 		} else {
-			QMetaObject::invokeMethod(ui->service, &QComboBox::setCurrentIndex, Qt::QueuedConnection,
+			QMetaObject::invokeMethod(streamUi->service, &QComboBox::setCurrentIndex, Qt::QueuedConnection,
 						  lastServiceIdx);
 		}
 		return false;
@@ -2060,9 +2077,10 @@ static void setup_ladder_table(QTableWidget *table)
 	table->setTextElideMode(Qt::ElideRight);
 }
 
-static void show_ladder(Ui::OBSBasicSettings *ui, const GoLiveApi::Config &config, const QStringList &canvasNames)
+static void show_ladder(Ui::OBSBasicSettingsStream *streamUi, const GoLiveApi::Config &config,
+			const QStringList &canvasNames)
 {
-	auto *table = ui->multitrackVideoLadder;
+	auto *table = streamUi->multitrackVideoLadder;
 	const size_t rung_count = config.encoder_configurations.size();
 	const size_t audio_count = config.audio_configurations.live.size();
 	std::vector<LadderOwnedSetting> owned(rung_count);
@@ -2170,39 +2188,43 @@ static void show_ladder(Ui::OBSBasicSettings *ui, const GoLiveApi::Config &confi
 		summary += QTStr("Basic.Settings.Stream.MultitrackVideoLadder.Audio").arg(audio_parts.join(", "));
 	}
 
-	ui->multitrackVideoLadderStatus->setTextFormat(Qt::RichText);
-	ui->multitrackVideoLadderStatus->setText(summary);
+	streamUi->multitrackVideoLadderStatus->setTextFormat(Qt::RichText);
+	streamUi->multitrackVideoLadderStatus->setText(summary);
 }
 
 void OBSBasicSettings::UpdateMultitrackVideoLadderStale()
 {
-	ui->multitrackVideoLadderStale->setVisible(ui->multitrackVideoLadder->rowCount() > 0 &&
-						   multitrackLadderKey != MultitrackVideoLadderRequestKey());
+	if (!streamUi) {
+		return;
+	}
+
+	streamUi->multitrackVideoLadderStale->setVisible(streamUi->multitrackVideoLadder->rowCount() > 0 &&
+							 multitrackLadderKey != MultitrackVideoLadderRequestKey());
 }
 
 QString OBSBasicSettings::MultitrackVideoLadderRequestKey() const
 {
 	const QString vod = QString::number(VodTrackEnabled());
 
-	return ui->service->currentText() + '\n' + ui->key->text() + '\n' + ui->customServer->text() + '\n' +
-	       QString::number(ui->multitrackVideoMaximumAggregateBitrateAuto->isChecked()) + '\n' +
-	       QString::number(ui->multitrackVideoMaximumAggregateBitrate->value()) + '\n' +
-	       QString::number(ui->multitrackVideoMaximumVideoTracksAuto->isChecked()) + '\n' +
-	       QString::number(ui->multitrackVideoMaximumVideoTracks->value()) + '\n' +
-	       ui->multitrackVideoAdditionalCanvas->currentData().toString() + '\n' + vod + '\n' +
+	return streamUi->service->currentText() + '\n' + streamUi->key->text() + '\n' + streamUi->customServer->text() +
+	       '\n' + QString::number(streamUi->multitrackVideoMaximumAggregateBitrateAuto->isChecked()) + '\n' +
+	       QString::number(streamUi->multitrackVideoMaximumAggregateBitrate->value()) + '\n' +
+	       QString::number(streamUi->multitrackVideoMaximumVideoTracksAuto->isChecked()) + '\n' +
+	       QString::number(streamUi->multitrackVideoMaximumVideoTracks->value()) + '\n' +
+	       streamUi->multitrackVideoAdditionalCanvas->currentData().toString() + '\n' + vod + '\n' +
 	       QString::number(IsCustomService()) + '\n' +
-	       QString::number(ui->multitrackVideoConfigOverrideEnable->isChecked()) + '\n' +
-	       ui->multitrackVideoConfigOverride->toPlainText();
+	       QString::number(streamUi->multitrackVideoConfigOverrideEnable->isChecked()) + '\n' +
+	       streamUi->multitrackVideoConfigOverride->toPlainText();
 }
 
 void OBSBasicSettings::PreviewMultitrackVideoLadder()
 {
 	auto fail = [&](const QString &message, bool rich) {
-		ui->multitrackVideoLadder->setRowCount(0);
+		streamUi->multitrackVideoLadder->setRowCount(0);
 		multitrackLadderKey.clear();
-		ui->multitrackVideoLadderStale->setVisible(false);
-		ui->multitrackVideoLadderStatus->setTextFormat(rich ? Qt::RichText : Qt::PlainText);
-		ui->multitrackVideoLadderStatus->setText(message);
+		streamUi->multitrackVideoLadderStale->setVisible(false);
+		streamUi->multitrackVideoLadderStatus->setTextFormat(rich ? Qt::RichText : Qt::PlainText);
+		streamUi->multitrackVideoLadderStatus->setText(message);
 	};
 
 	std::vector<OBSCanvasAutoRelease> canvases;
@@ -2210,7 +2232,7 @@ void OBSBasicSettings::PreviewMultitrackVideoLadder()
 	canvases.emplace_back(obs_get_main_canvas());
 	canvasNames << QTStr("Basic.Settings.Stream.MultitrackVideoLadder.CanvasMain");
 
-	const QString extra = ui->multitrackVideoAdditionalCanvas->currentData().toString();
+	const QString extra = streamUi->multitrackVideoAdditionalCanvas->currentData().toString();
 	if (!extra.isEmpty()) {
 		obs_canvas_t *canvas = obs_get_canvas_by_uuid(extra.toUtf8().constData());
 		if (!canvas) {
@@ -2222,18 +2244,18 @@ void OBSBasicSettings::PreviewMultitrackVideoLadder()
 	}
 
 	if (IsCustomService()) {
-		if (!ui->multitrackVideoConfigOverrideEnable->isChecked()) {
+		if (!streamUi->multitrackVideoConfigOverrideEnable->isChecked()) {
 			fail(QTStr("Basic.Settings.Stream.MultitrackVideoLadder.CustomNeedsOverride"), false);
 			return;
 		}
 
 		try {
-			auto parsed =
-				nlohmann::json::parse(ui->multitrackVideoConfigOverride->toPlainText().toStdString());
+			auto parsed = nlohmann::json::parse(
+				streamUi->multitrackVideoConfigOverride->toPlainText().toStdString());
 			GoLiveApi::Config config = parsed;
-			show_ladder(ui.get(), config, canvasNames);
+			show_ladder(streamUi.get(), config, canvasNames);
 			multitrackLadderKey = MultitrackVideoLadderRequestKey();
-			ui->multitrackVideoLadderStale->setVisible(false);
+			streamUi->multitrackVideoLadderStale->setVisible(false);
 		} catch (const nlohmann::json::exception &exception) {
 			fail(QTStr("FailedToStartStream.InvalidCustomConfig") + QStringLiteral("\n") +
 				     QString::fromUtf8(exception.what()),
@@ -2242,13 +2264,13 @@ void OBSBasicSettings::PreviewMultitrackVideoLadder()
 		return;
 	}
 
-	if (ui->key->text().trimmed().isEmpty()) {
+	if (streamUi->key->text().trimmed().isEmpty()) {
 		fail(QTStr("Basic.Settings.Stream.MultitrackVideoLadder.NeedKey"), false);
 		return;
 	}
 
 	OBSDataAutoRelease service_settings = obs_data_create();
-	obs_data_set_string(service_settings, "service", QT_TO_UTF8(ui->service->currentText()));
+	obs_data_set_string(service_settings, "service", QT_TO_UTF8(streamUi->service->currentText()));
 	OBSServiceAutoRelease service = obs_service_create_private("rtmp_common", "ladder preview", service_settings);
 	if (!service) {
 		fail(QTStr("FailedToStartStream.MissingConfigURL"), false);
@@ -2262,12 +2284,12 @@ void OBSBasicSettings::PreviewMultitrackVideoLadder()
 	}
 
 	std::optional<uint64_t> maximum_aggregate_bitrate;
-	if (!ui->multitrackVideoMaximumAggregateBitrateAuto->isChecked()) {
-		maximum_aggregate_bitrate = (uint64_t)ui->multitrackVideoMaximumAggregateBitrate->value();
+	if (!streamUi->multitrackVideoMaximumAggregateBitrateAuto->isChecked()) {
+		maximum_aggregate_bitrate = (uint64_t)streamUi->multitrackVideoMaximumAggregateBitrate->value();
 	}
 	std::optional<uint32_t> maximum_video_tracks;
-	if (!ui->multitrackVideoMaximumVideoTracksAuto->isChecked()) {
-		maximum_video_tracks = (uint32_t)ui->multitrackVideoMaximumVideoTracks->value();
+	if (!streamUi->multitrackVideoMaximumVideoTracksAuto->isChecked()) {
+		maximum_video_tracks = (uint32_t)streamUi->multitrackVideoMaximumVideoTracks->value();
 	}
 
 	const bool vod_track = VodTrackEnabled();
@@ -2278,8 +2300,8 @@ void OBSBasicSettings::PreviewMultitrackVideoLadder()
 		multitrack_video_name = obs_data_get_string(created_settings, "multitrack_video_name");
 	}
 
-	ui->multitrackVideoLadderStatus->setTextFormat(Qt::PlainText);
-	ui->multitrackVideoLadderStatus->setText(QTStr("Basic.Settings.Stream.MultitrackVideoLadder.Fetching"));
+	streamUi->multitrackVideoLadderStatus->setTextFormat(Qt::PlainText);
+	streamUi->multitrackVideoLadderStatus->setText(QTStr("Basic.Settings.Stream.MultitrackVideoLadder.Fetching"));
 	struct WaitCursor {
 		WaitCursor() { QApplication::setOverrideCursor(Qt::WaitCursor); }
 		~WaitCursor() { QApplication::restoreOverrideCursor(); }
@@ -2287,12 +2309,12 @@ void OBSBasicSettings::PreviewMultitrackVideoLadder()
 	QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 
 	try {
-		auto post_data = constructGoLivePost(ui->key->text(), maximum_aggregate_bitrate, maximum_video_tracks,
-						     vod_track, canvases);
+		auto post_data = constructGoLivePost(streamUi->key->text(), maximum_aggregate_bitrate,
+						     maximum_video_tracks, vod_track, canvases);
 		auto config = DownloadGoLiveConfig(this, url, post_data, multitrack_video_name, false);
-		show_ladder(ui.get(), config, canvasNames);
+		show_ladder(streamUi.get(), config, canvasNames);
 		multitrackLadderKey = MultitrackVideoLadderRequestKey();
-		ui->multitrackVideoLadderStale->setVisible(false);
+		streamUi->multitrackVideoLadderStale->setVisible(false);
 	} catch (const MultitrackVideoError &error) {
 		QString message = error.error.isEmpty() ? QTStr("Basic.Settings.Stream.MultitrackVideoLadder.Help")
 							: error.error;

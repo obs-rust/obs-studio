@@ -23,6 +23,7 @@
 #include "ui_OBSBasicSettingsAdvanced.h"
 #include "ui_OBSBasicSettingsAudio.h"
 #include "ui_OBSBasicSettingsOutput.h"
+#include "ui_OBSBasicSettingsStream.h"
 
 #include <utility/FFmpegShared.hpp>
 
@@ -60,6 +61,8 @@ private:
 	OBSBasic *main;
 
 	std::unique_ptr<Ui::OBSBasicSettings> ui;
+	/* The Stream page; null until BuildStreamPage(). */
+	std::unique_ptr<Ui::OBSBasicSettingsStream> streamUi;
 	/* The Output page; null until BuildOutputPage(). */
 	std::unique_ptr<Ui::OBSBasicSettingsOutput> outputUi;
 	/* The Audio page; null until BuildAudioPage(). */
@@ -215,6 +218,7 @@ private:
 
 	void EnsurePageInitialized(int page);
 	void InitOutputPage();
+	void BuildStreamPage();
 	void BuildOutputPage();
 	void BuildAudioPage();
 	void BuildAdvancedPage();
@@ -291,13 +295,13 @@ private slots:
 	void RecreateOutputResolutionWidget();
 	bool UpdateResFPSLimits();
 	void DisplayEnforceWarning(bool checked);
-	void on_show_clicked();
-	void on_authPwShow_clicked();
-	void on_connectAccount_clicked();
-	void on_disconnectAccount_clicked();
-	void on_useStreamKey_clicked();
-	void on_useAuth_toggled();
-	void on_server_currentIndexChanged(int index);
+	void ShowKeyClicked();
+	void AuthPwShowClicked();
+	void ConnectAccountClicked();
+	void DisconnectAccountClicked();
+	void UseStreamKeyClicked();
+	void UseAuthToggled();
+	void ServerSelected(int index);
 
 	void on_hotkeyFilterReset_clicked();
 	void on_hotkeyFilterSearch_textChanged(const QString text);
@@ -410,8 +414,8 @@ private slots:
 	void on_listWidget_itemSelectionChanged();
 	void on_buttonBox_clicked(QAbstractButton *button);
 
-	void on_service_currentIndexChanged(int idx);
-	void on_customServer_textChanged(const QString &text);
+	void ServiceSelected(int idx);
+	void CustomServerChanged(const QString &text);
 
 	void on_outputResolution_editTextChanged(const QString &text);
 	void on_baseResolution_editTextChanged(const QString &text);
