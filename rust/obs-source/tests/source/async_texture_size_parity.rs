@@ -127,8 +127,8 @@ unsafe extern "C" {
     fn obs_source_async_texture_size_format(source: *const c_void) -> i32;
     fn obs_source_async_texture_size_full_range(source: *const c_void) -> bool;
     fn obs_source_async_texture_size_trc(source: *const c_void) -> u8;
-    fn obs_source_async_texture_size_set_width(source: *mut c_void, width: u32);
-    fn obs_source_async_texture_size_set_height(source: *mut c_void, height: u32);
+    fn obs_source_async_texture_size_width_field(source: *mut c_void) -> *mut u32;
+    fn obs_source_async_texture_size_height_field(source: *mut c_void) -> *mut u32;
     fn obs_source_async_texture_size_set_format(source: *mut c_void, format: i32);
     fn obs_source_async_texture_size_set_full_range(source: *mut c_void, full_range: bool);
     fn obs_source_async_texture_size_set_trc(source: *mut c_void, trc: u8);
@@ -355,10 +355,10 @@ impl Host for MutantHost {
         unsafe { obs_source_async_texture_size_trc(s.0) }
     }
     fn set_async_width(&self, s: Src, width: u32) {
-        unsafe { obs_source_async_texture_size_set_width(s.0, width) }
+        unsafe { *obs_source_async_texture_size_width_field(s.0) = width }
     }
     fn set_async_height(&self, s: Src, height: u32) {
-        unsafe { obs_source_async_texture_size_set_height(s.0, height) }
+        unsafe { *obs_source_async_texture_size_height_field(s.0) = height }
     }
     fn set_async_format(&self, s: Src, format: i32) {
         unsafe { obs_source_async_texture_size_set_format(s.0, format) }
