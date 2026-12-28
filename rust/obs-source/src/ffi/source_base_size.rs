@@ -73,7 +73,7 @@ impl Source for Native {
                 has_filter_parent: !link(f.filter_parent).is_null(),
                 enabled: *f.enabled,
                 async_active: (*f.async_active.cast::<AtomicBool>()).load(Ordering::SeqCst),
-                async_rotation: *f.async_rotation,
+                async_rotation: atomic_long(f.async_rotation),
             }
         }
     }

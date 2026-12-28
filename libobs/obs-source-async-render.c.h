@@ -76,7 +76,7 @@ void obs_source_render_async_video(obs_source_t *source)
 		gs_technique_begin(tech);
 		gs_technique_begin_pass(tech, 0);
 
-		long rotation = source->async_rotation;
+		long rotation = os_atomic_load_long(&source->async_rotation);
 		if (rotation) {
 			gs_matrix_push();
 			rotate_async_video(source, rotation);
