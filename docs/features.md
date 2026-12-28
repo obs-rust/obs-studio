@@ -4396,6 +4396,11 @@ area.
   while the audio is closed is dropped. Before, a packet could read the
   freed audio output. *All*, pending merge. Issue
   [#7877](https://github.com/obs-rust/obs-studio/issues/7877).
+- After the audio is reset to another sample rate or speaker layout (for
+  example stereo to 5.1 in Settings > Audio), a source that keeps sending
+  audio in its old format no longer crashes OBS: its next packet is converted
+  to the new format. *All*, pending merge. Issue
+  [#8195](https://github.com/obs-rust/obs-studio/issues/8195).
 - Stopping a stream at the very moment its connection drops now stops it.
   Before, OBS could reconnect a few seconds later and go on streaming after
   the stop. *All*, pending merge. Issue

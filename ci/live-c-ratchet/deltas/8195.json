@@ -1,0 +1,11 @@
+{
+  "reason": "fix: the Rust input path reads and writes the new obs_source field audio_output_generation and frees every audio storage plane through three seam accessors; the field stays in struct obs_source",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 15
+      }
+    }
+  }
+}

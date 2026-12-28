@@ -640,7 +640,8 @@ int main(void)
 		cmocka_unit_test_setup_teardown(waits_for_a_source_destroy_in_progress, startup, shutdown_core),
 		cmocka_unit_test_setup_teardown(reset_waits_for_a_packet_in_progress, startup, shutdown_core),
 		cmocka_unit_test_setup_teardown(closed_audio_drops_a_packet, startup, shutdown_core),
-		cmocka_unit_test_setup_teardown(reset_to_another_layout_converts_the_next_packet, startup, shutdown_core),
+		cmocka_unit_test_setup_teardown(reset_to_another_layout_converts_the_next_packet, startup,
+						shutdown_core),
 	};
 
 	return cmocka_run_group_tests(tests, NULL, NULL);

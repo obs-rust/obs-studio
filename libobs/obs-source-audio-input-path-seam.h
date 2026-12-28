@@ -62,6 +62,8 @@ void obs_source_audio_input_path_seam_set_last_async_compensation(obs_source_t *
 bool obs_source_audio_input_path_seam_get_async_compensation(const obs_source_t *source);
 bool obs_source_audio_input_path_seam_get_audio_failed(const obs_source_t *source);
 void obs_source_audio_input_path_seam_set_audio_failed(obs_source_t *source, bool value);
+long obs_source_audio_input_path_seam_get_audio_output_generation(const obs_source_t *source);
+void obs_source_audio_input_path_seam_set_audio_output_generation(obs_source_t *source, long value);
 size_t obs_source_audio_input_path_seam_get_audio_storage_size(const obs_source_t *source);
 void obs_source_audio_input_path_seam_set_audio_storage_size(obs_source_t *source, size_t value);
 void obs_source_audio_input_path_seam_set_data_frames(obs_source_t *source, uint32_t value);
@@ -76,6 +78,7 @@ void obs_source_audio_input_path_seam_resample(obs_source_t *source, uint8_t *ou
 					       uint64_t *offset, const uint8_t *const data[], uint32_t frames);
 
 void obs_source_audio_input_path_seam_free_storage(obs_source_t *source, size_t plane);
+void obs_source_audio_input_path_seam_clear_storage(obs_source_t *source);
 void obs_source_audio_input_path_seam_alloc_storage(obs_source_t *source, size_t plane, size_t size);
 void obs_source_audio_input_path_seam_copy_to_storage(obs_source_t *source, size_t plane, const uint8_t *data,
 						      size_t size);

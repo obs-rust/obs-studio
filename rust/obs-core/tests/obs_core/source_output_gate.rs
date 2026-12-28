@@ -128,3 +128,25 @@ fn a_close_beats_a_stream_of_packets() {
     });
     assert_eq!(gate.inside(), 0);
 }
+
+/// Each output opened after a close is a new generation (#8195); opening an
+/// open gate is not, and a packet inside reads the generation it entered on.
+#[test]
+fn each_reopen_starts_a_new_generation() {
+    let gate = OutputGate::new();
+    assert_eq!(gate.generation(), 0);
+    gate.open();
+    assert_eq!(gate.generation(), 1);
+    gate.open();
+    assert_eq!(gate.generation(), 1);
+    {
+        let inside = gate.enter().unwrap();
+        assert_eq!(inside.generation(), 1);
+    }
+    gate.close();
+    assert_eq!(gate.generation(), 1);
+    assert!(gate.enter().is_none());
+    gate.open();
+    assert_eq!(gate.generation(), 2);
+    assert_eq!(gate.enter().unwrap().generation(), 2);
+}
