@@ -608,7 +608,8 @@ static void a_fragment_header_is_a_free_box_until_it_is_complete(void **state)
 		frame++;
 		for (; audio * 1024 * 60 <= frame * 48000; audio++) {
 			memset(data, AAC_BYTE, sizeof(data));
-			submit(mux, &aac_encoder, data, 8 + (size_t)(audio % 5), audio * 1024, audio * 1024, 48000, true);
+			submit(mux, &aac_encoder, data, 8 + (size_t)(audio % 5), audio * 1024, audio * 1024, 48000,
+			       true);
 			memset(data, PCM_BYTE, sizeof(data));
 			submit(mux, &pcm_encoder, data, 32, audio * 1024, audio * 1024, 48000, true);
 		}
@@ -631,6 +632,76 @@ static void a_fragment_header_is_a_free_box_until_it_is_complete(void **state)
 
 	mp4_mux_destroy(mux);
 	bfree(log.file.buf);
+}
+
+/* A short write (e.g., disk full) must not corrupt the header: the type stays
+ * "free" and no "moof" patch is written. This serializer truncates the moof
+ * header write to simulate a short write. */
+struct short_write_log {
+	struct box_log inner;
+	size_t max_write; /* truncate writes larger than this */
+};
+
+static size_t short_write_log_write(void *param, const void *data, size_t size)
+{
+	struct short_write_log *r = param;
+	const size_t truncated = size > r->max_write ? r->max_write : size;
+	return box_log_write(&r->inner, data, truncated);
+}
+
+static void a_short_fragment_header_write_stays_free(void **state)
+{
+	(void)state;
+	struct short_write_log log;
+	memset(&log, 0, sizeof(log));
+	log.max_write = 10; /* truncate the moof header (which is > 10 bytes) */
+	log.inner.s = (struct serializer){
+		.data = &log,
+		.write = short_write_log_write,
+		.seek = box_log_seek,
+		.get_pos = box_log_get_pos,
+	};
+
+	struct mp4_mux *mux = mp4_mux_create(NULL, &log.inner.s, MP4_SKIP_FINALISATION, FLAVOR_MP4);
+	assert_non_null(mux);
+	mux->creation_time = 0xe0000000;
+
+	/* Drive frames until the first fragment header is on disk. */
+	int64_t frame = 0, audio = 0;
+	while (mux->fragments_written < 1) {
+		assert_true(frame < 10000);
+		const int64_t in_gop = frame % 30;
+		const int64_t offset = in_gop == 0 || in_gop == 29 ? 1 : in_gop % 2 ? 2 : 0;
+		const bool key = in_gop == 0;
+		uint8_t data[48] = {0, 0, 0, 1, key ? 0x65 : 0x41};
+		memset(data + 5, 0x33, sizeof(data) - 5);
+		submit(mux, &video_encoder, data, 16 + (size_t)(frame % 7), frame - 1 + offset, frame - 1, 60, key);
+		frame++;
+		for (; audio * 1024 * 60 <= frame * 48000; audio++) {
+			memset(data, AAC_BYTE, sizeof(data));
+			submit(mux, &aac_encoder, data, 8 + (size_t)(audio % 5), audio * 1024, audio * 1024, 48000,
+			       true);
+			memset(data, PCM_BYTE, sizeof(data));
+			submit(mux, &pcm_encoder, data, 32, audio * 1024, audio * 1024, 48000, true);
+		}
+	}
+
+	/* The header reached the file as a free box, but no "moof" patch was
+	 * written because the header write was short. */
+	bool free_header = false, moof_patch = false;
+	for (size_t i = 0; i < log.inner.num; i++) {
+		if (log.inner.wrote[i].size > 16 && memcmp(log.inner.wrote[i].head + 4, "free", 4) == 0)
+			free_header = true;
+		if (log.inner.wrote[i].size == 4 && memcmp(log.inner.wrote[i].head, "moof", 4) == 0)
+			moof_patch = true;
+	}
+	print_message("short write: free fragment header: %s, moof patch: %s\n", free_header ? "yes" : "no",
+		      moof_patch ? "yes" : "no");
+	assert_true(free_header);
+	assert_false(moof_patch); /* no patch on a short write */
+
+	mp4_mux_destroy(mux);
+	bfree(log.inner.file.buf);
 }
 
 static void the_final_moov_is_reserved_once(void **state)
@@ -695,6 +766,7 @@ int main(void)
 		cmocka_unit_test(fragments_keep_the_time_of_every_frame),
 		cmocka_unit_test(a_fragment_writes_its_moof_once_without_allocating),
 		cmocka_unit_test(a_fragment_header_is_a_free_box_until_it_is_complete),
+		cmocka_unit_test(a_short_fragment_header_write_stays_free),
 		cmocka_unit_test(the_final_moov_is_reserved_once),
 	};
 	return cmocka_run_group_tests(tests, setup, NULL);

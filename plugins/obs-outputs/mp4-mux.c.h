@@ -483,11 +483,14 @@ static void mp4_flush_fragment(struct mp4_mux *mux)
 	const int64_t moof_start = mux->physical_pos;
 	const size_t moof_size = aod->bytes.num;
 
-	s_write(s, aod->bytes.array, moof_size);
-
-	serializer_seek(s, moof_start + 4, SERIALIZE_SEEK_START);
-	s_write(s, "moof", 4);
-	serializer_seek(s, moof_start + (int64_t)moof_size, SERIALIZE_SEEK_START);
+	const size_t written = s_write(s, aod->bytes.array, moof_size);
+	if (written == moof_size) {
+		/* Only patch the type when the whole header is on disk; a short write
+		 * (e.g., disk full) leaves the incomplete free box, which players skip. */
+		serializer_seek(s, moof_start + 4, SERIALIZE_SEEK_START);
+		s_write(s, "moof", 4);
+		serializer_seek(s, moof_start + (int64_t)moof_size, SERIALIZE_SEEK_START);
+	}
 
 	/* --------------------------------------------------------- */
 	/* Write audio and video samples (in chunks). Also update    */
