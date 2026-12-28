@@ -28,6 +28,7 @@
 
 #define LIMIT_MS 20000
 #define SOURCE_ID "reset_video_graphics_tasks_source"
+#define WAITING_SOURCE_ID "reset_video_graphics_tasks_waiting_source"
 #define OUTPUT_ID "reset_video_graphics_tasks_output"
 
 /* ------------------------------------------------------------------------- */
@@ -400,6 +401,45 @@ static void late_tasks_are_dropped_at_shutdown(void **state)
 	assert_ran("");
 }
 
+static os_event_t *destroy_returned;
+
+static void source_destroy_waits(void *data)
+{
+	(void)data;
+	obs_queue_task(OBS_TASK_GRAPHICS, note, (void *)"x", true);
+	os_event_signal(destroy_returned);
+}
+
+/* The same, but the source waits for its task. Nothing will run it, so the
+ * call has to return, and the shutdown with it (#7995). */
+static void late_tasks_that_wait_are_refused_at_shutdown(void **state)
+{
+	(void)state;
+	REQUIRE_OBS();
+
+	struct obs_source_info info = {
+		.id = WAITING_SOURCE_ID,
+		.type = OBS_SOURCE_TYPE_INPUT,
+		.get_name = source_name,
+		.create = source_create,
+		.destroy = source_destroy_waits,
+	};
+	obs_register_source(&info);
+	assert_non_null(obs_source_create_private(WAITING_SOURCE_ID, "left alive", NULL));
+	assert_int_equal(os_event_init(&destroy_returned, OS_EVENT_TYPE_MANUAL), 0);
+	assert_int_equal(os_event_init(&shutdown_done, OS_EVENT_TYPE_MANUAL), 0);
+
+	pthread_t thread;
+	obs_up = false;
+	assert_int_equal(pthread_create(&thread, NULL, shut_down, NULL), 0);
+	wait_or_die(shutdown_done, "obs_shutdown() did not return");
+	pthread_join(thread, NULL);
+	assert_int_equal(os_event_try(destroy_returned), 0);
+	os_event_destroy(shutdown_done);
+	os_event_destroy(destroy_returned);
+	assert_ran("");
+}
+
 static int setup_without_video(void **state)
 {
 	(void)state;
@@ -447,6 +487,7 @@ int main(void)
 		cmocka_unit_test_setup_teardown(tasks_of_the_last_frame_run_at_shutdown, setup, teardown),
 		cmocka_unit_test_setup_teardown(tasks_run_at_shutdown_without_a_device, setup_without_video, teardown),
 		cmocka_unit_test_setup_teardown(late_tasks_are_dropped_at_shutdown, setup, teardown),
+		cmocka_unit_test_setup_teardown(late_tasks_that_wait_are_refused_at_shutdown, setup, teardown),
 	};
 	cmocka_set_test_filter(getenv("OBS_TEST_CASE"));
 	return cmocka_run_group_tests(tests, NULL, NULL);
