@@ -4,7 +4,8 @@
  * A stereo tone (997 Hz left, 1493 Hz right) plays into a private PipeWire
  * server, which hands it over in blocks of 1024 frames, the usual size on a
  * Linux desktop. The real pipewire_audio_capture source captures it, and once
- * more the real pulse_input_capture source, and libobs mixes it. What the mixer puts out must still be the two tones:
+ * more the real pulse_input_capture source, and libobs mixes it, encodes it or
+ * plays it to the headphones. What comes out must still be the two tones:
  * test_pipewire_audio feeds the source small blocks by hand, and did not see
  * that blocks of more than 512 frames got wrong time stamps, which bent the
  * pitch (#8111).
@@ -158,6 +159,75 @@ static void record(void *param, size_t mix_idx, struct audio_data *data)
 {
 	UNUSED_PARAMETER(mix_idx);
 	keep(param, (const float *)data->data[0], (const float *)data->data[1], data->frames);
+}
+
+/* The headphones: a PipeWire sink that keeps what is played to it. */
+#define PHONES_NODE "obs-e2e-phones"
+
+static struct {
+	struct pw_thread_loop *loop;
+	struct pw_stream *stream;
+} phones;
+
+static void phones_process(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	struct pw_buffer *b = pw_stream_dequeue_buffer(phones.stream);
+	if (!b)
+		return;
+
+	const struct spa_data *data = &b->buffer->datas[0];
+	if (data->data) {
+		const float *in = (const float *)((const uint8_t *)data->data + data->chunk->offset);
+		const uint32_t frames = data->chunk->size / (2 * sizeof(float));
+		for (uint32_t i = 0; i < frames; i++)
+			keep(&recording, &in[2 * i], &in[2 * i + 1], 1);
+	}
+	pw_stream_queue_buffer(phones.stream, b);
+}
+
+static const struct pw_stream_events phones_events = {
+	PW_VERSION_STREAM_EVENTS,
+	.process = phones_process,
+};
+
+static bool phones_start(void)
+{
+	phones.loop = pw_thread_loop_new("phones", NULL);
+	if (!phones.loop)
+		return false;
+
+	struct pw_properties *props = pw_properties_new(PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CLASS, "Audio/Sink",
+							PW_KEY_NODE_NAME, PHONES_NODE, PW_KEY_NODE_FORCE_QUANTUM,
+							"1024", PW_KEY_NODE_FORCE_RATE, "48000", NULL);
+	phones.stream =
+		pw_stream_new_simple(pw_thread_loop_get_loop(phones.loop), PHONES_NODE, props, &phones_events, NULL);
+	if (!phones.stream)
+		return false;
+
+	uint8_t pod[512];
+	struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod, sizeof(pod));
+	struct spa_audio_info_raw info =
+		SPA_AUDIO_INFO_RAW_INIT(.format = SPA_AUDIO_FORMAT_F32, .rate = RATE, .channels = 2,
+					.position = {SPA_AUDIO_CHANNEL_FL, SPA_AUDIO_CHANNEL_FR});
+	const struct spa_pod *params[1] = {spa_format_audio_raw_build(&b, SPA_PARAM_EnumFormat, &info)};
+	if (pw_stream_connect(phones.stream, PW_DIRECTION_INPUT, PW_ID_ANY,
+			      PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS, params, 1) < 0)
+		return false;
+	return pw_thread_loop_start(phones.loop) >= 0;
+}
+
+static void phones_stop(void)
+{
+	if (!phones.loop)
+		return;
+	pw_thread_loop_lock(phones.loop);
+	if (phones.stream)
+		pw_stream_destroy(phones.stream);
+	pw_thread_loop_unlock(phones.loop);
+	pw_thread_loop_stop(phones.loop);
+	pw_thread_loop_destroy(phones.loop);
+	memset(&phones, 0, sizeof(phones));
 }
 
 /* An output that decodes the packets of its audio encoder at once, and keeps
@@ -441,7 +511,7 @@ static int group_setup(void **state)
 	if (obs_open_module(&filters, FILTERS_MODULE_PATH, FILTERS_DATA_PATH) != MODULE_SUCCESS ||
 	    !obs_init_module(filters))
 		return -1;
-	return tone_start() ? 0 : -1;
+	return tone_start() && phones_start() ? 0 : -1;
 }
 
 static int group_teardown(void **state)
@@ -449,6 +519,7 @@ static int group_teardown(void **state)
 	UNUSED_PARAMETER(state);
 	if (!have_display())
 		return 0;
+	phones_stop();
 	tone_stop();
 	obs_shutdown();
 	pw_deinit();
@@ -539,6 +610,7 @@ struct path {
 	const char *source;
 	bool filters;
 	const char *encoder; /* NULL: right from the mixer */
+	bool monitor;        /* what the headphones get instead */
 	struct limits limits;
 };
 
@@ -562,10 +634,14 @@ static bool capture(const struct path *path)
 	}
 
 	obs_output_t *output = NULL;
-	if (path->encoder)
+	if (path->monitor) {
+		assert_true(obs_set_audio_monitoring_device(PHONES_NODE, PHONES_NODE));
+		obs_source_set_monitoring_enabled(source, true);
+	} else if (path->encoder) {
 		output = start_decoder(path->encoder);
-	else
+	} else {
 		obs_add_raw_audio_callback(0, NULL, record, &recording);
+	}
 	obs_set_output_source(0, source);
 
 	/* The first sound can come late: PipeWire links the two streams while
@@ -574,7 +650,7 @@ static bool capture(const struct path *path)
 	const bool full = record_output();
 	if (output)
 		stop_decoder(output);
-	else
+	else if (!path->monitor)
 		obs_remove_raw_audio_callback(0, record, &recording);
 	obs_set_output_source(0, NULL);
 	obs_source_release(source);
@@ -652,6 +728,16 @@ static void aac_keeps_the_tone(void **state)
 					 .limits = {.snr_db = 50.0, .worst = 0.05}});
 }
 
+/* What the user hears of the microphone in the headphones. */
+static void monitoring_is_clean(void **state)
+{
+	UNUSED_PARAMETER(state);
+	capture_and_check(&(struct path){.name = "monitoring",
+					 .source = "pipewire_audio_capture",
+					 .monitor = true,
+					 .limits = UNCHANGED});
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -661,6 +747,7 @@ int main(void)
 		cmocka_unit_test(filters_below_the_threshold_only_change_the_level),
 		cmocka_unit_test(pcm_keeps_the_tone),
 		cmocka_unit_test(aac_keeps_the_tone),
+		cmocka_unit_test(monitoring_is_clean),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }
