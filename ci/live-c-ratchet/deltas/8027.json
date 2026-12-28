@@ -1,0 +1,11 @@
+{
+  "reason": "#8027: clang-format wraps the obs_encoder_configuration_fields initializer after replacing the plain name read with obs_context_name_load.",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 1
+      }
+    }
+  }
+}
