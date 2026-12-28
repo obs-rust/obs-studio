@@ -426,6 +426,12 @@ not get a line.
   that it captures again. *Linux*, 2026-10-29. Issue
   [#2924](https://github.com/obs-rust/obs-studio/issues/2924), PR
   [#2933](https://github.com/obs-rust/obs-studio/pull/2933).
+- **sndio captures stereo and multichannel audio cleanly.** A sndio Input
+  source with more than one channel records what the device delivered, at
+  the right speed, instead of half noise (stereo) or reading past its buffer
+  (4 channels or more). Mono was already right. Builds with `ENABLE_SNDIO`
+  (OpenBSD, FreeBSD, Linux). Issue
+  [#8154](https://github.com/obs-rust/obs-studio/issues/8154).
 - **NDI audio on its own clock stays in the mix.** An NDI source whose sender
   stamps its audio and video on different clocks, such as NDI Test Patterns
   through DistroAV, is heard in the mix and in recordings again. Since
