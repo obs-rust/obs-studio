@@ -1040,7 +1040,7 @@ fn sequences_reach_every_branch() {
     let mut runner = proptest::test_runner::TestRunner::deterministic();
     let mut total = Reached::default();
     let mut pairs = std::collections::BTreeMap::new();
-    for _ in 0..2000 {
+    for _ in 0..obs_c_oracle::parity::cases(2000) {
         let seq = sequence()
             .new_tree(&mut runner)
             .expect("a sequence")
@@ -1092,8 +1092,9 @@ fn sequences_reach_every_branch() {
         ("first frame", total.first_frame),
     ];
     eprintln!("{counts:?} {pairs:?}");
+    let floor = obs_c_oracle::parity::scaled_size(100);
     for (name, count) in counts {
-        assert!(count > 100, "{name}: {count} ({total:?})");
+        assert!(count > floor, "{name}: {count} <= {floor} ({total:?})");
     }
     assert_eq!(
         pairs.len(),
@@ -1647,7 +1648,7 @@ impl std::fmt::Display for Shown<'_> {
 fn buffered_walk_sequences() {
     let mut runner = proptest::test_runner::TestRunner::deterministic();
     let mut changed = Changed::default();
-    for _ in 0..2000 {
+    for _ in 0..obs_c_oracle::parity::cases(2000) {
         let seq = sequence()
             .new_tree(&mut runner)
             .expect("a sequence")

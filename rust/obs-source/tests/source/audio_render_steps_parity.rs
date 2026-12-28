@@ -671,13 +671,27 @@ fn matches_c_with_odd_sample_rates_and_timestamps() {
 #[test]
 fn mutants_differ_from_c() {
     let cases: Vec<Case> = route_grid().into_iter().chain(tick_grid()).collect();
-    for mutant in MUTANTS {
-        let caught = cases.iter().any(|case| {
-            let (c, m, bytes) = compare(case, Side::Mutant(mutant));
-            c != m || !bytes
+    let mut surviving: Vec<Mutant> = MUTANTS.to_vec();
+    for case in &cases {
+        if surviving.is_empty() {
+            break;
+        }
+        let (c, c_source) = run(case, Side::C);
+        surviving.retain(|&mutant| {
+            let (m, m_source) = run(case, Side::Mutant(mutant));
+            // SAFETY: both sources are live; `m_source` is freed right below.
+            let bytes = unsafe { oracle_rs_same(c_source, m_source) };
+            // SAFETY: `m_source` was allocated by `run` above and is freed once.
+            unsafe { oracle_rs_source_free(m_source) };
+            c == m && bytes
         });
-        assert!(caught, "{mutant:?} matched the C on every case");
+        // SAFETY: `c_source` was allocated by `run` above and is freed once.
+        unsafe { oracle_rs_source_free(c_source) };
     }
+    assert!(
+        surviving.is_empty(),
+        "{surviving:?} matched the C on every case"
+    );
 }
 
 #[test]

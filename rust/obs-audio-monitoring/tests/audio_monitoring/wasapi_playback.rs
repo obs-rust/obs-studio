@@ -495,9 +495,9 @@ fn opens_in(fake: &mut Fake, monitor: MonitorId, source: SourceId, seconds: u64)
     let start = fake.playback_now_ns;
     let mut opens = Vec::new();
     while fake.playback_now_ns < start + seconds * SECOND {
-        let before = fake.count("create_enumerator");
+        let before = fake.trace.len();
         call(fake, monitor, source);
-        if fake.count("create_enumerator") > before {
+        if fake.trace[before..].contains(&"create_enumerator") {
             opens.push((fake.playback_now_ns - start) as f64 / SECOND as f64);
         }
         fake.playback_now_ns += SECOND / 100;
