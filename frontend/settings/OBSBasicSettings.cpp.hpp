@@ -398,32 +398,6 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	HookWidget(ui->appearanceDensity2,   CHECK_CHANGED,  APPEAR_CHANGED);
 	HookWidget(ui->appearanceDensity3,   CHECK_CHANGED,  APPEAR_CHANGED);
 	HookWidget(ui->appearanceDensity4,   CHECK_CHANGED,  APPEAR_CHANGED);
-	/* ui->service marks Stream changes in on_service_currentIndexChanged. */
-	ui->service->setProperty("changed", QVariant(false));
-	HookWidget(ui->server,               COMBO_CHANGED,  STREAM1_CHANGED);
-	HookWidget(ui->customServer,         EDIT_CHANGED,   STREAM1_CHANGED);
-	HookWidget(ui->serviceCustomServer,  EDIT_CHANGED,   STREAM1_CHANGED);
-	HookWidget(ui->key,                  EDIT_CHANGED,   STREAM1_CHANGED);
-	HookWidget(ui->bandwidthTestEnable,  CHECK_CHANGED,  STREAM1_CHANGED);
-	HookWidget(ui->twitchAddonDropdown,  COMBO_CHANGED,  STREAM1_CHANGED);
-	HookWidget(ui->useAuth,              CHECK_CHANGED,  STREAM1_CHANGED);
-	HookWidget(ui->authUsername,         EDIT_CHANGED,   STREAM1_CHANGED);
-	HookWidget(ui->authPw,               EDIT_CHANGED,   STREAM1_CHANGED);
-	HookWidget(ui->ignoreRecommended,    CHECK_CHANGED,  STREAM1_CHANGED);
-	HookWidget(ui->whipSimulcastTotalLayers, SCROLL_CHANGED, STREAM1_CHANGED);
-	HookWidget(ui->enableMultitrackVideo,      CHECK_CHANGED,  STREAM1_CHANGED);
-	HookWidget(ui->multitrackVideoMaximumAggregateBitrateAuto, CHECK_CHANGED,  STREAM1_CHANGED);
-	HookWidget(ui->multitrackVideoMaximumAggregateBitrate,     SCROLL_CHANGED, STREAM1_CHANGED);
-	HookWidget(ui->multitrackVideoMaximumVideoTracksAuto, CHECK_CHANGED,  STREAM1_CHANGED);
-	HookWidget(ui->multitrackVideoMaximumVideoTracks,     SCROLL_CHANGED, STREAM1_CHANGED);
-	HookWidget(ui->multitrackVideoStreamDumpEnable,            CHECK_CHANGED,  STREAM1_CHANGED);
-	HookWidget(ui->multitrackVideoConfigOverrideEnable,        CHECK_CHANGED,  STREAM1_CHANGED);
-	HookWidget(ui->multitrackVideoConfigOverride,              TEXT_CHANGED,   STREAM1_CHANGED);
-	HookWidget(ui->multitrackVideoAdditionalCanvas,            COMBO_CHANGED,   STREAM1_CHANGED);
-	HookWidget(ui->multitrackVideoDisableBFrames,              CHECK_CHANGED,  STREAM1_CHANGED);
-	HookWidget(ui->multitrackVideoDisableLookahead,            CHECK_CHANGED,  STREAM1_CHANGED);
-	HookWidget(ui->multitrackVideoPreset,                      COMBO_CHANGED,  STREAM1_CHANGED);
-	HookWidget(ui->multitrackVideoTune,                        COMBO_CHANGED,  STREAM1_CHANGED);
 	HookWidget(ui->baseResolution,       CBEDIT_CHANGED, VIDEO_RES);
 	HookWidget(ui->outputResolution,     CBEDIT_CHANGED, VIDEO_RES);
 	HookWidget(ui->downscaleFilter,      COMBO_CHANGED,  VIDEO_CHANGED);
@@ -506,8 +480,6 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	};
 	hotkeyUnregistered.Connect(obs_get_signal_handler(), "hotkey_unregister", ReloadHotkeysIgnore, this);
 
-	connect(ui->ignoreRecommended, &QCheckBox::toggled, this, &OBSBasicSettings::SimpleRecordingEncoderChanged);
-
 	ui->snappingEnabled->setAccessibleName(QTStr("Basic.Settings.General.Snapping"));
 	ui->systemTrayEnabled->setAccessibleName(QTStr("Basic.Settings.General.SysTray"));
 
@@ -518,13 +490,72 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	ui->baseResolution->lineEdit()->setValidator(validator);
 	ui->outputResolution->lineEdit()->setValidator(validator);
 
-	connect(ui->useStreamKeyAdv, &QCheckBox::clicked, this, &OBSBasicSettings::UseStreamKeyAdvClicked);
-
 	/* Lazily initialize only the initially visible General tab on open;
 	 * non-General tabs hydrate on first visit or on-demand cross-tab access. */
 	SettingsTabPolicy::OpenInitialTabs(loading, [this](int page) { EnsurePageInitialized(page); });
 	UpdateAutomaticReplayBufferCheckboxes();
 	ClearChanged();
+}
+
+/* Builds the widgets of the Stream page, on the page's first use (#7797).
+ * streamUi is null until then, like outputUi. */
+void OBSBasicSettings::BuildStreamPage()
+{
+	streamUi = std::make_unique<Ui::OBSBasicSettingsStream>();
+
+	/* Without a parent first, as in BuildAudioPage(). */
+	auto *content = new QWidget;
+	streamUi->setupUi(content);
+	auto *layout = new QVBoxLayout(ui->streamPage);
+	layout->setContentsMargins(0, 0, 0, 0);
+	layout->addWidget(content);
+
+	/* Before the tab order: with these flags the label takes the focus. */
+	streamUi->multitrackVideoLadderStatus->setOpenExternalLinks(true);
+	streamUi->multitrackVideoLadderStatus->setTextInteractionFlags(Qt::TextBrowserInteraction);
+	RestoreTabOrder(ui->streamPage, ui->themeVariant);
+
+	/* streamUi->service marks Stream changes in ServiceSelected. */
+	streamUi->service->setProperty("changed", QVariant(false));
+	/* clang-format off */
+	HookWidget(streamUi->server,               COMBO_CHANGED,  STREAM1_CHANGED);
+	HookWidget(streamUi->customServer,         EDIT_CHANGED,   STREAM1_CHANGED);
+	HookWidget(streamUi->serviceCustomServer,  EDIT_CHANGED,   STREAM1_CHANGED);
+	HookWidget(streamUi->key,                  EDIT_CHANGED,   STREAM1_CHANGED);
+	HookWidget(streamUi->bandwidthTestEnable,  CHECK_CHANGED,  STREAM1_CHANGED);
+	HookWidget(streamUi->twitchAddonDropdown,  COMBO_CHANGED,  STREAM1_CHANGED);
+	HookWidget(streamUi->useAuth,              CHECK_CHANGED,  STREAM1_CHANGED);
+	HookWidget(streamUi->authUsername,         EDIT_CHANGED,   STREAM1_CHANGED);
+	HookWidget(streamUi->authPw,               EDIT_CHANGED,   STREAM1_CHANGED);
+	HookWidget(streamUi->ignoreRecommended,    CHECK_CHANGED,  STREAM1_CHANGED);
+	HookWidget(streamUi->whipSimulcastTotalLayers, SCROLL_CHANGED, STREAM1_CHANGED);
+	HookWidget(streamUi->enableMultitrackVideo,      CHECK_CHANGED,  STREAM1_CHANGED);
+	HookWidget(streamUi->multitrackVideoMaximumAggregateBitrateAuto, CHECK_CHANGED,  STREAM1_CHANGED);
+	HookWidget(streamUi->multitrackVideoMaximumAggregateBitrate,     SCROLL_CHANGED, STREAM1_CHANGED);
+	HookWidget(streamUi->multitrackVideoMaximumVideoTracksAuto, CHECK_CHANGED,  STREAM1_CHANGED);
+	HookWidget(streamUi->multitrackVideoMaximumVideoTracks,     SCROLL_CHANGED, STREAM1_CHANGED);
+	HookWidget(streamUi->multitrackVideoStreamDumpEnable,            CHECK_CHANGED,  STREAM1_CHANGED);
+	HookWidget(streamUi->multitrackVideoConfigOverrideEnable,        CHECK_CHANGED,  STREAM1_CHANGED);
+	HookWidget(streamUi->multitrackVideoConfigOverride,              TEXT_CHANGED,   STREAM1_CHANGED);
+	HookWidget(streamUi->multitrackVideoAdditionalCanvas,            COMBO_CHANGED,   STREAM1_CHANGED);
+	HookWidget(streamUi->multitrackVideoDisableBFrames,              CHECK_CHANGED,  STREAM1_CHANGED);
+	HookWidget(streamUi->multitrackVideoDisableLookahead,            CHECK_CHANGED,  STREAM1_CHANGED);
+	HookWidget(streamUi->multitrackVideoPreset,                      COMBO_CHANGED,  STREAM1_CHANGED);
+	HookWidget(streamUi->multitrackVideoTune,                        COMBO_CHANGED,  STREAM1_CHANGED);
+	/* clang-format on */
+
+	connect(streamUi->service, &QComboBox::currentIndexChanged, this, &OBSBasicSettings::ServiceSelected);
+	connect(streamUi->server, &QComboBox::currentIndexChanged, this, &OBSBasicSettings::ServerSelected);
+	connect(streamUi->customServer, &QLineEdit::textChanged, this, &OBSBasicSettings::CustomServerChanged);
+	connect(streamUi->show, &QPushButton::clicked, this, &OBSBasicSettings::ShowKeyClicked);
+	connect(streamUi->authPwShow, &QPushButton::clicked, this, &OBSBasicSettings::AuthPwShowClicked);
+	connect(streamUi->connectAccount, &QPushButton::clicked, this, &OBSBasicSettings::ConnectAccountClicked);
+	connect(streamUi->disconnectAccount, &QPushButton::clicked, this, &OBSBasicSettings::DisconnectAccountClicked);
+	connect(streamUi->useStreamKey, &QPushButton::clicked, this, &OBSBasicSettings::UseStreamKeyClicked);
+	connect(streamUi->useAuth, &QCheckBox::toggled, this, &OBSBasicSettings::UseAuthToggled);
+	connect(streamUi->ignoreRecommended, &QCheckBox::toggled, this,
+		&OBSBasicSettings::SimpleRecordingEncoderChanged);
+	connect(streamUi->useStreamKeyAdv, &QCheckBox::clicked, this, &OBSBasicSettings::UseStreamKeyAdvClicked);
 }
 
 /* Builds the widgets of the Output page, on the page's first use: they took
@@ -535,7 +566,16 @@ void OBSBasicSettings::BuildOutputPage()
 {
 	outputUi = std::make_unique<Ui::OBSBasicSettingsOutput>();
 	outputUi->setupUi(ui->outputPage);
-	RestoreTabOrder(ui->outputPage, ui->authPwShow);
+
+	/* Between the Stream page, or the Appearance page without it, and the rest. */
+	QWidget *previous = ui->themeVariant;
+	for (QWidget *widget = previous->nextInFocusChain(); widget != ui->themeVariant;
+	     widget = widget->nextInFocusChain()) {
+		if (widget->focusPolicy() != Qt::NoFocus && ui->streamPage->isAncestorOf(widget)) {
+			previous = widget;
+		}
+	}
+	RestoreTabOrder(ui->outputPage, previous);
 
 	connect(outputUi->simpleOutputBrowse, &QPushButton::clicked, this,
 		&OBSBasicSettings::SimpleOutputBrowseClicked);
@@ -901,8 +941,8 @@ void OBSBasicSettings::BuildAdvancedPage()
 	layout->setContentsMargins(0, 0, 0, 0);
 	layout->addWidget(content);
 
-	/* Between the Video page and ignoreRecommended, the next tab stop after this page. */
-	QWidget *previous = ui->ignoreRecommended->previousInFocusChain();
+	/* Between the Video and the Hotkeys page. */
+	QWidget *previous = ui->hotkeyFilterSearch->previousInFocusChain();
 	while (previous->focusPolicy() == Qt::NoFocus) {
 		previous = previous->previousInFocusChain();
 	}
@@ -3442,7 +3482,7 @@ bool OBSBasicSettings::CurrentIsCustomService() const
 QString OBSBasicSettings::CurrentServiceName() const
 {
 	if (tabInitState.IsInitialized(SettingsTabPolicy::Tab::Stream)) {
-		return ui->service->currentText();
+		return streamUi->service->currentText();
 	}
 	obs_service_t *service_obj = main->GetService();
 	if (!service_obj) {
@@ -3456,7 +3496,7 @@ QString OBSBasicSettings::CurrentServiceName() const
 bool OBSBasicSettings::CurrentIgnoreRecommended() const
 {
 	if (tabInitState.IsInitialized(SettingsTabPolicy::Tab::Stream)) {
-		return ui->ignoreRecommended->isChecked();
+		return streamUi->ignoreRecommended->isChecked();
 	}
 	return config_get_bool(main->Config(), "Stream1", "IgnoreRecommended");
 }
@@ -4712,7 +4752,7 @@ void OBSBasicSettings::UpdateYouTubeAppDockSettings()
 
 #if defined(BROWSER_AVAILABLE) && defined(YOUTUBE_ENABLED)
 	if (cef_js_avail) {
-		std::string service = ui->service->currentText().toStdString();
+		std::string service = streamUi->service->currentText().toStdString();
 		if (IsYouTubeService(service)) {
 			if (!main->GetYouTubeAppDock()) {
 				main->NewYouTubeAppDock();
@@ -6811,69 +6851,80 @@ void OBSBasicSettings::UpdateMultitrackVideo()
 
 	if (available && !IsCustomService()) {
 		OBSDataAutoRelease settings = obs_data_create();
-		obs_data_set_string(settings, "service", QT_TO_UTF8(ui->service->currentText()));
+		obs_data_set_string(settings, "service", QT_TO_UTF8(streamUi->service->currentText()));
 		OBSServiceAutoRelease temp_service =
 			obs_service_create_private("rtmp_common", "auto config query service", settings);
 		settings = obs_service_get_settings(temp_service);
 		available = obs_data_has_user_value(settings, "multitrack_video_configuration_url");
-		if (!available && ui->enableMultitrackVideo->isChecked()) {
-			ui->enableMultitrackVideo->setChecked(false);
+		if (!available && streamUi->enableMultitrackVideo->isChecked()) {
+			streamUi->enableMultitrackVideo->setChecked(false);
 		}
 	}
 
-	ui->multitrackVideoGroupBox->setVisible(available);
+	streamUi->multitrackVideoGroupBox->setVisible(available);
 
-	ui->enableMultitrackVideo->setEnabled(toggle_available);
+	streamUi->enableMultitrackVideo->setEnabled(toggle_available);
 
-	ui->multitrackVideoMaximumAggregateBitrateLabel->setEnabled(toggle_available &&
-								    ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoMaximumAggregateBitrateAuto->setEnabled(toggle_available &&
-								   ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoMaximumAggregateBitrate->setEnabled(
-		toggle_available && ui->enableMultitrackVideo->isChecked() &&
-		!ui->multitrackVideoMaximumAggregateBitrateAuto->isChecked());
+	streamUi->multitrackVideoMaximumAggregateBitrateLabel->setEnabled(toggle_available &&
+									  streamUi->enableMultitrackVideo->isChecked());
+	streamUi->multitrackVideoMaximumAggregateBitrateAuto->setEnabled(toggle_available &&
+									 streamUi->enableMultitrackVideo->isChecked());
+	streamUi->multitrackVideoMaximumAggregateBitrate->setEnabled(
+		toggle_available && streamUi->enableMultitrackVideo->isChecked() &&
+		!streamUi->multitrackVideoMaximumAggregateBitrateAuto->isChecked());
 
-	ui->multitrackVideoMaximumVideoTracksLabel->setEnabled(toggle_available &&
-							       ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoMaximumVideoTracksAuto->setEnabled(toggle_available &&
-							      ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoMaximumVideoTracks->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked() &&
-							  !ui->multitrackVideoMaximumVideoTracksAuto->isChecked());
-	ui->multitrackVideoAdditionalCanvas->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
+	streamUi->multitrackVideoMaximumVideoTracksLabel->setEnabled(toggle_available &&
+								     streamUi->enableMultitrackVideo->isChecked());
+	streamUi->multitrackVideoMaximumVideoTracksAuto->setEnabled(toggle_available &&
+								    streamUi->enableMultitrackVideo->isChecked());
+	streamUi->multitrackVideoMaximumVideoTracks->setEnabled(
+		toggle_available && streamUi->enableMultitrackVideo->isChecked() &&
+		!streamUi->multitrackVideoMaximumVideoTracksAuto->isChecked());
+	streamUi->multitrackVideoAdditionalCanvas->setEnabled(toggle_available &&
+							      streamUi->enableMultitrackVideo->isChecked());
 
-	ui->multitrackVideoStreamDumpEnable->setVisible(available && IsCustomService());
-	ui->multitrackVideoConfigOverrideEnable->setVisible(available && IsCustomService());
-	ui->multitrackVideoConfigOverrideLabel->setVisible(available && IsCustomService());
-	ui->multitrackVideoConfigOverride->setVisible(available && IsCustomService());
+	streamUi->multitrackVideoStreamDumpEnable->setVisible(available && IsCustomService());
+	streamUi->multitrackVideoConfigOverrideEnable->setVisible(available && IsCustomService());
+	streamUi->multitrackVideoConfigOverrideLabel->setVisible(available && IsCustomService());
+	streamUi->multitrackVideoConfigOverride->setVisible(available && IsCustomService());
 
-	ui->multitrackVideoStreamDumpEnable->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoDisableBFrames->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoDisableLookahead->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoPresetLabel->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoPreset->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoTuneLabel->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoTune->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoDisableBFrames->setToolTip(
+	streamUi->multitrackVideoStreamDumpEnable->setEnabled(toggle_available &&
+							      streamUi->enableMultitrackVideo->isChecked());
+	streamUi->multitrackVideoDisableBFrames->setEnabled(toggle_available &&
+							    streamUi->enableMultitrackVideo->isChecked());
+	streamUi->multitrackVideoDisableLookahead->setEnabled(toggle_available &&
+							      streamUi->enableMultitrackVideo->isChecked());
+	streamUi->multitrackVideoPresetLabel->setEnabled(toggle_available &&
+							 streamUi->enableMultitrackVideo->isChecked());
+	streamUi->multitrackVideoPreset->setEnabled(toggle_available && streamUi->enableMultitrackVideo->isChecked());
+	streamUi->multitrackVideoTuneLabel->setEnabled(toggle_available &&
+						       streamUi->enableMultitrackVideo->isChecked());
+	streamUi->multitrackVideoTune->setEnabled(toggle_available && streamUi->enableMultitrackVideo->isChecked());
+	streamUi->multitrackVideoDisableBFrames->setToolTip(
 		QTStr("Basic.Settings.Stream.MultitrackVideoDisableBFrames.ToolTip"));
-	ui->multitrackVideoDisableLookahead->setToolTip(
+	streamUi->multitrackVideoDisableLookahead->setToolTip(
 		QTStr("Basic.Settings.Stream.MultitrackVideoDisableLookahead.ToolTip"));
-	ui->multitrackVideoPreset->setToolTip(QTStr("Basic.Settings.Stream.MultitrackVideoPreset.ToolTip"));
-	ui->multitrackVideoTune->setToolTip(QTStr("Basic.Settings.Stream.MultitrackVideoTune.ToolTip"));
-	ui->multitrackVideoPreviewLadder->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoPreviewLadder->setToolTip(
+	streamUi->multitrackVideoPreset->setToolTip(QTStr("Basic.Settings.Stream.MultitrackVideoPreset.ToolTip"));
+	streamUi->multitrackVideoTune->setToolTip(QTStr("Basic.Settings.Stream.MultitrackVideoTune.ToolTip"));
+	streamUi->multitrackVideoPreviewLadder->setEnabled(toggle_available &&
+							   streamUi->enableMultitrackVideo->isChecked());
+	streamUi->multitrackVideoPreviewLadder->setToolTip(
 		QTStr("Basic.Settings.Stream.MultitrackVideoPreviewLadder.ToolTip"));
 	UpdateMultitrackVideoLadderStale();
-	ui->multitrackVideoConfigOverrideEnable->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoConfigOverrideLabel->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked() &&
-							   ui->multitrackVideoConfigOverrideEnable->isChecked());
-	ui->multitrackVideoConfigOverride->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked() &&
-						      ui->multitrackVideoConfigOverrideEnable->isChecked());
+	streamUi->multitrackVideoConfigOverrideEnable->setEnabled(toggle_available &&
+								  streamUi->enableMultitrackVideo->isChecked());
+	streamUi->multitrackVideoConfigOverrideLabel->setEnabled(
+		toggle_available && streamUi->enableMultitrackVideo->isChecked() &&
+		streamUi->multitrackVideoConfigOverrideEnable->isChecked());
+	streamUi->multitrackVideoConfigOverride->setEnabled(toggle_available &&
+							    streamUi->enableMultitrackVideo->isChecked() &&
+							    streamUi->multitrackVideoConfigOverrideEnable->isChecked());
 
 	if (available) {
 		OBSDataAutoRelease settings;
 		{
-			auto service_name = ui->service->currentText();
-			auto custom_server = ui->customServer->text().trimmed();
+			auto service_name = streamUi->service->currentText();
+			auto custom_server = streamUi->customServer->text().trimmed();
 
 			OBSProperties props = obs_get_service_properties("rtmp_common");
 			obs_property_t *service = obs_properties_get(props, "service");
@@ -6889,22 +6940,24 @@ void OBSBasicSettings::UpdateMultitrackVideo()
 			multitrack_video_name = obs_data_get_string(settings, "multitrack_video_name");
 		}
 
-		ui->enableMultitrackVideo->setText(
+		streamUi->enableMultitrackVideo->setText(
 			QTStr("Basic.Settings.Stream.EnableMultitrackVideo").arg(multitrack_video_name));
 
 		if (obs_data_has_user_value(settings, "multitrack_video_disclaimer")) {
-			ui->multitrackVideoInfo->setVisible(true);
-			ui->multitrackVideoInfo->setText(obs_data_get_string(settings, "multitrack_video_disclaimer"));
+			streamUi->multitrackVideoInfo->setVisible(true);
+			streamUi->multitrackVideoInfo->setText(
+				obs_data_get_string(settings, "multitrack_video_disclaimer"));
 		} else {
-			ui->multitrackVideoInfo->setText(
-				QTStr("MultitrackVideo.Info").arg(multitrack_video_name, ui->service->currentText()));
+			streamUi->multitrackVideoInfo->setText(
+				QTStr("MultitrackVideo.Info")
+					.arg(multitrack_video_name, streamUi->service->currentText()));
 		}
 
 		auto disabled_text = QTStr("Basic.Settings.MultitrackVideoDisabledSettings")
-					     .arg(ui->service->currentText(), multitrack_video_name);
+					     .arg(streamUi->service->currentText(), multitrack_video_name);
 
 		if (outputInitialized) {
-			auto mtv_enabled = ui->enableMultitrackVideo->isChecked();
+			auto mtv_enabled = streamUi->enableMultitrackVideo->isChecked();
 			outputUi->multitrackVideoNotice->setText(disabled_text);
 			outputUi->multitrackVideoNoticeBox->setVisible(mtv_enabled);
 			update_simple_output_settings(mtv_enabled);
