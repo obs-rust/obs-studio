@@ -50,6 +50,23 @@ def input_readers(path: str) -> list[str]:
     return readers + ["obs-graphics"] * path.endswith(EFFECT_SUFFIX)
 
 
+def _expand_affected(hit: set[str], crates: dict[str, tuple[str, set[str]]]) -> list[str]:
+    # Phase 11 rust/*-plugin staticlib crates set `test = false` and have no
+    # Cargo reverse-dependencies; seed their wrapped workspace core crate(s) so
+    # `--test-diff` runs the owning test binary instead of 0 tests (#8158).
+    for name in list(hit):
+        if name.endswith("-plugin"):
+            hit.update(crates[name][1] & crates.keys())
+    grew = True
+    while grew:
+        grew = False
+        for name, (_, deps) in crates.items():
+            if name not in hit and deps & hit:
+                hit.add(name)
+                grew = True
+    return sorted(hit)
+
+
 def affected(files: list[str], crates: dict[str, tuple[str, set[str]]]):
     """`crates` maps name -> (dir like "rust/obs-util", names it depends on).
     Returns ("skip", []), ("packages", sorted names) or ("workspace", [])."""
@@ -69,14 +86,7 @@ def affected(files: list[str], crates: dict[str, tuple[str, set[str]]]):
         hit.update(owner)
     if not hit:
         return "skip", []
-    grew = True
-    while grew:
-        grew = False
-        for name, (_, deps) in crates.items():
-            if name not in hit and deps & hit:
-                hit.add(name)
-                grew = True
-    return "packages", sorted(hit)
+    return "packages", _expand_affected(hit, crates)
 
 
 def compiles_nothing(files: list[str]) -> bool:

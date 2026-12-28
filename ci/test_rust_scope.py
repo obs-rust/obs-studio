@@ -100,6 +100,50 @@ class AffectedTest(unittest.TestCase):
     def test_mixed_with_workspace_wins(self):
         self.assertEqual(affected(["rust/obs-util/a.rs", "libobs/a.c"], CRATES)[0], "workspace")
 
+    def test_plugin_staticlib_edits_select_wrapped_core_crates_and_test_owners(self):
+        # Phase 11 rust/*-plugin crates set `test = false` and have no Cargo
+        # reverse dependencies; editing one must pull in its wrapped core
+        # crate(s) so `--test-diff` runs their amalgamated test binary (#8158).
+        root = BUILD.parent.parent.parent
+        crates = {}
+        manifests = {}
+        for manifest in sorted((root / "rust").glob("*/Cargo.toml")):
+            data = tomllib.loads(manifest.read_text())
+            name = data["package"]["name"]
+            deps = set(data.get("dependencies", {})) | set(data.get("dev-dependencies", {}))
+            crates[name] = (str(manifest.parent.relative_to(root)), deps)
+            manifests[name] = data
+
+        expected = (
+            ("obs-outputs-plugin", {"obs-outputs", "obs-happy-eyeballs"}, "obs-data"),
+            ("obs-mux-helper-plugin", {"obs-mux-helper"}, "obs-data"),
+            ("obs-linux-pipewire-plugin", {"obs-linux-pipewire"}, "obs-data"),
+            ("obs-media-playback-plugin", {"obs-media-playback"}, "obs-data"),
+            ("obs-filters-plugin", {"obs-filters"}, "obs-data"),
+            ("obs-happy-eyeballs-plugin", {"obs-happy-eyeballs"}, "obs-data"),
+            ("obs-ipc-util-plugin", {"obs-ipc-util"}, "obs-data"),
+            ("obs-nvenc-plugin", {"obs-nvenc"}, "obs-nvenc"),
+        )
+        for plugin, wrapped, owner in expected:
+            with self.subTest(plugin=plugin):
+                mode, packages = affected([f"rust/{plugin}/src/lib.rs"], crates)
+                self.assertEqual(mode, "packages")
+                self.assertTrue(wrapped <= set(packages), (plugin, packages))
+                self.assertIn(owner, packages)
+
+        # Every rust/*-plugin crate in the workspace must reach at least one
+        # crate that actually builds a test target.
+        for name in sorted(c for c in crates if c.endswith("-plugin")):
+            with self.subTest(workspace_plugin=name):
+                mode, packages = affected([f"rust/{name}/src/lib.rs"], crates)
+                self.assertEqual(mode, "packages")
+                has_tests = any(
+                    manifests[p].get("lib", {}).get("test", True) is not False
+                    or bool(manifests[p].get("test"))
+                    for p in packages
+                )
+                self.assertTrue(has_tests, f"{name} selected no testable crates: {packages}")
+
 
 class CompilesNothingTest(unittest.TestCase):
     """Fast Gate's merge-queue run compiles Rust only in --test-diff. Its

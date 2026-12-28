@@ -1136,5 +1136,136 @@ class CrossTargetsTest(unittest.TestCase):
                 self.assertEqual(cross_targets([path], read), "win-x64")
 
 
+class TestGraphAndPluginScopeTest(unittest.TestCase):
+    """test-graph.d targets and Phase 11 plugin staticlib crates route to Tier 2 (#8158)."""
+
+    @staticmethod
+    def _read_repo(path: str) -> str:
+        source = ROOT / path
+        return source.read_text(encoding="utf-8") if source.is_file() else ""
+
+    def test_test_graph_d_media_plugins_trigger_tier2(self):
+        from ci_scope import repo_cmocka_source_paths
+
+        refs = repo_cmocka_source_paths(ROOT)
+        for path in (
+            "plugins/obs-outputs/flv-mux.c.h",
+            "plugins/obs-outputs/mp4-mux.c.h",
+            "plugins/obs-outputs/rtmp-av1.c.h",
+            "plugins/obs-outputs/rtmp-write-ring.h",
+            "plugins/obs-outputs/librtmp/rtmp.c",
+            "plugins/obs-x264/build/obs-x264-test.core+.h.c",
+            "plugins/obs-x264/obs-x264-test.c.h",
+            "plugins/obs-filters/gain-filter.c.h",
+            "plugins/obs-filters/compressor-filter.c.h",
+            "plugins/obs-filters/noise-suppress-filter.c.h",
+            "plugins/linux-alsa/alsa-input.c.h",
+            "plugins/linux-jack/jack-wrapper.c.h",
+        ):
+            with self.subTest(path=path):
+                got = scope(
+                    [path],
+                    exists=lambda p: (ROOT / p).is_file(),
+                    read=self._read_repo,
+                    cmocka_paths=refs,
+                    event="pull_request",
+                )
+                self.assertTrue(got.tier2, path)
+
+    def test_test_graph_d_portable_mac_units_trigger_tier2_on_linux(self):
+        from ci_scope import repo_cmocka_source_paths
+
+        refs = repo_cmocka_source_paths(ROOT)
+        for path in (
+            "plugins/mac-capture/mac-sck-stall.c.h",
+            "plugins/mac-capture/mac-coreaudio-retry.c.h",
+            "plugins/mac-capture/coreaudio-retry.h",
+        ):
+            with self.subTest(path=path):
+                got = scope(
+                    [path],
+                    exists=lambda p: (ROOT / p).is_file(),
+                    read=self._read_repo,
+                    cmocka_paths=refs,
+                    event="pull_request",
+                )
+                self.assertTrue(got.tier2, path)
+                self.assertTrue(got.macos, path)
+
+    def test_test_graph_d_respects_os_requires_for_non_linux_only_targets(self):
+        from ci_scope import repo_cmocka_source_paths
+
+        refs = repo_cmocka_source_paths(ROOT)
+        for path in (
+            "libobs/obs-win-crash-handler-rules.c.h",
+            "plugins/win-capture/game-capture.c",
+            "plugins/image-source/image-file-version-win32.c.h",
+        ):
+            with self.subTest(path=path):
+                got = scope(
+                    [path],
+                    exists=lambda p: (ROOT / p).is_file(),
+                    read=self._read_repo,
+                    cmocka_paths=refs,
+                    event="pull_request",
+                )
+                self.assertFalse(got.tier2, path)
+                self.assertTrue(got.windows, path)
+
+    def test_plugin_staticlib_and_core_crates_route_to_tier2_cmocka_link_and_linux_targets(self):
+        cases = (
+            ("rust/obs-outputs-plugin/src/lib.rs", True, True, "obs-outputs"),
+            ("rust/obs-outputs/src/lib.rs", True, True, "obs-outputs"),
+            ("rust/obs-mux-helper-plugin/src/lib.rs", True, True, "obs-ffmpeg,obs-ffmpeg-mux"),
+            ("rust/obs-mux-helper/src/lib.rs", True, True, "obs-ffmpeg,obs-ffmpeg-mux"),
+            ("rust/obs-mux-protocol/src/lib.rs", True, True, "obs-ffmpeg,obs-ffmpeg-mux"),
+            ("rust/obs-linux-pipewire-plugin/src/lib.rs", True, False, "linux-pipewire"),
+            ("rust/obs-linux-pipewire/src/lib.rs", True, False, "linux-pipewire"),
+            ("rust/obs-media-playback-plugin/src/lib.rs", True, True, "obs-ffmpeg"),
+            ("rust/obs-media-playback/src/lib.rs", True, True, "obs-ffmpeg"),
+            ("rust/obs-filters-plugin/src/lib.rs", True, True, "obs-filters"),
+            ("rust/obs-filters/src/lib.rs", True, True, "obs-filters"),
+            ("rust/obs-happy-eyeballs-plugin/src/lib.rs", True, True, "obs-outputs"),
+            ("rust/obs-happy-eyeballs/src/lib.rs", True, True, "obs-outputs"),
+            ("rust/obs-ipc-util-plugin/src/lib.rs", True, True, ""),
+            ("rust/obs-ipc-util/src/lib.rs", True, True, ""),
+            ("rust/obs-nvenc-plugin/src/lib.rs", True, True, "obs-nvenc"),
+            ("rust/obs-nvenc/src/lib.rs", True, True, "obs-nvenc"),
+        )
+        for path, want_tier2, want_cmocka_link, want_targets in cases:
+            with self.subTest(path=path):
+                got = scope(
+                    [path],
+                    exists=lambda p: (ROOT / p).is_file(),
+                    read=self._read_repo,
+                    event="pull_request",
+                )
+                self.assertEqual(got.tier2, want_tier2, path)
+                self.assertEqual(got.cmocka_link, want_cmocka_link, path)
+                self.assertEqual(got.linux_targets, want_targets, path)
+
+        # obs-linux-pipewire* is Linux-only on merge_group (no macOS/Windows lanes).
+        pw_queue = scope(
+            ["rust/obs-linux-pipewire-plugin/src/lib.rs"],
+            exists=lambda p: (ROOT / p).is_file(),
+            read=self._read_repo,
+            event="merge_group",
+        )
+        self.assertTrue(pw_queue.tier2)
+        self.assertFalse(pw_queue.macos or pw_queue.windows or pw_queue.cmocka_link)
+        self.assertEqual(pw_queue.linux_targets, "linux-pipewire")
+
+        # Windows-only file inside a plugin crate skips Linux Tier 2 but keeps cmocka_link.
+        win_ipc = scope(
+            ["rust/obs-ipc-util/src/platform/windows/pipe.rs"],
+            exists=lambda p: (ROOT / p).is_file(),
+            read=self._read_repo,
+            event="pull_request",
+        )
+        self.assertFalse(win_ipc.tier2)
+        self.assertTrue(win_ipc.windows and win_ipc.cmocka_link)
+        self.assertEqual(win_ipc.linux_targets, "")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -905,6 +905,40 @@ uses the `full` profile, which reports SLOW but times nothing out.
   gives the longest run, the peak RSS over 20 to 50 runs and the test's own
   threads.
 
+## Media Pipeline Verification
+
+Changes to audio capture/filters/resampling/monitoring, video format conversion,
+scaling/deinterlacing/HDR shaders, encoders/decoders, muxers, outputs, or media
+buffering MUST verify real decoded signal and packet invariants — not only exit
+codes or mocked counters (#8157, #8158).
+
+- **Use `ci/media_signal_verify.py` for end-to-end and fixture checks:** run
+  `uv run --no-project --script ci/media_signal_verify.py` with the relevant
+  subcommand (`audio`, `video`, `av-sync`, `container`) whenever a change can
+  alter decoded waveform fidelity, color/chroma/HDR output, A/V lip-sync, or
+  muxed container structure.
+- **Forbidden test anti-patterns:**
+  - **Tiny-packet-only tests (`<512` frames)** on ring-buffer or chunked audio
+    consumers: exercise multi-chunk payloads, wrap-around boundaries, and
+    realistic 512–4096+ frame buffers.
+  - **Exit-code, byte-count, or frame-count-only assertions:** decode and verify
+    actual audio/video samples, metadata, and stream integrity.
+  - **Frame-0-only or luma-only video checks:** verify chroma planes, color
+    space/range/transfer metadata, and multi-frame progression.
+  - **Pinning unverified C or GPU output as a golden baseline:** validate
+    against an analytical oracle (mathematical waveform/color formula, known
+    calibration pattern, or verified decode round-trip) rather than freezing
+    unverified snapshots.
+  - **One-way settings toggles without round-trip:** any test that changes a
+    setting (channel layout, color space, encoder/backend mode, etc.) MUST also
+    verify round-tripping back to `Auto` / default state.
+  - **Ignoring packet and fault invariants:** verify DTS/PTS monotonicity,
+    keyframe/IDR cadence, A/V interleaving, timestamp-discontinuity recovery,
+    and fault-injection error paths (I/O error, dropped frames, missing headers).
+  - **Exceeding the 8-binary Rust test cap (`ci/test_binary_cap.py`):** add new
+    Rust media-pipeline tests as modules inside the existing category binaries
+    listed under [Test binary budget](#test-binary-budget).
+
 ## Rules that apply everywhere
 
 - Use `soldr cargo ...`, never bare `cargo`.
