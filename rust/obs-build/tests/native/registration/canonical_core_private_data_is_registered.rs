@@ -6,7 +6,11 @@ fn canonical_core_private_data_is_registered() {
     use obs_build::validation::graph::{ConditionalValue, Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let name = "test_core_private_data";
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragment(
+        &root.join("test/cmocka/build/test-graph.d"),
+        "test_core_private_data",
+    )
+    .unwrap();
     let target = &graph.targets[name];
     assert!(matches!(target.sources.as_slice(), [Source::Path(path)]
         if path == "test/cmocka/test_core_private_data.c"));

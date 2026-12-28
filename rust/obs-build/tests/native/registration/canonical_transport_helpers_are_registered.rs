@@ -29,8 +29,16 @@ fn expected() -> serde_json::Value {
 #[test]
 fn canonical_transport_helpers_are_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_curl_accept_encoding",
+            "test_media_packet_eof_leak",
+            "test_rist_open_cleanup",
+            "test_rtmps_nanostream",
+            "test_rtmps_restream",
+            "test_srt_open_close",
+        ],
     )
     .unwrap();
     let expected = expected();
@@ -54,7 +62,18 @@ fn canonical_transport_helpers_are_registered() {
 #[test]
 fn canonical_transport_helpers_guards() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_curl_accept_encoding",
+            "test_media_packet_eof_leak",
+            "test_rist_open_cleanup",
+            "test_rtmps_nanostream",
+            "test_rtmps_restream",
+            "test_srt_open_close",
+        ],
+    )
+    .unwrap();
     graph
         .targets
         .retain(|name, _| CASES.contains(&name.as_str()));

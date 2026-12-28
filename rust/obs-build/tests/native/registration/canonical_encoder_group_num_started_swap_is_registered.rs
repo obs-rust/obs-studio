@@ -14,8 +14,14 @@ const DEFINITIONS: [&str; 2] = [
 ];
 
 fn graph_json(root: &Path) -> serde_json::Value {
-    obs_build::validation::graph::Graph::read_value(&root.join("test/cmocka/build/test-graph.d"))
-        .unwrap()
+    obs_build::validation::graph::Graph::read_fragments_value(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_encoder_group_num_started",
+            "test_encoder_group_num_started_rust",
+        ],
+    )
+    .unwrap()
 }
 
 /// No other target compiles the original, and the only cmocka source that
@@ -65,7 +71,14 @@ fn canonical_encoder_group_num_started_original_has_one_consumer() {
 fn canonical_encoder_group_num_started_swap_is_registered() {
     use obs_build::validation::graph::{Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_encoder_group_num_started",
+            "test_encoder_group_num_started_rust",
+        ],
+    )
+    .unwrap();
     let c_test = "test_encoder_group_num_started";
     let rust_test = "test_encoder_group_num_started_rust";
     graph

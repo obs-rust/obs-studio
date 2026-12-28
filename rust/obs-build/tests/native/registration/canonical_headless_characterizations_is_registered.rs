@@ -17,8 +17,16 @@ fn expected() -> serde_json::Value {
 #[test]
 fn canonical_headless_characterizations_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_lua_graphics_lock",
+            "test_lua_graphics_lock_bounded",
+            "test_service_state",
+            "test_vcam_audio_config",
+            "test_virtual_cam_shutdown",
+            "test_wayland_hotkeys",
+        ],
     )
     .unwrap();
     let expected = expected();
@@ -34,7 +42,18 @@ fn canonical_headless_characterizations_is_registered() {
 #[test]
 fn canonical_headless_characterizations_guards() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_lua_graphics_lock",
+            "test_lua_graphics_lock_bounded",
+            "test_service_state",
+            "test_vcam_audio_config",
+            "test_virtual_cam_shutdown",
+            "test_wayland_hotkeys",
+        ],
+    )
+    .unwrap();
     graph.targets.retain(|n, _| CASES.contains(&n.as_str()));
     graph.tests.retain(|n, _| CASES.contains(&n.as_str()));
     assert_eq!(graph.targets.len(), 6);

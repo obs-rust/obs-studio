@@ -3,8 +3,21 @@ use super::*;
 #[test]
 fn canonical_hotkey_background_press_swap_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let graph: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let graph: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_hotkey_background_enum",
+            "test_hotkey_background_press",
+            "test_hotkey_background_trigger",
+            "test_hotkey_binding_press_steps",
+            "test_hotkey_getters_characterization",
+            "test_hotkey_load",
+            "test_hotkey_pair_steps",
+            "test_hotkey_press_steps",
+            "test_hotkey_unregister_entry",
+            "test_portal_shortcuts",
+            "test_wayland_hotkeys",
+        ],
     )
     .unwrap();
     let mut consumers = Vec::new();

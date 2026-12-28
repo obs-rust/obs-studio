@@ -4,9 +4,15 @@ use super::*;
 #[test]
 fn canonical_frontend_api_call_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let graph =
-        obs_build::validation::graph::Graph::load(&root.join("test/cmocka/build/test-graph.d"))
-            .unwrap();
+    let graph = obs_build::validation::graph::Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_frontend_api_call",
+            "test_profile_import",
+            "test_remux_queue_model",
+        ],
+    )
+    .unwrap();
     let target = graph
         .targets
         .get("test_frontend_api_call")
@@ -21,9 +27,15 @@ fn canonical_frontend_api_call_is_registered() {
     assert_eq!(test.suite, "qt");
     assert_eq!(test.timeout_seconds, Some(60));
     assert_eq!(test.qt_runtime.as_deref(), Some("Qt6::Core"));
-    let mut qt =
-        obs_build::validation::graph::Graph::load(&root.join("test/cmocka/build/test-graph.d"))
-            .unwrap();
+    let mut qt = obs_build::validation::graph::Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_frontend_api_call",
+            "test_profile_import",
+            "test_remux_queue_model",
+        ],
+    )
+    .unwrap();
     qt.retain_suite("qt");
     for have_core in [false, true] {
         let facts = [

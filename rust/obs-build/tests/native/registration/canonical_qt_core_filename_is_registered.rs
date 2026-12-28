@@ -8,7 +8,17 @@ fn expected() -> Graph {
 #[test]
 fn canonical_qt_core_filename_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let actual = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let actual = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_crash_log_upload",
+            "test_output_filename_reserve",
+            "test_preview_audio_sources",
+            "test_rtmps_fallback_warning",
+            "test_source_select_list",
+        ],
+    )
+    .unwrap();
     let expected = expected();
     for (name, target) in &expected.targets {
         assert_eq!(
@@ -61,7 +71,11 @@ fn qt_core_filename_other_hosts_configure_without_optional_sdks() {
             directory.path().join("CMakeLists.txt"),
             format!(
                 r#"cmake_minimum_required(VERSION 3.28)
-project(qt-core-host-guards C CXX)
+# Configure-only guard check; compiler probing is unrelated to host selection (#8229).
+set(CMAKE_C_COMPILER_ID_RUN TRUE)
+set(CMAKE_C_COMPILER_ID GNU)
+set(CMAKE_C_COMPILER_FORCED TRUE)
+project(qt-core-host-guards C)
 enable_testing()
 set(OS_LINUX OFF)
 set(OS_FREEBSD OFF)

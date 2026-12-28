@@ -5,7 +5,11 @@ use super::*;
 fn canonical_xcomposite_decisions_are_registered() {
     use obs_build::validation::graph::{ConditionalValue, Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &["test_xcomposite_presence", "test_xcomposite_search_backoff"],
+    )
+    .unwrap();
     graph.retain_suite("core");
     for (name, header) in [
         (

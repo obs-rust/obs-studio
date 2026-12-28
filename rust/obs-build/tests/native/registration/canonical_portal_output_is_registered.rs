@@ -8,7 +8,18 @@ fn expected() -> Graph {
 #[test]
 fn canonical_portal_output_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let actual = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let actual = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_config_close_fault",
+            "test_encoder_counter_getters",
+            "test_inhibit_portal",
+            "test_inhibit_sleep_dbus",
+            "test_output_stop_while_reconnecting",
+            "test_portal_shortcuts",
+        ],
+    )
+    .unwrap();
     let expected = expected();
     for (name, target) in &expected.targets {
         assert_eq!(
@@ -103,6 +114,10 @@ fn portal_output_other_hosts_configure_without_daemon_sdks() {
 fn host_cmake(root: &Path, host: &str, unix: &str) -> String {
     format!(
         r#"cmake_minimum_required(VERSION 3.28)
+# Configure-only guard check; compiler probing is unrelated to host selection (#8229).
+set(CMAKE_C_COMPILER_ID_RUN TRUE)
+set(CMAKE_C_COMPILER_ID GNU)
+set(CMAKE_C_COMPILER_FORCED TRUE)
 project(portal-host-guards C)
 enable_testing()
 set(OS_LINUX OFF)

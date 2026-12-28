@@ -4,7 +4,11 @@ use super::*;
 fn canonical_source_output_flags_swap_is_registered() {
     use obs_build::validation::graph::{Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &["test_source_output_flags", "test_source_output_flags_rust"],
+    )
+    .unwrap();
     let names = ["test_source_output_flags", "test_source_output_flags_rust"];
     graph.targets.retain(|key, _| names.contains(&key.as_str()));
     graph.tests.retain(|key, _| names.contains(&key.as_str()));

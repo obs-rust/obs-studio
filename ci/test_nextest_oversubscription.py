@@ -101,9 +101,9 @@ class FastGateOversubscriptionTest(unittest.TestCase):
             "native_build::canonical_qt_widgets_is_registered::canonical_qt_widgets_guards",
         )
         throttled = (
-            "native_build::mixed_objective_languages_compile_load_and_rebuild_with_unity_and_pch_unity_false_pch_false",
+            "native_build::mixed_objective_languages_compile_load_and_rebuild_unity_false_pch_false",
             "native_build::pch_preserves_mixed_languages_unity_and_header_flag_invalidation_unity_false",
-            "native_build::arc_and_manual_groups_keep_source_flags_through_expansion_and_pch_separate_false_pch_false",
+            "native_build::arc_and_manual_groups_keep_source_flags_separate_false_pch_false",
             "native_build::canonical_qt_core_filename_is_registered::qt_core_filename_other_hosts_configure_without_optional_sdks",
             "native_build::canonical_portal_output_is_registered::portal_output_other_hosts_configure_without_daemon_sdks",
             "native_build::canonical_qt_widgets_is_registered::canonical_qt_widgets_cmake_without_qt",

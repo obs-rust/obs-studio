@@ -10,8 +10,13 @@ const NAMES: [&str; 3] = [
 #[test]
 fn canonical_libobs_go2_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_image_file_version",
+            "test_image_file_version_filetime",
+            "test_oss_sndstat",
+        ],
     )
     .unwrap();
     for name in NAMES {

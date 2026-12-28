@@ -4,8 +4,13 @@ use super::*;
 #[test]
 fn canonical_capture_helpers_are_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_coreaudio_retry",
+            "test_coreaudio_zero_channels",
+            "test_display_reinit",
+        ],
     )
     .unwrap();
     for name in [

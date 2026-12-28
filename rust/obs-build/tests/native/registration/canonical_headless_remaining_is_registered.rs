@@ -17,8 +17,16 @@ fn expected() -> serde_json::Value {
 #[test]
 fn canonical_headless_remaining_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "obs-x264-test",
+            "test_config_migration",
+            "test_core_module_manifest",
+            "test_first_run_wizard",
+            "test_preflight_abi",
+            "test_scripting_obs_defs",
+        ],
     )
     .unwrap();
     for section in ["targets", "tests"] {
@@ -30,7 +38,18 @@ fn canonical_headless_remaining_is_registered() {
 #[test]
 fn canonical_headless_remaining_guards() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "obs-x264-test",
+            "test_config_migration",
+            "test_core_module_manifest",
+            "test_first_run_wizard",
+            "test_preflight_abi",
+            "test_scripting_obs_defs",
+        ],
+    )
+    .unwrap();
     graph.targets.retain(|n, _| CASES.contains(&n.as_str()));
     graph
         .tests

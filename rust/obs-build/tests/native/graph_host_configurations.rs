@@ -33,8 +33,9 @@ fn graph_fixture(names: &[&str], setup: &str) -> tempfile::TempDir {
         .unwrap()
         .to_string_lossy()
         .replace('\\', "/");
-    let graph: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let graph: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &repository.join("test/cmocka/build/test-graph.d"),
+        names,
     )
     .unwrap();
     let mut selected = serde_json::json!({"schema": 1, "targets": {}, "tests": {}});
@@ -166,8 +167,9 @@ fn native_test_graph_video_io_hidden_imports_private_header_dependencies() {
             ("OS_LINUX".into(), false),
         ]);
         // Evaluate only this registration: other graph entries need SDK facts.
-        let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+        let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragment_value(
             &repository.join("test/cmocka/build/test-graph.d"),
+            "test_video_io_hidden",
         )
         .unwrap();
         let graph = Graph::parse(&serde_json::json!({"schema":1,"targets":{"test_video_io_hidden":raw["targets"]["test_video_io_hidden"]},"tests":{"test_video_io_hidden":raw["tests"]["test_video_io_hidden"]}}).to_string()).unwrap();
@@ -193,8 +195,9 @@ fn native_test_graph_windows_slideshow_has_one_host_and_filetime_helper() {
     use obs_build::validation::graph::Graph;
     let repository =
         dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap();
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragment_value(
         &repository.join("test/cmocka/build/test-graph.d"),
+        "test_slideshow_empty",
     )
     .unwrap();
     let graph = Graph::parse(

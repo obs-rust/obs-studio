@@ -192,11 +192,13 @@ pub(super) fn cases(family: &str) -> Vec<String> {
 pub(super) fn assert_family(family: &str) -> Graph {
     let entries = load(&directory()).unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut actual = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
     let names: BTreeSet<_> = entries.families[family]
         .iter()
         .map(|base| format!("{base}_rust"))
         .collect();
+    let owner_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut actual =
+        Graph::load_fragments(&root.join("test/cmocka/build/test-graph.d"), &owner_refs).unwrap();
     for name in &names {
         // Debug covers every deserialized field, including defaults, ordered conditional
         // libraries/options, requirements and test properties. No graph-derived defaults.
@@ -244,9 +246,8 @@ fn assert_coverage(expected: &Graph, actual: &Graph) {
 #[test]
 fn entries_cover_every_rust_static_target() {
     let entries = load(&directory()).unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let actual = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
-    assert_coverage(&entries.graph, &actual);
+    let actual = super::canonical_graph();
+    assert_coverage(&entries.graph, actual);
     for name in UNSUFFIXED
         .iter()
         .flat_map(|family| &entries.families[*family])
