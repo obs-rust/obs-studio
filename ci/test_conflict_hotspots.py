@@ -147,7 +147,10 @@ class OracleFragments(unittest.TestCase):
             r'extract_after_(?:libobs_pch|pch)\(', re.S),
             "whole-source oracle registrations belong in oracle.d")
         self.assertIn('cargo:rerun-if-changed=oracle.d', build)
-        self.assertIn('hash_file(&fragment, &mut mix)', build)
+        self.assertIn(
+            'explicit_files.extend(oracle_fragments::paths(&manifest.join("oracle.d")))',
+            build,
+        )
 
 
 if __name__ == "__main__":
