@@ -48,14 +48,78 @@ class FastGateOversubscriptionTest(unittest.TestCase):
 
     def test_default_threads_oversubscribe_the_ci_runner(self):
         self.assertEqual(gate.DEFAULT_TEST_THREADS, 6)
-        with mock.patch.object(gate.os, "cpu_count", return_value=4):
-            with mock.patch.dict(gate.os.environ, {}, clear=False):
+        with (
+            mock.patch.object(gate, "cpu_limit", return_value=4),
+            mock.patch.object(gate.host_platform, "is_linux", return_value=True),
+            mock.patch.object(gate, "linux_available_memory_bytes", return_value=13 * 1024**3, create=True),
+            mock.patch.dict(gate.os.environ, {}, clear=False),
+        ):
+            gate.os.environ.pop("OBS_GATE_TEST_THREADS", None)
+            self.assertEqual(gate.test_threads(), 6)
+
+    def test_high_core_runners_scale_up_to_auto_max(self):
+        self.assertEqual(gate.AUTO_MAX_TEST_THREADS, 16)
+        for cpus, avail_gib, expected in ((8, 16, 8), (16, 32, 16), (32, 64, 16), (64, 96, 16)):
+            with (
+                self.subTest(cpus=cpus, avail_gib=avail_gib),
+                mock.patch.object(gate, "cpu_limit", return_value=cpus),
+                mock.patch.object(gate.host_platform, "is_linux", return_value=True),
+                mock.patch.object(gate, "linux_available_memory_bytes", return_value=avail_gib * 1024**3, create=True),
+                mock.patch.dict(gate.os.environ, {}, clear=False),
+            ):
                 gate.os.environ.pop("OBS_GATE_TEST_THREADS", None)
-                self.assertEqual(gate.test_threads(), 6)
+                self.assertEqual(gate.test_threads(), expected)
+
+    def test_memory_pressure_throttles_below_cpu_target(self):
+        for cpus, avail_mib, expected in (
+            (16, 4096, 4),
+            (4, 4096, 4),
+            (16, 3072, 2),
+            (16, 2048, 1),
+            (16, 1024, 1),
+        ):
+            with (
+                self.subTest(cpus=cpus, avail_mib=avail_mib),
+                mock.patch.object(gate, "cpu_limit", return_value=cpus),
+                mock.patch.object(gate.host_platform, "is_linux", return_value=True),
+                mock.patch.object(gate, "linux_available_memory_bytes", return_value=avail_mib * 1024**2, create=True),
+                mock.patch.dict(gate.os.environ, {}, clear=False),
+            ):
+                gate.os.environ.pop("OBS_GATE_TEST_THREADS", None)
+                self.assertEqual(gate.test_threads(), expected)
+
+    def test_unobservable_memory_or_non_linux_falls_back_to_cpu_target(self):
+        for is_linux, avail_bytes, cpus, expected in (
+            (True, 0, 16, 16),
+            (True, 0, 4, 6),
+            (False, 1024**3, 16, 16),
+            (False, 1024**3, 4, 6),
+        ):
+            with (
+                self.subTest(is_linux=is_linux, avail_bytes=avail_bytes, cpus=cpus),
+                mock.patch.object(gate, "cpu_limit", return_value=cpus),
+                mock.patch.object(gate.host_platform, "is_linux", return_value=is_linux),
+                mock.patch.object(gate, "linux_available_memory_bytes", return_value=avail_bytes, create=True),
+                mock.patch.dict(gate.os.environ, {}, clear=False),
+            ):
+                gate.os.environ.pop("OBS_GATE_TEST_THREADS", None)
+                self.assertEqual(gate.test_threads(), expected)
 
     def test_host_override_still_wins(self):
-        with mock.patch.dict(gate.os.environ, {"OBS_GATE_TEST_THREADS": "16"}, clear=False):
+        with (
+            mock.patch.object(gate, "cpu_limit", return_value=4),
+            mock.patch.object(gate.host_platform, "is_linux", return_value=True),
+            mock.patch.object(gate, "linux_available_memory_bytes", return_value=1024**3, create=True),
+            mock.patch.dict(gate.os.environ, {"OBS_GATE_TEST_THREADS": "16"}, clear=False),
+        ):
             self.assertEqual(gate.test_threads(), 16)
+        for bad in ("0", "-2", "not-an-int"):
+            with (
+                self.subTest(bad=bad),
+                mock.patch.dict(gate.os.environ, {"OBS_GATE_TEST_THREADS": bad}, clear=False),
+                self.assertRaises(SystemExit),
+            ):
+                gate.test_threads()
 
     def test_slow_groups_start_before_the_bulk_queue(self):
         # #4896: the native compiler group and pipe spawn stress tests formed

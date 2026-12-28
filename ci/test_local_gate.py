@@ -581,6 +581,123 @@ class CpuLimitTest(unittest.TestCase):
                     self.assertEqual(local_gate.cpu_limit(), expected)
 
 
+class NextestThreadAdmissionTest(unittest.TestCase):
+    """CPU/RAM-aware Nextest thread admission and Linux available-memory probing (#8221)."""
+
+    def probe_available_memory(
+        self,
+        meminfo_text: str | None,
+        *,
+        cg2_max: str | None = None,
+        cg2_cur: str | None = None,
+        cg1_limit: str | None = None,
+        cg1_usage: str | None = None,
+    ) -> int:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            meminfo = root / "meminfo"
+            if meminfo_text is not None:
+                meminfo.write_text(meminfo_text, encoding="utf-8")
+            paths = {
+                "MEMINFO": meminfo,
+                "CGROUP_MEMORY_MAX": root / "cg2.max",
+                "CGROUP_MEMORY_CURRENT": root / "cg2.cur",
+                "CGROUP_V1_MEMORY_LIMIT": root / "cg1.limit",
+                "CGROUP_V1_MEMORY_USAGE": root / "cg1.usage",
+            }
+            for key, content in (
+                ("CGROUP_MEMORY_MAX", cg2_max),
+                ("CGROUP_MEMORY_CURRENT", cg2_cur),
+                ("CGROUP_V1_MEMORY_LIMIT", cg1_limit),
+                ("CGROUP_V1_MEMORY_USAGE", cg1_usage),
+            ):
+                if content is not None:
+                    paths[key].write_text(content, encoding="utf-8")
+            with contextlib.ExitStack() as stack:
+                for attr, path in paths.items():
+                    stack.enter_context(mock.patch.object(local_gate, attr, path, create=True))
+                return local_gate.linux_available_memory_bytes()
+
+    def test_linux_available_memory_prefers_memavailable_and_falls_back_to_memtotal(self):
+        gib = 1024**3
+        self.assertEqual(
+            self.probe_available_memory("MemTotal:       33554432 kB\nMemFree:         2097152 kB\nMemAvailable:   29360128 kB\n"),
+            28 * gib,
+        )
+        self.assertEqual(
+            self.probe_available_memory("MemTotal:       16777216 kB\nMemFree:         4194304 kB\n"),
+            16 * gib,
+        )
+        self.assertEqual(self.probe_available_memory(None), 0)
+
+    def test_linux_available_memory_clamps_by_cgroup_v2_and_v1_headroom(self):
+        gib = 1024**3
+        host_64g = "MemTotal:       67108864 kB\nMemAvailable:   67108864 kB\n"
+        host_4g = "MemTotal:       16777216 kB\nMemAvailable:    4194304 kB\n"
+        # Tighter cgroup v2 headroom wins over host MemAvailable.
+        self.assertEqual(
+            self.probe_available_memory(host_64g, cg2_max=str(8 * gib), cg2_cur=str(4 * gib)),
+            4 * gib,
+        )
+        # Tighter host MemAvailable wins over looser cgroup v2 headroom.
+        self.assertEqual(
+            self.probe_available_memory(host_4g, cg2_max=str(32 * gib), cg2_cur=str(4 * gib)),
+            4 * gib,
+        )
+        # Unlimited cgroup v2 ("max") falls back to host MemAvailable.
+        self.assertEqual(
+            self.probe_available_memory(host_64g, cg2_max="max\n", cg2_cur=str(4 * gib)),
+            64 * gib,
+        )
+        # Exhausted cgroup headroom stays positive (1 byte) so admission throttles to 1 instead of treating as unreadable.
+        self.assertEqual(
+            self.probe_available_memory(host_64g, cg2_max=str(4 * gib), cg2_cur=str(4 * gib)),
+            1,
+        )
+        # Cgroup v1 headroom applies when cgroup v2 files are absent.
+        self.assertEqual(
+            self.probe_available_memory(host_64g, cg1_limit=str(6 * gib), cg1_usage=str(2 * gib)),
+            4 * gib,
+        )
+
+    def test_test_threads_respects_cpu_ram_and_override(self):
+        gib = 1024**3
+        for cpus, avail_bytes, expected in (
+            (4, 13 * gib, 6),
+            (8, 16 * gib, 8),
+            (16, 32 * gib, 16),
+            (64, 96 * gib, 16),
+            (16, 4 * gib, 4),
+            (16, 1 * gib, 1),
+            (16, 0, 16),
+        ):
+            with (
+                self.subTest(cpus=cpus, avail_bytes=avail_bytes),
+                mock.patch.object(local_gate, "cpu_limit", return_value=cpus),
+                mock.patch.object(local_gate.host_platform, "is_linux", return_value=True),
+                mock.patch.object(local_gate, "linux_available_memory_bytes", return_value=avail_bytes, create=True),
+                mock.patch.dict(os.environ, {}, clear=False),
+            ):
+                os.environ.pop("OBS_GATE_TEST_THREADS", None)
+                self.assertEqual(local_gate.test_threads(), expected)
+
+        with (
+            mock.patch.object(local_gate, "cpu_limit", return_value=4),
+            mock.patch.object(local_gate.host_platform, "is_linux", return_value=True),
+            mock.patch.object(local_gate, "linux_available_memory_bytes", return_value=1 * gib, create=True),
+            mock.patch.dict(os.environ, {"OBS_GATE_TEST_THREADS": "20"}, clear=False),
+        ):
+            self.assertEqual(local_gate.test_threads(), 20)
+
+        for bad in ("0", "-1", "bogus"):
+            with (
+                self.subTest(bad=bad),
+                mock.patch.dict(os.environ, {"OBS_GATE_TEST_THREADS": bad}, clear=False),
+                self.assertRaises(SystemExit),
+            ):
+                local_gate.test_threads()
+
+
 class ClientLanesTest(unittest.TestCase):
     TARGETS = (
         "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
