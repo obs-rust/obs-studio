@@ -3,11 +3,16 @@
   "targets": {
     "test_e2e_audio_pipeline": {
       "sources": [
-        "test/cmocka/test_e2e_audio_pipeline.c"
+        "test/cmocka/test_e2e_audio_pipeline.c",
+        "plugins/linux-pulseaudio/pulse-input.c.h",
+        "plugins/linux-pulseaudio/pulse-reconnect.c.h",
+        "plugins/linux-pulseaudio/pulse-timing.c.h",
+        "plugins/linux-pulseaudio/pulse-wrapper.c.h"
       ],
       "requires": {
         "all": [
           "OS_LINUX",
+          "HAVE_OBS_PULSEAUDIO",
           "HAVE_PIPEWIRE_CAMERA_TEST_OWNER",
           "HAVE_PRIVATE_DAEMON_TEST_OWNER",
           "HAVE_X11_DISPLAY"
@@ -17,11 +22,13 @@
         "OBS::libobs",
         "OBS::native-test-cmocka",
         "PipeWire::PipeWire",
+        "PulseAudio::PulseAudio",
         "m"
       ],
       "includes": [
         ".",
-        "plugins/linux-pipewire"
+        "plugins/linux-pipewire",
+        "plugins/linux-pulseaudio"
       ],
       "header_libraries": [
         "Libdrm::Libdrm",
@@ -49,6 +56,7 @@
       "requires": {
         "all": [
           "OS_LINUX",
+          "HAVE_OBS_PULSEAUDIO",
           "HAVE_PIPEWIRE_CAMERA_TEST_OWNER",
           "HAVE_PRIVATE_DAEMON_TEST_OWNER",
           "HAVE_X11_DISPLAY"

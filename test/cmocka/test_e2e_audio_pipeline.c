@@ -3,8 +3,8 @@
  *
  * A stereo tone (997 Hz left, 1493 Hz right) plays into a private PipeWire
  * server, which hands it over in blocks of 1024 frames, the usual size on a
- * Linux desktop. The real pipewire_audio_capture source captures it, and
- * libobs mixes it. What the mixer puts out must still be the two tones:
+ * Linux desktop. The real pipewire_audio_capture source captures it, and once
+ * more the real pulse_input_capture source, and libobs mixes it. What the mixer puts out must still be the two tones:
  * test_pipewire_audio feeds the source small blocks by hand, and did not see
  * that blocks of more than 512 frames got wrong time stamps, which bent the
  * pitch (#8111).
@@ -23,6 +23,8 @@
 #include <string.h>
 
 #include "plugins/linux-pipewire/pipewire-audio.c.h"
+
+extern struct obs_source_info pulse_input_capture;
 
 const char *obs_module_text(const char *val)
 {
@@ -281,6 +283,7 @@ static int group_setup(void **state)
 	if (!start_video() || !obs_reset_audio(&oai))
 		return -1;
 	obs_register_source(&pipewire_audio_capture_info);
+	obs_register_source(&pulse_input_capture);
 	return tone_start() ? 0 : -1;
 }
 
@@ -358,11 +361,11 @@ static void damage_fails_the_measurements(void **state)
 }
 
 /* One capture with a new source: true if the mixer put out the tone. */
-static bool capture(void)
+static bool capture(const char *id)
 {
 	obs_data_t *settings = obs_data_create();
 	obs_data_set_string(settings, "device_id", TONE_NODE);
-	obs_source_t *source = obs_source_create("pipewire_audio_capture", "mic", settings, NULL);
+	obs_source_t *source = obs_source_create(id, "mic", settings, NULL);
 	obs_data_release(settings);
 	assert_non_null(source);
 
@@ -381,7 +384,7 @@ static bool capture(void)
 	bool good = true;
 	for (int ch = 0; ch < 2; ch++) {
 		const struct quality q = measure(recording.data[ch], ch);
-		print_quality("captured", ch, &q);
+		print_quality(id, ch, &q);
 		good = good && is_the_tone(&q);
 	}
 	return good;
@@ -393,26 +396,40 @@ static bool capture(void)
  * does so in every capture, so one of three must be clean. */
 #define CAPTURES 3
 
-static void captured_tone_is_clean(void **state)
+static void capture_and_check(const char *id)
 {
-	UNUSED_PARAMETER(state);
 	if (!have_display())
 		skip();
 
 	bool good = false;
 	for (int i = 0; i < CAPTURES && !good; i++)
-		good = capture();
+		good = capture(id);
 
 	fprintf(stderr, "largest block of the server: %ld frames\n", os_atomic_load_long(&tone.largest_block));
 	assert_int_equal(os_atomic_load_long(&tone.largest_block), QUANTUM);
 	assert_true(good);
 }
 
+static void pipewire_capture_is_clean(void **state)
+{
+	UNUSED_PARAMETER(state);
+	capture_and_check("pipewire_audio_capture");
+}
+
+/* The same through pipewire-pulse, as in a scene collection from before the
+ * PipeWire source. */
+static void pulse_capture_is_clean(void **state)
+{
+	UNUSED_PARAMETER(state);
+	capture_and_check("pulse_input_capture");
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(damage_fails_the_measurements),
-		cmocka_unit_test(captured_tone_is_clean),
+		cmocka_unit_test(pipewire_capture_is_clean),
+		cmocka_unit_test(pulse_capture_is_clean),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }
