@@ -8,6 +8,7 @@ use obs_happy_eyeballs::{HappyEyeballs, INVALID_SOCKET};
 use std::ffi::{CStr, CString};
 use std::net::{Ipv4Addr, TcpListener};
 use std::ptr;
+use std::time::{Duration, Instant};
 
 struct COutcome {
     connect: i32,
@@ -154,8 +155,14 @@ fn refused_matches_the_c_error_classification() {
 fn unresolved_matches_the_c_lookup_error() {
     // Initialize Winsock before the C oracle runs without a listener.
     let _winsock = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("Winsock fixture");
+    let started = Instant::now();
     let c = run_c("obs-rust-test.invalid", 80);
     let rust = run_rust("obs-rust-test.invalid", 80);
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "failed-connect lookup waited {elapsed:?}; must not block for the 25s timedwait default"
+    );
     assert_ne!(c.connect, 0);
     assert_ne!(rust.connect, 0);
     assert_ne!(c.error, 0);

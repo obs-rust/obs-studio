@@ -545,6 +545,22 @@ fn a_missing_device_is_tried_after_one_second_and_then_less_often() {
 }
 
 #[test]
+fn opens_in_scales_linearly_with_trace_length() {
+    let (mut fake, source, monitor) = lost_monitor();
+    fake.default_endpoint = E_FAIL;
+
+    let opens = opens_in(&mut fake, monitor, source, 10);
+    assert_eq!(opens, vec![0.01, 1.01, 3.01, 7.01]);
+    let steps = fake.trace_scan_steps();
+    let budget = fake.trace.len().saturating_mul(4);
+    assert!(
+        steps <= budget,
+        "opens_in scanned {steps} trace entries for a trace of length {} (budget {budget})",
+        fake.trace.len()
+    );
+}
+
+#[test]
 fn an_explicit_endpoint_that_fails_to_activate_keeps_trying_and_recovers() {
     let mut fake = Fake::new();
     fake.device_id = Some(b"speaker-id");
