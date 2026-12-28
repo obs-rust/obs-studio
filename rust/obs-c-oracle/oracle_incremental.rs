@@ -130,6 +130,50 @@ pub fn hash_tree_files(roots: &[PathBuf], extensions: &[&str]) -> String {
     hasher.finish_hex()
 }
 
+pub fn compute_oracle_input_hash(
+    _repo_root: &Path,
+    explicit_files: &[PathBuf],
+    roots: &[PathBuf],
+    flags: &[&str],
+) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |bytes: &[u8]| {
+        let (chunks, remainder) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            let word = u64::from_le_bytes(*chunk);
+            h ^= word;
+            h = h.wrapping_mul(0x100_0000_01b3);
+        }
+        for &b in remainder {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x100_0000_01b3);
+        }
+    };
+    let hash_file = |path: &Path, mix: &mut dyn FnMut(&[u8])| {
+        mix(path.to_string_lossy().as_bytes());
+        mix(&std::fs::read(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display())));
+    };
+    for path in explicit_files {
+        hash_file(path, &mut mix);
+    }
+    let mut hash_inputs: Vec<PathBuf> = Vec::new();
+    for root in roots {
+        if root.is_file() {
+            hash_inputs.push(root.clone());
+        } else {
+            collect_by_ext(root, &["c", "h", "m"], &mut hash_inputs);
+        }
+    }
+    hash_inputs.sort();
+    for path in &hash_inputs {
+        hash_file(path, &mut mix);
+    }
+    for flag in flags {
+        mix(flag.as_bytes());
+    }
+    h
+}
+
 fn collect_by_ext(dir: &Path, extensions: &[&str], out: &mut Vec<PathBuf>) {
     if !dir.is_dir() {
         return;
