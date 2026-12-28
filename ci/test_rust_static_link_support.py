@@ -4,9 +4,10 @@
 from pathlib import Path
 import json
 import shutil
-import subprocess
 import tempfile
 import unittest
+
+import bounded_command
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "test/cmocka/rust-static-link-support.cmake"
@@ -207,7 +208,7 @@ class RustStaticLinkSupport(unittest.TestCase):
                 self.run_command(["cc", "-std=c11", *(["-DFIXTURE_GUARDS"] if guarded else []),
                                   str(main), str(archive), "-o", str(executable)])
                 self.run_command([str(executable)])
-                result = subprocess.run([str(executable), "crash"], capture_output=True, timeout=10)
+                result = bounded_command.run([str(executable), "crash"], timeout=10)
                 self.assertEqual(result.returncode, 77 if guarded else 0, result.stderr)
 
     def check_fixture(self, baseline_host, msvc=True, rust_first=False):
@@ -295,7 +296,7 @@ class RustStaticLinkSupport(unittest.TestCase):
                                      "standalone MSVC Rust must not mix its objects with the full OBS import provider")
 
     def run_command(self, command):
-        result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=60)
+        result = bounded_command.run(command, timeout=60, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
