@@ -17,7 +17,7 @@ void obs_source_duplicate_filters(obs_source_t *dst, obs_source_t *src, bool pri
 
 	for (size_t i = filters.num; i > 0; i--) {
 		obs_source_t *src_filter = filters.array[i - 1];
-		char *new_name = get_new_filter_name(dst, src_filter->context.name);
+		char *new_name = get_new_filter_name(dst, obs_context_name_load(&src_filter->context));
 		bool enabled = obs_source_enabled(src_filter);
 
 		obs_source_t *dst_filter = obs_source_duplicate(src_filter, new_name, private);
@@ -47,7 +47,7 @@ static void duplicate_filter(obs_source_t *dst, obs_source_t *filter)
 	if (!filter_compatible(dst, filter))
 		return;
 
-	char *new_name = get_new_filter_name(dst, filter->context.name);
+	char *new_name = get_new_filter_name(dst, obs_context_name_load(&filter->context));
 	bool enabled = obs_source_enabled(filter);
 
 	obs_source_t *dst_filter = obs_source_duplicate(filter, new_name, true);

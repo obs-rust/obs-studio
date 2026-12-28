@@ -8,7 +8,7 @@ void obs_context_data_setname(struct obs_context_data *context, const char *name
 		names->prev_name = context->name;
 	if (context->name)
 		da_push_back(context->rename_cache, &context->name);
-	context->name = dup_name(name, context->private);
+	obs_context_name_store(context, dup_name(name, context->private));
 	if (names)
 		names->new_name = context->name;
 
@@ -38,9 +38,9 @@ void obs_context_data_setname_ht(struct obs_context_data *context, const char *n
 		     "Attempted to rename context to duplicate name \"%s\"!"
 		     " New name has been changed to \"%s\"",
 		     name, new_name);
-		context->name = new_name;
+		obs_context_name_store(context, new_name);
 	} else {
-		context->name = dup_name(name, context->private);
+		obs_context_name_store(context, dup_name(name, context->private));
 	}
 
 	HASH_ADD_STR(*head, name, context);

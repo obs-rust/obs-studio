@@ -29,7 +29,7 @@ struct obs_scene_item *obs_scene_lookup_next(const struct obs_scene_item *item)
 
 const char *obs_scene_lookup_name(const struct obs_scene_item *item)
 {
-	return item->source->context.name;
+	return obs_context_name_load(&item->source->context);
 }
 
 int64_t obs_scene_lookup_id(const struct obs_scene_item *item)

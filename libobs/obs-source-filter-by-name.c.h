@@ -22,7 +22,8 @@ obs_source_t *obs_source_get_filter_by_name(obs_source_t *source, const char *na
 		struct obs_source *cur_filter = source->filters.array[i];
 		/* A private filter created without a name has none to match
 		 * (#6485). */
-		if (cur_filter->context.name && strcmp(cur_filter->context.name, name) == 0) {
+		const char *cur_name = obs_context_name_load(&cur_filter->context);
+		if (cur_name && strcmp(cur_name, name) == 0) {
 			filter = obs_source_get_ref(cur_filter);
 			break;
 		}

@@ -36,7 +36,9 @@ uint64_t obs_source_properties_profiler_start(void)
 void obs_source_properties_profiler_end(const obs_source_t *source, uint64_t start)
 {
 	if (start && source_properties_profiler)
+		/* Handing the name to the profiler does not synchronize the pointer
+		 * read (#8027): load it atomically. */
 		source_properties_profiler->call(SOURCE_PROFILER_SETTINGS_PROPERTIES, SOURCE_PROFILER_SETTINGS_SOURCE,
-						 source->context.name, obs_source_get_owner_mod_name(source),
+						 obs_context_name_load(&source->context), obs_source_get_owner_mod_name(source),
 						 os_gettime_ns() - start);
 }
