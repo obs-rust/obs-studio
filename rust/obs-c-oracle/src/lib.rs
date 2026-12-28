@@ -134,6 +134,7 @@ pub mod ipc_pipe_server;
 pub mod key_combination_host_posix;
 pub mod lexer;
 pub mod lzw;
+pub mod media_clock;
 pub mod media_decode;
 pub mod media_remux;
 pub mod missing_files;

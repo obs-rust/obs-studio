@@ -1,0 +1,137 @@
+//! The functions of `media-playback/clock.h`, which `media.c.h` calls in the
+//! hybrid build. Plain values in and out; see [`crate::clock`].
+
+use crate::clock::{self, Anchor};
+
+/// The video and audio values of one pair of `clock.h` arguments, `None` for
+/// a stream that does not count.
+const fn streams(
+    video: bool,
+    video_ts: i64,
+    audio: bool,
+    audio_ts: i64,
+) -> (Option<i64>, Option<i64>) {
+    (
+        if video { Some(video_ts) } else { None },
+        if audio { Some(audio_ts) } else { None },
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_can_play(
+    full_decode: bool,
+    frame_ready: bool,
+    frame_pts: i64,
+    next_pts_ns: i64,
+) -> bool {
+    clock::can_play(full_decode, frame_ready, frame_pts, next_pts_ns)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_frame_ts(
+    full_decode: bool,
+    frame_pts: i64,
+    base_ts: i64,
+    start_ts: i64,
+    play_sys_ts: i64,
+    base_sys_ts: i64,
+) -> u64 {
+    clock::frame_ts(
+        full_decode,
+        frame_pts,
+        Anchor {
+            base_ts,
+            start_ts,
+            play_sys_ts,
+            base_sys_ts,
+        },
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_min_pts(
+    video_ready: bool,
+    video_pts: i64,
+    audio_ready: bool,
+    audio_pts: i64,
+) -> i64 {
+    let (video, audio) = streams(video_ready, video_pts, audio_ready, audio_pts);
+    clock::min_pts(video, audio)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_base_pts(
+    has_video: bool,
+    video_next_pts: i64,
+    has_audio: bool,
+    audio_next_pts: i64,
+) -> i64 {
+    let (video, audio) = streams(has_video, video_next_pts, has_audio, audio_next_pts);
+    clock::base_pts(video, audio)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_advance(min_next_ns: i64, next_pts_ns: i64, seek_next_ts: bool) -> u64 {
+    clock::advance(min_next_ns, next_pts_ns, seek_next_ts)
+}
+
+/// `struct mp_clock_wait`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MpClockWait {
+    pub next_ns: u64,
+    pub play_sys_ts: i64,
+    pub wait_ms: u32,
+    pub timeout: bool,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_wait(
+    is_local_file: bool,
+    now: u64,
+    next_ns: u64,
+    play_sys_ts: i64,
+) -> MpClockWait {
+    let wait = clock::wait(is_local_file, now, next_ns, play_sys_ts);
+    MpClockWait {
+        next_ns: wait.next_ns,
+        play_sys_ts: wait.play_sys_ts,
+        wait_ms: wait.wait_ms,
+        timeout: wait.timeout,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_hold(
+    base_pts: i64,
+    next_pts_ns: i64,
+    has_video: bool,
+    video_interval: i64,
+    frame_interval_ns: u64,
+) -> i64 {
+    let interval = if has_video {
+        Some(video_interval)
+    } else {
+        None
+    };
+    clock::hold(base_pts, next_pts_ns, interval, frame_interval_ns)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_loop_base(base_ts: i64, next_ts: i64, start_ts: i64) -> i64 {
+    clock::loop_base(base_ts, next_ts, start_ts)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_shift(next_ns: u64, offset: i64) -> u64 {
+    clock::shift(next_ns, offset)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_position_ms(
+    base_pts: i64,
+    speed: core::ffi::c_int,
+    start_time: i64,
+) -> i64 {
+    clock::position_ms(base_pts, speed, start_time)
+}

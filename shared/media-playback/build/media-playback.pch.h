@@ -22,6 +22,7 @@
 
 #include "media-playback/network-timeout.h"
 #include "media-playback/closest-format.h"
+#include "media-playback/clock.h"
 
 #include <libavdevice/avdevice.h>
 #include <libavutil/imgutils.h>

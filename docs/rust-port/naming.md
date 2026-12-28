@@ -75,7 +75,7 @@ One name per thing, so releases, crates and tags can't be confused (#320).
 | `plugins/obs-ffmpeg/ffmpeg-mux/` (the helper process, #7693) | `rust/obs-mux-helper`, linked through `rust/obs-mux-helper-plugin` |
 | `plugins/linux-pipewire/` (frame layout, frame pacer, reconnect policy) | `rust/obs-linux-pipewire`, linked through `rust/obs-linux-pipewire-plugin` |
 | `shared/happy-eyeballs/` (RFC 6555 connect) | `rust/obs-happy-eyeballs`, linked through `rust/obs-happy-eyeballs-plugin`, and into `plugins/obs-outputs` through `rust/obs-outputs-plugin` |
-| `shared/media-playback/` (so far the decoder, `media-playback/decode.c.h`) | `rust/obs-media-playback`, linked through `rust/obs-media-playback-plugin` |
+| `shared/media-playback/` (so far the decoder and the playback clock, `media-playback/decode.c.h` and `clock.c.h`) | `rust/obs-media-playback`, linked through `rust/obs-media-playback-plugin` |
 | GPU acceleration status (frontend, #846) | `rust/obs-gpu-status`, linked through `rust/obs-frontend` |
 | Dock layout model (frontend, #5230) | `rust/obs-dock-layout`, linked through `rust/obs-frontend` |
 | Output filename format and reservation (frontend, #6114) | `rust/obs-output-filename`, with its C ABI in `rust/obs-output-filename-ffi`, linked through `rust/obs-frontend` |

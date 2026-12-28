@@ -4,6 +4,7 @@
     "test_media_packet_eof_leak": {
       "sources": [
         "test/cmocka/test_media_packet_eof_leak.c",
+        "shared/media-playback/media-playback/clock.c.h",
         "shared/media-playback/media-playback/decode.c.h",
         "shared/media-playback/media-playback/network-timeout.c.h"
       ],
@@ -36,6 +37,8 @@
         "shared/media-playback/media-playback/media.c",
         "shared/media-playback/media-playback/media.c.h",
         "shared/media-playback/build/media-playback.pch.h",
+        "shared/media-playback/build/media-playback-clock.pch.h",
+        "shared/media-playback/media-playback/clock.h",
         "test/cmocka/data/media_packet_eof_leak.mkv"
       ]
     }
