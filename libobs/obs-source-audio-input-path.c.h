@@ -174,6 +174,9 @@ void obs_source_output_audio(obs_source_t *source, const struct obs_source_audio
 		return;
 	if (!obs_ptr_valid(audio_in, "obs_source_output_audio"))
 		return;
+	/* no audio output to read, or a reset is closing it (#7877) */
+	if (!obs_audio_source_output_enter())
+		return;
 
 	/* sets unused data pointers to NULL automatically because apparently
 	 * some filter plugins aren't checking the actual channel count, and
@@ -203,4 +206,5 @@ void obs_source_output_audio(obs_source_t *source, const struct obs_source_audio
 	}
 
 	pthread_mutex_unlock(&source->filter_mutex);
+	obs_audio_source_output_leave();
 }

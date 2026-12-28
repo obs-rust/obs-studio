@@ -283,6 +283,12 @@ void oracle_obs_free_audio(void);
 #define obs_init_audio oracle_obs_init_audio
 #define stop_audio oracle_stop_audio
 #define obs_free_audio oracle_obs_free_audio
+/* The gate of obs_source_output_audio() (#7877) is static state outside the
+ * core and makes no call the probe logs; under its own names here. */
+#define obs_audio_source_output_enter oracle_ain_gate_enter
+#define obs_audio_source_output_leave oracle_ain_gate_leave
+bool oracle_ain_gate_enter(void);
+void oracle_ain_gate_leave(void);
 #include "libobs/obs-audio-init.c.h"
 #undef obs_free_audio
 #undef stop_audio

@@ -279,6 +279,7 @@ mod shutdown_detach_parity;
 mod source_audio_buffers;
 mod source_load;
 mod source_load_parity;
+mod source_output_gate;
 mod source_profiler;
 mod source_profiler_audio_filters;
 mod source_profiler_audio_queues;
