@@ -321,6 +321,10 @@ pub trait Host {
     fn settings_device_id(&mut self, settings: Self::Settings) -> Option<Vec<u8>>;
     /// `obs_data_release()`.
     fn release_settings(&mut self, settings: Self::Settings);
+    /// `obs_source_get_ref(source)`: `None` for a source on its way out.
+    fn source_get_ref(&mut self, source: Self::Source) -> Option<Self::Source>;
+    /// `obs_source_release(source)`.
+    fn source_release(&mut self, source: Self::Source);
     /// `devices_match()`.
     fn devices_match(&mut self, id1: Option<&[u8]>, id2: Option<&[u8]>) -> bool;
     /// `pulseaudio_init()`.
@@ -811,6 +815,7 @@ pub fn init<H: Host>(host: &mut H, monitor: H::Monitor, source: H::Source) -> bo
 
 /// `handle_sink_event()`: resets every monitor whose sink event matters.
 pub fn handle_sink_event<H: Host>(host: &mut H, event: H::Event) {
+    let mut reopens = Vec::new();
     host.monitors_lock();
     let mut index = 0;
     while index < host.monitor_count() {
@@ -829,11 +834,12 @@ pub fn handle_sink_event<H: Host>(host: &mut H, event: H::Event) {
         let event_index = host.event_index(event);
         let fallback = host.fallback(monitor);
         if host.reset_on_sink_event(event_type, event_index, sink_idx, fallback) {
-            reset(host, monitor);
+            reopens.extend(reopen_note(host, monitor));
         }
     }
     host.monitors_unlock();
 
+    reopen_noted(host, reopens, true);
     host.free_event(event);
 }
 
@@ -910,6 +916,7 @@ pub fn handle_stream_lost<H: Host>(host: &mut H) {
         return;
     }
 
+    let mut reopens = Vec::new();
     host.monitors_lock();
     let mut index = 0;
     while index < host.monitor_count() {
@@ -928,9 +935,11 @@ pub fn handle_stream_lost<H: Host>(host: &mut H) {
 
         let device = host.device(monitor);
         host.log_stream_lost(device.as_deref());
-        replace(host, monitor);
+        reopens.extend(reopen_note(host, monitor));
     }
     host.monitors_unlock();
+
+    reopen_noted(host, reopens, false);
 }
 
 /// `on_stream_lost()`: queues one pass, at most one per
@@ -1070,12 +1079,93 @@ fn reopen_if_sink_changed<H: Host>(
     }
 
     host.monitors_lock();
-    let count = host.monitor_count();
-    if (0..count).any(|index| host.monitor_at(index) == monitor) && host.opening(monitor) == opening
-    {
-        reset(host, monitor);
-    }
+    let reopen = monitor_listed(host, monitor, opening)
+        .then(|| reopen_note(host, monitor))
+        .flatten();
     host.monitors_unlock();
+
+    reopen_noted(host, reopen, true);
+}
+
+/// A listed monitor to open again once the monitors' lock is released, with a
+/// reference to its source (#7981).
+struct Reopen<H: Host> {
+    monitor: H::Monitor,
+    opening: u64,
+    source: H::Source,
+}
+
+/// Whether this opening of `monitor` is still on the list. With the monitors'
+/// lock held.
+fn monitor_listed<H: Host>(host: &mut H, monitor: H::Monitor, opening: u64) -> bool {
+    let count = host.monitor_count();
+    (0..count).any(|index| host.monitor_at(index) == monitor) && host.opening(monitor) == opening
+}
+
+/// `reopen_note()`: with the monitors' lock held, notes a listed monitor to
+/// open again once the lock is released. A source on its way out is not
+/// noted: its monitor goes with it.
+fn reopen_note<H: Host>(host: &mut H, monitor: H::Monitor) -> Option<Reopen<H>> {
+    let source = host.source(monitor)?;
+    let source = host.source_get_ref(source)?;
+    let opening = host.opening(monitor);
+    Some(Reopen {
+        monitor,
+        opening,
+        source,
+    })
+}
+
+/// `stop_if_terminal()`: a failed replacement must not leave a terminal
+/// stream's capture callback active. The empty monitor owns no reference.
+fn stop_if_terminal<H: Host>(host: &mut H, monitor: H::Monitor) {
+    if !host.has_stream(monitor) {
+        return;
+    }
+
+    host.context_lock();
+    let context_good = host
+        .stream_context_state(monitor)
+        .is_some_and(|state| host.context_state_good(state));
+    host.context_unlock();
+
+    if !context_good {
+        let source = host.source(monitor);
+        free(host, monitor);
+        host.mark_ignored(monitor, source);
+    }
+}
+
+/// `reopen_noted()`: opens the noted monitors again without the monitors'
+/// lock: the server may not answer, and no other source could start or stop
+/// monitoring meanwhile (#7981). The new stream is installed only if the same
+/// opening is still listed; otherwise the monitor was reset, stopped or freed
+/// in between, and the new stream is closed. With `reset`, a failure is
+/// handled as [`reset`] does; without, the monitor stays as it was.
+fn reopen_noted<H: Host>(host: &mut H, reopens: impl IntoIterator<Item = Reopen<H>>, reset: bool) {
+    for reopen in reopens {
+        let new_monitor = host.new_monitor();
+        let opened = init(host, new_monitor, reopen.source);
+
+        host.monitors_lock();
+        let monitor = reopen.monitor;
+        let listed = monitor_listed(host, monitor, reopen.opening);
+        if opened && listed {
+            free(host, monitor);
+            host.install_monitor(monitor, new_monitor);
+            host.release_monitor(new_monitor);
+            init_final(host, monitor);
+        } else {
+            free(host, new_monitor);
+            host.release_monitor(new_monitor);
+            if listed && reset {
+                stop_if_terminal(host, monitor);
+            }
+        }
+        host.monitors_unlock();
+
+        host.source_release(reopen.source);
+    }
 }
 
 /// `audio_monitor_replace()`: opens a monitor again in place, and returns
@@ -1108,20 +1198,8 @@ pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
         replace(host, monitor);
         return;
     }
-    if replace(host, monitor) || !host.has_stream(monitor) {
-        return;
-    }
-
-    host.context_lock();
-    let context_good = host
-        .stream_context_state(monitor)
-        .is_some_and(|state| host.context_state_good(state));
-    host.context_unlock();
-
-    if !context_good {
-        let source = host.source(monitor);
-        free(host, monitor);
-        host.mark_ignored(monitor, source);
+    if !replace(host, monitor) {
+        stop_if_terminal(host, monitor);
     }
 }
 

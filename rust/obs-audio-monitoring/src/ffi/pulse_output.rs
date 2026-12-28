@@ -117,6 +117,10 @@ pub unsafe trait Libobs: 'static {
     fn settings_device_id(settings: *mut c_void) -> *const c_char;
     /// `obs_data_release(settings)`.
     fn release_settings(settings: *mut c_void);
+    /// `obs_source_get_ref(source)`.
+    fn source_get_ref(source: *mut c_void) -> *mut c_void;
+    /// `obs_source_release(source)`.
+    fn source_release(source: *mut c_void);
     /// `obs_source_add_audio_capture_callback(source, callback, param)`.
     fn add_capture_callback(source: *mut c_void, callback: CaptureCallback, param: *mut c_void);
     /// `obs_source_remove_audio_capture_callback(source, callback, param)`.
@@ -844,6 +848,15 @@ impl<L: Libobs> Host for Adapter<L> {
         L::release_settings(settings.0);
     }
 
+    fn source_get_ref(&mut self, source: Source) -> Option<Source> {
+        let source = L::source_get_ref(source.0);
+        (!source.is_null()).then_some(Source(source))
+    }
+
+    fn source_release(&mut self, source: Source) {
+        L::source_release(source.0);
+    }
+
     fn devices_match(&mut self, id1: Option<&[u8]>, id2: Option<&[u8]>) -> bool {
         let (id1, id2) = (c_opt(id1), c_opt(id2));
         let raw = |id: &Option<CString>| id.as_ref().map_or(ptr::null(), |id| id.as_ptr());
@@ -1490,6 +1503,8 @@ mod live {
         fn obs_reset_audio_monitoring();
         fn obs_source_get_name(source: *const c_void) -> *const c_char;
         fn obs_source_get_settings(source: *const c_void) -> *mut c_void;
+        fn obs_source_get_ref(source: *mut c_void) -> *mut c_void;
+        fn obs_source_release(source: *mut c_void);
         fn obs_source_add_audio_capture_callback(
             source: *mut c_void,
             callback: CaptureCallback,
@@ -1619,6 +1634,18 @@ mod live {
         fn release_settings(settings: *mut c_void) {
             // SAFETY: released once.
             unsafe { obs_data_release(settings) };
+        }
+
+        fn source_get_ref(source: *mut c_void) -> *mut c_void {
+            // SAFETY: a source libobs has not freed yet: a listed monitor's,
+            // with the monitors' lock held. NULL once its last reference is
+            // gone.
+            unsafe { obs_source_get_ref(source) }
+        }
+
+        fn source_release(source: *mut c_void) {
+            // SAFETY: a reference `source_get_ref` took, released once.
+            unsafe { obs_source_release(source) };
         }
 
         fn add_capture_callback(

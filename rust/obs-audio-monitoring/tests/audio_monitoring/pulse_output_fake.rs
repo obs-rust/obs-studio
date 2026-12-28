@@ -123,6 +123,10 @@ pub struct Fake {
     pub looked_up: Option<Vec<u8>>,
     /// What another thread does to the new monitor during that lookup.
     pub during_find_sink: Option<fn(&mut Fake, M)>,
+    /// What another thread does to the first listed monitor during the next
+    /// sink info request, and whether each request held the monitors' lock.
+    pub during_sink_info: Option<fn(&mut Fake, M)>,
+    pub sink_info_locked: Vec<bool>,
     pub openings: u64,
     pub sink_named: bool,
     pub create_resampler: bool,
@@ -191,6 +195,8 @@ impl Fake {
             found_sink: None,
             looked_up: None,
             during_find_sink: None,
+            during_sink_info: None,
+            sink_info_locked: Vec::new(),
             openings: 0,
             sink_named: true,
             create_resampler: true,
@@ -649,6 +655,11 @@ impl Host for Fake {
     }
     fn get_sink_info(&mut self, _monitor: M, _device: Option<&[u8]>) -> i32 {
         self.step("get_sink_info");
+        self.sink_info_locked.push(self.monitors_locked);
+        if let Some(meanwhile) = self.during_sink_info.take() {
+            let monitor = *self.registered.first().expect("a listed monitor");
+            meanwhile(self, monitor);
+        }
         if self.sink_ok { 0 } else { -1 }
     }
     fn find_sink(&mut self, device: Option<&[u8]>) -> Option<u32> {
@@ -709,6 +720,13 @@ impl Host for Fake {
     }
     fn release_settings(&mut self, _settings: Settings) {
         self.step("release_settings");
+    }
+    fn source_get_ref(&mut self, source: S) -> Option<S> {
+        self.step("source_get_ref");
+        Some(source)
+    }
+    fn source_release(&mut self, _source: S) {
+        self.step("source_release");
     }
     fn devices_match(&mut self, id1: Option<&[u8]>, id2: Option<&[u8]>) -> bool {
         pulse_format::devices_match(id1, id2, self.default_device.as_deref())

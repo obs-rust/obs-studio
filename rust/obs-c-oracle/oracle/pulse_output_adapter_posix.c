@@ -17,6 +17,8 @@
 #define obs_source_get_settings oracle_pulse_output_obs_source_get_settings
 #define obs_data_get_string oracle_pulse_output_obs_data_get_string
 #define obs_data_release oracle_pulse_output_obs_data_release
+#define obs_source_get_ref oracle_pulse_output_obs_source_get_ref
+#define obs_source_release oracle_pulse_output_obs_source_release
 #define obs_source_add_audio_capture_callback oracle_pulse_output_obs_source_add_audio_capture_callback
 #define obs_source_remove_audio_capture_callback oracle_pulse_output_obs_source_remove_audio_capture_callback
 #define obs_reset_audio_monitoring oracle_pulse_output_obs_reset_audio_monitoring
@@ -308,6 +310,17 @@ void oracle_pulse_output_obs_data_release(obs_data_t *data)
 		free(settings->device_id);
 		free(settings);
 	}
+}
+
+/* The fake sources live as long as their scenario: a reference holds nothing. */
+obs_source_t *oracle_pulse_output_obs_source_get_ref(obs_source_t *source)
+{
+	return source;
+}
+
+void oracle_pulse_output_obs_source_release(obs_source_t *source)
+{
+	(void)source;
 }
 
 void oracle_pulse_output_obs_source_add_audio_capture_callback(obs_source_t *source,

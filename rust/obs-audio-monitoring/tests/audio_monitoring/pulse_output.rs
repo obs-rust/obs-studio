@@ -706,6 +706,52 @@ fn a_late_answer_reopens_nothing_else() {
     }
 }
 
+/// #7981: a sink event or a lost stream opens a listed monitor again without
+/// the monitors' lock, since the server may not answer. Its new stream is
+/// installed only if the same opening is still listed then.
+#[test]
+fn a_reopen_asks_the_server_without_the_lock() {
+    type Meanwhile = Option<fn(&mut Fake, M)>;
+
+    fn destroyed(f: &mut Fake, m: M) {
+        pulse_output::destroy(f, Some(m));
+    }
+    fn reset(f: &mut Fake, m: M) {
+        pulse_output::reset(f, m);
+    }
+    let cases: [(Meanwhile, usize, usize); 3] = [
+        (None, 1, 1),
+        (Some(destroyed), 0, 0),
+        // The reset installs its own stream; the late one is closed.
+        (Some(reset), 1, 1),
+    ];
+    for lost in [false, true] {
+        for (case, (meanwhile, installed, listed)) in cases.into_iter().enumerate() {
+            let mut f = Fake::new();
+            let m = playing_monitor(&mut f);
+            f.during_sink_info = meanwhile;
+            if lost {
+                f.stream_failed.push(m);
+                pulse_output::handle_stream_lost(&mut f);
+            } else {
+                f.mm(m).sink_idx = 5;
+                f.reset_on_sink_event = true;
+                let event = f.event_new(SUBSCRIPTION_EVENT_REMOVE, 5);
+                pulse_output::handle_sink_event(&mut f, event);
+                assert!(f.events.is_empty());
+            }
+            let what = format!("lost {lost}, case {case}");
+            assert_eq!(f.sink_info_locked.first(), Some(&false), "{what}");
+            assert_eq!(steps(&f, "install_monitor"), installed, "{what}");
+            assert_eq!(f.registered.len(), listed, "{what}");
+            // The source reference is given back.
+            assert_eq!(steps(&f, "source_get_ref"), 1, "{what}");
+            assert_eq!(steps(&f, "source_release"), 1, "{what}");
+            assert!(!f.monitors_locked, "{what}");
+        }
+    }
+}
+
 #[test]
 fn an_ignored_monitor_starts_no_queue() {
     let mut f = Fake::new();

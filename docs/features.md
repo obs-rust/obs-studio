@@ -468,6 +468,13 @@ not get a line.
   drift compensation starts correcting it. The audio is bit for bit the
   same. *All*, pending merge. Issue
   [#6571](https://github.com/obs-rust/obs-studio/issues/6571).
+- **A sound server that stops answering no longer freezes monitoring of other
+  sources.** When a monitoring device was removed or a monitoring stream
+  failed, OBS opened the monitor again while holding the lock every source
+  needs to start or stop monitoring. If PulseAudio or PipeWire did not answer
+  that request, turning monitoring on or off for any source, or stopping the
+  monitor being reopened, waited for it. *Linux, FreeBSD*, pending merge.
+  Issue [#7981](https://github.com/obs-rust/obs-studio/issues/7981).
 
 ### Encoding, streaming and recording
 

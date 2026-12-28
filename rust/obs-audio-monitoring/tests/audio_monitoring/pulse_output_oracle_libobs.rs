@@ -25,6 +25,8 @@ unsafe extern "C" {
     fn pulse_out_source_settings(source: *mut c_void) -> *mut c_void;
     fn pulse_out_settings_device_id(settings: *mut c_void) -> *const c_char;
     fn pulse_out_release_settings(settings: *mut c_void);
+    fn pulse_out_source_get_ref(source: *mut c_void) -> *mut c_void;
+    fn pulse_out_source_release(source: *mut c_void);
 
     fn oracle_pulse_output_obs_source_get_name(source: *const c_void) -> *const c_char;
     fn oracle_pulse_output_obs_source_add_audio_capture_callback(
@@ -146,6 +148,14 @@ unsafe impl Libobs for Oracle {
     fn release_settings(settings: *mut c_void) {
         // SAFETY: see the impl.
         unsafe { pulse_out_release_settings(settings) }
+    }
+    fn source_get_ref(source: *mut c_void) -> *mut c_void {
+        // SAFETY: see the impl.
+        unsafe { pulse_out_source_get_ref(source) }
+    }
+    fn source_release(source: *mut c_void) {
+        // SAFETY: see the impl.
+        unsafe { pulse_out_source_release(source) }
     }
     fn add_capture_callback(source: *mut c_void, callback: CaptureCallback, param: *mut c_void) {
         // SAFETY: see the impl.
