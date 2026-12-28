@@ -10,24 +10,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ("build-project.yaml", "release-rust.yaml")
 
-# forge-ci/setup-soldr main: #823 makes verify-compile-cache report
-# verdict-hit, never a bypass, when soldr verdict replays served every check
-# (#7335); #822 makes a warm S3 hit that still compiled
-# upload a build/<key>-g<run_id> generation and restores take the newest, so
-# a lane sharing a key refreshes the store instead of reading the first
-# writer's frozen object (#7241); #821 keys the catalogue bundle on the
-# fetched digest set (setup-soldr-catalogue-v2-, per-job plan
-# setup-soldr-catalogue-plan-v1-), assets only, host and container apart;
-# #817 counts the new compiles of a soldr history
-# entry filed with only its compile journal, so the S3 save gate stops
-# skipping on "0 new compile(s)" and the tier refreshes; #818 makes
-# verify-compile-cache judge the fleet/S3 tiers under build-cache: false
-# (it reported `skipped` before). #797 runs the fleet and S3 tiers with
-# build-cache: false, #794 saves the nightly toolchain (solo-toolchain-v4),
-# #793 defaults soldr 0.9.69 and retires the patched 0.9.68 pin, #796 adds
-# the catalogue cache layer, #795 honours the job's SOLDR_CODEGEN_BACKEND.
-SETUP_SOLDR_PIN = "aa891823d4fea1bcf09d22c9713b447469588e7d"
-SOLDR_VERSION = "0.9.69"
+# forge-ci/setup-soldr main: #860 defaults soldr 0.9.70; #859 isolates per-job
+# SOLDR_VERDICT_DIR on persistent runners and #848 makes lint verdicts portable
+# across runner slots and runner kinds; #851 skips compile-journal event lines;
+# #850 retires the unused setup-cache lookup (#796); #846 prevents empty
+# cargo-registry saves from poisoning the shared key; #826 restores into a
+# symlinked GITHUB_WORKSPACE and keeps large catalogue bundles in S3;
+# #824/#825 give each matrix lane distinct cache identity and S3 generations
+# so Linux-hosted lanes stop clobbering each other's build cache (#8225);
+# #823/#822/#821/#818/#817/#797/#795/#794 preserve remote-tier verification,
+# catalogue-v2 keys, solo-toolchain-v4, and SOLDR_CODEGEN_BACKEND.
+SETUP_SOLDR_PIN = "4e8ca709287ad3cb2d95284f3f582596d8de2d06"
+SOLDR_VERSION = "0.9.70"
 
 # Trust model (#7241, #7242): pull requests restore and never write a remote
 # tier. Master writes everything. A merge-queue run (its gh-readonly-queue ref)
