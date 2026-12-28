@@ -664,6 +664,12 @@ static int teardown(void **state)
 		obs_up = false;
 	}
 	producer_stop();
+	/* Each group's setup opens its own display; OBS, which renders
+	 * through it, is down by now. */
+	if (display) {
+		XCloseDisplay(display);
+		display = NULL;
+	}
 	/* The bus and the portal stay for the next group. The bus is not torn
 	 * down at the end either: the portal code keeps its connection, which
 	 * g_test_dbus_down() would wait for. GTestDBus stops the bus when the
