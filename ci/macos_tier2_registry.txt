@@ -356,6 +356,7 @@ test_mp4_last_packet
 test_mp4_mux_buffers
 test_mp4_mux_multichannel
 test_mp4_mux_writes
+test_mp4_packet_callbacks
 test_mp4_split_time
 test_multitrack_encoder_override
 test_multitrack_ladder
