@@ -609,7 +609,7 @@ static void capture_and_check(const struct path *path)
 	assert_true(good);
 }
 
-static void pipewire_capture_is_clean(void **state)
+static void captured_tone_is_clean(void **state)
 {
 	UNUSED_PARAMETER(state);
 	capture_and_check(&(struct path){.name = "PipeWire", .source = "pipewire_audio_capture", .limits = UNCHANGED});
@@ -656,7 +656,7 @@ int main(void)
 {
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(damage_fails_the_measurements),
-		cmocka_unit_test(pipewire_capture_is_clean),
+		cmocka_unit_test(captured_tone_is_clean),
 		cmocka_unit_test(pulse_capture_is_clean),
 		cmocka_unit_test(filters_below_the_threshold_only_change_the_level),
 		cmocka_unit_test(pcm_keeps_the_tone),
