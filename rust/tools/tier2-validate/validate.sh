@@ -95,12 +95,19 @@ bundle_work_name="${OBS_TIER2_BUNDLE_WORK:-build_cmocka_link_mac-arm64}"
 # Darwin contract binary; macOS only runs the assertions (#5848).
 prebuilt="${OBS_TIER2_PREBUILT:-0}"
 
+tier2_rust_profile="${OBS_RUST_PROFILE:-tier2}"
+case "$tier2_rust_profile" in
+  tier2|release) ;;
+  *) echo "FAIL: OBS_RUST_PROFILE must be tier2 or release, got '$tier2_rust_profile'" >&2; exit 2 ;;
+esac
+
 build="build_rust"
 if [ "$prebuilt" = 1 ]; then build="$bundle_work_name"; fi
 if [ -z "$phase" ] && [ "$prebuilt" != 1 ]; then
   cmocka_prefix="$(brew --prefix cmocka)"
   echo "== configure (libobs and libobs-c-reference)"
   cmake --preset macos-ci -B "$build" -DOBS_RELWITHDEBINFO_IPO=OFF \
+    "-DOBS_RUST_PROFILE=$tier2_rust_profile" \
     -DENABLE_UNIT_TESTS=ON -DOBS_BUILD_C_REFERENCE=ON -DOBS_LIBOBS_BACKEND=HYBRID \
     -DOBS_BUILD_NATIVE_TIER2=ON \
     -DENABLE_FRONTEND=OFF -DENABLE_SCRIPTING=OFF -DENABLE_BROWSER=OFF \
@@ -252,11 +259,23 @@ if [ "$phase" = cargo-build ] && [ "$prebuilt" = 1 ]; then
   exit 0
 fi
 if [ "$phase" = cargo-build ]; then
-  soldr cargo build -p libobs-rust --release --target "$native_target" --target-dir "$native_rust"
+  native_archive=""
+  for candidate in \
+    "$PWD/$build/cargo/build/$native_target/$tier2_rust_profile/liblibobs_rust.a" \
+    "$PWD/$build/cargo/build/$tier2_rust_profile/liblibobs_rust.a"; do
+    if [ -f "$candidate" ]; then
+      native_archive="$candidate"
+      break
+    fi
+  done
+  if [ -z "$native_archive" ]; then
+    soldr cargo build -p libobs-rust --profile "$tier2_rust_profile" --target "$native_target" --target-dir "$native_rust"
+    native_archive="$native_rust/$native_target/$tier2_rust_profile/liblibobs_rust.a"
+  fi
   OBS_BUILD_MACOS_DEPENDENCIES="$(dirname "$(dirname "$avcodec")")" \
     OBS_BUILD_MACOS_TARGET="$native_target" \
     OBS_BUILD_MACOS_OUTPUT="$native_output" \
-    OBS_BUILD_MACOS_RUST_ARCHIVE="$native_rust/$native_target/release/liblibobs_rust.a" \
+    OBS_BUILD_MACOS_RUST_ARCHIVE="$native_archive" \
     OBS_BUILD_MACOS_REFERENCE="$PWD/$c_lib" \
     OBS_BUILD_MACOS_GRAPHICS=1 \
     OBS_BUILD_MACOS_OPENGL_REFERENCE="$reference_opengl" \
@@ -272,7 +291,7 @@ if [ "$phase" = cargo-build ]; then
       --test obs-tests-app native_libobs::macos_core_builds_from_the_canonical_manifest -- --exact
 
   OBS_SYS_NATIVE_DEPENDENCIES="$(dirname "$(dirname "$avcodec")")" \
-    OBS_BUILD_RUST_ARCHIVE="$native_rust/$native_target/release/liblibobs_rust.a" \
+    OBS_BUILD_RUST_ARCHIVE="$native_archive" \
     soldr cargo check -p obs-sys --features bundled --target "$native_target" --target-dir "$native_tests"
   exit 0
 fi

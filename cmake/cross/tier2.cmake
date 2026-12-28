@@ -18,6 +18,7 @@ include(helpers_common)
 # otherwise they compile the C references. Same serialization helper as native.
 set(OBS_LIBOBS_BACKEND HYBRID)
 include("${OBS_SOURCE_ROOT}/libobs/cmake/rust-target.cmake")
+obs_rust_profile()
 enable_testing()
 
 include(FetchContent)
@@ -27,9 +28,13 @@ corrosion_import_crate(
   MANIFEST_PATH "${OBS_SOURCE_ROOT}/Cargo.toml"
   CRATES libobs-rust
   CRATE_TYPES staticlib
-  PROFILE release
+  PROFILE "${OBS_RUST_PROFILE}"
 )
+obs_serialize_cargo_build(libobs-rust)
 target_link_libraries(libobs_rust-static INTERFACE OBS::libobs-native-dependencies)
+# Whole archive: reuse Corrosion's libobs-rust staticlib for libobs-cross-shared
+# instead of compiling a second copy via cmake/cross/CMakeLists.txt (#8224).
+target_link_libraries(libobs-cross-shared PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,libobs_rust-static>")
 
 if(OS_MACOS)
   # Imported @rpath dylibs (MbedTLS) need the Darwin runtime-path flag, which

@@ -6,7 +6,7 @@ corrosion_import_crate(
   MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"
   CRATES obs-studio-rust
   CRATE_TYPES staticlib
-  PROFILE release
+  PROFILE "${OBS_RUST_PROFILE}"
 )
 obs_serialize_cargo_build(obs-studio-rust)
 

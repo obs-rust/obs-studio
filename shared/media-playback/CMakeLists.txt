@@ -15,7 +15,7 @@ if(OBS_LIBOBS_BACKEND STREQUAL HYBRID)
     MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"
     CRATES obs-media-playback-plugin
     CRATE_TYPES staticlib
-    PROFILE release
+    PROFILE "${OBS_RUST_PROFILE}"
   )
   obs_serialize_cargo_build(obs-media-playback-plugin)
   target_sources(media-decode INTERFACE build/media-playback.decode-ffmpeg+.h.c)

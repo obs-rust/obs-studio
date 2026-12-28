@@ -564,10 +564,6 @@ def _link(alias: str, work: Path, jobs: int, env: dict[str, str],
         darwin_runtime_flags()
     if alias == "win-x64":
         fetch_cross_tools(target)
-    # Invoke Cargo even on a warm tree: the cross project's legacy custom
-    # command only depends on manifests, which cannot detect a Rust source edit.
-    local_gate.soldr_cargo(["build", "--release", "--locked", "--target", target, "-p", "libobs-rust"])
-    print(f"Tier 2 {alias}: Rust archive ready in {time.monotonic() - started:.2f}s", flush=True)
     work.mkdir(parents=True, exist_ok=True)
     wrappers = work / "soldr-tools"
     wrappers.mkdir(exist_ok=True)
@@ -586,6 +582,7 @@ def _link(alias: str, work: Path, jobs: int, env: dict[str, str],
     configured = time.monotonic()
     subprocess.run(["cmake", "-S", str(ROOT), "-B", str(work), "-G", "Ninja",
                     f"-DOBS_CROSS_TARGET={alias}", "-DOBS_CROSS_LINK=ON", "-DOBS_CROSS_TIER2=ON",
+                    "-DOBS_RUST_PROFILE=tier2",
                     "-DCMAKE_BUILD_TYPE=RelWithDebInfo", f"-DRust_CARGO={wrappers / 'cargo'}",
                     f"-DRust_COMPILER={wrappers / 'rustc'}", f"-DRust_CARGO_TARGET={target}",
                     *sanitizer_option(alias),

@@ -38,7 +38,7 @@ if(OS_WINDOWS)
       MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"
       CRATES obs-ipc-util-plugin
       CRATE_TYPES staticlib
-      PROFILE release
+      PROFILE "${OBS_RUST_PROFILE}"
     )
     obs_serialize_cargo_build(obs-ipc-util-plugin)
     target_link_libraries(ipc-util INTERFACE obs_ipc_util_plugin-static)

@@ -51,7 +51,7 @@ corrosion_import_crate(
   MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"
   CRATES obs-vst3-native
   CRATE_TYPES staticlib
-  PROFILE release
+  PROFILE "${OBS_RUST_PROFILE}"
 )
 obs_serialize_cargo_build(obs-vst3)
 target_compile_definitions(obs-vst3 PRIVATE OBS_VST3_RUST_HOST)

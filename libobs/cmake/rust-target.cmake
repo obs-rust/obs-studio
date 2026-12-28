@@ -19,6 +19,18 @@ function(obs_rust_cargo_target out is_macos osx_architectures)
   set(${out} "${triple}" PARENT_SCOPE)
 endfunction()
 
+# Pin a panic=abort Cargo profile for Rust staticlibs and helpers (#80, #6580,
+# #8224): default `release` keeps shipping ThinLTO; Tier 2 may opt into `tier2`
+# (inherits release's panic=abort, lto=off). Reject any other profile so a
+# dev/unwind archive can never be linked across the C ABI.
+function(obs_rust_profile)
+  set(OBS_RUST_PROFILE "release" CACHE STRING "Cargo profile for Rust staticlibs (release or tier2)")
+  mark_as_advanced(OBS_RUST_PROFILE)
+  if(NOT OBS_RUST_PROFILE STREQUAL "release" AND NOT OBS_RUST_PROFILE STREQUAL "tier2")
+    message(FATAL_ERROR "OBS_RUST_PROFILE must be 'release' or 'tier2', got '${OBS_RUST_PROFILE}'")
+  endif()
+endfunction()
+
 # Corrosion's imports share a Cargo target directory. Cargo waits for its
 # build lock, but soldr's no-cache preflight cannot detach cached files while
 # another Cargo owns it (#1407). Order only the Cargo invocations, through
