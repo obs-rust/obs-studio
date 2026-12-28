@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_dock_tab_width": {
+      "sources": [
+        "frontend/tests/test_dock_tab_width.cpp"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_QT6_WIDGETS"
+        ]
+      },
+      "cpp_standard": "17",
+      "definitions": [
+        "YAMI_THEME=\"${source}/frontend/data/themes/Yami.obt\""
+      ],
+      "libraries": [
+        "Qt6::Widgets"
+      ],
+      "watch_inputs": [
+        "frontend/data/themes/Yami.obt"
+      ]
+    }
+  },
+  "tests": {
+    "test_dock_tab_width": {
+      "target": "test_dock_tab_width",
+      "suite": "qt",
+      "timeout_seconds": 120,
+      "qt_runtime": "Qt6::Core"
+    }
+  }
+}
