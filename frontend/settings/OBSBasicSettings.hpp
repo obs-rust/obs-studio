@@ -20,6 +20,7 @@
 
 #include "SettingsTabState.hpp"
 #include "ui_OBSBasicSettings.h"
+#include "ui_OBSBasicSettingsAdvanced.h"
 #include "ui_OBSBasicSettingsAudio.h"
 #include "ui_OBSBasicSettingsOutput.h"
 
@@ -63,6 +64,10 @@ private:
 	std::unique_ptr<Ui::OBSBasicSettingsOutput> outputUi;
 	/* The Audio page; null until BuildAudioPage(). */
 	std::unique_ptr<Ui::OBSBasicSettingsAudio> audioUi;
+	/* The Advanced page; null until BuildAdvancedPage(). */
+	std::unique_ptr<Ui::OBSBasicSettingsAdvanced> advancedUi;
+	/* What the Output page last said about the recording format. */
+	bool recordsMp4OrMov = false;
 
 	std::shared_ptr<Auth> auth;
 
@@ -214,6 +219,10 @@ private:
 	void InitOutputPage();
 	void BuildOutputPage();
 	void BuildAudioPage();
+	void BuildAdvancedPage();
+	void UpdateAutoRemuxText();
+	void FilenameFormattingEdited(const QString &text);
+	void DisableOSXVSyncClicked();
 	void RestoreTabOrder(QWidget *page, QWidget *previous);
 	void SimpleOutputBrowseClicked();
 	void AdvOutRecPathBrowseClicked();
@@ -234,6 +243,7 @@ private:
 	QString CurrentServiceName() const;
 	bool CurrentIgnoreRecommended() const;
 	bool CurrentIsSimpleOutputMode() const;
+	QString CurrentHotkeyFocusType() const;
 	QString CurrentSpeakerLayout() const;
 
 	OBSPropertiesView *CreateEncoderPropertyView(const char *encoder, const char *path, bool changed = false);
@@ -405,14 +415,8 @@ private slots:
 	void on_service_currentIndexChanged(int idx);
 	void on_customServer_textChanged(const QString &text);
 
-	void on_colorFormat_currentIndexChanged(int idx);
-	void on_colorSpace_currentIndexChanged(int idx);
-
-	void on_filenameFormatting_textEdited(const QString &text);
 	void on_outputResolution_editTextChanged(const QString &text);
 	void on_baseResolution_editTextChanged(const QString &text);
-
-	void on_disableOSXVSync_clicked();
 
 	void on_choose1_clicked();
 	void on_choose2_clicked();

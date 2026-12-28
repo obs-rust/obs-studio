@@ -17,6 +17,7 @@ FORM = ROOT / "frontend/forms/OBSBasicSettings.ui"
 PAGE_FORMS = {
     "outputPage": ROOT / "frontend/forms/OBSBasicSettingsOutput.ui",
     "audioPage": ROOT / "frontend/forms/OBSBasicSettingsAudio.ui",
+    "advancedPage": ROOT / "frontend/forms/OBSBasicSettingsAdvanced.ui",
 }
 SETTINGS = ROOT / "frontend/settings"
 
@@ -90,7 +91,7 @@ class SettingsPageOwnershipTest(unittest.TestCase):
         self.assertEqual(set(self.pages.values()) - {"hotkeyPage"}, set(HOOK_PAGES.values()))
 
     def test_change_hooks_belong_to_the_widgets_page(self):
-        hooks = re.findall(r"HookWidget\((?:ui|outputUi|audioUi)->(\w+),\s*\w+,\s*([A-Z0-9]+)_\w+\)", self.source)
+        hooks = re.findall(r"HookWidget\((?:ui|outputUi|audioUi|advancedUi)->(\w+),\s*\w+,\s*([A-Z0-9]+)_\w+\)", self.source)
         self.assertGreater(len(hooks), 100)
         wrong = [f"{widget} is on {self.pages[widget]}, hooked as {group}"
                  for widget, group in hooks
@@ -102,7 +103,7 @@ class SettingsPageOwnershipTest(unittest.TestCase):
         for name, page in FUNCTION_PAGES.items():
             text = body(self.source, name)
             self.assertIsNotNone(text, f"{name} not found")
-            for widget in sorted(set(re.findall(r"\b(?:ui|outputUi|audioUi)->(\w+)", text))):
+            for widget in sorted(set(re.findall(r"\b(?:ui|outputUi|audioUi|advancedUi)->(\w+)", text))):
                 if self.pages.get(widget, page) != page:
                     wrong.append(f"{name} uses {widget}, which is on {self.pages[widget]}")
         self.assertEqual(wrong, [])
@@ -123,6 +124,18 @@ class SettingsPageOwnershipTest(unittest.TestCase):
 
     def test_opening_settings_does_not_build_the_audio_page(self):
         self.check_built_on_first_use("audioPage", "Audio")
+
+    def test_opening_settings_does_not_build_the_advanced_page(self):
+        self.check_built_on_first_use("advancedPage", "Advanced")
+
+    def test_pages_built_on_first_use_connect_their_slots(self):
+        """Qt connects a slot named on_<widget>_<signal> only for the widgets
+        that exist when the window's own form is set up."""
+        header = (SETTINGS / "OBSBasicSettings.hpp").read_text(encoding="utf-8")
+        slots = re.findall(r"\bvoid on_(\w+)_[a-z][A-Za-z]*\(", header)
+        self.assertIn("listWidget", slots)
+        self.assertEqual([slot for slot in slots
+                          if self.pages.get(slot) in PAGE_FORMS and PAGE_FORMS[self.pages[slot]].exists()], [])
 
     def test_the_audio_page_fills_the_monitoring_devices(self):
         self.assertIn("FillAudioMonitoringDevices();", body(self.source, "InitAudioPage"))

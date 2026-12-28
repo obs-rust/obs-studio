@@ -434,46 +434,7 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	HookWidget(ui->fpsDenominator,       SCROLL_CHANGED, VIDEO_CHANGED);
 	HookWidget(ui->colorsGroupBox,       GROUP_CHANGED,  A11Y_CHANGED);
 	HookWidget(ui->colorPreset,          COMBO_CHANGED,  A11Y_CHANGED);
-	HookWidget(ui->renderer,             COMBO_CHANGED,  ADV_RESTART);
-	HookWidget(ui->adapter,              COMBO_CHANGED,  ADV_RESTART);
-	HookWidget(ui->colorFormat,          COMBO_CHANGED,  ADV_CHANGED);
-	HookWidget(ui->colorSpace,           COMBO_CHANGED,  ADV_CHANGED);
-	HookWidget(ui->colorRange,           COMBO_CHANGED,  ADV_CHANGED);
-	HookWidget(ui->sdrWhiteLevel,        SCROLL_CHANGED, ADV_CHANGED);
-	HookWidget(ui->hdrNominalPeakLevel,  SCROLL_CHANGED, ADV_CHANGED);
-	HookWidget(ui->disableOSXVSync,      CHECK_CHANGED,  ADV_CHANGED);
-	HookWidget(ui->resetOSXVSync,        CHECK_CHANGED,  ADV_CHANGED);
-#ifdef OBS_SETTINGS_BROWSER_HWACCEL
-	HookWidget(ui->browserHWAccel,       CHECK_CHANGED,  ADV_RESTART);
-#endif
-	HookWidget(ui->filenameFormatting,   EDIT_CHANGED,   ADV_CHANGED);
-	HookWidget(ui->overwriteIfExists,    CHECK_CHANGED,  ADV_CHANGED);
-	HookWidget(ui->simpleRBPrefix,       EDIT_CHANGED,   ADV_CHANGED);
-	HookWidget(ui->simpleRBSuffix,       EDIT_CHANGED,   ADV_CHANGED);
-	HookWidget(ui->streamDelayEnable,    CHECK_CHANGED,  ADV_CHANGED);
-	HookWidget(ui->streamDelaySec,       SCROLL_CHANGED, ADV_CHANGED);
-	HookWidget(ui->streamDelayPreserve,  CHECK_CHANGED,  ADV_CHANGED);
-	HookWidget(ui->reconnectEnable,      CHECK_CHANGED,  ADV_CHANGED);
-	HookWidget(ui->reconnectRetryDelay,  SCROLL_CHANGED, ADV_CHANGED);
-	HookWidget(ui->reconnectMaxRetries,  SCROLL_CHANGED, ADV_CHANGED);
-	HookWidget(ui->processPriority,      COMBO_CHANGED,  ADV_CHANGED);
-	HookWidget(ui->confirmOnExit,        CHECK_CHANGED,  ADV_CHANGED);
-	HookWidget(ui->bindToIP,             COMBO_CHANGED,  ADV_CHANGED);
-	HookWidget(ui->ipFamily,             COMBO_CHANGED,  ADV_CHANGED);
-	HookWidget(ui->enableNewSocketLoop,  CHECK_CHANGED,  ADV_CHANGED);
-	HookWidget(ui->enableLowLatencyMode, CHECK_CHANGED,  ADV_CHANGED);
-	HookWidget(ui->hotkeyFocusType,      COMBO_CHANGED,  ADV_CHANGED);
-	HookWidget(ui->autoRemux,            CHECK_CHANGED,  ADV_CHANGED);
-	HookWidget(ui->dynBitrate,           CHECK_CHANGED,  ADV_CHANGED);
 	/* clang-format on */
-
-#define ADD_HOTKEY_FOCUS_TYPE(s) ui->hotkeyFocusType->addItem(QTStr("Basic.Settings.Advanced.Hotkeys." s), s)
-
-	ADD_HOTKEY_FOCUS_TYPE("NeverDisableHotkeys");
-	ADD_HOTKEY_FOCUS_TYPE("DisableHotkeysInFocus");
-	ADD_HOTKEY_FOCUS_TYPE("DisableHotkeysOutOfFocus");
-
-#undef ADD_HOTKEY_FOCUS_TYPE
 
 #ifndef OBS_PLATFORM_HAS_UPDATE_BRANCHES
 	delete ui->updateSettingsGroupBox;
@@ -503,69 +464,10 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 		delete ui->hideOBSFromCapture;
 		ui->hideOBSFromCapture = nullptr;
 	}
-
-	static struct ProcessPriority {
-		const char *name;
-		const char *val;
-	} processPriorities[] = {
-		{"Basic.Settings.Advanced.General.ProcessPriority.High", "High"},
-		{"Basic.Settings.Advanced.General.ProcessPriority.AboveNormal", "AboveNormal"},
-		{"Basic.Settings.Advanced.General.ProcessPriority.Normal", "Normal"},
-		{"Basic.Settings.Advanced.General.ProcessPriority.BelowNormal", "BelowNormal"},
-		{"Basic.Settings.Advanced.General.ProcessPriority.Idle", "Idle"},
-	};
-
-	for (ProcessPriority pri : processPriorities) {
-		ui->processPriority->addItem(QTStr(pri.name), pri.val);
-	}
-
 #else
-#ifdef OBS_SETTINGS_RENDERER
-	delete ui->adapterLabel;
-	delete ui->adapter;
-
-	ui->adapterLabel = nullptr;
-	ui->adapter = nullptr;
-#else
-	delete ui->rendererLabel;
-	delete ui->renderer;
-	delete ui->adapterLabel;
-	delete ui->adapter;
-
-	ui->rendererLabel = nullptr;
-	ui->renderer = nullptr;
-	ui->adapterLabel = nullptr;
-	ui->adapter = nullptr;
-#endif
-	delete ui->processPriorityLabel;
-	delete ui->processPriority;
-	delete ui->enableNewSocketLoop;
-	delete ui->enableLowLatencyMode;
 	delete ui->hideOBSFromCapture;
-#ifndef OBS_SETTINGS_BROWSER_HWACCEL
-	delete ui->browserHWAccel;
-	delete ui->sourcesGroup;
-#endif
-
-	ui->processPriorityLabel = nullptr;
-	ui->processPriority = nullptr;
-	ui->enableNewSocketLoop = nullptr;
-	ui->enableLowLatencyMode = nullptr;
 	ui->hideOBSFromCapture = nullptr;
-#ifndef OBS_SETTINGS_BROWSER_HWACCEL
-	ui->browserHWAccel = nullptr;
-	ui->sourcesGroup = nullptr;
 #endif
-#endif
-
-#ifndef OBS_SETTINGS_MACOS_VSYNC
-	delete ui->disableOSXVSync;
-	delete ui->resetOSXVSync;
-	ui->disableOSXVSync = nullptr;
-	ui->resetOSXVSync = nullptr;
-#endif
-
-	connect(ui->streamDelaySec, &QSpinBox::valueChanged, this, &OBSBasicSettings::UpdateStreamDelayEstimate);
 
 	//Apply button disabled until change.
 	EnableApplyButton(false);
@@ -608,8 +510,6 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 
 	ui->snappingEnabled->setAccessibleName(QTStr("Basic.Settings.General.Snapping"));
 	ui->systemTrayEnabled->setAccessibleName(QTStr("Basic.Settings.General.SysTray"));
-	ui->streamDelayEnable->setAccessibleName(QTStr("Basic.Settings.Advanced.StreamDelay"));
-	ui->reconnectEnable->setAccessibleName(QTStr("Basic.Settings.Output.Reconnect"));
 
 	App()->DisableHotkeys();
 
@@ -619,9 +519,6 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	ui->outputResolution->lineEdit()->setValidator(validator);
 
 	connect(ui->useStreamKeyAdv, &QCheckBox::clicked, this, &OBSBasicSettings::UseStreamKeyAdvClicked);
-
-	ui->advancedMsg->setVisible(false);
-	ui->advancedMsg2->setVisible(false);
 
 	/* Lazily initialize only the initially visible General tab on open;
 	 * non-General tabs hydrate on first visit or on-demand cross-tab access. */
@@ -990,6 +887,152 @@ void OBSBasicSettings::BuildAudioPage()
 	audioUi->audioMsg->setVisible(false);
 }
 
+/* Builds the widgets of the Advanced page, on the page's first use (#7797).
+ * advancedUi is null until then, like outputUi. */
+void OBSBasicSettings::BuildAdvancedPage()
+{
+	advancedUi = std::make_unique<Ui::OBSBasicSettingsAdvanced>();
+
+	/* Without a parent first, as in BuildAudioPage(). */
+	auto *content = new QWidget;
+	advancedUi->setupUi(content);
+	auto *layout = new QVBoxLayout(ui->advancedPage);
+	layout->setContentsMargins(0, 0, 0, 0);
+	layout->addWidget(content);
+
+	/* Between the Video page and ignoreRecommended, the next tab stop after this page. */
+	QWidget *previous = ui->ignoreRecommended->previousInFocusChain();
+	while (previous->focusPolicy() == Qt::NoFocus) {
+		previous = previous->previousInFocusChain();
+	}
+	RestoreTabOrder(ui->advancedPage, previous);
+
+	/* All widgets first: the platform's missing ones are deleted after this. */
+	/* clang-format off */
+	HookWidget(advancedUi->renderer,             COMBO_CHANGED,  ADV_RESTART);
+	HookWidget(advancedUi->adapter,              COMBO_CHANGED,  ADV_RESTART);
+	HookWidget(advancedUi->colorFormat,          COMBO_CHANGED,  ADV_CHANGED);
+	HookWidget(advancedUi->colorSpace,           COMBO_CHANGED,  ADV_CHANGED);
+	HookWidget(advancedUi->colorRange,           COMBO_CHANGED,  ADV_CHANGED);
+	HookWidget(advancedUi->sdrWhiteLevel,        SCROLL_CHANGED, ADV_CHANGED);
+	HookWidget(advancedUi->hdrNominalPeakLevel,  SCROLL_CHANGED, ADV_CHANGED);
+	HookWidget(advancedUi->disableOSXVSync,      CHECK_CHANGED,  ADV_CHANGED);
+	HookWidget(advancedUi->resetOSXVSync,        CHECK_CHANGED,  ADV_CHANGED);
+#ifdef OBS_SETTINGS_BROWSER_HWACCEL
+	HookWidget(advancedUi->browserHWAccel,       CHECK_CHANGED,  ADV_RESTART);
+#endif
+	HookWidget(advancedUi->filenameFormatting,   EDIT_CHANGED,   ADV_CHANGED);
+	HookWidget(advancedUi->overwriteIfExists,    CHECK_CHANGED,  ADV_CHANGED);
+	HookWidget(advancedUi->simpleRBPrefix,       EDIT_CHANGED,   ADV_CHANGED);
+	HookWidget(advancedUi->simpleRBSuffix,       EDIT_CHANGED,   ADV_CHANGED);
+	HookWidget(advancedUi->streamDelayEnable,    CHECK_CHANGED,  ADV_CHANGED);
+	HookWidget(advancedUi->streamDelaySec,       SCROLL_CHANGED, ADV_CHANGED);
+	HookWidget(advancedUi->streamDelayPreserve,  CHECK_CHANGED,  ADV_CHANGED);
+	HookWidget(advancedUi->reconnectEnable,      CHECK_CHANGED,  ADV_CHANGED);
+	HookWidget(advancedUi->reconnectRetryDelay,  SCROLL_CHANGED, ADV_CHANGED);
+	HookWidget(advancedUi->reconnectMaxRetries,  SCROLL_CHANGED, ADV_CHANGED);
+	HookWidget(advancedUi->processPriority,      COMBO_CHANGED,  ADV_CHANGED);
+	HookWidget(advancedUi->confirmOnExit,        CHECK_CHANGED,  ADV_CHANGED);
+	HookWidget(advancedUi->bindToIP,             COMBO_CHANGED,  ADV_CHANGED);
+	HookWidget(advancedUi->ipFamily,             COMBO_CHANGED,  ADV_CHANGED);
+	HookWidget(advancedUi->enableNewSocketLoop,  CHECK_CHANGED,  ADV_CHANGED);
+	HookWidget(advancedUi->enableLowLatencyMode, CHECK_CHANGED,  ADV_CHANGED);
+	HookWidget(advancedUi->hotkeyFocusType,      COMBO_CHANGED,  ADV_CHANGED);
+	HookWidget(advancedUi->autoRemux,            CHECK_CHANGED,  ADV_CHANGED);
+	HookWidget(advancedUi->dynBitrate,           CHECK_CHANGED,  ADV_CHANGED);
+	/* clang-format on */
+
+#define ADD_HOTKEY_FOCUS_TYPE(s) advancedUi->hotkeyFocusType->addItem(QTStr("Basic.Settings.Advanced.Hotkeys." s), s)
+
+	ADD_HOTKEY_FOCUS_TYPE("NeverDisableHotkeys");
+	ADD_HOTKEY_FOCUS_TYPE("DisableHotkeysInFocus");
+	ADD_HOTKEY_FOCUS_TYPE("DisableHotkeysOutOfFocus");
+
+#undef ADD_HOTKEY_FOCUS_TYPE
+
+#ifdef OBS_SETTINGS_WINDOWS
+	static struct ProcessPriority {
+		const char *name;
+		const char *val;
+	} processPriorities[] = {
+		{"Basic.Settings.Advanced.General.ProcessPriority.High", "High"},
+		{"Basic.Settings.Advanced.General.ProcessPriority.AboveNormal", "AboveNormal"},
+		{"Basic.Settings.Advanced.General.ProcessPriority.Normal", "Normal"},
+		{"Basic.Settings.Advanced.General.ProcessPriority.BelowNormal", "BelowNormal"},
+		{"Basic.Settings.Advanced.General.ProcessPriority.Idle", "Idle"},
+	};
+
+	for (ProcessPriority pri : processPriorities) {
+		advancedUi->processPriority->addItem(QTStr(pri.name), pri.val);
+	}
+#else
+#ifdef OBS_SETTINGS_RENDERER
+	delete advancedUi->adapterLabel;
+	delete advancedUi->adapter;
+
+	advancedUi->adapterLabel = nullptr;
+	advancedUi->adapter = nullptr;
+#else
+	delete advancedUi->rendererLabel;
+	delete advancedUi->renderer;
+	delete advancedUi->adapterLabel;
+	delete advancedUi->adapter;
+
+	advancedUi->rendererLabel = nullptr;
+	advancedUi->renderer = nullptr;
+	advancedUi->adapterLabel = nullptr;
+	advancedUi->adapter = nullptr;
+#endif
+	delete advancedUi->processPriorityLabel;
+	delete advancedUi->processPriority;
+	delete advancedUi->enableNewSocketLoop;
+	delete advancedUi->enableLowLatencyMode;
+#ifndef OBS_SETTINGS_BROWSER_HWACCEL
+	delete advancedUi->browserHWAccel;
+	delete advancedUi->sourcesGroup;
+#endif
+
+	advancedUi->processPriorityLabel = nullptr;
+	advancedUi->processPriority = nullptr;
+	advancedUi->enableNewSocketLoop = nullptr;
+	advancedUi->enableLowLatencyMode = nullptr;
+#ifndef OBS_SETTINGS_BROWSER_HWACCEL
+	advancedUi->browserHWAccel = nullptr;
+	advancedUi->sourcesGroup = nullptr;
+#endif
+#endif
+
+#ifndef OBS_SETTINGS_MACOS_VSYNC
+	delete advancedUi->disableOSXVSync;
+	delete advancedUi->resetOSXVSync;
+	advancedUi->disableOSXVSync = nullptr;
+	advancedUi->resetOSXVSync = nullptr;
+#endif
+
+	connect(advancedUi->streamDelaySec, &QSpinBox::valueChanged, this,
+		&OBSBasicSettings::UpdateStreamDelayEstimate);
+	connect(advancedUi->colorFormat, &QComboBox::currentIndexChanged, this,
+		&OBSBasicSettings::UpdateColorFormatSpaceWarning);
+	connect(advancedUi->colorSpace, &QComboBox::currentIndexChanged, this,
+		&OBSBasicSettings::UpdateColorFormatSpaceWarning);
+	connect(advancedUi->filenameFormatting, &QLineEdit::textEdited, this,
+		&OBSBasicSettings::FilenameFormattingEdited);
+#ifdef OBS_SETTINGS_MACOS_VSYNC
+	connect(advancedUi->disableOSXVSync, &QCheckBox::clicked, this, &OBSBasicSettings::DisableOSXVSyncClicked);
+#endif
+	connect(advancedUi->hotkeyFocusType, &QComboBox::currentIndexChanged, this, [this]() {
+		if (hotkeyBackgroundBanner) {
+			hotkeyBackgroundBanner->Refresh();
+		}
+	});
+
+	advancedUi->streamDelayEnable->setAccessibleName(QTStr("Basic.Settings.Advanced.StreamDelay"));
+	advancedUi->reconnectEnable->setAccessibleName(QTStr("Basic.Settings.Output.Reconnect"));
+
+	advancedUi->advancedMsg->setVisible(false);
+	advancedUi->advancedMsg2->setVisible(false);
+}
+
 /* The page's widgets exist only now, so they are at the end of the window's tab
  * order. Puts them back after `previous`. */
 void OBSBasicSettings::RestoreTabOrder(QWidget *page, QWidget *previous)
@@ -1010,7 +1053,9 @@ void OBSBasicSettings::RestoreTabOrder(QWidget *page, QWidget *previous)
 
 OBSBasicSettings::~OBSBasicSettings()
 {
-	delete ui->filenameFormatting->completer();
+	if (advancedUi) {
+		delete advancedUi->filenameFormatting->completer();
+	}
 	main->EnableOutputs(true);
 
 	App()->UpdateHotkeyFocusSetting();
@@ -1091,8 +1136,8 @@ void OBSBasicSettings::SaveGroupBox(QGroupBox *widget, const char *section, cons
 
 void OBSBasicSettings::LoadColorRanges()
 {
-	ui->colorRange->addItem(CS_PARTIAL_STR, "Partial");
-	ui->colorRange->addItem(CS_FULL_STR, "Full");
+	advancedUi->colorRange->addItem(CS_PARTIAL_STR, "Partial");
+	advancedUi->colorRange->addItem(CS_FULL_STR, "Full");
 }
 
 #define CS_SRGB_STR QTStr("Basic.Settings.Advanced.Video.ColorSpace.sRGB")
@@ -1103,11 +1148,11 @@ void OBSBasicSettings::LoadColorRanges()
 
 void OBSBasicSettings::LoadColorSpaces()
 {
-	ui->colorSpace->addItem(CS_SRGB_STR, "sRGB");
-	ui->colorSpace->addItem(CS_709_STR, "709");
-	ui->colorSpace->addItem(CS_601_STR, "601");
-	ui->colorSpace->addItem(CS_2100PQ_STR, "2100PQ");
-	ui->colorSpace->addItem(CS_2100HLG_STR, "2100HLG");
+	advancedUi->colorSpace->addItem(CS_SRGB_STR, "sRGB");
+	advancedUi->colorSpace->addItem(CS_709_STR, "709");
+	advancedUi->colorSpace->addItem(CS_601_STR, "601");
+	advancedUi->colorSpace->addItem(CS_2100PQ_STR, "2100PQ");
+	advancedUi->colorSpace->addItem(CS_2100HLG_STR, "2100HLG");
 }
 
 #define CF_NV12_STR QTStr("Basic.Settings.Advanced.Video.ColorFormat.NV12")
@@ -1121,14 +1166,14 @@ void OBSBasicSettings::LoadColorSpaces()
 
 void OBSBasicSettings::LoadColorFormats()
 {
-	ui->colorFormat->addItem(CF_NV12_STR, "NV12");
-	ui->colorFormat->addItem(CF_I420_STR, "I420");
-	ui->colorFormat->addItem(CF_I444_STR, "I444");
-	ui->colorFormat->addItem(CF_P010_STR, "P010");
-	ui->colorFormat->addItem(CF_I010_STR, "I010");
-	ui->colorFormat->addItem(CF_P216_STR, "P216");
-	ui->colorFormat->addItem(CF_P416_STR, "P416");
-	ui->colorFormat->addItem(CF_BGRA_STR, "RGB"); // Avoid config break
+	advancedUi->colorFormat->addItem(CF_NV12_STR, "NV12");
+	advancedUi->colorFormat->addItem(CF_I420_STR, "I420");
+	advancedUi->colorFormat->addItem(CF_I444_STR, "I444");
+	advancedUi->colorFormat->addItem(CF_P010_STR, "P010");
+	advancedUi->colorFormat->addItem(CF_I010_STR, "I010");
+	advancedUi->colorFormat->addItem(CF_P216_STR, "P216");
+	advancedUi->colorFormat->addItem(CF_P416_STR, "P416");
+	advancedUi->colorFormat->addItem(CF_BGRA_STR, "RGB"); // Avoid config break
 }
 
 #define AV_FORMAT_DEFAULT_STR QTStr("Basic.Settings.Output.Adv.FFmpeg.FormatDefault")
@@ -1506,15 +1551,16 @@ void OBSBasicSettings::LoadRendererList()
 #ifdef OBS_SETTINGS_RENDERER
 	const char *renderer = config_get_string(App()->GetAppConfig(), "Video", "Renderer");
 #ifdef OBS_SETTINGS_WINDOWS
-	ui->renderer->addItem(QString("Direct3D 11"), QString("Direct3D 11"));
+	advancedUi->renderer->addItem(QString("Direct3D 11"), QString("Direct3D 11"));
 	if (opt_allow_opengl || strcmp(renderer, "OpenGL") == 0) {
-		ui->renderer->addItem(QString("OpenGL"), QString("OpenGL"));
+		advancedUi->renderer->addItem(QString("OpenGL"), QString("OpenGL"));
 	}
 #else
-	ui->renderer->addItem(QString("OpenGL"), QString("OpenGL"));
-	ui->renderer->addItem(QTStr("Basic.Settings.Video.Renderer.Experimental").arg("Metal"), QString("Metal"));
+	advancedUi->renderer->addItem(QString("OpenGL"), QString("OpenGL"));
+	advancedUi->renderer->addItem(QTStr("Basic.Settings.Video.Renderer.Experimental").arg("Metal"),
+				      QString("Metal"));
 #endif
-	int index = ui->renderer->findData(QString(renderer));
+	int index = advancedUi->renderer->findData(QString(renderer));
 	if (index == -1) {
 		index = 0;
 	}
@@ -1522,12 +1568,12 @@ void OBSBasicSettings::LoadRendererList()
 	// the video adapter selection is not currently implemented, hide for now
 	// to avoid user confusion. was previously protected by
 	// if (strcmp(renderer, "OpenGL") == 0)
-	delete ui->adapter;
-	delete ui->adapterLabel;
-	ui->adapter = nullptr;
-	ui->adapterLabel = nullptr;
+	delete advancedUi->adapter;
+	delete advancedUi->adapterLabel;
+	advancedUi->adapter = nullptr;
+	advancedUi->adapterLabel = nullptr;
 
-	ui->renderer->setCurrentIndex(index);
+	advancedUi->renderer->setCurrentIndex(index);
 #endif
 }
 
@@ -2847,31 +2893,31 @@ void OBSBasicSettings::LoadAudioSettings()
 
 void OBSBasicSettings::UpdateColorFormatSpaceWarning()
 {
-	const QString format = ui->colorFormat->currentData().toString();
-	switch (ui->colorSpace->currentIndex()) {
+	const QString format = advancedUi->colorFormat->currentData().toString();
+	switch (advancedUi->colorSpace->currentIndex()) {
 	case 3: /* Rec.2100 (PQ) */
 	case 4: /* Rec.2100 (HLG) */
 		if ((format == "P010") || (format == "P216") || (format == "P416")) {
-			ui->advancedMsg2->clear();
-			ui->advancedMsg2->setVisible(false);
+			advancedUi->advancedMsg2->clear();
+			advancedUi->advancedMsg2->setVisible(false);
 		} else if (format == "I010") {
-			ui->advancedMsg2->setText(QTStr("Basic.Settings.Advanced.FormatWarning"));
-			ui->advancedMsg2->setVisible(true);
+			advancedUi->advancedMsg2->setText(QTStr("Basic.Settings.Advanced.FormatWarning"));
+			advancedUi->advancedMsg2->setVisible(true);
 		} else {
-			ui->advancedMsg2->setText(QTStr("Basic.Settings.Advanced.FormatWarning2100"));
-			ui->advancedMsg2->setVisible(true);
+			advancedUi->advancedMsg2->setText(QTStr("Basic.Settings.Advanced.FormatWarning2100"));
+			advancedUi->advancedMsg2->setVisible(true);
 		}
 		break;
 	default:
 		if (format == "NV12") {
-			ui->advancedMsg2->clear();
-			ui->advancedMsg2->setVisible(false);
+			advancedUi->advancedMsg2->clear();
+			advancedUi->advancedMsg2->setVisible(false);
 		} else if ((format == "I010") || (format == "P010") || (format == "P216") || (format == "P416")) {
-			ui->advancedMsg2->setText(QTStr("Basic.Settings.Advanced.FormatWarningPreciseSdr"));
-			ui->advancedMsg2->setVisible(true);
+			advancedUi->advancedMsg2->setText(QTStr("Basic.Settings.Advanced.FormatWarningPreciseSdr"));
+			advancedUi->advancedMsg2->setVisible(true);
 		} else {
-			ui->advancedMsg2->setText(QTStr("Basic.Settings.Advanced.FormatWarning"));
-			ui->advancedMsg2->setVisible(true);
+			advancedUi->advancedMsg2->setText(QTStr("Basic.Settings.Advanced.FormatWarning"));
+			advancedUi->advancedMsg2->setVisible(true);
 		}
 	}
 }
@@ -2905,68 +2951,68 @@ void OBSBasicSettings::LoadAdvancedSettings()
 
 	LoadRendererList();
 
-	ui->confirmOnExit->setChecked(confirmOnExit);
+	advancedUi->confirmOnExit->setChecked(confirmOnExit);
 
-	ui->filenameFormatting->setText(filename);
-	ui->overwriteIfExists->setChecked(overwriteIfExists);
-	ui->simpleRBPrefix->setText(rbPrefix);
-	ui->simpleRBSuffix->setText(rbSuffix);
+	advancedUi->filenameFormatting->setText(filename);
+	advancedUi->overwriteIfExists->setChecked(overwriteIfExists);
+	advancedUi->simpleRBPrefix->setText(rbPrefix);
+	advancedUi->simpleRBSuffix->setText(rbSuffix);
 
-	ui->reconnectEnable->setChecked(reconnect);
-	ui->reconnectRetryDelay->setValue(retryDelay);
-	ui->reconnectMaxRetries->setValue(maxRetries);
+	advancedUi->reconnectEnable->setChecked(reconnect);
+	advancedUi->reconnectRetryDelay->setValue(retryDelay);
+	advancedUi->reconnectMaxRetries->setValue(maxRetries);
 
-	ui->streamDelaySec->setValue(delaySec);
-	ui->streamDelayPreserve->setChecked(preserveDelay);
-	ui->streamDelayEnable->setChecked(enableDelay);
-	ui->autoRemux->setChecked(autoRemux);
-	ui->dynBitrate->setChecked(dynBitrate);
+	advancedUi->streamDelaySec->setValue(delaySec);
+	advancedUi->streamDelayPreserve->setChecked(preserveDelay);
+	advancedUi->streamDelayEnable->setChecked(enableDelay);
+	advancedUi->autoRemux->setChecked(autoRemux);
+	advancedUi->dynBitrate->setChecked(dynBitrate);
 
-	SetComboByValue(ui->colorFormat, videoColorFormat);
-	SetComboByValue(ui->colorSpace, videoColorSpace);
-	SetComboByValue(ui->colorRange, videoColorRange);
-	ui->sdrWhiteLevel->setValue(sdrWhiteLevel);
-	ui->hdrNominalPeakLevel->setValue(hdrNominalPeakLevel);
+	SetComboByValue(advancedUi->colorFormat, videoColorFormat);
+	SetComboByValue(advancedUi->colorSpace, videoColorSpace);
+	SetComboByValue(advancedUi->colorRange, videoColorRange);
+	advancedUi->sdrWhiteLevel->setValue(sdrWhiteLevel);
+	advancedUi->hdrNominalPeakLevel->setValue(hdrNominalPeakLevel);
 
-	SetComboByValue(ui->ipFamily, ipFamily);
-	if (!SetComboByValue(ui->bindToIP, bindIP)) {
-		SetInvalidValue(ui->bindToIP, bindIP, bindIP);
+	SetComboByValue(advancedUi->ipFamily, ipFamily);
+	if (!SetComboByValue(advancedUi->bindToIP, bindIP)) {
+		SetInvalidValue(advancedUi->bindToIP, bindIP, bindIP);
 	}
 
 	if (obs_video_active()) {
-		ui->advancedVideoContainer->setEnabled(false);
-		ui->advNetworkGroupBox->setEnabled(false);
+		advancedUi->advancedVideoContainer->setEnabled(false);
+		advancedUi->advNetworkGroupBox->setEnabled(false);
 	}
 
 #ifdef OBS_SETTINGS_MACOS_VSYNC
 	bool disableOSXVSync = config_get_bool(App()->GetAppConfig(), "Video", "DisableOSXVSync");
 	bool resetOSXVSync = config_get_bool(App()->GetAppConfig(), "Video", "ResetOSXVSyncOnExit");
-	ui->disableOSXVSync->setChecked(disableOSXVSync);
-	ui->resetOSXVSync->setChecked(resetOSXVSync);
-	ui->resetOSXVSync->setEnabled(disableOSXVSync);
+	advancedUi->disableOSXVSync->setChecked(disableOSXVSync);
+	advancedUi->resetOSXVSync->setChecked(resetOSXVSync);
+	advancedUi->resetOSXVSync->setEnabled(disableOSXVSync);
 #endif
 #ifdef OBS_SETTINGS_WINDOWS
 	const char *processPriority = config_get_string(App()->GetAppConfig(), "General", "ProcessPriority");
 	bool enableNewSocketLoop = config_get_bool(main->Config(), "Output", "NewSocketLoopEnable");
 	bool enableLowLatencyMode = config_get_bool(main->Config(), "Output", "LowLatencyEnable");
 
-	int idx = ui->processPriority->findData(processPriority);
+	int idx = advancedUi->processPriority->findData(processPriority);
 	if (idx == -1) {
-		idx = ui->processPriority->findData("Normal");
+		idx = advancedUi->processPriority->findData("Normal");
 	}
-	ui->processPriority->setCurrentIndex(idx);
+	advancedUi->processPriority->setCurrentIndex(idx);
 
-	ui->enableNewSocketLoop->setChecked(enableNewSocketLoop);
-	ui->enableLowLatencyMode->setChecked(enableLowLatencyMode);
-	ui->enableLowLatencyMode->setToolTip(QTStr("Basic.Settings.Advanced.Network.TCPPacing.Tooltip"));
+	advancedUi->enableNewSocketLoop->setChecked(enableNewSocketLoop);
+	advancedUi->enableLowLatencyMode->setChecked(enableLowLatencyMode);
+	advancedUi->enableLowLatencyMode->setToolTip(QTStr("Basic.Settings.Advanced.Network.TCPPacing.Tooltip"));
 #endif
 #ifdef OBS_SETTINGS_BROWSER_HWACCEL
 	bool browserHWAccel = config_get_bool(App()->GetAppConfig(), "General", "BrowserHWAccel");
-	ui->browserHWAccel->setChecked(browserHWAccel);
-	prevBrowserAccel = ui->browserHWAccel->isChecked();
+	advancedUi->browserHWAccel->setChecked(browserHWAccel);
+	prevBrowserAccel = advancedUi->browserHWAccel->isChecked();
 #endif
 
-	SetComboByValue(ui->hotkeyFocusType, hotkeyFocusType);
+	SetComboByValue(advancedUi->hotkeyFocusType, hotkeyFocusType);
 
 	loading = false;
 }
@@ -3075,14 +3121,12 @@ void OBSBasicSettings::LoadHotkeyBackgroundBanner()
 		return combos;
 	};
 	auto offBySetting = [this]() {
-		return GetComboData(ui->hotkeyFocusType) == "DisableHotkeysOutOfFocus";
+		return CurrentHotkeyFocusType() == "DisableHotkeysOutOfFocus";
 	};
 
 	hotkeyBackgroundBanner = new OBSHotkeyBackgroundBanner(ui->hotkeyPage, combos, offBySetting);
 	connect(hotkeyBackgroundBanner, &OBSHotkeyBackgroundBanner::Refreshed, this,
 		&OBSBasicSettings::UpdateHotkeyBackgroundMarkers);
-	connect(ui->hotkeyFocusType, &QComboBox::currentIndexChanged, hotkeyBackgroundBanner,
-		[this]() { hotkeyBackgroundBanner->Refresh(); });
 	static_cast<QBoxLayout *>(ui->hotkeyPage->layout())->insertWidget(0, hotkeyBackgroundBanner);
 	hotkeyBackgroundBanner->Refresh();
 }
@@ -3425,6 +3469,14 @@ bool OBSBasicSettings::CurrentIsSimpleOutputMode() const
 	return astrcmpi(mode, "Advanced") != 0;
 }
 
+QString OBSBasicSettings::CurrentHotkeyFocusType() const
+{
+	if (advancedUi) {
+		return GetComboData(advancedUi->hotkeyFocusType);
+	}
+	return config_get_string(App()->GetUserConfig(), "General", "HotkeyFocusType");
+}
+
 QString OBSBasicSettings::CurrentSpeakerLayout() const
 {
 	if (tabInitState.IsInitialized(SettingsTabPolicy::Tab::Audio)) {
@@ -3496,8 +3548,24 @@ void OBSBasicSettings::InitVideoPage()
 	}
 }
 
+/* The Output page decides the text, also while the Advanced page is not built. */
+void OBSBasicSettings::UpdateAutoRemuxText()
+{
+	if (!advancedUi) {
+		return;
+	}
+
+	QString text = QTStr("Basic.Settings.Advanced.AutoRemux").arg("mp4");
+	if (recordsMp4OrMov) {
+		text += " " + QTStr("Basic.Settings.Advanced.AutoRemux.MP4");
+	}
+	advancedUi->autoRemux->setText(text);
+}
+
 void OBSBasicSettings::InitAdvancedPage()
 {
+	BuildAdvancedPage();
+
 	LoadColorRanges();
 	LoadColorSpaces();
 	LoadColorFormats();
@@ -3511,7 +3579,7 @@ void OBSBasicSettings::InitAdvancedPage()
 		const char *name = obs_property_list_item_name(p, i);
 		const char *val = obs_property_list_item_string(p, i);
 
-		ui->bindToIP->addItem(QT_UTF8(name), val);
+		advancedUi->bindToIP->addItem(QT_UTF8(name), val);
 	}
 
 	// Add IP Family options
@@ -3522,16 +3590,16 @@ void OBSBasicSettings::InitAdvancedPage()
 		const char *name = obs_property_list_item_name(p, i);
 		const char *val = obs_property_list_item_string(p, i);
 
-		ui->ipFamily->addItem(QT_UTF8(name), val);
+		advancedUi->ipFamily->addItem(QT_UTF8(name), val);
 	}
 
 	QStringList specList = QTStr("FilenameFormatting.completer").split(QRegularExpression("\n"));
 	QCompleter *specCompleter = new QCompleter(specList);
 	specCompleter->setCaseSensitivity(Qt::CaseSensitive);
 	specCompleter->setFilterMode(Qt::MatchContains);
-	delete ui->filenameFormatting->completer();
-	ui->filenameFormatting->setCompleter(specCompleter);
-	ui->filenameFormatting->setToolTip(makeFormatToolTip());
+	delete advancedUi->filenameFormatting->completer();
+	advancedUi->filenameFormatting->setCompleter(specCompleter);
+	advancedUi->filenameFormatting->setToolTip(makeFormatToolTip());
 
 	LoadAdvancedSettings();
 	loading = true;
@@ -3548,13 +3616,9 @@ void OBSBasicSettings::InitAdvancedPage()
 			mp4OrMov = fmt && (strcmp(fmt, "mp4") == 0 || strcmp(fmt, "mov") == 0);
 		}
 
-		if (mp4OrMov) {
-			ui->autoRemux->setText(QTStr("Basic.Settings.Advanced.AutoRemux").arg("mp4") + " " +
-					       QTStr("Basic.Settings.Advanced.AutoRemux.MP4"));
-		} else {
-			ui->autoRemux->setText(QTStr("Basic.Settings.Advanced.AutoRemux").arg("mp4"));
-		}
+		recordsMp4OrMov = mp4OrMov;
 	}
+	UpdateAutoRemuxText();
 
 	UpdateAdvNetworkGroup();
 	UpdateStreamDelayEstimate();
@@ -3895,67 +3959,69 @@ void OBSBasicSettings::SaveVideoSettings()
 void OBSBasicSettings::SaveAdvancedSettings()
 {
 #ifdef OBS_SETTINGS_RENDERER
-	if (WidgetChanged(ui->renderer)) {
+	if (WidgetChanged(advancedUi->renderer)) {
 		config_set_string(App()->GetAppConfig(), "Video", "Renderer",
-				  QT_TO_UTF8(ui->renderer->currentData().toString()));
+				  QT_TO_UTF8(advancedUi->renderer->currentData().toString()));
 	}
 #endif
 
 #ifdef OBS_SETTINGS_WINDOWS
-	std::string priority = ui->processPriority->currentData().toString().toStdString();
+	std::string priority = advancedUi->processPriority->currentData().toString().toStdString();
 	config_set_string(App()->GetAppConfig(), "General", "ProcessPriority", priority.c_str());
 	if (main->Active()) {
 		SetProcessPriority(priority.c_str());
 	}
 
-	SaveCheckBox(ui->enableNewSocketLoop, "Output", "NewSocketLoopEnable");
-	SaveCheckBox(ui->enableLowLatencyMode, "Output", "LowLatencyEnable");
+	SaveCheckBox(advancedUi->enableNewSocketLoop, "Output", "NewSocketLoopEnable");
+	SaveCheckBox(advancedUi->enableLowLatencyMode, "Output", "LowLatencyEnable");
 #endif
 #ifdef OBS_SETTINGS_BROWSER_HWACCEL
-	bool browserHWAccel = ui->browserHWAccel->isChecked();
+	bool browserHWAccel = advancedUi->browserHWAccel->isChecked();
 	config_set_bool(App()->GetAppConfig(), "General", "BrowserHWAccel", browserHWAccel);
 #endif
 
-	if (WidgetChanged(ui->hotkeyFocusType)) {
-		QString str = GetComboData(ui->hotkeyFocusType);
+	if (WidgetChanged(advancedUi->hotkeyFocusType)) {
+		QString str = GetComboData(advancedUi->hotkeyFocusType);
 		config_set_string(App()->GetUserConfig(), "General", "HotkeyFocusType", QT_TO_UTF8(str));
 	}
 
 #ifdef OBS_SETTINGS_MACOS_VSYNC
-	if (WidgetChanged(ui->disableOSXVSync)) {
-		bool disable = ui->disableOSXVSync->isChecked();
+	if (WidgetChanged(advancedUi->disableOSXVSync)) {
+		bool disable = advancedUi->disableOSXVSync->isChecked();
 		config_set_bool(App()->GetAppConfig(), "Video", "DisableOSXVSync", disable);
 		EnableOSXVSync(!disable);
 	}
-	if (WidgetChanged(ui->resetOSXVSync)) {
-		config_set_bool(App()->GetAppConfig(), "Video", "ResetOSXVSyncOnExit", ui->resetOSXVSync->isChecked());
+	if (WidgetChanged(advancedUi->resetOSXVSync)) {
+		config_set_bool(App()->GetAppConfig(), "Video", "ResetOSXVSyncOnExit",
+				advancedUi->resetOSXVSync->isChecked());
 	}
 #endif
 
-	SaveComboData(ui->colorFormat, "Video", "ColorFormat");
-	SaveComboData(ui->colorSpace, "Video", "ColorSpace");
-	SaveComboData(ui->colorRange, "Video", "ColorRange");
-	SaveSpinBox(ui->sdrWhiteLevel, "Video", "SdrWhiteLevel");
-	SaveSpinBox(ui->hdrNominalPeakLevel, "Video", "HdrNominalPeakLevel");
+	SaveComboData(advancedUi->colorFormat, "Video", "ColorFormat");
+	SaveComboData(advancedUi->colorSpace, "Video", "ColorSpace");
+	SaveComboData(advancedUi->colorRange, "Video", "ColorRange");
+	SaveSpinBox(advancedUi->sdrWhiteLevel, "Video", "SdrWhiteLevel");
+	SaveSpinBox(advancedUi->hdrNominalPeakLevel, "Video", "HdrNominalPeakLevel");
 
-	if (WidgetChanged(ui->confirmOnExit)) {
-		config_set_bool(App()->GetUserConfig(), "General", "ConfirmOnExit", ui->confirmOnExit->isChecked());
+	if (WidgetChanged(advancedUi->confirmOnExit)) {
+		config_set_bool(App()->GetUserConfig(), "General", "ConfirmOnExit",
+				advancedUi->confirmOnExit->isChecked());
 	}
 
-	SaveEdit(ui->filenameFormatting, "Output", "FilenameFormatting");
-	SaveEdit(ui->simpleRBPrefix, "SimpleOutput", "RecRBPrefix");
-	SaveEdit(ui->simpleRBSuffix, "SimpleOutput", "RecRBSuffix");
-	SaveCheckBox(ui->overwriteIfExists, "Output", "OverwriteIfExists");
-	SaveCheckBox(ui->streamDelayEnable, "Output", "DelayEnable");
-	SaveSpinBox(ui->streamDelaySec, "Output", "DelaySec");
-	SaveCheckBox(ui->streamDelayPreserve, "Output", "DelayPreserve");
-	SaveCheckBox(ui->reconnectEnable, "Output", "Reconnect");
-	SaveSpinBox(ui->reconnectRetryDelay, "Output", "RetryDelay");
-	SaveSpinBox(ui->reconnectMaxRetries, "Output", "MaxRetries");
-	SaveComboData(ui->bindToIP, "Output", "BindIP");
-	SaveComboData(ui->ipFamily, "Output", "IPFamily");
-	SaveCheckBox(ui->autoRemux, "Video", "AutoRemux");
-	SaveCheckBox(ui->dynBitrate, "Output", "DynamicBitrate");
+	SaveEdit(advancedUi->filenameFormatting, "Output", "FilenameFormatting");
+	SaveEdit(advancedUi->simpleRBPrefix, "SimpleOutput", "RecRBPrefix");
+	SaveEdit(advancedUi->simpleRBSuffix, "SimpleOutput", "RecRBSuffix");
+	SaveCheckBox(advancedUi->overwriteIfExists, "Output", "OverwriteIfExists");
+	SaveCheckBox(advancedUi->streamDelayEnable, "Output", "DelayEnable");
+	SaveSpinBox(advancedUi->streamDelaySec, "Output", "DelaySec");
+	SaveCheckBox(advancedUi->streamDelayPreserve, "Output", "DelayPreserve");
+	SaveCheckBox(advancedUi->reconnectEnable, "Output", "Reconnect");
+	SaveSpinBox(advancedUi->reconnectRetryDelay, "Output", "RetryDelay");
+	SaveSpinBox(advancedUi->reconnectMaxRetries, "Output", "MaxRetries");
+	SaveComboData(advancedUi->bindToIP, "Output", "BindIP");
+	SaveComboData(advancedUi->ipFamily, "Output", "IPFamily");
+	SaveCheckBox(advancedUi->autoRemux, "Video", "AutoRemux");
+	SaveCheckBox(advancedUi->dynBitrate, "Output", "DynamicBitrate");
 }
 
 static inline const char *OutputModeFromIdx(int idx)
@@ -4461,8 +4527,9 @@ void OBSBasicSettings::SaveSettings()
 	bool audioRestart = tabInitState.ShouldCheckAudioRestart() &&
 			    (audioUi->channelSetup->currentIndex() != channelIndex ||
 			     audioUi->sampleRate->currentIndex() != sampleRateIndex);
-	bool browserHWAccelChanged = tabInitState.ShouldCheckBrowserHWAccelRestart() &&
-				     (ui->browserHWAccel && ui->browserHWAccel->isChecked() != prevBrowserAccel);
+	bool browserHWAccelChanged =
+		tabInitState.ShouldCheckBrowserHWAccelRestart() &&
+		(advancedUi->browserHWAccel && advancedUi->browserHWAccel->isChecked() != prevBrowserAccel);
 
 	if (langChanged || audioRestart || browserHWAccelChanged) {
 		restart = true;
@@ -4827,16 +4894,6 @@ void OBSBasicSettings::AdvOutFFTypeChanged(int idx)
 	outputUi->advOutFFNoSpace->setHidden(idx != 0);
 }
 
-void OBSBasicSettings::on_colorFormat_currentIndexChanged(int)
-{
-	UpdateColorFormatSpaceWarning();
-}
-
-void OBSBasicSettings::on_colorSpace_currentIndexChanged(int)
-{
-	UpdateColorFormatSpaceWarning();
-}
-
 #define INVALID_RES_STR "Basic.Settings.Video.InvalidResolution"
 
 static bool ValidResolutions(Ui::OBSBasicSettings *ui)
@@ -4901,7 +4958,7 @@ bool OBSBasicSettings::AskIfCanCloseSettings()
 	return canCloseSettings;
 }
 
-void OBSBasicSettings::on_filenameFormatting_textEdited(const QString &text)
+void OBSBasicSettings::FilenameFormattingEdited(const QString &text)
 {
 	QString safeStr = text;
 
@@ -4912,7 +4969,7 @@ void OBSBasicSettings::on_filenameFormatting_textEdited(const QString &text)
 #endif
 
 	if (text != safeStr) {
-		ui->filenameFormatting->setText(safeStr);
+		advancedUi->filenameFormatting->setText(safeStr);
 	}
 }
 
@@ -5111,12 +5168,12 @@ void RestrictResetBitrates(initializer_list<QComboBox *> boxes, int maxbitrate)
 
 void OBSBasicSettings::AdvancedChangedRestart()
 {
-	ui->advancedMsg->setVisible(false);
+	advancedUi->advancedMsg->setVisible(false);
 
 	if (!loading) {
 		advancedChanged = true;
-		ui->advancedMsg->setText(QTStr("Basic.Settings.ProgramRestart"));
-		ui->advancedMsg->setVisible(true);
+		advancedUi->advancedMsg->setText(QTStr("Basic.Settings.ProgramRestart"));
+		advancedUi->advancedMsg->setVisible(true);
 		sender()->setProperty("changed", QVariant(true));
 		EnableApplyButton(true);
 	}
@@ -5469,11 +5526,11 @@ void OBSBasicSettings::AdvOutRecCheckWarnings()
 		}
 
 		warningMsg += QTStr("OutputWarnings.MP4Recording");
-		ui->autoRemux->setText(QTStr("Basic.Settings.Advanced.AutoRemux").arg("mp4") + " " +
-				       QTStr("Basic.Settings.Advanced.AutoRemux.MP4"));
+		recordsMp4OrMov = true;
 	} else {
-		ui->autoRemux->setText(QTStr("Basic.Settings.Advanced.AutoRemux").arg("mp4"));
+		recordsMp4OrMov = false;
 	}
+	UpdateAutoRemuxText();
 
 	// Show warning if codec selection was reset to an invalid state
 	if (outputUi->advOutRecEncoder->currentIndex() == -1 || outputUi->advOutRecAEncoder->currentIndex() == -1) {
@@ -5505,13 +5562,13 @@ static inline QString MakeMemorySizeString(int bitrate, int seconds)
 
 void OBSBasicSettings::UpdateSimpleOutStreamDelayEstimate()
 {
-	int seconds = ui->streamDelaySec->value();
+	int seconds = advancedUi->streamDelaySec->value();
 	int vBitrate = outputUi->simpleOutputVBitrate->value();
 	int aBitrate = outputUi->simpleOutputABitrate->currentText().toInt();
 
 	QString msg = MakeMemorySizeString(vBitrate + aBitrate, seconds);
 
-	ui->streamDelayInfo->setText(msg);
+	advancedUi->streamDelayInfo->setText(msg);
 }
 
 void OBSBasicSettings::UpdateAdvOutStreamDelayEstimate()
@@ -5545,13 +5602,13 @@ void OBSBasicSettings::UpdateAdvOutStreamDelayEstimate()
 		break;
 	}
 
-	int seconds = ui->streamDelaySec->value();
+	int seconds = advancedUi->streamDelaySec->value();
 	int vBitrate = (int)obs_data_get_int(settings, "bitrate");
 	int aBitrate = aBitrateText.toInt();
 
 	QString msg = MakeMemorySizeString(vBitrate + aBitrate, seconds);
 
-	ui->streamDelayInfo->setText(msg);
+	advancedUi->streamDelayInfo->setText(msg);
 }
 
 static const char *AdvOutTrackBitrateKey(int trackIndex)
@@ -5604,19 +5661,21 @@ void OBSBasicSettings::UpdateStreamDelayEstimate()
 {
 	if (!tabInitState.IsInitialized(SettingsTabPolicy::Tab::Output)) {
 		if (tabInitState.IsInitialized(SettingsTabPolicy::Tab::Advanced)) {
-			const int seconds = ui->streamDelaySec->value();
+			const int seconds = advancedUi->streamDelaySec->value();
 			const int totalBitrate = SavedStreamDelayBitrate(main->Config(), main->GetCurrentProfile(),
 									 CurrentIsSimpleOutputMode());
-			ui->streamDelayInfo->setText(MakeMemorySizeString(totalBitrate, seconds));
+			advancedUi->streamDelayInfo->setText(MakeMemorySizeString(totalBitrate, seconds));
 		}
 		UpdateAutomaticReplayBufferCheckboxes();
 		return;
 	}
 
-	if (outputUi->outputMode->currentIndex() == 0) {
-		UpdateSimpleOutStreamDelayEstimate();
-	} else {
-		UpdateAdvOutStreamDelayEstimate();
+	if (advancedUi) {
+		if (outputUi->outputMode->currentIndex() == 0) {
+			UpdateSimpleOutStreamDelayEstimate();
+		} else {
+			UpdateAdvOutStreamDelayEstimate();
+		}
 	}
 
 	UpdateAutomaticReplayBufferCheckboxes();
@@ -6275,11 +6334,11 @@ void OBSBasicSettings::SimpleRecordingEncoderChanged()
 			warning += "\n\n";
 		}
 		warning += QTStr("OutputWarnings.MP4Recording");
-		ui->autoRemux->setText(QTStr("Basic.Settings.Advanced.AutoRemux").arg("mp4") + " " +
-				       QTStr("Basic.Settings.Advanced.AutoRemux.MP4"));
+		recordsMp4OrMov = true;
 	} else {
-		ui->autoRemux->setText(QTStr("Basic.Settings.Advanced.AutoRemux").arg("mp4"));
+		recordsMp4OrMov = false;
 	}
+	UpdateAutoRemuxText();
 
 	if (qual == "Stream") {
 		outputUi->simpleRecTrackWidget->setCurrentWidget(outputUi->simpleFlvTracks);
@@ -6415,12 +6474,12 @@ void OBSBasicSettings::SimpleRecordingQualityLosslessWarning(int idx)
 	lastSimpleRecQualityIdx = idx;
 }
 
-void OBSBasicSettings::on_disableOSXVSync_clicked()
+void OBSBasicSettings::DisableOSXVSyncClicked()
 {
 #ifdef OBS_SETTINGS_MACOS_VSYNC
 	if (!loading) {
-		bool disable = ui->disableOSXVSync->isChecked();
-		ui->resetOSXVSync->setEnabled(disable);
+		bool disable = advancedUi->disableOSXVSync->isChecked();
+		advancedUi->resetOSXVSync->setEnabled(disable);
 	}
 #endif
 }
@@ -6598,18 +6657,22 @@ void OBSBasicSettings::RecreateOutputResolutionWidget()
 
 void OBSBasicSettings::UpdateAdvNetworkGroup()
 {
+	if (!advancedUi) {
+		return;
+	}
+
 	bool enabled = CurrentProtocol().contains("RTMP");
 
-	ui->advNetworkDisabled->setVisible(!enabled);
+	advancedUi->advNetworkDisabled->setVisible(!enabled);
 
-	ui->bindToIPLabel->setVisible(enabled);
-	ui->bindToIP->setVisible(enabled);
-	ui->dynBitrate->setVisible(enabled);
-	ui->ipFamilyLabel->setVisible(enabled);
-	ui->ipFamily->setVisible(enabled);
+	advancedUi->bindToIPLabel->setVisible(enabled);
+	advancedUi->bindToIP->setVisible(enabled);
+	advancedUi->dynBitrate->setVisible(enabled);
+	advancedUi->ipFamilyLabel->setVisible(enabled);
+	advancedUi->ipFamily->setVisible(enabled);
 #ifdef OBS_SETTINGS_WINDOWS
-	ui->enableNewSocketLoop->setVisible(enabled);
-	ui->enableLowLatencyMode->setVisible(enabled);
+	advancedUi->enableNewSocketLoop->setVisible(enabled);
+	advancedUi->enableLowLatencyMode->setVisible(enabled);
 #endif
 }
 

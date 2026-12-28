@@ -327,6 +327,7 @@
     "forms/OBSBasicInteraction.ui",
     "forms/OBSBasicProperties.ui",
     "forms/OBSBasicSettings.ui",
+    "forms/OBSBasicSettingsAdvanced.ui",
     "forms/OBSBasicSettingsAudio.ui",
     "forms/OBSBasicSettingsOutput.ui",
     "forms/OBSBasicSourceSelect.ui",
