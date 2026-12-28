@@ -110,7 +110,18 @@ fn one_buffer_is_the_same_as_many() {
     }
 }
 
-/// A NaN counts as silence for the level, and stays in its own sample.
+/// Without any other channel, a NaN is no level at all: the one before it
+/// decays once more, also below zero, where silence would hold it.
+#[test]
+fn a_frame_of_only_nan_lets_the_level_decay() {
+    let mut plane = [0.0, f32::NAN];
+    let mut state = State::default();
+    apply(&mut [Some(&mut plane)], &PARAMS, &mut state);
+    assert_eq!(state.level, -0.25);
+}
+
+/// A NaN next to a good channel does not count for the level, and stays in
+/// its own sample.
 #[test]
 fn a_nan_does_not_reach_the_state() {
     let mut broken = [1.0f32; 300];

@@ -419,6 +419,56 @@ fn gate_params() -> impl Strategy<Value = Params> {
         })
 }
 
+/// A frame that is NaN in every channel gives the peak no value, so the
+/// level before it decays once more, also below zero. A NaN in only some
+/// channels leaves the others' peak.
+#[test]
+fn noise_gate_keeps_the_level_over_nan_frames() {
+    const NAN: f32 = f32::NAN;
+    let params = Params {
+        open_threshold: 0.5,
+        close_threshold: 0.25,
+        decay_rate: 0.125,
+        attack_rate: 0.25,
+        release_rate: 0.25,
+        hold_time: 2.0,
+        sample_rate_i: 1.0,
+    };
+    for channels in 1..=MAX_AV_PLANES {
+        for nan_channels in 0..=channels {
+            let mut rust: Vec<_> = (0..MAX_AV_PLANES)
+                .map(|c| Some(vec![0.0, if c < nan_channels { NAN } else { 0.0 }]))
+                .collect();
+            let mut original = rust.clone();
+            let (mut rust_state, mut original_state) = (State::default(), State::default());
+            // SAFETY: every plane owns 2 floats.
+            unsafe {
+                obs_filters_noise_gate_apply(
+                    pointers(&mut rust).as_ptr(),
+                    channels,
+                    2,
+                    &params,
+                    &mut rust_state,
+                );
+                oracle_noise_gate_filter_audio(
+                    pointers(&mut original).as_mut_ptr(),
+                    channels,
+                    2,
+                    &params,
+                    &mut original_state,
+                );
+            }
+            let case = format!("NaN in {nan_channels} of {channels} channels");
+            assert_eq!(
+                gate_state_bits(&rust_state),
+                gate_state_bits(&original_state),
+                "{case}: {rust_state:?}, C {original_state:?}"
+            );
+            assert_eq!(plane_bits(&rust), plane_bits(&original), "{case}");
+        }
+    }
+}
+
 /// Not -0: which zero `fmaxf()` gives for 0 and -0 is up to the host's libm,
 /// and the filter never has one.
 fn gate_state() -> impl Strategy<Value = State> {
