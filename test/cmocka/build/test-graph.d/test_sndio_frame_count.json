@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_sndio_frame_count": {
+      "sources": [
+        "test/cmocka/test_sndio_frame_count.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ],
+      "requires": "OS_LINUX",
+      "includes": [
+        "test/cmocka/sndio-stubs",
+        ".",
+        "plugins/sndio"
+      ],
+      "watch_inputs": [
+        "plugins/sndio/sndio-input.c.h",
+        "plugins/sndio/sndio-input.h",
+        "plugins/sndio/build/sndio-nix.pch.h"
+      ],
+      "link_options": [
+        "-Wl,--wrap=obs_source_output_audio"
+      ]
+    }
+  },
+  "tests": {
+    "test_sndio_frame_count": {
+      "target": "test_sndio_frame_count",
+      "requires": "OS_LINUX",
+      "timeout_seconds": 60
+    }
+  }
+}
