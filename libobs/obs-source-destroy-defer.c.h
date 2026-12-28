@@ -89,6 +89,7 @@ void obs_source_destroy_defer(struct obs_source *source)
 	pthread_mutex_destroy(&source->caption_cb_mutex);
 	pthread_mutex_destroy(&source->async_mutex);
 	pthread_mutex_destroy(&source->media_actions_mutex);
+	pthread_mutex_destroy(&source->settings_mutex);
 	obs_data_release(source->private_settings);
 	obs_context_data_free(&source->context);
 

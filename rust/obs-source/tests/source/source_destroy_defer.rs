@@ -59,6 +59,7 @@ enum Event {
     DestroyCaptionCbMutex,
     DestroyAsyncMutex,
     DestroyMediaActionsMutex,
+    DestroySettingsMutex,
     ReleasePrivateSettings,
     ContextDataFree,
     OwnsInfoId,
@@ -333,6 +334,9 @@ impl SourceDestroyDefer for Model {
     fn destroy_media_actions_mutex(&mut self) {
         self.outside(DestroyMediaActionsMutex);
     }
+    fn destroy_settings_mutex(&mut self) {
+        self.outside(DestroySettingsMutex);
+    }
     fn release_private_settings(&mut self) {
         self.outside(ReleasePrivateSettings);
     }
@@ -437,6 +441,7 @@ fn expected(
         DestroyCaptionCbMutex,
         DestroyAsyncMutex,
         DestroyMediaActionsMutex,
+        DestroySettingsMutex,
         ReleasePrivateSettings,
         ContextDataFree,
         OwnsInfoId,
@@ -707,6 +712,7 @@ fn lists_and_mutexes_go_in_the_c_order_then_the_settings() {
         DestroyCaptionCbMutex,
         DestroyAsyncMutex,
         DestroyMediaActionsMutex,
+        DestroySettingsMutex,
         ReleasePrivateSettings,
         ContextDataFree,
     ];

@@ -4407,6 +4407,11 @@ area.
   same one, and a request with that id reached only one of them. *All*,
   pending merge. Issue
   [#7765](https://github.com/obs-rust/obs-studio/issues/7765).
+- When a script, an obs-websocket client or a dialog changes a video source
+  again while OBS still applies the change before, the newer value stays;
+  before, the source could write its older value over it, and OBS could read
+  freed memory. *All*, pending merge. Issue
+  [#8143](https://github.com/obs-rust/obs-studio/issues/8143).
 
 ### Security hardening
 

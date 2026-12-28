@@ -6,5 +6,5 @@
 void obs_source_reset_settings_clear(obs_source_t *source);
 void obs_source_reset_settings_clear(obs_source_t *source)
 {
-	obs_data_clear(source->context.settings);
+	obs_source_settings_clear(source);
 }

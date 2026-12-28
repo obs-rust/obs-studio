@@ -466,14 +466,20 @@ struct contract {
 	os_event_t *applied;
 	volatile bool gate;
 	volatile bool text_changed;
+	volatile bool other_object;
 	volatile long seen_value;
 };
 
 static struct contract contract;
 
+static void contract_defaults(obs_data_t *settings)
+{
+	obs_data_set_default_int(settings, "preset", 42);
+	obs_data_set_default_string(settings, "style", "plain");
+}
+
 static void contract_update(void *data, obs_data_t *settings)
 {
-	(void)data;
 	char before[TEXT_SIZE];
 	snprintf(before, sizeof(before), "%s", obs_data_get_string(settings, "text"));
 	long long value = obs_data_get_int(settings, "value");
@@ -486,6 +492,11 @@ static void contract_update(void *data, obs_data_t *settings)
 		/* Settings that change here also free the text the callback holds. */
 		if (strcmp(before, obs_data_get_string(settings, "text")) != 0)
 			os_atomic_set_bool(&contract.text_changed, true);
+		/* In the callback the source still has its own object. */
+		obs_data_t *own = obs_source_get_settings(data);
+		if (own != settings)
+			os_atomic_set_bool(&contract.other_object, true);
+		obs_data_release(own);
 	}
 
 	if (value > 10) {
@@ -508,6 +519,7 @@ static obs_source_t *contract_begin(void)
 	assert_int_equal(os_event_init(&contract.applied, OS_EVENT_TYPE_AUTO), 0);
 	contract.gate = false;
 	contract.text_changed = false;
+	contract.other_object = false;
 	contract.seen_value = -1;
 
 	struct obs_source_info info = {
@@ -518,6 +530,7 @@ static obs_source_t *contract_begin(void)
 		.create = source_create,
 		.destroy = source_destroy,
 		.update = contract_update,
+		.get_defaults = contract_defaults,
 		.get_width = source_size,
 		.get_height = source_size,
 		.type_data = (void *)CONTRACT_ID,
@@ -601,6 +614,13 @@ static void deferred_write_back_merges_with_a_newer_change(void **state)
 	contract_wait(contract.entered);
 	contract_set(source, "other", 3);
 	assert_int_equal(contract_get(source, "other"), 3);
+	/* What is read meanwhile still has the defaults, as defaults. */
+	obs_data_t *settings = obs_source_get_settings(source);
+	assert_int_equal(obs_data_get_int(settings, "value"), 50);
+	assert_int_equal(obs_data_get_int(settings, "preset"), 42);
+	assert_false(obs_data_has_user_value(settings, "preset"));
+	assert_string_equal(obs_data_get_string(settings, "style"), "plain");
+	obs_data_release(settings);
 	os_event_signal(contract.leave);
 	contract_wait(contract.applied);
 	contract_wait(contract.applied);
@@ -639,6 +659,37 @@ static void deferred_callback_settings_stay_unchanged(void **state)
 	contract_wait(contract.applied);
 	contract_wait(contract.applied);
 	assert_false(contract.text_changed);
+	assert_false(contract.other_object);
+	contract_end(source);
+}
+
+static void deferred_write_back_does_not_undo_a_reset(void **state)
+{
+	(void)state;
+	obs_source_t *source = contract_begin();
+	contract_set(source, "other", 3);
+	contract_wait(contract.applied);
+	contract.gate = true;
+	contract_set(source, "value", 50);
+	contract_wait(contract.entered);
+
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_int(settings, "value", 7);
+	obs_source_reset_settings(source, settings);
+	obs_data_release(settings);
+	assert_int_equal(contract_get(source, "value"), 7);
+	assert_int_equal(contract_get(source, "other"), 0);
+	assert_int_equal(contract_get(source, "preset"), 42);
+
+	os_event_signal(contract.leave);
+	contract_wait(contract.applied);
+	contract_wait(contract.applied);
+	assert_int_equal(contract_get(source, "value"), 7);
+	assert_int_equal(contract_get(source, "other"), 0);
+	assert_int_equal(contract_get(source, "preset"), 42);
+	settings = obs_source_get_settings(source);
+	assert_false(obs_data_has_user_value(settings, "mode"));
+	obs_data_release(settings);
 	contract_end(source);
 }
 
@@ -659,6 +710,7 @@ int main(void)
 		cmocka_unit_test(deferred_write_back_merges_with_a_newer_change),
 		cmocka_unit_test(deferred_write_back_keeps_a_newer_change),
 		cmocka_unit_test(deferred_callback_settings_stay_unchanged),
+		cmocka_unit_test(deferred_write_back_does_not_undo_a_reset),
 	};
 	return cmocka_run_group_tests(tests, setup, teardown);
 }

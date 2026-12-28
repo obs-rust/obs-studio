@@ -1,16 +1,16 @@
-//! The settings getter returns the stored value with one added reference.
+//! The settings getter returns the source's settings with one added reference:
+//! the stored object, or a merged copy while the deferred update callback
+//! runs on another thread and a change waits for it (#8143).
 use core::ffi::CStr;
 
-pub fn get<T: Copy + Default>(
-    source: Option<T>,
-    addref: impl FnOnce(T),
+/// `take` returns the reference the caller will own.
+pub fn get<S, T: Default>(
+    source: Option<S>,
+    take: impl FnOnce(S) -> T,
     log: impl FnOnce(&'static CStr),
 ) -> T {
     match source {
-        Some(settings) => {
-            addref(settings);
-            settings
-        }
+        Some(source) => take(source),
         None => {
             log(c"obs_source_get_settings");
             T::default()

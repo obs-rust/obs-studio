@@ -142,9 +142,8 @@ fn check(case: &Case) -> Outcome {
     c
 }
 
-const VALUES: &str =
-    "V(filter);V(async);V(audio);V(audio_buf);V(audio_cb);V(caption_cb);V(media_actions);";
-const INITS: &str = "R(filter);I(audio_buf);I(audio_actions);I(audio_cb);I(audio);R(async);I(caption_cb);I(media_actions);";
+const VALUES: &str = "V(filter);V(async);V(audio);V(audio_buf);V(audio_cb);V(caption_cb);V(media_actions);V(settings);";
+const INITS: &str = "R(filter);I(audio_buf);I(audio_actions);I(audio_cb);I(audio);R(async);I(caption_cb);I(media_actions);I(settings);";
 const TAIL: &str = "C(context,S,destroy);P;";
 
 #[test]
@@ -161,7 +160,7 @@ fn the_c_order_is_pinned() {
 
 #[test]
 fn a_failure_at_each_mutex_ends_it_there() {
-    for fail in 0..8 {
+    for fail in 0..9 {
         let mut c = case(OBS_SOURCE_AUDIO, true, TRANSITION);
         c.fail_mutex = fail;
         let (log, result, _) = check(&c);
@@ -202,10 +201,10 @@ fn grid_matches_c() {
     ];
     let types = [0, 1, TRANSITION, 3, -1, 99];
     // No failure, each mutex, the transition.
-    let failures = (-1..8).map(|m| (m, false)).chain([(-1, true)]);
+    let failures = (-1..9).map(|m| (m, false)).chain([(-1, true)]);
     // The last init value, the last mutex init, the first and second call
     // after the mutexes.
-    let clobbers = [-1, 6, 14, 15, 16];
+    let clobbers = [-1, 7, 16, 17, 18];
     let mut cases = 0u32;
     for (fail_mutex, fail_transition) in failures {
         for (i, &flags) in flag_sets.iter().enumerate() {
@@ -235,7 +234,7 @@ fn grid_matches_c() {
             }
         }
     }
-    assert_eq!(cases, 10 * 7 * 2 * 6 * 5);
+    assert_eq!(cases, 11 * 7 * 2 * 6 * 5);
 }
 
 #[test]
@@ -243,7 +242,7 @@ fn every_clobber_reaches_the_c() {
     // A change after the last mutex init is seen; after the last call the
     // source is done.
     let mut c = case(0, false, 0);
-    c.clobber_at = 14;
+    c.clobber_at = 16;
     c.clobber_flags = OBS_SOURCE_AUDIO;
     c.clobber_mix = true;
     c.clobber_type = TRANSITION;
@@ -251,7 +250,7 @@ fn every_clobber_reaches_the_c() {
     assert!(log.contains("!;Z(196608);Z(32768);T(S);"), "{log}");
     // After the output buffer: the mix and the transition are read later.
     let mut c = case(OBS_SOURCE_AUDIO, false, 0);
-    c.clobber_at = 15;
+    c.clobber_at = 17;
     c.clobber_flags = OBS_SOURCE_AUDIO;
     c.clobber_mix = true;
     c.clobber_type = TRANSITION;
@@ -429,7 +428,7 @@ fn the_comparison_rejects_mutants() {
     let mut failing_transition = case(0, false, TRANSITION);
     failing_transition.fail_transition = true;
     let mut clobbered = case(0, false, 0);
-    clobbered.clobber_at = 14;
+    clobbered.clobber_at = 16;
     clobbered.clobber_flags = OBS_SOURCE_AUDIO;
     for (mutant, c) in [
         (Mutant::NoRecursive, plain),
@@ -460,9 +459,9 @@ proptest! {
         flags in any::<u32>(),
         audio_mix in any::<bool>(),
         source_type in prop_oneof![0..5, any::<i32>()],
-        fail_mutex in -1..9,
+        fail_mutex in -1..10,
         fail_transition in any::<bool>(),
-        clobber_at in -1i64..20,
+        clobber_at in -1i64..22,
         clobber_flags in any::<u32>(),
         clobber_mix in any::<bool>(),
         clobber_type in prop_oneof![0..5, any::<i32>()],
