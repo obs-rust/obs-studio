@@ -12,11 +12,17 @@ deferred tier: every non-docs PR and queue run.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
+
+CI = Path(__file__).resolve().parent
+if str(CI) not in sys.path:
+    sys.path.insert(0, str(CI))
 
 import windows_link_check
 
@@ -47,11 +53,17 @@ class LinkArgsTest(unittest.TestCase):
              mock.patch.object(windows_link_check.local_gate, "add_target", lambda t: calls.append(("add", t))), \
              mock.patch.object(windows_link_check.cmocka_link_check, "fetch_cross_tools",
                                lambda t: calls.append(("fetch", t))), \
-             mock.patch.object(windows_link_check.local_gate, "soldr_cargo", lambda a: calls.append(("cargo", a))), \
-             mock.patch.dict("os.environ", {"OBS_CMOCKA_LINK": "false"}):
+             mock.patch.object(windows_link_check.local_gate, "soldr_cargo",
+                               lambda a, extra_env=None: calls.append(("cargo", a, extra_env))), \
+             mock.patch.object(windows_link_check.host_platform, "is_linux", return_value=True), \
+             mock.patch.dict("os.environ", {"OBS_CMOCKA_LINK": "false", "SOLDR_LINKER": "fast"}, clear=False):
+            os.environ.pop("OBS_LINKER", None)
             self.assertEqual(windows_link_check.main(), 0)
-        self.assertEqual(calls, [("add", "x86_64-pc-windows-msvc"), ("fetch", "x86_64-pc-windows-msvc"),
-                                 ("cargo", windows_link_check.link_args())])
+        self.assertEqual(calls, [
+            ("add", "x86_64-pc-windows-msvc"),
+            ("fetch", "x86_64-pc-windows-msvc"),
+            ("cargo", windows_link_check.link_args(), {"SOLDR_LINKER": "reld"}),
+        ])
 
     def test_categories_do_not_serialize_cmocka_passes(self):
         with mock.patch.object(windows_link_check, "check_plugin_staticlibs"), \
@@ -59,9 +71,12 @@ class LinkArgsTest(unittest.TestCase):
              mock.patch.object(windows_link_check.cmocka_link_check, "fetch_cross_tools"), \
              mock.patch.object(windows_link_check.local_gate, "soldr_cargo") as cargo, \
              mock.patch("cmocka_link_check.link") as link, \
-             mock.patch.dict("os.environ", {"OBS_CMOCKA_LINK": "false"}):
+             mock.patch.object(windows_link_check.host_platform, "is_linux", return_value=True), \
+             mock.patch.dict("os.environ", {"OBS_CMOCKA_LINK": "false"}, clear=False):
+            os.environ.pop("OBS_LINKER", None)
+            os.environ.pop("SOLDR_LINKER", None)
             self.assertEqual(windows_link_check.main(), 0)
-        cargo.assert_called_once_with(windows_link_check.link_args())
+        cargo.assert_called_once_with(windows_link_check.link_args(), extra_env={"SOLDR_LINKER": "reld"})
         link.assert_not_called()
 
     def test_selected_tier2_pass_links_after_categories(self):
@@ -94,7 +109,7 @@ class LinkArgsTest(unittest.TestCase):
     def test_link_failure_propagates(self):
         import subprocess
 
-        def fail(_args):
+        def fail(_args, **_kwargs):
             raise subprocess.CalledProcessError(101, ["soldr", "cargo"])
 
         with mock.patch.object(windows_link_check, "check_plugin_staticlibs"), \
@@ -105,24 +120,67 @@ class LinkArgsTest(unittest.TestCase):
                 windows_link_check.main()
 
 
+class WindowsLinkerEnvTest(unittest.TestCase):
+    def test_selects_reld_on_linux_by_default(self):
+        with mock.patch.object(windows_link_check.host_platform, "is_linux", return_value=True):
+            self.assertEqual(windows_link_check.windows_linker_env({}), {"SOLDR_LINKER": "reld"})
+
+    def test_upgrades_setup_soldr_fast_to_reld(self):
+        with mock.patch.object(windows_link_check.host_platform, "is_linux", return_value=True):
+            self.assertEqual(
+                windows_link_check.windows_linker_env({"SOLDR_LINKER": "fast"}),
+                {"SOLDR_LINKER": "reld"},
+            )
+
+    def test_obs_linker_default_opts_out(self):
+        with mock.patch.object(windows_link_check.host_platform, "is_linux", return_value=True):
+            self.assertEqual(
+                windows_link_check.windows_linker_env({"OBS_LINKER": "default"}),
+                {"SOLDR_LINKER": "default"},
+            )
+            self.assertEqual(
+                windows_link_check.windows_linker_env({"OBS_LINKER": "default", "SOLDR_LINKER": "fast"}),
+                {"SOLDR_LINKER": "default"},
+            )
+
+    def test_preserves_explicit_caller_soldr_linker(self):
+        with mock.patch.object(windows_link_check.host_platform, "is_linux", return_value=True):
+            for value in ("default", "lld", "reld"):
+                with self.subTest(value=value):
+                    self.assertEqual(windows_link_check.windows_linker_env({"SOLDR_LINKER": value}), {})
+
+    def test_non_linux_returns_empty(self):
+        with mock.patch.object(windows_link_check.host_platform, "is_linux", return_value=False):
+            self.assertEqual(windows_link_check.windows_linker_env({}), {})
+            self.assertEqual(windows_link_check.windows_linker_env({"SOLDR_LINKER": "fast"}), {})
+
+
 class PluginStaticlibTest(unittest.TestCase):
-    def run_check(self, references):
+    def run_check(self, references, env_extra=None):
         calls = []
         ar = subprocess.CompletedProcess([], 0, stdout="/llvm/bin/llvm-lib\n")
+        env = {"CARGO_TARGET_DIR": "/t", **(env_extra or {})}
         with mock.patch.object(windows_link_check.cmocka_link_check.subprocess, "run", return_value=ar), \
-             mock.patch.object(windows_link_check.local_gate, "soldr_cargo", lambda a: calls.append(a)), \
+             mock.patch.object(windows_link_check.local_gate, "soldr_cargo",
+                               lambda a, extra_env=None: calls.append((a, extra_env))), \
              mock.patch.object(windows_link_check.test_plugin_staticlib_adapters, "check_archive",
                                side_effect=lambda archive, tool: calls.append((archive.name, tool)) or references), \
-             mock.patch.dict(windows_link_check.os.environ, {"CARGO_TARGET_DIR": "/t"}):
+             mock.patch.object(windows_link_check.host_platform, "is_linux", return_value=True), \
+             mock.patch.dict(windows_link_check.os.environ, env, clear=True):
             windows_link_check.check_plugin_staticlibs()
         return calls
 
     def test_builds_win_asio_staticlib_alone_then_reads_its_archive(self):
         calls = self.run_check([])
         self.assertEqual(calls, [
-            ["build", "-p", "obs-asio-native", "--locked", "--target", "x86_64-pc-windows-msvc"],
+            (["build", "-p", "obs-asio-native", "--locked", "--target", "x86_64-pc-windows-msvc"],
+             {"SOLDR_LINKER": "reld"}),
             ("obs_asio.lib", "/llvm/bin/llvm-readobj"),
         ])
+
+    def test_plugin_staticlib_honors_obs_linker_default(self):
+        calls = self.run_check([], env_extra={"OBS_LINKER": "default", "SOLDR_LINKER": "fast"})
+        self.assertEqual(calls[0][1], {"SOLDR_LINKER": "default"})
 
     def test_adapter_reference_fails(self):
         with self.assertRaisesRegex(SystemExit, "wasapi_monitor_get_device"):
@@ -132,7 +190,8 @@ class PluginStaticlibTest(unittest.TestCase):
         order = []
         with mock.patch.object(windows_link_check.local_gate, "add_target"), \
              mock.patch.object(windows_link_check.cmocka_link_check, "fetch_cross_tools"), \
-             mock.patch.object(windows_link_check.local_gate, "soldr_cargo", lambda a: order.append("link")), \
+             mock.patch.object(windows_link_check.local_gate, "soldr_cargo",
+                               lambda a, extra_env=None: order.append("link")), \
              mock.patch.object(windows_link_check, "check_plugin_staticlibs", lambda: order.append("plugins")), \
              mock.patch.dict(windows_link_check.os.environ, {"OBS_CMOCKA_LINK": "false"}):
             self.assertEqual(windows_link_check.main(), 0)
