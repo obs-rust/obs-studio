@@ -603,8 +603,13 @@ not get a line.
   and route regular audio tracks or a dedicated low-latency monitoring mix to
   ASIO outputs through Tools > ASIO Output, backed by SIMD sample conversion,
   active-channel input masking, and cache-line-padded lock-free ring buffers in
-  Rust. *Windows*, 2026-12-09. Issue
-  [#6350](https://github.com/obs-rust/obs-studio/issues/6350), PR
+  Rust. Input delivery runs off the real-time `bufferSwitch` callback on a
+  dedicated consumer thread via a lock-free input ring with buffer-start
+  capture timestamps and deferred overrun logging, preventing driver xruns and
+  crackling when source audio filters or OBS audio locks stall at low ASIO
+  buffer sizes. *Windows*, 2026-12-09. Issues
+  [#6350](https://github.com/obs-rust/obs-studio/issues/6350),
+  [#8112](https://github.com/obs-rust/obs-studio/issues/8112), PR
   [#6355](https://github.com/obs-rust/obs-studio/pull/6355).
 
 - **Cross-platform ultra-low-latency audio backends, Audio Backend selector,

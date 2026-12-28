@@ -4,8 +4,11 @@ use core::ffi::{CStr, c_char};
 use core::slice;
 
 use crate::clock_pll::AsioClockPll;
+use crate::input_ring::{
+    AsioInputRing, DrainedInputChunk, buffer_start_timestamp_ns, frames_to_ns,
+};
 use crate::{
-    AsioDeviceBank, AsioSampleFormat, OutputRoute, clear_hardware_buffer,
+    AsioDeviceBank, AsioSampleFormat, MAX_DEVICE_CHANNELS, OutputRoute, clear_hardware_buffer,
     compute_active_input_mask, convert_from_float, convert_to_float, decode_output_route,
     encode_output_route, is_blacklisted_driver,
 };
@@ -32,6 +35,30 @@ pub struct ObsAsioBank(AsioDeviceBank);
 
 /// Opaque handle owning an [`AsioClockPll`].
 pub struct ObsAsioPll(AsioClockPll);
+
+/// Opaque handle owning an [`AsioInputRing`].
+pub struct ObsAsioInputRing(AsioInputRing);
+
+/// C-compatible metadata for one chunk drained from [`ObsAsioInputRing`].
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObsAsioInputChunk {
+    pub frames: u32,
+    pub sample_rate: u32,
+    pub active_mask: u64,
+    pub timestamp_ns: u64,
+}
+
+impl From<DrainedInputChunk> for ObsAsioInputChunk {
+    fn from(c: DrainedInputChunk) -> Self {
+        Self {
+            frames: c.frames,
+            sample_rate: c.sample_rate,
+            active_mask: c.active_mask,
+            timestamp_ns: c.timestamp_ns,
+        }
+    }
+}
 
 /// Validates a Steinberg `ASIOSampleType` and writes bit depth, stride, and float flag.
 /// Returns `true` if supported.
@@ -537,4 +564,180 @@ pub unsafe extern "C" fn obs_asio_pll_update(
     let sys_opt = has_driver_sys_ns.then_some(driver_sys_ns);
     // SAFETY: ASIO invokes bufferSwitch/bufferSwitchTimeInfo sequentially on one RT thread.
     unsafe { &mut (*pll).0 }.update(sample_pos, host_now_ns, sys_opt)
+}
+
+/// Converts `frames` at `sample_rate` Hz to nanoseconds.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_asio_frames_to_ns(frames: u64, sample_rate: u32) -> u64 {
+    frames_to_ns(frames, sample_rate)
+}
+
+/// Subtracts one captured block duration from `callback_end_ts_ns` (saturating at 0).
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_asio_buffer_start_timestamp_ns(
+    callback_end_ts_ns: u64,
+    frames: u32,
+    sample_rate: u32,
+) -> u64 {
+    buffer_start_timestamp_ns(callback_end_ts_ns, frames, sample_rate)
+}
+
+/// Allocates a new lock-free [`ObsAsioInputRing`] for `input_channels` and `capacity_frames`.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_asio_input_ring_create(
+    input_channels: u32,
+    capacity_frames: u32,
+) -> *mut ObsAsioInputRing {
+    let Some(ring) = AsioInputRing::new(input_channels as usize, capacity_frames as usize) else {
+        return core::ptr::null_mut();
+    };
+    Box::into_raw(Box::new(ObsAsioInputRing(ring)))
+}
+
+/// Destroys an [`ObsAsioInputRing`] created by [`obs_asio_input_ring_create`].
+///
+/// # Safety
+/// `ring` must be null or exclusively owned by the caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_asio_input_ring_destroy(ring: *mut ObsAsioInputRing) {
+    if !ring.is_null() {
+        // SAFETY: caller guarantees exclusive ownership on teardown.
+        drop(unsafe { Box::from_raw(ring) });
+    }
+}
+
+/// Producer-side (RT callback) non-blocking push of one planar `f32` capture block.
+///
+/// # Safety
+/// `ring` must be live; if `planes` is non-null it must point to `channel_count`
+/// pointers, and every non-null entry whose bit is set in `active_mask` must
+/// point to `frames` readable `f32` samples.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_asio_input_ring_push_planar(
+    ring: *const ObsAsioInputRing,
+    planes: *const *const f32,
+    channel_count: u32,
+    frames: u32,
+    active_mask: u64,
+    timestamp_ns: u64,
+    sample_rate: u32,
+) -> bool {
+    if ring.is_null() || frames == 0 {
+        return false;
+    }
+    // SAFETY: caller guarantees `ring` is live.
+    let r = unsafe { &(*ring).0 };
+    let ring_ch = r.input_channels();
+    let n = frames as usize;
+    let mut slices: [&[f32]; MAX_DEVICE_CHANNELS] = [&[]; MAX_DEVICE_CHANNELS];
+    let mut effective_mask = 0u64;
+    if !planes.is_null() && active_mask != 0 {
+        let ch_limit = (channel_count as usize)
+            .min(ring_ch)
+            .min(MAX_DEVICE_CHANNELS);
+        // SAFETY: caller guarantees `planes` has `channel_count` readable pointers.
+        let ptrs = unsafe { slice::from_raw_parts(planes, ch_limit) };
+        for (ch, &ptr) in ptrs.iter().enumerate() {
+            if ((active_mask >> ch) & 1) != 0 && !ptr.is_null() {
+                // SAFETY: caller guarantees each active plane has `n` readable `f32`s.
+                slices[ch] = unsafe { slice::from_raw_parts(ptr, n) };
+                effective_mask |= 1u64 << ch;
+            }
+        }
+    }
+    r.push_planar(
+        &slices[..ring_ch],
+        n,
+        effective_mask,
+        timestamp_ns,
+        sample_rate,
+    )
+}
+
+/// Consumer-side (non-RT thread) bounded drain of up to `max_frames` frames.
+///
+/// # Safety
+/// `ring` must be live, `out_chunk` must be non-null and writable, and if
+/// `out_planes` is non-null it must point to `channel_count` pointers where
+/// every non-null entry points to a disjoint buffer of `max_frames` writable `f32`s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_asio_input_ring_drain_chunk(
+    ring: *const ObsAsioInputRing,
+    out_planes: *const *mut f32,
+    channel_count: u32,
+    max_frames: u32,
+    out_chunk: *mut ObsAsioInputChunk,
+) -> bool {
+    if ring.is_null() || out_chunk.is_null() || max_frames == 0 {
+        return false;
+    }
+    // SAFETY: caller guarantees `ring` is live.
+    let r = unsafe { &(*ring).0 };
+    let ring_ch = r.input_channels();
+    let max_n = max_frames as usize;
+    let mut out_slices: [&mut [f32]; MAX_DEVICE_CHANNELS] = core::array::from_fn(|_| &mut [][..]);
+    if !out_planes.is_null() {
+        let ch_limit = (channel_count as usize)
+            .min(ring_ch)
+            .min(MAX_DEVICE_CHANNELS);
+        // SAFETY: caller guarantees `out_planes` has `channel_count` readable pointers.
+        let ptrs = unsafe { slice::from_raw_parts(out_planes, ch_limit) };
+        for (ch, &ptr) in ptrs.iter().enumerate() {
+            if !ptr.is_null() {
+                // SAFETY: caller guarantees each non-null output plane is disjoint and writable for `max_n`.
+                out_slices[ch] = unsafe { slice::from_raw_parts_mut(ptr, max_n) };
+            }
+        }
+    }
+    let Some(chunk) = r.drain_chunk(&mut out_slices[..ring_ch], max_n) else {
+        return false;
+    };
+    // SAFETY: caller guarantees `out_chunk` is non-null and writable.
+    unsafe { *out_chunk = chunk.into() };
+    true
+}
+
+/// Atomically takes and resets `(overrun_events, overrun_frames)` off the RT thread.
+///
+/// # Safety
+/// `ring` must be null or live; non-null output pointers must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_asio_input_ring_take_overruns(
+    ring: *const ObsAsioInputRing,
+    out_events: *mut u64,
+    out_frames: *mut u64,
+) {
+    if ring.is_null() {
+        if !out_events.is_null() {
+            // SAFETY: caller provided writable pointer.
+            unsafe { *out_events = 0 };
+        }
+        if !out_frames.is_null() {
+            // SAFETY: caller provided writable pointer.
+            unsafe { *out_frames = 0 };
+        }
+        return;
+    }
+    // SAFETY: caller guarantees `ring` is live.
+    let (events, frames) = unsafe { &(*ring).0 }.take_overruns();
+    if !out_events.is_null() {
+        // SAFETY: caller provided writable pointer.
+        unsafe { *out_events = events };
+    }
+    if !out_frames.is_null() {
+        // SAFETY: caller provided writable pointer.
+        unsafe { *out_frames = frames };
+    }
+}
+
+/// Consumer-side clear of all queued frames and metadata in `ring`.
+///
+/// # Safety
+/// `ring` must be null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_asio_input_ring_clear(ring: *const ObsAsioInputRing) {
+    if !ring.is_null() {
+        // SAFETY: caller guarantees `ring` is live.
+        unsafe { &(*ring).0 }.clear();
+    }
 }
