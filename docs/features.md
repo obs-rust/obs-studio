@@ -3107,6 +3107,13 @@ area.
   merge. Issue
   [#7268](https://github.com/obs-rust/obs-studio/issues/7268), PR
   [obs-rust/obs-browser#23](https://github.com/obs-rust/obs-browser/pull/23).
+- Browser sources no longer flicker or stay black on X11 with browser hardware
+  acceleration on. The browser now submits each frame to the GPU before OBS
+  reads it. When OBS renders on a GPU that cannot read the browser's pictures,
+  the source is painted on the CPU instead, and the log says so. *Linux*,
+  pending merge. Issue
+  [#7208](https://github.com/obs-rust/obs-studio/issues/7208), PR
+  [obs-rust/obs-browser#24](https://github.com/obs-rust/obs-browser/pull/24).
 - Plugins that upload DXT-compressed textures (for example HAP video) show
   their image with the OpenGL renderer instead of black, including textures
   whose width or height is not a multiple of 4. *Linux, macOS*, pending
