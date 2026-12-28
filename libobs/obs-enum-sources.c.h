@@ -2,32 +2,47 @@
 
 extern const struct obs_source_info group_info;
 
-void obs_enum_sources(bool (*enum_proc)(void *, obs_source_t *), void *param)
+/* `source` or the first one after it that has a reference left, with a new
+ * one. Under sources_mutex. */
+static obs_source_t *enum_sources_alive(obs_source_t *source)
 {
-	obs_source_t *source;
-
-	pthread_mutex_lock(&obs->data.sources_mutex);
-	source = obs->data.sources;
-
 	while (source) {
-		obs_source_t *s = obs_source_get_ref(source);
-		if (s) {
-			if (!s->context.private) {
-				if (s->info.type == OBS_SOURCE_TYPE_INPUT && !enum_proc(param, s)) {
-					obs_source_release(s);
-					break;
-				} else if (strcmp(s->info.id, group_info.id) == 0 && !enum_proc(param, s)) {
-					obs_source_release(s);
-					break;
-				}
-			}
-			obs_source_release(s);
-		}
-
+		obs_source_t *alive = obs_source_get_ref(source);
+		if (alive)
+			return alive;
 		source = (obs_source_t *)source->context.hh_uuid.next;
 	}
+	return NULL;
+}
 
+/* The callback and the release run without the mutex (#8020). The walk's
+ * reference keeps the source listed, so its next link can be read after them. */
+void obs_enum_sources(bool (*enum_proc)(void *, obs_source_t *), void *param)
+{
+	pthread_mutex_lock(&obs->data.sources_mutex);
+	obs_source_t *source = enum_sources_alive(obs->data.sources);
 	pthread_mutex_unlock(&obs->data.sources_mutex);
+
+	while (source) {
+		obs_source_t *next = NULL;
+		bool more = true;
+
+		if (!source->context.private) {
+			if (source->info.type == OBS_SOURCE_TYPE_INPUT)
+				more = enum_proc(param, source);
+			if (more && strcmp(source->info.id, group_info.id) == 0)
+				more = enum_proc(param, source);
+		}
+
+		if (more) {
+			pthread_mutex_lock(&obs->data.sources_mutex);
+			next = enum_sources_alive((obs_source_t *)source->context.hh_uuid.next);
+			pthread_mutex_unlock(&obs->data.sources_mutex);
+		}
+
+		obs_source_release(source);
+		source = next;
+	}
 }
 
 void obs_canvas_enum_scenes(obs_canvas_t *canvas, bool (*enum_proc)(void *, obs_source_t *), void *param)

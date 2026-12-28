@@ -1,7 +1,7 @@
 //! Tier 1: the walks over the core's sources (#7702) while their callback
 //! creates, removes, renames and releases sources.
 use obs_core::context_registry::{Place, Registry};
-use obs_core::source_walk::{Listed, Sources, each, each_alive};
+use obs_core::source_walk::{Listed, Sources, each, each_alive, next_alive};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -286,5 +286,77 @@ fn the_callback_replaces_every_source() {
         true
     });
     assert_eq!(seen, [0, 1, 9]);
+    settled(&world);
+}
+
+/// A walk with [`next_alive`]: `act` runs without the mutex, as another thread
+/// could, and one reference is held for it.
+fn step_by_step(world: &World, mut act: impl FnMut(&World, u32)) -> Vec<u32> {
+    let mut sources = world.clone();
+    let mut seen = Vec::new();
+    let mut entry = next_alive(&mut sources, Place::default());
+    while let Some((place, source, strong)) = entry {
+        assert_eq!(world.0.borrow().depth, 0, "a callback under the mutex");
+        seen.push(source);
+        act(world, source);
+        entry = next_alive(&mut sources, place.past());
+        drop(strong);
+    }
+    seen
+}
+
+#[test]
+fn a_step_holds_one_reference_and_no_mutex() {
+    let world = World::with(3);
+    let mut refs = Vec::new();
+    let seen = step_by_step(&world, |world, _| {
+        refs.push([0, 1, 2].map(|source| world.refs(source)));
+    });
+    assert_eq!(seen, [0, 1, 2]);
+    assert_eq!(refs, [[2, 1, 1], [1, 2, 1], [1, 1, 2]]);
+    settled(&world);
+    assert!(step_by_step(&World::default(), |_, _| ()).is_empty());
+}
+
+#[test]
+fn a_step_passes_over_what_is_dying_or_gone() {
+    let world = World::with(6);
+    world.dying(0);
+    world.dying(3);
+    let seen = step_by_step(&world, |world, source| {
+        if source == 1 {
+            [2, 5].iter().for_each(|&gone| world.release(gone));
+        }
+    });
+    assert_eq!(seen, [1, 4]);
+    settled(&world);
+}
+
+#[test]
+fn a_step_finds_new_and_renamed_sources_in_order() {
+    for during in 0..3 {
+        let world = World::with(3);
+        let seen = step_by_step(&world, |world, source| {
+            if source == during {
+                world.create(9);
+                let registry = &mut world.0.borrow_mut().registry;
+                (0..3).for_each(|source| assert!(registry.rename(source, Some(b"other"))));
+            }
+        });
+        assert_eq!(seen, [0, 1, 2, 9], "during {during}");
+        settled(&world);
+    }
+}
+
+/// The walk's reference is the last: the source goes after the next step.
+#[test]
+fn a_step_outlives_the_last_other_reference() {
+    let world = World::with(3);
+    let seen = step_by_step(&world, |world, source| {
+        world.release(source);
+        assert!(!world.0.borrow().destroyed.contains(&source));
+    });
+    assert_eq!(seen, [0, 1, 2]);
+    assert_eq!(world.0.borrow().destroyed, [0, 1, 2]);
     settled(&world);
 }
