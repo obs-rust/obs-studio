@@ -12,7 +12,7 @@ use crate::audio_encoder_worker::{
 };
 use crate::encoder_receive_audio::MAX_AV_PLANES;
 use crate::ffi::encoder_receive_audio::{AudioData, receive_audio_sync};
-use core::ffi::c_void;
+use core::ffi::{c_char, c_int, c_ulonglong, c_void};
 use core::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
@@ -23,7 +23,11 @@ unsafe extern "C" {
     fn obs_encoder_receive_audio_set_first_raw_ts(encoder: *mut c_void, timestamp: u64);
     fn obs_encoder_receive_audio_mark_first_received(encoder: *mut c_void);
     fn obs_encoder_receive_audio_input_free(encoder: *mut c_void, plane: usize);
+    fn obs_encoder_get_name(encoder: *const c_void) -> *const c_char;
+    fn blog(level: c_int, format: *const c_char, ...);
 }
+
+const LOG_WARNING: c_int = 200;
 
 struct SendEncoderPtr(*mut c_void);
 
@@ -97,6 +101,18 @@ fn defer_join(handle: JoinHandle<()>) {
 /// `encoder` must remain a live connected audio encoder for the duration of
 /// the call.
 unsafe fn process_packet(encoder: *mut c_void, packet: &mut AudioPacket) {
+    if packet.lost.frames != 0 {
+        // SAFETY: `encoder` is live, so its name is, and the format is static.
+        unsafe {
+            blog(
+                LOG_WARNING,
+                c"Audio encoder '%s' was too slow: %llu frames of audio were lost and are silent"
+                    .as_ptr(),
+                obs_encoder_get_name(encoder),
+                c_ulonglong::from(packet.lost.frames),
+            );
+        }
+    }
     let mut audio = AudioData {
         data: [ptr::null_mut(); MAX_AV_PLANES],
         frames: packet.frames,
@@ -280,6 +296,7 @@ pub(crate) unsafe fn try_enqueue(encoder: *mut c_void, input: *const AudioData) 
         }
     }
 
+    // Whatever finds no room is replaced with silence by the worker.
     let _res: EnqueueResult = worker.enqueue(planes, bpp, frames, timestamp, &slices[..planes]);
     true
 }
