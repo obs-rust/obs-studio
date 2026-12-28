@@ -902,6 +902,9 @@ class TestDiffGnuOracleTest(unittest.TestCase):
             raise AssertionError(cmd)
 
         with (
+            # The merge queue runs this file too, and there the files come
+            # from the event (ci/test_rust_scope.py).
+            mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}),
             mock.patch.object(local_gate.subprocess, "run", side_effect=fake_subprocess),
             mock.patch.object(local_gate, "rust_tests"),
             mock.patch.object(local_gate, "run", side_effect=lambda cmd, *a, **k: cargo.append(cmd)),
@@ -952,7 +955,7 @@ class CargoMetadataPorcelainTest(unittest.TestCase):
             raise AssertionError(cmd)
 
         with (
-            mock.patch.dict(os.environ, {"SOLDR_PORCELAIN": "1"}),
+            mock.patch.dict(os.environ, {"SOLDR_PORCELAIN": "1", "GITHUB_EVENT_NAME": "pull_request"}),
             mock.patch.object(local_gate.subprocess, "run", side_effect=fake_subprocess),
             self.assertRaises(self.Stop),
         ):

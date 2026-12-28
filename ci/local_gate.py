@@ -1214,9 +1214,9 @@ def windows_gnu_no_run(packages: list[str]) -> None:
 def test_diff(base: str) -> None:
     """Unit tests for the crates a PR touches (ci/rust_scope.py), the fast
     gate's PR-path test step (#992). The full lane runs on master."""
-    from rust_scope import affected, touches_gnu_oracle
+    from rust_scope import affected, changed_files, touches_gnu_oracle
 
-    files = subprocess.run(["git", "diff", "--name-only", base, "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.split()
+    files = changed_files(base)
     meta = cargo_metadata()
     crates = {
         p["name"]: (str(Path(p["manifest_path"]).parent.relative_to(ROOT)), {d["name"] for d in p["dependencies"]})
