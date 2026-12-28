@@ -805,6 +805,28 @@ static void short_stride_dropped(void **state)
 	expect_output("then a stride shorter than a row", (struct layout){ROW_BYTES - 64, 0, FRAME_SIZE, false}, true);
 }
 
+/* A group after one whose setup worked, with a PipeWire that cannot be
+ * reached (#8167). */
+static int setup_without_pipewire(void **state)
+{
+	g_autofree char *dir = g_strdup(getenv("PIPEWIRE_RUNTIME_DIR"));
+	int ret;
+
+	g_setenv("PIPEWIRE_RUNTIME_DIR", "/nonexistent", TRUE);
+	ret = setup(state);
+	g_setenv("PIPEWIRE_RUNTIME_DIR", dir, TRUE);
+	return ret;
+}
+
+/* The other groups' cases would skip here, and the teardown leaves OBS
+ * alone: the OBS of the group before is gone. */
+static void failed_setup_leaves_obs_down(void **state)
+{
+	UNUSED_PARAMETER(state);
+	assert_false(obs_up);
+	assert_null(capture);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -835,5 +857,11 @@ int main(void)
 	producer_format = SPA_VIDEO_FORMAT_xBGR_210LE;
 	failed += cmocka_run_group_tests(ten_bit_tests, setup, teardown);
 #endif
+
+	const struct CMUnitTest failed_setup_tests[] = {
+		cmocka_unit_test(failed_setup_leaves_obs_down),
+	};
+
+	failed += cmocka_run_group_tests(failed_setup_tests, setup_without_pipewire, teardown);
 	return failed;
 }
