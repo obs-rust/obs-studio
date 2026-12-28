@@ -261,11 +261,12 @@ void OBSBasic::ResetAudioDevice(const char *sourceId, const char *deviceId, cons
 {
 	const bool disable = deviceId && strcmp(deviceId, "disabled") == 0;
 	const char *propKey = AudioBackendInfo::DevicePropertyForSource(sourceId);
+	const char *effectiveLegacyKey = AudioBackendPolicy::EffectiveLegacySettingKey(sourceId, legacySettingKey);
 	OBSSourceAutoRelease source = obs_get_output_source(channel);
 
 	if (!source) {
 		if (!disable) {
-			CreateAudioOutputSource(channel, sourceId, deviceDesc, propKey, deviceId, legacySettingKey,
+			CreateAudioOutputSource(channel, sourceId, deviceDesc, propKey, deviceId, effectiveLegacyKey,
 						legacyMode);
 		}
 		return;
@@ -278,9 +279,10 @@ void OBSBasic::ResetAudioDevice(const char *sourceId, const char *deviceId, cons
 
 	const char *existingId = obs_source_get_id(source);
 	if (!existingId || !sourceId || strcmp(existingId, sourceId) != 0) {
-		CreateAudioOutputSource(channel, sourceId, deviceDesc, propKey, deviceId, legacySettingKey, legacyMode);
+		CreateAudioOutputSource(channel, sourceId, deviceDesc, propKey, deviceId, effectiveLegacyKey,
+					legacyMode);
 	} else {
-		UpdateExistingAudioOutputSource(source, propKey, deviceId, legacySettingKey, legacyMode);
+		UpdateExistingAudioOutputSource(source, propKey, deviceId, effectiveLegacyKey, legacyMode);
 	}
 }
 
