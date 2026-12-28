@@ -14,8 +14,8 @@
  * the report it did after the round trip; here it does when the first Media
  * Source of the process starts.
  *
- * The first cases play a generated clip (a flash in the picture and a click
- * in the sound at the same moment) through the real ffmpeg_source with a
+ * The first cases play a generated clip (every frame has its own brightness,
+ * and one, the "flash", comes with a click in the sound) through the real ffmpeg_source with a
  * sync offset, and measure how far the click on the program audio lags the
  * flash on the program video, by their timestamps, as a recording would mux
  * them: when the scene is first shown and again after the program has been
@@ -34,7 +34,8 @@
  *
  * The late program case holds libobs's graphics thread instead, while the
  * first flash is due: the flash is one frame long, and the program then never
- * shows it.
+ * shows it. The brightness of the next frame it does show tells when the flash
+ * was due, so the click is not paired with the flash of a later pass.
  */
 
 #include <dlfcn.h>
@@ -70,15 +71,19 @@ extern struct obs_source_info ffmpeg_source;
 #define RATE 48000
 #define MSEC 1000000LL
 
-/* One second at 30 fps: grey, with one bright frame at 300 ms, and silence
- * with a 20 ms click at the same moment. */
+/* One second at 30 fps, each frame a little brighter than the one before, and
+ * silence with a 20 ms click at 300 ms, when frame EVENT_FRAME (the flash)
+ * starts. */
 #define CLIP_MS 1000
 #define FPS 30
 #define EVENT_MS 300
 #define CLICK_MS 20
-#define Y_GREY 90
-#define Y_FLASH 230
-#define FLASH_LUMA 170
+#define EVENT_FRAME (EVENT_MS * FPS / 1000)
+/* The luma of frame n is Y_BLACK + (n + 1) * Y_STEP, so every frame is
+ * brighter than an empty program. */
+#define Y_BLACK 16
+#define Y_WHITE 235
+#define Y_STEP 7
 #define CLICK_LEVEL 0.4f
 #define AUDIO_PACKET 1024
 
@@ -227,8 +232,7 @@ static bool write_clip(const char *path)
 		int64_t v_ms = (int64_t)v * 1000 / FPS;
 		int64_t a_ms = a * 1000 / RATE;
 		if (v < frames && (a >= total_samples || v_ms <= a_ms)) {
-			bool flash = v_ms == EVENT_MS;
-			memset(frame, flash ? Y_FLASH : Y_GREY, W * H);
+			memset(frame, Y_BLACK + (v + 1) * Y_STEP, W * H);
 			memset(frame + W * H, 128, W * H / 2);
 			if (!write_packet(oc, vs->index, av_rescale_q(v, (AVRational){1, FPS}, vs->time_base), 1, frame,
 					  sizeof(frame)))
@@ -319,13 +323,14 @@ static int group_teardown(void **state)
 	return 0;
 }
 
-/* Timestamps of the first flash and the first click on the program. */
+/* Timestamps of the first flash and the first click on the program. If the
+ * program skipped the flash, the time it was due, from the next frame shown. */
 struct events {
 	pthread_mutex_t mutex;
 	bool armed;
-	/* a grey frame of the new playback was shown, so a bright frame after
-	 * it is the flash and not a frame left from before */
-	bool grey;
+	/* a frame from before the flash was shown, so a frame at or after the
+	 * flash belongs to the new playback and is not one left from before */
+	bool started;
 	uint64_t flash;
 	uint64_t click;
 };
@@ -333,14 +338,18 @@ struct events {
 static void raw_video(void *param, struct video_data *frame)
 {
 	struct events *e = param;
-	uint8_t luma = frame->data[0][(H / 2) * frame->linesize[0] + W / 2];
+	uint8_t grey = frame->data[0][(H / 2) * frame->linesize[0] + W / 2];
+
+	/* Which frame of the clip this is, -1 for an empty program. Without GPU
+	 * conversion the program is RGB, so its grey goes from 0 to 255. */
+	int n = (grey * (Y_WHITE - Y_BLACK) + 255 * Y_STEP / 2) / (255 * Y_STEP) - 1;
 
 	pthread_mutex_lock(&e->mutex);
-	if (e->armed && !e->flash) {
-		if (luma <= FLASH_LUMA)
-			e->grey = true;
-		else if (e->grey)
-			e->flash = frame->timestamp;
+	if (e->armed && !e->flash && n >= 0) {
+		if (n < EVENT_FRAME)
+			e->started = true;
+		else if (e->started)
+			e->flash = frame->timestamp - (uint64_t)(n - EVENT_FRAME) * 1000 * MSEC / FPS;
 	}
 	pthread_mutex_unlock(&e->mutex);
 }
@@ -371,7 +380,7 @@ static bool measure(struct events *e, obs_scene_t *scene, int64_t *delay_ms, obs
 {
 	pthread_mutex_lock(&e->mutex);
 	e->armed = true;
-	e->grey = false;
+	e->started = false;
 	e->flash = e->click = 0;
 	pthread_mutex_unlock(&e->mutex);
 
