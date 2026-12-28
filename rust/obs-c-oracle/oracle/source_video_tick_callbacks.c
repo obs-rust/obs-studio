@@ -126,6 +126,8 @@ void *oracle_vtc_new(uint32_t bits, long defer, long redefer)
 	f->source.info.show = (bits & 16u) ? vtc_show : NULL;
 	f->source.info.hide = (bits & 32u) ? vtc_hide : NULL;
 	f->source.defer_update_count = defer;
+	/* As obs_source_init() does; Windows needs it. */
+	pthread_mutex_init(&f->source.settings_mutex, NULL);
 	f->source.context.signals = signal_handler_create();
 	f->core.signals = signal_handler_create();
 	static const char *const decls[] = {"void update(ptr source)", "void activate(ptr source)",
@@ -179,6 +181,7 @@ void oracle_vtc_free(void *handle)
 	struct vtc_fixture *f = handle;
 	if (!f)
 		return;
+	pthread_mutex_destroy(&f->source.settings_mutex);
 	signal_handler_destroy(f->source.context.signals);
 	signal_handler_destroy(f->core.signals);
 	obs_data_release(f->source.context.settings);

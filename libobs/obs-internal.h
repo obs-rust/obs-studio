@@ -1555,6 +1555,7 @@ struct obs_source {
 	obs_data_t *settings_snapshot;
 	obs_data_t *settings_pending;
 	bool settings_pending_clear;
+	volatile bool settings_waiting;
 
 	/* ensures show/hide are only called once */
 	volatile long show_refs;

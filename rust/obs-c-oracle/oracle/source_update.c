@@ -92,6 +92,8 @@ void *oracle_source_update_new(source_update_fn entry, obs_data_t *stored, obs_d
 	f->source.info.update = (bits & 2u) ? source_update_record : NULL;
 	f->source.info.output_flags = flags;
 	f->source.defer_update_count = defer;
+	/* As obs_source_init() does; Windows needs it. */
+	pthread_mutex_init(&f->source.settings_mutex, NULL);
 	f->source.context.signals = signal_handler_create();
 	f->core.signals = signal_handler_create();
 	signal_handler_add(f->source.context.signals, "void update(ptr source)");
@@ -137,6 +139,7 @@ void oracle_source_update_free(void *handle)
 	struct source_update_fixture *f = handle;
 	if (!f)
 		return;
+	pthread_mutex_destroy(&f->source.settings_mutex);
 	signal_handler_destroy(f->source.context.signals);
 	signal_handler_destroy(f->core.signals);
 	free(f->seen);

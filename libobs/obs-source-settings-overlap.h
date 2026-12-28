@@ -82,6 +82,7 @@ static inline void obs_source_settings_clear(obs_source_t *source)
 		obs_data_release(source->settings_pending);
 		source->settings_pending = obs_data_create();
 		source->settings_pending_clear = true;
+		os_atomic_set_bool(&source->settings_waiting, true);
 	} else {
 		obs_data_clear(source->context.settings);
 	}
@@ -100,17 +101,24 @@ static inline void obs_source_settings_apply(obs_source_t *source, obs_data_t *s
 		if (!source->settings_pending)
 			source->settings_pending = obs_data_create();
 		obs_data_apply(source->settings_pending, settings);
+		os_atomic_set_bool(&source->settings_waiting, true);
 	} else {
 		obs_data_apply(source->context.settings, settings);
 	}
 	pthread_mutex_unlock(&source->settings_mutex);
 }
 
-/* A new reference to the source's settings, or to a copy during an overlap */
+/* A new reference to the source's settings, or to a copy while a change waits.
+ * Without one this takes no lock: the object is the source's for its life. */
 static inline obs_data_t *obs_source_settings_ref(const obs_source_t *source)
 {
 	pthread_mutex_t *mutex = (pthread_mutex_t *)(uintptr_t)&source->settings_mutex;
-	obs_data_t *settings;
+	obs_data_t *settings = source->context.settings;
+
+	if (!os_atomic_load_bool(&source->settings_waiting)) {
+		obs_data_addref(settings);
+		return settings;
+	}
 
 	pthread_mutex_lock(mutex);
 	if (source->settings_pending && obs_source_settings_overlap(source)) {
@@ -119,7 +127,6 @@ static inline obs_data_t *obs_source_settings_ref(const obs_source_t *source)
 			obs_data_clear(settings);
 		obs_data_apply(settings, source->settings_pending);
 	} else {
-		settings = source->context.settings;
 		obs_data_addref(settings);
 	}
 	pthread_mutex_unlock(mutex);
@@ -146,6 +153,7 @@ static inline void obs_source_settings_callback_end(obs_source_t *source)
 	obs_data_release(source->settings_snapshot);
 	source->settings_pending = NULL;
 	source->settings_pending_clear = false;
+	os_atomic_set_bool(&source->settings_waiting, false);
 	source->settings_snapshot = NULL;
 	pthread_mutex_unlock(&source->settings_mutex);
 }
