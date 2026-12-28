@@ -2,6 +2,7 @@
 while keeping Actions build-cache archive transfer off for the 10 GB ci.toml budget.
 The store reaches hosted runners through the remote tiers instead (#7241)."""
 
+import json
 import re
 import tomllib
 import unittest
@@ -126,12 +127,16 @@ class RustCachePolicyTest(unittest.TestCase):
 
     def test_local_push_runs_the_same_soldr_as_ci(self):
         """Mixed soldr versions on one ~/.soldr collide on daemon ownership and
-        cost ./push its attestation (#7309). ./push and cmake's download take
-        the version from cmake/common/soldr.cmake, which must be CI's."""
+        cost ./push its attestation (#7309). ./push, cmake's download and the
+        Docker bootstrap all take the version from ci/soldr-bootstrap.json
+        (#8148), which must be CI's."""
+        record = json.loads((ROOT / "ci" / "soldr-bootstrap.json").read_text())
+        self.assertEqual(record["version"], SOLDR_VERSION)
         cmake = (ROOT / "cmake/common/soldr.cmake").read_text()
-        self.assertRegex(cmake, rf"(?m)^set\(OBS_SOLDR_VERSION {re.escape(SOLDR_VERSION)}\)$")
+        self.assertIn("string(JSON OBS_SOLDR_VERSION GET", cmake)
+        self.assertNotRegex(cmake, r"(?m)^set\(OBS_SOLDR_VERSION [0-9]")
         push = (ROOT / "push").read_text()
-        self.assertIn('ROOT / "cmake/common/soldr.cmake"', push)
+        self.assertIn("from soldr_bootstrap import", push)
         self.assertNotRegex(push, r"0\.9\.\d+")
 
     def test_every_rust_consumer_has_both_remote_build_cache_tiers(self):
