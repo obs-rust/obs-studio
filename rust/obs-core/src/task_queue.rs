@@ -50,6 +50,9 @@ pub enum Log {
     QueueEventFailed,
     /// A task that is waited for came after the last graphics drain (#7995).
     GraphicsClosed,
+    /// A caller waits for a graphics task while there is no graphics thread
+    /// (#7995).
+    NoGraphicsThread,
     /// `obs_wait_for_destroy_queue()` could not create its event.
     DestroyEventFailed,
     /// A type outside the four, with its value.
@@ -62,7 +65,10 @@ impl Log {
     pub const fn level(self) -> i32 {
         match self {
             Self::UiNone | Self::Unknown(_) => LOG_ERROR,
-            Self::QueueEventFailed | Self::GraphicsClosed | Self::DestroyEventFailed => LOG_WARNING,
+            Self::QueueEventFailed
+            | Self::GraphicsClosed
+            | Self::NoGraphicsThread
+            | Self::DestroyEventFailed => LOG_WARNING,
         }
     }
 
@@ -77,6 +83,9 @@ impl Log {
             }
             Self::GraphicsClosed => {
                 c"obs_queue_task: refused a graphics task that waits: the video has shut down, nothing would run it"
+            }
+            Self::NoGraphicsThread => {
+                c"obs_queue_task: waiting for a graphics task, but there is no graphics thread: it runs after the next obs_reset_video(), or at shutdown"
             }
             Self::DestroyEventFailed => {
                 c"obs_wait_for_destroy_queue: Failed to create the wait event, polling instead"
@@ -181,7 +190,7 @@ pub trait Host {
     fn queue_destroy(&mut self, queue: Self::Queue, task: Self::Task);
     /// `os_task_queue_wait(queue)`.
     fn wait_destroy(&mut self, queue: Self::Queue) -> bool;
-    /// `obs->video.thread_initialized`.
+    /// `obs->video.thread_initialized`; written under the graphics task lock.
     fn video_thread_initialized(&mut self) -> bool;
     /// `obs->audio.audio != NULL`.
     fn has_audio(&mut self) -> bool;
@@ -297,12 +306,17 @@ fn submit<H: Host>(
         }
         Step::PushGraphics => {
             host.lock(Locked::Graphics);
-            let refused = waited_for && host.graphics_closed();
-            if !refused {
-                host.push(Locked::Graphics, task);
+            if waited_for && host.graphics_closed() {
+                host.unlock(Locked::Graphics);
+                return false;
             }
+            // The wait goes on: another thread may still start the video.
+            let no_thread = waited_for && !host.video_thread_initialized();
+            host.push(Locked::Graphics, task);
             host.unlock(Locked::Graphics);
-            return !refused;
+            if no_thread {
+                host.log(Log::NoGraphicsThread);
+            }
         }
         Step::PushAudio => push(host, Locked::Audio, task),
         Step::PushDestroy => {

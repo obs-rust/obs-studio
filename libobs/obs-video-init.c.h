@@ -20,7 +20,10 @@ int obs_init_video(struct obs_video_info *ovi)
 	if (errorcode != 0)
 		return OBS_VIDEO_FAIL;
 
+	/* obs_queue_task() reads it under this lock. */
+	pthread_mutex_lock(&video->task_mutex);
 	video->thread_initialized = true;
+	pthread_mutex_unlock(&video->task_mutex);
 
 	calldata_t parameters = {0};
 	signal_handler_signal(obs->signals, "video_reset", &parameters);
@@ -40,6 +43,8 @@ void stop_video(void)
 
 	if (video->thread_initialized) {
 		pthread_join(video->video_thread, &thread_retval);
+		pthread_mutex_lock(&video->task_mutex);
 		video->thread_initialized = false;
+		pthread_mutex_unlock(&video->task_mutex);
 	}
 }

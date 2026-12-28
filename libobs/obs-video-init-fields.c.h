@@ -42,7 +42,10 @@ void obs_video_init_signal_video_reset(void)
 void obs_video_init_set_thread_initialized(bool value);
 void obs_video_init_set_thread_initialized(bool value)
 {
+	/* obs_queue_task() reads it under this lock. */
+	pthread_mutex_lock(&obs->video.task_mutex);
 	obs->video.thread_initialized = value;
+	pthread_mutex_unlock(&obs->video.task_mutex);
 }
 
 bool obs_video_init_thread_initialized(void);
