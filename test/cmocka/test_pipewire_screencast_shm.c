@@ -575,6 +575,25 @@ static bool reset_video(void)
 	return obs_reset_video(&ovi) == OBS_VIDEO_SUCCESS;
 }
 
+/* A private bus, never the user's session bus, and the portal on it. One of
+ * each for the whole process: GLib keeps the portal code's connection to the
+ * first session bus, so a second bus would have a portal that nobody asks. */
+static void start_bus_and_portal(void)
+{
+	if (bus)
+		return;
+
+	bus = g_test_dbus_new(G_TEST_DBUS_NONE);
+	g_test_dbus_up(bus);
+
+	portal.address = g_test_dbus_get_bus_address(bus);
+	portal.context = g_main_context_new();
+	portal.loop = g_main_loop_new(portal.context, FALSE);
+	os_event_init(&portal.ready, OS_EVENT_TYPE_MANUAL);
+	pthread_create(&portal.thread, NULL, portal_thread, &portal);
+	os_event_wait(portal.ready);
+}
+
 static int setup(void **state)
 {
 	g_autofree char *display_name = g_strdup(getenv("DISPLAY"));
@@ -586,23 +605,14 @@ static int setup(void **state)
 		return 0;
 	}
 
-	/* A private bus: never the user's session bus. Bringing it up unsets
-	 * DISPLAY, which obs_startup() needs. */
-	bus = g_test_dbus_new(G_TEST_DBUS_NONE);
-	g_test_dbus_up(bus);
+	/* Bringing the bus up unsets DISPLAY, which obs_startup() needs. */
+	start_bus_and_portal();
 	g_setenv("DISPLAY", display_name, TRUE);
 
 	if (!producer_start()) {
 		fprintf(stderr, "the private PipeWire daemon is not reachable: cases skip\n");
 		return 0;
 	}
-
-	portal.address = g_test_dbus_get_bus_address(bus);
-	portal.context = g_main_context_new();
-	portal.loop = g_main_loop_new(portal.context, FALSE);
-	os_event_init(&portal.ready, OS_EVENT_TYPE_MANUAL);
-	pthread_create(&portal.thread, NULL, portal_thread, &portal);
-	os_event_wait(portal.ready);
 
 	display = XOpenDisplay(NULL);
 	if (!display) {
@@ -651,11 +661,13 @@ static int teardown(void **state)
 		iterate_main_loop(100);
 		obs_shutdown();
 		screencast_portal_unload();
+		obs_up = false;
 	}
 	producer_stop();
-	/* The bus is not torn down: the portal code keeps its connection,
-	 * which g_test_dbus_down() would wait for. GTestDBus stops the bus
-	 * when the process exits. */
+	/* The bus and the portal stay for the next group. The bus is not torn
+	 * down at the end either: the portal code keeps its connection, which
+	 * g_test_dbus_down() would wait for. GTestDBus stops the bus when the
+	 * process exits. */
 	return 0;
 }
 
