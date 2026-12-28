@@ -614,7 +614,7 @@ void obs_shutdown(void)
 
 	stop_video();
 	/* While the modules that queued them are still loaded. */
-	obs_run_remaining_graphics_tasks();
+	obs_close_graphics_tasks();
 	stop_audio();
 	stop_hotkeys();
 
