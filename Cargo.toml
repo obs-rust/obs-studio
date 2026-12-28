@@ -70,6 +70,15 @@ lto = "thin"
 inherits = "release"
 panic = "unwind"
 
+# Line tables only in dev/test (forge-ci/soldr#1985, #2864, #8222): workspace
+# crates keep file:line panic backtraces across Linux/macOS/MSVC without full
+# DWARF codegen, link, and disk overhead, and without soldr unspecified-debug
+# skew. `[profile.test]` mirrors `[profile.dev]` identically so
+# `prebuild-deps-flags: --profile dev -- --tests` cook layers and `cargo test` /
+# `nextest` share 100% of external-dependency fingerprints.
+[profile.dev]
+debug = "line-tables-only"
+
 # Build scripts (cc, obs-build, pkg-config) and proc-macros (serde_derive,
 # schemars_derive) run on every dev/test build; optimize them without debuginfo
 # (forge-ci/soldr#4791, obs-rust/obs-studio#6885).
@@ -77,18 +86,14 @@ panic = "unwind"
 opt-level = 3
 debug = false
 
-[profile.test.build-override]
-opt-level = 3
+# Workspace-only line symbols + light optimization for external deps
+# (forge-ci/soldr#5686, #8222): `package."*"` matches non-workspace crates
+# only, drops their DWARF, and compiles them at opt-level = 1 (preserving
+# rustc's default share-generics = y). Workspace crates (including obs-c-oracle)
+# keep opt-level = 0 and line-tables-only debuginfo.
+[profile.dev.package."*"]
 debug = false
-
-[profile.tier2]
-# Fast Tier 2 validation staticlib (#6580): keeps panic = "abort" inherited
-# from [profile.release] so shims never unwind across the C ABI (#80), while
-# disabling cross-crate ThinLTO and using parallel codegen. Shipping builds
-# keep [profile.release] untouched.
-inherits = "release"
-lto = "off"
-codegen-units = 16
+opt-level = 1
 
 # obs-media-io's video_fourcc parity test checks every u32 against the C
 # oracle; optimized, it takes seconds instead of minutes in `cargo test`.
@@ -100,9 +105,8 @@ opt-level = 3
 opt-level = 3
 
 # Every parity proptest spends 60-70 % of its time in proptest's ChaCha RNG
-# (#3172). Dependencies are built at opt-level 0 in the dev profile, so the
-# RNG's refill loop and its SSE2 kernels keep the whole suite slow; the test
-# cases and input distribution do not change with this optimization.
+# (#3172). Optimizing the RNG refill loop and SSE2 kernels keeps proptests
+# fast without changing test cases or input distributions.
 [profile.dev.package.proptest]
 opt-level = 3
 
@@ -114,6 +118,130 @@ opt-level = 3
 
 [profile.dev.package.ppv-lite86]
 opt-level = 3
+
+# Hot third-party compression, crypto/hashing, serialization, byte search,
+# encoding, and WebSocket crates exercised by workspace tests (#8222).
+[profile.dev.package.flate2]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
+
+[profile.dev.package.adler2]
+opt-level = 3
+
+[profile.dev.package.simd-adler32]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.cpufeatures]
+opt-level = 3
+
+[profile.dev.package.sha1]
+opt-level = 3
+
+[profile.dev.package.serde_json]
+opt-level = 3
+
+[profile.dev.package.json5]
+opt-level = 3
+
+[profile.dev.package.memchr]
+opt-level = 3
+
+[profile.dev.package.foldhash]
+opt-level = 3
+
+[profile.dev.package.base64]
+opt-level = 3
+
+[profile.dev.package.tungstenite]
+opt-level = 3
+
+[profile.test]
+debug = "line-tables-only"
+
+[profile.test.build-override]
+opt-level = 3
+debug = false
+
+[profile.test.package."*"]
+debug = false
+opt-level = 1
+
+[profile.test.package.obs-media-io]
+opt-level = 3
+
+[profile.test.package.obs-graphics]
+opt-level = 3
+
+[profile.test.package.proptest]
+opt-level = 3
+
+[profile.test.package.rand_core]
+opt-level = 3
+
+[profile.test.package.rand_chacha]
+opt-level = 3
+
+[profile.test.package.ppv-lite86]
+opt-level = 3
+
+[profile.test.package.flate2]
+opt-level = 3
+
+[profile.test.package.miniz_oxide]
+opt-level = 3
+
+[profile.test.package.crc32fast]
+opt-level = 3
+
+[profile.test.package.adler2]
+opt-level = 3
+
+[profile.test.package.simd-adler32]
+opt-level = 3
+
+[profile.test.package.sha2]
+opt-level = 3
+
+[profile.test.package.cpufeatures]
+opt-level = 3
+
+[profile.test.package.sha1]
+opt-level = 3
+
+[profile.test.package.serde_json]
+opt-level = 3
+
+[profile.test.package.json5]
+opt-level = 3
+
+[profile.test.package.memchr]
+opt-level = 3
+
+[profile.test.package.foldhash]
+opt-level = 3
+
+[profile.test.package.base64]
+opt-level = 3
+
+[profile.test.package.tungstenite]
+opt-level = 3
+
+[profile.tier2]
+# Fast Tier 2 validation staticlib (#6580): keeps panic = "abort" inherited
+# from [profile.release] so shims never unwind across the C ABI (#80), while
+# disabling cross-crate ThinLTO and using parallel codegen. Shipping builds
+# keep [profile.release] untouched.
+inherits = "release"
+lto = "off"
+codegen-units = 16
 
 # Repo Dylints (dylints/*; obs-rust/obs-studio#323). Run by the lint lane:
 # `soldr cargo dylint --all -- --workspace --lib --bins`.
