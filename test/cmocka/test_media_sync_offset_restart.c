@@ -31,6 +31,10 @@
  * control first. After the stall the thread was behind its clock and
  * delivered the frames it had missed at once, with old timestamps, so the
  * first flash and click reached the program out of step.
+ *
+ * The late program case holds libobs's graphics thread instead, while the
+ * first flash is due: the flash is one frame long, and the program then never
+ * shows it.
  */
 
 #include <dlfcn.h>
@@ -101,6 +105,31 @@ static struct {
 	os_event_t *release;
 } stall = {.mutex = PTHREAD_MUTEX_INITIALIZER};
 
+/* The graphics thread is held once, for hold.ms, after this source delivered
+ * HOLD_FRAMES frames: shortly before its first flash is due. */
+#define HOLD_FRAMES 7
+static struct {
+	pthread_mutex_t mutex;
+	obs_source_t *source;
+	int frames;
+	uint32_t ms;
+	bool held;
+} hold = {.mutex = PTHREAD_MUTEX_INITIALIZER};
+
+static void hold_graphics_thread(void *param, float seconds)
+{
+	UNUSED_PARAMETER(param);
+	UNUSED_PARAMETER(seconds);
+
+	pthread_mutex_lock(&hold.mutex);
+	bool now = hold.source && !hold.held && hold.frames >= HOLD_FRAMES;
+	if (now)
+		hold.held = true;
+	pthread_mutex_unlock(&hold.mutex);
+	if (now)
+		os_sleep_ms(hold.ms);
+}
+
 /* obs-ffmpeg-source.c hands each decoded frame to libobs through this, on
  * the media thread. */
 void obs_source_output_video(obs_source_t *source, const struct obs_source_frame *frame)
@@ -115,6 +144,11 @@ void obs_source_output_video(obs_source_t *source, const struct obs_source_frame
 
 	if (!frame)
 		return;
+	pthread_mutex_lock(&hold.mutex);
+	if (source == hold.source)
+		hold.frames++;
+	pthread_mutex_unlock(&hold.mutex);
+
 	pthread_mutex_lock(&stall.mutex);
 	bool park = stall.armed && source == stall.source;
 	if (park)
@@ -419,6 +453,8 @@ struct trip {
 	/* how long the delayed source's media thread is held after its first
 	 * frame of the first show */
 	uint32_t stall_ms;
+	/* how long the graphics thread is held while the first flash is due */
+	uint32_t hold_ms;
 };
 
 static void round_trip(const struct trip *t)
@@ -443,6 +479,16 @@ static void round_trip(const struct trip *t)
 	obs_add_raw_video_callback(NULL, raw_video, &e);
 	obs_add_raw_audio_callback(0, NULL, raw_audio, &e);
 
+	if (t->hold_ms) {
+		pthread_mutex_lock(&hold.mutex);
+		hold.source = media;
+		hold.frames = 0;
+		hold.ms = t->hold_ms;
+		hold.held = false;
+		pthread_mutex_unlock(&hold.mutex);
+		obs_add_tick_callback(hold_graphics_thread, NULL);
+	}
+
 	int64_t before = 0, after = 0;
 	uint64_t shown_at = os_gettime_ns();
 	bool seen_before = measure(&e, first, &before, media, t->stall_ms);
@@ -454,6 +500,15 @@ static void round_trip(const struct trip *t)
 	os_sleep_ms(t->away_ms);
 
 	bool seen_after = measure(&e, first, &after, NULL, 0);
+
+	bool held = true;
+	if (t->hold_ms) {
+		obs_remove_tick_callback(hold_graphics_thread, NULL);
+		pthread_mutex_lock(&hold.mutex);
+		held = hold.held;
+		hold.source = NULL;
+		pthread_mutex_unlock(&hold.mutex);
+	}
 
 	obs_remove_raw_audio_callback(0, raw_audio, &e);
 	obs_remove_raw_video_callback(raw_video, &e);
@@ -478,6 +533,10 @@ static void round_trip(const struct trip *t)
 		t->looping ? "looping" : "ended", (long long)t->offset_ms, t->shown_ms, t->away_ms, t->stall_ms,
 		(long long)before, (long long)after);
 
+	if (!held) {
+		fprintf(stderr, "the graphics thread was never held\n");
+		fail();
+	}
 	if (!seen_before || !seen_after) {
 		fprintf(stderr, "the flash or the click was missed %s the round trip\n",
 			seen_before ? "after" : "before");
@@ -559,6 +618,17 @@ static void media_thread_long_stall_keeps_sync(void **state)
 	if (!obs_up)
 		skip();
 	stalled_trip(1500);
+}
+
+/* The program misses the first flash. Sound and picture are in sync all the
+ * same, and the click must not be paired with the flash of a later pass. */
+static void late_program_keeps_sync(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up)
+		skip();
+	round_trip(&(
+		struct trip){.offset_ms = OFFSET_MS, .looping = true, .shown_ms = 1500, .away_ms = 500, .hold_ms = 200});
 }
 
 /* ------------------------------------------------------------------------ */
@@ -713,6 +783,7 @@ int main(void)
 		cmocka_unit_test(timestamp_jump_keeps_offset),
 		cmocka_unit_test(media_thread_short_stall_keeps_sync),
 		cmocka_unit_test(media_thread_long_stall_keeps_sync),
+		cmocka_unit_test(late_program_keeps_sync),
 	};
 
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
